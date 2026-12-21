@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -12,110 +14,156 @@ import (
 )
 
 func accountUsageError(provider string, err error, previous providers.AccountUsage) providers.AccountUsage {
-	label := usageDisplayName(provider)
 	message := err.Error()
-	result := providers.AccountUsage{Provider: provider, DisplayName: label, Status: "error", PlanLabel: nil, Windows: []providers.AccountUsageWindow{}, Error: &message}
-	if previous.Provider != "" {
+	result := providers.AccountUsage{Provider: provider, DisplayName: usageDisplayName(provider), Status: "error", Windows: []providers.AccountUsageWindow{}, Error: &message}
+	if previous.LastSuccessful != nil {
+		previous = *previous.LastSuccessful
+	}
+	if previous.Status == "available" {
 		previous.LastSuccessful = nil
 		result.LastSuccessful = &previous
 	}
 	return result
 }
 
-func accountUsageUnavailable(provider string, err error) providers.AccountUsage {
-	label := usageDisplayName(provider)
-	message := err.Error()
-	return providers.AccountUsage{Provider: provider, DisplayName: label, Status: "unavailable", PlanLabel: nil, Windows: []providers.AccountUsageWindow{}, Error: &message}
+func (s *Server) listProviderAccountUsage(ctx context.Context) []providers.AccountUsage {
+	return s.providerAccountUsage(ctx, "", false)
 }
 
-func (s *Server) listProviderAccountUsage(ctx context.Context) []providers.AccountUsage {
+func usageScope(cfg providers.LaunchConfig) string {
+	_, command, argv := providers.ProviderCommandForLaunch(cfg)
+	// Include configured environment in the private cache identity, never in the wire report.
+	// Changing accounts or launch targets must not inherit the preceding login's quota.
+	encoded, _ := json.Marshal([]any{cfg.Provider, command, argv, cfg.ProviderConfig["env"]})
+	return fmt.Sprintf("%x", sha256.Sum256(encoded))
+}
+
+func (s *Server) providerAccountUsage(ctx context.Context, sourceID string, refresh bool) []providers.AccountUsage {
 	config := s.store.LoadDaemonConfig()
 	configured, _ := config["providers"].(map[string]any)
-	ids := []string{"omp", "muse"}
-	result := s.observedCodexAccountUsage()
-	for _, id := range ids {
-		cfg, _ := configured[id].(map[string]any)
-		// Optional providers are only part of the account surface once configured or running.
-		active := false
-		s.mu.Lock()
-		for _, agent := range s.agents {
-			if agent.recordSnapshot().Provider == id {
-				active = true
-				break
+	result := make([]providers.AccountUsage, 0, len(providers.UsageSources))
+	for _, source := range providers.UsageSources {
+		if sourceID != "" && source.ID != sourceID {
+			continue
+		}
+		reports := s.usageSourceReports(ctx, source, configured, refresh)
+		for _, report := range reports {
+			report.SourceID, report.HostID, report.Refresh = source.ID, s.serverID, source.Refresh
+			report.DisplayName = source.Label
+			if report.AccountID == "" {
+				report.AccountID = report.AgentID
 			}
-		}
-		s.mu.Unlock()
-		if cfg == nil && !active {
-			continue
-		}
-		fetchCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		usage, err := providers.FetchAccountUsage(fetchCtx, providers.LaunchConfig{
-			Provider:       id,
-			ProviderConfig: cfg,
-			Cwd:            s.homeDir,
-			Env:            s.agentEnv(store.AgentRecord{Provider: id}),
-		})
-		cancel()
-		if err == nil {
-			usage.FetchedAt = stringPointer(time.Now().UTC().Format(time.RFC3339Nano))
-			s.accountUsageMu.Lock()
-			usage.LastSuccessful = nil
-			s.accountUsageLastSuccessful[id] = usage
-			s.accountUsageMu.Unlock()
-			result = append(result, usage)
-			continue
-		}
-		s.accountUsageMu.Lock()
-		previous := s.accountUsageLastSuccessful[id]
-		s.accountUsageMu.Unlock()
-		if cfg == nil {
-			result = append(result, accountUsageUnavailable(id, fmt.Errorf("%s credentials are not configured", usageDisplayName(id))))
-		} else {
-			result = append(result, accountUsageError(id, err, previous))
+			report.ID = source.ID + ":" + report.AccountID
+			result = append(result, report)
 		}
 	}
 	return result
+}
+
+func (s *Server) usageSourceReports(ctx context.Context, source providers.UsageSource, configured map[string]any, refresh bool) []providers.AccountUsage {
+	empty := providers.AccountUsage{Provider: source.ID, DisplayName: source.Label, Windows: []providers.AccountUsageWindow{}}
+	if source.Refresh == "unsupported" {
+		empty.Status = "unsupported"
+		return []providers.AccountUsage{empty}
+	}
+	if source.Refresh == "observed" {
+		return s.observedCodexAccountUsage()
+	}
+	cfg, _ := configured[source.ID].(map[string]any)
+	if cfg == nil || cfg["enabled"] == false {
+		empty.Status = "missing"
+		return []providers.AccountUsage{empty}
+	}
+	launch := providers.LaunchConfig{Provider: source.ID, ProviderConfig: cfg, Cwd: s.homeDir}
+	scope := usageScope(launch)
+	s.accountUsageMu.Lock()
+	previous := append([]providers.AccountUsage(nil), s.accountUsageReports[scope]...)
+	s.accountUsageMu.Unlock()
+	if !refresh {
+		if len(previous) > 0 {
+			return previous
+		}
+		empty.Status = "not_fetched"
+		return []providers.AccountUsage{empty}
+	}
+	launch.Env = s.agentEnv(store.AgentRecord{Provider: source.ID})
+	fetchCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	reports, err := providers.FetchAccountUsageReports(fetchCtx, launch)
+	cancel()
+	if err != nil {
+		if len(previous) == 0 {
+			s.accountUsageMu.Lock()
+			s.accountUsageReports[scope] = []providers.AccountUsage{accountUsageError(source.ID, err, providers.AccountUsage{})}
+			s.accountUsageMu.Unlock()
+			return []providers.AccountUsage{accountUsageError(source.ID, err, providers.AccountUsage{})}
+		}
+		failed := make([]providers.AccountUsage, 0, len(previous))
+		for _, good := range previous {
+			report := accountUsageError(source.ID, err, good)
+			report.AccountID, report.AccountLabel = good.AccountID, good.AccountLabel
+			failed = append(failed, report)
+		}
+		s.accountUsageMu.Lock()
+		s.accountUsageReports[scope] = failed
+		s.accountUsageMu.Unlock()
+		return failed
+	}
+	for i := range reports {
+		if reports[i].FetchedAt == nil {
+			reports[i].FetchedAt = stringPointer(time.Now().UTC().Format(time.RFC3339Nano))
+		}
+		if reports[i].AccountID == "" {
+			// The native interface gives no account identity. Scope to this launch, do not
+			// pretend that the plan label or provider ID identifies a signed-in person.
+			reports[i].AccountID = scope
+		}
+	}
+	s.accountUsageMu.Lock()
+	s.accountUsageReports[scope] = reports
+	s.accountUsageMu.Unlock()
+	return reports
 }
 
 // observedCodexAccountUsage never launches or polls a provider. Each process is a distinct
 // observation source, even when its plan and quota happen to match another process.
 func (s *Server) observedCodexAccountUsage() []providers.AccountUsage {
 	type source struct {
-		record   store.AgentRecord
+		snapshot store.AgentRecord
 		observer providers.AccountUsageObserver
 	}
 	s.mu.Lock()
 	var sources []source
 	for _, agent := range s.agents {
+		if agent.recordSnapshot().Provider != "codex" {
+			continue
+		}
 		if observer, ok := agent.session.(providers.AccountUsageObserver); ok {
 			sources = append(sources, source{agent.recordSnapshot(), observer})
 		}
 	}
 	s.mu.Unlock()
-	sort.Slice(sources, func(i, j int) bool { return sources[i].record.ID < sources[j].record.ID })
+	sort.Slice(sources, func(i, j int) bool { return sources[i].snapshot.ID < sources[j].snapshot.ID })
 	result := make([]providers.AccountUsage, 0, len(sources))
 	for _, source := range sources {
 		report := source.observer.AccountUsage()
-		report.Provider = source.record.Provider
-		report.AgentID = source.record.ID
-		report.SourceLabel = stringPointer(source.record.ID)
+		report.Provider = source.snapshot.Provider
+		report.AgentID = source.snapshot.ID
+		report.SourceLabel = stringPointer(source.snapshot.ID)
 		result = append(result, report)
 	}
 	if len(result) == 0 {
-		result = append(result, providers.AccountUsage{Provider: "codex", DisplayName: "Codex", Status: "unavailable", Windows: []providers.AccountUsageWindow{}})
+		result = append(result, providers.AccountUsage{Provider: "codex", DisplayName: "Codex", Status: "missing", Windows: []providers.AccountUsageWindow{}})
 	}
 	return result
 }
 
 func usageDisplayName(id string) string {
-	switch strings.TrimSpace(id) {
-	case "omp":
-		return "Oh My Pi"
-	case "muse":
-		return "Muse Code"
-	default:
-		return id
+	for _, source := range providers.UsageSources {
+		if source.ID == strings.TrimSpace(id) {
+			return source.Label
+		}
 	}
+	return id
 }
 
 func stringPointer(value string) *string { return &value }

@@ -4564,10 +4564,16 @@ export class DaemonConnection {
   // Provider Models / Commands
   // ============================================================================
 
-  async listProviderAccountUsage(requestId?: string): Promise<ProviderUsageListPayload> {
+  async listProviderAccountUsage(
+    options: { sourceId?: string; refresh?: boolean; requestId?: string } = {},
+  ): Promise<ProviderUsageListPayload> {
     return this.sendNamespacedCorrelatedSessionRequest({
-      requestId,
-      message: { type: "provider.usage.list.request" },
+      requestId: options.requestId,
+      message: {
+        type: "provider.usage.list.request",
+        sourceId: options.sourceId,
+        refresh: options.refresh,
+      },
     });
   }
 

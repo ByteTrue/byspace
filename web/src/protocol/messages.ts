@@ -1840,10 +1840,12 @@ export const ProviderUsageWindowSchema = z.object({
 });
 
 const ProviderAccountUsageReportSchema = z.object({
+  accountId: z.string().optional(),
+  accountLabel: z.string().optional(),
   agentId: z.string().optional(),
   providerId: z.string(),
   displayName: z.string(),
-  status: z.enum(["available", "unavailable", "error"]),
+  status: z.enum(["available", "unavailable", "error", "missing", "unsupported", "not_fetched"]),
   planLabel: z.string().nullable(),
   sourceLabel: z.string().nullable().optional(),
   fetchedAt: z.string().nullable().optional(),
@@ -1853,11 +1855,17 @@ const ProviderAccountUsageReportSchema = z.object({
 });
 
 export const ProviderAccountUsageSchema = ProviderAccountUsageReportSchema.extend({
+  id: z.string(),
+  sourceId: z.string(),
+  hostId: z.string(),
+  refresh: z.enum(["manual", "observed", "unsupported"]),
   lastSuccessful: ProviderAccountUsageReportSchema.optional(),
 });
 
 export const ProviderUsageListRequestMessageSchema = z.object({
   type: z.literal("provider.usage.list.request"),
+  sourceId: z.string().optional(),
+  refresh: z.boolean().optional(),
   requestId: z.string(),
 });
 

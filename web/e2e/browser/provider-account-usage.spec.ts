@@ -30,17 +30,43 @@ test.use({
 });
 
 const providersForDisplay = [
-  { id: "omp", title: "Oh My Pi", tier: "Fixture Plus", rows: [["5 hour", "37%"]] },
+  {
+    id: "omp",
+    title: "Oh My Pi",
+    tier: "Fixture Plus",
+    rows: [["5 hour", "37%", "2030-01-01T00:00:00Z"]],
+  },
   {
     id: "muse",
     title: "Muse Code",
     tier: "Fixture Muse Pro",
     rows: [
-      ["Current window", "42%"],
-      ["Weekly", "61%"],
+      ["Current window", "42%", "2030-01-01T01:00:00Z"],
+      ["Weekly", "61%", "2030-01-06T00:00:00Z"],
     ],
   },
 ] as const;
+
+test("host quota sources distinguish unsupported and missing and refresh only on request", async ({
+  page,
+}) => {
+  await gotoAppShell(page);
+  await openSettings(page);
+  await openSettingsHost(page, getServerId());
+  await openSettingsHostSection(page, getServerId(), "providers");
+  await expect(page.getByTestId("usage-source-claude")).toContainText("Not supported");
+  await expect(page.getByTestId("usage-source-codex")).toContainText("No account report");
+  const omp = page.getByTestId("usage-source-omp");
+  await expect(omp).toContainText("Not refreshed");
+  await expect(page.getByTestId("usage-source-muse")).toContainText("Not refreshed");
+  await omp.getByRole("button", { name: "Refresh usage", exact: true }).click();
+  await expect(omp).toContainText("Fixture Plus");
+  await expect(page.getByTestId("usage-source-muse")).toContainText("Not refreshed");
+  await omp.getByRole("switch").click();
+  await expect(omp.getByText("Fixture Plus", { exact: true })).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByTestId("usage-source-omp").getByRole("switch")).not.toBeChecked();
+});
 
 for (const provider of providersForDisplay) {
   test(`${provider.title} account usage shows native quota windows and reset times`, async ({
@@ -51,12 +77,13 @@ for (const provider of providersForDisplay) {
     await openSettingsHost(page, getServerId());
     await openSettingsHostSection(page, getServerId(), "providers");
     await openProviderDetail(page, provider.title);
+    await page.getByRole("button", { name: "Refresh usage", exact: true }).click();
 
     await expect(page.getByText(provider.tier, { exact: true })).toBeVisible();
-    for (const [label, percentage] of provider.rows) {
+    for (const [label, percentage, reset] of provider.rows) {
       await expect(page.getByText(label, { exact: true })).toBeVisible();
       await expect(page.getByText(percentage, { exact: true })).toBeVisible();
-      await expect(page.getByText(/2030-01-01T/)).toBeVisible();
+      await expect(page.getByText(reset, { exact: true })).toBeVisible();
     }
   });
 
@@ -77,12 +104,14 @@ for (const provider of providersForDisplay) {
       await openSettingsHost(page, getServerId());
       await openSettingsHostSection(page, getServerId(), "providers");
       await openProviderDetail(page, provider.title);
+      await page.getByRole("button", { name: "Refresh usage", exact: true }).click();
 
       await expect(page.getByText(provider.tier, { exact: true })).toBeVisible();
 
       await connection.patchDaemonConfig({ providers: { [provider.id]: { failUsage: true } } });
       await page.getByTestId("provider-detail-back").click();
       await openProviderDetail(page, provider.title);
+      await page.getByRole("button", { name: "Refresh usage", exact: true }).click();
 
       await expect(page.getByText(provider.tier, { exact: true })).toBeVisible();
       for (const [label, percentage] of provider.rows) {

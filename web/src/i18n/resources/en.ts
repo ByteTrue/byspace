@@ -3116,6 +3116,19 @@ export const en = {
         troubleshootingSectionTitle: "Troubleshooting",
         diagnosticHint: "Inspect how BySpace detects and launches {{name}} on this host",
         accountUsage: "Account usage",
+        accountSourcesHint:
+          "Usage sources are separate from agent providers. Native quota commands run only when you refresh a source. No credentials are read by BySpace.",
+        accountHost: "Host",
+        accountShow: "Show usage",
+        accountIdentityUnknown: "Account identity not reported",
+        accountVisibilityFailed: "Could not save usage visibility. Try again.",
+        accountStatus_missing:
+          "No account report. Configure this source or start its native session.",
+        accountStatus_unsupported:
+          "Not supported. This usage source has no authorized adapter in BySpace.",
+        accountStatus_not_fetched: "Not refreshed. Run a manual refresh to read native quota.",
+        accountStatus_unavailable: "No quota reported by the native provider.",
+        accountStatus_error: "Usage refresh failed. Try again.",
         accountObserved:
           "Account quota reported by each Codex agent, not session token usage. Observations are not combined across agents or accounts.",
         accountSource: "Reporting agent",
@@ -3124,7 +3137,7 @@ export const en = {
         accountIndividual: "Individual spend limit",
         accountCredits: "Credits",
         accountLastGood: "Last successful observation: {{time}}",
-        accountRefresh: "Refresh account usage",
+        accountRefresh: "Refresh usage",
         accountRefreshFailed: "Could not refresh account usage. Try again.",
         accountTier: "Tier",
         accountUnavailable: "Unavailable",

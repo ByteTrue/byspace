@@ -3056,6 +3056,17 @@ export const zhCN: TranslationResources = {
         troubleshootingSectionTitle: "故障排查",
         diagnosticHint: "检查 BySpace 在此主机上如何检测并启动 {{name}}",
         accountUsage: "账户用量",
+        accountSourcesHint:
+          "用量来源与代理提供商相互独立。只有手动刷新某个来源时才会运行原生配额命令。BySpace 不读取凭据。",
+        accountHost: "主机",
+        accountShow: "显示用量",
+        accountIdentityUnknown: "未报告账户身份",
+        accountVisibilityFailed: "无法保存用量可见性，请重试。",
+        accountStatus_missing: "没有账户报告。请配置此来源或启动其原生会话。",
+        accountStatus_unsupported: "不支持。BySpace 尚未提供此用量来源的授权适配器。",
+        accountStatus_not_fetched: "尚未刷新。手动刷新以读取原生配额。",
+        accountStatus_unavailable: "原生提供商未报告配额。",
+        accountStatus_error: "用量刷新失败，请重试。",
         accountObserved:
           "各 Codex 智能体报告的账户配额，并非会话令牌用量。不同智能体或账户的观测值不会合并。",
         accountSource: "报告智能体",

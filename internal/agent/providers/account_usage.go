@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,6 +34,12 @@ type AccountUsageDetail struct {
 
 type AccountUsage struct {
 	// AgentID scopes native observations; provider ID alone is not an account identity.
+	ID             string               `json:"id,omitempty"`
+	SourceID       string               `json:"sourceId,omitempty"`
+	HostID         string               `json:"hostId,omitempty"`
+	AccountID      string               `json:"accountId,omitempty"`
+	AccountLabel   string               `json:"accountLabel,omitempty"`
+	Refresh        string               `json:"refresh,omitempty"`
 	AgentID        string               `json:"agentId,omitempty"`
 	Provider       string               `json:"providerId"`
 	DisplayName    string               `json:"displayName"`
@@ -57,14 +64,23 @@ type ompUsageEnvelope struct {
 	Reports     []ompUsageReport `json:"reports"`
 }
 type ompUsageReport struct {
-	Provider string          `json:"provider"`
-	Limits   []ompUsageLimit `json:"limits"`
+	Provider string `json:"provider"`
+	Metadata struct {
+		AccountID string `json:"accountId"`
+		Email     string `json:"email"`
+		OrgID     string `json:"orgId"`
+		ProjectID string `json:"projectId"`
+	} `json:"metadata"`
+	Limits []ompUsageLimit `json:"limits"`
 }
 type ompUsageLimit struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
 	Scope struct {
-		Tier string `json:"tier"`
+		Tier      string `json:"tier"`
+		AccountID string `json:"accountId"`
+		OrgID     string `json:"orgId"`
+		ProjectID string `json:"projectId"`
 	} `json:"scope"`
 	Window struct {
 		DurationMs float64 `json:"durationMs"`
@@ -85,13 +101,35 @@ func usageTimestamp(ms float64) *string {
 }
 
 func parseOMPAccountUsage(raw []byte) (AccountUsage, error) {
+	reports, err := parseOMPAccountUsageReports(raw)
+	if err != nil {
+		return AccountUsage{}, err
+	}
+	return reports[0], nil
+}
+
+func parseOMPAccountUsageReports(raw []byte) ([]AccountUsage, error) {
 	var envelope ompUsageEnvelope
 	if err := json.Unmarshal(raw, &envelope); err != nil {
-		return AccountUsage{}, fmt.Errorf("decode OMP usage: %w", err)
+		return nil, fmt.Errorf("decode OMP usage: %w", err)
 	}
-	usage := AccountUsage{Provider: "omp", DisplayName: "Oh My Pi", Status: "available", Windows: []AccountUsageWindow{}}
-	for _, report := range envelope.Reports {
+	if len(envelope.Reports) == 0 {
+		return nil, errors.New("OMP returned no account usage")
+	}
+	reports := make([]AccountUsage, 0, len(envelope.Reports))
+	for index, report := range envelope.Reports {
+		usage := AccountUsage{Provider: "omp", DisplayName: "Oh My Pi", Status: "available", Windows: []AccountUsageWindow{}}
+		accountID, orgID, projectID := report.Metadata.AccountID, report.Metadata.OrgID, report.Metadata.ProjectID
 		for _, limit := range report.Limits {
+			if accountID == "" {
+				accountID = limit.Scope.AccountID
+			}
+			if orgID == "" {
+				orgID = limit.Scope.OrgID
+			}
+			if projectID == "" {
+				projectID = limit.Scope.ProjectID
+			}
 			label := limit.Label
 			if label == "" {
 				label = limit.ID
@@ -116,20 +154,31 @@ func parseOMPAccountUsage(raw []byte) (AccountUsage, error) {
 				usage.PlanLabel = &tier
 			}
 		}
-	}
-	if len(usage.Windows) == 0 && len(envelope.Reports) == 0 {
-		return AccountUsage{}, errors.New("OMP returned no account usage")
-	}
-	if envelope.GeneratedAt > 0 {
+		identity := []any{report.Provider, accountID, orgID, projectID, report.Metadata.Email}
+		if accountID == "" && report.Metadata.Email == "" {
+			identity = append(identity, index)
+		} else {
+			label := accountID
+			if report.Metadata.Email != "" {
+				label = report.Metadata.Email
+			}
+			usage.AccountLabel = report.Provider + " · " + label
+			if orgID != "" {
+				usage.AccountLabel += " · " + orgID
+			}
+		}
+		encoded, _ := json.Marshal(identity)
+		usage.AccountID = fmt.Sprintf("%x", sha256.Sum256(encoded))
 		usage.FetchedAt = usageTimestamp(envelope.GeneratedAt)
+		reports = append(reports, usage)
 	}
-	return usage, nil
+	return reports, nil
 }
 
-func fetchOMPAccountUsage(ctx context.Context, cfg LaunchConfig) (AccountUsage, error) {
+func fetchOMPAccountUsageReports(ctx context.Context, cfg LaunchConfig) ([]AccountUsage, error) {
 	spec, command, argv := resolveProviderLaunch(cfg)
 	if spec.ID != "omp" {
-		return AccountUsage{}, fmt.Errorf("account usage is not supported for %q", spec.ID)
+		return nil, fmt.Errorf("account usage is not supported for %q", spec.ID)
 	}
 	args := []string(nil)
 	if len(argv) > 1 {
@@ -138,7 +187,7 @@ func fetchOMPAccountUsage(ctx context.Context, cfg LaunchConfig) (AccountUsage, 
 	args = append(args, "usage", "--json")
 	command = strings.TrimSpace(command)
 	if command == "" {
-		return AccountUsage{}, errors.New("OMP command is unavailable")
+		return nil, errors.New("OMP command is unavailable")
 	}
 	cmd := proc.CommandContext(ctx, command, args...)
 	cmd.Dir = cfg.Cwd
@@ -149,11 +198,11 @@ func fetchOMPAccountUsage(ctx context.Context, cfg LaunchConfig) (AccountUsage, 
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && len(exit.Stderr) > 0 {
-			return AccountUsage{}, fmt.Errorf("OMP usage: %s", strings.TrimSpace(string(exit.Stderr)))
+			return nil, fmt.Errorf("OMP usage: %s", strings.TrimSpace(string(exit.Stderr)))
 		}
-		return AccountUsage{}, fmt.Errorf("OMP usage: %w", err)
+		return nil, fmt.Errorf("OMP usage: %w", err)
 	}
-	return parseOMPAccountUsage(output)
+	return parseOMPAccountUsageReports(output)
 }
 
 func fetchMuseAccountUsage(ctx context.Context, cfg LaunchConfig) (AccountUsage, error) {
@@ -221,11 +270,30 @@ func fetchMuseAccountUsage(ctx context.Context, cfg LaunchConfig) (AccountUsage,
 	return usage, nil
 }
 
+// FetchAccountUsageReports obtains reports only from the explicitly selected native source.
+func FetchAccountUsageReports(ctx context.Context, cfg LaunchConfig) ([]AccountUsage, error) {
+	if cfg.Provider == "omp" {
+		return fetchOMPAccountUsageReports(ctx, cfg)
+	}
+	report, err := FetchAccountUsage(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	return []AccountUsage{report}, nil
+}
+
 // FetchAccountUsage obtains account quota through the provider's native usage interface.
 func FetchAccountUsage(ctx context.Context, cfg LaunchConfig) (AccountUsage, error) {
+	if cfg.Provider == "antigravity" {
+		return fetchAntigravityAccountUsage(ctx, cfg)
+	}
 	switch ResolveProviderSpecWithConfig(cfg.Provider, cfg.ProviderConfig).Protocol {
 	case "omp-rpc":
-		return fetchOMPAccountUsage(ctx, cfg)
+		reports, err := fetchOMPAccountUsageReports(ctx, cfg)
+		if err != nil {
+			return AccountUsage{}, err
+		}
+		return reports[0], nil
 	case "msp":
 		return fetchMuseAccountUsage(ctx, cfg)
 	default:

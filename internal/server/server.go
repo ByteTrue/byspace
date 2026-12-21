@@ -249,12 +249,12 @@ type Server struct {
 	// startAtLoginApplier registers BySpace to start at login. The preference lives in the daemon
 	// configuration; the registration is applied through this executor, which the process that
 	// serves the daemon installs (see SetStartAtLoginApplier).
-	startAtLoginMu             sync.Mutex
-	startAtLoginApplier        func(enabled bool) error
-	piCommand                  string
-	piSessionDir               string
-	accountUsageMu             sync.Mutex
-	accountUsageLastSuccessful map[string]providers.AccountUsage
+	startAtLoginMu      sync.Mutex
+	startAtLoginApplier func(enabled bool) error
+	piCommand           string
+	piSessionDir        string
+	accountUsageMu      sync.Mutex
+	accountUsageReports map[string][]providers.AccountUsage
 
 	mu                sync.Mutex
 	agents            map[string]*managedPi
@@ -555,54 +555,54 @@ func New(opts Options) (*Server, error) {
 	_ = EnsureCLICredential(homeDir)
 
 	srv := &Server{
-		providerCatalogs:           make(map[string]*providerCatalog),
-		controlRequests:            make(chan ControlRequest, 1),
-		updateNow:                  opts.UpdateClock,
-		updateWatchInterval:        opts.UpdateWatchInterval,
-		updateExecutable:           opts.UpdateExecutable,
-		skipProviderCatalogWarmup:  opts.SkipProviderCatalogWarmup,
-		homeDir:                    homeDir,
-		listenAddr:                 opts.ListenAddr,
-		relay:                      newRelayRuntime(RelayConfig{}),
-		relayUseTLS:                opts.RelayUseTLS,
-		serverID:                   serverID,
-		version:                    ver,
-		epoch:                      fmt.Sprintf("ep_%d", time.Now().UnixMilli()),
-		startedAt:                  time.Now(),
-		metrics:                    newRuntimeMetrics(),
-		directory:                  directorysync.NewService(),
-		keyPair:                    kp,
-		pubKeyB64:                  pubB64,
-		vapidKeys:                  vapidKeys,
-		store:                      st,
-		webUI:                      ui,
-		piCommand:                  opts.PiCommand,
-		piSessionDir:               opts.PiSessionDir,
-		agents:                     make(map[string]*managedPi),
-		terminals:                  make(map[uint8]*terminal.Session),
-		terminalSlotsByID:          make(map[string]uint8),
-		downloadTokens:             make(map[string]downloadTokenEntry),
-		setupSnapshots:             make(map[string]*setupSnapshot),
-		workspaceScripts:           make(map[string]*workspaceScript),
-		scriptPorts:                newServicePortAllocator(),
-		agentLoads:                 make(map[string]*agentLoad),
-		lifecycleMutations:         make(map[string]int),
-		terminalUnsubscribers:      make(map[frameSink]map[string][]func()),
-		terminalDelivered:          make(map[frameSink]map[string]int64),
-		idempotentAgents:           make(map[string]string),
-		fileSubs:                   make(map[string]fileSubscription),
-		diffSubs:                   make(map[string]diffSubscription),
-		connections:                make(map[frameSink]bool),
-		timelineViews:              make(map[frameSink]map[string]bool),
-		connectionPresence:         make(map[frameSink]attention.ConnectionPresence),
-		directorySyncSinks:         make(map[frameSink]bool),
-		pollStop:                   make(chan struct{}),
-		gitInvalidations:           newGitInvalidationQueue(),
-		gitRefs:                    newGitRefProbe(),
-		diffEngine:                 gitdiff.New(),
-		skillsQueue:                newSerialQueue(),
-		startProviderSession:       providers.StartProviderSession,
-		accountUsageLastSuccessful: make(map[string]providers.AccountUsage),
+		providerCatalogs:          make(map[string]*providerCatalog),
+		controlRequests:           make(chan ControlRequest, 1),
+		updateNow:                 opts.UpdateClock,
+		updateWatchInterval:       opts.UpdateWatchInterval,
+		updateExecutable:          opts.UpdateExecutable,
+		skipProviderCatalogWarmup: opts.SkipProviderCatalogWarmup,
+		homeDir:                   homeDir,
+		listenAddr:                opts.ListenAddr,
+		relay:                     newRelayRuntime(RelayConfig{}),
+		relayUseTLS:               opts.RelayUseTLS,
+		serverID:                  serverID,
+		version:                   ver,
+		epoch:                     fmt.Sprintf("ep_%d", time.Now().UnixMilli()),
+		startedAt:                 time.Now(),
+		metrics:                   newRuntimeMetrics(),
+		directory:                 directorysync.NewService(),
+		keyPair:                   kp,
+		pubKeyB64:                 pubB64,
+		vapidKeys:                 vapidKeys,
+		store:                     st,
+		webUI:                     ui,
+		piCommand:                 opts.PiCommand,
+		piSessionDir:              opts.PiSessionDir,
+		agents:                    make(map[string]*managedPi),
+		terminals:                 make(map[uint8]*terminal.Session),
+		terminalSlotsByID:         make(map[string]uint8),
+		downloadTokens:            make(map[string]downloadTokenEntry),
+		setupSnapshots:            make(map[string]*setupSnapshot),
+		workspaceScripts:          make(map[string]*workspaceScript),
+		scriptPorts:               newServicePortAllocator(),
+		agentLoads:                make(map[string]*agentLoad),
+		lifecycleMutations:        make(map[string]int),
+		terminalUnsubscribers:     make(map[frameSink]map[string][]func()),
+		terminalDelivered:         make(map[frameSink]map[string]int64),
+		idempotentAgents:          make(map[string]string),
+		fileSubs:                  make(map[string]fileSubscription),
+		diffSubs:                  make(map[string]diffSubscription),
+		connections:               make(map[frameSink]bool),
+		timelineViews:             make(map[frameSink]map[string]bool),
+		connectionPresence:        make(map[frameSink]attention.ConnectionPresence),
+		directorySyncSinks:        make(map[frameSink]bool),
+		pollStop:                  make(chan struct{}),
+		gitInvalidations:          newGitInvalidationQueue(),
+		gitRefs:                   newGitRefProbe(),
+		diffEngine:                gitdiff.New(),
+		skillsQueue:               newSerialQueue(),
+		startProviderSession:      providers.StartProviderSession,
+		accountUsageReports:       make(map[string][]providers.AccountUsage),
 	}
 	srv.update = NewUpdateCore(ver, srv.updateExecutablePath)
 	// BYSPACE_HOSTNAMES / BYSPACE_ALLOWED_HOSTS accept a comma-separated allow-list, and
@@ -2017,10 +2017,19 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		s.handleAgentPermissionResponse(ctx, sink, raw)
 
 	case "provider.usage.list.request":
+		var usageRequest struct {
+			SourceID string `json:"sourceId"`
+			Refresh  bool   `json:"refresh"`
+		}
+		if err := json.Unmarshal(raw, &usageRequest); err != nil {
+			return
+		}
+		// Refresh is always scoped. An unscoped read must never start every provider.
+		refresh := usageRequest.Refresh && usageRequest.SourceID != ""
 		_ = sendSessionMsg(ctx, sink, "provider.usage.list.response", map[string]any{
 			"requestId": base.RequestID,
 			"fetchedAt": time.Now().UTC().Format(time.RFC3339Nano),
-			"providers": s.listProviderAccountUsage(ctx),
+			"providers": s.providerAccountUsage(ctx, usageRequest.SourceID, refresh),
 		})
 
 	case "provider.acp.get_onboarding_prompt.request":

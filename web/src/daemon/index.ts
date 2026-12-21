@@ -592,7 +592,7 @@ export function createBySpaceApi(daemonConnection: DaemonConnection): BySpaceApi
       waitForReady: (options) => waitForProvidersReady(daemonConnection, options),
       refresh: (options) => daemonConnection.refreshProvidersSnapshot(options),
       diagnostic: (provider, options) => daemonConnection.getProviderDiagnostic(provider, options),
-      accountUsage: (requestId) => daemonConnection.listProviderAccountUsage(requestId),
+      accountUsage: (requestId) => daemonConnection.listProviderAccountUsage({ requestId }),
       subscribe: (handler) =>
         daemonConnection.on("providers_snapshot_update", (message) => {
           handler(message.payload);
