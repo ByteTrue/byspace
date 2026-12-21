@@ -127,8 +127,10 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 	}
 	rec = old.recordSnapshot()
 	history.Previous[len(history.Previous)-1].Persistence = rec.Persistence
+	// Provider methods take native session locks; never acquire them under Server.mu.
+	sourceBusy := old.session.Status() == "running" || len(old.session.PendingPermissions()) > 0
 	s.mu.Lock()
-	if s.agents[id] != old || old.settlingTurns != 0 || old.closing.Load() || old.session.Status() == "running" || len(old.session.PendingPermissions()) > 0 {
+	if s.agents[id] != old || old.settlingTurns != 0 || old.closing.Load() || sourceBusy {
 		s.mu.Unlock()
 		return fail(errors.New("agent changed during provider preparation; retry the switch"))
 	}
@@ -144,8 +146,15 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 		return fail(fmt.Errorf("save provider switch: %w", err))
 	}
 	if err = old.closeSession(); err != nil {
+		// Close can report a cleanup error after destroying the native runtime.
+		// Never revive that object: keep the original handle for an explicit resume.
+		s.mu.Lock()
+		if s.agents[id] == old {
+			delete(s.agents, id)
+		}
+		rec.LastStatus = "closed"
 		rollbackErr := s.store.UpsertAgent(rec)
-		old.closing.Store(false)
+		s.mu.Unlock()
 		return fail(errors.Join(fmt.Errorf("close previous provider: %w", err), rollbackErr))
 	}
 	s.mu.Lock()
@@ -153,6 +162,7 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 	s.mu.Unlock()
 	next, err := s.registerAgentSession(target, sess)
 	if err != nil {
+		rec.LastStatus = "closed"
 		return fail(errors.Join(err, s.store.UpsertAgent(rec)))
 	}
 	keep = true

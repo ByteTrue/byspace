@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"unicode/utf8"
 )
 
 type chatHistoryKey struct{}
@@ -23,12 +24,27 @@ func ChatHistoryText(ctx context.Context) string {
 		return ""
 	}
 	quoted, _ := json.Marshal(history)
-	const budget = 24000
-	for len(chatHistoryStart)+len(quoted)+len(chatHistoryEnd)+2 > budget {
-		excess := len(chatHistoryStart) + len(quoted) + len(chatHistoryEnd) + 2 - budget
-		history = history[:max(0, len(history)-excess)]
-		history = strings.ToValidUTF8(history, "")
-		quoted, _ = json.Marshal(history)
+	const budget = 24000 - len(chatHistoryStart) - len(chatHistoryEnd) - 2
+	if len(quoted) > budget {
+		// Fit the encoded suffix, not the source bytes: JSON escapes can expand
+		// a newline or quote, and trimming the end discards the newest request.
+		quotedTail := func(offset int) []byte {
+			for offset < len(history) && !utf8.RuneStart(history[offset]) {
+				offset++
+			}
+			encoded, _ := json.Marshal("[Earlier history omitted]\n" + history[offset:])
+			return encoded
+		}
+		low, high := 0, len(history)
+		for low < high {
+			middle := low + (high-low)/2
+			if len(quotedTail(middle)) > budget {
+				low = middle + 1
+			} else {
+				high = middle
+			}
+		}
+		quoted = quotedTail(low)
 	}
 	return chatHistoryStart + string(quoted) + chatHistoryEnd + "\n\n"
 }
