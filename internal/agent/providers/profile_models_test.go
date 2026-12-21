@@ -121,7 +121,10 @@ func TestConfiguredOMPAndMuseKeepTheirNativeProtocols(t *testing.T) {
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			cfg := map[string]any{"extends": tc.id, "label": tc.id, "command": tc.command}
-			spec, argv := ProviderSpecForLaunch(tc.id, cfg)
+			spec, argv, commandErr := ProviderSpecForLaunch(tc.id, cfg)
+			if commandErr != nil {
+				t.Fatal(commandErr)
+			}
 			if spec.Protocol != tc.protocol {
 				t.Fatalf("protocol = %q, want %q", spec.Protocol, tc.protocol)
 			}
@@ -225,7 +228,10 @@ func TestBuildSnapshotEntriesDiscoversConfiguredOMPModels(t *testing.T) {
 func TestProviderSpecForLaunchKeepsCommandTail(t *testing.T) {
 	cfg := map[string]any{"extends": "pi", "command": []any{"node", "/tmp/fake-pi.mjs"}}
 
-	_, argv := ProviderSpecForLaunch("diagnostic", cfg)
+	_, argv, commandErr := ProviderSpecForLaunch("diagnostic", cfg)
+	if commandErr != nil {
+		t.Fatal(commandErr)
+	}
 
 	// Only the interpreter was kept before, so the provider started `node` with pi's flags and exited.
 	if len(argv) != 2 || argv[1] != "/tmp/fake-pi.mjs" {
@@ -234,13 +240,16 @@ func TestProviderSpecForLaunchKeepsCommandTail(t *testing.T) {
 }
 
 func TestResolveProviderLaunchUsesAliasProtocolAndConfiguredCommand(t *testing.T) {
-	spec, command, argv := resolveProviderLaunch(LaunchConfig{
+	spec, command, argv, commandErr := resolveProviderLaunch(LaunchConfig{
 		Provider: "codex-alias",
 		ProviderConfig: map[string]any{
 			"extends": "codex",
 			"command": []any{"node", "/tmp/fake-codex.mjs"},
 		},
 	})
+	if commandErr != nil {
+		t.Fatal(commandErr)
+	}
 	if spec.Protocol != "codex-rpc" || len(argv) != 2 || argv[0] != "node" || argv[1] != "/tmp/fake-codex.mjs" {
 		t.Fatalf("protocol=%q command=%q argv=%v", spec.Protocol, command, argv)
 	}

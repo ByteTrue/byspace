@@ -127,7 +127,10 @@ func parseOMPAccountUsage(raw []byte) (AccountUsage, error) {
 }
 
 func fetchOMPAccountUsage(ctx context.Context, cfg LaunchConfig) (AccountUsage, error) {
-	spec, command, argv := resolveProviderLaunch(cfg)
+	spec, command, argv, err := resolveProviderLaunch(cfg)
+	if err != nil {
+		return AccountUsage{}, err
+	}
 	if spec.ID != "omp" {
 		return AccountUsage{}, fmt.Errorf("account usage is not supported for %q", spec.ID)
 	}
@@ -157,7 +160,10 @@ func fetchOMPAccountUsage(ctx context.Context, cfg LaunchConfig) (AccountUsage, 
 }
 
 func fetchMuseAccountUsage(ctx context.Context, cfg LaunchConfig) (AccountUsage, error) {
-	spec, command, argv := resolveProviderLaunch(cfg)
+	spec, command, argv, err := resolveProviderLaunch(cfg)
+	if err != nil {
+		return AccountUsage{}, err
+	}
 	if spec.ID != "muse" {
 		return AccountUsage{}, fmt.Errorf("account usage is not supported for %q", spec.ID)
 	}
@@ -223,6 +229,9 @@ func fetchMuseAccountUsage(ctx context.Context, cfg LaunchConfig) (AccountUsage,
 
 // FetchAccountUsage obtains account quota through the provider's native usage interface.
 func FetchAccountUsage(ctx context.Context, cfg LaunchConfig) (AccountUsage, error) {
+	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
+		return AccountUsage{}, err
+	}
 	switch ResolveProviderSpecWithConfig(cfg.Provider, cfg.ProviderConfig).Protocol {
 	case "omp-rpc":
 		return fetchOMPAccountUsage(ctx, cfg)

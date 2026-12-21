@@ -1,12 +1,16 @@
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { existsSync } from "node:fs";
-import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, readFile, rm } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { goDaemonBinary } from "./daemon-binary";
 import { killProcessTree } from "./spawn-node";
-import type { WorkerDaemonConfig } from "./worker-provider-config";
+import {
+  validateWorkerProviderCommands,
+  writeWorkerDaemonConfig,
+  type WorkerDaemonConfig,
+} from "./worker-provider-config";
 
 // The daemon under test is the Go single binary (internal/, cmd/byspace). The Node daemon
 // lived in packages/server and is archived; specs, routes and the wire protocol are
@@ -48,36 +52,36 @@ export async function writeIsolatedDaemonConfig(
   byspaceHome: string,
   options: IsolatedHostDaemonOptions,
 ): Promise<void> {
-  if (!options.mutableRelay && !options.daemonConfig) return;
-  const endpoint =
-    options.mutableRelay?.endpoint ??
-    (process.env.E2E_RELAY_PORT ? `127.0.0.1:${process.env.E2E_RELAY_PORT}` : "127.0.0.1:9");
   const configPath = path.join(byspaceHome, "config.json");
   const existing: WorkerDaemonConfig & { daemon?: Record<string, unknown> } = existsSync(configPath)
     ? JSON.parse(await readFile(configPath, "utf8"))
     : {};
-  await writeFile(
-    configPath,
-    `${JSON.stringify({
-      ...existing,
-      version: 1,
-      daemon: {
-        ...existing.daemon,
-        ...(options.mutableRelay
-          ? {
-              relay: {
-                enabled: options.mutableRelay.enabled,
-                endpoint,
-                publicEndpoint: endpoint,
-                useTls: false,
-                publicUseTls: false,
-              },
-            }
-          : {}),
-        ...options.daemonConfig,
-      },
-    })}\n`,
-  );
+  if (!options.mutableRelay && !options.daemonConfig) {
+    validateWorkerProviderCommands(existing);
+    return;
+  }
+  const endpoint =
+    options.mutableRelay?.endpoint ??
+    (process.env.E2E_RELAY_PORT ? `127.0.0.1:${process.env.E2E_RELAY_PORT}` : "127.0.0.1:9");
+  await writeWorkerDaemonConfig(byspaceHome, {
+    ...existing,
+    version: 1,
+    daemon: {
+      ...existing.daemon,
+      ...(options.mutableRelay
+        ? {
+            relay: {
+              enabled: options.mutableRelay.enabled,
+              endpoint,
+              publicEndpoint: endpoint,
+              useTls: false,
+              publicUseTls: false,
+            },
+          }
+        : {}),
+      ...options.daemonConfig,
+    },
+  });
 }
 
 async function getAvailablePort(): Promise<number> {
@@ -137,7 +141,15 @@ export async function startIsolatedHostDaemon(
 ): Promise<IsolatedHostDaemon> {
   const primaryPort = Number(process.env.E2E_DAEMON_PORT ?? 0);
   let port = await getAvailablePort();
-  while (port === 6767 || port === 6777 || port === primaryPort) port = await getAvailablePort();
+  while (
+    port === 6767 ||
+    port === 6777 ||
+    port === 6778 ||
+    port === 61680 ||
+    port === primaryPort
+  ) {
+    port = await getAvailablePort();
+  }
 
   const webPort = process.env.E2E_WEB_PORT;
   if (!webPort) throw new Error("E2E_WEB_PORT is required to start an isolated host daemon");
