@@ -40,9 +40,13 @@ func museQuotaOwner(cfg LaunchConfig, command string, args []string) string {
 }
 
 func (s *MuseSession) ReadAccountUsage(ctx context.Context, cfg LaunchConfig) (AccountUsage, bool, error) {
-	_, command, argv, err := resolveProviderLaunch(cfg)
+	_, command, argv, err := ProviderCommandForLaunch(cfg)
 	if err != nil {
 		return AccountUsage{}, false, err
+	}
+	// Ownership inspection must not probe a replacement command before it is matched.
+	if resolved := execres.LookupEnv(command, cfg.Env); resolved != "" {
+		command = resolved
 	}
 	owner := museQuotaOwner(cfg, command, argv[min(1, len(argv)):])
 	s.mu.Lock()
