@@ -21,6 +21,9 @@ func BuildProviderDiagnostic(ctx context.Context, providerID, piCommandOverride 
 	if id == "" {
 		id = "pi"
 	}
+	if isAgy(id) {
+		return agyDiagnostic(ctx, id, cfg)
+	}
 	spec := ResolveProviderSpecWithConfig(id, cfg)
 	command := strings.TrimSpace(spec.Binary)
 	// Mirror the launch order: an explicit Pi override beats the environment, and a
