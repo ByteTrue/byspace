@@ -433,7 +433,10 @@ func (s *Server) listNativeProviderSessions(ctx context.Context, provider, cwd s
 	}
 	providerConfig := s.providerConfigFor(provider)
 	cfg := providers.LaunchConfig{Provider: provider, ProviderConfig: providerConfig, Cwd: cwd, Env: s.agentEnv(store.AgentRecord{Provider: provider}), HomeDir: s.homeDir}
-	_, command, argv := providers.ResolveProviderLaunch(cfg)
+	_, command, argv, err := providers.ResolveProviderLaunch(cfg)
+	if err != nil {
+		return nil, err
+	}
 	args := argv[min(1, len(argv)):]
 	switch spec.Protocol {
 	case "pi-rpc":

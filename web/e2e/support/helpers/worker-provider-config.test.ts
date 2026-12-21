@@ -5,6 +5,43 @@ import { describe, expect, it } from "vitest";
 import { configureWorkerProviders, isolateWorkerProviders } from "./worker-provider-config";
 
 describe("ordinary worker provider isolation", () => {
+  it.each([true, false])(
+    "rejects malformed explicit commands before writing or starting a worker (isolate=%s)",
+    async (isolate) => {
+      const home = await mkdtemp(path.join(tmpdir(), "byspace-invalid-worker-"));
+      try {
+        const original = JSON.stringify({
+          agents: {
+            providers: { "fixture-301": { command: ["synthetic-301", "private-argument", ""] } },
+          },
+        });
+        await writeFile(path.join(home, "config.json"), original);
+        await expect(configureWorkerProviders(home, isolate)).rejects.toThrow(
+          "providers.fixture-301.command[2]",
+        );
+        expect(await readFile(path.join(home, "config.json"), "utf8")).toBe(original);
+      } finally {
+        await rm(home, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each([
+    { command: [] },
+    { command: "" },
+    { command: ["synthetic-301", " "] },
+    { command: ["synthetic-301", 3] },
+    { command: ["synthetic-301", "private\0argument"] },
+    { command: false },
+  ])("rejects malformed command shape %#", ({ command }) => {
+    expect(() =>
+      isolateWorkerProviders(
+        { agents: { providers: { "fixture-301": { command } } } },
+        path.resolve("fixture-home"),
+      ),
+    ).toThrow("providers.fixture-301.command");
+  });
+
   it("persists default isolation before the worker starts a daemon", async () => {
     const home = await mkdtemp(path.join(tmpdir(), "byspace-worker-providers-"));
     try {

@@ -36,7 +36,10 @@ func (s *Server) sessionProvider(id string) (providers.ProviderSpec, error) {
 			}
 		}
 	}
-	spec, argv := providers.ProviderSpecForLaunch(id, cfg)
+	spec, argv, err := providers.ProviderSpecForLaunch(id, cfg)
+	if err != nil {
+		return spec, err
+	}
 	if spec.Protocol == "acp" && (len(argv) == 0 || strings.TrimSpace(argv[0]) == "") {
 		return providers.ProviderSpec{}, fmt.Errorf("provider %q needs a configured command", id)
 	}

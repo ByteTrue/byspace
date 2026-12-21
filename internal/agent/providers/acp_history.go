@@ -13,6 +13,9 @@ import (
 )
 
 func ListACPSessions(ctx context.Context, cfg LaunchConfig, spec ProviderSpec, command, cwd string, limit int) ([]sdk.ImportableSession, error) {
+	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
+		return nil, err
+	}
 	if limit <= 0 {
 		limit = 50
 	}

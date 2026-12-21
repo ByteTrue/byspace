@@ -13,7 +13,10 @@ import (
 // CheckLaunchAvailability runs only the selected launcher's version command. It does
 // not start a session, discover models, or fall back from an explicit command.
 func CheckLaunchAvailability(ctx context.Context, cfg LaunchConfig) error {
-	spec, command, argv := ProviderCommandForLaunch(cfg)
+	spec, command, argv, err := ProviderCommandForLaunch(cfg)
+	if err != nil {
+		return err
+	}
 	switch spec.Protocol {
 	case "pi-rpc", "codex-rpc", "claude-stream", "acp", "omp-rpc", "msp", "opencode-http":
 	default:

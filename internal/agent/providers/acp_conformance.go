@@ -111,7 +111,7 @@ func RunACPConformance(ctx context.Context, providerID string, providerConfig ma
 	}
 	defer os.RemoveAll(cwd)
 
-	spec, _ := ProviderSpecForLaunch(providerID, providerConfig)
+	spec := ResolveProviderSpecWithConfig(providerID, providerConfig)
 	launch := func(ctx context.Context, sessionHandle string) (*ACPSession, error) {
 		return startACPSession(ctx, LaunchConfig{
 			Provider: providerID, ProviderConfig: providerConfig, Cwd: cwd,

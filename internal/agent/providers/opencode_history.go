@@ -13,6 +13,9 @@ import (
 )
 
 func ListOpenCodeSessions(ctx context.Context, cfg LaunchConfig, command, cwd string, limit int, commandArgs ...string) ([]sdk.ImportableSession, error) {
+	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
+		return nil, err
+	}
 	if limit <= 0 {
 		limit = 50
 	}
