@@ -482,13 +482,15 @@ type Server struct {
 	providerCatalogSeq       uint64
 	providerCatalogPublished map[string]uint64
 	providerCatalogFloor     uint64
-	// Full warmups reserve a scope; targeted refreshes reserve just their provider. Invalidation
-	// wakes waiters and detaches retired reservations without waiting for obsolete probes.
+	// The scope marker deduplicates warmup scheduling only; all probes reserve their provider.
+	// Invalidation wakes waiters and detaches retired reservations without waiting for old probes.
 	providerCatalogRefreshing         map[string]chan struct{}
 	providerCatalogProviderRefreshing map[string]map[string]chan struct{}
 	providerCatalogInvalidated        chan struct{}
-	// providerCatalogProbeTimeout shortens a probe attempt in tests; zero uses the 30s default.
+	// providerCatalogProbeTimeout bounds each admitted provider probe; zero uses the 30s default.
 	providerCatalogProbeTimeout time.Duration
+	providerCatalogProbes       providerCatalogProbeState
+	providerCatalogDirectories  providerCatalogDirectoryState
 	// providerCatalogBuilder is an explicit probe seam for lifecycle tests; production uses the
 	// provider registry builder directly. providerCatalogWaitStarted synchronizes the single-flight
 	// test with the wait branch, so its concurrency assertion needs no timing window.
@@ -3788,7 +3790,7 @@ func (s *Server) chiefDreamToolPolicy(rec store.AgentRecord) *pi.ToolPolicy {
 	if rec.Labels[agentlabels.ChiefDreamSessionLabel] != "true" {
 		return nil
 	}
-	spec, _ := providers.ProviderSpecForLaunch(rec.Provider, s.providerConfigFor(rec.Provider))
+	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, s.providerConfigFor(rec.Provider))
 	if spec.Protocol != "pi-rpc" {
 		return nil
 	}
@@ -3884,7 +3886,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			sess.SeedTimeline(restored)
 		}
 	}
-	sessionProviderSpec, _ := providers.ProviderSpecForLaunch(rec.Provider, providerConfig)
+	sessionProviderSpec := providers.ResolveProviderSpecWithConfig(rec.Provider, providerConfig)
 	if sessionPath != "" && (sessionProviderSpec.Protocol == "codex-rpc" || sessionProviderSpec.Protocol == "opencode-http" || sessionProviderSpec.Protocol == "omp-rpc") {
 		loader, ok := sess.(interface {
 			LoadNativeHistory(context.Context) error

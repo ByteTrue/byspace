@@ -21,7 +21,13 @@ func BuildProviderDiagnostic(ctx context.Context, providerID, piCommandOverride 
 	if id == "" {
 		id = "pi"
 	}
-	spec := ResolveProviderSpecWithConfig(id, cfg)
+	spec, _, err := ProviderSpecForLaunch(id, cfg)
+	if err != nil {
+		return err.Error()
+	}
+	if isAntigravity(id) {
+		return agyDiagnostic(ctx, id, cfg)
+	}
 	command := strings.TrimSpace(spec.Binary)
 	// Mirror the launch order: an explicit Pi override beats the environment, and a
 	// <PROVIDER>_COMMAND environment variable beats the config/default binary.

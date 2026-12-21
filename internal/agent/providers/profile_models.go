@@ -1,7 +1,10 @@
 package providers
 
 import (
+	"fmt"
 	"strings"
+
+	"github.com/ByteTrue/byspace/internal/providercommand"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
@@ -47,44 +50,9 @@ func configBoolField(cfg map[string]any, key string, fallback bool) bool {
 	return value
 }
 
-// configCommandArgv returns the argv a provider override's `command` names.
-//
-// The protocol declares `command` as a non-empty string array whose first element is the binary
-// and whose remaining elements are arguments. Reading only the first element dropped the script a
-// test fixture passes (`[node, fake-pi-rpc.mjs]`), which then made the provider start `node` with
-// pi's flags and exit immediately.
-func configCommandArgv(cfg map[string]any) []string {
-	if cfg == nil {
-		return nil
-	}
-	switch command := cfg["command"].(type) {
-	case []any:
-		out := make([]string, 0, len(command))
-		for _, entry := range command {
-			text, ok := entry.(string)
-			if !ok || strings.TrimSpace(text) == "" {
-				return nil
-			}
-			out = append(out, strings.TrimSpace(text))
-		}
-		return out
-	case []string:
-		out := make([]string, 0, len(command))
-		for _, entry := range command {
-			if strings.TrimSpace(entry) == "" {
-				return nil
-			}
-			out = append(out, strings.TrimSpace(entry))
-		}
-		return out
-	case string:
-		// Older configs wrote `command` as a bare path; the protocol now requires an array, but a
-		// saved string should still launch rather than silently fall back to the provider's binary.
-		if trimmed := strings.TrimSpace(command); trimmed != "" {
-			return []string{trimmed}
-		}
-	}
-	return nil
+// configCommandArgv validates before any caller can select an ambient launcher.
+func configCommandArgv(cfg map[string]any) ([]string, error) {
+	return providercommand.Parse(cfg["command"])
 }
 
 // catalogModelsFromConfig parses a `models` or `additionalModels` array.
@@ -283,7 +251,7 @@ func applySpecOverrides(spec ProviderSpec, providerID string, cfg map[string]any
 	if description := configStringField(cfg, "description"); description != "" {
 		spec.Description = description
 	}
-	if argv := configCommandArgv(cfg); len(argv) > 0 {
+	if argv, err := configCommandArgv(cfg); err == nil && len(argv) > 0 {
 		spec.Binary = argv[0]
 		// An ACP provider's command names the exact argv that starts its stdio agent
 		// (`hermes acp`, `npx -y pkg --acp`). The generic ACP spec defaults to `--acp`, which is
@@ -301,11 +269,14 @@ func applySpecOverrides(spec ProviderSpec, providerID string, cfg map[string]any
 // The returned argv is the full launch command including the binary, because a profile's command
 // may be `[interpreter, script]` and the script is not an optional extra — passing only the
 // interpreter made such a provider start the wrong program with pi's flags.
-func ProviderSpecForLaunch(providerID string, cfg map[string]any) (ProviderSpec, []string) {
+func ProviderSpecForLaunch(providerID string, cfg map[string]any) (ProviderSpec, []string, error) {
 	spec := ResolveProviderSpecWithConfig(providerID, cfg)
-	argv := configCommandArgv(cfg)
+	argv, err := configCommandArgv(cfg)
+	if err != nil {
+		return spec, nil, fmt.Errorf("providers.%s.%w", providerID, err)
+	}
 	spec.Models = MergeProviderModels(spec.ID, cfg, spec.Models)
-	return spec, argv
+	return spec, argv, nil
 }
 
 // IsConfiguredProvider reports whether the daemon config declares this provider id.

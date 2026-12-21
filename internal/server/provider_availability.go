@@ -92,7 +92,10 @@ func (s *Server) getProviderAvailability(ctx context.Context, id string, config 
 			launch.Env = setEnv(launch.Env, key, text)
 		}
 	}
-	spec, command, argv := providers.ProviderCommandForLaunch(launch)
+	spec, command, argv, err := providers.ProviderCommandForLaunch(launch)
+	if err != nil {
+		return unavailable(err)
+	}
 	encoded, _ := json.Marshal([]any{spec.Protocol, command, argv, cfg, providerBinaryIdentity(command)})
 	identity := string(encoded)
 	state := &s.providerAvailability

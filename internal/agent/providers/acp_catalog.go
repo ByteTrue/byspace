@@ -34,7 +34,7 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 		}
 		cwd = home
 	}
-	spec, _ := ProviderSpecForLaunch(providerID, providerConfig)
+	spec := ResolveProviderSpecWithConfig(providerID, providerConfig)
 	session, err := startACPSession(ctx, LaunchConfig{
 		Provider: providerID, ProviderConfig: providerConfig, Cwd: cwd,
 		Env: acpCatalogEnvironment(providerConfig),
@@ -55,9 +55,12 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 	currentThinking := session.thinking
 	nativeModels := append([]sdk.Model(nil), session.nativeModels...)
 	modelOption := acpOption(session.configOptions, "model")
-	perModelThinking := acpPerModelThinking(providerID) && modelOption.hasChoices
+	modelChoices := session.modelChoicesLocked()
+	// Kimi's sole model already has session options; its setter may not exist.
+	probeModels := providerID != "kimi" || len(modelChoices) > 1
+	perModelThinking := acpPerModelThinking(providerID) && modelOption.hasChoices && probeModels
 	originalOptions := append([]any(nil), session.configOptions...)
-	for _, choice := range session.modelChoicesLocked() {
+	for _, choice := range modelChoices {
 		catalog.Models = append(catalog.Models, sdk.CatalogModel{
 			ID: choice.ID, Label: choice.Label, Description: choice.Description, Provider: providerID,
 			IsDefault:    choice.ID == defaultModelID || defaultModelID == "" && len(catalog.Models) == 0,
@@ -95,9 +98,21 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 	if perModelThinking {
 		for i := range catalog.Models {
 			model := &catalog.Models[i]
-			if model.ID != defaultModelID {
+			session.mu.Lock()
+			selectedModelID := acpOption(session.configOptions, "model").current
+			session.mu.Unlock()
+			if providerID == "kimi" || model.ID != selectedModelID {
 				if _, err := session.SetModel(ctx, providerID, model.ID); err != nil {
-					return ProviderCatalog{}, fmt.Errorf("discover thinking options for model %q: %w", model.ID, err)
+					interrupted := ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+					if providerID != "kimi" || interrupted {
+						return ProviderCatalog{}, fmt.Errorf("discover thinking options for model %q: %w", model.ID, err)
+					}
+					// Only the opening model's options were observed before the rejected probe.
+					// Other rejected models stay selectable without borrowing a sibling's effort.
+					if model.ID == defaultModelID {
+						model.ThinkingOptions, model.DefaultThinkingOptionID = acpThinkingOptions(thinkingChoices, currentThinking)
+					}
+					continue
 				}
 			}
 			session.mu.Lock()
@@ -105,6 +120,16 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 			current := acpOption(session.configOptions, "thought_level").current
 			session.mu.Unlock()
 			model.ThinkingOptions, model.DefaultThinkingOptionID = acpThinkingOptions(choices, current)
+		}
+		if isAntigravity(providerID) && defaultModelID != "" {
+			session.mu.Lock()
+			selectedModelID := acpOption(session.configOptions, "model").current
+			session.mu.Unlock()
+			if selectedModelID != defaultModelID {
+				if _, err := session.SetModel(ctx, providerID, defaultModelID); err != nil {
+					return ProviderCatalog{}, fmt.Errorf("restore opening model %q: %w", defaultModelID, err)
+				}
+			}
 		}
 	}
 	if providerID == "cursor" {
@@ -116,6 +141,9 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 		} else {
 			catalog.Error = "Cursor model catalog returned no models. Check that the Cursor CLI is installed and signed in."
 		}
+	}
+	if isAntigravity(providerID) {
+		catalog.Modes = agyModes(catalog.Modes)
 	}
 	if providerID == "goose" {
 		catalog = session.gooseCatalog(ctx, catalog)
@@ -171,7 +199,7 @@ func mapCursorACPModels(entries []any, defaultModelID string) []sdk.CatalogModel
 
 func acpFeaturesForProvider(providerID string, options []any) []FeatureDefinition {
 	features := []FeatureDefinition{}
-	if providerID != "copilot" && providerID != "cursor" && providerID != "hermes" {
+	if providerID != "copilot" && providerID != "cursor" && providerID != "hermes" && !isAntigravity(providerID) {
 		features = append(features, FeatureDefinition{
 			ID: acpAutoAcceptFeatureID, Label: "Auto Accept",
 			Description: "Automatically approves ACP permission prompts.", Kind: "toggle", DefaultValue: false,

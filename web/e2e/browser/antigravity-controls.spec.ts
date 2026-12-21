@@ -1,3 +1,4 @@
+import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   agentProfileRow,
@@ -19,20 +20,49 @@ import {
 import { getServerId } from "../support/helpers/server-id";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
 import { clickNewChat, gotoWorkspace } from "../support/helpers/launcher";
+import { choosePermissionAction, waitForPermissionPrompt } from "../support/helpers/permissions";
 import { seedWorkspace } from "../support/helpers/seed-connection";
 import {
   submitDraftAgent,
   waitForDraftComposer,
 } from "../support/helpers/command-center-agent-controls";
 
+// Catalog discovery, profile editing, and workspace cleanup all cross the real daemon.
+// Keep the full flow budget separate from the short per-action failure deadlines.
+test.describe.configure({ timeout: 180_000 });
+
+function fixtureCommand(scenario: string): string[] {
+  const command = [
+    process.execPath,
+    path.resolve(import.meta.dirname, "../fixtures/antigravity-controls.mjs"),
+    scenario,
+    "acp",
+  ];
+  expect(command.every((argument) => argument.trim().length > 0)).toBe(true);
+  for (const file of command.slice(0, 2)) {
+    expect(path.isAbsolute(file)).toBe(true);
+    expect(statSync(file).isFile()).toBe(true);
+  }
+  return command;
+}
+
+// Validate before even constructing worker config, not just before Add Provider saves it.
+const controlledCommand = fixtureCommand("ok");
+const fixtureHome = path.resolve(import.meta.dirname, "../../../.dev/antigravity-controls-home");
+mkdirSync(fixtureHome, { recursive: true });
+
 // These must be disabled before the worker spawns: discovery otherwise probes installed CLIs.
 test.use({
   actionTimeout: 15_000,
+  e2eDaemonEnvironment: { HOME: fixtureHome, USERPROFILE: fixtureHome },
   e2eDaemonConfig: {
     version: 1,
     agents: {
       providers: Object.fromEntries(
-        ["claude", "codex", "opencode", "pi"].map((id) => [id, { enabled: false }]),
+        ["claude", "codex", "opencode", "pi"].map((id) => [
+          id,
+          { enabled: false, command: controlledCommand },
+        ]),
       ),
     },
   },
@@ -48,8 +78,7 @@ test.afterEach(async () => {
 });
 
 async function addAntigravity(page: Page, failure = ""): Promise<void> {
-  const command = [process.execPath, path.resolve("e2e/fixtures/antigravity-controls.mjs")];
-  if (failure) command.push(failure);
+  const command = fixtureCommand(failure || "ok");
   // Bind only the catalog's executable at the process boundary. Every response, discovery,
   // model change and prompt still traverses the real daemon and the native ACP subprocess.
   // Install this before navigation/add so the default `agy` binary can never be launched.
@@ -84,7 +113,88 @@ async function addAntigravity(page: Page, failure = ""): Promise<void> {
   await expect(page.getByRole("button", { name: "Remove Antigravity", exact: true })).toBeVisible({
     timeout: 30_000,
   });
-  await expect(page.getByRole("checkbox")).toHaveCount(6);
+  const connection = await connectToDaemon<DaemonConnection>({
+    connectionIdPrefix: "agy-fixture-check",
+  });
+  try {
+    const { config } = await connection.getDaemonConfig();
+    expect(config.providers?.agy?.command).toEqual(command);
+    for (const id of ["claude", "codex", "opencode", "pi"]) {
+      expect(config.providers?.[id]?.enabled).toBe(false);
+      expect(config.providers?.[id]?.command).toEqual(controlledCommand);
+    }
+    writeFileSync(test.info().outputPath("fixture-command.json"), JSON.stringify(command, null, 2));
+  } finally {
+    await connection.close();
+  }
+  try {
+    await expect(page.getByRole("checkbox")).toHaveCount(6);
+  } catch (error) {
+    await test.info().attach("catalog-before-cleanup", {
+      body: await page.locator("body").ariaSnapshot(),
+      contentType: "text/plain",
+    });
+    throw error;
+  }
+  await page.screenshot({ path: test.info().outputPath("add-provider-catalog.png") });
+}
+
+for (const [scenario, opening] of [
+  ["default-middle", "claude-opus-5-5"],
+  ["default-last", "custom-high"],
+  ["default-no-effort", "gemini-pro-orchestrator-neon"],
+]) {
+  test(`Antigravity Add Provider picker keeps independent thinking with ${scenario}`, async ({
+    page,
+  }, testInfo) => {
+    test.setTimeout(180_000);
+    await addAntigravity(page, scenario);
+    const connection = await connectToDaemon<DaemonConnection>({
+      connectionIdPrefix: "selector-order",
+    });
+    try {
+      const catalog = await connection.listProviderModels("agy");
+      if (!catalog.models) throw new Error(`Fixture catalog failed: ${catalog.error}`);
+      expect(catalog.models.filter((model) => model.isDefault).map((model) => model.id)).toEqual([
+        opening,
+      ]);
+      const catalogPath = testInfo.outputPath("nonfirst-catalog.json");
+      writeFileSync(catalogPath, JSON.stringify(catalog, null, 2));
+      await testInfo.attach("nonfirst-catalog", {
+        path: catalogPath,
+        contentType: "application/json",
+      });
+    } finally {
+      await connection.close();
+    }
+    const workspace = await seedWorkspace({ repoPrefix: "antigravity-order-" });
+    try {
+      await gotoWorkspace(page, workspace.workspaceId);
+      await clickNewChat(page);
+      await waitForDraftComposer(page);
+      await openModels(page);
+      await page.getByTestId("model-provider-agy").click();
+      const picker = page.getByTestId("combobox-desktop-container");
+      await expect(picker.locator('[data-testid^="model-row-agy-"]')).toHaveCount(6);
+      await expect(picker).not.toContainText("Obsolete");
+      await page.screenshot({ path: testInfo.outputPath("nonfirst-canonical-picker.png") });
+      await page.keyboard.press("Escape");
+      await chooseModel(page, "gemini-pro-orchestrator-neon");
+      await expect(
+        page.getByTestId("agent-thinking-selector").filter({ visible: true }),
+      ).toHaveCount(0);
+      await page.screenshot({ path: testInfo.outputPath("nonfirst-no-effort.png") });
+      await chooseModel(page, "claude-opus-5-5");
+      await expectThinking(page, ["Low", "Medium", "High"]);
+      await chooseModel(page, "custom");
+      await expectThinking(page, ["Low", "High"]);
+      await chooseModel(page, "custom-high");
+      await expectThinking(page, ["Medium"]);
+      await page.screenshot({ path: testInfo.outputPath("nonfirst-genuine-suffix.png") });
+    } finally {
+      await workspace.cleanup();
+    }
+  });
 }
 
 async function openModels(page: Page): Promise<void> {
@@ -137,6 +247,77 @@ async function sendLivePrompt(page: Page, prompt: string, selection: string): Pr
   await expect(replies).toHaveCount(previousCount + 1, { timeout: 30_000 });
   await expect(replies.last()).toBeVisible();
 }
+
+async function selectMode(page: Page, label: string): Promise<void> {
+  await page
+    .getByRole("button", { name: /^Select agent mode \(/ })
+    .filter({ visible: true })
+    .click();
+  await page.getByTestId("combobox-desktop-container").getByText(label, { exact: true }).click();
+  await expect(
+    page
+      .getByRole("button", { name: `Select agent mode (${label})`, exact: true })
+      .filter({ visible: true }),
+  ).toBeVisible();
+}
+
+test("Antigravity starts in native default mode and reverses explicit full access", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(180_000);
+  await addAntigravity(page);
+  const workspace = await seedWorkspace({ repoPrefix: "antigravity-mode-" });
+  try {
+    await gotoWorkspace(page, workspace.workspaceId);
+    await clickNewChat(page);
+    await waitForDraftComposer(page);
+    await chooseModel(page, "gemini-4-neon");
+    const defaultControl = page
+      .getByRole("button", { name: "Select agent mode (Default)", exact: true })
+      .filter({ visible: true });
+    await expect(defaultControl).toBeVisible();
+    await submitDraftAgent(page, "Request fixture approval");
+    await waitForPermissionPrompt(page);
+    await page.screenshot({ path: testInfo.outputPath("native-default-approval.png") });
+    await choosePermissionAction(page, "Allow");
+    await expect(
+      page.getByText("Permission allowed; native mode default", { exact: true }),
+    ).toBeVisible();
+    await expect(defaultControl).toBeVisible();
+
+    await selectMode(page, "Full access");
+    await sendLivePrompt(
+      page,
+      "Request fixture approval",
+      "Permission allowed; native mode default",
+    );
+    await expect(page.getByTestId("permission-request-question")).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath("explicit-full-access.png") });
+
+    await selectMode(page, "Default");
+    const composer = page
+      .getByRole("textbox", { name: "Message agent...", exact: true })
+      .filter({ visible: true });
+    await composer.fill("Request fixture approval");
+    await composer.press("Enter");
+    await waitForPermissionPrompt(page);
+    await page.screenshot({ path: testInfo.outputPath("restored-default-approval.png") });
+    await choosePermissionAction(page, "Allow");
+    await expect(
+      page.getByText("Permission allowed; native mode default", { exact: true }),
+    ).toHaveCount(3);
+    await expect(defaultControl).toBeVisible();
+  } catch (error) {
+    await testInfo.attach("mode-before-cleanup", {
+      body: await page.locator("body").ariaSnapshot(),
+      contentType: "text/plain",
+    });
+    await page.screenshot({ path: testInfo.outputPath("mode-before-cleanup.png") });
+    throw error;
+  } finally {
+    await workspace.cleanup();
+  }
+});
 
 test("Antigravity catalog and draft expose canonical models and model-specific thinking", async ({
   page,
