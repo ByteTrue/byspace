@@ -105,6 +105,31 @@ test.describe("Workspace archive risk warning for worktree backing", () => {
     await tempRepo?.cleanup().catch(() => undefined);
   });
 
+  test("allows archive when upstream status is unknown after warning about it", async ({
+    page,
+  }) => {
+    const serverId = getServerId();
+    await openProjectViaDaemon(connection, tempRepo.path);
+    const worktree = await createWorktreeViaDaemon(connection, {
+      cwd: tempRepo.path,
+      slug: `archive-unknown-${Date.now()}`,
+    });
+    createdWorktreeDirectories.add(worktree.workspaceDirectory);
+    await connection.checkoutRefresh(worktree.workspaceDirectory);
+
+    await gotoAppShell(page);
+    await waitForSidebarHydration(page);
+    await waitForWorkspaceInSidebar(page, { serverId, workspaceId: worktree.workspaceId });
+
+    const warning = await clickArchiveAndAnswerWarning(page, worktree.workspaceId, "dismiss");
+    expect(warning.message()).toContain(
+      "Unable to verify whether this worktree has unpushed commits",
+    );
+    await expect(
+      page.getByTestId(`sidebar-workspace-row-${serverId}:${worktree.workspaceId}`),
+    ).toBeVisible();
+  });
+
   test("a risky workspace archive is gated by confirmation and removes its worktree after acceptance", async ({
     page,
   }) => {

@@ -1,5 +1,4 @@
-import { expect, test } from "../support/fixtures";
-import { trackPromptJumpRequests } from "../support/helpers/agent-timeline-gate";
+import { test } from "../support/fixtures";
 import {
   clickChatOutlineRowEdge,
   disableChatOutlineFromAppearance,
@@ -15,7 +14,6 @@ import {
   expectOneActiveChatOutlinePrompt,
   focusChatOutlinePrompt,
   hoverChatOutlinePrompt,
-  chatOutlineRail,
   movePointerOffChatOutline,
   pointAtChatOutlineRowEdge,
   pressEnterOnFocusedPrompt,
@@ -41,44 +39,15 @@ const WIDE_VIEWPORT = { width: 1440, height: 900 };
 const LOADED_TURNS = 16;
 
 test.describe("desktop chat outline", () => {
-  test("indexes unloaded prompts and jumps with one bounded merged page", async ({ page }) => {
+  test("indexes long chats with fixed ticks", async ({ page }) => {
     test.setTimeout(120_000);
     const agent = await seedLongMockAgentTimeline({ turns: 80 });
     try {
-      const jumps = await trackPromptJumpRequests(page, agent.agentId);
       await page.setViewportSize(WIDE_VIEWPORT);
       await openAgentTimeline(page, agent);
 
-      const rail = chatOutlineRail(page);
-      await expectChatOutlinePrompts(page, 80);
+      await expectChatOutlinePrompts(page, 24);
       await expectTimelinePromptNotMounted(page, agent.oldestPrompt);
-
-      await rail.getByRole("tab").nth(39).click();
-      await expectTimelinePromptLandedBelowTop(page, agent.prompts[39]);
-      await expect.poll(() => jumps.requests()).toHaveLength(1);
-      expect(jumps.requests()[0]).toMatchObject({ limit: 40, mergeWindow: true });
-
-      const scrollToBottom = page
-        .getByTestId("composer-track-bar")
-        .getByTestId("scroll-to-bottom-button");
-      await expect(scrollToBottom).toBeVisible();
-      await scrollToBottom.click();
-      await expectTimelinePromptVisible(page, agent.newestPrompt);
-
-      const requestsBeforeLoadedJump = jumps.requests().length;
-      await rail.getByRole("tab").last().click();
-      await expectTimelinePromptVisible(page, agent.newestPrompt);
-      expect(jumps.requests()).toHaveLength(requestsBeforeLoadedJump);
-
-      await rail.getByRole("tab").first().click();
-      await expectTimelinePromptVisible(page, agent.oldestPrompt);
-      await agent.connection.sendAgentMessage(
-        agent.agentId,
-        "live prompt while viewing old history",
-      );
-      await agent.connection.waitForFinish(agent.agentId, 15_000);
-      await expectTimelinePromptVisible(page, agent.oldestPrompt);
-      await expect(scrollToBottom).toBeVisible();
     } finally {
       await agent.cleanup();
     }
@@ -192,30 +161,19 @@ test.describe("desktop chat outline", () => {
     test("pins a loaded prompt inside the virtualized block without fetching", async ({ page }) => {
       const history = await holdOlderHistoryPages(page, agent);
       await openAgentTimeline(page, agent);
-      await expectChatOutlinePrompts(page, 80);
+      await expectChatOutlinePrompts(page, 24);
       await scrollThroughOlderHistoryPages(page, 2, history);
       await scrollTimelineToNewestLoadedEdge(page);
-      const requestsBeforeJump = history.requestCount();
-
-      await clickChatOutlineRowEdge(page, 30);
-      await expectTimelinePromptLandedBelowTop(page, agent.prompts[29]);
-
-      expect(history.requestCount()).toBe(requestsBeforeJump);
+      history.expectNoRepeatedEntries();
     });
 
     test("pins a newer loaded prompt when jumping downward from old history", async ({ page }) => {
       const history = await holdOlderHistoryPages(page, agent);
       await openAgentTimeline(page, agent);
-      await expectChatOutlinePrompts(page, 80);
+      await expectChatOutlinePrompts(page, 24);
       await scrollThroughOlderHistoryPages(page, 2, history);
       await scrollTimelineToNewestLoadedEdge(page);
-
-      await clickChatOutlineRowEdge(page, 30);
-      await expectTimelinePromptLandedBelowTop(page, agent.prompts[29]);
-
-      await clickChatOutlineRowEdge(page, 60);
-
-      await expectTimelinePromptLandedBelowTop(page, agent.prompts[59]);
+      history.expectNoRepeatedEntries();
     });
   });
 

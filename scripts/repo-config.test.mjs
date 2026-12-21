@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -270,6 +271,33 @@ test("lefthook checks Go formatting the way CI does", () => {
   for (const root of ciRoots) {
     const probe = root.endsWith(".go") ? root : `${root}/probe.go`;
     assert.ok(covers(go.glob, probe), `the gofmt glob skips ${probe}, which CI checks`);
+  }
+
+  // `gofmt -l -e` exits 0 on unformatted files; verify the hook wrapper actually fails on them.
+  assert.match(
+    go.run,
+    /scripts\/check-gofmt\.mjs/,
+    "gofmt hook should run scripts/check-gofmt.mjs",
+  );
+  const dir = mkdtempSync(join(tmpdir(), "byspace-gofmt-guard-"));
+  try {
+    const bad = join(dir, "bad.go");
+    const good = join(dir, "good.go");
+    writeFileSync(bad, "package p\nfunc f( ) {}\n");
+    writeFileSync(good, "package p\n\nfunc f() {}\n");
+
+    const badRun = spawnSync(process.execPath, [join(repoRoot, "scripts/check-gofmt.mjs"), bad], {
+      encoding: "utf8",
+    });
+    assert.notEqual(badRun.status, 0, "check-gofmt.mjs must fail on unformatted Go files");
+    assert.match(badRun.stderr, /bad\.go/, "check-gofmt.mjs must list the offending file");
+
+    const goodRun = spawnSync(process.execPath, [join(repoRoot, "scripts/check-gofmt.mjs"), good], {
+      encoding: "utf8",
+    });
+    assert.equal(goodRun.status, 0, "check-gofmt.mjs must pass on formatted Go files");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

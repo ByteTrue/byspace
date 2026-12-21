@@ -1,3 +1,8 @@
+import {
+  createAssistantMarkdownParser,
+  parseAssistantMarkdownBlock,
+} from "@/agent-stream/markdown-parser";
+import type { MarkdownAstNode } from "@/markdown/ast";
 import { MAX_CONTENT_WIDTH } from "@/constants/layout";
 import { resolveAssistantImageSource } from "@/assistant-image/assistant-image-source";
 import { createImageSourceCacheKey } from "@/attachments/utils";
@@ -9,13 +14,24 @@ export interface AssistantImageMetadata {
 }
 
 const assistantImageMetadataCache = new Map<string, AssistantImageMetadata>();
-const assistantImageParseCache = new Map<string, { sources: string[]; hasNonImageText: boolean }>();
+interface ParsedAssistantImages {
+  groups: string[][];
+  hasNonImageText: boolean;
+}
+
+const assistantImageParseCache = new Map<string, ParsedAssistantImages>();
 const ASSISTANT_IMAGE_METADATA_CACHE_LIMIT = 500;
 const ASSISTANT_IMAGE_PARSE_CACHE_LIMIT = 500;
 
-const MARKDOWN_IMAGE_PATTERN = /!\[[^\]]*]\((<[^>]+>|[^)\n]+)\)/g;
-const ASSISTANT_IMAGE_ESTIMATE_WIDTH = MAX_CONTENT_WIDTH - 8;
-const ASSISTANT_IMAGE_MIN_HEIGHT = 160;
+const imageParser = createAssistantMarkdownParser();
+const THUMBNAIL_MAX_WIDTH = 240;
+const THUMBNAIL_MAX_HEIGHT = 160;
+const THUMBNAIL_MIN_SIZE = 40;
+export const GROUPED_THUMBNAIL_SIZE = { width: 160, height: 120 };
+const THUMBNAIL_GAP = 8;
+const THUMBNAILS_PER_ROW = Math.floor(
+  MAX_CONTENT_WIDTH / (GROUPED_THUMBNAIL_SIZE.width + THUMBNAIL_GAP),
+);
 const ASSISTANT_IMAGE_BLOCK_GAP = 24;
 const ASSISTANT_MESSAGE_BASE_HEIGHT = 96;
 const ASSISTANT_MESSAGE_MIN_HEIGHT = 220;
@@ -33,37 +49,35 @@ function touchCacheEntry<K, V>(cache: Map<K, V>, key: K, value: V, limit: number
   }
 }
 
-function normalizeAssistantImageSourceToken(value: string): string | null {
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-
-  if (trimmed.startsWith("<") && trimmed.endsWith(">")) {
-    const inner = trimmed.slice(1, -1).trim();
-    return inner || null;
-  }
-
-  const titleMatch = /^(.*?)(?:\s+(['"]).*?\2)?$/.exec(trimmed);
-  const source = titleMatch?.[1]?.trim() ?? trimmed;
-  return source || null;
+export function assistantThumbnailSize(aspectRatio: number | null) {
+  if (!aspectRatio) return { width: THUMBNAIL_MAX_WIDTH, height: THUMBNAIL_MAX_HEIGHT };
+  return {
+    width: Math.max(
+      THUMBNAIL_MIN_SIZE,
+      Math.min(THUMBNAIL_MAX_WIDTH, THUMBNAIL_MAX_HEIGHT * aspectRatio),
+    ),
+    height: Math.max(
+      THUMBNAIL_MIN_SIZE,
+      Math.min(THUMBNAIL_MAX_HEIGHT, THUMBNAIL_MAX_WIDTH / aspectRatio),
+    ),
+  };
 }
 
-function parseAssistantImageMarkdown(markdown: string): {
-  sources: string[];
-  hasNonImageText: boolean;
-} {
-  const sources: string[] = [];
-  for (const match of markdown.matchAll(MARKDOWN_IMAGE_PATTERN)) {
-    const normalized = normalizeAssistantImageSourceToken(match[1] ?? "");
-    if (normalized) {
-      sources.push(normalized);
+function parseAssistantImageMarkdown(markdown: string): ParsedAssistantImages {
+  const groups: string[][] = [];
+  let hasNonImageText = false;
+  function visit(node: MarkdownAstNode) {
+    if (node.type === "image_row") {
+      groups.push(node.children.map((image) => image.attributes.src));
+    } else if (node.type === "image") {
+      groups.push([node.attributes.src]);
+    } else {
+      if (node.content.trim()) hasNonImageText = true;
+      node.children.forEach(visit);
     }
   }
-  return {
-    sources,
-    hasNonImageText: markdown.replace(MARKDOWN_IMAGE_PATTERN, "").trim().length > 0,
-  };
+  parseAssistantMarkdownBlock(markdown, imageParser).forEach(visit);
+  return { groups, hasNonImageText };
 }
 
 function createSourceAliasKey(source: string): string {
@@ -157,7 +171,7 @@ export function setAssistantImageMetadata(
   return metadata;
 }
 
-export function extractAssistantImageSources(markdown: string): string[] {
+function getParsedImages(markdown: string): ParsedAssistantImages {
   const shouldCacheParse = !/data:image\//i.test(markdown);
   const cachedParse = shouldCacheParse ? assistantImageParseCache.get(markdown) : undefined;
   if (cachedParse) {
@@ -167,31 +181,34 @@ export function extractAssistantImageSources(markdown: string): string[] {
       cachedParse,
       ASSISTANT_IMAGE_PARSE_CACHE_LIMIT,
     );
-    return cachedParse.sources;
+    return cachedParse;
   }
 
   const parsed = parseAssistantImageMarkdown(markdown);
   if (shouldCacheParse) {
     touchCacheEntry(assistantImageParseCache, markdown, parsed, ASSISTANT_IMAGE_PARSE_CACHE_LIMIT);
   }
-  return parsed.sources;
+  return parsed;
+}
+
+export function extractAssistantImageSources(markdown: string): string[] {
+  return getParsedImages(markdown).groups.flat();
 }
 
 export function estimateAssistantMessageHeightFromCache(markdown: string): number | null {
-  const parsed = assistantImageParseCache.get(markdown) ?? parseAssistantImageMarkdown(markdown);
-  if (parsed.sources.length === 0) {
-    return null;
+  if (!markdown.includes("![")) return null;
+  const parsed = getParsedImages(markdown);
+  const knownHeights: number[] = [];
+  for (const group of parsed.groups) {
+    if (group.length > 1) {
+      const rows = Math.ceil(group.length / THUMBNAILS_PER_ROW);
+      knownHeights.push(rows * GROUPED_THUMBNAIL_SIZE.height + (rows - 1) * THUMBNAIL_GAP);
+    } else {
+      const metadata = getAssistantImageMetadata({ source: group[0] });
+      if (metadata)
+        knownHeights.push(Math.round(assistantThumbnailSize(metadata.aspectRatio).height));
+    }
   }
-
-  const knownHeights = parsed.sources
-    .map((source) => getAssistantImageMetadata({ source }))
-    .filter((metadata): metadata is AssistantImageMetadata => metadata !== null)
-    .map((metadata) =>
-      Math.max(
-        ASSISTANT_IMAGE_MIN_HEIGHT,
-        Math.round(ASSISTANT_IMAGE_ESTIMATE_WIDTH / metadata.aspectRatio),
-      ),
-    );
 
   if (knownHeights.length === 0) {
     return null;

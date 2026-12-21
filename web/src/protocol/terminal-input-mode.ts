@@ -114,6 +114,8 @@ export class TerminalInputModeTracker {
       if (INCOMPLETE_CSI_INPUT_MODE_SEQUENCE.test(pending)) {
         this.pending = pending;
       }
+    } else if (tail.endsWith(ESC)) {
+      this.pending = ESC;
     }
 
     return { changed, responses };
@@ -175,8 +177,22 @@ export class TerminalInputModeTracker {
         break;
       }
       case "=": {
+        const flags = parseFirstParam(params) ?? 0;
         const mode = parseSecondParam(params) ?? 1;
-        this.kittyKeyboardFlags = mode === 0 ? 0 : (parseFirstParam(params) ?? 0);
+        switch (mode) {
+          case 0:
+            this.kittyKeyboardFlags = 0;
+            break;
+          case 2:
+            this.kittyKeyboardFlags |= flags;
+            break;
+          case 3:
+            this.kittyKeyboardFlags &= ~flags;
+            break;
+          default:
+            this.kittyKeyboardFlags = flags;
+            break;
+        }
         break;
       }
       case "<": {

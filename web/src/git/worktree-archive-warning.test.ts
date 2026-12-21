@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   buildWorktreeArchiveConfirmationMessage,
   buildWorktreeArchiveRiskReasons,
+  resolveWorktreeArchiveRisk,
+  shouldWaitForWorktreeArchiveRisk,
   toWorktreeArchiveRisk,
 } from "@/git/worktree-archive-warning";
 
@@ -48,6 +50,16 @@ describe("workspace archive warning for worktree backing", () => {
     ).toEqual(["2 unpushed commits"]);
   });
 
+  it("calls out when the upstream is missing and push status is unknown", () => {
+    expect(
+      buildWorktreeArchiveRiskReasons({
+        isDirty: false,
+        aheadOfOrigin: null,
+        diffStat: null,
+      }),
+    ).toEqual(["Unable to verify whether this worktree has unpushed commits"]);
+  });
+
   it("includes every archive risk in the confirmation copy", () => {
     expect(
       buildWorktreeArchiveConfirmationMessage({
@@ -57,6 +69,30 @@ describe("workspace archive warning for worktree backing", () => {
         diffStat: { additions: 1, deletions: 3 },
       }),
     ).toBe("Uncommitted changes (1 added line, 3 deleted lines)\n1 unpushed commit");
+  });
+
+  it("treats the latest checkout response as authoritative even when its fields are null", () => {
+    expect(
+      resolveWorktreeArchiveRisk({
+        latest: { isDirty: false, aheadOfOrigin: null },
+        previous: { isDirty: false, aheadOfOrigin: 0 },
+      }),
+    ).toEqual({ isDirty: false, aheadOfOrigin: null });
+  });
+
+  it("marks push status unknown after a failed refresh even if previous status was known", () => {
+    expect(
+      resolveWorktreeArchiveRisk({
+        latest: null,
+        latestFailed: true,
+        previous: { isDirty: false, aheadOfOrigin: 0 },
+      }),
+    ).toEqual({ isDirty: false, aheadOfOrigin: null });
+  });
+
+  it("waits while the first worktree risk query is loading", () => {
+    expect(shouldWaitForWorktreeArchiveRisk(true)).toBe(true);
+    expect(shouldWaitForWorktreeArchiveRisk(false)).toBe(false);
   });
 
   it("maps archive workspace fields into the shared worktree risk shape", () => {
