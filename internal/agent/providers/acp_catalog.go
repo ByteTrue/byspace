@@ -16,6 +16,7 @@ import (
 type ProviderCatalog struct {
 	Models         []sdk.CatalogModel
 	Modes          []ModeDefinition
+	DefaultModeID  string
 	Features       []FeatureDefinition
 	Error          string
 	ModelsProvided bool

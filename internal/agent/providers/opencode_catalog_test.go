@@ -1,9 +1,51 @@
 package providers
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"testing"
 )
+
+func TestOpenCodeV1ConfiguredServerCatalogPreservesNativeChoices(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/model":
+			http.NotFound(w, r)
+		case "/provider":
+			_, _ = w.Write([]byte(`{"all":[{"id":"fixture","name":"Fixture","models":{"one":{"name":"Native One","variants":{"default":{},"high":{}},"limit":{"context":12345}}}},{"id":"offline","models":{"hidden":{"name":"Unavailable"}}}],"connected":["fixture"]}`))
+		case "/agent":
+			_, _ = w.Write([]byte(`[{"name":"review","description":"Native reviewer","mode":"primary"},{"name":"hidden","hidden":true},{"name":"child","mode":"subagent"}]`))
+		case "/config":
+			_, _ = w.Write([]byte(`{"default_agent":"review"}`))
+		default:
+			t.Errorf("unexpected catalog request %s", r.URL)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	catalog := ProbeOpenCodeCatalog(context.Background(), t.TempDir(), server.URL, nil, "/fixture", []string{"OPENCODE_SERVER_URL=", "OPENCODE_SERVER_PASSWORD="})
+	if catalog.Error != "" || !catalog.ModelsProvided || !catalog.ModesProvided || len(catalog.Models) != 1 || len(catalog.Modes) != 1 {
+		t.Fatalf("catalog = %+v", catalog)
+	}
+	model := catalog.Models[0]
+	if model.Label != "Native One" || model.ID != "fixture/one" || model.ContextWindowMaxTokens != 12345 || model.DefaultThinkingOptionID != "default" {
+		t.Fatalf("model = %+v", model)
+	}
+	want := []string{"default", "high"}
+	var got []string
+	for _, option := range model.ThinkingOptions {
+		got = append(got, option.ID)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("variants = %v", got)
+	}
+	if catalog.Modes[0].ID != "review" || catalog.DefaultModeID != "review" {
+		t.Fatalf("modes = %+v", catalog.Modes)
+	}
+}
 
 func TestMapOpenCodeV2CatalogReportsNoConnectedProviders(t *testing.T) {
 	catalog := mapOpenCodeV2Catalog(
