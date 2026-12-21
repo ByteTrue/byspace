@@ -131,6 +131,19 @@ func (s *OpenCodeSession) consumeOpenCodeEvents(ctx context.Context, generation 
 	}
 	backoff := 100 * time.Millisecond
 	for ctx.Err() == nil {
+		if s.version == 2 {
+			if bindErr := s.bindOpenCodeContext(ctx); bindErr != nil {
+				s.mu.Lock()
+				s.lastError = bindErr.Error()
+				s.mu.Unlock()
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(time.Second):
+					continue
+				}
+			}
+		}
 		path := "/global/event"
 		if s.version == 2 {
 			path = "/api/event"
@@ -209,6 +222,17 @@ func (s *OpenCodeSession) handleOpenCodeEvent(envelope map[string]any) {
 	}
 	typeName := openCodeString(event["type"])
 	if s.version == 2 {
+		if typeName == "session.created" {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			err := s.adoptOpenCodeContext(ctx, openCodeString(properties["sessionID"]), openCodeString(properties["parentID"]))
+			cancel()
+			if err != nil {
+				s.mu.Lock()
+				s.lastError = err.Error()
+				s.mu.Unlock()
+			}
+			return
+		}
 		switch typeName {
 		case "permission.asked", "permission.replied", "form.created", "form.replied", "form.cancelled":
 			s.handleV2Approval(typeName, properties)
@@ -834,6 +858,12 @@ func openCodeHistoryCreated(raw any) float64 {
 }
 
 func (s *OpenCodeSession) configureV2(ctx context.Context) error {
+	if len(s.mcpServers) != 0 && !s.ownsMCP {
+		return fmt.Errorf("OpenCode session MCP requires an owned server")
+	}
+	if err := s.bindOpenCodeContext(ctx); err != nil {
+		return err
+	}
 	names := make([]string, 0, len(s.mcpServers))
 	for name := range s.mcpServers {
 		names = append(names, name)
@@ -852,7 +882,7 @@ func (s *OpenCodeSession) configureV2(ctx context.Context) error {
 			config["headers"] = server.Headers
 			config["oauth"] = false
 		}
-		if err := s.putOpenCodeV2(ctx, "/api/experimental/mcp/"+url.PathEscape(name), map[string]any{"config": config}); err != nil {
+		if err := s.putOpenCodeV2(ctx, "/api/experimental/mcp/"+url.PathEscape(name)+"?directory="+url.QueryEscape(s.cwd), map[string]any{"config": config}); err != nil {
 			return err
 		}
 	}

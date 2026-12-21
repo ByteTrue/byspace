@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"github.com/ByteTrue/byspace/internal/proc"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -45,10 +44,7 @@ func probeOpenCodeBinaryVersion(ctx context.Context, command string, args []stri
 	defer cancel()
 	argv := append(append([]string{}, args...), "--version")
 	cmd := proc.CommandContext(probeCtx, command, argv...)
-	cmd.Env = os.Environ()
-	for key, value := range extraEnv {
-		cmd.Env = append(cmd.Env, key+"="+value)
-	}
+	cmd.Env = openCodeProcessEnvironment(extraEnv)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return 1, fmt.Errorf("opencode --version: %w: %s", err, strings.TrimSpace(string(output)))

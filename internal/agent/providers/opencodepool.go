@@ -388,11 +388,7 @@ func (p *OpenCodePool) startServer(ctx context.Context) (*OpenCodeServer, error)
 
 	args = append(args, "serve", "--port", fmt.Sprint(port))
 
-	env := make([]string, 0, len(p.env)+4)
-	env = append(env, os.Environ()...)
-	for key, value := range p.env {
-		env = append(env, key+"="+value)
-	}
+	env := openCodeProcessEnvironment(p.env)
 	password := ""
 	if version == 2 {
 		password = os.Getenv("OPENCODE_SERVER_PASSWORD")
@@ -584,6 +580,25 @@ func sharedOpenCodePool(homeDir, command string, args []string, env map[string]s
 	pool.SetEnv(env)
 	sharedPools[key] = pool
 	return pool
+}
+
+// openCodeProcessEnvironment also filters the daemon's inherited identity. A
+// helper must not acquire its launching Agent's authority by ambient inheritance.
+func openCodeProcessEnvironment(extra map[string]string) []string {
+	values := openCodePoolEnv(os.Environ())
+	for key, value := range extra {
+		values[key] = value
+	}
+	env := make([]string, 0, len(values))
+	for key, value := range values {
+		env = append(env, key+"="+value)
+	}
+	filtered := openCodePoolEnv(env)
+	env = env[:0]
+	for key, value := range filtered {
+		env = append(env, key+"="+value)
+	}
+	return env
 }
 
 // openCodePoolKey identifies a pool by everything that changes the server process.

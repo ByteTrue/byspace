@@ -14,6 +14,13 @@ import (
 // newOpenCodeV2Session creates the v2 session before starting its event stream. The transport
 // stays on the shared session structure so lifecycle, timeline and snapshot behavior remain common.
 func newOpenCodeV2Session(cfg LaunchConfig, baseURL, password string) (*OpenCodeSession, error) {
+	return newOpenCodeV2SessionWithMCP(cfg, baseURL, password, false)
+}
+
+func newOpenCodeV2SessionWithMCP(cfg LaunchConfig, baseURL, password string, ownsMCP bool) (*OpenCodeSession, error) {
+	if len(cfg.MCPServers) != 0 && !ownsMCP {
+		return nil, fmt.Errorf("OpenCode session MCP requires an owned server")
+	}
 	client := newOpenCodeHTTPClient(password)
 	s := &OpenCodeSession{
 		baseURL:          strings.TrimRight(baseURL, "/"),
@@ -32,10 +39,13 @@ func newOpenCodeV2Session(cfg LaunchConfig, baseURL, password string) (*OpenCode
 		partTypes:        make(map[string]string), messageRoles: make(map[string]string),
 		materializedText: make(map[string]string), closedParts: make(map[string]bool),
 		toolIndexByID: make(map[string]int), pendingPermissions: make(map[string]*openCodePending),
-		systemPrompt: cfg.SystemPrompt, mcpServers: cfg.MCPServers, eventTimelineIndex: -1,
+		ownsMCP:        ownsMCP,
+		sessionContext: newOpenCodeSessionContext(cfg),
+		systemPrompt:   cfg.SystemPrompt, mcpServers: cfg.MCPServers, eventTimelineIndex: -1,
 	}
 	if s.sessionID != "" {
 		if err := s.configureV2(context.Background()); err != nil {
+			_ = s.releaseOpenCodeContext()
 			return nil, err
 		}
 		s.startEventStream()
@@ -70,6 +80,7 @@ func newOpenCodeV2Session(cfg LaunchConfig, baseURL, password string) (*OpenCode
 	}
 	s.sessionID = id
 	if err := s.configureV2(context.Background()); err != nil {
+		_ = s.releaseOpenCodeContext()
 		return nil, err
 	}
 	s.startEventStream()

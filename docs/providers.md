@@ -64,10 +64,12 @@ account identity; matching plans or limits do not establish a shared account. An
 notification clears that process's last-good observation. No credentials are read or account endpoints
 polled to fill missing Codex quota.
 
-A per-agent `env` is handed to the provider process (Claude, Pi, Codex, ACP). OpenCode cannot take one:
-it drives a shared `opencode serve`, so the environment is the daemon's own — and that is also the one
-provider where `BYSPACE_AGENT_ID` is missing. The BySpace identity variables are applied last, so an
-agent cannot rename itself through `env`.
+OpenCode v2 shares a server for Agents with the same process configuration. It sends a separate
+non-secret shell environment through the native session API: BySpace identity and host coordinates,
+plus an allowlist of shell paths, temporary directories and locale variables. Agent credentials,
+report tokens and arbitrary environment values never enter native session state. Arbitrary provider
+environment still configures an owned server process, not the session's shell. External servers refuse
+process overrides rather than silently ignoring them.
 
 "refused" means the daemon fails the request instead of running the turn without it: a caller that
 asked for a JSON object and got prose would parse garbage.
@@ -192,12 +194,18 @@ spec list is only a fallback when the command is unavailable. The command prints
 from the id and thinking variants are not offered; use OpenCode's server model listing when those become
 required.
 
-OpenCode keeps the process environment outside the session boundary. The Go daemon starts or reuses one
-`opencode serve` and drives it over HTTP (`internal/agent/providers/opencodepool.go`); session
-configuration, including `mcpServers`, arrives per session, but the environment does not. An OpenCode agent
-therefore inherits the daemon's environment: `byspace` works only if the daemon's own `PATH` and
-`BYSPACE_HOME` reach it, and `BYSPACE_AGENT_ID` names no agent. Configure custom MCP with `mcp.add`; do not
-follow it with `mcp.connect`, which only toggles config-backed servers.
+OpenCode's native MCP configuration is directory-scoped, not session-scoped. An Agent with configured
+MCP servers gets an owned, dedicated helper, retired on close or failed setup through the same process-tree
+ownership as other OpenCode helpers. External services reject this configuration before creating a
+session; BySpace does not install a plugin or mutate their global configuration. Identity-only Agents
+still share helpers.
+
+Native session context is rebound on reconnect and cleared on close. Descendants observed in native
+creation events inherit only their owning Agent's non-secret context. This is CLI attribution, not a
+permission grant: no Agent credential is transferred. Unlike a provider-side pre-request plugin, an
+event observer cannot guarantee context is installed before a new descendant's first tool call, or
+recover descendants created while disconnected. BySpace does not add a local context endpoint to
+bridge that gap.
 
 OpenCode owns user message IDs. Do not pass BySpace-generated IDs to OpenCode prompt APIs; let OpenCode
 create `msg*` IDs and record the user timeline item from the `message.updated` event.
@@ -250,10 +258,10 @@ tool catalog. A provider needs exactly one thing to participate: an agent proces
 `BYSPACE_AGENT_ID` is what makes a created agent a subagent of its caller; the CLI sends it as
 `callerAgentId`.
 
-A provider whose process environment is not per-agent (a shared server, for example) still gets the CLI,
-but the agent id is whatever the shared process carries — it cannot name its caller. That is a placement
-limitation, not a security one: the CLI's authority is the host's own `cli-credential`, the same principal
-the user's shell uses.
+OpenCode v2 carries non-secret caller identity through its native session environment even when the
+process is shared; see [OpenCode](#opencode) for the scope and descendant timing limits. Providers without
+a per-session environment can still run the CLI, but cannot reliably attribute its caller. CLI authority
+remains the host's own `cli-credential`, the same principal the user's shell uses.
 
 The skill comes from `internal/server/skills/byspace/SKILL.md` and installs into `~/.agents/skills` and
 `~/.claude/skills` when the user selects it; nothing is installed by default. A client that reads neither

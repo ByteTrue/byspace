@@ -74,6 +74,7 @@ func TestOpenCodeV2CommandsAndMCPUseCurrentAPI(t *testing.T) {
 	if len(commands) != 1 || commands[0].Name != "review" || commands[0].ArgumentHint != "[path]" || commands[0].Source != "skill" || commands[0].Kind != "skill" {
 		t.Fatalf("commands = %#v", commands)
 	}
+	s.ownsMCP = true
 	s.mcpServers = map[string]sdk.MCPServerConfig{"demo": {Type: "stdio", Command: "demo"}}
 	if err := s.configureV2(context.Background()); err != nil {
 		t.Fatal(err)

@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -30,6 +29,9 @@ type OpenCodeSession struct {
 	serverGeneration int
 	streamGeneration int
 	acpFallbk        *ACPSession
+	sessionContext   *openCodeSessionContext
+	ownedPool        *OpenCodePool
+	ownsMCP          bool
 
 	mu                      sync.Mutex
 	status                  string
@@ -82,13 +84,23 @@ func StartOpenCodeSession(cfg LaunchConfig, cmdOverride string) (ManagedSession,
 }
 
 func startOpenCodeSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs []string) (ManagedSession, error) {
-	urlOverride := strings.TrimSpace(os.Getenv("OPENCODE_SERVER_URL"))
+	urlOverride := strings.TrimSpace(openCodeCatalogEnv(cfg.Env, "OPENCODE_SERVER_URL"))
 	if strings.HasPrefix(cmdOverride, "http://") || strings.HasPrefix(cmdOverride, "https://") {
 		urlOverride = cmdOverride
 	}
 
 	if urlOverride != "" {
-		return newHTTPOpenCodeSessionForVersion(cfg, strings.TrimRight(urlOverride, "/"), 2, os.Getenv("OPENCODE_SERVER_PASSWORD"))
+		if len(cfg.MCPServers) != 0 {
+			return nil, fmt.Errorf("OpenCode session MCP requires an owned server; an external server's directory configuration cannot be changed")
+		}
+		if err := validateExternalOpenCodeEnvironment(cfg.Env); err != nil {
+			return nil, err
+		}
+		session, err := newHTTPOpenCodeSessionForVersion(cfg, strings.TrimRight(urlOverride, "/"), 2, openCodeCatalogEnv(cfg.Env, "OPENCODE_SERVER_PASSWORD"))
+		if err != nil {
+			return nil, err
+		}
+		return session, nil
 	}
 
 	// No override and no explicit ACP request: start (or reuse) an `opencode serve` process. Without this
@@ -97,14 +109,40 @@ func startOpenCodeSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandA
 	if !strings.HasSuffix(cmdOverride, "acp") {
 		// Only configured command-tail arguments are forwarded. Provider default args contain
 		// "acp" and must not turn the server launch into `opencode acp serve`.
-		pool := sharedOpenCodePool(cfg.HomeDir, cmdOverride, commandArgs, openCodePoolEnv(cfg.Env))
+		dedicated := len(cfg.MCPServers) != 0
+		var pool *OpenCodePool
+		if dedicated {
+			pool = NewOpenCodePool(cfg.HomeDir, cmdOverride, commandArgs)
+			pool.SetEnv(openCodePoolEnv(cfg.Env))
+		} else {
+			pool = sharedOpenCodePool(cfg.HomeDir, cmdOverride, commandArgs, openCodePoolEnv(cfg.Env))
+		}
 		server, err := pool.Acquire(context.Background())
 		if err == nil && server != nil {
-			sess, sessErr := newHTTPOpenCodeSessionForVersion(cfg, server.URL, server.Version, server.Password)
-			if sessErr == nil && sess != nil {
-				sess.attachServer(server)
+			var sess *OpenCodeSession
+			var sessErr error
+			if dedicated && server.Version == 2 {
+				sess, sessErr = newOpenCodeV2SessionWithMCP(cfg, server.URL, server.Password, true)
+			} else if dedicated {
+				sessErr = fmt.Errorf("scoped MCP requires OpenCode v2")
+			} else {
+				sess, sessErr = newHTTPOpenCodeSessionForVersion(cfg, server.URL, server.Version, server.Password)
 			}
-			return sess, sessErr
+			if sessErr != nil {
+				if dedicated {
+					pool.Shutdown()
+				}
+				return nil, sessErr
+			}
+			if dedicated {
+				sess.ownedPool = pool
+			}
+			sess.attachServer(server)
+			return sess, nil
+		}
+		if dedicated {
+			pool.Shutdown()
+			return nil, err
 		}
 		// Fall through to ACP: a machine without the server binary can still drive the agent through
 		// stdio, and that is better than failing the create.
@@ -975,6 +1013,7 @@ func (s *OpenCodeSession) handleServerExitFrom(server *OpenCodeServer, exitErr e
 		if eventCancel != nil {
 			eventCancel()
 		}
+		_ = s.releaseOpenCodeContext()
 		for _, ch := range waiters {
 			ch <- s.terminalErr
 			close(ch)
@@ -1075,10 +1114,14 @@ func (s *OpenCodeSession) Close() error {
 	s.mu.Lock()
 	s.eventSubscribers = make(map[int]func(map[string]any))
 	s.mu.Unlock()
+	contextErr := s.releaseOpenCodeContext()
+	if s.ownedPool != nil {
+		s.ownedPool.Shutdown()
+	}
 	if cmd != nil && cmd.Process != nil {
 		_ = cmd.Process.Kill()
 	}
-	return nil
+	return contextErr
 }
 
 // ConversationFSRewind reports what this provider can rewind.
@@ -1328,11 +1371,9 @@ func (s *OpenCodeSession) listCommandsFromServer(ctx context.Context) []sdk.Slas
 	return append(out, skills...)
 }
 
-// openCodePoolEnv extracts the environment a pooled server can carry.
-//
-// The BySpace identity is dropped: one server hosts many sessions and cannot vary it per session, so
-// including it would give every agent its own server. The host variables stay, so `byspace` inside
-// OpenCode reaches the daemon — as the host's own CLI principal, which is the documented limit.
+// openCodePoolEnv removes per-session identity and authority from helper processes.
+// The remaining process configuration forms the pool key; unlike native session
+// context, it never gets sent to a remote server.
 func openCodePoolEnv(env []string) map[string]string {
 	out := make(map[string]string, len(env))
 	for _, entry := range env {
@@ -1340,8 +1381,8 @@ func openCodePoolEnv(env []string) map[string]string {
 		if !ok || strings.TrimSpace(key) == "" {
 			continue
 		}
-		switch key {
-		case "BYSPACE_AGENT_ID", "BYSPACE_AGENT_CWD", "BYSPACE_SUBAGENT_REPORT_TOKEN", "BYSPACE_SUBAGENT_REPORT_URL":
+		switch strings.ToUpper(key) {
+		case "BYSPACE_AGENT_ID", "BYSPACE_AGENT_CWD", "BYSPACE_AGENT_CREDENTIAL", "BYSPACE_SUBAGENT_REPORT_TOKEN", "BYSPACE_SUBAGENT_REPORT_URL":
 			continue
 		}
 		out[key] = value
