@@ -26,11 +26,18 @@ func mapMuseCatalog(spec ProviderSpec, response museCatalogResponse) ProviderCat
 		if model.ModelID == "" {
 			continue
 		}
-		entry := sdk.CatalogModel{ID: model.ModelID, Label: model.DisplayLabel, Provider: spec.ID, IsDefault: model.IsDefault, IsSelectable: true, ContextWindowMaxTokens: model.ContextLimit, Metadata: map[string]any{"providerId": model.ProviderID}}
+		providerID := model.ProviderID
+		if providerID == "" {
+			providerID = spec.ID
+		}
+		entry := sdk.CatalogModel{ID: providerID + "/" + model.ModelID, Label: model.DisplayLabel, Provider: spec.ID, IsDefault: model.IsDefault, IsSelectable: true, ContextWindowMaxTokens: model.ContextLimit, Metadata: map[string]any{"providerId": providerID, "modelId": model.ModelID}}
 		for _, effort := range model.Variants {
 			entry.ThinkingOptions = append(entry.ThinkingOptions, sdk.ThinkingOption{ID: effort, Label: effort, IsDefault: effort == model.DefaultReasoningEffort})
 		}
 		entry.DefaultThinkingOptionID = model.DefaultReasoningEffort
+		if len(entry.ThinkingOptions) == 0 && entry.DefaultThinkingOptionID != "" {
+			entry.ThinkingOptions = append(entry.ThinkingOptions, sdk.ThinkingOption{ID: entry.DefaultThinkingOptionID, Label: entry.DefaultThinkingOptionID, IsDefault: true})
+		}
 		models = append(models, entry)
 	}
 	return ProviderCatalog{Models: models, ModelsProvided: true, Modes: spec.Modes, ModesProvided: true}
@@ -38,7 +45,10 @@ func mapMuseCatalog(spec ProviderSpec, response museCatalogResponse) ProviderCat
 
 func ProbeMuseCatalog(ctx context.Context, cfg LaunchConfig) ProviderCatalog {
 	spec, command, argv := resolveProviderLaunch(cfg)
-	args := append([]string(nil), argv[1:]...)
+	args, err := museLaunchArgs(argv[1:], cfg.ProviderOptions)
+	if err != nil {
+		return ProviderCatalog{Error: err.Error()}
+	}
 	args = append(args, "serve")
 	conn, err := msp.Start(command, args, cfg.Cwd, cfg.Env)
 	if err != nil {
