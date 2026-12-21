@@ -44,7 +44,10 @@ func mapMuseCatalog(spec ProviderSpec, response museCatalogResponse) ProviderCat
 }
 
 func ProbeMuseCatalog(ctx context.Context, cfg LaunchConfig) ProviderCatalog {
-	spec, command, argv := resolveProviderLaunch(cfg)
+	spec, command, argv, err := resolveProviderLaunch(cfg)
+	if err != nil {
+		return ProviderCatalog{Error: err.Error()}
+	}
 	args, err := museLaunchArgs(argv[1:], cfg.ProviderOptions)
 	if err != nil {
 		return ProviderCatalog{Error: err.Error()}

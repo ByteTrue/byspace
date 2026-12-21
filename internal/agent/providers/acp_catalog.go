@@ -34,7 +34,7 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 		}
 		cwd = home
 	}
-	spec, _ := ProviderSpecForLaunch(providerID, providerConfig)
+	spec := ResolveProviderSpecWithConfig(providerID, providerConfig)
 	session, err := startACPSession(ctx, LaunchConfig{
 		Provider: providerID, ProviderConfig: providerConfig, Cwd: cwd,
 		Env: acpCatalogEnvironment(providerConfig),
