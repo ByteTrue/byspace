@@ -141,7 +141,7 @@ func startAntigravityTest(t *testing.T, provider string, steps []agyStep, autoAc
 	if len(autoAccept) > 0 {
 		enabled = autoAccept[0]
 	}
-	s, err := StartACPSession(LaunchConfig{Provider: provider, Cwd: dir, Env: append(os.Environ(), "BYSPACE_AGY_SCRIPT="+path), FeatureValues: map[string]any{"auto_accept": enabled}, MCPServers: map[string]sdk.MCPServerConfig{"docs_ref": {Command: "fixture-only"}}}, ProviderSpec{ID: provider, Binary: exe, DefaultArgs: []string{"-test.run=^TestAntigravityPeer$"}}, "")
+	s, err := StartACPSession(LaunchConfig{Provider: provider, Cwd: dir, Env: []string{"SystemRoot=" + os.Getenv("SystemRoot"), "HOME=" + dir, "USERPROFILE=" + dir, "BYSPACE_AGY_SCRIPT=" + path}, FeatureValues: map[string]any{"auto_accept": enabled}, MCPServers: map[string]sdk.MCPServerConfig{"docs_ref": {Command: "fixture-only"}}}, ProviderSpec{ID: provider, Binary: exe, DefaultArgs: []string{"-test.run=^TestAntigravityPeer$"}}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
