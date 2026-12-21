@@ -73,6 +73,30 @@ func TestACPModelSelectorCatalogNonFirstDefault(t *testing.T) {
 	}
 }
 
+func TestACPModelSelectorKimiSingleModelIsReadOnly(t *testing.T) {
+	config := acpModelSelectorConfig(t, "single-model")
+	mutations := filepath.Join(t.TempDir(), "mutations")
+	config["env"].(map[string]any)["SELECTOR_PROBE_READY"] = mutations
+	catalog, err := FetchACPProviderCatalog(t.Context(), "kimi", config, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(mutations); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("single-model discovery sent a mutating request: %v", err)
+	}
+	if len(catalog.Models) != 1 {
+		t.Fatalf("single-model catalog = %+v", catalog.Models)
+	}
+	model := catalog.Models[0]
+	var levels []string
+	for _, option := range model.ThinkingOptions {
+		levels = append(levels, option.ID)
+	}
+	if model.ID != "gemini-4-carbon" || !model.IsDefault || model.DefaultThinkingOptionID != "high" || !reflect.DeepEqual(levels, []string{"low", "medium", "high"}) {
+		t.Fatalf("opening options were not preserved: %+v", model)
+	}
+}
+
 func TestACPModelSelectorKimiIsolatesRejectedModels(t *testing.T) {
 	for _, scenario := range []string{"kimi-reject-sibling", "kimi-reject-opening", "unacknowledged", "unchanged"} {
 		t.Run(scenario, func(t *testing.T) {

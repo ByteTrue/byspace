@@ -8,6 +8,7 @@ if (process.argv.includes("--version")) {
 }
 const failure = process.argv[2];
 const openingModels = {
+  "single-model": "gemini-4-carbon",
   "default-middle": "claude-opus-5-5",
   "default-last": "custom-high",
   "default-no-effort": "gemini-pro-orchestrator-neon",
@@ -43,24 +44,27 @@ const configOptions = () => [
     category: "model",
     type: "select",
     currentValue: model,
-    options: [
-      {
-        group: "Google",
-        options: [
-          choice("gemini-4-neon", "Gemini 4 Neon"),
-          choice("gemini-4-carbon", "Gemini 4 Carbon"),
-          choice("gemini-pro-orchestrator-neon", "Orchestrator (Neon)"),
-        ],
-      },
-      {
-        group: "Other",
-        options: [
-          choice("claude-opus-5-5", "Claude Opus 5.5"),
-          choice("custom"),
-          choice("custom-high", "Genuine suffix model"),
-        ],
-      },
-    ],
+    options:
+      failure === "single-model"
+        ? [{ group: "Google", options: [choice("gemini-4-carbon", "Gemini 4 Carbon")] }]
+        : [
+            {
+              group: "Google",
+              options: [
+                choice("gemini-4-neon", "Gemini 4 Neon"),
+                choice("gemini-4-carbon", "Gemini 4 Carbon"),
+                choice("gemini-pro-orchestrator-neon", "Orchestrator (Neon)"),
+              ],
+            },
+            {
+              group: "Other",
+              options: [
+                choice("claude-opus-5-5", "Claude Opus 5.5"),
+                choice("custom"),
+                choice("custom-high", "Genuine suffix model"),
+              ],
+            },
+          ],
   },
   ...(thinking[model]
     ? [
@@ -166,6 +170,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       send({ id, result: {} });
       break;
     case "session/set_config_option":
+      if (failure === "single-model") {
+        writeFileSync(process.env.SELECTOR_PROBE_READY, "unexpected model mutation");
+        reject("single model has no mutable selector");
+        break;
+      }
       setConfigOption(id, params);
       break;
     case "session/prompt":
