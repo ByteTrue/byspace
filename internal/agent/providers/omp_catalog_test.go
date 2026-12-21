@@ -3,7 +3,6 @@ package providers
 import (
 	"context"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -304,11 +303,8 @@ func TestOMPProviderSpecIsOptInNativeProtocol(t *testing.T) {
 	if spec.Protocol != "omp-rpc" || spec.DefaultModeID != "full" || len(spec.Modes) != 3 {
 		t.Fatalf("OMP spec = %+v", spec)
 	}
-	if spec.DefaultArgs[len(spec.DefaultArgs)-1] != "rpc-ui" {
-		t.Fatalf("OMP launch args = %+v", spec.DefaultArgs)
-	}
-	if strings.Contains(strings.Join(spec.DefaultArgs, " "), "--acp") {
-		t.Fatalf("OMP spec masquerades as ACP: %+v", spec)
+	if !reflect.DeepEqual(spec.DefaultArgs, []string{"--mode", "rpc-ui"}) {
+		t.Fatalf("OMP launch args = %+v, want exactly [--mode rpc-ui]", spec.DefaultArgs)
 	}
 }
 

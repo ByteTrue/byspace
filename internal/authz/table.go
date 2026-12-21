@@ -196,6 +196,7 @@ var InboundUnrestricted = map[string]bool{}
 // OutboundPermission maps a message type to the permission it needs to be delivered.
 var OutboundPermission = map[string][]string{
 	"agent.profile.list.response":                    {"workspace.write", "daemon.read"},
+	"agent.permission.respond.response":              {"workspace.write"},
 	"agent.config.apply.response":                    {"workspace.write"},
 	"agent.detach.response":                          {"workspace.write"},
 	"agent.message.get_delivery.response":            {"workspace.write"},
