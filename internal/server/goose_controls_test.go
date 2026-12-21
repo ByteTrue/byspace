@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
@@ -12,9 +13,9 @@ import (
 
 func TestGooseRejectedModelDoesNotPersistRequestedConfiguration(t *testing.T) {
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
-	for _, operation := range []string{"model", "profile"} {
+	for _, operation := range []string{"model", "profile", "model-unset", "profile-unset"} {
 		t.Run(operation, func(t *testing.T) {
-			srv, err := New(Options{HomeDir: t.TempDir(), Version: "test", SkipProviderCatalogWarmup: true})
+			srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test", SkipProviderCatalogWarmup: true}))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -31,8 +32,13 @@ func TestGooseRejectedModelDoesNotPersistRequestedConfiguration(t *testing.T) {
 			}
 			config := map[string]any{"extends": "acp", "command": []string{executable, "-test.run=^TestGooseConfigFixture$"}}
 			spec, _ := providers.ProviderSpecForLaunch("goose", config)
+			unsetModel := strings.HasSuffix(operation, "-unset")
+			env := append(os.Environ(), "BYSPACE_GOOSE_CONFIG_FIXTURE=1")
+			if unsetModel {
+				env = append(env, "BYSPACE_GOOSE_CONFIG_UNSET=1")
+			}
 			session, err := providers.StartACPSession(providers.LaunchConfig{
-				Provider: "goose", Cwd: t.TempDir(), Env: append(os.Environ(), "BYSPACE_GOOSE_CONFIG_FIXTURE=1"),
+				Provider: "goose", Cwd: t.TempDir(), Env: env,
 			}, spec, "")
 			if err != nil {
 				t.Fatal(err)
@@ -43,7 +49,7 @@ func TestGooseRejectedModelDoesNotPersistRequestedConfiguration(t *testing.T) {
 				t.Fatal(err)
 			}
 			sink := &recordingSink{}
-			if operation == "model" {
+			if strings.HasPrefix(operation, "model") {
 				srv.handleSetAgentModel(t.Context(), sink, request(t, map[string]any{
 					"agentId": rec.ID, "requestId": "goose-model", "modelId": "gateway/vendor/nested/model",
 				}))
@@ -59,12 +65,31 @@ func TestGooseRejectedModelDoesNotPersistRequestedConfiguration(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if updated.Config == nil || updated.Config.Model == nil || *updated.Config.Model != oldModel {
-				t.Fatalf("rejected model persisted: %+v", updated.Config)
+			if updated.Config == nil || updated.RuntimeInfo == nil {
+				t.Fatalf("missing confirmed configuration: %+v", updated)
+			}
+			if unsetModel {
+				if updated.Config.Model != nil || updated.RuntimeInfo.Model != nil {
+					t.Fatalf("unset native model retained previous selection: %+v %+v", updated.Config, updated.RuntimeInfo)
+				}
+			} else {
+				if updated.Config.Model == nil || *updated.Config.Model != "gateway/shared" {
+					t.Fatalf("confirmed partial selection not persisted: %+v", updated.Config)
+				}
+				if updated.RuntimeInfo.Model == nil || *updated.RuntimeInfo.Model != "gateway/shared" {
+					t.Fatalf("confirmed partial selection not published: %+v", updated.RuntimeInfo)
+				}
 			}
 			state, err := session.GetState(t.Context())
-			if err != nil || state.Model == nil || state.Model.ID != "gateway/shared" {
-				t.Fatalf("partially accepted native state = %#v, error = %v", state, err)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if unsetModel {
+				if state.Model != nil {
+					t.Fatalf("native model should be unset: %+v", state.Model)
+				}
+			} else if state.Model == nil || state.Model.ID != "gateway/shared" {
+				t.Fatalf("partially accepted native state = %#v", state)
 			}
 		})
 	}
@@ -76,12 +101,13 @@ func TestGooseConfigFixture(t *testing.T) {
 		return
 	}
 	backend := "direct"
+	model := "shared"
 	options := func() []any {
 		return []any{
 			map[string]any{"id": "provider", "type": "select", "currentValue": backend, "options": []any{
 				map[string]any{"value": "direct"}, map[string]any{"value": "gateway"},
 			}},
-			map[string]any{"id": "model", "type": "select", "category": "model", "currentValue": "shared", "options": []any{
+			map[string]any{"id": "model", "type": "select", "category": "model", "currentValue": model, "options": []any{
 				map[string]any{"value": "shared"}, map[string]any{"value": "vendor/nested/model"},
 			}},
 		}
@@ -115,6 +141,9 @@ func TestGooseConfigFixture(t *testing.T) {
 		case "session/set_config_option":
 			if req.Params["configId"] == "provider" {
 				backend, _ = req.Params["value"].(string)
+				if os.Getenv("BYSPACE_GOOSE_CONFIG_UNSET") == "1" {
+					model = ""
+				}
 				result = map[string]any{"configOptions": options()}
 			} else {
 				failure = map[string]any{"code": -32602, "message": "native model rejected"}
