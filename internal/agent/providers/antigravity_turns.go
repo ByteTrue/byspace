@@ -21,6 +21,20 @@ type antigravityTurnState struct {
 
 var antigravityRelayedCall = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:.+$`)
 
+func (s *ACPSession) suppressAntigravityUpdateLocked(kind string) bool {
+	if !isAntigravity(s.provider) || s.activeTurnID == "" || s.interruptTurnID != s.activeTurnID || s.antigravity.wireDone {
+		return false
+	}
+	// The cancel notification does not stop already-buffered output. Only the
+	// native prompt response proves that subsequent output belongs to new work.
+	switch kind {
+	case "user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan":
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *ACPSession) skipAntigravityToolLocked(id string) bool {
 	return isAntigravity(s.provider) && (antigravityRelayedCall.MatchString(id) || s.antigravity.canceledCalls[id])
 }
@@ -40,7 +54,7 @@ func (s *ACPSession) rememberAntigravityCanceledRequestsLocked() {
 	}
 }
 
-func (s *ACPSession) cancelAntigravityToolsLocked(reason string) []int {
+func (s *ACPSession) cancelAntigravityToolsLocked() []int {
 	if s.antigravity.canceledCalls == nil {
 		s.antigravity.canceledCalls = map[string]bool{}
 	}
@@ -53,7 +67,7 @@ func (s *ACPSession) cancelAntigravityToolsLocked(reason string) []int {
 		s.antigravity.canceledCalls[row.Item.CallID] = true
 		if row.Item.Status == "running" {
 			row.Item.Status = "canceled"
-			row.Item.Error = reason
+			row.Item.Error = nil
 			changed = append(changed, index)
 		}
 	}
