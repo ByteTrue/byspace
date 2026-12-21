@@ -90,6 +90,10 @@ func (s *ClaudeSession) resolveControl(ev map[string]any) bool {
 		ch <- claudeControlResult{err: errors.New(message)}
 		return true
 	}
+	if envelope["subtype"] != "success" {
+		ch <- claudeControlResult{err: errors.New("invalid Claude control response: expected success or error")}
+		return true
+	}
 	response, _ := envelope["response"].(map[string]any)
 	ch <- claudeControlResult{response: response}
 	return true

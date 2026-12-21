@@ -239,7 +239,8 @@ func (s *Server) handleSetAgentMode(ctx context.Context, sink frameSink, raw jso
 		applyErr = fmt.Errorf("%w: %s reads its mode at launch", providers.ErrSettingNeedsRestart, mp.recordSnapshot().Provider)
 	}
 
-	if applyErr != nil && mp.recordSnapshot().Provider == "muse" {
+	spec := providers.ResolveProviderSpecWithConfig(mp.recordSnapshot().Provider, s.providerConfigFor(mp.recordSnapshot().Provider))
+	if applyErr != nil && (mp.recordSnapshot().Provider == "muse" || spec.Protocol == "claude-stream") {
 		_ = sendSessionMsg(ctx, sink, "set_agent_mode_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": applyErr.Error()})
 		return
 	}
@@ -264,7 +265,7 @@ func (s *Server) handleSetAgentMode(ctx context.Context, sink frameSink, raw jso
 	applyErr = s.applyOrRestart(ctx, mp, applyErr)
 
 	var notice *agentnotices.Notice
-	if midTurn && applyErr == nil {
+	if midTurn && applyErr == nil && spec.Protocol != "claude-stream" {
 		notice = &agentnotices.ModeAppliesNextTurn
 	}
 	_ = sendSessionMsg(ctx, sink, "set_agent_mode_response", map[string]any{
@@ -329,7 +330,8 @@ func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw
 			applyErr = err
 		}
 	}
-	if req.Config.ModeID != nil && strings.TrimSpace(*req.Config.ModeID) != "" {
+	spec := providers.ResolveProviderSpecWithConfig(mp.recordSnapshot().Provider, s.providerConfigFor(mp.recordSnapshot().Provider))
+	if req.Config.ModeID != nil && (strings.TrimSpace(*req.Config.ModeID) != "" || spec.Protocol == "claude-stream") {
 		if setter, ok := mp.session.(providers.ModeSetter); ok {
 			if err := setter.SetMode(ctx, *req.Config.ModeID); err != nil && applyErr == nil {
 				applyErr = err
@@ -358,7 +360,7 @@ func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw
 		}
 	}
 
-	if applyErr != nil && mp.recordSnapshot().Provider == "muse" {
+	if applyErr != nil && (mp.recordSnapshot().Provider == "muse" || spec.Protocol == "claude-stream" && req.Config.ModeID != nil) {
 		_ = sendSessionMsg(ctx, sink, "agent.config.apply.response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": applyErr.Error()})
 		return
 	}
