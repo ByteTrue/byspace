@@ -92,6 +92,7 @@ type CodexSession struct {
 	subagentTimelines   map[string][]sdk.TimelineEntry
 	subagentOutputIdx   map[string]int
 	finishWaiters       []chan error
+	backgroundMu        sync.Mutex
 	terminalProcesses   map[string]map[string]bool
 	interruptedTurns    map[string]bool
 	terminalTurnOrder   []string

@@ -348,10 +348,24 @@ session follows the same rule in reverse.
 
 ## Background activity
 
-The composer's background track reads the same normalized task shape from Pi background terminals,
-Claude native background tasks, and OpenCode v2 shells. Stop operates on the selected native ID and
-returns the provider's refreshed roster; the daemon does not mark a task stopped before the provider
-confirms it. OpenCode v1 has no native shell inventory, so it does not show this track.
+The composer's background track is a view of provider-owned work. Keep unsupported job kinds visible,
+but offer Stop only when the provider supplies a structured, job-scoped control. A missing capability
+is not permission to send a slash command as a new prompt. The existing `agent.pi.manage_background_terminal`
+RPC name is historical; it serves every native adapter.
+
+| Native source                    | Stop capability                                                                                  |
+| -------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Claude background tasks          | `stop_task` for native shell tasks; unknown kinds remain read-only                               |
+| Codex thread terminals           | Per-process `thread/backgroundTerminals/terminate`, confirmed by a refreshed roster              |
+| OpenCode v2 shells               | Per-shell DELETE after verifying current session ownership                                       |
+| Pi background-terminal extension | Read-only: its slash-command prompt route is not a structured control                            |
+| OMP extension job snapshot       | Read-only until a structured job-stop API is negotiated; never fall back to `/jobs kill` prompts |
+
+OpenCode v1 has no native shell inventory. OMP's display adapter must not filter or replace the full
+`OMPBackgroundWorkSnapshot()` used by idle collection: unknown jobs and malformed rosters still veto
+collection. OMP system instructions belong in the generated extension's `before_agent_start` hook so
+native `APPEND_SYSTEM.md` discovery survives. Keep that extension file alive until process exit,
+including failed startup cleanup.
 
 ## Protocol parity ledger
 

@@ -180,13 +180,6 @@ func ompBridgeToolName(server, tool string) string {
 	sum := sha256.Sum256([]byte(server + "\x00" + tool))
 	return "mcp_" + clean(server) + "__" + clean(tool) + "_" + hex.EncodeToString(sum[:6])
 }
-func ompSystemPromptArgs(prompt string) []string {
-	prompt = strings.TrimSpace(prompt)
-	if prompt == "" {
-		return nil
-	}
-	return []string{"--append-system-prompt", prompt}
-}
 func currentOMPEnvironment(env []string) []string {
 	if len(env) > 0 {
 		return env

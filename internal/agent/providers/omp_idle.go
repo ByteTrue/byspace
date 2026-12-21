@@ -143,6 +143,7 @@ type OMPBackgroundJob struct {
 }
 
 type ompBackgroundWorkState struct {
+	text     string
 	observed bool
 	valid    bool
 	jobs     []OMPBackgroundJob
@@ -157,7 +158,7 @@ func (s *OMPManagedSession) OMPBackgroundWorkSnapshot() (jobs []OMPBackgroundJob
 }
 
 func (s *OMPManagedSession) recordOMPBackgroundSafetyLocked(text string) {
-	s.backgroundWork = ompBackgroundWorkState{observed: true}
+	s.backgroundWork = ompBackgroundWorkState{observed: true, text: text}
 	var raw struct {
 		Version int              `json:"v"`
 		Jobs    []map[string]any `json:"jobs"`
