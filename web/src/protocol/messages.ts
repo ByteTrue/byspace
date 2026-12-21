@@ -1841,7 +1841,8 @@ export const ProviderUsageWindowSchema = z.object({
   durationSeconds: z.number().optional(),
 });
 
-export const ProviderAccountUsageSchema = z.object({
+const ProviderAccountUsageReportSchema = z.object({
+  agentId: z.string().optional(),
   providerId: z.string(),
   displayName: z.string(),
   status: z.enum(["available", "unavailable", "error"]),
@@ -1851,7 +1852,10 @@ export const ProviderAccountUsageSchema = z.object({
   windows: z.array(ProviderUsageWindowSchema),
   details: z.array(z.object({ id: z.string(), label: z.string(), value: z.string() })).optional(),
   error: z.string().nullable().optional(),
-  lastSuccessful: z.unknown().optional(),
+});
+
+export const ProviderAccountUsageSchema = ProviderAccountUsageReportSchema.extend({
+  lastSuccessful: ProviderAccountUsageReportSchema.optional(),
 });
 
 export const ProviderUsageListRequestMessageSchema = z.object({

@@ -188,6 +188,8 @@ type SessionState struct {
 	SessionFile           string `json:"sessionFile,omitempty"`
 	SessionID             string `json:"sessionId"`
 	SessionName           string `json:"sessionName,omitempty"`
+	LastActivityAt        string `json:"lastActivityAt,omitempty"`
+	ModeID                string `json:"modeId,omitempty"`
 	MessageCount          int    `json:"messageCount"`
 	PendingMessageCount   int    `json:"pendingMessageCount"`
 }
