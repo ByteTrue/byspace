@@ -4140,6 +4140,25 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 				s.markAgentAttention(rec.ID, AttentionReasonPermission, nowStr)
 			}
 
+		case "feature_values_changed":
+			values, _ := ev["values"].(map[string]any)
+			s.mu.Lock()
+			featureCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
+				if rec.Config == nil {
+					rec.Config = &store.AgentConfig{}
+				}
+				if rec.Config.FeatureValues == nil {
+					rec.Config.FeatureValues = map[string]any{}
+				}
+				for key, value := range values {
+					rec.Config.FeatureValues[key] = value
+				}
+				rec.UpdatedAt = nowStr
+			})
+			s.mu.Unlock()
+			_ = s.store.UpsertAgent(featureCopy)
+			s.broadcastAgentUpdate(featureCopy)
+
 		case "usage_updated", "mode_changed", "model_changed", "thinking_option_changed":
 			event := map[string]any{"type": ev["type"], "provider": rec.Provider}
 			switch ev["type"] {
