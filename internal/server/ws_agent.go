@@ -108,6 +108,10 @@ func (s *Server) handleSetAgentModel(ctx context.Context, sink frameSink, raw js
 		}
 	}
 
+	if applyErr != nil && mp.recordSnapshot().Provider == "muse" {
+		_ = sendSessionMsg(ctx, sink, "set_agent_model_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": applyErr.Error()})
+		return
+	}
 	s.mu.Lock()
 	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
 		if rec.Config == nil {
@@ -168,6 +172,10 @@ func (s *Server) handleSetAgentThinking(ctx context.Context, sink frameSink, raw
 		applyErr = mp.session.SetThinkingLevel(ctx, *req.ThinkingOptionID)
 	}
 
+	if applyErr != nil && mp.recordSnapshot().Provider == "muse" {
+		_ = sendSessionMsg(ctx, sink, "set_agent_thinking_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": applyErr.Error()})
+		return
+	}
 	s.mu.Lock()
 	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
 		if rec.Config == nil {
@@ -231,6 +239,10 @@ func (s *Server) handleSetAgentMode(ctx context.Context, sink frameSink, raw jso
 		applyErr = fmt.Errorf("%w: %s reads its mode at launch", providers.ErrSettingNeedsRestart, mp.recordSnapshot().Provider)
 	}
 
+	if applyErr != nil && mp.recordSnapshot().Provider == "muse" {
+		_ = sendSessionMsg(ctx, sink, "set_agent_mode_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": applyErr.Error()})
+		return
+	}
 	s.mu.Lock()
 	modeCopy := req.ModeID
 	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
@@ -319,7 +331,9 @@ func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw
 	}
 	if req.Config.ModeID != nil && strings.TrimSpace(*req.Config.ModeID) != "" {
 		if setter, ok := mp.session.(providers.ModeSetter); ok {
-			_ = setter.SetMode(ctx, *req.Config.ModeID)
+			if err := setter.SetMode(ctx, *req.Config.ModeID); err != nil && applyErr == nil {
+				applyErr = err
+			}
 		} else if applyErr == nil {
 			applyErr = fmt.Errorf("%s reads its mode at launch; restart the agent to change it", mp.recordSnapshot().Provider)
 		}
@@ -342,6 +356,11 @@ func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw
 		} else if applyErr == nil {
 			applyErr = fmt.Errorf("%s reads its feature toggles at launch; restart the agent to apply", mp.recordSnapshot().Provider)
 		}
+	}
+
+	if applyErr != nil && mp.recordSnapshot().Provider == "muse" {
+		_ = sendSessionMsg(ctx, sink, "agent.config.apply.response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": applyErr.Error()})
+		return
 	}
 
 	s.mu.Lock()

@@ -2,8 +2,10 @@ package providers
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +25,9 @@ type MuseSession struct {
 	conn                museRPC
 	id                  string
 	model               string
+	modelProvider       string
+	modeID              string
+	systemPrompt        string
 	activeTurnID        string
 	activeCommandID     string
 	activeTurnStarted   bool
@@ -48,8 +53,62 @@ type MuseSession struct {
 	nativeTimelineSeq   map[string]int
 }
 
+func museLaunchArgs(args []string, options map[string]any) ([]string, error) {
+	out := append([]string(nil), args...)
+	for key := range options {
+		if key != "sandbox" && key != "trustWorkspace" {
+			return nil, fmt.Errorf("unknown Muse provider option %q", key)
+		}
+	}
+	sandboxEnabled := false
+	trustWorkspace := true
+	if raw, ok := options["sandbox"].(map[string]any); ok {
+		for key := range raw {
+			if key != "enabled" && key != "network" {
+				return nil, fmt.Errorf("unknown Muse provider option %q", "sandbox."+key)
+			}
+		}
+		if value, present := raw["enabled"]; present {
+			parsed, valid := value.(bool)
+			if !valid {
+				return nil, errors.New("Muse providerOptions.sandbox.enabled must be a boolean")
+			}
+			sandboxEnabled = parsed
+		}
+		if network, present := raw["network"]; present {
+			value, valid := network.(string)
+			if !valid || (value != "proxy-only" && value != "restricted" && value != "enabled") {
+				return nil, errors.New("Muse providerOptions.sandbox.network must be proxy-only, restricted, or enabled")
+			}
+			if sandboxEnabled {
+				out = append(out, "--sandbox-network", value)
+			}
+		}
+	} else if options["sandbox"] != nil {
+		return nil, errors.New("Muse providerOptions.sandbox must be an object")
+	}
+	if value, present := options["trustWorkspace"]; present {
+		parsed, valid := value.(bool)
+		if !valid {
+			return nil, errors.New("Muse providerOptions.trustWorkspace must be a boolean")
+		}
+		trustWorkspace = parsed
+	}
+	if !sandboxEnabled {
+		out = append(out, "--disable-sandbox")
+	}
+	if trustWorkspace {
+		out = append(out, "--trust-workspace")
+	}
+	return out, nil
+}
+
 func StartMuseSession(cfg LaunchConfig, command string, args []string) (*MuseSession, error) {
-	conn, err := msp.Start(command, append(append([]string{}, args...), "serve"), cfg.Cwd, cfg.Env)
+	launchArgs, err := museLaunchArgs(args, cfg.ProviderOptions)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := msp.Start(command, append(launchArgs, "serve"), cfg.Cwd, cfg.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -60,11 +119,11 @@ func StartMuseSession(cfg LaunchConfig, command string, args []string) (*MuseSes
 		return nil, err
 	}
 	method := "session/start"
-	config := map[string]any{"mcpServers": museMCPServers(cfg.MCPServers)}
-	params := map[string]any{"workspaceRoot": cfg.Cwd, "modelId": cfg.Model, "approvalMode": museApprovalMode(cfg.ModeID), "config": config}
+	config := museSessionConfig(cfg)
+	params := map[string]any{"commandId": museCommandID(), "workspaceRoot": cfg.Cwd, "modelId": cfg.Model, "approvalMode": museApprovalMode(cfg.ModeID), "reasoningEffort": cfg.ThinkingOptionID, "config": config}
 	if cfg.SessionHandle != "" {
 		method = "session/resume"
-		params = map[string]any{"sessionId": cfg.SessionHandle, "config": config}
+		params = map[string]any{"commandId": museCommandID(), "sessionId": cfg.SessionHandle, "reasoningEffort": cfg.ThinkingOptionID, "config": config}
 	}
 	result, err := conn.Request(ctx, method, params)
 	if err != nil {
@@ -103,7 +162,7 @@ func StartMuseSession(cfg LaunchConfig, command string, args []string) (*MuseSes
 	}
 	if cfg.SessionHandle != "" {
 		if cfg.Model != "" {
-			_, err = conn.Request(ctx, "session/setModel", map[string]any{"sessionId": id, "model": map[string]any{"providerId": response.Session.ProviderID, "modelId": cfg.Model}})
+			_, err = conn.Request(ctx, "session/setModel", map[string]any{"commandId": museCommandID(), "sessionId": id, "model": map[string]any{"providerId": response.Session.ProviderID, "modelId": cfg.Model}})
 			if err != nil {
 				_ = conn.Close()
 				return nil, err
@@ -111,14 +170,14 @@ func StartMuseSession(cfg LaunchConfig, command string, args []string) (*MuseSes
 			model = cfg.Model
 		}
 		if cfg.ModeID != "" {
-			_, err = conn.Request(ctx, "session/setApprovalMode", map[string]any{"sessionId": id, "mode": museApprovalMode(cfg.ModeID)})
+			_, err = conn.Request(ctx, "session/setApprovalMode", map[string]any{"commandId": museCommandID(), "sessionId": id, "mode": museApprovalMode(cfg.ModeID)})
 			if err != nil {
 				_ = conn.Close()
 				return nil, err
 			}
 		}
 	}
-	s := &MuseSession{conn: conn, id: id, model: model, thinking: cfg.ThinkingOptionID, status: "idle", finish: closedSignal(), subs: map[int]func(map[string]any){}, pendingPermissions: map[string]map[string]any{}, pendingQuestions: map[string]map[string]any{}}
+	s := &MuseSession{conn: conn, id: id, model: model, modelProvider: response.Session.ProviderID, modeID: museApprovalMode(cfg.ModeID), systemPrompt: cfg.SystemPrompt, thinking: cfg.ThinkingOptionID, status: "idle", finish: closedSignal(), subs: map[int]func(map[string]any){}, pendingPermissions: map[string]map[string]any{}, pendingQuestions: map[string]map[string]any{}}
 	for _, pending := range response.PendingRequests {
 		if id := museString(pending["approvalId"]); id != "" {
 			if museApprovalStageResolved(pending) {
@@ -151,6 +210,13 @@ func StartMuseSession(cfg LaunchConfig, command string, args []string) (*MuseSes
 	conn.OnExit(s.handleProcessExit)
 	return s, nil
 }
+func museSessionConfig(cfg LaunchConfig) map[string]any {
+	// MSP SessionConfig currently admits mcpServers only. System instructions have no native
+	// system-role channel; they are carried as text input on each turn below. Provider options are
+	// not an MSP wire field and are not forwarded as unknown session config keys.
+	return map[string]any{"mcpServers": museMCPServers(cfg.MCPServers)}
+}
+
 func (s *MuseSession) handleProcessExit(processErr error) {
 	s.mu.Lock()
 	if s.closed || s.status == "closed" {
@@ -245,6 +311,51 @@ func (s *MuseSession) handleNotification(method string, raw any) {
 	if method == "approval/resolved" {
 		id, _ := params["approvalId"].(string)
 		s.resolveMusePermission(id, false)
+		return
+	}
+	if method == "skill/changed" {
+		go func() {
+			commands, err := s.GetCommands(context.Background())
+			if err != nil {
+				return
+			}
+			s.mu.Lock()
+			callbacks := s.subsValues()
+			s.mu.Unlock()
+			for _, fn := range callbacks {
+				fn(map[string]any{"type": "commands_updated", "commands": commands})
+			}
+		}()
+		return
+	}
+	if method == "session/modelChanged" || method == "session/approvalModeChanged" || method == "session/reasoningEffortChanged" {
+		s.mu.Lock()
+		event := map[string]any{}
+		switch method {
+		case "session/modelChanged":
+			if modelID := museString(params["modelId"]); modelID != "" {
+				s.model = modelID
+			}
+			if providerID := museString(params["providerId"]); providerID != "" {
+				s.modelProvider = providerID
+			}
+			event = map[string]any{"type": "model_changed", "provider": s.modelProvider, "modelId": s.model}
+		case "session/approvalModeChanged":
+			if mode := museString(params["mode"]); mode != "" {
+				s.modeID = mode
+			}
+			event = map[string]any{"type": "mode_changed", "currentModeId": s.modeID}
+		case "session/reasoningEffortChanged":
+			if effort := museString(params["reasoningEffort"]); effort != "" {
+				s.thinking = effort
+			}
+			event = map[string]any{"type": "thinking_option_changed", "thinkingOptionId": s.thinking}
+		}
+		callbacks := s.subsValues()
+		s.mu.Unlock()
+		for _, fn := range callbacks {
+			fn(event)
+		}
 		return
 	}
 	if method == "session/tokenUsage" || method == "session/contextUsage" {
@@ -556,7 +667,22 @@ func (s *MuseSession) OnEvent(fn func(map[string]any)) func() {
 	return func() { s.mu.Lock(); delete(s.subs, id); s.mu.Unlock() }
 }
 
-func museCommandID() string { return strconv.FormatInt(time.Now().UnixNano(), 10) }
+func museCommandID() string {
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return strconv.FormatInt(time.Now().UnixNano(), 10)
+	}
+	// MSP command ids are UUIDv7. Preserve the millisecond timestamp and set the UUID
+	// version/variant bits so retries remain identifiable to Muse's idempotency layer.
+	now := uint64(time.Now().UnixMilli())
+	for i := 5; i >= 0; i-- {
+		id[i] = byte(now)
+		now >>= 8
+	}
+	id[6] = (id[6] & 0x0f) | 0x70
+	id[8] = (id[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", id[0:4], id[4:6], id[6:8], id[8:10], id[10:16])
+}
 func museMCPServers(servers map[string]sdk.MCPServerConfig) map[string]any {
 	out := make(map[string]any, len(servers))
 	for id, server := range servers {
@@ -646,7 +772,15 @@ func (s *MuseSession) SetNextOptimisticMessageID(id string) {
 	s.mu.Unlock()
 }
 func (s *MuseSession) Prompt(ctx context.Context, message string, images []sdk.ImageContent) error {
+	if len(images) == 0 && strings.HasPrefix(message, "/compact") && (message == "/compact" || strings.HasPrefix(message, "/compact ")) {
+		return s.compact(ctx, strings.TrimSpace(strings.TrimPrefix(message, "/compact")))
+	}
 	return s.sendTurn(ctx, message, images, "queue")
+}
+func (s *MuseSession) compact(ctx context.Context, _ string) error {
+	params := map[string]any{"commandId": museCommandID(), "sessionId": s.id}
+	_, err := s.conn.Request(ctx, "session/compact", params)
+	return err
 }
 func (s *MuseSession) sendTurn(ctx context.Context, message string, images []sdk.ImageContent, delivery string) error {
 	s.mu.Lock()
@@ -675,11 +809,15 @@ func (s *MuseSession) sendTurn(ctx context.Context, message string, images []sdk
 	commands := append([]sdk.SlashCommand(nil), s.commands...)
 	s.mu.Unlock()
 	turnInput, displayText := museTurnInput(message, commands)
-	input := []map[string]any{turnInput}
+	input := make([]map[string]any, 0, len(images)+2)
+	if instructions := strings.TrimSpace(s.systemPrompt); instructions != "" {
+		input = append(input, map[string]any{"type": "text", "text": "Instructions from the host:\n" + instructions})
+	}
+	input = append(input, turnInput)
 	for _, image := range images {
 		input = append(input, map[string]any{"type": "image", "base64Data": image.Data, "mediaType": image.MimeType})
 	}
-	params := map[string]any{"commandId": commandID, "sessionId": s.id, "input": input, "displayText": displayText, "ifBusy": delivery, "reasoningEffort": s.thinking}
+	params := map[string]any{"commandId": commandID, "sessionId": s.id, "input": input, "displayText": displayText, "ifBusy": delivery, "reasoningEffort": s.currentThinking()}
 	var result json.RawMessage
 	var err error
 	for attempt := 0; attempt < 4; attempt++ {
@@ -819,23 +957,46 @@ func (s *MuseSession) WaitForFinish(ctx context.Context) error {
 func (s *MuseSession) GetState(context.Context) (*sdk.SessionState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return &sdk.SessionState{SessionID: s.id, Model: &sdk.Model{Provider: "muse", ID: s.model}, ThinkingLevel: s.thinking, IsStreaming: s.status == "running"}, nil
+	return &sdk.SessionState{SessionID: s.id, Model: &sdk.Model{Provider: s.modelProvider, ID: s.model}, ThinkingLevel: s.thinking, IsStreaming: s.status == "running"}, nil
 }
 func (s *MuseSession) SetModel(ctx context.Context, provider, modelID string) (*sdk.Model, error) {
-	_, err := s.conn.Request(ctx, "session/setModel", map[string]any{"sessionId": s.id, "model": map[string]any{"providerId": provider, "modelId": modelID}})
+	_, err := s.conn.Request(ctx, "session/setModel", map[string]any{"commandId": museCommandID(), "sessionId": s.id, "model": map[string]any{"providerId": provider, "modelId": modelID}})
 	if err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
-	s.model = modelID
+	s.model, s.modelProvider = modelID, provider
 	s.mu.Unlock()
 	return &sdk.Model{Provider: provider, ID: modelID}, nil
 }
-func (s *MuseSession) SetThinkingLevel(_ context.Context, level string) error {
+func (s *MuseSession) SetMode(ctx context.Context, modeID string) error {
+	mode := museApprovalMode(modeID)
+	if mode != modeID {
+		return errors.New("unsupported Muse approval mode")
+	}
+	_, err := s.conn.Request(ctx, "session/setApprovalMode", map[string]any{"commandId": museCommandID(), "sessionId": s.id, "mode": mode})
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.modeID = mode
+	s.mu.Unlock()
+	return nil
+}
+func (s *MuseSession) SetThinkingLevel(ctx context.Context, level string) error {
+	_, err := s.conn.Request(ctx, "session/setReasoningEffort", map[string]any{"commandId": museCommandID(), "sessionId": s.id, "reasoningEffort": level})
+	if err != nil {
+		return err
+	}
 	s.mu.Lock()
 	s.thinking = level
 	s.mu.Unlock()
 	return nil
+}
+func (s *MuseSession) currentThinking() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.thinking
 }
 func (s *MuseSession) GetCommands(ctx context.Context) ([]sdk.SlashCommand, error) {
 	raw, err := s.conn.Request(ctx, "skill/list", map[string]any{"sessionId": s.id})
