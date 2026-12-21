@@ -174,34 +174,51 @@ test.describe("Viewed agent timelines", () => {
     }
   });
 
-  test("a visible chat catches up after reconnecting", async ({ page }) => {
+  test("a visible chat catches up after reconnecting", async ({ page }, testInfo) => {
+    test.setTimeout(120_000);
     const gate = await installDaemonWebSocketGate(page);
     const scenario = await seedViewedTimelineScenario();
     try {
+      const prompt = "Before disconnect: emit 1 coalesced agent stream updates";
+      await commitMessage(scenario, scenario.firstAgentId, prompt);
       await openAgent(page, scenario, scenario.firstAgentId);
+      const cached = page.getByText(prompt, { exact: true });
+      await expect(cached).toBeVisible();
       await expect(page.getByRole("button", { name: "First viewed chat" })).toHaveAttribute(
         "aria-selected",
         "true",
       );
       await gate.drop();
       await gate.waitForBlockedConnection();
+      await expectReconnectingToastVisible(page);
+      const reconnecting = page.getByTestId("agent-reconnecting-toast");
+      const box = await reconnecting.boundingBox();
+      expect(box!.width).toBeLessThan(200);
+      expect(box!.height).toBeLessThanOrEqual(40);
+      await page.screenshot({ path: testInfo.outputPath("reconnecting.png") });
       await commitMessage(scenario, scenario.firstAgentId, "Committed while the chat reconnects.");
       await expect(
         page.getByText("Committed while the chat reconnects.", { exact: true }),
       ).toHaveCount(0);
-      // Hold the first authoritative catch-up response so the assertion observes
-      // the reconnect boundary instead of racing a socket that has not reopened yet.
-      gate.holdNextServerMessage("fetch_agent_timeline_response");
+      // Hold this chat's responses until both the cached content and the status are visible.
+      gate.holdTimelineResponses(scenario.firstAgentId);
       gate.restore();
-      await gate.waitForHeldServerMessage("fetch_agent_timeline_response");
-      gate.releaseHeldServerMessage("fetch_agent_timeline_response");
+      await gate.waitForHeldTimelineResponse();
+      const loading = page.getByTestId("agent-timeline-loading");
+      await expect(loading).toBeVisible();
+      await expect(reconnecting).toBeHidden();
+      await expect(cached).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath("reconnect-loading.png") });
+      gate.releaseHeldTimelineResponses();
       await expectReconnectingToastGone(page);
+      await expect(loading).toBeHidden();
       const recoveredMessage = page.getByText("Committed while the chat reconnects.", {
         exact: true,
       });
       await expect(recoveredMessage).toHaveCount(1);
       await expect(recoveredMessage).toBeVisible();
     } finally {
+      gate.releaseHeldTimelineResponses();
       gate.restore();
       await scenario.cleanup();
     }

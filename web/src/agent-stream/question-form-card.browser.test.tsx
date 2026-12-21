@@ -61,6 +61,21 @@ const external = {
 };
 const primaryAction = '[data-testid="question-form-primary-action"]';
 
+it("keeps Dismiss beside the primary action in the questionnaire footer", () => {
+  const { el } = mount([external]);
+  const actions = el.querySelector('[data-slot="questionnaire-actions"]');
+  const dismiss = el.querySelector('[data-testid="question-form-dismiss"]');
+  const submit = el.querySelector('[data-slot="questionnaire-submit"]');
+  expect(actions?.contains(dismiss)).toBe(true);
+  expect(actions?.contains(submit)).toBe(true);
+  if (!dismiss || !submit) throw new Error("Expected Dismiss and Submit controls");
+  const dismissRect = dismiss.getBoundingClientRect();
+  const submitRect = submit.getBoundingClientRect();
+  const verticalOverlap =
+    Math.min(dismissRect.bottom, submitRect.bottom) - Math.max(dismissRect.top, submitRect.top);
+  expect(verticalOverlap).toBeGreaterThan(0);
+});
+
 it("leaves navigation to a safe link and requires a separate acknowledgment", () => {
   const { el, onRespond, click } = mount([external]);
   const link = el.querySelector("a");

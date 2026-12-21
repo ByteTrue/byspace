@@ -13,6 +13,21 @@ describe("splitMarkdownBlocks", () => {
     ]);
   });
 
+  it("keeps consecutive images in one measurable block without swallowing captions", () => {
+    const images = "![one](a.png)\n\n![two](b.png)\n\n\n![three](c.png)";
+    expect(splitMarkdownBlocks(`Intro\n\n${images}\n\nCaption\n\n![last](d.png)`)).toEqual([
+      "Intro",
+      images,
+      "Caption",
+      "![last](d.png)",
+    ]);
+  });
+
+  it("keeps the previous file image live until the next image finishes streaming", () => {
+    const partial = "![one](file:///tmp/one.png)\n\n![two](file:///tmp/t";
+    expect(splitMarkdownBlocks(partial)).toEqual([partial]);
+  });
+
   it("keeps a fenced code block with internal double newlines as one block", () => {
     expect(splitMarkdownBlocks("```ts\nconst a = 1;\n\nconst b = 2;\n```")).toEqual([
       "```ts\nconst a = 1;\n\nconst b = 2;\n```",

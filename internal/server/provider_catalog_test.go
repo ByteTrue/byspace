@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -45,7 +46,9 @@ func TestProviderCatalogColdReadSkipsProbes(t *testing.T) {
 	}
 	tmp := t.TempDir()
 	slowPi := filepath.Join(tmp, "slow-pi.sh")
-	if err := os.WriteFile(slowPi, []byte("#!/bin/sh\nsleep 2\n"), 0o755); err != nil {
+	probeStarted := filepath.Join(tmp, "probe-started")
+	releaseProbe := filepath.Join(tmp, "release-probe")
+	if err := os.WriteFile(slowPi, []byte(fmt.Sprintf("#!/bin/sh\n: > '%s'\nwhile [ ! -f '%s' ]; do sleep 0.02; done\n", probeStarted, releaseProbe)), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: slowPi}))
@@ -53,19 +56,42 @@ func TestProviderCatalogColdReadSkipsProbes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Close()
+	defer func() {
+		if err := os.WriteFile(releaseProbe, []byte("release"), 0o600); err != nil {
+			t.Errorf("release provider probe: %v", err)
+		}
+	}()
 
-	start := time.Now()
-	catalog := srv.providerCatalogOrBuild("")
-	elapsed := time.Since(start)
+	readDone := make(chan *providerCatalog, 1)
+	go func() { readDone <- srv.providerCatalogOrBuild("") }()
+	var catalog *providerCatalog
+	select {
+	case catalog = <-readDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("cold read waited for the blocked provider probe")
+	}
 	if catalog == nil || len(catalog.entries) == 0 {
 		t.Fatalf("expected a populated catalog, got %#v", catalog)
 	}
-	if elapsed > time.Second {
-		t.Fatalf("cold read waited for the provider probe: %s", elapsed)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(probeStarted); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("background provider probe did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if srv.cachedProviderCatalog("") != catalog {
+		t.Fatal("blocked provider probe replaced the cold-read catalog before it completed")
+	}
+	if err := os.WriteFile(releaseProbe, []byte("release"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 
 	// The probing build replaces the placeholder once the CLI answers.
-	deadline := time.Now().Add(providerCatalogProbeWait)
+	deadline = time.Now().Add(providerCatalogProbeWait)
 	for srv.cachedProviderCatalog("") == catalog && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}

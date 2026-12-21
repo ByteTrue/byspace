@@ -10,18 +10,7 @@ Create a compact checkpoint for the new conversation since the last archive. Use
 
 ## What to retain
 
-Always retain a compact working-state handoff:
-
-- active objective
-- current status
-- completed results that constrain later work
-- unresolved blockers
-- next action
-- exact identifiers needed for that action
-
-Mark working-state facts `[ephemeral]`.
-
-Keep user decisions, exceptions and corrections even if they fail the persistence test below. For other facts, retain a candidate only when it meets all four SNIP criteria:
+Keep user decisions, exceptions and corrections even if they fail the persistence test. For other facts, retain a candidate only when it meets all four SNIP criteria below:
 
 - Signal: remembering it saves the user from repeating it
 - Novel: it adds a distinct fact to this checkpoint
@@ -32,7 +21,7 @@ Assign each retained fact its best current mark:
 
 - `[permanent]` for core preferences, personal traits, and habits that remain relevant indefinitely
 - `[durable]` for technical discoveries, project knowledge, and configuration that remains valid for months
-- `[ephemeral]` for routine working state
+- `[ephemeral]` for short-lived facts that matter to the current conversation
 - `[decision]` for an important choice or agreement. State whether it is a standing rule or a choice for a specific task.
 - `[exception]` for a one-time change. Name the affected occurrence and what stays unchanged.
 - `[correction]` for a correction that replaces an earlier fact at the same scope

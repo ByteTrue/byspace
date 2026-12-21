@@ -81,7 +81,7 @@ func (s *Server) listProviderAccountUsage(ctx context.Context) []providers.Accou
 // observation source, even when its plan and quota happen to match another process.
 func (s *Server) observedCodexAccountUsage() []providers.AccountUsage {
 	type source struct {
-		record   store.AgentRecord
+		snapshot store.AgentRecord
 		observer providers.AccountUsageObserver
 	}
 	s.mu.Lock()
@@ -92,13 +92,13 @@ func (s *Server) observedCodexAccountUsage() []providers.AccountUsage {
 		}
 	}
 	s.mu.Unlock()
-	sort.Slice(sources, func(i, j int) bool { return sources[i].record.ID < sources[j].record.ID })
+	sort.Slice(sources, func(i, j int) bool { return sources[i].snapshot.ID < sources[j].snapshot.ID })
 	result := make([]providers.AccountUsage, 0, len(sources))
 	for _, source := range sources {
 		report := source.observer.AccountUsage()
-		report.Provider = source.record.Provider
-		report.AgentID = source.record.ID
-		report.SourceLabel = stringPointer(source.record.ID)
+		report.Provider = source.snapshot.Provider
+		report.AgentID = source.snapshot.ID
+		report.SourceLabel = stringPointer(source.snapshot.ID)
 		result = append(result, report)
 	}
 	if len(result) == 0 {

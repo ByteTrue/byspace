@@ -856,6 +856,7 @@ func (s *ClaudeSession) Prompt(_ context.Context, message string, images []sdk.I
 	s.mainMessageID = providerMessageID
 	s.queuedMessages = map[string]bool{providerMessageID: true}
 	s.activeTurnID = fmt.Sprintf("turn_%d", s.turnCounter)
+	turnID := s.activeTurnID
 	s.status = "running"
 	idx := s.appendItemLocked(userMessage(message, optimisticMsgID))
 	s.sealClaudeTimelineEntryLocked(idx)
@@ -867,7 +868,7 @@ func (s *ClaudeSession) Prompt(_ context.Context, message string, images []sdk.I
 	s.mu.Unlock()
 
 	for _, fn := range subs {
-		fn(map[string]any{"type": "turn_start"})
+		fn(map[string]any{"type": "turn_start", "turnId": turnID})
 		fn(userEvent)
 	}
 
