@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/home"
 )
 
 func acpAutoAcceptEnabled(cfg LaunchConfig) bool {
@@ -177,9 +178,9 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 		cmd.Dir = cfg.Cwd
 	}
 	if len(cfg.Env) > 0 {
-		cmd.Env = cfg.Env
+		cmd.Env = home.ProviderProcessEnv(cfg.Env)
 	} else {
-		cmd.Env = os.Environ()
+		cmd.Env = ProviderEnvironment(os.Environ(), cfg.ProviderConfig)
 	}
 	cmd.Env = execres.AppendStandardDirs(cmd.Env)
 

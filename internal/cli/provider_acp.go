@@ -30,6 +30,7 @@ func runProviderCheckCmd(args []string, stdout io.Writer) error {
 	}
 	config := store.New(resolvedHome).LoadDaemonConfig()
 	configured, _ := config["providers"].(map[string]any)
+	configured = providers.EffectiveProviderConfigs(configured)
 	entry, ok := configured[id].(map[string]any)
 	if !ok {
 		return fmt.Errorf("provider %q is not configured", id)

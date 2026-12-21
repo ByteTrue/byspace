@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/execres"
-	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/proc"
 )
 
@@ -185,23 +184,7 @@ func ShutdownClaudeModelDiscoveries() {
 }
 
 func claudeDiscoveryEnv(config map[string]any) []string {
-	env := home.ExternalProcessEnv(os.Environ())
-	configured, _ := config["env"].(map[string]any)
-	for key, value := range configured {
-		text, ok := value.(string)
-		if !ok {
-			continue
-		}
-		prefix := strings.ToUpper(key) + "="
-		filtered := env[:0]
-		for _, entry := range env {
-			if !strings.HasPrefix(strings.ToUpper(entry), prefix) {
-				filtered = append(filtered, entry)
-			}
-		}
-		env = append(filtered, key+"="+text)
-	}
-	return execres.AppendStandardDirs(env)
+	return execres.AppendStandardDirs(ProviderEnvironment(os.Environ(), config))
 }
 
 func mapClaudeDiscoveredModels(raw []byte) (map[string]struct{}, error) {

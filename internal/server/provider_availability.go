@@ -82,15 +82,9 @@ func (s *Server) getProviderAvailability(ctx context.Context, id string, config 
 	if enabled, ok := cfg["enabled"].(bool); ok && !enabled {
 		return unavailable(fmt.Errorf("provider %s is disabled", id))
 	}
-	launch := providers.LaunchConfig{Provider: id, ProviderConfig: cfg, Env: os.Environ()}
+	launch := providers.LaunchConfig{Provider: id, ProviderConfig: cfg, Env: providers.ProviderEnvironment(os.Environ(), cfg)}
 	if id == "pi" {
 		launch.CommandOverride = s.piCommand
-	}
-	env, _ := cfg["env"].(map[string]any)
-	for key, value := range env {
-		if text, ok := value.(string); ok {
-			launch.Env = setEnv(launch.Env, key, text)
-		}
 	}
 	spec, command, argv := providers.ProviderCommandForLaunch(launch)
 	encoded, _ := json.Marshal([]any{spec.Protocol, command, argv, cfg, providerBinaryIdentity(command)})

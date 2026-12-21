@@ -303,6 +303,7 @@ func BuildSnapshotMetadata(piCommandOverride string, customProviders map[string]
 }
 
 func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalog, piCommandOverride string, customProviders map[string]any, only []string, available func(LaunchConfig) bool, claudeModels func(map[string]any) []sdk.CatalogModel) []map[string]any {
+	customProviders = EffectiveProviderConfigs(customProviders)
 	selected := func(id string) bool { return len(only) == 0 || slices.Contains(only, id) }
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	entries := make([]map[string]any, 0, len(BuiltinProviders)+len(customProviders))

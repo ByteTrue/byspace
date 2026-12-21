@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/execres"
-	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/proc"
 )
 
@@ -30,14 +29,7 @@ func ProbeClaudeCodeVersion(ctx context.Context, providerConfig map[string]any) 
 		return ""
 	}
 	cmd := proc.CommandContext(probeCtx, binary, append(args, "--version")...)
-	env := home.ExternalProcessEnv(os.Environ())
-	if configuredEnv, ok := providerConfig["env"].(map[string]any); ok {
-		for key, value := range configuredEnv {
-			if text, ok := value.(string); ok {
-				env = append(env, key+"="+text)
-			}
-		}
-	}
+	env := ProviderEnvironment(os.Environ(), providerConfig)
 	cmd.Env = execres.AppendStandardDirs(env)
 	output, err := cmd.CombinedOutput()
 	if err != nil {

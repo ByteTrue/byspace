@@ -180,10 +180,10 @@ func (s *Server) discoveredModels(ctx context.Context, providerID, cwd string) [
 	return nil
 }
 
-// providerConfigFor returns the daemon-config entry for one provider, or nil.
+// providerConfigFor returns the effective launch entry for one provider, or nil.
 //
-// The saved entry decides `extends` and the launch argv, and a provider the user added exists only
-// here — `GetProviderSpec` cannot know about it.
+// The saved entry and its configured base decide `extends` and the launch argv. A custom
+// provider exists only here — `GetProviderSpec` cannot know its configured launch settings.
 func (s *Server) providerConfigFor(providerID string) map[string]any {
 	providersCfg := providersFromConfig(s.store.LoadDaemonConfig())
 	if providersCfg == nil {

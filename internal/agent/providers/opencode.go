@@ -1357,14 +1357,17 @@ func (s *OpenCodeSession) listCommandsFromServer(ctx context.Context) []sdk.Slas
 // including it would give every agent its own server. The host variables stay, so `byspace` inside
 // OpenCode reaches the daemon — as the host's own CLI principal, which is the documented limit.
 func openCodePoolEnv(env []string) map[string]string {
+	if env == nil {
+		return nil
+	}
 	out := make(map[string]string, len(env))
 	for _, entry := range env {
 		key, value, ok := strings.Cut(entry, "=")
 		if !ok || strings.TrimSpace(key) == "" {
 			continue
 		}
-		switch key {
-		case "BYSPACE_AGENT_ID", "BYSPACE_AGENT_CWD", "BYSPACE_SUBAGENT_REPORT_TOKEN", "BYSPACE_SUBAGENT_REPORT_URL":
+		switch providerEnvironmentKey(key) {
+		case "BYSPACE_AGENT_ID", "BYSPACE_AGENT_CREDENTIAL", "BYSPACE_AGENT_CWD", "BYSPACE_SUBAGENT_REPORT_TOKEN", "BYSPACE_SUBAGENT_REPORT_URL":
 			continue
 		}
 		out[key] = value

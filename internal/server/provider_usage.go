@@ -30,7 +30,7 @@ func accountUsageUnavailable(provider string, err error) providers.AccountUsage 
 
 func (s *Server) listProviderAccountUsage(ctx context.Context) []providers.AccountUsage {
 	config := s.store.LoadDaemonConfig()
-	configured, _ := config["providers"].(map[string]any)
+	configured := providersFromConfig(config)
 	ids := []string{"omp", "muse"}
 	result := s.observedCodexAccountUsage()
 	for _, id := range ids {

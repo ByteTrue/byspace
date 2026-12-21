@@ -203,6 +203,9 @@ func claudeLaunchArgs(cfg LaunchConfig) []string {
 			args = append(args, "--settings", string(encoded))
 		}
 	}
+	if command := configCommandArgv(cfg.ProviderConfig); len(command) > 1 {
+		args = append(append([]string(nil), command[1:]...), args...)
+	}
 	return args
 }
 
