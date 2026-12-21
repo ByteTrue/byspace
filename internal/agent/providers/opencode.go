@@ -34,6 +34,7 @@ type OpenCodeSession struct {
 	ownedPool        *OpenCodePool
 	ownsMCP          bool
 
+	controlMu               sync.Mutex
 	mu                      sync.Mutex
 	status                  string
 	sessionID               string
@@ -43,6 +44,7 @@ type OpenCodeSession struct {
 	modeID                  string
 	providerAgent           string
 	thinking                string
+	autoAccept              bool
 	systemPrompt            string
 	mcpServers              map[string]sdk.MCPServerConfig
 	turnCounter             int
@@ -209,6 +211,9 @@ func newHTTPOpenCodeSessionForVersion(cfg LaunchConfig, baseURL string, version 
 			return nil, fmt.Errorf("opencode create session: response has no id")
 		}
 		s.sessionID = id
+	}
+	if err := s.initializeControls(context.Background(), cfg); err != nil {
+		return nil, err
 	}
 	s.startEventStream()
 	return s, nil
@@ -649,36 +654,53 @@ func (s *OpenCodeSession) Capabilities() sdk.AgentCapabilities {
 	return sdk.AgentCapabilities{SupportsStreaming: true, SupportsSessionPersistence: true, SupportsMcpServers: true, SupportsReasoningStream: true, SupportsToolInvocations: true, CanCancel: true, CanSelectModel: true, CanSelectThinking: true, SupportsImages: true, SupportsAttachments: true, SupportsNativeArchive: true, SupportsHistoryImport: true, SupportsNativeSubagents: true}
 }
 
-func (s *OpenCodeSession) GetState(_ context.Context) (*sdk.SessionState, error) {
+func (s *OpenCodeSession) GetState(ctx context.Context) (*sdk.SessionState, error) {
+	s.controlMu.Lock()
+	defer s.controlMu.Unlock()
+	if s.version == 2 {
+		if err := s.refreshV2Controls(ctx); err != nil {
+			return nil, err
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return &sdk.SessionState{
+	state := &sdk.SessionState{
 		SessionID:     s.sessionID,
 		ThinkingLevel: s.thinking,
+		ModeID:        s.modeID,
 		IsStreaming:   s.status == "running",
-	}, nil
+	}
+	if s.model != "" {
+		state.Model = &sdk.Model{Provider: s.modelProvider, ID: s.model}
+	}
+	return state, nil
 }
 
-func (s *OpenCodeSession) SetModel(_ context.Context, provider, modelID string) (*sdk.Model, error) {
-	s.mu.Lock()
-	s.model = modelID
-	s.modelProvider = provider
-	s.mu.Unlock()
-	return &sdk.Model{Provider: provider, ID: modelID, Name: modelID}, nil
+func (s *OpenCodeSession) SetModel(ctx context.Context, provider, modelID string) (*sdk.Model, error) {
+	s.controlMu.Lock()
+	defer s.controlMu.Unlock()
+	if s.version == 2 {
+		return s.setV2Model(ctx, provider, modelID)
+	}
+	return s.setV1Model(ctx, provider, modelID)
 }
 
-func (s *OpenCodeSession) SetMode(_ context.Context, modeID string) error {
-	s.mu.Lock()
-	s.modeID = modeID
-	s.mu.Unlock()
-	return nil
+func (s *OpenCodeSession) SetMode(ctx context.Context, modeID string) error {
+	s.controlMu.Lock()
+	defer s.controlMu.Unlock()
+	if s.version == 2 {
+		return s.setV2Mode(ctx, modeID)
+	}
+	return s.setV1Mode(ctx, modeID)
 }
 
-func (s *OpenCodeSession) SetThinkingLevel(_ context.Context, level string) error {
-	s.mu.Lock()
-	s.thinking = level
-	s.mu.Unlock()
-	return nil
+func (s *OpenCodeSession) SetThinkingLevel(ctx context.Context, level string) error {
+	s.controlMu.Lock()
+	defer s.controlMu.Unlock()
+	if s.version == 2 {
+		return s.setV2Thinking(ctx, level)
+	}
+	return s.setV1Thinking(ctx, level)
 }
 
 // GetCommands asks the server for the commands it knows.
@@ -1078,18 +1100,25 @@ func (s *OpenCodeSession) recoverOpenCodeServer(pool *OpenCodePool) {
 				if probeErr == nil {
 					response.Body.Close()
 					if response.StatusCode == http.StatusOK {
+						s.controlMu.Lock()
 						s.mu.Lock()
 						if !s.closed {
 							s.baseURL, s.version, s.httpClient = server.URL, server.Version, client
 							s.streamHTTPClient = newOpenCodeStreamHTTPClient(server.Password)
 							s.mu.Unlock()
 							if server.Version == 2 {
-								if configureErr := s.configureV2(ctx); configureErr != nil {
+								configureErr := s.configureV2(ctx)
+								if configureErr == nil {
+									configureErr = s.refreshV2Controls(ctx)
+								}
+								if configureErr != nil {
+									s.controlMu.Unlock()
 									cancel()
 									time.Sleep(time.Second)
 									continue
 								}
 							}
+							s.controlMu.Unlock()
 							s.attachServer(server)
 							s.startEventStream()
 							_, _ = s.replayOpenCodeHistory(ctx, sessionID)
@@ -1100,6 +1129,7 @@ func (s *OpenCodeSession) recoverOpenCodeServer(pool *OpenCodePool) {
 							return
 						}
 						s.mu.Unlock()
+						s.controlMu.Unlock()
 					}
 				}
 			}

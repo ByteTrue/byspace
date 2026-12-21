@@ -163,14 +163,9 @@ var BuiltinProviders = []ProviderSpec{
 		DefaultArgs:   []string{"serve"},
 		Protocol:      "opencode-http",
 		DefaultModeID: nil,
-		Modes: []ModeDefinition{
-			{ID: "build", Label: "Build", Description: "Default mode with full tool access for building and editing", Icon: "Shield", ColorTier: "moderate"},
-			{ID: "plan", Label: "Plan", Description: "Read-only planning mode that avoids file edits", Icon: "ShieldEllipsis", ColorTier: "planning"},
-		},
-		Features: []FeatureDefinition{},
-		Models: []sdk.CatalogModel{
-			{ID: "anthropic/claude-sonnet-4-5", Label: "Claude Sonnet 4.5", Provider: "opencode", IsDefault: true, IsSelectable: true, ThinkingOptions: builtinThinkingOptions, DefaultThinkingOptionID: "medium"},
-		},
+		Modes:         []ModeDefinition{},
+		Features:      []FeatureDefinition{},
+		Models:        []sdk.CatalogModel{},
 	},
 	{
 		ID:          "pi",
@@ -328,6 +323,7 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		providerErr := ""
 		models := spec.Models
 		modes := spec.Modes
+		defaultModeID := spec.DefaultModeID
 		launch := LaunchConfig{Provider: spec.ID, ProviderConfig: override}
 		if spec.ID == "pi" {
 			launch.CommandOverride = piCommandOverride
@@ -356,6 +352,9 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 				if discovered.ModelsProvided || len(discovered.Models) > 0 {
 					models = discovered.Models
 				}
+				if discovered.DefaultModeID != "" {
+					defaultModeID = discovered.DefaultModeID
+				}
 				if discovered.ModesProvided || len(discovered.Modes) > 0 {
 					modes = discovered.Modes
 				}
@@ -371,7 +370,7 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			"enabled":       enabled,
 			"source":        "builtin",
 			"fetchedAt":     now,
-			"defaultModeId": spec.DefaultModeID,
+			"defaultModeId": defaultModeID,
 			"description":   spec.Description,
 		}
 		if providerErr != "" {

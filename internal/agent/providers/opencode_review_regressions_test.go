@@ -121,6 +121,8 @@ func TestOpenCodeProviderAgentIsIndependentFromPermissionMode(t *testing.T) {
 	agentBodies := make(chan map[string]any, 2)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/api/agent":
+			_, _ = w.Write([]byte(`{"data":[{"id":"reviewer","name":"Reviewer","mode":"primary"}]}`))
 		case "/api/session/session-1/agent":
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
