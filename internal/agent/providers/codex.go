@@ -116,6 +116,7 @@ func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs
 	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
 		return nil, err
 	}
+	cfg.Env = launchEnvironment(cfg)
 	instance, err := resolveCodexInstance(cfg)
 	if err != nil {
 		return nil, err

@@ -47,6 +47,7 @@ func probeCodexSessionWithArgs(ctx context.Context, command string, commandArgs 
 }
 
 func ListCodexSessions(ctx context.Context, cfg LaunchConfig, limit int) ([]sdk.ImportableSession, error) {
+	cfg.Env = launchEnvironment(cfg)
 	instance, err := resolveCodexInstance(cfg)
 	if err != nil {
 		return nil, err

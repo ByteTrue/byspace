@@ -25,12 +25,16 @@ func TestMain(m *testing.M) {
 		return
 	}
 	switch os.Getenv("BYSPACE_PROVIDER_HELPER") {
+	case "scoped-launch":
+		os.Exit(runScopedLaunchHelper())
 	case "jsonrpc-error":
 		runJSONRPCErrorHelper()
 		return
 	case "claude-prompt":
 		runClaudePromptHelper()
 		return
+	case "provider-transport":
+		os.Exit(runProviderTransportHelper())
 	case "acp-conformance":
 		os.Exit(runACPConformanceHelper())
 	}

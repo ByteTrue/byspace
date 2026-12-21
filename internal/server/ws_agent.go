@@ -10,7 +10,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -38,16 +37,19 @@ func (s *Server) probePiModelsInCwd(ctx context.Context, cwd string) []pi.Catalo
 }
 
 func (s *Server) probePiLaunch(ctx context.Context, cfg providers.LaunchConfig) []pi.CatalogModel {
+	if cfg.ProviderConfig["enabled"] == false {
+		return nil
+	}
 	opts, err := providers.PiCatalogLaunch(cfg)
 	if err != nil {
 		return nil
 	}
-	launch := append([]string{opts.Command}, opts.Args...)
+	launch := providerLaunchIdentity(cfg)
 	cwd := opts.Cwd
 	s.mu.Lock()
 	hasCachedPiModels := s.cachedPiModels != nil
 	isSameCwd := s.cachedPiModelsCwd == cwd
-	if hasCachedPiModels && isSameCwd && slices.Equal(s.cachedPiLaunch, launch) {
+	if hasCachedPiModels && isSameCwd && s.cachedPiLaunch == launch {
 		out := s.cachedPiModels
 		s.mu.Unlock()
 		return out

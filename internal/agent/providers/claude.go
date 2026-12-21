@@ -118,7 +118,12 @@ func claudeResumeID(handle string) string {
 // only way the daemon's settings reach Claude, and a dropped flag is invisible at runtime — the
 // agent simply runs with Claude's defaults.
 func claudeLaunchArgs(cfg LaunchConfig) []string {
-	args := []string{
+	command, err := configCommandArgv(cfg.ProviderConfig)
+	if err != nil {
+		return nil
+	}
+	args := append([]string(nil), command[min(1, len(command)):]...)
+	args = append(args,
 		"-p",
 		"--output-format", "stream-json",
 		"--input-format", "stream-json",
@@ -129,7 +134,7 @@ func claudeLaunchArgs(cfg LaunchConfig) []string {
 		// Enable the control operation, not bypass mode: the selected mode and
 		// policy settings still decide whether Claude accepts a later change.
 		"--allow-dangerously-skip-permissions",
-	}
+	)
 	if cfg.Model != "" && cfg.Model != "default" {
 		args = append(args, "--model", cfg.Model)
 	}
@@ -260,8 +265,10 @@ func StartClaudeSession(cfg LaunchConfig, cmdOverride string) (*ClaudeSession, e
 	if bin == "" {
 		bin = "claude"
 	}
+	cfg.Env = launchEnvironment(cfg)
 	args := claudeLaunchArgs(cfg)
-	version := ProbeClaudeCodeVersion(context.Background(), cfg.ProviderConfig)
+	command, _ := configCommandArgv(cfg.ProviderConfig)
+	version := probeClaudeCodeVersion(context.Background(), bin, command[min(1, len(command)):], cfg.Cwd, cfg.Env)
 	if claudeCodeVersionAtLeast(version, "2.1.284") {
 		options := make(map[string]any, len(cfg.ProviderOptions)+1)
 		for key, value := range cfg.ProviderOptions {
@@ -285,12 +292,7 @@ func StartClaudeSession(cfg LaunchConfig, cmdOverride string) (*ClaudeSession, e
 		return nil, err
 	}
 
-	configDir := ""
-	for _, entry := range cfg.Env {
-		if value, ok := strings.CutPrefix(entry, "CLAUDE_CONFIG_DIR="); ok {
-			configDir = value
-		}
-	}
+	configDir := providerEnvironmentValue(cfg.Env, "CLAUDE_CONFIG_DIR")
 	s := &ClaudeSession{
 		proc:               proc,
 		sessionID:          claudeResumeID(cfg.SessionHandle),
@@ -1381,6 +1383,16 @@ func LoadClaudeTimelineFromJSONL(filePath string) ([]sdk.TimelineEntry, error) {
 func LoadClaudeTranscript(filePath string) ([]sdk.TimelineEntry, string, string, error) {
 	entries, cwd, title := parseClaudeJSONLMeta(filePath, time.Now())
 	return entries, cwd, title, nil
+}
+
+// ReadClaudeImport reads the native identity and replay from the same transcript.
+// A caller-supplied filename is not a native session ID.
+func ReadClaudeImport(filePath string) (sdk.ImportableSession, []sdk.TimelineEntry, error) {
+	meta := parseClaudeSessionMeta(filePath, time.Now())
+	if strings.TrimSpace(meta.handle) == "" {
+		return sdk.ImportableSession{}, nil, fmt.Errorf("Claude transcript has no native session ID: %s", filePath)
+	}
+	return sdk.ImportableSession{Provider: "claude", ProviderLabel: "Claude", ProviderHandleID: meta.handle, Cwd: meta.cwd, Title: meta.displayTitle()}, meta.entries, nil
 }
 
 // claudeSessionMeta is everything the import sheet shows for one transcript.

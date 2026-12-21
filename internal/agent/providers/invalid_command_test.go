@@ -52,6 +52,27 @@ func TestProviderCommandExecutesExactWrapperArguments(t *testing.T) {
 	}
 }
 
+func TestExplicitACPInvalidCommandsFailBeforeTransportSelection(t *testing.T) {
+	noAmbient := providerfixture.InstallSentinels(t)
+	defer noAmbient()
+	for _, id := range []string{"pi", "codex", "claude", "opencode", "agy", "hoplite", "synthetic-301"} {
+		t.Run(id, func(t *testing.T) {
+			t.Setenv(strings.ToUpper(strings.ReplaceAll(id, "-", "_"))+"_COMMAND", os.Getenv("PI_COMMAND"))
+			config := map[string]any{"extends": "acp", "command": []any{"synthetic-301", ""}}
+			cfg := providers.LaunchConfig{Provider: id, ProviderConfig: config}
+			if err := providers.CheckLaunchAvailability(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), "command[1]") {
+				t.Fatalf("availability = %v", err)
+			}
+			if _, err := providers.StartProviderSession(cfg); err == nil || !strings.Contains(err.Error(), "command[1]") {
+				t.Fatalf("launch = %v", err)
+			}
+			if _, err := providers.FetchACPProviderCatalog(t.Context(), id, config, ""); err == nil || !strings.Contains(err.Error(), "command[1]") {
+				t.Fatalf("catalog = %v", err)
+			}
+		})
+	}
+}
+
 func TestInvalidProviderCommandConsumerBoundaries(t *testing.T) {
 	assertNoLaunch := providerfixture.InstallSentinels(t)
 	defer assertNoLaunch()

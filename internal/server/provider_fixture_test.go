@@ -1,6 +1,7 @@
 package server
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -75,6 +76,12 @@ func TestOrdinaryFixturesDoNotProbeOrServeHostProviders(t *testing.T) {
 	t.Run("explicit provider remains discoverable", func(t *testing.T) {
 		cwd, config := catalogSelectedLauncherConfig(t, "opencode")
 		home := t.TempDir()
+		env := config["env"].(map[string]any)
+		env["BYSPACE_CATALOG_OPENCODE_LOG"] = filepath.Join(t.TempDir(), "observations.jsonl")
+		env["BYSPACE_CATALOG_OPENCODE_HOME"] = filepath.Join(home, "opencode-home")
+		env["BYSPACE_CATALOG_OPENCODE_PROFILE"] = "selected-profile"
+		env["OPENCODE_SERVER_URL"] = ""
+		env["OPENCODE_SERVER_PASSWORD"] = ""
 		if _, err := store.New(home).SaveDaemonConfigChecked(map[string]any{
 			"providers": map[string]any{"fixture-opencode": config},
 		}); err != nil {

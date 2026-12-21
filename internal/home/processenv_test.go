@@ -120,6 +120,57 @@ func TestProviderProcessEnvKeepsTheAgentIdentity(t *testing.T) {
 	}
 }
 
+func TestProviderProcessEnvStripsParentClaudeSession(t *testing.T) {
+	env := ProviderProcessEnv([]string{
+		"PATH=/fixture/bin",
+		"BYSPACE_AGENT_ID=fixture-agent",
+		"CLAUDECODE=fixture-parent",
+		"CLAUDE_CODE_ENTRYPOINT=fixture-entrypoint",
+		"CLAUDE_CODE_SSE_PORT=12345",
+		"CLAUDE_AGENT_SDK_VERSION=fixture-version",
+		"CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=true",
+	})
+	for _, key := range []string{"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "CLAUDE_AGENT_SDK_VERSION"} {
+		for _, entry := range env {
+			name, _, _ := strings.Cut(entry, "=")
+			if name == key {
+				t.Errorf("parent session key %s reached provider", key)
+			}
+		}
+	}
+	for _, wanted := range []string{"PATH=/fixture/bin", "BYSPACE_AGENT_ID=fixture-agent", "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=true"} {
+		if !slices.Contains(env, wanted) {
+			t.Errorf("missing provider setting %s", wanted)
+		}
+	}
+}
+
+func TestProviderProcessEnvKeepsHostProxyPolicies(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		base []string
+		want string
+	}{
+		{name: "unset", want: "127.0.0.1,localhost,::1"},
+		{name: "preserve rules", base: []string{"NO_PROXY=service.invalid,.example.invalid"}, want: "service.invalid,.example.invalid,127.0.0.1,localhost,::1"},
+		{name: "deduplicate loopback", base: []string{"NO_PROXY= service.invalid, LOCALHOST, [::1] "}, want: "service.invalid,LOCALHOST,[::1],127.0.0.1"},
+		{name: "wildcard", base: []string{"NO_PROXY=service.invalid, * "}, want: "service.invalid,*"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := append([]string{"HTTP_PROXY=http://127.0.0.1:12345", "HTTPS_PROXY=http://127.0.0.1:12346", "ALL_PROXY=socks5://127.0.0.1:12347"}, tc.base...)
+			env := ProviderProcessEnv(base)
+			for _, want := range append(base[:3:3], "NO_PROXY="+tc.want) {
+				if !slices.Contains(env, want) {
+					t.Errorf("missing %q in %v", want, env)
+				}
+			}
+			if again := ProviderProcessEnv(env); !slices.Equal(env, again) {
+				t.Errorf("reapplying provider policy changed %v to %v", env, again)
+			}
+		})
+	}
+}
+
 // ProviderProcessEnv takes no overlays, so the identity can only come from the base environment:
 // exactly one copy, the one the daemon set for this agent.
 func TestProviderProcessEnvKeepsExactlyOneIdentity(t *testing.T) {

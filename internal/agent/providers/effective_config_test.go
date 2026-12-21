@@ -1,0 +1,76 @@
+package providers
+
+import (
+	"encoding/json"
+	"reflect"
+	"testing"
+)
+
+func TestEffectiveProviderConfigsKeepExplicitChoices(t *testing.T) {
+	raw := map[string]any{
+		"claude": map[string]any{
+			"command": []any{"base-helper"}, "enabled": true,
+			"env": map[string]any{"BASE": "base"}, "disallowedTools": []any{"WebSearch"},
+		},
+		"derived": map[string]any{
+			"extends": "claude", "label": "Own", "command": []any{"own-helper", "own-arg"},
+			"enabled": false, "disallowedTools": []any{},
+		},
+		"acp":        map[string]any{"env": map[string]any{"NOT_A_BASE": "ignored"}},
+		"custom-acp": map[string]any{"extends": "acp", "command": []any{"acp-helper"}},
+	}
+	effective := EffectiveProviderConfigs(raw)
+	want := map[string]any{
+		"extends": "claude", "label": "Own", "command": []any{"own-helper", "own-arg"}, "enabled": false,
+		"env": map[string]any{"BASE": "base"}, "disallowedTools": []any{"WebSearch"},
+	}
+	if !reflect.DeepEqual(effective["derived"], want) {
+		t.Fatalf("explicit choices = %#v, want %#v", effective["derived"], want)
+	}
+	if !reflect.DeepEqual(effective["custom-acp"], raw["custom-acp"]) {
+		t.Fatal("ACP protocol sentinel must not supply configured base settings")
+	}
+}
+
+func TestEffectiveProviderConfigsInheritOnlyLaunchSettings(t *testing.T) {
+	raw := map[string]any{
+		"claude": map[string]any{
+			"command":  []any{"fixture-base", "base-arg"},
+			"env":      map[string]any{"BASE": "base", "ORDER": "base"},
+			"unsetEnv": []any{"AMBIENT"}, "disallowedTools": []any{"WebSearch"},
+			"enabled": false, "label": "Base", "models": []any{"base-model"},
+			"params": map[string]any{"permissionMode": "bypassPermissions"},
+		},
+		"fixture-derived": map[string]any{
+			"extends": "claude", "label": "Derived",
+			"env":             map[string]any{"ORDER": "derived", "DERIVED": "derived"},
+			"disallowedTools": []any{"WebFetch"},
+		},
+	}
+	before, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	effective := EffectiveProviderConfigs(raw)
+	want := map[string]any{
+		"extends": "claude", "label": "Derived", "command": []any{"fixture-base", "base-arg"},
+		"env":      map[string]any{"BASE": "base", "ORDER": "derived", "DERIVED": "derived"},
+		"unsetEnv": []any{"AMBIENT"}, "disallowedTools": []any{"WebSearch", "WebFetch"},
+	}
+	if !reflect.DeepEqual(effective["fixture-derived"], want) {
+		t.Fatalf("effective derived config = %#v, want %#v", effective["fixture-derived"], want)
+	}
+	after, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Fatal("effective launch settings changed the saved config")
+	}
+	if !reflect.DeepEqual(EffectiveProviderConfigs(effective), effective) {
+		t.Fatal("resolving an effective view twice must not duplicate launch restrictions")
+	}
+	if _, exists := effective["omp"]; exists {
+		t.Fatal("effective view enabled an unconfigured opt-in provider")
+	}
+}

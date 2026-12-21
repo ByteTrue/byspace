@@ -256,7 +256,7 @@ type Server struct {
 	piCommand                  string
 	piSessionDir               string
 	accountUsageMu             sync.Mutex
-	accountUsageLastSuccessful map[string]providers.AccountUsage
+	accountUsageLastSuccessful map[string]providerUsageObservation
 
 	mu                sync.Mutex
 	agents            map[string]*managedPi
@@ -465,7 +465,7 @@ type Server struct {
 	// cachedPiModelsCwd records which directory the cached model list was probed in: a different
 	// project can expose different models, so the cache must not outlive its context.
 	cachedPiModelsCwd    string
-	cachedPiLaunch       []string
+	cachedPiLaunch       string
 	cachedPiCommands     []pi.SlashCommand
 	providerAvailability providerAvailabilityState
 	// providerCatalogMu guards providerCatalogValue, which is the provider snapshot served to
@@ -482,13 +482,15 @@ type Server struct {
 	providerCatalogSeq       uint64
 	providerCatalogPublished map[string]uint64
 	providerCatalogFloor     uint64
-	// Full warmups reserve a scope; targeted refreshes reserve just their provider. Invalidation
-	// wakes waiters and detaches retired reservations without waiting for obsolete probes.
+	// The scope marker deduplicates warmup scheduling only; all probes reserve their provider.
+	// Invalidation wakes waiters and detaches retired reservations without waiting for old probes.
 	providerCatalogRefreshing         map[string]chan struct{}
 	providerCatalogProviderRefreshing map[string]map[string]chan struct{}
 	providerCatalogInvalidated        chan struct{}
-	// providerCatalogProbeTimeout shortens a probe attempt in tests; zero uses the 30s default.
+	// providerCatalogProbeTimeout bounds each admitted provider probe; zero uses the 30s default.
 	providerCatalogProbeTimeout time.Duration
+	providerCatalogProbes       providerCatalogProbeState
+	providerCatalogDirectories  providerCatalogDirectoryState
 	// providerCatalogBuilder is an explicit probe seam for lifecycle tests; production uses the
 	// provider registry builder directly. providerCatalogWaitStarted synchronizes the single-flight
 	// test with the wait branch, so its concurrency assertion needs no timing window.
@@ -606,7 +608,7 @@ func New(opts Options) (*Server, error) {
 		diffEngine:                 gitdiff.New(),
 		skillsQueue:                newSerialQueue(),
 		startProviderSession:       providers.StartProviderSession,
-		accountUsageLastSuccessful: make(map[string]providers.AccountUsage),
+		accountUsageLastSuccessful: make(map[string]providerUsageObservation),
 	}
 	srv.update = NewUpdateCore(ver, srv.updateExecutablePath)
 	// BYSPACE_HOSTNAMES / BYSPACE_ALLOWED_HOSTS accept a comma-separated allow-list, and
@@ -3843,7 +3845,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	}
 
 	var cmdOverride string
-	if rec.Provider == "pi" || rec.Provider == "" {
+	if spec.Protocol == "pi-rpc" && (rec.Provider == "pi" || rec.Provider == "") {
 		cmdOverride = s.piCommand
 	}
 	// providerOptions is structured provider configuration (codex's sandbox_mode, approval_policy,

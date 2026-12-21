@@ -52,7 +52,17 @@ func Find(ctx context.Context, name string) string {
 // desktop app's PATH. Both spellings are listed: the managed install writes `agent`, and the
 // standalone installer has used `agents`.
 func StandardDirs() []string {
-	home, _ := os.UserHomeDir()
+	return standardDirs(os.Environ())
+}
+
+func standardDirs(env []string) []string {
+	home := environmentValue(env, "HOME")
+	if runtime.GOOS == "windows" {
+		home = environmentValue(env, "USERPROFILE")
+		if home == "" {
+			home = environmentValue(env, "HOMEDRIVE") + environmentValue(env, "HOMEPATH")
+		}
+	}
 	dirs := make([]string, 0, 5)
 	if home != "" {
 		dirs = append(dirs,
@@ -74,10 +84,10 @@ func StandardDirs() []string {
 // A JS CLI's `#!/usr/bin/env node` needs this even after the CLI itself was resolved absolutely.
 // Keep it scoped to provider children rather than changing the daemon's own environment.
 func AppendStandardDirs(env []string) []string {
-	if len(env) == 0 {
+	if env == nil {
 		env = os.Environ()
 	}
-	dirs := StandardDirs()
+	dirs := standardDirs(env)
 	if len(dirs) == 0 {
 		return env
 	}
@@ -120,11 +130,24 @@ func AppendStandardDirs(env []string) []string {
 // Desktop apps start with the OS PATH rather than the user's shell PATH. Look in the standard
 // Unix install locations as well, without changing the daemon's environment.
 func Enumerate(name string) []string {
-	dirs := append(strings.Split(os.Getenv("PATH"), string(os.PathListSeparator)), StandardDirs()...)
-	return enumerate(name, dirs)
+	return EnumerateEnv(name, nil)
+}
+
+// EnumerateEnv searches the resolved process environment without executing candidates.
+// Nil inherits the host environment; a non-nil empty slice does not.
+func EnumerateEnv(name string, env []string) []string {
+	if env == nil {
+		env = os.Environ()
+	}
+	dirs := append(strings.Split(environmentValue(env, "PATH"), string(os.PathListSeparator)), standardDirs(env)...)
+	return enumerateEnv(name, dirs, env)
 }
 
 func enumerate(name string, dirs []string) []string {
+	return enumerateEnv(name, dirs, os.Environ())
+}
+
+func enumerateEnv(name string, dirs, env []string) []string {
 	seen := make(map[string]bool, 4)
 	out := make([]string, 0, 4)
 
@@ -135,7 +158,7 @@ func enumerate(name string, dirs []string) []string {
 		candidate := filepath.Join(dir, name)
 		if runtime.GOOS == "windows" && filepath.Ext(candidate) == "" {
 			// Windows resolves executables by extension; PATHEXT decides which.
-			if resolved := resolveWindowsCandidate(candidate); resolved != "" {
+			if resolved := resolveWindowsCandidate(candidate, env); resolved != "" {
 				candidate = resolved
 			}
 		}
@@ -148,7 +171,7 @@ func enumerate(name string, dirs []string) []string {
 		}
 		// A non-executable file on PATH is not a candidate; on Windows the extension decides
 		// and the platform check handles it.
-		if !isExecutable(info) {
+		if !isExecutable(info, env) {
 			continue
 		}
 		seen[candidate] = true
@@ -194,8 +217,8 @@ func Probe(ctx context.Context, executablePath string) bool {
 }
 
 // resolveWindowsCandidate appends each PATHEXT extension until one exists.
-func resolveWindowsCandidate(base string) string {
-	pathext := os.Getenv("PATHEXT")
+func resolveWindowsCandidate(base string, env []string) string {
+	pathext := environmentValue(env, "PATHEXT")
 	if pathext == "" {
 		pathext = ".COM;.EXE;.BAT;.CMD"
 	}
@@ -216,19 +239,23 @@ func resolveWindowsCandidate(base string) string {
 // Windows has no executable bit: every regular file reports mode 0666 (or 0444 when read-only), so a
 // permission check finds nothing and every provider CLI looks uninstalled. There the extension is the
 // executable bit, and PATHEXT is what defines it.
-func isExecutable(info os.FileInfo) bool {
+func isExecutable(info os.FileInfo, env []string) bool {
 	if runtime.GOOS == "windows" {
-		return isWindowsExecutableExtension(filepath.Ext(info.Name()))
+		return isWindowsExecutableExtensionEnv(filepath.Ext(info.Name()), env)
 	}
 	return info.Mode()&0o111 != 0
 }
 
 // isWindowsExecutableExtension reports whether ext is one of PATHEXT's entries.
 func isWindowsExecutableExtension(ext string) bool {
+	return isWindowsExecutableExtensionEnv(ext, os.Environ())
+}
+
+func isWindowsExecutableExtensionEnv(ext string, env []string) bool {
 	if ext == "" {
 		return false
 	}
-	pathext := os.Getenv("PATHEXT")
+	pathext := environmentValue(env, "PATHEXT")
 	if pathext == "" {
 		pathext = ".COM;.EXE;.BAT;.CMD"
 	}
@@ -252,6 +279,11 @@ func IsCommandAvailable(ctx context.Context, command string) bool {
 // timeout. A name with a path separator is returned as given, preserving a missing-file error at
 // start instead of turning it into "empty command".
 func Lookup(name string) string {
+	return LookupEnv(name, nil)
+}
+
+// LookupEnv resolves a command against the environment the child will receive.
+func LookupEnv(name string, env []string) string {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
 		return ""
@@ -259,8 +291,22 @@ func Lookup(name string) string {
 	if strings.ContainsAny(trimmed, `/\`) {
 		return trimmed
 	}
-	if candidates := Enumerate(trimmed); len(candidates) > 0 {
+	if candidates := EnumerateEnv(trimmed, env); len(candidates) > 0 {
 		return candidates[0]
+	}
+	return ""
+}
+
+func environmentValue(env []string, key string) string {
+	for i := len(env) - 1; i >= 0; i-- {
+		name, value, ok := strings.Cut(env[i], "=")
+		matches := name == key
+		if runtime.GOOS == "windows" {
+			matches = strings.EqualFold(name, key)
+		}
+		if ok && matches {
+			return value
+		}
 	}
 	return ""
 }
@@ -270,13 +316,19 @@ func Lookup(name string) string {
 // The daemon status report shows this next to each provider's path: "(--version failed)" is the
 // difference between "not installed" and "installed but broken", which need different fixes.
 func Version(ctx context.Context, executablePath string) (string, error) {
+	return VersionWithArgs(ctx, executablePath, nil, nil)
+}
+
+// VersionWithArgs probes the selected launcher with its command prefix and resolved environment.
+func VersionWithArgs(ctx context.Context, executablePath string, args, env []string) (string, error) {
 	if strings.TrimSpace(executablePath) == "" {
 		return "", fmt.Errorf("no executable")
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, ProbeTimeout)
 	defer cancel()
 
-	cmd := proc.CommandContext(probeCtx, executablePath, "--version")
+	cmd := proc.CommandContext(probeCtx, executablePath, append(append([]string(nil), args...), "--version")...)
+	cmd.Env = AppendStandardDirs(env)
 	var combined strings.Builder
 	cmd.Stdout = &combined
 	cmd.Stderr = &combined

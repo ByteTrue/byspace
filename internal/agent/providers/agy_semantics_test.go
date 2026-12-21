@@ -38,6 +38,31 @@ func agyCapture(t *testing.T, path string) []map[string]any {
 	return messages
 }
 
+func TestSavedAntigravityPresetRetainsNamedACPMetadata(t *testing.T) {
+	// This is the saved preset shape from buildAcpProviderConfigPatch, not a bare provider ID.
+	config := map[string]any{
+		"extends": "acp", "label": "Antigravity", "description": "Google Antigravity CLI (agy acp)",
+		"command": []any{"agy", "acp"}, "env": map[string]any{},
+	}
+	spec, argv, err := ProviderSpecForLaunch("agy", config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec.Protocol != "acp" || spec.DefaultModeID != "default" {
+		t.Fatalf("saved preset lost its ACP runtime metadata: %+v", spec)
+	}
+	if !reflect.DeepEqual(argv, []string{"agy", "acp"}) || !reflect.DeepEqual(spec.DefaultArgs, []string{"acp"}) {
+		t.Fatalf("saved preset command changed: argv=%v args=%v", argv, spec.DefaultArgs)
+	}
+	wantModes := []ModeDefinition{
+		{ID: "default", Label: "Default", PermissionTier: "safe", Icon: "Shield", ColorTier: "safe"},
+		{ID: "full-access", Label: "Full access", Description: "Approve tool requests without asking.", PermissionTier: "dangerous", Icon: "ShieldOff", ColorTier: "dangerous", IsUnattended: true},
+	}
+	if !reflect.DeepEqual(spec.Modes, wantModes) || len(spec.Models) != 0 {
+		t.Fatalf("saved preset lost Antigravity controls: modes=%+v models=%+v", spec.Modes, spec.Models)
+	}
+}
+
 func TestAgyDiagnosticAndVersionCache(t *testing.T) {
 	config, capture := agySemanticsConfig(t, "ok")
 	for i := 0; i < 2; i++ {
