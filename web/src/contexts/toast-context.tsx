@@ -1,15 +1,15 @@
 import type { ReactNode } from "react";
-import { AppToaster, useToastApi } from "@/widgets/toast-host";
+import { AppToaster, useToastHost } from "@/widgets/toast-host";
 import { ToastApiProvider } from "./toast-api-context";
 
 export { ToastApiProvider, useToast } from "./toast-api-context";
 
 export function ToastProvider({ children }: { children: ReactNode }) {
-  const api = useToastApi();
+  const host = useToastHost();
   return (
-    <ToastApiProvider api={api}>
+    <ToastApiProvider api={host.api}>
       {children}
-      <AppToaster />
+      <AppToaster host={host} />
     </ToastApiProvider>
   );
 }
