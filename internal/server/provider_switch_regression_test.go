@@ -152,6 +152,7 @@ func TestProviderSwitchRetiredCallbackCannotCrossOwnershipCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	wire.deliver(map[string]any{"type": "byspace_turn_completed", "turnId": "delayed-retired"})
+	f.server.publishAgentUsage(old, &sdk.AgentUsage{})
 	after, err := f.server.store.GetAgent(f.id)
 	if err != nil || after.Provider != before.Provider || after.UpdatedAt != before.UpdatedAt {
 		t.Fatal("retired callback overwrote target", err)

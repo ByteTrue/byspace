@@ -30,6 +30,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     thread.turns.push(turn);
     notify("turn/started", { turn });
     result({ turn });
+    if (existsSync(gate) && readFileSync(gate, "utf8") === "fail-after") {
+      turn.status = "failed";
+      turn.error = { message: "controlled failure after native admission" };
+      writeFileSync(stateFile, JSON.stringify(thread));
+      notify("turn/completed", { turn });
+      return;
+    }
     turn.items.push({ type: "userMessage", id: `${turn.id}-user`, content: params.input });
     notify("item/completed", { turnId: turn.id, item: turn.items[0] });
     turn.items.push({

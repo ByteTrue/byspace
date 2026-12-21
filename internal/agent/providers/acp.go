@@ -44,9 +44,10 @@ const (
 )
 
 type ACPSession struct {
-	provider string
-	cmd      *exec.Cmd
-	stdin    io.WriteCloser
+	idleActivity nativeIdleActivity
+	provider     string
+	cmd          *exec.Cmd
+	stdin        io.WriteCloser
 
 	writeMu          sync.Mutex
 	gooseSelectionMu sync.Mutex
@@ -442,6 +443,8 @@ func (s *ACPSession) rpcCall(ctx context.Context, method string, params map[stri
 }
 
 func (s *ACPSession) rpcCallWithSent(ctx context.Context, method string, params map[string]any, sent chan struct{}) (map[string]any, error) {
+	done := s.idleActivity.begin()
+	defer done()
 	id := s.nextID.Add(1)
 	ch := make(chan map[string]any, 1)
 
@@ -622,6 +625,8 @@ func (s *ACPSession) readLoop(stdout io.Reader) {
 }
 
 func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg map[string]any) {
+	done := s.idleActivity.begin()
+	defer done()
 	params, _ := msg["params"].(map[string]any)
 	if method == "session/update" && (s.skipAntigravityLateReplay(params) || s.collectImportUpdate(params)) {
 		return
@@ -1215,23 +1220,35 @@ func (s *ACPSession) flushTailOnExit() {
 	}
 }
 
-// SetFeatureValues applies ACP-native feature controls that can change without restarting.
-func (s *ACPSession) SetFeatureValues(values map[string]any) {
-	if value, exists := values[acpAutoAcceptFeatureID]; exists {
-		if enabled, ok := value.(bool); ok {
-			s.mu.Lock()
-			s.autoAccept = enabled
-			s.mu.Unlock()
+// ApplyFeatureValues waits for native controls before acknowledging the change.
+func (s *ACPSession) ApplyFeatureValues(ctx context.Context, values map[string]any) error {
+	for key, value := range values {
+		switch key {
+		case acpAutoAcceptFeatureID:
+			if _, ok := value.(bool); !ok {
+				return fmt.Errorf("auto_accept requires a boolean")
+			}
+		case "agent", "fast":
+			if _, ok := value.(string); !ok {
+				return fmt.Errorf("%s requires a native selection", key)
+			}
+		default:
+			return fmt.Errorf("unsupported ACP feature %q", key)
 		}
 	}
-	for _, category := range []string{"_agent", "fast"} {
-		if value, exists := values[map[string]string{"_agent": "agent", "fast": "fast"}[category]]; exists {
-			selected, ok := value.(string)
-			if ok {
-				_ = s.setConfigOptionValue(context.Background(), category, selected)
+	for _, control := range []struct{ key, category string }{{"agent", "_agent"}, {"fast", "fast"}} {
+		if value, exists := values[control.key]; exists {
+			if err := s.setConfigOptionValue(ctx, control.category, value.(string)); err != nil {
+				return err
 			}
 		}
 	}
+	if value, exists := values[acpAutoAcceptFeatureID]; exists {
+		s.mu.Lock()
+		s.autoAccept = value.(bool)
+		s.mu.Unlock()
+	}
+	return nil
 }
 
 // FeatureDefinitions returns the controls negotiated by this native ACP session.

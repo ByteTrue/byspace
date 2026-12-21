@@ -95,7 +95,6 @@ type managedPi struct {
 	// replaceRecord; nothing else touches the field.
 	recordMu        sync.Mutex
 	chiefDispatchMu sync.Mutex // orders daemon prompts and checkpoint delivery for this Chief session
-	controlMu       sync.Mutex // serializes native controls with provider replacement
 	permissionMu    sync.Mutex // Serialize the pending check and response across clients.
 	record          store.AgentRecord
 	session         providers.ManagedSession
@@ -4123,7 +4122,11 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 				break
 			}
 			s.mu.Lock()
-			updated := mp.mutateRecord(func(record *store.AgentRecord) {
+			if s.agents[rec.ID] != mp || mp.closing.Load() || mp.recordSnapshot().ArchivedAt != nil {
+				s.mu.Unlock()
+				return
+			}
+			setFeatures := func(record *store.AgentRecord) {
 				if record.Config == nil {
 					record.Config = &store.AgentConfig{}
 				}
@@ -4134,9 +4137,23 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 					record.Config.FeatureValues[key] = value
 				}
 				record.UpdatedAt = nowStr
+			}
+			_, changed, err := s.store.UpdateAgent(rec.ID, func(record *store.AgentRecord) bool {
+				if record.ArchivedAt != nil {
+					return false
+				}
+				setFeatures(record)
+				return true
 			})
+			if err != nil || !changed {
+				s.mu.Unlock()
+				if err != nil {
+					slog.Error("persist observed agent features", "agentId", rec.ID, "error", err)
+				}
+				return
+			}
+			updated := mp.mutateRecord(setFeatures)
 			s.mu.Unlock()
-			_ = s.store.UpsertAgent(updated)
 			s.broadcastAgentUpdate(updated)
 
 		case "usage_updated", "mode_changed", "model_changed", "thinking_option_changed":
@@ -5424,12 +5441,7 @@ func (mp *managedPi) startUsagePolling(s *Server, sess providers.ManagedSession)
 				if usage == nil {
 					continue
 				}
-				s.mu.Lock()
-				recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
-					rec.Usage = usage
-				})
-				s.mu.Unlock()
-				s.broadcastAgentUpdate(recCopy)
+				s.publishAgentUsage(mp, usage)
 			}
 		}
 	}()
@@ -5490,15 +5502,23 @@ func (s *Server) captureFinalUsage(mp *managedPi, sess providers.ManagedSession)
 	if usage == nil {
 		return
 	}
+	s.publishAgentUsage(mp, usage)
+}
+
+func (s *Server) publishAgentUsage(mp *managedPi, usage *sdk.AgentUsage) {
 	s.mu.Lock()
 	if s.agents[mp.recordSnapshot().ID] != mp || mp.closing.Load() {
 		s.mu.Unlock()
 		return
 	}
-	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
-		rec.Usage = usage
-	})
+	mp.settlingTurns++
+	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) { rec.Usage = usage })
 	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		mp.settlingTurns--
+		s.mu.Unlock()
+	}()
 	s.broadcastAgentUpdate(recCopy)
 }
 

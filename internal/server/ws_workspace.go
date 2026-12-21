@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -569,6 +570,7 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		return
 	}
 	if archived := s.archivedProviderSession(provider, handle); archived != nil {
+		original := archived.Clone()
 		if strings.TrimSpace(archived.Cwd) != "" {
 			if _, ws, wsErr := s.ensureWorkspaceForCwd(archived.Cwd); wsErr != nil {
 				failImport(wsErr.Error())
@@ -583,7 +585,7 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		}
 		reopened, reopenErr := s.unarchiveAgent(ctx, archived.ID)
 		if reopenErr != nil {
-			failImport(reopenErr.Error())
+			failImport(errors.Join(reopenErr, s.rollbackArchivedImport(ctx, original, nil)).Error())
 			return
 		}
 		if reopened == nil {
@@ -595,7 +597,7 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 				err = s.applyACPResumeOverrides(ctx, mp, req.Overrides)
 			}
 			if err != nil {
-				failImport(err.Error())
+				failImport(errors.Join(err, s.rollbackArchivedImport(ctx, original, mp)).Error())
 				return
 			}
 			restored := mp.recordSnapshot()

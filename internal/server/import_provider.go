@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -232,7 +233,7 @@ func (s *Server) providerSessionAlreadyImported(provider, handle string) bool {
 		return false
 	}
 	for _, rec := range records {
-		if rec.ArchivedAt == nil {
+		if rec.ArchivedAt == nil || !nativeProviderHandleMatches(rec.Provider, rec.Persistence, provider, handle) {
 			return true
 		}
 	}
@@ -248,7 +249,8 @@ func (s *Server) archivedProviderSession(provider, handle string) *store.AgentRe
 	var newest *store.AgentRecord
 	for i := range records {
 		rec := &records[i]
-		if rec.ArchivedAt == nil {
+		// Retired segments remain owned but cannot reopen the current segment.
+		if rec.ArchivedAt == nil || !nativeProviderHandleMatches(rec.Provider, rec.Persistence, provider, handle) {
 			continue
 		}
 		if newest == nil || rec.UpdatedAt > newest.UpdatedAt || (rec.UpdatedAt == newest.UpdatedAt && rec.ID > newest.ID) {
@@ -256,6 +258,20 @@ func (s *Server) archivedProviderSession(provider, handle string) *store.AgentRe
 		}
 	}
 	return newest
+}
+
+// Restore the original owner, not a partially unarchived or reconfigured copy.
+func (s *Server) rollbackArchivedImport(ctx context.Context, original store.AgentRecord, mp *managedPi) error {
+	archiveErr := s.archiveNativeRecord(ctx, original)
+	var closeErr error
+	if mp != nil {
+		closeErr = s.detachAndCloseRuntime(original.ID, mp)
+	}
+	saveErr := s.store.UpsertAgent(original)
+	if saveErr == nil {
+		s.broadcastAgentUpdate(original)
+	}
+	return errors.Join(archiveErr, closeErr, saveErr)
 }
 
 func stringifyHandle(value any) string {

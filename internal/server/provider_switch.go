@@ -28,12 +28,10 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 	if err != nil {
 		return nil, nil, err
 	}
-	old.controlMu.Lock()
-	defer old.controlMu.Unlock()
 	release := s.beginLifecycleMutation(id)
 	fail := func(err error) (*managedPi, func(), error) { release(); return nil, nil, err }
 	s.mu.Lock()
-	current := s.agents[id] == old && old.admittedPrompts == 0 && old.settlingTurns == 0
+	current := s.agents[id] == old && !old.closing.Load() && old.admittedPrompts == 0 && old.settlingTurns == 0
 	s.mu.Unlock()
 	if !current {
 		return fail(errors.New("agent is busy; retry the provider switch"))
@@ -130,7 +128,7 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 	rec = old.recordSnapshot()
 	history.Previous[len(history.Previous)-1].Persistence = rec.Persistence
 	s.mu.Lock()
-	if s.agents[id] != old || old.settlingTurns != 0 || old.closing.Load() {
+	if s.agents[id] != old || old.settlingTurns != 0 || old.closing.Load() || old.session.Status() == "running" || len(old.session.PendingPermissions()) > 0 {
 		s.mu.Unlock()
 		return fail(errors.New("agent changed during provider preparation; retry the switch"))
 	}
