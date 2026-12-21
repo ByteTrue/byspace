@@ -386,7 +386,7 @@ func (s *CodexSession) handleNotificationOrRequest(method string, rpcID any, msg
 			s.turnCounter++
 			s.activeTurnID = fmt.Sprintf("turn_%d", s.turnCounter)
 		}
-		extraEvents = append(extraEvents, map[string]any{"type": "turn_start"})
+		extraEvents = append(extraEvents, map[string]any{"type": "turn_start", "turnId": s.activeTurnID})
 
 	case "turn/plan/updated":
 		rawPlan, _ := params["plan"].([]any)

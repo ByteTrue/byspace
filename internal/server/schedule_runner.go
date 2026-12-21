@@ -122,7 +122,7 @@ func (s *Server) executeScheduledRun(ctx context.Context, sched schedule.StoredS
 		return schedule.ExecutionResult{}, err
 	}
 	items := make([]sdk.TimelineItem, 0, len(mp.session.Timeline()))
-	for _, entry := range mp.session.Timeline() {
+	for _, entry := range visibleTimelineEntries(mp.session.Timeline()) {
 		items = append(items, entry.Item)
 	}
 	return schedule.ExecutionResult{
@@ -330,7 +330,7 @@ func (s *Server) runScheduledTurn(ctx context.Context, mp *managedPi, text strin
 	if !s.holdPromptAdmission(mp) {
 		return false, errIdleRestartCommitted
 	}
-	if err := mp.session.Prompt(ctx, text, nil); err != nil {
+	if err := s.promptSession(ctx, mp, text, nil); err != nil {
 		s.releasePromptAdmission(mp)
 		return false, err
 	}

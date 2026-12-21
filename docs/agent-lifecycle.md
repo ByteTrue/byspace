@@ -31,23 +31,6 @@ timeline that is not a prefix extension of the previous one broadcasts
 `agent.timeline.replacement`; an ordinary append keeps sequence continuity. Pi session files have
 no lock, so two processes writing the same session at the same moment can still branch it.
 
-## Chief idle handoff
-
-A Chief idle handoff happens only when the idle sweep (`chief.sessionTtlMinutes`) archives a quiet
-session. The existing idle archiver runs its tool-less checkpoint pass; for a provider whose session
-advertises context seeding (`sdk.HandoffCapabilityReporter` / `sdk.HandoffContextSeeder`), the bridge
-also writes a handoff context consisting of that idle checkpoint and the recent conversation tail to
-`memory/handoffs/<agentId>.md`, appends metadata to `memory/handoffs.jsonl`, clears the stored
-provider session handle, closes the runtime, and leaves the existing journal and context-region sync
-behavior intact. The old provider session is never deleted.
-
-The stored handoff context remains until the next idle handoff replaces it. On the next fresh runtime
-start — including after selecting another provider while the runtime is closed — the provider
-adapter seeds that context into a new session without starting a model turn (Pi uses a hidden
-`byspace-handoff` custom message; OpenCode v2 writes a session instructions entry). Providers that
-do not advertise seeding keep the archive-and-collect path. Handoff is not triggered by threshold or
-overflow compaction events, and there is no manual handoff command.
-
 Idle runtimes are not kept forever. The idle runtime cleanup sweep
 (`internal/server/idlecleanup/idlecleanup.go`) closes a runtime that has been idle for an hour when its
 whole family — the runtime and every descendant — is eligible and each member's provider probe allows
@@ -55,9 +38,13 @@ it; a veto or a failed probe restarts the full hour. `agents.idleRuntimeCleanup`
 turns the sweep off for every agent except a Chief session, which is always collectable so that its
 next prompt resumes against the current workspace context. A Chief session is archived and collected
 earlier, after `chief.sessionTtlMinutes` of idleness
-([ADR-0005](adr/0005-journal-of-checkpoints-not-messages.md)). Runtime closure also happens through an
-explicit lifecycle action such as archive, replacement, reload, workspace teardown, or daemon
-shutdown.
+([ADR-0005](adr/0005-journal-of-checkpoints-not-messages.md)). The next daemon initiated new turn receives
+that session's undelivered journal checkpoints as explicitly marked daemon context. Its delivery cursor
+advances only after the provider reports a started turn; an ambiguous dispatch keeps the checkpoints
+pending, so a retry can repeat them rather than lose them. Steer continues the active turn without
+consuming the cursor, and Notify does not start a model turn. A provider switch resets the cursor for
+that session. Runtime closure also happens through an explicit lifecycle action such as archive,
+replacement, reload, workspace teardown, or daemon shutdown.
 
 A collected runtime is closed on purpose: the record lands in `closed` with no `lastError`, which is
 the resumable state and not a failure. Nothing reports that exit as a turn failure, and a read

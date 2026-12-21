@@ -86,7 +86,11 @@ func TestCreateAgentAcceptsNativeComposerSettings(t *testing.T) {
 // The daemon accepts both keyed and array profile storage. Compare the launch seen
 // by the provider with the ordinary create request sent by the composer.
 func TestAgentProfileMatchesComposerLaunch(t *testing.T) {
-	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+	// The mock launch needs no Pi catalog. Do not let the startup probe spawn the
+	// installed Pi launcher, whose child can outlive the temporary agent directory.
+	dir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", dir)
+	t.Setenv("PI_COMMAND", filepath.Join(dir, "unused"))
 	srv := newAgentCreateTestServer(t)
 	bundle := map[string]any{"provider": "mock", "model": "ten-second-stream", "modeId": "approval-test", "thinkingOptionId": "high", "featureValues": map[string]any{"mockAssistantResponse": "ready"}, "systemPrompt": "Review layout."}
 	srv.store.SaveDaemonConfig(map[string]any{"agentProfiles": map[string]any{"Design": bundle}, "appendSystemPrompt": "Host rule."})

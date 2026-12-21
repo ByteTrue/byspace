@@ -62,8 +62,6 @@ type chiefBridge struct {
 	// newChiefBridge sets the one-minute default; a test shortens it through Options or on the
 	// bridge it built.
 	idleSweepInterval time.Duration
-	// handoffLogMu serialises appends to memory/handoffs.jsonl.
-	handoffLogMu sync.Mutex
 }
 
 type chiefTurnResult struct {
@@ -269,11 +267,16 @@ func (b *chiefBridge) syncMainAgentConfig(rec store.AgentRecord, cfg chief.Confi
 	changed := false
 	provider := b.resolveChiefProvider(cfg.Provider)
 	if provider != "" && rec.Provider != provider {
-		// Only update provider if agent has no active runtime session yet
+		release := b.srv.beginLifecycleMutation(rec.ID)
+		defer release()
 		b.srv.mu.Lock()
 		loaded := b.srv.agents[rec.ID]
 		b.srv.mu.Unlock()
 		if loaded == nil {
+			if err := b.srv.resetChiefArchivePosition(rec); err != nil {
+				slog.Warn("chief: provider switch kept the current harness because its archive position could not be reset", "agent_id", rec.ID, "err", err)
+				return
+			}
 			rec.Provider = provider
 			rec.Persistence = nil
 			rec.RuntimeInfo = nil
@@ -1033,7 +1036,7 @@ func (b *chiefBridge) handleTelegramText(p chiefCommandPlatform, msg *chief.Tele
 		_ = mp.session.WaitForFinish(waitCtx)
 		waitCancel()
 	}
-	if err := mp.session.Prompt(ctx, promptText, images); err != nil {
+	if err := b.srv.promptSession(ctx, mp, promptText, images); err != nil {
 		b.mu.Lock()
 		delete(b.streams, rec.ID)
 		b.mu.Unlock()
@@ -1289,10 +1292,13 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 			_ = p.Reply(ctx, msg.ReplyCtx, "Supported harnesses: `pi`, `opencode`")
 			return true
 		}
-		b.updateChiefConfigField("provider", pName)
 		if rec, _ := b.activeAgentForSessionKey(msg.SessionKey); rec != nil && rec.Provider != pName {
-			b.srv.switchAgentHarness(rec, pName)
+			if err := b.srv.switchAgentHarness(rec, pName); err != nil {
+				_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ Provider switch failed: "+err.Error())
+				return true
+			}
 		}
+		b.updateChiefConfigField("provider", pName)
 		_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("✅ Default Chief harness set to `%s`.", pName))
 		return true
 
@@ -1806,38 +1812,23 @@ func (b *chiefBridge) archiveSessionContext(ctx context.Context, mp *managedPi, 
 	if mp == nil || mp.session == nil || rec == nil {
 		return fmt.Errorf("Chief session unavailable")
 	}
-	_, err := b.archiveTranscriptDetailed(ctx, rec, func() []chief.TranscriptMessage {
+	return b.archiveTranscript(ctx, rec, func() []chief.TranscriptMessage {
 		return chiefTranscript(mp.session.Timeline())
-	})
-	return err
-}
-
-// archiveSessionForIdle returns the archiver result for the idle sweep: whether there was pending
-// conversation and the validated checkpoint summary the handoff context can use.
-func (b *chiefBridge) archiveSessionForIdle(ctx context.Context, mp *managedPi, rec *store.AgentRecord) (chief.ArchiveResult, error) {
-	if mp == nil || mp.session == nil || rec == nil {
-		return chief.ArchiveResult{}, fmt.Errorf("Chief session unavailable")
-	}
-	timeline := mp.session.Timeline()
-	return b.archiveTranscriptDetailed(ctx, rec, func() []chief.TranscriptMessage {
-		return chiefTranscript(timeline)
 	})
 }
 
 // archiveTranscript writes one checkpoint for whatever the source reads when the archiver is ready
 // for it.
 func (b *chiefBridge) archiveTranscript(ctx context.Context, rec *store.AgentRecord, transcript func() []chief.TranscriptMessage) error {
-	_, err := b.archiveTranscriptDetailed(ctx, rec, transcript)
-	return err
-}
-
-func (b *chiefBridge) archiveTranscriptDetailed(ctx context.Context, rec *store.AgentRecord, transcript func() []chief.TranscriptMessage) (chief.ArchiveResult, error) {
 	b.mu.Lock()
 	customRunner := b.archiveRunner
 	b.mu.Unlock()
 	sessionKey := rec.Labels[agentlabels.ChiefSessionKeyLabel]
 	if sessionKey == "" {
 		sessionKey = chief.MainSessionKey
+	}
+	if err := chief.InitializeCheckpointDelivery(b.workspaceDir(), rec.ID); err != nil {
+		return fmt.Errorf("initialize Chief checkpoint delivery: %w", err)
 	}
 	archiver := chief.NewArchiver(b.workspaceDir(), func(prompt string) (string, error) {
 		return b.runWithTransientRetry(ctx, func(runCtx context.Context) (string, error) {
@@ -1847,9 +1838,10 @@ func (b *chiefBridge) archiveTranscriptDetailed(ctx context.Context, rec *store.
 			return b.runToollessPromptContext(runCtx, prompt)
 		})
 	})
-	// The transcript is read inside the archiver's per-session lock: an archive that starts while
-	// another one is running has to see what that one archived, not a copy taken before it.
-	return archiver.ArchiveLiveResult(rec.ID, sessionKey, transcript)
+	// Read the live transcript under the per-session archive lock so concurrent triggers cannot
+	// snapshot the same unarchived messages before either one commits its position.
+	_, err := archiver.ArchiveLive(rec.ID, sessionKey, transcript)
+	return err
 }
 
 // archiveSessionInBackground starts archiving the session a key points at and returns at once.
@@ -1904,6 +1896,12 @@ func chiefTranscript(timeline []sdk.TimelineEntry) []chief.TranscriptMessage {
 			role = "assistant"
 		default:
 			continue
+		}
+		if role == "user" {
+			text, injected := sdk.StripSystemInjectedEnvelopeSuffix(entry.Item.Text)
+			if injected {
+				entry.Item.Text = text
+			}
 		}
 		if strings.TrimSpace(entry.Item.Text) == "" {
 			continue
@@ -2105,7 +2103,7 @@ func (b *chiefBridge) runAutomaticTurn(ctx context.Context, mp *managedPi, promp
 		b.mu.Unlock()
 	}
 	mp.session.SetNextOptimisticMessageID(optimisticMessageID)
-	if err := mp.session.Prompt(ctx, prompt, nil); err != nil {
+	if err := b.srv.promptSession(ctx, mp, prompt, nil); err != nil {
 		cleanup()
 		return "", err
 	}

@@ -503,26 +503,25 @@ in `AGENTS.md`.
 
 New workspaces keep the assistant's identity in `SOUL.md`, outreach preferences in `USER.md` and local tool notes in the Wiki. Existing custom `IDENTITY.md`, `PROACTIVITY.md` and `TOOLS.md` still apply. Update a fact where it already lives. Reopening the workspace preserves user instructions and only upgrades recognized bundled skills.
 
-Use the Journal to find decisions by archive date. The event itself may have happened earlier. Existing daily notes remain readable. For an exact quote, check the original conversation.
+Use the Journal to find decisions by archive date. The event itself may have happened earlier. Journal retention keeps checkpoints that Dream has not processed or a registered Chief session has not received. Existing daily notes remain readable. For an exact quote, check the original conversation.
 
-| Path                             | Written by           | Notes                                                                                               |
-| -------------------------------- | -------------------- | --------------------------------------------------------------------------------------------------- |
-| `AGENTS.md`                      | BySpace              | The region between the `BYCHIEF:CONTEXT` markers is generated; the rest is the user's.              |
-| `SOUL.md`                        | Chief session, Dream | Identity, voice and standing rules. An existing custom identity takes precedence.                   |
-| `USER.md`                        | Chief session, Dream | User facts and preferences, including when to reach out. A preference does not schedule work.       |
-| `HEARTBEAT.md`                   | User, Chief session  | Heartbeat prompt file; never in the context region.                                                 |
-| `memory/MEMORY.md`               | Chief session, Dream | Long-term memory; in the context region unless it still equals the template.                        |
-| `memory/wiki/`                   | Chief session, Dream | Reference pages; never in the context region.                                                       |
-| `memory/scratchpad.md`           | Chief session        | Session notes; never journalled, committed, or in the context region.                               |
-| `memory/history.jsonl`           | Runtime only         | Journal of checkpoints; a session write is blocked.                                                 |
-| `memory/.cursor`                 | Runtime only         | Cursor the next checkpoint takes.                                                                   |
-| `memory/.dream_cursor`           | Runtime only         | Last cursor Dream processed; also tracked by the memory repository.                                 |
-| `memory/.archive_position.json`  | Runtime only         | Per provider timeline, the last position the archiver consumed.                                     |
-| `memory/handoffs/<agentId>.md`   | Runtime only         | Idle handoff context seeded into the next fresh provider session; kept until the next idle handoff. |
-| `memory/handoffs.jsonl`          | Runtime only         | Audit log of idle handoffs with previous provider/session metadata and handoff context path.        |
-| `.agents/skills/<name>/SKILL.md` | Chief session, Dream | Workspace skills; summarised in the context region.                                                 |
-| `prompts/dream.md`               | User                 | Optional Dream prompt override.                                                                     |
-| `.git/`                          | Runtime              | Tracks `SOUL.md`, `USER.md`, `memory/MEMORY.md`, `memory/wiki/` and `memory/.dream_cursor` only.    |
+| Path                               | Written by           | Notes                                                                                            |
+| ---------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------ |
+| `AGENTS.md`                        | BySpace              | The region between the `BYCHIEF:CONTEXT` markers is generated; the rest is the user's.           |
+| `SOUL.md`                          | Chief session, Dream | Identity, voice and standing rules. An existing custom identity takes precedence.                |
+| `USER.md`                          | Chief session, Dream | User facts and preferences, including when to reach out. A preference does not schedule work.    |
+| `HEARTBEAT.md`                     | User, Chief session  | Heartbeat prompt file; never in the context region.                                              |
+| `memory/MEMORY.md`                 | Chief session, Dream | Long-term memory; in the context region unless it still equals the template.                     |
+| `memory/wiki/`                     | Chief session, Dream | Reference pages; never in the context region.                                                    |
+| `memory/scratchpad.md`             | Chief session        | Session notes; never journalled, committed, or in the context region.                            |
+| `memory/history.jsonl`             | Runtime only         | Journal of checkpoints; a session write is blocked.                                              |
+| `memory/.cursor`                   | Runtime only         | Cursor the next checkpoint takes.                                                                |
+| `memory/.dream_cursor`             | Runtime only         | Last cursor Dream processed; also tracked by the memory repository.                              |
+| `memory/.archive_position.json`    | Runtime only         | Per provider timeline, the last position the archiver consumed.                                  |
+| `memory/.checkpoint_delivery.json` | Runtime only         | Per Chief session, the last journal cursor delivered to a provider turn that started.            |
+| `.agents/skills/<name>/SKILL.md`   | Chief session, Dream | Workspace skills; summarised in the context region.                                              |
+| `prompts/dream.md`                 | User                 | Optional Dream prompt override.                                                                  |
+| `.git/`                            | Runtime              | Tracks `SOUL.md`, `USER.md`, `memory/MEMORY.md`, `memory/wiki/` and `memory/.dream_cursor` only. |
 
 ---
 
