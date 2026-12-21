@@ -61,6 +61,7 @@ func ListACPSessions(ctx context.Context, cfg LaunchConfig, spec ProviderSpec, c
 	if err != nil {
 		return nil, fmt.Errorf("acp initialize: %w", err)
 	}
+	s.configureAntigravityReplay(initialized)
 	capabilities, _ := initialized["agentCapabilities"].(map[string]any)
 	sessionCapabilities, _ := capabilities["sessionCapabilities"].(map[string]any)
 	if sessionCapabilities["list"] == nil {
