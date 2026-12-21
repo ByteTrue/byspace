@@ -462,26 +462,29 @@ type Server struct {
 	cachedPiModels     []pi.CatalogModel
 	// cachedPiModelsCwd records which directory the cached model list was probed in: a different
 	// project can expose different models, so the cache must not outlive its context.
-	cachedPiModelsCwd string
-	cachedPiLaunch    []string
-	cachedPiCommands  []pi.SlashCommand
+	cachedPiModelsCwd    string
+	cachedPiLaunch       []string
+	cachedPiCommands     []pi.SlashCommand
+	providerAvailability providerAvailabilityState
 	// providerCatalogMu guards providerCatalogValue, which is the provider snapshot served to
 	// clients. It has its own lock: building one shells out to every provider CLI, and holding s.mu
 	// for that would stall every other request.
 	providerCatalogMu          sync.Mutex
+	providerCatalogPublishMu   sync.Mutex
 	providerCatalogs           map[string]*providerCatalog
 	providerCatalogCacheLoaded bool
 	providerCatalogCacheClosed bool
 	providerCatalogDiscovered  map[string]bool
-	// providerCatalogSeq numbers catalog builds as they start; providerCatalogPublished holds, per
-	// scope, the number of the build that is cached; providerCatalogFloor is the last number issued
-	// before a providers-config edit. A build at or below either is stale (provider_catalog.go).
+	// Builds reserve sequence numbers before probing. Full-scope publication is ordered by ticket;
+	// disjoint provider results merge atomically. Invalidation retires every reserved ticket.
 	providerCatalogSeq       uint64
 	providerCatalogPublished map[string]uint64
 	providerCatalogFloor     uint64
-	// providerCatalogRefreshing holds the one build per scope, including startup warmup, synchronous
-	// refreshes, and scheduled refreshes. Waiters cannot start a duplicate probe during startup.
-	providerCatalogRefreshing map[string]chan struct{}
+	// Full warmups reserve a scope; targeted refreshes reserve just their provider. Invalidation
+	// wakes waiters and detaches retired reservations without waiting for obsolete probes.
+	providerCatalogRefreshing         map[string]chan struct{}
+	providerCatalogProviderRefreshing map[string]map[string]chan struct{}
+	providerCatalogInvalidated        chan struct{}
 	// providerCatalogProbeTimeout shortens a probe attempt in tests; zero uses the 30s default.
 	providerCatalogProbeTimeout time.Duration
 	// providerCatalogBuilder is an explicit probe seam for lifecycle tests; production uses the
@@ -489,8 +492,7 @@ type Server struct {
 	// test with the wait branch, so its concurrency assertion needs no timing window.
 	providerCatalogBuilder     func(context.Context, map[string]any, string, []string) *providerCatalog
 	providerCatalogWaitStarted func()
-	providerCatalogRefreshWake chan struct{}
-	providerCatalogRefreshLast map[string]time.Time
+	providerCatalogSchedule    *providerRefreshSchedule
 	providerCatalogBuildWg     sync.WaitGroup
 	skipProviderCatalogWarmup  bool
 
@@ -666,6 +668,7 @@ func (s *Server) Store() *store.Store  { return s.store }
 
 // Close shuts down any live Pi agent subprocesses and PTY sessions.
 func (s *Server) Close() error {
+	s.closeProviderAvailability()
 	s.closeProviderCatalogCache()
 	if s.bgCancel != nil {
 		s.bgCancel()
@@ -1623,9 +1626,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			"pid":          os.Getpid(),
 			"nodePath":     exe,
 			"listen":       nil,
-			"providers": []map[string]any{
-				{"provider": "pi", "available": true, "error": nil},
-			},
+			"providers":    s.listProviderAvailability(ctx),
 		})
 
 	case "get_daemon_config_request":
@@ -1640,7 +1641,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			"requestId": base.RequestID,
 			"fetchedAt": now,
 			"error":     nil,
-			"providers": providers.BuildAvailableProviders(s.piCommand),
+			"providers": s.listProviderAvailability(ctx),
 		})
 
 	case "get_providers_snapshot_request":
@@ -1674,6 +1675,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		// A targeted refresh must not trigger discovery for providers outside the request.
 		// The cache merge retains every untouched provider and keeps prior usable metadata
 		// for a provider whose new probe fails.
+		s.invalidateProviderAvailability(refreshReq.Providers)
 		s.notifyProviderCatalogRefresh()
 		s.pushProviderSnapshot(ctx, s.store.LoadDaemonConfig(), refreshReq.Providers, refreshReq.Cwd)
 		_ = sendSessionMsg(ctx, sink, "refresh_providers_snapshot_response", map[string]any{

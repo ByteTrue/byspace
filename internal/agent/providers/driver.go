@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/ByteTrue/byspace/internal/execres"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -223,21 +224,6 @@ func GetProviderSpec(providerID string) ProviderSpec {
 	}
 }
 
-// IsBinaryAvailable checks whether a provider binary exists in PATH or via an override env var.
-func IsBinaryAvailable(spec ProviderSpec, piCommandOverride string) bool {
-	if spec.ID == "pi" && piCommandOverride != "" {
-		return true
-	}
-	envKey := strings.ToUpper(strings.ReplaceAll(spec.ID, "-", "_")) + "_COMMAND"
-	if v := strings.TrimSpace(os.Getenv(envKey)); v != "" {
-		return true
-	}
-	// LookPath alone returns the first match on PATH, which is not the same as a binary that
-	// runs: a stale install earlier in PATH shadows a good one later and the providers page then
-	// reports "not installed" for a machine where it plainly is.
-	return execres.IsCommandAvailable(context.Background(), spec.Binary)
-}
-
 // isProviderLaunchAvailable probes only the executable selected for this launch.
 func isProviderLaunchAvailable(cfg LaunchConfig) bool {
 	spec, command, _ := ProviderCommandForLaunch(cfg)
@@ -284,12 +270,49 @@ func ServedProviderIDs() map[string]bool {
 // discoverCatalog is called only for an enabled provider whose binary resolved, and may be nil.
 // Runtime metadata wins over the static spec list; a failed or empty probe keeps the configured fallback.
 func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalog, piCommandOverride string, customProviders map[string]any) []map[string]any {
+	return buildSnapshotEntries(discoverCatalog, piCommandOverride, customProviders, nil, isProviderLaunchAvailable, ClaudeModelsWithSettings)
+}
+
+// BuildSnapshotEntriesFor probes only the requested providers, leaving unrelated entries to the caller's cache.
+func BuildSnapshotEntriesFor(discoverCatalog func(providerID string) ProviderCatalog, piCommandOverride string, customProviders map[string]any, only []string) []map[string]any {
+	return buildSnapshotEntries(discoverCatalog, piCommandOverride, customProviders, only, isProviderLaunchAvailable, ClaudeModelsWithSettings)
+}
+
+// BuildSnapshotMetadata uses executable presence and local settings without executing provider commands.
+// It supplies a preliminary catalog while runtime discovery runs independently.
+func BuildSnapshotMetadata(piCommandOverride string, customProviders map[string]any) []map[string]any {
+	present := func(cfg LaunchConfig) bool {
+		spec, command, _ := ProviderCommandForLaunch(cfg)
+		if spec.Protocol == "opencode-http" {
+			if strings.HasPrefix(command, "http://") || strings.HasPrefix(command, "https://") {
+				return true
+			}
+			command = strings.TrimSuffix(command, " acp")
+		}
+		resolved := execres.Lookup(command)
+		if resolved == "" {
+			return false
+		}
+		_, err := os.Stat(resolved)
+		return err == nil
+	}
+	claudeModels := func(cfg map[string]any) []sdk.CatalogModel {
+		return ClaudeModelsWithSettingsVersion(cfg, "", map[string]struct{}{})
+	}
+	return buildSnapshotEntries(nil, piCommandOverride, customProviders, nil, present, claudeModels)
+}
+
+func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalog, piCommandOverride string, customProviders map[string]any, only []string, available func(LaunchConfig) bool, claudeModels func(map[string]any) []sdk.CatalogModel) []map[string]any {
+	selected := func(id string) bool { return len(only) == 0 || slices.Contains(only, id) }
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	entries := make([]map[string]any, 0, len(BuiltinProviders)+len(customProviders))
 	builtinSet := make(map[string]bool, len(BuiltinProviders))
 
 	for _, spec := range BuiltinProviders {
 		builtinSet[spec.ID] = true
+		if !selected(spec.ID) {
+			continue
+		}
 		override, _ := customProviders[spec.ID].(map[string]any)
 		// `enabled` is the user's switch, not a verdict on the CLI: the app filters its provider
 		// lists by it, so deriving it from availability hid every provider whose binary was not on
@@ -309,7 +332,7 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		if spec.ID == "pi" {
 			launch.CommandOverride = piCommandOverride
 		}
-		if enabled && isProviderLaunchAvailable(launch) {
+		if enabled && available(launch) {
 			status = "ready"
 			if spec.ID == "claude" {
 				// Local settings are available before runtime discovery. Once probing is requested,
@@ -325,7 +348,7 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 						status = "error"
 					}
 				} else {
-					models = MergeProviderModels(spec.ID, override, ClaudeModelsWithSettings(override))
+					models = MergeProviderModels(spec.ID, override, claudeModels(override))
 				}
 			} else if discoverCatalog != nil {
 				discovered := discoverCatalog(spec.ID)
@@ -365,6 +388,9 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 	// for `mock` — the toggle wrote the config, the entry ignored it, and the switch snapped back.
 	for _, spec := range registeredTestProviders() {
 		builtinSet[spec.ID] = true
+		if !selected(spec.ID) {
+			continue
+		}
 		enabled := true
 		if override, ok := customProviders[spec.ID].(map[string]any); ok {
 			if en, hasEn := override["enabled"].(bool); hasEn {
@@ -389,7 +415,7 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 
 	// Append user-added custom/plugin providers (e.g. Cursor, Kimi, Kiro, Trae, Z.AI, etc.)
 	for id, rawCfg := range customProviders {
-		if builtinSet[id] {
+		if builtinSet[id] || !selected(id) {
 			continue
 		}
 		cfgMap, ok := rawCfg.(map[string]any)
@@ -420,20 +446,20 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		status := "ready"
 		if !enabled {
 			status = "unavailable"
-		} else if !isProviderLaunchAvailable(LaunchConfig{Provider: id, ProviderConfig: cfgMap}) {
+		} else if !available(LaunchConfig{Provider: id, ProviderConfig: cfgMap}) {
 			status = "unavailable"
 		}
 		providerErr := ""
 		if status == "ready" && spec.Protocol == "claude-stream" {
-			runtimeModels = ClaudeModelsWithSettings(cfgMap)
+			runtimeModels = claudeModels(cfgMap)
 		}
 		if status == "ready" && discoverCatalog != nil {
 			discovered := discoverCatalog(id)
 			providerErr = discovered.Error
-			if len(discovered.Models) > 0 {
+			if discovered.ModelsProvided || len(discovered.Models) > 0 {
 				runtimeModels = discovered.Models
 			}
-			if len(discovered.Modes) > 0 {
+			if discovered.ModesProvided || len(discovered.Modes) > 0 {
 				runtimeModes = discovered.Modes
 			}
 			if providerErr != "" {
@@ -507,20 +533,6 @@ func shownModelsFromConfig(cfg map[string]any) []string {
 	}
 	if len(out) == 0 {
 		return nil
-	}
-	return out
-}
-
-// BuildAvailableProviders builds the `providers` array for `list_available_providers_response`.
-func BuildAvailableProviders(piCommandOverride string) []map[string]any {
-	out := make([]map[string]any, 0, len(BuiltinProviders))
-	for _, spec := range BuiltinProviders {
-		avail := IsBinaryAvailable(spec, piCommandOverride)
-		out = append(out, map[string]any{
-			"provider":  spec.ID,
-			"available": avail,
-			"error":     nil,
-		})
 	}
 	return out
 }
