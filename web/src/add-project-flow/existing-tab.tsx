@@ -1,10 +1,11 @@
-import { useCallback, useMemo, type ReactElement, type RefObject } from "react";
-import { Folder, FolderOpen } from "lucide-react";
+import { useCallback, type ReactElement, type RefObject } from "react";
+import { Folder } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { buildProjectPickerOptions, type ProjectPickerOption } from "@/app/project-picker-options";
-import { Button } from "@/ui/button";
 import { SearchField } from "@/widgets/search-field";
 import { shortenPath } from "@/lib/shorten-path";
-import type { AddProjectHost } from "./model";
+import type { AddProjectHost, BrowseFolder, FolderTree } from "./model";
+import { FolderBrowser, useFolderTree } from "./folder-browser";
 import { pathBaseName } from "./options";
 import { ResultList, type ResultRow } from "./result-list";
 import { useDirectorySearch } from "./searches";
@@ -15,11 +16,13 @@ interface ExistingOption extends ResultRow {
 }
 
 export interface ExistingTabView extends TabView {
-  rows: readonly ExistingOption[];
+  rows: readonly { id: string }[];
+  results: readonly ExistingOption[];
+  browser: ReturnType<typeof useFolderTree>;
+  browsing: boolean;
   loading: boolean;
   error: string | null;
   emptyTitle: string;
-  emptyHint: string | undefined;
 }
 
 function toExistingOption(option: ProjectPickerOption): ExistingOption {
@@ -34,64 +37,89 @@ function toExistingOption(option: ProjectPickerOption): ExistingOption {
   };
 }
 
+interface FolderResultsInput {
+  query: string;
+  selectedId: string | null;
+  search: ReturnType<typeof useDirectorySearch>;
+  isAdded: (path: string) => boolean;
+}
+
+function folderResults({ query, selectedId, search, isAdded }: FolderResultsInput) {
+  const candidates = buildProjectPickerOptions({
+    query,
+    recommendedPaths: [],
+    serverPaths: search.items,
+  });
+  const options = candidates.filter((option) => !isAdded(option.path));
+  const results = options.map(toExistingOption);
+  const duplicate = isAdded(query.trim());
+  // Stale results and children of a pasted, already-added path require an explicit pick.
+  const awaitingRows = search.pending && options[0]?.kind !== "path";
+  const blockDefault = selectedId === null && (awaitingRows || duplicate);
+  const index = blockDefault ? -1 : resolveActiveIndex(results, selectedId);
+  return { results, index, duplicate };
+}
+
+function emptyTitle(
+  host: AddProjectHost | null,
+  duplicate: boolean,
+  t: (key: string) => string,
+): string {
+  if (!host) return "Connect a host to open a folder";
+  if (!host.online) return `${host.label} is offline`;
+  if (!host.canAddProject) return `Update ${host.label} to open a folder`;
+  return duplicate ? t("projectPicker.added") : t("projectPicker.noMatches");
+}
+
 export function useExistingTab({
   host,
   query,
   selectedId,
-  recommendedPaths,
+  projectPaths,
+  tree,
+  visible,
   openPath,
 }: {
   host: AddProjectHost | null;
   query: string;
   selectedId: string | null;
-  recommendedPaths: string[];
+  projectPaths: string[];
+  tree: FolderTree;
+  visible: boolean;
   openPath: (path: string) => void;
 }): ExistingTabView {
+  const { t } = useTranslation();
   const hostId = host?.serverId ?? null;
   const canOpen = Boolean(host && host.online && host.canAddProject);
-  const search = useDirectorySearch(hostId, query, canOpen);
-
-  const options = useMemo(
-    () =>
-      canOpen
-        ? buildProjectPickerOptions({ query, recommendedPaths, serverPaths: search.items })
-        : [],
-    [canOpen, query, recommendedPaths, search.items],
-  );
-  const rows = useMemo<ExistingOption[]>(() => options.map(toExistingOption), [options]);
-
-  // Pending rows still answer the previous query. Do not default to one until the new answer
-  // arrives, but allow an explicit keyboard or pointer pick; a typed path stays submittable.
-  const awaitingRows = search.pending && selectedId === null && options[0]?.kind !== "path";
-  const activeIndex = canOpen && !awaitingRows ? resolveActiveIndex(rows, selectedId) : -1;
-  const activeOption = activeIndex >= 0 ? (rows[activeIndex] ?? null) : null;
+  const browsing = canOpen && !query.trim();
+  const folders = useFolderTree({ hostId, tree, projectPaths, enabled: visible && canOpen });
+  const search = useDirectorySearch(hostId, query, visible && canOpen && !browsing);
+  const {
+    results,
+    index: searchIndex,
+    duplicate,
+  } = folderResults({ query: canOpen ? query : "", selectedId, search, isAdded: folders.isAdded });
+  const activeIndex = browsing ? folders.activeIndex : searchIndex;
+  const path = browsing ? folders.selected : results[searchIndex]?.path;
+  const canSubmit = canOpen && Boolean(path && !folders.isAdded(path));
 
   const submit = useCallback(() => {
-    if (!canOpen || !activeOption) return;
-    openPath(activeOption.path);
-  }, [activeOption, canOpen, openPath]);
+    if (canSubmit && path) openPath(path);
+  }, [canSubmit, path, openPath]);
 
-  const empty = useMemo(() => {
-    if (!host) return { title: "Connect a host to open a folder", hint: undefined };
-    if (!host.online) return { title: `${host.label} is offline`, hint: undefined };
-    if (!host.canAddProject) {
-      return { title: `Update ${host.label} to open a folder`, hint: undefined };
-    }
-    return {
-      title: query.trim() ? "No matching folders" : "Search or paste a path to a folder",
-      hint: "~/code/my-app",
-    };
-  }, [host, query]);
+  const title = emptyTitle(host, duplicate, t);
 
   return {
-    rows,
+    rows: browsing ? folders.rows : results,
+    browser: folders,
+    browsing,
+    results,
     activeIndex,
     loading: search.pending,
     error: search.error,
-    emptyTitle: empty.title,
-    emptyHint: empty.hint,
+    emptyTitle: title,
     submitLabel: "Open project",
-    canSubmit: canOpen && activeOption !== null,
+    canSubmit,
     submit,
   };
 }
@@ -99,7 +127,6 @@ export function useExistingTab({
 export function ExistingTab({
   view,
   query,
-  canBrowse,
   disabled,
   inputRef,
   onQueryChange,
@@ -108,50 +135,40 @@ export function ExistingTab({
 }: {
   view: ExistingTabView;
   query: string;
-  canBrowse: boolean;
   disabled: boolean;
   inputRef: RefObject<HTMLInputElement | null>;
   onQueryChange: (query: string) => void;
   onSelectIndex: (index: number) => void;
-  onBrowse: () => void;
+  onBrowse: BrowseFolder;
 }): ReactElement {
+  const { t } = useTranslation();
   return (
     <div className="flex flex-col gap-3" data-testid="add-project-flow-page-directory-search">
-      <div className="flex items-center gap-2">
-        <div className="min-w-0 flex-1">
-          <SearchField
-            ref={inputRef}
-            value={query}
-            onChangeText={onQueryChange}
-            placeholder="Search folders or enter a path"
-            disabled={disabled}
-            testID="add-project-flow-input"
-          />
-        </div>
-        {canBrowse ? (
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={onBrowse}
-            disabled={disabled}
-            data-testid="add-project-flow-method-browse"
-          >
-            <FolderOpen className="size-3.5" />
-            Browse...
-          </Button>
-        ) : null}
-      </div>
-      <ResultList
-        rows={view.rows}
-        activeIndex={view.activeIndex}
+      <SearchField
+        ref={inputRef}
+        value={query}
+        onChangeText={onQueryChange}
+        fullWidth
+        clearAccessibilityLabel={t("common.actions.clearSearch")}
+        placeholder={t("projectPicker.searchFolders")}
         disabled={disabled}
-        loading={view.loading}
-        loadingText="Searching folders..."
-        emptyTitle={view.emptyTitle}
-        emptyHint={view.emptyHint}
-        error={view.error}
-        onSelectIndex={onSelectIndex}
+        testID="add-project-flow-input"
       />
+      <div hidden={!view.browsing}>
+        <FolderBrowser view={view.browser} disabled={disabled} onBrowse={onBrowse} />
+      </div>
+      {!view.browsing && (
+        <ResultList
+          rows={view.results}
+          activeIndex={view.activeIndex}
+          disabled={disabled}
+          loading={view.loading}
+          loadingText={t("projectPicker.searchingFolders")}
+          emptyTitle={view.emptyTitle}
+          error={view.error}
+          onSelectIndex={onSelectIndex}
+        />
+      )}
     </div>
   );
 }

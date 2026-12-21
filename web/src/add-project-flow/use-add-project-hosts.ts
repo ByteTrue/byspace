@@ -17,7 +17,6 @@ export function useAddProjectHosts(): AddProjectHost[] {
       label: host.label || host.serverId,
       online: connectionStatuses.get(host.serverId) === "online",
       canAddProject: true,
-      canBrowse: false,
       canCloneGithubRepositories: true,
       canSearchGithubRepositories: true,
       canCreateDirectory: true,

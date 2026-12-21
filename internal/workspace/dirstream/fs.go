@@ -3,7 +3,6 @@ package dirstream
 import (
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 )
 
@@ -53,25 +52,35 @@ func isInsideRoot(root, candidate string) bool {
 	return !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && rel != ".."
 }
 
-func readChildren(directory string) []childEntry {
+func readChildren(directory string, includeFiles bool) []childEntry {
 	entries, err := os.ReadDir(directory)
 	if err != nil {
 		return nil
 	}
 	out := make([]childEntry, 0, len(entries))
 	for _, entry := range entries {
-		full := filepath.Join(directory, entry.Name())
-		resolved, ok := realPath(full)
-		if !ok {
-			continue
+		// The parent is already resolved. ReadDir supplies type information in bulk;
+		// walking every ancestor again for ordinary files dominates Windows home scans.
+		kind := KindFile
+		resolved := filepath.Join(directory, entry.Name())
+		if entry.Type()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			var ok bool
+			resolved, ok = realPath(resolved)
+			if !ok {
+				continue
+			}
+			kind, ok = entryKind(resolved)
+			if !ok {
+				continue
+			}
+		} else if entry.IsDir() {
+			kind = KindDirectory
 		}
-		kind, ok := entryKind(resolved)
-		if !ok {
+		if !includeFiles && kind == KindFile {
 			continue
 		}
 		out = append(out, childEntry{name: entry.Name(), resolvedPath: resolved, kind: kind})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
 	return out
 }
 

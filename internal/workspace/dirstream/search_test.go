@@ -59,6 +59,18 @@ func TestSearchFindsNestedDirectoryByName(t *testing.T) {
 	}
 }
 
+func TestHomeSearchRanksAllDiscoveredSiblingsBeforeStopping(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, []string{"workspace/alpha-notes", "workspace/alpha", "workspace/a-alpha"}, nil)
+	results := Search(Options{
+		Root: root, Query: "alpha", PathFormat: FormatAbsolute, PathQueryPolicy: PolicyRooted,
+		IncludeDirectories: true, ConfidentResultScanThreshold: 2, Limit: 1,
+	})
+	if len(results) != 1 || results[0].Path != filepath.Join(root, "workspace", "alpha") {
+		t.Fatalf("expected exact project name ahead of partial matches, got %v", paths(results))
+	}
+}
+
 // Build output must never be offered: node_modules alone would swamp every query.
 func TestSearchSkipsIgnoredDirectories(t *testing.T) {
 	root := t.TempDir()

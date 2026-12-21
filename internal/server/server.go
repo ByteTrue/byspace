@@ -2023,6 +2023,8 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "diagnostics.request":
 		s.handleDiagnostics(ctx, sink, raw)
 
+	case "project.directory.list.request":
+		s.handleProjectDirectoryList(ctx, sink, raw)
 	case "project.add.request":
 		s.handleProjectAdd(ctx, sink, raw)
 
