@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -111,16 +110,22 @@ func parseOMPAccountUsage(raw []byte) (AccountUsage, error) {
 func parseOMPAccountUsageReports(raw []byte) ([]AccountUsage, error) {
 	var envelope ompUsageEnvelope
 	if err := json.Unmarshal(raw, &envelope); err != nil {
-		return nil, fmt.Errorf("decode OMP usage: %w", err)
+		return nil, errors.New("OMP returned invalid account usage")
 	}
 	if len(envelope.Reports) == 0 {
 		return nil, errors.New("OMP returned no account usage")
 	}
 	reports := make([]AccountUsage, 0, len(envelope.Reports))
 	for _, report := range envelope.Reports {
+		if strings.TrimSpace(report.Provider) == "" {
+			return nil, errors.New("OMP returned invalid account usage")
+		}
 		usage := AccountUsage{Provider: "omp", DisplayName: "Oh My Pi", Status: "available", Windows: []AccountUsageWindow{}}
 		accountID, orgID, projectID := report.Metadata.AccountID, report.Metadata.OrgID, report.Metadata.ProjectID
 		for _, limit := range report.Limits {
+			if !validOMPUsageLimit(limit) {
+				return nil, errors.New("OMP returned invalid account usage")
+			}
 			if accountID == "" {
 				accountID = limit.Scope.AccountID
 			}
@@ -129,6 +134,9 @@ func parseOMPAccountUsageReports(raw []byte) ([]AccountUsage, error) {
 			}
 			if projectID == "" {
 				projectID = limit.Scope.ProjectID
+			}
+			if limit.Amount.UsedFraction == nil && limit.Amount.RemainingFraction == nil {
+				continue
 			}
 			label := limit.Label
 			if label == "" {
@@ -168,9 +176,26 @@ func parseOMPAccountUsageReports(raw []byte) ([]AccountUsage, error) {
 			usage.AccountID = fmt.Sprintf("%x", sha256.Sum256(encoded))
 		}
 		usage.FetchedAt = usageTimestamp(envelope.GeneratedAt)
+		if len(usage.Windows) == 0 {
+			usage.Status = "unavailable"
+			reason := "OMP returned no quota windows"
+			usage.Error = &reason
+		}
 		reports = append(reports, usage)
 	}
 	return reports, nil
+}
+
+func validOMPUsageLimit(limit ompUsageLimit) bool {
+	if strings.TrimSpace(limit.ID) == "" || limit.Window.DurationMs < 0 {
+		return false
+	}
+	for _, fraction := range []*float64{limit.Amount.UsedFraction, limit.Amount.RemainingFraction} {
+		if fraction != nil && (*fraction < 0 || *fraction > 1) {
+			return false
+		}
+	}
+	return true
 }
 
 func fetchOMPAccountUsageReports(ctx context.Context, cfg LaunchConfig) ([]AccountUsage, error) {
@@ -181,6 +206,13 @@ func fetchOMPAccountUsageReports(ctx context.Context, cfg LaunchConfig) ([]Accou
 	args := []string(nil)
 	if len(argv) > 1 {
 		args = append(args, argv[1:]...)
+	}
+	// The opt-in launch ends with the RPC session mode. Usage is a separate
+	// CLI command; remove only that suffix, preserving wrapper/profile arguments.
+	if n := len(args); n >= 2 && args[n-2] == "--mode" && (args[n-1] == "rpc" || args[n-1] == "rpc-ui") {
+		args = args[:n-2]
+	} else if n > 0 && (args[n-1] == "--mode=rpc" || args[n-1] == "--mode=rpc-ui") {
+		args = args[:n-1]
 	}
 	args = append(args, "usage", "--json")
 	command = strings.TrimSpace(command)
@@ -194,11 +226,7 @@ func fetchOMPAccountUsageReports(ctx context.Context, cfg LaunchConfig) ([]Accou
 	}
 	output, err := cmd.Output()
 	if err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && len(exit.Stderr) > 0 {
-			return nil, fmt.Errorf("OMP usage: %s", strings.TrimSpace(string(exit.Stderr)))
-		}
-		return nil, fmt.Errorf("OMP usage: %w", err)
+		return nil, errors.New("OMP usage command failed; check the configured launch and sign-in, then retry.")
 	}
 	return parseOMPAccountUsageReports(output)
 }

@@ -72,8 +72,15 @@ if (isAntigravity && process.argv.includes("-p")) {
     }),
   );
 } else if (provider === "omp") {
+  if (
+    process.argv.includes("usage") &&
+    JSON.stringify(process.argv.slice(4)) !== JSON.stringify(["usage", "--json"])
+  ) {
+    process.stderr.write("Unexpected OMP usage argv");
+    process.exit(9);
+  }
   if (shouldFail()) {
-    process.stderr.write("Fixture OMP usage refresh failed; check the configured helper.\n");
+    process.stderr.write("private login token fixture-secret C:/private/account.json\n");
     process.exit(1);
   }
   process.stdout.write(JSON.stringify(ompReport));

@@ -15,6 +15,7 @@ import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
 
 const helper = path.resolve("e2e/fixtures/provider-account-usage.mjs");
 const providers = ["omp", "muse", "antigravity"] as const;
+const nativeArgs = { omp: ["--mode", "rpc-ui"], muse: [], antigravity: ["acp"] };
 if (!process.execPath) throw new Error("The controlled provider executable must be nonempty");
 const antigravityConfig = {
   extends: "acp",
@@ -31,13 +32,7 @@ test.use({
           provider,
           {
             ...(provider === "antigravity" ? { extends: "acp" } : {}),
-            command: [
-              process.execPath,
-              helper,
-              "--provider",
-              provider,
-              ...(provider === "antigravity" ? ["acp"] : []),
-            ],
+            command: [process.execPath, helper, "--provider", provider, ...nativeArgs[provider]],
             enabled: true,
           },
         ]),
@@ -51,12 +46,14 @@ const providersForDisplay = [
     id: "omp",
     title: "Oh My Pi",
     tier: "Fixture Plus",
+    error: "OMP usage command failed; check the configured launch and sign-in, then retry.",
     rows: [["5 hour", "37%", "2030-01-01T00:00:00Z"]],
   },
   {
     id: "muse",
     title: "Muse Code",
     tier: "Fixture Muse Pro",
+    error: "MSP usage/read (-32001): Fixture Muse usage refresh failed; sign in again and retry.",
     rows: [
       ["Current window", "42%", "2030-01-01T01:00:00Z"],
       ["Weekly", "61%", "2030-01-06T00:00:00Z"],
@@ -253,7 +250,9 @@ for (const provider of providersForDisplay) {
         await expect(page.getByText(label, { exact: true })).toBeVisible();
         await expect(page.getByText(percentage, { exact: true })).toBeVisible();
       }
-      await expect(page.getByText(/Fixture .* usage refresh failed/)).toBeVisible();
+      await expect(page.getByText(provider.error, { exact: true })).toBeVisible();
+      await expect(page.locator("body")).not.toContainText("fixture-secret");
+      await expect(page.locator("body")).not.toContainText("C:/private/account.json");
     } finally {
       await connection.close();
     }
