@@ -29,7 +29,17 @@ func runMuseMSPHelper() {
 		case "skill/list":
 			result = map[string]any{"skills": []any{map[string]any{"selector": "review", "description": "Review changes", "argumentHint": "[scope]"}}}
 		case "turn/start":
-			result = map[string]any{"turnId": "turn-1", "disposition": "started"}
+			if os.Getenv("BYSPACE_MUSE_EARLY_COMPLETE") == "1" {
+				_, _ = json.Marshal(req)
+				_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"jsonrpc": "2.0", "method": "turn/started", "params": map[string]any{"sessionId": "native-muse-1", "turnId": "turn-early"}})
+				_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"jsonrpc": "2.0", "method": "turn/completed", "params": map[string]any{"sessionId": "native-muse-1", "turnId": "turn-early"}})
+				time.Sleep(40 * time.Millisecond)
+			}
+			turnID := "turn-1"
+			if os.Getenv("BYSPACE_MUSE_EARLY_COMPLETE") == "1" {
+				turnID = "turn-early"
+			}
+			result = map[string]any{"turnId": turnID, "disposition": "started", "commandId": req["params"].(map[string]any)["commandId"]}
 		}
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"jsonrpc": "2.0", "id": req["id"], "result": result})
 		if method == "turn/start" {
@@ -94,5 +104,48 @@ func TestMuseSessionUsesNativeTurnStartWire(t *testing.T) {
 	}
 	if s.Status() != "running" || s.activeTurnID != "turn-1" {
 		t.Fatalf("status=%s turn=%s", s.Status(), s.activeTurnID)
+	}
+}
+
+func TestMuseCompletedTurnBeforeStartResponseStaysSettled(t *testing.T) {
+	s := &MuseSession{id: "m", status: "running", activeTurnID: "turn-1", finish: make(chan struct{}), subs: map[int]func(map[string]any){}}
+	s.handleNotification("turn/completed", map[string]any{"sessionId": "m", "turnId": "turn-1"})
+	if s.Status() != "idle" {
+		t.Fatalf("status before response = %s", s.Status())
+	}
+}
+
+func TestMuseStartResponseDoesNotReinstallCompletedTurn(t *testing.T) {
+	env := append(os.Environ(), "BYSPACE_MUSE_HELPER=1", "BYSPACE_MUSE_EARLY_COMPLETE=1")
+	s, err := StartMuseSession(LaunchConfig{Provider: "muse", Cwd: t.TempDir(), Env: env}, os.Args[0], []string{"-test.run=^$"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := s.Prompt(ctx, "hello", nil); err != nil {
+		t.Fatal(err)
+	}
+	if s.Status() != "idle" {
+		t.Fatalf("completed turn reinstalled: status=%s active=%s", s.Status(), s.activeTurnID)
+	}
+}
+
+func TestMuseProcessExitSettlesRunningTurn(t *testing.T) {
+	s := startMuseTest(t, "")
+	defer s.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := s.Prompt(ctx, "hello", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), time.Second)
+	defer waitCancel()
+	if err := s.WaitForFinish(waitCtx); err == nil {
+		t.Fatal("process exit completed a running turn successfully")
+	}
+	if s.Status() != "closed" {
+		t.Fatalf("status=%s", s.Status())
 	}
 }
