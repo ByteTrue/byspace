@@ -54,6 +54,15 @@ describe("ACP provider catalog", () => {
   it("preserves current pinned commands and excludes unsupported or primary providers", () => {
     const byId = new Map(ACP_PROVIDER_CATALOG.map((entry) => [entry.id, entry]));
     expect(byId.get("copilot")?.command).toEqual(["copilot", "--acp"]);
+    expect(byId.get("factory-droid")?.version).toBe("1.20.0");
+    expect(byId.get("factory-droid")?.command).toEqual([
+      "npx",
+      "-y",
+      "droid@1.20.0",
+      "exec",
+      "--output-format",
+      "acp-daemon",
+    ]);
     expect(byId.get("auggie")?.version).toBe("0.36.0");
     expect(byId.get("minimax-code")?.command).toEqual([
       "npx",

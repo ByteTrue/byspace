@@ -39,6 +39,10 @@ describe("buildAcpProviderConfigPatch", () => {
   });
 
   it("preserves pinned env and params", () => {
+    expect(
+      buildAcpProviderConfigPatch(findProvider("factory-droid")).providers?.["factory-droid"]
+        ?.command,
+    ).toEqual(["npx", "-y", "droid@1.20.0", "exec", "--output-format", "acp-daemon"]);
     expect(buildAcpProviderConfigPatch(findProvider("auggie")).providers?.auggie?.env).toEqual({
       AUGMENT_DISABLE_AUTO_UPDATE: "1",
     });
