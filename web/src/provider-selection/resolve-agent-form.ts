@@ -342,8 +342,14 @@ function resolveThinkingOption(input: {
   } = input;
   if (!provider) return "";
   if (userModified) return currentThinkingOptionId;
+  const initialModelId = normalizeSelectedModelId(initialValues?.model);
+  const canonicalInitialModelId =
+    resolveCanonicalModelId(availableModels, initialModelId) || initialModelId;
+  const canonicalModelId =
+    resolveCanonicalModelId(availableModels, modelId) || normalizeSelectedModelId(modelId);
+  const matchesInitialModel = !initialModelId || canonicalInitialModelId === canonicalModelId;
   const initialThinkingOptionId =
-    typeof initialValues?.thinkingOptionId === "string"
+    matchesInitialModel && typeof initialValues?.thinkingOptionId === "string"
       ? initialValues.thinkingOptionId.trim()
       : "";
   const preferredThinking = resolvePreferredThinkingOptionId({
