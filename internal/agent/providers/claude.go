@@ -253,6 +253,9 @@ func providerDisallowedTools(providerConfig map[string]any) []string {
 
 // StartClaudeSession launches a Claude Code stream-json subprocess.
 func StartClaudeSession(cfg LaunchConfig, cmdOverride string) (*ClaudeSession, error) {
+	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
+		return nil, err
+	}
 	bin := strings.TrimSpace(cmdOverride)
 	if bin == "" {
 		bin = "claude"
