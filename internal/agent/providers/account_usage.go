@@ -25,6 +25,16 @@ type AccountUsageWindow struct {
 	DurationSeconds *float64 `json:"durationSeconds,omitempty"`
 }
 
+// AccountUsageBalance keeps currency and credit amounts distinct from quota percentages.
+type AccountUsageBalance struct {
+	ID        string   `json:"id"`
+	Label     string   `json:"label"`
+	Unit      string   `json:"unit"`
+	Used      *float64 `json:"used,omitempty"`
+	Remaining *float64 `json:"remaining,omitempty"`
+	Limit     *float64 `json:"limit,omitempty"`
+}
+
 type AccountUsageDetail struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
@@ -33,23 +43,24 @@ type AccountUsageDetail struct {
 
 type AccountUsage struct {
 	// AgentID scopes native observations; provider ID alone is not an account identity.
-	ID             string               `json:"id,omitempty"`
-	SourceID       string               `json:"sourceId,omitempty"`
-	HostID         string               `json:"hostId,omitempty"`
-	AccountID      string               `json:"accountId,omitempty"`
-	AccountLabel   string               `json:"accountLabel,omitempty"`
-	Refresh        string               `json:"refresh,omitempty"`
-	AgentID        string               `json:"agentId,omitempty"`
-	Provider       string               `json:"providerId"`
-	DisplayName    string               `json:"displayName"`
-	Status         string               `json:"status"`
-	PlanLabel      *string              `json:"planLabel"`
-	SourceLabel    *string              `json:"sourceLabel,omitempty"`
-	FetchedAt      *string              `json:"fetchedAt,omitempty"`
-	Windows        []AccountUsageWindow `json:"windows"`
-	Details        []AccountUsageDetail `json:"details,omitempty"`
-	Error          *string              `json:"error,omitempty"`
-	LastSuccessful *AccountUsage        `json:"lastSuccessful,omitempty"`
+	ID             string                `json:"id,omitempty"`
+	SourceID       string                `json:"sourceId,omitempty"`
+	HostID         string                `json:"hostId,omitempty"`
+	AccountID      string                `json:"accountId,omitempty"`
+	AccountLabel   string                `json:"accountLabel,omitempty"`
+	Refresh        string                `json:"refresh,omitempty"`
+	AgentID        string                `json:"agentId,omitempty"`
+	Provider       string                `json:"providerId"`
+	DisplayName    string                `json:"displayName"`
+	Status         string                `json:"status"`
+	PlanLabel      *string               `json:"planLabel"`
+	SourceLabel    *string               `json:"sourceLabel,omitempty"`
+	FetchedAt      *string               `json:"fetchedAt,omitempty"`
+	Windows        []AccountUsageWindow  `json:"windows"`
+	Balances       []AccountUsageBalance `json:"balances,omitempty"`
+	Details        []AccountUsageDetail  `json:"details,omitempty"`
+	Error          *string               `json:"error,omitempty"`
+	LastSuccessful *AccountUsage         `json:"lastSuccessful,omitempty"`
 }
 
 // AccountUsageObserver is implemented by native sessions that publish account quota.

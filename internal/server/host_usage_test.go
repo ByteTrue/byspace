@@ -17,7 +17,7 @@ func TestHostUsageListsRegisteredSourcesWithoutLaunchingProviders(t *testing.T) 
 	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{"type": "provider.usage.list.request", "requestId": "sources"}))
 	payload := responsePayload(t, sink)
 	reports := payload["providers"].([]any)
-	want := map[string]string{"claude": "unsupported", "codex": "missing", "copilot": "unsupported", "cursor": "unsupported", "grok": "unsupported", "kimi": "unsupported", "minimax": "unsupported", "omp": "not_fetched", "opencode-go": "unsupported", "openrouter-host": "unsupported", "zai": "unsupported", "antigravity": "missing", "muse": "missing"}
+	want := map[string]string{"claude": "unsupported", "codex": "missing", "copilot": "unsupported", "cursor": "unsupported", "grok": "unsupported", "kimi": "unsupported", "minimax": "missing", "omp": "not_fetched", "opencode-go": "unsupported", "openrouter-host": "missing", "zai": "unsupported", "antigravity": "missing", "muse": "missing"}
 	if len(reports) != len(want) {
 		t.Fatalf("registered sources = %d, want %d: %+v", len(reports), len(want), reports)
 	}

@@ -1847,6 +1847,15 @@ export const ProviderUsageWindowSchema = z.object({
   durationSeconds: z.number().optional(),
 });
 
+export const ProviderUsageBalanceSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  unit: z.enum(["usd", "credits"]),
+  used: z.number().optional(),
+  remaining: z.number().optional(),
+  limit: z.number().optional(),
+});
+
 const ProviderAccountUsageReportSchema = z.object({
   accountId: z.string().optional(),
   accountLabel: z.string().optional(),
@@ -1858,6 +1867,7 @@ const ProviderAccountUsageReportSchema = z.object({
   sourceLabel: z.string().nullable().optional(),
   fetchedAt: z.string().nullable().optional(),
   windows: z.array(ProviderUsageWindowSchema),
+  balances: z.array(ProviderUsageBalanceSchema).optional(),
   details: z.array(z.object({ id: z.string(), label: z.string(), value: z.string() })).optional(),
   error: z.string().nullable().optional(),
 });

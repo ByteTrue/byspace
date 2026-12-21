@@ -79,9 +79,9 @@ gateway can reject a model during validation. Codex carries `plan_mode` and the 
 
 Settings → Host → Providers lists quota sources separately from installed agent providers. A source
 can be registered without an authorized reader. `unsupported` means no reader exists; `missing` means
-a supported source has no configured launch or native observation. Neither means zero usage.
+a supported source has no configured launch, native observation, or enabled API integration. Neither means zero usage.
 
-Listing and reconnecting never launch quota commands. Refresh names one source; OMP, Muse and
+Listing and reconnecting never launch quota commands or read API key files. Refresh names one source; OMP, Muse and
 Antigravity run only after that explicit request. Antigravity must remain manual-only: `agy -p /usage`
 refreshes quota on Google's backend, which publishes no safe polling interval. The app's visibility
 switch hides an individual source/account report on this device; it does not authorize polling.
@@ -106,13 +106,13 @@ options, and individual plugin usage readers. Native command adapters are implem
 | Codex           | **Implemented observation reader**: native app-server quota windows, named limits and credit details; one reporting agent per card                | Authorized host account discovery, code-review/balance presentation beyond current observations, and stable native account identity. No host OAuth endpoint reader is implemented. |
 | Copilot         | **Unsupported**                                                                                                                                   | Authorized native/API reader for premium-interaction quota, reset and plan; the reference uses its internal user endpoint.                                                         |
 | Cursor          | **Unsupported**                                                                                                                                   | Authorized reader for current-period plan usage and balances; do not copy keychain/token discovery.                                                                                |
-| Grok            | **Unsupported**                                                                                                                                   | Authorized reader for billing credit balance and usage-period limits.                                                                                                              |
-| Kimi            | **Unsupported**                                                                                                                                   | Authorized reader for regional coding usage/limit windows and native identity.                                                                                                     |
-| MiniMax         | **Unsupported**                                                                                                                                   | Authorized reader for regional per-model interval and weekly limits.                                                                                                               |
+| Grok            | **Unsupported**: the pinned CLI billing report has no approved documented reader in this integration                                              | No CLI login/session extraction; inference keys do not establish billing authorization.                                                                                            |
+| Kimi            | **Unsupported**: no approved documented regional Code usage/limits reader is integrated                                                           | Neither regional OAuth credential discovery nor session reuse is supported.                                                                                                        |
+| MiniMax         | **Explicit API integration**: global/CN M Plan percentage windows, independent resets, and no-limit metadata                                      | Uses the current documented percentage endpoint, not the pinned legacy count endpoint. No per-model count, credit, subscription tier or verified identity data is inferred.        |
 | OMP             | **Implemented native command**: `usage --json`, individual reported accounts, fractional quota windows, resets and tier                           | Remaining amount/balance variants, account-without-usage errors, and plan metadata variants. Unidentified native entries are not verified account identities.                      |
-| OpenCode Go     | **Unsupported**                                                                                                                                   | Authorized Go quota reader distinct from OpenCode agent usage and Zen billing.                                                                                                     |
-| OpenRouter host | **Unsupported**                                                                                                                                   | Authorized host key/credit balance reader; no agent provider is implied by this source.                                                                                            |
-| Z.ai            | **Unsupported**                                                                                                                                   | Authorized subscription/plan detail reader; reference reports subscription metadata, not quota windows.                                                                            |
+| OpenCode Go     | **Unsupported**: no approved documented public Go subscription billing reader is integrated                                                       | No Console session, workspace login or OpenCode credential-store reading; Go quota remains separate from Zen/inference billing.                                                    |
+| OpenRouter host | **Explicit API integration**: separate key-spend and account-credit meters in USD                                                                 | Key spend is daily/weekly/monthly UTC; credits are purchased minus used. No Agent provider, merged accounts, subscription, or quota percentage is inferred.                        |
+| Z.ai            | **Unsupported**: no approved documented public subscription-list reader is integrated                                                             | The pinned report is product/status/purchase/validity metadata, not quota. Inference authorization does not grant private billing access.                                          |
 | Antigravity     | **Implemented manual native command**: `agy -p /usage --output-format json`, grouped buckets, resets, disabled limits and no-quota/API-key result | Stable native account identity and full reference label/summary formatting.                                                                                                        |
 | Muse            | **Implemented native MSP reader**: `usage/read`, current/weekly windows, tier and observed time                                                   | Reuse an already attached MSP session and stable native account identity.                                                                                                          |
 
@@ -126,6 +126,68 @@ races and host cache invalidation without invoking providers.
 through isolated daemon workers and a browser. They cover visibility, explicit refresh, native report
 rendering, exact resets, last-good failures and Codex account-change clearing. These do not verify live
 vendor authentication or live account responses.
+
+### Explicit API usage integrations
+
+`usageIntegrations` is a host-only daemon config object, separate from `providers`. There is no
+integration-setup UI. An authorized operator provisions a dedicated key file outside BySpace and
+configures its absolute local path; never put the key itself in daemon config, diagnostics or logs.
+The reader accepts one bare key, not JSON login/session stores. It never reads the process environment,
+searches a home directory, launches a CLI, refreshes OAuth, discovers accounts or borrows Agent auth.
+
+```json
+{
+  "usageIntegrations": {
+    "work-key": {
+      "enabled": true,
+      "source": "openrouter-host",
+      "meter": "key",
+      "region": "global",
+      "label": "Work API key spend",
+      "credentialFile": "/absolute/local/dedicated-usage-key",
+      "revision": "1"
+    }
+  }
+}
+```
+
+On Windows, use an absolute local drive path instead. Network/UNC paths are rejected. Provision keys
+with access limited to this integration and protect the file with the user's local filesystem
+permissions. OpenRouter's `key` meter needs the key whose spend you intend to read; `credits` is a
+separate integration and authorization, requiring a management/admin-authorized key for organization
+accounts. MiniMax requires an M Plan subscription key, not a pay-as-you-go inference key.
+
+| Source / meter                | Region   | Fixed GET endpoint and official documentation                                                                                                          |
+| ----------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `openrouter-host` / `key`     | `global` | `https://openrouter.ai/api/v1/key` — [current key](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key)                          |
+| `openrouter-host` / `credits` | `global` | `https://openrouter.ai/api/v1/credits` — [remaining credits](https://openrouter.ai/docs/api/api-reference/credits/get-remaining-credits)               |
+| `minimax` / `quota`           | `global` | `https://api.minimax.io/backend/account/token_plan/remains_percent` — [M Plan usage](https://platform.minimax.io/docs/m-plan/usage-rules#api-query)    |
+| `minimax` / `quota`           | `cn`     | `https://api.minimax.cn/backend/account/token_plan/remains_percent` — [CN M Plan usage](https://platform.minimax.cn/docs/m-plan/usage-rules#api-query) |
+
+No custom endpoints, redirects, ambient proxies, alternate-region retries or account fallbacks are
+accepted. Unknown fields (including inline keys), unsupported meters and unspecified regions fail
+closed. The current MiniMax public contract differs from Paseo `a657c855`: compare interval/weekly
+percentages, Unix-ms resets and explicit no-limit status, not the legacy count field names. Missing
+fields never become zero; an empty/no-subscription response is unavailable, while status 3 is explicit
+no-limit metadata. OpenRouter money remains a balance/spend amount, not a quota window.
+
+Each entry appears as `usage:<entry-id>` in Host usage. Refresh exactly that ID with `daemon.manage`;
+`daemon.read` only reads cached reports. Source-family reads do not fan out across integrations.
+A configured label identifies the operator-selected scope, not a verified vendor identity. Different
+entries, meters, regions and hosts are never merged. Increment `revision` whenever rotating or
+retargeting a key file, even at the same path. Config changes discard cache and in-flight results;
+cached list reads intentionally perform no key-file I/O and cannot detect an out-of-band file edit.
+External failures replace the report without a last-good fallback, so changing a file cannot attach
+old money/quota to an authorization failure. Rejected authorization, missing files and invalid
+reports use fixed messages; response bodies and transport errors never reach records or logs.
+
+`external_usage_test.go` in the providers and server packages exercises synthetic transport,
+regional routing, rejection/redirect boundaries, missing versus zero, manual permissions, account
+scopes and cache invalidation. The shared `authorized-usage.json` fixture compares native RPC output
+to the UI's protocol and presentation tests. `account-usage-report.browser.test.tsx` is prepared for
+an authorized browser proof run; it renders the production rows without any vendor requests. Browser
+execution, live API interoperability, credential provisioning and integration-setup UI are not
+verified by this fixture-only work.
 
 ## Provider-native session options
 
