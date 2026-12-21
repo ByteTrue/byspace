@@ -729,6 +729,8 @@ func StartProviderSession(cfg LaunchConfig) (ManagedSession, error) {
 		}
 		sess.SetCleanup(extCleanup)
 		return sess, nil
+	case "opencode-http":
+		return startOpenCodeSessionWithArgs(cfg, cmd, providerArgs)
 	case "claude-stream":
 		return StartClaudeSession(cfg, cmd)
 	case "codex-rpc":
