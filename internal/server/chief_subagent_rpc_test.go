@@ -186,7 +186,7 @@ Read the requested project file and report its contents.
 }
 
 // Reproduce #168 with BYSPACE_TEST_PI_CLI (Pi 1.10.0 dist/cli.js) and optionally
-// BYSPACE_TEST_SUBAGENT (pi-extensions-collection 5a9a9adb subagent/subagent.ts).
+// BYSPACE_TEST_SUBAGENT (pi-extensions-collection subagent/subagent.ts with parent-file recovery).
 // Only the model is scripted. No BySpace-managed subagent or finish prompt participates.
 func TestChiefPiSubagentCore(t *testing.T) {
 	_, next := chiefSubagentFixture(t, false, false, 0)
@@ -324,22 +324,25 @@ func TestChiefPiSubagentExtension(t *testing.T) {
 					t.Error("late report shared side history")
 				}
 			}
-			// A crash always announces the orphan before asking for explicit recovery.
+			// A dead parent cannot deliver a completion. Querying the interrupted task
+			// must update BySpace's list without starting a child or triggering a new turn.
 			if tc.name == "crash" {
 				if report != "" || !notice.hasTool("subagent_steer") || !strings.Contains(notice.last(), "Check progress") {
 					t.Fatalf("expected parent prompt before explicit recovery, report=%q prompt=%s", report, notice.last())
 				}
-				notice.answer <- map[string]any{"content": "Checking progress."}
+				notice.tool("subagent_status", fmt.Sprintf(`{"id":%q}`, ids[0]))
 				notice = next()
-				report = notice.last()
-			}
-
-			if !notice.hasTool("subagent") {
-				t.Fatal("expected parent notification, not an automatically resumed child")
-			}
-			for _, want := range []string{ids[0], `sessionID="` + ids[1] + `" state="` + tc.state + `"`, tc.detail} {
-				if !strings.Contains(report, want) {
-					t.Fatalf("missing %s in %s", want, report)
+				if !notice.hasTool("subagent_steer") || !strings.Contains(notice.last(), ids[0]) || !strings.Contains(notice.last(), "failed (interrupted)") {
+					t.Fatalf("expected interrupted status before explicit recovery, got %s", notice.last())
+				}
+			} else {
+				if !notice.hasTool("subagent") {
+					t.Fatal("expected parent notification, not an automatically resumed child")
+				}
+				for _, want := range []string{ids[0], `sessionID="` + ids[1] + `" state="` + tc.state + `"`, tc.detail} {
+					if !strings.Contains(report, want) {
+						t.Fatalf("missing %s in %s", want, report)
+					}
 				}
 			}
 			if tc.name == "restart" && !strings.Contains(notice.last(), "Check progress") {

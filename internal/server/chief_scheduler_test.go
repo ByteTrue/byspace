@@ -249,53 +249,31 @@ func TestChiefAutomaticPromptsWaitForTurnCompletion(t *testing.T) {
 func TestChiefDreamTriggerWaitReturnsSummary(t *testing.T) {
 	srv := newTestServer(t, t.TempDir())
 	bridge := srv.chief
-	started := make(chan struct{})
-	release := make(chan struct{})
-	defer func() {
-		select {
-		case <-release:
-		default:
-			close(release)
-		}
-	}()
 	bridge.mu.Lock()
+	previous := bridge.dream
 	bridge.dream = chief.NewDreamScheduler(bridge.workspaceDir(), chief.DefaultConfig().Dream, chief.DefaultConfig().Location(), func(string) (string, error) {
-		close(started)
-		<-release
 		return "dream summary", nil
 	})
 	bridge.dream.Start()
 	bridge.mu.Unlock()
+	if previous != nil {
+		previous.Stop()
+	}
 	// Dream only runs the agent when a journal record is pending after the last cursor.
 	if _, err := chief.AppendCheckpoint(bridge.workspaceDir(), "test", "checkpoint", time.Now()); err != nil {
 		t.Fatalf("append checkpoint: %v", err)
 	}
-	responded := make(chan string, 1)
-	sink := &recordingSink{onText: func(text string) {
-		if strings.Contains(text, "chief.trigger.response") {
-			responded <- text
-		}
-	}}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		srv.handleChiefTrigger(context.Background(), sink, json.RawMessage(`{"type":"chief.trigger.request","requestId":"dream-wait","action":"dream","wait":true}`))
-	}()
-	select {
-	case <-started:
-	case <-time.After(2 * time.Second):
-		t.Fatal("synchronous Dream did not start")
+	// wait=true must return the runner's summary, not the asynchronous start acknowledgement.
+	sink := &recordingSink{}
+	srv.handleChiefTrigger(t.Context(), sink, json.RawMessage(`{"type":"chief.trigger.request","requestId":"dream-wait","action":"dream","wait":true}`))
+	response := lastSessionPayload[struct {
+		Accepted bool
+		Message  string
+		Error    string
+	}](t, sink, "chief.trigger.response")
+	if !response.Accepted || response.Message != "dream summary" || response.Error != "" {
+		t.Fatalf("unexpected Dream response: %+v", response)
 	}
-	close(release)
-	select {
-	case text := <-responded:
-		if !strings.Contains(text, "dream summary") {
-			t.Fatalf("Dream response did not include summary: %s", text)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("Dream summary response was not sent")
-	}
-	<-done
 }
 
 func TestChiefDreamUsesEphemeralSession(t *testing.T) {

@@ -232,11 +232,9 @@ function isTerminalWindowsImagePasteShortcut(event: KeyboardEvent): boolean {
 }
 
 function isWindowsPlatform(): boolean {
-  return (
-    typeof navigator !== "undefined" &&
-    (/Windows/i.test(navigator.userAgent ?? "") ||
-      /^Win/i.test((navigator as Navigator & { platform?: string }).platform ?? ""))
-  );
+  if (typeof navigator === "undefined") return false;
+  const platform = (navigator as Navigator & { platform?: string }).platform;
+  return platform ? /^Win/i.test(platform) : /Windows/i.test(navigator.userAgent ?? "");
 }
 
 function pasteTerminalText(
