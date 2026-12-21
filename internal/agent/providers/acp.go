@@ -44,9 +44,10 @@ const (
 )
 
 type ACPSession struct {
-	provider string
-	cmd      *exec.Cmd
-	stdin    io.WriteCloser
+	idleActivity nativeIdleActivity
+	provider     string
+	cmd          *exec.Cmd
+	stdin        io.WriteCloser
 
 	writeMu          sync.Mutex
 	gooseSelectionMu sync.Mutex
@@ -436,6 +437,8 @@ func (s *ACPSession) rpcCall(ctx context.Context, method string, params map[stri
 }
 
 func (s *ACPSession) rpcCallWithSent(ctx context.Context, method string, params map[string]any, sent chan struct{}) (map[string]any, error) {
+	done := s.idleActivity.begin()
+	defer done()
 	id := s.nextID.Add(1)
 	ch := make(chan map[string]any, 1)
 
@@ -616,6 +619,8 @@ func (s *ACPSession) readLoop(stdout io.Reader) {
 }
 
 func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg map[string]any) {
+	done := s.idleActivity.begin()
+	defer done()
 	params, _ := msg["params"].(map[string]any)
 	if method == "session/update" && (s.skipAntigravityLateReplay(params) || s.collectImportUpdate(params)) {
 		return

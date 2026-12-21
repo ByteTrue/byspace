@@ -15,8 +15,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
-// runtimeStopProber is the safety probe a Pi runtime answers before its process is collected.
-// No other provider exposes one, so a runtime on another provider is never collected.
+// runtimeStopProber is the safety probe a provider answers before its runtime is collected.
 type runtimeStopProber interface {
 	CanStopRuntime(ctx context.Context) (bool, error)
 }
@@ -134,7 +133,18 @@ func idleRuntimeActivityTime(rec store.AgentRecord) time.Time {
 }
 
 func idleRuntimeStopProber(rec store.AgentRecord, sess providers.ManagedSession) runtimeStopProber {
-	if sess == nil || !providerHasRuntimeStopProbe(rec.Provider) {
+	if sess == nil {
+		return nil
+	}
+	// Native adapters own these proofs, including derived provider IDs. A transport-only
+	// plugin (or another adapter claiming the same name) does not inherit the capability.
+	switch native := sess.(type) {
+	case *providers.OMPManagedSession:
+		return native
+	case *providers.ACPSession:
+		return native
+	}
+	if !providerHasRuntimeStopProbe(rec.Provider) {
 		return nil
 	}
 	prober, _ := sess.(runtimeStopProber)
