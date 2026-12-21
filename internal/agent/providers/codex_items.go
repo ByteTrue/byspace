@@ -83,7 +83,7 @@ func (s *CodexSession) startCodexItemLocked(item map[string]any) []map[string]an
 		if clientID == "" {
 			clientID, _ = item["clientId"].(string)
 		}
-		text := codexItemText(item)
+		text := sdk.StripChatHistory(codexItemText(item))
 		for index := len(s.timeline) - 1; index >= 0; index-- {
 			entry := &s.timeline[index]
 			if entry.Item.Type != "user_message" {
@@ -543,7 +543,7 @@ func (s *CodexSession) routeCodexSubagentLocked(method string, params map[string
 				tool.Status, tool.Error = codexToolOutcome(item)
 			}
 		} else if itemType, _ := item["type"].(string); itemType == "userMessage" {
-			text := codexItemText(item)
+			text := sdk.StripChatHistory(codexItemText(item))
 			if text != "" {
 				found := false
 				for _, entry := range entries {

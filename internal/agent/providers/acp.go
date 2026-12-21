@@ -44,10 +44,9 @@ const (
 )
 
 type ACPSession struct {
-	provider       string
-	handoffContext string
-	cmd            *exec.Cmd
-	stdin          io.WriteCloser
+	provider string
+	cmd      *exec.Cmd
+	stdin    io.WriteCloser
 
 	writeMu          sync.Mutex
 	gooseSelectionMu sync.Mutex
@@ -208,7 +207,6 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 
 	s := &ACPSession{
 		provider:           spec.ID,
-		handoffContext:     cfg.HandoffContext,
 		cmd:                cmd,
 		stdin:              stdin,
 		pending:            make(map[int64]chan map[string]any),
@@ -1452,7 +1450,7 @@ func (s *ACPSession) Prompt(ctx context.Context, message string, images []sdk.Im
 	optimisticMsgID := takeOptimisticMessageID(&s.nextOptimisticMessageID)
 	s.appendUserMessageLocked(userMessage(message, optimisticMsgID))
 	sid := s.sessionID
-	handoff := s.handoffContext
+	handoff := sdk.ChatHistoryText(ctx)
 	subs := s.copySubscribersLocked()
 	s.mu.Unlock()
 
@@ -1548,8 +1546,6 @@ func (s *ACPSession) finishPromptLocked(expectedTurnID string, err error) {
 	finishedTurnID := s.activeTurnID
 	if err != nil {
 		s.lastError = err.Error()
-	} else {
-		s.handoffContext = ""
 	}
 	s.status = "idle"
 	s.activeTurnID = ""

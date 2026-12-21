@@ -11,10 +11,10 @@ import (
 
 // A queued switch may reach a provider already selected by an earlier turn.
 // Apply its captured controls rather than switching again or dropping them.
-func (s *Server) applyQueuedSwitchSettings(ctx context.Context, mp *managedPi, choice providerSwitchSelection) error {
+func (s *Server) applyQueuedSwitchSettings(ctx context.Context, mp *managedPi, choice providerSwitchSelection, caller string) error {
 	rec := mp.recordSnapshot()
-	launch := createAgentConfig{Cwd: rec.Cwd, ProviderOptions: choice.ProviderOptions}
-	if err := s.prepareAgentLaunch(ctx, &launch, "", &choice.launchSelection, rec.Cwd, rec.WorkspaceID, ""); err != nil {
+	launch := createAgentConfig{Cwd: rec.Cwd}
+	if err := s.prepareAgentLaunch(ctx, &launch, "", &choice.launchSelection, rec.Cwd, rec.WorkspaceID, caller); err != nil {
 		return err
 	}
 	if choice.ProviderOptions != nil && !reflect.DeepEqual(choice.ProviderOptions, providerOptionsOf(rec)) {

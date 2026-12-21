@@ -94,6 +94,7 @@ func visibleUserTimelineItem(item sdk.TimelineItem) (sdk.TimelineItem, bool) {
 	if item.Type != "user_message" {
 		return item, true
 	}
+	item.Text = sdk.StripChatHistory(item.Text)
 	text, injected := sdk.StripSystemInjectedEnvelopeSuffix(item.Text)
 	if !injected {
 		return item, true

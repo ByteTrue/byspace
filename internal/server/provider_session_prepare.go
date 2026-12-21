@@ -57,14 +57,8 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 	}
 	var handoff, systemPrompt string
 	systemPrompt = s.systemPromptFor(rec)
-	if rec.ProviderHistory != nil {
-		if spec.Protocol == "acp" {
-			if rec.ProviderHistory.ContextPending {
-				handoff = rec.ProviderHistory.Context
-			}
-		} else {
-			systemPrompt += "\n\n" + rec.ProviderHistory.Context
-		}
+	if rec.ProviderHistory != nil && rec.ProviderHistory.ContextPending {
+		handoff = rec.ProviderHistory.Context
 	}
 	sess, err := s.startProviderSession(providers.LaunchConfig{
 		Provider:         rec.Provider,

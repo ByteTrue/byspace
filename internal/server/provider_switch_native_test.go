@@ -70,6 +70,11 @@ func (f switchPeerFixture) finish(t *testing.T) {
 	if err = mp.session.WaitForFinish(ctx); err != nil {
 		t.Fatal(err)
 	}
+	waitForCondition(t, 5*time.Second, func() bool {
+		f.server.mu.Lock()
+		defer f.server.mu.Unlock()
+		return mp.settlingTurns == 0 && mp.recordSnapshot().LastStatus == "idle"
+	}, "provider completion callbacks settled")
 	// This same persistence barrier is used by archive/reload, not a test-only timeline path.
 	if err = f.server.syncPiPersistenceChecked(mp); err != nil {
 		t.Fatal(err)

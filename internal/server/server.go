@@ -107,11 +107,12 @@ type managedPi struct {
 	// stopUsagePolling closes it. A test seeds the field directly to pin a running sampler.
 	usageMu sync.Mutex
 	// usageStop closes the in-flight usage sampler for this turn.
-	usageStop    chan struct{}
-	turnSeq      int64
-	chiefPending *chiefTurnConfirmation // guarded by Server.mu; one per serialized dispatch
-	runtimeID    string
-	turns        recentTurns
+	usageStop      chan struct{}
+	turnSeq        int64
+	chiefPending   *chiefTurnConfirmation // guarded by Server.mu; one per serialized dispatch
+	handoffPending *chiefTurnConfirmation // guarded by Server.mu; native admission for the pending handoff
+	runtimeID      string
+	turns          recentTurns
 	// admittedPrompts counts prompts the daemon has admitted and not yet handed off to the
 	// provider. While it is non-zero the runtime is not idle and must not be collected.
 	admittedPrompts int
@@ -3125,7 +3126,8 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	var err error
 	if req.ProviderSwitch != nil {
 		var release func()
-		mp, release, err = s.switchProviderForTurn(ctx, req.AgentID, *req.ProviderSwitch, req.ActiveTurnBehavior == "interrupt")
+		caller, _ := s.verifiedChiefActor(sink, "", false)
+		mp, release, err = s.switchProviderForTurn(ctx, req.AgentID, *req.ProviderSwitch, req.ActiveTurnBehavior == "interrupt", caller)
 		if release != nil {
 			defer release()
 		}
@@ -3865,11 +3867,19 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 
 	sess.OnEvent(func(ev map[string]any) {
 		s.mu.Lock()
-		current := s.agents[rec.ID] == mp
-		s.mu.Unlock()
-		if !current || mp.closing.Load() {
+		if s.agents[rec.ID] != mp || mp.closing.Load() {
+			s.mu.Unlock()
 			return
 		}
+		// Reuse the settlement reservation: replacement cannot retire this
+		// runtime after the ownership check while its callback is still writing.
+		mp.settlingTurns++
+		s.mu.Unlock()
+		defer func() {
+			s.mu.Lock()
+			mp.settlingTurns--
+			s.mu.Unlock()
+		}()
 		evType, _ := ev["type"].(string)
 		nowStr := time.Now().UTC().Format(time.RFC3339Nano)
 
@@ -3879,6 +3889,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 		// Provider-local prompt admission events update the UI, but do not prove that a model
 		// request started. Checkpoint delivery waits for each provider's execution signal instead.
 		s.observeChiefProviderTurnStart(mp, sess, evType, ev)
+		s.observeHandoffAdmission(mp, sess, evType, ev)
 
 		switch evType {
 		case "byspace_turn_started":
@@ -4470,7 +4481,6 @@ func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSessio
 		rec.LastStatus = "idle"
 		rec.UpdatedAt = nowStr
 		if rec.ProviderHistory != nil {
-			rec.ProviderHistory.ContextPending = false
 			rec.ProviderHistory.Snapshot = dedupeSubmittedPrompts(visibleTimelineEntries(sess.Timeline()))
 		}
 	})
@@ -4615,7 +4625,7 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 	// A failed create can discard the agent while GetState is in flight. Keep the liveness check
 	// and the write under the same lock so that background sync cannot recreate the deleted record.
 	rec := mp.recordSnapshot()
-	if s.agents[rec.ID] != mp {
+	if s.agents[rec.ID] != mp || mp.closing.Load() {
 		return nil
 	}
 	if st.SessionFile != "" {
@@ -5481,6 +5491,10 @@ func (s *Server) captureFinalUsage(mp *managedPi, sess providers.ManagedSession)
 		return
 	}
 	s.mu.Lock()
+	if s.agents[mp.recordSnapshot().ID] != mp || mp.closing.Load() {
+		s.mu.Unlock()
+		return
+	}
 	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
 		rec.Usage = usage
 	})

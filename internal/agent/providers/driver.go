@@ -560,10 +560,13 @@ type LaunchConfig struct {
 	// FeatureValues are the provider's own feature toggles, set by the client at create time. They
 	// are a separate protocol field from ProviderOptions, not a key inside it.
 	FeatureValues map[string]any
-	// SystemPrompt is the daemon-side prompt appended to the provider's own.
+	// HandoffContext is a pending private attachment, used only to validate
+	// transport support at launch. Its text is sent through the first explicit
+	// Prompt context, never through system/developer instructions or startup.
 	HandoffContext string
-	SystemPrompt   string
-	MCPServers     map[string]sdk.MCPServerConfig
+	// SystemPrompt is the daemon-side prompt appended to the provider's own.
+	SystemPrompt string
+	MCPServers   map[string]sdk.MCPServerConfig
 	// HomeDir is where materialised provider images land. Empty disables image output rather
 	// than writing somewhere arbitrary.
 	HomeDir string
