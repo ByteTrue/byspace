@@ -25,7 +25,7 @@ var InboundPermission = map[string][]string{
 	"agent.skills.uninstall.request":                {"daemon.manage"},
 	"agent.timeline.list_prompts.request":           {"workspace.read"},
 	"agent.timeline.set_subscription.request":       {"workspace.read"},
-	"agent_permission_response":                     {"workspace.write"},
+	"agent.permission.respond.request":              {"workspace.write"},
 	"archive_agent_request":                         {"workspace.write"},
 	"archive_workspace_request":                     {"workspace.manage"},
 	"branch_suggestions_request":                    {"workspace.read"},
@@ -196,6 +196,7 @@ var InboundUnrestricted = map[string]bool{}
 // OutboundPermission maps a message type to the permission it needs to be delivered.
 var OutboundPermission = map[string][]string{
 	"agent.profile.list.response":                    {"workspace.write", "daemon.read"},
+	"agent.permission.respond.response":              {"workspace.write"},
 	"agent.config.apply.response":                    {"workspace.write"},
 	"agent.detach.response":                          {"workspace.write"},
 	"agent.message.get_delivery.response":            {"workspace.write"},

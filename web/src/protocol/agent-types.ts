@@ -458,12 +458,14 @@ export type AgentPermissionResponse =
   | {
       behavior: "allow";
       selectedActionId?: string;
+      metadata?: AgentMetadata;
       updatedInput?: AgentMetadata;
       updatedPermissions?: AgentPermissionUpdate[];
     }
   | {
       behavior: "deny";
       selectedActionId?: string;
+      metadata?: AgentMetadata;
       message?: string;
       interrupt?: boolean;
     };
