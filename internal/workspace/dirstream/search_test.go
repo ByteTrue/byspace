@@ -59,6 +59,23 @@ func TestSearchFindsNestedDirectoryByName(t *testing.T) {
 	}
 }
 
+func TestHomeSearchRanksAllDiscoveredSiblingsBeforeStopping(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, []string{"workspace/alpha-notes", "workspace/alpha", "workspace/a-alpha"}, nil)
+	results := Search(Options{
+		Root: root, Query: "alpha", PathFormat: FormatAbsolute, PathQueryPolicy: PolicyRooted,
+		IncludeDirectories: true, ConfidentResultScanThreshold: 2, Limit: 1,
+	})
+	// Search returns canonical absolute paths. Windows TEMP can use different casing.
+	want, err := filepath.EvalSymlinks(filepath.Join(root, "workspace", "alpha"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].Path != want {
+		t.Fatalf("expected exact project %q ahead of partial matches, got %v", want, paths(results))
+	}
+}
+
 // Build output must never be offered: node_modules alone would swamp every query.
 func TestSearchSkipsIgnoredDirectories(t *testing.T) {
 	root := t.TempDir()

@@ -1,5 +1,38 @@
 import { describe, expect, it } from "vitest";
-import { createAssistantMarkdownParser } from "./markdown-parser";
+import { createAssistantMarkdownParser, parseAssistantMarkdownBlock } from "./markdown-parser";
+
+describe("assistant image rows", () => {
+  const parser = createAssistantMarkdownParser();
+
+  it("groups across breaks and spaces without moving surrounding prose into one paragraph", () => {
+    const blocks = parseAssistantMarkdownBlock(
+      "Intro ![one](a.png)  \n![two](b.png) ![three](c.png)\n\n![four](d.png) Caption",
+      parser,
+    );
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0].children[0].content).toBe("Intro ");
+    const row = blocks[0].children[1];
+    expect(row.type).toBe("image_row");
+    expect(row.children.map((image) => image.attributes.alt)).toEqual([
+      "one",
+      "two",
+      "three",
+      "four",
+    ]);
+    expect(blocks[1].children[0].content).toBe(" Caption");
+  });
+
+  it("groups within quotes and list items, but not across list items or code", () => {
+    const [quote, list, code] = parseAssistantMarkdownBlock(
+      "> ![one](a.png)\n> ![two](b.png)\n\n- ![one](a.png) ![two](b.png)\n- ![three](c.png)\n\n`![four](d.png)`",
+      parser,
+    );
+    expect(quote.children[0].children[0].children).toHaveLength(2);
+    expect(list.children[0].children[0].children).toHaveLength(2);
+    expect(list.children[1].children[0].children).toHaveLength(1);
+    expect(code.children[0].type).toBe("code_inline");
+  });
+});
 
 describe("createAssistantMarkdownParser", () => {
   it("renders agent text verbatim", () => {
