@@ -93,6 +93,20 @@ type ProviderSpec struct {
 	Models         []sdk.CatalogModel
 }
 
+// CatalogIsGlobal reports whether discovery is independent of the workspace. Unknown runtimes
+// stay scoped. Hoplite intentionally opens remote workspaces only for workspace catalogs.
+func (spec ProviderSpec) CatalogIsGlobal() bool {
+	if spec.ID == "hoplite" {
+		return false
+	}
+	switch spec.Protocol {
+	case "claude-stream", "codex-rpc", "acp", "msp":
+		return true
+	default:
+		return false
+	}
+}
+
 func (spec ProviderSpec) CatalogRefreshPolicy() CatalogRefreshMode {
 	if spec.CatalogRefresh == "" {
 		return CatalogRefreshBackground

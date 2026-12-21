@@ -10,6 +10,27 @@ import (
 
 // Provider refresh policy follows the resolved runtime so derived native providers refresh on the
 // same background schedule while generic ACP providers remain on demand.
+func TestCatalogScopeFollowsResolvedProviderRuntime(t *testing.T) {
+	for _, test := range []struct {
+		id, extends string
+		global      bool
+	}{
+		{"claude", "", true}, {"codex", "", true}, {"pi", "", false}, {"opencode", "", false},
+		{"derived-codex", "codex", true}, {"derived-pi", "pi", false},
+		{"custom-acp", "acp", true}, {"hoplite", "acp", false},
+	} {
+		t.Run(test.id, func(t *testing.T) {
+			spec := ResolveProviderSpecWithConfig(test.id, map[string]any{"extends": test.extends})
+			if got := spec.CatalogIsGlobal(); got != test.global {
+				t.Fatalf("global scope = %v, want %v", got, test.global)
+			}
+		})
+	}
+	if (ProviderSpec{Protocol: "msp"}).CatalogIsGlobal() != true || (ProviderSpec{Protocol: "omp-rpc"}).CatalogIsGlobal() != false {
+		t.Fatal("optional native catalog scopes differ from their provider contracts")
+	}
+}
+
 func TestCatalogRefreshPolicyFollowsResolvedProviderRuntime(t *testing.T) {
 	acp := ResolveProviderSpecWithConfig("custom-acp", map[string]any{"extends": "acp"})
 	if acp.CatalogRefreshPolicy() != CatalogRefreshOnDemand {
