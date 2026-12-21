@@ -237,7 +237,7 @@ function AppChromeContent() {
             open={sidebarOpen}
             onOpenChange={ignoreOpenChange}
             style={providerStyle}
-            className="h-svh data-resizing:**:data-[slot=sidebar-container]:transition-none data-resizing:**:data-[slot=sidebar-gap]:transition-none"
+            className="h-svh **:data-[slot=sidebar-container]:transition-none **:data-[slot=sidebar-gap]:transition-none"
           >
             <MobileSidebarSync />
             {/* One element for both, so a workspace covered by Settings stays mounted (the

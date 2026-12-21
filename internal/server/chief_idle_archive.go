@@ -7,6 +7,7 @@ import (
 
 	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/chief"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -137,6 +138,15 @@ func (b *chiefBridge) sweepIdleSessions(now time.Time) {
 	}
 	sessions := b.listChiefAgents()
 	b.pruneLastActivity(sessions)
+	activeSessionIDs := make([]string, 0, len(sessions))
+	for _, rec := range sessions {
+		if isIdleArchivableChiefSession(rec) {
+			activeSessionIDs = append(activeSessionIDs, rec.ID)
+		}
+	}
+	if err := chief.RetainCheckpointDeliverySessions(b.workspaceDir(), activeSessionIDs); err != nil {
+		slog.Warn("chief: checkpoint delivery retention update failed", "err", err)
+	}
 
 	window := time.Duration(b.loadConfig().SessionTTLMinutes) * time.Minute
 	if window <= 0 {
@@ -171,8 +181,7 @@ func (b *chiefBridge) sweepIdleSessions(now time.Time) {
 		if b.isClosed() {
 			return
 		}
-		result, err := b.archiveSessionForIdle(b.srv.backgroundContext(), mp, &rec)
-		if err != nil {
+		if err := b.archiveSessionContext(b.srv.backgroundContext(), mp, &rec); err != nil {
 			if isTransientProviderError(err) {
 				// A transient provider failure retries after a short bounded backoff instead of
 				// waiting another full idle window; keep lastActivity so the session stays idle.
@@ -182,17 +191,6 @@ func (b *chiefBridge) sweepIdleSessions(now time.Time) {
 			}
 			slog.Warn("chief: idle archive failed", "agent_id", rec.ID, "err", err)
 			// Ordinary failures wait a full quiet window before trying again.
-			b.noteActivityAt(rec.ID, now)
-			continue
-		}
-		// The checkpoint is on disk now. If this provider can seed a fresh session, carry the
-		// checkpoint and recent conversation into the next runtime; otherwise keep the existing
-		// archive-and-collect behavior.
-		if plan := b.planIdleHandoff(mp, &rec, result, mp.session.Timeline()); plan != nil {
-			if handoffErr := b.rotateIdleSession(mp, rec, *plan); handoffErr != nil {
-				slog.Warn("chief: idle handoff failed; keeping the session", "agent_id", rec.ID, "err", handoffErr)
-			}
-			// Recording activity clears any retry state and starts the next idle window.
 			b.noteActivityAt(rec.ID, now)
 			continue
 		}

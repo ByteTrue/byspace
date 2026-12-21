@@ -44,7 +44,7 @@ export function useDirectorySearch(
         error: payload.error ?? null,
       };
     },
-    enabled: canQuery,
+    enabled: canQuery && Boolean(debouncedQuery.trim()),
     dataShape: "list",
     retry: false,
     staleTimeMs: 15_000,
@@ -57,7 +57,7 @@ export function useDirectorySearch(
   );
 
   return resolveSearch({
-    enabled: canQuery,
+    enabled: canQuery && Boolean(query.trim()),
     hostId,
     query,
     debouncedQuery,

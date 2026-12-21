@@ -340,6 +340,7 @@ func TestUpdateCheckWithNoDaemonInstallsNothing(t *testing.T) {
 
 // `daemon status` reports the daemon's update state and the preferences it acts on.
 func TestDaemonStatusShowsTheUpdateStateAndPreferences(t *testing.T) {
+	installCLIHealthExecutables(t)
 	startUpdateFeed(t, "0.25.0", []byte("new-binary"))
 	d := startUpdateDaemon(t, "0.21.2")
 	store.New(d.home).SaveDaemonConfig(map[string]any{
@@ -380,6 +381,7 @@ func TestReportUpdateStatusDegradesWhenDenied(t *testing.T) {
 // A full daemon status with an agent credential reports the allowed sections and explains the
 // denied update read instead of timing out.
 func TestDaemonStatusFromAgentCredentialDegradesWithoutUpdateState(t *testing.T) {
+	installCLIHealthExecutables(t)
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	t.Setenv("BYSPACE_HOST", "")
 	homeDir := daemonHome(t)
@@ -437,6 +439,7 @@ func TestDaemonStatusFromAgentCredentialDegradesWithoutUpdateState(t *testing.T)
 // An installed update that waits for an idle moment is what the status section is for: it says why
 // the daemon still reports the old version.
 func TestDaemonStatusShowsAnInstalledUpdateWaitingForAnIdleMoment(t *testing.T) {
+	installCLIHealthExecutables(t)
 	payload := []byte("new-binary-0.25.0")
 	startUpdateFeed(t, "0.25.0", payload)
 	startUpdateDaemon(t, "0.21.2")

@@ -24,6 +24,9 @@ type ProviderCatalog struct {
 
 // FetchACPProviderCatalog starts a disposable ACP session and snapshots its negotiated catalogs.
 func FetchACPProviderCatalog(ctx context.Context, providerID string, providerConfig map[string]any, cwd string) (ProviderCatalog, error) {
+	if providerID == "hoplite" && strings.TrimSpace(cwd) == "" {
+		return ProviderCatalog{ModelsProvided: true, ModesProvided: true}, nil
+	}
 	if cwd == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
@@ -63,6 +66,12 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 	}
 	if len(catalog.Modes) == 0 {
 		catalog.Modes = acpOption(session.configOptions, "mode").choices
+	}
+	if providerID == "hermes" {
+		catalog.Modes = session.hermesModesLocked()
+	}
+	if providerID == "mistral-vibe" {
+		decorateVibeModes(catalog.Modes)
 	}
 	session.mu.Unlock()
 
@@ -107,6 +116,9 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 		} else {
 			catalog.Error = "Cursor model catalog returned no models. Check that the Cursor CLI is installed and signed in."
 		}
+	}
+	if providerID == "goose" {
+		catalog = session.gooseCatalog(ctx, catalog)
 	}
 	catalog.Features = acpFeaturesForProvider(providerID, originalOptions)
 	return catalog, nil
@@ -159,7 +171,7 @@ func mapCursorACPModels(entries []any, defaultModelID string) []sdk.CatalogModel
 
 func acpFeaturesForProvider(providerID string, options []any) []FeatureDefinition {
 	features := []FeatureDefinition{}
-	if providerID != "copilot" && providerID != "cursor" {
+	if providerID != "copilot" && providerID != "cursor" && providerID != "hermes" {
 		features = append(features, FeatureDefinition{
 			ID: acpAutoAcceptFeatureID, Label: "Auto Accept",
 			Description: "Automatically approves ACP permission prompts.", Kind: "toggle", DefaultValue: false,

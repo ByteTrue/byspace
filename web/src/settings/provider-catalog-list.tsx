@@ -53,6 +53,10 @@ function CatalogRow({
   const handleOpenInstallLink = useCallback(() => {
     void openExternalUrl(entry.installLink);
   }, [entry.installLink]);
+  const updateLink = entry.updateLink;
+  const handleOpenUpdateLink = useCallback(() => {
+    if (updateLink) void openExternalUrl(updateLink);
+  }, [updateLink]);
 
   return (
     <Item variant="outline" size="sm">
@@ -89,6 +93,22 @@ function CatalogRow({
           </span>
           <ExternalLink size={12} />
         </Button>
+        {updateLink ? (
+          <Button
+            variant="link"
+            size="xs"
+            type="button"
+            role="link"
+            aria-label={t("settings.providers.catalog.updateInstructionsFor", {
+              provider: entry.title,
+            })}
+            onClick={handleOpenUpdateLink}
+            className="max-w-full self-start"
+          >
+            {t("settings.providers.catalog.updateInstructions")}
+            <ExternalLink size={12} />
+          </Button>
+        ) : null}
       </ItemContent>
       <ItemActions>
         <Button

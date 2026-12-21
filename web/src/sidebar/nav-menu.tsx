@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { cn } from "cn";
 import { Ellipsis, Server, X } from "lucide-react";
 import { Button } from "@/ui/button";
 import { SidebarDisplayPreferencesMenu } from "@/sidebar/display-preferences-menu";
@@ -16,15 +17,20 @@ import {
 import { SidebarHelpMenu, SidebarHelpSubmenu } from "@/sidebar/help-menu";
 import { RecentProjectsMenu } from "@/sidebar/recent-projects-menu";
 import { SidebarIconButton } from "@/sidebar/sidebar-icon-button";
+import { SidebarHeaderToggle } from "@/app/sidebar-toggle";
+import { withTheme } from "@/app/theme-object";
+import { BySpaceLogo } from "@/components/icons/byspace-logo";
+import { extraMutedIconColorMapping } from "@/widgets/icon-color";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/ui/dropdown-menu";
-import { SidebarGroup, SidebarSeparator } from "@/ui/sidebar";
 import { buildSettingsAddHostRoute } from "@/utils/host-routes";
 import { Shortcut } from "@/widgets/shortcut";
+
+const ThemedEllipsis = withTheme(Ellipsis);
 
 function sidebarHostOptionTestID(serverId: string): string {
   return `sidebar-host-row-${serverId}`;
@@ -185,9 +191,11 @@ function MoreMenuRow({
 function SidebarNavMoreMenu({
   entries,
   onBeforeNavigate,
+  headerChrome = false,
 }: {
   entries: SidebarNavEntry[];
   onBeforeNavigate?: () => void;
+  headerChrome?: boolean;
 }) {
   const { t } = useTranslation();
   const moreButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -201,6 +209,12 @@ function SidebarNavMoreMenu({
     setHostsPickerOpen(true);
   }, []);
 
+  const icon = headerChrome ? (
+    <ThemedEllipsis size={16} strokeWidth={1.5} themeProps={extraMutedIconColorMapping} />
+  ) : (
+    <Ellipsis />
+  );
+
   const dropdown = (
     <DropdownMenu open={moreOpen} onOpenChange={setMoreOpen}>
       <DropdownMenuTrigger asChild>
@@ -209,14 +223,14 @@ function SidebarNavMoreMenu({
           label={t("sidebar.actions.more")}
           tooltipSide="bottom"
           data-active={hasActiveOverflow || moreOpen ? "true" : undefined}
-          className={
-            hasActiveOverflow
-              ? "ml-auto shrink-0 bg-sidebar-accent text-sidebar-accent-foreground"
-              : "ml-auto shrink-0"
-          }
+          className={cn(
+            "shrink-0",
+            !headerChrome && "ml-auto",
+            hasActiveOverflow && "bg-sidebar-accent text-sidebar-accent-foreground",
+          )}
           data-testid="sidebar-nav-more"
         >
-          <Ellipsis />
+          {icon}
         </SidebarIconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent
@@ -349,8 +363,51 @@ export function CompactSidebarFooter({
 }
 
 /**
- * The top sidebar region: up to five compact icon buttons per row on the left, and a right-pinned
- * More (`⋯`) overflow menu on the first row for items configured with `compact: false`.
+ * The desktop sidebar's 36px top chrome bar: the collapse toggle sits on the left rail, the
+ * BySpace mark and title stay centered across the full sidebar width, and overflow nav items open
+ * from the right-rail ellipsis button.
+ */
+export function SidebarBrandHeader({
+  onBeforeNavigate,
+  onImportSession,
+}: {
+  onBeforeNavigate?: () => void;
+  onImportSession?: () => void;
+}) {
+  const entries = useSidebarNavMenuEntries({ onImportSession });
+  const moreEntries = useMemo(() => entries.filter((entry) => !entry.compact), [entries]);
+  return (
+    <div
+      className="relative flex h-9 shrink-0 items-center border-b border-sidebar-border px-1 select-none"
+      data-testid="sidebar-brand-bar"
+    >
+      <div className="relative z-10 flex shrink-0 items-center">
+        <SidebarHeaderToggle />
+      </div>
+      <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-9">
+        <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
+          <span className="flex shrink-0">
+            <BySpaceLogo size={16} />
+          </span>
+          <span className="truncate">BySpace</span>
+        </span>
+      </div>
+      {moreEntries.length > 0 ? (
+        <div className="relative z-10 ml-auto flex shrink-0 items-center">
+          <SidebarNavMoreMenu
+            entries={moreEntries}
+            onBeforeNavigate={onBeforeNavigate}
+            headerChrome
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * The desktop icon toolbar below the brand bar, flush with the workspace tab rail (36px min height
+ * and full-bleed hairline). Up to five icons sit on one row; extra icons wrap cleanly.
  */
 export function SidebarNavRows({
   onBeforeNavigate,
@@ -361,25 +418,17 @@ export function SidebarNavRows({
 }) {
   const entries = useSidebarNavMenuEntries({ onImportSession });
   const compactEntries = useMemo(() => entries.filter((entry) => entry.compact), [entries]);
-  const moreEntries = useMemo(() => entries.filter((entry) => !entry.compact), [entries]);
-  if (entries.length === 0) return null;
+  if (compactEntries.length === 0) return null;
   return (
-    <>
-      <SidebarGroup className="gap-1 px-2 pt-1.5 pb-1.5" data-testid="sidebar-nav-rows">
-        <div className="flex flex-row items-start gap-1" data-testid="sidebar-nav-compact-row">
-          {compactEntries.length > 0 ? (
-            <div className="grid grid-cols-5 gap-1">
-              {compactEntries.map((entry) => (
-                <NavCompactIcon key={entry.id} entry={entry} onBeforeNavigate={onBeforeNavigate} />
-              ))}
-            </div>
-          ) : null}
-          {moreEntries.length > 0 ? (
-            <SidebarNavMoreMenu entries={moreEntries} onBeforeNavigate={onBeforeNavigate} />
-          ) : null}
-        </div>
-      </SidebarGroup>
-      <SidebarSeparator />
-    </>
+    <div
+      className="flex min-h-9 shrink-0 flex-col justify-center border-b border-sidebar-border px-2 py-0.5"
+      data-testid="sidebar-nav-rows"
+    >
+      <div className="flex items-center justify-start gap-0" data-testid="sidebar-nav-compact-row">
+        {compactEntries.map((entry) => (
+          <NavCompactIcon key={entry.id} entry={entry} onBeforeNavigate={onBeforeNavigate} />
+        ))}
+      </div>
+    </div>
   );
 }

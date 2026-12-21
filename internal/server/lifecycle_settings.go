@@ -12,20 +12,23 @@ import (
 // The view built here carries the resolved settings, so the defaults live in one place and a door
 // renders what the daemon reports instead of keeping a settings store of its own.
 
-// The keep-awake levels a daemon acts on: "system" holds system sleep off while agents work and
-// lets the display dim, "display" holds both, and "off" holds nothing. The configuration validates
-// against the same list, so a level the daemon acts on is always one the daemon accepts.
+// The keep-awake levels a daemon acts on: "system" and "display" hold sleep off while agents
+// work, "always-system" and "always-display" hold it off continuously, and "off" holds nothing.
+// The configuration validates against the same list, so a level the daemon acts on is always one
+// the daemon accepts.
 const (
-	KeepAwakeOff     = store.KeepAwakeOff
-	KeepAwakeSystem  = store.KeepAwakeSystem
-	KeepAwakeDisplay = store.KeepAwakeDisplay
+	KeepAwakeOff           = store.KeepAwakeOff
+	KeepAwakeSystem        = store.KeepAwakeSystem
+	KeepAwakeDisplay       = store.KeepAwakeDisplay
+	KeepAwakeAlwaysSystem  = store.KeepAwakeAlwaysSystem
+	KeepAwakeAlwaysDisplay = store.KeepAwakeAlwaysDisplay
 )
 
 // ResolveKeepAwake turns a stored keep-awake level into the level the daemon acts on. Anything
 // that is not a level the daemon knows — an absent key, a hand-written typo — is the system level.
 func ResolveKeepAwake(stored any) string {
 	switch level, _ := stored.(string); level {
-	case KeepAwakeOff, KeepAwakeDisplay:
+	case KeepAwakeOff, KeepAwakeSystem, KeepAwakeDisplay, KeepAwakeAlwaysSystem, KeepAwakeAlwaysDisplay:
 		return level
 	default:
 		return KeepAwakeSystem
