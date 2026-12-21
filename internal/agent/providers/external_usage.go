@@ -8,7 +8,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -28,6 +27,10 @@ type UsageIntegration struct {
 	Enabled        bool   `json:"enabled"`
 }
 
+const externalUsageTimeout = 15 * time.Second
+
+var errUnsafeUsageKey = errors.New("Dedicated usage key must be a regular local file; special files and unverified path redirection are not supported.")
+
 type ExternalUsageReader struct{ client *http.Client }
 
 // NewExternalUsageReader accepts a transport port for controlled fixture peers.
@@ -36,7 +39,7 @@ func NewExternalUsageReader(transport http.RoundTripper) *ExternalUsageReader {
 	if transport == nil {
 		transport = &http.Transport{TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 15 * time.Second, DisableKeepAlives: true}
 	}
-	return &ExternalUsageReader{client: &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	return &ExternalUsageReader{client: &http.Client{Transport: transport, Timeout: externalUsageTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
 func (c UsageIntegration) Validate() error {
@@ -71,12 +74,23 @@ func (c UsageIntegration) endpoint() string {
 }
 
 func (r *ExternalUsageReader) Read(ctx context.Context, c UsageIntegration) (AccountUsage, error) {
+	ctx, cancel := context.WithTimeout(ctx, externalUsageTimeout)
+	defer cancel()
 	report := AccountUsage{Provider: c.Source, Status: "unavailable", Windows: []AccountUsageWindow{}}
+	if err := ctx.Err(); err != nil {
+		return report, err
+	}
 	if err := c.Validate(); err != nil {
 		return report, err
 	}
-	file, err := os.Open(c.CredentialFile)
+	file, err := openExternalUsageKey(ctx, c.CredentialFile)
 	if err != nil {
+		if ctx.Err() != nil {
+			return report, ctx.Err()
+		}
+		if errors.Is(err, errUnsafeUsageKey) {
+			return report, errUnsafeUsageKey
+		}
 		return report, errors.New("Dedicated usage key file is unavailable; provision the configured integration and retry.")
 	}
 	defer file.Close()
@@ -84,7 +98,13 @@ func (r *ExternalUsageReader) Read(ctx context.Context, c UsageIntegration) (Acc
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 4096 {
 		return report, errors.New("Dedicated usage key must be a regular file of at most 4096 bytes.")
 	}
+	if err := ctx.Err(); err != nil {
+		return report, err
+	}
 	raw, err := io.ReadAll(io.LimitReader(file, 4097))
+	if ctx.Err() != nil {
+		return report, ctx.Err()
+	}
 	if err != nil || len(raw) > 4096 {
 		return report, errors.New("Dedicated usage key could not be read.")
 	}
@@ -103,6 +123,9 @@ func (r *ExternalUsageReader) Read(ctx context.Context, c UsageIntegration) (Acc
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
+	if err := ctx.Err(); err != nil {
+		return report, err
+	}
 	response, err := r.client.Do(req)
 	if err != nil {
 		return report, errors.New("Usage request failed; check connectivity and retry.")

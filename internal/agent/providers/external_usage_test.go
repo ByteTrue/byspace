@@ -47,6 +47,20 @@ func usageIntegration(t *testing.T) providers.UsageIntegration {
 	}
 	return providers.UsageIntegration{Source: "openrouter-host", Meter: "key", Region: "global", CredentialFile: path, Revision: "fixture-1", Label: "Work key", Enabled: true}
 }
+func TestExternalUsageCanceledBeforeKeyAccess(t *testing.T) {
+	c := usageIntegration(t)
+	if err := os.Remove(c.CredentialFile); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	transport := &usageTransport{t: t}
+	_, err := providers.NewExternalUsageReader(transport).Read(ctx, c)
+	if !errors.Is(err, context.Canceled) || transport.calls != 0 {
+		t.Fatalf("canceled Read must stop before key access and transport; got %v, calls %d", err, transport.calls)
+	}
+}
+
 func TestExternalUsageMiniMaxRegionalWindows(t *testing.T) {
 	for _, region := range []string{"global", "cn"} {
 		t.Run(region, func(t *testing.T) {
