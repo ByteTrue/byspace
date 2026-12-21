@@ -1,8 +1,12 @@
 package providers
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -36,16 +40,23 @@ func TestReplacementCatalogRejectsMalformedCommandBeforeAvailability(t *testing.
 }
 
 func TestReplacementCatalogWithDynamicModesStillDiscovers(t *testing.T) {
-	for _, base := range []string{"pi", "acp"} {
+	for _, tc := range []struct{ base, id string }{
+		{"pi", "dynamic-profile"},
+		{"acp", "dynamic-profile"},
+		{"opencode", "opencode"},
+		{"opencode", "dynamic-profile"},
+		{"acp", "codex"},
+		{"acp", "opencode"},
+	} {
 		for _, failure := range []bool{false, true} {
-			name := base + "/ready"
+			name := tc.base + "/" + tc.id + "/ready"
 			if failure {
-				name = base + "/error"
+				name = tc.base + "/" + tc.id + "/error"
 			}
 			t.Run(name, func(t *testing.T) {
-				const id = "dynamic-profile"
+				id := tc.id
 				cfg := map[string]any{
-					"extends": base,
+					"extends": tc.base,
 					"models":  []any{map[string]any{"id": "fixed", "label": "Fixed"}},
 				}
 				calls := 0
@@ -84,8 +95,73 @@ func TestReplacementCatalogWithDynamicModesStillDiscovers(t *testing.T) {
 	}
 }
 
+func TestReplacementOpenCodeCatalogKeepsNativeAgentModesAndErrors(t *testing.T) {
+	t.Cleanup(ShutdownOpenCodePool)
+	for _, id := range []string{"opencode", "opencode-profile-301"} {
+		for _, failure := range []bool{false, true} {
+			name := id + "/ready"
+			if failure {
+				name = id + "/error"
+			}
+			t.Run(name, func(t *testing.T) {
+				var agentRequests atomic.Int32
+				// Every request stays in this fixture; the URL can never name an executable.
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					switch r.URL.Path {
+					case "/session", "/api/model":
+						_, _ = io.WriteString(w, `[]`)
+					case "/api/provider":
+						_, _ = io.WriteString(w, `{"synthetic":{"id":"synthetic"}}`)
+					case "/api/agent":
+						agentRequests.Add(1)
+						if failure {
+							http.Error(w, "synthetic mode failure", http.StatusServiceUnavailable)
+							return
+						}
+						_, _ = io.WriteString(w, `[{"id":"native-review","name":"Native Review","mode":"primary"}]`)
+					default:
+						http.NotFound(w, r)
+					}
+				}))
+				defer server.Close()
+				cfg := map[string]any{
+					"extends": "opencode",
+					"command": []any{server.URL},
+					"models":  []any{map[string]any{"id": "fixed", "label": "Fixed"}},
+				}
+				home := t.TempDir()
+				entries := buildSnapshotEntries(func(string) ProviderCatalog {
+					return ProbeOpenCodeCatalog(t.Context(), home, server.URL, nil, home, nil)
+				}, "", map[string]any{id: cfg}, []string{id}, func(LaunchConfig) bool {
+					return true
+				}, func(map[string]any) []sdk.CatalogModel {
+					t.Fatal("OpenCode read Claude settings")
+					return nil
+				})
+				if agentRequests.Load() != 1 {
+					t.Fatalf("/api/agent requests = %d, want 1", agentRequests.Load())
+				}
+				entry := providerSnapshotEntry(t, entries, id)
+				if failure {
+					message, _ := entry["error"].(string)
+					if entry["status"] != "error" || !strings.Contains(message, "synthetic mode failure") {
+						t.Fatalf("replacement catalog concealed native mode error: %#v", entry)
+					}
+					return
+				}
+				wantModels := []sdk.CatalogModel{{ID: "fixed", Label: "Fixed", Provider: id, IsSelectable: true}}
+				wantModes := []ModeDefinition{{ID: "native-review", Label: "Native Review"}}
+				if entry["status"] != "ready" || !reflect.DeepEqual(entry["models"], wantModels) || !reflect.DeepEqual(entry["modes"], wantModes) {
+					t.Fatalf("replacement catalog discarded native modes: %#v", entry)
+				}
+			})
+		}
+	}
+}
+
 func TestReplacementCatalogWithStaticModesSkipsDiscovery(t *testing.T) {
-	for _, base := range []string{"claude", "codex", "opencode", "omp"} {
+	for _, base := range []string{"claude", "codex", "omp"} {
 		for _, derived := range []bool{false, true} {
 			id := base
 			if derived {

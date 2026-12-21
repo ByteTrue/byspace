@@ -508,10 +508,13 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 	return entries
 }
 
-// A replacement model list and static modes are already a complete catalog. ACP's
-// generic "agent" mode is only a placeholder; its native modes still need discovery.
+// Only native runtimes with static modes can supply a complete configured catalog.
+// OpenCode agents and explicit ACP overrides still negotiate their modes at runtime.
 func hasConfiguredCatalog(spec ProviderSpec, cfg map[string]any) bool {
-	return spec.Protocol != "acp" && len(spec.Modes) > 0 && len(catalogModelsFromConfig(cfg["models"], spec.ID)) > 0
+	if spec.Protocol == "acp" || spec.Protocol == "opencode-http" || configStringField(cfg, "extends") == "acp" {
+		return false
+	}
+	return len(spec.Modes) > 0 && len(catalogModelsFromConfig(cfg["models"], spec.ID)) > 0
 }
 
 // withCatalog adds models and modes for providers whose CLI is ready. A provider with a catalog
