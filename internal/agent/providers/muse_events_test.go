@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"context"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -27,9 +28,42 @@ func TestMuseNotificationMapsTimelineAndCompletion(t *testing.T) {
 	if got := s.LastAssistantText(); got != "hello from muse" {
 		t.Fatalf("assistant=%q", got)
 	}
-	s.handleNotification("turn/started", map[string]any{"sessionId": "muse-1", "turnId": "turn-1"})
-	s.handleNotification("turn/completed", map[string]any{"sessionId": "muse-1", "turnId": "turn-1"})
-	if s.Status() != "idle" || len(events) != 2 || events[1]["type"] != "agent_end" {
+	s.activeCommandID = "command-1"
+	s.handleNotification("turn/started", map[string]any{"sessionId": "muse-1", "turnId": "turn-1", "commandId": "command-1"})
+	s.handleNotification("turn/completed", map[string]any{"sessionId": "muse-1", "turnId": "turn-1", "commandId": "command-1"})
+	if s.Status() != "idle" || len(events) != 3 || events[1]["type"] != "byspace_turn_started" || events[1]["turnId"] != "turn-1" || events[1]["turnToken"] != "command-1" || events[2]["type"] != "agent_end" || events[2]["turnToken"] != "command-1" {
 		t.Fatalf("status=%q events=%v", s.Status(), events)
+	}
+}
+
+func TestMuseStaleTerminalDoesNotFinishNewTurn(t *testing.T) {
+	s := &MuseSession{id: "m", status: "running", activeTurnID: "turn-new", activeCommandID: "command-new", finish: make(chan struct{}), subs: map[int]func(map[string]any){}}
+	s.handleNotification("turn/completed", map[string]any{"sessionId": "m", "turnId": "turn-old"})
+	if s.Status() != "running" || s.activeTurnID != "turn-new" {
+		t.Fatalf("stale terminal settled active turn: status=%s turn=%s", s.Status(), s.activeTurnID)
+	}
+}
+
+func TestMuseFailedTurnReturnsFailureAndEmitsFailure(t *testing.T) {
+	s := &MuseSession{id: "m", status: "running", activeTurnID: "turn-1", activeCommandID: "command-1", finish: make(chan struct{}), subs: map[int]func(map[string]any){}}
+	var events []map[string]any
+	s.OnEvent(func(event map[string]any) { events = append(events, event) })
+	s.handleNotification("turn/failed", map[string]any{"sessionId": "m", "turnId": "turn-1", "error": "provider rejected request"})
+	if s.Status() != "idle" || s.activeTurnID != "" || s.WaitForFinish(context.Background()) == nil {
+		t.Fatalf("failed turn did not settle as failed: status=%s error=%q", s.Status(), s.LastError())
+	}
+	if len(events) != 1 || events[0]["type"] != "byspace_turn_failed" || events[0]["turnId"] != "turn-1" || events[0]["turnToken"] != "command-1" {
+		t.Fatalf("events=%v", events)
+	}
+}
+
+func TestMuseTurnStartedNotificationEmitsAfterStartResponseIdentity(t *testing.T) {
+	s := &MuseSession{id: "m", status: "running", activeTurnID: "turn-1", activeCommandID: "command-1", finish: make(chan struct{}), subs: map[int]func(map[string]any){}}
+	var events []map[string]any
+	s.OnEvent(func(event map[string]any) { events = append(events, event) })
+	s.handleNotification("turn/started", map[string]any{"sessionId": "m", "turnId": "turn-1", "commandId": "command-1"})
+	s.handleNotification("turn/started", map[string]any{"sessionId": "m", "turnId": "turn-1", "commandId": "command-1"})
+	if len(events) != 1 || events[0]["type"] != "byspace_turn_started" || events[0]["turnToken"] != "command-1" {
+		t.Fatalf("events=%v", events)
 	}
 }

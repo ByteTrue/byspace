@@ -3055,6 +3055,9 @@ export const zhCN: TranslationResources = {
         terminalSectionTitle: "终端",
         troubleshootingSectionTitle: "故障排查",
         diagnosticHint: "检查 BySpace 在此主机上如何检测并启动 {{name}}",
+        accountUsage: "账户用量",
+        accountTier: "等级",
+        accountUnavailable: "不可用",
       },
       catalog: {
         search: "搜索 Providers",

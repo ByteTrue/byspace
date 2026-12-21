@@ -1829,6 +1829,34 @@ export const RefreshProvidersSnapshotRequestMessageSchema = z.object({
   requestId: z.string(),
 });
 
+export const ProviderUsageWindowSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  shortLabel: z.string().optional(),
+  usedPct: z.number().nullable().optional(),
+  remainingPct: z.number().nullable().optional(),
+  resetsAt: z.string().nullable().optional(),
+  durationSeconds: z.number().optional(),
+});
+
+export const ProviderAccountUsageSchema = z.object({
+  providerId: z.string(),
+  displayName: z.string(),
+  status: z.enum(["available", "unavailable", "error"]),
+  planLabel: z.string().nullable(),
+  sourceLabel: z.string().nullable().optional(),
+  fetchedAt: z.string().nullable().optional(),
+  windows: z.array(ProviderUsageWindowSchema),
+  details: z.array(z.object({ id: z.string(), label: z.string(), value: z.string() })).optional(),
+  error: z.string().nullable().optional(),
+  lastSuccessful: z.unknown().optional(),
+});
+
+export const ProviderUsageListRequestMessageSchema = z.object({
+  type: z.literal("provider.usage.list.request"),
+  requestId: z.string(),
+});
+
 export const ProviderDiagnosticRequestMessageSchema = z.object({
   type: z.literal("provider_diagnostic_request"),
   provider: AgentProviderSchema,
@@ -3179,6 +3207,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   GetProvidersSnapshotRequestMessageSchema,
   RefreshProvidersSnapshotRequestMessageSchema,
   ProviderDiagnosticRequestMessageSchema,
+  ProviderUsageListRequestMessageSchema,
   ResumeAgentRequestMessageSchema,
   ImportAgentRequestMessageSchema,
   RefreshAgentRequestMessageSchema,
@@ -5665,6 +5694,15 @@ export const RefreshProvidersSnapshotResponseMessageSchema = z.object({
   }),
 });
 
+export const ProviderUsageListResponseMessageSchema = z.object({
+  type: z.literal("provider.usage.list.response"),
+  payload: z.object({
+    requestId: z.string(),
+    fetchedAt: z.string(),
+    providers: z.array(ProviderAccountUsageSchema),
+  }),
+});
+
 export const ProviderDiagnosticResponseMessageSchema = z.object({
   type: z.literal("provider_diagnostic_response"),
   payload: z.object({
@@ -6221,6 +6259,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   ProvidersSnapshotUpdateMessageSchema,
   RefreshProvidersSnapshotResponseMessageSchema,
   ProviderDiagnosticResponseMessageSchema,
+  ProviderUsageListResponseMessageSchema,
   ListCommandsResponseSchema,
   ListTerminalsResponseSchema,
   TerminalsChangedSchema,
@@ -6424,6 +6463,8 @@ export type GetProvidersSnapshotRequestMessage = z.infer<
 export type RefreshProvidersSnapshotRequestMessage = z.infer<
   typeof RefreshProvidersSnapshotRequestMessageSchema
 >;
+export type ProviderUsageListRequestMessage = z.infer<typeof ProviderUsageListRequestMessageSchema>;
+
 export type ProviderDiagnosticRequestMessage = z.infer<
   typeof ProviderDiagnosticRequestMessageSchema
 >;

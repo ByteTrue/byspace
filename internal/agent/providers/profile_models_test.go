@@ -109,6 +109,40 @@ func TestResolveProviderSpecWithConfigInheritsExtends(t *testing.T) {
 	}
 }
 
+func TestConfiguredOMPAndMuseKeepTheirNativeProtocols(t *testing.T) {
+	for _, tc := range []struct {
+		id       string
+		protocol string
+		command  []any
+		args     []string
+	}{
+		{id: "omp", protocol: "omp-rpc", command: []any{"omp", "--mode", "rpc"}, args: []string{"--mode", "rpc"}},
+		{id: "muse", protocol: "msp", command: []any{"muse"}},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			cfg := map[string]any{"extends": tc.id, "label": tc.id, "command": tc.command}
+			spec, argv := ProviderSpecForLaunch(tc.id, cfg)
+			if spec.Protocol != tc.protocol {
+				t.Fatalf("protocol = %q, want %q", spec.Protocol, tc.protocol)
+			}
+			if spec.Binary != tc.id {
+				t.Fatalf("binary = %q, want %q", spec.Binary, tc.id)
+			}
+			if len(argv) != len(tc.command) || argv[0] != tc.id {
+				t.Fatalf("argv = %v, want %v", argv, tc.command)
+			}
+			if len(spec.DefaultArgs) != len(tc.args) {
+				t.Fatalf("default args = %v, want %v", spec.DefaultArgs, tc.args)
+			}
+			for i, arg := range tc.args {
+				if spec.DefaultArgs[i] != arg {
+					t.Fatalf("default args = %v, want %v", spec.DefaultArgs, tc.args)
+				}
+			}
+		})
+	}
+}
+
 func TestResolveProviderSpecWithConfigACPKeepsGenericTransport(t *testing.T) {
 	cfg := map[string]any{"extends": "acp", "command": []any{"my-agent", "--acp"}}
 

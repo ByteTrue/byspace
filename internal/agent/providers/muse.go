@@ -14,24 +14,33 @@ import (
 )
 
 type MuseSession struct {
-	mu                 sync.Mutex
-	conn               *msp.Connection
-	id                 string
-	model              string
-	activeTurnID       string
-	thinking           string
-	status             string
-	lastError          string
-	seq                int
-	timeline           []sdk.TimelineEntry
-	subs               map[int]func(map[string]any)
-	nextSub            int
-	finish             chan struct{}
-	closed             bool
-	pendingQuestions   map[string]map[string]any
-	pendingPermissions map[string]map[string]any
-	commands           []sdk.SlashCommand
-	usage              *sdk.AgentUsage
+	mu                  sync.Mutex
+	conn                *msp.Connection
+	id                  string
+	model               string
+	activeTurnID        string
+	activeCommandID     string
+	activeTurnStarted   bool
+	optimisticMessageID string
+	turnCounter         uint64
+	turnErr             error
+	interrupting        bool
+	thinking            string
+	status              string
+	lastError           string
+	seq                 int
+	timeline            []sdk.TimelineEntry
+	subs                map[int]func(map[string]any)
+	nextSub             int
+	finish              chan struct{}
+	closed              bool
+	pendingQuestions    map[string]map[string]any
+	pendingPermissions  map[string]map[string]any
+	commands            []sdk.SlashCommand
+	usage               *sdk.AgentUsage
+	nativeItems         map[string]map[string]any
+	nativeRevisions     map[string]float64
+	nativeTimelineSeq   map[string]int
 }
 
 func StartMuseSession(cfg LaunchConfig, command string, args []string) (*MuseSession, error) {
@@ -123,8 +132,38 @@ func StartMuseSession(cfg LaunchConfig, command string, args []string) (*MuseSes
 		s.timeline = append(s.timeline, sdk.TimelineEntry{Seq: s.seq, SeqEnd: s.seq, Item: sdk.TimelineItem{Type: typ, Text: text}})
 	}
 	conn.OnNotification(s.handleNotification)
+	conn.OnExit(s.handleProcessExit)
 	return s, nil
 }
+func (s *MuseSession) handleProcessExit(processErr error) {
+	s.mu.Lock()
+	if s.closed || s.status == "closed" {
+		s.mu.Unlock()
+		return
+	}
+	message := "Muse process exited"
+	if processErr != nil {
+		message = processErr.Error()
+	}
+	wasRunning := s.status == "running"
+	turnID := s.activeTurnID
+	turnToken := s.activeCommandID
+	s.status = "closed"
+	s.lastError = message
+	callbacks := s.subsValues()
+	if wasRunning {
+		s.turnErr = errors.New(message)
+		s.activeTurnID = ""
+		close(s.finish)
+	}
+	s.mu.Unlock()
+	if wasRunning {
+		for _, fn := range callbacks {
+			fn(map[string]any{"type": "byspace_turn_failed", "turnId": turnID, "turnToken": turnToken, "error": message})
+		}
+	}
+}
+
 func (s *MuseSession) handleNotification(method string, raw any) {
 	params, _ := raw.(map[string]any)
 	if sid, _ := params["sessionId"].(string); sid != "" && sid != s.id {
@@ -132,11 +171,22 @@ func (s *MuseSession) handleNotification(method string, raw any) {
 	}
 	if method == "turn/started" {
 		turnID, _ := params["turnId"].(string)
+		commandID, _ := params["commandId"].(string)
 		s.mu.Lock()
-		if s.status == "running" && turnID != "" {
+		var callbacks []func(map[string]any)
+		var event map[string]any
+		if s.status == "running" && turnID != "" && (commandID == "" || commandID == s.activeCommandID) && (s.activeTurnID == "" || s.activeTurnID == turnID) {
 			s.activeTurnID = turnID
+			if !s.activeTurnStarted {
+				s.activeTurnStarted = true
+				callbacks = s.subsValues()
+				event = map[string]any{"type": "byspace_turn_started", "turnId": turnID, "turnToken": s.activeCommandID}
+			}
 		}
 		s.mu.Unlock()
+		for _, fn := range callbacks {
+			fn(event)
+		}
 		return
 	}
 	if method == "userInput/requested" {
@@ -232,23 +282,9 @@ func (s *MuseSession) handleNotification(method string, raw any) {
 		}
 		return
 	}
-	if method == "turn/completed" {
+	if method == "turn/completed" || method == "turn/failed" || method == "turn/cancelled" || method == "turn/canceled" {
 		turnID, _ := params["turnId"].(string)
-		s.mu.Lock()
-		if turnID == "" || turnID != s.activeTurnID {
-			s.mu.Unlock()
-			return
-		}
-		s.activeTurnID = ""
-		s.status = "idle"
-		if s.finish != nil {
-			close(s.finish)
-		}
-		callbacks := s.subsValues()
-		s.mu.Unlock()
-		for _, fn := range callbacks {
-			fn(map[string]any{"type": "agent_end", "turnId": turnID})
-		}
+		s.finishMuseTurn(turnID, method, params)
 		return
 	}
 	if method == "item/started" || method == "item/updated" || method == "item/completed" {
@@ -261,31 +297,95 @@ func (s *MuseSession) handleNotification(method string, raw any) {
 	}
 	if method == "item/delta" {
 		itemID, _ := params["itemId"].(string)
-		delta, _ := params["delta"].(string)
 		field, _ := params["field"].(string)
-		if field == "" {
-			field = "text"
-		}
+		delta, _ := params["delta"].(string)
+		index, hasIndex := museNumber(params["index"])
 		s.mu.Lock()
-		for i := range s.timeline {
-			entry := &s.timeline[i]
-			if entry.Item.MessageID == itemID && (entry.Item.Type == "assistant_message" || entry.Item.Type == "reasoning") {
-				entry.Item.Text += delta
-				callbacks := s.subsValues()
-				copyEntry := *entry
-				turnID := s.activeTurnID
+		item := s.nativeItems[itemID]
+		if item == nil {
+			s.mu.Unlock()
+			return
+		}
+		switch field {
+		case "text", "displayText", "visibleOutput", "patch":
+			current, _ := item[field].(string)
+			item[field] = current + delta
+		case "summary":
+			if !hasIndex || index < 0 {
 				s.mu.Unlock()
-				for _, fn := range callbacks {
-					fn(map[string]any{"type": "byspace_stream_timeline", "seq": copyEntry.Seq, "turnId": turnID, "item": copyEntry.Item, "replace": true})
-				}
 				return
 			}
+			summary, _ := item["summary"].([]any)
+			for len(summary) <= index {
+				summary = append(summary, "")
+			}
+			current, _ := summary[index].(string)
+			summary[index] = current + delta
+			item["summary"] = summary
+		default:
+			s.mu.Unlock()
+			return
 		}
 		s.mu.Unlock()
+		s.applyMuseItem(item)
+	}
+
+}
+func (s *MuseSession) finishMuseTurn(turnID, method string, params map[string]any) {
+	s.mu.Lock()
+	if turnID == "" || turnID != s.activeTurnID {
+		s.mu.Unlock()
+		return
+	}
+	commandID := s.activeCommandID
+	if eventCommand, _ := params["commandId"].(string); eventCommand != "" && eventCommand != commandID {
+		s.mu.Unlock()
+		return
+	}
+	errText, _ := params["error"].(string)
+	var outcome error
+	event := map[string]any{"type": "agent_end", "turnId": turnID, "turnToken": commandID}
+	if method == "turn/failed" {
+		if errText == "" {
+			errText = "Muse turn failed"
+		}
+		outcome = errors.New(errText)
+		event = map[string]any{"type": "byspace_turn_failed", "turnId": turnID, "turnToken": commandID, "error": errText}
+	}
+	if method == "turn/cancelled" || method == "turn/canceled" {
+		event = map[string]any{"type": "byspace_turn_canceled", "turnId": turnID, "turnToken": commandID, "reason": "Interrupted"}
+	}
+	s.turnErr = outcome
+	s.activeTurnID = ""
+	s.status = "idle"
+	s.interrupting = false
+	if s.finish != nil {
+		close(s.finish)
+	}
+	callbacks := s.subsValues()
+	s.mu.Unlock()
+	for _, fn := range callbacks {
+		fn(event)
 	}
 }
+
+func museNumber(value any) (int, bool) {
+	switch number := value.(type) {
+	case float64:
+		return int(number), true
+	case int:
+		return number, true
+	default:
+		return 0, false
+	}
+}
+
 func (s *MuseSession) applyMuseItem(item map[string]any) {
 	id, _ := item["itemId"].(string)
+	if id == "" {
+		return
+	}
+	revision, _ := museNumber(item["revision"])
 	kind, _ := item["kind"].(string)
 	text, _ := item["text"].(string)
 	display, _ := item["displayText"].(string)
@@ -302,9 +402,9 @@ func (s *MuseSession) applyMuseItem(item map[string]any) {
 	case "reasoning":
 		summary, _ := item["summary"].([]any)
 		parts := make([]string, 0, len(summary))
-		for _, v := range summary {
-			if value, ok := v.(string); ok {
-				parts = append(parts, value)
+		for _, value := range summary {
+			if part, ok := value.(string); ok {
+				parts = append(parts, part)
 			}
 		}
 		normalized = sdk.TimelineItem{Type: "reasoning", Text: strings.Join(parts, "\n"), MessageID: id}
@@ -317,22 +417,76 @@ func (s *MuseSession) applyMuseItem(item map[string]any) {
 		if callID == "" {
 			callID = id
 		}
-		mappedStatus := "running"
-		if status == "completed" || item["controlStatus"] == "resultReady" {
-			mappedStatus = "completed"
-		} else if status == "cancelled" {
-			mappedStatus = "canceled"
-		} else if status != "inProgress" && status != "" {
-			mappedStatus = "failed"
+		mappedStatus := museItemStatus(status, item["controlStatus"], item["result"])
+		output := item["visibleOutput"]
+		if output == nil {
+			output = item["result"]
 		}
-		normalized = sdk.TimelineItem{Type: "tool_call", CallID: callID, Name: tool, Status: mappedStatus, Error: nil, Detail: sdk.BuildToolCallDetail(tool, item["args"], item["visibleOutput"])}
+		normalized = sdk.TimelineItem{Type: "tool_call", CallID: callID, Name: tool, Status: mappedStatus, Detail: sdk.BuildToolCallDetail(tool, item["args"], output)}
+	case "compaction":
+		trigger, _ := item["trigger"].(string)
+		preTokens, _ := museNumber(item["preTokens"])
+		mappedStatus := status
+		if mappedStatus == "inProgress" {
+			mappedStatus = "running"
+		}
+		normalized = sdk.TimelineItem{Type: "compaction", Status: mappedStatus, Trigger: trigger, PreTokens: preTokens}
+	case "notification":
+		level, _ := item["level"].(string)
+		normalized = sdk.TimelineItem{Type: "notification", Level: level, Message: text}
+	case "error":
+		normalized = sdk.TimelineItem{Type: "error", Message: text}
+	case "customMessage":
+		customType, _ := item["customType"].(string)
+		visible, _ := item["display"].(bool)
+		content, _ := item["content"].(string)
+		normalized = sdk.TimelineItem{Type: "custom_message", CustomType: customType, Display: visible, Content: content, Details: item["details"]}
 	default:
 		return
 	}
+
 	s.mu.Lock()
+	if s.nativeItems == nil {
+		s.nativeItems = map[string]map[string]any{}
+		s.nativeRevisions = map[string]float64{}
+		s.nativeTimelineSeq = map[string]int{}
+	}
+	if revision > 0 && float64(revision) < s.nativeRevisions[id] {
+		s.mu.Unlock()
+		return
+	}
+	if revision > 0 {
+		s.nativeRevisions[id] = float64(revision)
+	}
+	s.nativeItems[id] = item
+	commandID, _ := item["commandId"].(string)
+	timestamp, _ := item["timestamp"].(string)
+	if seq, exists := s.nativeTimelineSeq[id]; exists {
+		index := seq - 1
+		s.timeline[index].Item = normalized
+		if timestamp != "" {
+			s.timeline[index].Timestamp = timestamp
+		}
+		entry := s.timeline[index]
+		callbacks := s.subsValues()
+		turnID := s.activeTurnID
+		s.mu.Unlock()
+		for _, fn := range callbacks {
+			fn(map[string]any{"type": "byspace_stream_timeline", "seq": entry.Seq, "turnId": turnID, "item": entry.Item, "replace": true})
+		}
+		return
+	}
 	for i := range s.timeline {
-		if s.timeline[i].Item.MessageID == id || s.timeline[i].Item.CallID == id {
+		correlatedPrompt := normalized.Type == "user_message" && commandID != "" && commandID == s.activeCommandID && s.timeline[i].Item.Type == "user_message" && s.timeline[i].Item.MessageID == ""
+		if correlatedPrompt || s.timeline[i].Item.MessageID == id || s.timeline[i].Item.CallID == id {
+			if correlatedPrompt {
+				normalized.OptimisticMessageID = s.timeline[i].Item.OptimisticMessageID
+			}
+			s.nativeTimelineSeq[id] = i + 1
 			s.timeline[i].Item = normalized
+			if timestamp != "" {
+				s.timeline[i].Timestamp = timestamp
+			}
 			entry := s.timeline[i]
 			callbacks := s.subsValues()
 			turnID := s.activeTurnID
@@ -344,8 +498,9 @@ func (s *MuseSession) applyMuseItem(item map[string]any) {
 		}
 	}
 	s.seq++
-	entry := sdk.TimelineEntry{Seq: s.seq, SeqEnd: s.seq, Item: normalized}
+	entry := sdk.TimelineEntry{Seq: s.seq, SeqEnd: s.seq, TurnID: s.activeTurnID, Timestamp: timestamp, Item: normalized}
 	s.timeline = append(s.timeline, entry)
+	s.nativeTimelineSeq[id] = len(s.timeline)
 	callbacks := s.subsValues()
 	turnID := s.activeTurnID
 	s.mu.Unlock()
@@ -353,6 +508,28 @@ func (s *MuseSession) applyMuseItem(item map[string]any) {
 		fn(map[string]any{"type": "byspace_stream_timeline", "seq": entry.Seq, "turnId": turnID, "item": entry.Item})
 	}
 }
+
+func museItemStatus(status string, controlStatus any, result any) string {
+	if outcome, ok := result.(map[string]any); ok {
+		if failed, _ := outcome["isError"].(bool); failed {
+			return "failed"
+		}
+		if resultStatus, _ := outcome["status"].(string); resultStatus == "failed" || resultStatus == "error" {
+			return "failed"
+		}
+	}
+	if status == "completed" || controlStatus == "resultReady" {
+		return "completed"
+	}
+	if status == "cancelled" || status == "canceled" || controlStatus == "cancelled" || controlStatus == "canceled" {
+		return "canceled"
+	}
+	if status == "failed" || status == "error" || controlStatus == "failed" || controlStatus == "error" {
+		return "failed"
+	}
+	return "running"
+}
+
 func (s *MuseSession) subsValues() []func(map[string]any) {
 	out := make([]func(map[string]any), 0, len(s.subs))
 	for _, fn := range s.subs {
@@ -433,7 +610,7 @@ func (s *MuseSession) Usage(context.Context) *sdk.AgentUsage {
 	copy := *s.usage
 	return &copy
 }
-func (s *MuseSession) TurnToken() string { return s.id }
+func (s *MuseSession) TurnToken() string { s.mu.Lock(); defer s.mu.Unlock(); return s.activeCommandID }
 func (s *MuseSession) LastError() string { s.mu.Lock(); defer s.mu.Unlock(); return s.lastError }
 func (s *MuseSession) ActiveTurn() (string, string) {
 	s.mu.Lock()
@@ -441,7 +618,7 @@ func (s *MuseSession) ActiveTurn() (string, string) {
 	if s.status != "running" {
 		return "", ""
 	}
-	return s.id, ""
+	return s.activeTurnID, ""
 }
 func (s *MuseSession) LastAssistantText() string {
 	s.mu.Lock()
@@ -453,7 +630,11 @@ func (s *MuseSession) LastAssistantText() string {
 	}
 	return ""
 }
-func (s *MuseSession) SetNextOptimisticMessageID(string) {}
+func (s *MuseSession) SetNextOptimisticMessageID(id string) {
+	s.mu.Lock()
+	s.optimisticMessageID = id
+	s.mu.Unlock()
+}
 func (s *MuseSession) Prompt(ctx context.Context, message string, images []sdk.ImageContent) error {
 	return s.sendTurn(ctx, message, images, "queue")
 }
@@ -463,12 +644,24 @@ func (s *MuseSession) sendTurn(ctx context.Context, message string, images []sdk
 		s.mu.Unlock()
 		return errors.New("Muse session is closed")
 	}
+	if s.status == "running" {
+		s.mu.Unlock()
+		return errors.New("Muse turn is already running")
+	}
+	s.turnCounter++
+	epoch := s.turnCounter
+	commandID := museCommandID()
+	s.activeCommandID = commandID
+	s.activeTurnID = ""
+	s.activeTurnStarted = false
+	s.turnErr = nil
+	s.interrupting = false
 	s.status = "running"
 	s.finish = make(chan struct{})
+	optimisticID := s.optimisticMessageID
+	s.optimisticMessageID = ""
 	s.seq++
-	s.timeline = append(s.timeline, sdk.TimelineEntry{Seq: s.seq, SeqEnd: s.seq, Item: sdk.TimelineItem{Type: "user_message", Text: message}})
-	s.mu.Unlock()
-	s.mu.Lock()
+	s.timeline = append(s.timeline, sdk.TimelineEntry{Seq: s.seq, SeqEnd: s.seq, Item: sdk.TimelineItem{Type: "user_message", Text: message, OptimisticMessageID: optimisticID}})
 	commands := append([]sdk.SlashCommand(nil), s.commands...)
 	s.mu.Unlock()
 	turnInput, displayText := museTurnInput(message, commands)
@@ -476,39 +669,129 @@ func (s *MuseSession) sendTurn(ctx context.Context, message string, images []sdk
 	for _, image := range images {
 		input = append(input, map[string]any{"type": "image", "base64Data": image.Data, "mediaType": image.MimeType})
 	}
-	result, err := s.conn.Request(ctx, "turn/start", map[string]any{"commandId": museCommandID(), "sessionId": s.id, "input": input, "displayText": displayText, "ifBusy": delivery, "reasoningEffort": s.thinking})
+	params := map[string]any{"commandId": commandID, "sessionId": s.id, "input": input, "displayText": displayText, "ifBusy": delivery, "reasoningEffort": s.thinking}
+	var result json.RawMessage
+	var err error
+	for attempt := 0; attempt < 4; attempt++ {
+		result, err = s.conn.Request(ctx, "turn/start", params)
+		if err == nil || !museRetryable(err) || attempt == 3 {
+			break
+		}
+		timer := time.NewTimer(time.Duration(100<<attempt) * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			err = ctx.Err()
+			attempt = 4
+		case <-timer.C:
+		}
+	}
 	var response struct {
 		TurnID      string `json:"turnId"`
 		Disposition string `json:"disposition"`
+		CommandID   string `json:"commandId"`
 	}
 	if err == nil {
-		if decodeErr := json.Unmarshal(result, &response); decodeErr == nil && response.TurnID != "" {
-			s.mu.Lock()
-			s.activeTurnID = response.TurnID
-			s.mu.Unlock()
+		err = json.Unmarshal(result, &response)
+		if err == nil && response.TurnID == "" {
+			err = errors.New("Muse turn/start returned no turnId")
+		}
+		if err == nil && response.CommandID != "" && response.CommandID != commandID {
+			err = errors.New("Muse turn/start returned a different commandId")
 		}
 	}
+	s.mu.Lock()
 	if err != nil {
-		s.mu.Lock()
-		s.status = "idle"
-		s.lastError = err.Error()
-		close(s.finish)
+		if s.turnCounter == epoch && s.status == "running" {
+			s.status = "idle"
+			s.lastError = err.Error()
+			s.turnErr = err
+			close(s.finish)
+		}
 		s.mu.Unlock()
+		return err
 	}
+	if s.turnCounter == epoch && s.status == "running" {
+		if s.activeTurnID == "" {
+			s.activeTurnID = response.TurnID
+		} else if s.activeTurnID != response.TurnID {
+			s.mu.Unlock()
+			return errors.New("Muse turn/start returned a different active turn")
+		}
+		if response.Disposition == "rejected" || response.Disposition == "dropped" {
+			s.status = "idle"
+			s.activeTurnID = ""
+			s.turnErr = errors.New("Muse did not accept the turn")
+			s.lastError = s.turnErr.Error()
+			close(s.finish)
+			err = s.turnErr
+		}
+	}
+	s.mu.Unlock()
 	return err
+}
+func museRetryable(err error) bool {
+	var response *msp.ResponseError
+	if !errors.As(err, &response) {
+		return false
+	}
+	message := strings.ToLower(response.Message)
+	return response.Code == -32000 || strings.Contains(message, "overload") || strings.Contains(message, "backpressure") || strings.Contains(message, "busy") || strings.Contains(message, "rate limit")
 }
 func (s *MuseSession) Steer(ctx context.Context, message string, images []sdk.ImageContent) error {
 	return s.sendTurn(ctx, message, images, "steer")
 }
 func (s *MuseSession) Abort(ctx context.Context) error {
-	_, err := s.conn.Request(ctx, "session/interrupt", map[string]any{"sessionId": s.id})
 	s.mu.Lock()
-	s.status = "idle"
-	if s.finish != nil {
-		close(s.finish)
+	turnID := s.activeTurnID
+	if s.status != "running" {
+		s.mu.Unlock()
+		return nil
+	}
+	if s.interrupting {
+		ch := s.finish
+		s.mu.Unlock()
+		select {
+		case <-ch:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	s.interrupting = true
+	commandID := s.activeCommandID
+	s.mu.Unlock()
+	_, err := s.conn.Request(ctx, "session/interrupt", map[string]any{"sessionId": s.id, "turnId": turnID, "commandId": commandID})
+	if err != nil {
+		s.mu.Lock()
+		if s.activeCommandID == commandID {
+			s.interrupting = false
+		}
+		s.mu.Unlock()
+		return err
+	}
+	s.mu.Lock()
+	if s.status == "running" && s.activeCommandID == commandID {
+		if s.activeTurnID == "" {
+			s.turnErr = nil
+			s.status = "idle"
+			s.interrupting = false
+			close(s.finish)
+			callbacks := s.subsValues()
+			s.mu.Unlock()
+			for _, fn := range callbacks {
+				fn(map[string]any{"type": "byspace_turn_canceled", "reason": "Interrupted"})
+			}
+			return nil
+		} else {
+			turnID := s.activeTurnID
+			s.mu.Unlock()
+			s.finishMuseTurn(turnID, "turn/cancelled", map[string]any{"turnId": turnID})
+			return nil
+		}
 	}
 	s.mu.Unlock()
-	return err
+	return nil
 }
 func (s *MuseSession) WaitForFinish(ctx context.Context) error {
 	s.mu.Lock()
@@ -516,7 +799,9 @@ func (s *MuseSession) WaitForFinish(ctx context.Context) error {
 	s.mu.Unlock()
 	select {
 	case <-ch:
-		return errors.New(s.lastError)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.turnErr
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -673,8 +958,18 @@ func (s *MuseSession) Close() error {
 		return nil
 	}
 	s.closed = true
-	s.status = "idle"
+	if s.status == "running" {
+		s.status = "closed"
+		s.turnErr = errors.New("Muse session closed")
+		if s.finish != nil {
+			close(s.finish)
+		}
+	} else {
+		s.status = "closed"
+	}
 	s.mu.Unlock()
-	_, _ = s.conn.Request(context.Background(), "session/close", map[string]any{"sessionId": s.id})
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	_, _ = s.conn.Request(ctx, "session/close", map[string]any{"sessionId": s.id})
 	return s.conn.Close()
 }
