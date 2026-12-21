@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ByteTrue/byspace/internal/agent/pi"
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/store"
@@ -79,19 +78,11 @@ func (s *Server) buildProviderCatalog(ctx context.Context, cfg map[string]any, c
 
 // buildProviderCatalogFor discovers only the requested providers. nil/empty means a full build.
 func (s *Server) buildProviderCatalogFor(ctx context.Context, cfg map[string]any, cwd string, only []string) *providerCatalog {
-	wanted := make(map[string]bool, len(only))
-	for _, id := range only {
-		wanted[id] = true
-	}
-	selective := len(wanted) > 0
-	var piModels []pi.CatalogModel
-	if !selective || wanted["pi"] {
-		piModels = s.probePiModelsInCwd(ctx, cwd)
-	}
 	discover := func(providerID string) providers.ProviderCatalog {
-		// Pi was just probed (its catalog drives the naming model too); do not spawn it twice.
+		// The registry calls discovery only after enablement and availability are established.
+		// Pi's catalog also drives naming, but a disabled/missing launcher must never be started.
 		if providerID == "pi" {
-			return providers.ProviderCatalog{Models: piModels}
+			return providers.ProviderCatalog{Models: s.probePiModelsInCwd(ctx, cwd)}
 		}
 		return s.discoveredProviderCatalog(ctx, providerID, cwd)
 	}
@@ -294,10 +285,10 @@ func (s *Server) storeProviderCatalog(cwd string, catalog *providerCatalog) {
 
 // rebuildProviderCatalogFor joins overlapping provider work without blocking unrelated providers.
 func (s *Server) rebuildProviderCatalogFor(ctx context.Context, cfg map[string]any, cwd string, only []string) (*providerCatalog, bool) {
-	return s.rebuildProviderCatalog(ctx, cfg, cwd, only, false)
+	return s.rebuildProviderCatalog(ctx, cfg, cwd, only, catalogRefreshManual)
 }
 
-func (s *Server) rebuildProviderCatalog(ctx context.Context, cfg map[string]any, cwd string, only []string, background bool) (*providerCatalog, bool) {
+func (s *Server) rebuildProviderCatalog(ctx context.Context, cfg map[string]any, cwd string, only []string, reason catalogRefreshReason) (*providerCatalog, bool) {
 	ctx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(s.backgroundContext(), cancel)
 	defer stop()
@@ -324,7 +315,7 @@ func (s *Server) rebuildProviderCatalog(ctx context.Context, cfg map[string]any,
 			continue
 		}
 		seen[id] = true
-		go func() { results <- s.refreshProviderCatalogEntry(ctx, cfg, cwd, id, background, invalidated) }()
+		go func() { results <- s.refreshProviderCatalogEntry(ctx, cfg, cwd, id, reason, invalidated) }()
 	}
 	committed := false
 	for range seen {
@@ -334,7 +325,7 @@ func (s *Server) rebuildProviderCatalog(ctx context.Context, cfg map[string]any,
 	return s.cachedProviderCatalog(cwd), committed
 }
 
-func (s *Server) refreshProviderCatalogEntry(ctx context.Context, cfg map[string]any, cwd, id string, background bool, invalidated <-chan struct{}) bool {
+func (s *Server) refreshProviderCatalogEntry(ctx context.Context, cfg map[string]any, cwd, id string, reason catalogRefreshReason, invalidated <-chan struct{}) bool {
 	key := providerCatalogKey(cwd)
 	s.providerCatalogMu.Lock()
 	if s.providerCatalogCacheClosed || ctx.Err() != nil || invalidated != s.providerCatalogInvalidated {
@@ -378,32 +369,24 @@ func (s *Server) refreshProviderCatalogEntry(ctx context.Context, cfg map[string
 		close(wait)
 		s.providerCatalogMu.Unlock()
 	}()
-	// The budget belongs to this provider's admitted work, not to the batch or a joiner.
-	probeTimeout := s.providerCatalogProbeTimeout
-	if probeTimeout == 0 {
-		probeTimeout = 30 * time.Second
-	}
-	probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
-	_, current := s.buildAndCommitProviderCatalogTicket(probeCtx, cfg, cwd, []string{id}, ticket, background)
+	_, current := s.buildAndCommitProviderCatalogTicket(ctx, cfg, cwd, []string{id}, ticket, reason)
 	if current {
 		s.broadcastProviderSnapshot([]string{id}, cwd)
 	}
 	return current
 }
 
-func (s *Server) buildAndCommitProviderCatalogTicket(ctx context.Context, cfg map[string]any, cwd string, only []string, ticket uint64, background bool) (*providerCatalog, bool) {
+func (s *Server) buildAndCommitProviderCatalogTicket(ctx context.Context, cfg map[string]any, cwd string, only []string, ticket uint64, reason catalogRefreshReason) (*providerCatalog, bool) {
 	s.providerCatalogMu.Lock()
 	stopped := ctx.Err() != nil || s.providerCatalogCacheClosed || ticket <= s.providerCatalogFloor
 	s.providerCatalogMu.Unlock()
 	if stopped {
 		return s.cachedProviderCatalog(cwd), false
 	}
-	build := s.buildProviderCatalogFor
-	if s.providerCatalogBuilder != nil {
-		build = s.providerCatalogBuilder
+	catalog := s.probeProviderCatalog(ctx, cfg, cwd, only[0], ticket, reason)
+	if catalog == nil {
+		return s.cachedProviderCatalog(cwd), false
 	}
-	catalog := build(ctx, cfg, cwd, only)
 	key := providerCatalogKey(cwd)
 	s.providerCatalogMu.Lock()
 	defer s.providerCatalogMu.Unlock()
@@ -415,7 +398,7 @@ func (s *Server) buildAndCommitProviderCatalogTicket(ctx context.Context, cfg ma
 		if prior == nil {
 			prior = s.buildCatalog(cfg, nil)
 		}
-		if background {
+		if reason == catalogRefreshBackground {
 			catalog = preserveBackgroundProviderCatalog(prior, catalog)
 		}
 		catalog = mergeProviderCatalogEntries(prior, catalog, only)
@@ -574,6 +557,7 @@ func (s *Server) invalidateProviderCatalogs() {
 	s.providerCatalogInvalidated = make(chan struct{})
 	s.providerCatalogRefreshing = make(map[string]chan struct{})
 	s.providerCatalogProviderRefreshing = make(map[string]map[string]chan struct{})
+	s.providerCatalogProbes.shared = nil
 	s.providerCatalogCacheLoaded = true
 	s.clearProviderCatalogCache()
 }
@@ -669,7 +653,7 @@ func (s *Server) startProviderCatalogBuild(cwd string) bool {
 			return
 		}
 		cfg := s.store.LoadDaemonConfig()
-		_, isCurrent := s.rebuildProviderCatalogFor(ctx, cfg, cwd, nil)
+		_, isCurrent := s.rebuildProviderCatalog(ctx, cfg, cwd, nil, catalogRefreshWarmup)
 		if isCurrent {
 			return
 		}
@@ -770,5 +754,5 @@ func (s *Server) recordProviderCatalogRefresh(ids []string) {
 }
 
 func (s *Server) refreshBackgroundProviderCatalog(ctx context.Context, provider string) {
-	s.rebuildProviderCatalog(ctx, s.store.LoadDaemonConfig(), "", []string{provider}, true)
+	s.rebuildProviderCatalog(ctx, s.store.LoadDaemonConfig(), "", []string{provider}, catalogRefreshBackground)
 }

@@ -489,6 +489,8 @@ type Server struct {
 	providerCatalogInvalidated        chan struct{}
 	// providerCatalogProbeTimeout bounds each admitted provider probe; zero uses the 30s default.
 	providerCatalogProbeTimeout time.Duration
+	providerCatalogProbes       providerCatalogProbeState
+	providerCatalogDirectories  providerCatalogDirectoryState
 	// providerCatalogBuilder is an explicit probe seam for lifecycle tests; production uses the
 	// provider registry builder directly. providerCatalogWaitStarted synchronizes the single-flight
 	// test with the wait branch, so its concurrency assertion needs no timing window.

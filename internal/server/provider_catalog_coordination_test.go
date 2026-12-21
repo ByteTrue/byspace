@@ -538,9 +538,10 @@ func TestProviderCoordinationInvalidationOvertakesRunningAndQueuedWork(t *testin
 		defer close(replacementDone)
 		srv.rebuildProviderCatalogFor(context.Background(), map[string]any{"generation": "new"}, "", []string{"pi"})
 	}()
-	awaitCatalogSignal(t, replacementDone)
+	// A retired probe keeps its capacity until the adapter exits; its result still cannot win.
 	release <- struct{}{}
 	awaitCatalogSignal(t, oldDone)
+	awaitCatalogSignal(t, replacementDone)
 	if got := catalogValues(srv.cachedProviderCatalog(""))["pi"]; got != "replacement" {
 		t.Fatalf("retired build replaced new configuration: %q", got)
 	}
