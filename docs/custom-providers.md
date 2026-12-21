@@ -404,6 +404,14 @@ first, then the top-level `model`, then these `env` keys — `ANTHROPIC_MODEL`,
 `ANTHROPIC_SMALL_FAST_MODEL`, `ANTHROPIC_DEFAULT_FABLE_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`,
 `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`.
 
+When building the runtime catalog, BySpace asks the configured Claude Code CLI for its startup model
+list without sending a prompt or persisting a session. It uses the provider profile's command and
+environment, and runs with user settings, hooks disabled, and no tools or MCP servers. Verified-access
+models appear only when this list reports them and the model manifest's minimum CLI version allows
+them. If discovery fails or times out, the curated catalog remains available and the provider snapshot
+reports the error. The initial local settings catalog uses the same verified-access gate until runtime
+discovery completes.
+
 When a custom `ANTHROPIC_BASE_URL` and a nonempty `modelPicker.options` are set, BySpace offers the
 configured IDs without adding first-party models the gateway may not serve. Slashes belong to the
 Claude model ID: a gateway route such as `vendor/model[1m]` reaches Claude Code unchanged. Setting `agents.providers.claude.models`

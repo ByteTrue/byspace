@@ -305,12 +305,17 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		if enabled && avail {
 			status = "ready"
 			if spec.ID == "claude" {
-				// Settings are local: even the initial snapshot must not select an unavailable default.
+				// Local settings are available before runtime discovery. Once probing is requested,
+				// keep its curated fallback catalog and expose probe errors through the normal contract.
 				override, _ := customProviders[spec.ID].(map[string]any)
 				if discoverCatalog != nil {
 					discovered := discoverCatalog(spec.ID)
+					providerErr = discovered.Error
 					if discovered.ModelsProvided || len(discovered.Models) > 0 {
 						models = MergeProviderModels(spec.ID, override, discovered.Models)
+					}
+					if providerErr != "" {
+						status = "error"
 					}
 				} else {
 					models = MergeProviderModels(spec.ID, override, ClaudeModelsWithSettings(override))
@@ -392,7 +397,7 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		runtimeModels := spec.Models
 		runtimeModes := spec.Modes
 		if spec.Protocol == "pi-rpc" && discoverCatalog != nil {
-			if discovered := discoverCatalog("pi"); len(discovered.Models) > 0 {
+			if discovered := discoverCatalog(id); len(discovered.Models) > 0 {
 				runtimeModels = discovered.Models
 			}
 		}
@@ -451,13 +456,11 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 	return entries
 }
 
-// withCatalog adds a provider's models and modes when it is ready.
-//
-// Node publishes an unavailable provider (switched off, or its CLI not installed) without a
-// catalog: only a ready provider has fetched one. Listing the static models of a provider that
-// cannot run made the model picker offer them, and picking one silently did nothing.
+// withCatalog adds models and modes for providers whose CLI is ready. A provider with a catalog
+// error keeps its fallback catalog while reporting the failure; disabled and unavailable providers
+// still publish no catalog because the app cannot launch them.
 func withCatalog(entry map[string]any, models []sdk.CatalogModel, modes []ModeDefinition) map[string]any {
-	if entry["status"] == "ready" {
+	if entry["status"] == "ready" || (entry["status"] == "error" && entry["provider"] == "claude") {
 		entry["models"] = models
 		entry["modes"] = modes
 	}
@@ -606,7 +609,7 @@ func resolveProviderLaunch(cfg LaunchConfig) (ProviderSpec, string, []string) {
 // PiCatalogLaunch uses the same interpreter, script and flags as a normal Pi session.
 func PiCatalogLaunch(cfg LaunchConfig) pi.LaunchOptions {
 	_, command, argv := resolveProviderLaunch(cfg)
-	return pi.LaunchOptions{Command: command, Args: argv[min(1, len(argv)):], Cwd: cfg.Cwd}
+	return pi.LaunchOptions{Command: command, Args: argv[min(1, len(argv)):], Cwd: cfg.Cwd, Env: cfg.Env}
 }
 
 func MuseProviderSpec() ProviderSpec {

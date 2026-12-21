@@ -27,7 +27,10 @@ func TestRewindCapabilitiesFor(t *testing.T) {
 		t.Fatalf("claude = %+v", claude)
 	}
 
-	for _, provider := range []string{"omp", "copilot", "cursor", "unknown"} {
+	if omp := RewindCapabilitiesFor("omp"); !omp.Conversation || omp.Files || omp.SupportsRewindBoth() {
+		t.Fatalf("omp = %+v, want conversation-only rewind", omp)
+	}
+	for _, provider := range []string{"copilot", "cursor", "unknown"} {
 		caps := RewindCapabilitiesFor(provider)
 		if caps.Conversation || caps.Files || caps.SupportsRewindBoth() {
 			t.Fatalf("%s = %+v, want no rewind", provider, caps)

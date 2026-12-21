@@ -259,3 +259,26 @@ func TestIsConfiguredProvider(t *testing.T) {
 		t.Fatal("nil config reported a provider")
 	}
 }
+
+func TestBuildSnapshotEntriesDiscoversPiDerivedProviderByItsOwnID(t *testing.T) {
+	exe, _ := os.Executable()
+	derived := map[string]any{"extends": "pi", "command": []any{exe, "--profile", "work"}}
+	called := ""
+	entries := BuildSnapshotEntries(func(id string) ProviderCatalog {
+		called = id
+		return ProviderCatalog{Models: []sdk.CatalogModel{{ID: "custom/model", Label: "Custom", Provider: id}}, ModelsProvided: true}
+	}, "", map[string]any{"work-pi": derived})
+	if called != "work-pi" {
+		t.Fatalf("discovery requested %q, want configured derived Provider work-pi", called)
+	}
+	for _, entry := range entries {
+		if entry["provider"] == "work-pi" {
+			models, _ := entry["models"].([]sdk.CatalogModel)
+			if len(models) != 1 || models[0].ID != "custom/model" {
+				t.Fatalf("derived entry=%#v", entry)
+			}
+			return
+		}
+	}
+	t.Fatal("derived Provider entry missing")
+}
