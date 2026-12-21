@@ -53,7 +53,7 @@ const providersForDisplay = [
     id: "muse",
     title: "Muse Code",
     tier: "Fixture Muse Pro",
-    error: "MSP usage/read (-32001): Fixture Muse usage refresh failed; sign in again and retry.",
+    error: "Muse usage command failed; check the configured launch and sign-in, then retry.",
     rows: [
       ["Current window", "42%", "2030-01-01T01:00:00Z"],
       ["Weekly", "61%", "2030-01-06T00:00:00Z"],

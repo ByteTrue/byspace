@@ -38,6 +38,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/hostsync"
 	"github.com/ByteTrue/byspace/internal/naming"
+	"github.com/ByteTrue/byspace/internal/providerinstallation"
 	"github.com/ByteTrue/byspace/internal/schedule"
 	"github.com/ByteTrue/byspace/internal/server/idlecleanup"
 	"github.com/ByteTrue/byspace/internal/store"
@@ -255,6 +256,7 @@ type Server struct {
 	startAtLoginApplier      func(enabled bool) error
 	piCommand                string
 	piSessionDir             string
+	installations            *providerinstallation.Service
 	accountUsageMu           sync.Mutex
 	accountUsageReports      map[string]*accountUsageState
 	fetchAccountUsageReports func(context.Context, providers.LaunchConfig) ([]providers.AccountUsage, error)
@@ -610,6 +612,7 @@ func New(opts Options) (*Server, error) {
 		accountUsageReports:       make(map[string]*accountUsageState),
 		fetchAccountUsageReports:  providers.FetchAccountUsageReports,
 	}
+	srv.installations = providerinstallation.New(providerinstallation.Options{Resolve: srv.installationLaunch, OnUpdated: func(string) { srv.invalidateProviderCatalogs() }})
 	srv.update = NewUpdateCore(ver, srv.updateExecutablePath)
 	// BYSPACE_HOSTNAMES / BYSPACE_ALLOWED_HOSTS accept a comma-separated allow-list, and
 	// config.daemon.hostnames takes precedence when present.
@@ -673,6 +676,9 @@ func (s *Server) Store() *store.Store  { return s.store }
 // Close shuts down any live Pi agent subprocesses and PTY sessions.
 func (s *Server) Close() error {
 	s.closeProviderAvailability()
+	if s.installations != nil {
+		s.installations.Close()
+	}
 	s.closeProviderCatalogCache()
 	if s.bgCancel != nil {
 		s.bgCancel()
@@ -2015,6 +2021,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 
 	case "agent_permission_response":
 		s.handleAgentPermissionResponse(ctx, sink, raw)
+
+	case "provider.installation.inspect.request", "provider.installation.check.request", "provider.installation.update.request", "provider.installation.get_update.request", "provider.installation.cancel_update.request":
+		s.handleProviderInstallation(ctx, sink, raw)
 
 	case "provider.usage.list.request":
 		var usageRequest struct {

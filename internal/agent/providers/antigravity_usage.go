@@ -21,15 +21,12 @@ func fetchAntigravityAccountUsage(ctx context.Context, cfg LaunchConfig) (Accoun
 	if len(args) == 0 {
 		args = append(args, spec.DefaultArgs...)
 	}
-	acp := -1
-	for index, arg := range args {
-		if arg == "acp" {
-			acp = index
-			break
-		}
-	}
-	if acp < 0 {
-		return AccountUsage{}, errors.New("Antigravity launch does not contain the acp subcommand")
+	// The preset's session subcommand is terminal. Earlier "acp" tokens may
+	// be literal wrapper/profile values; an adjacent bare flag may own the
+	// final token as its value, so do not guess that it is a subcommand.
+	acp := len(args) - 1
+	if acp < 0 || args[acp] != "acp" || (acp > 0 && strings.HasPrefix(args[acp-1], "-") && args[acp-1] != "--" && !strings.Contains(args[acp-1], "=")) {
+		return AccountUsage{}, errors.New("Antigravity launch does not contain an unambiguous terminal acp subcommand")
 	}
 	args = append(args[:acp], "-p", "/usage", "--output-format", "json")
 	cmd := proc.CommandContext(ctx, command, args...)

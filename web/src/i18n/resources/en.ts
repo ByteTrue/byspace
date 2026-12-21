@@ -3244,6 +3244,23 @@ export const en = {
         updated: "Updated {{time}}",
       },
       installation: {
+        title: "Installation",
+        unsupported: "Installation inspection is not supported",
+        checkingUpdates: "Checking for updates...",
+        inconclusive: "Update check is inconclusive",
+        checkUnsupported: "Automatic update checks are not supported",
+        updateGuide: "Update instructions",
+        cancel: "Cancel update",
+        truncated: "Earlier output was truncated",
+        newAgents: "New agents use the updated version. Running agents are unchanged.",
+        restartOpenCode:
+          "Restart the BySpace daemon when convenient to use the updated OpenCode server. Running agents are unchanged.",
+        operation: {
+          running: "Update running",
+          succeeded: "Update completed",
+          failed: "Update failed — retry Update or follow the update instructions",
+          cancelled: "Update cancelled",
+        },
         checking: "Checking installation...",
         installedVersion: "Installed ({{version}})",
         installedUnknownVersion: "Installed",
