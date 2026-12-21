@@ -469,19 +469,21 @@ type Server struct {
 	// clients. It has its own lock: building one shells out to every provider CLI, and holding s.mu
 	// for that would stall every other request.
 	providerCatalogMu          sync.Mutex
+	providerCatalogPublishMu   sync.Mutex
 	providerCatalogs           map[string]*providerCatalog
 	providerCatalogCacheLoaded bool
 	providerCatalogCacheClosed bool
 	providerCatalogDiscovered  map[string]bool
-	// providerCatalogSeq numbers catalog builds as they start; providerCatalogPublished holds, per
-	// scope, the number of the build that is cached; providerCatalogFloor is the last number issued
-	// before a providers-config edit. A build at or below either is stale (provider_catalog.go).
+	// Builds reserve sequence numbers before probing. Full-scope publication is ordered by ticket;
+	// disjoint provider results merge atomically. Invalidation retires every reserved ticket.
 	providerCatalogSeq       uint64
 	providerCatalogPublished map[string]uint64
 	providerCatalogFloor     uint64
-	// providerCatalogRefreshing holds the one build per scope, including startup warmup, synchronous
-	// refreshes, and scheduled refreshes. Waiters cannot start a duplicate probe during startup.
-	providerCatalogRefreshing map[string]chan struct{}
+	// Full warmups reserve a scope; targeted refreshes reserve just their provider. Invalidation
+	// wakes waiters and detaches retired reservations without waiting for obsolete probes.
+	providerCatalogRefreshing         map[string]chan struct{}
+	providerCatalogProviderRefreshing map[string]map[string]chan struct{}
+	providerCatalogInvalidated        chan struct{}
 	// providerCatalogProbeTimeout shortens a probe attempt in tests; zero uses the 30s default.
 	providerCatalogProbeTimeout time.Duration
 	// providerCatalogBuilder is an explicit probe seam for lifecycle tests; production uses the
@@ -489,8 +491,7 @@ type Server struct {
 	// test with the wait branch, so its concurrency assertion needs no timing window.
 	providerCatalogBuilder     func(context.Context, map[string]any, string, []string) *providerCatalog
 	providerCatalogWaitStarted func()
-	providerCatalogRefreshWake chan struct{}
-	providerCatalogRefreshLast map[string]time.Time
+	providerCatalogSchedule    *providerRefreshSchedule
 	providerCatalogBuildWg     sync.WaitGroup
 	skipProviderCatalogWarmup  bool
 

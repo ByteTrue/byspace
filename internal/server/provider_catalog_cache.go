@@ -189,8 +189,17 @@ func (s *Server) persistProviderCatalogCacheLocked() {
 
 // closeProviderCatalogCache drains an in-flight write and rejects late background probe commits.
 func (s *Server) closeProviderCatalogCache() {
+	if s.providerCatalogSchedule != nil {
+		s.providerCatalogSchedule.stop()
+	}
+	s.providerCatalogPublishMu.Lock()
+	defer s.providerCatalogPublishMu.Unlock()
 	s.providerCatalogMu.Lock()
 	s.providerCatalogCacheClosed = true
+	if s.providerCatalogInvalidated != nil {
+		close(s.providerCatalogInvalidated)
+		s.providerCatalogInvalidated = nil
+	}
 	s.providerCatalogMu.Unlock()
 }
 

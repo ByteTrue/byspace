@@ -928,17 +928,28 @@ func (s *Server) runPlacementTick() {
 // same entries the push carried instead of re-probing every provider CLI.
 func (s *Server) pushProviderSnapshot(ctx context.Context, cfg map[string]any, only []string, cwd string) bool {
 	s.recordProviderCatalogRefresh(only)
-	catalog, current := s.rebuildProviderCatalogFor(ctx, cfg, cwd, only)
+	_, current := s.rebuildProviderCatalogFor(ctx, cfg, cwd, only)
 	if !current {
 		// A newer build or a providers edit overtook this one while it probed: broadcasting it
 		// would put back a provider the user just removed, or take away one just added.
 		return false
 	}
-	return s.broadcastProviderSnapshot(catalog, only, cwd)
+	return s.broadcastProviderSnapshot(only, cwd)
 }
 
-func (s *Server) broadcastProviderSnapshot(catalog *providerCatalog, only []string, cwd string) bool {
-	entries := catalog.entries
+func (s *Server) broadcastProviderSnapshot(only []string, cwd string) bool {
+	s.providerCatalogPublishMu.Lock()
+	defer s.providerCatalogPublishMu.Unlock()
+	s.providerCatalogMu.Lock()
+	current := s.providerCatalogs[providerCatalogKey(cwd)]
+	closed := s.providerCatalogCacheClosed
+	s.providerCatalogMu.Unlock()
+	if closed || current == nil {
+		return false
+	}
+	// A concurrent disjoint commit may have merged into a newer catalog since this build.
+	// Publish from that current view, never from a retired configuration or an older merge.
+	entries := current.entries
 	if len(only) > 0 {
 		entries = filterSnapshotEntries(entries, only)
 	}
