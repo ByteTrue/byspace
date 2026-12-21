@@ -23,11 +23,20 @@ func runMuseMSPHelper() {
 		case "initialize":
 			result = map[string]any{"schema": map[string]any{"fingerprint": "test"}}
 		case "session/start", "session/resume":
+			if os.Getenv("BYSPACE_MUSE_STARTUP_SUFFIX") == "1" {
+				_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"jsonrpc": "2.0", "method": "item/updated", "params": map[string]any{"sessionId": "native-muse-1", "item": map[string]any{"itemId": "suffix-1", "revision": 3, "kind": "agentMessage", "text": "suffix"}}})
+			}
 			pending := []any{}
 			if os.Getenv("BYSPACE_MUSE_PENDING_HELPER") == "1" {
 				pending = []any{map[string]any{"userInputId": "resume-q", "toolName": "ask_user", "questions": []any{map[string]any{"id": "q", "header": "Answer", "question": "Choose", "options": []any{}, "optional": true, "selection": map[string]any{"mode": "single", "allowFreeText": true}}}}}
 			}
-			result = map[string]any{"session": map[string]any{"sessionId": "native-muse-1", "modelId": "model-a", "providerId": "meta"}, "viewCursor": "c1", "pendingRequests": pending, "history": map[string]any{"mode": "inline", "items": []any{map[string]any{"role": "user", "text": "old request"}, map[string]any{"role": "assistant", "text": "old answer"}}}}
+			historyItems := []any{map[string]any{"role": "user", "text": "old request"}, map[string]any{"role": "assistant", "text": "old answer"}}
+			if os.Getenv("BYSPACE_MUSE_NATIVE_HISTORY") == "1" {
+				historyItems = []any{map[string]any{"itemId": "native-u", "revision": 1, "kind": "userMessage", "text": "old request", "timestamp": "2026-05-01T00:00:00Z"}, map[string]any{"itemId": "native-a", "revision": 4, "kind": "agentMessage", "text": "old answer", "timestamp": "2026-05-01T00:00:01Z"}, map[string]any{"itemId": "native-t", "revision": 2, "kind": "toolCall", "tool": "shell", "args": map[string]any{"command": "pwd"}, "status": "completed", "visibleOutput": "/workspace"}}
+			}
+			result = map[string]any{"session": map[string]any{"sessionId": "native-muse-1", "modelId": "model-a", "providerId": "meta"}, "viewCursor": "c1", "pendingRequests": pending, "history": map[string]any{"mode": "inline", "items": historyItems}}
+		case "session/list":
+			result = map[string]any{"sessions": []any{map[string]any{"sessionId": "native-listed", "workspaceRoot": "/workspace", "title": "Muse project", "updatedAt": "2026-05-01T00:00:00Z", "messageCount": 4}}}
 		case "session/setModel", "session/setApprovalMode":
 			result = map[string]any{}
 		case "skill/list":
@@ -164,5 +173,42 @@ func TestMuseResumeNormalizesPendingPermissionSnapshot(t *testing.T) {
 	pending := s.PendingPermissions()
 	if len(pending) != 1 || pending[0]["id"] != "resume-q" || pending[0]["kind"] != "question" {
 		t.Fatalf("pending snapshot = %#v", pending)
+	}
+}
+
+func TestMuseResumeBuffersAndAppliesStartupSuffixAfterNativeHistory(t *testing.T) {
+	env := append(os.Environ(), "BYSPACE_MUSE_HELPER=1", "BYSPACE_MUSE_STARTUP_SUFFIX=1")
+	s, err := StartMuseSession(LaunchConfig{Provider: "muse", Cwd: t.TempDir(), Env: env, SessionHandle: "native-old"}, os.Args[0], []string{"-test.run=^$"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	rows := s.Timeline()
+	if len(rows) != 3 || rows[0].Item.Type != "user_message" || rows[1].Item.Text != "old answer" || rows[2].Item.Text != "suffix" || rows[2].Item.MessageID != "suffix-1" {
+		t.Fatalf("startup history/suffix order or identity: %+v", rows)
+	}
+}
+
+func TestMuseNativeSessionListingUsesMSPWithoutStartingTurn(t *testing.T) {
+	env := append(os.Environ(), "BYSPACE_MUSE_HELPER=1")
+	sessions, err := ListMuseSessions(context.Background(), LaunchConfig{Provider: "muse", Env: env}, os.Args[0], []string{"-test.run=^$"}, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sessions) != 1 || sessions[0].ProviderHandleID != "native-listed" || sessions[0].Title != "Muse project" || sessions[0].Cwd != "/workspace" {
+		t.Fatalf("sessions=%+v", sessions)
+	}
+}
+
+func TestMuseResumeFoldsFullNativeInlineItems(t *testing.T) {
+	env := append(os.Environ(), "BYSPACE_MUSE_HELPER=1", "BYSPACE_MUSE_NATIVE_HISTORY=1")
+	s, err := StartMuseSession(LaunchConfig{Provider: "muse", Cwd: t.TempDir(), Env: env, SessionHandle: "native-old"}, os.Args[0], []string{"-test.run=^$"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	rows := s.Timeline()
+	if len(rows) != 3 || rows[0].Item.MessageID != "native-u" || rows[1].Item.MessageID != "native-a" || rows[1].Timestamp != "2026-05-01T00:00:01Z" || rows[2].Item.Type != "tool_call" || rows[2].Item.Status != "completed" {
+		t.Fatalf("native rows lost identity/details: %+v", rows)
 	}
 }
