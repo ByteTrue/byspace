@@ -2081,6 +2081,7 @@ export const zhCN: TranslationResources = {
         iosHomeScreenHint:
           "在 iPhone 和 iPad 上请先把 BySpace 添加到主屏幕。Safari 标签页无法接收推送通知。",
         state: {
+          error: "无法更新浏览器通知。请重试开启，或关闭以停止发送。",
           enabled: "已在此浏览器开启。",
           prompt: "未开启。点击开启以允许通知。",
           denied: "已被拦截。请在浏览器设置里允许本站通知。",

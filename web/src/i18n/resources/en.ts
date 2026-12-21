@@ -2117,6 +2117,8 @@ export const en = {
         iosHomeScreenHint:
           "On iPhone and iPad, add BySpace to the Home Screen first. Safari tabs cannot receive push notifications.",
         state: {
+          error:
+            "Could not update browser notifications. Retry Enable, or Disable to stop delivery.",
           enabled: "On for this browser.",
           prompt: "Off. Enable to allow notifications.",
           denied: "Blocked. Allow notifications for this site in browser settings.",

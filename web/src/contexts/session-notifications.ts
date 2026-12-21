@@ -12,7 +12,10 @@ import {
 } from "@/protocol/notification-preferences";
 import type { SessionOutboundMessage } from "@/protocol/messages";
 import type { SessionState } from "@/stores/session-store";
-import type { OsNotificationPayload } from "@/push-notifications/os-notifications";
+import type {
+  OsNotificationPayload,
+  OsNotificationPolicy,
+} from "@/push-notifications/os-notifications";
 
 export type NotificationSession = Pick<
   SessionState,
@@ -56,7 +59,10 @@ interface SessionNotificationsOptions {
   getPreferences: () => NotificationPreferences;
   getSession: () => NotificationSession | undefined;
   isActivelyVisible: () => boolean;
-  sendNotification: (payload: OsNotificationPayload) => Promise<boolean>;
+  sendNotification: (
+    payload: OsNotificationPayload,
+    policy?: OsNotificationPolicy,
+  ) => Promise<boolean>;
 }
 
 const AGENT_EVENTS: Record<AgentAttentionReason, NotificationEvent> = {
@@ -124,7 +130,10 @@ export function createSessionNotifications(options: SessionNotificationsOptions)
       title = "BySpace";
       body = i18n.t("settings.notifications.content.hidden");
     }
-    void options.sendNotification({ title, body, data: input.data });
+    const locale = i18n.resolvedLanguage === "zh-CN" ? "zh-CN" : "en";
+    void options
+      .sendNotification({ title, body, data: input.data }, { preferences, locale })
+      .catch((error) => console.warn("[Notifications] System notification failed", error));
   }
 
   return {
@@ -151,6 +160,8 @@ export function createSessionNotifications(options: SessionNotificationsOptions)
         data: {
           serverId: options.serverId,
           agentId: params.agentId,
+          reason: params.reason,
+          timestamp: params.timestamp,
           ...(workspaceId ? { workspaceId } : {}),
         },
       });
@@ -176,6 +187,8 @@ export function createSessionNotifications(options: SessionNotificationsOptions)
         data: {
           serverId: options.serverId,
           terminalId: payload.terminalId,
+          reason: payload.reason,
+          timestamp: payload.timestamp,
           ...(payload.workspaceId ? { workspaceId: payload.workspaceId } : {}),
         },
       });

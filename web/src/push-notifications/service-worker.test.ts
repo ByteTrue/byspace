@@ -1,3 +1,5 @@
+import { IDBFactory } from "fake-indexeddb";
+import { DEFAULT_NOTIFICATION_PREFERENCES } from "@/protocol/notification-preferences";
 import { notificationLaunchRoute } from "@/app/notification-routing";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,10 +15,12 @@ const source = readFileSync(join(__dirname, "../../public/sw.js"), "utf8");
 
 interface FakeClient {
   focus: () => Promise<void>;
-  postMessage: (message: unknown) => void;
+  postMessage: (message: unknown, ports?: MessagePort[]) => void;
+  focused?: boolean;
+  visibilityState?: string;
 }
 
-function loadWorker(options: { clients?: FakeClient[] } = {}) {
+function loadWorker(options: { clients?: FakeClient[]; database?: IDBFactory } = {}) {
   const listeners = new Map<string, (event: unknown) => void>();
   const showNotification = vi.fn(
     (_title: string, _options: Record<string, unknown>): Promise<void> => Promise.resolve(),
@@ -30,7 +34,7 @@ function loadWorker(options: { clients?: FakeClient[] } = {}) {
     },
     skipWaiting: vi.fn(),
     location: { origin: "https://app.example" },
-    registration: { showNotification },
+    registration: { showNotification, scope: "https://app.example/push/s1/" },
     clients: {
       matchAll: vi.fn(() => Promise.resolve(matchedClients)),
       openWindow,
@@ -38,7 +42,12 @@ function loadWorker(options: { clients?: FakeClient[] } = {}) {
   };
 
   // eslint-disable-next-line no-new-func -- loading the static worker under a fake global is the point.
-  new Function("self", source)(self);
+  new Function("self", "indexedDB", "MessageChannel", "Notification", source)(
+    self,
+    options.database ?? new IDBFactory(),
+    MessageChannel,
+    { permission: "granted" },
+  );
 
   const dispatch = async (type: string, event: Record<string, unknown>) => {
     const listener = listeners.get(type);
@@ -50,45 +59,110 @@ function loadWorker(options: { clients?: FakeClient[] } = {}) {
     await Promise.all(waits);
   };
 
-  return { dispatch, listeners, showNotification, openWindow };
+  const setPolicy = (overrides = {}) =>
+    dispatch("message", {
+      data: {
+        type: "byspace:push-policy",
+        policy: {
+          serverId: "s1",
+          pushEnabled: true,
+          preferences: {
+            ...DEFAULT_NOTIFICATION_PREFERENCES,
+            events: { ...DEFAULT_NOTIFICATION_PREFERENCES.events, agentFinished: true },
+          },
+          locale: "en",
+          ...overrides,
+        },
+      },
+      ports: [{ postMessage: vi.fn() }],
+    });
+  return { dispatch, listeners, showNotification, openWindow, setPolicy };
 }
 
 describe("service worker push handling", () => {
   it("registers the handlers push delivery needs", () => {
     const { listeners } = loadWorker();
-    expect([...listeners.keys()].sort()).toEqual(["install", "notificationclick", "push"]);
+    expect([...listeners.keys()].sort()).toEqual([
+      "install",
+      "message",
+      "notificationclick",
+      "push",
+    ]);
+  });
+
+  it("redacts previews and deduplicates repeated events", async () => {
+    const { dispatch, showNotification, setPolicy } = loadWorker();
+    await setPolicy({ preferences: { ...DEFAULT_NOTIFICATION_PREFERENCES, hidePreviews: true } });
+    const event = {
+      data: {
+        json: () => ({
+          serverId: "s1",
+          agentId: "a1",
+          reason: "permission",
+          timestamp: "2026-01-01T00:00:00Z",
+          title: "Private title",
+          body: "Private text",
+        }),
+      },
+    };
+    await dispatch("push", event);
+    await dispatch("push", event);
+    expect(showNotification).toHaveBeenCalledTimes(1);
+    expect(showNotification).toHaveBeenCalledWith(
+      "BySpace",
+      expect.objectContaining({ body: "Open BySpace to view the update.", tag: "s1:agent:a1" }),
+    );
   });
 
   it("shows the decrypted payload and tags it by agent so repeats collapse", async () => {
-    const { dispatch, showNotification } = loadWorker();
+    const { dispatch, showNotification, setPolicy } = loadWorker();
+    await setPolicy();
     await dispatch("push", {
       data: {
         json: () => ({
           title: "Agent finished",
           body: "Done working.",
-          data: { serverId: "s1", agentId: "a1", workspaceId: "w1" },
+          serverId: "s1",
+          agentId: "a1",
+          reason: "finished",
+          timestamp: "2026-01-01T00:00:00Z",
         }),
       },
     });
 
     expect(showNotification).toHaveBeenCalledWith("Agent finished", {
       body: "Done working.",
-      data: { serverId: "s1", agentId: "a1", workspaceId: "w1" },
+      data: {
+        serverId: "s1",
+        agentId: "a1",
+        reason: "finished",
+        timestamp: "2026-01-01T00:00:00Z",
+      },
       icon: "/pwa-icon-192.png",
-      tag: "agent:a1",
+      tag: "s1:agent:a1",
       renotify: true,
     });
   });
 
   it("tags terminal notifications separately", async () => {
-    const { dispatch, showNotification } = loadWorker();
+    const { dispatch, showNotification, setPolicy } = loadWorker();
+    await setPolicy();
     await dispatch("push", {
-      data: { json: () => ({ title: "Terminal", body: "x", data: { terminalId: "t9" } }) },
+      data: {
+        json: () => ({
+          title: "Terminal",
+          body: "x",
+          serverId: "s1",
+          terminalId: "t9",
+          reason: "needs_input",
+          timestamp: "2026-01-01T00:00:00Z",
+        }),
+      },
     });
-    expect(showNotification.mock.calls[0]?.[1]).toMatchObject({ tag: "terminal:t9" });
+    expect(showNotification.mock.calls[0]?.[1]).toMatchObject({ tag: "s1:terminal:t9" });
   });
 
-  it("still notifies when the payload is not the expected shape", async () => {
+  it("ignores malformed payloads rather than displaying unfiltered private text", async () => {
     const { dispatch, showNotification } = loadWorker();
     await dispatch("push", {
       data: {
@@ -98,13 +172,83 @@ describe("service worker push handling", () => {
         text: () => "raw text",
       },
     });
-    expect(showNotification).toHaveBeenCalledWith(
-      "BySpace",
-      expect.objectContaining({
-        body: "raw text",
-        tag: "byspace",
-      }),
-    );
+    expect(showNotification).not.toHaveBeenCalled();
+  });
+
+  it("retains delivery cursors through worker restarts and live/push races", async () => {
+    const database = new IDBFactory();
+    const first = loadWorker({ database });
+    await first.setPolicy();
+    const payload = {
+      serverId: "s1",
+      agentId: "a1",
+      reason: "permission",
+      timestamp: "2026-01-01T00:00:00Z",
+      title: "Approve",
+      body: "Details",
+    };
+    await first.dispatch("message", {
+      data: { type: "byspace:notification-show", payload },
+      ports: [],
+    });
+    const restarted = loadWorker({ database });
+    await restarted.dispatch("push", { data: { json: () => payload } });
+    expect(first.showNotification).toHaveBeenCalledTimes(1);
+    expect(restarted.showNotification).not.toHaveBeenCalled();
+  });
+
+  it("uses the newest privacy policy if it changes while checking focus", async () => {
+    let reply: MessagePort | undefined;
+    const client = {
+      focused: true,
+      visibilityState: "visible",
+      focus: async () => undefined,
+      postMessage: (_message: unknown, ports?: MessagePort[]) => {
+        reply = ports?.[0];
+      },
+    };
+    const worker = loadWorker({ clients: [client] });
+    await worker.setPolicy();
+    const pending = worker.dispatch("push", {
+      data: {
+        json: () => ({
+          serverId: "s1",
+          agentId: "a1",
+          reason: "permission",
+          timestamp: "2026-01-01T00:00:00Z",
+          title: "Private",
+          body: "Private",
+        }),
+      },
+    });
+    await vi.waitFor(() => expect(reply).toBeDefined());
+    await worker.setPolicy({
+      preferences: { ...DEFAULT_NOTIFICATION_PREFERENCES, enabled: false },
+    });
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- MessagePort.
+    reply!.postMessage({ suppress: false });
+    await pending;
+    expect(worker.showNotification).not.toHaveBeenCalled();
+  });
+
+  it("rejects wrong-host payloads, disabled events and explicitly opted-out delivery", async () => {
+    const worker = loadWorker();
+    await worker.setPolicy({ preferences: DEFAULT_NOTIFICATION_PREFERENCES });
+    const payload = {
+      serverId: "s1",
+      agentId: "a1",
+      reason: "finished",
+      timestamp: "2026-01-01T00:00:00Z",
+      title: "Private",
+      body: "Private",
+    };
+    await worker.dispatch("push", { data: { json: () => payload } });
+    await worker.dispatch("push", {
+      data: { json: () => ({ ...payload, serverId: "s2", reason: "permission" }) },
+    });
+    await worker.dispatch("message", { data: { type: "byspace:push-disable" }, ports: [] });
+    await worker.dispatch("push", { data: { json: () => ({ ...payload, reason: "permission" }) } });
+    expect(worker.showNotification).not.toHaveBeenCalled();
   });
 
   it("hands the payload to an open window instead of building a route itself", async () => {

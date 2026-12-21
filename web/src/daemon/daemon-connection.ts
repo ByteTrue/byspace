@@ -1,3 +1,5 @@
+import type { NotificationPreferences } from "@/protocol/notification-preferences";
+import type { SupportedLocale } from "@/i18n/locales";
 import { DeliveryUnconfirmedError } from "@/daemon/delivery-error";
 import { ProviderSnapshotUpdates } from "./provider-snapshots/index.js";
 import { ConnectionSubscriptions, type TimelineSubscription } from "./connection/index.js";
@@ -1963,21 +1965,30 @@ export class DaemonConnection {
     });
   }
 
-  registerPushToken(token: string): void {
-    this.sendSessionMessage({
-      type: "register_push_token",
-      token,
+  async registerPushToken(
+    token: string,
+    preferences: NotificationPreferences,
+    locale: SupportedLocale,
+  ): Promise<void> {
+    const requestId = this.createRequestId();
+    const response = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "register_push_token", token, preferences, locale, requestId },
+      responseType: "push.register.response",
+      timeout: PUSH_TOKEN_REVOCATION_TIMEOUT_MS,
     });
+    if (response.error !== null) throw new Error(response.error);
   }
 
   async unregisterPushToken(token: string): Promise<void> {
     const requestId = this.createRequestId();
-    await this.sendCorrelatedSessionRequest({
+    const response = await this.sendCorrelatedSessionRequest({
       requestId,
       message: { type: "push.unregister.request", token, requestId },
       responseType: "push.unregister.response",
       timeout: PUSH_TOKEN_REVOCATION_TIMEOUT_MS,
     });
+    if (response.error !== null) throw new Error(response.error);
   }
 
   async ping(params?: { requestId?: string; timeoutMs?: number }): Promise<{

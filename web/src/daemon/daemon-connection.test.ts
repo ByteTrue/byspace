@@ -983,34 +983,82 @@ test("keeps the transport connected when a session RPC ping times out", async ()
   expect(connection.getConnectionState().status).toBe("connected");
 });
 
-test("waits for the daemon to acknowledge push token revocation", async () => {
+test("registers device policy only after the daemon acknowledges it and surfaces rejection", async () => {
   const mock = createMockTransport();
   const connection = new DaemonConnection({
     url: "ws://test",
-    connectionId: "clsk_push_revocation",
+    connectionId: "clsk_push_registration",
     reconnect: { enabled: false },
     transportFactory: () => mock.transport,
   });
   connections.push(connection);
-  const connectPromise = connection.connect();
+  const connected = connection.connect();
   mock.triggerOpen();
-  await connectPromise;
-
-  const revocation = connection.unregisterPushToken("ExponentPushToken[test-device]");
+  await connected;
+  const preferences = {
+    enabled: true,
+    hidePreviews: true,
+    events: {
+      agentPermission: true,
+      agentError: true,
+      agentFinished: false,
+      terminalNeedsInput: true,
+      terminalFinished: false,
+    },
+  };
+  const registration = connection.registerPushToken("subscription", preferences, "zh-CN");
+  const rejected = expect(registration).rejects.toThrow("invalid subscription");
   const request = parseSentFrame(mock.sent.at(-1));
-  expect(request).toMatchObject({
-    type: "push.unregister.request",
-    token: "ExponentPushToken[test-device]",
+  expect(request).toEqual({
+    type: "register_push_token",
+    requestId: expect.any(String),
+    token: "subscription",
+    preferences,
+    locale: "zh-CN",
   });
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "push.unregister.response",
-      payload: { requestId: request.requestId },
+      type: "push.register.response",
+      payload: { requestId: request.requestId, error: "invalid subscription" },
     }),
   );
-
-  await revocation;
+  await rejected;
 });
+
+test.each([null, "revocation refused"])(
+  "handles a push revocation acknowledgement (%s)",
+  async (error) => {
+    const mock = createMockTransport();
+    const connection = new DaemonConnection({
+      url: "ws://test",
+      connectionId: "clsk_push_revocation",
+      reconnect: { enabled: false },
+      transportFactory: () => mock.transport,
+    });
+    connections.push(connection);
+    const connectPromise = connection.connect();
+    mock.triggerOpen();
+    await connectPromise;
+
+    const revocation = connection.unregisterPushToken("ExponentPushToken[test-device]");
+    let acknowledged: Promise<void>;
+    if (error) acknowledged = expect(revocation).rejects.toThrow(error);
+    else acknowledged = expect(revocation).resolves.toBeUndefined();
+    const request = parseSentFrame(mock.sent.at(-1));
+    expect(request).toMatchObject({
+      type: "push.unregister.request",
+      token: "ExponentPushToken[test-device]",
+    });
+    mock.triggerMessage(
+      wrapSessionMessage({
+        type: "push.unregister.response",
+        payload: { requestId: request.requestId, error },
+      }),
+    );
+
+    await acknowledged;
+  },
+);
 
 test("bounds the wait for push token revocation", async () => {
   useHeartbeatClock();

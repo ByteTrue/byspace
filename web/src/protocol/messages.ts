@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { NotificationPreferencesSchema } from "./notification-preferences.js";
 import { TerminalActivitySchema } from "./terminal-activity.js";
 import { AGENT_LIFECYCLE_STATUSES } from "./agent-lifecycle.js";
 import { MAX_EXPLICIT_AGENT_TITLE_CHARS } from "./agent-title-limits.js";
@@ -2847,7 +2848,15 @@ export const ListCommandsRequestSchema = z.object({
 
 export const RegisterPushTokenMessageSchema = z.object({
   type: z.literal("register_push_token"),
+  requestId: z.string(),
   token: z.string(),
+  preferences: NotificationPreferencesSchema,
+  locale: z.enum(["en", "zh-CN"]),
+});
+
+export const PushRegisterResponseSchema = z.object({
+  type: z.literal("push.register.response"),
+  payload: z.object({ requestId: z.string(), error: z.string().nullable() }),
 });
 
 export const PushUnregisterRequestSchema = z.object({
@@ -2860,6 +2869,7 @@ export const PushUnregisterResponseSchema = z.object({
   type: z.literal("push.unregister.response"),
   payload: z.object({
     requestId: z.string(),
+    error: z.string().nullable(),
   }),
 });
 
@@ -6074,6 +6084,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentSkillsSaveSelectionResponseSchema,
   StatusMessageSchema,
   PongMessageSchema,
+  PushRegisterResponseSchema,
   PushUnregisterResponseSchema,
   RpcErrorMessageSchema,
   AgentUpdateMessageSchema,

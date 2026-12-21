@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useSessionStore } from "@/stores/session-store";
 import { SessionProvider } from "@/contexts/session-context";
 import { useToast } from "@/contexts/toast-context";
 import { useFaviconStatus } from "@/app/use-favicon-status";
@@ -42,8 +43,21 @@ export function PushNotificationRouter() {
     const openFromServiceWorker = (event: MessageEvent) => {
       const message: unknown = event.data;
       if (typeof message !== "object" || message === null) return;
-      if (Reflect.get(message, "type") !== SERVICE_WORKER_NOTIFICATION_CLICK_MESSAGE) return;
       const data: unknown = Reflect.get(message, "data");
+      if (Reflect.get(message, "type") === "byspace:notification-check") {
+        const target = resolveNotificationTarget(data as Record<string, unknown> | undefined);
+        const session = target.serverId
+          ? useSessionStore.getState().sessions[target.serverId]
+          : undefined;
+        const focusedAgent = target.agentId !== null && target.agentId === session?.focusedAgentId;
+        const focusedTerminal =
+          target.terminalId !== null && target.terminalId === session?.focusedTerminalId;
+        const activelyVisible = document.visibilityState === "visible" && document.hasFocus();
+        const suppress = activelyVisible && (focusedAgent || focusedTerminal);
+        event.ports[0]?.postMessage({ suppress });
+        return;
+      }
+      if (Reflect.get(message, "type") !== SERVICE_WORKER_NOTIFICATION_CLICK_MESSAGE) return;
       openNotification(
         typeof data === "object" && data !== null ? (data as Record<string, unknown>) : undefined,
       );

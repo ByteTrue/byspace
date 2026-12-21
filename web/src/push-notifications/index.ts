@@ -5,6 +5,7 @@ import {
   isWebPushSupported,
   revokeWebSubscription,
   startWebSubscription,
+  subscribeWebPushState,
   type WebPushState,
 } from "./internal/web-subscription";
 
@@ -15,9 +16,7 @@ export function startPushNotifications(input: StartPushNotificationsInput): () =
 }
 
 export function revokePushNotifications(input: RevokePushNotificationsInput): Promise<void> {
-  return revokeWebSubscription(input).catch((error) => {
-    console.warn("[WebPush] Failed to remove subscription", error);
-  });
+  return revokeWebSubscription(input);
 }
 
-export { enableWebPush, getWebPushState, isWebPushSupported };
+export { enableWebPush, getWebPushState, isWebPushSupported, subscribeWebPushState };
