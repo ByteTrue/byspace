@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -126,6 +127,18 @@ func (s *Service) resolve(id string) (Launch, string, error) {
 	return launch, launchIdentity(id, launch) + ":" + stamp, nil
 }
 func launchIdentity(id string, launch Launch) string {
+	// Map iteration may reorder a provider's environment between resolutions.
+	// Canonicalize only the identity copy, preserving duplicate-key precedence
+	// (and the environment passed to the process) rather than sorting values.
+	launch.Env = slices.Clone(launch.Env)
+	slices.SortStableFunc(launch.Env, func(left, right string) int {
+		leftKey, _, _ := strings.Cut(left, "=")
+		rightKey, _, _ := strings.Cut(right, "=")
+		if runtime.GOOS == "windows" {
+			leftKey, rightKey = strings.ToUpper(leftKey), strings.ToUpper(rightKey)
+		}
+		return strings.Compare(leftKey, rightKey)
+	})
 	identity, _ := json.Marshal(launch)
 	return id + ":" + string(identity)
 }
