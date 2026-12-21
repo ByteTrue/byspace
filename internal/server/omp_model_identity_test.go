@@ -17,10 +17,17 @@ func TestOMPModelIdentityPeer(t *testing.T) {
 		return
 	}
 	model := "fixture/default"
+	sessionFile := ""
 	for i, arg := range os.Args {
 		if arg == "--model" && i+1 < len(os.Args) {
 			model = os.Args[i+1]
 		}
+		if arg == "--session" && i+1 < len(os.Args) {
+			sessionFile = os.Args[i+1]
+		}
+	}
+	if sessionFile == "" {
+		os.Exit(2)
 	}
 	provider, id, _ := strings.Cut(model, "/")
 	out, in := json.NewEncoder(os.Stdout), json.NewDecoder(os.Stdin)
@@ -43,7 +50,7 @@ func TestOMPModelIdentityPeer(t *testing.T) {
 				data = map[string]any{"provider": provider, "id": id, "name": id}
 			}
 		case "get_state":
-			data = map[string]any{"sessionId": "omp-identity", "model": map[string]any{"provider": provider, "id": id}, "thinkingLevel": "high"}
+			data = map[string]any{"sessionId": "omp-identity", "sessionFile": sessionFile, "model": map[string]any{"provider": provider, "id": id}, "thinkingLevel": "high"}
 		case "get_available_models":
 			data["models"] = []any{map[string]any{"provider": "fixture", "id": "nested/model", "name": "Nested model"}}
 		}
@@ -61,11 +68,14 @@ func ompModelIdentityServer(t *testing.T, model string) (*Server, *managedPi) {
 	rec := coldAgent(t, srv, "agt_omp_identity", "omp")
 	rec.Config = &store.AgentConfig{Model: &model}
 	// A native handle avoids asynchronous initial persistence and exercises history hydration on resume.
-	rec.Persistence = &store.AgentPersistenceHandle{SessionID: "omp-identity", NativeHandle: filepath.Join(srv.homeDir, "identity.jsonl")}
+	rec.Persistence = &store.AgentPersistenceHandle{Provider: "omp", SessionID: "omp-identity", NativeHandle: filepath.Join(srv.homeDir, "identity.jsonl")}
 	if err := srv.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
 	}
 	srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+		if cfg.SessionHandle != filepath.Join(srv.homeDir, "identity.jsonl") {
+			t.Fatalf("OMP resume handle = %q", cfg.SessionHandle)
+		}
 		cfg.Env = append(os.Environ(), "BYSPACE_OMP_IDENTITY_PEER=1")
 		cfg.MCPServers = nil
 		return providers.StartOMPSession(cfg, binary, []string{"-test.run=^TestOMPModelIdentityPeer$", "--"})

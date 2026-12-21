@@ -161,13 +161,17 @@ func claudeLaunchArgs(cfg LaunchConfig) []string {
 		settings["fastMode"] = true
 	}
 	independentUltracode, _ := cfg.ProviderOptions["independentUltracode"].(bool)
-	ultracode, _ := cfg.FeatureValues["ultracode"].(bool)
+	ultracode, hasUltracode := cfg.FeatureValues["ultracode"].(bool)
 	if configured, ok := cfg.ProviderOptions["ultracode"].(bool); ok {
-		ultracode = configured
+		ultracode, hasUltracode = configured, true
 	}
 	legacyUltracode := cfg.ThinkingOptionID == claudeUltraCodeThinkingOptionID
-	if ClaudeModelSupportsUltracode(cfg.Model) && (legacyUltracode || independentUltracode && ultracode) {
-		settings["ultracode"] = true
+	if ClaudeModelSupportsUltracode(cfg.Model) {
+		if independentUltracode && hasUltracode {
+			settings["ultracode"] = ultracode
+		} else if legacyUltracode {
+			settings["ultracode"] = true
+		}
 	}
 	// Per-agent provider options (config.options) reach the CLI two ways: tool rules and extra
 	// directories are launch flags, while `settings` and `sandbox` are nested objects the CLI consumes

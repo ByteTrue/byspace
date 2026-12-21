@@ -52,12 +52,13 @@ type ManagedSession interface {
 
 // ModeDefinition describes a selectable provider mode (e.g. plan, default, auto, build).
 type ModeDefinition struct {
-	ID           string `json:"id"`
-	Label        string `json:"label"`
-	Description  string `json:"description,omitempty"`
-	Icon         string `json:"icon,omitempty"`
-	ColorTier    string `json:"colorTier,omitempty"`
-	IsUnattended bool   `json:"isUnattended,omitempty"`
+	ID             string `json:"id"`
+	Label          string `json:"label"`
+	Description    string `json:"description,omitempty"`
+	Icon           string `json:"icon,omitempty"`
+	ColorTier      string `json:"colorTier,omitempty"`
+	PermissionTier string `json:"permissionTier,omitempty"`
+	IsUnattended   bool   `json:"isUnattended,omitempty"`
 }
 
 // FeatureDefinition describes a provider toggle/select feature.
@@ -90,6 +91,20 @@ type ProviderSpec struct {
 	Modes          []ModeDefinition
 	Features       []FeatureDefinition
 	Models         []sdk.CatalogModel
+}
+
+// CatalogIsGlobal reports whether discovery is independent of the workspace. Unknown runtimes
+// stay scoped. Hoplite intentionally opens remote workspaces only for workspace catalogs.
+func (spec ProviderSpec) CatalogIsGlobal() bool {
+	if spec.ID == "hoplite" {
+		return false
+	}
+	switch spec.Protocol {
+	case "claude-stream", "codex-rpc", "acp", "msp":
+		return true
+	default:
+		return false
+	}
 }
 
 func (spec ProviderSpec) CatalogRefreshPolicy() CatalogRefreshMode {
@@ -207,6 +222,9 @@ func GetProviderSpec(providerID string) ProviderSpec {
 	}
 	if id == "muse" {
 		return MuseProviderSpec()
+	}
+	if isAntigravity(id) {
+		return agyProviderSpec(id)
 	}
 	return ProviderSpec{
 		ID:             id,

@@ -452,9 +452,7 @@ func TestIdleNativeFastRejectionCannotRaceCollection(t *testing.T) {
 		if saved.Config.FeatureValues["fast_mode"] != false || mp.recordSnapshot().Config.FeatureValues["fast_mode"] != false {
 			t.Fatal("unacknowledged Fast value reached the agent record")
 		}
-		if observer.count() != 0 {
-			t.Fatalf("unacknowledged Fast value was broadcast: %v", decodeRecordedMessages(t, observer))
-		}
+		assertNoNativeControlBroadcasts(t, observer)
 		if session.Status() != "idle" {
 			t.Fatalf("native control replaced or closed runtime: %s", session.Status())
 		}
