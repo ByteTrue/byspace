@@ -370,6 +370,7 @@ export interface DaemonConnectionTrace {
 }
 
 export interface SendMessageOptions {
+  providerSwitch?: SendAgentMessageRequest["providerSwitch"];
   messageId?: string;
   activeTurnBehavior?: ActiveTurnBehavior;
   images?: Array<{ data: string; mimeType: string }>;
@@ -3288,6 +3289,7 @@ export class DaemonConnection {
       text,
       ...(messageId ? { messageId } : {}),
       ...(options?.activeTurnBehavior ? { activeTurnBehavior: options.activeTurnBehavior } : {}),
+      ...(options?.providerSwitch ? { providerSwitch: options.providerSwitch } : {}),
       ...(options?.images ? { images: options.images } : {}),
       ...(options?.attachments ? { attachments: options.attachments } : {}),
     });

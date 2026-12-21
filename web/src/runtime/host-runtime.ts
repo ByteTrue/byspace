@@ -2470,6 +2470,10 @@ export class HostRuntimeStore {
       return;
     this.queuedAgentDrainInFlight.add(drainKey);
     const next = queue[0];
+    if (next.held) {
+      this.queuedAgentDrainInFlight.delete(drainKey);
+      return;
+    }
     void sendQueuedComposerMessageNow({
       agentId,
       messageId: next.id,
@@ -2478,17 +2482,25 @@ export class HostRuntimeStore {
           useSessionStore.getState().sessions[serverId]?.queuedMessages.get(queuedAgentId) ?? [],
         write: (update) => useSessionStore.getState().setQueuedMessages(serverId, update),
       },
-      submitMessage: async ({ text, attachments }) => {
-        await trackOutboxSend(serverId, agentId, text, attachments, next.id, () =>
-          dispatchComposerAgentMessage({
-            messageId: next.id,
-            connection,
-            agentId,
-            text,
-            attachments,
-            encodeImages,
-            submission: createMessageSubmissionWriter(serverId),
-          }),
+      submitMessage: async ({ text, attachments, providerSwitch }) => {
+        await trackOutboxSend(
+          serverId,
+          agentId,
+          text,
+          attachments,
+          next.id,
+          () =>
+            dispatchComposerAgentMessage({
+              messageId: next.id,
+              providerSwitch,
+              connection,
+              agentId,
+              text,
+              attachments,
+              encodeImages,
+              submission: createMessageSubmissionWriter(serverId),
+            }),
+          providerSwitch,
         );
       },
     })

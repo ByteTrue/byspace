@@ -3046,12 +3046,13 @@ func (mp *managedPi) interruptTurn(ctx context.Context) error {
 
 func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
-		RequestID          string `json:"requestId"`
-		AgentID            string `json:"agentId"`
-		Text               string `json:"text"`
-		Prompt             string `json:"prompt"`
-		MessageID          string `json:"messageId"`
-		ActiveTurnBehavior string `json:"activeTurnBehavior"`
+		RequestID          string                   `json:"requestId"`
+		AgentID            string                   `json:"agentId"`
+		Text               string                   `json:"text"`
+		Prompt             string                   `json:"prompt"`
+		MessageID          string                   `json:"messageId"`
+		ActiveTurnBehavior string                   `json:"activeTurnBehavior"`
+		ProviderSwitch     *providerSwitchSelection `json:"providerSwitch"`
 		Images             []struct {
 			Data     string `json:"data"`
 			MimeType string `json:"mimeType"`
@@ -3081,7 +3082,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	// Reserve before unarchiving or interrupting: a replay must not disturb a later turn.
 	track := normalizeOptimisticMessageID(req.MessageID) != ""
 	if track {
-		rawContent, err := json.Marshal([]any{text, images, req.Attachments})
+		rawContent, err := json.Marshal([]any{text, images, req.Attachments, req.ProviderSwitch})
 		if err != nil {
 			return
 		}
@@ -3121,7 +3122,17 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	}
 
 	s.reloadExternallyModifiedPiRuntime(ctx, req.AgentID)
-	mp, err := s.admitPrompt(req.AgentID)
+	var mp *managedPi
+	var err error
+	if req.ProviderSwitch != nil {
+		var release func()
+		mp, release, err = s.switchProviderForTurn(ctx, req.AgentID, *req.ProviderSwitch, req.ActiveTurnBehavior == "interrupt")
+		if release != nil {
+			defer release()
+		}
+	} else {
+		mp, err = s.admitPrompt(req.AgentID)
+	}
 	if err != nil {
 		_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
 			"requestId": req.RequestID,
@@ -3815,117 +3826,15 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	}
 	s.mu.Unlock()
 
-	var model, modeID, thinking, sessionPath string
-	if rec.Config != nil {
-		if rec.Config.Model != nil {
-			model = *rec.Config.Model
-		}
-		if rec.Config.ModeID != nil {
-			modeID = *rec.Config.ModeID
-		}
-		if rec.Config.ThinkingOptionID != nil {
-			thinking = *rec.Config.ThinkingOptionID
-		}
-	}
-	sessionPath = nativeSessionHandle(rec)
-
-	providerConfig := s.providerConfigFor(rec.Provider)
-	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, providerConfig)
-	// Saved generic ACP controls are observations, not explicit resume overrides.
-	// Native load owns them; live control requests run after the restore. Keep
-	// Antigravity's saved-selection migration behavior established by #254.
-	if sessionPath != "" && spec.Protocol == "acp" && rec.Provider != "agy" && rec.Provider != "antigravity" {
-		model, modeID, thinking = "", "", ""
-	}
-	modelProvider, modelID, modelErr := spec.ResolveModelIdentity(model, providerOptionsOf(rec))
-	if modelErr != nil {
-		return nil, modelErr
-	}
-
-	var cmdOverride string
-	if rec.Provider == "pi" || rec.Provider == "" {
-		cmdOverride = s.piCommand
-	}
-	// providerOptions is structured provider configuration (codex's sandbox_mode, approval_policy,
-	// sandbox_workspace_write), passed through to the adapter — not environment variables. Turning
-	// each string value into `key=value` in the child environment gave the provider nothing it
-	// understood and polluted every process it started. What does belong in the environment is how
-	// the agent finds this daemon; see agentEnv.
-	providerEnv, err := s.agentEnvForLaunch(rec)
-	if err != nil {
-		return nil, fmt.Errorf("issue agent credential: %w", err)
-	}
-	if s.startProviderSession == nil {
-		return nil, errors.New("server was built without a provider launch seam")
-	}
-	sess, err := s.startProviderSession(providers.LaunchConfig{
-		Provider:         rec.Provider,
-		ProviderConfig:   providerConfig,
-		CommandOverride:  cmdOverride,
-		Cwd:              rec.Cwd,
-		Model:            modelID,
-		ModelProvider:    modelProvider,
-		ModeID:           modeID,
-		ThinkingOptionID: thinking,
-		SessionHandle:    sessionPath,
-		Env:              providerEnv,
-		ProviderOptions:  providerOptionsOf(rec),
-		FeatureValues:    featureValuesOf(rec),
-		SystemPrompt:     s.systemPromptFor(rec),
-		MCPServers:       mcpServersOf(rec),
-		HomeDir:          s.homeDir,
-		NoSession:        rec.Labels[agentlabels.ChiefEphemeralSessionLabel] == "true",
-		DisableTools:     rec.Labels[agentlabels.ChiefNoToolsLabel] == "true",
-		ProtectedPaths:   s.chiefProtectedPaths(rec),
-		ToolPolicy:       s.chiefDreamToolPolicy(rec),
-	})
+	sess, rec, err := s.prepareAgentSession(rec)
 	if err != nil {
 		return nil, err
 	}
-	if sessionPath == "" && s.chief != nil {
-		if handoffContext := s.chief.handoffContextForRecord(rec); handoffContext != "" {
-			if !providers.HandoffCapabilitiesFor(sess).SeedContext {
-				_ = sess.Close()
-				return nil, fmt.Errorf("provider %q cannot seed the stored Chief handoff context", rec.Provider)
-			}
-			seedCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			seedErr := providers.SeedHandoffContext(seedCtx, sess, handoffContext)
-			cancel()
-			if seedErr != nil {
-				_ = sess.Close()
-				return nil, fmt.Errorf("seed Chief handoff context: %w", seedErr)
-			}
-		}
-	}
+	return s.registerAgentSession(rec, sess)
+}
 
-	if sessionPath != "" && (rec.Provider == "pi" || rec.Provider == "") {
-		if restored, loadErr := pi.LoadTimelineFromJSONL(sessionPath); loadErr == nil && len(restored) > 0 {
-			sess.SeedTimeline(restored)
-		}
-	}
-	sessionProviderSpec, _ := providers.ProviderSpecForLaunch(rec.Provider, providerConfig)
-	if sessionPath != "" && (sessionProviderSpec.Protocol == "codex-rpc" || sessionProviderSpec.Protocol == "opencode-http" || sessionProviderSpec.Protocol == "omp-rpc") {
-		loader, ok := sess.(interface {
-			LoadNativeHistory(context.Context) error
-		})
-		if ok {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			loadErr := loader.LoadNativeHistory(ctx)
-			cancel()
-			if loadErr != nil {
-				_ = sess.Close()
-				return nil, fmt.Errorf("load %s native history: %w", rec.Provider, loadErr)
-			}
-		}
-	}
-
-	state, stateErr := acpSelectionState(context.Background(), sess)
-	if stateErr != nil {
-		_ = sess.Close()
-		return nil, stateErr
-	}
-	applyACPSelection(&rec, state)
-
+func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.ManagedSession) (*managedPi, error) {
+	sessionPath := nativeSessionHandle(rec)
 	mp := &managedPi{
 		record:    rec,
 		session:   sess,
@@ -3956,6 +3865,12 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	}
 
 	sess.OnEvent(func(ev map[string]any) {
+		s.mu.Lock()
+		current := s.agents[rec.ID] == mp
+		s.mu.Unlock()
+		if !current || mp.closing.Load() {
+			return
+		}
 		evType, _ := ev["type"].(string)
 		nowStr := time.Now().UTC().Format(time.RFC3339Nano)
 
@@ -4708,6 +4623,12 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 	}
 	if provider == "" {
 		provider = "pi"
+	}
+	if rec.ProviderHistory != nil {
+		rec.ProviderHistory.Snapshot = dedupeSubmittedPrompts(mp.session.Timeline())
+		if mp.session.Status() == "idle" && mp.session.LastError() == "" && len(rec.ProviderHistory.Snapshot) > len(rec.ProviderHistory.Prefix) {
+			rec.ProviderHistory.ContextPending = false
+		}
 	}
 	rec.Persistence = &store.AgentPersistenceHandle{
 		Provider:     provider,

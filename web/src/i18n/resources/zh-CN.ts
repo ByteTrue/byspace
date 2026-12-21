@@ -185,6 +185,11 @@ export const zhCN: TranslationResources = {
       title_mr: "附加 issue 或 MR",
     },
   },
+  providerSwitch: {
+    staged: "下一条消息将切换至 {{provider}}",
+    cancel: "取消切换",
+    failed: "切换至 {{provider}} 失败。编辑或立即发送以重试。",
+  },
   agentControls: {
     provider: {
       fallback: "Provider",

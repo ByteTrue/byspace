@@ -169,7 +169,24 @@ func (s *Server) importHandleOnlyRecord(provider, handle, requestedCwd string) (
 }
 
 func providerSessionHandleMatches(rec store.AgentRecord, provider, handle string) bool {
-	if rec.Provider != provider || rec.Persistence == nil {
+	for _, session := range ownedProviderSessions(rec) {
+		if nativeProviderHandleMatches(session.Provider, session.Persistence, provider, handle) {
+			return true
+		}
+	}
+	return false
+}
+
+func ownedProviderSessions(rec store.AgentRecord) []store.PreviousProviderSession {
+	sessions := []store.PreviousProviderSession{{Provider: rec.Provider, Persistence: rec.Persistence}}
+	if rec.ProviderHistory != nil {
+		sessions = append(sessions, rec.ProviderHistory.Previous...)
+	}
+	return sessions
+}
+
+func nativeProviderHandleMatches(owner string, persistence *store.AgentPersistenceHandle, provider, handle string) bool {
+	if owner != provider || persistence == nil {
 		return false
 	}
 	wanted := strings.TrimSpace(handle)
@@ -177,7 +194,7 @@ func providerSessionHandleMatches(rec store.AgentRecord, provider, handle string
 		return false
 	}
 	wantedNormalized := normalizedProviderHandle(strings.TrimSuffix(wanted, ".jsonl"))
-	for _, candidate := range []string{rec.Persistence.SessionID, stringifyHandle(rec.Persistence.NativeHandle)} {
+	for _, candidate := range []string{persistence.SessionID, stringifyHandle(persistence.NativeHandle)} {
 		trimmed := strings.TrimSpace(candidate)
 		if trimmed == "" {
 			continue

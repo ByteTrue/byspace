@@ -1871,6 +1871,13 @@ func rewindCapabilitiesForSession(provider string, session providers.ManagedSess
 // than silently doing nothing.
 func (s *Server) rewindConversation(ctx context.Context, mp *managedPi, target, mode string) error {
 	agentRecord := mp.recordSnapshot()
+	if h := agentRecord.ProviderHistory; h != nil {
+		for _, row := range h.Prefix {
+			if row.Item.Type == "user_message" && (row.Item.MessageID == target || row.Item.OptimisticMessageID == target) {
+				return fmt.Errorf("cannot rewind before the latest provider switch")
+			}
+		}
+	}
 	rw, ok := mp.session.(interface {
 		RewindConversation(context.Context, string) error
 		TreeEntryForMessage(string) (string, bool)

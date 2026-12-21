@@ -93,6 +93,20 @@ func (s *Server) readRuntime(agentID string) (*managedPi, *store.AgentRecord, er
 // runtime that was collected: the loaded runtime when there is one, the session file on disk when
 // the runtime was closed.
 func (s *Server) historyForRead(agentID string) (historyRead, error) {
+	if s.runtimeForRead(agentID) == nil {
+		rec, err := s.store.GetAgent(agentID)
+		if err != nil {
+			return historyRead{}, err
+		}
+		if rec != nil && rec.ProviderHistory != nil {
+			rows := rec.ProviderHistory.Snapshot
+			next := 1
+			if len(rows) > 0 {
+				next = timelineSeqEndOf(rows[len(rows)-1]) + 1
+			}
+			return historyRead{record: *rec, rows: rows, nextSeq: next, readable: true}, nil
+		}
+	}
 	mp, collected, err := s.readRuntime(agentID)
 	if err != nil {
 		return historyRead{}, err

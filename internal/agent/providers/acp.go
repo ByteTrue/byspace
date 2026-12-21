@@ -44,9 +44,10 @@ const (
 )
 
 type ACPSession struct {
-	provider string
-	cmd      *exec.Cmd
-	stdin    io.WriteCloser
+	provider       string
+	handoffContext string
+	cmd            *exec.Cmd
+	stdin          io.WriteCloser
 
 	writeMu sync.Mutex
 	nextID  atomic.Int64
@@ -206,6 +207,7 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 
 	s := &ACPSession{
 		provider:           spec.ID,
+		handoffContext:     cfg.HandoffContext,
 		cmd:                cmd,
 		stdin:              stdin,
 		pending:            make(map[int64]chan map[string]any),
@@ -1115,6 +1117,14 @@ func (s *ACPSession) mergeACPToolSnapshot(item *sdk.TimelineItem, upd map[string
 
 func extractACPChunkText(upd map[string]any) string {
 	if c, ok := upd["content"].(map[string]any); ok {
+		// The daemon's handoff is an embedded context resource, never a user
+		// message. Native live echoes and session/load replay use this same path.
+		if c["type"] == "resource" {
+			resource, _ := c["resource"].(map[string]any)
+			if resource["uri"] == "byspace://chat-history" {
+				return ""
+			}
+		}
 		return acpContentText(c)
 	}
 	if t, ok := upd["text"].(string); ok {
@@ -1433,6 +1443,7 @@ func (s *ACPSession) Prompt(ctx context.Context, message string, images []sdk.Im
 	optimisticMsgID := takeOptimisticMessageID(&s.nextOptimisticMessageID)
 	s.appendUserMessageLocked(userMessage(message, optimisticMsgID))
 	sid := s.sessionID
+	handoff := s.handoffContext
 	subs := s.copySubscribersLocked()
 	s.mu.Unlock()
 
@@ -1442,6 +1453,9 @@ func (s *ACPSession) Prompt(ctx context.Context, message string, images []sdk.Im
 
 	go func() {
 		promptBlocks := []map[string]any{{"type": "text", "text": message}}
+		if handoff != "" {
+			promptBlocks = append([]map[string]any{{"type": "resource", "resource": map[string]any{"uri": "byspace://chat-history", "mimeType": "text/plain", "text": handoff}}}, promptBlocks...)
+		}
 		promptBlocks = append(promptBlocks, imageBlocksForACP(images)...)
 		res, err := s.rpcCallWithSent(promptCtx, "session/prompt", map[string]any{
 			"sessionId": sid,
@@ -1525,6 +1539,8 @@ func (s *ACPSession) finishPromptLocked(expectedTurnID string, err error) {
 	finishedTurnID := s.activeTurnID
 	if err != nil {
 		s.lastError = err.Error()
+	} else {
+		s.handoffContext = ""
 	}
 	s.status = "idle"
 	s.activeTurnID = ""

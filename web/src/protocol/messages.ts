@@ -1487,6 +1487,16 @@ export const GetMessageDeliveryRequestSchema = z.object({
   messageId: z.string().min(1),
 });
 
+export const ProviderSwitchSchema = z.object({
+  provider: z.string().min(1),
+  model: z.string().nullable().optional(),
+  modeId: z.string().nullable().optional(),
+  thinkingOptionId: z.string().nullable().optional(),
+  featureValues: z.record(z.string(), z.json()).optional(),
+  providerOptions: ProviderOptionsSchema.optional(),
+});
+export type ProviderSwitch = z.infer<typeof ProviderSwitchSchema>;
+
 export const SendAgentMessageRequestSchema = z.object({
   type: z.literal("send_agent_message_request"),
   requestId: z.string(),
@@ -1494,6 +1504,7 @@ export const SendAgentMessageRequestSchema = z.object({
   agentId: z.string(),
   text: z.string(),
   messageId: z.string().optional(), // Client-provided ID for deduplication
+  providerSwitch: ProviderSwitchSchema.optional(),
   activeTurnBehavior: ActiveTurnBehaviorSchema.optional(),
   images: z.array(ImageAttachmentSchema).optional(),
   attachments: AgentAttachmentsSchema,

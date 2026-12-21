@@ -561,8 +561,9 @@ type LaunchConfig struct {
 	// are a separate protocol field from ProviderOptions, not a key inside it.
 	FeatureValues map[string]any
 	// SystemPrompt is the daemon-side prompt appended to the provider's own.
-	SystemPrompt string
-	MCPServers   map[string]sdk.MCPServerConfig
+	HandoffContext string
+	SystemPrompt   string
+	MCPServers     map[string]sdk.MCPServerConfig
 	// HomeDir is where materialised provider images land. Empty disables image output rather
 	// than writing somewhere arbitrary.
 	HomeDir string

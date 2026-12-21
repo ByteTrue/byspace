@@ -183,6 +183,11 @@ export const en = {
       title_mr: "Attach issue or MR",
     },
   },
+  providerSwitch: {
+    staged: "Next message switches to {{provider}}",
+    cancel: "Cancel switch",
+    failed: "Switch to {{provider}} failed. Edit or send now to retry.",
+  },
   agentControls: {
     provider: {
       fallback: "Provider",
