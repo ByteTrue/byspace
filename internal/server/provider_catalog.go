@@ -89,13 +89,16 @@ func (s *Server) buildProviderCatalogFor(ctx context.Context, cfg map[string]any
 		wanted[id] = true
 	}
 	selective := len(wanted) > 0
+	piConfig, _ := providersFromConfig(cfg)["pi"].(map[string]any)
+	piSpec := providers.ResolveProviderSpecWithConfig("pi", piConfig)
+	nativePi := piSpec.Protocol == "pi-rpc"
 	var piModels []pi.CatalogModel
-	if !selective || wanted["pi"] {
+	if nativePi && (!selective || wanted["pi"]) {
 		piModels = s.probePiModelsInCwd(ctx, cwd)
 	}
 	discover := func(providerID string) providers.ProviderCatalog {
 		// Pi was just probed (its catalog drives the naming model too); do not spawn it twice.
-		if providerID == "pi" {
+		if providerID == "pi" && nativePi {
 			return providers.ProviderCatalog{Models: piModels}
 		}
 		return s.discoveredProviderCatalog(ctx, providerID, cwd)

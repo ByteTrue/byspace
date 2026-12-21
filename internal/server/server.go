@@ -3840,7 +3840,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	}
 
 	var cmdOverride string
-	if rec.Provider == "pi" || rec.Provider == "" {
+	if spec.Protocol == "pi-rpc" && (rec.Provider == "pi" || rec.Provider == "") {
 		cmdOverride = s.piCommand
 	}
 	// providerOptions is structured provider configuration (codex's sandbox_mode, approval_policy,
@@ -3879,7 +3879,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	if err != nil {
 		return nil, err
 	}
-	if sessionPath != "" && (rec.Provider == "pi" || rec.Provider == "") {
+	if sessionPath != "" && spec.Protocol == "pi-rpc" && (rec.Provider == "pi" || rec.Provider == "") {
 		if restored, loadErr := pi.LoadTimelineFromJSONL(sessionPath); loadErr == nil && len(restored) > 0 {
 			sess.SeedTimeline(restored)
 		}

@@ -203,6 +203,10 @@ func GetProviderSpec(providerID string) ProviderSpec {
 	if id == "muse" {
 		return MuseProviderSpec()
 	}
+	return genericACPProviderSpec(id)
+}
+
+func genericACPProviderSpec(id string) ProviderSpec {
 	return ProviderSpec{
 		ID:             id,
 		Label:          id,
@@ -309,6 +313,7 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			continue
 		}
 		override, _ := customProviders[spec.ID].(map[string]any)
+		spec = ResolveProviderSpecWithConfig(spec.ID, override)
 		// `enabled` is the user's switch, not a verdict on the CLI: the app filters its provider
 		// lists by it, so deriving it from availability hid every provider whose binary was not on
 		// PATH — the import sheet asked only the survivors and read the silence as "no history".
@@ -325,12 +330,12 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		modes := spec.Modes
 		defaultModeID := spec.DefaultModeID
 		launch := LaunchConfig{Provider: spec.ID, ProviderConfig: override}
-		if spec.ID == "pi" {
+		if spec.Protocol == "pi-rpc" && spec.ID == "pi" {
 			launch.CommandOverride = piCommandOverride
 		}
 		if enabled && available(launch) {
 			status = "ready"
-			if spec.ID == "claude" {
+			if spec.Protocol == "claude-stream" {
 				// Local settings are available before runtime discovery. Once probing is requested,
 				// keep its curated fallback catalog and expose probe errors through the normal contract.
 				override, _ := customProviders[spec.ID].(map[string]any)

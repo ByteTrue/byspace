@@ -258,7 +258,10 @@ func MergeProviderModels(providerID string, cfg map[string]any, runtimeModels []
 func ResolveProviderSpecWithConfig(providerID string, cfg map[string]any) ProviderSpec {
 	spec := GetProviderSpec(providerID)
 	extends := configStringField(cfg, "extends")
-	if extends == "" || extends == "acp" || extends == providerID {
+	if extends == "acp" {
+		return applySpecOverrides(genericACPProviderSpec(spec.ID), providerID, cfg)
+	}
+	if extends == "" || extends == providerID {
 		return applySpecOverrides(spec, providerID, cfg)
 	}
 	base := GetProviderSpec(extends)
