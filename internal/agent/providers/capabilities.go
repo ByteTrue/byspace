@@ -8,6 +8,18 @@ type CapabilityReporter interface {
 	Capabilities() sdk.AgentCapabilities
 }
 
+// ModesFor uses the negotiated catalog for providers whose spec leaves mode ownership native.
+func ModesFor(provider string, session ManagedSession) []ModeDefinition {
+	modes := GetProviderSpec(provider).Modes
+	if len(modes) > 0 {
+		return modes
+	}
+	if reporter, ok := session.(interface{ AvailableModes() []ModeDefinition }); ok {
+		return reporter.AvailableModes()
+	}
+	return modes
+}
+
 func defaultAgentCapabilities() sdk.AgentCapabilities {
 	return sdk.DefaultAgentCapabilities()
 }

@@ -208,6 +208,13 @@ func GetProviderSpec(providerID string) ProviderSpec {
 	if id == "muse" {
 		return MuseProviderSpec()
 	}
+	// These integrations negotiate their modes with the native process. The generic
+	// placeholder must not reject a mode already offered by their runtime catalog.
+	modes := []ModeDefinition{{ID: "agent", Label: "Agent"}}
+	switch id {
+	case "fx", "hermes", "hoplite", "mistral-vibe":
+		modes = []ModeDefinition{}
+	}
 	return ProviderSpec{
 		ID:             id,
 		Label:          id,
@@ -216,7 +223,7 @@ func GetProviderSpec(providerID string) ProviderSpec {
 		DefaultArgs:    []string{"--acp"},
 		Protocol:       "acp",
 		CatalogRefresh: CatalogRefreshOnDemand,
-		Modes:          []ModeDefinition{{ID: "agent", Label: "Agent"}},
+		Modes:          modes,
 		Features:       []FeatureDefinition{},
 		Models: []sdk.CatalogModel{
 			{ID: "default", Label: id + " Default", Provider: id, IsDefault: true, IsSelectable: true},

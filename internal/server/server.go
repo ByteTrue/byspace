@@ -4914,7 +4914,7 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 			"supportsNativeSubagents":    caps.SupportsNativeSubagents,
 		},
 		"currentModeId":      modeID,
-		"availableModes":     providers.GetProviderSpec(rec.Provider).Modes,
+		"availableModes":     providers.ModesFor(rec.Provider, session),
 		"features":           s.agentFeatureDefinitions(rec),
 		"pendingPermissions": pendingPerms,
 		"persistence":        rec.Persistence,

@@ -1780,6 +1780,24 @@ func (s *ACPSession) Capabilities() sdk.AgentCapabilities {
 	}
 }
 
+// AvailableModes reports the negotiated session catalog, not the generic ACP placeholder.
+func (s *ACPSession) AvailableModes() []ModeDefinition {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.provider == "hermes" {
+		return s.hermesModesLocked()
+	}
+	modes := s.nativeModes
+	if len(modes) == 0 {
+		modes = acpOption(s.configOptions, "mode").choices
+	}
+	out := append([]ModeDefinition{}, modes...)
+	if s.provider == "mistral-vibe" {
+		decorateVibeModes(out)
+	}
+	return out
+}
+
 func (s *ACPSession) GetState(_ context.Context) (*sdk.SessionState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

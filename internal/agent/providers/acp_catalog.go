@@ -25,7 +25,7 @@ type ProviderCatalog struct {
 // FetchACPProviderCatalog starts a disposable ACP session and snapshots its negotiated catalogs.
 func FetchACPProviderCatalog(ctx context.Context, providerID string, providerConfig map[string]any, cwd string) (ProviderCatalog, error) {
 	if providerID == "hoplite" && strings.TrimSpace(cwd) == "" {
-		return ProviderCatalog{ModelsProvided: true, ModesProvided: true}, nil
+		return ProviderCatalog{Models: []sdk.CatalogModel{}, Modes: []ModeDefinition{}, ModelsProvided: true, ModesProvided: true}, nil
 	}
 	if cwd == "" {
 		home, err := os.UserHomeDir()
