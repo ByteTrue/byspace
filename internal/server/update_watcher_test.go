@@ -185,7 +185,7 @@ func loadAgent(t *testing.T, ctx context.Context, ws *websocket.Conn, agentID st
 func answerPermission(t *testing.T, ctx context.Context, ws *websocket.Conn, agentID, permissionID string) {
 	t.Helper()
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type":      "agent_permission_response",
+		"type":      "agent.permission.respond.request",
 		"agentId":   agentID,
 		"requestId": permissionID,
 		"response":  map[string]any{"behavior": "allow"},

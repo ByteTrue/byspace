@@ -1308,7 +1308,7 @@ func (s *Server) handleAgentPermissionResponse(ctx context.Context, sink frameSi
 	}
 	reject := func(problem string) {
 		_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
-			"requestId": req.RequestID, "requestType": "agent_permission_response", "error": problem,
+			"requestId": req.RequestID, "requestType": "agent.permission.respond.request", "error": problem,
 		})
 	}
 	if req.Response["behavior"] != "allow" && req.Response["behavior"] != "deny" {
@@ -1353,6 +1353,13 @@ func (s *Server) handleAgentPermissionResponse(ctx context.Context, sink frameSi
 	}
 	if err := s.store.RecordAgentInput(req.AgentID, input); err != nil {
 		slog.Warn("could not record permission decision", "agentId", req.AgentID, "error", err)
+	}
+	_ = sendSessionMsg(ctx, sink, "agent.permission.respond.response", map[string]any{
+		"agentId": req.AgentID, "requestId": req.RequestID,
+	})
+	// Native admission does not imply settlement (or that the current stage is final).
+	if admission, ok := mp.session.(interface{ PermissionResponsesAreAdmissions() bool }); ok && admission.PermissionResponsesAreAdmissions() {
+		return
 	}
 	// An accepted response need not produce a separate provider resolution event.
 	if len(mp.session.PendingPermissions()) == 0 {

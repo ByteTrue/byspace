@@ -25,7 +25,7 @@ var InboundPermission = map[string][]string{
 	"agent.skills.uninstall.request":                {"daemon.manage"},
 	"agent.timeline.list_prompts.request":           {"workspace.read"},
 	"agent.timeline.set_subscription.request":       {"workspace.read"},
-	"agent_permission_response":                     {"workspace.write"},
+	"agent.permission.respond.request":              {"workspace.write"},
 	"archive_agent_request":                         {"workspace.write"},
 	"archive_workspace_request":                     {"workspace.manage"},
 	"branch_suggestions_request":                    {"workspace.read"},

@@ -901,7 +901,7 @@ func runPermitGroupCmd(args []string, stdout io.Writer) error {
 		}
 
 		if err := sendSessionReq(ctx, ws, map[string]any{
-			"type":      "agent_permission_response",
+			"type":      "agent.permission.respond.request",
 			"agentId":   aid,
 			"requestId": reqID,
 			"response":  response,

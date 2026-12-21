@@ -2011,7 +2011,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		"schedule/update":
 		s.handleScheduleMessage(ctx, sink, base.Type, raw)
 
-	case "agent_permission_response":
+	case "agent.permission.respond.request":
 		s.handleAgentPermissionResponse(ctx, sink, raw)
 
 	case "provider.usage.list.request":

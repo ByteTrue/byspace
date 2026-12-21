@@ -7,11 +7,7 @@ import {
   submitDraftAgent,
   waitForDraftComposer,
 } from "../support/helpers/command-center-agent-controls";
-import {
-  chooseQuestionOption,
-  submitQuestionAnswers,
-  waitForQuestionPrompt,
-} from "../support/helpers/questions";
+import { chooseQuestionOption, waitForQuestionPrompt } from "../support/helpers/questions";
 import { choosePermissionAction, waitForPermissionPrompt } from "../support/helpers/permissions";
 
 test.use({
@@ -41,7 +37,12 @@ test("Muse MSP recovers questions and completion without duplicate deltas, accep
     });
     socket.on("framereceived", ({ payload }) => {
       const text = payload.toString();
-      if (text.includes("rpc_error") || text.includes("timeline") || text.includes("turn_failed"))
+      if (
+        text.includes("rpc_error") ||
+        text.includes("permission") ||
+        text.includes("timeline") ||
+        text.includes("turn_failed")
+      )
         frames.push(text);
     });
   });
@@ -58,39 +59,64 @@ test("Muse MSP recovers questions and completion without duplicate deltas, accep
     await waitForQuestionPrompt(page);
     await page.screenshot({ path: testInfo.outputPath("muse-recovered-question.png") });
     await chooseQuestionOption(page, "Blue");
-    await submitQuestionAnswers(page);
+    await chooseQuestionOption(page, "Green");
+    await page.getByTestId("question-form-primary-action").filter({ visible: true }).click();
+    await expect(
+      page.getByRole("alert").filter({ hasText: "Muse rejected this answer" }),
+    ).toBeVisible();
+    await expect(page.getByTestId("question-form-card")).toBeVisible();
+    await expect(page.getByRole("checkbox", { name: "Blue", exact: true })).toBeChecked();
+    await expect(page.getByRole("checkbox", { name: "Green", exact: true })).toBeChecked();
+    await page.screenshot({ path: testInfo.outputPath("muse-rejected-answer.png") });
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect(page.getByTestId("question-form-card")).toHaveCount(0);
     await expect(page.getByText("Muse peer received Blue", { exact: true })).toBeVisible();
     await waitForPermissionPrompt(page);
     await choosePermissionAction(page, "Allow once");
+    await expect(
+      page.getByRole("button", { name: "Approve final stage", exact: true }),
+    ).toBeEnabled();
+    await expect(page.getByText("Muse peer received Allow once", { exact: true })).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath("muse-second-stage.png") });
+    await page.getByRole("button", { name: "Approve final stage", exact: true }).click();
     await expect(page.getByText("Muse peer received Allow once", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Stop agent", exact: true })).toHaveCount(0);
     const requests = (await readFile(path.join(workspace.repoPath, "muse-peer.jsonl"), "utf8"))
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line));
-    expect(
-      requests
-        .filter((request) => request.method === "userInput/answer")
-        .map((request) => request.params),
-    ).toEqual([
-      {
+    const uuidV7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+    const answers = requests
+      .filter((request) => request.method === "userInput/answer")
+      .map((request) => request.params);
+    expect(answers).toEqual(
+      [0, 1].map(() => ({
+        commandId: expect.stringMatching(uuidV7),
         sessionId: "muse-timeline",
         userInputId: "muse-question",
-        answers: [{ questionId: "route", selectedLabel: "Blue" }],
-      },
-    ]);
-    expect(
-      requests
-        .filter((request) => request.method === "approval/decide")
-        .map((request) => request.params),
-    ).toEqual([
-      {
+        answers: [{ questionId: "route", selectedLabels: ["Blue", "Green"] }],
+      })),
+    );
+    expect(answers[0].commandId).not.toBe(answers[1].commandId);
+    const decisions = requests
+      .filter((request) => request.method === "approval/decide")
+      .map((request) => request.params);
+    expect(decisions).toEqual(
+      [0, 0, 1].map((sourceIndex) => ({
+        commandId: expect.stringMatching(uuidV7),
         sessionId: "muse-timeline",
         approvalId: "muse-approval",
         choiceId: "allow_once",
-        requirementId: { approvalId: "muse-approval", sourceIndex: 0 },
-      },
-    ]);
+        requirementId: { approvalId: "muse-approval", sourceIndex },
+      })),
+    );
+    expect(decisions[0]).toEqual(decisions[1]);
+    expect(decisions[1].commandId).not.toBe(decisions[2].commandId);
+    const resolutions = frames.filter((frame) =>
+      frame.includes('"type":"agent_permission_resolved"'),
+    );
+    expect(resolutions.filter((frame) => frame.includes("muse-question"))).toHaveLength(1);
+    expect(resolutions.filter((frame) => frame.includes("muse-approval"))).toHaveLength(1);
     expect(
       requests.filter((request) => request.method === "view/page").map((request) => request.params),
     ).toEqual([
@@ -114,7 +140,7 @@ test("Muse MSP recovers questions and completion without duplicate deltas, accep
       },
       {
         sessionId: "muse-timeline",
-        cursor: "v:muse-timeline:10",
+        cursor: "v:muse-timeline:11",
         direction: "forward",
         limit: 1000,
       },
@@ -127,6 +153,12 @@ test("Muse MSP recovers questions and completion without duplicate deltas, accep
     const composer = page
       .getByRole("textbox", { name: "Message agent...", exact: true })
       .filter({ visible: true });
+    await composer.fill("cancel");
+    await composer.press("Enter");
+    await waitForQuestionPrompt(page);
+    await page.getByTestId("question-form-dismiss").click();
+    await expect(page.getByText("Muse peer received cancellation", { exact: true })).toBeVisible();
+    await expect(page.getByTestId("question-form-card")).toHaveCount(0);
     await composer.fill("interrupt");
     await composer.press("Enter");
     await expect(page.getByText("Muse waiting for interruption", { exact: true })).toBeVisible();
@@ -144,6 +176,18 @@ test("Muse MSP recovers questions and completion without duplicate deltas, accep
       .split("\n")
       .map((line) => JSON.parse(line));
     expect(finalRequests.filter((request) => request.method === "turn/interrupt")).toHaveLength(1);
+    expect(
+      finalRequests
+        .filter((request) => request.method === "userInput/cancel")
+        .map((request) => request.params),
+    ).toEqual([
+      {
+        sessionId: "muse-timeline",
+        commandId: expect.stringMatching(uuidV7),
+        userInputId: "muse-cancel",
+        reason: "Dismissed by user",
+      },
+    ]);
     await writeFile(testInfo.outputPath("muse-peer.json"), JSON.stringify(finalRequests, null, 2));
     await writeFile(
       testInfo.outputPath("muse-events.jsonl"),

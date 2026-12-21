@@ -64,7 +64,10 @@ type musePermissionRPC struct {
 func (r *musePermissionRPC) Request(_ context.Context, method string, params any) (json.RawMessage, error) {
 	r.method = method
 	r.params, _ = params.(map[string]any)
-	return nil, r.err
+	if r.err != nil {
+		return nil, r.err
+	}
+	return json.Marshal(map[string]any{"commandId": r.params["commandId"], "status": "accepted", "terminal": false})
 }
 func (*musePermissionRPC) Close() error { return nil }
 
@@ -102,6 +105,10 @@ func TestMusePermissionResponseEscalatesAllowAndResolvesOnce(t *testing.T) {
 	if err := s.RespondToPermission("a", map[string]any{"behavior": "allow"}); err != nil {
 		t.Fatal(err)
 	}
+	if len(s.PendingPermissions()) != 1 || resolved != 0 {
+		t.Fatal("admission prematurely resolved approval")
+	}
+	s.handleNotification("approval/resolved", map[string]any{"approvalId": "a"})
 	if rpc.params["choiceId"] != "all" || rpc.params["requirementId"] != "stage-10" || len(s.PendingPermissions()) != 0 || resolved != 1 {
 		t.Fatalf("params=%#v pending=%v resolved=%d", rpc.params, s.PendingPermissions(), resolved)
 	}
@@ -135,7 +142,11 @@ func TestMuseQuestionAnswerValidationAndFailureRecovery(t *testing.T) {
 	if err := s.RespondToPermission("q", map[string]any{"behavior": "allow", "updatedInput": map[string]any{"answers": map[string]any{"color": "Blue"}}}); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]any{"sessionId": "m", "userInputId": "q", "answers": []map[string]any{{"questionId": "color", "selectedLabel": "Blue"}}}
+	if len(s.PendingPermissions()) != 1 {
+		t.Fatal("admission prematurely resolved question")
+	}
+	s.handleNotification("userInput/settled", map[string]any{"userInputId": "q"})
+	want := map[string]any{"commandId": rpc.params["commandId"], "sessionId": "m", "userInputId": "q", "answers": []map[string]any{{"questionId": "color", "selectedLabel": "Blue"}}}
 	if rpc.method != "userInput/answer" || !reflect.DeepEqual(rpc.params, want) || len(s.PendingPermissions()) != 0 {
 		t.Fatalf("browser question ID response: method=%s params=%#v pending=%v", rpc.method, rpc.params, s.PendingPermissions())
 	}
