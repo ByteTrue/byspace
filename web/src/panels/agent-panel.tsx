@@ -7,11 +7,10 @@ import { ChiefMissionPanel } from "@/chief/chief-mission-panel";
 import { isHomeWorkspace } from "@/chief/home-workspace";
 import { Alert, AlertAction, AlertDescription } from "@/ui/alert";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
-import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
 import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { TFunction } from "i18next";
-import { ArrowDownToLine, ListChevronsDownUp, SquarePen } from "lucide-react";
+import { ArrowDownToLine, ListChevronsDownUp, SquarePen, WifiOff } from "lucide-react";
 import React, {
   memo,
   type ComponentType,
@@ -63,6 +62,7 @@ import { useArchiveAgent } from "@/hooks/use-archive-agent";
 import { reconcileMissingAgentStateWithPresentAgent } from "@/panels/agent-panel-load-state";
 import {
   reconcileReconnectToastState,
+  retainReconnectToast,
   type ReconnectToastState,
 } from "@/panels/reconnect-toast-state";
 import { usePaneContext, usePaneFocus } from "@/panels/pane-context";
@@ -810,7 +810,6 @@ function ChatAgentContent({
   const streamViewRef = useRef<AgentStreamViewHandle>(null);
   const clearOnAgentBlurRef = useRef<() => void>(() => {});
   const wasPaneFocusedRef = useRef(isPaneFocused);
-  const reconnectToastPresentedRef = useRef(false);
   const initAttemptTokenRef = useRef(0);
   const routeBottomAnchorRequestRef = useRef<{
     routeKey: string;
@@ -910,13 +909,7 @@ function ChatAgentContent({
       reconnectToastStateByServerId.delete(serverId);
     }
 
-    if (!shouldPresentReconnectToast) {
-      if (reconnectToastPresentedRef.current) {
-        reconnectToastPresentedRef.current = false;
-        toastApi.dismiss(RECONNECT_TOAST_ID);
-      }
-      return;
-    }
+    if (!shouldPresentReconnectToast) return;
 
     const startedAt = getHostRuntimeConnectionStatusSince(serverId) ?? Date.now();
     const previousReconnectToastState = reconnectToastStateByServerId.get(serverId);
@@ -928,45 +921,37 @@ function ChatAgentContent({
       reconnectToastStateByServerId.set(serverId, reconnectToastState);
     }
 
-    if (reconnectToastState.presented) {
-      if (!reconnectToastPresentedRef.current) {
-        reconnectToastPresentedRef.current = true;
-        toastApi.show(t("agentPanel.states.reconnecting"), {
-          durationMs: null,
-          icon: (
-            <span
-              data-testid="agent-reconnecting-status-dot"
-              className="block size-2 rounded-full bg-amber-500"
-            />
-          ),
-          testID: "agent-reconnecting-toast",
-          id: RECONNECT_TOAST_ID,
-        });
-      }
-      return;
-    }
-
-    const delayMs = Math.max(0, startedAt + RECONNECT_TOAST_DELAY_MS - Date.now());
-    const timer = setTimeout(() => {
-      if (reconnectToastStateByServerId.get(serverId) !== reconnectToastState) {
-        return;
-      }
+    const showReconnectToast = () => {
       reconnectToastState.presented = true;
-      reconnectToastPresentedRef.current = true;
       toastApi.show(t("agentPanel.states.reconnecting"), {
+        compact: true,
         durationMs: null,
         icon: (
-          <span
-            data-testid="agent-reconnecting-status-dot"
-            className="block size-2 rounded-full bg-amber-500"
+          <WifiOff
+            aria-hidden="true"
+            data-testid="agent-reconnecting-icon"
+            className="size-4 text-status-warning"
           />
         ),
         testID: "agent-reconnecting-toast",
         id: RECONNECT_TOAST_ID,
       });
+      return retainReconnectToast(() => toastApi.dismiss(RECONNECT_TOAST_ID));
+    };
+    if (reconnectToastState.presented) return showReconnectToast();
+
+    let release: (() => void) | undefined;
+    const delayMs = Math.max(0, startedAt + RECONNECT_TOAST_DELAY_MS - Date.now());
+    const timer = setTimeout(() => {
+      if (reconnectToastStateByServerId.get(serverId) === reconnectToastState) {
+        release = showReconnectToast();
+      }
     }, delayMs);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      release?.();
+    };
   }, [connectionStatus, serverId, shouldPresentReconnectToast, toastApi, t]);
 
   const isArchivingCurrentAgent = Boolean(agentId && isArchivingAgent({ serverId, agentId }));
@@ -1416,15 +1401,14 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
         />
       </RenderProfile>
       {isPaneVisible && historySyncUi === "indicator" ? (
-        <Badge
-          variant="secondary"
+        <div
           role="status"
           data-testid="agent-timeline-loading"
-          className="pointer-events-none absolute top-2 left-1/2 z-20 -translate-x-1/2 shadow-sm"
+          className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-center gap-2 bg-linear-to-b from-background via-background/95 via-60% to-transparent pt-2 pb-5 text-sm text-muted-foreground"
         >
-          <Spinner aria-hidden="true" />
+          <Spinner aria-hidden="true" className="size-3.5" />
           {t("common.states.loading")}
-        </Badge>
+        </div>
       ) : null}
       {hasActiveComposer ? (
         <AgentTracks

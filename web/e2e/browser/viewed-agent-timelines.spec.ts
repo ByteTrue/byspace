@@ -190,6 +190,12 @@ test.describe("Viewed agent timelines", () => {
       );
       await gate.drop();
       await gate.waitForBlockedConnection();
+      await expectReconnectingToastVisible(page);
+      const reconnecting = page.getByTestId("agent-reconnecting-toast");
+      const box = await reconnecting.boundingBox();
+      expect(box!.width).toBeLessThan(200);
+      expect(box!.height).toBeLessThanOrEqual(40);
+      await page.screenshot({ path: testInfo.outputPath("reconnecting.png") });
       await commitMessage(scenario, scenario.firstAgentId, "Committed while the chat reconnects.");
       await expect(
         page.getByText("Committed while the chat reconnects.", { exact: true }),
@@ -200,6 +206,7 @@ test.describe("Viewed agent timelines", () => {
       await gate.waitForHeldTimelineResponse();
       const loading = page.getByTestId("agent-timeline-loading");
       await expect(loading).toBeVisible();
+      await expect(reconnecting).toBeHidden();
       await expect(cached).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath("reconnect-loading.png") });
       gate.releaseHeldTimelineResponses();
