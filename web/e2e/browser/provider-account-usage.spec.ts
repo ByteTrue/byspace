@@ -58,7 +58,6 @@ for (const provider of providersForDisplay) {
       await expect(page.getByText(percentage, { exact: true })).toBeVisible();
       await expect(page.getByText(/2030-01-01T/)).toBeVisible();
     }
-    await page.close({ runBeforeUnload: false });
   });
 
   test(`${provider.title} account usage keeps the last successful report after refresh failure`, async ({
@@ -93,7 +92,6 @@ for (const provider of providersForDisplay) {
       await expect(page.getByText(/Fixture .* usage refresh failed/)).toBeVisible();
     } finally {
       await connection.close();
-      await page.close({ runBeforeUnload: false });
     }
   });
 }
