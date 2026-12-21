@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -44,7 +45,7 @@ func TestCatalogSelectedLauncherHelper(t *testing.T) {
 		fmt.Println("fixture/selected-opencode")
 		os.Exit(0)
 	}
-	if !slices.Contains(os.Args, "app-server") {
+	if kind != "acp" && !slices.Contains(os.Args, "app-server") {
 		os.Exit(6)
 	}
 	scanner := bufio.NewScanner(os.Stdin)
@@ -60,6 +61,17 @@ func TestCatalogSelectedLauncherHelper(t *testing.T) {
 		switch request.Method {
 		case "initialize":
 			result = map[string]any{"userAgent": "codex-fixture"}
+			if kind == "acp" {
+				result = map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{}}
+			}
+		case "session/new":
+			result = map[string]any{
+				"sessionId": "selected-acp",
+				"models": map[string]any{
+					"currentModelId":  "selected-acp-model",
+					"availableModels": []any{map[string]any{"modelId": "selected-acp-model", "name": "Selected ACP"}},
+				},
+			}
 		case "model/list":
 			result = map[string]any{"data": []any{map[string]any{"id": "selected-codex", "displayName": "Fixture"}}}
 		default:
@@ -86,6 +98,44 @@ func catalogSelectedLauncherConfig(t *testing.T, kind string) (string, map[strin
 			"CLAUDE_CONFIG_DIR":             cwd,
 			"ANTHROPIC_BASE_URL":            "",
 		},
+	}
+}
+
+func TestExplicitACPPiAvailabilityUsesConfiguredLauncher(t *testing.T) {
+	cwd, config := catalogSelectedLauncherConfig(t, "acp")
+	t.Setenv("PI_COMMAND", "")
+	t.Setenv("PI_ACP_PI_COMMAND", "")
+	srv := newProviderCatalogCacheServer(t.TempDir())
+	srv.piCommand = filepath.Join(cwd, "must-not-launch-native-pi")
+	t.Cleanup(srv.closeProviderAvailability)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	result := srv.getProviderAvailability(ctx, "pi", map[string]any{"pi": config}, 0, 0)
+	if !result.Available || result.Error != nil {
+		t.Fatalf("explicit ACP availability = %#v", result)
+	}
+}
+
+func TestCatalogDiscoversExplicitACPBuiltin(t *testing.T) {
+	for _, id := range []string{"opencode", "claude", "codex", "pi"} {
+		t.Run(id, func(t *testing.T) {
+			cwd, config := catalogSelectedLauncherConfig(t, "acp")
+			t.Setenv(strings.ToUpper(id)+"_COMMAND", "")
+			srv := newProviderCatalogCacheServer(t.TempDir())
+			cfg := map[string]any{"providers": map[string]any{id: config}}
+			srv.store.SaveDaemonConfig(cfg)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			catalog := srv.buildProviderCatalogFor(ctx, cfg, cwd, []string{id})
+			if len(catalog.entries) != 1 {
+				t.Fatalf("catalog entries = %#v", catalog.entries)
+			}
+			entry := catalog.entries[0]
+			models, _ := entry["models"].([]sdk.CatalogModel)
+			if entry["status"] != "ready" || len(models) != 1 || models[0].ID != "selected-acp-model" || models[0].Provider != id {
+				t.Fatalf("explicit ACP catalog = %#v", entry)
+			}
+		})
 	}
 }
 

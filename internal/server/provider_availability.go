@@ -83,7 +83,7 @@ func (s *Server) getProviderAvailability(ctx context.Context, id string, config 
 		return unavailable(fmt.Errorf("provider %s is disabled", id))
 	}
 	launch := providers.LaunchConfig{Provider: id, ProviderConfig: cfg, Env: providers.ProviderEnvironment(os.Environ(), cfg)}
-	if id == "pi" {
+	if id == "pi" && providers.ResolveProviderSpecWithConfig(id, cfg).Protocol == "pi-rpc" {
 		launch.CommandOverride = s.piCommand
 	}
 	spec, command, argv := providers.ProviderCommandForLaunch(launch)

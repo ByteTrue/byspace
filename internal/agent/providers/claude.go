@@ -118,7 +118,9 @@ func claudeResumeID(handle string) string {
 // only way the daemon's settings reach Claude, and a dropped flag is invisible at runtime — the
 // agent simply runs with Claude's defaults.
 func claudeLaunchArgs(cfg LaunchConfig) []string {
-	args := []string{
+	command := configCommandArgv(cfg.ProviderConfig)
+	args := append([]string(nil), command[min(1, len(command)):]...)
+	args = append(args,
 		"-p",
 		"--output-format", "stream-json",
 		"--input-format", "stream-json",
@@ -129,7 +131,7 @@ func claudeLaunchArgs(cfg LaunchConfig) []string {
 		// Enable the control operation, not bypass mode: the selected mode and
 		// policy settings still decide whether Claude accepts a later change.
 		"--allow-dangerously-skip-permissions",
-	}
+	)
 	if cfg.Model != "" && cfg.Model != "default" {
 		args = append(args, "--model", cfg.Model)
 	}
@@ -202,9 +204,6 @@ func claudeLaunchArgs(cfg LaunchConfig) []string {
 		if encoded, err := json.Marshal(settings); err == nil {
 			args = append(args, "--settings", string(encoded))
 		}
-	}
-	if command := configCommandArgv(cfg.ProviderConfig); len(command) > 1 {
-		args = append(append([]string(nil), command[1:]...), args...)
 	}
 	return args
 }
