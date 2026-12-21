@@ -113,6 +113,7 @@ type ACPSession struct {
 	waitDone                     chan struct{}
 	currentTitle                 string
 	lastActivityAt               string
+	agy                          *agySubagents
 }
 
 // ACPStartupStage identifies the startup operation that failed.
@@ -241,6 +242,7 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 		// Replay belongs to the existing native session, so its id must be set before updates arrive.
 		s.mu.Lock()
 		s.sessionID = cfg.SessionHandle
+		s.initAGYSubagents(cfg, args, cmd.Env)
 		s.mu.Unlock()
 		res, err := s.rpcCall(ctx, method, map[string]any{
 			"sessionId":  cfg.SessionHandle,
@@ -270,6 +272,7 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 		}
 		s.mu.Lock()
 		s.sessionID = sid
+		s.initAGYSubagents(cfg, args, cmd.Env)
 		s.mu.Unlock()
 		s.applyACPSessionCatalog(res)
 	}
@@ -311,6 +314,7 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 		}
 	}
 
+	s.readyAGYSubagents()
 	return s, nil
 }
 
@@ -544,6 +548,9 @@ func (s *ACPSession) readLoop(stdout io.Reader) {
 	s.closed = true
 	s.clearPermissionsLocked()
 	s.status = "closed"
+	if s.agy != nil {
+		s.agy.close()
+	}
 	s.activeTurnID = ""
 	if !alreadyClosed {
 		s.lastError = exitErr.Error()
@@ -563,7 +570,13 @@ func (s *ACPSession) readLoop(stdout io.Reader) {
 	if !alreadyClosed {
 		subs = s.copySubscribersLocked()
 	}
-	s.mu.Unlock()
+	if s.agy != nil {
+		events := s.agy.takeEvents()
+		s.mu.Unlock()
+		s.deliverEvents(subs, events)
+	} else {
+		s.mu.Unlock()
+	}
 	if len(subs) > 0 {
 		s.deliverEvents(subs, []map[string]any{{"type": "process_exit", "error": exitErr.Error()}})
 	}
@@ -795,6 +808,11 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 		previousStatus := item.Status
 		s.mergeACPToolSnapshot(&item, upd)
 		s.timeline[idx].Item = item
+		if s.agy != nil {
+			s.agy.tool(item, upd)
+			item = s.timeline[idx].Item
+			extraEvents = append(extraEvents, s.agy.takeEvents()...)
+		}
 		visible := s.sentItemLocked(idx)
 		if s.frames.AddToolCall(idx, item, s.activeTurnID, visible) {
 			extraEvents = append(extraEvents, s.flushFramesLocked()...)
@@ -1396,7 +1414,17 @@ func (s *ACPSession) finishPromptForID(expectedTurnID string, err error) {
 		s.mu.Unlock()
 		return
 	}
+	if s.agy != nil {
+		outcome := "completed"
+		if err != nil {
+			outcome = "failed"
+		}
+		s.agy.turnEnd(outcome)
+	}
 	tail := append(s.flushFramesLocked(), resolved...)
+	if s.agy != nil {
+		tail = append(tail, s.agy.takeEvents()...)
+	}
 	hadText := s.activeTextIdx >= 0
 	finishedTurnID := s.activeTurnID
 	if err != nil {
@@ -1579,7 +1607,13 @@ func (s *ACPSession) finishCancellationLocked(reason string) []map[string]any {
 	for _, index := range failRunningToolCalls(s.timeline, reason) {
 		s.frames.AddToolCall(index, s.timeline[index].Item, turnID, nil)
 	}
+	if s.agy != nil {
+		s.agy.turnEnd("canceled")
+	}
 	events := append(s.flushFramesLocked(), resolved...)
+	if s.agy != nil {
+		events = append(events, s.agy.takeEvents()...)
+	}
 	s.status = "idle"
 	s.activeTurnID = ""
 	s.activeTextIdx = -1
@@ -1625,6 +1659,7 @@ func (s *ACPSession) Capabilities() sdk.AgentCapabilities {
 		SupportsMcpServers: true, SupportsReasoningStream: true, SupportsToolInvocations: true,
 		CanCancel: true, CanSelectModel: modelConfig, CanSelectThinking: thinkingConfig,
 		SupportsImages: acpSupportsImages(s.agentCapabilities), SupportsAttachments: true,
+		SupportsNativeSubagents: s.agy != nil,
 	}
 }
 
@@ -2055,14 +2090,6 @@ func acpPermissionOutcome(request, resp map[string]any) (map[string]any, error) 
 	return outcome, nil
 }
 
-func (s *ACPSession) ListSubagents(_ string) []sdk.SubagentDescriptor {
-	return []sdk.SubagentDescriptor{}
-}
-
-func (s *ACPSession) GetSubagent(_, _ string) (sdk.SubagentDescriptor, bool) {
-	return sdk.SubagentDescriptor{}, false
-}
-
 func (s *ACPSession) OnEvent(fn func(map[string]any)) func() {
 	s.mu.Lock()
 	id := s.nextSubID
@@ -2196,6 +2223,10 @@ func (s *ACPSession) Close() error {
 	s.clearPermissionsLocked()
 	s.status = "closed"
 	frames := s.finishCancellationLocked("Session closed")
+	if s.agy != nil {
+		s.agy.close()
+		frames = append(frames, s.agy.takeEvents()...)
+	}
 	s.frames.Stop()
 	subs := s.copySubscribersLocked()
 	s.eventSubscribers = make(map[int]func(map[string]any))
