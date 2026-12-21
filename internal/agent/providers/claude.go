@@ -118,7 +118,7 @@ func claudeResumeID(handle string) string {
 // only way the daemon's settings reach Claude, and a dropped flag is invisible at runtime — the
 // agent simply runs with Claude's defaults.
 func claudeLaunchArgs(cfg LaunchConfig) []string {
-	command := configCommandArgv(cfg.ProviderConfig)
+	command, _ := configCommandArgv(cfg.ProviderConfig)
 	args := append([]string(nil), command[min(1, len(command)):]...)
 	args = append(args,
 		"-p",
@@ -251,13 +251,16 @@ func providerDisallowedTools(providerConfig map[string]any) []string {
 
 // StartClaudeSession launches a Claude Code stream-json subprocess.
 func StartClaudeSession(cfg LaunchConfig, cmdOverride string) (*ClaudeSession, error) {
+	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
+		return nil, err
+	}
 	bin := strings.TrimSpace(cmdOverride)
 	if bin == "" {
 		bin = "claude"
 	}
 	cfg.Env = launchEnvironment(cfg)
 	args := claudeLaunchArgs(cfg)
-	command := configCommandArgv(cfg.ProviderConfig)
+	command, _ := configCommandArgv(cfg.ProviderConfig)
 	version := probeClaudeCodeVersion(context.Background(), bin, command[min(1, len(command)):], cfg.Cwd, cfg.Env)
 	if claudeCodeVersionAtLeast(version, "2.1.284") {
 		options := make(map[string]any, len(cfg.ProviderOptions)+1)

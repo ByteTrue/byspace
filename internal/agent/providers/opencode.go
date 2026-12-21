@@ -84,6 +84,10 @@ func StartOpenCodeSession(cfg LaunchConfig, cmdOverride string) (ManagedSession,
 }
 
 func startOpenCodeSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs []string) (ManagedSession, error) {
+	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
+		return nil, err
+	}
+	cfg.Env = launchEnvironment(cfg)
 	urlOverride := strings.TrimSpace(openCodeCatalogEnv(cfg.Env, "OPENCODE_SERVER_URL"))
 	if strings.HasPrefix(cmdOverride, "http://") || strings.HasPrefix(cmdOverride, "https://") {
 		urlOverride = cmdOverride

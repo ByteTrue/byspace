@@ -78,7 +78,10 @@ func providerCatalogLaunch(id string, config map[string]any, piCommandOverride s
 
 func providerCatalogRuntimeCommand(id string, config map[string]any, piCommandOverride string) string {
 	launch := providerCatalogLaunch(id, config, piCommandOverride)
-	spec, command, _ := providers.ProviderCommandForLaunch(launch)
+	spec, command, _, err := providers.ProviderCommandForLaunch(launch)
+	if err != nil {
+		return ""
+	}
 	if spec.Protocol == "opencode-http" {
 		command = strings.TrimSuffix(command, " acp")
 	}
@@ -86,7 +89,10 @@ func providerCatalogRuntimeCommand(id string, config map[string]any, piCommandOv
 }
 
 func providerLaunchIdentity(launch providers.LaunchConfig) string {
-	spec, command, argv := providers.ProviderCommandForLaunch(launch)
+	spec, command, argv, err := providers.ProviderCommandForLaunch(launch)
+	if err != nil {
+		return "invalid:" + err.Error()
+	}
 	env := launch.Env
 	if env == nil {
 		env = providers.ProviderEnvironment(os.Environ(), launch.ProviderConfig)

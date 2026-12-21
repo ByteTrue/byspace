@@ -81,6 +81,9 @@ func (s *Server) getProviderAvailability(ctx context.Context, id string, config 
 		return unavailable(fmt.Errorf("provider %s is disabled", id))
 	}
 	launch := providerCatalogLaunch(id, cfg, s.piCommand)
+	if _, _, _, err := providers.ProviderCommandForLaunch(launch); err != nil {
+		return unavailable(err)
+	}
 	identity := providerLaunchIdentity(launch)
 	state := &s.providerAvailability
 	state.mu.Lock()

@@ -52,12 +52,13 @@ type ManagedSession interface {
 
 // ModeDefinition describes a selectable provider mode (e.g. plan, default, auto, build).
 type ModeDefinition struct {
-	ID           string `json:"id"`
-	Label        string `json:"label"`
-	Description  string `json:"description,omitempty"`
-	Icon         string `json:"icon,omitempty"`
-	ColorTier    string `json:"colorTier,omitempty"`
-	IsUnattended bool   `json:"isUnattended,omitempty"`
+	ID             string `json:"id"`
+	Label          string `json:"label"`
+	Description    string `json:"description,omitempty"`
+	Icon           string `json:"icon,omitempty"`
+	ColorTier      string `json:"colorTier,omitempty"`
+	PermissionTier string `json:"permissionTier,omitempty"`
+	IsUnattended   bool   `json:"isUnattended,omitempty"`
 }
 
 // FeatureDefinition describes a provider toggle/select feature.
@@ -208,6 +209,9 @@ func GetProviderSpec(providerID string) ProviderSpec {
 	if id == "muse" {
 		return MuseProviderSpec()
 	}
+	if isAntigravity(id) {
+		return agyProviderSpec(id)
+	}
 	return genericACPProviderSpec(id)
 }
 
@@ -230,7 +234,10 @@ func genericACPProviderSpec(id string) ProviderSpec {
 
 // isProviderLaunchAvailable checks presence without executing a launcher before discovery.
 func isProviderLaunchAvailable(cfg LaunchConfig) bool {
-	spec, command, _ := ProviderCommandForLaunch(cfg)
+	spec, command, _, err := ProviderCommandForLaunch(cfg)
+	if err != nil {
+		return false
+	}
 	if spec.Protocol == "opencode-http" {
 		if strings.HasPrefix(command, "http://") || strings.HasPrefix(command, "https://") {
 			return true
@@ -328,7 +335,11 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		if spec.Protocol == "pi-rpc" && spec.ID == "pi" {
 			launch.CommandOverride = piCommandOverride
 		}
-		if enabled && available(launch) {
+		_, _, commandErr := ProviderSpecForLaunch(spec.ID, override)
+		if commandErr != nil {
+			status = "error"
+			providerErr = commandErr.Error()
+		} else if enabled && available(launch) {
 			status = "ready"
 			if spec.Protocol == "claude-stream" {
 				// Local settings are available before runtime discovery. Once probing is requested,
@@ -398,7 +409,7 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			status = "ready"
 		}
 		override, _ := customProviders[spec.ID].(map[string]any)
-		entries = append(entries, withShownModels(withCatalog(map[string]any{
+		entry := map[string]any{
 			"provider":    spec.ID,
 			"label":       spec.Label,
 			"status":      status,
@@ -406,7 +417,12 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			"source":      "builtin",
 			"fetchedAt":   now,
 			"description": spec.Description,
-		}, spec.Models, spec.Modes), override))
+		}
+		if _, _, err := ProviderSpecForLaunch(spec.ID, override); err != nil {
+			entry["status"] = "error"
+			entry["error"] = err.Error()
+		}
+		entries = append(entries, withShownModels(withCatalog(entry, spec.Models, spec.Modes), override))
 	}
 
 	// Append user-added custom/plugin providers (e.g. Cursor, Kimi, Kiro, Trae, Z.AI, etc.)
@@ -440,12 +456,16 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		// only `enabled` made a provider whose CLI had been removed look usable until the first message failed —
 		// and the picker offered it as a choice.
 		status := "ready"
-		if !enabled {
+		providerErr := ""
+		_, _, commandErr := ProviderSpecForLaunch(id, cfgMap)
+		if commandErr != nil {
+			status = "error"
+			providerErr = commandErr.Error()
+		} else if !enabled {
 			status = "unavailable"
 		} else if !available(LaunchConfig{Provider: id, ProviderConfig: cfgMap}) {
 			status = "unavailable"
 		}
-		providerErr := ""
 		if status == "ready" && spec.Protocol == "claude-stream" {
 			runtimeModels = claudeModels(cfgMap)
 		}
@@ -595,8 +615,11 @@ func piExtensionOptionsFor(cfg LaunchConfig) pi.ExtensionOptions {
 
 // ProviderCommandForLaunch selects the configured command without starting a process.
 // Cache identity uses this too, including while holding the catalog lock.
-func ProviderCommandForLaunch(cfg LaunchConfig) (ProviderSpec, string, []string) {
-	spec, argv := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig)
+func ProviderCommandForLaunch(cfg LaunchConfig) (ProviderSpec, string, []string, error) {
+	spec, argv, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig)
+	if err != nil {
+		return spec, "", nil, err
+	}
 	cmd := strings.TrimSpace(cfg.CommandOverride)
 	if cmd == "" {
 		envKey := strings.ToUpper(strings.ReplaceAll(spec.ID, "-", "_")) + "_COMMAND"
@@ -614,16 +637,19 @@ func ProviderCommandForLaunch(cfg LaunchConfig) (ProviderSpec, string, []string)
 	if cmd == "" {
 		cmd = spec.Binary
 	}
-	return spec, cmd, argv
+	return spec, cmd, argv, nil
 }
 
 // ResolveProviderLaunch applies the same executable resolution as session launch.
-func ResolveProviderLaunch(cfg LaunchConfig) (ProviderSpec, string, []string) {
+func ResolveProviderLaunch(cfg LaunchConfig) (ProviderSpec, string, []string, error) {
 	return resolveProviderLaunch(cfg)
 }
 
-func resolveProviderLaunch(cfg LaunchConfig) (ProviderSpec, string, []string) {
-	spec, cmd, argv := ProviderCommandForLaunch(cfg)
+func resolveProviderLaunch(cfg LaunchConfig) (ProviderSpec, string, []string, error) {
+	spec, cmd, argv, err := ProviderCommandForLaunch(cfg)
+	if err != nil {
+		return spec, "", nil, err
+	}
 	if cmd != "" {
 		resolveCommand := cmd
 		if spec.Protocol == "opencode-http" && strings.HasSuffix(cmd, " acp") {
@@ -640,13 +666,16 @@ func resolveProviderLaunch(cfg LaunchConfig) (ProviderSpec, string, []string) {
 			cmd = resolved
 		}
 	}
-	return spec, cmd, argv
+	return spec, cmd, argv, nil
 }
 
 // PiCatalogLaunch uses the same interpreter, script and flags as a normal Pi session.
-func PiCatalogLaunch(cfg LaunchConfig) pi.LaunchOptions {
-	_, command, argv := resolveProviderLaunch(cfg)
-	return pi.LaunchOptions{Command: command, Args: argv[min(1, len(argv)):], Cwd: cfg.Cwd, Env: cfg.Env}
+func PiCatalogLaunch(cfg LaunchConfig) (pi.LaunchOptions, error) {
+	_, command, argv, err := resolveProviderLaunch(cfg)
+	if err != nil {
+		return pi.LaunchOptions{}, err
+	}
+	return pi.LaunchOptions{Command: command, Args: argv[min(1, len(argv)):], Cwd: cfg.Cwd, Env: cfg.Env}, nil
 }
 
 func MuseProviderSpec() ProviderSpec {
@@ -671,21 +700,26 @@ func OMPProviderSpec() ProviderSpec {
 // StartProviderSession launches the appropriate host session for any built-in or custom provider.
 func StartProviderSession(cfg LaunchConfig) (ManagedSession, error) {
 	cfg.Env = launchEnvironment(cfg)
+	spec, cmd, argv, err := ProviderCommandForLaunch(cfg)
+	if err != nil {
+		return nil, err
+	}
 	// Fail closed before anything is resolved or spawned: a session that must not touch the
 	// workspace cannot run on a protocol with no way to enforce that.
 	if cfg.DisableTools {
-		spec, _ := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig)
 		if spec.Protocol != "pi-rpc" {
 			return nil, fmt.Errorf("provider %q cannot start a session with every tool disabled: only pi can enforce it", spec.ID)
 		}
 	}
 	if cfg.ToolPolicy != nil {
-		spec, _ := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig)
 		if spec.Protocol != "pi-rpc" {
 			return nil, fmt.Errorf("provider %q cannot start a session under a tool policy: only pi can enforce it", spec.ID)
 		}
 	}
-	spec, cmd, argv := resolveProviderLaunch(cfg)
+	spec, cmd, argv, err = resolveProviderLaunch(cfg)
+	if err != nil {
+		return nil, err
+	}
 	// A profile's command may name an interpreter plus the script to run. Dropping the tail started
 	// the interpreter with the provider's flags instead of the program the user configured.
 	var providerArgs []string

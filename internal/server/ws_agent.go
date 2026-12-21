@@ -40,7 +40,10 @@ func (s *Server) probePiLaunch(ctx context.Context, cfg providers.LaunchConfig) 
 	if cfg.ProviderConfig["enabled"] == false {
 		return nil
 	}
-	opts := providers.PiCatalogLaunch(cfg)
+	opts, err := providers.PiCatalogLaunch(cfg)
+	if err != nil {
+		return nil
+	}
 	launch := providerLaunchIdentity(cfg)
 	cwd := opts.Cwd
 	s.mu.Lock()

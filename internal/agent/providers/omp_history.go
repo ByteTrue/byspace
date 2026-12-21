@@ -285,6 +285,9 @@ func mapOMPChildMessages(messages []any) []sdk.TimelineEntry {
 // ListOMPProviderSessions resolves the user's OMP session directory and reads it without launching
 // an interactive provider process. OMP_HOME is the agent configuration root, which contains agent/sessions.
 func ListOMPProviderSessions(cfg LaunchConfig, cwd string, limit int) ([]sdk.ImportableSession, error) {
+	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
+		return nil, err
+	}
 	root := ompEnvValue(cfg.Env, "OMP_HOME")
 	if root == "" {
 		root = os.Getenv("OMP_HOME")

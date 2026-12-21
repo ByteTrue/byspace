@@ -23,7 +23,10 @@ func setNativeArchiveState(ctx context.Context, cfg LaunchConfig, archived bool)
 	if strings.TrimSpace(cfg.SessionHandle) == "" {
 		return false, nil
 	}
-	spec, command, argv := resolveProviderLaunch(cfg)
+	spec, command, argv, err := resolveProviderLaunch(cfg)
+	if err != nil {
+		return false, err
+	}
 	var commandArgs []string
 	if len(argv) > 1 {
 		commandArgs = append([]string{}, argv[1:]...)

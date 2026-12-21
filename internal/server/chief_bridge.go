@@ -426,7 +426,7 @@ func (b *chiefBridge) resolveMainAgent() (*store.AgentRecord, bool, error) {
 
 func (b *chiefBridge) resolveChiefProvider(provider string) string {
 	provider = chief.NormalizeProvider(provider)
-	spec, _ := providers.ProviderSpecForLaunch(provider, b.srv.providerConfigFor(provider))
+	spec := providers.ResolveProviderSpecWithConfig(provider, b.srv.providerConfigFor(provider))
 	if spec.Protocol == "pi-rpc" || spec.Protocol == "opencode-http" {
 		return provider
 	}
@@ -435,7 +435,7 @@ func (b *chiefBridge) resolveChiefProvider(provider string) string {
 
 func (b *chiefBridge) chiefModeForProvider(provider, modeID string) string {
 	modeID = strings.TrimSpace(modeID)
-	spec, _ := providers.ProviderSpecForLaunch(provider, b.srv.providerConfigFor(provider))
+	spec := providers.ResolveProviderSpecWithConfig(provider, b.srv.providerConfigFor(provider))
 	if spec.Protocol != "opencode-http" {
 		return modeID
 	}

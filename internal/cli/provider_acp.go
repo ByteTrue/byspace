@@ -14,6 +14,7 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/home"
+	"github.com/ByteTrue/byspace/internal/providercommand"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -87,10 +88,8 @@ func runProviderAddCmd(args []string, stdout io.Writer) error {
 	if len(argv) == 0 {
 		return errors.New("provider launch argv cannot be empty; put it after --")
 	}
-	for _, arg := range argv {
-		if strings.TrimSpace(arg) == "" {
-			return errors.New("provider launch argv cannot contain empty arguments")
-		}
+	if _, err := providercommand.Parse(argv); err != nil {
+		return fmt.Errorf("providers.%s.%w", *id, err)
 	}
 	entry := map[string]any{"extends": "acp", "label": *label, "command": argv}
 	resolvedHome, err := home.Resolve("")

@@ -163,19 +163,32 @@ func TestScopedLaunchResolvesOnlyConfiguredPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", t.TempDir())
-	_, got, _ := ResolveProviderLaunch(LaunchConfig{
+	_, got, _, err := ResolveProviderLaunch(LaunchConfig{
 		Provider: "scoped-fixture", ProviderConfig: map[string]any{"command": []any{name}},
 		Env: []string{"PATH=" + dir},
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if got != command {
 		t.Fatalf("resolved %q, want configured PATH %q", got, command)
 	}
 }
 
+func TestScopedEmptyEnvironmentProcess(t *testing.T) {
+	if !slices.Contains(os.Args, "scoped-empty-environment") {
+		return
+	}
+	if _, ok := os.LookupEnv("SCOPED_VALUE"); ok {
+		t.Fatal("empty environment inherited a configured or ambient value")
+	}
+}
+
 func TestScopedAvailabilityExplicitEmptyEnvironment(t *testing.T) {
 	config, log := scopedLaunchConfig(t)
-	if err := CheckLaunchAvailability(t.Context(), LaunchConfig{Provider: "claude", ProviderConfig: config, Env: []string{}}); err == nil {
-		t.Fatal("empty environment inherited ambient helper state")
+	config["command"] = []any{mustTestExecutable(t), "-test.run=^TestScopedEmptyEnvironmentProcess$", "--", "scoped-empty-environment"}
+	if err := CheckLaunchAvailability(t.Context(), LaunchConfig{Provider: "claude", ProviderConfig: config, Env: []string{}}); err != nil {
+		t.Fatalf("explicit empty environment: %v", err)
 	}
 	if data, err := os.ReadFile(log); !os.IsNotExist(err) {
 		t.Fatalf("empty environment inherited ambient log: %s (%v)", data, err)
@@ -206,6 +219,38 @@ func TestScopedOpenCodeExternalCatalogFailureDoesNotLaunch(t *testing.T) {
 	if data, err := os.ReadFile(log); !os.IsNotExist(err) {
 		t.Fatalf("external server failure launched local CLI: %s (%v)", data, err)
 	}
+}
+
+func TestScopedMalformedInheritedCommandNeverFallsBack(t *testing.T) {
+	base, log := scopedLaunchConfig(t)
+	exe := mustTestExecutable(t)
+	base["command"] = []any{exe, "scoped-prefix", 7}
+	base["enabled"] = false
+	configs := EffectiveProviderConfigs(map[string]any{
+		"claude":           base,
+		"scoped-inherited": map[string]any{"extends": "claude"},
+		"scoped-repaired":  map[string]any{"extends": "claude", "command": []any{exe, "scoped-prefix"}},
+	})
+	for _, id := range []string{"claude", "scoped-inherited"} {
+		cfg := LaunchConfig{Provider: id, ProviderConfig: configs[id].(map[string]any), CommandOverride: exe}
+		if _, _, _, err := ResolveProviderLaunch(cfg); err == nil {
+			t.Fatalf("%s accepted a malformed inherited command", id)
+		}
+		if err := CheckLaunchAvailability(t.Context(), cfg); err == nil {
+			t.Fatalf("%s probed an override instead of rejecting malformed argv", id)
+		}
+	}
+	if data, err := os.ReadFile(log); !os.IsNotExist(err) {
+		t.Fatalf("malformed command launched: %s (%v)", data, err)
+	}
+	repaired := configs["scoped-repaired"].(map[string]any)
+	if repaired["enabled"] == false {
+		t.Fatal("derived override inherited disabled state")
+	}
+	if err := CheckLaunchAvailability(t.Context(), LaunchConfig{Provider: "scoped-repaired", ProviderConfig: repaired}); err != nil {
+		t.Fatalf("valid derived command did not replace malformed base: %v", err)
+	}
+	requireSingleScopedLaunch(t, log, "--version")
 }
 
 func TestScopedAvailabilityUsesPrefixAndEnvironment(t *testing.T) {

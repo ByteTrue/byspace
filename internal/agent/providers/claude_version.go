@@ -16,7 +16,10 @@ var claudeVersionPattern = regexp.MustCompile(`\b(\d+)\.(\d+)\.(\d+)\b`)
 // An unknown version omits manifest entries that require a known newer CLI.
 func ProbeClaudeCodeVersion(ctx context.Context, providerConfig map[string]any) string {
 	cfg := LaunchConfig{Provider: "claude", ProviderConfig: providerConfig}
-	_, command, argv := ProviderCommandForLaunch(cfg)
+	_, command, argv, err := ProviderCommandForLaunch(cfg)
+	if err != nil {
+		return ""
+	}
 	return probeClaudeCodeVersion(ctx, command, argv[min(1, len(argv)):], "", launchEnvironment(cfg))
 }
 

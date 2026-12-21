@@ -25,7 +25,13 @@ func BuildProviderDiagnostic(ctx context.Context, providerID, piCommandOverride 
 	if id == "pi" && ResolveProviderSpecWithConfig(id, cfg).Protocol == "pi-rpc" {
 		launch.CommandOverride = piCommandOverride
 	}
-	spec, command, argv := ProviderCommandForLaunch(launch)
+	spec, command, argv, err := ProviderCommandForLaunch(launch)
+	if err != nil {
+		return err.Error()
+	}
+	if isAntigravity(id) {
+		return agyDiagnostic(ctx, id, cfg)
+	}
 	lines := []string{spec.Label + " (" + id + ")", "  Command: " + command}
 	if cfg["enabled"] == false {
 		return strings.Join(append(lines, "  Version: not run (provider disabled)"), "\n")

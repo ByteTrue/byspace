@@ -108,7 +108,10 @@ func (s *Server) buildProviderCatalogFor(ctx context.Context, cfg map[string]any
 
 func (s *Server) discoveredProviderCatalog(ctx context.Context, providerID, cwd string) providers.ProviderCatalog {
 	config := s.providerConfigFor(providerID)
-	spec, _ := providers.ProviderSpecForLaunch(providerID, config)
+	spec, _, err := providers.ProviderSpecForLaunch(providerID, config)
+	if err != nil {
+		return providers.ProviderCatalog{Error: err.Error()}
+	}
 	switch spec.Protocol {
 	case "omp-rpc":
 		return providers.ProbeOMPCatalog(ctx, providers.LaunchConfig{Provider: providerID, Cwd: cwd, Env: s.agentEnv(store.AgentRecord{Provider: providerID}), ProviderConfig: config})
@@ -135,7 +138,10 @@ func (s *Server) discoveredProviderCatalog(ctx context.Context, providerID, cwd 
 
 func (s *Server) discoveredClaudeModels(ctx context.Context, providerID string) providers.ProviderCatalog {
 	config := s.providerConfigFor(providerID)
-	_, command, argv := providers.ProviderCommandForLaunch(providers.LaunchConfig{Provider: providerID, ProviderConfig: config})
+	_, command, argv, err := providers.ProviderCommandForLaunch(providers.LaunchConfig{Provider: providerID, ProviderConfig: config})
+	if err != nil {
+		return providers.ProviderCatalog{Error: err.Error()}
+	}
 	launchConfig := make(map[string]any, len(config)+1)
 	for key, value := range config {
 		launchConfig[key] = value
@@ -159,7 +165,10 @@ func (s *Server) probeOpenCodeCatalog(ctx context.Context, cwd string) providers
 }
 
 func (s *Server) probeOpenCodeCatalogFor(ctx context.Context, providerID string, config map[string]any, cwd string) providers.ProviderCatalog {
-	_, command, argv := providers.ProviderCommandForLaunch(providers.LaunchConfig{Provider: providerID, ProviderConfig: config, Env: s.agentEnv(store.AgentRecord{Provider: providerID})})
+	_, command, argv, err := providers.ProviderCommandForLaunch(providers.LaunchConfig{Provider: providerID, ProviderConfig: config, Env: s.agentEnv(store.AgentRecord{Provider: providerID})})
+	if err != nil {
+		return providers.ProviderCatalog{Error: err.Error()}
+	}
 	return providers.ProbeOpenCodeCatalog(ctx, s.homeDir, command, argv[min(1, len(argv)):], cwd, s.agentEnv(store.AgentRecord{Provider: providerID}))
 }
 
@@ -168,7 +177,7 @@ func (s *Server) probeOpenCodeCatalogFor(ctx context.Context, providerID string,
 func (s *Server) discoveredModels(ctx context.Context, providerID, cwd string) []sdk.CatalogModel {
 	config := s.providerConfigFor(providerID)
 	launch := providers.LaunchConfig{Provider: providerID, ProviderConfig: config, Cwd: cwd, Env: s.agentEnv(store.AgentRecord{Provider: providerID})}
-	spec, _ := providers.ProviderSpecForLaunch(providerID, config)
+	spec := providers.ResolveProviderSpecWithConfig(providerID, config)
 	switch spec.Protocol {
 	case "pi-rpc":
 		if providerID == "pi" {
@@ -176,7 +185,10 @@ func (s *Server) discoveredModels(ctx context.Context, providerID, cwd string) [
 		}
 		return s.probePiLaunch(ctx, launch)
 	case "codex-rpc":
-		_, command, argv := providers.ResolveProviderLaunch(launch)
+		_, command, argv, err := providers.ResolveProviderLaunch(launch)
+		if err != nil {
+			return nil
+		}
 		models, err := providers.ProbeCodexModels(ctx, command, cwd, launch.Env, argv[min(1, len(argv)):]...)
 		if err != nil {
 			return nil
@@ -812,7 +824,7 @@ func (s *Server) backgroundProviderCatalogIDs(catalog *providerCatalog, cfg map[
 			continue
 		}
 		providerConfig, _ := configured[id].(map[string]any)
-		spec, _ := providers.ProviderSpecForLaunch(id, providerConfig)
+		spec := providers.ResolveProviderSpecWithConfig(id, providerConfig)
 		if spec.CatalogRefreshPolicy() == providers.CatalogRefreshOnDemand {
 			continue
 		}

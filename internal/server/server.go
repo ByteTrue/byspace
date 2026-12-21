@@ -3788,7 +3788,7 @@ func (s *Server) chiefDreamToolPolicy(rec store.AgentRecord) *pi.ToolPolicy {
 	if rec.Labels[agentlabels.ChiefDreamSessionLabel] != "true" {
 		return nil
 	}
-	spec, _ := providers.ProviderSpecForLaunch(rec.Provider, s.providerConfigFor(rec.Provider))
+	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, s.providerConfigFor(rec.Provider))
 	if spec.Protocol != "pi-rpc" {
 		return nil
 	}
@@ -3884,7 +3884,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			sess.SeedTimeline(restored)
 		}
 	}
-	sessionProviderSpec, _ := providers.ProviderSpecForLaunch(rec.Provider, providerConfig)
+	sessionProviderSpec := providers.ResolveProviderSpecWithConfig(rec.Provider, providerConfig)
 	if sessionPath != "" && (sessionProviderSpec.Protocol == "codex-rpc" || sessionProviderSpec.Protocol == "opencode-http" || sessionProviderSpec.Protocol == "omp-rpc") {
 		loader, ok := sess.(interface {
 			LoadNativeHistory(context.Context) error
