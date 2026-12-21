@@ -190,7 +190,7 @@ func TestBuildSnapshotEntriesPreservesCustomDiscoveryError(t *testing.T) {
 			return ProviderCatalog{Error: "initialize failed"}
 		}
 		return ProviderCatalog{}
-	}, "", map[string]any{"broken": map[string]any{"extends": "acp", "command": []any{exe}, "enabled": true}})
+	}, "", isolatedCatalogConfig(t, map[string]any{"broken": map[string]any{"extends": "acp", "command": []any{exe}, "enabled": true}}))
 	for _, entry := range entries {
 		if entry["provider"] == "broken" {
 			if entry["status"] != "error" || entry["error"] != "initialize failed" {
@@ -209,7 +209,7 @@ func TestBuildSnapshotEntriesDiscoversConfiguredOMPModels(t *testing.T) {
 			return ProviderCatalog{Models: []sdk.CatalogModel{{ID: "openai/gpt-5", Label: "GPT-5", Provider: "byomp", IsSelectable: true}}, ModelsProvided: true}
 		}
 		return ProviderCatalog{}
-	}, "", constProviderConfig["providers"].(map[string]any))
+	}, "", isolatedCatalogConfig(t, constProviderConfig["providers"].(map[string]any)))
 	for _, entry := range entries {
 		if entry["provider"] == "byomp" {
 			models, _ := entry["models"].([]sdk.CatalogModel)
@@ -267,7 +267,7 @@ func TestBuildSnapshotEntriesDiscoversPiDerivedProviderByItsOwnID(t *testing.T) 
 	entries := BuildSnapshotEntries(func(id string) ProviderCatalog {
 		called = id
 		return ProviderCatalog{Models: []sdk.CatalogModel{{ID: "custom/model", Label: "Custom", Provider: id}}, ModelsProvided: true}
-	}, "", map[string]any{"work-pi": derived})
+	}, "", isolatedCatalogConfig(t, map[string]any{"work-pi": derived}))
 	if called != "work-pi" {
 		t.Fatalf("discovery requested %q, want configured derived Provider work-pi", called)
 	}

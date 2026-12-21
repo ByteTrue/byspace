@@ -232,11 +232,9 @@ function isTerminalWindowsImagePasteShortcut(event: KeyboardEvent): boolean {
 }
 
 function isWindowsPlatform(): boolean {
-  return (
-    typeof navigator !== "undefined" &&
-    (/Windows/i.test(navigator.userAgent ?? "") ||
-      /^Win/i.test((navigator as Navigator & { platform?: string }).platform ?? ""))
-  );
+  if (typeof navigator === "undefined") return false;
+  const platform = (navigator as Navigator & { platform?: string }).platform;
+  return platform ? /^Win/i.test(platform) : /Windows/i.test(navigator.userAgent ?? "");
 }
 
 function pasteTerminalText(
@@ -709,6 +707,7 @@ export class TerminalEmulatorRuntime {
         return true;
       }
 
+      const inputModeState = this.inputModeTracker.getState();
       if (
         !shouldInterceptDomTerminalKey({
           key: normalizedKey,
@@ -718,6 +717,9 @@ export class TerminalEmulatorRuntime {
           metaKey: event.metaKey,
           pendingModifiers: this.pendingModifiers,
           enhancedInputActive: this.inputModeTracker.supportsModifiedEnter(),
+          win32InputMode: inputModeState.win32InputMode,
+          kittyKeyboardFlags: inputModeState.kittyKeyboardFlags,
+          altGraph: event.getModifierState("AltGraph"),
           isAppleHandheld,
         })
       ) {

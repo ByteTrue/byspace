@@ -3,6 +3,7 @@ package providers
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -47,12 +48,14 @@ type OpenCodeSession struct {
 	turnCounter             int
 	nextOptimisticMessageID string
 	// nextOutputSchema constrains the next reply (the prompt's json_schema format), then clears.
-	nextOutputSchema map[string]any
-	activeTurnID     string
-	v2Execution      openCodeExecution
-	timeline         []sdk.TimelineEntry
-	finishWaiters    []chan error
-	turnErr          error // Retain the result for waiters that arrive after dispatch has settled.
+	nextOutputSchema      map[string]any
+	activeTurnID          string
+	activeRequestToken    string
+	activePromptMessageID string
+	v2Execution           openCodeExecution
+	timeline              []sdk.TimelineEntry
+	finishWaiters         []chan error
+	turnErr               error // Retain the result for waiters that arrive after dispatch has settled.
 	// lastUsage is the token accounting from the most recent turn, for the context ring.
 	lastUsage *sdk.AgentUsage
 	// lastError is the provider's own text for the most recent failure.
@@ -289,7 +292,20 @@ func (s *OpenCodeSession) AppendTimelineItem(item sdk.TimelineItem) sdk.Timeline
 	return entry
 }
 
-func (s *OpenCodeSession) Prompt(_ context.Context, message string, images []sdk.ImageContent) error {
+func (s *OpenCodeSession) UsesRequestScopedTurnStart() bool {
+	return s.version == 2
+}
+
+func (s *OpenCodeSession) Prompt(ctx context.Context, message string, images []sdk.ImageContent) error {
+	requestToken := sdk.RequestToken(ctx)
+	requestMessageID := ""
+	if s.version == 2 && requestToken != "" {
+		var id [16]byte
+		if _, err := rand.Read(id[:]); err != nil {
+			return fmt.Errorf("create OpenCode prompt message ID: %w", err)
+		}
+		requestMessageID = fmt.Sprintf("msg_byspace_%x", id[:])
+	}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -303,12 +319,17 @@ func (s *OpenCodeSession) Prompt(_ context.Context, message string, images []sdk
 	s.turnErr = nil
 	s.turnCounter++
 	s.activeTurnID = fmt.Sprintf("turn_%d", s.turnCounter)
+	s.activeRequestToken = requestToken
+	s.activePromptMessageID = requestMessageID
 	stop := s.v2Execution.stopping
 	verify := s.v2Execution.verify
 	if s.version == 2 {
 		s.v2Execution.submitted = make(chan struct{})
 		s.v2Execution.submitting = true
 		s.v2Execution.pending = nil
+		s.v2Execution.promptDeliveredSeq = 0
+		s.v2Execution.modelStepStartedSeq = 0
+		s.v2Execution.startEmitted = false
 	}
 	turnID := s.activeTurnID
 	dispatchCtx, dispatchCancel := context.WithCancel(context.Background())
@@ -328,7 +349,7 @@ func (s *OpenCodeSession) Prompt(_ context.Context, message string, images []sdk
 	subs := s.copyOpenCodeSubscribersLocked()
 	s.mu.Unlock()
 	for _, fn := range subs {
-		fn(map[string]any{"type": "turn_start"})
+		fn(map[string]any{"type": "turn_start", "turnId": turnID})
 	}
 	publishOpenCodeTimeline(subs, userEntry.Seq, userEntry.TurnID, userEntry.Item)
 	go func() {
@@ -348,7 +369,7 @@ func (s *OpenCodeSession) Prompt(_ context.Context, message string, images []sdk
 				return
 			}
 		}
-		if err := s.dispatchOpenCodePrompt(requestCtx, message, images, outputSchema, "queue"); err != nil {
+		if err := s.dispatchOpenCodePrompt(requestCtx, message, images, openCodePromptOptions{outputSchema: outputSchema, messageID: requestMessageID}); err != nil {
 			// A dispatch timeout is a terminal dispatch failure, not permission to leave the turn
 			// running forever. A late error still cannot settle a newer turn.
 			s.finishOpenCodeTurnForID(turnID, err, false)
@@ -404,6 +425,8 @@ func (s *OpenCodeSession) finishOpenCodeTurnForID(expectedTurnID string, turnErr
 		s.status = "closed"
 	}
 	s.activeTurnID = ""
+	s.activeRequestToken = ""
+	s.activePromptMessageID = ""
 	// Once a replacement has a confirmed terminal projection, later prompts
 	// can use normal SSE again. An overlapping stop still needs its own fence.
 	if s.v2Execution.turnCtx != nil && !s.v2Execution.submitting && s.v2Execution.stopping == nil && !canceled {
@@ -447,7 +470,7 @@ func (s *OpenCodeSession) Steer(ctx context.Context, message string, images []sd
 		return fmt.Errorf("OpenCode has no active turn to steer")
 	}
 	s.mu.Unlock()
-	if err := s.dispatchOpenCodePrompt(ctx, message, images, nil, "steer"); err != nil {
+	if err := s.dispatchOpenCodePrompt(ctx, message, images, openCodePromptOptions{delivery: "steer"}); err != nil {
 		return err
 	}
 	s.mu.Lock()

@@ -99,7 +99,7 @@ func (s *Server) notifyParentChildFinished(ctx context.Context, childID, turnKey
 	notifyCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	change.prompting.Store(true)
-	if err := mp.session.Prompt(notifyCtx, prompt, nil); err != nil && ctx.Err() == nil {
+	if err := s.promptSession(notifyCtx, mp, prompt, nil); err != nil && ctx.Err() == nil {
 		slog.Warn("could not notify parent of subagent result", "parent", parentID, "child", childID, "turn", turnKey, "err", err)
 		message := fmt.Sprintf("Could not deliver the result from subagent %s: %v", childID, err)
 		s.appendSystemErrorRow(mp.recordSnapshot(), mp.session, map[string]any{"error": message})

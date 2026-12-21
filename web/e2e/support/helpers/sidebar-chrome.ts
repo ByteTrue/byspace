@@ -31,7 +31,11 @@ export async function revealTopLevelNavItem(page: Page, testID: string): Promise
     await expect(item).toBeVisible({ timeout: 30_000 });
     return item;
   }
-  await expect(topLevelNavItem(page, "sidebar-nav-rows")).toBeVisible({ timeout: 30_000 });
+  await expect(
+    page
+      .locator('[data-testid="sidebar-nav-rows"]:visible, [data-testid="sidebar-nav-more"]:visible')
+      .first(),
+  ).toBeVisible({ timeout: 30_000 });
   if (await item.isVisible()) return item;
   const moreButton = topLevelNavItem(page, "sidebar-nav-more");
   await expect(moreButton).toBeVisible({ timeout: 30_000 });

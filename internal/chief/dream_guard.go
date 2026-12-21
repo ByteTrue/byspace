@@ -67,6 +67,8 @@ type workspaceSnapshot struct {
 	git    workspaceGitState
 	// archivePositionWrites is the daemon's own write count for the archive position file.
 	archivePositionWrites int64
+	// checkpointDeliveryWrites counts daemon writes to the per-session delivery cursors.
+	checkpointDeliveryWrites uint64
 }
 
 type workspaceFile struct {
@@ -89,10 +91,11 @@ type workspaceGitState struct {
 func takeWorkspaceSnapshot(workspaceDir string) (*workspaceSnapshot, error) {
 	workspaceDir = ExpandPath(workspaceDir)
 	snapshot := &workspaceSnapshot{
-		files:                 map[string]workspaceFile{},
-		dirs:                  map[string]struct{}{},
-		others:                map[string]workspaceOther{},
-		archivePositionWrites: archivePositionWrites.Load(),
+		files:                    map[string]workspaceFile{},
+		dirs:                     map[string]struct{}{},
+		others:                   map[string]workspaceOther{},
+		archivePositionWrites:    archivePositionWrites.Load(),
+		checkpointDeliveryWrites: checkpointDeliveryWriteCount(workspaceDir),
 	}
 	git, err := takeWorkspaceGitState(workspaceDir)
 	if err != nil {
@@ -405,12 +408,13 @@ func (s *workspaceSnapshot) restore(workspaceDir string, rollback bool) ([]strin
 }
 
 // runtimeOwnedPaths are the workspace files another session writes while a Dream run is in
-// flight: the journal, its cursor, the archive position and the session scratchpad.
+// flight: the journal, its cursors, the archive position, delivery position and session scratchpad.
 func runtimeOwnedPaths(workspaceDir string) []string {
 	return []string{
 		workspaceRelPath(workspaceDir, JournalPath(workspaceDir)),
 		workspaceRelPath(workspaceDir, CursorPath(workspaceDir)),
 		workspaceRelPath(workspaceDir, ArchivePositionPath(workspaceDir)),
+		workspaceRelPath(workspaceDir, CheckpointDeliveryPath(workspaceDir)),
 		workspaceRelPath(workspaceDir, ScratchpadPath(workspaceDir)),
 	}
 }
@@ -433,8 +437,8 @@ func (s *workspaceSnapshot) changedDuringRun(workspaceDir, rel string) bool {
 }
 
 // runtimeOwnedIntact reports whether a runtime-owned file still holds only its owner's work: a
-// journal that only grew, a cursor that only moved forward, an archive position the daemon's
-// archiver rewrote, a scratchpad the sessions are still writing. Anything else is the Dream run's
+// journal that only grew, a cursor that only moved forward, archive and delivery positions the
+// daemon rewrote, and a scratchpad the sessions are still writing. Anything else is the Dream run's
 // change and is put back.
 func (s *workspaceSnapshot) runtimeOwnedIntact(workspaceDir, rel string) bool {
 	current, err := os.ReadFile(filepath.Join(workspaceDir, filepath.FromSlash(rel)))
@@ -463,6 +467,11 @@ func (s *workspaceSnapshot) runtimeOwnedIntact(workspaceDir, rel string) bool {
 	case workspaceRelPath(workspaceDir, ArchivePositionPath(workspaceDir)):
 		if s.archivePositionWrites != archivePositionWrites.Load() {
 			// The daemon's archiver rewrote it while the run was in flight; that work stays.
+			return true
+		}
+		return existed && bytes.Equal(current, before.data)
+	case workspaceRelPath(workspaceDir, CheckpointDeliveryPath(workspaceDir)):
+		if s.checkpointDeliveryWrites != checkpointDeliveryWriteCount(workspaceDir) {
 			return true
 		}
 		return existed && bytes.Equal(current, before.data)
