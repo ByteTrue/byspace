@@ -86,8 +86,3 @@ func (s *Server) applyACPResumeOverrides(ctx context.Context, mp *managedPi, ove
 	rec := mp.mutateRecord(func(rec *store.AgentRecord) { applyACPSelection(rec, state) })
 	return s.store.UpsertAgent(rec)
 }
-
-func requiresLiveSelectionAcceptance(mp *managedPi) bool {
-	_, acp := mp.session.(*providers.ACPSession)
-	return acp || mp.recordSnapshot().Provider == "muse"
-}

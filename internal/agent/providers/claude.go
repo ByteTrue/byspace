@@ -1075,6 +1075,14 @@ func (s *ClaudeSession) SetMode(ctx context.Context, modeID string) error {
 }
 
 func (s *ClaudeSession) SetModel(ctx context.Context, provider, modelID string) (*sdk.Model, error) {
+	s.mu.Lock()
+	previousModel := s.model
+	fast, _ := s.launchConfig.FeatureValues["fast_mode"].(bool)
+	ultracode, configuredUltra := s.launchConfig.FeatureValues["ultracode"].(bool)
+	if value, ok := s.launchConfig.ProviderOptions["ultracode"].(bool); ok {
+		ultracode, configuredUltra = value, true
+	}
+	s.mu.Unlock()
 	var nativeModel any = modelID
 	if modelID == "" || modelID == "default" {
 		nativeModel = nil
@@ -1082,10 +1090,45 @@ func (s *ClaudeSession) SetModel(ctx context.Context, provider, modelID string) 
 	if _, err := s.control(ctx, "set_model", map[string]any{"model": nativeModel}); err != nil {
 		return nil, err
 	}
+	selected := &sdk.Model{Provider: provider, ID: modelID}
 	s.mu.Lock()
 	s.model = modelID
+	s.launchConfig.Model = modelID
 	s.mu.Unlock()
-	return &sdk.Model{Provider: provider, ID: modelID}, nil
+	settings := map[string]any{}
+	fastSupported := ClaudeModelSupportsFastMode(modelID)
+	if fast {
+		settings["fastMode"] = fastSupported
+	}
+	previousUltra := ultracode && ClaudeModelSupportsUltracode(previousModel)
+	nextUltra := ultracode && ClaudeModelSupportsUltracode(modelID)
+	if configuredUltra && previousUltra != nextUltra {
+		settings["ultracode"] = nextUltra
+	}
+	if len(settings) > 0 {
+		if _, err := s.control(ctx, "apply_flag_settings", map[string]any{"settings": settings}); err != nil {
+			// The model was acknowledged even when a dependent flag was refused.
+			return selected, err
+		}
+	}
+	if fast && !fastSupported {
+		s.mu.Lock()
+		values := make(map[string]any, len(s.launchConfig.FeatureValues))
+		for key, value := range s.launchConfig.FeatureValues {
+			values[key] = value
+		}
+		values["fast_mode"] = false
+		s.launchConfig.FeatureValues = values
+		callbacks := make([]func(map[string]any), 0, len(s.eventSubscribers))
+		for _, callback := range s.eventSubscribers {
+			callbacks = append(callbacks, callback)
+		}
+		s.mu.Unlock()
+		for _, callback := range callbacks {
+			callback(map[string]any{"type": "feature_values_changed", "values": map[string]any{"fast_mode": false}})
+		}
+	}
+	return selected, nil
 }
 
 func (s *ClaudeSession) SetThinkingLevel(ctx context.Context, level string) error {

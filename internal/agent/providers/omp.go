@@ -305,48 +305,45 @@ func ompConfiguredExtraArgs(config map[string]any) []string {
 	}
 	return out
 }
-func (s *OMPManagedSession) SetFeatureValues(values map[string]any) {
-	s.mu.Lock()
-	previous := make(map[string]any, len(s.featureValues))
-	for key, value := range s.featureValues {
-		previous[key] = value
+func (s *OMPManagedSession) ApplyFeatureValues(ctx context.Context, values map[string]any) error {
+	for key, value := range values {
+		if key != "fast_mode" {
+			return fmt.Errorf("unsupported OMP feature %q", key)
+		}
+		if _, ok := value.(bool); !ok {
+			return fmt.Errorf("OMP Fast mode requires a boolean")
+		}
 	}
-	if s.featureValues == nil {
-		s.featureValues = map[string]any{}
+	if enabled, ok := values["fast_mode"].(bool); ok {
+		result, err := s.transport.Request(ctx, map[string]any{"type": "set_fast_mode", "enabled": enabled})
+		if err != nil {
+			return err
+		}
+		actual, confirmed := result["enabled"].(bool)
+		if !confirmed || actual != enabled {
+			return fmt.Errorf("OMP Fast mode response did not confirm requested state %t", enabled)
+		}
+	}
+	s.mu.Lock()
+	updated := make(map[string]any, len(s.featureValues)+len(values))
+	for key, value := range s.featureValues {
+		updated[key] = value
 	}
 	for key, value := range values {
-		s.featureValues[key] = value
+		updated[key] = value
 	}
+	s.featureValues = updated
 	s.mu.Unlock()
-	if enabled, ok := values["fast_mode"].(bool); ok {
-		go func() {
-			result, err := s.transport.Request(context.Background(), map[string]any{"type": "set_fast_mode", "enabled": enabled})
-			actual, hasActual := result["enabled"].(bool)
-			if err == nil && (!hasActual || actual != enabled) {
-				err = fmt.Errorf("OMP Fast mode response did not confirm requested state %t", enabled)
-			}
-			s.mu.Lock()
-			if err != nil {
-				s.featureValues = previous
-				s.lastError = err.Error()
-				callbacks := s.copySubscribersLocked()
-				actual := any(false)
-				if value, ok := previous["fast_mode"]; ok {
-					actual = value
-				}
-				s.mu.Unlock()
-				for _, fn := range callbacks {
-					fn(map[string]any{"type": "feature_values_changed", "provider": s.providerID, "accepted": false, "values": map[string]any{"fast_mode": actual}, "error": err.Error()})
-				}
-				return
-			}
-			s.featureValues["fast_mode"] = actual
-			callbacks := s.copySubscribersLocked()
-			s.mu.Unlock()
-			for _, fn := range callbacks {
-				fn(map[string]any{"type": "feature_values_changed", "provider": s.providerID, "accepted": true, "values": map[string]any{"fast_mode": actual}})
-			}
-		}()
+	return nil
+}
+
+// Kept for callers using the infallible per-turn setter. Daemon controls use
+// ApplyFeatureValues so native errors reach the request that caused them.
+func (s *OMPManagedSession) SetFeatureValues(values map[string]any) {
+	if err := s.ApplyFeatureValues(context.Background(), values); err != nil {
+		s.mu.Lock()
+		s.lastError = err.Error()
+		s.mu.Unlock()
 	}
 }
 

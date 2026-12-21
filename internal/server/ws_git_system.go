@@ -1368,35 +1368,42 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 			Value     any    `json:"value"`
 		}
 		_ = json.Unmarshal(raw, &featReq)
-		accepted := false
-		var featureErr error
-		if rec, _ := s.store.GetAgent(featReq.AgentID); rec != nil && featReq.FeatureID != "" {
-			if rec.Config == nil {
-				rec.Config = &store.AgentConfig{}
+		mp, release, featureErr := s.beginAgentControl(featReq.AgentID)
+		defer release()
+		if featureErr == nil && featReq.FeatureID == "" {
+			featureErr = fmt.Errorf("featureId is required")
+		}
+		if featureErr == nil {
+			values := map[string]any{featReq.FeatureID: featReq.Value}
+			if _, native := mp.session.(providers.FeatureValueApplier); !native {
+				for key, value := range featureValuesOf(mp.recordSnapshot()) {
+					if key != featReq.FeatureID {
+						values[key] = value
+					}
+				}
 			}
-			if rec.Config.FeatureValues == nil {
-				rec.Config.FeatureValues = map[string]any{}
+			featureErr = applyFeatureControl(ctx, mp, values)
+			if featureErr == nil {
+				featureErr = s.checkAgentControl(mp)
 			}
-			rec.Config.FeatureValues[featReq.FeatureID] = featReq.Value
-			rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-			_ = s.store.UpsertAgent(*rec)
-			s.broadcastAgentUpdate(*rec)
-			accepted = true
-			// A provider that reads toggles per turn takes the change now; one that reads them at
-			// launch gets a relaunch, which is what the picker was asking for anyway.
-			s.mu.Lock()
-			mp := s.agents[featReq.AgentID]
-			s.mu.Unlock()
-			if mp != nil && mp.session != nil {
-				if setter, ok := mp.session.(providers.FeatureValueSetter); ok {
-					setter.SetFeatureValues(rec.Config.FeatureValues)
-				} else {
-					featureErr = fmt.Errorf("%w: %s reads its feature toggles at launch", providers.ErrSettingNeedsRestart, rec.Provider)
-					featureErr = s.applyOrRestart(ctx, mp, featureErr)
-					accepted = featureErr == nil
+			if featureErr == nil {
+				rec := mp.mutateRecord(func(rec *store.AgentRecord) {
+					if rec.Config == nil {
+						rec.Config = &store.AgentConfig{}
+					}
+					if rec.Config.FeatureValues == nil {
+						rec.Config.FeatureValues = map[string]any{}
+					}
+					rec.Config.FeatureValues[featReq.FeatureID] = featReq.Value
+					rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+				})
+				featureErr = s.store.UpsertAgent(rec)
+				if featureErr == nil {
+					s.broadcastAgentUpdate(rec)
 				}
 			}
 		}
+		accepted := featureErr == nil
 		var featureErrValue any
 		if featureErr != nil {
 			featureErrValue = featureErr.Error()
