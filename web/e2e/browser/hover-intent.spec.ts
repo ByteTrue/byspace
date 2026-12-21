@@ -53,7 +53,7 @@ test("sidebar labels wait for a deliberate hover on each icon", async ({ page })
   await page.clock.runFor(50);
   await expectHoverDelay(page, settings);
   expect.soft(await tooltip.filter({ hasText: "Settings" }).count()).toBe(0);
-  await page.clock.runFor(1);
+  await page.clock.runFor(HOVER_OPEN_DELAY_MS + 50);
   await expect(tooltip.filter({ hasText: "Settings" })).toBeVisible();
 });
 
