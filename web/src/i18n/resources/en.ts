@@ -3151,6 +3151,8 @@ export const en = {
         addProvider: "Add {{provider}}",
         adding: "Adding",
         installInstructions: "Install instructions",
+        updateInstructions: "Update instructions",
+        updateInstructionsFor: "{{provider}} update instructions",
         installInstructionsFor: "{{provider}} install instructions",
       },
       updateErrorTitle: "Unable to update provider",

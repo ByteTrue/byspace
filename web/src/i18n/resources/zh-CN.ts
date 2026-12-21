@@ -3089,6 +3089,8 @@ export const zhCN: TranslationResources = {
         addProvider: "添加 {{provider}}",
         adding: "正在添加",
         installInstructions: "安装说明",
+        updateInstructions: "更新说明",
+        updateInstructionsFor: "{{provider}} 更新说明",
         installInstructionsFor: "{{provider}} 安装说明",
       },
       updateErrorTitle: "无法更新 Provider",
