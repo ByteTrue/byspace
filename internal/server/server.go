@@ -4209,6 +4209,44 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 				event["turnId"] = ev["turnId"]
 			case "mode_changed":
 				event["currentModeId"] = ev["currentModeId"]
+				// Claude can leave plan mode inside the native session, without an RPC.
+				// Keep the next launch and the displayed controls on that observed mode.
+				mode, _ := ev["currentModeId"].(string)
+				spec := providers.ResolveProviderSpecWithConfig(rec.Provider, s.providerConfigFor(rec.Provider))
+				if spec.Protocol == "claude-stream" && mode != "" {
+					// A callback can outlive its runtime. Serialize the ownership check and
+					// persistence with replacement, and never recreate a removed/archived agent.
+					s.mu.Lock()
+					if s.agents[rec.ID] != mp || mp.closing.Load() || mp.recordSnapshot().ArchivedAt != nil {
+						s.mu.Unlock()
+						return
+					}
+					setMode := func(record *store.AgentRecord) {
+						if record.Config == nil {
+							record.Config = &store.AgentConfig{}
+						}
+						record.Config.ModeID = &mode
+						record.LastModeID = &mode
+						record.UpdatedAt = nowStr
+					}
+					_, changed, err := s.store.UpdateAgent(rec.ID, func(record *store.AgentRecord) bool {
+						if record.ArchivedAt != nil {
+							return false
+						}
+						setMode(record)
+						return true
+					})
+					if err != nil || !changed {
+						s.mu.Unlock()
+						if err != nil {
+							slog.Error("persist observed Claude mode", "agentId", rec.ID, "error", err)
+						}
+						return
+					}
+					updated := mp.mutateRecord(setMode)
+					s.mu.Unlock()
+					s.broadcastAgentUpdate(updated)
+				}
 				event["availableModes"] = ev["availableModes"]
 				if event["availableModes"] == nil {
 					event["availableModes"] = []any{}

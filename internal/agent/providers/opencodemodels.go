@@ -26,6 +26,10 @@ const openCodeModelsTimeout = 15 * time.Second
 // labels are derived from the id and no variant picker is offered; switch to the server's model
 // listing when OpenCode's own names and variants become required.
 func ProbeOpenCodeModels(ctx context.Context, command, cwd string) []sdk.CatalogModel {
+	return probeOpenCodeModels(ctx, command, nil, cwd, nil)
+}
+
+func probeOpenCodeModels(ctx context.Context, command string, args []string, cwd string, env []string) []sdk.CatalogModel {
 	command = strings.TrimSpace(command)
 	if command == "" {
 		command = "opencode"
@@ -41,13 +45,16 @@ func ProbeOpenCodeModels(ctx context.Context, command, cwd string) []sdk.Catalog
 
 	probeCtx, cancel := context.WithTimeout(ctx, openCodeModelsTimeout)
 	defer cancel()
-	cmd := proc.CommandContext(probeCtx, executable, "models")
+	cmd := proc.CommandContext(probeCtx, executable, append(append([]string(nil), args...), "models")...)
 	if dir := strings.TrimSpace(cwd); dir != "" {
 		if info, err := os.Stat(dir); err == nil && info.IsDir() {
 			cmd.Dir = dir
 		}
 	}
-	cmd.Env = execres.AppendStandardDirs(home.ExternalProcessEnv(os.Environ()))
+	if env == nil {
+		env = os.Environ()
+	}
+	cmd.Env = execres.AppendStandardDirs(home.ExternalProcessEnv(env))
 	output, err := cmd.Output()
 	if err != nil {
 		return nil
