@@ -19,7 +19,9 @@ Oh My Pi (`omp`) and Muse Code (`muse`) are opt-in native provider choices, not 
 native JSONL RPC; Muse uses native MSP.
 
 Every other agent — GitHub Copilot, Cursor, Kimi, Kiro, Trae, and any ACP-compatible binary — connects
-through the generic ACP host (`acp.go`), not a built-in adapter. There are two ways in:
+through the generic ACP host (`acp.go`), not a built-in adapter. Optional local presets can still have
+provider-specific presentation and controls; FX, Hermes, Hoplite and Mistral Vibe remain opt-in and do
+not change the four defaults. There are two ways in:
 
 - **Copy setup prompt** (Settings → Agents → Add provider): copies a prompt whose absolute guide
   path points into `$BYSPACE_HOME/resources/byspace-provider-adapter`. An agent reads that guide
@@ -100,6 +102,16 @@ How each adapter consumes the options:
   them there. See the [OpenCode permissions reference](https://opencode.ai/docs/permissions/).
 
 ## Provider-specific notes
+
+### Optional local ACP presets
+
+Hoplite provisions a cloud workspace when it opens an ACP session. Its global catalog deliberately
+stays empty; select a workspace to discover its models and modes. Settings links to Hoplite's install
+and upgrade instructions rather than running its installer or checking remote releases.
+
+Hermes **Full access** keeps the native edit policy at **ask** and approves ordinary tool requests in
+BySpace. It does not auto-answer a chooser with several allowed actions. The native policy modes
+remain available when you want Hermes to own approval decisions instead.
 
 ### Claude
 

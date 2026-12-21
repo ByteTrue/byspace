@@ -430,10 +430,10 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		if status == "ready" && discoverCatalog != nil {
 			discovered := discoverCatalog(id)
 			providerErr = discovered.Error
-			if len(discovered.Models) > 0 {
+			if discovered.ModelsProvided || len(discovered.Models) > 0 {
 				runtimeModels = discovered.Models
 			}
-			if len(discovered.Modes) > 0 {
+			if discovered.ModesProvided || len(discovered.Modes) > 0 {
 				runtimeModes = discovered.Modes
 			}
 			if providerErr != "" {

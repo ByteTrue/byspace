@@ -19,6 +19,30 @@ describe("ACP provider catalog", () => {
     }
   });
 
+  it("keeps Hoplite installation and manual upgrade guidance together", () => {
+    const hoplite = ACP_PROVIDER_CATALOG.find((entry) => entry.id === "hoplite");
+    expect(hoplite).toHaveProperty("updateLink", "https://hoplite.sh/docs/cli#upgrade");
+  });
+
+  it.each([
+    ["fx", ["fx", "acp"], "https://fx.sh/docs/getting-started/installation"],
+    [
+      "hermes",
+      ["hermes", "acp"],
+      "https://hermes-agent.nousresearch.com/docs/user-guide/features/acp",
+    ],
+    ["hoplite", ["hoplite", "acp"], "https://hoplite.sh/docs/cli#install"],
+    ["mistral-vibe", ["vibe-acp"], "https://github.com/mistralai/mistral-vibe"],
+  ])(
+    "exposes local preset %s with its native argv and installation link",
+    (id, command, installLink) => {
+      expect(ACP_PROVIDER_CATALOG.find((entry) => entry.id === id)).toMatchObject({
+        command,
+        installLink,
+      });
+    },
+  );
+
   it("uses each provider's own icon instead of another product's asset", () => {
     for (const id of ["devin", "hermes", "kiro"] as const) {
       expect(ACP_PROVIDER_CATALOG.find((entry) => entry.id === id)?.iconSvg).toBe(

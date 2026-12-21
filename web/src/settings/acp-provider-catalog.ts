@@ -9,6 +9,7 @@ export interface AcpProviderCatalogEntry {
   version?: string;
   iconSvg: string | null;
   installLink: string;
+  updateLink?: string;
   install?: string;
   command: readonly [string, ...string[]];
   extends?: string;
@@ -268,6 +269,7 @@ const CATALOG_DATA = [
     version: "manual",
     iconId: "hoplite",
     installLink: "https://hoplite.sh/docs/cli#install",
+    updateLink: "https://hoplite.sh/docs/cli#upgrade",
     command: ["hoplite", "acp"],
   },
   {
@@ -425,6 +427,7 @@ export const ACP_PROVIDER_CATALOG: AcpProviderCatalogEntry[] = CATALOG_DATA.map(
     description: entry.description,
     version: entry.version,
     installLink: entry.installLink,
+    updateLink: "updateLink" in entry ? entry.updateLink : undefined,
     command: entry.command,
     env: "env" in entry ? entry.env : undefined,
     params: "params" in entry ? entry.params : undefined,
