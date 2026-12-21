@@ -176,7 +176,9 @@ it("keeps an existing subscription after a worker acknowledgement timeout and re
   await rejected;
   expect(subscribed).toBe(true);
   expect(registration.subscription.unsubscribe).not.toHaveBeenCalled();
-  expect(unregisterPushToken).not.toHaveBeenCalled();
+  expect(unregisterPushToken).toHaveBeenCalledWith(
+    JSON.stringify(registration.subscription.toJSON()),
+  );
   expect(await getWebPushState(connection, "s1")).toBe("error");
   expect(await enableWebPush(input())).toBe("enabled");
   expect(registration.update).toHaveBeenCalledTimes(2);
@@ -191,7 +193,24 @@ it("keeps an existing subscription if fetching the worker upgrade fails", async 
   await expect(enabling).rejects.toMatchObject({ operation: "worker-update", cause });
   expect(subscribed).toBe(true);
   expect(registration.active.postMessage).not.toHaveBeenCalled();
-  expect(unregisterPushToken).not.toHaveBeenCalled();
+  expect(unregisterPushToken).toHaveBeenCalledWith(
+    JSON.stringify(registration.subscription.toJSON()),
+  );
+});
+
+it("suspends the old daemon lease when the worker cannot apply a new privacy setting", async () => {
+  subscribed = true;
+  await enableWebPush(input());
+  const notifications = { ...DEFAULT_APP_SETTINGS.notifications, hidePreviews: true };
+  queryClient.setQueryData(APP_SETTINGS_QUERY_KEY, { ...DEFAULT_APP_SETTINGS, notifications });
+  registration.update.mockRejectedValueOnce(new TypeError("offline"));
+  await expect(enableWebPush(input())).rejects.toMatchObject({ operation: "worker-update" });
+  expect(unregisterPushToken).toHaveBeenCalledWith(
+    JSON.stringify(registration.subscription.toJSON()),
+  );
+  expect(subscribed).toBe(true);
+  await enableWebPush(input());
+  expect(registerPushToken).toHaveBeenLastCalledWith(expect.any(String), notifications, "en");
 });
 
 it("loads saved privacy and locale before renewing an existing subscription", async () => {

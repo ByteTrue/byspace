@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/store"
+	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
 // providerCatalog is the provider snapshot the daemon serves from memory.
@@ -110,9 +112,30 @@ func (s *Server) discoveredModels(ctx context.Context, providerID, cwd string) [
 		if len(argv) > 0 {
 			command = argv[0]
 		}
-		return providers.ProbeOpenCodeModels(ctx, command, cwd)
+		return providers.ProbeOpenCodeModels(ctx, command, s.openCodeModelScope(cwd))
 	}
 	return nil
+}
+
+// Even a read-only 'opencode models' can attach an external service and
+// its MCP children to the cwd long after the probe exits. Use host discovery
+// for a disposable checkout unless it has local OpenCode configuration.
+func (s *Server) openCodeModelScope(cwd string) string {
+	checkout := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), cwd)
+	if !checkout.Owned {
+		return cwd
+	}
+	for dir := filepath.Clean(cwd); ; dir = filepath.Dir(dir) {
+		for _, name := range []string{"opencode.json", "opencode.jsonc", ".opencode"} {
+			if _, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+				return cwd
+			}
+		}
+		if dir == checkout.Path || dir == filepath.Dir(dir) {
+			break
+		}
+	}
+	return ""
 }
 
 // providerConfigFor returns the daemon-config entry for one provider, or nil.

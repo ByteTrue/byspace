@@ -1007,7 +1007,10 @@ test("registers device policy only after the daemon acknowledges it and surfaces
     },
   };
   const registration = connection.registerPushToken("subscription", preferences, "zh-CN");
-  const rejected = expect(registration).rejects.toThrow("invalid subscription");
+  const rejected = expect(registration).rejects.toMatchObject({
+    requestType: "register_push_token",
+    detail: "invalid subscription",
+  });
   const request = parseSentFrame(mock.sent.at(-1));
   expect(request).toEqual({
     type: "register_push_token",
@@ -1042,7 +1045,11 @@ test.each([null, "revocation refused"])(
 
     const revocation = connection.unregisterPushToken("ExponentPushToken[test-device]");
     let acknowledged: Promise<void>;
-    if (error) acknowledged = expect(revocation).rejects.toThrow(error);
+    if (error)
+      acknowledged = expect(revocation).rejects.toMatchObject({
+        requestType: "push.unregister.request",
+        detail: error,
+      });
     else acknowledged = expect(revocation).resolves.toBeUndefined();
     const request = parseSentFrame(mock.sent.at(-1));
     expect(request).toMatchObject({

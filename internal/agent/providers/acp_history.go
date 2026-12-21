@@ -3,7 +3,6 @@ package providers
 import (
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"strings"
 	"time"
@@ -37,12 +36,10 @@ func ListACPSessions(ctx context.Context, cfg LaunchConfig, spec ProviderSpec, c
 	if err != nil {
 		return nil, err
 	}
-	stdin, stdout := owned.Stdin, owned.Stdout
-	stderrDone := make(chan struct{})
-	go func() { defer close(stderrDone); defer owned.Stderr.Close(); _, _ = io.Copy(io.Discard, owned.Stderr) }()
+	stdin := owned.Stdin
 	s := &ACPSession{provider: spec.ID, cmd: cmd, stdin: stdin, cwd: cwd, pending: make(map[int64]chan map[string]any), eventSubscribers: make(map[int]func(map[string]any)), pendingPermissions: make(map[string]map[string]any), permissionRPCIDs: make(map[string]any), process: owned, readDone: make(chan struct{}), activeTextIdx: -1, activeThinkIdx: -1, activeUserTextIdx: -1, toolIndexByID: make(map[string]int), status: "idle"}
 	s.frames = sdk.NewStreamFrames(func() {})
-	go func() { defer close(s.readDone); defer stdout.Close(); s.readLoop(stdout); <-stderrDone }()
+	readProviderOutput(owned, s.readLoop, s.readDone)
 	defer s.Close()
 	caps := acpClientCapabilities(cfg.ProviderConfig)
 	delete(caps, "elicitation") // History discovery has no user to answer forms.

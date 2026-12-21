@@ -156,9 +156,7 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 	if err != nil {
 		return nil, &ACPStartupError{Stage: ACPStartupLaunch, Err: err}
 	}
-	stdin, stdout := owned.Stdin, owned.Stdout
-	stderrDone := make(chan struct{})
-	go func() { defer close(stderrDone); defer owned.Stderr.Close(); _, _ = io.Copy(io.Discard, owned.Stderr) }()
+	stdin := owned.Stdin
 	// Executable discovery can probe several candidates. Keep the interactive negotiation budget
 	// intact by starting it only after the process has launched.
 	if negotiationTimeout > 0 {
@@ -188,7 +186,7 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 		readDone:           make(chan struct{}),
 	}
 	s.frames = sdk.NewStreamFrames(s.flushFramesOnTimer)
-	go func() { defer close(s.readDone); defer stdout.Close(); s.readLoop(stdout); <-stderrDone }()
+	readProviderOutput(owned, s.readLoop, s.readDone)
 
 	failStart := func(stage ACPStartupStage, err error) (*ACPSession, error) {
 		return nil, &ACPStartupError{Stage: stage, Err: errors.Join(err, s.CloseAndWait())}

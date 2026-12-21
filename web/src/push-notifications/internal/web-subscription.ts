@@ -265,9 +265,12 @@ async function reconcile(
     // existing endpoint so a retry can finish the upgrade without losing consent.
     host.error = true;
     if (!(error instanceof NotificationOperationError)) throw error;
-    const retainExisting =
-      existing !== null && allowsExistingSubscription(readChoice(input.serverId));
-    if (error.operation.startsWith("worker-") && retainExisting) throw error;
+    if (
+      error.operation.startsWith("worker-") &&
+      (await suspendLease(input, registration, existing))
+    ) {
+      throw error;
+    }
     // A rejected privacy update must not leave the older policy delivering.
     await removeSubscription(input.connection, registration).catch((cleanupError) => {
       if (!(cleanupError instanceof NotificationOperationError)) throw cleanupError;
@@ -366,6 +369,27 @@ async function flushRevocation(
   if (!token || !connection?.isConnected) return;
   await notificationOperation("daemon-unregister", () => connection.unregisterPushToken(token));
   window.localStorage.removeItem(key);
+}
+
+// Keep browser consent, not the daemon's previous preview policy. If we
+// cannot confirm revocation, stop local delivery instead.
+async function suspendLease(
+  { connection, serverId }: StartPushNotificationsInput,
+  registration: ServiceWorkerRegistration | undefined,
+  subscription: PushSubscription | null,
+): Promise<boolean> {
+  if (!registration || !subscription || !allowsExistingSubscription(readChoice(serverId)))
+    return false;
+  const token = serializeSubscription(subscription);
+  if (!token || !connection.isConnected) return false;
+  window.localStorage.setItem(revocationKey(registration), token);
+  try {
+    await flushRevocation(connection, registration);
+    return true;
+  } catch (error) {
+    if (!(error instanceof NotificationOperationError)) throw error;
+    return false;
+  }
 }
 
 async function removeSubscription(

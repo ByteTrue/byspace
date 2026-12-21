@@ -36,6 +36,7 @@ it("reports registration and revocation failures in the host row and permits ret
   };
   const registration = {
     scope: `${location.origin}/push/browser-host/`,
+    update: async () => undefined,
     active: {
       state: "activated",
       scriptURL: `${location.origin}/sw.js`,

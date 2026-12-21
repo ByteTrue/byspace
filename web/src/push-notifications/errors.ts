@@ -18,6 +18,7 @@ export type NotificationOperation =
   | "settings-load"
   | "settings-save"
   | "permission-request"
+  | "push-connection"
   | "terminal-connection"
   | "terminal-lookup";
 

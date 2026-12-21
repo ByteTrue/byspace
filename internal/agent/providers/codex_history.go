@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"path/filepath"
 	"strings"
 	"time"
@@ -29,11 +28,9 @@ func probeCodexSessionWithArgs(ctx context.Context, command string, commandArgs 
 	if err != nil {
 		return nil, err
 	}
-	pipe, out := owned.Stdin, owned.Stdout
-	stderrDone := make(chan struct{})
-	go func() { defer close(stderrDone); defer owned.Stderr.Close(); _, _ = io.Copy(io.Discard, owned.Stderr) }()
+	pipe := owned.Stdin
 	s := &CodexSession{process: owned, readDone: make(chan struct{}), cmd: cmd, stdin: pipe, cwd: cwd, pending: make(map[int64]chan map[string]any), frames: sdk.NewStreamFrames(func() {})}
-	go func() { defer close(s.readDone); defer out.Close(); s.readLoop(out); <-stderrDone }()
+	readProviderOutput(owned, s.readLoop, s.readDone)
 	if _, err := s.rpcCall(ctx, "initialize", map[string]any{"clientInfo": map[string]any{"name": "byspace", "version": "0.0.0"}, "capabilities": map[string]any{"experimentalApi": true}}); err != nil {
 		return nil, errors.Join(err, s.CloseAndWait())
 	}

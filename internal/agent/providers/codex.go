@@ -128,9 +128,7 @@ func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs
 	if err != nil {
 		return nil, err
 	}
-	stdin, stdout := owned.Stdin, owned.Stdout
-	stderrDone := make(chan struct{})
-	go func() { defer close(stderrDone); defer owned.Stderr.Close(); _, _ = io.Copy(io.Discard, owned.Stderr) }()
+	stdin := owned.Stdin
 
 	s := &CodexSession{
 		cmd:                cmd,
@@ -160,7 +158,7 @@ func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs
 		eventSubscribers:   make(map[int]func(map[string]any)),
 	}
 	s.frames = sdk.NewStreamFrames(s.flushFramesOnTimer)
-	go func() { defer close(s.readDone); defer stdout.Close(); s.readLoop(stdout); <-stderrDone }()
+	readProviderOutput(owned, s.readLoop, s.readDone)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()

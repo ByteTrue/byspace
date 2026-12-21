@@ -137,7 +137,8 @@ the route changes the archived workspace only on explicit Unarchive or Restore.
 
 **Undo archive** applies to the workspace and the sessions archived with it. They share an exact
 archive timestamp so the daemon can distinguish them from sessions the user archived earlier.
-An Undo can arrive before the archive response, even from another connection. Let the archive
+An Undo names the original archive request, so an old offer cannot undo a later archive.
+It can arrive before the archive response, even from another connection. Let the archive
 reach a safe stopping point before recovery: recreating a checkout while deletion still runs
 can destroy the restored files. See [worktree archive cleanup](development.md#worktree-archive-cleanup).
 

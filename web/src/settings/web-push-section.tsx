@@ -1,3 +1,4 @@
+import { NotificationOperationError } from "@/push-notifications/errors";
 import type { PushConnection } from "@/push-notifications/internal/types";
 import { useCallback, useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -89,7 +90,7 @@ export function WebPushHostControls(props: {
         await revokePushNotifications({ connection, serverId: props.serverId });
         return getWebPushState(connection, props.serverId);
       }
-      if (!connection) throw new Error("Host is disconnected");
+      if (!connection) throw new NotificationOperationError("push-connection");
       return enableWebPush({ connection, serverId: props.serverId, queryClient });
     },
     onSuccess: setState,

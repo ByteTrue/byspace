@@ -12,6 +12,42 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
+// A background models probe can attach a persistent OpenCode service and
+// its MCP servers to the caller's cwd, even without an OpenCode session.
+func TestOpenCodeDiscoveryAvoidsPinningPlainManagedWorktrees(t *testing.T) {
+	srv := newWorktreeArchiveTestServer(t)
+	root := createTestWorktree(t, srv)
+	dir := filepath.Join(root, "pkg")
+	if err := os.Mkdir(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	command := filepath.Join(t.TempDir(), "probe")
+	script := "#!/bin/sh\nif [ -f managed-test ]; then echo fixture/local; else echo fixture/host; fi\n"
+	if runtime.GOOS == "windows" {
+		command += ".cmd"
+		script = "@echo off\r\nif exist managed-test (echo fixture/local) else (echo fixture/host)\r\n"
+	}
+	if err := os.WriteFile(command, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "managed-test"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	srv.store.SaveDaemonConfig(map[string]any{"agents": map[string]any{"providers": map[string]any{"opencode": map[string]any{"command": []any{command}}}}})
+	check := func(want string) {
+		t.Helper()
+		models := srv.discoveredModels(t.Context(), "opencode", dir)
+		if len(models) != 1 || models[0].ID != want {
+			t.Fatalf("models=%v, want %s", models, want)
+		}
+	}
+	check("fixture/host")
+	if err := os.WriteFile(filepath.Join(root, "opencode.jsonc"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("fixture/local")
+}
+
 // The snapshot has to be a read, not a probe. Building one runs every provider CLI, and a client
 // that waited for that probe could submit a new-workspace form while the selected provider was
 // still unknown — the form then failed with "Select a model" even though the catalog was one round

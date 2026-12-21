@@ -1977,7 +1977,12 @@ export class DaemonConnection {
       responseType: "push.register.response",
       timeout: PUSH_TOKEN_REVOCATION_TIMEOUT_MS,
     });
-    if (response.error !== null) throw new Error(response.error);
+    if (response.error !== null)
+      throw new DaemonRpcError({
+        requestId,
+        requestType: "register_push_token",
+        error: response.error,
+      });
   }
 
   async unregisterPushToken(token: string): Promise<void> {
@@ -1988,7 +1993,12 @@ export class DaemonConnection {
       responseType: "push.unregister.response",
       timeout: PUSH_TOKEN_REVOCATION_TIMEOUT_MS,
     });
-    if (response.error !== null) throw new Error(response.error);
+    if (response.error !== null)
+      throw new DaemonRpcError({
+        requestId,
+        requestType: "push.unregister.request",
+        error: response.error,
+      });
   }
 
   async ping(params?: { requestId?: string; timeoutMs?: number }): Promise<{
