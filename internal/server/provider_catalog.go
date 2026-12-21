@@ -380,7 +380,7 @@ func (s *Server) refreshProviderCatalogEntry(ctx context.Context, cfg map[string
 	}()
 	_, current := s.buildAndCommitProviderCatalogTicket(ctx, cfg, cwd, []string{id}, ticket, reason)
 	if current {
-		s.broadcastProviderSnapshot([]string{id}, cwd)
+		s.broadcastProviderSnapshot(cwd)
 	}
 	return current
 }
