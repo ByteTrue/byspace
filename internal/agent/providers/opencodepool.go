@@ -20,14 +20,10 @@ import (
 	"github.com/ByteTrue/byspace/internal/proc"
 )
 
-// OpenCode startup and shutdown budgets, ported from server-manager.ts.
+// OpenCode startup budget, ported from server-manager.ts.
 const (
 	// OpenCodeServerStartupTimeout bounds how long `opencode serve` may take to answer.
 	OpenCodeServerStartupTimeout = 30 * time.Second
-	// openCodeGracefulShutdown is how long the server gets to exit on SIGTERM before SIGKILL.
-	openCodeGracefulShutdown = 5 * time.Second
-	// openCodeForceShutdown is how long to wait after SIGKILL.
-	openCodeForceShutdown = 1 * time.Second
 )
 
 // openCodeHomeDirName is the subdirectory of the BySpace home that holds OpenCode's own state.
@@ -372,6 +368,10 @@ func (p *OpenCodePool) startServer(ctx context.Context) (*OpenCodeServer, error)
 			close(exited)
 		}()
 	}
+	var identity string
+	if cmd != nil && cmd.Process != nil {
+		identity = proc.CaptureProcessIdentity(cmd.Process.Pid)
+	}
 	server := &OpenCodeServer{
 		URL:      fmt.Sprintf("http://127.0.0.1:%d", port),
 		Port:     port,
@@ -380,7 +380,7 @@ func (p *OpenCodePool) startServer(ctx context.Context) (*OpenCodeServer, error)
 		cmd:      cmd,
 		exited:   exited,
 		done:     done,
-		identity: proc.CaptureProcessIdentity(cmd.Process.Pid),
+		identity: identity,
 	}
 
 	// Wait for it to answer rather than assuming it is up: a server that failed to bind returns
