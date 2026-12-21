@@ -587,28 +587,22 @@ func (s *Server) startProviderCatalogRefreshScheduler() {
 	if s.providerCatalogRefreshWake == nil {
 		s.providerCatalogRefreshWake = make(chan struct{}, 1)
 	}
-	go func() {
-		ctx := s.backgroundContext()
-		timer := time.NewTimer(providerCatalogRefreshInterval)
-		defer timer.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-s.providerCatalogRefreshWake:
-				if !timer.Stop() {
-					select {
-					case <-timer.C:
-					default:
-					}
-				}
-				timer.Reset(providerCatalogRefreshInterval)
-			case <-timer.C:
-				s.refreshBackgroundProviderCatalogs(ctx)
-				timer.Reset(providerCatalogRefreshInterval)
-			}
+	go runProviderCatalogRefreshSchedule(s.backgroundContext(), s.providerCatalogRefreshWake, s.refreshBackgroundProviderCatalogs, time.After)
+}
+
+func runProviderCatalogRefreshSchedule(ctx context.Context, wake <-chan struct{}, refresh func(context.Context), after func(time.Duration) <-chan time.Time) {
+	tick := after(providerCatalogRefreshInterval)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-wake:
+			tick = after(providerCatalogRefreshInterval)
+		case <-tick:
+			refresh(ctx)
+			tick = after(providerCatalogRefreshInterval)
 		}
-	}()
+	}
 }
 
 func (s *Server) refreshBackgroundProviderCatalogs(ctx context.Context) {

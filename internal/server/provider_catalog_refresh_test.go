@@ -286,3 +286,31 @@ func TestTargetedProviderCatalogBuildSkipsPiUnlessRequested(t *testing.T) {
 		t.Fatal("targeted Codex catalog build also probed Pi")
 	}
 }
+
+func TestProviderCatalogRefreshScheduleUsesClockAndManualRefreshResetsIt(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	wake := make(chan struct{}, 1)
+	ticks := make(chan chan time.Time, 4)
+	refreshed := make(chan struct{}, 2)
+	after := func(time.Duration) <-chan time.Time {
+		tick := make(chan time.Time, 1)
+		ticks <- tick
+		return tick
+	}
+	go runProviderCatalogRefreshSchedule(ctx, wake, func(context.Context) { refreshed <- struct{}{} }, after)
+	first := <-ticks
+	wake <- struct{}{}
+	second := <-ticks
+	select {
+	case <-first:
+		t.Fatal("manual refresh did not reset the scheduled deadline")
+	default:
+	}
+	second <- time.Unix(1, 0)
+	<-refreshed
+	third := <-ticks
+	third <- time.Unix(2, 0)
+	<-refreshed
+	cancel()
+}
