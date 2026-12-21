@@ -120,7 +120,10 @@ func TestNegotiatedCapabilityWireRoundTrip(t *testing.T) {
 	t.Setenv("CAPABILITY_FIXTURE_LOG", log)
 	config := map[string]any{"extends": "acp", "command": []any{node, fixture}}
 	// Verify the effective argv before either saving configuration or constructing a server.
-	spec, command, args := providers.ProviderCommandForLaunch(providers.LaunchConfig{Provider: "claude", ProviderConfig: config})
+	spec, command, args, err := providers.ProviderCommandForLaunch(providers.LaunchConfig{Provider: "claude", ProviderConfig: config})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if spec.Protocol != "acp" || command != node || !slices.Equal(args, []string{node, fixture}) {
 		t.Fatalf("unsafe fixture launch: %s %q %v", spec.Protocol, command, args)
 	}
@@ -226,7 +229,10 @@ func TestNegotiatedCapabilityWireRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	config["command"] = []any{node, fixture, "disabled"}
-	spec, command, args = providers.ProviderCommandForLaunch(providers.LaunchConfig{Provider: "claude", ProviderConfig: config})
+	spec, command, args, err = providers.ProviderCommandForLaunch(providers.LaunchConfig{Provider: "claude", ProviderConfig: config})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if spec.Protocol != "acp" || command != node || !slices.Equal(args, []string{node, fixture, "disabled"}) {
 		t.Fatalf("unsafe replacement fixture launch: %s %q %v", spec.Protocol, command, args)
 	}

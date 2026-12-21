@@ -96,6 +96,9 @@ func (s *Server) syncACPSelection(ctx context.Context, mp *managedPi) {
 	if err != nil || state == nil {
 		return
 	}
+	if err := s.checkAgentControl(mp); err != nil {
+		return
+	}
 	s.mu.Lock()
 	rec := mp.mutateRecord(func(rec *store.AgentRecord) {
 		applyACPSelection(rec, state)
@@ -106,9 +109,4 @@ func (s *Server) syncACPSelection(ctx context.Context, mp *managedPi) {
 		slog.Error("persist confirmed ACP selection", "agentId", rec.ID, "error", err)
 	}
 	s.broadcastAgentUpdate(rec)
-}
-
-func requiresLiveSelectionAcceptance(mp *managedPi) bool {
-	_, acp := mp.session.(*providers.ACPSession)
-	return acp || mp.recordSnapshot().Provider == "muse"
 }

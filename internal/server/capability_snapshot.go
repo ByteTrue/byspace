@@ -14,9 +14,15 @@ import (
 
 // Reading an Agent must never discover or launch a provider. Persist only observations made by
 // its own session, and do not apply them to a different configured adapter after a switch.
-func (s *Server) capabilityAdapterKey(rec store.AgentRecord, config map[string]any) string {
-	spec, _, argv := providers.ProviderCommandForLaunch(providers.LaunchConfig{Provider: rec.Provider, ProviderConfig: config})
-	command := providerCatalogRuntimeCommand(rec.Provider, config, s.piCommand)
+func (s *Server) capabilityAdapterKey(rec store.AgentRecord, config map[string]any) (string, error) {
+	launch := providers.LaunchConfig{Provider: rec.Provider, ProviderConfig: config}
+	if rec.Provider == "pi" || rec.Provider == "" {
+		launch.CommandOverride = s.piCommand
+	}
+	spec, command, argv, err := providers.ProviderCommandForLaunch(launch)
+	if err != nil {
+		return "", err
+	}
 	identities := []string{providerBinaryIdentity(command)}
 	// Interpreted launchers can change while the interpreter and argv stay the same.
 	for _, arg := range argv {
@@ -29,7 +35,7 @@ func (s *Server) capabilityAdapterKey(rec store.AgentRecord, config map[string]a
 		}
 	}
 	encoded, _ := json.Marshal([]any{rec.Provider, spec.Protocol, rec.Cwd, s.version, config, identities})
-	return fmt.Sprintf("%x", sha256.Sum256(encoded))
+	return fmt.Sprintf("%x", sha256.Sum256(encoded)), nil
 }
 
 func (s *Server) agentCapabilities(rec store.AgentRecord, session providers.ManagedSession) sdk.CapabilitySnapshot {
@@ -38,7 +44,11 @@ func (s *Server) agentCapabilities(rec store.AgentRecord, session providers.Mana
 	if session != nil && rec.CapabilitySnapshot != nil {
 		key = rec.CapabilitySnapshot.AdapterKey
 	} else {
-		key = s.capabilityAdapterKey(rec, config)
+		var err error
+		key, err = s.capabilityAdapterKey(rec, config)
+		if err != nil {
+			return sdk.CapabilitySnapshot{Modes: []providers.ModeDefinition{}}
+		}
 	}
 	if session == nil && rec.CapabilitySnapshot != nil && rec.CapabilitySnapshot.AdapterKey == key {
 		return *rec.CapabilitySnapshot
