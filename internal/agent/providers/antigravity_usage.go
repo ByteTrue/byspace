@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/proc"
+	"github.com/ByteTrue/byspace/internal/providercommand"
 )
 
 // Antigravity quota is manual-only: each /usage invocation refreshes Google's quota.
@@ -21,14 +22,11 @@ func fetchAntigravityAccountUsage(ctx context.Context, cfg LaunchConfig) (Accoun
 	if len(args) == 0 {
 		args = append(args, spec.DefaultArgs...)
 	}
-	// The preset's session subcommand is terminal. Earlier "acp" tokens may
-	// be literal wrapper/profile values; an adjacent bare flag may own the
-	// final token as its value, so do not guess that it is a subcommand.
-	acp := len(args) - 1
-	if acp < 0 || args[acp] != "acp" || (acp > 0 && strings.HasPrefix(args[acp-1], "-") && args[acp-1] != "--" && !strings.Contains(args[acp-1], "=")) {
-		return AccountUsage{}, errors.New("Antigravity launch does not contain an unambiguous terminal acp subcommand")
+	prefix := providercommand.BeforeSubcommand(args, "acp", "--profile")
+	if len(prefix) == len(args) {
+		return AccountUsage{}, errors.New("Antigravity launch does not contain the acp subcommand")
 	}
-	args = append(args[:acp], "-p", "/usage", "--output-format", "json")
+	args = append(prefix, "-p", "/usage", "--output-format", "json")
 	cmd := proc.CommandContext(ctx, command, args...)
 	cmd.Dir, cmd.Env = cfg.Cwd, cfg.Env
 	raw, runErr := cmd.Output()

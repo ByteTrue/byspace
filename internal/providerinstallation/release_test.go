@@ -60,6 +60,8 @@ func TestCodexThrottledReleaseUsesValidatedTagRedirect(t *testing.T) {
 }
 
 func TestProviderReleaseSourcesThroughLocalHTTP(t *testing.T) {
+	// An inherited isolated directory must not beat the per-launch directory.
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	for _, tt := range []struct{ kind, banner, address, body string }{
 		{"claude", "2.1.323 (Claude Code)", "downloads.claude.ai/claude-code-releases/stable", "2.1.324"},
 		{"codex", "codex-cli 0.165.0", "api.github.com/repos/openai/codex/releases/latest", `{"tag_name":"rust-v0.168.0"}`},

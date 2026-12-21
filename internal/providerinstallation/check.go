@@ -37,6 +37,9 @@ func (s *Service) Check(ctx context.Context, id string, refresh bool) (Check, er
 		}
 		return s.options.InspectTTL
 	}, func(ctx context.Context) Check {
+		if inspection.Status == "error" {
+			return checkStatus("error", inspection.Message)
+		}
 		if inspection.Status != "installed" {
 			return checkStatus("unknown", inspection.Status)
 		}

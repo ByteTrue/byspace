@@ -10,18 +10,34 @@ import (
 )
 
 func TestAntigravityUsagePreservesLiteralACPProfile(t *testing.T) {
-	want := []string{"--wrapper-option", "kept", "--profile", "acp", "-p", "/usage", "--output-format", "json"}
-	encoded, err := json.Marshal(want)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := LaunchConfig{
-		Provider: "agy", ProviderConfig: map[string]any{"extends": "acp", "command": []any{os.Args[0], "-test.run=^TestAntigravityUsageArgvFixture$", "--", "--wrapper-option", "kept", "--profile", "acp", "acp"}},
-		Env: append(os.Environ(), "BYSPACE_AGY_USAGE_ARGS="+string(encoded)),
-	}
-	reports, err := FetchAccountUsageReports(t.Context(), cfg)
-	if err != nil || len(reports) != 1 || reports[0].Status != "available" {
-		t.Fatalf("literal profile launch did not reach exact native usage command: %+v, %v", reports, err)
+	for _, test := range []struct {
+		name       string
+		args, want []string
+	}{
+		{"wrapper", []string{"--wrapper-option", "kept", "--profile", "acp", "acp"}, []string{"--wrapper-option", "kept", "--profile", "acp", "-p", "/usage", "--output-format", "json"}},
+		{"profile", []string{"--profile", "acp", "acp"}, []string{"--profile", "acp", "-p", "/usage", "--output-format", "json"}},
+		{"inline-profile", []string{"--profile=acp", "acp"}, []string{"--profile=acp", "-p", "/usage", "--output-format", "json"}},
+		{"boolean-flag", []string{"--verbose", "acp"}, []string{"--verbose", "-p", "/usage", "--output-format", "json"}},
+		{"session-suffix", []string{"--profile", "acp", "acp", "--session-label", "acp"}, []string{"--profile", "acp", "-p", "/usage", "--output-format", "json"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			encoded, err := json.Marshal(test.want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			command := []any{os.Args[0], "-test.run=^TestAntigravityUsageArgvFixture$", "--"}
+			for _, arg := range test.args {
+				command = append(command, arg)
+			}
+			cfg := LaunchConfig{
+				Provider: "agy", ProviderConfig: map[string]any{"extends": "acp", "command": command},
+				Env: append(os.Environ(), "BYSPACE_AGY_USAGE_ARGS="+string(encoded)),
+			}
+			reports, err := FetchAccountUsageReports(t.Context(), cfg)
+			if err != nil || len(reports) != 1 || reports[0].Status != "available" {
+				t.Fatalf("literal profile launch did not reach exact native usage command: %+v, %v", reports, err)
+			}
+		})
 	}
 }
 
