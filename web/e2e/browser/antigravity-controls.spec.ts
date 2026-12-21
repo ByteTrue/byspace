@@ -26,6 +26,10 @@ import {
   waitForDraftComposer,
 } from "../support/helpers/command-center-agent-controls";
 
+// Catalog discovery, profile editing, and workspace cleanup all cross the real daemon.
+// Keep the full flow budget separate from the short per-action failure deadlines.
+test.describe.configure({ timeout: 180_000 });
+
 // These must be disabled before the worker spawns: discovery otherwise probes installed CLIs.
 test.use({
   actionTimeout: 15_000,
