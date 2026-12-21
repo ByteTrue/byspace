@@ -55,7 +55,7 @@ func (s *OpenCodeSession) idleRuntimeReadyLocked() bool {
 	connected := !s.closed && s.terminalErr == nil && s.version == 2 && s.baseURL != "" && s.httpClient != nil
 	identified := s.sessionID != "" && s.cwd != ""
 	idle := s.status == "idle" && s.activeTurnID == "" && len(s.pendingPermissions) == 0
-	settled := !s.v2Execution.submitting && !s.v2Execution.verify
+	settled := !s.v2Execution.submitting && !s.v2Execution.verify && s.v2Execution.stopping == nil && s.v2Execution.pending == nil
 	return connected && identified && idle && settled && s.cmd == nil
 }
 

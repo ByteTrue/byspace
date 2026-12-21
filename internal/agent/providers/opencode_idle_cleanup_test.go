@@ -234,6 +234,8 @@ func TestOpenCodeCanStopRuntimeRejectsUnknownLocalRuntime(t *testing.T) {
 		{"running turn", func(s *OpenCodeSession) { s.activeTurnID = "turn" }},
 		{"submitting prompt", func(s *OpenCodeSession) { s.v2Execution.submitting = true }},
 		{"verifying replacement", func(s *OpenCodeSession) { s.v2Execution.verify = true }},
+		{"interrupt in progress", func(s *OpenCodeSession) { s.v2Execution.stopping = make(chan struct{}) }},
+		{"unreconciled terminal", func(s *OpenCodeSession) { s.v2Execution.pending = &openCodeTerminal{} }},
 		{"direct process handle", func(s *OpenCodeSession) { s.cmd = &exec.Cmd{} }},
 		{"retired owner", func(s *OpenCodeSession) {
 			s.pool = &OpenCodePool{current: &OpenCodeServer{URL: s.baseURL, retired: true}}
