@@ -7,6 +7,7 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
 // Settings share the replacement lane so a native acknowledgement cannot race
@@ -123,4 +124,17 @@ func applyFeatureControl(ctx context.Context, mp *managedPi, values map[string]a
 		return nil
 	}
 	return fmt.Errorf("%w: %s reads its feature toggles at launch", providers.ErrSettingNeedsRestart, mp.recordSnapshot().Provider)
+}
+
+// Codex resolves aliases and unavailable speeds locally for the next turn. The
+// acknowledged view must win over request echoes, including after model changes.
+func applyEffectiveFeatures(rec *store.AgentRecord, session providers.ManagedSession) {
+	source, ok := session.(interface{ EffectiveFeatureValues() map[string]any })
+	if !ok {
+		return
+	}
+	if rec.Config == nil {
+		rec.Config = &store.AgentConfig{}
+	}
+	rec.Config.FeatureValues = source.EffectiveFeatureValues()
 }

@@ -50,6 +50,9 @@ func runJSONRPCErrorHelper() {
 			os.Exit(2)
 		}
 		response := map[string]any{"jsonrpc": "2.0", "id": request["id"], "result": map[string]any{}}
+		if request["method"] == "model/list" {
+			response["result"] = map[string]any{"data": []any{map[string]any{"id": "fixture-model", "isDefault": true}}}
+		}
 		if request["method"] == failMethod {
 			response = map[string]any{
 				"jsonrpc": "2.0",
@@ -148,12 +151,26 @@ func TestACPStartReportsStartupStage(t *testing.T) {
 	})
 }
 
+func requireCodexTestCommand(t *testing.T, exe string, args []string) {
+	t.Helper()
+	info, err := os.Stat(exe)
+	if !filepath.IsAbs(exe) || err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("invalid controlled executable %q: %v", exe, err)
+	}
+	for _, arg := range args {
+		if strings.TrimSpace(arg) == "" {
+			t.Fatal("blank controlled argv")
+		}
+	}
+}
+
 func TestCodexStartReturnsNativeHandshakeErrors(t *testing.T) {
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, method := range []string{"initialize", "thread/start"} {
+	requireCodexTestCommand(t, exe, nil)
+	for _, method := range []string{"initialize", "model/list", "thread/start"} {
 		t.Run(method, func(t *testing.T) {
 			env := append(os.Environ(),
 				"BYSPACE_PROVIDER_HELPER=jsonrpc-error",

@@ -121,9 +121,7 @@ func (s *Server) handleSetAgentModel(ctx context.Context, sink frameSink, raw js
 		if normalizedControl(req.ModelID) == nil {
 			rec.Config.Model = nil
 		}
-		if rec.Provider == "codex" && rec.Config.FeatureValues != nil {
-			delete(rec.Config.FeatureValues, "service_tier")
-		}
+		applyEffectiveFeatures(rec, mp.session)
 		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	})
 	s.mu.Unlock()
@@ -367,17 +365,6 @@ func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw
 		}
 	}
 	featureValues := req.Config.FeatureValues
-	if modelRequested && mp.recordSnapshot().Provider == "codex" {
-		if len(featureValues) > 0 {
-			filtered := make(map[string]any, len(featureValues))
-			for key, value := range featureValues {
-				if key != "service_tier" {
-					filtered[key] = value
-				}
-			}
-			featureValues = filtered
-		}
-	}
 	if applyErr == nil && len(featureValues) > 0 {
 		applyErr = applyFeatureControl(ctx, mp, featureValues)
 		featuresApplied = applyErr == nil
@@ -408,9 +395,6 @@ func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw
 		if modelApplied {
 			rec.Config.Model = req.Config.ModelID
 		}
-		if modelApplied && rec.Provider == "codex" && rec.Config.FeatureValues != nil {
-			delete(rec.Config.FeatureValues, "service_tier")
-		}
 		if modeApplied {
 			rec.Config.ModeID = req.Config.ModeID
 			rec.LastModeID = req.Config.ModeID
@@ -433,6 +417,7 @@ func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw
 				rec.Config.FeatureValues[key] = value
 			}
 		}
+		applyEffectiveFeatures(rec, mp.session)
 		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	})
 	s.mu.Unlock()

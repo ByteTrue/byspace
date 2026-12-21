@@ -9,6 +9,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/execres"
 	"github.com/ByteTrue/byspace/internal/proc"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"slices"
@@ -50,7 +51,9 @@ type CodexSession struct {
 	modeID                   string
 	featureValues            map[string]any
 	providerOptions          map[string]any
+	controlModels            []sdk.CatalogModel
 	supportsUnadvertisedFlex bool
+	autoReviewEnabled        bool
 	systemPrompt             string
 	// collaborationModes are Codex's answer to collaborationMode/list. Plan mode and the daemon's
 	// system prompt both travel inside a collaboration mode's settings, so without this list there
@@ -112,6 +115,9 @@ func StartCodexSession(cfg LaunchConfig, cmdOverride string) (*CodexSession, err
 }
 
 func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs []string) (*CodexSession, error) {
+	if err := validateCodexMode(strings.TrimSpace(cfg.ModeID)); err != nil {
+		return nil, err
+	}
 	bin := strings.TrimSpace(cmdOverride)
 	if bin == "" {
 		bin = "codex"
@@ -154,8 +160,8 @@ func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs
 		modelProvider:      cfg.ModelProvider,
 		thinking:           cfg.ThinkingOptionID,
 		modeID:             cfg.ModeID,
-		featureValues:      cfg.FeatureValues,
-		providerOptions:    cfg.ProviderOptions,
+		featureValues:      maps.Clone(cfg.FeatureValues),
+		providerOptions:    maps.Clone(cfg.ProviderOptions),
 		systemPrompt:       cfg.SystemPrompt,
 		innerConfig:        codexInnerConfig(cfg),
 		goalsEnabled:       goalsEnabled,
@@ -191,6 +197,29 @@ func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs
 		return failStart(fmt.Errorf("codex initialize: %w", err))
 	}
 	s.supportsUnadvertisedFlex = codexUnadvertisedFlexSupported(initialized)
+	s.autoReviewEnabled = codexVersionAtLeast(stringField(initialized, "userAgent"), 0, 115, 0)
+	if cfg.ModeID == "auto-review" && !s.autoReviewEnabled {
+		return failStart(fmt.Errorf("Codex Auto-review requires version 0.115.0 or newer"))
+	}
+	models, err := s.GetAvailableModels(ctx)
+	if err != nil {
+		return failStart(fmt.Errorf("codex model/list: %w", err))
+	}
+	s.controlModels = models
+	if s.featureValues == nil {
+		s.featureValues = map[string]any{}
+	}
+	for _, key := range []string{"service_tier", "plan_mode"} {
+		if _, legacy := s.featureValues["fast_mode"]; key == "service_tier" && legacy {
+			continue
+		}
+		if _, explicit := s.featureValues[key]; !explicit {
+			if value, configured := s.providerOptions[key]; configured {
+				s.featureValues[key] = value
+			}
+		}
+	}
+	s.normalizeTierLocked()
 	if cfg.SessionHandle != "" {
 		if _, err := s.rpcCall(ctx, "thread/resume", codexThreadParams(cfg, map[string]any{"threadId": cfg.SessionHandle})); err != nil {
 			return failStart(fmt.Errorf("codex thread/resume: %w", err))
@@ -1292,23 +1321,22 @@ func (s *CodexSession) SetModel(_ context.Context, provider, modelID string) (*s
 	s.mu.Lock()
 	s.model = modelID
 	s.modelProvider = provider
-	if _, selected := s.featureValues["service_tier"]; selected {
-		values := make(map[string]any, len(s.featureValues))
-		for key, value := range s.featureValues {
-			if key != "service_tier" {
-				values[key] = value
-			}
-		}
-		s.featureValues = values
-	}
+	s.normalizeTierLocked()
 	s.mu.Unlock()
 	return &sdk.Model{Provider: provider, ID: modelID, Name: modelID}, nil
 }
 
 func (s *CodexSession) SetMode(_ context.Context, modeID string) error {
+	modeID = strings.TrimSpace(modeID)
+	if err := validateCodexMode(modeID); err != nil {
+		return err
+	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if modeID == "auto-review" && !s.autoReviewEnabled {
+		return fmt.Errorf("Codex Auto-review requires version 0.115.0 or newer")
+	}
 	s.modeID = modeID
-	s.mu.Unlock()
 	return nil
 }
 
@@ -1347,18 +1375,14 @@ func (s *CodexSession) ensureCollaborationModes(ctx context.Context) {
 	s.loadCollaborationModes(listCtx)
 }
 
-// SetFeatureValues lets the app switch Fast or Plan on a running agent. Codex reads both per turn,
-// so the change lands on the next one.
-func (s *CodexSession) SetFeatureValues(values map[string]any) {
-	s.mu.Lock()
-	s.featureValues = values
-	s.mu.Unlock()
-}
-
 func (s *CodexSession) SetThinkingLevel(_ context.Context, level string) error {
+	level = strings.TrimSpace(level)
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.validateThinkingLocked(level); err != nil {
+		return err
+	}
 	s.thinking = level
-	s.mu.Unlock()
 	return nil
 }
 
@@ -1833,7 +1857,7 @@ func codexThreadParams(cfg LaunchConfig, params map[string]any) map[string]any {
 	if !pinnedApproval && preset.approvalPolicy != "" {
 		params["approvalPolicy"] = preset.approvalPolicy
 	}
-	if preset.approvalsReviewer != "" {
+	if _, pinned := cfg.ProviderOptions["approvals_reviewer"]; !pinned && preset.approvalsReviewer != "" {
 		params["approvalsReviewer"] = preset.approvalsReviewer
 	}
 	if cfg.ProviderOptions != nil {
@@ -1851,6 +1875,9 @@ func codexThreadParams(cfg LaunchConfig, params map[string]any) map[string]any {
 func codexInnerConfig(cfg LaunchConfig) map[string]any {
 	inner := make(map[string]any, len(cfg.ProviderOptions))
 	for key, value := range cfg.ProviderOptions {
+		if key == "service_tier" || key == "plan_mode" {
+			continue
+		}
 		inner[key] = value
 	}
 	if len(cfg.MCPServers) > 0 {
