@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -31,7 +32,7 @@ func (s *Server) listProviderAccountUsage(ctx context.Context) []providers.Accou
 	config := s.store.LoadDaemonConfig()
 	configured, _ := config["providers"].(map[string]any)
 	ids := []string{"omp", "muse"}
-	result := make([]providers.AccountUsage, 0, len(ids))
+	result := s.observedCodexAccountUsage()
 	for _, id := range ids {
 		cfg, _ := configured[id].(map[string]any)
 		// Optional providers are only part of the account surface once configured or running.
@@ -72,6 +73,36 @@ func (s *Server) listProviderAccountUsage(ctx context.Context) []providers.Accou
 		} else {
 			result = append(result, accountUsageError(id, err, previous))
 		}
+	}
+	return result
+}
+
+// observedCodexAccountUsage never launches or polls a provider. Each process is a distinct
+// observation source, even when its plan and quota happen to match another process.
+func (s *Server) observedCodexAccountUsage() []providers.AccountUsage {
+	type source struct {
+		snapshot store.AgentRecord
+		observer providers.AccountUsageObserver
+	}
+	s.mu.Lock()
+	var sources []source
+	for _, agent := range s.agents {
+		if observer, ok := agent.session.(providers.AccountUsageObserver); ok {
+			sources = append(sources, source{agent.recordSnapshot(), observer})
+		}
+	}
+	s.mu.Unlock()
+	sort.Slice(sources, func(i, j int) bool { return sources[i].snapshot.ID < sources[j].snapshot.ID })
+	result := make([]providers.AccountUsage, 0, len(sources))
+	for _, source := range sources {
+		report := source.observer.AccountUsage()
+		report.Provider = source.snapshot.Provider
+		report.AgentID = source.snapshot.ID
+		report.SourceLabel = stringPointer(source.snapshot.ID)
+		result = append(result, report)
+	}
+	if len(result) == 0 {
+		result = append(result, providers.AccountUsage{Provider: "codex", DisplayName: "Codex", Status: "unavailable", Windows: []providers.AccountUsageWindow{}})
 	}
 	return result
 }

@@ -32,6 +32,8 @@ type AccountUsageDetail struct {
 }
 
 type AccountUsage struct {
+	// AgentID scopes native observations; provider ID alone is not an account identity.
+	AgentID        string               `json:"agentId,omitempty"`
 	Provider       string               `json:"providerId"`
 	DisplayName    string               `json:"displayName"`
 	Status         string               `json:"status"`
@@ -42,6 +44,12 @@ type AccountUsage struct {
 	Details        []AccountUsageDetail `json:"details,omitempty"`
 	Error          *string              `json:"error,omitempty"`
 	LastSuccessful *AccountUsage        `json:"lastSuccessful,omitempty"`
+}
+
+// AccountUsageObserver is implemented by native sessions that publish account quota.
+// Reading it must not launch a process or perform a network request.
+type AccountUsageObserver interface {
+	AccountUsage() AccountUsage
 }
 
 type ompUsageEnvelope struct {
