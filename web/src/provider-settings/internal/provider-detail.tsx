@@ -20,6 +20,7 @@ import { readDetailSections } from "./detail-sections";
 import { DiagnosticSheet } from "./diagnostic-sheet";
 import { useProviderConfigActions, type ProviderEntry } from "./provider-config";
 import { ProviderModels } from "./provider-models";
+import { ProviderAccountUsage } from "../account-usage";
 import { ProviderNotice } from "./provider-notice";
 import { ProviderRefreshButton, useCheckedLabel, type ProviderRefresh } from "./provider-refresh";
 
@@ -185,6 +186,8 @@ function ProviderDetailContent({
           </SettingsCard>
         </SettingsSection>
       ) : null}
+
+      <ProviderAccountUsage serverId={serverId} provider={entry.provider} />
 
       {sections.models ? (
         <ProviderModels

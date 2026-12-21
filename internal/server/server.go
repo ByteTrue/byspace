@@ -253,6 +253,8 @@ type Server struct {
 	startAtLoginApplier func(enabled bool) error
 	piCommand           string
 	piSessionDir        string
+	accountUsageMu sync.Mutex
+	accountUsageLastSuccessful map[string]providers.AccountUsage
 
 	mu                sync.Mutex
 	agents            map[string]*managedPi
@@ -592,6 +594,7 @@ func New(opts Options) (*Server, error) {
 		diffEngine:                gitdiff.New(),
 		skillsQueue:               newSerialQueue(),
 		startProviderSession:      providers.StartProviderSession,
+		accountUsageLastSuccessful: make(map[string]providers.AccountUsage),
 	}
 	srv.update = NewUpdateCore(ver, srv.updateExecutablePath)
 	// BYSPACE_HOSTNAMES / BYSPACE_ALLOWED_HOSTS accept a comma-separated allow-list, and
@@ -658,6 +661,7 @@ func (s *Server) Close() error {
 	if s.bgCancel != nil {
 		s.bgCancel()
 	}
+	providers.ShutdownClaudeModelDiscoveries()
 	if s.chief != nil {
 		s.chief.Close()
 	}
@@ -1760,7 +1764,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		modelID := draftModelFromConfig(req.DraftConfig)
 		cwd := draftString(req.DraftConfig, "cwd")
 		features := providers.ProviderFeaturesForModelSpec(spec, prov, modelID, s.providerModelsFromCatalog(prov, cwd))
-		if prov == "copilot" || prov == "cursor" {
+		if spec.Protocol == "acp" {
 			probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			catalog := s.discoveredProviderCatalog(probeCtx, prov, cwd)
 			cancel()
@@ -2011,6 +2015,13 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 
 	case "agent_permission_response":
 		s.handleAgentPermissionResponse(ctx, sink, raw)
+
+	case "provider.usage.list.request":
+		_ = sendSessionMsg(ctx, sink, "provider.usage.list.response", map[string]any{
+			"requestId": base.RequestID,
+			"fetchedAt": time.Now().UTC().Format(time.RFC3339Nano),
+			"providers": s.listProviderAccountUsage(ctx),
+		})
 
 	case "provider.acp.get_onboarding_prompt.request":
 		s.handleACPOnboardingPrompt(ctx, sink, base.RequestID)
@@ -4140,6 +4151,28 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 				s.markAgentAttention(rec.ID, AttentionReasonPermission, nowStr)
 			}
 
+		case "feature_values_changed":
+			values, _ := ev["featureValues"].(map[string]any)
+			if len(values) == 0 {
+				break
+			}
+			s.mu.Lock()
+			updated := mp.mutateRecord(func(record *store.AgentRecord) {
+				if record.Config == nil {
+					record.Config = &store.AgentConfig{}
+				}
+				if record.Config.FeatureValues == nil {
+					record.Config.FeatureValues = map[string]any{}
+				}
+				for key, value := range values {
+					record.Config.FeatureValues[key] = value
+				}
+				record.UpdatedAt = nowStr
+			})
+			s.mu.Unlock()
+			_ = s.store.UpsertAgent(updated)
+			s.broadcastAgentUpdate(updated)
+
 		case "usage_updated", "mode_changed", "model_changed", "thinking_option_changed":
 			event := map[string]any{"type": ev["type"], "provider": rec.Provider}
 			switch ev["type"] {
@@ -4714,6 +4747,22 @@ func resolveAgentStatus(lastStatus, sessionStatus string) string {
 	return sessionStatus
 }
 
+func (s *Server) agentFeatureDefinitions(rec store.AgentRecord) []providers.FeatureDefinition {
+	providerConfig := s.providerConfigFor(rec.Provider)
+	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, providerConfig)
+	s.mu.Lock()
+	mp := s.agents[rec.ID]
+	s.mu.Unlock()
+	if spec.Protocol == "acp" && mp != nil {
+		if session, ok := mp.session.(interface {
+			FeatureDefinitions() []providers.FeatureDefinition
+		}); ok {
+			return session.FeatureDefinitions()
+		}
+	}
+	return spec.Features
+}
+
 func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any {
 	status := rec.LastStatus
 	pendingPerms := []map[string]any{}
@@ -4798,7 +4847,7 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 		},
 		"currentModeId":      modeID,
 		"availableModes":     providers.GetProviderSpec(rec.Provider).Modes,
-		"features":           providers.GetProviderSpec(rec.Provider).Features,
+		"features":           s.agentFeatureDefinitions(rec),
 		"pendingPermissions": pendingPerms,
 		"persistence":        rec.Persistence,
 		"title":              rec.Title,
