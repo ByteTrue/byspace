@@ -719,23 +719,10 @@ func (s *OpenCodeSession) ListSubagents(parentAgentID string) []sdk.SubagentDesc
 		}
 		discover(sid)
 	}
-	active := map[string]bool{}
+	var active map[string]json.RawMessage
 	if version == 2 {
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/session/active", nil)
-		if err == nil {
-			if response, requestErr := client.Do(request); requestErr == nil {
-				var projection map[string]any
-				decodeErr := json.NewDecoder(response.Body).Decode(&projection)
-				response.Body.Close()
-				if decodeErr == nil {
-					if data, ok := projection["data"].(map[string]any); ok {
-						projection = data
-					}
-					for id := range projection {
-						active[id] = true
-					}
-				}
-			}
+		if err := s.readV2State(ctx, "active", &active); err != nil {
+			active = nil
 		}
 	}
 	reachable := map[string]bool{sid: true}
@@ -770,9 +757,6 @@ func (s *OpenCodeSession) ListSubagents(parentAgentID string) []sdk.SubagentDesc
 		if status == "" {
 			status = openCodeString(mapStringMap(child["status"])["type"])
 		}
-		if active[id] {
-			status = "running"
-		}
 		if status == "" {
 			status = openCodeString(child["outcome"])
 		}
@@ -799,6 +783,21 @@ func (s *OpenCodeSession) ListSubagents(parentAgentID string) []sdk.SubagentDesc
 		}
 		if status != "running" && status != "completed" && status != "failed" && status != "canceled" {
 			status = "running"
+		}
+		if active != nil {
+			// Only a successful active snapshot can confirm inactivity; metadata can
+			// lack a terminal timestamp or retain a stale busy status after completion.
+			_, running := active[id]
+			switch {
+			case running:
+				status = "running"
+			case openCodeString(child["outcome"]) == "failed":
+				status = "failed"
+			case openCodeString(child["outcome"]) == "interrupted":
+				status = "canceled"
+			case status == "running":
+				status = "completed"
+			}
 		}
 		childCwd := openCodeString(child["directory"])
 		if childCwd == "" {
