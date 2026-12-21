@@ -53,9 +53,19 @@ func (s *Server) autoArchiveAfterMergeWithState(ctx context.Context, rec store.W
 		return false
 	}
 
+	release, ok := s.tryReserveMergeArchive(rec.WorkspaceID)
+	if !ok {
+		return false
+	}
+	defer release()
+	current, ok := s.workspaceRecord(rec.WorkspaceID)
+	if !ok || current.ArchivedAt != nil || current.UpdatedAt != rec.UpdatedAt || current.Cwd != rec.Cwd {
+		return false
+	}
+	rec = current
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	// Native provider state and local agent teardown finish before the workspace becomes archived.
-	if err := s.archiveWorkspaceContents(ctx, rec.WorkspaceID, now); err != nil {
+	if err := s.teardownArchivedWorkspace(ctx, rec.WorkspaceID, now); err != nil {
 		return false
 	}
 	rec.AutoArchivedChangeRequestURL = &state.PullRequestURL

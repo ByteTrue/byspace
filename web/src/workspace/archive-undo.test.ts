@@ -191,13 +191,31 @@ describe("workspace archive Undo offer", () => {
     f.replies.get("one")!.resolve(archived);
     f.replies.get("two")!.reject(new Error("confirm new risk"));
     const batch = await first;
+    f.advance(4000);
     const retry = batch.archiveMore([f.entry("two")]);
+    expect(f.shown.at(-1)!.options.updateKey).toBe(f.shown[0].options.updateKey);
     expect(f.service.undoLatest()).toBe(true);
     expect(f.calls).toEqual(["archive:one", "archive:two", "archive:two", "undo:one", "undo:two"]);
     f.replies.get("two")!.resolve({ status: "canceled" });
     f.undoReplies.get("one")!.resolve();
     f.undoReplies.get("two")!.resolve();
     await retry;
+  });
+
+  it("does not undo a workspace already restored by another client", async () => {
+    const f = fixture();
+    const result = f.service.archive({ entries: [f.entry("one"), f.entry("two")], toast: f.toast });
+    f.replies.get("one")!.resolve(archived);
+    f.replies.get("two")!.resolve(archived);
+    await result;
+    f.listed.add("one");
+    f.service.undoLatest();
+    expect(f.calls).toEqual(["archive:one", "archive:two", "undo:two"]);
+    f.undoReplies.get("two")!.resolve();
+    const next = f.service.archive({ entries: [f.entry("one")], toast: f.toast });
+    f.replies.get("one")!.resolve(archived);
+    await next;
+    expect(f.calls.at(-1)).toBe("archive:one");
   });
 
   it("does not purge a workspace restored by another client before expiry", async () => {

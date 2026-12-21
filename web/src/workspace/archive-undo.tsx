@@ -72,7 +72,6 @@ interface ArchiveWindow {
   updateKey: object;
   startedAt: number;
   notes: Map<string, string>;
-  toastToken: object;
   warnings: string[];
   lateWarnings: ArchiveWarning[];
   undo: () => boolean;
@@ -124,8 +123,6 @@ export function createWorkspaceArchiveUndo(port: WorkspaceArchiveUndoPort) {
       (entry) => entry.status !== "failed" && entry.status !== "canceled",
     ).length;
     const message = [...window.notes.values(), ...window.warnings].join("\n") || undefined;
-    const token = {};
-    window.toastToken = token;
     let variant: "error" | "warning" | "success" = "success";
     if (window.warnings.length) variant = "warning";
     if (window.notes.size) variant = "error";
@@ -137,9 +134,7 @@ export function createWorkspaceArchiveUndo(port: WorkspaceArchiveUndoPort) {
         durationMs: 6000,
         testID: "workspace-archived-toast",
         variant,
-        onDismiss: (reason) => {
-          if (window.toastToken === token) window.close(reason);
-        },
+        onDismiss: window.close,
       },
     );
   }
@@ -151,7 +146,6 @@ export function createWorkspaceArchiveUndo(port: WorkspaceArchiveUndoPort) {
       toast,
       id: `workspace-archive-${++nextId}`,
       updateKey: {},
-      toastToken: {},
       startedAt: port.now(),
       notes: new Map(),
       warnings: [],
@@ -168,9 +162,15 @@ export function createWorkspaceArchiveUndo(port: WorkspaceArchiveUndoPort) {
         window.phase = "undone";
         forget(window);
         toast.dismiss(window.id);
-        const undoable = window.entries.filter(
-          (entry) => entry.status === "pending" || entry.status === "archived",
-        );
+        const undoable = window.entries.filter((entry) => {
+          if (entry.status !== "pending" && entry.status !== "archived") return false;
+          if (!entry.task.isListed()) return true;
+          // A remote restore wins. Replaying the local agent snapshot here would
+          // resurrect sessions that client deliberately left in History.
+          if (entry.status === "pending") entry.status = "canceled";
+          finish(entry);
+          return false;
+        });
         for (const entry of undoable) running.delete(workspaceKey(entry.input.workspace));
         void Promise.allSettled(undoable.map((entry) => entry.task.undo())).then((results) => {
           const failed = results.flatMap((result, index) =>
@@ -219,8 +219,7 @@ export function createWorkspaceArchiveUndo(port: WorkspaceArchiveUndoPort) {
     if (joining?.phase === "open") {
       window = joining;
       window.entries.push(...entries);
-      window.startedAt = port.now();
-      window.updateKey = {};
+      // Confirming a late risk joins the original offer, not a fresh six seconds.
       for (const entry of entries) window.notes.delete(workspaceKey(entry.input.workspace));
       render(window);
     } else {

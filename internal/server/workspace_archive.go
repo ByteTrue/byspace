@@ -91,13 +91,14 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, ids []string, now 
 			return nil, err
 		}
 	}
+	var shutdownErr error
 	archived := make([]store.WorkspaceRecord, 0, len(ids))
 	for _, id := range ids {
 		rec, ok := s.workspaceRecord(id)
 		if !ok || rec.ArchivedAt != nil {
 			continue
 		}
-		s.teardownArchivedWorkspaceLocal(id, now)
+		shutdownErr = errors.Join(shutdownErr, s.teardownArchivedWorkspaceLocal(id, now))
 		if _, err := s.store.ArchiveWorkspace(id, now); err != nil {
 			return nil, err
 		}
@@ -124,6 +125,12 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, ids []string, now 
 			target = rec
 			break
 		}
+	}
+	if shutdownErr != nil {
+		if owned := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), target.Cwd); owned.Owned {
+			return &directoryLeftBehind{Path: owned.Path, Reason: shutdownErr.Error()}, nil
+		}
+		return nil, nil
 	}
 	left := s.removeArchivedWorktree(ctx, target, force)
 	if ctx.Err() != nil {

@@ -63,9 +63,7 @@ func (op *workspaceOperation) overlaps(other *workspaceOperation) bool {
 	return op.path == other.path || strings.HasPrefix(op.path, other.path+sep) || strings.HasPrefix(other.path, op.path+sep)
 }
 
-// All ids in a worktree-scoped archive share a checkout. Each operation only
-// waits on older overlapping operations, so the wait graph cannot cycle.
-func (s *Server) reserveWorkspaceOperation(ctx context.Context, kind string, ids []string, force bool, stamp string) func() workspaceOperationResult {
+func (s *Server) newWorkspaceOperation(kind string, ids []string, force bool) *workspaceOperation {
 	op := &workspaceOperation{ids: ids, kind: kind, force: force, done: make(chan struct{})}
 	if len(ids) > 0 {
 		if rec, ok := s.workspaceRecord(ids[0]); ok && rec.Cwd != "" {
@@ -76,6 +74,33 @@ func (s *Server) reserveWorkspaceOperation(ctx context.Context, kind string, ids
 			op.path = worktreeLifecycleKey(path)
 		}
 	}
+	return op
+}
+
+func (ops *workspaceOperations) finish(op *workspaceOperation) {
+	ops.mu.Lock()
+	defer ops.mu.Unlock()
+	ops.active = slices.DeleteFunc(ops.active, func(p *workspaceOperation) bool { return p == op })
+	close(op.done)
+}
+
+// A poll may skip this pass, but it must never queue a stale decision behind a user action.
+func (s *Server) tryReserveMergeArchive(id string) (release func(), ok bool) {
+	op := s.newWorkspaceOperation("merge", []string{id}, false)
+	ops := &s.workspaceOperations
+	ops.mu.Lock()
+	defer ops.mu.Unlock()
+	if slices.ContainsFunc(ops.active, op.overlaps) {
+		return nil, false
+	}
+	ops.active = append(ops.active, op)
+	return func() { ops.finish(op) }, true
+}
+
+// All ids in a worktree-scoped archive share a checkout. Each operation only
+// waits on older overlapping operations, so the wait graph cannot cycle.
+func (s *Server) reserveWorkspaceOperation(ctx context.Context, kind string, ids []string, force bool, stamp string) func() workspaceOperationResult {
+	op := s.newWorkspaceOperation(kind, ids, force)
 	ops := &s.workspaceOperations
 	ops.mu.Lock()
 	defer ops.mu.Unlock()
@@ -113,13 +138,8 @@ func (s *Server) reserveWorkspaceOperation(ctx context.Context, kind string, ids
 	ctx, op.cancel = context.WithCancel(ctx)
 	ops.active = append(ops.active, op)
 	return func() workspaceOperationResult {
-		defer func() {
-			op.cancel()
-			ops.mu.Lock()
-			ops.active = slices.DeleteFunc(ops.active, func(p *workspaceOperation) bool { return p == op })
-			close(op.done)
-			ops.mu.Unlock()
-		}()
+		defer ops.finish(op)
+		defer op.cancel()
 		for _, done := range waiting {
 			<-done
 		}

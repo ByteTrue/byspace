@@ -1256,89 +1256,6 @@ func sendLabelError(ctx context.Context, sink frameSink, requestID, requestType 
 	})
 }
 
-// archiveWorkspaceContents tears down everything that belongs to a workspace.
-//
-// Ported from archiveWorkspaceContents in workspace-archive-service.ts. Archiving only the
-// workspace record leaves its agents running: they keep consuming tokens against a workspace
-// the user just removed from the sidebar, and their terminals keep holding PTYs.
-func (s *Server) archiveWorkspaceContents(ctx context.Context, workspaceID, archivedAt string) error {
-	agents, _ := s.store.ListAgents()
-	workspaceAgents := make([]store.AgentRecord, 0, len(agents))
-	for _, rec := range agents {
-		if rec.WorkspaceID == workspaceID {
-			workspaceAgents = append(workspaceAgents, rec)
-		}
-	}
-	if err := s.archiveAgentRecordsNative(ctx, workspaceAgents); err != nil {
-		return err
-	}
-
-	s.mu.Lock()
-	type liveAgent struct {
-		id     string
-		sess   interface{ Close() error }
-		record store.AgentRecord
-	}
-	var toClose []liveAgent
-	for _, rec := range agents {
-		if rec.WorkspaceID != workspaceID {
-			continue
-		}
-		if mp, ok := s.agents[rec.ID]; ok && mp.session != nil {
-			toClose = append(toClose, liveAgent{id: rec.ID, sess: mp.session, record: mp.recordSnapshot()})
-			delete(s.agents, rec.ID)
-		}
-	}
-	// Terminals are keyed by slot and carry their owning workspace.
-	var termSlots []uint8
-	var closedTerms []*terminal.Session
-	for slot, term := range s.terminals {
-		if term == nil || term.WorkspaceID != workspaceID {
-			continue
-		}
-		termSlots = append(termSlots, slot)
-		closedTerms = append(closedTerms, term)
-	}
-	s.mu.Unlock()
-
-	for _, la := range toClose {
-		_ = la.sess.Close()
-		rec := store.BuildArchivedAgentRecord(la.record, archivedAt)
-		_ = s.store.UpsertAgent(rec)
-		s.noteAgentArchived(rec.ID)
-		s.broadcastAgentUpdate(rec)
-	}
-
-	for i, slot := range termSlots {
-		_ = closedTerms[i].Close()
-		s.mu.Lock()
-		delete(s.terminals, slot)
-		delete(s.terminalSlotsByID, closedTerms[i].ID)
-		s.mu.Unlock()
-	}
-	if len(termSlots) > 0 {
-		s.broadcastTerminalsChanged("", workspaceID)
-	}
-
-	// A setup run still writing into the worktree outlives the archive: it keeps node_modules and
-	// lockfiles moving in a directory that is no longer shown, and if the user asked to delete the
-	// worktree it is writing into a directory that is about to disappear.
-	s.stopWorkspaceSetup(workspaceID)
-
-	// Records that were already stopped still need archiving.
-	for _, rec := range agents {
-		if rec.WorkspaceID != workspaceID || rec.ArchivedAt != nil {
-			continue
-		}
-		rec.ArchivedAt = &archivedAt
-		rec.UpdatedAt = archivedAt
-		_ = s.store.UpsertAgent(rec)
-		s.noteAgentArchived(rec.ID)
-		s.broadcastAgentUpdate(rec)
-	}
-	return nil
-}
-
 // ValidateProjectDirectoryName applies the node rules for a new directory name.
 //
 // Ported from validateDirectoryName. An absolute path, a Windows drive prefix or `..` would
@@ -1508,7 +1425,8 @@ func (s *Server) teardownArchivedWorkspace(ctx context.Context, workspaceID, arc
 	return nil
 }
 
-func (s *Server) teardownArchivedWorkspaceLocal(workspaceID, archivedAt string) {
+func (s *Server) teardownArchivedWorkspaceLocal(workspaceID, archivedAt string) error {
+	var shutdownErr error
 	agents, err := s.store.ListByWorkspace(workspaceID)
 	if err == nil {
 		for _, agent := range agents {
@@ -1527,10 +1445,10 @@ func (s *Server) teardownArchivedWorkspaceLocal(workspaceID, archivedAt string) 
 				if turnID, _ := mp.session.ActiveTurn(); turnID != "" {
 					s.broadcastTurnCanceled(mp.recordSnapshot(), turnID, "workspace archived")
 				}
-				_ = mp.closeSession()
+				shutdownErr = errors.Join(shutdownErr, mp.closeForWorkspaceArchive())
 			}
 			archived := store.BuildArchivedAgentRecord(agent, archivedAt)
-			_ = s.store.UpsertAgent(archived)
+			shutdownErr = errors.Join(shutdownErr, s.store.UpsertAgent(archived))
 			release()
 			s.noteAgentArchived(archived.ID)
 			s.broadcastAgentUpdate(archived)
@@ -1538,12 +1456,44 @@ func (s *Server) teardownArchivedWorkspaceLocal(workspaceID, archivedAt string) 
 		}
 	}
 
-	s.stopWorkspaceTerminals(workspaceID)
-	s.stopWorkspaceSetup(workspaceID)
+	return errors.Join(err, shutdownErr, s.stopWorkspaceTerminals(workspaceID), s.stopWorkspaceSetup(workspaceID))
+}
+
+// Unlike Close from inside a provider callback, workspace archive must wait
+// for in-flight event delivery before considering the process tree released.
+func (mp *managedPi) closeForWorkspaceArchive() error {
+	if session, ok := mp.session.(interface{ CloseAndWait() error }); ok {
+		mp.closing.Store(true)
+		mp.turns.endRuntime(turnUnknown, "")
+		return waitForWorkspaceShutdown(session.CloseAndWait)
+	}
+	return waitForWorkspaceShutdown(mp.closeSession)
+}
+
+// A blocked subscriber or PTY reader must not stall archive indefinitely.
+// On timeout the directory is retained, even if shutdown finishes later.
+func waitForWorkspaceShutdown(closeRuntime func() error) error {
+	done := make(chan error, 1)
+	go func() {
+		defer func() {
+			if failure := recover(); failure != nil {
+				done <- fmt.Errorf("workspace process shutdown failed: %v", failure)
+			}
+		}()
+		done <- closeRuntime()
+	}()
+	timer := time.NewTimer(20 * time.Second)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-timer.C:
+		return errors.New("timed out waiting for workspace process shutdown")
+	}
 }
 
 // stopWorkspaceTerminals closes every terminal attached to a workspace.
-func (s *Server) stopWorkspaceTerminals(workspaceID string) {
+func (s *Server) stopWorkspaceTerminals(workspaceID string) error {
 	s.mu.Lock()
 	terminals := make([]*terminal.Session, 0, 2)
 	var termCwd string
@@ -1560,19 +1510,21 @@ func (s *Server) stopWorkspaceTerminals(workspaceID string) {
 	}
 	s.mu.Unlock()
 
+	var shutdownErr error
 	for _, session := range terminals {
-		_ = session.Close()
+		shutdownErr = errors.Join(shutdownErr, waitForWorkspaceShutdown(session.Close))
 	}
 	if len(terminals) > 0 {
 		s.broadcastTerminalsChanged(termCwd, workspaceID)
 	}
+	return shutdownErr
 }
 
 var setupRunCompletionTimeout = 2 * time.Second
 
 // stopWorkspaceSetup prevents later commands, terminates the active process tree, and waits for
 // the run to finish before archive proceeds to filesystem deletion.
-func (s *Server) stopWorkspaceSetup(workspaceID string) {
+func (s *Server) stopWorkspaceSetup(workspaceID string) error {
 	s.setupRunsMu.Lock()
 	run := s.setupRuns[workspaceID]
 	var cmd *exec.Cmd
@@ -1602,10 +1554,11 @@ func (s *Server) stopWorkspaceSetup(workspaceID string) {
 	}
 
 	if run == nil {
-		return
+		return nil
 	}
+	var shutdownErr error
 	if cmd != nil && cmd.Process != nil {
-		proc.ShutdownProcessTree(cmd.Process.Pid, run.done, identity)
+		shutdownErr = proc.ShutdownProcessTree(cmd.Process.Pid, run.done, identity)
 	}
 	if run.done != nil {
 		timer := time.NewTimer(setupRunCompletionTimeout)
@@ -1613,8 +1566,10 @@ func (s *Server) stopWorkspaceSetup(workspaceID string) {
 		select {
 		case <-run.done:
 		case <-timer.C:
+			return errors.Join(shutdownErr, errors.New("workspace setup did not stop"))
 		}
 	}
+	return shutdownErr
 }
 
 // normalizeOptimisticMessageID trims an optimistic message id, returning "" when it carries nothing.
