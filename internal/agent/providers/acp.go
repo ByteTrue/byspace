@@ -686,10 +686,14 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 		// available_commands_update: built-ins arrive under `commands` with a leading "/", skills and
 		// prompts under `prompts`. Reading only `commands` left every Kiro skill out of the composer.
 		s.mu.Lock()
+		// Notifications can precede session/new's response or omit the session ID entirely.
+		if sessionID, scoped := params["sessionId"].(string); scoped && s.sessionID != "" && sessionID != s.sessionID {
+			s.mu.Unlock()
+			return
+		}
 		s.commandsUpdatedAt = time.Now()
-		if mapped := mapKiroAvailableCommands(params["commands"], params["prompts"]); len(mapped) > 0 {
-			s.commands = mapped
-		} else {
+		s.commands = mapKiroAvailableCommands(params["commands"], params["prompts"])
+		if len(s.commands) == 0 {
 			s.commandsSettled = true
 		}
 		s.mu.Unlock()
