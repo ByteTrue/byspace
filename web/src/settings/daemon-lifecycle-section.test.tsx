@@ -102,12 +102,14 @@ describe("DaemonLifecycleSection", () => {
     await change("daemon-lifecycle-auto-check", 1, "click");
     await change("daemon-lifecycle-start-at-login", 2, "click");
     await change("daemon-lifecycle-keep-awake-display", 3, "mouseDown");
-    await change("daemon-lifecycle-check-interval-1440", 4, "mouseDown");
+    await change("daemon-lifecycle-keep-awake-always-display", 4, "mouseDown");
+    await change("daemon-lifecycle-check-interval-1440", 5, "mouseDown");
 
     expect(patchConfigMock).toHaveBeenNthCalledWith(1, { update: { autoCheck: true } });
     expect(patchConfigMock).toHaveBeenNthCalledWith(2, { startAtLogin: true });
     expect(patchConfigMock).toHaveBeenNthCalledWith(3, { keepAwake: "display" });
-    expect(patchConfigMock).toHaveBeenNthCalledWith(4, {
+    expect(patchConfigMock).toHaveBeenNthCalledWith(4, { keepAwake: "always-display" });
+    expect(patchConfigMock).toHaveBeenNthCalledWith(5, {
       update: { checkIntervalMinutes: 1440 },
     });
     expect(fetchMock).not.toHaveBeenCalled();

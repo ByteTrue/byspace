@@ -3,7 +3,6 @@ export interface AddProjectHost {
   label: string;
   online: boolean;
   canAddProject: boolean;
-  canBrowse: boolean;
   canCloneGithubRepositories: boolean;
   canSearchGithubRepositories: boolean;
   canCreateDirectory: boolean;
@@ -36,6 +35,16 @@ interface CloneDraft extends ListDraft {
   location: string | null;
 }
 
+export type BrowseFolder = (path: string, action: "navigate" | "toggle") => void;
+
+export interface FolderTree {
+  root: string;
+  expanded: readonly string[];
+  selected: string | null;
+}
+
+const HOME_TREE: FolderTree = { root: "~", expanded: [], selected: null };
+
 interface NewFolderDraft {
   name: string;
   location: string | null;
@@ -51,6 +60,7 @@ export interface AddProjectFlowState {
   hostId: string | null;
   tab: AddProjectTab;
   existing: ListDraft;
+  tree: FolderTree;
   clone: CloneDraft;
   newFolder: NewFolderDraft;
   submission: AddProjectSubmission;
@@ -77,6 +87,7 @@ export function openAddProjectFlow(input: OpenAddProjectFlowInput): AddProjectFl
     hostId: pickHostId(input.hosts, input.preferredHostId),
     tab: "existing",
     existing: { query: "", selectedId: null },
+    tree: HOME_TREE,
     clone: { query: "", selectedId: null, location: null },
     newFolder: { name: "", location: null },
     submission: IDLE,
@@ -120,6 +131,7 @@ function withHost(state: AddProjectFlowState, hostId: string | null): AddProject
     ...state,
     hostId,
     existing: { ...state.existing, selectedId: null },
+    tree: HOME_TREE,
     clone: { ...state.clone, selectedId: null, location: null },
     newFolder: { ...state.newFolder, location: null },
     submission: IDLE,
@@ -172,6 +184,21 @@ export function setAddProjectLocation(
   return state;
 }
 
+export function browseProjectFolder(
+  state: AddProjectFlowState,
+  ...[path, action]: Parameters<BrowseFolder>
+): AddProjectFlowState {
+  if (isAddProjectSubmitting(state)) return state;
+  const { root, expanded } = state.tree;
+  if (action === "navigate") {
+    return { ...state, tree: { root: path, expanded: [], selected: path }, submission: IDLE };
+  }
+  const next = expanded.includes(path)
+    ? expanded.filter((item) => item !== path)
+    : [...expanded, path];
+  return { ...state, tree: { root, expanded: next, selected: path }, submission: IDLE };
+}
+
 export function selectAddProjectRow(
   state: AddProjectFlowState,
   selectedId: string,
@@ -180,6 +207,9 @@ export function selectAddProjectRow(
   // failure of the last one.
   if (isAddProjectSubmitting(state)) return state;
   if (state.tab === "existing") {
+    if (!state.existing.query.trim()) {
+      return { ...state, tree: { ...state.tree, selected: selectedId }, submission: IDLE };
+    }
     return { ...state, existing: { ...state.existing, selectedId }, submission: IDLE };
   }
   if (state.tab === "clone") {

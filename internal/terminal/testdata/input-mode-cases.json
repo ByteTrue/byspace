@@ -1,0 +1,47 @@
+[
+  {
+    "name": "win32 input mode split across CSI",
+    "chunks": ["\u001b[?90", "01h"],
+    "expectedPreamble": "\u001b[?9001h"
+  },
+  {
+    "name": "win32 input mode split between ESC and [",
+    "chunks": ["\u001b", "[?9001h"],
+    "expectedPreamble": "\u001b[?9001h"
+  },
+  {
+    "name": "win32 input mode sequential enable then disable",
+    "chunks": ["\u001b[?9001h\u001b[?9001l"],
+    "expectedPreamble": ""
+  },
+  {
+    "name": "kitty push, split, bitwise OR, bitwise clear, pop, reset",
+    "chunks": ["\u001b[>1u\u001b[>7", "u"],
+    "expectedPreamble": "\u001b[=7;1u"
+  },
+  {
+    "name": "kitty bitwise OR mode 2",
+    "chunks": ["\u001b[>7u\u001b[=8;2u"],
+    "expectedPreamble": "\u001b[=15;1u"
+  },
+  {
+    "name": "kitty bitwise clear mode 3",
+    "chunks": ["\u001b[>15u\u001b[=2;3u"],
+    "expectedPreamble": "\u001b[=13;1u"
+  },
+  {
+    "name": "kitty pop restores stacked flags",
+    "chunks": ["\u001b[>1u\u001b[>7u\u001b[<u"],
+    "expectedPreamble": "\u001b[=1;1u"
+  },
+  {
+    "name": "kitty mode 0 resets flags",
+    "chunks": ["\u001b[>7u\u001b[=0;0u"],
+    "expectedPreamble": ""
+  },
+  {
+    "name": "kitty and win32 together preserve canonical preamble order",
+    "chunks": ["\u001b[?9001h\u001b[>7u"],
+    "expectedPreamble": "\u001b[=7;1u\u001b[?9001h"
+  }
+]

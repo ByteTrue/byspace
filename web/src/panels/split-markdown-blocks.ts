@@ -1,6 +1,6 @@
-import MarkdownIt from "markdown-it";
+import { createAssistantMarkdownParser } from "@/agent-stream/markdown-parser";
 
-const markdownBlockParser = new MarkdownIt();
+const markdownBlockParser = createAssistantMarkdownParser({ linkify: false });
 
 export function splitMarkdownBlocks(text: string): string[] {
   if (text.length === 0) {
@@ -46,11 +46,21 @@ export function splitMarkdownBlocks(text: string): string[] {
 
 function getStructuralBlankLines(text: string, lines: string[]): Set<number> {
   const blankLines = new Set<number>();
-  for (const token of markdownBlockParser.parse(text, {})) {
+  const tokens = markdownBlockParser.parse(text, {});
+  let imageParagraphEnd: number | null = null;
+  for (const [tokenIndex, token] of tokens.entries()) {
     if (token.level !== 0 || !token.map) {
       continue;
     }
     const [start, end] = token.map;
+    const inline = token.type === "paragraph_open" ? tokens[tokenIndex + 1] : undefined;
+    // Keep a run in one measured block, even while the next image is still streaming.
+    if (imageParagraphEnd !== null && inline?.content.startsWith("![")) {
+      for (let line = imageParagraphEnd; line < start; line++) {
+        if (!lines[line]?.trim()) blankLines.add(line);
+      }
+    }
+    imageParagraphEnd = inline?.children?.at(-1)?.type === "image" ? end : null;
     for (let index = start; index < end - 1; index += 1) {
       if (lines[index]?.trim().length === 0) {
         blankLines.add(index);
