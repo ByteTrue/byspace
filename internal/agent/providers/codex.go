@@ -32,6 +32,9 @@ type CodexSession struct {
 
 	// lastUsage is the token accounting from the most recent turn, for the context ring.
 	lastUsage *sdk.AgentUsage
+	// Quota snapshots belong to this native process, never to a provider-global cache.
+	lastAccountUsage    *AccountUsage
+	accountUsageInvalid bool
 	// lastError is the provider's own text for the most recent failure.
 	lastError   string
 	terminalErr error
@@ -377,6 +380,17 @@ func (s *CodexSession) handleNotificationOrRequest(method string, rpcID any, msg
 		return
 	}
 	switch method {
+	case "account/rateLimits/updated":
+		if report := codexAccountUsage(params["rateLimits"]); report != nil {
+			s.lastAccountUsage = report
+			s.accountUsageInvalid = false
+		} else {
+			s.accountUsageInvalid = true
+		}
+	case "account/updated":
+		// Even an identical plan is not proof that the account is unchanged.
+		s.lastAccountUsage = nil
+		s.accountUsageInvalid = false
 	case "turn/started":
 		id := codexNativeTurnID(params)
 		// A delayed start must not rebind a newer local turn, even while it awaits its own ID.

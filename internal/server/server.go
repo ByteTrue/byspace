@@ -3830,6 +3830,12 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 
 	providerConfig := s.providerConfigFor(rec.Provider)
 	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, providerConfig)
+	// Saved generic ACP controls are observations, not explicit resume overrides.
+	// Native load owns them; live control requests run after the restore. Keep
+	// Antigravity's saved-selection migration behavior established by #254.
+	if sessionPath != "" && spec.Protocol == "acp" && rec.Provider != "agy" && rec.Provider != "antigravity" {
+		model, modeID, thinking = "", "", ""
+	}
 	modelProvider, modelID, modelErr := spec.ResolveModelIdentity(model, providerOptionsOf(rec))
 	if modelErr != nil {
 		return nil, modelErr
@@ -4159,6 +4165,17 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 				})
 				s.markAgentAttention(rec.ID, AttentionReasonPermission, nowStr)
 			}
+
+		case "session_info_updated":
+			state, err := acpSelectionState(context.Background(), sess)
+			if err != nil || state == nil {
+				break
+			}
+			updated := mp.mutateRecord(func(record *store.AgentRecord) {
+				applyACPSessionInfo(record, state)
+			})
+			_ = s.store.UpsertAgent(updated)
+			s.broadcastAgentUpdate(updated)
 
 		case "feature_values_changed":
 			values, _ := ev["values"].(map[string]any)

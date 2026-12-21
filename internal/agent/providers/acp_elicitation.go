@@ -55,6 +55,11 @@ func (s *ACPSession) handleElicitation(rpcID any, params map[string]any) {
 		"id": fmt.Sprintf("acp_elicitation_%v", rpcID), "provider": s.provider, "name": "elicitation", "kind": "question", "title": message,
 		"input": map[string]any{"questions": questions}, "metadata": map[string]any{"toolCallId": params["toolCallId"]},
 	}
+	if isAntigravity(s.provider) {
+		s.mu.Lock()
+		s.decorateAntigravityQuestionLocked(request, form, questions)
+		s.mu.Unlock()
+	}
 	s.publishACPPermission(rpcID, request, form)
 }
 

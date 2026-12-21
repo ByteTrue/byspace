@@ -517,25 +517,36 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		Provider   string `json:"provider"`
 		// `workspaceId` places the imported agent in the workspace the user picked; dropping it
 		// left the agent unattached.
-		WorkspaceID      string         `json:"workspaceId"`
-		ProviderHandleID string         `json:"providerHandleId"`
-		Handle           string         `json:"handle"`
-		SessionID        string         `json:"sessionId"`
-		Overrides        map[string]any `json:"overrides"`
-		Cwd              string         `json:"cwd"`
+		WorkspaceID      string                        `json:"workspaceId"`
+		ProviderHandleID string                        `json:"providerHandleId"`
+		Handle           *store.AgentPersistenceHandle `json:"handle"`
+		SessionID        string                        `json:"sessionId"`
+		Overrides        map[string]any                `json:"overrides"`
+		Cwd              string                        `json:"cwd"`
 		// Labels carry relationships the imported session already had — a parent agent id, a
 		// role. Dropping them imports the transcript but loses the structure around it, so a
 		// subagent comes back as a top-level agent.
 		Labels map[string]any `json:"labels"`
 	}
-	_ = json.Unmarshal(raw, &req)
+	decodeErr := json.Unmarshal(raw, &req)
+	if req.Handle != nil {
+		if req.Provider == "" {
+			req.Provider = req.Handle.Provider
+		}
+		if req.ProviderHandleID == "" {
+			req.ProviderHandleID = stringifyHandle(req.Handle.NativeHandle)
+			if req.ProviderHandleID == "" {
+				req.ProviderHandleID = req.Handle.SessionID
+			}
+		}
+	}
+	if req.Cwd == "" {
+		req.Cwd, _ = req.Overrides["cwd"].(string)
+	}
 	if strings.TrimSpace(req.Provider) == "" {
 		req.Provider = req.ProviderId
 	}
 
-	if strings.TrimSpace(req.ProviderHandleID) == "" {
-		req.ProviderHandleID = req.Handle
-	}
 	if strings.TrimSpace(req.ProviderHandleID) == "" {
 		req.ProviderHandleID = req.SessionID
 	}
@@ -547,6 +558,10 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		})
 	}
 
+	if decodeErr != nil {
+		failImport("invalid resume or import request")
+		return
+	}
 	provider := providerOrDefault(req.Provider)
 	handle := strings.TrimSpace(req.ProviderHandleID)
 	if s.providerSessionAlreadyImported(provider, handle) {
@@ -573,6 +588,18 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		}
 		if reopened == nil {
 			reopened = archived
+		}
+		if len(req.Overrides) > 0 {
+			mp, err := s.startOrGetPiAgent(*reopened)
+			if err == nil {
+				err = s.applyACPResumeOverrides(ctx, mp, req.Overrides)
+			}
+			if err != nil {
+				failImport(err.Error())
+				return
+			}
+			restored := mp.recordSnapshot()
+			reopened = &restored
 		}
 		s.broadcastAgentUpdate(*reopened)
 		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
@@ -646,6 +673,11 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		// Starting the imported agent launches its provider CLI. On a host without that CLI the
 		// error is `exec: "claude": executable file not found in $PATH`, which the import sheet
 		// renders verbatim in the user's face.
+		failImport(importFailureMessage(provider, err))
+		return
+	}
+	if err := s.applyACPResumeOverrides(ctx, mp, req.Overrides); err != nil {
+		_ = s.detachAndCloseRuntime(rec.ID, mp)
 		failImport(importFailureMessage(provider, err))
 		return
 	}
