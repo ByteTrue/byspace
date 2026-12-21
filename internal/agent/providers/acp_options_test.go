@@ -1,6 +1,9 @@
 package providers
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func fakeACPOptions(model, mode, effort string) []any {
 	choice := func(id, label string) any { return map[string]any{"value": id, "name": label} }
@@ -161,5 +164,57 @@ func TestACPConfigCatalog(t *testing.T) {
 	}
 	if len(catalog.Models[1].ThinkingOptions) != 2 || catalog.Models[1].DefaultThinkingOptionID != "low" || len(catalog.Models[0].ThinkingOptions) != 2 || catalog.Models[0].DefaultThinkingOptionID != "low" {
 		t.Fatalf("per-model effort fallback: %+v", catalog.Models)
+	}
+}
+
+func TestGenericACPFeaturesExposeAutoAccept(t *testing.T) {
+	features := acpFeaturesForProvider("custom-acp", nil)
+	if len(features) != 1 || features[0].ID != "auto_accept" || features[0].Kind != "toggle" || features[0].DefaultValue != false {
+		t.Fatalf("generic ACP features = %+v", features)
+	}
+}
+
+func TestCopilotCustomAgentIncludesSelectableDefault(t *testing.T) {
+	options := []any{map[string]any{
+		"id": "agent", "category": "_agent", "type": "select", "currentValue": "review",
+		"options": []any{map[string]any{"value": "review", "name": "Review"}, map[string]any{"value": "", "name": "Default"}},
+	}}
+	features := acpFeaturesForProvider("copilot", options)
+	if len(features) != 1 || len(features[0].Options) != 2 || features[0].Options[0].ID != "review" || features[0].Options[1].ID != "" || features[0].Options[1].Label != "Default" {
+		t.Fatalf("Copilot Agent options = %+v", features)
+	}
+	if option := acpOption(options, "_agent"); !option.contains("") {
+		t.Fatal("Copilot Agent cannot restore its default")
+	}
+}
+
+func TestCursorUnsupportedModelCatalogErrorIsActionable(t *testing.T) {
+	err := cursorCatalogError(&acpRPCError{Code: -32601, Message: "method not found"})
+	if err == nil || !strings.Contains(err.Error(), "Update Cursor CLI") || !strings.Contains(err.Error(), "cursor/list_available_models") {
+		t.Fatalf("catalog error = %v", err)
+	}
+}
+
+func TestACPAutoAcceptProviderOptionOverridesFeatureValue(t *testing.T) {
+	if !acpAutoAcceptEnabled(LaunchConfig{FeatureValues: map[string]any{"auto_accept": true}}) {
+		t.Fatal("feature fallback did not enable Auto Accept")
+	}
+	if acpAutoAcceptEnabled(LaunchConfig{
+		ProviderOptions: map[string]any{"auto_accept": false},
+		FeatureValues:   map[string]any{"auto_accept": true},
+	}) {
+		t.Fatal("feature value overrode explicit provider option")
+	}
+}
+
+func TestCopilotSessionNormalizesMissingEmptyAgentToDefault(t *testing.T) {
+	session := &ACPSession{provider: "copilot", configOptions: []any{map[string]any{
+		"id": "agent", "category": "_agent", "type": "select", "currentValue": "review",
+		"options": []any{map[string]any{"value": "review", "name": "Review"}},
+	}}}
+	session.normalizeCopilotCatalogLocked()
+	agent := acpOption(session.configOptions, "_agent")
+	if !agent.contains("") || len(agent.choices) != 2 {
+		t.Fatalf("normalized Copilot Agent option = %+v", agent)
 	}
 }

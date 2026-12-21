@@ -2,8 +2,11 @@ package providers
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -114,12 +117,32 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 		session.mu.Unlock()
 	}
 	if providerID == "cursor" {
-		if cursorModels, err := fetchCursorACPModels(ctx, session, defaultModelID); err == nil && len(cursorModels) > 0 {
+		cursorModels, err := fetchCursorACPModels(ctx, session, defaultModelID)
+		if err != nil {
+			catalog.Error = cursorCatalogError(err).Error()
+		} else if len(cursorModels) > 0 {
 			catalog.Models = cursorModels
+		} else {
+			catalog.Error = "Cursor model catalog returned no models. Check that the Cursor CLI is installed and signed in."
 		}
 	}
 	catalog.Features = acpFeaturesForProvider(providerID, originalOptions)
 	return catalog, nil
+}
+
+type acpRPCError struct {
+	Code    int
+	Message string
+}
+
+func (e *acpRPCError) Error() string { return fmt.Sprintf("acp rpc error (%d): %s", e.Code, e.Message) }
+
+func cursorCatalogError(err error) error {
+	var rpcErr *acpRPCError
+	if errors.As(err, &rpcErr) && rpcErr.Code == -32601 {
+		return fmt.Errorf("Update Cursor CLI: this version does not support cursor/list_available_models: %w", err)
+	}
+	return fmt.Errorf("Cursor model catalog failed: %w", err)
 }
 
 func fetchCursorACPModels(ctx context.Context, session *ACPSession, defaultModelID string) ([]sdk.CatalogModel, error) {
@@ -153,29 +176,72 @@ func mapCursorACPModels(entries []any, defaultModelID string) []sdk.CatalogModel
 }
 
 func acpFeaturesForProvider(providerID string, options []any) []FeatureDefinition {
+	features := []FeatureDefinition{}
 	if providerID != "copilot" && providerID != "cursor" {
-		return nil
+		features = append(features, FeatureDefinition{
+			ID: acpAutoAcceptFeatureID, Label: "Auto Accept",
+			Description: "Automatically approves ACP permission prompts.", Kind: "toggle", DefaultValue: false,
+		})
 	}
-	category, id, label, description := "_agent", "agent", "Agent", "Use a Copilot custom agent profile"
-	if providerID == "cursor" {
+	category, id, label, description := "", "", "", ""
+	switch providerID {
+	case "copilot":
+		category, id, label, description = "_agent", "agent", "Agent", "Use a Copilot custom agent profile"
+	case "cursor":
 		category, id, label, description = "fast", "fast", "Cursor Fast Mode", "Select Cursor fast mode"
+	default:
+		return features
 	}
 	selection := acpOption(options, category)
 	if selection.id == "" || len(selection.choices) == 0 {
-		return nil
+		return features
 	}
 	choices := make([]sdk.ThinkingOption, 0, len(selection.choices))
 	for _, choice := range selection.choices {
+		if providerID == "copilot" && (choice.ID == "" || choice.ID == "default") {
+			choice.ID = ""
+			choice.Label = "Default"
+		}
 		choices = append(choices, sdk.ThinkingOption{ID: choice.ID, Label: choice.Label, Description: choice.Description})
+	}
+	if providerID == "copilot" && !slices.ContainsFunc(choices, func(choice sdk.ThinkingOption) bool { return choice.ID == "" }) {
+		choices = append(choices, sdk.ThinkingOption{ID: "", Label: "Default"})
 	}
 	var current any
 	if selection.current != "" {
 		current = selection.current
 	}
-	return []FeatureDefinition{{
+	return append(features, FeatureDefinition{
 		ID: id, Label: label, Description: description,
 		Kind: "select", DefaultValue: current, Options: choices,
-	}}
+	})
+}
+
+func acpFeatureSelections(providerID string, options []any) map[string]any {
+	values := make(map[string]any)
+	for _, feature := range acpFeaturesForProvider(providerID, options) {
+		if feature.Kind != "select" {
+			continue
+		}
+		if value, ok := feature.DefaultValue.(string); ok {
+			values[feature.ID] = value
+		} else {
+			values[feature.ID] = ""
+		}
+	}
+	return values
+}
+
+func equalACPFeatureSelections(a, b map[string]any) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for key, value := range a {
+		if other, exists := b[key]; !exists || other != value {
+			return false
+		}
+	}
+	return true
 }
 
 func modelMetadataForACP(models []sdk.Model, modelID string) map[string]any {

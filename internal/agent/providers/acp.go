@@ -21,6 +21,15 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
+func acpAutoAcceptEnabled(cfg LaunchConfig) bool {
+	if configured, exists := cfg.ProviderOptions[acpAutoAcceptFeatureID]; exists {
+		enabled, _ := configured.(bool)
+		return enabled
+	}
+	enabled, _ := cfg.FeatureValues[acpAutoAcceptFeatureID].(bool)
+	return enabled
+}
+
 // ErrACPTurnCanceled distinguishes a provider-cancelled turn from a wait deadline.
 var ErrACPTurnCanceled = errors.New("ACP turn cancelled")
 
@@ -31,6 +40,7 @@ const (
 	copilotAutopilotModeID  = "https://agentclientprotocol.com/protocol/session-modes#autopilot"
 	copilotAllowAllModeID   = "allow-all"
 	copilotAllowAllConfigID = "allow_all"
+	acpAutoAcceptFeatureID  = "auto_accept"
 )
 
 type ACPSession struct {
@@ -57,6 +67,7 @@ type ACPSession struct {
 	model                   string
 	modeID                  string
 	thinking                string
+	autoAccept              bool
 	turnCounter             int
 	nextOptimisticMessageID string
 	activeTurnID            string
@@ -187,6 +198,7 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 		model:              cfg.Model,
 		modeID:             cfg.ModeID,
 		thinking:           cfg.ThinkingOptionID,
+		autoAccept:         acpAutoAcceptEnabled(cfg),
 		activeTextIdx:      -1,
 		activeThinkIdx:     -1,
 		activeUserTextIdx:  -1,
@@ -437,7 +449,8 @@ func (s *ACPSession) rpcCallWithSent(ctx context.Context, method string, params 
 	case resp := <-ch:
 		if errObj, ok := resp["error"].(map[string]any); ok {
 			msg, _ := errObj["message"].(string)
-			return nil, fmt.Errorf("acp rpc error: %s", msg)
+			code, _ := errObj["code"].(float64)
+			return nil, &acpRPCError{Code: int(code), Message: msg}
 		}
 		res, _ := resp["result"].(map[string]any)
 		return res, nil
@@ -653,6 +666,12 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 			}
 			actions = append(actions, map[string]any{"id": optionID, "label": label, "behavior": behavior})
 		}
+		if s.shouldAutoAcceptPermission(nativeOptions) {
+			if allow := firstACPAllowOption(nativeOptions); allow != nil {
+				_ = s.sendJSON(map[string]any{"jsonrpc": "2.0", "id": rpcID, "result": map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": allow["optionId"]}}})
+				return
+			}
+		}
 		request := map[string]any{
 			"id": reqID, "provider": s.provider, "name": name, "kind": kind, "title": title,
 			"detail":   map[string]any{"type": "plain_text", "text": title},
@@ -809,7 +828,11 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 	case "config_option_update":
 		if options, ok := upd["configOptions"].([]any); ok {
 			previousMode := s.modeID
+			previousFeatures := acpFeatureSelections(s.provider, s.configOptions)
 			extraEvents = append(extraEvents, s.applyNegotiatedConfigOptionsLocked(options)...)
+			if nextFeatures := acpFeatureSelections(s.provider, options); !equalACPFeatureSelections(previousFeatures, nextFeatures) {
+				extraEvents = append(extraEvents, map[string]any{"type": "feature_values_changed", "featureValues": nextFeatures})
+			}
 			if s.provider == "copilot" && previousMode != s.modeID {
 				extraEvents = append(extraEvents, map[string]any{"type": "mode_changed", "provider": s.provider, "currentModeId": s.modeID})
 			}
@@ -1055,6 +1078,68 @@ func (s *ACPSession) flushTailOnExit() {
 			fn(event)
 		}
 	}
+}
+
+// SetFeatureValues applies ACP-native feature controls that can change without restarting.
+func (s *ACPSession) SetFeatureValues(values map[string]any) {
+	if value, exists := values[acpAutoAcceptFeatureID]; exists {
+		if enabled, ok := value.(bool); ok {
+			s.mu.Lock()
+			s.autoAccept = enabled
+			s.mu.Unlock()
+		}
+	}
+	for _, category := range []string{"_agent", "fast"} {
+		if value, exists := values[map[string]string{"_agent": "agent", "fast": "fast"}[category]]; exists {
+			selected, ok := value.(string)
+			if ok {
+				_ = s.setConfigOptionValue(context.Background(), category, selected)
+			}
+		}
+	}
+}
+
+// FeatureDefinitions returns the controls negotiated by this native ACP session.
+func (s *ACPSession) FeatureDefinitions() []FeatureDefinition {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	features := acpFeaturesForProvider(s.provider, s.configOptions)
+	for index := range features {
+		if features[index].ID == acpAutoAcceptFeatureID {
+			features[index].DefaultValue = s.autoAccept
+		}
+	}
+	return features
+}
+
+func (s *ACPSession) shouldAutoAcceptPermission(options []any) bool {
+	s.mu.Lock()
+	enabled := s.autoAccept
+	s.mu.Unlock()
+	return enabled && !isACPChooserRequest(options)
+}
+
+func firstACPAllowOption(options []any) map[string]any {
+	for _, raw := range options {
+		option, _ := raw.(map[string]any)
+		kind, _ := option["kind"].(string)
+		if option != nil && strings.HasPrefix(kind, "allow") {
+			return option
+		}
+	}
+	return nil
+}
+
+func isACPChooserRequest(options []any) bool {
+	allowed := 0
+	for _, raw := range options {
+		option, _ := raw.(map[string]any)
+		kind, _ := option["kind"].(string)
+		if strings.HasPrefix(kind, "allow") {
+			allowed++
+		}
+	}
+	return allowed > 1
 }
 
 // recordNegotiatedSelectionLocked records state returned by the agent, separately from the
@@ -1549,10 +1634,21 @@ func (s *ACPSession) setConfigOptionValue(ctx context.Context, category, value s
 	defer s.mu.Unlock()
 	if options, ok := result["configOptions"].([]any); ok {
 		s.applyNegotiatedConfigOptionsLocked(options)
-	} else if category == "model" {
-		s.model = value
-	} else if category == "thought_level" {
-		s.thinking = value
+	} else {
+		for _, raw := range s.configOptions {
+			entry, _ := raw.(map[string]any)
+			entryCategory, _ := entry["category"].(string)
+			if entryCategory == category {
+				entry["currentValue"] = value
+				break
+			}
+		}
+		switch category {
+		case "model":
+			s.model = value
+		case "thought_level":
+			s.thinking = value
+		}
 	}
 	return nil
 }

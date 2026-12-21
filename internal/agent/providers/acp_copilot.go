@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -102,6 +103,12 @@ func (s *ACPSession) normalizeCopilotCatalogLocked() {
 		}
 		kind, _ := option["type"].(string)
 		category, _ := option["category"].(string)
+		if kind == "select" && category == "_agent" {
+			choices, _ := option["options"].([]any)
+			if !slices.ContainsFunc(acpChoices(choices), func(choice ModeDefinition) bool { return choice.ID == "" }) {
+				option["options"] = append(append([]any(nil), choices...), map[string]any{"value": "", "name": "Default"})
+			}
+		}
 		if kind != "select" || category != "mode" {
 			continue
 		}
