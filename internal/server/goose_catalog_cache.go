@@ -37,7 +37,7 @@ func gooseCatalogFingerprint(entries map[string]any) string {
 	for _, file := range files {
 		var identity any
 		if info, err := os.Stat(file); err == nil && info.Mode().IsRegular() {
-			identity = []any{info.Size(), info.ModTime().UnixNano(), gooseFileChangeIdentity(info)}
+			identity = []any{info.Size(), info.ModTime().UnixNano(), gooseFileChangeIdentity(file, info)}
 		}
 		metadata = append(metadata, []any{file, identity})
 	}

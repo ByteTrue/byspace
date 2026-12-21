@@ -59,6 +59,18 @@ func TestGooseCatalogCacheInvalidatesConfigurationMetadata(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
+		{"same-size edit with restored mtime", func() {
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("changed-PRIvate-fixture-value"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		{"atomic replacement", func() {
 			info, err := os.Stat(path)
 			if err != nil {

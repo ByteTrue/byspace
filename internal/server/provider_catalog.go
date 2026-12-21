@@ -126,8 +126,14 @@ func (s *Server) discoveredProviderCatalog(ctx context.Context, providerID, cwd 
 
 func (s *Server) discoveredClaudeModels(ctx context.Context, providerID string) providers.ProviderCatalog {
 	config := s.providerConfigFor(providerID)
-	version := providers.ProbeClaudeCodeVersion(ctx, config)
-	discovered, err := providers.ProbeClaudeModels(ctx, config)
+	_, command, argv := providers.ProviderCommandForLaunch(providers.LaunchConfig{Provider: providerID, ProviderConfig: config})
+	launchConfig := make(map[string]any, len(config)+1)
+	for key, value := range config {
+		launchConfig[key] = value
+	}
+	launchConfig["command"] = append([]string{command}, argv[min(1, len(argv)):]...)
+	version := providers.ProbeClaudeCodeVersion(ctx, launchConfig)
+	discovered, err := providers.ProbeClaudeModels(ctx, launchConfig)
 	catalog := providers.ProviderCatalog{
 		Models:         providers.ClaudeModelsWithSettingsVersion(config, version, discovered),
 		ModelsProvided: true,
@@ -144,33 +150,31 @@ func (s *Server) probeOpenCodeCatalog(ctx context.Context, cwd string) providers
 }
 
 func (s *Server) probeOpenCodeCatalogFor(ctx context.Context, providerID string, config map[string]any, cwd string) providers.ProviderCatalog {
-	spec, argv := providers.ProviderSpecForLaunch(providerID, config)
-	command, args := spec.Binary, []string(nil)
-	if len(argv) > 0 {
-		command, args = argv[0], append(args, argv[1:]...)
-	}
-	return providers.ProbeOpenCodeCatalog(ctx, s.homeDir, command, args, cwd, s.agentEnv(store.AgentRecord{Provider: providerID}))
+	_, command, argv := providers.ResolveProviderLaunch(providers.LaunchConfig{Provider: providerID, ProviderConfig: config})
+	return providers.ProbeOpenCodeCatalog(ctx, s.homeDir, command, argv[min(1, len(argv)):], cwd, s.agentEnv(store.AgentRecord{Provider: providerID}))
 }
 
 // Only providers whose catalog depends on the user's own config live here. The result is empty when
 // the probe fails or the provider has no runtime discovery, and the caller keeps the spec catalog.
 func (s *Server) discoveredModels(ctx context.Context, providerID, cwd string) []sdk.CatalogModel {
-	switch providerID {
-	case "pi":
-		return s.probePiModelsInCwd(ctx, cwd)
-	case "codex":
-		spec, argv := providers.ProviderSpecForLaunch(providerID, s.providerConfigFor(providerID))
-		command := spec.Binary
-		if len(argv) > 0 {
-			command = argv[0]
+	config := s.providerConfigFor(providerID)
+	launch := providers.LaunchConfig{Provider: providerID, ProviderConfig: config, Cwd: cwd, Env: s.agentEnv(store.AgentRecord{Provider: providerID})}
+	spec, _ := providers.ProviderSpecForLaunch(providerID, config)
+	switch spec.Protocol {
+	case "pi-rpc":
+		if providerID == "pi" {
+			launch.CommandOverride = s.piCommand
 		}
-		models, err := providers.ProbeCodexModels(ctx, command, cwd, s.agentEnv(store.AgentRecord{Provider: providerID}))
+		return s.probePiLaunch(ctx, launch)
+	case "codex-rpc":
+		_, command, argv := providers.ResolveProviderLaunch(launch)
+		models, err := providers.ProbeCodexModels(ctx, command, cwd, launch.Env, argv[min(1, len(argv)):]...)
 		if err != nil {
 			return nil
 		}
 		return models
-	case "opencode":
-		return s.probeOpenCodeCatalog(ctx, cwd).Models
+	case "opencode-http":
+		return s.probeOpenCodeCatalogFor(ctx, providerID, config, cwd).Models
 	}
 	return nil
 }

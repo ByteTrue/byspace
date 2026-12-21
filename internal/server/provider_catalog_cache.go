@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
+	"github.com/ByteTrue/byspace/internal/execres"
 	"github.com/ByteTrue/byspace/internal/home"
 )
 
@@ -49,13 +50,12 @@ func providerCatalogConfigHash(cfg map[string]any, piCommandOverride string) str
 	}
 	runtimeIdentity := make(map[string]string, len(providers.BuiltinProviders)+len(entries))
 	for _, spec := range providers.BuiltinProviders {
-		command := providerCatalogRuntimeCommand(spec.ID, spec, spec.DefaultArgs, piCommandOverride)
+		command := providerCatalogRuntimeCommand(spec.ID, nil, piCommandOverride)
 		runtimeIdentity[spec.ID] = providerBinaryIdentity(command)
 	}
 	for id, raw := range entries {
 		config, _ := raw.(map[string]any)
-		spec, argv := providers.ProviderSpecForLaunch(id, config)
-		command := providerCatalogRuntimeCommand(id, spec, argv, piCommandOverride)
+		command := providerCatalogRuntimeCommand(id, config, piCommandOverride)
 		runtimeIdentity[id] = providerBinaryIdentity(command)
 	}
 	encoded, _ := json.Marshal([]any{entries, pickers, runtimeIdentity, gooseCatalogFingerprint(entries)})
@@ -63,23 +63,35 @@ func providerCatalogConfigHash(cfg map[string]any, piCommandOverride string) str
 	return hex.EncodeToString(sum[:])
 }
 
-func providerCatalogRuntimeCommand(id string, spec providers.ProviderSpec, argv []string, piCommandOverride string) string {
-	if id == "pi" && piCommandOverride != "" {
-		return piCommandOverride
+func providerCatalogRuntimeCommand(id string, config map[string]any, piCommandOverride string) string {
+	launch := providers.LaunchConfig{Provider: id, ProviderConfig: config}
+	if id == "pi" {
+		launch.CommandOverride = piCommandOverride
 	}
-	envKey := strings.ToUpper(strings.ReplaceAll(id, "-", "_")) + "_COMMAND"
-	if command := strings.TrimSpace(os.Getenv(envKey)); command != "" {
-		return command
+	spec, command, _ := providers.ProviderCommandForLaunch(launch)
+	if spec.Protocol == "opencode-http" {
+		command = strings.TrimSuffix(command, " acp")
 	}
-	if len(argv) > 0 {
-		return argv[0]
-	}
-	return spec.Binary
+	return command
 }
 
 func providerBinaryIdentity(command string) string {
 	if command == "" {
 		return ""
+	}
+	if !strings.ContainsAny(command, `/\`) {
+		// Launch may skip an unusable earlier candidate. Fingerprint every candidate
+		// rather than running version probes while the catalog lock is held.
+		candidates := execres.Enumerate(command)
+		if len(candidates) > 0 {
+			identities := make([]string, 0, len(candidates))
+			for _, candidate := range candidates {
+				// PATH=. can enumerate a bare filename; it is already resolved.
+				identities = append(identities, providerBinaryFileIdentity(candidate))
+			}
+			encoded, _ := json.Marshal(identities)
+			return string(encoded)
+		}
 	}
 	resolved, err := exec.LookPath(command)
 	if err != nil {
@@ -89,11 +101,15 @@ func providerBinaryIdentity(command string) string {
 			return "missing:" + command
 		}
 	}
-	info, err := os.Stat(resolved)
+	return providerBinaryFileIdentity(resolved)
+}
+
+func providerBinaryFileIdentity(path string) string {
+	info, err := os.Stat(path)
 	if err != nil {
-		return "unstatable:" + resolved
+		return "unstatable:" + path
 	}
-	return fmt.Sprintf("%s:%d:%d", resolved, info.Size(), info.ModTime().UnixNano())
+	return fmt.Sprintf("%s:%d:%d", path, info.Size(), info.ModTime().UnixNano())
 }
 
 func (s *Server) loadProviderCatalogCache() {

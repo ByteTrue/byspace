@@ -252,8 +252,9 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 			return failStart(ACPStartupSession, fmt.Errorf("acp %s: %w", method, err))
 		}
 		s.applyACPSessionCatalog(res)
-		// A restored config snapshot supersedes choices cached before the session was loaded.
-		if _, ok := res["configOptions"].([]any); ok {
+		// Generic ACP restores its native snapshot. Antigravity also applies saved launch
+		// selections after loading, including the old stream-json compound model IDs.
+		if _, ok := res["configOptions"].([]any); ok && cfg.Provider != "agy" && cfg.Provider != "antigravity" {
 			return s, nil
 		}
 	} else {
@@ -274,7 +275,7 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 		s.applyACPSessionCatalog(res)
 	}
 
-	// Native catalogs use their dedicated RPCs; config-only agents use set_config_option.
+	// Prefer the negotiated config selector; native-only catalogs use their dedicated RPC.
 	modelToSet := strings.TrimSpace(cfg.Model)
 	if cfg.Provider == "copilot" {
 		s.mu.Lock()
@@ -637,15 +638,24 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 		return
 	case "session/request_permission":
 		reqID := fmt.Sprintf("acp_perm_%v", rpcID)
-		title := "Approve ACP tool?"
-		toolKind := ""
 		toolCall, _ := params["toolCall"].(map[string]any)
-		if tc := toolCall; tc != nil {
-			if t, ok := tc["title"].(string); ok && t != "" {
-				title = t
-			}
-			toolKind, _ = tc["kind"].(string)
+		s.mu.Lock()
+		callID, _ := toolCall["toolCallId"].(string)
+		snapshot := sdk.TimelineItem{Type: "tool_call", CallID: callID}
+		idx, exists := s.toolIndexByID[callID]
+		if exists && idx >= 0 && idx < len(s.timeline) {
+			snapshot = s.timeline[idx].Item
 		}
+		if s.provider == "copilot" {
+			toolCall = s.transformCopilotToolUpdate(toolCall)
+		}
+		s.mergeACPToolSnapshot(&snapshot, toolCall)
+		if exists && idx >= 0 && idx < len(s.timeline) {
+			s.timeline[idx].Item = snapshot
+		}
+		s.mu.Unlock()
+		title := snapshot.Name
+		toolKind, _ := snapshot.Metadata["kind"].(string)
 		name := toolKind
 		if name == "" {
 			name = title
@@ -673,11 +683,16 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 				return
 			}
 		}
+		requestParams := make(map[string]any, len(params))
+		for key, value := range params {
+			requestParams[key] = value
+		}
+		requestParams["toolCall"] = safeACPToolUpdate(toolCall)
 		request := map[string]any{
 			"id": reqID, "provider": s.provider, "name": name, "kind": kind, "title": title,
-			"detail":   map[string]any{"type": "plain_text", "text": title},
+			"detail":   snapshot.Detail,
 			"actions":  actions,
-			"metadata": map[string]any{"toolCallId": toolCall["toolCallId"], "rawRequest": params, "options": nativeOptions},
+			"metadata": map[string]any{"toolCallId": callID, "rawRequest": requestParams, "options": nativeOptions},
 		}
 		s.publishACPPermission(rpcID, request, nil)
 		return
@@ -779,7 +794,7 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 			upd = s.transformCopilotToolUpdate(upd)
 		}
 		previousStatus := item.Status
-		mergeACPToolSnapshot(&item, upd)
+		s.mergeACPToolSnapshot(&item, upd)
 		s.timeline[idx].Item = item
 		visible := s.sentItemLocked(idx)
 		if s.frames.AddToolCall(idx, item, s.activeTurnID, visible) {
@@ -963,7 +978,8 @@ func acpToolStatus(raw string) string {
 	}
 }
 
-func mergeACPToolSnapshot(item *sdk.TimelineItem, upd map[string]any) {
+func (s *ACPSession) mergeACPToolSnapshot(item *sdk.TimelineItem, upd map[string]any) {
+	upd = safeACPToolUpdate(upd)
 	if title, _ := upd["title"].(string); title != "" {
 		item.Name = title
 	} else if kind, _ := upd["kind"].(string); kind != "" && item.Name == "" {
@@ -990,17 +1006,23 @@ func mergeACPToolSnapshot(item *sdk.TimelineItem, upd map[string]any) {
 		metadata["terminalId"] = terminalID
 	}
 	item.Metadata = metadata
-	item.Detail = sdk.BuildToolCallDetail(strings.ToLower(item.Name), metadata["rawInput"], metadata["rawOutput"])
+	item.Detail = s.buildACPToolDetail(*item)
+	item.Error = nil
 	if item.Status == "failed" {
 		item.Error = metadata["rawOutput"]
+		if item.Error == nil {
+			message := acpToolText(metadata["content"])
+			if message == "" {
+				message = "Tool call failed"
+			}
+			item.Error = map[string]any{"message": message}
+		}
 	}
 }
 
 func extractACPChunkText(upd map[string]any) string {
 	if c, ok := upd["content"].(map[string]any); ok {
-		if t, ok := c["text"].(string); ok {
-			return t
-		}
+		return acpContentText(c)
 	}
 	if t, ok := upd["text"].(string); ok {
 		return t
@@ -1165,8 +1187,8 @@ func (s *ACPSession) applyNegotiatedConfigOptionsLocked(options []any) []map[str
 	s.configOptions = options
 	var events []map[string]any
 	model := acpOption(options, "model").current
-	// Some native agents acknowledge set_model via config_option_update.
-	if model != "" && (s.provider == "goose" || len(s.nativeModels) == 0 || slices.ContainsFunc(s.nativeModels, func(m sdk.Model) bool { return m.ID == model })) {
+	// Config selectors can supersede a deprecated native model inventory.
+	if model != "" {
 		s.model = model
 		s.recordNegotiatedSelectionLocked("model", model)
 		events = append(events, map[string]any{"type": "model_changed", "provider": s.provider, "modelId": s.gooseModelIDLocked(model)})
@@ -1596,13 +1618,13 @@ func (s *ACPSession) WaitForFinish(ctx context.Context) error {
 func (s *ACPSession) Capabilities() sdk.AgentCapabilities {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	modelConfig := len(acpOption(s.configOptions, "model").choices) > 0
+	modelConfig := len(s.modelChoicesLocked()) > 0
 	modeConfig := len(acpOption(s.configOptions, "mode").choices) > 0
 	thinkingConfig := len(acpOption(s.configOptions, "thought_level").choices) > 0
 	return sdk.AgentCapabilities{
 		SupportsStreaming: true, SupportsSessionPersistence: true, SupportsDynamicModes: len(s.nativeModes) > 0 || modeConfig,
 		SupportsMcpServers: true, SupportsReasoningStream: true, SupportsToolInvocations: true,
-		CanCancel: true, CanSelectModel: len(s.nativeModels) > 0 || modelConfig, CanSelectThinking: thinkingConfig,
+		CanCancel: true, CanSelectModel: modelConfig, CanSelectThinking: thinkingConfig,
 		SupportsImages: acpSupportsImages(s.agentCapabilities), SupportsAttachments: true,
 	}
 }
@@ -1660,6 +1682,13 @@ func (s *ACPSession) setConfigOptionValue(ctx context.Context, category, value s
 }
 
 func (s *ACPSession) SetModel(ctx context.Context, provider, modelID string) (*sdk.Model, error) {
+	s.mu.Lock()
+	var modelIDs []string
+	for _, choice := range s.modelChoicesLocked() {
+		modelIDs = append(modelIDs, choice.ID)
+	}
+	modelID, legacyThinking := ResolveACPModelSelection(s.provider, modelID, modelIDs)
+	s.mu.Unlock()
 	handled := false
 	if s.provider == "goose" {
 		var err error
@@ -1671,6 +1700,17 @@ func (s *ACPSession) SetModel(ctx context.Context, provider, modelID string) (*s
 	if !handled {
 		if err := s.setSelection(ctx, "model", modelID); err != nil {
 			return nil, err
+		}
+
+	}
+	if legacyThinking != "" {
+		s.mu.Lock()
+		advertised := acpOption(s.configOptions, "thought_level").contains(legacyThinking)
+		s.mu.Unlock()
+		if advertised {
+			if err := s.SetThinkingLevel(ctx, legacyThinking); err != nil {
+				return nil, err
+			}
 		}
 	}
 	s.mu.Lock()
@@ -1755,12 +1795,14 @@ func (s *ACPSession) setSelection(ctx context.Context, category, value string) e
 	s.mu.Lock()
 	sid := s.sessionID
 	models, modes, options := s.nativeModels, s.nativeModes, s.configOptions
+	modelRevision := s.negotiatedSelectionRevisions["model"]
+	requireModelConfirmation := category == "model" && acpPerModelThinking(s.provider) && acpOption(options, "model").hasChoices
 	s.mu.Unlock()
 	method := "session/set_config_option"
 	params := map[string]any{"sessionId": sid}
 	unavailable := fmt.Errorf("ACP %s %q is not available", category, value)
 	switch {
-	case category == "model" && len(models) > 0:
+	case category == "model" && !acpOption(options, "model").hasChoices && len(models) > 0:
 		if !slices.ContainsFunc(models, func(model sdk.Model) bool { return model.ID == value }) {
 			return unavailable
 		}
@@ -1792,7 +1834,7 @@ func (s *ACPSession) setSelection(ctx context.Context, category, value string) e
 	defer s.mu.Unlock()
 	if options, ok := result["configOptions"].([]any); ok {
 		s.applyNegotiatedConfigOptionsLocked(options)
-	} else {
+	} else if !requireModelConfirmation {
 		switch category {
 		case "model":
 			s.model = value
@@ -1801,6 +1843,9 @@ func (s *ACPSession) setSelection(ctx context.Context, category, value string) e
 		case "thought_level":
 			s.thinking = value
 		}
+	}
+	if requireModelConfirmation && (s.negotiatedSelectionRevisions["model"] <= modelRevision || s.negotiatedSelections["model"] != value) {
+		return fmt.Errorf("ACP agent did not confirm model selection %q", value)
 	}
 	return nil
 }
