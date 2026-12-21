@@ -120,6 +120,9 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 	if isAntigravity(providerID) {
 		catalog.Modes = agyModes(catalog.Modes)
 	}
+	if providerID == "goose" {
+		catalog = session.gooseCatalog(ctx, catalog)
+	}
 	catalog.Features = acpFeaturesForProvider(providerID, originalOptions)
 	return catalog, nil
 }
