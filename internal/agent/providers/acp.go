@@ -1803,7 +1803,9 @@ func (s *ACPSession) setSelection(ctx context.Context, category, value string) e
 	sid := s.sessionID
 	models, modes, options := s.nativeModels, s.nativeModes, s.configOptions
 	modelRevision := s.negotiatedSelectionRevisions["model"]
+	modeRevision := s.negotiatedSelectionRevisions["mode"]
 	requireModelConfirmation := category == "model" && acpPerModelThinking(s.provider) && acpOption(options, "model").hasChoices
+	requireModeConfirmation := category == "mode" && isAgy(s.provider) && len(modes) == 0 && acpOption(options, "mode").hasChoices
 	s.mu.Unlock()
 	method := "session/set_config_option"
 	params := map[string]any{"sessionId": sid}
@@ -1841,7 +1843,7 @@ func (s *ACPSession) setSelection(ctx context.Context, category, value string) e
 	defer s.mu.Unlock()
 	if options, ok := result["configOptions"].([]any); ok {
 		s.applyNegotiatedConfigOptionsLocked(options)
-	} else if !requireModelConfirmation {
+	} else if !requireModelConfirmation && !requireModeConfirmation {
 		switch category {
 		case "model":
 			s.model = value
@@ -1853,6 +1855,9 @@ func (s *ACPSession) setSelection(ctx context.Context, category, value string) e
 	}
 	if requireModelConfirmation && (s.negotiatedSelectionRevisions["model"] <= modelRevision || s.negotiatedSelections["model"] != value) {
 		return fmt.Errorf("ACP agent did not confirm model selection %q", value)
+	}
+	if requireModeConfirmation && (s.negotiatedSelectionRevisions["mode"] <= modeRevision || acpOption(s.configOptions, "mode").current != value) {
+		return fmt.Errorf("ACP agent did not confirm mode selection %q", value)
 	}
 	return nil
 }

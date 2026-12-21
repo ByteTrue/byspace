@@ -10,7 +10,7 @@ if (process.argv.includes("--version")) {
   console.log("Antigravity CLI " + (scenario === "old" ? "1.5.0" : "1.5.25"));
   process.exit(0);
 }
-let mode = scenario === "elevated-default" ? "auto" : "default";
+let mode = ["elevated-default", "unacknowledged-mode"].includes(scenario) ? "auto" : "default";
 const modes = ["default", "plan", "accept-edits", "auto", "future"];
 const options = () => [
   {
@@ -65,6 +65,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     case "session/set_config_option":
       if (params.value === "future")
         return send({ id, error: { code: -32602, message: "native mode rejected" } });
+      if (scenario === "unacknowledged-mode") {
+        send({ id, result: { configOptions: options() } });
+        break;
+      }
       mode = params.value;
       send({ id, result: { configOptions: options() } });
       break;

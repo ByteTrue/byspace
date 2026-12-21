@@ -10,7 +10,7 @@ import (
 
 func agySemanticsServer(t *testing.T, provider, scenario string) *Server {
 	t.Helper()
-	// Catalog availability checks run --version even for disabled built-ins.
+	// Keep any built-in availability checks on the interpreter, never a real provider.
 	for _, key := range []string{"CLAUDE_COMMAND", "CODEX_COMMAND", "OPENCODE_COMMAND", "PI_COMMAND"} {
 		t.Setenv(key, "node")
 	}

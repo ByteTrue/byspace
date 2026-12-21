@@ -308,6 +308,18 @@ func TestAgyVersionCacheInvalidatesChangedWrapper(t *testing.T) {
 	}
 }
 
+func TestAgyRejectsUnconfirmedSafeMode(t *testing.T) {
+	config, _ := agySemanticsConfig(t, "unacknowledged-mode")
+	session, err := StartProviderSession(LaunchConfig{Provider: "agy", ProviderConfig: config, Env: acpCatalogEnvironment(config), Cwd: t.TempDir()})
+	if err == nil {
+		session.Close()
+		t.Fatal("started with an unconfirmed safe mode while native mode remained auto")
+	}
+	if !strings.Contains(err.Error(), "did not confirm mode selection") {
+		t.Fatalf("mode error = %v", err)
+	}
+}
+
 func TestAgyRejectsOldVersionBeforeACP(t *testing.T) {
 	for _, provider := range []string{"agy", "antigravity"} {
 		t.Run(provider, func(t *testing.T) {
