@@ -290,7 +290,6 @@ func TestModelInputDistinguishesUnknownFromExplicitEmpty(t *testing.T) {
 	}
 }
 
-// straight into handleRawEvent.
 func newEventSession(t *testing.T) (*Session, *[]map[string]any) {
 	t.Helper()
 	s := &Session{
