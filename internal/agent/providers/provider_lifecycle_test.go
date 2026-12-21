@@ -31,6 +31,8 @@ func TestMain(m *testing.M) {
 	case "claude-prompt":
 		runClaudePromptHelper()
 		return
+	case "provider-transport":
+		os.Exit(runProviderTransportHelper())
 	case "acp-conformance":
 		os.Exit(runACPConformanceHelper())
 	}

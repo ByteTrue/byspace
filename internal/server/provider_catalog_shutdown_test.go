@@ -4,17 +4,20 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"sync"
 	"testing"
-	"time"
+	"testing/synctest"
 )
 
 // A catalog build probes provider CLIs and rewrites the catalog it caches. A daemon that has
 // closed starts none: its probes would outlive it.
 func TestProviderCatalogBuildIsRefusedOnceTheServerHasClosed(t *testing.T) {
-	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
-	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test"}))
-	if err != nil {
-		t.Fatal(err)
+	srv := newCoordinatedCatalogServer(t)
+	srv.providerCatalogBuilder = func(_ context.Context, cfg map[string]any, _ string, _ []string) *providerCatalog {
+		return srv.buildCatalog(cfg, nil)
+	}
+	if !srv.startProviderCatalogBuild("") {
+		t.Fatal("normal warmup did not start")
 	}
 	if err := srv.Close(); err != nil {
 		t.Fatal(err)
@@ -35,85 +38,109 @@ func TestProviderCatalogBuildIsRefusedOnceTheServerHasClosed(t *testing.T) {
 }
 
 func TestProviderCatalogCloseWaitsForInFlightBuild(t *testing.T) {
-	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
-	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test", SkipProviderCatalogWarmup: true}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	started := make(chan struct{})
-	release := make(chan struct{})
-	srv.providerCatalogBuilder = func(_ context.Context, cfg map[string]any, _ string, _ []string) *providerCatalog {
-		close(started)
-		<-release
-		return srv.buildCatalog(cfg, nil)
-	}
-	if !srv.startProviderCatalogBuild("") {
-		t.Fatal("catalog build did not start")
-	}
-	<-started
-
-	closed := make(chan error, 1)
-	go func() { closed <- srv.Close() }()
-	deadline := time.After(2 * time.Second)
-	for {
+	srv := newCoordinatedCatalogServer(t)
+	synctest.Test(t, func(t *testing.T) {
+		started, canceled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		var began, stopped, released sync.Once
+		defer released.Do(func() { close(release) })
+		srv.providerCatalogBuilder = func(ctx context.Context, _ map[string]any, _ string, only []string) *providerCatalog {
+			began.Do(func() { close(started) })
+			<-ctx.Done()
+			stopped.Do(func() { close(canceled) })
+			<-release
+			return fixtureProviderCatalog(only[0], "late")
+		}
+		if !srv.startProviderCatalogBuild("") {
+			t.Fatal("normal warmup did not start")
+		}
+		<-started
+		closed := make(chan error, 1)
+		go func() { closed <- srv.Close() }()
+		<-canceled
+		synctest.Wait()
 		srv.providerCatalogMu.Lock()
 		cacheClosed := srv.providerCatalogCacheClosed
 		srv.providerCatalogMu.Unlock()
-		if cacheClosed {
-			break
+		if !cacheClosed {
+			t.Fatal("probe canceled before the catalog cache closed")
 		}
 		select {
 		case err := <-closed:
-			t.Fatalf("Close returned before closing the catalog cache: %v", err)
-		case <-deadline:
-			t.Fatal("Close did not begin shutting down the catalog cache")
+			t.Fatalf("Close returned while a canceled probe was still running: %v", err)
 		default:
-			time.Sleep(time.Millisecond)
 		}
-	}
-	select {
-	case err := <-closed:
-		t.Fatalf("Close returned before the in-flight catalog build finished: %v", err)
-	case <-time.After(100 * time.Millisecond):
-	}
-	close(release)
-	if err := <-closed; err != nil {
-		t.Fatal(err)
-	}
+		released.Do(func() { close(release) })
+		if err := <-closed; err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 // A build that is still running when the daemon closes cannot write the catalog cache any more:
 // Close closes the cache first, so the file stays as the last committed catalog left it.
 func TestProviderCatalogBuildCannotWriteTheCacheAfterClose(t *testing.T) {
-	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
-	homeDir := t.TempDir()
-	srv, err := New(isolatedServerOptions(t, Options{HomeDir: homeDir, Version: "test"}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := srv.store.LoadDaemonConfig()
-	if !srv.commitProviderCatalog("", srv.beginProviderCatalogBuild(), srv.buildCatalog(cfg, nil)) {
-		t.Fatal("the first commit was refused")
-	}
-	cachePath := providerCatalogCachePath(homeDir)
-	before, err := os.ReadFile(cachePath)
-	if err != nil {
-		t.Fatalf("the first commit wrote no cache: %v", err)
-	}
-
-	if err := srv.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if srv.commitProviderCatalog("", srv.beginProviderCatalogBuild(), srv.buildCatalog(cfg, nil)) {
-		t.Fatal("a completed build published after Close")
-	}
-
-	srv.invalidateProviderCatalogs()
-	after, err := os.ReadFile(cachePath)
-	if err != nil {
-		t.Fatalf("the cache disappeared: %v", err)
-	}
-	if !bytes.Equal(before, after) {
-		t.Fatal("a commit after Close rewrote the catalog cache")
-	}
+	// Install the controlled builder before starting the same warmup path used by New. The
+	// constructor's automatic launch is deferred, not omitted, so Close still races real work.
+	srv := newCoordinatedCatalogServer(t)
+	synctest.Test(t, func(t *testing.T) {
+		cfg := srv.store.LoadDaemonConfig()
+		if !srv.commitProviderCatalog("", srv.beginProviderCatalogBuild(), srv.buildCatalog(cfg, nil)) {
+			t.Fatal("the initial catalog commit was refused before warmup")
+		}
+		cachePath := providerCatalogCachePath(srv.homeDir)
+		before, err := os.ReadFile(cachePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		started, canceled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		var began, stopped, released sync.Once
+		defer released.Do(func() { close(release) })
+		srv.providerCatalogBuilder = func(ctx context.Context, _ map[string]any, _ string, only []string) *providerCatalog {
+			began.Do(func() { close(started) })
+			<-ctx.Done()
+			stopped.Do(func() { close(canceled) })
+			<-release
+			return fixtureProviderCatalog(only[0], "late")
+		}
+		if !srv.startProviderCatalogBuild("") {
+			t.Fatal("normal warmup did not start")
+		}
+		<-started
+		closed := make(chan error, 1)
+		go func() { closed <- srv.Close() }()
+		<-canceled
+		synctest.Wait()
+		srv.providerCatalogMu.Lock()
+		cacheClosed := srv.providerCatalogCacheClosed
+		srv.providerCatalogMu.Unlock()
+		if !cacheClosed {
+			t.Fatal("cache was not frozen before cancellation")
+		}
+		if srv.commitProviderCatalog("", srv.beginProviderCatalogBuild(), srv.buildCatalog(cfg, nil)) {
+			t.Fatal("a commit was accepted while shutdown waited for the running probe")
+		}
+		srv.invalidateProviderCatalogs()
+		atBarrier, err := os.ReadFile(cachePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(before, atBarrier) {
+			t.Fatal("shutdown changed the committed cache before the probe finished")
+		}
+		released.Do(func() { close(release) })
+		if err := <-closed; err != nil {
+			t.Fatal(err)
+		}
+		if srv.commitProviderCatalog("", srv.beginProviderCatalogBuild(), srv.buildCatalog(cfg, nil)) {
+			t.Fatal("a completed build published after Close")
+		}
+		srv.invalidateProviderCatalogs()
+		after, err := os.ReadFile(cachePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(before, after) {
+			t.Fatal("a late probe or post-close commit rewrote the catalog cache")
+		}
+	})
 }

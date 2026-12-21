@@ -65,7 +65,7 @@ func providerCatalogConfigHash(cfg map[string]any, piCommandOverride string) str
 
 func providerCatalogRuntimeCommand(id string, config map[string]any, piCommandOverride string) string {
 	launch := providers.LaunchConfig{Provider: id, ProviderConfig: config}
-	if id == "pi" {
+	if id == "pi" && providers.ResolveProviderSpecWithConfig(id, config).Protocol == "pi-rpc" {
 		launch.CommandOverride = piCommandOverride
 	}
 	spec, command, _, err := providers.ProviderCommandForLaunch(launch)
