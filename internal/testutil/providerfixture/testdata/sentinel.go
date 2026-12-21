@@ -12,7 +12,7 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	if err := json.NewEncoder(file).Encode(os.Args[1:]); err != nil {
+	if err := json.NewEncoder(file).Encode(os.Args); err != nil {
 		panic(err)
 	}
 	_ = file.Close()

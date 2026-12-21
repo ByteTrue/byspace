@@ -47,7 +47,7 @@ func sandboxUserHome(t *testing.T) string {
 // AutoUpdateInstalledSkills explicitly; this pins both halves and the empty default.
 func TestSkillInstallRequiresAnExplicitSelection(t *testing.T) {
 	userHome := sandboxUserHome(t)
-	srv, err := New(Options{HomeDir: filepath.Join(t.TempDir(), "home"), Version: "test"})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(t.TempDir(), "home"), Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}

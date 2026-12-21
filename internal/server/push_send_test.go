@@ -22,7 +22,7 @@ import (
 func pushServer(t *testing.T) *Server {
 	t.Helper()
 	tmp := t.TempDir()
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)}))
 	if err != nil {
 		t.Fatal(err)
 	}

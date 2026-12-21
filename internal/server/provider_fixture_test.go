@@ -3,14 +3,49 @@ package server
 import (
 	"testing"
 
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/testutil/providerfixture"
 )
 
-func TestOrdinaryFixturesDoNotServeHostOpenCode(t *testing.T) {
-	assertNoServe := providerfixture.InstallSentinels(t)
+// isolatedServerOptions excludes ambient providers before New can start discovery.
+// Explicit provider config and caller-owned Pi commands remain effective.
+func isolatedServerOptions(t *testing.T, opts Options) Options {
+	t.Helper()
+	opts.PiCommand = providerfixture.Configure(t, opts.HomeDir, opts.PiCommand)
+	return opts
+}
+
+func TestOrdinaryFixturesDoNotProbeOrServeHostProviders(t *testing.T) {
+	assertNoProbes := providerfixture.InstallSentinels(t)
 	for name, construct := range map[string]func(*testing.T, string) *Server{
 		"default":  newTestServer,
 		"isolated": newIsolatedTestServer,
+		"disk replacement": func(t *testing.T, home string) *Server {
+			srv := newIsolatedTestServer(t, home)
+			writeEditedLifecycleTestConfig(t, home)
+			return srv
+		},
+		"lazy default": func(t *testing.T, home string) *Server {
+			srv, err := New(isolatedServerOptions(t, Options{HomeDir: home, SkipProviderCatalogWarmup: true}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = srv.Close() })
+			return srv
+		},
+		"agent create": func(t *testing.T, _ string) *Server {
+			return newAgentCreateTestServer(t)
+		},
+		"tunnel disabled": func(t *testing.T, _ string) *Server {
+			return newTunnelTestServerWithPi(t, false, "")
+		},
+		"tunnel enabled": func(t *testing.T, _ string) *Server {
+			return newTunnelTestServerWithPi(t, true, "")
+		},
+		"tunnel scripted Pi": func(t *testing.T, _ string) *Server {
+			return newTunnelTestServer(t, true)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := construct(t, t.TempDir())
@@ -23,5 +58,35 @@ func TestOrdinaryFixturesDoNotServeHostOpenCode(t *testing.T) {
 			}
 		})
 	}
-	assertNoServe()
+	t.Run("lifecycle disk replacement", TestReloadAppliesTheLifecycleSettingsFromDisk)
+	t.Run("configured Pi remains effective", TestPiCatalogFollowsConfiguredLaunchCommand)
+	t.Run("explicit provider remains discoverable", func(t *testing.T) {
+		cwd, config := catalogSelectedLauncherConfig(t, "opencode")
+		home := t.TempDir()
+		if _, err := store.New(home).SaveDaemonConfigChecked(map[string]any{
+			"providers": map[string]any{"fixture-opencode": config},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		srv, err := New(isolatedServerOptions(t, Options{HomeDir: home, SkipProviderCatalogWarmup: true}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = srv.Close() })
+		srv.providerCatalogOrBuild(cwd)
+		srv.providerCatalogBuildWg.Wait()
+		catalog := srv.cachedProviderCatalog(cwd)
+		for _, entry := range catalog.entries {
+			if entry["provider"] != "fixture-opencode" {
+				continue
+			}
+			models, _ := entry["models"].([]sdk.CatalogModel)
+			if len(models) == 1 && models[0].ID == "fixture/selected-opencode" {
+				return
+			}
+			t.Fatalf("explicit fixture did not discover its model: %#v", entry)
+		}
+		t.Fatal("explicit fixture disappeared from the catalog")
+	})
+	assertNoProbes()
 }

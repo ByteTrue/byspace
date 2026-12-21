@@ -38,7 +38,7 @@ func startRegistrationDaemon(t *testing.T) *registrationDaemon {
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	homeDir := daemonHome(t)
 	t.Setenv("BYSPACE_HOME", homeDir)
-	srv, err := server.New(server.Options{HomeDir: homeDir, Version: "0.21.2"})
+	srv, err := server.New(isolatedCLIServerOptions(t, server.Options{HomeDir: homeDir, Version: "0.21.2"}))
 	if err != nil {
 		t.Fatal(err)
 	}

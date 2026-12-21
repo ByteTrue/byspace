@@ -15,7 +15,7 @@ import (
 // ruinous for a 10 MB log; the stamp is a stat, and only a change in it is worth a read.
 func TestFileSubscriptionUsesStampToSkipReads(t *testing.T) {
 	tmp := t.TempDir()
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)}))
 	if err != nil {
 		t.Fatal(err)
 	}

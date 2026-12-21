@@ -181,7 +181,7 @@ const idleChiefCheckpoint = "[durable] the database is Postgres"
 func newIdleChiefFixture(t *testing.T) *idleChiefFixture {
 	t.Helper()
 	// The server starts its own sweep goroutine; keep it away from the injected clock.
-	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test", ChiefIdleSweepInterval: time.Hour})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test", ChiefIdleSweepInterval: time.Hour}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -667,7 +667,7 @@ func goroutineWaitingInsideArchiver() bool {
 }
 
 func TestChiefIdleSweepRunsFromTheServerAndStopsOnClose(t *testing.T) {
-	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test", ChiefIdleSweepInterval: 5 * time.Millisecond})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test", ChiefIdleSweepInterval: 5 * time.Millisecond}))
 	if err != nil {
 		t.Fatal(err)
 	}

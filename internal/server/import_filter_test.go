@@ -118,11 +118,11 @@ func TestFetchRecentProviderSessionsExcludesSubagentsAndMetadataHelpers(t *testi
 		`{"type":"message","id":"p4","timestamp":"2026-12-17T02:10:01Z","message":{"role":"user","content":[{"type":"text","text":"Generate metadata for a coding agent based on the user prompt."}]}}`,
 	)
 
-	srv, err := New(Options{
+	srv, err := New(isolatedServerOptions(t, Options{
 		HomeDir:      filepath.Join(tmp, "byspace-home"),
 		Version:      "test",
 		PiSessionDir: filepath.Join(piAgentDir, "sessions"),
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

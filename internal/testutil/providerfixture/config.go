@@ -20,10 +20,16 @@ func Configure(t *testing.T, homeDir, piCommand string) string {
 		entries = make(map[string]any)
 	}
 	for _, spec := range providers.BuiltinProviders {
-		if _, explicit := entries[spec.ID]; explicit {
+		missing := filepath.Join(homeDir, "uninstalled-providers", spec.ID)
+		if raw, explicit := entries[spec.ID]; explicit {
+			entry, _ := raw.(map[string]any)
+			// Pi is also probed outside the provider snapshot. Keep that direct
+			// probe isolated when reconstructing a home whose Pi is disabled.
+			if spec.ID == "pi" && piCommand == "" && entry["enabled"] == false {
+				piCommand = missing
+			}
 			continue
 		}
-		missing := filepath.Join(homeDir, "uninstalled-providers", spec.ID)
 		entry := map[string]any{"enabled": false, "command": []any{missing}}
 		if spec.ID == "pi" {
 			if piCommand != "" {
@@ -34,8 +40,9 @@ func Configure(t *testing.T, homeDir, piCommand string) string {
 		}
 		entries[spec.ID] = entry
 	}
-	cfg["providers"] = entries
-	if _, err := st.SaveDaemonConfigChecked(cfg); err != nil {
+	// Persist a patch, not the flattened config: that view also carries the raw
+	// agents block, which would become a stale daemon.agents shadow of later edits.
+	if _, err := st.SaveDaemonConfigChecked(map[string]any{"providers": entries}); err != nil {
 		t.Fatal(err)
 	}
 	return piCommand

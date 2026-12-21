@@ -12,7 +12,7 @@ import (
 // closed starts none: its probes would outlive it.
 func TestProviderCatalogBuildIsRefusedOnceTheServerHasClosed(t *testing.T) {
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
-	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test"})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestProviderCatalogBuildIsRefusedOnceTheServerHasClosed(t *testing.T) {
 
 func TestProviderCatalogCloseWaitsForInFlightBuild(t *testing.T) {
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
-	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test", SkipProviderCatalogWarmup: true})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test", SkipProviderCatalogWarmup: true}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestProviderCatalogCloseWaitsForInFlightBuild(t *testing.T) {
 func TestProviderCatalogBuildCannotWriteTheCacheAfterClose(t *testing.T) {
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	homeDir := t.TempDir()
-	srv, err := New(Options{HomeDir: homeDir, Version: "test"})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: homeDir, Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}

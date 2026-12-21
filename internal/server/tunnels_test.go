@@ -41,9 +41,15 @@ func startEchoPort(t *testing.T) (int, func()) {
 // newTunnelTestServer builds a Server with tunnels enabled in its config when tunnelsEnabled is set.
 func newTunnelTestServer(t *testing.T, tunnelsEnabled bool) *Server {
 	t.Helper()
+	return newTunnelTestServerWithPi(t, tunnelsEnabled, writeFaithfulFakePi(t))
+}
+
+// The create-path tests need a scripted Pi; pure tunnel tests can pass no command.
+func newTunnelTestServerWithPi(t *testing.T, tunnelsEnabled bool, piCommand string) *Server {
+	t.Helper()
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	deviceDir := t.TempDir()
-	srv, err := New(Options{HomeDir: filepath.Join(deviceDir, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(deviceDir, "home"), Version: "test", PiCommand: piCommand}))
 	if err != nil {
 		t.Fatal(err)
 	}

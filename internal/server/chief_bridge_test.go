@@ -262,7 +262,7 @@ func TestChiefCustomWorkspaceControlsHomeAndMemoryPaths(t *testing.T) {
 	store.New(homeDir).SaveDaemonConfig(map[string]any{
 		"chief": map[string]any{"workspace": customWorkspace},
 	})
-	srv, err := New(Options{HomeDir: homeDir})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: homeDir}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +339,7 @@ func TestChiefMapsProviderOptions(t *testing.T) {
 
 func TestChiefReloadUsesMovedWorkspaceForLoadedSessions(t *testing.T) {
 	tmp := t.TempDir()
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFakePiScript(t, tmp)})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFakePiScript(t, tmp)}))
 	if err != nil {
 		t.Fatal(err)
 	}

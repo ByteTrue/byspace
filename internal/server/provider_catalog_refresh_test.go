@@ -22,7 +22,7 @@ const providerCatalogProbeWait = 40 * time.Second
 // probe: Pi can discover a different model list in that checkout.
 func TestProviderCatalogHostFallbackStartsWorkspaceBuild(t *testing.T) {
 	tmp := t.TempDir()
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeCwdCatalogFakePi(t, tmp)})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeCwdCatalogFakePi(t, tmp)}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestProviderCatalogHostFallbackStartsWorkspaceBuild(t *testing.T) {
 
 func TestPiCatalogCacheTracksWorkspaceHostWorkspace(t *testing.T) {
 	tmp := t.TempDir()
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeCwdCatalogFakePi(t, tmp)})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeCwdCatalogFakePi(t, tmp)}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestProviderCatalogRetriesBuildInvalidatedWhileProbing(t *testing.T) {
 	tmp := t.TempDir()
 	project := t.TempDir()
 	piCommand, started, release := writeBlockingCwdCatalogFakePi(t, tmp, project)
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: piCommand})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: piCommand}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestProviderCatalogRetriesWithFreshProbeDeadline(t *testing.T) {
 	tmp := t.TempDir()
 	project := t.TempDir()
 	piCommand, started, _ := writeBlockingCwdCatalogFakePi(t, tmp, project)
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: piCommand})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: piCommand}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ exec %q "$@"
 }
 
 func TestProviderCatalogRefreshPathsAreSingleFlight(t *testing.T) {
-	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test", SkipProviderCatalogWarmup: true})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test", SkipProviderCatalogWarmup: true}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +303,7 @@ func TestProviderCatalogRefreshPathsAreSingleFlight(t *testing.T) {
 // refresh must invalidate every workspace copy or a reload keeps answering from the old catalog.
 func TestProviderSettingsRefreshInvalidatesWorkspaceCatalogs(t *testing.T) {
 	tmp := t.TempDir()
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFakePiScript(t, tmp)})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFakePiScript(t, tmp)}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,7 +341,7 @@ func TestTargetedProviderCatalogBuildSkipsPiUnlessRequested(t *testing.T) {
 	if err := os.WriteFile(pi, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: pi, SkipProviderCatalogWarmup: true})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: pi, SkipProviderCatalogWarmup: true}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,7 +353,7 @@ func TestTargetedProviderCatalogBuildSkipsPiUnlessRequested(t *testing.T) {
 }
 
 func TestProviderCatalogManualRefreshResetsOnlyRequestedProvider(t *testing.T) {
-	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test", SkipProviderCatalogWarmup: true})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test", SkipProviderCatalogWarmup: true}))
 	if err != nil {
 		t.Fatal(err)
 	}

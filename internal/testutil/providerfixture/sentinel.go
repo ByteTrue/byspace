@@ -30,13 +30,17 @@ func InstallSentinels(t *testing.T) func() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range strings.Fields("opencode claude codex pi omp muse") {
+	for _, id := range strings.Fields("opencode claude codex pi omp muse") {
+		name := id
 		if runtime.GOOS == "windows" {
 			name += ".exe"
 		}
-		if err := os.WriteFile(filepath.Join(dir, name), data, 0o755); err != nil {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, data, 0o755); err != nil {
 			t.Fatal(err)
 		}
+		// Cover environment-selected commands too, without risking a host override.
+		t.Setenv(strings.ToUpper(id)+"_COMMAND", path)
 	}
 	log := filepath.Join(dir, "invocations.jsonl")
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -59,6 +63,7 @@ func InstallSentinels(t *testing.T) func() {
 			if slices.Contains(args, "serve") {
 				t.Errorf("ordinary fixture launched host OpenCode serve: %v", args)
 			}
+			t.Errorf("ordinary fixture probed an ambient provider: %v", args)
 		}
 	}
 }

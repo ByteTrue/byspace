@@ -8,6 +8,34 @@ import (
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
+func TestConfigureDoesNotShadowLaterProviderEdits(t *testing.T) {
+	home := t.TempDir()
+	st := store.New(home)
+	for _, command := range []string{"first-fixture", "second-fixture"} {
+		if _, err := st.SaveDaemonConfigChecked(map[string]any{
+			"providers": map[string]any{"pi": map[string]any{"command": []any{command}}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if command == "first-fixture" {
+			Configure(t, home, "")
+		}
+	}
+	entries := st.LoadDaemonConfig()["providers"].(map[string]any)
+	pi := entries["pi"].(map[string]any)
+	if want := []any{"second-fixture"}; !reflect.DeepEqual(pi["command"], want) {
+		t.Fatalf("provider edit was shadowed: got %#v, want %#v", pi["command"], want)
+	}
+}
+
+func TestConfigureKeepsDisabledPiIsolatedAcrossReconstruction(t *testing.T) {
+	home := t.TempDir()
+	first := Configure(t, home, "")
+	if got := Configure(t, home, ""); got != first || got == "" {
+		t.Fatalf("reconstructed Pi command = %q, want %q", got, first)
+	}
+}
+
 func TestConfigurePreservesExplicitProviders(t *testing.T) {
 	home := t.TempDir()
 	st := store.New(home)

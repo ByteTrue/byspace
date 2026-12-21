@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/chief"
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
 const subagentTask = "Collect facts"
@@ -120,8 +121,14 @@ func chiefPiToolFixture(t *testing.T, extension, crash bool) (*Server, func() su
 	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"defaultProvider":"localtest","defaultModel":"facts"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	srv := newTestServer(t, filepath.Join(dir, "byspace"))
-	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{"pi": map[string]any{"command": args}}, "chief": map[string]any{"provider": "pi", "model": "localtest/facts"}}); err != nil {
+	home := filepath.Join(dir, "byspace")
+	// This suite explicitly opts into real Pi. Seed its command before the
+	// ordinary factory excludes ambient providers, rather than overriding later.
+	if _, err := store.New(home).SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{"pi": map[string]any{"enabled": true, "command": args}}}); err != nil {
+		t.Fatal(err)
+	}
+	srv := newTestServer(t, home)
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"chief": map[string]any{"provider": "pi", "model": "localtest/facts"}}); err != nil {
 		t.Fatal(err)
 	}
 	srv.chief.Start()

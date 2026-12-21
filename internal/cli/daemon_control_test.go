@@ -75,7 +75,7 @@ func startLifecycleDaemon(t *testing.T, version string) *lifecycleDaemon {
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	homeDir := daemonHome(t)
 	t.Setenv("BYSPACE_HOME", homeDir)
-	srv, err := server.New(server.Options{HomeDir: homeDir, Version: version})
+	srv, err := server.New(isolatedCLIServerOptions(t, server.Options{HomeDir: homeDir, Version: version}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func unsetEnv(t *testing.T, name string) {
 // to the process that owns it, and the command reports the successor that answers afterwards.
 func TestRestartAsksTheDaemonAndReportsItsSuccessor(t *testing.T) {
 	d := startLifecycleDaemon(t, "0.21.2")
-	successor, err := server.New(server.Options{HomeDir: d.home, Version: "0.21.3"})
+	successor, err := server.New(isolatedCLIServerOptions(t, server.Options{HomeDir: d.home, Version: "0.21.3"}))
 	if err != nil {
 		t.Fatal(err)
 	}

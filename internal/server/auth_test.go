@@ -72,7 +72,7 @@ func TestShouldBypassBearerAuth(t *testing.T) {
 // /health, and the readiness probe that `daemon start` uses asks /health. So drive the real
 // handler rather than the predicate.
 func TestHealthStaysReachableWithAPasswordConfigured(t *testing.T) {
-	srv, err := New(Options{HomeDir: filepath.Join(t.TempDir(), "home"), Version: "test"})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(t.TempDir(), "home"), Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}

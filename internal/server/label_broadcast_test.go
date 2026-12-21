@@ -18,7 +18,7 @@ import (
 // chip (and then lost it, once the catalog frame dropped the old name) until it reloaded.
 func TestLabelRenameAndDeleteBroadcastTheWorkspaces(t *testing.T) {
 	tmp := t.TempDir()
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "0.20.2-test"})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "0.20.2-test"}))
 	if err != nil {
 		t.Fatal(err)
 	}

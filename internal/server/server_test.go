@@ -214,11 +214,11 @@ func TestServerDirectWebSocketAndPiAgentLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv, err := New(Options{
+	srv, err := New(isolatedServerOptions(t, Options{
 		HomeDir:   filepath.Join(tmp, "home"),
 		Version:   "0.20.2-test",
 		PiCommand: fakePi,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,10 +316,10 @@ func TestServerDirectWebSocketAndPiAgentLifecycle(t *testing.T) {
 
 func TestServerOverRelayE2EEHandshake(t *testing.T) {
 	tmp := t.TempDir()
-	srv, err := New(Options{
+	srv, err := New(isolatedServerOptions(t, Options{
 		HomeDir: filepath.Join(tmp, "home"),
 		Version: "0.20.2-relay-e2e",
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,12 +442,12 @@ func TestServerFileExplorerPiSessionImportAndTerminalRPC(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv, err := New(Options{
+	srv, err := New(isolatedServerOptions(t, Options{
 		HomeDir:      filepath.Join(tmp, "home"),
 		Version:      "0.20.2-test",
 		PiCommand:    fakePi,
 		PiSessionDir: piSessDir,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

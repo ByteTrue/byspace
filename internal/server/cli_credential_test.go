@@ -13,7 +13,6 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/ByteTrue/byspace/internal/testutil/providerfixture"
 	"github.com/ByteTrue/byspace/internal/webui"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -118,8 +117,7 @@ func TestCLICredentialSurvivesAPasswordChange(t *testing.T) {
 // that intentionally discover providers configure their entries before calling it.
 func newTestServer(t *testing.T, homeDir string) *Server {
 	t.Helper()
-	piCommand := providerfixture.Configure(t, homeDir, "")
-	srv, err := New(Options{HomeDir: homeDir, Version: "test", PiCommand: piCommand})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: homeDir, Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +219,7 @@ func TestWebUIIsServedBeforeAuth(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(webDir, "index.html"), []byte("<!doctype html><title>app</title>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test", WebUI: webui.NewFSHandler(os.DirFS(webDir))})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test", WebUI: webui.NewFSHandler(os.DirFS(webDir))}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +256,7 @@ func TestWebUILoopbackAutoInjectsCLICredentialOnlyForDirectLoopback(t *testing.T
 	if err := os.WriteFile(filepath.Join(webDir, "index.html"), []byte("<!doctype html><head><title>app</title></head><body>ok</body>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(Options{HomeDir: homeDir, Version: "test", WebUI: webui.NewFSHandler(os.DirFS(webDir))})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: homeDir, Version: "test", WebUI: webui.NewFSHandler(os.DirFS(webDir))}))
 	if err != nil {
 		t.Fatal(err)
 	}
