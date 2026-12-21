@@ -249,43 +249,6 @@ func (s *Server) providerModelsFromCatalog(providerID, cwd string) []sdk.Catalog
 	return selected
 }
 
-func (s *Server) providerModesFromCatalog(providerID, cwd string) []providers.ModeDefinition {
-	s.invalidateChangedGooseCatalogs()
-	s.providerCatalogMu.Lock()
-	defer s.providerCatalogMu.Unlock()
-	var selected []providers.ModeDefinition
-	var latest string
-	preferredKey := ""
-	if cwd != "" {
-		preferredKey = providerCatalogKey(cwd)
-		if s.providerCatalogs[preferredKey] == nil {
-			preferredKey = ""
-		}
-	}
-	for key, catalog := range s.providerCatalogs {
-		if cwd != "" && key != preferredKey {
-			continue
-		}
-		if catalog.generatedAt < latest {
-			continue
-		}
-		for _, entry := range catalog.entries {
-			if entry["provider"] != providerID {
-				continue
-			}
-			encoded, err := json.Marshal(entry["modes"])
-			if err != nil {
-				continue
-			}
-			var modes []providers.ModeDefinition
-			if json.Unmarshal(encoded, &modes) == nil && len(modes) > 0 {
-				selected, latest = modes, catalog.generatedAt
-			}
-		}
-	}
-	return selected
-}
-
 // storeProviderCatalog caches a catalog for one scope. A nil catalog drops the scope, which is how
 // a refresh asks for a fresh probe instead of the cached answer.
 func (s *Server) storeProviderCatalog(cwd string, catalog *providerCatalog) {

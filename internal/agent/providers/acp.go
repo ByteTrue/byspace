@@ -359,7 +359,13 @@ func (s *ACPSession) applyACPSessionCatalog(result map[string]any) {
 			name, _ := entry["name"].(string)
 			description, _ := entry["description"].(string)
 			if id != "" {
-				s.nativeModes = append(s.nativeModes, ModeDefinition{ID: id, Label: name, Description: description})
+				unattended, explicit := entry["isUnattended"].(bool)
+				s.nativeModes = append(s.nativeModes, ModeDefinition{
+					ID: id, Label: name, Description: description,
+					Icon: stringValue(entry["icon"]), ColorTier: stringValue(entry["colorTier"]),
+					PermissionTier: stringValue(entry["permissionTier"]),
+					IsUnattended:   unattended, unattendedExplicit: explicit,
+				})
 			}
 		}
 	}

@@ -46,8 +46,9 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 
 	session.mu.Lock()
 	catalog := ProviderCatalog{
-		Models: make([]sdk.CatalogModel, 0, len(session.nativeModels)),
-		Modes:  append([]ModeDefinition(nil), session.nativeModes...),
+		Models:        make([]sdk.CatalogModel, 0, len(session.nativeModels)),
+		Modes:         append([]ModeDefinition{}, session.nativeModes...),
+		ModesProvided: true,
 	}
 	defaultModelID := session.model
 	modelOptionMetadata := acpModelConfigMetadata(session.configOptions)

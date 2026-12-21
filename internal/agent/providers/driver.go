@@ -52,12 +52,46 @@ type ManagedSession interface {
 
 // ModeDefinition describes a selectable provider mode (e.g. plan, default, auto, build).
 type ModeDefinition struct {
-	ID           string `json:"id"`
-	Label        string `json:"label"`
-	Description  string `json:"description,omitempty"`
-	Icon         string `json:"icon,omitempty"`
-	ColorTier    string `json:"colorTier,omitempty"`
-	IsUnattended bool   `json:"isUnattended,omitempty"`
+	ID                 string `json:"id"`
+	Label              string `json:"label"`
+	Description        string `json:"description,omitempty"`
+	Icon               string `json:"icon,omitempty"`
+	ColorTier          string `json:"colorTier,omitempty"`
+	PermissionTier     string `json:"permissionTier,omitempty"`
+	IsUnattended       bool   `json:"isUnattended,omitempty"`
+	unattendedExplicit bool
+}
+
+// HasDynamicModes reports whether selectable modes come from a workspace session.
+func HasDynamicModes(spec ProviderSpec) bool {
+	return spec.Protocol == "acp" || spec.Protocol == "opencode-http"
+}
+
+// DecorateModes preserves the runtime inventory and inherits metadata only for matching IDs.
+func DecorateModes(modes, definitions []ModeDefinition) []ModeDefinition {
+	decorated := append([]ModeDefinition{}, modes...)
+	for i := range decorated {
+		mode := &decorated[i]
+		for _, definition := range definitions {
+			if mode.ID != definition.ID {
+				continue
+			}
+			if mode.Icon == "" {
+				mode.Icon = definition.Icon
+			}
+			if mode.ColorTier == "" {
+				mode.ColorTier = definition.ColorTier
+			}
+			if mode.PermissionTier == "" {
+				mode.PermissionTier = definition.PermissionTier
+			}
+			if !mode.unattendedExplicit && !mode.IsUnattended {
+				mode.IsUnattended = definition.IsUnattended
+			}
+			break
+		}
+	}
+	return decorated
 }
 
 // FeatureDefinition describes a provider toggle/select feature.
@@ -299,7 +333,15 @@ func BuildSnapshotMetadata(piCommandOverride string, customProviders map[string]
 	claudeModels := func(cfg map[string]any) []sdk.CatalogModel {
 		return ClaudeModelsWithSettingsVersion(cfg, "", map[string]struct{}{})
 	}
-	return buildSnapshotEntries(nil, piCommandOverride, customProviders, nil, present, claudeModels)
+	entries := buildSnapshotEntries(nil, piCommandOverride, customProviders, nil, present, claudeModels)
+	for _, entry := range entries {
+		id, _ := entry["provider"].(string)
+		config, _ := customProviders[id].(map[string]any)
+		if HasDynamicModes(ResolveProviderSpecWithConfig(id, config)) {
+			delete(entry, "modes")
+		}
+	}
+	return entries
 }
 
 func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalog, piCommandOverride string, customProviders map[string]any, only []string, available func(LaunchConfig) bool, claudeModels func(map[string]any) []sdk.CatalogModel) []map[string]any {
@@ -377,7 +419,7 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		if providerErr != "" {
 			entry["error"] = providerErr
 		}
-		entries = append(entries, withShownModels(withCatalog(entry, models, modes), override))
+		entries = append(entries, withShownModels(withCatalog(entry, models, DecorateModes(modes, spec.Modes)), override))
 	}
 
 	// The scripted providers follow the built-ins, matching node's registry which lists every registered
@@ -478,7 +520,7 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		if providerErr != "" {
 			entry["error"] = providerErr
 		}
-		entries = append(entries, withShownModels(withCatalog(entry, MergeProviderModels(id, cfgMap, runtimeModels), runtimeModes), cfgMap))
+		entries = append(entries, withShownModels(withCatalog(entry, MergeProviderModels(id, cfgMap, runtimeModels), DecorateModes(runtimeModes, spec.Modes)), cfgMap))
 	}
 	return entries
 }
