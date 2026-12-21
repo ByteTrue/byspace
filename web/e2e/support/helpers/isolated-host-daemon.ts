@@ -1,10 +1,12 @@
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
-import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { goDaemonBinary } from "./daemon-binary";
 import { killProcessTree } from "./spawn-node";
+import type { WorkerDaemonConfig } from "./worker-provider-config";
 
 // The daemon under test is the Go single binary (internal/, cmd/byspace). The Node daemon
 // lived in packages/server and is archived; specs, routes and the wire protocol are
@@ -42,7 +44,7 @@ export interface IsolatedHostDaemonOptions {
   daemonBinary?: string;
 }
 
-async function writeIsolatedDaemonConfig(
+export async function writeIsolatedDaemonConfig(
   byspaceHome: string,
   options: IsolatedHostDaemonOptions,
 ): Promise<void> {
@@ -50,11 +52,17 @@ async function writeIsolatedDaemonConfig(
   const endpoint =
     options.mutableRelay?.endpoint ??
     (process.env.E2E_RELAY_PORT ? `127.0.0.1:${process.env.E2E_RELAY_PORT}` : "127.0.0.1:9");
+  const configPath = path.join(byspaceHome, "config.json");
+  const existing: WorkerDaemonConfig & { daemon?: Record<string, unknown> } = existsSync(configPath)
+    ? JSON.parse(await readFile(configPath, "utf8"))
+    : {};
   await writeFile(
-    path.join(byspaceHome, "config.json"),
+    configPath,
     `${JSON.stringify({
+      ...existing,
       version: 1,
       daemon: {
+        ...existing.daemon,
         ...(options.mutableRelay
           ? {
               relay: {

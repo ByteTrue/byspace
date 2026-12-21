@@ -13,6 +13,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/ByteTrue/byspace/internal/testutil/providerfixture"
 	"github.com/ByteTrue/byspace/internal/webui"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -113,9 +114,12 @@ func TestCLICredentialSurvivesAPasswordChange(t *testing.T) {
 	}
 }
 
+// newTestServer excludes ambient native providers before catalog warmup. Tests
+// that intentionally discover providers configure their entries before calling it.
 func newTestServer(t *testing.T, homeDir string) *Server {
 	t.Helper()
-	srv, err := New(Options{HomeDir: homeDir, Version: "test"})
+	piCommand := providerfixture.Configure(t, homeDir, "")
+	srv, err := New(Options{HomeDir: homeDir, Version: "test", PiCommand: piCommand})
 	if err != nil {
 		t.Fatal(err)
 	}
