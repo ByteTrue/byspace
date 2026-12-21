@@ -71,7 +71,7 @@ func runMSPHelper() {
 
 func TestConnectionInitializeAndRequest(t *testing.T) {
 	env := append(os.Environ(), "BYSPACE_MSP_HELPER=1")
-	c, err := Start(os.Args[0], []string{"-test.run", "^$"}, "", env)
+	c, err := Start(LaunchOptions{Command: os.Args[0], Args: []string{"-test.run", "^$"}, Env: env})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestConnectionInitializeAndRequest(t *testing.T) {
 
 func TestConnectionAnswersServerRequestsWithStringIdentity(t *testing.T) {
 	env := append(os.Environ(), "BYSPACE_MSP_HELPER=1")
-	c, err := Start(os.Args[0], []string{"-test.run", "^$"}, "", env)
+	c, err := Start(LaunchOptions{Command: os.Args[0], Args: []string{"-test.run", "^$"}, Env: env})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestConnectionAnswersServerRequestsWithStringIdentity(t *testing.T) {
 
 func TestConnectionTimeoutRemovesPendingRequest(t *testing.T) {
 	env := append(os.Environ(), "BYSPACE_MSP_HELPER=1")
-	c, err := Start(os.Args[0], []string{"-test.run", "^$"}, "", env)
+	c, err := Start(LaunchOptions{Command: os.Args[0], Args: []string{"-test.run", "^$"}, Env: env})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestConnectionTimeoutRemovesPendingRequest(t *testing.T) {
 
 func TestConnectionPreservesStructuredResponseError(t *testing.T) {
 	env := append(os.Environ(), "BYSPACE_MSP_HELPER=1")
-	c, err := Start(os.Args[0], []string{"-test.run", "^$"}, "", env)
+	c, err := Start(LaunchOptions{Command: os.Args[0], Args: []string{"-test.run", "^$"}, Env: env})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestConnectionPreservesStructuredResponseError(t *testing.T) {
 
 func TestConnectionAcceptsStringResponseIdentity(t *testing.T) {
 	env := append(os.Environ(), "BYSPACE_MSP_HELPER=1", "BYSPACE_MSP_STRING_ID=1")
-	c, err := Start(os.Args[0], []string{"-test.run", "^$"}, "", env)
+	c, err := Start(LaunchOptions{Command: os.Args[0], Args: []string{"-test.run", "^$"}, Env: env})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestConnectionAcceptsStringResponseIdentity(t *testing.T) {
 
 func TestConnectionDispatchesServerRequest(t *testing.T) {
 	env := append(os.Environ(), "BYSPACE_MSP_HELPER=1")
-	c, err := Start(os.Args[0], []string{"-test.run", "^$"}, "", env)
+	c, err := Start(LaunchOptions{Command: os.Args[0], Args: []string{"-test.run", "^$"}, Env: env})
 	if err != nil {
 		t.Fatal(err)
 	}

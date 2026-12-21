@@ -17,6 +17,7 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/execres"
 	"github.com/ByteTrue/byspace/internal/home"
+	"github.com/ByteTrue/byspace/internal/proc"
 )
 
 type frame struct {
@@ -74,14 +75,21 @@ type Connection struct {
 	exitListeners    []func(error)
 }
 
-func Start(command string, args []string, cwd string, env []string) (*Connection, error) {
-	if strings.TrimSpace(command) == "" {
+type LaunchOptions struct {
+	Command string
+	Args    []string
+	Cwd     string
+	Env     []string
+}
+
+func Start(options LaunchOptions) (*Connection, error) {
+	if strings.TrimSpace(options.Command) == "" {
 		return nil, errors.New("empty MSP command")
 	}
-	cmd := exec.Command(command, args...)
-	cmd.Env = execres.AppendStandardDirs(home.ProviderProcessEnv(env))
-	if cwd != "" {
-		cmd.Dir = cwd
+	cmd := proc.Command(options.Command, options.Args...)
+	cmd.Env = execres.AppendStandardDirs(home.ProviderProcessEnv(options.Env))
+	if options.Cwd != "" {
+		cmd.Dir = options.Cwd
 	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
