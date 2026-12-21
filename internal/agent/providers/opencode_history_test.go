@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
 func TestOpenCodeV2NativeHistoryAndSessionListing(t *testing.T) {
@@ -134,5 +136,48 @@ func TestOpenCodeListSessionsExcludesAllParentIDSpellings(t *testing.T) {
 	}
 	if len(listed) != 1 || listed[0].ProviderHandleID != "root" {
 		t.Fatalf("listed = %#v, want only root", listed)
+	}
+}
+
+func TestOpenCodeV2SubagentsIncludeRecursiveDescendantsAndNativeStatus(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/session":
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{
+				map[string]any{"id": "child", "parentID": "parent", "title": "Child", "directory": "/workspace", "outcome": "succeeded"},
+				map[string]any{"id": "grandchild", "parentID": "child", "title": "Grandchild", "directory": "/workspace", "outcome": "succeeded"},
+			}})
+		case "/api/session/active":
+			_, _ = w.Write([]byte(`{"data":{"child":{"type":"busy"}}}`))
+		case "/api/session/child/message":
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]any{"info": map[string]any{"role": "assistant", "agent": "explore", "model": map[string]any{"id": "big-pickle"}, "tokens": map[string]any{"input": 1000, "output": 20}}, "parts": []any{map[string]any{"id": "p1", "messageID": "m1", "sessionID": "child", "type": "text", "text": "child answer", "time": map[string]any{"end": 1}}}}}})
+		case "/api/session/grandchild/message":
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	s := &OpenCodeSession{baseURL: server.URL, version: 2, httpClient: server.Client(), sessionID: "parent", cwd: "/workspace"}
+	children := s.ListSubagents("agent")
+	if len(children) != 2 {
+		t.Fatalf("children = %#v, want direct child and grandchild", children)
+	}
+	byID := map[string]sdk.SubagentDescriptor{}
+	for _, child := range children {
+		byID[child.ID] = child
+	}
+	if byID["child"].Status != "running" || byID["grandchild"].Status != "completed" {
+		t.Fatalf("native statuses = child:%q grandchild:%q", byID["child"].Status, byID["grandchild"].Status)
+	}
+	if byID["child"].Kind == nil || *byID["child"].Kind != "explore" || byID["child"].TotalTokens == nil || *byID["child"].TotalTokens != 1020 {
+		t.Fatalf("child native facts = %#v", byID["child"])
+	}
+	timeline, err := s.SubagentTimeline("agent", "child")
+	if err != nil || len(timeline) != 1 || timeline[0].Item.Text != "child answer" {
+		t.Fatalf("child timeline = %#v, err=%v", timeline, err)
+	}
+	if byID["grandchild"].ParentSubagentID == nil || *byID["grandchild"].ParentSubagentID != "child" {
+		t.Fatalf("grandchild parent = %#v", byID["grandchild"].ParentSubagentID)
 	}
 }
