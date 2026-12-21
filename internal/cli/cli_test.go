@@ -19,6 +19,7 @@ func TestCLIVersionHelpLsRunAndLogs(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("spawns /bin/sh")
 	}
+	installCLIHealthExecutables(t)
 	var out, errOut bytes.Buffer
 
 	// 1. version

@@ -31,8 +31,8 @@ func TestOrdinaryCLIFixturesDoNotProbeOrServeHostProviders(t *testing.T) {
 		})
 	}
 	t.Run("devices", TestDevicesAddListAndRemove)
-	// `daemon status` intentionally asks the host for CLI versions. The fixture
-	// contract here exercises catalog reads, not that explicit diagnostic command.
+	// Explicit status tests separately install controlled CLI health executables:
+	// disabling providers in daemon config cannot isolate that host-side command.
 	assertNoProbes()
 }
 
