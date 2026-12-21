@@ -70,6 +70,7 @@ func (s *Server) autoArchiveAfterMergeWithState(ctx context.Context, rec store.W
 	}
 	rec.AutoArchivedChangeRequestURL = &state.PullRequestURL
 	rec.ArchivedAt = &now
+	rec.ArchiveRequestID = ""
 	rec.UpdatedAt = now
 	if err := s.store.UpsertWorkspace(rec); err != nil {
 		return false

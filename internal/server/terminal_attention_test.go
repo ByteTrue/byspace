@@ -3,12 +3,34 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"github.com/ByteTrue/byspace/internal/attention"
 	"net/http/httptest"
 	"runtime"
 	"slices"
 	"testing"
 	"time"
 )
+
+func TestTerminalAttentionReplayAcrossChannels(t *testing.T) {
+	s := newIsolatedTestServer(t, t.TempDir())
+	event := pushEvent{TerminalID: "t", Reason: "needs_input", Timestamp: "2026-01-01T00:00:01Z"}
+	live := attention.Plan{InAppRecipient: 1}
+	if s.notifyAttention(event, attention.Plan{ShouldPush: true, InAppRecipient: -1}) != -1 || s.notifyAttention(event, live) != -1 {
+		t.Fatal("replayed push to a new connection")
+	}
+	event.Timestamp = "2026-01-01T00:00:00Z"
+	if s.notifyAttention(event, live) != -1 {
+		t.Fatal("out-of-order notification")
+	}
+	event.Reason = "finished"
+	if s.notifyAttention(event, live) != 1 {
+		t.Fatal("lost a different event")
+	}
+	event.TerminalID = "other"
+	if s.notifyAttention(event, live) != 1 {
+		t.Fatal("lost another terminal")
+	}
+}
 
 func TestTerminalActivityDeliversLiveNotificationsOncePerTransition(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())

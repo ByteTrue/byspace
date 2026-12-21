@@ -25,7 +25,7 @@ func sendArchiveOperation(t *testing.T, srv *Server, operation, id string) <-cha
 			result <- envelope.Message.Payload
 		}
 	}}
-	raw, err := json.Marshal(map[string]any{"type": operation, "workspaceId": id, "requestId": operation})
+	raw, err := json.Marshal(map[string]any{"type": operation, "workspaceId": id, "requestId": operation, "archiveRequestId": archiveOperation})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,6 +41,66 @@ func archiveResponse(t *testing.T, response <-chan map[string]any) map[string]an
 	case <-time.After(10 * time.Second):
 		t.Fatal("no workspace operation response")
 		return nil
+	}
+}
+
+func TestUndoCannotCancelAnotherClientsArchive(t *testing.T) {
+	srv := newWorktreeArchiveTestServer(t)
+	_, ws, err := srv.ensureWorkspaceForCwd(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := archiveResponse(t, sendArchiveOperation(t, srv, archiveOperation, ws.WorkspaceID)); r["error"] != nil {
+		t.Fatal(r)
+	}
+	if err := srv.restoreWorkspace(t.Context(), ws.WorkspaceID); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]any{"workspaceId": ws.WorkspaceID, "requestId": "newer"})
+	sink := &recordingSink{}
+	run := srv.handleWorkspaceMutation(t.Context(), sink, archiveOperation, raw)
+	stale := sendArchiveOperation(t, srv, undoOperation, ws.WorkspaceID)
+	run()
+	for _, resp := range []<-chan map[string]any{stale, sendArchiveOperation(t, srv, undoOperation, ws.WorkspaceID)} {
+		if result := archiveResponse(t, resp); result["accepted"] != false {
+			t.Fatalf("stale Undo succeeded: %+v", result)
+		}
+	}
+	if rec, ok := srv.workspaceRecord(ws.WorkspaceID); !ok || rec.ArchivedAt == nil {
+		t.Fatal("new archive was canceled")
+	}
+}
+
+func TestUndoNestedWorkingDirectory(t *testing.T) {
+	srv := newWorktreeArchiveTestServer(t)
+	root := createTestWorktree(t, srv)
+	dir := filepath.Join(root, "pkg")
+	if err := os.Mkdir(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tracked"), []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runGitOut(t, root, "add", "pkg/tracked")
+	runGitOut(t, root, "commit", "-m", "nested")
+	_, ws, err := srv.ensureWorkspaceForCwd(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	branch := "feature/x"
+	ws.Branch = &branch
+	ws.Cwd = dir
+	ws.WorktreeRoot = &root
+	ws.Kind = "worktree"
+	ws.IsBySpaceOwnedWorktree = true
+	if err := srv.store.UpsertWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	if result := archiveResponse(t, sendArchiveOperation(t, srv, archiveOperation, ws.WorkspaceID)); result["error"] != nil || result["directoryLeftBehind"] != nil || isDirectory(root) {
+		t.Fatalf("archive: %+v", result)
+	}
+	if result := archiveResponse(t, sendArchiveOperation(t, srv, undoOperation, ws.WorkspaceID)); result["accepted"] != true || !isDirectory(dir) {
+		t.Fatalf("Undo: %+v", result)
 	}
 }
 

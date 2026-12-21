@@ -1261,6 +1261,7 @@ export const zhCN: TranslationResources = {
         archived: "工作区已归档",
         archivedCount: "已归档 {{count}} 个工作区",
         undoArchive: "撤销",
+        archiveUnknown: "暂时无法确认归档结果，请在重新连接后查看历史记录。",
         undoArchiveFailed: "无法撤销归档",
         archivedDirectoryLeftBehind: "工作区已归档，文件夹仍在磁盘上：{{path}}。原因：{{reason}}",
       },

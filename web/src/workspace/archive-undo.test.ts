@@ -109,6 +109,14 @@ function fixture() {
 const archived: WorkspaceArchiveOutcome = { status: "archived", directoryLeftBehind: null };
 
 describe("workspace archive Undo offer", () => {
+  it("keeps Undo available without committing layout after a lost response", async () => {
+    const f = fixture();
+    const result = f.service.archive({ entries: [f.entry("one")], toast: f.toast });
+    f.replies.get("one")!.resolve({ status: "unknown" });
+    await result;
+    expect(f.service.undoLatest()).toBe(true);
+    expect(f.calls).toEqual(["archive:one", "undo:one"]);
+  });
   it("reports failed Undo without replacing a newer action", async () => {
     const f = fixture();
     const archive = f.service.archive({ entries: [f.entry("one")], toast: f.toast });

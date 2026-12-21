@@ -3,22 +3,24 @@ import { Button } from "@/ui/button";
 
 export function WorkspaceArchivedToast({
   count,
+  uncertain,
   message,
   onUndo,
 }: {
   count: number;
+  uncertain?: boolean;
   message?: string;
   onUndo: () => void;
 }) {
   const { t } = useTranslation();
-  const label =
+  const confirmedLabel =
     count === 1
       ? t("sidebar.workspace.toasts.archived")
       : t("sidebar.workspace.toasts.archivedCount", { count });
   return (
     <div className="flex items-center gap-3">
       <div className="min-w-0 whitespace-pre-wrap">
-        {label}
+        {uncertain ? t("sidebar.workspace.toasts.archiveUnknown") : confirmedLabel}
         {message ? `\n${message}` : ""}
       </div>
       <Button variant="outline" size="sm" onClick={onUndo}>

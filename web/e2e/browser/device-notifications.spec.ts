@@ -5,6 +5,22 @@ import { openSettingsSection } from "../support/helpers/settings";
 import { getServerId } from "../support/helpers/server-id";
 import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 
+test("a second tab cannot keep renewing a stale preview policy", async ({ page, context }) => {
+  await gotoAppShell(page);
+  await openSettings(page);
+  await openSettingsSection(page, "notifications");
+  const other = await context.newPage();
+  try {
+    await other.goto(page.url());
+    const previews = other.getByRole("switch", { name: "Hide previews" });
+    await expect(previews).not.toBeChecked();
+    await page.getByRole("switch", { name: "Hide previews" }).click();
+    await expect(previews).toBeChecked();
+  } finally {
+    await other.close();
+  }
+});
+
 test("saved preferences redact real agent completion and a click opens the conversation", async ({
   page,
 }) => {

@@ -6,9 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ByteTrue/byspace/internal/terminal"
-
 	"github.com/ByteTrue/byspace/internal/attention"
+	"github.com/ByteTrue/byspace/internal/terminal"
 )
 
 // Activity and sidebar attention stay independent of each device's OS notification choices.
@@ -32,12 +31,12 @@ func (s *Server) terminalActivityChanged(terminalID, cwd, workspaceID, reason st
 	plan := attention.ComputePlan(states, &attention.FocusTarget{Kind: "terminal", ID: terminalID}, true, time.Now())
 	timestamp := time.Now().UTC().Format(time.RFC3339Nano)
 	preview := terminalAttentionPreview(session)
-	s.notifyAttention(pushEvent{TerminalID: terminalID, Reason: reason, Timestamp: timestamp, Preview: preview}, plan.ShouldPush)
+	recipient := s.notifyAttention(pushEvent{TerminalID: terminalID, Reason: reason, Timestamp: timestamp, Preview: preview}, plan)
 	for i, sink := range sinks {
 		_ = sendSessionMsg(context.Background(), sink, "terminal_attention_required", map[string]any{
 			"serverId": s.serverID, "terminalId": terminalID, "workspaceId": workspaceID,
 			"cwd": cwd, "reason": reason, "timestamp": timestamp,
-			"title": title, "body": preview, "shouldNotify": i == plan.InAppRecipient,
+			"title": title, "body": preview, "shouldNotify": i == recipient,
 		})
 	}
 }

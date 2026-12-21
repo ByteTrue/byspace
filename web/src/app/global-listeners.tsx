@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { APP_SETTINGS_KEY, APP_SETTINGS_QUERY_KEY } from "@/hooks/use-settings/storage";
 import { useSessionStore } from "@/stores/session-store";
 import { SessionProvider } from "@/contexts/session-context";
 import { useToast } from "@/contexts/toast-context";
@@ -24,6 +26,18 @@ import { setAlertHandler } from "@/platform/alert";
 
 /** A notification click (page notification or Web Push via the service worker) opens its target. */
 export function PushNotificationRouter() {
+  const queryClient = useQueryClient();
+  // All tabs renew the same endpoint. A stale tab must not republish the old
+  // privacy policy on focus after a settings change in another window.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === APP_SETTINGS_KEY) {
+        void queryClient.invalidateQueries({ queryKey: APP_SETTINGS_QUERY_KEY });
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [queryClient]);
   const openNotification = useStableEvent((data: Record<string, unknown> | undefined) => {
     const { serverId, agentId } = resolveNotificationTarget(data);
     if (serverId && agentId) {

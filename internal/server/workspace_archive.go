@@ -44,7 +44,7 @@ func (s *Server) checkArchiveChanges(ctx context.Context, path string, ids []str
 }
 
 func (s *Server) archiveWorkspaces(ctx context.Context, ids []string, now string) (*directoryLeftBehind, error) {
-	result := s.reserveWorkspaceOperation(ctx, archiveOperation, ids, false, now)()
+	result := s.reserveWorkspaceOperation(ctx, archiveOperation, ids, false, now, "")()
 	return result.left, result.err
 }
 
@@ -63,7 +63,7 @@ func (s *Server) archiveWorkspaces(ctx context.Context, ids []string, now string
 //
 // Returns a message describing why the directory is still on disk, or nil when it is gone (or was
 // never ours to remove).
-func (s *Server) archiveWithConfirmation(ctx context.Context, ids []string, now string, force bool) (*directoryLeftBehind, error) {
+func (s *Server) archiveWithConfirmation(ctx context.Context, ids []string, now string, force bool, requestID string) (*directoryLeftBehind, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -99,10 +99,22 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, ids []string, now 
 			continue
 		}
 		shutdownErr = errors.Join(shutdownErr, s.teardownArchivedWorkspaceLocal(id, now))
-		if _, err := s.store.ArchiveWorkspace(id, now); err != nil {
+		// A workspace opened directly at a nested cwd may have the cwd
+		// itself recorded as the main repo. Capture the actual backing before
+		// removing it, including for siblings in a worktree-scoped archive.
+		var root, repo string
+		if owned := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), rec.Cwd); owned.Owned && workspace.IsWorktreeCheckoutPresent(owned.Path) {
+			root = owned.Path
+			repo = workspace.WorktreeMainRepoRoot(commitCtx, root)
+		}
+		saved, err := s.store.ArchiveWorkspaceForRequest(id, now, requestID, root, repo)
+		if err != nil {
 			return nil, err
 		}
-		rec.ArchivedAt = &now
+		if saved == nil {
+			continue
+		}
+		rec = *saved
 		if prj, ok := s.projectForWorkspace(rec.ProjectID); ok {
 			s.broadcastWorkspaceUpsert(rec, prj)
 		}
@@ -229,6 +241,7 @@ func (s *Server) removeArchivedWorktree(ctx context.Context, rec store.Workspace
 	}
 	if target.repoRoot != "" {
 		target.repoRoot = filepath.Clean(target.repoRoot)
+
 	}
 	deleteErr := s.withWorktreeLifecycle(target.path, func() error {
 		if !force {

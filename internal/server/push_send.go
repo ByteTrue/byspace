@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/attention"
 	"github.com/ByteTrue/byspace/internal/push"
 )
 
@@ -85,10 +86,10 @@ func (e pushEvent) payload(serverID string, d pushDevice) []byte {
 
 // Keep a short replay fence even for events routed to the live client: a
 // reconnect must not turn the same attention event into a background alert.
-func (s *Server) notifyAttention(event pushEvent, shouldPush bool) {
+func (s *Server) notifyAttention(event pushEvent, plan attention.Plan) int {
 	stamp, err := time.Parse(time.RFC3339Nano, event.Timestamp)
 	if err != nil || event.eventKey() == "" {
-		return
+		return -1
 	}
 	key := event.eventKey() + ":" + event.AgentID + event.TerminalID
 	registry := &s.pushRegistry
@@ -98,7 +99,7 @@ func (s *Server) notifyAttention(event pushEvent, shouldPush bool) {
 	}
 	if !stamp.After(registry.latest[key]) {
 		registry.mu.Unlock()
-		return
+		return -1
 	}
 	if len(registry.latest) >= 512 {
 		var oldest string
@@ -111,8 +112,8 @@ func (s *Server) notifyAttention(event pushEvent, shouldPush bool) {
 	}
 	registry.latest[key] = stamp
 	registry.mu.Unlock()
-	if !shouldPush || !s.registerBackgroundGoroutine() {
-		return
+	if !plan.ShouldPush || !s.registerBackgroundGoroutine() {
+		return plan.InAppRecipient
 	}
 	go func() {
 		defer s.bgWg.Done()
@@ -120,6 +121,7 @@ func (s *Server) notifyAttention(event pushEvent, shouldPush bool) {
 		defer cancel()
 		s.sendPush(ctx, event)
 	}()
+	return -1
 }
 
 func (s *Server) sendPush(ctx context.Context, event pushEvent) {

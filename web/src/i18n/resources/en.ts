@@ -1286,6 +1286,7 @@ export const en = {
         archived: "Workspace archived",
         archivedCount: "{{count}} workspaces archived",
         undoArchive: "Undo",
+        archiveUnknown: "Couldn’t confirm the archive. Check History after reconnecting.",
         undoArchiveFailed: "Couldn't undo the archive",
         archivedDirectoryLeftBehind:
           "Workspace archived. Folder still on disk: {{path}}. Reason: {{reason}}",

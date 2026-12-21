@@ -484,13 +484,14 @@ func (s *Server) handleDirectorySuggestions(ctx context.Context, sink frameSink,
 // operations, does teardown/recovery, or sends a response.
 func (s *Server) handleWorkspaceMutation(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) func() {
 	var req struct {
-		Force        bool   `json:"force"`
-		RequestID    string `json:"requestId"`
-		WorkspaceID  string `json:"workspaceId"`
-		WorktreePath string `json:"worktreePath"`
-		Scope        string `json:"scope"`
-		RepoRoot     string `json:"repoRoot"`
-		BranchName   string `json:"branchName"`
+		ArchiveRequestID string `json:"archiveRequestId"`
+		Force            bool   `json:"force"`
+		RequestID        string `json:"requestId"`
+		WorkspaceID      string `json:"workspaceId"`
+		WorktreePath     string `json:"worktreePath"`
+		Scope            string `json:"scope"`
+		RepoRoot         string `json:"repoRoot"`
+		BranchName       string `json:"branchName"`
 	}
 	_ = json.Unmarshal(raw, &req)
 	ids := make([]string, 1)
@@ -498,7 +499,11 @@ func (s *Server) handleWorkspaceMutation(ctx context.Context, sink frameSink, ms
 	if msgType == "byspace_worktree_archive_request" {
 		ids = s.worktreeArchiveTargets(req.WorktreePath, req.RepoRoot, req.BranchName, req.WorkspaceID, req.Scope)
 	}
-	run := s.reserveWorkspaceOperation(ctx, msgType, ids, req.Force, "")
+	archiveID := req.ArchiveRequestID
+	if msgType != undoOperation {
+		archiveID = req.RequestID
+	}
+	run := s.reserveWorkspaceOperation(ctx, workspaceOperationKind(msgType), ids, req.Force, "", archiveID)
 	return func() {
 		result := run()
 		var failure *string
@@ -1414,15 +1419,18 @@ func (s *Server) prepareArchivedWorkspaceNative(ctx context.Context, workspaceID
 	if err != nil {
 		return err
 	}
-	return s.archiveAgentRecordsNative(ctx, agents)
+	// Even once cancellation would split local and native state, a stalled
+	// provider must not indefinitely block Undo or the next checkout operation.
+	nativeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	return s.archiveAgentRecordsNative(nativeCtx, agents)
 }
 
 func (s *Server) teardownArchivedWorkspace(ctx context.Context, workspaceID, archivedAt string) error {
 	if err := s.prepareArchivedWorkspaceNative(ctx, workspaceID); err != nil {
 		return err
 	}
-	s.teardownArchivedWorkspaceLocal(workspaceID, archivedAt)
-	return nil
+	return s.teardownArchivedWorkspaceLocal(workspaceID, archivedAt)
 }
 
 func (s *Server) teardownArchivedWorkspaceLocal(workspaceID, archivedAt string) error {
@@ -1452,7 +1460,7 @@ func (s *Server) teardownArchivedWorkspaceLocal(workspaceID, archivedAt string) 
 			release()
 			s.noteAgentArchived(archived.ID)
 			s.broadcastAgentUpdate(archived)
-			s.cascadeArchiveChildren(agent.ID)
+			shutdownErr = errors.Join(shutdownErr, s.archiveChildren(agent.ID, archivedAt, workspaceID))
 		}
 	}
 

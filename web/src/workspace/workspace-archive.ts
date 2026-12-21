@@ -55,6 +55,7 @@ export interface WorkspaceArchiveConnection {
 export interface WorkspaceArchiveUndoConnection extends WorkspaceArchiveConnection {
   undoWorkspaceArchive: (
     workspaceId: string,
+    archiveRequestId: string,
     requestId?: string,
   ) => Promise<Pick<UndoPayload, "accepted" | "error">>;
 }
@@ -65,10 +66,12 @@ export interface OptimisticWorkspaceArchiveSnapshot {
   agents: Agent[];
   intent: WorkspaceArchiveIntent;
   revision: object;
+  archiveRequestId: string;
 }
 
 export type WorkspaceArchiveOutcome =
   | { status: "archived"; directoryLeftBehind: WorkspaceDirectoryLeftBehind | null }
+  | { status: "unknown" }
   | { status: "canceled" };
 
 const revisions = new Map<string, object>();
@@ -110,22 +113,14 @@ export class WorkspaceArchiveRejectedError extends Error {
   }
 }
 
-export interface WorkspaceArchiveFailure {
-  serverId: string;
-  workspaceId: string;
-  error: unknown;
-}
-
-function isWorkspaceArchiveFailure(error: unknown): error is WorkspaceArchiveFailure {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "serverId" in error &&
-    typeof error.serverId === "string" &&
-    "workspaceId" in error &&
-    typeof error.workspaceId === "string" &&
-    "error" in error
-  );
+export class WorkspaceUndoRejectedError extends Error {
+  constructor(
+    readonly target: WorkspaceArchiveTarget,
+    message: string,
+  ) {
+    super(message);
+    this.name = "WorkspaceUndoRejectedError";
+  }
 }
 
 function hideWorkspaceOptimistically(
@@ -148,7 +143,14 @@ function hideWorkspaceOptimistically(
     ? (useSessionStore.getState().sessions[workspace.serverId]?.projects.get(snapshot.projectId) ??
       null)
     : null;
-  return { workspace: snapshot, project, agents, intent, revision };
+  return {
+    workspace: snapshot,
+    project,
+    agents,
+    intent,
+    revision,
+    archiveRequestId: crypto.randomUUID(),
+  };
 }
 
 function restoreOptimisticallyHiddenWorkspace(input: {
@@ -197,7 +199,7 @@ export function beginOptimisticWorkspaceArchive(input: {
     try {
       const payload = await input.connection.archiveWorkspace(
         input.workspace.workspaceId,
-        undefined,
+        snapshot.archiveRequestId,
         { force: input.force },
       );
       if (!isCurrent()) return { status: "canceled" };
@@ -217,10 +219,10 @@ export function beginOptimisticWorkspaceArchive(input: {
       if (!isCurrent()) return { status: "canceled" };
       if (error instanceof WorkspaceArchiveRejectedError) {
         restoreOptimisticallyHiddenWorkspace({ ...input.workspace, snapshot });
-      } else {
-        await reconcileUndecidedWorkspaceArchive(input.workspace);
+        throw error;
       }
-      throw error;
+      void reconcileUndecidedWorkspaceArchive(input.workspace);
+      return { status: "unknown" };
     }
   })();
   return { snapshot, done };
@@ -252,9 +254,15 @@ export async function undoWorkspaceArchiveOptimistically(input: {
     runtime.acceptAgentSnapshot(serverId, { ...current, archivedAt: null });
   }
   try {
-    const result = await input.connection.undoWorkspaceArchive(workspaceId);
+    const result = await input.connection.undoWorkspaceArchive(
+      workspaceId,
+      input.snapshot.archiveRequestId,
+    );
     if (!result.accepted || result.error)
-      throw new Error(result.error ?? i18n.t("sidebar.workspace.toasts.undoArchiveFailed"));
+      throw new WorkspaceUndoRejectedError(
+        input.workspace,
+        result.error ?? i18n.t("sidebar.workspace.toasts.undoArchiveFailed"),
+      );
     void queryClient.invalidateQueries({ queryKey: agentHistoryQueryKey(serverId) });
     void queryClient.invalidateQueries({ queryKey: allAgentHistoryQueryRootKey() });
   } catch (error) {
@@ -270,53 +278,4 @@ export async function undoWorkspaceArchiveOptimistically(input: {
     if (revisions.get(archiveKey(input.workspace)) === revision)
       revisions.delete(archiveKey(input.workspace));
   }
-}
-
-export async function archiveWorkspaceOptimistically(input: {
-  connection: WorkspaceArchiveConnection;
-  workspace: WorkspaceArchiveTarget;
-  force?: boolean;
-}): Promise<WorkspaceDirectoryLeftBehind | null> {
-  const started = beginOptimisticWorkspaceArchive(input);
-  try {
-    const outcome = await started.done;
-    return outcome.status === "archived" ? outcome.directoryLeftBehind : null;
-  } finally {
-    releaseWorkspaceArchive(input.workspace, started.snapshot);
-  }
-}
-
-export async function archiveWorkspacesOptimistically(input: {
-  getDaemonConnection: (serverId: string) => WorkspaceArchiveConnection | null;
-  workspaces: WorkspaceArchiveTarget[];
-}): Promise<WorkspaceArchiveFailure[]> {
-  const results = await Promise.allSettled(
-    input.workspaces.map(async (workspace) => {
-      const connection = input.getDaemonConnection(workspace.serverId);
-      if (!connection) {
-        throw {
-          serverId: workspace.serverId,
-          workspaceId: workspace.workspaceId,
-          error: new Error(i18n.t("sidebar.workspace.toasts.hostDisconnected")),
-        } satisfies WorkspaceArchiveFailure;
-      }
-
-      try {
-        await archiveWorkspaceOptimistically({
-          connection,
-          workspace,
-        });
-      } catch (error) {
-        throw {
-          serverId: workspace.serverId,
-          workspaceId: workspace.workspaceId,
-          error,
-        } satisfies WorkspaceArchiveFailure;
-      }
-    }),
-  );
-
-  return results.flatMap((result) =>
-    result.status === "rejected" && isWorkspaceArchiveFailure(result.reason) ? [result.reason] : [],
-  );
 }

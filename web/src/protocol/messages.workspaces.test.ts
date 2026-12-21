@@ -26,6 +26,7 @@ describe("workspace message schemas", () => {
   test("parses workspace archive undo and canceled archive responses", () => {
     const request = {
       type: "workspace.archive.undo.request",
+      archiveRequestId: "archive-1",
       workspaceId: "workspace-1",
       requestId: "undo-1",
     };

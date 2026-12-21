@@ -49,7 +49,7 @@ export interface WorkspaceArchiveBatchResult {
 interface RunningEntry {
   input: WorkspaceArchiveUndoEntry;
   task: WorkspaceArchiveTask;
-  status: "pending" | "archived" | "failed" | "canceled";
+  status: "pending" | "failed" | WorkspaceArchiveOutcome["status"];
   committed: boolean;
 }
 
@@ -122,12 +122,18 @@ export function createWorkspaceArchiveUndo(port: WorkspaceArchiveUndoPort) {
     const count = window.entries.filter(
       (entry) => entry.status !== "failed" && entry.status !== "canceled",
     ).length;
+    const uncertain = window.entries.some((entry) => entry.status === "unknown");
     const message = [...window.notes.values(), ...window.warnings].join("\n") || undefined;
     let variant: "error" | "warning" | "success" = "success";
-    if (window.warnings.length) variant = "warning";
+    if (uncertain || window.warnings.length) variant = "warning";
     if (window.notes.size) variant = "error";
     window.toast.show(
-      <WorkspaceArchivedToast count={count} message={message} onUndo={window.undo} />,
+      <WorkspaceArchivedToast
+        uncertain={uncertain}
+        count={count}
+        message={message}
+        onUndo={window.undo}
+      />,
       {
         id: window.id,
         updateKey: window.updateKey,
@@ -163,7 +169,7 @@ export function createWorkspaceArchiveUndo(port: WorkspaceArchiveUndoPort) {
         forget(window);
         toast.dismiss(window.id);
         const undoable = window.entries.filter((entry) => {
-          if (entry.status !== "pending" && entry.status !== "archived") return false;
+          if (entry.status === "failed" || entry.status === "canceled") return false;
           if (!entry.task.isListed()) return true;
           // A remote restore wins. Replaying the local agent snapshot here would
           // resurrect sessions that client deliberately left in History.
@@ -259,7 +265,7 @@ export function createWorkspaceArchiveUndo(port: WorkspaceArchiveUndoPort) {
         if (window.phase === "closed") finish(entry);
         if (window.phase === "undone") return;
         const hasUndoable = window.entries.some(
-          (item) => item.status === "pending" || item.status === "archived",
+          (item) => item.status !== "failed" && item.status !== "canceled",
         );
         if (window.phase === "open" && hasUndoable) render(window);
         if (window.phase === "open" && !hasUndoable) {

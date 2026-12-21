@@ -2518,13 +2518,14 @@ export class DaemonConnection {
 
   async undoWorkspaceArchive(
     workspaceId: string,
+    archiveRequestId: string,
     requestId?: string,
   ): Promise<
     Extract<SessionOutboundMessage, { type: "workspace.archive.undo.response" }>["payload"]
   > {
     return this.sendCorrelatedSessionRequest({
       requestId,
-      message: { type: "workspace.archive.undo.request", workspaceId },
+      message: { type: "workspace.archive.undo.request", workspaceId, archiveRequestId },
       responseType: "workspace.archive.undo.response",
       timeout: ARCHIVE_WORKSPACE_TIMEOUT_MS,
     });

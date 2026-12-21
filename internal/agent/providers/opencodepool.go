@@ -229,6 +229,12 @@ func (p *OpenCodePool) Acquire(ctx context.Context) (*OpenCodeServer, error) {
 		return server, nil
 	}
 	if p.current != nil {
+		// A failed HTTP probe is not proof of process exit. Leave other
+		// sessions' leases intact and let the new caller retry.
+		if p.current.leases > 0 && !p.current.exitedAlready() {
+			p.mu.Unlock()
+			return nil, errors.New("leased OpenCode server did not respond")
+		}
 		stale := p.current
 		p.current = nil
 		stale.retired = true

@@ -1144,9 +1144,10 @@ test("correlates workspace Undo without letting a stale response settle it", asy
   const connected = connection.connect();
   mock.triggerOpen();
   await connected;
-  const undo = connection.undoWorkspaceArchive("workspace-1", "undo-1");
+  const undo = connection.undoWorkspaceArchive("workspace-1", "archive-1", "undo-1");
   expect(parseSentFrame(mock.sent[0])).toEqual({
     type: "workspace.archive.undo.request",
+    archiveRequestId: "archive-1",
     workspaceId: "workspace-1",
     requestId: "undo-1",
   });

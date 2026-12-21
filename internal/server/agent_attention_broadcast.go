@@ -57,7 +57,7 @@ func (s *Server) broadcastAgentAttention(rec store.AgentRecord, reason, timestam
 	sinks, states := s.presenceSnapshot()
 	plan := attention.ComputePlan(states, &attention.FocusTarget{Kind: "agent", ID: rec.ID},
 		true, time.Now())
-	s.notifyAttention(pushEvent{AgentID: rec.ID, Reason: reason, Timestamp: timestamp, Preview: pushBodyFor(rec)}, plan.ShouldPush)
+	recipient := s.notifyAttention(pushEvent{AgentID: rec.ID, Reason: reason, Timestamp: timestamp, Preview: pushBodyFor(rec)}, plan)
 	if rec.WorkspaceID == "" {
 		return
 	}
@@ -73,7 +73,7 @@ func (s *Server) broadcastAgentAttention(rec store.AgentRecord, reason, timestam
 	}
 	ctx := context.Background()
 	for i, sink := range sinks {
-		shouldNotify := i == plan.InAppRecipient
+		shouldNotify := i == recipient
 		_ = sendSessionMsg(ctx, sink, "agent_attention_required", map[string]any{
 			"agentId":      rec.ID,
 			"reason":       reason,

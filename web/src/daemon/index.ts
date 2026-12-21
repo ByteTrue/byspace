@@ -144,14 +144,10 @@ export type BySpaceWorkspaceCreateOptions = Omit<WorkspaceCreateRequest, "type" 
   requestId?: string;
 };
 
-export interface BySpaceWorkspaceArchiveResult {
-  directoryLeftBehind: { path: string; reason: string } | null;
-  requiresConfirmation: boolean;
-  requestId: string;
-  workspaceId: string;
-  archivedAt: string | null;
-  error: string | null;
-}
+export type BySpaceWorkspaceArchiveResult = Extract<
+  SessionOutboundMessage,
+  { type: "archive_workspace_response" }
+>["payload"];
 
 export type BySpaceWorkspaceUpdate = Extract<
   SessionOutboundMessage,

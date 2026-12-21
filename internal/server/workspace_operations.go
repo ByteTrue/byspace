@@ -20,13 +20,18 @@ type workspaceOperations struct {
 	active []*workspaceOperation
 }
 
+type workspaceOperationKind string
+
+var errStaleArchiveUndo = errors.New("this Undo does not match the current archive")
+
 type workspaceOperation struct {
-	ids   []string
-	path  string
-	kind  string
-	force bool
+	archiveID string
+	ids       []string
+	path      string
+	kind      workspaceOperationKind
+	force     bool
 	// An ordinary restore waiting on an archive can still be promoted to Undo.
-	pendingArchive context.CancelFunc
+	pendingArchive *workspaceOperation
 	cancel         context.CancelFunc
 	done           chan struct{}
 	result         workspaceOperationResult
@@ -63,7 +68,7 @@ func (op *workspaceOperation) overlaps(other *workspaceOperation) bool {
 	return op.path == other.path || strings.HasPrefix(op.path, other.path+sep) || strings.HasPrefix(other.path, op.path+sep)
 }
 
-func (s *Server) newWorkspaceOperation(kind string, ids []string, force bool) *workspaceOperation {
+func (s *Server) newWorkspaceOperation(kind workspaceOperationKind, ids []string, force bool) *workspaceOperation {
 	op := &workspaceOperation{ids: ids, kind: kind, force: force, done: make(chan struct{})}
 	if len(ids) > 0 {
 		if rec, ok := s.workspaceRecord(ids[0]); ok && rec.Cwd != "" {
@@ -99,8 +104,13 @@ func (s *Server) tryReserveMergeArchive(id string) (release func(), ok bool) {
 
 // All ids in a worktree-scoped archive share a checkout. Each operation only
 // waits on older overlapping operations, so the wait graph cannot cycle.
-func (s *Server) reserveWorkspaceOperation(ctx context.Context, kind string, ids []string, force bool, stamp string) func() workspaceOperationResult {
+func (s *Server) reserveWorkspaceOperation(ctx context.Context, kind workspaceOperationKind, ids []string, force bool, stamp, archiveID string) func() workspaceOperationResult {
+	stale := func() workspaceOperationResult { return workspaceOperationResult{err: errStaleArchiveUndo} }
+	if kind == undoOperation && archiveID == "" {
+		return stale
+	}
 	op := s.newWorkspaceOperation(kind, ids, force)
+	op.archiveID = archiveID
 	ops := &s.workspaceOperations
 	ops.mu.Lock()
 	defer ops.mu.Unlock()
@@ -113,12 +123,19 @@ func (s *Server) reserveWorkspaceOperation(ctx context.Context, kind string, ids
 		sameTarget := slices.Equal(previous.ids, ids)
 		if len(waiting) == 0 && sameTarget && kind == undoOperation && previous.kind == restoreOperation {
 			if previous.pendingArchive != nil {
-				previous.pendingArchive()
+				if previous.pendingArchive.archiveID != archiveID {
+					return stale
+				}
+				previous.pendingArchive.cancel()
 				previous.kind = undoOperation
+				previous.archiveID = archiveID
 			}
 			return previous.wait
 		}
 		if len(waiting) == 0 && sameTarget && (previous.kind == kind || kind == restoreOperation && previous.kind == undoOperation) {
+			if kind == undoOperation && previous.archiveID != archiveID {
+				return stale
+			}
 			if previous.force != force {
 				return func() workspaceOperationResult {
 					return workspaceOperationResult{err: errors.New("archive with different confirmation settings already in progress")}
@@ -128,9 +145,12 @@ func (s *Server) reserveWorkspaceOperation(ctx context.Context, kind string, ids
 		}
 		if previous.kind == archiveOperation && sameTarget {
 			if kind == undoOperation {
+				if previous.archiveID != archiveID {
+					return stale
+				}
 				previous.cancel()
 			} else if kind == restoreOperation && op.pendingArchive == nil {
-				op.pendingArchive = previous.cancel
+				op.pendingArchive = previous
 			}
 		}
 		waiting = append(waiting, previous.done)
@@ -146,14 +166,17 @@ func (s *Server) reserveWorkspaceOperation(ctx context.Context, kind string, ids
 		if kind == undoOperation || kind == restoreOperation {
 			ops.mu.Lock()
 			op.pendingArchive = nil
-			undo := op.kind == undoOperation
+			undoID := ""
+			if op.kind == undoOperation {
+				undoID = op.archiveID
+			}
 			ops.mu.Unlock()
-			op.result.err = s.recoverArchivedWorkspace(ctx, ids[0], undo)
+			op.result.err = s.recoverArchivedWorkspace(ctx, ids[0], undoID)
 		} else {
 			if stamp == "" {
 				stamp = time.Now().UTC().Format(time.RFC3339Nano)
 			}
-			op.result.left, op.result.err = s.archiveWithConfirmation(ctx, ids, stamp, force)
+			op.result.left, op.result.err = s.archiveWithConfirmation(ctx, ids, stamp, force, archiveID)
 			if kind == archiveOperation && len(ids) == 1 {
 				rec, found := s.workspaceRecord(ids[0])
 				if !found && op.result.err == nil {

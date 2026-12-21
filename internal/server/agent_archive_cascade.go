@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"strings"
 	"time"
 
@@ -54,19 +55,28 @@ func detachedLabelPatch(labels map[string]string) map[string]string {
 // Without this, archiving a conversation leaves every subagent it spawned running: they keep
 // consuming tokens and hold their provider processes for a conversation the user removed.
 func (s *Server) cascadeArchiveChildren(parentID string) {
+	_ = s.archiveChildren(parentID, time.Now().UTC().Format(time.RFC3339Nano), "")
+}
+
+func (s *Server) archiveChildren(parentID, now, archivingWorkspace string) error {
 	parent, err := s.store.GetAgent(parentID)
 	if err != nil || parent == nil {
-		return
+		return err
 	}
 	records, err := s.store.ListAgents()
 	if err != nil {
-		return
+		return err
 	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+	var shutdownErr error
 
 	for i := range records {
 		child := &records[i]
 		if child.ArchivedAt != nil || parentAgentIDFromLabels(child.Labels) != parentID {
+			continue
+		}
+		// The workspace loop owns every same-workspace session, including
+		// children in open tabs. Do not close it twice or lose its close error.
+		if archivingWorkspace != "" && child.WorkspaceID == archivingWorkspace {
 			continue
 		}
 		if shouldDetachFromArchivedParent(*parent, *child) {
@@ -94,7 +104,11 @@ func (s *Server) cascadeArchiveChildren(parentID string) {
 		delete(s.agents, child.ID)
 		s.mu.Unlock()
 		if mp != nil && mp.session != nil {
-			_ = mp.closeSession()
+			if archivingWorkspace != "" {
+				shutdownErr = errors.Join(shutdownErr, mp.closeForWorkspaceArchive())
+			} else {
+				_ = mp.closeSession()
+			}
 		}
 
 		archivedChild := store.BuildArchivedAgentRecord(*child, now)
@@ -108,6 +122,7 @@ func (s *Server) cascadeArchiveChildren(parentID string) {
 			"archivedAt": now,
 		})
 		// A grandchild may exist: recurse so the whole subtree is handled.
-		s.cascadeArchiveChildren(child.ID)
+		shutdownErr = errors.Join(shutdownErr, s.archiveChildren(child.ID, now, archivingWorkspace))
 	}
+	return shutdownErr
 }

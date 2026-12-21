@@ -2580,6 +2580,7 @@ export const ProjectGithubCloneRequestSchema = z.object({
 
 export const WorkspaceArchiveUndoRequestSchema = z.object({
   type: z.literal("workspace.archive.undo.request"),
+  archiveRequestId: z.string().min(1),
   workspaceId: z.string(),
   requestId: z.string(),
 });

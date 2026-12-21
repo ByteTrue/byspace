@@ -78,6 +78,33 @@ func (s blockedArchiveSession) Close() error {
 	return errors.New("provider tree still alive")
 }
 
+type deadlineArchiveSession struct{ providers.ManagedSession }
+
+func (deadlineArchiveSession) ArchiveNative(ctx context.Context, _ bool) error {
+	if _, ok := ctx.Deadline(); !ok {
+		return errors.New("unbounded archive")
+	}
+	return nil
+}
+func TestWorkspaceArchiveBoundsNativeCommits(t *testing.T) {
+	srv := newWorktreeArchiveTestServer(t)
+	dir := t.TempDir()
+	_, ws, err := srv.ensureWorkspaceForCwd(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := store.AgentRecord{ID: "native", Provider: "mock", Cwd: dir, WorkspaceID: ws.WorkspaceID, LastStatus: "idle"}
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	srv.mu.Lock()
+	srv.agents[rec.ID] = &managedPi{record: rec, session: deadlineArchiveSession{providers.StartMockSession(providers.MockLaunchOptions{Cwd: dir})}}
+	srv.mu.Unlock()
+	if result := archiveResponse(t, sendArchiveOperation(t, srv, archiveOperation, ws.WorkspaceID)); result["error"] != nil {
+		t.Fatal(result)
+	}
+}
+
 func TestArchivePreservesDirectoryWhenProviderShutdownFails(t *testing.T) {
 	srv := newWorktreeArchiveTestServer(t)
 	dir := createTestWorktree(t, srv)
@@ -85,7 +112,11 @@ func TestArchivePreservesDirectoryWhenProviderShutdownFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec := store.AgentRecord{ID: "blocked-process", Provider: "mock", Cwd: dir, WorkspaceID: ws.WorkspaceID, LastStatus: "idle"}
+	parent := store.AgentRecord{ID: "a-parent", Provider: "mock", Cwd: dir, WorkspaceID: ws.WorkspaceID, LastStatus: "idle", UpdatedAt: "2026-02-02T00:00:00Z"}
+	if err := srv.store.UpsertAgent(parent); err != nil {
+		t.Fatal(err)
+	}
+	rec := store.AgentRecord{ID: "blocked-process", Provider: "mock", Cwd: dir, WorkspaceID: ws.WorkspaceID, LastStatus: "idle", Labels: map[string]string{ParentAgentIDLabel: parent.ID}}
 	if err := srv.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
 	}

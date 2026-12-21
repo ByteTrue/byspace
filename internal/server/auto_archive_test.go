@@ -58,8 +58,8 @@ func TestAutoArchiveYieldsToPendingManualArchive(t *testing.T) {
 	if err := srv.store.UpsertWorkspace(rec); err != nil {
 		t.Fatal(err)
 	}
-	run := srv.reserveWorkspaceOperation(t.Context(), archiveOperation, []string{rec.WorkspaceID}, false, "")
-	undo := srv.reserveWorkspaceOperation(t.Context(), undoOperation, []string{rec.WorkspaceID}, false, "")
+	run := srv.reserveWorkspaceOperation(t.Context(), archiveOperation, []string{rec.WorkspaceID}, false, "", "manual")
+	undo := srv.reserveWorkspaceOperation(t.Context(), undoOperation, []string{rec.WorkspaceID}, false, "", "manual")
 	archived := srv.autoArchiveAfterMergeWithState(t.Context(), rec, func(context.Context, store.WorkspaceRecord) autoArchiveState {
 		return autoArchiveState{PullRequestMerged: true, PullRequestURL: "https://x/pr/1"}
 	})
