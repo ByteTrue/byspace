@@ -56,10 +56,8 @@ func (s *Server) presenceSnapshot() ([]frameSink, []attention.ConnectionPresence
 func (s *Server) broadcastAgentAttention(rec store.AgentRecord, reason, timestamp string) {
 	sinks, states := s.presenceSnapshot()
 	plan := attention.ComputePlan(states, &attention.FocusTarget{Kind: "agent", ID: rec.ID},
-		attention.IsPushEligibleReason(reason), time.Now())
-	if plan.ShouldPush {
-		s.notifyAttention(rec.ID, reason, pushTitleFor(reason), pushBodyFor(rec))
-	}
+		true, time.Now())
+	s.notifyAttention(pushEvent{AgentID: rec.ID, Reason: reason, Timestamp: timestamp, Preview: pushBodyFor(rec)}, plan.ShouldPush)
 	if rec.WorkspaceID == "" {
 		return
 	}

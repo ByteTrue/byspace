@@ -39,7 +39,10 @@ func TestArchiveWorktreeRemovalWaitsForCreationRegistration(t *testing.T) {
 	}()
 	select {
 	case <-created:
-	case <-time.After(5 * time.Second):
+	case result := <-creationDone:
+		t.Fatalf("creation returned before registration: %+v", result)
+	case <-time.After(30 * time.Second):
+		close(releaseRegistration)
 		t.Fatal("worktree creation did not reach registration")
 	}
 

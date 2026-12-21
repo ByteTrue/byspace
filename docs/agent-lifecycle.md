@@ -133,7 +133,13 @@ Workspace archive is a separate lifecycle. Archiving or removing a worktree can 
 agent record without setting the agent's `archivedAt`, while its `workspaceId` still points at the
 archived workspace. History navigation must not infer workspace lifecycle from `agent.archivedAt`
 or mutate either lifecycle. The workspace route asks the daemon for authoritative recovery state;
-only the route's explicit Unarchive or Restore action changes the archived workspace.
+the route changes the archived workspace only on explicit Unarchive or Restore.
+
+**Undo archive** applies to the workspace and the sessions archived with it. They share an exact
+archive timestamp so the daemon can distinguish them from sessions the user archived earlier.
+An Undo can arrive before the archive response, even from another connection. Let the archive
+reach a safe stopping point before recovery: recreating a checkout while deletion still runs
+can destroy the restored files. See [worktree archive cleanup](development.md#worktree-archive-cleanup).
 
 History navigation preserves the selected agent as an explicit recovery target. If both that agent
 and its workspace are archived, the workspace recovery action restores the workspace and unarchives

@@ -20,7 +20,6 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/pi"
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
-	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/pathutil"
 	"github.com/ByteTrue/byspace/internal/schedule"
 	"github.com/ByteTrue/byspace/internal/store"
@@ -1718,55 +1717,6 @@ func (s *Server) handleGetPairingOffer(ctx context.Context, sink frameSink, raw 
 		"url":          offerURL,
 		"qr":           qrText,
 		"relayEnabled": true,
-	})
-}
-
-func (s *Server) handleRegisterPushToken(raw json.RawMessage) {
-	var req struct {
-		Token string `json:"token"`
-	}
-	_ = json.Unmarshal(raw, &req)
-	tok := strings.TrimSpace(req.Token)
-	if tok == "" {
-		return
-	}
-	tokensPath := filepath.Join(s.homeDir, "push-tokens.json")
-	var tokens []string
-	if b, err := os.ReadFile(tokensPath); err == nil {
-		_ = json.Unmarshal(b, &tokens)
-	}
-	for _, existing := range tokens {
-		if existing == tok {
-			return
-		}
-	}
-	tokens = append(tokens, tok)
-	out, _ := json.MarshalIndent(tokens, "", "  ")
-	_ = home.WriteAtomic(tokensPath, append(out, '\n'), 0o600)
-}
-
-func (s *Server) handlePushUnregister(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-		Token     string `json:"token"`
-	}
-	_ = json.Unmarshal(raw, &req)
-	tok := strings.TrimSpace(req.Token)
-	tokensPath := filepath.Join(s.homeDir, "push-tokens.json")
-	var tokens []string
-	if b, err := os.ReadFile(tokensPath); err == nil {
-		_ = json.Unmarshal(b, &tokens)
-	}
-	next := tokens[:0]
-	for _, existing := range tokens {
-		if existing != tok {
-			next = append(next, existing)
-		}
-	}
-	out, _ := json.MarshalIndent(next, "", "  ")
-	_ = home.WriteAtomic(tokensPath, append(out, '\n'), 0o600)
-	_ = sendSessionMsg(ctx, sink, "push.unregister.response", map[string]any{
-		"requestId": req.RequestID,
 	})
 }
 

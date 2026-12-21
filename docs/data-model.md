@@ -470,11 +470,7 @@ than treating it as valid.
 
 **Path:** `$BYSPACE_HOME/push-tokens.json`
 
-```json
-["{\"endpoint\":\"https://...\",\"keys\":{...}}"]
-```
-
-A JSON array of serialized Web Push subscriptions. Invalid subscriptions are ignored. Persisted with atomic temp-file rename; subscriptions reported gone by their push service are removed.
+Each array entry holds a serialized browser subscription (`token`), its `preferences`, `locale` and a 48-hour `expiresAt` lease. Registration replaces the entry for that endpoint and acknowledges the atomic write. A browser reconnect renews the lease with the device’s saved preferences. Entries without a current lease or preview policy receive nothing. A permanent 404 or 410 removes only the matching registration, not a replacement that arrived during delivery.
 
 ---
 

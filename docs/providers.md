@@ -174,6 +174,10 @@ the whole dialog." Fire-and-forget extension UI requests such as notifications b
 notifications; the extension's `notifyType` maps to the timeline level and an unknown value falls back to
 `info`.
 
+### Process ownership
+
+On close, BySpace gives an owned provider time to finish writing, then signals its process tree and checks for survivors before releasing the checkout. Waiting for the launcher alone can leave children holding files open. Output drains independently of the launcher so its final frames survive exit. An OpenCode session releases its lease; it cannot stop a server used by another session or an external server.
+
 ### OpenCode
 
 OpenCode has no reliable static catalog. The daemon asks `opencode models` in the workspace and offers

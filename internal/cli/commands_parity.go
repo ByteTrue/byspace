@@ -406,7 +406,12 @@ func runWorkspaceGroupCmd(args []string, stdout io.Writer) error {
 		return err
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	timeout := 10 * time.Second
+	if sub == "archive" {
+		// Match worktree archive: process shutdown and removal precede the final response.
+		timeout = time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	ws, err := dialDaemonWS(ctx, *addr)
 	if err != nil {

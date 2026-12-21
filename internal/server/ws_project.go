@@ -480,62 +480,59 @@ func (s *Server) handleDirectorySuggestions(ctx context.Context, sink frameSink,
 	})
 }
 
-func (s *Server) handleArchiveWorkspace(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) {
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if msgType == "byspace_worktree_archive_request" {
-		var req struct {
-			Force        bool   `json:"force"`
-			RequestID    string `json:"requestId"`
-			WorktreePath string `json:"worktreePath"`
-			Scope        string `json:"scope"`
-			// RepoRoot and BranchName disambiguate when the caller identifies a worktree by its
-			// branch rather than a path — the sidebar knows the branch, and the path may have
-			// moved. Without them a stale path archives nothing and the response still says ok.
-			RepoRoot   string `json:"repoRoot"`
-			BranchName string `json:"branchName"`
-			// WorkspaceID names one record exactly. A directory can back several workspaces, so
-			// resolving by cwd alone picks an arbitrary one of them.
-			WorkspaceID string `json:"workspaceId"`
-		}
-		_ = json.Unmarshal(raw, &req)
-
-		// The scope decides what the caller is archiving, and the directory delete is derived from
-		// the records rather than from the request: a client cannot see the sibling workspace on
-		// the same checkout. Node's worktree RPC used to ignore scope entirely, so "worktree"
-		// behaves as "every active workspace on this directory" and "workspace" as one record.
-		targets := s.worktreeArchiveTargets(req.WorktreePath, req.RepoRoot, req.BranchName, req.WorkspaceID, req.Scope)
-		left, err := s.archiveWithConfirmation(ctx, targets, now, req.Force)
-		var failure any
-		if err != nil {
-			failure = map[string]any{"code": "UNKNOWN", "message": err.Error()}
-		}
-		_ = sendSessionMsg(ctx, sink, "byspace_worktree_archive_response", map[string]any{
-			"requestId": req.RequestID, "success": err == nil, "removedAgents": []string{}, "error": failure, "directoryLeftBehind": left,
-		})
-		return
-	}
-
+// Register the intent synchronously. Only the returned worker waits on prior
+// operations, does teardown/recovery, or sends a response.
+func (s *Server) handleWorkspaceMutation(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) func() {
 	var req struct {
-		Force       bool   `json:"force"`
-		RequestID   string `json:"requestId"`
-		WorkspaceID string `json:"workspaceId"`
+		Force        bool   `json:"force"`
+		RequestID    string `json:"requestId"`
+		WorkspaceID  string `json:"workspaceId"`
+		WorktreePath string `json:"worktreePath"`
+		Scope        string `json:"scope"`
+		RepoRoot     string `json:"repoRoot"`
+		BranchName   string `json:"branchName"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	left, err := s.archiveWithConfirmation(ctx, []string{req.WorkspaceID}, now, req.Force)
-	rec, found := s.workspaceRecord(req.WorkspaceID)
-	var failure *string
-	if err != nil {
-		message := err.Error()
-		failure = &message
-	} else if !found {
-		message := "Workspace not found: " + req.WorkspaceID
-		failure = &message
+	ids := make([]string, 1)
+	ids[0] = req.WorkspaceID
+	if msgType == "byspace_worktree_archive_request" {
+		ids = s.worktreeArchiveTargets(req.WorktreePath, req.RepoRoot, req.BranchName, req.WorkspaceID, req.Scope)
 	}
-	_ = sendSessionMsg(ctx, sink, "archive_workspace_response", map[string]any{
-		"requestId": req.RequestID, "workspaceId": req.WorkspaceID, "archivedAt": rec.ArchivedAt,
-		"requiresConfirmation": errors.Is(err, errArchiveNeedsConfirmation),
-		"directoryLeftBehind":  left, "error": failure,
-	})
+	run := s.reserveWorkspaceOperation(ctx, msgType, ids, req.Force, "")
+	return func() {
+		result := run()
+		var failure *string
+		if result.err != nil {
+			message := result.err.Error()
+			failure = &message
+		}
+		switch msgType {
+		case "byspace_worktree_archive_request":
+			var checkoutErr any
+			if failure != nil {
+				checkoutErr = map[string]any{"code": "UNKNOWN", "message": *failure}
+			}
+			_ = sendSessionMsg(ctx, sink, "byspace_worktree_archive_response", map[string]any{
+				"requestId": req.RequestID, "success": result.err == nil, "removedAgents": make([]string, 0), "error": checkoutErr, "directoryLeftBehind": result.left,
+			})
+		case archiveOperation:
+			_ = sendSessionMsg(ctx, sink, "archive_workspace_response", map[string]any{
+				"requestId": req.RequestID, "workspaceId": req.WorkspaceID, "archivedAt": result.archivedAt, "canceled": result.canceled,
+				"requiresConfirmation": errors.Is(result.err, errArchiveNeedsConfirmation), "directoryLeftBehind": result.left, "error": failure,
+			})
+		default:
+			resp := map[string]any{"requestId": req.RequestID, "workspaceId": req.WorkspaceID, "accepted": result.err == nil, "error": failure}
+			var conflict *store.WorkspaceConflictError
+			if errors.As(result.err, &conflict) && conflict.ExistingWorkspaceID != "" {
+				resp["conflictingWorkspaceId"] = conflict.ExistingWorkspaceID
+			}
+			if msgType == undoOperation {
+				_ = sendSessionMsg(ctx, sink, "workspace.archive.undo.response", resp)
+			} else {
+				_ = sendSessionMsg(ctx, sink, "workspace.recovery.restore.response", resp)
+			}
+		}
+	}
 }
 
 // findWorkspaceRecord looks a workspace up by id.
@@ -794,46 +791,28 @@ func (s *Server) handleWorkspaceLabels(ctx context.Context, sink frameSink, msgT
 	}
 }
 
-func (s *Server) handleWorkspaceRecovery(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) {
+func (s *Server) handleWorkspaceRecoveryInspect(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
 		RequestID   string `json:"requestId"`
 		WorkspaceID string `json:"workspaceId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	if msgType == "workspace.recovery.inspect.request" {
-		payload := map[string]any{"requestId": req.RequestID}
-		if state, refusal := s.resolveWorkspaceRecovery(req.WorkspaceID); refusal != nil {
-			unavail := map[string]any{
-				"kind":        "unavailable",
-				"workspaceId": req.WorkspaceID,
-				"reason":      refusal.Reason,
-				"message":     refusal.Message,
-			}
-			if refusal.ConflictingWorkspaceID != "" {
-				unavail["conflictingWorkspaceId"] = refusal.ConflictingWorkspaceID
-			}
-			payload["state"] = unavail
-		} else {
-			payload["state"] = state
+	payload := map[string]any{"requestId": req.RequestID}
+	if state, refusal := s.resolveWorkspaceRecovery(req.WorkspaceID); refusal != nil {
+		unavail := map[string]any{
+			"kind":        "unavailable",
+			"workspaceId": req.WorkspaceID,
+			"reason":      refusal.Reason,
+			"message":     refusal.Message,
 		}
-		_ = sendSessionMsg(ctx, sink, "workspace.recovery.inspect.response", payload)
-		return
-	}
-	resp := map[string]any{
-		"requestId":   req.RequestID,
-		"workspaceId": req.WorkspaceID,
-		"accepted":    true,
-		"error":       nil,
-	}
-	if err := s.restoreWorkspace(ctx, req.WorkspaceID); err != nil {
-		resp["accepted"] = false
-		resp["error"] = err.Error()
-		var conflict *store.WorkspaceConflictError
-		if errors.As(err, &conflict) && conflict.ExistingWorkspaceID != "" {
-			resp["conflictingWorkspaceId"] = conflict.ExistingWorkspaceID
+		if refusal.ConflictingWorkspaceID != "" {
+			unavail["conflictingWorkspaceId"] = refusal.ConflictingWorkspaceID
 		}
+		payload["state"] = unavail
+	} else {
+		payload["state"] = state
 	}
-	_ = sendSessionMsg(ctx, sink, "workspace.recovery.restore.response", resp)
+	_ = sendSessionMsg(ctx, sink, "workspace.recovery.inspect.response", payload)
 }
 
 func (s *Server) handleProjectConfig(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) {

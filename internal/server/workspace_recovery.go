@@ -161,6 +161,15 @@ func (s *Server) workspaceRecoveryConflict(ctx context.Context, rec store.Worksp
 
 // restoreWorkspace brings an archived workspace back, recreating a deleted worktree first.
 func (s *Server) restoreWorkspace(ctx context.Context, workspaceID string) error {
+	return s.recoverArchivedWorkspace(ctx, workspaceID, false)
+}
+
+func (s *Server) recoverArchivedWorkspace(ctx context.Context, workspaceID string, undo bool) error {
+	if undo {
+		if rec, ok := s.workspaceRecord(workspaceID); ok && rec.ArchivedAt == nil {
+			return nil
+		}
+	}
 	state, refusal := s.resolveWorkspaceRecoveryWithContext(ctx, workspaceID)
 	if refusal != nil {
 		if refusal.ConflictingWorkspaceID != "" {
@@ -189,6 +198,22 @@ func (s *Server) restoreWorkspace(ctx context.Context, workspaceID string) error
 		if state["action"] == recoveryActionRestore {
 			if err := s.recreateArchivedWorktree(ctx, rec); err != nil {
 				return err
+			}
+		}
+		if undo && rec.ArchivedAt != nil {
+			// All sessions archived by this operation share its exact stamp. A
+			// History restore intentionally leaves independently archived sessions alone.
+			agents, err := s.store.ListByWorkspace(workspaceID)
+			if err != nil {
+				return err
+			}
+			for _, agent := range agents {
+				if agent.ArchivedAt == nil || *agent.ArchivedAt != *rec.ArchivedAt {
+					continue
+				}
+				if _, err := s.unarchiveAgent(ctx, agent.ID); err != nil {
+					return err
+				}
 			}
 		}
 		return s.unarchiveWorkspaceRecord(ctx, rec)

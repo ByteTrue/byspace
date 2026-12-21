@@ -1,0 +1,150 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ByteTrue/byspace/internal/workspace"
+)
+
+// Register in socket arrival order, before launching the worker. Otherwise an
+// immediate Undo can see an active workspace and return before archive starts.
+// No lifecycle lock is held over project teardown: hooks can call the daemon.
+type workspaceOperations struct {
+	mu     sync.Mutex
+	active []*workspaceOperation
+}
+
+type workspaceOperation struct {
+	ids   []string
+	path  string
+	kind  string
+	force bool
+	// An ordinary restore waiting on an archive can still be promoted to Undo.
+	pendingArchive context.CancelFunc
+	cancel         context.CancelFunc
+	done           chan struct{}
+	result         workspaceOperationResult
+}
+
+type workspaceOperationResult struct {
+	archivedAt *string
+	left       *directoryLeftBehind
+	canceled   bool
+	err        error
+}
+
+const (
+	archiveOperation = "archive_workspace_request"
+	undoOperation    = "workspace.archive.undo.request"
+	restoreOperation = "workspace.recovery.restore.request"
+)
+
+func (op *workspaceOperation) wait() workspaceOperationResult {
+	<-op.done
+	return op.result
+}
+
+func (op *workspaceOperation) overlaps(other *workspaceOperation) bool {
+	for _, id := range op.ids {
+		if slices.Contains(other.ids, id) {
+			return true
+		}
+	}
+	if op.path == "" || other.path == "" {
+		return false
+	}
+	sep := string(filepath.Separator)
+	return op.path == other.path || strings.HasPrefix(op.path, other.path+sep) || strings.HasPrefix(other.path, op.path+sep)
+}
+
+// All ids in a worktree-scoped archive share a checkout. Each operation only
+// waits on older overlapping operations, so the wait graph cannot cycle.
+func (s *Server) reserveWorkspaceOperation(ctx context.Context, kind string, ids []string, force bool, stamp string) func() workspaceOperationResult {
+	op := &workspaceOperation{ids: ids, kind: kind, force: force, done: make(chan struct{})}
+	if len(ids) > 0 {
+		if rec, ok := s.workspaceRecord(ids[0]); ok && rec.Cwd != "" {
+			path := rec.Cwd
+			if owned := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), path); owned.Owned {
+				path = owned.Path
+			}
+			op.path = worktreeLifecycleKey(path)
+		}
+	}
+	ops := &s.workspaceOperations
+	ops.mu.Lock()
+	defer ops.mu.Unlock()
+	var waiting []<-chan struct{}
+	for i := len(ops.active) - 1; i >= 0; i-- {
+		previous := ops.active[i]
+		if !op.overlaps(previous) {
+			continue
+		}
+		sameTarget := slices.Equal(previous.ids, ids)
+		if len(waiting) == 0 && sameTarget && kind == undoOperation && previous.kind == restoreOperation {
+			if previous.pendingArchive != nil {
+				previous.pendingArchive()
+				previous.kind = undoOperation
+			}
+			return previous.wait
+		}
+		if len(waiting) == 0 && sameTarget && (previous.kind == kind || kind == restoreOperation && previous.kind == undoOperation) {
+			if previous.force != force {
+				return func() workspaceOperationResult {
+					return workspaceOperationResult{err: errors.New("archive with different confirmation settings already in progress")}
+				}
+			}
+			return previous.wait
+		}
+		if previous.kind == archiveOperation && sameTarget {
+			if kind == undoOperation {
+				previous.cancel()
+			} else if kind == restoreOperation && op.pendingArchive == nil {
+				op.pendingArchive = previous.cancel
+			}
+		}
+		waiting = append(waiting, previous.done)
+	}
+	ctx, op.cancel = context.WithCancel(ctx)
+	ops.active = append(ops.active, op)
+	return func() workspaceOperationResult {
+		defer func() {
+			op.cancel()
+			ops.mu.Lock()
+			ops.active = slices.DeleteFunc(ops.active, func(p *workspaceOperation) bool { return p == op })
+			close(op.done)
+			ops.mu.Unlock()
+		}()
+		for _, done := range waiting {
+			<-done
+		}
+		if kind == undoOperation || kind == restoreOperation {
+			ops.mu.Lock()
+			op.pendingArchive = nil
+			undo := op.kind == undoOperation
+			ops.mu.Unlock()
+			op.result.err = s.recoverArchivedWorkspace(ctx, ids[0], undo)
+		} else {
+			if stamp == "" {
+				stamp = time.Now().UTC().Format(time.RFC3339Nano)
+			}
+			op.result.left, op.result.err = s.archiveWithConfirmation(ctx, ids, stamp, force)
+			if kind == archiveOperation && len(ids) == 1 {
+				rec, found := s.workspaceRecord(ids[0])
+				if !found && op.result.err == nil {
+					op.result.err = errors.New("Workspace not found: " + ids[0])
+				}
+				op.result.archivedAt = rec.ArchivedAt
+				if errors.Is(op.result.err, context.Canceled) {
+					op.result = workspaceOperationResult{canceled: true}
+				}
+			}
+		}
+		return op.result
+	}
+}

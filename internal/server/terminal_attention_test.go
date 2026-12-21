@@ -24,7 +24,7 @@ func TestTerminalActivityDeliversLiveNotificationsOncePerTransition(t *testing.T
 	args[len(args)-1] = "echo notification-preview" + separator + args[len(args)-1]
 	request, _ := json.Marshal(map[string]any{"cwd": cwd, "workspaceId": "workspace", "command": command, "args": args, "requestId": "create"})
 	srv.handleCreateTerminal(context.Background(), sink, request)
-	frames := terminalNotificationFrames(t, sink, "create_terminal_response")
+	frames := notificationFrames(t, sink, "create_terminal_response")
 	if len(frames) != 1 {
 		t.Fatalf("create response: %v", frames)
 	}
@@ -34,7 +34,7 @@ func TestTerminalActivityDeliversLiveNotificationsOncePerTransition(t *testing.T
 	capture, _ := json.Marshal(map[string]any{"terminalId": terminalID, "requestId": "capture"})
 	waitForCondition(t, 5*time.Second, func() bool {
 		srv.handleTerminalParityOps(context.Background(), sink, "capture_terminal_request", capture)
-		captured := terminalNotificationFrames(t, sink, "capture_terminal_response")
+		captured := notificationFrames(t, sink, "capture_terminal_response")
 		lines := captured[len(captured)-1]["lines"].([]any)
 		return slices.ContainsFunc(lines, func(line any) bool { return line == "notification-preview" })
 	}, "terminal output to be captured")
@@ -45,7 +45,7 @@ func TestTerminalActivityDeliversLiveNotificationsOncePerTransition(t *testing.T
 	reportTerminalActivity(t, host.URL, terminalID, token, "running")
 	reportTerminalActivity(t, host.URL, terminalID, token, "idle")
 	reportTerminalActivity(t, host.URL, terminalID, token, "idle")
-	notifications := terminalNotificationFrames(t, sink, "terminal_attention_required")
+	notifications := notificationFrames(t, sink, "terminal_attention_required")
 	if len(notifications) != 2 {
 		t.Fatalf("want one input and one finish notification, got %v", notifications)
 	}
@@ -64,13 +64,13 @@ func TestTerminalActivityDeliversLiveNotificationsOncePerTransition(t *testing.T
 	srv.recordConnectionPresence(sink, true, nil, &terminalID, time.Now().UTC().Format(time.RFC3339Nano))
 	reportTerminalActivity(t, host.URL, terminalID, token, "running")
 	reportTerminalActivity(t, host.URL, terminalID, token, "idle")
-	notifications = terminalNotificationFrames(t, sink, "terminal_attention_required")
+	notifications = notificationFrames(t, sink, "terminal_attention_required")
 	if len(notifications) != 3 || notifications[2]["shouldNotify"] != false {
 		t.Fatalf("watching the terminal must suppress OS delivery: %v", notifications)
 	}
 }
 
-func terminalNotificationFrames(t *testing.T, sink *recordingSink, messageType string) []map[string]any {
+func notificationFrames(t *testing.T, sink *recordingSink, messageType string) []map[string]any {
 	t.Helper()
 	sink.mu.Lock()
 	defer sink.mu.Unlock()

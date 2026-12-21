@@ -44,7 +44,8 @@ func (s *Server) checkArchiveChanges(ctx context.Context, path string, ids []str
 }
 
 func (s *Server) archiveWorkspaces(ctx context.Context, ids []string, now string) (*directoryLeftBehind, error) {
-	return s.archiveWithConfirmation(ctx, ids, now, false)
+	result := s.reserveWorkspaceOperation(ctx, archiveOperation, ids, false, now)()
+	return result.left, result.err
 }
 
 // archiveWithConfirmation archives workspace records and then deletes the BySpace-owned worktree behind
@@ -63,6 +64,9 @@ func (s *Server) archiveWorkspaces(ctx context.Context, ids []string, now string
 // Returns a message describing why the directory is still on disk, or nil when it is gone (or was
 // never ours to remove).
 func (s *Server) archiveWithConfirmation(ctx context.Context, ids []string, now string, force bool) (*directoryLeftBehind, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if len(ids) > 0 && !force {
 		if rec, ok := s.workspaceRecord(ids[0]); ok && rec.ArchivedAt == nil {
 			if err := s.checkArchiveChanges(ctx, rec.Cwd, ids); err != nil {
@@ -70,6 +74,12 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, ids []string, now 
 			}
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// Native and local archive must agree. Once native archival starts, finish
+	// recording its exact stamp so an Undo can restore just those sessions.
+	commitCtx := context.WithoutCancel(ctx)
 	// Native archival is the fallible remote phase. Finish it for every workspace before
 	// mutating any local records, so a later failure cannot leave a half-archived batch.
 	for _, id := range ids {
@@ -77,7 +87,7 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, ids []string, now 
 		if !ok || rec.ArchivedAt != nil {
 			continue
 		}
-		if err := s.prepareArchivedWorkspaceNative(ctx, id); err != nil {
+		if err := s.prepareArchivedWorkspaceNative(commitCtx, id); err != nil {
 			return nil, err
 		}
 	}
@@ -95,10 +105,13 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, ids []string, now 
 		if prj, ok := s.projectForWorkspace(rec.ProjectID); ok {
 			s.broadcastWorkspaceUpsert(rec, prj)
 		}
-		if err := s.releaseArchivedWorkspaceObservation(ctx, id); err != nil {
+		if err := s.releaseArchivedWorkspaceObservation(commitCtx, id); err != nil {
 			return nil, err
 		}
 		archived = append(archived, rec)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	if len(archived) == 0 {
 		return nil, nil
@@ -112,7 +125,11 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, ids []string, now 
 			break
 		}
 	}
-	return s.removeArchivedWorktree(ctx, target, force), nil
+	left := s.removeArchivedWorktree(ctx, target, force)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return left, nil
 }
 
 // adoptWorktreePlacement gives a workspace created on a BySpace worktree directory the worktree
@@ -212,7 +229,11 @@ func (s *Server) removeArchivedWorktree(ctx context.Context, rec store.Workspace
 				return err
 			}
 		}
-		return s.deleteWorktreeCleanupTarget(ctx, target)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// Never release the checkout to recovery half way through removal.
+		return s.deleteWorktreeCleanupTarget(context.WithoutCancel(ctx), target)
 	})
 	if deleteErr != nil && !errors.Is(deleteErr, errWorktreeStillReferenced) {
 		return &directoryLeftBehind{Path: target.path, Reason: deleteErr.Error()}

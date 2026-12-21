@@ -44,7 +44,13 @@ Every workspace has an isolation mode:
 - **Local** uses an existing directory, such as your main checkout. Use it when sessions should share the files already on disk.
 - **Worktree** creates or opens a managed git worktree. Use it when a task needs its own directory and branch.
 
-The workspace is the product concept; a git worktree is one way to isolate its files. More than one workspace can refer to the same managed worktree, and BySpace removes that worktree after its last workspace is archived.
+The workspace is the product concept; a git worktree is one way to isolate its files. More than one workspace can refer to the same managed worktree. BySpace only tries to remove it when you archive the last workspace using it.
+
+## Undo an archive
+
+Choose **Undo** in the six-second notice to bring back the workspace and the agent sessions archived with it. If you archived several workspaces together, one Undo covers all that succeeded. Sessions you archived earlier stay archived.
+
+Archiving starts immediately. **Undo cannot recover uncommitted files** discarded when a managed worktree was removed. If the notice reports a directory left on disk, the archive succeeded. Check the path and reason before removing it yourself. BySpace won’t retry later.
 
 ## Creating a workspace
 

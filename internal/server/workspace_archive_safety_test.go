@@ -41,7 +41,7 @@ func TestArchiveRechecksUncommittedWorkBeforeTeardown(t *testing.T) {
 	archive := func(force bool) map[string]any {
 		sink := &recordingSink{}
 		raw, _ := json.Marshal(map[string]any{"requestId": "r", "workspaceId": "changed", "force": force})
-		srv.handleArchiveWorkspace(t.Context(), sink, "archive_workspace_request", raw)
+		srv.handleWorkspaceMutation(t.Context(), sink, "archive_workspace_request", raw)()
 		return decodeLastSessionPayload(t, sink, "archive_workspace_response")
 	}
 	if blocked := archive(false); blocked["error"] == nil || blocked["archivedAt"] != nil || blocked["requiresConfirmation"] != true {
@@ -74,7 +74,7 @@ func TestArchiveReportsFinalDirectoryOutcome(t *testing.T) {
 		return errors.New("directory locked")
 	}
 	sink := &recordingSink{}
-	srv.handleArchiveWorkspace(t.Context(), sink, "archive_workspace_request", []byte(`{"requestId":"a","workspaceId":"locked"}`))
+	srv.handleWorkspaceMutation(t.Context(), sink, "archive_workspace_request", []byte(`{"requestId":"a","workspaceId":"locked"}`))()
 	payload := decodeLastSessionPayload(t, sink, "archive_workspace_response")
 	left, _ := payload["directoryLeftBehind"].(map[string]any)
 	if payload["error"] != nil || payload["archivedAt"] == nil || left["path"] != path || left["reason"] != "directory locked" {
@@ -101,7 +101,7 @@ func TestArchiveSkipsTeardownForUntrustedCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 	sink := &recordingSink{}
-	srv.handleArchiveWorkspace(t.Context(), sink, "archive_workspace_request", []byte(`{"requestId":"pr","workspaceId":"pr","force":true}`))
+	srv.handleWorkspaceMutation(t.Context(), sink, "archive_workspace_request", []byte(`{"requestId":"pr","workspaceId":"pr","force":true}`))()
 	payload := decodeLastSessionPayload(t, sink, "archive_workspace_response")
 	if payload["error"] != nil || payload["directoryLeftBehind"] != nil || payload["archivedAt"] == nil {
 		t.Fatalf("untrusted automation must stay disabled: %+v", payload)

@@ -32,6 +32,7 @@ func (s *Server) terminalActivityChanged(terminalID, cwd, workspaceID, reason st
 	plan := attention.ComputePlan(states, &attention.FocusTarget{Kind: "terminal", ID: terminalID}, true, time.Now())
 	timestamp := time.Now().UTC().Format(time.RFC3339Nano)
 	preview := terminalAttentionPreview(session)
+	s.notifyAttention(pushEvent{TerminalID: terminalID, Reason: reason, Timestamp: timestamp, Preview: preview}, plan.ShouldPush)
 	for i, sink := range sinks {
 		_ = sendSessionMsg(context.Background(), sink, "terminal_attention_required", map[string]any{
 			"serverId": s.serverID, "terminalId": terminalID, "workspaceId": workspaceID,

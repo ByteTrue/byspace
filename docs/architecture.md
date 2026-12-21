@@ -302,6 +302,12 @@ There are none to honor locally: app and daemon ship together, so a wire change 
 
 A daemon-pushed event reaches every handshaked socket. `broadcastSessionMsg` (`internal/server/server.go:3752`) filters only `agent_stream`, by the per-sink timeline view a client asked for; every other type is unconditional. `session.events.set_subscription.request` is answered but not stored, so the subscription list a client sends has no effect on delivery — do not add a gate there expecting it to be enforced.
 
+## System notifications
+
+Sidebar attention and in-app toasts are independent of OS delivery. For agent and terminal activity, `attention.ComputePlan` suppresses notifications if a present client is watching the target. Otherwise it selects the most recently active client, or Web Push when nobody is present. The two paths never compete for the same event.
+
+The browser stores notification preferences for this device. By default it shows previews and notifies for permission requests, errors and terminals waiting for input. Both completion events are opt-in. The OS still controls permission, and each Host needs its own Web Push subscription. The daemon applies the [saved device policy](data-model.md#6-push-token-store) **before** encrypting for each recipient. When previews are hidden, no project name, command output or message text goes to that subscription. Notification clicks resolve the agent or terminal against the current Host records, not a cached workspace path.
+
 ## Agent lifecycle
 
 The lifecycle states are defined in `web/src/protocol/agent-lifecycle.ts`:
@@ -412,7 +418,7 @@ $BYSPACE_HOME/
 ├── config.json                                 # Daemon config (mutable)
 ├── mcp-hub.json                                # MCP Hub settings and credentials (owner-only)
 ├── daemon-keypair.json                         # Daemon identity for relay/E2EE
-├── push-tokens.json                            # Mobile push tokens
+├── push-tokens.json                            # Leased Web Push subscriptions and device preferences
 ├── byspace.sock / byspace.pid                      # Local IPC socket and pidfile
 └── daemon.log                                  # Daemon trace logs (rotated)
 ```
