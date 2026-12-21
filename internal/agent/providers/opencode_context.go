@@ -102,14 +102,11 @@ func (s *OpenCodeSession) bindOpenCodeContext(ctx context.Context) error {
 	if err := s.putOpenCodeContext(ctx, scope, s.sessionID, scope.variables); err != nil {
 		return err
 	}
+	// Discovery, not the cached roster, decides which descendants still exist.
+	// A deleted child must not block the event stream before inventory can run.
 	for id := range scope.sessions {
 		if id != s.sessionID {
-			if err := s.claimOpenCodeContext(scope, id); err != nil {
-				return err
-			}
-			if err := s.putOpenCodeContext(ctx, scope, id, scope.variables); err != nil {
-				return err
-			}
+			scope.sessions[id] = false
 		}
 	}
 	return nil
@@ -153,10 +150,16 @@ func (s *OpenCodeSession) adoptOpenCodeContext(ctx context.Context, id, parent s
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	_, retained := scope.sessions[id]
 	if err := s.claimOpenCodeContext(scope, id); err != nil {
 		return err
 	}
 	if err := s.putOpenCodeContext(ctx, scope, id, scope.variables); err != nil {
+		if retained {
+			// A failed rebind does not erase the earlier successful binding's cleanup.
+			scope.sessions[id] = false
+			return err
+		}
 		key := scope.transport.baseURL + "\x00" + id
 		openCodeContexts.Lock()
 		if openCodeContexts.owners[key] == scope {

@@ -268,7 +268,11 @@ func TestOpenCodeContextInventoryRecoversResumeAndMissedChildren(t *testing.T) {
 			mu.Unlock()
 			switch {
 			case parent == "root":
-				_, _ = w.Write([]byte(`{"data":[{"id":"existing","parentID":"root"},{"id":"foreign","parentID":"other-root"}],"cursor":{"next":"page-two"}}`))
+				if hasMissed {
+					_, _ = w.Write([]byte(`{"data":[],"cursor":{"next":"page-two"}}`))
+				} else {
+					_, _ = w.Write([]byte(`{"data":[{"id":"existing","parentID":"root"},{"id":"foreign","parentID":"other-root"}],"cursor":{"next":"page-two"}}`))
+				}
 			case cursor == "page-two" && parent == "":
 				if hasMissed {
 					_, _ = w.Write([]byte(`{"data":[{"id":"missed","parentID":"root"}],"cursor":{"next":null}}`))
@@ -281,6 +285,13 @@ func TestOpenCodeContextInventoryRecoversResumeAndMissedChildren(t *testing.T) {
 				_, _ = w.Write([]byte(`{"data":[],"cursor":{"next":null}}`))
 			}
 		case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/environment"):
+			mu.Lock()
+			deleted := missed && (strings.Contains(r.URL.Path, "/existing/") || strings.Contains(r.URL.Path, "/grandchild/"))
+			mu.Unlock()
+			if deleted {
+				http.NotFound(w, r)
+				return
+			}
 			var body struct{ Variables map[string]string }
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Error(err)

@@ -35,6 +35,19 @@ func TestOpenCodeDescendantContextFollowsOnlyItsNativeOwnerAndReconnects(t *test
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		if r.URL.Path == "/api/session" {
+			children := map[string][]map[string]string{
+				"root-one":  {{"id": "child-one", "parentID": "root-one"}},
+				"child-one": {{"id": "grandchild-one", "parentID": "child-one"}},
+				"root-two":  {{"id": "child-two", "parentID": "root-two"}},
+			}
+			data := children[r.URL.Query().Get("parentID")]
+			if data == nil {
+				data = []map[string]string{}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": data, "cursor": map[string]any{"next": nil}})
+			return
+		}
 		if r.URL.Path == "/api/event" {
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.(http.Flusher).Flush()
