@@ -86,6 +86,7 @@ type ClaudeSession struct {
 	streamToolJSON     map[string]string
 	nativeTasks        bool
 	nativeTaskIDs      map[string]string
+	subagentBackground map[string]bool
 	compactionOpen     bool
 	compactionIdx      int
 	backgroundTasks    []sdk.BackgroundTask
@@ -987,7 +988,7 @@ func (s *ClaudeSession) Abort(ctx context.Context) error {
 	}
 	s.pendingPermissions = make(map[string]map[string]any)
 	updated := failRunningToolCalls(s.timeline, "Interrupted")
-	events := make([]map[string]any, 0, len(updated)+1)
+	events := s.interruptClaudeSubagentsLocked()
 	for _, index := range updated {
 		entry := &s.timeline[index]
 		if entry.SeqEnd == 0 {

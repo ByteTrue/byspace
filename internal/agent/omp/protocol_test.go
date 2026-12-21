@@ -103,7 +103,7 @@ func TestEstablishProtocolRequiresFrameCapabilitiesForV2(t *testing.T) {
 }
 func TestBuildLaunchArgsUsesOnlyNativeOMPFlags(t *testing.T) {
 	got := BuildLaunchArgs([]string{"omp"}, "session-1", false, "provider/model", "high", []string{"--verbose"})
-	want := []string{"omp", "--mode", "rpc", "--verbose", "--model", "provider/model", "--thinking", "high", "--session", "session-1"}
+	want := []string{"omp", "--mode", "rpc-ui", "--verbose", "--model", "provider/model", "--thinking", "high", "--session", "session-1"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("argv=%#v, want %#v", got, want)
 	}

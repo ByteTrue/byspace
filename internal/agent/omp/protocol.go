@@ -106,7 +106,7 @@ func intValue(value any) int {
 func BuildLaunchArgs(argv []string, session string, noSession bool, model, thinking string, extra []string) []string {
 	out := append([]string(nil), argv...)
 	if !hasModeFlag(out) {
-		out = append(out, "--mode", "rpc")
+		out = append(out, "--mode", "rpc-ui")
 	}
 	out = append(out, extra...)
 	if model != "" {
