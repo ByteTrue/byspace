@@ -1,3 +1,4 @@
+/* oxlint-disable unicorn/require-post-message-target-origin -- These tests only post to MessagePorts. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 interface MockNotificationOptions {
@@ -193,10 +194,18 @@ describe("sendOsNotification", () => {
         throw new TypeError("Use ServiceWorkerRegistration.showNotification() instead.");
       }
     }
-    const showNotification = vi.fn(async () => undefined);
+    const postMessage = vi.fn((_message: unknown, ports: MessagePort[]) =>
+      ports[0]!.postMessage({ result: true }),
+    );
+    vi.stubGlobal("window", { location: { href: "https://app.example/" } });
     vi.stubGlobal("Notification", MobileNotification);
     vi.stubGlobal("navigator", {
-      serviceWorker: { getRegistration: async () => ({ active: {}, showNotification }) },
+      serviceWorker: {
+        getRegistration: async () => ({
+          scope: "https://app.example/push/host/",
+          active: { state: "activated", scriptURL: "https://app.example/sw.js", postMessage },
+        }),
+      },
     });
     const { sendOsNotification } = await loadModule();
     expect(
@@ -206,10 +215,61 @@ describe("sendOsNotification", () => {
         data: { serverId: "host", terminalId: "terminal" },
       }),
     ).toBe(true);
-    expect(showNotification).toHaveBeenCalledWith(
-      "Terminal needs input",
-      expect.objectContaining({ body: "Ready", tag: "host:terminal:terminal" }),
+    expect(postMessage).toHaveBeenCalledWith(
+      {
+        type: "byspace:notification-show",
+        payload: {
+          serverId: "host",
+          terminalId: "terminal",
+          title: "Terminal needs input",
+          body: "Ready",
+        },
+      },
+      expect.any(Array),
     );
+  });
+
+  it("creates a passive per-host worker for authorized mobile live delivery without subscribing", async () => {
+    class MobileNotification {
+      static permission = "granted";
+      constructor() {
+        throw new TypeError("Use a service worker");
+      }
+    }
+    const postMessage = vi.fn((_message: unknown, ports: MessagePort[]) =>
+      ports[0]!.postMessage({ result: true }),
+    );
+    const subscribe = vi.fn();
+    const register = vi.fn(async () => ({
+      scope: "https://app.example/push/host/",
+      active: { state: "activated", scriptURL: "https://app.example/sw.js", postMessage },
+      pushManager: { subscribe },
+    }));
+    vi.stubGlobal("window", { location: { href: "https://app.example/" } });
+    vi.stubGlobal("Notification", MobileNotification);
+    vi.stubGlobal("navigator", {
+      serviceWorker: {
+        getRegistration: async () => ({
+          scope: "https://app.example/",
+          active: { scriptURL: "https://app.example/sw.js" },
+        }),
+        register,
+      },
+    });
+    const { sendOsNotification } = await loadModule();
+    expect(
+      await sendOsNotification({
+        title: "Attention",
+        data: {
+          serverId: "host",
+          agentId: "agent",
+          reason: "permission",
+          timestamp: "2026-01-01T00:00:00Z",
+        },
+      }),
+    ).toBe(true);
+    expect(register).toHaveBeenCalledWith("/sw.js", { scope: "/push/host/" });
+    expect(subscribe).not.toHaveBeenCalled();
   });
 
   it("does not request permission in response to an incoming event", async () => {

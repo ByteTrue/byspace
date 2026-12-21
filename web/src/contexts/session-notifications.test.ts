@@ -82,7 +82,13 @@ describe("live session notifications", () => {
       {
         title: "BySpace",
         body: "打开 BySpace 查看更新。",
-        data: { serverId: "host", agentId: "agent", workspaceId: "old-workspace" },
+        data: {
+          serverId: "host",
+          agentId: "agent",
+          workspaceId: "old-workspace",
+          reason: "error",
+          timestamp: "2026-06-01T12:01:00Z",
+        },
       },
     ]);
   });
@@ -107,6 +113,8 @@ describe("live session notifications", () => {
       serverId: "host",
       terminalId: "term",
       workspaceId: "workspace",
+      reason: "needs_input",
+      timestamp: "2026-06-01T12:00:00Z",
     });
     focus();
     notifications.agent(agent);
@@ -139,7 +147,13 @@ describe("live session notifications", () => {
       {
         title: "Agent needs attention",
         body: "Failed secret",
-        data: { serverId: "host", agentId: "agent", workspaceId: "old-workspace" },
+        data: {
+          serverId: "host",
+          agentId: "agent",
+          workspaceId: "old-workspace",
+          reason: "error",
+          timestamp: "2026-06-01T12:00:00Z",
+        },
       },
     ]);
   });

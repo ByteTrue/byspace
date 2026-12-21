@@ -1,3 +1,13 @@
+import {
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  type NotificationPreferences,
+} from "@/protocol/notification-preferences";
+import { resolveSupportedLocale, type SupportedLocale } from "@/i18n/locales";
+import {
+  ensureHostPushWorker,
+  getHostPushRegistration,
+  postWorkerMessage,
+} from "./internal/worker";
 import notificationIcon from "@/assets/images/notification-icon.png";
 import { buildNotificationRoute, resolveNotificationTarget } from "../app/notification-routing";
 
@@ -5,6 +15,11 @@ export interface OsNotificationPayload {
   title: string;
   body?: string;
   data?: Record<string, unknown>;
+}
+
+export interface OsNotificationPolicy {
+  preferences: NotificationPreferences;
+  locale: SupportedLocale;
 }
 
 export interface WebNotificationClickDetail {
@@ -91,7 +106,27 @@ function attachWebClickHandler(
   });
 }
 
-export async function sendOsNotification(payload: OsNotificationPayload): Promise<boolean> {
+async function showThroughWorker(
+  registration: ServiceWorkerRegistration,
+  payload: OsNotificationPayload,
+  policy?: OsNotificationPolicy,
+): Promise<boolean> {
+  if (policy) {
+    await postWorkerMessage(registration, {
+      type: "byspace:live-policy",
+      policy: { ...policy, serverId: payload.data?.serverId },
+    });
+  }
+  return postWorkerMessage(registration, {
+    type: "byspace:notification-show",
+    payload: { ...payload.data, title: payload.title, body: payload.body },
+  });
+}
+
+export async function sendOsNotification(
+  payload: OsNotificationPayload,
+  policy?: OsNotificationPolicy,
+): Promise<boolean> {
   // Incoming activity must never prompt. Authorization belongs to a settings user gesture.
   if (getNotificationPermission() !== "granted") return false;
   const target = resolveNotificationTarget(payload.data);
@@ -105,16 +140,27 @@ export async function sendOsNotification(payload: OsNotificationPayload): Promis
   };
   try {
     const serviceWorker = typeof navigator === "undefined" ? undefined : navigator.serviceWorker;
-    const registration = await serviceWorker?.getRegistration();
-    if (registration?.active) {
-      await registration.showNotification(payload.title, options);
+    const registration =
+      serviceWorker && target.serverId ? await getHostPushRegistration(target.serverId) : undefined;
+    if (registration) {
+      return await showThroughWorker(registration, payload, policy);
+    }
+    try {
+      const notification = new Notification(payload.title, options);
+      if (hasNotificationClickTarget(payload.data))
+        attachWebClickHandler(notification, payload.data);
       return true;
+    } catch (error) {
+      if (!(error instanceof TypeError) || !serviceWorker || !target.serverId) throw error;
+      // Mobile browsers require a worker even for live notifications. Creating
+      // one must not create a PushManager subscription or change host consent.
+      const worker = await ensureHostPushWorker(target.serverId);
+      const livePolicy = policy ?? {
+        preferences: DEFAULT_NOTIFICATION_PREFERENCES,
+        locale: resolveSupportedLocale("system", navigator.languages ?? []),
+      };
+      return await showThroughWorker(worker, payload, livePolicy);
     }
-    const notification = new Notification(payload.title, options);
-    if (hasNotificationClickTarget(payload.data)) {
-      attachWebClickHandler(notification, payload.data);
-    }
-    return true;
   } catch (error) {
     if (error instanceof TypeError || error instanceof DOMException) return false;
     throw error;

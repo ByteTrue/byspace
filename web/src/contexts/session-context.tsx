@@ -144,7 +144,10 @@ function SessionProviderInternal({
     focusedTerminalId,
     onAppResumed: handleAppResumed,
   });
-  useEffect(() => startPushNotifications({ connection, serverId }), [connection, serverId]);
+  useEffect(
+    () => startPushNotifications({ connection, serverId, queryClient }),
+    [connection, serverId, queryClient],
+  );
 
   const notifications = useMemo(
     () =>

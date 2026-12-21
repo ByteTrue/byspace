@@ -1,6 +1,6 @@
-// Port of archive/expo-app:packages/app/src/screens/settings/web-push-section.tsx: browser notifications, one
-// row per host. Same logic, DOM view.
+import type { PushConnection } from "@/push-notifications/internal/types";
 import { useCallback, useEffect, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Info } from "lucide-react";
 import { Alert, AlertTitle } from "@/ui/alert";
 import type { TFunction } from "i18next";
@@ -12,6 +12,7 @@ import {
   getWebPushState,
   isWebPushSupported,
   revokePushNotifications,
+  subscribeWebPushState,
   type WebPushState,
 } from "@/push-notifications";
 import {
@@ -52,25 +53,52 @@ export function WebPushSection() {
         </Alert>
       ) : null}
       <ItemGroup>
-        {hosts.map((host, index) => (
-          <WebPushHostRow
-            key={host.serverId}
-            serverId={host.serverId}
-            label={host.label}
-            withBorder={index > 0}
-          />
+        {hosts.map((host) => (
+          <WebPushHostRow key={host.serverId} serverId={host.serverId} label={host.label} />
         ))}
       </ItemGroup>
     </SettingsSection>
   );
 }
-
-function WebPushHostRow(props: { serverId: string; label: string; withBorder: boolean }) {
-  const { t } = useTranslation();
+function WebPushHostRow(props: { serverId: string; label: string }) {
   const connection = useHostRuntimeConnection(props.serverId);
   const isConnected = useHostRuntimeIsConnected(props.serverId);
+  return (
+    <WebPushHostControls
+      serverId={props.serverId}
+      label={props.label}
+      connection={connection}
+      isConnected={isConnected}
+    />
+  );
+}
+
+export function WebPushHostControls(props: {
+  serverId: string;
+  label: string;
+  connection: PushConnection | null;
+  isConnected: boolean;
+}) {
+  const { t } = useTranslation();
+  const { connection, isConnected } = props;
   const [state, setState] = useState<WebPushState>("unavailable");
-  const [isBusy, setIsBusy] = useState(false);
+  const queryClient = useQueryClient();
+  const action = useMutation({
+    mutationFn: async (operation: "enable" | "disable") => {
+      if (operation === "disable") {
+        await revokePushNotifications({ connection, serverId: props.serverId });
+        return getWebPushState(connection, props.serverId);
+      }
+      if (!connection) throw new Error("Host is disconnected");
+      return enableWebPush({ connection, serverId: props.serverId, queryClient });
+    },
+    onSuccess: setState,
+    onError: () => setState("error"),
+  });
+  const isBusy = action.isPending;
+  const { mutate } = action;
+  const handleEnable = useCallback(() => mutate("enable"), [mutate]);
+  const handleDisable = useCallback(() => mutate("disable"), [mutate]);
 
   useEffect(() => {
     let cancelled = false;
@@ -80,44 +108,20 @@ function WebPushHostRow(props: { serverId: string; label: string; withBorder: bo
         setState(next);
       }
     };
-    void sync();
+    void sync().catch(() => setState("error"));
+    const unsubscribe = subscribeWebPushState(props.serverId, () => {
+      void sync().catch(() => setState("error"));
+    });
+    window.addEventListener("focus", sync);
     return () => {
       cancelled = true;
+      unsubscribe();
+      window.removeEventListener("focus", sync);
     };
   }, [connection, props.serverId, isConnected]);
 
-  const handleEnable = useCallback(() => {
-    if (!connection) {
-      return;
-    }
-    setIsBusy(true);
-    const enable = async () => {
-      try {
-        setState(await enableWebPush({ connection, serverId: props.serverId }));
-      } catch {
-        // Retryable: stay in "prompt" so the button remains.
-        setState("prompt");
-      } finally {
-        setIsBusy(false);
-      }
-    };
-    void enable();
-  }, [connection, props.serverId]);
-
-  const handleDisable = useCallback(() => {
-    setIsBusy(true);
-    const disable = async () => {
-      try {
-        await revokePushNotifications({ connection, serverId: props.serverId });
-      } finally {
-        setState(await getWebPushState(connection, props.serverId));
-        setIsBusy(false);
-      }
-    };
-    void disable();
-  }, [connection, props.serverId]);
-
-  const hint = stateHint(state, t);
+  const displayState = action.isError ? "error" : state;
+  const hint = stateHint(displayState, t);
 
   return (
     <Item variant="outline">
@@ -125,7 +129,7 @@ function WebPushHostRow(props: { serverId: string; label: string; withBorder: bo
         <ItemTitle>{props.label}</ItemTitle>
         <ItemDescription>{hint}</ItemDescription>
       </ItemContent>
-      {state === "prompt" ? (
+      {displayState === "prompt" || displayState === "error" ? (
         <Button
           variant="outline"
           size="sm"
@@ -138,7 +142,7 @@ function WebPushHostRow(props: { serverId: string; label: string; withBorder: bo
             : t("settings.notifications.webPush.enable")}
         </Button>
       ) : null}
-      {state === "enabled" ? (
+      {displayState === "enabled" || displayState === "error" ? (
         <Button
           variant="outline"
           size="sm"
@@ -157,6 +161,8 @@ function WebPushHostRow(props: { serverId: string; label: string; withBorder: bo
 
 function stateHint(state: WebPushState, t: TFunction): string {
   switch (state) {
+    case "error":
+      return t("settings.notifications.webPush.state.error");
     case "enabled":
       return t("settings.notifications.webPush.state.enabled");
     case "prompt":
