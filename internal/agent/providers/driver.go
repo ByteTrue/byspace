@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/ByteTrue/byspace/internal/execres"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -284,12 +285,49 @@ func ServedProviderIDs() map[string]bool {
 // discoverCatalog is called only for an enabled provider whose binary resolved, and may be nil.
 // Runtime metadata wins over the static spec list; a failed or empty probe keeps the configured fallback.
 func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalog, piCommandOverride string, customProviders map[string]any) []map[string]any {
+	return buildSnapshotEntries(discoverCatalog, piCommandOverride, customProviders, nil, isProviderLaunchAvailable, ClaudeModelsWithSettings)
+}
+
+// BuildSnapshotEntriesFor probes only the requested providers, leaving unrelated entries to the caller's cache.
+func BuildSnapshotEntriesFor(discoverCatalog func(providerID string) ProviderCatalog, piCommandOverride string, customProviders map[string]any, only []string) []map[string]any {
+	return buildSnapshotEntries(discoverCatalog, piCommandOverride, customProviders, only, isProviderLaunchAvailable, ClaudeModelsWithSettings)
+}
+
+// BuildSnapshotMetadata uses executable presence and local settings without executing provider commands.
+// It supplies a preliminary catalog while runtime discovery runs independently.
+func BuildSnapshotMetadata(piCommandOverride string, customProviders map[string]any) []map[string]any {
+	present := func(cfg LaunchConfig) bool {
+		spec, command, _ := ProviderCommandForLaunch(cfg)
+		if spec.Protocol == "opencode-http" {
+			if strings.HasPrefix(command, "http://") || strings.HasPrefix(command, "https://") {
+				return true
+			}
+			command = strings.TrimSuffix(command, " acp")
+		}
+		resolved := execres.Lookup(command)
+		if resolved == "" {
+			return false
+		}
+		_, err := os.Stat(resolved)
+		return err == nil
+	}
+	claudeModels := func(cfg map[string]any) []sdk.CatalogModel {
+		return ClaudeModelsWithSettingsVersion(cfg, "", map[string]struct{}{})
+	}
+	return buildSnapshotEntries(nil, piCommandOverride, customProviders, nil, present, claudeModels)
+}
+
+func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalog, piCommandOverride string, customProviders map[string]any, only []string, available func(LaunchConfig) bool, claudeModels func(map[string]any) []sdk.CatalogModel) []map[string]any {
+	selected := func(id string) bool { return len(only) == 0 || slices.Contains(only, id) }
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	entries := make([]map[string]any, 0, len(BuiltinProviders)+len(customProviders))
 	builtinSet := make(map[string]bool, len(BuiltinProviders))
 
 	for _, spec := range BuiltinProviders {
 		builtinSet[spec.ID] = true
+		if !selected(spec.ID) {
+			continue
+		}
 		override, _ := customProviders[spec.ID].(map[string]any)
 		// `enabled` is the user's switch, not a verdict on the CLI: the app filters its provider
 		// lists by it, so deriving it from availability hid every provider whose binary was not on
@@ -309,7 +347,7 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		if spec.ID == "pi" {
 			launch.CommandOverride = piCommandOverride
 		}
-		if enabled && isProviderLaunchAvailable(launch) {
+		if enabled && available(launch) {
 			status = "ready"
 			if spec.ID == "claude" {
 				// Local settings are available before runtime discovery. Once probing is requested,
@@ -325,7 +363,7 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 						status = "error"
 					}
 				} else {
-					models = MergeProviderModels(spec.ID, override, ClaudeModelsWithSettings(override))
+					models = MergeProviderModels(spec.ID, override, claudeModels(override))
 				}
 			} else if discoverCatalog != nil {
 				discovered := discoverCatalog(spec.ID)
@@ -365,6 +403,9 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 	// for `mock` — the toggle wrote the config, the entry ignored it, and the switch snapped back.
 	for _, spec := range registeredTestProviders() {
 		builtinSet[spec.ID] = true
+		if !selected(spec.ID) {
+			continue
+		}
 		enabled := true
 		if override, ok := customProviders[spec.ID].(map[string]any); ok {
 			if en, hasEn := override["enabled"].(bool); hasEn {
@@ -389,7 +430,7 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 
 	// Append user-added custom/plugin providers (e.g. Cursor, Kimi, Kiro, Trae, Z.AI, etc.)
 	for id, rawCfg := range customProviders {
-		if builtinSet[id] {
+		if builtinSet[id] || !selected(id) {
 			continue
 		}
 		cfgMap, ok := rawCfg.(map[string]any)
@@ -420,12 +461,12 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		status := "ready"
 		if !enabled {
 			status = "unavailable"
-		} else if !isProviderLaunchAvailable(LaunchConfig{Provider: id, ProviderConfig: cfgMap}) {
+		} else if !available(LaunchConfig{Provider: id, ProviderConfig: cfgMap}) {
 			status = "unavailable"
 		}
 		providerErr := ""
 		if status == "ready" && spec.Protocol == "claude-stream" {
-			runtimeModels = ClaudeModelsWithSettings(cfgMap)
+			runtimeModels = claudeModels(cfgMap)
 		}
 		if status == "ready" && discoverCatalog != nil {
 			discovered := discoverCatalog(id)
@@ -537,7 +578,10 @@ type LaunchConfig struct {
 	ModeID           string
 	ThinkingOptionID string
 	SessionHandle    string
-	Env              []string
+	// ApplyResumeOverrides marks selections as explicitly requested for this
+	// resume, rather than saved observations. ACP otherwise preserves native state.
+	ApplyResumeOverrides bool
+	Env                  []string
 	// ProviderOptions is structured provider configuration the user set in the provider sheet
 	// (codex's sandbox_mode / approval_policy, opencode's model provider). Passed through to the
 	// adapter; it is not environment variables.

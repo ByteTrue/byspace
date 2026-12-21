@@ -60,7 +60,11 @@ Usage: every provider reports token accounting, which feeds the composer's conte
 "used" is the whole prompt (fresh input plus both cache buckets), OpenCode's is the sum of every bucket
 in the step, Codex reports the last request directly, and ACP returns it once per turn on the prompt
 result. Account quota usage is available for configured OMP and Muse through OMP's `usage --json`
-command and Muse's MSP `usage/read` request.
+command and Muse's MSP `usage/read` request. Codex quota comes only from running app-server
+notifications. Settings keeps each reporting agent separate because these notifications carry no
+account identity; matching plans or limits do not establish a shared account. An account-change
+notification clears that process's last-good observation. No credentials are read or account endpoints
+polled to fill missing Codex quota.
 
 A per-agent `env` is handed to the provider process (Claude, Pi, Codex, ACP). OpenCode cannot take one:
 it drives a shared `opencode serve`, so the environment is the daemon's own — and that is also the one
