@@ -356,6 +356,11 @@ func (p *OpenCodePool) startServer(ctx context.Context) (*OpenCodeServer, error)
 		return nil, fmt.Errorf("opencode serve: %w", err)
 	}
 
+	var identity string
+	if cmd != nil && cmd.Process != nil {
+		identity = proc.CaptureProcessIdentity(cmd.Process.Pid)
+	}
+
 	var exited chan error
 	var done chan struct{}
 	if cmd != nil && cmd.Process != nil {
@@ -367,10 +372,6 @@ func (p *OpenCodePool) startServer(ctx context.Context) (*OpenCodeServer, error)
 			exited <- err
 			close(exited)
 		}()
-	}
-	var identity string
-	if cmd != nil && cmd.Process != nil {
-		identity = proc.CaptureProcessIdentity(cmd.Process.Pid)
 	}
 	server := &OpenCodeServer{
 		URL:      fmt.Sprintf("http://127.0.0.1:%d", port),

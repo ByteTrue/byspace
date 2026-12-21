@@ -33,12 +33,12 @@ func TestOpenCodePoolShutdownCleansDescendantFileLock(t *testing.T) {
 	pidPath := filepath.Join(homeDir, "descendant.pid")
 	helperArgs := []string{"-test.run=^TestOpenCodeTreeHelper$", "--"}
 
-	pool := NewOpenCodePool(homeDir, exe, helperArgs)
-	pool.SetEnv(map[string]string{
+	pool := sharedOpenCodePool(homeDir, exe, helperArgs, map[string]string{
 		openCodeTreeHelperModeEnv: "root",
 		openCodeTreeHelperLockEnv: lockPath,
 		openCodeTreeHelperPIDEnv:  pidPath,
 	})
+	t.Cleanup(func() { ShutdownOpenCodePool() })
 	pool.probeVersion = func(context.Context) (int, error) { return 2, nil }
 	pool.probe = func(*OpenCodeServer) bool { return true }
 
@@ -48,7 +48,7 @@ func TestOpenCodePoolShutdownCleansDescendantFileLock(t *testing.T) {
 	}
 	childPID := waitForOpenCodeTreeHelper(t, pidPath)
 	t.Cleanup(func() {
-		killWindowsTestProcess(childPID)
+		killWindowsTestProcess(t, childPID)
 	})
 
 	select {
@@ -64,7 +64,7 @@ func TestOpenCodePoolShutdownCleansDescendantFileLock(t *testing.T) {
 		t.Fatal("descendant lock was removable while helper was alive")
 	}
 
-	pool.Shutdown()
+	ShutdownOpenCodePool()
 	if waitWindowsTestProcess(t, childPID, 3*time.Second) == false {
 		t.Fatalf("OpenCode descendant %d survived pool shutdown", childPID)
 	}
@@ -171,7 +171,8 @@ func waitWindowsTestProcess(t *testing.T, pid int, timeout time.Duration) bool {
 	return false
 }
 
-func killWindowsTestProcess(pid int) {
+func killWindowsTestProcess(t *testing.T, pid int) {
+	t.Helper()
 	if pid <= 0 {
 		return
 	}
@@ -181,4 +182,7 @@ func killWindowsTestProcess(pid int) {
 	}
 	_ = windows.TerminateProcess(handle, 1)
 	_ = windows.CloseHandle(handle)
+	if !waitWindowsTestProcess(t, pid, 3*time.Second) {
+		t.Errorf("Windows test process %d did not exit after termination", pid)
+	}
 }
