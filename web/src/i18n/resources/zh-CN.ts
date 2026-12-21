@@ -3080,7 +3080,7 @@ export const zhCN: TranslationResources = {
         diagnosticHint: "检查 BySpace 在此主机上如何检测并启动 {{name}}",
         accountUsage: "账户用量",
         accountSourcesHint:
-          "用量来源与代理提供商相互独立。只有手动刷新某个来源时才会运行原生配额命令。BySpace 不扫描凭据存储。",
+          "用量来源与代理提供商相互独立。只有手动刷新某个来源时才会运行原生命令或显式配置的 API 集成。BySpace 不扫描凭据存储。",
         accountHost: "主机",
         accountShow: "显示用量",
         accountIdentityUnknown: "未报告账户身份",

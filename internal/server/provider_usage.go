@@ -74,7 +74,9 @@ func (s *Server) providerAccountUsage(ctx context.Context, sourceID string, refr
 	config := s.store.LoadDaemonConfig()
 	configured, _ := config["providers"].(map[string]any)
 	result := make([]providers.AccountUsage, 0, len(providers.UsageSources))
-	for _, source := range providers.UsageSourcesForConfig(configured) {
+	sources := usageIntegrationSources(providers.UsageSourcesForConfig(configured), config["usageIntegrations"])
+	s.pruneExternalUsage(sources)
+	for _, source := range sources {
 		if sourceID != "" && source.ID != sourceID && source.ProviderID != sourceID {
 			continue
 		}
@@ -94,8 +96,14 @@ func (s *Server) providerAccountUsage(ctx context.Context, sourceID string, refr
 
 func (s *Server) usageSourceReports(ctx context.Context, source providers.UsageSource, configured map[string]any, refresh bool) []providers.AccountUsage {
 	empty := providers.AccountUsage{Provider: source.ID, DisplayName: source.Label, Windows: []providers.AccountUsageWindow{}}
+	if source.Integration != nil || source.ConfigurationError != "" || source.ID == "openrouter-host" || source.ID == "minimax" {
+		return s.externalUsageReport(ctx, source, refresh)
+	}
 	if source.Refresh == "unsupported" {
 		empty.Status = "unsupported"
+		if reason := externalUsageLimitation(source.ID); reason != "" {
+			empty.Error = &reason
+		}
 		return []providers.AccountUsage{empty}
 	}
 	if source.Refresh == "observed" {

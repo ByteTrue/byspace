@@ -7,6 +7,8 @@ import "sort"
 type UsageSource struct {
 	ID, Label, Refresh string
 	ProviderID         string
+	Integration        *UsageIntegration
+	ConfigurationError string
 }
 
 var UsageSources = []UsageSource{
@@ -16,10 +18,10 @@ var UsageSources = []UsageSource{
 	{ID: "cursor", Label: "Cursor", Refresh: "unsupported"},
 	{ID: "grok", Label: "Grok", Refresh: "unsupported"},
 	{ID: "kimi", Label: "Kimi", Refresh: "unsupported"},
-	{ID: "minimax", Label: "MiniMax", Refresh: "unsupported"},
+	{ID: "minimax", Label: "MiniMax", Refresh: "manual"},
 	{ID: "omp", Label: "Oh My Pi", Refresh: "manual"},
 	{ID: "opencode-go", Label: "OpenCode Go", Refresh: "unsupported"},
-	{ID: "openrouter-host", Label: "OpenRouter host", Refresh: "unsupported"},
+	{ID: "openrouter-host", Label: "OpenRouter host", Refresh: "manual"},
 	{ID: "zai", Label: "Z.ai", Refresh: "unsupported"},
 	{ID: "antigravity", Label: "Antigravity", Refresh: "manual"},
 	{ID: "muse", Label: "Muse Code", Refresh: "manual"},

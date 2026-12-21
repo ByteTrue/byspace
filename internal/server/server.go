@@ -87,7 +87,10 @@ type Options struct {
 	// UpdateExecutable is the binary an install replaces. Empty resolves the one this process runs
 	// from, which is what a daemon always uses; a fixture that must not overwrite the binary it is
 	// running from names a file of its own.
-	UpdateExecutable          string
+	UpdateExecutable string
+	// UsageTransport is the explicit HTTP transport port for authorized usage integrations.
+	// Nil uses the restricted production transport, never the process-global client.
+	UsageTransport            http.RoundTripper
 	SkipProviderCatalogWarmup bool
 }
 
@@ -258,6 +261,8 @@ type Server struct {
 	piSessionDir             string
 	installations            *providerinstallation.Service
 	accountUsageMu           sync.Mutex
+	externalUsageReader      *providers.ExternalUsageReader
+	externalUsageReports     map[string]*accountUsageState
 	accountUsageReports      map[string]*accountUsageState
 	fetchAccountUsageReports func(context.Context, providers.LaunchConfig) ([]providers.AccountUsage, error)
 
@@ -609,6 +614,8 @@ func New(opts Options) (*Server, error) {
 		diffEngine:                gitdiff.New(),
 		skillsQueue:               newSerialQueue(),
 		startProviderSession:      providers.StartProviderSession,
+		externalUsageReports:      make(map[string]*accountUsageState),
+		externalUsageReader:       providers.NewExternalUsageReader(opts.UsageTransport),
 		accountUsageReports:       make(map[string]*accountUsageState),
 	}
 	srv.fetchAccountUsageReports = srv.fetchNativeAccountUsageReports

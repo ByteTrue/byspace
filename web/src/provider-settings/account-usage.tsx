@@ -10,13 +10,9 @@ import type { ProviderAccountUsageSchema } from "@/protocol/messages";
 import { useHostRuntimeConnection } from "@/runtime/host-runtime";
 import localStorageAsync from "@/platform/local-storage-async";
 import { readValidatedJson } from "@/storage/validated-storage";
+import { AccountUsageReport } from "./account-usage-report";
 import { refreshAccountUsage } from "./account-usage-refresh";
-import { accountUsagePresentation } from "./account-usage-presentation";
 
-const UNSUPPORTED_SOURCE_KEYS = new Map([
-  ["copilot", "accountCopilotUnsupported"],
-  ["cursor", "accountCursorUnsupported"],
-]);
 const hiddenSchema = z.array(z.string());
 type AccountUsage = z.infer<typeof ProviderAccountUsageSchema>;
 
@@ -153,12 +149,7 @@ function AccountUsageCard({ report, serverId }: { report: AccountUsage; serverId
   });
   const toggle = useCallback((value: boolean) => setVisibility.mutate(value), [setVisibility]);
   const visible = !visibility.data?.includes(report.id);
-  const view = accountUsagePresentation(report, t);
-  const unsupportedKey = UNSUPPORTED_SOURCE_KEYS.get(report.sourceId);
-  const unsupportedHint =
-    report.status === "unsupported" && unsupportedKey
-      ? t(`settings.providers.detail.${unsupportedKey}`)
-      : undefined;
+  const identity = report.accountLabel ?? t("settings.providers.detail.accountIdentityUnknown");
   return (
     <div
       data-testid={`provider-account-usage-${report.providerId}`}
@@ -168,7 +159,7 @@ function AccountUsageCard({ report, serverId }: { report: AccountUsage; serverId
       <SettingsCard>
         <SettingsSwitch
           label={t("settings.providers.detail.accountShow")}
-          hint={view.identity}
+          hint={identity}
           value={visible}
           onValueChange={toggle}
           disabled={visibility.isPending || setVisibility.isPending}
@@ -176,28 +167,7 @@ function AccountUsageCard({ report, serverId }: { report: AccountUsage; serverId
         {setVisibility.isError || visibility.isError ? (
           <SettingsRow label={t("settings.providers.detail.accountVisibilityFailed")} />
         ) : null}
-        {visible ? (
-          <>
-            {view.sourceLabel ? (
-              <SettingsRow label={t("settings.providers.detail.accountSource")}>
-                <span className="text-sm text-muted-foreground">{view.sourceLabel}</span>
-              </SettingsRow>
-            ) : null}
-            {view.planLabel ? (
-              <SettingsRow label={t("settings.providers.detail.accountTier")}>
-                <span className="text-sm text-muted-foreground">{view.planLabel}</span>
-              </SettingsRow>
-            ) : null}
-            {view.rows.map((row) => (
-              <SettingsRow key={row.id} label={row.label} hint={row.hint ?? undefined}>
-                <span className="text-sm text-muted-foreground">{row.value}</span>
-              </SettingsRow>
-            ))}
-            {view.failure ? (
-              <SettingsRow label={view.failure} hint={view.staleHint ?? unsupportedHint} />
-            ) : null}
-          </>
-        ) : null}
+        {visible ? <AccountUsageReport report={report} /> : null}
       </SettingsCard>
     </div>
   );

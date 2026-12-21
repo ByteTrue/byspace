@@ -21,6 +21,11 @@ interface UsagePresentation {
   staleHint: string | null;
 }
 
+const UNSUPPORTED_SOURCE_KEYS = new Map([
+  ["copilot", "accountCopilotUnsupported"],
+  ["cursor", "accountCursorUnsupported"],
+]);
+
 const LABELS = new Map([
   ["Primary limit", "accountPrimary"],
   ["Secondary limit", "accountSecondary"],
@@ -82,6 +87,16 @@ function windowRow(window: AccountUsage["windows"][number], t: TFunction): Usage
   };
 }
 
+function usageFailureHint(report: AccountUsage, t: TFunction): string | null {
+  if (report.status === "available") return null;
+  if (report.lastSuccessful)
+    return t("settings.providers.detail.accountLastGood", {
+      time: report.lastSuccessful.fetchedAt ?? "—",
+    });
+  const key = UNSUPPORTED_SOURCE_KEYS.get(report.sourceId);
+  return report.status === "unsupported" && key ? t(`settings.providers.detail.${key}`) : null;
+}
+
 export function accountUsagePresentation(report: AccountUsage, t: TFunction): UsagePresentation {
   const successful = report.status === "available" ? report : report.lastSuccessful;
   const rows: UsageRow[] = [];
@@ -105,13 +120,9 @@ export function accountUsagePresentation(report: AccountUsage, t: TFunction): Us
     });
   }
   let failure: string | null = null;
-  let staleHint: string | null = null;
+  const staleHint = usageFailureHint(report, t);
   if (report.status !== "available") {
     failure = report.error ?? t(`settings.providers.detail.accountStatus_${report.status}`);
-    if (successful)
-      staleHint = t("settings.providers.detail.accountLastGood", {
-        time: successful.fetchedAt ?? "—",
-      });
   }
   return {
     identity: report.accountLabel ?? t("settings.providers.detail.accountIdentityUnknown"),

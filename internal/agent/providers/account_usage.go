@@ -27,6 +27,7 @@ type AccountUsageWindow struct {
 	DurationSeconds *float64 `json:"durationSeconds,omitempty"`
 }
 
+// AccountUsageBalance keeps currency and credit amounts distinct from quota percentages.
 type AccountUsageBalance struct {
 	ID        string   `json:"id"`
 	Label     string   `json:"label"`
