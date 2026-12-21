@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -146,6 +147,106 @@ func TestProviderCatalogCacheTracksBuiltinCommandOverrides(t *testing.T) {
 	t.Setenv("CODEX_COMMAND", secondCommand)
 	if second := providerCatalogConfigHash(nil, ""); second == first {
 		t.Fatal("cache identity ignored the Provider command environment override")
+	}
+}
+
+func TestProviderCatalogCacheTracksDefaultExecutable(t *testing.T) {
+	for _, id := range []string{"codex", "opencode", "pi"} {
+		t.Run(id, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("PATH", dir)
+			t.Setenv(strings.ToUpper(id)+"_COMMAND", "")
+			t.Setenv("CLAUDE_CONFIG_DIR", dir)
+			name := id
+			if runtime.GOOS == "windows" {
+				name += ".exe"
+			}
+			command := filepath.Join(dir, name)
+			if err := os.WriteFile(command, []byte("not an executable; hashing must never launch it"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			first := providerCatalogConfigHash(nil, "")
+			if err := os.WriteFile(command, []byte("replacement at the same path"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if providerCatalogConfigHash(nil, "") == first {
+				t.Fatal("default executable replacement did not invalidate the catalog")
+			}
+		})
+	}
+}
+
+func TestProviderCatalogCacheTracksLauncherCandidates(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", home)
+	t.Setenv("CODEX_COMMAND", "")
+	firstDir, secondDir := t.TempDir(), t.TempDir()
+	t.Setenv("PATH", firstDir+string(os.PathListSeparator)+secondDir)
+	name := "codex"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	for _, dir := range []string{firstDir, secondDir} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("not a runnable binary"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := providerCatalogConfigHash(nil, "")
+	if err := os.WriteFile(filepath.Join(secondDir, name), []byte("replacement runnable candidate"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if providerCatalogConfigHash(nil, "") == first {
+		t.Fatal("cache ignored a later launcher candidate that launch can select")
+	}
+}
+
+func TestProviderCatalogCacheTracksPiFallbackOverride(t *testing.T) {
+	t.Setenv("PI_COMMAND", "")
+	command := filepath.Join(t.TempDir(), "pi-fallback")
+	t.Setenv("PI_ACP_PI_COMMAND", command)
+	if err := os.WriteFile(command, []byte("first"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	first := providerCatalogConfigHash(nil, "")
+	if err := os.WriteFile(command, []byte("replacement"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if providerCatalogConfigHash(nil, "") == first {
+		t.Fatal("cache ignored the Pi fallback command used at launch")
+	}
+}
+
+func TestProviderCatalogCacheTracksOverrideReplacement(t *testing.T) {
+	for _, kind := range []string{"config", "env", "pi"} {
+		t.Run(kind, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("CLAUDE_CONFIG_DIR", dir)
+			t.Setenv("CODEX_COMMAND", "")
+			t.Setenv("PI_COMMAND", "")
+			command := filepath.Join(dir, "selected-launcher")
+			if err := os.WriteFile(command, []byte("before"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			var cfg map[string]any
+			piCommand := ""
+			switch kind {
+			case "config":
+				cfg = map[string]any{"providers": map[string]any{"codex": map[string]any{"command": []any{command}}}}
+			case "env":
+				t.Setenv("CODEX_COMMAND", command)
+			case "pi":
+				piCommand = command
+			}
+			first := providerCatalogConfigHash(cfg, piCommand)
+			if err := os.WriteFile(command, []byte("replacement"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if providerCatalogConfigHash(cfg, piCommand) == first {
+				t.Fatal("selected override replacement did not invalidate the catalog")
+			}
+		})
 	}
 }
 
