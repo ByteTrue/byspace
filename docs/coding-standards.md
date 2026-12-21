@@ -130,6 +130,7 @@ Inactive retained panels use `display: none`, so DOM and layout APIs report zero
 - **Respect the layers.** [CONTRIBUTING.md](../CONTRIBUTING.md) and [AGENTS.md](../AGENTS.md) name things and link out. Activity docs like [qa.md](qa.md) and [testing.md](testing.md) set the bar for a kind of work. Subject docs like [hover.md](hover.md) own one thing completely. A layer never re-explains the one below it.
 - **One subject per doc.** If the subject doesn't fit in a sentence, split the doc. A section per provider, vendor, or platform is a table plus one worked example.
 - **Delete.** Obsolete sections go. Prefer a `web/src/thing.ts:120` reference over a pasted block.
+- **Sync references when moving UI chrome, menus, or routes.** Search `docs/` for the component name and its old placement, then rewrite those lines in place.
 - **New doc?** Add a row to the docs table in [AGENTS.md](../AGENTS.md#docs) and link it from the docs that should send readers there.
 - Code-level facts belong in comments next to the code, not here.
 

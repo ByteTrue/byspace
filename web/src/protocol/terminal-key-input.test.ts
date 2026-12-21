@@ -106,4 +106,54 @@ describe("encodeTerminalKeyInput", () => {
   it("returns empty string for unsupported keys", () => {
     expect(encodeTerminalKeyInput({ key: "UnidentifiedKey" })).toBe("");
   });
+
+  it("encodes Escape as Win32 key down and up when win32InputMode is active", () => {
+    const options = { inputMode: { kittyKeyboardFlags: 0, win32InputMode: true } };
+
+    expect(encodeTerminalKeyInput({ key: "Escape" }, options)).toBe(
+      "\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_",
+    );
+    expect(encodeTerminalKeyInput({ key: "Escape", alt: true }, options)).toBe(
+      "\x1b[27;1;27;1;2;1_\x1b[27;1;27;0;2;1_",
+    );
+    expect(encodeTerminalKeyInput({ key: "Escape", shift: true }, options)).toBe(
+      "\x1b[27;1;27;1;16;1_\x1b[27;1;27;0;16;1_",
+    );
+  });
+
+  it("encodes Alt+printable keys as Win32 key down and up when win32InputMode is active", () => {
+    const options = { inputMode: { kittyKeyboardFlags: 0, win32InputMode: true } };
+
+    expect(encodeTerminalKeyInput({ key: "x", alt: true }, options)).toBe(
+      "\x1b[88;45;120;1;2;1_\x1b[88;45;120;0;2;1_",
+    );
+    expect(encodeTerminalKeyInput({ key: "v", alt: true }, options)).toBe(
+      "\x1b[86;47;118;1;2;1_\x1b[86;47;118;0;2;1_",
+    );
+    expect(encodeTerminalKeyInput({ key: "x", alt: true, shift: true }, options)).toBe(
+      "\x1b[88;45;88;1;18;1_\x1b[88;45;88;0;18;1_",
+    );
+    expect(encodeTerminalKeyInput({ key: "1", alt: true }, options)).toBe(
+      "\x1b[49;2;49;1;2;1_\x1b[49;2;49;0;2;1_",
+    );
+    expect(encodeTerminalKeyInput({ key: "é", alt: true }, options)).toBe(
+      "\x1b[0;0;233;1;2;1_\x1b[0;0;233;0;2;1_",
+    );
+  });
+
+  it("encodes Escape using CSI 27 u when Kitty keyboard mode is active without win32InputMode", () => {
+    const options = { inputMode: { kittyKeyboardFlags: 1, win32InputMode: false } };
+
+    expect(encodeTerminalKeyInput({ key: "Escape" }, options)).toBe("\x1b[27u");
+    expect(encodeTerminalKeyInput({ key: "Escape", shift: true }, options)).toBe("\x1b[27;2u");
+    expect(encodeTerminalKeyInput({ key: "Escape", alt: true }, options)).toBe("\x1b[27;3u");
+  });
+
+  it("prefers Win32 input mode over Kitty keyboard mode for Escape", () => {
+    const options = { inputMode: { kittyKeyboardFlags: 7, win32InputMode: true } };
+
+    expect(encodeTerminalKeyInput({ key: "Escape" }, options)).toBe(
+      "\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_",
+    );
+  });
 });

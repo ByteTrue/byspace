@@ -25,15 +25,18 @@ below are also valid inside that environment; outside it, use the launcher prefi
 ## Running the dev server
 
 ```bash
-npm run dev:daemon
-npm run dev:app
+npm run dev
 ```
 
-Root checkout dev is split across two terminals:
+This starts the Go dev daemon and Vite app from the current checkout together. The daemon uses
+`.dev/byspace-home` on `127.0.0.1:6778`; the app is served at `http://localhost:8082`. Stop the
+command with Ctrl+C to stop both processes. Use `npm run dev:daemon` or `npm run dev:app` when you
+need to run one side by itself.
 
-- `npm run build:daemon` builds `./.dev/bin/byspace` (or `./.dev/bin/byspace.exe` on Windows) without requiring `make`.
-- `npm run dev:daemon` builds `./.dev/bin/byspace` and runs the daemon on `127.0.0.1:6778` in development mode, so development-only providers such as Mock Load Test are available. Dev helpers set `BYSPACE_DEV_MODE=1`, which disables login startup registration, automatic update checks/downloads and idle auto-restart in the dev daemon; background fetch also skips repositories without an `origin` remote.
-- `npm run dev:app` (or `npm run dev`) runs the web app (`web/`, Vite) on `http://localhost:8082` and connects to the dev daemon.
+- `npm run dev:daemon` builds `./.dev/bin/byspace` and runs the daemon in development mode, so development-only providers such as Mock Load Test are available. Dev helpers set `BYSPACE_DEV_MODE=1`, which disables login startup registration, automatic update checks/downloads and idle auto-restart in the dev daemon; background fetch also skips repositories without an `origin` remote.
+- `npm run dev:app` runs the web app (`web/`, Vite) and connects to the dev daemon configured by `BYSPACE_LISTEN` (default `127.0.0.1:6778`).
+
+When a user asks to open or test the current checkout, use `npm run dev` and verify that its daemon uses this checkout's `.dev/byspace-home` and that its web app is served from this checkout. If a port is occupied, identify its process and checkout before reusing it; otherwise select free ports and pair the app with the matching daemon. The welcome screen means the web app has no connected daemon; a responding Vite page alone does not show that the branch is ready to test.
 
 The launcher passes the current Git branch as `BYSPACE_DEV_BUILD_LABEL`, which the app shows in the titlebar row. Production builds leave it unset and show no label.
 

@@ -25,6 +25,7 @@ describe("daemon lifecycle settings", () => {
       keepAwake: "off",
       startAtLogin: true,
     });
+    const always = MutableDaemonConfigPatchSchema.parse({ keepAwake: "always-display" });
 
     // Declared keys, not unknown passthrough keys: the settings section reads and writes them by
     // name, and a patch leaves the preferences the user did not touch alone.
@@ -34,6 +35,7 @@ describe("daemon lifecycle settings", () => {
     expect(patch.update).toEqual({ autoCheck: true });
     expect(patch.keepAwake).toBe("off");
     expect(patch.startAtLogin).toBe(true);
+    expect(always.keepAwake).toBe("always-display");
   });
 
   // Start at login is the one registration. The configuration view and a patch carry no second

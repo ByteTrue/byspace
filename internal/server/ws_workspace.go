@@ -710,6 +710,23 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 	})
 }
 
+func (s *Server) configuredTerminalDefaultShell() string {
+	// LoadDaemonConfig returns the flattened `daemon` section (not nested under "daemon").
+	if cfg := s.store.LoadDaemonConfig(); cfg != nil {
+		if v, ok := cfg["terminalDefaultShell"].(string); ok {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func (s *Server) resolveTerminalCommand(command string) string {
+	if trimmed := strings.TrimSpace(command); trimmed != "" {
+		return trimmed
+	}
+	return terminal.ResolveDefaultShell(s.configuredTerminalDefaultShell())
+}
+
 func (s *Server) handleCreateTerminal(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
 		RequestID   string `json:"requestId"`
@@ -773,7 +790,7 @@ func (s *Server) handleCreateTerminal(ctx context.Context, sink frameSink, raw j
 		Name:        name,
 		Cwd:         cwd,
 		WorkspaceID: req.WorkspaceID,
-		Command:     req.Command,
+		Command:     s.resolveTerminalCommand(req.Command),
 		Args:        req.Args,
 		Rows:        rows,
 		Cols:        cols,
