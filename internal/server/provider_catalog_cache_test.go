@@ -15,8 +15,8 @@ import (
 func newProviderCatalogCacheServer(home string) *Server {
 	return &Server{
 		homeDir: home, store: store.New(home),
-		providerCatalogs:        make(map[string]*providerCatalog),
-		providerCatalogBuilding: make(map[string]bool),
+		providerCatalogs:          make(map[string]*providerCatalog),
+		providerCatalogRefreshing: make(map[string]chan struct{}),
 	}
 }
 
@@ -92,17 +92,17 @@ func TestProviderCatalogCacheTracksClaudeSettings(t *testing.T) {
 	if err := os.WriteFile(settings, []byte(`{"modelPicker":{"options":[{"model":"one"}]}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	first := providerCatalogConfigHash(nil)
+	first := providerCatalogConfigHash(nil, "")
 	if err := os.WriteFile(settings, []byte(`{"env":{"OTHER_SETTING":"ignored"},"modelPicker":{"options":[{"model":"one"}]}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if providerCatalogConfigHash(nil) != first {
+	if providerCatalogConfigHash(nil, "") != first {
 		t.Fatal("unrelated Claude settings changed the picker hash")
 	}
 	if err := os.WriteFile(settings, []byte(`{"modelPicker":{"options":[{"model":"two"}]}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if second := providerCatalogConfigHash(nil); second == first {
+	if second := providerCatalogConfigHash(nil, ""); second == first {
 		t.Fatal("Claude settings change did not invalidate the provider catalog hash")
 	}
 }
@@ -125,6 +125,30 @@ func TestProviderCatalogCacheDoesNotWriteAfterServerClose(t *testing.T) {
 	}
 }
 
+func TestProviderCatalogCacheTracksBuiltinCommandOverrides(t *testing.T) {
+	t.Setenv("PI_COMMAND", "")
+	t.Setenv("CODEX_COMMAND", "")
+	dir := t.TempDir()
+	firstCommand := filepath.Join(dir, "provider-one")
+	secondCommand := filepath.Join(dir, "provider-two")
+	for _, command := range []string{firstCommand, secondCommand} {
+		if err := os.WriteFile(command, []byte("provider"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := providerCatalogConfigHash(nil, firstCommand)
+	if second := providerCatalogConfigHash(nil, secondCommand); second == first {
+		t.Fatal("cache identity ignored the Pi command override")
+	}
+
+	t.Setenv("CODEX_COMMAND", firstCommand)
+	first = providerCatalogConfigHash(nil, "")
+	t.Setenv("CODEX_COMMAND", secondCommand)
+	if second := providerCatalogConfigHash(nil, ""); second == first {
+		t.Fatal("cache identity ignored the Provider command environment override")
+	}
+}
+
 func TestProviderCatalogCacheTracksConfiguredBinaryIdentity(t *testing.T) {
 	dir := t.TempDir()
 	command := filepath.Join(dir, "provider")
@@ -132,11 +156,11 @@ func TestProviderCatalogCacheTracksConfiguredBinaryIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := map[string]any{"providers": map[string]any{"derived": map[string]any{"extends": "acp", "command": []any{command}}}}
-	first := providerCatalogConfigHash(cfg)
+	first := providerCatalogConfigHash(cfg, "")
 	if err := os.WriteFile(command, []byte("#!/bin/sh\n# new runtime\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if second := providerCatalogConfigHash(cfg); second == first {
+	if second := providerCatalogConfigHash(cfg, ""); second == first {
 		t.Fatal("cache identity ignored a changed provider binary")
 	}
 }

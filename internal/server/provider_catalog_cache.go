@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/home"
@@ -34,7 +35,7 @@ func providerCatalogCachePath(homeDir string) string {
 	return filepath.Join(homeDir, "provider-catalog.json")
 }
 
-func providerCatalogConfigHash(cfg map[string]any) string {
+func providerCatalogConfigHash(cfg map[string]any, piCommandOverride string) string {
 	// Include the effective local pickers, not the entire Claude settings files. A
 	// gateway may change its available models without any edit to daemon.json.
 	entries := providersFromConfig(cfg)
@@ -48,20 +49,32 @@ func providerCatalogConfigHash(cfg map[string]any) string {
 	}
 	runtimeIdentity := make(map[string]string, len(providers.BuiltinProviders)+len(entries))
 	for _, spec := range providers.BuiltinProviders {
-		runtimeIdentity[spec.ID] = providerBinaryIdentity(spec.Binary)
+		command := providerCatalogRuntimeCommand(spec.ID, spec, spec.DefaultArgs, piCommandOverride)
+		runtimeIdentity[spec.ID] = providerBinaryIdentity(command)
 	}
 	for id, raw := range entries {
 		config, _ := raw.(map[string]any)
 		spec, argv := providers.ProviderSpecForLaunch(id, config)
-		command := spec.Binary
-		if len(argv) > 0 {
-			command = argv[0]
-		}
+		command := providerCatalogRuntimeCommand(id, spec, argv, piCommandOverride)
 		runtimeIdentity[id] = providerBinaryIdentity(command)
 	}
 	encoded, _ := json.Marshal([]any{entries, pickers, runtimeIdentity})
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:])
+}
+
+func providerCatalogRuntimeCommand(id string, spec providers.ProviderSpec, argv []string, piCommandOverride string) string {
+	if id == "pi" && piCommandOverride != "" {
+		return piCommandOverride
+	}
+	envKey := strings.ToUpper(strings.ReplaceAll(id, "-", "_")) + "_COMMAND"
+	if command := strings.TrimSpace(os.Getenv(envKey)); command != "" {
+		return command
+	}
+	if len(argv) > 0 {
+		return argv[0]
+	}
+	return spec.Binary
 }
 
 func providerBinaryIdentity(command string) string {
@@ -101,7 +114,7 @@ func (s *Server) loadProviderCatalogCache() {
 	if json.Unmarshal(data, &snapshot) != nil || snapshot.Version != providerCatalogCacheVersion {
 		return
 	}
-	if snapshot.ConfigHash != providerCatalogConfigHash(s.store.LoadDaemonConfig()) {
+	if snapshot.ConfigHash != providerCatalogConfigHash(s.store.LoadDaemonConfig(), s.piCommand) {
 		return
 	}
 
@@ -136,7 +149,7 @@ func (s *Server) persistProviderCatalogCacheLocked() {
 	}
 	snapshot := providerCatalogCacheSnapshot{
 		Version:    providerCatalogCacheVersion,
-		ConfigHash: providerCatalogConfigHash(s.store.LoadDaemonConfig()),
+		ConfigHash: providerCatalogConfigHash(s.store.LoadDaemonConfig(), s.piCommand),
 		Catalogs:   make(map[string]providerCatalogCacheEntry, len(s.providerCatalogs)),
 	}
 	for key, catalog := range s.providerCatalogs {

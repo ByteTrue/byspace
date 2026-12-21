@@ -390,7 +390,10 @@ export type BySpaceProviderSnapshotUpdate = Extract<
 >["payload"];
 export type BySpaceProviderRefreshResult = RefreshProvidersSnapshotResponseMessage["payload"];
 export type BySpaceProviderDiagnosticResult = ProviderDiagnosticResponseMessage["payload"];
-export type BySpaceProviderUsageResult = Extract<SessionOutboundMessage, { type: "provider.usage.list.response" }>["payload"];
+export type BySpaceProviderUsageResult = Extract<
+  SessionOutboundMessage,
+  { type: "provider.usage.list.response" }
+>["payload"];
 
 export interface BySpaceProviderListOptions {
   cwd?: string;

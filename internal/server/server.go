@@ -479,14 +479,20 @@ type Server struct {
 	providerCatalogSeq       uint64
 	providerCatalogPublished map[string]uint64
 	providerCatalogFloor     uint64
-	// providerCatalogBuilding marks the scopes a background probe is filling, so a burst of cold
-	// requests starts one build instead of one per request (provider_catalog.go).
-	providerCatalogBuilding   map[string]bool
-	providerCatalogRefreshing map[string]bool
+	// providerCatalogRefreshing holds the one build per scope, including startup warmup, synchronous
+	// refreshes, and scheduled refreshes. Waiters cannot start a duplicate probe during startup.
+	providerCatalogRefreshing map[string]chan struct{}
 	// providerCatalogProbeTimeout shortens a probe attempt in tests; zero uses the 30s default.
 	providerCatalogProbeTimeout time.Duration
-	providerCatalogRefreshWake  chan struct{}
-	skipProviderCatalogWarmup   bool
+	// providerCatalogBuilder is an explicit probe seam for lifecycle tests; production uses the
+	// provider registry builder directly. providerCatalogWaitStarted synchronizes the single-flight
+	// test with the wait branch, so its concurrency assertion needs no timing window.
+	providerCatalogBuilder     func(context.Context, map[string]any, string, []string) *providerCatalog
+	providerCatalogWaitStarted func()
+	providerCatalogRefreshWake chan struct{}
+	providerCatalogRefreshLast map[string]time.Time
+	providerCatalogBuildWg     sync.WaitGroup
+	skipProviderCatalogWarmup  bool
 
 	namingGenerator naming.Generator
 	autoNameMu      sync.Mutex
@@ -664,6 +670,9 @@ func (s *Server) Close() error {
 	if s.bgCancel != nil {
 		s.bgCancel()
 	}
+	// Provider catalog discovery can start an OpenCode server after shutdown begins. Closing the
+	// cache and cancelling background work prevents new discovery commits and stops scheduled probes.
+	// Wait for started builds after agent persistence drains, before shutting down shared OpenCode pools.
 	providers.ShutdownClaudeModelDiscoveries()
 	if s.chief != nil {
 		s.chief.Close()
@@ -672,11 +681,6 @@ func (s *Server) Close() error {
 		s.schedules.Stop()
 	}
 	s.closePRStatus()
-
-	// The shared `opencode serve` process outlives individual agents, so it is stopped here rather
-	// than in an agent's Close. Without this the daemon exits and leaves an orphaned server holding a
-	// port until the machine restarts.
-	providers.ShutdownOpenCodePool()
 
 	// Tunnels hold local listeners and a reconnect loop per peer. Closing the server has to stop
 	// both, or the daemon leaves ports bound and keeps dialling the relay after shutdown — and every
@@ -761,6 +765,11 @@ func (s *Server) Close() error {
 	// No Add can race this Wait now. No server mutex is held: persistence needs it for its
 	// liveness check, and already-registered writes are still allowed to finish.
 	s.agentPersistence.Wait()
+	s.providerCatalogBuildWg.Wait()
+	// The shared `opencode serve` process outlives individual agents, so it is stopped here rather
+	// than in an agent's Close. Without this the daemon exits and leaves an orphaned server holding a
+	// port until the machine restarts.
+	providers.ShutdownOpenCodePool()
 	for _, t := range terms {
 		_ = t.Close()
 	}

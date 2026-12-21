@@ -72,7 +72,9 @@ describe("buildAcpProviderConfigPatch", () => {
     ({ id, label, command, env, extends: base }) => {
       const patch = buildAcpProviderConfigPatch(findProvider(id));
       expect(JSON.parse(JSON.stringify(patch))).toEqual({
-        providers: { [id]: { extends: base, label, description: expect.any(String), command, env } },
+        providers: {
+          [id]: { extends: base, label, description: expect.any(String), command, env },
+        },
       });
     },
   );

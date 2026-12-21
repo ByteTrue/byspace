@@ -284,48 +284,92 @@ func (s *Server) storeProviderCatalog(cwd string, catalog *providerCatalog) {
 	s.providerCatalogs[key] = catalog
 }
 
-// rebuildProviderCatalog builds a fresh catalog and caches it, unless it went stale while it
-// probed: a build that started later already cached its catalog, or a providers edit happened. It
-// reports whether the catalog is current.
-//
-// Builds take a second or more, so two overlap whenever a config edit lands during one (adding a
-// provider right after removing one). Caching whichever finished last let the older catalog
-// overwrite the newer and broadcast a provider list without the provider just added. Node's
-// snapshot manager drops results from a superseded registry generation the same way.
-func (s *Server) rebuildProviderCatalog(ctx context.Context, cfg map[string]any, cwd string) (*providerCatalog, bool) {
-	ticket := s.beginProviderCatalogBuild()
-	catalog := s.buildProviderCatalog(ctx, cfg, cwd)
-	return catalog, s.commitProviderCatalog(cwd, ticket, catalog)
-}
-
+// rebuildProviderCatalogFor builds and caches a fresh catalog for one scope. When only is non-empty,
+// it probes and merges only those providers; overlapping refreshes in that scope wait for the active
+// build to finish before starting their own probe.
 func (s *Server) rebuildProviderCatalogFor(ctx context.Context, cfg map[string]any, cwd string, only []string) (*providerCatalog, bool) {
 	key := providerCatalogKey(cwd)
-	s.providerCatalogMu.Lock()
-	if s.providerCatalogRefreshing[key] {
-		cached := s.providerCatalogs[key]
-		s.providerCatalogMu.Unlock()
-		return cached, false
-	}
-	if s.providerCatalogRefreshing == nil {
-		s.providerCatalogRefreshing = make(map[string]bool)
-	}
-	s.providerCatalogRefreshing[key] = true
-	s.providerCatalogMu.Unlock()
-	defer func() {
+	for {
 		s.providerCatalogMu.Lock()
-		delete(s.providerCatalogRefreshing, key)
+		if s.providerCatalogCacheClosed {
+			cached := s.providerCatalogs[key]
+			s.providerCatalogMu.Unlock()
+			return cached, false
+		}
+		if s.providerCatalogRefreshing == nil {
+			s.providerCatalogRefreshing = make(map[string]chan struct{})
+		}
+		if wait := s.providerCatalogRefreshing[key]; wait != nil {
+			waitStarted := s.providerCatalogWaitStarted
+			s.providerCatalogMu.Unlock()
+			if waitStarted != nil {
+				waitStarted()
+			}
+			select {
+			case <-ctx.Done():
+				return s.cachedProviderCatalog(cwd), false
+			case <-wait:
+				continue
+			}
+		}
+		wait := make(chan struct{})
+		s.providerCatalogRefreshing[key] = wait
+		s.providerCatalogBuildWg.Add(1)
 		s.providerCatalogMu.Unlock()
-	}()
+
+		defer s.providerCatalogBuildWg.Done()
+		defer func() {
+			s.providerCatalogMu.Lock()
+			delete(s.providerCatalogRefreshing, key)
+			close(wait)
+			s.providerCatalogMu.Unlock()
+		}()
+		break
+	}
+
+	return s.buildAndCommitProviderCatalog(ctx, cfg, cwd, only)
+}
+
+func (s *Server) buildAndCommitProviderCatalog(ctx context.Context, cfg map[string]any, cwd string, only []string) (*providerCatalog, bool) {
 	ticket := s.beginProviderCatalogBuild()
-	catalog := s.buildProviderCatalogFor(ctx, cfg, cwd, only)
+	build := s.buildProviderCatalogFor
+	if s.providerCatalogBuilder != nil {
+		build = s.providerCatalogBuilder
+	}
+	catalog := build(ctx, cfg, cwd, only)
 	if len(only) > 0 {
 		prior := s.cachedProviderCatalog(cwd)
 		if prior == nil {
 			prior = s.buildCatalog(cfg, nil)
 		}
 		catalog = mergeProviderCatalogEntries(prior, catalog, only)
+	} else if prior := s.cachedProviderCatalog(cwd); prior != nil {
+		catalog = preserveFailedProviderCatalogEntries(prior, catalog)
 	}
 	return catalog, s.commitProviderCatalog(cwd, ticket, catalog)
+}
+
+func preserveFailedProviderCatalogEntries(prior, refreshed *providerCatalog) *providerCatalog {
+	previous := make(map[string]map[string]any, len(prior.entries))
+	for _, entry := range prior.entries {
+		id, _ := entry["provider"].(string)
+		previous[id] = entry
+	}
+	entries := make([]map[string]any, 0, len(refreshed.entries))
+	for _, entry := range refreshed.entries {
+		id, _ := entry["provider"].(string)
+		old := previous[id]
+		if entry["error"] != nil && old != nil {
+			for _, field := range []string{"models", "modes", "shownModels", "fetchedAt"} {
+				if old[field] != nil {
+					entry[field] = old[field]
+				}
+			}
+		}
+		entries = append(entries, entry)
+	}
+	now := refreshed.generatedAt
+	return &providerCatalog{entries: entries, hash: providerSnapshotHash(entries), fetchedAt: providerFetchedAt(entries, now), generatedAt: now, compact: providers.BuildCompactSnapshot(entries)}
 }
 
 func mergeProviderCatalogEntries(prior, refreshed *providerCatalog, only []string) *providerCatalog {
@@ -475,55 +519,58 @@ func (s *Server) cacheStaticProviderCatalog(cwd string) (*providerCatalog, bool)
 // lands. One build per scope at a time: the clients that ask meanwhile read the static catalog.
 //
 // It reports whether a build started. A daemon that is shutting down starts none: the probes
-// would outlive it.
-//
-// The build is deliberately not registered on bgWg. Close cancels the background context, which
-// stops an in-flight build, and closeProviderCatalogCache rejects a late write — but registering
-// it would make every shutdown wait for a provider probe that takes seconds, and a restart must
-// not hang behind one.
+// would outlive it. Close cancels and waits for an in-flight build before shutting down provider
+// pools, so any OpenCode server created by discovery remains owned until its process tree is stopped.
 func (s *Server) startProviderCatalogBuild(cwd string) bool {
-	if s.backgroundContext().Err() != nil {
+	ctx := s.backgroundContext()
+	if ctx.Err() != nil {
 		return false
 	}
 	key := providerCatalogKey(cwd)
 	s.providerCatalogMu.Lock()
-	if s.providerCatalogCacheClosed || s.providerCatalogBuilding[key] {
+	if s.providerCatalogCacheClosed || s.providerCatalogRefreshing[key] != nil {
 		s.providerCatalogMu.Unlock()
 		return false
 	}
-	if s.providerCatalogBuilding == nil {
-		s.providerCatalogBuilding = make(map[string]bool)
+	if s.providerCatalogRefreshing == nil {
+		s.providerCatalogRefreshing = make(map[string]chan struct{})
 	}
-	s.providerCatalogBuilding[key] = true
+	wait := make(chan struct{})
+	s.providerCatalogRefreshing[key] = wait
+	s.providerCatalogBuildWg.Add(1)
 	s.providerCatalogMu.Unlock()
 
 	go func() {
+		defer s.providerCatalogBuildWg.Done()
 		defer func() {
 			s.providerCatalogMu.Lock()
-			delete(s.providerCatalogBuilding, key)
+			if s.providerCatalogRefreshing[key] == wait {
+				delete(s.providerCatalogRefreshing, key)
+				close(wait)
+			}
 			s.providerCatalogMu.Unlock()
 		}()
-		ctx := s.backgroundContext()
-		if ctx.Err() != nil {
-			return
-		}
 		probeTimeout := s.providerCatalogProbeTimeout
 		if probeTimeout == 0 {
 			probeTimeout = 30 * time.Second
 		}
 		for {
-			// An invalidated attempt may have consumed its deadline, so each retry gets a fresh one.
-			probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
-			isCurrent := s.pushProviderSnapshot(probeCtx, s.store.LoadDaemonConfig(), nil, cwd)
-			cancel()
-			isServerStopped := ctx.Err() != nil
-			isHostBuild := cwd == ""
-			hasReplacement := s.cachedProviderCatalog(cwd) != nil
-			if isCurrent || isServerStopped || isHostBuild || hasReplacement {
+			if ctx.Err() != nil {
 				return
 			}
-			// Host invalidation is followed by a synchronous refresh. Workspace fallback has no such
-			// replacement, so retry while this goroutine owns the single-flight marker.
+			probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
+			cfg := s.store.LoadDaemonConfig()
+			catalog, isCurrent := s.buildAndCommitProviderCatalog(probeCtx, cfg, cwd, nil)
+			cancel()
+			if isCurrent {
+				s.broadcastProviderSnapshot(catalog, nil, cwd)
+				return
+			}
+			if ctx.Err() != nil || cwd == "" || s.cachedProviderCatalog(cwd) != nil {
+				return
+			}
+			// Workspace invalidation has no synchronous replacement; retry while this goroutine
+			// holds the shared scope marker, so manual and scheduled refreshes cannot overlap it.
 		}
 	}()
 	return true
@@ -591,26 +638,21 @@ func (s *Server) startProviderCatalogRefreshScheduler() {
 }
 
 func runProviderCatalogRefreshSchedule(ctx context.Context, wake <-chan struct{}, refresh func(context.Context), after func(time.Duration) <-chan time.Time) {
-	tick := after(providerCatalogRefreshInterval)
+	tick := after(providerCatalogRefreshStagger)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-wake:
-			tick = after(providerCatalogRefreshInterval)
+			tick = after(providerCatalogRefreshStagger)
 		case <-tick:
 			refresh(ctx)
-			tick = after(providerCatalogRefreshInterval)
+			tick = after(providerCatalogRefreshStagger)
 		}
 	}
 }
 
-func (s *Server) refreshBackgroundProviderCatalogs(ctx context.Context) {
-	catalog := s.cachedProviderCatalog("")
-	if catalog == nil {
-		return
-	}
-	cfg := s.store.LoadDaemonConfig()
+func (s *Server) backgroundProviderCatalogIDs(catalog *providerCatalog, cfg map[string]any) []string {
 	configured := providersFromConfig(cfg)
 	ids := make([]string, 0, len(catalog.entries))
 	for _, entry := range catalog.entries {
@@ -621,26 +663,80 @@ func (s *Server) refreshBackgroundProviderCatalogs(ctx context.Context) {
 		}
 		providerConfig, _ := configured[id].(map[string]any)
 		spec, _ := providers.ProviderSpecForLaunch(id, providerConfig)
-		if spec.Protocol == "acp" {
+		if spec.CatalogRefreshPolicy() == providers.CatalogRefreshOnDemand {
 			continue
 		}
 		ids = append(ids, id)
 	}
-	for index, id := range ids {
-		if index > 0 {
-			timer := time.NewTimer(providerCatalogRefreshStagger)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return
-			case <-timer.C:
-			}
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		s.pushProviderSnapshot(probeCtx, cfg, []string{id}, "")
-		cancel()
+	return ids
+}
+
+func (s *Server) recordProviderCatalogRefresh(ids []string) {
+	catalog := s.cachedProviderCatalog("")
+	if catalog == nil {
+		return
 	}
+	backgroundIDs := s.backgroundProviderCatalogIDs(catalog, s.store.LoadDaemonConfig())
+	wanted := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		wanted[id] = true
+	}
+	now := time.Now()
+	s.providerCatalogMu.Lock()
+	defer s.providerCatalogMu.Unlock()
+	if s.providerCatalogRefreshLast == nil {
+		s.providerCatalogRefreshLast = make(map[string]time.Time, len(backgroundIDs))
+	}
+	for _, id := range backgroundIDs {
+		if len(wanted) == 0 || wanted[id] {
+			s.providerCatalogRefreshLast[id] = now
+		}
+	}
+}
+
+func (s *Server) refreshBackgroundProviderCatalogs(ctx context.Context) {
+	catalog := s.cachedProviderCatalog("")
+	if catalog == nil {
+		return
+	}
+	cfg := s.store.LoadDaemonConfig()
+	ids := s.backgroundProviderCatalogIDs(catalog, cfg)
+	now := time.Now()
+	provider := ""
+	oldest := now
+	s.providerCatalogMu.Lock()
+	if s.providerCatalogRefreshLast == nil {
+		s.providerCatalogRefreshLast = make(map[string]time.Time, len(ids))
+	}
+	current := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		current[id] = true
+		last, exists := s.providerCatalogRefreshLast[id]
+		if !exists {
+			s.providerCatalogRefreshLast[id] = now
+			continue
+		}
+		if now.Sub(last) < providerCatalogRefreshInterval {
+			continue
+		}
+		if provider == "" || last.Before(oldest) {
+			provider = id
+			oldest = last
+		}
+	}
+	for id := range s.providerCatalogRefreshLast {
+		if !current[id] {
+			delete(s.providerCatalogRefreshLast, id)
+		}
+	}
+	if provider != "" {
+		s.providerCatalogRefreshLast[provider] = now
+	}
+	s.providerCatalogMu.Unlock()
+	if provider == "" || ctx.Err() != nil {
+		return
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	s.pushProviderSnapshot(probeCtx, cfg, []string{provider}, "")
+	cancel()
 }

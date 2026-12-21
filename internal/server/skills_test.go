@@ -12,7 +12,7 @@ func waitForProviderCatalogIdle(srv *Server) {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		srv.providerCatalogMu.Lock()
-		busy := len(srv.providerCatalogBuilding) > 0
+		busy := len(srv.providerCatalogRefreshing) > 0
 		srv.providerCatalogMu.Unlock()
 		if !busy {
 			return

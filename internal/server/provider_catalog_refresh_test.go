@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -234,6 +235,70 @@ exec %q "$@"
 	return path, started, release
 }
 
+func TestProviderCatalogRefreshPathsAreSingleFlight(t *testing.T) {
+	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test", SkipProviderCatalogWarmup: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	firstStarted := make(chan struct{})
+	secondStarted := make(chan struct{})
+	waiterStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var builds atomic.Int32
+	var active atomic.Int32
+	var overlap atomic.Bool
+	srv.providerCatalogWaitStarted = func() { close(waiterStarted) }
+	srv.providerCatalogBuilder = func(_ context.Context, _ map[string]any, _ string, _ []string) *providerCatalog {
+		if active.Add(1) != 1 {
+			overlap.Store(true)
+		}
+		defer active.Add(-1)
+		build := builds.Add(1)
+		if build == 1 {
+			close(firstStarted)
+			<-releaseFirst
+		} else if build == 2 {
+			close(secondStarted)
+		}
+		return &providerCatalog{generatedAt: time.Now().UTC().Format(time.RFC3339Nano), entries: []map[string]any{{
+			"provider": "pi", "enabled": true, "status": "ready",
+			"models": []sdk.CatalogModel{{ID: "pi/default", Provider: "pi", IsDefault: true, IsSelectable: true}},
+		}}}
+	}
+
+	project := t.TempDir()
+	if !srv.startProviderCatalogBuild(project) {
+		t.Fatal("startup catalog build did not start")
+	}
+	<-firstStarted
+	manualDone := make(chan struct{})
+	go func() {
+		defer close(manualDone)
+		srv.rebuildProviderCatalogFor(context.Background(), srv.store.LoadDaemonConfig(), project, []string{"pi"})
+	}()
+	<-waiterStarted
+	select {
+	case <-secondStarted:
+		t.Fatal("manual refresh overlapped the startup catalog build")
+	default:
+	}
+	close(releaseFirst)
+	select {
+	case <-secondStarted:
+	case <-time.After(providerCatalogProbeWait):
+		t.Fatal("manual refresh did not start after the startup build finished")
+	}
+	select {
+	case <-manualDone:
+	case <-time.After(providerCatalogProbeWait):
+		t.Fatal("manual refresh did not finish")
+	}
+	if overlap.Load() || builds.Load() != 2 {
+		t.Fatalf("catalog probes overlapped or had unexpected count: overlap=%t builds=%d", overlap.Load(), builds.Load())
+	}
+}
+
 // The settings sheet refreshes the host scope while the composer reads a workspace scope. A host
 // refresh must invalidate every workspace copy or a reload keeps answering from the old catalog.
 func TestProviderSettingsRefreshInvalidatesWorkspaceCatalogs(t *testing.T) {
@@ -287,7 +352,35 @@ func TestTargetedProviderCatalogBuildSkipsPiUnlessRequested(t *testing.T) {
 	}
 }
 
-func TestProviderCatalogRefreshScheduleUsesClockAndManualRefreshResetsIt(t *testing.T) {
+func TestProviderCatalogManualRefreshResetsOnlyRequestedProvider(t *testing.T) {
+	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test", SkipProviderCatalogWarmup: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	srv.storeProviderCatalog("", &providerCatalog{entries: []map[string]any{
+		{"provider": "pi", "enabled": true},
+		{"provider": "codex", "enabled": true},
+	}})
+	old := time.Now().Add(-2 * providerCatalogRefreshInterval)
+	srv.providerCatalogMu.Lock()
+	srv.providerCatalogRefreshLast = map[string]time.Time{"pi": old, "codex": old}
+	srv.providerCatalogMu.Unlock()
+
+	srv.recordProviderCatalogRefresh([]string{"pi"})
+
+	srv.providerCatalogMu.Lock()
+	piLast := srv.providerCatalogRefreshLast["pi"]
+	codexLast := srv.providerCatalogRefreshLast["codex"]
+	srv.providerCatalogMu.Unlock()
+	if !piLast.After(old) {
+		t.Fatalf("Pi refresh schedule was not reset: %s", piLast)
+	}
+	if !codexLast.Equal(old) {
+		t.Fatalf("manual Pi refresh moved Codex schedule: got %s want %s", codexLast, old)
+	}
+}
+func TestProviderCatalogRefreshScheduleResetsTickOnWake(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	wake := make(chan struct{}, 1)

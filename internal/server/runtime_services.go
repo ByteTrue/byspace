@@ -927,12 +927,17 @@ func (s *Server) runPlacementTick() {
 // The rebuilt catalog also replaces the cached one, so a sheet that reconnects right after gets the
 // same entries the push carried instead of re-probing every provider CLI.
 func (s *Server) pushProviderSnapshot(ctx context.Context, cfg map[string]any, only []string, cwd string) bool {
-	catalog, current := s.rebuildProviderCatalog(ctx, cfg, cwd)
+	s.recordProviderCatalogRefresh(only)
+	catalog, current := s.rebuildProviderCatalogFor(ctx, cfg, cwd, only)
 	if !current {
 		// A newer build or a providers edit overtook this one while it probed: broadcasting it
 		// would put back a provider the user just removed, or take away one just added.
 		return false
 	}
+	return s.broadcastProviderSnapshot(catalog, only, cwd)
+}
+
+func (s *Server) broadcastProviderSnapshot(catalog *providerCatalog, only []string, cwd string) bool {
 	entries := catalog.entries
 	if len(only) > 0 {
 		entries = filterSnapshotEntries(entries, only)
@@ -945,9 +950,6 @@ func (s *Server) pushProviderSnapshot(ctx context.Context, cfg map[string]any, o
 		"fetchedAt":       providerFetchedAt(entries, nowStr),
 		"compactSnapshot": providers.BuildCompactSnapshot(entries),
 	}
-	// `cwd` scopes the push: the client keys its cached snapshot by scope, and a narrowed refresh
-	// in one workspace must not overwrite the host catalog. It is optional, not nullable — a null
-	// makes the client drop the whole update.
 	if key := providerCatalogKey(cwd); key != "" {
 		payload["cwd"] = key
 	}

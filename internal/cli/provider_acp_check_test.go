@@ -128,7 +128,7 @@ func TestProviderCheckReturnsErrorAfterPrintingFailedStage(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "failed ACP conformance") {
 		t.Fatalf("error = %v", err)
 	}
-	for _, expected := range []string{"PASS launch", "FAIL initialize - acp initialize: acp rpc error: fake initialize failure", "SKIP session", "SKIP prompt"} {
+	for _, expected := range []string{"PASS launch", "FAIL initialize - acp initialize: acp rpc error (-32000): fake initialize failure", "SKIP session", "SKIP prompt"} {
 		if !strings.Contains(stdout.String(), expected) {
 			t.Fatalf("stdout %q does not contain %q", stdout.String(), expected)
 		}

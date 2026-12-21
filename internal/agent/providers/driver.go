@@ -69,18 +69,33 @@ type FeatureDefinition struct {
 	Options      []sdk.ThinkingOption `json:"options,omitempty"`
 }
 
+type CatalogRefreshMode string
+
+const (
+	CatalogRefreshBackground CatalogRefreshMode = "background"
+	CatalogRefreshOnDemand   CatalogRefreshMode = "on_demand"
+)
+
 // ProviderSpec defines a built-in or custom agent provider.
 type ProviderSpec struct {
-	ID            string
-	Label         string
-	Description   string
-	Binary        string
-	DefaultArgs   []string
-	Protocol      string // "pi-rpc" | "claude-stream" | "codex-rpc" | "acp" | "opencode-http"
-	DefaultModeID any
-	Modes         []ModeDefinition
-	Features      []FeatureDefinition
-	Models        []sdk.CatalogModel
+	ID             string
+	Label          string
+	Description    string
+	Binary         string
+	DefaultArgs    []string
+	Protocol       string             // "pi-rpc" | "claude-stream" | "codex-rpc" | "acp" | "opencode-http"
+	CatalogRefresh CatalogRefreshMode // Empty means background.
+	DefaultModeID  any
+	Modes          []ModeDefinition
+	Features       []FeatureDefinition
+	Models         []sdk.CatalogModel
+}
+
+func (spec ProviderSpec) CatalogRefreshPolicy() CatalogRefreshMode {
+	if spec.CatalogRefresh == "" {
+		return CatalogRefreshBackground
+	}
+	return spec.CatalogRefresh
 }
 
 var builtinThinkingOptions = []sdk.ThinkingOption{
@@ -193,14 +208,15 @@ func GetProviderSpec(providerID string) ProviderSpec {
 		return MuseProviderSpec()
 	}
 	return ProviderSpec{
-		ID:          id,
-		Label:       id,
-		Description: "Custom ACP agent provider",
-		Binary:      id,
-		DefaultArgs: []string{"--acp"},
-		Protocol:    "acp",
-		Modes:       []ModeDefinition{{ID: "agent", Label: "Agent"}},
-		Features:    []FeatureDefinition{},
+		ID:             id,
+		Label:          id,
+		Description:    "Custom ACP agent provider",
+		Binary:         id,
+		DefaultArgs:    []string{"--acp"},
+		Protocol:       "acp",
+		CatalogRefresh: CatalogRefreshOnDemand,
+		Modes:          []ModeDefinition{{ID: "agent", Label: "Agent"}},
+		Features:       []FeatureDefinition{},
 		Models: []sdk.CatalogModel{
 			{ID: "default", Label: id + " Default", Provider: id, IsDefault: true, IsSelectable: true},
 		},

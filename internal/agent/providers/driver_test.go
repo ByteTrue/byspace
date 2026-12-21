@@ -8,7 +8,20 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
-// Every built-in starts enabled; the user switch, not the CLI's presence, decides the default.
+// Provider refresh policy follows the resolved runtime so derived native providers refresh on the
+// same background schedule while generic ACP providers remain on demand.
+func TestCatalogRefreshPolicyFollowsResolvedProviderRuntime(t *testing.T) {
+	acp := ResolveProviderSpecWithConfig("custom-acp", map[string]any{"extends": "acp"})
+	if acp.CatalogRefreshPolicy() != CatalogRefreshOnDemand {
+		t.Fatalf("generic ACP refresh policy = %q, want on-demand", acp.CatalogRefresh)
+	}
+
+	derived := ResolveProviderSpecWithConfig("custom-codex", map[string]any{"extends": "codex"})
+	if derived.CatalogRefreshPolicy() != CatalogRefreshBackground {
+		t.Fatalf("native derived Provider unexpectedly uses on-demand discovery: %+v", derived)
+	}
+}
+
 func TestBuiltinsStartEnabled(t *testing.T) {
 	entries := BuildSnapshotEntries(nil, "", nil)
 	byID := make(map[string]bool, len(entries))

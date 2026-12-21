@@ -38,7 +38,6 @@ func TestOpenCodePoolShutdownCleansDescendantFileLock(t *testing.T) {
 		openCodeTreeHelperLockEnv: lockPath,
 		openCodeTreeHelperPIDEnv:  pidPath,
 	})
-	t.Cleanup(func() { ShutdownOpenCodePool() })
 	pool.probeVersion = func(context.Context) (int, error) { return 2, nil }
 	pool.probe = func(*OpenCodeServer) bool { return true }
 
@@ -46,27 +45,49 @@ func TestOpenCodePoolShutdownCleansDescendantFileLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	childPID := waitForOpenCodeTreeHelper(t, pidPath)
 	t.Cleanup(func() {
-		killWindowsTestProcess(t, childPID)
+		ShutdownOpenCodePool()
+		killOpenCodeTreeHelpersFromPIDFile(t, pidPath)
 	})
+	childPIDs := []int{waitForOpenCodeTreeHelper(t, pidPath)}
 
 	select {
-	case <-server.exited:
+	case <-server.done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("OpenCode root helper did not exit")
 	}
+	deadline := time.Now().Add(3 * time.Second)
+	for !server.exitedAlready() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !server.exitedAlready() {
+		t.Fatal("OpenCode root exit was not observed by the pool")
+	}
 
-	if waitWindowsTestProcess(t, childPID, 100*time.Millisecond) {
-		t.Fatalf("OpenCode descendant %d exited before pool shutdown", childPID)
+	if waitWindowsTestProcess(t, childPIDs[0], 100*time.Millisecond) {
+		t.Fatalf("OpenCode descendant %d exited before pool shutdown", childPIDs[0])
 	}
 	if err := os.Remove(lockPath); err == nil {
 		t.Fatal("descendant lock was removable while helper was alive")
 	}
 
+	replacement, err := pool.Acquire(context.Background())
+	if err != nil {
+		t.Fatalf("Acquire after root exit: %v", err)
+	}
+	childPIDs = waitForOpenCodeTreeHelpers(t, pidPath, 2)
+	if replacement == server {
+		t.Fatal("pool returned the exited OpenCode server")
+	}
+	if !waitWindowsTestProcess(t, childPIDs[0], 3*time.Second) {
+		t.Fatalf("descendant %d survived replacement of its exited root", childPIDs[0])
+	}
+
 	ShutdownOpenCodePool()
-	if waitWindowsTestProcess(t, childPID, 3*time.Second) == false {
-		t.Fatalf("OpenCode descendant %d survived pool shutdown", childPID)
+	for _, childPID := range childPIDs {
+		if !waitWindowsTestProcess(t, childPID, 3*time.Second) {
+			t.Fatalf("OpenCode descendant %d survived pool shutdown", childPID)
+		}
 	}
 	if err := os.RemoveAll(homeDir); err != nil {
 		t.Fatalf("opencode-home remained locked after pool shutdown: %v", err)
@@ -88,12 +109,22 @@ func TestOpenCodeTreeHelper(t *testing.T) {
 		if err := child.Start(); err != nil {
 			t.Fatal(err)
 		}
+		pidFile, err := os.OpenFile(pidPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			_ = child.Process.Kill()
+			t.Fatal(err)
+		}
+		_, writeErr := pidFile.WriteString(strconv.Itoa(child.Process.Pid) + "\n")
+		closeErr := pidFile.Close()
+		if writeErr != nil || closeErr != nil {
+			_ = child.Process.Kill()
+			t.Fatalf("write helper PID: write %v, close %v", writeErr, closeErr)
+		}
 		// The root exits immediately after creating the child. Shutdown therefore has to use
 		// the captured root identity and process ancestry rather than waiting on the root alone.
 		return
 	case "child":
 		lockPath := os.Getenv(openCodeTreeHelperLockEnv)
-		pidPath := os.Getenv(openCodeTreeHelperPIDEnv)
 		if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -110,9 +141,6 @@ func TestOpenCodeTreeHelper(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer windows.CloseHandle(handle)
-		if err := os.WriteFile(pidPath, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
-			t.Fatal(err)
-		}
 		for {
 			time.Sleep(time.Hour)
 		}
@@ -137,19 +165,31 @@ func helperEnvironment(values ...string) []string {
 
 func waitForOpenCodeTreeHelper(t *testing.T, pidPath string) int {
 	t.Helper()
+	return waitForOpenCodeTreeHelpers(t, pidPath, 1)[0]
+}
+
+func waitForOpenCodeTreeHelpers(t *testing.T, pidPath string, count int) []int {
+	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		if raw, err := os.ReadFile(pidPath); err == nil {
-			pid, parseErr := strconv.Atoi(strings.TrimSpace(string(raw)))
-			if parseErr != nil || pid <= 0 {
-				t.Fatalf("invalid descendant PID %q: %v", string(raw), parseErr)
+			lines := strings.Fields(string(raw))
+			if len(lines) >= count {
+				pids := make([]int, 0, len(lines))
+				for _, line := range lines {
+					pid, parseErr := strconv.Atoi(line)
+					if parseErr != nil || pid <= 0 {
+						t.Fatalf("invalid descendant PID %q: %v", line, parseErr)
+					}
+					pids = append(pids, pid)
+				}
+				return pids
 			}
-			return pid
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatalf("descendant PID was not written to %s", pidPath)
-	return 0
+	t.Fatalf("expected %d descendant PIDs in %s", count, pidPath)
+	return nil
 }
 
 func waitWindowsTestProcess(t *testing.T, pid int, timeout time.Duration) bool {
@@ -169,6 +209,22 @@ func waitWindowsTestProcess(t *testing.T, pid int, timeout time.Duration) bool {
 		time.Sleep(20 * time.Millisecond)
 	}
 	return false
+}
+
+func killOpenCodeTreeHelpersFromPIDFile(t *testing.T, pidPath string) {
+	t.Helper()
+	raw, err := os.ReadFile(pidPath)
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Fields(string(raw)) {
+		pid, err := strconv.Atoi(line)
+		if err != nil || pid <= 0 {
+			t.Errorf("invalid descendant PID %q during cleanup: %v", line, err)
+			continue
+		}
+		killWindowsTestProcess(t, pid)
+	}
 }
 
 func killWindowsTestProcess(t *testing.T, pid int) {

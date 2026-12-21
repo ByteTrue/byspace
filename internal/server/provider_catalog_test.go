@@ -235,6 +235,27 @@ func TestProviderCatalogDropsBuildsOvertakenByNewerOnes(t *testing.T) {
 	}
 }
 
+func TestFullProviderRefreshKeepsLastSuccessfulModelsOnError(t *testing.T) {
+	prior := &providerCatalog{entries: []map[string]any{{
+		"provider": "codex", "status": "ready",
+		"models":    []sdk.CatalogModel{{ID: "old/model", Provider: "codex"}},
+		"modes":     []providers.ModeDefinition{{ID: "old-mode", Label: "Old"}},
+		"fetchedAt": "2025-01-01T00:00:00Z",
+	}}}
+	refreshed := &providerCatalog{generatedAt: "2025-02-01T00:00:00Z", entries: []map[string]any{{
+		"provider": "codex", "status": "error", "error": "login required",
+		"models": []sdk.CatalogModel{{ID: "static/model", Provider: "codex"}},
+	}}}
+
+	merged := preserveFailedProviderCatalogEntries(prior, refreshed)
+	entry := merged.entries[0]
+	models := entry["models"].([]sdk.CatalogModel)
+	modes := entry["modes"].([]providers.ModeDefinition)
+	if entry["error"] != "login required" || len(models) != 1 || models[0].ID != "old/model" || len(modes) != 1 || modes[0].ID != "old-mode" {
+		t.Fatalf("full failed refresh did not preserve usable catalog data: %#v", entry)
+	}
+}
+
 func TestTargetedProviderRefreshKeepsLastSuccessfulModelsAndTimestampOnError(t *testing.T) {
 	prior := &providerCatalog{entries: []map[string]any{
 		{"provider": "codex", "status": "ready", "models": []sdk.CatalogModel{{ID: "old/model", Label: "Old", Provider: "codex"}}, "fetchedAt": "2025-01-01T00:00:00Z"},

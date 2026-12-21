@@ -154,12 +154,17 @@ type OpenCodePool struct {
 	mu sync.Mutex
 	// current is the shared server, reused by every agent that has no special environment.
 	current *OpenCodeServer
+	// servers retains every generation until it is stopped. A replaced server can have spawned
+	// descendants even after its root exits, so losing current must not lose shutdown ownership.
+	servers map[*OpenCodeServer]struct{}
 	// starting deduplicates concurrent starts: two agents created at once must not spawn two servers.
 	starting chan struct{}
 	// started is the result of the in-flight start, read after starting closes.
 	started *OpenCodeServer
 	// lastErr is the failure the in-flight start ended with.
 	lastErr error
+	// shuttingDown prevents a start from publishing a server after Shutdown has drained ownership.
+	shuttingDown bool
 	// generation counts restarts.
 	generation int
 
@@ -222,16 +227,28 @@ func (p *OpenCodePool) ProbeVersion(ctx context.Context) (int, error) {
 // Acquire returns a live server, starting one if needed. Every agent shares one server: an OpenCode
 // server hosts many sessions, and one process per agent would multiply ports and memory.
 func (p *OpenCodePool) Acquire(ctx context.Context) (*OpenCodeServer, error) {
+	var exitedServer *OpenCodeServer
 	p.mu.Lock()
+	if p.shuttingDown {
+		p.mu.Unlock()
+		return nil, errors.New("opencode pool is shutting down")
+	}
 	if p.current != nil && !p.current.retired && !p.current.exitedAlready() && p.serverAlive(p.current) {
 		server := p.current
 		p.mu.Unlock()
 		return server, nil
 	}
+	if p.current != nil && p.current.exitedAlready() {
+		exitedServer = p.current
+		p.current = nil
+	}
 	if p.starting != nil {
 		// Someone is already starting one; wait for it rather than spawning a second.
 		wait := p.starting
 		p.mu.Unlock()
+		if exitedServer != nil {
+			p.stopServer(exitedServer)
+		}
 		select {
 		case <-wait:
 		case <-ctx.Done():
@@ -239,6 +256,10 @@ func (p *OpenCodePool) Acquire(ctx context.Context) (*OpenCodeServer, error) {
 		}
 		p.mu.Lock()
 		server, err := p.started, p.lastErr
+		if p.shuttingDown {
+			p.mu.Unlock()
+			return nil, errors.New("opencode pool is shutting down")
+		}
 		p.mu.Unlock()
 		if err != nil {
 			return nil, err
@@ -252,21 +273,36 @@ func (p *OpenCodePool) Acquire(ctx context.Context) (*OpenCodeServer, error) {
 	p.starting = make(chan struct{})
 	wait := p.starting
 	p.mu.Unlock()
+	if exitedServer != nil {
+		p.stopServer(exitedServer)
+	}
 
 	server, err := p.startServer(ctx)
 
 	p.mu.Lock()
 	p.started, p.lastErr = server, err
 	if err == nil && server != nil {
-		p.generation++
-		server.generation = p.generation
-		server.pool = p
-		p.current = server
+		if p.servers == nil {
+			p.servers = make(map[*OpenCodeServer]struct{})
+		}
+		p.servers[server] = struct{}{}
+		if !p.shuttingDown {
+			p.generation++
+			server.generation = p.generation
+			server.pool = p
+			p.current = server
+		} else {
+			p.lastErr = errors.New("opencode pool is shutting down")
+		}
 	}
+	shuttingDown := p.shuttingDown
 	p.starting = nil
 	p.mu.Unlock()
 	close(wait)
 
+	if shuttingDown {
+		return nil, errors.New("opencode pool is shutting down")
+	}
 	return server, err
 }
 
@@ -288,15 +324,38 @@ func (p *OpenCodePool) AcquireExisting(rawURL string) *OpenCodeServer {
 
 // Shutdown stops the shared server.
 func (p *OpenCodePool) Shutdown() {
-	p.mu.Lock()
-	server := p.current
-	p.current = nil
-	if server != nil {
-		server.retired = true
-		server.markIntentionalStop()
+	var servers []*OpenCodeServer
+	for {
+		p.mu.Lock()
+		p.shuttingDown = true
+		if p.starting != nil {
+			wait := p.starting
+			p.mu.Unlock()
+			<-wait
+			continue
+		}
+		servers = make([]*OpenCodeServer, 0, len(p.servers)+1)
+		seen := make(map[*OpenCodeServer]struct{}, len(p.servers)+1)
+		if p.current != nil {
+			servers = append(servers, p.current)
+			seen[p.current] = struct{}{}
+		}
+		for server := range p.servers {
+			if _, exists := seen[server]; exists {
+				continue
+			}
+			servers = append(servers, server)
+		}
+		p.current = nil
+		p.servers = nil
+		for _, server := range servers {
+			server.retired = true
+			server.markIntentionalStop()
+		}
+		p.mu.Unlock()
+		break
 	}
-	p.mu.Unlock()
-	if server != nil {
+	for _, server := range servers {
 		p.stopServer(server)
 	}
 }

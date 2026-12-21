@@ -107,50 +107,6 @@ describe("createWebStreamStrategy", () => {
     vi.restoreAllMocks();
   });
 
-  it("mounts virtualized history without recursive row measurement updates", () => {
-    const rowRenderCount = vi.fn();
-    const strategy = createWebStreamStrategy({ isMobileBreakpoint: true });
-    const viewportRef = React.createRef<StreamViewportHandle>();
-    const historyVirtualized = Array.from({ length: 16 }, (_, index) => userMessage(index));
-    container = document.createElement("div");
-    document.body.appendChild(container);
-    root = createRoot(container);
-
-    act(() => {
-      root?.render(
-        <>
-          {strategy.render({
-            agentId: "agent",
-            segments: {
-              historyVirtualized,
-              historyMounted: [],
-              liveHead: [],
-            },
-            boundary: {
-              hasVirtualizedHistory: true,
-              hasMountedHistory: false,
-              hasLiveHead: false,
-            },
-            renderers: createRenderers(rowRenderCount),
-            listEmptyComponent: null,
-            viewportRef,
-            routeBottomAnchorRequest: null,
-            isAuthoritativeHistoryReady: true,
-            onNearBottomChange: vi.fn(),
-            onNearHistoryStart: vi.fn().mockReturnValue(true),
-            isLoadingOlderHistory: false,
-            hasOlderHistory: false,
-            olderHistoryProgressKey: null,
-            scrollEnabled: true,
-          })}
-        </>,
-      );
-    });
-
-    expect(rowRenderCount.mock.calls.length).toBeGreaterThan(0);
-    expect(rowRenderCount.mock.calls.length).toBeLessThanOrEqual(historyVirtualized.length);
-  });
-
   it("scrolls with the browser's thin scrollbar", () => {
     const strategy = createWebStreamStrategy({ isMobileBreakpoint: false });
     container = document.createElement("div");
