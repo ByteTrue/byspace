@@ -105,7 +105,7 @@ func (s *Server) idleRuntimeCandidates() []idlecleanup.Candidate {
 		if s.chief != nil && s.chief.isChiefSession(rec) {
 			candidate.AlwaysCollectable = true
 		}
-		if prober := idleRuntimeStopProber(rec, entry.sess); prober != nil {
+		if prober := idleRuntimeStopProber(entry.sess); prober != nil {
 			candidate.CanStopRuntime = prober.CanStopRuntime
 		}
 		candidates = append(candidates, candidate)
@@ -133,8 +133,8 @@ func idleRuntimeActivityTime(rec store.AgentRecord) time.Time {
 	return time.Now()
 }
 
-func idleRuntimeStopProber(rec store.AgentRecord, sess providers.ManagedSession) runtimeStopProber {
-	if sess == nil || !recordIsPiBacked(rec) {
+func idleRuntimeStopProber(sess providers.ManagedSession) runtimeStopProber {
+	if sess == nil {
 		return nil
 	}
 	prober, _ := sess.(runtimeStopProber)
