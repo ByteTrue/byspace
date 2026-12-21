@@ -9,6 +9,8 @@ import {
 import {
   clearWorkspaceArchivePending,
   markWorkspaceArchivePending,
+  markWorkspaceArchiveUndoPending,
+  settleWorkspaceArchiveIntent,
 } from "@/contexts/session-workspace-upserts";
 import { WorkspaceDirectoryReplica } from "./workspace-replica";
 
@@ -228,4 +230,23 @@ it("does not restore a targeted cached workspace while its archive is pending", 
     clearWorkspaceArchivePending({ serverId, workspaceId });
     store.clearSession(serverId);
   }
+});
+
+it("keeps an optimistically undone row across stale removals and directory snapshots", () => {
+  const serverId = "undo-workspace-replica";
+  const store = useSessionStore.getState();
+  store.initializeSession(serverId, null as unknown as DaemonConnection);
+  const replica = new WorkspaceDirectoryReplica(serverId);
+  const restored = normalizeWorkspaceDescriptor(workspace("restored"));
+  replica.acceptWorkspaces([restored]);
+  const intent = markWorkspaceArchiveUndoPending({ serverId, workspaceId: restored.id });
+  expect(replica.applyDelta({ kind: "remove", id: restored.id })).toEqual([]);
+  replica.commitSnapshot({ workspaces: new Map(), projects: new Map() }, []);
+  expect(useSessionStore.getState().sessions[serverId]?.workspaces.get(restored.id)).toEqual(
+    restored,
+  );
+  settleWorkspaceArchiveIntent(intent);
+  replica.applyDelta({ kind: "remove", id: restored.id });
+  expect(useSessionStore.getState().sessions[serverId]?.workspaces.has(restored.id)).toBe(false);
+  store.clearSession(serverId);
 });

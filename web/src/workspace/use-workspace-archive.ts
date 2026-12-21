@@ -10,11 +10,8 @@ import {
 import type { WorkspaceDescriptor } from "@/stores/session-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
-import {
-  archiveWorkspaceOptimistically,
-  formatDirectoryLeftBehindMessage,
-  WorkspaceArchiveRejectedError,
-} from "@/workspace/workspace-archive";
+import { workspaceArchiveUndo } from "@/workspace/archive-undo";
+import { WorkspaceArchiveRejectedError } from "@/workspace/workspace-archive";
 
 function purgeArchivedWorkspaceState(input: { serverId: string; workspaceId: string }): void {
   const workspaceKey = buildWorkspaceTabPersistenceKey(input);
@@ -68,30 +65,26 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
       try {
         onArchiveStarted();
         const workspace = { serverId, workspaceId };
-        let left;
-        try {
-          left = await archiveWorkspaceOptimistically({ connection, workspace, force });
-        } catch (error) {
-          if (
-            !(error instanceof WorkspaceArchiveRejectedError && error.requiresConfirmation) ||
-            force
-          )
-            throw error;
-          if (
-            !(await confirmRiskyWorktreeArchive(
-              { workspaceName: name, isDirty: true, aheadOfOrigin },
-              warningLabels,
-            ))
-          )
-            return;
-          left = await archiveWorkspaceOptimistically({ connection, workspace, force: true });
+        const entry = {
+          connection,
+          workspace,
+          name,
+          force,
+          onArchiveCommitted: () => purgeArchivedWorkspaceState(workspace),
+        };
+        const result = await workspaceArchiveUndo.archive({ entries: [entry], toast });
+        const error = result.failures[0]?.error;
+        if (
+          !force &&
+          error instanceof WorkspaceArchiveRejectedError &&
+          error.requiresConfirmation
+        ) {
+          const confirmed = await confirmRiskyWorktreeArchive(
+            { workspaceName: name, isDirty: true, aheadOfOrigin },
+            warningLabels,
+          );
+          if (confirmed) await result.archiveMore([{ ...entry, force: true }]);
         }
-        purgeArchivedWorkspaceState(workspace);
-        if (left)
-          toast.show(formatDirectoryLeftBehindMessage(left), {
-            variant: "warning",
-            durationMs: 5000,
-          });
       } catch (error) {
         toast.error(
           error instanceof Error ? error.message : t("sidebar.workspace.toasts.archiveFailed"),

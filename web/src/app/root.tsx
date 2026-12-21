@@ -26,6 +26,7 @@ import {
 import { AddProjectFlowHost } from "@/app/add-project-flow-host";
 import { RootErrorBoundary } from "@/app/root-error-boundary";
 import { TooltipProvider } from "@/ui/tooltip";
+import { WorkspaceArchiveUndoShortcutHost } from "@/workspace/archive-undo-shortcut";
 import { HOVER_OPEN_DELAY_MS } from "@/widgets/hover-timing";
 
 // The provider order follows archive/expo-app:packages/app/src/app/_layout.tsx (RootLayout > RootProviders >
@@ -39,6 +40,7 @@ function RootProviders({ children }: { children: ReactNode }) {
           <KeyboardActionDispatcherProvider>
             <ToastProvider>
               <AlertToastBridge />
+              <WorkspaceArchiveUndoShortcutHost />
               <WebAppProvider>{children}</WebAppProvider>
             </ToastProvider>
           </KeyboardActionDispatcherProvider>

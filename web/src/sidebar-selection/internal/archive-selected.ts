@@ -12,21 +12,20 @@ import type { ActiveWorkspaceSelection } from "@/stores/navigation-active-worksp
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { redirectIfArchivingActiveWorkspace } from "@/sidebar/workspace-archive-redirect";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
+import { workspaceArchiveUndo, type WorkspaceArchiveUndoEntry } from "@/workspace/archive-undo";
 import {
-  archiveWorkspaceOptimistically,
-  formatDirectoryLeftBehindMessage,
   WorkspaceArchiveRejectedError,
-  type WorkspaceArchiveConnection,
+  type WorkspaceArchiveUndoConnection,
   type WorkspaceArchiveTarget,
 } from "@/workspace/workspace-archive";
 
-export type BulkArchiveConnection = CheckoutStatusConnection & WorkspaceArchiveConnection;
+export type BulkArchiveConnection = CheckoutStatusConnection & WorkspaceArchiveUndoConnection;
 
 export interface BulkArchiveWorkspacesDeps {
   getDaemonConnection: (serverId: string) => BulkArchiveConnection | null;
   readWorktreeRisk: typeof readWorktreeArchiveRisk;
   confirmRiskyBulkArchive: typeof confirmRiskyBulkWorktreeArchive;
-  archiveWithoutUndo: typeof archiveWorkspaceOptimistically;
+  archiveWithUndo: typeof workspaceArchiveUndo.archive;
   purgeWorkspaceState: (workspace: WorkspaceArchiveTarget) => void;
   redirectActiveWorkspace: (workspace: WorkspaceArchiveTarget) => void;
 }
@@ -45,7 +44,7 @@ export function createDefaultBulkArchiveDeps(
     getDaemonConnection: (serverId) => getHostRuntimeStore().getDaemonConnection(serverId),
     readWorktreeRisk: readWorktreeArchiveRisk,
     confirmRiskyBulkArchive: confirmRiskyBulkWorktreeArchive,
-    archiveWithoutUndo: archiveWorkspaceOptimistically,
+    archiveWithUndo: workspaceArchiveUndo.archive,
     purgeWorkspaceState: defaultPurgeWorkspaceState,
     redirectActiveWorkspace: (workspace) => {
       redirectIfArchivingActiveWorkspace({
@@ -55,14 +54,6 @@ export function createDefaultBulkArchiveDeps(
       });
     },
   };
-}
-
-function formatArchiveFailureMessage(failures: ReadonlyArray<{ error: unknown }>): string {
-  if (failures.length > 1) {
-    return i18n.t("sidebar.workspace.toasts.archiveMultipleFailed", { count: failures.length });
-  }
-  const error = failures[0]?.error;
-  return error instanceof Error ? error.message : i18n.t("sidebar.workspace.toasts.archiveFailed");
 }
 
 interface ResolvedWorkspaceTarget {
@@ -132,52 +123,36 @@ export async function archiveSelectedWorkspaces(input: {
 
   onArchiveStarted();
 
-  const failures: Array<{ error: unknown }> = [];
-  const leftovers: string[] = [];
-  let succeededCount = 0;
-
-  const changed: ResolvedWorkspaceTarget[] = [];
-  async function runArchive(item: ResolvedWorkspaceTarget): Promise<void> {
-    const { entry, connection, force } = item;
-    const workspace = { serverId: entry.serverId, workspaceId: entry.workspaceId };
-    try {
-      const left = await deps.archiveWithoutUndo({ connection, workspace, force });
-      if (left) leftovers.push(formatDirectoryLeftBehindMessage(left));
-      deps.purgeWorkspaceState(workspace);
-      succeededCount += 1;
-    } catch (error) {
-      if (!force && error instanceof WorkspaceArchiveRejectedError && error.requiresConfirmation)
-        changed.push(item);
-      else failures.push({ error });
-    }
+  function undoEntry(item: ResolvedWorkspaceTarget): WorkspaceArchiveUndoEntry {
+    const workspace = { serverId: item.entry.serverId, workspaceId: item.entry.workspaceId };
+    return {
+      connection: item.connection,
+      workspace,
+      name: item.entry.name,
+      force: item.force,
+      onArchiveCommitted: () => deps.purgeWorkspaceState(workspace),
+    };
   }
-  await Promise.all(resolved.map(runArchive));
-  if (
-    changed.length &&
-    (await deps.confirmRiskyBulkArchive({
-      totalCount: changed.length,
-      riskyWorkspaces: changed.map(({ entry }) => ({ workspaceName: entry.name, isDirty: true })),
-    }))
-  ) {
-    await Promise.all(changed.map((item) => runArchive({ ...item, force: true })));
-  }
-
-  if (leftovers.length > 0) {
-    if (failures.length) leftovers.unshift(formatArchiveFailureMessage(failures));
-    toast.show(leftovers.join("\n"), {
-      variant: failures.length ? "error" : "warning",
-      durationMs: 5000,
-    });
-  } else if (failures.length > 0) {
-    toast.error(formatArchiveFailureMessage(failures));
-  } else if (succeededCount > 0) {
-    toast.show(
-      succeededCount === 1
-        ? i18n.t("sidebar.workspace.toasts.archived")
-        : i18n.t("sidebar.workspace.toasts.archivedCount", { count: succeededCount }),
-      { variant: "success" },
-    );
-  }
-
-  return failures.length === 0;
+  const batch = await deps.archiveWithUndo({ entries: resolved.map(undoEntry), toast });
+  const changed = resolved.filter(
+    (item) =>
+      !item.force &&
+      batch.failures.some(
+        ({ workspace, error }) =>
+          workspace.serverId === item.entry.serverId &&
+          workspace.workspaceId === item.entry.workspaceId &&
+          error instanceof WorkspaceArchiveRejectedError &&
+          error.requiresConfirmation,
+      ),
+  );
+  if (!changed.length) return batch.failures.length === 0;
+  const confirmed = await deps.confirmRiskyBulkArchive({
+    totalCount: changed.length,
+    riskyWorkspaces: changed.map(({ entry }) => ({ workspaceName: entry.name, isDirty: true })),
+  });
+  if (!confirmed) return false;
+  const retried = await batch.archiveMore(
+    changed.map((item) => undoEntry({ ...item, force: true })),
+  );
+  return batch.failures.length === changed.length && retried.failures.length === 0;
 }

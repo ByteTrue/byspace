@@ -23,6 +23,33 @@ describe("workspace message schemas", () => {
     };
     expect(SessionOutboundMessageSchema.parse(message)).toEqual(message);
   });
+  test("parses workspace archive undo and canceled archive responses", () => {
+    const request = {
+      type: "workspace.archive.undo.request",
+      workspaceId: "workspace-1",
+      requestId: "undo-1",
+    };
+    const response = {
+      type: "workspace.archive.undo.response",
+      payload: { workspaceId: "workspace-1", requestId: "undo-1", accepted: true, error: null },
+    };
+    expect(SessionInboundMessageSchema.parse(request)).toEqual(request);
+    expect(SessionOutboundMessageSchema.parse(response)).toEqual(response);
+    const canceled = {
+      type: "archive_workspace_response",
+      payload: {
+        workspaceId: "workspace-1",
+        requestId: "archive-1",
+        archivedAt: null,
+        error: null,
+        requiresConfirmation: false,
+        directoryLeftBehind: null,
+        canceled: true,
+      },
+    };
+    expect(SessionOutboundMessageSchema.parse(canceled)).toEqual(canceled);
+  });
+
   test("parses mark-unread request and response", () => {
     expect(
       SessionInboundMessageSchema.parse({

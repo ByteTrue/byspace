@@ -10,6 +10,8 @@ import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-stor
 import {
   archiveWorkspaceOptimistically,
   archiveWorkspacesOptimistically,
+  beginOptimisticWorkspaceArchive,
+  undoWorkspaceArchiveOptimistically,
   type WorkspaceArchiveTarget,
 } from "@/workspace/workspace-archive";
 
@@ -104,6 +106,85 @@ afterEach(() => {
 });
 
 describe("archiveWorkspaceOptimistically", () => {
+  it("restores immediately on Undo and ignores the superseded archive result", async () => {
+    const archived = workspace();
+    getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [archived]);
+    const archiveReply = deferred<ArchiveWorkspacePayload>();
+    const undoReply = deferred<{ accepted: boolean; error: string | null }>();
+    const connection = {
+      archiveWorkspace: () => archiveReply.promise,
+      undoWorkspaceArchive: () => undoReply.promise,
+    };
+    const started = beginOptimisticWorkspaceArchive({ connection, workspace: target() });
+    expect(storedWorkspace(archived.id)).toBeUndefined();
+    const undo = undoWorkspaceArchiveOptimistically({
+      connection,
+      workspace: target(),
+      snapshot: started.snapshot,
+    });
+    expect(storedWorkspace(archived.id)).toEqual(archived);
+    archiveReply.resolve(archivePayload({ workspaceId: archived.id, error: "old rejection" }));
+    await expect(started.done).resolves.toEqual({ status: "canceled" });
+    undoReply.resolve({ accepted: true, error: null });
+    await undo;
+    expect(storedWorkspace(archived.id)).toEqual(archived);
+  });
+
+  it("suppresses a failed old Undo after a newer archive owns the workspace", async () => {
+    const archived = workspace();
+    getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [archived]);
+    const undoReply = deferred<{ accepted: boolean; error: string | null }>();
+    const connection = {
+      archiveWorkspace: async () => archivePayload({ workspaceId: archived.id }),
+      undoWorkspaceArchive: () => undoReply.promise,
+    };
+    const first = beginOptimisticWorkspaceArchive({ connection, workspace: target() });
+    await first.done;
+    const undo = undoWorkspaceArchiveOptimistically({
+      connection,
+      workspace: target(),
+      snapshot: first.snapshot,
+    });
+    const second = beginOptimisticWorkspaceArchive({ connection, workspace: target() });
+    await second.done;
+    undoReply.resolve({ accepted: false, error: "old Undo failed" });
+    await expect(undo).resolves.toBeUndefined();
+    expect(storedWorkspace(archived.id)).toBeUndefined();
+  });
+
+  it("restores a row when another client cancels the in-flight archive", async () => {
+    const archived = workspace();
+    getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [archived]);
+    const connection = {
+      archiveWorkspace: async () => ({
+        ...archivePayload({ workspaceId: archived.id }),
+        canceled: true,
+      }),
+    };
+    const started = beginOptimisticWorkspaceArchive({ connection, workspace: target() });
+    await expect(started.done).resolves.toEqual({ status: "canceled" });
+    expect(storedWorkspace(archived.id)).toEqual(archived);
+  });
+
+  it("hides an optimistic Undo again if the daemon rejects it", async () => {
+    const archived = workspace();
+    getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [archived]);
+    const connection = {
+      archiveWorkspace: async () => archivePayload({ workspaceId: archived.id }),
+      undoWorkspaceArchive: async () => ({ accepted: false, error: "Cannot restore" }),
+    };
+    const started = beginOptimisticWorkspaceArchive({ connection, workspace: target() });
+    await started.done;
+    await expect(
+      undoWorkspaceArchiveOptimistically({
+        connection,
+        workspace: target(),
+        snapshot: started.snapshot,
+      }),
+    ).rejects.toThrow("Cannot restore");
+    expect(storedWorkspace(archived.id)).toBeUndefined();
+  });
+
   it("hides the workspace and marks the archive pending while the daemon call runs", async () => {
     const archived = workspace();
     getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [archived]);

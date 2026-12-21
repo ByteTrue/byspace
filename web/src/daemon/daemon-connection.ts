@@ -2505,6 +2505,20 @@ export class DaemonConnection {
     });
   }
 
+  async undoWorkspaceArchive(
+    workspaceId: string,
+    requestId?: string,
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "workspace.archive.undo.response" }>["payload"]
+  > {
+    return this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "workspace.archive.undo.request", workspaceId },
+      responseType: "workspace.archive.undo.response",
+      timeout: ARCHIVE_WORKSPACE_TIMEOUT_MS,
+    });
+  }
+
   async fetchWorkspaceSetupStatus(
     workspaceId: string,
     requestId?: string,
