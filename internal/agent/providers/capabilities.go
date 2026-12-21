@@ -22,8 +22,11 @@ func CapabilitiesForConfig(provider string, config map[string]any, session Manag
 	if reporter, ok := session.(CapabilityReporter); ok {
 		return reporter.Capabilities()
 	}
-	protocol := ResolveProviderSpecWithConfig(provider, config).Protocol
-	return capabilitiesForProtocol(protocol)
+	spec, _, err := ProviderSpecForLaunch(provider, config)
+	if err != nil {
+		return sdk.AgentCapabilities{}
+	}
+	return capabilitiesForProtocol(spec.Protocol)
 }
 
 func capabilitiesForProtocol(protocol string) sdk.AgentCapabilities {
@@ -35,13 +38,16 @@ func capabilitiesForProtocol(protocol string) sdk.AgentCapabilities {
 	}
 	caps := defaultAgentCapabilities()
 	switch protocol {
-	case "claude-stream", "codex-rpc", "opencode-http", "omp-rpc", "msp":
+	case "claude-stream", "codex-rpc", "opencode-http", "msp":
 		caps.SupportsDynamicModes = true
 		caps.SupportsHistoryImport = true
 		caps.SupportsNativeSubagents = true
-	case "pi-rpc":
+	case "pi-rpc", "omp-rpc":
 		caps.SupportsHistoryImport = true
 		caps.SupportsNativeSubagents = true
+	case "mock-native":
+	default:
+		return sdk.AgentCapabilities{}
 	}
 	caps.SupportsSessionListing = caps.SupportsHistoryImport
 	caps.SupportsNativeArchive = protocol == "codex-rpc" || protocol == "opencode-http"

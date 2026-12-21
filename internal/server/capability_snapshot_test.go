@@ -300,6 +300,168 @@ func TestCapabilitySnapshotInvalidatedByLauncherReplacement(t *testing.T) {
 	}
 }
 
+func TestObservedEmptyCapabilitiesAndModesAreNotUnknown(t *testing.T) {
+	srv := &Server{store: store.New(t.TempDir())}
+	rec := store.AgentRecord{ID: "empty-observation", Provider: "claude", Cwd: t.TempDir()}
+	unknown := srv.agentCapabilities(rec, nil)
+	if !unknown.Capabilities.CanSelectModel || len(unknown.Modes) == 0 {
+		t.Fatal("native adapter defaults were not available before observation")
+	}
+	rec.CapabilitySnapshot = &sdk.CapabilitySnapshot{AdapterKey: unknown.AdapterKey, Modes: []sdk.ModeDefinition{}}
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := srv.store.GetAgent(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observed := srv.agentCapabilities(*stored, nil)
+	if observed.Capabilities != (sdk.AgentCapabilities{}) || len(observed.Modes) != 0 {
+		t.Fatalf("explicit empty observation was replaced by adapter defaults: %#v", observed)
+	}
+}
+
+func TestExplicitACPIdentityDoesNotUseNativePiCommand(t *testing.T) {
+	srv := &Server{piCommand: "unrelated-native-pi-one"}
+	rec := store.AgentRecord{Provider: "pi", Cwd: t.TempDir()}
+	config := map[string]any{"extends": "acp", "command": []any{"controlled-acp-peer"}}
+	env := []string{"PATH="}
+	first, err := srv.capabilityAdapterKey(rec, config, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.piCommand = "unrelated-native-pi-two"
+	second, err := srv.capabilityAdapterKey(rec, config, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first != second {
+		t.Fatal("explicit ACP identity inherited the native Pi override")
+	}
+}
+
+func TestMalformedPersistedCommandHasNoCapabilityPromises(t *testing.T) {
+	srv := &Server{store: store.New(t.TempDir())}
+	invalid := map[string]any{"command": []any{"not-launched", ""}}
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{"claude": invalid}}); err != nil {
+		t.Fatal(err)
+	}
+	rec := store.AgentRecord{Provider: "claude", CapabilitySnapshot: &sdk.CapabilitySnapshot{
+		Capabilities:       sdk.AgentCapabilities{CanSelectModel: true},
+		RewindConversation: true, Modes: []sdk.ModeDefinition{{ID: "stale", Label: "Stale"}},
+	}}
+	got := srv.agentCapabilities(rec, nil)
+	if got.Capabilities != (sdk.AgentCapabilities{}) || got.RewindConversation || got.RewindFiles || got.RewindBoth || len(got.Modes) != 0 {
+		t.Fatalf("malformed persisted command retained a capability promise: %#v", got)
+	}
+	if !rec.CapabilitySnapshot.Capabilities.CanSelectModel || len(rec.CapabilitySnapshot.Modes) != 1 {
+		t.Fatal("read mutated the stored observation")
+	}
+	if !reflect.DeepEqual(srv.providerConfigFor("claude"), invalid) {
+		t.Fatal("read silently discarded invalid configuration")
+	}
+}
+
+func TestCapabilitySnapshotBindsEnvironmentBeforeProviderStartup(t *testing.T) {
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	t.Setenv("CODEX_HOME", filepath.Join(t.TempDir(), "launch-settings"))
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), SkipProviderCatalogWarmup: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+		// The launch environment is already fixed. Later ambient edits belong to the next process.
+		t.Setenv("CODEX_HOME", filepath.Join(t.TempDir(), "next-settings"))
+		return &snapshotCapabilitySession{MockSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: cfg.Cwd}), caps: sdk.AgentCapabilities{CanSelectModel: true}}, nil
+	}
+	rec := store.AgentRecord{ID: "startup-environment", Provider: "fixture", Cwd: t.TempDir(), LastStatus: "idle"}
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	mp, err := srv.startOrGetPiAgent(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.syncPiPersistenceChecked(mp); err != nil {
+		t.Fatal(err)
+	}
+	persisted, err := srv.store.GetAgent(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.mu.Lock()
+	delete(srv.agents, rec.ID)
+	srv.mu.Unlock()
+	defer mp.session.Close()
+	if caps := srv.agentCapabilities(*persisted, nil); caps.Capabilities.CanSelectModel {
+		t.Fatal("startup observation was rebound to the next process's environment")
+	}
+}
+
+func TestCapabilitySnapshotTracksEffectiveLaunchEnvironment(t *testing.T) {
+	root := t.TempDir()
+	ambient, selected := filepath.Join(root, "ambient"), filepath.Join(root, "selected")
+	for _, dir := range []string{ambient, selected} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "capability-fixture.exe"), []byte("metadata-only fixture"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", ambient)
+	t.Setenv("PATHEXT", ".EXE")
+	srv := &Server{store: store.New(filepath.Join(root, "home"))}
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{
+		"fixture": map[string]any{"extends": "acp", "command": []any{"capability-fixture.exe"}, "enabled": false},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	rec := store.AgentRecord{Provider: "fixture", Cwd: root, Config: &store.AgentConfig{Env: map[string]string{"PATH": selected}}}
+	observed := srv.agentCapabilities(rec, nil)
+	observed.Capabilities.CanSelectModel = true
+	rec.CapabilitySnapshot = &observed
+	// A shadowed executable cannot invalidate the actual selected launch.
+	if err := os.WriteFile(filepath.Join(ambient, "capability-fixture.exe"), []byte("unselected replacement"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if !srv.agentCapabilities(rec, nil).Capabilities.CanSelectModel {
+		t.Fatal("shadowed ambient executable invalidated the selected runtime")
+	}
+	if err := os.WriteFile(filepath.Join(selected, "capability-fixture.exe"), []byte("selected replacement with another protocol"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if srv.agentCapabilities(rec, nil).Capabilities.CanSelectModel {
+		t.Fatal("selected executable replacement reused stale capabilities")
+	}
+}
+
+func TestCapabilitySnapshotInvalidatesChangedOrUnsetSettingsRoot(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CODEX_HOME", filepath.Join(root, "first-settings"))
+	srv := &Server{store: store.New(filepath.Join(root, "home"))}
+	rec := store.AgentRecord{Provider: "fixture", Cwd: root}
+	remember := func() {
+		rec.CapabilitySnapshot = nil
+		observed := srv.agentCapabilities(rec, nil)
+		observed.Capabilities.CanSelectModel = true
+		rec.CapabilitySnapshot = &observed
+	}
+	remember()
+	t.Setenv("CODEX_HOME", filepath.Join(root, "second-settings"))
+	if srv.agentCapabilities(rec, nil).Capabilities.CanSelectModel {
+		t.Fatal("changed settings root reused stale capabilities")
+	}
+	remember()
+	if err := os.Unsetenv("CODEX_HOME"); err != nil {
+		t.Fatal(err)
+	}
+	if srv.agentCapabilities(rec, nil).Capabilities.CanSelectModel {
+		t.Fatal("removed settings root reused stale capabilities")
+	}
+}
+
 func TestColdCapabilitySnapshotUsesConfiguredAdapter(t *testing.T) {
 	srv := &Server{store: store.New(t.TempDir())}
 	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{

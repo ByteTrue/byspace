@@ -3842,7 +3842,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	}
 
 	var cmdOverride string
-	if rec.Provider == "pi" || rec.Provider == "" {
+	if (rec.Provider == "pi" || rec.Provider == "") && spec.Protocol == "pi-rpc" {
 		cmdOverride = s.piCommand
 	}
 	// providerOptions is structured provider configuration (codex's sandbox_mode, approval_policy,
@@ -3856,6 +3856,10 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	}
 	if s.startProviderSession == nil {
 		return nil, errors.New("server was built without a provider launch seam")
+	}
+	launchCapabilityKey, err := s.capabilityAdapterKey(rec, providerConfig, providerEnv)
+	if err != nil {
+		return nil, err
 	}
 	sess, err := s.startProviderSession(providers.LaunchConfig{
 		Provider:         rec.Provider,
@@ -3914,7 +3918,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	}
 	// A resumed runtime replaces the prior observation only after its native identity is verified.
 	rec.CapabilitySnapshot = nil
-	observedCapabilities := s.agentCapabilities(rec, sess)
+	observedCapabilities := capabilitySnapshot(rec, providerConfig, sess, launchCapabilityKey)
 	rec.CapabilitySnapshot = &observedCapabilities
 
 	mp := &managedPi{

@@ -273,8 +273,9 @@ func TestProbeRejectsNonExecutable(t *testing.T) {
 // Windows keeps the caller's spelling (`Path`), so a lookup that only matches `PATH` appended a
 // second entry holding nothing but the directories added here — and the child resolved that one.
 func TestAppendStandardDirsExtendsTheInheritedEntry(t *testing.T) {
-	inherited := filepath.Join(t.TempDir(), "bin")
-	env := AppendStandardDirs([]string{"Path=" + inherited})
+	root := t.TempDir()
+	inherited := filepath.Join(root, "bin")
+	env := AppendStandardDirs([]string{"Path=" + inherited, "HOME=" + root, "USERPROFILE=" + root})
 	entries := 0
 	value := ""
 	for _, entry := range env {
@@ -289,7 +290,7 @@ func TestAppendStandardDirsExtendsTheInheritedEntry(t *testing.T) {
 	if !strings.Contains(value, inherited) {
 		t.Errorf("PATH = %q, want the inherited directory kept", value)
 	}
-	if len(StandardDirs()) > 0 && !strings.Contains(value, StandardDirs()[0]) {
+	if !strings.Contains(value, filepath.Join(root, ".pi", "agent", "bin")) {
 		t.Errorf("PATH = %q, want the standard directories appended", value)
 	}
 }

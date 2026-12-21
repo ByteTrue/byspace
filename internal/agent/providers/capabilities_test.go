@@ -31,6 +31,28 @@ func TestCapabilitiesForUsesAdapterDefaultsWithoutSession(t *testing.T) {
 	}
 }
 
+func TestCapabilitiesRejectUnknownProtocolAndMalformedCommands(t *testing.T) {
+	if got := capabilitiesForProtocol("future-native-protocol"); got != (sdk.AgentCapabilities{}) {
+		t.Fatalf("unknown protocol promised capabilities: %#v", got)
+	}
+	for _, command := range []any{[]any{}, []any{"not-launched", ""}, []any{"not-launched", nil}, 42} {
+		got := CapabilitiesForConfig("claude", map[string]any{"command": command}, nil)
+		if got != (sdk.AgentCapabilities{}) {
+			t.Fatalf("malformed command promised native capabilities: %#v", got)
+		}
+	}
+}
+
+func TestOMPCapabilitiesDoNotOfferLaunchOnlyModeControl(t *testing.T) {
+	session := &OMPManagedSession{}
+	if err := session.SetMode(t.Context(), "ask"); err == nil {
+		t.Fatal("OMP unexpectedly accepted a live approval mode change")
+	}
+	if caps := session.Capabilities(); caps.SupportsDynamicModes {
+		t.Fatalf("launch-only modes were exposed as live controls: %#v", caps)
+	}
+}
+
 func TestCapabilitiesFollowConfiguredAdapter(t *testing.T) {
 	for _, provider := range []string{"claude", "codex", "opencode", "omp", "muse", "pi"} {
 		t.Run(provider, func(t *testing.T) {

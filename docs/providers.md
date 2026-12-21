@@ -44,8 +44,9 @@ Agent reads never launch a provider to fill missing capabilities. Native aliases
 adapter; an explicit `extends: "acp"` replaces native support even when the ID is `claude` or `opencode`.
 Negotiated features stay unavailable until observed. A saved session observation preserves explicit
 negative flags and its mode inventory through unload, archive and browser-cache restore. It belongs
-to that provider configuration, launcher and daemon version, not to every session of the same provider;
-changing them invalidates it, and a resumed session replaces it with its newly negotiated contract.
+to that provider configuration, effective launch environment, launcher metadata and daemon version,
+not to every session of the same provider. Changing them invalidates it; a resumed session replaces
+it with its newly negotiated contract after its native persistence identity has been verified.
 
 ## What the daemon can send each provider
 
@@ -81,7 +82,8 @@ agent cannot rename itself through `env`.
 "refused" means the daemon fails the request instead of running the turn without it: a caller that
 asked for a JSON object and got prose would parse garbage.
 
-Claude changes mode through its `set_permission_mode` control; OMP approval modes require a restart.
+Claude changes mode through its `set_permission_mode` control. OMP approval modes are launch-only
+and are not offered as live controls.
 Codex, OpenCode and ACP apply modes through their native channels. Claude and Pi can switch models and
 supported thinking levels through their control channels. Wait for the provider to accept the change
 before saving it: a Claude gateway can reject a model during validation. Codex carries `plan_mode` and

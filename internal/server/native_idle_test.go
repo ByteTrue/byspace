@@ -20,11 +20,16 @@ func TestIdleNativePeer(t *testing.T) { idlenative.Run() }
 func TestIdleNativeCollectionAndRestore(t *testing.T) {
 	for _, protocol := range []string{"omp", "acp"} {
 		t.Run(protocol, func(t *testing.T) {
-			srv, clock := newIdleCleanupTestServer(t)
 			exe, args, env, control := idlenative.Launch(t, protocol)
 			providerID := "idle-native-" + protocol
+			providerConfig := map[string]any{"extends": protocol, "command": append([]string{exe}, args...)}
+			_, command, argv, err := providers.ProviderCommandForLaunch(providers.LaunchConfig{Provider: providerID, ProviderConfig: providerConfig})
+			if err != nil || command != exe || !reflect.DeepEqual(argv, append([]string{exe}, args...)) {
+				t.Fatalf("unsafe native fixture launcher: %q %v %v", command, argv, err)
+			}
+			srv, clock := newIdleCleanupTestServer(t)
 			config := srv.store.LoadDaemonConfig()
-			config["providers"].(map[string]any)[providerID] = map[string]any{"extends": protocol, "command": append([]string{exe}, args...)}
+			config["providers"].(map[string]any)[providerID] = providerConfig
 			if _, err := srv.store.SaveDaemonConfigChecked(config); err != nil {
 				t.Fatal(err)
 			}
@@ -66,6 +71,11 @@ func TestIdleNativeCollectionAndRestore(t *testing.T) {
 				t.Fatal(err)
 			}
 			sess := loaded.session
+			activeSnapshot := srv.buildAgentSnapshotPayload(loaded.recordSnapshot())
+			activeCapabilities := activeSnapshot["capabilities"].(map[string]any)
+			if activeCapabilities["supportsDynamicModes"] != false {
+				t.Fatalf("non-live mode control advertised: %#v", activeCapabilities)
+			}
 			assertNativeConversation(t, sess, []string{"remember the violet compass", "the compass points west"})
 			if protocol == "omp" {
 				state["hasPendingAsyncWork"] = true
@@ -101,9 +111,20 @@ func TestIdleNativeCollectionAndRestore(t *testing.T) {
 			if err != nil || stored == nil || !reflect.DeepEqual(stored.Persistence, rec.Persistence) {
 				t.Fatalf("persisted identity = %+v, %v; want %+v", stored, err, rec.Persistence)
 			}
+			if stored.CapabilitySnapshot == nil {
+				t.Fatal("native persistence discarded the observed capability snapshot")
+			}
 			clock.Advance(2 * time.Hour)
 			srv.idleCleanup.Sweep()
 			idleTestAssertRegistered(t, srv, rec.ID, false)
+			collected, err := srv.store.GetAgent(rec.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			collectedSnapshot := srv.buildAgentSnapshotPayload(*collected)
+			if !reflect.DeepEqual(collectedSnapshot["capabilities"], activeCapabilities) || !reflect.DeepEqual(collectedSnapshot["availableModes"], activeSnapshot["availableModes"]) {
+				t.Fatalf("collection changed the observed contract: %#v", collectedSnapshot)
+			}
 			restored, err := srv.loadAgent(rec.ID)
 			if err != nil {
 				t.Fatal(err)
