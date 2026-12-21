@@ -22,13 +22,13 @@ func (s *ACPSession) buildACPToolDetail(item sdk.TimelineItem) map[string]any {
 			path = value
 		}
 	}
-	if path == "" {
-		path = item.Name
-	}
 	text := acpToolText(metadata["content"])
 	terminal := s.acpToolTerminal(metadata)
 	switch kind {
 	case "read":
+		if path == "" {
+			path = item.Name
+		}
 		detail := map[string]any{"type": "read", "filePath": path}
 		if text == "" {
 			text = acpDetailString(output, "content", "text")
@@ -100,7 +100,7 @@ func (s *ACPSession) buildACPToolDetail(item sdk.TimelineItem) map[string]any {
 		}
 		return detail
 	case "edit", "delete":
-		detail := map[string]any{"type": "edit", "filePath": path}
+		detail := map[string]any{"type": "edit"}
 		for field, keys := range map[string][]string{"oldString": {"oldText", "oldString"}, "newString": {"newText", "newString"}} {
 			for _, key := range keys {
 				if value, ok := input[key].(string); ok {
@@ -113,6 +113,9 @@ func (s *ACPSession) buildACPToolDetail(item sdk.TimelineItem) map[string]any {
 		for _, raw := range content {
 			block, _ := raw.(map[string]any)
 			if block["type"] == "diff" {
+				if path == "" {
+					path = acpDetailString(block, "path")
+				}
 				if value, ok := block["oldText"].(string); ok {
 					detail["oldString"] = value
 				}
@@ -122,6 +125,10 @@ func (s *ACPSession) buildACPToolDetail(item sdk.TimelineItem) map[string]any {
 				break
 			}
 		}
+		if path == "" {
+			path = item.Name
+		}
+		detail["filePath"] = path
 		if kind == "delete" {
 			detail["newString"] = ""
 		}

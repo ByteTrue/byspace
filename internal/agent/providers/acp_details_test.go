@@ -214,6 +214,80 @@ func TestACPDetailsMergedEditApprovalAndContentOnlyTimeline(t *testing.T) {
 	}
 }
 
+func TestACPDetailsDiffPathReachesApprovalAndTimeline(t *testing.T) {
+	cases := []struct {
+		name      string
+		kind      string
+		input     map[string]any
+		locations []any
+		wantPath  string
+	}{
+		{name: "diff-only", kind: "edit", wantPath: "src/diff.go"},
+		{name: "delete-diff-only", kind: "delete", wantPath: "src/diff.go"},
+		{name: "input-before-diff", kind: "edit", input: map[string]any{"filePath": "src/input.go"}, wantPath: "src/input.go"},
+		{name: "location-before-input-and-diff", kind: "edit", input: map[string]any{"path": "src/input.go"}, locations: []any{map[string]any{"path": "src/location.go"}}, wantPath: "src/location.go"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			initial := map[string]any{"sessionUpdate": "tool_call", "toolCallId": "diff-path", "title": "Update the greeting", "kind": tc.kind, "status": "pending"}
+			if tc.input != nil {
+				initial["rawInput"] = tc.input
+			}
+			if tc.locations != nil {
+				initial["locations"] = tc.locations
+			}
+			s, ctx, events := startACPDetails(t, []acpDetailStep{
+				detailUpdate(initial),
+				detailUpdate(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "diff-path", "content": []any{map[string]any{"type": "diff", "path": "src/diff.go", "oldText": "hello", "newText": "hi"}}}),
+				{Message: map[string]any{"jsonrpc": "2.0", "id": 80, "method": "session/request_permission", "params": map[string]any{
+					"toolCall": map[string]any{"toolCallId": "diff-path"},
+					"options":  []any{map[string]any{"optionId": "apply", "name": "Apply change", "kind": "allow_once"}},
+				}}, WantResult: map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": "apply"}}},
+				detailUpdate(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "diff-path", "status": "completed"}),
+			})
+			want := map[string]any{"type": "edit", "filePath": tc.wantPath, "oldString": "hello", "newString": "hi"}
+			if tc.kind == "delete" {
+				want["newString"] = ""
+			}
+			request := detailWireMap(t, awaitACPDetailEvent(t, ctx, events, "permission_requested")["request"])
+			t.Run("approval", func(t *testing.T) {
+				requireACPDetail(t, request["detail"], want)
+			})
+			if err := s.RespondToPermission(request["id"].(string), map[string]any{"behavior": "allow", "selectedActionId": "apply"}); err != nil {
+				t.Fatal(err)
+			}
+			var last map[string]any
+			for {
+				event := awaitACPDetailEventAny(t, ctx, events)
+				if event["type"] == "byspace_stream_timeline" {
+					item := detailWireMap(t, event["item"])
+					if item["type"] == "tool_call" {
+						last = item
+					}
+				}
+				if event["type"] == "agent_end" {
+					break
+				}
+			}
+			if err := s.WaitForFinish(ctx); err != nil {
+				t.Fatal(err)
+			}
+			t.Run("stream-timeline", func(t *testing.T) {
+				requireACPDetail(t, last["detail"], want)
+			})
+			t.Run("retained-timeline", func(t *testing.T) {
+				for _, entry := range s.Timeline() {
+					if entry.Item.Type == "tool_call" {
+						requireACPDetail(t, entry.Item.Detail, want)
+						return
+					}
+				}
+				t.Fatal("no tool timeline item")
+			})
+		})
+	}
+}
+
 func TestACPDetailsResourcesReachApprovalAndMessagesWithoutBinaryData(t *testing.T) {
 	content := []any{
 		map[string]any{"type": "content", "content": map[string]any{"type": "resource_link", "uri": "file:///docs/guide.md", "title": "Guide"}},
