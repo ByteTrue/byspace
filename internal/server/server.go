@@ -1731,13 +1731,16 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		if modeErr != nil {
 			modeError = modeErr.Error()
 		}
-		_ = sendSessionMsg(ctx, sink, "list_provider_modes_response", map[string]any{
+		payload := map[string]any{
 			"requestId": base.RequestID,
 			"provider":  prov,
-			"modes":     modes,
 			"error":     modeError,
 			"fetchedAt": now,
-		})
+		}
+		if modeErr == nil {
+			payload["modes"] = modes
+		}
+		_ = sendSessionMsg(ctx, sink, "list_provider_modes_response", payload)
 
 	case "list_provider_features_request":
 		var req struct {
@@ -4863,7 +4866,7 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 	rewindCaps := rewindCapabilitiesForSession(rec.Provider, session)
 	caps := providers.CapabilitiesFor(rec.Provider, session)
 
-	availableModes, _ := s.providerModes(rec.Provider, rec.Cwd)
+	availableModes, _ := s.providerModes(rec.Provider, rec.Cwd, session)
 	if availableModes == nil {
 		availableModes = []providers.ModeDefinition{}
 	}

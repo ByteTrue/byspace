@@ -12,9 +12,9 @@ import (
 
 var errModeInventoryUnknown = errors.New("mode inventory is not available")
 
-// Mode reads never discover providers. In particular, snapshots must not launch a CLI.
-// Dynamic inventories belong to exactly one checkout, including the host scope.
-func (s *Server) providerModes(provider, cwd string) ([]providers.ModeDefinition, error) {
+// Mode reads never discover providers. A live session owns its negotiated inventory;
+// otherwise dynamic modes belong to exactly one cached checkout, including the host scope.
+func (s *Server) providerModes(provider, cwd string, session providers.ManagedSession) ([]providers.ModeDefinition, error) {
 	config := s.providerConfigFor(provider)
 	if !providers.IsKnownProvider(provider) && config == nil {
 		return nil, fmt.Errorf("unknown provider %q", provider)
@@ -22,6 +22,9 @@ func (s *Server) providerModes(provider, cwd string) ([]providers.ModeDefinition
 	spec := providers.ResolveProviderSpecWithConfig(provider, config)
 	if !providers.HasDynamicModes(spec) {
 		return spec.Modes, nil
+	}
+	if reporter, ok := session.(providers.ModeReporter); ok {
+		return providers.DecorateModes(reporter.AvailableModes(), spec.Modes), nil
 	}
 	catalog := s.cachedProviderCatalog(cwd)
 	if catalog == nil {
@@ -59,7 +62,7 @@ func (s *Server) providerModes(provider, cwd string) ([]providers.ModeDefinition
 
 // Only an intentional mode listing or launch may request discovery, and only for its provider.
 func (s *Server) readyProviderModes(ctx context.Context, provider, cwd string) ([]providers.ModeDefinition, error) {
-	modes, err := s.providerModes(provider, cwd)
+	modes, err := s.providerModes(provider, cwd, nil)
 	if !errors.Is(err, errModeInventoryUnknown) {
 		return modes, err
 	}
@@ -67,7 +70,7 @@ func (s *Server) readyProviderModes(ctx context.Context, provider, cwd string) (
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return s.providerModes(provider, cwd)
+	return s.providerModes(provider, cwd, nil)
 }
 
 func (s *Server) resolveAgentMode(ctx context.Context, provider, cwd string, requested, callerID *string, unattended bool) (*string, error) {
@@ -90,7 +93,13 @@ func (s *Server) resolveAgentMode(ctx context.Context, provider, cwd string, req
 			parent.ModeID = record.Config.ModeID
 		}
 		// Never probe a caller while deciding whether it may inherit unattended authority.
-		parentModes, _ = s.providerModes(record.Provider, record.Cwd)
+		var parentSession providers.ManagedSession
+		s.mu.Lock()
+		if current := s.agents[record.ID]; current != nil {
+			parentSession = current.session
+		}
+		s.mu.Unlock()
+		parentModes, _ = s.providerModes(record.Provider, record.Cwd, parentSession)
 		parent.Unattended = modeIsUnattended(parentModes, parent.ModeID)
 		input.Parent = parent
 	}

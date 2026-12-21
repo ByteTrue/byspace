@@ -457,8 +457,8 @@ survive.
 Mode inventories use the configured adapter and the exact workspace scope. Never borrow a host or
 another workspace's ACP/OpenCode modes, even for the same provider ID. An undiscovered inventory is
 unknown; a successful empty inventory is modeless. Mode listing and launch validation may discover
-that provider, but Agent snapshots and caller classification are cache-only. This keeps ordinary
-reads from starting provider processes. Agent profiles do not grant a constrained caller more
+that provider, but Agent snapshots and caller classification read only existing sessions or cached
+inventories. This keeps ordinary reads from starting provider processes. Agent profiles do not grant a constrained caller more
 permissive or unattended modes.
 
 ## The slash-command palette

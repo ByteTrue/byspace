@@ -25,7 +25,7 @@ type ProviderCatalog struct {
 // FetchACPProviderCatalog starts a disposable ACP session and snapshots its negotiated catalogs.
 func FetchACPProviderCatalog(ctx context.Context, providerID string, providerConfig map[string]any, cwd string) (ProviderCatalog, error) {
 	if providerID == "hoplite" && strings.TrimSpace(cwd) == "" {
-		return ProviderCatalog{ModelsProvided: true, ModesProvided: true}, nil
+		return ProviderCatalog{Models: []sdk.CatalogModel{}, Modes: []ModeDefinition{}, ModelsProvided: true, ModesProvided: true}, nil
 	}
 	if cwd == "" {
 		home, err := os.UserHomeDir()
@@ -118,6 +118,9 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 			catalog.Error = "Cursor model catalog returned no models. Check that the Cursor CLI is installed and signed in."
 		}
 	}
+	if isAntigravity(providerID) {
+		catalog.Modes = agyModes(catalog.Modes)
+	}
 	if providerID == "goose" {
 		catalog = session.gooseCatalog(ctx, catalog)
 	}
@@ -172,7 +175,7 @@ func mapCursorACPModels(entries []any, defaultModelID string) []sdk.CatalogModel
 
 func acpFeaturesForProvider(providerID string, options []any) []FeatureDefinition {
 	features := []FeatureDefinition{}
-	if providerID != "copilot" && providerID != "cursor" && providerID != "hermes" {
+	if providerID != "copilot" && providerID != "cursor" && providerID != "hermes" && !isAntigravity(providerID) {
 		features = append(features, FeatureDefinition{
 			ID: acpAutoAcceptFeatureID, Label: "Auto Accept",
 			Description: "Automatically approves ACP permission prompts.", Kind: "toggle", DefaultValue: false,

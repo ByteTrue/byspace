@@ -10,6 +10,8 @@ import { useProviderConfigActions } from "./internal/provider-config";
 import { ProviderNotice } from "./internal/provider-notice";
 import { CatalogAddedTag, CatalogAddingIndicator, ProviderRow } from "./internal/provider-row";
 import { OVERLAY_SHEET_FRAME, type ProviderSheetFrame } from "./internal/sheet-frame";
+import { Button } from "@/ui/button";
+import { ExternalLink } from "lucide-react";
 import { rankProviderCatalog } from "@/settings/provider-catalog-search";
 
 function CatalogProviderRowItem({
@@ -46,23 +48,55 @@ function CatalogProviderRowItem({
   }, [entry, onSelect]);
 
   return (
-    <ProviderRow
-      serverId={serverId}
-      provider={entry.id}
-      label={entry.title}
-      hint={hint}
-      muted={added}
-      link={!added && !adding}
-      right={right}
-      disabled={disabled}
-      onPress={handlePress}
-      accessibilityLabel={
-        added
-          ? t("settings.providers.providerDetails", { name: entry.title })
-          : t("providerCatalog.actions.addProvider", { provider: entry.title })
-      }
-      testID={`catalog-provider-${entry.id}`}
-    />
+    <div>
+      <ProviderRow
+        serverId={serverId}
+        provider={entry.id}
+        label={entry.title}
+        hint={hint}
+        muted={added}
+        link={!added && !adding}
+        right={right}
+        disabled={disabled}
+        onPress={handlePress}
+        accessibilityLabel={
+          added
+            ? t("settings.providers.providerDetails", { name: entry.title })
+            : t("providerCatalog.actions.addProvider", { provider: entry.title })
+        }
+        testID={`catalog-provider-${entry.id}`}
+      />
+      <div className="flex flex-wrap gap-2 px-4 pb-2">
+        <Button variant="link" size="xs" asChild>
+          <a
+            href={entry.installLink}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={t("settings.providers.catalog.installInstructionsFor", {
+              provider: entry.title,
+            })}
+          >
+            {t("settings.providers.catalog.installInstructions")}
+            <ExternalLink data-icon="inline-end" />
+          </a>
+        </Button>
+        {entry.updateLink ? (
+          <Button variant="link" size="xs" asChild>
+            <a
+              href={entry.updateLink}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={t("settings.providers.catalog.updateInstructionsFor", {
+                provider: entry.title,
+              })}
+            >
+              {t("settings.providers.catalog.updateInstructions")}
+              <ExternalLink data-icon="inline-end" />
+            </a>
+          </Button>
+        ) : null}
+      </div>
+    </div>
   );
 }
 

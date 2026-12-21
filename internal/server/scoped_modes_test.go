@@ -202,6 +202,66 @@ func TestScopedModesConstrainedCallerCannotElevateThroughProfile(t *testing.T) {
 	}
 }
 
+func TestScopedModesOptionalProfilesAndLiveCatalog(t *testing.T) {
+	script, err := filepath.Abs("../../web/e2e/fixtures/optional-provider-workflows.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		provider, mode, other string
+		modeCount             int
+	}{
+		{"hermes", "full-access", "ask", 4},
+		{"mistral-vibe", "auto-approve", "ask", 4},
+		{"fx", "", "", 0},
+		{"hoplite", "", "", 0},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			srv := newAgentCreateTestServer(t)
+			cwd := t.TempDir()
+			config := map[string]any{"extends": "acp", "command": []any{"node", script, tc.provider, filepath.Join(cwd, "native.jsonl")}}
+			srv.store.SaveDaemonConfig(map[string]any{
+				"providers":     map[string]any{tc.provider: config},
+				"agentProfiles": map[string]any{"Native": map[string]any{"provider": tc.provider, "modeId": tc.mode}},
+			})
+			for _, profile := range []bool{false, true} {
+				req := map[string]any{"config": map[string]any{"provider": tc.provider, "cwd": cwd}}
+				if tc.mode != "" {
+					req["config"].(map[string]any)["modeId"] = tc.mode
+				}
+				if profile {
+					req = map[string]any{"agentProfile": "Native", "config": map[string]any{"cwd": cwd}}
+				}
+				rec := createTestAgent(t, srv, req)
+				payload := srv.buildAgentSnapshotPayload(rec)
+				modes := payload["availableModes"].([]providers.ModeDefinition)
+				if len(modes) != tc.modeCount {
+					t.Fatalf("live modes = %+v", modes)
+				}
+				if tc.mode != "" {
+					if rec.Config.ModeID == nil || *rec.Config.ModeID != tc.mode {
+						t.Fatalf("profile=%v config=%+v", profile, rec.Config)
+					}
+					sink := &recordingSink{}
+					srv.handleSetAgentMode(t.Context(), sink, request(t, map[string]any{"agentId": rec.ID, "modeId": tc.other}))
+					if got := responsePayload(t, sink); got["accepted"] != true {
+						t.Fatalf("live mode = %+v", got)
+					}
+				}
+			}
+			// Explicit empty inventories reject the generic ACP placeholder rather than treating it as unknown.
+			if tc.modeCount == 0 {
+				sink := &recordingSink{}
+				srv.handleCreateAgent(t.Context(), sink, request(t, map[string]any{"launchSelection": map[string]any{"provider": tc.provider, "modeId": "agent"}, "config": map[string]any{"cwd": cwd}}))
+				response := lastSessionPayload[struct{ Status, Error string }](t, sink, "status")
+				if response.Status != "agent_create_failed" || !strings.Contains(response.Error, "(none)") {
+					t.Fatalf("modeless profile validation = %+v", response)
+				}
+			}
+		})
+	}
+}
+
 func TestScopedModesReadsDoNotDiscoverAndInvalidationDropsInventory(t *testing.T) {
 	srv := scopedACPServer(t)
 	a, b := t.TempDir(), t.TempDir()
@@ -223,5 +283,14 @@ func TestScopedModesReadsDoNotDiscoverAndInvalidationDropsInventory(t *testing.T
 	response := lastSessionPayload[struct{ Status, Error string }](t, sink, "status")
 	if response.Status != "agent_create_failed" || !strings.Contains(response.Error, "fixture catalog refused") {
 		t.Fatalf("native error = %+v", response)
+	}
+	listSink := &recordingSink{}
+	srv.handleSessionMessage(t.Context(), listSink, request(t, map[string]any{"type": "list_provider_modes_request", "provider": "scoped-acp", "cwd": a}))
+	listed := lastSessionPayload[map[string]any](t, listSink, "list_provider_modes_response")
+	if message, ok := listed["error"].(string); !ok || !strings.Contains(message, "fixture catalog refused") {
+		t.Fatalf("lost list error: %+v", listed)
+	}
+	if _, present := listed["modes"]; present {
+		t.Fatalf("unknown modes must be omitted, not an empty or null inventory: %+v", listed)
 	}
 }
