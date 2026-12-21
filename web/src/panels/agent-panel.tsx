@@ -7,6 +7,7 @@ import { ChiefMissionPanel } from "@/chief/chief-mission-panel";
 import { isHomeWorkspace } from "@/chief/home-workspace";
 import { Alert, AlertAction, AlertDescription } from "@/ui/alert";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
 import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { TFunction } from "i18next";
@@ -52,6 +53,7 @@ import { useAgentAttentionClear } from "@/panels/use-agent-attention-clear";
 import { useAgentInputDraft, type AgentInputDraft } from "@/composer/draft/input-draft";
 import {
   type AgentScreenAgent,
+  type AgentScreenCatchUpUi,
   type AgentScreenContinuity,
   type AgentScreenMissingState,
   type AgentScreenViewState,
@@ -215,6 +217,19 @@ function buildChatAgentFromState(
   };
 }
 
+function AgentLoadingStatus() {
+  const { t } = useTranslation();
+  return (
+    <div
+      role="status"
+      className="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-muted-foreground"
+    >
+      <Spinner aria-hidden="true" className="size-8" />
+      {t("common.states.loading")}
+    </div>
+  );
+}
+
 function AgentLoadErrorView({ message, onRetry }: { message: string; onRetry: () => void }) {
   const { t } = useTranslation();
   return (
@@ -263,9 +278,7 @@ function renderChatAgentNonReadyView(args: {
   if (viewState.tag === "boot" || !effectiveAgent) {
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-background" data-testid="agent-loading">
-        <div className="flex flex-1 flex-col items-center justify-center">
-          <Spinner className="size-8 text-muted-foreground" />
-        </div>
+        <AgentLoadingStatus />
       </div>
     );
   }
@@ -752,9 +765,7 @@ function AgentPanelBody({
   if (!agent) {
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-background" data-testid="agent-loading">
-        <div className="flex flex-1 flex-col items-center justify-center">
-          <Spinner className="size-8 text-muted-foreground" />
-        </div>
+        <AgentLoadingStatus />
       </div>
     );
   }
@@ -1183,10 +1194,8 @@ function ChatAgentContent({
   invariant(effectiveAgent, "effectiveAgent is defined when the non-ready view is absent");
   const agentCwd = agentState.cwd;
   invariant(agentCwd, "agent cwd is defined when agent content is ready");
-  const showHistorySyncOverlay =
-    viewState.tag === "ready" &&
-    viewState.sync.status === "catching_up" &&
-    viewState.sync.ui === "overlay";
+  const historySyncUi =
+    viewState.tag === "ready" && viewState.sync.status === "catching_up" ? viewState.sync.ui : null;
   const showHistorySyncError = viewState.tag === "ready" && viewState.sync.status === "sync_error";
   const isRetryingHistorySync =
     viewState.tag === "ready" &&
@@ -1209,7 +1218,7 @@ function ChatAgentContent({
       handleComposerHeightChange={handleComposerHeightChange}
       handleMessageSent={handleMessageSent}
       handleRewindComplete={handleRewindComplete}
-      showHistorySyncOverlay={showHistorySyncOverlay}
+      historySyncUi={historySyncUi}
       showHistorySyncError={showHistorySyncError}
       isRetryingHistorySync={isRetryingHistorySync}
       cwd={agentCwd}
@@ -1236,7 +1245,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   handleComposerHeightChange,
   handleMessageSent,
   handleRewindComplete,
-  showHistorySyncOverlay,
+  historySyncUi,
   showHistorySyncError,
   isRetryingHistorySync,
   retryTimelineSync,
@@ -1259,7 +1268,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   handleComposerHeightChange: (height: number) => void;
   handleMessageSent: () => void;
   handleRewindComplete: () => void;
-  showHistorySyncOverlay: boolean;
+  historySyncUi: AgentScreenCatchUpUi | null;
   showHistorySyncError: boolean;
   isRetryingHistorySync: boolean;
   retryTimelineSync: () => void;
@@ -1406,6 +1415,17 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
           onScrollToBottomVisibilityChange={setShowScrollToBottom}
         />
       </RenderProfile>
+      {isPaneVisible && historySyncUi === "indicator" ? (
+        <Badge
+          variant="secondary"
+          role="status"
+          data-testid="agent-timeline-loading"
+          className="pointer-events-none absolute top-2 left-1/2 z-20 -translate-x-1/2 shadow-sm"
+        >
+          <Spinner aria-hidden="true" />
+          {t("common.states.loading")}
+        </Badge>
+      ) : null}
       {hasActiveComposer ? (
         <AgentTracks
           serverId={serverId}
@@ -1458,12 +1478,12 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
 
           {composerSection}
 
-          {showHistorySyncOverlay ? (
+          {historySyncUi === "overlay" ? (
             <div
               className="absolute inset-0 z-40 flex items-center justify-center bg-background"
               data-testid="agent-history-overlay"
             >
-              <Spinner className="size-8 text-muted-foreground" />
+              <AgentLoadingStatus />
             </div>
           ) : null}
         </DockedChatSurface>
