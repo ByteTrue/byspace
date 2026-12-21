@@ -102,6 +102,14 @@ func TestGooseLaunchAppliesQualifiedDraftModel(t *testing.T) {
 	}
 }
 
+func TestGooseBackendAcknowledgementCanClearCurrentModel(t *testing.T) {
+	session := startGooseFixture(t, "goose", "clear-model")
+	selected, err := session.SetModel(t.Context(), "goose", "gateway/vendor/nested/model")
+	if err != nil || selected == nil || selected.ID != "gateway/vendor/nested/model" {
+		t.Fatalf("backend with no current model = %#v, error = %v", selected, err)
+	}
+}
+
 func TestGooseNotificationAcknowledgesBackendAndModel(t *testing.T) {
 	session := startGooseFixture(t, "goose", "notify")
 	selected, err := session.SetModel(t.Context(), "goose", "gateway/vendor/nested/model")
@@ -263,6 +271,9 @@ func TestGooseACPFixture(t *testing.T) {
 			}
 			if id == "provider" {
 				backend = value
+				if behavior == "clear-model" {
+					model = ""
+				}
 			} else if id == "model" {
 				model = value
 			}

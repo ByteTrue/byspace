@@ -1186,9 +1186,11 @@ func (s *ACPSession) recordNegotiatedSelectionLocked(kind, value string) {
 func (s *ACPSession) applyNegotiatedConfigOptionsLocked(options []any) []map[string]any {
 	s.configOptions = options
 	var events []map[string]any
-	model := acpOption(options, "model").current
-	// Config selectors can supersede a deprecated native model inventory.
-	if model != "" {
+	modelOption := acpOption(options, "model")
+	model := modelOption.current
+	// Config selectors can supersede a deprecated native model inventory. Goose can clear
+	// the current model when a newly selected backend has not picked one yet.
+	if model != "" || s.provider == "goose" && modelOption.id != "" {
 		s.model = model
 		s.recordNegotiatedSelectionLocked("model", model)
 		events = append(events, map[string]any{"type": "model_changed", "provider": s.provider, "modelId": s.gooseModelIDLocked(model)})
