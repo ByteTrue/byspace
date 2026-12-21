@@ -150,6 +150,14 @@ export interface AgentCapabilityFlags {
   supportsRewindConversation: boolean;
   supportsRewindFiles: boolean;
   supportsRewindBoth: boolean;
+  canCancel?: boolean;
+  canSelectModel?: boolean;
+  canSelectThinking?: boolean;
+  supportsImages?: boolean;
+  supportsAttachments?: boolean;
+  supportsNativeArchive?: boolean;
+  supportsHistoryImport?: boolean;
+  supportsNativeSubagents?: boolean;
 }
 
 export interface AgentPersistenceHandle {

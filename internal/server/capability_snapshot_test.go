@@ -1,0 +1,239 @@
+package server
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ByteTrue/byspace/internal/agent/providers"
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/store"
+)
+
+type snapshotCapabilitySession struct {
+	*providers.MockSession
+	caps sdk.AgentCapabilities
+}
+
+func (s *snapshotCapabilitySession) Capabilities() sdk.AgentCapabilities { return s.caps }
+
+func TestAgentCapabilitySnapshotSurvivesUnloadAndRestore(t *testing.T) {
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	t.Setenv("GH_CONFIG_DIR", t.TempDir())
+	for _, key := range []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"} {
+		t.Setenv(key, "")
+	}
+	home := t.TempDir()
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: home, SkipProviderCatalogWarmup: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	// The launch boundary is controlled in-process: no provider binary or catalog is contacted.
+	srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+		return &snapshotCapabilitySession{MockSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: cfg.Cwd}), caps: sdk.AgentCapabilities{SupportsStreaming: true, CanCancel: true}}, nil
+	}
+	rec := store.AgentRecord{ID: "capability-restore", Provider: "snapshot-fixture", Cwd: t.TempDir(), LastStatus: "idle"}
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	mp, err := srv.startOrGetPiAgent(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active := srv.buildAgentSnapshotPayload(mp.recordSnapshot())["capabilities"]
+	if err := srv.syncPiPersistenceChecked(mp); err != nil {
+		t.Fatal(err)
+	}
+	persisted, err := store.New(home).GetAgent(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.mu.Lock()
+	delete(srv.agents, rec.ID)
+	srv.mu.Unlock()
+	defer mp.session.Close()
+	restored := srv.buildAgentSnapshotPayload(*persisted)["capabilities"]
+	if !reflect.DeepEqual(active, restored) {
+		t.Fatalf("restored=%#v active=%#v", restored, active)
+	}
+	caps := restored.(map[string]any)
+	if caps["canSelectModel"] != false || caps["supportsSessionPersistence"] != false {
+		t.Fatalf("explicit negatives lost: %#v", caps)
+	}
+	archived := "2026-01-01T00:00:00Z"
+	persisted.ArchivedAt = &archived
+	if got := srv.buildAgentSnapshotPayload(*persisted)["capabilities"]; !reflect.DeepEqual(got, active) {
+		t.Fatalf("archive changed support: %#v", got)
+	}
+	// Changing a configured adapter invalidates the observation, without launching it.
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{
+		rec.Provider: map[string]any{"extends": "acp", "command": []any{"not-launched"}, "enabled": false},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	changed := srv.buildAgentSnapshotPayload(*persisted)["capabilities"].(map[string]any)
+	if changed["supportsRewindConversation"] != false {
+		t.Fatalf("stale rewind observation reused: %#v", changed)
+	}
+	persisted.Provider = "new-provider"
+	if changed := srv.buildAgentSnapshotPayload(*persisted)["capabilities"].(map[string]any); changed["supportsRewindConversation"] != false {
+		t.Fatalf("switched provider inherited old support: %#v", changed)
+	}
+}
+
+func TestNegotiatedCapabilityWireRoundTrip(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is required for the controlled ACP peer")
+	}
+	node, err = filepath.Abs(node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture, err := filepath.Abs("../agent/providers/testdata/capability-snapshots.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(fixture); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	for _, key := range []string{"GH_CONFIG_DIR", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR", "XDG_CONFIG_HOME", "OPENCODE_CONFIG_DIR", "MUSE_CONFIG_DIR", "OMP_CONFIG_DIR"} {
+		dir := filepath.Join(root, key)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(key, dir)
+	}
+	for _, key := range []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"} {
+		t.Setenv(key, "")
+	}
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	log := filepath.Join(root, "requests.jsonl")
+	t.Setenv("CAPABILITY_FIXTURE_LOG", log)
+	config := map[string]any{"extends": "acp", "command": []any{node, fixture}}
+	// Verify the effective argv before either saving configuration or constructing a server.
+	spec, command, args := providers.ProviderCommandForLaunch(providers.LaunchConfig{Provider: "claude", ProviderConfig: config})
+	if spec.Protocol != "acp" || command != node || !slices.Equal(args, []string{node, fixture}) {
+		t.Fatalf("unsafe fixture launch: %s %q %v", spec.Protocol, command, args)
+	}
+	home := filepath.Join(root, "home")
+	if _, err := store.New(home).SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{"claude": config}}); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: home, SkipProviderCatalogWarmup: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	rec := store.AgentRecord{ID: "negotiated", Provider: "claude", Cwd: root, LastStatus: "idle"}
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	cold := srv.buildAgentSnapshotPayload(rec)["capabilities"].(map[string]any)
+	if cold["canSelectModel"] != false || cold["supportsRewindConversation"] != false {
+		t.Fatalf("cold ACP promises native controls: %#v", cold)
+	}
+	if _, err := os.Stat(log); !os.IsNotExist(err) {
+		t.Fatalf("snapshot launched a peer: %v", err)
+	}
+	mp, err := srv.startOrGetPiAgent(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	active := srv.buildAgentSnapshotPayload(mp.recordSnapshot())
+	caps := active["capabilities"].(map[string]any)
+	for _, flag := range []string{"canSelectModel", "canSelectThinking", "supportsDynamicModes", "supportsSessionListing", "supportsHistoryImport"} {
+		if caps[flag] != true {
+			t.Fatalf("negotiated %s missing: %#v", flag, caps)
+		}
+	}
+	if caps["supportsRewindBoth"] != false || caps["supportsImages"] != false {
+		t.Fatalf("unsupported capability advertised: %#v", caps)
+	}
+	if len(active["availableModes"].([]providers.ModeDefinition)) != 2 {
+		t.Fatalf("modes = %#v", active["availableModes"])
+	}
+	if _, err := mp.session.SetModel(ctx, "claude", "fixture-b"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mp.session.SetThinkingLevel(ctx, "high"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mp.session.Prompt(ctx, "first prompt", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitForCondition(t, 5*time.Second, func() bool { return mp.session.Status() == "idle" }, "first controlled prompt settles")
+	if err := srv.syncPiPersistenceChecked(mp); err != nil {
+		t.Fatal(err)
+	}
+	persisted, err := srv.store.GetAgent(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.mu.Lock()
+	delete(srv.agents, rec.ID)
+	srv.mu.Unlock()
+	if err := mp.session.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		unloaded := srv.buildAgentSnapshotPayload(*persisted)
+		if !reflect.DeepEqual(caps, unloaded["capabilities"]) || !reflect.DeepEqual(active["availableModes"], unloaded["availableModes"]) {
+			t.Fatalf("unloaded contract changed: %#v", unloaded)
+		}
+	}
+	after, _ := os.ReadFile(log)
+	if string(after) != string(before) {
+		t.Fatal("unloaded snapshot contacted a provider")
+	}
+	resumed, err := srv.startOrGetPiAgent(*persisted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := resumed.session.Prompt(ctx, "next prompt", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitForCondition(t, 5*time.Second, func() bool {
+		requests, _ := os.ReadFile(log)
+		return strings.Contains(string(requests), "next prompt")
+	}, "resumed peer receives the next prompt")
+	requests, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(requests), `"method":"session/load"`) || !strings.Contains(string(requests), "next prompt") {
+		t.Fatalf("missing native resume or next prompt: %s", requests)
+	}
+}
+
+func TestColdCapabilitySnapshotUsesConfiguredAdapter(t *testing.T) {
+	srv := &Server{store: store.New(t.TempDir())}
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{
+		"fixture-claude": map[string]any{"extends": "claude", "enabled": false},
+		"claude":         map[string]any{"extends": "acp", "enabled": false},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	caps := srv.buildAgentSnapshotPayload(store.AgentRecord{Provider: "fixture-claude"})["capabilities"].(map[string]any)
+	if caps["supportsRewindConversation"] != true || caps["supportsNativeSubagents"] != true {
+		t.Fatalf("native alias lost capabilities: %#v", caps)
+	}
+	caps = srv.buildAgentSnapshotPayload(store.AgentRecord{Provider: "claude"})["capabilities"].(map[string]any)
+	if caps["supportsRewindConversation"] != false || caps["supportsRewindBoth"] != false || caps["canSelectModel"] != false {
+		t.Fatalf("ACP inherited native capabilities: %#v", caps)
+	}
+}

@@ -1786,6 +1786,26 @@ func (s *ACPSession) WaitForFinish(ctx context.Context) error {
 	}
 }
 
+// AvailableModes is the session's negotiated inventory, not a catalog probe.
+func (s *ACPSession) AvailableModes() []ModeDefinition {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	modes := append([]ModeDefinition{}, s.nativeModes...)
+	if len(modes) == 0 {
+		modes = append(modes, acpOption(s.configOptions, "mode").choices...)
+	}
+	if s.provider == "hermes" {
+		modes = s.hermesModesLocked()
+	}
+	if s.provider == "mistral-vibe" {
+		decorateVibeModes(modes)
+	}
+	if isAntigravity(s.provider) {
+		modes = agyModes(modes)
+	}
+	return modes
+}
+
 func (s *ACPSession) Capabilities() sdk.AgentCapabilities {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1795,12 +1815,16 @@ func (s *ACPSession) Capabilities() sdk.AgentCapabilities {
 	if s.provider == "mistral-vibe" {
 		thinkingConfig = len(s.vibeThinkingLocked()) > 0
 	}
+	_, resumeErr := acpResumeMethod(s.agentCapabilities)
+	sessionCapabilities, _ := s.agentCapabilities["sessionCapabilities"].(map[string]any)
+	canLoad, _ := s.agentCapabilities["loadSession"].(bool)
+	canList := sessionCapabilities["list"] != nil && sessionCapabilities["list"] != false
 	return sdk.AgentCapabilities{
-		SupportsStreaming: true, SupportsSessionPersistence: true, SupportsDynamicModes: len(s.nativeModes) > 0 || modeConfig,
+		SupportsStreaming: true, SupportsSessionPersistence: resumeErr == nil, SupportsDynamicModes: len(s.nativeModes) > 0 || modeConfig,
 		SupportsMcpServers: true, SupportsReasoningStream: true, SupportsToolInvocations: true,
 		CanCancel: true, CanSelectModel: modelConfig, CanSelectThinking: thinkingConfig,
 		SupportsImages: acpSupportsImages(s.agentCapabilities), SupportsAttachments: true,
-		SupportsNativeSubagents: s.agy != nil,
+		SupportsNativeSubagents: s.agy != nil, SupportsHistoryImport: canList && canLoad, SupportsSessionListing: canList,
 	}
 }
 

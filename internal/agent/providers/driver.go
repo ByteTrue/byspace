@@ -51,15 +51,7 @@ type ManagedSession interface {
 }
 
 // ModeDefinition describes a selectable provider mode (e.g. plan, default, auto, build).
-type ModeDefinition struct {
-	ID             string `json:"id"`
-	Label          string `json:"label"`
-	Description    string `json:"description,omitempty"`
-	Icon           string `json:"icon,omitempty"`
-	ColorTier      string `json:"colorTier,omitempty"`
-	PermissionTier string `json:"permissionTier,omitempty"`
-	IsUnattended   bool   `json:"isUnattended,omitempty"`
-}
+type ModeDefinition = sdk.ModeDefinition
 
 // FeatureDefinition describes a provider toggle/select feature.
 type FeatureDefinition struct {

@@ -40,6 +40,13 @@ The built-in list is mirrored in `web/src/protocol/provider-manifest.ts`
 (`AGENT_PROVIDER_DEFINITIONS`) for UI scaffolding (labels, mode icons, color tiers). The runtime values
 the agent process reports are the source of truth; the manifest is not a capability gate.
 
+Agent reads never launch a provider to fill missing capabilities. Native aliases use their configured
+adapter; an explicit `extends: "acp"` replaces native support even when the ID is `claude` or `opencode`.
+Negotiated features stay unavailable until observed. A saved session observation preserves explicit
+negative flags and its mode inventory through unload, archive and browser-cache restore. It belongs
+to that provider configuration, not to every session of the same provider; changing the adapter
+invalidates it, and a resumed session replaces it with its newly negotiated contract.
+
 ## What the daemon can send each provider
 
 Each provider has its own channel for the settings the app exposes, and a channel that does not exist
@@ -317,6 +324,10 @@ card was the only other copy of its text.
 
 Rewind accepts the canonical wire `messageId` and resolves it to the provider identity before calling the
 adapter. A submitted prompt cannot be rewound until its provider echo supplies that identity.
+Only declared modes appear in the menu: OpenCode v1 offers combined rewind, v2 also offers conversation
+rewind, and neither offers files-only rewind. An unobserved OpenCode session advertises neither mode.
+Retired provider-segment IDs and unsupported mode combinations are rejected before native operations.
+Rewind never substitutes a workspace-wide reset for a missing native operation.
 
 Provider adapters must terminalize every transient timeline row before emitting the turn's terminal event.
 Codex may omit the completed `contextCompaction` item when a turn ends during compaction, so its adapter

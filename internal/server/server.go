@@ -3906,6 +3906,10 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 		return nil, stateErr
 	}
 	applyACPSelection(&rec, state)
+	// A resumed runtime replaces the prior observation, including explicit negatives.
+	rec.CapabilitySnapshot = nil
+	observedCapabilities := s.agentCapabilities(rec, sess)
+	rec.CapabilitySnapshot = &observedCapabilities
 
 	mp := &managedPi{
 		record:    rec,
@@ -4673,6 +4677,7 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 	if st.SessionFile == "" && st.SessionID != "" {
 		handle = st.SessionID
 	}
+	observedCapabilities := s.agentCapabilities(mp.recordSnapshot(), mp.session)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// A failed create can discard the agent while GetState is in flight. Keep the liveness check
@@ -4701,6 +4706,7 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 	if provider == "" {
 		provider = "pi"
 	}
+	rec.CapabilitySnapshot = &observedCapabilities
 	rec.Persistence = &store.AgentPersistenceHandle{
 		Provider:     provider,
 		SessionID:    sid,
@@ -4861,8 +4867,8 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 		labels = map[string]string{}
 	}
 
-	rewindCaps := rewindCapabilitiesForSession(rec.Provider, session)
-	caps := providers.CapabilitiesFor(rec.Provider, session)
+	observedCapabilities := s.agentCapabilities(rec, session)
+	caps := observedCapabilities.Capabilities
 
 	payload := map[string]any{
 		"id":               rec.ID,
@@ -4887,15 +4893,16 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 		"capabilities": map[string]any{
 			"supportsStreaming":          caps.SupportsStreaming,
 			"supportsSessionPersistence": caps.SupportsSessionPersistence,
+			"supportsSessionListing":     caps.SupportsSessionListing,
 			"supportsDynamicModes":       caps.SupportsDynamicModes,
 			"supportsMcpServers":         caps.SupportsMcpServers,
 			"supportsReasoningStream":    caps.SupportsReasoningStream,
 			"supportsToolInvocations":    caps.SupportsToolInvocations,
 			// A capability is a promise the client renders a button from; claiming it everywhere made
 			// Rewind appear for providers that cannot do it, and pressing it fails.
-			"supportsRewindConversation": rewindCaps.Conversation,
-			"supportsRewindFiles":        rewindCaps.Files,
-			"supportsRewindBoth":         rewindCaps.SupportsRewindBoth(),
+			"supportsRewindConversation": observedCapabilities.RewindConversation,
+			"supportsRewindFiles":        observedCapabilities.RewindFiles,
+			"supportsRewindBoth":         observedCapabilities.RewindBoth,
 			"canCancel":                  caps.CanCancel,
 			"canSelectModel":             caps.CanSelectModel,
 			"canSelectThinking":          caps.CanSelectThinking,
@@ -4906,7 +4913,7 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 			"supportsNativeSubagents":    caps.SupportsNativeSubagents,
 		},
 		"currentModeId":      modeID,
-		"availableModes":     providers.GetProviderSpec(rec.Provider).Modes,
+		"availableModes":     observedCapabilities.Modes,
 		"features":           s.agentFeatureDefinitions(rec),
 		"pendingPermissions": pendingPerms,
 		"persistence":        rec.Persistence,

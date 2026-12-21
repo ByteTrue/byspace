@@ -1858,10 +1858,10 @@ func rewindCapabilitiesForSession(provider string, session providers.ManagedSess
 	if capable, ok := session.(interface {
 		RewindSupport() (conversation, files, both bool)
 	}); ok {
-		conversation, files, _ := capable.RewindSupport()
-		return providers.RewindCapabilities{Conversation: conversation, Files: files}
+		conversation, files, both := capable.RewindSupport()
+		return providers.RewindCapabilities{Conversation: conversation, Files: files, Both: both}
 	}
-	return providers.RewindCapabilitiesFor(provider)
+	return providers.RewindCapabilities{}
 }
 
 // rewindConversation asks the provider to move its conversation branch back to a message.
@@ -1871,6 +1871,12 @@ func rewindCapabilitiesForSession(provider string, session providers.ManagedSess
 // than silently doing nothing.
 func (s *Server) rewindConversation(ctx context.Context, mp *managedPi, target, mode string) error {
 	agentRecord := mp.recordSnapshot()
+	if mode != "conversation" && mode != "files" && mode != "both" {
+		return fmt.Errorf("unsupported rewind mode %q", mode)
+	}
+	if strings.HasPrefix(target, "byspace-history:") {
+		return fmt.Errorf("cannot rewind a retired provider segment")
+	}
 	rw, ok := mp.session.(interface {
 		RewindConversation(context.Context, string) error
 		TreeEntryForMessage(string) (string, bool)
@@ -1879,19 +1885,18 @@ func (s *Server) rewindConversation(ctx context.Context, mp *managedPi, target, 
 		return fmt.Errorf("provider %s does not support conversation rewind", agentRecord.Provider)
 	}
 	capabilities := rewindCapabilitiesForSession(agentRecord.Provider, mp.session)
+	if mode == "conversation" && !capabilities.Conversation {
+		return fmt.Errorf("provider %s does not support conversation-only rewind", agentRecord.Provider)
+	}
 	if mode == "files" && !capabilities.Files {
 		return fmt.Errorf("provider %s does not support files-only rewind", agentRecord.Provider)
 	}
 	if mode == "both" && !capabilities.SupportsRewindBoth() {
 		return fmt.Errorf("provider %s does not support combined rewind", agentRecord.Provider)
 	}
-	var retained []sdk.TimelineEntry
-	if mode != "files" {
-		var found bool
-		retained, found = timelineBeforeUserMessage(mp.session.Timeline(), target)
-		if !found {
-			return fmt.Errorf("rewind message %s is not in the timeline", target)
-		}
+	retained, found := timelineBeforeUserMessage(mp.session.Timeline(), target)
+	if !found {
+		return fmt.Errorf("rewind message %s is not in the timeline", target)
 	}
 	entryID := target
 	if resolved, found := rw.TreeEntryForMessage(target); found {

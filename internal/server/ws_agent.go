@@ -494,6 +494,9 @@ func (s *Server) archiveAgentByID(ctx context.Context, agentID, requestID string
 	s.mu.Lock()
 	mp := s.agents[agentID]
 	s.mu.Unlock()
+	if mp != nil && mp.session != nil {
+		s.syncPiPersistence(mp)
+	}
 	if err := s.archiveAgentTreeNative(ctx, agentID); err != nil {
 		return err
 	}
