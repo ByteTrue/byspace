@@ -920,6 +920,7 @@ export const en = {
           deletedLines: "{{count}} deleted lines",
           unpushedCommit: "{{count}} unpushed commit",
           unpushedCommits: "{{count}} unpushed commits",
+          unpushedUnknown: "Unable to verify whether this worktree has unpushed commits",
         },
       },
       diff: {
@@ -1142,6 +1143,9 @@ export const en = {
     workspacesEmpty: {
       title: "No workspaces yet",
     },
+    done: {
+      title: "Done",
+    },
     pinned: {
       title: "Pinned",
     },
@@ -1244,6 +1248,7 @@ export const en = {
         archiveWorkspace: "Archive workspace",
         hideFromSidebar: "Hide from sidebar",
         archiving: "Archiving...",
+        checkingArchiveRisk: "Checking archive risks...",
         hiding: "Hiding...",
       },
       confirmations: {
