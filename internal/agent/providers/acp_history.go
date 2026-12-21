@@ -3,6 +3,7 @@ package providers
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -32,21 +33,16 @@ func ListACPSessions(ctx context.Context, cfg LaunchConfig, spec ProviderSpec, c
 		cmd.Env = os.Environ()
 	}
 	cmd.Env = execres.AppendStandardDirs(cmd.Env)
-	stdin, err := cmd.StdinPipe()
+	owned, err := proc.StartOwned(cmd)
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	s := &ACPSession{provider: spec.ID, cmd: cmd, stdin: stdin, cwd: cwd, pending: make(map[int64]chan map[string]any), eventSubscribers: make(map[int]func(map[string]any)), pendingPermissions: make(map[string]map[string]any), permissionRPCIDs: make(map[string]any), waitDone: make(chan struct{}), activeTextIdx: -1, activeThinkIdx: -1, activeUserTextIdx: -1, toolIndexByID: make(map[string]int), status: "idle"}
+	stdin, stdout := owned.Stdin, owned.Stdout
+	stderrDone := make(chan struct{})
+	go func() { defer close(stderrDone); defer owned.Stderr.Close(); _, _ = io.Copy(io.Discard, owned.Stderr) }()
+	s := &ACPSession{provider: spec.ID, cmd: cmd, stdin: stdin, cwd: cwd, pending: make(map[int64]chan map[string]any), eventSubscribers: make(map[int]func(map[string]any)), pendingPermissions: make(map[string]map[string]any), permissionRPCIDs: make(map[string]any), process: owned, readDone: make(chan struct{}), activeTextIdx: -1, activeThinkIdx: -1, activeUserTextIdx: -1, toolIndexByID: make(map[string]int), status: "idle"}
 	s.frames = sdk.NewStreamFrames(func() {})
-	go s.readLoop(stdout)
-	go func() { _ = cmd.Wait(); close(s.waitDone) }()
+	go func() { defer close(s.readDone); defer stdout.Close(); s.readLoop(stdout); <-stderrDone }()
 	defer s.Close()
 	caps := acpClientCapabilities(cfg.ProviderConfig)
 	delete(caps, "elicitation") // History discovery has no user to answer forms.

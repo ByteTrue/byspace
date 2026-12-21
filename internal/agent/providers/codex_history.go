@@ -2,7 +2,9 @@ package providers
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 	"time"
@@ -23,23 +25,17 @@ func probeCodexSessionWithArgs(ctx context.Context, command string, commandArgs 
 	cmd := proc.Command(command, codexAppServerArgs(commandArgs)...)
 	cmd.Dir = cwd
 	cmd.Env = env
-	pipe, err := cmd.StdinPipe()
+	owned, err := proc.StartOwned(cmd)
 	if err != nil {
 		return nil, err
 	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	s := &CodexSession{cmd: cmd, stdin: pipe, cwd: cwd, pending: make(map[int64]chan map[string]any), frames: sdk.NewStreamFrames(func() {})}
-	go s.readLoop(out)
-	go func() { _ = cmd.Wait() }()
+	pipe, out := owned.Stdin, owned.Stdout
+	stderrDone := make(chan struct{})
+	go func() { defer close(stderrDone); defer owned.Stderr.Close(); _, _ = io.Copy(io.Discard, owned.Stderr) }()
+	s := &CodexSession{process: owned, readDone: make(chan struct{}), cmd: cmd, stdin: pipe, cwd: cwd, pending: make(map[int64]chan map[string]any), frames: sdk.NewStreamFrames(func() {})}
+	go func() { defer close(s.readDone); defer out.Close(); s.readLoop(out); <-stderrDone }()
 	if _, err := s.rpcCall(ctx, "initialize", map[string]any{"clientInfo": map[string]any{"name": "byspace", "version": "0.0.0"}, "capabilities": map[string]any{"experimentalApi": true}}); err != nil {
-		_ = s.Close()
-		return nil, err
+		return nil, errors.Join(err, s.CloseAndWait())
 	}
 	return s, nil
 }

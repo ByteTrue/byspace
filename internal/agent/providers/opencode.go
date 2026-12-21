@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -26,7 +25,6 @@ type OpenCodeSession struct {
 	version          int
 	httpClient       *http.Client
 	streamHTTPClient *http.Client
-	cmd              *exec.Cmd
 	acpFallbk        *ACPSession
 
 	mu                      sync.Mutex
@@ -61,6 +59,7 @@ type OpenCodeSession struct {
 	eventCancel        context.CancelFunc
 	dispatchCancel     context.CancelFunc
 	stopServerWatch    func()
+	releaseServer      func() error
 	closed             bool
 	partTypes          map[string]string
 	messageRoles       map[string]string
@@ -102,7 +101,10 @@ func startOpenCodeSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandA
 		if err == nil && server != nil {
 			sess, sessErr := newHTTPOpenCodeSessionForVersion(cfg, server.URL, server.Version, server.Password)
 			if sessErr == nil && sess != nil {
+				sess.releaseServer = func() error { return pool.Release(server) }
 				sess.attachServer(server)
+			} else {
+				_ = pool.Release(server)
 			}
 			return sess, sessErr
 		}
@@ -861,6 +863,8 @@ func (s *OpenCodeSession) handleServerExit(exitErr error) {
 	dispatchCancel := s.dispatchCancel
 	s.dispatchCancel = nil
 	s.stopServerWatch = nil
+	releaseServer := s.releaseServer
+	s.releaseServer = nil
 	waiters := s.finishWaiters
 	s.finishWaiters = nil
 	subs := s.copyOpenCodeSubscribersLocked()
@@ -871,6 +875,9 @@ func (s *OpenCodeSession) handleServerExit(exitErr error) {
 	}
 	if dispatchCancel != nil {
 		dispatchCancel()
+	}
+	if releaseServer != nil {
+		_ = releaseServer()
 	}
 	for _, ch := range waiters {
 		ch <- s.terminalErr
@@ -897,10 +904,11 @@ func (s *OpenCodeSession) Close() error {
 	if turnID == "" {
 		clear(s.pendingPermissions)
 	}
-	cmd := s.cmd
 	eventCancel := s.eventCancel
 	s.eventCancel = nil
 	stopServerWatch := s.stopServerWatch
+	releaseServer := s.releaseServer
+	s.releaseServer = nil
 	s.stopServerWatch = nil
 	s.mu.Unlock()
 	if stopServerWatch != nil {
@@ -913,8 +921,8 @@ func (s *OpenCodeSession) Close() error {
 	s.mu.Lock()
 	s.eventSubscribers = make(map[int]func(map[string]any))
 	s.mu.Unlock()
-	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Kill()
+	if releaseServer != nil {
+		return releaseServer()
 	}
 	return nil
 }

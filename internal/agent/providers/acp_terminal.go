@@ -2,8 +2,10 @@ package providers
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"github.com/ByteTrue/byspace/internal/proc"
+	"io"
 	"os/exec"
 	"strings"
 	"sync"
@@ -18,10 +20,11 @@ import (
 
 // acpTerminal is one spawned command the agent asked for.
 type acpTerminal struct {
-	id     string
-	cmd    *exec.Cmd
-	output bytes.Buffer
-	mu     sync.Mutex
+	id      string
+	cmd     *exec.Cmd
+	process *proc.OwnedProcess
+	output  bytes.Buffer
+	mu      sync.Mutex
 	// ByteLimit is the agent's cap on retained output; 0 means unlimited. The TAIL is kept —
 	// a build's last lines are what matters, and the beginning is what a long log buries.
 	byteLimit int
@@ -79,6 +82,15 @@ func (s *ACPSession) handleACPReverseTerminal(rpcID any, method string, params m
 }
 
 func (s *ACPSession) acpCreateTerminal(rpcID any, params map[string]any) {
+	s.acpTerminalsMu.Lock()
+	defer s.acpTerminalsMu.Unlock()
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if closed {
+		s.sendACPTerminalError(rpcID, "session is closed")
+		return
+	}
 	command, _ := params["command"].(string)
 	args := make([]string, 0, 4)
 	if rawArgs, ok := params["args"].([]any); ok {
@@ -119,32 +131,21 @@ func (s *ACPSession) acpCreateTerminal(rpcID any, params map[string]any) {
 		cmd.Env = cmd.Environ()
 	}
 
-	stdout, err := cmd.StdoutPipe()
+	owned, err := proc.StartOwned(cmd)
 	if err != nil {
 		s.sendACPTerminalError(rpcID, err.Error())
 		return
 	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		s.sendACPTerminalError(rpcID, err.Error())
-		return
-	}
-	// Its own group, so stopping the terminal stops what it spawned. A shell that forks leaves the
-	// grandchild holding the stdout pipe, and the drain goroutines below never see EOF.
-	ownProcessGroup(cmd)
-	if err := cmd.Start(); err != nil {
-		s.sendACPTerminalError(rpcID, err.Error())
-		return
-	}
-
-	terminal := &acpTerminal{id: fmt.Sprintf("acp_term_%v", rpcID), cmd: cmd, done: make(chan struct{})}
+	stdout, stderr := owned.Stdout, owned.Stderr
+	terminal := &acpTerminal{id: fmt.Sprintf("acp_term_%v", rpcID), cmd: cmd, process: owned, done: make(chan struct{})}
 	if limit, ok := numericParam(params, "outputByteLimit"); ok && limit > 0 {
 		terminal.byteLimit = limit
 	}
 
 	var wg sync.WaitGroup
 	wg.Add(2)
-	drain := func(pipe interface{ Read([]byte) (int, error) }) {
+	drain := func(pipe io.ReadCloser) {
+		defer pipe.Close()
 		defer wg.Done()
 		buf := make([]byte, 8192)
 		for {
@@ -161,8 +162,8 @@ func (s *ACPSession) acpCreateTerminal(rpcID any, params map[string]any) {
 	go drain(stderr)
 
 	go func() {
+		waitErr := owned.Wait()
 		wg.Wait()
-		waitErr := cmd.Wait()
 		if waitErr != nil {
 			if exitErr, ok := waitErr.(*exec.ExitError); ok {
 				code := exitErr.ExitCode()
@@ -175,12 +176,10 @@ func (s *ACPSession) acpCreateTerminal(rpcID any, params map[string]any) {
 		close(terminal.done)
 	}()
 
-	s.acpTerminalsMu.Lock()
 	if s.acpTerminals == nil {
 		s.acpTerminals = make(map[string]*acpTerminal)
 	}
 	s.acpTerminals[terminal.id] = terminal
-	s.acpTerminalsMu.Unlock()
 
 	s.sendACPResult(rpcID, map[string]any{"terminalId": terminal.id})
 }
@@ -228,7 +227,10 @@ func (s *ACPSession) acpKillTerminal(rpcID any, params map[string]any) {
 		s.sendACPTerminalError(rpcID, "unknown terminal")
 		return
 	}
-	_ = killProcessGroup(terminal.cmd, true)
+	if err := terminal.close(); err != nil {
+		s.sendACPTerminalError(rpcID, err.Error())
+		return
+	}
 	s.sendACPResult(rpcID, map[string]any{})
 }
 
@@ -240,11 +242,32 @@ func (s *ACPSession) acpReleaseTerminal(rpcID any, params map[string]any) {
 	}
 	// The agent is done with it; leaving the entry would keep the output buffer alive for the
 	// whole session.
-	_ = killProcessGroup(terminal.cmd, true)
+	if err := terminal.close(); err != nil {
+		s.sendACPTerminalError(rpcID, err.Error())
+		return
+	}
 	s.acpTerminalsMu.Lock()
 	delete(s.acpTerminals, terminal.id)
 	s.acpTerminalsMu.Unlock()
 	s.sendACPResult(rpcID, map[string]any{})
+}
+
+func (t *acpTerminal) close() error {
+	return errors.Join(t.process.Close(), t.process.Drain(t.done))
+}
+
+func (s *ACPSession) closeACPTerminals() error {
+	s.acpTerminalsMu.Lock()
+	defer s.acpTerminalsMu.Unlock()
+	results := make(chan error, len(s.acpTerminals))
+	for _, terminal := range s.acpTerminals {
+		go func() { results <- terminal.close() }()
+	}
+	for range len(s.acpTerminals) {
+		s.terminalCloseErr = errors.Join(s.terminalCloseErr, <-results)
+	}
+	clear(s.acpTerminals)
+	return s.terminalCloseErr
 }
 
 func (s *ACPSession) acpTerminalByID(params map[string]any) *acpTerminal {
