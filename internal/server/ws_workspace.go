@@ -344,7 +344,7 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 			continue
 		}
 		spec, _ := providers.ProviderSpecForLaunch(provider, s.providerConfigFor(provider))
-		if spec.Protocol != "codex-rpc" && spec.Protocol != "opencode-http" && spec.Protocol != "acp" {
+		if spec.Protocol != "codex-rpc" && spec.Protocol != "opencode-http" && spec.Protocol != "msp" && spec.Protocol != "acp" {
 			providerErrors = append(providerErrors, map[string]any{"provider": provider, "message": fmt.Sprintf("%s sessions cannot be listed by this host", provider)})
 		}
 	}
@@ -439,7 +439,7 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 			continue
 		}
 		spec, _ := providers.ProviderSpecForLaunch(provider, s.providerConfigFor(provider))
-		if spec.Protocol != "codex-rpc" && spec.Protocol != "opencode-http" && spec.Protocol != "acp" {
+		if spec.Protocol != "codex-rpc" && spec.Protocol != "opencode-http" && spec.Protocol != "msp" && spec.Protocol != "acp" {
 			continue
 		}
 		listed, err := s.listNativeProviderSessions(ctx, provider, req.Cwd, listLimit)
@@ -482,6 +482,8 @@ func (s *Server) listNativeProviderSessions(ctx context.Context, provider, cwd s
 		return providers.ListCodexSessions(ctx, command, cwd, cfg.Env, limit)
 	case "opencode-http":
 		return providers.ListOpenCodeSessions(ctx, cfg, command, cwd, limit)
+	case "msp":
+		return providers.ListMuseSessions(ctx, cfg, command, argv[1:], limit)
 	case "acp":
 		if len(argv) > 1 {
 			spec.DefaultArgs = argv[1:]
