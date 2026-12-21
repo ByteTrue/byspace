@@ -75,7 +75,7 @@ func readOpenCodeCatalog(ctx context.Context, client *http.Client, serverURL, cw
 	if version == 1 {
 		return readOpenCodeV1Catalog(ctx, client, serverURL, cwd)
 	}
-	location := "?directory=" + url.QueryEscape(cwd)
+	location := "?location%5Bdirectory%5D=" + url.QueryEscape(cwd)
 	var models []openCodeV2Model
 	if err := fetchOpenCodeV2Catalog(ctx, client, serverURL+"/api/model"+location, &models); err != nil {
 		var status *openCodeCatalogHTTPError

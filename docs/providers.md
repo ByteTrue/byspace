@@ -102,9 +102,11 @@ How each adapter consumes the options:
   (merged with the provider entry's `disallowedTools`, duplicates dropped). `settings` and `sandbox`
   are nested objects the Claude CLI consumes itself, so they merge into `--settings` rather than being
   mapped field by field. See the [Claude settings reference](https://code.claude.com/docs/en/settings).
-- **OpenCode:** `providerOptions` is not forwarded. OpenCode permissions are application policy set in
-  OpenCode's own config (`opencode.json`), not a per-session parameter the HTTP API accepts, so configure
-  them there. See the [OpenCode permissions reference](https://opencode.ai/docs/permissions/).
+- **OpenCode:** configure permission rules in OpenCode's own config (`opencode.json`), not
+  `providerOptions.permission`. The adapter rejects that unsupported option rather than dropping a
+  requested restriction. `providerOptions.auto_accept` controls one-time replies to permission requests;
+  it does not replace the server's rules. See the
+  [OpenCode permissions reference](https://opencode.ai/docs/permissions/).
 
 ## Provider-specific notes
 

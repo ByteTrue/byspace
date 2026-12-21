@@ -22,7 +22,14 @@ type openCodeSessionInfo struct {
 }
 
 func (s *OpenCodeSession) readControl(ctx context.Context, path string, out any) error {
-	return fetchOpenCodeV2Catalog(ctx, s.httpClient, s.baseURL+path+"?directory="+url.QueryEscape(s.cwd), out)
+	location := "?directory=" + url.QueryEscape(s.cwd)
+	if strings.HasPrefix(path, "/api/model") || path == "/api/agent" {
+		location = "?location%5Bdirectory%5D=" + url.QueryEscape(s.cwd)
+	}
+	if strings.HasPrefix(path, "/api/session/") {
+		location = ""
+	}
+	return fetchOpenCodeV2Catalog(ctx, s.httpClient, s.baseURL+path+location, out)
 }
 
 func (s *OpenCodeSession) setV2Model(ctx context.Context, provider, id string) (*sdk.Model, error) {
@@ -66,6 +73,11 @@ func (s *OpenCodeSession) setV2Model(ctx context.Context, provider, id string) (
 }
 
 func (s *OpenCodeSession) initializeControls(ctx context.Context, cfg LaunchConfig) error {
+	// Ignoring an authored restriction while enabling automatic replies would
+	// broaden access. This adapter does not install per-session permission rules.
+	if _, authored := cfg.ProviderOptions["permission"]; authored {
+		return fmt.Errorf("OpenCode per-session permission rules are not supported; configure them on the OpenCode server")
+	}
 	if cfg.Model != "" {
 		if _, err := s.SetModel(ctx, cfg.ModelProvider, cfg.Model); err != nil {
 			return err

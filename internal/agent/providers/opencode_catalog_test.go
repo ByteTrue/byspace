@@ -9,6 +9,30 @@ import (
 	"testing"
 )
 
+func TestOpenCodeV2CatalogUsesNativeWorkspaceQuery(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("location[directory]"); got != "/fixture" {
+			t.Errorf("v2 location = %q", got)
+		}
+		switch r.URL.Path {
+		case "/api/model":
+			_, _ = w.Write([]byte(`{"data":[{"providerID":"fixture","id":"one","name":"Native One","enabled":true,"variants":[{"id":"high"}]}]}`))
+		case "/api/provider":
+			_, _ = w.Write([]byte(`{"data":[{"id":"fixture"}]}`))
+		case "/api/agent":
+			_, _ = w.Write([]byte(`{"data":[{"id":"review","name":"Review","mode":"primary"}]}`))
+		default:
+			t.Errorf("unexpected catalog request %s", r.URL)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	catalog := ProbeOpenCodeCatalog(context.Background(), t.TempDir(), server.URL, nil, "/fixture", []string{"OPENCODE_SERVER_URL=", "OPENCODE_SERVER_PASSWORD="})
+	if catalog.Error != "" || len(catalog.Models) != 1 || len(catalog.Modes) != 1 || len(catalog.Models[0].ThinkingOptions) != 2 {
+		t.Fatalf("catalog = %+v", catalog)
+	}
+}
+
 func TestOpenCodeV1ConfiguredServerCatalogPreservesNativeChoices(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -44,6 +68,10 @@ func TestOpenCodeV1ConfiguredServerCatalogPreservesNativeChoices(t *testing.T) {
 	}
 	if catalog.Modes[0].ID != "review" || catalog.DefaultModeID != "review" {
 		t.Fatalf("modes = %+v", catalog.Modes)
+	}
+	entries := BuildSnapshotEntriesFor(func(string) ProviderCatalog { return catalog }, "", map[string]any{"opencode": map[string]any{"command": server.URL}}, []string{"opencode"})
+	if len(entries) != 1 || entries[0]["defaultModeId"] != "review" {
+		t.Fatalf("catalog snapshot lost native default: %#v", entries)
 	}
 }
 

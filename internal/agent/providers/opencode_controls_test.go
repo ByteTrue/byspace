@@ -6,12 +6,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 )
 
-// This peer implements the pinned v2 model/agent controls, not a provider process.
+// HTTP shapes match @opencode/client@2.0.10, pinned by Paseo a657c855.
+// This peer never starts a provider process.
 type openCodeControlsPeer struct {
 	mu         sync.Mutex
 	model      map[string]any
@@ -44,13 +46,15 @@ func newOpenCodeControlsPeerWithConfig(t *testing.T, cfg LaunchConfig) (*openCod
 				}
 			}
 		}
+		if r.URL.Path == "/api/model" || r.URL.Path == "/api/model/default" || r.URL.Path == "/api/agent" {
+			if got := r.URL.Query().Get("location[directory]"); got != "/fixture" {
+				t.Errorf("v2 catalog location = %q, want /fixture", got)
+			}
+		}
 		peer.mu.Lock()
 		defer peer.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
-		case "/api/event":
-			w.Header().Set("Content-Type", "text/event-stream")
-			w.WriteHeader(http.StatusOK)
 		case "/api/session/session-1/permission", "/api/session/session-1/form", "/api/session":
 			_, _ = w.Write([]byte(`{"data":[]}`))
 		case "/api/model":
@@ -83,7 +87,7 @@ func newOpenCodeControlsPeerWithConfig(t *testing.T, cfg LaunchConfig) (*openCod
 			}
 			peer.operations = append(peer.operations, body)
 			if peer.reject {
-				http.Error(w, "native rejection", http.StatusConflict)
+				http.Error(w, "native rejection", http.StatusBadRequest)
 				return
 			}
 			if model, ok := body["model"].(map[string]any); ok {
@@ -92,7 +96,7 @@ func newOpenCodeControlsPeerWithConfig(t *testing.T, cfg LaunchConfig) (*openCod
 			if agent, ok := body["agent"].(string); ok {
 				peer.agent = agent
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"id": "session-1", "model": peer.model, "agent": peer.agent}})
+			w.WriteHeader(http.StatusNoContent)
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.String())
 			http.NotFound(w, r)
@@ -106,6 +110,18 @@ func newOpenCodeControlsPeerWithConfig(t *testing.T, cfg LaunchConfig) (*openCod
 	}
 	t.Cleanup(func() { _ = session.Close() })
 	return peer, session
+}
+
+func TestOpenCodeLaunchRefusesUnsupportedPermissionRules(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) }))
+	defer server.Close()
+	session, err := newOpenCodeV2Session(LaunchConfig{SessionHandle: "session-1", ProviderOptions: map[string]any{"permission": "deny", "auto_accept": true}}, server.URL, "")
+	if session != nil {
+		defer session.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "permission") {
+		t.Fatalf("launch silently ignored requested permission restrictions: %v", err)
+	}
 }
 
 func TestOpenCodeModelResetUsesEnabledNativeDefaultWithoutStaleVariant(t *testing.T) {
