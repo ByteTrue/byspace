@@ -344,7 +344,7 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 			continue
 		}
 		spec, _ := providers.ProviderSpecForLaunch(provider, s.providerConfigFor(provider))
-		if spec.Protocol != "codex-rpc" && spec.Protocol != "opencode-http" && spec.Protocol != "acp" {
+		if spec.Protocol != "codex-rpc" && spec.Protocol != "opencode-http" && spec.Protocol != "acp" && spec.Protocol != "omp-rpc" {
 			providerErrors = append(providerErrors, map[string]any{"provider": provider, "message": fmt.Sprintf("%s sessions cannot be listed by this host", provider)})
 		}
 	}
@@ -433,13 +433,25 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 	nativeProviders := req.Providers
 	if len(nativeProviders) == 0 {
 		nativeProviders = []string{"codex", "opencode"}
+		// OMP is opt-in, so discover it here only when the user configured an OMP provider. A
+		// derived provider keeps its own id in the import row and resumes through that config.
+		for providerID, raw := range providersFromConfig(s.store.LoadDaemonConfig()) {
+			if _, ok := raw.(map[string]any); !ok {
+				continue
+			}
+			spec, _ := providers.ProviderSpecForLaunch(providerID, s.providerConfigFor(providerID))
+			if spec.Protocol == "omp-rpc" {
+				nativeProviders = append(nativeProviders, providerID)
+			}
+		}
+		sort.Strings(nativeProviders[2:])
 	}
 	for _, provider := range nativeProviders {
 		if provider == "pi" || provider == "claude" {
 			continue
 		}
 		spec, _ := providers.ProviderSpecForLaunch(provider, s.providerConfigFor(provider))
-		if spec.Protocol != "codex-rpc" && spec.Protocol != "opencode-http" && spec.Protocol != "acp" {
+		if spec.Protocol != "codex-rpc" && spec.Protocol != "opencode-http" && spec.Protocol != "acp" && spec.Protocol != "omp-rpc" {
 			continue
 		}
 		listed, err := s.listNativeProviderSessions(ctx, provider, req.Cwd, listLimit)
@@ -482,6 +494,8 @@ func (s *Server) listNativeProviderSessions(ctx context.Context, provider, cwd s
 		return providers.ListCodexSessions(ctx, command, cwd, cfg.Env, limit)
 	case "opencode-http":
 		return providers.ListOpenCodeSessions(ctx, cfg, command, cwd, limit)
+	case "omp-rpc":
+		return providers.ListOMPProviderSessions(cfg, cwd, limit)
 	case "acp":
 		if len(argv) > 1 {
 			spec.DefaultArgs = argv[1:]
