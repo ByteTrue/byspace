@@ -104,8 +104,8 @@ options, and individual plugin usage readers. Native command adapters are implem
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Claude          | **Unsupported**                                                                                                                                   | Authorized identity/usage reader for OAuth windows and extra-usage billing; do not port credential-store scanning.                                                                 |
 | Codex           | **Implemented observation reader**: native app-server quota windows, named limits and credit details; one reporting agent per card                | Authorized host account discovery, code-review/balance presentation beyond current observations, and stable native account identity. No host OAuth endpoint reader is implemented. |
-| Copilot         | **Unsupported**                                                                                                                                   | Authorized native/API reader for premium-interaction quota, reset and plan; the reference uses its internal user endpoint.                                                         |
-| Cursor          | **Unsupported**                                                                                                                                   | Authorized reader for current-period plan usage and balances; do not copy keychain/token discovery.                                                                                |
+| Copilot         | **Unsupported in this ACP integration**; the official SDK exposes `account.getQuota`, but no SDK connection is attached                           | No premium-interaction percentage/count, unlimited entitlement, reset or plan card. Do not send SDK RPCs over ACP or reuse its login in a second process.                          |
+| Cursor          | **Unsupported in this ACP integration**; session context/cost do not establish an account observation                                             | No total/Cursor/third-party plan percentages, USD used/remaining/limit balance or billing-cycle reset. No dashboard endpoint or credential-store reader is implemented.            |
 | Grok            | **Unsupported**                                                                                                                                   | Authorized reader for billing credit balance and usage-period limits.                                                                                                              |
 | Kimi            | **Unsupported**                                                                                                                                   | Authorized reader for regional coding usage/limit windows and native identity.                                                                                                     |
 | MiniMax         | **Unsupported**                                                                                                                                   | Authorized reader for regional per-model interval and weekly limits.                                                                                                               |
@@ -126,6 +126,47 @@ races and host cache invalidation without invoking providers.
 through isolated daemon workers and a browser. They cover visibility, explicit refresh, native report
 rendering, exact resets, last-good failures and Codex account-change clearing. These do not verify live
 vendor authentication or live account responses.
+
+### Authorized account observation boundary
+
+Copilot and Cursor stay `unsupported`, including when an ACP agent is attached and reporting session
+usage. Installing or configuring an agent does not authorize another account integration. A missing
+reader is not an exhausted account, an unlimited allowance, a zero balance, or a zero-cost session.
+No account identity, plan, reset or retained account data is inferred from a session's token counts,
+cost, model, launch environment, or identical reports from different agents.
+
+[ACP `usage_update`](https://agentclientprotocol.com/protocol/prompt-turn) reports session context
+and cumulative cost. [Copilot's official usage and billing guide](https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/usage-and-billing)
+separately documents `account.getQuota` on an SDK connection: quota-keyed entitlement, used requests,
+remaining percentage and reset date, including `-1` for unlimited entitlement. BySpace's
+[Copilot ACP connection](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server)
+is not an SDK connection. Neither the SDK account method nor its experimental session-quota methods
+are assumed to exist on ACP. A future reader needs an intentionally attached, account-scoped official
+connection and identity-change invalidation; it must not start a second login context or pass copied
+credentials. An advertised `/usage` command can be used interactively, but its human-readable output
+is not a structured account snapshot for Host → Providers.
+
+The pinned Copilot reader uses an internal user endpoint and discovers a token from environment or
+GitHub CLI storage. Its report includes plan, premium-request percentage/count and reset, suppressing
+the finite window for unlimited entitlement. The pinned Cursor reader discovers credentials and
+calls a dashboard endpoint, then reports total/Cursor/third-party percentages or a USD balance and
+billing-cycle end. These are comparison targets only, not authorized integration specifications.
+No official Cursor account snapshot is attached to BySpace's ACP connection; no claim is made that
+Cursor has no other public APIs. Cursor's live documentation was not verified in this work.
+Claude's native rate-limit events and Codex's native extra limits, credits and code-review
+observations belong to #292. The pinned Claude OAuth identity/scoped-weekly/extra-usage reader
+and Codex host-account discovery are not added by #294.
+
+`internal/server/acp_account_usage_test.go` uses the current test executable as a controlled ACP peer,
+with verified absolute fixture paths and nonblank argv. It checks actual context notifications through
+the attached session, the quota-list/refresh RPC, and a changed synthetic launch scope: no SDK call,
+new account data, retained balance or provider request is produced. No vendor account change can be
+observed on this path. `web/src/provider-settings/account-usage.test.tsx` renders the real account
+panel with isolated query data, including English and Simplified Chinese boundaries and no refresh
+or zero-quota UI. `web/e2e/browser/account-integration-boundaries.spec.ts` prepares screenshot proof
+using the isolated browser-worker harness without adding provider configuration. It has not been run;
+browser execution needs separate authorization. No live accounts, provider CLI, credentials, vendor
+requests, or daemon processes were used for #294 verification.
 
 ## Provider-native session options
 

@@ -17,6 +17,10 @@ const CODEX_WINDOW_KEYS = new Map([
   ["secondary", "accountSecondary"],
   ["individual_limit", "accountIndividual"],
 ]);
+const UNSUPPORTED_SOURCE_KEYS = new Map([
+  ["copilot", "accountCopilotUnsupported"],
+  ["cursor", "accountCursorUnsupported"],
+]);
 const hiddenSchema = z.array(z.string());
 type AccountUsage = z.infer<typeof ProviderAccountUsageSchema>;
 
@@ -155,6 +159,11 @@ function AccountUsageCard({ report, serverId }: { report: AccountUsage; serverId
   const visible = !visibility.data?.includes(report.id);
   const successful = report.status === "available" ? report : report.lastSuccessful;
   const identity = report.accountLabel ?? t("settings.providers.detail.accountIdentityUnknown");
+  const unsupportedKey = UNSUPPORTED_SOURCE_KEYS.get(report.sourceId);
+  const unsupportedHint =
+    report.status === "unsupported" && unsupportedKey ? (
+      <span>{t(`settings.providers.detail.${unsupportedKey}`)}</span>
+    ) : undefined;
   return (
     <div
       data-testid={`provider-account-usage-${report.providerId}`}
@@ -224,7 +233,7 @@ function AccountUsageCard({ report, serverId }: { report: AccountUsage; serverId
                     ? t("settings.providers.detail.accountLastGood", {
                         time: successful.fetchedAt ?? "—",
                       })
-                    : undefined
+                    : unsupportedHint
                 }
               />
             ) : null}

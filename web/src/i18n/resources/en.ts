@@ -3149,6 +3149,10 @@ export const en = {
           "No account report. Configure this source or start its native session.",
         accountStatus_unsupported:
           "Not supported. This usage source has no authorized adapter in BySpace.",
+        accountCopilotUnsupported:
+          "Copilot account quota is available through its SDK, which is not attached here. ACP session tokens and cost are not account quota.",
+        accountCursorUnsupported:
+          "No Cursor account quota reader is attached. ACP session tokens and cost do not report plan usage, balances, or billing-cycle resets.",
         accountStatus_not_fetched: "Not refreshed. Run a manual refresh to read native quota.",
         accountStatus_unavailable: "No quota reported by the native provider.",
         accountStatus_error: "Usage refresh failed. Try again.",
