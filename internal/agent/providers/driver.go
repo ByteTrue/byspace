@@ -93,6 +93,20 @@ type ProviderSpec struct {
 	Models         []sdk.CatalogModel
 }
 
+// CatalogIsGlobal reports whether discovery is independent of the workspace. Unknown runtimes
+// stay scoped. Hoplite intentionally opens remote workspaces only for workspace catalogs.
+func (spec ProviderSpec) CatalogIsGlobal() bool {
+	if spec.ID == "hoplite" {
+		return false
+	}
+	switch spec.Protocol {
+	case "claude-stream", "codex-rpc", "acp", "msp":
+		return true
+	default:
+		return false
+	}
+}
+
 func (spec ProviderSpec) CatalogRefreshPolicy() CatalogRefreshMode {
 	if spec.CatalogRefresh == "" {
 		return CatalogRefreshBackground
@@ -164,14 +178,9 @@ var BuiltinProviders = []ProviderSpec{
 		DefaultArgs:   []string{"serve"},
 		Protocol:      "opencode-http",
 		DefaultModeID: nil,
-		Modes: []ModeDefinition{
-			{ID: "build", Label: "Build", Description: "Default mode with full tool access for building and editing", Icon: "Shield", ColorTier: "moderate"},
-			{ID: "plan", Label: "Plan", Description: "Read-only planning mode that avoids file edits", Icon: "ShieldEllipsis", ColorTier: "planning"},
-		},
-		Features: []FeatureDefinition{},
-		Models: []sdk.CatalogModel{
-			{ID: "anthropic/claude-sonnet-4-5", Label: "Claude Sonnet 4.5", Provider: "opencode", IsDefault: true, IsSelectable: true, ThinkingOptions: builtinThinkingOptions, DefaultThinkingOptionID: "medium"},
-		},
+		Modes:         []ModeDefinition{},
+		Features:      []FeatureDefinition{},
+		Models:        []sdk.CatalogModel{},
 	},
 	{
 		ID:          "pi",
@@ -212,6 +221,10 @@ func GetProviderSpec(providerID string) ProviderSpec {
 	if isAntigravity(id) {
 		return agyProviderSpec(id)
 	}
+	return genericACPProviderSpec(id)
+}
+
+func genericACPProviderSpec(id string) ProviderSpec {
 	return ProviderSpec{
 		ID:             id,
 		Label:          id,
@@ -324,6 +337,7 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			continue
 		}
 		override, _ := customProviders[spec.ID].(map[string]any)
+		spec = ResolveProviderSpecWithConfig(spec.ID, override)
 		// `enabled` is the user's switch, not a verdict on the CLI: the app filters its provider
 		// lists by it, so deriving it from availability hid every provider whose binary was not on
 		// PATH — the import sheet asked only the survivors and read the silence as "no history".
@@ -338,8 +352,9 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		providerErr := ""
 		models := spec.Models
 		modes := spec.Modes
+		defaultModeID := spec.DefaultModeID
 		launch := LaunchConfig{Provider: spec.ID, ProviderConfig: override}
-		if spec.ID == "pi" {
+		if spec.Protocol == "pi-rpc" && spec.ID == "pi" {
 			launch.CommandOverride = piCommandOverride
 		}
 		configuredCatalog := hasConfiguredCatalog(spec, override)
@@ -349,7 +364,7 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			providerErr = commandErr.Error()
 		} else if enabled && available(launch) {
 			status = "ready"
-			if !configuredCatalog && spec.ID == "claude" {
+			if !configuredCatalog && spec.Protocol == "claude-stream" {
 				// Local settings are available before runtime discovery. Once probing is requested,
 				// keep its curated fallback catalog and expose probe errors through the normal contract.
 				override, _ := customProviders[spec.ID].(map[string]any)
@@ -371,6 +386,9 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 				if discovered.ModelsProvided || len(discovered.Models) > 0 {
 					models = discovered.Models
 				}
+				if discovered.DefaultModeID != "" {
+					defaultModeID = discovered.DefaultModeID
+				}
 				if discovered.ModesProvided || len(discovered.Modes) > 0 {
 					modes = discovered.Modes
 				}
@@ -386,7 +404,7 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			"enabled":       enabled,
 			"source":        "builtin",
 			"fetchedAt":     now,
-			"defaultModeId": spec.DefaultModeID,
+			"defaultModeId": defaultModeID,
 			"description":   spec.Description,
 		}
 		if providerErr != "" {
@@ -777,6 +795,8 @@ func StartProviderSession(cfg LaunchConfig) (ManagedSession, error) {
 		}
 		sess.SetCleanup(extCleanup)
 		return sess, nil
+	case "opencode-http":
+		return startOpenCodeSessionWithArgs(cfg, cmd, providerArgs)
 	case "claude-stream":
 		return StartClaudeSession(cfg, cmd)
 	case "codex-rpc":
