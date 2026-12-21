@@ -76,6 +76,7 @@ func (s *ClaudeSession) handleClaudeBackgroundTasksLocked(tasks []any) {
 		delete(s.backgroundStops, id)
 	}
 	s.backgroundTasks = inventory
+	s.backgroundTasksKnown = true
 }
 
 func claudeBackgroundTime(raw any) string {

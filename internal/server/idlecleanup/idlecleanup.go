@@ -264,7 +264,11 @@ func (c *Cleanup) revalidate(runtime Candidate, family []Candidate, collected ma
 				expected = append(expected, member)
 			}
 		}
-		current := familyOf(runtime, c.runtimes())
+		currentRuntimes := c.runtimes()
+		if !containsIdentity(currentRuntimes, runtime.Identity) {
+			return false
+		}
+		current := familyOf(runtime, currentRuntimes)
 		if len(current) != len(expected) {
 			return false
 		}
