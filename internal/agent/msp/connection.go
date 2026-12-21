@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,7 +21,7 @@ import (
 
 type frame struct {
 	JSONRPC string          `json:"jsonrpc"`
-	ID      *int64          `json:"id,omitempty"`
+	ID      json.RawMessage `json:"id,omitempty"`
 	Method  string          `json:"method,omitempty"`
 	Params  any             `json:"params,omitempty"`
 	Result  json.RawMessage `json:"result,omitempty"`
@@ -33,18 +34,44 @@ type rpcError struct {
 }
 type pending struct{ result chan frame }
 
+func idKey(raw json.RawMessage) string {
+	value := strings.TrimSpace(string(raw))
+	if len(value) > 1 && value[0] == '"' {
+		var text string
+		if json.Unmarshal(raw, &text) == nil {
+			if number, err := strconv.ParseInt(text, 10, 64); err == nil {
+				return strconv.FormatInt(number, 10)
+			}
+		}
+	}
+	return value
+}
+
+type ResponseError struct {
+	Method  string
+	Code    int
+	Message string
+	Data    map[string]any
+}
+
+func (e *ResponseError) Error() string {
+	return fmt.Sprintf("MSP %s (%d): %s", e.Method, e.Code, e.Message)
+}
+
 type Connection struct {
-	cmd          *exec.Cmd
-	stdin        io.WriteCloser
-	mu           sync.Mutex
-	writeMu      sync.Mutex
-	pending      map[int64]pending
-	listeners    map[int]func(string, any)
-	nextListener int
-	next         atomic.Int64
-	done         chan struct{}
-	err          error
-	closeOnce    sync.Once
+	cmd              *exec.Cmd
+	stdin            io.WriteCloser
+	mu               sync.Mutex
+	writeMu          sync.Mutex
+	pending          map[string]pending
+	listeners        map[int]func(string, any)
+	requestListeners map[int]func(string, any) (any, error)
+	nextListener     int
+	next             atomic.Int64
+	done             chan struct{}
+	err              error
+	closeOnce        sync.Once
+	exitListeners    []func(error)
 }
 
 func Start(command string, args []string, cwd string, env []string) (*Connection, error) {
@@ -68,7 +95,7 @@ func Start(command string, args []string, cwd string, env []string) (*Connection
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
-	c := &Connection{cmd: cmd, stdin: stdin, pending: map[int64]pending{}, listeners: map[int]func(string, any){}, done: make(chan struct{})}
+	c := &Connection{cmd: cmd, stdin: stdin, pending: map[string]pending{}, listeners: map[int]func(string, any){}, requestListeners: map[int]func(string, any) (any, error){}, done: make(chan struct{})}
 	go c.read(stdout)
 	return c, nil
 }
@@ -77,10 +104,35 @@ func (c *Connection) read(stdout io.Reader) {
 	scanner.Buffer(make([]byte, 64*1024), 8*1024*1024)
 	for scanner.Scan() {
 		var f frame
-		if json.Unmarshal(scanner.Bytes(), &f) != nil {
+		if json.Unmarshal(scanner.Bytes(), &f) != nil || f.JSONRPC != "2.0" {
 			continue
 		}
-		if f.Method != "" && f.ID == nil {
+		if f.Method != "" && len(f.ID) > 0 {
+			c.mu.Lock()
+			listeners := make([]func(string, any) (any, error), 0, len(c.requestListeners))
+			for _, fn := range c.requestListeners {
+				listeners = append(listeners, fn)
+			}
+			c.mu.Unlock()
+			if len(listeners) == 0 {
+				c.writeMu.Lock()
+				_ = json.NewEncoder(c.stdin).Encode(map[string]any{"jsonrpc": "2.0", "id": f.ID, "error": map[string]any{"code": -32601, "message": "method not found"}})
+				c.writeMu.Unlock()
+				continue
+			}
+			result, err := listeners[0](f.Method, f.Params)
+			response := map[string]any{"jsonrpc": "2.0", "id": f.ID}
+			if err != nil {
+				response["error"] = map[string]any{"code": -32603, "message": err.Error()}
+			} else {
+				response["result"] = result
+			}
+			c.writeMu.Lock()
+			_ = json.NewEncoder(c.stdin).Encode(response)
+			c.writeMu.Unlock()
+			continue
+		}
+		if f.Method != "" {
 			c.mu.Lock()
 			listeners := make([]func(string, any), 0, len(c.listeners))
 			for _, fn := range c.listeners {
@@ -92,11 +144,11 @@ func (c *Connection) read(stdout io.Reader) {
 			}
 			continue
 		}
-		if f.ID != nil {
+		if len(f.ID) > 0 {
 			c.mu.Lock()
-			p, ok := c.pending[*f.ID]
+			p, ok := c.pending[idKey(f.ID)]
 			if ok {
-				delete(c.pending, *f.ID)
+				delete(c.pending, idKey(f.ID))
 			}
 			c.mu.Unlock()
 			if ok {
@@ -111,34 +163,83 @@ func (c *Connection) read(stdout io.Reader) {
 		delete(c.pending, id)
 		p.result <- frame{Error: &rpcError{Code: -1, Message: "MSP process exited"}}
 	}
+	listeners := append([]func(error){}, c.exitListeners...)
 	c.mu.Unlock()
 	close(c.done)
+	for _, fn := range listeners {
+		fn(err)
+	}
 }
 func (c *Connection) Request(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	id := c.next.Add(1)
+	wireID, _ := json.Marshal(id)
+	key := idKey(wireID)
 	ch := make(chan frame, 1)
 	c.mu.Lock()
-	c.pending[id] = pending{result: ch}
+	select {
+	case <-c.done:
+		c.mu.Unlock()
+		return nil, errors.New("MSP process exited")
+	default:
+	}
+	c.pending[key] = pending{result: ch}
 	c.mu.Unlock()
 	c.writeMu.Lock()
-	err := json.NewEncoder(c.stdin).Encode(frame{JSONRPC: "2.0", ID: &id, Method: method, Params: params})
+	err := json.NewEncoder(c.stdin).Encode(frame{JSONRPC: "2.0", ID: wireID, Method: method, Params: params})
 	c.writeMu.Unlock()
 	if err != nil {
+		c.mu.Lock()
+		delete(c.pending, key)
+		c.mu.Unlock()
 		return nil, err
 	}
 	var f frame
 	select {
 	case f = <-ch:
 	case <-ctx.Done():
+		c.mu.Lock()
+		delete(c.pending, key)
+		c.mu.Unlock()
 		return nil, ctx.Err()
+	case <-time.After(30 * time.Second):
+		c.mu.Lock()
+		delete(c.pending, key)
+		c.mu.Unlock()
+		return nil, fmt.Errorf("MSP %s timed out", method)
 	case <-c.done:
 		return nil, errors.New("MSP process exited")
 	}
 	if f.Error != nil {
-		return nil, fmt.Errorf("MSP %s: %s", method, f.Error.Message)
+		return nil, &ResponseError{Method: method, Code: f.Error.Code, Message: f.Error.Message, Data: f.Error.Data}
+	}
+	if len(f.Result) == 0 {
+		return nil, fmt.Errorf("MSP %s returned a response without result or error", method)
 	}
 	return f.Result, nil
 }
+
+func (c *Connection) OnExit(fn func(error)) {
+	c.mu.Lock()
+	select {
+	case <-c.done:
+		err := c.err
+		c.mu.Unlock()
+		fn(err)
+	default:
+		c.exitListeners = append(c.exitListeners, fn)
+		c.mu.Unlock()
+	}
+}
+
+func (c *Connection) OnRequest(fn func(string, any) (any, error)) func() {
+	c.mu.Lock()
+	id := c.nextListener
+	c.nextListener++
+	c.requestListeners[id] = fn
+	c.mu.Unlock()
+	return func() { c.mu.Lock(); delete(c.requestListeners, id); c.mu.Unlock() }
+}
+
 func (c *Connection) OnNotification(fn func(string, any)) func() {
 	c.mu.Lock()
 	id := c.nextListener
