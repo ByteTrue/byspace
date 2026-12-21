@@ -168,6 +168,11 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 		cmd.Env = os.Environ()
 	}
 	cmd.Env = execres.AppendStandardDirs(cmd.Env)
+	if isAgy(spec.ID) {
+		if _, err := checkAgyVersion(ctx, bin, args, cmd.Env, cfg.Cwd); err != nil {
+			return nil, &ACPStartupError{Stage: ACPStartupLaunch, Err: err}
+		}
+	}
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -233,6 +238,12 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 		return failStart(ACPStartupSession, err)
 	}
 
+	openParams := map[string]any{"cwd": cfg.Cwd, "mcpServers": mcpServers}
+	if isAgy(spec.ID) {
+		if metadata := agySessionMetadata(initializeResult, cfg.SystemPrompt); metadata != nil {
+			openParams["_meta"] = metadata
+		}
+	}
 	if cfg.SessionHandle != "" {
 		method, err := acpResumeMethod(s.agentCapabilities)
 		if err != nil {
@@ -242,11 +253,8 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 		s.mu.Lock()
 		s.sessionID = cfg.SessionHandle
 		s.mu.Unlock()
-		res, err := s.rpcCall(ctx, method, map[string]any{
-			"sessionId":  cfg.SessionHandle,
-			"cwd":        cfg.Cwd,
-			"mcpServers": mcpServers,
-		})
+		openParams["sessionId"] = cfg.SessionHandle
+		res, err := s.rpcCall(ctx, method, openParams)
 		if err != nil {
 			return failStart(ACPStartupSession, fmt.Errorf("acp %s: %w", method, err))
 		}
@@ -257,10 +265,7 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 			return s, nil
 		}
 	} else {
-		res, err := s.rpcCall(ctx, "session/new", map[string]any{
-			"cwd":        cfg.Cwd,
-			"mcpServers": mcpServers,
-		})
+		res, err := s.rpcCall(ctx, "session/new", openParams)
 		if err != nil {
 			return failStart(ACPStartupSession, fmt.Errorf("acp session/new: %w", err))
 		}
@@ -286,7 +291,11 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 			return failStart(ACPStartupSession, err)
 		}
 	}
-	if value := strings.TrimSpace(cfg.ModeID); value != "" && value != "default" {
+	if isAgy(spec.ID) {
+		if err := s.setAgyInitialMode(ctx, cfg.ModeID); err != nil {
+			return failStart(ACPStartupSession, err)
+		}
+	} else if value := strings.TrimSpace(cfg.ModeID); value != "" && value != "default" {
 		if err := s.SetMode(ctx, value); err != nil {
 			return failStart(ACPStartupSession, err)
 		}
@@ -839,6 +848,9 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 			if s.provider == "copilot" {
 				modeID = copilotModeID(modeID)
 			}
+			if isAgy(s.provider) {
+				modeID = s.agyReportedModeLocked(modeID)
+			}
 			s.modeID = modeID
 			s.recordNegotiatedSelectionLocked("mode", modeID)
 		}
@@ -1193,6 +1205,9 @@ func (s *ACPSession) applyNegotiatedConfigOptionsLocked(options []any) []map[str
 		events = append(events, map[string]any{"type": "model_changed", "provider": s.provider, "modelId": model})
 	}
 	if mode := acpOption(options, "mode").current; mode != "" && len(s.nativeModes) == 0 {
+		if isAgy(s.provider) {
+			mode = s.agyReportedModeLocked(mode)
+		}
 		s.modeID = mode
 		s.recordNegotiatedSelectionLocked("mode", mode)
 		events = append(events, map[string]any{"type": "mode_changed", "provider": s.provider, "currentModeId": mode})
@@ -1356,6 +1371,9 @@ func (s *ACPSession) Prompt(ctx context.Context, message string, images []sdk.Im
 		stopReason, _ := res["stopReason"].(string)
 		if err == nil && stopReason == "" {
 			err = fmt.Errorf("acp session/prompt: response has no stopReason")
+		}
+		if err == nil && stopReason == "end_turn" && isAgy(s.provider) {
+			err = s.agyTurnError(turnID)
 		}
 		if stopReason == "cancelled" {
 			s.cancelPromptForID(turnID, "Cancelled by agent")
@@ -1706,6 +1724,9 @@ func (s *ACPSession) SetModel(ctx context.Context, provider, modelID string) (*s
 }
 
 func (s *ACPSession) SetMode(ctx context.Context, modeID string) error {
+	if isAgy(s.provider) {
+		return s.setAgyMode(ctx, modeID)
+	}
 	if s.provider != "copilot" {
 		return s.setSelection(ctx, "mode", modeID)
 	}
@@ -1782,7 +1803,9 @@ func (s *ACPSession) setSelection(ctx context.Context, category, value string) e
 	sid := s.sessionID
 	models, modes, options := s.nativeModels, s.nativeModes, s.configOptions
 	modelRevision := s.negotiatedSelectionRevisions["model"]
+	modeRevision := s.negotiatedSelectionRevisions["mode"]
 	requireModelConfirmation := category == "model" && acpPerModelThinking(s.provider) && acpOption(options, "model").hasChoices
+	requireModeConfirmation := category == "mode" && isAgy(s.provider) && len(modes) == 0 && acpOption(options, "mode").hasChoices
 	s.mu.Unlock()
 	method := "session/set_config_option"
 	params := map[string]any{"sessionId": sid}
@@ -1820,7 +1843,7 @@ func (s *ACPSession) setSelection(ctx context.Context, category, value string) e
 	defer s.mu.Unlock()
 	if options, ok := result["configOptions"].([]any); ok {
 		s.applyNegotiatedConfigOptionsLocked(options)
-	} else if !requireModelConfirmation {
+	} else if !requireModelConfirmation && !requireModeConfirmation {
 		switch category {
 		case "model":
 			s.model = value
@@ -1832,6 +1855,9 @@ func (s *ACPSession) setSelection(ctx context.Context, category, value string) e
 	}
 	if requireModelConfirmation && (s.negotiatedSelectionRevisions["model"] <= modelRevision || s.negotiatedSelections["model"] != value) {
 		return fmt.Errorf("ACP agent did not confirm model selection %q", value)
+	}
+	if requireModeConfirmation && (s.negotiatedSelectionRevisions["mode"] <= modeRevision || acpOption(s.configOptions, "mode").current != value) {
+		return fmt.Errorf("ACP agent did not confirm mode selection %q", value)
 	}
 	return nil
 }
@@ -1847,6 +1873,11 @@ func (s *ACPSession) GetCommands(ctx context.Context) ([]sdk.SlashCommand, error
 	defer s.mu.Unlock()
 	out := make([]sdk.SlashCommand, len(s.commands))
 	copy(out, s.commands)
+	if isAgy(s.provider) {
+		for index := range out {
+			out[index].Kind = agyCommandKind(out[index].Name)
+		}
+	}
 	return out, nil
 }
 
