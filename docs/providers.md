@@ -151,11 +151,22 @@ searches a home directory, launches a CLI, refreshes OAuth, discovers accounts o
 }
 ```
 
-On Windows, use an absolute local drive path instead. Network/UNC paths are rejected. Provision keys
+On Windows, use a direct absolute local drive path instead. UNC/device paths, junctions,
+symlinks, SUBST aliases and unrecognized native volume mappings are rejected without following them.
+POSIX local symlinks are resolved before checking the regular target; the final open is nonblocking,
+no-follow, and checked against the pre-open file identity. Both paths reject special files before
+opening for data and verify the opened identity. Provision keys
 with access limited to this integration and protect the file with the user's local filesystem
 permissions. OpenRouter's `key` meter needs the key whose spend you intend to read; `credits` is a
 separate integration and authorization, requiring a management/admin-authorized key for organization
 accounts. MiniMax requires an M Plan subscription key, not a pay-as-you-go inference key.
+
+Key reads and HTTP share a 15-second context budget. A canceled `Read` returns before file access;
+cancellation is also checked between filesystem stages and before dispatch. Synchronous kernel
+filesystem calls cannot be forcibly interrupted by Go context cancellation. A hung local driver or
+a POSIX mount backed by remote storage remains an operator-controlled filesystem boundary: use a
+regular key file on responsive local storage, not a network/FUSE mount. The reader stays synchronous;
+it does not abandon a background key read on timeout.
 
 | Source / meter                | Region   | Fixed GET endpoint and official documentation                                                                                                          |
 | ----------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
