@@ -3,7 +3,9 @@ package providers
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -138,12 +140,28 @@ func isCodexSubagentThread(row map[string]any) bool {
 }
 
 func sameProviderPath(a, b string) bool {
-	ac, errA := filepath.Abs(a)
-	bc, errB := filepath.Abs(b)
-	if errA == nil && errB == nil {
-		return strings.EqualFold(filepath.Clean(ac), filepath.Clean(bc))
+	left, err := filepath.Abs(a)
+	if err != nil {
+		left = filepath.Clean(a)
 	}
-	return filepath.Clean(a) == filepath.Clean(b)
+	right, err := filepath.Abs(b)
+	if err != nil {
+		right = filepath.Clean(b)
+	}
+	if left == right {
+		return true
+	}
+	// Filesystem identity handles links and the volume's actual case rules.
+	// Missing historical workspaces still need a lexical comparison.
+	leftInfo, leftErr := os.Stat(left)
+	rightInfo, rightErr := os.Stat(right)
+	if leftErr == nil && rightErr == nil {
+		return os.SameFile(leftInfo, rightInfo)
+	}
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(left, right)
+	}
+	return left == right
 }
 
 func codexSessionTime(row map[string]any) string {
