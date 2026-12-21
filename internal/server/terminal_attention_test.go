@@ -3,12 +3,13 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"github.com/ByteTrue/byspace/internal/attention"
 	"net/http/httptest"
 	"runtime"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/attention"
 )
 
 func TestTerminalAttentionReplayAcrossChannels(t *testing.T) {
@@ -34,8 +35,7 @@ func TestTerminalAttentionReplayAcrossChannels(t *testing.T) {
 
 func TestTerminalActivityDeliversLiveNotificationsOncePerTransition(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
-	sink := &recordingSink{}
-	srv.connections[sink] = true
+	sink := addTestClient(srv)
 	srv.recordConnectionPresence(sink, true, nil, nil, time.Now().UTC().Format(time.RFC3339Nano))
 	cwd := t.TempDir()
 	command, args := tokenWritingShell(t)
