@@ -126,6 +126,9 @@ func claudeLaunchArgs(cfg LaunchConfig) []string {
 		"--permission-prompt-tool", "stdio",
 		"--verbose",
 		"--include-partial-messages",
+		// Enable the control operation, not bypass mode: the selected mode and
+		// policy settings still decide whether Claude accepts a later change.
+		"--allow-dangerously-skip-permissions",
 	}
 	if cfg.Model != "" && cfg.Model != "default" {
 		args = append(args, "--model", cfg.Model)
@@ -1048,6 +1051,27 @@ func (s *ClaudeSession) GetState(_ context.Context) (*sdk.SessionState, error) {
 		ThinkingLevel: s.thinking,
 		IsStreaming:   s.status == "running",
 	}, nil
+}
+
+func (s *ClaudeSession) SetMode(ctx context.Context, modeID string) error {
+	valid := false
+	for _, mode := range GetProviderSpec("claude").Modes {
+		if mode.ID == modeID {
+			valid = true
+			break
+		}
+	}
+	if !valid {
+		return fmt.Errorf("invalid mode %q for Claude", modeID)
+	}
+	if _, err := s.control(ctx, "set_permission_mode", map[string]any{"mode": modeID}); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.modeID = modeID
+	s.launchConfig.ModeID = modeID
+	s.mu.Unlock()
+	return nil
 }
 
 func (s *ClaudeSession) SetModel(ctx context.Context, provider, modelID string) (*sdk.Model, error) {

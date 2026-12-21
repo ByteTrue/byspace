@@ -21,7 +21,7 @@ func (s *ClaudeSession) handleClaudeSystemLocked(ev map[string]any) []map[string
 		var events []map[string]any
 		if mode, _ := ev["permissionMode"].(string); mode != "" && mode != s.modeID {
 			s.modeID = mode
-			events = append(events, map[string]any{"type": "mode_changed", "modeId": mode})
+			events = append(events, map[string]any{"type": "mode_changed", "currentModeId": mode})
 		}
 		if status, _ := ev["status"].(string); status == "compacting" && !s.compactionOpen {
 			idx := s.appendItemLocked(sdk.TimelineItem{Type: "compaction", Status: "loading"})
