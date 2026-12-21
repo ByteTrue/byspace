@@ -13,6 +13,48 @@ import (
 	"github.com/ByteTrue/byspace/internal/providerinstallation"
 )
 
+func TestEnvironmentReorderingKeepsOneRunningUpdate(t *testing.T) {
+	base, record := fixture(t, "pi", "1.3.0")
+	release := filepath.Join(t.TempDir(), "release-update")
+	base.Env = append(base.Env, "INSTALLATION_WAIT="+release)
+	launch := base
+	var reads atomic.Int32
+	service := providerinstallation.New(providerinstallation.Options{
+		Resolve: func(string) (providerinstallation.Launch, error) { return launch, nil },
+		ReadRelease: func(context.Context, providerinstallation.Launch) (string, error) {
+			reads.Add(1)
+			return "1.4.0", nil
+		},
+	})
+	t.Cleanup(service.Close)
+	first, err := service.Update("profile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	launch.Env = slices.Clone(base.Env)
+	slices.Reverse(launch.Env)
+	second, err := service.Update("profile")
+	if err != nil || second.ID != first.ID {
+		t.Fatalf("environment reorder did not retain the running update: %+v, %v", second, err)
+	}
+	launch.Args = append(slices.Clone(base.Args), "--different-profile")
+	if _, err := service.Update("profile"); err == nil {
+		t.Fatal("meaningfully changed launch joined the previous running update")
+	}
+	launch = base
+	if err := os.WriteFile(release, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	waitOperation(t, service, "profile", "succeeded")
+	if reads.Load() != 0 {
+		t.Fatalf("updates invoked release reader %d times", reads.Load())
+	}
+	data, err := os.ReadFile(record)
+	if err != nil || string(data) != "update --self\n" {
+		t.Fatalf("environment reorder spawned extra updater: %q, %v", data, err)
+	}
+}
+
 func TestUpdateIdentityRetainsMeaningfulLaunchChanges(t *testing.T) {
 	base, record := fixture(t, "pi", "1.3.0")
 	base.Env = append(base.Env, "INSTALLATION_DUP=first", "INSTALLATION_DUP=second")

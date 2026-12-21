@@ -1,4 +1,6 @@
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { expect, test } from "../support/fixtures";
+import { connectToDaemon } from "../support/helpers/daemon-connection-loader";
 import {
   closeModelPicker,
   expectModelSearchEmptyState,
@@ -49,6 +51,40 @@ const LARGE_CATALOG = {
   })),
 };
 
+async function expectProviderCatalog(provider: typeof STUDIO): Promise<void> {
+  const connection = await connectToDaemon<DaemonConnection>({
+    connectionIdPrefix: "model-search-catalog",
+  });
+  try {
+    await expect
+      .poll(async () => {
+        const snapshot = await connection.getProvidersSnapshot();
+        return snapshot.entries.find((entry) => entry.provider === provider.id);
+      })
+      .toMatchObject({
+        provider: provider.id,
+        label: provider.label,
+        enabled: true,
+        status: "ready",
+        models: provider.models.map((model) => ({
+          ...model,
+          provider: provider.id,
+          isSelectable: true,
+        })),
+      });
+  } finally {
+    try {
+      const snapshot = await connection.getProvidersSnapshot();
+      await test.info().attach(`provider-catalog-${provider.id}`, {
+        body: JSON.stringify(snapshot, null, 2),
+        contentType: "application/json",
+      });
+    } finally {
+      await connection.close();
+    }
+  }
+}
+
 test.describe("Cross-provider model search", () => {
   test("one query over the picker reaches every provider and names each result's provider", async ({
     page,
@@ -58,6 +94,7 @@ test.describe("Cross-provider model search", () => {
     const workspace = await seedWorkspace({ repoPrefix: "model-search-providers-" });
 
     try {
+      await expectProviderCatalog(STUDIO);
       await test.step("open a draft composer that can reach every provider", async () => {
         await gotoWorkspace(page, workspace.workspaceId);
         await clickNewChat(page);
@@ -122,6 +159,7 @@ test.describe("Cross-provider model search", () => {
     const workspace = await seedWorkspace({ repoPrefix: "model-search-large-catalog-" });
 
     try {
+      await expectProviderCatalog(LARGE_CATALOG);
       await test.step("open the host-wide model picker", async () => {
         await gotoWorkspace(page, workspace.workspaceId);
         await clickNewChat(page);
