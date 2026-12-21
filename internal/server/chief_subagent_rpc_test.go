@@ -211,7 +211,6 @@ func TestChiefPiSubagentExtension(t *testing.T) {
 		// reports truncated text as completed before BySpace sees the notification.
 		{"length", "completed", "completed", "Partial"},
 		{"restart", "cancelled", "canceled", "cancelled"},
-		{"crash", "failed", "failed", "interrupted"},
 		{"late", "completed", "completed", "Facts collected: 42."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -219,7 +218,7 @@ func TestChiefPiSubagentExtension(t *testing.T) {
 			if tc.name == "maxTurns" {
 				roleMaxTurns = 1
 			}
-			srv, next := chiefSubagentFixture(t, true, tc.name == "crash", roleMaxTurns)
+			srv, next := chiefSubagentFixture(t, true, false, roleMaxTurns)
 			parent := next()
 			if !parent.hasTool("subagent") || !strings.Contains(parent.last(), subagentTask) {
 				t.Fatal("missing delegation tool or parent prompt")
@@ -252,7 +251,7 @@ func TestChiefPiSubagentExtension(t *testing.T) {
 			}
 			var journal string
 			switch tc.name {
-			case "restart", "crash":
+			case "restart":
 				// Pi only persists the child session after its first assistant message.
 				child.tool("read", `{"path":"fact.txt"}`)
 				if step := next(); step.hasTool("subagent") || !strings.Contains(step.last(), "42") {
@@ -263,13 +262,6 @@ func TestChiefPiSubagentExtension(t *testing.T) {
 					t.Fatalf("expected one live child journal, got %v: %v", journals, err)
 				}
 				journal = journals[0]
-				if tc.name == "crash" {
-					p := &fakeChiefCommandPlatform{}
-					srv.chief.handleTelegramPrompt(p, &chief.TelegramMessage{SessionKey: "telegram:1", Content: "/fixture_crash"})
-					if err = mp.session.WaitForFinish(ctx); err == nil || ctx.Err() != nil {
-						t.Fatalf("expected Pi exit, got %v", err)
-					}
-				}
 				if err = srv.Close(); err != nil {
 					t.Fatal(err)
 				}
@@ -324,25 +316,12 @@ func TestChiefPiSubagentExtension(t *testing.T) {
 					t.Error("late report shared side history")
 				}
 			}
-			// A dead parent cannot deliver a completion. Querying the interrupted task
-			// must update BySpace's list without starting a child or triggering a new turn.
-			if tc.name == "crash" {
-				if report != "" || !notice.hasTool("subagent_steer") || !strings.Contains(notice.last(), "Check progress") {
-					t.Fatalf("expected parent prompt before explicit recovery, report=%q prompt=%s", report, notice.last())
-				}
-				notice.tool("subagent_status", fmt.Sprintf(`{"id":%q}`, ids[0]))
-				notice = next()
-				if !notice.hasTool("subagent_steer") || !strings.Contains(notice.last(), ids[0]) || !strings.Contains(notice.last(), "failed (interrupted)") {
-					t.Fatalf("expected interrupted status before explicit recovery, got %s", notice.last())
-				}
-			} else {
-				if !notice.hasTool("subagent") {
-					t.Fatal("expected parent notification, not an automatically resumed child")
-				}
-				for _, want := range []string{ids[0], `sessionID="` + ids[1] + `" state="` + tc.state + `"`, tc.detail} {
-					if !strings.Contains(report, want) {
-						t.Fatalf("missing %s in %s", want, report)
-					}
+			if !notice.hasTool("subagent") {
+				t.Fatal("expected parent notification, not an automatically resumed child")
+			}
+			for _, want := range []string{ids[0], `sessionID="` + ids[1] + `" state="` + tc.state + `"`, tc.detail} {
+				if !strings.Contains(report, want) {
+					t.Fatalf("missing %s in %s", want, report)
 				}
 			}
 			if tc.name == "restart" && !strings.Contains(notice.last(), "Check progress") {
@@ -405,6 +384,77 @@ func TestChiefPiSubagentExtension(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestChiefPiSubagentCrashRequiresExplicitRecovery(t *testing.T) {
+	srv, next := chiefSubagentFixture(t, true, true)
+	parent := next()
+	if !parent.hasTool("subagent") || !strings.Contains(parent.last(), subagentTask) {
+		t.Fatal("missing delegation tool or parent prompt")
+	}
+	parent.tool("subagent", `{"agent":"explore","description":"Collect test facts","task":"Collect facts"}`)
+	launch, child := next(), next()
+	if !launch.hasTool("subagent") {
+		child, launch = launch, child
+	}
+	ids := regexp.MustCompile(`sub_[a-z0-9]+`).FindAllString(launch.last(), 2)
+	if len(ids) != 2 || !strings.Contains(child.last(), subagentTask) {
+		t.Fatal(launch.last())
+	}
+	launch.answer <- map[string]any{"content": "Parent ready."}
+	main, err := srv.chief.loadMainSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	if err := main.session.WaitForFinish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	child.tool("read", `{"path":"fact.txt"}`)
+	step := next()
+	if step.hasTool("subagent") || !strings.Contains(step.last(), "42") {
+		t.Fatalf("expected a child with saved progress: %s", step.last())
+	}
+	journals, err := filepath.Glob(filepath.Join(filepath.Dir(srv.homeDir), "pi-subagent", "*.journal.json"))
+	if err != nil || len(journals) != 1 {
+		t.Fatalf("expected one live child journal, got %v: %v", journals, err)
+	}
+	p := &fakeChiefCommandPlatform{}
+	srv.chief.handleTelegramPrompt(p, &chief.TelegramMessage{SessionKey: "telegram:1", Content: "/fixture_crash"})
+	if err := main.session.WaitForFinish(ctx); err == nil || ctx.Err() != nil {
+		t.Fatalf("expected Pi exit, got %v", err)
+	}
+	if err := srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	srv = newTestServer(t, srv.homeDir)
+	srv.chief.Start()
+	sendSubagentPrompt(t, srv, "Check progress")
+	status := next()
+	if !strings.Contains(status.last(), "Check progress") {
+		t.Fatalf("expected a fresh parent prompt after restart, got %s", status.last())
+	}
+	for _, message := range status.Messages {
+		if strings.Contains(fmt.Sprint(message.Content), "Background task ") {
+			t.Fatalf("interrupted task was automatically announced: %#v", message)
+		}
+	}
+	status.tool("subagent_status", fmt.Sprintf(`{"id":%q}`, ids[0]))
+	recovered := next()
+	if !recovered.hasTool("subagent_steer") || !strings.Contains(recovered.last(), ids[0]) || !strings.Contains(recovered.last(), "failed (interrupted)") {
+		t.Fatalf("expected interrupted status before explicit recovery, got %s", recovered.last())
+	}
+	rec, err := srv.chief.EnsureMainAgent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := &recordingSink{}
+	srv.handleProviderSubagentsList(context.Background(), sink, request(t, map[string]any{"requestId": "list", "parentAgentId": rec.ID}))
+	rows, _ := responsePayload(t, sink)["subagents"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["id"] != ids[0] || rows[0].(map[string]any)["status"] != "failed" {
+		t.Fatalf("expected one explicitly recoverable interrupted task, got %#v", rows)
 	}
 }
 
