@@ -1027,7 +1027,9 @@ func patchTouchesProviders(patch map[string]any) bool {
 	return hasProviders || hasRemovals || hasGeneration
 }
 
+// providersFromConfig is a read-only effective view. Persist patches against the raw config,
+// never this projection, so inherited launch settings do not become overrides.
 func providersFromConfig(cfg map[string]any) map[string]any {
-	providers, _ := cfg["providers"].(map[string]any)
-	return providers
+	configured, _ := cfg["providers"].(map[string]any)
+	return providers.EffectiveProviderConfigs(configured)
 }

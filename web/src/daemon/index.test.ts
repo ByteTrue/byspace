@@ -1299,6 +1299,62 @@ test("waitForReady scopes provider discovery to the requested cwd", async () => 
   await connection.close();
 });
 
+test("settings config round-trip retains provider environment removals", async () => {
+  vi.stubGlobal("WebSocket", FakeWebSocket);
+  const connection = new DaemonConnection({
+    url: "ws://daemon.test",
+    connectionId: "scoped-settings",
+    reconnect: { enabled: false },
+  });
+  const connected = connection.connect();
+  const ws = FakeWebSocket.instances[0];
+  ws.open();
+  ws.message(
+    sessionMessage({
+      type: "status",
+      payload: {
+        status: "server_info",
+        serverId: "scoped-settings",
+        hostname: null,
+        version: null,
+      },
+    }),
+  );
+  await connected;
+  const providers = {
+    codex: { unsetEnv: ["SCOPED_INHERITED"], env: { SCOPED_REPLACEMENT: "configured" } },
+  };
+  const saved = connection.patchDaemonConfig({ providers }, "scoped-environment");
+  expect(parseSentSessionMessage(ws.sent.at(-1))).toMatchObject({
+    type: "set_daemon_config_request",
+    requestId: "scoped-environment",
+    config: { providers },
+  });
+  ws.message(
+    sessionMessage({
+      type: "set_daemon_config_response",
+      payload: {
+        requestId: "scoped-environment",
+        config: {
+          providers,
+          autoArchiveAfterMerge: false,
+          idleRuntimeCleanup: true,
+          update: {
+            autoCheck: true,
+            autoDownload: true,
+            idleAutoRestart: true,
+            checkIntervalMinutes: 360,
+          },
+          keepAwake: "system",
+          startAtLogin: true,
+        },
+      },
+    }),
+  );
+  await expect(saved).resolves.toMatchObject({ config: { providers } });
+  await connection.close();
+});
+
 test("config actions delegate to existing daemon config RPCs", async () => {
   const { connection, ws } = await openConnection();
 

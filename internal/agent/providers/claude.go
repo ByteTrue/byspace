@@ -265,8 +265,10 @@ func StartClaudeSession(cfg LaunchConfig, cmdOverride string) (*ClaudeSession, e
 	if bin == "" {
 		bin = "claude"
 	}
+	cfg.Env = launchEnvironment(cfg)
 	args := claudeLaunchArgs(cfg)
-	version := ProbeClaudeCodeVersion(context.Background(), cfg.ProviderConfig)
+	command, _ := configCommandArgv(cfg.ProviderConfig)
+	version := probeClaudeCodeVersion(context.Background(), bin, command[min(1, len(command)):], cfg.Cwd, cfg.Env)
 	if claudeCodeVersionAtLeast(version, "2.1.284") {
 		options := make(map[string]any, len(cfg.ProviderOptions)+1)
 		for key, value := range cfg.ProviderOptions {
@@ -290,12 +292,7 @@ func StartClaudeSession(cfg LaunchConfig, cmdOverride string) (*ClaudeSession, e
 		return nil, err
 	}
 
-	configDir := ""
-	for _, entry := range cfg.Env {
-		if value, ok := strings.CutPrefix(entry, "CLAUDE_CONFIG_DIR="); ok {
-			configDir = value
-		}
-	}
+	configDir := providerEnvironmentValue(cfg.Env, "CLAUDE_CONFIG_DIR")
 	s := &ClaudeSession{
 		proc:               proc,
 		sessionID:          claudeResumeID(cfg.SessionHandle),

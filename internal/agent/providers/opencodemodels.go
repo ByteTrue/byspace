@@ -31,7 +31,10 @@ func probeOpenCodeModels(ctx context.Context, command string, args []string, cwd
 		// The user pointed the provider at an already-running server; `models` is a CLI call.
 		return nil
 	}
-	executable := execres.Find(ctx, command)
+	if env == nil {
+		env = ProviderEnvironment(os.Environ(), nil)
+	}
+	executable := execres.LookupEnv(command, env)
 	if executable == "" {
 		return nil
 	}
@@ -43,9 +46,6 @@ func probeOpenCodeModels(ctx context.Context, command string, args []string, cwd
 		if info, err := os.Stat(dir); err == nil && info.IsDir() {
 			cmd.Dir = dir
 		}
-	}
-	if env == nil {
-		env = os.Environ()
 	}
 	cmd.Env = execres.AppendStandardDirs(home.ExternalProcessEnv(env))
 	output, err := cmd.Output()

@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -90,13 +89,14 @@ func startOpenCodeSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandA
 	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
 		return nil, err
 	}
-	urlOverride := strings.TrimSpace(os.Getenv("OPENCODE_SERVER_URL"))
+	cfg.Env = launchEnvironment(cfg)
+	urlOverride := strings.TrimSpace(openCodeCatalogEnv(cfg.Env, "OPENCODE_SERVER_URL"))
 	if strings.HasPrefix(cmdOverride, "http://") || strings.HasPrefix(cmdOverride, "https://") {
 		urlOverride = cmdOverride
 	}
 
 	if urlOverride != "" {
-		return newHTTPOpenCodeSessionForVersion(cfg, strings.TrimRight(urlOverride, "/"), 2, os.Getenv("OPENCODE_SERVER_PASSWORD"))
+		return newHTTPOpenCodeSessionForVersion(cfg, strings.TrimRight(urlOverride, "/"), 2, openCodeCatalogEnv(cfg.Env, "OPENCODE_SERVER_PASSWORD"))
 	}
 
 	// No override and no explicit ACP request: start (or reuse) an `opencode serve` process. Without this
@@ -1390,14 +1390,17 @@ func (s *OpenCodeSession) listCommandsFromServer(ctx context.Context) []sdk.Slas
 // including it would give every agent its own server. The host variables stay, so `byspace` inside
 // OpenCode reaches the daemon — as the host's own CLI principal, which is the documented limit.
 func openCodePoolEnv(env []string) map[string]string {
+	if env == nil {
+		return nil
+	}
 	out := make(map[string]string, len(env))
 	for _, entry := range env {
 		key, value, ok := strings.Cut(entry, "=")
 		if !ok || strings.TrimSpace(key) == "" {
 			continue
 		}
-		switch key {
-		case "BYSPACE_AGENT_ID", "BYSPACE_AGENT_CWD", "BYSPACE_SUBAGENT_REPORT_TOKEN", "BYSPACE_SUBAGENT_REPORT_URL":
+		switch providerEnvironmentKey(key) {
+		case "BYSPACE_AGENT_ID", "BYSPACE_AGENT_CREDENTIAL", "BYSPACE_AGENT_CWD", "BYSPACE_SUBAGENT_REPORT_TOKEN", "BYSPACE_SUBAGENT_REPORT_URL":
 			continue
 		}
 		out[key] = value

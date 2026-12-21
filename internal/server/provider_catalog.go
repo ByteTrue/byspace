@@ -155,7 +155,7 @@ func (s *Server) probeOpenCodeCatalog(ctx context.Context, cwd string) providers
 }
 
 func (s *Server) probeOpenCodeCatalogFor(ctx context.Context, providerID string, config map[string]any, cwd string) providers.ProviderCatalog {
-	_, command, argv, err := providers.ProviderCommandForLaunch(providers.LaunchConfig{Provider: providerID, ProviderConfig: config})
+	_, command, argv, err := providers.ProviderCommandForLaunch(providers.LaunchConfig{Provider: providerID, ProviderConfig: config, Env: s.agentEnv(store.AgentRecord{Provider: providerID})})
 	if err != nil {
 		return providers.ProviderCatalog{Error: err.Error()}
 	}
@@ -190,10 +190,10 @@ func (s *Server) discoveredModels(ctx context.Context, providerID, cwd string) [
 	return nil
 }
 
-// providerConfigFor returns the daemon-config entry for one provider, or nil.
+// providerConfigFor returns the effective launch entry for one provider, or nil.
 //
-// The saved entry decides `extends` and the launch argv, and a provider the user added exists only
-// here — `GetProviderSpec` cannot know about it.
+// The saved entry and its configured base decide `extends` and the launch argv. A custom
+// provider exists only here — `GetProviderSpec` cannot know its configured launch settings.
 func (s *Server) providerConfigFor(providerID string) map[string]any {
 	providersCfg := providersFromConfig(s.store.LoadDaemonConfig())
 	if providersCfg == nil {
