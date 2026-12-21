@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"os/exec"
 	"sync"
 	"testing"
 	"time"
@@ -51,12 +50,12 @@ func TestAcquireDeduplicatesConcurrentStarts(t *testing.T) {
 	var starts int
 	var mu sync.Mutex
 
-	pool.startProcess = func(ctx context.Context, command string, args []string, dir string, env []string) (*exec.Cmd, error) {
+	pool.startProcess = func(ctx context.Context, command string, args []string, dir string, env []string) (*openCodeProcess, error) {
 		mu.Lock()
 		starts++
 		mu.Unlock()
 		// A process that will never be waited on; the test only counts launches.
-		return &exec.Cmd{}, nil
+		return &openCodeProcess{}, nil
 	}
 	pool.allocPort = func() (int, error) { return 7100, nil }
 	pool.probe = func(server *OpenCodeServer) bool { return true }
@@ -79,8 +78,8 @@ func TestAcquireDeduplicatesConcurrentStarts(t *testing.T) {
 // from a code path that looks like the session is fine.
 func TestStartFailsWhenServerDoesNotAnswer(t *testing.T) {
 	pool := NewOpenCodePool(t.TempDir(), "opencode", nil)
-	pool.startProcess = func(ctx context.Context, command string, args []string, dir string, env []string) (*exec.Cmd, error) {
-		return &exec.Cmd{}, nil
+	pool.startProcess = func(ctx context.Context, command string, args []string, dir string, env []string) (*openCodeProcess, error) {
+		return &openCodeProcess{}, nil
 	}
 	pool.allocPort = func() (int, error) { return 7101, nil }
 	pool.probe = func(server *OpenCodeServer) bool { return false }
@@ -97,7 +96,7 @@ func TestStartFailsWhenServerDoesNotAnswer(t *testing.T) {
 // A launch failure is reported, not swallowed.
 func TestStartProcessErrorIsReported(t *testing.T) {
 	pool := NewOpenCodePool(t.TempDir(), "opencode", nil)
-	pool.startProcess = func(ctx context.Context, command string, args []string, dir string, env []string) (*exec.Cmd, error) {
+	pool.startProcess = func(ctx context.Context, command string, args []string, dir string, env []string) (*openCodeProcess, error) {
 		return nil, errors.New("no such binary")
 	}
 	pool.probeVersion = func(context.Context) (int, error) { return 2, nil }
@@ -110,9 +109,9 @@ func TestStartProcessErrorIsReported(t *testing.T) {
 func TestStartBuildsServeCommand(t *testing.T) {
 	pool := NewOpenCodePool(t.TempDir(), "opencode", []string{"--verbose"})
 	var gotArgs []string
-	pool.startProcess = func(ctx context.Context, command string, args []string, dir string, env []string) (*exec.Cmd, error) {
+	pool.startProcess = func(ctx context.Context, command string, args []string, dir string, env []string) (*openCodeProcess, error) {
 		gotArgs = append([]string{command}, args...)
-		return &exec.Cmd{}, nil
+		return &openCodeProcess{}, nil
 	}
 	pool.allocPort = func() (int, error) { return 7102, nil }
 	pool.probe = func(server *OpenCodeServer) bool { return true }
