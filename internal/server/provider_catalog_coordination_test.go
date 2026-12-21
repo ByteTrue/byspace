@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -187,8 +188,11 @@ func TestProviderCoordinationTargetedRefreshDoesNotProbeUnrelatedInstalledProvid
 	srv := newCoordinatedCatalogServer(t)
 	entries := providersFromConfig(srv.store.LoadDaemonConfig())
 	for _, id := range []string{"claude", "codex", "opencode"} {
-		entries[id] = map[string]any{"enabled": true, "command": []any{os.Getenv(strings.ToUpper(id) + "_COMMAND")}}
+		command := []any{os.Getenv(strings.ToUpper(id) + "_COMMAND")}
+		requireCatalogFixtureCommand(t, command)
+		entries[id] = map[string]any{"enabled": true, "command": command}
 	}
+	requireCatalogFixtureCommand(t, config["command"].([]any))
 	entries["fixture-codex"] = config
 	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": entries}); err != nil {
 		t.Fatal(err)
@@ -215,6 +219,92 @@ func TestProviderCoordinationTargetedRefreshDoesNotProbeUnrelatedInstalledProvid
 		t.Fatal(err)
 	}
 	assertNoProbes()
+}
+
+func requireCatalogFixtureCommand(t *testing.T, command []any) {
+	t.Helper()
+	if len(command) == 0 {
+		t.Fatal("empty fixture command")
+	}
+	for _, arg := range command {
+		value, ok := arg.(string)
+		if !ok || strings.TrimSpace(value) == "" {
+			t.Fatalf("blank or non-string fixture argument: %v", command)
+		}
+	}
+	executable := command[0].(string)
+	info, err := os.Stat(executable)
+	if !filepath.IsAbs(executable) || err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("fixture executable must be an existing absolute file: %q (%v)", executable, err)
+	}
+}
+
+func TestProviderCoordinationWorkspaceAnnouncementResolvesCompleteCompactCatalog(t *testing.T) {
+	cwd, config := catalogSelectedLauncherConfig(t, "codex")
+	requireCatalogFixtureCommand(t, config["command"].([]any))
+	srv := newCoordinatedCatalogServer(t)
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{"fixture-codex": config}}); err != nil {
+		t.Fatal(err)
+	}
+	unrelated := map[string]any{
+		"provider": "unchanged", "enabled": true, "status": "ready",
+		"fetchedAt": "2026-01-01T00:00:00Z",
+		"models":    []sdk.CatalogModel{{ID: "unchanged-model", Provider: "unchanged", Label: "Unchanged"}},
+	}
+	srv.storeProviderCatalog(cwd, catalogFromEntries([]map[string]any{
+		{"provider": "fixture-codex", "enabled": true, "status": "loading"}, unrelated,
+	}))
+	sink := attachTestBroadcastClient(t, srv)
+	// The request selects one provider; the resulting announcement still owns the entire scope.
+	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{
+		"type": "refresh_providers_snapshot_request", "requestId": "refresh", "cwd": cwd,
+		"providers": []string{"fixture-codex"},
+	}))
+	frames := decodeRecordedMessages(t, sink)
+	if len(frames) != 2 {
+		t.Fatalf("expected one announcement followed by refresh acknowledgement: %v", frames)
+	}
+	announcement := frames[0]["message"].(map[string]any)
+	if announcement["type"] != "providers_snapshot_update" {
+		t.Fatalf("refresh acknowledged before publishing: %v", frames)
+	}
+	payload := announcement["payload"].(map[string]any)
+	if payload["cwd"] != cwd || payload["compactSnapshot"] != nil || len(payload["entries"].([]any)) != 0 {
+		t.Fatalf("expected scoped reference: %v", payload)
+	}
+	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{
+		"type": "get_providers_snapshot_request", "requestId": "body", "cwd": cwd,
+	}))
+	frames = decodeRecordedMessages(t, sink)
+	body := frames[2]["message"].(map[string]any)["payload"].(map[string]any)
+	if body["snapshotHash"] != payload["snapshotHash"] || body["cwd"] != cwd {
+		t.Fatalf("body does not resolve announcement: %v -> %v", payload, body)
+	}
+	compact := body["compactSnapshot"].(map[string]any)
+	rows := compact["entries"].([]any)
+	if len(rows) != 2 {
+		t.Fatalf("partial compact catalog: %v", compact)
+	}
+	for i, id := range []string{"fixture-codex", "unchanged"} {
+		row := rows[i].(map[string]any)
+		if row["provider"] != id || row["status"] != "ready" {
+			t.Fatalf("provider %s missing or not ready: %v", id, row)
+		}
+		model := row["models"].([]any)[0].(map[string]any)
+		want := "selected-codex"
+		if id == "unchanged" {
+			want = "unchanged-model"
+		}
+		if model["id"] != want {
+			t.Fatalf("provider %s model = %v, want %s", id, model, want)
+		}
+	}
+	if !reflect.DeepEqual(payload["fetchedAt"], body["fetchedAt"]) {
+		t.Fatalf("announcement freshness does not cover body: %v -> %v", payload, body)
+	}
+	if srv.cachedProviderCatalog("") != nil {
+		t.Fatal("workspace refresh changed the host scope")
+	}
 }
 
 func TestProviderCoordinationDoesNotStallOrLoseUnrelatedResults(t *testing.T) {
@@ -249,26 +339,37 @@ func TestProviderCoordinationDoesNotStallOrLoseUnrelatedResults(t *testing.T) {
 	if got := catalogValues(srv.cachedProviderCatalog("")); !reflect.DeepEqual(got, map[string]string{"pi": "old-pi", "codex": "new-codex"}) {
 		t.Fatalf("while Pi blocked: %v", got)
 	}
+	assertPublished := func(want map[string]string, count int) {
+		t.Helper()
+		frames := decodeRecordedMessages(t, sink)
+		if len(frames) != count {
+			t.Fatalf("publication count = %d, want %d", len(frames), count)
+		}
+		payload := frames[count-1]["message"].(map[string]any)["payload"].(map[string]any)
+		catalog := srv.cachedProviderCatalog("")
+		if payload["snapshotHash"] != catalog.hash {
+			t.Fatalf("push identifies a partial catalog: %v, want complete scope %s", payload, catalog.hash)
+		}
+		if entries := payload["entries"].([]any); len(entries) != 0 || payload["compactSnapshot"] != nil {
+			t.Fatalf("push must announce the complete scope without serializing its body: %v", payload)
+		}
+		if got := catalogValues(catalog); !reflect.DeepEqual(got, want) {
+			t.Fatalf("announced scope = %v, want %v", got, want)
+		}
+		freshness := payload["fetchedAt"].(map[string]any)
+		if len(freshness) != len(catalog.fetchedAt) {
+			t.Fatalf("push freshness covers only part of the scope: %v", freshness)
+		}
+		for id, timestamp := range catalog.fetchedAt {
+			if freshness[id] != timestamp {
+				t.Fatalf("%s freshness = %v, want %s", id, freshness[id], timestamp)
+			}
+		}
+	}
+	assertPublished(map[string]string{"pi": "old-pi", "codex": "new-codex"}, 1)
 	releasePi <- struct{}{}
 	awaitCatalogSignal(t, piDone)
-	if got := catalogValues(srv.cachedProviderCatalog("")); !reflect.DeepEqual(got, map[string]string{"pi": "new-pi", "codex": "new-codex"}) {
-		t.Fatalf("concurrent merge lost updates: %v", got)
-	}
-	frames := decodeRecordedMessages(t, sink)
-	var published []string
-	for _, frame := range frames {
-		message := frame["message"].(map[string]any)
-		if message["type"] != "providers_snapshot_update" {
-			continue
-		}
-		payload := message["payload"].(map[string]any)
-		for _, raw := range payload["entries"].([]any) {
-			published = append(published, raw.(map[string]any)["value"].(string))
-		}
-	}
-	if !reflect.DeepEqual(published, []string{"new-codex", "new-pi"}) {
-		t.Fatalf("publication order = %v", published)
-	}
+	assertPublished(map[string]string{"pi": "new-pi", "codex": "new-codex"}, 2)
 }
 
 func TestProviderScheduleServerFiltersOnDemandAndDisabledProviders(t *testing.T) {
@@ -351,7 +452,7 @@ func TestProviderCoordinationRejectsRetiredPublication(t *testing.T) {
 	old := fixtureProviderCatalog("pi", "obsolete")
 	srv.storeProviderCatalog("", old)
 	srv.invalidateProviderCatalogs()
-	if srv.broadcastProviderSnapshot(nil, "") {
+	if srv.broadcastProviderSnapshot("") {
 		t.Fatal("retired catalog published after invalidation")
 	}
 	if sink.count() != 0 {
@@ -361,14 +462,23 @@ func TestProviderCoordinationRejectsRetiredPublication(t *testing.T) {
 
 func TestProviderCoordinationBackgroundKeepsLastGood(t *testing.T) {
 	srv := newCoordinatedCatalogServer(t)
-	good := fixtureProviderCatalog("pi", "last-good")
+	sink := attachTestBroadcastClient(t, srv)
+	good := catalogFromEntries(append(fixtureProviderCatalog("pi", "last-good").entries, fixtureProviderCatalog("codex", "unrelated").entries...))
 	srv.storeProviderCatalog("", good)
 	srv.providerCatalogBuilder = func(_ context.Context, _ map[string]any, _ string, _ []string) *providerCatalog {
 		return &providerCatalog{entries: []map[string]any{{"provider": "pi", "status": "unavailable", "error": "temporary failure"}}}
 	}
 	srv.refreshBackgroundProviderCatalog(context.Background(), "pi")
-	if got := srv.cachedProviderCatalog("").entries[0]; !reflect.DeepEqual(got, good.entries[0]) {
-		t.Fatalf("background failure replaced last good: %v", got)
+	if got := srv.cachedProviderCatalog("").entries; !reflect.DeepEqual(got, good.entries) {
+		t.Fatalf("background failure replaced last good or unrelated providers: %v", got)
+	}
+	frames := decodeRecordedMessages(t, sink)
+	if len(frames) != 1 {
+		t.Fatalf("background refresh published %d frames, want 1", len(frames))
+	}
+	payload := frames[0]["message"].(map[string]any)["payload"].(map[string]any)
+	if payload["snapshotHash"] != good.hash || payload["compactSnapshot"] != nil || len(payload["entries"].([]any)) != 0 {
+		t.Fatalf("background refresh did not announce the complete last-good scope: %v", payload)
 	}
 }
 
