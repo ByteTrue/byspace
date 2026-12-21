@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/home"
 )
 
 func acpAutoAcceptEnabled(cfg LaunchConfig) bool {
@@ -158,6 +159,9 @@ func startACPSession(ctx context.Context, cfg LaunchConfig, spec ProviderSpec, c
 }
 
 func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeout time.Duration, cfg LaunchConfig, spec ProviderSpec, cmdOverride string) (*ACPSession, error) {
+	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
+		return nil, &ACPStartupError{Stage: ACPStartupLaunch, Err: err}
+	}
 	bin := strings.TrimSpace(cmdOverride)
 	args := append([]string(nil), spec.DefaultArgs...)
 	if bin == "" {
@@ -169,7 +173,8 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 		args = []string{"acp"}
 		bin = strings.TrimSuffix(bin, " acp")
 	}
-	if resolved := execres.Find(ctx, bin); resolved != "" {
+	env := launchEnvironment(cfg)
+	if resolved := execres.LookupEnv(bin, env); resolved != "" {
 		bin = resolved
 	}
 
@@ -177,11 +182,7 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 	if cfg.Cwd != "" {
 		cmd.Dir = cfg.Cwd
 	}
-	if len(cfg.Env) > 0 {
-		cmd.Env = cfg.Env
-	} else {
-		cmd.Env = os.Environ()
-	}
+	cmd.Env = home.ProviderProcessEnv(env)
 	cmd.Env = execres.AppendStandardDirs(cmd.Env)
 	if isAntigravity(spec.ID) {
 		if _, err := checkAgyVersion(ctx, bin, args, cmd.Env, cfg.Cwd); err != nil {
@@ -788,6 +789,10 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 	updType, _ := upd["sessionUpdate"].(string)
 
 	s.mu.Lock()
+	if s.suppressAntigravityUpdateLocked(updType) {
+		s.mu.Unlock()
+		return
+	}
 	switch updType {
 	case "user_message_chunk":
 		s.activeTextIdx = -1
@@ -1734,7 +1739,7 @@ func (s *ACPSession) finishCancellationLocked(reason string) []map[string]any {
 	}
 	var changedTools []int
 	if isAntigravity(s.provider) {
-		changedTools = s.cancelAntigravityToolsLocked(reason)
+		changedTools = s.cancelAntigravityToolsLocked()
 	} else {
 		changedTools = failRunningToolCalls(s.timeline, reason)
 	}

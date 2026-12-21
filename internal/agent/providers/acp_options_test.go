@@ -18,7 +18,7 @@ func fakeACPOptions(model, mode, effort string) []any {
 
 func TestACPConfigRefresh(t *testing.T) {
 	config := fakeACPConformanceConfig(t, "config,continuation,remove-effort,modes", "")
-	spec, _ := ProviderSpecForLaunch("fake", config)
+	spec := ResolveProviderSpecWithConfig("fake", config)
 	s, err := startACPSession(t.Context(), LaunchConfig{
 		Provider: "fake", ProviderConfig: config, Cwd: t.TempDir(), Env: acpConformanceEnvironment(config),
 		SessionHandle: "acp-conformance-session", Model: "a", ModeID: "mode-b", ThinkingOptionID: "high",
@@ -78,7 +78,7 @@ func TestACPConfigUpdateRejectsAmbiguousAndUnsupportedOptions(t *testing.T) {
 
 func TestACPConfigLegacyWithoutOptions(t *testing.T) {
 	config := fakeACPConformanceConfig(t, "", "thinking-unacknowledged")
-	spec, _ := ProviderSpecForLaunch("fake", config)
+	spec := ResolveProviderSpecWithConfig("fake", config)
 	s, err := startACPSession(t.Context(), LaunchConfig{
 		Provider: "fake", ProviderConfig: config, Cwd: t.TempDir(), Env: acpConformanceEnvironment(config),
 		Model: "a", ModeID: "run",

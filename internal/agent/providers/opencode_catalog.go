@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -60,8 +59,7 @@ func ProbeOpenCodeCatalog(ctx context.Context, homeDir, command string, commandA
 	}
 	catalog, err := readOpenCodeCatalog(ctx, newOpenCodeHTTPClient(password), strings.TrimRight(serverURL, "/"), cwd, version)
 	if err != nil {
-		// An external server is the selected provider, not a hint to query an
-		// unrelated local installation when that server is unavailable.
+		// The selected external provider must never trigger a local CLI fallback.
 		if external {
 			return ProviderCatalog{ModelsProvided: true, ModesProvided: true, Error: fmt.Sprintf("OpenCode external server catalog unavailable: %v", err)}
 		}
@@ -145,13 +143,7 @@ func mapOpenCodeV2Catalog(models []openCodeV2Model, providerData json.RawMessage
 }
 
 func openCodeCatalogEnv(env []string, key string) string {
-	prefix := key + "="
-	for _, entry := range env {
-		if strings.HasPrefix(entry, prefix) {
-			return strings.TrimPrefix(entry, prefix)
-		}
-	}
-	return strings.TrimSpace(os.Getenv(key))
+	return providerEnvironmentValue(env, key)
 }
 
 func openCodeCatalogHasProviders(raw json.RawMessage) bool {

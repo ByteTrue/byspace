@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"runtime"
 	"strings"
 	"time"
 
@@ -111,7 +110,7 @@ func RunACPConformance(ctx context.Context, providerID string, providerConfig ma
 	}
 	defer os.RemoveAll(cwd)
 
-	spec, _ := ProviderSpecForLaunch(providerID, providerConfig)
+	spec := ResolveProviderSpecWithConfig(providerID, providerConfig)
 	launch := func(ctx context.Context, sessionHandle string) (*ACPSession, error) {
 		return startACPSession(ctx, LaunchConfig{
 			Provider: providerID, ProviderConfig: providerConfig, Cwd: cwd,
@@ -366,22 +365,5 @@ func acpSelectionValues(session *ACPSession, kind string) []string {
 }
 
 func acpConformanceEnvironment(providerConfig map[string]any) []string {
-	env := os.Environ()
-	overrides, _ := providerConfig["env"].(map[string]any)
-	for key, raw := range overrides {
-		value, ok := raw.(string)
-		if !ok || strings.TrimSpace(key) == "" {
-			continue
-		}
-		filtered := env[:0]
-		for _, entry := range env {
-			name, _, _ := strings.Cut(entry, "=")
-			if name == key || runtime.GOOS == "windows" && strings.EqualFold(name, key) {
-				continue
-			}
-			filtered = append(filtered, entry)
-		}
-		env = append(filtered, key+"="+value)
-	}
-	return env
+	return ProviderEnvironment(os.Environ(), providerConfig)
 }

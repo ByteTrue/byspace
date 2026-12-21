@@ -25,6 +25,9 @@ type ProviderCatalog struct {
 
 // FetchACPProviderCatalog starts a disposable ACP session and snapshots its negotiated catalogs.
 func FetchACPProviderCatalog(ctx context.Context, providerID string, providerConfig map[string]any, cwd string) (ProviderCatalog, error) {
+	if _, _, err := ProviderSpecForLaunch(providerID, providerConfig); err != nil {
+		return ProviderCatalog{}, err
+	}
 	if providerID == "hoplite" && strings.TrimSpace(cwd) == "" {
 		return ProviderCatalog{ModelsProvided: true, ModesProvided: true}, nil
 	}
@@ -39,7 +42,10 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 		Provider: providerID, ProviderConfig: providerConfig, Cwd: cwd,
 		Env: acpCatalogEnvironment(providerConfig),
 	}
-	spec, command, _ := resolveProviderLaunch(launch)
+	spec, command, _, err := resolveProviderLaunch(launch)
+	if err != nil {
+		return ProviderCatalog{}, err
+	}
 	session, err := startACPSession(ctx, launch, spec, command)
 	if err != nil {
 		return ProviderCatalog{}, err

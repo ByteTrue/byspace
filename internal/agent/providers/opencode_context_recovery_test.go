@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// The page/cursor contract is from pinned Paseo a657c855, v2/children.ts:331.
+// The page/cursor contract is from pinned reference a657c855, v2/children.ts:331.
 // Unknown routes fail instead of teaching the adapter a fictitious native API.
 func TestOpenCodeContextBoundsUnsupportedInventoryRetries(t *testing.T) {
 	reads := make(chan struct{}, 16)

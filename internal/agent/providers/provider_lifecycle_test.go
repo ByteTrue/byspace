@@ -28,6 +28,8 @@ func TestMain(m *testing.M) {
 		return
 	}
 	switch os.Getenv("BYSPACE_PROVIDER_HELPER") {
+	case "scoped-launch":
+		os.Exit(runScopedLaunchHelper())
 	case "jsonrpc-error":
 		runJSONRPCErrorHelper()
 		return

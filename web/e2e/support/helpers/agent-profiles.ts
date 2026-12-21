@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
 import type { AgentProfile } from "@/protocol/messages";
 import { buildSettingsHostSectionRoute } from "@/utils/host-routes";
@@ -73,12 +76,11 @@ export interface SeededProviderModel {
  * exactly one provider with models (`mock`), so nothing cross-provider can be
  * proven without one more.
  *
- * `extends: "mock"` is rejected — the config validator only accepts the six
- * shipped providers plus `acp`. Extending `claude` with a replacement `models`
- * list is what avoids running anything: replacement models skip catalog
- * discovery, and Claude's static modes mean the provider never spawns. The
- * command only has to resolve for the availability probe, hence `node`.
- * Providers with dynamic catalogs can pass a small RPC fixture as `command`.
+ * `extends: "mock"` is rejected by the config validator. Claude-derived
+ * replacement catalogs have static modes and skip native discovery. The absolute
+ * Node command is only an availability marker; launching it would fail discovery.
+ * Dynamic-mode providers must pass a deterministic native peer as `command`.
+ * Keep Claude's settings directory isolated even while fingerprinting the catalog.
  */
 export async function seedModelProvider(input: {
   id: string;
@@ -88,6 +90,7 @@ export async function seedModelProvider(input: {
   command?: string[];
 }): Promise<HostSeed> {
   const connection = await connectAgentProfilesConnection();
+  const configDir = await mkdtemp(path.join(tmpdir(), "byspace-model-provider-"));
   await connection.patchDaemonConfig({
     providers: {
       [input.id]: {
@@ -95,15 +98,19 @@ export async function seedModelProvider(input: {
         label: input.label,
         description: `${input.label} test provider`,
         enabled: true,
-        command: input.command ?? ["node"],
+        command: input.command ?? [process.execPath],
+        env: { CLAUDE_CONFIG_DIR: configDir },
         models: input.models,
       },
     },
   });
   return {
     async restore() {
-      await connection.patchDaemonConfig({ removeProviders: [input.id] }).catch(() => undefined);
-      await connection.close().catch(() => undefined);
+      try {
+        await connection.patchDaemonConfig({ removeProviders: [input.id] });
+      } finally {
+        await Promise.all([connection.close(), rm(configDir, { recursive: true, force: true })]);
+      }
     },
   };
 }
@@ -260,7 +267,11 @@ async function chooseAgentProfileModel(
   const modal = editModal(page);
   await modal.getByTestId("agent-profile-model-trigger").click();
   const picker = page.getByTestId("combobox-desktop-container");
-  await picker.locator('[data-testid^="model-provider-"]').filter({ hasText: provider }).click();
+  const providers = picker.locator('[data-testid^="model-provider-"]');
+  if ((await providers.count()) > 0) {
+    await providers.filter({ has: page.getByText(provider, { exact: true }) }).click();
+  }
+  await expectModelProviderSelected(page, provider);
   if (model !== undefined) {
     await picker.locator('[data-testid^="model-row-"]').filter({ hasText: model }).click();
   }
@@ -352,10 +363,7 @@ export async function expectAgentProfileForm(
   );
   if (expected.provider !== undefined) {
     await modal.getByTestId("agent-profile-model-trigger").click();
-    const activeProvider = pickerViewport(page).locator(
-      '[data-testid^="model-provider-"][data-active="true"]',
-    );
-    await expect(activeProvider).toContainText(expected.provider);
+    await expectModelProviderSelected(page, expected.provider);
     await page.keyboard.press("Escape");
     await expect(pickerViewport(page)).toHaveCount(0);
     await expect(modal).toBeVisible();
@@ -381,6 +389,15 @@ export async function expectAgentProfileForm(
 /** Desktop web renders the model browser inside the combobox popover. */
 function pickerViewport(page: Page): Locator {
   return page.getByTestId("combobox-desktop-container");
+}
+
+async function expectModelProviderSelected(page: Page, provider: string): Promise<void> {
+  await expect(
+    pickerViewport(page).getByRole("button", {
+      name: `Open ${provider} settings`,
+      exact: true,
+    }),
+  ).toBeVisible();
 }
 
 // The popover zooms in as it opens; measure it once the animation is over.

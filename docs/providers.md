@@ -66,7 +66,8 @@ account identity; matching plans or limits do not establish a shared account. An
 notification clears that process's last-good observation. No credentials are read or account endpoints
 polled to fill missing Codex quota.
 
-OpenCode v2 shares a server for Agents with the same process configuration. It sends a separate
+Provider and per-agent environments follow the [inheritance rules](custom-providers.md#extending-a-built-in-provider).
+OpenCode v2 shares a server for Agents with the same resolved process configuration. It sends a separate
 non-secret shell environment through the native session API: BySpace identity and host coordinates,
 plus an allowlist of shell paths, temporary directories and locale variables. Agent credentials,
 report tokens and arbitrary environment values never enter native session state. Arbitrary provider
@@ -208,7 +209,8 @@ catalogs for both v1 and v2; only connected providers (and configured v1 API pro
 models. If a locally managed server's discovery fails, `opencode models` is an explicitly degraded
 ID-only listing: it cannot supply native labels, variants or modes. An external server selected by
 `OPENCODE_SERVER_URL` or a URL command never falls back to a local CLI: its models may belong to a
-different installation or account. No hardcoded model or mode fills that gap.
+different installation or account. No hardcoded model or mode fills that gap. External endpoint and
+authorization settings come from the resolved provider environment, including explicit removals.
 
 Owned v2 helpers bind only `127.0.0.1` with a kernel-selected port. Each process gets fresh private
 `OPENCODE_PASSWORD` authorization, independent of configured or inherited passwords; it is not a
@@ -483,9 +485,10 @@ from records BySpace previously wrote.
 ## Provider snapshot refresh
 
 Provider snapshots are views of the catalogs needed for a target. The daemon caches them by provider key
-and refreshes on demand (`internal/server/provider_catalog.go`). A refresh has one deadline per provider
-(30 seconds) covering availability plus the complete catalog probe; a stalled provider does not block
-discovery for others.
+and refreshes on demand (`internal/server/provider_catalog.go`). Each admitted provider gets its own
+30-second budget for availability and the complete catalog probe. Waiting for capacity does not consume
+the next provider's budget, and a stalled provider does not block discovery for others. Global catalogs
+are shared only while the resolved provider, protocol, launcher and environment still match.
 
 The wire envelope carries `snapshotHash` (a fingerprint of the entries), `compactSnapshot` (the same catalog
 with thinking-option lists deduped), `fetchedAt` (per-provider discovery time), and `generatedAt`. A client

@@ -195,7 +195,7 @@ type OpenCodePool struct {
 	args    []string
 	// homeDir is where the server runs and keeps its state.
 	homeDir string
-	// env is extra environment for the server process.
+	// env is the resolved server environment; nil inherits the daemon environment.
 	env map[string]string
 	// allocPort picks a free port. Overridable for tests.
 	allocPort func() (int, error)
@@ -228,13 +228,10 @@ func NewOpenCodePool(homeDir, command string, args []string) *OpenCodePool {
 		return probeOpenCodeBinaryVersion(ctx, pool.command, pool.args, pool.env)
 	}
 	pool.startupTimeout = OpenCodeServerStartupTimeout
-	if resolved := execres.Find(context.Background(), pool.command); resolved != "" {
-		pool.command = resolved
-	}
 	return pool
 }
 
-// SetEnv replaces the extra environment for the server process.
+// SetEnv replaces the resolved server environment. Nil inherits the daemon environment.
 func (p *OpenCodePool) SetEnv(env map[string]string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -447,7 +444,11 @@ func (p *OpenCodePool) startServer(ctx context.Context) (*OpenCodeServer, error)
 	if err := startCtx.Err(); err != nil {
 		return nil, err
 	}
-	process, err := p.startProcess(context.Background(), p.command, args, p.homeDir, env)
+	command := execres.LookupEnv(p.command, env)
+	if command == "" {
+		return nil, errors.New("opencode executable unavailable in resolved environment")
+	}
+	process, err := p.startProcess(context.Background(), command, args, p.homeDir, env)
 	if err != nil {
 		return nil, fmt.Errorf("opencode serve: %w", err)
 	}
@@ -711,20 +712,12 @@ func sharedOpenCodePool(homeDir, command string, args []string, env map[string]s
 	return pool
 }
 
-// openCodeProcessEnvironment also filters the daemon's inherited identity. A
-// helper must not acquire its launching Agent's authority by ambient inheritance.
-func openCodeProcessEnvironment(extra map[string]string) []string {
-	values := openCodePoolEnv(os.Environ())
-	for key, value := range extra {
-		values[key] = value
-	}
+// The resolved environment is authoritative. Re-inheriting os.Environ here would
+// undo configured removals; filtering still keeps Agent authority out of helpers.
+func openCodeProcessEnvironment(resolved map[string]string) []string {
+	values := openCodePoolEnv(openCodeLaunchEnvironment(resolved))
 	env := make([]string, 0, len(values))
 	for key, value := range values {
-		env = append(env, key+"="+value)
-	}
-	filtered := openCodePoolEnv(env)
-	env = env[:0]
-	for key, value := range filtered {
 		env = append(env, key+"="+value)
 	}
 	return env
@@ -738,6 +731,11 @@ func openCodePoolKey(homeDir, command string, args []string, env map[string]stri
 	builder.WriteString(command)
 	builder.WriteString("\x00")
 	builder.WriteString(strings.Join(args, "\x00"))
+	if env == nil {
+		builder.WriteString("\x00inherit-env")
+	} else {
+		builder.WriteString("\x00resolved-env")
+	}
 	keys := make([]string, 0, len(env))
 	for key := range env {
 		if key == "BYSPACE_AGENT_CREDENTIAL" {

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -162,6 +163,31 @@ func TestOpenCodeCatalogHasProviders(t *testing.T) {
 	}
 	if openCodeCatalogHasProviders(json.RawMessage(`{}`)) {
 		t.Fatal("empty provider response was treated as connected")
+	}
+}
+
+func TestOpenCodeCatalogEnvironmentIsAuthoritative(t *testing.T) {
+	t.Setenv("OPENCODE_SERVER_URL", "http://ambient.invalid")
+	for _, tc := range []struct {
+		name string
+		env  []string
+		want string
+	}{
+		{"inherit", nil, "http://ambient.invalid"},
+		{"empty", []string{}, ""},
+		{"unset", []string{"OTHER=value"}, ""},
+		{"replacement", []string{"OPENCODE_SERVER_URL=http://configured.invalid"}, "http://configured.invalid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := openCodeCatalogEnv(tc.env, "OPENCODE_SERVER_URL"); got != tc.want {
+				t.Fatalf("url = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	if runtime.GOOS == "windows" {
+		if got := openCodeCatalogEnv([]string{"OpenCode_Server_Url=http://configured.invalid"}, "OPENCODE_SERVER_URL"); got != "http://configured.invalid" {
+			t.Fatalf("case-insensitive URL = %q", got)
+		}
 	}
 }
 

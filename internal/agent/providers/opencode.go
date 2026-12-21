@@ -89,6 +89,10 @@ func StartOpenCodeSession(cfg LaunchConfig, cmdOverride string) (ManagedSession,
 }
 
 func startOpenCodeSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs []string) (ManagedSession, error) {
+	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
+		return nil, err
+	}
+	cfg.Env = launchEnvironment(cfg)
 	// Preserve only the historical explicit `binary acp` command, not filenames ending in acp.
 	// Normal ACP providers are selected by the resolved spec in StartProviderSession.
 	if strings.HasSuffix(cmdOverride, " acp") {
@@ -1427,6 +1431,9 @@ func (s *OpenCodeSession) listCommandsFromServer(ctx context.Context) []sdk.Slas
 // The remaining process configuration forms the pool key; unlike native session
 // context, it never gets sent to a remote server.
 func openCodePoolEnv(env []string) map[string]string {
+	if env == nil {
+		return nil
+	}
 	out := make(map[string]string, len(env))
 	for _, entry := range env {
 		key, value, ok := strings.Cut(entry, "=")

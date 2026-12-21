@@ -256,7 +256,7 @@ type Server struct {
 	piCommand                  string
 	piSessionDir               string
 	accountUsageMu             sync.Mutex
-	accountUsageLastSuccessful map[string]providers.AccountUsage
+	accountUsageLastSuccessful map[string]providerUsageObservation
 
 	mu                sync.Mutex
 	agents            map[string]*managedPi
@@ -465,7 +465,7 @@ type Server struct {
 	// cachedPiModelsCwd records which directory the cached model list was probed in: a different
 	// project can expose different models, so the cache must not outlive its context.
 	cachedPiModelsCwd    string
-	cachedPiLaunch       []string
+	cachedPiLaunch       string
 	cachedPiCommands     []pi.SlashCommand
 	providerAvailability providerAvailabilityState
 	// providerCatalogMu guards providerCatalogValue, which is the provider snapshot served to
@@ -482,13 +482,15 @@ type Server struct {
 	providerCatalogSeq       uint64
 	providerCatalogPublished map[string]uint64
 	providerCatalogFloor     uint64
-	// Full warmups reserve a scope; targeted refreshes reserve just their provider. Invalidation
-	// wakes waiters and detaches retired reservations without waiting for obsolete probes.
+	// The scope marker deduplicates warmup scheduling only; all probes reserve their provider.
+	// Invalidation wakes waiters and detaches retired reservations without waiting for old probes.
 	providerCatalogRefreshing         map[string]chan struct{}
 	providerCatalogProviderRefreshing map[string]map[string]chan struct{}
 	providerCatalogInvalidated        chan struct{}
-	// providerCatalogProbeTimeout shortens a probe attempt in tests; zero uses the 30s default.
+	// providerCatalogProbeTimeout bounds each admitted provider probe; zero uses the 30s default.
 	providerCatalogProbeTimeout time.Duration
+	providerCatalogProbes       providerCatalogProbeState
+	providerCatalogDirectories  providerCatalogDirectoryState
 	// providerCatalogBuilder is an explicit probe seam for lifecycle tests; production uses the
 	// provider registry builder directly. providerCatalogWaitStarted synchronizes the single-flight
 	// test with the wait branch, so its concurrency assertion needs no timing window.
@@ -606,7 +608,7 @@ func New(opts Options) (*Server, error) {
 		diffEngine:                 gitdiff.New(),
 		skillsQueue:                newSerialQueue(),
 		startProviderSession:       providers.StartProviderSession,
-		accountUsageLastSuccessful: make(map[string]providers.AccountUsage),
+		accountUsageLastSuccessful: make(map[string]providerUsageObservation),
 	}
 	srv.update = NewUpdateCore(ver, srv.updateExecutablePath)
 	// BYSPACE_HOSTNAMES / BYSPACE_ALLOWED_HOSTS accept a comma-separated allow-list, and
@@ -3788,7 +3790,7 @@ func (s *Server) chiefDreamToolPolicy(rec store.AgentRecord) *pi.ToolPolicy {
 	if rec.Labels[agentlabels.ChiefDreamSessionLabel] != "true" {
 		return nil
 	}
-	spec, _ := providers.ProviderSpecForLaunch(rec.Provider, s.providerConfigFor(rec.Provider))
+	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, s.providerConfigFor(rec.Provider))
 	if spec.Protocol != "pi-rpc" {
 		return nil
 	}
@@ -3801,6 +3803,9 @@ func (s *Server) chiefDreamToolPolicy(rec store.AgentRecord) *pi.ToolPolicy {
 }
 
 func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
+	if _, err := s.sessionProvider(providerOrDefault(rec.Provider)); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
@@ -3879,12 +3884,12 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	if err != nil {
 		return nil, err
 	}
-	if sessionPath != "" && spec.Protocol == "pi-rpc" && (rec.Provider == "pi" || rec.Provider == "") {
+	if sessionPath != "" && spec.Protocol == "pi-rpc" {
 		if restored, loadErr := pi.LoadTimelineFromJSONL(sessionPath); loadErr == nil && len(restored) > 0 {
 			sess.SeedTimeline(restored)
 		}
 	}
-	sessionProviderSpec, _ := providers.ProviderSpecForLaunch(rec.Provider, providerConfig)
+	sessionProviderSpec := providers.ResolveProviderSpecWithConfig(rec.Provider, providerConfig)
 	if sessionPath != "" && (sessionProviderSpec.Protocol == "codex-rpc" || sessionProviderSpec.Protocol == "opencode-http" || sessionProviderSpec.Protocol == "omp-rpc") {
 		loader, ok := sess.(interface {
 			LoadNativeHistory(context.Context) error

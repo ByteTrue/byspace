@@ -39,6 +39,21 @@ func Main() {
 		}
 	}
 	args := os.Args[3:]
+	if raw := os.Getenv("BYSPACE_TEST_NATIVE_PREFIX"); raw != "" {
+		var prefix []string
+		if json.Unmarshal([]byte(raw), &prefix) != nil || len(args) < len(prefix) || !reflect.DeepEqual(args[:len(prefix)], prefix) {
+			os.Exit(38)
+		}
+		args = args[len(prefix):]
+	}
+	if os.Getenv("BYSPACE_TEST_NATIVE_EXPECT_SCOPED") == "1" {
+		if os.Getenv("BYSPACE_TEST_NATIVE_REQUIRED") != "resolved" {
+			os.Exit(39)
+		}
+		if _, exists := os.LookupEnv("BYSPACE_TEST_NATIVE_REMOVED"); exists {
+			os.Exit(39)
+		}
+	}
 	if reflect.DeepEqual(args, []string{"--version"}) {
 		switch os.Getenv("BYSPACE_TEST_NATIVE_VERSION_BEHAVIOR") {
 		case "legacy":
@@ -171,6 +186,18 @@ func Main() {
 			fallthrough
 		case "/api/redirected":
 			_ = json.NewEncoder(w).Encode(map[string]any{"version": "2.0.29", "pid": os.Getpid(), "urls": []string{}, "paths": map[string]string{"tmp": os.TempDir()}})
+		case "/api/model":
+			fmt.Fprint(w, `[{"providerID":"fixture","id":"native","name":"Native fixture model","enabled":true}]`)
+		case "/api/provider":
+			fmt.Fprint(w, `{"fixture":{}}`)
+		case "/api/agent", "/agent":
+			fmt.Fprint(w, `[]`)
+		case "/config":
+			fmt.Fprint(w, `{}`)
+		case "/provider":
+			fmt.Fprint(w, `{"all":[{"id":"fixture","models":{"native":{"name":"Native fixture model"}}}],"connected":["fixture"]}`)
+		case "/experimental/session":
+			fmt.Fprint(w, `[{"id":"session-1","title":"Native fixture session"}]`)
 		case "/session", "/api/session":
 			if r.Method == http.MethodPost {
 				mu.Lock()
@@ -182,7 +209,7 @@ func Main() {
 				}
 				fmt.Fprintf(w, `{"id":"session-%d"}`, id)
 			} else {
-				fmt.Fprint(w, `[]`)
+				fmt.Fprint(w, `[{"id":"session-1","title":"Native fixture session"}]`)
 			}
 		case "/event", "/api/event":
 			w.Header().Set("Content-Type", "text/event-stream")

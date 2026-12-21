@@ -11,7 +11,8 @@ function send(message) {
   process.stdout.write(`${JSON.stringify(message)}\n`);
 }
 if (args.includes("--version")) {
-  process.stdout.write(provider === "claude" ? "2.1.284 (Claude Code)\n" : "0.127.0\n");
+  const version = provider === "opencode" ? "2.5.1" : "0.127.0";
+  process.stdout.write(provider === "claude" ? "2.1.284 (Claude Code)\n" : `${version}\n`);
   process.exit(0);
 }
 let model = flag("--model", provider === "claude" ? "sonnet" : "native-a");

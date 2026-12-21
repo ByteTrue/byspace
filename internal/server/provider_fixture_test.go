@@ -1,6 +1,7 @@
 package server
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -18,6 +19,14 @@ func isolatedServerOptions(t *testing.T, opts Options) Options {
 
 func TestOrdinaryFixturesDoNotProbeOrServeHostProviders(t *testing.T) {
 	assertNoProbes := providerfixture.InstallSentinels(t)
+	// Unfiltered history must obey these fixture-owned homes as well as the
+	// configured launchers; an enabled scripted Pi is not permission to read a user home.
+	historyHome := t.TempDir()
+	t.Setenv("HOME", historyHome)
+	t.Setenv("USERPROFILE", historyHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", historyHome)
+	t.Setenv("PI_CODING_AGENT_DIR", historyHome)
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", "")
 	for name, construct := range map[string]func(*testing.T, string) *Server{
 		"default":  newTestServer,
 		"isolated": newIsolatedTestServer,
@@ -53,6 +62,10 @@ func TestOrdinaryFixturesDoNotProbeOrServeHostProviders(t *testing.T) {
 			srv.providerCatalogOrBuild("")
 			srv.providerCatalogOrBuild(t.TempDir())
 			srv.providerCatalogBuildWg.Wait()
+			payload := sessionListPayload(t, srv, map[string]any{})
+			if rows := payload["entries"].([]any); len(rows) != 0 {
+				t.Fatalf("ordinary fixture read unowned history: %#v", rows)
+			}
 			if err := srv.Close(); err != nil {
 				t.Fatal(err)
 			}
@@ -63,6 +76,12 @@ func TestOrdinaryFixturesDoNotProbeOrServeHostProviders(t *testing.T) {
 	t.Run("explicit provider remains discoverable", func(t *testing.T) {
 		cwd, config := catalogSelectedLauncherConfig(t, "opencode")
 		home := t.TempDir()
+		env := config["env"].(map[string]any)
+		env["BYSPACE_CATALOG_OPENCODE_LOG"] = filepath.Join(t.TempDir(), "observations.jsonl")
+		env["BYSPACE_CATALOG_OPENCODE_HOME"] = filepath.Join(home, "opencode-home")
+		env["BYSPACE_CATALOG_OPENCODE_PROFILE"] = "selected-profile"
+		env["OPENCODE_SERVER_URL"] = ""
+		env["OPENCODE_SERVER_PASSWORD"] = ""
 		if _, err := store.New(home).SaveDaemonConfigChecked(map[string]any{
 			"providers": map[string]any{"fixture-opencode": config},
 		}); err != nil {

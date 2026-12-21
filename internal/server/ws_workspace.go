@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -329,26 +330,11 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 	}
 	_ = json.Unmarshal(raw, &req)
 
-	// A provider filter selects which providers are listed. It used to read "the request names
-	// providers and pi is not among them, so return nothing", which answered every claude-only
-	// request with an empty list: the import sheet asks per provider, so the claude rows never
-	// appeared at all.
-	includePi := len(req.Providers) == 0 || containsString(req.Providers, "pi")
-	includeClaude := len(req.Providers) == 0 || containsString(req.Providers, "claude")
-	// The sheet asks once per provider, so a provider this daemon cannot read sessions from has to
-	// answer as a failure rather than an empty list: an empty list reads as "you have no history"
-	// and the inline retry row never appears.
-	providerErrors := make([]map[string]any, 0, len(req.Providers))
-	for _, provider := range req.Providers {
-		if provider == "pi" || provider == "claude" {
-			continue
-		}
-		spec, _ := providers.ProviderSpecForLaunch(provider, s.providerConfigFor(provider))
-		if spec.Protocol != "codex-rpc" && spec.Protocol != "opencode-http" && spec.Protocol != "msp" && spec.Protocol != "acp" && spec.Protocol != "omp-rpc" {
-			providerErrors = append(providerErrors, map[string]any{"provider": provider, "message": fmt.Sprintf("%s sessions cannot be listed by this host", provider)})
-		}
+	providerErrors := make([]map[string]any, 0)
+	selected := req.Providers
+	if len(selected) == 0 {
+		selected = s.sessionProviderIDs()
 	}
-
 	// A session that is already imported must not appear again: the picker would offer a row that
 	// fails (or silently duplicates) when clicked. The count of what was hidden is reported so the
 	// user knows the list is filtered rather than short.
@@ -369,27 +355,8 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 	if strings.TrimSpace(req.Query) != "" && listLimit < importSessionSearchScanLimit {
 		listLimit = importSessionSearchScanLimit
 	}
-	var sessions []pi.ImportableSession
-	if includePi {
-		sessions, _ = pi.ListImportableSessions(pi.HistoryOptions{
-			SessionDir: s.piSessionDir,
-			Cwd:        req.Cwd,
-			Limit:      listLimit,
-			Since:      req.Since,
-		})
-	}
 	query := strings.ToLower(strings.TrimSpace(req.Query))
-	if query != "" {
-		filtered := sessions[:0]
-		for _, session := range sessions {
-			if matchesSessionQuery(session, query) {
-				filtered = append(filtered, session)
-			}
-		}
-		sessions = filtered
-	}
-
-	entries := make([]map[string]any, 0, len(sessions))
+	entries := make([]map[string]any, 0)
 	appendEntry := func(provider, providerLabel, handleID, cwd, title string, firstPrompt, lastPrompt *string, lastActivityAt string) {
 		if isMetadataGenerationSession(title, firstPrompt) {
 			return
@@ -414,44 +381,15 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 		})
 	}
 
-	for _, sess := range sessions {
-		piTitle := ""
-		if sess.Title != nil {
-			piTitle = *sess.Title
-		}
-		appendEntry("pi", "Pi", sess.ProviderHandleID, sess.Cwd, piTitle, sess.FirstPromptPreview, sess.LastPromptPreview, sess.LastActivityAt)
-	}
-
-	if includeClaude {
-		if claudeSessions, err := providers.ListClaudeSessions("", req.Cwd, listLimit); err == nil {
-			for _, cs := range claudeSessions {
-				appendEntry("claude", "Claude Code", cs.ProviderHandleID, cs.Cwd, cs.Title, cs.FirstPromptPreview, cs.LastPromptPreview, cs.LastActivityAt)
-			}
-		}
-	}
-
-	nativeProviders := req.Providers
-	if len(nativeProviders) == 0 {
-		nativeProviders = []string{"codex", "opencode"}
-		// OMP is opt-in, so discover it here only when the user configured an OMP provider. A
-		// derived provider keeps its own id in the import row and resumes through that config.
-		for providerID, raw := range providersFromConfig(s.store.LoadDaemonConfig()) {
-			if _, ok := raw.(map[string]any); !ok {
-				continue
-			}
-			spec, _ := providers.ProviderSpecForLaunch(providerID, s.providerConfigFor(providerID))
-			if spec.Protocol == "omp-rpc" {
-				nativeProviders = append(nativeProviders, providerID)
-			}
-		}
-		sort.Strings(nativeProviders[2:])
-	}
-	for _, provider := range nativeProviders {
-		if provider == "pi" || provider == "claude" {
+	seenProviders := map[string]bool{}
+	for _, provider := range selected {
+		if seenProviders[provider] {
 			continue
 		}
-		spec, _ := providers.ProviderSpecForLaunch(provider, s.providerConfigFor(provider))
-		if spec.Protocol != "codex-rpc" && spec.Protocol != "opencode-http" && spec.Protocol != "msp" && spec.Protocol != "acp" && spec.Protocol != "omp-rpc" {
+		seenProviders[provider] = true
+		spec, err := s.sessionProvider(provider)
+		if err != nil {
+			providerErrors = append(providerErrors, map[string]any{"provider": provider, "message": err.Error()})
 			continue
 		}
 		listed, err := s.listNativeProviderSessions(ctx, provider, req.Cwd, listLimit)
@@ -460,7 +398,14 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 			continue
 		}
 		for _, session := range listed {
-			appendEntry(provider, session.ProviderLabel, session.ProviderHandleID, session.Cwd, session.Title, session.FirstPromptPreview, session.LastPromptPreview, session.LastActivityAt)
+			if req.Since != "" {
+				since, sinceErr := time.Parse(time.RFC3339, req.Since)
+				activity, activityErr := time.Parse(time.RFC3339, session.LastActivityAt)
+				if sinceErr == nil && activityErr == nil && activity.Before(since) {
+					continue
+				}
+			}
+			appendEntry(provider, spec.Label, session.ProviderHandleID, session.Cwd, session.Title, session.FirstPromptPreview, session.LastPromptPreview, session.LastActivityAt)
 		}
 	}
 	sort.SliceStable(entries, func(i, j int) bool {
@@ -482,20 +427,45 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 }
 
 func (s *Server) listNativeProviderSessions(ctx context.Context, provider, cwd string, limit int) ([]sdk.ImportableSession, error) {
-	providerConfig := s.providerConfigFor(provider)
-	spec, argv := providers.ProviderSpecForLaunch(provider, providerConfig)
-	command := spec.Binary
-	if len(argv) > 0 {
-		command = argv[0]
+	spec, err := s.sessionProvider(provider)
+	if err != nil {
+		return nil, err
 	}
+	providerConfig := s.providerConfigFor(provider)
 	cfg := providers.LaunchConfig{Provider: provider, ProviderConfig: providerConfig, Cwd: cwd, Env: s.agentEnv(store.AgentRecord{Provider: provider}), HomeDir: s.homeDir}
+	_, command, argv, err := providers.ResolveProviderLaunch(cfg)
+	if err != nil {
+		return nil, err
+	}
+	args := argv[min(1, len(argv)):]
 	switch spec.Protocol {
+	case "pi-rpc":
+		historyOptions, err := s.piHistoryOptions(provider, cwd, limit)
+		if err != nil {
+			return nil, err
+		}
+		sessions, err := pi.ListImportableSessions(historyOptions)
+		out := make([]sdk.ImportableSession, 0, len(sessions))
+		for _, session := range sessions {
+			title := ""
+			if session.Title != nil {
+				title = *session.Title
+			}
+			out = append(out, sdk.ImportableSession{Provider: provider, ProviderLabel: spec.Label, ProviderHandleID: session.ProviderHandleID, Cwd: session.Cwd, Title: title, FirstPromptPreview: session.FirstPromptPreview, LastPromptPreview: session.LastPromptPreview, LastActivityAt: session.LastActivityAt})
+		}
+		return out, err
+	case "claude-stream":
+		root := s.claudeHistoryDirectory(provider)
+		if root == "" {
+			return nil, fmt.Errorf("provider %q has no configured history directory or home", provider)
+		}
+		return providers.ListClaudeSessions(root, cwd, limit)
 	case "codex-rpc":
-		return providers.ListCodexSessions(ctx, command, cwd, cfg.Env, limit)
+		return providers.ListCodexSessions(ctx, command, cwd, cfg.Env, limit, args...)
 	case "opencode-http":
-		return providers.ListOpenCodeSessions(ctx, cfg, command, cwd, limit)
+		return providers.ListOpenCodeSessions(ctx, cfg, command, cwd, limit, args...)
 	case "msp":
-		return providers.ListMuseSessions(ctx, cfg, command, argv[1:], limit)
+		return providers.ListMuseSessions(ctx, cfg, command, args, limit)
 	case "omp-rpc":
 		return providers.ListOMPProviderSessions(cfg, cwd, limit)
 	case "acp":
@@ -563,12 +533,26 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		return
 	}
 	provider := providerOrDefault(req.Provider)
+	spec, err := s.sessionProvider(provider)
+	if err != nil {
+		failImport(err.Error())
+		return
+	}
 	handle := strings.TrimSpace(req.ProviderHandleID)
+	if spec.Protocol == "claude-stream" && strings.HasSuffix(handle, ".jsonl") {
+		descriptor, _, err := providers.ReadClaudeImport(handle)
+		if err != nil {
+			failImport(err.Error())
+			return
+		}
+		handle = descriptor.ProviderHandleID
+	}
 	if s.providerSessionAlreadyImported(provider, handle) {
 		failImport(fmt.Sprintf("Provider session is already imported: %s", handle))
 		return
 	}
 	if archived := s.archivedProviderSession(provider, handle); archived != nil {
+		original := *archived
 		if strings.TrimSpace(archived.Cwd) != "" {
 			if _, ws, wsErr := s.ensureWorkspaceForCwd(archived.Cwd); wsErr != nil {
 				failImport(wsErr.Error())
@@ -583,7 +567,7 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		}
 		reopened, reopenErr := s.unarchiveAgent(ctx, archived.ID)
 		if reopenErr != nil {
-			failImport(reopenErr.Error())
+			failImport(errors.Join(reopenErr, s.rollbackArchivedImport(ctx, original, nil)).Error())
 			return
 		}
 		if reopened == nil {
@@ -595,7 +579,7 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 				err = s.applyACPResumeOverrides(ctx, mp, req.Overrides)
 			}
 			if err != nil {
-				failImport(err.Error())
+				failImport(errors.Join(err, s.rollbackArchivedImport(ctx, original, mp)).Error())
 				return
 			}
 			restored := mp.recordSnapshot()
@@ -614,7 +598,7 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 
 	var rec store.AgentRecord
 	var history []sdk.TimelineEntry
-	if provider == "pi" {
+	if spec.Protocol == "pi-rpc" {
 		sessionFile := strings.TrimSpace(req.ProviderHandleID)
 		desc, err := pi.ParseSessionFile(sessionFile, time.Now())
 		if err != nil || desc == nil {
@@ -633,7 +617,7 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		now := time.Now().UTC().Format(time.RFC3339Nano)
 		rec = store.AgentRecord{
 			ID:          newAgentID(),
-			Provider:    "pi",
+			Provider:    provider,
 			Cwd:         cwd,
 			WorkspaceID: ws.WorkspaceID,
 			CreatedAt:   now,
@@ -646,7 +630,7 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 				ThinkingOptionID: desc.ThinkingOptionID,
 			},
 			Persistence: &store.AgentPersistenceHandle{
-				Provider:     "pi",
+				Provider:     provider,
 				SessionID:    sessionFile,
 				NativeHandle: sessionFile,
 			},
@@ -681,10 +665,10 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		failImport(importFailureMessage(provider, err))
 		return
 	}
-	if provider != "pi" && provider != "claude" {
+	if spec.Protocol != "pi-rpc" && spec.Protocol != "claude-stream" && spec.Protocol != "codex-rpc" && spec.Protocol != "opencode-http" && spec.Protocol != "omp-rpc" {
 		if loader, ok := mp.session.(interface{ LoadNativeHistory(context.Context) error }); ok {
 			if err := loader.LoadNativeHistory(ctx); err != nil {
-				_ = mp.closeSession()
+				_ = s.detachAndCloseRuntime(rec.ID, mp)
 				failImport(importFailureMessage(provider, err))
 				return
 			}
@@ -694,7 +678,11 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		mp.seedHistory(history)
 	}
 	agentRecord := mp.recordSnapshot()
-	_ = s.store.UpsertAgent(agentRecord)
+	if err := s.store.UpsertAgent(agentRecord); err != nil {
+		_ = s.detachAndCloseRuntime(rec.ID, mp)
+		failImport(err.Error())
+		return
+	}
 	// The importing client learns about the agent from the response, but every other socket — and
 	// this one's directory store, which the agent panel reads titles and status from — needs the
 	// same upsert Node emits when it registers the imported session.
@@ -1287,20 +1275,8 @@ func (s *Server) releaseTerminalSubscriptionsForScope(sink frameSink, workspaceI
 	}
 }
 
-// matchesSessionQuery tests a session against a lowercased search term.
-//
-// The title and both prompt previews are checked: a user searching for a session remembers either
-// what they called it or what they asked in it, and checking only the title misses the second.
-func matchesSessionQuery(session pi.ImportableSession, query string) bool {
-	title := ""
-	if session.Title != nil {
-		title = *session.Title
-	}
-	return matchesSessionPreview(title, session.FirstPromptPreview, session.LastPromptPreview, query)
-}
-
-// matchesSessionPreview is the provider-neutral form of the same filter: every provider's rows are
-// matched on the three fields the import sheet shows, so a search behaves the same for all of them.
+// matchesSessionPreview checks the title and both prompt previews for every provider:
+// a user may remember either their session's title or what they asked in it.
 func matchesSessionPreview(title string, first, last *string, query string) bool {
 	for _, candidate := range []*string{&title, first, last} {
 		if candidate != nil && strings.Contains(strings.ToLower(*candidate), query) {

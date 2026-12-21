@@ -31,7 +31,7 @@ func TestGooseRejectedModelDoesNotPersistRequestedConfiguration(t *testing.T) {
 				t.Fatal(err)
 			}
 			config := map[string]any{"extends": "acp", "command": []string{executable, "-test.run=^TestGooseConfigFixture$"}}
-			spec, _ := providers.ProviderSpecForLaunch("goose", config)
+			spec := providers.ResolveProviderSpecWithConfig("goose", config)
 			unsetModel := strings.HasSuffix(operation, "-unset")
 			env := append(os.Environ(), "BYSPACE_GOOSE_CONFIG_FIXTURE=1")
 			if unsetModel {
