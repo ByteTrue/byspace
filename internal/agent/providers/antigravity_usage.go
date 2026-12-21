@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"math"
 	"strings"
 	"time"
@@ -66,7 +65,7 @@ func fetchAntigravityAccountUsage(ctx context.Context, cfg LaunchConfig) (Accoun
 			report.Error = &reason
 			return report, nil
 		}
-		return AccountUsage{}, fmt.Errorf("Antigravity usage: %s", message)
+		return AccountUsage{}, errors.New("Antigravity usage command failed; check Google sign-in and retry.")
 	}
 	if runErr != nil || response.Command == nil || response.Command.Name != "usage" {
 		return AccountUsage{}, errors.New("Antigravity did not return usage data")

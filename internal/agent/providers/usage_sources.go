@@ -28,7 +28,9 @@ var UsageSources = []UsageSource{
 // AccountUsageFamily selects a supported native reader, including configured aliases.
 func AccountUsageFamily(providerID string, cfg map[string]any) string {
 	base := configStringField(cfg, "extends")
-	if base == "" {
+	// The catalog saves Antigravity's native CLI as an ACP provider. ACP alone
+	// does not identify a quota reader; only these two product IDs do.
+	if base == "" || base == "acp" && (providerID == "agy" || providerID == "antigravity") {
 		base = providerID
 	}
 	switch base {

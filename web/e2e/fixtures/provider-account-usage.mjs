@@ -1,6 +1,8 @@
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
+import path from "node:path";
 
 const provider = process.argv[process.argv.indexOf("--provider") + 1];
+const isAntigravity = provider === "agy" || provider === "antigravity";
 
 function shouldFail() {
   const config = JSON.parse(readFileSync(`${process.env.BYSPACE_HOME}/config.json`, "utf8"));
@@ -25,13 +27,25 @@ const ompReport = {
 };
 
 if (process.argv.includes("--version")) {
-  process.stdout.write(`${provider} fixture 1.0\n`);
+  process.stdout.write(`${provider} fixture ${isAntigravity ? "1.5.15" : "1.0"}\n`);
   process.exit(0);
 }
 
-if (provider === "antigravity" && process.argv.includes("-p")) {
-  if (!process.argv.includes("/usage") || !process.argv.includes("--output-format")) {
+if (isAntigravity && process.argv.includes("-p")) {
+  const usageArgs = process.argv.slice(process.argv.indexOf("-p"));
+  if (JSON.stringify(usageArgs) !== JSON.stringify(["-p", "/usage", "--output-format", "json"])) {
     process.exit(9);
+  }
+  appendFileSync(path.join(process.env.BYSPACE_HOME, "usage-dispatch.jsonl"), `${provider}\n`);
+  if (shouldFail()) {
+    process.stdout.write(
+      JSON.stringify({
+        status: "ERROR",
+        error: "private login token fixture-secret",
+        response: "C:/private/account.json",
+      }),
+    );
+    process.exit(1);
   }
   process.stdout.write(
     JSON.stringify({
@@ -79,18 +93,21 @@ if (provider === "antigravity" && process.argv.includes("-p")) {
         continue;
       }
       if (request.method === "initialize") {
-        const result =
-          provider === "antigravity"
-            ? {
-                protocolVersion: 1,
-                agentCapabilities: {},
-                agentInfo: { name: "usage-fixture", version: "1.0" },
-              }
-            : {};
+        const result = isAntigravity
+          ? {
+              protocolVersion: 1,
+              agentCapabilities: {},
+              agentInfo: { name: "Antigravity ACP Server", version: "1.5.15" },
+            }
+          : {};
         process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: request.id, result })}\n`);
       } else if (request.method === "session/new") {
         process.stdout.write(
           `${JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessionId: "quota-fixture" } })}\n`,
+        );
+      } else if (request.method === "model/list") {
+        process.stdout.write(
+          `${JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { models: [] } })}\n`,
         );
       } else if (request.method === "usage/read") {
         const response = shouldFail()

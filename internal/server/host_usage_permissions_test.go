@@ -77,7 +77,7 @@ func TestUnknownUsageFixture(t *testing.T) {
 func TestHostUsageFindsAntigravityAndDerivedLaunches(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	forbidProviderLaunch(t, srv)
-	entry := map[string]any{"command": []any{"never-run", "acp"}}
+	entry := map[string]any{"extends": "acp", "command": []any{"never-run", "acp"}}
 	srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{
 		"agy":       entry,
 		"work-agy":  map[string]any{"extends": "agy", "label": "Work Antigravity", "command": []any{"never-run", "acp"}},
