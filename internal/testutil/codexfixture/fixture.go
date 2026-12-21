@@ -81,6 +81,16 @@ func (p Peer) RespondWithProvider(t *testing.T, method, provider string) {
 	p.setScenario(t, "resultProviders", map[string]any{method: provider})
 }
 
+func (p Peer) ExpectEnvironment(t *testing.T, values map[string]any) {
+	t.Helper()
+	p.setScenario(t, "expectedEnvironment", values)
+}
+
+func (p Peer) RespondWithProviderSequence(t *testing.T, method string, providers []string) {
+	t.Helper()
+	p.setScenario(t, "resultProviders", map[string]any{method: providers})
+}
+
 func (p Peer) setScenario(t *testing.T, key string, value any) {
 	t.Helper()
 	raw, err := os.ReadFile(p.Scenario)

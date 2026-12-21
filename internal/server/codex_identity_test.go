@@ -3,15 +3,85 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/testutil/codexfixture"
 	"github.com/ByteTrue/byspace/internal/testutil/providerfixture"
 )
+
+func TestCodexIdentityEffectiveLaunchEnvironment(t *testing.T) {
+	for _, reintroduce := range []bool{false, true} {
+		t.Run(fmt.Sprint(reintroduce), func(t *testing.T) {
+			noAmbient := providerfixture.InstallSentinels(t)
+			srv := newAgentCreateTestServer(t)
+			defer func() { _ = srv.Close(); noAmbient() }()
+			peer := codexfixture.New(t, "byspace:work-codex", []map[string]any{{"id": "owned", "modelProvider": "byspace:work-codex"}})
+			t.Setenv("BYSPACE_CODEX_REMOVED", "ambient")
+			t.Setenv("OPENAI_BASE_URL", "https://ambient.invalid")
+			base := peer.Config("codex")
+			base["enabled"] = false
+			base["unsetEnv"] = []any{"BYSPACE_CODEX_REMOVED", "OPENAI_BASE_URL", "OPENAI_API_KEY"}
+			base["env"].(map[string]any)["OPENAI_API_KEY"] = "fixture-only-not-a-credential"
+			delete(base["env"].(map[string]any), "OPENAI_BASE_URL")
+			env := map[string]any{"OPENAI_BASE_URL": "https://gateway.invalid/v1", "OPENAI_API_KEY": ""}
+			expected := map[string]any{"CODEX_HOME": peer.Home, "OPENAI_BASE_URL": "https://gateway.invalid/v1", "OPENAI_API_KEY": "", "BYSPACE_CODEX_REMOVED": nil}
+			if reintroduce {
+				env["OPENAI_API_KEY"] = "fixture-only-not-a-credential"
+				expected["OPENAI_API_KEY"] = "fixture-only-not-a-credential"
+				env["BYSPACE_CODEX_REMOVED"] = "reintroduced"
+				expected["BYSPACE_CODEX_REMOVED"] = "reintroduced"
+			}
+			if runtime.GOOS == "windows" {
+				env["codex_home"] = peer.Home
+				env["openai_base_url"] = env["OPENAI_BASE_URL"]
+				env["openai_api_key"] = env["OPENAI_API_KEY"]
+				delete(env, "OPENAI_BASE_URL")
+				delete(env, "OPENAI_API_KEY")
+			}
+			peer.ExpectEnvironment(t, expected)
+			alias := map[string]any{"extends": "codex", "label": "Inherited Codex", "env": env}
+			if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{"codex": base, "work-codex": alias}}); err != nil {
+				t.Fatal(err)
+			}
+			createTestAgent(t, srv, map[string]any{"config": map[string]any{"provider": "work-codex", "cwd": peer.Home, "model": "org/model", "providerOptions": map[string]any{"sandbox_mode": "read-only", "approval_policy": "on-request"}}})
+			listed := sessionListPayload(t, srv, map[string]any{"providers": []any{"work-codex"}, "cwd": peer.Home})
+			if len(listed["entries"].([]any)) != 1 || len(listed["providerErrors"].([]any)) != 0 {
+				t.Fatalf("inherited listing = %#v", listed)
+			}
+			for _, req := range peer.Requests(t) {
+				if req["method"] != "thread/start" {
+					continue
+				}
+				params := req["params"].(map[string]any)
+				if params["modelProvider"] != "byspace:work-codex" || params["config"].(map[string]any)["sandbox_mode"] != "read-only" {
+					t.Fatalf("inherited native start = %#v", params)
+				}
+				definition := params["config"].(map[string]any)["model_providers"].(map[string]any)["byspace:work-codex"].(map[string]any)
+				_, hasKey := definition["env_key"]
+				_, hasAuth := definition["requires_openai_auth"]
+				if hasKey != reintroduce || hasAuth != reintroduce {
+					t.Fatalf("inherited key presence = %#v", definition)
+				}
+				encoded, err := json.Marshal(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(string(encoded), "fixture-only-not-a-credential") {
+					t.Fatal("inherited key leaked into native request")
+				}
+			}
+			if !reflect.DeepEqual(srv.store.LoadDaemonConfig()["providers"].(map[string]any)["work-codex"], alias) {
+				t.Fatal("effective environment materialized into saved alias")
+			}
+		})
+	}
+}
 
 func TestCodexIdentityRawSettingsRoundTrip(t *testing.T) {
 	noAmbient := providerfixture.InstallSentinels(t)

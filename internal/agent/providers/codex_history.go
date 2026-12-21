@@ -160,12 +160,16 @@ func codexSessionTime(row map[string]any) string {
 func (s *CodexSession) LoadNativeHistory(ctx context.Context) error {
 	s.mu.Lock()
 	threadID := s.threadID
+	instance, selectedProvider := s.instance, s.modelProvider
 	s.mu.Unlock()
 	if threadID == "" {
 		return fmt.Errorf("codex thread is not initialized")
 	}
 	response, err := s.rpcCall(ctx, "thread/read", map[string]any{"threadId": threadID, "includeTurns": true})
 	if err != nil {
+		return err
+	}
+	if err := instance.verify(response, selectedProvider); err != nil {
 		return err
 	}
 	thread, _ := response["thread"].(map[string]any)

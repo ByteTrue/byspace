@@ -10,6 +10,13 @@ if (operation === "--version") {
   process.exit(0);
 }
 if (operation !== "app-server") process.exit(43);
+for (const [key, expected] of Object.entries(scenario.expectedEnvironment ?? {})) {
+  const actual = process.env[key];
+  if (expected === null ? actual !== undefined : actual !== expected) {
+    process.stderr.write("Controlled peer received an unexpected environment\n");
+    process.exit(44);
+  }
+}
 
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const request = JSON.parse(line);
@@ -81,7 +88,8 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
       continue;
   }
   if (result.thread && Object.hasOwn(scenario.resultProviders ?? {}, request.method)) {
-    result.thread.modelProvider = scenario.resultProviders[request.method];
+    const providers = scenario.resultProviders[request.method];
+    result.thread.modelProvider = Array.isArray(providers) ? providers.shift() : providers;
   }
   if (request.id !== undefined) {
     console.log(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }));

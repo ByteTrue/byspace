@@ -59,6 +59,23 @@ func TestCodexDerivedIdentityResumeAndRewind(t *testing.T) {
 	}
 }
 
+func TestCodexDerivedIdentityRejectsForeignHistory(t *testing.T) {
+	peer := codexfixture.New(t, "byspace:work-codex", nil)
+	peer.RespondWithProviderSequence(t, "thread/read", append(make([]string, 0), "byspace:work-codex", "byspace:other"))
+	cfg := providers.LaunchConfig{Provider: "work-codex", CommandOverride: peer.Command[0], ProviderConfig: peer.Config("work-codex"), Cwd: peer.Home, SessionHandle: "saved-thread", Env: append(make([]string, 0), "CODEX_HOME="+peer.Home)}
+	session, err := providers.StartProviderSession(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if err := session.(*providers.CodexSession).LoadNativeHistory(context.Background()); err == nil {
+		t.Fatal("loaded a foreign provider's history after resume")
+	}
+	if len(session.Timeline()) != 0 {
+		t.Fatal("foreign history reached the timeline")
+	}
+}
+
 func TestCodexDerivedIdentityRejectsUnownedResume(t *testing.T) {
 	for _, saved := range append(make([]string, 0), "openai", "byspace:other", "other", "", "byspace:work-codex-extra") {
 		t.Run(saved, func(t *testing.T) {
