@@ -4185,6 +4185,22 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 				event["turnId"] = ev["turnId"]
 			case "mode_changed":
 				event["currentModeId"] = ev["currentModeId"]
+				// Claude can leave plan mode inside the native session, without an RPC.
+				// Keep the next launch and the displayed controls on that observed mode.
+				mode, _ := ev["currentModeId"].(string)
+				spec := providers.ResolveProviderSpecWithConfig(rec.Provider, s.providerConfigFor(rec.Provider))
+				if spec.Protocol == "claude-stream" && mode != "" {
+					updated := mp.mutateRecord(func(record *store.AgentRecord) {
+						if record.Config == nil {
+							record.Config = &store.AgentConfig{}
+						}
+						record.Config.ModeID = &mode
+						record.LastModeID = &mode
+						record.UpdatedAt = nowStr
+					})
+					_ = s.store.UpsertAgent(updated)
+					s.broadcastAgentUpdate(updated)
+				}
 				event["availableModes"] = ev["availableModes"]
 				if event["availableModes"] == nil {
 					event["availableModes"] = []any{}
