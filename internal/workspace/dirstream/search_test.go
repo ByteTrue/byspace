@@ -66,8 +66,13 @@ func TestHomeSearchRanksAllDiscoveredSiblingsBeforeStopping(t *testing.T) {
 		Root: root, Query: "alpha", PathFormat: FormatAbsolute, PathQueryPolicy: PolicyRooted,
 		IncludeDirectories: true, ConfidentResultScanThreshold: 2, Limit: 1,
 	})
-	if len(results) != 1 || results[0].Path != filepath.Join(root, "workspace", "alpha") {
-		t.Fatalf("expected exact project name ahead of partial matches, got %v", paths(results))
+	// Search returns canonical absolute paths. Windows TEMP can use different casing.
+	want, err := filepath.EvalSymlinks(filepath.Join(root, "workspace", "alpha"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].Path != want {
+		t.Fatalf("expected exact project %q ahead of partial matches, got %v", want, paths(results))
 	}
 }
 
