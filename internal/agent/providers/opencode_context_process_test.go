@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,25 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
+
+func scopedOpenCodeFixture(t *testing.T) (string, []string) {
+	t.Helper()
+	executable, err := os.Executable()
+	if err != nil || !filepath.IsAbs(executable) {
+		t.Fatal("fixture executable must be absolute")
+	}
+	info, err := os.Stat(executable)
+	if err != nil || !info.Mode().IsRegular() {
+		t.Fatal("fixture executable must be a regular file")
+	}
+	args := []string{"-test.run=^TestOpenCodeScopedProcessFixture$", "--"}
+	for _, arg := range append([]string{executable}, args...) {
+		if strings.TrimSpace(arg) == "" {
+			t.Fatal("blank fixture argv")
+		}
+	}
+	return executable, args
+}
 
 // This executable is the only provider process these tests launch. It neither
 // executes tool commands nor loads the host's OpenCode configuration.
@@ -26,29 +46,33 @@ func TestOpenCodeScopedProcessFixture(t *testing.T) {
 		fmt.Fprintln(os.Stderr, "agent secret inherited by helper")
 		os.Exit(2)
 	}
-	for _, arg := range os.Args {
-		if arg == "--version" {
-			fmt.Println("2.0.29")
-			os.Exit(0)
-		}
+	args := os.Args[3:]
+	if reflect.DeepEqual(args, []string{"--version"}) {
+		fmt.Println("2.0.29")
+		os.Exit(0)
 	}
-	port := ""
-	for i, arg := range os.Args {
-		if arg == "--port" && i+1 < len(os.Args) {
-			port = os.Args[i+1]
-		}
+	if !reflect.DeepEqual(args, []string{"serve", "--hostname", "127.0.0.1", "--port", "0"}) {
+		os.Exit(3)
 	}
-	listener, err := net.Listen("tcp", "127.0.0.1:"+port)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
+	fmt.Println("server listening on http://" + listener.Addr().String())
 	var mu sync.Mutex
 	tools := map[string]any{}
 	environments := map[string]any{}
 	nextSession := 0
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		username, password, ok := r.BasicAuth()
+		if !ok || username != "opencode" || password != os.Getenv("OPENCODE_PASSWORD") {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case r.URL.Path == "/api/info":
+			_ = json.NewEncoder(w).Encode(map[string]any{"version": "2.0.29", "pid": os.Getpid()})
 		case r.URL.Path == "/proof":
 			mu.Lock()
 			defer mu.Unlock()
@@ -94,15 +118,11 @@ func TestOpenCodeScopedProcessFixture(t *testing.T) {
 }
 
 func TestOpenCodeOwnedMCPProcessesAreScopedAndRetired(t *testing.T) {
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	executable, args := scopedOpenCodeFixture(t)
 	t.Setenv("OPENCODE_SERVER_URL", "")
 	t.Setenv("BYSPACE_AGENT_CREDENTIAL", "parent-credential-never-transmit")
 	t.Setenv("BYSPACE_SUBAGENT_REPORT_TOKEN", "parent-report-never-transmit")
 	cfg := LaunchConfig{HomeDir: t.TempDir(), Cwd: t.TempDir(), Env: []string{"BYSPACE_TEST_SCOPED_OPENCODE=1"}, MCPServers: map[string]sdk.MCPServerConfig{"same-name": {Type: "stdio", Command: "not-executed"}}}
-	args := []string{"-test.run=^TestOpenCodeScopedProcessFixture$", "--"}
 	first, err := startOpenCodeSessionWithArgs(cfg, executable, args)
 	if err != nil {
 		t.Fatal(err)
@@ -158,14 +178,11 @@ func TestOpenCodeOwnedMCPProcessesAreScopedAndRetired(t *testing.T) {
 }
 
 func TestOpenCodeOwnedMCPConfigurationFailureRetiresHelper(t *testing.T) {
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	executable, args := scopedOpenCodeFixture(t)
 	t.Setenv("OPENCODE_SERVER_URL", "")
 	endpointFile := filepath.Join(t.TempDir(), "endpoint")
 	cfg := LaunchConfig{HomeDir: t.TempDir(), Cwd: t.TempDir(), Env: []string{"BYSPACE_TEST_SCOPED_OPENCODE=1", "BYSPACE_TEST_SCOPED_ENDPOINT=" + endpointFile}, MCPServers: map[string]sdk.MCPServerConfig{"reject": {Command: "not-executed"}}}
-	session, err := startOpenCodeSessionWithArgs(cfg, executable, []string{"-test.run=^TestOpenCodeScopedProcessFixture$", "--"})
+	session, err := startOpenCodeSessionWithArgs(cfg, executable, args)
 	if session != nil {
 		defer session.Close()
 	}
@@ -192,13 +209,9 @@ func TestOpenCodeOwnedMCPConfigurationFailureRetiresHelper(t *testing.T) {
 }
 
 func TestOpenCodeIdentityOnlySessionsReuseOwnedProcess(t *testing.T) {
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	executable, args := scopedOpenCodeFixture(t)
 	t.Setenv("OPENCODE_SERVER_URL", "")
 	cfg := LaunchConfig{HomeDir: t.TempDir(), Cwd: t.TempDir(), Env: []string{"BYSPACE_TEST_SCOPED_OPENCODE=1", "BYSPACE_AGENT_ID=first"}}
-	args := []string{"-test.run=^TestOpenCodeScopedProcessFixture$", "--"}
 	first, err := startOpenCodeSessionWithArgs(cfg, executable, args)
 	if err != nil {
 		t.Fatal(err)

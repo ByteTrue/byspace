@@ -28,7 +28,7 @@ func ListOpenCodeSessions(ctx context.Context, cfg LaunchConfig, command, cwd st
 		if err != nil {
 			return nil, err
 		}
-		baseURL, version, password = server.URL, server.Version, server.Password
+		baseURL, version, password = server.URL, server.Version, server.password
 	}
 	if version == 0 && strings.TrimSpace(os.Getenv("OPENCODE_SERVER_URL")) != "" {
 		version = 2

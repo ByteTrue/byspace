@@ -73,7 +73,8 @@ func TestOpenCodePoolReplacementAndShutdown(t *testing.T) {
 	dir := t.TempDir()
 	owner := startOpenCodeTreeScenario(t, dir, "replacement-owner")
 	waitOpenCodeTreeFile(t, filepath.Join(dir, "acquired"))
-	assertOpenCodeTreeLocked(t, filepath.Join(dir, "child.lock"))
+	// Root exit now retires its descendants before a replacement is requested.
+	waitOpenCodeTreeUnlocked(t, filepath.Join(dir, "child.lock"))
 	writeOpenCodeTreeFile(t, filepath.Join(dir, "replace"))
 	waitOpenCodeTreeFile(t, filepath.Join(dir, "replaced"))
 	waitOpenCodeTreeUnlocked(t, filepath.Join(dir, "child.lock"))
@@ -137,10 +138,7 @@ func startOpenCodeTreeScenario(t *testing.T, dir, mode string) *exec.Cmd {
 			}
 		}
 	})
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	exe := verifiedOpenCodeFixtureCommand(t, []string{"-test.run=^TestOpenCodeTreeHelper$", "--"})
 	cmd := exec.Command(exe, "-test.run=^TestOpenCodeTreeHelper$", "--")
 	cmd.Env = openCodeTreeEnvironment(mode, dir)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
@@ -168,15 +166,20 @@ func TestOpenCodeTreeHelper(t *testing.T) {
 	switch mode {
 	case "owner", "starting-owner", "failure-owner", "cancel-owner", "replacement-owner", "assertion-owner", "shutdown-owner":
 		runOpenCodeTreeOwner(t, mode, dir)
-	case "root", "exiting-root":
+	case "root", "exiting-root", "replacement-root":
 		lock := holdOpenCodeTreeLock(t, filepath.Join(dir, "root.lock"))
 		defer windows.CloseHandle(lock)
-		child := exec.Command(os.Args[0], "-test.run=^TestOpenCodeTreeHelper$", "--")
+		childExe := verifiedOpenCodeFixtureCommand(t, []string{"-test.run=^TestOpenCodeTreeHelper$", "--"})
+		child := exec.Command(childExe, "-test.run=^TestOpenCodeTreeHelper$", "--")
 		child.Env = openCodeTreeEnvironment("child", dir)
 		if err := child.Start(); err != nil {
 			t.Fatal(err)
 		}
 		waitOpenCodeTreeFile(t, filepath.Join(dir, "child.lock.ready"))
+		if mode == "replacement-root" {
+			waitOpenCodeTreeFile(t, filepath.Join(dir, "exit-root"))
+			return
+		}
 		if mode == "exiting-root" {
 			return
 		}
@@ -191,10 +194,7 @@ func TestOpenCodeTreeHelper(t *testing.T) {
 func runOpenCodeTreeOwner(t *testing.T, mode, dir string) {
 	t.Helper()
 	waitOpenCodeTreeFile(t, filepath.Join(dir, "go"))
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	exe := verifiedOpenCodeFixtureCommand(t, []string{"-test.run=^TestOpenCodeTreeHelper$", "--"})
 	external := exec.Command(exe, "-test.run=^TestOpenCodeTreeHelper$", "--")
 	external.Env = openCodeTreeEnvironment("external", dir)
 	if err := external.Start(); err != nil {
@@ -205,14 +205,18 @@ func runOpenCodeTreeOwner(t *testing.T, mode, dir string) {
 	pool := NewOpenCodePool(dir, exe, []string{"-test.run=^TestOpenCodeTreeHelper$", "--"})
 	t.Cleanup(pool.Shutdown)
 	rootMode := "root"
-	if mode == "failure-owner" || mode == "replacement-owner" {
+	if mode == "failure-owner" {
 		rootMode = "exiting-root"
+	} else if mode == "replacement-owner" {
+		rootMode = "replacement-root"
 	}
 	setRoot := func(rootDir, rootMode string) {
 		pool.SetEnv(map[string]string{openCodeTreeMode: rootMode, openCodeTreeDir: rootDir})
 	}
 	setRoot(dir, rootMode)
-	pool.probeVersion = func(context.Context) (int, error) { return 2, nil }
+	// This lock-only wrapper models v1 (no native v2 stdout protocol). The strict
+	// v1/v2 startup and owner-death contracts are exercised by the native fixtures.
+	pool.probeVersion = func(context.Context) (int, error) { return 1, nil }
 	readyDir := dir
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -256,6 +260,8 @@ func runOpenCodeTreeOwner(t *testing.T, mode, dir string) {
 		t.Fatal(err)
 	}
 	if mode == "replacement-owner" {
+		// Establish a ready generation before forcing its unexpected exit.
+		writeOpenCodeTreeFile(t, filepath.Join(dir, "exit-root"))
 		select {
 		case <-first.done:
 		case <-time.After(5 * time.Second):

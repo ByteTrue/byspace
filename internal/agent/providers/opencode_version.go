@@ -2,12 +2,16 @@ package providers
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"github.com/ByteTrue/byspace/internal/proc"
+	"io"
+	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/proc"
 )
 
 var (
@@ -45,9 +49,19 @@ func probeOpenCodeBinaryVersion(ctx context.Context, command string, args []stri
 	argv := append(append([]string{}, args...), "--version")
 	cmd := proc.CommandContext(probeCtx, command, argv...)
 	cmd.Env = openCodeProcessEnvironment(extraEnv)
-	output, err := cmd.CombinedOutput()
+	cmd.Stderr = io.Discard
+	output, err := cmd.Output()
 	if err != nil {
-		return 1, fmt.Errorf("opencode --version: %w: %s", err, strings.TrimSpace(string(output)))
+		if probeCtx.Err() != nil {
+			return 0, probeCtx.Err()
+		}
+		// Legacy wrappers need not implement --version; their protocol remains HTTP v1.
+		// This is not permission to retry a native failure through ACP.
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return 1, nil
+		}
+		return 0, fmt.Errorf("opencode --version: %w", err)
 	}
 	return openCodeMajorVersion(string(output))
 }

@@ -53,7 +53,7 @@ This table is the inventory. When adding a provider, fill a row; when adding a s
 | Pi       | `--model`                         | — (no mode list)                              | `--thinking`                | generated extension                                                                          | refused                     | —                          |
 | OMP      | native `set_model`                | launch approval flags                         | native `set_thinking_level` | `--append-system-prompt`                                                                     | refused                     | native `set_fast_mode`     |
 | Muse     | MSP `session/setModel`            | MSP approval mode                             | `reasoningEffort`           | turn input                                                                                   | refused                     | none                       |
-| OpenCode | v1 message / v2 session model     | v1 message / v2 session agent                  | model-specific variant      | not sent                                                                                     | message `format`            | —                          |
+| OpenCode | v1 message / v2 session model     | v1 message / v2 session agent                 | model-specific variant      | not sent                                                                                     | message `format`            | —                          |
 | ACP      | `session/set_config_option` model | `session/set_config_option` mode              | `thought_level`             | not sent                                                                                     | refused                     | —                          |
 
 Usage: every provider reports token accounting, which feeds the composer's context ring. Claude's
@@ -209,6 +209,14 @@ models. If a locally managed server's discovery fails, `opencode models` is an e
 ID-only listing: it cannot supply native labels, variants or modes. An external server selected by
 `OPENCODE_SERVER_URL` or a URL command never falls back to a local CLI: its models may belong to a
 different installation or account. No hardcoded model or mode fills that gap.
+
+Owned v2 helpers bind only `127.0.0.1` with a kernel-selected port. Each process gets fresh private
+`OPENCODE_PASSWORD` authorization, independent of configured or inherited passwords; it is not a
+setting, catalog field, or diagnostic. A stdout ready signal and the authenticated native info API
+must both succeed. V1 keeps its wrapper-compatible `serve --port` startup and session endpoint;
+a wrapper without `--version` stays on HTTP v1. Recognized unsupported versions fail explicitly.
+A failed native start never retries through ACP. Select `extends: "acp"` for that protocol; the
+historical exact `binary acp` override remains supported, but a filename suffix does not select it.
 
 Variants belong to one model. Selecting Default omits the native variant, and changing models retains
 an effort only when the target advertises it. An unavailable explicit variant fails instead of being

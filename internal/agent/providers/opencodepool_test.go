@@ -3,137 +3,89 @@ package providers
 import (
 	"context"
 	"errors"
-	"net"
-	"net/http"
-	"sync"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
-	"time"
-
-	"github.com/ByteTrue/byspace/internal/execres"
 )
 
-// fakeServer starts an HTTP server and returns its URL.
-func fakeServer(t *testing.T) string {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("[]"))
-	})}
-	go func() { _ = server.Serve(listener) }()
-	t.Cleanup(func() { _ = server.Close() })
-	return "http://" + listener.Addr().String()
-}
-
-// A server the user already runs is adopted rather than duplicated.
+// Adoption must not transfer ownership, even when another pool owns the peer.
 func TestAcquireExisting(t *testing.T) {
-	url := fakeServer(t)
-	pool := NewOpenCodePool(t.TempDir(), "opencode", nil)
-	if server := pool.AcquireExisting(url); server == nil || server.URL != url {
-		t.Fatalf("adopt = %+v", server)
-	}
-	// A dead URL is not adopted.
-	if server := pool.AcquireExisting("http://127.0.0.1:1"); server != nil {
-		t.Fatalf("a dead server was adopted: %+v", server)
-	}
-	if server := pool.AcquireExisting(""); server != nil {
-		t.Fatal("an empty url was adopted")
-	}
-}
-
-// Two agents created at once must not spawn two servers.
-func TestAcquireDeduplicatesConcurrentStarts(t *testing.T) {
-	pool := NewOpenCodePool(t.TempDir(), "opencode", nil)
-	var starts int
-	var mu sync.Mutex
-
-	pool.startProcess = func(ctx context.Context, command string, args []string, dir string, env []string) (*openCodeProcess, error) {
-		mu.Lock()
-		starts++
-		mu.Unlock()
-		// A process that will never be waited on; the test only counts launches.
-		return &openCodeProcess{}, nil
-	}
-	pool.allocPort = func() (int, error) { return 7100, nil }
-	pool.probe = func(server *OpenCodeServer) bool { return true }
-	pool.probeVersion = func(context.Context) (int, error) { return 2, nil }
-
-	if _, err := pool.Acquire(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Acquire(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if starts != 1 {
-		t.Fatalf("servers started = %d, want 1 (the second acquire reuses the first)", starts)
-	}
-}
-
-// A server that never answers must fail rather than be handed out: its URL produces "connection refused"
-// from a code path that looks like the session is fine.
-func TestStartFailsWhenServerDoesNotAnswer(t *testing.T) {
-	pool := NewOpenCodePool(t.TempDir(), "opencode", nil)
-	pool.startProcess = func(ctx context.Context, command string, args []string, dir string, env []string) (*openCodeProcess, error) {
-		return &openCodeProcess{}, nil
-	}
-	pool.allocPort = func() (int, error) { return 7101, nil }
-	pool.probe = func(server *OpenCodeServer) bool { return false }
-	pool.probeVersion = func(context.Context) (int, error) { return 2, nil }
-	pool.startupTimeout = 200 * time.Millisecond
-
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	if _, err := pool.Acquire(ctx); err == nil {
-		t.Fatal("a server that never answers must not be returned")
-	}
-}
-
-// A launch failure is reported, not swallowed.
-func TestStartProcessErrorIsReported(t *testing.T) {
-	pool := NewOpenCodePool(t.TempDir(), "opencode", nil)
-	pool.startProcess = func(ctx context.Context, command string, args []string, dir string, env []string) (*openCodeProcess, error) {
-		return nil, errors.New("no such binary")
-	}
-	pool.probeVersion = func(context.Context) (int, error) { return 2, nil }
-	if _, err := pool.Acquire(context.Background()); err == nil {
-		t.Fatal("a launch failure must be returned")
-	}
-}
-
-// The command line is `opencode serve --port <n>` with the configured args first.
-func TestStartBuildsServeCommand(t *testing.T) {
-	pool := NewOpenCodePool(t.TempDir(), "opencode", []string{"--verbose"})
-	var gotArgs []string
-	pool.startProcess = func(ctx context.Context, command string, args []string, dir string, env []string) (*openCodeProcess, error) {
-		gotArgs = append([]string{command}, args...)
-		return &openCodeProcess{}, nil
-	}
-	pool.allocPort = func() (int, error) { return 7102, nil }
-	pool.probe = func(server *OpenCodeServer) bool { return true }
-	pool.probeVersion = func(context.Context) (int, error) { return 2, nil }
-	server, err := pool.Acquire(context.Background())
+	owner, ctx := nativeOpenCodeFixture(t, 1)
+	server, err := owner.Acquire(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if server.URL != "http://127.0.0.1:7102" {
-		t.Fatalf("url = %q", server.URL)
+	adopter, _ := nativeOpenCodeFixture(t, 1)
+	adopted := adopter.AcquireExisting(server.URL)
+	if adopted == nil || adopted.URL != server.URL || adopted.process != nil {
+		t.Fatal("adoption changed service ownership")
 	}
-	executable := "opencode"
-	if resolved := execres.Find(context.Background(), executable); resolved != "" {
-		executable = resolved
+	adopter.Shutdown()
+	if !probeOpenCodeServer(server) {
+		t.Fatal("adopting pool stopped another owner's peer")
 	}
-	want := []string{executable, "--verbose", "serve", "--port", "7102"}
-	if len(gotArgs) != len(want) {
-		t.Fatalf("args = %v", gotArgs)
+	if adopter.AcquireExisting("") != nil {
+		t.Fatal("an empty endpoint was adopted")
 	}
-	for i := range want {
-		if gotArgs[i] != want[i] {
-			t.Fatalf("args = %v, want %v", gotArgs, want)
-		}
+	owner.Shutdown()
+	if adopter.AcquireExisting(server.URL) != nil {
+		t.Fatal("a stopped controlled peer was adopted")
+	}
+}
+
+func TestAcquireDeduplicatesConcurrentStarts(t *testing.T) {
+	pool, ctx := nativeOpenCodeFixture(t, 1)
+	type result struct {
+		server *OpenCodeServer
+		err    error
+	}
+	results := make(chan result, 2)
+	for i := 0; i < 2; i++ {
+		go func() { server, err := pool.Acquire(ctx); results <- result{server, err} }()
+	}
+	first, second := <-results, <-results
+	if first.err != nil || second.err != nil || first.server != second.server {
+		t.Fatal("concurrent v1 clients did not share one owned process")
+	}
+}
+
+func TestStartFailsWhenServerDoesNotAnswer(t *testing.T) {
+	pool, ctx := nativeOpenCodeFixture(t, 1)
+	started := filepath.Join(t.TempDir(), "started")
+	pool.env["BYSPACE_TEST_NATIVE_STARTED"] = started
+	pool.env["BYSPACE_TEST_NATIVE_SIGNAL"] = "stall"
+	startCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { _, err := pool.Acquire(startCtx); result <- err }()
+	waitNativeFile(t, ctx, started)
+	cancel()
+	if err := <-result; !errors.Is(err, context.Canceled) {
+		t.Fatal("an unready v1 process was published")
+	}
+}
+
+func TestStartProcessErrorIsReported(t *testing.T) {
+	pool, ctx := nativeOpenCodeFixture(t, 1)
+	pool.env["BYSPACE_TEST_NATIVE_RESPONSE"] = "exit"
+	if server, err := pool.Acquire(ctx); err == nil || server != nil {
+		t.Fatal("a failed controlled launch was accepted")
+	}
+}
+
+func TestStartBuildsServeCommand(t *testing.T) {
+	// The native fixture rejects any argv other than the complete helper prefix
+	// followed by the legacy `serve --port N` contract.
+	pool, ctx := nativeOpenCodeFixture(t, 1)
+	server, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if server.Version != 1 || server.Port <= 0 || server.URL != fmt.Sprintf("http://127.0.0.1:%d", server.Port) {
+		t.Fatal("legacy wrapper startup contract changed")
+	}
+	if _, err := os.Stat(pool.homeDir); err != nil {
+		t.Fatal("owned process did not use its isolated home")
 	}
 }
