@@ -20,6 +20,7 @@ type MuseSession struct {
 	model               string
 	activeTurnID        string
 	activeCommandID     string
+	activeTurnStarted   bool
 	optimisticMessageID string
 	turnCounter         uint64
 	turnErr             error
@@ -37,6 +38,9 @@ type MuseSession struct {
 	pendingPermissions  map[string]map[string]any
 	commands            []sdk.SlashCommand
 	usage               *sdk.AgentUsage
+	nativeItems         map[string]map[string]any
+	nativeRevisions     map[string]float64
+	nativeTimelineSeq   map[string]int
 }
 
 func StartMuseSession(cfg LaunchConfig, command string, args []string) (*MuseSession, error) {
@@ -143,6 +147,7 @@ func (s *MuseSession) handleProcessExit(processErr error) {
 	}
 	wasRunning := s.status == "running"
 	turnID := s.activeTurnID
+	turnToken := s.activeCommandID
 	s.status = "closed"
 	s.lastError = message
 	callbacks := s.subsValues()
@@ -154,7 +159,7 @@ func (s *MuseSession) handleProcessExit(processErr error) {
 	s.mu.Unlock()
 	if wasRunning {
 		for _, fn := range callbacks {
-			fn(map[string]any{"type": "byspace_turn_failed", "turnId": turnID, "error": message})
+			fn(map[string]any{"type": "byspace_turn_failed", "turnId": turnID, "turnToken": turnToken, "error": message})
 		}
 	}
 }
@@ -168,10 +173,20 @@ func (s *MuseSession) handleNotification(method string, raw any) {
 		turnID, _ := params["turnId"].(string)
 		commandID, _ := params["commandId"].(string)
 		s.mu.Lock()
-		if s.status == "running" && turnID != "" && (commandID == "" || commandID == s.activeCommandID) {
+		var callbacks []func(map[string]any)
+		var event map[string]any
+		if s.status == "running" && turnID != "" && (commandID == "" || commandID == s.activeCommandID) && (s.activeTurnID == "" || s.activeTurnID == turnID) {
 			s.activeTurnID = turnID
+			if !s.activeTurnStarted {
+				s.activeTurnStarted = true
+				callbacks = s.subsValues()
+				event = map[string]any{"type": "byspace_turn_started", "turnId": turnID, "turnToken": s.activeCommandID}
+			}
 		}
 		s.mu.Unlock()
+		for _, fn := range callbacks {
+			fn(event)
+		}
 		return
 	}
 	if method == "userInput/requested" {
@@ -282,28 +297,39 @@ func (s *MuseSession) handleNotification(method string, raw any) {
 	}
 	if method == "item/delta" {
 		itemID, _ := params["itemId"].(string)
-		delta, _ := params["delta"].(string)
 		field, _ := params["field"].(string)
-		if field == "" {
-			field = "text"
-		}
+		delta, _ := params["delta"].(string)
+		index, hasIndex := museNumber(params["index"])
 		s.mu.Lock()
-		for i := range s.timeline {
-			entry := &s.timeline[i]
-			if entry.Item.MessageID == itemID && (entry.Item.Type == "assistant_message" || entry.Item.Type == "reasoning") {
-				entry.Item.Text += delta
-				callbacks := s.subsValues()
-				copyEntry := *entry
-				turnID := s.activeTurnID
+		item := s.nativeItems[itemID]
+		if item == nil {
+			s.mu.Unlock()
+			return
+		}
+		switch field {
+		case "text", "displayText", "visibleOutput", "patch":
+			current, _ := item[field].(string)
+			item[field] = current + delta
+		case "summary":
+			if !hasIndex || index < 0 {
 				s.mu.Unlock()
-				for _, fn := range callbacks {
-					fn(map[string]any{"type": "byspace_stream_timeline", "seq": copyEntry.Seq, "turnId": turnID, "item": copyEntry.Item, "replace": true})
-				}
 				return
 			}
+			summary, _ := item["summary"].([]any)
+			for len(summary) <= index {
+				summary = append(summary, "")
+			}
+			current, _ := summary[index].(string)
+			summary[index] = current + delta
+			item["summary"] = summary
+		default:
+			s.mu.Unlock()
+			return
 		}
 		s.mu.Unlock()
+		s.applyMuseItem(item)
 	}
+
 }
 func (s *MuseSession) finishMuseTurn(turnID, method string, params map[string]any) {
 	s.mu.Lock()
@@ -343,8 +369,23 @@ func (s *MuseSession) finishMuseTurn(turnID, method string, params map[string]an
 	}
 }
 
+func museNumber(value any) (int, bool) {
+	switch number := value.(type) {
+	case float64:
+		return int(number), true
+	case int:
+		return number, true
+	default:
+		return 0, false
+	}
+}
+
 func (s *MuseSession) applyMuseItem(item map[string]any) {
 	id, _ := item["itemId"].(string)
+	if id == "" {
+		return
+	}
+	revision, _ := museNumber(item["revision"])
 	kind, _ := item["kind"].(string)
 	text, _ := item["text"].(string)
 	display, _ := item["displayText"].(string)
@@ -361,9 +402,9 @@ func (s *MuseSession) applyMuseItem(item map[string]any) {
 	case "reasoning":
 		summary, _ := item["summary"].([]any)
 		parts := make([]string, 0, len(summary))
-		for _, v := range summary {
-			if value, ok := v.(string); ok {
-				parts = append(parts, value)
+		for _, value := range summary {
+			if part, ok := value.(string); ok {
+				parts = append(parts, part)
 			}
 		}
 		normalized = sdk.TimelineItem{Type: "reasoning", Text: strings.Join(parts, "\n"), MessageID: id}
@@ -376,27 +417,76 @@ func (s *MuseSession) applyMuseItem(item map[string]any) {
 		if callID == "" {
 			callID = id
 		}
-		mappedStatus := "running"
-		if status == "completed" || item["controlStatus"] == "resultReady" {
-			mappedStatus = "completed"
-		} else if status == "cancelled" {
-			mappedStatus = "canceled"
-		} else if status != "inProgress" && status != "" {
-			mappedStatus = "failed"
+		mappedStatus := museItemStatus(status, item["controlStatus"], item["result"])
+		output := item["visibleOutput"]
+		if output == nil {
+			output = item["result"]
 		}
-		normalized = sdk.TimelineItem{Type: "tool_call", CallID: callID, Name: tool, Status: mappedStatus, Error: nil, Detail: sdk.BuildToolCallDetail(tool, item["args"], item["visibleOutput"])}
+		normalized = sdk.TimelineItem{Type: "tool_call", CallID: callID, Name: tool, Status: mappedStatus, Detail: sdk.BuildToolCallDetail(tool, item["args"], output)}
+	case "compaction":
+		trigger, _ := item["trigger"].(string)
+		preTokens, _ := museNumber(item["preTokens"])
+		mappedStatus := status
+		if mappedStatus == "inProgress" {
+			mappedStatus = "running"
+		}
+		normalized = sdk.TimelineItem{Type: "compaction", Status: mappedStatus, Trigger: trigger, PreTokens: preTokens}
+	case "notification":
+		level, _ := item["level"].(string)
+		normalized = sdk.TimelineItem{Type: "notification", Level: level, Message: text}
+	case "error":
+		normalized = sdk.TimelineItem{Type: "error", Message: text}
+	case "customMessage":
+		customType, _ := item["customType"].(string)
+		visible, _ := item["display"].(bool)
+		content, _ := item["content"].(string)
+		normalized = sdk.TimelineItem{Type: "custom_message", CustomType: customType, Display: visible, Content: content, Details: item["details"]}
 	default:
 		return
 	}
+
 	s.mu.Lock()
+	if s.nativeItems == nil {
+		s.nativeItems = map[string]map[string]any{}
+		s.nativeRevisions = map[string]float64{}
+		s.nativeTimelineSeq = map[string]int{}
+	}
+	if revision > 0 && float64(revision) < s.nativeRevisions[id] {
+		s.mu.Unlock()
+		return
+	}
+	if revision > 0 {
+		s.nativeRevisions[id] = float64(revision)
+	}
+	s.nativeItems[id] = item
 	commandID, _ := item["commandId"].(string)
+	timestamp, _ := item["timestamp"].(string)
+	if seq, exists := s.nativeTimelineSeq[id]; exists {
+		index := seq - 1
+		s.timeline[index].Item = normalized
+		if timestamp != "" {
+			s.timeline[index].Timestamp = timestamp
+		}
+		entry := s.timeline[index]
+		callbacks := s.subsValues()
+		turnID := s.activeTurnID
+		s.mu.Unlock()
+		for _, fn := range callbacks {
+			fn(map[string]any{"type": "byspace_stream_timeline", "seq": entry.Seq, "turnId": turnID, "item": entry.Item, "replace": true})
+		}
+		return
+	}
 	for i := range s.timeline {
 		correlatedPrompt := normalized.Type == "user_message" && commandID != "" && commandID == s.activeCommandID && s.timeline[i].Item.Type == "user_message" && s.timeline[i].Item.MessageID == ""
 		if correlatedPrompt || s.timeline[i].Item.MessageID == id || s.timeline[i].Item.CallID == id {
 			if correlatedPrompt {
 				normalized.OptimisticMessageID = s.timeline[i].Item.OptimisticMessageID
 			}
+			s.nativeTimelineSeq[id] = i + 1
 			s.timeline[i].Item = normalized
+			if timestamp != "" {
+				s.timeline[i].Timestamp = timestamp
+			}
 			entry := s.timeline[i]
 			callbacks := s.subsValues()
 			turnID := s.activeTurnID
@@ -408,8 +498,9 @@ func (s *MuseSession) applyMuseItem(item map[string]any) {
 		}
 	}
 	s.seq++
-	entry := sdk.TimelineEntry{Seq: s.seq, SeqEnd: s.seq, Item: normalized}
+	entry := sdk.TimelineEntry{Seq: s.seq, SeqEnd: s.seq, TurnID: s.activeTurnID, Timestamp: timestamp, Item: normalized}
 	s.timeline = append(s.timeline, entry)
+	s.nativeTimelineSeq[id] = len(s.timeline)
 	callbacks := s.subsValues()
 	turnID := s.activeTurnID
 	s.mu.Unlock()
@@ -417,6 +508,28 @@ func (s *MuseSession) applyMuseItem(item map[string]any) {
 		fn(map[string]any{"type": "byspace_stream_timeline", "seq": entry.Seq, "turnId": turnID, "item": entry.Item})
 	}
 }
+
+func museItemStatus(status string, controlStatus any, result any) string {
+	if outcome, ok := result.(map[string]any); ok {
+		if failed, _ := outcome["isError"].(bool); failed {
+			return "failed"
+		}
+		if resultStatus, _ := outcome["status"].(string); resultStatus == "failed" || resultStatus == "error" {
+			return "failed"
+		}
+	}
+	if status == "completed" || controlStatus == "resultReady" {
+		return "completed"
+	}
+	if status == "cancelled" || status == "canceled" || controlStatus == "cancelled" || controlStatus == "canceled" {
+		return "canceled"
+	}
+	if status == "failed" || status == "error" || controlStatus == "failed" || controlStatus == "error" {
+		return "failed"
+	}
+	return "running"
+}
+
 func (s *MuseSession) subsValues() []func(map[string]any) {
 	out := make([]func(map[string]any), 0, len(s.subs))
 	for _, fn := range s.subs {
@@ -540,6 +653,7 @@ func (s *MuseSession) sendTurn(ctx context.Context, message string, images []sdk
 	commandID := museCommandID()
 	s.activeCommandID = commandID
 	s.activeTurnID = ""
+	s.activeTurnStarted = false
 	s.turnErr = nil
 	s.interrupting = false
 	s.status = "running"
