@@ -85,6 +85,8 @@ it("renders the archive Undo action and preserves its deadline when a leftover a
     await expect
       .element(page.getByTestId("workspace-archived-toast"))
       .toHaveTextContent("/repo/one");
+    const text = page.getByTestId("workspace-archived-toast").element().textContent;
+    expect(text?.match(/Workspace archived/g)).toHaveLength(1);
     flushSync(() => vi.advanceTimersByTime(startedAt + 5999 - Date.now()));
     await expect.element(page.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Undo", exact: true }).click();

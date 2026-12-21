@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,79 @@ type providerCatalog struct {
 	fetchedAt   map[string]string
 	generatedAt string
 	compact     map[string]any
+}
+
+// A catalog refresh owns short-lived provider processes, not agent runtimes.
+// Their working directory can be anywhere inside a managed checkout.
+type checkoutProbe struct {
+	root   string
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func (s *Server) beginCheckoutProbe(ctx context.Context, cwd string) (context.Context, func()) {
+	checkout := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), cwd)
+	if !checkout.Owned {
+		return ctx, func() {}
+	}
+	root := worktreeLifecycleKey(checkout.Path)
+	s.providerCatalogMu.Lock()
+	defer s.providerCatalogMu.Unlock()
+	if s.pausedCheckouts[root] > 0 {
+		return ctx, nil
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	probe := &checkoutProbe{root: root, cancel: cancel, done: make(chan struct{})}
+	if s.checkoutProbes == nil {
+		s.checkoutProbes = make(map[*checkoutProbe]struct{})
+	}
+	s.checkoutProbes[probe] = struct{}{}
+	return ctx, func() {
+		cancel()
+		s.providerCatalogMu.Lock()
+		delete(s.checkoutProbes, probe)
+		close(probe.done)
+		s.providerCatalogMu.Unlock()
+	}
+}
+
+// Stop new probes before draining the current ones. Never hold the catalog
+// mutex while a provider exits: the build also takes it to publish its result.
+func (s *Server) pauseCheckoutProbes(ctx context.Context, path string) (func(), error) {
+	root := worktreeLifecycleKey(path)
+	s.providerCatalogMu.Lock()
+	if s.pausedCheckouts == nil {
+		s.pausedCheckouts = make(map[string]int)
+	}
+	s.pausedCheckouts[root]++
+	var probes []*checkoutProbe
+	for probe := range s.checkoutProbes {
+		if probe.root == root {
+			probes = append(probes, probe)
+		}
+	}
+	s.providerCatalogMu.Unlock()
+	resume := func() {
+		s.providerCatalogMu.Lock()
+		defer s.providerCatalogMu.Unlock()
+		s.pausedCheckouts[root]--
+		if s.pausedCheckouts[root] == 0 {
+			delete(s.pausedCheckouts, root)
+		}
+	}
+	for _, probe := range probes {
+		probe.cancel()
+	}
+	wait, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	for _, probe := range probes {
+		select {
+		case <-probe.done:
+		case <-wait.Done():
+			return resume, fmt.Errorf("waiting for provider catalog processes: %w", wait.Err())
+		}
+	}
+	return resume, nil
 }
 
 // providerCatalogKey normalizes the scope a catalog belongs to.
@@ -65,6 +139,9 @@ func (s *Server) buildCatalog(cfg map[string]any, discover func(providerID strin
 func (s *Server) buildProviderCatalog(ctx context.Context, cfg map[string]any, cwd string) *providerCatalog {
 	piModels := s.probePiModelsInCwd(ctx, cwd)
 	return s.buildCatalog(cfg, func(providerID string) providers.ProviderCatalog {
+		if ctx.Err() != nil {
+			return providers.ProviderCatalog{}
+		}
 		// Pi was just probed (its catalog drives the naming model too); do not spawn it twice.
 		if providerID == "pi" {
 			return providers.ProviderCatalog{Models: piModels}
@@ -188,6 +265,9 @@ func (s *Server) storeProviderCatalog(cwd string, catalog *providerCatalog) {
 func (s *Server) rebuildProviderCatalog(ctx context.Context, cfg map[string]any, cwd string) (*providerCatalog, bool) {
 	ticket := s.beginProviderCatalogBuild()
 	catalog := s.buildProviderCatalog(ctx, cfg, cwd)
+	if ctx.Err() == context.Canceled {
+		return nil, false
+	}
 	return catalog, s.commitProviderCatalog(cwd, ticket, catalog)
 }
 

@@ -104,7 +104,10 @@ export function createWorkspaceArchiveUndo(port: WorkspaceArchiveUndoPort) {
   function queueWarning({ window, entry, message }: ArchiveWarning): void {
     window.toast.whenIdle(() => {
       if (window.phase === "undone" || entry.task.isListed()) return;
-      window.toast.show(message, { variant: "warning", durationMs: 5000 });
+      window.toast.show(`${i18n.t("sidebar.workspace.toasts.archived")}\n${message}`, {
+        variant: "warning",
+        durationMs: 5000,
+      });
     });
   }
 

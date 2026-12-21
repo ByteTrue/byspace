@@ -143,12 +143,12 @@ export function AppToaster({ host }: { host: ToastHost }) {
         onPointerEnter={pause}
         onPointerLeave={resume}
       >
-        {icon}
         <div
-          className="min-w-0 break-words"
+          className="flex min-w-0 items-center gap-2"
           data-testid={toast.options.testID ?? "app-toast-message"}
         >
-          {toast.content}
+          {icon ? <span className="shrink-0 [&>svg]:size-4">{icon}</span> : null}
+          <div className="min-w-0 break-words">{toast.content}</div>
         </div>
         <Button
           variant="ghost"

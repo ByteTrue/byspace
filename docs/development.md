@@ -73,7 +73,7 @@ Worktrees inherit committed Git state only; uncommitted source-checkout changes 
 
 Archiving starts immediately. Before teardown the daemon rechecks uncommitted work in the managed checkout, including untracked files. The CLI requires explicit `--force` for those changes. Restoring a removed worktree recreates the checkout from its branch; it cannot recover discarded edits.
 
-The daemon stops owned processes and observation before removal. Short retries cover handles still closing on Windows. Each destructive attempt checks ownership and active references. If a teardown command fails or an external program keeps the directory busy, the workspace stays archived and the result identifies the remaining directory and reason. No later deletion is scheduled: a user may reuse the path as soon as the archive returns.
+The daemon stops owned processes and observation before removal. It also cancels provider catalog probes inside the checkout and waits for them to release their working directories. Probes for other checkouts keep running. Short retries cover handles still closing on Windows. Each destructive attempt checks ownership and active references. If a teardown command fails or an external program keeps the directory busy, the workspace stays archived and the result identifies the remaining directory and reason. No later deletion is scheduled: a user may reuse the path as soon as the archive returns.
 
 ## byspace.json service scripts
 

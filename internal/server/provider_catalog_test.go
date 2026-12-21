@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +13,103 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
+
+func TestCatalogPauseOnlyBlocksTheCheckoutBeingRemoved(t *testing.T) {
+	srv := newWorktreeArchiveTestServer(t)
+	root := filepath.Join(srv.worktreesBaseDir(), "repo", "branch")
+	nested := filepath.Join(root, "nested")
+	sibling := filepath.Join(srv.worktreesBaseDir(), "repo", "other")
+	ctx, finished := srv.beginCheckoutProbe(t.Context(), nested)
+	if finished == nil {
+		t.Fatal("probe unexpectedly blocked")
+	}
+	other, release := srv.beginCheckoutProbe(t.Context(), sibling)
+	if release == nil {
+		t.Fatal("sibling unexpectedly blocked")
+	}
+	defer release()
+	done := make(chan func(), 1)
+	go func() {
+		resume, err := srv.pauseCheckoutProbes(t.Context(), root)
+		if err != nil {
+			t.Error(err)
+		}
+		done <- resume
+	}()
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("nested probe did not observe cancellation")
+	}
+	if other.Err() != nil {
+		t.Fatal("interrupted another checkout")
+	}
+	if _, started := srv.beginCheckoutProbe(t.Context(), root); started != nil {
+		started()
+		t.Error("new probe started while draining")
+	}
+	select {
+	case resume := <-done:
+		resume()
+		t.Fatal("pause returned before probe finished")
+	default:
+	}
+	finished()
+	resume := <-done
+	if _, started := srv.beginCheckoutProbe(t.Context(), nested); started != nil {
+		started()
+		t.Error("new probe started during removal")
+	}
+	resume()
+	if _, started := srv.beginCheckoutProbe(t.Context(), nested); started == nil {
+		t.Fatal("catalog remained blocked after release")
+	} else {
+		started()
+	}
+}
+
+func TestArchiveWaitsForCheckoutCatalogProcesses(t *testing.T) {
+	tmp := t.TempDir()
+	command := filepath.Join(tmp, "catalog-reader")
+	started := filepath.Join(tmp, "started")
+	stopped := filepath.Join(tmp, "stopped")
+	script := fmt.Sprintf("#!/bin/sh\n[ -f marker ] || exit 0\n: > '%s'\nwhile read line; do :; done\n: > '%s'\n", started, stopped)
+	if runtime.GOOS == "windows" {
+		command += ".cmd"
+		script = fmt.Sprintf("@echo off\r\nif not exist marker exit /b 0\r\necho started>\"%s\"\r\nmore >nul\r\necho stopped>\"%s\"\r\n", started, stopped)
+	}
+	if err := os.WriteFile(command, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: command})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	root := createTestWorktree(t, srv)
+	_, ws, err := srv.ensureWorkspaceForCwd(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "marker"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !srv.startProviderCatalogBuild(root) {
+		t.Fatal("could not start checkout probe")
+	}
+	waitForCondition(t, 5*time.Second, func() bool { return hasFile(started) }, "probe started")
+	srv.deleteOwnedWorktree = func(ctx context.Context, repo, path string, guard func() error) error {
+		if !hasFile(stopped) {
+			return errors.New("checkout still held by catalog reader")
+		}
+		return guard()
+	}
+	sink := &recordingSink{}
+	srv.handleWorkspaceMutation(t.Context(), sink, archiveOperation, []byte(fmt.Sprintf(`{"requestId":"archive","workspaceId":%q,"force":true}`, ws.WorkspaceID)))()
+	if result := decodeLastSessionPayload(t, sink, "archive_workspace_response"); result["error"] != nil || result["directoryLeftBehind"] != nil {
+		t.Fatalf("catalog shutdown: %v", result)
+	}
+}
 
 // A background models probe can attach a persistent OpenCode service and
 // its MCP servers to the caller's cwd, even without an OpenCode session.

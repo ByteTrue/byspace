@@ -928,7 +928,17 @@ func (s *Server) runPlacementTick() {
 // The rebuilt catalog also replaces the cached one, so a sheet that reconnects right after gets the
 // same entries the push carried instead of re-probing every provider CLI.
 func (s *Server) pushProviderSnapshot(ctx context.Context, cfg map[string]any, only []string, cwd string) bool {
-	catalog, current := s.rebuildProviderCatalog(ctx, cfg, cwd)
+	probeCtx, finish := s.beginCheckoutProbe(ctx, cwd)
+	// An archived scope is no longer a client of discovery. Don't retry or
+	// publish a partial result when archive interrupts an in-flight build.
+	if finish == nil {
+		return true
+	}
+	defer finish()
+	catalog, current := s.rebuildProviderCatalog(probeCtx, cfg, cwd)
+	if probeCtx.Err() == context.Canceled {
+		return true
+	}
 	if !current {
 		// A newer build or a providers edit overtook this one while it probed: broadcasting it
 		// would put back a provider the user just removed, or take away one just added.

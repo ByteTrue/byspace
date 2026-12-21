@@ -72,6 +72,24 @@ it("pauses the default 2.2-second lifetime while hovered, then resumes its remai
   expect(reasons).toEqual(["dismissed"]);
 });
 
+it("keeps the reconnect indicator inside its persistent status notice", async () => {
+  flushSync(() =>
+    toast.show("Reconnecting", {
+      durationMs: null,
+      testID: "agent-reconnecting-toast",
+      icon: (
+        <span
+          data-testid="agent-reconnecting-status-dot"
+          className="block size-2 rounded-full bg-amber-500"
+        />
+      ),
+    }),
+  );
+  const notice = page.getByTestId("agent-reconnecting-toast");
+  await expect.element(notice.getByTestId("agent-reconnecting-status-dot")).toBeVisible();
+  await expect.element(notice).toHaveTextContent("Reconnecting");
+});
+
 it("keeps persistent notices until the user closes them", async () => {
   vi.useFakeTimers();
   const reasons: string[] = [];

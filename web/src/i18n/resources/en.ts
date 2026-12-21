@@ -1288,8 +1288,7 @@ export const en = {
         undoArchive: "Undo",
         archiveUnknown: "Couldn’t confirm the archive. Check History after reconnecting.",
         undoArchiveFailed: "Couldn't undo the archive",
-        archivedDirectoryLeftBehind:
-          "Workspace archived. Folder still on disk: {{path}}. Reason: {{reason}}",
+        archivedDirectoryLeftBehind: "Folder still on disk: {{path}}. Reason: {{reason}}",
       },
     },
   },

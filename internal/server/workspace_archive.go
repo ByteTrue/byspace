@@ -227,6 +227,12 @@ func (s *Server) removeArchivedWorktree(ctx context.Context, rec store.Workspace
 		return &directoryLeftBehind{Path: target.path, Reason: err.Error()}
 	}
 
+	resume, err := s.pauseCheckoutProbes(ctx, target.path)
+	defer resume()
+	if err != nil {
+		return &directoryLeftBehind{Path: target.path, Reason: err.Error()}
+	}
+
 	if !rec.UntrustedSource.IsBlocked() {
 		if message := s.runWorktreeTeardownCommands(ctx, target.path, rec.WorkspaceID); message != nil {
 			return &directoryLeftBehind{Path: target.path, Reason: *message}
@@ -241,7 +247,6 @@ func (s *Server) removeArchivedWorktree(ctx context.Context, rec store.Workspace
 	}
 	if target.repoRoot != "" {
 		target.repoRoot = filepath.Clean(target.repoRoot)
-
 	}
 	deleteErr := s.withWorktreeLifecycle(target.path, func() error {
 		if !force {
