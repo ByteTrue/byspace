@@ -335,7 +335,7 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		if spec.Protocol == "pi-rpc" && spec.ID == "pi" {
 			launch.CommandOverride = piCommandOverride
 		}
-		_, _, commandErr := ProviderSpecForLaunch(spec.ID, override)
+		_, _, _, commandErr := ProviderCommandForLaunch(launch)
 		if commandErr != nil {
 			status = "error"
 			providerErr = commandErr.Error()
@@ -418,7 +418,7 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			"fetchedAt":   now,
 			"description": spec.Description,
 		}
-		if _, _, err := ProviderSpecForLaunch(spec.ID, override); err != nil {
+		if _, _, _, err := ProviderCommandForLaunch(LaunchConfig{Provider: spec.ID, ProviderConfig: override}); err != nil {
 			entry["status"] = "error"
 			entry["error"] = err.Error()
 		}
@@ -457,7 +457,7 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		// and the picker offered it as a choice.
 		status := "ready"
 		providerErr := ""
-		_, _, commandErr := ProviderSpecForLaunch(id, cfgMap)
+		_, _, _, commandErr := ProviderCommandForLaunch(LaunchConfig{Provider: id, ProviderConfig: cfgMap})
 		if commandErr != nil {
 			status = "error"
 			providerErr = commandErr.Error()
@@ -617,6 +617,9 @@ func piExtensionOptionsFor(cfg LaunchConfig) pi.ExtensionOptions {
 // Cache identity uses this too, including while holding the catalog lock.
 func ProviderCommandForLaunch(cfg LaunchConfig) (ProviderSpec, string, []string, error) {
 	spec, argv, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig)
+	if err == nil {
+		_, err = EffectiveProviderOptions(cfg.Provider, cfg.ProviderConfig, cfg.ProviderOptions)
+	}
 	if err != nil {
 		return spec, "", nil, err
 	}
@@ -699,6 +702,10 @@ func OMPProviderSpec() ProviderSpec {
 
 // StartProviderSession launches the appropriate host session for any built-in or custom provider.
 func StartProviderSession(cfg LaunchConfig) (ManagedSession, error) {
+	cfg, err := effectiveLaunchConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
 	cfg.Env = launchEnvironment(cfg)
 	spec, cmd, argv, err := ProviderCommandForLaunch(cfg)
 	if err != nil {

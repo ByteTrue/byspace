@@ -446,7 +446,8 @@ Every entry under `agents.providers` accepts these fields:
 | `command`          | `string[]`                | Yes (ACP)    | Launcher argv; first element is the binary, rest passed verbatim   |
 | `env`              | `Record<string, string>`  | No           | Environment for the agent process (baseline beneath per-agent env) |
 | `unsetEnv`         | `string[]`                | No           | Inherited keys removed before provider and per-agent env overlays  |
-| `params`           | `Record<string, unknown>` | No           | Provider-specific options; ACP reads `clientCapabilities`          |
+| `options`          | `Record<string, unknown>` | No           | Native option defaults; see [provider-native session options](providers.md#provider-native-session-options) |
+| `params`           | `Record<string, unknown>` | No           | Legacy native defaults; ACP host `clientCapabilities` stays here    |
 | `models`           | `ProviderProfileModel[]`  | No           | Static model list (replaces runtime discovery)                     |
 | `additionalModels` | `ProviderProfileModel[]`  | No           | Model additions merged with discovery or `models`                  |
 | `disallowedTools`  | `string[]`                | No           | Tool deny rules for Claude Code (e.g. `["WebSearch"]`)             |

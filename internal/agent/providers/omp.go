@@ -103,7 +103,8 @@ func StartOMPSession(cfg LaunchConfig, command string, args []string) (*OMPManag
 	}
 	s.activeTextIdx = -1
 	s.activeThinkIdx = -1
-	if enabled, ok := cfg.ProviderOptions["fast_mode"].(bool); ok {
+	if value, present := launchFeatureValue(cfg, "fast_mode"); present {
+		enabled, _ := value.(bool)
 		result, requestErr := transport.Request(context.Background(), map[string]any{"type": "set_fast_mode", "enabled": enabled})
 		if requestErr != nil {
 			_ = transport.Close()
@@ -190,6 +191,10 @@ func (s *OMPManagedSession) handleOMPProcessExit(processErr error) {
 	}
 }
 func ProbeOMPCatalog(ctx context.Context, cfg LaunchConfig) ProviderCatalog {
+	cfg, err := effectiveLaunchConfig(cfg)
+	if err != nil {
+		return ProviderCatalog{Error: err.Error()}
+	}
 	spec, command, argv, err := resolveProviderLaunch(cfg)
 	if err != nil {
 		return ProviderCatalog{Error: err.Error()}

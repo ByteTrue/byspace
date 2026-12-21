@@ -214,8 +214,13 @@ func (s *Server) providerConfigFor(providerID string) map[string]any {
 }
 
 func (s *Server) resolveAgentModel(rec store.AgentRecord, model string) (string, string, error) {
-	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, s.providerConfigFor(rec.Provider))
-	return spec.ResolveModelIdentity(model, providerOptionsOf(rec))
+	config := s.providerConfigFor(rec.Provider)
+	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, config)
+	options, err := providers.EffectiveProviderOptions(rec.Provider, config, providerOptionsOf(rec))
+	if err != nil {
+		return "", "", err
+	}
+	return spec.ResolveModelIdentity(model, options)
 }
 
 func (s *Server) cachedProviderCatalog(cwd string) *providerCatalog {

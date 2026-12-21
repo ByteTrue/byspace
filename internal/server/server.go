@@ -1768,18 +1768,27 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		spec := providers.ResolveProviderSpecWithConfig(prov, providerCfg)
 		modelID := draftModelFromConfig(req.DraftConfig)
 		cwd := draftString(req.DraftConfig, "cwd")
+		options, optionsErr := providers.EffectiveProviderOptions(prov, providerCfg, draftMap(req.DraftConfig, "providerOptions"))
 		features := providers.ProviderFeaturesForModelSpec(spec, prov, modelID, s.providerModelsFromCatalog(prov, cwd))
-		if spec.Protocol == "acp" {
+		if optionsErr == nil && spec.Protocol == "acp" {
 			probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			catalog := s.discoveredProviderCatalog(probeCtx, prov, cwd)
 			cancel()
 			features = append(features, catalog.Features...)
 		}
+		var featureError any
+		if optionsErr != nil {
+			featureError = optionsErr.Error()
+			features = nil
+		} else {
+			values := providers.EffectiveProviderFeatureValues(spec, options, featureValuesOfDraft(req.DraftConfig), draftMap(req.DraftConfig, "providerOptions"))
+			features = providers.FeaturesWithValues(features, values)
+		}
 		_ = sendSessionMsg(ctx, sink, "list_provider_features_response", map[string]any{
 			"requestId": base.RequestID,
 			"provider":  prov,
 			"features":  features,
-			"error":     nil,
+			"error":     featureError,
 			"fetchedAt": now,
 		})
 
@@ -3834,7 +3843,11 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	if sessionPath != "" && spec.Protocol == "acp" && rec.Provider != "agy" && rec.Provider != "antigravity" {
 		model, modeID, thinking = "", "", ""
 	}
-	modelProvider, modelID, modelErr := spec.ResolveModelIdentity(model, providerOptionsOf(rec))
+	providerOptions, optionsErr := providers.EffectiveProviderOptions(rec.Provider, providerConfig, providerOptionsOf(rec))
+	if optionsErr != nil {
+		return nil, optionsErr
+	}
+	modelProvider, modelID, modelErr := spec.ResolveModelIdentity(model, providerOptions)
 	if modelErr != nil {
 		return nil, modelErr
 	}
@@ -4820,7 +4833,12 @@ func (s *Server) agentFeatureDefinitions(rec store.AgentRecord) []providers.Feat
 			return session.FeatureDefinitions()
 		}
 	}
-	return spec.Features
+	options, err := providers.EffectiveProviderOptions(rec.Provider, providerConfig, providerOptionsOf(rec))
+	if err != nil {
+		return spec.Features
+	}
+	values := providers.EffectiveProviderFeatureValues(spec, options, featureValuesOf(rec), providerOptionsOf(rec))
+	return providers.FeaturesWithValues(spec.Features, values)
 }
 
 func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any {

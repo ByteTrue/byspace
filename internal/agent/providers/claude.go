@@ -159,18 +159,6 @@ func claudeLaunchArgs(cfg LaunchConfig) []string {
 	}
 	// Fast mode and independent Ultracode are CLI settings, not launch flags.
 	settings := map[string]any{}
-	if fast, _ := cfg.FeatureValues["fast_mode"].(bool); fast && ClaudeModelSupportsFastMode(cfg.Model) {
-		settings["fastMode"] = true
-	}
-	independentUltracode, _ := cfg.ProviderOptions["independentUltracode"].(bool)
-	ultracode, _ := cfg.FeatureValues["ultracode"].(bool)
-	if configured, ok := cfg.ProviderOptions["ultracode"].(bool); ok {
-		ultracode = configured
-	}
-	legacyUltracode := cfg.ThinkingOptionID == claudeUltraCodeThinkingOptionID
-	if ClaudeModelSupportsUltracode(cfg.Model) && (legacyUltracode || independentUltracode && ultracode) {
-		settings["ultracode"] = true
-	}
 	// Per-agent provider options (config.options) reach the CLI two ways: tool rules and extra
 	// directories are launch flags, while `settings` and `sandbox` are nested objects the CLI consumes
 	// itself, so they merge into the same --settings JSON rather than being mapped field by field.
@@ -200,6 +188,18 @@ func claudeLaunchArgs(cfg LaunchConfig) []string {
 	if sandbox, ok := opts["sandbox"].(map[string]any); ok && len(sandbox) > 0 {
 		settings["sandbox"] = sandbox
 	}
+	if fast, present := launchFeatureValue(cfg, "fast_mode"); present && ClaudeModelSupportsFastMode(cfg.Model) {
+		settings["fastMode"] = fast == true
+	}
+	independentUltracode, _ := cfg.ProviderOptions["independentUltracode"].(bool)
+	ultracode, present := launchFeatureValue(cfg, "ultracode")
+	if ClaudeModelSupportsUltracode(cfg.Model) {
+		if independentUltracode && present {
+			settings["ultracode"] = ultracode == true
+		} else if cfg.ThinkingOptionID == claudeUltraCodeThinkingOptionID {
+			settings["ultracode"] = true
+		}
+	}
 	if len(settings) > 0 {
 		if encoded, err := json.Marshal(settings); err == nil {
 			args = append(args, "--settings", string(encoded))
@@ -211,6 +211,13 @@ func claudeLaunchArgs(cfg LaunchConfig) []string {
 // optionStringList reads a string-array option, tolerating the JSON shapes a config file or a client
 // patch can produce ([]any or []string), dropping blanks.
 func optionStringList(raw any) []string {
+	if values, ok := raw.([]string); ok {
+		items := make([]any, len(values))
+		for i, value := range values {
+			items[i] = value
+		}
+		raw = items
+	}
 	items, _ := raw.([]any)
 	out := make([]string, 0, len(items))
 	for _, item := range items {
@@ -239,14 +246,7 @@ func appendUniqueStrings(base, extra []string) []string {
 // providerDisallowedTools reads the deny rules from a provider config entry, tolerating the JSON
 // shapes a config file or a client patch can produce ([]any or []string).
 func providerDisallowedTools(providerConfig map[string]any) []string {
-	raw, _ := providerConfig["disallowedTools"].([]any)
-	rules := make([]string, 0, len(raw))
-	for _, item := range raw {
-		if rule, ok := item.(string); ok && strings.TrimSpace(rule) != "" {
-			rules = append(rules, rule)
-		}
-	}
-	return rules
+	return optionStringList(providerConfig["disallowedTools"])
 }
 
 // StartClaudeSession launches a Claude Code stream-json subprocess.

@@ -13,6 +13,10 @@ import (
 
 // ListMuseSessions uses Muse's noninteractive session/list operation. It never starts a turn.
 func ListMuseSessions(ctx context.Context, cfg LaunchConfig, command string, args []string, limit int) ([]sdk.ImportableSession, error) {
+	cfg, err := effectiveLaunchConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
 	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
 		return nil, err
 	}

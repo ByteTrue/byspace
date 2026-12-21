@@ -195,7 +195,14 @@ func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs
 	}
 	s.supportsUnadvertisedFlex = codexUnadvertisedFlexSupported(initialized)
 	if cfg.SessionHandle != "" {
-		if _, err := s.rpcCall(ctx, "thread/resume", codexThreadParams(cfg, map[string]any{"threadId": cfg.SessionHandle})); err != nil {
+		resumeParams := map[string]any{"threadId": cfg.SessionHandle}
+		if cfg.Model != "" {
+			resumeParams["model"] = cfg.Model
+		}
+		if cfg.ModelProvider != "" {
+			resumeParams["modelProvider"] = cfg.ModelProvider
+		}
+		if _, err := s.rpcCall(ctx, "thread/resume", codexThreadParams(cfg, resumeParams)); err != nil {
 			return failStart(fmt.Errorf("codex thread/resume: %w", err))
 		}
 		s.threadID = cfg.SessionHandle
@@ -206,12 +213,6 @@ func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs
 		})
 		if cfg.ModelProvider != "" {
 			startParams["modelProvider"] = cfg.ModelProvider
-		}
-		// Codex takes its provider settings and MCP servers as an inner `config` object. Without it a
-		// user's sandbox_mode / approval_policy never reached the process, and the BySpace MCP bridge
-		// was never registered — so the 37 orchestration tools did not exist for a Codex agent.
-		if inner := codexInnerConfig(cfg); len(inner) > 0 {
-			startParams["config"] = inner
 		}
 		res, err := s.rpcCall(ctx, "thread/start", startParams)
 		if err != nil {
@@ -1824,9 +1825,11 @@ func codexAgentUsage(params map[string]any) *sdk.AgentUsage {
 	return usage
 }
 
-// codexInnerConfig assembles the `config` object Codex's thread/start and thread/resume accept:
-// the user's provider options.
+// codexThreadParams shares native configuration and mode policy across start and resume.
 func codexThreadParams(cfg LaunchConfig, params map[string]any) map[string]any {
+	if inner := codexInnerConfig(cfg); len(inner) > 0 {
+		params["config"] = inner
+	}
 	modeID := strings.TrimSpace(cfg.ModeID)
 	preset, ok := codexModePresets[modeID]
 	if !ok {
@@ -1854,7 +1857,11 @@ func codexThreadParams(cfg LaunchConfig, params map[string]any) map[string]any {
 func codexInnerConfig(cfg LaunchConfig) map[string]any {
 	inner := make(map[string]any, len(cfg.ProviderOptions))
 	for key, value := range cfg.ProviderOptions {
-		inner[key] = value
+		// Identity selectors are consumed by ResolveModelIdentity, not copied into the native
+		// namespace. Configured Codex instances may own model_provider/model_providers there.
+		if key != "service_tier" && key != "plan_mode" && key != "fast_mode" && key != "modelProvider" && key != "model_provider" && key != "providerID" {
+			inner[key] = value
+		}
 	}
 	if len(cfg.MCPServers) > 0 {
 		servers := make(map[string]any, len(cfg.MCPServers))
