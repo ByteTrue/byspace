@@ -80,7 +80,11 @@ func (s *Server) probeProviderCatalog(ctx context.Context, cfg map[string]any, c
 	if !providerCatalogIsGlobal(cfg, id) {
 		return s.runProviderCatalogProbe(ctx, cfg, cwd, id, ticket)
 	}
-	identity, _ := json.Marshal([]any{id, providersFromConfig(cfg)[id]})
+	identityParts := []any{id, providersFromConfig(cfg)[id]}
+	if id == "goose" {
+		identityParts = append(identityParts, gooseCatalogFingerprint(providersFromConfig(cfg)))
+	}
+	identity, _ := json.Marshal(identityParts)
 	key := string(identity)
 	s.providerCatalogMu.Lock()
 	if s.providerCatalogCacheClosed || ticket <= s.providerCatalogFloor || ctx.Err() != nil {

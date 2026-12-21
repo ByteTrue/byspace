@@ -928,6 +928,7 @@ func (s *Server) runPlacementTick() {
 // cached workspace scopes. Workspace-scoped providers discover in their own cwd; global
 // providers bind the same fresh result without launching again. Confirmed missing scopes are pruned.
 func (s *Server) pushProviderSnapshot(ctx context.Context, cfg map[string]any, only []string, cwd string) bool {
+	s.invalidateChangedGooseCatalogs()
 	s.recordProviderCatalogRefresh(only)
 	if providerCatalogKey(cwd) != "" {
 		_, current := s.rebuildProviderCatalogFor(ctx, cfg, cwd, only)

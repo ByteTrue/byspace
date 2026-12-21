@@ -297,6 +297,7 @@ func (s *Server) rebuildProviderCatalogFor(ctx context.Context, cfg map[string]a
 }
 
 func (s *Server) rebuildProviderCatalog(ctx context.Context, cfg map[string]any, cwd string, only []string, reason catalogRefreshReason) (*providerCatalog, bool) {
+	s.invalidateChangedGooseCatalogs()
 	ctx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(s.backgroundContext(), cancel)
 	defer stop()
@@ -393,7 +394,7 @@ func (s *Server) buildAndCommitProviderCatalogTicket(ctx context.Context, cfg ma
 	}
 	gooseFingerprint := gooseCatalogFingerprint(providersFromConfig(cfg))
 	catalog := s.probeProviderCatalog(ctx, cfg, cwd, only[0], ticket, reason)
-	if catalog == nil {
+	if catalog == nil || gooseFingerprint != gooseCatalogFingerprint(providersFromConfig(cfg)) {
 		return s.cachedProviderCatalog(cwd), false
 	}
 	key := providerCatalogKey(cwd)

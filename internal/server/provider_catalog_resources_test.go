@@ -15,6 +15,36 @@ import (
 	"github.com/ByteTrue/byspace/internal/testutil/providerfixture"
 )
 
+func TestProviderCatalogSharedGooseResultRespectsMetadataChange(t *testing.T) {
+	srv := newProviderCatalogCacheServer(t.TempDir())
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "config"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := map[string]any{"providers": map[string]any{"goose": map[string]any{
+		"extends": "acp", "command": []any{"uninstalled-goose", "acp"}, "env": map[string]any{"GOOSE_PATH_ROOT": root},
+	}}}
+	srv.store.SaveDaemonConfig(cfg)
+	var calls int
+	srv.providerCatalogBuilder = func(_ context.Context, _ map[string]any, _ string, _ []string) *providerCatalog {
+		calls++
+		return fixtureProviderCatalog("goose", fmt.Sprintf("generation-%d", calls))
+	}
+	srv.rebuildProviderCatalogFor(context.Background(), cfg, "", []string{"goose"})
+	if err := os.WriteFile(filepath.Join(root, "config", "config.yaml"), []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	workspace := t.TempDir()
+	srv.rebuildProviderCatalog(context.Background(), cfg, workspace, []string{"goose"}, catalogRefreshWarmup)
+	catalog := srv.cachedProviderCatalog(workspace)
+	if catalog == nil || calls != 2 {
+		t.Fatalf("changed Goose metadata reused stale global discovery: calls=%d catalog=%#v", calls, catalog)
+	}
+	if got := catalogValues(catalog)["goose"]; got != "generation-2" {
+		t.Fatalf("wrong Goose generation: %q", got)
+	}
+}
+
 func TestProviderCatalogCanceledGlobalJoinKeepsOwner(t *testing.T) {
 	srv := newProviderCatalogCacheServer(t.TempDir())
 	first, second := t.TempDir(), t.TempDir()
