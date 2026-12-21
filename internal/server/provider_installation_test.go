@@ -68,7 +68,7 @@ func TestProviderInstallationOfflineConfiguration(t *testing.T) {
 func TestInstallationLaunchPreservesProviderSpecificArgv(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	entries := map[string]any{
-		"copilot":   map[string]any{"enabled": true, "command": []any{"controlled-node", "copilot.mjs", "--acp"}},
+		"copilot":   map[string]any{"enabled": true, "extends": "acp", "command": []any{"controlled-node", "copilot.mjs", "--acp"}},
 		"opencode":  map[string]any{"enabled": true, "command": []any{"controlled-opencode acp"}},
 		"custom-pi": map[string]any{"extends": "pi", "command": []any{"controlled-node", "pi.mjs", "--config", "local.json"}},
 	}

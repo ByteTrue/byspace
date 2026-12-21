@@ -30,14 +30,21 @@ func (s *Server) installationLaunch(id string) (providerinstallation.Launch, err
 	if entry["enabled"] == false {
 		return providerinstallation.Launch{}, fmt.Errorf("provider %s is disabled", id)
 	}
+	base, _ := entry["extends"].(string)
+	base = strings.TrimSpace(base)
 	launch := providers.LaunchConfig{Provider: id, ProviderConfig: entry}
-	if id == "pi" {
+	if id == "pi" && base != "acp" {
 		launch.CommandOverride = s.piCommand
 	}
 	_, command, argv := providers.ProviderCommandForLaunch(launch)
 	kind := id
-	if base, ok := entry["extends"].(string); ok && base != "" && base != "acp" {
+	if base != "" && base != "acp" {
 		kind = base
+	} else if base == "acp" && providers.GetProviderSpec(id).Protocol != "acp" {
+		// An explicit ACP override of a native provider is not evidence that its
+		// configured launcher implements the native CLI's installation contract.
+		// Named ACP presets keep their separately established updater policies.
+		kind = "acp"
 	}
 	args := append([]string(nil), argv[min(1, len(argv)):]...)
 	// These suffixes select the session protocol, not the underlying CLI command.

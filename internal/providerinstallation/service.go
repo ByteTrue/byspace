@@ -253,6 +253,16 @@ func run(ctx context.Context, launch Launch, args []string, limit int) (string, 
 }
 func command(ctx context.Context, launch Launch, args []string) *exec.Cmd {
 	prefix := append([]string(nil), launch.Args...)
+	// OMP's preset includes a session-only mode suffix. Installation commands
+	// keep the configured wrapper/profile prefix, never enter the RPC session.
+	if launch.Kind == "omp" {
+		n := len(prefix)
+		if n >= 2 && prefix[n-2] == "--mode" && (prefix[n-1] == "rpc" || prefix[n-1] == "rpc-ui") {
+			prefix = prefix[:n-2]
+		} else if n >= 1 && (prefix[n-1] == "--mode=rpc" || prefix[n-1] == "--mode=rpc-ui") {
+			prefix = prefix[:n-1]
+		}
+	}
 	if launch.Kind == "agy" || launch.Kind == "hoplite" {
 		for i, arg := range prefix {
 			if arg == "acp" {
