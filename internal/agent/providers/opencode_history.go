@@ -24,10 +24,12 @@ func ListOpenCodeSessions(ctx context.Context, cfg LaunchConfig, command, cwd st
 		baseURL, version = strings.TrimRight(command, "/"), 2
 	}
 	if baseURL == "" {
-		server, err := sharedOpenCodePool(cfg.HomeDir, command, nil, openCodePoolEnv(cfg.Env)).Acquire(ctx)
+		pool := sharedOpenCodePool(cfg.HomeDir, command, nil, openCodePoolEnv(cfg.Env))
+		server, err := pool.Acquire(ctx)
 		if err != nil {
 			return nil, err
 		}
+		defer pool.Release(server)
 		baseURL, version, password = server.URL, server.Version, server.Password
 	}
 	if version == 0 && strings.TrimSpace(os.Getenv("OPENCODE_SERVER_URL")) != "" {

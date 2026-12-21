@@ -3,6 +3,7 @@
 package proc
 
 import (
+	"context"
 	"strconv"
 	"syscall"
 	"time"
@@ -26,8 +27,8 @@ func processTreeAlivePlatform(pid int, rootComplete bool, identity string) bool 
 	}
 	current, exists, err := queryProcessIdentity(pid)
 	if err != nil {
-		// The holder cannot be identified, so nothing here may be treated as ours.
-		return false
+		// An unreadable root is not evidence of exit; retain the bounded verification failure.
+		return true
 	}
 	rootIsOurs := exists && current == identity
 	if !rootComplete && rootIsOurs && processAlive(pid) {
@@ -95,22 +96,26 @@ func signalOwnedProcessTree(pid int, force bool, identity string) {
 	}
 	// Only the process the caller spawned may be signalled. A recycled PID belongs to somebody
 	// else and is left alone, while the descendants of the original root are still cleaned up.
-	signalTree(pid, force, rootStillOurs(pid, identity), rootStart)
+	ours, err := rootStillOurs(pid, identity)
+	if err != nil {
+		return
+	}
+	signalTree(pid, force, ours, rootStart)
 }
 
 // rootStillOurs reports whether pid is still held by the process identity was captured from.
 // Unlike processIdentityMatches, an absent PID is not ours: taskkill cannot reach the
 // descendants of a PID that no longer exists, and a PID that is free now may belong to somebody
 // else by the time the signal lands.
-func rootStillOurs(pid int, identity string) bool {
+func rootStillOurs(pid int, identity string) (bool, error) {
 	if identity == "" {
-		return false
+		return false, nil
 	}
 	current, exists, err := queryProcessIdentity(pid)
 	if err != nil {
-		return false
+		return false, err
 	}
-	return exists && current != "" && current == identity
+	return exists && current != "" && current == identity, nil
 }
 
 // SignalProcessTree ends the root and everything it spawned. taskkill without /F is the
@@ -139,7 +144,9 @@ func signalRoot(pid int, force bool) {
 	if force {
 		args = append(args, "/F")
 	}
-	cmd := Command("taskkill", args...)
+	ctx, cancel := context.WithTimeout(context.Background(), processTreeShutdownPhase)
+	defer cancel()
+	cmd := CommandContext(ctx, "taskkill", args...)
 	cmd.SysProcAttr = OwnProcessGroup(cmd.SysProcAttr)
 	_ = cmd.Run()
 }

@@ -205,22 +205,22 @@ func TestRootStillOursRejectsAbsentAndForeignHolders(t *testing.T) {
 	t.Cleanup(func() { queryProcessIdentity = oldQuery })
 
 	queryProcessIdentity = func(int) (string, bool, error) { return "", false, nil }
-	if rootStillOurs(123, "original") {
-		t.Fatal("an absent root PID was treated as ours")
+	if ours, err := rootStillOurs(123, "original"); ours || err != nil {
+		t.Fatalf("absent root: ours=%v err=%v", ours, err)
 	}
 	queryProcessIdentity = func(int) (string, bool, error) { return "replacement", true, nil }
-	if rootStillOurs(123, "original") {
-		t.Fatal("a foreign holder of the root PID was treated as ours")
+	if ours, err := rootStillOurs(123, "original"); ours || err != nil {
+		t.Fatalf("foreign root: ours=%v err=%v", ours, err)
 	}
 	queryProcessIdentity = func(int) (string, bool, error) { return "", true, errors.New("query failed") }
-	if rootStillOurs(123, "original") {
-		t.Fatal("an unidentifiable holder of the root PID was treated as ours")
+	if ours, err := rootStillOurs(123, "original"); ours || err == nil {
+		t.Fatalf("unreadable root: ours=%v err=%v", ours, err)
 	}
 	queryProcessIdentity = func(int) (string, bool, error) { return "original", true, nil }
-	if !rootStillOurs(123, "original") {
+	if ours, err := rootStillOurs(123, "original"); !ours || err != nil {
 		t.Fatal("our own root was not recognised")
 	}
-	if rootStillOurs(123, "") {
+	if ours, err := rootStillOurs(123, ""); ours || err != nil {
 		t.Fatal("a missing identity was trusted")
 	}
 }
@@ -276,7 +276,7 @@ func TestShutdownProcessTreeKillsDescendantAfterRootPidIsRecycled(t *testing.T) 
 
 	shutdownExitedRoot(rootPID, identity)
 
-	if rootStillOurs(rootPID, identity) {
+	if ours, err := rootStillOurs(rootPID, identity); ours || err != nil {
 		t.Fatal("a recycled root PID was treated as ours")
 	}
 	killedDescendant := false

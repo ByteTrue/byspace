@@ -15,6 +15,8 @@ import (
 
 func TestMain(m *testing.M) {
 	switch os.Getenv("BYSPACE_PROVIDER_HELPER") {
+	case "shutdown-tree", "shutdown-leaf":
+		os.Exit(runShutdownTreeHelper())
 	case "jsonrpc-error":
 		runJSONRPCErrorHelper()
 		return

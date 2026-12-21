@@ -38,6 +38,9 @@ func TestProcessExitSubprocessHelper(t *testing.T) {
 	case "codex":
 		os.Exit(runProcessExitCodexHelper())
 	case "opencode":
+		if os.Getenv("BYSPACE_TREE_READY") != "" {
+			startShutdownLeaf()
+		}
 		os.Exit(runProcessExitOpenCodeHelper())
 	default:
 		os.Exit(2)
@@ -120,6 +123,7 @@ func runProcessExitOpenCodeHelper() int {
 		return 2
 	}
 	mux := http.NewServeMux()
+	mux.Handle("/api/", http.StripPrefix("/api", mux))
 	sessionSeq := 0
 	var seqMu sync.Mutex
 	mux.HandleFunc("/session", func(w http.ResponseWriter, r *http.Request) {
@@ -505,7 +509,7 @@ func TestACPProcessExitAndCloseSuppression(t *testing.T) {
 			t.Fatal(err)
 		}
 		select {
-		case <-sess.waitDone:
+		case <-sess.process.Done:
 		case <-time.After(3 * time.Second):
 			t.Fatal("ACP process did not exit on Close")
 		}

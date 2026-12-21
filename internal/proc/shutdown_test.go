@@ -44,7 +44,7 @@ func TestShutdownProcessTreeCompletedRootSendsNoSignal(t *testing.T) {
 	signalProcessTree = func(_ int, force bool, _ string) { signals = append(signals, force) }
 	done := make(chan struct{})
 	close(done)
-	ShutdownProcessTree(123, done, "")
+	ShutdownProcessTree(123, done, "original")
 	if len(signals) != 0 {
 		t.Fatalf("completed process tree received signals: %v", signals)
 	}
