@@ -71,7 +71,8 @@ func (s *Server) applyModelControl(ctx context.Context, mp *managedPi, value *st
 	if value != nil && selected != nil {
 		effective := selected.ID
 		spec := providers.ResolveProviderSpecWithConfig(rec.Provider, s.providerConfigFor(rec.Provider))
-		if spec.Protocol == "pi-rpc" || spec.Protocol == "opencode-http" || spec.Protocol == "msp" {
+		if spec.Protocol == "pi-rpc" || spec.Protocol == "omp-rpc" || spec.Protocol == "opencode-http" || spec.Protocol == "msp" ||
+			(spec.Protocol == "codex-rpc" && (selected.Provider == "openai" || selected.Provider == "magpie")) {
 			effective = selected.Provider + "/" + selected.ID
 		}
 		value = &effective
@@ -101,9 +102,21 @@ func (s *Server) agentControlState(ctx context.Context, mp *managedPi) (*sdk.Ses
 	return state, nil
 }
 
+type agentOptionApplier interface {
+	ApplyOptions(context.Context, map[string]any) error
+}
+
 func applyFeatureControl(ctx context.Context, mp *managedPi, values map[string]any) error {
 	if setter, ok := mp.session.(providers.FeatureValueApplier); ok {
 		return setter.ApplyFeatureValues(ctx, values)
+	}
+	if setter, ok := mp.session.(agentOptionApplier); ok {
+		for key := range values {
+			if key != "auto_accept" {
+				return fmt.Errorf("%s cannot change feature %q live", mp.recordSnapshot().Provider, key)
+			}
+		}
+		return setter.ApplyOptions(ctx, values)
 	}
 	if setter, ok := mp.session.(providers.FeatureValueSetter); ok {
 		setter.SetFeatureValues(values)

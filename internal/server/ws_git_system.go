@@ -1375,7 +1375,9 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 		}
 		if featureErr == nil {
 			values := map[string]any{featReq.FeatureID: featReq.Value}
-			if _, native := mp.session.(providers.FeatureValueApplier); !native {
+			_, nativeFeatures := mp.session.(providers.FeatureValueApplier)
+			_, nativeOptions := mp.session.(agentOptionApplier)
+			if !nativeFeatures && !nativeOptions {
 				for key, value := range featureValuesOf(mp.recordSnapshot()) {
 					if key != featReq.FeatureID {
 						values[key] = value
