@@ -74,7 +74,7 @@ func (s *Server) broadcastAgentAttention(rec store.AgentRecord, reason, timestam
 	ctx := context.Background()
 	for i, sink := range sinks {
 		shouldNotify := i == recipient
-		_ = sendSessionMsg(ctx, sink, "agent_attention_required", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "agent_attention_required", map[string]any{
 			"agentId":      rec.ID,
 			"reason":       reason,
 			"timestamp":    timestamp,

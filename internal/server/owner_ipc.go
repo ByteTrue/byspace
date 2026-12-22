@@ -52,9 +52,16 @@ func (l *OwnerListener) Close() error {
 	return l.closeErr
 }
 
+// DialOwnerEndpoint connects to a published owner IPC endpoint: a unix socket on Unix or a
+// Windows named pipe protected by an owner-only DACL.
+func DialOwnerEndpoint(ctx context.Context, endpoint string) (net.Conn, error) {
+	return dialOwnerEndpoint(ctx, endpoint)
+}
+
 // StartOwnerListener binds the owner-only unix socket (mode 0600 in a 0700 user-owned runtime
-// directory) or, on Windows, a fresh random named pipe. It removes a stale socket safely and
-// refuses to replace anything that is not a stale socket or is still in use.
+// directory) or, on Windows, a fresh random named pipe restricted to the current user. It removes
+// a stale socket safely and refuses to replace anything that is not a stale socket or is still in
+// use.
 func StartOwnerListener(homeDir string) (*OwnerListener, error) {
 	spec, err := resolveOwnerEndpoint(homeDir)
 	if err != nil {
@@ -65,7 +72,7 @@ func StartOwnerListener(homeDir string) (*OwnerListener, error) {
 			return nil, err
 		}
 	}
-	ln, err := net.Listen("unix", spec.endpoint)
+	ln, err := listenOwnerEndpoint(spec.endpoint)
 	if err != nil {
 		return nil, err
 	}

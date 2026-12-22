@@ -94,7 +94,7 @@ func (s *Server) hostActorForSink(sink frameSink) hostActor {
 }
 
 func (s *Server) sendHostRPCError(ctx context.Context, sink frameSink, requestID, requestType string, err *hostError) {
-	_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 		"requestId": requestID, "requestType": requestType,
 		"error": err.message, "code": err.code,
 	})
@@ -118,7 +118,7 @@ func (s *Server) notifyHostsChanged() {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			_ = sendSessionMsg(ctx, sink, "hosts.changed", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "hosts.changed", map[string]any{
 				"subscriptionId": subID, "directory": directory,
 			})
 		}()
@@ -152,7 +152,7 @@ func (s *Server) handleHostsList(ctx context.Context, sink frameSink, raw json.R
 		delete(s.hostsSubscriptions, sink)
 		s.mu.Unlock()
 	}
-	_ = sendSessionMsg(ctx, sink, "hosts.list.response", payload)
+	_ = s.sendSessionMsg(ctx, sink, "hosts.list.response", payload)
 }
 
 func decodeHostAddInput(raw json.RawMessage) (hostAddInput, *hostError) {
@@ -213,7 +213,7 @@ func (s *Server) handleHostsAdd(ctx context.Context, sink frameSink, raw json.Ra
 		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.add.request", hostErr)
 		return
 	}
-	_ = sendSessionMsg(ctx, sink, "hosts.add.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "hosts.add.response", map[string]any{
 		"requestId": req.RequestID, "host": host,
 	})
 }
@@ -295,7 +295,7 @@ func (s *Server) handleHostsUpdate(ctx context.Context, sink frameSink, raw json
 		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.update.request", hostErr)
 		return
 	}
-	_ = sendSessionMsg(ctx, sink, "hosts.update.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "hosts.update.response", map[string]any{
 		"requestId": req.RequestID, "host": host,
 	})
 }
@@ -310,7 +310,7 @@ func (s *Server) handleHostsRemove(ctx context.Context, sink frameSink, raw json
 		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.remove.request", hostErr)
 		return
 	}
-	_ = sendSessionMsg(ctx, sink, "hosts.remove.response", map[string]any{"requestId": req.RequestID})
+	_ = s.sendSessionMsg(ctx, sink, "hosts.remove.response", map[string]any{"requestId": req.RequestID})
 }
 
 func (s *Server) sinkIsRouted(sink frameSink) bool {
@@ -351,7 +351,7 @@ func (s *Server) handleHostsRouteOpen(ctx context.Context, sink frameSink, raw j
 		func(data string) error {
 			sendCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			return sendSessionMsg(sendCtx, sink, "hosts.route.frame", map[string]any{
+			return s.sendSessionMsg(sendCtx, sink, "hosts.route.frame", map[string]any{
 				"subscriptionId": routeID, "data": data, "binary": false,
 			})
 		},
@@ -368,7 +368,7 @@ func (s *Server) handleHostsRouteOpen(ctx context.Context, sink frameSink, raw j
 			s.removeHostRoute(routeID)
 			sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			_ = sendSessionMsg(sendCtx, sink, "hosts.route.closed", map[string]any{
+			_ = s.sendSessionMsg(sendCtx, sink, "hosts.route.closed", map[string]any{
 				"subscriptionId": routeID, "code": code, "message": message,
 			})
 		},
@@ -379,7 +379,7 @@ func (s *Server) handleHostsRouteOpen(ctx context.Context, sink frameSink, raw j
 		case <-route.signal:
 			sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			_ = sendSessionMsg(sendCtx, sink, "hosts.route.closed", map[string]any{
+			_ = s.sendSessionMsg(sendCtx, sink, "hosts.route.closed", map[string]any{
 				"subscriptionId": routeID, "code": hostErr.code, "message": hostErr.message,
 			})
 		default:
@@ -392,7 +392,7 @@ func (s *Server) handleHostsRouteOpen(ctx context.Context, sink frameSink, raw j
 		s.removeHostRoute(routeID)
 		return
 	}
-	_ = sendSessionMsg(ctx, sink, "hosts.route.open.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "hosts.route.open.response", map[string]any{
 		"requestId": req.RequestID, "routeId": routeID,
 	})
 }
@@ -430,7 +430,7 @@ func (s *Server) handleHostsRouteFrame(ctx context.Context, sink frameSink, raw 
 			s.removeHostRoute(req.RouteID)
 			sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			_ = sendSessionMsg(sendCtx, sink, "hosts.route.closed", map[string]any{
+			_ = s.sendSessionMsg(sendCtx, sink, "hosts.route.closed", map[string]any{
 				"subscriptionId": route.routeID, "code": hostErr.code, "message": hostErr.message,
 			})
 		}
@@ -514,7 +514,7 @@ func (s *Server) failHostRoute(route *serverHostRoute, code, message string) {
 	route.close()
 	sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	_ = sendSessionMsg(sendCtx, route.sink, "hosts.route.closed", map[string]any{
+	_ = s.sendSessionMsg(sendCtx, route.sink, "hosts.route.closed", map[string]any{
 		"subscriptionId": route.routeID, "code": code, "message": message,
 	})
 }

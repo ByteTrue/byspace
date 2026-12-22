@@ -165,8 +165,7 @@ func (c *daemonConnection) dial(ctx context.Context) (*websocket.Conn, error) {
 		// always accepts loopback as the Host.
 		wsURL = "ws://localhost/ws"
 		transport.DialContext = func(dialCtx context.Context, _, _ string) (net.Conn, error) {
-			var dialer net.Dialer
-			return dialer.DialContext(dialCtx, "unix", socketPath)
+			return server.DialOwnerEndpoint(dialCtx, socketPath)
 		}
 	}
 	options := &websocket.DialOptions{HTTPClient: &http.Client{Transport: transport}}

@@ -146,7 +146,7 @@ func (s *Server) handleDaemonUpdateGetState(ctx context.Context, sink frameSink,
 		RequestID string `json:"requestId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	_ = sendSessionMsg(ctx, sink, "daemon.update.get_state.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "daemon.update.get_state.response", map[string]any{
 		"requestId": req.RequestID,
 		"state":     s.update.Snapshot(),
 	})
@@ -158,7 +158,7 @@ func (s *Server) handleDaemonUpdateCheck(ctx context.Context, sink frameSink, ra
 	}
 	_ = json.Unmarshal(raw, &req)
 	s.runDaemonUpdate(ctx, daemonUpdateAsk{sink: sink, requestID: req.RequestID})
-	_ = sendSessionMsg(ctx, sink, "daemon.update.check.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "daemon.update.check.response", map[string]any{
 		"requestId": req.RequestID,
 		"state":     s.update.Snapshot(),
 	})
@@ -178,7 +178,7 @@ func (s *Server) handleDaemonUpdateCheckAndInstall(ctx context.Context, sink fra
 		requestID: req.RequestID,
 		install:   s.configuredUpdatePreferences().AutoDownload,
 	})
-	_ = sendSessionMsg(ctx, sink, "daemon.update.check_and_install.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "daemon.update.check_and_install.response", map[string]any{
 		"requestId": req.RequestID,
 		"installed": run.Installed,
 		"refusal":   nullableUpdateString(run.Refusal),
@@ -192,7 +192,7 @@ func (s *Server) handleDaemonUpdateInstall(ctx context.Context, sink frameSink, 
 	}
 	_ = json.Unmarshal(raw, &req)
 	run := s.runDaemonUpdate(ctx, daemonUpdateAsk{sink: sink, requestID: req.RequestID, install: true})
-	_ = sendSessionMsg(ctx, sink, "daemon.update.install.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "daemon.update.install.response", map[string]any{
 		"requestId": req.RequestID,
 		"installed": run.Installed,
 		"refusal":   nullableUpdateString(run.Refusal),
@@ -225,7 +225,7 @@ func (s *Server) runDaemonUpdate(ctx context.Context, ask daemonUpdateAsk) Updat
 			} else {
 				lastPhase = progress.Phase
 			}
-			_ = sendSessionMsg(ctx, ask.sink, "daemon.update.progress", map[string]any{
+			_ = s.sendSessionMsg(ctx, ask.sink, "daemon.update.progress", map[string]any{
 				"requestId":       ask.requestID,
 				"phase":           progress.Phase,
 				"downloadedBytes": progress.DownloadedBytes,

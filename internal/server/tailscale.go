@@ -125,14 +125,14 @@ func (s *Server) handleDaemonTailscaleSet(ctx context.Context, sink frameSink, r
 		Confirmed bool   `json:"confirmed"`
 	}
 	if err := json.Unmarshal(raw, &req); err != nil {
-		_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 			"requestId": req.RequestID, "requestType": "daemon.tailscale.set.request",
 			"code": "invalid_request", "error": "Invalid Tailscale request",
 		})
 		return
 	}
 	sendErr := func(message string) {
-		_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 			"requestId": req.RequestID, "requestType": "daemon.tailscale.set.request",
 			"code": "handler_error", "error": message,
 		})
@@ -175,7 +175,7 @@ func (s *Server) handleDaemonTailscaleSet(ctx context.Context, sink frameSink, r
 	}
 	if plan.ConfirmationRequired {
 		tailscale, extraListeners := s.listenerStatusPayload(localEndpoint)
-		_ = sendSessionMsg(ctx, sink, "daemon.tailscale.set.response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "daemon.tailscale.set.response", map[string]any{
 			"requestId":            req.RequestID,
 			"confirmationRequired": true,
 			"tailscale":            tailscale,
@@ -191,7 +191,7 @@ func (s *Server) handleDaemonTailscaleSet(ctx context.Context, sink frameSink, r
 		listeners.ApplyPlan(plan)
 	}
 	tailscale, extraListeners := s.listenerStatusPayload(localEndpoint)
-	_ = sendSessionMsg(ctx, sink, "daemon.tailscale.set.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "daemon.tailscale.set.response", map[string]any{
 		"requestId":            req.RequestID,
 		"confirmationRequired": false,
 		"tailscale":            tailscale,
