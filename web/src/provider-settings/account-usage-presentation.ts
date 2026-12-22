@@ -52,12 +52,28 @@ function amount(value: number, unit: Balance["unit"], t: TFunction, locale: stri
   return `${value} ${t(`settings.providers.detail.accountUnit_${unit}`)}`;
 }
 
+function usedLimitValue(
+  used: number,
+  limit: number,
+  unit: Balance["unit"],
+  t: TFunction,
+  locale: string,
+): string {
+  const usedValue = amount(used, unit, t, locale);
+  const limitValue = amount(limit, unit, t, locale);
+  if (unit === "usd") return `${usedValue} / ${limitValue}`;
+  // Count units apply once to the pair ("20 / 80 requests").
+  const unitSuffix = ` ${t(`settings.providers.detail.accountUnit_${unit}`)}`;
+  return `${usedValue.slice(0, -unitSuffix.length)} / ${limitValue}`;
+}
+
 function balanceValue(balance: Balance, t: TFunction, locale: string): string {
   const parts: string[] = [];
   if (balance.used !== undefined) {
-    let value = amount(balance.used, balance.unit, t, locale);
-    if (balance.limit !== undefined)
-      value = `${balance.used} / ${amount(balance.limit, balance.unit, t, locale)}`;
+    const value =
+      balance.limit !== undefined
+        ? usedLimitValue(balance.used, balance.limit, balance.unit, t, locale)
+        : amount(balance.used, balance.unit, t, locale);
     parts.push(t("settings.providers.detail.accountUsed", { value }));
   } else if (balance.limit !== undefined) {
     parts.push(amount(balance.limit, balance.unit, t, locale));

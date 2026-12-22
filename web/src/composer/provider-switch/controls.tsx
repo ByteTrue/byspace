@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import type { ProviderSnapshotEntry } from "@/protocol/agent-types";
 import { ProviderSwitchSchema, type ProviderSwitch } from "@/protocol/messages";
@@ -30,6 +30,7 @@ export function ProviderSwitchControls({
 }) {
   const { t } = useTranslation();
   const stage = useProviderSwitch((state) => state.stage);
+  const stageFeatureDefaults = useProviderSwitch((state) => state.stageFeatureDefaults);
   const entry = entries.find((item) => item.provider === draft.provider);
   const features = useDraftAgentFeatures({
     serverId,
@@ -45,6 +46,10 @@ export function ProviderSwitchControls({
     if (draft.featureValues || !features.featureValues) return draft;
     return ProviderSwitchSchema.parse({ ...draft, featureValues: features.featureValues });
   }, [draft, features.featureValues]);
+  useEffect(() => {
+    if (!features.featureValues) return;
+    stageFeatureDefaults(serverId, agentId, draft.provider, features.featureValues);
+  }, [stageFeatureDefaults, serverId, agentId, draft.provider, features.featureValues]);
   const cancel = useCallback(() => stage(serverId, agentId, null), [stage, serverId, agentId]);
   const props = useMemo<DraftAgentControlsProps>(() => {
     const patch = (change: Partial<ProviderSwitch>) =>
