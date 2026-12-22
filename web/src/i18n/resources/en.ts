@@ -1731,6 +1731,8 @@ export const en = {
       enableEnvHint: "Controlled by BYSPACE_PASSWORD",
       relayUpgradeLabel: "Old relay links still connect without an invite.",
       relayUpgradeAction: "Require invites over relay",
+      relayLatchWarning:
+        "If you disable access control later, relay connections will still need an invite.",
       roleOwner: "Owner",
       roleCollaborator: "Collaborator",
       deviceCountNone: "No devices",
@@ -1744,6 +1746,14 @@ export const en = {
       inviteExpiresHours: "Invite expires in {{count}}h",
       inviteExpiresDays: "Invite expires in {{count}}d",
       inviteeUnnamed: "Invited account",
+      otherConnectionsTitle: "Other connections",
+      revokeDeviceTitle: "Revoke {{name}}?",
+      revokeDeviceMessage: "This device disconnects and loses its access.",
+      revokeAccountTitle: "Revoke access for {{name}}?",
+      revokeAccountMessage: "All of their devices disconnect and lose their access.",
+      revokePasswordNote: "Anyone with the host password can still connect.",
+      changeError: "Unable to change access control",
+      revokeError: "Unable to revoke",
       revokeInviteTitle: "Revoke invite for {{name}}?",
       revokeInviteMessage: "The invite link stops working.",
       invitationRevoked: "Invitation revoked.",
@@ -1757,6 +1767,7 @@ export const en = {
       removeAvatar: "Remove avatar",
       avatarSaved: "Avatar updated.",
       avatarInvalid: "Could not read the selected image.",
+      avatarTooLarge: "Choose an image smaller than the limit.",
       nameRequired: "Enter a name.",
       profileSaved: "Profile updated.",
       policyChanged: "Access control updated.",
@@ -1802,8 +1813,11 @@ export const en = {
         "Other remote devices disconnect immediately and will need this password. This device stays connected.",
       changeInfo:
         "Other remote devices disconnect immediately and will need the new password. This device stays connected.",
+      setInfoAccessControl:
+        "A password keeps access control on. Other remote devices disconnect immediately and need the password or an invite. This device stays connected.",
       removeWarning:
         "Anyone with a pairing link or network access will be able to connect without a password.",
+      removeWarningKeepsAccessControl: "Access control stays on. New devices will need an invite.",
       fields: {
         current: "Current password",
         new: "New password",

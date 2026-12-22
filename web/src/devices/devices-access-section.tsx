@@ -93,13 +93,18 @@ export function DevicesAccessSection({ serverId }: { serverId: string }) {
     setPasswordSheetMode(null);
   }, []);
 
-  return (
-    <>
+  if (serverInfo?.features?.daemonAccounts === true) {
+    return (
       <DevicesAccessControlSection
         serverId={serverId}
         serverInfo={serverInfo}
         isOnline={isOnline}
       />
+    );
+  }
+
+  return (
+    <>
       <DevicesAccessCard
         serverInfo={serverInfo}
         isOnline={isOnline}
@@ -108,6 +113,7 @@ export function DevicesAccessSection({ serverId }: { serverId: string }) {
       <DaemonPasswordSheet
         serverId={serverId}
         visible={passwordSheetMode !== null}
+        serverInfo={serverInfo}
         operation={passwordSheetMode === "change" ? CHANGE_PASSWORD : SET_PASSWORD}
         onClose={handleClosePassword}
       />
