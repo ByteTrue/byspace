@@ -3,6 +3,7 @@ import { defaultHostAppearance } from "@/hosts/appearance";
 import {
   normalizeStoredHostProfile,
   orderHostsLocalFirst,
+  preferConnectionInProfiles,
   resolveActiveHostServerId,
   upsertHostConnectionInProfiles,
   type HostConnection,
@@ -210,6 +211,105 @@ describe("upsertHostConnectionInProfiles", () => {
     expect(profile.connections).toEqual([replacement]);
     expect(profile.password).toBe("new-secret");
     expect(profile.preferredConnectionId).toBe(replacement.id);
+  });
+
+  it("replaces old relay routes, password, and preference when the relay identity changes", () => {
+    const oldRelay: HostConnection = {
+      id: "relay:relay.example:443",
+      type: "relay",
+      relayEndpoint: "relay.example:443",
+      daemonPublicKeyB64: "old-key",
+    };
+    const direct: HostConnection = {
+      id: "direct:localhost:6777",
+      type: "directTcp",
+      endpoint: "localhost:6777",
+      useTls: false,
+    };
+    const newRelay: HostConnection = {
+      id: "relay:relay.example:443",
+      type: "relay",
+      relayEndpoint: "relay.example:443",
+      daemonPublicKeyB64: "new-key",
+    };
+    const existing: HostProfile = {
+      ...makeHost("srv_known"),
+      password: "old-secret",
+      connections: [oldRelay, direct],
+      preferredConnectionId: oldRelay.id,
+    };
+
+    const [profile] = upsertHostConnectionInProfiles({
+      profiles: [existing],
+      serverId: "srv_known",
+      connection: newRelay,
+    });
+
+    expect(profile.connections).toEqual([newRelay, direct]);
+    expect(profile.password).toBeUndefined();
+    expect(profile.preferredConnectionId).toBe(newRelay.id);
+  });
+
+  it("keeps relay routes that share the same daemon identity", () => {
+    const firstRelay: HostConnection = {
+      id: "relay:relay-a.example:443",
+      type: "relay",
+      relayEndpoint: "relay-a.example:443",
+      daemonPublicKeyB64: "same-key",
+    };
+    const secondRelay: HostConnection = {
+      id: "relay:relay-b.example:443",
+      type: "relay",
+      relayEndpoint: "relay-b.example:443",
+      daemonPublicKeyB64: "same-key",
+    };
+    const existing: HostProfile = {
+      ...makeHost("srv_known"),
+      password: "secret",
+      connections: [firstRelay],
+      preferredConnectionId: firstRelay.id,
+    };
+
+    const [profile] = upsertHostConnectionInProfiles({
+      profiles: [existing],
+      serverId: "srv_known",
+      connection: secondRelay,
+    });
+
+    expect(profile.connections).toEqual([firstRelay, secondRelay]);
+    expect(profile.password).toBe("secret");
+    expect(profile.preferredConnectionId).toBe(firstRelay.id);
+  });
+
+  it("can prefer an existing connection without reordering the saved routes", () => {
+    const first: HostConnection = {
+      id: "direct:a:6777",
+      type: "directTcp",
+      endpoint: "a:6777",
+      useTls: false,
+    };
+    const second: HostConnection = {
+      id: "direct:b:6777",
+      type: "directTcp",
+      endpoint: "b:6777",
+      useTls: false,
+    };
+    const existing: HostProfile = {
+      ...makeHost("srv_known"),
+      connections: [first, second],
+      preferredConnectionId: first.id,
+    };
+
+    const [profile] = preferConnectionInProfiles({
+      profiles: [existing],
+      serverId: "srv_known",
+      connectionId: second.id,
+      now: "2026-02-01T00:00:00.000Z",
+    });
+
+    expect(profile?.preferredConnectionId).toBe(second.id);
+    expect(profile?.connections).toEqual([first, second]);
+    expect(profile?.updatedAt).toBe("2026-02-01T00:00:00.000Z");
   });
 });
 

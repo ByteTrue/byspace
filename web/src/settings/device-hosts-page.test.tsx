@@ -147,4 +147,38 @@ describe("HostDetailPage", () => {
     const row = container.querySelector('[data-testid="client-host-row-srv_local"]');
     expect(row?.textContent).toContain("Password required");
   });
+
+  it("orders the local host first in the saved hosts list", async () => {
+    const remote: HostProfile = {
+      ...hostServingThisPage(),
+      serverId: "srv_remote",
+      label: "Remote box",
+      connections: [
+        {
+          id: "direct:192.168.1.20:6777",
+          type: "directTcp",
+          endpoint: "192.168.1.20:6777",
+          useTls: false,
+        },
+      ],
+    };
+    hosts.push(remote);
+
+    const queryClient = new QueryClient();
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <HostsSection onSelectHost={() => {}} onAddHost={() => {}} />
+        </QueryClientProvider>,
+      );
+    });
+
+    const rows = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-testid^="client-host-row-"]'),
+    );
+    expect(rows.map((row) => row.dataset.testid)).toEqual([
+      "client-host-row-srv_local",
+      "client-host-row-srv_remote",
+    ]);
+  });
 });

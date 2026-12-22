@@ -1,6 +1,6 @@
 // Port of archive/expo-app:packages/app/src/screens/settings/host-page.tsx: a host's Host, Connections and Agents pages; DOM view.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/host-page.py; edit it directly.
-import { ChevronRight, Globe, GripVertical, Monitor, RotateCw } from "lucide-react";
+import { ArrowRightLeft, ChevronRight, Globe, Monitor, RotateCw } from "lucide-react";
 import type { TFunction } from "i18next";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -14,7 +14,6 @@ import { McpServerSettings } from "@/mcp-server/settings-page";
 import { ProviderList, ProviderRefreshButton, useProviderListRefresh } from "@/provider-settings";
 import { openProviderSettings } from "@/navigation/settings-navigation";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
-import { SortableList, type SortableItemProps } from "@/widgets/sortable-list";
 import { SettingsTextArea } from "@/widgets/settings-textarea";
 import { Button } from "@/ui/button";
 import { Badge } from "@/ui/badge";
@@ -31,8 +30,7 @@ import { ConnectedHostsSection } from "@/devices/connected-hosts-section";
 import { TailscaleSection } from "@/devices/ways-to-connect";
 import { DaemonUpdateCard } from "@/settings/daemon-update-card";
 import { DaemonConfigGate } from "@/settings/daemon-config-gate";
-import { resolveHostRefusal } from "@/hosts/host-refusal";
-import { classifyConnectionFailure, type ConnectionFailure } from "@/hosts/connection-failure";
+import { classifyConnectionFailure } from "@/hosts/connection-failure";
 import { ConnectionFailureDetails } from "@/hosts/connection-failure-details";
 import { HostRefusalAlert } from "@/hosts/host-refusal-alert";
 import { useActiveRefusalHost } from "@/hosts/host-refusal-sheet-state";
@@ -40,14 +38,8 @@ import { useIsFocused } from "@/platform/route-focus";
 import { DaemonLifecycleSection } from "@/settings/daemon-lifecycle-section";
 import { MetadataGenerationPage } from "@/settings/metadata-generation-page";
 import {
-  orderConnectionsByPriority,
-  type ConnectionProbeState,
-} from "@/runtime/connection-selection";
-import {
   getHostRuntimeStore,
   isHostRuntimeConnected,
-  type HostRuntimeSnapshot,
-  useHostMutations,
   useHostRuntimeConnection,
   useHostRuntimeIsConnected,
   useHostRuntimeSnapshot,
@@ -58,42 +50,34 @@ import { useSessionStore } from "@/stores/session-store";
 import type { HostConnection, HostProfile } from "@/types/host-connection";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { formatConnectionStatus, getConnectionStatusTone } from "@/utils/daemons";
-import { formatLatency } from "@/lib/latency";
 import type { Theme } from "@/styles/theme";
 import { restartDaemonFromSettings } from "@/settings/daemon-restart";
 import { useThemeObject } from "@/app/theme-object";
 import { showAlert } from "@/platform/alert";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
 
-function formatHostConnectionLabel(connection: HostConnection, t: TFunction): string {
-  if (connection.type === "relay") {
-    return `${t("settings.host.badges.relay")} (${connection.relayEndpoint})`;
-  }
-  if (connection.type === "directSocket") {
-    return `Unix (${connection.path})`;
-  }
-  if (connection.type === "directPipe") {
-    return `Pipe (${connection.path})`;
-  }
-  if (connection.type === "remoteSsh") {
-    return `SSH (${connection.host})`;
-  }
-  if (connection.type === "routed") {
-    return `Routed (${connection.originServerId})`;
-  }
-  return `TCP (${connection.endpoint})`;
-}
+export { ConnectionsSection } from "@/settings/connections-section";
 
 function formatActiveConnectionBadge(
   activeConnection: { type: HostConnection["type"]; display: string } | null,
   theme: Theme,
   t: TFunction,
+  originLabel?: string | null,
 ): { icon: React.ReactNode; text: string } | null {
   if (!activeConnection) return null;
   if (activeConnection.type === "relay") {
     return {
       icon: <Globe size={theme.iconSize.sm} color={theme.colors.foregroundMuted} />,
       text: t("settings.host.badges.relay"),
+    };
+  }
+  if (activeConnection.type === "routed") {
+    const label = originLabel?.trim();
+    return {
+      icon: <ArrowRightLeft size={theme.iconSize.sm} color={theme.colors.foregroundMuted} />,
+      text: label
+        ? `${t("settings.host.connectionKinds.routed")} · ${label}`
+        : t("settings.host.connectionKinds.routed"),
     };
   }
   return {
@@ -130,12 +114,17 @@ function HostStatusBadges({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const theme = useThemeObject();
   const snapshot = useHostRuntimeSnapshot(serverId);
+  const hosts = useHosts();
   const daemonVersion = useSessionStore(
     (state) => state.sessions[serverId]?.serverInfo?.version ?? null,
   );
 
   const connectionStatus = snapshot?.connectionStatus ?? "connecting";
   const activeConnection = snapshot?.activeConnection ?? null;
+  const originLabel =
+    activeConnection?.type === "routed"
+      ? (hosts.find((candidate) => candidate.serverId === activeConnection.endpoint)?.label ?? null)
+      : null;
   const statusLabel = formatConnectionStatus(connectionStatus);
   const statusTone = getConnectionStatusTone(connectionStatus);
   let statusClassName: string | undefined;
@@ -150,7 +139,7 @@ function HostStatusBadges({ serverId }: { serverId: string }) {
     statusClassName = "text-status-danger";
     statusDotColor = theme.colors.statusDotDanger;
   }
-  const connectionBadge = formatActiveConnectionBadge(activeConnection, theme, t);
+  const connectionBadge = formatActiveConnectionBadge(activeConnection, theme, t, originLabel);
   const versionBadgeText = formatDaemonVersionBadge(daemonVersion);
   const statusDotStyle = useMemo(() => ({ backgroundColor: statusDotColor }), [statusDotColor]);
   const statusLeading = useMemo(
@@ -489,292 +478,6 @@ export function HostDaemonPage({ serverId }: { serverId: string }) {
         <RestartDaemonCard host={host} />
       </SettingsSection>
     </div>
-  );
-}
-
-function getConnectionId(connection: HostConnection): string {
-  return connection.id;
-}
-
-export function ConnectionsSection({ host }: { host: HostProfile }) {
-  const { t } = useTranslation();
-  const { removeConnection, reorderConnections } = useHostMutations();
-  const snapshot = useHostRuntimeSnapshot(host.serverId);
-  const probeByConnectionId = snapshot?.probeByConnectionId;
-  const orderedConnections = useMemo(() => orderConnectionsByPriority(host), [host]);
-  const [pendingRemoveConnection, setPendingRemoveConnection] = useState<{
-    connectionId: string;
-    title: string;
-  } | null>(null);
-  const [isRemovingConnection, setIsRemovingConnection] = useState(false);
-  const removeConnectionHeader = useMemo<SheetHeader>(
-    () => ({ title: t("settings.host.connections.removeTitle") }),
-    [t],
-  );
-
-  const handleRequestRemove = useCallback(
-    (connection: HostConnection) => {
-      setPendingRemoveConnection({
-        connectionId: connection.id,
-        title: formatHostConnectionLabel(connection, t),
-      });
-    },
-    [t],
-  );
-
-  const handleCloseConfirm = useCallback(() => {
-    if (isRemovingConnection) return;
-    setPendingRemoveConnection(null);
-  }, [isRemovingConnection]);
-
-  const handleCancelConfirm = useCallback(() => {
-    setPendingRemoveConnection(null);
-  }, []);
-
-  const handleReorder = useCallback(
-    (connections: HostConnection[]) => {
-      const connectionIds = connections.map((connection) => connection.id);
-      void reorderConnections(host.serverId, connectionIds).catch((error) => {
-        console.error("[HostPage] Failed to reorder connections", error);
-        showAlert(
-          t("settings.host.connections.removeErrorTitle"),
-          t("settings.host.connections.reorderErrorMessage"),
-        );
-      });
-    },
-    [host.serverId, reorderConnections, t],
-  );
-
-  const handleRetryConnection = useCallback(() => {
-    void getHostRuntimeStore().runProbeCycleNow(host.serverId);
-  }, [host.serverId]);
-
-  const renderConnection = useCallback(
-    (conn: HostConnection, sortable: SortableItemProps) => {
-      const probe = probeByConnectionId?.get(conn.id);
-      return (
-        <ConnectionRow
-          connection={conn}
-          sortable={sortable}
-          dragDisabled={orderedConnections.length === 1}
-          probe={probe}
-          helloRejection={snapshot?.helloRejection ?? null}
-          onRemove={handleRequestRemove}
-          onRetry={handleRetryConnection}
-        />
-      );
-    },
-    [
-      handleRequestRemove,
-      handleRetryConnection,
-      orderedConnections.length,
-      probeByConnectionId,
-      snapshot?.helloRejection,
-    ],
-  );
-
-  const handleConfirmRemove = useCallback(() => {
-    if (!pendingRemoveConnection) return;
-    const { connectionId } = pendingRemoveConnection;
-    setIsRemovingConnection(true);
-    void removeConnection(host.serverId, connectionId)
-      .then(() => setPendingRemoveConnection(null))
-      .catch((error) => {
-        console.error("[HostPage] Failed to remove connection", error);
-        showAlert(
-          t("settings.host.connections.removeErrorTitle"),
-          t("settings.host.connections.removeErrorMessage"),
-        );
-      })
-      .finally(() => setIsRemovingConnection(false));
-  }, [pendingRemoveConnection, removeConnection, host.serverId, t]);
-
-  return (
-    <SettingsSection title={t("settings.host.connections.title")}>
-      <ItemGroup data-testid="host-page-connections-card">
-        <SortableList
-          items={orderedConnections}
-          getId={getConnectionId}
-          onReorder={handleReorder}
-          render={renderConnection}
-        />
-      </ItemGroup>
-
-      {pendingRemoveConnection ? (
-        <AdaptiveModalSheet
-          header={removeConnectionHeader}
-          visible
-          onClose={handleCloseConfirm}
-          testID="remove-connection-confirm-modal"
-        >
-          <span className="block text-sm leading-[normal] text-muted-foreground">
-            {t("settings.host.connections.removeMessage", {
-              name: pendingRemoveConnection.title,
-            })}
-          </span>
-          <div className="mt-4 flex flex-row items-center justify-end gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={handleCancelConfirm}
-              disabled={isRemovingConnection}
-            >
-              {t("common.actions.cancel")}
-            </Button>
-            <Button
-              variant="destructive"
-              size="sm"
-              onClick={handleConfirmRemove}
-              data-testid="remove-connection-confirm"
-              disabled={isRemovingConnection}
-            >
-              {t("settings.host.connections.removeAction")}
-            </Button>
-          </div>
-        </AdaptiveModalSheet>
-      ) : null}
-    </SettingsSection>
-  );
-}
-
-function resolveConnectionRowFailureInfo(
-  connection: HostConnection,
-  probe: ConnectionProbeState | undefined,
-  helloRejection: HostRuntimeSnapshot["helloRejection"],
-): ConnectionFailure | null {
-  if (probe?.status !== "unavailable") return null;
-  if (probe.failureInfo) return probe.failureInfo;
-  if (!probe.failure) return null;
-  return classifyConnectionFailure(
-    { message: probe.failure },
-    { connectionType: connection.type, helloRejection },
-  );
-}
-
-function isUnsupportedHostConnection(connection: HostConnection): boolean {
-  return connection.type === "remoteSsh";
-}
-
-function resolveConnectionRowLatencyText(input: {
-  connection: HostConnection;
-  probe: ConnectionProbeState | undefined;
-  helloRejection: HostRuntimeSnapshot["helloRejection"];
-  failureInfo: ConnectionFailure | null;
-  t: TFunction;
-}): string {
-  const { connection, probe, helloRejection, failureInfo, t } = input;
-  if (isUnsupportedHostConnection(connection)) {
-    return t("settings.host.connections.unsupported");
-  }
-  switch (probe?.status) {
-    case "standby":
-      return t("settings.host.connections.standby");
-    case "unavailable": {
-      if (helloRejection) {
-        return resolveHostRefusal({ rejection: helloRejection, hostName: "", t }).shortStatus;
-      }
-      if (failureInfo) {
-        return t(`connectionFailure.kinds.${failureInfo.kind}`);
-      }
-      if (probe.failure) return probe.failure;
-      return t("settings.host.connections.unavailable");
-    }
-    case "available":
-      return formatLatency(probe.latencyMs);
-    default:
-      return "...";
-  }
-}
-
-function ConnectionRow({
-  connection,
-  sortable,
-  dragDisabled,
-  probe,
-  helloRejection,
-  onRemove,
-  onRetry,
-}: {
-  connection: HostConnection;
-  sortable: SortableItemProps;
-  dragDisabled: boolean;
-  probe: ConnectionProbeState | undefined;
-  helloRejection: HostRuntimeSnapshot["helloRejection"];
-  onRemove: (connection: HostConnection) => void;
-  onRetry: () => void;
-}) {
-  const { t } = useTranslation();
-  const theme = useThemeObject();
-  const title = formatHostConnectionLabel(connection, t);
-  const unsupported = isUnsupportedHostConnection(connection);
-
-  const failureInfo = resolveConnectionRowFailureInfo(connection, probe, helloRejection);
-  const latencyText = resolveConnectionRowLatencyText({
-    connection,
-    probe,
-    helloRejection,
-    failureInfo,
-    t,
-  });
-  const latencyColor =
-    !unsupported && probe?.status === "unavailable"
-      ? theme.colors.palette.red[300]
-      : theme.colors.foregroundMuted;
-
-  const handlePressRemove = useCallback(() => {
-    onRemove(connection);
-  }, [onRemove, connection]);
-
-  const latencyTextStyle = useMemo(() => ({ color: latencyColor }), [latencyColor]);
-
-  return (
-    <Item
-      ref={sortable.nodeRef}
-      variant="outline"
-      className={sortable.isDragging ? "bg-background" : undefined}
-      style={sortable.style}
-      data-testid={`host-connection-${connection.id}`}
-    >
-      <Button
-        ref={sortable.handle.ref}
-        variant="ghost"
-        size="icon-sm"
-        className="cursor-grab touch-none active:cursor-grabbing"
-        disabled={dragDisabled}
-        aria-label={t("settings.host.connections.dragHandle", { name: title })}
-        {...sortable.handle.attributes}
-        {...sortable.handle.listeners}
-      >
-        <GripVertical aria-hidden="true" />
-      </Button>
-      <ItemContent>
-        <ItemTitle className="truncate">{title}</ItemTitle>
-        {unsupported ? (
-          <span
-            className="text-sm leading-[normal] text-muted-foreground"
-            data-testid={`host-connection-unsupported-${connection.id}`}
-          >
-            {t("settings.host.connections.remoteSshUnsupported")}
-          </span>
-        ) : null}
-        {!unsupported && probe?.status === "unavailable" && (failureInfo || probe.failure) ? (
-          <ConnectionFailureDetails
-            failure={failureInfo}
-            raw={probe.failure ?? null}
-            compact
-            hideSummary
-            testID={`host-connection-failure-${connection.id}`}
-            onRetry={onRetry}
-          />
-        ) : null}
-      </ItemContent>
-      <span className="mr-2 text-sm leading-[normal]" style={latencyTextStyle}>
-        {latencyText}
-      </span>
-      <Button variant="ghost" size="sm" className="text-destructive" onClick={handlePressRemove}>
-        {t("settings.host.connections.removeAction")}
-      </Button>
-    </Item>
   );
 }
 
