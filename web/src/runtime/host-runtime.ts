@@ -456,8 +456,8 @@ function findConnectionById(host: HostProfile, connectionId: string | null): Hos
   return host.connections.find((connection) => connection.id === connectionId) ?? null;
 }
 
-// isLoopbackDirectConnection reports whether a direct socket addresses this machine. The host list
-// is shared across devices, so such a route is only meaningful to the daemon that wrote it.
+// isLoopbackDirectConnection reports whether a direct socket addresses this machine. The host
+// profile is device-local, so such a route only ever names this machine's daemon.
 export function isLoopbackDirectConnection(connection: HostConnection): boolean {
   if (connection.type !== "directTcp") {
     return false;
@@ -471,9 +471,8 @@ export function isLoopbackDirectConnection(connection: HostConnection): boolean 
   );
 }
 
-// connectionUsableOnThisMachine hides another machine's loopback route. Adopting a host record from
-// the chain used to leave a remote host pointing at localhost, so the runtime connected to the daemon
-// on this machine under the remote host's name (or failed outright).
+// connectionUsableOnThisMachine hides a loopback route whose host is not this machine's daemon.
+// Such a profile would otherwise connect to the local daemon under another host's name.
 export function connectionUsableOnThisMachine(input: {
   connection: HostConnection;
   hostServerId: string;
@@ -1357,9 +1356,6 @@ export class HostRuntimeController {
 }
 
 const REGISTRY_STORAGE_KEY = "@byspace:daemon-registry";
-const HOST_LAST_SEEN_STORAGE_KEY = "@byspace:daemon-last-seen";
-// One write a minute per host is enough for a label a person reads.
-const HOST_LAST_SEEN_WRITE_INTERVAL_MS = 60_000;
 const LOCALHOST_FALLBACK_ENDPOINT = "localhost:6777";
 const DEFAULT_LOCALHOST_BOOTSTRAP_TIMEOUT_MS = 2500;
 const E2E_STORAGE_KEY = "@byspace:e2e";
@@ -1433,12 +1429,9 @@ export class HostRuntimeStore {
   // Set when the end-to-end browser suite marked this profile (@byspace:e2e). The suite manages
   // its own host list; read once at boot, before any controller exists.
   private e2eMode = false;
-  // The daemon on this machine, learned from the bootstrap connection. The host list is shared across
-  // devices, so a loopback connection in it may describe another machine's daemon.
+  // The daemon on this machine, learned from the bootstrap connection. A host profile may carry a
+  // loopback connection, but only this server id may use it.
   private localDaemonServerId: string | null = null;
-  // When each host was last seen online, kept on this frontend. The chain has no daemon-to-daemon
-  // channel, so "last seen" is an app-side observation rather than a synced record.
-  private lastSeenByServer = new Map<string, number>();
   private hostAppearanceMutationTail: Promise<void> = Promise.resolve();
   private hostRegistryStatus: HostRegistryStatus = "loading";
   private deps: HostRuntimeControllerDeps;
@@ -1514,7 +1507,7 @@ export class HostRuntimeStore {
   // registry would replace every stored host instead of merging with it.
   private ensureHostRegistryLoaded(): Promise<void> {
     if (!this.hostRegistryLoadPromise) {
-      this.hostRegistryLoadPromise = this.loadFromStorage().then(() => this.loadLastSeen());
+      this.hostRegistryLoadPromise = this.loadFromStorage();
       // loadFromStorage() never rejects on its own (catch-all body + guarded
       // finally); this only guards against a throwing host-list listener during
       // the finally-block emit, so one bad listener can't brick every mutation.
@@ -2172,10 +2165,6 @@ export class HostRuntimeStore {
   }
 
   private async persistHosts(hosts = this.hosts): Promise<void> {
-    await this.writeBrowserCopy(hosts);
-  }
-
-  private async writeBrowserCopy(hosts: HostProfile[]): Promise<void> {
     await this.storage.setItem(REGISTRY_STORAGE_KEY, JSON.stringify(hosts));
   }
 
@@ -2184,50 +2173,6 @@ export class HostRuntimeStore {
     for (const listener of this.hostListListeners) {
       listener();
     }
-  }
-
-  // noteHostSeen records that a host answered just now, for the Devices list. Writes are throttled:
-  // a reconnect loop would otherwise hit storage on every attempt.
-  private noteHostSeen(serverId: string): void {
-    const now = Date.now();
-    const previous = this.lastSeenByServer.get(serverId);
-    if (previous !== undefined && now - previous < HOST_LAST_SEEN_WRITE_INTERVAL_MS) {
-      return;
-    }
-    this.lastSeenByServer.set(serverId, now);
-    void this.writeLastSeen();
-  }
-
-  private async writeLastSeen(): Promise<void> {
-    try {
-      await this.storage.setItem(
-        HOST_LAST_SEEN_STORAGE_KEY,
-        JSON.stringify(Object.fromEntries(this.lastSeenByServer)),
-      );
-    } catch {
-      // A failed write only loses the display value; the next online transition rewrites it.
-    }
-  }
-
-  private async loadLastSeen(): Promise<void> {
-    try {
-      const raw = await this.storage.getItem(HOST_LAST_SEEN_STORAGE_KEY);
-      if (!raw) return;
-      const parsed: unknown = JSON.parse(raw);
-      if (typeof parsed !== "object" || parsed === null) return;
-      for (const [serverId, value] of Object.entries(parsed)) {
-        if (typeof value === "number" && Number.isFinite(value)) {
-          this.lastSeenByServer.set(serverId, value);
-        }
-      }
-      this.emitHostList();
-    } catch {
-      // A corrupt entry is dropped: it only drives a label.
-    }
-  }
-
-  getHostLastSeen(serverId: string): number | undefined {
-    return this.lastSeenByServer.get(serverId);
   }
 
   syncHosts(
@@ -2377,7 +2322,6 @@ export class HostRuntimeStore {
     const didTransitionOnline =
       snapshot.connectionStatus === "online" && previousStatus !== "online";
     if (didTransitionOnline) {
-      this.noteHostSeen(serverId);
       useSessionStore.getState().bumpHistorySyncGeneration(serverId);
       // Checkout git data is push-driven; pushes emitted while disconnected are gone for
       // good (the daemon dedupes by snapshot fingerprint). Mark the caches stale so active
@@ -2793,17 +2737,6 @@ export function useHostRuntimeConnectionStatuses(
     return readStatuses(serverIds);
   }
   return useSyncExternalStore(subscribe, getStatuses, getStatuses);
-}
-
-// useHostLastSeen returns when this frontend last reached a host, in epoch ms.
-export function useHostLastSeen(serverId: string): number | undefined {
-  const store = getHostRuntimeStore();
-  useSyncExternalStore(
-    (onStoreChange) => store.subscribeHostList(onStoreChange),
-    () => store.getHostListVersion(),
-    () => store.getHostListVersion(),
-  );
-  return store.getHostLastSeen(serverId);
 }
 
 export function useHostRuntimeLastError(serverId: string): string | null {

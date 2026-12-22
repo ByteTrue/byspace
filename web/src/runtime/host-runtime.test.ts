@@ -4110,42 +4110,6 @@ describe("HostRuntimeStore initial connection hint bootstrap", () => {
   });
 });
 
-describe("HostRuntimeStore last seen", () => {
-  // The Devices list shows "Last seen ..." per member. The chain has no daemon-to-daemon channel,
-  // so the observation is the frontend's own and has to survive a reload.
-  it("restores when each host was last reached from storage", async () => {
-    const previousOverride = process.env.BYSPACE_LOCAL_DAEMON;
-    process.env.BYSPACE_LOCAL_DAEMON = "not-an-endpoint";
-    const storage = createMemoryHostRuntimeStorage({
-      "@byspace:daemon-last-seen": JSON.stringify({ srv_seen: 1_700_000_000_000, junk: "x" }),
-    });
-    const store = new HostRuntimeStore({
-      storage,
-      deps: {
-        createConnection: () => {
-          throw new Error("createConnection should not be called");
-        },
-        connectToDaemon: async () => {
-          throw new Error("connectToDaemon should not be called");
-        },
-        getConnectionId: async () => "cid_test_runtime",
-      },
-    });
-    try {
-      const loaded = onceHostListMatches(store, () => store.isHostRegistryLoaded());
-      store.boot();
-      await loaded;
-      await vi.waitFor(() => expect(store.getHostLastSeen("srv_seen")).toBe(1_700_000_000_000));
-    } finally {
-      process.env.BYSPACE_LOCAL_DAEMON = previousOverride;
-      if (previousOverride === undefined) delete process.env.BYSPACE_LOCAL_DAEMON;
-    }
-
-    // Anything that is not a number is dropped instead of rendering "Last seen NaN".
-    expect(store.getHostLastSeen("junk")).toBeUndefined();
-  });
-});
-
 describe("connectionUsableOnThisMachine", () => {
   const loopback: HostConnection = {
     id: "direct:localhost:6777",

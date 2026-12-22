@@ -299,7 +299,7 @@ func (s *Server) handleTunnelStats(ctx context.Context, sink frameSink, requestI
 // handleTunnelGrant records that a daemon key may open a port on this host.
 //
 // The client calls this on the target while it holds the target's password, which is what makes the
-// grant legitimate. The grant stays in this daemon's tunnel-grants.json and is never synced.
+// grant legitimate. The grant stays in this daemon's tunnel-grants.json and never leaves it.
 func (s *Server) handleTunnelGrant(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
 		RequestID string `json:"requestId"`

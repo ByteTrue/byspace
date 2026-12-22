@@ -903,8 +903,9 @@ function AddTunnelSheet({
   const isZh = (i18n.resolvedLanguage ?? i18n.language ?? "").toLowerCase().startsWith("zh");
   const hosts = useHosts();
   const peerTargets = useMemo(() => resolveTunnelPeerTargets(hosts), [hosts]);
-  // Both ends are hosts in the chain: "Listen on" chooses the daemon that opens the local port, and
-  // the paired host chooses whose port is exposed. The local daemon is only the default listener.
+  // Both ends are entries in the host list: "Listen on" chooses the daemon that opens the local
+  // port, and the paired host chooses whose port is exposed. The local daemon is only the default
+  // listener.
   const [sourceServerId, setSourceServerId] = useState<string>(() =>
     peerTargets.some((target) => target.serverId === localDaemonServerId)
       ? localDaemonServerId
