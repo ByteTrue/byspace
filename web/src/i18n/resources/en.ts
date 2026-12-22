@@ -1731,6 +1731,8 @@ export const en = {
       enableEnvHint: "Controlled by BYSPACE_PASSWORD",
       relayUpgradeLabel: "Old relay links still connect without an invite.",
       relayUpgradeAction: "Require invites over relay",
+      relayLatchWarning:
+        "If you disable access control later, relay connections will still need an invite.",
       roleOwner: "Owner",
       roleCollaborator: "Collaborator",
       deviceCountNone: "No devices",
@@ -1744,6 +1746,14 @@ export const en = {
       inviteExpiresHours: "Invite expires in {{count}}h",
       inviteExpiresDays: "Invite expires in {{count}}d",
       inviteeUnnamed: "Invited account",
+      otherConnectionsTitle: "Other connections",
+      revokeDeviceTitle: "Revoke {{name}}?",
+      revokeDeviceMessage: "This device disconnects and loses its access.",
+      revokeAccountTitle: "Revoke access for {{name}}?",
+      revokeAccountMessage: "All of their devices disconnect and lose their access.",
+      revokePasswordNote: "Anyone with the host password can still connect.",
+      changeError: "Unable to change access control",
+      revokeError: "Unable to revoke",
       revokeInviteTitle: "Revoke invite for {{name}}?",
       revokeInviteMessage: "The invite link stops working.",
       invitationRevoked: "Invitation revoked.",
@@ -1757,6 +1767,7 @@ export const en = {
       removeAvatar: "Remove avatar",
       avatarSaved: "Avatar updated.",
       avatarInvalid: "Could not read the selected image.",
+      avatarTooLarge: "Choose an image smaller than the limit.",
       nameRequired: "Enter a name.",
       profileSaved: "Profile updated.",
       policyChanged: "Access control updated.",
@@ -1802,8 +1813,11 @@ export const en = {
         "Other remote devices disconnect immediately and will need this password. This device stays connected.",
       changeInfo:
         "Other remote devices disconnect immediately and will need the new password. This device stays connected.",
+      setInfoAccessControl:
+        "A password keeps access control on. Other remote devices disconnect immediately and need the password or an invite. This device stays connected.",
       removeWarning:
         "Anyone with a pairing link or network access will be able to connect without a password.",
+      removeWarningKeepsAccessControl: "Access control stays on. New devices will need an invite.",
       fields: {
         current: "Current password",
         new: "New password",
@@ -1909,6 +1923,52 @@ export const en = {
       error: "Error",
     },
   },
+  connectionFailure: {
+    copyDetails: "Copy details",
+    copied: "Details copied",
+    copyFailed: "Could not copy details",
+    retry: "Retry",
+    detailsLabel: "Technical details",
+    kinds: {
+      timeout: "Connection timed out",
+      dns: "Host not found",
+      refused: "Connection refused",
+      tls: "TLS/certificate error",
+      relay_unreachable: "Relay unreachable",
+      e2ee: "Encrypted handshake failed",
+      hello_refusal: "Connection refused by host",
+      host_unreachable: "Host is unreachable",
+      closed: "Connection closed",
+      unknown: "Unable to connect",
+    },
+    descriptions: {
+      timeout: "The server did not answer in time. Check the host/port and your network.",
+      dns: "The hostname could not be resolved. Check the address and DNS.",
+      refused: "The server refused the connection. Is the daemon running at this address?",
+      tls: "The TLS certificate or handshake could not be verified.",
+      relay_unreachable: "Could not reach the relay. Check your relay connection or server status.",
+      e2ee: "The encrypted connection handshake failed. The host key may have changed or the relay was tampered with.",
+      hello_refusal: "The host rejected the connection.",
+      host_unreachable: "The host is unreachable. Check your network and firewall.",
+      closed: "The connection closed before the host came online.",
+      unknown: "Unable to connect. Check the host/port and that the daemon is reachable.",
+    },
+    fields: {
+      kind: "Failure",
+      phase: "Phase",
+      transport: "Transport",
+      closeCode: "Close code",
+      closeReason: "Close reason",
+      helloReason: "Host refusal",
+      relayProbe: "Relay health probe",
+      message: "Message",
+      reason: "Reason",
+      lastError: "Last error",
+    },
+    relayReachable: "reachable",
+    relayUnreachable: "unreachable",
+    relayProbeFailed: "health probe failed",
+  },
   hostRefusal: {
     passwordRequired: {
       title: "Password required",
@@ -1921,18 +1981,34 @@ export const en = {
     updateRequired: {
       title: "Update BySpace to connect",
       incompatibleDescription: "This host requires a newer version of BySpace.",
+      unsupportedAuthDescription:
+        "This host requires a sign-in method this version of BySpace does not support.",
+    },
+    pairingRequired: {
+      title: "Pairing required",
+      description: "Pair this device with the host again to connect.",
     },
     inviteRequired: {
       title: "Invite required",
-      description: "{{hostName}} only accepts invited accounts. Ask an owner for an invite.",
+      description: "Only invited accounts can use {{hostName}}. Ask an owner for an invite.",
     },
     accessRevoked: {
       title: "Access revoked",
       description: "An owner removed your access to this host. Ask them for a new invite.",
     },
-    deviceNotRecognized: {
-      title: "Device not recognized",
-      description: "{{hostName}} does not recognize this device. Ask an owner for a new invite.",
+    deviceRevoked: {
+      title: "Device access revoked",
+      description:
+        "This device no longer has access to {{hostName}}. Ask an owner for a new invite.",
+    },
+    deviceNotVerified: {
+      title: "Device verification failed",
+      description:
+        "This device could not be verified by {{hostName}}. Ask an owner for a new invite.",
+    },
+    inviteUsed: {
+      title: "Invite already used",
+      description: "This invite was already used or cancelled. Ask an owner for a new one.",
     },
     inviteExpired: {
       title: "Invite expired",
@@ -1946,16 +2022,21 @@ export const en = {
       title: "Connection refused by {{hostName}}",
       description: "Check this host's settings and try again.",
     },
-    messageFromHost: 'Message from {{hostName}}: "{{message}}"',
+    messageFromHost: "Message from {{hostName}}: “{{message}}”",
     shortStatus: {
       passwordRequired: "Password required",
       updateRequired: "Update required",
+      pairingRequired: "Pairing required",
       inviteRequired: "Invite required",
       accessRevoked: "Access revoked",
       refused: "Refused",
     },
     actions: {
       enterPassword: "Enter password",
+      pairLink: "Paste invite link",
+      scanQr: "Scan QR code",
+      checkForUpdates: "Check for updates",
+      openSignIn: "Sign in",
     },
     passwordSheet: {
       label: "Password",
@@ -1967,6 +2048,7 @@ export const en = {
     },
   },
   pairing: {
+    unknownHost: "this host",
     hostConfirmation: {
       title: "Connect to this host?",
       description:
@@ -2071,6 +2153,10 @@ export const en = {
           "TLS error. Direct connections use SSL only when a TLS terminator is in front of the daemon.",
         relayUnavailable:
           "Could not reach the relay. Check your relay connection or server status.",
+        e2eeFailed:
+          "Encrypted handshake failed. The host key may have changed, or the relay connection may be tampered with.",
+        connectionClosed: "Connection closed before the host came online.",
+        helloRefused: "The host refused the connection.",
         unableToConnect: "Unable to connect. Check the host/port and that the daemon is reachable.",
         details: "Details: {{detail}}",
       },
@@ -2984,6 +3070,7 @@ export const en = {
         reorderErrorMessage: "Unable to reorder connections",
         dragHandle: "Reorder {{name}}",
         timeout: "Timeout",
+        unavailable: "Unavailable",
         standby: "Standby",
       },
       pairDevices: {

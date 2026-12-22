@@ -157,6 +157,7 @@ import {
   type WorkspaceRouteState,
 } from "@/screens/workspace/workspace-route-state";
 import { renderWorkspaceRouteGate } from "@/screens/workspace/workspace-route-state-views";
+import { useActiveRefusalHost } from "@/hosts/host-refusal-sheet-state";
 import { useWorkspaceRecovery } from "@/workspace-recovery/use-workspace-recovery";
 import type { WorkspaceRecoveryModel } from "@/workspace-recovery/model";
 import {
@@ -1068,6 +1069,7 @@ function useResolvedWorkspaceRouteState(input: {
         hostName,
         connectionStatus: hostSnapshot?.connectionStatus ?? "connecting",
         lastError: hostSnapshot?.lastError ?? null,
+        lastFailure: hostSnapshot?.lastFailure ?? null,
         workspace: input.workspace,
         hasHydratedWorkspaces: input.hasHydratedWorkspaces,
         recovery: input.recovery,
@@ -1076,6 +1078,7 @@ function useResolvedWorkspaceRouteState(input: {
       hostName,
       hostSnapshot?.connectionStatus,
       hostSnapshot?.lastError,
+      hostSnapshot?.lastFailure,
       input.workspace,
       input.hasHydratedWorkspaces,
       input.recovery,
@@ -1336,6 +1339,7 @@ function WorkspaceScreenContent({
     () => resolveWorkspaceRouteId({ routeWorkspaceId: workspaceId }) ?? "",
     [workspaceId],
   );
+  useActiveRefusalHost(normalizedServerId, isRouteFocused);
   const compactActionQueue = useCompactWorkspaceActionQueue({
     isMobile,
     serverId: normalizedServerId,

@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -458,5 +461,132 @@ func TestServerInfoReportsCurrentAccountAndDaemonAccounts(t *testing.T) {
 	}
 	if permissions, ok := info["permissions"].([]any); !ok || len(permissions) == 0 {
 		t.Fatalf("server_info permissions = %+v", info["permissions"])
+	}
+}
+
+func TestAccessServiceAvatarRollbackOnPersistFailure(t *testing.T) {
+	home := t.TempDir()
+	svc, err := newAccessService(home, func() daemonPasswordStatus { return daemonPasswordStatus{} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := accessCaller{AccountID: "owner", Permissions: authz.OwnerPermissions(), LocalIPC: true}
+	initial := squarePNG(t, 2, 2)
+	if _, accessErr := svc.setAccountAvatar(owner, "", "upload", base64.StdEncoding.EncodeToString(initial)); accessErr != nil {
+		t.Fatal(accessErr)
+	}
+	status, accessErr := svc.getStatus("owner")
+	if accessErr != nil {
+		t.Fatal(accessErr)
+	}
+	initialRevision := status["currentAccount"].(map[string]any)["avatarRevision"]
+
+	// Make the next persist fail after the avatar file has been replaced.
+	statePath := filepath.Join(home, "access.json")
+	if err := os.Remove(statePath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(statePath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, accessErr := svc.setAccountAvatar(owner, "", "upload", base64.StdEncoding.EncodeToString(squarePNG(t, 3, 3))); accessErr == nil || accessErr.code != "handler_error" {
+		t.Fatalf("upload persist failure = %v", accessErr)
+	}
+	if _, accessErr := svc.setAccountAvatar(owner, "", "default", ""); accessErr == nil || accessErr.code != "handler_error" {
+		t.Fatalf("default persist failure = %v", accessErr)
+	}
+
+	avatar, accessErr := svc.getAccountAvatar("owner")
+	if accessErr != nil {
+		t.Fatal(accessErr)
+	}
+	payload := avatar["avatar"].(map[string]any)
+	if payload["data"] != base64.StdEncoding.EncodeToString(initial) {
+		t.Fatalf("avatar was not rolled back: %+v", avatar)
+	}
+	status, accessErr = svc.getStatus("owner")
+	if accessErr != nil {
+		t.Fatal(accessErr)
+	}
+	if got := status["currentAccount"].(map[string]any)["avatarRevision"]; got != initialRevision {
+		t.Fatalf("avatar revision = %v, want %v", got, initialRevision)
+	}
+}
+
+func TestAccessDisableProtectedHostRequiresCurrentPasswordAndKeepsRelayLatch(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	ctx, wsURL := directHelloGate(t, srv)
+	ws := dialOpenSession(t, ctx, wsURL, "owner-disable")
+	requestID := 0
+	request := func(message map[string]any) map[string]any {
+		requestID++
+		message["requestId"] = fmt.Sprintf("disable_%d", requestID)
+		sendSessionFrame(t, ctx, ws, message)
+		for {
+			_, data, err := ws.Read(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var envelope struct {
+				Type    string `json:"type"`
+				Message struct {
+					Type    string         `json:"type"`
+					Payload map[string]any `json:"payload"`
+				} `json:"message"`
+			}
+			if json.Unmarshal(data, &envelope) != nil || envelope.Type != "session" {
+				continue
+			}
+			if envelope.Message.Payload["requestId"] != message["requestId"] {
+				continue
+			}
+			if envelope.Message.Type == "rpc_error" ||
+				envelope.Message.Type == "daemon.auth.password.set.response" ||
+				envelope.Message.Type == "access.policy.set.response" ||
+				envelope.Message.Type == "access.status.get.response" {
+				return envelope.Message.Payload
+			}
+		}
+	}
+
+	set := request(map[string]any{
+		"type": "daemon.auth.password.set.request", "password": "{{SECRET_initial-pass-1234}}",
+	})
+	if set["passwordConfigured"] != true {
+		t.Fatalf("set password = %+v", set)
+	}
+	missingCurrent := request(map[string]any{
+		"type": "daemon.auth.password.set.request", "password": nil,
+	})
+	if missingCurrent["code"] != "current_password_required" {
+		t.Fatalf("missing current password = %+v", missingCurrent)
+	}
+	wrongCurrent := request(map[string]any{
+		"type": "daemon.auth.password.set.request", "password": nil, "currentPassword": "wrong-password",
+	})
+	if wrongCurrent["code"] != "incorrect_password" {
+		t.Fatalf("wrong current password = %+v", wrongCurrent)
+	}
+	removed := request(map[string]any{
+		"type": "daemon.auth.password.set.request", "password": nil, "currentPassword": "{{SECRET_initial-pass-1234}}",
+	})
+	if removed["error"] != nil || removed["passwordConfigured"] != false {
+		t.Fatalf("remove password = %+v", removed)
+	}
+	disabled := request(map[string]any{
+		"type": "access.policy.set.request", "mode": "open",
+	})
+	if disabled["error"] != nil {
+		t.Fatalf("disable access = %+v", disabled)
+	}
+	policy := disabled["policy"].(map[string]any)
+	if policy["mode"] != "open" || policy["relayRequiresAuth"] != true {
+		t.Fatalf("policy after disable = %+v", policy)
+	}
+	unlatch := request(map[string]any{
+		"type": "access.policy.set.request", "relayRequiresAuth": false,
+	})
+	if unlatch["code"] != "invalid_input" {
+		t.Fatalf("relay unlatch = %+v", unlatch)
 	}
 }

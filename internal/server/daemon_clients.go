@@ -515,7 +515,7 @@ func (s *Server) notifyConnectedClientsChanged() {
 		go func() {
 			sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			_ = sendSessionMsg(sendCtx, sink, "daemon.clients.changed", map[string]any{
+			_ = s.sendSessionMsg(sendCtx, sink, "daemon.clients.changed", map[string]any{
 				"subscriptionId": subscription.subscriptionID,
 				"sessions":       s.connectedClientSummaries(sink, subscription.includeInternal),
 			})
@@ -855,11 +855,11 @@ func (s *Server) handleDaemonClientsList(ctx context.Context, sink frameSink, ra
 		delete(s.clientSubscriptions, sink)
 		s.mu.Unlock()
 	}
-	_ = sendSessionMsg(ctx, sink, "daemon.clients.list.response", payload)
+	_ = s.sendSessionMsg(ctx, sink, "daemon.clients.list.response", payload)
 }
 
 func (s *Server) sendDaemonPasswordRPCError(ctx context.Context, sink frameSink, requestID, message, code string) {
-	_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 		"requestId":   requestID,
 		"requestType": "daemon.auth.password.set.request",
 		"error":       message,
@@ -970,7 +970,7 @@ func (s *Server) handleDaemonAuthPasswordSet(ctx context.Context, sink frameSink
 		s.broadcastServerInfoToAdmitted()
 	}
 	s.notifyConnectedClientsChanged()
-	_ = sendSessionMsg(ctx, sink, "daemon.auth.password.set.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "daemon.auth.password.set.response", map[string]any{
 		"requestId":                req.RequestID,
 		"passwordConfigured":       result.PasswordConfigured,
 		"disconnectedSessionCount": disconnectedCount,
@@ -1014,7 +1014,7 @@ func (s *Server) broadcastServerInfoToAdmitted() {
 		go func() {
 			sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			_ = sendSessionMsg(sendCtx, sink, "status", s.buildServerInfoPayloadForSink(sink))
+			_ = s.sendSessionMsg(sendCtx, sink, "status", s.buildServerInfoPayloadForSink(sink))
 		}()
 	}
 }

@@ -5,14 +5,11 @@ import { useCallback, type ReactNode } from "react";
 import { ArrowLeftToLine, RotateCw, Settings } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/ui/button";
-import {
-  InfoHoverCard,
-  InfoHoverCardContent,
-  InfoHoverCardTrigger,
-} from "@/widgets/info-hover-card";
 import type { WorkspaceRouteState } from "@/screens/workspace/workspace-route-state";
 import { formatConnectionStatus } from "@/utils/daemons";
 import { Spinner } from "@/ui/spinner";
+import { classifyConnectionFailure } from "@/hosts/connection-failure";
+import { ConnectionFailureDetails } from "@/hosts/connection-failure-details";
 
 const RETRY_ICON = <RotateCw />;
 const BACK_ICON = <ArrowLeftToLine />;
@@ -223,6 +220,9 @@ function WorkspaceUnreachable({
   const { t } = useTranslation();
   const connecting = state.connectionStatus === "connecting" || state.connectionStatus === "idle";
   const canRetry = state.connectionStatus === "offline" || state.connectionStatus === "error";
+  const failure =
+    state.failure ??
+    (state.lastError ? classifyConnectionFailure({ message: state.lastError }) : null);
   return (
     <StateFrame>
       {connecting ? <Spinner className="text-muted-foreground" /> : null}
@@ -235,15 +235,13 @@ function WorkspaceUnreachable({
                 status: formatConnectionStatus(state.connectionStatus),
               })}
         </p>
-        {state.lastError ? (
-          <InfoHoverCard>
-            <InfoHoverCardTrigger>
-              <p className="line-clamp-3 leading-5 text-destructive">{state.lastError}</p>
-            </InfoHoverCardTrigger>
-            <InfoHoverCardContent side="top" className="w-[420px] max-w-[80vw]">
-              <span className="break-words">{state.lastError}</span>
-            </InfoHoverCardContent>
-          </InfoHoverCard>
+        {failure || state.lastError ? (
+          <ConnectionFailureDetails
+            failure={failure}
+            raw={state.lastError}
+            className="max-w-[420px]"
+            testID="workspace-route-failure"
+          />
         ) : null}
       </TextStack>
       {canRetry ? (

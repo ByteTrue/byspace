@@ -10,6 +10,9 @@ import type { HostProfile } from "@/types/host-connection";
 import { useHosts, useHostMutations } from "@/runtime/host-runtime";
 import { buildSetupCommands } from "@/app/setup-commands";
 import { pairWithOfferUrl, parsePairingOfferUrl } from "@/utils/pair-offer";
+import { getConnectionHelloRejection } from "@/utils/test-daemon-connection";
+import { resolveHostRefusal, type HostRefusalPresentation } from "@/hosts/host-refusal";
+import { HostRefusalInlineAlert } from "@/hosts/host-refusal-body";
 import { useOfferConfirmation } from "@/hosts/use-offer-confirmation";
 import { readStoredRelayEndpoint, storeRelayEndpoint } from "@/app/setup-guide-storage";
 import { isBySpaceHostedAppBaseUrl } from "@/protocol/release-channel";
@@ -74,6 +77,9 @@ export function SetupGuideModal({ visible, onClose, onSaved }: SetupGuideModalPr
   const [daemonPassword, setDaemonPassword] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const [refusalPresentation, setRefusalPresentation] = useState<HostRefusalPresentation | null>(
+    null,
+  );
   const offerUrlRef = useRef("");
   const inputRef = useRef<HTMLInputElement>(null);
   const relayInputRef = useRef<HTMLInputElement>(null);
@@ -109,6 +115,7 @@ export function SetupGuideModal({ visible, onClose, onSaved }: SetupGuideModalPr
   const handleClose = useCallback(() => {
     if (isSaving) return;
     setErrorMessage("");
+    setRefusalPresentation(null);
     resetOfferConfirmation();
     onClose();
   }, [isSaving, onClose, resetOfferConfirmation]);
@@ -124,6 +131,8 @@ export function SetupGuideModal({ visible, onClose, onSaved }: SetupGuideModalPr
 
   const handleChangePairingLink = useCallback((next: string) => {
     offerUrlRef.current = next;
+    setErrorMessage("");
+    setRefusalPresentation(null);
   }, []);
   const handleChangePairingLinkInput = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => handleChangePairingLink(event.target.value),
@@ -136,6 +145,7 @@ export function SetupGuideModal({ visible, onClose, onSaved }: SetupGuideModalPr
 
   const handleChangeDaemonPassword = useCallback((event: ChangeEvent<HTMLInputElement>) => {
     setDaemonPassword(event.target.value);
+    setErrorMessage("");
   }, []);
 
   const handlePair = useCallback(async () => {
@@ -149,6 +159,7 @@ export function SetupGuideModal({ visible, onClose, onSaved }: SetupGuideModalPr
     try {
       setIsSaving(true);
       setErrorMessage("");
+      setRefusalPresentation(null);
       const password = daemonPassword.trim();
       const offer = parsed.offer;
       if (!(await confirmOffer(offer))) return;
@@ -163,6 +174,20 @@ export function SetupGuideModal({ visible, onClose, onSaved }: SetupGuideModalPr
       onSaved?.({ profile, serverId: parsed.offer.serverId, hostname, isNewHost });
       handleClose();
     } catch (error) {
+      const rejection = getConnectionHelloRejection(error);
+      if (rejection) {
+        const saved = daemons.find((daemon) => daemon.serverId === parsed.offer.serverId);
+        setRefusalPresentation(
+          resolveHostRefusal({
+            rejection,
+            hostName: saved?.label.trim() || parsed.offer.serverId,
+            t,
+            canUpdateApp: true,
+            canScanQr: false,
+          }),
+        );
+        return;
+      }
       const message =
         error instanceof Error ? error.message : t("pairing.link.errors.unableToPair");
       showError(message);
@@ -265,6 +290,12 @@ export function SetupGuideModal({ visible, onClose, onSaved }: SetupGuideModalPr
             autoCorrect="off"
           />
           <span className={MUTED_TEXT}>{t("pairing.setupGuide.fields.daemonPasswordHelper")}</span>
+          {refusalPresentation ? (
+            <HostRefusalInlineAlert
+              presentation={refusalPresentation}
+              testID="setup-guide-refusal"
+            />
+          ) : null}
           {errorMessage ? (
             <span className="text-sm leading-[normal] text-destructive">{errorMessage}</span>
           ) : null}

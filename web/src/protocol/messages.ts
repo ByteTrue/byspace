@@ -1,5 +1,20 @@
 import { z } from "zod";
 import {
+  HelloRejectedActionSchema,
+  parseHelloRejectedAction,
+  type HelloRejectedAction,
+  type HelloRejectedOpenUrlAction,
+} from "./hello-rejected-action.js";
+export {
+  HelloRejectedActionSchema,
+  HelloRejectedOpenUrlActionSchema,
+  HELLO_REJECTED_ACTION_LABEL_MAX,
+  HELLO_REJECTED_ACTION_URL_MAX,
+  parseHelloRejectedAction,
+  type HelloRejectedAction,
+  type HelloRejectedOpenUrlAction,
+} from "./hello-rejected-action.js";
+import {
   WorkspaceScriptTunnelSchema,
   TunnelExposureStateSchema,
   TunnelStabilitySchema,
@@ -3127,6 +3142,10 @@ export const ArchiveWorkspaceRequestSchema = z.object({
 export const WorkspaceCreateRequestSchema = z.object({
   type: z.literal("workspace.create.request"),
   requestId: z.string(),
+  // Optional structured workspace fields persisted with the new record.
+  title: z.string().min(1).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
+  background: z.boolean().optional(),
   // Optional prompt context for workspace-level branch/tab naming.
   firstAgentContext: FirstAgentContextSchema.optional(),
   source: z.discriminatedUnion("kind", [
@@ -7418,6 +7437,7 @@ export const WSHelloRejectedMessageSchema = z.object({
   reason: z.string().min(1),
   accepts: z.array(z.string().min(1)).optional(),
   message: z.string().optional(),
+  action: HelloRejectedActionSchema.optional(),
 });
 export type WSHelloRejectedMessage = z.infer<typeof WSHelloRejectedMessageSchema>;
 

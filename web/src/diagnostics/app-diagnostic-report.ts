@@ -1,6 +1,7 @@
 import type { ServerInfoStatusPayload } from "@/protocol/messages";
 import type { HostRuntimeSnapshot } from "@/runtime/host-runtime";
 import type { HostConnection, HostProfile } from "@/types/host-connection";
+import { classifyConnectionFailure } from "@/hosts/connection-failure";
 
 interface DiagnosticEntry {
   label: string;
@@ -26,11 +27,23 @@ export function formatAppDiagnosticHeader(input: {
   ]);
 }
 
+// eslint-disable-next-line complexity
 export function formatHostRuntimeSection(input: {
   host: HostProfile;
   snapshot: HostRuntimeSnapshot | null;
 }): string {
   const { host, snapshot } = input;
+  const failure =
+    snapshot?.lastFailure ??
+    (snapshot?.lastError
+      ? classifyConnectionFailure(
+          { message: snapshot.lastError },
+          {
+            connectionType: snapshot.activeConnection?.type ?? null,
+            helloRejection: snapshot.helloRejection ?? null,
+          },
+        )
+      : null);
   const entries: DiagnosticEntry[] = [
     { label: "Server ID", value: host.serverId },
     { label: "Status", value: snapshot?.connectionStatus ?? "not started" },
@@ -40,17 +53,70 @@ export function formatHostRuntimeSection(input: {
         ? describeConnectionKind(snapshot.activeConnection.type)
         : "none",
     },
-    { label: "Last online", value: snapshot?.lastOnlineAt ?? "never" },
+    { label: "Last online", value: snapshot?.lastOnlineAt ?? "unknown" },
     { label: "Last error", value: snapshot?.lastError ?? "none" },
     {
       label: "Agent directory",
       value: snapshot?.agentDirectoryStatus ?? "unknown",
     },
   ];
+  if (failure) {
+    entries.push({ label: "Failure kind", value: failure.kind });
+    entries.push({ label: "Failure phase", value: failure.phase });
+    if (failure.transport) entries.push({ label: "Failure transport", value: failure.transport });
+    if (failure.message && failure.message !== snapshot?.lastError) {
+      entries.push({ label: "Failure message", value: failure.message });
+    }
+    if (
+      failure.reason &&
+      failure.reason !== failure.message &&
+      failure.reason !== snapshot?.lastError
+    ) {
+      entries.push({ label: "Failure reason", value: failure.reason });
+    }
+    if (failure.closeCode !== null) {
+      entries.push({ label: "Failure close code", value: String(failure.closeCode) });
+    }
+    if (failure.closeReason) {
+      entries.push({ label: "Failure close reason", value: failure.closeReason });
+    }
+    if (failure.helloRejection) {
+      entries.push({
+        label: "Host refusal",
+        value: [failure.helloRejection.reason, failure.helloRejection.message ?? null]
+          .filter(Boolean)
+          .join(" — "),
+      });
+    }
+    if (failure.relayHealth) {
+      entries.push({
+        label: "Relay health probe",
+        value: [
+          failure.relayHealth.reachable ? "reachable" : "unreachable",
+          failure.relayHealth.status !== null && failure.relayHealth.status !== undefined
+            ? `status=${failure.relayHealth.status}`
+            : null,
+          failure.relayHealth.error ?? null,
+        ]
+          .filter(Boolean)
+          .join(" — "),
+      });
+    }
+  }
 
   const connectionRows = host.connections.map((connection, index) => {
     const probe = snapshot?.probeByConnectionId.get(connection.id) ?? null;
     const isActive = snapshot?.activeConnectionId === connection.id;
+    const probeFailure =
+      probe?.status === "unavailable"
+        ? (probe.failureInfo ??
+          (probe.failure
+            ? classifyConnectionFailure(
+                { message: probe.failure },
+                { connectionType: connection.type },
+              )
+            : null))
+        : null;
     return {
       label: `Connection ${index + 1}`,
       value: [
@@ -58,6 +124,9 @@ export function formatHostRuntimeSection(input: {
         isActive ? "active" : "inactive",
         probe ? `probe=${probe.status}` : "probe=unknown",
         probe?.status === "available" ? `latency=${Math.round(probe.latencyMs)}ms` : null,
+        probe?.status === "unavailable" && probe.failure
+          ? `failure=${probeFailure?.kind ?? "unknown"}, detail=${probe.failure}`
+          : null,
       ]
         .filter(Boolean)
         .join(", "),
@@ -101,18 +170,22 @@ export function describeConnectionKind(type: HostConnection["type"] | string): s
 }
 
 export function redactAppDiagnosticReport(report: string, hosts: HostProfile[]): string {
-  let redacted = report;
+  let redacted = report
+    .replace(/\bbyspace:\/\/\S+/gi, "byspace://[redacted]")
+    .replace(/(#(?:offer|connect)=)[^\s"']+/gi, "$1[redacted]")
+    .replace(/\b(?:preimage|grant)\.v1\.[^\s"']+/gi, "[redacted]")
+    .replace(/\brt-[a-z2-7]{20,}\b/gi, "rt-[redacted]")
+    .replace(/\bbyspace_inv_[A-Za-z0-9_-]+/g, "[redacted]");
   for (const value of collectSensitiveHostValues(hosts)) {
     redacted = redacted.split(value).join("[redacted]");
   }
   return redacted
-    .replace(/byspace:\/\/\S+/gi, "byspace://[redacted]")
     .replace(
-      /([?&](?:password|token|secret|key|publicKey|daemonPublicKeyB64)=)[^&\s"']+/gi,
+      /([?&](?:password|invite|token|secret|key|publicKey|daemonPublicKeyB64|route|routeId|routeSecret|preimage|grant)=)[^&\s"']+/gi,
       "$1[redacted]",
     )
     .replace(
-      /((?:password|token|secret|authorization|api[_-]?key|daemonPublicKeyB64|relayKey)\s*[:=]\s*)("[^"]+"|'[^']+'|[^\s,}]+)/gi,
+      /(["']?(?:password|invite|token|secret|authorization|api[_-]?key|daemonPublicKeyB64|relayKey|routeId|routeSecret|secretB64Url|preimage|grant|publicKey)["']?\s*[:=]\s*)("[^"]+"|'[^']+'|[^\s,}]+)/gi,
       "$1[redacted]",
     );
 }
@@ -134,6 +207,13 @@ function collectSensitiveHostValues(hosts: HostProfile[]): string[] {
         values.add(connection.host);
       } else if (connection.type === "routed") {
         values.add(connection.originServerId);
+      }
+      const record = connection as unknown as Record<string, unknown>;
+      for (const key of ["routeId", "routeSecret", "preimage", "grant", "secretB64Url"]) {
+        const value = record[key];
+        if (typeof value === "string" && value.trim().length > 0) {
+          values.add(value);
+        }
       }
     }
   }

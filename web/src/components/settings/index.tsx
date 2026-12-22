@@ -343,6 +343,7 @@ export function SettingsDetailHeader({
 
 export function SettingsCollapsibleRow({
   label,
+  labelAccessory,
   hint,
   summary,
   leading,
@@ -354,6 +355,7 @@ export function SettingsCollapsibleRow({
   testID,
 }: {
   label: string;
+  labelAccessory?: ReactNode;
   hint?: ReactNode;
   summary?: ReactNode;
   leading?: ReactNode;
@@ -386,7 +388,10 @@ export function SettingsCollapsibleRow({
           <div className="flex min-w-0 flex-row items-center gap-3">
             {leading}
             <div className="flex min-w-0 flex-col text-left">
-              <span className="truncate text-sm font-medium text-foreground">{label}</span>
+              <div className="flex min-w-0 flex-row items-center gap-2">
+                <span className="truncate text-sm font-medium text-foreground">{label}</span>
+                {labelAccessory}
+              </div>
               {hint ? <span className="truncate text-xs text-muted-foreground">{hint}</span> : null}
             </div>
           </div>
