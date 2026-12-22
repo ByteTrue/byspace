@@ -12,6 +12,7 @@ export const zhCN: TranslationResources = {
       copyLine: "复制行",
       dismiss: "关闭",
       retry: "重试",
+      save: "保存",
       search: "搜索",
       select: "选择",
       selectAll: "全选",

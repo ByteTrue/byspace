@@ -10,6 +10,7 @@ export const en = {
       copyLine: "Copy line",
       dismiss: "Dismiss",
       retry: "Retry",
+      save: "Save",
       search: "Search",
       select: "Select",
       selectAll: "Select all",
