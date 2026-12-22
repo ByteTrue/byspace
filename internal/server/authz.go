@@ -117,6 +117,8 @@ func (s *Server) relayAuthForget(sink frameSink) {
 	delete(s.relayAuthPending_, sink)
 	delete(s.relayPasswordAuthed, sink)
 	delete(s.sinkProducers, sink)
+	delete(s.sinkSourceIDs, sink)
+	delete(s.sinkPermissionCeilings, sink)
 	delete(s.sinkAgentIDs, sink)
 	s.mu.Unlock()
 }

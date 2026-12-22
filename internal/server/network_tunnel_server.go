@@ -20,7 +20,19 @@ func (s *Server) sendTunnelErrorAndClose(ctx context.Context, sink frameSink, co
 	_ = sink.Close(websocket.StatusCode(wsCloseAuthFailed), message)
 }
 
+func (s *Server) handleTunnelHelloForChannel(ctx context.Context, channel *hostLinkChannel, raw json.RawMessage) {
+	if channel == nil || channel.isClosed() {
+		return
+	}
+	ceiling := append([]string(nil), channel.parentPermissions...)
+	s.handleTunnelHelloWithCeiling(ctx, channel.virtualSink, raw, ceiling)
+}
+
 func (s *Server) handleTunnelHello(ctx context.Context, sink frameSink, raw json.RawMessage) {
+	s.handleTunnelHelloWithCeiling(ctx, sink, raw, nil)
+}
+
+func (s *Server) handleTunnelHelloWithCeiling(ctx context.Context, sink frameSink, raw json.RawMessage, admissionCeiling []string) {
 	if s.sinkAdmitted(sink) {
 		_ = sink.Close(websocket.StatusCode(wsCloseInvalidHello), "Invalid hello")
 		return
@@ -55,7 +67,8 @@ func (s *Server) handleTunnelHello(ctx context.Context, sink frameSink, raw json
 			return
 		}
 	}
-	if !accessContainsString(redeemed.Permissions, "workspace.write") {
+	if !accessContainsString(redeemed.Permissions, "workspace.write") ||
+		(admissionCeiling != nil && !accessContainsString(admissionCeiling, "workspace.write")) {
 		s.sendTunnelErrorAndClose(ctx, sink, "unauthorized", "Principal is not authorized to open network tunnels")
 		return
 	}
@@ -79,6 +92,14 @@ func (s *Server) handleTunnelHello(ctx context.Context, sink frameSink, raw json
 	// The tunnel owns this socket from here; pending hello deadlines and relay auth state no
 	// longer apply to it.
 	s.relayAuthResolved(sink)
+	session.sendReadyHandshake()
+	if session.isClosed() {
+		s.mu.Lock()
+		if s.tunnelSessions[sink] == session {
+			delete(s.tunnelSessions, sink)
+		}
+		s.mu.Unlock()
+	}
 }
 
 func (s *Server) handleNetworkTunnelCreateTicket(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -86,6 +107,13 @@ func (s *Server) handleNetworkTunnelCreateTicket(ctx context.Context, sink frame
 		RequestID string `json:"requestId"`
 	}
 	_ = json.Unmarshal(raw, &req)
+	if !s.authorizationForSink(sink).Has("workspace.write") {
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId": req.RequestID, "requestType": "network.tunnel.create_ticket.request",
+			"code": "access_denied", "error": "Session is not authorized for network.tunnel.create_ticket.request",
+		})
+		return
+	}
 	if s.networkTunnel == nil {
 		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 			"requestId": req.RequestID, "requestType": "network.tunnel.create_ticket.request",

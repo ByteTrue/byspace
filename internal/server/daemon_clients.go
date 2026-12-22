@@ -771,6 +771,9 @@ func (s *Server) dropSinkStateLocked(sink frameSink) {
 	delete(s.sinkAccountIDs, sink)
 	delete(s.sinkCredentialIDs, sink)
 	delete(s.sinkProvenDevices, sink)
+	delete(s.sinkProducers, sink)
+	delete(s.sinkSourceIDs, sink)
+	delete(s.sinkPermissionCeilings, sink)
 	delete(s.timelineViews, sink)
 	delete(s.connectionPresence, sink)
 	delete(s.sinkTransports, sink)
@@ -808,6 +811,10 @@ func (s *Server) evictClientSessionsMatching(
 		s.deleteClientSessionLocked(session)
 	}
 	s.mu.Unlock()
+	for _, sink := range targets {
+		s.revokeHostRoutesForSink(sink, "permission_denied", callerAuthorityChangedMessage)
+		s.revokeHostLinkChannelsForSink(sink, "Physical link authority or connection changed")
+	}
 	if s.networkTunnel != nil {
 		for _, sessionID := range revokedSessionIDs {
 			s.networkTunnel.revokeSession(sessionID)

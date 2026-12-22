@@ -141,7 +141,6 @@ func newNetworkTunnelSession(service *networkTunnelService, sink frameSink, para
 	session.connSendWindow = initialConn
 	session.connRecvWindow = initialConn
 	session.lastInbound.Store(time.Now().UnixNano())
-	session.sendReadyHandshake()
 	if !session.isClosed() && idleTimeout > 0 {
 		go session.idleLoop()
 	}
