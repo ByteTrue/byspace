@@ -9,7 +9,6 @@ import (
 	"io"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -99,13 +98,17 @@ func providerCatalogRuntimeCommand(id string, config map[string]any, piCommandOv
 }
 
 func providerBinaryIdentity(command string) string {
+	return providerBinaryIdentityEnv(command, nil)
+}
+
+func providerBinaryIdentityEnv(command string, env []string) string {
 	if command == "" {
 		return ""
 	}
 	if !strings.ContainsAny(command, `/\`) {
 		// Launch may skip an unusable earlier candidate. Fingerprint every candidate
 		// rather than running version probes while the catalog lock is held.
-		candidates := execres.Enumerate(command)
+		candidates := execres.EnumerateEnv(command, env)
 		if len(candidates) > 0 {
 			identities := make([]string, 0, len(candidates))
 			for _, candidate := range candidates {
@@ -116,23 +119,18 @@ func providerBinaryIdentity(command string) string {
 			return string(encoded)
 		}
 	}
-	resolved, err := exec.LookPath(command)
-	if err != nil {
-		if _, statErr := os.Stat(command); statErr == nil {
-			resolved = command
-		} else {
+	resolved := execres.LookupEnv(command, env)
+	if resolved == "" {
+		if _, statErr := os.Stat(command); statErr != nil {
 			return "missing:" + command
 		}
+		resolved = command
 	}
 	return providerBinaryFileIdentity(resolved)
 }
 
 func providerBinaryFileIdentity(path string) string {
-	info, err := os.Stat(path)
-	if err != nil {
-		return "unstatable:" + path
-	}
-	return fmt.Sprintf("%s:%d:%d", path, info.Size(), info.ModTime().UnixNano())
+	return execres.FileIdentity(path)
 }
 
 func (s *Server) loadProviderCatalogCache() {
@@ -217,6 +215,9 @@ func decodeProviderCatalogCacheEntries(entries []map[string]any) ([]map[string]a
 		}
 		raw, hasModes := entry["modes"]
 		if hasModes {
+			if raw == nil {
+				return nil, fmt.Errorf("provider catalog cache: modes is null")
+			}
 			modes, err := decodeProviderCatalogCacheModes(raw)
 			if err != nil {
 				return nil, err
@@ -229,9 +230,6 @@ func decodeProviderCatalogCacheEntries(entries []map[string]any) ([]map[string]a
 }
 
 func decodeProviderCatalogCacheModes(raw any) ([]providers.ModeDefinition, error) {
-	if raw == nil {
-		return nil, nil
-	}
 	encoded, err := json.Marshal(raw)
 	if err != nil {
 		return nil, err
@@ -272,40 +270,55 @@ func encodeProviderCatalogCacheEntries(entries []map[string]any) ([]map[string]a
 		for key, value := range entry {
 			clone[key] = value
 		}
-		if raw, ok := entry["modes"]; ok && raw != nil {
-			modes, err := catalogModesForCacheEncoding(raw)
+		if raw, ok := entry["modes"]; ok {
+			modes, known, err := catalogModesForCacheEncoding(raw)
 			if err != nil {
 				return nil, err
 			}
-			cached := make([]providerCatalogCacheMode, 0, len(modes))
-			for _, mode := range modes {
-				explicit := mode.UnattendedExplicit
-				cached = append(cached, providerCatalogCacheMode{
-					ID: mode.ID, Label: mode.Label, Description: mode.Description,
-					Icon: mode.Icon, ColorTier: mode.ColorTier, PermissionTier: mode.PermissionTier,
-					IsUnattended: mode.IsUnattended, UnattendedExplicit: &explicit,
-				})
+			if !known {
+				// Unknown modes must not be serialized as JSON null or as an
+				// explicit empty inventory; omitting the key reloads as unknown.
+				delete(clone, "modes")
+			} else {
+				cached := make([]providerCatalogCacheMode, 0, len(modes))
+				for _, mode := range modes {
+					explicit := mode.UnattendedExplicit
+					cached = append(cached, providerCatalogCacheMode{
+						ID: mode.ID, Label: mode.Label, Description: mode.Description,
+						Icon: mode.Icon, ColorTier: mode.ColorTier, PermissionTier: mode.PermissionTier,
+						IsUnattended: mode.IsUnattended, UnattendedExplicit: &explicit,
+					})
+				}
+				clone["modes"] = cached
 			}
-			clone["modes"] = cached
 		}
 		encoded = append(encoded, clone)
 	}
 	return encoded, nil
 }
 
-func catalogModesForCacheEncoding(raw any) ([]providers.ModeDefinition, error) {
+func catalogModesForCacheEncoding(raw any) ([]providers.ModeDefinition, bool, error) {
+	if raw == nil {
+		return nil, false, nil
+	}
 	if typed, ok := raw.([]providers.ModeDefinition); ok {
-		return append([]providers.ModeDefinition{}, typed...), nil
+		if typed == nil {
+			return nil, false, nil
+		}
+		return append([]providers.ModeDefinition{}, typed...), true, nil
 	}
 	data, err := json.Marshal(raw)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var modes []providers.ModeDefinition
 	if err := json.Unmarshal(data, &modes); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return modes, nil
+	if modes == nil {
+		return nil, false, nil
+	}
+	return modes, true, nil
 }
 
 // persistProviderCatalogCacheLocked snapshots only probed commits, never the static fallback.

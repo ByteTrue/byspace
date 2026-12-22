@@ -56,10 +56,7 @@ export async function writeIsolatedDaemonConfig(
   const existing: WorkerDaemonConfig & { daemon?: Record<string, unknown> } = existsSync(configPath)
     ? JSON.parse(await readFile(configPath, "utf8"))
     : {};
-  if (!options.mutableRelay && !options.daemonConfig) {
-    validateWorkerProviderCommands(existing);
-    return;
-  }
+  validateWorkerProviderCommands(existing);
   const endpoint =
     options.mutableRelay?.endpoint ??
     (process.env.E2E_RELAY_PORT ? `127.0.0.1:${process.env.E2E_RELAY_PORT}` : "127.0.0.1:9");
@@ -80,6 +77,9 @@ export async function writeIsolatedDaemonConfig(
           }
         : {}),
       ...options.daemonConfig,
+      // Options must not re-enable release feeds, including for real-provider fixtures.
+      providerUpdateChecks: false,
+      update: { autoCheck: false, autoDownload: false, idleAutoRestart: false },
     },
   });
 }

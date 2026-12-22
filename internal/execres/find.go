@@ -133,8 +133,8 @@ func Enumerate(name string) []string {
 	return EnumerateEnv(name, nil)
 }
 
-// EnumerateEnv finds candidates using the child's environment without running them.
-// A nil environment inherits the host; an explicit empty environment does not.
+// EnumerateEnv searches the resolved process environment without executing candidates.
+// Nil inherits the host environment; a non-nil empty slice does not.
 func EnumerateEnv(name string, env []string) []string {
 	if env == nil {
 		env = os.Environ()
@@ -282,7 +282,7 @@ func Lookup(name string) string {
 	return LookupEnv(name, nil)
 }
 
-// LookupEnv resolves a command against the child's environment without a version probe.
+// LookupEnv resolves a command against the environment the child will receive.
 func LookupEnv(name string, env []string) string {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
@@ -295,6 +295,57 @@ func LookupEnv(name string, env []string) string {
 		return candidates[0]
 	}
 	return ""
+}
+
+// ExistingFileIdentity returns a metadata-only identity for an existing file.
+// It never reads file contents or runs the program.
+func ExistingFileIdentity(path string) (string, bool) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", false
+	}
+	return fmt.Sprintf("%s:%d:%d", path, info.Size(), info.ModTime().UnixNano()), true
+}
+
+// FileIdentity returns a metadata-only identity for a resolved executable or wrapper.
+// It never reads file contents or runs the program.
+func FileIdentity(path string) string {
+	if identity, ok := ExistingFileIdentity(path); ok {
+		return identity
+	}
+	return "unstatable:" + path
+}
+
+// LaunchFileIdentities fingerprints the resolved executable and any existing wrapper
+// files named in its arguments, resolving relative arguments against the launch cwd.
+// It never reads file contents or runs the program.
+func LaunchFileIdentities(executable, cwd string, args []string) []string {
+	paths := make([]string, 0, len(args)+1)
+	if executable != "" {
+		paths = append(paths, executable)
+	}
+	for _, arg := range args {
+		if strings.TrimSpace(arg) == "" {
+			continue
+		}
+		path := arg
+		if !filepath.IsAbs(path) && cwd != "" {
+			path = filepath.Join(cwd, path)
+		}
+		paths = append(paths, path)
+	}
+	seen := make(map[string]bool, len(paths))
+	identities := make([]string, 0, len(paths))
+	for _, path := range paths {
+		if seen[path] {
+			continue
+		}
+		if identity, ok := ExistingFileIdentity(path); ok {
+			seen[path] = true
+			identities = append(identities, identity)
+		}
+	}
+	return identities
 }
 
 func environmentValue(env []string, key string) string {
@@ -316,13 +367,19 @@ func environmentValue(env []string, key string) string {
 // The daemon status report shows this next to each provider's path: "(--version failed)" is the
 // difference between "not installed" and "installed but broken", which need different fixes.
 func Version(ctx context.Context, executablePath string) (string, error) {
+	return VersionWithArgs(ctx, executablePath, nil, nil)
+}
+
+// VersionWithArgs probes the selected launcher with its command prefix and resolved environment.
+func VersionWithArgs(ctx context.Context, executablePath string, args, env []string) (string, error) {
 	if strings.TrimSpace(executablePath) == "" {
 		return "", fmt.Errorf("no executable")
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, ProbeTimeout)
 	defer cancel()
 
-	cmd := proc.CommandContext(probeCtx, executablePath, "--version")
+	cmd := proc.CommandContext(probeCtx, executablePath, append(append([]string(nil), args...), "--version")...)
+	cmd.Env = AppendStandardDirs(env)
 	var combined strings.Builder
 	cmd.Stdout = &combined
 	cmd.Stderr = &combined

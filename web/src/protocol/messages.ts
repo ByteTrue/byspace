@@ -1,4 +1,16 @@
 import { z } from "zod";
+import {
+  ProviderInstallationInspectRequestSchema,
+  ProviderInstallationCheckRequestSchema,
+  ProviderInstallationUpdateRequestSchema,
+  ProviderInstallationGetUpdateRequestSchema,
+  ProviderInstallationCancelUpdateRequestSchema,
+  ProviderInstallationInspectResponseSchema,
+  ProviderInstallationCheckResponseSchema,
+  ProviderInstallationUpdateResponseSchema,
+  ProviderInstallationGetUpdateResponseSchema,
+  ProviderInstallationCancelUpdateResponseSchema,
+} from "./provider-installation.js";
 import { TerminalActivitySchema } from "./terminal-activity.js";
 import { AGENT_LIFECYCLE_STATUSES } from "./agent-lifecycle.js";
 import { MAX_EXPLICIT_AGENT_TITLE_CHARS } from "./agent-title-limits.js";
@@ -1867,25 +1879,44 @@ export const ProviderUsageWindowSchema = z.object({
   durationSeconds: z.number().optional(),
 });
 
+export const ProviderUsageBalanceSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  unit: z.enum(["usd", "credits", "requests", "tokens"]),
+  used: z.number().optional(),
+  remaining: z.number().optional(),
+  limit: z.number().optional(),
+  resetsAt: z.string().optional(),
+});
+
 const ProviderAccountUsageReportSchema = z.object({
+  accountId: z.string().optional(),
+  accountLabel: z.string().optional(),
   agentId: z.string().optional(),
   providerId: z.string(),
   displayName: z.string(),
-  status: z.enum(["available", "unavailable", "error"]),
+  status: z.enum(["available", "unavailable", "error", "missing", "unsupported", "not_fetched"]),
   planLabel: z.string().nullable(),
   sourceLabel: z.string().nullable().optional(),
   fetchedAt: z.string().nullable().optional(),
   windows: z.array(ProviderUsageWindowSchema),
+  balances: z.array(ProviderUsageBalanceSchema).optional(),
   details: z.array(z.object({ id: z.string(), label: z.string(), value: z.string() })).optional(),
   error: z.string().nullable().optional(),
 });
 
 export const ProviderAccountUsageSchema = ProviderAccountUsageReportSchema.extend({
+  id: z.string(),
+  sourceId: z.string(),
+  hostId: z.string(),
+  refresh: z.enum(["manual", "observed", "unsupported"]),
   lastSuccessful: ProviderAccountUsageReportSchema.optional(),
 });
 
 export const ProviderUsageListRequestMessageSchema = z.object({
   type: z.literal("provider.usage.list.request"),
+  sourceId: z.string().optional(),
+  refresh: z.boolean().optional(),
   requestId: z.string(),
 });
 
@@ -3266,6 +3297,11 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   RefreshProvidersSnapshotRequestMessageSchema,
   ProviderDiagnosticRequestMessageSchema,
   ProviderUsageListRequestMessageSchema,
+  ProviderInstallationInspectRequestSchema,
+  ProviderInstallationCheckRequestSchema,
+  ProviderInstallationUpdateRequestSchema,
+  ProviderInstallationGetUpdateRequestSchema,
+  ProviderInstallationCancelUpdateRequestSchema,
   ResumeAgentRequestMessageSchema,
   ImportAgentRequestMessageSchema,
   RefreshAgentRequestMessageSchema,
@@ -6342,6 +6378,11 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   RefreshProvidersSnapshotResponseMessageSchema,
   ProviderDiagnosticResponseMessageSchema,
   ProviderUsageListResponseMessageSchema,
+  ProviderInstallationInspectResponseSchema,
+  ProviderInstallationCheckResponseSchema,
+  ProviderInstallationUpdateResponseSchema,
+  ProviderInstallationGetUpdateResponseSchema,
+  ProviderInstallationCancelUpdateResponseSchema,
   ListCommandsResponseSchema,
   ListTerminalsResponseSchema,
   TerminalsChangedSchema,

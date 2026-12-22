@@ -1,0 +1,105 @@
+[
+  {
+    "name": "key",
+    "source": "openrouter-host",
+    "meter": "key",
+    "region": "global",
+    "upstream": {
+      "data": {
+        "usage_daily": 0,
+        "usage_weekly": 1.25,
+        "usage_monthly": 5.5,
+        "label": "not-exported"
+      }
+    },
+    "report": {
+      "id": "usage:key:fixture-account",
+      "sourceId": "usage:key",
+      "hostId": "fixture-host",
+      "accountId": "fixture-account",
+      "accountLabel": "Work key",
+      "providerId": "openrouter-host",
+      "displayName": "Work key",
+      "refresh": "manual",
+      "status": "available",
+      "planLabel": null,
+      "windows": [],
+      "balances": [
+        { "id": "spend_daily", "label": "Spent today (UTC)", "unit": "usd", "used": 0 },
+        { "id": "spend_weekly", "label": "Spent this week (UTC)", "unit": "usd", "used": 1.25 },
+        { "id": "spend_monthly", "label": "Spent this month (UTC)", "unit": "usd", "used": 5.5 }
+      ]
+    }
+  },
+  {
+    "name": "credits",
+    "source": "openrouter-host",
+    "meter": "credits",
+    "region": "global",
+    "upstream": { "data": { "total_credits": 100.5, "total_usage": 25.75 } },
+    "report": {
+      "id": "usage:credits:fixture-account",
+      "sourceId": "usage:credits",
+      "hostId": "fixture-host",
+      "accountId": "fixture-account",
+      "accountLabel": "Work credits",
+      "providerId": "openrouter-host",
+      "displayName": "Work credits",
+      "refresh": "manual",
+      "status": "available",
+      "planLabel": null,
+      "windows": [],
+      "balances": [{ "id": "credits", "label": "Credits", "unit": "usd", "remaining": 74.75 }]
+    }
+  },
+  {
+    "name": "quota",
+    "source": "minimax",
+    "meter": "quota",
+    "region": "cn",
+    "upstream": {
+      "model_remains": [
+        {
+          "model_name": "general",
+          "current_interval_used_percent": "8%",
+          "current_interval_total_percent": "100%",
+          "current_interval_status": 1,
+          "end_time": 1796731215319,
+          "current_weekly_used_percent": "19%",
+          "current_weekly_total_percent": "100%",
+          "current_weekly_status": 1,
+          "weekly_end_time": 1797274352477
+        }
+      ],
+      "base_resp": { "status_code": 0 }
+    },
+    "report": {
+      "id": "usage:quota:fixture-account",
+      "sourceId": "usage:quota",
+      "hostId": "fixture-host",
+      "accountId": "fixture-account",
+      "accountLabel": "Work quota",
+      "providerId": "minimax",
+      "displayName": "Work quota",
+      "refresh": "manual",
+      "status": "available",
+      "planLabel": null,
+      "windows": [
+        {
+          "id": "interval_general",
+          "label": "general · Interval",
+          "usedPct": 8,
+          "durationSeconds": 18000,
+          "resetsAt": "2026-12-08T12:00:15.319Z"
+        },
+        {
+          "id": "weekly_general",
+          "label": "general · Weekly",
+          "usedPct": 19,
+          "durationSeconds": 604800,
+          "resetsAt": "2026-12-14T18:52:32.477Z"
+        }
+      ]
+    }
+  }
+]

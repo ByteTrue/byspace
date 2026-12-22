@@ -2,6 +2,7 @@ package providers
 
 import (
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,42 @@ func (s *CodexSession) AccountUsage() AccountUsage {
 		return report
 	}
 	return good
+}
+
+func (s *CodexSession) observeCodexAccountUsageLocked(raw any) {
+	report := codexAccountUsage(raw)
+	if report == nil {
+		s.accountUsageInvalid = true
+		return
+	}
+	data := raw.(map[string]any)
+	id, _ := data["limitId"].(string)
+	id = strings.TrimSpace(id)
+	if id == "codex" {
+		id = ""
+	}
+	if s.accountUsageBuckets == nil {
+		s.accountUsageBuckets = make(map[string]AccountUsage)
+	}
+	s.accountUsageBuckets[id] = *report
+	merged := *report
+	merged.Windows, merged.Balances = []AccountUsageWindow{}, nil
+	merged.Details = nil
+	if merged.PlanLabel == nil && s.lastAccountUsage != nil {
+		merged.PlanLabel = s.lastAccountUsage.PlanLabel
+	}
+	keys := make([]string, 0, len(s.accountUsageBuckets))
+	for key := range s.accountUsageBuckets {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		bucket := s.accountUsageBuckets[key]
+		merged.Windows = append(merged.Windows, bucket.Windows...)
+		merged.Balances = append(merged.Balances, bucket.Balances...)
+	}
+	s.lastAccountUsage = &merged
+	s.accountUsageInvalid = false
 }
 
 func codexUsageNumber(raw any) *float64 {
@@ -92,9 +129,9 @@ func codexAccountUsage(raw any) *AccountUsage {
 		}
 	}
 	if balance != nil {
-		report.Details = []AccountUsageDetail{{ID: "credits", Label: "Credits", Value: strconv.FormatFloat(*balance, 'f', -1, 64)}}
+		report.Balances = []AccountUsageBalance{{ID: prefix + "credits", Label: labelPrefix + "Credits", Remaining: balance, Unit: "credits"}}
 	}
-	if len(report.Windows) == 0 && len(report.Details) == 0 {
+	if len(report.Windows) == 0 && len(report.Balances) == 0 {
 		return nil
 	}
 	observed := time.Now().UTC().Format(time.RFC3339Nano)

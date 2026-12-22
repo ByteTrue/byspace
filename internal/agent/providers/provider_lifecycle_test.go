@@ -16,6 +16,10 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if os.Getenv("BYSPACE_CLAUDE_QUOTA_PEER") == "1" {
+		runClaudeQuotaPeer()
+		return
+	}
 	if os.Getenv("BYSPACE_MUSE_ADMISSION_PEER") == "1" {
 		runMuseAdmissionPeer()
 		return

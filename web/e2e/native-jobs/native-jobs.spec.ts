@@ -1,87 +1,81 @@
-import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { once } from "node:events";
 import { test, expect } from "@playwright/test";
 import { buildSeededHost } from "../support/helpers/daemon-registry";
+import {
+  OwnedFixtureProcess,
+  assertSafeArgv,
+  disposeNativeJobsFixture,
+  resolveFixtureFile,
+  waitForNativeJobsReady,
+  type NativeJobsFixture,
+} from "../support/helpers/native-jobs-fixture";
 import { buildHostAgentDetailRoute } from "../../src/utils/host-routes";
 
-interface Fixture {
-  url: string;
-  serverId: string;
-  agentId: string;
-  workspaceId: string;
-}
-let fixture: Fixture;
-let dir: string;
-let child: ChildProcess | undefined;
-let stopFile: string;
-let exited: Promise<unknown>;
-
-async function absoluteFile(name: string): Promise<string> {
-  const value = process.env[name];
-  if (!value || !path.isAbsolute(value) || !(await stat(value)).isFile()) {
-    throw new Error(`${name} must name an explicit absolute fixture file`);
-  }
-  return value;
-}
+let fixture: NativeJobsFixture;
+let fixtureProcess: OwnedFixtureProcess | undefined;
+let dir: string | undefined;
 
 test.beforeAll(async () => {
-  // Both files must be supplied by the person authorizing the browser run. No PATH
-  // provider discovery, current daemon probing, or automatic daemon/build startup.
-  const binary = await absoluteFile("BYSPACE_NATIVE_JOBS_TEST_BINARY");
-  const index = await absoluteFile("BYSPACE_NATIVE_JOBS_BROWSER_INDEX");
-  const assets = path.dirname(index);
-  if (path.basename(index) !== "index.html") throw new Error("Expected built web index.html");
-  dir = await mkdtemp(path.join(tmpdir(), "byspace-native-jobs-browser-"));
-  const readyFile = path.join(dir, "ready.json");
-  stopFile = path.join(dir, "stop");
-  const args = ["-test.run=^TestNativeJobsBrowserFixture$", "-test.parallel=1"];
-  if (args.some((arg) => !arg.trim())) throw new Error("Blank fixture argument");
-  child = spawn(binary, args, {
-    cwd: dir,
-    env: {
-      SystemRoot: process.env.SystemRoot,
-      HOME: dir,
-      USERPROFILE: dir,
-      APPDATA: dir,
-      LOCALAPPDATA: dir,
-      TEMP: dir,
-      TMP: dir,
-      GOMAXPROCS: "2",
-      BYSPACE_NATIVE_JOBS_BROWSER_ASSETS: assets,
-      BYSPACE_NATIVE_JOBS_BROWSER_READY: readyFile,
-      BYSPACE_NATIVE_JOBS_BROWSER_STOP: stopFile,
-    },
-    stdio: "pipe",
-  });
-  exited = once(child, "exit");
-  let output = "";
-  child.stdout?.on("data", (data: Buffer) => {
-    output += data.toString();
-  });
-  child.stderr?.on("data", (data: Buffer) => {
-    output += data.toString();
-  });
-  await expect
-    .poll(async () => {
-      if (child?.exitCode !== null) throw new Error(`Fixture exited: ${output}`);
-      try {
-        fixture = JSON.parse(await readFile(readyFile, "utf8")) as Fixture;
-        return true;
-      } catch {
-        return false;
-      }
-    })
-    .toBe(true);
-  if (new URL(fixture.url).hostname !== "127.0.0.1") throw new Error("Fixture must own loopback");
+  try {
+    // Both files must be supplied by the person authorizing the browser run. No PATH
+    // provider discovery, current daemon probing, or automatic daemon/build startup.
+    const binary = await resolveFixtureFile("BYSPACE_NATIVE_JOBS_TEST_BINARY", {
+      executable: true,
+    });
+    const index = await resolveFixtureFile("BYSPACE_NATIVE_JOBS_BROWSER_INDEX");
+    const assets = path.dirname(index);
+    if (path.basename(index) !== "index.html") throw new Error("Expected built web index.html");
+    const args = ["-test.run=^TestNativeJobsBrowserFixture$", "-test.parallel=1"];
+    assertSafeArgv([binary, ...args]);
+    dir = await mkdtemp(path.join(tmpdir(), "byspace-native-jobs-browser-"));
+    const readyFile = path.join(dir, "ready.json");
+    const stopFile = path.join(dir, "stop");
+    const child = spawn(binary, args, {
+      cwd: dir,
+      env: {
+        SystemRoot: process.env.SystemRoot,
+        HOME: dir,
+        USERPROFILE: dir,
+        APPDATA: dir,
+        LOCALAPPDATA: dir,
+        TEMP: dir,
+        TMP: dir,
+        GOMAXPROCS: "2",
+        BYSPACE_NATIVE_JOBS_BROWSER_ASSETS: assets,
+        BYSPACE_NATIVE_JOBS_BROWSER_READY: readyFile,
+        BYSPACE_NATIVE_JOBS_BROWSER_STOP: stopFile,
+      },
+      stdio: "pipe",
+    });
+    fixtureProcess = new OwnedFixtureProcess(child);
+    fixture = await waitForNativeJobsReady({ readyFile, process: fixtureProcess });
+  } catch (error) {
+    const owned = fixtureProcess;
+    const fixtureDir = dir;
+    fixtureProcess = undefined;
+    dir = undefined;
+    let cleanupFailure = "";
+    try {
+      await disposeNativeJobsFixture(owned, fixtureDir);
+    } catch (cleanupError) {
+      cleanupFailure = `\nFixture cleanup failed: ${
+        cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
+      }`;
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`${message}${cleanupFailure}`, { cause: error });
+  }
 });
 
 test.afterAll(async () => {
-  if (stopFile) await writeFile(stopFile, "stop");
-  if (child) await exited;
-  if (dir) await rm(dir, { recursive: true, force: true });
+  const owned = fixtureProcess;
+  const fixtureDir = dir;
+  fixtureProcess = undefined;
+  dir = undefined;
+  await disposeNativeJobsFixture(owned, fixtureDir);
 });
 
 test("native track preserves read-only jobs and exposes stop failure, retry and terminal refresh", async ({

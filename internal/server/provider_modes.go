@@ -106,6 +106,14 @@ func (s *Server) readyProviderModes(ctx context.Context, provider, cwd string) (
 }
 
 func (s *Server) resolveAgentMode(ctx context.Context, provider, cwd string, requested, callerID *string, unattended bool) (*string, error) {
+	// No mode was requested, no caller's mode can be inherited, and no unattended
+	// default is sought: the provider's default mode needs no mode discovery. This
+	// keeps create and launch validation from probing a dynamic catalog they do not
+	// consult; explicit modes, inheritance, profiles, and unattended schedules still
+	// resolve against the scoped inventory below.
+	if requested == nil && callerID == nil && !unattended {
+		return nil, nil
+	}
 	modes, err := s.readyProviderModes(ctx, provider, cwd)
 	if err != nil {
 		return nil, err
