@@ -141,9 +141,9 @@ const cases = [
     provider: "codex",
     first: "native-a",
     second: "native-b",
-    firstReply: "Native codex: model=native-a; effort=low; turn=1",
-    secondReply: "Native codex: model=native-b; effort=low; turn=2",
-    restoredReply: "Native codex: model=native-b; effort=low; turn=3",
+    firstReply: "Native codex: model=native-a; effort=low; speed=default; plan=default; turn=1",
+    secondReply: "Native codex: model=native-b; effort=low; speed=default; plan=default; turn=2",
+    restoredReply: "Native codex: model=native-b; effort=low; speed=default; plan=default; turn=3",
   },
   {
     provider: "pi",

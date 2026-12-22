@@ -26,6 +26,33 @@ func TestACPNegotiatedImageCapability(t *testing.T) {
 	}
 }
 
+func TestACPNegotiatedPersistenceAndHistoryCapabilities(t *testing.T) {
+	for _, tt := range []struct {
+		name                 string
+		capabilities         map[string]any
+		persistence, history bool
+	}{
+		{name: "unknown"},
+		{name: "disabled", capabilities: map[string]any{"loadSession": false}},
+		{name: "resume disabled", capabilities: map[string]any{"sessionCapabilities": map[string]any{"resume": false}}},
+		{name: "resume unknown", capabilities: map[string]any{"sessionCapabilities": map[string]any{"resume": nil}}},
+		{name: "resume malformed", capabilities: map[string]any{"sessionCapabilities": map[string]any{"resume": "yes"}}},
+		{name: "load malformed", capabilities: map[string]any{"loadSession": "yes"}},
+		{name: "list malformed", capabilities: map[string]any{"loadSession": true, "sessionCapabilities": map[string]any{"list": "yes"}}, persistence: true},
+		{name: "load", capabilities: map[string]any{"loadSession": true}, persistence: true},
+		{name: "resume", capabilities: map[string]any{"sessionCapabilities": map[string]any{"resume": map[string]any{}}}, persistence: true},
+		{name: "list without load", capabilities: map[string]any{"sessionCapabilities": map[string]any{"list": map[string]any{}}}},
+		{name: "list and load", capabilities: map[string]any{"loadSession": true, "sessionCapabilities": map[string]any{"list": map[string]any{}}}, persistence: true, history: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			caps := (&ACPSession{agentCapabilities: tt.capabilities}).Capabilities()
+			if caps.SupportsSessionPersistence != tt.persistence || caps.SupportsHistoryImport != tt.history {
+				t.Fatalf("capabilities = %#v, want persistence=%v history=%v", caps, tt.persistence, tt.history)
+			}
+		})
+	}
+}
+
 func TestACPPromptRejectsImagesBeforeStartingTurnWhenUnsupported(t *testing.T) {
 	s := &ACPSession{}
 	err := s.Prompt(context.Background(), "hello", []sdk.ImageContent{{Data: "image-data"}})

@@ -131,6 +131,61 @@ func applyFeatureControl(ctx context.Context, mp *managedPi, values map[string]a
 	return fmt.Errorf("%w: %s reads its feature toggles at launch", providers.ErrSettingNeedsRestart, mp.recordSnapshot().Provider)
 }
 
+// Persist explicit acknowledgements and safety downgrades, never inherited runtime defaults.
+// Existing raw feature preferences can be canonicalized against the native accepted view.
+func applyEffectiveFeatures(rec *store.AgentRecord, session providers.ManagedSession) {
+	source, ok := session.(interface {
+		EffectiveFeatureValues() map[string]any
+		FeaturePreferenceUpdates() map[string]any
+	})
+	if !ok {
+		return
+	}
+	if rec.Config == nil {
+		rec.Config = &store.AgentConfig{}
+	}
+	effective := source.EffectiveFeatureValues()
+	updates := source.FeaturePreferenceUpdates()
+	features := make(map[string]any, len(rec.Config.FeatureValues))
+	for key, value := range rec.Config.FeatureValues {
+		features[key] = value
+	}
+	for key := range features {
+		canonical := key
+		if key == "fast_mode" {
+			canonical = "service_tier"
+			delete(features, key)
+		}
+		if value, exists := effective[canonical]; exists {
+			features[canonical] = value
+		}
+	}
+	options := make(map[string]any, len(rec.Config.ProviderOptions))
+	for key, value := range rec.Config.ProviderOptions {
+		options[key] = value
+	}
+	for key, value := range updates {
+		_, optionOwns := options[key]
+		if key == "service_tier" {
+			if _, legacy := options["fast_mode"]; legacy {
+				optionOwns = true
+				delete(options, "fast_mode")
+			}
+			delete(features, "fast_mode")
+		}
+		if optionOwns {
+			options[key] = value
+		}
+		features[key] = value
+	}
+	if len(features) > 0 {
+		rec.Config.FeatureValues = features
+	}
+	if len(options) > 0 {
+		rec.Config.ProviderOptions = options
+	}
+}
+
 type agentControlConfig struct {
 	ModelID           *string        `json:"modelId"`
 	ModeID            *string        `json:"modeId"`
@@ -181,17 +236,6 @@ func (s *Server) applyAgentControls(ctx context.Context, mp *managedPi, config a
 		}
 	}
 	featureValues := config.FeatureValues
-	if config.ModelRequested && mp.recordSnapshot().Provider == "codex" {
-		if len(featureValues) > 0 {
-			filtered := make(map[string]any, len(featureValues))
-			for key, value := range featureValues {
-				if key != "service_tier" {
-					filtered[key] = value
-				}
-			}
-			featureValues = filtered
-		}
-	}
 	if applyErr == nil && len(featureValues) > 0 {
 		applyErr = applyFeatureControl(ctx, mp, featureValues)
 		featuresApplied = applyErr == nil
@@ -220,9 +264,6 @@ func (s *Server) applyAgentControls(ctx context.Context, mp *managedPi, config a
 		if modelApplied {
 			rec.Config.Model = config.ModelID
 		}
-		if modelApplied && rec.Provider == "codex" && rec.Config.FeatureValues != nil {
-			delete(rec.Config.FeatureValues, "service_tier")
-		}
 		if modeApplied {
 			rec.Config.ModeID = config.ModeID
 			rec.LastModeID = config.ModeID
@@ -245,6 +286,7 @@ func (s *Server) applyAgentControls(ctx context.Context, mp *managedPi, config a
 				rec.Config.FeatureValues[key] = value
 			}
 		}
+		applyEffectiveFeatures(rec, mp.session)
 		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	})
 	s.mu.Unlock()

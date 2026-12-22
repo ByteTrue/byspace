@@ -20,10 +20,10 @@ type codexModePreset struct {
 // codexModePresets maps every mode a client can send. `read-only` is not in the built-in mode list
 // but older clients and custom profiles still name it.
 var codexModePresets = map[string]codexModePreset{
-	"read-only":   {approvalPolicy: "on-request", sandbox: "read-only"},
-	"auto":        {approvalPolicy: "on-request", sandbox: "workspace-write"},
+	"read-only":   {approvalPolicy: "on-request", sandbox: "read-only", approvalsReviewer: "user"},
+	"auto":        {approvalPolicy: "on-request", sandbox: "workspace-write", approvalsReviewer: "user"},
 	"auto-review": {approvalPolicy: "on-request", sandbox: "workspace-write", approvalsReviewer: "auto_review"},
-	"full-access": {approvalPolicy: "never", sandbox: "danger-full-access"},
+	"full-access": {approvalPolicy: "never", sandbox: "danger-full-access", approvalsReviewer: "user"},
 }
 
 // codexSandboxPolicy renders Codex's per-turn sandbox object.
@@ -107,7 +107,7 @@ func codexTurnParams(st codexTurnState) map[string]any {
 			if _, pinned := st.ProviderOptions["approval_policy"]; !pinned {
 				params["approvalPolicy"] = preset.approvalPolicy
 			}
-			if preset.approvalsReviewer != "" {
+			if _, pinned := st.ProviderOptions["approvals_reviewer"]; !pinned {
 				params["approvalsReviewer"] = preset.approvalsReviewer
 			}
 		}
@@ -128,10 +128,11 @@ func codexTurnParams(st codexTurnState) map[string]any {
 	if thinking := strings.TrimSpace(st.Thinking); thinking != "" && thinking != "default" {
 		params["effort"] = thinking
 	}
-	if tier, ok := st.FeatureValues["service_tier"].(string); ok && tier != "" && tier != "default" {
+	// Normal is explicit even when no speed was selected, so a paid native default cannot fill it.
+	params["serviceTier"] = "default"
+	if tier, ok := st.FeatureValues["service_tier"].(string); ok && tier != "" {
 		params["serviceTier"] = tier
 	} else if fast, ok := st.FeatureValues["fast_mode"].(bool); ok && fast && CodexModelSupportsFastMode(st.Model) {
-		// Preserve old saved-session behavior while new controls send service_tier directly.
 		params["serviceTier"] = "fast"
 	}
 	planMode, _ := st.FeatureValues["plan_mode"].(bool)

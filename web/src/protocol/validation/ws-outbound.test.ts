@@ -60,6 +60,28 @@ async function compileInlineSchema(sourceSchema: string): Promise<GeneratedSchem
 }
 
 describe("WS outbound zod-aot validation", () => {
+  it("preserves mode privilege metadata in both validators", () => {
+    const response = (isUnattended: unknown) => ({
+      type: "session",
+      message: {
+        type: "list_provider_modes_response",
+        payload: {
+          requestId: "scoped-modes",
+          provider: "derived-claude",
+          fetchedAt: "2026-01-01T00:00:00Z",
+          modes: [{ id: "review", label: "Review", permissionTier: "planning", isUnattended }],
+        },
+      },
+    });
+    for (const schema of [WSOutboundMessageSchema, GeneratedWSOutboundMessageSchema]) {
+      expect(schema.safeParse(response(false))).toEqual({
+        success: true,
+        data: response(false),
+      });
+      expect(schema.safeParse(response("false")).success).toBe(false);
+    }
+  });
+
   it("preserves conditional image reads and validates byte-free hits in both validators", () => {
     const imageDigest = "a".repeat(64);
     const read = { cwd: "C:/work", path: "shot.png", mode: "file", requestId: "image" };

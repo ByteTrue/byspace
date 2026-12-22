@@ -17,7 +17,7 @@ func TestCatalogScopeFollowsResolvedProviderRuntime(t *testing.T) {
 	}{
 		{"claude", "", true}, {"codex", "", true}, {"pi", "", false}, {"opencode", "", false},
 		{"derived-codex", "codex", true}, {"derived-pi", "pi", false},
-		{"custom-acp", "acp", true}, {"hoplite", "acp", false},
+		{"custom-acp", "acp", false}, {"hoplite", "acp", false},
 	} {
 		t.Run(test.id, func(t *testing.T) {
 			spec := ResolveProviderSpecWithConfig(test.id, map[string]any{"extends": test.extends})

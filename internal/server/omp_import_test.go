@@ -49,7 +49,7 @@ func TestFetchRecentProviderSessionsDiscoversDerivedOMPProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	command := []string{executable, "-test.run=^TestStubFactoryPeer$", "--", "stub-factory", " argument with spaces "}
-	srv := newConfiguredFactoryTestServer(t, "omp", command, map[string]any{"BYSPACE_STUB_FACTORY_PEER": "1", "OMP_HOME": ompHome})
+	srv := newConfiguredFactoryTestServer(t, "omp", command, map[string]any{"BYSPACE_STUB_FACTORY_PEER": "1", "OMP_HOME": ompHome, "PI_CODING_AGENT_SESSION_DIR": ""})
 	srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{"derived-omp": map[string]any{"extends": "omp"}}})
 	req, _ := json.Marshal(map[string]any{"type": "fetch_recent_provider_sessions_request", "requestId": "omp-discovery", "providers": []string{"derived-omp"}, "cwd": cwd})
 	sink := &recordingSink{}
@@ -68,7 +68,7 @@ func TestFetchRecentProviderSessionsDiscoversDerivedOMPProvider(t *testing.T) {
 	if err := json.Unmarshal([]byte(sink.texts[len(sink.texts)-1]), &envelope); err != nil {
 		t.Fatal(err)
 	}
-	if len(envelope.Message.Payload.Entries) != 1 || envelope.Message.Payload.Entries[0]["providerId"] != "derived-omp" || envelope.Message.Payload.Entries[0]["providerHandleId"] != "native-session" || len(envelope.Message.Payload.Errors) != 0 {
+	if len(envelope.Message.Payload.Entries) != 1 || envelope.Message.Payload.Entries[0]["providerId"] != "derived-omp" || envelope.Message.Payload.Entries[0]["providerHandleId"] != path || len(envelope.Message.Payload.Errors) != 0 {
 		t.Fatalf("discovery response = %+v", envelope.Message.Payload)
 	}
 }
@@ -79,13 +79,17 @@ func TestImportOMPProviderRestoresNativeHistoryForDerivedID(t *testing.T) {
 	srv := newStubFactoryTestServer(t, "omp", "")
 	srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{"derived-omp": map[string]any{"extends": "omp"}}})
 	session := &ompImportHistoryStub{idleStubSession: &idleStubSession{}}
+	sessionPath := filepath.Join(t.TempDir(), "imported-omp.jsonl")
+	if err := os.WriteFile(sessionPath, []byte(`{"type":"session","version":3,"id":"native-session","cwd":`+string(mustJSONServer(t, cwd))+`}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
-		if cfg.Provider != "derived-omp" || cfg.SessionHandle != "native-session" {
+		if cfg.Provider != "derived-omp" || cfg.SessionHandle != sessionPath {
 			t.Fatalf("launch config=%+v", cfg)
 		}
 		return session, nil
 	}
-	req, _ := json.Marshal(map[string]any{"type": "import_agent_request", "requestId": "omp-import", "providerId": "derived-omp", "providerHandleId": "native-session", "cwd": cwd})
+	req, _ := json.Marshal(map[string]any{"type": "import_agent_request", "requestId": "omp-import", "providerId": "derived-omp", "providerHandleId": sessionPath, "cwd": cwd})
 	sink := &recordingSink{}
 	srv.handleImportAgent(context.Background(), sink, req)
 	if !session.loaded {
@@ -96,7 +100,7 @@ func TestImportOMPProviderRestoresNativeHistoryForDerivedID(t *testing.T) {
 		t.Fatalf("import response=%+v", payload)
 	}
 	record, err := srv.store.GetAgent(stringField(payload, "agentId"))
-	if err != nil || record == nil || record.Provider != "derived-omp" || record.Persistence == nil || record.Persistence.SessionID != "native-session" {
+	if err != nil || record == nil || record.Provider != "derived-omp" || record.Persistence == nil || record.Persistence.SessionID != "native-session" || record.Persistence.NativeHandle != sessionPath {
 		t.Fatalf("imported record=%+v err=%v", record, err)
 	}
 }

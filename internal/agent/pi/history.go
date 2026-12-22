@@ -60,13 +60,13 @@ func ResolveSessionsDir(explicit string) string {
 	// is checked first and outranks the global one: a repository that pins its own session directory
 	// did so on purpose. Without this the daemon listed the default directory and showed no sessions
 	// to a user who had moved them.
-	if agentDir != "" {
-		if configured := readConfiguredSessionDir(filepath.Join(agentDir, "settings.json")); configured != "" {
+	if cwd, err := os.Getwd(); err == nil {
+		if configured := readConfiguredSessionDir(filepath.Join(cwd, ".pi", "settings.json")); configured != "" {
 			return configured
 		}
 	}
-	if cwd, err := os.Getwd(); err == nil {
-		if configured := readConfiguredSessionDir(filepath.Join(cwd, ".pi", "settings.json")); configured != "" {
+	if agentDir != "" {
+		if configured := readConfiguredSessionDir(filepath.Join(agentDir, "settings.json")); configured != "" {
 			return configured
 		}
 	}

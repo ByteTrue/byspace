@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ByteTrue/byspace/internal/agent/mode"
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
@@ -78,10 +77,7 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 		return fmt.Errorf("provider %q is disabled", provider)
 	}
 	spec := providers.ResolveProviderSpecWithConfig(provider, override)
-	if cfg.ModeID != nil && !slices.ContainsFunc(spec.Modes, func(m providers.ModeDefinition) bool { return m.ID == *cfg.ModeID }) {
-		return fmt.Errorf("unsupported mode %q for provider %q", *cfg.ModeID, provider)
-	}
-	if _, err := agentmode.Resolve(s.agentModeInput(provider, cfg.ModeID, profileValue(caller))); err != nil {
+	if _, err := s.resolveAgentMode(ctx, provider, cwd, cfg.ModeID, profileValue(caller), false); err != nil {
 		return err
 	}
 	if cfg.Model == nil && cfg.ThinkingOptionID == nil && len(cfg.FeatureValues) == 0 {
@@ -115,11 +111,21 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 	if cfg.ThinkingOptionID != nil && !slices.ContainsFunc(chosen.ThinkingOptions, func(o sdk.ThinkingOption) bool { return o.ID == *cfg.ThinkingOptionID }) {
 		return fmt.Errorf("unsupported thinking option %q for %s/%s", *cfg.ThinkingOptionID, provider, chosen.ID)
 	}
+	if spec.Protocol == "codex-rpc" {
+		values, err := providers.NormalizeCodexFeatureValues(cfg.FeatureValues, *chosen)
+		if err != nil {
+			return err
+		}
+		cfg.FeatureValues = values
+	}
 	features := providers.ProviderFeaturesForModel(spec, provider, *chosen)
 	if provider == "copilot" || provider == "cursor" {
 		features = append(features, s.discoveredProviderCatalog(ctx, provider, cwd).Features...)
 	}
 	for key, value := range cfg.FeatureValues {
+		if spec.Protocol == "codex-rpc" && key == "service_tier" && value == "default" {
+			continue
+		}
 		if spec.Protocol == "mock-native" && key == "mockAssistantResponse" {
 			if _, ok := value.(string); ok {
 				continue

@@ -34,6 +34,10 @@ func recordWithEveryReferenceField() AgentRecord {
 			},
 			Env: map[string]string{"BYSPACE_HOME": "/tmp/home"},
 		},
+		CapabilitySnapshot: &sdk.CapabilitySnapshot{
+			AdapterKey: "observed", Capabilities: sdk.AgentCapabilities{CanSelectModel: true},
+			Modes: []sdk.ModeDefinition{{ID: "ask", Label: "Ask"}},
+		},
 		RuntimeInfo: &AgentRuntimeInfo{
 			Provider:  "pi",
 			SessionID: str("sess"),
@@ -76,6 +80,8 @@ func TestAgentRecordCloneIsDeep(t *testing.T) {
 	hub.Headers["H"] = "changed"
 	clone.Config.MCPServers["hub"] = hub
 	clone.Config.Env["BYSPACE_HOME"] = "changed"
+	clone.CapabilitySnapshot.Capabilities.CanSelectModel = false
+	clone.CapabilitySnapshot.Modes[0].ID = "changed"
 	*clone.RuntimeInfo.SessionID = "changed"
 	*clone.RuntimeInfo.Model = "changed"
 	*clone.RuntimeInfo.ModeID = "changed"
@@ -93,7 +99,7 @@ func TestAgentRecordCloneIsDeep(t *testing.T) {
 
 func TestAgentRecordCloneKeepsNilFieldsNil(t *testing.T) {
 	clone := AgentRecord{ID: "agt_1"}.Clone()
-	if clone.Labels != nil || clone.Config != nil || clone.RuntimeInfo != nil || clone.Persistence != nil || clone.Title != nil {
+	if clone.Labels != nil || clone.Config != nil || clone.RuntimeInfo != nil || clone.Persistence != nil || clone.Title != nil || clone.CapabilitySnapshot != nil {
 		t.Fatalf("clone allocated fields the original left nil: %+v", clone)
 	}
 }

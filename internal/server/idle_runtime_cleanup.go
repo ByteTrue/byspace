@@ -464,6 +464,10 @@ func (s *Server) collectIdleRuntime(mp *managedPi, revalidate func() bool) bool 
 		}
 	}
 
+	if err := s.syncPiPersistenceChecked(mp); err != nil {
+		slog.Warn("idle runtime cleanup: keeping runtime whose state could not be saved", "agent", agentID, "err", err)
+		return false
+	}
 	s.mu.Lock()
 	if !s.idleRuntimeEligibleLocked(mp) || !s.idleRuntimePersistenceMatchesLocked(mp) {
 		s.mu.Unlock()

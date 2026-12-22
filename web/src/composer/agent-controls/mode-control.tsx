@@ -223,6 +223,7 @@ export function useLiveAgentModeControl({
         provider: agent.provider,
         cwd: agent.cwd,
         currentModeId: agent.currentModeId,
+        supportsDynamicModes: agent.capabilities.supportsDynamicModes,
       };
     }),
   );
@@ -243,7 +244,7 @@ export function useLiveAgentModeControl({
 
   const handleSelectMode = useCallback(
     (modeId: string) => {
-      if (!connection || !slice?.provider) return;
+      if (!connection || !slice?.provider || !slice.supportsDynamicModes) return;
       void updatePreferences((current) =>
         mergeProviderPreferences({
           preferences: current,
@@ -261,11 +262,11 @@ export function useLiveAgentModeControl({
           toast.error(toErrorMessage(error));
         });
     },
-    [agentId, connection, slice?.provider, toast, updatePreferences],
+    [agentId, connection, slice?.provider, slice?.supportsDynamicModes, toast, updatePreferences],
   );
 
   return useMemo(() => {
-    if (!slice || availableModes.length === 0) return null;
+    if (!slice?.supportsDynamicModes || availableModes.length === 0) return null;
     return {
       provider: slice.provider,
       providerDefinitions,

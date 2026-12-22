@@ -150,7 +150,7 @@ func TestListCodexSessionsExcludesSubagentThreads(t *testing.T) {
 	)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	sessions, err := ListCodexSessions(ctx, wrapper, workDir, env, 20)
+	sessions, err := ListCodexSessions(ctx, LaunchConfig{Provider: "codex", CommandOverride: wrapper, Cwd: workDir, Env: env}, 20)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -654,7 +654,7 @@ func (s *OpenCodeSession) ArchiveNative(ctx context.Context, archived bool) erro
 }
 
 func (s *OpenCodeSession) Capabilities() sdk.AgentCapabilities {
-	return sdk.AgentCapabilities{SupportsStreaming: true, SupportsSessionPersistence: true, SupportsMcpServers: true, SupportsReasoningStream: true, SupportsToolInvocations: true, CanCancel: true, CanSelectModel: true, CanSelectThinking: true, SupportsImages: true, SupportsAttachments: true, SupportsNativeArchive: true, SupportsHistoryImport: true, SupportsNativeSubagents: true}
+	return capabilitiesForProtocol("opencode-http")
 }
 
 func (s *OpenCodeSession) GetState(ctx context.Context) (*sdk.SessionState, error) {

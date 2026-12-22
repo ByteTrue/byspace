@@ -120,9 +120,41 @@ func claudeResumeID(handle string) string {
 // only way the daemon's settings reach Claude, and a dropped flag is invisible at runtime — the
 // agent simply runs with Claude's defaults.
 func claudeLaunchArgs(cfg LaunchConfig) []string {
+	args, _ := buildClaudeLaunchArgs(cfg)
+	return args
+}
+
+func buildClaudeLaunchArgs(cfg LaunchConfig) ([]string, error) {
+	provider := cfg.Provider
+	if strings.TrimSpace(provider) == "" {
+		provider = "claude"
+	}
+	extraArgs, extraSettingsPath, hasExtraSettings, err := parseClaudeExtraArgs(provider, cfg.ProviderOptions["extraArgs"])
+	if err != nil {
+		return nil, err
+	}
+	var extraSettings map[string]any
+	if hasExtraSettings {
+		extraSettings, err = readClaudeExtraSettings(provider, extraSettingsPath, cfg.Cwd)
+		if err != nil {
+			return nil, err
+		}
+	}
+	for _, arg := range extraArgs {
+		switch normalizeClaudeExtraFlag(arg.name) {
+		case "model":
+			if cfg.Model != "" && cfg.Model != "default" {
+				return nil, fmt.Errorf("provider %q option extraArgs.model conflicts with the host-selected model", provider)
+			}
+		case "effort":
+			if claudeEffortArg(cfg.ThinkingOptionID) != "" {
+				return nil, fmt.Errorf("provider %q option extraArgs.effort conflicts with the host-selected thinking level", provider)
+			}
+		}
+	}
 	command, err := configCommandArgv(cfg.ProviderConfig)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	args := append([]string(nil), command[min(1, len(command)):]...)
 	args = append(args,
@@ -164,20 +196,9 @@ func claudeLaunchArgs(cfg LaunchConfig) []string {
 	}
 	// Fast mode and independent Ultracode are CLI settings, not launch flags.
 	settings := map[string]any{}
-	if fast, _ := cfg.FeatureValues["fast_mode"].(bool); fast && ClaudeModelSupportsFastMode(cfg.Model) {
-		settings["fastMode"] = true
-	}
-	independentUltracode, _ := cfg.ProviderOptions["independentUltracode"].(bool)
-	ultracode, hasUltracode := cfg.FeatureValues["ultracode"].(bool)
-	if configured, ok := cfg.ProviderOptions["ultracode"].(bool); ok {
-		ultracode, hasUltracode = configured, true
-	}
-	legacyUltracode := cfg.ThinkingOptionID == claudeUltraCodeThinkingOptionID
-	if ClaudeModelSupportsUltracode(cfg.Model) {
-		if independentUltracode && hasUltracode {
-			settings["ultracode"] = ultracode
-		} else if legacyUltracode {
-			settings["ultracode"] = true
+	if extraSettings != nil {
+		for key, value := range extraSettings {
+			settings[key] = value
 		}
 	}
 	// Per-agent provider options (config.options) reach the CLI two ways: tool rules and extra
@@ -209,17 +230,37 @@ func claudeLaunchArgs(cfg LaunchConfig) []string {
 	if sandbox, ok := opts["sandbox"].(map[string]any); ok && len(sandbox) > 0 {
 		settings["sandbox"] = sandbox
 	}
+	if fast, present := launchFeatureValue(cfg, "fast_mode"); present && ClaudeModelSupportsFastMode(cfg.Model) {
+		settings["fastMode"] = fast == true
+	}
+	independentUltracode, _ := cfg.ProviderOptions["independentUltracode"].(bool)
+	ultracode, present := launchFeatureValue(cfg, "ultracode")
+	if ClaudeModelSupportsUltracode(cfg.Model) {
+		if independentUltracode && present {
+			settings["ultracode"] = ultracode == true
+		} else if cfg.ThinkingOptionID == claudeUltraCodeThinkingOptionID {
+			settings["ultracode"] = true
+		}
+	}
+	args = append(args, claudeExtraArgv(extraArgs)...)
 	if len(settings) > 0 {
 		if encoded, err := json.Marshal(settings); err == nil {
 			args = append(args, "--settings", string(encoded))
 		}
 	}
-	return args
+	return args, nil
 }
 
 // optionStringList reads a string-array option, tolerating the JSON shapes a config file or a client
 // patch can produce ([]any or []string), dropping blanks.
 func optionStringList(raw any) []string {
+	if values, ok := raw.([]string); ok {
+		items := make([]any, len(values))
+		for i, value := range values {
+			items[i] = value
+		}
+		raw = items
+	}
 	items, _ := raw.([]any)
 	out := make([]string, 0, len(items))
 	for _, item := range items {
@@ -248,14 +289,7 @@ func appendUniqueStrings(base, extra []string) []string {
 // providerDisallowedTools reads the deny rules from a provider config entry, tolerating the JSON
 // shapes a config file or a client patch can produce ([]any or []string).
 func providerDisallowedTools(providerConfig map[string]any) []string {
-	raw, _ := providerConfig["disallowedTools"].([]any)
-	rules := make([]string, 0, len(raw))
-	for _, item := range raw {
-		if rule, ok := item.(string); ok && strings.TrimSpace(rule) != "" {
-			rules = append(rules, rule)
-		}
-	}
-	return rules
+	return optionStringList(providerConfig["disallowedTools"])
 }
 
 // StartClaudeSession launches a Claude Code stream-json subprocess.
@@ -268,8 +302,14 @@ func StartClaudeSession(cfg LaunchConfig, cmdOverride string) (*ClaudeSession, e
 		bin = "claude"
 	}
 	cfg.Env = launchEnvironment(cfg)
-	args := claudeLaunchArgs(cfg)
-	command, _ := configCommandArgv(cfg.ProviderConfig)
+	args, err := buildClaudeLaunchArgs(cfg)
+	if err != nil {
+		return nil, err
+	}
+	command, err := configCommandArgv(cfg.ProviderConfig)
+	if err != nil {
+		return nil, err
+	}
 	version := probeClaudeCodeVersion(context.Background(), bin, command[min(1, len(command)):], cfg.Cwd, cfg.Env)
 	if claudeCodeVersionAtLeast(version, "2.1.284") {
 		options := make(map[string]any, len(cfg.ProviderOptions)+1)
@@ -278,7 +318,10 @@ func StartClaudeSession(cfg LaunchConfig, cmdOverride string) (*ClaudeSession, e
 		}
 		options["independentUltracode"] = true
 		cfg.ProviderOptions = options
-		args = claudeLaunchArgs(cfg)
+		args, err = buildClaudeLaunchArgs(cfg)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	proc, err := jsonl.Start(jsonl.LaunchConfig{
@@ -1914,9 +1957,13 @@ func (s *ClaudeSession) prepareClaudeConversationRewind(ctx context.Context, mes
 	} else {
 		launch.SessionHandle = ""
 	}
+	args, err := buildClaudeLaunchArgs(launch)
+	if err != nil {
+		return nil, err
+	}
 	proc, err := jsonl.Start(jsonl.LaunchConfig{
 		Command: command,
-		Args:    claudeLaunchArgs(launch),
+		Args:    args,
 		Cwd:     launch.Cwd,
 		Env: append(append([]string{}, launch.Env...),
 			"CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=true",

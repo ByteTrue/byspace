@@ -58,6 +58,7 @@ describe("normalizeModelId", () => {
 describe("selectAgentControlsSlice", () => {
   it("projects live thinking separately from the configured level", () => {
     const slice = selectAgentControlsSlice({
+      capabilities: { canSelectModel: false, canSelectThinking: true },
       provider: "codex",
       cwd: "/workspace",
       model: "a",
@@ -71,6 +72,8 @@ describe("selectAgentControlsSlice", () => {
     });
 
     expect(slice).toEqual({
+      canSelectModel: false,
+      canSelectThinking: true,
       provider: "codex",
       cwd: "/workspace",
       runtimeModelId: "a",
@@ -89,6 +92,7 @@ describe("selectAgentControlsSlice", () => {
   ])("preserves configured values when live values are absent: $runtimeInfo", ({ runtimeInfo }) => {
     expect(
       selectAgentControlsSlice({
+        capabilities: { canSelectModel: false, canSelectThinking: false },
         provider: "codex",
         cwd: "/workspace",
         model: "a",
@@ -96,6 +100,8 @@ describe("selectAgentControlsSlice", () => {
         runtimeInfo,
       }),
     ).toEqual({
+      canSelectModel: false,
+      canSelectThinking: false,
       provider: "codex",
       cwd: "/workspace",
       runtimeModelId: null,

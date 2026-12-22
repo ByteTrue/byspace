@@ -127,9 +127,7 @@ func (s *Server) handleSetAgentModel(ctx context.Context, sink frameSink, raw js
 		if normalizedControl(req.ModelID) == nil {
 			rec.Config.Model = nil
 		}
-		if rec.Provider == "codex" && rec.Config.FeatureValues != nil {
-			delete(rec.Config.FeatureValues, "service_tier")
-		}
+		applyEffectiveFeatures(rec, mp.session)
 		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	})
 	s.mu.Unlock()
@@ -416,6 +414,9 @@ func (s *Server) archiveAgentByID(ctx context.Context, agentID, requestID string
 	s.mu.Lock()
 	mp := s.agents[agentID]
 	s.mu.Unlock()
+	if mp != nil && mp.session != nil {
+		s.syncPiPersistence(mp)
+	}
 	if err := s.archiveAgentTreeNative(ctx, agentID); err != nil {
 		return err
 	}
@@ -624,8 +625,11 @@ func (s *Server) listDraftCommands(ctx context.Context, draft map[string]any) ([
 		return []sdk.SlashCommand{}, nil
 	}
 
-	providerOptions := draftMap(draft, "providerOptions")
 	providerConfig := s.providerConfigFor(provider)
+	providerOptions, err := providers.EffectiveProviderOptions(provider, providerConfig, draftMap(draft, "providerOptions"))
+	if err != nil {
+		return []sdk.SlashCommand{}, err.Error()
+	}
 	spec := providers.ResolveProviderSpecWithConfig(provider, providerConfig)
 	modelProvider, modelID, err := spec.ResolveModelIdentity(model, providerOptions)
 	if err != nil {
@@ -637,7 +641,7 @@ func (s *Server) listDraftCommands(ctx context.Context, draft map[string]any) ([
 		Cwd:              cwd,
 		Model:            modelID,
 		ModelProvider:    modelProvider,
-		ProviderOptions:  providerOptions,
+		ProviderOptions:  draftMap(draft, "providerOptions"),
 		ModeID:           draftString(draft, "modeId"),
 		ThinkingOptionID: draftString(draft, "thinkingOptionId"),
 		// The provider entry's env carries its API keys and base URLs, so a draft can list commands

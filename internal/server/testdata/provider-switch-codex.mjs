@@ -20,6 +20,20 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return result({ thread });
   }
   if (method === "thread/read") return result({ thread });
+  if (method === "model/list")
+    return result({
+      data: [
+        {
+          id: "gpt-5.4",
+          displayName: "Controlled Codex",
+          isDefault: true,
+          defaultReasoningEffort: "low",
+          supportedReasoningEfforts: [{ reasoningEffort: "low", description: "Low" }],
+          serviceTiers: [],
+        },
+      ],
+      nextCursor: null,
+    });
   if (method === "collaborationMode/list") return result({ data: [] });
   if (method === "turn/start") {
     function admit() {

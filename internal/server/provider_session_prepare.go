@@ -40,7 +40,11 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 	if sessionPath != "" && spec.Protocol == "acp" && rec.Provider != "agy" && rec.Provider != "antigravity" {
 		model, modeID, thinking = "", "", ""
 	}
-	modelProvider, modelID, modelErr := spec.ResolveModelIdentity(model, providerOptionsOf(rec))
+	providerOptions, optionsErr := providers.EffectiveProviderOptions(rec.Provider, providerConfig, providerOptionsOf(rec))
+	if optionsErr != nil {
+		return nil, rec, optionsErr
+	}
+	modelProvider, modelID, modelErr := spec.ResolveModelIdentity(model, providerOptions)
 	if modelErr != nil {
 		return nil, rec, modelErr
 	}
@@ -61,6 +65,12 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 	if s.startProviderSession == nil {
 		return nil, rec, errors.New("server was built without a provider launch seam")
 	}
+	launchCapabilityKey, err := s.capabilityAdapterKey(rec, providerConfig, providerEnv)
+	if err != nil {
+		return nil, rec, err
+	}
+	// A cloned target must never carry the source provider's observation into its load.
+	rec.CapabilitySnapshot = nil
 	var handoff, systemPrompt string
 	systemPrompt = s.systemPromptFor(rec)
 	if rec.ProviderHistory != nil && rec.ProviderHistory.ContextPending {
@@ -118,6 +128,7 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 		return nil, rec, stateErr
 	}
 	applyACPSelection(&rec, state)
+	applyEffectiveFeatures(&rec, sess)
 	if rec.Persistence != nil && hasNativePersistenceIdentity(sess) && !nativePersistenceMatches(sess, rec) {
 		_ = sess.Close()
 		return nil, rec, errors.New("restored native session does not match persisted identity")
@@ -128,5 +139,8 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 		sess.SeedTimeline(restored)
 		rec.ProviderHistory.Snapshot = restored
 	}
+	// A resumed runtime replaces the prior observation only after its native identity is verified.
+	observedCapabilities := s.capabilitySnapshot(rec, providerConfig, sess, launchCapabilityKey)
+	rec.CapabilitySnapshot = &observedCapabilities
 	return sess, rec, nil
 }

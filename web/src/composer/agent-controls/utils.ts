@@ -206,13 +206,17 @@ function resolveThinkingDisplay(
 }
 
 export function selectAgentControlsSlice(
-  agent: Pick<
-    Agent,
-    "provider" | "cwd" | "runtimeInfo" | "model" | "features" | "thinkingOptionId" | "lastUsage"
-  > | null,
+  agent:
+    | (Pick<
+        Agent,
+        "provider" | "cwd" | "runtimeInfo" | "model" | "features" | "thinkingOptionId" | "lastUsage"
+      > & { capabilities: Pick<Agent["capabilities"], "canSelectModel" | "canSelectThinking"> })
+    | null,
 ) {
   if (!agent) return null;
   return {
+    canSelectModel: agent.capabilities.canSelectModel === true,
+    canSelectThinking: agent.capabilities.canSelectThinking === true,
     provider: agent.provider,
     cwd: agent.cwd,
     runtimeModelId: agent.runtimeInfo?.model ?? null,

@@ -461,7 +461,7 @@ func (s *Server) listNativeProviderSessions(ctx context.Context, provider, cwd s
 		}
 		return providers.ListClaudeSessions(root, cwd, limit)
 	case "codex-rpc":
-		return providers.ListCodexSessions(ctx, command, cwd, cfg.Env, limit, args...)
+		return providers.ListCodexSessions(ctx, cfg, limit)
 	case "opencode-http":
 		return providers.ListOpenCodeSessions(ctx, cfg, command, cwd, limit, args...)
 	case "msp":
@@ -637,6 +637,62 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		}
 		if entries, loadErr := pi.LoadTimelineFromJSONL(sessionFile); loadErr == nil {
 			history = entries
+		}
+	} else if spec.Protocol == "omp-rpc" {
+		importCfg := providers.LaunchConfig{Provider: provider, ProviderConfig: s.providerConfigFor(provider), Cwd: strings.TrimSpace(req.Cwd), Env: s.agentEnv(store.AgentRecord{Provider: provider}), HomeDir: s.homeDir}
+		desc, resolveErr := providers.ResolveOMPImportSession(importCfg, strings.TrimSpace(req.ProviderHandleID))
+		if resolveErr == nil {
+			cwd := strings.TrimSpace(req.Cwd)
+			if cwd == "" {
+				cwd = strings.TrimSpace(desc.Cwd)
+			}
+			if cwd == "" {
+				failImport("an import needs the working directory of the session")
+				return
+			}
+			_, ws, err := s.ensureWorkspaceForCwd(cwd)
+			if err != nil {
+				failImport(err.Error())
+				return
+			}
+			now := time.Now().UTC().Format(time.RFC3339Nano)
+			updated := strings.TrimSpace(desc.LastActivityAt)
+			if updated == "" {
+				updated = now
+			}
+			sessionID := strings.TrimSpace(desc.SessionID)
+			if sessionID == "" {
+				sessionID = strings.TrimSpace(req.ProviderHandleID)
+			}
+			var title *string
+			if value := strings.TrimSpace(desc.Title); value != "" {
+				title = &value
+			}
+			rec = store.AgentRecord{
+				ID:          newAgentID(),
+				Provider:    provider,
+				Cwd:         cwd,
+				WorkspaceID: ws.WorkspaceID,
+				CreatedAt:   now,
+				UpdatedAt:   updated,
+				Title:       title,
+				Labels:      importLabels(req.Labels),
+				LastStatus:  "idle",
+				Persistence: &store.AgentPersistenceHandle{
+					Provider:     provider,
+					SessionID:    sessionID,
+					NativeHandle: desc.ProviderHandleID,
+				},
+			}
+		} else {
+			imported, err := s.importProviderTranscript(provider, strings.TrimSpace(req.ProviderHandleID), strings.TrimSpace(req.Cwd))
+			if err != nil {
+				failImport(importFailureMessage(provider, err))
+				return
+			}
+			rec = imported.record
+			rec.Labels = importLabels(req.Labels)
+			history = imported.history
 		}
 	} else {
 		imported, err := s.importProviderTranscript(provider, strings.TrimSpace(req.ProviderHandleID), strings.TrimSpace(req.Cwd))
