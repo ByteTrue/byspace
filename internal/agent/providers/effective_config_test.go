@@ -56,6 +56,10 @@ func TestEffectiveProviderConfigsInheritOnlyLaunchSettings(t *testing.T) {
 		"extends": "claude", "label": "Derived", "command": []any{"fixture-base", "base-arg"},
 		"env":      map[string]any{"BASE": "base", "ORDER": "derived", "DERIVED": "derived"},
 		"unsetEnv": []any{"AMBIENT"}, "disallowedTools": []any{"WebSearch", "WebFetch"},
+		"options": map[string]any{"permissionMode": "bypassPermissions"},
+	}
+	if _, err := EffectiveProviderOptions("fixture-derived", effective["fixture-derived"].(map[string]any), nil); err == nil {
+		t.Fatal("inherited options must not bypass host-owned permission mode")
 	}
 	if !reflect.DeepEqual(effective["fixture-derived"], want) {
 		t.Fatalf("effective derived config = %#v, want %#v", effective["fixture-derived"], want)

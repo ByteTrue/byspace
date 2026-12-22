@@ -1,4 +1,6 @@
 // Native wire peers derived from the pinned a657c855 provider contracts. No SDK or account access.
+// Imported from #279 ca5472009; Codex tier cases extend that controlled native peer.
+import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const provider = process.argv[2];
@@ -11,7 +13,7 @@ function send(message) {
   process.stdout.write(`${JSON.stringify(message)}\n`);
 }
 if (args.includes("--version")) {
-  const version = provider === "opencode" ? "2.5.1" : "0.127.0";
+  const version = provider === "opencode" ? "2.5.1" : "0.156.0";
   process.stdout.write(provider === "claude" ? "2.1.284 (Claude Code)\n" : `${version}\n`);
   process.exit(0);
 }
@@ -20,7 +22,7 @@ let mode = flag("--permission-mode", "default");
 let thinking = flag("--thinking", "medium");
 const sessionId = flag("--resume", flag("--session", `native-${provider}-${process.pid}`));
 let turn = 0;
-const models = ["native-a", "native-b"].map((id) => ({
+const models = ["native-a", "native-b", "native-slow"].map((id) => ({
   id,
   provider: "owned",
   name: id,
@@ -35,6 +37,10 @@ const models = ["native-a", "native-b"].map((id) => ({
     { reasoningEffort: "high", description: "High" },
   ],
   defaultReasoningEffort: "low",
+  serviceTiers:
+    id === "native-slow"
+      ? []
+      : [{ id: "priority", name: "Fast", description: "Faster processing" }],
 }));
 if (provider === "claude") {
   send({
@@ -92,9 +98,20 @@ for await (const line of createInterface({ input: process.stdin })) {
       num_turns: 1,
     });
   } else if (provider === "codex") {
+    if (process.env.CODEX_CONTROL_CAPTURE) {
+      appendFileSync(process.env.CODEX_CONTROL_CAPTURE, `${JSON.stringify(request)}\n`);
+    }
     let result = {};
+    if (request.method === "initialize")
+      result = { userAgent: `codex-cli/${process.env.CODEX_CONTROL_VERSION || "0.156.0"}` };
     if (request.method === "model/list") result = { data: models, nextCursor: null };
-    if (request.method === "collaborationMode/list") result = { data: [] };
+    if (request.method === "collaborationMode/list")
+      result = {
+        data: [
+          { name: "Code", mode: "default", model: "native-a" },
+          { name: "Plan", mode: "plan", model: "native-a" },
+        ],
+      };
     if (request.method === "thread/start" || request.method === "thread/resume")
       result = { thread: { id: sessionId, turns: [] } };
     if (request.method === "turn/start") result = { turn: { id: `turn-${++turn}` } };
@@ -110,7 +127,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       item: {
         id: `message-${turn}`,
         type: "agentMessage",
-        text: `Native codex: model=${model}; effort=${request.params.effort}; turn=${turn}`,
+        text: `Native codex: model=${model}; effort=${request.params.effort}; speed=${request.params.serviceTier}; plan=${request.params.collaborationMode?.mode}; turn=${turn}`,
       },
     });
     notify("turn/completed", { turn: { id: turnId, status: "completed" } });

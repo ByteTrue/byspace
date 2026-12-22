@@ -9,6 +9,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/execres"
 	"github.com/ByteTrue/byspace/internal/proc"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"slices"
@@ -48,9 +49,12 @@ type CodexSession struct {
 	modelProvider            string
 	thinking                 string
 	modeID                   string
+	featurePreferenceUpdates map[string]any
 	featureValues            map[string]any
 	providerOptions          map[string]any
+	controlModels            []sdk.CatalogModel
 	supportsUnadvertisedFlex bool
+	autoReviewEnabled        bool
 	systemPrompt             string
 	// collaborationModes are Codex's answer to collaborationMode/list. Plan mode and the daemon's
 	// system prompt both travel inside a collaboration mode's settings, so without this list there
@@ -116,6 +120,9 @@ func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs
 	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
 		return nil, err
 	}
+	if err := validateCodexMode(strings.TrimSpace(cfg.ModeID)); err != nil {
+		return nil, err
+	}
 	cfg.Env = launchEnvironment(cfg)
 	instance, err := resolveCodexInstance(cfg)
 	if err != nil {
@@ -168,8 +175,8 @@ func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs
 		modelProvider:      cfg.ModelProvider,
 		thinking:           cfg.ThinkingOptionID,
 		modeID:             cfg.ModeID,
-		featureValues:      cfg.FeatureValues,
-		providerOptions:    cfg.ProviderOptions,
+		featureValues:      maps.Clone(cfg.FeatureValues),
+		providerOptions:    maps.Clone(cfg.ProviderOptions),
 		systemPrompt:       cfg.SystemPrompt,
 		innerConfig:        inner,
 		instance:           instance,
@@ -206,6 +213,32 @@ func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs
 		return failStart(fmt.Errorf("codex initialize: %w", err))
 	}
 	s.supportsUnadvertisedFlex = codexUnadvertisedFlexSupported(initialized)
+	s.autoReviewEnabled = codexVersionAtLeast(stringField(initialized, "userAgent"), 0, 115, 0)
+	if cfg.ModeID == "auto-review" && !s.autoReviewEnabled {
+		return failStart(fmt.Errorf("Codex Auto-review requires version 0.115.0 or newer"))
+	}
+	models, err := s.GetAvailableModels(ctx)
+	if err != nil {
+		return failStart(fmt.Errorf("codex model/list: %w", err))
+	}
+	s.controlModels = models
+	if s.featureValues == nil {
+		s.featureValues = map[string]any{}
+	}
+	// Lower-level adapter callers still use legacy featureValues. Normalize resets before
+	// native type validation, after the common boundary has resolved option precedence.
+	s.featureValues = resetCodexControls(s.featureValues)
+	if value, present := s.featureValues["plan_mode"]; present {
+		if _, ok := value.(bool); !ok {
+			return failStart(fmt.Errorf("Codex plan_mode must be a boolean"))
+		}
+	}
+	if value, present := s.featureValues["service_tier"]; present {
+		if _, ok := value.(string); !ok {
+			return failStart(fmt.Errorf("Codex service_tier must be a string"))
+		}
+	}
+	s.normalizeTierLocked()
 	if cfg.SessionHandle != "" {
 		metadata, err := s.rpcCall(ctx, "thread/read", map[string]any{"threadId": cfg.SessionHandle, "includeTurns": false})
 		if err != nil {
@@ -1339,23 +1372,22 @@ func (s *CodexSession) SetModel(_ context.Context, provider, modelID string) (*s
 	if s.instance == nil {
 		s.modelProvider = provider
 	}
-	if _, selected := s.featureValues["service_tier"]; selected {
-		values := make(map[string]any, len(s.featureValues))
-		for key, value := range s.featureValues {
-			if key != "service_tier" {
-				values[key] = value
-			}
-		}
-		s.featureValues = values
-	}
+	s.normalizeTierLocked()
 	s.mu.Unlock()
 	return &sdk.Model{Provider: provider, ID: modelID, Name: modelID}, nil
 }
 
 func (s *CodexSession) SetMode(_ context.Context, modeID string) error {
+	modeID = strings.TrimSpace(modeID)
+	if err := validateCodexMode(modeID); err != nil {
+		return err
+	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if modeID == "auto-review" && !s.autoReviewEnabled {
+		return fmt.Errorf("Codex Auto-review requires version 0.115.0 or newer")
+	}
 	s.modeID = modeID
-	s.mu.Unlock()
 	return nil
 }
 
@@ -1394,18 +1426,14 @@ func (s *CodexSession) ensureCollaborationModes(ctx context.Context) {
 	s.loadCollaborationModes(listCtx)
 }
 
-// SetFeatureValues lets the app switch Fast or Plan on a running agent. Codex reads both per turn,
-// so the change lands on the next one.
-func (s *CodexSession) SetFeatureValues(values map[string]any) {
-	s.mu.Lock()
-	s.featureValues = values
-	s.mu.Unlock()
-}
-
 func (s *CodexSession) SetThinkingLevel(_ context.Context, level string) error {
+	level = strings.TrimSpace(level)
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.validateThinkingLocked(level); err != nil {
+		return err
+	}
 	s.thinking = level
-	s.mu.Unlock()
 	return nil
 }
 
@@ -1868,9 +1896,11 @@ func codexAgentUsage(params map[string]any) *sdk.AgentUsage {
 	return usage
 }
 
-// codexInnerConfig assembles the `config` object Codex's thread/start and thread/resume accept:
-// the user's provider options.
+// codexThreadParams shares native configuration and mode policy across start and resume.
 func codexThreadParams(cfg LaunchConfig, params map[string]any) map[string]any {
+	if inner := codexInnerConfig(cfg); len(inner) > 0 {
+		params["config"] = inner
+	}
 	modeID := strings.TrimSpace(cfg.ModeID)
 	preset, ok := codexModePresets[modeID]
 	if !ok {
@@ -1880,7 +1910,7 @@ func codexThreadParams(cfg LaunchConfig, params map[string]any) map[string]any {
 	if !pinnedApproval && preset.approvalPolicy != "" {
 		params["approvalPolicy"] = preset.approvalPolicy
 	}
-	if preset.approvalsReviewer != "" {
+	if _, pinned := cfg.ProviderOptions["approvals_reviewer"]; !pinned && preset.approvalsReviewer != "" {
 		params["approvalsReviewer"] = preset.approvalsReviewer
 	}
 	if cfg.ProviderOptions != nil {
@@ -1898,7 +1928,11 @@ func codexThreadParams(cfg LaunchConfig, params map[string]any) map[string]any {
 func codexInnerConfig(cfg LaunchConfig) map[string]any {
 	inner := make(map[string]any, len(cfg.ProviderOptions))
 	for key, value := range cfg.ProviderOptions {
-		inner[key] = value
+		// Identity selectors are consumed by ResolveModelIdentity, not copied into the native
+		// namespace. Configured Codex instances may own model_provider/model_providers there.
+		if key != "service_tier" && key != "plan_mode" && key != "fast_mode" && key != "modelProvider" && key != "model_provider" && key != "providerID" {
+			inner[key] = value
+		}
 	}
 	if len(cfg.MCPServers) > 0 {
 		servers := make(map[string]any, len(cfg.MCPServers))

@@ -71,8 +71,21 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
       break;
     }
     case "collaborationMode/list":
-    case "model/list":
       result = { data: [] };
+      break;
+    case "model/list":
+      result = {
+        data: [
+          {
+            id: "org/model",
+            displayName: "Fixture model",
+            isDefault: true,
+            defaultReasoningEffort: "low",
+            supportedReasoningEfforts: [{ reasoningEffort: "low", description: "Low" }],
+            serviceTiers: [{ id: "priority", name: "Fast" }],
+          },
+        ],
+      };
       break;
     case "turn/start":
       result = { turn: { id: "turn-1" } };

@@ -6,21 +6,35 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/jsonl"
 )
 
 // ProcessTransport adapts BySpace's managed JSONL subprocess to OMP's command/response frames.
 type ProcessTransport struct {
-	process *jsonl.Process
-	mu      sync.Mutex
-	subs    map[int]func(map[string]any)
-	next    int
-	ready   chan map[string]any
+	process        *jsonl.Process
+	mu             sync.Mutex
+	subs           map[int]func(map[string]any)
+	next           int
+	ready          chan map[string]any
+	requestTimeout time.Duration
+}
+
+type noRequestTimeoutKey struct{}
+
+// WithNoRequestTimeout opts a long-running blocking request (for example manual compaction)
+// out of the runtime's default control-plane request deadline.
+func WithNoRequestTimeout(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noRequestTimeoutKey{}, true)
 }
 
 func StartTransport(command string, args []string, cwd string, env []string) (*ProcessTransport, error) {
-	transport := &ProcessTransport{subs: make(map[int]func(map[string]any)), ready: make(chan map[string]any, 1)}
+	return StartTransportWithTimeout(command, args, cwd, env, 0)
+}
+
+func StartTransportWithTimeout(command string, args []string, cwd string, env []string, requestTimeout time.Duration) (*ProcessTransport, error) {
+	transport := &ProcessTransport{subs: make(map[int]func(map[string]any)), ready: make(chan map[string]any, 1), requestTimeout: requestTimeout}
 	process, err := jsonl.Start(jsonl.LaunchConfig{Command: command, Args: args, Cwd: cwd, Env: env, OnEvent: transport.publish})
 	if err != nil {
 		return nil, err
@@ -66,10 +80,28 @@ func (t *ProcessTransport) Send(command map[string]any) error {
 }
 
 func (t *ProcessTransport) Request(ctx context.Context, command map[string]any) (map[string]any, error) {
+	if t.requestTimeout > 0 && ctx.Value(noRequestTimeoutKey{}) == nil {
+		started := time.Now()
+		rctx, cancel := context.WithTimeout(ctx, t.requestTimeout)
+		defer cancel()
+		raw, err := t.process.Request(rctx, command)
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) && rctx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+				phase, _ := command["type"].(string)
+				return nil, fmt.Errorf("OMP RPC request timed out phase=%s elapsedMs=%d timeoutMs=%d", phase, time.Since(started).Milliseconds(), t.requestTimeout.Milliseconds())
+			}
+			return nil, err
+		}
+		return decodeOMPResponse(raw)
+	}
 	raw, err := t.process.Request(ctx, command)
 	if err != nil {
 		return nil, err
 	}
+	return decodeOMPResponse(raw)
+}
+
+func decodeOMPResponse(raw json.RawMessage) (map[string]any, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return map[string]any{}, nil
 	}

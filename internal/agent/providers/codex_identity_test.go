@@ -15,7 +15,8 @@ import (
 func TestCodexDerivedIdentityStart(t *testing.T) {
 	peer := codexfixture.New(t, "", nil)
 	t.Setenv("WORK_CODEX_COMMAND", peer.Command[0])
-	options := map[string]any{"sandbox_mode": "read-only", "approval_policy": "on-request", "features": map[string]any{"multi_agent_v2": true}, "model_providers": map[string]any{"openai": map[string]any{"name": "untouched"}}}
+	options := map[string]any{"sandbox_mode": "read-only", "approval_policy": "on-request", "features": map[string]any{"multi_agent_v2": true}}
+	rawOptions, _ := json.Marshal(options)
 	config := peer.Config("work-codex")
 	config["env"].(map[string]any)["OPENAI_API_KEY"] = "fixture-only-not-a-credential"
 	cfg := providers.LaunchConfig{Provider: "work-codex", ProviderConfig: config, Cwd: peer.Home, Model: "org/model", ModelProvider: "openai", ProviderOptions: options, MCPServers: map[string]sdk.MCPServerConfig{"fixture": {Type: "stdio", Command: peer.Command[0], Args: peer.Command[1:]}}, Env: append(make([]string, 0), "CODEX_HOME="+peer.Home, "OPENAI_API_KEY="+"fixture-only-not-a-credential")}
@@ -42,14 +43,21 @@ func TestCodexDerivedIdentityStart(t *testing.T) {
 		inner := params["config"].(map[string]any)
 		expected := map[string]any{"name": "Fixture work-codex", "base_url": "https://gateway.invalid/v1", "wire_api": "responses", "env_key": "OPENAI_API_KEY", "requires_openai_auth": false}
 		entries := inner["model_providers"].(map[string]any)
-		if !reflect.DeepEqual(entries["byspace:work-codex"], expected) || inner["model_provider"] != "byspace:work-codex" {
+		if len(entries) != 2 || !reflect.DeepEqual(entries["byspace:work-codex"], expected) || !reflect.DeepEqual(entries["work-codex"], expected) || inner["model_provider"] != "byspace:work-codex" {
 			t.Fatalf("wrong native config: %#v", inner)
 		}
-		if inner["sandbox_mode"] != "read-only" || inner["approval_policy"] != "on-request" || inner["mcp_servers"] == nil || inner["features"] == nil || !reflect.DeepEqual(entries["openai"], options["model_providers"].(map[string]any)["openai"]) {
+		if inner["sandbox_mode"] != "read-only" || inner["approval_policy"] != "on-request" || inner["mcp_servers"] == nil || inner["features"] == nil {
 			t.Fatalf("dropped native options: %#v", inner)
 		}
-		if _, leaked := options["model_provider"]; leaked {
-			t.Fatal("mutated raw options")
+		if _, leaked := inner["modelProvider"]; leaked {
+			t.Fatal("alias selector leaked into native config")
+		}
+		if _, leaked := inner["providerID"]; leaked {
+			t.Fatal("providerID selector leaked into native config")
+		}
+		afterOptions, _ := json.Marshal(options)
+		if string(rawOptions) != string(afterOptions) {
+			t.Fatalf("mutated raw options: %s", afterOptions)
 		}
 		if _, err := session.SetModel(context.Background(), "openai", "org/next"); err != nil {
 			t.Fatal(err)

@@ -657,7 +657,7 @@ func (s *OpenCodeSession) dispatchOpenCodePrompt(ctx context.Context, message st
 		}
 		endpoint = s.baseURL + "/session/" + url.PathEscape(sid) + "/prompt_async"
 	}
-	if s.version == 1 {
+	if s.version != 2 {
 		if model != "" {
 			provider, model = openCodeModelParts(provider, model)
 			body["model"] = map[string]any{"providerID": provider, "modelID": model}

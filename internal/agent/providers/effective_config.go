@@ -3,8 +3,8 @@ package providers
 import "maps"
 
 // EffectiveProviderConfigs resolves launch inheritance without materializing it in saved config.
-// Only command, environment and tool restrictions cross the boundary: a base's disabled state,
-// models, labels and privilege-related options are not defaults for an independently chosen alias.
+// Command, environment, tool restrictions and native option defaults cross the boundary.
+// Display metadata and a base's disabled state are local to each entry.
 func EffectiveProviderConfigs(configured map[string]any) map[string]any {
 	if configured == nil {
 		return nil
@@ -22,6 +22,18 @@ func EffectiveProviderConfigs(configured map[string]any) map[string]any {
 		if baseID == "acp" || baseID == id || base == nil {
 			resolved[id] = effective
 			continue
+		}
+		protocol := ResolveProviderSpecWithConfig(id, config).Protocol
+		if protocol != "acp" {
+			baseOptions, baseOK := configuredOptions(base).(map[string]any)
+			ownOptions, ownOK := configuredOptions(config).(map[string]any)
+			if configuredOptions(config) == nil && baseOK {
+				effective["options"] = cloneOptionValue(normalizeNativeOptions(protocol, baseOptions))
+			} else if configuredOptions(config) == nil && configuredOptions(base) != nil {
+				effective["options"] = cloneOptionValue(configuredOptions(base))
+			} else if baseOK && ownOK {
+				effective["options"] = mergeProviderOptions(normalizeNativeOptions(protocol, baseOptions), normalizeNativeOptions(protocol, ownOptions))
+			}
 		}
 		if _, set := config["command"]; !set {
 			if command, exists := base["command"]; exists {

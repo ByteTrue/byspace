@@ -10,7 +10,7 @@ import (
 )
 
 func TestOMPLoadNativeHistoryMapsMessagesInOrder(t *testing.T) {
-	transport := &ompTestTransport{response: map[string]any{"sessionId": "s1", "sessionName": "restored", "thinkingLevel": "high", "model": map[string]any{"id": "native-model"}, "messages": []any{
+	transport := &ompTestTransport{response: map[string]any{"sessionId": "s1", "sessionFile": "s1.jsonl", "sessionName": "restored", "thinkingLevel": "high", "model": map[string]any{"id": "native-model"}, "messages": []any{
 		map[string]any{"role": "user", "content": "hello"},
 		map[string]any{"role": "assistant", "responseId": "r1", "content": []any{map[string]any{"type": "thinking", "thinking": "plan"}, map[string]any{"type": "text", "text": "answer"}}},
 		map[string]any{"role": "toolResult", "toolCallId": "tool-1", "toolName": "read", "content": map[string]any{"content": "done"}},
@@ -35,7 +35,7 @@ func TestOMPLoadNativeHistoryMapsMessagesInOrder(t *testing.T) {
 }
 
 func TestOMPLoadNativeHistoryKeepsTimestampsAndFoldsToolResults(t *testing.T) {
-	transport := &ompTestTransport{response: map[string]any{"messages": []any{
+	transport := &ompTestTransport{response: map[string]any{"sessionId": "s1", "sessionFile": "s1.jsonl", "messages": []any{
 		map[string]any{"role": "user", "timestamp": "2025-02-03T04:05:06Z", "content": "run it"},
 		map[string]any{"role": "assistant", "timestamp": "2025-02-03T04:05:07Z", "responseId": "r1", "content": []any{map[string]any{"type": "toolCall", "id": "tool-1", "name": "read", "arguments": map[string]any{"path": "a.go"}}}},
 		map[string]any{"role": "toolResult", "timestamp": "2025-02-03T04:05:08Z", "toolCallId": "tool-1", "toolName": "read", "content": map[string]any{"content": "source"}},
@@ -57,7 +57,7 @@ func TestOMPLoadNativeHistoryKeepsTimestampsAndFoldsToolResults(t *testing.T) {
 }
 
 func TestOMPLoadNativeHistoryMapsPersistedRecords(t *testing.T) {
-	transport := &ompTestTransport{response: map[string]any{"tokens": map[string]any{"input": float64(31), "output": float64(7)}, "cost": float64(0.25), "messages": []any{
+	transport := &ompTestTransport{response: map[string]any{"sessionId": "s1", "sessionFile": "s1.jsonl", "tokens": map[string]any{"input": float64(31), "output": float64(7)}, "cost": float64(0.25), "messages": []any{
 		map[string]any{"type": "compaction", "timestamp": "2025-02-03T04:05:08Z", "tokensBefore": float64(42000), "summary": "kept context"},
 		map[string]any{"type": "todo", "timestamp": "2025-02-03T04:05:09Z", "items": []any{map[string]any{"content": "ship", "status": "completed"}}},
 		map[string]any{"type": "custom_message", "timestamp": "2025-02-03T04:05:10Z", "customType": "omp.test", "display": true, "content": "custom"},
@@ -102,7 +102,7 @@ func TestListOMPSessionsReadsNativeFilesWithoutChangingThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || got[0].ProviderHandleID != "session-1" || got[0].Title != "Persisted title" || got[0].MessageCount != 3 || got[0].FirstPromptPreview == nil || *got[0].FirstPromptPreview != "first task" || got[0].LastPromptPreview == nil || *got[0].LastPromptPreview != "follow up" || got[0].LastActivityAt != "2025-02-03T04:05:03Z" {
+	if len(got) != 1 || got[0].ProviderHandleID != path || got[0].SessionID != "session-1" || got[0].Title != "Persisted title" || got[0].MessageCount != 3 || got[0].FirstPromptPreview == nil || *got[0].FirstPromptPreview != "first task" || got[0].LastPromptPreview == nil || *got[0].LastPromptPreview != "follow up" || got[0].LastActivityAt != "2025-02-03T04:05:03Z" {
 		t.Fatalf("sessions=%+v", got)
 	}
 	after, err := os.ReadFile(path)
@@ -124,14 +124,14 @@ func TestListOMPProviderSessionsUsesOMPHomeWithoutStartingOMP(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := ListOMPProviderSessions(LaunchConfig{Env: []string{"OMP_HOME=" + root}}, "/repo", 10)
-	if err != nil || len(got) != 1 || got[0].ProviderHandleID != "native-1" {
+	if err != nil || len(got) != 1 || got[0].ProviderHandleID != path || got[0].SessionID != "native-1" {
 		t.Fatalf("sessions=%+v err=%v", got, err)
 	}
 }
 
 func TestOMPNativeHistoryReadsWithoutStartingTurnOrSendingPrompt(t *testing.T) {
 	requests := make(chan map[string]any, 4)
-	transport := &ompTestTransport{response: map[string]any{"messages": []any{map[string]any{"role": "user", "content": "existing"}}}, requests: requests}
+	transport := &ompTestTransport{response: map[string]any{"sessionId": "s1", "sessionFile": "s1.jsonl", "messages": []any{map[string]any{"role": "user", "content": "existing"}}}, requests: requests}
 	s := &OMPManagedSession{transport: transport, timeline: []sdk.TimelineEntry{}, status: "idle", finish: closedSignal()}
 	if err := s.LoadNativeHistory(context.Background()); err != nil {
 		t.Fatal(err)

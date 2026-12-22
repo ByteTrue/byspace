@@ -245,6 +245,8 @@ A fork that keeps Pi's `--mode rpc` API extends `pi` and replaces the command:
 Launching and resuming go through the configured command (`my-pi-fork --mode rpc --session <file>`).
 BySpace reads the fork's session list from the fork's own `settings.json` `sessionDir` (project-local
 `.pi/settings.json` first, then the global agent dir), falling back to the default sessions directory.
+`options.sessionDir` overrides that discovery for listing and import, and `options.rpcTimeoutMs` /
+`options.extensionTimeoutMs` apply the fork's RPC and extension-result timeouts.
 
 ## Disabling a provider
 
@@ -452,19 +454,20 @@ to keep them and append curated entries.
 
 Every entry under `agents.providers` accepts these fields:
 
-| Field              | Type                      | Required     | Description                                                        |
-| ------------------ | ------------------------- | ------------ | ------------------------------------------------------------------ |
-| `extends`          | `string`                  | Yes (custom) | Built-in provider ID to inherit, or `"acp"`                        |
-| `label`            | `string`                  | Yes (custom) | Display name in the UI                                             |
-| `description`      | `string`                  | No           | Short description shown in the UI                                  |
-| `command`          | `string[]`                | Yes (ACP)    | Launcher argv; first element is the binary, rest passed verbatim   |
-| `env`              | `Record<string, string>`  | No           | Environment for the agent process (baseline beneath per-agent env) |
-| `unsetEnv`         | `string[]`                | No           | Inherited keys removed before provider and per-agent env overlays  |
-| `params`           | `Record<string, unknown>` | No           | Provider-specific options; ACP reads `clientCapabilities`          |
-| `models`           | `ProviderProfileModel[]`  | No           | Static model list (replaces runtime discovery)                     |
-| `additionalModels` | `ProviderProfileModel[]`  | No           | Model additions merged with discovery or `models`                  |
-| `disallowedTools`  | `string[]`                | No           | Tool deny rules for Claude Code (e.g. `["WebSearch"]`)             |
-| `enabled`          | `boolean`                 | No           | `false` hides the provider (default `true`)                        |
+| Field              | Type                      | Required     | Description                                                                                                 |
+| ------------------ | ------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------- |
+| `extends`          | `string`                  | Yes (custom) | Built-in provider ID to inherit, or `"acp"`                                                                 |
+| `label`            | `string`                  | Yes (custom) | Display name in the UI                                                                                      |
+| `description`      | `string`                  | No           | Short description shown in the UI                                                                           |
+| `command`          | `string[]`                | Yes (ACP)    | Launcher argv; first element is the binary, rest passed verbatim                                            |
+| `env`              | `Record<string, string>`  | No           | Environment for the agent process (baseline beneath per-agent env)                                          |
+| `unsetEnv`         | `string[]`                | No           | Inherited keys removed before provider and per-agent env overlays                                           |
+| `options`          | `Record<string, unknown>` | No           | Native option defaults; see [provider-native session options](providers.md#provider-native-session-options) |
+| `params`           | `Record<string, unknown>` | No           | Legacy native defaults; ACP host `clientCapabilities` stays here                                            |
+| `models`           | `ProviderProfileModel[]`  | No           | Static model list (replaces runtime discovery)                                                              |
+| `additionalModels` | `ProviderProfileModel[]`  | No           | Model additions merged with discovery or `models`                                                           |
+| `disallowedTools`  | `string[]`                | No           | Tool deny rules for Claude Code (e.g. `["WebSearch"]`)                                                      |
+| `enabled`          | `boolean`                 | No           | `false` hides the provider (default `true`)                                                                 |
 
 ### Model definition
 

@@ -1770,18 +1770,27 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		spec := providers.ResolveProviderSpecWithConfig(prov, providerCfg)
 		modelID := draftModelFromConfig(req.DraftConfig)
 		cwd := draftString(req.DraftConfig, "cwd")
+		options, optionsErr := providers.EffectiveProviderOptions(prov, providerCfg, draftMap(req.DraftConfig, "providerOptions"))
 		features := providers.ProviderFeaturesForModelSpec(spec, prov, modelID, s.providerModelsFromCatalog(prov, cwd))
-		if spec.Protocol == "acp" {
+		if optionsErr == nil && spec.Protocol == "acp" {
 			probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			catalog := s.discoveredProviderCatalog(probeCtx, prov, cwd)
 			cancel()
 			features = append(features, catalog.Features...)
 		}
+		var featureError any
+		if optionsErr != nil {
+			featureError = optionsErr.Error()
+			features = nil
+		} else {
+			values := providers.EffectiveProviderFeatureValues(spec, options, featureValuesOfDraft(req.DraftConfig), draftMap(req.DraftConfig, "providerOptions"))
+			features = providers.FeaturesWithValues(features, values)
+		}
 		_ = sendSessionMsg(ctx, sink, "list_provider_features_response", map[string]any{
 			"requestId": base.RequestID,
 			"provider":  prov,
 			"features":  features,
-			"error":     nil,
+			"error":     featureError,
 			"fetchedAt": now,
 		})
 
@@ -3839,7 +3848,11 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	if sessionPath != "" && spec.Protocol == "acp" && rec.Provider != "agy" && rec.Provider != "antigravity" {
 		model, modeID, thinking = "", "", ""
 	}
-	modelProvider, modelID, modelErr := spec.ResolveModelIdentity(model, providerOptionsOf(rec))
+	providerOptions, optionsErr := providers.EffectiveProviderOptions(rec.Provider, providerConfig, providerOptionsOf(rec))
+	if optionsErr != nil {
+		return nil, optionsErr
+	}
+	modelProvider, modelID, modelErr := spec.ResolveModelIdentity(model, providerOptions)
 	if modelErr != nil {
 		return nil, modelErr
 	}
@@ -3911,6 +3924,11 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 		return nil, stateErr
 	}
 	applyACPSelection(&rec, state)
+	applyEffectiveFeatures(&rec, sess)
+	if rec.Persistence != nil && hasNativePersistenceIdentity(sess) && !nativePersistenceMatches(sess, rec) {
+		_ = sess.Close()
+		return nil, errors.New("restored native session does not match persisted identity")
+	}
 
 	mp := &managedPi{
 		record:    rec,
@@ -4184,7 +4202,11 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 				break
 			}
 			s.mu.Lock()
-			updated := mp.mutateRecord(func(record *store.AgentRecord) {
+			if s.agents[rec.ID] != mp || mp.closing.Load() || mp.recordSnapshot().ArchivedAt != nil {
+				s.mu.Unlock()
+				return
+			}
+			setFeatures := func(record *store.AgentRecord) {
 				if record.Config == nil {
 					record.Config = &store.AgentConfig{}
 				}
@@ -4195,9 +4217,23 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 					record.Config.FeatureValues[key] = value
 				}
 				record.UpdatedAt = nowStr
+			}
+			_, changed, err := s.store.UpdateAgent(rec.ID, func(record *store.AgentRecord) bool {
+				if record.ArchivedAt != nil {
+					return false
+				}
+				setFeatures(record)
+				return true
 			})
+			if err != nil || !changed {
+				s.mu.Unlock()
+				if err != nil {
+					slog.Error("persist observed agent features", "agentId", rec.ID, "error", err)
+				}
+				return
+			}
+			updated := mp.mutateRecord(setFeatures)
 			s.mu.Unlock()
-			_ = s.store.UpsertAgent(updated)
 			s.broadcastAgentUpdate(updated)
 
 		case "usage_updated", "mode_changed", "model_changed", "thinking_option_changed":
@@ -4686,6 +4722,36 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 	if s.agents[rec.ID] != mp {
 		return nil
 	}
+	if hasNativePersistenceIdentity(mp.session) {
+		proposed := rec
+		proposed.Persistence = &store.AgentPersistenceHandle{Provider: rec.Provider, SessionID: sid, NativeHandle: handle}
+		if !nativePersistenceMatches(mp.session, proposed) ||
+			(rec.Persistence != nil && !nativePersistenceMatches(mp.session, rec)) {
+			return errors.New("native persistence does not match the owned runtime")
+		}
+		// Compare and write under the store lock. A new session may establish its first
+		// handle, but a late writer cannot replace or resurrect an existing conversation.
+		stored, updated, err := s.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
+			if current.Provider != rec.Provider || current.ArchivedAt != nil || (rec.Persistence != nil && current.Persistence == nil) ||
+				(current.Persistence != nil && !nativePersistenceMatches(mp.session, *current)) {
+				return false
+			}
+			metadata := map[string]any(nil)
+			if current.Persistence != nil {
+				metadata = current.Persistence.Metadata
+			}
+			current.Persistence = &store.AgentPersistenceHandle{Provider: rec.Provider, SessionID: sid, NativeHandle: handle, Metadata: metadata}
+			return true
+		})
+		if err != nil {
+			return err
+		}
+		if !updated {
+			return errors.New("native persistence record changed or is no longer live")
+		}
+		mp.replaceRecord(*stored)
+		return nil
+	}
 	if st.SessionFile != "" {
 		mp.setPiSessionBaseline(st.SessionFile)
 	}
@@ -4812,20 +4878,51 @@ func resolveAgentStatus(lastStatus, sessionStatus string) string {
 	return sessionStatus
 }
 
+func (s *Server) agentModeDefinitions(rec store.AgentRecord) []providers.ModeDefinition {
+	s.mu.Lock()
+	mp := s.agents[rec.ID]
+	s.mu.Unlock()
+	if mp != nil {
+		if session, ok := mp.session.(interface {
+			ModeDefinitions() []providers.ModeDefinition
+		}); ok {
+			return session.ModeDefinitions()
+		}
+	}
+	return providers.ResolveProviderSpecWithConfig(rec.Provider, s.providerConfigFor(rec.Provider)).Modes
+}
+
 func (s *Server) agentFeatureDefinitions(rec store.AgentRecord) []providers.FeatureDefinition {
 	providerConfig := s.providerConfigFor(rec.Provider)
 	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, providerConfig)
 	s.mu.Lock()
 	mp := s.agents[rec.ID]
 	s.mu.Unlock()
-	if spec.Protocol == "acp" && mp != nil {
+	if mp != nil {
 		if session, ok := mp.session.(interface {
 			FeatureDefinitions() []providers.FeatureDefinition
 		}); ok {
-			return session.FeatureDefinitions()
+			features := session.FeatureDefinitions()
+			if source, ok := mp.session.(interface{ EffectiveFeatureValues() map[string]any }); ok {
+				features = providers.FeaturesWithValues(features, source.EffectiveFeatureValues())
+			}
+			return features
 		}
 	}
-	return spec.Features
+	features := spec.Features
+	if spec.Protocol == "codex-rpc" {
+		model := ""
+		if rec.Config != nil {
+			model = derefOr(rec.Config.Model, "")
+		}
+		features = providers.ProviderFeaturesForModelSpec(spec, rec.Provider, model, s.providerModelsFromCatalog(rec.Provider, rec.Cwd))
+	}
+	options, err := providers.EffectiveProviderOptions(rec.Provider, providerConfig, providerOptionsOf(rec))
+	if err != nil {
+		return features
+	}
+	values := providers.EffectiveProviderFeatureValues(spec, options, featureValuesOf(rec), providerOptionsOf(rec))
+	return providers.FeaturesWithValues(features, values)
 }
 
 func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any {
@@ -4911,7 +5008,7 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 			"supportsNativeSubagents":    caps.SupportsNativeSubagents,
 		},
 		"currentModeId":      modeID,
-		"availableModes":     providers.GetProviderSpec(rec.Provider).Modes,
+		"availableModes":     s.agentModeDefinitions(rec),
 		"features":           s.agentFeatureDefinitions(rec),
 		"pendingPermissions": pendingPerms,
 		"persistence":        rec.Persistence,
