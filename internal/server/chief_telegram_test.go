@@ -118,7 +118,9 @@ func newChiefCommandFixture(t *testing.T) (*chiefBridge, *fakeChiefCommandSessio
 }
 
 func TestChiefTelegramSessionListAndArchiveLifecycle(t *testing.T) {
-	srv := newTestServer(t, t.TempDir())
+	home := t.TempDir()
+	configureStubFactoryProvider(t, home, "pi", "")
+	srv := newTestServer(t, home)
 	bridge := newChiefBridge(srv)
 	srv.chief = bridge
 	main, err := bridge.EnsureMainAgent()

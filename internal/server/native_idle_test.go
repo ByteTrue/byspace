@@ -97,6 +97,10 @@ func TestIdleNativeCollectionAndRestore(t *testing.T) {
 				}
 			}
 			idlenative.Write(t, control, idlenative.Control{State: state})
+			// The work veto above restarted the idle clock. Wait for the provider's own proof
+			// that replay/delivery has drained before asserting that the next sweep allows the
+			// runtime; otherwise a legitimate late veto restarts the clock a second time.
+			waitNativeIdleProof(t, sess)
 			srv.idleCleanup.Sweep()
 			idleTestAssertRegistered(t, srv, rec.ID, true)
 			assertNativeConversation(t, sess, []string{"remember the violet compass", "the compass points west"})
@@ -136,6 +140,78 @@ func TestIdleNativeCollectionAndRestore(t *testing.T) {
 	}
 }
 
+func TestIdleNativeConcurrentPermissionAndQuestionRetainRuntime(t *testing.T) {
+	srv, clock := newIdleCleanupTestServer(t)
+	exe, args, env, control := idlenative.Launch(t, "acp")
+	cwd := t.TempDir()
+	const handle = "owned-acp-concurrent"
+	state := map[string]any{"loadSession": true}
+	idlenative.Write(t, control, idlenative.Control{State: state})
+	session, err := providers.StartACPSession(providers.LaunchConfig{Provider: "acp", Cwd: cwd, Env: env, SessionHandle: handle}, providers.ProviderSpec{ID: "acp", Binary: exe, DefaultArgs: args}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	// ACP only publishes elicitation forms to an interactive session with a subscriber.
+	defer session.OnEvent(func(map[string]any) {})()
+	ws := idleTestWorkspace(t, srv, cwd)
+	rec := idleTestAgentRecord(ws, "concurrent-native", "acp", clock.Now().Add(-2*time.Hour))
+	rec.Persistence = &store.AgentPersistenceHandle{Provider: "acp", SessionID: handle, NativeHandle: handle}
+	idleTestRegister(t, srv, rec, session)
+
+	permission := map[string]any{"jsonrpc": "2.0", "id": 900, "method": "session/request_permission", "params": map[string]any{
+		"sessionId": handle,
+		"toolCall":  map[string]any{"toolCallId": "permission-tool", "title": "Continue?", "status": "pending"},
+		"options":   []any{map[string]any{"optionId": "allow", "name": "Allow", "kind": "allow_once"}},
+	}}
+	question := map[string]any{"jsonrpc": "2.0", "id": 901, "method": "elicitation/create", "params": map[string]any{
+		"sessionId": handle, "mode": "form", "message": "Choose build",
+		"requestedSchema": map[string]any{"type": "object", "required": []any{"pick"}, "properties": map[string]any{
+			"pick": map[string]any{"type": "string", "enum": []any{"left", "right"}},
+		}},
+	}}
+	idlenative.Write(t, control, idlenative.Control{State: state, Events: []map[string]any{permission, question}})
+	if _, err := session.SetModel(t.Context(), "acp", "fixture"); err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]string{}
+	for _, pending := range session.PendingPermissions() {
+		id, _ := pending["id"].(string)
+		kind, _ := pending["kind"].(string)
+		kinds[kind] = id
+	}
+	if kinds["tool"] == "" || kinds["question"] == "" || len(kinds) != 2 {
+		t.Fatalf("concurrent pending interactions = %v", session.PendingPermissions())
+	}
+	idlenative.Write(t, control, idlenative.Control{State: state})
+	srv.idleCleanup.Sweep()
+	idleTestAssertRegistered(t, srv, rec.ID, true)
+	if err := session.RespondToPermission(kinds["tool"], map[string]any{"behavior": "allow"}); err != nil {
+		t.Fatal(err)
+	}
+	remaining := session.PendingPermissions()
+	if len(remaining) != 1 || remaining[0]["id"] != kinds["question"] {
+		t.Fatalf("resolving the permission changed the pending question: %v", remaining)
+	}
+	if ok, err := session.CanStopRuntime(t.Context()); err != nil || ok {
+		t.Fatalf("unanswered question left runtime collectible: %t, %v", ok, err)
+	}
+	srv.idleCleanup.Sweep()
+	idleTestAssertRegistered(t, srv, rec.ID, true)
+	if err := session.RespondToPermission(kinds["question"], map[string]any{"behavior": "allow", "updatedInput": map[string]any{"answers": map[string]any{"pick": "right"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if pending := session.PendingPermissions(); len(pending) != 0 {
+		t.Fatalf("resolved interactions remained pending: %v", pending)
+	}
+	waitNativeIdleProof(t, session)
+	srv.idleCleanup.Sweep()
+	idleTestAssertRegistered(t, srv, rec.ID, true)
+	clock.Advance(2 * time.Hour)
+	srv.idleCleanup.Sweep()
+	idleTestAssertRegistered(t, srv, rec.ID, false)
+}
+
 // WaitForFinish settles the turn before its final daemon event callbacks have drained.
 func waitNativeIdleProof(t *testing.T, sess providers.ManagedSession) {
 	t.Helper()
@@ -168,6 +244,135 @@ func assertNativeConversation(t *testing.T, sess providers.ManagedSession, want 
 	if !reflect.DeepEqual(texts, want) {
 		t.Fatalf("native conversation = %#v, want %#v", texts, want)
 	}
+}
+
+func TestIdleNativeControlPublicationRetainsConversation(t *testing.T) {
+	srv, clock := newIdleCleanupTestServer(t)
+	exe, args, env, control := idlenative.Launch(t, "acp")
+	config := srv.store.LoadDaemonConfig()
+	config["providers"].(map[string]any)["acp"] = map[string]any{"extends": "acp", "command": append([]string{exe}, args...)}
+	if _, err := srv.store.SaveDaemonConfigChecked(config); err != nil {
+		t.Fatal(err)
+	}
+	cwd := t.TempDir()
+	const handle = "owned-acp-publication"
+	env = idlenative.WithConversation(t, env, filepath.Join(cwd, "native-store.json"), handle, handle, []idlenative.Message{
+		{Role: "user", Text: "remember the violet compass"},
+		{Role: "assistant", Text: "the compass points west"},
+	})
+	state := map[string]any{"loadSession": true}
+	modeEvent := map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
+		"sessionId": handle, "update": map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": "fixture"},
+	}}
+	idlenative.Write(t, control, idlenative.Control{State: state, Events: []map[string]any{modeEvent}})
+	session, err := providers.StartACPSession(providers.LaunchConfig{Provider: "acp", Cwd: cwd, Env: env, SessionHandle: handle}, providers.ProviderSpec{ID: "acp", Binary: exe, DefaultArgs: args}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	ws := idleTestWorkspace(t, srv, cwd)
+	rec := idleTestAgentRecord(ws, "publication-native", "acp", clock.Now().Add(-2*time.Hour))
+	rec.Persistence = &store.AgentPersistenceHandle{Provider: "acp", SessionID: handle, NativeHandle: handle}
+	mp := idleTestRegister(t, srv, rec, session)
+	entered, release := make(chan struct{}), make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	defer releaseOnce()
+	unsubscribe := session.OnEvent(func(event map[string]any) {
+		if event["type"] == "mode_changed" {
+			close(entered)
+			<-release
+		}
+	})
+	defer unsubscribe()
+	candidates := srv.idleRuntimeCandidates()
+	if len(candidates) != 1 || candidates[0].SessionID != handle {
+		t.Fatalf("initial candidates = %+v", candidates)
+	}
+	snapshot := candidates[0]
+	assertNativeConversation(t, session, []string{"remember the violet compass", "the compass points west"})
+	idlenative.WriteWithPublishBarrier(t, control, idlenative.Control{State: state}, func() {
+		// Force the subprocess to read control.json before publication, then hold native
+		// event delivery so even the previously captured collection candidate must veto.
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		finished := make(chan error, 1)
+		go func() { _, err := session.SetModel(ctx, "acp", "fixture"); finished <- err }()
+		select {
+		case <-entered:
+		case err := <-finished:
+			t.Fatalf("native command lost before publication barrier: %v; native exit: %s", err, session.LastError())
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		if ok, err := session.CanStopRuntime(ctx); err != nil || ok {
+			t.Fatalf("active native delivery was collectible: %t, %v", ok, err)
+		}
+		if ok, err := snapshot.CanStopRuntime(ctx); err != nil || ok {
+			t.Fatalf("snapshot ignored new native activity: %t, %v", ok, err)
+		}
+		if srv.idleCleanup.Collect(rec.ID) {
+			t.Fatal("explicit collection overtook native delivery")
+		}
+		srv.idleCleanup.Sweep()
+		idleTestAssertRegistered(t, srv, rec.ID, true)
+		if !nativePersistenceMatches(session, mp.recordSnapshot()) {
+			t.Fatal("active delivery changed persistence identity")
+		}
+		assertNativeConversation(t, session, []string{"remember the violet compass", "the compass points west"})
+		releaseOnce()
+		select {
+		case err := <-finished:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	})
+	if session.Status() != "idle" {
+		t.Fatalf("publication closed the native process: %s", session.LastError())
+	}
+	if !nativePersistenceMatches(session, rec) {
+		t.Fatal("publication changed the owned native identity")
+	}
+	if err := srv.syncPiPersistenceChecked(mp); err != nil {
+		t.Fatal(err)
+	}
+	assertNativeConversation(t, session, []string{"remember the violet compass", "the compass points west"})
+	if ok, err := session.CanStopRuntime(t.Context()); err != nil || !ok {
+		t.Fatalf("publication left native work: %t, %v", ok, err)
+	}
+	srv.idleCleanup.Sweep()
+	idleTestAssertRegistered(t, srv, rec.ID, true)
+	clock.Advance(2 * time.Hour)
+	srv.idleCleanup.Sweep()
+	idleTestAssertRegistered(t, srv, rec.ID, false)
+	stored, err := srv.store.GetAgent(rec.ID)
+	if err != nil || stored == nil || stored.LastStatus != "closed" || !reflect.DeepEqual(stored.Persistence, rec.Persistence) {
+		t.Fatalf("publication/collection changed persistence: %+v, %v", stored, err)
+	}
+	srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+		if cfg.SessionHandle != handle {
+			t.Fatalf("restore handle = %q", cfg.SessionHandle)
+		}
+		cfg.Env, cfg.Cwd = env, cwd
+		return providers.StartACPSession(cfg, providers.ProviderSpec{ID: "acp", Binary: exe, DefaultArgs: args}, "")
+	}
+	restored, err := srv.loadAgent(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.session == session {
+		t.Fatal("restore reused the collected process")
+	}
+	assertNativeConversation(t, restored.session, []string{"remember the violet compass", "the compass points west"})
+	if err := restored.session.Prompt(t.Context(), "continue after publication", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := restored.session.WaitForFinish(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	assertNativeConversation(t, restored.session, []string{"remember the violet compass", "the compass points west", "continue after publication", "retained: remember the violet compass | the compass points west | continue after publication"})
 }
 
 func TestIdleNativeFreshSessionPersistsAndResumes(t *testing.T) {

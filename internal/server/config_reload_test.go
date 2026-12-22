@@ -144,6 +144,7 @@ func newReloadDaemon(t *testing.T) (*Server, *updateTestClock) {
 	}
 	homeDir := filepath.Join(t.TempDir(), "home")
 	store.New(homeDir).SaveDaemonConfig(map[string]any{"update": map[string]any{"autoCheck": false}})
+	configureStubFactoryProvider(t, homeDir, "pi", "")
 	clock := &updateTestClock{now: time.Now()}
 	srv, err := New(isolatedServerOptions(t, Options{
 		HomeDir:             homeDir,

@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/execres"
 	"github.com/ByteTrue/byspace/internal/proc"
+	"github.com/ByteTrue/byspace/internal/providercommand"
 )
 
 var agyVersionPattern = regexp.MustCompile(`\b(\d+)\.(\d+)\.(\d+)(?:[-+][\w.-]+)?`)
@@ -59,10 +61,7 @@ func agyVersionKey(bin string, prefix, env []string, cwd string) string {
 }
 
 func checkAgyVersion(ctx context.Context, bin string, args, env []string, cwd string) (string, error) {
-	prefix := args
-	if index := slices.Index(args, "acp"); index >= 0 {
-		prefix = args[:index]
-	}
+	prefix := providercommand.BeforeSubcommand(args, "acp", "--profile")
 	key := agyVersionKey(bin, prefix, env, cwd)
 	agyVersions.Lock()
 	cached := agyVersions.entries[key]
@@ -111,11 +110,15 @@ func agySignIn(env []string) string {
 }
 
 func agyDiagnostic(ctx context.Context, id string, config map[string]any) string {
-	spec, bin, _, err := resolveProviderLaunch(LaunchConfig{Provider: id, ProviderConfig: config})
+	spec, bin, _, err := ProviderCommandForLaunch(LaunchConfig{Provider: id, ProviderConfig: config})
 	if err != nil {
 		return err.Error()
 	}
 	env := acpCatalogEnvironment(config)
+	bin = execres.LookupEnv(bin, env)
+	if bin == "" {
+		return "Antigravity command not found on the provider PATH"
+	}
 	version, err := checkAgyVersion(ctx, bin, spec.DefaultArgs, env, "")
 	lines := []string{"Antigravity (" + id + ")", "  Command: " + bin, "  Version: " + version}
 	if err != nil {

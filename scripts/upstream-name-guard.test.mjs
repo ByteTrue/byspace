@@ -31,6 +31,10 @@ const GRANDFATHERED_CEILINGS = {
   "web/src/protocol/search/text-match.test.ts": 2,
 };
 
+const EXTERNAL_PROVIDER_GUIDES = {
+  "internal/providerinstallation/policy.go": "https://paseo.sh/docs/muse-code",
+};
+
 const TEXT_EXTENSIONS = new Set([
   ".cjs",
   ".css",
@@ -62,7 +66,10 @@ export function findUnexpectedUpstreamNameMatches(entries) {
   const violations = [];
   for (const { path, content } of entries) {
     if (ALLOWED_FILES.has(path)) continue;
-    const matches = content.match(/paseo/gi) ?? [];
+    // A provider's published installation guide is an external address, not our brand.
+    const guide = EXTERNAL_PROVIDER_GUIDES[path];
+    const brandedContent = guide ? content.replace(guide, "") : content;
+    const matches = brandedContent.match(/paseo/gi) ?? [];
     if (matches.length === 0) continue;
     const ceiling = GRANDFATHERED_CEILINGS[path] ?? 0;
     if (matches.length > ceiling) {
@@ -82,6 +89,24 @@ test("findUnexpectedUpstreamNameMatches flags new upstream references and respec
     { path: "internal/agent/providers/claude.go", count: 1, ceiling: 0 },
     { path: "internal/workspace/git.go", count: 2, ceiling: 1 },
   ]);
+});
+
+test("only the exact external provider guide is exempt, once in its owning module", () => {
+  const url = "https://paseo.sh/docs/muse-code";
+  assert.deepEqual(
+    findUnexpectedUpstreamNameMatches([
+      { path: "internal/providerinstallation/policy.go", content: url },
+    ]),
+    [],
+  );
+  assert.equal(
+    findUnexpectedUpstreamNameMatches([
+      { path: "internal/providerinstallation/policy.go", content: `${url} ${url}` },
+      { path: "internal/providerinstallation/other.go", content: url },
+      { path: "internal/providerinstallation/policy.go", content: "Paseo" },
+    ]).length,
+    3,
+  );
 });
 
 test("tracked repository files introduce no new upstream name references outside docs/glossary.md", () => {

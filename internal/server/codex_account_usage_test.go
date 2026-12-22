@@ -16,14 +16,14 @@ func (s *observedQuotaSession) AccountUsage() providers.AccountUsage { return s.
 func TestCodexAccountUsageSettingsContractKeepsNativeSessionsSeparate(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	forbidProviderLaunch(t, srv)
-	if reports := srv.listProviderAccountUsage(t.Context()); len(reports) != 1 || reports[0].Provider != "codex" || reports[0].Status != "unavailable" || len(reports[0].Windows) != 0 {
+	if reports := srv.providerAccountUsage(t.Context(), "codex", false); len(reports) != 1 || reports[0].Provider != "codex" || reports[0].Status != "missing" || len(reports[0].Windows) != 0 {
 		t.Fatalf("unobserved Codex = %+v", reports)
 	}
 	for _, id := range []string{"agent_account_a", "agent_account_b"} {
 		rec := coldAgent(t, srv, id, "codex")
 		srv.agents[id] = &managedPi{record: rec, session: &observedQuotaSession{idleStubSession: &idleStubSession{}, report: providers.AccountUsage{Provider: "codex", Status: "available", Windows: []providers.AccountUsageWindow{{ID: id, Label: id}}}}}
 	}
-	reports := srv.listProviderAccountUsage(t.Context())
+	reports := srv.providerAccountUsage(t.Context(), "codex", false)
 	if len(reports) != 2 {
 		t.Fatalf("reports = %+v", reports)
 	}
@@ -33,7 +33,7 @@ func TestCodexAccountUsageSettingsContractKeepsNativeSessionsSeparate(t *testing
 		}
 	}
 	sink := &recordingSink{}
-	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{"type": "provider.usage.list.request", "requestId": "quota"}))
+	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{"type": "provider.usage.list.request", "sourceId": "codex", "requestId": "quota"}))
 	payload := responsePayload(t, sink)
 	wireReports, ok := payload["providers"].([]any)
 	if !ok || len(wireReports) != 2 || payload["requestId"] != "quota" {
