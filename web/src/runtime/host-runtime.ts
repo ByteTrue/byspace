@@ -1,3 +1,4 @@
+import { setLegacyHostNames } from "@/hosts/legacy-registry-notice";
 import { useCallback, useSyncExternalStore, useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 import localStorageAsync from "@/platform/local-storage-async";
@@ -14,7 +15,6 @@ import {
   normalizeStoredHostProfile,
   upsertHostConnectionInProfiles,
   registryHasConnection,
-  StoredHostRegistrySchema,
   type HostConnection,
   type HostProfile,
 } from "@/types/host-connection";
@@ -46,7 +46,6 @@ import {
 } from "@/utils/test-daemon-connection";
 import { getOrCreateConnectionId } from "@/utils/connection-id";
 import { z } from "zod";
-import { readValidatedJson } from "@/storage/validated-storage";
 import {
   orderConnectionsByPriority,
   type ConnectionCandidate,
@@ -1579,6 +1578,74 @@ interface AgentDirectoryRefreshInput {
   page?: FetchAgentsOptions["page"];
 }
 
+function legacyConnectionPasswordPresent(entry: unknown): boolean {
+  if (typeof entry !== "object" || entry === null) return false;
+  const connections = (entry as Record<string, unknown>).connections;
+  if (!Array.isArray(connections)) return false;
+  return connections.some(
+    (connection) =>
+      typeof connection === "object" &&
+      connection !== null &&
+      "password" in (connection as Record<string, unknown>),
+  );
+}
+
+function parseStoredHostEntry(entry: unknown): {
+  profile: HostProfile | null;
+  legacyName: string | null;
+} {
+  const direct = normalizeStoredHostProfile(entry);
+  if (direct) return { profile: direct, legacyName: null };
+  let salvaged: unknown = null;
+  try {
+    const clone = JSON.parse(JSON.stringify(entry)) as Record<string, unknown>;
+    if (clone && Array.isArray(clone.connections)) {
+      for (const connection of clone.connections as Record<string, unknown>[]) {
+        if (connection && typeof connection === "object") {
+          delete connection.password;
+        }
+      }
+      salvaged = clone;
+    }
+  } catch {
+    salvaged = null;
+  }
+  const recovered = salvaged ? normalizeStoredHostProfile(salvaged) : null;
+  if (recovered) {
+    return { profile: recovered, legacyName: recovered.label || recovered.serverId };
+  }
+  if (legacyConnectionPasswordPresent(entry)) {
+    const raw = entry as Record<string, unknown>;
+    return {
+      profile: null,
+      legacyName: typeof raw.label === "string" && raw.label.trim() ? raw.label.trim() : "Host",
+    };
+  }
+  return { profile: null, legacyName: null };
+}
+
+function parseStoredHostRegistry(entries: unknown[]): {
+  profiles: HostProfile[];
+  legacyNames: string[];
+  unreadable: unknown[];
+} {
+  const profiles: HostProfile[] = [];
+  const legacyNames: string[] = [];
+  const unreadable: unknown[] = [];
+  for (const entry of entries) {
+    const result = parseStoredHostEntry(entry);
+    if (result.profile) {
+      profiles.push(result.profile);
+      if (result.legacyName) legacyNames.push(result.legacyName);
+    } else if (result.legacyName) {
+      legacyNames.push(result.legacyName);
+    } else {
+      unreadable.push(entry);
+    }
+  }
+  return { profiles, legacyNames, unreadable };
+}
+
 export class HostRuntimeStore {
   private controllers = new Map<string, HostRuntimeController>();
   private serverListeners = new Map<string, Set<() => void>>();
@@ -1710,25 +1777,32 @@ export class HostRuntimeStore {
     let shouldPersistHosts = false;
     let profiles: HostProfile[] = [];
     try {
-      const stored = await readValidatedJson(
-        this.storage,
-        REGISTRY_STORAGE_KEY,
-        StoredHostRegistrySchema,
-      );
-      if (stored) {
-        const normalizedProfiles: HostProfile[] = [];
-        for (const entry of stored) {
-          const profile = normalizeStoredHostProfile(entry);
-          if (!profile) {
-            await this.storage.removeItem(REGISTRY_STORAGE_KEY);
-            normalizedProfiles.length = 0;
-            break;
-          }
-          normalizedProfiles.push(profile);
+      const rawRegistry = await this.storage.getItem(REGISTRY_STORAGE_KEY);
+      if (rawRegistry !== null) {
+        let decoded: unknown;
+        try {
+          decoded = JSON.parse(rawRegistry);
+        } catch {
+          decoded = null;
         }
-        profiles = normalizedProfiles.filter((entry) => !isPlaceholderServerId(entry.serverId));
-        if (profiles.length !== normalizedProfiles.length) {
-          shouldPersistHosts = true;
+        if (!Array.isArray(decoded)) {
+          await this.storage.removeItem(REGISTRY_STORAGE_KEY);
+        } else {
+          const parsedRegistry = parseStoredHostRegistry(decoded);
+          const salvagedLegacyNames = parsedRegistry.legacyNames;
+          const unreadable = parsedRegistry.unreadable;
+          const normalizedProfiles = parsedRegistry.profiles;
+          if (parsedRegistry.legacyNames.length > 0) shouldPersistHosts = true;
+          if (unreadable.length > 0) {
+            await this.storage
+              .setItem(`${REGISTRY_STORAGE_KEY}:unreadable`, JSON.stringify(unreadable))
+              .catch(() => undefined);
+          }
+          setLegacyHostNames(salvagedLegacyNames);
+          profiles = normalizedProfiles.filter((entry) => !isPlaceholderServerId(entry.serverId));
+          if (profiles.length !== normalizedProfiles.length) {
+            shouldPersistHosts = true;
+          }
         }
       }
       this.hosts = profiles;

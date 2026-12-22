@@ -2378,6 +2378,9 @@ export const zhCN: TranslationResources = {
       about: "关于",
     },
     deviceHosts: {
+      legacyUpgradeTitle: "需要重新输入主机密码",
+      legacyUpgradeMessage:
+        "以下已保存主机使用了旧版连接密码，已保留主机但移除了密码：{{hosts}}。请重新输入主机密码以重新连接。",
       title: "主机",
       sectionTitle: "已保存的主机",
       addHost: "添加主机",

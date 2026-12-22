@@ -2419,6 +2419,9 @@ export const en = {
       about: "About",
     },
     deviceHosts: {
+      legacyUpgradeTitle: "Host passwords need to be re-entered",
+      legacyUpgradeMessage:
+        "These saved hosts used an old connection password and were kept without it: {{hosts}}. Re-enter the host password to reconnect.",
       title: "Hosts",
       sectionTitle: "Saved hosts",
       addHost: "Add host",
