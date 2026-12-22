@@ -343,6 +343,7 @@ export function SettingsDetailHeader({
 
 export function SettingsCollapsibleRow({
   label,
+  labelAccessory,
   summary,
   leading,
   expanded: controlledExpanded,
@@ -352,6 +353,7 @@ export function SettingsCollapsibleRow({
   testID,
 }: {
   label: string;
+  labelAccessory?: ReactNode;
   summary?: ReactNode;
   leading?: ReactNode;
   expanded?: boolean;
@@ -382,6 +384,7 @@ export function SettingsCollapsibleRow({
           <div className="flex min-w-0 flex-row items-center gap-3">
             {leading}
             <span className="truncate text-sm font-medium text-foreground">{label}</span>
+            {labelAccessory}
           </div>
           <div className="flex shrink-0 flex-row items-center gap-2">
             {!expanded && summary ? (

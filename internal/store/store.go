@@ -69,6 +69,16 @@ type WorkspaceRecord struct {
 	// generated slug (no explicit branchName) and has not yet been auto-renamed or manually touched.
 	BranchAutoNameEligible bool    `json:"branchAutoNameEligible,omitempty"`
 	InitialAutoBranch      *string `json:"initialAutoBranch,omitempty"`
+	// Title is the user-visible workspace title, layered over the derived display name.
+	Title *string `json:"title,omitempty"`
+	// Metadata is the structured, JSON-serializable workspace metadata map.
+	Metadata map[string]any `json:"metadata,omitempty"`
+	// Background hides a workspace from default listings and the sidebar.
+	Background bool `json:"background,omitempty"`
+	// IsBySpaceOwnedDirectory marks a standalone, projectless managed workspace directory.
+	IsBySpaceOwnedDirectory bool `json:"isBySpaceOwnedDirectory,omitempty"`
+	// ParentWorkspaceID records creation ancestry, independent of placement.
+	ParentWorkspaceID string `json:"parentWorkspaceId,omitempty"`
 }
 
 // AgentRuntimeInfo mirrors runtimeInfo in StoredAgentRecord.
@@ -431,6 +441,31 @@ func (s *Store) UpsertWorkspace(record WorkspaceRecord) error {
 		list = append(list, record)
 	}
 	return writeJSONArray(s.workspacesPath(), list)
+}
+
+// UpdateWorkspace mutates one workspace record atomically under the store lock.
+// It returns nil when no record has that id.
+func (s *Store) UpdateWorkspace(workspaceID string, mutate func(*WorkspaceRecord) error) (*WorkspaceRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list, err := readJSONArray[WorkspaceRecord](s.workspacesPath())
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		if list[i].WorkspaceID != workspaceID {
+			continue
+		}
+		if err := mutate(&list[i]); err != nil {
+			return nil, err
+		}
+		if err := writeJSONArray(s.workspacesPath(), list); err != nil {
+			return nil, err
+		}
+		record := list[i]
+		return &record, nil
+	}
+	return nil, nil
 }
 
 // EnsureWorkspaceForCwd finds an active workspace matching cwd, or creates a project + workspace pair.

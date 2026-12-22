@@ -204,7 +204,7 @@ func (s *Server) handleChiefInventoryList(ctx context.Context, sink frameSink, r
 		}
 		payload["commands"] = items
 	}
-	_ = sendSessionMsg(ctx, sink, "chief.inventory.list.response", payload)
+	_ = s.sendSessionMsg(ctx, sink, "chief.inventory.list.response", payload)
 }
 
 func (s *Server) handleChiefSessionList(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -250,7 +250,7 @@ func (s *Server) handleChiefSessionList(ctx context.Context, sink frameSink, raw
 		payload["sessions"] = visible
 		payload["archivedCount"] = archivedCount
 	}
-	_ = sendSessionMsg(ctx, sink, "chief.session.list.response", payload)
+	_ = s.sendSessionMsg(ctx, sink, "chief.session.list.response", payload)
 }
 
 func (s *Server) handleChiefSessionManage(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -394,5 +394,5 @@ func (s *Server) handleChiefSessionManage(ctx context.Context, sink frameSink, r
 	if actionErr != nil {
 		response["error"] = actionErr.Error()
 	}
-	_ = sendSessionMsg(ctx, sink, "chief.session.manage.response", response)
+	_ = s.sendSessionMsg(ctx, sink, "chief.session.manage.response", response)
 }

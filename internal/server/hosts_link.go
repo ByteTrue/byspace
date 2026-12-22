@@ -305,7 +305,7 @@ func (channel *hostLinkChannel) handleFrame(ctx context.Context, data string) {
 	channel.mu.Unlock()
 	server.mu.Unlock()
 	server.notifyConnectedClientsChanged()
-	_ = sendSessionMsg(context.Background(), sink, "status", server.buildServerInfoPayloadForSink(sink))
+	_ = server.sendSessionMsg(context.Background(), sink, "status", server.buildServerInfoPayloadForSink(sink))
 }
 
 func intersectHostPermissions(parent, ceiling []string) []string {
@@ -335,14 +335,14 @@ func (s *Server) handleHostsLinkOpen(ctx context.Context, sink frameSink, raw js
 		FlowControl bool   `json:"flowControl"`
 	}
 	if err := json.Unmarshal(raw, &req); err != nil || strings.TrimSpace(req.ChannelID) == "" || utf8.RuneCountInString(req.ChannelID) > 256 {
-		_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 			"requestId": req.RequestID, "requestType": "hosts.link.open.request",
 			"code": "invalid_message", "error": "Host channel requires channelId",
 		})
 		return
 	}
 	if s.sinkIsRouted(sink) {
-		_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 			"requestId": req.RequestID, "requestType": "hosts.link.open.request",
 			"code": "unsupported_capability", "error": "Connected hosts support one hop",
 		})
@@ -358,7 +358,7 @@ func (s *Server) handleHostsLinkOpen(ctx context.Context, sink frameSink, raw js
 	}
 	if channelCount >= 128 {
 		s.mu.Unlock()
-		_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 			"requestId": req.RequestID, "requestType": "hosts.link.open.request",
 			"code": "resource_limit", "error": "Too many host channels",
 		})
@@ -402,7 +402,7 @@ func (s *Server) handleHostsLinkOpen(ctx context.Context, sink frameSink, raw js
 	if req.FlowControl {
 		payload["flowControl"] = true
 	}
-	_ = sendSessionMsg(ctx, sink, "hosts.link.open.response", payload)
+	_ = s.sendSessionMsg(ctx, sink, "hosts.link.open.response", payload)
 }
 
 func (s *Server) parentSessionID(parent frameSink) string {
@@ -453,7 +453,7 @@ func (s *Server) closeHostChannelWithNotify(channel *hostLinkChannel, statusCode
 		if notifyParent && channel.parentSink != nil {
 			sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			_ = sendSessionMsg(sendCtx, channel.parentSink, "hosts.route.closed", map[string]any{
+			_ = s.sendSessionMsg(sendCtx, channel.parentSink, "hosts.route.closed", map[string]any{
 				"subscriptionId": channel.routeID, "code": code, "message": reason,
 			})
 		}

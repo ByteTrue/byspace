@@ -6,6 +6,8 @@ import type { AgentRouteResolution } from "@/navigation/agent-route-resolution";
 import { formatConnectionStatus } from "@/utils/daemons";
 import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
+import { classifyConnectionFailure } from "@/hosts/connection-failure";
+import { ConnectionFailureDetails } from "@/hosts/connection-failure-details";
 
 type VisibleAgentRouteResolution = Extract<
   AgentRouteResolution,
@@ -96,7 +98,13 @@ export function AgentRouteResolutionView({
                 status: formatConnectionStatus(resolution.connectionStatus),
               })}
         </p>
-        {lastHostError ? <p className="text-sm text-destructive">{lastHostError}</p> : null}
+        {lastHostError ? (
+          <ConnectionFailureDetails
+            failure={classifyConnectionFailure({ message: lastHostError })}
+            raw={lastHostError}
+            testID="agent-route-failure"
+          />
+        ) : null}
       </div>
       {isConnecting ? null : (
         <div className="flex gap-2">
