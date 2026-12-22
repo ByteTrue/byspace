@@ -36,6 +36,11 @@ type connectedClientSession struct {
 	ViaSessionID string
 }
 
+type daemonClientsSubscription struct {
+	subscriptionID  string
+	includeInternal bool
+}
+
 func newClientSessionID() string {
 	return "sess_" + randomHex(12)
 }
@@ -78,7 +83,7 @@ func normalizeClientType(value string) string {
 
 // connectedClientSummaries returns the live admitted sessions visible to caller. The current
 // session is computed per recipient because each client sees itself as the current session.
-func (s *Server) connectedClientSummaries(caller frameSink) []map[string]any {
+func (s *Server) connectedClientSummaries(caller frameSink, includeInternal bool) []map[string]any {
 	s.mu.Lock()
 	type entry struct {
 		sink      frameSink
@@ -90,6 +95,9 @@ func (s *Server) connectedClientSummaries(caller frameSink) []map[string]any {
 	entries := make([]entry, 0, len(s.sinkClients))
 	for sink, meta := range s.sinkClients {
 		if meta == nil || !s.connections[sink] {
+			continue
+		}
+		if !includeInternal && meta.AuthMethod == "agent_credential" {
 			continue
 		}
 		perms := authz.OwnerPermissions()
@@ -190,20 +198,20 @@ func (s *Server) connectedClientSummaries(caller frameSink) []map[string]any {
 
 func (s *Server) notifyConnectedClientsChanged() {
 	s.mu.Lock()
-	observers := make(map[frameSink]string, len(s.clientSubscriptions))
-	for sink, subID := range s.clientSubscriptions {
-		if s.connections[sink] && subID != "" {
-			observers[sink] = subID
+	observers := make(map[frameSink]daemonClientsSubscription, len(s.clientSubscriptions))
+	for sink, subscription := range s.clientSubscriptions {
+		if s.connections[sink] && subscription.subscriptionID != "" {
+			observers[sink] = subscription
 		}
 	}
 	s.mu.Unlock()
 	if len(observers) == 0 {
 		return
 	}
-	for sink, subID := range observers {
+	for sink, subscription := range observers {
 		_ = sendSessionMsg(context.Background(), sink, "daemon.clients.changed", map[string]any{
-			"subscriptionId": subID,
-			"sessions":       s.connectedClientSummaries(sink),
+			"subscriptionId": subscription.subscriptionID,
+			"sessions":       s.connectedClientSummaries(sink, subscription.includeInternal),
 		})
 	}
 }
@@ -215,18 +223,20 @@ func (s *Server) handleDaemonClientsList(ctx context.Context, sink frameSink, ra
 		IncludeInternal bool   `json:"includeInternal"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	_ = req.IncludeInternal
 	payload := map[string]any{
 		"requestId": req.RequestID,
-		"sessions":  s.connectedClientSummaries(sink),
+		"sessions":  s.connectedClientSummaries(sink, req.IncludeInternal),
 	}
 	if req.Observe {
 		subscriptionID := newClientSubscriptionID()
 		s.mu.Lock()
 		if s.clientSubscriptions == nil {
-			s.clientSubscriptions = make(map[frameSink]string)
+			s.clientSubscriptions = make(map[frameSink]daemonClientsSubscription)
 		}
-		s.clientSubscriptions[sink] = subscriptionID
+		s.clientSubscriptions[sink] = daemonClientsSubscription{
+			subscriptionID:  subscriptionID,
+			includeInternal: req.IncludeInternal,
+		}
 		s.mu.Unlock()
 		payload["subscriptionId"] = subscriptionID
 	}
@@ -274,7 +284,10 @@ func (s *Server) handleDaemonAuthPasswordSet(ctx context.Context, sink frameSink
 			s.sendDaemonPasswordRPCError(ctx, sink, req.RequestID, "turn LAN access off before clearing the password", "handler_error")
 			return
 		}
-		if relayConfigFromStore(s.store.LoadDaemonConfig()).Enabled {
+		s.mu.Lock()
+		relayOverride := s.relayOverride
+		s.mu.Unlock()
+		if relayOverride != "" || relayConfigFromStore(s.store.LoadDaemonConfig()).Enabled {
 			s.sendDaemonPasswordRPCError(ctx, sink, req.RequestID, "turn the relay off before clearing the password", "handler_error")
 			return
 		}

@@ -387,7 +387,7 @@ type Server struct {
 	// sinkClients holds the admitted client session metadata shown in Devices.
 	sinkClients map[frameSink]*connectedClientSession
 	// clientSubscriptions maps observing sockets to their daemon.clients.changed subscription.
-	clientSubscriptions map[frameSink]string
+	clientSubscriptions map[frameSink]daemonClientsSubscription
 	// sinkTransports and sinkRemoteIPs describe how an admitted socket reached the daemon.
 	sinkTransports    map[frameSink]string
 	sinkRemoteIPs     map[frameSink]string
@@ -600,7 +600,7 @@ func New(opts Options) (*Server, error) {
 		diffSubs:              make(map[string]diffSubscription),
 		connections:           make(map[frameSink]bool),
 		sinkClients:           make(map[frameSink]*connectedClientSession),
-		clientSubscriptions:   make(map[frameSink]string),
+		clientSubscriptions:   make(map[frameSink]daemonClientsSubscription),
 		sinkTransports:        make(map[frameSink]string),
 		sinkRemoteIPs:         make(map[frameSink]string),
 		timelineViews:         make(map[frameSink]map[string]bool),
