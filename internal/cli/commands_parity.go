@@ -41,6 +41,8 @@ func runAgentGroupCmd(args []string, stdout io.Writer) error {
 		return runAgentInspect(rest, stdout)
 	case "detach":
 		return runAgentDetach(rest, stdout)
+	case "resolve-handoff":
+		return runAgentResolveHandoff(rest, stdout)
 	case "update":
 		return runAgentUpdate(rest, stdout)
 	case "import":

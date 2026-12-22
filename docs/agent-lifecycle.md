@@ -94,9 +94,13 @@ and approval settings do not carry across automatically.
 Native user history is not an admission receipt: a provider can write a user row before rejecting the
 request. If a handoff attempt has no durable admission or rejection outcome, restoration fails closed
 rather than inferring delivery from that history and injecting context again. Review the native
-conversation before resolving this state. A crash after the attempt is saved but before transmission
-can therefore require review even if no work ran; arbitrary crashes do not have an exactly-once
-execution guarantee.
+conversation, then explicitly acknowledge the uncertainty with the agent's handoff notice or
+`byspace agent resolve-handoff <agent-id> --continue-without-resending-context`. That acknowledgement
+clears the pending mark only to continue without resending the prior private context; it preserves the
+visible history, native ownership, and persistence handle. Reads never resolve it, a stale identity is
+rejected, and a failed write leaves the handoff uncertain. A crash after the attempt is saved but
+before transmission can therefore require review even if no work ran; arbitrary crashes do not have an
+exactly-once execution guarantee.
 
 The visible switch marker and earlier history survive closing, archiving, and resuming the Agent.
 Rewind is limited to messages after the latest switch because earlier checkpoints belong to another

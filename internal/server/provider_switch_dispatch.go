@@ -30,7 +30,11 @@ func (s *Server) promptSession(ctx context.Context, mp *managedPi, prompt string
 		s.mu.Unlock()
 		return errors.New("agent runtime changed before handoff")
 	}
-	if rec.ProviderHistory.ContextAttemptID != "" {
+	if rec.ProviderHistory == nil || !rec.ProviderHistory.ContextPending {
+		s.mu.Unlock()
+		return s.promptSessionWithChief(ctx, mp, prompt, images)
+	}
+	if rec.ProviderHistory.ContextAttemptID != "" || mp.handoffPending != nil || mp.handoffInFlight {
 		s.mu.Unlock()
 		return errHandoffUncertain
 	}
@@ -42,7 +46,13 @@ func (s *Server) promptSession(ctx context.Context, mp *managedPi, prompt string
 	}
 	mp.replaceRecord(rec)
 	mp.handoffPending = pending
+	mp.handoffInFlight = true
 	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		mp.handoffInFlight = false
+		s.mu.Unlock()
+	}()
 	err := s.promptSessionWithChief(sdk.WithChatHistory(ctx, rec.ProviderHistory.Context), mp, prompt, images)
 	if providers.IsNativePromptRejection(err) {
 		s.mu.Lock()
@@ -84,7 +94,9 @@ func (s *Server) observeHandoffAdmission(mp *managedPi, session providers.Manage
 // result; a late rejection cannot undo an already observed native admission.
 func (s *Server) finishHandoffAttemptLocked(mp *managedPi, pending *chiefTurnConfirmation, admitted bool) error {
 	rec := mp.recordSnapshot()
-	if s.agents[rec.ID] != mp || mp.closing.Load() || mp.handoffPending != pending || rec.ProviderHistory.ContextAttemptID != pending.token {
+	if s.agents[rec.ID] != mp || mp.closing.Load() || mp.handoffPending != pending ||
+		rec.ProviderHistory == nil || !rec.ProviderHistory.ContextPending ||
+		rec.ProviderHistory.ContextAttemptID != pending.token {
 		return nil
 	}
 	if admitted {

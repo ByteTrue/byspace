@@ -160,6 +160,12 @@ export interface AgentPersistenceHandle {
   metadata?: AgentMetadata;
 }
 
+export interface AgentHandoffRecovery {
+  attemptId: string;
+  provider: AgentProvider;
+  sessionId: string;
+}
+
 export type AgentPromptContentBlock =
   | { type: "text"; text: string }
   | { type: "image"; data: string; mimeType: string }

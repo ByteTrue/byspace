@@ -1438,6 +1438,13 @@ function collectAgentScreenAgentDiffs(left: AgentScreenAgent, right: AgentScreen
     reasons.push("agent.capabilities");
   }
   if (left.lastError !== right.lastError) reasons.push("agent.lastError");
+  if (
+    left.handoffRecovery?.attemptId !== right.handoffRecovery?.attemptId ||
+    left.handoffRecovery?.provider !== right.handoffRecovery?.provider ||
+    left.handoffRecovery?.sessionId !== right.handoffRecovery?.sessionId
+  ) {
+    reasons.push("agent.handoffRecovery");
+  }
   reasons.push(...collectAgentSetupDiffs(left, right));
   reasons.push(...collectAgentProjectPlacementDiffs(left.projectPlacement, right.projectPlacement));
   return reasons;

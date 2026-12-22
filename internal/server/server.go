@@ -106,12 +106,13 @@ type managedPi struct {
 	// stopUsagePolling closes it. A test seeds the field directly to pin a running sampler.
 	usageMu sync.Mutex
 	// usageStop closes the in-flight usage sampler for this turn.
-	usageStop      chan struct{}
-	turnSeq        int64
-	chiefPending   *chiefTurnConfirmation // guarded by Server.mu; one per serialized dispatch
-	handoffPending *chiefTurnConfirmation // guarded by Server.mu; native admission for the pending handoff
-	runtimeID      string
-	turns          recentTurns
+	usageStop       chan struct{}
+	turnSeq         int64
+	chiefPending    *chiefTurnConfirmation // guarded by Server.mu; one per serialized dispatch
+	handoffPending  *chiefTurnConfirmation // guarded by Server.mu; native admission for the pending handoff
+	handoffInFlight bool                   // guarded by Server.mu; prompt carrying handoffPending has not returned
+	runtimeID       string
+	turns           recentTurns
 	// admittedPrompts counts prompts the daemon has admitted and not yet handed off to the
 	// provider. While it is non-zero the runtime is not idle and must not be collected.
 	admittedPrompts int
@@ -1971,6 +1972,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 
 	case "agent.profile.list.request":
 		s.handleAgentProfileList(ctx, sink, raw)
+
+	case "agent.handoff.resolve.request":
+		s.handleResolveHandoff(ctx, sink, raw)
 
 	case "agent.config.apply.request":
 		s.handleAgentConfigApply(ctx, sink, raw)
@@ -4916,6 +4920,13 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 		"requiresAttention":  rec.RequiresAttention,
 		"attentionReason":    rec.AttentionReason,
 		"attentionTimestamp": rec.AttentionTimestamp,
+	}
+	if h := rec.ProviderHistory; h != nil && h.ContextPending && h.ContextAttemptID != "" {
+		payload["handoffRecovery"] = map[string]any{
+			"attemptId": h.ContextAttemptID,
+			"provider":  rec.Provider,
+			"sessionId": handoffPersistenceID(rec),
+		}
 	}
 	// runtimeInfo and lastError are optional, not nullable, in AgentSnapshotPayloadSchema:
 	// emitting null fails the whole response, so they are added only when they carry a value.

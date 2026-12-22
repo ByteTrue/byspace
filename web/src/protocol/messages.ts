@@ -1032,6 +1032,12 @@ const AgentActiveTurnPayloadSchema = z.object({
   startedAt: z.string().nullable(),
 });
 
+const AgentHandoffRecoverySchema = z.object({
+  attemptId: z.string(),
+  provider: AgentProviderSchema,
+  sessionId: z.string(),
+});
+
 export const AgentSnapshotPayloadSchema = z.object({
   id: z.string(),
   provider: AgentProviderSchema,
@@ -1054,6 +1060,7 @@ export const AgentSnapshotPayloadSchema = z.object({
   runtimeInfo: AgentRuntimeInfoSchema.optional(),
   lastUsage: AgentUsageSchema.optional(),
   lastError: z.string().optional(),
+  handoffRecovery: AgentHandoffRecoverySchema.optional(),
   title: z.string().nullable(),
   labels: z.record(z.string(), z.string()).default({}),
   requiresAttention: z.boolean().optional(),
@@ -2108,6 +2115,21 @@ export const AgentConfigApplyRequestMessageSchema = z.object({
 
 export const AgentConfigApplyResponseMessageSchema = z.object({
   type: z.literal("agent.config.apply.response"),
+  payload: AgentActionResponsePayloadSchema,
+});
+
+export const AgentHandoffResolveRequestMessageSchema = z.object({
+  type: z.literal("agent.handoff.resolve.request"),
+  agentId: z.string(),
+  expectedProvider: z.string(),
+  expectedSessionId: z.string(),
+  expectedAttemptId: z.string(),
+  resolution: z.literal("continue_without_resending_context"),
+  requestId: z.string(),
+});
+
+export const AgentHandoffResolveResponseMessageSchema = z.object({
+  type: z.literal("agent.handoff.resolve.response"),
   payload: AgentActionResponsePayloadSchema,
 });
 
@@ -3268,6 +3290,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   SetAgentFeatureRequestMessageSchema,
   AgentProfileListRequestMessageSchema,
   AgentConfigApplyRequestMessageSchema,
+  AgentHandoffResolveRequestMessageSchema,
   AgentDetachRequestMessageSchema,
   AgentRewindRequestMessageSchema,
   AgentPermissionResponseMessageSchema,
@@ -6238,6 +6261,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   SetAgentFeatureResponseMessageSchema,
   AgentProfileListResponseMessageSchema,
   AgentConfigApplyResponseMessageSchema,
+  AgentHandoffResolveResponseMessageSchema,
   AgentDetachResponseMessageSchema,
   AgentRewindResponseMessageSchema,
   UpdateAgentResponseMessageSchema,
@@ -6417,6 +6441,9 @@ export type SetAgentModelResponseMessage = z.infer<typeof SetAgentModelResponseM
 export type SetAgentThinkingResponseMessage = z.infer<typeof SetAgentThinkingResponseMessageSchema>;
 export type SetAgentFeatureResponseMessage = z.infer<typeof SetAgentFeatureResponseMessageSchema>;
 export type AgentConfigApplyResponseMessage = z.infer<typeof AgentConfigApplyResponseMessageSchema>;
+export type AgentHandoffResolveResponseMessage = z.infer<
+  typeof AgentHandoffResolveResponseMessageSchema
+>;
 export type AgentDetachResponseMessage = z.infer<typeof AgentDetachResponseMessageSchema>;
 export type AgentRewindResponseMessage = z.infer<typeof AgentRewindResponseMessageSchema>;
 export type UpdateAgentResponseMessage = z.infer<typeof UpdateAgentResponseMessageSchema>;
@@ -6538,6 +6565,9 @@ export type SetAgentModelRequestMessage = z.infer<typeof SetAgentModelRequestMes
 export type SetAgentThinkingRequestMessage = z.infer<typeof SetAgentThinkingRequestMessageSchema>;
 export type SetAgentFeatureRequestMessage = z.infer<typeof SetAgentFeatureRequestMessageSchema>;
 export type AgentConfigApplyRequestMessage = z.infer<typeof AgentConfigApplyRequestMessageSchema>;
+export type AgentHandoffResolveRequestMessage = z.infer<
+  typeof AgentHandoffResolveRequestMessageSchema
+>;
 export type AgentDetachRequestMessage = z.infer<typeof AgentDetachRequestMessageSchema>;
 export type AgentPermissionResponseMessage = z.infer<typeof AgentPermissionResponseMessageSchema>;
 export type CheckoutStatusRequest = z.infer<typeof CheckoutStatusRequestSchema>;

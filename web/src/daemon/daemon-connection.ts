@@ -118,6 +118,7 @@ import type {
   ChiefTriggerResponse,
 } from "@/protocol/messages";
 import type {
+  AgentHandoffRecovery,
   AgentPermissionRequest,
   AgentPermissionResponse,
   AgentPersistenceHandle,
@@ -2772,6 +2773,23 @@ export class DaemonConnection {
     });
     if (!payload.accepted) {
       throw new Error(payload.error ?? "detachAgent rejected");
+    }
+  }
+
+  async resolveAgentHandoff(agentId: string, recovery: AgentHandoffRecovery): Promise<void> {
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.handoff.resolve.response">({
+        message: {
+          type: "agent.handoff.resolve.request",
+          agentId,
+          expectedProvider: recovery.provider,
+          expectedSessionId: recovery.sessionId,
+          expectedAttemptId: recovery.attemptId,
+          resolution: "continue_without_resending_context",
+        },
+      });
+    if (!payload.accepted) {
+      throw new Error(payload.error ?? "resolveAgentHandoff rejected");
     }
   }
 
