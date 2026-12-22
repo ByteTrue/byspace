@@ -152,11 +152,13 @@ func openCodeSessionArchived(timing map[string]any) bool {
 	}
 }
 
-func openCodeSessionTime(timing map[string]any) string {
-	for _, key := range []string{"updated", "created"} {
+func openCodeTimeField(timing map[string]any, keys ...string) string {
+	for _, key := range keys {
 		switch value := timing[key].(type) {
 		case float64:
-			return time.UnixMilli(int64(value)).UTC().Format(time.RFC3339Nano)
+			if value > 0 {
+				return time.UnixMilli(int64(value)).UTC().Format(time.RFC3339Nano)
+			}
 		case string:
 			if value != "" {
 				return value
@@ -164,6 +166,10 @@ func openCodeSessionTime(timing map[string]any) string {
 		}
 	}
 	return time.Unix(0, 0).UTC().Format(time.RFC3339Nano)
+}
+
+func openCodeSessionTime(timing map[string]any) string {
+	return openCodeTimeField(timing, "updated", "created")
 }
 
 func (s *OpenCodeSession) appendOpenCodeImportedUser(messageID, text string) {

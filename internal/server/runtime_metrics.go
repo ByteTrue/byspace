@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"log"
+	"log/slog"
 	"runtime"
 	"sort"
 	"sync"
@@ -19,9 +20,10 @@ const runtimeMetricsTopN = 12
 // Sample caps: a window is 30s, so these are per-window ceilings that keep a frame storm from
 // turning the instrumentation itself into an allocation problem.
 const (
-	runtimeMetricsMaxSamples      = 4096
-	runtimeMetricsMaxLatency      = 1024
-	runtimeMetricsMaxLatencyKinds = 64
+	runtimeMetricsMaxSamples         = 4096
+	runtimeMetricsMaxLatency         = 1024
+	runtimeMetricsMaxLatencyKinds    = 64
+	runtimeMetricsBurstWarnThreshold = 5000
 )
 
 // runtimeMetrics accumulates one window of traffic and logs it as a single `ws_runtime_metrics`
@@ -41,6 +43,7 @@ type runtimeMetrics struct {
 	windowStart       time.Time
 	inbound           map[string]int64
 	outbound          map[string]int64
+	outboundRelay     map[string]int64
 	outboundSession   map[string]int64
 	agentStream       map[string]int64
 	agentStreamAgents map[string]int64
@@ -51,6 +54,7 @@ type runtimeMetrics struct {
 	tickDelays []time.Duration
 	lastTick   time.Time
 	collect    func(string)
+	warnBurst  func(msgType string, count int64, relayCount int64)
 }
 
 func newRuntimeMetrics() *runtimeMetrics {
@@ -58,12 +62,21 @@ func newRuntimeMetrics() *runtimeMetrics {
 		windowStart:       time.Now(),
 		inbound:           make(map[string]int64),
 		outbound:          make(map[string]int64),
+		outboundRelay:     make(map[string]int64),
 		outboundSession:   make(map[string]int64),
 		agentStream:       make(map[string]int64),
 		agentStreamAgents: make(map[string]int64),
 		binary:            make(map[string]int64),
 		latency:           make(map[string][]time.Duration),
 		collect:           func(line string) { log.Print(line) },
+		warnBurst: func(msgType string, count int64, relayCount int64) {
+			slog.Warn("ws_runtime_metrics outbound burst detected",
+				"type", msgType,
+				"count", count,
+				"relayCount", relayCount,
+				"windowSeconds", int(runtimeMetricsInterval.Seconds()),
+			)
+		},
 	}
 }
 
@@ -109,6 +122,16 @@ func (m *runtimeMetrics) recordOutbound(msgType string, payload any, buffered in
 	if len(m.buffered) < runtimeMetricsMaxSamples {
 		m.buffered = append(m.buffered, buffered)
 	}
+	m.mu.Unlock()
+}
+
+// recordRelayOutbound counts one outbound broadcast that reached at least one relay socket.
+func (m *runtimeMetrics) recordRelayOutbound(msgType string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	runtimeBump(m.outboundRelay, msgType)
 	m.mu.Unlock()
 }
 
@@ -191,6 +214,7 @@ func (m *runtimeMetrics) snapshot(sessions map[string]any, sockets map[string]an
 		"sockets":                        sockets,
 		"inboundMessageTypesTop":         topCounts(m.inbound),
 		"outboundMessageTypesTop":        topCounts(m.outbound),
+		"outboundRelayMessageTypesTop":   topCounts(m.outboundRelay),
 		"outboundSessionMessageTypesTop": topCounts(m.outboundSession),
 		"outboundAgentStreamTypesTop":    topCounts(m.agentStream),
 		"outboundAgentStreamAgentsTop":   topCounts(m.agentStreamAgents),
@@ -214,9 +238,13 @@ func (m *runtimeMetrics) flush(sessions map[string]any, sockets map[string]any, 
 	m.collect(string(line))
 
 	m.mu.Lock()
+	outbound := m.outbound
+	outboundRelay := m.outboundRelay
+	warnBurst := m.warnBurst
 	m.windowStart = time.Now()
 	m.inbound = make(map[string]int64)
 	m.outbound = make(map[string]int64)
+	m.outboundRelay = make(map[string]int64)
 	m.outboundSession = make(map[string]int64)
 	m.agentStream = make(map[string]int64)
 	m.agentStreamAgents = make(map[string]int64)
@@ -225,6 +253,14 @@ func (m *runtimeMetrics) flush(sessions map[string]any, sockets map[string]any, 
 	m.latency = make(map[string][]time.Duration)
 	m.tickDelays = nil
 	m.mu.Unlock()
+
+	if warnBurst != nil {
+		for msgType, count := range outbound {
+			if count > runtimeMetricsBurstWarnThreshold {
+				warnBurst(msgType, count, outboundRelay[msgType])
+			}
+		}
+	}
 }
 
 // noteTick records how late the flush timer fired.
@@ -329,13 +365,21 @@ func (s *Server) startRuntimeMetrics() {
 	}()
 }
 
+func (s *Server) isRelaySinkLocked(sink frameSink) bool {
+	return s.relayAuthPending_[sink] || s.relayPasswordAuthed[sink] || s.relayPeerKey[sink] != ""
+}
+
 // runtimeCounts is the live connection picture the metrics line reports.
 func (s *Server) runtimeCounts() (map[string]any, map[string]any) {
 	s.mu.Lock()
 	active := 0
-	for _, handshaked := range s.connections {
+	relayActive := 0
+	for sink, handshaked := range s.connections {
 		if handshaked {
 			active++
+			if s.isRelaySinkLocked(sink) {
+				relayActive++
+			}
 		}
 	}
 	agents := len(s.agents)
@@ -352,5 +396,6 @@ func (s *Server) runtimeCounts() (map[string]any, map[string]any) {
 		"diffSubscriptions": diffSubs,
 	}, map[string]any{
 		"activeSockets": active,
+		"relaySockets":  relayActive,
 	}
 }

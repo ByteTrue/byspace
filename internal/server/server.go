@@ -126,6 +126,88 @@ type managedPi struct {
 	sessionBaselinePath    string
 	sessionBaselineSize    int64
 	sessionBaselineModTime time.Time
+	subagentsMu            sync.Mutex
+	publishedSubagents     map[string]subagentWireKey
+}
+
+type optionalWireString struct {
+	set   bool
+	value string
+}
+
+func makeOptionalWireString(p *string) optionalWireString {
+	if p == nil {
+		return optionalWireString{}
+	}
+	return optionalWireString{set: true, value: *p}
+}
+
+// subagentWireKey mirrors the JSON-serialized fields of sdk.SubagentDescriptor so dedup compares
+// exact wire state without marshaling JSON or depending on json:"-" internal fields.
+type subagentWireKey struct {
+	id               string
+	parentAgentID    string
+	parentSubagentID optionalWireString
+	provider         string
+	title            optionalWireString
+	description      optionalWireString
+	status           string
+	createdAt        string
+	updatedAt        string
+	toolCallID       optionalWireString
+	cwd              optionalWireString
+	subtitle         optionalWireString
+}
+
+func wireKeyForSubagent(sub sdk.SubagentDescriptor) subagentWireKey {
+	return subagentWireKey{
+		id:               sub.ID,
+		parentAgentID:    sub.ParentAgentID,
+		parentSubagentID: makeOptionalWireString(sub.ParentSubagentID),
+		provider:         sub.Provider,
+		title:            makeOptionalWireString(sub.Title),
+		description:      makeOptionalWireString(sub.Description),
+		status:           sub.Status,
+		createdAt:        sub.CreatedAt,
+		updatedAt:        sub.UpdatedAt,
+		toolCallID:       makeOptionalWireString(sub.ToolCallID),
+		cwd:              makeOptionalWireString(sub.Cwd),
+		subtitle:         makeOptionalWireString(sub.Subtitle),
+	}
+}
+
+func (mp *managedPi) clearPublishedSubagents() {
+	mp.subagentsMu.Lock()
+	mp.publishedSubagents = nil
+	mp.subagentsMu.Unlock()
+}
+
+func (s *Server) publishSubagents(mp *managedPi, parentAgentID string, subs []sdk.SubagentDescriptor) {
+	for _, sub := range subs {
+		s.publishSubagent(mp, parentAgentID, sub)
+	}
+}
+
+func (s *Server) publishSubagent(mp *managedPi, parentAgentID string, sub sdk.SubagentDescriptor) {
+	if sub.ParentAgentID == "" {
+		sub.ParentAgentID = parentAgentID
+	}
+	key := wireKeyForSubagent(sub)
+	// Hold subagentsMu across the broadcast so two concurrent updates for the same subagent cannot
+	// overwrite clients out of order while leaving the newer key cached.
+	mp.subagentsMu.Lock()
+	defer mp.subagentsMu.Unlock()
+	if mp.publishedSubagents == nil {
+		mp.publishedSubagents = make(map[string]subagentWireKey)
+	}
+	if mp.publishedSubagents[sub.ID] == key {
+		return
+	}
+	mp.publishedSubagents[sub.ID] = key
+	s.broadcastSessionMsg("agent.provider_subagents.update", map[string]any{
+		"kind":     "upsert",
+		"subagent": sub,
+	})
 }
 
 // closeSession closes the provider session and records that the close was deliberate, so the
@@ -4018,12 +4100,6 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 				"epoch":     s.epoch,
 				"event":     event,
 			})
-			for _, sub := range sess.ListSubagents(rec.ID) {
-				s.broadcastSessionMsg("agent.provider_subagents.update", map[string]any{
-					"kind":     "upsert",
-					"subagent": sub,
-				})
-			}
 			if s.chief != nil {
 				if item, ok := ev["item"].(sdk.TimelineItem); ok {
 					if item.Type == "user_message" {
@@ -4081,27 +4157,12 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 						break
 					}
 				}
-				for _, sub := range sess.ListSubagents(rec.ID) {
-					s.broadcastSessionMsg("agent.provider_subagents.update", map[string]any{
-						"kind":     "upsert",
-						"subagent": sub,
-					})
-				}
+				s.publishSubagents(mp, rec.ID, sess.ListSubagents(rec.ID))
 			}
 
 		case "byspace_provider_subagents", "subagent_upsert":
-			// The provider finished tracking a subagent (subagent-exit). Pi sessions only broadcast
-			// descriptors alongside timeline frames, so a completion that produced no row — the
-			// usual case, the child's result arrives as a custom message — never reached a client
-			// and the row stayed "running".
 			if sub, ok := ev["subagent"].(sdk.SubagentDescriptor); ok {
-				if sub.ParentAgentID == "" {
-					sub.ParentAgentID = rec.ID
-				}
-				s.broadcastSessionMsg("agent.provider_subagents.update", map[string]any{
-					"kind":     "upsert",
-					"subagent": sub,
-				})
+				s.publishSubagent(mp, rec.ID, sub)
 			}
 
 		case "extension_ui_request":
@@ -4645,6 +4706,7 @@ func (s *Server) broadcastSessionMsg(msgType string, payload any) {
 
 	s.mu.Lock()
 	sinks := make([]frameSink, 0, len(s.connections))
+	hasRelaySink := false
 	for sink, handshaked := range s.connections {
 		if !handshaked {
 			continue
@@ -4653,6 +4715,9 @@ func (s *Server) broadcastSessionMsg(msgType string, payload any) {
 			continue
 		}
 		sinks = append(sinks, sink)
+		if s.isRelaySinkLocked(sink) {
+			hasRelaySink = true
+		}
 	}
 	s.mu.Unlock()
 
@@ -4668,6 +4733,9 @@ func (s *Server) broadcastSessionMsg(msgType string, payload any) {
 			buffered, _ = sinkBuffered(sinks[len(sinks)-1])
 		}
 		s.metrics.recordOutbound(msgType, payload, buffered)
+		if hasRelaySink {
+			s.metrics.recordRelayOutbound(msgType)
+		}
 	}
 }
 

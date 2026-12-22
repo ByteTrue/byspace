@@ -718,8 +718,10 @@ func (s *OpenCodeSession) ListSubagents(parentAgentID string) []sdk.SubagentDesc
 		if childCwd == "" {
 			childCwd = cwd
 		}
-		now := time.Now().UTC().Format(time.RFC3339Nano)
-		descriptor := sdk.SubagentDescriptor{ID: id, ParentAgentID: parentAgentID, Provider: "opencode", Title: &title, Description: nil, Status: status, CreatedAt: now, UpdatedAt: now, ToolCallID: nil, Cwd: &childCwd, SessionID: id}
+		timing, _ := child["time"].(map[string]any)
+		createdAt := openCodeTimeField(timing, "created")
+		updatedAt := openCodeTimeField(timing, "updated", "created")
+		descriptor := sdk.SubagentDescriptor{ID: id, ParentAgentID: parentAgentID, Provider: "opencode", Title: &title, Description: nil, Status: status, CreatedAt: createdAt, UpdatedAt: updatedAt, ToolCallID: nil, Cwd: &childCwd, SessionID: id}
 		applyOpenCodeSubagentFacts(child, &descriptor)
 		if s.version == 2 {
 			s.addOpenCodeSubagentFacts(ctx, id, childCwd, &descriptor)
