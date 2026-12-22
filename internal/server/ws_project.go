@@ -1745,8 +1745,27 @@ func (s *Server) handleWorkspaceCreateFromWorktree(
 	projectID string,
 	intentInput workspace.WorktreeIntentInput,
 	firstAgentContext any,
+	title *string,
+	initialMetadata map[string]any,
+	background bool,
 ) {
 	wsRec, prj, err := s.createWorktreeWorkspaceWithProject(ctx, projectRoot, projectID, intentInput, firstAgentContext, true)
+	if err == nil && (title != nil || initialMetadata != nil || background) {
+		if title != nil {
+			wsRec.Title = title
+		}
+		if initialMetadata != nil {
+			wsRec.Metadata = initialMetadata
+		}
+		if background {
+			wsRec.Background = true
+		}
+		if upsertErr := s.store.UpsertWorkspace(wsRec); upsertErr != nil {
+			err = upsertErr
+		} else {
+			s.broadcastWorkspaceUpsertStatus(wsRec, prj, createdWorkspaceStatusOverride(firstAgentContext))
+		}
+	}
 	if err != nil {
 		resp := map[string]any{
 			"requestId":       requestID,

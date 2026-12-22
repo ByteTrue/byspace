@@ -304,6 +304,9 @@ type Server struct {
 	// agent request in the Running bucket until the agent record lands or the grace window expires.
 	pendingInitialAgentDeadlines map[string]time.Time
 	connections                  map[frameSink]bool
+	// mcpCaptureSinks are temporary tool-executor sinks that receive broadcasts while a tool call
+	// runs. They are not admitted client sessions and carry no presence/client metadata.
+	mcpCaptureSinks map[frameSink]struct{}
 	// timelineViews holds each socket's viewed-agent set from
 	// agent.timeline.set_subscription.request. It scopes agent_stream to the chats a
 	// client is actually showing; without it every socket receives every agent's tokens.
@@ -2494,8 +2497,36 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 			// CheckoutSource names a change request to check out.
 			CheckoutSource *sourceCheckoutSource `json:"checkoutSource"`
 		} `json:"source"`
+		Title      *string        `json:"title"`
+		Metadata   map[string]any `json:"metadata"`
+		Background *bool          `json:"background"`
 	}
 	_ = json.Unmarshal(raw, &req)
+	var title *string
+	if req.Title != nil {
+		trimmed := strings.TrimSpace(*req.Title)
+		if trimmed == "" {
+			_ = sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
+				"requestId": req.RequestID, "workspace": nil, "setupTerminalId": nil,
+				"error": "title cannot be empty",
+			})
+			return
+		}
+		title = &trimmed
+	}
+	var initialMetadata map[string]any
+	if req.Metadata != nil {
+		parsed, metadataErr := mcpWorkspaceMetadataPatch(req.Metadata)
+		if metadataErr != nil {
+			_ = sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
+				"requestId": req.RequestID, "workspace": nil, "setupTerminalId": nil,
+				"error": metadataErr.Error(),
+			})
+			return
+		}
+		initialMetadata = mcpApplyMetadataPatch(nil, parsed)
+	}
+	background := req.Background != nil && *req.Background
 
 	// A worktree source resolves its cwd from the request or from the project it names.
 	if strings.TrimSpace(req.Source.Kind) == "worktree" {
@@ -2516,7 +2547,7 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 		}
 		s.handleWorkspaceCreateFromWorktree(ctx, sink, req.RequestID, projectRoot, req.Source.ProjectID, worktreeSourceIntentInput(req.Source.Action, req.Source.RefName,
 			req.Source.BaseBranch, req.Source.BranchName, req.Source.WorktreeSlug,
-			req.Source.CheckoutSource), req.FirstAgentContext)
+			req.Source.CheckoutSource), req.FirstAgentContext, title, initialMetadata, background)
 		return
 	}
 
@@ -2549,6 +2580,24 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 		return
 	}
 	s.adoptWorktreePlacement(ctx, &ws)
+	if title != nil {
+		ws.Title = title
+	}
+	if initialMetadata != nil {
+		ws.Metadata = initialMetadata
+	}
+	if background {
+		ws.Background = true
+	}
+	if title != nil || initialMetadata != nil || background {
+		if upsertErr := s.store.UpsertWorkspace(ws); upsertErr != nil {
+			_ = sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
+				"requestId": req.RequestID, "workspace": nil, "setupTerminalId": nil,
+				"error": upsertErr.Error(),
+			})
+			return
+		}
+	}
 	// Setup only runs for worktrees BySpace creates (a fresh checkout has no node_modules —
 	// see the worktree create paths). A directory the user points at is already set up, and
 	// re-running `worktree.setup` there would e.g. wipe node_modules; the Setup panel's run
@@ -4794,12 +4843,18 @@ func (s *Server) broadcastSessionMsg(msgType string, payload any) {
 	}
 
 	s.mu.Lock()
-	sinks := make([]frameSink, 0, len(s.connections))
+	sinks := make([]frameSink, 0, len(s.connections)+len(s.mcpCaptureSinks))
 	for sink, handshaked := range s.connections {
 		if !handshaked {
 			continue
 		}
 		if agentID != "" && !s.timelineViews[sink][agentID] {
+			continue
+		}
+		sinks = append(sinks, sink)
+	}
+	for sink := range s.mcpCaptureSinks {
+		if _, already := s.connections[sink]; already {
 			continue
 		}
 		sinks = append(sinks, sink)
@@ -5078,6 +5133,11 @@ func deriveWorkspaceDescriptorName(ws store.WorkspaceRecord, projectDisplayName,
 }
 
 func deriveWorkspaceDescriptorNameWithMissing(ws store.WorkspaceRecord, projectDisplayName, projectKind, workspaceKind string, checkoutMissing bool) string {
+	if ws.Title != nil {
+		if title := strings.TrimSpace(*ws.Title); title != "" {
+			return title
+		}
+	}
 	if isHomeWorkspaceRecord(ws) {
 		return store.HomeWorkspaceTitle
 	}
@@ -5729,6 +5789,11 @@ func (s *Server) broadcastDirectoryUpdate(msgType string, build func(includeSequ
 			continue
 		}
 		plain = append(plain, sink)
+	}
+	for sink := range s.mcpCaptureSinks {
+		if _, connected := s.connections[sink]; !connected {
+			plain = append(plain, sink)
+		}
 	}
 	s.mu.Unlock()
 
