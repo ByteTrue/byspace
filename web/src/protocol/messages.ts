@@ -1543,6 +1543,8 @@ export const WaitForFinishRequestSchema = z.object({
 export const DaemonGetStatusRequestSchema = z.object({
   type: z.literal("daemon.get_status.request"),
   requestId: z.string(),
+  includeProviders: z.boolean().optional(),
+  forceRefresh: z.boolean().optional(),
 });
 
 export const DaemonGetPairingOfferRequestSchema = z.object({
@@ -1953,6 +1955,13 @@ export const DaemonAuthPasswordSetRequestSchema = z.object({
   requestId: z.string(),
   password: z.string().nullable(),
   currentPassword: z.string().optional(),
+});
+
+export const DaemonTailscaleSetRequestSchema = z.object({
+  type: z.literal("daemon.tailscale.set.request"),
+  requestId: z.string(),
+  enabled: z.boolean(),
+  confirmed: z.boolean().optional(),
 });
 
 export const DaemonClientsListRequestSchema = z.object({
@@ -3533,6 +3542,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   TunnelExposureOpenRequestSchema,
   TunnelExposureCloseRequestSchema,
   DaemonAuthPasswordSetRequestSchema,
+  DaemonTailscaleSetRequestSchema,
   DaemonClientsListRequestSchema,
   DaemonConfigReloadRequestSchema,
   DiagnosticsRequestSchema,
@@ -3735,6 +3745,7 @@ export const ServerInfoStatusPayloadSchema = z
         hostMultiplexing: z.boolean().optional(),
         networkTunnel: z.boolean().optional(),
         routedNetworkTunnel: z.boolean().optional(),
+        tailscale: z.boolean().optional(),
       })
       .optional(),
   })
@@ -4890,6 +4901,33 @@ export const GetDaemonConfigResponseMessageSchema = z.object({
     .passthrough(),
 });
 
+export const TailscaleStatusSchema = z.object({
+  ip: z.string().nullable(),
+  address: z.string().nullable(),
+  state: z.enum(["unavailable", "off", "waiting", "on"]),
+  lockedBy: z.enum(["main", "launch"]).optional(),
+  mainIsSocket: z.literal(true).optional(),
+  disconnectsCurrentConnection: z.boolean().optional(),
+});
+export type TailscaleStatus = z.infer<typeof TailscaleStatusSchema>;
+
+export const ExtraListenerStatusSchema = z.object({
+  address: z.string(),
+  state: z.enum(["waiting", "listening"]),
+});
+export type ExtraListenerStatus = z.infer<typeof ExtraListenerStatusSchema>;
+
+export const DaemonTailscaleSetResponseSchema = z.object({
+  type: z.literal("daemon.tailscale.set.response"),
+  payload: z.object({
+    requestId: z.string(),
+    confirmationRequired: z.boolean(),
+    tailscale: TailscaleStatusSchema,
+    extraListeners: z.array(ExtraListenerStatusSchema),
+  }),
+});
+export type DaemonTailscaleSetResponse = z.infer<typeof DaemonTailscaleSetResponseSchema>;
+
 export const DaemonGetStatusResponseSchema = z.object({
   type: z.literal("daemon.get_status.response"),
   payload: z
@@ -4901,6 +4939,8 @@ export const DaemonGetStatusResponseSchema = z.object({
       nodePath: z.string(),
       startedAt: z.string().nullable().optional(),
       listen: z.string().nullable(),
+      tailscale: TailscaleStatusSchema.optional(),
+      extraListeners: z.array(ExtraListenerStatusSchema).optional(),
       relay: z
         .object({
           enabled: z.boolean(),
@@ -6534,6 +6574,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   TunnelExposureOpenResponseSchema,
   TunnelExposureCloseResponseSchema,
   DaemonAuthPasswordSetResponseSchema,
+  DaemonTailscaleSetResponseSchema,
   DaemonClientsListResponseSchema,
   DaemonClientsChangedSchema,
   DaemonConfigReloadResponseSchema,
@@ -6761,6 +6802,7 @@ export type ListAvailableProvidersResponse = z.infer<typeof ListAvailableProvide
 export type DaemonGetStatusResponse = z.infer<typeof DaemonGetStatusResponseSchema>;
 export type DaemonGetPairingOfferResponse = z.infer<typeof DaemonGetPairingOfferResponseSchema>;
 export type DaemonAuthPasswordSetResponse = z.infer<typeof DaemonAuthPasswordSetResponseSchema>;
+export type DaemonTailscaleSetRequest = z.infer<typeof DaemonTailscaleSetRequestSchema>;
 export type DaemonClientsListResponse = z.infer<typeof DaemonClientsListResponseSchema>;
 export type DaemonClientsChanged = z.infer<typeof DaemonClientsChangedSchema>;
 export type DaemonConfigReloadResponse = z.infer<typeof DaemonConfigReloadResponseSchema>;

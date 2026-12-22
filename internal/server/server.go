@@ -34,6 +34,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/attention"
 	"github.com/ByteTrue/byspace/internal/authz"
 	"github.com/ByteTrue/byspace/internal/chief"
+	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/e2ee"
 	"github.com/ByteTrue/byspace/internal/gitdiff"
 	"github.com/ByteTrue/byspace/internal/home"
@@ -87,6 +88,8 @@ type Options struct {
 	// from, which is what a daemon always uses; a fixture that must not overwrite the binary it is
 	// running from names a file of its own.
 	UpdateExecutable string
+	// GetTailscaleNetwork overrides Tailscale interface inspection in tests and embedded servers.
+	GetTailscaleNetwork func() daemon.TailscaleNetwork
 }
 
 type managedPi struct {
@@ -390,8 +393,13 @@ type Server struct {
 	// clientSubscriptions maps observing sockets to their daemon.clients.changed subscription.
 	clientSubscriptions map[frameSink]daemonClientsSubscription
 	// sinkTransports and sinkRemoteIPs describe how an admitted socket reached the daemon.
-	sinkTransports map[frameSink]string
-	sinkRemoteIPs  map[frameSink]string
+	sinkTransports     map[frameSink]string
+	sinkRemoteIPs      map[frameSink]string
+	sinkLocalEndpoints map[frameSink]string
+	// listeners owns extra TCP listeners (Tailscale among them) when the daemon process attaches it.
+	listeners           *daemon.DaemonListeners
+	getTailscaleNetwork func() daemon.TailscaleNetwork
+	tailscaleSetMu      sync.Mutex
 	// ownerSinks marks sockets accepted by the OS-authenticated owner IPC listener.
 	ownerSinks map[frameSink]bool
 	// access owns accounts, policy and avatars; sinkAccountIDs/sinkCredentialIDs identify sessions.
@@ -627,6 +635,8 @@ func New(opts Options) (*Server, error) {
 		clientSubscriptions:         make(map[frameSink]daemonClientsSubscription),
 		sinkTransports:              make(map[frameSink]string),
 		sinkRemoteIPs:               make(map[frameSink]string),
+		sinkLocalEndpoints:          make(map[frameSink]string),
+		getTailscaleNetwork:         opts.GetTailscaleNetwork,
 		ownerSinks:                  make(map[frameSink]bool),
 		accessSubscriptions:         make(map[frameSink]string),
 		sinkScopes:                  make(map[frameSink]*sessionAccessScope),
@@ -747,9 +757,13 @@ func (s *Server) Close() error {
 	// both, or the daemon leaves ports bound and keeps dialling the relay after shutdown — and every
 	// test that enables tunnels inherits a goroutine that outlives the test.
 	s.mu.Lock()
+	listeners := s.listeners
 	tunnels := s.tunnels
 	target := s.tunnelTargetServer
 	s.mu.Unlock()
+	if listeners != nil {
+		listeners.Stop()
+	}
 	if tunnels != nil {
 		tunnels.Close()
 	}
@@ -919,6 +933,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
+		apiTailscale, apiExtraListeners := s.listenerStatusPayload(s.localEndpointFromHTTPRequest(r))
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"status":               "server_info",
 			"serverId":             s.serverID,
@@ -926,6 +941,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"version":              s.version,
 			"machineKind":          detectHostMachineKind(),
 			"listen":               r.Host,
+			"tailscale":            apiTailscale,
+			"extraListeners":       apiExtraListeners,
 			"passwordConfigured":   passwordStatus.Configured,
 			"passwordManagedByEnv": passwordStatus.ManagedByEnv,
 			"localCredentialAuth":  IsOwnerRequest(r),
@@ -938,6 +955,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"daemonAccounts":           s.access != nil,
 				"connectedHosts":           true,
 				"hostMultiplexing":         true,
+				"tailscale":                true,
 			},
 		})
 		return
@@ -983,17 +1001,24 @@ func (s *Server) handleDirectWS(w http.ResponseWriter, r *http.Request) {
 	sink := &wsSink{ws: ws}
 	if IsOwnerRequest(r) {
 		s.markOwnerSink(sink)
-		s.setSinkTransport(sink, "local_ipc", "")
+		s.setSinkTransport(sink, "local_ipc", "", "")
 	} else {
 		remoteIP := ""
 		if host, _, splitErr := net.SplitHostPort(r.RemoteAddr); splitErr == nil {
 			remoteIP = host
 		}
+		localEndpoint := ""
+		if addr, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
+			localEndpoint = addr.String()
+		}
 		transport := "direct"
 		if IsLoopbackHost(remoteIP) {
 			transport = "local"
 		}
-		s.setSinkTransport(sink, transport, remoteIP)
+		if s.isTailscaleEndpoint(localEndpoint) {
+			transport = "tailscale"
+		}
+		s.setSinkTransport(sink, transport, remoteIP, localEndpoint)
 	}
 	s.serveSessionOnSink(r.Context(), sink, func(ctx context.Context) (e2ee.Frame, error) {
 		msgType, data, err := ws.Read(ctx)
@@ -1197,7 +1222,7 @@ func (s *Server) serveRelayDataConn(ctx context.Context, relayWSURL, cid string)
 	// A relay connection is reachable by anyone who saw the pairing offer, which carries the
 	// serverId and public key but not the password. It starts with no permissions and proves its
 	// credential in the encrypted hello. A host with no password does not serve relay sessions.
-	s.setSinkTransport(adapter, "relay", "")
+	s.setSinkTransport(adapter, "relay", "", "")
 	s.relayAuthPending(adapter)
 
 	// greeted: false. A relay socket starts unhandshaked, which keeps it out of every broadcast
@@ -1278,6 +1303,7 @@ func (s *Server) serveSessionOnSinkGreeted(
 		delete(s.clientSubscriptions, sink)
 		delete(s.sinkTransports, sink)
 		delete(s.sinkRemoteIPs, sink)
+		delete(s.sinkLocalEndpoints, sink)
 		delete(s.ownerSinks, sink)
 		delete(s.accessSubscriptions, sink)
 		delete(s.sinkScopes, sink)
@@ -1760,7 +1786,21 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "daemon.auth.password.set.request":
 		s.handleDaemonAuthPasswordSet(ctx, sink, raw)
 
+	case "daemon.tailscale.set.request":
+		s.handleDaemonTailscaleSet(ctx, sink, raw)
+
 	case "daemon.get_status.request":
+		var statusReq struct {
+			RequestID        string `json:"requestId"`
+			IncludeProviders *bool  `json:"includeProviders"`
+			ForceRefresh     *bool  `json:"forceRefresh"`
+		}
+		_ = json.Unmarshal(raw, &statusReq)
+		_ = statusReq.ForceRefresh
+		statusProviders := []map[string]any{}
+		if statusReq.IncludeProviders == nil || *statusReq.IncludeProviders {
+			statusProviders = append(statusProviders, map[string]any{"provider": "pi", "available": true, "error": nil})
+		}
 		hostname, _ := os.Hostname()
 		// The executable the daemon runs and the one an install replaces are the same file, so a
 		// door that has to say whether it is that executable reads it from here.
@@ -1769,18 +1809,19 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		if listen := strings.TrimSpace(s.listenAddr); listen != "" {
 			listenValue = listen
 		}
+		tailscale, extraListeners := s.listenerStatusPayload(s.sinkLocalEndpoint(sink))
 		_ = sendSessionMsg(ctx, sink, "daemon.get_status.response", map[string]any{
-			"requestId":    base.RequestID,
-			"serverId":     s.serverID,
-			"hostname":     hostname,
-			"version":      s.version,
-			"publicKeyB64": s.pubKeyB64,
-			"pid":          os.Getpid(),
-			"nodePath":     exe,
-			"listen":       listenValue,
-			"providers": []map[string]any{
-				{"provider": "pi", "available": true, "error": nil},
-			},
+			"requestId":      base.RequestID,
+			"serverId":       s.serverID,
+			"hostname":       hostname,
+			"version":        s.version,
+			"publicKeyB64":   s.pubKeyB64,
+			"pid":            os.Getpid(),
+			"nodePath":       exe,
+			"listen":         listenValue,
+			"tailscale":      tailscale,
+			"extraListeners": extraListeners,
+			"providers":      statusProviders,
 		})
 
 	case "get_daemon_config_request":

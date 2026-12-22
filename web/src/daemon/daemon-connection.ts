@@ -101,6 +101,7 @@ import type {
   DaemonGetStatusResponse,
   DaemonGetPairingOfferResponse,
   DaemonAuthPasswordSetResponse,
+  DaemonTailscaleSetResponse,
   DaemonClientsListResponse,
   DaemonClientsChanged,
   DaemonSessionSummary,
@@ -707,6 +708,8 @@ export interface ShutdownServerOptions {
 export interface DaemonStatusOptions {
   requestId?: string;
   timeout?: number;
+  includeProviders?: boolean;
+  forceRefresh?: boolean;
 }
 export interface DaemonPairingOfferOptions {
   requestId?: string;
@@ -5108,11 +5111,31 @@ export class DaemonConnection {
     });
   }
 
+  async setTailscaleEnabled(
+    enabled: boolean,
+    confirmed = false,
+    requestId?: string,
+  ): Promise<DaemonTailscaleSetResponse["payload"]> {
+    return this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "daemon.tailscale.set.request",
+        enabled,
+        confirmed,
+      },
+      responseType: "daemon.tailscale.set.response",
+    });
+  }
+
   async getDaemonStatus(options?: DaemonStatusOptions): Promise<DaemonStatusPayload> {
     return this.sendCorrelatedSessionRequest({
       requestId: options?.requestId,
       message: {
         type: "daemon.get_status.request",
+        ...(options?.includeProviders !== undefined
+          ? { includeProviders: options.includeProviders }
+          : {}),
+        ...(options?.forceRefresh !== undefined ? { forceRefresh: options.forceRefresh } : {}),
       },
       responseType: "daemon.get_status.response",
       timeout: options?.timeout,

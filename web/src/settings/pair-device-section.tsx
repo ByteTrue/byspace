@@ -27,6 +27,8 @@ import type { DaemonServerInfo } from "@/stores/session-store";
 import type { Theme } from "@/styles/theme";
 import { withTheme } from "@/app/theme-object";
 import { Input } from "@/ui/input";
+import { TailscaleRow } from "@/devices/tailscale-row";
+import { SettingsCard, SettingsSection } from "@/components/settings";
 
 function selectOnFocus(event: FocusEvent<HTMLInputElement>): void {
   event.currentTarget.select();
@@ -139,6 +141,13 @@ export function PairDeviceSection({ serverId, onClose, onOpenPassword }: PairDev
         canSetPassword={canOfferSetPassword(serverInfo, onOpenPassword)}
         onOpenPassword={onOpenPassword}
       />
+      <div className="mt-6">
+        <SettingsSection title={t("devices.waysToConnect")}>
+          <SettingsCard testID="pair-device-connectivity-card">
+            <TailscaleRow serverId={serverId} />
+          </SettingsCard>
+        </SettingsSection>
+      </div>
     </div>
   );
 }

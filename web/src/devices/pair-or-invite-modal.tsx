@@ -68,12 +68,24 @@ export function PairOrInviteModal({
   );
 }
 
-function directEndpointsOf(listen: string | null | undefined): DirectEndpoint[] {
-  if (!listen) return [];
-  const addresses = listen
-    .split(",")
+function directEndpointsOf(
+  status:
+    | {
+        listen?: string | null;
+        extraListeners?: readonly { address: string; state: string }[];
+      }
+    | undefined,
+  tailscaleAddress: string | null,
+): DirectEndpoint[] {
+  if (!status) return [];
+  const addresses = [
+    ...(status.listen?.split(",") ?? []),
+    ...(status.extraListeners ?? [])
+      .filter((listener) => listener.state === "listening")
+      .map((listener) => listener.address),
+  ]
     .map((address) => address.trim())
-    .filter((address) => TCP_ADDRESS.test(address));
+    .filter((address) => TCP_ADDRESS.test(address) && address !== tailscaleAddress);
   return [...new Set(addresses)].map((hostPort) => ({ hostPort, useTls: false }));
 }
 
@@ -136,7 +148,8 @@ function useInviteEndpoints(serverId: string) {
     const offer = pairingQuery.isError ? undefined : pairingQuery.data;
     const status = statusQuery.isError ? undefined : statusQuery.data;
     const policy = accessQuery.isError ? undefined : accessQuery.data?.policy;
-    const listen = typeof status?.listen === "string" ? status.listen : null;
+    const tailscale = status?.tailscale;
+    const tailscaleAddress = tailscale?.state === "on" ? (tailscale.address ?? null) : null;
     return {
       admission: policy
         ? {
@@ -147,8 +160,8 @@ function useInviteEndpoints(serverId: string) {
         : null,
       relayPairingUrl: offer?.relayEnabled && offer.url ? offer.url : null,
       canEnableRelay: canConfigureRelay && offer?.relayEnabled === false,
-      directEndpoints: directEndpointsOf(listen),
-      tailscaleEndpoint: null,
+      directEndpoints: directEndpointsOf(status, tailscaleAddress),
+      tailscaleEndpoint: tailscaleAddress ? { hostPort: tailscaleAddress, useTls: false } : null,
     };
   }, [
     accessQuery.data,

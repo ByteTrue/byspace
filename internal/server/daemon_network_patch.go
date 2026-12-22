@@ -45,7 +45,15 @@ func (s *Server) daemonListenForLAN(allow bool) (string, error) {
 	if strings.TrimSpace(os.Getenv("BYSPACE_LISTEN")) != "" {
 		return "", fmt.Errorf("BYSPACE_LISTEN owns the listen address, so change that variable to change LAN access")
 	}
-	target, err := daemon.ParseListenTarget(strings.TrimSpace(s.listenAddr))
+	current := s.store.PersistedListenAddr()
+	if strings.TrimSpace(current) == "" {
+		current = strings.TrimSpace(s.listenAddr)
+	}
+	parts, splitErr := daemon.SplitListen(current)
+	if splitErr != nil {
+		parts = []string{strings.TrimSpace(current)}
+	}
+	target, err := daemon.ParseListenTarget(parts[0])
 	if err != nil || target.Kind != "tcp" {
 		return "", fmt.Errorf("LAN access needs a TCP listener, and this daemon does not use one")
 	}
@@ -53,7 +61,7 @@ func (s *Server) daemonListenForLAN(allow bool) (string, error) {
 	if allow {
 		host = "0.0.0.0"
 	}
-	return net.JoinHostPort(host, strconv.Itoa(target.Port)), nil
+	return strings.Join(append([]string{net.JoinHostPort(host, strconv.Itoa(target.Port))}, parts[1:]...), ","), nil
 }
 
 // lanOpen reports whether a listen target is reachable beyond loopback.

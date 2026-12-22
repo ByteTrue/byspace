@@ -26,6 +26,7 @@ import { DevicesAccessSection } from "@/devices/devices-access-section";
 import { DevicesPairAction } from "@/devices/pair-or-invite-modal";
 import { ConnectedClientsSection } from "@/devices/connected-clients-section";
 import { ConnectedHostsSection } from "@/devices/connected-hosts-section";
+import { TailscaleSection } from "@/devices/ways-to-connect";
 import { DaemonUpdateCard } from "@/settings/daemon-update-card";
 import { DaemonConfigGate } from "@/settings/daemon-config-gate";
 import { resolveHostRefusal } from "@/hosts/host-refusal";
@@ -199,6 +200,7 @@ export function HostDevicesPage({ serverId }: { serverId: string }) {
       <DevicesAccessSection serverId={serverId} />
       <ConnectedClientsSection serverId={serverId} />
       <ConnectedHostsSection serverId={serverId} />
+      <TailscaleSection serverId={serverId} />
       <PairDeviceRow serverId={serverId} />
       <DaemonConfigGate serverId={serverId}>
         <NetworkSection serverId={serverId} />

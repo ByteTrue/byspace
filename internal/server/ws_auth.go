@@ -646,6 +646,7 @@ func (s *Server) buildServerInfoPayloadForSink(sink frameSink) map[string]any {
 			"hostMultiplexing":         true,
 			"networkTunnel":            true,
 			"routedNetworkTunnel":      true,
+			"tailscale":                true,
 		},
 	}
 	if currentAccount != nil {

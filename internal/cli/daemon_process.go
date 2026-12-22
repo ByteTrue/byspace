@@ -68,13 +68,19 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 	// The settings page saves daemon.listen; honouring it here is what makes the LAN toggle take
 	// effect after a restart. An explicit --addr or BYSPACE_LISTEN still outranks it.
 	listenAddr := resolveServeListenAddr(*addr, resolvedHome)
+	listenParts, err := daemon.SplitListen(listenAddr)
+	if err != nil {
+		return err
+	}
+	listenOverridden := flagWasSet(fs, "addr") || strings.TrimSpace(os.Getenv("BYSPACE_LISTEN")) != ""
+	mainListenAddr := listenParts[0]
 
 	srv, err := server.New(server.Options{
 		HomeDir: resolvedHome,
 		Version: version,
 		// Agents learn the address the daemon actually binds as BYSPACE_HOST, which for a unix
 		// socket or a wildcard bind is not what was passed on the command line.
-		ListenAddr:  listenAddr,
+		ListenAddr:  mainListenAddr,
 		RelayUseTLS: *relayUseTLS,
 	})
 	if err != nil {
@@ -105,7 +111,7 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 
 	// BYSPACE_LISTEN accepts tcp, unix socket and windows named pipe forms; see
 	// daemon.ParseListenTarget for why sockets matter in restricted environments.
-	listenTarget, err := daemon.ParseListenTarget(listenAddr)
+	listenTarget, err := daemon.ParseListenTarget(mainListenAddr)
 	if err != nil {
 		return err
 	}
@@ -114,6 +120,14 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 		return err
 	}
 	defer func() { _ = ln.Close() }()
+	listeners := daemon.NewDaemonListeners(srv, listenAddr, listenOverridden, func() daemon.ListenTarget {
+		return listenTarget
+	}, nil, 0)
+	srv.SetListeners(listeners)
+	if _, _, err := listeners.Apply(srv.Store().PersistedListenAddr()); err != nil {
+		return err
+	}
+	defer listeners.Stop()
 	ownerLn, err := server.StartOwnerListener(resolvedHome)
 	if err != nil {
 		return fmt.Errorf("start owner IPC listener: %w", err)

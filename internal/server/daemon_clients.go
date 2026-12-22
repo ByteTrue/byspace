@@ -60,7 +60,7 @@ func randomHex(n int) string {
 	return hex.EncodeToString(buf)
 }
 
-func (s *Server) setSinkTransport(sink frameSink, transport, remoteIP string) {
+func (s *Server) setSinkTransport(sink frameSink, transport, remoteIP, localEndpoint string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.sinkTransports == nil {
@@ -72,6 +72,12 @@ func (s *Server) setSinkTransport(sink frameSink, transport, remoteIP string) {
 			s.sinkRemoteIPs = make(map[frameSink]string)
 		}
 		s.sinkRemoteIPs[sink] = remoteIP
+	}
+	if localEndpoint != "" {
+		if s.sinkLocalEndpoints == nil {
+			s.sinkLocalEndpoints = make(map[frameSink]string)
+		}
+		s.sinkLocalEndpoints[sink] = localEndpoint
 	}
 }
 

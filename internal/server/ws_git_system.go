@@ -1600,7 +1600,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		if rawListen, ok := req.Config["listen"].(string); ok && strings.TrimSpace(rawListen) != "" {
 			resultingListen = strings.TrimSpace(rawListen)
 		}
-		if lanOpen(s.listenIntent(resultingListen)) && s.daemonPasswordHash() == "" {
+		if lanOpen(mainListenValue(s.listenIntent(resultingListen))) && s.daemonPasswordHash() == "" {
 			_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
 				"requestId": req.RequestID,
 				"config":    s.loadDaemonConfigView(),
@@ -2115,16 +2115,25 @@ func (s *Server) loadDaemonConfigView() map[string]any {
 // socket/pipe). A home that stores only `daemon.listen` therefore still produces a complete
 // block, and a stale value written by an older build cannot disagree with the listener.
 func withDaemonNetworkView(cfg map[string]any, listenAddr string) map[string]any {
+	main := mainListenValue(listenAddr)
 	cfg["network"] = map[string]any{
-		"allowLanAccess": lanOpen(listenAddr),
-		"tcpPort":        boundTCPPort(listenAddr),
+		"allowLanAccess": lanOpen(main),
+		"tcpPort":        boundTCPPort(main),
 	}
 	return cfg
 }
 
+func mainListenValue(listenAddr string) string {
+	parts, err := daemon.SplitListen(strings.TrimSpace(listenAddr))
+	if err != nil || len(parts) == 0 {
+		return strings.TrimSpace(listenAddr)
+	}
+	return parts[0]
+}
+
 // boundTCPPort is the port the listener took, or nil on a socket/pipe where LAN access does not apply.
 func boundTCPPort(listenAddr string) any {
-	target, err := daemon.ParseListenTarget(strings.TrimSpace(listenAddr))
+	target, err := daemon.ParseListenTarget(strings.TrimSpace(mainListenValue(listenAddr)))
 	if err != nil || target.Kind != "tcp" {
 		return nil
 	}
