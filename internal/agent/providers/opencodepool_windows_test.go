@@ -3,6 +3,7 @@
 package providers
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -106,17 +107,30 @@ func TestOpenCodePoolAssertionFailureCleanup(t *testing.T) {
 	owner := startOpenCodeTreeScenario(t, dir, "assertion-owner")
 	waitOpenCodeTreeFile(t, filepath.Join(dir, "acquired"))
 	writeOpenCodeTreeFile(t, filepath.Join(dir, "assert"))
-	if err := owner.Wait(); err == nil {
-		t.Fatal("expected nested test assertion failure")
+	err := owner.Wait()
+	output := owner.output.String()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() == 0 {
+		t.Fatalf("expected nested test assertion failure, got %v\nhelper output:\n%s", err, output)
 	}
+	t.Cleanup(func() {
+		if t.Failed() && output != "" {
+			t.Logf("assertion-owner helper output:\n%s", output)
+		}
+	})
 	waitOpenCodeTreeUnlocked(t, filepath.Join(dir, "root.lock"))
 	waitOpenCodeTreeUnlocked(t, filepath.Join(dir, "child.lock"))
 	assertOpenCodeTreeLocked(t, filepath.Join(dir, "external.lock"))
 }
 
+type openCodeTreeScenario struct {
+	*exec.Cmd
+	output *bytes.Buffer
+}
+
 // Each scenario lives inside a job held by the test, not by the pool owner. No process is
 // found or killed by name, port, or a PID file, including on t.Fatal.
-func startOpenCodeTreeScenario(t *testing.T, dir, mode string) *exec.Cmd {
+func startOpenCodeTreeScenario(t *testing.T, dir, mode string) *openCodeTreeScenario {
 	t.Helper()
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
@@ -141,7 +155,13 @@ func startOpenCodeTreeScenario(t *testing.T, dir, mode string) *exec.Cmd {
 	exe := verifiedOpenCodeFixtureCommand(t, []string{"-test.run=^TestOpenCodeTreeHelper$", "--"})
 	cmd := exec.Command(exe, "-test.run=^TestOpenCodeTreeHelper$", "--")
 	cmd.Env = openCodeTreeEnvironment(mode, dir)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	scenario := &openCodeTreeScenario{Cmd: cmd}
+	if mode == "assertion-owner" {
+		scenario.output = &bytes.Buffer{}
+		cmd.Stdout, cmd.Stderr = scenario.output, scenario.output
+	} else {
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +178,7 @@ func startOpenCodeTreeScenario(t *testing.T, dir, mode string) *exec.Cmd {
 		t.Fatal(err)
 	}
 	writeOpenCodeTreeFile(t, filepath.Join(dir, "go"))
-	return cmd
+	return scenario
 }
 
 func TestOpenCodeTreeHelper(t *testing.T) {

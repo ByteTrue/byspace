@@ -26,6 +26,12 @@ interface SwitchState {
   failures: ReadonlyMap<string, ProviderSwitchError>;
   inFlight: ReadonlySet<string>;
   stage: (host: string, agent: string, draft: ProviderSwitch | null) => void;
+  stageFeatureDefaults: (
+    host: string,
+    agent: string,
+    provider: string,
+    featureValues: unknown,
+  ) => void;
 }
 const key = (host: string, agent: string) => JSON.stringify([host, agent]);
 const identitySchema = z.tuple([z.string(), z.string()]);
@@ -84,6 +90,19 @@ export const useProviderSwitch = create<SwitchState>((set) => ({
         failures.delete(id);
       }
       return { drafts, failures };
+    }),
+  // Fetched feature data can resolve after the provider is staged. Record its
+  // defaults once for the same provider so a capture before send includes them.
+  // Existing featureValues stay authoritative, including user edits and clears.
+  stageFeatureDefaults: (host, agent, provider, featureValues) =>
+    set((state) => {
+      const id = key(host, agent);
+      const draft = state.drafts.get(id);
+      if (!draft || draft.provider !== provider || draft.featureValues !== undefined) return state;
+      const next = ProviderSwitchSchema.parse({ ...draft, featureValues });
+      const drafts = new Map(state.drafts);
+      drafts.set(id, next);
+      return { drafts };
     }),
 }));
 

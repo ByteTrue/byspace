@@ -117,6 +117,32 @@ describe("account quota presentation", () => {
     }
   });
 
+  it("formats both used and limit currency balances in the active locale", async () => {
+    const report = ProviderAccountUsageSchema.parse({
+      id: "source:account",
+      sourceId: "work-codex",
+      hostId: "own-host",
+      refresh: "observed",
+      providerId: "codex",
+      displayName: "Codex",
+      status: "available",
+      planLabel: null,
+      windows: [],
+      balances: [
+        { id: "spend", label: "Balance", unit: "usd", used: 10, limit: 25 },
+        { id: "requests", label: "Requests", used: 20, limit: 80, remaining: 60, unit: "requests" },
+      ],
+    });
+    const english = await translator("en");
+    const chinese = await translator("zh-CN");
+    const englishRows = accountUsagePresentation(report, english.t, english.language).rows;
+    expect(englishRows[0]?.value).toBe("Used: $10.00 / $25.00");
+    expect(englishRows[1]?.value).toBe("Used: 20 / 80 requests · Remaining: 60 requests");
+    const chineseRows = accountUsagePresentation(report, chinese.t, chinese.language).rows;
+    expect(chineseRows[0]?.value).toBe("已用：US$10.00 / US$25.00");
+    expect(chineseRows[1]?.value).toBe("已用：20 / 80 次请求 · 剩余：60 次请求");
+  });
+
   it("formats currency for the active locale instead of a fixed English locale", async () => {
     const report = ProviderAccountUsageSchema.parse({
       id: "source:account",
