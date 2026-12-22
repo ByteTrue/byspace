@@ -89,6 +89,8 @@ func TestHostNativeQuotaPeer(t *testing.T) {
 			result = map[string]any{"session": map[string]any{"sessionId": "attached"}, "viewCursor": "cursor", "history": map[string]any{"items": []any{}}}
 		case "view/page":
 			result = map[string]any{"items": []any{}, "nextCursor": "cursor", "hasMore": false}
+		case "session/list":
+			result = map[string]any{"sessions": []any{}}
 		case "session/close":
 			result = map[string]any{}
 		case "usage/read":

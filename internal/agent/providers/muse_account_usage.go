@@ -35,7 +35,7 @@ func museQuotaOwner(cfg LaunchConfig, command string, args []string) string {
 		}
 		env[key] = value
 	}
-	encoded, _ := json.Marshal([]any{cfg.Provider, command, args, cfg.Cwd, env})
+	encoded, _ := json.Marshal([]any{cfg.Provider, command, execres.LaunchFileIdentities(command, cfg.Cwd, args), args, cfg.Cwd, env})
 	return string(encoded)
 }
 

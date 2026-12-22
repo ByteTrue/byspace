@@ -159,6 +159,8 @@ func TestAttachedMuseQuotaPeer(t *testing.T) {
 			result = map[string]any{"session": map[string]any{"sessionId": "quota-session"}, "viewCursor": "cursor", "history": map[string]any{"items": []any{}}}
 		case "view/page":
 			result = map[string]any{"items": []any{}, "nextCursor": "cursor", "hasMore": false}
+		case "session/list":
+			result = map[string]any{"sessions": []any{}}
 		case "session/close":
 			result = map[string]any{}
 		case "usage/read":
@@ -242,7 +244,7 @@ func TestMuseQuotaReadsOnlyMatchingAttachedSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(requests) != "initialize\ninitialized\nsession/start\nview/page\nusage/read\nusage/read\nusage/read\nusage/read\nusage/read\nusage/read\ninitialize\ninitialized\nusage/read\nsession/close\n" {
+	if string(requests) != "initialize\ninitialized\nsession/start\nview/page\nsession/list\nusage/read\nusage/read\nusage/read\nusage/read\nusage/read\nusage/read\ninitialize\ninitialized\nusage/read\nsession/close\n" {
 		t.Fatalf("unexpected native calls: %s", requests)
 	}
 }

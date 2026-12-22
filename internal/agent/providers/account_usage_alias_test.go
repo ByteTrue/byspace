@@ -44,7 +44,7 @@ func TestNativeUsageAliasFixture(t *testing.T) {
 			}
 			result := map[string]any{}
 			if request.Method == "usage/read" {
-				result["usage"] = map[string]any{"tier": "Fixture Pro", "window": map[string]any{"usedPercent": 25}}
+				result["usage"] = map[string]any{"tier": "Fixture Pro", "window": map[string]any{"usedPercent": 25, "resetsAtMs": 1700018000000, "windowDurationMins": 300}, "weekly": map[string]any{"usedPercent": 40, "resetsAtMs": 1700604800000}}
 			}
 			if request.ID != nil {
 				_ = encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": request.ID, "result": result})

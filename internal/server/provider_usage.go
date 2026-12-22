@@ -70,6 +70,11 @@ func usageScope(cfg providers.LaunchConfig) (string, error) {
 		lookup = filepath.Join(cfg.Cwd, lookup)
 	}
 	resolved := execres.LookupEnv(lookup, cfg.Env)
+	binaryIdentity := providerBinaryFileIdentity(resolved)
+	if !strings.ContainsAny(command, `/\`) {
+		binaryIdentity = providerBinaryIdentityEnv(command, cfg.Env)
+	}
+	launcherFiles := execres.LaunchFileIdentities(resolved, cfg.Cwd, argv[min(1, len(argv)):])
 	env := make(map[string]string)
 	for _, entry := range cfg.Env {
 		key, value, ok := strings.Cut(entry, "=")
@@ -84,7 +89,7 @@ func usageScope(cfg providers.LaunchConfig) (string, error) {
 	// Resolution is metadata-only: listing quota must not run version probes.
 	// Include the effective last-value environment and cwd at every check, so a
 	// changed inherited launch cannot reuse a previous account's report.
-	encoded, _ := json.Marshal([]any{cfg.Provider, spec.ID, spec.Protocol, providers.AccountUsageFamily(cfg.Provider, cfg.ProviderConfig), cfg.ProviderConfig["extends"], command, resolved, argv, cfg.Cwd, env})
+	encoded, _ := json.Marshal([]any{cfg.Provider, spec.ID, spec.Protocol, providers.AccountUsageFamily(cfg.Provider, cfg.ProviderConfig), cfg.ProviderConfig["extends"], cfg.ProviderConfig, command, resolved, binaryIdentity, launcherFiles, argv, cfg.Cwd, env})
 	return fmt.Sprintf("%x", sha256.Sum256(encoded)), nil
 }
 

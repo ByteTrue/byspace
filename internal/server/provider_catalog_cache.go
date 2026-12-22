@@ -4,10 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -79,13 +77,17 @@ func providerCatalogRuntimeCommand(id string, config map[string]any, piCommandOv
 }
 
 func providerBinaryIdentity(command string) string {
+	return providerBinaryIdentityEnv(command, nil)
+}
+
+func providerBinaryIdentityEnv(command string, env []string) string {
 	if command == "" {
 		return ""
 	}
 	if !strings.ContainsAny(command, `/\`) {
 		// Launch may skip an unusable earlier candidate. Fingerprint every candidate
 		// rather than running version probes while the catalog lock is held.
-		candidates := execres.Enumerate(command)
+		candidates := execres.EnumerateEnv(command, env)
 		if len(candidates) > 0 {
 			identities := make([]string, 0, len(candidates))
 			for _, candidate := range candidates {
@@ -96,23 +98,18 @@ func providerBinaryIdentity(command string) string {
 			return string(encoded)
 		}
 	}
-	resolved, err := exec.LookPath(command)
-	if err != nil {
-		if _, statErr := os.Stat(command); statErr == nil {
-			resolved = command
-		} else {
+	resolved := execres.LookupEnv(command, env)
+	if resolved == "" {
+		if _, statErr := os.Stat(command); statErr != nil {
 			return "missing:" + command
 		}
+		resolved = command
 	}
 	return providerBinaryFileIdentity(resolved)
 }
 
 func providerBinaryFileIdentity(path string) string {
-	info, err := os.Stat(path)
-	if err != nil {
-		return "unstatable:" + path
-	}
-	return fmt.Sprintf("%s:%d:%d", path, info.Size(), info.ModTime().UnixNano())
+	return execres.FileIdentity(path)
 }
 
 func (s *Server) loadProviderCatalogCache() {
