@@ -172,6 +172,22 @@ func singleQueryValue(values url.Values, key string) (string, bool, error) {
 	return list[0], true, nil
 }
 
+func rejectUnknownQueryKeys(values url.Values, allowed ...string) error {
+	for key := range values {
+		known := false
+		for _, candidate := range allowed {
+			if key == candidate {
+				known = true
+				break
+			}
+		}
+		if !known {
+			return invalidHostConnection()
+		}
+	}
+	return nil
+}
+
 func rejectDuplicateQueryValues(values url.Values, keys ...string) error {
 	for _, key := range keys {
 		if len(values[key]) > 1 {
@@ -194,6 +210,9 @@ func parseTCPHostTarget(input string) (*hostTarget, error) {
 		return nil, err
 	}
 	if err := rejectDuplicateQueryValues(query, "password", "invite", "ssl"); err != nil {
+		return nil, err
+	}
+	if err := rejectUnknownQueryKeys(query, "password", "invite", "ssl"); err != nil {
 		return nil, err
 	}
 	endpoint, err := normalizeHostEndpoint(uri.Host)
@@ -232,6 +251,9 @@ func parseWebSocketHostTarget(input string) (*hostTarget, error) {
 		return nil, err
 	}
 	if err := rejectDuplicateQueryValues(query, "password", "invite"); err != nil {
+		return nil, err
+	}
+	if err := rejectUnknownQueryKeys(query, "password", "invite"); err != nil {
 		return nil, err
 	}
 	password := query.Get("password")
@@ -278,6 +300,9 @@ func parseRelayHostTarget(input string) (*hostTarget, error) {
 		return nil, err
 	}
 	if err := rejectDuplicateQueryValues(query, "key", "password", "invite", "ssl", "route", "security"); err != nil {
+		return nil, err
+	}
+	if err := rejectUnknownQueryKeys(query, "key", "password", "invite", "ssl", "route", "security"); err != nil {
 		return nil, err
 	}
 	key := query.Get("key")

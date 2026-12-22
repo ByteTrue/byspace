@@ -43,13 +43,6 @@ export type DirectConnectionResolvedValue =
       path: string;
     }
   | {
-      kind: "ssh";
-      host: string;
-      sshPort?: number;
-      daemonPort?: number;
-      password?: string;
-    }
-  | {
       kind: "tcp";
       endpoint: string;
       useTls: boolean;
@@ -417,7 +410,7 @@ function parseSocketOrPipeInput(trimmed: string): DirectConnectionResolvedValue 
   return kind === "pipe" ? { kind: "pipe", path } : { kind: "socket", path };
 }
 
-function resolveLocalOrSshUri(trimmed: string): DirectConnectionResolutionResult | null {
+function resolveLocalUri(trimmed: string): DirectConnectionResolutionResult | null {
   if (/^ssh:\/\//i.test(trimmed)) {
     return { ok: false, error: "invalid_connection" };
   }
@@ -492,9 +485,9 @@ function resolveUriConnection(
   }
 
   const passwordOverride = promptPassword?.trim() || undefined;
-  const localOrSsh = resolveLocalOrSshUri(trimmed);
-  if (localOrSsh) {
-    return localOrSsh;
+  const local = resolveLocalUri(trimmed);
+  if (local) {
+    return local;
   }
   const structured = tryResolveStructuredUri(trimmed, passwordOverride);
   if (structured) {

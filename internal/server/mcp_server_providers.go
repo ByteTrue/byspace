@@ -300,16 +300,15 @@ func mcpFeaturePayload(def providers.FeatureDefinition, overrides map[string]any
 	return feature
 }
 
-func (r *mcpServerRuntime) mcpInspectProvider(input map[string]any) (map[string]any, error) {
+func (r *mcpServerRuntime) mcpInspectProvider(ctx context.Context, input map[string]any) (map[string]any, error) {
 	s := r.s
 	providerInput, _ := input["provider"].(string)
 	providerID, inputModel, err := mcpParseProviderModel(providerInput)
 	if err != nil {
 		return nil, err
 	}
-	cwd, _ := input["cwd"].(string)
-	if strings.TrimSpace(cwd) == "" {
-		return nil, fmt.Errorf("cwd is required")
+	if _, err := r.mcpResolveCwd(ctx, input); err != nil {
+		return nil, err
 	}
 	entries := r.mcpProviderEntries()
 	entry := mcpFindProviderEntry(entries, providerID)

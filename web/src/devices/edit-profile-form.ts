@@ -2,7 +2,7 @@ import { Buffer } from "buffer";
 import { AccessAvatarSourceSchema } from "@/protocol/messages";
 
 type AccessAvatarSource = { type: "default" } | { type: "upload"; data: string };
-import { messageOf } from "@/utils/message-of";
+import { getErrorMessage } from "@/protocol/error-utils";
 
 export const MAX_NAME_LENGTH = 128;
 
@@ -118,7 +118,7 @@ export function openEditProfileForm(snapshot: EditProfileSnapshot): EditProfileF
       await write();
       return true;
     } catch (cause) {
-      error = { scope, message: messageOf(cause) };
+      error = { scope, message: getErrorMessage(cause) };
       publish();
       return false;
     }
@@ -147,7 +147,7 @@ export function openEditProfileForm(snapshot: EditProfileSnapshot): EditProfileF
         const file = await pick();
         if (file) takeImage(file.mimeType, await file.readBytes());
       } catch (cause) {
-        error = { scope: "avatar", message: messageOf(cause) };
+        error = { scope: "avatar", message: getErrorMessage(cause) };
       }
       publish();
     },

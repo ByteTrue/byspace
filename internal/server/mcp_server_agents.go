@@ -16,7 +16,6 @@ import (
 
 const mcpTopLevelCreateGuidance = "Creation acknowledged. Observe completion using get_agent_status/get_agent_activity or SDK/RPC subscriptions and wait APIs."
 const mcpTopLevelPromptGuidance = "Dispatch acknowledged. Observe completion using get_agent_status/get_agent_activity or SDK/RPC subscriptions and wait APIs."
-const mcpTopLevelQueuedPromptGuidance = "Accepted into the queue. Ordinary prompts wait for an active turn to end. Some provider commands can run alongside an active turn. A separate steer or interrupt sends its own prompt and leaves this prompt queued."
 
 func mcpParseRequiredProviderModel(raw string) (string, string, error) {
 	trimmed := strings.TrimSpace(raw)
@@ -170,7 +169,47 @@ func mcpAgentSnapshotStatus(snap map[string]any) string {
 }
 
 func (r *mcpServerRuntime) mcpCheckHostServerID(input map[string]any) error {
-	return r.mcpCheckWorkspaceServerID(input)
+	serverID := strings.TrimSpace(mcpStringField(input, "serverId"))
+	if serverID == "" || serverID == r.s.serverID {
+		return nil
+	}
+	return errors.New("Remote host forwarding is not supported by MCP tools; connect to that host separately")
+}
+
+func (r *mcpServerRuntime) mcpCallerAgentRecord(ctx context.Context) *store.AgentRecord {
+	callerID := mcpCallerAgentIDFromContext(ctx)
+	if callerID == "" {
+		return nil
+	}
+	rec, err := r.s.store.GetAgent(callerID)
+	if err != nil || rec == nil || rec.ID == "" || rec.ArchivedAt != nil {
+		return nil
+	}
+	return rec
+}
+
+func (r *mcpServerRuntime) mcpResolveWorkspaceID(ctx context.Context, input map[string]any) (string, error) {
+	if workspaceID := strings.TrimSpace(mcpStringField(input, "workspaceId")); workspaceID != "" {
+		return workspaceID, nil
+	}
+	if caller := r.mcpCallerAgentRecord(ctx); caller != nil {
+		if workspaceID := strings.TrimSpace(caller.WorkspaceID); workspaceID != "" {
+			return workspaceID, nil
+		}
+	}
+	return "", errors.New("workspaceId is required outside an agent-scoped session")
+}
+
+func (r *mcpServerRuntime) mcpResolveCwd(ctx context.Context, input map[string]any) (string, error) {
+	if cwd := strings.TrimSpace(mcpStringField(input, "cwd")); cwd != "" {
+		return cwd, nil
+	}
+	if caller := r.mcpCallerAgentRecord(ctx); caller != nil {
+		if cwd := strings.TrimSpace(caller.Cwd); cwd != "" {
+			return cwd, nil
+		}
+	}
+	return "", errors.New("cwd is required outside an agent-scoped session")
 }
 
 func (r *mcpServerRuntime) mcpCreateAgent(ctx context.Context, permissions []string, input map[string]any) (map[string]any, error) {
@@ -221,14 +260,47 @@ func (r *mcpServerRuntime) mcpCreateAgent(ctx context.Context, permissions []str
 			}
 		}
 	}
+	callerID := mcpCallerAgentIDFromContext(ctx)
+	detached := false
+	if value, present := input["detached"]; present {
+		flag, ok := value.(bool)
+		if !ok {
+			return nil, errors.New("detached must be a boolean")
+		}
+		detached = flag
+	}
+	if detached && callerID == "" {
+		return nil, errors.New("detached is only valid in an agent-scoped session")
+	}
+	if value, present := input["subscribe"]; present {
+		flag, ok := value.(bool)
+		if !ok {
+			return nil, errors.New("subscribe must be a boolean")
+		}
+		if flag {
+			return nil, errors.New("Durable subscriptions are not supported by this endpoint; omit subscribe or pass false")
+		}
+	}
+	workspaceID := strings.TrimSpace(mcpStringField(input, "workspaceId"))
+	if workspaceID == "" {
+		if caller := r.mcpCallerAgentRecord(ctx); caller != nil {
+			workspaceID = strings.TrimSpace(caller.WorkspaceID)
+		} else {
+			created, createErr := r.mcpCreateWorkspace(ctx, map[string]any{"isolation": "managed"})
+			if createErr != nil {
+				return nil, createErr
+			}
+			workspaceID, _ = created["workspaceId"].(string)
+		}
+	}
 	message := map[string]any{
 		"initialPrompt": initialPrompt,
 		"config":        config,
 	}
-	if callerID := mcpCallerAgentIDFromContext(ctx); callerID != "" {
+	if callerID != "" && !detached {
 		message["callerAgentId"] = callerID
 	}
-	if workspaceID := strings.TrimSpace(mcpStringField(input, "workspaceId")); workspaceID != "" {
+	if workspaceID != "" {
 		message["workspaceId"] = workspaceID
 	}
 	if labels := mcpMapStringAny(input["labels"]); labels != nil {
@@ -256,7 +328,7 @@ func (r *mcpServerRuntime) mcpCreateAgent(ctx context.Context, permissions []str
 		"cwd":            mcpStringField(snap, "cwd"),
 		"currentModeId":  snap["currentModeId"],
 		"availableModes": snap["availableModes"],
-		"detached":       mcpBoolField(input, "detached"),
+		"detached":       detached,
 		"subscribed":     false,
 		"guidance":       mcpTopLevelCreateGuidance,
 	}
@@ -299,9 +371,16 @@ func (r *mcpServerRuntime) mcpSendAgentPrompt(ctx context.Context, permissions [
 	}
 	behavior, _ := input["activeTurnBehavior"].(string)
 	behavior = strings.ToLower(strings.TrimSpace(behavior))
-	sendBehavior := behavior
-	if sendBehavior == "queue" || sendBehavior == "" {
+	sendBehavior := "interrupt"
+	switch behavior {
+	case "", "interrupt":
 		sendBehavior = "interrupt"
+	case "steer":
+		sendBehavior = "steer"
+	case "queue":
+		return nil, errors.New("activeTurnBehavior \"queue\" is not supported: this daemon has no follow-up prompt queue. Use interrupt or steer explicitly.")
+	default:
+		return nil, fmt.Errorf("Unsupported activeTurnBehavior %q; use interrupt or steer", behavior)
 	}
 	messageID := newMessageID()
 	message := map[string]any{
@@ -330,17 +409,13 @@ func (r *mcpServerRuntime) mcpSendAgentPrompt(ctx context.Context, permissions [
 		"subscribed": false,
 		"guidance":   mcpTopLevelPromptGuidance,
 	}
-	if behavior == "queue" {
-		out["deliveryStatus"] = "queued"
-		out["messageId"] = messageID
-		out["activeTurnBehavior"] = "queue"
-		out["guidance"] = mcpTopLevelQueuedPromptGuidance
-		return out, nil
-	}
-	if behavior == "steer" {
+	if sendBehavior == "steer" {
 		out["disposition"] = "steered"
 	} else {
 		out["disposition"] = "turn_started"
+	}
+	if behavior != "" {
+		out["activeTurnBehavior"] = sendBehavior
 	}
 	return out, nil
 }

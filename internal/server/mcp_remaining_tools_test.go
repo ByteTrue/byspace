@@ -76,7 +76,7 @@ func TestMCPAllToolsPreciseSchemasAndPermissionFiltering(t *testing.T) {
 		props, _ := schema["properties"].(map[string]any)
 		return props
 	}
-	for _, field := range []string{"query", "workspaceId", "cwd", "statuses", "labels", "includeArchived", "includeBackground", "limit", "serverId"} {
+	for _, field := range []string{"query", "workspaceId", "cwd", "statuses", "labels", "includeArchived", "includeBackground", "limit"} {
 		if inputProps("list_agents")[field] == nil {
 			t.Fatalf("list_agents missing %s", field)
 		}
@@ -288,8 +288,8 @@ func TestMCPAgentToolsEndToEnd(t *testing.T) {
 	queuedRes, queued := callMCPTool(t, session, "send_agent_prompt", map[string]any{
 		"agentId": agentID, "prompt": "Queued prompt", "activeTurnBehavior": "queue",
 	})
-	if queuedRes.IsError || queued["deliveryStatus"] != "queued" || queued["activeTurnBehavior"] != "queue" || queued["messageId"] == nil {
-		t.Fatalf("queued send = %+v %s", queued, mcpErrorText(queuedRes))
+	if !queuedRes.IsError || !strings.Contains(strings.ToLower(mcpErrorText(queuedRes)), "queue") {
+		t.Fatalf("queue send must be rejected honestly = %+v %s", queued, mcpErrorText(queuedRes))
 	}
 
 	// update_agent updates metadata and runtime settings; no-op succeeds.
@@ -462,6 +462,16 @@ func TestMCPAgentToolsEndToEnd(t *testing.T) {
 		t.Fatalf("running create failed: %s", mcpErrorText(runRes))
 	}
 	runID := running["agentId"].(string)
+	activeQueueRes, _ := callMCPTool(t, session, "send_agent_prompt", map[string]any{
+		"agentId": runID, "prompt": "Queue during active turn", "activeTurnBehavior": "queue",
+	})
+	if !activeQueueRes.IsError || !strings.Contains(strings.ToLower(mcpErrorText(activeQueueRes)), "queue") {
+		t.Fatalf("queue during active turn = %+v %s", activeQueueRes, mcpErrorText(activeQueueRes))
+	}
+	_, stillRunning := callMCPTool(t, session, "get_agent_status", map[string]any{"agentId": runID})
+	if stillRunning["status"] != "running" {
+		t.Fatalf("queue request interrupted the active turn: %+v", stillRunning)
+	}
 	cancelRunRes, cancelRun := callMCPTool(t, session, "cancel_agent", map[string]any{"agentId": runID})
 	if cancelRunRes.IsError || cancelRun["success"] != true {
 		t.Fatalf("cancel running = %+v %s", cancelRun, mcpErrorText(cancelRunRes))
@@ -793,5 +803,138 @@ func TestMCPToolErrorsFromAsyncAndStatusMessages(t *testing.T) {
 	names := mcpToolNames(t, allSession)
 	if len(names) != 40 {
 		t.Fatalf("all tools = %d: %v", len(names), names)
+	}
+}
+
+func TestMCPCreateAgentHonorsDetachedSubscribeAndOmittedWorkspace(t *testing.T) {
+	t.Setenv("BYSPACE_NODE_ENV", "development")
+	srv, ts, token, _ := newMCPToolTestServer(t, t.TempDir())
+	session, closeSession := connectMCPToolClient(t, ts.URL+"/mcp", token)
+	defer closeSession()
+
+	createdRes, created := callMCPTool(t, session, "create_agent", map[string]any{
+		"title": "Default Workspace Agent", "provider": "mock/e2e-fast-stream", "initialPrompt": "Hi",
+	})
+	if createdRes.IsError {
+		t.Fatalf("create_agent without workspaceId failed: %s", mcpErrorText(createdRes))
+	}
+	workspaceID, _ := created["workspaceId"].(string)
+	if workspaceID == "" {
+		t.Fatalf("create_agent without workspaceId did not create/select a workspace: %+v", created)
+	}
+	ws, ok := srv.workspaceRecord(workspaceID)
+	if !ok || ws.IsBySpaceOwnedDirectory != true {
+		t.Fatalf("created local workspace = %+v", ws)
+	}
+	if created["detached"] != false {
+		t.Fatalf("default detached = %+v, want false", created["detached"])
+	}
+	agentID, _ := created["agentId"].(string)
+	_, _ = callMCPTool(t, session, "kill_agent", map[string]any{"agentId": agentID})
+
+	detachedRes, _ := callMCPTool(t, session, "create_agent", map[string]any{
+		"title": "Detached Outside Scope", "provider": "mock/e2e-fast-stream", "initialPrompt": "Hi",
+		"workspaceId": workspaceID, "detached": true,
+	})
+	if !detachedRes.IsError || !strings.Contains(mcpErrorText(detachedRes), "agent-scoped") {
+		t.Fatalf("detached outside agent scope = %+v %s", detachedRes, mcpErrorText(detachedRes))
+	}
+	subscribeRes, _ := callMCPTool(t, session, "create_agent", map[string]any{
+		"title": "Subscribe Unsupported", "provider": "mock/e2e-fast-stream", "initialPrompt": "Hi",
+		"workspaceId": workspaceID, "subscribe": true,
+	})
+	if !subscribeRes.IsError || !strings.Contains(strings.ToLower(mcpErrorText(subscribeRes)), "not supported") {
+		t.Fatalf("subscribe=true = %+v %s", subscribeRes, mcpErrorText(subscribeRes))
+	}
+}
+
+func TestMCPAgentScopeDefaultsAndRemoteServerIDHonesty(t *testing.T) {
+	t.Setenv("BYSPACE_NODE_ENV", "development")
+	srv, ts, token, allPerms := newMCPToolTestServer(t, t.TempDir())
+	session, closeSession := connectMCPToolClient(t, ts.URL+"/mcp", token)
+	defer closeSession()
+	dir := t.TempDir()
+	_, workspace := callMCPTool(t, session, "create_workspace", map[string]any{
+		"isolation": "local", "path": dir, "title": "Scoped Workspace",
+	})
+	workspaceID := workspace["workspaceId"].(string)
+	createdRes, created := callMCPTool(t, session, "create_agent", map[string]any{
+		"title": "Scoped Caller", "provider": "mock/e2e-fast-stream", "initialPrompt": "Hi",
+		"workspaceId": workspaceID,
+	})
+	if createdRes.IsError {
+		t.Fatalf("create_agent failed: %s", mcpErrorText(createdRes))
+	}
+	agentID := created["agentId"].(string)
+
+	ctx := withMCPCallerAgentID(context.Background(), agentID)
+	runtime := srv.mcpServer
+	inspected, err := runtime.mcpInspectWorkspace(ctx, map[string]any{})
+	if err != nil || inspected["workspaceId"] != workspaceID {
+		t.Fatalf("agent-scoped inspect_workspace = %+v %v", inspected, err)
+	}
+	renamed, err := runtime.mcpRenameWorkspace(ctx, map[string]any{"title": "Scoped Renamed"})
+	if err != nil || renamed["workspaceId"] != workspaceID || renamed["title"] != "Scoped Renamed" {
+		t.Fatalf("agent-scoped rename_workspace = %+v %v", renamed, err)
+	}
+	updated, err := runtime.mcpUpdateWorkspace(ctx, map[string]any{
+		"metadata": map[string]any{"owner": "agent"},
+	})
+	if err != nil || updated["workspaceId"] != workspaceID {
+		t.Fatalf("agent-scoped update_workspace = %+v %v", updated, err)
+	}
+	if _, err := runtime.mcpInspectProvider(ctx, map[string]any{"provider": "mock"}); err != nil {
+		t.Fatalf("agent-scoped inspect_provider without cwd failed: %v", err)
+	}
+	terminal, err := runtime.mcpCreateTerminal(ctx, allPerms, map[string]any{"name": "Agent Shell"})
+	if err != nil || terminal["cwd"] != dir {
+		t.Fatalf("agent-scoped create_terminal = %+v %v, want cwd %s", terminal, err, dir)
+	}
+	listed, err := runtime.mcpListTerminals(ctx, allPerms, map[string]any{})
+	if err != nil {
+		t.Fatalf("agent-scoped list_terminals failed: %v", err)
+	}
+	if terminals, _ := listed["terminals"].([]any); len(terminals) == 0 {
+		t.Fatalf("agent-scoped list_terminals did not find default-cwd terminal: %+v", listed)
+	}
+	if terminalID, _ := terminal["id"].(string); terminalID != "" {
+		_, _ = runtime.mcpKillTerminal(ctx, allPerms, map[string]any{"terminalId": terminalID})
+	}
+
+	// Detached creation in agent scope omits the parent link.
+	scopedCreated, err := runtime.mcpCreateAgent(ctx, allPerms, map[string]any{
+		"title": "Scoped Detached", "provider": "mock/e2e-fast-stream", "initialPrompt": "Hi",
+		"detached": true,
+	})
+	if err != nil || scopedCreated["detached"] != true {
+		t.Fatalf("agent-scoped detached create = %+v %v", scopedCreated, err)
+	}
+	scopedID, _ := scopedCreated["agentId"].(string)
+	if record, err := srv.store.GetAgent(scopedID); err != nil || record == nil || record.ParentAgentID != nil {
+		t.Fatalf("detached agent retained parent link: %+v err=%v", record, err)
+	}
+	if scopedID != "" {
+		_, _ = callMCPTool(t, session, "kill_agent", map[string]any{"agentId": scopedID})
+	}
+	_, _ = callMCPTool(t, session, "kill_agent", map[string]any{"agentId": agentID})
+
+	// Remote serverId is not advertised or silently misreported as reachable.
+	if _, err := runtime.mcpListWorkspaces(map[string]any{"serverId": "srv_remote"}); err == nil ||
+		!strings.Contains(err.Error(), "Remote host forwarding is not supported") {
+		t.Fatalf("remote serverId error = %v", err)
+	}
+	listedTools, err := session.ListTools(context.Background(), &mcp.ListToolsParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range listedTools.Tools {
+		if tool.Name != "list_agents" && tool.Name != "list_workspaces" && tool.Name != "create_agent" &&
+			tool.Name != "inspect_workspace" && tool.Name != "update_workspace" && tool.Name != "send_agent_prompt" {
+			continue
+		}
+		encoded, _ := json.Marshal(tool.InputSchema)
+		if strings.Contains(string(encoded), `"serverId"`) {
+			t.Fatalf("%s still advertises serverId: %s", tool.Name, encoded)
+		}
 	}
 }

@@ -1,5 +1,6 @@
 import type { ServerInfoStatusPayload } from "@/protocol/messages";
 import type { HostRuntimeSnapshot } from "@/runtime/host-runtime";
+import type { ConnectionProbeState } from "@/runtime/connection-selection";
 import type { HostConnection, HostProfile } from "@/types/host-connection";
 import { classifyConnectionFailure } from "@/hosts/connection-failure";
 
@@ -27,23 +28,71 @@ export function formatAppDiagnosticHeader(input: {
   ]);
 }
 
-// eslint-disable-next-line complexity
-export function formatHostRuntimeSection(input: {
-  host: HostProfile;
-  snapshot: HostRuntimeSnapshot | null;
-}): string {
-  const { host, snapshot } = input;
-  const failure =
-    snapshot?.lastFailure ??
-    (snapshot?.lastError
-      ? classifyConnectionFailure(
-          { message: snapshot.lastError },
-          {
-            connectionType: snapshot.activeConnection?.type ?? null,
-            helloRejection: snapshot.helloRejection ?? null,
-          },
-        )
-      : null);
+function failureForDiagnostic(snapshot: HostRuntimeSnapshot | null) {
+  if (snapshot?.lastFailure) return snapshot.lastFailure;
+  if (!snapshot?.lastError) return null;
+  return classifyConnectionFailure(
+    { message: snapshot.lastError },
+    {
+      connectionType: snapshot.activeConnection?.type ?? null,
+      helloRejection: snapshot.helloRejection ?? null,
+    },
+  );
+}
+
+function addFailureDiagnosticEntries(
+  entries: DiagnosticEntry[],
+  failure: NonNullable<ReturnType<typeof failureForDiagnostic>>,
+  snapshot: HostRuntimeSnapshot | null,
+): void {
+  entries.push({ label: "Failure kind", value: failure.kind });
+  entries.push({ label: "Failure phase", value: failure.phase });
+  if (failure.transport) entries.push({ label: "Failure transport", value: failure.transport });
+  if (failure.message && failure.message !== snapshot?.lastError) {
+    entries.push({ label: "Failure message", value: failure.message });
+  }
+  if (
+    failure.reason &&
+    failure.reason !== failure.message &&
+    failure.reason !== snapshot?.lastError
+  ) {
+    entries.push({ label: "Failure reason", value: failure.reason });
+  }
+  if (failure.closeCode !== null) {
+    entries.push({ label: "Failure close code", value: String(failure.closeCode) });
+  }
+  if (failure.closeReason) {
+    entries.push({ label: "Failure close reason", value: failure.closeReason });
+  }
+  if (failure.helloRejection) {
+    entries.push({
+      label: "Host refusal",
+      value: [failure.helloRejection.reason, failure.helloRejection.message ?? null]
+        .filter(Boolean)
+        .join(" — "),
+    });
+  }
+  if (failure.relayHealth) {
+    entries.push({
+      label: "Relay health probe",
+      value: [
+        failure.relayHealth.reachable ? "reachable" : "unreachable",
+        failure.relayHealth.status !== null && failure.relayHealth.status !== undefined
+          ? `status=${failure.relayHealth.status}`
+          : null,
+        failure.relayHealth.error ?? null,
+      ]
+        .filter(Boolean)
+        .join(" — "),
+    });
+  }
+}
+
+function hostDiagnosticEntries(
+  host: HostProfile,
+  snapshot: HostRuntimeSnapshot | null,
+  failure: ReturnType<typeof failureForDiagnostic>,
+): DiagnosticEntry[] {
   const entries: DiagnosticEntry[] = [
     { label: "Server ID", value: host.serverId },
     { label: "Status", value: snapshot?.connectionStatus ?? "not started" },
@@ -60,79 +109,51 @@ export function formatHostRuntimeSection(input: {
       value: snapshot?.agentDirectoryStatus ?? "unknown",
     },
   ];
-  if (failure) {
-    entries.push({ label: "Failure kind", value: failure.kind });
-    entries.push({ label: "Failure phase", value: failure.phase });
-    if (failure.transport) entries.push({ label: "Failure transport", value: failure.transport });
-    if (failure.message && failure.message !== snapshot?.lastError) {
-      entries.push({ label: "Failure message", value: failure.message });
-    }
-    if (
-      failure.reason &&
-      failure.reason !== failure.message &&
-      failure.reason !== snapshot?.lastError
-    ) {
-      entries.push({ label: "Failure reason", value: failure.reason });
-    }
-    if (failure.closeCode !== null) {
-      entries.push({ label: "Failure close code", value: String(failure.closeCode) });
-    }
-    if (failure.closeReason) {
-      entries.push({ label: "Failure close reason", value: failure.closeReason });
-    }
-    if (failure.helloRejection) {
-      entries.push({
-        label: "Host refusal",
-        value: [failure.helloRejection.reason, failure.helloRejection.message ?? null]
-          .filter(Boolean)
-          .join(" — "),
-      });
-    }
-    if (failure.relayHealth) {
-      entries.push({
-        label: "Relay health probe",
-        value: [
-          failure.relayHealth.reachable ? "reachable" : "unreachable",
-          failure.relayHealth.status !== null && failure.relayHealth.status !== undefined
-            ? `status=${failure.relayHealth.status}`
-            : null,
-          failure.relayHealth.error ?? null,
-        ]
-          .filter(Boolean)
-          .join(" — "),
-      });
-    }
-  }
+  if (failure) addFailureDiagnosticEntries(entries, failure, snapshot);
+  return entries;
+}
 
-  const connectionRows = host.connections.map((connection, index) => {
-    const probe = snapshot?.probeByConnectionId.get(connection.id) ?? null;
-    const isActive = snapshot?.activeConnectionId === connection.id;
-    const probeFailure =
-      probe?.status === "unavailable"
-        ? (probe.failureInfo ??
-          (probe.failure
-            ? classifyConnectionFailure(
-                { message: probe.failure },
-                { connectionType: connection.type },
-              )
-            : null))
-        : null;
-    return {
-      label: `Connection ${index + 1}`,
-      value: [
-        describeConnectionKind(connection.type),
-        isActive ? "active" : "inactive",
-        probe ? `probe=${probe.status}` : "probe=unknown",
-        probe?.status === "available" ? `latency=${Math.round(probe.latencyMs)}ms` : null,
-        probe?.status === "unavailable" && probe.failure
-          ? `failure=${probeFailure?.kind ?? "unknown"}, detail=${probe.failure}`
-          : null,
-      ]
-        .filter(Boolean)
-        .join(", "),
-    };
-  });
+function probeFailureForConnection(connection: HostConnection, probe: ConnectionProbeState | null) {
+  if (probe?.status !== "unavailable") return null;
+  if (probe.failureInfo) return probe.failureInfo;
+  if (!probe.failure) return null;
+  return classifyConnectionFailure({ message: probe.failure }, { connectionType: connection.type });
+}
 
+function formatHostConnectionDiagnostic(
+  connection: HostConnection,
+  index: number,
+  snapshot: HostRuntimeSnapshot | null,
+): DiagnosticEntry {
+  const probe = snapshot?.probeByConnectionId.get(connection.id) ?? null;
+  const isActive = snapshot?.activeConnectionId === connection.id;
+  const probeFailure = probeFailureForConnection(connection, probe);
+  return {
+    label: `Connection ${index + 1}`,
+    value: [
+      describeConnectionKind(connection.type),
+      isActive ? "active" : "inactive",
+      probe ? `probe=${probe.status}` : "probe=unknown",
+      probe?.status === "available" ? `latency=${Math.round(probe.latencyMs)}ms` : null,
+      probe?.status === "unavailable" && probe.failure
+        ? `failure=${probeFailure?.kind ?? "unknown"}, detail=${probe.failure}`
+        : null,
+    ]
+      .filter(Boolean)
+      .join(", "),
+  };
+}
+
+export function formatHostRuntimeSection(input: {
+  host: HostProfile;
+  snapshot: HostRuntimeSnapshot | null;
+}): string {
+  const { host, snapshot } = input;
+  const failure = failureForDiagnostic(snapshot);
+  const entries = hostDiagnosticEntries(host, snapshot, failure);
+  const connectionRows = host.connections.map((connection, index) =>
+    formatHostConnectionDiagnostic(connection, index, snapshot),
+  );
   return formatDiagnosticSection(`Host: ${host.label}`, [...entries, ...connectionRows]);
 }
 
@@ -208,9 +229,8 @@ function collectSensitiveHostValues(hosts: HostProfile[]): string[] {
       } else if (connection.type === "routed") {
         values.add(connection.originServerId);
       }
-      const record = connection as unknown as Record<string, unknown>;
       for (const key of ["routeId", "routeSecret", "preimage", "grant", "secretB64Url"]) {
-        const value = record[key];
+        const value = Reflect.get(connection, key);
         if (typeof value === "string" && value.trim().length > 0) {
           values.add(value);
         }

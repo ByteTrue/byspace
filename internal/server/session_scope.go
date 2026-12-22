@@ -576,70 +576,95 @@ func (c *scopeChecker) requestAllowed(msgType string, raw json.RawMessage) (bool
 	return allowed, reason
 }
 
+func (c *scopeChecker) scopedRequestCwd(fields map[string]any) (string, bool) {
+	cwd := scopeFieldString(fields, "cwd")
+	if cwd == "" || !c.allowsPath(resolveScopePath("", cwd)) {
+		return "", false
+	}
+	return cwd, true
+}
+
+func (c *scopeChecker) scopedExistingPath(cwd, rawPath string) (string, bool) {
+	if rawPath == "" {
+		return "", false
+	}
+	resolved := resolveScopePath(cwd, rawPath)
+	if !c.allowsPath(resolved) {
+		return "", false
+	}
+	return resolved, true
+}
+
+func (c *scopeChecker) fsEntryCreateAllowed(fields map[string]any) (bool, string, bool) {
+	cwd, ok := c.scopedRequestCwd(fields)
+	if !ok {
+		return false, "Path " + scopeFieldString(fields, "cwd") + " is outside session scope", true
+	}
+	parentRaw := scopeFieldString(fields, "parentPath")
+	parent := cwd
+	if parentRaw != "" {
+		resolved, allowed := c.scopedExistingPath(cwd, parentRaw)
+		if !allowed {
+			return false, "parentPath " + parentRaw + " is outside session scope", true
+		}
+		parent = resolved
+	}
+	name := scopeFieldString(fields, "name")
+	if name == "" {
+		return false, "Target is outside session scope", true
+	}
+	destination := resolveScopePath(parent, name)
+	if !c.allowsPath(destination) {
+		return false, "Destination " + destination + " is outside session scope", true
+	}
+	return true, "", true
+}
+
+func (c *scopeChecker) fsEntryRenameAllowed(fields map[string]any) (bool, string, bool) {
+	cwd, ok := c.scopedRequestCwd(fields)
+	if !ok {
+		return false, "Path " + scopeFieldString(fields, "cwd") + " is outside session scope", true
+	}
+	rawPath := scopeFieldString(fields, "path")
+	source, allowed := c.scopedExistingPath(cwd, rawPath)
+	if !allowed {
+		return false, "Path " + rawPath + " is outside session scope", true
+	}
+	name := scopeFieldString(fields, "name")
+	if name == "" {
+		return false, "Target is outside session scope", true
+	}
+	destination := resolveScopePath(filepath.Dir(source), name)
+	if !c.allowsPath(destination) {
+		return false, "Destination " + destination + " is outside session scope", true
+	}
+	return true, "", true
+}
+
+func (c *scopeChecker) fsEntryDuplicateAllowed(fields map[string]any) (bool, string, bool) {
+	cwd, ok := c.scopedRequestCwd(fields)
+	if !ok {
+		return false, "Path " + scopeFieldString(fields, "cwd") + " is outside session scope", true
+	}
+	rawPath := scopeFieldString(fields, "path")
+	source, allowed := c.scopedExistingPath(cwd, rawPath)
+	if !allowed || !c.allowsPath(filepath.Dir(source)) {
+		return false, "Path " + rawPath + " is outside session scope", true
+	}
+	return true, "", true
+}
+
 func (c *scopeChecker) explicitRequestAllowed(msgType string, raw json.RawMessage, fields map[string]any) (bool, string, bool) {
 	switch msgType {
 	case "workspace.label.update.request", "workspace.label.delete.request", "workspace.label.delete.inspect.request":
 		return false, "Workspace label changes are not allowed under a scoped session", true
 
 	case "fs.entry.create.request":
-		cwd := scopeFieldString(fields, "cwd")
-		if cwd == "" || !c.allowsPath(resolveScopePath("", cwd)) {
-			return false, "Path " + cwd + " is outside session scope", true
-		}
-		parent := resolveScopePath(cwd, scopeFieldString(fields, "parentPath"))
-		if strings.TrimSpace(scopeFieldString(fields, "parentPath")) != "" && !c.allowsPath(parent) {
-			return false, "parentPath " + scopeFieldString(fields, "parentPath") + " is outside session scope", true
-		}
-		if parent == "" {
-			parent = cwd
-		}
-		name := scopeFieldString(fields, "name")
-		if name == "" {
-			return false, "Target is outside session scope", true
-		}
-		destination := resolveScopePath(parent, name)
-		if !c.allowsPath(destination) {
-			return false, "Destination " + destination + " is outside session scope", true
-		}
-		return true, "", true
-
+		return c.fsEntryCreateAllowed(fields)
 	case "fs.entry.rename.request":
-		cwd := scopeFieldString(fields, "cwd")
-		if cwd == "" || !c.allowsPath(resolveScopePath("", cwd)) {
-			return false, "Path " + cwd + " is outside session scope", true
-		}
-		sourcePath := scopeFieldString(fields, "path")
-		if sourcePath == "" {
-			return false, "Target is outside session scope", true
-		}
-		source := resolveScopePath(cwd, sourcePath)
-		if !c.allowsPath(source) {
-			return false, "Path " + sourcePath + " is outside session scope", true
-		}
-		name := scopeFieldString(fields, "name")
-		if name == "" {
-			return false, "Target is outside session scope", true
-		}
-		destination := resolveScopePath(filepath.Dir(source), name)
-		if !c.allowsPath(destination) {
-			return false, "Destination " + destination + " is outside session scope", true
-		}
-		return true, "", true
-
+		return c.fsEntryRenameAllowed(fields)
 	case "fs.entry.duplicate.request":
-		cwd := scopeFieldString(fields, "cwd")
-		if cwd == "" || !c.allowsPath(resolveScopePath("", cwd)) {
-			return false, "Path " + cwd + " is outside session scope", true
-		}
-		sourcePath := scopeFieldString(fields, "path")
-		if sourcePath == "" {
-			return false, "Target is outside session scope", true
-		}
-		source := resolveScopePath(cwd, sourcePath)
-		if !c.allowsPath(source) || !c.allowsPath(filepath.Dir(source)) {
-			return false, "Path " + sourcePath + " is outside session scope", true
-		}
-		return true, "", true
+		return c.fsEntryDuplicateAllowed(fields)
 
 	case "project.create_directory.request":
 		parentRaw := scopeFieldString(fields, "parentPath")
@@ -992,8 +1017,79 @@ func (s *Server) scopeOutboundMessage(sink frameSink, msgType string, payload an
 			return nil, false
 		}
 		return payload, true
+
+	case "tunnel.exposure.changed":
+		m, ok := scopePayloadMap(payload)
+		if !ok {
+			return nil, false
+		}
+		exposure, ok := scopeMapField(m, "exposure")
+		if !ok {
+			return nil, false
+		}
+		id := firstScopeString(exposure, "id")
+		workspaceID, ok := workspaceIDFromScriptTunnelExposureID(id)
+		if !ok || !s.newScopeChecker(scope).allowsWorkspace(workspaceID) {
+			return nil, false
+		}
+		return payload, true
+
+	case "agent_deleted":
+		m, ok := scopePayloadMap(payload)
+		if !ok {
+			return nil, false
+		}
+		if firstScopeString(m, "requestId") != "" {
+			// Direct reply to an inbound request that already passed scope validation.
+			return payload, true
+		}
+		if !s.newScopeChecker(scope).allowsAgent(firstScopeString(m, "agentId", "id")) {
+			return nil, false
+		}
+		return payload, true
 	}
-	return payload, true
+	if scopeOutboundIsResponse(msgType) || scopeOutboundIsGlobal(msgType) {
+		return payload, true
+	}
+	// Fail closed: a scoped session must not receive a resource-bearing event type this filter
+	// does not understand. Unscoped sessions returned above and are unaffected.
+	return nil, false
+}
+
+func workspaceIDFromScriptTunnelExposureID(id string) (string, bool) {
+	const prefix = "service:"
+	if !strings.HasPrefix(id, prefix) {
+		return "", false
+	}
+	rest := strings.TrimPrefix(id, prefix)
+	idx := strings.IndexByte(rest, ':')
+	if idx <= 0 {
+		return "", false
+	}
+	return rest[:idx], true
+}
+
+func scopeOutboundIsResponse(msgType string) bool {
+	if msgType == "rpc_error" || msgType == "status" || msgType == "pong" || msgType == "file.upload.accepted" {
+		return true
+	}
+	return strings.HasSuffix(msgType, ".response") || strings.HasSuffix(msgType, "/response") || strings.HasSuffix(msgType, "_response")
+}
+
+func scopeOutboundIsGlobal(msgType string) bool {
+	switch msgType {
+	case "access.accounts.changed",
+		"daemon.clients.changed",
+		"daemon.update.progress",
+		"hosts.changed",
+		"hosts.route.frame",
+		"hosts.route.closed",
+		"mcp_server.status.changed",
+		"mcp_server.access.changed",
+		"providers_snapshot_update":
+		return true
+	}
+	return false
 }
 
 func (c *scopeChecker) workspace(id string) (store.WorkspaceRecord, bool) {

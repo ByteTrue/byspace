@@ -80,6 +80,9 @@ func formatTunnelTargetURL(host string, port int) string {
 }
 
 func (p *cloudflaredTunnelProvider) Open(ctx context.Context, _ string, target map[string]any, events tunnelExposureProviderEvents) (tunnelExposureHandle, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	host, _ := target["host"].(string)
 	port := anyInt(target["port"])
 	if events.OnEvent != nil {
@@ -107,7 +110,9 @@ func (p *cloudflaredTunnelProvider) Open(ctx context.Context, _ string, target m
 			return true
 		},
 		ready: false,
+		done:  make(chan struct{}),
 	}
+	go handle.watchContext(ctx)
 	go handle.runScanner(reader)
 	return handle, nil
 }
@@ -145,7 +150,19 @@ func (h *tunnelCLIProcessHandle) reportReady(url, stability, detail string) {
 	}
 }
 
+func (h *tunnelCLIProcessHandle) watchContext(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+		_ = h.Close()
+	case <-h.done:
+	}
+}
+
 func (h *tunnelCLIProcessHandle) runScanner(reader io.Reader) {
+	if h.done == nil {
+		h.done = make(chan struct{})
+	}
+	defer close(h.done)
 	waitCh := make(chan error, 1)
 	go func() {
 		waitErr := h.cmd.Wait()
@@ -398,6 +415,9 @@ func releaseTailscaleFunnelPort(port int, exposureID string) {
 }
 
 func (p *tailscaleFunnelProvider) Open(ctx context.Context, exposureID string, target map[string]any, events tunnelExposureProviderEvents) (tunnelExposureHandle, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	binary := tailscaleBinary()
 	status, dnsName, err := probeTailscaleFunnel(ctx, binary)
 	if err != nil {
@@ -457,7 +477,9 @@ func (p *tailscaleFunnelProvider) Open(ctx context.Context, exposureID string, t
 			handle.reportReady(url, "stable", "")
 			return true
 		},
+		done: make(chan struct{}),
 	}
+	go handle.watchContext(ctx)
 	go func() {
 		handle.runScanner(reader)
 		releaseTailscaleFunnelPort(port, exposureID)

@@ -1,6 +1,7 @@
 import type { AccessInvitationCreateRequest, AccessPermissionPreset } from "@/protocol/messages";
 import { ACCESS_PERMISSION_PRESETS } from "@/protocol/messages";
 import { composeInviteLinks, type DirectEndpoint } from "@/protocol/invite-links";
+import { getErrorMessage } from "@/protocol/error-utils";
 
 export type InviteAudience = "self" | "other";
 export type InviteRole = AccessPermissionPreset;
@@ -215,11 +216,6 @@ export function describeInviteExpiry(remainingMs: number): InviteExpiry {
   return { unit: "days", count: Math.floor(remainingMs / day) };
 }
 
-function messageOf(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return typeof error === "string" ? error : String(error);
-}
-
 export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): InviteFormModel {
   const now = deps.now ?? Date.now;
   const listeners = new Set<() => void>();
@@ -385,7 +381,7 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
     } catch (error) {
       publish({
         phase: { step: "form" },
-        submitError: { kind: "failed", message: messageOf(error) },
+        submitError: { kind: "failed", message: getErrorMessage(error) },
       });
     }
   }

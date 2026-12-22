@@ -1,20 +1,5 @@
 import { z } from "zod";
 import {
-  HelloRejectedActionSchema,
-  parseHelloRejectedAction,
-  type HelloRejectedAction,
-  type HelloRejectedOpenUrlAction,
-} from "./hello-rejected-action.js";
-export {
-  HelloRejectedActionSchema,
-  HelloRejectedOpenUrlActionSchema,
-  HELLO_REJECTED_ACTION_LABEL_MAX,
-  HELLO_REJECTED_ACTION_URL_MAX,
-  parseHelloRejectedAction,
-  type HelloRejectedAction,
-  type HelloRejectedOpenUrlAction,
-} from "./hello-rejected-action.js";
-import {
   WorkspaceScriptTunnelSchema,
   TunnelExposureStateSchema,
   TunnelStabilitySchema,
@@ -7431,6 +7416,20 @@ export const KNOWN_HELLO_REJECTED_REASONS = [
   "account_revoked",
 ] as const;
 export type KnownHelloRejectedReason = (typeof KNOWN_HELLO_REJECTED_REASONS)[number];
+
+export const HELLO_REJECTED_ACTION_URL_MAX = 2048;
+export const HELLO_REJECTED_ACTION_LABEL_MAX = 120;
+
+export const HelloRejectedOpenUrlActionSchema = z.object({
+  type: z.literal("open_url"),
+  url: z.string().min(1).max(HELLO_REJECTED_ACTION_URL_MAX),
+  label: z.string().min(1).max(HELLO_REJECTED_ACTION_LABEL_MAX).optional(),
+});
+
+export const HelloRejectedActionSchema = HelloRejectedOpenUrlActionSchema;
+
+export type HelloRejectedOpenUrlAction = z.infer<typeof HelloRejectedOpenUrlActionSchema>;
+export type HelloRejectedAction = z.infer<typeof HelloRejectedActionSchema>;
 
 export const WSHelloRejectedMessageSchema = z.object({
   type: z.literal("hello.rejected"),

@@ -23,9 +23,9 @@ func (r *mcpServerRuntime) mcpListTerminals(ctx context.Context, permissions []s
 	showAll := mcpBoolField(input, "all")
 	request := map[string]any{}
 	if !showAll {
-		cwd := strings.TrimSpace(mcpStringField(input, "cwd"))
-		if cwd == "" {
-			return nil, errors.New("cwd is required outside an agent-scoped session")
+		cwd, err := r.mcpResolveCwd(ctx, input)
+		if err != nil {
+			return nil, err
 		}
 		request["cwd"] = expandUserPath(cwd)
 	}
@@ -51,11 +51,17 @@ func (r *mcpServerRuntime) mcpListTerminals(ctx context.Context, permissions []s
 }
 
 func (r *mcpServerRuntime) mcpCreateTerminal(ctx context.Context, permissions []string, input map[string]any) (map[string]any, error) {
-	cwd := strings.TrimSpace(mcpStringField(input, "cwd"))
-	if cwd == "" {
-		return nil, errors.New("cwd is required outside an agent-scoped session")
+	cwd, err := r.mcpResolveCwd(ctx, input)
+	if err != nil {
+		return nil, err
 	}
 	request := map[string]any{"cwd": expandUserPath(cwd)}
+	if caller := r.mcpCallerAgentRecord(ctx); caller != nil {
+		request["agentId"] = caller.ID
+		if workspaceID := strings.TrimSpace(caller.WorkspaceID); workspaceID != "" {
+			request["workspaceId"] = workspaceID
+		}
+	}
 	if name := strings.TrimSpace(mcpStringField(input, "name")); name != "" {
 		request["name"] = name
 	}

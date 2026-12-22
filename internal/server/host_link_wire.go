@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"sync"
@@ -125,10 +126,11 @@ func openHostLinkWire(dialCtx, ctx context.Context, target *hostTarget) (*hostLi
 		wsConn  *websocket.Conn
 		cleanup func()
 	)
-	fail := func() (*hostLinkWire, *hostLinkAttemptError) {
+	failDial := func(transport string, err error) (*hostLinkWire, *hostLinkAttemptError) {
 		if cleanup != nil {
 			cleanup()
 		}
+		slog.Warn("host link dial failed", "transport", transport, "target", target.description, "error", err)
 		return nil, &hostLinkAttemptError{code: "host_offline", message: "Cannot reach host"}
 	}
 	switch target.kind {
@@ -136,7 +138,7 @@ func openHostLinkWire(dialCtx, ctx context.Context, target *hostTarget) (*hostLi
 		var err error
 		wsConn, _, err = websocket.Dial(dialCtx, target.url, nil)
 		if err != nil {
-			return fail()
+			return failDial("socket", err)
 		}
 	case "unix":
 		httpClient := websocketClientForDialer(func(dialCtx context.Context) (net.Conn, error) {
@@ -146,7 +148,7 @@ func openHostLinkWire(dialCtx, ctx context.Context, target *hostTarget) (*hostLi
 		var err error
 		wsConn, _, err = websocket.Dial(dialCtx, "ws://localhost/ws", &websocket.DialOptions{HTTPClient: httpClient})
 		if err != nil {
-			return fail()
+			return failDial("unix", err)
 		}
 	case "pipe":
 		httpClient := websocketClientForDialer(func(dialCtx context.Context) (net.Conn, error) {
@@ -160,11 +162,12 @@ func openHostLinkWire(dialCtx, ctx context.Context, target *hostTarget) (*hostLi
 					code: "unsupported_transport", message: "Named pipes are only available on Windows", terminal: true,
 				}
 			}
-			return fail()
+			return failDial("pipe", err)
 		}
 	case "ssh":
 		tunnel, err := newHostSSHTunnel(dialCtx, target)
 		if err != nil {
+			slog.Warn("host link SSH tunnel failed to start", "target", target.description, "error", err)
 			return nil, &hostLinkAttemptError{code: "host_offline", message: "Cannot reach host"}
 		}
 		cleanup = tunnel.close
@@ -176,6 +179,7 @@ func openHostLinkWire(dialCtx, ctx context.Context, target *hostTarget) (*hostLi
 			if sshFailureIsAuth(detail) {
 				return nil, sshAuthenticationAttemptError(detail)
 			}
+			slog.Warn("host link SSH tunnel dial failed", "target", target.description, "detail", detail, "error", err)
 			return nil, &hostLinkAttemptError{code: "host_offline", message: "Cannot reach host"}
 		}
 	case "relay":
@@ -185,24 +189,27 @@ func openHostLinkWire(dialCtx, ctx context.Context, target *hostTarget) (*hostLi
 		var err error
 		wsConn, _, err = websocket.Dial(dialCtx, buildHostRelayURL(target), nil)
 		if err != nil {
-			return nil, &hostLinkAttemptError{code: "host_offline", message: "Cannot reach host"}
+			return failDial("relay", err)
 		}
 		wsConn.SetReadLimit(hostLinkAcceptMaxBytes)
 		keyPair, err := e2ee.GenerateKeyPair()
 		if err != nil {
 			_ = wsConn.CloseNow()
-			return nil, &hostLinkAttemptError{code: "host_offline", message: "Cannot reach host"}
+			slog.Error("host link E2EE key generation failed", "error", err)
+			return nil, &hostLinkAttemptError{code: "host_offline", message: "Encrypted host link handshake failed"}
 		}
 		peerPublicKey, err := e2ee.ImportKey(target.relay.DaemonPublicKeyB64)
 		if err != nil {
 			_ = wsConn.CloseNow()
-			return nil, &hostLinkAttemptError{code: "host_offline", message: "Cannot reach host"}
+			slog.Warn("host link rejected an invalid pinned relay key", "target", target.description, "error", err)
+			return nil, &hostLinkAttemptError{code: "invalid_connection", message: "Invalid host connection", terminal: true}
 		}
 		transport := &hostLinkE2EETransport{ws: wsConn}
 		session := e2ee.NewClientSession(transport, keyPair)
 		if err := session.Begin(peerPublicKey); err != nil {
 			_ = wsConn.CloseNow()
-			return nil, &hostLinkAttemptError{code: "host_offline", message: "Cannot reach host"}
+			slog.Warn("host link E2EE handshake failed to begin", "target", target.description, "error", err)
+			return nil, &hostLinkAttemptError{code: "host_offline", message: "Encrypted host link handshake failed"}
 		}
 		wire := newEncryptedHostLinkWire(wsConn, session, cleanup)
 		handshakeTimer := time.AfterFunc(hostLinkConnectTimeout, func() { _ = wsConn.CloseNow() })
@@ -211,14 +218,16 @@ func openHostLinkWire(dialCtx, ctx context.Context, target *hostTarget) (*hostLi
 			if readErr != nil {
 				handshakeTimer.Stop()
 				_ = wire.CloseNow()
-				return nil, &hostLinkAttemptError{code: "host_offline", message: "Cannot reach host"}
+				slog.Warn("host link E2EE handshake read failed", "target", target.description, "error", readErr)
+				return nil, &hostLinkAttemptError{code: "host_offline", message: "Encrypted host link handshake failed"}
 			}
 			if _, receiveErr := session.Receive(e2ee.Frame{
 				Data: raw, IsBinary: messageType == websocket.MessageBinary,
 			}); receiveErr != nil {
 				handshakeTimer.Stop()
 				_ = wire.CloseNow()
-				return nil, &hostLinkAttemptError{code: "host_offline", message: "Cannot reach host"}
+				slog.Warn("host link E2EE handshake failed", "target", target.description, "error", receiveErr)
+				return nil, &hostLinkAttemptError{code: "host_offline", message: "Encrypted host link handshake failed"}
 			}
 		}
 		handshakeTimer.Stop()

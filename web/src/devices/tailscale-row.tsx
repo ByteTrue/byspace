@@ -209,14 +209,20 @@ function useTailscale(serverId: string, client: HostClient) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const queryKey = useMemo(() => ["tailscale-status", serverId], [serverId]);
-  const fetchStatus = useCallback(async () => {
-    const { tailscale } = await client.getDaemonStatus({ includeProviders: false });
-    if (!tailscale) throw new Error("Host did not report Tailscale status");
-    return tailscale;
-  }, [client]);
+  const fetchStatus = useCallback(
+    async (forceRefresh = false) => {
+      const { tailscale } = await client.getDaemonStatus({
+        includeProviders: false,
+        ...(forceRefresh ? { forceRefresh: true } : {}),
+      });
+      if (!tailscale) throw new Error("Host did not report Tailscale status");
+      return tailscale;
+    },
+    [client],
+  );
   const query = useFetchQuery({
     queryKey,
-    queryFn: fetchStatus,
+    queryFn: () => fetchStatus(),
     refetchInterval: 2_000,
     refetchOnWindowFocus: true,
     staleTimeMs: 0,
@@ -232,7 +238,7 @@ function useTailscale(serverId: string, client: HostClient) {
   const refreshMutation = useMutation({
     mutationFn: async () => {
       await queryClient.cancelQueries({ queryKey });
-      return fetchStatus();
+      return fetchStatus(true);
     },
     onSuccess: (tailscale) => queryClient.setQueryData(queryKey, tailscale),
   });

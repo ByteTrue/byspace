@@ -1,4 +1,4 @@
-import { messageOf } from "@/utils/message-of";
+import { getErrorMessage } from "@/protocol/error-utils";
 import type { DisableAccessControlOutcome, PasswordRemoval } from "./daemon-password-form-model";
 
 /** One change to the host's access settings runs at a time; a second one is told, not queued. */
@@ -47,7 +47,7 @@ export async function runFromSheet(
     const run = await exclusive(change);
     return run.status === "busy" ? run : { status: "done" };
   } catch (error) {
-    return { status: "failed", message: messageOf(error) };
+    return { status: "failed", message: getErrorMessage(error) };
   }
 }
 

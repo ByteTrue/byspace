@@ -18,7 +18,6 @@ import {
 } from "@/hosts/direct-connection";
 import { useHostMutations, useHosts } from "@/runtime/host-runtime";
 import type { HostConnection, HostProfile } from "@/types/host-connection";
-import { createRemoteSshHostConnection } from "@/types/host-connection";
 import { Button } from "@/ui/button";
 import { Checkbox } from "@/ui/checkbox";
 import { Field, FieldLabel } from "@/ui/field";
@@ -41,12 +40,10 @@ import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-s
 import {
   buildConnectionFailureCopy,
   type ConnectionFailureLabels,
-} from "@/components/connection-failure-copy";
+} from "@/hosts/connection-failure-copy";
 import { classifyConnectionFailure, type ConnectionFailure } from "@/hosts/connection-failure";
 import type { ConnectionOffer } from "@/protocol/connection-offer";
 import { ConnectionFailureDetails } from "@/hosts/connection-failure-details";
-
-export { buildConnectionFailureCopy } from "@/components/connection-failure-copy";
 
 const LABEL = "text-sm leading-[normal] font-medium text-muted-foreground";
 
@@ -66,7 +63,6 @@ function resolveRefusalHostName(
     return saved?.label.trim() || resolved.serverId;
   }
   if (resolved.kind === "socket" || resolved.kind === "pipe") return resolved.path;
-  if (resolved.kind === "ssh") return resolved.host;
   return resolved.endpoint;
 }
 function relayOfferFromResolved(
@@ -95,6 +91,57 @@ function relayOfferFromResolved(
     ...common,
     relay: { endpoint: resolved.relayEndpoint, useTls: resolved.useTls },
   };
+}
+
+function resolutionErrorMessage(
+  error: "host_required" | "invalid_port" | "invalid_connection",
+  labels: ConnectionFailureLabels & {
+    hostRequired: string;
+    invalidPort: string;
+    invalidConnection: string;
+  },
+): string {
+  switch (error) {
+    case "host_required":
+      return labels.hostRequired;
+    case "invalid_port":
+      return labels.invalidPort;
+    case "invalid_connection":
+      return labels.invalidConnection;
+  }
+}
+
+function endpointLabelForResolved(resolved: DirectConnectionResolvedValue): string {
+  switch (resolved.kind) {
+    case "tcp":
+      return resolved.endpoint;
+    case "socket":
+    case "pipe":
+      return resolved.path;
+    case "relay":
+      return resolved.relayEndpoint;
+    case "offer":
+      return resolved.offerUrl;
+  }
+}
+
+function connectionTypeForResolved(resolved: DirectConnectionResolvedValue): string {
+  if (resolved.kind === "tcp") return "directTcp";
+  if (resolved.kind === "offer") return "relay";
+  return resolved.kind;
+}
+
+function combineFailureCopy(input: {
+  title: string;
+  detail: string | null;
+  rawDetail: string | null;
+  t: (key: string, options?: Record<string, string>) => string;
+}): string {
+  const { title, detail, rawDetail, t } = input;
+  if (rawDetail && detail && rawDetail !== detail) {
+    return `${title}\n${detail}\n${t("pairing.direct.errors.details", { detail: rawDetail })}`;
+  }
+  return detail ? `${title}\n${detail}` : title;
 }
 
 export interface AddHostModalProps {
@@ -287,28 +334,6 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
     [daemons, handleClose, onSaved, probeAndUpsertConnection],
   );
 
-  const saveRemoteSshConnection = useCallback(
-    async (resolved: Extract<DirectConnectionResolvedValue, { kind: "ssh" }>) => {
-      const connection = createRemoteSshHostConnection({
-        host: resolved.host,
-        ...(resolved.sshPort !== undefined ? { sshPort: resolved.sshPort } : {}),
-        ...(resolved.daemonPort !== undefined ? { daemonPort: resolved.daemonPort } : {}),
-      });
-      const { profile, serverId, hostname } = await probeAndUpsertConnection({
-        connection,
-        ...(resolved.password ? { password: resolved.password } : {}),
-      });
-      onSaved?.({
-        profile,
-        serverId,
-        hostname,
-        isNewHost: !daemons.some((d) => d.serverId === serverId),
-      });
-      handleClose();
-    },
-    [daemons, handleClose, onSaved, probeAndUpsertConnection],
-  );
-
   const executeResolvedSave = useCallback(
     async (
       resolved: Extract<ReturnType<typeof resolveDirectConnectionResult>, { ok: true }>["value"],
@@ -371,10 +396,6 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
         await saveLocalConnection(resolved);
         return;
       }
-      if (resolved.kind === "ssh") {
-        await saveRemoteSshConnection(resolved);
-        return;
-      }
       const { profile, serverId, hostname } = await probeAndUpsertDirectConnection({
         endpoint: resolved.endpoint,
         useTls: resolved.useTls,
@@ -394,25 +415,17 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
       onSaved,
       probeAndUpsertDirectConnection,
       saveLocalConnection,
-      saveRemoteSshConnection,
       upsertRelayConnection,
     ],
   );
 
-  // eslint-disable-next-line complexity
   const handleSave = useCallback(async () => {
     if (isSaving) return;
 
     const resolution = resolveDirectConnectionResult(input);
     if (!resolution.ok) {
-      let copy = directConnectionLabels.invalidConnection;
-      if (resolution.error === "host_required") {
-        copy = directConnectionLabels.hostRequired;
-      } else if (resolution.error === "invalid_port") {
-        copy = directConnectionLabels.invalidPort;
-      }
       clearFailures();
-      setErrorMessage(copy);
+      setErrorMessage(resolutionErrorMessage(resolution.error, directConnectionLabels));
       return;
     }
 
@@ -441,44 +454,22 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
         }
         return;
       }
-      let endpointLabel = "";
-      if (resolved.kind === "tcp") {
-        endpointLabel = resolved.endpoint;
-      } else if (resolved.kind === "socket" || resolved.kind === "pipe") {
-        endpointLabel = resolved.path;
-      } else if (resolved.kind === "ssh") {
-        endpointLabel = resolved.host;
-      } else if (resolved.kind === "relay") {
-        endpointLabel = resolved.relayEndpoint;
-      } else {
-        endpointLabel = resolved.offerUrl;
-      }
-      let connectionType: string = resolved.kind;
-      if (resolved.kind === "tcp") connectionType = "directTcp";
-      else if (resolved.kind === "offer") connectionType = "relay";
+      const connectionType = connectionTypeForResolved(resolved);
       const {
         title,
         detail,
         raw: rawDetail,
       } = buildConnectionFailureCopy({
-        endpoint: endpointLabel,
+        endpoint: endpointLabelForResolved(resolved),
         error,
         labels: directConnectionLabels,
         connectionType,
       });
-      let combined = title;
-      if (rawDetail && detail && rawDetail !== detail) {
-        combined = `${title}\n${detail}\n${t("pairing.direct.errors.details", {
-          detail: rawDetail,
-        })}`;
-      } else if (detail) {
-        combined = `${title}\n${detail}`;
-      }
       setConnectionFailure({
         failure: classifyConnectionFailure(error, { connectionType }),
         raw: rawDetail,
       });
-      setErrorMessage(combined);
+      setErrorMessage(combineFailureCopy({ title, detail, rawDetail, t }));
     } finally {
       setIsSaving(false);
     }

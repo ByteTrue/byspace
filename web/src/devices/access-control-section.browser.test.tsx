@@ -648,7 +648,7 @@ it("renders role badges, invitation role inheritance, and the add-device permiss
     "workspace.manage",
     "automation.manage",
     "access.manage",
-  ];
+  ] as const;
   mockConnection.getAccessStatus.mockResolvedValue({
     ...ownerStatus(),
     policy: { mode: "protected", relayRequiresAuth: true, updatedAt: "2026-01-01T00:00:00Z" },

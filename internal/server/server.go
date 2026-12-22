@@ -973,7 +973,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		apiTailscale, apiExtraListeners := s.listenerStatusPayload(s.localEndpointFromHTTPRequest(r))
+		apiTailscale, apiExtraListeners := s.listenerStatusPayload(s.localEndpointFromHTTPRequest(r), false)
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"status":               "server_info",
 			"serverId":             s.serverID,
@@ -1812,7 +1812,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			ForceRefresh     *bool  `json:"forceRefresh"`
 		}
 		_ = json.Unmarshal(raw, &statusReq)
-		_ = statusReq.ForceRefresh
+		forceRefresh := statusReq.ForceRefresh != nil && *statusReq.ForceRefresh
 		statusProviders := []map[string]any{}
 		if statusReq.IncludeProviders == nil || *statusReq.IncludeProviders {
 			statusProviders = append(statusProviders, map[string]any{"provider": "pi", "available": true, "error": nil})
@@ -1825,7 +1825,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		if listen := strings.TrimSpace(s.listenAddr); listen != "" {
 			listenValue = listen
 		}
-		tailscale, extraListeners := s.listenerStatusPayload(s.sinkLocalEndpoint(sink))
+		tailscale, extraListeners := s.listenerStatusPayload(s.sinkLocalEndpoint(sink), forceRefresh)
 		_ = s.sendSessionMsg(ctx, sink, "daemon.get_status.response", map[string]any{
 			"requestId":      base.RequestID,
 			"serverId":       s.serverID,

@@ -15,6 +15,8 @@ const labels = {
   tlsError: "TLS failure",
   relayUnavailable: "relay unreachable",
   e2eeFailed: "E2EE failure",
+  connectionClosed: "connection closed",
+  helloRefused: "refused by host",
   unableToConnect: "connection failure",
 };
 

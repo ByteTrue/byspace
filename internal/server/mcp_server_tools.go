@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -41,9 +43,13 @@ func newMCPStreamableHandler(r *mcpServerRuntime) *mcp.StreamableHTTPHandler {
 	return mcp.NewStreamableHTTPHandler(func(req *http.Request) *mcp.Server {
 		return buildMCPServerForPermissions(r, mcpPermissionsFromContext(req.Context()))
 	}, &mcp.StreamableHTTPOptions{
-		Stateless:                  true,
-		JSONResponse:               true,
-		MaxRequestBodyBytes:        4 << 20,
+		Stateless:           true,
+		JSONResponse:        true,
+		MaxRequestBodyBytes: 4 << 20,
+		// The daemon authenticates every /mcp request itself (bearer token or OAuth) and owns
+		// which hosts it listens on. Disabling the SDK's localhost-only guard lets a configured
+		// public URL or tunnel reach the handler without weakening auth; tunnel exposures use an
+		// isolated loopback listener with the same auth checks.
 		DisableLocalhostProtection: true,
 	})
 }
@@ -172,10 +178,10 @@ func mcpErrorForMessage(message mcpCapturedMessage, requestID, requestType strin
 	return false, nil
 }
 
-func mcpMessageIsSuccess(message mcpCapturedMessage, requestID string, matcher func(string, map[string]any) bool) (bool, bool, error) {
+func mcpMessageIsSuccess(message mcpCapturedMessage, requestID string) (bool, bool, error) {
 	payload := message.Payload
 	sameRequest := requestID != "" && mcpMessageRequestID(payload) == requestID
-	if !sameRequest && (matcher == nil || !matcher(message.MessageType, payload)) {
+	if !sameRequest {
 		return false, false, nil
 	}
 	if message.MessageType == "rpc_error" {
@@ -188,17 +194,13 @@ func mcpMessageIsSuccess(message mcpCapturedMessage, requestID string, matcher f
 }
 
 func (s *mcpCaptureSink) resultForRequest(requestID string) (map[string]any, error) {
-	return s.resultForRequestWith(requestID, "", nil)
-}
-
-func (s *mcpCaptureSink) resultForRequestWith(requestID, requestType string, matcher func(string, map[string]any) bool) (map[string]any, error) {
 	messages := s.snapshot()
 	var last map[string]any
 	for _, message := range messages {
-		if matched, err := mcpErrorForMessage(message, requestID, requestType); matched {
+		if matched, err := mcpErrorForMessage(message, requestID, ""); matched {
 			return nil, err
 		}
-		if matched, isSuccess, err := mcpMessageIsSuccess(message, requestID, matcher); matched {
+		if matched, isSuccess, err := mcpMessageIsSuccess(message, requestID); matched {
 			if err != nil {
 				return nil, err
 			}
@@ -214,9 +216,7 @@ func (s *mcpCaptureSink) resultForRequestWith(requestID, requestType string, mat
 }
 
 type mcpRPCOptions struct {
-	matcher           func(string, map[string]any) bool
 	noResponse        bool
-	async             bool
 	preserveRequestID bool
 	detachContext     bool
 }
@@ -245,9 +245,7 @@ func (r *mcpServerRuntime) invokeRPCWithOptions(ctx context.Context, permissions
 	if options.noResponse == false {
 		options.noResponse = mcpMessageExpectsNoResponse(messageType)
 	}
-	if options.async == false {
-		options.async = mcpMessageIsAsync(messageType)
-	}
+	asyncHandler := mcpMessageIsAsync(messageType)
 	requestID := "mcp_" + randomHex(8)
 	if input == nil {
 		input = map[string]any{}
@@ -307,9 +305,23 @@ func (r *mcpServerRuntime) invokeRPCWithOptions(ctx context.Context, permissions
 		handlerCtx = context.WithoutCancel(ctx)
 	}
 	done := make(chan struct{})
+	panicCh := make(chan any, 1)
 	go func() {
 		defer close(done)
-		defer func() { _ = recover() }()
+		defer func() {
+			recovered := recover()
+			if recovered == nil {
+				return
+			}
+			slog.Error(
+				"MCP tool handler panicked",
+				"messageType", messageType,
+				"requestId", requestID,
+				"panic", recovered,
+				"stack", string(debug.Stack()),
+			)
+			panicCh <- recovered
+		}()
 		s.handleSessionMessage(handlerCtx, sink, json.RawMessage(raw))
 	}()
 
@@ -319,7 +331,7 @@ func (r *mcpServerRuntime) invokeRPCWithOptions(ctx context.Context, permissions
 			if matched, err := mcpErrorForMessage(captured, requestID, messageType); matched {
 				return nil, true, err
 			}
-			if matched, _, err := mcpMessageIsSuccess(captured, requestID, options.matcher); matched {
+			if matched, _, err := mcpMessageIsSuccess(captured, requestID); matched {
 				if err != nil {
 					return nil, true, err
 				}
@@ -345,6 +357,11 @@ func (r *mcpServerRuntime) invokeRPCWithOptions(ctx context.Context, permissions
 		case <-sink.notify:
 		case <-doneCh:
 			doneCh = nil
+			select {
+			case recovered := <-panicCh:
+				return nil, fmt.Errorf("MCP tool handler failed: %v", recovered)
+			default:
+			}
 			if payload, decided, err := check(); decided {
 				if err != nil {
 					return nil, err
@@ -354,7 +371,7 @@ func (r *mcpServerRuntime) invokeRPCWithOptions(ctx context.Context, permissions
 			if options.noResponse {
 				return map[string]any{}, nil
 			}
-			if !options.async {
+			if !asyncHandler {
 				// A synchronous handler that sends no reply produced no result at all.
 				return nil, errors.New("MCP tool request did not receive a response")
 			}
@@ -440,7 +457,7 @@ func executeMCPTool(ctx context.Context, r *mcpServerRuntime, def mcpToolDefinit
 		output, err := r.mcpListWorkspaces(input)
 		return nil, output, err
 	case "inspect_workspace":
-		output, err := r.mcpInspectWorkspace(input)
+		output, err := r.mcpInspectWorkspace(timeoutCtx, input)
 		return nil, output, err
 	case "create_workspace":
 		output, err := r.mcpCreateWorkspace(timeoutCtx, input)
@@ -467,7 +484,7 @@ func executeMCPTool(ctx context.Context, r *mcpServerRuntime, def mcpToolDefinit
 		output, err := r.mcpListProfiles()
 		return nil, output, err
 	case "inspect_provider":
-		output, err := r.mcpInspectProvider(input)
+		output, err := r.mcpInspectProvider(timeoutCtx, input)
 		return nil, output, err
 	case "list_pending_permissions":
 		output := r.mcpListPendingPermissions()

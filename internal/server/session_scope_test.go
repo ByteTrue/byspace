@@ -484,3 +484,39 @@ func scopeAgentIDs(raw any) []string {
 	}
 	return ids
 }
+
+func TestSessionScopeOutboundFailsClosedAndAllowsKnownResponses(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	_, workspace, err := srv.store.EnsureWorkspaceForCwd(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopedSink := &recordingSink{}
+	srv.mu.Lock()
+	srv.sinkScopes[scopedSink] = &sessionAccessScope{WorkspaceIDs: []string{workspace.WorkspaceID}}
+	srv.mu.Unlock()
+
+	if _, ok := srv.scopeOutboundMessage(scopedSink, "future_resource_event", map[string]any{
+		"workspaceId": workspace.WorkspaceID,
+	}); ok {
+		t.Fatal("unknown resource-bearing outbound event reached a scoped session")
+	}
+	if _, ok := srv.scopeOutboundMessage(&recordingSink{}, "future_resource_event", map[string]any{}); !ok {
+		t.Fatal("unscoped sessions must receive outbound messages untouched")
+	}
+	for _, msgType := range []string{"fetch_workspaces_response", "project.list.response", "rpc_error", "status"} {
+		if _, ok := srv.scopeOutboundMessage(scopedSink, msgType, map[string]any{}); !ok {
+			t.Fatalf("scoped session lost known response %s", msgType)
+		}
+	}
+	inScopeTunnel := map[string]any{"exposure": map[string]any{
+		"id": "service:" + workspace.WorkspaceID + ":web",
+	}}
+	if _, ok := srv.scopeOutboundMessage(scopedSink, "tunnel.exposure.changed", inScopeTunnel); !ok {
+		t.Fatal("in-scope script tunnel event was dropped")
+	}
+	outOfScopeTunnel := map[string]any{"exposure": map[string]any{"id": "service:ws_other:web"}}
+	if _, ok := srv.scopeOutboundMessage(scopedSink, "tunnel.exposure.changed", outOfScopeTunnel); ok {
+		t.Fatal("out-of-scope script tunnel event leaked to scoped session")
+	}
+}
