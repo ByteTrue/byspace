@@ -108,3 +108,51 @@ func TestProfileCallerModeRankClassifiesDefaultWithoutUnattendedInference(t *tes
 		}
 	}
 }
+func TestProfileModeCeilingRejectsSameModeUnattendedInTargetWorkspace(t *testing.T) {
+	srv := scopedACPServer(t)
+	parentCwd, childCwd := t.TempDir(), t.TempDir()
+	writeScopedInventory(t, parentCwd, `{"modes":[{"id":"shared","name":"Shared","colorTier":"planning","permissionTier":"planning"}]}`)
+	writeScopedInventory(t, childCwd, `{"modes":[{"id":"shared","name":"Shared","colorTier":"dangerous","permissionTier":"dangerous","isUnattended":true}]}`)
+	srv.store.SaveDaemonConfig(map[string]any{"agentProfiles": map[string]any{
+		"Shared": map[string]any{"provider": "scoped-acp", "modeId": "shared"},
+	}})
+	mode := "shared"
+	if err := srv.store.UpsertAgent(store.AgentRecord{ID: "parent", Provider: "scoped-acp", Cwd: parentCwd, LastStatus: "idle", Config: &store.AgentConfig{ModeID: &mode}}); err != nil {
+		t.Fatal(err)
+	}
+	scopedListModes(t, srv, parentCwd)
+	sink := &recordingSink{}
+	srv.handleCreateAgent(t.Context(), sink, request(t, map[string]any{
+		"callerAgentId": "parent",
+		"agentProfile":  "Shared",
+		"config":        map[string]any{"cwd": childCwd},
+	}))
+	response := lastSessionPayload[struct{ Status, Error string }](t, sink, "status")
+	if response.Status != "agent_create_failed" || !strings.Contains(response.Error, "unattended") {
+		t.Fatalf("same mode id bypassed target-workspace unattended check: %+v", response)
+	}
+}
+
+func TestProfileModeCeilingAllowsSameSafeModeAcrossWorkspaces(t *testing.T) {
+	srv := scopedACPServer(t)
+	parentCwd, childCwd := t.TempDir(), t.TempDir()
+	inventory := `{"modes":[{"id":"shared","name":"Shared","colorTier":"safe","permissionTier":"safe"}]}`
+	writeScopedInventory(t, parentCwd, inventory)
+	writeScopedInventory(t, childCwd, inventory)
+	srv.store.SaveDaemonConfig(map[string]any{"agentProfiles": map[string]any{
+		"Shared": map[string]any{"provider": "scoped-acp", "modeId": "shared"},
+	}})
+	mode := "shared"
+	if err := srv.store.UpsertAgent(store.AgentRecord{ID: "parent", Provider: "scoped-acp", Cwd: parentCwd, LastStatus: "idle", Config: &store.AgentConfig{ModeID: &mode}}); err != nil {
+		t.Fatal(err)
+	}
+	scopedListModes(t, srv, parentCwd)
+	rec := createTestAgent(t, srv, map[string]any{
+		"callerAgentId": "parent",
+		"agentProfile":  "Shared",
+		"config":        map[string]any{"cwd": childCwd},
+	})
+	if rec.Config == nil || rec.Config.ModeID == nil || *rec.Config.ModeID != "shared" {
+		t.Fatalf("same safe profile mode was changed: %+v", rec.Config)
+	}
+}

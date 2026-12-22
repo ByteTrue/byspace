@@ -182,12 +182,14 @@ func (s *Server) resolveAgentModeWithProfileCeiling(ctx context.Context, provide
 	// pinned agentmode.Resolve semantics. This does not change the grants enforced by
 	// the request authorization boundary.
 	if profileCeiling && input.Parent != nil && !input.Parent.Unattended && resolved != nil {
+		// Target inventories are workspace-scoped: a shared mode id may still be
+		// unattended in the child's workspace even when the parent uses it elsewhere.
+		if modeIsUnattended(modes, resolved) {
+			return nil, fmt.Errorf("constrained agent caller cannot select unattended mode for provider %q", provider)
+		}
 		parent := input.Parent
 		sameMode := parent.Provider == provider && parent.ModeID != nil && *parent.ModeID == *resolved
 		if !sameMode {
-			if modeIsUnattended(modes, resolved) {
-				return nil, fmt.Errorf("constrained agent caller cannot select unattended mode for provider %q", provider)
-			}
 			var defaultModeID *string
 			if parent.ModeID == nil {
 				defaultModeID = s.providerDefaultModeID(parent.Provider)
