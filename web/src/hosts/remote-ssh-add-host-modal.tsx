@@ -7,6 +7,9 @@ import { Input } from "@/ui/input";
 import { useHostMutations } from "@/runtime/host-runtime";
 import type { HostProfile } from "@/types/host-connection";
 import { createRemoteSshHostConnection } from "@/types/host-connection";
+import { getConnectionHelloRejection } from "@/utils/test-daemon-connection";
+import { resolveHostRefusal, type HostRefusalPresentation } from "@/hosts/host-refusal";
+import { HostRefusalInlineAlert } from "@/hosts/host-refusal-body";
 
 export interface RemoteSshAddHostModalProps {
   visible: boolean;
@@ -69,13 +72,18 @@ function RemoteSshAddHostForm({
   const [password, setPassword] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [refusalPresentation, setRefusalPresentation] = useState<HostRefusalPresentation | null>(
+    null,
+  );
   const header = useMemo<SheetHeader>(() => ({ title: t("pairing.remoteSsh.title") }), [t]);
   const handleTargetChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
     setTarget(event.target.value);
     setError(null);
+    setRefusalPresentation(null);
   }, []);
   const handlePasswordChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
     setPassword(event.target.value);
+    setError(null);
   }, []);
   const handleSubmit = useCallback(() => {
     if (saving) return;
@@ -97,6 +105,7 @@ function RemoteSshAddHostForm({
     }
     setSaving(true);
     setError(null);
+    setRefusalPresentation(null);
     void probeAndUpsertConnection({
       connection,
       ...(password.trim() ? { password: password.trim() } : {}),
@@ -107,10 +116,23 @@ function RemoteSshAddHostForm({
         return undefined;
       })
       .catch((cause: unknown) => {
+        const rejection = getConnectionHelloRejection(cause);
+        if (rejection) {
+          setRefusalPresentation(
+            resolveHostRefusal({
+              rejection,
+              hostName: parsed.host,
+              t,
+              canUpdateApp: true,
+              canScanQr: false,
+            }),
+          );
+          return;
+        }
         setError(cause instanceof Error ? cause.message : String(cause));
       })
       .finally(() => setSaving(false));
-  }, [onClose, onSaved, password, probeAndUpsertConnection, saving, target]);
+  }, [onClose, onSaved, password, probeAndUpsertConnection, saving, target, t]);
   const handleCancel = useCallback(() => (onCancel ?? onClose)(), [onCancel, onClose]);
 
   return (
@@ -155,6 +177,9 @@ function RemoteSshAddHostForm({
             autoCorrect="off"
           />
         </Field>
+        {refusalPresentation ? (
+          <HostRefusalInlineAlert presentation={refusalPresentation} testID="remote-ssh-refusal" />
+        ) : null}
         {error ? (
           <span className="text-sm text-destructive" data-testid="remote-ssh-error">
             {error}

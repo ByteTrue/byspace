@@ -1,326 +1,497 @@
 import {
   useCallback,
   useMemo,
-  useReducer,
   useState,
   useSyncExternalStore,
   type ChangeEvent,
   type KeyboardEvent,
 } from "react";
-import { useLocation } from "react-router";
 import { useTranslation } from "react-i18next";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { Alert, AlertDescription, AlertTitle } from "@/ui/alert";
 import { Button } from "@/ui/button";
 import { Field, FieldLabel } from "@/ui/field";
 import { Input } from "@/ui/input";
+import type { DaemonHelloRejection } from "@/daemon/daemon-connection";
 import {
   getHostRuntimeStore,
   useHostMutations,
+  useHostRuntimeSnapshot,
   useHosts,
   type HostRuntimeSnapshot,
 } from "@/runtime/host-runtime";
-import type { HostProfile } from "@/types/host-connection";
-import type { DaemonHelloRejection } from "@/daemon/daemon-connection";
-import { resolveHostRefusal } from "./host-refusal";
+import {
+  getHostRefusalActionLabel,
+  resolveHostRefusal,
+  type HostRefusalAction,
+  type HostRefusalPresentation,
+} from "@/hosts/host-refusal";
+import { HostRefusalFollowUps } from "@/hosts/host-refusal-body";
+import { useHostRefusalAction } from "@/hosts/host-refusal-alert";
+import {
+  clearHostRefusalFailed,
+  clearManualHostRefusalOpen,
+  dismissHostRefusalSheet,
+  getActiveRefusalHostServerId,
+  openHostRefusalSheet,
+  resolveHostRefusalSheetTarget,
+  setHostRefusalFailed,
+  setHostRefusalSubmitting,
+  useHostRefusalSheetStore,
+  type HostRefusalSnapshotSummary,
+} from "@/hosts/host-refusal-sheet-state";
 
-function serverIdFromPath(pathname: string): string | null {
-  const patterns = [
-    /^\/settings\/device-hosts\/([^/]+)/,
-    /^\/settings\/hosts\/([^/]+)/,
-    /^\/h\/([^/]+)/,
-  ];
-  for (const pattern of patterns) {
-    const match = pattern.exec(pathname);
-    if (match?.[1]) return decodeURIComponent(match[1]);
-  }
-  return null;
+function toRefusalSnapshotSummary(
+  snapshot: HostRuntimeSnapshot | null,
+): HostRefusalSnapshotSummary {
+  return {
+    rejection: snapshot?.helloRejection ?? null,
+    episode: snapshot?.helloRejectionEpisode ?? 0,
+    connectionEpoch: snapshot?.connectionEpoch ?? 0,
+    isOnline: snapshot?.connectionStatus === "online",
+  };
 }
 
-interface RejectedHostEntry {
-  host: HostProfile;
-  rejection: DaemonHelloRejection;
-  snapshot: HostRuntimeSnapshot;
-}
-
-function useRejectedHosts(hosts: HostProfile[]): RejectedHostEntry[] {
-  const store = getHostRuntimeStore();
-  useSyncExternalStore(
-    (onStoreChange) => store.subscribeAll(onStoreChange),
-    () => store.getVersion(),
-    () => store.getVersion(),
-  );
-  const result: RejectedHostEntry[] = [];
-  for (const host of hosts) {
-    const snapshot = store.getSnapshot(host.serverId);
-    if (snapshot?.helloRejection) {
-      result.push({ host, rejection: snapshot.helloRejection, snapshot });
-    }
-  }
-  return result;
-}
-
+/**
+ * Mount once at the app root. Auto-pops for the active host when refused, stays quiet for
+ * background hosts, and reopens on explicit user action.
+ */
 export function HostRefusalSheetHost() {
-  const hosts = useHosts();
-  const location = useLocation();
-  const rejected = useRejectedHosts(hosts);
-  const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
-  const routeServerId = serverIdFromPath(location.pathname);
-  const active = useMemo(() => {
-    const visible = rejected.filter((entry) => {
-      const key = `${entry.host.serverId}:${entry.rejection.reason}:${entry.rejection.message ?? ""}`;
-      return !dismissed.has(key);
-    });
-    const routeMatch = routeServerId
-      ? visible.find((entry) => entry.host.serverId === routeServerId)
-      : undefined;
-    return routeMatch ?? visible[0] ?? null;
-  }, [dismissed, rejected, routeServerId]);
+  const activeScopes = useHostRefusalSheetStore((state) => state.activeScopes);
+  const manualOpen = useHostRefusalSheetStore((state) => state.manualOpen);
+  const submittingServerId = useHostRefusalSheetStore((state) => state.submittingServerId);
+  const failedAction = useHostRefusalSheetStore((state) => state.failedAction);
+  const dismissedEpisodes = useHostRefusalSheetStore((state) => state.dismissedEpisodes);
+  const store = getHostRuntimeStore();
+  const pendingConfirmation = useSyncExternalStore(
+    (onStoreChange) => store.subscribeHostConfirmation(onStoreChange),
+    () => store.getPendingHostConfirmation(),
+    () => store.getPendingHostConfirmation(),
+  );
 
-  const activeKey = active
-    ? `${active.host.serverId}:${active.rejection.reason}:${active.rejection.message ?? ""}`
-    : null;
-  const activeServerId = active?.host.serverId ?? null;
-  const handleDismiss = useCallback(() => {
-    if (!activeKey) return;
-    setDismissed((prev) => new Set(prev).add(activeKey));
-  }, [activeKey]);
-  const handleRetry = useCallback(async () => {
-    if (!activeKey || !activeServerId) return;
-    setDismissed((prev) => {
-      const next = new Set(prev);
-      next.delete(activeKey);
-      return next;
-    });
-    await getHostRuntimeStore().retryHostConnection(activeServerId);
-  }, [activeKey, activeServerId]);
+  const activeServerId = getActiveRefusalHostServerId(activeScopes);
+  const activeSnapshot = useHostRuntimeSnapshot(activeServerId ?? "");
+  const manualSnapshot = useHostRuntimeSnapshot(manualOpen?.serverId ?? "");
+  const submittingSnapshot = useHostRuntimeSnapshot(submittingServerId ?? "");
+  const failedSnapshot = useHostRuntimeSnapshot(failedAction?.serverId ?? "");
 
-  if (!active || !activeKey) return null;
+  const target = resolveHostRefusalSheetTarget({
+    activeServerId,
+    activeSnapshot: toRefusalSnapshotSummary(activeSnapshot),
+    manualOpen,
+    manualSnapshot: toRefusalSnapshotSummary(manualSnapshot),
+    submittingServerId,
+    submittingSnapshot: toRefusalSnapshotSummary(submittingSnapshot),
+    failedAction,
+    failedSnapshot: toRefusalSnapshotSummary(failedSnapshot),
+    dismissedEpisodes,
+    hasPendingConfirmation: pendingConfirmation !== null,
+  });
+
+  if (!target) return null;
+
   return (
     <HostRefusalSheet
-      key={activeKey}
-      serverId={active.host.serverId}
-      hostName={active.host.label.trim() || active.host.serverId}
-      rejection={active.rejection}
-      onDismiss={handleDismiss}
-      onRetry={handleRetry}
+      key={target.serverId}
+      serverId={target.serverId}
+      rejection={target.rejection}
+      episode={target.episode}
+      preferPassword={target.preferPassword}
+      actionErrorMessage={target.actionErrorMessage}
     />
   );
 }
 
-interface RefusalFormState {
-  password: string;
-  showPassword: boolean;
-  submitting: boolean;
-  error: string | null;
-  passwordRequested: boolean;
+function splitOpenUrlFooterAction(
+  presentation: HostRefusalPresentation | null,
+  showPasswordForm: boolean,
+): {
+  footerRetryAction: HostRefusalAction | null;
+  followUpPresentation: HostRefusalPresentation | null;
+} {
+  if (!presentation || showPasswordForm || presentation.primaryAction.kind !== "open_url") {
+    return { footerRetryAction: null, followUpPresentation: presentation };
+  }
+  const footerRetryAction =
+    presentation.secondaryActions.find((action) => action.kind === "retry") ?? null;
+  if (!footerRetryAction) {
+    return { footerRetryAction: null, followUpPresentation: presentation };
+  }
+  const remaining = presentation.secondaryActions.filter((action) => action !== footerRetryAction);
+  return {
+    footerRetryAction,
+    followUpPresentation: { ...presentation, secondaryActions: remaining },
+  };
 }
 
-type RefusalFormAction =
-  | { type: "set_password"; value: string }
-  | { type: "toggle_show_password" }
-  | { type: "request_password" }
-  | { type: "submit_started" }
-  | { type: "submit_finished"; error: string | null }
-  | { type: "set_error"; error: string | null };
-
-const INITIAL_REFUSAL_FORM: RefusalFormState = {
-  password: "",
-  showPassword: false,
-  submitting: false,
-  error: null,
-  passwordRequested: false,
-};
-
-function refusalFormReducer(state: RefusalFormState, action: RefusalFormAction): RefusalFormState {
-  switch (action.type) {
-    case "set_password":
-      return { ...state, password: action.value, error: null };
-    case "toggle_show_password":
-      return { ...state, showPassword: !state.showPassword };
-    case "request_password":
-      return { ...state, passwordRequested: true };
-    case "submit_started":
-      return { ...state, submitting: true, error: null };
-    case "submit_finished":
-      return { ...state, submitting: false, error: action.error };
-    case "set_error":
-      return { ...state, error: action.error };
-  }
+interface HostRefusalSheetProps {
+  serverId: string;
+  rejection: DaemonHelloRejection | null;
+  episode: number;
+  preferPassword: boolean;
+  actionErrorMessage: string | null;
 }
 
 function HostRefusalSheet({
   serverId,
-  hostName,
   rejection,
-  onDismiss,
-  onRetry,
-}: {
-  serverId: string;
-  hostName: string;
-  rejection: DaemonHelloRejection;
-  onDismiss: () => void;
-  onRetry: () => Promise<void>;
-}) {
+  episode,
+  preferPassword,
+  actionErrorMessage,
+}: HostRefusalSheetProps) {
   const { t } = useTranslation();
+  const hosts = useHosts();
   const { submitHostPassword } = useHostMutations();
-  const [form, dispatch] = useReducer(refusalFormReducer, INITIAL_REFUSAL_FORM);
+  const runRefusalAction = useHostRefusalAction(serverId);
+  const hostName = useMemo(
+    () => hosts.find((entry) => entry.serverId === serverId)?.label.trim() || serverId,
+    [hosts, serverId],
+  );
+
+  const [retainedRejection, setRetainedRejection] = useState<DaemonHelloRejection | null>(
+    rejection,
+  );
+  if (rejection !== null && rejection !== retainedRejection) {
+    setRetainedRejection(rejection);
+  }
+  const effectiveRejection = rejection ?? retainedRejection;
+
+  const [password, setPassword] = useState("");
+  const [isPasswordVisible, setIsPasswordVisible] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // The sheet's own "Enter password" action and `preferPassword` (the same action tapped on an
+  // alert) both switch an invite refusal to the password form. The choice belongs to one refusal
+  // episode, so a later refusal starts on its own first step.
+  const [passwordChosenEpisode, setPasswordChosenEpisode] = useState<number | null>(null);
+  const passwordRequested = passwordChosenEpisode === episode || preferPassword;
 
   const presentation = useMemo(
     () =>
-      resolveHostRefusal({
-        rejection,
-        hostName,
-        t,
-        passwordRequested: form.passwordRequested,
-      }),
-    [form.passwordRequested, hostName, rejection, t],
+      effectiveRejection
+        ? resolveHostRefusal({
+            rejection: effectiveRejection,
+            hostName,
+            t,
+            canUpdateApp: true,
+            canScanQr: false,
+            passwordRequested,
+          })
+        : null,
+    [effectiveRejection, hostName, passwordRequested, t],
   );
-  const showPasswordForm = presentation.canEnterPassword;
+  // The resolver decides which step this refusal is on, so the form and its copy cannot disagree.
+  const showPasswordForm = presentation?.primaryAction.kind === "enter_password";
 
-  const handleSubmit = useCallback(async () => {
-    if (form.submitting) return;
-    const trimmed = form.password.trim();
-    if (!trimmed) {
-      dispatch({ type: "set_error", error: t("hostRefusal.passwordSheet.requiredError") });
+  const header = useMemo<SheetHeader>(
+    () => ({
+      title: presentation?.title ?? "",
+      titleTestID: "host-refusal-sheet-title",
+      subtitle: hostName,
+    }),
+    [hostName, presentation?.title],
+  );
+
+  const handleDismiss = useCallback(() => {
+    if (isSubmitting) return;
+    dismissHostRefusalSheet(serverId, episode);
+  }, [episode, isSubmitting, serverId]);
+
+  const handlePasswordChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
+    setPassword(event.target.value);
+    setErrorMessage(null);
+  }, []);
+
+  const handleToggleVisibility = useCallback(() => {
+    setIsPasswordVisible((visible) => !visible);
+  }, []);
+
+  const handlePasswordSubmit = useCallback(async () => {
+    if (isSubmitting) return;
+    if (password.length === 0) {
+      setErrorMessage(t("hostRefusal.passwordSheet.requiredError"));
       return;
     }
-    dispatch({ type: "submit_started" });
-    let error: string | null = null;
+
+    setIsSubmitting(true);
+    setHostRefusalSubmitting(serverId);
+    setErrorMessage(null);
     try {
-      const result = await submitHostPassword(serverId, trimmed);
+      const result = await submitHostPassword(serverId, password);
       if (result.status === "online") {
-        onDismiss();
+        clearManualHostRefusalOpen(serverId);
+        clearHostRefusalFailed(serverId);
         return;
       }
       if (result.status === "rejected") {
-        if (result.rejection.reason === "incorrect_password") {
-          error = t("hostRefusal.passwordSheet.incorrectError");
-        } else {
-          const next = resolveHostRefusal({ rejection: result.rejection, hostName, t });
-          error =
-            next.hostMessage ??
-            next.description ??
-            t("hostRefusal.refusedByHost.description", { hostName });
+        clearHostRefusalFailed(serverId);
+        if (useHostRefusalSheetStore.getState().manualOpen?.serverId === serverId) {
+          openHostRefusalSheet(serverId, { preferPassword: true });
         }
-      } else if (result.code === "host_not_found") {
-        error = t("settings.host.notFound");
-      } else {
-        error = result.message || t("hostRefusal.refusedByHost.description", { hostName });
+        if (result.rejection.reason === "incorrect_password") {
+          setPassword("");
+          setErrorMessage(t("hostRefusal.incorrectPassword.title"));
+          return;
+        }
+        setErrorMessage(null);
+        return;
       }
+      const message = result.message || t("pairing.direct.errors.unableToConnect");
+      if (effectiveRejection) {
+        setHostRefusalFailed({ serverId, message, rejection: effectiveRejection });
+      }
+      setErrorMessage(message);
     } finally {
-      dispatch({ type: "submit_finished", error });
+      setHostRefusalSubmitting(null);
+      setIsSubmitting(false);
     }
-  }, [form.password, form.submitting, hostName, onDismiss, serverId, submitHostPassword, t]);
+  }, [effectiveRejection, isSubmitting, password, serverId, submitHostPassword, t]);
 
-  const handlePress = useCallback(() => {
-    if (!showPasswordForm) {
-      void onRetry();
-      return;
-    }
-    void handleSubmit();
-  }, [handleSubmit, onRetry, showPasswordForm]);
+  const handleSubmitPress = useCallback(() => {
+    void handlePasswordSubmit();
+  }, [handlePasswordSubmit]);
 
-  const handlePasswordChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
-    dispatch({ type: "set_password", value: event.target.value });
-  }, []);
   const handlePasswordKeyDown = useCallback(
     (event: KeyboardEvent<HTMLInputElement>) => {
       if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-        void handleSubmit();
+        void handlePasswordSubmit();
       }
     },
-    [handleSubmit],
+    [handlePasswordSubmit],
   );
-  const toggleShowPassword = useCallback(() => dispatch({ type: "toggle_show_password" }), []);
-  const choosePassword = useCallback(() => dispatch({ type: "request_password" }), []);
 
-  let primaryLabel = t("common.actions.retry");
-  if (showPasswordForm) {
-    primaryLabel = form.submitting
-      ? t("hostRefusal.passwordSheet.connecting")
-      : t("hostRefusal.passwordSheet.connect");
-  }
-  const shownError =
-    form.error ??
-    (rejection.reason === "incorrect_password"
-      ? t("hostRefusal.passwordSheet.incorrectError")
-      : null);
-
-  const header = useMemo<SheetHeader>(
-    () => ({ title: presentation.title, subtitle: hostName }),
-    [hostName, presentation.title],
+  const executeNonPasswordAction = useCallback(
+    async (action: HostRefusalAction) => {
+      if (isSubmitting) return;
+      if (action.kind === "retry") {
+        setIsSubmitting(true);
+        setHostRefusalSubmitting(serverId);
+        try {
+          await getHostRuntimeStore().runProbeCycleNow(serverId, { clearRefusals: true });
+          const next = getHostRuntimeStore().getSnapshot(serverId);
+          if (next?.connectionStatus === "online") {
+            clearManualHostRefusalOpen(serverId);
+            clearHostRefusalFailed(serverId);
+          } else if (next?.helloRejection) {
+            clearHostRefusalFailed(serverId);
+          } else {
+            const message = next?.lastError?.trim() || t("pairing.direct.errors.unableToConnect");
+            if (effectiveRejection) {
+              setHostRefusalFailed({
+                serverId,
+                message,
+                rejection: effectiveRejection,
+                connectionEpoch: next?.connectionEpoch,
+              });
+            }
+          }
+        } finally {
+          setHostRefusalSubmitting(null);
+          setIsSubmitting(false);
+        }
+        return;
+      }
+      if (action.kind === "open_url") {
+        // Keep the refusal sheet open so the user can retry after finishing sign-in.
+        runRefusalAction(action);
+        return;
+      }
+      dismissHostRefusalSheet(serverId, episode);
+      runRefusalAction(action);
+    },
+    [effectiveRejection, episode, isSubmitting, runRefusalAction, serverId, t],
   );
+
+  const handlePrimaryPress = useCallback(() => {
+    if (!presentation) return;
+    void executeNonPasswordAction(presentation.primaryAction);
+  }, [executeNonPasswordAction, presentation]);
+
+  const { footerRetryAction, followUpPresentation } = useMemo(
+    () => splitOpenUrlFooterAction(presentation, showPasswordForm),
+    [presentation, showPasswordForm],
+  );
+
+  const handleRetryPress = useCallback(() => {
+    if (!footerRetryAction) return;
+    void executeNonPasswordAction(footerRetryAction);
+  }, [executeNonPasswordAction, footerRetryAction]);
+
+  const handleFollowUpPress = useCallback(
+    (action: HostRefusalAction) => {
+      if (action.kind === "enter_password") {
+        setPasswordChosenEpisode(episode);
+        return;
+      }
+      void executeNonPasswordAction(action);
+    },
+    [episode, executeNonPasswordAction],
+  );
+
+  const primaryButtonLabel = useMemo(() => {
+    if (isSubmitting) return t("hostRefusal.passwordSheet.connecting");
+    if (showPasswordForm) return t("hostRefusal.passwordSheet.connect");
+    return presentation ? getHostRefusalActionLabel(presentation.primaryAction, t) : "";
+  }, [isSubmitting, presentation, showPasswordForm, t]);
+
+  const footer = useMemo(
+    () => (
+      <HostRefusalFooter
+        hasFooterRetry={footerRetryAction !== null}
+        isSubmitting={isSubmitting}
+        showPasswordForm={showPasswordForm}
+        primaryButtonLabel={primaryButtonLabel}
+        onDismiss={handleDismiss}
+        onRetry={handleRetryPress}
+        onPrimary={showPasswordForm ? handleSubmitPress : handlePrimaryPress}
+      />
+    ),
+    [
+      footerRetryAction,
+      handleDismiss,
+      handlePrimaryPress,
+      handleRetryPress,
+      handleSubmitPress,
+      isSubmitting,
+      primaryButtonLabel,
+      showPasswordForm,
+    ],
+  );
+
+  if (!effectiveRejection || !presentation) return null;
+
+  const shownError = errorMessage ?? actionErrorMessage;
 
   return (
     <AdaptiveModalSheet
       header={header}
       visible
-      onClose={onDismiss}
+      onClose={handleDismiss}
+      footer={footer}
       desktopMaxWidth={440}
       testID="host-refusal-sheet"
     >
       <div className="flex flex-col gap-4">
         {presentation.description ? (
-          <Alert>
-            <AlertTitle>{presentation.title}</AlertTitle>
-            <AlertDescription>{presentation.description}</AlertDescription>
-          </Alert>
+          <span
+            className="text-sm leading-[normal] text-muted-foreground"
+            data-testid="host-refusal-sheet-description"
+          >
+            {presentation.description}
+          </span>
         ) : null}
+
         {presentation.hostMessage ? (
-          <Alert>
-            <AlertDescription>{presentation.hostMessage}</AlertDescription>
-          </Alert>
+          <div
+            className="rounded-lg border bg-muted/40 px-3 py-3 text-sm leading-[normal]"
+            data-testid="host-refusal-sheet-host-message"
+          >
+            {presentation.hostMessage}
+          </div>
         ) : null}
+
         {showPasswordForm ? (
-          <>
-            <Field>
-              <FieldLabel>{t("hostRefusal.passwordSheet.label")}</FieldLabel>
-              <div className="flex flex-row items-center gap-2">
-                <Input
-                  type={form.showPassword ? "text" : "password"}
-                  value={form.password}
-                  placeholder={t("hostRefusal.passwordSheet.placeholder")}
-                  autoFocus
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  onChange={handlePasswordChange}
-                  onKeyDown={handlePasswordKeyDown}
-                  data-testid="host-refusal-password-input"
-                />
-                <Button variant="ghost" size="sm" type="button" onClick={toggleShowPassword}>
-                  {form.showPassword
-                    ? t("pairing.direct.passwordVisibility.hide")
-                    : t("pairing.direct.passwordVisibility.show")}
-                </Button>
-              </div>
-            </Field>
+          <Field>
+            <FieldLabel>{t("hostRefusal.passwordSheet.label")}</FieldLabel>
+            <div className="flex flex-row items-center gap-2">
+              <Input
+                id="host-password-input"
+                type={isPasswordVisible ? "text" : "password"}
+                value={password}
+                placeholder={t("hostRefusal.passwordSheet.placeholder")}
+                autoFocus
+                autoCapitalize="none"
+                autoCorrect="off"
+                disabled={isSubmitting}
+                onChange={handlePasswordChange}
+                onKeyDown={handlePasswordKeyDown}
+                data-testid="host-refusal-password-input"
+              />
+              <Button
+                variant="ghost"
+                size="sm"
+                type="button"
+                onClick={handleToggleVisibility}
+                disabled={isSubmitting}
+                data-testid="host-password-visibility-toggle"
+              >
+                {isPasswordVisible
+                  ? t("pairing.direct.passwordVisibility.hide")
+                  : t("pairing.direct.passwordVisibility.show")}
+              </Button>
+            </div>
             {shownError ? (
               <Alert variant="destructive" data-testid="host-refusal-error">
                 <AlertDescription>{shownError}</AlertDescription>
               </Alert>
             ) : null}
-          </>
+          </Field>
         ) : null}
-        {!showPasswordForm && presentation.canEnterPassword ? (
-          <Button variant="outline" onClick={choosePassword} disabled={form.submitting}>
-            {t("hostRefusal.actions.enterPassword")}
-          </Button>
+
+        {!showPasswordForm && shownError ? (
+          <Alert variant="destructive" data-testid="host-refusal-sheet-error">
+            <AlertTitle>{shownError}</AlertTitle>
+          </Alert>
         ) : null}
-        <div className="flex flex-row justify-end gap-2">
-          <Button variant="secondary" onClick={onDismiss} disabled={form.submitting}>
-            {t("common.actions.cancel")}
-          </Button>
-          <Button
-            variant="default"
-            onClick={handlePress}
-            disabled={form.submitting}
-            data-testid="host-refusal-primary"
-          >
-            {primaryLabel}
-          </Button>
-        </div>
+
+        {showPasswordForm || !followUpPresentation ? null : (
+          <div className="flex flex-row flex-wrap gap-2">
+            <HostRefusalFollowUps
+              presentation={followUpPresentation}
+              size="default"
+              disabled={isSubmitting}
+              onAction={handleFollowUpPress}
+              testIDPrefix="host-refusal-sheet"
+            />
+          </div>
+        )}
       </div>
     </AdaptiveModalSheet>
+  );
+}
+
+function HostRefusalFooter({
+  hasFooterRetry,
+  isSubmitting,
+  showPasswordForm,
+  primaryButtonLabel,
+  onDismiss,
+  onRetry,
+  onPrimary,
+}: {
+  hasFooterRetry: boolean;
+  isSubmitting: boolean;
+  showPasswordForm: boolean;
+  primaryButtonLabel: string;
+  onDismiss: () => void;
+  onRetry: () => void;
+  onPrimary: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-1 flex-row gap-3">
+      <Button
+        className="flex-1"
+        variant="secondary"
+        type="button"
+        onClick={hasFooterRetry ? onRetry : onDismiss}
+        disabled={isSubmitting}
+        data-testid={hasFooterRetry ? "host-refusal-sheet-retry" : "host-refusal-sheet-dismiss"}
+      >
+        {hasFooterRetry ? t("common.actions.retry") : t("common.actions.dismiss")}
+      </Button>
+      <Button
+        className="flex-1"
+        variant="default"
+        type="button"
+        onClick={onPrimary}
+        disabled={isSubmitting}
+        data-testid={
+          showPasswordForm ? "host-refusal-primary" : "host-refusal-sheet-primary-action"
+        }
+      >
+        {primaryButtonLabel}
+      </Button>
+    </div>
   );
 }

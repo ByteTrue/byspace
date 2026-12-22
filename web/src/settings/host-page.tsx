@@ -31,6 +31,9 @@ import { TailscaleSection } from "@/devices/ways-to-connect";
 import { DaemonUpdateCard } from "@/settings/daemon-update-card";
 import { DaemonConfigGate } from "@/settings/daemon-config-gate";
 import { resolveHostRefusal } from "@/hosts/host-refusal";
+import { HostRefusalAlert } from "@/hosts/host-refusal-alert";
+import { useActiveRefusalHost } from "@/hosts/host-refusal-sheet-state";
+import { useIsFocused } from "@/platform/route-focus";
 import { DaemonLifecycleSection } from "@/settings/daemon-lifecycle-section";
 import { MetadataGenerationPage } from "@/settings/metadata-generation-page";
 import {
@@ -176,14 +179,35 @@ function HostStatusBadges({ serverId }: { serverId: string }) {
   );
 }
 
-function HostConnectionError({ serverId }: { serverId: string }) {
+export function HostConnectionError({ serverId }: { serverId: string }) {
+  const isFocused = useIsFocused();
+  useActiveRefusalHost(serverId, isFocused);
   const snapshot = useHostRuntimeSnapshot(serverId);
+  const host = useHostProfile(serverId);
+  const hostName = host?.label.trim() || serverId;
+  if (snapshot?.helloRejection) {
+    return (
+      <div className="mb-2">
+        <HostRefusalAlert
+          serverId={serverId}
+          hostName={hostName}
+          rejection={snapshot.helloRejection}
+          testID="host-connection-error"
+        />
+      </div>
+    );
+  }
   const lastError = snapshot?.lastError ?? null;
   const connectionError =
     typeof lastError === "string" && lastError.trim().length > 0 ? lastError.trim() : null;
   if (!connectionError) return null;
   return (
-    <span className="mb-2 block text-xs leading-[normal] text-red-300">{connectionError}</span>
+    <span
+      className="mb-2 block text-xs leading-[normal] text-red-300"
+      data-testid="host-connection-error"
+    >
+      {connectionError}
+    </span>
   );
 }
 

@@ -315,6 +315,26 @@ test("normalizes hello rejection reasons, accepted methods and messages", () => 
   ).toEqual({ reason: "incompatible_protocol", accepts: [] });
 });
 
+test("normalizes refusal actions and drops unsafe destinations", () => {
+  expect(
+    normalizeHelloRejection({
+      reason: "sso_required",
+      accepts: [],
+      action: { type: "open_url", url: " https://idp.example.com/login ", label: " Open SSO " },
+    }),
+  ).toEqual({
+    reason: "sso_required",
+    accepts: [],
+    action: { type: "open_url", url: "https://idp.example.com/login", label: "Open SSO" },
+  });
+  expect(
+    normalizeHelloRejection({
+      reason: "sso_required",
+      action: { type: "open_url", url: "javascript:alert(1)", label: "Bad" },
+    }),
+  ).toEqual({ reason: "sso_required", accepts: [] });
+});
+
 test("sends hello with the connection identity", async () => {
   const mock = createMockTransport();
   const connection = new DaemonConnection({
