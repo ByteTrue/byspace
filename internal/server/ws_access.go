@@ -29,6 +29,7 @@ func (s *Server) callerForSink(sink frameSink) accessCaller {
 	s.mu.Lock()
 	accountID := s.sinkAccountIDs[sink]
 	localIPC := s.sinkTransports[sink] == "local_ipc"
+	transport := s.sinkTransports[sink]
 	sessionID := ""
 	if meta := s.sinkClients[sink]; meta != nil {
 		sessionID = meta.SessionID
@@ -43,6 +44,7 @@ func (s *Server) callerForSink(sink frameSink) accessCaller {
 		AccountID:    accountID,
 		Permissions:  s.authorizationForSink(sink).List(),
 		LocalIPC:     localIPC,
+		Transport:    transport,
 		SessionID:    sessionID,
 		ProvenDevice: proven,
 	}

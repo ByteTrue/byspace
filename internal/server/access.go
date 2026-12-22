@@ -377,6 +377,7 @@ type accessCaller struct {
 	AccountID    string
 	Permissions  []string
 	LocalIPC     bool
+	Transport    string
 	SessionID    string
 	ProvenDevice *provenDeviceIdentity
 }
@@ -1221,6 +1222,13 @@ func (a *accessService) setPolicy(caller accessCaller, mode *string, relayRequir
 	nextMode := a.state.Policy.Mode
 	if mode != nil {
 		nextMode = *mode
+	}
+	if previous.Mode != "protected" && !caller.LocalIPC && caller.Transport != "local" {
+		turnsOnProtected := mode != nil && *mode == "protected"
+		turnsOnRelay := relayRequiresAuth != nil && *relayRequiresAuth && !previous.RelayRequiresAuth && caller.Transport == "relay"
+		if (turnsOnProtected || turnsOnRelay) && caller.ProvenDevice == nil {
+			return accessPolicy{}, accessPolicy{}, newAccessError("permission_denied", "Turning on authentication from a remote connection requires a proven device key")
+		}
 	}
 	nextRelay := a.state.Policy.RelayRequiresAuth || nextMode == "protected"
 	if relayRequiresAuth != nil && *relayRequiresAuth {

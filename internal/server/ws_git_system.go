@@ -1700,6 +1700,14 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 						closeReason = "Incorrect password"
 					}
 					_ = s.evictPasswordSessions(nil, closeReason)
+					if s.access != nil {
+						s.access.recordPasswordLogin()
+					}
+					s.mu.Lock()
+					for pendingSink := range s.pendingChallenges {
+						delete(s.pendingChallenges, pendingSink)
+					}
+					s.mu.Unlock()
 				}
 				s.ApplyRelayConfig(ctx)
 				s.broadcastServerInfoToAdmitted()
