@@ -279,13 +279,10 @@ func reconcileCodexOutputText(previous, final string) (canonical, delta string) 
 	return final, ""
 }
 
-func (s *CodexSession) completeCodexOutputLocked(itemType, itemID, text string) []map[string]any {
-	kind := "assistant_message"
-	index := &s.activeTextIdx
-	if itemType == "reasoning" {
-		kind = "reasoning"
-		index = &s.activeThinkIdx
-	}
+// codexOutputIndexLocked finds or creates the stored row for one native output item.
+// The row owns the provider message id before any delta is framed, so live text frames and
+// fetched history carry the same identity even when deltas arrive before item/completed.
+func (s *CodexSession) codexOutputIndexLocked(kind, itemID string, index *int) int {
 	if *index >= 0 && *index < len(s.timeline) {
 		entry := s.timeline[*index].Item
 		if entry.Type != kind || (itemID != "" && entry.MessageID != "" && entry.MessageID != itemID) {
@@ -303,13 +300,26 @@ func (s *CodexSession) completeCodexOutputLocked(itemType, itemID, text string) 
 	if *index < 0 || *index >= len(s.timeline) {
 		*index = s.appendItemLocked(sdk.TimelineItem{Type: kind, MessageID: itemID})
 	}
-	entry := &s.timeline[*index]
-	entry.Item.MessageID = itemID
+	if itemID != "" {
+		s.timeline[*index].Item.MessageID = itemID
+	}
+	return *index
+}
+
+func (s *CodexSession) completeCodexOutputLocked(itemType, itemID, text string) []map[string]any {
+	kind := "assistant_message"
+	index := &s.activeTextIdx
+	if itemType == "reasoning" {
+		kind = "reasoning"
+		index = &s.activeThinkIdx
+	}
+	rowIndex := s.codexOutputIndexLocked(kind, itemID, index)
+	entry := &s.timeline[rowIndex]
 	previous := entry.Item.Text
 	canonical, delta := reconcileCodexOutputText(previous, text)
 	entry.Item.Text = canonical
 	if delta != "" {
-		s.frames.AddText(*index, sdk.TimelineItem{Type: kind, Text: delta}, s.activeTurnID)
+		s.frames.AddText(rowIndex, sdk.TimelineItem{Type: kind, MessageID: entry.Item.MessageID, Text: delta}, s.activeTurnID)
 	}
 	events := s.flushFramesLocked()
 	if delta == "" && canonical != previous {

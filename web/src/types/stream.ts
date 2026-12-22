@@ -362,8 +362,19 @@ function placeCanonicalUserMessageAtTail(
   const preceding = produced.matched
     ? [...produced.items.slice(0, produced.index), ...produced.items.slice(produced.index + 1)]
     : produced.items;
+  const cursor = produced.message.timelineCursor;
+  const newerPositionedIndex =
+    cursor === undefined
+      ? -1
+      : preceding.findIndex(
+          (item) =>
+            item.timelineCursor !== undefined &&
+            item.timelineCursor.epoch === cursor.epoch &&
+            item.timelineCursor.seq > cursor.seq,
+        );
+  const insertAt = newerPositionedIndex >= 0 ? newerPositionedIndex : preceding.length;
   return {
-    items: [...preceding, produced.message],
+    items: [...preceding.slice(0, insertAt), produced.message, ...preceding.slice(insertAt)],
     message: produced.message,
     matched: produced.matched,
   };
