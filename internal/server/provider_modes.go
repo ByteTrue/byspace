@@ -109,6 +109,17 @@ func (s *Server) readyProviderModes(ctx context.Context, provider, cwd string) (
 }
 
 func (s *Server) resolveAgentMode(ctx context.Context, provider, cwd string, requested, callerID *string, unattended bool) (*string, error) {
+	return s.resolveAgentModeWithProfileCeiling(ctx, provider, cwd, requested, callerID, unattended, false)
+}
+
+// resolveProfileAgentMode applies the constrained-caller ceiling only to modes
+// selected through an operator's Agent profile. Direct launch selections keep the
+// pinned agentmode.Resolve semantics, including explicit and inherited modes.
+func (s *Server) resolveProfileAgentMode(ctx context.Context, provider, cwd string, requested, callerID *string, unattended bool) (*string, error) {
+	return s.resolveAgentModeWithProfileCeiling(ctx, provider, cwd, requested, callerID, unattended, true)
+}
+
+func (s *Server) resolveAgentModeWithProfileCeiling(ctx context.Context, provider, cwd string, requested, callerID *string, unattended bool, profileCeiling bool) (*string, error) {
 	// No mode was requested, no caller's mode can be inherited, and no unattended
 	// default is sought: the provider's default mode needs no mode discovery. This
 	// keeps create and launch validation from probing a dynamic catalog they do not
@@ -166,22 +177,50 @@ func (s *Server) resolveAgentMode(ctx context.Context, provider, cwd string, req
 	if err != nil {
 		return nil, err
 	}
-	// An agent may not acquire unattended authority by selecting an operator's profile.
-	// This does not change the grants enforced by the request authorization boundary.
-	if input.Parent != nil && !input.Parent.Unattended && resolved != nil {
-		if modeIsUnattended(modes, resolved) {
-			return nil, fmt.Errorf("constrained agent caller cannot select unattended mode for provider %q", provider)
-		}
+	// An agent may not acquire unattended authority or a more permissive posture by
+	// selecting an operator's profile. Direct explicit/inherited choices keep the
+	// pinned agentmode.Resolve semantics. This does not change the grants enforced by
+	// the request authorization boundary.
+	if profileCeiling && input.Parent != nil && !input.Parent.Unattended && resolved != nil {
 		parent := input.Parent
 		sameMode := parent.Provider == provider && parent.ModeID != nil && *parent.ModeID == *resolved
 		if !sameMode {
-			parentRank, targetRank := modeRank(parentModes, parent.ModeID), modeRank(modes, resolved)
+			if modeIsUnattended(modes, resolved) {
+				return nil, fmt.Errorf("constrained agent caller cannot select unattended mode for provider %q", provider)
+			}
+			var defaultModeID *string
+			if parent.ModeID == nil {
+				defaultModeID = s.providerDefaultModeID(parent.Provider)
+			}
+			parentRank, targetRank := profileCallerModeRank(parentModes, parent.ModeID, defaultModeID), modeRank(modes, resolved)
 			if parentRank == 0 || targetRank == 0 || targetRank > parentRank {
 				return nil, fmt.Errorf("constrained agent caller cannot select more permissive or unclassified mode %q for provider %q", *resolved, provider)
 			}
 		}
 	}
 	return resolved, nil
+}
+
+// profileCallerModeRank mirrors classifyModePrivilege: a caller without a recorded
+// mode may be classified by its provider's default mode, but only when that default
+// is not unattended. Never infer unattended authority from a default mode.
+func profileCallerModeRank(modes []providers.ModeDefinition, modeID, defaultModeID *string) int {
+	if modeID == nil {
+		if defaultModeID == nil || modeIsUnattended(modes, defaultModeID) {
+			return 0
+		}
+		modeID = defaultModeID
+	}
+	return modeRank(modes, modeID)
+}
+
+func (s *Server) providerDefaultModeID(provider string) *string {
+	spec := providers.ResolveProviderSpecWithConfig(provider, s.providerConfigFor(provider))
+	id, ok := spec.DefaultModeID.(string)
+	if !ok || id == "" {
+		return nil
+	}
+	return &id
 }
 
 func modeRank(modes []providers.ModeDefinition, id *string) int {
