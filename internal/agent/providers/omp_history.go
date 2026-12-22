@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/user"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -282,39 +282,240 @@ func mapOMPChildMessages(messages []any) []sdk.TimelineEntry {
 	return rows
 }
 
-// ListOMPProviderSessions resolves the user's OMP session directory and reads it without launching
-// an interactive provider process. OMP_HOME is the agent configuration root, which contains agent/sessions.
+// ListOMPProviderSessions resolves the configured OMP session directory and reads it without
+// launching an interactive provider process. The configured sessionDir option wins, then
+// PI_CODING_AGENT_SESSION_DIR, then settings.json, then the profile/agent default.
 func ListOMPProviderSessions(cfg LaunchConfig, cwd string, limit int) ([]sdk.ImportableSession, error) {
 	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
 		return nil, err
 	}
-	root := ompEnvValue(cfg.Env, "OMP_HOME")
-	if root == "" {
-		root = os.Getenv("OMP_HOME")
+	root, err := resolveOMPProviderSessionRoot(cfg, cwd)
+	if err != nil {
+		return nil, err
 	}
-	if root == "" {
-		home := ompEnvValue(cfg.Env, "HOME")
-		if home == "" {
-			if current, err := user.Current(); err == nil {
-				home = current.HomeDir
-			}
-		}
-		if home == "" {
-			return nil, fmt.Errorf("cannot locate the OMP home directory")
-		}
-		root = filepath.Join(home, ".omp")
-	}
-	return ListOMPSessions(filepath.Join(root, "agent", "sessions"), cwd, limit)
+	return ListOMPSessions(root, cwd, limit)
 }
 
-func ompEnvValue(env []string, name string) string {
-	prefix := name + "="
-	for i := len(env) - 1; i >= 0; i-- {
-		if strings.HasPrefix(env[i], prefix) {
-			return strings.TrimSpace(strings.TrimPrefix(env[i], prefix))
+// ResolveOMPImportSession resolves a listed file path or a bare native session id to the persisted
+// OMP summary. The returned ProviderHandleID is the native file path; SessionID is the header id.
+func ResolveOMPImportSession(cfg LaunchConfig, handle string) (sdk.ImportableSession, error) {
+	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
+		return sdk.ImportableSession{}, err
+	}
+	trimmed := strings.TrimSpace(handle)
+	if trimmed == "" {
+		return sdk.ImportableSession{}, fmt.Errorf("an OMP import needs a session handle")
+	}
+	resolvedPath := trimmed
+	if !filepath.IsAbs(resolvedPath) && strings.TrimSpace(cfg.Cwd) != "" {
+		resolvedPath = filepath.Join(cfg.Cwd, resolvedPath)
+	}
+	if info, err := os.Stat(resolvedPath); err == nil && !info.IsDir() {
+		summary, ok := readOMPSessionSummary(resolvedPath)
+		if !ok {
+			return sdk.ImportableSession{}, fmt.Errorf("invalid or missing OMP session file: %s", resolvedPath)
+		}
+		return summary, nil
+	}
+	root, err := resolveOMPProviderSessionRoot(cfg, cfg.Cwd)
+	if err != nil {
+		return sdk.ImportableSession{}, err
+	}
+	if strings.TrimSpace(root) == "" {
+		return sdk.ImportableSession{}, fmt.Errorf("OMP sessions directory is not configured")
+	}
+	var files []string
+	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil || entry.IsDir() || !strings.EqualFold(filepath.Ext(path), ".jsonl") {
+			return nil
+		}
+		files = append(files, path)
+		return nil
+	})
+	// Prefer the conventional <timestamp>_<id>.jsonl filename before scanning every header.
+	suffix := "_" + trimmed + ".jsonl"
+	for _, path := range files {
+		if strings.HasSuffix(filepath.Base(path), suffix) {
+			if summary, ok := readOMPSessionSummary(path); ok && summary.SessionID == trimmed {
+				return summary, nil
+			}
+		}
+	}
+	for _, path := range files {
+		if summary, ok := readOMPSessionSummary(path); ok && summary.SessionID == trimmed {
+			return summary, nil
+		}
+	}
+	return sdk.ImportableSession{}, fmt.Errorf("no OMP session found for %s", trimmed)
+}
+
+func resolveOMPProviderSessionRoot(cfg LaunchConfig, cwd string) (string, error) {
+	provider := cfg.Provider
+	if strings.TrimSpace(provider) == "" {
+		provider = "omp"
+	}
+	options, err := EffectiveProviderOptions(provider, cfg.ProviderConfig, cfg.ProviderOptions)
+	if err != nil {
+		return "", err
+	}
+	runtimeOptions, err := resolveOMPRuntimeOptions(provider, options)
+	if err != nil {
+		return "", err
+	}
+	return resolveOMPSessionRoot(cfg, cwd, runtimeOptions.sessionDir)
+}
+
+func resolveOMPSessionRoot(cfg LaunchConfig, cwd, configuredSessionDir string) (string, error) {
+	env := cfg.Env
+	home := ompHistoryHome(env)
+	resolve := func(value string) (string, error) {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			return "", nil
+		}
+		if (value == "~" || strings.HasPrefix(value, "~/") || strings.HasPrefix(value, `~\`)) && home == "" {
+			return "", fmt.Errorf("cannot resolve OMP session directory %q without a home directory", value)
+		}
+		return resolveOMPConfigPath(value, cwd, home), nil
+	}
+	if strings.TrimSpace(configuredSessionDir) != "" {
+		return resolve(configuredSessionDir)
+	}
+	if envSessionDir := ompEnvLookup(env, "PI_CODING_AGENT_SESSION_DIR"); envSessionDir != "" {
+		return resolve(envSessionDir)
+	}
+	agentDir := ""
+	if ompHome := ompEnvLookup(env, "OMP_HOME"); ompHome != "" {
+		root, err := resolve(ompHome)
+		if err != nil {
+			return "", err
+		}
+		agentDir = filepath.Join(root, "agent")
+	} else {
+		profile := ompFirstNonEmpty(ompEnvLookup(env, "OMP_PROFILE"), ompEnvLookup(env, "PI_PROFILE"))
+		if profile == "default" {
+			profile = ""
+		}
+		if agentEnv := ompEnvLookup(env, "PI_CODING_AGENT_DIR"); agentEnv != "" && profile == "" {
+			resolved, err := resolve(agentEnv)
+			if err != nil {
+				return "", err
+			}
+			agentDir = resolved
+		} else {
+			if home == "" {
+				return "", fmt.Errorf("cannot locate the OMP home directory")
+			}
+			configDir := ompEnvLookup(env, "PI_CONFIG_DIR")
+			if configDir == "" {
+				configDir = ".omp"
+			}
+			configRoot := configDir
+			if !filepath.IsAbs(configRoot) {
+				configRoot = filepath.Join(home, configRoot)
+			}
+			if profile != "" {
+				configRoot = filepath.Join(configRoot, "profiles", profile)
+			}
+			agentDir = filepath.Join(configRoot, "agent")
+		}
+	}
+	if configured := readOMPSessionDirSettings(cwd, agentDir); configured != "" {
+		return resolve(configured)
+	}
+	return filepath.Join(agentDir, "sessions"), nil
+}
+
+func readOMPSessionDirSettings(cwd, agentDir string) string {
+	paths := []string{}
+	if strings.TrimSpace(cwd) != "" {
+		paths = append(paths, filepath.Join(cwd, ".omp", "settings.json"))
+	}
+	if strings.TrimSpace(agentDir) != "" {
+		paths = append(paths, filepath.Join(agentDir, "settings.json"))
+	}
+	for _, path := range paths {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var parsed map[string]any
+		if json.Unmarshal(raw, &parsed) != nil {
+			continue
+		}
+		if value, ok := parsed["sessionDir"].(string); ok && strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
 		}
 	}
 	return ""
+}
+
+func resolveOMPConfigPath(value, cwd, home string) string {
+	if value == "~" {
+		return home
+	}
+	if strings.HasPrefix(value, "~/") || strings.HasPrefix(value, `~\`) {
+		return filepath.Join(home, value[2:])
+	}
+	if filepath.IsAbs(value) {
+		return value
+	}
+	if strings.TrimSpace(cwd) != "" {
+		return filepath.Join(cwd, value)
+	}
+	if abs, err := filepath.Abs(value); err == nil {
+		return abs
+	}
+	return value
+}
+
+func ompHistoryHome(env []string) string {
+	if runtime.GOOS == "windows" {
+		if home, ok := ompEnvLookupOK(env, "USERPROFILE"); ok && home != "" {
+			return home
+		}
+	}
+	if home, ok := ompEnvLookupOK(env, "HOME"); ok && home != "" {
+		return home
+	}
+	if env != nil {
+		return ""
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		return home
+	}
+	return ""
+}
+
+func ompFirstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
+}
+
+func ompEnvLookup(env []string, name string) string {
+	value, _ := ompEnvLookupOK(env, name)
+	return value
+}
+
+func ompEnvLookupOK(env []string, name string) (string, bool) {
+	if env != nil {
+		for i := len(env) - 1; i >= 0; i-- {
+			key, value, ok := strings.Cut(env[i], "=")
+			if ok && strings.EqualFold(key, name) {
+				return strings.TrimSpace(value), true
+			}
+		}
+		return "", false
+	}
+	return strings.TrimSpace(os.Getenv(name)), false
+}
+
+func ompEnvValue(env []string, name string) string {
+	return ompEnvLookup(env, name)
 }
 
 // ListOMPSessions reads OMP's persisted session headers and message summaries. It does not start
@@ -427,13 +628,16 @@ func readOMPSessionSummary(path string) (sdk.ImportableSession, bool) {
 	if title == "" {
 		title = strings.TrimSpace(stringValue(header["title"]))
 	}
+	if title == "" && firstPrompt != nil {
+		title = strings.TrimSpace(*firstPrompt)
+	}
 	if lastActivity == "" {
 		if info, statErr := os.Stat(path); statErr == nil {
 			lastActivity = info.ModTime().UTC().Format(time.RFC3339Nano)
 		}
 	}
 	return sdk.ImportableSession{
-		SessionID: id, Provider: "omp", ProviderLabel: "Oh My Pi", ProviderHandleID: id,
+		SessionID: id, Provider: "omp", ProviderLabel: "Oh My Pi", ProviderHandleID: path,
 		Cwd: cwd, Title: title, FirstPromptPreview: firstPrompt, LastPromptPreview: lastPrompt,
 		LastActivityAt: lastActivity, MessageCount: messageCount,
 	}, true

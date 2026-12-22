@@ -50,6 +50,8 @@ func TestCompoundModelIdentityPeer(t *testing.T) {
 		switch method {
 		case "initialize":
 			result["schema"] = map[string]any{"fingerprint": "fixture"}
+		case "model/list":
+			result["data"] = []any{map[string]any{"id": "fixture/model", "displayName": "Fixture model", "isDefault": true}}
 		case "thread/start", "thread/resume":
 			provider, _ = params["modelProvider"].(string)
 			model, _ = params["model"].(string)

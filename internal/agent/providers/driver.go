@@ -346,7 +346,7 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			launch.CommandOverride = piCommandOverride
 		}
 		configuredCatalog := hasConfiguredCatalog(spec, override)
-		_, _, commandErr := ProviderSpecForLaunch(spec.ID, override)
+		_, _, _, commandErr := ProviderCommandForLaunch(launch)
 		if commandErr != nil {
 			status = "error"
 			providerErr = commandErr.Error()
@@ -432,7 +432,7 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			"fetchedAt":   now,
 			"description": spec.Description,
 		}
-		if _, _, err := ProviderSpecForLaunch(spec.ID, override); err != nil {
+		if _, _, _, err := ProviderCommandForLaunch(LaunchConfig{Provider: spec.ID, ProviderConfig: override}); err != nil {
 			entry["status"] = "error"
 			entry["error"] = err.Error()
 		}
@@ -471,7 +471,7 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		// and the picker offered it as a choice.
 		status := "ready"
 		providerErr := ""
-		_, _, commandErr := ProviderSpecForLaunch(id, cfgMap)
+		_, _, _, commandErr := ProviderCommandForLaunch(LaunchConfig{Provider: id, ProviderConfig: cfgMap})
 		if commandErr != nil {
 			status = "error"
 			providerErr = commandErr.Error()
@@ -645,6 +645,9 @@ func piExtensionOptionsFor(cfg LaunchConfig) pi.ExtensionOptions {
 // Cache identity uses this too, including while holding the catalog lock.
 func ProviderCommandForLaunch(cfg LaunchConfig) (ProviderSpec, string, []string, error) {
 	spec, argv, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig)
+	if err == nil {
+		_, err = EffectiveProviderOptions(cfg.Provider, cfg.ProviderConfig, cfg.ProviderOptions)
+	}
 	if err != nil {
 		return spec, "", nil, err
 	}
@@ -703,7 +706,18 @@ func PiCatalogLaunch(cfg LaunchConfig) (pi.LaunchOptions, error) {
 	if err != nil {
 		return pi.LaunchOptions{}, err
 	}
-	return pi.LaunchOptions{Command: command, Args: argv[min(1, len(argv)):], Cwd: cfg.Cwd, Env: cfg.Env}, nil
+	options, err := EffectiveProviderOptions(cfg.Provider, cfg.ProviderConfig, cfg.ProviderOptions)
+	if err != nil {
+		return pi.LaunchOptions{}, err
+	}
+	runtimeOptions, err := resolvePiRuntimeOptions(cfg.Provider, options)
+	if err != nil {
+		return pi.LaunchOptions{}, err
+	}
+	return pi.LaunchOptions{
+		Command: command, Args: argv[min(1, len(argv)):], Cwd: cfg.Cwd, Env: cfg.Env,
+		RPCTimeout: runtimeOptions.rpcTimeout, ExtensionTimeout: runtimeOptions.extensionTimeout,
+	}, nil
 }
 
 func MuseProviderSpec() ProviderSpec {
@@ -727,6 +741,10 @@ func OMPProviderSpec() ProviderSpec {
 
 // StartProviderSession launches the appropriate host session for any built-in or custom provider.
 func StartProviderSession(cfg LaunchConfig) (ManagedSession, error) {
+	cfg, err := effectiveLaunchConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
 	cfg.Env = launchEnvironment(cfg)
 	spec, cmd, argv, err := ProviderCommandForLaunch(cfg)
 	if err != nil {
@@ -773,6 +791,11 @@ func StartProviderSession(cfg LaunchConfig) (ManagedSession, error) {
 		if cfg.ModelProvider != "" && cfg.Model != "" {
 			launchModel = cfg.ModelProvider + "/" + cfg.Model
 		}
+		runtimeOptions, optionsErr := resolvePiRuntimeOptions(cfg.Provider, cfg.ProviderOptions)
+		if optionsErr != nil {
+			extCleanup()
+			return nil, optionsErr
+		}
 		sess, err := pi.StartSession(pi.LaunchOptions{
 			Command:          cmd,
 			Args:             providerArgs,
@@ -785,6 +808,8 @@ func StartProviderSession(cfg LaunchConfig) (ManagedSession, error) {
 			HomeDir:          cfg.HomeDir,
 			NoSession:        cfg.NoSession,
 			RequireStop:      cfg.NoSession,
+			RPCTimeout:       runtimeOptions.rpcTimeout,
+			ExtensionTimeout: runtimeOptions.extensionTimeout,
 		})
 		if err != nil {
 			extCleanup()

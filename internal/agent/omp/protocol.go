@@ -11,6 +11,7 @@ import (
 
 const ReadyTimeout = 20 * time.Second
 const ProtocolRequestTimeout = 30 * time.Second
+const DefaultRPCRequestTimeout = 60 * time.Second
 
 // Transport is the subset of the shared JSONL process used during OMP protocol negotiation.
 type Transport interface {
@@ -24,8 +25,17 @@ type readyTransport interface{ Ready() <-chan map[string]any }
 
 // EstablishProtocol waits for OMP's native ready event and negotiates framed RPC v2 when offered.
 func EstablishProtocol(ctx context.Context, transport Transport, readyTimeout time.Duration) error {
+	return EstablishProtocolWithTimeouts(ctx, transport, readyTimeout, ProtocolRequestTimeout)
+}
+
+// EstablishProtocolWithTimeouts applies the configured request deadline to negotiation as well
+// as the ready wait. A configured OMP rpcTimeoutMs drives both; omission uses 20s ready / 60s RPC.
+func EstablishProtocolWithTimeouts(ctx context.Context, transport Transport, readyTimeout, requestTimeout time.Duration) error {
 	if readyTimeout <= 0 {
 		readyTimeout = ReadyTimeout
+	}
+	if requestTimeout <= 0 {
+		requestTimeout = DefaultRPCRequestTimeout
 	}
 	var ready <-chan map[string]any
 	if source, ok := transport.(readyTransport); ok {
@@ -62,7 +72,7 @@ func EstablishProtocol(ctx context.Context, transport Transport, readyTimeout ti
 	if !supportsProtocolV2(message) {
 		return nil
 	}
-	requestCtx, cancel := context.WithTimeout(ctx, ProtocolRequestTimeout)
+	requestCtx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	response, err := transport.Request(requestCtx, map[string]any{"type": "negotiate_protocol", "protocolVersion": 2})
 	if err != nil {

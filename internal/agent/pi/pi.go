@@ -82,7 +82,14 @@ type LaunchOptions struct {
 	RequireStop      bool
 	ExtensionPaths   []string
 	HomeDir          string
+	RPCTimeout       time.Duration
+	ExtensionTimeout time.Duration
 }
+
+const (
+	defaultPiRPCTimeout       = 60 * time.Second
+	defaultPiExtensionTimeout = 30 * time.Second
+)
 
 // BuildLaunchArgs constructs the command and argument slice matching buildPiLaunch in runtime.ts.
 func BuildLaunchArgs(opts LaunchOptions) (string, []string) {
@@ -203,6 +210,8 @@ type Session struct {
 	commandWaiters       map[string]chan commandResult
 	treeEntryCaptures    []piTreeEntryCapture
 	ready                bool
+	rpcTimeout           time.Duration
+	extensionTimeout     time.Duration
 	cleanup              func()
 	finishWaiters        []chan error
 	eventSubscribers     map[int]func(map[string]any)
@@ -228,6 +237,14 @@ func StartSession(opts LaunchOptions) (*Session, error) {
 		return nil, err
 	}
 
+	rpcTimeout := opts.RPCTimeout
+	if rpcTimeout <= 0 {
+		rpcTimeout = defaultPiRPCTimeout
+	}
+	extensionTimeout := opts.ExtensionTimeout
+	if extensionTimeout <= 0 {
+		extensionTimeout = defaultPiExtensionTimeout
+	}
 	s := &Session{
 		proc:               proc,
 		status:             "idle",
@@ -242,6 +259,8 @@ func StartSession(opts LaunchOptions) (*Session, error) {
 		activeCompactionID: -1,
 		homeDir:            opts.HomeDir,
 		requireStop:        opts.RequireStop,
+		rpcTimeout:         rpcTimeout,
+		extensionTimeout:   extensionTimeout,
 	}
 	s.frames = sdk.NewStreamFrames(s.flushFramesOnTimer)
 	if !opts.NoSession && filepath.IsAbs(opts.Session) && strings.HasSuffix(opts.Session, ".jsonl") {
@@ -1023,6 +1042,40 @@ func (s *Session) SetNextOptimisticMessageID(id string) {
 	s.mu.Unlock()
 }
 
+func (s *Session) rpcTimeoutDuration() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.rpcTimeout <= 0 {
+		return defaultPiRPCTimeout
+	}
+	return s.rpcTimeout
+}
+
+func (s *Session) extensionTimeoutDuration() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.extensionTimeout <= 0 {
+		return defaultPiExtensionTimeout
+	}
+	return s.extensionTimeout
+}
+
+// request bounds control-plane RPCs with the configured rpcTimeoutMs while preserving a
+// shorter caller deadline. Prompt and compaction are deliberately not bounded by this
+// control-plane timeout; they can legitimately wait for a user dialog or long model work.
+func (s *Session) request(ctx context.Context, command map[string]any) (json.RawMessage, error) {
+	timeout := s.rpcTimeoutDuration()
+	started := time.Now()
+	rctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	raw, err := s.proc.Request(rctx, command)
+	if err != nil && errors.Is(err, context.DeadlineExceeded) && rctx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+		phase, _ := command["type"].(string)
+		return nil, fmt.Errorf("Pi RPC request timed out phase=%s elapsedMs=%d timeoutMs=%d", phase, time.Since(started).Milliseconds(), timeout.Milliseconds())
+	}
+	return raw, err
+}
+
 // Prompt sends a user prompt to Pi and appends the user_message to the timeline.
 func (s *Session) Prompt(ctx context.Context, message string, images []ImageContent) error {
 	message, images = s.promptImages.Prepare(message, images, s.supportsImages())
@@ -1231,7 +1284,7 @@ func (s *Session) Steer(ctx context.Context, message string, images []ImageConte
 	if len(images) > 0 {
 		cmd["images"] = images
 	}
-	_, err := s.proc.Request(ctx, cmd)
+	_, err := s.request(ctx, cmd)
 	return err
 }
 
@@ -1240,7 +1293,7 @@ func (s *Session) Abort(ctx context.Context) error {
 	s.mu.Lock()
 	turnID := s.activeTurnID
 	s.mu.Unlock()
-	if _, err := s.proc.Request(ctx, map[string]any{"type": "clear_queue"}); err != nil && err.Error() != "Unknown command: clear_queue" {
+	if _, err := s.request(ctx, map[string]any{"type": "clear_queue"}); err != nil && err.Error() != "Unknown command: clear_queue" {
 		return err
 	}
 	// The turn may settle while Pi drains its queue. Never interrupt its successor.
@@ -1266,7 +1319,7 @@ func (s *Session) Abort(ctx context.Context) error {
 	if settled {
 		return nil
 	}
-	_, err := s.proc.Request(ctx, map[string]any{"type": "abort"})
+	_, err := s.request(ctx, map[string]any{"type": "abort"})
 	if err != nil {
 		s.mu.Lock()
 		if s.activeTurnID == turnID {
@@ -1312,7 +1365,7 @@ func (s *Session) Ready() bool {
 }
 
 func (s *Session) GetState(ctx context.Context) (*SessionState, error) {
-	raw, err := s.proc.Request(ctx, map[string]any{"type": "get_state"})
+	raw, err := s.request(ctx, map[string]any{"type": "get_state"})
 	if err != nil {
 		return nil, err
 	}
@@ -1332,7 +1385,7 @@ func (s *Session) GetState(ctx context.Context) (*SessionState, error) {
 // GetSessionStats queries token and cost accounting for the session.
 // Older pi builds lack this command; callers fall back to GetState.
 func (s *Session) GetSessionStats(ctx context.Context) (*SessionStats, error) {
-	raw, err := s.proc.Request(ctx, map[string]any{"type": "get_session_stats"})
+	raw, err := s.request(ctx, map[string]any{"type": "get_session_stats"})
 	if err != nil {
 		return nil, err
 	}
@@ -1377,7 +1430,7 @@ func usageFromStats(st *SessionStats) *AgentUsage {
 
 // GetAvailableModels queries Pi's model catalog.
 func (s *Session) GetAvailableModels(ctx context.Context) ([]Model, error) {
-	raw, err := s.proc.Request(ctx, map[string]any{"type": "get_available_models"})
+	raw, err := s.request(ctx, map[string]any{"type": "get_available_models"})
 	if err != nil {
 		return nil, err
 	}
@@ -1392,7 +1445,7 @@ func (s *Session) GetAvailableModels(ctx context.Context) ([]Model, error) {
 
 // SetModel changes Pi's active provider and model.
 func (s *Session) SetModel(ctx context.Context, provider, modelID string) (*Model, error) {
-	raw, err := s.proc.Request(ctx, map[string]any{
+	raw, err := s.request(ctx, map[string]any{
 		"type":     "set_model",
 		"provider": provider,
 		"modelId":  modelID,
@@ -1412,7 +1465,7 @@ func (s *Session) SetModel(ctx context.Context, provider, modelID string) (*Mode
 
 // SetThinkingLevel updates Pi's reasoning effort level.
 func (s *Session) SetThinkingLevel(ctx context.Context, level string) error {
-	_, err := s.proc.Request(ctx, map[string]any{
+	_, err := s.request(ctx, map[string]any{
 		"type":  "set_thinking_level",
 		"level": level,
 	})
@@ -1432,7 +1485,7 @@ var piBuiltinSlashCommands = []SlashCommand{
 // SlashCommand dropped `source`, which labelled every skill a command and left the composer's inline
 // skill filter empty. Pi also omits commands it handles itself, so they are seeded first.
 func (s *Session) GetCommands(ctx context.Context) ([]SlashCommand, error) {
-	raw, err := s.proc.Request(ctx, map[string]any{"type": "get_commands"})
+	raw, err := s.request(ctx, map[string]any{"type": "get_commands"})
 	if err != nil {
 		return nil, err
 	}
