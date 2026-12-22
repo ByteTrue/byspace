@@ -259,6 +259,7 @@ describe("host settings section slugs", () => {
     expect(normalizeHostSectionSlug("terminals")).toBe("terminals");
     expect(normalizeHostSectionSlug("devices")).toBe("devices");
     expect(normalizeHostSectionSlug("daemon")).toBe("daemon");
+    expect(normalizeHostSectionSlug("mcp-server")).toBe("mcp-server");
   });
 
   it("maps legacy host settings sections to their new names", () => {

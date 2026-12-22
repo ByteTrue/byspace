@@ -490,6 +490,7 @@ export const HOST_SECTION_SLUGS = [
   "terminals",
   "devices",
   "daemon",
+  "mcp-server",
 ] as const;
 
 export type HostSectionSlug = (typeof HOST_SECTION_SLUGS)[number];

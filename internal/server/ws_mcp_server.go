@@ -37,6 +37,7 @@ func (s *Server) handleMCPServerGetStatus(ctx context.Context, sink frameSink, r
 	}
 	status := s.mcpServer.getStatus()
 	if !req.Observe {
+		s.cleanupMCPStatusSubscription(sink)
 		_ = sendSessionMsg(ctx, sink, "mcp_server.get_status.response", map[string]any{
 			"requestId": req.RequestID, "status": status,
 		})
@@ -106,6 +107,7 @@ func (s *Server) handleMCPServerAccessList(ctx context.Context, sink frameSink, 
 	}
 	access := s.mcpServer.getAccess()
 	if !req.Observe {
+		s.cleanupMCPAccessSubscription(sink)
 		payload := map[string]any{"requestId": req.RequestID}
 		for k, v := range access {
 			payload[k] = v
@@ -254,6 +256,26 @@ func (s *Server) handleMCPServerApprovalCodesCreate(ctx context.Context, sink fr
 	_ = sendSessionMsg(ctx, sink, "mcp_server.approval_codes.create.response", map[string]any{
 		"requestId": req.RequestID, "code": code, "expiresAt": expiresAt,
 	})
+}
+
+func (s *Server) cleanupMCPStatusSubscription(sink frameSink) {
+	s.mu.Lock()
+	sub, ok := s.mcpStatusSubscriptions[sink]
+	delete(s.mcpStatusSubscriptions, sink)
+	s.mu.Unlock()
+	if ok && sub.Stop != nil {
+		sub.Stop()
+	}
+}
+
+func (s *Server) cleanupMCPAccessSubscription(sink frameSink) {
+	s.mu.Lock()
+	sub, ok := s.mcpAccessSubscriptions[sink]
+	delete(s.mcpAccessSubscriptions, sink)
+	s.mu.Unlock()
+	if ok && sub.Stop != nil {
+		sub.Stop()
+	}
 }
 
 func (s *Server) cleanupMCPServerSubscriptions(sink frameSink) {

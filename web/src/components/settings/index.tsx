@@ -32,6 +32,7 @@ export interface SettingsRowProps {
   link?: boolean;
   accessibilityLabel?: string;
   testID?: string;
+  errorTestID?: string;
 }
 
 export interface SettingsSwitchProps extends SettingsRowProps {
@@ -76,6 +77,7 @@ export function SettingsRow({
   link,
   accessibilityLabel,
   testID,
+  errorTestID,
 }: SettingsRowProps) {
   const compact = useIsCompactFormFactor();
   const trailing = right ?? children;
@@ -92,7 +94,7 @@ export function SettingsRow({
           <div className="mt-0.5 text-xs text-muted-foreground">{hint}</div>
         ) : null}
         {error ? (
-          <ItemDescription role="alert" className="text-destructive">
+          <ItemDescription role="alert" className="text-destructive" data-testid={errorTestID}>
             {error}
           </ItemDescription>
         ) : null}

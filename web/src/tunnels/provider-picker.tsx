@@ -1,9 +1,8 @@
-import { useCallback, useMemo, type ReactNode } from "react";
+import { useCallback, useMemo, type KeyboardEvent, type ReactNode } from "react";
 import { RotateCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { TunnelProviderInfo } from "@/protocol/tunnels";
 import { SettingsInfoTip } from "@/components/settings/headings/settings-info-tip";
-import { DropdownMenuItem } from "@/ui/dropdown-menu";
 import { Spinner } from "@/ui/spinner";
 
 export type TunnelProvidersLoad =
@@ -35,24 +34,42 @@ export function TunnelProviderMenuItems({
   onRetry,
   onSelect,
   disabled = false,
-  closeOnSelect = true,
   testID,
 }: TunnelProviderMenuItemsProps) {
   const { t } = useTranslation();
   const loadingIcon = useMemo(() => <Spinner className="size-3.5" />, []);
   const retryIcon = useMemo(() => <RotateCw className="size-3.5" />, []);
   const handleRetry = useCallback(() => onRetry(), [onRetry]);
+  const handleKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLDivElement>) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        onRetry();
+      }
+    },
+    [onRetry],
+  );
   if (load.status === "loading") {
     return (
-      <DropdownMenuItem disabled data-testid={`${testID}-loading`}>
+      <div
+        className="flex items-center gap-2 px-2 py-1.5 text-sm text-muted-foreground"
+        data-testid={`${testID}-loading`}
+      >
         {loadingIcon}
         {t("tunnels.loadingProviders")}
-      </DropdownMenuItem>
+      </div>
     );
   }
   if (load.status === "error") {
     return (
-      <DropdownMenuItem data-testid={`${testID}-retry`} onSelect={handleRetry}>
+      <div
+        role="button"
+        tabIndex={0}
+        className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent"
+        data-testid={`${testID}-retry`}
+        onClick={handleRetry}
+        onKeyDown={handleKeyDown}
+      >
         {retryIcon}
         <span className="flex flex-col">
           <span>{t("tunnels.retry")}</span>
@@ -60,14 +77,14 @@ export function TunnelProviderMenuItems({
             <span className="text-xs text-muted-foreground">{load.message}</span>
           ) : null}
         </span>
-      </DropdownMenuItem>
+      </div>
     );
   }
   if (load.providers.length === 0) {
     return (
-      <DropdownMenuItem disabled data-testid={`${testID}-empty`}>
+      <div className="px-2 py-1.5 text-sm text-muted-foreground" data-testid={`${testID}-empty`}>
         {t("tunnels.noProviders")}
-      </DropdownMenuItem>
+      </div>
     );
   }
   return (
@@ -77,7 +94,6 @@ export function TunnelProviderMenuItems({
           key={provider.id}
           provider={provider}
           disabled={disabled}
-          closeOnSelect={closeOnSelect}
           onSelect={onSelect}
           testID={`${testID}-provider-${provider.id}`}
         />
@@ -94,17 +110,32 @@ function TunnelProviderOption({
 }: {
   provider: TunnelProviderInfo;
   disabled: boolean;
-  closeOnSelect: boolean;
   onSelect(providerId: string): void;
   testID: string;
 }) {
   const { t } = useTranslation();
   const available = provider.availability.status === "available";
   const detail = providerDetail(provider);
-  const handleSelect = useCallback(() => onSelect(provider.id), [onSelect, provider.id]);
+  const handleSelect = useCallback(() => {
+    if (!available || disabled) return;
+    onSelect(provider.id);
+  }, [available, disabled, onSelect, provider.id]);
+  const handleKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLDivElement>) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        handleSelect();
+      }
+    },
+    [handleSelect],
+  );
   let trailing: ReactNode = null;
   if (available && detail) {
-    trailing = <SettingsInfoTip title={provider.label} info={detail} testID={`${testID}-info`} />;
+    trailing = (
+      <span className="ml-auto">
+        <SettingsInfoTip title={provider.label} info={detail} testID={`${testID}-info`} />
+      </span>
+    );
   } else if (!available) {
     trailing = (
       <span className="ml-auto flex items-center gap-1.5">
@@ -116,15 +147,23 @@ function TunnelProviderOption({
     );
   }
   return (
-    <DropdownMenuItem
-      disabled={!available || disabled}
+    <div
+      role="menuitem"
+      tabIndex={!available || disabled ? -1 : 0}
+      aria-disabled={!available || disabled ? true : undefined}
+      className={
+        !available || disabled
+          ? "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm opacity-50"
+          : "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent"
+      }
       data-testid={testID}
-      onSelect={handleSelect}
+      onClick={handleSelect}
+      onKeyDown={handleKeyDown}
     >
       <span className="flex flex-1 items-center justify-between gap-2">
         <span>{provider.label}</span>
         {trailing}
       </span>
-    </DropdownMenuItem>
+    </div>
   );
 }

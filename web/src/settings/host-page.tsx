@@ -10,6 +10,7 @@ import { ChiefMemorySection } from "@/settings/chief-memory-section";
 import { ChiefRoutingSection } from "@/settings/chief-routing-section";
 import { IdleRuntimeCleanupSection } from "@/settings/idle-runtime-cleanup-section";
 import { McpHubSettings } from "@/mcp-hub/settings";
+import { McpServerSettings } from "@/mcp-server/settings-page";
 import { ProviderList, ProviderRefreshButton, useProviderListRefresh } from "@/provider-settings";
 import { openProviderSettings } from "@/navigation/settings-navigation";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
@@ -237,6 +238,10 @@ export function HostToolsPage({ serverId }: { serverId: string }) {
       <AgentSkillsSection serverId={serverId} />
     </div>
   );
+}
+
+export function HostMcpServerPage({ serverId }: { serverId: string }) {
+  return <McpServerSettings serverId={serverId} />;
 }
 
 export function HostMcpHubPage({ serverId }: { serverId: string }) {

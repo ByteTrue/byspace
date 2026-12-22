@@ -32,6 +32,10 @@ import {
   type HelloClientInfo,
   type ServerInfoStatusPayload,
   type SessionScope,
+  type McpServerStatus,
+  type McpServerCredential,
+  type McpServerApproval,
+  type McpServerConfigureAuthPatch,
   type WSOutboundMessage,
   type WSHelloChallengeMessage,
 } from "@/protocol/messages";
@@ -1791,6 +1795,223 @@ export class DaemonConnection {
       message: { type: "hosts.remove.request", registrationId },
       responseType: "hosts.remove.response",
     });
+  }
+
+  async getMcpServerStatus(options?: {
+    observe?: boolean;
+    requestId?: string;
+  }): Promise<{ status: McpServerStatus; subscriptionId?: string }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId: options?.requestId,
+      message: {
+        type: "mcp_server.get_status.request",
+        ...(options?.observe !== undefined ? { observe: options.observe } : {}),
+      },
+      responseType: "mcp_server.get_status.response",
+    });
+    return {
+      status: payload.status,
+      ...(payload.subscriptionId ? { subscriptionId: payload.subscriptionId } : {}),
+    };
+  }
+
+  observeMcpServerStatus(): {
+    subscribe(observer: {
+      snapshot(snapshot: { status: McpServerStatus }): void;
+      update(message: { type: string; payload: unknown }): void;
+      error?(error: unknown): void;
+    }): () => void;
+    release(): Promise<void>;
+  } {
+    let off: (() => void) | null = null;
+    const active = { value: true };
+    return {
+      subscribe: (observer) => {
+        off?.();
+        let subscribed = true;
+        const unsubscribe = this.on("mcp_server.status.changed", (message) => {
+          if (subscribed) observer.update(message);
+        });
+        off = () => {
+          subscribed = false;
+          unsubscribe();
+        };
+        void (async () => {
+          try {
+            const payload = await this.getMcpServerStatus({ observe: true });
+            if (subscribed && active.value) observer.snapshot({ status: payload.status });
+          } catch (error) {
+            if (subscribed && active.value) observer.error?.(error);
+          }
+        })();
+        return () => {
+          if (off) {
+            off();
+            off = null;
+          }
+        };
+      },
+      release: async () => {
+        active.value = false;
+        off?.();
+        off = null;
+        await this.getMcpServerStatus({ observe: false }).catch(() => undefined);
+      },
+    };
+  }
+
+  async configureMcpServer(
+    patch: {
+      enabled?: boolean;
+      tunnelProviderId?: string | null;
+      publicUrl?: string | null;
+      auth?: McpServerConfigureAuthPatch;
+    },
+    requestId?: string,
+  ): Promise<McpServerStatus> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "mcp_server.configure.request",
+        ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+        ...(patch.tunnelProviderId !== undefined
+          ? { tunnelProviderId: patch.tunnelProviderId }
+          : {}),
+        ...(patch.publicUrl !== undefined ? { publicUrl: patch.publicUrl } : {}),
+        ...(patch.auth !== undefined ? { auth: patch.auth } : {}),
+      },
+      responseType: "mcp_server.configure.response",
+    });
+    return payload.status;
+  }
+
+  async getMcpServerAccess(options?: { observe?: boolean; requestId?: string }): Promise<{
+    credentials: McpServerCredential[];
+    approvals: McpServerApproval[];
+    subscriptionId?: string;
+  }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId: options?.requestId,
+      message: {
+        type: "mcp_server.access.list.request",
+        ...(options?.observe !== undefined ? { observe: options.observe } : {}),
+      },
+      responseType: "mcp_server.access.list.response",
+    });
+    return {
+      credentials: payload.credentials,
+      approvals: payload.approvals ?? [],
+      ...(payload.subscriptionId ? { subscriptionId: payload.subscriptionId } : {}),
+    };
+  }
+
+  observeMcpServerAccess(): {
+    subscribe(observer: {
+      snapshot(snapshot: {
+        credentials: McpServerCredential[];
+        approvals?: McpServerApproval[];
+      }): void;
+      update(message: { type: string; payload: unknown }): void;
+      error?(error: unknown): void;
+    }): () => void;
+    release(): Promise<void>;
+  } {
+    let off: (() => void) | null = null;
+    const active = { value: true };
+    return {
+      subscribe: (observer) => {
+        off?.();
+        let subscribed = true;
+        const unsubscribe = this.on("mcp_server.access.changed", (message) => {
+          if (subscribed) observer.update(message);
+        });
+        off = () => {
+          subscribed = false;
+          unsubscribe();
+        };
+        void (async () => {
+          try {
+            const payload = await this.getMcpServerAccess({ observe: true });
+            if (subscribed && active.value) {
+              observer.snapshot({
+                credentials: payload.credentials,
+                approvals: payload.approvals,
+              });
+            }
+          } catch (error) {
+            if (subscribed && active.value) observer.error?.(error);
+          }
+        })();
+        return () => {
+          if (off) {
+            off();
+            off = null;
+          }
+        };
+      },
+      release: async () => {
+        active.value = false;
+        off?.();
+        off = null;
+        await this.getMcpServerAccess({ observe: false }).catch(() => undefined);
+      },
+    };
+  }
+
+  async createMcpServerToken(
+    input: { label: string; permissions: string[]; expiresAt?: string },
+    requestId?: string,
+  ): Promise<{ credential: McpServerCredential; token: string }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "mcp_server.tokens.create.request",
+        label: input.label,
+        permissions: input.permissions,
+        ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
+      },
+      responseType: "mcp_server.tokens.create.response",
+    });
+    return { credential: payload.credential, token: payload.token };
+  }
+
+  async revokeMcpServerCredential(credentialId: string, requestId?: string): Promise<boolean> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "mcp_server.credentials.revoke.request", credentialId },
+      responseType: "mcp_server.credentials.revoke.response",
+    });
+    return payload.revoked;
+  }
+
+  async decideMcpServerApproval(
+    input:
+      | { approvalId: string; decision: "approve"; permissions: string[] }
+      | { approvalId: string; decision: "deny" },
+    requestId?: string,
+  ): Promise<void> {
+    await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "mcp_server.approvals.decide.request",
+        approvalId: input.approvalId,
+        decision: input.decision,
+        ...(input.decision === "approve" ? { permissions: input.permissions } : {}),
+      },
+      responseType: "mcp_server.approvals.decide.response",
+    });
+  }
+
+  async createMcpServerApprovalCode(
+    permissions: string[],
+    requestId?: string,
+  ): Promise<{ code: string; expiresAt: string }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "mcp_server.approval_codes.create.request", permissions },
+      responseType: "mcp_server.approval_codes.create.response",
+    });
+    return { code: payload.code, expiresAt: payload.expiresAt };
   }
 
   async createNetworkTunnelTicket(

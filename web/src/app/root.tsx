@@ -16,6 +16,7 @@ import { AppDiagnosticHost } from "@/app/diagnostic-host";
 import { ChangelogHost } from "@/changelog";
 import { ProviderSettingsHost } from "@/app/provider-settings-host";
 import { ConfirmDialogHost } from "@/app/confirm-dialog-host";
+import { McpServerApprovalPrompts } from "@/mcp-server/approval-prompt";
 import { KeyboardShortcutsDialog } from "@/app/keyboard-shortcuts-dialog";
 import {
   AlertToastBridge,
@@ -77,6 +78,7 @@ export function Root() {
           <AppChrome />
           <HostRefusalSheetHost />
           <HostConfirmationSheetHost />
+          <McpServerApprovalPrompts />
           <DownloadToast />
           <ConfirmDialogHost />
           <KeyboardShortcutsDialog />
