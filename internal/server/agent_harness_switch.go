@@ -39,6 +39,7 @@ func (s *Server) switchAgentHarness(rec *store.AgentRecord, provider string) err
 	if mp != nil && mp.session != nil {
 		_ = mp.closeSession()
 	}
+	s.revokeAgentMCPTokenQuietly(rec.ID)
 	s.broadcastAgentUpdate(*rec)
 	return nil
 }

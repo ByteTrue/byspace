@@ -435,6 +435,7 @@ func (s *Server) collectIdleRuntime(mp *managedPi, revalidate func() bool) bool 
 		slog.Warn("idle runtime cleanup: close failed, keeping the runtime", "agent", agentID, "err", err)
 		return false
 	}
+	s.revokeAgentMCPTokenQuietly(agentID)
 
 	s.mu.Lock()
 	mp.mutateRecord(func(rec *store.AgentRecord) {

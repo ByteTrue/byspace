@@ -652,6 +652,7 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		if loader, ok := mp.session.(interface{ LoadNativeHistory(context.Context) error }); ok {
 			if err := loader.LoadNativeHistory(ctx); err != nil {
 				_ = mp.closeSession()
+				s.revokeAgentMCPTokenQuietly(rec.ID)
 				failImport(importFailureMessage(provider, err))
 				return
 			}

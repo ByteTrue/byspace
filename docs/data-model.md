@@ -39,6 +39,7 @@ All server-side stores live under `$BYSPACE_HOME` (defaults to `~/.byspace`).
 - `access.json`: access policy (`mode`, `relayRequiresAuth`, `updatedAt`), accounts (built-in `owner` plus invitations/external upserts, labels, roles, explicit permissions, metadata, avatar revision, revocation), credential records with hashed public material and metadata, and invitations storing only the SHA-256 token hash and target. Account avatars are stored under `accounts/avatars/`.
 - `hosts.json`: daemon-side connected-host registry keyed by registration IDs with source keys for idempotent adds; connection targets stay daemon-side and are not echoed to clients.
 - `mcp-server-credentials.json`: MCP Server bearer/OAuth credentials. Only the SHA-256 hash of each secret is persisted (plaintext tokens are returned once at creation), with explicit permissions, timestamps, auth kind, redirect host, and expiry. Last-used updates are throttled; malformed/unreadable entries grant nothing and are omitted.
+- `agent-mcp-tokens.json`: per-agent MCP capability tokens for `/_internal/mcp/agents`, indexed by agent id with only the SHA-256 token hash and issue time persisted. Plaintext exists only in daemon memory long enough to inject the launch config; revoked on close/archive/delete and cleared when the daemon stops. Malformed entries grant nothing.
 - `mcp-server-oauth-key.json`: created on first OAuth use; a damaged key makes OAuth sign-in unavailable instead of being silently replaced, because a replacement signs every registered client out.
 - Browser device keys live in browser local storage (`@byspace:device-keypair-v1`), never in the daemon home. The owner IPC endpoint lives in the OS runtime directory (0700) and is published in the daemon PID lock; it is not stored in `$BYSPACE_HOME`.
 
@@ -58,6 +59,7 @@ $BYSPACE_HOME/
 ├── access.json                          # Access policy, accounts, credential hashes, invitations (mode 0600)
 ├── hosts.json                           # Outbound connected-host registrations (mode 0600; never stores target secrets in responses)
 ├── mcp-server-credentials.json          # MCP Server token/OAuth credential metadata and secret hashes only (mode 0600)
+├── agent-mcp-tokens.json                # Per-agent MCP capability token hashes only (mode 0600)
 ├── mcp-server-oauth-key.json            # 32-byte OAuth client-ID signing key, base64url JSON (created lazily, mode 0600)
 ├── byspace.pid                            # Daemon PID lock file
 ├── daemon.log                           # Default log file (path configurable)

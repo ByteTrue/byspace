@@ -1529,6 +1529,7 @@ func (s *Server) teardownArchivedWorkspaceLocal(workspaceID, archivedAt string) 
 				}
 				shutdownErr = errors.Join(shutdownErr, mp.closeForWorkspaceArchive())
 			}
+			s.revokeAgentMCPTokenQuietly(agent.ID)
 			archived := store.BuildArchivedAgentRecord(agent, archivedAt)
 			shutdownErr = errors.Join(shutdownErr, s.store.UpsertAgent(archived))
 			release()

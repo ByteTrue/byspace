@@ -225,6 +225,9 @@ func (r *mcpServerRuntime) mcpCreateAgent(ctx context.Context, permissions []str
 		"initialPrompt": initialPrompt,
 		"config":        config,
 	}
+	if callerID := mcpCallerAgentIDFromContext(ctx); callerID != "" {
+		message["callerAgentId"] = callerID
+	}
 	if workspaceID := strings.TrimSpace(mcpStringField(input, "workspaceId")); workspaceID != "" {
 		message["workspaceId"] = workspaceID
 	}
