@@ -30,9 +30,10 @@ type hostLinkServerInfo struct {
 }
 
 type hostLinkResponse struct {
-	routeID    string
-	errCode    string
-	errMessage string
+	routeID     string
+	flowControl bool
+	errCode     string
+	errMessage  string
 }
 
 type hostLinkConnection struct {
@@ -92,6 +93,16 @@ func (c *hostLinkConnection) sendRequestMessage(ctx context.Context, messageType
 }
 
 func (c *hostLinkConnection) close() {
+	c.closeWithCode("host_offline", "Host connection closed")
+}
+
+func (c *hostLinkConnection) closeWithCode(code, message string) {
+	if code == "" {
+		code = "host_offline"
+	}
+	if message == "" {
+		message = "Host connection closed"
+	}
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -108,14 +119,14 @@ func (c *hostLinkConnection) close() {
 	c.mu.Unlock()
 	for _, ch := range pending {
 		select {
-		case ch <- hostLinkResponse{errCode: "host_offline", errMessage: "Host connection closed"}:
+		case ch <- hostLinkResponse{errCode: code, errMessage: message}:
 		default:
 		}
 	}
-	_ = c.conn.Close(websocket.StatusNormalClosure, "Host link closed")
 	for _, route := range routes {
-		route.finish("host_offline", "Host connection closed")
+		route.finish(code, message)
 	}
+	_ = c.conn.Close(websocket.StatusNormalClosure, "Host link closed")
 }
 
 func (c *hostLinkConnection) closeNow() {
@@ -448,12 +459,13 @@ func (c *hostLinkConnection) handleSessionMessage(ctx context.Context, message m
 	case "hosts.link.open.response":
 		requestID, _ := payload["requestId"].(string)
 		routeID, _ := payload["routeId"].(string)
+		flowControl, _ := payload["flowControl"].(bool)
 		c.mu.Lock()
 		ch := c.pending[requestID]
 		delete(c.pending, requestID)
 		c.mu.Unlock()
 		if ch != nil {
-			ch <- hostLinkResponse{routeID: routeID}
+			ch <- hostLinkResponse{routeID: routeID, flowControl: flowControl}
 		}
 	case "rpc_error":
 		requestID, _ := payload["requestId"].(string)
@@ -490,6 +502,13 @@ func (c *hostLinkConnection) handleSessionMessage(ctx context.Context, message m
 }
 
 func (r *connectedHosts) openRoute(serverID, scopeID, sourceID, originSessionID string, permissions []string, signal <-chan struct{}, onFrame func(string) error, onBinary func([]byte) error, onEnded func(string, string)) (*hostLinkOutboundRoute, *hostError) {
+	deadline := time.Now().Add(15 * time.Second)
+	slotAcquired := false
+	defer func() {
+		if slotAcquired {
+			r.releaseRouteSlot()
+		}
+	}()
 	r.mu.Lock()
 	var row *storedConnectedHost
 	for _, candidate := range r.rows {
@@ -516,7 +535,17 @@ func (r *connectedHosts) openRoute(serverID, scopeID, sourceID, originSessionID 
 		r.mu.Unlock()
 		return nil, (&hostError{code: code, message: message}).withServerID(serverID)
 	}
-	live := r.live[row.RegistrationID]
+	if !r.acquireRouteSlot() {
+		r.mu.Unlock()
+		return nil, (&hostError{code: "resource_limit", message: "Too many routed sessions"}).withServerID(serverID)
+	}
+	slotAcquired = true
+	expectedServerID := ""
+	if row.ServerID != nil {
+		expectedServerID = *row.ServerID
+	}
+	registrationID := row.RegistrationID
+	live := r.live[registrationID]
 	var conn *hostLinkConnection
 	if live != nil {
 		conn = live.conn
@@ -537,7 +566,7 @@ func (r *connectedHosts) openRoute(serverID, scopeID, sourceID, originSessionID 
 	conn.pending[requestID] = responseCh
 	conn.mu.Unlock()
 	sendErr := conn.sendRequestMessage(context.Background(), "hosts.link.open.request", map[string]any{
-		"requestId": requestID, "channelId": channelID,
+		"requestId": requestID, "channelId": channelID, "flowControl": true,
 	})
 	if sendErr != nil {
 		conn.mu.Lock()
@@ -545,7 +574,7 @@ func (r *connectedHosts) openRoute(serverID, scopeID, sourceID, originSessionID 
 		conn.mu.Unlock()
 		return nil, (&hostError{code: "host_offline", message: "Host is offline"}).withServerID(serverID)
 	}
-	timer := time.NewTimer(15 * time.Second)
+	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()
 	select {
 	case <-signal:
@@ -566,10 +595,11 @@ func (r *connectedHosts) openRoute(serverID, scopeID, sourceID, originSessionID 
 			return nil, (&hostError{code: "host_offline", message: "Host route did not open"}).withServerID(serverID)
 		}
 		route := &hostLinkOutboundRoute{
-			conn: conn, registrationID: row.RegistrationID, routeID: response.routeID,
+			conn: conn, registrationID: registrationID, routeID: response.routeID,
 			scopeID: scopeID, sourceID: sourceID, originSessionID: originSessionID,
-			permissions: append([]string(nil), permissions...),
-			onFrame:     onFrame, onEnded: onEnded,
+			permissions:      append([]string(nil), permissions...),
+			expectedServerID: expectedServerID, flowControl: response.flowControl,
+			onFrame: onFrame, onBinary: onBinary, onEnded: onEnded,
 		}
 		conn.mu.Lock()
 		if conn.closed {
@@ -578,39 +608,213 @@ func (r *connectedHosts) openRoute(serverID, scopeID, sourceID, originSessionID 
 		}
 		conn.routes[response.routeID] = route
 		conn.mu.Unlock()
+		slotAcquired = false
+		route.startHandshakeTimer(time.Until(deadline))
 		return route, nil
 	}
 }
 
+func (route *hostLinkOutboundRoute) releaseSlot() {
+	route.releaseOnce.Do(func() {
+		if route.conn != nil && route.conn.registry != nil {
+			route.conn.registry.releaseRouteSlot()
+		}
+	})
+}
+
+func (route *hostLinkOutboundRoute) stopHandshakeTimerLocked() *time.Timer {
+	timer := route.handshakeTimer
+	route.handshakeTimer = nil
+	return timer
+}
+
+func (route *hostLinkOutboundRoute) startHandshakeTimer(delay time.Duration) {
+	route.mu.Lock()
+	if route.closed || route.verified {
+		route.mu.Unlock()
+		return
+	}
+	if delay < 0 {
+		delay = 0
+	}
+	route.handshakeTimer = time.AfterFunc(delay, func() {
+		route.abortHandshakeTimeout()
+	})
+	route.mu.Unlock()
+}
+
+func (route *hostLinkOutboundRoute) abortHandshakeTimeout() {
+	route.mu.Lock()
+	if route.closed || route.verified {
+		route.mu.Unlock()
+		return
+	}
+	route.closed = true
+	route.handshakeTimer = nil
+	onEnded := route.onEnded
+	route.mu.Unlock()
+	route.releaseSlot()
+	conn := route.conn
+	if conn != nil {
+		conn.mu.Lock()
+		if conn.routes[route.routeID] == route {
+			delete(conn.routes, route.routeID)
+		}
+		conn.mu.Unlock()
+		_ = conn.sendRequestMessage(context.Background(), "hosts.route.close.request", map[string]any{
+			"routeId": route.routeID,
+		})
+	}
+	if onEnded != nil {
+		onEnded("host_offline", "Host handshake timed out")
+	}
+}
+
+func (route *hostLinkOutboundRoute) markVerified() bool {
+	route.mu.Lock()
+	if route.closed {
+		route.mu.Unlock()
+		return false
+	}
+	route.verified = true
+	timer := route.stopHandshakeTimerLocked()
+	route.mu.Unlock()
+	if timer != nil {
+		timer.Stop()
+	}
+	return true
+}
+
+func (route *hostLinkOutboundRoute) disconnectedMessage() string {
+	serverID := ""
+	if route.conn != nil && route.conn.registry != nil {
+		route.conn.registry.mu.Lock()
+		if row := route.conn.registry.rowLocked(route.registrationID); row != nil && row.ServerID != nil {
+			serverID = *row.ServerID
+		}
+		route.conn.registry.mu.Unlock()
+	}
+	if serverID == "" {
+		return "Host disconnected"
+	}
+	return fmt.Sprintf("Host %s disconnected", serverID)
+}
+
+func (route *hostLinkOutboundRoute) closeWith(code, message string) {
+	if code == "" {
+		code = "host_offline"
+	}
+	if message == "" {
+		message = route.disconnectedMessage()
+	}
+	route.mu.Lock()
+	if route.closed {
+		route.mu.Unlock()
+		return
+	}
+	route.closed = true
+	timer := route.stopHandshakeTimerLocked()
+	onEnded := route.onEnded
+	route.mu.Unlock()
+	if timer != nil {
+		timer.Stop()
+	}
+	route.releaseSlot()
+	conn := route.conn
+	if conn != nil {
+		conn.mu.Lock()
+		if conn.routes[route.routeID] == route {
+			delete(conn.routes, route.routeID)
+		}
+		conn.mu.Unlock()
+		_ = conn.sendRequestMessage(context.Background(), "hosts.route.close.request", map[string]any{
+			"routeId": route.routeID,
+		})
+	}
+	if onEnded != nil {
+		onEnded(code, message)
+	}
+}
+
+func (route *hostLinkOutboundRoute) rejectWrite() {
+	route.closeWith("resource_limit", "Host buffer limit reached or transport unavailable")
+}
+
+func isTunnelHelloFrameData(data string) bool {
+	var message struct {
+		Type   string  `json:"type"`
+		Ticket *string `json:"ticket"`
+	}
+	if json.Unmarshal([]byte(data), &message) != nil || message.Type != "tunnel_hello" || message.Ticket == nil || *message.Ticket == "" {
+		return false
+	}
+	return true
+}
+
 func (route *hostLinkOutboundRoute) send(data string) error {
 	route.mu.Lock()
-	defer route.mu.Unlock()
 	if route.closed {
+		route.mu.Unlock()
 		return &hostError{code: "host_offline", message: "Host is offline"}
 	}
-	outgoing := data
 	if !route.helloSent {
+		if isTunnelHelloFrameData(data) {
+			route.helloSent = true
+			route.verified = true
+			timer := route.stopHandshakeTimerLocked()
+			route.mu.Unlock()
+			if timer != nil {
+				timer.Stop()
+			}
+			if err := route.conn.sendRequestMessage(context.Background(), "hosts.route.frame.request", map[string]any{
+				"routeId": route.routeID, "data": data, "binary": false,
+			}); err != nil {
+				route.closeWith("host_offline", "Host is offline")
+				return &hostError{code: "host_offline", message: "Host is offline"}
+			}
+			return nil
+		}
 		var hello map[string]any
 		if json.Unmarshal([]byte(data), &hello) != nil || hello["type"] != "hello" {
+			route.mu.Unlock()
 			return &hostError{code: "invalid_message", message: "Expected hello"}
 		}
-		clientID := fmt.Sprintf("route-%s", sha256HexString(fmt.Sprintf("[%q,%q,%q,%q]", route.conn.registry.selfServerID, route.sourceID, route.originSessionID, route.scopeID)))
+		identity := make([]string, 0, 4)
+		identity = append(identity, route.conn.registry.selfServerID, route.sourceID, route.originSessionID, route.scopeID)
+		identityJSON, _ := json.Marshal(identity)
+		clientID := fmt.Sprintf("route-%s", sha256HexString(string(identityJSON)))
 		hello["clientId"] = clientID
 		hello["routed"] = true
 		hello["producer"] = map[string]any{"serverId": route.conn.registry.selfServerID, "sourceId": route.sourceID}
-		hello["sessionPermissions"] = append([]string(nil), route.permissions...)
+		permissions := make([]string, len(route.permissions))
+		copy(permissions, route.permissions)
+		hello["sessionPermissions"] = permissions
 		delete(hello, "auth")
 		encoded, err := json.Marshal(hello)
 		if err != nil {
+			route.mu.Unlock()
 			return &hostError{code: "invalid_message", message: "Expected hello"}
 		}
-		outgoing = string(encoded)
 		route.helloSent = true
+		route.mu.Unlock()
+		if err := route.conn.sendRequestMessage(context.Background(), "hosts.route.frame.request", map[string]any{
+			"routeId": route.routeID, "data": string(encoded), "binary": false,
+		}); err != nil {
+			route.closeWith("host_offline", "Host is offline")
+			return &hostError{code: "host_offline", message: "Host is offline"}
+		}
+		return nil
+	}
+	verified := route.verified
+	route.mu.Unlock()
+	if !verified {
+		return &hostError{code: "host_offline", message: "Host identity has not been verified"}
 	}
 	if err := route.conn.sendRequestMessage(context.Background(), "hosts.route.frame.request", map[string]any{
-		"routeId": route.routeID, "data": outgoing, "binary": false,
+		"routeId": route.routeID, "data": data, "binary": false,
 	}); err != nil {
-		return &hostError{code: "host_offline", message: "Host is offline"}
+		route.rejectWrite()
+		return &hostError{code: "resource_limit", message: "Host buffer limit reached or transport unavailable"}
 	}
 	return nil
 }
@@ -624,46 +828,120 @@ func (route *hostLinkOutboundRoute) sendBinary(payload []byte) error {
 	route.mu.Lock()
 	closed := route.closed
 	helloSent := route.helloSent
+	verified := route.verified
 	route.mu.Unlock()
-	if closed || !helloSent {
+	if closed {
 		return &hostError{code: "host_offline", message: "Host is offline"}
+	}
+	if !helloSent {
+		return &hostError{code: "invalid_message", message: "Expected hello"}
+	}
+	if !verified {
+		return &hostError{code: "host_offline", message: "Host identity has not been verified"}
 	}
 	if err := route.conn.sendBinaryRoute(context.Background(), route.routeID, payload); err != nil {
-		return &hostError{code: "host_offline", message: "Host is offline"}
+		route.rejectWrite()
+		return &hostError{code: "resource_limit", message: "Host buffer limit reached or transport unavailable"}
 	}
 	return nil
+}
+
+func (route *hostLinkOutboundRoute) acknowledgeFrame() {
+	route.mu.Lock()
+	if route.closed || !route.flowControl {
+		route.mu.Unlock()
+		return
+	}
+	route.receivedFrames++
+	sequence := route.receivedFrames
+	conn := route.conn
+	routeID := route.routeID
+	route.mu.Unlock()
+	if err := conn.sendRequestMessage(context.Background(), "hosts.link.ack.request", map[string]any{
+		"routeId": routeID, "sequence": sequence,
+	}); err != nil {
+		route.closeWith("host_offline", "Host connection closed")
+	}
 }
 
 func (route *hostLinkOutboundRoute) receiveBinary(payload []byte) {
 	route.mu.Lock()
 	closed := route.closed
+	verified := route.verified
 	onBinary := route.onBinary
 	route.mu.Unlock()
-	if closed || onBinary == nil {
+	if closed {
 		return
 	}
-	if err := onBinary(payload); err != nil {
-		route.conn.mu.Lock()
-		delete(route.conn.routes, route.routeID)
-		route.conn.mu.Unlock()
-		route.finish("resource_limit", "Host channel output limit reached")
+	if !verified {
+		route.closeWith("host_offline", route.disconnectedMessage())
+		return
 	}
+	if onBinary != nil {
+		if err := onBinary(payload); err != nil {
+			route.closeWith("resource_limit", "Host channel output limit reached")
+			return
+		}
+	}
+	route.acknowledgeFrame()
 }
 
 func (route *hostLinkOutboundRoute) receiveFrame(data string) {
 	route.mu.Lock()
 	closed := route.closed
+	verified := route.verified
 	onFrame := route.onFrame
+	expectedServerID := route.expectedServerID
 	route.mu.Unlock()
-	if closed || onFrame == nil {
+	if closed {
 		return
 	}
-	if err := onFrame(data); err != nil {
-		route.conn.mu.Lock()
-		delete(route.conn.routes, route.routeID)
-		route.conn.mu.Unlock()
-		route.finish("host_offline", "Route delivery failed")
+	if !verified {
+		var envelope map[string]any
+		if json.Unmarshal([]byte(data), &envelope) != nil {
+			route.closeWith("host_offline", route.disconnectedMessage())
+			return
+		}
+		switch envelope["type"] {
+		case "hello.rejected":
+			route.closeWith("authentication_failed", "Replace the host credentials")
+			return
+		case "session":
+			message, _ := envelope["message"].(map[string]any)
+			if message == nil || message["type"] != "status" {
+				route.acknowledgeFrame()
+				return
+			}
+			payload, _ := message["payload"].(map[string]any)
+			if payload == nil || payload["status"] != "server_info" {
+				route.acknowledgeFrame()
+				return
+			}
+			serverID, _ := payload["serverId"].(string)
+			if expectedServerID != "" && serverID != expectedServerID {
+				route.closeWith("server_id_mismatch", "Host identity changed; explicit replacement required")
+				return
+			}
+			features, _ := payload["features"].(map[string]any)
+			if features == nil || features["connectedHosts"] != true {
+				route.closeWith("unsupported_capability", "Update the destination daemon")
+				return
+			}
+			if !route.markVerified() {
+				return
+			}
+		default:
+			route.acknowledgeFrame()
+			return
+		}
 	}
+	if onFrame != nil {
+		if err := onFrame(data); err != nil {
+			route.closeWith("host_offline", "Route delivery failed")
+			return
+		}
+	}
+	route.acknowledgeFrame()
 }
 
 func (route *hostLinkOutboundRoute) finish(code, message string) {
@@ -673,8 +951,20 @@ func (route *hostLinkOutboundRoute) finish(code, message string) {
 		return
 	}
 	route.closed = true
+	timer := route.stopHandshakeTimerLocked()
 	onEnded := route.onEnded
 	route.mu.Unlock()
+	if timer != nil {
+		timer.Stop()
+	}
+	route.releaseSlot()
+	if route.conn != nil {
+		route.conn.mu.Lock()
+		if route.conn.routes[route.routeID] == route {
+			delete(route.conn.routes, route.routeID)
+		}
+		route.conn.mu.Unlock()
+	}
 	if code == "" {
 		code = "host_offline"
 	}
@@ -684,30 +974,7 @@ func (route *hostLinkOutboundRoute) finish(code, message string) {
 }
 
 func (route *hostLinkOutboundRoute) closeLocal() {
-	route.mu.Lock()
-	if route.closed {
-		route.mu.Unlock()
-		return
-	}
-	route.closed = true
-	route.mu.Unlock()
-	route.conn.mu.Lock()
-	delete(route.conn.routes, route.routeID)
-	route.conn.mu.Unlock()
-	_ = route.conn.sendRequestMessage(context.Background(), "hosts.route.close.request", map[string]any{
-		"routeId": route.routeID,
-	})
-	message := fmt.Sprintf("Host %s disconnected", func() string {
-		route.conn.registry.mu.Lock()
-		defer route.conn.registry.mu.Unlock()
-		if row := route.conn.registry.rowLocked(route.registrationID); row != nil && row.ServerID != nil {
-			return *row.ServerID
-		}
-		return ""
-	}())
-	if route.onEnded != nil {
-		route.onEnded("host_offline", message)
-	}
+	route.closeWith("host_offline", route.disconnectedMessage())
 }
 
 var _ = strings.TrimSpace

@@ -846,6 +846,28 @@ func (a *accessService) applyMetadataPatch(base map[string]any, patch map[string
 	return out
 }
 
+func (a *accessService) accountPermissions(accountID string) []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	account := a.accountLocked(accountID)
+	if account == nil {
+		return nil
+	}
+	return append([]string(nil), account.Permissions...)
+}
+
+func (a *accessService) externalAccountSummary(provider, subject string) (string, []string, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i := range a.state.Accounts {
+		account := &a.state.Accounts[i]
+		if account.ExternalProvider == provider && account.ExternalSubject == subject {
+			return account.ID, append([]string(nil), account.Permissions...), true
+		}
+	}
+	return "", nil, false
+}
+
 func (a *accessService) updateAccount(caller accessCaller, input accountUpdateInput) (map[string]any, *accessError) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -1326,11 +1348,11 @@ func (a *accessService) setAccountAvatar(caller accessCaller, accountID string, 
 		return nil, newAccessError("account_revoked", "Account is revoked")
 	}
 	path := a.avatarPath(targetID)
+	var nextRevision *string
+	var nextBytes []byte
+	removeFile := false
 	if sourceType == "default" {
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, newAccessError("invalid_avatar", err.Error())
-		}
-		account.AvatarRevision = nil
+		removeFile = true
 	} else if sourceType == "upload" {
 		if len(data) == 0 || len(data)%4 != 0 || !strictBase64Pattern.MatchString(data) {
 			return nil, newAccessError("invalid_avatar", "Avatar data must be canonical base64")
@@ -1343,20 +1365,41 @@ func (a *accessService) setAccountAvatar(caller accessCaller, accountID string, 
 		if avatarErr != nil {
 			return nil, avatarErr
 		}
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return nil, newAccessError("invalid_avatar", err.Error())
-		}
-		if err := home.WriteAtomic(path, normalized, 0o600); err != nil {
-			return nil, newAccessError("invalid_avatar", err.Error())
-		}
+		nextBytes = normalized
 		normalizedData := base64.StdEncoding.EncodeToString(normalized)
 		sum := sha256.Sum256([]byte(mimeType + "\x00" + normalizedData))
 		revision := "custom:" + hex.EncodeToString(sum[:])
-		account.AvatarRevision = &revision
+		nextRevision = &revision
 	} else {
 		return nil, newAccessError("invalid_input", "Invalid avatar source")
 	}
+
+	previousBytes, readErr := os.ReadFile(path)
+	previousExisted := readErr == nil
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		return nil, newAccessError("invalid_avatar", readErr.Error())
+	}
+	if removeFile {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, newAccessError("invalid_avatar", err.Error())
+		}
+	} else {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return nil, newAccessError("invalid_avatar", err.Error())
+		}
+		if err := home.WriteAtomic(path, nextBytes, 0o600); err != nil {
+			return nil, newAccessError("invalid_avatar", err.Error())
+		}
+	}
+	previousRevision := account.AvatarRevision
+	account.AvatarRevision = nextRevision
 	if err := a.persistLocked(); err != nil {
+		account.AvatarRevision = previousRevision
+		if previousExisted {
+			_ = home.WriteAtomic(path, previousBytes, 0o600)
+		} else {
+			_ = os.Remove(path)
+		}
 		return nil, newAccessError("handler_error", err.Error())
 	}
 	if a.onAccountsChange != nil {
@@ -1364,7 +1407,6 @@ func (a *accessService) setAccountAvatar(caller accessCaller, accountID string, 
 	}
 	return map[string]any{"accountId": targetID, "avatarRevision": accessNullableString(account.AvatarRevision)}, nil
 }
-
 func (a *accessService) getAccountAvatar(accountID string) (map[string]any, *accessError) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

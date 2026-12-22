@@ -23,7 +23,8 @@ import { PairDeviceModal } from "@/settings/pair-device-modal";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { NetworkSection } from "@/settings/network-section";
 import { DevicesAccessSection } from "@/devices/devices-access-section";
-import { DevicesPairAction } from "@/devices/pair-or-invite-modal";
+import { PairDeviceHeaderAction } from "@/devices/pair-device-header-action";
+import { canManageAccess, canManageDaemon } from "@/devices/access-model";
 import { ConnectedClientsSection } from "@/devices/connected-clients-section";
 import { ConnectedHostsSection } from "@/devices/connected-hosts-section";
 import { TailscaleSection } from "@/devices/ways-to-connect";
@@ -226,16 +227,51 @@ export function HostDevicesPage({ serverId }: { serverId: string }) {
   return (
     <div className="flex flex-col">
       <HostConnectionError serverId={serverId} />
-      <DevicesPairAction serverId={serverId} />
+      <HostDevicesBody serverId={serverId} />
+    </div>
+  );
+}
+
+function HostDevicesBody({ serverId }: { serverId: string }) {
+  const serverInfo = useSessionStore((state) => state.sessions[serverId]?.serverInfo ?? null);
+  const accountsSupported = serverInfo?.features?.daemonAccounts === true;
+
+  if (accountsSupported) {
+    const canManage = canManageAccess(serverInfo?.permissions);
+    const canManageHost = canManageDaemon(serverInfo?.permissions);
+    if (!canManage) {
+      return (
+        <>
+          <DevicesAccessSection serverId={serverId} />
+          {canManageHost ? <TailscaleSection serverId={serverId} /> : null}
+        </>
+      );
+    }
+    return (
+      <>
+        <PairDeviceHeaderAction serverId={serverId} />
+        <DevicesAccessSection serverId={serverId} />
+        <ConnectedHostsSection serverId={serverId} />
+        <TailscaleSection serverId={serverId} />
+        <PairDeviceRow serverId={serverId} />
+        <DaemonConfigGate serverId={serverId}>
+          <NetworkSection serverId={serverId} />
+        </DaemonConfigGate>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <PairDeviceHeaderAction serverId={serverId} />
       <DevicesAccessSection serverId={serverId} />
       <ConnectedClientsSection serverId={serverId} />
       <ConnectedHostsSection serverId={serverId} />
       <TailscaleSection serverId={serverId} />
-      <PairDeviceRow serverId={serverId} />
       <DaemonConfigGate serverId={serverId}>
         <NetworkSection serverId={serverId} />
       </DaemonConfigGate>
-    </div>
+    </>
   );
 }
 

@@ -7,6 +7,31 @@ import {
 } from "./daemon-password-form-model";
 
 describe("daemon password form model", () => {
+  test("disabling access control removes the password and cannot become a password change", () => {
+    const form = openDaemonPasswordForm({
+      mode: "disableAccessControl",
+      isLocalCredential: false,
+    });
+
+    form.backToChangeStep();
+    expect(form.getState().step).toBe("disableAccessControl");
+
+    expect(form.beginSubmit()).toEqual({ valid: false });
+    expect(form.getState().fieldErrors.currentPassword).toBe("current_password_required");
+
+    form.setCurrentPassword("secret-pass");
+    expect(form.beginSubmit()).toEqual({
+      valid: true,
+      payload: { password: null, currentPassword: "secret-pass" },
+    });
+
+    form.finishSubmitError({
+      code: "incorrect_password",
+      message: "Current password is incorrect",
+    });
+    expect(form.getState().fieldErrors.currentPassword).toBe("incorrect_password");
+  });
+
   test("set mode validates min 8 chars, max 72 UTF-8 bytes, and confirmation match", () => {
     const form = openDaemonPasswordForm({ mode: "set", isLocalCredential: false });
     form.setNewPassword("        ");

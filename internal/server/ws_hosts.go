@@ -6,8 +6,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ByteTrue/byspace/internal/authz"
+	"github.com/coder/websocket"
 )
 
 type serverHostRoute struct {
@@ -17,9 +19,11 @@ type serverHostRoute struct {
 	signal   chan struct{}
 	closeOne sync.Once
 
-	mu     sync.Mutex
-	handle *hostLinkOutboundRoute
-	closed bool
+	mu           sync.Mutex
+	handle       *hostLinkOutboundRoute
+	closed       bool
+	closeCode    string
+	closeMessage string
 }
 
 func (route *serverHostRoute) setHandle(handle *hostLinkOutboundRoute) bool {
@@ -69,25 +73,36 @@ func (route *serverHostRoute) close() {
 	}
 }
 
+func (route *serverHostRoute) closeWith(code, message string) {
+	route.mu.Lock()
+	if route.closed {
+		route.mu.Unlock()
+		return
+	}
+	route.closed = true
+	route.closeCode = code
+	route.closeMessage = message
+	handle := route.handle
+	route.mu.Unlock()
+	route.closeOne.Do(func() { close(route.signal) })
+	if handle != nil {
+		handle.closeWith(code, message)
+	}
+}
+
+func (route *serverHostRoute) closeReason() (string, string) {
+	route.mu.Lock()
+	defer route.mu.Unlock()
+	if route.closeCode != "" {
+		return route.closeCode, route.closeMessage
+	}
+	return "host_offline", "Origin session closed or its authority changed"
+}
+
 func (s *Server) hostActorForSink(sink frameSink) hostActor {
-	s.mu.Lock()
-	accountID := s.sinkAccountIDs[sink]
-	meta := s.sinkClients[sink]
-	principal := ""
-	if meta != nil {
-		principal = meta.PrincipalID
-	}
-	producer, hasProducer := s.sinkProducers[sink]
-	s.mu.Unlock()
-	sourceID := accountID
-	if sourceID == "" {
-		sourceID = principal
-	}
+	sourceID := s.sinkSourceIDOf(sink)
 	if sourceID == "" {
 		sourceID = "owner"
-	}
-	if hasProducer && (producer.SourceID != "" || producer.ServerID != "") {
-		sourceID = "route:" + sourceID + ":" + producer.ServerID + ":" + producer.SourceID
 	}
 	permissions := s.authorizationForSink(sink)
 	return hostActor{SourceID: sourceID, ManageSources: permissions.Has("access.manage")}
@@ -155,35 +170,83 @@ func (s *Server) handleHostsList(ctx context.Context, sink frameSink, raw json.R
 	_ = s.sendSessionMsg(ctx, sink, "hosts.list.response", payload)
 }
 
+func rawJSONIsNull(raw json.RawMessage) bool {
+	return strings.TrimSpace(string(raw)) == "null"
+}
+
+func decodeHostMetadataRaw(raw json.RawMessage) (map[string]string, *hostError) {
+	if len(raw) == 0 || rawJSONIsNull(raw) {
+		return nil, newHostError("invalid_input", "Host metadata is invalid")
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		return nil, newHostError("invalid_input", "Host metadata is invalid")
+	}
+	metadata := make(map[string]string, len(fields))
+	for key, value := range fields {
+		if utf8.RuneCountInString(key) > 256 {
+			return nil, newHostError("invalid_input", "Host metadata is invalid")
+		}
+		trimmed := strings.TrimSpace(string(value))
+		if trimmed == "" || trimmed[0] != '"' {
+			return nil, newHostError("invalid_input", "Host metadata is invalid")
+		}
+		var text string
+		if err := json.Unmarshal(value, &text); err != nil {
+			return nil, newHostError("invalid_input", "Host metadata is invalid")
+		}
+		if utf8.RuneCountInString(text) > 4096 {
+			return nil, newHostError("invalid_input", "Host metadata is invalid")
+		}
+		metadata[key] = text
+	}
+	return metadata, nil
+}
+
 func decodeHostAddInput(raw json.RawMessage) (hostAddInput, *hostError) {
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return hostAddInput{}, newHostError("handler_error", "Invalid host add request")
+	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		return hostAddInput{}, newHostError("invalid_input", "Invalid host add request")
 	}
 	var input hostAddInput
 	if value, ok := fields["connection"]; ok {
-		if json.Unmarshal(value, &input.Connection) != nil {
+		if rawJSONIsNull(value) || json.Unmarshal(value, &input.Connection) != nil {
 			return hostAddInput{}, newHostError("invalid_connection", invalidHostConnection().Error())
 		}
 	}
-	if value, ok := fields["label"]; ok && string(value) != "null" {
+	if value, ok := fields["label"]; ok {
+		if rawJSONIsNull(value) {
+			return hostAddInput{}, newHostError("invalid_input", "Host label is invalid")
+		}
 		var label string
 		if json.Unmarshal(value, &label) != nil {
 			return hostAddInput{}, newHostError("invalid_input", "Host label is invalid")
 		}
+		if utf8.RuneCountInString(label) > 256 {
+			return hostAddInput{}, newHostError("invalid_input", "Host label is too long")
+		}
 		input.Label = &label
 	}
-	if value, ok := fields["metadata"]; ok && string(value) != "null" {
-		var metadata map[string]string
-		if json.Unmarshal(value, &metadata) != nil {
-			return hostAddInput{}, newHostError("invalid_input", "Host metadata is invalid")
+	if value, ok := fields["metadata"]; ok {
+		metadata, metadataErr := decodeHostMetadataRaw(value)
+		if metadataErr != nil {
+			return hostAddInput{}, metadataErr
 		}
 		input.Metadata = metadata
 	}
-	if value, ok := fields["sourceKey"]; ok && string(value) != "null" {
+	if value, ok := fields["sourceKey"]; ok {
+		if rawJSONIsNull(value) {
+			return hostAddInput{}, newHostError("invalid_input", "Host source key is invalid")
+		}
 		var sourceKey string
 		if json.Unmarshal(value, &sourceKey) != nil {
 			return hostAddInput{}, newHostError("invalid_input", "Host source key is invalid")
+		}
+		if strings.TrimSpace(sourceKey) == "" {
+			return hostAddInput{}, newHostError("invalid_input", "Host source key is invalid")
+		}
+		if utf8.RuneCountInString(sourceKey) > 256 {
+			return hostAddInput{}, newHostError("invalid_input", "Host source key is too long")
 		}
 		input.SourceKey = &sourceKey
 	}
@@ -220,48 +283,57 @@ func (s *Server) handleHostsAdd(ctx context.Context, sink frameSink, raw json.Ra
 
 func decodeHostUpdateInput(raw json.RawMessage) (hostUpdateInput, *hostError) {
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return hostUpdateInput{}, newHostError("handler_error", "Invalid host update request")
+	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		return hostUpdateInput{}, newHostError("invalid_input", "Invalid host update request")
 	}
 	var patch hostUpdateInput
 	if value, ok := fields["label"]; ok {
 		patch.HasLabel = true
-		if string(value) == "null" {
+		if rawJSONIsNull(value) {
 			patch.LabelNull = true
 		} else {
 			var label string
 			if json.Unmarshal(value, &label) != nil {
 				return hostUpdateInput{}, newHostError("invalid_input", "Host label is invalid")
 			}
+			if utf8.RuneCountInString(label) > 256 {
+				return hostUpdateInput{}, newHostError("invalid_input", "Host label is too long")
+			}
 			patch.Label = &label
 		}
 	}
 	if value, ok := fields["metadata"]; ok {
-		if string(value) == "null" {
-			return hostUpdateInput{}, newHostError("invalid_input", "Host metadata is invalid")
-		}
-		var metadata map[string]string
-		if json.Unmarshal(value, &metadata) != nil {
-			return hostUpdateInput{}, newHostError("invalid_input", "Host metadata is invalid")
+		metadata, metadataErr := decodeHostMetadataRaw(value)
+		if metadataErr != nil {
+			return hostUpdateInput{}, metadataErr
 		}
 		patch.HasMetadata = true
 		patch.Metadata = metadata
 	}
-	if value, ok := fields["enabled"]; ok && string(value) != "null" {
+	if value, ok := fields["enabled"]; ok {
+		if rawJSONIsNull(value) {
+			return hostUpdateInput{}, newHostError("invalid_input", "Host enabled is invalid")
+		}
 		var enabled bool
 		if json.Unmarshal(value, &enabled) != nil {
 			return hostUpdateInput{}, newHostError("invalid_input", "Host enabled is invalid")
 		}
 		patch.Enabled = &enabled
 	}
-	if value, ok := fields["connection"]; ok && string(value) != "null" {
+	if value, ok := fields["connection"]; ok {
+		if rawJSONIsNull(value) {
+			return hostUpdateInput{}, newHostError("invalid_connection", invalidHostConnection().Error())
+		}
 		var connection string
 		if json.Unmarshal(value, &connection) != nil {
 			return hostUpdateInput{}, newHostError("invalid_connection", invalidHostConnection().Error())
 		}
 		patch.Connection = &connection
 	}
-	if value, ok := fields["replaceIdentity"]; ok && string(value) != "null" {
+	if value, ok := fields["replaceIdentity"]; ok {
+		if rawJSONIsNull(value) {
+			return hostUpdateInput{}, newHostError("invalid_input", "replaceIdentity is invalid")
+		}
 		var replace bool
 		if json.Unmarshal(value, &replace) != nil {
 			return hostUpdateInput{}, newHostError("invalid_input", "replaceIdentity is invalid")
@@ -306,6 +378,10 @@ func (s *Server) handleHostsRemove(ctx context.Context, sink frameSink, raw json
 		RegistrationID string `json:"registrationId"`
 	}
 	_ = json.Unmarshal(raw, &req)
+	if s.connectedHosts == nil {
+		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.remove.request", newHostError("host_error", "Connected hosts are unavailable"))
+		return
+	}
 	if hostErr := s.connectedHosts.remove(req.RegistrationID, s.hostActorForSink(sink)); hostErr != nil {
 		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.remove.request", hostErr)
 		return
@@ -325,13 +401,20 @@ func (s *Server) handleHostsRouteOpen(ctx context.Context, sink frameSink, raw j
 		ServerID  string `json:"serverId"`
 		ScopeID   string `json:"scopeId"`
 	}
-	_ = json.Unmarshal(raw, &req)
+	if err := json.Unmarshal(raw, &req); err != nil {
+		s.sendHostRPCError(ctx, sink, "", "hosts.route.open.request", newHostError("host_invalid", "Host route requires serverId and scopeId"))
+		return
+	}
 	if s.sinkIsRouted(sink) {
 		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.route.open.request", newHostError("unsupported_capability", "Connected hosts support one hop. Connect to the managing daemon to select a host."))
 		return
 	}
-	if strings.TrimSpace(req.ServerID) == "" || strings.TrimSpace(req.ScopeID) == "" {
+	if strings.TrimSpace(req.ServerID) == "" || strings.TrimSpace(req.ScopeID) == "" || utf8.RuneCountInString(req.ScopeID) > 256 {
 		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.route.open.request", newHostError("host_invalid", "Host route requires serverId and scopeId"))
+		return
+	}
+	if s.connectedHosts == nil {
+		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.route.open.request", newHostError("host_error", "Connected hosts are unavailable"))
 		return
 	}
 	permissions := s.authorizationForSink(sink).List()
@@ -342,6 +425,17 @@ func (s *Server) handleHostsRouteOpen(ctx context.Context, sink frameSink, raw j
 	s.mu.Lock()
 	if s.hostRoutes == nil {
 		s.hostRoutes = make(map[string]*serverHostRoute)
+	}
+	callerRoutes := 0
+	for _, candidate := range s.hostRoutes {
+		if candidate.sink == sink {
+			callerRoutes++
+		}
+	}
+	if callerRoutes >= 32 {
+		s.mu.Unlock()
+		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.route.open.request", newHostError("resource_limit", "Too many routed sessions for this caller"))
+		return
 	}
 	s.hostRoutes[routeID] = route
 	s.mu.Unlock()
@@ -377,10 +471,14 @@ func (s *Server) handleHostsRouteOpen(ctx context.Context, sink frameSink, raw j
 		s.removeHostRoute(routeID)
 		select {
 		case <-route.signal:
+			code, message := route.closeReason()
+			if code == "host_offline" && hostErr.code != "" {
+				code, message = hostErr.code, hostErr.message
+			}
 			sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
 			_ = s.sendSessionMsg(sendCtx, sink, "hosts.route.closed", map[string]any{
-				"subscriptionId": routeID, "code": hostErr.code, "message": hostErr.message,
+				"subscriptionId": routeID, "code": code, "message": message,
 			})
 		default:
 			s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.route.open.request", hostErr)
@@ -416,7 +514,7 @@ func (s *Server) handleHostsRouteFrame(ctx context.Context, sink frameSink, raw 
 	channel := s.hostLinkChannels[req.RouteID]
 	route := s.hostRoutes[req.RouteID]
 	s.mu.Unlock()
-	if channel != nil {
+	if channel != nil && channel.parentSink == sink {
 		channel.handleFrame(ctx, req.Data)
 		return
 	}
@@ -426,13 +524,7 @@ func (s *Server) handleHostsRouteFrame(ctx context.Context, sink frameSink, raw 
 			if hostErr == nil {
 				hostErr = newHostError("host_offline", "Host is offline")
 			}
-			route.close()
-			s.removeHostRoute(req.RouteID)
-			sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			_ = s.sendSessionMsg(sendCtx, sink, "hosts.route.closed", map[string]any{
-				"subscriptionId": route.routeID, "code": hostErr.code, "message": hostErr.message,
-			})
+			route.closeWith(hostErr.code, hostErr.message)
 		}
 	}
 }
@@ -444,32 +536,33 @@ func (s *Server) handleHostsRouteClose(ctx context.Context, sink frameSink, raw 
 	}
 	_ = json.Unmarshal(raw, &req)
 	s.mu.Lock()
-	var route *serverHostRoute
+	var routes []*serverHostRoute
 	for id, candidate := range s.hostRoutes {
 		if candidate.sink != sink {
 			continue
 		}
 		if (req.RouteID != "" && id == req.RouteID) ||
 			(req.RouteID == "" && req.ScopeID != "" && candidate.scopeID == req.ScopeID) {
-			route = candidate
+			routes = append(routes, candidate)
 			delete(s.hostRoutes, id)
-			break
 		}
 	}
-	var channel *hostLinkChannel
+	var channels []*hostLinkChannel
 	for id, candidate := range s.hostLinkChannels {
+		if candidate.parentSink != sink {
+			continue
+		}
 		if (req.RouteID != "" && id == req.RouteID) ||
 			(req.RouteID == "" && req.ScopeID != "" && candidate.scopeID == req.ScopeID) {
-			channel = candidate
-			break
+			channels = append(channels, candidate)
 		}
 	}
 	s.mu.Unlock()
-	if route != nil {
+	for _, route := range routes {
 		route.close()
 	}
-	if channel != nil {
-		s.closeHostChannel(channel, 1000, "Host channel closed")
+	for _, channel := range channels {
+		s.closeHostChannel(channel, websocket.StatusNormalClosure, "Host channel closed")
 	}
 }
 
@@ -480,7 +573,11 @@ func (s *Server) handleHostRouteBinaryFrame(ctx context.Context, sink frameSink,
 	channel := s.hostLinkChannels[routeID]
 	route := s.hostRoutes[routeID]
 	s.mu.Unlock()
-	if channel != nil {
+	if channel != nil && channel.parentSink == sink {
+		if tunnel := s.tunnelSessionForSink(channel.virtualSink); tunnel != nil {
+			tunnel.handleBinaryFrame(payload)
+			return
+		}
 		channel.mu.Lock()
 		admitted := channel.admitted
 		closed := channel.closed
@@ -492,10 +589,7 @@ func (s *Server) handleHostRouteBinaryFrame(ctx context.Context, sink frameSink,
 			s.handleBinaryFrame(ctx, channel.virtualSink, payload)
 			return
 		}
-		virtualSink := channel.virtualSink
-		if err := virtualSink.SendBinary(ctx, payload); err != nil {
-			s.closeHostChannel(channel, 1013, "Host channel output limit reached")
-		}
+		s.closeHostChannel(channel, websocket.StatusPolicyViolation, "Expected hello")
 		return
 	}
 	if route != nil && route.sink == sink {
@@ -510,11 +604,38 @@ func (s *Server) handleHostRouteBinaryFrame(ctx context.Context, sink frameSink,
 }
 
 func (s *Server) failHostRoute(route *serverHostRoute, code, message string) {
-	s.removeHostRoute(route.routeID)
-	route.close()
-	sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	_ = s.sendSessionMsg(sendCtx, route.sink, "hosts.route.closed", map[string]any{
-		"subscriptionId": route.routeID, "code": code, "message": message,
-	})
+	route.closeWith(code, message)
+}
+
+const callerAuthorityChangedMessage = "Caller authority changed. Reconnecting with current grants."
+
+// revokeHostRoutesForSink terminates every routed session owned by one caller.
+func (s *Server) revokeHostRoutesForSink(sink frameSink, code, message string) {
+	s.mu.Lock()
+	var routes []*serverHostRoute
+	for id, route := range s.hostRoutes {
+		if route.sink == sink {
+			routes = append(routes, route)
+			delete(s.hostRoutes, id)
+		}
+	}
+	s.mu.Unlock()
+	for _, route := range routes {
+		route.closeWith(code, message)
+	}
+}
+
+// revokeHostLinkChannelsForSink closes the logical channels multiplexed over one physical link.
+func (s *Server) revokeHostLinkChannelsForSink(sink frameSink, reason string) {
+	s.mu.Lock()
+	var channels []*hostLinkChannel
+	for _, channel := range s.hostLinkChannels {
+		if channel.parentSink == sink {
+			channels = append(channels, channel)
+		}
+	}
+	s.mu.Unlock()
+	for _, channel := range channels {
+		s.closeHostChannel(channel, websocket.StatusPolicyViolation, reason)
+	}
 }

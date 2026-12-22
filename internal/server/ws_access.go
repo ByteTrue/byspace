@@ -244,7 +244,13 @@ func (s *Server) handleAccessAccountUpdate(ctx context.Context, sink frameSink, 
 		input.HasMetadata = true
 		_ = json.Unmarshal(req.Metadata, &input.Metadata)
 	}
-	result, err := s.access.updateAccount(s.callerForSink(sink), input)
+	caller := s.callerForSink(sink)
+	targetAccountID := strings.TrimSpace(req.AccountID)
+	if targetAccountID == "" {
+		targetAccountID = caller.AccountID
+	}
+	oldPermissions := s.access.accountPermissions(targetAccountID)
+	result, err := s.access.updateAccount(caller, input)
 	if err != nil {
 		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.account.update.request", err)
 		return
@@ -253,7 +259,14 @@ func (s *Server) handleAccessAccountUpdate(ctx context.Context, sink frameSink, 
 	if accountID, ok := entry["id"].(string); ok && accountID != "" {
 		label, _ := entry["label"].(string)
 		permissions, _ := entry["permissions"].([]string)
+		permissionsChanged := !samePermissionSet(oldPermissions, permissions)
 		s.applyAccountDirectoryUpdate(accountID, label, permissions)
+		if permissionsChanged {
+			s.revokeHostAuthorityForAccount(accountID)
+			if !accessContainsString(permissions, "workspace.write") && s.networkTunnel != nil {
+				s.networkTunnel.revokePrincipal(accountID)
+			}
+		}
 		s.broadcastServerInfoToAdmitted()
 		s.notifyConnectedClientsChanged()
 	}
@@ -262,24 +275,97 @@ func (s *Server) handleAccessAccountUpdate(ctx context.Context, sink frameSink, 
 	})
 }
 
+func samePermissionSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	set := make(map[string]bool, len(a))
+	for _, value := range a {
+		set[value] = true
+	}
+	for _, value := range b {
+		if !set[value] {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Server) applyAccountDirectoryUpdate(accountID, label string, permissions []string) {
+	var permsCopy []string
+	if permissions != nil {
+		permsCopy = append([]string(nil), permissions...)
+	}
 	s.mu.Lock()
+	seen := make(map[frameSink]bool)
 	var sinks []frameSink
 	for target, meta := range s.sinkClients {
 		if meta != nil && s.connections[target] && s.sinkAccountIDs[target] == accountID {
-			sinks = append(sinks, target)
+			if !seen[target] {
+				seen[target] = true
+				sinks = append(sinks, target)
+			}
 			if label != "" {
 				meta.AccountLabel = label
 			}
 		}
 	}
-	var permsCopy []string
-	if permissions != nil {
-		permsCopy = append([]string(nil), permissions...)
+	for target, targetAccount := range s.sinkAccountIDs {
+		if targetAccount == accountID && s.connections[target] && !seen[target] {
+			seen[target] = true
+			sinks = append(sinks, target)
+		}
+	}
+	for _, session := range s.clientSessions {
+		if session.AccountID != accountID {
+			continue
+		}
+		if label != "" {
+			session.AccountLabel = label
+		}
+		if permissions != nil {
+			next := append([]string(nil), permsCopy...)
+			for target := range session.Sinks {
+				if ceiling, ok := s.sinkPermissionCeilings[target]; ok && ceiling != nil {
+					next = intersectHostPermissions(permsCopy, ceiling)
+					break
+				}
+			}
+			session.Permissions = clonePermissionList(next)
+		}
 	}
 	s.mu.Unlock()
 	for _, target := range sinks {
-		s.SetSinkPermissions(target, append([]string(nil), permsCopy...))
+		next := append([]string(nil), permissions...)
+		s.mu.Lock()
+		if ceiling, ok := s.sinkPermissionCeilings[target]; ok && ceiling != nil {
+			next = intersectHostPermissions(permissions, ceiling)
+		}
+		s.mu.Unlock()
+		s.SetSinkPermissions(target, next)
+	}
+}
+
+func (s *Server) revokeHostAuthorityForAccount(accountID string) {
+	s.mu.Lock()
+	seen := make(map[frameSink]bool)
+	var sinks []frameSink
+	for sink, targetAccount := range s.sinkAccountIDs {
+		if targetAccount == accountID && !seen[sink] {
+			seen[sink] = true
+			sinks = append(sinks, sink)
+		}
+	}
+	for sink, meta := range s.sinkClients {
+		if meta != nil && meta.AccountID == accountID && !seen[sink] {
+			seen[sink] = true
+			sinks = append(sinks, sink)
+		}
+	}
+	s.mu.Unlock()
+	for _, sink := range sinks {
+		s.revokeHostRoutesForSink(sink, "permission_denied", callerAuthorityChangedMessage)
+		s.revokeHostLinkChannelsForSink(sink, "Physical link authority or connection changed")
 	}
 }
 
@@ -365,10 +451,27 @@ func (s *Server) handleAccessUpsertExternal(ctx context.Context, sink frameSink,
 		input.HasMetadata = true
 		_ = json.Unmarshal(req.Metadata, &input.Metadata)
 	}
+	_, oldPermissions, existed := s.access.externalAccountSummary(strings.TrimSpace(req.Provider), strings.TrimSpace(req.Subject))
 	result, _, err := s.access.upsertExternalAccount(s.callerForSink(sink), input)
 	if err != nil {
 		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.account.upsert_external.request", err)
 		return
+	}
+	if entry, ok := result["account"].(map[string]any); ok {
+		if accountID, _ := entry["id"].(string); accountID != "" {
+			label, _ := entry["label"].(string)
+			permissions, _ := entry["permissions"].([]string)
+			permissionsChanged := existed && !samePermissionSet(oldPermissions, permissions)
+			s.applyAccountDirectoryUpdate(accountID, label, permissions)
+			if permissionsChanged {
+				s.revokeHostAuthorityForAccount(accountID)
+				if !accessContainsString(permissions, "workspace.write") && s.networkTunnel != nil {
+					s.networkTunnel.revokePrincipal(accountID)
+				}
+				s.broadcastServerInfoToAdmitted()
+				s.notifyConnectedClientsChanged()
+			}
+		}
 	}
 	_ = s.sendSessionMsg(ctx, sink, "access.account.upsert_external.response", map[string]any{
 		"requestId": req.RequestID, "account": result["account"],
@@ -503,10 +606,20 @@ func (s *Server) handleAccessSessionSetScope(ctx context.Context, sink frameSink
 	s.mu.Lock()
 	var targets []frameSink
 	var matchedAccounts []string
-	for target, meta := range s.sinkClients {
-		if meta != nil && s.connections[target] && meta.SessionID == req.SessionID {
+	var matchedSession *connectedClientSession
+	if session := s.clientSessions[req.SessionID]; session != nil {
+		matchedSession = session
+		matchedAccounts = append(matchedAccounts, session.AccountID)
+		for target := range session.Sinks {
 			targets = append(targets, target)
-			matchedAccounts = append(matchedAccounts, s.sinkAccountIDs[target])
+		}
+	}
+	if matchedSession == nil {
+		for target, meta := range s.sinkClients {
+			if meta != nil && s.connections[target] && meta.SessionID == req.SessionID {
+				targets = append(targets, target)
+				matchedAccounts = append(matchedAccounts, s.sinkAccountIDs[target])
+			}
 		}
 	}
 	s.mu.Unlock()
@@ -516,9 +629,12 @@ func (s *Server) handleAccessSessionSetScope(ctx context.Context, sink frameSink
 			return
 		}
 	}
-	updated := len(targets) > 0
+	updated := matchedSession != nil || len(targets) > 0
 	if updated {
 		s.mu.Lock()
+		if matchedSession != nil && s.clientSessions[req.SessionID] == matchedSession {
+			matchedSession.Scope = scope
+		}
 		if s.sinkScopes == nil {
 			s.sinkScopes = make(map[frameSink]*sessionAccessScope)
 		}
@@ -725,18 +841,25 @@ func (s *Server) adoptSinkCredential(sink frameSink, credentialID string) {
 	if s.connections[sink] {
 		s.sinkCredentialIDs[sink] = credentialID
 	}
+	var sessionID string
 	if meta := s.sinkClients[sink]; meta != nil {
 		meta.CredentialID = credentialID
 		if meta.AuthMethod == "unprotected" {
 			meta.AuthMethod = "device_key"
 		}
+		for target := range meta.Sinks {
+			if s.sinkCredentialIDs[target] != "" || target == sink {
+				s.sinkCredentialIDs[target] = credentialID
+			}
+			if s.sinkAuthMethods[target] == "unprotected" {
+				s.sinkAuthMethods[target] = "device_key"
+			}
+		}
+		s.rekeyClientSessionLocked(meta)
+		sessionID = meta.SessionID
 	}
 	if s.sinkAuthMethods[sink] == "unprotected" {
 		s.sinkAuthMethods[sink] = "device_key"
-	}
-	var sessionID string
-	if meta := s.sinkClients[sink]; meta != nil {
-		sessionID = meta.SessionID
 	}
 	s.mu.Unlock()
 	if sessionID != "" && s.networkTunnel != nil {
@@ -746,53 +869,18 @@ func (s *Server) adoptSinkCredential(sink frameSink, credentialID string) {
 }
 
 func (s *Server) evictAccessSessions(exceptSink frameSink, closeReason string, filter func(authMethod, transport, accountID, credentialID, sessionID string) bool) int {
-	s.mu.Lock()
-	var targets []frameSink
-	var revokedSessionIDs []string
-	for sink, admitted := range s.connections {
-		if !admitted || (exceptSink != nil && sink == exceptSink) {
-			continue
+	return s.evictClientSessionsMatching(exceptSink, closeReason, func(session *connectedClientSession) bool {
+		if session.AuthMethod == "local_credential" || session.AuthMethod == "agent_credential" {
+			return false
 		}
-		authMethod := s.sinkAuthMethods[sink]
-		if authMethod == "local_credential" || authMethod == "agent_credential" {
-			continue
-		}
-		sessionID := ""
-		if meta := s.sinkClients[sink]; meta != nil {
-			sessionID = meta.SessionID
-		}
-		if !filter(authMethod, s.sinkTransports[sink], s.sinkAccountIDs[sink], s.sinkCredentialIDs[sink], sessionID) {
-			continue
-		}
-		targets = append(targets, sink)
-		if sessionID != "" {
-			revokedSessionIDs = append(revokedSessionIDs, sessionID)
-		}
-		delete(s.connections, sink)
-		delete(s.sinkClients, sink)
-		delete(s.clientSubscriptions, sink)
-		delete(s.accessSubscriptions, sink)
-		delete(s.sinkScopes, sink)
-		delete(s.sinkPermissions, sink)
-		delete(s.sinkAuthMethods, sink)
-		delete(s.sinkAgentIDs, sink)
-		delete(s.sinkAccountIDs, sink)
-		delete(s.sinkCredentialIDs, sink)
-		delete(s.sinkProvenDevices, sink)
-		delete(s.timelineViews, sink)
-		delete(s.connectionPresence, sink)
-	}
-	s.mu.Unlock()
-	if s.networkTunnel != nil {
-		for _, sessionID := range revokedSessionIDs {
-			s.networkTunnel.revokeSession(sessionID)
-		}
-	}
-	for _, sink := range targets {
-		s.relayAuthForget(sink)
-		go func(sk frameSink) { _ = sk.Close(wsCloseAuthFailed, closeReason) }(sink)
-	}
-	return len(targets)
+		return filter(
+			session.AuthMethod,
+			s.sessionCurrentTransportLocked(session),
+			session.AccountID,
+			session.CredentialID,
+			session.SessionID,
+		)
+	})
 }
 
 func (s *Server) evictAccessSessionsByAccount(accountID string) int {

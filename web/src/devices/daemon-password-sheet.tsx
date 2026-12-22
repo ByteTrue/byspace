@@ -11,13 +11,16 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { Alert, AlertDescription } from "@/ui/alert";
+import { RelayLatchWarning } from "./relay-latch-warning";
 import { Button } from "@/ui/button";
 import { Field, FieldError, FieldLabel } from "@/ui/field";
 import { Input } from "@/ui/input";
 import { Spinner } from "@/ui/spinner";
 import { useToast } from "@/contexts/toast-context";
 import { DaemonRpcError } from "@/daemon/daemon-connection";
-import { useHosts, useHostMutations, useHostRuntimeConnection } from "@/runtime/host-runtime";
+import { useHostRuntimeConnection } from "@/runtime/host-runtime";
+import * as HostRuntime from "@/runtime/host-runtime";
+import type { HostProfile } from "@/types/host-connection";
 import { useSessionStore } from "@/stores/session-store";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import {
@@ -29,6 +32,24 @@ import {
   type DaemonPasswordFormStep,
   type DaemonPasswordOperation,
 } from "./daemon-password-form-model";
+
+function readOptionalHosts(): HostProfile[] {
+  const source = HostRuntime as unknown as { useHosts?: () => HostProfile[] };
+  return source.useHosts ? source.useHosts() : [];
+}
+
+function readOptionalSetHostPassword():
+  | ((serverId: string, password: string | null) => Promise<void>)
+  | null {
+  const source = HostRuntime as unknown as {
+    useHostMutations?: () => {
+      setHostPassword?: (serverId: string, password: string | null) => Promise<void>;
+    };
+  };
+  if (!source.useHostMutations) return null;
+  const mutations = source.useHostMutations();
+  return mutations?.setHostPassword ?? null;
+}
 
 function translateFieldError(
   code: DaemonPasswordFieldErrorCode | null,
@@ -98,6 +119,9 @@ function resolvePrimaryButtonLabel(
   submitting: boolean,
   t: TFunction,
 ): string {
+  if (step === "disableAccessControl") {
+    return submitting ? t("devices.access.disabling") : t("devices.access.disableConfirm");
+  }
   if (step === "set") {
     return submitting ? t("devices.password.setting") : t("devices.password.setAction");
   }
@@ -105,6 +129,44 @@ function resolvePrimaryButtonLabel(
     return submitting ? t("devices.password.saving") : t("devices.password.saveAction");
   }
   return submitting ? t("devices.password.removing") : t("devices.password.removeAction");
+}
+
+// On a host with accounts, a password comes with access control, which outlives its removal.
+function removeWarningKey(hasAccounts: boolean) {
+  return hasAccounts
+    ? "devices.password.removeWarningKeepsAccessControl"
+    : "devices.password.removeWarning";
+}
+
+function stepBannerKey(input: { step: DaemonPasswordFormStep; hasAccounts: boolean }): string {
+  if (input.step === "disableAccessControl") return "devices.access.disableRemovePasswordMessage";
+  if (input.step === "remove") return removeWarningKey(input.hasAccounts);
+  if (input.step === "change") return "devices.password.changeInfo";
+  return input.hasAccounts ? "devices.password.setInfoAccessControl" : "devices.password.setInfo";
+}
+
+function DaemonPasswordStepBanner({
+  serverId,
+  step,
+  hasAccounts,
+}: {
+  serverId: string;
+  step: DaemonPasswordFormStep;
+  hasAccounts: boolean;
+}) {
+  const { t } = useTranslation();
+  const removing = removesPassword(step);
+  return (
+    <>
+      <Alert
+        variant={removing ? "destructive" : "default"}
+        data-testid={removing ? "daemon-password-remove-warning" : "daemon-password-info"}
+      >
+        <AlertDescription>{t(stepBannerKey({ step, hasAccounts }))}</AlertDescription>
+      </Alert>
+      {step === "set" && hasAccounts ? <RelayLatchWarning serverId={serverId} /> : null}
+    </>
+  );
 }
 
 interface PasswordInputFieldProps {
@@ -168,9 +230,20 @@ function PasswordInputField(props: PasswordInputFieldProps) {
   );
 }
 
+export interface DaemonPasswordServerInfo {
+  features?: {
+    daemonAccounts?: boolean;
+    daemonPasswordManagement?: boolean;
+  };
+  localCredentialAuth?: boolean;
+  passwordConfigured?: boolean;
+  passwordManagedByEnv?: boolean;
+}
+
 export interface DaemonPasswordFormContentProps {
   serverId: string;
   operation: DaemonPasswordOperation;
+  serverInfo?: DaemonPasswordServerInfo | null;
   model?: DaemonPasswordFormModel;
   onCancel: () => void;
   onCompleted: () => void;
@@ -179,6 +252,7 @@ export interface DaemonPasswordFormContentProps {
 export function DaemonPasswordFormContent({
   serverId,
   operation,
+  serverInfo: serverInfoOverride,
   model: externalModel,
   onCancel,
   onCompleted,
@@ -186,14 +260,16 @@ export function DaemonPasswordFormContent({
   const { t } = useTranslation();
   const toast = useToast();
   const connection = useHostRuntimeConnection(serverId);
-  const hosts = useHosts();
-  const { setHostPassword } = useHostMutations();
-  const serverInfo = useSessionStore((state) => state.sessions[serverId]?.serverInfo ?? null);
+  const hosts = readOptionalHosts();
+  const setHostPassword = readOptionalSetHostPassword();
+  const storedServerInfo = useSessionStore((state) => state.sessions[serverId]?.serverInfo ?? null);
+  const serverInfo = serverInfoOverride ?? storedServerInfo;
   const host = useMemo(
     () => hosts.find((item) => item.serverId === serverId) ?? null,
     [hosts, serverId],
   );
   const isLocalCredential = serverInfo?.localCredentialAuth === true;
+  const hasAccounts = serverInfo?.features?.daemonAccounts === true;
 
   const [internalModel] = useState(() =>
     openDaemonPasswordForm({ mode: operation.mode, isLocalCredential }),
@@ -211,7 +287,7 @@ export function DaemonPasswordFormContent({
       ) {
         return;
       }
-      await setHostPassword(serverId, nextPassword);
+      if (setHostPassword) await setHostPassword(serverId, nextPassword);
     },
     [host?.connections, serverId, serverInfo?.localCredentialAuth, setHostPassword],
   );
@@ -225,15 +301,39 @@ export function DaemonPasswordFormContent({
         model.finishSubmitError({ message: t("workspace.terminal.hostDisconnected") });
         return;
       }
-      try {
+      let disconnectedSessionCount = 0;
+      const changeOnHost = async () => {
         const result = await connection.setDaemonPassword(payload);
-        try {
-          await syncProfilePasswordIfNeeded(payload.password);
-        } catch (error) {
-          toast.error(extractRpcError(error, t("common.errors.unableToSave")).message);
+        disconnectedSessionCount = result.disconnectedSessionCount;
+      };
+      // Saving it reconnects the host and retires the connection, so it is the last step.
+      const saveOnThisDevice = () => syncProfilePasswordIfNeeded(payload.password);
+      try {
+        if (operation.mode !== "disableAccessControl") {
+          await changeOnHost();
+          try {
+            await saveOnThisDevice();
+          } catch (error) {
+            toast.error(extractRpcError(error, t("common.errors.unableToSave")).message);
+          }
+        } else {
+          const outcome = await operation.disableAccessControl({
+            remove: changeOnHost,
+            forget: saveOnThisDevice,
+          });
+          if (outcome.status === "busy") {
+            model.finishSubmitError({ message: t("devices.access.changeError") });
+            return;
+          }
+          if (outcome.status === "incomplete") {
+            // Forgetting the password reconnects, which drops this form, so say it outside.
+            toast.error(extractRpcError(outcome.error, t("common.errors.unableToSave")).message);
+            onCompleted();
+            return;
+          }
         }
         model.finishSubmitSuccess();
-        toast.show(formatSuccessToast(action, result.disconnectedSessionCount, t), {
+        toast.show(formatSuccessToast(action, disconnectedSessionCount, t), {
           variant: "success",
         });
         onCompleted();
@@ -241,7 +341,7 @@ export function DaemonPasswordFormContent({
         model.finishSubmitError(extractRpcError(error, t("common.errors.unableToSave")));
       }
     },
-    [connection, model, onCompleted, syncProfilePasswordIfNeeded, t, toast],
+    [connection, model, onCompleted, operation, syncProfilePasswordIfNeeded, t, toast],
   );
 
   const handleSubmit = useCallback(() => {
@@ -263,7 +363,7 @@ export function DaemonPasswordFormContent({
     void (async () => {
       const confirmed = await confirmDialog({
         title: t("devices.password.removeTitle"),
-        message: t("devices.password.removeWarning"),
+        message: t(removeWarningKey(hasAccounts)),
         confirmLabel: t("devices.password.removeAction"),
         cancelLabel: t("common.actions.cancel"),
         destructive: true,
@@ -274,27 +374,14 @@ export function DaemonPasswordFormContent({
       if (!attempt.valid) return;
       await executeMutation("remove", attempt.payload);
     })();
-  }, [executeMutation, model, state.isLocalCredential, state.submitting, t]);
+  }, [executeMutation, hasAccounts, model, state.isLocalCredential, state.submitting, t]);
 
   const removing = removesPassword(state.step);
   const showCurrentPassword = (state.step === "change" || removing) && !state.isLocalCredential;
   const primaryLabel = resolvePrimaryButtonLabel(state.step, state.submitting, t);
-  let bannerDescription = t("devices.password.setInfo");
-  let bannerTestID = "daemon-password-info";
-  let bannerVariant: "info" | "warning" = "info";
-  if (removing) {
-    bannerDescription = t("devices.password.removeWarning");
-    bannerTestID = "daemon-password-remove-warning";
-    bannerVariant = "warning";
-  } else if (state.step === "change") {
-    bannerDescription = t("devices.password.changeInfo");
-  }
-
   return (
     <div className="flex flex-col gap-4" data-testid={`daemon-password-form-${state.step}`}>
-      <Alert variant={bannerVariant === "warning" ? "destructive" : "default"}>
-        <AlertDescription data-testid={bannerTestID}>{bannerDescription}</AlertDescription>
-      </Alert>
+      <DaemonPasswordStepBanner serverId={serverId} step={state.step} hasAccounts={hasAccounts} />
 
       {showCurrentPassword ? (
         <PasswordInputField
@@ -392,6 +479,7 @@ export interface DaemonPasswordSheetProps {
   serverId: string;
   visible: boolean;
   operation: DaemonPasswordOperation;
+  serverInfo?: DaemonPasswordServerInfo | null;
   onClose: () => void;
 }
 
@@ -399,6 +487,7 @@ export function DaemonPasswordSheet({
   serverId,
   visible,
   operation,
+  serverInfo,
   onClose,
 }: DaemonPasswordSheetProps) {
   if (!visible) return null;
@@ -407,6 +496,7 @@ export function DaemonPasswordSheet({
       key={`${serverId}:${operation.mode}`}
       serverId={serverId}
       operation={operation}
+      serverInfo={serverInfo}
       onClose={onClose}
     />
   );
@@ -415,12 +505,14 @@ export function DaemonPasswordSheet({
 function DaemonPasswordSheetOpen({
   serverId,
   operation,
+  serverInfo,
   onClose,
 }: Omit<DaemonPasswordSheetProps, "visible">) {
   const { t } = useTranslation();
-  const isLocalCredential = useSessionStore(
+  const storedLocalCredential = useSessionStore(
     (state) => state.sessions[serverId]?.serverInfo?.localCredentialAuth === true,
   );
+  const isLocalCredential = serverInfo?.localCredentialAuth ?? storedLocalCredential;
   const [model] = useState(() =>
     openDaemonPasswordForm({ mode: operation.mode, isLocalCredential }),
   );
@@ -432,6 +524,9 @@ function DaemonPasswordSheetOpen({
   }, [onClose, state.submitting]);
 
   const header = useMemo<SheetHeader>(() => {
+    if (state.step === "disableAccessControl") {
+      return { title: t("devices.access.disableTitle") };
+    }
     if (state.step === "remove") {
       return {
         title: t("devices.password.removeTitle"),
@@ -458,6 +553,7 @@ function DaemonPasswordSheetOpen({
       <DaemonPasswordFormContent
         serverId={serverId}
         operation={operation}
+        serverInfo={serverInfo}
         model={model}
         onCancel={handleClose}
         onCompleted={onClose}

@@ -304,6 +304,9 @@ type Server struct {
 	// agent request in the Running bucket until the agent record lands or the grace window expires.
 	pendingInitialAgentDeadlines map[string]time.Time
 	connections                  map[frameSink]bool
+	// mcpCaptureSinks are temporary tool-executor sinks that receive broadcasts while a tool call
+	// runs. They are not admitted client sessions and carry no presence/client metadata.
+	mcpCaptureSinks map[frameSink]struct{}
 	// timelineViews holds each socket's viewed-agent set from
 	// agent.timeline.set_subscription.request. It scopes agent_stream to the chats a
 	// client is actually showing; without it every socket receives every agent's tokens.
@@ -389,13 +392,21 @@ type Server struct {
 	passwords *daemonPasswordStore
 	// sinkClients holds the admitted client session metadata shown in Devices.
 	sinkClients map[frameSink]*connectedClientSession
+	// clientSessions holds live and reconnect-grace sessions by session ID and session key.
+	clientSessions         map[string]*connectedClientSession
+	clientSessionsByKey    map[clientSessionKey]*connectedClientSession
+	clientDisconnectTimers map[string]*time.Timer
 	// clientSubscriptions maps observing sockets to their daemon.clients.changed subscription.
 	clientSubscriptions map[frameSink]daemonClientsSubscription
 	// sinkTransports and sinkRemoteIPs describe how an admitted socket reached the daemon.
 	sinkTransports     map[frameSink]string
 	sinkRemoteIPs      map[frameSink]string
 	sinkLocalEndpoints map[frameSink]string
+	sinkUserAgents     map[frameSink]string
 	sinkProducers      map[frameSink]producerIdentity
+	sinkSourceIDs      map[frameSink]string
+	// sinkPermissionCeilings preserves the hello sessionPermissions ceiling across account updates.
+	sinkPermissionCeilings map[frameSink][]string
 	// listeners owns extra TCP listeners (Tailscale among them) when the daemon process attaches it.
 	listeners           *daemon.DaemonListeners
 	getTailscaleNetwork func() daemon.TailscaleNetwork
@@ -415,6 +426,10 @@ type Server struct {
 	hostsSubscriptions          map[frameSink]string
 	hostLinkChannels            map[string]*hostLinkChannel
 	hostRoutes                  map[string]*serverHostRoute
+	hostLinkFlowMu              sync.Mutex
+	hostLinkFlowBytes           map[frameSink]int64
+	hostLinkOutputMu            sync.Mutex
+	hostLinkOutputBytes         map[frameSink]int64
 	sinkRouted                  map[frameSink]bool
 	sinkServesHostLink          map[frameSink]bool
 	networkTunnel               *networkTunnelService
@@ -623,10 +638,14 @@ func New(opts Options) (*Server, error) {
 		diffSubs:                    make(map[string]diffSubscription),
 		connections:                 make(map[frameSink]bool),
 		sinkClients:                 make(map[frameSink]*connectedClientSession),
+		clientSessions:              make(map[string]*connectedClientSession),
+		clientSessionsByKey:         make(map[clientSessionKey]*connectedClientSession),
+		clientDisconnectTimers:      make(map[string]*time.Timer),
 		clientSubscriptions:         make(map[frameSink]daemonClientsSubscription),
 		sinkTransports:              make(map[frameSink]string),
 		sinkRemoteIPs:               make(map[frameSink]string),
 		sinkLocalEndpoints:          make(map[frameSink]string),
+		sinkUserAgents:              make(map[frameSink]string),
 		getTailscaleNetwork:         opts.GetTailscaleNetwork,
 		ownerSinks:                  make(map[frameSink]bool),
 		accessSubscriptions:         make(map[frameSink]string),
@@ -634,6 +653,7 @@ func New(opts Options) (*Server, error) {
 		sinkAccountIDs:              make(map[frameSink]string),
 		sinkCredentialIDs:           make(map[frameSink]string),
 		sinkProvenDevices:           make(map[frameSink]provenDeviceIdentity),
+		sinkSourceIDs:               make(map[frameSink]string),
 		pendingChallenges:           make(map[frameSink]*pendingHelloChallenge),
 		mcpStatusSubscriptions:      make(map[frameSink]mcpWSSubscription),
 		mcpAccessSubscriptions:      make(map[frameSink]mcpWSSubscription),
@@ -783,6 +803,10 @@ func (s *Server) Close() error {
 	s.diffEngine.Close()
 	s.mu.Lock()
 	s.closing = true
+	for id, timer := range s.clientDisconnectTimers {
+		timer.Stop()
+		delete(s.clientDisconnectTimers, id)
+	}
 	agents := make([]*managedPi, 0, len(s.agents))
 	for _, a := range s.agents {
 		agents = append(agents, a)
@@ -998,6 +1022,7 @@ func (s *Server) handleDirectWS(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(64 * 1024 * 1024)
 
 	sink := &wsSink{ws: ws}
+	s.setSinkUserAgent(sink, r.UserAgent())
 	if IsOwnerRequest(r) {
 		s.markOwnerSink(sink)
 		s.setSinkTransport(sink, "local_ipc", "", "")
@@ -1289,12 +1314,15 @@ func (s *Server) serveSessionOnSinkGreeted(
 		delete(s.sinkPermissions, sink)
 		delete(s.sinkAgentIDs, sink)
 		delete(s.sinkAuthMethods, sink)
-		delete(s.sinkClients, sink)
+		s.detachClientSinkLocked(sink)
 		delete(s.clientSubscriptions, sink)
 		delete(s.sinkTransports, sink)
 		delete(s.sinkRemoteIPs, sink)
 		delete(s.sinkLocalEndpoints, sink)
+		delete(s.sinkUserAgents, sink)
 		delete(s.sinkProducers, sink)
+		delete(s.sinkSourceIDs, sink)
+		delete(s.sinkPermissionCeilings, sink)
 		delete(s.ownerSinks, sink)
 		delete(s.accessSubscriptions, sink)
 		delete(s.sinkScopes, sink)
@@ -1379,9 +1407,11 @@ func (s *Server) serveSessionOnSinkGreeted(
 func (s *Server) handleBinaryFrame(ctx context.Context, sink frameSink, raw []byte) {
 	if len(raw) > 0 && raw[0] == hostRouteOpcode {
 		routeID, payload, ok := decodeHostRouteFrame(raw)
-		if ok {
-			s.handleHostRouteBinaryFrame(ctx, sink, routeID, payload)
+		if !ok {
+			_ = sink.Close(websocket.StatusPolicyViolation, "Invalid host routing frame")
+			return
 		}
+		s.handleHostRouteBinaryFrame(ctx, sink, routeID, payload)
 		return
 	}
 	// A relay socket must complete authentication before it may move a single binary byte.
@@ -1582,6 +1612,20 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	// reached the handler. Local connections hold everything, which is what keeps the app
 	// working unchanged.
 	if !s.authorizationForSink(sink).AllowsInbound(base.Type) {
+		if base.Type == "network.tunnel.create_ticket.request" {
+			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+				"requestId": base.RequestID, "requestType": base.Type,
+				"error": "Session is not authorized for " + base.Type, "code": "access_denied",
+			})
+			return
+		}
+		if strings.HasPrefix(base.Type, "hosts.") {
+			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+				"requestId": base.RequestID, "requestType": base.Type,
+				"error": "Session is not authorized for " + base.Type, "code": "permission_denied",
+			})
+			return
+		}
 		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
 			"status":    "error",
 			"error":     "Permission denied for " + base.Type,
@@ -2505,8 +2549,36 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 			// CheckoutSource names a change request to check out.
 			CheckoutSource *sourceCheckoutSource `json:"checkoutSource"`
 		} `json:"source"`
+		Title      *string        `json:"title"`
+		Metadata   map[string]any `json:"metadata"`
+		Background *bool          `json:"background"`
 	}
 	_ = json.Unmarshal(raw, &req)
+	var title *string
+	if req.Title != nil {
+		trimmed := strings.TrimSpace(*req.Title)
+		if trimmed == "" {
+			_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
+				"requestId": req.RequestID, "workspace": nil, "setupTerminalId": nil,
+				"error": "title cannot be empty",
+			})
+			return
+		}
+		title = &trimmed
+	}
+	var initialMetadata map[string]any
+	if req.Metadata != nil {
+		parsed, metadataErr := mcpWorkspaceMetadataPatch(req.Metadata)
+		if metadataErr != nil {
+			_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
+				"requestId": req.RequestID, "workspace": nil, "setupTerminalId": nil,
+				"error": metadataErr.Error(),
+			})
+			return
+		}
+		initialMetadata = mcpApplyMetadataPatch(nil, parsed)
+	}
+	background := req.Background != nil && *req.Background
 
 	// A worktree source resolves its cwd from the request or from the project it names.
 	if strings.TrimSpace(req.Source.Kind) == "worktree" {
@@ -2527,7 +2599,7 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 		}
 		s.handleWorkspaceCreateFromWorktree(ctx, sink, req.RequestID, projectRoot, req.Source.ProjectID, worktreeSourceIntentInput(req.Source.Action, req.Source.RefName,
 			req.Source.BaseBranch, req.Source.BranchName, req.Source.WorktreeSlug,
-			req.Source.CheckoutSource), req.FirstAgentContext)
+			req.Source.CheckoutSource), req.FirstAgentContext, title, initialMetadata, background)
 		return
 	}
 
@@ -2560,6 +2632,24 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 		return
 	}
 	s.adoptWorktreePlacement(ctx, &ws)
+	if title != nil {
+		ws.Title = title
+	}
+	if initialMetadata != nil {
+		ws.Metadata = initialMetadata
+	}
+	if background {
+		ws.Background = true
+	}
+	if title != nil || initialMetadata != nil || background {
+		if upsertErr := s.store.UpsertWorkspace(ws); upsertErr != nil {
+			_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
+				"requestId": req.RequestID, "workspace": nil, "setupTerminalId": nil,
+				"error": upsertErr.Error(),
+			})
+			return
+		}
+	}
 	// Setup only runs for worktrees BySpace creates (a fresh checkout has no node_modules —
 	// see the worktree create paths). A directory the user points at is already set up, and
 	// re-running `worktree.setup` there would e.g. wipe node_modules; the Setup panel's run
@@ -4809,12 +4899,18 @@ func (s *Server) broadcastSessionMsg(msgType string, payload any) {
 	}
 
 	s.mu.Lock()
-	sinks := make([]frameSink, 0, len(s.connections))
+	sinks := make([]frameSink, 0, len(s.connections)+len(s.mcpCaptureSinks))
 	for sink, handshaked := range s.connections {
 		if !handshaked {
 			continue
 		}
 		if agentID != "" && !s.timelineViews[sink][agentID] {
+			continue
+		}
+		sinks = append(sinks, sink)
+	}
+	for sink := range s.mcpCaptureSinks {
+		if _, already := s.connections[sink]; already {
 			continue
 		}
 		sinks = append(sinks, sink)
@@ -5093,6 +5189,11 @@ func deriveWorkspaceDescriptorName(ws store.WorkspaceRecord, projectDisplayName,
 }
 
 func deriveWorkspaceDescriptorNameWithMissing(ws store.WorkspaceRecord, projectDisplayName, projectKind, workspaceKind string, checkoutMissing bool) string {
+	if ws.Title != nil {
+		if title := strings.TrimSpace(*ws.Title); title != "" {
+			return title
+		}
+	}
 	if isHomeWorkspaceRecord(ws) {
 		return store.HomeWorkspaceTitle
 	}
@@ -5754,6 +5855,11 @@ func (s *Server) broadcastDirectoryUpdate(msgType string, build func(includeSequ
 			continue
 		}
 		plain = append(plain, sink)
+	}
+	for sink := range s.mcpCaptureSinks {
+		if _, connected := s.connections[sink]; !connected {
+			plain = append(plain, sink)
+		}
 	}
 	s.mu.Unlock()
 

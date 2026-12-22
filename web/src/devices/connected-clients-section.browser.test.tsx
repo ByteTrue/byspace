@@ -143,3 +143,82 @@ it("shows password status and opens set or change mode from the row", async () =
   await expect.element(envRow).toHaveTextContent("Set by environment");
   await expect.element(envRow).toBeDisabled();
 });
+
+it("expands a connected client to show account, device, app, connection, IP, auth, and permissions", async () => {
+  await i18n.changeLanguage("en");
+  render(
+    <ConnectedClientsCard
+      state={{
+        status: "ready",
+        sessions: [
+          session({
+            sessionId: "sess_phone",
+            clientType: "mobile",
+            transport: "relay",
+            name: "Work phone",
+            accountLabel: "Alex",
+            appKind: "mobile",
+            platform: "ios",
+            osName: "iOS",
+            osVersion: "18.3",
+            deviceModel: "iPhone",
+            appVersion: "0.37.1",
+            remoteIp: "198.51.100.4",
+            ipSource: "direct",
+            authMethod: "device_key",
+            permissions: ["daemon.read", "workspace.read"],
+          }),
+        ],
+      }}
+    />,
+  );
+  const row = page.getByTestId("devices-client-sess_phone");
+  await expect.element(row).toHaveTextContent("Read-only");
+  await row.click();
+  await expect
+    .element(page.getByTestId("devices-client-account-sess_phone"))
+    .toHaveTextContent("Alex");
+  await expect
+    .element(page.getByTestId("devices-client-device-sess_phone"))
+    .toHaveTextContent("iPhone · iOS 18.3");
+  await expect
+    .element(page.getByTestId("devices-client-app-sess_phone"))
+    .toHaveTextContent("Mobile 0.37.1");
+  await expect
+    .element(page.getByTestId("devices-client-connection-sess_phone"))
+    .toHaveTextContent("Relay");
+  await expect
+    .element(page.getByTestId("devices-client-ip-sess_phone"))
+    .toHaveTextContent("198.51.100.4");
+  await expect
+    .element(page.getByTestId("devices-client-auth-sess_phone"))
+    .toHaveTextContent("Device key");
+  const permissions = page.getByTestId("devices-client-permissions-sess_phone");
+  await expect.element(permissions).toHaveTextContent("daemon.read");
+  await expect.element(permissions).toHaveTextContent("workspace.read");
+});
+
+it("renders a session with no sockets as reconnecting instead of showing a scope pill", async () => {
+  await i18n.changeLanguage("en");
+  render(
+    <ConnectedClientsCard
+      state={{
+        status: "ready",
+        sessions: [
+          session({
+            sessionId: "sess_reconnecting",
+            name: "Phone",
+            clientType: "mobile",
+            socketCount: 0,
+          }),
+        ],
+      }}
+    />,
+  );
+  const row = page.getByTestId("devices-client-sess_reconnecting");
+  await expect.element(row).toHaveTextContent("Reconnecting");
+  await expect
+    .element(page.getByTestId("devices-client-reconnecting-sess_reconnecting"))
+    .toBeVisible();
+  await expect.element(row).not.toHaveTextContent("Full access");
+});
