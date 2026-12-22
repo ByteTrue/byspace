@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 )
 
@@ -56,7 +55,7 @@ func newOpenCodeV2SessionWithContext(cfg LaunchConfig, baseURL, password string,
 		return s, nil
 	}
 	body, _ := json.Marshal(map[string]any{"location": map[string]any{"directory": cfg.Cwd}})
-	endpoint := s.baseURL + "/api/session?directory=" + url.QueryEscape(cfg.Cwd)
+	endpoint := s.baseURL + "/api/session"
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, err

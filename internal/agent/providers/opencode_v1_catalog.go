@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 
@@ -42,7 +41,7 @@ type openCodeV1Agent struct {
 }
 
 func readOpenCodeV1Catalog(ctx context.Context, client *http.Client, serverURL, cwd string) (ProviderCatalog, error) {
-	location := "?directory=" + url.QueryEscape(cwd)
+	location := openCodeLocationQuery(1, cwd)
 	var providers openCodeV1Providers
 	if err := fetchOpenCodeV2Catalog(ctx, client, serverURL+"/provider"+location, &providers); err != nil {
 		return ProviderCatalog{}, err

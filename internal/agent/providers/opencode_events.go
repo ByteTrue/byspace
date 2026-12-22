@@ -702,7 +702,7 @@ func (s *OpenCodeSession) dispatchOpenCodePrompt(ctx context.Context, message st
 		}
 	}
 	payload, _ := json.Marshal(body)
-	endpoint += "?directory=" + url.QueryEscape(cwd)
+	endpoint += openCodeSessionQuery(s.version, cwd)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return err
@@ -832,7 +832,7 @@ func (s *OpenCodeSession) replayOpenCodeHistory(ctx context.Context, sessionID s
 		endpoint = s.baseURL + "/api/session/" + url.PathEscape(sessionID) + "/message"
 	}
 	s.mu.Unlock()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"?directory="+url.QueryEscape(cwd), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+openCodeSessionQuery(s.version, cwd), nil)
 	if err != nil {
 		return false, err
 	}
@@ -955,12 +955,12 @@ func (s *OpenCodeSession) configureV2(ctx context.Context) error {
 			config["headers"] = server.Headers
 			config["oauth"] = false
 		}
-		if err := s.putOpenCodeV2(ctx, "/api/experimental/mcp/"+url.PathEscape(name)+"?directory="+url.QueryEscape(s.cwd), map[string]any{"config": config}); err != nil {
+		if err := s.putOpenCodeV2(ctx, "/api/experimental/mcp/"+url.PathEscape(name)+openCodeV2LocationQuery(s.cwd), map[string]any{"config": config}); err != nil {
 			return err
 		}
 	}
 	if strings.TrimSpace(s.systemPrompt) != "" {
-		return s.putOpenCodeV2(ctx, "/api/session/"+url.PathEscape(s.sessionID)+"/instructions/byspace", map[string]any{"value": s.systemPrompt})
+		return s.putOpenCodeV2(ctx, "/api/experimental/session/"+url.PathEscape(s.sessionID)+"/instructions/entries/"+openCodeInstructionsEntryKey, map[string]any{"value": s.systemPrompt})
 	}
 	return nil
 }
@@ -1147,7 +1147,7 @@ func (s *OpenCodeSession) respondToOpenCodePermissionContext(ctx context.Context
 	if body != nil {
 		payload, _ = json.Marshal(body)
 	}
-	endpoint := s.baseURL + prefix + url.PathEscape(sid) + "/" + operation + "?directory=" + url.QueryEscape(cwd)
+	endpoint := s.baseURL + prefix + url.PathEscape(sid) + "/" + operation + openCodeSessionQuery(s.version, cwd)
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return err

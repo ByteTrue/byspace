@@ -5,7 +5,8 @@ package providers
 import (
 	"context"
 	"os"
-	"os/exec"
+
+	"github.com/ByteTrue/byspace/internal/proc"
 )
 
 func startOpenCodeProcess(ctx context.Context, command string, args []string, dir string, env []string) (*openCodeProcess, error) {
@@ -14,9 +15,9 @@ func startOpenCodeProcess(ctx context.Context, command string, args []string, di
 		return nil, err
 	}
 	defer output.Close()
-	cmd := exec.CommandContext(ctx, command, args...)
+	cmd := proc.CommandContext(ctx, command, args...)
 	cmd.Dir, cmd.Env, cmd.Stdout = dir, env, output
-	ownProcessGroup(cmd)
+	cmd.SysProcAttr = proc.OwnProcessGroup(cmd.SysProcAttr)
 	if err := cmd.Start(); err != nil {
 		_ = stdout.Close()
 		return nil, err

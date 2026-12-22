@@ -41,8 +41,8 @@ func (s *Server) recordForRead(agentID string) (*store.AgentRecord, error) {
 // historyOnDisk reads what a collected agent left in its session file. Only Pi writes a transcript
 // a read can parse without a process; another provider, and a session file that cannot be read,
 // has no history to serve.
-func historyOnDisk(rec store.AgentRecord) ([]pi.TimelineEntry, bool) {
-	if !recordIsPiBacked(rec) {
+func (s *Server) historyOnDisk(rec store.AgentRecord) ([]pi.TimelineEntry, bool) {
+	if !s.recordIsPiBacked(rec) {
 		return nil, false
 	}
 	handle := nativeSessionHandle(rec)
@@ -145,7 +145,7 @@ func (s *Server) historyForRead(agentID string) (historyRead, error) {
 		rows := visibleTimelineEntries(mp.session.Timeline())
 		return historyRead{record: mp.recordSnapshot(), rows: rows, nextSeq: mp.session.StreamSeq() + 1, readable: true}, nil
 	}
-	rows, ok := historyOnDisk(*collected)
+	rows, ok := s.historyOnDisk(*collected)
 	if ok {
 		rows = visibleTimelineEntries(rows)
 	}

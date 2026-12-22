@@ -497,8 +497,8 @@ func TestOpenCodeCommandsFromServer(t *testing.T) {
 				t.Errorf("directory = %q", got)
 			}
 		case "/skill":
-			if got := r.URL.Query().Get("location[directory]"); got != "/repo" {
-				t.Errorf("skill directory = %q", got)
+			if got := r.URL.Query().Get("directory"); got != "/repo" || r.URL.Query().Get("location[directory]") != "" {
+				t.Errorf("skill directory = %q (raw %q)", got, r.URL.RawQuery)
 			}
 		default:
 			t.Errorf("path = %s", r.URL.Path)

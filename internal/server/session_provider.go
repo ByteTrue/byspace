@@ -17,26 +17,21 @@ import (
 // sessionProvider selects a configured client without probing or inventing a command.
 // Optional clients exist only after opt-in; a filter is not itself configuration.
 func (s *Server) sessionProvider(id string) (providers.ProviderSpec, error) {
-	cfg := s.providerConfigFor(id)
+	rawProviders, _ := s.store.LoadDaemonConfig()["providers"].(map[string]any)
+	effective := providers.EffectiveProviderConfigs(rawProviders)
+	cfg, _ := effective[id].(map[string]any)
 	if cfg["enabled"] == false {
 		return providers.ProviderSpec{}, fmt.Errorf("provider %q is disabled", id)
 	}
-	served := providers.ServedProviderIDs()
-	base, _ := cfg["extends"].(string)
-	if base != "" && base != "acp" && base != "omp" && base != "muse" && !served[base] {
-		return providers.ProviderSpec{}, fmt.Errorf("provider %q has an unknown base %q", id, base)
+	if !providers.ServedProviderIDs()[id] && cfg == nil {
+		return providers.ProviderSpec{}, fmt.Errorf("provider %q is not configured", id)
 	}
-	if !served[id] {
-		if cfg == nil {
-			return providers.ProviderSpec{}, fmt.Errorf("provider %q is not configured", id)
-		}
-		if id != "omp" && id != "muse" {
-			if base != "acp" && base != "omp" && base != "muse" && !served[base] {
-				return providers.ProviderSpec{}, fmt.Errorf("provider %q has an unknown base %q", id, base)
-			}
-		}
+	entry, _ := rawProviders[id].(map[string]any)
+	spec, err := providers.ResolveConfiguredProviderSpec(id, entry, rawProviders)
+	if err != nil {
+		return spec, err
 	}
-	spec, argv, err := providers.ProviderSpecForLaunch(id, cfg)
+	_, argv, err := providers.ProviderSpecForLaunch(id, cfg)
 	if err != nil {
 		return spec, err
 	}

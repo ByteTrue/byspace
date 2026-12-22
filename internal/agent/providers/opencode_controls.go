@@ -22,12 +22,13 @@ type openCodeSessionInfo struct {
 }
 
 func (s *OpenCodeSession) readControl(ctx context.Context, path string, out any) error {
-	location := "?directory=" + url.QueryEscape(s.cwd)
-	if strings.HasPrefix(path, "/api/model") || path == "/api/agent" {
-		location = "?location%5Bdirectory%5D=" + url.QueryEscape(s.cwd)
-	}
-	if strings.HasPrefix(path, "/api/session/") {
-		location = ""
+	location := ""
+	switch {
+	case strings.HasPrefix(path, "/api/session/"):
+	case strings.HasPrefix(path, "/api/"):
+		location = openCodeV2LocationQuery(s.cwd)
+	default:
+		location = openCodeLocationQuery(1, s.cwd)
 	}
 	return fetchOpenCodeV2Catalog(ctx, s.httpClient, s.baseURL+path+location, out)
 }

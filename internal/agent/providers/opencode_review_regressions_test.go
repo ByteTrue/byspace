@@ -53,46 +53,95 @@ func TestOpenCodeStreamClientHasNoTotalTimeout(t *testing.T) {
 }
 
 func TestOpenCodeV2CommandsAndMCPUseCurrentAPI(t *testing.T) {
-	var mcpMethod string
-	var mcpBody map[string]any
+	var commandQuery, mcpMethod, mcpQuery, instructionPath, instructionQuery, instructionContentType string
+	var mcpBody, instructionBody map[string]any
+	const location = "location%5Bdirectory%5D=%2Frepo"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/command":
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/command":
+			commandQuery = r.URL.RawQuery
+			if commandQuery != location {
+				http.NotFound(w, r)
+				return
+			}
 			_, _ = w.Write([]byte(`{"data":[{"name":"review","description":"Review","hints":["[path]"],"source":"skill"}]}`))
-		case "/api/experimental/mcp/demo":
-			mcpMethod = r.Method
+		case "PUT /api/experimental/mcp/demo":
+			mcpMethod, mcpQuery = r.Method, r.URL.RawQuery
+			if mcpQuery != location {
+				http.NotFound(w, r)
+				return
+			}
 			_ = json.NewDecoder(r.Body).Decode(&mcpBody)
-			_, _ = w.Write([]byte(`{}`))
+			w.WriteHeader(http.StatusNoContent)
+		case "PUT /api/experimental/session/session-1/instructions/entries/" + openCodeInstructionsEntryKey:
+			instructionPath, instructionQuery = r.URL.Path, r.URL.RawQuery
+			instructionContentType = r.Header.Get("Content-Type")
+			if instructionQuery != "" {
+				http.NotFound(w, r)
+				return
+			}
+			_ = json.NewDecoder(r.Body).Decode(&instructionBody)
+			w.WriteHeader(http.StatusNoContent)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer server.Close()
 	s := newOpenCodeEventFixture()
-	s.baseURL, s.httpClient, s.version = server.URL, server.Client(), 2
+	s.baseURL, s.httpClient, s.version, s.cwd = server.URL, server.Client(), 2, "/repo"
 	commands := s.listCommandsFromServer(context.Background())
 	if len(commands) != 1 || commands[0].Name != "review" || commands[0].ArgumentHint != "[path]" || commands[0].Source != "skill" || commands[0].Kind != "skill" {
 		t.Fatalf("commands = %#v", commands)
 	}
+	if commandQuery != location {
+		t.Fatalf("command query = %q, want %q", commandQuery, location)
+	}
 	s.ownsMCP = true
 	s.mcpServers = map[string]sdk.MCPServerConfig{"demo": {Type: "stdio", Command: "demo"}}
+	s.systemPrompt = "keep it terse"
 	if err := s.configureV2(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if mcpMethod != http.MethodPut || mcpBody["location"] != nil || mcpBody["config"] == nil {
-		t.Fatalf("method=%q body=%v", mcpMethod, mcpBody)
+	if mcpMethod != http.MethodPut || mcpQuery != location || mcpBody["location"] != nil || mcpBody["config"] == nil {
+		t.Fatalf("method=%q query=%q body=%v", mcpMethod, mcpQuery, mcpBody)
+	}
+	if instructionPath != "/api/experimental/session/session-1/instructions/entries/"+openCodeInstructionsEntryKey || instructionQuery != "" || len(instructionBody) != 1 || instructionBody["value"] != "keep it terse" {
+		t.Fatalf("instructions path=%q query=%q body=%v", instructionPath, instructionQuery, instructionBody)
+	}
+	if !strings.HasPrefix(instructionContentType, "application/json") {
+		t.Fatalf("instructions content type = %q", instructionContentType)
+	}
+}
+
+func TestOpenCodeV1CommandAndSkillQueriesStayPlainDirectory(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery != "directory=%2Frepo" {
+			t.Errorf("%s raw query = %q, want v1 plain directory", r.URL.Path, r.URL.RawQuery)
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer server.Close()
+	s := newOpenCodeEventFixture()
+	s.baseURL, s.httpClient, s.version, s.cwd = server.URL, server.Client(), 1, "/repo"
+	if commands := s.listCommandsFromServer(context.Background()); len(commands) != 0 {
+		t.Fatalf("commands = %#v", commands)
 	}
 }
 
 func TestOpenCodeV2CommandsIncludeNativeSkills(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery != "location%5Bdirectory%5D=%2Frepo" {
+			t.Errorf("%s raw query = %q, want nested v2 location", r.URL.Path, r.URL.RawQuery)
+			http.NotFound(w, r)
+			return
+		}
 		switch r.URL.Path {
 		case "/api/command":
 			_, _ = w.Write([]byte(`{"data":[{"name":"review","description":"Review","source":"prompt"}]}`))
 		case "/api/skill":
-			if got := r.URL.Query().Get("location[directory]"); got != "/repo" {
-				t.Errorf("skill directory = %q", got)
-			}
 			_, _ = w.Write([]byte(`[{"name":"project-skill","description":"Project","location":"/repo/.agents/skills/project/SKILL.md"},{"name":"global-skill","description":"Global","location":"/Users/test/.agents/skills/global/SKILL.md"}]`))
 		default:
 			http.NotFound(w, r)

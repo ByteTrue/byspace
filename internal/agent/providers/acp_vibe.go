@@ -24,13 +24,13 @@ func decorateVibeModes(modes []ModeDefinition) {
 	for i := range modes {
 		switch modes[i].ID {
 		case "ask":
-			modes[i].ColorTier, modes[i].Icon = "safe", "Shield"
+			modes[i].ColorTier, modes[i].PermissionTier, modes[i].Icon = "safe", "safe", "Shield"
 		case "accept-edits":
-			modes[i].ColorTier, modes[i].Icon = "moderate", "ShieldPlus"
+			modes[i].ColorTier, modes[i].PermissionTier, modes[i].Icon = "moderate", "moderate", "ShieldPlus"
 		case "smart-approve":
-			modes[i].ColorTier, modes[i].Icon = "moderate", "ShieldCheck"
+			modes[i].ColorTier, modes[i].PermissionTier, modes[i].Icon = "moderate", "moderate", "ShieldCheck"
 		case "auto-approve":
-			modes[i].ColorTier, modes[i].Icon, modes[i].IsUnattended = "dangerous", "ShieldOff", true
+			modes[i].ColorTier, modes[i].PermissionTier, modes[i].Icon, modes[i].IsUnattended = "dangerous", "dangerous", "ShieldOff", true
 		}
 	}
 }

@@ -639,7 +639,7 @@ func (s *OpenCodeSession) ArchiveNative(ctx context.Context, archived bool) erro
 		body = map[string]any{"time": map[string]any{"archived": archivedAt}}
 	}
 	payload, _ := json.Marshal(body)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, endpoint+"?directory="+url.QueryEscape(cwd), bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, endpoint+openCodeSessionQuery(s.version, cwd), bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
@@ -917,7 +917,7 @@ func openCodeSessionCompleted(session map[string]any) bool {
 }
 
 func (s *OpenCodeSession) addOpenCodeSubagentFacts(ctx context.Context, sessionID, cwd string, descriptor *sdk.SubagentDescriptor) {
-	endpoint := s.baseURL + "/api/session/" + url.PathEscape(sessionID) + "/message?directory=" + url.QueryEscape(cwd)
+	endpoint := s.baseURL + "/api/session/" + url.PathEscape(sessionID) + "/message" + openCodeSessionQuery(2, cwd)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return
@@ -1118,7 +1118,7 @@ func (s *OpenCodeSession) handleServerExitFrom(server *OpenCodeServer, exitErr e
 func (s *OpenCodeSession) recoverOpenCodeServer(pool *OpenCodePool) {
 	for {
 		s.mu.Lock()
-		closed, sessionID, cwd := s.closed, s.sessionID, s.cwd
+		closed, sessionID := s.closed, s.sessionID
 		s.mu.Unlock()
 		if closed {
 			return
@@ -1134,7 +1134,7 @@ func (s *OpenCodeSession) recoverOpenCodeServer(pool *OpenCodePool) {
 			client := newOpenCodeHTTPClient(server.password)
 			probePath := "/session/" + url.PathEscape(sessionID)
 			if server.Version == 2 {
-				probePath = "/api/session/" + url.PathEscape(sessionID) + "?directory=" + url.QueryEscape(cwd)
+				probePath = "/api/session/" + url.PathEscape(sessionID)
 			}
 			ready := false
 			request, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+probePath, nil)
@@ -1413,10 +1413,8 @@ func (s *OpenCodeSession) listCommandsFromServer(ctx context.Context) []sdk.Slas
 	if err != nil {
 		return nil
 	}
-	if cwd != "" {
-		query := request.URL.Query()
-		query.Set("directory", cwd)
-		request.URL.RawQuery = query.Encode()
+	if query := openCodeLocationQuery(s.version, cwd); query != "" {
+		request.URL.RawQuery = strings.TrimPrefix(query, "?")
 	}
 	resp, err := s.httpClient.Do(request)
 	if err != nil {
