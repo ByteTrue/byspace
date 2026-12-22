@@ -6,6 +6,8 @@ import { getServerId } from "../support/helpers/server-id";
 import { waitForWorkspaceTabsVisible } from "../support/helpers/workspace-tabs";
 import { buildHostAgentDetailRoute } from "@/utils/host-routes";
 
+test.use({ e2eIsolateProviders: false });
+
 const TITLE_MAX_LENGTH = 80;
 
 function normalizedTitle(title: string): string {

@@ -8,6 +8,8 @@ import {
 } from "../support/helpers/new-workspace";
 import { seedWorkspace } from "../support/helpers/seed-connection";
 
+test.use({ e2eIsolateProviders: false });
+
 const CREATE_AGENT_PREFERENCES_KEY = "@byspace:create-agent-preferences";
 
 type WebSocketMessage = string | Buffer;

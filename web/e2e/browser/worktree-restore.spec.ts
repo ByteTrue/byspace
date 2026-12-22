@@ -29,6 +29,8 @@ import { getServerId } from "../support/helpers/server-id";
 import { createTempGitRepo } from "../support/helpers/workspace";
 import { waitForWorkspaceInSidebar } from "../support/helpers/workspace-ui";
 
+test.use({ e2eIsolateProviders: false });
+
 async function renameWithRetry(from: string, to: string): Promise<void> {
   let lastError: unknown;
   for (let attempt = 0; attempt < 20; attempt += 1) {

@@ -40,6 +40,7 @@ const daemonTest = browserTest.extend<
     e2eForkProviders: string[];
     e2eInjectBySpaceTools: boolean;
     e2eWorkerIsolation: string;
+    e2eIsolateProviders: boolean;
     e2eWorker: void;
     e2eWorkerConnection: SeedDaemonConnection;
   }
@@ -49,6 +50,7 @@ const daemonTest = browserTest.extend<
   e2eDaemonConfig: [undefined, { scope: "worker", option: true }],
   e2eDaemonEnvironment: [{}, { scope: "worker", option: true }],
   e2eWorkerIsolation: ["", { scope: "worker", option: true }],
+  e2eIsolateProviders: [true, { scope: "worker", option: true }],
   e2eWorker: [
     async (
       {
@@ -57,6 +59,7 @@ const daemonTest = browserTest.extend<
         e2eForkProviders,
         e2eInjectBySpaceTools,
         e2eWorkerIsolation,
+        e2eIsolateProviders,
       },
       provide,
       workerInfo,
@@ -68,7 +71,7 @@ const daemonTest = browserTest.extend<
         environment: e2eDaemonEnvironment,
         forkProviders: e2eForkProviders,
         injectBySpaceTools: e2eInjectBySpaceTools,
-        isolateProviders: workerInfo.project.name !== "real-provider",
+        isolateProviders: e2eIsolateProviders && workerInfo.project.name !== "real-provider",
       });
       try {
         await provide();

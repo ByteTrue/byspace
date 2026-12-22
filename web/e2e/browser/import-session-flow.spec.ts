@@ -22,6 +22,7 @@ const claudeConfigDirectory = mkdtempSync(path.join(tmpdir(), "byspace-import-fl
 const brokenProvider = "broken-acp";
 
 test.use({
+  e2eIsolateProviders: false,
   e2eDaemonConfig: {
     version: 1,
     agents: {
