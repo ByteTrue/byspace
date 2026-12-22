@@ -29,20 +29,39 @@ var UsageSources = []UsageSource{
 
 // AccountUsageFamily selects a supported native reader, including configured aliases.
 func AccountUsageFamily(providerID string, cfg map[string]any) string {
+	family := func(id string) string {
+		switch id {
+		case "agy", "antigravity":
+			return "antigravity"
+		case "omp", "muse", "claude", "codex":
+			return id
+		default:
+			return ""
+		}
+	}
+	own := family(providerID)
 	base := configStringField(cfg, "extends")
+	if base == "" {
+		return own
+	}
 	// The catalog saves Antigravity's native CLI as an ACP provider. ACP alone
 	// does not identify a quota reader; only these two product IDs do.
-	if base == "" || base == "acp" && (providerID == "agy" || providerID == "antigravity") {
-		base = providerID
-	}
-	switch base {
-	case "agy", "antigravity":
-		return "antigravity"
-	case "omp", "muse", "claude", "codex":
-		return base
-	default:
+	if base == "acp" {
+		if providerID == "agy" || providerID == "antigravity" {
+			return "antigravity"
+		}
 		return ""
 	}
+	inherited := family(base)
+	if inherited == "" {
+		return ""
+	}
+	// An explicit native product ID cannot borrow a different native reader
+	// through an unrelated extends entry.
+	if own != "" && own != inherited {
+		return ""
+	}
+	return inherited
 }
 
 // UsageSourcesForConfig maps the Antigravity product name to the installed agy key
