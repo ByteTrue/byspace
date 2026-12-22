@@ -43,13 +43,13 @@ func newOpenCodeIdlePeer(t *testing.T, replies map[string]string, onRead func(ht
 
 func openCodeIdleReplies() map[string]string {
 	return map[string]string{
-		"/api/session/active":                  `{"data":{}}`,
-		"/api/session/root":                    `{"data":{"id":"root","location":{"directory":"/repo"}}}`,
-		"/api/session?limit=100&parentID=root": `{"data":[],"cursor":{}}`,
-		"/api/session/root/inbox":              `{"data":[]}`,
-		"/api/session/root/permission":         `{"data":[]}`,
-		"/api/session/root/form":               `{"data":[]}`,
-		"/api/shell?directory=%2Frepo":         `{"location":{"directory":"/repo"},"data":[]}`,
+		"/api/session/active":                        `{"data":{}}`,
+		"/api/session/root":                          `{"data":{"id":"root","location":{"directory":"/repo"}}}`,
+		"/api/session?limit=100&parentID=root":       `{"data":[],"cursor":{}}`,
+		"/api/session/root/inbox":                    `{"data":[]}`,
+		"/api/session/root/permission":               `{"data":[]}`,
+		"/api/session/root/form":                     `{"data":[]}`,
+		"/api/shell?location%5Bdirectory%5D=%2Frepo": `{"location":{"directory":"/repo"},"data":[]}`,
 	}
 }
 
@@ -79,9 +79,9 @@ func TestOpenCodeCanStopRuntimeRequiresSettledFamily(t *testing.T) {
 		{name: "nested inbox", path: "/api/session/nested/inbox", reply: `{"data":[{"id":"report","sessionID":"nested"}]}`},
 		{name: "nested permission", path: "/api/session/nested/permission", reply: `{"data":[{"id":"approval","sessionID":"nested"}]}`},
 		{name: "nested form", path: "/api/session/nested/form", reply: `{"data":[{"id":"question","sessionID":"nested"}]}`},
-		{name: "root shell without session metadata", path: "/api/shell?directory=%2Frepo", reply: `{"location":{"directory":"/repo"},"data":[{"id":"shell","status":"running","metadata":{}}]}`},
-		{name: "descendant directory shell", path: "/api/shell?directory=%2Fnested", reply: `{"location":{"directory":"/nested"},"data":[{"id":"shell","status":"running"}]}`},
-		{name: "exited shell", path: "/api/shell?directory=%2Fnested", reply: `{"location":{"directory":"/nested"},"data":[{"id":"shell","status":"exited"}]}`, wantIdle: true},
+		{name: "root shell without session metadata", path: "/api/shell?location%5Bdirectory%5D=%2Frepo", reply: `{"location":{"directory":"/repo"},"data":[{"id":"shell","status":"running","metadata":{}}]}`},
+		{name: "descendant directory shell", path: "/api/shell?location%5Bdirectory%5D=%2Fnested", reply: `{"location":{"directory":"/nested"},"data":[{"id":"shell","status":"running"}]}`},
+		{name: "exited shell", path: "/api/shell?location%5Bdirectory%5D=%2Fnested", reply: `{"location":{"directory":"/nested"},"data":[{"id":"shell","status":"exited"}]}`, wantIdle: true},
 		{name: "direct inbox array", path: "/api/session/nested/inbox", reply: `[]`, wantIdle: true},
 		{name: "unrelated shared server work", path: "/api/session/active", reply: `{"data":{"unrelated":{"type":"running"}}}`, wantIdle: true},
 	} {
@@ -115,7 +115,7 @@ func openCodeIdleFamilyReplies() map[string]string {
 			parent = "child"
 		}
 		replies["/api/session/"+owner] = strings.ReplaceAll(replies["/api/session/"+owner], "PARENT", parent)
-		replies["/api/shell?directory=%2F"+owner] = strings.ReplaceAll(`{"location":{"directory":"/OWNER"},"data":[]}`, "OWNER", owner)
+		replies["/api/shell?location%5Bdirectory%5D=%2F"+owner] = strings.ReplaceAll(`{"location":{"directory":"/OWNER"},"data":[]}`, "OWNER", owner)
 	}
 	return replies
 }
@@ -135,9 +135,9 @@ func TestOpenCodeCanStopRuntimeRejectsUnprovenInventory(t *testing.T) {
 		{"missing inbox", "/api/session/nested/inbox", `{"data":null}`},
 		{"missing permissions", "/api/session/nested/permission", `{}`},
 		{"missing forms", "/api/session/nested/form", `null`},
-		{"missing shells", "/api/shell?directory=%2Fnested", `{"location":{"directory":"/nested"}}`},
-		{"foreign shell directory", "/api/shell?directory=%2Fnested", `{"location":{"directory":"/foreign"},"data":[]}`},
-		{"unknown shell status", "/api/shell?directory=%2Fnested", `{"location":{"directory":"/nested"},"data":[{"id":"shell","status":"unknown"}]}`},
+		{"missing shells", "/api/shell?location%5Bdirectory%5D=%2Fnested", `{"location":{"directory":"/nested"}}`},
+		{"foreign shell directory", "/api/shell?location%5Bdirectory%5D=%2Fnested", `{"location":{"directory":"/foreign"},"data":[]}`},
+		{"unknown shell status", "/api/shell?location%5Bdirectory%5D=%2Fnested", `{"location":{"directory":"/nested"},"data":[{"id":"shell","status":"unknown"}]}`},
 		{"invalid JSON", "/api/session/nested/inbox", `{`},
 		{"root moved", "/api/session/root", `{"data":{"id":"root","location":{"directory":"/other"}}}`},
 		{"child reparented", "/api/session/child", `{"data":{"id":"child","parentID":"foreign","location":{"directory":"/child"}}}`},

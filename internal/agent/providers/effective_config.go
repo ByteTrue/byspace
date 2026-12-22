@@ -10,38 +10,62 @@ func EffectiveProviderConfigs(configured map[string]any) map[string]any {
 		return nil
 	}
 	resolved := make(map[string]any, len(configured))
-	for id, raw := range configured {
-		config, ok := raw.(map[string]any)
-		if !ok {
-			resolved[id] = raw
-			continue
+	memo := make(map[string]map[string]any, len(configured))
+	visiting := make(map[string]bool)
+	var resolve func(id string) map[string]any
+	resolve = func(id string) map[string]any {
+		if effective, ok := memo[id]; ok {
+			return effective
 		}
-		effective := maps.Clone(config)
-		baseID := configStringField(config, "extends")
-		base, _ := configured[baseID].(map[string]any)
-		if baseID == "acp" || baseID == id || base == nil {
-			resolved[id] = effective
-			continue
+		raw, ok := configured[id].(map[string]any)
+		if !ok || raw == nil {
+			return nil
 		}
-		protocol := ResolveProviderSpecWithConfig(id, config).Protocol
+		if visiting[id] {
+			// A configured cycle is invalid; keep the raw entry visible so validation can report it.
+			return maps.Clone(raw)
+		}
+		visiting[id] = true
+		defer delete(visiting, id)
+
+		effective := maps.Clone(raw)
+		baseID := configStringField(raw, "extends")
+		baseRaw, baseIsMap := configured[baseID].(map[string]any)
+		if baseID == "acp" || baseID == id || !baseIsMap || baseRaw == nil {
+			memo[id] = effective
+			return effective
+		}
+		base := resolve(baseID)
+		if base == nil {
+			base = baseRaw
+		}
+		// Resolve the effective extends to the nearest non-acp ancestor. Existing
+		// single-config callers can then follow a multi-hop chain without siblings.
+		if baseExtends := configStringField(base, "extends"); baseExtends != "" && baseExtends != "acp" && baseExtends != baseID {
+			effective["extends"] = baseExtends
+		}
+		protocol := ResolveProviderSpecWithConfig(id, raw).Protocol
+		if spec, err := ResolveConfiguredProviderSpec(id, raw, configured); err == nil {
+			protocol = spec.Protocol
+		}
 		if protocol != "acp" {
 			baseOptions, baseOK := configuredOptions(base).(map[string]any)
-			ownOptions, ownOK := configuredOptions(config).(map[string]any)
-			if configuredOptions(config) == nil && baseOK {
+			ownOptions, ownOK := configuredOptions(raw).(map[string]any)
+			if configuredOptions(raw) == nil && baseOK {
 				effective["options"] = cloneOptionValue(normalizeNativeOptions(protocol, baseOptions))
-			} else if configuredOptions(config) == nil && configuredOptions(base) != nil {
+			} else if configuredOptions(raw) == nil && configuredOptions(base) != nil {
 				effective["options"] = cloneOptionValue(configuredOptions(base))
 			} else if baseOK && ownOK {
 				effective["options"] = mergeProviderOptions(normalizeNativeOptions(protocol, baseOptions), normalizeNativeOptions(protocol, ownOptions))
 			}
 		}
-		if _, set := config["command"]; !set {
+		if _, set := raw["command"]; !set {
 			if command, exists := base["command"]; exists {
 				effective["command"] = command
 			}
 		}
 		baseEnv, _ := base["env"].(map[string]any)
-		ownEnv, _ := config["env"].(map[string]any)
+		ownEnv, _ := raw["env"].(map[string]any)
 		if baseEnv != nil || ownEnv != nil {
 			effective["env"] = mergeProviderEnvironmentConfig(baseEnv, ownEnv)
 		}
@@ -50,14 +74,22 @@ func EffectiveProviderConfigs(configured map[string]any) map[string]any {
 			if len(baseValues) == 0 {
 				continue
 			}
-			values := appendUniqueStrings(baseValues, optionStringList(config[key]))
+			values := appendUniqueStrings(baseValues, optionStringList(raw[key]))
 			merged := make([]any, len(values))
 			for i, value := range values {
 				merged[i] = value
 			}
 			effective[key] = merged
 		}
-		resolved[id] = effective
+		memo[id] = effective
+		return effective
+	}
+	for id, raw := range configured {
+		if _, ok := raw.(map[string]any); !ok {
+			resolved[id] = raw
+			continue
+		}
+		resolved[id] = resolve(id)
 	}
 	return resolved
 }

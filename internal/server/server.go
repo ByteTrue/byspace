@@ -3932,7 +3932,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 	persistInitially := rec.Persistence == nil && s.registerAgentPersistence()
 	s.agents[rec.ID] = mp
 	s.mu.Unlock()
-	if sessionPath != "" && recordIsPiBacked(rec) {
+	if sessionPath != "" && s.recordIsPiBacked(rec) {
 		mp.setPiSessionBaseline(sessionPath)
 	}
 
@@ -4596,7 +4596,7 @@ func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSessio
 		"timelineEndSeq": sess.StreamSeq(),
 		"provider":       rec.Provider,
 	}
-	if turnID != "" || rec.Provider == "pi" || rec.Provider == "" {
+	if turnID != "" || s.recordIsPiBacked(rec) {
 		event["turnId"] = turnID
 	}
 	s.broadcastSessionMsg("agent_stream", map[string]any{
@@ -4762,7 +4762,7 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 		if provider == "" {
 			provider = strings.TrimSpace(prev.Provider)
 		}
-		preserveDurablePi := recordIsPiBacked(rec) && st.SessionFile == ""
+		preserveDurablePi := s.recordIsPiBacked(rec) && st.SessionFile == ""
 		if preserveDurablePi {
 			if existingHandle, ok := prev.NativeHandle.(string); ok && existingHandle != "" {
 				handle = existingHandle

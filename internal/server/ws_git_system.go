@@ -1118,7 +1118,7 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 		mp, err := s.ensureAgentLoaded(base.AgentID)
 		if err == nil && wasLoaded {
 			rec, _ := s.store.GetAgent(base.AgentID)
-			if rec != nil && recordIsPiBacked(*rec) {
+			if rec != nil && s.recordIsPiBacked(*rec) {
 				mp, err = s.reloadPiRuntimeFromDisk(ctx, mp)
 			} else {
 				mp, err = s.restartAgentSession(ctx, mp)

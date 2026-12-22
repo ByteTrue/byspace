@@ -45,7 +45,7 @@ func (s *OpenCodeSession) ManageBackgroundTerminal(ctx context.Context, taskID s
 		if err := s.checkOpenCodeBackgroundOwner(owner); err != nil {
 			return nil, err
 		}
-		path := "/api/shell/" + url.PathEscape(taskID) + "?directory=" + url.QueryEscape(s.cwd)
+		path := "/api/shell/" + url.PathEscape(taskID) + openCodeV2LocationQuery(s.cwd)
 		if err := s.requestOpenCodeV2(ctx, http.MethodDelete, path, nil); err != nil {
 			return nil, err
 		}
@@ -77,7 +77,7 @@ func (s *OpenCodeSession) checkOpenCodeBackgroundOwner(owner string) error {
 }
 
 func (s *OpenCodeSession) listOpenCodeBackgroundTasks(ctx context.Context, owner string) ([]sdk.BackgroundTask, error) {
-	path := "/api/shell?directory=" + url.QueryEscape(s.cwd)
+	path := "/api/shell" + openCodeV2LocationQuery(s.cwd)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.baseURL+path, nil)
 	if err != nil {
 		return nil, err

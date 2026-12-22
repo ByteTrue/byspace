@@ -61,7 +61,7 @@ This table is the inventory. When adding a provider, fill a row; when adding a s
 | Pi       | `--model`                         | — (no mode list)                              | `--thinking`                | generated extension                                                                          | refused                     | —                          |
 | OMP      | native `set_model`                | launch approval flags                         | native `set_thinking_level` | `--append-system-prompt`                                                                     | refused                     | native `set_fast_mode`     |
 | Muse     | MSP `session/setModel`            | MSP approval mode                             | `reasoningEffort`           | turn input                                                                                   | refused                     | none                       |
-| OpenCode | v1 message / v2 session model     | v1 message / v2 session agent                 | model-specific variant      | not sent                                                                                     | message `format`            | —                          |
+| OpenCode | v1 message / v2 session model     | v1 message / v2 session agent                 | model-specific variant      | v2 session instruction entry (`byspace`); v1 not sent                                        | message `format`            | —                          |
 | ACP      | `session/set_config_option` model | `session/set_config_option` mode              | `thought_level`             | not sent                                                                                     | refused                     | —                          |
 
 Usage: every provider reports token accounting, which feeds the composer's context ring. Claude's
@@ -353,7 +353,8 @@ option-resolution boundaries when adding their own transport support.
 
 Hoplite provisions a cloud workspace when it opens an ACP session. Its global catalog deliberately
 stays empty; select a workspace to discover its models and modes. Settings links to Hoplite's install
-and upgrade instructions rather than running its installer or checking remote releases.
+and upgrade instructions rather than running its installer or a self-updater. Update checks read the
+release metadata at `https://hoplite.sh/downloads/latest.json` unless `HOPLITE_NO_UPDATE_CHECK=1`.
 
 Hermes **Full access** keeps the native edit policy at **ask** and approves ordinary tool requests in
 BySpace. It does not auto-answer a chooser with several allowed actions. The native policy modes

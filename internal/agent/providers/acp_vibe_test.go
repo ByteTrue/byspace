@@ -95,8 +95,8 @@ func TestVibeCatalogUsesPerModelThinkingAndNativePermissionTiers(t *testing.T) {
 		t.Fatalf("inherited unsupported default: %+v", catalog.Models)
 	}
 	for index, tier := range []string{"safe", "moderate", "moderate", "dangerous"} {
-		if catalog.Modes[index].ColorTier != tier {
-			t.Fatalf("mode = %+v", catalog.Modes[index])
+		if catalog.Modes[index].ColorTier != tier || catalog.Modes[index].PermissionTier != tier {
+			t.Fatalf("mode = %+v, want color and permission tier %q", catalog.Modes[index], tier)
 		}
 	}
 	if !catalog.Modes[3].IsUnattended {

@@ -104,7 +104,7 @@ func (s *Server) idleRuntimeCandidates() []idlecleanup.Candidate {
 		if s.chief != nil && s.chief.isChiefSession(rec) {
 			candidate.AlwaysCollectable = true
 		}
-		if prober := idleRuntimeStopProber(rec, entry.sess); prober != nil {
+		if prober := s.idleRuntimeStopProber(rec, entry.sess); prober != nil {
 			candidate.CanStopRuntime = func(ctx context.Context) (bool, error) {
 				ok, err := prober.CanStopRuntime(ctx)
 				if err != nil || !ok {
@@ -140,7 +140,7 @@ func idleRuntimeActivityTime(rec store.AgentRecord) time.Time {
 	return time.Now()
 }
 
-func idleRuntimeStopProber(rec store.AgentRecord, sess providers.ManagedSession) runtimeStopProber {
+func (s *Server) idleRuntimeStopProber(rec store.AgentRecord, sess providers.ManagedSession) runtimeStopProber {
 	if sess == nil {
 		return nil
 	}
@@ -152,7 +152,28 @@ func idleRuntimeStopProber(rec store.AgentRecord, sess providers.ManagedSession)
 	case *providers.ACPSession:
 		return native
 	}
-	if !providerHasRuntimeStopProbe(rec.Provider) {
+	spec, _, err := s.resolveConfiguredProvider(rec.Provider)
+	if err != nil || !providerProtocolHasRuntimeStopProbe(spec.Protocol) {
+		return nil
+	}
+	prober, _ := sess.(runtimeStopProber)
+	return prober
+}
+
+// idleRuntimeStopProber resolves only built-in protocol identities when no configuration is
+// available. Server candidates use the configured resolver above.
+func idleRuntimeStopProber(rec store.AgentRecord, sess providers.ManagedSession) runtimeStopProber {
+	if sess == nil {
+		return nil
+	}
+	switch native := sess.(type) {
+	case *providers.OMPManagedSession:
+		return native
+	case *providers.ACPSession:
+		return native
+	}
+	spec, err := providers.ResolveConfiguredProviderSpec(rec.Provider, nil, nil)
+	if err != nil || !providerProtocolHasRuntimeStopProbe(spec.Protocol) {
 		return nil
 	}
 	prober, _ := sess.(runtimeStopProber)
@@ -199,9 +220,9 @@ func nativePersistenceMatches(sess providers.ManagedSession, rec store.AgentReco
 	}
 }
 
-func providerHasRuntimeStopProbe(provider string) bool {
-	switch provider {
-	case "claude", "codex", "opencode", "pi":
+func providerProtocolHasRuntimeStopProbe(protocol string) bool {
+	switch protocol {
+	case "claude-stream", "codex-rpc", "opencode-http", "pi-rpc":
 		return true
 	default:
 		return false

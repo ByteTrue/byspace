@@ -142,7 +142,7 @@ func (p openCodeIdleProbe) familyIdle(ctx context.Context, sessionID, directory 
 			Location struct{ Directory string }
 			Data     []struct{ ID, Status string }
 		}
-		if err := p.read(ctx, "/api/shell?directory="+url.QueryEscape(directory), &shells); err != nil {
+		if err := p.read(ctx, "/api/shell"+openCodeV2LocationQuery(directory), &shells); err != nil {
 			return false, err
 		}
 		if shells.Data == nil || shells.Location.Directory != directory {

@@ -17,9 +17,10 @@ a provider, or run several profiles against the same underlying provider.
 ```
 
 Provider IDs must match `/^[a-z][a-z0-9-]*$/`. Every custom entry needs `extends` (a built-in
-provider ID or `"acp"`) and a `label`; an entry extending `"acp"` also needs `command`. Run
-`byspace reload` after editing — provider changes apply to future launches without restarting the
-daemon.
+provider ID, an opt-in native provider ID such as `omp`/`muse`/`agy`/`antigravity`, another
+configured provider ID, or `"acp"`) and a `label`; an entry extending `"acp"` also needs `command`.
+Run `byspace reload` after editing — provider changes apply to future launches without restarting
+the daemon.
 
 For the contract a provider adapter must keep, see [providers.md](providers.md).
 
@@ -37,7 +38,7 @@ For the contract a provider adapter must keep, see [providers.md](providers.md).
 
 ## Extending a built-in provider
 
-`extends` creates a new entry that inherits a built-in provider's protocol and launch behavior,
+`extends` creates a new entry that inherits a base provider's protocol and launch behavior,
 with its own label, environment, and models. Point `env` at a different backend:
 
 ```json
@@ -75,7 +76,12 @@ Provider launches preserve your proxy settings and add only `127.0.0.1`, `localh
 to `NO_PROXY` so local provider RPCs stay local. Existing exclusions and wildcards are retained.
 These changes affect child processes, not the daemon environment or host configuration.
 
-Valid `extends` values: `claude`, `codex`, `opencode`, `pi`, and `acp`.
+Valid `extends` values: the built-in providers `claude`, `codex`, `opencode`, and `pi`; the opt-in
+native providers `omp`, `muse`, `agy`, and `antigravity`; another configured provider ID (for
+example a configured ACP preset such as `copilot` or `hermes`, so aliases can share its command and
+environment); and `"acp"` for a generic ACP agent. The base entry must resolve to a supported
+provider with a valid launch; unknown, disabled optional, cyclic, or commandless ACP bases are
+rejected.
 
 ## Third-party Anthropic-compatible endpoints
 
@@ -476,7 +482,7 @@ Every entry under `agents.providers` accepts these fields:
 
 | Field              | Type                      | Required     | Description                                                                                                 |
 | ------------------ | ------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------- |
-| `extends`          | `string`                  | Yes (custom) | Built-in provider ID to inherit, or `"acp"`                                                                 |
+| `extends`          | `string`                  | Yes (custom) | Built-in/opt-in native provider, configured provider ID to inherit, or `"acp"`                              |
 | `label`            | `string`                  | Yes (custom) | Display name in the UI                                                                                      |
 | `description`      | `string`                  | No           | Short description shown in the UI                                                                           |
 | `command`          | `string[]`                | Yes (ACP)    | Launcher argv; first element is the binary, rest passed verbatim                                            |
