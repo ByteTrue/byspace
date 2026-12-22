@@ -25,6 +25,7 @@ type ompHostTools struct {
 	tools   map[string]ompHostTool
 	clients map[string]*mcp.ClientSession
 	closed  bool
+	active  int
 }
 
 func connectOMPHostTools(ctx context.Context, servers map[string]sdk.MCPServerConfig, cwd string, env []string) (*ompHostTools, []map[string]any, error) {
@@ -76,6 +77,15 @@ func connectOMPHostTools(ctx context.Context, servers map[string]sdk.MCPServerCo
 	return bridge, definitions, nil
 }
 
+func (b *ompHostTools) idle() bool {
+	if b == nil {
+		return true
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return !b.closed && b.active == 0
+}
+
 func (b *ompHostTools) handle(ctx context.Context, transport ompTransport, event map[string]any) bool {
 	if event["type"] != "host_tool_call" {
 		return false
@@ -88,11 +98,15 @@ func (b *ompHostTools) handle(ctx context.Context, transport ompTransport, event
 	tool, ok := b.tools[name]
 	session := b.clients[tool.server]
 	closed := b.closed
+	if id != "" {
+		b.active++
+	}
 	b.mu.Unlock()
 	if id == "" {
 		return true
 	}
 	go func() {
+		defer func() { b.mu.Lock(); b.active--; b.mu.Unlock() }()
 		var result map[string]any
 		if !ok || session == nil || closed {
 			result = map[string]any{"type": "host_tool_result", "id": id, "content": []any{map[string]any{"type": "text", "text": "Unknown or closed host tool: " + name}}, "isError": true}
@@ -165,13 +179,6 @@ func ompBridgeToolName(server, tool string) string {
 	}
 	sum := sha256.Sum256([]byte(server + "\x00" + tool))
 	return "mcp_" + clean(server) + "__" + clean(tool) + "_" + hex.EncodeToString(sum[:6])
-}
-func ompSystemPromptArgs(prompt string) []string {
-	prompt = strings.TrimSpace(prompt)
-	if prompt == "" {
-		return nil
-	}
-	return []string{"--append-system-prompt", prompt}
 }
 func currentOMPEnvironment(env []string) []string {
 	if len(env) > 0 {

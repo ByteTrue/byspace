@@ -54,7 +54,9 @@ func writeChiefNativeSession(t *testing.T, dir, cwd, id, title string, modified 
 }
 
 func TestChiefNativeSessionRPC(t *testing.T) {
-	srv := newTestServer(t, t.TempDir())
+	home := t.TempDir()
+	configureStubFactoryProvider(t, home, "pi", "")
+	srv := newTestServer(t, home)
 	bridge := newChiefBridge(srv)
 	srv.chief = bridge
 	main, err := bridge.EnsureMainAgent()

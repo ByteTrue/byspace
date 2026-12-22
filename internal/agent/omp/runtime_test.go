@@ -71,8 +71,10 @@ func TestStartOMPDoesNotLoseImmediateReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := append(os.Environ(), "BYSPACE_OMP_PROTOCOL_HELPER=1")
+	// The deadline includes Windows cold process startup, not only delivery of ready.
+	// A dropped immediate event still times out; a loaded host must not fail at 300ms.
 	for i := 0; i < 12; i++ {
-		transport, err := Start(t.Context(), binary, []string{"-test.run=^TestOMPProtocolHelperProcess$", "--"}, t.TempDir(), env, "", false, "", "", nil, 300*time.Millisecond)
+		transport, err := Start(t.Context(), binary, []string{"-test.run=^TestOMPProtocolHelperProcess$", "--"}, t.TempDir(), env, "", false, "", "", nil, 3*time.Second)
 		if err != nil {
 			t.Fatalf("iteration %d: %v", i, err)
 		}

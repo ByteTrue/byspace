@@ -59,12 +59,7 @@ This table is the inventory. When adding a provider, fill a row; when adding a s
 Usage: every provider reports token accounting, which feeds the composer's context ring. Claude's
 "used" is the whole prompt (fresh input plus both cache buckets), OpenCode's is the sum of every bucket
 in the step, Codex reports the last request directly, and ACP returns it once per turn on the prompt
-result. Account quota usage is available for configured OMP and Muse through OMP's `usage --json`
-command and Muse's MSP `usage/read` request. Codex quota comes only from running app-server
-notifications. Settings keeps each reporting agent separate because these notifications carry no
-account identity; matching plans or limits do not establish a shared account. An account-change
-notification clears that process's last-good observation. No credentials are read or account endpoints
-polled to fill missing Codex quota.
+result. Account quota is separate; see [Host account usage](#host-account-usage).
 
 Provider and per-agent environments follow the [inheritance rules](custom-providers.md#extending-a-built-in-provider).
 OpenCode v2 shares a server for Agents with the same resolved process configuration. It sends a separate
@@ -83,6 +78,178 @@ acknowledging a change. Claude and Pi can switch models and supported thinking l
 through their control channels. Wait for the provider to accept the change before saving it: a Claude
 gateway can reject a model during validation. Codex carries `plan_mode` and the system prompt the same way, in
 `collaborationMode.settings.developer_instructions`.
+
+## Host account usage
+
+Settings → Host → Providers lists quota sources separately from installed agent providers. A source
+can be registered without an authorized reader. `unsupported` means no reader exists; `missing` means
+a supported source has no configured launch, native observation, or enabled API integration. Neither means zero usage.
+
+Listing and reconnecting never launch quota commands or read API key files. Refresh names one source; OMP and
+Antigravity run only after that explicit request. Muse refresh reads only matching, already attached
+MSP sessions; it neither launches a helper nor resumes an idle Agent. Antigravity must remain manual-only: `agy -p /usage`
+refreshes quota on Google's backend, which publishes no safe polling interval. The app's visibility
+switch hides an individual source/account report on this device; it does not authorize polling.
+Quota reads and explicit refreshes use different [daemon permissions](permissions.md#permissions).
+The Antigravity source accepts the configured `agy` or `antigravity` key. Configured aliases extending
+`agy`, `antigravity`, `omp`, or `muse` retain their own source and launch scope.
+
+Cache entries stay inside one daemon and one configured launch/environment. OMP reports with native
+account metadata remain separate, including on failure. Claude and Codex observations remain scoped to their
+reporting agent and native process: matching plans or quotas are not an account identity. A Codex
+account-change notification and a replacement native session clear previous observations. Muse and Antigravity expose no account identity through these readers;
+the UI says so. Attached Muse reports are scoped to the reporting Agent's current process; command
+readers receive opaque
+host-local IDs scoped to the launch, never configuration fingerprints. Muse reuse compares the captured
+command, arguments, working directory and effective environment against the requested source. Per-agent
+environment overrides cannot authorize a different account for a host refresh. A newer refresh or configuration invalidation discards older in-flight results. A login change inside the same native home
+cannot be inferred from a plan label. Do not merge these reports with identified accounts.
+
+The comparison target for #271 is Paseo `a657c855`: its server usage-source registry, app usage
+options, and individual plugin usage readers. Native command adapters are implemented, not full reference parity:
+
+| Source          | Current reader and reports                                                                                                                                                           | Provider-specific follow-up                                                                                                                                                 |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude          | **Implemented observation reader**: native `rate_limit_event` session/weekly windows; only windows actually published by the process                                                 | Authorized OAuth windows and extra-usage billing remain separate work in #294; no credential-store scanning.                                                                |
+| Codex           | **Implemented observation reader**: native app-server quota windows, independently published named limits (including code review), and credit balances; one reporting Agent per card | Authorized host account discovery and stable native account identity remain #294 work. No host OAuth endpoint reader is implemented.                                        |
+| Copilot         | **Unsupported in this ACP integration**; the official SDK exposes `account.getQuota`, but no SDK connection is attached                                                              | No premium-interaction percentage/count, unlimited entitlement, reset or plan card. Do not send SDK RPCs over ACP or reuse its login in a second process.                   |
+| Cursor          | **Unsupported in this ACP integration**; session context/cost do not establish an account observation                                                                                | No total/Cursor/third-party plan percentages, USD used/remaining/limit balance or billing-cycle reset. No dashboard endpoint or credential-store reader is implemented.     |
+| Grok            | **Unsupported**: the pinned CLI billing report has no approved documented reader in this integration                                                                                 | No CLI login/session extraction; inference keys do not establish billing authorization.                                                                                     |
+| Kimi            | **Unsupported**: no approved documented regional Code usage/limits reader is integrated                                                                                              | Neither regional OAuth credential discovery nor session reuse is supported.                                                                                                 |
+| MiniMax         | **Explicit API integration**: global/CN M Plan percentage windows, independent resets, and no-limit metadata                                                                         | Uses the current documented percentage endpoint, not the pinned legacy count endpoint. No per-model count, credit, subscription tier or verified identity data is inferred. |
+| OMP             | **Implemented native command**: `usage --json`, reported accounts, fractional/amount/percent windows, balances, resets, plan metadata and native account-without-usage errors        | Unidentified native entries are not verified account identities. No account-store scanning.                                                                                 |
+| OpenCode Go     | **Unsupported**: no approved documented public Go subscription billing reader is integrated                                                                                          | No Console session, workspace login or OpenCode credential-store reading; Go quota remains separate from Zen/inference billing.                                             |
+| OpenRouter host | **Explicit API integration**: separate key-spend and account-credit meters in USD                                                                                                    | Key spend is daily/weekly/monthly UTC; credits are purchased minus used. No Agent provider, merged accounts, subscription, or quota percentage is inferred.                 |
+| Z.ai            | **Unsupported**: no approved documented public subscription-list reader is integrated                                                                                                | The pinned report is product/status/purchase/validity metadata, not quota. Inference authorization does not grant private billing access.                                   |
+| Antigravity     | **Implemented manual native command**: `agy -p /usage --output-format json`, grouped buckets, resets, disabled limits and no-quota/API-key result                                    | Stable native account identity and full reference label/summary formatting.                                                                                                 |
+| Muse            | **Implemented attached MSP reader**: explicit `usage/read` on a matching attached session, current/weekly windows, tier and observed time                                            | MSP exposes no stable account identity. A missing/mismatched/closed session cannot be woken for quota.                                                                      |
+
+BySpace does not scan credential stores for these sources. Test fixtures contain synthetic accounts and
+reports, not real credentials. `internal/server/host_usage_test.go` checks the RPC's source inventory,
+refresh isolation, account separation, persistent errors and launch/host cache boundaries.
+`internal/server/host_usage_permissions_test.go` covers pre-dispatch permission denial, opaque IDs,
+configured aliases and superseded refreshes at the RPC seam. Controlled native peers in
+`internal/agent/providers/native_quota_test.go` and `internal/server/native_quota_test.go` cover report
+variants, attached ownership, source aliases, replacement sessions and account-specific retained errors.
+Isolated app refresh tests cover request
+races and host cache invalidation without invoking providers.
+`web/e2e/browser/provider-account-usage.spec.ts` and `web/e2e/browser/codex-account-usage.spec.ts` run
+through isolated daemon workers and a browser. They cover visibility, explicit refresh, native report
+rendering, exact resets, last-good failures and Codex account-change clearing. These do not verify live
+vendor authentication or live account responses.
+
+### Authorized account observation boundary
+
+Copilot and Cursor stay `unsupported`, including when an ACP agent is attached and reporting session
+usage. Installing or configuring an agent does not authorize another account integration. A missing
+reader is not an exhausted account, an unlimited allowance, a zero balance, or a zero-cost session.
+No account identity, plan, reset or retained account data is inferred from a session's token counts,
+cost, model, launch environment, or identical reports from different agents.
+
+[ACP `usage_update`](https://agentclientprotocol.com/protocol/prompt-turn) reports session context
+and cumulative cost. [Copilot's official usage and billing guide](https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/usage-and-billing)
+separately documents `account.getQuota` on an SDK connection: quota-keyed entitlement, used requests,
+remaining percentage and reset date, including `-1` for unlimited entitlement. BySpace's
+[Copilot ACP connection](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server)
+is not an SDK connection. Neither the SDK account method nor its experimental session-quota methods
+are assumed to exist on ACP. A future reader needs an intentionally attached, account-scoped official
+connection and identity-change invalidation; it must not start a second login context or pass copied
+credentials. An advertised `/usage` command can be used interactively, but its human-readable output
+is not a structured account snapshot for Host → Providers.
+
+The pinned Copilot reader uses an internal user endpoint and discovers a token from environment or
+GitHub CLI storage. Its report includes plan, premium-request percentage/count and reset, suppressing
+the finite window for unlimited entitlement. The pinned Cursor reader discovers credentials and
+calls a dashboard endpoint, then reports total/Cursor/third-party percentages or a USD balance and
+billing-cycle end. These are comparison targets only, not authorized integration specifications.
+No official Cursor account snapshot is attached to BySpace's ACP connection; no claim is made that
+Cursor has no other public APIs. Cursor's live documentation was not verified in this work.
+Claude's native rate-limit events and Codex's native extra limits, credits and code-review
+observations belong to #292. The pinned Claude OAuth identity/scoped-weekly/extra-usage reader
+and Codex host-account discovery are not added by #294.
+
+`internal/server/acp_account_usage_test.go` uses the current test executable as a controlled ACP peer,
+with verified absolute fixture paths and nonblank argv. It checks actual context notifications through
+the attached session, the quota-list/refresh RPC, and a changed synthetic launch scope: no SDK call,
+new account data, retained balance or provider request is produced. No vendor account change can be
+observed on this path. `web/src/provider-settings/account-usage.test.tsx` verifies the pure report
+presentation, including English and Simplified Chinese boundaries without inventing zero quota. `web/e2e/browser/account-integration-boundaries.spec.ts` prepares screenshot proof
+using the isolated browser-worker harness without adding provider configuration. It has not been run;
+browser execution needs separate authorization. No live accounts, provider CLI, credentials, vendor
+requests, or daemon processes were used for #294 verification.
+
+### Explicit API usage integrations
+
+`usageIntegrations` is a host-only daemon config object, separate from `providers`. There is no
+integration-setup UI. An authorized operator provisions a dedicated key file outside BySpace and
+configures its absolute local path; never put the key itself in daemon config, diagnostics or logs.
+The reader accepts one bare key, not JSON login/session stores. It never reads the process environment,
+searches a home directory, launches a CLI, refreshes OAuth, discovers accounts or borrows Agent auth.
+
+```json
+{
+  "usageIntegrations": {
+    "work-key": {
+      "enabled": true,
+      "source": "openrouter-host",
+      "meter": "key",
+      "region": "global",
+      "label": "Work API key spend",
+      "credentialFile": "/absolute/local/dedicated-usage-key",
+      "revision": "1"
+    }
+  }
+}
+```
+
+On Windows, use a direct absolute local drive path instead. UNC/device paths, junctions,
+symlinks, SUBST aliases and unrecognized native volume mappings are rejected without following them.
+POSIX local symlinks are resolved before checking the regular target; the final open is nonblocking,
+no-follow, and checked against the pre-open file identity. Both paths reject special files before
+opening for data and verify the opened identity. Provision keys
+with access limited to this integration and protect the file with the user's local filesystem
+permissions. OpenRouter's `key` meter needs the key whose spend you intend to read; `credits` is a
+separate integration and authorization, requiring a management/admin-authorized key for organization
+accounts. MiniMax requires an M Plan subscription key, not a pay-as-you-go inference key.
+
+Key reads and HTTP share a 15-second context budget. A canceled `Read` returns before file access;
+cancellation is also checked between filesystem stages and before dispatch. Synchronous kernel
+filesystem calls cannot be forcibly interrupted by Go context cancellation. A hung local driver or
+a POSIX mount backed by remote storage remains an operator-controlled filesystem boundary: use a
+regular key file on responsive local storage, not a network/FUSE mount. The reader stays synchronous;
+it does not abandon a background key read on timeout.
+
+| Source / meter                | Region   | Fixed GET endpoint and official documentation                                                                                                          |
+| ----------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `openrouter-host` / `key`     | `global` | `https://openrouter.ai/api/v1/key` — [current key](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key)                          |
+| `openrouter-host` / `credits` | `global` | `https://openrouter.ai/api/v1/credits` — [remaining credits](https://openrouter.ai/docs/api/api-reference/credits/get-remaining-credits)               |
+| `minimax` / `quota`           | `global` | `https://api.minimax.io/backend/account/token_plan/remains_percent` — [M Plan usage](https://platform.minimax.io/docs/m-plan/usage-rules#api-query)    |
+| `minimax` / `quota`           | `cn`     | `https://api.minimax.cn/backend/account/token_plan/remains_percent` — [CN M Plan usage](https://platform.minimax.cn/docs/m-plan/usage-rules#api-query) |
+
+No custom endpoints, redirects, ambient proxies, alternate-region retries or account fallbacks are
+accepted. Unknown fields (including inline keys), unsupported meters and unspecified regions fail
+closed. The current MiniMax public contract differs from Paseo `a657c855`: compare interval/weekly
+percentages, Unix-ms resets and explicit no-limit status, not the legacy count field names. Missing
+fields never become zero; an empty/no-subscription response is unavailable, while status 3 is explicit
+no-limit metadata. OpenRouter money remains a balance/spend amount, not a quota window.
+
+Each entry appears as `usage:<entry-id>` in Host usage. Refresh exactly that ID with `daemon.manage`;
+`daemon.read` only reads cached reports. Source-family reads do not fan out across integrations.
+A configured label identifies the operator-selected scope, not a verified vendor identity. Different
+entries, meters, regions and hosts are never merged. Increment `revision` whenever rotating or
+retargeting a key file, even at the same path. Config changes discard cache and in-flight results;
+cached list reads intentionally perform no key-file I/O and cannot detect an out-of-band file edit.
+External failures replace the report without a last-good fallback, so changing a file cannot attach
+old money/quota to an authorization failure. Rejected authorization, missing files and invalid
+reports use fixed messages; response bodies and transport errors never reach records or logs.
+
+`external_usage_test.go` in the providers and server packages exercises synthetic transport,
+regional routing, rejection/redirect boundaries, missing versus zero, manual permissions, account
+scopes and cache invalidation. The shared `authorized-usage.json` fixture compares native RPC output
+to the UI's protocol and presentation tests. `account-usage-report.browser.test.tsx` is prepared for
+an authorized browser proof run; it renders the production rows without any vendor requests. Browser
+execution, live API interoperability, credential provisioning and integration-setup UI are not
+verified by this fixture-only work.
 
 ## Provider-native session options
 
@@ -396,10 +563,50 @@ session follows the same rule in reverse.
 
 ## Background activity
 
-The composer's background track reads the same normalized task shape from Pi background terminals,
-Claude native background tasks, and OpenCode v2 shells. Stop operates on the selected native ID and
-returns the provider's refreshed roster; the daemon does not mark a task stopped before the provider
-confirms it. OpenCode v1 has no native shell inventory, so it does not show this track.
+The composer's background track is a view of provider-owned work. Keep unsupported job kinds visible,
+but offer Stop only when the provider supplies a structured, job-scoped control. A missing capability
+is not permission to send a slash command as a new prompt. The existing `agent.pi.manage_background_terminal`
+RPC name is historical; it serves every native adapter.
+
+| Native source                    | Stop capability                                                                     |
+| -------------------------------- | ----------------------------------------------------------------------------------- |
+| Claude background tasks          | `stop_task` for native shell tasks; unknown kinds remain read-only                  |
+| Codex thread terminals           | Per-process `thread/backgroundTerminals/terminate`, confirmed by a refreshed roster |
+| OpenCode v2 shells               | Per-shell DELETE after verifying current session ownership                          |
+| Pi background-terminal extension | Read-only: its slash-command prompt route is not a structured control               |
+| OMP extension job snapshot       | Context `cancelAsyncJob` when detected; older contexts remain read-only             |
+
+OpenCode v1 has no native shell inventory. OMP's display adapter must not filter or replace the full
+`OMPBackgroundWorkSnapshot()` used by idle collection: unknown jobs and malformed rosters still veto
+collection. OMP system instructions belong in the generated extension's `before_agent_start` hook so
+native `APPEND_SYSTEM.md` discovery survives. Keep that extension file alive until process exit,
+including failed startup cleanup.
+
+### Verified OMP and Pi control contracts
+
+OMP's command palette is not proof of an extension control API. At
+[v18.8.8 (`1ca13863`), `ExtensionContext`](https://github.com/can1357/oh-my-pi/blob/1ca13863a82825bdce02908b3db9713e9b084290/packages/coding-agent/src/extensibility/extensions/types.ts#L491-L494),
+the context exposes `getAsyncJobSnapshot` but no cancellation method. The pinned reference
+(`a657c855`, `omp/agent.ts:1346`) uses a prompt containing `/jobs kill`; BySpace does not use that route.
+
+The verified public
+[v19.4.4 (`a9fcb2a5`) context](https://github.com/can1357/oh-my-pi/blob/a9fcb2a51bc7fc9f35796d872ade47c9298e114e/packages/coding-agent/src/extensibility/extensions/types.ts#L880-L887)
+adds `cancelAsyncJob(id): boolean`. Its
+[runner binding](https://github.com/can1357/oh-my-pi/blob/a9fcb2a51bc7fc9f35796d872ade47c9298e114e/packages/coding-agent/src/extensibility/extensions/runner.ts#L2166-L2167)
+and [owner-scoped implementation](https://github.com/can1357/oh-my-pi/blob/a9fcb2a51bc7fc9f35796d872ade47c9298e114e/packages/coding-agent/src/session/async-job-views.ts#L157-L174)
+are the contract behind the generated handler. Detect that method on the live context rather than
+assuming a release number. Requests cross a private per-runtime file mailbox; no shell, model
+prompt, tool invocation, or synthetic permission dialog is involved. Native acceptance alone is
+not terminal confirmation. A replacement context invalidates the mailbox generation.
+
+Pi's inspected `@earendil-works/pi-coding-agent@1.10.0` declarations (`dist/core/extensions/types.d.ts`,
+`ExtensionContext` and `ExtensionAPI`) expose no native background-job cancellation method; `exec`
+executes shell commands. The inspected `pi-extensions-collection` commit
+[`6297b933`, background-terminal](https://github.com/ByteTrue/pi-extensions-collection/blob/6297b933e911574f62ec00ab6eb4c89ca37feb31/background-terminal/background-terminal.ts)
+registers `background_kill` as a tool and `/background` as a command, not an out-of-band host
+endpoint. Its exported default manager is not proof of the manager selected by a configured
+runtime. Pi therefore stays read-only until a configured extension supplies a verifiable
+session-scoped host contract; neither command discovery nor a guessed event-bus topic enables Stop.
 
 ## Protocol parity ledger
 

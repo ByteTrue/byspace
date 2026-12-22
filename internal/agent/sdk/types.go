@@ -315,7 +315,7 @@ type BackgroundTask struct {
 	Kind            string  `json:"kind,omitempty"`
 	Status          string  `json:"status"`
 	StartedAt       *string `json:"startedAt,omitempty"`
-	CanStop         bool    `json:"canStop,omitempty"`
+	CanStop         bool    `json:"canStop"`
 	NativeSessionID string  `json:"nativeSessionId,omitempty"`
 }
 

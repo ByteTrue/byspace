@@ -1,3 +1,4 @@
+import { accessSync, constants, mkdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   agentProfileRow,
@@ -30,14 +31,43 @@ import {
 // Keep the full flow budget separate from the short per-action failure deadlines.
 test.describe.configure({ timeout: 180_000 });
 
+function fixtureCommand(scenario: string): string[] {
+  const command = [
+    process.execPath,
+    path.resolve(import.meta.dirname, "../fixtures/antigravity-controls.mjs"),
+    scenario,
+    "acp",
+  ];
+  expect(command.length).toBeGreaterThanOrEqual(2);
+  for (const argument of command) {
+    expect(argument.trim().length).toBeGreaterThan(0);
+    expect(argument).not.toContain("\0");
+  }
+  for (const file of command.slice(0, 2)) {
+    expect(path.isAbsolute(file)).toBe(true);
+    expect(statSync(file).isFile()).toBe(true);
+    accessSync(file, constants.R_OK | constants.X_OK);
+  }
+  return command;
+}
+
+// Validate before even constructing worker config, not just before Add Provider saves it.
+const controlledCommand = fixtureCommand("ok");
+const fixtureHome = path.resolve(import.meta.dirname, "../../../.dev/antigravity-controls-home");
+mkdirSync(fixtureHome, { recursive: true });
+
 // These must be disabled before the worker spawns: discovery otherwise probes installed CLIs.
 test.use({
   actionTimeout: 15_000,
+  e2eDaemonEnvironment: { HOME: fixtureHome, USERPROFILE: fixtureHome },
   e2eDaemonConfig: {
     version: 1,
     agents: {
       providers: Object.fromEntries(
-        ["claude", "codex", "opencode", "pi"].map((id) => [id, { enabled: false }]),
+        ["claude", "codex", "opencode", "pi", "mock"].map((id) => [
+          id,
+          { enabled: false, command: controlledCommand },
+        ]),
       ),
     },
   },
@@ -53,13 +83,7 @@ test.afterEach(async () => {
 });
 
 async function addAntigravity(page: Page, failure = ""): Promise<void> {
-  const command = [
-    process.execPath,
-    path.resolve("e2e/fixtures/antigravity-controls.mjs"),
-    failure || "ok",
-    "acp",
-  ];
-  expect(command.every((argument) => argument.trim().length > 0)).toBe(true);
+  const command = fixtureCommand(failure || "ok");
   // Bind only the catalog's executable at the process boundary. Every response, discovery,
   // model change and prompt still traverses the real daemon and the native ACP subprocess.
   // Install this before navigation/add so the default `agy` binary can never be launched.
@@ -100,6 +124,11 @@ async function addAntigravity(page: Page, failure = ""): Promise<void> {
   try {
     const { config } = await connection.getDaemonConfig();
     expect(config.providers?.agy?.command).toEqual(command);
+    for (const id of ["claude", "codex", "opencode", "pi", "mock"]) {
+      expect(config.providers?.[id]?.enabled).toBe(false);
+      expect(config.providers?.[id]?.command).toEqual(controlledCommand);
+    }
+    writeFileSync(test.info().outputPath("fixture-command.json"), JSON.stringify(command, null, 2));
   } finally {
     await connection.close();
   }
@@ -112,16 +141,76 @@ async function addAntigravity(page: Page, failure = ""): Promise<void> {
     });
     throw error;
   }
+  await page.screenshot({ path: test.info().outputPath("add-provider-catalog.png") });
 }
 
-async function openModels(page: Page): Promise<void> {
+for (const [scenario, opening] of [
+  ["default-middle", "claude-opus-5-5"],
+  ["default-last", "custom-high"],
+  ["default-no-effort", "gemini-pro-orchestrator-neon"],
+]) {
+  test(`Antigravity Add Provider picker keeps independent thinking with ${scenario}`, async ({
+    page,
+  }, testInfo) => {
+    test.setTimeout(180_000);
+    await addAntigravity(page, scenario);
+    const connection = await connectToDaemon<DaemonConnection>({
+      connectionIdPrefix: "selector-order",
+    });
+    try {
+      const catalog = await connection.listProviderModels("agy");
+      if (!catalog.models) throw new Error(`Fixture catalog failed: ${catalog.error}`);
+      expect(catalog.models.filter((model) => model.isDefault).map((model) => model.id)).toEqual([
+        opening,
+      ]);
+      const catalogPath = testInfo.outputPath("nonfirst-catalog.json");
+      writeFileSync(catalogPath, JSON.stringify(catalog, null, 2));
+      await testInfo.attach("nonfirst-catalog", {
+        path: catalogPath,
+        contentType: "application/json",
+      });
+    } finally {
+      await connection.close();
+    }
+    const workspace = await seedWorkspace({ repoPrefix: "antigravity-order-" });
+    try {
+      await gotoWorkspace(page, workspace.workspaceId);
+      await clickNewChat(page);
+      await waitForDraftComposer(page);
+      await openAntigravityModels(page);
+      const picker = page.getByTestId("combobox-desktop-container");
+      await expect(picker.locator('[data-testid^="model-row-agy-"]')).toHaveCount(6);
+      await expect(picker).not.toContainText("Obsolete");
+      await page.screenshot({ path: testInfo.outputPath("nonfirst-canonical-picker.png") });
+      await page.keyboard.press("Escape");
+      await chooseModel(page, "gemini-pro-orchestrator-neon");
+      await expect(
+        page.getByTestId("agent-thinking-selector").filter({ visible: true }),
+      ).toHaveCount(0);
+      await page.screenshot({ path: testInfo.outputPath("nonfirst-no-effort.png") });
+      await chooseModel(page, "claude-opus-5-5");
+      await expectThinking(page, ["Low", "Medium", "High"]);
+      await chooseModel(page, "custom");
+      await expectThinking(page, ["Low", "High"]);
+      await chooseModel(page, "custom-high");
+      await expectThinking(page, ["Medium"]);
+      await page.screenshot({ path: testInfo.outputPath("nonfirst-genuine-suffix.png") });
+    } finally {
+      await workspace.cleanup();
+    }
+  });
+}
+
+async function openAntigravityModels(page: Page): Promise<void> {
   await page.getByTestId("combined-model-selector").filter({ visible: true }).click();
-  await expect(page.getByTestId("combobox-desktop-container")).toBeVisible();
+  const picker = page.getByTestId("combobox-desktop-container");
+  await expect(picker).toBeVisible();
+  await expect(picker.getByTestId("model-picker-rail")).toHaveCount(0);
+  await expect(picker.getByText("Antigravity", { exact: true })).toBeVisible();
 }
 
 async function chooseModel(page: Page, id: string): Promise<void> {
-  await openModels(page);
-  await page.getByTestId("model-provider-agy").click();
+  await openAntigravityModels(page);
   await page.getByTestId(`model-row-agy-${id}`).click();
 }
 
@@ -149,7 +238,7 @@ async function selectThinking(page: Page, label: string): Promise<void> {
 }
 
 async function chooseLiveModel(page: Page, id: string): Promise<void> {
-  await openModels(page);
+  await openAntigravityModels(page);
   await page.getByTestId(`model-row-agy-${id}`).click();
 }
 
@@ -246,8 +335,7 @@ test("Antigravity catalog and draft expose canonical models and model-specific t
     await gotoWorkspace(page, workspace.workspaceId);
     await clickNewChat(page);
     await waitForDraftComposer(page);
-    await openModels(page);
-    await page.getByTestId("model-provider-agy").click();
+    await openAntigravityModels(page);
     const picker = page.getByTestId("combobox-desktop-container");
     await expect(picker.locator('[data-testid^="model-row-agy-"]')).toHaveCount(6);
     for (const id of [
@@ -346,7 +434,7 @@ test("Antigravity profile choices survive editing and reach draft and live contr
     await gotoWorkspace(page, workspace.workspaceId);
     await clickNewChat(page);
     await waitForDraftComposer(page);
-    await openModels(page);
+    await openAntigravityModels(page);
     await applyProfileFromPicker(page, "Neon low");
     await expect(
       page.getByTestId("combined-model-selector").filter({ visible: true }),
@@ -394,7 +482,7 @@ test("Antigravity legacy compound profiles and exact suffix IDs remain distinct"
     await gotoWorkspace(page, workspace.workspaceId);
     await clickNewChat(page);
     await waitForDraftComposer(page);
-    await openModels(page);
+    await openAntigravityModels(page);
     await applyProfileFromPicker(page, "Legacy Neon");
     await expect(
       page.getByTestId("combined-model-selector").filter({ visible: true }),
@@ -417,7 +505,7 @@ test("Antigravity legacy compound profiles and exact suffix IDs remain distinct"
     await page.screenshot({ path: testInfo.outputPath("legacy-live.png") });
     await clickNewChat(page);
     await waitForDraftComposer(page);
-    await openModels(page);
+    await openAntigravityModels(page);
     await applyProfileFromPicker(page, "Exact suffix");
     await expect(
       page.getByTestId("combined-model-selector").filter({ visible: true }),
@@ -474,7 +562,7 @@ for (const scenario of ["reject", "unacknowledged"]) {
       await expect(
         page.getByRole("button", { name: "Select thinking option (Low)", exact: true }),
       ).toBeVisible();
-      await openModels(page);
+      await openAntigravityModels(page);
       await expect(page.getByTestId("model-row-agy-gemini-4-neon")).toHaveAttribute(
         "aria-selected",
         "true",

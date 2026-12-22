@@ -192,6 +192,8 @@ func TestAgentCredentialRequiresExistingAgentIdentity(t *testing.T) {
 }
 
 func TestAgentCredentialPersistenceFailureFailsProviderLaunchClosed(t *testing.T) {
+	// The mock provider exists only in a development build.
+	t.Setenv("BYSPACE_NODE_ENV", "development")
 	home := t.TempDir()
 	srv, err := New(isolatedServerOptions(t, Options{HomeDir: home}))
 	if err != nil {

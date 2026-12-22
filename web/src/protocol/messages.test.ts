@@ -228,6 +228,43 @@ describe("agent detach RPC", () => {
     expect(parsed.type).toBe("agent.detach.response");
   });
 
+  test("parses the explicit handoff recovery request and response", () => {
+    const request = SessionInboundMessageSchema.parse({
+      type: "agent.handoff.resolve.request",
+      agentId: "agent-1",
+      expectedProvider: "native",
+      expectedSessionId: "session-1",
+      expectedAttemptId: "attempt-1",
+      resolution: "continue_without_resending_context",
+      requestId: "req-handoff",
+    });
+    expect(request).toEqual({
+      type: "agent.handoff.resolve.request",
+      agentId: "agent-1",
+      expectedProvider: "native",
+      expectedSessionId: "session-1",
+      expectedAttemptId: "attempt-1",
+      resolution: "continue_without_resending_context",
+      requestId: "req-handoff",
+    });
+    const response = SessionOutboundMessageSchema.parse({
+      type: "agent.handoff.resolve.response",
+      payload: {
+        requestId: "req-handoff",
+        agentId: "agent-1",
+        accepted: true,
+        error: null,
+      },
+    });
+    expect(response.type).toBe("agent.handoff.resolve.response");
+    expect(
+      SessionInboundMessageSchema.safeParse({
+        ...request,
+        resolution: "resend_context",
+      }).success,
+    ).toBe(false);
+  });
+
   test("parses optional provider notices on mode and thinking responses", () => {
     const mode = SessionOutboundMessageSchema.parse({
       type: "set_agent_mode_response",

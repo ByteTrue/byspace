@@ -243,7 +243,15 @@ func TestHistoryRootsUnsetNeverReinheritAmbientHome(t *testing.T) {
 		t.Run(base, func(t *testing.T) {
 			srv := newIsolatedTestServer(t, t.TempDir())
 			id := "no-roots-" + base
-			if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{id: map[string]any{"extends": base, "command": []any{filepath.Join(t.TempDir(), "missing-reader")}, "unsetEnv": []any{"HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR"}}}}); err != nil {
+			executable, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			command := []string{executable, "-test.run=^TestStubFactoryPeer$", "--", "stub-factory", " argument with spaces "}
+			if err := validateControlledFactoryCommand(command); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{id: map[string]any{"enabled": true, "extends": base, "command": command, "unsetEnv": []any{"HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR"}}}}); err != nil {
 				t.Fatal(err)
 			}
 			listed := sessionListPayload(t, srv, map[string]any{"providers": []string{id}, "cwd": cwd})
@@ -316,7 +324,15 @@ func TestClaudePathImportPersistsNativeIDAndDeduplicates(t *testing.T) {
 	cwd, root := t.TempDir(), t.TempDir()
 	file := filepath.Join(root, "projects", "project", "alias.jsonl")
 	writeRepoFile(t, filepath.Dir(file), filepath.Base(file), `{"type":"user","sessionId":"native-claude-id","cwd":`+string(mustJSONServer(t, cwd))+`,"message":{"role":"user","content":"native import"}}`+"\n")
-	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{"work-claude": map[string]any{"extends": "claude", "unsetEnv": []any{"HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR"}}}}); err != nil {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := []string{executable, "-test.run=^TestStubFactoryPeer$", "--", "stub-factory", " argument with spaces "}
+	if err := validateControlledFactoryCommand(command); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{"work-claude": map[string]any{"enabled": true, "extends": "claude", "command": command, "unsetEnv": []any{"HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR"}}}}); err != nil {
 		t.Fatal(err)
 	}
 	var launched []string

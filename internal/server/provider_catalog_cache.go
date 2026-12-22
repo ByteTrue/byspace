@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -138,17 +137,16 @@ func providerBinaryIdentityEnv(command string, env []string) string {
 	}
 	resolved := execres.LookupEnv(command, env)
 	if resolved == "" {
-		return "missing:" + command
+		if _, statErr := os.Stat(command); statErr != nil {
+			return "missing:" + command
+		}
+		resolved = command
 	}
 	return providerBinaryFileIdentity(resolved)
 }
 
 func providerBinaryFileIdentity(path string) string {
-	info, err := os.Stat(path)
-	if err != nil {
-		return "unstatable:" + path
-	}
-	return fmt.Sprintf("%s:%d:%d", path, info.Size(), info.ModTime().UnixNano())
+	return execres.FileIdentity(path)
 }
 
 func (s *Server) loadProviderCatalogCache() {

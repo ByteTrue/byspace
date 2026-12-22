@@ -4,9 +4,22 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
+
+func TestMuseAppendedErrorHasRenderableTimestamp(t *testing.T) {
+	s := &MuseSession{}
+	entry := s.AppendTimelineItem(sdk.TimelineItem{Type: "assistant_message", Text: "[System Error] Failed"})
+	if _, err := time.Parse(time.RFC3339Nano, entry.Timestamp); err != nil {
+		t.Fatalf("appended error cannot render: %+v", entry)
+	}
+	rows := s.Timeline()
+	if len(rows) != 1 || rows[0].Timestamp != entry.Timestamp {
+		t.Fatalf("appended error did not retain its timestamp: %+v", rows)
+	}
+}
 
 func TestMuseItemEventsUseDaemonTimelineContract(t *testing.T) {
 	s := &MuseSession{id: "m", activeTurnID: "turn-1", subs: map[int]func(map[string]any){}, timeline: []sdk.TimelineEntry{}}
@@ -32,8 +45,8 @@ func TestMuseNativeItemsFoldByIdentityRevisionAndMapNestedRecords(t *testing.T) 
 	var events []map[string]any
 	s.OnEvent(func(event map[string]any) { events = append(events, event) })
 	items := []map[string]any{
-		{"itemId": "assistant-1", "revision": 1, "kind": "agentMessage", "text": "hello", "timestamp": "2026-05-01T00:00:00Z"},
-		{"itemId": "assistant-1", "revision": 2, "kind": "agentMessage", "text": "hello world", "timestamp": "2026-05-01T00:00:01Z"},
+		{"itemId": "assistant-1", "revision": 1, "kind": "agentMessage", "text": "hello", "recordedAt": "2026-05-01T00:00:00Z"},
+		{"itemId": "assistant-1", "revision": 2, "kind": "agentMessage", "text": "hello world", "recordedAt": "2026-05-01T00:00:01Z"},
 		{"itemId": "reason-1", "revision": 1, "kind": "reasoning", "summary": []any{"first", "second"}},
 		{"itemId": "tool-1", "revision": 1, "kind": "toolCall", "tool": "apply_patch", "args": map[string]any{"patch": "*** Begin Patch"}, "status": "inProgress"},
 		{"itemId": "tool-1", "revision": 2, "kind": "toolCall", "tool": "apply_patch", "args": map[string]any{"patch": "*** Begin Patch"}, "status": "completed", "result": map[string]any{"content": "patched"}, "visibleOutput": "patch applied"},

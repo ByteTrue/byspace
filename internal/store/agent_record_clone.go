@@ -24,6 +24,7 @@ func (r AgentRecord) Clone() AgentRecord {
 	out.Config = r.Config.clone()
 	out.RuntimeInfo = r.RuntimeInfo.clone()
 	out.Persistence = r.Persistence.clone()
+	out.ProviderHistory = r.ProviderHistory.clone()
 	out.LastError = cloneStringPtr(r.LastError)
 	out.AttentionReason = cloneStringPtr(r.AttentionReason)
 	out.AttentionTimestamp = cloneStringPtr(r.AttentionTimestamp)

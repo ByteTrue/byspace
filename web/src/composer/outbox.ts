@@ -2,7 +2,11 @@ import { z } from "zod";
 import type { ComposerAttachment } from "@/attachments/types";
 import type { QueuedComposerMessage } from "@/composer/actions";
 import { ReviewDraftCommentSchema } from "@/review/state";
-import { ReviewAttachmentSchema, TextAttachmentSchema } from "@/protocol/messages";
+import {
+  ProviderSwitchSchema,
+  ReviewAttachmentSchema,
+  TextAttachmentSchema,
+} from "@/protocol/messages";
 import { AttachmentMetadataSchema, UserComposerAttachmentSchema } from "@/stores/draft-store/state";
 
 // Keep attachment references, never image bytes. A partially valid entry cannot
@@ -75,11 +79,14 @@ const Attachment: z.ZodType<ComposerAttachment> = z.union([
   }),
 ]);
 const Queued = z.strictObject({
+  providerSwitch: ProviderSwitchSchema.optional(),
+  held: z.boolean().optional(),
   id: z.string().min(1),
   text: z.string(),
   attachments: z.array(Attachment),
 });
 const Failed = z.strictObject({
+  providerSwitch: ProviderSwitchSchema.optional(),
   id: z.string().min(1),
   message: z.string(),
   attachments: z.array(Attachment),
@@ -146,8 +153,8 @@ function saveRecovery(serverId: string, state: Outbox) {
       );
     }
     for (const [agentId, items] of state.queuedMessages)
-      for (const { id, text, attachments } of items) {
-        remember(agentId, { id, message: text, attachments, error: null });
+      for (const { id, text, attachments, providerSwitch } of items) {
+        remember(agentId, { id, message: text, attachments, providerSwitch, error: null });
       }
     for (const [agentId, items] of state.failedMessages)
       for (const { sending: _sending, ...item } of items) {

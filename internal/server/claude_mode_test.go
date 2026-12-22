@@ -135,12 +135,7 @@ func TestClaudeRejectedModeLeavesDaemonStateUnchanged(t *testing.T) {
 // This fixture exercises the server's event subscription without launching a provider process.
 func claudeModeOwnershipServer(t *testing.T) (*Server, *managedPi, *idleStubSession) {
 	t.Helper()
-	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
-	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test", SkipProviderCatalogWarmup: true}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = srv.Close() })
+	srv := newStubFactoryTestServer(t, "claude", "")
 	rec := coldAgent(t, srv, "agt_claude_stale_mode", "claude")
 	mode := "plan"
 	rec.Config = &store.AgentConfig{ModeID: &mode}

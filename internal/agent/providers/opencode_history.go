@@ -168,6 +168,7 @@ func openCodeSessionTime(timing map[string]any) string {
 }
 
 func (s *OpenCodeSession) appendOpenCodeImportedUser(messageID, text string) {
+	text = sdk.StripChatHistory(text)
 	if messageID == "" || text == "" {
 		return
 	}

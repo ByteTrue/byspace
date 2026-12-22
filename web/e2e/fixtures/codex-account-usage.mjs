@@ -52,6 +52,13 @@ for await (const line of createInterface({ input: process.stdin })) {
         credits: { balance: second ? "4.25" : "12.50" },
       },
     });
+    notify("account/rateLimits/updated", {
+      rateLimits: {
+        limitId: "code_review",
+        limitName: "Code review",
+        primary: { usedPercent: second ? 55 : 19, windowDurationMins: 10080 },
+      },
+    });
   }
   notify("thread/tokenUsage/updated", {
     threadId,

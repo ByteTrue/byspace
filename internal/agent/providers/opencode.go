@@ -410,7 +410,7 @@ func (s *OpenCodeSession) Prompt(ctx context.Context, message string, images []s
 				return
 			}
 		}
-		if err := s.dispatchOpenCodePrompt(requestCtx, message, images, openCodePromptOptions{outputSchema: outputSchema, messageID: requestMessageID}); err != nil {
+		if err := s.dispatchOpenCodePrompt(requestCtx, sdk.ChatPromptText(ctx, message), images, openCodePromptOptions{outputSchema: outputSchema, messageID: requestMessageID}); err != nil {
 			// A dispatch timeout is a terminal dispatch failure, not permission to leave the turn
 			// running forever. A late error still cannot settle a newer turn.
 			s.finishOpenCodeTurnForID(turnID, err, false)

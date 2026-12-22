@@ -1096,7 +1096,7 @@ func (s *Session) Prompt(ctx context.Context, message string, images []ImageCont
 
 	cmd := map[string]any{
 		"type":    "prompt",
-		"message": message,
+		"message": sdk.ChatPromptText(ctx, message),
 	}
 	if len(images) > 0 {
 		cmd["images"] = images

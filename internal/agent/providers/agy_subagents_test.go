@@ -254,6 +254,7 @@ func TestAGYSubagentsConstrainLocalFilesAndRemoteLaunches(t *testing.T) {
 func TestAGYLiveIdleBoundaryAndShutdownSettleAdmittedRows(t *testing.T) {
 	dir := t.TempDir()
 	s := agyFixtureSession(t, dir, false)
+	agyMeasureSessionFiles(t, s)
 	agyWriteSteps(t, dir, "root", false, agyPlanner(agyCall("invoke_subagent", map[string]any{"Role": "Worker"})), agyCreated("worker"))
 	agyWriteSteps(t, dir, "worker", false, agyReply("first answer"))
 	invoke := map[string]any{"sessionUpdate": "tool_call", "toolCallId": "spawn", "name": "invoke_subagent", "title": "Invoke", "status": "completed"}
@@ -443,6 +444,7 @@ func TestAGYReplayKeepsLifecyclePastRowLimit(t *testing.T) {
 func TestAGYLinksOnlyExplicitNativeIdentity(t *testing.T) {
 	dir := t.TempDir()
 	s := agyFixtureSession(t, dir, false)
+	agyMeasureSessionFiles(t, s)
 	agyWriteSteps(t, dir, "root", false, agyPlanner(agyCall("invoke_subagent", map[string]any{"Role": "Scout", "Prompt": "same prompt"})), agyCreated("native-child"))
 	agyWriteSteps(t, dir, "native-child", false, agyReply("native work"))
 	agyPrompt(t, s, dir,

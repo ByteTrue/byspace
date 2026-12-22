@@ -1,10 +1,68 @@
+import { writeFile } from "node:fs/promises";
 import type { Locator } from "@playwright/test";
 import { expect, test, type Page } from "../support/fixtures";
 import { expectComposerVisible } from "../support/helpers/composer";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { BOTTOM_SHEET_HANDLE } from "../support/helpers/app";
 
+async function captureProviderOverlayFailure(page: Page): Promise<void> {
+  // Capture the assertion state before project cleanup can replace the failing UI.
+  const screenshotPath = test.info().outputPath("overlay-before-cleanup.png");
+  const accessibilityPath = test.info().outputPath("overlay-accessibility-before-cleanup.txt");
+  const focusPath = test.info().outputPath("overlay-focus-before-cleanup.json");
+  await Promise.allSettled([
+    page
+      .screenshot({ path: screenshotPath })
+      .then(() =>
+        test
+          .info()
+          .attach("overlay-before-cleanup", { path: screenshotPath, contentType: "image/png" }),
+      ),
+    page
+      .locator("body")
+      .ariaSnapshot()
+      .then(async (body) => {
+        await writeFile(accessibilityPath, body);
+        return test.info().attach("overlay-accessibility-before-cleanup", {
+          path: accessibilityPath,
+          contentType: "text/plain",
+        });
+      }),
+    page
+      .evaluate(() => ({
+        focused: document.activeElement?.outerHTML,
+        selectors: Array.from(
+          document.querySelectorAll(
+            '[data-testid="combobox-desktop-container"], [data-testid="agent-controls-model-sheet"], [data-testid="provider-detail-sheet"]',
+          ),
+        ).map((element) => ({
+          testId: element.getAttribute("data-testid"),
+          containsFocus: element.contains(document.activeElement),
+          text: element.textContent,
+        })),
+      }))
+      .then(async (state) => {
+        await writeFile(focusPath, JSON.stringify(state));
+        return test.info().attach("overlay-focus-before-cleanup", {
+          path: focusPath,
+          contentType: "application/json",
+        });
+      }),
+  ]);
+}
+
 const MOBILE_VIEWPORT = { width: 390, height: 844 };
+
+test.use({
+  e2eDaemonConfig: {
+    version: 1,
+    daemon: {
+      update: { autoCheck: false, autoDownload: false, idleAutoRestart: false },
+      relay: { enabled: false },
+      tunnel: { enabled: false },
+    },
+  },
+});
 
 async function openMockAgentAtMobileBreakpoint(page: Page) {
   await page.setViewportSize(MOBILE_VIEWPORT);
@@ -206,6 +264,9 @@ test.describe("provider settings overlay stack", () => {
       await expect(settings).not.toBeVisible({ timeout: 10_000 });
       await expect(selector).toBeVisible();
       await expect(settingsButton).toBeFocused();
+    } catch (error) {
+      await captureProviderOverlayFailure(page);
+      throw error;
     } finally {
       await session.cleanup();
     }
@@ -238,6 +299,9 @@ test.describe("provider settings overlay stack", () => {
       await expect(page.getByTestId("agent-controls-model-sheet")).not.toBeVisible({
         timeout: 10_000,
       });
+    } catch (error) {
+      await captureProviderOverlayFailure(page);
+      throw error;
     } finally {
       await session.cleanup();
     }

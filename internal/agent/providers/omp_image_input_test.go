@@ -33,6 +33,8 @@ func TestOMPImageInputHelperProcess(t *testing.T) {
 		success := true
 		switch req["type"] {
 		case "get_state":
+			data["sessionId"] = "image-session"
+			data["sessionFile"] = "image-session.jsonl"
 			data["model"] = model
 		case "set_model":
 			if req["modelId"] == "reject" {

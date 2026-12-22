@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -63,6 +64,14 @@ type OMPManagedSession struct {
 	subs                    map[int]func(map[string]any)
 	nextSub                 int
 	closed                  bool
+	idleActivity            nativeIdleActivity
+	noSession               bool
+	sessionID               string
+	sessionFile             string
+	backgroundWork          ompBackgroundWorkState
+	backgroundCleanup       func()
+	backgroundControlDir    string
+	backgroundStopMu        sync.Mutex
 	hostTools               *ompHostTools
 }
 
@@ -82,6 +91,9 @@ func StartOMPSession(cfg LaunchConfig, command string, args []string) (*OMPManag
 	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
 		return nil, err
 	}
+	if cfg.SessionHandle != "" && strings.TrimSpace(cfg.SessionHandle) == "" {
+		return nil, errors.New("OMP session handle is blank")
+	}
 	model := cfg.Model
 	if cfg.ModelProvider != "" && model != "" {
 		model = cfg.ModelProvider + "/" + model
@@ -92,12 +104,27 @@ func StartOMPSession(cfg LaunchConfig, command string, args []string) (*OMPManag
 	}
 	extra = append(extra, ompConfiguredExtraArgs(cfg.ProviderConfig)...)
 	extra = append(extra, ompModelRoleArgs(cfg.ProviderOptions)...)
-	extra = append(extra, ompSystemPromptArgs(cfg.SystemPrompt)...)
+	extension, cleanup, err := writeOMPBackgroundExtension(cfg.SystemPrompt)
+	if err != nil {
+		return nil, err
+	}
+	started := false
+	defer func() {
+		if !started {
+			cleanup()
+		}
+	}()
+	extra = append(extra, "--extension", extension)
 	transport, err := omp.Start(context.Background(), command, args, cfg.Cwd, cfg.Env, cfg.SessionHandle, cfg.NoSession, model, cfg.ThinkingOptionID, extra, 20*time.Second)
 	if err != nil {
 		return nil, err
 	}
 	s := &OMPManagedSession{transport: transport, providerID: cfg.Provider, status: "idle", model: model, thinking: cfg.ThinkingOptionID, modeID: cfg.ModeID, featureValues: cfg.FeatureValues, finish: closedSignal(), subs: make(map[int]func(map[string]any))}
+	s.noSession = cfg.NoSession
+	s.backgroundCleanup = cleanup
+	s.backgroundControlDir = filepath.Dir(extension)
+	s.sessionFile = cfg.SessionHandle
+	s.transport = &ompIdleTransport{ompTransport: transport, activity: &s.idleActivity}
 	if s.providerID == "" {
 		s.providerID = "omp"
 	}
@@ -151,11 +178,16 @@ func StartOMPSession(cfg LaunchConfig, command string, args []string) (*OMPManag
 		return nil, fmt.Errorf("configure OMP subagent events: %w", err)
 	}
 	transport.OnEvent(func(event map[string]any) {
-		if !s.hostTools.handle(context.Background(), transport, event) {
+		if !s.hostTools.handle(context.Background(), s.transport, event) {
 			s.handleEvent(event)
 		}
 	})
-	go func() { <-transport.Done(); s.handleOMPProcessExit(transport.Err()) }()
+	started = true
+	go func() {
+		<-transport.Done()
+		s.handleOMPProcessExit(transport.Err())
+		cleanup()
+	}()
 	return s, nil
 }
 
@@ -265,7 +297,7 @@ func pointersEqual(a, b *int) bool {
 }
 
 func (s *OMPManagedSession) startUsagePoller(finish <-chan struct{}, turnID string) {
-	go func() {
+	s.scheduleOMPActivity(func() {
 		ticker := time.NewTicker(3 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -276,7 +308,7 @@ func (s *OMPManagedSession) startUsagePoller(finish <-chan struct{}, turnID stri
 				return
 			}
 		}
-	}()
+	})
 }
 
 func ompModelRoleArgs(options map[string]any) []string {
@@ -311,48 +343,49 @@ func ompConfiguredExtraArgs(config map[string]any) []string {
 	}
 	return out
 }
-func (s *OMPManagedSession) SetFeatureValues(values map[string]any) {
-	s.mu.Lock()
-	previous := make(map[string]any, len(s.featureValues))
-	for key, value := range s.featureValues {
-		previous[key] = value
+func (s *OMPManagedSession) ApplyFeatureValues(ctx context.Context, values map[string]any) error {
+	done := s.idleActivity.begin()
+	defer done()
+	for key, value := range values {
+		if key != "fast_mode" {
+			return fmt.Errorf("unsupported OMP feature %q", key)
+		}
+		if _, ok := value.(bool); !ok {
+			return fmt.Errorf("OMP Fast mode requires a boolean")
+		}
 	}
-	if s.featureValues == nil {
-		s.featureValues = map[string]any{}
+	if enabled, ok := values["fast_mode"].(bool); ok {
+		result, err := s.transport.Request(ctx, map[string]any{"type": "set_fast_mode", "enabled": enabled})
+		if err != nil {
+			return err
+		}
+		actual, confirmed := result["enabled"].(bool)
+		if !confirmed || actual != enabled {
+			return fmt.Errorf("OMP Fast mode response did not confirm requested state %t", enabled)
+		}
+	}
+	s.mu.Lock()
+	updated := make(map[string]any, len(s.featureValues)+len(values))
+	for key, value := range s.featureValues {
+		updated[key] = value
 	}
 	for key, value := range values {
-		s.featureValues[key] = value
+		updated[key] = value
 	}
+	s.featureValues = updated
 	s.mu.Unlock()
-	if enabled, ok := values["fast_mode"].(bool); ok {
-		go func() {
-			result, err := s.transport.Request(context.Background(), map[string]any{"type": "set_fast_mode", "enabled": enabled})
-			actual, hasActual := result["enabled"].(bool)
-			if err == nil && (!hasActual || actual != enabled) {
-				err = fmt.Errorf("OMP Fast mode response did not confirm requested state %t", enabled)
-			}
-			s.mu.Lock()
-			if err != nil {
-				s.featureValues = previous
-				s.lastError = err.Error()
-				callbacks := s.copySubscribersLocked()
-				actual := any(false)
-				if value, ok := previous["fast_mode"]; ok {
-					actual = value
-				}
-				s.mu.Unlock()
-				for _, fn := range callbacks {
-					fn(map[string]any{"type": "feature_values_changed", "provider": s.providerID, "accepted": false, "values": map[string]any{"fast_mode": actual}, "error": err.Error()})
-				}
-				return
-			}
-			s.featureValues["fast_mode"] = actual
-			callbacks := s.copySubscribersLocked()
-			s.mu.Unlock()
-			for _, fn := range callbacks {
-				fn(map[string]any{"type": "feature_values_changed", "provider": s.providerID, "accepted": true, "values": map[string]any{"fast_mode": actual}})
-			}
-		}()
+	return nil
+}
+
+// Kept for callers using the infallible per-turn setter. Daemon controls use
+// ApplyFeatureValues so native errors reach the request that caused them.
+func (s *OMPManagedSession) SetFeatureValues(values map[string]any) {
+	done := s.idleActivity.begin()
+	defer done()
+	if err := s.ApplyFeatureValues(context.Background(), values); err != nil {
+		s.mu.Lock()
+		s.lastError = err.Error()
+		s.mu.Unlock()
 	}
 }
 
@@ -381,6 +414,8 @@ func (s *OMPManagedSession) SeedTimeline(entries []sdk.TimelineEntry) {
 }
 func (s *OMPManagedSession) StreamSeq() int { s.mu.Lock(); defer s.mu.Unlock(); return s.seq }
 func (s *OMPManagedSession) Usage(ctx context.Context) *sdk.AgentUsage {
+	done := s.idleActivity.begin()
+	defer done()
 	result, err := s.transport.Request(ctx, map[string]any{"type": "get_session_stats"})
 	if err == nil {
 		stats, _ := result["tokens"].(map[string]any)
@@ -447,6 +482,8 @@ func (s *OMPManagedSession) SetNextOptimisticMessageID(id string) {
 }
 
 func (s *OMPManagedSession) Prompt(ctx context.Context, message string, images []sdk.ImageContent) error {
+	done := s.idleActivity.begin()
+	defer done()
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -457,8 +494,10 @@ func (s *OMPManagedSession) Prompt(ctx context.Context, message string, images [
 		return errors.New("OMP turn is already running")
 	}
 	s.mu.Unlock()
-	if handled, commandErr := s.handleSlashCommand(ctx, message); handled {
-		return commandErr
+	if sdk.ChatHistoryText(ctx) == "" {
+		if handled, commandErr := s.handleSlashCommand(ctx, message); handled {
+			return commandErr
+		}
 	}
 	message, images = s.promptImages.Prepare(message, images, s.supportsImageInput())
 	s.mu.Lock()
@@ -479,7 +518,7 @@ func (s *OMPManagedSession) Prompt(ctx context.Context, message string, images [
 	for _, fn := range callbacks {
 		fn(ompTimelineEvent(userEntry))
 	}
-	command := map[string]any{"type": "prompt", "message": message}
+	command := map[string]any{"type": "prompt", "message": sdk.ChatPromptText(ctx, message)}
 	if len(images) > 0 {
 		command["images"] = images
 	}
@@ -538,6 +577,8 @@ func (s *OMPManagedSession) handlePromptResultLocked(event map[string]any) {
 	}
 }
 func (s *OMPManagedSession) Steer(ctx context.Context, message string, images []sdk.ImageContent) error {
+	done := s.idleActivity.begin()
+	defer done()
 	message, images = s.promptImages.Prepare(message, images, s.supportsImageInput())
 	command := map[string]any{"type": "steer", "message": message}
 	if len(images) > 0 {
@@ -570,6 +611,8 @@ func ompModelInput(model map[string]any) []string {
 }
 
 func (s *OMPManagedSession) Abort(ctx context.Context) error {
+	done := s.idleActivity.begin()
+	defer done()
 	s.mu.Lock()
 	ids := make([]string, 0, len(s.pendingPermissions))
 	for id := range s.pendingPermissions {
@@ -622,6 +665,8 @@ func (s *OMPManagedSession) WaitForFinish(ctx context.Context) error {
 	}
 }
 func (s *OMPManagedSession) GetAvailableModels(ctx context.Context) ([]sdk.CatalogModel, error) {
+	done := s.idleActivity.begin()
+	defer done()
 	result, err := s.transport.Request(ctx, map[string]any{"type": "get_available_models"})
 	if err != nil {
 		return nil, err
@@ -698,9 +743,14 @@ func ompInt(value any) int {
 }
 
 func (s *OMPManagedSession) LoadNativeHistory(ctx context.Context) error {
+	done := s.idleActivity.begin()
+	defer done()
 	state, stateErr := s.transport.Request(ctx, map[string]any{"type": "get_state"})
 	if stateErr != nil {
 		return stateErr
+	}
+	if !s.acceptOMPSessionIdentity(state) {
+		return errors.New("OMP history does not match the owned session")
 	}
 	s.mu.Lock()
 	s.modelInput = nil
@@ -753,10 +803,15 @@ func (s *OMPManagedSession) LoadNativeHistory(ctx context.Context) error {
 }
 
 func (s *OMPManagedSession) GetState(ctx context.Context) (*sdk.SessionState, error) {
+	done := s.idleActivity.begin()
+	defer done()
 
 	state, err := s.transport.Request(ctx, map[string]any{"type": "get_state"})
 	if err != nil {
 		return nil, err
+	}
+	if !s.noSession && !s.acceptOMPSessionIdentity(state) {
+		return nil, errors.New("OMP state does not match the owned session")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -783,13 +838,15 @@ func (s *OMPManagedSession) GetState(ctx context.Context) (*sdk.SessionState, er
 	}
 	streaming, _ := state["isStreaming"].(bool)
 	return &sdk.SessionState{
-		SessionID: stringValue(state["sessionId"]), Model: &sdk.Model{Provider: provider, ID: modelID, Name: modelName, Input: append([]string(nil), s.modelInput...)},
+		SessionID: stringValue(state["sessionId"]), SessionFile: stringValue(state["sessionFile"]), Model: &sdk.Model{Provider: provider, ID: modelID, Name: modelName, Input: append([]string(nil), s.modelInput...)},
 		ThinkingLevel: thinking, IsStreaming: streaming || s.status == "running",
 		IsCompacting: ompBool(state["isCompacting"]), SessionName: stringValue(state["sessionName"]),
 		MessageCount: ompInt(state["messageCount"]), PendingMessageCount: ompInt(state["queuedMessageCount"]),
 	}, nil
 }
 func (s *OMPManagedSession) SetModel(ctx context.Context, provider, modelID string) (*sdk.Model, error) {
+	done := s.idleActivity.begin()
+	defer done()
 	result, err := s.transport.Request(ctx, map[string]any{"type": "set_model", "provider": provider, "modelId": modelID})
 	if err != nil {
 		return nil, err
@@ -809,6 +866,8 @@ func (s *OMPManagedSession) SetModel(ctx context.Context, provider, modelID stri
 	return &sdk.Model{Provider: provider, ID: model, Name: name, Input: ompModelInput(result)}, nil
 }
 func (s *OMPManagedSession) SetThinkingLevel(ctx context.Context, level string) error {
+	done := s.idleActivity.begin()
+	defer done()
 	_, err := s.transport.Request(ctx, map[string]any{"type": "set_thinking_level", "level": level})
 	if err == nil {
 		s.mu.Lock()
@@ -841,6 +900,8 @@ func ompCommandsWithBuiltins(commands []sdk.SlashCommand) []sdk.SlashCommand {
 }
 
 func (s *OMPManagedSession) GetCommands(ctx context.Context) ([]sdk.SlashCommand, error) {
+	done := s.idleActivity.begin()
+	defer done()
 	s.mu.Lock()
 	if len(s.commands) > 0 {
 		out := append([]sdk.SlashCommand(nil), s.commands...)
@@ -893,6 +954,8 @@ func (s *OMPManagedSession) PendingPermissions() []map[string]any {
 }
 
 func (s *OMPManagedSession) RespondToPermission(requestID string, response map[string]any) error {
+	done := s.idleActivity.begin()
+	defer done()
 	s.mu.Lock()
 	request, ok := s.pendingPermissions[requestID]
 	if !ok {
@@ -1060,6 +1123,8 @@ func (s *OMPManagedSession) RewindCapabilities() RewindCapabilities {
 }
 
 func (s *OMPManagedSession) RewindConversation(ctx context.Context, messageID string) error {
+	done := s.idleActivity.begin()
+	defer done()
 	messageID = strings.TrimSpace(messageID)
 	if messageID == "" {
 		return errors.New("rewind needs a message id")
@@ -1126,6 +1191,8 @@ func (s *OMPManagedSession) handleSlashCommand(ctx context.Context, message stri
 }
 
 func (s *OMPManagedSession) SubagentTimeline(_ string, subagentID string) ([]sdk.TimelineEntry, error) {
+	done := s.idleActivity.begin()
+	defer done()
 	s.mu.Lock()
 	rows := append([]sdk.TimelineEntry(nil), s.subagentTimelines[subagentID]...)
 	descriptor := s.subagents[subagentID]
@@ -1298,7 +1365,11 @@ func (s *OMPManagedSession) Close() error {
 	s.frames.Stop()
 	s.mu.Unlock()
 	s.hostTools.close()
-	return errors.Join(s.transport.Close(), s.promptImages.Close())
+	err := errors.Join(s.transport.Close(), s.promptImages.Close())
+	if s.backgroundCleanup != nil {
+		s.backgroundCleanup()
+	}
+	return err
 }
 
 func (s *OMPManagedSession) appendVisibleItemLocked(item sdk.TimelineItem) map[string]any {
@@ -1433,6 +1504,16 @@ func (s *OMPManagedSession) appendCompactionLocked(event map[string]any) []map[s
 }
 
 func (s *OMPManagedSession) handleEvent(event map[string]any) {
+	if event["type"] == "extension_ui_request" && event["method"] == "setStatus" && event["statusKey"] == "byspace:background-work" {
+		s.mu.Lock()
+		unchanged := s.backgroundWork.observed && s.backgroundWork.text == stringValue(event["statusText"])
+		s.mu.Unlock()
+		if unchanged {
+			return
+		}
+	}
+	done := s.idleActivity.begin()
+	defer done()
 	s.mu.Lock()
 	var emitted []map[string]any
 	switch event["type"] {
@@ -1575,7 +1656,7 @@ func (s *OMPManagedSession) handleEvent(event map[string]any) {
 				emitted = append(emitted, s.appendVisibleItemLocked(item))
 			}
 		} else if role == "user" {
-			text := ompMessageText(message["content"])
+			text := sdk.StripChatHistory(ompMessageText(message["content"]))
 			if text != "" {
 				if len(s.timeline) > 0 {
 					last := s.timeline[len(s.timeline)-1]
@@ -1620,6 +1701,7 @@ func (s *OMPManagedSession) handleEvent(event map[string]any) {
 		}
 		if method == "setStatus" {
 			if stringValue(event["statusKey"]) == "byspace:background-work" {
+				s.recordOMPBackgroundSafetyLocked(stringValue(event["statusText"]))
 				var snapshot map[string]any
 				if json.Unmarshal([]byte(stringValue(event["statusText"])), &snapshot) == nil {
 					emitted = append(emitted, map[string]any{"type": "background_work", "provider": s.providerID, "items": snapshot["jobs"]})
@@ -1660,7 +1742,8 @@ func (s *OMPManagedSession) handleEvent(event map[string]any) {
 				emitted = append(emitted, map[string]any{"type": eventType, "turnId": s.turnID, "turnToken": s.turnToken})
 			}
 			s.turnStartedEmitted = false
-			go s.refreshUsageEventForTurn(s.turnID)
+			turnID := s.turnID
+			s.scheduleOMPActivity(func() { s.refreshUsageEventForTurn(turnID) })
 		}
 	}
 	callbacks := s.copySubscribersLocked()
@@ -1988,6 +2071,8 @@ func (s *OMPManagedSession) flushFramesLocked() []map[string]any {
 }
 
 func (s *OMPManagedSession) flushFramesOnTimer() {
+	done := s.idleActivity.begin()
+	defer done()
 	s.mu.Lock()
 	events := s.flushFramesLocked()
 	callbacks := s.copySubscribersLocked()

@@ -6,6 +6,8 @@
 // the read-only and liveness messages a client needs in order to render anything at all.
 package authz
 
+import "encoding/json"
+
 // DaemonPermissions are the permissions a principal can hold.
 //
 // Mirrors DAEMON_PERMISSIONS in the protocol. A value outside this list is a bug in whatever
@@ -79,6 +81,23 @@ func NewOwner() *Authorization { return New(DaemonPermissions) }
 // AllowsInbound reports whether a request type may be sent.
 func (a *Authorization) AllowsInbound(messageType string) bool {
 	return a.allows(InboundPermission[messageType], InboundUnrestricted[messageType])
+}
+
+// AllowsRequest applies payload-dependent authority before dispatch. Cached provider
+// data is read-only; an explicit refresh may execute a configured native command.
+func (a *Authorization) AllowsRequest(messageType string, payload json.RawMessage) bool {
+	if messageType == "provider.usage.list.request" {
+		var request struct {
+			Refresh bool `json:"refresh"`
+		}
+		if err := json.Unmarshal(payload, &request); err != nil {
+			return false
+		}
+		if request.Refresh {
+			return a.Has("daemon.manage")
+		}
+	}
+	return a.AllowsInbound(messageType)
 }
 
 // AllowsOutbound reports whether a message type may be delivered.

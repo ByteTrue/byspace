@@ -297,6 +297,57 @@ func LookupEnv(name string, env []string) string {
 	return ""
 }
 
+// ExistingFileIdentity returns a metadata-only identity for an existing file.
+// It never reads file contents or runs the program.
+func ExistingFileIdentity(path string) (string, bool) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", false
+	}
+	return fmt.Sprintf("%s:%d:%d", path, info.Size(), info.ModTime().UnixNano()), true
+}
+
+// FileIdentity returns a metadata-only identity for a resolved executable or wrapper.
+// It never reads file contents or runs the program.
+func FileIdentity(path string) string {
+	if identity, ok := ExistingFileIdentity(path); ok {
+		return identity
+	}
+	return "unstatable:" + path
+}
+
+// LaunchFileIdentities fingerprints the resolved executable and any existing wrapper
+// files named in its arguments, resolving relative arguments against the launch cwd.
+// It never reads file contents or runs the program.
+func LaunchFileIdentities(executable, cwd string, args []string) []string {
+	paths := make([]string, 0, len(args)+1)
+	if executable != "" {
+		paths = append(paths, executable)
+	}
+	for _, arg := range args {
+		if strings.TrimSpace(arg) == "" {
+			continue
+		}
+		path := arg
+		if !filepath.IsAbs(path) && cwd != "" {
+			path = filepath.Join(cwd, path)
+		}
+		paths = append(paths, path)
+	}
+	seen := make(map[string]bool, len(paths))
+	identities := make([]string, 0, len(paths))
+	for _, path := range paths {
+		if seen[path] {
+			continue
+		}
+		if identity, ok := ExistingFileIdentity(path); ok {
+			seen[path] = true
+			identities = append(identities, identity)
+		}
+	}
+	return identities
+}
+
 func environmentValue(env []string, key string) string {
 	for i := len(env) - 1; i >= 0; i-- {
 		name, value, ok := strings.Cut(env[i], "=")

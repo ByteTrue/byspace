@@ -62,7 +62,9 @@ type ClaudeSession struct {
 	subagentLogs *subagentlog.Tracker
 	// lastUsage is the token accounting from the most recent request, for the context ring. Claude
 	// reports it per assistant message and totals it on the turn's result event.
-	lastUsage *sdk.AgentUsage
+	lastUsage           *sdk.AgentUsage
+	lastAccountUsage    *AccountUsage
+	accountUsageInvalid bool
 	// homeDir is where materialised provider images land. Empty disables image output.
 	homeDir   string
 	nextSubID int
@@ -394,8 +396,14 @@ func (s *ClaudeSession) handleRawEvent(ev map[string]any) {
 
 	s.mu.Lock()
 	switch evType {
+	case "rate_limit_event":
+		s.observeClaudeAccountUsageLocked(ev["rate_limit_info"])
 	case "system":
 		if sid, ok := ev["session_id"].(string); ok && sid != "" {
+			if s.sessionID != "" && s.sessionID != sid {
+				s.lastAccountUsage = nil
+				s.accountUsageInvalid = false
+			}
 			s.sessionID = sid
 			if s.sessionFile == "" && s.launchConfig.Cwd != "" {
 				s.sessionFile = filepath.Join(ClaudeProjectDir(s.launchConfig.Cwd, s.configDir), sid+".jsonl")
@@ -851,7 +859,7 @@ func (s *ClaudeSession) ActiveTurn() (string, string) {
 	return s.activeTurnID, ""
 }
 
-func (s *ClaudeSession) Prompt(_ context.Context, message string, images []sdk.ImageContent) error {
+func (s *ClaudeSession) Prompt(ctx context.Context, message string, images []sdk.ImageContent) error {
 	s.mu.Lock()
 	s.turnCounter++
 	// The CLI deduplicates against the entire resumed transcript, not this process.
@@ -879,7 +887,11 @@ func (s *ClaudeSession) Prompt(_ context.Context, message string, images []sdk.I
 		fn(userEvent)
 	}
 
-	content := []map[string]any{{"type": "text", "text": message}}
+	content := []map[string]any{}
+	if history := sdk.ChatHistoryText(ctx); history != "" {
+		content = append(content, map[string]any{"type": "text", "text": history})
+	}
+	content = append(content, map[string]any{"type": "text", "text": message})
 	content = append(content, imageBlocksForClaude(images)...)
 	return s.proc.SendRaw(map[string]any{
 		"type": "user",
@@ -1085,6 +1097,14 @@ func (s *ClaudeSession) SetMode(ctx context.Context, modeID string) error {
 }
 
 func (s *ClaudeSession) SetModel(ctx context.Context, provider, modelID string) (*sdk.Model, error) {
+	s.mu.Lock()
+	previousModel := s.model
+	fast, _ := s.launchConfig.FeatureValues["fast_mode"].(bool)
+	ultracode, configuredUltra := s.launchConfig.FeatureValues["ultracode"].(bool)
+	if value, ok := s.launchConfig.ProviderOptions["ultracode"].(bool); ok {
+		ultracode, configuredUltra = value, true
+	}
+	s.mu.Unlock()
 	var nativeModel any = modelID
 	if modelID == "" || modelID == "default" {
 		nativeModel = nil
@@ -1092,10 +1112,45 @@ func (s *ClaudeSession) SetModel(ctx context.Context, provider, modelID string) 
 	if _, err := s.control(ctx, "set_model", map[string]any{"model": nativeModel}); err != nil {
 		return nil, err
 	}
+	selected := &sdk.Model{Provider: provider, ID: modelID}
 	s.mu.Lock()
 	s.model = modelID
+	s.launchConfig.Model = modelID
 	s.mu.Unlock()
-	return &sdk.Model{Provider: provider, ID: modelID}, nil
+	settings := map[string]any{}
+	fastSupported := ClaudeModelSupportsFastMode(modelID)
+	if fast {
+		settings["fastMode"] = fastSupported
+	}
+	previousUltra := ultracode && ClaudeModelSupportsUltracode(previousModel)
+	nextUltra := ultracode && ClaudeModelSupportsUltracode(modelID)
+	if configuredUltra && previousUltra != nextUltra {
+		settings["ultracode"] = nextUltra
+	}
+	if len(settings) > 0 {
+		if _, err := s.control(ctx, "apply_flag_settings", map[string]any{"settings": settings}); err != nil {
+			// The model was acknowledged even when a dependent flag was refused.
+			return selected, err
+		}
+	}
+	if fast && !fastSupported {
+		s.mu.Lock()
+		values := make(map[string]any, len(s.launchConfig.FeatureValues))
+		for key, value := range s.launchConfig.FeatureValues {
+			values[key] = value
+		}
+		values["fast_mode"] = false
+		s.launchConfig.FeatureValues = values
+		callbacks := make([]func(map[string]any), 0, len(s.eventSubscribers))
+		for _, callback := range s.eventSubscribers {
+			callbacks = append(callbacks, callback)
+		}
+		s.mu.Unlock()
+		for _, callback := range callbacks {
+			callback(map[string]any{"type": "feature_values_changed", "values": map[string]any{"fast_mode": false}})
+		}
+	}
+	return selected, nil
 }
 
 func (s *ClaudeSession) SetThinkingLevel(ctx context.Context, level string) error {
@@ -1518,6 +1573,7 @@ func parseClaudeSessionMeta(filePath string, fallbackTime time.Time) claudeSessi
 				}
 				txt = strings.Join(parts, "\n")
 			}
+			txt = sdk.StripChatHistory(txt)
 			if txt != "" {
 				if meta.firstPrompt == "" {
 					meta.firstPrompt = txt
@@ -1883,6 +1939,8 @@ func (s *ClaudeSession) commitClaudeConversationRewind(prepared *claudePreparedC
 	sessionFile := s.sessionFile
 	s.interruptedTurn = 0
 	s.proc = prepared.proc
+	s.lastAccountUsage = nil
+	s.accountUsageInvalid = false
 	s.sessionID = prepared.sessionID
 	s.sessionFile = prepared.sessionFile
 	if !prepared.hasConversation {

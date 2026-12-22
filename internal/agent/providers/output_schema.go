@@ -128,6 +128,11 @@ type ModeSetter interface {
 	SetMode(ctx context.Context, modeID string) error
 }
 
+// FeatureValueApplier acknowledges fallible native feature mutations before they are persisted.
+type FeatureValueApplier interface {
+	ApplyFeatureValues(ctx context.Context, values map[string]any) error
+}
+
 // FeatureValueSetter is a session whose provider reads feature toggles per turn.
 //
 // Codex does (Fast is a turn parameter); providers that only read them at launch do not implement

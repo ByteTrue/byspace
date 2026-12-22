@@ -1,0 +1,117 @@
+import { createInstance } from "i18next";
+import { describe, expect, it } from "vitest";
+import { en } from "@/i18n/resources/en";
+import { zhCN } from "@/i18n/resources/zh-CN";
+import { ProviderAccountUsageSchema } from "@/protocol/messages";
+import { accountUsagePresentation } from "./account-usage-presentation";
+
+const good = {
+  providerId: "work-codex",
+  displayName: "Work Codex",
+  status: "available",
+  planLabel: "Team",
+  fetchedAt: "2023-11-14T22:13:20Z",
+  windows: [
+    { id: "primary", label: "Primary limit", usedPct: 25 },
+    { id: "limit:code_review:primary", label: "Code review · Primary limit", usedPct: 70 },
+    { id: "remaining", label: "Native limit", remainingPct: 80 },
+  ],
+  balances: [
+    { id: "credits", label: "Credits", remaining: 12.5, unit: "credits" },
+    { id: "requests", label: "Requests", used: 20, limit: 80, remaining: 60, unit: "requests" },
+  ],
+};
+
+async function translator(language: string) {
+  const i18n = createInstance();
+  await i18n.init({
+    interpolation: { escapeValue: false },
+    lng: language,
+    resources: { en: { translation: en }, "zh-CN": { translation: zhCN } },
+  });
+  return i18n.t;
+}
+
+describe("account quota presentation", () => {
+  it("renders observed extra limits, balances, and retained failure together without invented values", async () => {
+    const report = ProviderAccountUsageSchema.parse({
+      id: "source:account",
+      sourceId: "work-codex",
+      hostId: "own-host",
+      refresh: "observed",
+      ...good,
+      status: "error",
+      windows: [],
+      balances: [],
+      error: "Native quota unavailable",
+      lastSuccessful: good,
+    });
+    const view = accountUsagePresentation(report, await translator("en"));
+    expect(view).toEqual({
+      identity: "Account identity not reported",
+      sourceLabel: null,
+      planLabel: "Team",
+      failure: "Native quota unavailable",
+      staleHint: "Last successful observation: 2023-11-14T22:13:20Z",
+      rows: [
+        { id: "window:primary", label: "Primary limit", value: "25%", hint: null },
+        {
+          id: "window:limit:code_review:primary",
+          label: "Code review · Primary limit",
+          value: "70%",
+          hint: null,
+        },
+        { id: "window:remaining", label: "Native limit", value: "Remaining: 80%", hint: null },
+        { id: "balance:credits", label: "Credits", value: "Remaining: 12.5 credits", hint: null },
+        {
+          id: "balance:requests",
+          label: "Requests",
+          value: "Used: 20 / 80 requests · Remaining: 60 requests",
+          hint: null,
+        },
+      ],
+    });
+  });
+
+  it("localizes built-in labels for configured aliases without rewriting provider labels", async () => {
+    const report = ProviderAccountUsageSchema.parse({
+      id: "source:account",
+      sourceId: "work-codex",
+      hostId: "own-host",
+      refresh: "observed",
+      ...good,
+    });
+    const view = accountUsagePresentation(report, await translator("zh-CN"));
+    expect(view.rows.map((row) => row.label)).toEqual([
+      "主要限额",
+      "代码审查 · 主要限额",
+      "Native limit",
+      "额度余额",
+      "Requests",
+    ]);
+    expect(view.failure).toBeNull();
+    expect(view.staleHint).toBeNull();
+  });
+
+  it("does not fabricate quota for missing or unsupported reports", async () => {
+    const t = await translator("en");
+    for (const status of ["missing", "unsupported", "not_fetched", "unavailable"] as const) {
+      const report = ProviderAccountUsageSchema.parse({
+        id: "source:",
+        sourceId: "source",
+        hostId: "own-host",
+        refresh: "manual",
+        providerId: "muse",
+        displayName: "Muse",
+        status,
+        planLabel: null,
+        windows: [],
+      });
+      const view = accountUsagePresentation(report, t);
+      expect(view.rows).toEqual([]);
+      expect(view.planLabel).toBeNull();
+      expect(view.failure).not.toBeNull();
+      expect(view.staleHint).toBeNull();
+    }
+  });
+});

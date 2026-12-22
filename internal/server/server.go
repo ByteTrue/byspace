@@ -38,6 +38,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/hostsync"
 	"github.com/ByteTrue/byspace/internal/naming"
+	"github.com/ByteTrue/byspace/internal/providerinstallation"
 	"github.com/ByteTrue/byspace/internal/schedule"
 	"github.com/ByteTrue/byspace/internal/server/idlecleanup"
 	"github.com/ByteTrue/byspace/internal/store"
@@ -86,7 +87,10 @@ type Options struct {
 	// UpdateExecutable is the binary an install replaces. Empty resolves the one this process runs
 	// from, which is what a daemon always uses; a fixture that must not overwrite the binary it is
 	// running from names a file of its own.
-	UpdateExecutable          string
+	UpdateExecutable string
+	// UsageTransport is the explicit HTTP transport port for authorized usage integrations.
+	// Nil uses the restricted production transport, never the process-global client.
+	UsageTransport            http.RoundTripper
 	SkipProviderCatalogWarmup bool
 }
 
@@ -106,11 +110,13 @@ type managedPi struct {
 	// stopUsagePolling closes it. A test seeds the field directly to pin a running sampler.
 	usageMu sync.Mutex
 	// usageStop closes the in-flight usage sampler for this turn.
-	usageStop    chan struct{}
-	turnSeq      int64
-	chiefPending *chiefTurnConfirmation // guarded by Server.mu; one per serialized dispatch
-	runtimeID    string
-	turns        recentTurns
+	usageStop       chan struct{}
+	turnSeq         int64
+	chiefPending    *chiefTurnConfirmation // guarded by Server.mu; one per serialized dispatch
+	handoffPending  *chiefTurnConfirmation // guarded by Server.mu; native admission for the pending handoff
+	handoffInFlight bool                   // guarded by Server.mu; prompt carrying handoffPending has not returned
+	runtimeID       string
+	turns           recentTurns
 	// admittedPrompts counts prompts the daemon has admitted and not yet handed off to the
 	// provider. While it is non-zero the runtime is not idle and must not be collected.
 	admittedPrompts int
@@ -251,12 +257,16 @@ type Server struct {
 	// startAtLoginApplier registers BySpace to start at login. The preference lives in the daemon
 	// configuration; the registration is applied through this executor, which the process that
 	// serves the daemon installs (see SetStartAtLoginApplier).
-	startAtLoginMu             sync.Mutex
-	startAtLoginApplier        func(enabled bool) error
-	piCommand                  string
-	piSessionDir               string
-	accountUsageMu             sync.Mutex
-	accountUsageLastSuccessful map[string]providerUsageObservation
+	startAtLoginMu           sync.Mutex
+	startAtLoginApplier      func(enabled bool) error
+	piCommand                string
+	piSessionDir             string
+	installations            *providerinstallation.Service
+	accountUsageMu           sync.Mutex
+	externalUsageReader      *providers.ExternalUsageReader
+	externalUsageReports     map[string]*accountUsageState
+	accountUsageReports      map[string]*accountUsageState
+	fetchAccountUsageReports func(context.Context, providers.LaunchConfig) ([]providers.AccountUsage, error)
 
 	mu                sync.Mutex
 	agents            map[string]*managedPi
@@ -561,55 +571,59 @@ func New(opts Options) (*Server, error) {
 	_ = EnsureCLICredential(homeDir)
 
 	srv := &Server{
-		providerCatalogs:           make(map[string]*providerCatalog),
-		controlRequests:            make(chan ControlRequest, 1),
-		updateNow:                  opts.UpdateClock,
-		updateWatchInterval:        opts.UpdateWatchInterval,
-		updateExecutable:           opts.UpdateExecutable,
-		skipProviderCatalogWarmup:  opts.SkipProviderCatalogWarmup,
-		homeDir:                    homeDir,
-		listenAddr:                 opts.ListenAddr,
-		relay:                      newRelayRuntime(RelayConfig{}),
-		relayUseTLS:                opts.RelayUseTLS,
-		serverID:                   serverID,
-		version:                    ver,
-		epoch:                      fmt.Sprintf("ep_%d", time.Now().UnixMilli()),
-		startedAt:                  time.Now(),
-		metrics:                    newRuntimeMetrics(),
-		directory:                  directorysync.NewService(),
-		keyPair:                    kp,
-		pubKeyB64:                  pubB64,
-		vapidKeys:                  vapidKeys,
-		store:                      st,
-		webUI:                      ui,
-		piCommand:                  opts.PiCommand,
-		piSessionDir:               opts.PiSessionDir,
-		agents:                     make(map[string]*managedPi),
-		terminals:                  make(map[uint8]*terminal.Session),
-		terminalSlotsByID:          make(map[string]uint8),
-		downloadTokens:             make(map[string]downloadTokenEntry),
-		setupSnapshots:             make(map[string]*setupSnapshot),
-		workspaceScripts:           make(map[string]*workspaceScript),
-		scriptPorts:                newServicePortAllocator(),
-		agentLoads:                 make(map[string]*agentLoad),
-		lifecycleMutations:         make(map[string]int),
-		terminalUnsubscribers:      make(map[frameSink]map[string][]func()),
-		terminalDelivered:          make(map[frameSink]map[string]int64),
-		idempotentAgents:           make(map[string]string),
-		fileSubs:                   make(map[string]fileSubscription),
-		diffSubs:                   make(map[string]diffSubscription),
-		connections:                make(map[frameSink]bool),
-		timelineViews:              make(map[frameSink]map[string]bool),
-		connectionPresence:         make(map[frameSink]attention.ConnectionPresence),
-		directorySyncSinks:         make(map[frameSink]bool),
-		pollStop:                   make(chan struct{}),
-		gitInvalidations:           newGitInvalidationQueue(),
-		gitRefs:                    newGitRefProbe(),
-		diffEngine:                 gitdiff.New(),
-		skillsQueue:                newSerialQueue(),
-		startProviderSession:       providers.StartProviderSession,
-		accountUsageLastSuccessful: make(map[string]providerUsageObservation),
+		providerCatalogs:          make(map[string]*providerCatalog),
+		controlRequests:           make(chan ControlRequest, 1),
+		updateNow:                 opts.UpdateClock,
+		updateWatchInterval:       opts.UpdateWatchInterval,
+		updateExecutable:          opts.UpdateExecutable,
+		skipProviderCatalogWarmup: opts.SkipProviderCatalogWarmup,
+		homeDir:                   homeDir,
+		listenAddr:                opts.ListenAddr,
+		relay:                     newRelayRuntime(RelayConfig{}),
+		relayUseTLS:               opts.RelayUseTLS,
+		serverID:                  serverID,
+		version:                   ver,
+		epoch:                     fmt.Sprintf("ep_%d", time.Now().UnixMilli()),
+		startedAt:                 time.Now(),
+		metrics:                   newRuntimeMetrics(),
+		directory:                 directorysync.NewService(),
+		keyPair:                   kp,
+		pubKeyB64:                 pubB64,
+		vapidKeys:                 vapidKeys,
+		store:                     st,
+		webUI:                     ui,
+		piCommand:                 opts.PiCommand,
+		piSessionDir:              opts.PiSessionDir,
+		agents:                    make(map[string]*managedPi),
+		terminals:                 make(map[uint8]*terminal.Session),
+		terminalSlotsByID:         make(map[string]uint8),
+		downloadTokens:            make(map[string]downloadTokenEntry),
+		setupSnapshots:            make(map[string]*setupSnapshot),
+		workspaceScripts:          make(map[string]*workspaceScript),
+		scriptPorts:               newServicePortAllocator(),
+		agentLoads:                make(map[string]*agentLoad),
+		lifecycleMutations:        make(map[string]int),
+		terminalUnsubscribers:     make(map[frameSink]map[string][]func()),
+		terminalDelivered:         make(map[frameSink]map[string]int64),
+		idempotentAgents:          make(map[string]string),
+		fileSubs:                  make(map[string]fileSubscription),
+		diffSubs:                  make(map[string]diffSubscription),
+		connections:               make(map[frameSink]bool),
+		timelineViews:             make(map[frameSink]map[string]bool),
+		connectionPresence:        make(map[frameSink]attention.ConnectionPresence),
+		directorySyncSinks:        make(map[frameSink]bool),
+		pollStop:                  make(chan struct{}),
+		gitInvalidations:          newGitInvalidationQueue(),
+		gitRefs:                   newGitRefProbe(),
+		diffEngine:                gitdiff.New(),
+		skillsQueue:               newSerialQueue(),
+		startProviderSession:      providers.StartProviderSession,
+		externalUsageReports:      make(map[string]*accountUsageState),
+		externalUsageReader:       providers.NewExternalUsageReader(opts.UsageTransport),
+		accountUsageReports:       make(map[string]*accountUsageState),
 	}
+	srv.fetchAccountUsageReports = srv.fetchNativeAccountUsageReports
+	srv.installations = providerinstallation.New(providerinstallation.Options{Resolve: srv.installationLaunch, OnUpdated: func(string) { srv.invalidateProviderCatalogs() }})
 	srv.update = NewUpdateCore(ver, srv.updateExecutablePath)
 	// BYSPACE_HOSTNAMES / BYSPACE_ALLOWED_HOSTS accept a comma-separated allow-list, and
 	// config.daemon.hostnames takes precedence when present.
@@ -673,6 +687,9 @@ func (s *Server) Store() *store.Store  { return s.store }
 // Close shuts down any live Pi agent subprocesses and PTY sessions.
 func (s *Server) Close() error {
 	s.closeProviderAvailability()
+	if s.installations != nil {
+		s.installations.Close()
+	}
 	s.closeProviderCatalogCache()
 	if s.bgCancel != nil {
 		s.bgCancel()
@@ -1542,7 +1559,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	// creates them. Running it through the table rejected it on a pending relay socket, so the
 	// proof was answered "Permission denied", the socket stayed unproven, and the hello that
 	// followed closed it — a client saw a relay connection that never finished connecting.
-	if base.Type != "auth.password.submit.request" && !s.authorizationForSink(sink).AllowsInbound(base.Type) {
+	if base.Type != "auth.password.submit.request" && !s.authorizationForSink(sink).AllowsRequest(base.Type, raw) {
 		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
 			"status":    "error",
 			"error":     "Permission denied for " + base.Type,
@@ -1971,6 +1988,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "agent.profile.list.request":
 		s.handleAgentProfileList(ctx, sink, raw)
 
+	case "agent.handoff.resolve.request":
+		s.handleResolveHandoff(ctx, sink, raw)
+
 	case "agent.config.apply.request":
 		s.handleAgentConfigApply(ctx, sink, raw)
 
@@ -2013,14 +2033,26 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		"schedule/update":
 		s.handleScheduleMessage(ctx, sink, base.Type, raw)
 
-	case "agent_permission_response":
+	case "agent.permission.respond.request":
 		s.handleAgentPermissionResponse(ctx, sink, raw)
 
+	case "provider.installation.inspect.request", "provider.installation.check.request", "provider.installation.update.request", "provider.installation.get_update.request", "provider.installation.cancel_update.request":
+		s.handleProviderInstallation(ctx, sink, raw)
+
 	case "provider.usage.list.request":
+		var usageRequest struct {
+			SourceID string `json:"sourceId"`
+			Refresh  bool   `json:"refresh"`
+		}
+		if err := json.Unmarshal(raw, &usageRequest); err != nil {
+			return
+		}
+		// Refresh is always scoped. An unscoped read must never start every provider.
+		refresh := usageRequest.Refresh && usageRequest.SourceID != ""
 		_ = sendSessionMsg(ctx, sink, "provider.usage.list.response", map[string]any{
 			"requestId": base.RequestID,
 			"fetchedAt": time.Now().UTC().Format(time.RFC3339Nano),
-			"providers": s.listProviderAccountUsage(ctx),
+			"providers": s.providerAccountUsage(ctx, usageRequest.SourceID, refresh),
 		})
 
 	case "provider.acp.get_onboarding_prompt.request":
@@ -3046,12 +3078,13 @@ func (mp *managedPi) interruptTurn(ctx context.Context) error {
 
 func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
-		RequestID          string `json:"requestId"`
-		AgentID            string `json:"agentId"`
-		Text               string `json:"text"`
-		Prompt             string `json:"prompt"`
-		MessageID          string `json:"messageId"`
-		ActiveTurnBehavior string `json:"activeTurnBehavior"`
+		RequestID          string                   `json:"requestId"`
+		AgentID            string                   `json:"agentId"`
+		Text               string                   `json:"text"`
+		Prompt             string                   `json:"prompt"`
+		MessageID          string                   `json:"messageId"`
+		ActiveTurnBehavior string                   `json:"activeTurnBehavior"`
+		ProviderSwitch     *providerSwitchSelection `json:"providerSwitch"`
 		Images             []struct {
 			Data     string `json:"data"`
 			MimeType string `json:"mimeType"`
@@ -3081,7 +3114,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	// Reserve before unarchiving or interrupting: a replay must not disturb a later turn.
 	track := normalizeOptimisticMessageID(req.MessageID) != ""
 	if track {
-		rawContent, err := json.Marshal([]any{text, images, req.Attachments})
+		rawContent, err := json.Marshal([]any{text, images, req.Attachments, req.ProviderSwitch})
 		if err != nil {
 			return
 		}
@@ -3121,7 +3154,18 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	}
 
 	s.reloadExternallyModifiedPiRuntime(ctx, req.AgentID)
-	mp, err := s.admitPrompt(req.AgentID)
+	var mp *managedPi
+	var err error
+	if req.ProviderSwitch != nil {
+		var release func()
+		caller, _ := s.verifiedChiefActor(sink, "", false)
+		mp, release, err = s.switchProviderForTurn(ctx, req.AgentID, *req.ProviderSwitch, req.ActiveTurnBehavior == "interrupt", caller)
+		if release != nil {
+			defer release()
+		}
+	} else {
+		mp, err = s.admitPrompt(req.AgentID)
+	}
 	if err != nil {
 		_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
 			"requestId": req.RequestID,
@@ -3221,6 +3265,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		}
 	}
 	s.appendSubmittedPromptRow(mp.recordSnapshot(), mp.session, optimisticMessageID, text)
+	s.persistProviderSwitchTimeline(mp)
 	if actor, _ := s.verifiedChiefActor(sink, "", false); actor == "" {
 		input := store.AgentInput{Timestamp: stampedAt, Kind: "message", MessageID: optimisticMessageID, MessageDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(text)))}
 		if err := s.store.RecordAgentInput(req.AgentID, input); err != nil {
@@ -3817,101 +3862,15 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	}
 	s.mu.Unlock()
 
-	var model, modeID, thinking, sessionPath string
-	if rec.Config != nil {
-		if rec.Config.Model != nil {
-			model = *rec.Config.Model
-		}
-		if rec.Config.ModeID != nil {
-			modeID = *rec.Config.ModeID
-		}
-		if rec.Config.ThinkingOptionID != nil {
-			thinking = *rec.Config.ThinkingOptionID
-		}
-	}
-	sessionPath = nativeSessionHandle(rec)
-
-	providerConfig := s.providerConfigFor(rec.Provider)
-	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, providerConfig)
-	// Saved generic ACP controls are observations, not explicit resume overrides.
-	// Native load owns them; live control requests run after the restore. Keep
-	// Antigravity's saved-selection migration behavior established by #254.
-	if sessionPath != "" && spec.Protocol == "acp" && rec.Provider != "agy" && rec.Provider != "antigravity" {
-		model, modeID, thinking = "", "", ""
-	}
-	modelProvider, modelID, modelErr := spec.ResolveModelIdentity(model, providerOptionsOf(rec))
-	if modelErr != nil {
-		return nil, modelErr
-	}
-
-	var cmdOverride string
-	if spec.Protocol == "pi-rpc" && (rec.Provider == "pi" || rec.Provider == "") {
-		cmdOverride = s.piCommand
-	}
-	// providerOptions is structured provider configuration (codex's sandbox_mode, approval_policy,
-	// sandbox_workspace_write), passed through to the adapter — not environment variables. Turning
-	// each string value into `key=value` in the child environment gave the provider nothing it
-	// understood and polluted every process it started. What does belong in the environment is how
-	// the agent finds this daemon; see agentEnv.
-	providerEnv, err := s.agentEnvForLaunch(rec)
-	if err != nil {
-		return nil, fmt.Errorf("issue agent credential: %w", err)
-	}
-	if s.startProviderSession == nil {
-		return nil, errors.New("server was built without a provider launch seam")
-	}
-	sess, err := s.startProviderSession(providers.LaunchConfig{
-		Provider:         rec.Provider,
-		ProviderConfig:   providerConfig,
-		CommandOverride:  cmdOverride,
-		Cwd:              rec.Cwd,
-		Model:            modelID,
-		ModelProvider:    modelProvider,
-		ModeID:           modeID,
-		ThinkingOptionID: thinking,
-		SessionHandle:    sessionPath,
-		Env:              providerEnv,
-		ProviderOptions:  providerOptionsOf(rec),
-		FeatureValues:    featureValuesOf(rec),
-		SystemPrompt:     s.systemPromptFor(rec),
-		MCPServers:       mcpServersOf(rec),
-		HomeDir:          s.homeDir,
-		NoSession:        rec.Labels[agentlabels.ChiefEphemeralSessionLabel] == "true",
-		DisableTools:     rec.Labels[agentlabels.ChiefNoToolsLabel] == "true",
-		ProtectedPaths:   s.chiefProtectedPaths(rec),
-		ToolPolicy:       s.chiefDreamToolPolicy(rec),
-	})
+	sess, rec, err := s.prepareAgentSession(rec)
 	if err != nil {
 		return nil, err
 	}
-	if sessionPath != "" && spec.Protocol == "pi-rpc" {
-		if restored, loadErr := pi.LoadTimelineFromJSONL(sessionPath); loadErr == nil && len(restored) > 0 {
-			sess.SeedTimeline(restored)
-		}
-	}
-	sessionProviderSpec := providers.ResolveProviderSpecWithConfig(rec.Provider, providerConfig)
-	if sessionPath != "" && (sessionProviderSpec.Protocol == "codex-rpc" || sessionProviderSpec.Protocol == "opencode-http" || sessionProviderSpec.Protocol == "omp-rpc") {
-		loader, ok := sess.(interface {
-			LoadNativeHistory(context.Context) error
-		})
-		if ok {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			loadErr := loader.LoadNativeHistory(ctx)
-			cancel()
-			if loadErr != nil {
-				_ = sess.Close()
-				return nil, fmt.Errorf("load %s native history: %w", rec.Provider, loadErr)
-			}
-		}
-	}
+	return s.registerAgentSession(rec, sess)
+}
 
-	state, stateErr := acpSelectionState(context.Background(), sess)
-	if stateErr != nil {
-		_ = sess.Close()
-		return nil, stateErr
-	}
-	applyACPSelection(&rec, state)
-
+func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.ManagedSession) (*managedPi, error) {
+	sessionPath := nativeSessionHandle(rec)
 	mp := &managedPi{
 		record:    rec,
 		session:   sess,
@@ -3942,6 +3901,20 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	}
 
 	sess.OnEvent(func(ev map[string]any) {
+		s.mu.Lock()
+		if s.agents[rec.ID] != mp || mp.closing.Load() {
+			s.mu.Unlock()
+			return
+		}
+		// Reuse the settlement reservation: replacement cannot retire this
+		// runtime after the ownership check while its callback is still writing.
+		mp.settlingTurns++
+		s.mu.Unlock()
+		defer func() {
+			s.mu.Lock()
+			mp.settlingTurns--
+			s.mu.Unlock()
+		}()
 		evType, _ := ev["type"].(string)
 		nowStr := time.Now().UTC().Format(time.RFC3339Nano)
 
@@ -3951,6 +3924,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 		// Provider-local prompt admission events update the UI, but do not prove that a model
 		// request started. Checkpoint delivery waits for each provider's execution signal instead.
 		s.observeChiefProviderTurnStart(mp, sess, evType, ev)
+		s.observeHandoffAdmission(mp, sess, evType, ev)
 
 		switch evType {
 		case "byspace_turn_started":
@@ -4184,7 +4158,11 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 				break
 			}
 			s.mu.Lock()
-			updated := mp.mutateRecord(func(record *store.AgentRecord) {
+			if s.agents[rec.ID] != mp || mp.closing.Load() || mp.recordSnapshot().ArchivedAt != nil {
+				s.mu.Unlock()
+				return
+			}
+			setFeatures := func(record *store.AgentRecord) {
 				if record.Config == nil {
 					record.Config = &store.AgentConfig{}
 				}
@@ -4195,9 +4173,23 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 					record.Config.FeatureValues[key] = value
 				}
 				record.UpdatedAt = nowStr
+			}
+			_, changed, err := s.store.UpdateAgent(rec.ID, func(record *store.AgentRecord) bool {
+				if record.ArchivedAt != nil {
+					return false
+				}
+				setFeatures(record)
+				return true
 			})
+			if err != nil || !changed {
+				s.mu.Unlock()
+				if err != nil {
+					slog.Error("persist observed agent features", "agentId", rec.ID, "error", err)
+				}
+				return
+			}
+			updated := mp.mutateRecord(setFeatures)
 			s.mu.Unlock()
-			_ = s.store.UpsertAgent(updated)
 			s.broadcastAgentUpdate(updated)
 
 		case "usage_updated", "mode_changed", "model_changed", "thinking_option_changed":
@@ -4541,6 +4533,9 @@ func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSessio
 	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
 		rec.LastStatus = "idle"
 		rec.UpdatedAt = nowStr
+		if rec.ProviderHistory != nil {
+			rec.ProviderHistory.Snapshot = dedupeSubmittedPrompts(visibleTimelineEntries(sess.Timeline()))
+		}
 	})
 	s.mu.Unlock()
 
@@ -4683,7 +4678,37 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 	// A failed create can discard the agent while GetState is in flight. Keep the liveness check
 	// and the write under the same lock so that background sync cannot recreate the deleted record.
 	rec := mp.recordSnapshot()
-	if s.agents[rec.ID] != mp {
+	if s.agents[rec.ID] != mp || mp.closing.Load() {
+		return nil
+	}
+	if hasNativePersistenceIdentity(mp.session) {
+		proposed := rec
+		proposed.Persistence = &store.AgentPersistenceHandle{Provider: rec.Provider, SessionID: sid, NativeHandle: handle}
+		if !nativePersistenceMatches(mp.session, proposed) ||
+			(rec.Persistence != nil && !nativePersistenceMatches(mp.session, rec)) {
+			return errors.New("native persistence does not match the owned runtime")
+		}
+		// Compare and write under the store lock. A new session may establish its first
+		// handle, but a late writer cannot replace or resurrect an existing conversation.
+		stored, updated, err := s.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
+			if current.Provider != rec.Provider || current.ArchivedAt != nil || (rec.Persistence != nil && current.Persistence == nil) ||
+				(current.Persistence != nil && !nativePersistenceMatches(mp.session, *current)) {
+				return false
+			}
+			metadata := map[string]any(nil)
+			if current.Persistence != nil {
+				metadata = current.Persistence.Metadata
+			}
+			current.Persistence = &store.AgentPersistenceHandle{Provider: rec.Provider, SessionID: sid, NativeHandle: handle, Metadata: metadata}
+			return true
+		})
+		if err != nil {
+			return err
+		}
+		if !updated {
+			return errors.New("native persistence record changed or is no longer live")
+		}
+		mp.replaceRecord(*stored)
 		return nil
 	}
 	if st.SessionFile != "" {
@@ -4705,6 +4730,10 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 	}
 	if provider == "" {
 		provider = "pi"
+	}
+	if rec.ProviderHistory != nil {
+		rec.ProviderHistory.Snapshot = dedupeSubmittedPrompts(visibleTimelineEntries(mp.session.Timeline()))
+
 	}
 	rec.Persistence = &store.AgentPersistenceHandle{
 		Provider:     provider,
@@ -4921,6 +4950,13 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 		"requiresAttention":  rec.RequiresAttention,
 		"attentionReason":    rec.AttentionReason,
 		"attentionTimestamp": rec.AttentionTimestamp,
+	}
+	if h := rec.ProviderHistory; h != nil && h.ContextPending && h.ContextAttemptID != "" {
+		payload["handoffRecovery"] = map[string]any{
+			"attemptId": h.ContextAttemptID,
+			"provider":  rec.Provider,
+			"sessionId": handoffPersistenceID(rec),
+		}
 	}
 	// runtimeInfo and lastError are optional, not nullable, in AgentSnapshotPayloadSchema:
 	// emitting null fails the whole response, so they are added only when they carry a value.
@@ -5478,12 +5514,7 @@ func (mp *managedPi) startUsagePolling(s *Server, sess providers.ManagedSession)
 				if usage == nil {
 					continue
 				}
-				s.mu.Lock()
-				recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
-					rec.Usage = usage
-				})
-				s.mu.Unlock()
-				s.broadcastAgentUpdate(recCopy)
+				s.publishAgentUsage(mp, usage)
 			}
 		}
 	}()
@@ -5544,11 +5575,23 @@ func (s *Server) captureFinalUsage(mp *managedPi, sess providers.ManagedSession)
 	if usage == nil {
 		return
 	}
+	s.publishAgentUsage(mp, usage)
+}
+
+func (s *Server) publishAgentUsage(mp *managedPi, usage *sdk.AgentUsage) {
 	s.mu.Lock()
-	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
-		rec.Usage = usage
-	})
+	if s.agents[mp.recordSnapshot().ID] != mp || mp.closing.Load() {
+		s.mu.Unlock()
+		return
+	}
+	mp.settlingTurns++
+	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) { rec.Usage = usage })
 	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		mp.settlingTurns--
+		s.mu.Unlock()
+	}()
 	s.broadcastAgentUpdate(recCopy)
 }
 

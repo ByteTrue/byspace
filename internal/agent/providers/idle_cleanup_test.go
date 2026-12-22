@@ -36,6 +36,8 @@ func TestCodexCanStopRuntimeChecksNativeThreadInventory(t *testing.T) {
 	if err := c.replies.Encode(map[string]any{"id": request["id"], "result": map[string]any{"thread": map[string]any{"id": "root", "turns": []any{map[string]any{"status": "completed"}}}}}); err != nil {
 		t.Fatal(err)
 	}
+	nativeJobReply(t, c, "thread/loaded/list", map[string]any{"data": []any{"root"}})
+	nativeJobReply(t, c, "thread/backgroundTerminals/list", map[string]any{"data": []any{}, "nextCursor": nil})
 	<-done
 
 	c.pendingPermissions["approval"] = map[string]any{"kind": "command"}

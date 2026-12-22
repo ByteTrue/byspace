@@ -8,13 +8,14 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/proc"
 )
 
 func Main() {
@@ -108,7 +109,7 @@ func Main() {
 				os.Exit(32)
 			}
 		}
-		child := exec.Command(executable, os.Args[1:3]...)
+		child := proc.Command(executable, os.Args[1:3]...)
 		child.Env = append(os.Environ(), "BYSPACE_TEST_NATIVE_CHILD=1")
 		if err := child.Start(); err != nil {
 			os.Exit(33)

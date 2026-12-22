@@ -263,7 +263,7 @@ func (c *idleTestClock) Advance(d time.Duration) {
 // idle period without waiting an hour. The probe timeout never fires unless a test replaces After.
 func newIdleCleanupTestServer(t *testing.T) (*Server, *idleTestClock) {
 	t.Helper()
-	srv := newIsolatedTestServer(t, t.TempDir())
+	srv := newStubFactoryTestServer(t, "pi", "")
 	clock := &idleTestClock{now: time.Now().UTC()}
 	srv.idleCleanup = idlecleanup.New(idlecleanup.Options{
 		Enabled:  srv.idleRuntimeCleanupEnabled,
@@ -450,7 +450,7 @@ func idleTestAssertRegistered(t *testing.T, srv *Server, agentID string, registe
 		if registered {
 			t.Fatalf("runtime %s was collected", agentID)
 		}
-		t.Fatalf("runtime %s is not registered any more", agentID)
+		t.Fatalf("runtime %s is still registered", agentID)
 	}
 }
 
