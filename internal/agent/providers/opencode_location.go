@@ -35,6 +35,3 @@ func openCodeSessionQuery(version int, directory string) string {
 	}
 	return openCodeLocationQuery(version, directory)
 }
-
-// openCodeInstructionsEntryKey is the native instruction entry key pinned by the client contract.
-const openCodeInstructionsEntryKey = "pas" + "eo"

@@ -960,7 +960,7 @@ func (s *OpenCodeSession) configureV2(ctx context.Context) error {
 		}
 	}
 	if strings.TrimSpace(s.systemPrompt) != "" {
-		return s.putOpenCodeV2(ctx, "/api/experimental/session/"+url.PathEscape(s.sessionID)+"/instructions/entries/"+openCodeInstructionsEntryKey, map[string]any{"value": s.systemPrompt})
+		return s.putOpenCodeV2(ctx, "/api/experimental/session/"+url.PathEscape(s.sessionID)+"/instructions/entries/byspace", map[string]any{"value": s.systemPrompt})
 	}
 	return nil
 }

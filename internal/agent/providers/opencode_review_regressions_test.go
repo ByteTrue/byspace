@@ -73,7 +73,7 @@ func TestOpenCodeV2CommandsAndMCPUseCurrentAPI(t *testing.T) {
 			}
 			_ = json.NewDecoder(r.Body).Decode(&mcpBody)
 			w.WriteHeader(http.StatusNoContent)
-		case "PUT /api/experimental/session/session-1/instructions/entries/" + openCodeInstructionsEntryKey:
+		case "PUT /api/experimental/session/session-1/instructions/entries/byspace":
 			instructionPath, instructionQuery = r.URL.Path, r.URL.RawQuery
 			instructionContentType = r.Header.Get("Content-Type")
 			if instructionQuery != "" {
@@ -105,7 +105,7 @@ func TestOpenCodeV2CommandsAndMCPUseCurrentAPI(t *testing.T) {
 	if mcpMethod != http.MethodPut || mcpQuery != location || mcpBody["location"] != nil || mcpBody["config"] == nil {
 		t.Fatalf("method=%q query=%q body=%v", mcpMethod, mcpQuery, mcpBody)
 	}
-	if instructionPath != "/api/experimental/session/session-1/instructions/entries/"+openCodeInstructionsEntryKey || instructionQuery != "" || len(instructionBody) != 1 || instructionBody["value"] != "keep it terse" {
+	if instructionPath != "/api/experimental/session/session-1/instructions/entries/byspace" || instructionQuery != "" || len(instructionBody) != 1 || instructionBody["value"] != "keep it terse" {
 		t.Fatalf("instructions path=%q query=%q body=%v", instructionPath, instructionQuery, instructionBody)
 	}
 	if !strings.HasPrefix(instructionContentType, "application/json") {
