@@ -1,15 +1,24 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/ui/badge";
-import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
+import {
+  SettingsCard,
+  SettingsCollapsibleRow,
+  SettingsRow,
+  SettingsSection,
+} from "@/components/settings";
 import { useHostRuntimeConnection, useHostRuntimeSnapshot } from "@/runtime/host-runtime";
 import { useSessionStore, type DaemonServerInfo } from "@/stores/session-store";
-import type { DaemonSessionSummary } from "@/protocol/messages";
+import type { DaemonPermission, DaemonSessionSummary } from "@/protocol/messages";
 import {
+  describeSessionStatus,
+  formatAppDetail,
   formatAuthMethodLabel,
+  formatDeviceDetail,
   formatDurationLabel,
   formatSessionHint,
   formatSessionTitle,
+  formatTransportLabel,
   summarizePermissions,
 } from "./device-display";
 
@@ -19,58 +28,154 @@ export type ConnectedClientsCardState =
   | { status: "error"; message: string }
   | { status: "unavailable"; reason: "unsupported" | "forbidden" };
 
-function ScopePill({ session }: { session: DaemonSessionSummary }) {
+function ScopePill({ permissions }: { permissions: readonly DaemonPermission[] }) {
   const { t } = useTranslation();
-  const summary = summarizePermissions(session.permissions);
+  const summary = summarizePermissions(permissions);
   let label: string;
   if (summary.kind === "full") {
     label = t("devices.scopes.fullAccess");
   } else if (summary.kind === "read_only") {
     label = t("devices.scopes.readOnly");
+  } else if (summary.count === 1) {
+    label = t("devices.scopes.countOne");
   } else {
     label = t("devices.scopes.countOther", { count: summary.count });
   }
   return <Badge variant="secondary">{label}</Badge>;
 }
 
-function ConnectedClientRow({ session, nowMs }: { session: DaemonSessionSummary; nowMs: number }) {
+function AccessDetailRow({
+  sessionId,
+  permissions,
+}: {
+  sessionId: string;
+  permissions: readonly DaemonPermission[];
+}) {
   const { t } = useTranslation();
-  const reconnecting = session.socketCount === 0;
+  const summary = summarizePermissions(permissions);
+  if (summary.kind === "full") {
+    return (
+      <SettingsRow
+        label={t("devices.details.permissions")}
+        hint={t("devices.scopes.fullAccess")}
+        testID={`devices-client-permissions-${sessionId}`}
+      />
+    );
+  }
+  return (
+    <SettingsRow
+      label={t("devices.details.permissions")}
+      testID={`devices-client-permissions-${sessionId}`}
+    >
+      {permissions.length > 0 ? (
+        <div className="flex flex-wrap justify-end gap-1.5">
+          {permissions.map((permission) => (
+            <Badge key={permission} variant="secondary">
+              {permission}
+            </Badge>
+          ))}
+        </div>
+      ) : (
+        <span className="text-xs text-muted-foreground">{t("devices.scopes.none")}</span>
+      )}
+    </SettingsRow>
+  );
+}
+
+function ConnectedClientRow({
+  session,
+  viaHostName,
+  nowMs,
+}: {
+  session: DaemonSessionSummary;
+  viaHostName: string | null;
+  nowMs: number;
+}) {
+  const { t } = useTranslation();
+  const status = describeSessionStatus(session, t);
   const authLabel = formatAuthMethodLabel(session.authMethod, t);
   const connectedLabel = formatDurationLabel(session.connectedAt, nowMs, t);
-  const hint = [formatSessionHint(session, null, t), authLabel, connectedLabel]
-    .filter((part): part is string => Boolean(part))
-    .join(" · ");
-  const trailing = useMemo(
-    () =>
-      reconnecting ? (
-        <Badge>{t("devices.status.reconnecting")}</Badge>
-      ) : (
-        <ScopePill session={session} />
-      ),
-    [reconnecting, session, t],
-  );
+  const deviceDetail = formatDeviceDetail(session);
+  const appDetail = formatAppDetail(session, t);
+  const connectionLabel = formatTransportLabel(session.transport, viaHostName, t);
+  const accountDetail = session.accountLabel ?? session.accountId ?? session.principalId;
   const leading = useMemo(
     () => (
       <span
         className={
-          reconnecting
+          status.isReconnecting
             ? "size-1.5 shrink-0 rounded-full bg-status-warning"
             : "size-1.5 shrink-0 rounded-full bg-status-success"
         }
         data-testid={`devices-client-status-${session.sessionId}`}
       />
     ),
-    [reconnecting, session.sessionId],
+    [session.sessionId, status.isReconnecting],
+  );
+  const trailing = useMemo(
+    () =>
+      status.isReconnecting ? (
+        <Badge data-testid={`devices-client-reconnecting-${session.sessionId}`}>
+          {t("devices.status.reconnecting")}
+        </Badge>
+      ) : (
+        <ScopePill permissions={session.permissions} />
+      ),
+    [session.permissions, session.sessionId, status.isReconnecting, t],
   );
   return (
-    <SettingsRow
+    <SettingsCollapsibleRow
       label={formatSessionTitle(session, t)}
-      hint={hint}
+      hint={formatSessionHint(session, viaHostName, t)}
       leading={leading}
-      right={trailing}
+      trailing={trailing}
       testID={`devices-client-${session.sessionId}`}
-    />
+    >
+      <SettingsRow
+        label={t("devices.details.account")}
+        hint={accountDetail}
+        testID={`devices-client-account-${session.sessionId}`}
+      />
+      {deviceDetail ? (
+        <SettingsRow
+          label={t("devices.details.device")}
+          hint={deviceDetail}
+          testID={`devices-client-device-${session.sessionId}`}
+        />
+      ) : null}
+      <SettingsRow
+        label={t("devices.details.app")}
+        hint={appDetail}
+        testID={`devices-client-app-${session.sessionId}`}
+      />
+      <SettingsRow
+        label={t("devices.details.connection")}
+        hint={connectionLabel}
+        testID={`devices-client-connection-${session.sessionId}`}
+      />
+      {session.remoteIp ? (
+        <SettingsRow
+          label={t("devices.details.ipAddress")}
+          hint={session.remoteIp}
+          testID={`devices-client-ip-${session.sessionId}`}
+        />
+      ) : null}
+      {authLabel ? (
+        <SettingsRow
+          label={t("devices.details.auth")}
+          hint={authLabel}
+          testID={`devices-client-auth-${session.sessionId}`}
+        />
+      ) : null}
+      <AccessDetailRow sessionId={session.sessionId} permissions={session.permissions} />
+      {connectedLabel ? (
+        <SettingsRow
+          label={t("devices.details.connected")}
+          hint={connectedLabel}
+          testID={`devices-client-connected-${session.sessionId}`}
+        />
+      ) : null}
+    </SettingsCollapsibleRow>
   );
 }
 
@@ -82,6 +187,14 @@ export function ConnectedClientsCard({
   nowMs?: number;
 }) {
   const { t } = useTranslation();
+  const hostNameBySessionId = useMemo(() => {
+    const names = new Map<string, string | null>();
+    if (state.status !== "ready") return names;
+    for (const session of state.sessions) {
+      if (session.servesHostLink) names.set(session.sessionId, session.name);
+    }
+    return names;
+  }, [state]);
   if (state.status === "loading") {
     return <SettingsRow label={t("devices.connected.loading")} testID="devices-clients-loading" />;
   }
@@ -118,7 +231,14 @@ export function ConnectedClientsCard({
   return (
     <>
       {state.sessions.map((session) => (
-        <ConnectedClientRow key={session.sessionId} session={session} nowMs={nowMs} />
+        <ConnectedClientRow
+          key={session.sessionId}
+          session={session}
+          viaHostName={
+            session.viaSessionId ? (hostNameBySessionId.get(session.viaSessionId) ?? null) : null
+          }
+          nowMs={nowMs}
+        />
       ))}
     </>
   );

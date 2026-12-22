@@ -788,8 +788,18 @@ func TestConnectedClientsListObservationAndCurrentSession(t *testing.T) {
 	_ = remoteWS.Close(websocket.StatusNormalClosure, "bye")
 	afterClose := readUntilSessionType(t, ctx, ownerWS, "daemon.clients.changed", "")
 	afterSessions, _ := afterClose["sessions"].([]any)
-	if len(afterSessions) != 1 {
+	if len(afterSessions) != 2 {
 		t.Fatalf("sessions after disconnect = %+v", afterClose["sessions"])
+	}
+	retainedPhone := false
+	for _, raw := range afterSessions {
+		entry := raw.(map[string]any)
+		if entry["clientType"] == "mobile" && entry["socketCount"] == float64(0) {
+			retainedPhone = true
+		}
+	}
+	if !retainedPhone {
+		t.Fatalf("phone session not retained as reconnecting: %+v", afterClose["sessions"])
 	}
 }
 
