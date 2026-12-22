@@ -166,12 +166,18 @@ test("Import separates derived Codex namespaces and rejects manual cross-instanc
     await flow.close();
     for (const peer of codexIdentity.peers) {
       await flow.openFromWorkspaceHeader();
-      await page.getByTestId(`import-session-session-${peer.id}-${peer.id}-history`).click();
+      const row = page.getByTestId(`import-session-session-${peer.id}-${peer.id}-history`);
+      await expect(row).toBeVisible();
+      await row.click();
       await expect(page.getByTestId("import-session-sheet")).toHaveCount(0);
-      await expect(page.getByTestId("user-message")).toContainText("Fixture history");
+      const transcript = page.getByTestId("user-message").filter({ visible: true });
+      await expect(transcript).toHaveCount(1);
+      await expect(transcript).toContainText("Fixture history");
       expectNativeIdentity(peer, "thread/resume");
       await page.reload();
-      await expect(page.getByTestId("user-message")).toContainText("Fixture history");
+      const reloadedTranscript = page.getByTestId("user-message").filter({ visible: true });
+      await expect(reloadedTranscript).toHaveCount(1);
+      await expect(reloadedTranscript).toContainText("Fixture history");
       await page.screenshot({ path: testInfo.outputPath(`${peer.id}-native-resume.png`) });
       await testInfo.attach(`${peer.id}-native-requests`, {
         body: JSON.stringify(readCodexIdentityRequests(peer.capture)),
