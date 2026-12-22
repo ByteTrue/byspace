@@ -29,8 +29,8 @@ func handshake(t *testing.T, clientKeys, daemonKeys KeyPair) (*ClientSession, *D
 	return client, daemon, clientTransport
 }
 
-// A daemon that opens a tunnel handshakes with its own static key, so the target can identify it
-// by that key without any new crypto.
+// A daemon or relay client can handshake with its own static key, so a peer can identify it by
+// that key without any new crypto.
 func TestDaemonSessionIdentifiesStaticKeyPeer(t *testing.T) {
 	source, _ := GenerateKeyPair()
 	target, _ := GenerateKeyPair()
@@ -40,7 +40,7 @@ func TestDaemonSessionIdentifiesStaticKeyPeer(t *testing.T) {
 	if !ok || got != source.PublicKey {
 		t.Fatal("target did not record the source daemon's public key")
 	}
-	if err := client.Send(Frame{Data: []byte(`{"type":"tunnel.open.request"}`)}); err != nil {
+	if err := client.Send(Frame{Data: []byte(`{"type":"ping"}`)}); err != nil {
 		t.Fatal(err)
 	}
 	if plain, err := daemon.Receive(clientTransport.sent[len(clientTransport.sent)-1]); err != nil || plain == nil {
@@ -71,7 +71,7 @@ func TestDaemonSessionRejectsFramesFromKeyClaimant(t *testing.T) {
 	}
 	// The ready message is sealed for the victim's key. The impostor cannot open it, so it can
 	// never learn the nonce, and a frame it seals itself will not open either.
-	if err := client.Send(Frame{Data: []byte(`{"type":"tunnel.open.request"}`)}); err == nil {
+	if err := client.Send(Frame{Data: []byte(`{"type":"ping"}`)}); err == nil {
 		t.Fatal("an impostor sealed a frame without completing the handshake")
 	}
 }
@@ -84,7 +84,7 @@ func TestStaticKeySessionsRejectReplayedFrames(t *testing.T) {
 	target, _ := GenerateKeyPair()
 
 	client, _, clientTransport := handshake(t, source, target)
-	if err := client.Send(Frame{Data: []byte(`{"type":"tunnel.open.request","remotePort":22}`)}); err != nil {
+	if err := client.Send(Frame{Data: []byte(`{"type":"ping"}`)}); err != nil {
 		t.Fatal(err)
 	}
 	recorded := clientTransport.sent[len(clientTransport.sent)-1]

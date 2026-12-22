@@ -32,7 +32,7 @@ func createTestWorktree(t *testing.T, srv *Server) string {
 }
 
 func TestAdoptWorktreePlacementClassifiesExternalLinkedWorktree(t *testing.T) {
-	srv := newTunnelTestServer(t, false)
+	srv := newCleanTestServer(t)
 	repo, wt := createExternalTestWorktree(t)
 
 	rec := &store.WorkspaceRecord{
@@ -58,7 +58,7 @@ func TestAdoptWorktreePlacementClassifiesExternalLinkedWorktree(t *testing.T) {
 // this from the scope plus the records on disk; the Go port only deleted when the client sent
 // deleteWorktreeFromDisk, which no client ever does, so worktrees accumulated forever.
 func TestArchiveWorkspacesDeletesUnreferencedWorktree(t *testing.T) {
-	srv := newTunnelTestServer(t, false)
+	srv := newCleanTestServer(t)
 	wtPath := createTestWorktree(t, srv)
 	repoRoot := workspace.WorktreeMainRepoRoot(context.Background(), wtPath)
 	if repoRoot == "" {
@@ -112,7 +112,7 @@ func TestArchiveWorkspacesRemovesStaleOwnedWorktreeDirectory(t *testing.T) {
 // A second workspace on the same checkout keeps the directory alive. This is the Model B flow the
 // sidebar offers, and deleting on the first archive destroys an open working tree.
 func TestArchiveWorkspacesKeepsWorktreeWithSiblingWorkspace(t *testing.T) {
-	srv := newTunnelTestServer(t, false)
+	srv := newCleanTestServer(t)
 	wtPath := createTestWorktree(t, srv)
 	repoRoot := workspace.WorktreeMainRepoRoot(context.Background(), wtPath)
 	if repoRoot == "" {
@@ -150,7 +150,7 @@ func TestArchiveWorkspacesKeepsWorktreeWithSiblingWorkspace(t *testing.T) {
 }
 
 func TestArchiveWorkspacesKeepsExternalLinkedWorktree(t *testing.T) {
-	srv := newTunnelTestServer(t, false)
+	srv := newCleanTestServer(t)
 	repo, wt := createExternalTestWorktree(t)
 	if err := srv.store.UpsertWorkspace(store.WorkspaceRecord{
 		WorkspaceID: "ws_external", ProjectID: "p", Cwd: wt, Kind: "worktree",
@@ -172,7 +172,7 @@ func TestArchiveWorkspacesKeepsExternalLinkedWorktree(t *testing.T) {
 
 // A checkout the user made by hand is not BySpace's to delete, however it is anchored.
 func TestArchiveWorkspacesKeepsForeignCheckout(t *testing.T) {
-	srv := newTunnelTestServer(t, false)
+	srv := newCleanTestServer(t)
 	dir := t.TempDir()
 	gitInit(t, dir)
 
@@ -197,7 +197,7 @@ func TestArchiveWorkspacesKeepsForeignCheckout(t *testing.T) {
 // takes every workspace on the directory; the default takes exactly one, preferring the record that
 // calls itself a worktree.
 func TestWorktreeArchiveTargetsScope(t *testing.T) {
-	srv := newTunnelTestServer(t, false)
+	srv := newCleanTestServer(t)
 	dir := t.TempDir()
 
 	for _, rec := range []store.WorkspaceRecord{

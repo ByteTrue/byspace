@@ -47,7 +47,8 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/rpc-namespacing.md](docs/rpc-namespacing.md)                   | WebSocket RPC naming convention — dotted namespaces and `.request`/`.response` pairs                                 |
 | [docs/protocol-compatibility.md](docs/protocol-compatibility.md)     | No version drift — app/daemon ship together; schema rules, features semantics, relay wire contract                   |
 | [docs/protocol-validation.md](docs/protocol-validation.md)           | zod-aot generated inbound WebSocket validation, patched compiler regressions, schema-purity rules                    |
-| [docs/permissions.md](docs/permissions.md)                           | Semantic daemon permissions, principals, credentials, pairing invitations, and Hub authority                         |
+| [docs/permissions.md](docs/permissions.md)                           | Accounts, device auth, invitations, access policy, semantic permissions, MCP Server auth, and Hub/plugin exceptions  |
+| [docs/pairing-parity.md](docs/pairing-parity.md)                     | Parity checklist against the upstream pairing/auth/host/tunnel/MCP reference and permanent non-goals                 |
 | [docs/terminal-performance.md](docs/terminal-performance.md)         | Terminal latency, coalescing/backpressure, ConPTY `win32-input-mode` / Kitty keyboard invariants, and perf specs     |
 | [docs/agent-stream-performance.md](docs/agent-stream-performance.md) | Assistant text pipeline — coalescing window, paced reveal, why arrival lumps are smoothed at render                  |
 | [docs/timeline-sync.md](docs/timeline-sync.md)                       | Chat delivery — live stream vs authoritative history, resume/resync invariants, why deltas never reach history       |

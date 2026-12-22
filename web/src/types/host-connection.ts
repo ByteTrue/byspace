@@ -428,9 +428,6 @@ const StoredHostConnectionSchema = z.discriminatedUnion("type", [
     type: z.literal("directTcp"),
     endpoint: z.string(),
     useTls: z.boolean().optional(),
-    // Legacy per-connection password: accepted only so an old record is ignored instead of
-    // dropping the whole host. It is never read or migrated to HostProfile.password.
-    password: z.unknown().optional(),
   }),
   z.strictObject({
     id: z.string().optional(),
@@ -455,7 +452,6 @@ const StoredHostConnectionSchema = z.discriminatedUnion("type", [
     relayEndpoint: z.string(),
     useTls: z.boolean().optional(),
     daemonPublicKeyB64: z.string(),
-    password: z.unknown().optional(),
   }),
   z.strictObject({
     id: z.string(),

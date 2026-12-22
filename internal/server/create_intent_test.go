@@ -10,7 +10,7 @@ import (
 // The client groups a child under its parent by reading `byspace.parent-agent-id`, so a child created
 // without the label appears as an unrelated top-level agent.
 func TestCreateAgentLabelsTheParent(t *testing.T) {
-	srv := newTunnelTestServer(t, false)
+	srv := newCleanTestServer(t)
 	dir := t.TempDir()
 	if err := srv.store.UpsertAgent(store.AgentRecord{
 		ID: "agt_parent", Provider: "pi", Cwd: dir, LastStatus: "idle",
@@ -49,7 +49,7 @@ func TestCreateAgentLabelsTheParent(t *testing.T) {
 }
 
 func TestCreateAgentDoesNotStampChiefRole(t *testing.T) {
-	srv := newTunnelTestServer(t, false)
+	srv := newCleanTestServer(t)
 	if err := srv.store.EnsureHomeWorkspace("srv_test"); err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestCreateAgentDoesNotStampChiefRole(t *testing.T) {
 // `config` (where the CLI used to write it) silently dropped it, and the provider never saw the
 // variables.
 func TestCreateAgentStoresPerAgentEnv(t *testing.T) {
-	srv := newTunnelTestServer(t, false)
+	srv := newCleanTestServer(t)
 	dir := t.TempDir()
 
 	raw := []byte(`{

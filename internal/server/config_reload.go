@@ -21,7 +21,6 @@ var reloadablePaths = []string{
 	"daemon.relay.enabled",
 	"daemon.relay.endpoint",
 	"daemon.relay.useTls",
-	"daemon.tunnel.enabled",
 	"daemon.hostnames",
 	"daemon.cors.allowedOrigins",
 	"daemon.trustedProxies",

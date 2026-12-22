@@ -28,7 +28,7 @@ export interface McpServerConfigPatch {
 /** What the daemon sends for access. `approvals` is absent from daemons without sign-in. */
 interface McpServerAccessWire {
   credentials: McpServerCredential[];
-  approvals?: McpServerApproval[];
+  approvals: McpServerApproval[];
 }
 
 /** The part of the daemon client MCP Server settings use. */
@@ -112,8 +112,7 @@ function errorMessage(error: unknown): string {
 }
 
 function toAccess(wire: McpServerAccessWire): McpServerAccess {
-  // COMPAT(mcpServerOAuth): added in v0.21.4, remove fallback after 2027-06-14.
-  return { credentials: wire.credentials, approvals: wire.approvals ?? [] };
+  return { credentials: wire.credentials, approvals: wire.approvals };
 }
 
 const OFFLINE: McpServerState = { host: "offline" };
@@ -217,7 +216,6 @@ export function createMcpServerModel(host: McpServerHost) {
       publish(OFFLINE);
       return;
     }
-    // COMPAT(mcpServer): added in v0.21.4, remove gate after 2027-06-14.
     const features = next.getLastServerInfoMessage()?.features;
     if (features?.mcpServer !== true) {
       publish(UNSUPPORTED);
@@ -226,7 +224,6 @@ export function createMcpServerModel(host: McpServerHost) {
     const mayRead = mayReadAccess(next);
     publish({
       host: "online",
-      // COMPAT(mcpServerOAuth): added in v0.21.4, remove gate after 2027-06-14.
       signIn: features.mcpServerOAuth === true,
       status: { kind: "loading" },
       access: mayRead ? { kind: "loading" } : { kind: "forbidden" },

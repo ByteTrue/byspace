@@ -33,6 +33,15 @@ BySpace uses **file-based JSON persistence** instead of a traditional database. 
 
 All server-side stores live under `$BYSPACE_HOME` (defaults to `~/.byspace`).
 
+## Pairing, access and connectivity storage
+
+- `config.json`: `daemon.listen` persists the main listener plus any extra (including Tailscale) listeners as a comma-separated list; `daemon.auth.password` stores the bcrypt hash (the wire exposes only `passwordConfigured`/`passwordManagedByEnv`); `daemon.mcpServer` stores `enabled`, `tunnelProviderId`, `publicUrl`, and `auth.{bearerTokens,oauth,defaultPermissions}`.
+- `access.json`: access policy (`mode`, `relayRequiresAuth`, `updatedAt`), accounts (built-in `owner` plus invitations/external upserts, labels, roles, explicit permissions, metadata, avatar revision, revocation), credential records with hashed public material and metadata, and invitations storing only the SHA-256 token hash and target. Account avatars are stored under `accounts/avatars/`.
+- `hosts.json`: daemon-side connected-host registry keyed by registration IDs with source keys for idempotent adds; connection targets stay daemon-side and are not echoed to clients.
+- `mcp-server-credentials.json`: MCP Server bearer/OAuth credentials. Only the SHA-256 hash of each secret is persisted (plaintext tokens are returned once at creation), with explicit permissions, timestamps, auth kind, redirect host, and expiry. Last-used updates are throttled; malformed/unreadable entries grant nothing and are omitted.
+- `mcp-server-oauth-key.json`: created on first OAuth use; a damaged key makes OAuth sign-in unavailable instead of being silently replaced, because a replacement signs every registered client out.
+- Browser device keys live in browser local storage (`@byspace:device-keypair-v1`), never in the daemon home. The owner IPC endpoint lives in the OS runtime directory (0700) and is published in the daemon PID lock; it is not stored in `$BYSPACE_HOME`.
+
 ## Store Surface Rules
 
 Store APIs own persistence atomicity and should not make services coordinate raw reads and writes. A good store method maps cleanly to one SQL statement or one SQL transaction, even when the current implementation is JSON files. If a caller needs a queue, lock, read-merge-write loop, or uniqueness race workaround, that behavior belongs behind the store surface.
@@ -43,9 +52,13 @@ Store APIs own persistence atomicity and should not make services coordinate raw
 
 ```
 $BYSPACE_HOME/
-├── config.json                          # Daemon configuration
+├── config.json                          # Daemon configuration (listen, auth.password bcrypt, mcpServer, providers, ...)
 ├── server-id                            # Stable daemon identifier (plain text, "srv_<base64url>")
 ├── daemon-keypair.json                  # E2EE keypair for relay (mode 0600)
+├── access.json                          # Access policy, accounts, credential hashes, invitations (mode 0600)
+├── hosts.json                           # Outbound connected-host registrations (mode 0600; never stores target secrets in responses)
+├── mcp-server-credentials.json          # MCP Server token/OAuth credential metadata and secret hashes only (mode 0600)
+├── mcp-server-oauth-key.json            # 32-byte OAuth client-ID signing key, base64url JSON (created lazily, mode 0600)
 ├── byspace.pid                            # Daemon PID lock file
 ├── daemon.log                           # Default log file (path configurable)
 ├── agents/

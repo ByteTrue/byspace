@@ -265,3 +265,9 @@ Every test in this repo lives in exactly one of these shapes:
 2. **Real end-to-end tests** — real daemon, real network, real browser (Playwright for app code) or a real isolated server instance (for daemon code). No JSDOM, no mocked transport.
 
 Anything in between — component tests in JSDOM, vitest tests that mock the module under test, tests that assert on private state — is slop on its way out.
+
+## Pairing and authorization tests
+
+- Server-side admission/access tests use the isolated in-process server (`newIsolatedTestServer`) with real WebSocket/HTTP clients and temporary homes; owner IPC tests use the real Unix socket/Windows pipe. Tailscale tests inject a fake interface network through `Options.GetTailscaleNetwork` or `DaemonListeners` rather than requiring Tailscale on the test host.
+- MCP Server tests exercise real `/mcp` HTTP requests and OAuth discovery/register/authorize/token flows against the daemon handler, with a fake tunnel provider registered through the tunnel manager; credential persistence is checked on disk for hash-only storage and 0600 modes.
+- Web component tests for devices/access/MCP settings use `createRoot` with browser mode and real protocol/client mocks; the MCP settings browser suite covers status, tokens, presets, connect guides, tunnel states, and approval prompts. Pairing/password browser E2E specs cover the full daemon handshake and refusal flows.

@@ -172,26 +172,11 @@ describe("MCP Server model", () => {
     const credential = fakeCredential();
     client.access.update({
       type: "mcp_server.access.changed",
-      payload: { subscriptionId: "sub-access", credentials: [credential] },
+      payload: { subscriptionId: "sub-access", credentials: [credential], approvals: [] },
     });
     expect(model.getSnapshot()).toMatchObject({
       status: { kind: "ready", value: { enabled: true } },
       access: { kind: "ready", value: { credentials: [credential], approvals: [] } },
-    });
-    stop();
-  });
-
-  it("treats a host from before sign-in as tokens only, with nothing waiting", () => {
-    const client = new FakeClient({ mcpServer: true });
-    const model = createMcpServerModel(fakeHost(client));
-    const stop = model.subscribe(() => {});
-    // That host's access snapshot has no approvals field.
-    client.access.snapshot({ credentials: [] });
-    expect(model.getSnapshot()).toMatchObject({
-      host: "online",
-      signIn: false,
-      access: { kind: "ready", value: { credentials: [], approvals: [] } },
-      prompt: null,
     });
     stop();
   });

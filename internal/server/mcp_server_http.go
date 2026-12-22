@@ -50,11 +50,8 @@ func (r *mcpServerRuntime) ServeHTTP(w http.ResponseWriter, rq *http.Request) bo
 }
 
 func isMCPPath(path string, tunnelOnly bool) bool {
-	trimmed := strings.TrimSuffix(path, "/")
-	if trimmed == "/mcp" {
-		return true
-	}
-	return !tunnelOnly && trimmed == "/mcp/agents"
+	_ = tunnelOnly
+	return strings.TrimSuffix(path, "/") == "/mcp"
 }
 
 func (h *mcpServerHTTPHandler) isOAuthPath(path string) bool {

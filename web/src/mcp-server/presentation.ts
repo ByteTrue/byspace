@@ -78,9 +78,7 @@ export function tunnelView(status: McpServerStatus): TunnelView {
   if (!status.enabled) {
     return { kind: "waiting", providerId };
   }
-  // COMPAT(closedTunnelError): hosts before v0.21.6 end a dropped tunnel as "closed" with its
-  // error, remove after 2027-06-16.
-  if (tunnel.state === "error" || (tunnel.state === "closed" && tunnel.error)) {
+  if (tunnel.state === "error") {
     return { kind: "failed", providerId, error: tunnel.error ?? tunnel.detail };
   }
   // Matched by origin, since the tunnel URL can also be the owner's custom URL.

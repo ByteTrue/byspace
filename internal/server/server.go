@@ -43,7 +43,6 @@ import (
 	"github.com/ByteTrue/byspace/internal/server/idlecleanup"
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/terminal"
-	"github.com/ByteTrue/byspace/internal/tunnel"
 	"github.com/ByteTrue/byspace/internal/webui"
 	"github.com/ByteTrue/byspace/internal/workspace"
 	"github.com/ByteTrue/byspace/internal/workspace/directorysync"
@@ -430,9 +429,7 @@ type Server struct {
 	// relayAuthPending_ marks relay connections that have not yet proven a password inside the
 	// encrypted channel. They hold nothing until they do (see authz.go).
 	relayAuthPending_ map[frameSink]bool
-	// relayPeerKey holds the public key a relay peer proved, keyed by its socket.
-	relayPeerKey map[frameSink]string
-	// relayPasswordAuthed marks relay sockets that proved the daemon password.
+	// relayPasswordAuthed marks operator relay sockets that proved the daemon password.
 	relayPasswordAuthed map[frameSink]bool
 	// pushHTTPClient overrides the push transport; a test harness needs to reach a local
 	// TLS push service without a trusted certificate.
@@ -447,17 +444,6 @@ type Server struct {
 	corsCache          []string
 	setupSnapshots     map[string]*setupSnapshot
 	workspaceScripts   map[string]*workspaceScript
-	// tunnels is the outbound (D1) registry, created on first use.
-	tunnels *tunnel.Registry
-	// tunnelTargetServer is the inbound (D2) handler, created on first use.
-	tunnelTargetServer *tunnel.Target
-	// tunnelStreamSinks maps an inbound stream id to the client that opened it, so downstream
-	// bytes return to that socket rather than being broadcast.
-	tunnelStreamSinks map[string]frameSink
-	// tunnelsEnabled is the experimental gate (issue 063). Read from `daemon.tunnel.enabled` at
-	// boot and on every config write; it used to be declared and never assigned, so the gate was
-	// permanently closed and every inbound tunnel open was refused.
-	tunnelsEnabled bool
 	// labelSubscribers are sinks that asked for incremental label updates.
 	labelSubscribers map[frameSink]bool
 
@@ -695,10 +681,6 @@ func New(opts Options) (*Server, error) {
 	srv.startFilePoller()
 	// A relay configured in settings must connect at boot, not only when a CLI flag is passed.
 	srv.ApplyRelayConfig(context.Background())
-	// Tunnels are the same shape of setting: the gate and the configured peers come from config,
-	// and a daemon that boots with them enabled has to dial them. Nothing called this before, so
-	// the Tunnels page listed nothing and no peer port was ever forwarded.
-	srv.ApplyTunnelConfig()
 	// Terminal tabs are recreated at startup from the persisted metadata. The processes and their
 	// scrollback are gone — nothing can bring a shell back — but the tabs are not: reopening the
 	// app should show the terminal the user was using, with its original id so the client's saved
@@ -769,17 +751,9 @@ func (s *Server) Close() error {
 	// test that enables tunnels inherits a goroutine that outlives the test.
 	s.mu.Lock()
 	listeners := s.listeners
-	tunnels := s.tunnels
-	target := s.tunnelTargetServer
 	s.mu.Unlock()
 	if listeners != nil {
 		listeners.Stop()
-	}
-	if tunnels != nil {
-		tunnels.Close()
-	}
-	if target != nil {
-		target.Close()
 	}
 
 	// Stop the subscription poller before tearing down state it reads.
@@ -1261,15 +1235,6 @@ func (s *Server) serveRelayDataConn(ctx context.Context, relayWSURL, cid string)
 				_ = rawSink.Close(websocket.StatusInternalError, err.Error())
 				return e2ee.Frame{}, err
 			}
-			// The challenge echo is the proof, and it is never delivered as an application frame:
-			// DaemonSession.Receive swallows it. A tunnel peer that carries no traffic yet has still
-			// answered the nonce, so record the key here rather than at delivery — otherwise the hello
-			// deadline in serveSessionOnSinkGreeted closes an idle tunnel's socket every 15s.
-			if e2eeSess.ChallengeMet() {
-				if key, ok := e2eeSess.PeerPublicKey(); ok {
-					s.setRelayPeerKey(adapter, tunnel.PublicKeyOf(key[:]))
-				}
-			}
 			if plain != nil {
 				return *plain, nil
 			}
@@ -1373,9 +1338,6 @@ func (s *Server) serveSessionOnSinkGreeted(
 			if accepted {
 				return
 			}
-			if s.relayAuthIsPending(sink) && s.relayPeerKeyOf(sink) != "" {
-				return
-			}
 			if s.tunnelSessions[sink] != nil {
 				return
 			}
@@ -1413,66 +1375,10 @@ func (s *Server) handleBinaryFrame(ctx context.Context, sink frameSink, raw []by
 		}
 		return
 	}
-	// A relay socket must prove something before it may move a single binary byte.
-	//
-	// Three identities reach this path: a local socket (never marked pending), an operator that
-	// proved the daemon password, and a tunnel peer daemon that proved only its e2ee challenge
-	// key. A relay socket still pending with no proven key is not even a known peer, so it is
-	// refused outright rather than allowed to drive terminals, uploads or tunnels. A socket that
-	// proved only its challenge key may speak the tunnel family and nothing else — terminal input
-	// and file transfer are operator surfaces.
-	peerKey := s.relayPeerKeyOf(sink)
-	passwordProven := s.relayPasswordAuthenticated(sink)
-	if peerKey == "" && !passwordProven && s.relayAuthIsPending(sink) {
+	// A relay socket must complete authentication before it may move a single binary byte.
+	if s.relayAuthIsPending(sink) {
 		return
 	}
-	tunnelOnly := peerKey != "" && !passwordProven
-	// Terminal frames and file-transfer frames share the byte stream; they are discriminated by
-	// opcode. Trying the terminal decoder first dropped every upload silently, because a file
-	// frame carries a request id where the terminal decoder expects a slot.
-	// Tunnel frames come first: their opcodes (0x20..0x22) sit above both other families, and
-	// the terminal decoder would reject them as a bad slot — silently dropping every forwarded
-	// byte from a peer.
-	if len(raw) > 0 && tunnel.IsTunnelOpcode(raw[0]) {
-		frame, ok := tunnel.DecodeFrame(raw)
-		if !ok {
-			return
-		}
-		// Replies go back on the socket the request arrived on.
-		//
-		// This used to resolve the owner through `tunnelFrameSinks`, which only the JSON-RPC
-		// `tunnel.open.request` path populates. A peer forwarding over the relay never registers
-		// there, so every acknowledgement — including the answer to the open itself — was looked up,
-		// missed, and dropped without a trace: the target dialled the port and then nobody heard
-		// from it again.
-		send := func(outgoing tunnel.Frame) error {
-			encoded, encodeErr := tunnel.EncodeFrame(outgoing.Opcode, outgoing.TunnelID, outgoing.Payload)
-			if encodeErr != nil {
-				return encodeErr
-			}
-			return sink.SendBinary(ctx, encoded)
-		}
-		// A relay peer opens destinations only when this daemon granted its proven key. A local client
-		// proved the password instead, so it reaches any destination, as it does a terminal.
-		//
-		// The grant is per destination: a grant for this machine's loopback does not authorize the
-		// same port on another host, which is what the check would degrade to if it compared ports.
-		if tunnelOnly && frame.Opcode == tunnel.OpcodeOpen {
-			if !s.tunnelOpenAuthorized(peerKey, frame.Payload) {
-				_ = send(tunnel.Frame{Opcode: tunnel.OpcodeOpenAck, TunnelID: frame.TunnelID,
-					Payload: tunnel.EncodeOpenAck(false, "This daemon is not authorized to forward that destination.")})
-				return
-			}
-		}
-		// A peer may only drive the streams it opened; an operator drives anything it can reach.
-		s.tunnelTarget().HandleFrame(frame, peerKey, passwordProven || peerKey == "", send)
-		return
-	}
-	if tunnelOnly {
-		// A tunnel peer reached a non-tunnel binary frame: terminal input or a file transfer.
-		return
-	}
-
 	if len(raw) > 0 && terminal.IsFileTransferOpcode(terminal.Opcode(raw[0])) {
 		fileFrame, err := terminal.DecodeFileFrame(raw)
 		if err != nil {
@@ -1570,7 +1476,7 @@ func (s *Server) handleTextFrame(ctx context.Context, sink frameSink, raw []byte
 		s.handleTunnelHello(ctx, sink, raw)
 	case "session":
 		if !s.sinkAdmitted(sink) {
-			if s.relayAuthIsPending(sink) && s.relayPeerKeyOf(sink) == "" {
+			if s.relayAuthIsPending(sink) {
 				_ = sink.Close(wsCloseRelayAuthRequired, "Password required")
 			} else {
 				_ = sink.Close(wsCloseInvalidHello, "Invalid hello")

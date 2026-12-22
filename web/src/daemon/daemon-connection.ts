@@ -1900,7 +1900,7 @@ export class DaemonConnection {
     });
     return {
       credentials: payload.credentials,
-      approvals: payload.approvals ?? [],
+      approvals: payload.approvals,
       ...(payload.subscriptionId ? { subscriptionId: payload.subscriptionId } : {}),
     };
   }
@@ -1909,7 +1909,7 @@ export class DaemonConnection {
     subscribe(observer: {
       snapshot(snapshot: {
         credentials: McpServerCredential[];
-        approvals?: McpServerApproval[];
+        approvals: McpServerApproval[];
       }): void;
       update(message: { type: string; payload: unknown }): void;
       error?(error: unknown): void;

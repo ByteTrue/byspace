@@ -366,3 +366,12 @@ Always run typecheck after changes:
 ```bash
 npm run typecheck
 ```
+
+## Pairing and authorization verification
+
+Pairing/access/host/tunnel/Tailscale/MCP Server behavior is covered by focused Go and web tests rather than the full slow suite during iteration:
+
+- Go: `go test ./internal/server -run 'TestAccess|TestDeviceAuth|TestConnectedHosts|TestNetworkTunnel|TestTunnelExposure|TestDaemonTailscale|TestMCP'`, `go test ./internal/daemon -run 'TestInspectTailscale|TestDescribeListenStatus|TestPlanTailscale|TestDaemonListeners'`, `go test ./internal/cli -run 'TestHostCLI'`.
+- Web: `cd web && npx vitest run src/mcp-server src/devices src/protocol src/types/host-connection.test.ts`, and browser component spec `npx vitest run --project browser src/mcp-server/mcp-server.browser.test.tsx`.
+- E2E pairing/password specs live in `web/e2e/browser/` (`host-password-refusal`, `daemon-password-management`, `local-web-password`, `device-auth`, `pair-or-invite`). Run one spec file at a time as noted above.
+- Parity guards: `npm run audit:go-parity` and `npm run audit:emit` must stay at 0 missing inbound/outbound fields. New RPCs require matching entries in `internal/authz/table.go` and `web/src/protocol/messages.ts`.

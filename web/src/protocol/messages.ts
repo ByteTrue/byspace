@@ -105,7 +105,7 @@ export const McpServerTunnelStatusSchema = z.object({
 
 export const McpServerAuthSettingsSchema = z.object({
   bearerTokens: z.boolean(),
-  oauth: z.boolean().optional(),
+  oauth: z.boolean(),
   defaultPermissions: z.array(DaemonPermissionSchema),
 });
 
@@ -122,8 +122,8 @@ export const McpServerAuthKindSchema = z.enum(["token", "oauth"]);
 export const McpServerCredentialSchema = z.object({
   id: z.string(),
   label: z.string(),
-  authKind: McpServerAuthKindSchema.optional(),
-  redirectHost: z.string().nullable().optional(),
+  authKind: McpServerAuthKindSchema,
+  redirectHost: z.string().nullable(),
   permissions: z.array(DaemonPermissionSchema),
   createdAt: z.string(),
   lastUsedAt: z.string().nullable(),
@@ -190,7 +190,7 @@ export const McpServerAccessListRequestSchema = z.object({
 
 const McpServerAccessSchema = z.object({
   credentials: z.array(McpServerCredentialSchema),
-  approvals: z.array(McpServerApprovalSchema).optional(),
+  approvals: z.array(McpServerApprovalSchema),
 });
 
 export const McpServerAccessListResponseSchema = z.object({
@@ -649,14 +649,6 @@ export const MutableDaemonConfigSchema = z
       })
       .passthrough()
       .optional(),
-    // Daemon tunnel (issue 062/063): experimental, off by default. Patchable
-    // from the app; persisted to daemon.tunnel.enabled.
-    tunnel: z
-      .object({
-        enabled: z.boolean().default(false),
-      })
-      .passthrough()
-      .optional(),
     // The daemon's own lifecycle settings: its update preferences, keep-awake and start-at-login.
     // Every view reports them resolved — the daemon writes all three on each one — so they are
     // part of the shape rather than something a view may leave out.
@@ -685,13 +677,6 @@ export const MutableDaemonConfigPatchSchema = z
     network: z
       .object({
         allowLanAccess: z.boolean().optional(),
-      })
-      .passthrough()
-      .optional(),
-    // Daemon tunnel (issue 062/063): experimental, off by default.
-    tunnel: z
-      .object({
-        enabled: z.boolean().optional(),
       })
       .passthrough()
       .optional(),

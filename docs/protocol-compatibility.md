@@ -24,13 +24,14 @@ Schemas live in `web/src/protocol/messages.ts`. New RPC names follow [rpc-namesp
 
 `features` on `server_info` carries what the host offers, not which version it is:
 
-- Runtime-state gates stay: `webPush` (VAPID keys configured). These vary per host at the same version.
-- Version gates don't exist. Don't add a flag to detect an old daemon; there are no old daemons.
+- Runtime-state gates stay: `webPush` (VAPID keys configured), `tailscale`, `mcpServer`, `mcpServerOAuth`, and the paired connection capabilities (`connectedClients`, `connectedHosts`, `hostMultiplexing`, `networkTunnel`, `routedNetworkTunnel`). These vary per host at the same version.
+- Version gates don't exist. Don't add a flag to detect an old daemon; there are no old daemons, no `COMPAT(...)` shims, and no legacy pairing/auth/connection-password/host-sync/tunnel fields.
+- Pairing, access, Tailscale, connected-host, network-tunnel, and MCP Server message schemas have one shape; fields are required when both sides always send them (for example MCP Server auth/credential/access fields). Access presets are expanded on the client and stored as explicit permissions.
 
 ## Subscription ownership
 
-The hello carries no capabilities: it names the connection, the protocol version and the app
-version. A schema accepting a message does not establish support for its delivery semantics, so
+The hello names the connection, protocol version, app version, optional device identity/proof,
+and optional client capabilities. A schema accepting a message does not establish support for its delivery semantics, so
 implement the subscription or decoding behavior where the message is consumed.
 
 Connecting creates no timeline or event demand. Subscriptions own their network membership,

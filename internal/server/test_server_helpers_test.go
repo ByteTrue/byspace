@@ -10,7 +10,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
-func newTunnelTestServer(t *testing.T, tunnelsEnabled bool) *Server {
+func newCleanTestServer(t *testing.T) *Server {
 	t.Helper()
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	deviceDir := t.TempDir()
@@ -19,9 +19,6 @@ func newTunnelTestServer(t *testing.T, tunnelsEnabled bool) *Server {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
-	if tunnelsEnabled {
-		srv.store.SaveDaemonConfig(map[string]any{"tunnel": map[string]any{"enabled": true}})
-	}
 	return srv
 }
 
@@ -58,7 +55,7 @@ func TestEffectiveThinkingOptionPrefersRuntime(t *testing.T) {
 }
 
 func TestEnsureUnarchivedAgentLoadedRejectsArchived(t *testing.T) {
-	srv := newTunnelTestServer(t, false)
+	srv := newCleanTestServer(t)
 	archived := "2026-01-01T00:00:00Z"
 	record := store.AgentRecord{
 		ID: "agt_archived", Provider: "pi", Cwd: t.TempDir(), ArchivedAt: &archived, LastStatus: "idle",
@@ -74,7 +71,7 @@ func TestEnsureUnarchivedAgentLoadedRejectsArchived(t *testing.T) {
 }
 
 func TestWaitForRunStartTimesOut(t *testing.T) {
-	srv := newTunnelTestServer(t, false)
+	srv := newCleanTestServer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
 	if err := srv.waitForRunStart(ctx, "agt_missing", "pi"); err == nil {
@@ -83,7 +80,7 @@ func TestWaitForRunStartTimesOut(t *testing.T) {
 }
 
 func TestWaitForRunStartAcceptsIdle(t *testing.T) {
-	srv := newTunnelTestServer(t, false)
+	srv := newCleanTestServer(t)
 	if err := srv.store.UpsertAgent(store.AgentRecord{
 		ID: "agt_idle", Provider: "pi", Cwd: "/tmp", LastStatus: "idle",
 	}); err != nil {

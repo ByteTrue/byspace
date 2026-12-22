@@ -17,7 +17,7 @@ import (
 // An already-imported session must not appear in the picker again: the row would fail or silently
 // duplicate when clicked, and the count tells the user the list is filtered rather than short.
 func TestImportedProviderHandles(t *testing.T) {
-	srv := newTunnelTestServer(t, false)
+	srv := newCleanTestServer(t)
 
 	// Nothing imported yet.
 	handles, err := srv.importedProviderHandles()

@@ -14,7 +14,6 @@ import (
 	"github.com/ByteTrue/byspace/internal/e2ee"
 	"github.com/ByteTrue/byspace/internal/relay"
 	"github.com/ByteTrue/byspace/internal/terminal"
-	"github.com/ByteTrue/byspace/internal/tunnel"
 )
 
 // relaySession dials a daemon through an in-process relay and completes the E2EE handshake,
@@ -202,8 +201,8 @@ func TestRelayConnectionRefusesHelloWithoutPassword(t *testing.T) {
 	}
 }
 
-// writeEncryptedBinary sends one binary frame the way the relay transport seals terminal and
-// tunnel traffic: ciphertext in a WebSocket binary message.
+// writeEncryptedBinary sends one binary frame the way the relay transport seals terminal traffic:
+// ciphertext in a WebSocket binary message.
 func writeEncryptedBinary(t *testing.T, conn *websocket.Conn, shared e2ee.SharedKey, plain []byte) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -328,67 +327,4 @@ func soleClientUnhandshaked(t *testing.T, srv *Server) bool {
 	}
 	t.Fatalf("relay socket never registered in s.connections (have %d)", len(srv.connections))
 	return false
-}
-
-// An idle relay socket must not sit in the pending set forever, and a tunnel peer must not be
-// killed by the hello deadline it never answers. Both halves in one test: the peer proved its
-// challenge key, the idle socket proved nothing.
-func TestRelayIdleSocketExpiresButProvenPeerDoesNot(t *testing.T) {
-	if testing.Short() {
-		t.Skip("waits for the hello deadline")
-	}
-	srv := newTestServer(t, t.TempDir())
-	setDaemonPassword(t, srv, "correct")
-
-	idle, _, idleCleanup := relaySession(t, srv)
-	defer idleCleanup()
-
-	peer, peerShared, peerCleanup := relaySession(t, srv)
-	defer peerCleanup()
-	// One frame does two things: it answers the challenge, which marks the peer key, and it is a
-	// tunnel-family frame, which a proven peer is allowed to send without a password.
-	frameBytes, err := tunnel.EncodeFrame(tunnel.OpcodeDataUpstream, "stream-x", []byte("x"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeEncryptedBinary(t, peer, peerShared, frameBytes)
-
-	time.Sleep(wsHelloTimeout + 2*time.Second)
-
-	idleCtx, idleCancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer idleCancel()
-	if _, _, err := idle.Read(idleCtx); err == nil {
-		t.Fatal("an idle relay socket outlived the hello deadline")
-	}
-
-	// The peer socket still answers: only a live socket can admit a hello and reply.
-	writeEncrypted(t, peer, peerShared, helloFrameWithPassword("peer", "correct"))
-	if reply := readEncrypted(t, peer, peerShared); !strings.Contains(reply, `"status":"server_info"`) {
-		t.Fatalf("the proven peer was closed by the hello deadline: %s", reply)
-	}
-}
-
-// The exemption has to come from the handshake alone. A tunnel peer proves its key by echoing the
-// nonce, then says nothing until a local client connects — which is every tunnel the user is not
-// currently using. If the peer key were recorded only when an application frame is delivered, the
-// hello deadline would close that socket every wsHelloTimeout, the relay would answer the initiator
-// with 1012 "Server disconnected", and the tunnel would flap on a fixed timer.
-func TestRelayTunnelPeerSurvivesHelloDeadlineWithoutTraffic(t *testing.T) {
-	if testing.Short() {
-		t.Skip("waits for the hello deadline")
-	}
-	srv := newTestServer(t, t.TempDir())
-	setDaemonPassword(t, srv, "correct")
-
-	// relaySession answers the challenge and then sends nothing: exactly an idle tunnel peer.
-	peer, peerShared, peerCleanup := relaySession(t, srv)
-	defer peerCleanup()
-
-	time.Sleep(wsHelloTimeout + 2*time.Second)
-
-	// Only a live socket can admit a hello and reply.
-	writeEncrypted(t, peer, peerShared, helloFrameWithPassword("peer", "correct"))
-	if reply := readEncrypted(t, peer, peerShared); !strings.Contains(reply, `"status":"server_info"`) {
-		t.Fatalf("an idle tunnel peer was closed by the hello deadline: %s", reply)
-	}
 }

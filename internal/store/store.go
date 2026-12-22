@@ -1677,11 +1677,6 @@ func daemonConfigFromDisk(disk map[string]any) map[string]any {
 			cfg[k] = v
 		}
 	}
-	if tun, ok := cfg["tunnel"].(map[string]any); ok {
-		if _, hasEnabled := tun["enabled"].(bool); !hasEnabled {
-			tun["enabled"] = false
-		}
-	}
 	liftAgentSettings(cfg, disk["agents"])
 	if daemon, ok := disk["daemon"].(map[string]any); ok {
 		liftAgentSettings(cfg, daemon["agents"])
@@ -1797,9 +1792,6 @@ func daemonConfigDefaults() map[string]any {
 		"cors":                  map[string]any{"allowedOrigins": []any{}},
 		"auth": map[string]any{
 			"passwordSet": false,
-		},
-		"tunnel": map[string]any{
-			"enabled": false,
 		},
 	}
 }

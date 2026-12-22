@@ -578,7 +578,7 @@ describe("server settings", () => {
     await press("mcp-server-tunnel-retry");
     expect(calls).toEqual([{ configure: { tunnelProviderId: "cloudflared" } }]);
 
-    // Older hosts end a dropped tunnel as closed, with the provider's error.
+    // A closed tunnel with the server on is on its way back up.
     mount(
       <UrlsSection
         serverId="srv-1"
@@ -586,8 +586,7 @@ describe("server settings", () => {
         status={tunnelStatus({ state: "closed", error: "cloudflared exited" })}
       />,
     );
-    expect(tunnelRowText()).toContain("Could not open the tunnel");
-    expect(byTestId("mcp-server-tunnel-error").textContent).toBe("cloudflared exited");
+    expect(tunnelRowText()).toContain("Connecting...");
   });
 
   it("shows a ready tunnel whose URL is also the custom URL", () => {

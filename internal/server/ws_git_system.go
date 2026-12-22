@@ -1657,7 +1657,6 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		updated := s.loadDaemonConfigView()
 		s.applyTerminalAgentHookChange(previousConfig, updated)
 		s.ApplyRelayConfig(ctx)
-		s.ApplyTunnelConfig()
 		if s.chief != nil {
 			s.chief.ApplyConfig()
 		}
@@ -1724,7 +1723,6 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		// connection, and reporting "applied" without connecting would be a lie.
 		s.ApplyRelayConfig(ctx)
 		// Tunnels hold live listeners and reconnect loops for the same reason.
-		s.ApplyTunnelConfig()
 		// A reload may follow a hand edit of config.json: reconcile the switches, not only the
 		// ones this process saw change.
 		s.SyncTerminalAgentHooks()
@@ -1784,26 +1782,6 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		})
 		return
 
-	case "tunnel.list.request":
-		s.handleTunnelList(ctx, sink, base.RequestID)
-
-	case "tunnel.open.request":
-		s.handleTunnelOpen(ctx, sink, raw)
-
-	case "tunnel.close.request":
-		s.handleTunnelClose(ctx, sink, raw)
-
-	case "tunnel.stats.request":
-		s.handleTunnelStats(ctx, sink, base.RequestID)
-
-	case "tunnel.create.request":
-		s.handleTunnelCreate(ctx, sink, raw)
-
-	case "tunnel.grant.request":
-		s.handleTunnelGrant(ctx, sink, raw)
-
-	case "tunnel.remove.request":
-		s.handleTunnelRemove(ctx, sink, raw)
 	}
 }
 
