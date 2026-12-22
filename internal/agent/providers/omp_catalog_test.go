@@ -3,7 +3,6 @@ package providers
 import (
 	"context"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -55,13 +54,13 @@ func (t *ompTestTransport) Request(_ context.Context, request map[string]any) (m
 }
 
 func TestOMPStateMapsNativeModelAndCounters(t *testing.T) {
-	transport := &ompTestTransport{response: map[string]any{"sessionId": "session-7", "model": map[string]any{"provider": "anthropic", "id": "sonnet", "name": "Claude Sonnet"}, "thinkingLevel": "high", "isStreaming": true, "isCompacting": true, "sessionName": "work", "messageCount": float64(9), "queuedMessageCount": float64(2)}}
+	transport := &ompTestTransport{response: map[string]any{"sessionId": "session-7", "sessionFile": "session-7.jsonl", "model": map[string]any{"provider": "anthropic", "id": "sonnet", "name": "Claude Sonnet"}, "thinkingLevel": "high", "isStreaming": true, "isCompacting": true, "sessionName": "work", "messageCount": float64(9), "queuedMessageCount": float64(2)}}
 	s := &OMPManagedSession{transport: transport, providerID: "byomp", model: "anthropic/sonnet", status: "idle", thinking: "medium"}
 	state, err := s.GetState(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.SessionID != "session-7" || state.Model.Provider != "anthropic" || state.Model.ID != "sonnet" || state.ThinkingLevel != "high" || !state.IsStreaming || !state.IsCompacting || state.MessageCount != 9 || state.PendingMessageCount != 2 {
+	if state.SessionID != "session-7" || state.SessionFile != "session-7.jsonl" || state.Model.Provider != "anthropic" || state.Model.ID != "sonnet" || state.ThinkingLevel != "high" || !state.IsStreaming || !state.IsCompacting || state.MessageCount != 9 || state.PendingMessageCount != 2 {
 		t.Fatalf("state = %+v", state)
 	}
 }
@@ -304,11 +303,8 @@ func TestOMPProviderSpecIsOptInNativeProtocol(t *testing.T) {
 	if spec.Protocol != "omp-rpc" || spec.DefaultModeID != "full" || len(spec.Modes) != 3 {
 		t.Fatalf("OMP spec = %+v", spec)
 	}
-	if spec.DefaultArgs[len(spec.DefaultArgs)-1] != "rpc" {
-		t.Fatalf("OMP launch args = %+v", spec.DefaultArgs)
-	}
-	if strings.Contains(strings.Join(spec.DefaultArgs, " "), "--acp") {
-		t.Fatalf("OMP spec masquerades as ACP: %+v", spec)
+	if !reflect.DeepEqual(spec.DefaultArgs, []string{"--mode", "rpc-ui"}) {
+		t.Fatalf("OMP launch args = %+v, want exactly [--mode rpc-ui]", spec.DefaultArgs)
 	}
 }
 

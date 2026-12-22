@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +19,24 @@ import (
 type museRPC interface {
 	Request(context.Context, string, any) (json.RawMessage, error)
 	Close() error
+}
+
+type musePermissionResponseState uint8
+
+const (
+	musePermissionInFlight musePermissionResponseState = iota
+	musePermissionAdmitted
+	musePermissionUnconfirmed
+)
+
+const musePermissionAdmissionTimeout = 5 * time.Second
+
+type musePermissionResponse struct {
+	response    map[string]any
+	responseKey string
+	method      string
+	params      map[string]any
+	state       musePermissionResponseState
 }
 
 type MuseSession struct {
@@ -49,6 +67,7 @@ type MuseSession struct {
 	closed              bool
 	pendingQuestions    map[string]map[string]any
 	pendingPermissions  map[string]map[string]any
+	pendingResponses    map[string]*musePermissionResponse
 	commands            []sdk.SlashCommand
 	usage               *sdk.AgentUsage
 	nativeItems         map[string]map[string]any
@@ -168,7 +187,7 @@ func StartMuseSession(cfg LaunchConfig, command string, args []string) (*MuseSes
 		// The session is populated before startupReady is published.
 		session.handleNotification(notification, payload)
 	})
-	result, err := conn.Request(ctx, method, params)
+	result, err := museCommand(ctx, conn, method, params)
 	if err != nil {
 		_ = conn.Close()
 		return nil, err
@@ -205,7 +224,7 @@ func StartMuseSession(cfg LaunchConfig, command string, args []string) (*MuseSes
 	}
 	if cfg.SessionHandle != "" {
 		if cfg.Model != "" {
-			_, err = conn.Request(ctx, "session/setModel", map[string]any{"commandId": museCommandID(), "sessionId": id, "model": map[string]any{"providerId": response.Session.ProviderID, "modelId": cfg.Model}})
+			_, err = museCommand(ctx, conn, "session/setModel", map[string]any{"commandId": museCommandID(), "sessionId": id, "model": map[string]any{"providerId": response.Session.ProviderID, "modelId": cfg.Model}})
 			if err != nil {
 				_ = conn.Close()
 				return nil, err
@@ -213,7 +232,7 @@ func StartMuseSession(cfg LaunchConfig, command string, args []string) (*MuseSes
 			model = cfg.Model
 		}
 		if cfg.ModeID != "" {
-			_, err = conn.Request(ctx, "session/setApprovalMode", map[string]any{"commandId": museCommandID(), "sessionId": id, "mode": museApprovalMode(cfg.ModeID)})
+			_, err = museCommand(ctx, conn, "session/setApprovalMode", map[string]any{"commandId": museCommandID(), "sessionId": id, "mode": museApprovalMode(cfg.ModeID)})
 			if err != nil {
 				_ = conn.Close()
 				return nil, err
@@ -244,9 +263,6 @@ func StartMuseSession(cfg LaunchConfig, command string, args []string) (*MuseSes
 	}
 	for _, pending := range response.PendingRequests {
 		if id := museString(pending["approvalId"]); id != "" {
-			if museApprovalStageResolved(pending) {
-				continue
-			}
 			s.pendingPermissions[id] = pending
 		} else if id := museString(pending["userInputId"]); id != "" {
 			s.pendingQuestions[id] = pending
@@ -284,6 +300,7 @@ func StartMuseSession(cfg LaunchConfig, command string, args []string) (*MuseSes
 	startupNotifications = nil
 	startupReady = true
 	startupMu.Unlock()
+	s.refreshMuseChildren()
 	conn.OnExit(s.handleProcessExit)
 	return s, nil
 }
@@ -381,13 +398,16 @@ func (s *MuseSession) processMuseNotification(method string, raw any) {
 		return
 	}
 	if method == "approval/requested" || method == "approval/updated" {
+		choices, _ := params["availableChoices"].([]any)
+		if len(choices) == 0 && params["status"] == "resolved" {
+			return
+		}
 		id, _ := params["approvalId"].(string)
 		if id != "" {
-			if museApprovalStageResolved(params) {
-				s.resolveMusePermission(id, false)
-				return
-			}
 			s.mu.Lock()
+			if previous := s.pendingPermissions[id]; !reflect.DeepEqual(previous["currentRequirementId"], params["currentRequirementId"]) {
+				delete(s.pendingResponses, id)
+			}
 			request := normalizeMuseApproval(params)
 			s.pendingPermissions[id] = params
 			callbacks := s.subsValues()
@@ -687,7 +707,7 @@ func (s *MuseSession) applyMuseItem(item map[string]any) {
 	}
 	s.nativeItems[id] = item
 	commandID, _ := item["commandId"].(string)
-	timestamp, _ := item["timestamp"].(string)
+	timestamp := firstString(item, "recordedAt", "timestamp")
 	if seq, exists := s.nativeTimelineSeq[id]; exists {
 		index := seq - 1
 		s.timeline[index].Item = normalized
@@ -723,6 +743,9 @@ func (s *MuseSession) applyMuseItem(item map[string]any) {
 			}
 			return
 		}
+	}
+	if timestamp == "" {
+		timestamp = time.Now().UTC().Format(time.RFC3339Nano)
 	}
 	s.seq++
 	entry := sdk.TimelineEntry{Seq: s.seq, SeqEnd: s.seq, TurnID: s.activeTurnID, Timestamp: timestamp, Item: normalized}
@@ -776,7 +799,7 @@ func (s *MuseSession) OnEvent(fn func(map[string]any)) func() {
 func museCommandID() string {
 	var id [16]byte
 	if _, err := rand.Read(id[:]); err != nil {
-		return strconv.FormatInt(time.Now().UnixNano(), 10)
+		panic(fmt.Errorf("generate Muse command UUID: %w", err))
 	}
 	// MSP command ids are UUIDv7. Preserve the millisecond timestamp and set the UUID
 	// version/variant bits so retries remain identifiable to Muse's idempotency layer.
@@ -885,7 +908,7 @@ func (s *MuseSession) Prompt(ctx context.Context, message string, images []sdk.I
 }
 func (s *MuseSession) compact(ctx context.Context, _ string) error {
 	params := map[string]any{"commandId": museCommandID(), "sessionId": s.id}
-	_, err := s.conn.Request(ctx, "session/compact", params)
+	_, err := museCommand(ctx, s.conn, "session/compact", params)
 	return err
 }
 func (s *MuseSession) sendTurn(ctx context.Context, message string, images []sdk.ImageContent, delivery string) error {
@@ -916,7 +939,7 @@ func (s *MuseSession) sendTurn(ctx context.Context, message string, images []sdk
 	optimisticID := s.optimisticMessageID
 	s.optimisticMessageID = ""
 	s.seq++
-	s.timeline = append(s.timeline, sdk.TimelineEntry{Seq: s.seq, SeqEnd: s.seq, Item: sdk.TimelineItem{Type: "user_message", Text: message, OptimisticMessageID: optimisticID}})
+	s.timeline = append(s.timeline, sdk.TimelineEntry{Seq: s.seq, SeqEnd: s.seq, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), Item: sdk.TimelineItem{Type: "user_message", Text: message, OptimisticMessageID: optimisticID}})
 	commands := append([]sdk.SlashCommand(nil), s.commands...)
 	s.mu.Unlock()
 	turnInput, displayText := museTurnInput(message, commands)
@@ -929,22 +952,7 @@ func (s *MuseSession) sendTurn(ctx context.Context, message string, images []sdk
 		input = append(input, map[string]any{"type": "image", "base64Data": image.Data, "mediaType": image.MimeType})
 	}
 	params := map[string]any{"commandId": commandID, "sessionId": s.id, "input": input, "displayText": displayText, "ifBusy": delivery, "reasoningEffort": s.currentThinking()}
-	var result json.RawMessage
-	var err error
-	for attempt := 0; attempt < 4; attempt++ {
-		result, err = s.conn.Request(ctx, "turn/start", params)
-		if err == nil || !museRetryable(err) || attempt == 3 {
-			break
-		}
-		timer := time.NewTimer(time.Duration(100<<attempt) * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			err = ctx.Err()
-			attempt = 4
-		case <-timer.C:
-		}
-	}
+	result, err := museCommand(ctx, s.conn, "turn/start", params)
 	var response struct {
 		TurnID      string `json:"turnId"`
 		Disposition string `json:"disposition"`
@@ -994,8 +1002,8 @@ func museRetryable(err error) bool {
 	if !errors.As(err, &response) {
 		return false
 	}
-	message := strings.ToLower(response.Message)
-	return response.Code == -32000 || strings.Contains(message, "overload") || strings.Contains(message, "backpressure") || strings.Contains(message, "busy") || strings.Contains(message, "rate limit")
+	kind, _ := response.Data["kind"].(string)
+	return kind == "overloaded" || kind == "backpressured"
 }
 func (s *MuseSession) Steer(ctx context.Context, message string, images []sdk.ImageContent) error {
 	return s.sendTurn(ctx, message, images, "steer")
@@ -1024,8 +1032,11 @@ func (s *MuseSession) Abort(ctx context.Context) error {
 	}
 	s.interrupting = true
 	commandID := s.activeCommandID
+	finish := s.finish
 	s.mu.Unlock()
-	_, err := s.conn.Request(ctx, "session/interrupt", map[string]any{"sessionId": s.id, "turnId": turnID, "commandId": commandID})
+	interruptCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	_, err := museCommand(interruptCtx, s.conn, "turn/interrupt", map[string]any{"sessionId": s.id, "turnId": turnID, "commandId": museCommandID()})
 	if err != nil {
 		s.mu.Lock()
 		if s.activeCommandID == commandID {
@@ -1034,28 +1045,20 @@ func (s *MuseSession) Abort(ctx context.Context) error {
 		s.mu.Unlock()
 		return err
 	}
-	s.mu.Lock()
-	if s.status == "running" && s.activeCommandID == commandID {
-		if s.activeTurnID == "" {
-			s.turnErr = nil
-			s.status = "idle"
-			s.interrupting = false
-			close(s.finish)
-			callbacks := s.subsValues()
-			s.mu.Unlock()
-			for _, fn := range callbacks {
-				fn(map[string]any{"type": "byspace_turn_canceled", "reason": "Interrupted"})
-			}
-			return nil
-		} else {
-			turnID := s.activeTurnID
-			s.mu.Unlock()
-			s.finishMuseTurn(turnID, "turn/cancelled", map[string]any{"turnId": turnID})
-			return nil
+	select {
+	case <-finish:
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.activeCommandID == commandID {
+			return s.turnErr
 		}
+		return nil
+	case <-interruptCtx.Done():
+		failure := errors.New("Muse did not confirm cancellation; reopen the session before sending another prompt")
+		s.handleProcessExit(failure)
+		_ = s.conn.Close()
+		return failure
 	}
-	s.mu.Unlock()
-	return nil
 }
 func (s *MuseSession) WaitForFinish(ctx context.Context) error {
 	s.mu.Lock()
@@ -1076,7 +1079,7 @@ func (s *MuseSession) GetState(context.Context) (*sdk.SessionState, error) {
 	return &sdk.SessionState{SessionID: s.id, Model: &sdk.Model{Provider: s.modelProvider, ID: s.model}, ThinkingLevel: s.thinking, IsStreaming: s.status == "running"}, nil
 }
 func (s *MuseSession) SetModel(ctx context.Context, provider, modelID string) (*sdk.Model, error) {
-	_, err := s.conn.Request(ctx, "session/setModel", map[string]any{"commandId": museCommandID(), "sessionId": s.id, "model": map[string]any{"providerId": provider, "modelId": modelID}})
+	_, err := museCommand(ctx, s.conn, "session/setModel", map[string]any{"commandId": museCommandID(), "sessionId": s.id, "model": map[string]any{"providerId": provider, "modelId": modelID}})
 	if err != nil {
 		return nil, err
 	}
@@ -1090,7 +1093,7 @@ func (s *MuseSession) SetMode(ctx context.Context, modeID string) error {
 	if mode != modeID {
 		return errors.New("unsupported Muse approval mode")
 	}
-	_, err := s.conn.Request(ctx, "session/setApprovalMode", map[string]any{"commandId": museCommandID(), "sessionId": s.id, "mode": mode})
+	_, err := museCommand(ctx, s.conn, "session/setApprovalMode", map[string]any{"commandId": museCommandID(), "sessionId": s.id, "mode": mode})
 	if err != nil {
 		return err
 	}
@@ -1100,7 +1103,7 @@ func (s *MuseSession) SetMode(ctx context.Context, modeID string) error {
 	return nil
 }
 func (s *MuseSession) SetThinkingLevel(ctx context.Context, level string) error {
-	_, err := s.conn.Request(ctx, "session/setReasoningEffort", map[string]any{"commandId": museCommandID(), "sessionId": s.id, "reasoningEffort": level})
+	_, err := museCommand(ctx, s.conn, "session/setReasoningEffort", map[string]any{"commandId": museCommandID(), "sessionId": s.id, "reasoningEffort": level})
 	if err != nil {
 		return err
 	}
@@ -1153,7 +1156,25 @@ func (s *MuseSession) PendingPermissions() []map[string]any {
 	return out
 }
 
+// Permission responses are admissions; only the native view settles a request.
+func (s *MuseSession) PermissionResponsesAreAdmissions() bool { return true }
+
 func (s *MuseSession) RespondToPermission(id string, resp map[string]any) error {
+	ctx, cancel := context.WithTimeout(context.Background(), musePermissionAdmissionTimeout)
+	defer cancel()
+	return s.respondToPermission(ctx, id, resp)
+}
+
+func (s *MuseSession) respondToPermission(ctx context.Context, id string, resp map[string]any) error {
+	encoded, err := json.Marshal(resp)
+	if err != nil {
+		return fmt.Errorf("invalid Muse permission response: %w", err)
+	}
+	var snapshot map[string]any
+	if err := json.Unmarshal(encoded, &snapshot); err != nil {
+		return fmt.Errorf("invalid Muse permission response: %w", err)
+	}
+	responseKey := string(encoded)
 	s.mu.Lock()
 	question, isQuestion := s.pendingQuestions[id]
 	approval, isApproval := s.pendingPermissions[id]
@@ -1161,35 +1182,86 @@ func (s *MuseSession) RespondToPermission(id string, resp map[string]any) error 
 		s.mu.Unlock()
 		return errors.New("unknown Muse permission")
 	}
-	s.mu.Unlock()
-
-	if isQuestion {
-		if resp["behavior"] == "deny" {
-			_, err := s.conn.Request(context.Background(), "userInput/cancel", map[string]any{"sessionId": s.id, "userInputId": id, "reason": resp["message"]})
-			if err == nil {
-				s.resolveMusePermission(id, true)
+	if isApproval {
+		metadata, _ := resp["metadata"].(map[string]any)
+		expected, supplied := metadata["requirementId"]
+		if !supplied || expected == nil {
+			s.mu.Unlock()
+			return errors.New("Muse approval requires the displayed requirementId; inspect the pending request before deciding")
+		}
+		if !reflect.DeepEqual(expected, approval["currentRequirementId"]) {
+			s.mu.Unlock()
+			return errors.New("Muse approval requirement changed; review the current request")
+		}
+	}
+	claim := s.pendingResponses[id]
+	if claim != nil {
+		if claim.state != musePermissionUnconfirmed {
+			s.mu.Unlock()
+			return errors.New("Muse response already admitted or in progress; awaiting native settlement")
+		}
+		if responseKey != claim.responseKey {
+			s.mu.Unlock()
+			return errors.New("Muse admission is unconfirmed; retry the original response or wait for native settlement")
+		}
+		claim.state = musePermissionInFlight
+	} else {
+		params := map[string]any{"sessionId": s.id, "commandId": museCommandID()}
+		method := "approval/decide"
+		var err error
+		if isQuestion {
+			params["userInputId"] = id
+			if snapshot["behavior"] == "deny" {
+				method = "userInput/cancel"
+				if reason, ok := snapshot["message"].(string); ok {
+					params["reason"] = reason
+				}
+			} else {
+				method = "userInput/answer"
+				params["answers"], err = museQuestionAnswers(question, snapshot)
 			}
-			return err
+		} else {
+			params["approvalId"] = id
+			params["choiceId"], params["requirementId"], err = museApprovalChoice(approval, snapshot)
 		}
-		answers, err := museQuestionAnswers(question, resp)
 		if err != nil {
+			s.mu.Unlock()
 			return err
 		}
-		_, err = s.conn.Request(context.Background(), "userInput/answer", map[string]any{"sessionId": s.id, "userInputId": id, "answers": answers})
-		if err == nil {
-			s.resolveMusePermission(id, true)
+		claim = &musePermissionResponse{response: snapshot, responseKey: responseKey, method: method, params: params, state: musePermissionInFlight}
+		if s.pendingResponses == nil {
+			s.pendingResponses = make(map[string]*musePermissionResponse)
 		}
-		return err
+		s.pendingResponses[id] = claim
 	}
-
-	choiceID, requirementID, err := museApprovalChoice(approval, resp)
-	if err != nil {
-		return err
-	}
-	_, err = s.conn.Request(context.Background(), "approval/decide", map[string]any{"sessionId": s.id, "approvalId": id, "choiceId": choiceID, "requirementId": requirementID})
+	s.mu.Unlock()
+	result, err := museCommand(ctx, s.conn, claim.method, claim.params)
 	if err == nil {
-		s.resolveMusePermission(id, false)
+		var ack struct {
+			CommandID string `json:"commandId"`
+			Status    string `json:"status"`
+		}
+		if decodeErr := json.Unmarshal(result, &ack); decodeErr != nil {
+			err = fmt.Errorf("invalid Muse admission: %w", decodeErr)
+		} else if ack.CommandID != claim.params["commandId"] || ack.Status != "accepted" {
+			err = errors.New("invalid Muse command admission acknowledgement")
+		}
 	}
+	s.mu.Lock()
+	if s.pendingResponses[id] == claim {
+		var rejection *msp.ResponseError
+		switch {
+		case err == nil:
+			claim.state = musePermissionAdmitted
+		case errors.As(err, &rejection) && rejection.Code != -1:
+			delete(s.pendingResponses, id)
+		default:
+			// A timeout, exit or invalid ACK does not prove that intake rejected the
+			// command. Explicit retry must replay its original ID and payload.
+			claim.state = musePermissionUnconfirmed
+		}
+	}
+	s.mu.Unlock()
 	return err
 }
 
@@ -1218,30 +1290,21 @@ func (s *MuseSession) resolveMusePermission(id string, question bool) {
 		return
 	}
 	delete(pending, id)
+	// Native settlement may race the command acknowledgement on the reader.
+	// Preserve the user's actual decision while it is in flight.
+	var resolution map[string]any
+	if claim := s.pendingResponses[id]; claim != nil {
+		resolution = claim.response
+	}
+	delete(s.pendingResponses, id)
+	if resolution == nil {
+		resolution = map[string]any{"behavior": "deny", "message": "Request closed by Muse."}
+	}
 	callbacks := s.subsValues()
 	s.mu.Unlock()
 	for _, fn := range callbacks {
-		fn(map[string]any{"type": "permission_resolved", "requestId": id})
+		fn(map[string]any{"type": "permission_resolved", "requestId": id, "resolution": resolution})
 	}
-}
-
-func museApprovalStageResolved(native map[string]any) bool {
-	for _, key := range []string{"stageStatus", "currentRequirementStatus", "status"} {
-		status := strings.ToLower(museString(native[key]))
-		if status == "resolved" || status == "approved" || status == "denied" || status == "completed" {
-			return true
-		}
-	}
-	if resolved, ok := native["resolved"].(bool); ok && resolved {
-		return true
-	}
-	if stage, ok := native["currentRequirement"].(map[string]any); ok {
-		status := strings.ToLower(museString(stage["status"]))
-		if status == "resolved" || status == "approved" || status == "denied" || status == "completed" {
-			return true
-		}
-	}
-	return false
 }
 
 func normalizeMuseApproval(native map[string]any) map[string]any {
@@ -1272,7 +1335,7 @@ func normalizeMuseApproval(native map[string]any) map[string]any {
 		actions = append(actions, map[string]any{"id": choice["choiceId"], "label": label, "behavior": behavior, "scope": choice["scope"]})
 	}
 	metadata := map[string]any{"nativeApprovalId": id, "requirementId": native["currentRequirementId"]}
-	request := map[string]any{"id": id, "kind": "approval", "name": name, "title": name, "input": native["toolInput"], "actions": actions, "metadata": metadata}
+	request := map[string]any{"id": id, "provider": "muse", "kind": "tool", "name": name, "title": name, "input": native["toolInput"], "actions": actions, "metadata": metadata}
 	return request
 }
 
@@ -1287,10 +1350,10 @@ func normalizeMuseQuestion(native map[string]any) map[string]any {
 		}
 		selection, _ := q["selection"].(map[string]any)
 		options, _ := q["options"].([]any)
-		item := map[string]any{"id": q["id"], "header": q["header"], "question": q["question"], "options": options, "optional": q["optional"] == true, "selectionMode": selection["mode"], "allowFreeText": selection["allowFreeText"] == true}
+		item := map[string]any{"id": q["id"], "header": q["header"], "question": q["question"], "options": options, "optional": q["optional"] == true, "selectionMode": selection["mode"], "allowFreeText": selection["allowFreeText"] == true, "multiSelect": selection["mode"] == "multiple", "allowOther": selection["allowFreeText"] == true, "allowEmpty": selection["minSelections"] == float64(0) || q["optional"] == true}
 		normalized = append(normalized, item)
 	}
-	return map[string]any{"id": id, "kind": "question", "name": native["toolName"], "title": native["toolName"], "input": map[string]any{"questions": normalized}, "metadata": map[string]any{"nativeUserInputId": id}}
+	return map[string]any{"id": id, "provider": "muse", "kind": "question", "name": native["toolName"], "title": native["toolName"], "input": map[string]any{"questions": normalized}, "metadata": map[string]any{"nativeUserInputId": id}}
 }
 
 func museApprovalChoice(approval, response map[string]any) (string, any, error) {
@@ -1355,7 +1418,10 @@ func museQuestionAnswers(question map[string]any, response map[string]any) ([]ma
 		}
 		header, _ := q["header"].(string)
 		qid, _ := q["id"].(string)
-		value, exists := supplied[header]
+		value, exists := supplied[qid]
+		if !exists {
+			value, exists = supplied[header]
+		}
 		if !exists || value == nil || value == "" {
 			if q["optional"] == true {
 				continue
@@ -1374,6 +1440,13 @@ func museQuestionAnswers(question map[string]any, response map[string]any) ([]ma
 		}
 		if mode == "multiple" {
 			selected, ok := museStringSlice(value)
+			if text, isText := value.(string); isText {
+				selected = strings.Split(text, ",")
+				for i := range selected {
+					selected[i] = strings.TrimSpace(selected[i])
+				}
+				ok = true
+			}
 			if !ok {
 				return nil, errors.New("Muse multiple-choice answer must be a list")
 			}
@@ -1418,7 +1491,8 @@ func museStringSlice(value any) ([]string, bool) {
 }
 
 func (s *MuseSession) ListSubagents(parentAgentID string) []sdk.SubagentDescriptor {
-	s.refreshMuseChildren()
+	// Timeline subscribers read this snapshot on the MSP reader. A request here blocks
+	// that reader from delivering its own response. Startup and native items populate it.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make([]sdk.SubagentDescriptor, 0, len(s.childSessions))
@@ -1606,7 +1680,7 @@ func (s *MuseSession) AppendTimelineItem(item sdk.TimelineItem) sdk.TimelineEntr
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.seq++
-	e := sdk.TimelineEntry{Seq: s.seq, SeqEnd: s.seq, Item: item}
+	e := sdk.TimelineEntry{Seq: s.seq, SeqEnd: s.seq, TurnID: s.activeTurnID, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), Item: item}
 	s.timeline = append(s.timeline, e)
 	return e
 }
@@ -1634,7 +1708,7 @@ func (s *MuseSession) Close() error {
 	s.notificationMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
-	_, _ = s.conn.Request(ctx, "session/close", map[string]any{"sessionId": s.id})
+	_, _ = museCommand(ctx, s.conn, "session/close", map[string]any{"sessionId": s.id})
 	err := s.conn.Close()
 	if done != nil {
 		<-done

@@ -723,12 +723,14 @@ export const AgentPermissionResponseSchema: z.ZodType<AgentPermissionResponse> =
   z.discriminatedUnion("behavior", [
     z.object({
       behavior: z.literal("allow"),
+      metadata: z.record(z.string(), z.unknown()).optional(),
       selectedActionId: z.string().optional(),
       updatedInput: z.record(z.string(), z.unknown()).optional(),
       updatedPermissions: z.array(AgentPermissionUpdateSchema).optional(),
     }),
     z.object({
       behavior: z.literal("deny"),
+      metadata: z.record(z.string(), z.unknown()).optional(),
       selectedActionId: z.string().optional(),
       message: z.string().optional(),
       interrupt: z.boolean().optional(),
@@ -2248,7 +2250,7 @@ export const WorkspaceRecoveryRestoreResponseSchema = z.object({
 });
 
 export const AgentPermissionResponseMessageSchema = z.object({
-  type: z.literal("agent_permission_response"),
+  type: z.literal("agent.permission.respond.request"),
   agentId: z.string(),
   requestId: z.string(),
   response: AgentPermissionResponseSchema,
@@ -4803,6 +4805,15 @@ export const AgentPermissionRequestMessageSchema = z.object({
   }),
 });
 
+// Admission is separate from the provider-owned permission settlement event.
+export const AgentPermissionRespondResultSchema = z.object({
+  type: z.literal("agent.permission.respond.response"),
+  payload: z.object({
+    agentId: z.string(),
+    requestId: z.string(),
+  }),
+});
+
 export const AgentPermissionResolvedMessageSchema = z.object({
   type: z.literal("agent_permission_resolved"),
   payload: z.object({
@@ -6270,6 +6281,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   WaitForFinishResponseMessageSchema,
   AgentPermissionRequestMessageSchema,
   AgentPermissionResolvedMessageSchema,
+  AgentPermissionRespondResultSchema,
   AgentDeletedMessageSchema,
   AgentArchivedMessageSchema,
   CloseItemsResponseSchema,

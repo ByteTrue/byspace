@@ -104,7 +104,7 @@ describe("buildAcpProviderConfigPatch", () => {
   );
 
   it.each([
-    { id: "omp", label: "Oh My Pi", command: ["omp", "--mode", "rpc"] },
+    { id: "omp", label: "Oh My Pi", command: ["omp", "--mode", "rpc-ui"] },
     { id: "muse", label: "Muse Code", command: ["muse"] },
   ])("configures $label with its native protocol", ({ id, label, command }) => {
     const entry = findProvider(id);

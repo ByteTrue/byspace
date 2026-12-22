@@ -216,32 +216,32 @@ func (s *Server) fetchNativeAccountUsageReports(ctx context.Context, launch prov
 // its own opaque identity because MSP publishes no stable account identifier.
 func (s *Server) attachedMuseAccountUsage(ctx context.Context, launch providers.LaunchConfig) ([]providers.AccountUsage, error) {
 	type source struct {
-		record  store.AgentRecord
-		reader  providers.AttachedAccountUsageReader
-		session providers.ManagedSession
+		snapshot store.AgentRecord
+		reader   providers.AttachedAccountUsageReader
+		session  providers.ManagedSession
 	}
 	s.mu.Lock()
 	var sources []source
 	for _, agent := range s.agents {
-		record := agent.recordSnapshot()
-		if record.Provider != launch.Provider {
+		snapshot := agent.recordSnapshot()
+		if snapshot.Provider != launch.Provider {
 			continue
 		}
 		if reader, ok := agent.session.(providers.AttachedAccountUsageReader); ok {
-			sources = append(sources, source{record, reader, agent.session})
+			sources = append(sources, source{snapshot, reader, agent.session})
 		}
 	}
 	s.mu.Unlock()
-	sort.Slice(sources, func(i, j int) bool { return sources[i].record.ID < sources[j].record.ID })
+	sort.Slice(sources, func(i, j int) bool { return sources[i].snapshot.ID < sources[j].snapshot.ID })
 	var reports []providers.AccountUsage
 	for _, source := range sources {
 		candidate := launch
-		candidate.Cwd = source.record.Cwd
+		candidate.Cwd = source.snapshot.Cwd
 		// The selected source's environment is authoritative. A per-agent override
 		// must not turn a host refresh into a read of another account.
 		report, matched, err := source.reader.ReadAccountUsage(ctx, candidate)
 		s.mu.Lock()
-		current := s.agents[source.record.ID]
+		current := s.agents[source.snapshot.ID]
 		stillAttached := current != nil && current.session == source.session
 		s.mu.Unlock()
 		if !matched || !stillAttached {
@@ -252,8 +252,8 @@ func (s *Server) attachedMuseAccountUsage(ctx context.Context, launch providers.
 			failed.AccountID = report.AccountID
 			report = failed
 		}
-		report.AgentID = source.record.ID
-		report.SourceLabel = stringPointer(source.record.ID)
+		report.AgentID = source.snapshot.ID
+		report.SourceLabel = stringPointer(source.snapshot.ID)
 		reports = append(reports, report)
 	}
 	if len(reports) == 0 {

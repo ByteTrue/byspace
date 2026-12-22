@@ -2,6 +2,7 @@ package providers
 
 import (
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -111,36 +112,32 @@ func TestResolveProviderSpecWithConfigInheritsExtends(t *testing.T) {
 
 func TestConfiguredOMPAndMuseKeepTheirNativeProtocols(t *testing.T) {
 	for _, tc := range []struct {
+		name     string
 		id       string
 		protocol string
-		command  []any
-		args     []string
+		command  []string
+		defaults []string
 	}{
-		{id: "omp", protocol: "omp-rpc", command: []any{"omp", "--mode", "rpc"}, args: []string{"--mode", "rpc"}},
-		{id: "muse", protocol: "msp", command: []any{"muse"}},
+		{name: "omp", id: "omp", protocol: "omp-rpc", command: []string{"omp"}, defaults: []string{"--mode", "rpc-ui"}},
+		{name: "omp explicit rpc-ui", id: "omp", protocol: "omp-rpc", command: []string{"omp", "--mode", "rpc-ui"}, defaults: []string{"--mode", "rpc-ui"}},
+		{name: "omp explicit legacy suffix", id: "omp", protocol: "omp-rpc", command: []string{"omp", "--mode", "rpc"}, defaults: []string{"--mode", "rpc-ui"}},
+		{name: "omp explicit legacy equals", id: "omp", protocol: "omp-rpc", command: []string{"omp", "--mode=rpc"}, defaults: []string{"--mode", "rpc-ui"}},
+		{name: "muse", id: "muse", protocol: "msp", command: []string{"muse"}},
 	} {
-		t.Run(tc.id, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			cfg := map[string]any{"extends": tc.id, "label": tc.id, "command": tc.command}
-			spec, argv, commandErr := ProviderSpecForLaunch(tc.id, cfg)
-			if commandErr != nil {
-				t.Fatal(commandErr)
+			spec, argv, err := ProviderSpecForLaunch(tc.id, cfg)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if spec.Protocol != tc.protocol {
-				t.Fatalf("protocol = %q, want %q", spec.Protocol, tc.protocol)
+			if spec.Protocol != tc.protocol || spec.Binary != tc.id {
+				t.Fatalf("spec=%+v", spec)
 			}
-			if spec.Binary != tc.id {
-				t.Fatalf("binary = %q, want %q", spec.Binary, tc.id)
+			if !slices.Equal(argv, tc.command) {
+				t.Fatalf("argv=%v, want exact configured command %v", argv, tc.command)
 			}
-			if len(argv) != len(tc.command) || argv[0] != tc.id {
-				t.Fatalf("argv = %v, want %v", argv, tc.command)
-			}
-			if len(spec.DefaultArgs) != len(tc.args) {
-				t.Fatalf("default args = %v, want %v", spec.DefaultArgs, tc.args)
-			}
-			for i, arg := range tc.args {
-				if spec.DefaultArgs[i] != arg {
-					t.Fatalf("default args = %v, want %v", spec.DefaultArgs, tc.args)
-				}
+			if !slices.Equal(spec.DefaultArgs, tc.defaults) {
+				t.Fatalf("default args=%v, want %v", spec.DefaultArgs, tc.defaults)
 			}
 		})
 	}
