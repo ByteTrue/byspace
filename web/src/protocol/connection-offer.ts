@@ -1,7 +1,17 @@
 import { z } from "zod";
 
 /**
- * Relay-only pairing offer.
+ * Rotatable self-proving relay route id carried by v3 pairing offers.
+ */
+export const RELAY_ROUTE_ID_PATTERN = /^rt-[a-z2-7]{52}$/;
+
+const RelayEndpointSchema = z.object({
+  endpoint: z.string().min(1),
+  useTls: z.boolean().optional(),
+});
+
+/**
+ * Relay-only pairing offer (v2).
  *
  * `serverId` is a stable daemon identifier scoped to `BYSPACE_HOME`, and is also
  * used as the relay session identifier.
@@ -10,18 +20,36 @@ export const ConnectionOfferV2Schema = z.object({
   v: z.literal(2),
   serverId: z.string().min(1),
   daemonPublicKeyB64: z.string().min(1),
-  relay: z.object({
-    endpoint: z.string().min(1),
-    useTls: z.boolean().optional(),
-  }),
+  relay: RelayEndpointSchema,
+  minimumSecurityMode: z.literal("protected").optional(),
   hostname: z.string().min(1).optional(),
   invite: z.string().min(1).optional(),
 });
 
 export type ConnectionOfferV2 = z.infer<typeof ConnectionOfferV2Schema>;
 
-export const ConnectionOfferSchema = ConnectionOfferV2Schema;
-export type ConnectionOffer = ConnectionOfferV2;
+/**
+ * Relay-only pairing offer (v3) carrying a rotatable `rt-*` route.
+ */
+export const ConnectionOfferV3Schema = z.object({
+  v: z.literal(3),
+  serverId: z.string().min(1),
+  daemonPublicKeyB64: z.string().min(1),
+  relay: RelayEndpointSchema.extend({
+    routeId: z.string().regex(RELAY_ROUTE_ID_PATTERN),
+  }),
+  minimumSecurityMode: z.literal("protected").optional(),
+  hostname: z.string().min(1).optional(),
+  invite: z.string().min(1).optional(),
+});
+
+export type ConnectionOfferV3 = z.infer<typeof ConnectionOfferV3Schema>;
+
+export const ConnectionOfferSchema = z.discriminatedUnion("v", [
+  ConnectionOfferV2Schema,
+  ConnectionOfferV3Schema,
+]);
+export type ConnectionOffer = ConnectionOfferV2 | ConnectionOfferV3;
 
 function decodeBase64UrlToUtf8(input: string): string {
   const base64 = input.replace(/-/g, "+").replace(/_/g, "/");

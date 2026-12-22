@@ -280,7 +280,7 @@ byspace mcp-hub serve            # Run the MCP Hub as an MCP server over stdio
 
 ## Connecting to a remote daemon
 
-The global `--host` option accepts either a local target (`host:port`, a unix socket, or a Windows pipe) or a pairing offer URL, the same `https://app.byspace.cc.cd/#offer=...` link the mobile app uses for QR pairing. With an offer URL the CLI connects through the BySpace relay with end-to-end encryption, so you can drive a daemon on another machine without exposing it to the network.
+The global `--host` option accepts a host-port, `tcp://`, `ws://`/`wss://`, Unix socket, `pipe://`/Windows pipe, `ssh://` (username, SSH port, and `daemonPort`), or a pairing offer URL, the same `https://app.byspace.cc.cd/#offer=...` link the mobile app uses for QR pairing. Relay offers (v2 or v3 `routeId` with `minimumSecurityMode`) connect through the BySpace relay with the offer key pinned and end-to-end encryption, so you can drive a daemon on another machine without exposing it to the network.
 
 Get an offer URL from the daemon you want to control:
 
@@ -343,7 +343,7 @@ byspace ls -q                    # IDs only (quiet)
 
 ## Global options
 
-- `--host <target>`, connect to a different daemon (`host:port`, unix socket, or `https://app.byspace.cc.cd/#offer=...` for relay). See [Connecting to a remote daemon](#connecting-to-a-remote-daemon).
+- `--host <target>`, connect to a different daemon (`host:port`, `tcp://`, `ws(s)://`, Unix socket, `pipe://`, `ssh://`, or `https://app.byspace.cc.cd/#offer=...` for relay). See [Connecting to a remote daemon](#connecting-to-a-remote-daemon).
 - `--json`, JSON output
 - `-q, --quiet`, minimal output
 - `--no-color`, disable colors

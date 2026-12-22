@@ -107,7 +107,7 @@ func runAttach(args []string, stdout io.Writer) error {
 }
 
 // resolveAgentID expands a prefix to a full id.
-func resolveAgentID(ctx context.Context, ws *websocket.Conn, prefix string) (string, error) {
+func resolveAgentID(ctx context.Context, ws cliWS, prefix string) (string, error) {
 	want := strings.TrimSpace(prefix)
 	if want == "" {
 		return "", errors.New("agent-id is required")
@@ -156,7 +156,7 @@ func resolveAgentID(ctx context.Context, ws *websocket.Conn, prefix string) (str
 }
 
 // printTimelineHistory prints the timeline the agent already has.
-func printTimelineHistory(ctx context.Context, ws *websocket.Conn, agentID string, stdout io.Writer) error {
+func printTimelineHistory(ctx context.Context, ws cliWS, agentID string, stdout io.Writer) error {
 	if err := sendSessionReq(ctx, ws, map[string]any{
 		"type":      "fetch_agent_timeline_request",
 		"requestId": "cli_attach_timeline",
@@ -180,7 +180,7 @@ func printTimelineHistory(ctx context.Context, ws *websocket.Conn, agentID strin
 }
 
 // followAgentStream prints items as they arrive until the context is cancelled.
-func followAgentStream(ctx context.Context, ws *websocket.Conn, agentID string, stdout io.Writer) error {
+func followAgentStream(ctx context.Context, ws cliWS, agentID string, stdout io.Writer) error {
 	for {
 		if ctx.Err() != nil {
 			return nil

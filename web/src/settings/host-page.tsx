@@ -171,7 +171,17 @@ function HostStatusBadges({ serverId }: { serverId: string }) {
   );
 }
 
+function isUnsupportedRemoteSshHost(host: HostProfile | null): boolean {
+  return (
+    host !== null &&
+    host.connections.length > 0 &&
+    host.connections.every((connection) => connection.type === "remoteSsh")
+  );
+}
+
+// eslint-disable-next-line complexity
 export function HostConnectionError({ serverId }: { serverId: string }) {
+  const { t } = useTranslation();
   const isFocused = useIsFocused();
   useActiveRefusalHost(serverId, isFocused);
   const snapshot = useHostRuntimeSnapshot(serverId);
@@ -180,6 +190,17 @@ export function HostConnectionError({ serverId }: { serverId: string }) {
   const handleRetry = useCallback(() => {
     void getHostRuntimeStore().runProbeCycleNow(serverId);
   }, [serverId]);
+  const unsupportedOnly = isUnsupportedRemoteSshHost(host);
+  if (unsupportedOnly) {
+    return (
+      <div
+        className="mb-2 text-sm leading-[normal] text-muted-foreground"
+        data-testid="host-connection-unsupported"
+      >
+        {t("settings.host.connections.remoteSshUnsupported")}
+      </div>
+    );
+  }
   if (snapshot?.helloRejection) {
     return (
       <div className="mb-2">

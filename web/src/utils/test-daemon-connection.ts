@@ -310,6 +310,7 @@ export async function buildConnectionConfig(
       endpoint: connection.relayEndpoint,
       useTls: connection.useTls ?? false,
       serverId,
+      ...(connection.routeId ? { routeId: connection.routeId } : {}),
     }),
     ...(options?.password ? { password: options.password } : {}),
     e2ee: { enabled: true, daemonPublicKeyB64: connection.daemonPublicKeyB64 },

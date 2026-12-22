@@ -15,6 +15,7 @@ import {
   findReplacedRelayKey,
   normalizeStoredHostProfile,
   preferConnectionInProfiles,
+  relayConnectionFromOffer,
   upsertHostConnectionInProfiles,
   registryHasConnection,
   type HostConnection,
@@ -710,6 +711,7 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
           endpoint: connection.relayEndpoint,
           useTls: connection.useTls ?? false,
           serverId: host.serverId,
+          ...(connection.routeId ? { routeId: connection.routeId } : {}),
         }),
         ...(host.password ? { password: host.password } : {}),
         e2ee: {
@@ -2551,6 +2553,8 @@ export class HostRuntimeStore {
     relayEndpoint: string;
     useTls?: boolean;
     daemonPublicKeyB64: string;
+    routeId?: string;
+    minimumSecurityMode?: "protected";
     label?: string;
     password?: string;
   }): Promise<HostProfile> {
@@ -2575,6 +2579,8 @@ export class HostRuntimeStore {
         relayEndpoint,
         ...(explicitUseTls ? { useTls } : {}),
         daemonPublicKeyB64,
+        ...(input.routeId ? { routeId: input.routeId } : {}),
+        ...(input.minimumSecurityMode ? { minimumSecurityMode: input.minimumSecurityMode } : {}),
       },
     });
   }
@@ -2584,13 +2590,30 @@ export class HostRuntimeStore {
     label?: string,
     password?: string,
   ): Promise<HostProfile> {
-    const useTls = offer.relay.useTls ?? false;
+    const baseConnection = relayConnectionFromOffer(offer);
+    await this.ensureHostRegistryLoaded();
+    const savedHost = this.hosts.find((host) => host.serverId === offer.serverId);
+    const pinnedProtected =
+      savedHost?.connections.some(
+        (connection) =>
+          connection.type === "relay" &&
+          connection.daemonPublicKeyB64 === baseConnection.daemonPublicKeyB64 &&
+          connection.minimumSecurityMode === "protected",
+      ) ?? false;
+    const connection =
+      pinnedProtected && baseConnection.minimumSecurityMode !== "protected"
+        ? { ...baseConnection, minimumSecurityMode: "protected" as const }
+        : baseConnection;
     const resolvedLabel = label?.trim() || offer.hostname?.trim() || undefined;
     const profile = await this.upsertRelayConnection({
       serverId: offer.serverId,
-      relayEndpoint: offer.relay.endpoint,
-      useTls,
-      daemonPublicKeyB64: offer.daemonPublicKeyB64,
+      relayEndpoint: connection.relayEndpoint,
+      useTls: connection.useTls,
+      daemonPublicKeyB64: connection.daemonPublicKeyB64,
+      ...(connection.routeId ? { routeId: connection.routeId } : {}),
+      ...(connection.minimumSecurityMode
+        ? { minimumSecurityMode: connection.minimumSecurityMode }
+        : {}),
       label: resolvedLabel,
       ...(password ? { password } : {}),
     });
@@ -3589,6 +3612,8 @@ export interface HostMutations {
     relayEndpoint: string;
     useTls?: boolean;
     daemonPublicKeyB64: string;
+    routeId?: string;
+    minimumSecurityMode?: "protected";
     label?: string;
     password?: string;
   }) => Promise<HostProfile>;

@@ -41,7 +41,7 @@ func parseHostMetadata(values []string) (map[string]string, error) {
 	return metadata, nil
 }
 
-func hostRPC(ctx context.Context, ws *websocket.Conn, request map[string]any, wantType string) (map[string]any, error) {
+func hostRPC(ctx context.Context, ws cliWS, request map[string]any, wantType string) (map[string]any, error) {
 	raw, err := json.Marshal(map[string]any{"type": "session", "message": request})
 	if err != nil {
 		return nil, err
@@ -106,7 +106,7 @@ func printHostJSON(stdout io.Writer, value any) error {
 	return err
 }
 
-func hostList(ctx context.Context, ws *websocket.Conn) ([]any, error) {
+func hostList(ctx context.Context, ws cliWS) ([]any, error) {
 	payload, err := hostRPC(ctx, ws, map[string]any{
 		"type": "hosts.list.request", "requestId": "cli_hosts_list",
 	}, "hosts.list.response")

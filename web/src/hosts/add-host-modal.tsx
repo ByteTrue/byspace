@@ -43,6 +43,7 @@ import {
   type ConnectionFailureLabels,
 } from "@/components/connection-failure-copy";
 import { classifyConnectionFailure, type ConnectionFailure } from "@/hosts/connection-failure";
+import type { ConnectionOffer } from "@/protocol/connection-offer";
 import { ConnectionFailureDetails } from "@/hosts/connection-failure-details";
 
 export { buildConnectionFailureCopy } from "@/components/connection-failure-copy";
@@ -68,6 +69,34 @@ function resolveRefusalHostName(
   if (resolved.kind === "ssh") return resolved.host;
   return resolved.endpoint;
 }
+function relayOfferFromResolved(
+  resolved: Extract<DirectConnectionResolvedValue, { kind: "relay" }>,
+  invite?: string,
+): ConnectionOffer {
+  const common = {
+    serverId: resolved.serverId,
+    daemonPublicKeyB64: resolved.daemonPublicKeyB64,
+    ...(resolved.minimumSecurityMode ? { minimumSecurityMode: resolved.minimumSecurityMode } : {}),
+    ...(invite ? { invite } : {}),
+  };
+  if (resolved.routeId) {
+    return {
+      v: 3,
+      ...common,
+      relay: {
+        endpoint: resolved.relayEndpoint,
+        useTls: resolved.useTls,
+        routeId: resolved.routeId,
+      },
+    };
+  }
+  return {
+    v: 2,
+    ...common,
+    relay: { endpoint: resolved.relayEndpoint, useTls: resolved.useTls },
+  };
+}
+
 export interface AddHostModalProps {
   visible: boolean;
   onClose: () => void;
@@ -308,13 +337,7 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
       if (resolved.kind === "relay") {
         const isNewHost = !daemons.some((daemon) => daemon.serverId === resolved.serverId);
         if (resolved.invite) {
-          const offer = {
-            v: 2 as const,
-            serverId: resolved.serverId,
-            daemonPublicKeyB64: resolved.daemonPublicKeyB64,
-            relay: { endpoint: resolved.relayEndpoint, useTls: resolved.useTls },
-            invite: resolved.invite,
-          };
+          const offer = relayOfferFromResolved(resolved, resolved.invite);
           const { profile, hostname } = await pairWithOfferUrl({
             rawUrl: "",
             offer,
@@ -333,6 +356,10 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
           relayEndpoint: resolved.relayEndpoint,
           useTls: resolved.useTls,
           daemonPublicKeyB64: resolved.daemonPublicKeyB64,
+          ...(resolved.routeId ? { routeId: resolved.routeId } : {}),
+          ...(resolved.minimumSecurityMode
+            ? { minimumSecurityMode: resolved.minimumSecurityMode }
+            : {}),
           ...(resolved.password ? { password: resolved.password } : {}),
         });
         onSaved?.({ profile, serverId: resolved.serverId, hostname: profile.label, isNewHost });

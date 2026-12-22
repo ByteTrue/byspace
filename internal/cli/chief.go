@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/coder/websocket"
-
 	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/chief"
 	"github.com/ByteTrue/byspace/internal/home"
@@ -156,7 +154,7 @@ func runChiefCmd(args []string, stdout io.Writer) error {
 
 func runChiefAdopt(args []string, stdout io.Writer) error {
 	c := newAgentCommand("chief adopt", stdout)
-	return c.run(args, chiefReadTimeout, func(ctx context.Context, ws *websocket.Conn) error {
+	return c.run(args, chiefReadTimeout, func(ctx context.Context, ws cliWS) error {
 		chiefID := strings.TrimSpace(os.Getenv("BYSPACE_AGENT_ID"))
 		if chiefID == "" {
 			return errors.New("run adopt from the main Chief session")

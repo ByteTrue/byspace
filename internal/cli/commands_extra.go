@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/coder/websocket"
-
 	duration "github.com/ByteTrue/byspace/internal/cadence"
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/pathutil"
@@ -690,7 +688,7 @@ func worktreeNameMatches(want string, candidates []string) bool {
 	return false
 }
 
-func sendWorkspaceArchive(ctx context.Context, ws *websocket.Conn, workspaceID, requestID string, force bool) (map[string]any, error) {
+func sendWorkspaceArchive(ctx context.Context, ws cliWS, workspaceID, requestID string, force bool) (map[string]any, error) {
 	if err := sendSessionReq(ctx, ws, map[string]any{
 		"type":        "archive_workspace_request",
 		"force":       force,

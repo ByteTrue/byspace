@@ -125,3 +125,31 @@ it("shows the active route badge and adds a route from host detail", async () =>
   await addButton.click();
   await expect.element(page.getByTestId("add-host-modal")).toBeVisible();
 });
+
+it("shows saved Remote SSH as unsupported and removes it", async () => {
+  mocks.host = {
+    ...makeHost(),
+    connections: [
+      {
+        id: "ssh:me%40box::",
+        type: "remoteSsh",
+        host: "me@box",
+        sshPort: 2222,
+      },
+    ],
+    preferredConnectionId: "ssh:me%40box::",
+  };
+  mount(<ConnectionsSection host={mocks.host} />);
+
+  const unsupported = page.getByTestId("host-connection-unsupported-ssh:me%40box::");
+  await expect.element(unsupported).toBeVisible();
+  expect(unsupported.element().textContent).toContain("Remote SSH is not supported");
+  expect(page.getByText("Unsupported").query()).not.toBeNull();
+  const removeButton = page.getByRole("button", { name: "Remove" });
+  await expect.element(removeButton).toBeVisible();
+  await removeButton.click();
+  const confirm = page.getByTestId("remove-connection-confirm");
+  await expect.element(confirm).toBeVisible();
+  await confirm.click();
+  expect(mocks.removeConnection).toHaveBeenCalledWith("srv_local", "ssh:me%40box::");
+});

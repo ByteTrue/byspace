@@ -228,6 +228,10 @@ export function ConnectionsSection({
   );
 }
 
+function isUnsupportedHostConnection(connection: HostConnection): boolean {
+  return connection.type === "remoteSsh";
+}
+
 function resolveConnectionRowFailureInfo(
   connection: HostConnection,
   probe: ConnectionProbeState | undefined,
@@ -243,12 +247,16 @@ function resolveConnectionRowFailureInfo(
 }
 
 function resolveConnectionRowLatencyText(input: {
+  connection: HostConnection;
   probe: ConnectionProbeState | undefined;
   helloRejection: HostRuntimeSnapshot["helloRejection"];
   failureInfo: ConnectionFailure | null;
   t: TFunction;
 }): string {
-  const { probe, helloRejection, failureInfo, t } = input;
+  const { connection, probe, helloRejection, failureInfo, t } = input;
+  if (isUnsupportedHostConnection(connection)) {
+    return t("settings.host.connections.unsupported");
+  }
   switch (probe?.status) {
     case "standby":
       return t("settings.host.connections.standby");
@@ -292,11 +300,20 @@ function ConnectionRow({
 }) {
   const { t } = useTranslation();
   const theme = useThemeObject();
+  const unsupported = isUnsupportedHostConnection(connection);
 
   const failureInfo = resolveConnectionRowFailureInfo(connection, probe, helloRejection);
-  const latencyText = resolveConnectionRowLatencyText({ probe, helloRejection, failureInfo, t });
+  const latencyText = resolveConnectionRowLatencyText({
+    connection,
+    probe,
+    helloRejection,
+    failureInfo,
+    t,
+  });
   const latencyColor =
-    probe?.status === "unavailable" ? theme.colors.palette.red[300] : theme.colors.foregroundMuted;
+    !unsupported && probe?.status === "unavailable"
+      ? theme.colors.palette.red[300]
+      : theme.colors.foregroundMuted;
 
   const handlePressRemove = useCallback(() => {
     onRemove(connection);
@@ -333,7 +350,15 @@ function ConnectionRow({
             </Badge>
           ) : null}
         </div>
-        {probe?.status === "unavailable" && (failureInfo || probe.failure) ? (
+        {unsupported ? (
+          <span
+            className="text-sm leading-[normal] text-muted-foreground"
+            data-testid={`host-connection-unsupported-${connection.id}`}
+          >
+            {t("settings.host.connections.remoteSshUnsupported")}
+          </span>
+        ) : null}
+        {!unsupported && probe?.status === "unavailable" && (failureInfo || probe.failure) ? (
           <ConnectionFailureDetails
             failure={failureInfo}
             raw={probe.failure ?? null}

@@ -4,6 +4,7 @@ import { z } from "zod";
 import {
   ConnectionOfferSchema,
   decodeOfferFragmentPayload,
+  encodeConnectionOffer,
   parseConnectionOfferFromUrl,
 } from "./connection-offer.js";
 
@@ -133,5 +134,48 @@ describe("connection offer", () => {
 
   it("returns null when the URL has no offer fragment", () => {
     expect(parseConnectionOfferFromUrl("https://app.byspace.cc.cd/pair")).toBeNull();
+  });
+});
+
+describe("connection offer v3 and security mode", () => {
+  const routeId = "rt-2nrmx77olntinarpfhkhs7win5pheswrd3tjcup6foc3uqkiz4dq";
+
+  it("round-trips v3 offers with routeId and minimumSecurityMode", () => {
+    const offer = {
+      v: 3 as const,
+      serverId: "srv_v3",
+      daemonPublicKeyB64: "pk_test",
+      relay: { endpoint: "relay.byspace.cc.cd:443", useTls: true, routeId },
+      minimumSecurityMode: "protected" as const,
+    };
+    const encoded = encodeConnectionOffer(offer);
+    expect(parseConnectionOfferFromUrl(`https://app.byspace.cc.cd/#offer=${encoded}`)).toEqual(
+      offer,
+    );
+  });
+
+  it.each(["", "srv_not_a_route", "rt-bad", `rt-${"A".repeat(52)}`, `rt-${"a".repeat(51)}`])(
+    "rejects invalid v3 routeId %j",
+    (badRouteId) => {
+      const invalid = {
+        v: 3,
+        serverId: "srv_v3",
+        daemonPublicKeyB64: "pk_test",
+        relay: { endpoint: "relay.byspace.cc.cd:443", routeId: badRouteId },
+      };
+      expect(() => ConnectionOfferSchema.parse(invalid)).toThrow();
+    },
+  );
+
+  it("rejects unknown security modes", () => {
+    expect(() =>
+      ConnectionOfferSchema.parse({
+        v: 2,
+        serverId: "srv_v2",
+        daemonPublicKeyB64: "pk_test",
+        relay: { endpoint: "relay.byspace.cc.cd:443" },
+        minimumSecurityMode: "legacy",
+      }),
+    ).toThrow();
   });
 });
