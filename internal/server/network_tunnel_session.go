@@ -619,11 +619,12 @@ func (s *networkTunnelSession) maybeSendRemoteHalfClose(stream *networkTunnelStr
 		return
 	}
 	stream.remoteHalfSent = true
-	bothClosed := stream.clientHalfClosed
-	if bothClosed {
-		s.cleanupStreamLocked(stream)
+	credit := int64(0)
+	if stream.clientHalfClosed {
+		credit = s.cleanupStreamLocked(stream)
 	}
 	s.mu.Unlock()
+	s.sendConnectionWindowUpdate(credit)
 	s.sendFrame(networkTunnelFrame{Type: "half_close", StreamID: stream.id})
 }
 
@@ -636,8 +637,9 @@ func (s *networkTunnelSession) handleInboundData(streamID uint32, data []byte) {
 		return
 	}
 	if stream.clientHalfClosed {
-		s.cleanupStreamLocked(stream)
+		credit := s.cleanupStreamLocked(stream)
 		s.mu.Unlock()
+		s.sendConnectionWindowUpdate(credit)
 		s.sendCloseFrame(streamID, tunnelCloseProtocolError, fmt.Sprintf("Data received after HalfClose on stream %d", streamID))
 		return
 	}
@@ -648,8 +650,9 @@ func (s *networkTunnelSession) handleInboundData(streamID uint32, data []byte) {
 		return
 	}
 	if length > stream.recvWindow {
-		s.cleanupStreamLocked(stream)
+		credit := s.cleanupStreamLocked(stream)
 		s.mu.Unlock()
+		s.sendConnectionWindowUpdate(credit)
 		s.sendCloseFrame(streamID, tunnelCloseFlowControlError, fmt.Sprintf("Stream %d receive window exceeded", streamID))
 		return
 	}
@@ -679,6 +682,7 @@ func (s *networkTunnelSession) handleInboundData(streamID uint32, data []byte) {
 		}
 		s.connRecvWindow += length
 		s.mu.Unlock()
+		s.sendConnectionWindowUpdate(length)
 		s.sendCloseFrame(streamID, tunnelCloseFlowControlError, fmt.Sprintf("Stream %d inbound queue full", streamID))
 	}
 }
@@ -709,8 +713,9 @@ func (s *networkTunnelSession) handleWindowUpdate(streamID uint32, credit int64)
 		return
 	}
 	if stream.sendWindow+credit > tunnelMaxWindowBytes {
-		s.cleanupStreamLocked(stream)
+		returned := s.cleanupStreamLocked(stream)
 		s.mu.Unlock()
+		s.sendConnectionWindowUpdate(returned)
 		s.sendCloseFrame(streamID, tunnelCloseFlowControlError, fmt.Sprintf("Stream %d send window overflow", streamID))
 		return
 	}
@@ -732,11 +737,12 @@ func (s *networkTunnelSession) handleClientHalfClose(streamID uint32) {
 	}
 	stream.clientHalfClosed = true
 	conn := stream.conn
-	bothClosed := stream.remoteHalfSent
-	if bothClosed {
-		s.cleanupStreamLocked(stream)
+	credit := int64(0)
+	if stream.remoteHalfSent {
+		credit = s.cleanupStreamLocked(stream)
 	}
 	s.mu.Unlock()
+	s.sendConnectionWindowUpdate(credit)
 	if tcpConn, ok := conn.(*net.TCPConn); ok {
 		_ = tcpConn.CloseWrite()
 	}
@@ -745,25 +751,40 @@ func (s *networkTunnelSession) handleClientHalfClose(streamID uint32) {
 func (s *networkTunnelSession) handleClientClose(streamID uint32) {
 	s.mu.Lock()
 	stream, ok := s.streams[streamID]
+	credit := int64(0)
 	if ok {
-		s.cleanupStreamLocked(stream)
+		credit = s.cleanupStreamLocked(stream)
 	}
 	s.mu.Unlock()
+	s.sendConnectionWindowUpdate(credit)
 }
 
 func (s *networkTunnelSession) cleanupStream(stream *networkTunnelStream) {
 	s.mu.Lock()
-	s.cleanupStreamLocked(stream)
+	credit := s.cleanupStreamLocked(stream)
 	s.mu.Unlock()
+	s.sendConnectionWindowUpdate(credit)
 }
 
-func (s *networkTunnelSession) cleanupStreamLocked(stream *networkTunnelStream) {
-	if stream.state == "closed" {
+func (s *networkTunnelSession) sendConnectionWindowUpdate(credit int64) {
+	if credit <= 0 {
 		return
 	}
+	s.sendFrame(networkTunnelFrame{Type: "window_update", StreamID: 0, CreditBytes: uint32(credit)})
+}
+
+// cleanupStreamLocked closes a stream and returns the connection receive-window credit that had
+// been reserved for its queued inbound bytes. Callers must send the returned credit to the peer
+// with sendConnectionWindowUpdate after unlocking so a closed stream does not shrink the shared
+// connection window.
+func (s *networkTunnelSession) cleanupStreamLocked(stream *networkTunnelStream) int64 {
+	if stream.state == "closed" {
+		return 0
+	}
 	stream.state = "closed"
-	if stream.pendingRecv > 0 {
-		s.connRecvWindow += stream.pendingRecv
+	returned := stream.pendingRecv
+	if returned > 0 {
+		s.connRecvWindow += returned
 		stream.pendingRecv = 0
 	}
 	delete(s.streams, stream.id)
@@ -781,6 +802,7 @@ func (s *networkTunnelSession) cleanupStreamLocked(stream *networkTunnelStream) 
 		_ = stream.conn.Close()
 		stream.conn = nil
 	}
+	return returned
 }
 
 func (s *networkTunnelSession) status() map[string]any {

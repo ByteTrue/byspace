@@ -38,8 +38,7 @@ const mcpListWorkspacesInputSchema = `{
     "projectId":{"type":"string","minLength":1,"description":"Filter to an exact project ID."},
     "cwd":{"type":"string","minLength":1,"description":"Filter to exact or descendant directory path (expands leading ~)."},
     "includeBackground":{"type":"boolean","default":false,"description":"Include background workspaces (defaults to false)."},
-    "limit":{"type":"integer","minimum":1,"maximum":100,"default":20,"description":"Maximum number of workspaces to return (default 20, max 100)."},
-    "serverId":{"type":"string","minLength":1,"description":"Destination server ID from list_hosts; omit for this host."}
+    "limit":{"type":"integer","minimum":1,"maximum":100,"default":20,"description":"Maximum number of workspaces to return (default 20, max 100)."}
   },
   "additionalProperties":false
 }`
@@ -69,8 +68,7 @@ const mcpListWorkspacesOutputSchema = `{
 const mcpInspectWorkspaceInputSchema = `{
   "type":"object",
   "properties":{
-    "workspaceId":{"type":"string","minLength":1,"description":"Workspace ID to inspect. Omit on the local host in agent scope to inspect your current workspace."},
-    "serverId":{"type":"string","minLength":1,"description":"Destination server ID from list_hosts; omit for this host."}
+    "workspaceId":{"type":"string","minLength":1,"description":"Workspace ID to inspect. Omit on the local host in agent scope to inspect your current workspace."}
   },
   "additionalProperties":false
 }`
@@ -117,8 +115,7 @@ const mcpCreateWorkspaceInputSchema = `{
     "branch":{"type":"string","minLength":1,"description":"Existing branch for checkout-branch mode."},
     "prNumber":{"type":"integer","minimum":1,"description":"Pull request or change request number for checkout-pr mode."},
     "forge":{"type":"string","minLength":1,"description":"Forge for checkout-pr mode. Defaults to the source checkout."},
-    "metadata":{"type":"object","additionalProperties":true,"description":"Optional structured metadata to attach to the workspace (top-level JSON keys; null values are omitted). Common keys include issues and body/summary/notes; any JSON-serializable custom keys are allowed."},
-    "serverId":{"type":"string","minLength":1,"description":"Destination server ID from list_hosts; omit for this host."}
+    "metadata":{"type":"object","additionalProperties":true,"description":"Optional structured metadata to attach to the workspace (top-level JSON keys; null values are omitted). Common keys include issues and body/summary/notes; any JSON-serializable custom keys are allowed."}
   },
   "required":["isolation"],
   "additionalProperties":false
@@ -192,8 +189,7 @@ const mcpUpdateWorkspaceInputSchema = `{
   "properties":{
     "workspaceId":{"type":"string","minLength":1,"description":"Workspace id to update. Omit to update your current workspace."},
     "title":{"type":["string","null"],"minLength":1,"description":"New user-visible workspace title. Pass null to clear and revert to the derived name."},
-    "metadata":{"type":"object","additionalProperties":true,"description":"Structured metadata patch (top-level keys replace; null removes a key). Common keys include issues and body/summary/notes; any JSON-serializable custom keys are allowed."},
-    "serverId":{"type":"string","minLength":1,"description":"Destination server ID from list_hosts; omit for this host."}
+    "metadata":{"type":"object","additionalProperties":true,"description":"Structured metadata patch (top-level keys replace; null removes a key). Common keys include issues and body/summary/notes; any JSON-serializable custom keys are allowed."}
   },
   "additionalProperties":false
 }`

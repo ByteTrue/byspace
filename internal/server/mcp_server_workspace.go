@@ -510,13 +510,13 @@ func (r *mcpServerRuntime) mcpListWorkspaces(input map[string]any) (map[string]a
 	}, nil
 }
 
-func (r *mcpServerRuntime) mcpInspectWorkspace(input map[string]any) (map[string]any, error) {
+func (r *mcpServerRuntime) mcpInspectWorkspace(ctx context.Context, input map[string]any) (map[string]any, error) {
 	if err := r.mcpCheckWorkspaceServerID(input); err != nil {
 		return nil, err
 	}
-	workspaceID := strings.TrimSpace(mcpStringField(input, "workspaceId"))
-	if workspaceID == "" {
-		return nil, errors.New("workspaceId is required outside an agent-scoped session")
+	workspaceID, err := r.mcpResolveWorkspaceID(ctx, input)
+	if err != nil {
+		return nil, err
 	}
 	ws, ok := r.s.workspaceRecord(workspaceID)
 	if !ok || ws.ArchivedAt != nil {
@@ -719,9 +719,9 @@ func modeOrDefault(mode string) string {
 
 func (r *mcpServerRuntime) mcpRenameWorkspace(ctx context.Context, input map[string]any) (map[string]any, error) {
 	s := r.s
-	workspaceID := strings.TrimSpace(mcpStringField(input, "workspaceId"))
-	if workspaceID == "" {
-		return nil, errors.New("workspaceId is required outside an agent-scoped session")
+	workspaceID, err := r.mcpResolveWorkspaceID(ctx, input)
+	if err != nil {
+		return nil, err
 	}
 	title, ok := input["title"].(string)
 	if !ok {
@@ -765,9 +765,9 @@ func (r *mcpServerRuntime) mcpUpdateWorkspace(ctx context.Context, input map[str
 		return nil, err
 	}
 	s := r.s
-	workspaceID := strings.TrimSpace(mcpStringField(input, "workspaceId"))
-	if workspaceID == "" {
-		return nil, errors.New("workspaceId is required outside an agent-scoped session")
+	workspaceID, resolveErr := r.mcpResolveWorkspaceID(ctx, input)
+	if resolveErr != nil {
+		return nil, resolveErr
 	}
 	hasTitle := mcpInputHas(input, "title")
 	hasMetadata := mcpInputHas(input, "metadata")
@@ -846,32 +846,7 @@ func (s *Server) mcpBroadcastWorkspaceUpdate(ws store.WorkspaceRecord) {
 }
 
 func (r *mcpServerRuntime) mcpCheckWorkspaceServerID(input map[string]any) error {
-	serverID := strings.TrimSpace(mcpStringField(input, "serverId"))
-	if serverID == "" || serverID == r.s.serverID {
-		return nil
-	}
-	if r.s.connectedHosts == nil {
-		return fmt.Errorf("Unknown host %s", serverID)
-	}
-	directory := r.s.connectedHosts.list()
-	hosts, _ := directory["hosts"].([]map[string]any)
-	for _, host := range hosts {
-		id, _ := host["serverId"].(string)
-		if id != serverID {
-			continue
-		}
-		if enabled, ok := host["enabled"].(bool); ok && !enabled {
-			return fmt.Errorf("Enable host %s before using it", serverID)
-		}
-		if status, _ := host["status"].(string); status != "online" {
-			if status == "" {
-				status = "offline"
-			}
-			return fmt.Errorf("Host %s is %s", serverID, status)
-		}
-		return fmt.Errorf("Host %s is not reachable for this operation", serverID)
-	}
-	return fmt.Errorf("Unknown host %s", serverID)
+	return r.mcpCheckHostServerID(input)
 }
 
 func (s *Server) mcpWorkspaceAgentIDs(workspaceID string) []string {

@@ -372,7 +372,7 @@ function ConnectionRow({
       <span className="mr-2 text-sm leading-[normal]" style={latencyTextStyle}>
         {latencyText}
       </span>
-      <Button variant="ghost" size="sm" className="text-destructive" onClick={handlePressRemove}>
+      <Button variant="outline" size="sm" onClick={handlePressRemove}>
         {t("settings.host.connections.removeAction")}
       </Button>
     </Item>

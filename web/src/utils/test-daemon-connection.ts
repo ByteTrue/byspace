@@ -340,7 +340,28 @@ function relayProbeTargetFromConfig(config: DaemonConnectionConfig): {
   }
 }
 
-// eslint-disable-next-line complexity
+function finiteNumberOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function trimmedStringOrNull(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function firstStringValue(...values: (string | null | undefined)[]): string | null {
+  for (const value of values) {
+    if (value != null) return value;
+  }
+  return null;
+}
+
+function firstNumberValue(...values: (number | null | undefined)[]): number | null {
+  for (const value of values) {
+    if (value != null) return value;
+  }
+  return null;
+}
+
 function failureDetailsFromUnknown(input: { error: unknown; connection: DaemonProbeConnection }): {
   phase: string | null;
   transport: string | null;
@@ -350,16 +371,18 @@ function failureDetailsFromUnknown(input: { error: unknown; connection: DaemonPr
   const { error, connection } = input;
   const record = error && typeof error === "object" ? (error as Record<string, unknown>) : null;
   const fromConnection = connection.lastFailure ?? null;
-  const numeric = (value: unknown): number | null =>
-    typeof value === "number" && Number.isFinite(value) ? value : null;
-  const text = (value: unknown): string | null =>
-    typeof value === "string" && value.trim() ? value.trim() : null;
   return {
-    phase: text(record?.phase) ?? fromConnection?.phase ?? null,
-    transport:
-      text(record?.transport) ?? text(record?.transportKind) ?? fromConnection?.transport ?? null,
-    closeCode: numeric(record?.closeCode) ?? fromConnection?.closeCode ?? null,
-    closeReason: text(record?.closeReason) ?? fromConnection?.closeReason ?? null,
+    phase: firstStringValue(trimmedStringOrNull(record?.phase), fromConnection?.phase),
+    transport: firstStringValue(
+      trimmedStringOrNull(record?.transport),
+      trimmedStringOrNull(record?.transportKind),
+      fromConnection?.transport,
+    ),
+    closeCode: firstNumberValue(finiteNumberOrNull(record?.closeCode), fromConnection?.closeCode),
+    closeReason: firstStringValue(
+      trimmedStringOrNull(record?.closeReason),
+      fromConnection?.closeReason,
+    ),
   };
 }
 

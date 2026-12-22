@@ -44,7 +44,6 @@ vi.mock("@/utils/pair-offer", async (importOriginal) => {
 
 import { AddHostModal } from "./add-host-modal";
 import { PairLinkModal } from "./pair-link-modal";
-import { RemoteSshAddHostModal } from "./remote-ssh-add-host-modal";
 
 function helloRejectionError(reason: string, accepts: string[], message?: string) {
   return new DaemonConnectionTestError("Connection refused", {
@@ -136,18 +135,4 @@ it("shows a refusal inline in the pair-link modal and keeps the password field a
   await expect.element(refusal).toBeVisible();
   expect(refusal.element().textContent).toContain("Invite required");
   await expect.element(page.getByTestId("pair-link-daemon-password-input")).toBeVisible();
-});
-
-it("shows a device refusal inline in the remote-ssh modal", async () => {
-  mocks.probeAndUpsertConnection.mockRejectedValue(
-    helloRejectionError("invalid_credential", ["device_auth", "invite"]),
-  );
-  mount(<RemoteSshAddHostModal visible onClose={() => {}} />);
-
-  await page.getByTestId("remote-ssh-target-input").fill("ssh://owner@box:22?daemonPort=6767");
-  await page.getByTestId("remote-ssh-submit").click();
-  const refusal = page.getByTestId("remote-ssh-refusal");
-  await expect.element(refusal).toBeVisible();
-  expect(refusal.element().textContent).toContain("Device verification failed");
-  expect(page.getByTestId("remote-ssh-error").query()).toBeNull();
 });

@@ -78,12 +78,15 @@ func (s *Server) fallbackListenerSnapshots(listen string, main daemon.ListenTarg
 	return out
 }
 
-func (s *Server) listenerStatus(localEndpoint string) daemon.ListenerStatus {
+func (s *Server) listenerStatus(localEndpoint string, forceRefresh bool) daemon.ListenerStatus {
 	s.mu.Lock()
 	listeners := s.listeners
 	s.mu.Unlock()
 	if listeners != nil {
-		return listeners.RefreshStatus(localEndpoint)
+		if forceRefresh {
+			return listeners.RefreshStatus(localEndpoint)
+		}
+		return listeners.Status(localEndpoint)
 	}
 	network := s.tailscaleNetwork()
 	persisted := s.fallbackListenValue()
@@ -104,8 +107,8 @@ func (s *Server) listenerStatus(localEndpoint string) daemon.ListenerStatus {
 	)
 }
 
-func (s *Server) listenerStatusPayload(localEndpoint string) (map[string]any, []map[string]any) {
-	status := s.listenerStatus(localEndpoint)
+func (s *Server) listenerStatusPayload(localEndpoint string, forceRefresh bool) (map[string]any, []map[string]any) {
+	status := s.listenerStatus(localEndpoint, forceRefresh)
 	return status.Tailscale, status.ExtraListeners
 }
 
@@ -174,7 +177,7 @@ func (s *Server) handleDaemonTailscaleSet(ctx context.Context, sink frameSink, r
 		return
 	}
 	if plan.ConfirmationRequired {
-		tailscale, extraListeners := s.listenerStatusPayload(localEndpoint)
+		tailscale, extraListeners := s.listenerStatusPayload(localEndpoint, true)
 		_ = s.sendSessionMsg(ctx, sink, "daemon.tailscale.set.response", map[string]any{
 			"requestId":            req.RequestID,
 			"confirmationRequired": true,
@@ -190,7 +193,7 @@ func (s *Server) handleDaemonTailscaleSet(ctx context.Context, sink frameSink, r
 	if listeners != nil {
 		listeners.ApplyPlan(plan)
 	}
-	tailscale, extraListeners := s.listenerStatusPayload(localEndpoint)
+	tailscale, extraListeners := s.listenerStatusPayload(localEndpoint, true)
 	_ = s.sendSessionMsg(ctx, sink, "daemon.tailscale.set.response", map[string]any{
 		"requestId":            req.RequestID,
 		"confirmationRequired": false,

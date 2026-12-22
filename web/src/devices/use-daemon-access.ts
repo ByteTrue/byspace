@@ -6,7 +6,7 @@ import type {
   DaemonConnection,
 } from "@/daemon/daemon-connection";
 import type { AccessInvitationSummary } from "@/protocol/messages";
-import { messageOf } from "@/utils/message-of";
+import { getErrorMessage } from "@/protocol/error-utils";
 import { getAppDeviceKeyStore } from "./device-key-store";
 import type { DeviceKeyState } from "./access-model";
 
@@ -65,7 +65,9 @@ export function resolveAccessState(sources: AccessSources): AccessLoadState {
       ? sources.directory
       : null;
   const error =
-    statusData === undefined && statusError ? messageOf(statusError) : (directory?.error ?? null);
+    statusData === undefined && statusError
+      ? getErrorMessage(statusError)
+      : (directory?.error ?? null);
   if (error) return { status: "error", message: error };
   if (!statusData || !directory?.snapshot) return { status: "loading" };
   return {
@@ -187,7 +189,7 @@ export function useDaemonAccess(
         directory = {
           snapshot: directory?.snapshot ?? { accounts: [] },
           receivedAtMs: directory?.receivedAtMs ?? 0,
-          error: messageOf(error),
+          error: getErrorMessage(error),
         };
         publish();
       }

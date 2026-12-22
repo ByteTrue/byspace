@@ -383,6 +383,39 @@ func TestNetworkTunnelClosedStreamDoesNotDoubleReturnConnectionCredit(t *testing
 	}
 }
 
+func TestNetworkTunnelStreamCleanupSendsConnectionWindowUpdate(t *testing.T) {
+	sink := &recordingSink{}
+	service := newNetworkTunnelService(networkTunnelServiceOptions{})
+	session := newNetworkTunnelSession(service, sink, struct {
+		principalID string
+		sessionID   string
+		admission   *networkTunnelAdmission
+	}{principalID: "owner", sessionID: "sess"})
+	defer session.cancel()
+	stream := &networkTunnelStream{
+		session: session, id: 7, state: "open", recvWindow: 1024, pendingRecv: 40, done: make(chan struct{}),
+	}
+	session.mu.Lock()
+	session.streams[7] = stream
+	session.mu.Unlock()
+	before := session.connRecvWindow
+	session.cleanupStream(stream)
+	if session.connRecvWindow != before+40 {
+		t.Fatalf("connection receive window = %d, want %d", session.connRecvWindow, before+40)
+	}
+	frames := sink.binarySnapshot()
+	if len(frames) != 1 {
+		t.Fatalf("cleanup sent %d frames, want 1 window_update", len(frames))
+	}
+	frame, err := decodeNetworkTunnelFrame(frames[0])
+	if err != nil {
+		t.Fatalf("decode cleanup frame: %v", err)
+	}
+	if frame.Type != "window_update" || frame.StreamID != 0 || frame.CreditBytes != 40 {
+		t.Fatalf("cleanup frame = %+v, want connection-level window_update credit 40", frame)
+	}
+}
+
 func TestTunnelExposureLifecycleAndAuthorization(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	provider := &fakeTunnelExposureProvider{handle: &fakeTunnelExposureHandle{}}

@@ -1,10 +1,10 @@
 import { describe, expect, test } from "vitest";
+import { parseHelloRejectedAction } from "./hello-rejected-action";
 import {
   HELLO_REJECTED_ACTION_LABEL_MAX,
   HelloRejectedActionSchema,
-  parseHelloRejectedAction,
-} from "./hello-rejected-action";
-import { WSHelloRejectedMessageSchema } from "./messages";
+  WSHelloRejectedMessageSchema,
+} from "./messages";
 
 describe("parseHelloRejectedAction", () => {
   test("accepts http and https destinations and normalizes them", () => {

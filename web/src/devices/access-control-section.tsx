@@ -26,9 +26,9 @@ import {
 } from "@/components/settings";
 import { useToast } from "@/contexts/toast-context";
 import type { AccessAccountEntry, DaemonConnection } from "@/daemon/daemon-connection";
-import type { DaemonSessionSummary } from "@/protocol/messages";
+import type { DaemonPermission, DaemonSessionSummary } from "@/protocol/messages";
 import { useHostRuntimeConnection } from "@/runtime/host-runtime";
-import { messageOf } from "@/utils/message-of";
+import { getErrorMessage } from "@/protocol/error-utils";
 import {
   buildDevicesScreenModel,
   canManageAccess,
@@ -61,17 +61,14 @@ import { useDaemonAccess, type DaemonAccess, type AccessLoadState } from "./use-
 import { ConnectedClientsSection } from "./connected-clients-section";
 import type { InviteTargetAccount } from "./invite-form-model";
 
-export interface AccessServerInfo extends DaemonPasswordServerInfo {
-  features?: {
-    daemonAccounts?: boolean;
-    connectedClients?: boolean;
-    daemonPasswordManagement?: boolean;
-  };
-  permissions?: readonly string[];
-}
+export type AccessServerInfo = DaemonPasswordServerInfo & {
+  permissions?: readonly DaemonPermission[];
+};
 
-export function canManageDaemonAccess(permissions: readonly string[] | undefined): boolean {
-  return canManageAccess(permissions as never);
+export function canManageDaemonAccess(
+  permissions: readonly DaemonPermission[] | undefined,
+): boolean {
+  return canManageAccess(permissions);
 }
 
 export function canManageDaemonPassword(
@@ -196,7 +193,7 @@ function useAccessLiveClients(
           setRemote({ status: "ready", sessions: payload.sessions });
         }
       } catch (error: unknown) {
-        if (active) setRemote({ status: "error", message: messageOf(error) });
+        if (active) setRemote({ status: "error", message: getErrorMessage(error) });
       }
     };
     void load();
@@ -1446,7 +1443,7 @@ export function DevicesAccessControlSection({
     () =>
       buildDevicesScreenModel({
         daemonAccounts: accountsSupported,
-        serverPermissions: serverInfo?.permissions as never,
+        serverPermissions: serverInfo?.permissions,
         access:
           access.state.status === "ready"
             ? {

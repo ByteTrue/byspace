@@ -13,10 +13,10 @@ export interface ConnectionFailureLabels {
   hostNotFound: string;
   hostUnreachable: string;
   tlsError: string;
-  relayUnavailable?: string;
-  e2eeFailed?: string;
-  connectionClosed?: string;
-  helloRefused?: string;
+  relayUnavailable: string;
+  e2eeFailed: string;
+  connectionClosed: string;
+  helloRefused: string;
   unableToConnect: string;
 }
 
@@ -66,19 +66,26 @@ function rawDetailForFailure(error: unknown, labels: ConnectionFailureLabels): s
   return null;
 }
 
-export function classifyFailureFromError(input: {
-  endpoint: string;
-  error: unknown;
-  connectionType?: string | null;
-  relayHealth?: RelayHealthResult | null;
-}): ConnectionFailure {
-  return classifyConnectionFailure(input.error, {
-    connectionType: input.connectionType,
-    relayHealth: input.relayHealth,
-  });
+function helloRefusalDetail(
+  error: unknown,
+  raw: string | null,
+  failure: ConnectionFailure,
+  labels: ConnectionFailureLabels,
+): string {
+  const helloMessage =
+    (error instanceof Error ? normalizeTransportMessage(error.message) : null) ??
+    failure.helloRejection?.message ??
+    raw;
+  const rejection = failure.helloRejection;
+  if (!rejection) {
+    return helloMessage ?? raw ?? labels.helloRefused;
+  }
+  if (rejection.reason === "incorrect_password" || rejection.reason === "password_required") {
+    return helloMessage ?? raw ?? labels.helloRefused;
+  }
+  return helloMessage ?? raw ?? rejection.message ?? labels.helloRefused;
 }
 
-// eslint-disable-next-line complexity
 export function buildConnectionFailureCopy(input: {
   endpoint: string;
   error: unknown;
@@ -89,35 +96,14 @@ export function buildConnectionFailureCopy(input: {
   const { endpoint, error, labels } = input;
   const title = labels.failedToConnect(endpoint);
   const raw = rawDetailForFailure(error, labels);
-  const failure = classifyFailureFromError({
-    endpoint,
-    error,
+  const failure = classifyConnectionFailure(error, {
     connectionType: input.connectionType,
     relayHealth: input.relayHealth,
   });
-  const rawLower = raw?.toLowerCase() ?? "";
   let detail: string | null = null;
 
   if (failure.helloRejection) {
-    const helloMessage =
-      (error instanceof Error ? normalizeTransportMessage(error.message) : null) ??
-      failure.helloRejection.message ??
-      raw;
-    // Keep the established password copy exact; other refusals use the host's message when
-    // there is one or the classified refusal copy.
-    if (
-      failure.helloRejection.reason === "incorrect_password" ||
-      failure.helloRejection.reason === "password_required"
-    ) {
-      detail = helloMessage ?? raw;
-    } else {
-      detail =
-        helloMessage ??
-        raw ??
-        failure.helloRejection.message ??
-        labels.helloRefused ??
-        labels.unableToConnect;
-    }
+    detail = helloRefusalDetail(error, raw, failure, labels);
   } else if (raw === "Incorrect password" || raw === "Password required") {
     detail = raw;
   } else {
@@ -135,27 +121,21 @@ export function buildConnectionFailureCopy(input: {
         detail = labels.tlsError;
         break;
       case "relay_unreachable":
-        detail = labels.relayUnavailable ?? labels.unableToConnect;
+        detail = labels.relayUnavailable;
         break;
       case "e2ee":
-        detail = labels.e2eeFailed ?? labels.unableToConnect;
+        detail = labels.e2eeFailed;
         break;
       case "host_unreachable":
         detail = labels.hostUnreachable;
         break;
       case "closed":
-        detail = labels.connectionClosed ?? labels.unableToConnect;
+        detail = labels.connectionClosed;
         break;
       default:
         detail = labels.unableToConnect;
         break;
     }
-  }
-
-  // A collector label can be absent in callers that build an older label object; never surface
-  // a blank detail when the raw error still carries something useful.
-  if (!detail) {
-    detail = rawLower ? labels.unableToConnect : null;
   }
 
   return { title, detail, raw };

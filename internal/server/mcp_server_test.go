@@ -799,3 +799,72 @@ func TestMCPServerRPCsStatusAccessAndConfigure(t *testing.T) {
 		t.Fatalf("approve without permissions = %+v", decideErr)
 	}
 }
+
+func TestMCPServerPublicURLNormalization(t *testing.T) {
+	valid := map[string]string{
+		"HTTPS://MCP.Example.COM/":     "https://mcp.example.com",
+		"https://MCP.Example.COM":      "https://mcp.example.com",
+		"  https://mcp.example.com/  ": "https://mcp.example.com",
+		"http://LOCALHOST:8080/":       "http://localhost:8080",
+	}
+	for input, want := range valid {
+		got, err := normalizeMCPServerPublicURL(input)
+		if err != nil || got != want {
+			t.Fatalf("normalize(%q) = %q, %v; want %q", input, got, err, want)
+		}
+	}
+	for _, input := range []string{
+		"", "not a url", "http://mcp.example.com", "ftp://mcp.example.com",
+		"https://mcp.example.com/path", "https://mcp.example.com/?x=1",
+		"https://user:secret@mcp.example.com", "https://mcp.example.com/#frag",
+	} {
+		if got, err := normalizeMCPServerPublicURL(input); err == nil {
+			t.Fatalf("normalize(%q) = %q, want invalid_config", input, got)
+		}
+	}
+	srv := newIsolatedTestServer(t, t.TempDir())
+	raw := "HTTPS://MCP.Example.COM/"
+	status, err := srv.configureMCPServer(mcpServerConfigPatch{
+		Enabled: mcpTestBoolPtr(true), PublicURLSet: true, PublicURL: &raw,
+	}, authz.OwnerPermissions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status["publicUrl"] != "https://mcp.example.com" {
+		t.Fatalf("configured publicUrl = %v", status["publicUrl"])
+	}
+	bad := "http://mcp.example.com"
+	if _, err := srv.configureMCPServer(mcpServerConfigPatch{PublicURLSet: true, PublicURL: &bad}, authz.OwnerPermissions()); err == nil {
+		t.Fatal("insecure non-loopback public URL must be rejected")
+	}
+}
+
+func TestMCPApprovalExpiryPushesAccessChange(t *testing.T) {
+	approvals := newMCPApprovals(time.Now)
+	approvals.approvalTTL = 20 * time.Millisecond
+	notified := make(chan struct{}, 4)
+	unsubscribe := approvals.subscribe(func() { notified <- struct{}{} })
+	defer unsubscribe()
+	request := mcpOAuthAuthorizationRequest{
+		Client:      mcpOAuthClient{ClientID: "client", Name: "Expiring App", RedirectURIs: []string{"https://app.example/cb"}},
+		RedirectURI: "https://app.example/cb", CodeChallenge: strings.Repeat("c", 43),
+		State: "s", HasState: true, Resource: "http://127.0.0.1:6770/mcp", Issuer: "http://127.0.0.1:6770",
+	}
+	if _, _, err := approvals.open(request); err != nil {
+		t.Fatal(err)
+	}
+	// Drain the open notification, then wait for the expiry timer's push.
+	select {
+	case <-notified:
+	case <-time.After(time.Second):
+		t.Fatal("open did not notify subscribers")
+	}
+	select {
+	case <-notified:
+	case <-time.After(2 * time.Second):
+		t.Fatal("approval expiry did not notify subscribers")
+	}
+	if got := approvals.list(); len(got) != 0 {
+		t.Fatalf("expired approval still listed: %+v", got)
+	}
+}

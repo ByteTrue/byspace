@@ -30,7 +30,7 @@ import { ConnectedHostsSection } from "@/devices/connected-hosts-section";
 import { TailscaleSection } from "@/devices/ways-to-connect";
 import { DaemonUpdateCard } from "@/settings/daemon-update-card";
 import { DaemonConfigGate } from "@/settings/daemon-config-gate";
-import { classifyConnectionFailure } from "@/hosts/connection-failure";
+import { classifyConnectionFailure, type ConnectionFailure } from "@/hosts/connection-failure";
 import { ConnectionFailureDetails } from "@/hosts/connection-failure-details";
 import { HostRefusalAlert } from "@/hosts/host-refusal-alert";
 import { useActiveRefusalHost } from "@/hosts/host-refusal-sheet-state";
@@ -179,7 +179,37 @@ function isUnsupportedRemoteSshHost(host: HostProfile | null): boolean {
   );
 }
 
-// eslint-disable-next-line complexity
+function resolveHostConnectionError(
+  snapshot: ReturnType<typeof useHostRuntimeSnapshot>,
+): { failure: ConnectionFailure; raw: string | null } | null {
+  const raw =
+    typeof snapshot?.lastError === "string" && snapshot.lastError.trim().length > 0
+      ? snapshot.lastError.trim()
+      : null;
+  if (!raw && !snapshot?.lastFailure) return null;
+  const failure =
+    snapshot?.lastFailure ??
+    classifyConnectionFailure(
+      { message: raw ?? "" },
+      {
+        connectionType: snapshot?.activeConnection?.type ?? null,
+        helloRejection: snapshot?.helloRejection ?? null,
+      },
+    );
+  return { failure, raw };
+}
+
+function UnsupportedRemoteSshNotice({ t }: { t: (key: string) => string }) {
+  return (
+    <div
+      className="mb-2 text-sm leading-[normal] text-muted-foreground"
+      data-testid="host-connection-unsupported"
+    >
+      {t("settings.host.connections.remoteSshUnsupported")}
+    </div>
+  );
+}
+
 export function HostConnectionError({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const isFocused = useIsFocused();
@@ -190,17 +220,8 @@ export function HostConnectionError({ serverId }: { serverId: string }) {
   const handleRetry = useCallback(() => {
     void getHostRuntimeStore().runProbeCycleNow(serverId);
   }, [serverId]);
-  const unsupportedOnly = isUnsupportedRemoteSshHost(host);
-  if (unsupportedOnly) {
-    return (
-      <div
-        className="mb-2 text-sm leading-[normal] text-muted-foreground"
-        data-testid="host-connection-unsupported"
-      >
-        {t("settings.host.connections.remoteSshUnsupported")}
-      </div>
-    );
-  }
+
+  if (isUnsupportedRemoteSshHost(host)) return <UnsupportedRemoteSshNotice t={t} />;
   if (snapshot?.helloRejection) {
     return (
       <div className="mb-2">
@@ -213,24 +234,13 @@ export function HostConnectionError({ serverId }: { serverId: string }) {
       </div>
     );
   }
-  const lastError = snapshot?.lastError ?? null;
-  const connectionError =
-    typeof lastError === "string" && lastError.trim().length > 0 ? lastError.trim() : null;
-  if (!connectionError && !snapshot?.lastFailure) return null;
-  const failure =
-    snapshot?.lastFailure ??
-    classifyConnectionFailure(
-      { message: connectionError ?? "" },
-      {
-        connectionType: snapshot?.activeConnection?.type ?? null,
-        helloRejection: snapshot?.helloRejection ?? null,
-      },
-    );
+  const error = resolveHostConnectionError(snapshot);
+  if (!error) return null;
   return (
     <div className="mb-2" data-testid="host-connection-error">
       <ConnectionFailureDetails
-        failure={failure}
-        raw={connectionError}
+        failure={error.failure}
+        raw={error.raw}
         testID="host-connection-failure"
         onRetry={handleRetry}
       />

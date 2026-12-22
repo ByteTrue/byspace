@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useToast } from "@/contexts/toast-context";
 import { confirmDialog } from "@/utils/confirm-dialog";
-import { messageOf } from "@/utils/message-of";
+import { getErrorMessage } from "@/protocol/error-utils";
 import type { AccountView, DeviceView, InvitationView } from "./access-model";
 import {
   createChangeLock,
@@ -46,7 +46,7 @@ export function useAccessActions(
       try {
         await work();
       } catch (error) {
-        toast.error(`${failure}: ${messageOf(error)}`);
+        toast.error(`${failure}: ${getErrorMessage(error)}`);
       }
     }
     const confirmed = (title: string, message: string, confirmLabel: string) =>

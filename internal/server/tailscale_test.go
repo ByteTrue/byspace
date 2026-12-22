@@ -152,3 +152,59 @@ func TestTailscaleAttachedListenerTransportAndDisconnectConfirmation(t *testing.
 		t.Fatalf("persisted after disable = %q", srv.Store().PersistedListenAddr())
 	}
 }
+
+func TestDaemonGetStatusForceRefreshRetriesWaitingListeners(t *testing.T) {
+	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := probe.Addr().(*net.TCPAddr).Port
+	_ = probe.Close()
+	blocker, err := net.Listen("tcp", "127.0.0.2:"+strconv.Itoa(port))
+	if err != nil {
+		t.Skipf("cannot bind 127.0.0.2: %v", err)
+	}
+	startup := "127.0.0.1:" + strconv.Itoa(port)
+	extra := "127.0.0.2:" + strconv.Itoa(port)
+	network := daemon.TailscaleNetwork{Addresses: []string{"127.0.0.2"}, OtherAddresses: map[string]struct{}{}}
+	main := daemon.ListenTarget{Kind: "tcp", Host: "127.0.0.1", Port: port}
+	srv := newIsolatedTestServer(t, t.TempDir())
+	listeners := daemon.NewDaemonListeners(srv, startup, false, func() daemon.ListenTarget { return main }, func() daemon.TailscaleNetwork { return network }, 25*time.Millisecond)
+	srv.SetListeners(listeners)
+	srv.mu.Lock()
+	srv.listenAddr = startup
+	srv.getTailscaleNetwork = func() daemon.TailscaleNetwork { return network }
+	srv.mu.Unlock()
+	t.Cleanup(listeners.Stop)
+	if _, _, err := listeners.Apply(startup + "," + extra); err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	t.Cleanup(cancel)
+	ws := dialOpenSession(t, ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", "tailscale-force")
+
+	statusState := func(forceRefresh bool, requestID string) string {
+		t.Helper()
+		request := map[string]any{"type": "daemon.get_status.request", "requestId": requestID}
+		if forceRefresh {
+			request["forceRefresh"] = true
+		}
+		sendSessionFrame(t, ctx, ws, request)
+		response := readUntilSessionType(t, ctx, ws, "daemon.get_status.response", "")
+		state, _ := response["tailscale"].(map[string]any)["state"].(string)
+		return state
+	}
+
+	if state := statusState(false, "status_waiting"); state != "waiting" {
+		t.Fatalf("initial state = %q, want waiting", state)
+	}
+	_ = blocker.Close()
+	if state := statusState(false, "status_fast"); state != "waiting" {
+		t.Fatalf("default status retried the waiting listener: %q, want waiting", state)
+	}
+	if state := statusState(true, "status_force"); state != "on" {
+		t.Fatalf("forceRefresh state = %q, want on", state)
+	}
+}

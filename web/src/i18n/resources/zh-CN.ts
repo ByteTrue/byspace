@@ -742,8 +742,12 @@ export const zhCN: TranslationResources = {
       tunnel: {
         action: "隧道",
         connecting: "连接中...",
+        reconnecting: "重新连接中...",
         copy: "复制隧道 URL",
         stop: "停止隧道",
+        retry: "重试",
+        docs: "安装指南",
+        ephemeral: "这是临时 URL，隧道重启后会变化。",
       },
       title: "Scripts",
       actions: {

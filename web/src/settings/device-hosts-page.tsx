@@ -28,6 +28,7 @@ import {
 } from "@/runtime/host-runtime";
 import { HostStatusDot } from "@/widgets/host-status-dot";
 import { classifyConnectionFailure, type ConnectionFailure } from "@/hosts/connection-failure";
+import type { ConnectionProbeState } from "@/runtime/connection-selection";
 import { ConnectionFailureDetails } from "@/hosts/connection-failure-details";
 import { HostAppearanceSection } from "@/settings/host-appearance-section";
 import { ConnectionsSection, HostConnectionError } from "@/settings/host-page";
@@ -69,7 +70,27 @@ function summarizeHostStatus(
   return formatDaemonVersion(daemonVersion);
 }
 
-// eslint-disable-next-line complexity
+function hostRowConnectionType(
+  host: HostProfile,
+  snapshot: ReturnType<typeof useHostRuntimeSnapshot>,
+): HostProfile["connections"][number]["type"] | null {
+  return snapshot?.activeConnection?.type ?? host.connections[0]?.type ?? null;
+}
+
+function classifyHostRowProbeFailure(
+  host: HostProfile,
+  snapshot: ReturnType<typeof useHostRuntimeSnapshot>,
+  activeProbe: ConnectionProbeState | undefined,
+): ConnectionFailure | null {
+  if (activeProbe?.status !== "unavailable") return null;
+  if (activeProbe.failureInfo) return activeProbe.failureInfo;
+  if (!activeProbe.failure) return null;
+  return classifyConnectionFailure(
+    { message: activeProbe.failure },
+    { connectionType: hostRowConnectionType(host, snapshot) },
+  );
+}
+
 function resolveHostRowFailure(
   host: HostProfile,
   snapshot: ReturnType<typeof useHostRuntimeSnapshot>,
@@ -78,26 +99,14 @@ function resolveHostRowFailure(
   const activeProbe = activeConnectionId
     ? snapshot?.probeByConnectionId.get(activeConnectionId)
     : undefined;
-  let probeFailure: ConnectionFailure | null = null;
-  if (activeProbe?.status === "unavailable") {
-    if (activeProbe.failureInfo) {
-      probeFailure = activeProbe.failureInfo;
-    } else if (activeProbe.failure) {
-      probeFailure = classifyConnectionFailure(
-        { message: activeProbe.failure },
-        {
-          connectionType: snapshot?.activeConnection?.type ?? host.connections[0]?.type ?? null,
-        },
-      );
-    }
-  }
-  let lastFailure: ConnectionFailure | null = snapshot?.lastFailure ?? probeFailure;
+  const probeFailure = classifyHostRowProbeFailure(host, snapshot, activeProbe);
   const snapshotLastError = snapshot?.lastError;
+  let lastFailure = snapshot?.lastFailure ?? probeFailure;
   if (!lastFailure && snapshotLastError) {
     lastFailure = classifyConnectionFailure(
       { message: snapshotLastError },
       {
-        connectionType: snapshot?.activeConnection?.type ?? host.connections[0]?.type ?? null,
+        connectionType: hostRowConnectionType(host, snapshot),
         helloRejection: snapshot?.helloRejection ?? null,
       },
     );

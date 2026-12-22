@@ -746,8 +746,12 @@ export const en = {
       tunnel: {
         action: "Tunnel",
         connecting: "Connecting...",
+        reconnecting: "Reconnecting...",
         copy: "Copy tunnel URL",
         stop: "Stop tunnel",
+        retry: "Retry",
+        docs: "Setup guide",
+        ephemeral: "This is a temporary URL; it changes when the tunnel restarts.",
       },
       title: "Scripts",
       actions: {

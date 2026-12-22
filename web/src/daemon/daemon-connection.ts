@@ -21,7 +21,6 @@ import {
   DaemonUpdateCheckAndInstallResponseSchema,
   SessionInboundMessageSchema,
   KNOWN_HELLO_REJECTED_REASONS,
-  parseHelloRejectedAction,
   type HelloRejectedAction,
   type ActiveTurnBehavior,
   type AccessInvitationSummary,
@@ -41,6 +40,7 @@ import {
   type WSOutboundMessage,
   type WSHelloChallengeMessage,
 } from "@/protocol/messages";
+import { parseHelloRejectedAction } from "@/protocol/hello-rejected-action";
 import { validateWSOutboundMessage } from "@/protocol/validation/ws-outbound";
 import { signDeviceAuthChallenge, type DeviceKeypair, type DeviceKeyStore } from "./device-auth";
 import { detectBrowserClientInfo } from "./client-info";
@@ -6986,29 +6986,15 @@ export class DaemonConnection {
     };
   }
 
-  // eslint-disable-next-line complexity
-  private scheduleReconnect(input?: {
-    reason?: string;
-    event?: string;
-    reasonCode?: string;
-    closeCode?: number;
-    closeReason?: string;
-  }): void {
-    if (this.reconnectTimeout) {
-      clearTimeout(this.reconnectTimeout);
-      this.reconnectTimeout = null;
-    }
-    const wasDisposed = this.connectionState.status === "disposed";
-    const reason = input?.reason;
+  private clearReconnectTimeout(): void {
+    if (!this.reconnectTimeout) return;
+    clearTimeout(this.reconnectTimeout);
+    this.reconnectTimeout = null;
+  }
 
-    if (typeof reason === "string" && reason.trim().length > 0) {
-      this.lastErrorValue = reason.trim();
-      this.updateFailureOnReconnect(reason, input);
-    }
-
+  private pausePendingWorkForReconnect(reason: string | undefined): void {
     this.providerSnapshotUpdates.pause();
     this.stopLivenessHeartbeat();
-
     // Clear all pending waiters and queued sends since the connection was lost
     // and responses from the previous connection will never arrive.
     this.clearWaiters(new Error(reason ?? "Connection lost"));
@@ -7019,6 +7005,33 @@ export class DaemonConnection {
     if (this.helloRejectionValue) {
       this.shouldReconnect = false;
     }
+  }
+
+  private rejectStoppedReconnect(reason: string | undefined): void {
+    this.rejectConnect(
+      this.helloRejectionValue
+        ? new DaemonHelloRejectedError(this.helloRejectionValue)
+        : new Error(reason ?? "Transport disconnected before connect"),
+    );
+  }
+
+  private scheduleReconnect(input?: {
+    reason?: string;
+    event?: string;
+    reasonCode?: string;
+    closeCode?: number;
+    closeReason?: string;
+  }): void {
+    this.clearReconnectTimeout();
+    const wasDisposed = this.connectionState.status === "disposed";
+    const reason = input?.reason;
+
+    if (typeof reason === "string" && reason.trim().length > 0) {
+      this.lastErrorValue = reason.trim();
+      this.updateFailureOnReconnect(reason, input);
+    }
+
+    this.pausePendingWorkForReconnect(reason);
 
     if (wasDisposed) {
       this.rejectConnect(new Error(reason ?? "Daemon connection is disposed"));
@@ -7026,11 +7039,7 @@ export class DaemonConnection {
     }
     this.emitDisconnectedStateForReconnect(reason, input);
     if (!this.shouldReconnect || this.config.reconnect?.enabled === false) {
-      this.rejectConnect(
-        this.helloRejectionValue
-          ? new DaemonHelloRejectedError(this.helloRejectionValue)
-          : new Error(reason ?? "Transport disconnected before connect"),
-      );
+      this.rejectStoppedReconnect(reason);
       return;
     }
 

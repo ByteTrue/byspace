@@ -1,7 +1,8 @@
 import {
   useCallback,
+  useEffect,
   useMemo,
-  useState,
+  useReducer,
   useSyncExternalStore,
   type ChangeEvent,
   type KeyboardEvent,
@@ -28,6 +29,10 @@ import {
 } from "@/hosts/host-refusal";
 import { HostRefusalFollowUps } from "@/hosts/host-refusal-body";
 import { useHostRefusalAction } from "@/hosts/host-refusal-alert";
+import {
+  hostRefusalSheetModelReducer,
+  openHostRefusalSheetModelState,
+} from "@/hosts/host-refusal-sheet-reducer";
 import {
   clearHostRefusalFailed,
   clearManualHostRefusalOpen,
@@ -148,22 +153,20 @@ function HostRefusalSheet({
     [hosts, serverId],
   );
 
-  const [retainedRejection, setRetainedRejection] = useState<DaemonHelloRejection | null>(
+  const [modelState, dispatch] = useReducer(
+    hostRefusalSheetModelReducer,
     rejection,
+    openHostRefusalSheetModelState,
   );
-  if (rejection !== null && rejection !== retainedRejection) {
-    setRetainedRejection(rejection);
-  }
-  const effectiveRejection = rejection ?? retainedRejection;
-
-  const [password, setPassword] = useState("");
-  const [isPasswordVisible, setIsPasswordVisible] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  useEffect(() => {
+    if (rejection !== null) dispatch({ type: "rejection_synced", rejection });
+  }, [rejection]);
+  const effectiveRejection = rejection ?? modelState.retainedRejection;
+  const { password, isPasswordVisible, isSubmitting, errorMessage, passwordChosenEpisode } =
+    modelState;
   // The sheet's own "Enter password" action and `preferPassword` (the same action tapped on an
   // alert) both switch an invite refusal to the password form. The choice belongs to one refusal
   // episode, so a later refusal starts on its own first step.
-  const [passwordChosenEpisode, setPasswordChosenEpisode] = useState<number | null>(null);
   const passwordRequested = passwordChosenEpisode === episode || preferPassword;
 
   const presentation = useMemo(
@@ -198,24 +201,25 @@ function HostRefusalSheet({
   }, [episode, isSubmitting, serverId]);
 
   const handlePasswordChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
-    setPassword(event.target.value);
-    setErrorMessage(null);
+    dispatch({ type: "password_changed", value: event.target.value });
   }, []);
 
   const handleToggleVisibility = useCallback(() => {
-    setIsPasswordVisible((visible) => !visible);
+    dispatch({ type: "password_visibility_toggled" });
   }, []);
 
   const handlePasswordSubmit = useCallback(async () => {
     if (isSubmitting) return;
     if (password.length === 0) {
-      setErrorMessage(t("hostRefusal.passwordSheet.requiredError"));
+      dispatch({
+        type: "submission_error",
+        message: t("hostRefusal.passwordSheet.requiredError"),
+      });
       return;
     }
 
-    setIsSubmitting(true);
+    dispatch({ type: "submission_started" });
     setHostRefusalSubmitting(serverId);
-    setErrorMessage(null);
     try {
       const result = await submitHostPassword(serverId, password);
       if (result.status === "online") {
@@ -229,21 +233,23 @@ function HostRefusalSheet({
           openHostRefusalSheet(serverId, { preferPassword: true });
         }
         if (result.rejection.reason === "incorrect_password") {
-          setPassword("");
-          setErrorMessage(t("hostRefusal.incorrectPassword.title"));
+          dispatch({
+            type: "password_rejected",
+            message: t("hostRefusal.incorrectPassword.title"),
+          });
           return;
         }
-        setErrorMessage(null);
+        dispatch({ type: "submission_error", message: null });
         return;
       }
       const message = result.message || t("pairing.direct.errors.unableToConnect");
       if (effectiveRejection) {
         setHostRefusalFailed({ serverId, message, rejection: effectiveRejection });
       }
-      setErrorMessage(message);
+      dispatch({ type: "submission_error", message });
     } finally {
       setHostRefusalSubmitting(null);
-      setIsSubmitting(false);
+      dispatch({ type: "submission_finished" });
     }
   }, [effectiveRejection, isSubmitting, password, serverId, submitHostPassword, t]);
 
@@ -264,7 +270,7 @@ function HostRefusalSheet({
     async (action: HostRefusalAction) => {
       if (isSubmitting) return;
       if (action.kind === "retry") {
-        setIsSubmitting(true);
+        dispatch({ type: "submission_started" });
         setHostRefusalSubmitting(serverId);
         try {
           await getHostRuntimeStore().runProbeCycleNow(serverId, { clearRefusals: true });
@@ -284,10 +290,11 @@ function HostRefusalSheet({
                 connectionEpoch: next?.connectionEpoch,
               });
             }
+            dispatch({ type: "submission_error", message });
           }
         } finally {
           setHostRefusalSubmitting(null);
-          setIsSubmitting(false);
+          dispatch({ type: "submission_finished" });
         }
         return;
       }
@@ -320,7 +327,7 @@ function HostRefusalSheet({
   const handleFollowUpPress = useCallback(
     (action: HostRefusalAction) => {
       if (action.kind === "enter_password") {
-        setPasswordChosenEpisode(episode);
+        dispatch({ type: "password_chosen", episode });
         return;
       }
       void executeNonPasswordAction(action);

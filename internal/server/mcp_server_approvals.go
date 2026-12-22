@@ -70,6 +70,7 @@ type mcpApprovals struct {
 	codes        map[string]mcpApprovalCode
 	listeners    map[int]func()
 	nextSubID    int
+	approvalTTL  time.Duration
 }
 
 func newMCPApprovals(now func() time.Time) *mcpApprovals {
@@ -82,6 +83,7 @@ func newMCPApprovals(now func() time.Time) *mcpApprovals {
 		byBrowserKey: map[string]string{},
 		codes:        map[string]mcpApprovalCode{},
 		listeners:    map[int]func(){},
+		approvalTTL:  mcpApprovalTTL,
 	}
 }
 
@@ -250,8 +252,12 @@ func (a *mcpApprovals) open(request mcpOAuthAuthorizationRequest) (string, map[s
 	if parsed, err := parseMCPServerURL(request.RedirectURI); err == nil {
 		redirectHost = parsed.Host
 	}
+	ttl := a.approvalTTL
+	if ttl <= 0 {
+		ttl = mcpApprovalTTL
+	}
 	createdAt := now.UTC().Format(time.RFC3339Nano)
-	expiresAt := now.Add(mcpApprovalTTL).UTC().Format(time.RFC3339Nano)
+	expiresAt := now.Add(ttl).UTC().Format(time.RFC3339Nano)
 	approval := map[string]any{
 		"id":               id,
 		"clientName":       request.Client.Name,
@@ -262,9 +268,9 @@ func (a *mcpApprovals) open(request mcpOAuthAuthorizationRequest) (string, map[s
 	}
 	entry := &mcpPendingApproval{
 		Approval: approval, ID: id, BrowserKey: browserKey, Request: request,
-		Outcome: mcpApprovalOutcome{State: "pending"}, CreatedAt: now, ExpiresAt: now.Add(mcpApprovalTTL),
+		Outcome: mcpApprovalOutcome{State: "pending"}, CreatedAt: now, ExpiresAt: now.Add(ttl),
 	}
-	entry.Timer = time.AfterFunc(mcpApprovalTTL, func() {
+	entry.Timer = time.AfterFunc(ttl, func() {
 		a.mu.Lock()
 		entry, ok := a.pending[id]
 		if ok && !entry.ExpiresAt.After(a.now()) {

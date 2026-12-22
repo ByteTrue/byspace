@@ -25,8 +25,7 @@ const mcpListAgentsInputSchema = `{
     "labels":{"type":"object","additionalProperties":{"type":"string"},"description":"Filter by exact label key=value pairs."},
     "includeArchived":{"type":"boolean","default":false,"description":"Include archived agents (defaults to false)."},
     "includeBackground":{"type":"boolean","default":false,"description":"Include background agents and agents in background workspaces (defaults to false)."},
-    "limit":{"type":"integer","minimum":1,"maximum":100,"default":20,"description":"Maximum number of agents to return (default 20, max 100)."},
-    "serverId":{"type":"string","minLength":1,"description":"Destination server ID from list_hosts; omit for this host."}
+    "limit":{"type":"integer","minimum":1,"maximum":100,"default":20,"description":"Maximum number of agents to return (default 20, max 100)."}
   },
   "additionalProperties":false
 }`
@@ -183,8 +182,7 @@ var mcpAgentSnapshotSchema = fmt.Sprintf(`{
 const mcpGetAgentStatusInputSchema = `{
   "type":"object",
   "properties":{
-    "agentId":{"type":"string","minLength":1,"description":"Full agent UUID or a unique ID prefix."},
-    "serverId":{"type":"string","minLength":1,"description":"Destination server ID from list_hosts; omit for this host."}
+    "agentId":{"type":"string","minLength":1,"description":"Full agent UUID or a unique ID prefix."}
   },
   "required":["agentId"],
   "additionalProperties":false
@@ -204,8 +202,7 @@ const mcpGetAgentActivityInputSchema = `{
   "type":"object",
   "properties":{
     "agentId":{"type":"string","minLength":1,"description":"Full agent UUID or a unique ID prefix."},
-    "limit":{"type":"number","description":"Optional limit for number of activities to include (most recent first)."},
-    "serverId":{"type":"string","minLength":1,"description":"Destination server ID from list_hosts; omit for this host."}
+    "limit":{"type":"number","description":"Optional limit for number of activities to include (most recent first)."}
   },
   "required":["agentId"],
   "additionalProperties":false
@@ -229,7 +226,7 @@ const mcpCreateAgentInputSchema = `{
     "title":{"type":"string","minLength":1,"maxLength":60,"description":"Short descriptive title (<= 60 chars) summarizing the agent's focus."},
     "provider":{"type":"string","minLength":1,"pattern":"^[^/]+/.+$","description":"Provider and model in the <provider>/<model> format."},
     "initialPrompt":{"type":"string","minLength":1,"description":"Required first task to run immediately after creation."},
-    "workspaceId":{"type":"string","minLength":1,"description":"Existing workspace ID. Top-level creation without workspaceId creates a new local workspace."},
+    "workspaceId":{"type":"string","minLength":1,"description":"Existing workspace ID. Omit in agent scope to use the caller's workspace; top-level creation without workspaceId creates a new local workspace."},
     "labels":{"type":"object","additionalProperties":{"type":"string"},"description":"Labels to set on the agent."},
     "settings":{"type":"object","properties":{
       "modeId":{"type":"string","description":"Session mode to configure before the first run."},
@@ -238,9 +235,8 @@ const mcpCreateAgentInputSchema = `{
       "systemPrompt":{"type":"string","description":"Optional system prompt applied to the new agent."}
     },"additionalProperties":false},
     "background":{"type":"boolean","description":"Hide the agent from tabs, default lists, subagent track, and notifications."},
-    "detached":{"type":"boolean","description":"Agent-scoped only: create an independent agent with no parent link."},
-    "subscribe":{"type":"boolean","description":"Agent-scoped only: create a durable subscription for lifecycle updates."},
-    "serverId":{"type":"string","minLength":1,"description":"Destination server ID from list_hosts; omit for this host."}
+    "detached":{"type":"boolean","description":"Agent-scoped only: create an independent agent with no parent link; rejected outside agent scope."},
+    "subscribe":{"type":"boolean","description":"Not supported by this stateless endpoint; omit or pass false."}
   },
   "required":["title","provider","initialPrompt"],
   "additionalProperties":false
@@ -270,8 +266,7 @@ const mcpSendAgentPromptInputSchema = `{
     "agentId":{"type":"string","minLength":1,"description":"Full agent UUID or a unique ID prefix."},
     "prompt":{"type":"string","description":"Prompt text to send."},
     "sessionMode":{"type":"string","description":"Optional mode ID to apply before running the prompt."},
-    "activeTurnBehavior":{"type":"string","enum":["interrupt","steer","queue"],"description":"Delivery mode when a turn is running."},
-    "serverId":{"type":"string","minLength":1,"description":"Destination server ID from list_hosts; omit for this host."}
+    "activeTurnBehavior":{"type":"string","enum":["interrupt","steer"],"description":"Delivery mode when a turn is running: interrupt (default) or steer. Queueing is not supported."}
   },
   "required":["agentId","prompt"],
   "additionalProperties":false
@@ -282,9 +277,8 @@ const mcpSendAgentPromptOutputSchema = `{
   "properties":{
     "success":{"type":"boolean"},
     "disposition":{"type":"string","enum":["turn_started","out_of_band","steered"]},
-    "deliveryStatus":{"type":"string","enum":["queued"]},
     "messageId":{"type":"string"},
-    "activeTurnBehavior":{"type":"string","enum":["interrupt","steer","queue"]},
+    "activeTurnBehavior":{"type":"string","enum":["interrupt","steer"]},
     "status":{"type":"string","enum":["initializing","idle","running","error","closed"]},
     "subscribed":{"type":"boolean"},
     "guidance":{"type":"string"}

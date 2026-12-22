@@ -342,23 +342,178 @@ function retryActionForHelloRejection(
   return "retry";
 }
 
-// eslint-disable-next-line complexity
+function resolveHelloRejection(input: {
+  errorRecord: UnknownRecord | null;
+  nestedCause: UnknownRecord | null;
+  context: ConnectionFailureContext;
+  authFailureReason: string | null;
+}): DaemonHelloRejection | null {
+  const { errorRecord, nestedCause, context, authFailureReason } = input;
+  const explicit =
+    extractHelloRejection(errorRecord) ??
+    extractHelloRejection(nestedCause) ??
+    context.helloRejection ??
+    null;
+  if (explicit) return explicit;
+  if (!authFailureReason) return null;
+  return {
+    reason: authFailureReason,
+    accepts:
+      authFailureReason === "incorrect_password" || authFailureReason === "password_required"
+        ? ["password"]
+        : [],
+  };
+}
+
+function resolveRelayHealth(
+  errorRecord: UnknownRecord | null,
+  nestedCause: UnknownRecord | null,
+  context: ConnectionFailureContext,
+): RelayHealthResult | null {
+  return (
+    normalizeRelayHealth(errorRecord?.relayHealth) ??
+    normalizeRelayHealth(errorRecord?.relayProbe) ??
+    normalizeRelayHealth(nestedCause?.relayHealth) ??
+    normalizeRelayHealth(context.relayHealth)
+  );
+}
+
+function resolveCloseReason(
+  errorRecord: UnknownRecord | null,
+  nestedCause: UnknownRecord | null,
+  context: ConnectionFailureContext,
+): string | null {
+  return (
+    firstString(errorRecord, ["closeReason", "close_reason"]) ??
+    firstString(nestedCause, ["closeReason", "close_reason"]) ??
+    nonEmptyString(context.closeReason)
+  );
+}
+
+function resolveCloseCode(input: {
+  errorRecord: UnknownRecord | null;
+  context: ConnectionFailureContext;
+  closeReason: string | null;
+  reason: string | null;
+  lastError: string | null;
+  message: string;
+}): number | null {
+  const { errorRecord, context, closeReason, reason, lastError, message } = input;
+  if (typeof errorRecord?.closeCode === "number") return errorRecord.closeCode;
+  if (typeof context.closeCode === "number") return context.closeCode;
+  return extractCloseCode(errorRecord, [closeReason, reason, lastError, message]);
+}
+
+function resolveTransport(
+  errorRecord: UnknownRecord | null,
+  context: ConnectionFailureContext,
+): string | null {
+  return (
+    normalizeTransport(firstString(errorRecord, ["transport", "transportKind"])) ??
+    normalizeTransport(context.transport) ??
+    normalizeTransport(context.connectionType) ??
+    null
+  );
+}
+
+function resolveConnectionType(
+  errorRecord: UnknownRecord | null,
+  context: ConnectionFailureContext,
+): string | null {
+  return (
+    normalizeTransport(context.connectionType) ??
+    normalizeTransport(firstString(errorRecord, ["connectionType", "transportKind"])) ??
+    null
+  );
+}
+
+function isRelayUnreachable(input: {
+  lower: string;
+  kind: ConnectionFailureKind;
+  transport: string | null;
+  connectionType: string | null;
+  relayHealth: RelayHealthResult | null;
+}): boolean {
+  const { lower, kind, transport, connectionType, relayHealth } = input;
+  if (relayHealth?.reachable === false) return true;
+  const mentionsRelay = /\brelay\b/i.test(lower);
+  if (mentionsRelay && includesAny(lower, RELAY_UNREACHABLE_INDICATORS)) return true;
+  if (!isRelayTransport(transport, connectionType)) return false;
+  if (relayHealth?.reachable === true) return false;
+  return (
+    kind === "dns" ||
+    kind === "refused" ||
+    kind === "timeout" ||
+    kind === "host_unreachable" ||
+    kind === "closed" ||
+    kind === "unknown"
+  );
+}
+
+function classifyKindAndPhase(input: {
+  lower: string;
+  closeCode: number | null;
+  helloRejection: DaemonHelloRejection | null;
+  explicitPhase: ConnectionFailurePhase | null;
+  transport: string | null;
+  connectionType: string | null;
+  relayHealth: RelayHealthResult | null;
+}): { kind: ConnectionFailureKind; phase: ConnectionFailurePhase } {
+  const {
+    lower,
+    closeCode,
+    helloRejection,
+    explicitPhase,
+    transport,
+    connectionType,
+    relayHealth,
+  } = input;
+  if (helloRejection) return { kind: "hello_refusal", phase: "hello" };
+  if (isE2eeFailure(lower, explicitPhase)) return { kind: "e2ee", phase: "e2ee" };
+  const base = classifyBaseFailure(lower, closeCode);
+  if (
+    isRelayUnreachable({
+      lower,
+      kind: base.kind,
+      transport,
+      connectionType,
+      relayHealth,
+    })
+  ) {
+    return { kind: "relay_unreachable", phase: "relay" };
+  }
+  return { kind: base.kind, phase: explicitPhase ?? base.phase ?? "unknown" };
+}
+
+function resolveFailureMessage(
+  input: unknown,
+  record: UnknownRecord | null,
+  nestedCause: UnknownRecord | null,
+  isError: boolean,
+): string {
+  if (isError) {
+    const errorMessage = nonEmptyString((input as Error).message);
+    if (errorMessage) return errorMessage;
+  }
+  return (
+    firstString(record, ["message"]) ??
+    (typeof input === "string" ? nonEmptyString(input) : null) ??
+    firstString(nestedCause, ["message"]) ??
+    ""
+  );
+}
+
 export function classifyConnectionFailure(
   input: unknown,
   context: ConnectionFailureContext = {},
 ): ConnectionFailure {
   const record = asRecord(input);
   const isError = input instanceof Error;
-  const errorRecord = isError ? (input as unknown as UnknownRecord) : record;
+  const errorRecord = record;
   const nestedCause =
     errorRecord && errorRecord.cause !== undefined ? asRecord(errorRecord.cause) : null;
 
-  const message =
-    (isError ? nonEmptyString(input.message) : null) ??
-    firstString(record, ["message"]) ??
-    (typeof input === "string" ? nonEmptyString(input) : null) ??
-    firstString(nestedCause, ["message"]) ??
-    "";
+  const message = resolveFailureMessage(input, record, nestedCause, isError);
   const reason =
     firstString(errorRecord, ["reason"]) ?? firstString(nestedCause, ["reason"]) ?? null;
   const lastError =
@@ -368,92 +523,38 @@ export function classifyConnectionFailure(
   const authFailureReason =
     firstString(errorRecord, ["authFailureReason"]) ??
     firstString(nestedCause, ["authFailureReason"]);
-  const explicitHelloRejection =
-    extractHelloRejection(errorRecord) ??
-    extractHelloRejection(nestedCause) ??
-    context.helloRejection ??
-    null;
-  const helloRejection =
-    explicitHelloRejection ??
-    (authFailureReason
-      ? {
-          reason: authFailureReason,
-          accepts:
-            authFailureReason === "incorrect_password" || authFailureReason === "password_required"
-              ? ["password"]
-              : [],
-        }
-      : null);
-  const relayHealth =
-    normalizeRelayHealth(errorRecord?.relayHealth) ??
-    normalizeRelayHealth(errorRecord?.relayProbe) ??
-    normalizeRelayHealth(nestedCause?.relayHealth) ??
-    normalizeRelayHealth(context.relayHealth);
-  const closeReason =
-    firstString(errorRecord, ["closeReason", "close_reason"]) ??
-    firstString(nestedCause, ["closeReason", "close_reason"]) ??
-    nonEmptyString(context.closeReason);
-  const closeCode =
-    (typeof errorRecord?.closeCode === "number" ? errorRecord.closeCode : null) ??
-    (typeof context.closeCode === "number" ? context.closeCode : null) ??
-    extractCloseCode(errorRecord, [closeReason, reason, lastError, message]);
-  const transport =
-    normalizeTransport(firstString(errorRecord, ["transport", "transportKind"])) ??
-    normalizeTransport(context.transport) ??
-    normalizeTransport(context.connectionType) ??
-    null;
-  const connectionType =
-    normalizeTransport(context.connectionType) ??
-    normalizeTransport(firstString(errorRecord, ["connectionType", "transportKind"])) ??
-    null;
+  const helloRejection = resolveHelloRejection({
+    errorRecord,
+    nestedCause,
+    context,
+    authFailureReason,
+  });
+  const relayHealth = resolveRelayHealth(errorRecord, nestedCause, context);
+  const closeReason = resolveCloseReason(errorRecord, nestedCause, context);
+  const closeCode = resolveCloseCode({
+    errorRecord,
+    context,
+    closeReason,
+    reason,
+    lastError,
+    message,
+  });
+  const transport = resolveTransport(errorRecord, context);
+  const connectionType = resolveConnectionType(errorRecord, context);
   const explicitPhase = normalizePhase(
     firstString(errorRecord, ["phase"]) ?? context.phase ?? null,
   );
-
   const combined = [message, reason, lastError, closeReason].filter(Boolean).join(" ").trim();
   const lower = combined.toLowerCase();
-
-  let kind: ConnectionFailureKind;
-  let phase: ConnectionFailurePhase;
-
-  if (helloRejection) {
-    kind = "hello_refusal";
-    phase = "hello";
-  } else if (isE2eeFailure(lower, explicitPhase)) {
-    kind = "e2ee";
-    phase = "e2ee";
-  } else {
-    const base = classifyBaseFailure(lower, closeCode);
-    kind = base.kind;
-    phase = explicitPhase ?? base.phase ?? "unknown";
-
-    const relayContext = isRelayTransport(transport, connectionType);
-    const mentionsRelay = /\brelay\b/i.test(lower);
-    const explicitRelayFailure = mentionsRelay && includesAny(lower, RELAY_UNREACHABLE_INDICATORS);
-
-    if (relayHealth && relayHealth.reachable === false) {
-      kind = "relay_unreachable";
-      phase = "relay";
-    } else if (explicitRelayFailure) {
-      kind = "relay_unreachable";
-      phase = "relay";
-    } else if (
-      relayContext &&
-      relayHealth?.reachable !== true &&
-      (kind === "dns" ||
-        kind === "refused" ||
-        kind === "timeout" ||
-        kind === "host_unreachable" ||
-        kind === "closed" ||
-        kind === "unknown")
-    ) {
-      kind = "relay_unreachable";
-      phase = "relay";
-    } else if (explicitPhase === "relay") {
-      phase = "relay";
-    }
-  }
-
+  const { kind, phase } = classifyKindAndPhase({
+    lower,
+    closeCode,
+    helloRejection,
+    explicitPhase,
+    transport,
+    connectionType,
+    relayHealth,
+  });
   const retryAction: ConnectionFailureRetryAction = helloRejection
     ? retryActionForHelloRejection(helloRejection)
     : "retry";

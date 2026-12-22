@@ -18,10 +18,8 @@ import { Input } from "@/ui/input";
 import { Spinner } from "@/ui/spinner";
 import { useToast } from "@/contexts/toast-context";
 import { DaemonRpcError } from "@/daemon/daemon-connection";
-import { useHostRuntimeConnection } from "@/runtime/host-runtime";
-import * as HostRuntime from "@/runtime/host-runtime";
-import type { HostProfile } from "@/types/host-connection";
-import { useSessionStore } from "@/stores/session-store";
+import { useHostMutations, useHostRuntimeConnection, useHosts } from "@/runtime/host-runtime";
+import { useSessionStore, type DaemonServerInfo } from "@/stores/session-store";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import {
   openDaemonPasswordForm,
@@ -32,24 +30,6 @@ import {
   type DaemonPasswordFormStep,
   type DaemonPasswordOperation,
 } from "./daemon-password-form-model";
-
-function readOptionalHosts(): HostProfile[] {
-  const source = HostRuntime as unknown as { useHosts?: () => HostProfile[] };
-  return source.useHosts ? source.useHosts() : [];
-}
-
-function readOptionalSetHostPassword():
-  | ((serverId: string, password: string | null) => Promise<void>)
-  | null {
-  const source = HostRuntime as unknown as {
-    useHostMutations?: () => {
-      setHostPassword?: (serverId: string, password: string | null) => Promise<void>;
-    };
-  };
-  if (!source.useHostMutations) return null;
-  const mutations = source.useHostMutations();
-  return mutations?.setHostPassword ?? null;
-}
 
 function translateFieldError(
   code: DaemonPasswordFieldErrorCode | null,
@@ -230,15 +210,10 @@ function PasswordInputField(props: PasswordInputFieldProps) {
   );
 }
 
-export interface DaemonPasswordServerInfo {
-  features?: {
-    daemonAccounts?: boolean;
-    daemonPasswordManagement?: boolean;
-  };
-  localCredentialAuth?: boolean;
-  passwordConfigured?: boolean;
-  passwordManagedByEnv?: boolean;
-}
+export type DaemonPasswordServerInfo = Pick<
+  DaemonServerInfo,
+  "features" | "localCredentialAuth" | "passwordConfigured" | "passwordManagedByEnv"
+>;
 
 export interface DaemonPasswordFormContentProps {
   serverId: string;
@@ -260,8 +235,8 @@ export function DaemonPasswordFormContent({
   const { t } = useTranslation();
   const toast = useToast();
   const connection = useHostRuntimeConnection(serverId);
-  const hosts = readOptionalHosts();
-  const setHostPassword = readOptionalSetHostPassword();
+  const hosts = useHosts();
+  const { setHostPassword } = useHostMutations();
   const storedServerInfo = useSessionStore((state) => state.sessions[serverId]?.serverInfo ?? null);
   const serverInfo = serverInfoOverride ?? storedServerInfo;
   const host = useMemo(
@@ -287,7 +262,7 @@ export function DaemonPasswordFormContent({
       ) {
         return;
       }
-      if (setHostPassword) await setHostPassword(serverId, nextPassword);
+      await setHostPassword(serverId, nextPassword);
     },
     [host?.connections, serverId, serverInfo?.localCredentialAuth, setHostPassword],
   );
