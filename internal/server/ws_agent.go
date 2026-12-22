@@ -1738,18 +1738,9 @@ func (s *Server) handleDiagnostics(ctx context.Context, sink frameSink, raw json
 		RequestID string `json:"requestId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	logPath := filepath.Join(s.homeDir, "daemon.log")
-	var logTail string
-	if b, err := os.ReadFile(logPath); err == nil {
-		if len(b) > 8192 {
-			b = b[len(b)-8192:]
-		}
-		logTail = string(b)
-	}
-	diag := "Daemon log tail (" + s.version + "):\n" + logTail
 	_ = s.sendSessionMsg(ctx, sink, "diagnostics.response", map[string]any{
 		"requestId":  req.RequestID,
-		"diagnostic": diag,
+		"diagnostic": s.buildDaemonDiagnosticsReport(),
 	})
 }
 

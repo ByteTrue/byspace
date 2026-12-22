@@ -28,7 +28,6 @@ import { Tabs, TabsList, TabsTrigger } from "@/ui/tabs";
 import { pairWithOfferUrl, parsePairingOfferUrl } from "@/utils/pair-offer";
 import { useOfferConfirmation } from "@/hosts/use-offer-confirmation";
 import {
-  DaemonConnectionTestError,
   getConnectionAuthFailureReason,
   getConnectionHelloRejection,
 } from "@/utils/test-daemon-connection";
@@ -39,129 +38,16 @@ import {
 } from "@/hosts/host-refusal";
 import { HostRefusalInlineAlert } from "@/hosts/host-refusal-body";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
+import {
+  buildConnectionFailureCopy,
+  type ConnectionFailureLabels,
+} from "@/components/connection-failure-copy";
+import { classifyConnectionFailure, type ConnectionFailure } from "@/hosts/connection-failure";
+import { ConnectionFailureDetails } from "@/hosts/connection-failure-details";
 
-interface DirectConnectionLabels {
-  hostRequired: string;
-  invalidPort: string;
-  invalidConnection: string;
-  failedToConnect: (endpoint: string) => string;
-  noAdditionalDetails: (detail: string) => string;
-  timedOut: string;
-  refused: string;
-  hostNotFound: string;
-  hostUnreachable: string;
-  tlsError: string;
-  relayUnavailable?: string;
-  unableToConnect: string;
-}
+export { buildConnectionFailureCopy } from "@/components/connection-failure-copy";
 
 const LABEL = "text-sm leading-[normal] font-medium text-muted-foreground";
-
-function normalizeTransportMessage(message: string | null | undefined): string | null {
-  if (!message) return null;
-  const trimmed = message.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
-function formatTechnicalTransportDetails(
-  details: (string | null)[],
-  labels: DirectConnectionLabels,
-): string | null {
-  const unique = Array.from(
-    new Set(
-      details
-        .map((value) => normalizeTransportMessage(value))
-        .filter((value): value is string => Boolean(value)),
-    ),
-  );
-
-  if (unique.length === 0) return null;
-
-  const allGeneric = unique.every((value) => {
-    const lower = value.toLowerCase();
-    return lower === "transport error" || lower === "transport closed";
-  });
-
-  if (allGeneric) {
-    return labels.noAdditionalDetails(unique[0] ?? "");
-  }
-
-  return unique.join(" — ");
-}
-
-function tRelayUnavailable(labels: DirectConnectionLabels): string {
-  return labels.relayUnavailable ?? labels.unableToConnect;
-}
-
-// eslint-disable-next-line complexity
-export function buildConnectionFailureCopy(input: {
-  endpoint: string;
-  error: unknown;
-  labels: DirectConnectionLabels;
-}): { title: string; detail: string | null; raw: string | null } {
-  const { endpoint, error, labels } = input;
-  const title = labels.failedToConnect(endpoint);
-
-  const raw = (() => {
-    if (error instanceof DaemonConnectionTestError) {
-      return (
-        formatTechnicalTransportDetails([error.reason, error.lastError], labels) ??
-        normalizeTransportMessage(error.message)
-      );
-    }
-    if (error instanceof Error) {
-      return normalizeTransportMessage(error.message);
-    }
-    return null;
-  })();
-
-  const rawLower = raw?.toLowerCase() ?? "";
-  const helloRejection = error instanceof DaemonConnectionTestError ? error.helloRejection : null;
-  let detail: string | null = null;
-
-  if (raw === "Incorrect password" || raw === "Password required") {
-    detail = raw;
-  } else if (
-    helloRejection &&
-    helloRejection.reason !== "incorrect_password" &&
-    helloRejection.reason !== "password_required"
-  ) {
-    detail = helloRejection.message ?? raw ?? labels.unableToConnect;
-  } else if (rawLower.includes("timed out") || rawLower.includes("timeout")) {
-    detail = labels.timedOut;
-  } else if (
-    rawLower.includes("econnrefused") ||
-    rawLower.includes("connection refused") ||
-    rawLower.includes("err_connection_refused")
-  ) {
-    detail = labels.refused;
-  } else if (rawLower.includes("enotfound") || rawLower.includes("unable to resolve host")) {
-    detail = labels.hostNotFound;
-  } else if (
-    rawLower.includes("certificate") ||
-    rawLower.includes("certpathvalidator") ||
-    rawLower.includes("trust anchor") ||
-    rawLower.includes("tls") ||
-    rawLower.includes("ssl")
-  ) {
-    detail = labels.tlsError;
-  } else if (rawLower.includes("not found")) {
-    detail = labels.hostNotFound;
-  } else if (rawLower.includes("ehostunreach") || rawLower.includes("host is unreachable")) {
-    detail = labels.hostUnreachable;
-  } else if (
-    rawLower.includes("relay") &&
-    (rawLower.includes("unavailable") ||
-      rawLower.includes("failed") ||
-      rawLower.includes("disconnected"))
-  ) {
-    detail = tRelayUnavailable(labels);
-  } else {
-    detail = labels.unableToConnect;
-  }
-
-  return { title, detail, raw };
-}
 
 function resolveRefusalHostName(
   resolved: DirectConnectionResolvedValue,
@@ -182,7 +68,6 @@ function resolveRefusalHostName(
   if (resolved.kind === "ssh") return resolved.host;
   return resolved.endpoint;
 }
-
 export interface AddHostModalProps {
   visible: boolean;
   onClose: () => void;
@@ -232,6 +117,10 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
   const [isPasswordVisible, setIsPasswordVisible] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const [connectionFailure, setConnectionFailure] = useState<{
+    failure: ConnectionFailure;
+    raw: string | null;
+  } | null>(null);
   const [refusalPresentation, setRefusalPresentation] = useState<HostRefusalPresentation | null>(
     null,
   );
@@ -240,6 +129,7 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
   const clearFailures = useCallback(() => {
     setErrorMessage("");
     setRefusalPresentation(null);
+    setConnectionFailure(null);
   }, []);
 
   const clearInput = useCallback(() => {
@@ -252,7 +142,13 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
     () => <Link2 size={16} color={theme.colors.accentForeground} />,
     [theme.colors.accentForeground],
   );
-  const directConnectionLabels = useMemo<DirectConnectionLabels>(
+  const directConnectionLabels = useMemo<
+    ConnectionFailureLabels & {
+      hostRequired: string;
+      invalidPort: string;
+      invalidConnection: string;
+    }
+  >(
     () => ({
       hostRequired: t("pairing.direct.errors.hostRequired"),
       invalidPort: t("pairing.direct.errors.invalidPort"),
@@ -265,6 +161,9 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
       hostUnreachable: t("pairing.direct.errors.hostUnreachable"),
       tlsError: t("pairing.direct.errors.tlsError"),
       relayUnavailable: t("pairing.direct.errors.relayUnavailable"),
+      e2eeFailed: t("pairing.direct.errors.e2eeFailed"),
+      connectionClosed: t("pairing.direct.errors.connectionClosed"),
+      helloRefused: t("pairing.direct.errors.helloRefused"),
       unableToConnect: t("pairing.direct.errors.unableToConnect"),
     }),
     [t],
@@ -389,6 +288,7 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
         const parsedOffer = parsePairingOfferUrl(resolved.offerUrl);
         if (!parsedOffer.ok) {
           setErrorMessage(directConnectionLabels.invalidConnection);
+          setConnectionFailure(null);
           return;
         }
         if (!(await confirmOffer(parsedOffer.offer))) return;
@@ -472,6 +372,7 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
     ],
   );
 
+  // eslint-disable-next-line complexity
   const handleSave = useCallback(async () => {
     if (isSaving) return;
 
@@ -483,6 +384,7 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
       } else if (resolution.error === "invalid_port") {
         copy = directConnectionLabels.invalidPort;
       }
+      clearFailures();
       setErrorMessage(copy);
       return;
     }
@@ -524,6 +426,9 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
       } else {
         endpointLabel = resolved.offerUrl;
       }
+      let connectionType: string = resolved.kind;
+      if (resolved.kind === "tcp") connectionType = "directTcp";
+      else if (resolved.kind === "offer") connectionType = "relay";
       const {
         title,
         detail,
@@ -532,6 +437,7 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
         endpoint: endpointLabel,
         error,
         labels: directConnectionLabels,
+        connectionType,
       });
       let combined = title;
       if (rawDetail && detail && rawDetail !== detail) {
@@ -541,6 +447,10 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
       } else if (detail) {
         combined = `${title}\n${detail}`;
       }
+      setConnectionFailure({
+        failure: classifyConnectionFailure(error, { connectionType }),
+        raw: rawDetail,
+      });
       setErrorMessage(combined);
     } finally {
       setIsSaving(false);
@@ -743,6 +653,16 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
           >
             {errorMessage}
           </span>
+        ) : null}
+        {connectionFailure ? (
+          <ConnectionFailureDetails
+            failure={connectionFailure.failure}
+            raw={connectionFailure.raw}
+            hideSummary
+            hideDescription
+            testID="direct-connection-failure"
+            onRetry={handleConnectClick}
+          />
         ) : null}
         {refusalPresentation ? (
           <HostRefusalInlineAlert presentation={refusalPresentation} testID="direct-host-refusal" />

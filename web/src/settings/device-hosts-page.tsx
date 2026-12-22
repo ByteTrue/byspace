@@ -26,6 +26,8 @@ import {
   type HostRuntimeConnectionStatus,
 } from "@/runtime/host-runtime";
 import { HostStatusDot } from "@/widgets/host-status-dot";
+import { classifyConnectionFailure, type ConnectionFailure } from "@/hosts/connection-failure";
+import { ConnectionFailureDetails } from "@/hosts/connection-failure-details";
 import { HostAppearanceSection } from "@/settings/host-appearance-section";
 import { ConnectionsSection, HostConnectionError } from "@/settings/host-page";
 import { useSessionStore } from "@/stores/session-store";
@@ -52,6 +54,45 @@ function summarizeHostStatus(
   }
   if (connectionStatus === "connecting") return t("settings.about.hosts.connecting");
   return formatDaemonVersion(daemonVersion);
+}
+
+// eslint-disable-next-line complexity
+function resolveHostRowFailure(
+  host: HostProfile,
+  snapshot: ReturnType<typeof useHostRuntimeSnapshot>,
+): { failure: ConnectionFailure | null; raw: string | null } {
+  const activeConnectionId = snapshot?.activeConnectionId ?? host.preferredConnectionId;
+  const activeProbe = activeConnectionId
+    ? snapshot?.probeByConnectionId.get(activeConnectionId)
+    : undefined;
+  let probeFailure: ConnectionFailure | null = null;
+  if (activeProbe?.status === "unavailable") {
+    if (activeProbe.failureInfo) {
+      probeFailure = activeProbe.failureInfo;
+    } else if (activeProbe.failure) {
+      probeFailure = classifyConnectionFailure(
+        { message: activeProbe.failure },
+        {
+          connectionType: snapshot?.activeConnection?.type ?? host.connections[0]?.type ?? null,
+        },
+      );
+    }
+  }
+  let lastFailure: ConnectionFailure | null = snapshot?.lastFailure ?? probeFailure;
+  const snapshotLastError = snapshot?.lastError;
+  if (!lastFailure && snapshotLastError) {
+    lastFailure = classifyConnectionFailure(
+      { message: snapshotLastError },
+      {
+        connectionType: snapshot?.activeConnection?.type ?? host.connections[0]?.type ?? null,
+        helloRejection: snapshot?.helloRejection ?? null,
+      },
+    );
+  }
+  const raw =
+    snapshotLastError ??
+    (activeProbe?.status === "unavailable" ? (activeProbe.failure ?? null) : null);
+  return { failure: lastFailure, raw };
 }
 
 function HostRow({
@@ -105,13 +146,32 @@ function HostRow({
         }).shortStatus
       : summarizeHostStatus(connectionStatus, daemonVersion, t);
   const hasMismatch = connectionStatus === "online" && isVersionMismatch(appVersion, daemonVersion);
+  const { failure: lastFailure, raw: failureRaw } = resolveHostRowFailure(host, snapshot);
+  const handleRetry = useCallback(() => {
+    void getHostRuntimeStore().runProbeCycleNow(host.serverId);
+  }, [host.serverId]);
   const latencyTrailing = useMemo(
     () => <HostLatencyLabel serverId={host.serverId} />,
     [host.serverId],
   );
   const hint = useMemo(
-    () => <HostConnectionLine serverId={host.serverId} trailing={latencyTrailing} />,
-    [host.serverId, latencyTrailing],
+    () => (
+      <div className="flex min-w-0 flex-col gap-1">
+        <HostConnectionLine serverId={host.serverId} trailing={latencyTrailing} />
+        {lastFailure || failureRaw ? (
+          <ConnectionFailureDetails
+            failure={lastFailure}
+            raw={failureRaw}
+            compact
+            inline
+            hideSummary
+            testID={`client-host-failure-${host.serverId}`}
+            onRetry={handleRetry}
+          />
+        ) : null}
+      </div>
+    ),
+    [failureRaw, handleRetry, host.serverId, lastFailure, latencyTrailing],
   );
 
   const handlePress = useCallback(() => {
