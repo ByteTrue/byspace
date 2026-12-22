@@ -2209,13 +2209,15 @@ export class HostRuntimeStore {
           const salvagedLegacyNames = parsedRegistry.legacyNames;
           const unreadable = parsedRegistry.unreadable;
           const normalizedProfiles = parsedRegistry.profiles;
-          if (parsedRegistry.legacyNames.length > 0) shouldPersistHosts = true;
+          if (salvagedLegacyNames.length > 0) {
+            shouldPersistHosts = true;
+            setLegacyHostNames(salvagedLegacyNames);
+          }
           if (unreadable.length > 0) {
             await this.storage
               .setItem(`${REGISTRY_STORAGE_KEY}:unreadable`, JSON.stringify(unreadable))
               .catch(() => undefined);
           }
-          setLegacyHostNames(salvagedLegacyNames);
           profiles = normalizedProfiles.filter((entry) => !isPlaceholderServerId(entry.serverId));
           if (profiles.length !== normalizedProfiles.length) {
             shouldPersistHosts = true;

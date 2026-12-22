@@ -345,6 +345,44 @@ func (p *fakeTunnelExposureProvider) Open(_ context.Context, _ string, _ map[str
 	return p.handle, nil
 }
 
+func TestNetworkTunnelClosedStreamDoesNotDoubleReturnConnectionCredit(t *testing.T) {
+	client, conn := net.Pipe()
+	t.Cleanup(func() {
+		_ = client.Close()
+		_ = conn.Close()
+	})
+	done := make(chan struct{})
+	close(done)
+	stream := &networkTunnelStream{
+		id: 1, state: "open", conn: conn,
+		recvWindow: 1024, inboundCh: make(chan []byte, 1), done: done,
+	}
+	stream.inboundCh <- []byte("filler")
+	session := &networkTunnelSession{
+		ctx:            context.Background(),
+		streams:        map[uint32]*networkTunnelStream{1: stream},
+		connRecvWindow: 100,
+	}
+	// The stream was already cleaned up, which returned its queued bytes' connection
+	// credit before closing done. Rejecting this late chunk must not credit it again.
+	lateData := []byte("late-data")
+	session.handleInboundData(1, lateData)
+	wantWindow := int64(100 - len(lateData))
+	if session.connRecvWindow != wantWindow {
+		t.Fatalf("connection receive window = %d, want %d (chunk consumed, no double credit)", session.connRecvWindow, wantWindow)
+	}
+
+	closing := &networkTunnelStream{
+		id: 2, state: "open", recvWindow: 1024, pendingRecv: 40, done: make(chan struct{}),
+	}
+	session.streams[2] = closing
+	session.cleanupStreamLocked(closing)
+	wantWindow += 40
+	if session.connRecvWindow != wantWindow || closing.pendingRecv != 0 {
+		t.Fatalf("cleanup credit = window %d pending %d, want window %d pending 0", session.connRecvWindow, closing.pendingRecv, wantWindow)
+	}
+}
+
 func TestTunnelExposureLifecycleAndAuthorization(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	provider := &fakeTunnelExposureProvider{handle: &fakeTunnelExposureHandle{}}

@@ -51,11 +51,11 @@ This architecture means:
 
 BySpace connects devices to a host without exposing your code to a cloud service. A host has one optional password and a Devices screen for pairing another device or inviting someone, managing connected devices and authorized clients, and controlling who may reach the host. Access control expands into explicit permissions per account and device, with revocation that disconnects sessions immediately.
 
-Multiple hosts can be registered and connected over a network: direct TCP/socket/pipe, relay, Tailscale, or through another connected host with routed sessions. Network tunnels carry TCP streams over short-lived, permission-scoped tickets, and tunnel providers can expose local services. Tailscale status and extra listeners are managed from Devices with a copyable tailnet address.
+Multiple hosts can be registered and connected over a network: direct TCP/socket/pipe, relay, Tailscale, or through another connected host with routed sessions. The app probes saved routes, prefers local IPC, fails over make-before-break to the fastest healthy route, and explains connection failures and host refusals with recovery actions and redacted diagnostics. Network tunnels carry TCP streams over short-lived, permission-scoped tickets, and built-in Cloudflare Tunnel and Tailscale Funnel providers expose local services (including workspace scripts) without plugins. Legacy host registries are salvaged without migrating passwords, with a one-time notice to re-enter the host password. Tailscale status and extra listeners are managed from Devices with a copyable tailnet address.
 
 ### MCP Server
 
-For external MCP clients (Claude, ChatGPT, Codex, Claude Code, Cursor, and others), the host can run its own MCP Server at `/mcp`: permission-scoped bearer tokens or OAuth with owner approval, optional public tunnel/URL, and setup guides. Every MCP call is authorized by the same semantic permission model as the app. BySpace's MCP Hub (tools offered to local agents) remains separate.
+For external MCP clients (Claude, ChatGPT, Codex, Claude Code, Cursor, and others), the host can run its own MCP Server at `/mcp`: 40 permission-filtered tools with precise schemas and structured outputs, permission-scoped bearer tokens or OAuth with owner approval, optional public tunnel/URL, and setup guides. Agents launched by the daemon also receive their own injected MCP entry at `/_internal/mcp/agents` with a per-agent capability token, while the agent CLI keeps its separate credential. Every MCP call is authorized by the same semantic permission model as the app. BySpace's MCP Hub (tools offered to local agents) remains separate.
 
 ## Target user
 

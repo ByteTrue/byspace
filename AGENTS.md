@@ -9,7 +9,7 @@ BySpace is a desktop, mobile, and web app for monitoring and controlling your lo
 This is an npm workspace monorepo with a unified Go single binary:
 
 - `main.go` — The unified entry point: running the executable is the daemon (it shows a tray on a desktop session), and it dispatches `relay` and all CLI subcommands
-- `internal/` — The Go daemon, CLI, tray (`internal/tray`), release lookup, install primitives and the Windows install prompt (`internal/selfupdate`), agent providers (`internal/agent`), workspace/git (`internal/workspace`), terminal, tunnel, and embedded web UI (`internal/webui`)
+- `internal/` — The Go daemon, CLI, tray (`internal/tray`), release lookup, install primitives and the Windows install prompt (`internal/selfupdate`), agent providers (`internal/agent`), workspace/git (`internal/workspace`), terminal, network tunnels and built-in tunnel providers (Cloudflare Tunnel/Tailscale Funnel), owner IPC (Unix socket / Windows owner-only named pipe), and embedded web UI (`internal/webui`)
 - `build/` — Native packaging templates (`build/darwin` for `BySpace.app` / `.dmg`, `build/windows` for PE icon/manifest resources)
 - `workers/relay` — The Go relay compiled to WebAssembly and run as a Cloudflare Durable Object with WebSocket hibernation
 - `web` — The web app (React, Vite, shadcn/ui): browser, installed PWA, and the Local Web UI the daemon serves and the tray opens. One tree under `web/src` with a single `@/` alias: `ui/` is vendored shadcn, `platform/` is the web stand-ins for platform APIs, `protocol/` holds wire schemas and shared protocol types, `daemon/` holds the app's connection to a daemon and the E2EE relay transport, `highlight/` holds syntax highlighting, and everything else is a feature directory. `scripts/web-layout.test.mjs` enforces the roles.
@@ -26,48 +26,48 @@ This is an npm workspace monorepo with a unified Go single binary:
 
 At the start of non-trivial work, list `docs/` and skim anything relevant to the task.
 
-| Doc                                                                  | What's in it                                                                                                         |
-| -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| [docs/product.md](docs/product.md)                                   | What BySpace is, who it's for, where it's going                                                                      |
-| [docs/architecture.md](docs/architecture.md)                         | System design, package layering, WebSocket protocol, agent lifecycle, data flow                                      |
-| [docs/agent-lifecycle.md](docs/agent-lifecycle.md)                   | Agent states, parent/child relationships, archive semantics, tabs vs archive, subagents track                        |
-| [docs/data-model.md](docs/data-model.md)                             | File-based JSON persistence, Zod schemas, atomic writes, no migrations                                               |
-| [docs/glossary.md](docs/glossary.md)                                 | Authoritative terminology — UI label wins, no synonyms                                                               |
-| [docs/coding-standards.md](docs/coding-standards.md)                 | Type hygiene, error handling, state design, React patterns, file organization, doc writing rules                     |
-| [docs/design.md](docs/design.md)                                     | Design system — tokens, buttons, hierarchy, density, alignment rails, states, what's forbidden                       |
-| [docs/forms.md](docs/forms.md)                                       | Form architecture — non-React form model, form kit, load-state gating; the schedule form is the golden example       |
-| [docs/hover.md](docs/hover.md)                                       | Hover — CSS `group-hover` reveals, the compact fallback, open menus, floating hover cards                            |
-| [docs/menus.md](docs/menus.md)                                       | Menus — shadcn DropdownMenu/ContextMenu at the call site, item states, when a decision earns a submenu               |
-| [docs/routing.md](docs/routing.md)                                   | Routes, the workspace layer kept under app-wide screens, startup restore, going to a workspace                       |
-| [docs/file-icons.md](docs/file-icons.md)                             | Material icon theme integration for the file explorer                                                                |
-| [docs/providers.md](docs/providers.md)                               | Adding a new agent provider end-to-end                                                                               |
-| [docs/forge-providers.md](docs/forge-providers.md)                   | Adding a git forge: registry/manifest, drop-in checklist, self-host/GHES, the two facts tiers                        |
-| [docs/custom-providers.md](docs/custom-providers.md)                 | Custom provider config: Z.AI, Alibaba/Qwen, ACP agents, profiles, custom binaries                                    |
-| [docs/development.md](docs/development.md)                           | Dev server, build sync gotchas, CLI reference, agent state, Playwright MCP                                           |
-| [docs/rpc-namespacing.md](docs/rpc-namespacing.md)                   | WebSocket RPC naming convention — dotted namespaces and `.request`/`.response` pairs                                 |
-| [docs/protocol-compatibility.md](docs/protocol-compatibility.md)     | No version drift — app/daemon ship together; schema rules, features semantics, relay wire contract                   |
-| [docs/protocol-validation.md](docs/protocol-validation.md)           | zod-aot generated inbound WebSocket validation, patched compiler regressions, schema-purity rules                    |
-| [docs/permissions.md](docs/permissions.md)                           | Accounts, device auth, invitations, access policy, semantic permissions, MCP Server auth, and Hub/plugin exceptions  |
-| [docs/pairing-parity.md](docs/pairing-parity.md)                     | Parity checklist against the upstream pairing/auth/host/tunnel/MCP reference and permanent non-goals                 |
-| [docs/terminal-performance.md](docs/terminal-performance.md)         | Terminal latency, coalescing/backpressure, ConPTY `win32-input-mode` / Kitty keyboard invariants, and perf specs     |
-| [docs/agent-stream-performance.md](docs/agent-stream-performance.md) | Assistant text pipeline — coalescing window, paced reveal, why arrival lumps are smoothed at render                  |
-| [docs/timeline-sync.md](docs/timeline-sync.md)                       | Chat delivery — live stream vs authoritative history, resume/resync invariants, why deltas never reach history       |
-| [docs/i18n.md](docs/i18n.md)                                         | Supported locales (strictly `en` and `zh-CN` across web UI and native OS dialogs) — where strings live, adding a key |
-| [docs/file-observation.md](docs/file-observation.md)                 | Recursive watcher ownership, Linux constraints, teardown invariants, and Parcel comparison                           |
-| [docs/go-parity-audit.md](docs/go-parity-audit.md)                   | Go 版本对齐审计 — 四个检查各挡什么、基线守卫、出站审计的下钻与局限                                                   |
-| [docs/bychief-absorption-audit.md](docs/bychief-absorption-audit.md) | ByChief 吸收审计 — 功能对照、可复用设计与归档结论                                                                    |
-| [docs/testing.md](docs/testing.md)                                   | TDD workflow, determinism, real dependencies over mocks, test organization                                           |
-| [docs/qa.md](docs/qa.md)                                             | QA evidence bar for pull requests — platform matrix, performance, UI proof                                           |
-| [docs/explorer-sidebar.md](docs/explorer-sidebar.md)                 | Explorer sidebar and ordinary side-pane host contracts, lifecycle, placement, and routing preferences                |
-| [docs/ad-hoc-daemon-testing.md](docs/ad-hoc-daemon-testing.md)       | Isolated in-process daemon test harness                                                                              |
-| [docs/docker.md](docs/docker.md)                                     | Self-hosted web+relay container, TLS, plain-HTTP tradeoffs, running the daemon in your own container                 |
-| [docs/release.md](docs/release.md)                                   | Release playbook, draft releases, completion checklist                                                               |
-| [docs/terminal-activity.md](docs/terminal-activity.md)               | Terminal activity indicators — source-agnostic tracker, agent hook reporting, adding a new hook provider             |
-| [docs/agents/domain.md](docs/agents/domain.md)                       | Domain glossary and ADR layout for agent skills                                                                      |
-| [docs/adr/](docs/adr/)                                               | Architecture Decision Records (ADRs)                                                                                 |
-| [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md)         | GitHub Issues tracker configuration for agent skills                                                                 |
-| [docs/agents/triage-labels.md](docs/agents/triage-labels.md)         | Canonical triage label names and lifecycle for agent skills                                                          |
-| [SECURITY.md](SECURITY.md)                                           | Relay threat model, E2E encryption, DNS rebinding, agent auth                                                        |
+| Doc                                                                  | What's in it                                                                                                                                                 |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [docs/product.md](docs/product.md)                                   | What BySpace is, who it's for, where it's going                                                                                                              |
+| [docs/architecture.md](docs/architecture.md)                         | System design, package layering, WebSocket protocol, agent lifecycle, data flow                                                                              |
+| [docs/agent-lifecycle.md](docs/agent-lifecycle.md)                   | Agent states, parent/child relationships, archive semantics, tabs vs archive, subagents track                                                                |
+| [docs/data-model.md](docs/data-model.md)                             | File-based JSON persistence, Zod schemas, atomic writes, no migrations                                                                                       |
+| [docs/glossary.md](docs/glossary.md)                                 | Authoritative terminology — UI label wins, no synonyms                                                                                                       |
+| [docs/coding-standards.md](docs/coding-standards.md)                 | Type hygiene, error handling, state design, React patterns, file organization, doc writing rules                                                             |
+| [docs/design.md](docs/design.md)                                     | Design system — tokens, buttons, hierarchy, density, alignment rails, states, what's forbidden                                                               |
+| [docs/forms.md](docs/forms.md)                                       | Form architecture — non-React form model, form kit, load-state gating; the schedule form is the golden example                                               |
+| [docs/hover.md](docs/hover.md)                                       | Hover — CSS `group-hover` reveals, the compact fallback, open menus, floating hover cards                                                                    |
+| [docs/menus.md](docs/menus.md)                                       | Menus — shadcn DropdownMenu/ContextMenu at the call site, item states, when a decision earns a submenu                                                       |
+| [docs/routing.md](docs/routing.md)                                   | Routes, the workspace layer kept under app-wide screens, startup restore, going to a workspace                                                               |
+| [docs/file-icons.md](docs/file-icons.md)                             | Material icon theme integration for the file explorer                                                                                                        |
+| [docs/providers.md](docs/providers.md)                               | Adding a new agent provider end-to-end                                                                                                                       |
+| [docs/forge-providers.md](docs/forge-providers.md)                   | Adding a git forge: registry/manifest, drop-in checklist, self-host/GHES, the two facts tiers                                                                |
+| [docs/custom-providers.md](docs/custom-providers.md)                 | Custom provider config: Z.AI, Alibaba/Qwen, ACP agents, profiles, custom binaries                                                                            |
+| [docs/development.md](docs/development.md)                           | Dev server, build sync gotchas, CLI reference, agent state, Playwright MCP                                                                                   |
+| [docs/rpc-namespacing.md](docs/rpc-namespacing.md)                   | WebSocket RPC naming convention — dotted namespaces and `.request`/`.response` pairs                                                                         |
+| [docs/protocol-compatibility.md](docs/protocol-compatibility.md)     | No version drift — app/daemon ship together; schema rules, features semantics, relay wire contract                                                           |
+| [docs/protocol-validation.md](docs/protocol-validation.md)           | zod-aot generated inbound WebSocket validation, patched compiler regressions, schema-purity rules                                                            |
+| [docs/permissions.md](docs/permissions.md)                           | Accounts, device auth, invitations, session scope, semantic permissions, host-link flow control/revocation, MCP Server/agent auth, and Hub/plugin exceptions |
+| [docs/pairing-parity.md](docs/pairing-parity.md)                     | Parity checklist against the upstream pairing/auth/host/tunnel/MCP reference and permanent non-goals                                                         |
+| [docs/terminal-performance.md](docs/terminal-performance.md)         | Terminal latency, coalescing/backpressure, ConPTY `win32-input-mode` / Kitty keyboard invariants, and perf specs                                             |
+| [docs/agent-stream-performance.md](docs/agent-stream-performance.md) | Assistant text pipeline — coalescing window, paced reveal, why arrival lumps are smoothed at render                                                          |
+| [docs/timeline-sync.md](docs/timeline-sync.md)                       | Chat delivery — live stream vs authoritative history, resume/resync invariants, why deltas never reach history                                               |
+| [docs/i18n.md](docs/i18n.md)                                         | Supported locales (strictly `en` and `zh-CN` across web UI and native OS dialogs) — where strings live, adding a key                                         |
+| [docs/file-observation.md](docs/file-observation.md)                 | Recursive watcher ownership, Linux constraints, teardown invariants, and Parcel comparison                                                                   |
+| [docs/go-parity-audit.md](docs/go-parity-audit.md)                   | Go 版本对齐审计 — 四个检查各挡什么、基线守卫、出站审计的下钻与局限                                                                                           |
+| [docs/bychief-absorption-audit.md](docs/bychief-absorption-audit.md) | ByChief 吸收审计 — 功能对照、可复用设计与归档结论                                                                                                            |
+| [docs/testing.md](docs/testing.md)                                   | TDD workflow, determinism, real dependencies over mocks, test organization                                                                                   |
+| [docs/qa.md](docs/qa.md)                                             | QA evidence bar for pull requests — platform matrix, performance, UI proof                                                                                   |
+| [docs/explorer-sidebar.md](docs/explorer-sidebar.md)                 | Explorer sidebar and ordinary side-pane host contracts, lifecycle, placement, and routing preferences                                                        |
+| [docs/ad-hoc-daemon-testing.md](docs/ad-hoc-daemon-testing.md)       | Isolated in-process daemon test harness                                                                                                                      |
+| [docs/docker.md](docs/docker.md)                                     | Self-hosted web+relay container, TLS, plain-HTTP tradeoffs, running the daemon in your own container                                                         |
+| [docs/release.md](docs/release.md)                                   | Release playbook, draft releases, completion checklist                                                                                                       |
+| [docs/terminal-activity.md](docs/terminal-activity.md)               | Terminal activity indicators — source-agnostic tracker, agent hook reporting, adding a new hook provider                                                     |
+| [docs/agents/domain.md](docs/agents/domain.md)                       | Domain glossary and ADR layout for agent skills                                                                                                              |
+| [docs/adr/](docs/adr/)                                               | Architecture Decision Records (ADRs), including [ADR-0010](docs/adr/0010-parity-completion-boundaries.md) parity boundaries                                  |
+| [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md)         | GitHub Issues tracker configuration for agent skills                                                                                                         |
+| [docs/agents/triage-labels.md](docs/agents/triage-labels.md)         | Canonical triage label names and lifecycle for agent skills                                                                                                  |
+| [SECURITY.md](SECURITY.md)                                           | Relay threat model, E2E encryption, DNS rebinding, agent auth                                                                                                |
 
 Before creating or editing files in `docs/`, read [docs/coding-standards.md#writing-docs](docs/coding-standards.md#writing-docs).
 

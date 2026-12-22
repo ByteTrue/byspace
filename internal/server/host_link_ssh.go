@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/proc"
 )
 
 const sshStderrLimit = 8192
@@ -121,7 +123,7 @@ func (t *hostSSHTunnel) acceptLoop() {
 		t.finish()
 	}()
 
-	cmd := exec.Command("ssh", buildSSHHostArgs(t.target)...)
+	cmd := proc.Command("ssh", buildSSHHostArgs(t.target)...)
 	cmd.Env = os.Environ()
 	cmd.Stderr = t.stderr
 	stdin, stdinErr := cmd.StdinPipe()
