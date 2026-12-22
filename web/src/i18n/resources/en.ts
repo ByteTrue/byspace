@@ -3047,6 +3047,7 @@ export const en = {
         removeErrorMessage: "Unable to remove connection",
         reorderErrorMessage: "Unable to reorder connections",
         dragHandle: "Reorder {{name}}",
+        active: "Active",
         timeout: "Timeout",
         unavailable: "Unavailable",
         standby: "Standby",

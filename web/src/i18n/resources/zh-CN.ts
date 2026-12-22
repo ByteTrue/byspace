@@ -2992,6 +2992,7 @@ export const zhCN: TranslationResources = {
         removeErrorMessage: "无法移除连接",
         reorderErrorMessage: "无法调整连接顺序",
         dragHandle: "调整 {{name}} 的优先级",
+        active: "当前",
         timeout: "超时",
         unavailable: "不可用",
         standby: "备用",

@@ -72,6 +72,17 @@ export async function acceptHostKey(store: KeyStore, host: HostProfile): Promise
   await store.setItem(STORAGE_KEY, JSON.stringify(keys));
 }
 
+// forgetHostKey drops the remembered key after an intentional host identity replacement (re-pairing
+// to a new daemon key). The replacement key is then first-seen instead of looking like tampering.
+export async function forgetHostKey(store: KeyStore, serverId: string): Promise<void> {
+  const keys = await readKeys(store);
+  if (!(serverId in keys)) {
+    return;
+  }
+  delete keys[serverId];
+  await store.setItem(STORAGE_KEY, JSON.stringify(keys));
+}
+
 export interface KeyChangePrompt {
   (host: HostProfile): Promise<boolean>;
 }
