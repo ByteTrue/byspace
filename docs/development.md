@@ -233,12 +233,13 @@ Use the global `--host` option to point the CLI at a different daemon:
 ```bash
 npm run cli -- --host localhost:6777 ls -a
 npm run cli -- --host ssh://user@host ls -a
+npm run cli -- --host 'pipe:///tmp/byspace.sock' ls -a
 ```
 
 Set `BYSPACE_HOST` to use the same target across invocations. An explicit
 `--host` overrides the environment variable.
 
-In an SSH URI, the URL port is the SSH server port. The remote daemon defaults to `127.0.0.1:6777`; use `?daemonPort=6778` to override it. The transport runs non-interactively through the local OpenSSH client and never installs, starts, or configures the remote daemon. User-facing setup and troubleshooting live in [public-docs/connectivity.md](../public-docs/connectivity.md#ssh).
+In an SSH URI, the URL port is the SSH server port. The remote daemon defaults to `127.0.0.1:6777`; use `?daemonPort=6778` to override it. The transport runs non-interactively through the local OpenSSH client and never installs, starts, or configures the remote daemon. Named pipes use `pipe://` or a Windows `\\.\pipe\...` path. Pairing offers and `relay://` URIs dial the relay with the offer key pinned and E2EE. User-facing setup and troubleshooting live in [public-docs/connectivity.md](../public-docs/connectivity.md#ssh).
 
 Desktop integrations can focus an existing agent without creating one or
 sending a message. Use `byspace://h/<server-id>/agent/<agent-id>`, or run

@@ -95,6 +95,13 @@ function resolveHostRowFailure(
   return { failure: lastFailure, raw };
 }
 
+function hostOnlyHasUnsupportedConnections(host: HostProfile): boolean {
+  return (
+    host.connections.length > 0 &&
+    host.connections.every((connection) => connection.type === "remoteSsh")
+  );
+}
+
 function HostRow({
   host,
   appVersion,
@@ -135,16 +142,20 @@ function HostRow({
 
   const connectionStatus = snapshot?.connectionStatus ?? "connecting";
   const helloRejection = snapshot?.helloRejection ?? null;
-  const statusSummary =
-    (connectionStatus === "offline" || connectionStatus === "error") && helloRejection
-      ? resolveHostRefusal({
-          rejection: helloRejection,
-          hostName: host.label,
-          t,
-          canUpdateApp: true,
-          canScanQr: false,
-        }).shortStatus
-      : summarizeHostStatus(connectionStatus, daemonVersion, t);
+  const unsupportedOnly = hostOnlyHasUnsupportedConnections(host);
+  let statusSummary = summarizeHostStatus(connectionStatus, daemonVersion, t);
+  if ((connectionStatus === "offline" || connectionStatus === "error") && helloRejection) {
+    statusSummary = resolveHostRefusal({
+      rejection: helloRejection,
+      hostName: host.label,
+      t,
+      canUpdateApp: true,
+      canScanQr: false,
+    }).shortStatus;
+  }
+  if (unsupportedOnly) {
+    statusSummary = t("settings.host.connections.unsupported");
+  }
   const hasMismatch = connectionStatus === "online" && isVersionMismatch(appVersion, daemonVersion);
   const { failure: lastFailure, raw: failureRaw } = resolveHostRowFailure(host, snapshot);
   const handleRetry = useCallback(() => {
@@ -154,25 +165,37 @@ function HostRow({
     () => <HostLatencyLabel serverId={host.serverId} />,
     [host.serverId],
   );
-  const hint = useMemo(
-    () => (
+  const hint = useMemo(() => {
+    let detail: React.ReactNode = null;
+    if (unsupportedOnly) {
+      detail = (
+        <span
+          className="text-xs leading-[normal] text-muted-foreground"
+          data-testid={`client-host-unsupported-${host.serverId}`}
+        >
+          {t("settings.host.connections.remoteSshUnsupported")}
+        </span>
+      );
+    } else if (lastFailure || failureRaw) {
+      detail = (
+        <ConnectionFailureDetails
+          failure={lastFailure}
+          raw={failureRaw}
+          compact
+          inline
+          hideSummary
+          testID={`client-host-failure-${host.serverId}`}
+          onRetry={handleRetry}
+        />
+      );
+    }
+    return (
       <div className="flex min-w-0 flex-col gap-1">
         <HostConnectionLine serverId={host.serverId} trailing={latencyTrailing} />
-        {lastFailure || failureRaw ? (
-          <ConnectionFailureDetails
-            failure={lastFailure}
-            raw={failureRaw}
-            compact
-            inline
-            hideSummary
-            testID={`client-host-failure-${host.serverId}`}
-            onRetry={handleRetry}
-          />
-        ) : null}
+        {detail}
       </div>
-    ),
-    [failureRaw, handleRetry, host.serverId, lastFailure, latencyTrailing],
-  );
+    );
+  }, [failureRaw, handleRetry, host.serverId, lastFailure, latencyTrailing, t, unsupportedOnly]);
 
   const handlePress = useCallback(() => {
     onSelect(host.serverId);

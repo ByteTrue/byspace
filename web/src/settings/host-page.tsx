@@ -182,7 +182,17 @@ function HostStatusBadges({ serverId }: { serverId: string }) {
   );
 }
 
+function isUnsupportedRemoteSshHost(host: HostProfile | null): boolean {
+  return (
+    host !== null &&
+    host.connections.length > 0 &&
+    host.connections.every((connection) => connection.type === "remoteSsh")
+  );
+}
+
+// eslint-disable-next-line complexity
 export function HostConnectionError({ serverId }: { serverId: string }) {
+  const { t } = useTranslation();
   const isFocused = useIsFocused();
   useActiveRefusalHost(serverId, isFocused);
   const snapshot = useHostRuntimeSnapshot(serverId);
@@ -191,6 +201,17 @@ export function HostConnectionError({ serverId }: { serverId: string }) {
   const handleRetry = useCallback(() => {
     void getHostRuntimeStore().runProbeCycleNow(serverId);
   }, [serverId]);
+  const unsupportedOnly = isUnsupportedRemoteSshHost(host);
+  if (unsupportedOnly) {
+    return (
+      <div
+        className="mb-2 text-sm leading-[normal] text-muted-foreground"
+        data-testid="host-connection-unsupported"
+      >
+        {t("settings.host.connections.remoteSshUnsupported")}
+      </div>
+    );
+  }
   if (snapshot?.helloRejection) {
     return (
       <div className="mb-2">
@@ -630,13 +651,21 @@ function resolveConnectionRowFailureInfo(
   );
 }
 
+function isUnsupportedHostConnection(connection: HostConnection): boolean {
+  return connection.type === "remoteSsh";
+}
+
 function resolveConnectionRowLatencyText(input: {
+  connection: HostConnection;
   probe: ConnectionProbeState | undefined;
   helloRejection: HostRuntimeSnapshot["helloRejection"];
   failureInfo: ConnectionFailure | null;
   t: TFunction;
 }): string {
-  const { probe, helloRejection, failureInfo, t } = input;
+  const { connection, probe, helloRejection, failureInfo, t } = input;
+  if (isUnsupportedHostConnection(connection)) {
+    return t("settings.host.connections.unsupported");
+  }
   switch (probe?.status) {
     case "standby":
       return t("settings.host.connections.standby");
@@ -677,11 +706,20 @@ function ConnectionRow({
   const { t } = useTranslation();
   const theme = useThemeObject();
   const title = formatHostConnectionLabel(connection, t);
+  const unsupported = isUnsupportedHostConnection(connection);
 
   const failureInfo = resolveConnectionRowFailureInfo(connection, probe, helloRejection);
-  const latencyText = resolveConnectionRowLatencyText({ probe, helloRejection, failureInfo, t });
+  const latencyText = resolveConnectionRowLatencyText({
+    connection,
+    probe,
+    helloRejection,
+    failureInfo,
+    t,
+  });
   const latencyColor =
-    probe?.status === "unavailable" ? theme.colors.palette.red[300] : theme.colors.foregroundMuted;
+    !unsupported && probe?.status === "unavailable"
+      ? theme.colors.palette.red[300]
+      : theme.colors.foregroundMuted;
 
   const handlePressRemove = useCallback(() => {
     onRemove(connection);
@@ -711,7 +749,15 @@ function ConnectionRow({
       </Button>
       <ItemContent>
         <ItemTitle className="truncate">{title}</ItemTitle>
-        {probe?.status === "unavailable" && (failureInfo || probe.failure) ? (
+        {unsupported ? (
+          <span
+            className="text-sm leading-[normal] text-muted-foreground"
+            data-testid={`host-connection-unsupported-${connection.id}`}
+          >
+            {t("settings.host.connections.remoteSshUnsupported")}
+          </span>
+        ) : null}
+        {!unsupported && probe?.status === "unavailable" && (failureInfo || probe.failure) ? (
           <ConnectionFailureDetails
             failure={failureInfo}
             raw={probe.failure ?? null}

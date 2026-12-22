@@ -3072,6 +3072,9 @@ export const en = {
         timeout: "Timeout",
         unavailable: "Unavailable",
         standby: "Standby",
+        unsupported: "Unsupported",
+        remoteSshUnsupported:
+          "Remote SSH is not supported in the web app. Remove this connection and add the host another way.",
       },
       pairDevices: {
         rowTitle: "Pair a device",

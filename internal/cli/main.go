@@ -859,7 +859,7 @@ func runAgentPrompt(args []string, stdout io.Writer) (err error) {
 // Needed because `wait_for_finish_response.lastMessage` can be empty while the transcript holds the
 // answer. Printing the agent id instead is a silent failure: a script gets an opaque string and no
 // way to tell it apart from a real reply.
-func lastAssistantTextFromTimeline(ctx context.Context, ws *websocket.Conn, agentID string) string {
+func lastAssistantTextFromTimeline(ctx context.Context, ws cliWS, agentID string) string {
 	if err := sendSessionReq(ctx, ws, map[string]any{
 		"type":      "fetch_agent_timeline_request",
 		"requestId": "cli_timeline",
@@ -897,7 +897,7 @@ func runLogs(args []string, stdout io.Writer) error {
 	tail := c.Int("tail", 0, "last N entries (JSON defaults to 50)")
 	since := c.Duration("since", 0, "show entries from the last duration (e.g. 10m)")
 	filter := c.String("filter", "", "show only entries whose text contains this")
-	return c.run(args, 24*time.Hour, func(ctx context.Context, ws *websocket.Conn) error {
+	return c.run(args, 24*time.Hour, func(ctx context.Context, ws cliWS) error {
 		if *tail < 0 || *tail == 0 && flagWasSet(c.FlagSet, "tail") {
 			return errors.New("--tail must be positive")
 		}
@@ -1429,7 +1429,7 @@ func withoutFlag(args []string, name string) []string {
 // When no explicit address was given, every recorded candidate is tried: a daemon may be listening
 // on a unix socket or on TCP, and the CLI cannot know which without asking. Trying only one meant a
 // command failed against a daemon that was plainly running.
-func dialDaemonWS(ctx context.Context, addr string) (*websocket.Conn, error) {
+func dialDaemonWS(ctx context.Context, addr string) (cliWS, error) {
 	candidates := daemonHostCandidates(addr)
 	if len(candidates) > 1 {
 		failures := make([]string, 0, len(candidates))
@@ -1462,8 +1462,14 @@ type cliHelloAuth struct {
 }
 
 func cliHelloMessage(clientID string) string {
+	return cliHelloMessageFor(clientID, "", "")
+}
+
+func cliHelloMessageFor(clientID, passwordOverride, invite string) string {
 	var auth *cliHelloAuth
-	if credential := strings.TrimSpace(os.Getenv("BYSPACE_AGENT_CREDENTIAL")); credential != "" {
+	if passwordOverride != "" {
+		auth = &cliHelloAuth{Kind: "password", Password: passwordOverride}
+	} else if credential := strings.TrimSpace(os.Getenv("BYSPACE_AGENT_CREDENTIAL")); credential != "" {
 		auth = &cliHelloAuth{Kind: "agentCredential", Token: credential}
 	} else if password := strings.TrimSpace(os.Getenv("BYSPACE_PASSWORD")); password != "" {
 		auth = &cliHelloAuth{Kind: "password", Password: password}
@@ -1497,48 +1503,63 @@ func cliHelloMessage(clientID string) string {
 	if auth != nil {
 		hello["auth"] = auth
 	}
+	if invite != "" {
+		hello["invite"] = invite
+	}
 	encoded, _ := json.Marshal(hello)
 	return string(encoded)
 }
 
-func dialDaemonWSAt(ctx context.Context, addr string) (*websocket.Conn, error) {
+type cliWS = server.HostConnectionSocket
+
+func normalizeCLIHostTarget(addr string) string {
+	trimmed := strings.TrimSpace(addr)
+	if rest, ok := strings.CutPrefix(trimmed, "http://"); ok {
+		return "ws://" + rest
+	}
+	if rest, ok := strings.CutPrefix(trimmed, "https://"); ok {
+		return "wss://" + rest
+	}
+	if !strings.Contains(trimmed, "://") {
+		trimmed = daemon.DialAddress(strings.TrimRight(trimmed, "/"))
+	}
+	return trimmed
+}
+
+func dialDaemonWSAt(ctx context.Context, addr string) (cliWS, error) {
 	// A unix socket address (an absolute path, or named pipe on Windows) has no host to dial.
 	// The daemon supports listening on one for restricted environments, and without this every
-	// command would fail to connect to a daemon that is plainly running.
+	// command would fail to connect to a daemon that is plainly running. Owner IPC must keep
+	// using DialOwnerEndpoint so the OS ownership proof identifies the local owner.
 	if socketPath, ok := unixSocketPath(addr); ok {
 		return dialUnixSocket(ctx, socketPath)
 	}
 
-	wsURL := addr
-	if !strings.HasPrefix(wsURL, "ws://") && !strings.HasPrefix(wsURL, "wss://") {
-		wsURL = strings.TrimPrefix(wsURL, "http://")
-		wsURL = strings.TrimPrefix(wsURL, "https://")
-		// A wildcard bind is dialed through loopback; 0.0.0.0 is not a connectable address.
-		wsURL = "ws://" + daemon.DialAddress(strings.TrimRight(wsURL, "/")) + "/ws"
-	}
-	// Credentials travel in the hello, not on the upgrade request.
-	dialOptions := cliWSDialOptions(&http.Transport{Proxy: nil})
-	ws, _, err := websocket.Dial(ctx, wsURL, dialOptions)
+	dialed, err := server.DialHostConnection(ctx, normalizeCLIHostTarget(addr))
 	if err != nil {
 		return nil, err
 	}
-	ws.SetReadLimit(64 * 1024 * 1024)
-
-	hello := cliHelloMessage(cliConnectionKey(homeDirForConnectionID()))
-	if err := ws.Write(ctx, websocket.MessageText, []byte(hello)); err != nil {
-		ws.CloseNow()
+	if err := completeCLIHello(ctx, dialed.Socket, dialed.Password, dialed.Invite); err != nil {
+		_ = dialed.Socket.CloseNow()
 		return nil, err
+	}
+	return dialed.Socket, nil
+}
+
+func completeCLIHello(ctx context.Context, ws cliWS, passwordOverride, invite string) error {
+	hello := cliHelloMessageFor(cliConnectionKey(homeDirForConnectionID()), passwordOverride, invite)
+	if err := ws.Write(ctx, websocket.MessageText, []byte(hello)); err != nil {
+		return err
 	}
 	info, err := waitSessionResp(ctx, ws, "status", "server_info")
 	if err != nil {
-		ws.CloseNow()
-		return nil, err
+		return err
 	}
 	rememberServerInfo(ws, info)
-	return ws, nil
+	return nil
 }
 
-func sendSessionReq(ctx context.Context, ws *websocket.Conn, msg map[string]any) error {
+func sendSessionReq(ctx context.Context, ws cliWS, msg map[string]any) error {
 	b, err := json.Marshal(map[string]any{
 		"type":    "session",
 		"message": msg,
@@ -1549,7 +1570,7 @@ func sendSessionReq(ctx context.Context, ws *websocket.Conn, msg map[string]any)
 	return ws.Write(ctx, websocket.MessageText, b)
 }
 
-func waitSessionResp(ctx context.Context, ws *websocket.Conn, wantType, wantStatus string) (map[string]any, error) {
+func waitSessionResp(ctx context.Context, ws cliWS, wantType, wantStatus string) (map[string]any, error) {
 	for {
 		_, data, err := ws.Read(ctx)
 		if err != nil {
@@ -1712,7 +1733,7 @@ func unixSocketPath(addr string) (string, bool) {
 }
 
 // dialUnixSocket opens a WebSocket over a unix socket.
-func dialUnixSocket(ctx context.Context, socketPath string) (*websocket.Conn, error) {
+func dialUnixSocket(ctx context.Context, socketPath string) (cliWS, error) {
 	transport := &http.Transport{
 		Proxy: nil,
 		DialContext: func(dialCtx context.Context, _, _ string) (net.Conn, error) {
@@ -1726,17 +1747,9 @@ func dialUnixSocket(ctx context.Context, socketPath string) (*websocket.Conn, er
 		return nil, fmt.Errorf("cannot connect to daemon socket %s: %w", socketPath, err)
 	}
 	ws.SetReadLimit(64 * 1024 * 1024)
-
-	hello := cliHelloMessage(cliConnectionKey(homeDirForConnectionID()))
-	if err := ws.Write(ctx, websocket.MessageText, []byte(hello)); err != nil {
+	if err := completeCLIHello(ctx, ws, "", ""); err != nil {
 		ws.CloseNow()
 		return nil, err
 	}
-	info, err := waitSessionResp(ctx, ws, "status", "server_info")
-	if err != nil {
-		ws.CloseNow()
-		return nil, err
-	}
-	rememberServerInfo(ws, info)
 	return ws, nil
 }

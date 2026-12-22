@@ -10,8 +10,6 @@ import (
 	"io"
 	"strings"
 	"time"
-
-	"github.com/coder/websocket"
 )
 
 // An agent command makes one request at a time on its own connection. A lost
@@ -33,7 +31,7 @@ func newAgentCommand(name string, stdout io.Writer) *agentCommand {
 	return c
 }
 
-func (c *agentCommand) run(args []string, budget time.Duration, action func(context.Context, *websocket.Conn) error) error {
+func (c *agentCommand) run(args []string, budget time.Duration, action func(context.Context, cliWS) error) error {
 	err := parseInterspersedChiefFlags(c.FlagSet, args)
 	if errors.Is(err, flag.ErrHelp) {
 		c.SetOutput(c.stdout)
@@ -62,7 +60,7 @@ func (c *agentCommand) run(args []string, budget time.Duration, action func(cont
 	if err == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), budget)
 		defer cancel()
-		var ws *websocket.Conn
+		var ws cliWS
 		dialCtx, stopDial := context.WithTimeout(ctx, 10*time.Second)
 		ws, err = dialDaemonWS(dialCtx, c.addr)
 		stopDial()
@@ -85,7 +83,7 @@ func (c *agentCommand) run(args []string, budget time.Duration, action func(cont
 	return err
 }
 
-func (c *agentCommand) request(ctx context.Context, ws *websocket.Conn, request map[string]any, response string) (map[string]any, error) {
+func (c *agentCommand) request(ctx context.Context, ws cliWS, request map[string]any, response string) (map[string]any, error) {
 	request["agentId"] = c.id
 	request["requestId"] = "cli_" + c.Name()
 	if err := sendSessionReq(ctx, ws, request); err != nil {
@@ -101,7 +99,7 @@ func (c *agentCommand) request(ctx context.Context, ws *websocket.Conn, request 
 	return resp, nil
 }
 
-func (c *agentCommand) snapshot(ctx context.Context, ws *websocket.Conn) (map[string]any, error) {
+func (c *agentCommand) snapshot(ctx context.Context, ws cliWS) (map[string]any, error) {
 	resp, err := c.request(ctx, ws, map[string]any{"type": "fetch_agent_request", "includeInputs": c.Name() == "inspect"}, "fetch_agent_response")
 	if err != nil {
 		return nil, err
@@ -121,7 +119,7 @@ func (c *agentCommand) snapshot(ctx context.Context, ws *websocket.Conn) (map[st
 
 func runAgentDetach(args []string, stdout io.Writer) error {
 	c := newAgentCommand("detach", stdout)
-	return c.run(args, 10*time.Second, func(ctx context.Context, ws *websocket.Conn) error {
+	return c.run(args, 10*time.Second, func(ctx context.Context, ws cliWS) error {
 		result, err := c.request(ctx, ws, map[string]any{"type": "agent.detach.request"}, "agent.detach.response")
 		if err != nil {
 			return err
@@ -139,7 +137,7 @@ func runAgentDetach(args []string, stdout io.Writer) error {
 
 func runAgentStop(args []string, stdout io.Writer) error {
 	c := newAgentCommand("stop", stdout)
-	return c.run(args, 30*time.Second, func(ctx context.Context, ws *websocket.Conn) error {
+	return c.run(args, 30*time.Second, func(ctx context.Context, ws cliWS) error {
 		if _, err := c.snapshot(ctx, ws); err != nil {
 			return err
 		}
@@ -157,7 +155,7 @@ func runAgentStop(args []string, stdout io.Writer) error {
 
 // The provider's roster only covers its own tasks. Even an empty list says
 // nothing about independent processes or work delegated to another agent.
-func (c *agentCommand) readBackground(ctx context.Context, ws *websocket.Conn) {
+func (c *agentCommand) readBackground(ctx context.Context, ws cliWS) {
 	c.result["background"] = "unknown"
 	resp, err := c.request(ctx, ws, map[string]any{"type": "agent.pi.manage_background_terminal.request"}, "agent.pi.manage_background_terminal.response")
 	if err != nil {
@@ -182,7 +180,7 @@ func (c *agentCommand) readBackground(ctx context.Context, ws *websocket.Conn) {
 func runAgentInspect(args []string, stdout io.Writer) error {
 	c := newAgentCommand("inspect", stdout)
 	c.StringVar(&c.messageID, "message-id", "", "check delivery of a prior send")
-	return c.run(args, 10*time.Second, func(ctx context.Context, ws *websocket.Conn) error {
+	return c.run(args, 10*time.Second, func(ctx context.Context, ws cliWS) error {
 		agent, err := c.snapshot(ctx, ws)
 		if err != nil {
 			return err
@@ -214,7 +212,7 @@ func runWait(args []string, stdout io.Writer) error {
 	c.StringVar(&c.messageID, "message-id", "", "wait for this submitted message")
 	turnID := c.String("turn-id", "", "wait for this turn instead of the latest")
 	ms := c.Int("timeout", 30000, "timeout in milliseconds")
-	return c.run(args, 24*time.Hour, func(ctx context.Context, ws *websocket.Conn) error {
+	return c.run(args, 24*time.Hour, func(ctx context.Context, ws cliWS) error {
 		if *ms <= 0 {
 			return errors.New("--timeout must be positive")
 		}
@@ -225,7 +223,7 @@ func runWait(args []string, stdout io.Writer) error {
 	})
 }
 
-func (c *agentCommand) wait(ctx context.Context, ws *websocket.Conn, turnID string, ms int) error {
+func (c *agentCommand) wait(ctx context.Context, ws cliWS, turnID string, ms int) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(ms)*time.Millisecond+5*time.Second)
 	defer cancel()
 	c.result["background"] = "unknown"
@@ -271,7 +269,7 @@ func runAgentSend(args []string, stdout io.Writer) error {
 	promptFile := c.String("prompt-file", "", "read the message from a file (or - for stdin)")
 	var images multiFlag
 	c.Var(&images, "image", "image file to attach (repeatable)")
-	return c.run(args, 24*time.Hour, func(ctx context.Context, ws *websocket.Conn) error {
+	return c.run(args, 24*time.Hour, func(ctx context.Context, ws cliWS) error {
 		if *ms <= 0 {
 			return errors.New("--timeout must be positive")
 		}

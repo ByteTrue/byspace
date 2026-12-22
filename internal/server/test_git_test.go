@@ -15,6 +15,9 @@ const (
 // package environment isolated the way CI is; shared test helpers opt in with
 // an explicit fixture identity when they need to create commits.
 func TestMain(m *testing.M) {
+	if os.Getenv("BYSPACE_TEST_FAKE_SSH") == "1" {
+		os.Exit(runFakeSSHHelper())
+	}
 	previousGlobal, hadGlobal := os.LookupEnv("GIT_CONFIG_GLOBAL")
 	previousNoSystem, hadNoSystem := os.LookupEnv("GIT_CONFIG_NOSYSTEM")
 	_ = os.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)

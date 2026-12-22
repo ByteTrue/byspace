@@ -62,6 +62,8 @@ export type DirectConnectionResolvedValue =
       relayEndpoint: string;
       useTls: boolean;
       daemonPublicKeyB64: string;
+      routeId?: string;
+      minimumSecurityMode?: "protected";
       password?: string;
       invite?: string;
     }

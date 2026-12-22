@@ -6,8 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"net"
-	"net/http"
 	"net/url"
 	"runtime"
 	"strings"
@@ -40,7 +38,7 @@ type hostLinkConnection struct {
 	registry       *connectedHosts
 	registrationID string
 	generation     uint64
-	conn           *websocket.Conn
+	conn           *hostLinkWire
 	info           hostLinkServerInfo
 
 	writeMu sync.Mutex
@@ -51,7 +49,7 @@ type hostLinkConnection struct {
 	routes  map[string]*hostLinkOutboundRoute
 }
 
-func newHostLinkConnection(reg *connectedHosts, registrationID string, generation uint64, conn *websocket.Conn, info hostLinkServerInfo) *hostLinkConnection {
+func newHostLinkConnection(reg *connectedHosts, registrationID string, generation uint64, conn *hostLinkWire, info hostLinkServerInfo) *hostLinkConnection {
 	return &hostLinkConnection{
 		registry: reg, registrationID: registrationID, generation: generation,
 		conn: conn, info: info,
@@ -220,7 +218,23 @@ func (r *connectedHosts) runLink(ctx context.Context, registrationID string, gen
 			delay := connectionRetryDelayMs(failures)
 			failures++
 			next := formatHostTime(time.Now().Add(delay))
-			r.setOfflineState(registrationID, generation, "host_offline", "Cannot reach host. Check the connection; retrying automatically.", &next)
+			code := attemptErr.code
+			message := attemptErr.message
+			if code == "" {
+				code = "host_offline"
+			}
+			if code == "ssh_authentication_failed" {
+				if message == "" {
+					message = "SSH authentication failed. Check the SSH configuration on this daemon."
+				}
+				if !strings.HasSuffix(message, "Retrying automatically.") {
+					message += " Retrying automatically."
+				}
+			} else if message == "" || message == "Cannot reach host" {
+				code = "host_offline"
+				message = "Cannot reach host. Check the connection; retrying automatically."
+			}
+			r.setOfflineState(registrationID, generation, code, message, &next)
 			if !r.waitRetry(ctx, delay) {
 				return
 			}
@@ -249,42 +263,16 @@ func (r *connectedHosts) dialAndAccept(ctx context.Context, registrationID strin
 	if err != nil {
 		return nil, &hostLinkAttemptError{code: "invalid_connection", message: "Invalid host connection", terminal: true}
 	}
-	var wsConn *websocket.Conn
-	func() {
-		dialCtx, cancel := context.WithTimeout(ctx, hostLinkConnectTimeout)
-		defer cancel()
-		switch target.kind {
-		case "socket":
-			wsConn, _, err = websocket.Dial(dialCtx, target.url, nil)
-		case "unix":
-			httpClient := &http.Client{
-				Transport: &http.Transport{
-					DialContext: func(dialCtx context.Context, _, _ string) (net.Conn, error) {
-						var dialer net.Dialer
-						return dialer.DialContext(dialCtx, "unix", target.socketPath)
-					},
-				},
-			}
-			wsConn, _, err = websocket.Dial(dialCtx, "ws://localhost/ws", &websocket.DialOptions{HTTPClient: httpClient})
-		case "relay":
-			wsConn, _, err = websocket.Dial(dialCtx, buildHostRelayURL(target), nil)
-		case "ssh", "pipe":
-			err = errHostUnsupported
-		default:
-			err = errHostUnsupported
-		}
-	}()
-	if err != nil {
-		if target.kind == "relay" {
-			return nil, &hostLinkAttemptError{code: "host_offline", message: "Cannot reach host"}
-		}
-		return nil, &hostLinkAttemptError{code: "host_offline", message: "Cannot reach host"}
+	dialCtx, dialCancel := context.WithTimeout(ctx, hostLinkConnectTimeout)
+	wire, attemptErr := openHostLinkWire(dialCtx, ctx, target)
+	dialCancel()
+	if attemptErr != nil {
+		return nil, attemptErr
 	}
-	wsConn.SetReadLimit(hostLinkAcceptMaxBytes)
 	accepted := false
 	defer func() {
-		if !accepted && wsConn != nil {
-			_ = wsConn.Close(websocket.StatusNormalClosure, "Handshake failed")
+		if !accepted && wire != nil {
+			_ = wire.Close(websocket.StatusNormalClosure, "Handshake failed")
 		}
 	}()
 
@@ -309,7 +297,7 @@ func (r *connectedHosts) dialAndAccept(ctx context.Context, registrationID strin
 	}
 	writeCtx, writeCancel := context.WithTimeout(ctx, hostLinkConnectTimeout)
 	writeRaw, _ := json.Marshal(hello)
-	writeErr := wsConn.Write(writeCtx, websocket.MessageText, writeRaw)
+	writeErr := wire.Write(writeCtx, websocket.MessageText, writeRaw)
 	writeCancel()
 	if writeErr != nil {
 		return nil, &hostLinkAttemptError{code: "host_offline", message: "Cannot reach host"}
@@ -318,7 +306,7 @@ func (r *connectedHosts) dialAndAccept(ctx context.Context, registrationID strin
 	readCtx, readCancel := context.WithTimeout(ctx, hostLinkConnectTimeout)
 	defer readCancel()
 	for {
-		messageType, raw, readErr := wsConn.Read(readCtx)
+		messageType, raw, readErr := wire.Read(readCtx)
 		if readErr != nil {
 			return nil, &hostLinkAttemptError{code: "host_offline", message: "Cannot reach host"}
 		}
@@ -331,7 +319,7 @@ func (r *connectedHosts) dialAndAccept(ctx context.Context, registrationID strin
 		}
 		switch envelope["type"] {
 		case "ping":
-			_ = (&hostLinkConnection{conn: wsConn}).writeJSON(ctx, map[string]any{"type": "pong"})
+			_ = (&hostLinkConnection{conn: wire}).writeJSON(ctx, map[string]any{"type": "pong"})
 		case "hello.rejected":
 			reason, _ := envelope["reason"].(string)
 			message := "Host rejected the credentials. Replace the connection credentials."
@@ -355,7 +343,7 @@ func (r *connectedHosts) dialAndAccept(ctx context.Context, registrationID strin
 			if stateErr := r.handleServerInfo(registrationID, generation, info); stateErr != nil {
 				return nil, stateErr
 			}
-			conn := newHostLinkConnection(r, registrationID, generation, wsConn, info)
+			conn := newHostLinkConnection(r, registrationID, generation, wire, info)
 			if !r.registerLiveConn(registrationID, generation, conn) {
 				return nil, &hostLinkAttemptError{code: "host_offline", message: "Host registration changed", terminal: true}
 			}
@@ -410,7 +398,11 @@ func buildHostRelayURL(target *hostTarget) string {
 		scheme = "wss"
 	}
 	query := url.Values{}
-	query.Set("serverId", target.relay.ServerID)
+	serverID := target.relay.ServerID
+	if target.relay.RouteID != "" {
+		serverID = target.relay.RouteID
+	}
+	query.Set("serverId", serverID)
 	query.Set("role", "client")
 	query.Set("v", "2")
 	return scheme + "://" + target.relay.Endpoint + "/ws?" + query.Encode()

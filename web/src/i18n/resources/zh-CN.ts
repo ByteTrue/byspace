@@ -3016,6 +3016,8 @@ export const zhCN: TranslationResources = {
         timeout: "超时",
         unavailable: "不可用",
         standby: "备用",
+        unsupported: "不支持",
+        remoteSshUnsupported: "Web 应用不支持远程 SSH。请移除此连接并使用其他方式添加 Host。",
       },
       pairDevices: {
         rowTitle: "配对设备",

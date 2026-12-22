@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/coder/websocket"
-
 	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/selfupdate"
@@ -96,7 +94,7 @@ func runUpdateCmd(version string, args []string, stdout io.Writer) error {
 // reportExecutableMismatch says so when the executable this CLI runs from is not the one the
 // daemon updates, and prints both paths and versions: only the daemon's executable is replaced,
 // and there is no second update path for this one.
-func reportExecutableMismatch(ctx context.Context, ws *websocket.Conn, cliVersion, daemonVersion string, stdout io.Writer) {
+func reportExecutableMismatch(ctx context.Context, ws cliWS, cliVersion, daemonVersion string, stdout io.Writer) {
 	if err := sendSessionReq(ctx, ws, map[string]any{
 		"type":      "daemon.get_status.request",
 		"requestId": "cli_update_status",
@@ -242,7 +240,7 @@ func decodeUpdateAnswer(payload map[string]any) (updateAnswer, error) {
 
 // readUpdateAnswer reads frames until the update response arrives, rendering the progress the
 // daemon reports on the way.
-func readUpdateAnswer(ctx context.Context, ws *websocket.Conn, responseType string, printer *updateProgressPrinter) (map[string]any, error) {
+func readUpdateAnswer(ctx context.Context, ws cliWS, responseType string, printer *updateProgressPrinter) (map[string]any, error) {
 	for {
 		_, data, err := ws.Read(ctx)
 		if err != nil {

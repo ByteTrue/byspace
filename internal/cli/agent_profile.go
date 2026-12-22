@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/server"
-	"github.com/coder/websocket"
 )
 
 // A repeated selection must not silently replace an earlier one, including --profile.
@@ -30,7 +29,7 @@ func launchFlag(fs *flag.FlagSet, name, usage string) *string {
 	return &value
 }
 
-func loadAgentProfiles(ctx context.Context, ws *websocket.Conn, target string) ([]server.AgentProfileSummary, error) {
+func loadAgentProfiles(ctx context.Context, ws cliWS, target string) ([]server.AgentProfileSummary, error) {
 	if err := sendSessionReq(ctx, ws, map[string]any{"type": "agent.profile.list.request", "requestId": "cli_agent_profiles", "target": target}); err != nil {
 		return nil, err
 	}

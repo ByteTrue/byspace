@@ -8,6 +8,8 @@ export function offerApprovalKey(offer: ConnectionOffer): string {
     offer.daemonPublicKeyB64,
     offer.relay.endpoint,
     offer.relay.useTls ?? false,
+    offer.v === 3 ? offer.relay.routeId : null,
+    offer.minimumSecurityMode ?? null,
   ]);
 }
 
