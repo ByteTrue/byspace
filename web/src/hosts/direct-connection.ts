@@ -469,6 +469,10 @@ function tryResolveStructuredUri(
         relayEndpoint: parsedRelay.offer.relay.endpoint,
         useTls: Boolean(parsedRelay.offer.relay.useTls),
         daemonPublicKeyB64: parsedRelay.offer.daemonPublicKeyB64,
+        ...(parsedRelay.offer.v === 3 ? { routeId: parsedRelay.offer.relay.routeId } : {}),
+        ...(parsedRelay.offer.minimumSecurityMode
+          ? { minimumSecurityMode: parsedRelay.offer.minimumSecurityMode }
+          : {}),
         ...(password ? { password } : {}),
         ...(parsedRelay.offer.invite ? { invite: parsedRelay.offer.invite } : {}),
       },
