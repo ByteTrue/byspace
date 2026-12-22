@@ -110,6 +110,27 @@ it("secondary host options cannot re-enable release checks or automatic updates"
   }
 });
 
+it("dedicated update fixtures enable only the local download path", async () => {
+  const home = await mkdtemp(path.join(tmpdir(), "byspace-local-update-download-"));
+  try {
+    await writeIsolatedDaemonConfig(home, {
+      allowDaemonUpdateDownload: true,
+      daemonConfig: {
+        update: { autoCheck: true, autoDownload: false, idleAutoRestart: true },
+      },
+    });
+    expect(JSON.parse(await readFile(path.join(home, "config.json"), "utf8"))).toEqual({
+      version: 1,
+      daemon: {
+        providerUpdateChecks: false,
+        update: { autoCheck: false, autoDownload: true, idleAutoRestart: false },
+      },
+    });
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 it("relay configuration preserves ordinary worker isolation and explicit fixtures", async () => {
   const home = await mkdtemp(path.join(tmpdir(), "byspace-worker-config-"));
   try {

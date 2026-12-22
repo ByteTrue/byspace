@@ -46,6 +46,12 @@ export interface IsolatedHostDaemonOptions {
    * which only existed because the daemon used to ship as an npm package.
    */
   daemonBinary?: string;
+  /**
+   * Dedicated daemon-update fixtures point BYSPACE_UPDATE_FEED at a test-local release host and
+   * need the update door to actually attempt a download. Only the download path is enabled: the
+   * periodic check and idle restart stay off so every other isolated host remains offline.
+   */
+  allowDaemonUpdateDownload?: boolean;
 }
 
 export async function writeIsolatedDaemonConfig(
@@ -79,7 +85,11 @@ export async function writeIsolatedDaemonConfig(
       ...options.daemonConfig,
       // Options must not re-enable release feeds, including for real-provider fixtures.
       providerUpdateChecks: false,
-      update: { autoCheck: false, autoDownload: false, idleAutoRestart: false },
+      update: {
+        autoCheck: false,
+        autoDownload: options.allowDaemonUpdateDownload === true,
+        idleAutoRestart: false,
+      },
     },
   });
 }
