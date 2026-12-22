@@ -98,7 +98,9 @@ func (s *fakeChiefCommandSession) GetState(context.Context) (*sdk.SessionState, 
 
 func newChiefCommandFixture(t *testing.T) (*chiefBridge, *fakeChiefCommandSession, *chief.TelegramMessage, *fakeChiefCommandPlatform) {
 	t.Helper()
-	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test"}))
+	home := t.TempDir()
+	configureStubFactoryProvider(t, home, "pi", "")
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: home, Version: "test", SkipProviderCatalogWarmup: true}))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -120,7 +120,7 @@ func request(t *testing.T, fields map[string]any) json.RawMessage {
 // Opening the history of a collected Pi agent answers from the session file on disk. The runtime
 // stays closed and no provider process is started.
 func TestFetchAgentTimelineReadsPersistedHistoryWithoutStartingAProvider(t *testing.T) {
-	srv := newIsolatedTestServer(t, t.TempDir())
+	srv := newStubFactoryTestServer(t, "pi", "")
 	forbidProviderLaunch(t, srv)
 	rec := storedAgent(t, srv, "agent_collected", "pi", writePersistedPiSession(t))
 
@@ -157,7 +157,7 @@ func TestFetchAgentTimelineReadsPersistedHistoryWithoutStartingAProvider(t *test
 // A provider whose history only its own process can read has nothing to answer with while the
 // runtime is collected: the response is an empty window, not an error.
 func TestFetchAgentTimelineWithoutAReadableSessionFileReturnsAnEmptyWindow(t *testing.T) {
-	srv := newIsolatedTestServer(t, t.TempDir())
+	srv := newStubFactoryTestServer(t, "codex", "")
 	forbidProviderLaunch(t, srv)
 	rec := storedAgent(t, srv, "agent_codex", "codex", writePersistedPiSession(t))
 
@@ -184,7 +184,7 @@ func TestFetchAgentTimelineWithoutAReadableSessionFileReturnsAnEmptyWindow(t *te
 // An agent that cannot be resumed keeps saying why: unknown and archived agents report an error
 // with no snapshot, exactly as they did when a fetch loaded them.
 func TestFetchAgentTimelineKeepsReportingAgentsThatCannotBeResumed(t *testing.T) {
-	srv := newIsolatedTestServer(t, t.TempDir())
+	srv := newStubFactoryTestServer(t, "pi", "")
 	forbidProviderLaunch(t, srv)
 	archived := storedAgent(t, srv, "agent_archived", "pi", writePersistedPiSession(t))
 	stamp := "2026-01-02T00:00:00Z"
@@ -212,7 +212,7 @@ func TestFetchAgentTimelineKeepsReportingAgentsThatCannotBeResumed(t *testing.T)
 // A collection that is closing the runtime holds a gate. The read waits for the release and then
 // answers from disk instead of resurrecting the runtime that was on its way out.
 func TestFetchAgentTimelineWaitsForACollectionInFlightAndNeverResumes(t *testing.T) {
-	srv := newIsolatedTestServer(t, t.TempDir())
+	srv := newStubFactoryTestServer(t, "pi", "")
 	forbidProviderLaunch(t, srv)
 	rec := storedAgent(t, srv, "agent_collecting", "pi", writePersistedPiSession(t))
 
@@ -255,7 +255,7 @@ func TestFetchAgentTimelineWaitsForACollectionInFlightAndNeverResumes(t *testing
 // The composer's command list is a read: a collected agent answers with no provider commands
 // rather than launching its provider to ask.
 func TestListCommandsDoesNotResumeACollectedRuntime(t *testing.T) {
-	srv := newIsolatedTestServer(t, t.TempDir())
+	srv := newStubFactoryTestServer(t, "pi", "")
 	forbidProviderLaunch(t, srv)
 	rec := storedAgent(t, srv, "agent_collected", "pi", writePersistedPiSession(t))
 
@@ -273,7 +273,7 @@ func TestListCommandsDoesNotResumeACollectedRuntime(t *testing.T) {
 }
 
 func TestProviderSubagentsListDoesNotResumeACollectedRuntime(t *testing.T) {
-	srv := newIsolatedTestServer(t, t.TempDir())
+	srv := newStubFactoryTestServer(t, "pi", "")
 	forbidProviderLaunch(t, srv)
 	rec := storedAgent(t, srv, "agent_collected", "pi", writePersistedPiSession(t))
 
@@ -296,7 +296,7 @@ func TestProviderSubagentsListDoesNotResumeACollectedRuntime(t *testing.T) {
 }
 
 func TestProviderSubagentTimelineDoesNotResumeACollectedRuntime(t *testing.T) {
-	srv := newIsolatedTestServer(t, t.TempDir())
+	srv := newStubFactoryTestServer(t, "pi", "")
 	forbidProviderLaunch(t, srv)
 	rec := storedAgent(t, srv, "agent_collected", "pi", writePersistedPiSession(t))
 
@@ -319,7 +319,7 @@ func TestProviderSubagentTimelineDoesNotResumeACollectedRuntime(t *testing.T) {
 }
 
 func TestListTimelinePromptsDoesNotResumeACollectedRuntime(t *testing.T) {
-	srv := newIsolatedTestServer(t, t.TempDir())
+	srv := newStubFactoryTestServers(t, "pi", "codex")
 	forbidProviderLaunch(t, srv)
 	rec := storedAgent(t, srv, "agent_collected", "pi", writePersistedPiSession(t))
 	other := storedAgent(t, srv, "agent_codex", "codex", writePersistedPiSession(t))
@@ -355,7 +355,7 @@ func TestListTimelinePromptsDoesNotResumeACollectedRuntime(t *testing.T) {
 }
 
 func TestForkContextDoesNotResumeACollectedRuntime(t *testing.T) {
-	srv := newIsolatedTestServer(t, t.TempDir())
+	srv := newStubFactoryTestServers(t, "pi", "codex")
 	forbidProviderLaunch(t, srv)
 	rec := storedAgent(t, srv, "agent_collected", "pi", writePersistedPiSession(t))
 	other := storedAgent(t, srv, "agent_codex", "codex", writePersistedPiSession(t))
@@ -391,7 +391,9 @@ func TestForkContextDoesNotResumeACollectedRuntime(t *testing.T) {
 // Leaving a collected Chief session archives what its session file still holds, without waking the
 // provider to read the transcript.
 func TestChiefBackgroundArchiveDoesNotResumeACollectedRuntime(t *testing.T) {
-	srv := newTestServer(t, t.TempDir())
+	home := t.TempDir()
+	configureStubFactoryProvider(t, home, "pi", "")
+	srv := newTestServer(t, home)
 	forbidProviderLaunch(t, srv)
 	bridge := newChiefBridge(srv)
 	srv.chief = bridge
@@ -493,7 +495,7 @@ func resumeProvider(t *testing.T, srv *Server) *int {
 // An agent without a runtime because the daemon never opened it is not a collected agent: its
 // provider may be the only place its history exists, so opening its history still loads it.
 func TestFetchAgentTimelineResumesAnAgentThatWasNotCollected(t *testing.T) {
-	srv := newIsolatedTestServer(t, t.TempDir())
+	srv := newStubFactoryTestServer(t, "codex", "")
 	launches := resumeProvider(t, srv)
 	rec := coldAgent(t, srv, "agent_cold", "codex")
 
@@ -517,7 +519,7 @@ func TestFetchAgentTimelineResumesAnAgentThatWasNotCollected(t *testing.T) {
 }
 
 func TestListCommandsResumesAnAgentThatWasNotCollected(t *testing.T) {
-	srv := newIsolatedTestServer(t, t.TempDir())
+	srv := newStubFactoryTestServer(t, "codex", "")
 	launches := resumeProvider(t, srv)
 	rec := coldAgent(t, srv, "agent_cold", "codex")
 
@@ -534,7 +536,7 @@ func TestListCommandsResumesAnAgentThatWasNotCollected(t *testing.T) {
 }
 
 func TestProviderSubagentsListResumesAnAgentThatWasNotCollected(t *testing.T) {
-	srv := newIsolatedTestServer(t, t.TempDir())
+	srv := newStubFactoryTestServer(t, "codex", "")
 	launches := resumeProvider(t, srv)
 	rec := coldAgent(t, srv, "agent_cold", "codex")
 
@@ -551,7 +553,7 @@ func TestProviderSubagentsListResumesAnAgentThatWasNotCollected(t *testing.T) {
 }
 
 func TestForkContextResumesAnAgentThatWasNotCollected(t *testing.T) {
-	srv := newIsolatedTestServer(t, t.TempDir())
+	srv := newStubFactoryTestServer(t, "codex", "")
 	launches := resumeProvider(t, srv)
 	rec := coldAgent(t, srv, "agent_cold", "codex")
 
@@ -571,7 +573,9 @@ func TestForkContextResumesAnAgentThatWasNotCollected(t *testing.T) {
 }
 
 func TestChiefBackgroundArchiveResumesASessionThatWasNotCollected(t *testing.T) {
-	srv := newTestServer(t, t.TempDir())
+	home := t.TempDir()
+	configureStubFactoryProvider(t, home, "pi", "")
+	srv := newTestServer(t, home)
 	launches := resumeProvider(t, srv)
 	bridge := newChiefBridge(srv)
 	srv.chief = bridge

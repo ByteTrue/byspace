@@ -23,7 +23,7 @@ func (*rejectedMuseControlSession) SetMode(context.Context, string) error {
 }
 
 func TestMuseRejectedControlDoesNotPersistTheDraft(t *testing.T) {
-	srv := newIsolatedTestServer(t, t.TempDir())
+	srv := newStubFactoryTestServer(t, "muse", "")
 	rec := coldAgent(t, srv, "agent_muse_controls", "muse")
 	oldModel := "meta/old"
 	rec.Config = &store.AgentConfig{Model: &oldModel}

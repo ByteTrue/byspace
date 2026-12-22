@@ -44,7 +44,12 @@ func TestFetchRecentProviderSessionsDiscoversDerivedOMPProvider(t *testing.T) {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	srv := newTunnelTestServer(t, false)
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := []string{executable, "-test.run=^TestStubFactoryPeer$", "--", "stub-factory", " argument with spaces "}
+	srv := newConfiguredFactoryTestServer(t, "omp", command, map[string]any{"BYSPACE_STUB_FACTORY_PEER": "1", "OMP_HOME": ompHome})
 	srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{"derived-omp": map[string]any{"extends": "omp"}}})
 	req, _ := json.Marshal(map[string]any{"type": "fetch_recent_provider_sessions_request", "requestId": "omp-discovery", "providers": []string{"derived-omp"}, "cwd": cwd})
 	sink := &recordingSink{}
@@ -71,7 +76,7 @@ func TestFetchRecentProviderSessionsDiscoversDerivedOMPProvider(t *testing.T) {
 func TestImportOMPProviderRestoresNativeHistoryForDerivedID(t *testing.T) {
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	cwd := t.TempDir()
-	srv := newTunnelTestServer(t, false)
+	srv := newStubFactoryTestServer(t, "omp", "")
 	srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{"derived-omp": map[string]any{"extends": "omp"}}})
 	session := &ompImportHistoryStub{idleStubSession: &idleStubSession{}}
 	srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
@@ -98,7 +103,7 @@ func TestImportOMPProviderRestoresNativeHistoryForDerivedID(t *testing.T) {
 
 func TestRestoreDerivedOMPProviderLoadsNativeHistory(t *testing.T) {
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
-	srv := newTunnelTestServer(t, false)
+	srv := newStubFactoryTestServer(t, "omp", "")
 	srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{"derived-omp": map[string]any{"extends": "omp"}}})
 	cwd := t.TempDir()
 	if err := srv.store.UpsertAgent(store.AgentRecord{ID: "agt_omp_restore", Provider: "derived-omp", Cwd: cwd, LastStatus: "idle", Persistence: &store.AgentPersistenceHandle{Provider: "derived-omp", SessionID: "native-session", NativeHandle: "native-session"}}); err != nil {
