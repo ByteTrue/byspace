@@ -179,3 +179,17 @@ func TestConfiguredOptionsLayersAndOwnership(t *testing.T) {
 		t.Fatal("agent preferences mutated")
 	}
 }
+
+func TestFeaturesWithValuesPreservesAbsentAndExplicitEmptyInventories(t *testing.T) {
+	if got := FeaturesWithValues(nil, map[string]any{"fast_mode": true}); got != nil {
+		t.Fatalf("absent inventory became %#v", got)
+	}
+	if got := FeaturesWithValues([]FeatureDefinition{}, map[string]any{"fast_mode": true}); got == nil || len(got) != 0 {
+		t.Fatalf("explicit empty inventory became %#v", got)
+	}
+	input := []FeatureDefinition{{ID: "fast_mode", Label: "Fast", Kind: "toggle", DefaultValue: false}}
+	got := FeaturesWithValues(input, map[string]any{"fast_mode": true})
+	if len(got) != 1 || got[0].DefaultValue != true || input[0].DefaultValue != false {
+		t.Fatalf("feature overlay mutated input or lost value: got=%#v input=%#v", got, input)
+	}
+}

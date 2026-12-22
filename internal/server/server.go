@@ -1805,13 +1805,19 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			values := providers.EffectiveProviderFeatureValues(spec, options, featureValuesOfDraft(req.DraftConfig), draftMap(req.DraftConfig, "providerOptions"))
 			features = providers.FeaturesWithValues(features, values)
 		}
-		_ = sendSessionMsg(ctx, sink, "list_provider_features_response", map[string]any{
+		payload := map[string]any{
 			"requestId": base.RequestID,
 			"provider":  prov,
-			"features":  features,
 			"error":     featureError,
 			"fetchedAt": now,
-		})
+		}
+		// features is optional (not nullable) in ListProviderFeaturesResponseMessageSchema:
+		// emitting null fails validation, so omit it when the provider has no inventory,
+		// including option-rejection errors, while preserving an explicit empty array.
+		if features != nil {
+			payload["features"] = features
+		}
+		_ = sendSessionMsg(ctx, sink, "list_provider_features_response", payload)
 
 	case "file_explorer_request":
 		s.handleFileExplorer(ctx, sink, raw)
@@ -4862,13 +4868,19 @@ func (s *Server) agentModeDefinitions(rec store.AgentRecord, observed []provider
 		if session, ok := mp.session.(interface {
 			ModeDefinitions() []providers.ModeDefinition
 		}); ok {
-			return session.ModeDefinitions()
+			if modes := session.ModeDefinitions(); modes != nil {
+				return modes
+			}
 		}
 	}
 	if observed != nil {
 		return observed
 	}
-	return providers.ResolveProviderSpecWithConfig(rec.Provider, s.providerConfigFor(rec.Provider)).Modes
+	modes := providers.ResolveProviderSpecWithConfig(rec.Provider, s.providerConfigFor(rec.Provider)).Modes
+	if modes == nil {
+		return []providers.ModeDefinition{}
+	}
+	return modes
 }
 
 func (s *Server) agentFeatureDefinitions(rec store.AgentRecord) []providers.FeatureDefinition {
@@ -4913,7 +4925,9 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 	if mp, ok := s.agents[rec.ID]; ok && mp.session != nil {
 		session = mp.session
 		status = resolveAgentStatus(rec.LastStatus, mp.session.Status())
-		pendingPerms = mp.session.PendingPermissions()
+		if pending := mp.session.PendingPermissions(); pending != nil {
+			pendingPerms = pending
+		}
 		if tid, startedAt := mp.session.ActiveTurn(); tid != "" && status == "running" {
 			var sa any
 			if startedAt != "" {
@@ -4948,6 +4962,7 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 	if availableModes == nil {
 		availableModes = []providers.ModeDefinition{}
 	}
+	features := s.agentFeatureDefinitions(rec)
 
 	payload := map[string]any{
 		"id":               rec.ID,
@@ -4993,7 +5008,6 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 		},
 		"currentModeId":      modeID,
 		"availableModes":     s.agentModeDefinitions(rec, availableModes),
-		"features":           s.agentFeatureDefinitions(rec),
 		"pendingPermissions": pendingPerms,
 		"persistence":        rec.Persistence,
 		"title":              rec.Title,
@@ -5010,9 +5024,12 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 			"sessionId": handoffPersistenceID(rec),
 		}
 	}
-	// runtimeInfo and lastError are optional, not nullable, in AgentSnapshotPayloadSchema:
-	// emitting null fails the whole response, so they are added only when they carry a value.
-	// Optional, not nullable: sending null fails the schema, so the key is omitted when unset.
+	// features, runtimeInfo and lastError are optional, not nullable, in
+	// AgentSnapshotPayloadSchema: emitting null fails the whole response, so they are added
+	// only when they carry a value. Explicit empty feature inventories remain [].
+	if features != nil {
+		payload["features"] = features
+	}
 	if options := providerOptionsOf(rec); options != nil {
 		payload["providerOptions"] = options
 	}

@@ -271,7 +271,11 @@ func normalizeModelSelectors(options map[string]any) map[string]any {
 // FeaturesWithValues overlays the effective view without changing shared spec definitions.
 // Null resets to the control's native default; omission leaves configured defaults in place.
 func FeaturesWithValues(features []FeatureDefinition, values map[string]any) []FeatureDefinition {
-	result := append([]FeatureDefinition(nil), features...)
+	if features == nil {
+		return nil
+	}
+	result := make([]FeatureDefinition, len(features))
+	copy(result, features)
 	for i := range result {
 		if value, present := values[result[i].ID]; present && value != nil {
 			if result[i].ID == "service_tier" {
