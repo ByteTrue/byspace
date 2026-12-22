@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -36,9 +37,19 @@ func newMCPStreamableHandler(r *mcpServerRuntime) *mcp.StreamableHTTPHandler {
 	})
 }
 
+type mcpCapturedMessage struct {
+	MessageType string
+	Payload     map[string]any
+}
+
 type mcpCaptureSink struct {
 	mu       sync.Mutex
-	messages []map[string]any
+	messages []mcpCapturedMessage
+	notify   chan struct{}
+}
+
+func newMCPCaptureSink() *mcpCaptureSink {
+	return &mcpCaptureSink{notify: make(chan struct{}, 1)}
 }
 
 func (s *mcpCaptureSink) SendText(_ context.Context, text string) error {
@@ -49,10 +60,23 @@ func (s *mcpCaptureSink) SendText(_ context.Context, text string) error {
 	if err := json.Unmarshal([]byte(text), &envelope); err != nil {
 		return nil
 	}
-	if envelope.Type == "session" && envelope.Message != nil {
-		s.mu.Lock()
-		s.messages = append(s.messages, envelope.Message)
-		s.mu.Unlock()
+	if envelope.Type != "session" || envelope.Message == nil {
+		return nil
+	}
+	messageType, _ := envelope.Message["type"].(string)
+	if messageType == "" {
+		return nil
+	}
+	payload, _ := envelope.Message["payload"].(map[string]any)
+	if payload == nil {
+		payload = map[string]any{}
+	}
+	s.mu.Lock()
+	s.messages = append(s.messages, mcpCapturedMessage{MessageType: messageType, Payload: payload})
+	s.mu.Unlock()
+	select {
+	case s.notify <- struct{}{}:
+	default:
 	}
 	return nil
 }
@@ -60,36 +84,117 @@ func (s *mcpCaptureSink) SendText(_ context.Context, text string) error {
 func (s *mcpCaptureSink) SendBinary(context.Context, []byte) error { return nil }
 func (s *mcpCaptureSink) Close(websocket.StatusCode, string) error { return nil }
 
-func (s *mcpCaptureSink) resultForRequest(requestID string) (map[string]any, error) {
+func (s *mcpCaptureSink) snapshot() []mcpCapturedMessage {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	out := make([]mcpCapturedMessage, len(s.messages))
+	copy(out, s.messages)
+	return out
+}
+
+func mcpPayloadError(payload map[string]any) string {
+	if payload == nil {
+		return ""
+	}
+	value, exists := payload["error"]
+	if !exists || value == nil {
+		return ""
+	}
+	switch typed := value.(type) {
+	case string:
+		if strings.TrimSpace(typed) == "" {
+			return "MCP tool request failed"
+		}
+		return strings.TrimSpace(typed)
+	case map[string]any:
+		if message, ok := typed["message"].(string); ok && strings.TrimSpace(message) != "" {
+			return strings.TrimSpace(message)
+		}
+		if encoded, err := json.Marshal(typed); err == nil && string(encoded) != "{}" && string(encoded) != "null" {
+			return string(encoded)
+		}
+		return ""
+	case error:
+		return typed.Error()
+	case bool:
+		if typed {
+			return "MCP tool request failed"
+		}
+		return ""
+	}
+	return fmt.Sprint(value)
+}
+
+func mcpMessageRequestID(payload map[string]any) string {
+	id, _ := payload["requestId"].(string)
+	return id
+}
+
+func mcpErrorForMessage(message mcpCapturedMessage, requestID, requestType string) (bool, error) {
+	payload := message.Payload
+	sameRequest := requestID != "" && mcpMessageRequestID(payload) == requestID
+	switch message.MessageType {
+	case "rpc_error":
+		if !sameRequest {
+			if reqType, _ := payload["requestType"].(string); reqType != requestType || mcpMessageRequestID(payload) != "" {
+				return false, nil
+			}
+		}
+		text := mcpPayloadError(payload)
+		if text == "" {
+			text = "MCP tool request failed"
+		}
+		return true, errors.New(text)
+	case "status":
+		if !sameRequest {
+			return false, nil
+		}
+		status, _ := payload["status"].(string)
+		text := mcpPayloadError(payload)
+		if text != "" {
+			return true, errors.New(text)
+		}
+		if status == "error" || strings.HasSuffix(status, "failed") {
+			return true, errors.New("MCP tool request failed")
+		}
+	}
+	return false, nil
+}
+
+func mcpMessageIsSuccess(message mcpCapturedMessage, requestID string, matcher func(string, map[string]any) bool) (bool, bool, error) {
+	payload := message.Payload
+	sameRequest := requestID != "" && mcpMessageRequestID(payload) == requestID
+	if !sameRequest && (matcher == nil || !matcher(message.MessageType, payload)) {
+		return false, false, nil
+	}
+	if message.MessageType == "rpc_error" {
+		return false, false, nil
+	}
+	if text := mcpPayloadError(payload); text != "" {
+		return true, true, errors.New(text)
+	}
+	return true, true, nil
+}
+
+func (s *mcpCaptureSink) resultForRequest(requestID string) (map[string]any, error) {
+	return s.resultForRequestWith(requestID, "", nil)
+}
+
+func (s *mcpCaptureSink) resultForRequestWith(requestID, requestType string, matcher func(string, map[string]any) bool) (map[string]any, error) {
+	messages := s.snapshot()
 	var last map[string]any
-	for _, message := range s.messages {
-		payload, _ := message["payload"].(map[string]any)
-		if payload == nil {
-			continue
+	for _, message := range messages {
+		if matched, err := mcpErrorForMessage(message, requestID, requestType); matched {
+			return nil, err
 		}
-		if payload["requestId"] != requestID {
-			continue
-		}
-		messageType, _ := message["type"].(string)
-		if messageType == "rpc_error" {
-			messageText, _ := payload["error"].(string)
-			if messageText == "" {
-				messageText = "MCP tool request failed"
+		if matched, isSuccess, err := mcpMessageIsSuccess(message, requestID, matcher); matched {
+			if err != nil {
+				return nil, err
 			}
-			return nil, errors.New(messageText)
-		}
-		if messageType == "status" {
-			if status, _ := payload["status"].(string); strings.HasSuffix(status, "failed") || status == "error" {
-				messageText, _ := payload["error"].(string)
-				if messageText == "" {
-					messageText = "MCP tool request failed"
-				}
-				return nil, errors.New(messageText)
+			if isSuccess {
+				last = message.Payload
 			}
 		}
-		last = payload
 	}
 	if last == nil {
 		return nil, errors.New("MCP tool request did not receive a response")
@@ -97,7 +202,39 @@ func (s *mcpCaptureSink) resultForRequest(requestID string) (map[string]any, err
 	return last, nil
 }
 
+type mcpRPCOptions struct {
+	matcher    func(string, map[string]any) bool
+	noResponse bool
+	async      bool
+}
+
+func mcpMessageExpectsNoResponse(messageType string) bool {
+	switch messageType {
+	case "terminal_input", "agent_permission_response":
+		return true
+	}
+	return false
+}
+
+func mcpMessageIsAsync(messageType string) bool {
+	switch messageType {
+	case "archive_workspace_request", "byspace_worktree_archive_request":
+		return true
+	}
+	return false
+}
+
 func (r *mcpServerRuntime) invokeRPC(ctx context.Context, permissions []string, messageType string, input map[string]any, transform func(map[string]any)) (map[string]any, error) {
+	return r.invokeRPCWithOptions(ctx, permissions, messageType, input, transform, mcpRPCOptions{})
+}
+
+func (r *mcpServerRuntime) invokeRPCWithOptions(ctx context.Context, permissions []string, messageType string, input map[string]any, transform func(map[string]any), options mcpRPCOptions) (map[string]any, error) {
+	if options.noResponse == false {
+		options.noResponse = mcpMessageExpectsNoResponse(messageType)
+	}
+	if options.async == false {
+		options.async = mcpMessageIsAsync(messageType)
+	}
 	requestID := "mcp_" + randomHex(8)
 	if input == nil {
 		input = map[string]any{}
@@ -115,7 +252,7 @@ func (r *mcpServerRuntime) invokeRPC(ctx context.Context, permissions []string, 
 	if err != nil {
 		return nil, err
 	}
-	sink := &mcpCaptureSink{}
+	sink := newMCPCaptureSink()
 	s := r.s
 	s.mu.Lock()
 	if s.sinkPermissions == nil {
@@ -124,31 +261,92 @@ func (r *mcpServerRuntime) invokeRPC(ctx context.Context, permissions []string, 
 	if s.sinkAuthMethods == nil {
 		s.sinkAuthMethods = map[frameSink]string{}
 	}
+	if s.mcpCaptureSinks == nil {
+		s.mcpCaptureSinks = map[frameSink]struct{}{}
+	}
 	s.sinkPermissions[sink] = append([]string(nil), permissions...)
 	s.sinkAuthMethods[sink] = "mcp"
+	s.mcpCaptureSinks[sink] = struct{}{}
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
 		delete(s.sinkPermissions, sink)
 		delete(s.sinkAuthMethods, sink)
+		delete(s.mcpCaptureSinks, sink)
 		s.mu.Unlock()
 	}()
-	s.handleSessionMessage(ctx, sink, json.RawMessage(raw))
-	return sink.resultForRequest(requestID)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer func() { _ = recover() }()
+		s.handleSessionMessage(ctx, sink, json.RawMessage(raw))
+	}()
+
+	check := func() (map[string]any, bool, error) {
+		messages := sink.snapshot()
+		for _, captured := range messages {
+			if matched, err := mcpErrorForMessage(captured, requestID, messageType); matched {
+				return nil, true, err
+			}
+			if matched, _, err := mcpMessageIsSuccess(captured, requestID, options.matcher); matched {
+				if err != nil {
+					return nil, true, err
+				}
+				return captured.Payload, true, nil
+			}
+		}
+		return nil, false, nil
+	}
+
+	doneCh := done
+	for {
+		// Drain and inspect messages before waiting so a synchronous handler's reply is never
+		// missed between the goroutine finishing and the select racing on done.
+		if payload, decided, err := check(); decided {
+			if err != nil {
+				return nil, err
+			}
+			return payload, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("MCP tool request did not receive a response: %w", ctx.Err())
+		case <-sink.notify:
+		case <-doneCh:
+			doneCh = nil
+			if payload, decided, err := check(); decided {
+				if err != nil {
+					return nil, err
+				}
+				return payload, nil
+			}
+			if options.noResponse {
+				return map[string]any{}, nil
+			}
+			if !options.async {
+				// A synchronous handler that sends no reply produced no result at all.
+				return nil, errors.New("MCP tool request did not receive a response")
+			}
+		}
+	}
 }
 
 type mcpToolDefinition struct {
-	name        string
-	title       string
-	description string
-	permission  string
-	readOnly    bool
-	operation   string
-	inputSchema string
-	transform   func(map[string]any)
+	name         string
+	title        string
+	description  string
+	permission   string
+	readOnly     bool
+	operation    string
+	inputSchema  string
+	outputSchema string
+	transform    func(map[string]any)
 }
 
 const mcpGenericInputSchema = `{"type":"object","additionalProperties":true}`
+
+const mcpNoInputSchema = `{"type":"object","properties":{},"additionalProperties":false}`
 
 func mcpToolDefs() []mcpToolDefinition {
 	generic := func(name, title, description, permission, operation string, readOnly bool) mcpToolDefinition {
@@ -157,25 +355,31 @@ func mcpToolDefs() []mcpToolDefinition {
 			readOnly: readOnly, operation: operation, inputSchema: mcpGenericInputSchema,
 		}
 	}
+	def := func(name, title, description, permission, operation, inputSchema, outputSchema string, readOnly bool) mcpToolDefinition {
+		return mcpToolDefinition{
+			name: name, title: title, description: description, permission: permission,
+			readOnly: readOnly, operation: operation, inputSchema: inputSchema, outputSchema: outputSchema,
+		}
+	}
 	return []mcpToolDefinition{
-		generic("list_hosts", "List hosts", "List hosts available to BySpace.", "daemon.read", "__list_hosts__", true),
-		generic("list_workspaces", "List workspaces", "List active workspaces.", "workspace.read", "fetch_workspaces_request", true),
-		generic("inspect_workspace", "Inspect workspace", "Inspect a workspace.", "workspace.read", "fetch_workspaces_request", true),
+		def("list_hosts", "List hosts", "Discover this host and registered destination hosts for fleet tools.", "daemon.read", "__list_hosts__", mcpListHostsInputSchema, mcpHostDirectoryOutputSchema, true),
+		def("list_workspaces", "List workspaces", "List active workspaces as compact summaries. Supports search query, projectId, and cwd filtering, bounded by limit (default 20, max 100).", "workspace.read", "fetch_workspaces_request", mcpListWorkspacesInputSchema, mcpListWorkspacesOutputSchema, true),
+		def("inspect_workspace", "Inspect workspace", "Inspect a single active workspace in full detail, including metadata, branches, labels, status, and timestamps.", "workspace.read", "fetch_workspaces_request", mcpInspectWorkspaceInputSchema, mcpInspectWorkspaceOutputSchema, true),
 		generic("list_agents", "List agents", "List agents.", "workspace.read", "fetch_agents_request", true),
 		generic("get_agent_status", "Get agent status", "Get an agent's current status.", "workspace.read", "fetch_agent_request", true),
 		generic("get_agent_activity", "Get agent activity", "Get an agent's current activity.", "workspace.read", "fetch_agent_request", true),
 		generic("list_workspace_scripts", "List workspace scripts", "List scripts configured for a workspace.", "workspace.read", "workspace.script.list.request", true),
 		generic("list_terminals", "List terminals", "List terminals.", "workspace.read", "list_terminals_request", true),
 		generic("capture_terminal", "Capture terminal", "Capture terminal output.", "workspace.read", "capture_terminal_request", true),
-		generic("list_pending_permissions", "List pending permissions", "List agent permission prompts waiting for an answer.", "workspace.read", "__empty_list__", true),
-		generic("list_providers", "List providers", "List available agent providers.", "daemon.read", "list_available_providers_request", true),
-		generic("list_models", "List models", "List models for a provider.", "daemon.read", "list_provider_models_request", true),
-		generic("list_profiles", "List profiles", "List agent profiles.", "daemon.read", "agent.profile.list.request", true),
-		generic("inspect_provider", "Inspect provider", "Inspect a provider's diagnostics.", "daemon.read", "provider_diagnostic_request", true),
-		generic("create_workspace", "Create workspace", "Create a workspace.", "workspace.manage", "workspace.create.request", false),
-		generic("archive_workspace", "Archive workspace", "Archive a workspace.", "workspace.manage", "archive_workspace_request", false),
-		generic("rename_workspace", "Rename workspace", "Rename a workspace.", "workspace.manage", "workspace.label...", false),
-		generic("update_workspace", "Update workspace", "Update a workspace.", "workspace.manage", "workspace.create.request", false),
+		def("list_pending_permissions", "List pending permissions", "Return all pending permission requests across all agents with the normalized payloads.", "workspace.read", "__pending_permissions__", mcpNoInputSchema, mcpListPendingPermissionsOutputSchema, true),
+		def("list_providers", "List providers", "List configured agent providers, availability, and their modes.", "daemon.read", "__list_providers__", mcpNoInputSchema, mcpListProvidersOutputSchema, true),
+		def("list_models", "List models", "List models for a provider.", "daemon.read", "__list_models__", mcpListModelsInputSchema, mcpListModelsOutputSchema, true),
+		def("list_profiles", "List profiles", "List agent profiles: named provider/model/mode bundles a human configured for specific kinds of work. Read each profile's notes to pick the one that fits the task; copy its values into create_agent. Returns an empty list if none are configured.", "daemon.read", "__list_profiles__", mcpNoInputSchema, mcpListProfilesOutputSchema, true),
+		def("inspect_provider", "Inspect provider", "Inspect compact provider capabilities for orchestration, including modes and draft feature settings. Use list_models for the full model list.", "daemon.read", "__inspect_provider__", mcpInspectProviderInputSchema, mcpInspectProviderOutputSchema, true),
+		def("create_workspace", "Create workspace", "Create a workspace using an existing local checkout, a new BySpace-managed worktree, or a standalone managed directory without a project.", "workspace.manage", "workspace.create.request", mcpCreateWorkspaceInputSchema, mcpWorkspaceSummaryOutputSchema, false),
+		def("archive_workspace", "Archive workspace", "Archive a workspace. If archiving would delete or interrupt something, the call fails and lists the warnings without changing anything. Report them to the user. Pass force: true only when the user agreed or the work is known to be disposable.", "workspace.manage", "archive_workspace_request", mcpArchiveWorkspaceInputSchema, mcpArchiveWorkspaceOutputSchema, false),
+		def("rename_workspace", "Rename workspace", "Rename a workspace by setting its user-visible title. Omit workspaceId to rename your current workspace.", "workspace.manage", "__rename_workspace__", mcpRenameWorkspaceInputSchema, mcpRenameWorkspaceOutputSchema, false),
+		def("update_workspace", "Update workspace", "Update a workspace's title and/or structured metadata. Omit workspaceId to update your current workspace. Metadata is a top-level patch where keys replace their values and null removes a key.", "workspace.manage", "__update_workspace__", mcpUpdateWorkspaceInputSchema, mcpWorkspaceSummaryOutputSchema, false),
 		generic("create_agent", "Create agent", "Create and optionally prompt an agent.", "workspace.write", "create_agent_request", false),
 		generic("send_agent_prompt", "Send agent prompt", "Send a prompt to an agent.", "workspace.write", "send_agent_message_request", false),
 		generic("cancel_agent", "Cancel agent", "Cancel an agent's active turn.", "workspace.write", "cancel_agent_request", false),
@@ -201,6 +405,60 @@ func mcpToolDefs() []mcpToolDefinition {
 	}
 }
 
+func executeMCPTool(ctx context.Context, r *mcpServerRuntime, def mcpToolDefinition, permissions []string, input map[string]any) (*mcp.CallToolResult, any, error) {
+	switch def.name {
+	case "list_hosts":
+		output, err := r.mcpListHosts(ctx, permissions)
+		return nil, output, err
+	case "list_workspaces":
+		output, err := r.mcpListWorkspaces(input)
+		return nil, output, err
+	case "inspect_workspace":
+		output, err := r.mcpInspectWorkspace(input)
+		return nil, output, err
+	case "create_workspace":
+		output, err := r.mcpCreateWorkspace(ctx, input)
+		return nil, output, err
+	case "archive_workspace":
+		result, output, err := r.mcpArchiveWorkspace(ctx, input)
+		if result != nil {
+			return result, nil, err
+		}
+		return nil, output, err
+	case "rename_workspace":
+		output, err := r.mcpRenameWorkspace(ctx, input)
+		return nil, output, err
+	case "update_workspace":
+		output, err := r.mcpUpdateWorkspace(ctx, input)
+		return nil, output, err
+	case "list_providers":
+		output, err := r.mcpListProviders()
+		return nil, output, err
+	case "list_models":
+		output, err := r.mcpListModels(ctx, input)
+		return nil, output, err
+	case "list_profiles":
+		output, err := r.mcpListProfiles()
+		return nil, output, err
+	case "inspect_provider":
+		output, err := r.mcpInspectProvider(input)
+		return nil, output, err
+	case "list_pending_permissions":
+		output := r.mcpListPendingPermissions()
+		return nil, output, nil
+	}
+	if def.operation == "__empty_list__" {
+		return nil, map[string]any{"items": []any{}}, nil
+	}
+	timeoutCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	payload, err := r.invokeRPC(timeoutCtx, permissions, def.operation, input, mcpToolTransform(def.name))
+	if err != nil {
+		return nil, nil, err
+	}
+	return nil, payload, nil
+}
+
 func buildMCPServerForPermissions(r *mcpServerRuntime, permissions []string) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name: "byspace", Title: "BySpace", Version: r.s.version,
@@ -218,6 +476,9 @@ func buildMCPServerForPermissions(r *mcpServerRuntime, permissions []string) *mc
 			Name: definition.name, Title: definition.title, Description: definition.description,
 			InputSchema: json.RawMessage(definition.inputSchema),
 		}
+		if definition.outputSchema != "" {
+			tool.OutputSchema = json.RawMessage(definition.outputSchema)
+		}
 		if definition.readOnly {
 			tool.Annotations = &mcp.ToolAnnotations{ReadOnlyHint: true}
 		}
@@ -225,28 +486,7 @@ func buildMCPServerForPermissions(r *mcpServerRuntime, permissions []string) *mc
 			if input == nil {
 				input = map[string]any{}
 			}
-			if definition.operation == "__list_hosts__" {
-				hostname := r.s.hostnameForMCP()
-				payload, err := r.invokeRPC(ctx, permissions, "hosts.list.request", nil, nil)
-				if err != nil {
-					return nil, nil, err
-				}
-				hosts := []any{map[string]any{"serverId": r.s.serverID, "name": hostname, "isLocal": true}}
-				if remote, ok := payload["hosts"].([]any); ok {
-					hosts = append(hosts, remote...)
-				}
-				return nil, map[string]any{"hosts": hosts}, nil
-			}
-			if definition.operation == "__empty_list__" {
-				return nil, map[string]any{"items": []any{}}, nil
-			}
-			timeoutCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			defer cancel()
-			payload, err := r.invokeRPC(timeoutCtx, permissions, definition.operation, input, mcpToolTransform(definition.name))
-			if err != nil {
-				return nil, nil, err
-			}
-			return nil, payload, nil
+			return executeMCPTool(ctx, r, definition, permissions, input)
 		})
 	}
 	return server
