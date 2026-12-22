@@ -34,10 +34,11 @@ func seedArchivedWorktree(t *testing.T, srv *Server) (store.WorkspaceRecord, str
 	if err := srv.store.UpsertWorkspace(rec); err != nil {
 		t.Fatal(err)
 	}
-	if message, _, _, err := srv.archiveWorkspaces(context.Background(), []string{rec.WorkspaceID}, "2026-02-01T00:00:00Z"); err != nil {
+	result := srv.reserveWorkspaceOperation(t.Context(), archiveOperation, []string{rec.WorkspaceID}, false, "2026-02-01T00:00:00Z", archiveOperation)()
+	if message, err := result.left, result.err; err != nil {
 		t.Fatalf("archiveWorkspaces() error = %v", err)
 	} else if message != nil {
-		t.Fatalf("directory left behind: %s", *message)
+		t.Fatalf("directory left behind: %s", message.Reason)
 	}
 	return rec, repoRoot
 }

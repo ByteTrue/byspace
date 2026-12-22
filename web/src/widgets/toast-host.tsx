@@ -1,97 +1,172 @@
-// The app's toasts are shadcn's Sonner. This is the API the app calls them through: show a
-// message, "copied", or an error.
-import { useMemo, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+  useState,
+  type CSSProperties,
+} from "react";
+import { createPortal } from "react-dom";
+import { cn } from "cn";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
-import { useThemeObject } from "@/app/theme-object";
-import { Toaster } from "@/ui/sonner";
+import { CircleCheck, Info, TriangleAlert, X } from "lucide-react";
+import { createToastHostStore, type ToastApi, type ToastState } from "./toast-host-store";
+export type {
+  ToastApi,
+  ToastVariant,
+  ToastDismissReason,
+  ToastShowOptions,
+} from "./toast-host-store";
+import { useToast } from "@/contexts/toast-api-context";
+import { Alert } from "@/ui/alert";
+import { Button } from "@/ui/button";
 import {
   HEADER_INNER_HEIGHT,
   HEADER_INNER_HEIGHT_MOBILE,
   HEADER_TOP_PADDING_MOBILE,
 } from "@/constants/layout";
 
-export type ToastVariant = "default" | "info" | "success" | "warning" | "error";
-
-export interface ToastShowOptions {
-  icon?: ReactNode;
-  variant?: ToastVariant;
-  /** Fit a short, persistent status to its icon and label. */
-  compact?: boolean;
-  /** null keeps it until dismissed. */
-  durationMs?: number | null;
-  testID?: string;
-  /** A toast shown again under the same id replaces it, and dismiss(id) removes it. */
-  id?: string;
+interface ToastHost {
+  api: ToastApi;
+  toast: ToastState | null;
+  dismiss: (token: number) => void;
 }
 
-export interface ToastApi {
-  show: (content: ReactNode, options?: ToastShowOptions) => void;
-  copied: (label?: string) => void;
-  error: (message: string) => void;
-  dismiss: (id: string) => void;
+interface ToastPositionStyle extends CSSProperties {
+  "--toast-top": string;
+  "--toast-mobile-top": string;
 }
 
-const DEFAULT_DURATION_MS = 2200;
-
-const SHOW = {
-  default: toast,
-  info: toast.info,
-  success: toast.success,
-  warning: toast.warning,
-  error: toast.error,
-} as const;
-
-// Sonner offsets its full-width mobile container from the left. Center the compact
-// toast on the viewport and fade it in place rather than sliding across the tabs.
-const COMPACT_TOAST =
-  "inset-x-0 mx-auto flex w-fit! max-w-full items-center gap-2 rounded-lg border bg-popover px-3 py-2 font-sans text-sm font-medium text-popover-foreground shadow-sm transition-opacity! duration-150! data-[removed=true]:invisible [@media(max-width:600px)]:-translate-x-(--mobile-offset-left)";
-
-function show(content: ReactNode, options?: ToastShowOptions): void {
-  if (!content || (typeof content === "string" && content.trim() === "")) return;
-  const durationMs = options?.durationMs === undefined ? DEFAULT_DURATION_MS : options.durationMs;
-  SHOW[options?.variant ?? "default"](content, {
-    icon: options?.icon,
-    unstyled: options?.compact,
-    className: options?.compact ? COMPACT_TOAST : undefined,
-    id: options?.id,
-    duration: durationMs ?? Number.POSITIVE_INFINITY,
-    testId: options?.testID ?? "app-toast-message",
-  });
-}
-
-export function useToastApi(): ToastApi {
-  const { t } = useTranslation();
-  return useMemo<ToastApi>(
-    () => ({
-      show,
-      copied: (label?: string) =>
-        show(label ? t("common.states.copiedLabel", { label }) : t("common.states.copied"), {
-          variant: "success",
-        }),
-      error: (message: string) => show(message, { variant: "error", durationMs: 3200 }),
-      dismiss: (id: string) => toast.dismiss(id),
-    }),
-    [t],
-  );
-}
-
-// Below the workspace header and tab row (36 + 36 on desktop, the 56px phone header), so a toast
-// that stays up, like "Reconnecting", never covers the tabs or the header controls.
-const TOASTER_OFFSET = { top: HEADER_INNER_HEIGHT * 2 + 8 };
-const TOASTER_MOBILE_OFFSET = {
-  top: `calc(env(safe-area-inset-top) + ${HEADER_TOP_PADDING_MOBILE + HEADER_INNER_HEIGHT_MOBILE + 8}px)`,
+const TOAST_POSITION: ToastPositionStyle = {
+  "--toast-top": `${HEADER_INNER_HEIGHT * 2 + 8}px`,
+  "--toast-mobile-top": `calc(env(safe-area-inset-top) + ${HEADER_TOP_PADDING_MOBILE + HEADER_INNER_HEIGHT_MOBILE + 8}px)`,
 };
 
-/** The one Sonner toaster, in the app's light or dark scheme. */
-export function AppToaster() {
-  const theme = useThemeObject();
-  return (
-    <Toaster
-      theme={theme.colorScheme}
-      position="top-center"
-      offset={TOASTER_OFFSET}
-      mobileOffset={TOASTER_MOBILE_OFFSET}
-    />
+const VARIANT_ICONS = {
+  default: null,
+  info: <Info className="size-4" />,
+  success: <CircleCheck className="size-4" />,
+  warning: <TriangleAlert className="size-4" />,
+  error: <TriangleAlert className="size-4" />,
+};
+
+export function useToastHost(): ToastHost {
+  const { t } = useTranslation();
+  const [store] = useState(createToastHostStore);
+  const toast = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  useEffect(() => {
+    store.mount();
+    return store.unmount;
+  }, [store]);
+
+  const api = useMemo<ToastApi>(
+    () => ({
+      show: store.show,
+      whenIdle: store.whenIdle,
+      copied: (label?: string) =>
+        store.show(label ? t("common.states.copiedLabel", { label }) : t("common.states.copied"), {
+          variant: "success",
+        }),
+      error: (message: string) => store.show(message, { variant: "error", durationMs: 3200 }),
+      dismiss: store.dismissId,
+    }),
+    [store, t],
+  );
+
+  return { api, toast, dismiss: store.dismiss };
+}
+
+/** Existing panel callers share the provider's host instead of a global toast singleton. */
+export function useToastApi(): ToastApi {
+  return useToast();
+}
+
+/** Each mounted provider owns one visible toast, below the workspace header and tabs. */
+export function AppToaster({ host }: { host: ToastHost }) {
+  const { t } = useTranslation();
+  const { toast, dismiss } = host;
+  const token = toast?.token;
+  const durationMs = toast?.durationMs ?? null;
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const deadline = useRef<number | null>(null);
+  const remaining = useRef(0);
+  const hovered = useRef(false);
+
+  const clearTimer = useCallback(() => {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+    deadline.current = null;
+  }, []);
+
+  const startTimer = useCallback(() => {
+    clearTimer();
+    if (token === undefined || durationMs === null || hovered.current) return;
+    deadline.current = Date.now() + remaining.current;
+    timer.current = setTimeout(() => dismiss(token), remaining.current);
+  }, [clearTimer, dismiss, durationMs, token]);
+
+  useEffect(() => {
+    if (token === undefined) hovered.current = false;
+    remaining.current = Math.max(0, durationMs ?? 0);
+    startTimer();
+    return clearTimer;
+  }, [clearTimer, durationMs, startTimer, token]);
+
+  const pause = useCallback(() => {
+    hovered.current = true;
+    if (deadline.current !== null) remaining.current = Math.max(0, deadline.current - Date.now());
+    clearTimer();
+  }, [clearTimer]);
+
+  const resume = useCallback(() => {
+    hovered.current = false;
+    startTimer();
+  }, [startTimer]);
+
+  const close = useCallback(() => {
+    if (token !== undefined) dismiss(token);
+  }, [dismiss, token]);
+
+  if (toast === null) return null;
+  const variant = toast.options.variant ?? "default";
+  const icon = toast.options.icon ?? VARIANT_ICONS[variant];
+  const alertVariant = variant === "error" ? "destructive" : "default";
+
+  return createPortal(
+    <div
+      className="pointer-events-none fixed inset-x-4 z-[100] flex justify-center top-[var(--toast-mobile-top)] md:top-[var(--toast-top)]"
+      style={TOAST_POSITION}
+    >
+      <Alert
+        variant={alertVariant}
+        className={cn(
+          "pointer-events-auto w-fit max-w-[480px] pr-10",
+          toast.options.compact
+            ? "bg-popover pl-3 font-medium text-popover-foreground shadow-sm"
+            : "shadow-md",
+        )}
+        onPointerEnter={pause}
+        onPointerLeave={resume}
+      >
+        <div
+          className="flex min-w-0 items-center gap-2"
+          data-testid={toast.options.testID ?? "app-toast-message"}
+        >
+          {icon ? <span className="shrink-0 [&>svg]:size-4">{icon}</span> : null}
+          <div className="min-w-0 break-words">{toast.content}</div>
+        </div>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          className="absolute top-1.5 right-1.5"
+          aria-label={t("common.actions.close")}
+          onClick={close}
+        >
+          <X />
+        </Button>
+      </Alert>
+    </div>,
+    document.body,
   );
 }

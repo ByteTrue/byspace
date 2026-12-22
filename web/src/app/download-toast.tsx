@@ -1,13 +1,13 @@
-// The active file download as a Sonner toast: loading while it runs, then success or an error,
-// keyed by the download so each update replaces it. On the web a download hands straight to the
-// browser, so the toast mostly shows the result, or why the download link could not be made.
-import { useEffect } from "react";
+// Progress persists until the browser takes over or the request fails.
+import { useEffect, useMemo } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
+import { useToast } from "@/contexts/toast-context";
+import { Spinner } from "@/ui/spinner";
 import { useDownloadStore, formatSpeed, formatEta, type Download } from "@/stores/download-store";
 
 const AUTO_DISMISS_DELAY = 3000;
+const DOWNLOAD_VARIANTS = { downloading: "default", complete: "success", error: "error" } as const;
 
 function getDownloadStatusText(download: Download, t: TFunction): string {
   if (download.status === "downloading") {
@@ -22,28 +22,39 @@ function getDownloadStatusText(download: Download, t: TFunction): string {
 
 export function DownloadToast(): null {
   const { t } = useTranslation();
-  const downloads = useDownloadStore((state) => state.downloads);
-  const activeDownloadId = useDownloadStore((state) => state.activeDownloadId);
-  const dismissDownload = useDownloadStore((state) => state.dismissDownload);
-  const activeDownload = activeDownloadId ? downloads.get(activeDownloadId) : null;
+  const toast = useToast();
+  const activeDownload = useDownloadStore((state) =>
+    state.activeDownloadId ? state.downloads.get(state.activeDownloadId) : undefined,
+  );
+  const id = activeDownload?.id;
+  const status = activeDownload?.status;
+  const updateKey = useMemo(() => ({ id, status }), [id, status]);
 
   useEffect(() => {
     if (!activeDownload) return;
-    const options = {
-      id: activeDownload.id,
-      description: getDownloadStatusText(activeDownload, t),
-      testId: "download-toast",
-      onDismiss: () => dismissDownload(activeDownload.id),
-      onAutoClose: () => dismissDownload(activeDownload.id),
-    };
-    if (activeDownload.status === "downloading") {
-      toast.loading(activeDownload.fileName, { ...options, duration: Number.POSITIVE_INFINITY });
-    } else if (activeDownload.status === "complete") {
-      toast.success(activeDownload.fileName, { ...options, duration: AUTO_DISMISS_DELAY });
-    } else {
-      toast.error(activeDownload.fileName, { ...options, duration: AUTO_DISMISS_DELAY });
-    }
-  }, [activeDownload, dismissDownload, t]);
+    const pending = activeDownload.status === "downloading";
+    toast.show(
+      <>
+        <div className="font-medium">{activeDownload.fileName}</div>
+        <div className="text-muted-foreground">{getDownloadStatusText(activeDownload, t)}</div>
+      </>,
+      {
+        id: activeDownload.id,
+        updateKey,
+        testID: "download-toast",
+        icon: pending ? <Spinner /> : undefined,
+        variant: DOWNLOAD_VARIANTS[activeDownload.status],
+        durationMs: pending ? null : AUTO_DISMISS_DELAY,
+        onDismiss: () => {
+          // Replacing progress with a result must not clear the new record.
+          const store = useDownloadStore.getState();
+          if (store.downloads.get(activeDownload.id) === activeDownload) {
+            store.dismissDownload(activeDownload.id);
+          }
+        },
+      },
+    );
+  }, [activeDownload, t, toast, updateKey]);
 
   return null;
 }

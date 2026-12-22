@@ -81,12 +81,22 @@ const stripMarkdownToText = (markdown: string): string => {
   return text;
 };
 
-const buildNotificationPreview = (text: string | null | undefined): string | null => {
+export const buildNotificationPreview = (text: string | null | undefined): string | null => {
   if (!text) {
     return null;
   }
 
-  const normalized = normalizeNotificationText(stripMarkdownToText(text));
+  // Terminal escapes and invisible controls must never reach OS previews.
+  /* eslint-disable no-control-regex */
+  const plain = text
+    .replace(/\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007]*(?:\u0007|\u001b\\))/g, "")
+    .replace(/<\/?[a-z][^>]*>/gi, "")
+    .replace(
+      /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g,
+      "",
+    );
+  /* eslint-enable no-control-regex */
+  const normalized = normalizeNotificationText(stripMarkdownToText(plain));
   if (!normalized) {
     return null;
   }

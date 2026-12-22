@@ -4,6 +4,10 @@ import type { AgentSnapshotPayload } from "@/protocol/messages";
 import { selectAgentTurnPresentation, useSessionStore } from "@/stores/session-store";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import type { DirectoryReplicaMutation } from "@/runtime/replica-cache";
+import {
+  markWorkspaceArchiveUndoPending,
+  settleWorkspaceArchiveIntent,
+} from "@/contexts/session-workspace-upserts";
 import { AgentDirectoryReplica } from "./agent-replica";
 
 function payload(title: string): AgentSnapshotPayload {
@@ -56,6 +60,40 @@ function entry(agent: AgentSnapshotPayload): FetchAgentsEntry {
 }
 
 describe("AgentDirectoryReplica", () => {
+  it("preserves only the sessions being optimistically restored across stale archive removals", () => {
+    const serverId = "agent-replica-workspace-undo";
+    const store = useSessionStore.getState();
+    store.initializeSession(serverId, null as unknown as DaemonConnection);
+    const replica = new AgentDirectoryReplica(
+      serverId,
+      () => undefined,
+      () => undefined,
+    );
+    replica.commitSnapshot(
+      [entry(payload("restored")), entry({ ...payload("unrelated"), id: "other" })],
+      [],
+    );
+    const intent = markWorkspaceArchiveUndoPending({
+      serverId,
+      workspaceId: "workspace",
+      agentIds: new Set(["agent"]),
+    });
+    replica.applyDelta({ kind: "remove", agentId: "agent" });
+    replica.archive("agent", "2026-07-17T00:02:00.000Z");
+    replica.remove("agent");
+    replica.applyDelta({
+      kind: "upsert",
+      agent: { ...payload("stale archive"), archivedAt: "2026-07-17T00:02:00.000Z" },
+    });
+    expect(store.getSession(serverId)?.agents.get("agent")?.title).toBe("restored");
+    replica.commitSnapshot([], []);
+    expect([...replica.snapshot().keys()]).toEqual(["agent"]);
+    settleWorkspaceArchiveIntent(intent);
+    replica.applyDelta({ kind: "remove", agentId: "agent" });
+    expect([...replica.snapshot().keys()]).toEqual([]);
+    store.clearSession(serverId);
+  });
+
   it("does not let a late cache read replace newer live turn state", () => {
     const serverId = "agent-replica-late-cache";
     const store = useSessionStore.getState();

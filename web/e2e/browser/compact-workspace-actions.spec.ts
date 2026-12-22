@@ -3,6 +3,7 @@ import { gotoAppShell } from "../support/helpers/app";
 import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 import { getServerId } from "../support/helpers/server-id";
 import { seedWorkspace } from "../support/helpers/seed-connection";
+import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
@@ -135,6 +136,11 @@ test("risky archive can be cancelled and then confirmed from Workspace actions",
     await archive.click();
     await warning.getByRole("button", { name: "Archive", exact: true }).click();
     await expect(page).not.toHaveURL(new RegExp(id));
+    // Navigation is optimistic. Don't remove the fixture project while its
+    // confirmed archive is still stopping terminals or deleting the checkout.
+    const checkout = created.workspace.workspaceDirectory;
+    await expect.poll(() => existsSync(checkout), { timeout: 30_000 }).toBe(false);
+    id = null;
   } finally {
     if (id) await workspace.connection.archiveWorkspace(id).catch(() => undefined);
     await workspace.cleanup();

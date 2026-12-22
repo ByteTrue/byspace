@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { NotificationPreferencesSchema } from "./notification-preferences.js";
 import { TerminalActivitySchema } from "./terminal-activity.js";
 import { AGENT_LIFECYCLE_STATUSES } from "./agent-lifecycle.js";
 import { MAX_EXPLICIT_AGENT_TITLE_CHARS } from "./agent-title-limits.js";
@@ -2491,6 +2492,7 @@ export const BySpaceWorktreeListRequestSchema = z.object({
 
 export const BySpaceWorktreeArchiveRequestSchema = z.object({
   type: z.literal("byspace_worktree_archive_request"),
+  force: z.boolean().optional(),
   worktreePath: z.string().optional(),
   repoRoot: z.string().optional(),
   branchName: z.string().optional(),
@@ -2593,8 +2595,16 @@ export const ProjectGithubCloneRequestSchema = z.object({
   requestId: z.string(),
 });
 
+export const WorkspaceArchiveUndoRequestSchema = z.object({
+  type: z.literal("workspace.archive.undo.request"),
+  archiveRequestId: z.string().min(1),
+  workspaceId: z.string(),
+  requestId: z.string(),
+});
+
 export const ArchiveWorkspaceRequestSchema = z.object({
   type: z.literal("archive_workspace_request"),
+  force: z.boolean().optional(),
   workspaceId: z.string(),
   requestId: z.string(),
 });
@@ -2862,7 +2872,15 @@ export const ListCommandsRequestSchema = z.object({
 
 export const RegisterPushTokenMessageSchema = z.object({
   type: z.literal("register_push_token"),
+  requestId: z.string(),
   token: z.string(),
+  preferences: NotificationPreferencesSchema,
+  locale: z.enum(["en", "zh-CN"]),
+});
+
+export const PushRegisterResponseSchema = z.object({
+  type: z.literal("push.register.response"),
+  payload: z.object({ requestId: z.string(), error: z.string().nullable() }),
 });
 
 export const PushUnregisterRequestSchema = z.object({
@@ -2875,6 +2893,7 @@ export const PushUnregisterResponseSchema = z.object({
   type: z.literal("push.unregister.response"),
   payload: z.object({
     requestId: z.string(),
+    error: z.string().nullable(),
   }),
 });
 
@@ -3271,6 +3290,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceGithubSearchRepositoriesRequestSchema,
   ProjectGithubCloneRequestSchema,
   ArchiveWorkspaceRequestSchema,
+  WorkspaceArchiveUndoRequestSchema,
   WorkspaceCreateRequestSchema,
   WorkspaceClearAttentionRequestSchema,
   WorkspaceMarkUnreadRequestSchema,
@@ -4107,14 +4127,15 @@ export const WorkspaceScriptStopResponseMessageSchema = z.object({
   payload: WorkspaceScriptOperationPayloadSchema,
 });
 
-export const WorkspaceWorktreeCleanupMessageSchema = z.object({
-  type: z.literal("workspace.worktree.cleanup"),
+const DirectoryLeftBehindSchema = z.object({ path: z.string(), reason: z.string() });
+
+export const WorkspaceArchiveUndoResponseMessageSchema = z.object({
+  type: z.literal("workspace.archive.undo.response"),
   payload: z.object({
     workspaceId: z.string(),
-    path: z.string(),
-    cleanupKey: z.string(),
-    status: z.enum(["succeeded", "failed", "cancelled"]),
-    error: z.string().optional(),
+    requestId: z.string(),
+    accepted: z.boolean(),
+    error: z.string().nullable(),
   }),
 });
 
@@ -4125,13 +4146,9 @@ export const ArchiveWorkspaceResponseMessageSchema = z.object({
     workspaceId: z.string(),
     archivedAt: z.string().nullable(),
     error: z.string().nullable(),
-    // Set when the workspace was archived but its backing directory could not
-    // be removed from disk.
-    directoryError: z.string().nullable(),
-    // True only when the daemon scheduled deferred cleanup for directoryError.
-    directoryCleanupPending: z.boolean(),
-    // Canonical daemon cleanup identity; empty unless deferred cleanup is pending.
-    directoryCleanupKey: z.string(),
+    requiresConfirmation: z.boolean(),
+    canceled: z.boolean().optional(),
+    directoryLeftBehind: DirectoryLeftBehindSchema.nullable(),
   }),
 });
 
@@ -5457,6 +5474,7 @@ export const BySpaceWorktreeArchiveResponseSchema = z.object({
   payload: z.object({
     success: z.boolean(),
     removedAgents: z.array(z.string()).optional(),
+    directoryLeftBehind: DirectoryLeftBehindSchema.nullable(),
     error: CheckoutErrorSchema.nullable(),
     requestId: z.string(),
   }),
@@ -5863,6 +5881,7 @@ export const TerminalAttentionRequiredSchema = z.object({
     cwd: z.string(),
     workspaceId: z.string().optional(),
     reason: z.enum(["finished", "needs_input"]),
+    timestamp: z.string(),
     title: z.string(),
     body: z.string(),
     shouldNotify: z.boolean(),
@@ -6112,6 +6131,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentSkillsSaveSelectionResponseSchema,
   StatusMessageSchema,
   PongMessageSchema,
+  PushRegisterResponseSchema,
   PushUnregisterResponseSchema,
   RpcErrorMessageSchema,
   AgentUpdateMessageSchema,
@@ -6126,7 +6146,6 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   ProjectListResponseMessageSchema,
   ScriptStatusUpdateMessageSchema,
   WorkspaceSetupProgressMessageSchema,
-  WorkspaceWorktreeCleanupMessageSchema,
   WorkspaceSetupStatusResponseMessageSchema,
   WorkspaceSetupRunResponseMessageSchema,
   AgentStreamMessageSchema,
@@ -6145,6 +6164,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceScriptStartResponseMessageSchema,
   WorkspaceScriptStopResponseMessageSchema,
   ArchiveWorkspaceResponseMessageSchema,
+  WorkspaceArchiveUndoResponseMessageSchema,
   FetchAgentResponseMessageSchema,
   FetchAgentTimelineResponseMessageSchema,
   AgentTimelineReplacementMessageSchema,
@@ -6350,7 +6370,6 @@ export type WorkspaceScriptStartResponseMessage = z.infer<
 export type WorkspaceScriptStopResponseMessage = z.infer<
   typeof WorkspaceScriptStopResponseMessageSchema
 >;
-export type WorkspaceWorktreeCleanupMessage = z.infer<typeof WorkspaceWorktreeCleanupMessageSchema>;
 export type ArchiveWorkspaceResponseMessage = z.infer<typeof ArchiveWorkspaceResponseMessageSchema>;
 export type FetchAgentResponseMessage = z.infer<typeof FetchAgentResponseMessageSchema>;
 export type FetchAgentTimelineResponseMessage = z.infer<

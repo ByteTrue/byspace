@@ -8,6 +8,7 @@ import { type AgentDirectoryDelta } from "@/runtime/directory-sync/agent-directo
 import { reconcileAgentDirectory } from "@/runtime/directory-sync/agent-directory-reconciliation";
 import type { DirectoryReplicaMutation } from "@/runtime/replica-cache";
 import type { TurnLivenessTransition } from "@/timeline/turn-liveness";
+import { isWorkspaceArchiveUndoRestoringAgent } from "@/contexts/session-workspace-upserts";
 import { AgentStoreProjection } from "./internal/agent-store";
 
 function projectAgentDirectoryEntry(agent: Agent): FetchAgentsEntry | null {
@@ -89,6 +90,11 @@ export class AgentDirectoryReplica {
   }
 
   applyDelta(delta: AgentDirectoryDelta): void {
+    const agentId = delta.kind === "remove" ? delta.agentId : delta.agent.id;
+    const removesRestoringAgent =
+      isWorkspaceArchiveUndoRestoringAgent({ serverId: this.serverId, agentId }) &&
+      (delta.kind === "remove" || Boolean(delta.agent.archivedAt));
+    if (removesRestoringAgent) return;
     const before = this.members.has(delta.kind === "remove" ? delta.agentId : delta.agent.id);
     const result = this.storeProjection.applyDelta(delta);
     if (delta.kind === "remove") {
@@ -120,7 +126,17 @@ export class AgentDirectoryReplica {
   ): Map<string, Agent> {
     const previous = this.storeProjection.snapshot();
     const reconciled = reconcileAgentDirectory({ snapshot: entries, deltas });
-    const nextIds = new Set(reconciled.map((entry) => entry.agent.id));
+    const protectedEntries = new Map(reconciled.map((entry) => [entry.agent.id, entry]));
+    for (const agent of previous.values()) {
+      if (!isWorkspaceArchiveUndoRestoringAgent({ serverId: this.serverId, agentId: agent.id }))
+        continue;
+      const incoming = protectedEntries.get(agent.id);
+      if (incoming && !incoming.agent.archivedAt) continue;
+      const restored = projectAgentDirectoryEntry(agent);
+      if (restored) protectedEntries.set(agent.id, restored);
+    }
+    const nextEntries = [...protectedEntries.values()];
+    const nextIds = new Set(nextEntries.map((entry) => entry.agent.id));
     for (const agentId of this.pendingCacheReads) {
       if (!nextIds.has(agentId)) this.advance(agentId);
     }
@@ -136,7 +152,7 @@ export class AgentDirectoryReplica {
     this.members.clear();
     this.pendingCacheReads.clear();
     for (const agentId of nextIds) this.members.add(agentId);
-    const agents = this.storeProjection.replaceFetched(reconciled);
+    const agents = this.storeProjection.replaceFetched(nextEntries);
     this.resumeQueues(previous, agents);
     if (persist) {
       this.persist([
@@ -202,6 +218,7 @@ export class AgentDirectoryReplica {
   }
 
   archive(agentId: string, archivedAt: string): void {
+    if (isWorkspaceArchiveUndoRestoringAgent({ serverId: this.serverId, agentId })) return;
     this.advance(agentId);
     const archived = this.storeProjection.archive(agentId, archivedAt);
     if (archived) this.persist([this.agentUpsert(archived)]);
@@ -209,6 +226,7 @@ export class AgentDirectoryReplica {
   }
 
   remove(agentId: string): void {
+    if (isWorkspaceArchiveUndoRestoringAgent({ serverId: this.serverId, agentId })) return;
     this.members.delete(agentId);
     this.advance(agentId);
     this.storeProjection.remove(agentId);

@@ -58,6 +58,8 @@ type Session struct {
 	subscribers      map[int]func(OutputEvent)
 	nextSubID        int
 	closed           bool
+	closeOnce        sync.Once
+	closeErr         error
 	done             chan struct{}
 	// exited closes when the child process itself has exited, which is earlier than done when
 	// the process leaves children behind on the pty. Callers that start work in a terminal (the
@@ -419,35 +421,35 @@ func (s *Session) SetActivity(state string) bool {
 }
 
 // Terminate stops the process tree and waits through bounded graceful and forceful phases.
-func (s *Session) Terminate() {
+func (s *Session) Terminate() error {
 	s.mu.Lock()
 	cmd := s.cmd
 	s.mu.Unlock()
 	if cmd == nil || cmd.Process == nil {
-		return
+		return nil
 	}
-	proc.ShutdownProcessTree(cmd.Process.Pid, s.done, s.processIdentity)
+	return proc.ShutdownProcessTree(cmd.Process.Pid, s.exited, s.processIdentity)
 }
 
 func (s *Session) Close() error {
-	s.mu.Lock()
-	alreadyClosed := s.closed
-	s.closed = true
-	s.mu.Unlock()
-	if alreadyClosed {
-		<-s.done
-		return nil
-	}
-
-	s.Terminate()
-	s.mu.Lock()
-	ptmx := s.ptmx
-	s.mu.Unlock()
-	if ptmx != nil {
-		_ = ptmx.Close()
-	}
-	<-s.done
-	return nil
+	s.closeOnce.Do(func() {
+		s.mu.Lock()
+		s.closed = true
+		ptmx := s.ptmx
+		s.mu.Unlock()
+		s.closeErr = s.Terminate()
+		if ptmx != nil {
+			_ = ptmx.Close()
+		}
+		if s.closeErr == nil {
+			select {
+			case <-s.done:
+			case <-time.After(5 * time.Second):
+				s.closeErr = fmt.Errorf("timed out draining terminal %s", s.ID)
+			}
+		}
+	})
+	return s.closeErr
 }
 
 // AttentionReason reports why this terminal wants attention, or "" when it does not.

@@ -73,10 +73,10 @@ func TestArchiveWorkspacesDeletesUnreferencedWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if message, _, _, err := srv.archiveWorkspaces(context.Background(), []string{"ws_1"}, "2026-02-01T00:00:00Z"); err != nil {
+	if message, err := srv.archiveWorkspaces(context.Background(), []string{"ws_1"}, "2026-02-01T00:00:00Z"); err != nil {
 		t.Fatalf("archiveWorkspaces() error = %v", err)
 	} else if message != nil {
-		t.Fatalf("directory left behind: %s", *message)
+		t.Fatalf("directory left behind: %s", message.Reason)
 	}
 	if _, err := os.Stat(wtPath); !os.IsNotExist(err) {
 		t.Fatalf("worktree still on disk: %v", err)
@@ -96,10 +96,10 @@ func TestArchiveWorkspacesRemovesStaleOwnedWorktreeDirectory(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if message, pending, _, err := srv.archiveWorkspaces(context.Background(), []string{"ws_stale"}, "2026-02-01T00:00:00Z"); err != nil {
+	if message, err := srv.archiveWorkspaces(context.Background(), []string{"ws_stale"}, "2026-02-01T00:00:00Z"); err != nil {
 		t.Fatalf("archiveWorkspaces() error = %v", err)
-	} else if message != nil || pending {
-		t.Fatalf("stale worktree cleanup message=%v pending=%v, want removed", message, pending)
+	} else if message != nil {
+		t.Fatalf("stale worktree cleanup message=%v, want removed", message)
 	}
 	if rec, ok := srv.workspaceRecord("ws_stale"); !ok || rec.ArchivedAt == nil {
 		t.Fatalf("stale workspace record was not archived: %+v", rec)
@@ -129,20 +129,20 @@ func TestArchiveWorkspacesKeepsWorktreeWithSiblingWorkspace(t *testing.T) {
 		}
 	}
 
-	if message, _, _, err := srv.archiveWorkspaces(context.Background(), []string{"ws_1"}, "2026-02-01T00:00:00Z"); err != nil {
+	if message, err := srv.archiveWorkspaces(context.Background(), []string{"ws_1"}, "2026-02-01T00:00:00Z"); err != nil {
 		t.Fatalf("archiveWorkspaces() error = %v", err)
 	} else if message != nil {
-		t.Fatalf("no delete was expected, got: %s", *message)
+		t.Fatalf("no delete was expected, got: %s", message.Reason)
 	}
 	if _, err := os.Stat(wtPath); err != nil {
 		t.Fatalf("worktree of a live sibling workspace was deleted: %v", err)
 	}
 
 	// The last reference is gone now, so the directory is garbage.
-	if message, _, _, err := srv.archiveWorkspaces(context.Background(), []string{"ws_2"}, "2026-02-02T00:00:00Z"); err != nil {
+	if message, err := srv.archiveWorkspaces(context.Background(), []string{"ws_2"}, "2026-02-02T00:00:00Z"); err != nil {
 		t.Fatalf("archiveWorkspaces() error = %v", err)
 	} else if message != nil {
-		t.Fatalf("directory left behind: %s", *message)
+		t.Fatalf("directory left behind: %s", message.Reason)
 	}
 	if _, err := os.Stat(wtPath); !os.IsNotExist(err) {
 		t.Fatalf("worktree still on disk: %v", err)
@@ -160,10 +160,10 @@ func TestArchiveWorkspacesKeepsExternalLinkedWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if message, _, _, err := srv.archiveWorkspaces(context.Background(), []string{"ws_external"}, "2026-02-01T00:00:00Z"); err != nil {
+	if message, err := srv.archiveWorkspaces(context.Background(), []string{"ws_external"}, "2026-02-01T00:00:00Z"); err != nil {
 		t.Fatalf("archiveWorkspaces() error = %v", err)
 	} else if message != nil {
-		t.Fatalf("no delete was expected, got: %s", *message)
+		t.Fatalf("no delete was expected, got: %s", message.Reason)
 	}
 	if _, err := os.Stat(wt); err != nil {
 		t.Fatalf("external linked worktree was deleted: %v", err)
@@ -183,10 +183,10 @@ func TestArchiveWorkspacesKeepsForeignCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if message, _, _, err := srv.archiveWorkspaces(context.Background(), []string{"ws_1"}, "2026-02-01T00:00:00Z"); err != nil {
+	if message, err := srv.archiveWorkspaces(context.Background(), []string{"ws_1"}, "2026-02-01T00:00:00Z"); err != nil {
 		t.Fatalf("archiveWorkspaces() error = %v", err)
 	} else if message != nil {
-		t.Fatalf("no delete was expected, got: %s", *message)
+		t.Fatalf("no delete was expected, got: %s", message.Reason)
 	}
 	if _, err := os.Stat(dir); err != nil {
 		t.Fatalf("user-owned checkout was deleted: %v", err)

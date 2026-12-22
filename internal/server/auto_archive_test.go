@@ -50,7 +50,30 @@ func TestShouldAutoArchive(t *testing.T) {
 	}
 }
 
-// The feature is off unless the user turns it on: archiving is destructive.
+func TestAutoArchiveYieldsToPendingManualArchive(t *testing.T) {
+	srv := newWorktreeArchiveTestServer(t)
+	srv.store.SaveDaemonConfig(map[string]any{"autoArchiveAfterMerge": true})
+	path := createTestWorktree(t, srv)
+	rec := store.WorkspaceRecord{WorkspaceID: "pending", ProjectID: "project", Kind: "worktree", Cwd: path, WorktreeRoot: &path, IsBySpaceOwnedWorktree: true}
+	if err := srv.store.UpsertWorkspace(rec); err != nil {
+		t.Fatal(err)
+	}
+	run := srv.reserveWorkspaceOperation(t.Context(), archiveOperation, []string{rec.WorkspaceID}, false, "", "manual")
+	undo := srv.reserveWorkspaceOperation(t.Context(), undoOperation, []string{rec.WorkspaceID}, false, "", "manual")
+	archived := srv.autoArchiveAfterMergeWithState(t.Context(), rec, func(context.Context, store.WorkspaceRecord) autoArchiveState {
+		return autoArchiveState{PullRequestMerged: true, PullRequestURL: "https://x/pr/1"}
+	})
+	if archived {
+		t.Error("merge poll raced manual archive and Undo")
+	}
+	if result := run(); !result.canceled {
+		t.Fatal("immediate Undo failed to cancel manual archive")
+	}
+	if result := undo(); result.err != nil {
+		t.Fatal(result.err)
+	}
+}
+
 func TestAutoArchiveSkipsStaleOwnedWorktree(t *testing.T) {
 	srv := newWorktreeArchiveTestServer(t)
 	srv.store.SaveDaemonConfig(map[string]any{"autoArchiveAfterMerge": true})

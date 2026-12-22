@@ -61,6 +61,7 @@ type WorkspaceRecord struct {
 	CreatedAt                    string           `json:"createdAt"`
 	UpdatedAt                    string           `json:"updatedAt"`
 	ArchivedAt                   *string          `json:"archivedAt"`
+	ArchiveRequestID             string           `json:"archiveRequestId,omitempty"`
 	AutoArchivedChangeRequestURL *string          `json:"autoArchivedChangeRequestUrl"`
 	PinnedAt                     *string          `json:"pinnedAt"`
 	Labels                       []string         `json:"labels,omitempty"`
@@ -510,6 +511,7 @@ func (s *Store) EnsureWorkspaceForCwd(cwd string) (ProjectRecord, WorkspaceRecor
 			}
 		}
 		ws.ArchivedAt = nil
+		ws.ArchiveRequestID = ""
 		ws.UpdatedAt = now
 		if err := s.UpsertWorkspace(ws); err != nil {
 			return ProjectRecord{}, WorkspaceRecord{}, err
@@ -1168,6 +1170,11 @@ func (s *Store) DeleteAgent(agentID string) error {
 
 // ArchiveWorkspace sets ArchivedAt on a workspace record and returns the updated record.
 func (s *Store) ArchiveWorkspace(workspaceID, archivedAt string) (*WorkspaceRecord, error) {
+	return s.ArchiveWorkspaceForRequest(workspaceID, archivedAt, "", "", "")
+}
+
+// ArchiveWorkspaceForRequest writes the Undo identity and archive stamp atomically.
+func (s *Store) ArchiveWorkspaceForRequest(workspaceID, archivedAt, requestID, worktreeRoot, mainRepoRoot string) (*WorkspaceRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	list, err := readJSONArray[WorkspaceRecord](s.workspacesPath())
@@ -1177,6 +1184,13 @@ func (s *Store) ArchiveWorkspace(workspaceID, archivedAt string) (*WorkspaceReco
 	for i := range list {
 		if list[i].WorkspaceID == workspaceID {
 			list[i].ArchivedAt = &archivedAt
+			list[i].ArchiveRequestID = requestID
+			if worktreeRoot != "" && mainRepoRoot != "" {
+				list[i].WorktreeRoot = &worktreeRoot
+				list[i].MainRepoRoot = &mainRepoRoot
+				list[i].Kind = "worktree"
+				list[i].IsBySpaceOwnedWorktree = true
+			}
 			list[i].UpdatedAt = archivedAt
 			if err := writeJSONArray(s.workspacesPath(), list); err != nil {
 				return nil, err

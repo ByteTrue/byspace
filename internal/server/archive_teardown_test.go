@@ -2,12 +2,12 @@ package server
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
-
-	"errors"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/store"
@@ -71,6 +71,70 @@ type successfulNativeArchiveSession struct{ providers.ManagedSession }
 
 func (successfulNativeArchiveSession) ArchiveNative(context.Context, bool) error { return nil }
 
+type blockedArchiveSession struct{ successfulNativeArchiveSession }
+
+func (s blockedArchiveSession) Close() error {
+	_ = s.ManagedSession.Close()
+	return errors.New("provider tree still alive")
+}
+
+type deadlineArchiveSession struct{ providers.ManagedSession }
+
+func (deadlineArchiveSession) ArchiveNative(ctx context.Context, _ bool) error {
+	if _, ok := ctx.Deadline(); !ok {
+		return errors.New("unbounded archive")
+	}
+	return nil
+}
+func TestWorkspaceArchiveBoundsNativeCommits(t *testing.T) {
+	srv := newWorktreeArchiveTestServer(t)
+	dir := t.TempDir()
+	_, ws, err := srv.ensureWorkspaceForCwd(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := store.AgentRecord{ID: "native", Provider: "mock", Cwd: dir, WorkspaceID: ws.WorkspaceID, LastStatus: "idle"}
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	srv.mu.Lock()
+	srv.agents[rec.ID] = &managedPi{record: rec, session: deadlineArchiveSession{providers.StartMockSession(providers.MockLaunchOptions{Cwd: dir})}}
+	srv.mu.Unlock()
+	if result := archiveResponse(t, sendArchiveOperation(t, srv, archiveOperation, ws.WorkspaceID)); result["error"] != nil {
+		t.Fatal(result)
+	}
+}
+
+func TestArchivePreservesDirectoryWhenProviderShutdownFails(t *testing.T) {
+	srv := newWorktreeArchiveTestServer(t)
+	dir := createTestWorktree(t, srv)
+	_, ws, err := srv.ensureWorkspaceForCwd(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := store.AgentRecord{ID: "a-parent", Provider: "mock", Cwd: dir, WorkspaceID: ws.WorkspaceID, LastStatus: "idle", UpdatedAt: "2026-02-02T00:00:00Z"}
+	if err := srv.store.UpsertAgent(parent); err != nil {
+		t.Fatal(err)
+	}
+	rec := store.AgentRecord{ID: "blocked-process", Provider: "mock", Cwd: dir, WorkspaceID: ws.WorkspaceID, LastStatus: "idle", Labels: map[string]string{ParentAgentIDLabel: parent.ID}}
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	session := blockedArchiveSession{successfulNativeArchiveSession{providers.StartMockSession(providers.MockLaunchOptions{Cwd: dir})}}
+	srv.mu.Lock()
+	srv.agents[rec.ID] = &managedPi{record: rec, session: session}
+	srv.mu.Unlock()
+	result := archiveResponse(t, sendArchiveOperation(t, srv, archiveOperation, ws.WorkspaceID))
+	left, _ := result["directoryLeftBehind"].(map[string]any)
+	reason, _ := left["reason"].(string)
+	if result["error"] != nil || result["archivedAt"] == nil || left["path"] != dir || !strings.Contains(reason, "provider tree still alive") {
+		t.Fatalf("expected final shutdown diagnostic: %+v", result)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestWorkspaceArchiveDoesNotMutateLocalRecordsAfterNativeFailure(t *testing.T) {
 	srv := &Server{store: store.New(t.TempDir()), agents: make(map[string]*managedPi)}
 	dir := t.TempDir()
@@ -83,7 +147,7 @@ func TestWorkspaceArchiveDoesNotMutateLocalRecordsAfterNativeFailure(t *testing.
 		record:  store.AgentRecord{ID: "agt_native", Provider: "mock", Cwd: dir, WorkspaceID: "ws_1"},
 		session: failingNativeArchiveSession{ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: dir})},
 	}
-	err := srv.archiveWorkspaceContents(context.Background(), "ws_1", "2026-02-01T00:00:00Z")
+	err := srv.teardownArchivedWorkspace(context.Background(), "ws_1", "2026-02-01T00:00:00Z")
 	if err == nil {
 		t.Fatal("expected native archive failure")
 	}
@@ -97,7 +161,7 @@ func TestWorkspaceArchiveDoesNotMutateLocalRecordsAfterNativeFailure(t *testing.
 	if err := srv.store.UpsertWorkspace(store.WorkspaceRecord{WorkspaceID: "ws_1", Cwd: dir}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := srv.archiveWorkspaces(context.Background(), []string{"ws_1"}, "2026-02-01T00:00:00Z"); err == nil {
+	if _, err := srv.archiveWorkspaces(context.Background(), []string{"ws_1"}, "2026-02-01T00:00:00Z"); err == nil {
 		t.Fatal("workspace archive hid the native failure")
 	}
 	workspace, found := srv.workspaceRecord("ws_1")
@@ -149,7 +213,7 @@ func TestNativeArchiveFailureArchiveTeardown(t *testing.T) {
 
 	t.Run("workspace batch", func(t *testing.T) {
 		srv := setup(t)
-		if _, _, _, err := srv.archiveWorkspaces(context.Background(), []string{"ws_1", "ws_2"}, "2026-02-01T00:00:00Z"); err == nil {
+		if _, err := srv.archiveWorkspaces(context.Background(), []string{"ws_1", "ws_2"}, "2026-02-01T00:00:00Z"); err == nil {
 			t.Fatal("expected native archive failure")
 		}
 		assertUntouched(t, srv)

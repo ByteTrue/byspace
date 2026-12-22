@@ -89,11 +89,3 @@ func focusedOn(state ConnectionPresence, target *FocusTarget) bool {
 		return false
 	}
 }
-
-// IsPushEligibleReason reports whether an attention reason may produce a push.
-//
-// Errors are excluded: a failing provider would otherwise push on every retry, and the failure
-// is already visible in the app the moment the user opens it.
-func IsPushEligibleReason(reason string) bool {
-	return reason != "error"
-}

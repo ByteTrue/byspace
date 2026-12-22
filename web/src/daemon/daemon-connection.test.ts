@@ -983,34 +983,89 @@ test("keeps the transport connected when a session RPC ping times out", async ()
   expect(connection.getConnectionState().status).toBe("connected");
 });
 
-test("waits for the daemon to acknowledge push token revocation", async () => {
+test("registers device policy only after the daemon acknowledges it and surfaces rejection", async () => {
   const mock = createMockTransport();
   const connection = new DaemonConnection({
     url: "ws://test",
-    connectionId: "clsk_push_revocation",
+    connectionId: "clsk_push_registration",
     reconnect: { enabled: false },
     transportFactory: () => mock.transport,
   });
   connections.push(connection);
-  const connectPromise = connection.connect();
+  const connected = connection.connect();
   mock.triggerOpen();
-  await connectPromise;
-
-  const revocation = connection.unregisterPushToken("ExponentPushToken[test-device]");
+  await connected;
+  const preferences = {
+    enabled: true,
+    hidePreviews: true,
+    events: {
+      agentPermission: true,
+      agentError: true,
+      agentFinished: false,
+      terminalNeedsInput: true,
+      terminalFinished: false,
+    },
+  };
+  const registration = connection.registerPushToken("subscription", preferences, "zh-CN");
+  const rejected = expect(registration).rejects.toMatchObject({
+    requestType: "register_push_token",
+    detail: "invalid subscription",
+  });
   const request = parseSentFrame(mock.sent.at(-1));
-  expect(request).toMatchObject({
-    type: "push.unregister.request",
-    token: "ExponentPushToken[test-device]",
+  expect(request).toEqual({
+    type: "register_push_token",
+    requestId: expect.any(String),
+    token: "subscription",
+    preferences,
+    locale: "zh-CN",
   });
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "push.unregister.response",
-      payload: { requestId: request.requestId },
+      type: "push.register.response",
+      payload: { requestId: request.requestId, error: "invalid subscription" },
     }),
   );
-
-  await revocation;
+  await rejected;
 });
+
+test.each([null, "revocation refused"])(
+  "handles a push revocation acknowledgement (%s)",
+  async (error) => {
+    const mock = createMockTransport();
+    const connection = new DaemonConnection({
+      url: "ws://test",
+      connectionId: "clsk_push_revocation",
+      reconnect: { enabled: false },
+      transportFactory: () => mock.transport,
+    });
+    connections.push(connection);
+    const connectPromise = connection.connect();
+    mock.triggerOpen();
+    await connectPromise;
+
+    const revocation = connection.unregisterPushToken("ExponentPushToken[test-device]");
+    let acknowledged: Promise<void>;
+    if (error)
+      acknowledged = expect(revocation).rejects.toMatchObject({
+        requestType: "push.unregister.request",
+        detail: error,
+      });
+    else acknowledged = expect(revocation).resolves.toBeUndefined();
+    const request = parseSentFrame(mock.sent.at(-1));
+    expect(request).toMatchObject({
+      type: "push.unregister.request",
+      token: "ExponentPushToken[test-device]",
+    });
+    mock.triggerMessage(
+      wrapSessionMessage({
+        type: "push.unregister.response",
+        payload: { requestId: request.requestId, error },
+      }),
+    );
+
+    await acknowledged;
+  },
+);
 
 test("bounds the wait for push token revocation", async () => {
   useHeartbeatClock();
@@ -1081,6 +1136,46 @@ test("defaults session RPC waiters to sixty seconds", async () => {
 
   await vi.advanceTimersByTimeAsync(1);
   await expect(responsePromise).rejects.toThrow("Timeout waiting for message (60000ms)");
+});
+
+test("correlates workspace Undo without letting a stale response settle it", async () => {
+  const mock = createMockTransport();
+  const connection = new DaemonConnection({
+    url: "ws://test",
+    connectionId: "undo-test",
+    logger: createMockLogger(),
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  connections.push(connection);
+  const connected = connection.connect();
+  mock.triggerOpen();
+  await connected;
+  const undo = connection.undoWorkspaceArchive("workspace-1", "archive-1", "undo-1");
+  expect(parseSentFrame(mock.sent[0])).toEqual({
+    type: "workspace.archive.undo.request",
+    archiveRequestId: "archive-1",
+    workspaceId: "workspace-1",
+    requestId: "undo-1",
+  });
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "workspace.archive.undo.response",
+      payload: { workspaceId: "workspace-1", requestId: "stale", accepted: false, error: "stale" },
+    }),
+  );
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "workspace.archive.undo.response",
+      payload: { workspaceId: "workspace-1", requestId: "undo-1", accepted: true, error: null },
+    }),
+  );
+  await expect(undo).resolves.toEqual({
+    workspaceId: "workspace-1",
+    requestId: "undo-1",
+    accepted: true,
+    error: null,
+  });
 });
 
 test("waits five minutes for an archive, which outlives the default session RPC timeout", async () => {

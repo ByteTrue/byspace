@@ -14,7 +14,7 @@ import (
 func gitInit(t *testing.T, dir string) {
 	t.Helper()
 	cmd := exec.Command("git", "init", "-q", dir)
-	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@e", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@e")
+	setTestGitIdentity(cmd)
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("git init: %v", err)
 	}
@@ -24,7 +24,7 @@ func gitInit(t *testing.T, dir string) {
 	for _, args := range [][]string{{"add", "f.txt"}, {"commit", "-qm", "init"}} {
 		c := exec.Command("git", args...)
 		c.Dir = dir
-		c.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@e", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@e")
+		setTestGitIdentity(c)
 		if err := c.Run(); err != nil {
 			t.Fatalf("git %v: %v", args, err)
 		}

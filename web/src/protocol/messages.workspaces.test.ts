@@ -9,51 +9,48 @@ import {
 } from "./messages.js";
 
 describe("workspace message schemas", () => {
-  test("parses deferred worktree cleanup outcomes", () => {
-    const succeeded = SessionOutboundMessageSchema.parse({
-      type: "workspace.worktree.cleanup",
+  test("preserves final directory diagnostics on successful archive", () => {
+    const message = {
+      type: "archive_workspace_response",
       payload: {
-        workspaceId: "workspace-1",
-        path: "C:\\worktrees\\repo\\feature",
-        cleanupKey: "c:/worktrees/repo/feature",
-        status: "succeeded",
+        workspaceId: "ws",
+        requestId: "r",
+        archivedAt: "2026-01-01T00:00:00Z",
+        error: null,
+        requiresConfirmation: false,
+        directoryLeftBehind: { path: "/repo/a", reason: "locked" },
       },
-    });
-    expect(succeeded).toEqual({
-      type: "workspace.worktree.cleanup",
-      payload: {
-        workspaceId: "workspace-1",
-        path: "C:\\worktrees\\repo\\feature",
-        cleanupKey: "c:/worktrees/repo/feature",
-        status: "succeeded",
-      },
-    });
-
-    const failed = SessionOutboundMessageSchema.parse({
-      type: "workspace.worktree.cleanup",
-      payload: {
-        workspaceId: "workspace-1",
-        path: "C:\\worktrees\\repo\\feature",
-        cleanupKey: "c:/worktrees/repo/feature",
-        status: "failed",
-        error: "directory locked",
-      },
-    });
-    expect(failed).toMatchObject({
-      payload: { status: "failed", error: "directory locked" },
-    });
-
-    const cancelled = SessionOutboundMessageSchema.parse({
-      type: "workspace.worktree.cleanup",
-      payload: {
-        workspaceId: "workspace-1",
-        path: "C:\\worktrees\\repo\\feature",
-        cleanupKey: "c:/worktrees/repo/feature",
-        status: "cancelled",
-      },
-    });
-    expect(cancelled).toMatchObject({ payload: { status: "cancelled" } });
+    };
+    expect(SessionOutboundMessageSchema.parse(message)).toEqual(message);
   });
+  test("parses workspace archive undo and canceled archive responses", () => {
+    const request = {
+      type: "workspace.archive.undo.request",
+      archiveRequestId: "archive-1",
+      workspaceId: "workspace-1",
+      requestId: "undo-1",
+    };
+    const response = {
+      type: "workspace.archive.undo.response",
+      payload: { workspaceId: "workspace-1", requestId: "undo-1", accepted: true, error: null },
+    };
+    expect(SessionInboundMessageSchema.parse(request)).toEqual(request);
+    expect(SessionOutboundMessageSchema.parse(response)).toEqual(response);
+    const canceled = {
+      type: "archive_workspace_response",
+      payload: {
+        workspaceId: "workspace-1",
+        requestId: "archive-1",
+        archivedAt: null,
+        error: null,
+        requiresConfirmation: false,
+        directoryLeftBehind: null,
+        canceled: true,
+      },
+    };
+    expect(SessionOutboundMessageSchema.parse(canceled)).toEqual(canceled);
+  });
+
   test("parses mark-unread request and response", () => {
     expect(
       SessionInboundMessageSchema.parse({

@@ -70,6 +70,7 @@ function createToast(): ToastApi {
     copied: vi.fn<ToastApi["copied"]>(),
     error: vi.fn<ToastApi["error"]>(),
     dismiss: vi.fn<ToastApi["dismiss"]>(),
+    whenIdle: (callback) => callback(),
   };
 }
 

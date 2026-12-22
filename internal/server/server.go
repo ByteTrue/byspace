@@ -394,6 +394,7 @@ type Server struct {
 	// pushHTTPClient overrides the push transport; a test harness needs to reach a local
 	// TLS push service without a trusted certificate.
 	pushHTTPClient *http.Client
+	pushRegistry   pushRegistry
 	// pendingUploads holds in-flight chunked uploads, keyed by request id.
 	pendingUploads map[string]*pendingUpload
 	// lastConfigSnapshot is the config as of the previous reload, so the next reload can say
@@ -424,15 +425,12 @@ type Server struct {
 	// names (Node's ProjectIconReader). Its own map, not s.mu: descriptors are built under s.mu.
 	projectIcons sync.Map
 	// setupRuns guards against two concurrent setup runs for one workspace.
-	setupRunsMu sync.Mutex
-	setupRuns   map[string]*workspaceSetupRun
-	// deleteOwnedWorktree and waitWorktreeCleanup are focused-test overrides.
+	setupRunsMu                     sync.Mutex
+	setupRuns                       map[string]*workspaceSetupRun
 	deleteOwnedWorktree             func(context.Context, string, string, func() error) error
-	waitWorktreeCleanup             func(context.Context, time.Duration) error
 	beforeWorktreeWorkspaceRegister func(string)
 	worktreeLifecycleLocks          sync.Map
-	worktreeCleanupMu               sync.Mutex
-	worktreeCleanups                map[string]*worktreeCleanup
+	workspaceOperations             workspaceOperations
 	// controlRequests receives a client's restart/stop ask. The process owner listens: the
 	// executable that started the daemon. A server cannot restart itself.
 	controlRequests chan ControlRequest
@@ -481,6 +479,8 @@ type Server struct {
 	// providerCatalogBuilding marks the scopes a background probe is filling, so a burst of cold
 	// requests starts one build instead of one per request (provider_catalog.go).
 	providerCatalogBuilding map[string]bool
+	checkoutProbes          map[*checkoutProbe]struct{}
+	pausedCheckouts         map[string]int
 	// providerCatalogProbeTimeout shortens a probe attempt in tests; zero uses the 30s default.
 	providerCatalogProbeTimeout time.Duration
 
@@ -1451,6 +1451,10 @@ func sessionMessageNeedsOrder(raw json.RawMessage) bool {
 		// asynchronously, the hello that follows it saw an unproven socket and closed the
 		// connection with "Password required" — a relay connection that never finished opening.
 		"auth.password.submit.request",
+		// A preference change or revocation must not overtake registration.
+		"register_push_token", "push.unregister.request",
+		// Reserve workspace operations before reading the following Undo frame.
+		"archive_workspace_request", "byspace_worktree_archive_request", "workspace.archive.undo.request", "workspace.recovery.restore.request",
 		"file.upload.request",
 		"create_terminal_request",
 		"subscribe_terminal_request",
@@ -1659,7 +1663,6 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			s.cachedPiModelsCwd = refreshReq.Cwd
 		}
 		s.mu.Unlock()
-		_ = s.probePiModelsInCwd(ctx, refreshReq.Cwd)
 		// A settings refresh has no cwd, but workspace composers have their own cached snapshots.
 		// Drop every scope so those clients cannot reload the old project catalog after the host push.
 		if strings.TrimSpace(refreshReq.Cwd) == "" {
@@ -2014,11 +2017,8 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "daemon.get_pairing_offer.request":
 		s.handleGetPairingOffer(ctx, sink, raw)
 
-	case "register_push_token":
-		s.handleRegisterPushToken(raw)
-
-	case "push.unregister.request":
-		s.handlePushUnregister(ctx, sink, raw)
+	case "register_push_token", "push.unregister.request":
+		s.handlePushSubscription(ctx, sink, raw, base.Type == "push.unregister.request")
 
 	case "diagnostics.request":
 		s.handleDiagnostics(ctx, sink, raw)
@@ -2046,8 +2046,20 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "directory_suggestions_request":
 		s.handleDirectorySuggestions(ctx, sink, raw)
 
-	case "archive_workspace_request", "byspace_worktree_archive_request":
-		s.handleArchiveWorkspace(ctx, sink, base.Type, raw)
+	case "archive_workspace_request", "byspace_worktree_archive_request", "workspace.archive.undo.request", "workspace.recovery.restore.request":
+		if !s.registerBackgroundGoroutine() {
+			return
+		}
+		run := s.handleWorkspaceMutation(s.backgroundContext(), sink, base.Type, raw)
+		go func() {
+			defer s.bgWg.Done()
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					slog.Error("workspace operation panicked", "error", recovered, "stack", string(debug.Stack()))
+				}
+			}()
+			run()
+		}()
 
 	case "workspace.pin.set.request":
 		s.handleWorkspacePinSet(ctx, sink, raw)
@@ -2065,8 +2077,8 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "workspace.setup.run.request", "workspace_setup_status_request":
 		s.handleWorkspaceSetupProject(ctx, sink, base.Type, raw)
 
-	case "workspace.recovery.inspect.request", "workspace.recovery.restore.request":
-		s.handleWorkspaceRecovery(ctx, sink, base.Type, raw)
+	case "workspace.recovery.inspect.request":
+		s.handleWorkspaceRecoveryInspect(ctx, sink, raw)
 
 	case "read_project_config_request", "write_project_config_request":
 		s.handleProjectConfig(ctx, sink, base.Type, raw)

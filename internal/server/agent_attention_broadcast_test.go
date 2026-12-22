@@ -57,6 +57,23 @@ func TestBroadcastAgentAttentionNotifiesTheMostRecentlyActiveClientOnly(t *testi
 	}
 }
 
+func TestBroadcastAttentionDoesNotReplayPushOnNewLiveConnection(t *testing.T) {
+	s := pushServer(t)
+	rec := store.AgentRecord{ID: "agent", WorkspaceID: "workspace"}
+	now := time.Now()
+	s.broadcastAgentAttention(rec, "permission", now.Format(time.RFC3339Nano))
+	s.bgWg.Wait()
+	sink := &recordingSink{}
+	s.connections = map[frameSink]bool{sink: true}
+	s.recordConnectionPresence(sink, true, nil, nil, now.Format(time.RFC3339Nano))
+	s.broadcastAgentAttention(rec, "permission", now.Format(time.RFC3339Nano))
+	s.broadcastAgentAttention(rec, "permission", now.Add(time.Second).Format(time.RFC3339Nano))
+	frames := attentionFrames(t, sink)
+	if len(frames) != 2 || frames[0]["shouldNotify"] != false || frames[1]["shouldNotify"] != true {
+		t.Fatalf("replayed activity or lost new permission: %+v", frames)
+	}
+}
+
 func TestBroadcastAgentAttentionStaysQuietWhileAVisibleClientWatchesTheAgent(t *testing.T) {
 	srv := newTimelineTestServer()
 	sink := &recordingSink{}

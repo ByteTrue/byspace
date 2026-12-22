@@ -215,6 +215,25 @@ test("feature files use <Spinner />, <Button>, and semantic status tokens (docs/
   );
 });
 
+test("app toasts go through the toast host, never a second renderer (docs/design.md §11)", () => {
+  const violations = [];
+  for (const file of trackedSources()) {
+    const source = readFileSync(join(repoRoot, file), "utf8");
+    if (
+      /(?:\bfrom\s*|\bimport\s*|\bimport\(\s*|\bvi\.mock\(\s*|\brequire\(\s*)["']sonner(?:\/[^"']*)?["']/.test(
+        source,
+      )
+    ) {
+      violations.push(file);
+    }
+  }
+  assert.deepEqual(
+    violations,
+    [],
+    `use useToast() from @/contexts/toast-context instead of importing a second Sonner renderer:\n${violations.join("\n")}`,
+  );
+});
+
 // Grandfathered JSDOM / @testing-library/react test files (docs/testing.md "Two test categories").
 // Files may only leave this list; new tests use ports/adapters or real Playwright E2E.
 const JSDOM_TEST_EXEMPT = new Set([

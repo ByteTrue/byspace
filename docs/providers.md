@@ -174,10 +174,19 @@ the whole dialog." Fire-and-forget extension UI requests such as notifications b
 notifications; the extension's `notifyType` maps to the timeline level and an unknown value falls back to
 `info`.
 
+### Process ownership
+
+On Windows, graceful shutdown asks `taskkill` to close the tree. Forced shutdown of an owned root does not depend on that command: BySpace checks the creation time and terminates the process through the same Windows handle. It also checks for descendants after the launcher exits.
+
+On close, BySpace gives an owned provider time to finish writing, then signals its process tree and checks for survivors before releasing the checkout. Waiting for the launcher alone can leave children holding files open. Output drains independently of the launcher so its final frames survive exit. An OpenCode session releases its lease; it cannot stop a server used by another session or an external server.
+
 ### OpenCode
 
-OpenCode has no reliable static catalog. The daemon asks `opencode models` in the workspace and offers
-what OpenCode reports, because its provider list depends on the user's own config and credentials; the
+OpenCode has no reliable static catalog. The daemon asks `opencode models` in the workspace. A managed
+worktree without local OpenCode configuration uses the Host catalog scope instead. Even a model probe
+can attach a long-lived external OpenCode service and its MCP children to the checkout, preventing
+Windows from removing it. An `opencode.json`, `opencode.jsonc` or `.opencode` between the workspace and
+checkout root keeps discovery local. The model list depends on the user's own config and credentials; the
 spec list is only a fallback when the command is unavailable. The command prints ids only, so labels come
 from the id and thinking variants are not offered; use OpenCode's server model listing when those become
 required.

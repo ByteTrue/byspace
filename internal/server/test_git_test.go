@@ -1,0 +1,43 @@
+package server
+
+import (
+	"os"
+	"os/exec"
+	"testing"
+)
+
+const (
+	testGitAuthorName  = "BySpace Test"
+	testGitAuthorEmail = "test@example.com"
+)
+
+// Git tests must not depend on the developer's global Git identity. Keep the
+// package environment isolated the way CI is; shared test helpers opt in with
+// an explicit fixture identity when they need to create commits.
+func TestMain(m *testing.M) {
+	previousGlobal, hadGlobal := os.LookupEnv("GIT_CONFIG_GLOBAL")
+	previousNoSystem, hadNoSystem := os.LookupEnv("GIT_CONFIG_NOSYSTEM")
+	_ = os.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	_ = os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	code := m.Run()
+	if hadGlobal {
+		_ = os.Setenv("GIT_CONFIG_GLOBAL", previousGlobal)
+	} else {
+		_ = os.Unsetenv("GIT_CONFIG_GLOBAL")
+	}
+	if hadNoSystem {
+		_ = os.Setenv("GIT_CONFIG_NOSYSTEM", previousNoSystem)
+	} else {
+		_ = os.Unsetenv("GIT_CONFIG_NOSYSTEM")
+	}
+	os.Exit(code)
+}
+
+func setTestGitIdentity(cmd *exec.Cmd) {
+	cmd.Env = append(os.Environ(),
+		"GIT_AUTHOR_NAME="+testGitAuthorName,
+		"GIT_AUTHOR_EMAIL="+testGitAuthorEmail,
+		"GIT_COMMITTER_NAME="+testGitAuthorName,
+		"GIT_COMMITTER_EMAIL="+testGitAuthorEmail,
+	)
+}

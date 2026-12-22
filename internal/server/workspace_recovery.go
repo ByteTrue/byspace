@@ -161,6 +161,21 @@ func (s *Server) workspaceRecoveryConflict(ctx context.Context, rec store.Worksp
 
 // restoreWorkspace brings an archived workspace back, recreating a deleted worktree first.
 func (s *Server) restoreWorkspace(ctx context.Context, workspaceID string) error {
+	return s.recoverArchivedWorkspace(ctx, workspaceID, "")
+}
+
+func (s *Server) recoverArchivedWorkspace(ctx context.Context, workspaceID, archiveRequestID string) error {
+	undo := archiveRequestID != ""
+	if undo {
+		if rec, ok := s.workspaceRecord(workspaceID); ok {
+			if rec.ArchivedAt == nil {
+				return nil
+			}
+			if rec.ArchiveRequestID != archiveRequestID {
+				return errStaleArchiveUndo
+			}
+		}
+	}
 	state, refusal := s.resolveWorkspaceRecoveryWithContext(ctx, workspaceID)
 	if refusal != nil {
 		if refusal.ConflictingWorkspaceID != "" {
@@ -189,6 +204,22 @@ func (s *Server) restoreWorkspace(ctx context.Context, workspaceID string) error
 		if state["action"] == recoveryActionRestore {
 			if err := s.recreateArchivedWorktree(ctx, rec); err != nil {
 				return err
+			}
+		}
+		if undo && rec.ArchivedAt != nil {
+			// All sessions archived by this operation share its exact stamp. A
+			// History restore intentionally leaves independently archived sessions alone.
+			agents, err := s.store.ListByWorkspace(workspaceID)
+			if err != nil {
+				return err
+			}
+			for _, agent := range agents {
+				if agent.ArchivedAt == nil || *agent.ArchivedAt != *rec.ArchivedAt {
+					continue
+				}
+				if _, err := s.unarchiveAgent(ctx, agent.ID); err != nil {
+					return err
+				}
 			}
 		}
 		return s.unarchiveWorkspaceRecord(ctx, rec)
@@ -245,9 +276,12 @@ func (s *Server) recreateArchivedWorktree(ctx context.Context, rec store.Workspa
 	}
 	// The recreated path has to be the one the record names. Anything else means the branch is
 	// checked out somewhere the client is not looking, so undo it rather than half-restore.
-	if !pathutil.AreEquivalent(targetPath, rec.Cwd) {
+	if !pathutil.AreEquivalent(targetPath, previousWorktreePath) {
 		_ = workspace.DeleteOwnedWorktree(ctx, sourceRepoRoot, targetPath)
-		return fmt.Errorf("Restored worktree landed at %s instead of %s", targetPath, rec.Cwd)
+		return fmt.Errorf("Restored worktree landed at %s instead of %s", targetPath, previousWorktreePath)
+	}
+	if !isDirectory(rec.Cwd) {
+		return fmt.Errorf("The working directory %s is missing from the restored checkout", rec.Cwd)
 	}
 	return nil
 }
@@ -256,6 +290,7 @@ func (s *Server) recreateArchivedWorktree(ctx context.Context, rec store.Workspa
 func (s *Server) unarchiveWorkspaceRecord(ctx context.Context, rec store.WorkspaceRecord) error {
 	next, _ := reconcileWorkspacePlacement(ctx, rec)
 	next.ArchivedAt = nil
+	next.ArchiveRequestID = ""
 	next.AutoArchivedChangeRequestURL = nil
 	next.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	// The recreated worktree is BySpace's again: an archive that removed it also cleared the

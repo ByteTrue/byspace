@@ -17,16 +17,13 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/execres"
+	"github.com/ByteTrue/byspace/internal/proc"
 )
 
 // OpenCode startup and shutdown budgets, ported from server-manager.ts.
 const (
 	// OpenCodeServerStartupTimeout bounds how long `opencode serve` may take to answer.
 	OpenCodeServerStartupTimeout = 30 * time.Second
-	// openCodeGracefulShutdown is how long the server gets to exit on SIGTERM before SIGKILL.
-	openCodeGracefulShutdown = 5 * time.Second
-	// openCodeForceShutdown is how long to wait after SIGKILL.
-	openCodeForceShutdown = 1 * time.Second
 )
 
 // openCodeHomeDirName is the subdirectory of the BySpace home that holds OpenCode's own state.
@@ -37,12 +34,17 @@ const openCodeHomeDirName = "opencode-home"
 
 // OpenCodeServer is one running `opencode serve` process.
 type OpenCodeServer struct {
-	URL      string
-	Port     int
-	Version  int
-	Password string
-	cmd      *exec.Cmd
-	exited   chan error
+	URL             string
+	Port            int
+	Version         int
+	Password        string
+	cmd             *exec.Cmd
+	exited          chan error
+	done            chan struct{}
+	processIdentity string
+	leases          int // guarded by the owning pool's mutex
+	stopOnce        sync.Once
+	stopErr         error
 	// generation increments on every restart; a client holding an old URL must not keep using it.
 	generation int
 	// retired marks a server that has been replaced and must not be handed out again.
@@ -222,8 +224,25 @@ func (p *OpenCodePool) Acquire(ctx context.Context) (*OpenCodeServer, error) {
 	p.mu.Lock()
 	if p.current != nil && !p.current.retired && !p.current.exitedAlready() && p.serverAlive(p.current) {
 		server := p.current
+		server.leases++
 		p.mu.Unlock()
 		return server, nil
+	}
+	if p.current != nil {
+		// A failed HTTP probe is not proof of process exit. Leave other
+		// sessions' leases intact and let the new caller retry.
+		if p.current.leases > 0 && !p.current.exitedAlready() {
+			p.mu.Unlock()
+			return nil, errors.New("leased OpenCode server did not respond")
+		}
+		stale := p.current
+		p.current = nil
+		stale.retired = true
+		p.mu.Unlock()
+		if err := p.stopServer(stale); err != nil {
+			return nil, err
+		}
+		return p.Acquire(ctx)
 	}
 	if p.starting != nil {
 		// Someone is already starting one; wait for it rather than spawning a second.
@@ -243,7 +262,7 @@ func (p *OpenCodePool) Acquire(ctx context.Context) (*OpenCodeServer, error) {
 		if server == nil {
 			return nil, errors.New("opencode server did not start")
 		}
-		return server, nil
+		return p.Acquire(ctx)
 	}
 
 	p.starting = make(chan struct{})
@@ -257,6 +276,7 @@ func (p *OpenCodePool) Acquire(ctx context.Context) (*OpenCodeServer, error) {
 	if err == nil && server != nil {
 		p.generation++
 		server.generation = p.generation
+		server.leases++
 		p.current = server
 	}
 	p.starting = nil
@@ -280,6 +300,26 @@ func (p *OpenCodePool) AcquireExisting(rawURL string) *OpenCodeServer {
 		return nil
 	}
 	return server
+}
+
+// Release drops one acquisition. Only the last user of an owned server closes its tree.
+func (p *OpenCodePool) Release(server *OpenCodeServer) error {
+	p.mu.Lock()
+	if server.leases == 0 {
+		p.mu.Unlock()
+		return nil
+	}
+	server.leases--
+	if server.leases != 0 {
+		p.mu.Unlock()
+		return nil
+	}
+	server.retired = true
+	if p.current == server {
+		p.current = nil
+	}
+	p.mu.Unlock()
+	return p.stopServer(server)
 }
 
 // Shutdown stops the shared server.
@@ -352,29 +392,35 @@ func (p *OpenCodePool) startServer(ctx context.Context) (*OpenCodeServer, error)
 		return nil, fmt.Errorf("opencode serve: %w", err)
 	}
 
+	var done chan struct{}
+	identity := ""
 	var exited chan error
 	if cmd != nil && cmd.Process != nil {
+		identity = proc.CaptureProcessIdentity(cmd.Process.Pid)
+		done = make(chan struct{})
 		exited = make(chan error, 1)
 		go func() {
 			exited <- cmd.Wait()
 			close(exited)
+			close(done)
 		}()
 	}
 	server := &OpenCodeServer{
-		URL:      fmt.Sprintf("http://127.0.0.1:%d", port),
-		Port:     port,
-		Version:  version,
-		Password: password,
-		cmd:      cmd,
-		exited:   exited,
+		URL:             fmt.Sprintf("http://127.0.0.1:%d", port),
+		Port:            port,
+		Version:         version,
+		Password:        password,
+		cmd:             cmd,
+		exited:          exited,
+		done:            done,
+		processIdentity: identity,
 	}
 
 	// Wait for it to answer rather than assuming it is up: a server that failed to bind returns
 	// immediately, and handing out its URL produces "connection refused" from a code path that looks
 	// like the session is fine.
 	if err := p.waitReady(startCtx, server); err != nil {
-		p.stopServer(server)
-		return nil, err
+		return nil, errors.Join(err, p.stopServer(server))
 	}
 	server.ensureExitWatcher()
 	return server, nil
@@ -439,37 +485,15 @@ func probeOpenCodeServer(server *OpenCodeServer) bool {
 }
 
 // stopServer terminates the server, escalating to SIGKILL.
-func (p *OpenCodePool) stopServer(server *OpenCodeServer) {
+func (p *OpenCodePool) stopServer(server *OpenCodeServer) error {
 	if server == nil || server.cmd == nil || server.cmd.Process == nil {
-		return
+		return nil
 	}
-	server.markIntentionalStop()
-	// A process that never started has pid 0; signalling the group would hit our own.
-	if server.cmd.Process.Pid <= 0 {
-		return
-	}
-	// The whole process group: opencode spawns language servers and MCP children, and killing only the
-	// parent leaves them holding ports.
-	_ = killProcessGroup(server.cmd, false)
-	done := make(chan struct{})
-	go func() {
-		if server.exited != nil {
-			<-server.exited
-		} else {
-			_, _ = server.cmd.Process.Wait()
-		}
-		close(done)
-	}()
-	select {
-	case <-done:
-		return
-	case <-time.After(openCodeGracefulShutdown):
-	}
-	_ = killProcessGroup(server.cmd, true)
-	select {
-	case <-done:
-	case <-time.After(openCodeForceShutdown):
-	}
+	server.stopOnce.Do(func() {
+		server.markIntentionalStop()
+		server.stopErr = proc.ShutdownProcessTree(server.cmd.Process.Pid, server.done, server.processIdentity)
+	})
+	return server.stopErr
 }
 
 // freePort asks the OS for an unused port.

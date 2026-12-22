@@ -89,6 +89,8 @@ type CodexSession struct {
 	finishWaiters       []chan error
 	eventSubscribers    map[int]func(map[string]any)
 	nextSubID           int
+	process             *proc.OwnedProcess
+	readDone            chan struct{}
 	closed              bool
 	delivering          int
 	deliveryCond        *sync.Cond
@@ -122,20 +124,16 @@ func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs
 	}
 	cmd.Env = execres.AppendStandardDirs(cmd.Env)
 
-	stdin, err := cmd.StdinPipe()
+	owned, err := proc.StartOwned(cmd)
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
+	stdin := owned.Stdin
 
 	s := &CodexSession{
 		cmd:                cmd,
+		process:            owned,
+		readDone:           make(chan struct{}),
 		stdin:              stdin,
 		pending:            make(map[int64]chan map[string]any),
 		status:             "idle",
@@ -160,13 +158,12 @@ func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs
 		eventSubscribers:   make(map[int]func(map[string]any)),
 	}
 	s.frames = sdk.NewStreamFrames(s.flushFramesOnTimer)
-	go s.readLoop(stdout)
+	readProviderOutput(owned, s.readLoop, s.readDone)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	failStart := func(err error) (*CodexSession, error) {
-		_ = s.Close()
-		return nil, err
+		return nil, errors.Join(err, s.CloseAndWait())
 	}
 	if _, err := s.rpcCall(ctx, "initialize", map[string]any{
 		"clientInfo": map[string]any{
@@ -1512,6 +1509,9 @@ func (s *CodexSession) CloseAndWait() error {
 		drained := s.closed && s.delivering == 0
 		s.mu.Unlock()
 		if drained || err != nil {
+			if s.process != nil {
+				return errors.Join(err, s.process.Drain(s.readDone))
+			}
 			return err
 		}
 	}
@@ -1523,6 +1523,9 @@ func (s *CodexSession) Close() error {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
+		if s.process != nil {
+			return s.process.Close()
+		}
 		return nil
 	}
 	if s.delivering > 0 {
@@ -1539,9 +1542,11 @@ func (s *CodexSession) Close() error {
 	s.eventSubscribers = make(map[int]func(map[string]any))
 	s.mu.Unlock()
 	s.deliverEvents(subs, frames)
-	_ = s.stdin.Close()
-	if s.cmd != nil && s.cmd.Process != nil {
-		_ = s.cmd.Process.Kill()
+	if s.process != nil {
+		return s.process.Close()
+	}
+	if s.stdin != nil {
+		_ = s.stdin.Close()
 	}
 	return nil
 }

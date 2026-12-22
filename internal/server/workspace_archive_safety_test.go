@@ -25,14 +25,44 @@ func newWorktreeArchiveTestServer(t *testing.T) *Server {
 	return srv
 }
 
-func TestArchiveWorkspacesSucceedsWhenWorktreeRemovalFails(t *testing.T) {
+func TestArchiveRechecksUncommittedWorkBeforeTeardown(t *testing.T) {
 	srv := newWorktreeArchiveTestServer(t)
-	path := filepath.Join(srv.worktreesBaseDir(), "repo", "locked")
-	if err := os.MkdirAll(path, 0o755); err != nil {
+	path := createTestWorktree(t, srv)
+	if err := srv.store.UpsertWorkspace(store.WorkspaceRecord{
+		WorkspaceID: "changed", Cwd: path, DisplayName: "changed", Kind: "worktree",
+		CreatedAt: "2026-01-01T00:00:00Z", WorktreeRoot: &path, IsBySpaceOwnedWorktree: true,
+	}); err != nil {
 		t.Fatal(err)
 	}
+	file := filepath.Join(path, "new-work.txt")
+	if err := os.WriteFile(file, []byte("uncommitted"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	archive := func(force bool) map[string]any {
+		sink := &recordingSink{}
+		raw, _ := json.Marshal(map[string]any{"requestId": "r", "workspaceId": "changed", "force": force})
+		srv.handleWorkspaceMutation(t.Context(), sink, "archive_workspace_request", raw)()
+		return decodeLastSessionPayload(t, sink, "archive_workspace_response")
+	}
+	if blocked := archive(false); blocked["error"] == nil || blocked["archivedAt"] != nil || blocked["requiresConfirmation"] != true {
+		t.Fatalf("expected confirmation before deleting new work: %+v", blocked)
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != "uncommitted" {
+		t.Fatalf("new work lost: %q, %v", data, err)
+	}
+	if result := archive(true); result["error"] != nil || result["archivedAt"] == nil || result["directoryLeftBehind"] != nil {
+		t.Fatalf("confirmed archive: %+v", result)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("confirmed checkout was not removed: %v", err)
+	}
+}
+
+func TestArchiveReportsFinalDirectoryOutcome(t *testing.T) {
+	srv := newWorktreeArchiveTestServer(t)
+	path := createTestWorktree(t, srv)
 	if err := srv.store.UpsertWorkspace(store.WorkspaceRecord{
-		WorkspaceID: "ws_1", Cwd: path, DisplayName: "w", Kind: "worktree",
+		WorkspaceID: "locked", Cwd: path, DisplayName: "locked", Kind: "worktree",
 		CreatedAt: "2026-01-01T00:00:00Z", WorktreeRoot: &path, IsBySpaceOwnedWorktree: true,
 	}); err != nil {
 		t.Fatal(err)
@@ -43,43 +73,45 @@ func TestArchiveWorkspacesSucceedsWhenWorktreeRemovalFails(t *testing.T) {
 		}
 		return errors.New("directory locked")
 	}
-	srv.waitWorktreeCleanup = func(ctx context.Context, _ time.Duration) error {
-		<-ctx.Done()
-		return ctx.Err()
+	sink := &recordingSink{}
+	srv.handleWorkspaceMutation(t.Context(), sink, "archive_workspace_request", []byte(`{"requestId":"a","workspaceId":"locked"}`))()
+	payload := decodeLastSessionPayload(t, sink, "archive_workspace_response")
+	left, _ := payload["directoryLeftBehind"].(map[string]any)
+	if payload["error"] != nil || payload["archivedAt"] == nil || left["path"] != path || left["reason"] != "directory locked" {
+		t.Fatalf("expected successful archive and final diagnostic: %+v", payload)
 	}
-	_, outcomes := captureWorktreeCleanups(srv)
-
-	message, cleanupPending, cleanupKey, err := srv.archiveWorkspaces(context.Background(), []string{"ws_1"}, "2026-02-01T00:00:00Z")
-	if err != nil {
-		t.Fatalf("archiveWorkspaces() error = %v", err)
-	}
-	if message == nil || !strings.Contains(*message, "directory locked") || !cleanupPending {
-		t.Fatalf("archive cleanup message = %v, pending = %v", message, cleanupPending)
-	}
-	if cleanupKey != worktreeCleanupKey(path) {
-		t.Fatalf("cleanup key = %q, want %q", cleanupKey, worktreeCleanupKey(path))
-	}
-	rec, ok := srv.workspaceRecord("ws_1")
-	if !ok || rec.ArchivedAt == nil {
-		t.Fatal("workspace was not archived after disk cleanup failed")
+	if _, pending := payload["directoryCleanupPending"]; pending {
+		t.Fatal("a final outcome must not promise further cleanup")
 	}
 	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("locked worktree disappeared: %v", err)
-	}
-	srv.worktreeCleanupMu.Lock()
-	entry := srv.worktreeCleanups[worktreeCleanupKey(path)]
-	srv.worktreeCleanupMu.Unlock()
-	if entry == nil {
-		t.Fatal("archive did not schedule deferred worktree cleanup")
-	}
-	srv.bgCancel()
-	awaitWorktreeCleanup(t, entry)
-	if got := outcomes(); len(got) != 0 {
-		t.Fatalf("cancelled archive cleanup emitted outcomes: %+v", got)
+		t.Fatal(err)
 	}
 }
 
-func TestArchiveWorkspacesDoesNotPromiseDeferredCleanupAfterTeardownFailure(t *testing.T) {
+func TestArchiveSkipsTeardownForUntrustedCheckout(t *testing.T) {
+	srv := newWorktreeArchiveTestServer(t)
+	path := createTestWorktree(t, srv)
+	if err := os.WriteFile(filepath.Join(path, "byspace.json"), []byte(`{"worktree":{"teardown":["exit 7"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.store.UpsertWorkspace(store.WorkspaceRecord{
+		WorkspaceID: "pr", Cwd: path, DisplayName: "PR", Kind: "worktree", CreatedAt: "2026-01-01T00:00:00Z", WorktreeRoot: &path, IsBySpaceOwnedWorktree: true,
+		UntrustedSource: &store.UntrustedSource{Kind: "change_request", HeadRepository: "fork/project"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sink := &recordingSink{}
+	srv.handleWorkspaceMutation(t.Context(), sink, "archive_workspace_request", []byte(`{"requestId":"pr","workspaceId":"pr","force":true}`))()
+	payload := decodeLastSessionPayload(t, sink, "archive_workspace_response")
+	if payload["error"] != nil || payload["directoryLeftBehind"] != nil || payload["archivedAt"] == nil {
+		t.Fatalf("untrusted automation must stay disabled: %+v", payload)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("managed worktree still exists: %v", err)
+	}
+}
+
+func TestArchiveWorkspacesReportsTeardownFailure(t *testing.T) {
 	srv := newWorktreeArchiveTestServer(t)
 	path := filepath.Join(srv.worktreesBaseDir(), "repo", "teardown-failed")
 	if err := os.MkdirAll(path, 0o755); err != nil {
@@ -95,15 +127,9 @@ func TestArchiveWorkspacesDoesNotPromiseDeferredCleanupAfterTeardownFailure(t *t
 		t.Fatal(err)
 	}
 
-	message, cleanupPending, cleanupKey, err := srv.archiveWorkspaces(context.Background(), []string{"ws_1"}, "2026-02-01T00:00:00Z")
-	if err != nil {
-		t.Fatalf("archiveWorkspaces() error = %v", err)
-	}
-	if message == nil || !strings.Contains(*message, "teardown command failed") || cleanupPending {
-		t.Fatalf("archive cleanup message = %v, pending = %v", message, cleanupPending)
-	}
-	if cleanupKey != "" {
-		t.Fatalf("non-deferred cleanup key = %q, want empty", cleanupKey)
+	left, err := srv.archiveWorkspaces(t.Context(), []string{"ws_1"}, "2026-02-01T00:00:00Z")
+	if err != nil || left == nil || left.Path != path || !strings.Contains(left.Reason, "teardown command failed") {
+		t.Fatalf("archive outcome = %+v, error = %v", left, err)
 	}
 	rec, ok := srv.workspaceRecord("ws_1")
 	if !ok || rec.ArchivedAt == nil {
@@ -111,12 +137,6 @@ func TestArchiveWorkspacesDoesNotPromiseDeferredCleanupAfterTeardownFailure(t *t
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("worktree removed after teardown failure: %v", err)
-	}
-	srv.worktreeCleanupMu.Lock()
-	entry := srv.worktreeCleanups[worktreeCleanupKey(path)]
-	srv.worktreeCleanupMu.Unlock()
-	if entry != nil {
-		t.Fatal("teardown failure incorrectly scheduled deferred cleanup")
 	}
 }
 
@@ -133,7 +153,7 @@ func TestWorktreeCleanupStopsWhenPathIsReclaimed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := srv.deleteWorktreeCleanupTarget(context.Background(), worktreeCleanupTarget{workspaceID: "archived", path: path})
+	err := srv.deleteWorktreeCleanupTarget(context.Background(), worktreeCleanupTarget{path: path})
 	if !errors.Is(err, errWorktreeStillReferenced) {
 		t.Fatalf("deleteWorktreeCleanupTarget() error = %v", err)
 	}
@@ -149,7 +169,7 @@ func TestWorktreeCleanupRefusesForeignPath(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := srv.deleteWorktreeCleanupTarget(context.Background(), worktreeCleanupTarget{workspaceID: "archived", path: path})
+	err := srv.deleteWorktreeCleanupTarget(context.Background(), worktreeCleanupTarget{path: path})
 	if err == nil || !strings.Contains(err.Error(), "outside BySpace management") {
 		t.Fatalf("deleteWorktreeCleanupTarget() error = %v", err)
 	}
@@ -187,7 +207,7 @@ func TestArchiveDoesNotHoldLifecycleLockDuringTeardown(t *testing.T) {
 	}
 	archiveDone := make(chan error, 1)
 	go func() {
-		_, _, _, err := srv.archiveWorkspaces(context.Background(), []string{"ws_1"}, "2026-02-01T00:00:00Z")
+		_, err := srv.archiveWorkspaces(context.Background(), []string{"ws_1"}, "2026-02-01T00:00:00Z")
 		archiveDone <- err
 	}()
 	for deadline := time.Now().Add(5 * time.Second); ; {

@@ -96,15 +96,3 @@ func TestFutureClockIsClamped(t *testing.T) {
 		t.Fatalf("expected a clamped, present client: %+v", plan)
 	}
 }
-
-// Errors do not push: a failing provider would push on every retry.
-func TestIsPushEligibleReason(t *testing.T) {
-	if IsPushEligibleReason("error") {
-		t.Fatal("error must not be push-eligible")
-	}
-	for _, reason := range []string{"waiting_input", "finished", ""} {
-		if !IsPushEligibleReason(reason) {
-			t.Fatalf("%q should be push-eligible", reason)
-		}
-	}
-}

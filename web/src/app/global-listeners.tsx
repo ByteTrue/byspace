@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { APP_SETTINGS_KEY, APP_SETTINGS_QUERY_KEY } from "@/hooks/use-settings/storage";
+import { useSessionStore } from "@/stores/session-store";
 import { SessionProvider } from "@/contexts/session-context";
 import { useToast } from "@/contexts/toast-context";
 import { useFaviconStatus } from "@/app/use-favicon-status";
@@ -23,10 +26,22 @@ import { setAlertHandler } from "@/platform/alert";
 
 /** A notification click (page notification or Web Push via the service worker) opens its target. */
 export function PushNotificationRouter() {
+  const queryClient = useQueryClient();
+  // All tabs renew the same endpoint. A stale tab must not republish the old
+  // privacy policy on focus after a settings change in another window.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === APP_SETTINGS_KEY) {
+        void queryClient.invalidateQueries({ queryKey: APP_SETTINGS_QUERY_KEY });
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [queryClient]);
   const openNotification = useStableEvent((data: Record<string, unknown> | undefined) => {
-    const { serverId, workspaceId, agentId } = resolveNotificationTarget(data);
-    if (serverId && workspaceId && agentId) {
-      navigateToAgent({ serverId, workspaceId, agentId, pin: true });
+    const { serverId, agentId } = resolveNotificationTarget(data);
+    if (serverId && agentId) {
+      navigateToAgent({ serverId, agentId, pin: true });
       return;
     }
     router.navigate(buildNotificationRoute(data));
@@ -42,8 +57,21 @@ export function PushNotificationRouter() {
     const openFromServiceWorker = (event: MessageEvent) => {
       const message: unknown = event.data;
       if (typeof message !== "object" || message === null) return;
-      if (Reflect.get(message, "type") !== SERVICE_WORKER_NOTIFICATION_CLICK_MESSAGE) return;
       const data: unknown = Reflect.get(message, "data");
+      if (Reflect.get(message, "type") === "byspace:notification-check") {
+        const target = resolveNotificationTarget(data as Record<string, unknown> | undefined);
+        const session = target.serverId
+          ? useSessionStore.getState().sessions[target.serverId]
+          : undefined;
+        const focusedAgent = target.agentId !== null && target.agentId === session?.focusedAgentId;
+        const focusedTerminal =
+          target.terminalId !== null && target.terminalId === session?.focusedTerminalId;
+        const activelyVisible = document.visibilityState === "visible" && document.hasFocus();
+        const suppress = activelyVisible && (focusedAgent || focusedTerminal);
+        event.ports[0]?.postMessage({ suppress });
+        return;
+      }
+      if (Reflect.get(message, "type") !== SERVICE_WORKER_NOTIFICATION_CLICK_MESSAGE) return;
       openNotification(
         typeof data === "object" && data !== null ? (data as Record<string, unknown>) : undefined,
       );

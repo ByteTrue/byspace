@@ -19,7 +19,14 @@ func OwnProcessGroup(attr *syscall.SysProcAttr) *syscall.SysProcAttr {
 }
 
 func processTreeAlivePlatform(pid int, rootComplete bool, identity string) bool {
-	if pid <= 0 || !processIdentityMatches(pid, identity) {
+	if pid <= 0 || identity == "" {
+		return false
+	}
+	current, exists, err := queryProcessIdentity(pid)
+	if err != nil {
+		return true
+	}
+	if exists && current != identity {
 		return false
 	}
 	groupErr := syscall.Kill(-pid, 0)
@@ -37,11 +44,16 @@ func signalOwnedProcessTree(pid int, force bool, identity string) {
 	if !processIdentityMatches(pid, identity) {
 		return
 	}
-	SignalProcessTree(pid, force)
+	signal := syscall.SIGTERM
+	if force {
+		signal = syscall.SIGKILL
+	}
+	_ = syscall.Kill(-pid, signal)
 }
 
 // SignalProcessTree signals the process group, falling back to the direct process if the group
-// already disappeared. ShutdownProcessTree uses signalOwnedProcessTree to validate identity first.
+// already disappeared. Owned shutdown uses signalOwnedProcessTree, which validates identity
+// and signals only the group.
 func SignalProcessTree(pid int, force bool) {
 	if pid <= 0 {
 		return
