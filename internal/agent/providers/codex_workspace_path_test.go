@@ -3,52 +3,11 @@ package providers
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/testutil/codexfixture"
 )
-
-func TestProviderWorkspacePathKeepsDistinctPOSIXCase(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX filesystem case contract")
-	}
-	root := t.TempDir()
-	upper, lower := filepath.Join(root, "Workspace"), filepath.Join(root, "workspace")
-	for _, dir := range []string{upper, lower} {
-		if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
-			t.Fatal(err)
-		}
-	}
-	upperInfo, err := os.Stat(upper)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lowerInfo, err := os.Stat(lower)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if os.SameFile(upperInfo, lowerInfo) {
-		t.Skip("filesystem is case-insensitive")
-	}
-	if sameProviderPath(upper, lower) {
-		t.Fatal("distinct case-sensitive workspace directories matched")
-	}
-}
-
-func TestProviderWorkspacePathMissingHistoryUsesPlatformCase(t *testing.T) {
-	root := t.TempDir()
-	upper, lower := filepath.Join(root, "Missing"), filepath.Join(root, "missing")
-	if got := sameProviderPath(upper, lower); got != (runtime.GOOS == "windows") {
-		t.Fatalf("missing workspace case equality = %v on %s", got, runtime.GOOS)
-	}
-	if !sameProviderPath(upper, filepath.Join(root, "unused", "..", "Missing")) {
-		t.Fatal("lexically equivalent historical workspace paths did not match")
-	}
-}
 
 func TestCodexListingMatchesLinkedWorkspaceWithoutCrossingOwnership(t *testing.T) {
 	root := t.TempDir()
@@ -58,30 +17,7 @@ func TestCodexListingMatchesLinkedWorkspaceWithoutCrossingOwnership(t *testing.T
 			t.Fatal(err)
 		}
 	}
-	if runtime.GOOS == "windows" {
-		command, err := exec.LookPath("cmd.exe")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !filepath.IsAbs(command) {
-			t.Fatal("junction creator must be absolute")
-		}
-		info, err := os.Stat(command)
-		if err != nil || !info.Mode().IsRegular() {
-			t.Fatalf("invalid junction creator: %v", err)
-		}
-		argv := []string{"/d", "/c", "mklink", "/J", link, target}
-		for _, arg := range argv {
-			if strings.TrimSpace(arg) == "" {
-				t.Fatal("blank junction argv")
-			}
-		}
-		if output, err := exec.Command(command, argv...).CombinedOutput(); err != nil {
-			t.Fatalf("create owned workspace junction: %v: %s", err, output)
-		}
-	} else if err := os.Symlink(target, link); err != nil {
-		t.Fatal(err)
-	}
+	createProviderWorkspaceLink(t, target, link)
 	// Qualify the fixture using filesystem identity, not the helper under test.
 	targetInfo, err := os.Stat(target)
 	if err != nil {

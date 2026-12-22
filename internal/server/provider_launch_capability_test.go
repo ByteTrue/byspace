@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -91,10 +90,7 @@ func TestBareLauncherIdentityMatchesActualSpawn(t *testing.T) {
 	selected := t.TempDir()
 	selectedAlternative := t.TempDir()
 	ambient := t.TempDir()
-	filename := "capability-launch-fixture"
-	if runtime.GOOS == "windows" {
-		filename += ".exe"
-	}
+	filename := capabilityLaunchFixtureFilename()
 	selectedPath := copyCapabilityLaunchExecutable(t, selected, filename)
 	_ = copyCapabilityLaunchExecutable(t, selectedAlternative, filename)
 	ambientPath := copyCapabilityLaunchExecutable(t, ambient, filename)
@@ -197,13 +193,7 @@ func TestBareLauncherIdentityMatchesActualSpawn(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[0]), &launched); err != nil {
 		t.Fatal(err)
 	}
-	samePath := func(a, b string) bool {
-		if runtime.GOOS == "windows" {
-			return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
-		}
-		return filepath.Clean(a) == filepath.Clean(b)
-	}
-	if !samePath(launched.Executable, selectedPath) {
+	if !capabilityLaunchSamePath(launched.Executable, selectedPath) {
 		t.Fatalf("spawned executable = %q, want selected fixture %q (ambient sentinel %q)", launched.Executable, selectedPath, ambientPath)
 	}
 	for _, arg := range launched.Args {
