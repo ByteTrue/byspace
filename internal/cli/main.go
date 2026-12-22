@@ -404,6 +404,7 @@ func runRelay(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("relay", flag.ContinueOnError)
 	addr := fs.String("addr", "0.0.0.0:8787", "relay listen address")
 	webDir := fs.String("web-dir", os.Getenv("BYSPACE_WEB_DIR"), "optional static web UI directory")
+	metricsAddr := fs.String("metrics-addr", os.Getenv("BYSPACE_RELAY_METRICS_ADDR"), "optional private listen address serving /metrics JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -413,16 +414,34 @@ func runRelay(args []string, stdout io.Writer) error {
 		return err
 	}
 
+	var metricsLn net.Listener
+	if trimmed := strings.TrimSpace(*metricsAddr); trimmed != "" {
+		metricsLn, err = net.Listen("tcp", trimmed)
+		if err != nil {
+			_ = ln.Close()
+			return err
+		}
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	srv := relay.NewServer(relay.Options{WebDir: *webDir})
 	httpSrv := &http.Server{Handler: srv}
+	var metricsSrv *http.Server
+	if metricsLn != nil {
+		metricsSrv = &http.Server{Handler: srv.StatsHandler()}
+		go func() { _ = metricsSrv.Serve(metricsLn) }()
+		fmt.Fprintf(stdout, "● byspace relay metrics listening on http://%s/metrics\n", metricsLn.Addr().String())
+	}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_ = httpSrv.Shutdown(sctx)
+		if metricsSrv != nil {
+			_ = metricsSrv.Shutdown(sctx)
+		}
 	}()
 
 	fmt.Fprintf(stdout, "● byspace relay listening on http://%s\n", ln.Addr().String())

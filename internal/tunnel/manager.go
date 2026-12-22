@@ -36,6 +36,22 @@ const (
 	StateError        = "error"
 )
 
+// Sequenced ACK coalescing bounds unacked bytes well below the target's 16 MiB replay window
+// while keeping downstream delivery completely immediate (tokens never wait for an ACK).
+const (
+	tunnelAckFrameThreshold = 32
+	tunnelAckByteThreshold  = 1 << 20
+	defaultTunnelAckDelay   = 100 * time.Millisecond
+)
+
+type ackTimer interface {
+	Stop() bool
+}
+
+func realAckAfterFunc(d time.Duration, fn func()) ackTimer {
+	return time.AfterFunc(d, fn)
+}
+
 // stream is one live tunnel: a local accepted socket plus its tunnel id.
 type stream struct {
 	id   string
@@ -50,19 +66,23 @@ type stream struct {
 	opened chan openResult
 	// openOnce guards the single delivery into opened: the answer arrives once, but a disconnect
 	// can also fail every waiting stream.
-	openOnce     sync.Once
-	remotePort   int
-	pendingUp    [][]byte
-	pendingBytes int
-	pendingCap   int
-	writeDone    chan struct{}
-	writeMu      sync.Mutex
-	connected    bool
-	closed       bool
-	halfClosed   bool
-	generation   uint64
-	downstream   receiveCursor
-	resumable    bool
+	openOnce        sync.Once
+	remotePort      int
+	pendingUp       [][]byte
+	pendingBytes    int
+	pendingCap      int
+	writeDone       chan struct{}
+	writeMu         sync.Mutex
+	connected       bool
+	closed          bool
+	halfClosed      bool
+	generation      uint64
+	downstream      receiveCursor
+	resumable       bool
+	ackedNext       uint64
+	ackPendingBytes int
+	ackTimer        ackTimer
+	ackTimerGen     uint64
 	// pendingDown queues peer→local writes so the shared read loop never blocks on a slow local
 	// socket. One stuck stream used to stall every other stream's data and acks behind its
 	// conn.Write. The writer goroutine drains this in order; overflow resets just this stream.
@@ -178,11 +198,13 @@ type Manager struct {
 	// half-finished response as its own.
 	idPrefix string
 
-	mu      sync.Mutex
-	closed  bool
-	closeCh chan struct{}
-	logf    func(format string, args ...any)
-	grace   time.Duration
+	mu       sync.Mutex
+	closed   bool
+	closeCh  chan struct{}
+	logf     func(format string, args ...any)
+	grace    time.Duration
+	ackDelay time.Duration
+	afterFn  func(time.Duration, func()) ackTimer
 	// idleTimeout is atomic because the sweeper goroutine reads it concurrently with tests
 	// shortening it. Captured from the global at construction.
 	idleTimeout atomic.Int64 // nanoseconds
@@ -201,6 +223,8 @@ func NewManager(peerID, peerHost string, logf func(string, ...any)) *Manager {
 		closeCh:  make(chan struct{}),
 		logf:     logf,
 		grace:    30 * time.Second,
+		ackDelay: defaultTunnelAckDelay,
+		afterFn:  realAckAfterFunc,
 		streams:  make(map[*stream]struct{}),
 		idPrefix: strconv.FormatInt(time.Now().UnixNano()%0xffffffff, 36),
 	}
@@ -344,6 +368,72 @@ func (m *Manager) SetPeer(peer PeerConn) {
 	}
 }
 
+func (s *stream) stopAckTimerLocked() {
+	s.ackTimerGen++
+	if s.ackTimer != nil {
+		s.ackTimer.Stop()
+		s.ackTimer = nil
+	}
+}
+
+func (s *stream) markAckedLocked(next uint64) {
+	if next > s.ackedNext {
+		s.ackedNext = next
+	}
+	s.ackPendingBytes = 0
+	s.stopAckTimerLocked()
+}
+
+func (m *Manager) recordSequencedAck(peer PeerConn, s *stream, next uint64, payloadLen int) {
+	delay := m.ackDelay
+	afterFn := m.afterFn
+	sendNow := false
+	s.writeMu.Lock()
+	if s.closed || next <= s.ackedNext {
+		s.writeMu.Unlock()
+		return
+	}
+	s.ackPendingBytes += payloadLen
+	if next-s.ackedNext >= tunnelAckFrameThreshold || s.ackPendingBytes >= tunnelAckByteThreshold {
+		s.markAckedLocked(next)
+		sendNow = true
+	} else if s.ackTimer == nil {
+		s.ackTimerGen++
+		gen := s.ackTimerGen
+		s.ackTimer = afterFn(delay, func() {
+			m.flushSequencedAck(peer, s, gen)
+		})
+	}
+	s.writeMu.Unlock()
+	if sendNow {
+		_ = peer.Send(Frame{Opcode: OpcodeDataAck, TunnelID: s.id, Payload: encodeSequence(next)})
+	}
+}
+
+func (m *Manager) flushSequencedAck(peer PeerConn, s *stream, gen uint64) {
+	m.mu.Lock()
+	_, live := m.streams[s]
+	current := m.peer == peer
+	m.mu.Unlock()
+	if !live || !current {
+		return
+	}
+	s.writeMu.Lock()
+	if s.ackTimerGen != gen {
+		s.writeMu.Unlock()
+		return
+	}
+	next := s.downstream.next
+	if s.closed || next <= s.ackedNext {
+		s.stopAckTimerLocked()
+		s.writeMu.Unlock()
+		return
+	}
+	s.markAckedLocked(next)
+	s.writeMu.Unlock()
+	_ = peer.Send(Frame{Opcode: OpcodeDataAck, TunnelID: s.id, Payload: encodeSequence(next)})
+}
+
 func (m *Manager) resumeStream(peer PeerConn, s *stream) {
 	s.writeMu.Lock()
 	s.connected = false
@@ -352,6 +442,7 @@ func (m *Manager) resumeStream(peer PeerConn, s *stream) {
 	// field while frames land. A stale value would only make the target replay from an older
 	// sequence, but the unsynchronized read is a real race.
 	next := s.downstream.next
+	s.markAckedLocked(next)
 	s.writeMu.Unlock()
 	s.lastActivity.Store(time.Now().UnixNano())
 	if err := peer.Send(Frame{Opcode: OpcodeResume, TunnelID: s.id, Payload: encodeSequence(next)}); err != nil {
@@ -779,6 +870,7 @@ func (m *Manager) handleFrame(peer PeerConn, frame Frame) {
 		if ack.Allowed {
 			target.writeMu.Lock()
 			next := target.downstream.next
+			target.markAckedLocked(next)
 			target.writeMu.Unlock()
 			// The accepted cursor, not the written one. The queue survives a peer replacement, so
 			// these bytes are still delivered; only a failed local write loses them, and that kills
@@ -817,7 +909,6 @@ func (m *Manager) handleFrame(peer PeerConn, frame Frame) {
 		}
 		target.framesDown.Add(1)
 		target.lastActivity.Store(time.Now().UnixNano())
-		m.logf("tunnel %s stream %s data received: sequence=%d", m.peerID, target.id, sequence)
 		// Ack at accept, not at write. The queue holds the bytes until the local socket takes them
 		// and survives a peer replacement; a failed write kills the stream, so an accepted byte is
 		// never silently lost. Waiting for conn.Write to land tied the ack rate to the local socket:
@@ -827,10 +918,11 @@ func (m *Manager) handleFrame(peer PeerConn, frame Frame) {
 			m.dropStream(owner, target, fmt.Sprintf("downstream buffer exceeded %d MiB", target.downCap>>20))
 			return
 		}
-		_ = peer.Send(Frame{Opcode: OpcodeDataAck, TunnelID: target.id, Payload: encodeSequence(sequence + 1)})
+		m.recordSequencedAck(peer, target, sequence+1, len(accepted))
 	case OpcodeResume:
 		target.writeMu.Lock()
 		next := target.downstream.next
+		target.markAckedLocked(next)
 		target.writeMu.Unlock()
 		_ = peer.Send(Frame{Opcode: OpcodeResumeAck, TunnelID: target.id, Payload: encodeSequence(next)})
 	case OpcodeClose:
@@ -910,6 +1002,7 @@ func (m *Manager) dropStream(f *forward, s *stream, reason string) {
 	_ = s.conn.Close()
 	s.writeMu.Lock()
 	s.closed = true
+	s.stopAckTimerLocked()
 	s.writeMu.Unlock()
 	// Wake a downstream writer parked on an empty queue so it observes closed and exits.
 	select {
@@ -947,6 +1040,9 @@ func (m *Manager) teardownStreams(reason string) {
 	m.streams = make(map[*stream]struct{})
 	m.mu.Unlock()
 	for _, s := range streams {
+		s.writeMu.Lock()
+		s.stopAckTimerLocked()
+		s.writeMu.Unlock()
 		m.dropStream(nil, s, reason)
 	}
 }

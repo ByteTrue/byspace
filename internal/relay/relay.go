@@ -2,12 +2,14 @@ package relay
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -27,6 +29,15 @@ type Options struct {
 	ObserveSocket func(conn Connection, ws *websocket.Conn)
 }
 
+// StatsSnapshot holds anonymous aggregate counters for a self-hosted relay instance.
+type StatsSnapshot struct {
+	ActiveConns int64 `json:"activeConns"`
+	ActiveRooms int   `json:"activeRooms"`
+	FramesIn    int64 `json:"framesIn"`
+	BytesIn     int64 `json:"bytesIn"`
+	BytesOut    int64 `json:"bytesOut"`
+}
+
 // Server implements the BySpace Relay HTTP and WebSocket protocol (v2)
 // on top of a plain Go HTTP server.
 type Server struct {
@@ -36,6 +47,34 @@ type Server struct {
 	cutoverProxy  http.Handler
 	observeFrame  func(Connection)
 	observeSocket func(Connection, *websocket.Conn)
+	activeConns   atomic.Int64
+	framesIn      atomic.Int64
+	bytesIn       atomic.Int64
+	bytesOut      atomic.Int64
+}
+
+// Stats returns the current anonymous aggregate relay counters.
+func (s *Server) Stats() StatsSnapshot {
+	s.mu.Lock()
+	activeRooms := len(s.rooms)
+	s.mu.Unlock()
+	return StatsSnapshot{
+		ActiveConns: s.activeConns.Load(),
+		ActiveRooms: activeRooms,
+		FramesIn:    s.framesIn.Load(),
+		BytesIn:     s.bytesIn.Load(),
+		BytesOut:    s.bytesOut.Load(),
+	}
+}
+
+// StatsHandler returns an HTTP handler serving Stats as JSON for a loopback/private metrics port.
+func (s *Server) StatsHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/metrics", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(s.Stats())
+	})
+	return mux
 }
 
 // NewServer creates a new Relay Server instance.
@@ -120,7 +159,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	room := s.acquireRoom(conn.RoomKey())
-	peer := &peerConn{ws: ws, conn: conn}
+	peer := &peerConn{ws: ws, conn: conn, bytesOut: &s.bytesOut}
 	router := Router{}
 
 	router.BeforeRegister(room, conn)
@@ -130,7 +169,9 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		_ = ws.Close(websocket.StatusCode(StatusTryAgainLater), "relay room full")
 		return
 	}
+	s.activeConns.Add(1)
 	defer func() {
+		s.activeConns.Add(-1)
 		room.remove(peer)
 		router.Disconnected(context.Background(), room, room.frames, conn)
 	}()
@@ -142,6 +183,8 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
+		s.framesIn.Add(1)
+		s.bytesIn.Add(int64(len(data)))
 		if s.observeFrame != nil {
 			s.observeFrame(conn)
 		}
@@ -152,9 +195,10 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 // peerConn adapts a coder/websocket connection to the transport-neutral Peer
 // the routing code works with.
 type peerConn struct {
-	ws      *websocket.Conn
-	conn    Connection
-	writeMu sync.Mutex
+	ws       *websocket.Conn
+	conn     Connection
+	writeMu  sync.Mutex
+	bytesOut *atomic.Int64
 }
 
 func (p *peerConn) Send(ctx context.Context, mt MessageType, data []byte) error {
@@ -162,7 +206,13 @@ func (p *peerConn) Send(ctx context.Context, mt MessageType, data []byte) error 
 	defer p.writeMu.Unlock()
 	wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	return p.ws.Write(wctx, toWebsocketType(mt), data)
+	if err := p.ws.Write(wctx, toWebsocketType(mt), data); err != nil {
+		return err
+	}
+	if p.bytesOut != nil {
+		p.bytesOut.Add(int64(len(data)))
+	}
+	return nil
 }
 
 func (p *peerConn) Close(code StatusCode, reason string) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -113,6 +114,58 @@ func TestOpenCodeV2SubagentsUseFlatSessionParentID(t *testing.T) {
 	}
 	if subagents[0].Subtitle == nil || *subagents[0].Subtitle != "explore · big-pickle · 1k tok" {
 		t.Fatalf("subtitle = %#v", subagents[0].Subtitle)
+	}
+}
+
+func TestOpenCodeListSubagentsUsesStableTimestamps(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/message") {
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{}})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{
+			map[string]any{
+				"id":        "child-numeric",
+				"parentID":  "parent",
+				"title":     "Numeric child",
+				"directory": "/workspace",
+				"time":      map[string]any{"created": 1700000000000, "updated": 1700000005000},
+			},
+			map[string]any{
+				"id":        "child-string",
+				"parentID":  "parent",
+				"title":     "String child",
+				"directory": "/workspace",
+				"time":      map[string]any{"created": "2026-01-02T00:00:00Z", "updated": "2026-01-02T00:05:00Z"},
+			},
+			map[string]any{
+				"id":        "child-untimed",
+				"parentID":  "parent",
+				"title":     "Untimed child",
+				"directory": "/workspace",
+			},
+		}})
+	}))
+	defer server.Close()
+	s := &OpenCodeSession{baseURL: server.URL, version: 2, httpClient: server.Client(), sessionID: "parent", cwd: "/workspace"}
+	first := s.ListSubagents("agent")
+	second := s.ListSubagents("agent")
+	if len(first) != 3 || len(second) != 3 {
+		t.Fatalf("first=%#v second=%#v", first, second)
+	}
+	if first[0].CreatedAt != "2023-11-14T22:13:20Z" || first[0].UpdatedAt != "2023-11-14T22:13:25Z" {
+		t.Fatalf("numeric child timestamps = (%q, %q)", first[0].CreatedAt, first[0].UpdatedAt)
+	}
+	if first[1].CreatedAt != "2026-01-02T00:00:00Z" || first[1].UpdatedAt != "2026-01-02T00:05:00Z" {
+		t.Fatalf("string child timestamps = (%q, %q)", first[1].CreatedAt, first[1].UpdatedAt)
+	}
+	const epoch = "1970-01-01T00:00:00Z"
+	untimedStable := first[2].CreatedAt == epoch && first[2].UpdatedAt == epoch
+	untimedRepeated := second[2].CreatedAt == epoch && second[2].UpdatedAt == epoch
+	if !untimedStable || !untimedRepeated {
+		t.Fatalf("untimed child timestamps not stable: first=(%q, %q) second=(%q, %q)",
+			first[2].CreatedAt, first[2].UpdatedAt, second[2].CreatedAt, second[2].UpdatedAt)
 	}
 }
 
