@@ -82,7 +82,7 @@ func TestUndoNestedWorkingDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	runGitOut(t, root, "add", "pkg/tracked")
-	runGitOut(t, root, "-c", "user.name=BySpace Test", "-c", "user.email=test@example.com", "commit", "-m", "nested")
+	runGitOut(t, root, "commit", "-m", "nested")
 	_, ws, err := srv.ensureWorkspaceForCwd(dir)
 	if err != nil {
 		t.Fatal(err)
