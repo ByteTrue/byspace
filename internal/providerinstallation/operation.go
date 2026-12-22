@@ -108,7 +108,8 @@ func (w progressWriter) Write(p []byte) (int, error) {
 }
 
 // A standalone Codex updater identifies its install through CODEX_HOME, not
-// the account-specific home of the agent that will use it.
+// the account-specific home of the agent that will use it. Resolve symlinks and
+// Windows short names so the derived installation root matches the actual install.
 func codexUpdateLaunch(launch Launch) Launch {
 	executable, err := filepath.EvalSymlinks(launch.Command)
 	if err != nil {

@@ -116,7 +116,7 @@ func writeCwdCatalogFakePi(t *testing.T, dir string) string {
 	}
 	path := filepath.Join(dir, "cwd-catalog-pi.sh")
 	script := `#!/bin/sh
-model_id="$(basename "$PWD")"
+model_id="$(basename "$(pwd -P)")"
 while read line; do
   req_id=$(echo "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
   [ -z "$req_id" ] && req_id="req_1"
@@ -219,7 +219,7 @@ func writeBlockingCwdCatalogFakePi(t *testing.T, dir, project string) (string, s
 	release := filepath.Join(dir, "workspace-probe-release")
 	path := filepath.Join(dir, "blocking-cwd-catalog-pi.sh")
 	script := fmt.Sprintf(`#!/bin/sh
-if [ "$(basename "$PWD")" = %q ]; then
+if [ "$(basename "$(pwd -P)")" = %q ]; then
   if [ -f %q ]; then
     : > %q
   else
