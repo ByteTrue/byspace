@@ -60,7 +60,7 @@ export async function pairWithOfferUrl(args: {
   daemonPassword?: string;
 }): Promise<{ profile: HostProfile; hostname: string | null; isNewHost: boolean }> {
   let effectivePassword = args.daemonPassword;
-  if (!effectivePassword && args.existingHosts) {
+  if (!effectivePassword && !args.offer.invite && args.existingHosts) {
     const saved = args.existingHosts.find(
       (host) =>
         host.serverId === args.offer.serverId &&
@@ -75,6 +75,7 @@ export async function pairWithOfferUrl(args: {
   const trimmedUrl = args.rawUrl.trim();
   if (
     !effectivePassword &&
+    !args.offer.invite &&
     (trimmedUrl.startsWith("relay://") || trimmedUrl.includes("#connect="))
   ) {
     try {
@@ -97,6 +98,7 @@ export async function pairWithOfferUrl(args: {
     {
       serverId: args.offer.serverId,
       ...(effectivePassword ? { password: effectivePassword } : {}),
+      ...(args.offer.invite ? { invite: args.offer.invite } : {}),
     },
   );
   await connection.close().catch(() => undefined);

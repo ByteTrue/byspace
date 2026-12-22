@@ -39,6 +39,7 @@ export type DirectConnectionResolvedValue =
       endpoint: string;
       useTls: boolean;
       password?: string;
+      invite?: string;
     }
   | {
       kind: "relay";
@@ -47,6 +48,7 @@ export type DirectConnectionResolvedValue =
       useTls: boolean;
       daemonPublicKeyB64: string;
       password?: string;
+      invite?: string;
     }
   | {
       kind: "offer";
@@ -365,11 +367,13 @@ function parseLooseTcpUri(rawUri: string): DirectConnectionResolvedValue | null 
     const useTls = sslParam ? TLS_QUERY_VALUES.has(sslParam.trim().toLowerCase()) : false;
     const rawPassword = url.password || url.searchParams.get("password") || "";
     const password = rawPassword ? decodeURIComponent(rawPassword) : undefined;
+    const invite = url.searchParams.get("invite") || undefined;
     return {
       kind: "tcp",
       endpoint: formatHostPort(host, port),
       useTls,
       ...(password ? { password } : {}),
+      ...(invite ? { invite } : {}),
     };
   } catch {
     return null;
@@ -390,6 +394,7 @@ function tryResolveStructuredUri(
         endpoint: formatHostPort(parsedTcp.host, parsedTcp.port),
         useTls: parsedTcp.useTls,
         ...(password ? { password } : {}),
+        ...(parsedTcp.invite ? { invite: parsedTcp.invite } : {}),
       },
     };
   } catch {
@@ -420,6 +425,7 @@ function tryResolveStructuredUri(
         useTls: Boolean(parsedRelay.offer.relay.useTls),
         daemonPublicKeyB64: parsedRelay.offer.daemonPublicKeyB64,
         ...(password ? { password } : {}),
+        ...(parsedRelay.offer.invite ? { invite: parsedRelay.offer.invite } : {}),
       },
     };
   } catch {

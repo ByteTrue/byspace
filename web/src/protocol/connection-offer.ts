@@ -15,6 +15,7 @@ export const ConnectionOfferV2Schema = z.object({
     useTls: z.boolean().optional(),
   }),
   hostname: z.string().min(1).optional(),
+  invite: z.string().min(1).optional(),
 });
 
 export type ConnectionOfferV2 = z.infer<typeof ConnectionOfferV2Schema>;
@@ -28,6 +29,15 @@ function decodeBase64UrlToUtf8(input: string): string {
   const binary = globalThis.atob(padded);
   const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
   return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+}
+
+export function encodeConnectionOffer(offer: ConnectionOffer): string {
+  const bytes = new TextEncoder().encode(JSON.stringify(offer));
+  let binary = "";
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return globalThis.btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 export function decodeOfferFragmentPayload(encoded: string): unknown {

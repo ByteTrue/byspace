@@ -163,7 +163,10 @@ function resolveUpsertedPassword(input: {
   prev: HostProfile;
   incoming: HostConnection;
   password?: string;
+  clearPassword?: boolean;
 }): string | undefined {
+  if (input.password) return input.password;
+  if (input.clearPassword) return undefined;
   const incomingRelayKey =
     input.incoming.type === "relay" ? input.incoming.daemonPublicKeyB64 : null;
   const identityReplaced =
@@ -172,7 +175,6 @@ function resolveUpsertedPassword(input: {
       (connection) =>
         connection.type === "relay" && connection.daemonPublicKeyB64 !== incomingRelayKey,
     );
-  if (input.password) return input.password;
   return identityReplaced ? undefined : input.prev.password;
 }
 
@@ -213,6 +215,7 @@ export function upsertHostConnectionInProfiles(input: {
   serverId: string;
   label?: string;
   password?: string;
+  clearPassword?: boolean;
   connection: HostConnection;
   now?: string;
 }): HostProfile[] {
@@ -271,6 +274,7 @@ export function upsertHostConnectionInProfiles(input: {
     prev,
     incoming: input.connection,
     password: input.password,
+    clearPassword: input.clearPassword,
   });
   if (
     !profileChanged({

@@ -164,6 +164,9 @@ func (s *Server) notifyAccessAccountsChanged() {
 			payload := map[string]any{
 				"subscriptionId": subID, "accounts": snapshot["accounts"],
 			}
+			if invitations, ok := snapshot["invitations"]; ok {
+				payload["invitations"] = invitations
+			}
 			_ = sendSessionMsg(sendCtx, sink, "access.accounts.changed", payload)
 		}()
 	}
@@ -182,6 +185,9 @@ func (s *Server) handleAccessAccountsList(ctx context.Context, sink frameSink, r
 		return
 	}
 	payload := map[string]any{"requestId": req.RequestID, "accounts": snapshot["accounts"]}
+	if invitations, ok := snapshot["invitations"]; ok {
+		payload["invitations"] = invitations
+	}
 	if req.Observe {
 		subID := newClientSubscriptionID()
 		s.mu.Lock()
@@ -611,6 +617,72 @@ func normalizeAccessSessionScope(scope *sessionAccessScope) *sessionAccessScope 
 		return nil
 	}
 	return next
+}
+
+func (s *Server) handleAccessInvitationCreate(ctx context.Context, sink frameSink, raw json.RawMessage) {
+	var req struct {
+		RequestID         string   `json:"requestId"`
+		TargetKind        string   `json:"targetKind"`
+		TargetAccountID   string   `json:"targetAccountId"`
+		TargetLabel       string   `json:"targetLabel"`
+		TargetPermissions []string `json:"targetPermissions"`
+		ExpiresInMs       *int64   `json:"expiresInMs"`
+	}
+	if err := json.Unmarshal(raw, &req); err != nil {
+		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.invitation.create.request", newAccessError("invalid_input", "Invalid invitation request"))
+		return
+	}
+	result, accessErr := s.access.createInvitation(s.callerForSink(sink), invitationCreateInput{
+		TargetKind: req.TargetKind, TargetAccountID: req.TargetAccountID,
+		TargetLabel: req.TargetLabel, TargetPermissions: req.TargetPermissions,
+		ExpiresInMs: req.ExpiresInMs,
+	})
+	if accessErr != nil {
+		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.invitation.create.request", accessErr)
+		return
+	}
+	_ = sendSessionMsg(ctx, sink, "access.invitation.create.response", map[string]any{
+		"requestId":  req.RequestID,
+		"invitation": result["invitation"],
+		"token":      result["token"],
+	})
+	s.notifyAccessAccountsChanged()
+}
+
+func (s *Server) handleAccessInvitationList(ctx context.Context, sink frameSink, raw json.RawMessage) {
+	var req struct {
+		RequestID string `json:"requestId"`
+	}
+	_ = json.Unmarshal(raw, &req)
+	invitations, accessErr := s.access.listInvitations(s.callerForSink(sink))
+	if accessErr != nil {
+		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.invitation.list.request", accessErr)
+		return
+	}
+	_ = sendSessionMsg(ctx, sink, "access.invitation.list.response", map[string]any{
+		"requestId": req.RequestID, "invitations": invitations,
+	})
+}
+
+func (s *Server) handleAccessInvitationRevoke(ctx context.Context, sink frameSink, raw json.RawMessage) {
+	var req struct {
+		RequestID    string `json:"requestId"`
+		InvitationID string `json:"invitationId"`
+	}
+	_ = json.Unmarshal(raw, &req)
+	if strings.TrimSpace(req.InvitationID) == "" {
+		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.invitation.revoke.request", newAccessError("invalid_input", "invitationId is required"))
+		return
+	}
+	revoked, accessErr := s.access.revokeInvitation(s.callerForSink(sink), req.InvitationID)
+	if accessErr != nil {
+		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.invitation.revoke.request", accessErr)
+		return
+	}
+	_ = sendSessionMsg(ctx, sink, "access.invitation.revoke.response", map[string]any{
+		"requestId": req.RequestID, "invitationId": req.InvitationID, "revoked": revoked,
+	})
+	s.notifyAccessAccountsChanged()
 }
 
 func (s *Server) sinkProvenDeviceOf(sink frameSink) (provenDeviceIdentity, bool) {

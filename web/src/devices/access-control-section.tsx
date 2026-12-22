@@ -26,9 +26,11 @@ import type {
   AccessStatusPayload,
   DaemonConnection,
 } from "@/daemon/daemon-connection";
-import type { DaemonSessionSummary } from "@/protocol/messages";
+import type { AccessInvitationSummary, DaemonSessionSummary } from "@/protocol/messages";
 import { useHostRuntimeConnection } from "@/runtime/host-runtime";
 import { formatAuthMethodLabel, formatDurationLabel, formatSessionTitle } from "./device-display";
+import { describeInviteExpiry, type InviteExpiry } from "./invite-form-model";
+import { PairOrInviteModal } from "./pair-or-invite-modal";
 
 type AccessLoadState =
   | { status: "loading" }
@@ -37,6 +39,7 @@ type AccessLoadState =
       policy: AccessStatusPayload["policy"];
       currentAccount: AccessStatusPayload["currentAccount"];
       accounts: readonly AccessAccountEntry[];
+      invitations?: readonly AccessInvitationSummary[];
     }
   | { status: "error"; message: string };
 
@@ -140,6 +143,7 @@ function useDaemonAccess(
     let active = true;
     let subscriptionId: string | null = null;
     let accounts: AccessAccountEntry[] = [];
+    let invitations: AccessInvitationSummary[] | undefined;
     let status: AccessStatusPayload | null = null;
     const publish = () => {
       if (!active || !status) return;
@@ -148,6 +152,7 @@ function useDaemonAccess(
         policy: status.policy,
         currentAccount: status.currentAccount,
         accounts,
+        ...(invitations !== undefined ? { invitations } : {}),
       });
     };
     const load = () => {
@@ -159,6 +164,7 @@ function useDaemonAccess(
           if (!active) return undefined;
           status = nextStatus;
           accounts = list.accounts;
+          invitations = list.invitations;
           subscriptionId = list.subscriptionId ?? null;
           publish();
           return undefined;
@@ -173,6 +179,7 @@ function useDaemonAccess(
       if (!active) return;
       if (subscriptionId !== null && message.payload.subscriptionId !== subscriptionId) return;
       accounts = message.payload.accounts;
+      invitations = message.payload.invitations;
       publish();
     });
     load();
@@ -253,6 +260,7 @@ function AccountRow({
   nowMs,
   thisDevicePublicKey,
   onEdit,
+  onAddDevice,
 }: {
   connection: DaemonConnection;
   account: AccessAccountView;
@@ -261,6 +269,7 @@ function AccountRow({
   nowMs: number;
   thisDevicePublicKey: string | null;
   onEdit: (account: AccessAccountEntry) => void;
+  onAddDevice?: (account: AccessAccountEntry) => void;
 }) {
   const { t } = useTranslation();
   const toast = useToast();
@@ -302,6 +311,9 @@ function AccountRow({
   const handleEdit = useCallback(() => {
     onEdit(account as AccessAccountEntry);
   }, [account, onEdit]);
+  const handleAddDevice = useCallback(() => {
+    onAddDevice?.(account as AccessAccountEntry);
+  }, [account, onAddDevice]);
 
   const avatar = useMemo(
     () => <AccountAvatar connection={connection} account={account} />,
@@ -345,6 +357,21 @@ function AccountRow({
             </Button>
           </SettingsRow>
         ) : null}
+        {!own && canRevokeAccount && onAddDevice ? (
+          <SettingsRow
+            label={t("devices.access.actions")}
+            testID={`devices-add-device-row-${account.id}`}
+          >
+            <Button
+              variant="outline"
+              size="sm"
+              data-testid={`devices-add-device-${account.id}`}
+              onClick={handleAddDevice}
+            >
+              {t("devices.access.addDevice")}
+            </Button>
+          </SettingsRow>
+        ) : null}
         {own ? (
           <SettingsRow label={t("devices.access.actions")} testID="devices-account-actions-self">
             <Button
@@ -359,7 +386,16 @@ function AccountRow({
         ) : null}
       </>
     ),
-    [account.id, canRevokeAccount, handleEdit, handleRevokeAccount, own, t],
+    [
+      account,
+      canRevokeAccount,
+      handleAddDevice,
+      handleEdit,
+      handleRevokeAccount,
+      onAddDevice,
+      own,
+      t,
+    ],
   );
 
   return (
@@ -790,6 +826,61 @@ type AccessSheet =
   | { kind: "edit"; account: AccessAccountEntry }
   | null;
 
+function inviteExpiryKey(unit: InviteExpiry["unit"]): string {
+  if (unit === "minutes") return "devices.access.inviteExpiresMinutes";
+  if (unit === "hours") return "devices.access.inviteExpiresHours";
+  return "devices.access.inviteExpiresDays";
+}
+
+function InvitationRow({
+  connection,
+  invitation,
+  nowMs,
+}: {
+  connection: DaemonConnection;
+  invitation: AccessInvitationSummary;
+  nowMs: number;
+}) {
+  const { t } = useTranslation();
+  const toast = useToast();
+  const label = invitation.targetLabel ?? t("devices.access.inviteeUnnamed");
+  const expiry = describeInviteExpiry(Date.parse(invitation.expiresAt) - nowMs);
+  const expiryKey = inviteExpiryKey(expiry.unit);
+  const handleRevoke = useCallback(() => {
+    void connection
+      .revokeAccessInvitation(invitation.id)
+      .then(() => {
+        toast.show(t("devices.access.invitationRevoked"));
+        return undefined;
+      })
+      .catch((cause: unknown) => toast.error(errorMessage(cause)));
+  }, [connection, invitation.id, toast, t]);
+  const roleLabel = invitation.targetPermissions?.includes("access.manage")
+    ? t("devices.access.roleOwner")
+    : t("devices.access.roleCollaborator");
+  const revokeButton = useMemo(
+    () => (
+      <Button
+        variant="outline"
+        size="sm"
+        data-testid={`devices-revoke-invitation-${invitation.id}`}
+        onClick={handleRevoke}
+      >
+        {t("devices.access.revoke")}
+      </Button>
+    ),
+    [handleRevoke, invitation.id, t],
+  );
+  return (
+    <SettingsRow
+      label={label}
+      hint={`${roleLabel} · ${t(expiryKey, { count: expiry.count })}`}
+      testID={`devices-invitation-${invitation.id}`}
+      right={revokeButton}
+    />
+  );
+}
+
 type ReadyAccessState = Extract<AccessLoadState, { status: "ready" }>;
 
 function AccessControlCard({
@@ -908,12 +999,14 @@ function AccessSheets({
 }
 
 function DevicesAccessReady({
+  serverId,
   connection,
   state,
   serverInfo,
   manageable,
   onReload,
 }: {
+  serverId: string;
   connection: DaemonConnection;
   state: ReadyAccessState;
   serverInfo: {
@@ -932,6 +1025,7 @@ function DevicesAccessReady({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [clients, setClients] = useState<DaemonSessionSummary[] | null>(null);
   const [thisDevicePublicKey, setThisDevicePublicKey] = useState<string | null>(null);
+  const [inviteTarget, setInviteTarget] = useState<AccessAccountEntry | null>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 60_000);
@@ -982,6 +1076,13 @@ function DevicesAccessReady({
     setError(null);
     setSheet({ kind: "edit", account });
   }, []);
+  const openInviteForAccount = useCallback((account: AccessAccountEntry) => {
+    setInviteTarget(account);
+  }, []);
+  const closeInviteModal = useCallback(() => {
+    setInviteTarget(null);
+    onReload();
+  }, [onReload]);
 
   const applyPolicy = useCallback(
     async (mode: "open" | "protected", removePassword: boolean) => {
@@ -1061,6 +1162,23 @@ function DevicesAccessReady({
     [state],
   );
 
+  const inviteTargetAccount = useMemo(() => {
+    if (!inviteTarget) return null;
+    return {
+      id: inviteTarget.id,
+      label: inviteTarget.label,
+      role: (inviteTarget.permissions?.includes("access.manage") ? "owner" : "collaborator") as
+        | "owner"
+        | "collaborator",
+    };
+  }, [inviteTarget]);
+  const pendingInvitations = useMemo(() => {
+    if (!state.invitations) return [];
+    return [...state.invitations]
+      .filter((invitation) => Date.parse(invitation.expiresAt) > nowMs)
+      .sort((a, b) => Date.parse(a.expiresAt) - Date.parse(b.expiresAt));
+  }, [nowMs, state.invitations]);
+
   const { policy } = state;
   const protectedMode = policy.mode === "protected";
   const managedByEnv = serverInfo?.passwordManagedByEnv === true;
@@ -1096,7 +1214,7 @@ function DevicesAccessReady({
         </SettingsCard>
       </SettingsSection>
 
-      {manageable && otherAccounts.length > 0 ? (
+      {manageable && (otherAccounts.length > 0 || pendingInvitations.length > 0) ? (
         <SettingsSection title={t("devices.access.sharedTitle")}>
           <SettingsCard testID="devices-shared-access-card">
             {otherAccounts.map((account) => (
@@ -1109,6 +1227,15 @@ function DevicesAccessReady({
                 nowMs={nowMs}
                 thisDevicePublicKey={thisDevicePublicKey}
                 onEdit={openEditSheet}
+                onAddDevice={openInviteForAccount}
+              />
+            ))}
+            {pendingInvitations.map((invitation) => (
+              <InvitationRow
+                key={invitation.id}
+                connection={connection}
+                invitation={invitation}
+                nowMs={nowMs}
               />
             ))}
           </SettingsCard>
@@ -1127,6 +1254,12 @@ function DevicesAccessReady({
         onConfirmDisable={confirmDisable}
         onConfirmRelay={confirmRelay}
         onClose={closeSheet}
+      />
+      <PairOrInviteModal
+        serverId={serverId}
+        visible={inviteTarget !== null}
+        onClose={closeInviteModal}
+        targetAccount={inviteTargetAccount}
       />
     </>
   );
@@ -1180,6 +1313,7 @@ export function DevicesAccessControlSection({
   }
   return (
     <DevicesAccessReady
+      serverId={serverId}
       connection={connection}
       state={state}
       serverInfo={serverInfo}

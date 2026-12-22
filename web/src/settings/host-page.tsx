@@ -23,6 +23,7 @@ import { PairDeviceModal } from "@/settings/pair-device-modal";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { NetworkSection } from "@/settings/network-section";
 import { DevicesAccessSection } from "@/devices/devices-access-section";
+import { DevicesPairAction } from "@/devices/pair-or-invite-modal";
 import { ConnectedClientsSection } from "@/devices/connected-clients-section";
 import { DaemonUpdateCard } from "@/settings/daemon-update-card";
 import { DaemonConfigGate } from "@/settings/daemon-config-gate";
@@ -187,6 +188,7 @@ export function HostDevicesPage({ serverId }: { serverId: string }) {
   return (
     <div className="flex flex-col">
       <HostConnectionError serverId={serverId} />
+      <DevicesPairAction serverId={serverId} />
       <DevicesAccessSection serverId={serverId} />
       <ConnectedClientsSection serverId={serverId} />
       <PairDeviceRow serverId={serverId} />

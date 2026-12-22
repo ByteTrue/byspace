@@ -23,12 +23,16 @@ const mockConnection = vi.hoisted(() => ({
   getAccessAccountAvatar: vi.fn(),
   revokeAccessCredential: vi.fn(),
   revokeAccessAccount: vi.fn(),
+  revokeAccessInvitation: vi.fn(),
 }));
 
 const toast = vi.hoisted(() => ({ show: vi.fn(), error: vi.fn() }));
 
 vi.mock("@/runtime/host-runtime", () => ({
   useHostRuntimeConnection: () => mockConnection,
+  useHostRuntimeSnapshot: () => null,
+  useHostRuntimeIsConnected: () => false,
+  useHostRuntimeClient: () => null,
 }));
 vi.mock("@/contexts/toast-context", () => ({
   useToast: () => toast,
@@ -311,4 +315,43 @@ it("marks this device's credential and does not offer to revoke it", async () =>
   } finally {
     localStorage.removeItem(DEVICE_KEYPAIR_STORAGE_KEY);
   }
+});
+
+it("lists pending invitations on shared access and revokes them", async () => {
+  await i18n.changeLanguage("en");
+  const expiresAt = new Date(Date.now() + 8 * 60_000).toISOString();
+  mockConnection.getAccessStatus.mockResolvedValue({
+    ...ownerStatus(),
+    policy: { mode: "protected", relayRequiresAuth: true, updatedAt: "2026-01-01T00:00:00Z" },
+  });
+  mockConnection.listAccessAccounts.mockResolvedValue({
+    requestId: "list",
+    accounts: [account({})],
+    invitations: [
+      {
+        id: "inv_1",
+        targetKind: "new_account",
+        targetAccountId: null,
+        targetLabel: "Alice",
+        targetPermissions: ["workspace.read", "workspace.write"],
+        expiresAt,
+        createdByAccountId: "owner",
+        createdAt: new Date().toISOString(),
+      },
+    ],
+  });
+  mockConnection.revokeAccessInvitation.mockResolvedValue({
+    invitationId: "inv_1",
+    revoked: true,
+  });
+
+  render(<DevicesAccessControlSection serverId="srv_1" serverInfo={serverInfo} isOnline />);
+  const invitationRow = page.getByTestId("devices-invitation-inv_1");
+  await expect.element(invitationRow).toHaveTextContent("Alice");
+  await expect.element(invitationRow).toHaveTextContent("Collaborator");
+  await expect.element(invitationRow).toHaveTextContent("Invite expires in 8m");
+  await page.getByTestId("devices-revoke-invitation-inv_1").click();
+  await vi.waitFor(() => {
+    expect(mockConnection.revokeAccessInvitation).toHaveBeenCalledWith("inv_1");
+  });
 });

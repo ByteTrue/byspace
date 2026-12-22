@@ -67,11 +67,25 @@ type accessCredential struct {
 	RevokedAt    *string `json:"revokedAt,omitempty"`
 }
 
+type accessInvitation struct {
+	ID                 string   `json:"id"`
+	TokenHash          string   `json:"tokenHash"`
+	TargetKind         string   `json:"targetKind"`
+	TargetAccountID    *string  `json:"targetAccountId"`
+	TargetLabel        *string  `json:"targetLabel"`
+	TargetPermissions  []string `json:"targetPermissions"`
+	ExpiresAt          string   `json:"expiresAt"`
+	CreatedByAccountID string   `json:"createdByAccountId"`
+	CreatedAt          string   `json:"createdAt"`
+	ConsumedAt         *string  `json:"consumedAt"`
+}
+
 type accessState struct {
 	Version     int                `json:"version"`
 	Policy      accessPolicy       `json:"policy"`
 	Accounts    []accessAccount    `json:"accounts"`
 	Credentials []accessCredential `json:"credentials"`
+	Invitations []accessInvitation `json:"invitations"`
 }
 
 type sessionAccessScope struct {
@@ -156,6 +170,9 @@ func (a *accessService) load() error {
 			ID: "owner", Label: "Owner", Permissions: authz.OwnerPermissions(),
 			Metadata: map[string]any{}, CreatedAt: now,
 		}}, state.Accounts...)
+	}
+	if state.Invitations == nil {
+		state.Invitations = []accessInvitation{}
 	}
 	a.state = state
 	return nil
@@ -428,7 +445,380 @@ func (a *accessService) listAccounts(caller accessCaller) (map[string]any, *acce
 		entry := a.accountEntryLocked(&candidate, includeSensitive, caller.AccountID)
 		entries = append(entries, entry)
 	}
-	return map[string]any{"accounts": entries}, nil
+	result := map[string]any{"accounts": entries}
+	if includeSensitive {
+		result["invitations"] = a.listPendingInvitationsLocked()
+	}
+	return result, nil
+}
+
+func accessInvitationSummary(invitation accessInvitation) map[string]any {
+	var targetPermissions any
+	if invitation.TargetKind == "new_account" {
+		targetPermissions = append([]string(nil), invitation.TargetPermissions...)
+	}
+	return map[string]any{
+		"id":                 invitation.ID,
+		"targetKind":         invitation.TargetKind,
+		"targetAccountId":    accessNullableString(invitation.TargetAccountID),
+		"targetLabel":        accessNullableString(invitation.TargetLabel),
+		"targetPermissions":  targetPermissions,
+		"expiresAt":          invitation.ExpiresAt,
+		"createdByAccountId": invitation.CreatedByAccountID,
+		"createdAt":          invitation.CreatedAt,
+	}
+}
+
+func (a *accessService) listPendingInvitationsLocked() []map[string]any {
+	now := a.now()
+	out := []map[string]any{}
+	for _, invitation := range a.state.Invitations {
+		if invitation.ConsumedAt != nil {
+			continue
+		}
+		expiresAt, err := time.Parse(time.RFC3339Nano, invitation.ExpiresAt)
+		if err != nil || !expiresAt.After(now) {
+			continue
+		}
+		out = append(out, accessInvitationSummary(invitation))
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i]["createdAt"].(string) < out[j]["createdAt"].(string)
+	})
+	return out
+}
+
+type invitationCreateInput struct {
+	TargetKind        string
+	TargetAccountID   string
+	TargetLabel       string
+	TargetPermissions []string
+	ExpiresInMs       *int64
+}
+
+const (
+	defaultInvitationTTLMs int64 = 24 * 60 * 60 * 1000
+	maxInvitationTTLMs     int64 = 30 * 24 * 60 * 60 * 1000
+)
+
+func (a *accessService) createInvitation(caller accessCaller, input invitationCreateInput) (map[string]any, *accessError) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.requireManage(caller); err != nil {
+		return nil, err
+	}
+	if caller.AccountID == "" {
+		return nil, newAccessError("permission_denied", "Authenticated daemon account is required")
+	}
+	expiresInMs := defaultInvitationTTLMs
+	if input.ExpiresInMs != nil {
+		expiresInMs = *input.ExpiresInMs
+	}
+	if expiresInMs <= 0 || expiresInMs > maxInvitationTTLMs {
+		return nil, newAccessError("invalid_input", fmt.Sprintf("expiresInMs must be between 1 and %d", maxInvitationTTLMs))
+	}
+	var invitation accessInvitation
+	now := a.now()
+	nowIso := now.Format(time.RFC3339Nano)
+	if input.TargetKind == "existing_account" {
+		targetID := strings.TrimSpace(input.TargetAccountID)
+		if targetID == "" {
+			return nil, newAccessError("invalid_input", "targetAccountId is required for existing_account invitations")
+		}
+		target := a.accountLocked(targetID)
+		if target == nil {
+			return nil, newAccessError("account_not_found", "Target account not found")
+		}
+		if target.RevokedAt != nil {
+			return nil, newAccessError("account_revoked", "Target account is revoked")
+		}
+		if err := a.requireOwnerToTouchOwner(caller, target.ID); err != nil {
+			return nil, err
+		}
+		targetPerms := target.Permissions
+		if target.ID == "owner" {
+			targetPerms = authz.OwnerPermissions()
+		}
+		if !caller.hasAll(targetPerms) {
+			return nil, newAccessError("permission_denied", "Cannot grant permissions you do not hold")
+		}
+		label := strings.TrimSpace(input.TargetLabel)
+		if label == "" {
+			label = target.Label
+		}
+		if len([]rune(label)) > 128 {
+			return nil, newAccessError("invalid_input", "targetLabel must be 128 characters or fewer")
+		}
+		invitation = accessInvitation{
+			ID: "inv_" + randomAccessHex(8), TokenHash: "", TargetKind: "existing_account",
+			TargetAccountID: &target.ID, TargetLabel: &label,
+			CreatedByAccountID: caller.AccountID, CreatedAt: nowIso,
+		}
+	} else if input.TargetKind == "new_account" {
+		label := strings.TrimSpace(input.TargetLabel)
+		if label == "" || len([]rune(label)) > 128 {
+			return nil, newAccessError("invalid_input", "targetLabel is required for new_account invitations")
+		}
+		permissions, err := validateAccessPermissions(input.TargetPermissions)
+		if err != nil {
+			return nil, newAccessError("invalid_input", "targetPermissions is required for new_account invitations")
+		}
+		if !caller.hasAll(permissions) {
+			return nil, newAccessError("permission_denied", "Cannot grant permissions you do not hold")
+		}
+		invitation = accessInvitation{
+			ID: "inv_" + randomAccessHex(8), TargetKind: "new_account",
+			TargetLabel: &label, TargetPermissions: permissions,
+			CreatedByAccountID: caller.AccountID, CreatedAt: nowIso,
+		}
+	} else {
+		return nil, newAccessError("invalid_input", "Invalid invitation target kind")
+	}
+	tokenBytes := make([]byte, 24)
+	if _, err := rand.Read(tokenBytes); err != nil {
+		return nil, newAccessError("handler_error", "Could not generate invitation token")
+	}
+	token := "byspace_inv_" + base64.RawURLEncoding.EncodeToString(tokenBytes)
+	sum := sha256.Sum256([]byte(token))
+	invitation.TokenHash = hex.EncodeToString(sum[:])
+	invitation.ExpiresAt = now.Add(time.Duration(expiresInMs) * time.Millisecond).Format(time.RFC3339Nano)
+	a.state.Invitations = append(a.state.Invitations, invitation)
+	if err := a.persistLocked(); err != nil {
+		a.state.Invitations = a.state.Invitations[:len(a.state.Invitations)-1]
+		return nil, newAccessError("handler_error", err.Error())
+	}
+	if a.onAccountsChange != nil {
+		go a.onAccountsChange()
+	}
+	return map[string]any{"invitation": accessInvitationSummary(invitation), "token": token}, nil
+}
+
+func (a *accessService) listInvitations(caller accessCaller) ([]map[string]any, *accessError) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.requireManage(caller); err != nil {
+		return nil, err
+	}
+	return a.listPendingInvitationsLocked(), nil
+}
+
+func (a *accessService) revokeInvitation(caller accessCaller, invitationID string) (bool, *accessError) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.requireManage(caller); err != nil {
+		return false, err
+	}
+	index := -1
+	for i := range a.state.Invitations {
+		if a.state.Invitations[i].ID == invitationID && a.state.Invitations[i].ConsumedAt == nil {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		return false, nil
+	}
+	invitation := &a.state.Invitations[index]
+	if invitation.TargetKind == "existing_account" && invitation.TargetAccountID != nil {
+		if err := a.requireOwnerToTouchOwner(caller, *invitation.TargetAccountID); err != nil {
+			return false, err
+		}
+	}
+	nowIso := a.now().Format(time.RFC3339Nano)
+	invitation.ConsumedAt = &nowIso
+	if err := a.persistLocked(); err != nil {
+		invitation.ConsumedAt = nil
+		return false, newAccessError("handler_error", err.Error())
+	}
+	if a.onAccountsChange != nil {
+		go a.onAccountsChange()
+	}
+	return true, nil
+}
+
+type invitationRedemption struct {
+	Account      accessAccount
+	Credential   map[string]any
+	InvitationID string
+	CreatedNew   bool
+}
+
+func (a *accessService) peekInvitationByToken(token string) (accessInvitation, string, string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	sum := sha256.Sum256([]byte(token))
+	hash := hex.EncodeToString(sum[:])
+	index := -1
+	for i := range a.state.Invitations {
+		if a.state.Invitations[i].TokenHash == hash {
+			index = i
+			break
+		}
+	}
+	if index < 0 || a.state.Invitations[index].ConsumedAt != nil {
+		return accessInvitation{}, "invalid_invite", "Invitation is invalid or already used"
+	}
+	invitation := a.state.Invitations[index]
+	expiresAt, err := time.Parse(time.RFC3339Nano, invitation.ExpiresAt)
+	if err != nil || !expiresAt.After(a.now()) {
+		return accessInvitation{}, "invite_expired", "Invitation has expired"
+	}
+	return invitation, "", ""
+}
+
+func (a *accessService) redeemInvitation(token, publicKeyB64, label, clientType string) (*invitationRedemption, string, string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	sum := sha256.Sum256([]byte(token))
+	hash := hex.EncodeToString(sum[:])
+	index := -1
+	for i := range a.state.Invitations {
+		if a.state.Invitations[i].TokenHash == hash {
+			index = i
+			break
+		}
+	}
+	if index < 0 || a.state.Invitations[index].ConsumedAt != nil {
+		return nil, "invalid_invite", "Invitation is invalid or already used"
+	}
+	invitation := &a.state.Invitations[index]
+	now := a.now()
+	expiresAt, err := time.Parse(time.RFC3339Nano, invitation.ExpiresAt)
+	if err != nil || !expiresAt.After(now) {
+		return nil, "invite_expired", "Invitation has expired"
+	}
+	issuer := a.accountLocked(invitation.CreatedByAccountID)
+	issuerPerms := []string(nil)
+	if issuer != nil && issuer.RevokedAt == nil {
+		if issuer.ID == "owner" {
+			issuerPerms = authz.OwnerPermissions()
+		} else {
+			issuerPerms = issuer.Permissions
+		}
+	}
+	issuerCanGrant := func(permissions []string) bool {
+		for _, required := range append([]string{"access.manage"}, permissions...) {
+			if !accessContainsString(issuerPerms, required) {
+				return false
+			}
+		}
+		return true
+	}
+
+	// Check eligibility of the target before mutating anything.
+	var target *accessAccount
+	if invitation.TargetKind == "existing_account" {
+		if invitation.TargetAccountID == nil {
+			return nil, "invalid_invite", "Invitation target account is missing"
+		}
+		target = a.accountLocked(*invitation.TargetAccountID)
+		if target == nil {
+			return nil, "invalid_invite", "Target account no longer exists"
+		}
+		if target.RevokedAt != nil {
+			return nil, "account_revoked", "Target account has been revoked"
+		}
+		permissions := target.Permissions
+		if target.ID == "owner" {
+			permissions = authz.OwnerPermissions()
+		}
+		if !issuerCanGrant(permissions) {
+			return nil, "invalid_invite", "Invitation issuer is no longer authorized to grant this access"
+		}
+	} else {
+		label := ""
+		if invitation.TargetLabel != nil {
+			label = strings.TrimSpace(*invitation.TargetLabel)
+		}
+		if label == "" {
+			label = "Collaborator"
+		}
+		if len([]rune(label)) > 128 {
+			return nil, "invalid_invite", "Invitation target label is invalid"
+		}
+		permissions, permErr := validateAccessPermissions(invitation.TargetPermissions)
+		if permErr != nil || len(permissions) == 0 {
+			return nil, "invalid_invite", "Invitation has no valid permissions"
+		}
+		if !issuerCanGrant(permissions) {
+			return nil, "invalid_invite", "Invitation issuer is no longer authorized to grant this access"
+		}
+	}
+
+	// Device key conflicts with another active account are refused.
+	for _, credential := range a.state.Credentials {
+		if credential.PublicKeyB64 == publicKeyB64 && credential.RevokedAt == nil {
+			targetID := ""
+			if target != nil {
+				targetID = target.ID
+			}
+			if targetID == "" || credential.AccountID != targetID {
+				return nil, "invalid_credential", "Device key is already registered to another account"
+			}
+		}
+	}
+
+	nowIso := now.Format(time.RFC3339Nano)
+	createdNew := false
+	var account accessAccount
+	if target != nil {
+		account = *target
+	} else {
+		permissions, _ := validateAccessPermissions(invitation.TargetPermissions)
+		label := "Collaborator"
+		if invitation.TargetLabel != nil && strings.TrimSpace(*invitation.TargetLabel) != "" {
+			label = strings.TrimSpace(*invitation.TargetLabel)
+		}
+		account = accessAccount{
+			ID: "acc_" + randomAccessHex(8), Service: false, Label: label,
+			Permissions: permissions, Metadata: map[string]any{}, CreatedAt: nowIso,
+		}
+		a.state.Accounts = append(a.state.Accounts, account)
+		createdNew = true
+	}
+	// Temporarily point credential enrollment at a target account that must exist in the state.
+	if createdNew {
+		// account is already appended.
+	} else {
+		// ensure accountLocked finds the stored pointer alongside any metadata updates
+		for i := range a.state.Accounts {
+			if a.state.Accounts[i].ID == account.ID {
+				account = a.state.Accounts[i]
+				break
+			}
+		}
+	}
+	summary, upsertErr := a.upsertDeviceCredentialLocked(struct {
+		accountID     string
+		alg           string
+		publicKeyB64  string
+		label         string
+		clientType    string
+		allowReassign bool
+	}{
+		accountID: account.ID, alg: "ed25519", publicKeyB64: publicKeyB64,
+		label: label, clientType: clientType, allowReassign: false,
+	})
+	if upsertErr != nil {
+		if createdNew {
+			a.state.Accounts = a.state.Accounts[:len(a.state.Accounts)-1]
+		}
+		if upsertErr.code == "device_key_conflict" {
+			return nil, "invalid_credential", upsertErr.message
+		}
+		return nil, "invalid_invite", upsertErr.message
+	}
+	consumedAt := nowIso
+	invitation.ConsumedAt = &consumedAt
+	if err := a.persistLocked(); err != nil {
+		return nil, "invalid_invite", "Could not persist invitation redemption"
+	}
+	if a.onAccountsChange != nil {
+		go a.onAccountsChange()
+	}
+	return &invitationRedemption{
+		Account: account, Credential: summary, InvitationID: invitation.ID, CreatedNew: createdNew,
+	}, "", ""
 }
 
 type accountUpdateInput struct {

@@ -292,6 +292,27 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
 
       if (resolved.kind === "relay") {
         const isNewHost = !daemons.some((daemon) => daemon.serverId === resolved.serverId);
+        if (resolved.invite) {
+          const offer = {
+            v: 2 as const,
+            serverId: resolved.serverId,
+            daemonPublicKeyB64: resolved.daemonPublicKeyB64,
+            relay: { endpoint: resolved.relayEndpoint, useTls: resolved.useTls },
+            invite: resolved.invite,
+          };
+          const { profile, hostname } = await pairWithOfferUrl({
+            rawUrl: "",
+            offer,
+            knownServerIds: daemons.map((daemon) => daemon.serverId),
+            existingHosts: daemons,
+            upsert: (_url, _hostname, password) =>
+              hostMutations.upsertConnectionFromOffer(offer, undefined, password),
+            ...(resolved.password ? { daemonPassword: resolved.password } : {}),
+          });
+          onSaved?.({ profile, serverId: resolved.serverId, hostname, isNewHost });
+          handleClose();
+          return;
+        }
         const profile = await upsertRelayConnection({
           serverId: resolved.serverId,
           relayEndpoint: resolved.relayEndpoint,
@@ -308,6 +329,7 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
         endpoint: resolved.endpoint,
         useTls: resolved.useTls,
         ...(resolved.password ? { password: resolved.password } : {}),
+        ...(resolved.invite ? { invite: resolved.invite } : {}),
       });
       const isNewHost = !daemons.some((daemon) => daemon.serverId === serverId);
       onSaved?.({ profile, serverId, hostname, isNewHost });

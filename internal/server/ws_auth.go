@@ -57,6 +57,7 @@ type helloEnvelope struct {
 	AppVersion      string                    `json:"appVersion"`
 	ClientInfo      *helloClientInfo          `json:"clientInfo"`
 	Auth            *helloAuthPayload         `json:"auth"`
+	Invite          string                    `json:"invite"`
 	Device          *helloDevicePayload       `json:"device"`
 	Capabilities    *helloCapabilitiesPayload `json:"capabilities"`
 }
@@ -267,6 +268,10 @@ func (s *Server) handleHello(ctx context.Context, sink frameSink, raw json.RawMe
 		s.issueHelloDeviceChallenge(ctx, sink, hello)
 		return
 	}
+	if hello.Invite != "" {
+		s.rejectHello(ctx, sink, "invalid_invite", s.acceptedAuthMethods("invalid_invite"), "Device authentication is required to redeem an invitation")
+		return
+	}
 	admission, refusal := s.admitHelloCredential(sink, hello.Auth, s.daemonPasswordHash(), relay, s.access != nil && s.access.isProtected())
 	if refusal != nil {
 		s.rejectWithHelloRefusal(ctx, sink, refusal)
@@ -411,6 +416,28 @@ func (s *Server) resolveProvenDeviceAdmission(pending *pendingHelloChallenge, re
 			method: "password", principal: "owner", accountID: "owner",
 			accountLabel: accountLabel, credentialID: credentialID,
 			permissions: authz.OwnerPermissions(),
+		}), nil, false
+	}
+
+	if hello.Invite != "" {
+		if len(hello.Invite) > 256 {
+			return helloAdmission{}, &helloRefusal{reason: "invalid_invite", message: "Invitation token is invalid"}, false
+		}
+		redemption, reason, message := s.access.redeemInvitation(
+			hello.Invite, pending.devicePublicKeyB64, pending.deviceLabel, normalizeClientType(hello.ClientType),
+		)
+		if reason != "" {
+			return helloAdmission{}, &helloRefusal{reason: reason, message: message}, false
+		}
+		credentialID, _ := redemption.Credential["id"].(string)
+		permissions := redemption.Account.Permissions
+		if redemption.Account.ID == "owner" {
+			permissions = authz.OwnerPermissions()
+		}
+		return withDevice(helloAdmission{
+			method: "device_key", principal: redemption.Account.ID,
+			accountID: redemption.Account.ID, accountLabel: redemption.Account.Label,
+			credentialID: credentialID, permissions: permissions,
 		}), nil, false
 	}
 

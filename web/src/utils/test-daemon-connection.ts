@@ -151,6 +151,7 @@ function buildProbeBaseConfig(
   serverId: string | undefined,
   options:
     | {
+        invite?: string;
         trace?: DaemonConnectionConfig["trace"];
       }
     | undefined,
@@ -162,6 +163,7 @@ function buildProbeBaseConfig(
     reconnect: { enabled: false },
     deviceKeyStore: getAppDeviceKeyStore(),
     ...(serverId ? { serverId } : {}),
+    ...(options?.invite ? { invite: options.invite } : {}),
     ...(options?.trace ? { trace: options.trace } : {}),
   };
 }
@@ -171,6 +173,7 @@ export async function buildConnectionConfig(
   serverId?: string,
   options?: {
     password?: string;
+    invite?: string;
     trace?: DaemonConnectionConfig["trace"];
     browserContext?: DaemonConnectionBrowserContext;
   },
@@ -307,6 +310,7 @@ export function connectAndProbe(
 interface ProbeOptions {
   serverId?: string;
   password?: string;
+  invite?: string;
   timeoutMs?: number;
   trace?: DaemonConnectionConfig["trace"];
   browserContext?: DaemonConnectionBrowserContext;

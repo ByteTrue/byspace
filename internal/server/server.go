@@ -1643,6 +1643,12 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		s.handleAccessSessionEvict(ctx, sink, raw)
 	case "access.session.set_scope.request":
 		s.handleAccessSessionSetScope(ctx, sink, raw)
+	case "access.invitation.create.request":
+		s.handleAccessInvitationCreate(ctx, sink, raw)
+	case "access.invitation.list.request":
+		s.handleAccessInvitationList(ctx, sink, raw)
+	case "access.invitation.revoke.request":
+		s.handleAccessInvitationRevoke(ctx, sink, raw)
 
 	case "daemon.clients.list.request":
 		s.handleDaemonClientsList(ctx, sink, raw)
@@ -1655,6 +1661,10 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		// The executable the daemon runs and the one an install replaces are the same file, so a
 		// door that has to say whether it is that executable reads it from here.
 		exe, _ := s.updateExecutablePath()
+		var listenValue any
+		if listen := strings.TrimSpace(s.listenAddr); listen != "" {
+			listenValue = listen
+		}
 		_ = sendSessionMsg(ctx, sink, "daemon.get_status.response", map[string]any{
 			"requestId":    base.RequestID,
 			"serverId":     s.serverID,
@@ -1663,7 +1673,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			"publicKeyB64": s.pubKeyB64,
 			"pid":          os.Getpid(),
 			"nodePath":     exe,
-			"listen":       nil,
+			"listen":       listenValue,
 			"providers": []map[string]any{
 				{"provider": "pi", "available": true, "error": nil},
 			},

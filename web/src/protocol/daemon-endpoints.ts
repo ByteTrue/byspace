@@ -12,11 +12,43 @@ export interface ConnectionUriParts extends HostPortParts {
 
 export interface ParsedConnectionUri extends ConnectionUriParts {
   password?: string;
+  invite?: string;
 }
 
 export interface ParsedRelayConnectionUri {
   offer: ConnectionOfferV2;
   password?: string;
+}
+
+function readSingleOptionalInvite(
+  searchParams: URLSearchParams,
+  context: string,
+): string | undefined {
+  const invites = searchParams.getAll("invite");
+  if (invites.length > 1) {
+    throw new Error(`${context} has duplicate invite parameters`);
+  }
+  const invite = invites[0];
+  return invite && invite.length > 0 ? invite : undefined;
+}
+
+export function normalizeHostname(url: URL): string {
+  return url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+}
+
+function ipv4Loopback(host: string): boolean {
+  return /^127(?:\.\d{1,3}){3}$/.test(host);
+}
+
+/** True for a host name that never leaves this machine. */
+export function isLoopbackHostname(host: string): boolean {
+  return (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host === "::1" ||
+    ipv4Loopback(host) ||
+    host === "::ffff:127.0.0.1"
+  );
 }
 
 export function parseRelayConnectionUri(input: string): ParsedRelayConnectionUri {
@@ -42,12 +74,14 @@ export function parseRelayConnectionUri(input: string): ParsedRelayConnectionUri
   }
   const endpoint = normalizeHostPort(url.host);
   const password = url.searchParams.get("password") || undefined;
+  const invite = readSingleOptionalInvite(url.searchParams, "Relay connection URI");
   return {
     offer: {
       v: 2,
       serverId,
       daemonPublicKeyB64: key,
       relay: { endpoint, useTls: url.searchParams.get("ssl") === "true" },
+      ...(invite ? { invite } : {}),
     },
     ...(password ? { password } : {}),
   };
@@ -60,6 +94,7 @@ export function serializeRelayConnectionUri(parts: ParsedRelayConnectionUri): st
   url.searchParams.set("key", parts.offer.daemonPublicKeyB64);
   if (parts.offer.relay.useTls) url.searchParams.set("ssl", "true");
   if (parts.password) url.searchParams.set("password", parts.password);
+  if (parts.offer.invite) url.searchParams.set("invite", parts.offer.invite);
   return url.toString();
 }
 
@@ -175,6 +210,7 @@ export function parseConnectionUri(input: string): ParsedConnectionUri {
   const isIpv6 = parsed.hostname.startsWith("[") && parsed.hostname.endsWith("]");
   const host = isIpv6 ? parsed.hostname.slice(1, -1) : parsed.hostname;
   const password = parsed.searchParams.get("password") || undefined;
+  const invite = readSingleOptionalInvite(parsed.searchParams, "Connection URI");
 
   return {
     host,
@@ -182,6 +218,7 @@ export function parseConnectionUri(input: string): ParsedConnectionUri {
     isIpv6,
     useTls: parsed.searchParams.get("ssl") === "true",
     ...(password ? { password } : {}),
+    ...(invite ? { invite } : {}),
   };
 }
 
@@ -193,6 +230,9 @@ export function serializeConnectionUriForStorage(parts: ParsedConnectionUri): st
   const url = createConnectionUri(parts);
   if (parts.password) {
     url.searchParams.set("password", parts.password);
+  }
+  if (parts.invite) {
+    url.searchParams.set("invite", parts.invite);
   }
   return url.toString();
 }

@@ -22,6 +22,7 @@ import {
   SessionInboundMessageSchema,
   KNOWN_HELLO_REJECTED_REASONS,
   type ActiveTurnBehavior,
+  type AccessInvitationSummary,
   type HelloClientInfo,
   type ServerInfoStatusPayload,
   type SessionScope,
@@ -418,6 +419,7 @@ export interface DaemonConnectionConfig {
   password?: string;
   deviceKeyStore?: DeviceKeyStore;
   deviceLabel?: string;
+  invite?: string;
   serverId?: string;
   pinnedDaemonPublicKeyB64?: string;
   suppressSendErrors?: boolean;
@@ -722,6 +724,13 @@ export type AccessAccountsPayload = Extract<
   { type: "access.accounts.list.response" }
 >["payload"];
 export type AccessAccountEntry = AccessAccountsPayload["accounts"][number];
+export interface AccessInvitationCreateInput {
+  targetKind: "existing_account" | "new_account";
+  targetAccountId?: string;
+  targetLabel?: string;
+  targetPermissions?: readonly string[];
+  expiresInMs?: number;
+}
 export interface AccessAccountUpdate {
   accountId?: string;
   label?: string;
@@ -4947,6 +4956,50 @@ export class DaemonConnection {
     });
   }
 
+  async createAccessInvitation(
+    input: AccessInvitationCreateInput,
+    requestId?: string,
+  ): Promise<{ invitation: AccessInvitationSummary; token: string }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "access.invitation.create.request",
+        targetKind: input.targetKind,
+        ...(input.targetAccountId !== undefined ? { targetAccountId: input.targetAccountId } : {}),
+        ...(input.targetLabel !== undefined ? { targetLabel: input.targetLabel } : {}),
+        ...(input.targetPermissions !== undefined
+          ? { targetPermissions: input.targetPermissions }
+          : {}),
+        ...(input.expiresInMs !== undefined ? { expiresInMs: input.expiresInMs } : {}),
+      },
+      responseType: "access.invitation.create.response",
+    });
+    return { invitation: payload.invitation, token: payload.token };
+  }
+
+  async listAccessInvitations(
+    requestId?: string,
+  ): Promise<{ invitations: AccessInvitationSummary[] }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "access.invitation.list.request" },
+      responseType: "access.invitation.list.response",
+    });
+    return { invitations: payload.invitations };
+  }
+
+  async revokeAccessInvitation(
+    invitationId: string,
+    requestId?: string,
+  ): Promise<{ invitationId: string; revoked: boolean }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "access.invitation.revoke.request", invitationId },
+      responseType: "access.invitation.revoke.response",
+    });
+    return { invitationId: payload.invitationId, revoked: payload.revoked };
+  }
+
   async updateAccessAccount(
     input: AccessAccountUpdate,
     requestId?: string,
@@ -5964,6 +6017,7 @@ export class DaemonConnection {
       this.sentDeviceAuthHello = keypair !== null;
       const password = normalizePassword(this.config.password);
       const auth = password ? { kind: "password" as const, password } : undefined;
+      const invite = normalizePassword(this.config.invite);
       const clientInfo = this.config.clientInfo ?? detectBrowserClientInfo();
       const device =
         keypair !== null ? buildHelloDevice(this.config, keypair, clientInfo) : undefined;
@@ -5975,6 +6029,7 @@ export class DaemonConnection {
         ...(this.config.appVersion ? { appVersion: this.config.appVersion } : {}),
         ...(clientInfo ? { clientInfo } : {}),
         ...(auth ? { auth } : {}),
+        ...(invite ? { invite } : {}),
         ...(device ? { device, capabilities: { deviceAuth: true } } : {}),
       });
     } catch (error) {
@@ -6596,6 +6651,10 @@ export class DaemonConnection {
       const serverInfo = parseServerInfoStatusPayload(consumerMessage.payload);
       if (serverInfo) {
         this.lastServerInfoMessage = serverInfo;
+        if (this.config.invite) {
+          // A one-time invite token is consumed on admission; reconnects must not replay it.
+          this.config = { ...this.config, invite: undefined };
+        }
         if (this.connectionState.status === "connecting") {
           this.resetConnectTimeout();
           this.reconnectAttempt = 0;

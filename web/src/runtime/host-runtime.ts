@@ -183,6 +183,7 @@ export interface HostRuntimeControllerDeps {
     host: HostProfile;
     connection: HostConnection;
     timeoutMs?: number;
+    invite?: string;
   }) => Promise<{
     connection: DaemonConnection;
     serverId: string;
@@ -586,10 +587,11 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
         },
       });
     },
-    connectToDaemon: ({ host, connection, timeoutMs }) =>
+    connectToDaemon: ({ host, connection, timeoutMs, invite }) =>
       connectToDaemon(connection, {
         ...(host.serverId ? { serverId: host.serverId } : {}),
         ...(host.password ? { password: host.password } : {}),
+        ...(invite ? { invite } : {}),
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
         trace: nativePerformanceTrace,
       }),
@@ -1932,6 +1934,7 @@ export class HostRuntimeStore {
   async probeAndUpsertConnection(input: {
     connection: HostConnection;
     password?: string;
+    invite?: string;
     label?: string;
     timeoutMs?: number;
   }): Promise<{ profile: HostProfile; serverId: string; hostname: string | null }> {
@@ -1957,11 +1960,13 @@ export class HostRuntimeStore {
       host: probeHost,
       connection: input.connection,
       ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+      ...(input.invite ? { invite: input.invite } : {}),
     });
     const profile = await this.upsertHostConnection({
       serverId,
       label: input.label ?? hostname ?? undefined,
       password: input.password,
+      clearPassword: Boolean(input.invite && !input.password),
       connection: input.connection,
       existingConnection: daemonConnection,
     });
@@ -2028,7 +2033,7 @@ export class HostRuntimeStore {
   ): Promise<HostProfile> {
     const useTls = offer.relay.useTls ?? false;
     const resolvedLabel = label?.trim() || offer.hostname?.trim() || undefined;
-    return this.upsertRelayConnection({
+    const profile = await this.upsertRelayConnection({
       serverId: offer.serverId,
       relayEndpoint: offer.relay.endpoint,
       useTls,
@@ -2036,6 +2041,17 @@ export class HostRuntimeStore {
       label: resolvedLabel,
       ...(password ? { password } : {}),
     });
+    if (offer.invite && !password && profile.password) {
+      await this.updateHost(profile.serverId, (host) => {
+        const { password: _previous, ...rest } = host;
+        return rest;
+      });
+      return (
+        (await this.ensureHostRegistryLoaded(),
+        this.hosts.find((host) => host.serverId === profile.serverId)) ?? profile
+      );
+    }
+    return profile;
   }
 
   async upsertConnectionFromOfferUrl(
@@ -2276,6 +2292,7 @@ export class HostRuntimeStore {
     serverId: string;
     label?: string;
     password?: string;
+    clearPassword?: boolean;
     connection: HostConnection;
     existingConnection?: DaemonConnection;
   }): Promise<HostProfile> {
@@ -2286,6 +2303,7 @@ export class HostRuntimeStore {
       serverId: input.serverId,
       label: input.label,
       password: input.password,
+      clearPassword: input.clearPassword,
       connection: input.connection,
       now,
     });
@@ -2956,6 +2974,7 @@ export interface HostMutations {
     endpoint: string;
     useTls?: boolean;
     password?: string;
+    invite?: string;
     label?: string;
   }) => Promise<{ profile: HostProfile; serverId: string; hostname: string | null }>;
   upsertRelayConnection: (input: {
