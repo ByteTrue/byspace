@@ -859,55 +859,41 @@ function reconcileOverlappingProjectedAssistant(params: {
     }
     return false;
   };
-  const findMatch = (items: StreamItem[]) => {
-    const index = items.findLastIndex(matches);
-    const current = items[index];
-    return current?.kind === "assistant_message" ? { current, index } : null;
-  };
-
-  const headMatch = findMatch(params.head);
-  const tailMatch = findMatch(params.tail);
-  const match = headMatch ?? tailMatch;
-  if (!match) {
+  const findMatchedIndexes = (items: StreamItem[]) =>
+    items.flatMap((item, index) => (matches(item) ? [index] : []));
+  const headIndexes = findMatchedIndexes(params.head);
+  const tailIndexes = findMatchedIndexes(params.tail);
+  if (headIndexes.length === 0 && tailIndexes.length === 0) {
     return { tail: params.tail, head: params.head, reconciled: false };
   }
 
-  const blockGroupId = match.current.blockGroupId;
-  const messageId = projectedMessageId ?? match.current.messageId;
+  const matchedIndexes = headIndexes.length > 0 ? headIndexes : tailIndexes;
+  const matchedLane = headIndexes.length > 0 ? params.head : params.tail;
+  const matchedItem = matchedLane[matchedIndexes.at(-1)!];
+  if (!matchedItem || matchedItem.kind !== "assistant_message") {
+    return { tail: params.tail, head: params.head, reconciled: false };
+  }
+  const blockGroupId = matchedItem.blockGroupId;
+  const messageId = projectedMessageId ?? matchedItem.messageId;
   const replacement: AssistantMessageItem = {
     kind: "assistant_message",
-    id: blockGroupId ?? match.current.id,
+    id: blockGroupId ?? matchedItem.id,
     ...(messageId !== undefined ? { messageId } : {}),
     text: projectedText,
     timestamp: unit.timestamp,
     timelineCursor: { epoch, seq: unit.seqEnd },
   };
-  const belongsToBlockGroup = (item: StreamItem) =>
-    blockGroupId !== undefined &&
-    item.kind === "assistant_message" &&
-    item.blockGroupId === blockGroupId;
-  const replacementCursor = replacement.timelineCursor;
-  const isDuplicate = (item: StreamItem) => {
-    if (item === replacement || item.kind !== "assistant_message") return false;
-    if (belongsToBlockGroup(item)) return true;
-    if (item.id === match.current.id) return true;
-    return (
-      replacementCursor !== undefined &&
-      item.timelineCursor?.epoch === replacementCursor.epoch &&
-      item.timelineCursor.seq === replacementCursor.seq &&
-      matches(item)
-    );
-  };
-  const replaceMatch = (items: StreamItem[], index: number) => {
-    if (!blockGroupId) {
-      const next = [...items];
-      next[index] = replacement;
-      return next;
-    }
+  const belongsToReplacedRow = (item: StreamItem) =>
+    matches(item) ||
+    item.id === matchedItem.id ||
+    (blockGroupId !== undefined &&
+      item.kind === "assistant_message" &&
+      item.blockGroupId === blockGroupId);
+  const replaceMatchedRows = (items: StreamItem[]) => {
     const next: StreamItem[] = [];
     let inserted = false;
     for (const item of items) {
-      if (!belongsToBlockGroup(item)) {
+      if (!belongsToReplacedRow(item)) {
         next.push(item);
       } else if (!inserted) {
         next.push(replacement);
@@ -917,20 +903,16 @@ function reconcileOverlappingProjectedAssistant(params: {
     return next;
   };
 
-  if (headMatch) {
+  if (headIndexes.length > 0) {
     return {
-      tail: params.tail.filter((item) => !isDuplicate(item)),
-      head: replaceMatch(params.head, headMatch.index).filter(
-        (item) => item === replacement || !isDuplicate(item),
-      ),
+      tail: params.tail.filter((item) => !belongsToReplacedRow(item)),
+      head: replaceMatchedRows(params.head),
       reconciled: true,
     };
   }
   return {
-    tail: replaceMatch(params.tail, match.index).filter(
-      (item) => item === replacement || !isDuplicate(item),
-    ),
-    head: params.head.filter((item) => !isDuplicate(item)),
+    tail: replaceMatchedRows(params.tail),
+    head: params.head.filter((item) => !belongsToReplacedRow(item)),
     reconciled: true,
   };
 }
@@ -963,28 +945,54 @@ function reconcileOverlappingProjectedReasoning(params: {
     }
     return false;
   };
-  const replaceIn = (items: StreamItem[]): StreamItem[] | null => {
-    const index = items.findLastIndex(matches);
-    const current = items[index];
-    if (!current || current.kind !== "thought") return null;
-    const next = [...items];
-    next[index] = {
-      ...current,
-      text: projectedText,
-      timestamp: unit.timestamp,
-      timelineCursor: { epoch, seq: unit.seqEnd },
-      durationMs: durationMs ?? current.durationMs,
-      status: "loading",
-    };
+  const findMatchedIndexes = (items: StreamItem[]) =>
+    items.flatMap((item, index) => (matches(item) ? [index] : []));
+  const headIndexes = findMatchedIndexes(params.head);
+  const tailIndexes = findMatchedIndexes(params.tail);
+  if (headIndexes.length === 0 && tailIndexes.length === 0) {
+    return { tail: params.tail, head: params.head, reconciled: false };
+  }
+  const matchedIndexes = headIndexes.length > 0 ? headIndexes : tailIndexes;
+  const matchedLane = headIndexes.length > 0 ? params.head : params.tail;
+  const matchedItem = matchedLane[matchedIndexes.at(-1)!];
+  if (!matchedItem || matchedItem.kind !== "thought") {
+    return { tail: params.tail, head: params.head, reconciled: false };
+  }
+  const replacement: StreamItem = {
+    ...matchedItem,
+    text: projectedText,
+    timestamp: unit.timestamp,
+    timelineCursor: { epoch, seq: unit.seqEnd },
+    durationMs: durationMs ?? matchedItem.durationMs,
+    status: "loading",
+  };
+  const belongsToReplacedRow = (item: StreamItem) => matches(item) || item.id === matchedItem.id;
+  const replaceMatchedRows = (items: StreamItem[]) => {
+    const next: StreamItem[] = [];
+    let inserted = false;
+    for (const item of items) {
+      if (!belongsToReplacedRow(item)) {
+        next.push(item);
+      } else if (!inserted) {
+        next.push(replacement);
+        inserted = true;
+      }
+    }
     return next;
   };
 
-  const nextHead = replaceIn(params.head);
-  if (nextHead) return { tail: params.tail, head: nextHead, reconciled: true };
-  const nextTail = replaceIn(params.tail);
-  return nextTail
-    ? { tail: nextTail, head: params.head, reconciled: true }
-    : { tail: params.tail, head: params.head, reconciled: false };
+  if (headIndexes.length > 0) {
+    return {
+      tail: params.tail.filter((item) => !belongsToReplacedRow(item)),
+      head: replaceMatchedRows(params.head),
+      reconciled: true,
+    };
+  }
+  return {
+    tail: replaceMatchedRows(params.tail),
+    head: params.head.filter((item) => !belongsToReplacedRow(item)),
+    reconciled: true,
+  };
 }
 
 function reconcileOverlappingProjectedStreamItems(params: {
