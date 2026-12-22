@@ -1,4 +1,16 @@
 import { z } from "zod";
+import {
+  TunnelExposureChangedSchema,
+  TunnelExposureCloseRequestSchema,
+  TunnelExposureCloseResponseSchema,
+  TunnelExposureOpenRequestSchema,
+  TunnelExposureOpenResponseSchema,
+  TunnelExposuresListRequestSchema,
+  TunnelExposuresListResponseSchema,
+  TunnelProvidersListRequestSchema,
+  TunnelProvidersListResponseSchema,
+} from "./tunnels";
+export * from "./tunnels";
 import { NotificationPreferencesSchema } from "./notification-preferences.js";
 import { TerminalActivitySchema } from "./terminal-activity.js";
 import { AGENT_LIFECYCLE_STATUSES } from "./agent-lifecycle.js";
@@ -1966,93 +1978,18 @@ export const DiagnosticsRequestSchema = z.object({
 // ports on the D2 host. Control RPCs are plain session messages;
 // byte streams ride dedicated binary frames (binary-frames/tunnel.ts).
 
-export const TunnelEntrySchema = z.object({
-  tunnelId: z.string(),
-  // "outbound": this daemon initiated the tunnel (D1 view, carries localPort).
-  // "inbound": a peer daemon connected to this daemon (D2 view).
-  direction: z.enum(["outbound", "inbound"]),
-  remotePort: z.number().int(),
-  // The destination on the peer's side; absent means its loopback.
-  remoteHost: z.string().optional(),
-  localPort: z.number().int().nullable().optional(),
-  // The local interface the listener bound to; absent means loopback.
-  listenHost: z.string().optional(),
-  peerHostname: z.string().nullable().optional(),
-  state: z.enum(["connecting", "connected", "disconnected", "error"]),
-  disabled: z.boolean().optional(),
-  lastError: z.string().nullable().optional(),
-});
-
-export const TunnelListRequestSchema = z.object({
-  type: z.literal("tunnel.list.request"),
+export const NetworkTunnelCreateTicketRequestSchema = z.object({
+  type: z.literal("network.tunnel.create_ticket.request"),
   requestId: z.string(),
 });
 
-export const TunnelOpenRequestSchema = z.object({
-  type: z.literal("tunnel.open.request"),
-  requestId: z.string(),
-  // Destination on the D2 host to forward to. Absent host means 127.0.0.1 there.
-  remotePort: z.number().int().min(1).max(65535),
-  remoteHost: z.string().optional(),
-});
-
-export const TunnelCloseRequestSchema = z.object({
-  type: z.literal("tunnel.close.request"),
-  requestId: z.string(),
-  tunnelId: z.string().min(1),
-});
-
-export const TunnelStatsRequestSchema = z.object({
-  type: z.literal("tunnel.stats.request"),
-  requestId: z.string(),
-});
-
-export const TunnelGrantRequestSchema = z.object({
-  type: z.literal("tunnel.grant.request"),
-  requestId: z.string(),
-  // The daemon allowed to open the destination, identified by its public key.
-  publicKey: z.string().min(1),
-  // A host on this network; absent means this machine's loopback.
-  host: z.string().optional(),
-  port: z.number().int().min(1).max(65535),
-});
-
-export const TunnelCreateRequestSchema = z.object({
-  type: z.literal("tunnel.create.request"),
-  requestId: z.string(),
-  config: z.object({
-    peerId: z.string().min(1),
-    peerHostname: z.string().optional(),
-    url: z.string().optional(),
-    password: z.string().optional(),
-    daemonPublicKeyB64: z.string().optional(),
-    replaceRemotePort: z.number().int().min(1).max(65535).optional(),
-    // The destination host of the rule being replaced; absent means loopback.
-    replaceRemoteHost: z.string().optional(),
-    forwards: z
-      .array(
-        z.object({
-          remotePort: z.number().int().min(1).max(65535),
-          // The destination on the peer's side; absent means its loopback.
-          remoteHost: z.string().optional(),
-          localPort: z.number().int().min(1).max(65535).optional(),
-          // The local listener address; absent or empty means loopback.
-          listenHost: z.string().optional(),
-          disabled: z.boolean().optional(),
-          label: z.string().optional(),
-        }),
-      )
-      .min(1),
+export const NetworkTunnelCreateTicketResponseSchema = z.object({
+  type: z.literal("network.tunnel.create_ticket.response"),
+  payload: z.object({
+    requestId: z.string(),
+    ticket: z.string().min(1),
+    expiresAtMs: z.number().int(),
   }),
-});
-
-export const TunnelRemoveRequestSchema = z.object({
-  type: z.literal("tunnel.remove.request"),
-  requestId: z.string(),
-  peerId: z.string().min(1),
-  remotePort: z.number().int().min(1).max(65535).optional(),
-  // Which rule on that port; absent means loopback.
-  remoteHost: z.string().optional(),
 });
 
 export const AgentSkillOperationSchema = z.discriminatedUnion("kind", [
@@ -3590,16 +3527,14 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   HostsRouteCloseRequestSchema,
   HostsLinkOpenRequestSchema,
   HostsLinkAckSchema,
+  NetworkTunnelCreateTicketRequestSchema,
+  TunnelProvidersListRequestSchema,
+  TunnelExposuresListRequestSchema,
+  TunnelExposureOpenRequestSchema,
+  TunnelExposureCloseRequestSchema,
   DaemonAuthPasswordSetRequestSchema,
   DaemonClientsListRequestSchema,
   DaemonConfigReloadRequestSchema,
-  TunnelListRequestSchema,
-  TunnelOpenRequestSchema,
-  TunnelCloseRequestSchema,
-  TunnelStatsRequestSchema,
-  TunnelGrantRequestSchema,
-  TunnelCreateRequestSchema,
-  TunnelRemoveRequestSchema,
   DiagnosticsRequestSchema,
   AgentSkillsGetStatusRequestSchema,
   AgentSkillsReconcileRequestSchema,
@@ -3798,6 +3733,8 @@ export const ServerInfoStatusPayloadSchema = z
         daemonAccounts: z.boolean().optional(),
         connectedHosts: z.boolean().optional(),
         hostMultiplexing: z.boolean().optional(),
+        networkTunnel: z.boolean().optional(),
+        routedNetworkTunnel: z.boolean().optional(),
       })
       .optional(),
   })
@@ -4983,77 +4920,6 @@ export const DaemonGetStatusResponseSchema = z.object({
       ),
     })
     .passthrough(),
-});
-
-export const TunnelListResponseSchema = z.object({
-  type: z.literal("tunnel.list.response"),
-  payload: z.object({
-    requestId: z.string(),
-    entries: z.array(TunnelEntrySchema),
-  }),
-});
-
-export const TunnelOpenResponseSchema = z.object({
-  type: z.literal("tunnel.open.response"),
-  payload: z.object({
-    requestId: z.string(),
-    tunnelId: z.string(),
-    remotePort: z.number().int(),
-    allowed: z.boolean(),
-    reason: z.string().optional(),
-  }),
-});
-
-export const TunnelCloseResponseSchema = z.object({
-  type: z.literal("tunnel.close.response"),
-  payload: z.object({
-    requestId: z.string(),
-    tunnelId: z.string(),
-  }),
-});
-
-export const TunnelStatsResponseSchema = z.object({
-  type: z.literal("tunnel.stats.response"),
-  payload: z.object({
-    requestId: z.string(),
-    entries: z.array(
-      z.object({
-        tunnelId: z.string(),
-        remotePort: z.number().int(),
-        bytesUp: z.number().int().nonnegative(),
-        bytesDown: z.number().int().nonnegative(),
-      }),
-    ),
-  }),
-});
-
-export const TunnelGrantResponseSchema = z.object({
-  type: z.literal("tunnel.grant.response"),
-  payload: z.object({
-    requestId: z.string(),
-    ok: z.boolean(),
-    error: z.string().optional(),
-  }),
-});
-
-export const TunnelCreateResponseSchema = z.object({
-  type: z.literal("tunnel.create.response"),
-  payload: z.object({
-    requestId: z.string(),
-    peerId: z.string(),
-    ok: z.boolean(),
-    error: z.string().optional(),
-  }),
-});
-
-export const TunnelRemoveResponseSchema = z.object({
-  type: z.literal("tunnel.remove.response"),
-  payload: z.object({
-    requestId: z.string(),
-    peerId: z.string(),
-    ok: z.boolean(),
-    error: z.string().optional(),
-  }),
 });
 
 export const DaemonSessionSummarySchema = z.object({
@@ -6661,17 +6527,16 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   HostsRouteFrameSchema,
   HostsRouteClosedSchema,
   HostsLinkOpenResponseSchema,
+  NetworkTunnelCreateTicketResponseSchema,
+  TunnelProvidersListResponseSchema,
+  TunnelExposuresListResponseSchema,
+  TunnelExposureChangedSchema,
+  TunnelExposureOpenResponseSchema,
+  TunnelExposureCloseResponseSchema,
   DaemonAuthPasswordSetResponseSchema,
   DaemonClientsListResponseSchema,
   DaemonClientsChangedSchema,
   DaemonConfigReloadResponseSchema,
-  TunnelListResponseSchema,
-  TunnelOpenResponseSchema,
-  TunnelCloseResponseSchema,
-  TunnelStatsResponseSchema,
-  TunnelGrantResponseSchema,
-  TunnelCreateResponseSchema,
-  TunnelRemoveResponseSchema,
   DiagnosticsResponseSchema,
   GetDaemonConfigResponseMessageSchema,
   SetDaemonConfigResponseMessageSchema,
@@ -7081,19 +6946,6 @@ export type WorkspaceGithubSearchRepositoriesRequest = z.infer<
 >;
 export type ProjectGithubCloneRequest = z.infer<typeof ProjectGithubCloneRequestSchema>;
 export type ProjectGithubCloneProtocol = z.infer<typeof ProjectGithubCloneProtocolSchema>;
-export type TunnelEntry = z.infer<typeof TunnelEntrySchema>;
-export type TunnelListRequest = z.infer<typeof TunnelListRequestSchema>;
-export type TunnelOpenRequest = z.infer<typeof TunnelOpenRequestSchema>;
-export type TunnelCloseRequest = z.infer<typeof TunnelCloseRequestSchema>;
-export type TunnelStatsRequest = z.infer<typeof TunnelStatsRequestSchema>;
-export type TunnelListResponse = z.infer<typeof TunnelListResponseSchema>;
-export type TunnelOpenResponse = z.infer<typeof TunnelOpenResponseSchema>;
-export type TunnelCloseResponse = z.infer<typeof TunnelCloseResponseSchema>;
-export type TunnelStatsResponse = z.infer<typeof TunnelStatsResponseSchema>;
-export type TunnelCreateRequest = z.infer<typeof TunnelCreateRequestSchema>;
-export type TunnelRemoveRequest = z.infer<typeof TunnelRemoveRequestSchema>;
-export type TunnelCreateResponse = z.infer<typeof TunnelCreateResponseSchema>;
-export type TunnelRemoveResponse = z.infer<typeof TunnelRemoveResponseSchema>;
 export type ArchiveWorkspaceRequest = z.infer<typeof ArchiveWorkspaceRequestSchema>;
 export type WorkspaceClearAttentionRequest = z.infer<typeof WorkspaceClearAttentionRequestSchema>;
 export type WorkspaceMarkUnreadRequest = z.infer<typeof WorkspaceMarkUnreadRequestSchema>;
@@ -7277,6 +7129,29 @@ export const WSHelloRejectedMessageSchema = z.object({
 });
 export type WSHelloRejectedMessage = z.infer<typeof WSHelloRejectedMessageSchema>;
 
+export const WSTunnelHelloMessageSchema = z.object({
+  type: z.literal("tunnel_hello"),
+  ticket: z.string().min(1),
+});
+
+export const WSTunnelReadyMessageSchema = z.object({
+  type: z.literal("tunnel_ready"),
+  maxFramePayloadBytes: z.number().int().positive(),
+  initialStreamWindowBytes: z.number().int().positive(),
+  initialConnectionWindowBytes: z.number().int().positive(),
+});
+
+export const WSTunnelErrorMessageSchema = z.object({
+  type: z.literal("tunnel_error"),
+  code: z.string().min(1),
+  message: z.string(),
+});
+
+export const WSTunnelHandshakeResponseSchema = z.discriminatedUnion("type", [
+  WSTunnelReadyMessageSchema,
+  WSTunnelErrorMessageSchema,
+]);
+
 export const WSHelloChallengeMessageSchema = z.object({
   type: z.literal("hello.challenge"),
   nonce: z.string(),
@@ -7308,6 +7183,7 @@ export const WSInboundMessageSchema = z.discriminatedUnion("type", [
   WSPingMessageSchema,
   WSHelloMessageSchema,
   WSHelloProofMessageSchema,
+  WSTunnelHelloMessageSchema,
   WSSessionInboundSchema,
 ]);
 
@@ -7315,6 +7191,8 @@ export const WSOutboundMessageSchema = z.discriminatedUnion("type", [
   WSPongMessageSchema,
   WSHelloChallengeMessageSchema,
   WSHelloRejectedMessageSchema,
+  WSTunnelReadyMessageSchema,
+  WSTunnelErrorMessageSchema,
   WSSessionOutboundSchema,
 ]);
 

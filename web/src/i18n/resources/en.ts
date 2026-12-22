@@ -1294,6 +1294,10 @@ export const en = {
     },
   },
   tunnels: {
+    loadingProviders: "Loading tunnel providers...",
+    retry: "Retry",
+    noProviders: "No tunnel providers are available",
+    unavailable: "Unavailable",
     experimental: "Experimental",
     title: "Tunnels",
     add: "Add tunnel",

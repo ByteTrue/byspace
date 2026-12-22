@@ -644,6 +644,8 @@ func (s *Server) buildServerInfoPayloadForSink(sink frameSink) map[string]any {
 			"daemonAccounts":           s.access != nil,
 			"connectedHosts":           true,
 			"hostMultiplexing":         true,
+			"networkTunnel":            true,
+			"routedNetworkTunnel":      true,
 		},
 	}
 	if currentAccount != nil {

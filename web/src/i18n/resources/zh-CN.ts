@@ -1269,6 +1269,10 @@ export const zhCN: TranslationResources = {
     },
   },
   tunnels: {
+    loadingProviders: "正在加载隧道提供方...",
+    retry: "重试",
+    noProviders: "没有可用的隧道提供方",
+    unavailable: "不可用",
     experimental: "实验性",
     title: "隧道",
     add: "添加隧道",

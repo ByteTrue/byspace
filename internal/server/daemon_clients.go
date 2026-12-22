@@ -344,6 +344,13 @@ func (s *Server) handleDaemonAuthPasswordSet(ctx context.Context, sink frameSink
 		disconnectedCount = s.evictPasswordSessions(sink, closeReason)
 	}
 	if result.Changed {
+		if result.PasswordConfigured && s.networkTunnel != nil {
+			sessionID := s.clientSessionID(sink)
+			s.networkTunnel.revokeUnprotected(struct {
+				relayOnly       bool
+				exceptSessionID string
+			}{relayOnly: false, exceptSessionID: sessionID})
+		}
 		s.recordPasswordConfigSnapshot()
 		enrolled := false
 		if s.access != nil && s.access.recordPasswordLogin() {

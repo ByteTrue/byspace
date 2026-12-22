@@ -6,7 +6,6 @@ export const BUILTIN_SIDEBAR_NAV_IDS = [
   "add-project",
   "search",
   "schedules",
-  "tunnels",
   "hosts",
   "import-session",
   "help",
@@ -42,12 +41,7 @@ export function isMenuSidebarNavId(id: BuiltinSidebarNavId): boolean {
  * Items that default to being folded into the right-pinned "More" (`⋯`) overflow menu
  * (`compact: false`) rather than directly in the top icon toolbar (`compact: true`).
  */
-export const DEFAULT_OVERFLOW_SIDEBAR_NAV_IDS = [
-  "schedules",
-  "tunnels",
-  "import-session",
-  "help",
-] as const;
+export const DEFAULT_OVERFLOW_SIDEBAR_NAV_IDS = ["schedules", "import-session", "help"] as const;
 
 export function defaultSidebarNavItemCompact(id: BuiltinSidebarNavId): boolean {
   return !(DEFAULT_OVERFLOW_SIDEBAR_NAV_IDS as readonly string[]).includes(id);
@@ -77,7 +71,6 @@ const BUILTIN_LABEL_KEYS: Record<BuiltinSidebarNavId, string> = {
   "add-project": "sidebar.actions.addProject",
   search: "sidebar.sections.search",
   schedules: "sidebar.sections.schedules",
-  tunnels: "sidebar.sections.tunnels",
   hosts: "sidebar.actions.hosts",
   "import-session": "importSession.title",
   help: "sidebar.help.sectionHelp",
@@ -99,7 +92,6 @@ const BUILTIN_SHORTCUT_ACTIONS: Record<BuiltinSidebarNavId, string | null> = {
   "add-project": "new-agent",
   search: "toggle-command-center",
   schedules: null,
-  tunnels: null,
   hosts: null,
   "import-session": null,
   help: null,

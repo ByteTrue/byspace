@@ -23,6 +23,8 @@ import {
   KNOWN_HELLO_REJECTED_REASONS,
   type ActiveTurnBehavior,
   type AccessInvitationSummary,
+  type TunnelExposure,
+  type TunnelProviderInfo,
   type HostAdd,
   type HostDirectory,
   type HostSummary,
@@ -30,6 +32,7 @@ import {
   type HelloClientInfo,
   type ServerInfoStatusPayload,
   type SessionScope,
+  type WSOutboundMessage,
   type WSHelloChallengeMessage,
 } from "@/protocol/messages";
 import { validateWSOutboundMessage } from "@/protocol/validation/ws-outbound";
@@ -101,10 +104,6 @@ import type {
   DaemonClientsListResponse,
   DaemonClientsChanged,
   DaemonSessionSummary,
-  TunnelOpenResponse,
-  TunnelListResponse,
-  TunnelCreateResponse,
-  TunnelRemoveResponse,
   DiagnosticsResponse,
   AgentRewindResponseMessage,
   ListTerminalsResponse,
@@ -151,13 +150,10 @@ import {
   decodeFileTransferFrame,
   encodeFileTransferFrame,
   decodeTerminalStreamFrame,
-  decodeTunnelFrame,
-  encodeTunnelFrame,
   FileTransferOpcode,
   TerminalStreamOpcode,
   type DiffFrame,
   type FileTransferFrame,
-  type TunnelFrame,
 } from "@/protocol/binary-frames/index";
 import {
   decodeHostRouteFrame,
@@ -1792,6 +1788,83 @@ export class DaemonConnection {
       message: { type: "hosts.remove.request", registrationId },
       responseType: "hosts.remove.response",
     });
+  }
+
+  async createNetworkTunnelTicket(
+    requestId?: string,
+  ): Promise<{ ticket: string; expiresAtMs: number }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "network.tunnel.create_ticket.request" },
+      responseType: "network.tunnel.create_ticket.response",
+    });
+    return { ticket: payload.ticket, expiresAtMs: payload.expiresAtMs };
+  }
+
+  async listTunnelProviders(requestId?: string): Promise<{ providers: TunnelProviderInfo[] }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "tunnel.providers.list.request" },
+      responseType: "tunnel.providers.list.response",
+    });
+    return { providers: payload.providers };
+  }
+
+  async listTunnelExposures(options?: {
+    observe?: boolean;
+    requestId?: string;
+  }): Promise<{ exposures: TunnelExposure[]; subscriptionId?: string }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId: options?.requestId,
+      message: {
+        type: "tunnel.exposures.list.request",
+        ...(options?.observe !== undefined ? { observe: options.observe } : {}),
+      },
+      responseType: "tunnel.exposures.list.response",
+    });
+    return {
+      exposures: payload.exposures,
+      ...(payload.subscriptionId ? { subscriptionId: payload.subscriptionId } : {}),
+    };
+  }
+
+  async openTunnelExposure(
+    input: {
+      providerId: string;
+      host: string;
+      port: number;
+      id?: string;
+      label?: string;
+      slug?: string;
+    },
+    requestId?: string,
+  ): Promise<TunnelExposure> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "tunnel.exposure.open.request",
+        providerId: input.providerId,
+        host: input.host,
+        port: input.port,
+        ...(input.id !== undefined ? { id: input.id } : {}),
+        ...(input.label !== undefined ? { label: input.label } : {}),
+        ...(input.slug !== undefined ? { slug: input.slug } : {}),
+      },
+      responseType: "tunnel.exposure.open.response",
+    });
+    return payload.exposure;
+  }
+
+  async closeTunnelExposure(
+    exposureId: string,
+    requestId?: string,
+  ): Promise<{ exposureId: string; closed: boolean }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "tunnel.exposure.close.request", exposureId },
+      responseType: "tunnel.exposure.close.response",
+    });
+    return { exposureId: payload.exposureId, closed: payload.closed };
   }
 
   private requireConnectedHosts(): void {
@@ -5731,194 +5804,6 @@ export class DaemonConnection {
   }
 
   // ============================================================================
-  // Tunnel binary frames (daemon-to-daemon port forwarding)
-  // ============================================================================
-
-  private tunnelFrameListeners: Set<(frame: TunnelFrame) => void> = new Set();
-
-  onTunnelFrame(handler: (frame: TunnelFrame) => void): () => void {
-    this.tunnelFrameListeners.add(handler);
-    return () => {
-      this.tunnelFrameListeners.delete(handler);
-    };
-  }
-
-  private handleTunnelFrame(frame: TunnelFrame): void {
-    for (const handler of this.tunnelFrameListeners) {
-      try {
-        handler(frame);
-      } catch (error) {
-        this.logger.error({ err: error }, "Tunnel frame listener failed");
-      }
-    }
-  }
-
-  sendTunnelFrame(
-    opcode: TunnelFrame["opcode"],
-    tunnelId: string,
-    payload?: Uint8Array | ArrayBuffer | string,
-  ): void {
-    this.sendBinaryFrame(encodeTunnelFrame({ opcode, tunnelId, payload }));
-  }
-
-  // ============================================================================
-  // Tunnel RPCs (daemon-to-daemon port forwarding)
-  // ============================================================================
-
-  async openTunnel(remotePort: number, requestId?: string): Promise<TunnelOpenResponse["payload"]> {
-    const resolvedRequestId = this.createRequestId(requestId);
-    const message = SessionInboundMessageSchema.parse({
-      type: "tunnel.open.request",
-      remotePort,
-      requestId: resolvedRequestId,
-    });
-    const response = await this.sendRequest({
-      requestId: resolvedRequestId,
-      message,
-      options: { skipQueue: true },
-      select: (msg) => {
-        if (msg.type !== "tunnel.open.response") return null;
-        if (msg.payload.requestId !== resolvedRequestId) return null;
-        return msg.payload;
-      },
-    });
-    return response;
-  }
-
-  async listTunnels(
-    requestId?: string,
-  ): Promise<Extract<TunnelListResponse, { type: "tunnel.list.response" }>["payload"]> {
-    const resolvedRequestId = this.createRequestId(requestId);
-    const message = SessionInboundMessageSchema.parse({
-      type: "tunnel.list.request",
-      requestId: resolvedRequestId,
-    });
-    const response = await this.sendRequest({
-      requestId: resolvedRequestId,
-      message,
-      options: { skipQueue: true },
-      select: (msg) => {
-        if (msg.type !== "tunnel.list.response") return null;
-        if (msg.payload.requestId !== resolvedRequestId) return null;
-        return msg.payload;
-      },
-    });
-    return response;
-  }
-
-  async createTunnel(
-    config: {
-      peerId: string;
-      peerHostname?: string;
-      url?: string;
-      password?: string;
-      daemonPublicKeyB64?: string;
-      replaceRemotePort?: number;
-      replaceRemoteHost?: string;
-      forwards: Array<{
-        remotePort: number;
-        remoteHost?: string;
-        localPort?: number;
-        listenHost?: string;
-        disabled?: boolean;
-        label?: string;
-      }>;
-    },
-    requestId?: string,
-  ): Promise<Extract<TunnelCreateResponse, { type: "tunnel.create.response" }>["payload"]> {
-    const resolvedRequestId = this.createRequestId(requestId);
-    const message = SessionInboundMessageSchema.parse({
-      type: "tunnel.create.request",
-      config,
-      requestId: resolvedRequestId,
-    });
-    const response = await this.sendRequest({
-      requestId: resolvedRequestId,
-      message,
-      options: { skipQueue: true },
-      select: (msg) => {
-        if (msg.type !== "tunnel.create.response") return null;
-        if (msg.payload.requestId !== resolvedRequestId) return null;
-        return msg.payload;
-      },
-    });
-    return response;
-  }
-
-  // grantTunnel allows a daemon, identified by its public key, to open a destination on this host.
-  //
-  // Written on the target. The caller holds this daemon's password, which is what authorizes the
-  // grant. The grant stays local to the target daemon.
-  async grantTunnel(
-    grant: { publicKey: string; host?: string; port: number },
-    requestId?: string,
-  ): Promise<{ ok: boolean; error?: string }> {
-    const resolvedRequestId = this.createRequestId(requestId);
-    const message = SessionInboundMessageSchema.parse({
-      type: "tunnel.grant.request",
-      publicKey: grant.publicKey,
-      ...(grant.host ? { host: grant.host } : {}),
-      port: grant.port,
-      requestId: resolvedRequestId,
-    });
-    return this.sendRequest({
-      requestId: resolvedRequestId,
-      message,
-      options: { skipQueue: true },
-      select: (msg) => {
-        if (msg.type !== "tunnel.grant.response") return null;
-        if (msg.payload.requestId !== resolvedRequestId) return null;
-        return { ok: msg.payload.ok, error: msg.payload.error };
-      },
-    });
-  }
-
-  async removeTunnel(
-    peerId: string,
-    requestId?: string,
-    remotePort?: number,
-    remoteHost?: string,
-  ): Promise<Extract<TunnelRemoveResponse, { type: "tunnel.remove.response" }>["payload"]> {
-    const resolvedRequestId = this.createRequestId(requestId);
-    const message = SessionInboundMessageSchema.parse({
-      type: "tunnel.remove.request",
-      peerId,
-      ...(remotePort !== undefined ? { remotePort } : {}),
-      ...(remoteHost ? { remoteHost } : {}),
-      requestId: resolvedRequestId,
-    });
-    const response = await this.sendRequest({
-      requestId: resolvedRequestId,
-      message,
-      options: { skipQueue: true },
-      select: (msg) => {
-        if (msg.type !== "tunnel.remove.response") return null;
-        if (msg.payload.requestId !== resolvedRequestId) return null;
-        return msg.payload;
-      },
-    });
-    return response;
-  }
-
-  async closeTunnel(tunnelId: string, requestId?: string): Promise<void> {
-    const resolvedRequestId = this.createRequestId(requestId);
-    const message = SessionInboundMessageSchema.parse({
-      type: "tunnel.close.request",
-      tunnelId,
-      requestId: resolvedRequestId,
-    });
-    await this.sendRequest({
-      requestId: resolvedRequestId,
-      message,
-      options: { skipQueue: true },
-      select: (msg) => {
-        if (msg.type !== "tunnel.close.response") return null;
-        if (msg.payload.requestId !== resolvedRequestId) return null;
-        return msg.payload;
-      },
-    });
-  }
-
   sendTerminalInput(terminalId: string, message: TerminalInput["message"]): void {
     const frame = this.terminalStreams.encodeInput(terminalId, message);
     if (frame) {
@@ -6436,23 +6321,8 @@ export class DaemonConnection {
 
     this.recordInbound();
 
-    if (parsed.data.type === "hello.challenge") {
-      this.handleHelloChallenge(parsed.data);
-      return;
-    }
-
-    if (parsed.data.type === "hello.rejected") {
-      this.handleHelloRejected(parsed.data);
-      return;
-    }
-
-    if (parsed.data.type === "pong") {
-      this.traceInstant("byspace.ws.message.inbound", {
-        envelopeType: "pong",
-        messageType: "pong",
-      });
-      this.resolvePingProbe();
-      this.runtimeMetrics?.recordMessage("pong", bytes, perfNow() - startMs);
+    if (parsed.data.type !== "session") {
+      this.handleNonSessionMessage(parsed.data, bytes, startMs);
       return;
     }
 
@@ -6474,6 +6344,29 @@ export class DaemonConnection {
     }
   }
 
+  private handleNonSessionMessage(
+    message: Exclude<WSOutboundMessage, { type: "session" }>,
+    bytes: number,
+    startMs: number,
+  ): void {
+    if (message.type === "hello.challenge") {
+      this.handleHelloChallenge(message);
+      return;
+    }
+    if (message.type === "hello.rejected") {
+      this.handleHelloRejected(message);
+      return;
+    }
+    if (message.type === "pong") {
+      this.traceInstant("byspace.ws.message.inbound", {
+        envelopeType: "pong",
+        messageType: "pong",
+      });
+      this.resolvePingProbe();
+      this.runtimeMetrics?.recordMessage("pong", bytes, perfNow() - startMs);
+    }
+  }
+
   private tryHandleBinaryFrame(rawBytes: Uint8Array): boolean {
     const traceEnabled = this.config.trace?.isEnabled() === true;
     const receivedAtMs = traceEnabled ? perfNow() : 0;
@@ -6488,13 +6381,6 @@ export class DaemonConnection {
           // A listener failure must not break sibling routes.
         }
       }
-      return true;
-    }
-    const tunnelFrame = decodeTunnelFrame(rawBytes);
-    if (tunnelFrame) {
-      this.recordInbound();
-      this.handleTunnelFrame(tunnelFrame);
-      this.runtimeMetrics?.recordBinaryFrame("other", rawBytes.byteLength, 0);
       return true;
     }
     const fileFrame = decodeFileTransferFrame(rawBytes);

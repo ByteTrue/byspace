@@ -8,14 +8,12 @@ import {
   TerminalStreamOpcode,
   type TerminalStreamFrame,
 } from "./terminal.js";
-import { decodeTunnelFrame, TunnelFrameOpcode, type TunnelFrame } from "./tunnel.js";
 import { decodeDiffFrame, DiffOpcode, type DiffFrame } from "./diff.js";
 import { decodeHostRouteFrame, HOST_ROUTE_OPCODE, type HostRouteFrame } from "./host-route.js";
 
 export type BinaryFrame =
   | { kind: "terminal"; frame: TerminalStreamFrame }
   | { kind: "file_transfer"; frame: FileTransferFrame }
-  | { kind: "tunnel"; frame: TunnelFrame }
   | { kind: "diff"; frame: DiffFrame }
   | { kind: "host_route"; frame: HostRouteFrame };
 
@@ -42,12 +40,6 @@ function decodeOtherBinaryFrame(bytes: Uint8Array): BinaryFrame | null {
     case FileTransferOpcode.FileEnd: {
       const frame = decodeFileTransferFrame(bytes);
       return frame ? { kind: "file_transfer", frame } : null;
-    }
-    case TunnelFrameOpcode.DataUpstream:
-    case TunnelFrameOpcode.DataDownstream:
-    case TunnelFrameOpcode.Close: {
-      const frame = decodeTunnelFrame(bytes);
-      return frame ? { kind: "tunnel", frame } : null;
     }
     case DiffOpcode.Begin:
     case DiffOpcode.Bodies:

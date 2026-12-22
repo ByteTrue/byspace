@@ -1,0 +1,520 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+type tunnelExposureHandle interface {
+	Close() error
+}
+
+type tunnelExposureProviderEvents struct {
+	OnEvent  func(state, url, stability, detail, errText string)
+	OnClosed func(errText string)
+}
+
+type tunnelExposureProvider interface {
+	ID() string
+	PluginID() string
+	Label() string
+	Description() string
+	DocsURL() string
+	Status(ctx context.Context) map[string]any
+	Open(ctx context.Context, exposureID string, target map[string]any, events tunnelExposureProviderEvents) (tunnelExposureHandle, error)
+}
+
+type tunnelExposureRecord struct {
+	ID         string
+	ProviderID string
+	Target     map[string]any
+	State      string
+	URL        *string
+	Stability  *string
+	Detail     *string
+	Error      *string
+	CreatedAt  string
+	UpdatedAt  string
+	Handle     tunnelExposureHandle
+}
+
+type tunnelExposureManager struct {
+	mu        sync.Mutex
+	providers map[string]tunnelExposureProvider
+	exposures map[string]*tunnelExposureRecord
+	listeners []func()
+}
+
+func newTunnelExposureManager() *tunnelExposureManager {
+	return &tunnelExposureManager{
+		providers: make(map[string]tunnelExposureProvider),
+		exposures: make(map[string]*tunnelExposureRecord),
+	}
+}
+
+func (m *tunnelExposureManager) registerProvider(provider tunnelExposureProvider) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id := strings.TrimSpace(provider.ID())
+	if id == "" {
+		return newHostError("invalid_target", "Tunnel provider ID is required")
+	}
+	if _, exists := m.providers[id]; exists {
+		return newHostError("provider_duplicate", fmt.Sprintf("Tunnel provider %q is already registered", id))
+	}
+	m.providers[id] = provider
+	m.emitChangedLocked(provider.ID())
+	return nil
+}
+
+func (m *tunnelExposureManager) emitChangedLocked(providerID string) {
+	_ = providerID
+	for _, listener := range m.listeners {
+		go listener()
+	}
+}
+
+func (m *tunnelExposureManager) addListener(listener func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.listeners = append(m.listeners, listener)
+}
+
+func (m *tunnelExposureManager) subscribe(listener func()) func() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.listeners = append(m.listeners, listener)
+	return func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		for i, existing := range m.listeners {
+			if existing == nil {
+				continue
+			}
+			// Functions are not comparable; unsubscribe by replacing this listener's slot is
+			// handled by the server's connection cleanup instead.
+			_ = i
+		}
+	}
+}
+
+func tunnelNullableString(value *string) any {
+	if value == nil {
+		return nil
+	}
+	return *value
+}
+
+func (m *tunnelExposureManager) snapshotLocked(record *tunnelExposureRecord) map[string]any {
+	target := map[string]any{"host": record.Target["host"], "port": record.Target["port"]}
+	if label, ok := record.Target["label"]; ok {
+		target["label"] = label
+	}
+	if slug, ok := record.Target["slug"]; ok {
+		target["slug"] = slug
+	}
+	return map[string]any{
+		"id": record.ID, "providerId": record.ProviderID, "target": target,
+		"state": record.State, "url": tunnelNullableString(record.URL),
+		"stability": tunnelNullableString(record.Stability),
+		"detail":    tunnelNullableString(record.Detail), "error": tunnelNullableString(record.Error),
+		"createdAt": record.CreatedAt, "updatedAt": record.UpdatedAt,
+	}
+}
+
+func (m *tunnelExposureManager) listProviders(ctx context.Context) []map[string]any {
+	m.mu.Lock()
+	providers := make([]tunnelExposureProvider, 0, len(m.providers))
+	for _, provider := range m.providers {
+		providers = append(providers, provider)
+	}
+	m.mu.Unlock()
+	sort.SliceStable(providers, func(i, j int) bool { return providers[i].ID() < providers[j].ID() })
+	out := make([]map[string]any, 0, len(providers))
+	for _, provider := range providers {
+		var status map[string]any
+		func() {
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					status = map[string]any{"status": "unavailable", "reason": fmt.Sprint(recovered)}
+				}
+			}()
+			status = provider.Status(ctx)
+		}()
+		if status == nil {
+			status = map[string]any{"status": "unavailable", "reason": "Provider status unavailable"}
+		}
+		info := map[string]any{
+			"id": provider.ID(), "pluginId": provider.PluginID(), "label": provider.Label(),
+			"availability": status,
+		}
+		if description := provider.Description(); description != "" {
+			info["description"] = description
+		}
+		if docs := provider.DocsURL(); docs != "" {
+			info["docsUrl"] = docs
+		}
+		out = append(out, info)
+	}
+	return out
+}
+
+func (m *tunnelExposureManager) listExposures() []map[string]any {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]map[string]any, 0, len(m.exposures))
+	for _, record := range m.exposures {
+		out = append(out, m.snapshotLocked(record))
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i]["createdAt"].(string) < out[j]["createdAt"].(string)
+	})
+	return out
+}
+
+var tunnelHostnamePattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.?$`)
+
+func isValidTunnelTargetHost(host string) bool {
+	if host == "" || len(host) > 253 {
+		return false
+	}
+	if strings.ContainsAny(host, " \t\r\n/\\?#@") {
+		return false
+	}
+	bracketed := strings.HasPrefix(host, "[") || strings.HasSuffix(host, "]")
+	if bracketed {
+		if !strings.HasPrefix(host, "[") || !strings.HasSuffix(host, "]") {
+			return false
+		}
+		ip := net.ParseIP(host[1 : len(host)-1])
+		return ip != nil && ip.To4() == nil
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return true
+	}
+	if strings.Contains(host, ":") {
+		return false
+	}
+	return tunnelHostnamePattern.MatchString(strings.ToLower(host))
+}
+
+func (m *tunnelExposureManager) emitExposureChanged(record *tunnelExposureRecord) {
+	m.mu.Lock()
+	snapshot := m.snapshotLocked(record)
+	listeners := append([]func(){}, m.listeners...)
+	m.mu.Unlock()
+	for _, listener := range listeners {
+		go listener()
+	}
+	_ = snapshot
+}
+
+func (m *tunnelExposureManager) open(ctx context.Context, input struct {
+	providerID string
+	host       string
+	port       int
+	id         string
+	label      string
+	slug       string
+}) (map[string]any, *hostError) {
+	host := strings.TrimSpace(input.host)
+	if !isValidTunnelTargetHost(host) || input.port < 1 || input.port > 65535 {
+		return nil, newHostError("invalid_target", "Invalid tunnel target host or port")
+	}
+	if input.id != "" && len(input.id) > 256 {
+		return nil, newHostError("invalid_target", "Tunnel exposure ID is too long")
+	}
+	m.mu.Lock()
+	provider := m.providers[strings.TrimSpace(input.providerID)]
+	if provider == nil {
+		m.mu.Unlock()
+		return nil, newHostError("provider_not_found", fmt.Sprintf("Tunnel provider %q is not found", input.providerID))
+	}
+	exposureID := strings.TrimSpace(input.id)
+	if exposureID == "" {
+		exposureID = "exp_" + randomHex(8)
+	}
+	if _, exists := m.exposures[exposureID]; exists {
+		m.mu.Unlock()
+		return nil, newHostError("exposure_duplicate", fmt.Sprintf("Tunnel exposure %q already exists", exposureID))
+	}
+	now := formatHostTime(time.Now())
+	target := map[string]any{"host": host, "port": input.port}
+	if strings.TrimSpace(input.label) != "" {
+		target["label"] = strings.TrimSpace(input.label)
+	}
+	if strings.TrimSpace(input.slug) != "" {
+		target["slug"] = strings.TrimSpace(input.slug)
+	}
+	record := &tunnelExposureRecord{
+		ID: exposureID, ProviderID: provider.ID(), Target: target,
+		State: "connecting", CreatedAt: now, UpdatedAt: now,
+	}
+	m.exposures[exposureID] = record
+	m.mu.Unlock()
+
+	events := tunnelExposureProviderEvents{
+		OnEvent: func(state, url, stability, detail, errText string) {
+			m.mu.Lock()
+			if current, ok := m.exposures[exposureID]; ok && current != nil {
+				if state != "" {
+					current.State = state
+				}
+				if url != "" {
+					current.URL = &url
+				}
+				if stability != "" {
+					current.Stability = &stability
+				}
+				if detail != "" {
+					current.Detail = &detail
+				}
+				if errText != "" {
+					current.Error = &errText
+				} else if state == "ready" || state == "reconnecting" || state == "connecting" {
+					current.Error = nil
+				}
+				current.UpdatedAt = formatHostTime(time.Now())
+				snapshot := m.snapshotLocked(current)
+				listeners := append([]func(){}, m.listeners...)
+				m.mu.Unlock()
+				for _, listener := range listeners {
+					go listener()
+				}
+				_ = snapshot
+				return
+			}
+			m.mu.Unlock()
+		},
+		OnClosed: func(errText string) {
+			m.mu.Lock()
+			if current, ok := m.exposures[exposureID]; ok && current != nil {
+				current.State = "closed"
+				current.UpdatedAt = formatHostTime(time.Now())
+				if errText != "" {
+					current.Error = &errText
+				}
+			}
+			listeners := append([]func(){}, m.listeners...)
+			m.mu.Unlock()
+			for _, listener := range listeners {
+				go listener()
+			}
+		},
+	}
+	handle, err := provider.Open(ctx, exposureID, target, events)
+	if err != nil {
+		m.mu.Lock()
+		delete(m.exposures, exposureID)
+		m.mu.Unlock()
+		return nil, newHostError("open_failed", err.Error())
+	}
+	m.mu.Lock()
+	if current, ok := m.exposures[exposureID]; ok {
+		current.Handle = handle
+		m.mu.Unlock()
+		return m.snapshotExposure(exposureID), nil
+	}
+	m.mu.Unlock()
+	if handle != nil {
+		_ = handle.Close()
+	}
+	return nil, newHostError("aborted", "Tunnel exposure was closed while opening")
+}
+
+func (m *tunnelExposureManager) snapshotExposure(exposureID string) map[string]any {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if record, ok := m.exposures[exposureID]; ok {
+		return m.snapshotLocked(record)
+	}
+	return nil
+}
+
+func (m *tunnelExposureManager) closeExposure(ctx context.Context, exposureID string) bool {
+	m.mu.Lock()
+	record, ok := m.exposures[exposureID]
+	if !ok {
+		m.mu.Unlock()
+		return false
+	}
+	handle := record.Handle
+	record.Handle = nil
+	record.State = "closed"
+	record.UpdatedAt = formatHostTime(time.Now())
+	listeners := append([]func(){}, m.listeners...)
+	m.mu.Unlock()
+	if handle != nil {
+		_ = handle.Close()
+	}
+	for _, listener := range listeners {
+		go listener()
+	}
+	_ = ctx
+	return true
+}
+
+func (m *tunnelExposureManager) close() {
+	m.mu.Lock()
+	records := make([]*tunnelExposureRecord, 0, len(m.exposures))
+	for _, record := range m.exposures {
+		records = append(records, record)
+	}
+	m.listeners = nil
+	m.mu.Unlock()
+	for _, record := range records {
+		if record.Handle != nil {
+			_ = record.Handle.Close()
+			record.Handle = nil
+		}
+	}
+}
+
+// --- RPC handlers ---
+
+func (s *Server) tunnelExposureRPCPayload() []map[string]any {
+	if s.tunnelManager == nil {
+		return []map[string]any{}
+	}
+	return s.tunnelManager.listExposures()
+}
+
+func (s *Server) handleTunnelProvidersList(ctx context.Context, sink frameSink, raw json.RawMessage) {
+	var req struct {
+		RequestID string `json:"requestId"`
+	}
+	_ = json.Unmarshal(raw, &req)
+	providers := []map[string]any{}
+	if s.tunnelManager != nil {
+		providers = s.tunnelManager.listProviders(ctx)
+	}
+	_ = sendSessionMsg(ctx, sink, "tunnel.providers.list.response", map[string]any{
+		"requestId": req.RequestID, "providers": providers,
+	})
+}
+
+func (s *Server) notifyTunnelExposuresChanged() {
+	s.mu.Lock()
+	observers := make(map[frameSink]string, len(s.tunnelExposureSubscriptions))
+	for sink, subID := range s.tunnelExposureSubscriptions {
+		if s.connections[sink] && subID != "" {
+			observers[sink] = subID
+		}
+	}
+	s.mu.Unlock()
+	if len(observers) == 0 {
+		return
+	}
+	if s.tunnelManager == nil {
+		return
+	}
+	for sink, subID := range observers {
+		sink, subID := sink, subID
+		for _, exposure := range s.tunnelExposureRPCPayload() {
+			go func(exposure map[string]any) {
+				sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				_ = sendSessionMsg(sendCtx, sink, "tunnel.exposure.changed", map[string]any{
+					"subscriptionId": subID, "exposure": exposure,
+				})
+			}(exposure)
+		}
+	}
+}
+
+func (s *Server) handleTunnelExposuresList(ctx context.Context, sink frameSink, raw json.RawMessage) {
+	var req struct {
+		RequestID string `json:"requestId"`
+		Observe   bool   `json:"observe"`
+	}
+	_ = json.Unmarshal(raw, &req)
+	exposures := s.tunnelExposureRPCPayload()
+	payload := map[string]any{"requestId": req.RequestID, "exposures": exposures}
+	if req.Observe {
+		subID := newClientSubscriptionID()
+		s.mu.Lock()
+		if s.connections[sink] {
+			if s.tunnelExposureSubscriptions == nil {
+				s.tunnelExposureSubscriptions = make(map[frameSink]string)
+			}
+			s.tunnelExposureSubscriptions[sink] = subID
+			payload["subscriptionId"] = subID
+		}
+		s.mu.Unlock()
+	} else {
+		s.mu.Lock()
+		delete(s.tunnelExposureSubscriptions, sink)
+		s.mu.Unlock()
+	}
+	_ = sendSessionMsg(ctx, sink, "tunnel.exposures.list.response", payload)
+}
+
+func (s *Server) handleTunnelExposureOpen(ctx context.Context, sink frameSink, raw json.RawMessage) {
+	var req struct {
+		RequestID  string `json:"requestId"`
+		ProviderID string `json:"providerId"`
+		Host       string `json:"host"`
+		Port       int    `json:"port"`
+		ID         string `json:"id"`
+		Label      string `json:"label"`
+		Slug       string `json:"slug"`
+	}
+	if err := json.Unmarshal(raw, &req); err != nil {
+		_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId": req.RequestID, "requestType": "tunnel.exposure.open.request",
+			"code": "invalid_target", "error": "Invalid tunnel exposure request",
+		})
+		return
+	}
+	if s.tunnelManager == nil {
+		_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId": req.RequestID, "requestType": "tunnel.exposure.open.request",
+			"code": "handler_error", "error": "Tunnel exposure manager is unavailable",
+		})
+		return
+	}
+	exposure, err := s.tunnelManager.open(ctx, struct {
+		providerID string
+		host       string
+		port       int
+		id         string
+		label      string
+		slug       string
+	}{providerID: req.ProviderID, host: req.Host, port: req.Port, id: req.ID, label: req.Label, slug: req.Slug})
+	if err != nil {
+		_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId": req.RequestID, "requestType": "tunnel.exposure.open.request",
+			"code": err.code, "error": err.message,
+		})
+		return
+	}
+	s.notifyTunnelExposuresChanged()
+	_ = sendSessionMsg(ctx, sink, "tunnel.exposure.open.response", map[string]any{
+		"requestId": req.RequestID, "exposure": exposure,
+	})
+}
+
+func (s *Server) handleTunnelExposureClose(ctx context.Context, sink frameSink, raw json.RawMessage) {
+	var req struct {
+		RequestID  string `json:"requestId"`
+		ExposureID string `json:"exposureId"`
+	}
+	_ = json.Unmarshal(raw, &req)
+	closed := false
+	if s.tunnelManager != nil {
+		closed = s.tunnelManager.closeExposure(ctx, req.ExposureID)
+	}
+	if closed {
+		s.notifyTunnelExposuresChanged()
+	}
+	_ = sendSessionMsg(ctx, sink, "tunnel.exposure.close.response", map[string]any{
+		"requestId": req.RequestID, "exposureId": req.ExposureID, "closed": closed,
+	})
+}

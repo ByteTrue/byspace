@@ -116,6 +116,19 @@ func (s *Server) handleAccessPolicySet(ctx context.Context, sink frameSink, raw 
 			}
 		}
 	}
+	if s.networkTunnel != nil && caller.SessionID != "" {
+		if after.Mode == "protected" && previous.Mode != "protected" {
+			s.networkTunnel.revokeUnprotected(struct {
+				relayOnly       bool
+				exceptSessionID string
+			}{relayOnly: false, exceptSessionID: caller.SessionID})
+		} else if after.RelayRequiresAuth && !previous.RelayRequiresAuth {
+			s.networkTunnel.revokeUnprotected(struct {
+				relayOnly       bool
+				exceptSessionID string
+			}{relayOnly: true, exceptSessionID: caller.SessionID})
+		}
+	}
 	evicted := 0
 	if after.Mode == "protected" && previous.Mode != "protected" {
 		evicted = s.evictAccessSessions(sink, "Authentication required", func(authMethod, _ string, _, _, _ string) bool {
@@ -318,6 +331,9 @@ func (s *Server) handleAccessAccountRevoke(ctx context.Context, sink frameSink, 
 		return
 	}
 	if revoked {
+		if s.networkTunnel != nil {
+			s.networkTunnel.revokePrincipal(req.AccountID)
+		}
 		s.evictAccessSessionsByAccount(req.AccountID)
 		s.broadcastServerInfoToAdmitted()
 		s.notifyConnectedClientsChanged()
@@ -369,6 +385,9 @@ func (s *Server) handleAccessCredentialRevoke(ctx context.Context, sink frameSin
 		return
 	}
 	if revoked {
+		if s.networkTunnel != nil {
+			s.networkTunnel.revokeCredential(req.CredentialID)
+		}
 		s.evictAccessSessionsByCredential(req.CredentialID)
 		s.broadcastServerInfoToAdmitted()
 		s.notifyConnectedClientsChanged()
@@ -713,13 +732,21 @@ func (s *Server) adoptSinkCredential(sink frameSink, credentialID string) {
 	if s.sinkAuthMethods[sink] == "unprotected" {
 		s.sinkAuthMethods[sink] = "device_key"
 	}
+	var sessionID string
+	if meta := s.sinkClients[sink]; meta != nil {
+		sessionID = meta.SessionID
+	}
 	s.mu.Unlock()
+	if sessionID != "" && s.networkTunnel != nil {
+		s.networkTunnel.bindSessionToCredential(sessionID, credentialID)
+	}
 	s.notifyConnectedClientsChanged()
 }
 
 func (s *Server) evictAccessSessions(exceptSink frameSink, closeReason string, filter func(authMethod, transport, accountID, credentialID, sessionID string) bool) int {
 	s.mu.Lock()
 	var targets []frameSink
+	var revokedSessionIDs []string
 	for sink, admitted := range s.connections {
 		if !admitted || (exceptSink != nil && sink == exceptSink) {
 			continue
@@ -736,6 +763,9 @@ func (s *Server) evictAccessSessions(exceptSink frameSink, closeReason string, f
 			continue
 		}
 		targets = append(targets, sink)
+		if sessionID != "" {
+			revokedSessionIDs = append(revokedSessionIDs, sessionID)
+		}
 		delete(s.connections, sink)
 		delete(s.sinkClients, sink)
 		delete(s.clientSubscriptions, sink)
@@ -751,6 +781,11 @@ func (s *Server) evictAccessSessions(exceptSink frameSink, closeReason string, f
 		delete(s.connectionPresence, sink)
 	}
 	s.mu.Unlock()
+	if s.networkTunnel != nil {
+		for _, sessionID := range revokedSessionIDs {
+			s.networkTunnel.revokeSession(sessionID)
+		}
+	}
 	for _, sink := range targets {
 		s.relayAuthForget(sink)
 		go func(sk frameSink) { _ = sk.Close(wsCloseAuthFailed, closeReason) }(sink)

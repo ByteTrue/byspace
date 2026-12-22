@@ -23,7 +23,6 @@ describe("resolveSidebarNavItems", () => {
       "add-project",
       "search",
       "schedules",
-      "tunnels",
       "hosts",
       "import-session",
       "help",
@@ -34,7 +33,6 @@ describe("resolveSidebarNavItems", () => {
     expect(items.find((item) => item.key === "hosts")?.compact).toBe(true);
     expect(items.find((item) => item.key === "settings")?.compact).toBe(true);
     expect(items.find((item) => item.key === "schedules")?.compact).toBe(false);
-    expect(items.find((item) => item.key === "tunnels")?.compact).toBe(false);
     expect(items.find((item) => item.key === "import-session")?.compact).toBe(false);
     expect(items.find((item) => item.key === "help")?.compact).toBe(false);
   });

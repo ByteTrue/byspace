@@ -403,14 +403,18 @@ type Server struct {
 	sinkProvenDevices   map[frameSink]provenDeviceIdentity
 	pendingChallenges   map[frameSink]*pendingHelloChallenge
 	// connected hosts registry, observers, and the host-link channels/routes multiplexed over sockets.
-	connectedHosts     *connectedHosts
-	hostsSubscriptions map[frameSink]string
-	hostLinkChannels   map[string]*hostLinkChannel
-	hostRoutes         map[string]*serverHostRoute
-	sinkRouted         map[frameSink]bool
-	sinkServesHostLink map[frameSink]bool
-	agentCredentialMu  sync.Mutex
-	agentCredentials   *agentCredentialStore
+	connectedHosts              *connectedHosts
+	hostsSubscriptions          map[frameSink]string
+	hostLinkChannels            map[string]*hostLinkChannel
+	hostRoutes                  map[string]*serverHostRoute
+	sinkRouted                  map[frameSink]bool
+	sinkServesHostLink          map[frameSink]bool
+	networkTunnel               *networkTunnelService
+	tunnelSessions              map[frameSink]*networkTunnelSession
+	tunnelManager               *tunnelExposureManager
+	tunnelExposureSubscriptions map[frameSink]string
+	agentCredentialMu           sync.Mutex
+	agentCredentials            *agentCredentialStore
 	// relayAuthPending_ marks relay connections that have not yet proven a password inside the
 	// encrypted channel. They hold nothing until they do (see authz.go).
 	relayAuthPending_ map[frameSink]bool
@@ -580,73 +584,78 @@ func New(opts Options) (*Server, error) {
 		_ = st.EnsureHomeWorkspaceAt(serverID, homeCwd)
 	}
 	srv := &Server{
-		providerCatalogs:      make(map[string]*providerCatalog),
-		controlRequests:       make(chan ControlRequest, 1),
-		updateNow:             opts.UpdateClock,
-		updateWatchInterval:   opts.UpdateWatchInterval,
-		updateExecutable:      opts.UpdateExecutable,
-		homeDir:               homeDir,
-		listenAddr:            opts.ListenAddr,
-		relay:                 newRelayRuntime(RelayConfig{}),
-		relayUseTLS:           opts.RelayUseTLS,
-		serverID:              serverID,
-		version:               ver,
-		epoch:                 fmt.Sprintf("ep_%d", time.Now().UnixMilli()),
-		startedAt:             time.Now(),
-		metrics:               newRuntimeMetrics(),
-		directory:             directorysync.NewService(),
-		keyPair:               kp,
-		pubKeyB64:             pubB64,
-		vapidKeys:             vapidKeys,
-		store:                 st,
-		passwords:             passwordStore,
-		access:                accessSvc,
-		webUI:                 ui,
-		piCommand:             opts.PiCommand,
-		piSessionDir:          opts.PiSessionDir,
-		agents:                make(map[string]*managedPi),
-		terminals:             make(map[uint8]*terminal.Session),
-		terminalSlotsByID:     make(map[string]uint8),
-		downloadTokens:        make(map[string]downloadTokenEntry),
-		setupSnapshots:        make(map[string]*setupSnapshot),
-		workspaceScripts:      make(map[string]*workspaceScript),
-		scriptPorts:           newServicePortAllocator(),
-		agentLoads:            make(map[string]*agentLoad),
-		lifecycleMutations:    make(map[string]int),
-		terminalUnsubscribers: make(map[frameSink]map[string][]func()),
-		terminalDelivered:     make(map[frameSink]map[string]int64),
-		idempotentAgents:      make(map[string]string),
-		fileSubs:              make(map[string]fileSubscription),
-		diffSubs:              make(map[string]diffSubscription),
-		connections:           make(map[frameSink]bool),
-		sinkClients:           make(map[frameSink]*connectedClientSession),
-		clientSubscriptions:   make(map[frameSink]daemonClientsSubscription),
-		sinkTransports:        make(map[frameSink]string),
-		sinkRemoteIPs:         make(map[frameSink]string),
-		ownerSinks:            make(map[frameSink]bool),
-		accessSubscriptions:   make(map[frameSink]string),
-		sinkScopes:            make(map[frameSink]*sessionAccessScope),
-		sinkAccountIDs:        make(map[frameSink]string),
-		sinkCredentialIDs:     make(map[frameSink]string),
-		sinkProvenDevices:     make(map[frameSink]provenDeviceIdentity),
-		pendingChallenges:     make(map[frameSink]*pendingHelloChallenge),
-		hostsSubscriptions:    make(map[frameSink]string),
-		hostLinkChannels:      make(map[string]*hostLinkChannel),
-		hostRoutes:            make(map[string]*serverHostRoute),
-		sinkRouted:            make(map[frameSink]bool),
-		sinkServesHostLink:    make(map[frameSink]bool),
-		timelineViews:         make(map[frameSink]map[string]bool),
-		connectionPresence:    make(map[frameSink]attention.ConnectionPresence),
-		directorySyncSinks:    make(map[frameSink]bool),
-		pollStop:              make(chan struct{}),
-		gitInvalidations:      newGitInvalidationQueue(),
-		gitRefs:               newGitRefProbe(),
-		diffEngine:            gitdiff.New(),
-		skillsQueue:           newSerialQueue(),
-		startProviderSession:  providers.StartProviderSession,
+		providerCatalogs:            make(map[string]*providerCatalog),
+		controlRequests:             make(chan ControlRequest, 1),
+		updateNow:                   opts.UpdateClock,
+		updateWatchInterval:         opts.UpdateWatchInterval,
+		updateExecutable:            opts.UpdateExecutable,
+		homeDir:                     homeDir,
+		listenAddr:                  opts.ListenAddr,
+		relay:                       newRelayRuntime(RelayConfig{}),
+		relayUseTLS:                 opts.RelayUseTLS,
+		serverID:                    serverID,
+		version:                     ver,
+		epoch:                       fmt.Sprintf("ep_%d", time.Now().UnixMilli()),
+		startedAt:                   time.Now(),
+		metrics:                     newRuntimeMetrics(),
+		directory:                   directorysync.NewService(),
+		keyPair:                     kp,
+		pubKeyB64:                   pubB64,
+		vapidKeys:                   vapidKeys,
+		store:                       st,
+		passwords:                   passwordStore,
+		access:                      accessSvc,
+		webUI:                       ui,
+		piCommand:                   opts.PiCommand,
+		piSessionDir:                opts.PiSessionDir,
+		agents:                      make(map[string]*managedPi),
+		terminals:                   make(map[uint8]*terminal.Session),
+		terminalSlotsByID:           make(map[string]uint8),
+		downloadTokens:              make(map[string]downloadTokenEntry),
+		setupSnapshots:              make(map[string]*setupSnapshot),
+		workspaceScripts:            make(map[string]*workspaceScript),
+		scriptPorts:                 newServicePortAllocator(),
+		agentLoads:                  make(map[string]*agentLoad),
+		lifecycleMutations:          make(map[string]int),
+		terminalUnsubscribers:       make(map[frameSink]map[string][]func()),
+		terminalDelivered:           make(map[frameSink]map[string]int64),
+		idempotentAgents:            make(map[string]string),
+		fileSubs:                    make(map[string]fileSubscription),
+		diffSubs:                    make(map[string]diffSubscription),
+		connections:                 make(map[frameSink]bool),
+		sinkClients:                 make(map[frameSink]*connectedClientSession),
+		clientSubscriptions:         make(map[frameSink]daemonClientsSubscription),
+		sinkTransports:              make(map[frameSink]string),
+		sinkRemoteIPs:               make(map[frameSink]string),
+		ownerSinks:                  make(map[frameSink]bool),
+		accessSubscriptions:         make(map[frameSink]string),
+		sinkScopes:                  make(map[frameSink]*sessionAccessScope),
+		sinkAccountIDs:              make(map[frameSink]string),
+		sinkCredentialIDs:           make(map[frameSink]string),
+		sinkProvenDevices:           make(map[frameSink]provenDeviceIdentity),
+		pendingChallenges:           make(map[frameSink]*pendingHelloChallenge),
+		hostsSubscriptions:          make(map[frameSink]string),
+		hostLinkChannels:            make(map[string]*hostLinkChannel),
+		tunnelSessions:              make(map[frameSink]*networkTunnelSession),
+		tunnelExposureSubscriptions: make(map[frameSink]string),
+		hostRoutes:                  make(map[string]*serverHostRoute),
+		sinkRouted:                  make(map[frameSink]bool),
+		sinkServesHostLink:          make(map[frameSink]bool),
+		timelineViews:               make(map[frameSink]map[string]bool),
+		connectionPresence:          make(map[frameSink]attention.ConnectionPresence),
+		directorySyncSinks:          make(map[frameSink]bool),
+		pollStop:                    make(chan struct{}),
+		gitInvalidations:            newGitInvalidationQueue(),
+		gitRefs:                     newGitRefProbe(),
+		diffEngine:                  gitdiff.New(),
+		skillsQueue:                 newSerialQueue(),
+		startProviderSession:        providers.StartProviderSession,
 	}
 	srv.update = NewUpdateCore(ver, srv.updateExecutablePath)
 	srv.access.onAccountsChange = srv.notifyAccessAccountsChanged
+	srv.networkTunnel = newNetworkTunnelService(networkTunnelServiceOptions{})
+	srv.tunnelManager = newTunnelExposureManager()
+	srv.tunnelManager.addListener(srv.notifyTunnelExposuresChanged)
 	srv.connectedHosts = newConnectedHosts(homeDir, srv)
 	srv.connectedHosts.onChanged = srv.notifyHostsChanged
 	srv.connectedHosts.startAll()
@@ -708,6 +717,12 @@ func (s *Server) Store() *store.Store  { return s.store }
 
 // Close shuts down any live Pi agent subprocesses and PTY sessions.
 func (s *Server) Close() error {
+	if s.networkTunnel != nil {
+		s.networkTunnel.close()
+	}
+	if s.tunnelManager != nil {
+		s.tunnelManager.close()
+	}
 	if s.connectedHosts != nil {
 		s.connectedHosts.close()
 	}
@@ -1273,6 +1288,9 @@ func (s *Server) serveSessionOnSinkGreeted(
 		delete(s.hostsSubscriptions, sink)
 		delete(s.sinkRouted, sink)
 		delete(s.sinkServesHostLink, sink)
+		delete(s.tunnelExposureSubscriptions, sink)
+		tunnelSession := s.tunnelSessions[sink]
+		delete(s.tunnelSessions, sink)
 		routes := make([]*serverHostRoute, 0)
 		for id, route := range s.hostRoutes {
 			if route.sink == sink {
@@ -1283,6 +1301,9 @@ func (s *Server) serveSessionOnSinkGreeted(
 		s.mu.Unlock()
 		for _, route := range routes {
 			route.close()
+		}
+		if tunnelSession != nil {
+			tunnelSession.teardown()
 		}
 		s.closeHostLinkChannelsForSink(sink)
 		s.relayAuthForget(sink)
@@ -1311,6 +1332,9 @@ func (s *Server) serveSessionOnSinkGreeted(
 			if s.relayAuthIsPending(sink) && s.relayPeerKeyOf(sink) != "" {
 				return
 			}
+			if s.tunnelSessions[sink] != nil {
+				return
+			}
 			_ = sink.Close(wsCloseHelloTimeout, "Timed out waiting for hello")
 		})
 		defer helloDeadline.Stop()
@@ -1320,6 +1344,14 @@ func (s *Server) serveSessionOnSinkGreeted(
 		frame, err := readNext(ctx)
 		if err != nil {
 			return
+		}
+		if tunnelSession := s.tunnelSessionForSink(sink); tunnelSession != nil {
+			if frame.IsBinary {
+				tunnelSession.handleBinaryFrame(frame.Data)
+			} else {
+				tunnelSession.close(1002, "Expected binary tunnel frame")
+			}
+			continue
 		}
 		if frame.IsBinary {
 			s.handleBinaryFrame(ctx, sink, frame.Data)
@@ -1490,6 +1522,8 @@ func (s *Server) handleTextFrame(ctx context.Context, sink frameSink, raw []byte
 		s.handleHello(ctx, sink, raw)
 	case "hello.proof":
 		s.handleHelloProof(ctx, sink, raw)
+	case "tunnel_hello":
+		s.handleTunnelHello(ctx, sink, raw)
 	case "session":
 		if !s.sinkAdmitted(sink) {
 			if s.relayAuthIsPending(sink) && s.relayPeerKeyOf(sink) == "" {
@@ -1710,6 +1744,16 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "hosts.link.ack.request":
 		s.handleHostsLinkAck(ctx, sink, raw)
 
+	case "network.tunnel.create_ticket.request":
+		s.handleNetworkTunnelCreateTicket(ctx, sink, raw)
+	case "tunnel.providers.list.request":
+		s.handleTunnelProvidersList(ctx, sink, raw)
+	case "tunnel.exposures.list.request":
+		s.handleTunnelExposuresList(ctx, sink, raw)
+	case "tunnel.exposure.open.request":
+		s.handleTunnelExposureOpen(ctx, sink, raw)
+	case "tunnel.exposure.close.request":
+		s.handleTunnelExposureClose(ctx, sink, raw)
 	case "daemon.clients.list.request":
 		s.handleDaemonClientsList(ctx, sink, raw)
 
@@ -2288,14 +2332,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		"daemon.update.check_and_install.request",
 		"daemon.update.install.request",
 		"restart_server_request",
-		"shutdown_server_request",
-		"tunnel.list.request",
-		"tunnel.open.request",
-		"tunnel.close.request",
-		"tunnel.stats.request",
-		"tunnel.create.request",
-		"tunnel.grant.request",
-		"tunnel.remove.request":
+		"shutdown_server_request":
 		s.handleSystemParityOps(ctx, sink, base.Type, raw)
 	case "chief.get_status.request":
 		s.handleChiefGetStatus(ctx, sink, raw)
