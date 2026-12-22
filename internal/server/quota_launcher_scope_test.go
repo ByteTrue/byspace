@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -177,5 +178,90 @@ func TestHostQuotaListUsesLauncherMetadataWithoutExecutingIt(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("metadata-only list executed the launcher: %v", err)
+	}
+}
+
+func TestHostQuotaScopeIgnoresBenignConfigAndResetsLaunchIdentity(t *testing.T) {
+	plan := "Fixture Plus"
+	good := providers.AccountUsage{
+		Status: "available", AccountID: "account-one", PlanLabel: &plan,
+		Windows: []providers.AccountUsageWindow{{ID: "weekly", Label: "Weekly", UsedPct: func() *float64 { value := 37.0; return &value }()}},
+	}
+	for _, test := range []struct {
+		name     string
+		mutate   func(entry map[string]any, replacement string)
+		retained bool
+	}{
+		{"failUsage", func(entry map[string]any, _ string) { entry["failUsage"] = true }, true},
+		{"label", func(entry map[string]any, _ string) { entry["label"] = "Renamed display" }, true},
+		{"description", func(entry map[string]any, _ string) { entry["description"] = "Display-only description" }, true},
+		{"models", func(entry map[string]any, _ string) {
+			entry["models"] = []any{map[string]any{"id": "display-only", "label": "Display Only"}}
+		}, true},
+		{"additionalModels", func(entry map[string]any, _ string) {
+			entry["additionalModels"] = []any{map[string]any{"id": "extra-display", "label": "Extra Display"}}
+		}, true},
+		{"command", func(entry map[string]any, replacement string) {
+			entry["command"] = []any{replacement}
+		}, false},
+		{"env", func(entry map[string]any, _ string) {
+			entry["env"].(map[string]any)["SYNTHETIC_ACCOUNT_SCOPE"] = "different-account"
+		}, false},
+		{"extends", func(entry map[string]any, _ string) { entry["extends"] = "muse" }, false},
+		{"extraArgs", func(entry map[string]any, _ string) {
+			entry["extraArgs"] = []any{"--profile", "different-account"}
+		}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			launcher := filepath.Join(dir, "quota-owned-launcher.cmd")
+			replacement := filepath.Join(dir, "replacement-launcher.cmd")
+			writeQuotaLauncherFixture(t, launcher, "@exit /b 0\r\n")
+			writeQuotaLauncherFixture(t, replacement, "@exit /b 0\r\n")
+			entry := map[string]any{
+				"command": []any{launcher},
+				"env":     map[string]any{"XDG_CONFIG_HOME": filepath.Dir(launcher)},
+			}
+			srv := newIsolatedTestServer(t, t.TempDir())
+			if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{"omp": entry}}); err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			srv.fetchAccountUsageReports = func(context.Context, providers.LaunchConfig) ([]providers.AccountUsage, error) {
+				calls++
+				if calls == 1 {
+					return []providers.AccountUsage{good}, nil
+				}
+				return nil, errors.New("synthetic refresh failure")
+			}
+			initial := srv.providerAccountUsage(t.Context(), "omp", true)
+			if len(initial) != 1 || initial[0].Status != "available" || initial[0].PlanLabel == nil || *initial[0].PlanLabel != plan {
+				t.Fatalf("initial=%+v", initial)
+			}
+			test.mutate(entry, replacement)
+			if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{"omp": entry}}); err != nil {
+				t.Fatal(err)
+			}
+			cached := srv.providerAccountUsage(t.Context(), "omp", false)
+			if test.retained {
+				if len(cached) != 1 || cached[0].Status != "available" || cached[0].PlanLabel == nil || *cached[0].PlanLabel != plan {
+					t.Fatalf("benign config change discarded cached report: %+v", cached)
+				}
+			} else if len(cached) != 1 || cached[0].Status != "not_fetched" || cached[0].LastSuccessful != nil {
+				t.Fatalf("launch identity change reused cached report: %+v", cached)
+			}
+			failed := srv.providerAccountUsage(t.Context(), "omp", true)
+			if calls != 2 || len(failed) != 1 || failed[0].Status != "error" || failed[0].Error == nil {
+				t.Fatalf("failed refresh=%+v calls=%d", failed, calls)
+			}
+			if test.retained {
+				last := failed[0].LastSuccessful
+				if last == nil || last.Status != "available" || last.AccountID != good.AccountID || last.PlanLabel == nil || *last.PlanLabel != plan || len(last.Windows) != 1 || *last.Windows[0].UsedPct != 37 {
+					t.Fatalf("failed refresh lost last good report: %+v", failed)
+				}
+			} else if failed[0].LastSuccessful != nil {
+				t.Fatalf("failed refresh retained report across launch identity change: %+v", failed)
+			}
+		})
 	}
 }
