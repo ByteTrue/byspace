@@ -106,6 +106,17 @@ const MutableStructuredGenerationProviderSchema = z
 const MutableMetadataGenerationConfigSchema = z
   .object({
     providers: z.array(MutableStructuredGenerationProviderSchema).default([]),
+    instructions: z.string().optional(),
+  })
+  .passthrough();
+
+// A patch carries only the fields the user touched: metadataGeneration.providers has a default
+// in the config view, and letting that default apply to a patch would wipe the provider list
+// whenever the instructions sheet saved.
+const MutableMetadataGenerationConfigPatchSchema = z
+  .object({
+    providers: z.array(MutableStructuredGenerationProviderSchema).optional(),
+    instructions: z.string().optional(),
   })
   .passthrough();
 
@@ -432,7 +443,7 @@ export const MutableDaemonConfigPatchSchema = z
       .record(z.string(), MutableDaemonProviderConfigSchema.partial().passthrough())
       .optional(),
     removeProviders: z.array(z.string().min(1)).optional(),
-    metadataGeneration: MutableMetadataGenerationConfigSchema.partial().optional(),
+    metadataGeneration: MutableMetadataGenerationConfigPatchSchema.optional(),
     autoArchiveAfterMerge: z.boolean().optional(),
     idleRuntimeCleanup: z.boolean().optional(),
     terminalAgentHooks: TerminalAgentHookSettingsSchema.optional(),

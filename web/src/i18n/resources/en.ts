@@ -2253,14 +2253,18 @@ export const en = {
     metadataGeneration: {
       title: "Metadata generation",
       description:
-        "Choose the model BySpace uses for workspace titles, branch names, commit messages, and pull request drafts",
+        "Choose the model and instructions BySpace uses for workspace titles, branch names, commit messages, and pull request drafts",
       selection: "Model selection",
       automatic: "Automatic",
       preferred: "Manual",
       automaticHint: "BySpace picks a fast available model",
       preferredHint: "Choose the model BySpace uses",
       model: "Model",
-      fallbackHint: "If it is unavailable, BySpace falls back to another available model",
+      modelHint: "Only this model is used. If it fails, BySpace does not try another model",
+      instructions: "Instructions",
+      instructionsHint: "Applied to all generated metadata on this host",
+      instructionsPlaceholder:
+        "Example: Write in Simplified Chinese. Keep phrasing consistent across titles and commits. Do not use em dashes.",
       docs: "Docs",
       saveError: "Unable to update metadata generation",
     },
@@ -2678,6 +2682,12 @@ export const en = {
       },
       workspaces: {
         pullRequestsTitle: "Pull requests",
+        archiveAfterMerge: {
+          label: "Archive merged PR workspaces",
+          description:
+            "Automatically archive clean BySpace workspaces after their pull request is merged",
+        },
+        updateErrorTitle: "Unable to update workspaces",
         unavailable: "Connect to this host to manage workspaces",
       },
       agents: {

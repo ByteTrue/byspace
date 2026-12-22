@@ -99,3 +99,67 @@ func TestApplyStyle(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+// Host instructions ride in every metadata prompt, with wording that tells the model how they
+// relate to a project override, and the material stays last either way.
+func TestHostInstructionsInEveryPrompt(t *testing.T) {
+	overrides := ProjectOverrides{
+		ArtifactTitle:         "Project title style.",
+		ArtifactCommitMessage: "Project commit style.",
+		ArtifactPullRequest:   "Project PR style.",
+	}
+	cases := []struct {
+		name      string
+		prompt    string
+		marker    string
+		withProj  string
+		host      string
+		wantLabel string
+	}{
+		{
+			name:      "title without project override",
+			prompt:    TitlePrompt(nil, "Write in Simplified Chinese."),
+			marker:    "Material:",
+			host:      "Write in Simplified Chinese.",
+			wantLabel: "Additional instructions:",
+		},
+		{
+			name:      "title with project override",
+			prompt:    TitlePrompt(overrides, "Write in Simplified Chinese."),
+			marker:    "Material:",
+			withProj:  "Project style:\nProject title style.",
+			host:      "Write in Simplified Chinese.",
+			wantLabel: "Additional host instructions (follow these too, unless the style above says otherwise):",
+		},
+		{
+			name:      "commit without project override",
+			prompt:    CommitPrompt(nil, "Keep subjects short."),
+			marker:    "Diff:",
+			host:      "Keep subjects short.",
+			wantLabel: "Additional instructions:",
+		},
+		{
+			name:      "pull request with project override",
+			prompt:    PullRequestPrompt(overrides, "Keep subjects short."),
+			marker:    "Diff:",
+			withProj:  "Project style:\nProject PR style.",
+			host:      "Keep subjects short.",
+			wantLabel: "Additional host instructions (follow these too, unless the style above says otherwise):",
+		},
+	}
+	for _, tc := range cases {
+		if !strings.Contains(tc.prompt, tc.wantLabel+"\n"+tc.host) {
+			t.Errorf("%s: missing host block: %q", tc.name, tc.prompt)
+		}
+		if tc.withProj != "" && !strings.Contains(tc.prompt, tc.withProj) {
+			t.Errorf("%s: missing project block: %q", tc.name, tc.prompt)
+		}
+		trimmed := strings.TrimSpace(tc.prompt)
+		if !strings.HasSuffix(trimmed, tc.marker) {
+			t.Errorf("%s: material is not last: %q", tc.name, tc.prompt[len(tc.prompt)-40:])
+		}
+	}
+	if got := TitlePrompt(nil, "   "); got != Prompt {
+		t.Fatal("blank host instructions changed the prompt")
+	}
+}

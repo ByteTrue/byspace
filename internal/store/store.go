@@ -1672,7 +1672,35 @@ func daemonConfigFromDisk(disk map[string]any) map[string]any {
 	if daemon, ok := disk["daemon"].(map[string]any); ok {
 		liftAgentSettings(cfg, daemon["agents"])
 	}
+	cfg["metadataGeneration"] = normalizeMetadataGenerationEntry(cfg["metadataGeneration"])
 	return cfg
+}
+
+// normalizeMetadataGenerationEntry trims host metadata instructions and drops a blank one.
+//
+// The instruction is optional on disk and on the wire; storing an empty string would make the
+// settings view distinguish "cleared" from "never set".
+func normalizeMetadataGenerationEntry(raw any) any {
+	meta, ok := raw.(map[string]any)
+	if !ok {
+		return raw
+	}
+	value, present := meta["instructions"]
+	if !present {
+		return raw
+	}
+	text, _ := value.(string)
+	trimmed := strings.TrimSpace(text)
+	next := make(map[string]any, len(meta))
+	for k, v := range meta {
+		next[k] = v
+	}
+	if trimmed == "" {
+		delete(next, "instructions")
+	} else {
+		next["instructions"] = trimmed
+	}
+	return next
 }
 
 // daemonAuthView turns the persisted auth block into the only shape that may cross the wire.
@@ -1792,6 +1820,7 @@ func (s *Store) SaveDaemonConfigChecked(patch map[string]any) (map[string]any, e
 	cur = mergeConfigPatch(cur, patch)
 	cur = dropRemovedProviders(cur)
 	normalizeProvidersShownModels(cur)
+	cur["metadataGeneration"] = normalizeMetadataGenerationEntry(cur["metadataGeneration"])
 
 	cfgPath := filepath.Join(s.homeDir, "config.json")
 	if _, ok := disk["version"]; !ok {
@@ -1858,6 +1887,9 @@ func (s *Store) SaveDaemonConfigChecked(patch map[string]any) (map[string]any, e
 	normalizeProvidersShownModels(daemon)
 	if agentsTouched {
 		normalizeProvidersShownModels(agents)
+		if _, present := agents["metadataGeneration"]; present {
+			agents["metadataGeneration"] = normalizeMetadataGenerationEntry(agents["metadataGeneration"])
+		}
 		disk["agents"] = agents
 	}
 

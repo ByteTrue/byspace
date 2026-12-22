@@ -20,6 +20,9 @@ async function openMetadataGenerationSettings(page: Page) {
 
 async function openManualMetadataModelPicker(page: Page) {
   await page.getByRole("tab", { name: "Manual", exact: true }).click();
+  await expect(
+    page.getByText("Only this model is used. If it fails, BySpace does not try another model"),
+  ).toBeVisible();
   await page.getByRole("button", { name: /Select model/ }).click();
 }
 
@@ -115,6 +118,76 @@ test("replaces only the first configured metadata model", async ({ page }) => {
       await connection.patchDaemonConfig({
         metadataGeneration: {
           providers: previousConfig.config.metadataGeneration.providers,
+        },
+      });
+    } finally {
+      await connection.close().catch(() => undefined);
+    }
+  }
+});
+
+test("saves and clears host-wide metadata instructions without overwriting providers", async ({
+  page,
+}) => {
+  const connection = await connectNewWorkspaceDaemonConnection({ ownProjects: false });
+  const previousConfig = await connection.getDaemonConfig();
+
+  try {
+    await connection.patchDaemonConfig({
+      metadataGeneration: {
+        providers: [{ provider: "mock", model: "ten-second-stream" }],
+        instructions: "",
+      },
+    });
+    await openMetadataGenerationSettings(page);
+
+    const instructionsRow = page.getByTestId("metadata-generation-instructions-row");
+    await expect(instructionsRow).toBeVisible();
+    await expect(instructionsRow).toContainText("Instructions");
+    await expect(instructionsRow).toContainText("Applied to all generated metadata on this host");
+
+    await instructionsRow.click();
+    const sheet = page.getByTestId("metadata-generation-instructions-sheet");
+    const input = page.getByTestId("metadata-generation-instructions-input");
+    const saveButton = page.getByTestId("metadata-generation-instructions-save");
+
+    await expect(sheet).toBeVisible();
+    await expect(saveButton).toBeDisabled();
+    await input.fill("Write in Simplified Chinese. Do not use em dashes.");
+    await expect(saveButton).toBeEnabled();
+    await saveButton.click();
+
+    await expect(sheet).toHaveCount(0);
+    await expect
+      .poll(async () => (await connection.getDaemonConfig()).config.metadataGeneration)
+      .toEqual({
+        providers: [{ provider: "mock", model: "ten-second-stream" }],
+        instructions: "Write in Simplified Chinese. Do not use em dashes.",
+      });
+
+    await page.reload();
+    const reloadedRow = page.getByTestId("metadata-generation-instructions-row");
+    await expect(reloadedRow).toContainText("Write in Simplified Chinese. Do not use em dashes.");
+
+    await reloadedRow.click();
+    await expect(page.getByTestId("metadata-generation-instructions-input")).toHaveValue(
+      "Write in Simplified Chinese. Do not use em dashes.",
+    );
+    await page.getByTestId("metadata-generation-instructions-input").fill("");
+    await page.getByTestId("metadata-generation-instructions-save").click();
+
+    await expect(page.getByTestId("metadata-generation-instructions-sheet")).toHaveCount(0);
+    await expect
+      .poll(async () => (await connection.getDaemonConfig()).config.metadataGeneration)
+      .toEqual({
+        providers: [{ provider: "mock", model: "ten-second-stream" }],
+      });
+  } finally {
+    try {
+      await connection.patchDaemonConfig({
+        metadataGeneration: {
+          providers: previousConfig.config.metadataGeneration.providers,
+          instructions: previousConfig.config.metadataGeneration.instructions ?? "",
         },
       });
     } finally {

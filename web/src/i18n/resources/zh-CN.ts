@@ -2087,7 +2087,7 @@ export const zhCN: TranslationResources = {
       mcpHub: "MCP Hub",
       chief: "Chief",
       projects: "项目",
-      workspaces: "Workspaces",
+      workspaces: "工作区",
       terminals: "终端",
       devices: "设备",
       daemon: "守护进程",
@@ -2214,14 +2214,18 @@ export const zhCN: TranslationResources = {
     },
     metadataGeneration: {
       title: "元数据生成",
-      description: "选择 BySpace 用于工作区标题、分支名称、提交消息和拉取请求草稿的模型",
+      description: "选择 BySpace 用于工作区标题、分支名称、提交消息和拉取请求草稿的模型和指令",
       selection: "模型选择",
       automatic: "自动",
       preferred: "手动",
       automaticHint: "BySpace 会选择一个可用的快速模型",
       preferredHint: "选择 BySpace 使用的模型",
       model: "模型",
-      fallbackHint: "如果不可用，BySpace 会改用其他可用模型",
+      modelHint: "只使用此模型。如果失败，BySpace 不会尝试其他模型",
+      instructions: "指令",
+      instructionsHint: "应用于此主机上生成的所有元数据",
+      instructionsPlaceholder:
+        "例如：使用简体中文编写。保持标题与提交信息的风格一致。不要使用破折号。",
       docs: "文档",
       saveError: "无法更新元数据生成设置",
     },
@@ -2633,7 +2637,12 @@ export const zhCN: TranslationResources = {
       },
       workspaces: {
         pullRequestsTitle: "拉取请求",
-        unavailable: "连接到这个 Host 以管理 Workspace",
+        archiveAfterMerge: {
+          label: "归档已合并拉取请求的工作区",
+          description: "拉取请求合并后，自动归档没有未提交更改的 BySpace 工作区",
+        },
+        updateErrorTitle: "无法更新工作区",
+        unavailable: "连接到这个主机以管理工作区",
       },
       agents: {
         unavailable: "连接到这个 Host 以管理 Agent",

@@ -240,7 +240,8 @@ snapshot so a mixed edit can apply its live subset and still name the paths that
     // built-ins or `"acp"`) and `label`. See `provider-config.ts`.
     providers: Record<providerId, ProviderOverride>,
     metadataGeneration: {
-      providers: [{ provider, model?, thinkingOptionId? }]
+      providers: [{ provider, model?, thinkingOptionId? }],
+      instructions?: string          // host-wide guidance; trimmed, removed when blank
     },
     idleRuntimeCleanup: boolean   // close idle provider runtimes; default true
   },
@@ -283,7 +284,7 @@ Agent profiles have no defaults, so absent and empty both mean none.
 Validation covers fields the daemon acts on. Unknown keys are preserved on write so one component
 does not erase configuration owned by another.
 
-`agents.metadataGeneration.providers` controls the preferred structured-generation fallback order for daemon-side metadata tasks such as commit messages, PR text, branch names, and generated agent titles. Entries are tried first in the configured order, then BySpace falls through to dynamically discovered defaults and finally the current selection when available.
+`agents.metadataGeneration.providers` sets the model order for daemon-side metadata tasks such as workspace titles, branch names, commit messages, and PR drafts. A non-empty list is Manual: only those entries are tried, in order. An empty list is Automatic: BySpace picks a model itself. `agents.metadataGeneration.instructions` is the host-wide guidance edited under Settings → Host → Workspaces → Metadata generation; it is trimmed on save, removed when blank, and added to every metadata prompt alongside per-project instructions.
 
 ### Git process limits
 

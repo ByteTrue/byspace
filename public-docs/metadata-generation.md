@@ -39,7 +39,7 @@ The intent of the default order is to prefer small, fast, cheap models for these
 
 ## Choose a model
 
-Open **Settings → Host → Metadata** and select **Automatic** or **Manual**. In Manual mode, BySpace tries the model you choose first, then falls back to the remaining configured models and built-in candidates. Choosing a model replaces the first entry in `agents.metadataGeneration.providers` and preserves the rest of the list.
+Open **Settings → Host → Workspaces → Metadata generation** and select **Automatic** or **Manual**. In Manual mode, BySpace uses the model you choose and does not fall back to built-in candidates. Choosing a model replaces the first entry in `agents.metadataGeneration.providers` and preserves any additional entries, which are tried in order.
 
 ## Configure a custom fallback order
 
@@ -65,6 +65,12 @@ Each entry accepts:
 - `thinkingOptionId` (optional) — a reasoning/thinking level for models that support one. Falls back to the model's default if the value isn't valid for that model.
 
 The Settings screen replaces only the first entry and preserves the rest of a custom list. Restart the daemon after editing the file directly.
+
+## Host instructions
+
+Open **Settings → Host → Workspaces → Metadata generation → Instructions** to steer all metadata generated on that host. The text is stored as `agents.metadataGeneration.instructions` in `~/.byspace/config.json` and applies to workspace titles, branch names, commit messages, and pull request drafts. Leave it empty to clear it.
+
+Host instructions are added alongside the built-in prompts and any per-project instructions. When both are present, the project's wording takes precedence where they conflict.
 
 ## Per-project instructions
 
