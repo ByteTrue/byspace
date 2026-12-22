@@ -2,8 +2,10 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,6 +17,11 @@ import (
 func TestOMPModelIdentityPeer(t *testing.T) {
 	if os.Getenv("BYSPACE_OMP_IDENTITY_PEER") != "1" {
 		return
+	}
+	var expectedPrefix []string
+	if err := json.Unmarshal([]byte(os.Getenv("BYSPACE_OMP_IDENTITY_ARGV")), &expectedPrefix); err != nil || len(os.Args)-1 < len(expectedPrefix) || !slices.Equal(os.Args[1:1+len(expectedPrefix)], expectedPrefix) {
+		fmt.Fprintln(os.Stderr, "OMP fixture lost exact command prefix")
+		os.Exit(3)
 	}
 	model := "fixture/default"
 	sessionFile := ""
@@ -64,10 +71,12 @@ func ompModelIdentityServer(t *testing.T, model string) (*Server, *managedPi) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := newIsolatedTestServer(t, t.TempDir())
-	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{"omp": map[string]any{"enabled": true}}}); err != nil {
+	command := []string{binary, "-test.run=^TestOMPModelIdentityPeer$", "--", "omp-model-fixture", " argument with spaces "}
+	prefix, err := json.Marshal(command[1:])
+	if err != nil {
 		t.Fatal(err)
 	}
+	srv := newConfiguredFactoryTestServer(t, "omp", command, map[string]any{"BYSPACE_OMP_IDENTITY_PEER": "1", "BYSPACE_OMP_IDENTITY_ARGV": string(prefix)})
 	rec := coldAgent(t, srv, "agt_omp_identity", "omp")
 	rec.Config = &store.AgentConfig{Model: &model}
 	// A native handle avoids asynchronous initial persistence and exercises history hydration on resume.
@@ -76,12 +85,12 @@ func ompModelIdentityServer(t *testing.T, model string) (*Server, *managedPi) {
 		t.Fatal(err)
 	}
 	srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+		requireConfiguredFactoryLaunch(t, cfg, "omp", command)
 		if cfg.SessionHandle != filepath.Join(srv.homeDir, "identity.jsonl") {
 			t.Fatalf("OMP resume handle = %q", cfg.SessionHandle)
 		}
-		cfg.Env = append(os.Environ(), "BYSPACE_OMP_IDENTITY_PEER=1")
 		cfg.MCPServers = nil
-		return providers.StartOMPSession(cfg, binary, []string{"-test.run=^TestOMPModelIdentityPeer$", "--"})
+		return providers.StartProviderSession(cfg)
 	}
 	mp, err := srv.startOrGetPiAgent(rec)
 	if err != nil {

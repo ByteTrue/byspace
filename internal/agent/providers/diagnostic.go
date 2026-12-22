@@ -21,39 +21,40 @@ func BuildProviderDiagnostic(ctx context.Context, providerID, piCommandOverride 
 	if id == "" {
 		id = "pi"
 	}
-	launch := LaunchConfig{Provider: id, ProviderConfig: cfg, Env: ProviderEnvironment(os.Environ(), cfg)}
-	if id == "pi" && ResolveProviderSpecWithConfig(id, cfg).Protocol == "pi-rpc" {
+	launch := LaunchConfig{Provider: id, ProviderConfig: cfg, Env: acpConformanceEnvironment(cfg)}
+	if id == "pi" && configStringField(cfg, "extends") != "acp" {
 		launch.CommandOverride = piCommandOverride
 	}
 	spec, command, argv, err := ProviderCommandForLaunch(launch)
 	if err != nil {
 		return err.Error()
 	}
-	if isAntigravity(id) {
-		return agyDiagnostic(ctx, id, cfg)
-	}
 	lines := []string{spec.Label + " (" + id + ")", "  Command: " + command}
 	if cfg["enabled"] == false {
 		return strings.Join(append(lines, "  Version: not run (provider disabled)"), "\n")
+	}
+	if isAntigravity(id) {
+		return agyDiagnostic(ctx, id, cfg)
+	}
+	if spec.Protocol == "opencode-http" && configStringField(cfg, "extends") != "acp" {
+		command = strings.TrimSuffix(command, " acp")
 	}
 	resolved := execres.LookupEnv(command, launch.Env)
 	if _, err := os.Stat(resolved); err != nil {
 		resolved = ""
 	}
 	if resolved == "" {
-		lines = append(lines, "  Resolved path: not found")
-		lines = append(lines, "  Version: not run")
+		lines = append(lines, "  Resolved path: not found", "  Version: not run")
 	} else {
 		lines = append(lines, "  Resolved path: "+resolved)
-		version, err := execres.VersionWithArgs(ctx, resolved, providerVersionPrefix(spec, argv), launch.Env)
+		version, err := execres.VersionWithArgs(ctx, resolved, providerVersionPrefix(spec, argv, cfg), launch.Env)
 		if err != nil || version == "" {
 			lines = append(lines, "  Version: (--version failed)")
 		} else {
 			lines = append(lines, "  Version: "+version)
 		}
 	}
-
-	if !strings.ContainsAny(command, `/\`) {
+	if !strings.ContainsAny(command, "/\\") {
 		matches := execres.EnumerateEnv(command, launch.Env)
 		if len(matches) == 0 {
 			lines = append(lines, "  PATH matches: none")
@@ -61,8 +62,7 @@ func BuildProviderDiagnostic(ctx context.Context, providerID, piCommandOverride 
 			lines = append(lines, "  PATH matches: "+strings.Join(matches, "\n    "))
 		}
 	}
-	lines = append(lines, "  Provider PATH: "+providerEnvironmentValue(launch.Env, "PATH"))
-
+	lines = append(lines, "  Daemon PATH: "+os.Getenv("PATH"))
 	for _, row := range providerConfigRows(id) {
 		lines = append(lines, "  "+row[0]+": "+row[1])
 	}

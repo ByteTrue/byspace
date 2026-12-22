@@ -26,10 +26,7 @@ func TestNativeOptionControlAppliesOnlyExplicitAutoAccept(t *testing.T) {
 	for _, reject := range []bool{false, true} {
 		for _, bundle := range []bool{false, true} {
 			t.Run(testBoolName(reject)+"/"+testBoolName(bundle), func(t *testing.T) {
-				srv := newIsolatedTestServer(t, t.TempDir())
-				if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{"opencode": map[string]any{"enabled": true}}}); err != nil {
-					t.Fatal(err)
-				}
+				srv := newStubFactoryTestServer(t, "opencode", "")
 				rec := coldAgent(t, srv, "agt_options", "opencode")
 				rec.Config = &store.AgentConfig{FeatureValues: map[string]any{"auto_accept": false, "unrelated": "keep"}, ProviderOptions: map[string]any{"permission": "deny"}}
 				session := &nativeOptionSession{idleStubSession: &idleStubSession{}}
@@ -69,10 +66,7 @@ func TestNativeOptionControlAppliesOnlyExplicitAutoAccept(t *testing.T) {
 }
 
 func TestNativeOptionControlRejectsPermissionRuleChanges(t *testing.T) {
-	srv := newIsolatedTestServer(t, t.TempDir())
-	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{"opencode": map[string]any{"enabled": true}}}); err != nil {
-		t.Fatal(err)
-	}
+	srv := newStubFactoryTestServer(t, "opencode", "")
 	rec := coldAgent(t, srv, "agt_option_rules", "opencode")
 	rec.Config = &store.AgentConfig{ProviderOptions: map[string]any{"permission": "deny"}}
 	if err := srv.store.UpsertAgent(rec); err != nil {
@@ -120,10 +114,7 @@ func (*nativeSelectionSession) GetState(context.Context) (*sdk.SessionState, err
 func TestNativeModelResetPersistsUnsetAndClearedVariant(t *testing.T) {
 	for _, bundle := range []bool{false, true} {
 		t.Run(testBoolName(bundle), func(t *testing.T) {
-			srv := newIsolatedTestServer(t, t.TempDir())
-			if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{"opencode": map[string]any{"enabled": true}}}); err != nil {
-				t.Fatal(err)
-			}
+			srv := newStubFactoryTestServer(t, "opencode", "")
 			rec := coldAgent(t, srv, "agt_reset", "opencode")
 			model, thinking := "fixture/previous", "high"
 			rec.Config = &store.AgentConfig{Model: &model, ThinkingOptionID: &thinking}

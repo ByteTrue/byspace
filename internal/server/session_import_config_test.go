@@ -65,7 +65,15 @@ func TestSessionImportKeepsDerivedFileProviderIdentity(t *testing.T) {
 				writeRepoFile(t, filepath.Dir(file), filepath.Base(file), `{"type":"session","version":3,"id":"native-session","cwd":`+string(mustJSONServer(t, cwd))+`}`+"\n"+`{"type":"message","id":"user-1","message":{"role":"user","content":[{"type":"text","text":"`+prompt+`"}]}}`+"\n")
 				handle = file
 			}
-			config := map[string]any{"extends": base, "label": "Work " + base, "env": env, "command": []any{"fixture-command", "wrapper-arg"}}
+			executable, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			command := []string{executable, "-test.run=^TestStubFactoryPeer$", "--", "stub-factory", " argument with spaces "}
+			if err := validateControlledFactoryCommand(command); err != nil {
+				t.Fatal(err)
+			}
+			config := map[string]any{"enabled": true, "extends": base, "label": "Work " + base, "env": env, "command": command}
 			if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{id: config}}); err != nil {
 				t.Fatal(err)
 			}
@@ -206,7 +214,15 @@ func (s *importNativeHistorySession) LoadNativeHistory(context.Context) error {
 
 func TestImportNativeHistoryFailureLeavesNoRuntimeOrDuplicate(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
-	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{"history-omp": map[string]any{"extends": "omp"}}}); err != nil {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := []string{executable, "-test.run=^TestStubFactoryPeer$", "--", "stub-factory", " argument with spaces "}
+	if err := validateControlledFactoryCommand(command); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{"history-omp": map[string]any{"enabled": true, "extends": "omp", "command": command}}}); err != nil {
 		t.Fatal(err)
 	}
 	failed := &importNativeHistorySession{importHistorySession: &importHistorySession{idleStubSession: &idleStubSession{}}, fail: true}

@@ -41,7 +41,7 @@ func TestChiefAdoptedQuestion(t *testing.T) {
 		t.Fatal(got)
 	}
 	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{
-		"type": "agent_permission_response", "requestId": "target", "agentId": questionResponseAgentID,
+		"type": "agent.permission.respond.request", "requestId": "target", "agentId": questionResponseAgentID,
 		"response": map[string]any{"behavior": "allow", "updatedInput": map[string]any{"answers": map[string]string{"Answer": "arm64 per build file"}}},
 	}))
 	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{

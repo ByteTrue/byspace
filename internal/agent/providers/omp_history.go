@@ -42,7 +42,7 @@ func (s *OMPManagedSession) restoreOMPHistoryLocked(messages []any) {
 		}
 		switch role {
 		case "user":
-			appendItem(sdk.TimelineItem{Type: "user_message", Text: ompMessageText(message["content"])})
+			appendItem(sdk.TimelineItem{Type: "user_message", Text: sdk.StripChatHistory(ompMessageText(message["content"]))})
 		case "assistant":
 			if usage, ok := message["usage"].(map[string]any); ok {
 				s.usage = ompUsageFromMap(usage)
@@ -223,7 +223,7 @@ func mapOMPChildMessages(messages []any) []sdk.TimelineEntry {
 		timestamp := ompHistoryTimestamp(message["timestamp"])
 		switch stringValue(message["role"]) {
 		case "user":
-			appendItem(sdk.TimelineItem{Type: "user_message", Text: ompMessageText(message["content"])}, timestamp)
+			appendItem(sdk.TimelineItem{Type: "user_message", Text: sdk.StripChatHistory(ompMessageText(message["content"]))}, timestamp)
 		case "assistant":
 			blocks, _ := message["content"].([]any)
 			for _, value := range blocks {
@@ -600,7 +600,7 @@ func readOMPSessionSummary(path string) (sdk.ImportableSession, bool) {
 		}
 		role := stringValue(message["role"])
 		if role == "user" {
-			text := ompMessageText(message["content"])
+			text := sdk.StripChatHistory(ompMessageText(message["content"]))
 			if strings.TrimSpace(text) != "" {
 				if firstPrompt == nil {
 					copy := text

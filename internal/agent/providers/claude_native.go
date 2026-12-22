@@ -16,6 +16,19 @@ func (s *ClaudeSession) handleClaudeSystemLocked(ev map[string]any) []map[string
 		s.handleClaudeBackgroundTasksLocked(tasks)
 		return nil
 	case "task_started", "task_progress", "task_updated", "task_notification":
+		if subtype == "task_notification" {
+			id, _ := ev["task_id"].(string)
+			for i := range s.backgroundTasks {
+				if s.backgroundTasks[i].ID == id {
+					s.backgroundTasks[i].Status = claudeNativeTaskStatus(ev["status"])
+					if s.backgroundTasks[i].Status != "running" {
+						s.backgroundTasks[i].CanStop = false
+						delete(s.backgroundStops, id)
+					}
+					return nil
+				}
+			}
+		}
 		return s.handleClaudeTaskLocked(subtype, ev)
 	case "status":
 		var events []map[string]any

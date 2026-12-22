@@ -15,39 +15,36 @@ func TestGooseRejectedModelDoesNotPersistRequestedConfiguration(t *testing.T) {
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	for _, operation := range []string{"model", "profile", "model-unset", "profile-unset"} {
 		t.Run(operation, func(t *testing.T) {
-			srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test", SkipProviderCatalogWarmup: true}))
+			executable, err := os.Executable()
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = srv.Close() })
+			command := []string{executable, "-test.run=^TestGooseConfigFixture$"}
+			unsetModel := strings.HasSuffix(operation, "-unset")
+			environment := map[string]any{"BYSPACE_GOOSE_CONFIG_FIXTURE": "1"}
+			if unsetModel {
+				environment["BYSPACE_GOOSE_CONFIG_UNSET"] = "1"
+			}
+			srv := newConfiguredFactoryTestServer(t, "goose", command, environment)
+			if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{"goose": map[string]any{"extends": "acp"}}}); err != nil {
+				t.Fatal(err)
+			}
 			rec := coldAgent(t, srv, "agent_goose_controls", "goose")
 			oldModel := "direct/shared"
 			rec.Config = &store.AgentConfig{Model: &oldModel}
 			if err := srv.store.UpsertAgent(rec); err != nil {
 				t.Fatal(err)
 			}
-			executable, err := os.Executable()
+			srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+				requireConfiguredFactoryLaunch(t, cfg, "goose", command)
+				cfg.Model = ""
+				return providers.StartProviderSession(cfg)
+			}
+			mp, err := srv.startOrGetPiAgent(rec)
 			if err != nil {
 				t.Fatal(err)
 			}
-			config := map[string]any{"extends": "acp", "command": []string{executable, "-test.run=^TestGooseConfigFixture$"}}
-			spec := providers.ResolveProviderSpecWithConfig("goose", config)
-			unsetModel := strings.HasSuffix(operation, "-unset")
-			env := append(os.Environ(), "BYSPACE_GOOSE_CONFIG_FIXTURE=1")
-			if unsetModel {
-				env = append(env, "BYSPACE_GOOSE_CONFIG_UNSET=1")
-			}
-			session, err := providers.StartACPSession(providers.LaunchConfig{
-				Provider: "goose", Cwd: t.TempDir(), Env: env,
-			}, spec, "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = session.Close() })
-			srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) { return session, nil }
-			if _, err := srv.startOrGetPiAgent(rec); err != nil {
-				t.Fatal(err)
-			}
+			session := mp.session
 			sink := &recordingSink{}
 			if strings.HasPrefix(operation, "model") {
 				srv.handleSetAgentModel(t.Context(), sink, request(t, map[string]any{

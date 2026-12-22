@@ -181,7 +181,9 @@ const idleChiefCheckpoint = "[durable] the database is Postgres"
 func newIdleChiefFixture(t *testing.T) *idleChiefFixture {
 	t.Helper()
 	// The server starts its own sweep goroutine; keep it away from the injected clock.
-	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test", ChiefIdleSweepInterval: time.Hour}))
+	home := t.TempDir()
+	configureStubFactoryProvider(t, home, "pi", "")
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: home, Version: "test", ChiefIdleSweepInterval: time.Hour, SkipProviderCatalogWarmup: true}))
 	if err != nil {
 		t.Fatal(err)
 	}

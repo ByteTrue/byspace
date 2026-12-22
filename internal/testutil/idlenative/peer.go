@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -32,12 +34,49 @@ func Settled() map[string]any {
 
 func Write(t *testing.T, path string, control Control) {
 	t.Helper()
+	WriteWithPublishBarrier(t, path, control, nil)
+}
+
+// WriteWithPublishBarrier publishes a complete control snapshot atomically, so the peer never
+// observes a truncated file and exits while a test updates its next response. On Windows a
+// concurrent reader can hold the destination open briefly; rename is retried until it closes.
+// beforePublish runs after the snapshot is staged but before it replaces the live control.
+func WriteWithPublishBarrier(t *testing.T, path string, control Control, beforePublish func()) {
+	t.Helper()
 	raw, err := json.Marshal(control)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, raw, 0600); err != nil {
+	file, err := os.CreateTemp(filepath.Dir(path), ".idle-control-*")
+	if err != nil {
 		t.Fatal(err)
+	}
+	temporary := file.Name()
+	defer os.Remove(temporary)
+	if err := file.Chmod(0600); err != nil {
+		_ = file.Close()
+		t.Fatal(err)
+	}
+	if _, err := file.Write(raw); err != nil {
+		_ = file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if beforePublish != nil {
+		beforePublish()
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		err = os.Rename(temporary, path)
+		if err == nil {
+			return
+		}
+		if runtime.GOOS != "windows" || time.Now().After(deadline) {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 
@@ -47,9 +86,29 @@ func Launch(t *testing.T, protocol string) (string, []string, []string, string) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	args := []string{"-test.run=^TestIdleNativePeer$", "--"}
+	ValidateExecutable(t, exe, args)
 	path := filepath.Join(t.TempDir(), "control.json")
 	Write(t, path, Control{State: Settled()})
-	return exe, []string{"-test.run=^TestIdleNativePeer$", "--"}, []string{"SystemRoot=" + os.Getenv("SystemRoot"), envKey + "=" + protocol, "BYSPACE_IDLE_NATIVE_CONTROL=" + path}, path
+	return exe, args, []string{"GOMAXPROCS=2", "GOFLAGS=-p=1", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local", "SystemRoot=" + os.Getenv("SystemRoot"), envKey + "=" + protocol, "BYSPACE_IDLE_NATIVE_CONTROL=" + path}, path
+}
+
+// ValidateExecutable runs before any fixture launch configuration is persisted or constructed.
+// PATH discovery alone cannot establish that a test will run the controlled executable.
+func ValidateExecutable(t *testing.T, executable string, args []string) {
+	t.Helper()
+	if !filepath.IsAbs(executable) {
+		t.Fatalf("fixture executable is not absolute: %q", executable)
+	}
+	info, err := os.Stat(executable)
+	if err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("fixture executable is not a regular file: %q (%v)", executable, err)
+	}
+	for _, arg := range args {
+		if strings.TrimSpace(arg) == "" {
+			t.Fatal("fixture argv contains a blank argument")
+		}
+	}
 }
 
 // Run is called only by the dedicated test-binary entrypoint. It never launches a provider.

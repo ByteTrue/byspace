@@ -59,8 +59,10 @@ func newUpdateWatchDaemon(t *testing.T, version string) (*Server, *updateTestClo
 	t.Helper()
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	clock := &updateTestClock{now: time.Now()}
+	home := filepath.Join(t.TempDir(), "home")
+	configureStubFactoryProvider(t, home, "pi", "")
 	srv, err := New(isolatedServerOptions(t, Options{
-		HomeDir:             filepath.Join(t.TempDir(), "home"),
+		HomeDir:             home,
 		Version:             version,
 		UpdateClock:         clock.Now,
 		UpdateWatchInterval: updateWatchTick,
@@ -185,7 +187,7 @@ func loadAgent(t *testing.T, ctx context.Context, ws *websocket.Conn, agentID st
 func answerPermission(t *testing.T, ctx context.Context, ws *websocket.Conn, agentID, permissionID string) {
 	t.Helper()
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type":      "agent_permission_response",
+		"type":      "agent.permission.respond.request",
 		"agentId":   agentID,
 		"requestId": permissionID,
 		"response":  map[string]any{"behavior": "allow"},

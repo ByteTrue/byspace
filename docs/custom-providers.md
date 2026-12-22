@@ -224,6 +224,26 @@ default launch command for that provider, built-in or derived:
 The binary must exist on the system; BySpace marks the provider unavailable if it cannot resolve it.
 A `<PROVIDER>_COMMAND` environment variable overrides the configured binary at launch.
 
+### Offline update checks
+
+Set `daemon.providerUpdateChecks` to `false` in `$BYSPACE_HOME/config.json` to prevent provider
+installation checks from contacting release feeds or running a native `update --check` command:
+
+```json
+{
+  "daemon": {
+    "providerUpdateChecks": false
+  }
+}
+```
+
+This host-wide policy applies to automatic checks and the Settings refresh action. Version
+inspection still runs the configured CLI's `--version`; an explicit **Update** still runs its
+supported native updater. It does not prevent a provider CLI from making its own network requests.
+Use controlled local CLIs when a test must be entirely offline. The isolated browser daemon helper
+writes this policy before startup, including for real-provider workers, without changing discovery
+or the dedicated local updater fixture.
+
 ### Pi-compatible forks
 
 A fork that keeps Pi's `--mode rpc` API extends `pi` and replaces the command:

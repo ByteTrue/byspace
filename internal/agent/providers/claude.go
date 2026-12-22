@@ -62,7 +62,9 @@ type ClaudeSession struct {
 	subagentLogs *subagentlog.Tracker
 	// lastUsage is the token accounting from the most recent request, for the context ring. Claude
 	// reports it per assistant message and totals it on the turn's result event.
-	lastUsage *sdk.AgentUsage
+	lastUsage           *sdk.AgentUsage
+	lastAccountUsage    *AccountUsage
+	accountUsageInvalid bool
 	// homeDir is where materialised provider images land. Empty disables image output.
 	homeDir   string
 	nextSubID int
@@ -437,8 +439,14 @@ func (s *ClaudeSession) handleRawEvent(ev map[string]any) {
 
 	s.mu.Lock()
 	switch evType {
+	case "rate_limit_event":
+		s.observeClaudeAccountUsageLocked(ev["rate_limit_info"])
 	case "system":
 		if sid, ok := ev["session_id"].(string); ok && sid != "" {
+			if s.sessionID != "" && s.sessionID != sid {
+				s.lastAccountUsage = nil
+				s.accountUsageInvalid = false
+			}
 			s.sessionID = sid
 			if s.sessionFile == "" && s.launchConfig.Cwd != "" {
 				s.sessionFile = filepath.Join(ClaudeProjectDir(s.launchConfig.Cwd, s.configDir), sid+".jsonl")
@@ -894,7 +902,7 @@ func (s *ClaudeSession) ActiveTurn() (string, string) {
 	return s.activeTurnID, ""
 }
 
-func (s *ClaudeSession) Prompt(_ context.Context, message string, images []sdk.ImageContent) error {
+func (s *ClaudeSession) Prompt(ctx context.Context, message string, images []sdk.ImageContent) error {
 	s.mu.Lock()
 	s.turnCounter++
 	// The CLI deduplicates against the entire resumed transcript, not this process.
@@ -922,7 +930,11 @@ func (s *ClaudeSession) Prompt(_ context.Context, message string, images []sdk.I
 		fn(userEvent)
 	}
 
-	content := []map[string]any{{"type": "text", "text": message}}
+	content := []map[string]any{}
+	if history := sdk.ChatHistoryText(ctx); history != "" {
+		content = append(content, map[string]any{"type": "text", "text": history})
+	}
+	content = append(content, map[string]any{"type": "text", "text": message})
 	content = append(content, imageBlocksForClaude(images)...)
 	return s.proc.SendRaw(map[string]any{
 		"type": "user",
@@ -1604,6 +1616,7 @@ func parseClaudeSessionMeta(filePath string, fallbackTime time.Time) claudeSessi
 				}
 				txt = strings.Join(parts, "\n")
 			}
+			txt = sdk.StripChatHistory(txt)
 			if txt != "" {
 				if meta.firstPrompt == "" {
 					meta.firstPrompt = txt
@@ -1973,6 +1986,8 @@ func (s *ClaudeSession) commitClaudeConversationRewind(prepared *claudePreparedC
 	sessionFile := s.sessionFile
 	s.interruptedTurn = 0
 	s.proc = prepared.proc
+	s.lastAccountUsage = nil
+	s.accountUsageInvalid = false
 	s.sessionID = prepared.sessionID
 	s.sessionFile = prepared.sessionFile
 	if !prepared.hasConversation {

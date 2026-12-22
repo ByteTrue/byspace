@@ -6,6 +6,8 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+
+	"github.com/ByteTrue/byspace/internal/agent/msp"
 )
 
 func TestMusePendingPermissionsIncludesApprovalsAndQuestions(t *testing.T) {
@@ -25,7 +27,7 @@ func TestMuseApprovalUsesNormalizedPermissionContract(t *testing.T) {
 		},
 	}
 	want := map[string]any{
-		"id": "approval-1", "kind": "approval", "name": "shell", "title": "shell", "input": map[string]any{"command": "git status"},
+		"id": "approval-1", "provider": "muse", "kind": "tool", "name": "shell", "title": "shell", "input": map[string]any{"command": "git status"},
 		"actions": []any{
 			map[string]any{"id": "once", "label": "Allow once", "behavior": "allow", "scope": "once"},
 			map[string]any{"id": "always", "label": "Allow all", "behavior": "allow", "scope": "always"},
@@ -46,7 +48,7 @@ func TestMuseQuestionUsesNormalizedPermissionContract(t *testing.T) {
 		},
 	}
 	got := normalizeMuseQuestion(native)
-	if got["id"] != "question-1" || got["kind"] != "question" || got["name"] != "ask_user" {
+	if got["id"] != "question-1" || got["provider"] != "muse" || got["kind"] != "question" || got["name"] != "ask_user" {
 		t.Fatalf("normalized question identity = %#v", got)
 	}
 	questions := got["input"].(map[string]any)["questions"].([]any)
@@ -64,7 +66,10 @@ type musePermissionRPC struct {
 func (r *musePermissionRPC) Request(_ context.Context, method string, params any) (json.RawMessage, error) {
 	r.method = method
 	r.params, _ = params.(map[string]any)
-	return nil, r.err
+	if r.err != nil {
+		return nil, r.err
+	}
+	return json.Marshal(map[string]any{"commandId": r.params["commandId"], "status": "accepted", "terminal": false})
 }
 func (*musePermissionRPC) Close() error { return nil }
 
@@ -73,7 +78,7 @@ func TestMusePermissionResponseKeepsPendingUntilNativeAccepts(t *testing.T) {
 	s := &MuseSession{id: "m", conn: rpc, subs: map[int]func(map[string]any){}, pendingPermissions: map[string]map[string]any{
 		"a": {"approvalId": "a", "currentRequirementId": "stage-9", "availableChoices": []any{map[string]any{"choiceId": "allow", "decision": "approved", "scope": "once"}}},
 	}}
-	if err := s.RespondToPermission("a", map[string]any{"behavior": "allow"}); err == nil {
+	if err := s.RespondToPermission("a", map[string]any{"behavior": "allow", "metadata": map[string]any{"requirementId": "stage-9"}}); err == nil {
 		t.Fatal("native failure was hidden")
 	}
 	if got := len(s.PendingPermissions()); got != 1 {
@@ -92,16 +97,25 @@ func TestMusePermissionResponseEscalatesAllowAndResolvesOnce(t *testing.T) {
 		}},
 	}}
 	resolved := 0
+	var resolution any
 	s.OnEvent(func(event map[string]any) {
 		if event["type"] == "permission_resolved" && event["requestId"] == "a" {
 			resolved++
+			resolution = event["resolution"]
 		}
 	})
-	if err := s.RespondToPermission("a", map[string]any{"behavior": "allow"}); err != nil {
+	if err := s.RespondToPermission("a", map[string]any{"behavior": "allow", "metadata": map[string]any{"requirementId": "stage-10"}}); err != nil {
 		t.Fatal(err)
 	}
+	if len(s.PendingPermissions()) != 1 || resolved != 0 {
+		t.Fatal("admission prematurely resolved approval")
+	}
+	s.handleNotification("approval/resolved", map[string]any{"approvalId": "a"})
 	if rpc.params["choiceId"] != "all" || rpc.params["requirementId"] != "stage-10" || len(s.PendingPermissions()) != 0 || resolved != 1 {
 		t.Fatalf("params=%#v pending=%v resolved=%d", rpc.params, s.PendingPermissions(), resolved)
+	}
+	if !reflect.DeepEqual(resolution, map[string]any{"behavior": "allow", "metadata": map[string]any{"requirementId": "stage-10"}}) {
+		t.Fatalf("permission resolution = %#v", resolution)
 	}
 	s.handleNotification("approval/resolved", map[string]any{"approvalId": "a"})
 	if resolved != 1 {
@@ -119,11 +133,23 @@ func TestMuseQuestionAnswerValidationAndFailureRecovery(t *testing.T) {
 	if len(s.PendingPermissions()) != 1 {
 		t.Fatal("invalid answer discarded pending question")
 	}
-	rpc.err = errors.New("native answer failed")
+	rpc.err = &msp.ResponseError{Code: -32057, Message: "native answer rejected", Data: map[string]any{"kind": "userInputAnswerInvalid"}}
 	if err := s.RespondToPermission("q", map[string]any{"behavior": "allow", "updatedInput": map[string]any{"answers": map[string]any{"Color": "Blue"}}}); err == nil {
 		t.Fatal("native answer failure hidden")
 	}
 	if len(s.PendingPermissions()) != 1 {
 		t.Fatal("failed answer discarded pending question")
+	}
+	rpc.err = nil
+	if err := s.RespondToPermission("q", map[string]any{"behavior": "allow", "updatedInput": map[string]any{"answers": map[string]any{"color": "Blue"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.PendingPermissions()) != 1 {
+		t.Fatal("admission prematurely resolved question")
+	}
+	s.handleNotification("userInput/settled", map[string]any{"userInputId": "q"})
+	want := map[string]any{"commandId": rpc.params["commandId"], "sessionId": "m", "userInputId": "q", "answers": []map[string]any{{"questionId": "color", "selectedLabel": "Blue"}}}
+	if rpc.method != "userInput/answer" || !reflect.DeepEqual(rpc.params, want) || len(s.PendingPermissions()) != 0 {
+		t.Fatalf("browser question ID response: method=%s params=%#v pending=%v", rpc.method, rpc.params, s.PendingPermissions())
 	}
 }

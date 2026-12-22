@@ -253,6 +253,12 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 		return failStart(ACPStartupInitialize, fmt.Errorf("acp initialize: %w", err))
 	}
 	s.agentCapabilities, _ = initializeResult["agentCapabilities"].(map[string]any)
+	if cfg.HandoffContext != "" {
+		promptCapabilities, _ := s.agentCapabilities["promptCapabilities"].(map[string]any)
+		if promptCapabilities["embeddedContext"] != true {
+			return failStart(ACPStartupInitialize, fmt.Errorf("ACP provider cannot receive private chat history: embedded context is unsupported"))
+		}
+	}
 	s.configureAntigravityReplay(initializeResult)
 	mcpServers, err := normalizeACPMCPServers(cfg.MCPServers)
 	if err != nil {
@@ -1158,6 +1164,14 @@ func (s *ACPSession) mergeACPToolSnapshot(item *sdk.TimelineItem, upd map[string
 
 func extractACPChunkText(upd map[string]any) string {
 	if c, ok := upd["content"].(map[string]any); ok {
+		// The daemon's handoff is an embedded context resource, never a user
+		// message. Native live echoes and session/load replay use this same path.
+		if c["type"] == "resource" {
+			resource, _ := c["resource"].(map[string]any)
+			if resource["uri"] == "byspace://chat-history" {
+				return ""
+			}
+		}
 		return acpContentText(c)
 	}
 	if t, ok := upd["text"].(string); ok {
@@ -1243,23 +1257,35 @@ func (s *ACPSession) flushTailOnExit() {
 	}
 }
 
-// SetFeatureValues applies ACP-native feature controls that can change without restarting.
-func (s *ACPSession) SetFeatureValues(values map[string]any) {
-	if value, exists := values[acpAutoAcceptFeatureID]; exists {
-		if enabled, ok := value.(bool); ok {
-			s.mu.Lock()
-			s.autoAccept = enabled
-			s.mu.Unlock()
+// ApplyFeatureValues waits for native controls before acknowledging the change.
+func (s *ACPSession) ApplyFeatureValues(ctx context.Context, values map[string]any) error {
+	for key, value := range values {
+		switch key {
+		case acpAutoAcceptFeatureID:
+			if _, ok := value.(bool); !ok {
+				return fmt.Errorf("auto_accept requires a boolean")
+			}
+		case "agent", "fast":
+			if _, ok := value.(string); !ok {
+				return fmt.Errorf("%s requires a native selection", key)
+			}
+		default:
+			return fmt.Errorf("unsupported ACP feature %q", key)
 		}
 	}
-	for _, category := range []string{"_agent", "fast"} {
-		if value, exists := values[map[string]string{"_agent": "agent", "fast": "fast"}[category]]; exists {
-			selected, ok := value.(string)
-			if ok {
-				_ = s.setConfigOptionValue(context.Background(), category, selected)
+	for _, control := range []struct{ key, category string }{{"agent", "_agent"}, {"fast", "fast"}} {
+		if value, exists := values[control.key]; exists {
+			if err := s.setConfigOptionValue(ctx, control.category, value.(string)); err != nil {
+				return err
 			}
 		}
 	}
+	if value, exists := values[acpAutoAcceptFeatureID]; exists {
+		s.mu.Lock()
+		s.autoAccept = value.(bool)
+		s.mu.Unlock()
+	}
+	return nil
 }
 
 // FeatureDefinitions returns the controls negotiated by this native ACP session.
@@ -1481,6 +1507,7 @@ func (s *ACPSession) Prompt(ctx context.Context, message string, images []sdk.Im
 	optimisticMsgID := takeOptimisticMessageID(&s.nextOptimisticMessageID)
 	s.appendUserMessageLocked(userMessage(message, optimisticMsgID))
 	sid := s.sessionID
+	handoff := sdk.ChatHistoryText(ctx)
 	subs := s.copySubscribersLocked()
 	s.mu.Unlock()
 
@@ -1490,6 +1517,9 @@ func (s *ACPSession) Prompt(ctx context.Context, message string, images []sdk.Im
 
 	go func() {
 		promptBlocks := []map[string]any{{"type": "text", "text": message}}
+		if handoff != "" {
+			promptBlocks = append([]map[string]any{{"type": "resource", "resource": map[string]any{"uri": "byspace://chat-history", "mimeType": "text/plain", "text": handoff}}}, promptBlocks...)
+		}
 		promptBlocks = append(promptBlocks, imageBlocksForACP(images)...)
 		res, err := s.rpcCallWithSent(promptCtx, "session/prompt", map[string]any{
 			"sessionId": sid,
@@ -1598,9 +1628,10 @@ func (s *ACPSession) finishPromptLocked(expectedTurnID string, err error) {
 		// A prompt the agent refused (auth, quota, a rejected request) is a failed turn. Reporting
 		// agent_end made the daemon call it completed and write no [System Error] row.
 		events = append(events, map[string]any{
-			"type":   "byspace_turn_failed",
-			"turnId": finishedTurnID,
-			"error":  err.Error(),
+			"type":              "byspace_turn_failed",
+			"turnId":            finishedTurnID,
+			"error":             err.Error(),
+			"admissionRejected": IsNativePromptRejection(err),
 		})
 	} else {
 		events = append(events, map[string]any{"type": "agent_end"})

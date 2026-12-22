@@ -272,10 +272,8 @@ func TestOMPRejectedNativeControlsRemainVisible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := newIsolatedTestServer(t, t.TempDir())
-	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{"omp": map[string]any{"enabled": true}}}); err != nil {
-		t.Fatal(err)
-	}
+	command := []string{binary, "-test.run=^TestNativeOMPControlPeer$", "--"}
+	srv := newConfiguredFactoryTestServer(t, "omp", command, map[string]any{"BYSPACE_OMP_CONTROL_PEER": "1"})
 	rec := coldAgent(t, srv, "agt_omp_controls", "omp")
 	oldModel, oldThinking := "old", "high"
 	rec.Config = &store.AgentConfig{Model: &oldModel, ThinkingOptionID: &oldThinking, FeatureValues: map[string]any{"fast_mode": false}}
@@ -283,9 +281,9 @@ func TestOMPRejectedNativeControlsRemainVisible(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
-		cfg.Env = append(os.Environ(), "BYSPACE_OMP_CONTROL_PEER=1")
+		requireConfiguredFactoryLaunch(t, cfg, "omp", command)
 		cfg.MCPServers = nil
-		return providers.StartOMPSession(cfg, binary, []string{"-test.run=^TestNativeOMPControlPeer$", "--"})
+		return providers.StartProviderSession(cfg)
 	}
 	mp, err := srv.startOrGetPiAgent(rec)
 	if err != nil {

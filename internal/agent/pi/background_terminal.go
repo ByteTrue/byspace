@@ -3,7 +3,7 @@ package pi
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -43,7 +43,11 @@ func (s *Session) applyBackgroundTerminalStatusLocked(text string) {
 		return
 	}
 	for i := range tasks {
+		// The extension's slash command is carried by the prompt RPC, not a structured
+		// job-control channel. Preserve its inventory, but never advertise a stop that
+		// could become model input after extension replacement or unload.
 		tasks[i].Status = normalizeBackgroundTerminalStatus(tasks[i].Status)
+		tasks[i].CanStop = false
 	}
 	if tasks == nil {
 		tasks = []BackgroundTerminalTask{}
@@ -52,58 +56,42 @@ func (s *Session) applyBackgroundTerminalStatusLocked(text string) {
 	s.backgroundTasks = tasks
 }
 
-// ManageBackgroundTerminal lists the active Pi session's tasks, optionally stopping one first.
+// ManageBackgroundTerminal lists the active Pi session's tasks. The legacy method name
+// is shared by all native providers; this extension has no structured stop capability.
 //
-// In RPC mode the background-terminal extension publishes its roster via standard
-// setStatus("background-terminal", json) events on session_start and whenever tasks change, and
-// stops tasks via the standard /background stop <id> extension command.
+// The extension publishes its roster through setStatus("background-terminal", json).
+// Its prompt-based slash command is intentionally not used for job control.
 func (s *Session) ManageBackgroundTerminal(ctx context.Context, taskID string) ([]BackgroundTerminalTask, error) {
-	taskID = strings.TrimSpace(taskID)
-	if taskID == "" {
-		s.mu.Lock()
-		checked := s.backgroundChecked
-		tasks := cloneBackgroundTerminalTasks(s.backgroundTasks)
-		s.mu.Unlock()
-		if checked {
-			return tasks, nil
-		}
-		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		if _, err := s.proc.Request(probeCtx, map[string]any{"type": "get_commands"}); err != nil {
-			return nil, err
-		}
-		s.mu.Lock()
-		s.backgroundChecked = true
-		tasks = cloneBackgroundTerminalTasks(s.backgroundTasks)
-		s.mu.Unlock()
-		return tasks, nil
-	}
-
-	s.backgroundStopMu.Lock()
-	defer s.backgroundStopMu.Unlock()
-
-	stopCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-
-	s.mu.Lock()
-	s.backgroundError = ""
-	s.mu.Unlock()
-
-	if _, err := s.proc.Request(stopCtx, map[string]any{
-		"type":    "prompt",
-		"message": "/background stop " + taskID,
-	}); err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-
+	taskID = strings.TrimSpace(taskID)
 	s.mu.Lock()
-	errMsg := s.backgroundError
-	s.backgroundError = ""
+	closed := s.status == "closed"
+	s.mu.Unlock()
+	if closed {
+		return nil, fmt.Errorf("Pi session is closed")
+	}
+	if taskID != "" {
+		return nil, fmt.Errorf("this Pi extension has no structured background-job stop capability")
+	}
+	s.mu.Lock()
+	checked := s.backgroundChecked
 	tasks := cloneBackgroundTerminalTasks(s.backgroundTasks)
 	s.mu.Unlock()
-
-	if errMsg != "" {
-		return nil, errors.New(errMsg)
+	if checked {
+		return tasks, nil
 	}
-	return tasks, nil
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if _, err := s.proc.Request(probeCtx, map[string]any{"type": "get_commands"}); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.status == "closed" {
+		return nil, fmt.Errorf("Pi session is closed")
+	}
+	s.backgroundChecked = true
+	return cloneBackgroundTerminalTasks(s.backgroundTasks), nil
 }

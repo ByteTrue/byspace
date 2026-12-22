@@ -27,7 +27,7 @@ func TestScopedUsageProcess(t *testing.T) {
 	if os.Getenv("SCOPED_USAGE_ACCOUNT") == "other" {
 		os.Exit(22)
 	}
-	fmt.Println(`{"reports":[{"provider":"fixture","limits":[]}]}`)
+	fmt.Println(`{"generatedAt":1764821106000,"reports":[{"provider":"fixture-provider","fetchedAt":1764821106000,"metadata":{"accountId":"scoped-account","email":"scoped@example.test"},"limits":[{"id":"weekly","label":"Weekly","window":{"label":"Weekly","durationMs":604800000},"amount":{"usedFraction":0.25,"remainingFraction":0.75}}]}]}`)
 	os.Exit(0)
 }
 
@@ -43,13 +43,18 @@ func scopedUsageServer(t *testing.T) (*Server, map[string]any, string) {
 		"command": []any{exe, "-test.run=^TestScopedUsageProcess$", "--"},
 		"env":     map[string]any{"BYSPACE_SCOPED_USAGE": "1", "BYSPACE_SCOPED_USAGE_LOG": log},
 	}
-	s := &Server{homeDir: dir, store: store.New(dir), accountUsageLastSuccessful: make(map[string]providerUsageObservation)}
+	s := &Server{
+		homeDir: dir, store: store.New(dir),
+		externalUsageReports: make(map[string]*accountUsageState),
+		accountUsageReports:  make(map[string]*accountUsageState),
+	}
+	s.fetchAccountUsageReports = s.fetchNativeAccountUsageReports
 	return s, config, log
 }
 
 func scopedOMPUsage(t *testing.T, s *Server) providers.AccountUsage {
 	t.Helper()
-	for _, report := range s.listProviderAccountUsage(t.Context()) {
+	for _, report := range s.providerAccountUsage(t.Context(), "omp", true) {
 		if report.Provider == "omp" {
 			return report
 		}
@@ -62,7 +67,7 @@ func TestScopedDisabledUsageDoesNotLaunch(t *testing.T) {
 	s, config, log := scopedUsageServer(t)
 	config["enabled"] = false
 	s.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{"omp": config}})
-	if got := scopedOMPUsage(t, s); got.Status != "unavailable" || got.LastSuccessful != nil {
+	if got := scopedOMPUsage(t, s); got.Status != "missing" || got.LastSuccessful != nil {
 		t.Fatalf("disabled usage = %+v", got)
 	}
 	if data, err := os.ReadFile(log); !os.IsNotExist(err) {

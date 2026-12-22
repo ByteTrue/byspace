@@ -73,6 +73,39 @@ older cancellation from settling a newer turn. If interruption is rejected or ti
 keeps its active foreground turn and replacement, reload, rewind, and Stop report the failure.
 Accepting new work after an ambiguous interruption would create a split-brain session.
 
+## Same-chat Provider switching
+
+Selecting a different Provider on a live Agent stages the next message; it does not start a turn.
+You can edit or cancel the selection. Queueing captures that selection with the queued message, so
+later picker edits cannot retarget work already queued. A rejected queued switch stays held for an
+explicit retry, including after reload.
+
+The original native session owns the Agent until the target has initialized and the switch is
+saved. A failure before that boundary keeps the original session resumable. A first-turn failure
+after it leaves the Agent on the target. Retry a confirmed rejection there instead of replaying the
+request on the source. Earlier native sessions remain owned by the same Agent and cannot be imported
+as separate Agents.
+
+Context transfer is a bounded, private conversation tail, not another user message or a permission
+grant. ACP Providers must advertise embedded-context support; otherwise the switch is rejected
+before commit rather than exposing the handoff as user text. Provider-specific modes, features,
+and approval settings do not carry across automatically.
+
+Native user history is not an admission receipt: a provider can write a user row before rejecting the
+request. If a handoff attempt has no durable admission or rejection outcome, restoration fails closed
+rather than inferring delivery from that history and injecting context again. Review the native
+conversation, then explicitly acknowledge the uncertainty with the agent's handoff notice or
+`byspace agent resolve-handoff <agent-id> --continue-without-resending-context`. That acknowledgement
+clears the pending mark only to continue without resending the prior private context; it preserves the
+visible history, native ownership, and persistence handle. Reads never resolve it, a stale identity is
+rejected, and a failed write leaves the handoff uncertain. A crash after the attempt is saved but
+before transmission can therefore require review even if no work ran; arbitrary crashes do not have an
+exactly-once execution guarantee.
+
+The visible switch marker and earlier history survive closing, archiving, and resuming the Agent.
+Rewind is limited to messages after the latest switch because earlier checkpoints belong to another
+native session. The daemon enforces that boundary even when it is outside the client's loaded page.
+
 ## Relationships
 
 Agents can launch other agents with `byspace run`. The CLI reports the caller as `callerAgentId`, and the daemon stamps `byspace.parent-agent-id` pointing back at it, so a delegated agent is always a subagent of whoever started it. Omit a workspace to use the caller's, or pass one returned by `byspace workspace create`. Placement never changes parentage.

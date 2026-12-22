@@ -657,6 +657,7 @@ func (s *OpenCodeSession) dispatchOpenCodePrompt(ctx context.Context, message st
 		}
 		endpoint = s.baseURL + "/session/" + url.PathEscape(sid) + "/prompt_async"
 	}
+	// v1 carries selections on each prompt; a legacy/unset version behaves as v1.
 	if s.version != 2 {
 		if model != "" {
 			provider, model = openCodeModelParts(provider, model)

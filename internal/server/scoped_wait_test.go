@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
@@ -21,8 +23,15 @@ func (s *scopedWaitSession) SeedTimeline(rows []sdk.TimelineEntry) {
 }
 
 func TestScopedWaitAcrossRestart(t *testing.T) {
-	srv := newIsolatedTestServer(t, t.TempDir())
-	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) {
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := []string{binary, "-test.run=^TestScopedPiProcess$", "--", "scoped-wait-fixture", " argument with spaces "}
+	peerLog := filepath.Join(t.TempDir(), "unexpected-peer-launches")
+	srv := newConfiguredFactoryTestServer(t, "pi", command, map[string]any{"BYSPACE_SCOPED_PI": "1", "BYSPACE_SCOPED_PI_LOG": peerLog, "SCOPED_PI_MODEL": "fixture"})
+	srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+		requireConfiguredFactoryLaunch(t, cfg, "pi", command)
 		return &scopedWaitSession{}, nil
 	}
 	rec := store.AgentRecord{ID: "worker", Provider: "pi", Cwd: t.TempDir(), LastStatus: "idle"}
@@ -100,4 +109,7 @@ func TestScopedWaitAcrossRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	complete(rewound, "replacement")
+	if data, err := os.ReadFile(peerLog); !os.IsNotExist(err) {
+		t.Fatalf("in-memory factory unexpectedly launched a provider: %s (%v)", data, err)
+	}
 }

@@ -635,7 +635,7 @@ func activePiTranscriptEntryIDs(filePath string) map[string]bool {
 
 func extractUserContentText(content any) string {
 	if s, ok := content.(string); ok {
-		return strings.TrimSpace(s)
+		return strings.TrimSpace(sdk.StripChatHistory(s))
 	}
 	arr, ok := content.([]any)
 	if !ok {
@@ -649,7 +649,7 @@ func extractUserContentText(content any) string {
 			}
 		}
 	}
-	return strings.Join(parts, "\n\n")
+	return sdk.StripChatHistory(strings.Join(parts, "\n\n"))
 }
 
 func truncatePreview(s string) string {

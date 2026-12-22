@@ -34,6 +34,10 @@ An Agent profile summary is available to callers who can launch Agents (`workspa
 
 Provider and model catalog reads (`byspace provider ls`, `byspace provider models`) are available to callers holding either `workspace.read` or `daemon.read`: launched agents need them to choose a provider or model, while the responses carry only catalog metadata and never provider `env` or daemon configuration.
 
+Provider quota lists are cached reads under `daemon.read`. An explicit quota refresh requires
+`daemon.manage` before dispatch because configured native readers can execute commands. A denied
+refresh returns a permission error; it never falls back to executing with read authority.
+
 Agents and terminals use workspace authority. Both can execute code and mutate the workspace, so separate write permissions would claim an isolation boundary the daemon cannot enforce.
 
 Owner, operator, and viewer are UI presets expanded into explicit permissions. Do not persist them as roles. Adding a permission must not silently widen an existing principal.

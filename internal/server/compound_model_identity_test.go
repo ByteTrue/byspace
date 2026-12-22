@@ -3,8 +3,10 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +19,11 @@ func TestCompoundModelIdentityPeer(t *testing.T) {
 	protocol := os.Getenv("BYSPACE_COMPOUND_IDENTITY_PEER")
 	if protocol == "" {
 		return
+	}
+	var expectedPrefix []string
+	if err := json.Unmarshal([]byte(os.Getenv("BYSPACE_COMPOUND_ARGV")), &expectedPrefix); err != nil || len(os.Args)-1 < len(expectedPrefix) || !slices.Equal(os.Args[1:1+len(expectedPrefix)], expectedPrefix) {
+		fmt.Fprintln(os.Stderr, "compound fixture lost exact command prefix")
+		os.Exit(3)
 	}
 	provider, model := "fixture", "launch/model"
 	for i, arg := range os.Args {
@@ -100,14 +107,13 @@ func TestCompoundModelIdentityControlAndResume(t *testing.T) {
 		t.Run(tc.provider+"/"+tc.selected, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			srv := newIsolatedTestServer(t, t.TempDir())
-			if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{
-				"codex": map[string]any{"enabled": true},
-				"pi":    map[string]any{"enabled": true},
-				"muse":  map[string]any{"enabled": true},
-			}}); err != nil {
+			wirePath := filepath.Join(t.TempDir(), "compound.jsonl")
+			command := []string{binary, "-test.run=^TestCompoundModelIdentityPeer$", "--", "compound-model-fixture", " argument with spaces "}
+			prefix, err := json.Marshal(command[1:])
+			if err != nil {
 				t.Fatal(err)
 			}
+			srv := newConfiguredFactoryTestServer(t, tc.provider, command, map[string]any{"BYSPACE_COMPOUND_IDENTITY_PEER": tc.provider, "BYSPACE_COMPOUND_CAPTURE": wirePath, "BYSPACE_COMPOUND_ARGV": string(prefix)})
 			model := tc.launch
 			rec := coldAgent(t, srv, "agt_compound_identity", tc.provider)
 			rec.Config = &store.AgentConfig{Model: &model}
@@ -115,14 +121,11 @@ func TestCompoundModelIdentityControlAndResume(t *testing.T) {
 			if err := srv.store.UpsertAgent(rec); err != nil {
 				t.Fatal(err)
 			}
-			wirePath := filepath.Join(srv.homeDir, "compound.jsonl")
 			var launched providers.LaunchConfig
 			srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+				requireConfiguredFactoryLaunch(t, cfg, tc.provider, command)
 				launched = cfg
-				cfg.CommandOverride = ""
-				cfg.Env = append(os.Environ(), "BYSPACE_COMPOUND_IDENTITY_PEER="+tc.provider, "BYSPACE_COMPOUND_CAPTURE="+wirePath)
 				cfg.MCPServers = nil
-				cfg.ProviderConfig = map[string]any{"command": []any{binary, "-test.run=^TestCompoundModelIdentityPeer$", "--"}}
 				return providers.StartProviderSession(cfg)
 			}
 			mp, err := srv.startOrGetPiAgent(rec)
