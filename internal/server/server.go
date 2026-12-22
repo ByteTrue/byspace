@@ -395,6 +395,7 @@ type Server struct {
 	sinkTransports     map[frameSink]string
 	sinkRemoteIPs      map[frameSink]string
 	sinkLocalEndpoints map[frameSink]string
+	sinkProducers      map[frameSink]producerIdentity
 	// listeners owns extra TCP listeners (Tailscale among them) when the daemon process attaches it.
 	listeners           *daemon.DaemonListeners
 	getTailscaleNetwork func() daemon.TailscaleNetwork
@@ -947,6 +948,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"tailscale":                true,
 				"mcpServer":                true,
 				"mcpServerOAuth":           true,
+				"networkTunnel":            true,
+				"routedNetworkTunnel":      true,
+				"workspaceScriptTunnels":   true,
+				"tunnelProviders":          true,
+				"daemonDiagnostics":        true,
 			},
 		})
 		return
@@ -1286,6 +1292,7 @@ func (s *Server) serveSessionOnSinkGreeted(
 		delete(s.sinkTransports, sink)
 		delete(s.sinkRemoteIPs, sink)
 		delete(s.sinkLocalEndpoints, sink)
+		delete(s.sinkProducers, sink)
 		delete(s.ownerSinks, sink)
 		delete(s.accessSubscriptions, sink)
 		delete(s.sinkScopes, sink)

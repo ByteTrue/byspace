@@ -77,6 +77,7 @@ func (s *Server) hostActorForSink(sink frameSink) hostActor {
 	if meta != nil {
 		principal = meta.PrincipalID
 	}
+	producer, hasProducer := s.sinkProducers[sink]
 	s.mu.Unlock()
 	sourceID := accountID
 	if sourceID == "" {
@@ -84,6 +85,9 @@ func (s *Server) hostActorForSink(sink frameSink) hostActor {
 	}
 	if sourceID == "" {
 		sourceID = "owner"
+	}
+	if hasProducer && (producer.SourceID != "" || producer.ServerID != "") {
+		sourceID = "route:" + sourceID + ":" + producer.ServerID + ":" + producer.SourceID
 	}
 	permissions := s.authorizationForSink(sink)
 	return hostActor{SourceID: sourceID, ManageSources: permissions.Has("access.manage")}

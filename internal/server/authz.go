@@ -113,6 +113,12 @@ func (s *Server) relayAuthForget(sink frameSink) {
 	s.mu.Lock()
 	delete(s.relayAuthPending_, sink)
 	delete(s.relayPasswordAuthed, sink)
+	delete(s.sinkProducers, sink)
 	delete(s.sinkAgentIDs, sink)
 	s.mu.Unlock()
+}
+
+type producerIdentity struct {
+	ServerID string
+	SourceID string
 }

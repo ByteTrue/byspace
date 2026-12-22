@@ -240,7 +240,7 @@ func injectDaemonConnectionHint(htmlBytes []byte, r *http.Request, label, server
 	host := r.Host
 	useTLS := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 	hint := map[string]any{
-		"listen": host,
+		"listen": defaultPortHost(host),
 		"useTls": useTLS,
 	}
 	if strings.TrimSpace(label) != "" {
@@ -266,4 +266,24 @@ func injectDaemonConnectionHint(htmlBytes []byte, r *http.Request, label, server
 		return []byte(htmlStr[:idx] + script + htmlStr[idx:])
 	}
 	return []byte(script + htmlStr)
+}
+
+func defaultPortHost(host string) string {
+	trimmed := strings.TrimSpace(host)
+	if trimmed == "" {
+		return host
+	}
+	if strings.HasPrefix(trimmed, "[") {
+		if strings.Contains(trimmed, "]:") {
+			return trimmed
+		}
+		return trimmed + ":443"
+	}
+	if strings.Count(trimmed, ":") == 1 {
+		return trimmed
+	}
+	if strings.Contains(trimmed, ":") {
+		return "[" + trimmed + "]:443"
+	}
+	return trimmed + ":80"
 }

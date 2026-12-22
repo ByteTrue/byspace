@@ -3947,6 +3947,9 @@ export const ServerInfoStatusPayloadSchema = z
         tailscale: z.boolean().optional(),
         mcpServer: z.boolean().optional(),
         mcpServerOAuth: z.boolean().optional(),
+        workspaceScriptTunnels: z.boolean().optional(),
+        tunnelProviders: z.boolean().optional(),
+        daemonDiagnostics: z.boolean().optional(),
       })
       .optional(),
   })

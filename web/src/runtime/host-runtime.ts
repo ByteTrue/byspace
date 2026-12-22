@@ -2039,6 +2039,7 @@ export class HostRuntimeStore {
     endpoint: string;
     useTls?: boolean;
     password?: string;
+    invite?: string;
     label?: string;
   }): Promise<{ profile: HostProfile; serverId: string; hostname: string | null }> {
     const endpoint = normalizeHostPort(input.endpoint);
@@ -2046,6 +2047,7 @@ export class HostRuntimeStore {
     return this.probeAndUpsertConnection({
       label: input.label,
       password,
+      ...(input.invite !== undefined ? { invite: input.invite } : {}),
       connection: {
         id: `direct:${endpoint}`,
         type: "directTcp",

@@ -507,7 +507,18 @@ func (s *Server) finalizeHello(ctx context.Context, sink frameSink, hello helloE
 			s.mu.Unlock()
 		}
 	}
+	if hello.SessionPermissions != nil {
+		admission.permissions = intersectHostPermissions(admission.permissions, hello.SessionPermissions)
+	}
 	s.SetSinkPermissions(sink, admission.permissions)
+	if hello.Producer != nil && (hello.Routed || hello.HostLink) {
+		s.mu.Lock()
+		if s.sinkProducers == nil {
+			s.sinkProducers = make(map[frameSink]producerIdentity)
+		}
+		s.sinkProducers[sink] = producerIdentity{ServerID: hello.Producer.ServerID, SourceID: hello.Producer.SourceID}
+		s.mu.Unlock()
+	}
 
 	clientType := normalizeClientType(hello.ClientType)
 	accountID := admission.accountID
@@ -647,6 +658,11 @@ func (s *Server) buildServerInfoPayloadForSink(sink frameSink) map[string]any {
 			"networkTunnel":            true,
 			"routedNetworkTunnel":      true,
 			"tailscale":                true,
+			"mcpServer":                true,
+			"mcpServerOAuth":           true,
+			"workspaceScriptTunnels":   true,
+			"tunnelProviders":          true,
+			"daemonDiagnostics":        true,
 		},
 	}
 	if currentAccount != nil {

@@ -6967,9 +6967,14 @@ export class DaemonConnection {
     if (consumerMessage.type === "status") {
       const serverInfo = parseServerInfoStatusPayload(consumerMessage.payload);
       if (serverInfo) {
+        const pinnedServerId = this.resolvePinnedServerId();
+        if (pinnedServerId && serverInfo.serverId !== pinnedServerId) {
+          this.failDeviceAuthHandshake("Daemon serverId mismatch");
+          return;
+        }
         this.lastServerInfoMessage = serverInfo;
-        if (this.config.invite) {
-          // A one-time invite token is consumed on admission; reconnects must not replay it.
+        if (this.config.invite && serverInfo.currentAccount) {
+          // A one-time invite token is consumed once admission proves it was redeemed.
           this.config = { ...this.config, invite: undefined };
         }
         if (this.connectionState.status === "connecting") {
