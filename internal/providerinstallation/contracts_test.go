@@ -53,13 +53,17 @@ func TestCodexStandaloneUpdaterUsesInstallationHome(t *testing.T) {
 	}
 	launch.Command = executable
 	launch.Env = append(launch.Env, "CODEX_HOME=other-account", "INSTALLATION_RECORD_HOME=1")
+	canonicalRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	service := providerinstallation.New(providerinstallation.Options{Resolve: func(string) (providerinstallation.Launch, error) { return launch, nil }})
 	defer service.Close()
 	if _, err := service.Update("codex"); err != nil {
 		t.Fatal(err)
 	}
 	op := waitOperation(t, service, "codex", "succeeded")
-	if !strings.Contains(op.Output, "CODEX_HOME="+root+"\n") {
+	if !strings.Contains(op.Output, "CODEX_HOME="+canonicalRoot+"\n") {
 		t.Fatalf("updater home = %q", op.Output)
 	}
 }

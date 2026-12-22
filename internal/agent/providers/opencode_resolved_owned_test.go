@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/ByteTrue/byspace/internal/execres"
 )
 
 func TestOpenCodeResolvedPathDoesNotFallbackToAmbient(t *testing.T) {
@@ -131,5 +133,75 @@ func TestOpenCodeResolvedOwnedIdentityAcrossClients(t *testing.T) {
 				t.Fatal("serve prefix was altered")
 			}
 		})
+	}
+}
+
+// A PATH that omits the standard install directories must still produce one
+// pool identity for session creation, discovery, and history.
+func TestOpenCodeResolvedOwnedIdentityNormalizesPathAcrossClients(t *testing.T) {
+	cfg, log := nativeDispatchConfig(t, 2)
+	t.Setenv("OPENCODE_COMMAND", "")
+	t.Setenv("OPENCODE_SERVER_URL", "")
+	env := map[string]any{}
+	for _, entry := range cfg.Env {
+		key, value, ok := strings.Cut(entry, "=")
+		if ok {
+			env[key] = value
+		}
+	}
+	barePath := t.TempDir()
+	env["PATH"] = barePath
+	command := append([]string(nil), cfg.ProviderConfig["command"].([]string)...)
+	cfg.Provider = "opencode"
+	cfg.CommandOverride = ""
+	cfg.Env = nil
+	cfg.ProviderConfig = map[string]any{"extends": "opencode", "command": command, "env": env}
+	t.Cleanup(ShutdownOpenCodePool)
+	session, err := StartProviderSession(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	_, executable, argv, err := ResolveProviderLaunch(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved := ProviderEnvironment(os.Environ(), cfg.ProviderConfig)
+	if got := providerEnvironmentValue(resolved, "PATH"); got != barePath {
+		t.Fatalf("fixture PATH = %q, want %q", got, barePath)
+	}
+	catalog := ProbeOpenCodeCatalog(t.Context(), cfg.HomeDir, executable, argv[1:], cfg.Cwd, resolved)
+	if catalog.Error != "" || len(catalog.Models) != 1 || catalog.Models[0].ID != "fixture/native" {
+		t.Fatalf("native discovery failed: %s", catalog.Error)
+	}
+	listed, err := ListOpenCodeSessions(t.Context(), cfg, executable, cfg.Cwd, 10, argv[1:]...)
+	if err != nil || len(listed) != 1 || listed[0].ProviderHandleID != "session-1" {
+		t.Fatalf("native history failed: %v", err)
+	}
+	calls := readNativeLaunches(t, log)
+	if len(calls) != 2 || !reflect.DeepEqual(calls[0], []string{"--version"}) {
+		t.Fatalf("clients did not share one server: %v", calls)
+	}
+	if len(calls[1]) < 2 || calls[1][0] != "serve" || calls[1][1] != "--hostname" {
+		t.Fatalf("unexpected serve launch: %v", calls[1])
+	}
+	normalized := openCodePoolEnv(resolved)
+	pooledPath := ""
+	for key, value := range normalized {
+		if strings.EqualFold(key, "PATH") {
+			pooledPath = value
+		}
+	}
+	entries := map[string]bool{}
+	for _, entry := range strings.Split(pooledPath, string(os.PathListSeparator)) {
+		entries[entry] = true
+	}
+	if !entries[barePath] {
+		t.Fatalf("configured PATH entry %q was dropped from %q", barePath, pooledPath)
+	}
+	for _, dir := range execres.StandardDirs() {
+		if !entries[dir] {
+			t.Fatalf("standard directory %q missing from PATH %q", dir, pooledPath)
+		}
 	}
 }

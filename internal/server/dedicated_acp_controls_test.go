@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,12 +9,13 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ByteTrue/byspace/internal/providercommand"
 )
 
 // Validate the complete launch before constructing a server or saving any provider config.
-func dedicatedACPServer(t *testing.T, provider, scenario string) *Server {
+func dedicatedACPServer(t *testing.T, provider, scenario string, env map[string]string) *Server {
 	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -70,7 +72,15 @@ func dedicatedACPServer(t *testing.T, provider, scenario string) *Server {
 	for _, id := range []string{"claude", "codex", "opencode", "pi", "mock"} {
 		configured[id] = map[string]any{"enabled": false}
 	}
-	configured[provider] = map[string]any{"extends": "acp", "command": command}
+	entry := map[string]any{"extends": "acp", "command": command}
+	if len(env) > 0 {
+		values := make(map[string]any, len(env))
+		for key, value := range env {
+			values[key] = value
+		}
+		entry["env"] = values
+	}
+	configured[provider] = entry
 	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": configured}); err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +92,14 @@ func dedicatedACPServer(t *testing.T, provider, scenario string) *Server {
 }
 
 func TestDedicatedCursorFeatureAcknowledgement(t *testing.T) {
-	srv := dedicatedACPServer(t, "cursor", "reject")
+	syncDir := t.TempDir()
+	prompted := filepath.Join(syncDir, "prompted")
+	release := filepath.Join(syncDir, "release")
+	srv := dedicatedACPServer(t, "cursor", "reject", map[string]string{
+		"BYSPACE_ACP_FIXTURE_PROMPTED":       prompted,
+		"BYSPACE_ACP_FIXTURE_PROMPT_RELEASE": release,
+	})
+	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0600) })
 	rec := createTestAgent(t, srv, map[string]any{"config": map[string]any{"provider": "cursor", "cwd": t.TempDir(), "model": "standard"}})
 	mp, err := srv.startOrGetPiAgent(rec)
 	if err != nil {
@@ -100,6 +117,10 @@ func TestDedicatedCursorFeatureAcknowledgement(t *testing.T) {
 	if err := mp.session.Prompt(t.Context(), "Report native settings", nil); err != nil {
 		t.Fatal(err)
 	}
+	waitForCondition(t, 5*time.Second, func() bool {
+		_, err := os.Stat(prompted)
+		return err == nil
+	}, "controlled ACP prompt to enter its active turn")
 	observer := attachTestBroadcastClient(t, srv)
 	response := setFast("off")
 	if response["accepted"] != false || !strings.Contains(response["error"].(string), "Fast is temporarily unavailable") {
@@ -119,11 +140,19 @@ func TestDedicatedCursorFeatureAcknowledgement(t *testing.T) {
 	if len(features) != 1 || features[0].ID != "fast" || features[0].DefaultValue != "on" {
 		t.Fatalf("rejected Fast changed native features: %+v", features)
 	}
+	if err := os.WriteFile(release, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := mp.session.WaitForFinish(ctx); err != nil {
+		t.Fatalf("controlled ACP prompt did not finish: %v", err)
+	}
 	assertNoNativeControlBroadcasts(t, observer)
 }
 
 func TestDedicatedProfileFeaturesExpandHome(t *testing.T) {
-	srv := dedicatedACPServer(t, "copilot", "success")
+	srv := dedicatedACPServer(t, "copilot", "success", nil)
 	sink := &recordingSink{}
 	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{
 		"type": "list_provider_features_request", "requestId": "profile-home", "provider": "copilot",

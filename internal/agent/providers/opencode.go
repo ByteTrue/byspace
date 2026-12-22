@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/execres"
 )
 
 // OpenCodeSession hosts an OpenCode agent via its HTTP/SSE server (`opencode serve`)
@@ -1484,6 +1485,9 @@ func openCodePoolEnv(env []string) map[string]string {
 	if env == nil {
 		return nil
 	}
+	// Every client that can attach to the shared server must derive the same
+	// PATH, whether it came through session startup or catalog/history probing.
+	env = execres.AppendStandardDirs(env)
 	out := make(map[string]string, len(env))
 	for _, entry := range env {
 		key, value, ok := strings.Cut(entry, "=")

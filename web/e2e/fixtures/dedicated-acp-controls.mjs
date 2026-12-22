@@ -1,3 +1,4 @@
+import { existsSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 // Payload shapes follow pinned a657c855's dedicated ACP adapters. No provider CLI or auth.
@@ -116,6 +117,34 @@ function stateReply() {
   return `Selected ${provider}/${model}; agent ${customAgent || "default"}; fast ${fast}; mode ${mode}; allow ${allowAll}; thinking ${provider === "kimi" && model === "reasoner" ? thinking : "none"}`;
 }
 
+function respondToPrompt(id) {
+  const promptedMarker = process.env.BYSPACE_ACP_FIXTURE_PROMPTED;
+  if (promptedMarker) writeFileSync(promptedMarker, "");
+  const finishPrompt = () => {
+    send({
+      method: "session/update",
+      params: {
+        sessionId,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: stateReply() },
+        },
+      },
+    });
+    send({ id, result: { stopReason: "end_turn" } });
+  };
+  const release = process.env.BYSPACE_ACP_FIXTURE_PROMPT_RELEASE;
+  if (!release) {
+    finishPrompt();
+    return;
+  }
+  const waitForRelease = () => {
+    if (existsSync(release)) finishPrompt();
+    else setTimeout(waitForRelease, 10);
+  };
+  waitForRelease();
+}
+
 function handle({ id, method, params }) {
   const respond = (result) => send({ id, result });
   const reject = (message, code = -32602) => send({ id, error: { code, message } });
@@ -173,17 +202,7 @@ function handle({ id, method, params }) {
       break;
     case "session/prompt":
       prompted = true;
-      send({
-        method: "session/update",
-        params: {
-          sessionId,
-          update: {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: stateReply() },
-          },
-        },
-      });
-      respond({ stopReason: "end_turn" });
+      respondToPrompt(id);
       break;
     default:
       if (id !== undefined) respond({});

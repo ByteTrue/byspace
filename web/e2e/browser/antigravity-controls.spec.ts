@@ -1,4 +1,4 @@
-import { accessSync, constants, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   agentProfileRow,
@@ -21,6 +21,7 @@ import { getServerId } from "../support/helpers/server-id";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
 import { clickNewChat, gotoWorkspace } from "../support/helpers/launcher";
 import { choosePermissionAction, waitForPermissionPrompt } from "../support/helpers/permissions";
+import { checkedNodeFixtureCommand } from "../support/helpers/fixture-command";
 import { seedWorkspace } from "../support/helpers/seed-connection";
 import {
   expectWorkspaceAgentConfiguration,
@@ -33,23 +34,12 @@ import {
 test.describe.configure({ timeout: 180_000 });
 
 function fixtureCommand(scenario: string): string[] {
-  const command = [
+  return checkedNodeFixtureCommand(
     process.execPath,
     path.resolve(import.meta.dirname, "../fixtures/antigravity-controls.mjs"),
     scenario,
     "acp",
-  ];
-  expect(command.length).toBeGreaterThanOrEqual(2);
-  for (const argument of command) {
-    expect(argument.trim().length).toBeGreaterThan(0);
-    expect(argument).not.toContain("\0");
-  }
-  for (const file of command.slice(0, 2)) {
-    expect(path.isAbsolute(file)).toBe(true);
-    expect(statSync(file).isFile()).toBe(true);
-    accessSync(file, constants.R_OK | constants.X_OK);
-  }
-  return command;
+  );
 }
 
 // Validate before even constructing worker config, not just before Add Provider saves it.
