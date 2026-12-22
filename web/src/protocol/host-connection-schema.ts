@@ -7,5 +7,17 @@ export const DirectTcpHostConnectionSchema = z.object({
   useTls: z.boolean().optional().default(false),
 });
 
+export const DirectSocketHostConnectionSchema = z.object({
+  id: z.string(),
+  type: z.literal("directSocket"),
+  path: z.string(),
+});
+
+export const DirectPipeHostConnectionSchema = z.object({
+  id: z.string(),
+  type: z.literal("directPipe"),
+  path: z.string(),
+});
+
 export type DirectTcpHostConnection = z.input<typeof DirectTcpHostConnectionSchema>;
 export type NormalizedDirectTcpHostConnection = z.output<typeof DirectTcpHostConnectionSchema>;

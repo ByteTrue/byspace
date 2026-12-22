@@ -389,8 +389,10 @@ type Server struct {
 	// clientSubscriptions maps observing sockets to their daemon.clients.changed subscription.
 	clientSubscriptions map[frameSink]daemonClientsSubscription
 	// sinkTransports and sinkRemoteIPs describe how an admitted socket reached the daemon.
-	sinkTransports    map[frameSink]string
-	sinkRemoteIPs     map[frameSink]string
+	sinkTransports map[frameSink]string
+	sinkRemoteIPs  map[frameSink]string
+	// ownerSinks marks sockets accepted by the OS-authenticated owner IPC listener.
+	ownerSinks        map[frameSink]bool
 	agentCredentialMu sync.Mutex
 	agentCredentials  *agentCredentialStore
 	// relayAuthPending_ marks relay connections that have not yet proven a password inside the
@@ -523,8 +525,7 @@ func New(opts Options) (*Server, error) {
 		ui = webui.NewHandler("")
 	}
 	if ui != nil {
-		localToken := EnsureCLICredential(homeDir)
-		ui = ui.WithConnectionHint("BySpace").WithLocalCredential(localToken)
+		ui = ui.WithConnectionHint("BySpace").WithServerID(serverID)
 	}
 
 	st := store.New(homeDir)
@@ -555,11 +556,6 @@ func New(opts Options) (*Server, error) {
 		}
 		_ = st.EnsureHomeWorkspaceAt(serverID, homeCwd)
 	}
-	// The CLI's own credential, created here so the first command on a protected home finds it.
-	// Written on every start rather than only when a password exists: setting one later must not
-	// leave the CLI locked out until the daemon restarts.
-	_ = EnsureCLICredential(homeDir)
-
 	srv := &Server{
 		providerCatalogs:      make(map[string]*providerCatalog),
 		controlRequests:       make(chan ControlRequest, 1),
@@ -603,6 +599,7 @@ func New(opts Options) (*Server, error) {
 		clientSubscriptions:   make(map[frameSink]daemonClientsSubscription),
 		sinkTransports:        make(map[frameSink]string),
 		sinkRemoteIPs:         make(map[frameSink]string),
+		ownerSinks:            make(map[frameSink]bool),
 		timelineViews:         make(map[frameSink]map[string]bool),
 		connectionPresence:    make(map[frameSink]attention.ConnectionPresence),
 		directorySyncSinks:    make(map[frameSink]bool),
@@ -810,34 +807,28 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// connection, and a relay/tunnel extends that; an operator who sets a password expects it
 	// to be enforced.
 	if path := r.URL.Path; path != "/ws" && !ShouldBypassBearerAuth(r.Method, path) {
-		// Enforcement is triggered by a password alone. The CLI credential is an alternative way to
-		// present that authority, not a second reason to demand one: treating its mere presence as
-		// "auth is on" would 401 the browser app on every password-less home, because only the
-		// CLI can read the file.
-		if s.daemonPasswordHash() != "" {
+		// Enforcement is triggered by a password alone. Owner IPC connections are authenticated by
+		// the OS (socket ownership / pipe DACL), so they bypass the HTTP bearer check.
+		if s.daemonPasswordHash() != "" && !IsOwnerRequest(r) {
 			token, ok := requestBearerToken(r)
-			_, agentCredential := s.agentIDForCredential(token)
 			if !ok {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusUnauthorized)
 				_, _ = w.Write([]byte(`{"error":"Unauthorized"}`))
 				return
 			}
-			authorized := s.cliCredentialAccepted(s.homeDir, token) || (path == "/ws" && agentCredential)
-			if !authorized {
-				verification := s.verifyDaemonPassword(token)
-				if verification.Throttled {
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(http.StatusTooManyRequests)
-					_, _ = w.Write([]byte(`{"error":"Too many authentication attempts"}`))
-					return
-				}
-				if !verification.OK {
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(http.StatusUnauthorized)
-					_, _ = w.Write([]byte(`{"error":"Unauthorized"}`))
-					return
-				}
+			verification := s.verifyDaemonPassword(token)
+			if verification.Throttled {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = w.Write([]byte(`{"error":"Too many authentication attempts"}`))
+				return
+			}
+			if !verification.OK {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"Unauthorized"}`))
+				return
 			}
 		}
 	}
@@ -878,6 +869,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"listen":               r.Host,
 			"passwordConfigured":   passwordStatus.Configured,
 			"passwordManagedByEnv": passwordStatus.ManagedByEnv,
+			"localCredentialAuth":  IsOwnerRequest(r),
+			"features": map[string]any{
+				"webPush":                  s.vapidKeys.PublicKey != "",
+				"connectedClients":         true,
+				"daemonPasswordManagement": s.passwords != nil,
+			},
 		})
 		return
 	}
@@ -920,15 +917,20 @@ func (s *Server) handleDirectWS(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(64 * 1024 * 1024)
 
 	sink := &wsSink{ws: ws}
-	remoteIP := ""
-	if host, _, splitErr := net.SplitHostPort(r.RemoteAddr); splitErr == nil {
-		remoteIP = host
+	if IsOwnerRequest(r) {
+		s.markOwnerSink(sink)
+		s.setSinkTransport(sink, "local_ipc", "")
+	} else {
+		remoteIP := ""
+		if host, _, splitErr := net.SplitHostPort(r.RemoteAddr); splitErr == nil {
+			remoteIP = host
+		}
+		transport := "direct"
+		if IsLoopbackHost(remoteIP) {
+			transport = "local"
+		}
+		s.setSinkTransport(sink, transport, remoteIP)
 	}
-	transport := "direct"
-	if IsLoopbackHost(remoteIP) {
-		transport = "local"
-	}
-	s.setSinkTransport(sink, transport, remoteIP)
 	s.serveSessionOnSink(r.Context(), sink, func(ctx context.Context) (e2ee.Frame, error) {
 		msgType, data, err := ws.Read(ctx)
 		if err != nil {
@@ -1212,6 +1214,7 @@ func (s *Server) serveSessionOnSinkGreeted(
 		delete(s.clientSubscriptions, sink)
 		delete(s.sinkTransports, sink)
 		delete(s.sinkRemoteIPs, sink)
+		delete(s.ownerSinks, sink)
 		s.mu.Unlock()
 		s.relayAuthForget(sink)
 		s.notifyConnectedClientsChanged()

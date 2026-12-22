@@ -174,6 +174,20 @@ export async function buildConnectionConfig(
       ...(options?.password ? { password: options.password } : {}),
     };
   }
+  if (connection.type === "directSocket") {
+    return {
+      ...base,
+      url: `ws+unix://${connection.path}:/ws`,
+      ...(options?.password ? { password: options.password } : {}),
+    };
+  }
+  if (connection.type === "directPipe") {
+    return {
+      ...base,
+      url: "ws://localhost/ws",
+      ...(options?.password ? { password: options.password } : {}),
+    };
+  }
 
   if (!serverId) {
     throw new Error("serverId is required to probe a relay connection");

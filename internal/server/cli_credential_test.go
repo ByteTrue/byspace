@@ -1,124 +1,16 @@
 package server
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/coder/websocket"
 
 	"github.com/ByteTrue/byspace/internal/webui"
 	"golang.org/x/crypto/bcrypt"
 )
-
-// A home with a password must let its own CLI in without the password.
-//
-// Every command that opens a websocket — `project list`, `schedule list`, `run`, `pair` — failed
-// with 401 on a protected home, because the CLI had no way to present the password: it is a bcrypt
-// hash on disk, and `BYSPACE_PASSWORD` is not something a user has. Commands that only read files
-// (`ls`) worked, which made the failure look random.
-func TestCLICredentialAuthorizesAProtectedDaemon(t *testing.T) {
-	homeDir := t.TempDir()
-	srv := newTestServer(t, homeDir)
-	setDaemonPassword(t, srv, "hunter2")
-
-	credential := EnsureCLICredential(homeDir)
-	if credential == "" {
-		t.Fatal("startup should create the CLI credential")
-	}
-
-	// The CLI presents it as a bearer on the upgrade.
-	recorder := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/status", nil)
-	req.Header.Set("Authorization", "Bearer "+credential)
-	srv.ServeHTTP(recorder, req)
-	if recorder.Code == http.StatusUnauthorized {
-		t.Fatal("the CLI credential was rejected on a protected daemon")
-	}
-
-	// The password itself still works.
-	recorder = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/api/status", nil)
-	req.Header.Set("Authorization", "Bearer hunter2")
-	srv.ServeHTTP(recorder, req)
-	if recorder.Code == http.StatusUnauthorized {
-		t.Fatal("the password was rejected")
-	}
-
-	// Anything else is denied: the credential must not widen access.
-	recorder = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/api/status", nil)
-	req.Header.Set("Authorization", "Bearer not-the-credential")
-	srv.ServeHTTP(recorder, req)
-	if recorder.Code != http.StatusUnauthorized {
-		t.Fatalf("a wrong bearer got %d, want 401", recorder.Code)
-	}
-}
-
-// The local CLI credential is accepted in hello auth as a localCredential.
-func TestCLICredentialAcceptedInHello(t *testing.T) {
-	homeDir := t.TempDir()
-	srv := newIsolatedTestServer(t, homeDir)
-	setDaemonPassword(t, srv, "hunter2")
-	credential := EnsureCLICredential(homeDir)
-	ts := httptest.NewServer(srv)
-	defer ts.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ws.CloseNow()
-	hello := `{"type":"hello","clientId":"cli_local","clientType":"cli","protocolVersion":1,"auth":{"kind":"localCredential","token":"` + credential + `"}}`
-	if err := ws.Write(ctx, websocket.MessageText, []byte(hello)); err != nil {
-		t.Fatal(err)
-	}
-	readUntilSessionType(t, ctx, ws, "status", "server_info")
-}
-
-// A home without a password stays open to the browser app.
-//
-// The CLI credential exists on every home, and only the CLI can read it. Treating its presence as
-// "auth is on" would 401 the app on every unprotected daemon.
-func TestCLICredentialDoesNotGateAPasswordlessDaemon(t *testing.T) {
-	homeDir := t.TempDir()
-	srv := newTestServer(t, homeDir)
-	if EnsureCLICredential(homeDir) == "" {
-		t.Fatal("startup should create the CLI credential")
-	}
-
-	recorder := httptest.NewRecorder()
-	srv.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/status", nil))
-	if recorder.Code == http.StatusUnauthorized {
-		t.Fatal("a passwordless daemon must not require the CLI credential")
-	}
-}
-
-// Rotating the password must not lock the CLI out.
-func TestCLICredentialSurvivesAPasswordChange(t *testing.T) {
-	homeDir := t.TempDir()
-	srv := newTestServer(t, homeDir)
-	setDaemonPassword(t, srv, "first")
-	credential := EnsureCLICredential(homeDir)
-
-	setDaemonPassword(t, srv, "second")
-
-	recorder := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/status", nil)
-	req.Header.Set("Authorization", "Bearer "+credential)
-	srv.ServeHTTP(recorder, req)
-	if recorder.Code == http.StatusUnauthorized {
-		t.Fatal("the CLI credential stopped working after a password change")
-	}
-}
 
 func newTestServer(t *testing.T, homeDir string) *Server {
 	t.Helper()
@@ -139,12 +31,6 @@ func newIsolatedTestServer(t *testing.T, homeDir string) *Server {
 }
 
 // setDaemonPassword stores the daemon password a test has to authenticate against.
-//
-// The hash is generated at bcrypt's minimum cost rather than through HashDaemonPassword. Verification
-// reads the cost from the stored hash, so a production-strength hash puts a deliberate quarter second
-// of key derivation inside every request these tests make — and past their deadlines once the race
-// detector is on and the runner is busy. What HashDaemonPassword produces is covered by its own unit
-// tests in the store package; these tests are about the auth path, not about the work factor.
 func setDaemonPasswordHashForTest(t *testing.T, srv *Server, hash string) {
 	t.Helper()
 	if err := srv.Store().SetDaemonPasswordHash(hash); err != nil {
@@ -164,34 +50,10 @@ func setDaemonPassword(t *testing.T, srv *Server, plaintext string) {
 	setDaemonPasswordHashForTest(t, srv, string(hash))
 }
 
-// The credential file is readable only by its owner.
-//
-// Unix only: Windows has no POSIX mode bits, and the file lands with whatever the inherited ACL
-// grants. That is inherent to the platform rather than a gap this file can close — a Windows home
-// is protected by the user profile ACL, not by 0600.
-func TestCLICredentialFileMode(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows has no POSIX file modes")
-	}
-	homeDir := t.TempDir()
-	if EnsureCLICredential(homeDir) == "" {
-		t.Fatal("expected a credential")
-	}
-	info, err := os.Stat(filepath.Join(homeDir, CLICredentialFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
-		t.Fatalf("credential mode = %o, want 600", perm)
-	}
-}
-
 // The bundled web UI must load on a password-protected daemon.
 //
-// The reference implementation mounts it before the bearer middleware for exactly this reason: a
-// browser opened at http://127.0.0.1:6777 has nowhere to get a password, so gating the shell meant
-// the page answered `{"error":"Unauthorized"}` instead of the app. Only the API and the socket stay
-// protected, and the static handler refuses those paths itself.
+// Static app files load without the daemon password while every API and WebSocket call behind
+// them stays protected. The browser then authenticates through the host refusal password prompt.
 func TestWebUIIsServedBeforeAuth(t *testing.T) {
 	webDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(webDir, "index.html"), []byte("<!doctype html><title>app</title>"), 0o600); err != nil {
@@ -229,42 +91,31 @@ func TestWebUIIsServedBeforeAuth(t *testing.T) {
 	}
 }
 
-func TestWebUILoopbackAutoInjectsCLICredentialOnlyForDirectLoopback(t *testing.T) {
-	homeDir := t.TempDir()
+func TestWebUIInjectsServerHintWithoutAnyCredential(t *testing.T) {
 	webDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(webDir, "index.html"), []byte("<!doctype html><head><title>app</title></head><body>ok</body>"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(Options{HomeDir: homeDir, Version: "test", WebUI: webui.NewFSHandler(os.DirFS(webDir))})
+	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test", WebUI: webui.NewFSHandler(os.DirFS(webDir))})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
-	credential := EnsureCLICredential(homeDir)
+	setDaemonPassword(t, srv, "hunter2")
 
-	// Direct loopback request gets the local CLI credential injected for zero-prompt Local Web login.
-	loopbackReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:6777/", nil)
-	loopbackReq.RemoteAddr = "127.0.0.1:54321"
-	loopbackReq.Host = "127.0.0.1:6777"
-	loopbackRec := httptest.NewRecorder()
-	srv.ServeHTTP(loopbackRec, loopbackReq)
-	if loopbackRec.Code != http.StatusOK {
-		t.Fatalf("loopback GET / = %d, want 200", loopbackRec.Code)
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:6777/", nil)
+	req.RemoteAddr = "127.0.0.1:54321"
+	req.Host = "127.0.0.1:6777"
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET / = %d, want 200", rec.Code)
 	}
-	if !strings.Contains(loopbackRec.Body.String(), `"password":"`+credential+`"`) {
-		t.Fatalf("loopback index.html missing injected CLI credential: %s", loopbackRec.Body.String())
+	body := rec.Body.String()
+	if !strings.Contains(body, `"serverId":"`+srv.ServerID()+`"`) {
+		t.Fatalf("index.html missing server id hint: %s", body)
 	}
-
-	// Non-loopback LAN request must never receive the local CLI credential.
-	lanReq := httptest.NewRequest(http.MethodGet, "http://192.168.1.50:6777/", nil)
-	lanReq.RemoteAddr = "192.168.1.99:54321"
-	lanReq.Host = "192.168.1.50:6777"
-	lanRec := httptest.NewRecorder()
-	srv.ServeHTTP(lanRec, lanReq)
-	if lanRec.Code != http.StatusOK {
-		t.Fatalf("LAN GET / = %d, want 200", lanRec.Code)
-	}
-	if strings.Contains(lanRec.Body.String(), credential) {
-		t.Fatalf("LAN index.html leaked CLI credential: %s", lanRec.Body.String())
+	if strings.Contains(body, `"password"`) || strings.Contains(body, "hunter2") {
+		t.Fatalf("Local Web hint must not carry any password or credential: %s", body)
 	}
 }

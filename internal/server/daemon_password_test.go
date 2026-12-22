@@ -224,6 +224,8 @@ func TestDaemonPasswordStoreValidationAndErrors(t *testing.T) {
 		wantCode string
 	}{
 		{"empty", "", daemonPasswordErrInvalidPassword},
+		{"blank spaces", "        ", daemonPasswordErrInvalidPassword},
+		{"short password", "short", daemonPasswordErrInvalidPassword},
 		{"73 ascii bytes", strings.Repeat("a", 73), daemonPasswordErrInvalidPassword},
 		{"19 emoji bytes 76", strings.Repeat("🔐", 19), daemonPasswordErrInvalidPassword},
 	}
@@ -320,7 +322,7 @@ func TestDaemonPasswordRPCLifecycleAndEviction(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	t.Cleanup(cancel)
 	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
-	credential := EnsureCLICredential(srv.HomeDir())
+	owner := newOwnerTestServer(t, srv)
 
 	dial := func(clientID, clientType string, auth map[string]any) (*websocket.Conn, map[string]any) {
 		t.Helper()
@@ -343,7 +345,7 @@ func TestDaemonPasswordRPCLifecycleAndEviction(t *testing.T) {
 		return ws, readUntilSessionType(t, ctx, ws, "status", "server_info")
 	}
 
-	localWS, localInfo := dial("local-cli", "cli", map[string]any{"kind": "localCredential", "token": credential})
+	localWS, localInfo := owner.dialAndReadHello(t, ctx, nil)
 	if localInfo["passwordConfigured"] != false || localInfo["localCredentialAuth"] != true {
 		t.Fatalf("initial server_info = %+v", localInfo)
 	}
@@ -351,6 +353,8 @@ func TestDaemonPasswordRPCLifecycleAndEviction(t *testing.T) {
 	if features["connectedClients"] != true || features["daemonPasswordManagement"] != true {
 		t.Fatalf("features = %+v", features)
 	}
+	localReader := startSessionFrameReader(t, localWS)
+	localReader.latest = localInfo
 
 	remoteB, remoteInfo := dial("remote-b", "browser", nil)
 	if remoteInfo["localCredentialAuth"] != false {
@@ -362,7 +366,6 @@ func TestDaemonPasswordRPCLifecycleAndEviction(t *testing.T) {
 		remoteClose <- int(websocket.CloseStatus(err))
 	}()
 
-	var latestServerInfo map[string]any
 	requestPassword := func(ws *websocket.Conn, requestID string, password any, current string) map[string]any {
 		t.Helper()
 		message := map[string]any{
@@ -372,6 +375,9 @@ func TestDaemonPasswordRPCLifecycleAndEviction(t *testing.T) {
 			message["currentPassword"] = current
 		}
 		sendSessionFrame(t, ctx, ws, message)
+		if ws == localWS {
+			return localReader.waitRequest(t, ctx, requestID)
+		}
 		for {
 			_, data, err := ws.Read(ctx)
 			if err != nil {
@@ -388,7 +394,6 @@ func TestDaemonPasswordRPCLifecycleAndEviction(t *testing.T) {
 				continue
 			}
 			if envelope.Message.Type == "status" && envelope.Message.Payload["status"] == "server_info" {
-				latestServerInfo = envelope.Message.Payload
 				continue
 			}
 			if envelope.Message.Type == "rpc_error" && envelope.Message.Payload["requestId"] == requestID {
@@ -414,8 +419,12 @@ func TestDaemonPasswordRPCLifecycleAndEviction(t *testing.T) {
 		t.Fatal("remote session was not evicted")
 	}
 	// The local session stays connected and receives updated server_info.
-	if latestServerInfo == nil || latestServerInfo["passwordConfigured"] != true || latestServerInfo["passwordManagedByEnv"] != false {
-		t.Fatalf("updated server_info = %+v", latestServerInfo)
+	deadline := time.Now().Add(3 * time.Second)
+	for (localReader.latest == nil || localReader.latest["passwordConfigured"] != true) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if localReader.latest == nil || localReader.latest["passwordConfigured"] != true || localReader.latest["passwordManagedByEnv"] != false {
+		t.Fatalf("updated server_info = %+v", localReader.latest)
 	}
 	if got := srv.Store().DaemonPasswordHash(); got == "" {
 		t.Fatal("password hash was not persisted")
@@ -497,20 +506,8 @@ func TestDaemonPasswordEnvManagedAndOldConfigPatchIgnored(t *testing.T) {
 	t.Cleanup(ts.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
-	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
-	credential := EnsureCLICredential(srv.HomeDir())
-
-	ws, _, err := websocket.Dial(ctx, wsURL, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ws.CloseNow()
-	raw, _ := json.Marshal(map[string]any{
-		"type": "hello", "clientId": "env-local", "clientType": "cli", "protocolVersion": 1,
-		"auth": map[string]any{"kind": "localCredential", "token": credential},
-	})
-	_ = ws.Write(ctx, websocket.MessageText, raw)
-	info := readUntilSessionType(t, ctx, ws, "status", "server_info")
+	owner := newOwnerTestServer(t, srv)
+	ws, info := owner.dialAndReadHello(t, ctx, nil)
 	if info["passwordConfigured"] != true || info["passwordManagedByEnv"] != true {
 		t.Fatalf("env server_info = %+v", info)
 	}
@@ -545,7 +542,7 @@ func TestDaemonPasswordReloadFromDiskEvictsRemoteSessions(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
 	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
-	credential := EnsureCLICredential(srv.HomeDir())
+	owner := newOwnerTestServer(t, srv)
 
 	dial := func(clientID string, auth map[string]any) *websocket.Conn {
 		ws, _, err := websocket.Dial(ctx, wsURL, nil)
@@ -562,7 +559,9 @@ func TestDaemonPasswordReloadFromDiskEvictsRemoteSessions(t *testing.T) {
 		readUntilSessionType(t, ctx, ws, "status", "server_info")
 		return ws
 	}
-	localWS := dial("local-reload", map[string]any{"kind": "localCredential", "token": credential})
+	localWS, _ := owner.dialAndReadHello(t, ctx, map[string]any{
+		"type": "hello", "clientId": "local-reload", "clientType": "browser", "protocolVersion": 1,
+	})
 	remoteWS := dial("remote-reload", nil)
 	remoteClose := make(chan int, 1)
 	go func() {
@@ -708,7 +707,7 @@ func TestConnectedClientsListObservationAndCurrentSession(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
 	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
-	credential := EnsureCLICredential(srv.HomeDir())
+	owner := newOwnerTestServer(t, srv)
 
 	dial := func(clientID, clientType string, auth map[string]any) *websocket.Conn {
 		ws, _, err := websocket.Dial(ctx, wsURL, nil)
@@ -728,7 +727,7 @@ func TestConnectedClientsListObservationAndCurrentSession(t *testing.T) {
 		readUntilSessionType(t, ctx, ws, "status", "server_info")
 		return ws
 	}
-	ownerWS := dial("owner-cli", "cli", map[string]any{"kind": "localCredential", "token": credential})
+	ownerWS, _ := owner.dialAndReadHello(t, ctx, nil)
 
 	sendSessionFrame(t, ctx, ownerWS, map[string]any{
 		"type": "daemon.clients.list.request", "requestId": "clients_1", "observe": true,
@@ -743,7 +742,7 @@ func TestConnectedClientsListObservationAndCurrentSession(t *testing.T) {
 	}
 	firstSession := sessions[0].(map[string]any)
 	if firstSession["isCurrentSession"] != true || firstSession["clientType"] != "cli" ||
-		firstSession["authMethod"] != "local_credential" || firstSession["transport"] != "local" {
+		firstSession["authMethod"] != "local_credential" || firstSession["transport"] != "local_ipc" {
 		t.Fatalf("initial session = %+v", firstSession)
 	}
 
@@ -791,5 +790,84 @@ func TestConnectedClientsListObservationAndCurrentSession(t *testing.T) {
 	afterSessions, _ := afterClose["sessions"].([]any)
 	if len(afterSessions) != 1 {
 		t.Fatalf("sessions after disconnect = %+v", afterClose["sessions"])
+	}
+}
+
+type sessionFrameReader struct {
+	frames chan map[string]any
+	errs   chan error
+	latest map[string]any
+}
+
+func startSessionFrameReader(t *testing.T, ws *websocket.Conn) *sessionFrameReader {
+	t.Helper()
+	reader := &sessionFrameReader{
+		frames: make(chan map[string]any, 128),
+		errs:   make(chan error, 1),
+	}
+	go func() {
+		for {
+			_, data, err := ws.Read(context.Background())
+			if err != nil {
+				reader.errs <- err
+				return
+			}
+			var envelope struct {
+				Type    string `json:"type"`
+				Message struct {
+					Type    string         `json:"type"`
+					Payload map[string]any `json:"payload"`
+				} `json:"message"`
+			}
+			if json.Unmarshal(data, &envelope) != nil || envelope.Type != "session" {
+				continue
+			}
+			payload := envelope.Message.Payload
+			if envelope.Message.Type == "status" && payload["status"] == "server_info" {
+				reader.latest = payload
+			}
+			reader.frames <- map[string]any{"type": envelope.Message.Type, "payload": payload}
+		}
+	}()
+	return reader
+}
+
+func (r *sessionFrameReader) waitRequest(t *testing.T, ctx context.Context, requestID string) map[string]any {
+	t.Helper()
+	for {
+		select {
+		case frame := <-r.frames:
+			payload, _ := frame["payload"].(map[string]any)
+			if payload["requestId"] != requestID {
+				continue
+			}
+			switch frame["type"] {
+			case "rpc_error", "daemon.auth.password.set.response":
+				return payload
+			}
+		case err := <-r.errs:
+			t.Fatalf("session reader ended: %v", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+}
+
+func TestDaemonPasswordRPCRequiresPasswordFieldAndReportsThrottle(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	setDaemonPassword(t, srv, "existing-password-123")
+	owner := newOwnerTestServer(t, srv)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ws, _ := owner.dialAndReadHello(t, ctx, nil)
+	sendSessionFrame(t, ctx, ws, map[string]any{
+		"type": "daemon.auth.password.set.request", "requestId": "missing_key",
+	})
+	rejected := readUntilSessionType(t, ctx, ws, "rpc_error", "")
+	if rejected["code"] != daemonPasswordErrInvalidPassword {
+		t.Fatalf("missing password key = %+v", rejected)
+	}
+	if !VerifyDaemonPassword(srv.Store().DaemonPasswordHash(), "existing-password-123") {
+		t.Fatal("a request without a password field cleared the stored password")
 	}
 }

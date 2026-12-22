@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -26,7 +27,6 @@ import (
 	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/relay"
-	"github.com/ByteTrue/byspace/internal/server"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -1449,15 +1449,27 @@ type cliHelloAuth struct {
 func cliHelloMessage(clientID string) string {
 	var auth *cliHelloAuth
 	if credential := strings.TrimSpace(os.Getenv("BYSPACE_AGENT_CREDENTIAL")); credential != "" {
-		auth = &cliHelloAuth{Kind: "localCredential", Token: credential}
-	} else if homeDir := homeDirForConnectionID(); homeDir != "" {
-		if credential := server.LoadCLICredential(homeDir); credential != "" {
-			auth = &cliHelloAuth{Kind: "localCredential", Token: credential}
-		}
+		auth = &cliHelloAuth{Kind: "agentCredential", Token: credential}
+	} else if password := strings.TrimSpace(os.Getenv("BYSPACE_PASSWORD")); password != "" {
+		auth = &cliHelloAuth{Kind: "password", Password: password}
 	}
-	if auth == nil {
-		if password := strings.TrimSpace(os.Getenv("BYSPACE_PASSWORD")); password != "" {
-			auth = &cliHelloAuth{Kind: "password", Password: password}
+	clientInfo := map[string]any{"appKind": "cli"}
+	switch runtime.GOOS {
+	case "darwin":
+		clientInfo["platform"] = "macos"
+		clientInfo["osName"] = "macOS"
+	case "linux":
+		clientInfo["platform"] = "linux"
+		clientInfo["osName"] = "Linux"
+	case "windows":
+		clientInfo["platform"] = "windows"
+		clientInfo["osName"] = "Windows"
+	default:
+		clientInfo["platform"] = "unknown"
+	}
+	if hostname, err := os.Hostname(); err == nil {
+		if name := strings.TrimSuffix(strings.TrimSpace(hostname), ".local"); name != "" {
+			clientInfo["name"] = name
 		}
 	}
 	hello := map[string]any{
@@ -1465,6 +1477,7 @@ func cliHelloMessage(clientID string) string {
 		"clientId":        clientID,
 		"clientType":      "cli",
 		"protocolVersion": 1,
+		"clientInfo":      clientInfo,
 	}
 	if auth != nil {
 		hello["auth"] = auth

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/ByteTrue/byspace/internal/authz"
 )
@@ -209,10 +210,15 @@ func (s *Server) notifyConnectedClientsChanged() {
 		return
 	}
 	for sink, subscription := range observers {
-		_ = sendSessionMsg(context.Background(), sink, "daemon.clients.changed", map[string]any{
-			"subscriptionId": subscription.subscriptionID,
-			"sessions":       s.connectedClientSummaries(sink, subscription.includeInternal),
-		})
+		sink, subscription := sink, subscription
+		go func() {
+			sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = sendSessionMsg(sendCtx, sink, "daemon.clients.changed", map[string]any{
+				"subscriptionId": subscription.subscriptionID,
+				"sessions":       s.connectedClientSummaries(sink, subscription.includeInternal),
+			})
+		}()
 	}
 }
 
@@ -230,15 +236,25 @@ func (s *Server) handleDaemonClientsList(ctx context.Context, sink frameSink, ra
 	if req.Observe {
 		subscriptionID := newClientSubscriptionID()
 		s.mu.Lock()
-		if s.clientSubscriptions == nil {
-			s.clientSubscriptions = make(map[frameSink]daemonClientsSubscription)
-		}
-		s.clientSubscriptions[sink] = daemonClientsSubscription{
-			subscriptionID:  subscriptionID,
-			includeInternal: req.IncludeInternal,
+		if s.connections[sink] {
+			if s.clientSubscriptions == nil {
+				s.clientSubscriptions = make(map[frameSink]daemonClientsSubscription)
+			}
+			s.clientSubscriptions[sink] = daemonClientsSubscription{
+				subscriptionID:  subscriptionID,
+				includeInternal: req.IncludeInternal,
+			}
+		} else {
+			subscriptionID = ""
 		}
 		s.mu.Unlock()
-		payload["subscriptionId"] = subscriptionID
+		if subscriptionID != "" {
+			payload["subscriptionId"] = subscriptionID
+		}
+	} else {
+		s.mu.Lock()
+		delete(s.clientSubscriptions, sink)
+		s.mu.Unlock()
 	}
 	_ = sendSessionMsg(ctx, sink, "daemon.clients.list.response", payload)
 }
@@ -260,6 +276,15 @@ func (s *Server) handleDaemonAuthPasswordSet(ctx context.Context, sink frameSink
 	}
 	if err := json.Unmarshal(raw, &req); err != nil {
 		s.sendDaemonPasswordRPCError(ctx, sink, req.RequestID, "Invalid password request", "handler_error")
+		return
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		s.sendDaemonPasswordRPCError(ctx, sink, req.RequestID, "Invalid password request", "handler_error")
+		return
+	}
+	if _, present := fields["password"]; !present {
+		s.sendDaemonPasswordRPCError(ctx, sink, req.RequestID, "password is required", daemonPasswordErrInvalidPassword)
 		return
 	}
 	authorization := s.authorizationForSink(sink)
@@ -364,13 +389,10 @@ func (s *Server) recordPasswordConfigSnapshot() {
 	if s.store == nil {
 		return
 	}
+	snapshot := s.daemonConfigSnapshot()
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	daemon, ok := s.lastConfigSnapshot["daemon"].(map[string]any)
-	if !ok {
-		return
-	}
-	daemon["auth"] = map[string]any{daemonAuthPatchKey: s.store.DaemonAuthFingerprint()}
+	s.lastConfigSnapshot = snapshot
+	s.mu.Unlock()
 }
 
 func (s *Server) broadcastServerInfoToAdmitted() {
@@ -383,6 +405,11 @@ func (s *Server) broadcastServerInfoToAdmitted() {
 	}
 	s.mu.Unlock()
 	for _, sink := range sinks {
-		_ = sendSessionMsg(context.Background(), sink, "status", s.buildServerInfoPayloadForSink(sink))
+		sink := sink
+		go func() {
+			sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = sendSessionMsg(sendCtx, sink, "status", s.buildServerInfoPayloadForSink(sink))
+		}()
 	}
 }

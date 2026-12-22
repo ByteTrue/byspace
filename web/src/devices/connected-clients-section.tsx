@@ -170,6 +170,7 @@ export function useConnectedClientsState(
     return () => {
       active = false;
       unsubscribe();
+      void connection.listConnectedClients({ observe: false }).catch(() => undefined);
     };
   }, [connection, enabled]);
 
@@ -186,7 +187,11 @@ export function ConnectedClientsSection({ serverId }: { serverId: string }) {
   const serverInfo = useSessionStore((state) => state.sessions[serverId]?.serverInfo ?? null);
   const isOnline = snapshot?.connectionStatus === "online";
   const state = useConnectedClientsState(serverId, serverInfo, isOnline);
-  const nowMs = Date.now();
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
   return (
     <SettingsSection title={t("devices.connected.title")}>
       <SettingsCard testID="devices-connected-clients-card">

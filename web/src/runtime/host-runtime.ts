@@ -98,6 +98,8 @@ export type HostRegistryStatus = "loading" | "ready";
 
 export type ActiveConnection =
   | { type: "directTcp"; endpoint: string; display: string }
+  | { type: "directSocket"; endpoint: string; display: "socket" }
+  | { type: "directPipe"; endpoint: string; display: "pipe" }
   | { type: "relay"; endpoint: string; display: "relay" };
 
 export type HostRuntimeAgentDirectoryStatus =
@@ -231,6 +233,12 @@ function toActiveConnection(connection: HostConnection): ActiveConnection {
       endpoint: connection.endpoint,
       display: connection.endpoint,
     };
+  }
+  if (connection.type === "directSocket") {
+    return { type: "directSocket", endpoint: connection.path, display: "socket" };
+  }
+  if (connection.type === "directPipe") {
+    return { type: "directPipe", endpoint: connection.path, display: "pipe" };
   }
   return {
     type: "relay",
@@ -472,6 +480,9 @@ function findConnectionById(host: HostProfile, connectionId: string | null): Hos
 // isLoopbackDirectConnection reports whether a direct socket addresses this machine. The host
 // profile is device-local, so such a route only ever names this machine's daemon.
 export function isLoopbackDirectConnection(connection: HostConnection): boolean {
+  if (connection.type === "directSocket" || connection.type === "directPipe") {
+    return true;
+  }
   if (connection.type !== "directTcp") {
     return false;
   }
@@ -538,6 +549,22 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
           url: buildDaemonWebSocketUrl(connection.endpoint, {
             useTls: connection.useTls ?? false,
           }),
+          ...(host.password ? { password: host.password } : {}),
+        });
+      }
+      if (connection.type === "directSocket") {
+        return new DaemonConnection({
+          ...base,
+          ...webSocketConfig,
+          url: `ws+unix://${connection.path}:/ws`,
+          ...(host.password ? { password: host.password } : {}),
+        });
+      }
+      if (connection.type === "directPipe") {
+        return new DaemonConnection({
+          ...base,
+          ...webSocketConfig,
+          url: "ws://localhost/ws",
           ...(host.password ? { password: host.password } : {}),
         });
       }
@@ -1433,14 +1460,14 @@ export interface InitialDaemonConnectionHint {
   listen: string;
   useTls?: boolean;
   label?: string;
-  password?: string;
+  serverId?: string;
 }
 
 const InitialDaemonConnectionHintSchema: z.ZodType<InitialDaemonConnectionHint> = z.object({
   listen: z.string().trim().min(1),
   useTls: z.boolean().optional().default(false),
   label: z.string().trim().min(1).optional(),
-  password: z.string().trim().min(1).optional(),
+  serverId: z.string().trim().min(1).optional(),
 });
 
 export function readInitialDaemonConnectionHint(input?: {
@@ -1761,31 +1788,36 @@ export class HostRuntimeStore {
         : connection;
     if (registryHasConnection(this.hosts, connectionWithHint)) {
       const matched = this.hosts.find((h) => registryHasConnection([h], connectionWithHint));
-      const existingCred = matched?.password;
       if (matched) {
         this.localDaemonServerId = matched.serverId;
-      }
-      if (hint.password && existingCred !== hint.password) {
-        // Fall through to probeAndUpsertConnection so a refreshed local CLI credential or a
-        // newly seeded dev home updates the stored connection and serverId.
-      } else {
-        if (hint.label && hint.label !== "BySpace" && matched && matched.label === "BySpace") {
+        if (hint.label && hint.label !== "BySpace" && matched.label === "BySpace") {
           await this.renameHost(matched.serverId, hint.label);
         }
-        return true;
       }
+      return true;
     }
 
     try {
       const bootstrapped = await this.probeAndUpsertConnection({
         connection: connectionWithHint,
-        ...(hint.password ? { password: hint.password } : {}),
         ...(hint.label ? { label: hint.label } : {}),
         timeoutMs: DEFAULT_LOCALHOST_BOOTSTRAP_TIMEOUT_MS,
       });
       this.localDaemonServerId = bootstrapped.serverId;
       return true;
     } catch (error) {
+      const hintServerId = hint.serverId?.trim();
+      if (hintServerId && getConnectionHelloRejection(error)) {
+        // Local Web knows which daemon served it. Keep the host profile so the refusal sheet can
+        // ask for the password even though the first hello was rejected before server_info.
+        await this.upsertHostConnection({
+          serverId: hintServerId,
+          ...(hint.label ? { label: hint.label } : {}),
+          connection: connectionWithHint,
+        });
+        this.localDaemonServerId = hintServerId;
+        return true;
+      }
       console.warn("[HostRuntime] initial connection hint probe failed", {
         listen: hint.listen,
         useTls: hint.useTls,
@@ -2083,8 +2115,7 @@ export class HostRuntimeStore {
   async setHostPassword(serverId: string, password: string | null): Promise<void> {
     await this.updateHost(serverId, (host) => {
       const { password: _previous, ...rest } = host;
-      const trimmed = password?.trim();
-      return trimmed ? { ...rest, password: trimmed } : rest;
+      return password ? { ...rest, password } : rest;
     });
   }
 

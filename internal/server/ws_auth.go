@@ -129,43 +129,36 @@ func (s *Server) admitHelloCredential(
 	}
 
 	kind := strings.TrimSpace(auth.Kind)
-	token := auth.Password
-	if kind == "localCredential" {
-		token = auth.Token
-	} else if kind != "password" {
+	if kind == "agentCredential" {
+		token := auth.Token
+		if token != "" {
+			if agentID, ok := s.agentIDForCredential(token); ok {
+				s.bindSinkAgentIdentity(sink, agentID)
+				return helloAdmission{
+					method:      "agent_credential",
+					principal:   "agent:" + agentID,
+					permissions: append([]string(nil), agentCredentialPermissions...),
+				}, nil
+			}
+		}
+		return helloAdmission{}, &helloRefusal{reason: "invalid_credential", message: "Invalid agent credential"}
+	}
+	if kind != "password" {
 		return helloAdmission{}, &helloRefusal{
 			reason:  "invalid_credential",
 			accepts: []string{"password"},
 			message: "Unsupported authentication method",
 		}
 	}
-
-	if token != "" && s.cliCredentialAccepted(s.homeDir, token) {
-		return helloAdmission{method: "local_credential", principal: "owner", permissions: authz.OwnerPermissions()}, nil
-	}
-	if agentID, ok := s.agentIDForCredential(token); token != "" && ok {
-		s.bindSinkAgentIdentity(sink, agentID)
-		return helloAdmission{
-			method:      "agent_credential",
-			principal:   "agent:" + agentID,
-			permissions: append([]string(nil), agentCredentialPermissions...),
-		}, nil
-	}
+	token := auth.Password
 	if hash == "" {
-		if kind == "localCredential" || !relay {
-			return helloAdmission{method: "unprotected", principal: "owner", permissions: authz.OwnerPermissions()}, nil
+		if relay {
+			return helloAdmission{}, &helloRefusal{
+				reason:  "auth_required",
+				message: "This host has no daemon password set.",
+			}
 		}
-		return helloAdmission{}, &helloRefusal{
-			reason:  "auth_required",
-			message: "This host has no daemon password set.",
-		}
-	}
-	if kind == "localCredential" {
-		return helloAdmission{}, &helloRefusal{
-			reason:  "incorrect_password",
-			accepts: []string{"password"},
-			message: "Incorrect password",
-		}
+		return helloAdmission{method: "unprotected", principal: "owner", permissions: authz.OwnerPermissions()}, nil
 	}
 	if token == "" {
 		return helloAdmission{}, &helloRefusal{
@@ -198,15 +191,20 @@ func (s *Server) handleHello(ctx context.Context, sink frameSink, raw json.RawMe
 		return
 	}
 
-	relay := s.relayAuthIsPending(sink)
-	admission, refusal := s.admitHelloCredential(sink, hello.Auth, s.daemonPasswordHash(), relay)
-	if refusal != nil {
-		if refusal.reason == "throttled" {
-			_ = sink.Close(websocket.StatusCode(wsCloseTryAgainLater), "Too many password attempts")
+	owner := s.sinkIsOwner(sink)
+	relay := !owner && s.relayAuthIsPending(sink)
+	admission := helloAdmission{method: "local_credential", principal: "owner", permissions: authz.OwnerPermissions()}
+	if !owner {
+		var refusal *helloRefusal
+		admission, refusal = s.admitHelloCredential(sink, hello.Auth, s.daemonPasswordHash(), relay)
+		if refusal != nil {
+			if refusal.reason == "throttled" {
+				_ = sink.Close(websocket.StatusCode(wsCloseTryAgainLater), "Too many password attempts")
+				return
+			}
+			s.rejectHello(ctx, sink, refusal.reason, refusal.accepts, refusal.message)
 			return
 		}
-		s.rejectHello(ctx, sink, refusal.reason, refusal.accepts, refusal.message)
-		return
 	}
 	if relay {
 		if admission.method == "unprotected" || (s.daemonPasswordHash() == "" && admission.method != "agent_credential") {
@@ -291,7 +289,7 @@ func (s *Server) buildServerInfoPayloadForSink(sink frameSink) map[string]any {
 		"features": map[string]any{
 			"webPush":                  s.vapidKeys.PublicKey != "",
 			"connectedClients":         true,
-			"daemonPasswordManagement": true,
+			"daemonPasswordManagement": s.passwords != nil,
 		},
 	}
 }

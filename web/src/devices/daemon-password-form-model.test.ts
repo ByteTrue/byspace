@@ -9,6 +9,11 @@ import {
 describe("daemon password form model", () => {
   test("set mode validates min 8 chars, max 72 UTF-8 bytes, and confirmation match", () => {
     const form = openDaemonPasswordForm({ mode: "set", isLocalCredential: false });
+    form.setNewPassword("        ");
+    form.setConfirmPassword("        ");
+    expect(form.beginSubmit()).toEqual({ valid: false });
+    expect(form.getState().fieldErrors.newPassword).toBe("invalid_password");
+
     form.setNewPassword("1234567");
     form.setConfirmPassword("1234567");
     expect(form.beginSubmit()).toEqual({ valid: false });
@@ -128,5 +133,23 @@ describe("daemon password form model", () => {
         ],
       }),
     ).toBe(true);
+  });
+});
+
+describe("daemon password form concurrent errors", () => {
+  test("set step surfaces current_password_required as a visible submit error", () => {
+    const form = openDaemonPasswordForm({ mode: "set", isLocalCredential: false });
+    form.setNewPassword("valid-password-123");
+    form.setConfirmPassword("valid-password-123");
+    expect(form.beginSubmit()).toEqual({
+      valid: true,
+      payload: { password: "valid-password-123" },
+    });
+    form.finishSubmitError({
+      code: "current_password_required",
+      message: "Current password is required",
+    });
+    expect(form.getState().submitError).toBe("Current password is required");
+    expect(form.getState().fieldErrors.currentPassword).toBeNull();
   });
 });

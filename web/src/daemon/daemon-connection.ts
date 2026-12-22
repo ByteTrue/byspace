@@ -22,6 +22,7 @@ import {
   SessionInboundMessageSchema,
   KNOWN_HELLO_REJECTED_REASONS,
   type ActiveTurnBehavior,
+  type HelloClientInfo,
   type ServerInfoStatusPayload,
 } from "@/protocol/messages";
 import { validateWSOutboundMessage } from "@/protocol/validation/ws-outbound";
@@ -225,6 +226,44 @@ export type ImportAgentInput =
       sessionId: string;
     });
 
+function detectBrowserClientInfo(): HelloClientInfo | undefined {
+  if (typeof navigator === "undefined") {
+    return undefined;
+  }
+  const userAgent = navigator.userAgent ?? "";
+  let platform: HelloClientInfo["platform"];
+  let osName: string | undefined;
+  if (/iPhone|iPad|iPod/i.test(userAgent)) {
+    platform = "ios";
+    osName = "iOS";
+  } else if (/Android/i.test(userAgent)) {
+    platform = "android";
+    osName = "Android";
+  } else if (/Macintosh|Mac OS X/i.test(userAgent)) {
+    platform = "macos";
+    osName = "macOS";
+  } else if (/Windows/i.test(userAgent)) {
+    platform = "windows";
+    osName = "Windows";
+  } else if (/Linux/i.test(userAgent)) {
+    platform = "linux";
+    osName = "Linux";
+  } else {
+    platform = "web";
+  }
+  let browserName: string | undefined;
+  if (/Edg\//i.test(userAgent)) browserName = "Edge";
+  else if (/Chrome\//i.test(userAgent)) browserName = "Chrome";
+  else if (/Firefox\//i.test(userAgent)) browserName = "Firefox";
+  else if (/Safari\//i.test(userAgent)) browserName = "Safari";
+  return {
+    appKind: "web",
+    ...(platform ? { platform } : {}),
+    ...(osName ? { osName } : {}),
+    ...(browserName ? { browserName } : {}),
+  };
+}
+
 function normalizePassword(value: string | undefined): string | null {
   if (typeof value !== "string") {
     return null;
@@ -339,6 +378,7 @@ export type DaemonEvent =
 export type DaemonEventHandler = (event: DaemonEvent) => void;
 
 export interface DaemonConnectionConfig {
+  clientInfo?: HelloClientInfo;
   /** Deliver compact bodies/hash references to a caller-owned snapshot cache.
    * The default keeps public SDK snapshot entries expanded. */
   providerSnapshots?: "wire";
@@ -5686,12 +5726,14 @@ export class DaemonConnection {
     try {
       const password = normalizePassword(this.config.password);
       const auth = password ? { kind: "password" as const, password } : undefined;
+      const clientInfo = this.config.clientInfo ?? detectBrowserClientInfo();
       this.sendJsonMessage("hello", "hello", {
         type: "hello",
         clientId: this.config.connectionId,
         clientType: "browser",
         protocolVersion: 1,
         ...(this.config.appVersion ? { appVersion: this.config.appVersion } : {}),
+        ...(clientInfo ? { clientInfo } : {}),
         ...(auth ? { auth } : {}),
       });
     } catch (error) {

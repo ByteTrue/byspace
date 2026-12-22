@@ -20,13 +20,16 @@ export function isLoopbackEndpoint(endpoint: string): boolean {
   }
 }
 
-/** First host whose directTcp endpoint addresses this machine. */
+function isLocalConnection(connection: HostProfile["connections"][number]): boolean {
+  if (connection.type === "directSocket" || connection.type === "directPipe") {
+    return true;
+  }
+  return connection.type === "directTcp" && isLoopbackEndpoint(connection.endpoint);
+}
+
+/** First host whose directTcp endpoint or local IPC connection addresses this machine. */
 export function resolveLocalDaemonServerId(hosts: HostProfile[]): string | null {
-  const match = hosts.find((host) =>
-    host.connections.some(
-      (connection) => connection.type === "directTcp" && isLoopbackEndpoint(connection.endpoint),
-    ),
-  );
+  const match = hosts.find((host) => host.connections.some(isLocalConnection));
   return match?.serverId ?? null;
 }
 

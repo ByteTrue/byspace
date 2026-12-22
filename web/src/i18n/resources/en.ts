@@ -1686,6 +1686,7 @@ export const en = {
         tooShort: "Use at least 8 characters.",
         tooLong: "Password must be 72 bytes or fewer.",
         mismatch: "Passwords do not match.",
+        invalid: "Enter a valid password.",
       },
       toast: {
         set: "Password set.",

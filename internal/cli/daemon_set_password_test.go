@@ -2,7 +2,7 @@ package cli
 
 import (
 	"bytes"
-	"net/http/httptest"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -19,9 +19,17 @@ func TestRunDaemonSetPasswordUsesLiveRPC(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
-	ts := httptest.NewServer(srv)
-	t.Cleanup(ts.Close)
-	addr := strings.TrimPrefix(ts.URL, "http://")
+	ownerLn, err := server.StartOwnerListener(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpSrv := &http.Server{Handler: srv, ConnContext: server.OwnerConnContext}
+	go func() { _ = httpSrv.Serve(ownerLn) }()
+	t.Cleanup(func() {
+		_ = httpSrv.Close()
+		_ = ownerLn.Close()
+	})
+	addr := ownerLn.Endpoint()
 
 	var out bytes.Buffer
 	if err := runDaemonSetPassword(

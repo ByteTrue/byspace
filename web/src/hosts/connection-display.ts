@@ -61,6 +61,16 @@ export function isTailscaleEndpoint(endpoint: string): boolean {
   }
 }
 
+function shortenSocketPath(path: string): string {
+  const segments = path.split(/[\\/]/).filter(Boolean);
+  if (segments.length <= 2) return path;
+  return `…/${segments.slice(-2).join("/")}`;
+}
+
+function shortenPipePath(path: string): string {
+  return path.replace(/^\\\\\.\\pipe\\/i, "");
+}
+
 function describeDirectEndpoint(
   endpoint: string,
   options?: { isLocalHost?: boolean },
@@ -93,6 +103,10 @@ export function describeActiveConnection(
       };
     case "directTcp":
       return describeDirectEndpoint(activeConnection.endpoint, options);
+    case "directSocket":
+      return { kind: "local", detail: shortenSocketPath(activeConnection.endpoint) };
+    case "directPipe":
+      return { kind: "local", detail: shortenPipePath(activeConnection.endpoint) };
   }
 }
 
@@ -114,5 +128,9 @@ export function describeHostConnection(
       };
     case "directTcp":
       return describeDirectEndpoint(connection.endpoint, options);
+    case "directSocket":
+      return { kind: "local", detail: shortenSocketPath(connection.path) };
+    case "directPipe":
+      return { kind: "local", detail: shortenPipePath(connection.path) };
   }
 }

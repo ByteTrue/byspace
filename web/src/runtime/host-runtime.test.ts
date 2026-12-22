@@ -4270,3 +4270,83 @@ describe("connectionUsableOnThisMachine", () => {
     expect(controller.getSnapshot().activeConnectionId).toBe(relay.id);
   });
 });
+
+describe("Local Web initial connection hint", () => {
+  it("drops any password from the hint and keeps the server id only for refusal seeding", async () => {
+    (globalThis as Record<string, unknown>).__BYSPACE_INITIAL_DAEMON_CONNECTION__ = {
+      listen: "127.0.0.1:6777",
+      serverId: "srv_local_web",
+      password: "must-not-be-trusted",
+    };
+    expect(readInitialDaemonConnectionHint({ isWebRuntime: true })).toEqual({
+      listen: "127.0.0.1:6777",
+      useTls: false,
+      serverId: "srv_local_web",
+    });
+    delete (globalThis as Record<string, unknown>).__BYSPACE_INITIAL_DAEMON_CONNECTION__;
+
+    const store = new HostRuntimeStore({
+      storage: createMemoryHostRuntimeStorage(),
+      deps: {
+        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        connectToDaemon: async () => {
+          throw new DaemonConnectionTestError("Password required", {
+            reason: "password_required",
+            lastError: null,
+            helloRejection: { reason: "password_required", accepts: ["password"] },
+          });
+        },
+        getConnectionId: async () => "cid_local_web",
+        readInitialConnectionHint: () => ({
+          listen: "127.0.0.1:6777",
+          serverId: "srv_local_web",
+        }),
+      },
+    });
+    await store.boot();
+    await vi.waitFor(() =>
+      expect(store.getSnapshot("srv_local_web")?.helloRejection).toMatchObject({
+        reason: "password_required",
+      }),
+    );
+    expect(store.getHosts()).toEqual([
+      expect.objectContaining({
+        serverId: "srv_local_web",
+        connections: [expect.objectContaining({ type: "directTcp", endpoint: "localhost:6777" })],
+      }),
+    ]);
+    expect(store.getHosts()[0]?.password).toBeUndefined();
+    store.syncHosts([]);
+  });
+
+  it("probes and stores a local socket connection from the initial hint", async () => {
+    const seen: string[] = [];
+    const store = new HostRuntimeStore({
+      storage: createMemoryHostRuntimeStorage(),
+      deps: {
+        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        connectToDaemon: async ({ connection }) => {
+          seen.push(connection.type);
+          return {
+            connection: makeConnectedProbeConnection(5) as unknown as DaemonConnection,
+            serverId: "srv_socket",
+            hostname: "socket-host",
+          };
+        },
+        getConnectionId: async () => "cid_socket",
+        readInitialConnectionHint: () => ({ listen: "unix:///tmp/byspace-owner.sock" }),
+      },
+    });
+    await store.boot();
+    await vi.waitFor(() => expect(store.getHosts()).toHaveLength(1));
+    expect(seen).toContain("directSocket");
+    expect(store.getHosts()[0]?.connections).toEqual([
+      expect.objectContaining({
+        id: "socket:/tmp/byspace-owner.sock",
+        type: "directSocket",
+        path: "/tmp/byspace-owner.sock",
+      }),
+    ]);
+    store.syncHosts([]);
+  });
+});

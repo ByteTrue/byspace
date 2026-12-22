@@ -331,7 +331,7 @@ test("sends hello with the connection identity", async () => {
   await connectPromise;
 
   expect(mock.sent).toHaveLength(1);
-  expect(JSON.parse(assertStr(mock.sent[0]))).toEqual({
+  expect(JSON.parse(assertStr(mock.sent[0]))).toMatchObject({
     type: "hello",
     clientId: "hello_unit_test",
     clientType: "browser",

@@ -113,6 +113,12 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	defer func() { _ = ln.Close() }()
+	ownerLn, err := server.StartOwnerListener(resolvedHome)
+	if err != nil {
+		return fmt.Errorf("start owner IPC listener: %w", err)
+	}
+	defer func() { _ = ownerLn.Close() }()
 	boundAddr := listenTarget.Address()
 	startupExe, _ := selfupdate.Executable()
 	exeName := ""
@@ -122,9 +128,11 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 		exeName = filepath.Base(exe)
 	}
 	_ = daemon.WritePIDLock(srv.HomeDir(), daemon.PIDLockInfo{
-		PID:     myPID,
-		Listen:  &boundAddr,
-		ExeName: exeName,
+		PID:           myPID,
+		Listen:        &boundAddr,
+		OwnerEndpoint: ownerLn.Endpoint(),
+		ServerID:      srv.ServerID(),
+		ExeName:       exeName,
 	})
 	var removeOnce sync.Once
 	removePID := func() { removeOnce.Do(func() { daemon.RemovePID(srv.HomeDir(), myPID) }) }
@@ -156,7 +164,7 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 		srv.ApplyRelayConfig(ctx)
 	}
 
-	httpSrv := &http.Server{Handler: srv}
+	httpSrv := &http.Server{Handler: srv, ConnContext: server.OwnerConnContext}
 	shutdownHTTP := func() {
 		sctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
@@ -164,6 +172,11 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 	}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- httpSrv.Serve(ln) }()
+	go func() {
+		if err := httpSrv.Serve(ownerLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			fmt.Fprintf(os.Stderr, "owner IPC listener: %v\n", err)
+		}
+	}()
 
 	fmt.Fprintf(stdout, "\u25cf byspace daemon (%s) listening on %s [serverId=%s]\n", version, listenTarget.Address(), srv.ServerID())
 
@@ -195,9 +208,10 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 		if !control.Restart {
 			return
 		}
-		// The pid lock has to go before the replacement starts, or it fails the second-instance
-		// check and exits into an empty port.
+		// The pid lock and owner socket have to go before the replacement starts, or it fails the
+		// second-instance check or finds the owner socket still in use.
 		removePID()
+		_ = ownerLn.Close()
 		closeServer()
 		if daemon.Supervised() {
 			handoffErr = errRestartUnderSupervisor

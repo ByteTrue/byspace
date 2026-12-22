@@ -42,8 +42,9 @@ function translateFieldError(
     case "too_short":
       return t("devices.password.errors.tooShort");
     case "too_long":
-    case "invalid_password":
       return t("devices.password.errors.tooLong");
+    case "invalid_password":
+      return t("devices.password.errors.invalid");
     case "mismatch":
       return t("devices.password.errors.mismatch");
     default:

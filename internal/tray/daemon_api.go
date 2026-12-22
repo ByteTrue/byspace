@@ -6,7 +6,9 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -146,6 +148,11 @@ func (c *daemonConnection) ask(ctx context.Context, timeout time.Duration, messa
 // dial opens a WebSocket to the daemon and completes the handshake, the way the CLI does.
 func (c *daemonConnection) dial(ctx context.Context) (*websocket.Conn, error) {
 	addr := strings.TrimSpace(c.addr())
+	if c.homeDir != "" {
+		if lock, ok := daemon.ReadPIDLock(c.homeDir); ok && strings.TrimSpace(lock.OwnerEndpoint) != "" {
+			addr = strings.TrimSpace(lock.OwnerEndpoint)
+		}
+	}
 	if addr == "" {
 		return nil, errors.New("the daemon's address is unknown")
 	}
@@ -168,14 +175,31 @@ func (c *daemonConnection) dial(ctx context.Context) (*websocket.Conn, error) {
 		return nil, err
 	}
 	ws.SetReadLimit(trayReadLimit)
+	clientInfo := map[string]any{"appKind": "desktop"}
+	switch runtime.GOOS {
+	case "darwin":
+		clientInfo["platform"] = "macos"
+		clientInfo["osName"] = "macOS"
+	case "linux":
+		clientInfo["platform"] = "linux"
+		clientInfo["osName"] = "Linux"
+	case "windows":
+		clientInfo["platform"] = "windows"
+		clientInfo["osName"] = "Windows"
+	default:
+		clientInfo["platform"] = "unknown"
+	}
+	if hostname, err := os.Hostname(); err == nil {
+		if name := strings.TrimSuffix(strings.TrimSpace(hostname), ".local"); name != "" {
+			clientInfo["name"] = name
+		}
+	}
 	helloPayload := map[string]any{
 		"type":            "hello",
 		"clientId":        "byspace_tray",
 		"clientType":      "cli",
 		"protocolVersion": 1,
-	}
-	if credential := server.LoadCLICredential(c.homeDir); credential != "" {
-		helloPayload["auth"] = map[string]any{"kind": "localCredential", "token": credential}
+		"clientInfo":      clientInfo,
 	}
 	hello, _ := json.Marshal(helloPayload)
 	if err := ws.Write(ctx, websocket.MessageText, hello); err != nil {

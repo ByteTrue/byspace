@@ -3,8 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -23,20 +21,11 @@ func TestSetDaemonConfigTogglesLANThroughDaemonListen(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = srv.Close() })
 	setDaemonPassword(t, srv, "hunter2")
-	credential := EnsureCLICredential(homeDir)
-
-	ts := httptest.NewServer(srv)
-	defer ts.Close()
+	owner := newOwnerTestServer(t, srv)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ws.CloseNow()
-	_ = ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"cli_network","clientType":"cli","protocolVersion":1,"auth":{"kind":"localCredential","token":"`+credential+`"}}`))
-	_ = readUntilSessionType(t, ctx, ws, "status", "server_info")
+	ws, _ := owner.dialAndReadHello(t, ctx, nil)
 
 	patch := func(config map[string]any) map[string]any {
 		t.Helper()
@@ -95,7 +84,7 @@ func TestSetDaemonConfigTogglesLANThroughDaemonListen(t *testing.T) {
 	if got := srv.Store().PersistedListenAddr(); got != "" {
 		t.Fatalf("the refused patch persisted daemon.listen = %q", got)
 	}
-	setResp := setPassword("hunter2")
+	setResp := setPassword("hunter2-long")
 	if setResp["error"] != nil || setResp["passwordConfigured"] != true {
 		t.Fatalf("setting a password failed: %+v", setResp)
 	}
@@ -144,5 +133,30 @@ func TestSetDaemonConfigTogglesLANThroughDaemonListen(t *testing.T) {
 	}
 	if srv.Store().DaemonPasswordHash() != "" {
 		t.Fatal("password was not cleared")
+	}
+}
+
+func TestRawListenAndRelayConfigPatchesEnforcePasswordInvariant(t *testing.T) {
+	t.Setenv("BYSPACE_LISTEN", "")
+	srv := newIsolatedTestServer(t, t.TempDir())
+	owner := newOwnerTestServer(t, srv)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	ws, _ := owner.dialAndReadHello(t, ctx, nil)
+
+	patch := func(config map[string]any) map[string]any {
+		t.Helper()
+		sendSessionFrame(t, ctx, ws, map[string]any{
+			"type":      "set_daemon_config_request",
+			"requestId": "raw_invariant",
+			"config":    config,
+		})
+		return readUntilSessionType(t, ctx, ws, "set_daemon_config_response", "")
+	}
+	if resp := patch(map[string]any{"listen": "0.0.0.0:6777"}); resp["error"] == nil {
+		t.Fatal("raw listen patch opened LAN without a password")
+	}
+	if resp := patch(map[string]any{"relay": map[string]any{"enabled": true, "endpoint": "relay.example:443"}}); resp["error"] == nil {
+		t.Fatal("raw relay patch enabled relay without a password")
 	}
 }

@@ -379,18 +379,10 @@ func localRequest(t *testing.T, ctx context.Context, ws *websocket.Conn, typeNam
 
 func newLocalTestClient(t *testing.T, ctx context.Context, srv *Server) *websocket.Conn {
 	t.Helper()
-	ts := httptest.NewServer(srv)
-	t.Cleanup(ts.Close)
-	credential := EnsureCLICredential(srv.HomeDir())
-	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { ws.CloseNow() })
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"local","clientType":"cli","protocolVersion":1,"auth":{"kind":"localCredential","token":"`+credential+`"}}`)); err != nil {
-		t.Fatal(err)
-	}
-	_ = readUntilSessionType(t, ctx, ws, "status", "server_info")
+	owner := newOwnerTestServer(t, srv)
+	ws, _ := owner.dialAndReadHello(t, ctx, map[string]any{
+		"type": "hello", "clientId": "local", "clientType": "cli", "protocolVersion": 1,
+	})
 	return ws
 }
 

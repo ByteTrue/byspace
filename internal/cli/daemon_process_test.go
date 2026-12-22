@@ -326,3 +326,30 @@ func TestTheServiceDefinitionRunsTheExecutableItself(t *testing.T) {
 		t.Fatalf("plist = %q, want no headless server command", plist)
 	}
 }
+
+func TestDaemonPublishesOwnerIPCAndCleansItUp(t *testing.T) {
+	homeDir := isolatedDaemonHome(t)
+	t.Setenv("BYSPACE_PASSWORD", "")
+	addr := freeLoopbackAddr(t)
+
+	var out, errOut bytes.Buffer
+	exited := startTheDaemon(t, homeDir, addr, &out, &errOut)
+
+	lock, ok := daemon.ReadPIDLock(homeDir)
+	if !ok || strings.TrimSpace(lock.OwnerEndpoint) == "" || lock.ServerID == "" {
+		t.Fatalf("pid lock = %+v (ok=%v), want a published owner endpoint and server id", lock, ok)
+	}
+	if _, err := os.Stat(lock.OwnerEndpoint); err != nil {
+		t.Fatalf("owner endpoint %s was not created: %v", lock.OwnerEndpoint, err)
+	}
+
+	askTheDaemonToStop(t, addr)
+	awaitExit(t, exited, &errOut)
+
+	if _, err := os.Stat(lock.OwnerEndpoint); !os.IsNotExist(err) {
+		t.Fatalf("owner endpoint %s survived shutdown: %v", lock.OwnerEndpoint, err)
+	}
+	if _, ok := daemon.ReadPIDLock(homeDir); ok {
+		t.Fatal("pid lock survived shutdown")
+	}
+}

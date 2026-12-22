@@ -59,6 +59,12 @@ function formatHostConnectionLabel(connection: HostConnection, t: TFunction): st
   if (connection.type === "relay") {
     return `${t("settings.host.badges.relay")} (${connection.relayEndpoint})`;
   }
+  if (connection.type === "directSocket") {
+    return `Unix (${connection.path})`;
+  }
+  if (connection.type === "directPipe") {
+    return `Pipe (${connection.path})`;
+  }
   return `TCP (${connection.endpoint})`;
 }
 

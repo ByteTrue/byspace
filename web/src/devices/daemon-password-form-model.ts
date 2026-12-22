@@ -77,6 +77,9 @@ export function utf8ByteLength(value: string): number {
 }
 
 function isLocalOnlyHostConnection(connection: HostConnection): boolean {
+  if (connection.type === "directSocket" || connection.type === "directPipe") {
+    return true;
+  }
   return connection.type === "directTcp" && isLoopbackEndpoint(connection.endpoint);
 }
 
@@ -205,7 +208,9 @@ export function openDaemonPasswordForm(
       }
 
       if (!removing) {
-        if (state.newPassword.length < DAEMON_PASSWORD_MIN_CHARS) {
+        if (state.newPassword.trim().length === 0) {
+          fieldErrors.newPassword = "invalid_password";
+        } else if (state.newPassword.length < DAEMON_PASSWORD_MIN_CHARS) {
           fieldErrors.newPassword = "too_short";
         } else if (utf8ByteLength(state.newPassword) > DAEMON_PASSWORD_MAX_BYTES) {
           fieldErrors.newPassword = "too_long";
@@ -254,7 +259,11 @@ export function openDaemonPasswordForm(
       if (error.code === "incorrect_password") {
         fieldErrors.currentPassword = "incorrect_password";
       } else if (error.code === "current_password_required") {
-        fieldErrors.currentPassword = "current_password_required";
+        if (state.step === "set") {
+          submitError = error.message;
+        } else {
+          fieldErrors.currentPassword = "current_password_required";
+        }
       } else if (error.code === "invalid_password") {
         fieldErrors.newPassword = "invalid_password";
       } else {

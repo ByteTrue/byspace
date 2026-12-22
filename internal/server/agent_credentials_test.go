@@ -40,7 +40,7 @@ func TestAgentCredentialProviderModelsIgnoresDraftConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ws.CloseNow()
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"agent-provider-draft","clientType":"cli","protocolVersion":1,"auth":{"kind":"localCredential","token":"`+token+`"}}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"agent-provider-draft","clientType":"cli","protocolVersion":1,"auth":{"kind":"agentCredential","token":"`+token+`"}}`)); err != nil {
 		t.Fatal(err)
 	}
 	readUntilSessionType(t, ctx, ws, "status", "server_info")
@@ -248,7 +248,7 @@ func TestAgentCredentialDirectWSAuthBindingAndCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"agent-auth-test","clientType":"cli","protocolVersion":1,"auth":{"kind":"localCredential","token":"`+token+`"}}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"agent-auth-test","clientType":"cli","protocolVersion":1,"auth":{"kind":"agentCredential","token":"`+token+`"}}`)); err != nil {
 		t.Fatal(err)
 	}
 	_, payload, err := ws.Read(ctx)
@@ -377,7 +377,7 @@ func TestAgentRelayCredentialBindsAndCleansUp(t *testing.T) {
 	conn, shared, cleanup := relaySession(t, srv)
 	hello, _ := json.Marshal(map[string]any{
 		"type": "hello", "clientId": "agent-relay", "clientType": "cli", "protocolVersion": WSProtocolVersion,
-		"auth": map[string]any{"kind": "localCredential", "token": token},
+		"auth": map[string]any{"kind": "agentCredential", "token": token},
 	})
 	writeEncrypted(t, conn, shared, string(hello))
 	reply := readEncrypted(t, conn, shared)

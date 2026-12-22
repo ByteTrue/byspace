@@ -1655,6 +1655,7 @@ export const zhCN: TranslationResources = {
         tooShort: "至少使用 8 个字符。",
         tooLong: "密码不能超过 72 字节。",
         mismatch: "两次输入的密码不一致。",
+        invalid: "请输入有效的密码。",
       },
       toast: {
         set: "密码已设置。",

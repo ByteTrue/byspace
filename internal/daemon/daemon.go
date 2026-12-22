@@ -138,11 +138,13 @@ func LogPath(homeDir string) string {
 // daemon is running" from "the daemon crashed and this pid was recycled by an unrelated
 // process". startedAt plus hostname plus a heartbeat mtime are enough to decide.
 type PIDLockInfo struct {
-	PID       int     `json:"pid"`
-	StartedAt string  `json:"startedAt"`
-	Hostname  string  `json:"hostname"`
-	UID       int     `json:"uid"`
-	Listen    *string `json:"listen"`
+	PID           int     `json:"pid"`
+	StartedAt     string  `json:"startedAt"`
+	Hostname      string  `json:"hostname"`
+	UID           int     `json:"uid"`
+	Listen        *string `json:"listen"`
+	OwnerEndpoint string  `json:"ownerEndpoint,omitempty"`
+	ServerID      string  `json:"serverId,omitempty"`
 	// ExeName is the base name of the binary that was launched. Recorded so `daemon stop` can
 	// verify the pid belongs to this daemon even when the binary was renamed or symlinked — the
 	// alternative is a literal "byspace" check that silently declines to stop it.

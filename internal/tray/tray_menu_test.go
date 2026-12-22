@@ -13,6 +13,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/server"
 )
 
@@ -309,11 +310,9 @@ func TestTrayStateReadAsksTheDaemonForNothingButItsState(t *testing.T) {
 	}
 }
 
-func TestTrayHelloCarriesLocalCredential(t *testing.T) {
-	homeDir := t.TempDir()
-	credential := server.EnsureCLICredential(homeDir)
+func TestTrayHelloCarriesNoLocalCredential(t *testing.T) {
 	d := newRecordingDaemon(t)
-	connection := &daemonConnection{addr: d.addr, homeDir: homeDir}
+	connection := &daemonConnection{addr: d.addr}
 	if _, err := connection.UpdateState(context.Background()); err != nil {
 		t.Fatalf("UpdateState: %v", err)
 	}
@@ -321,8 +320,39 @@ func TestTrayHelloCarriesLocalCredential(t *testing.T) {
 	if hello == nil {
 		t.Fatal("tray sent no hello")
 	}
-	auth, _ := hello["auth"].(map[string]any)
-	if auth["kind"] != "localCredential" || auth["token"] != credential {
-		t.Fatalf("tray hello auth = %#v, want the home's local credential", hello["auth"])
+	if _, present := hello["auth"]; present {
+		t.Fatalf("tray hello must rely on owner IPC, got auth = %#v", hello["auth"])
+	}
+}
+
+func TestTrayDialsOwnerIPCOverPublishingHome(t *testing.T) {
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	t.Setenv("BYSPACE_PASSWORD", "{{SECRET_3phtvzjc}}")
+	homeDir := t.TempDir()
+	srv, err := server.New(server.Options{HomeDir: homeDir, Version: "0.33.2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	ownerLn, err := server.StartOwnerListener(homeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpSrv := &http.Server{Handler: srv, ConnContext: server.OwnerConnContext}
+	go func() { _ = httpSrv.Serve(ownerLn) }()
+	t.Cleanup(func() {
+		_ = httpSrv.Close()
+		_ = ownerLn.Close()
+	})
+	discardListen := "127.0.0.1:1"
+	if err := daemon.WritePIDLock(homeDir, daemon.PIDLockInfo{PID: 999_999, Listen: &discardListen, OwnerEndpoint: ownerLn.Endpoint()}); err != nil {
+		t.Fatal(err)
+	}
+	connection := &daemonConnection{
+		addr:    func() string { return discardListen },
+		homeDir: homeDir,
+	}
+	if _, err := connection.UpdateState(context.Background()); err != nil {
+		t.Fatalf("tray could not reach password-protected daemon over owner IPC: %v", err)
 	}
 }

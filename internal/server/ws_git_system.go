@@ -1593,11 +1593,14 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			req.Config["listen"] = listen
 			persistedListen = listen
 		}
-		// Opening the daemon to the network without a password hands every device on it the
-		// ability to drive agents, so the invariant is enforced here rather than trusted to the
-		// app. Checked on the resulting state so a single patch may disable LAN and clear the
-		// password together.
-		if hasLANPatch && lanOpen(s.listenIntent(persistedListen)) && s.daemonPasswordHash() == "" {
+		// Opening the daemon to the network or the relay without a password hands every device
+		// that can reach it the ability to drive agents. Check the effective resulting listener and
+		// relay state for every write, including a raw `listen` field.
+		resultingListen := persistedListen
+		if rawListen, ok := req.Config["listen"].(string); ok && strings.TrimSpace(rawListen) != "" {
+			resultingListen = strings.TrimSpace(rawListen)
+		}
+		if lanOpen(s.listenIntent(resultingListen)) && s.daemonPasswordHash() == "" {
 			_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
 				"requestId": req.RequestID,
 				"config":    s.loadDaemonConfigView(),
@@ -1605,10 +1608,13 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			})
 			return
 		}
-		// The relay is reachable from the internet, and the offering link carries the serverId and
-		// public key but no password. Enabling it without one would hand the machine to anyone
-		// holding that link, so the same invariant as LAN access applies: a password first.
-		if relayConfigFromStore(req.Config).Enabled && s.daemonPasswordHash() == "" {
+		effectiveRelay := relayConfigFromStore(s.store.LoadDaemonConfig())
+		if rawRelay, ok := req.Config["relay"].(map[string]any); ok {
+			if enabled, has := rawRelay["enabled"].(bool); has {
+				effectiveRelay.Enabled = enabled
+			}
+		}
+		if effectiveRelay.Enabled && s.daemonPasswordHash() == "" {
 			_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
 				"requestId": req.RequestID,
 				"config":    s.loadDaemonConfigView(),

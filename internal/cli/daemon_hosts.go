@@ -57,8 +57,16 @@ func daemonHostCandidatesForHome(explicit, homeDir string) []string {
 		}
 	}
 	if homeDir != "" {
-		if lock, ok := daemon.ReadPIDLock(homeDir); ok && lock.Listen != nil && strings.TrimSpace(*lock.Listen) != "" {
-			candidates = append(candidates, strings.TrimSpace(*lock.Listen))
+		if lock, ok := daemon.ReadPIDLock(homeDir); ok {
+			// Agent credential sessions must dial the daemon's normal listener: owner IPC would
+			// promote them to the owner instead of the restricted agent principal.
+			if ownerEndpoint := strings.TrimSpace(lock.OwnerEndpoint); ownerEndpoint != "" &&
+				strings.TrimSpace(os.Getenv("BYSPACE_AGENT_CREDENTIAL")) == "" {
+				candidates = append(candidates, ownerEndpoint)
+			}
+			if lock.Listen != nil && strings.TrimSpace(*lock.Listen) != "" {
+				candidates = append(candidates, strings.TrimSpace(*lock.Listen))
+			}
 		}
 	}
 	candidates = append(candidates, DefaultTCPListen)

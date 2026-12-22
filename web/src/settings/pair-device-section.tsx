@@ -208,6 +208,36 @@ function OfferLoadError({ message, onRetry }: { message: string; onRetry: () => 
   );
 }
 
+function UnprotectedPairingAlert(props: PairDeviceBodyProps) {
+  const { t } = useTranslation();
+  if (props.passwordConfigured) {
+    return (
+      <Alert data-testid="pairing-password-protected-alert">
+        <ShieldCheck />
+        <AlertDescription>{t("pairing.device.passwordProtected")}</AlertDescription>
+      </Alert>
+    );
+  }
+  return (
+    <Alert data-testid="pairing-no-password-alert">
+      <TriangleAlert />
+      <div className="flex flex-col items-start gap-2">
+        <AlertDescription>{t("pairing.device.securityWarning")}</AlertDescription>
+        {props.canSetPassword && props.onOpenPassword ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={props.onOpenPassword}
+            data-testid="pairing-set-password-button"
+          >
+            {t("devices.password.setAction")}
+          </Button>
+        ) : null}
+      </div>
+    </Alert>
+  );
+}
+
 function RelayConsent(props: PairDeviceBodyProps) {
   const { t } = useTranslation();
   let enableButtonLabel = t("pairing.device.enableRelay");
@@ -244,6 +274,7 @@ function RelayConsent(props: PairDeviceBodyProps) {
           <AlertDescription>{props.enableError.message}</AlertDescription>
         </Alert>
       ) : null}
+      <UnprotectedPairingAlert {...props} />
       <div className="flex flex-row gap-3">
         <Button variant="secondary" className="flex-1" onClick={props.onClose}>
           {t("pairing.device.notNow")}
@@ -301,29 +332,7 @@ function PairingOffer(props: PairDeviceBodyProps & { offer: { url: string } }) {
           {props.copied ? t("pairing.device.copied") : t("pairing.device.copy")}
         </Button>
       </div>
-      {props.passwordConfigured ? (
-        <Alert data-testid="pairing-password-protected-alert">
-          <ShieldCheck />
-          <AlertDescription>{t("pairing.device.passwordProtected")}</AlertDescription>
-        </Alert>
-      ) : (
-        <Alert data-testid="pairing-no-password-alert">
-          <TriangleAlert />
-          <div className="flex flex-col items-start gap-2">
-            <AlertDescription>{t("pairing.device.securityWarning")}</AlertDescription>
-            {props.canSetPassword && props.onOpenPassword ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={props.onOpenPassword}
-                data-testid="pairing-set-password-button"
-              >
-                {t("devices.password.setAction")}
-              </Button>
-            ) : null}
-          </div>
-        </Alert>
-      )}
+      <UnprotectedPairingAlert {...props} />
     </div>
   );
 }

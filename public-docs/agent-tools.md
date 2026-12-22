@@ -24,7 +24,7 @@ starts is recorded as its subagent.
 | The commands | `byspace` on `PATH`, pointing at the daemon that launched the agent.                                           |
 | The skill    | `~/.agents/skills/byspace` (and `~/.claude/skills/byspace` when that home is used), once selected in Settings. |
 | Identity     | `BYSPACE_AGENT_ID`, stamped on agents and schedules the agent creates.                                         |
-| Credentials  | The host's own CLI credential file. The agent never handles your password.                                     |
+| Credentials  | A per-agent credential (`BYSPACE_AGENT_CREDENTIAL`). The agent never handles your password.                    |
 
 Agents read the skill from those directories. A client that does not read them — most ACP
 clients, for example — gets no BySpace tools; the skill can be copied into that client's own skill

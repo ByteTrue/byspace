@@ -6737,7 +6737,7 @@ export type WSClientType = z.infer<typeof WSClientTypeSchema>;
 
 export const HelloAuthSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("password"), password: z.string() }),
-  z.object({ kind: z.literal("localCredential"), token: z.string() }),
+  z.object({ kind: z.literal("agentCredential"), token: z.string() }),
 ]);
 export type HelloAuth = z.infer<typeof HelloAuthSchema>;
 

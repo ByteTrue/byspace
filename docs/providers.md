@@ -251,8 +251,8 @@ tool catalog. A provider needs exactly one thing to participate: an agent proces
 
 A provider whose process environment is not per-agent (a shared server, for example) still gets the CLI,
 but the agent id is whatever the shared process carries — it cannot name its caller. That is a placement
-limitation, not a security one: the CLI's authority is the host's own `cli-credential`, the same principal
-the user's shell uses.
+limitation, not a security one: an agent's CLI authority comes from its own `BYSPACE_AGENT_CREDENTIAL`, scoped
+to that agent rather than promoted to the host owner.
 
 The skill comes from `internal/server/skills/byspace/SKILL.md` and installs into `~/.agents/skills` and
 `~/.claude/skills` when the user selects it; nothing is installed by default. A client that reads neither

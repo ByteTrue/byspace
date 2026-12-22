@@ -25,6 +25,7 @@ const (
 	daemonPasswordErrCurrentPasswordNeeded = "current_password_required"
 	daemonPasswordErrIncorrectPassword     = "incorrect_password"
 	daemonPasswordErrInvalidPassword       = "invalid_password"
+	daemonPasswordErrThrottled             = "throttled"
 )
 
 type daemonPasswordError struct {
@@ -324,11 +325,6 @@ func (s *daemonPasswordStore) getHash() string {
 	return hash
 }
 
-func (s *daemonPasswordStore) getVersion() uint64 {
-	_, version := s.snapshot()
-	return version
-}
-
 func (s *daemonPasswordStore) getStatus() daemonPasswordStatus {
 	hash := s.getHash()
 	return daemonPasswordStatus{Configured: hash != "", ManagedByEnv: s.managedByEnv}
@@ -365,15 +361,18 @@ func (s *daemonPasswordStore) setPassword(input setDaemonPasswordInput) (daemonP
 	}
 
 	if input.Password != nil {
-		byteLength := len(*input.Password)
-		if byteLength < 1 {
-			return daemonPasswordChange{}, newDaemonPasswordError(daemonPasswordErrInvalidPassword, "Password cannot be empty")
-		}
-		if byteLength > daemonPasswordMaxUTF8Bytes {
-			return daemonPasswordChange{}, newDaemonPasswordError(daemonPasswordErrInvalidPassword, "Password must be 72 bytes or fewer")
-		}
-		if !utf8.ValidString(*input.Password) {
+		value := *input.Password
+		if !utf8.ValidString(value) {
 			return daemonPasswordChange{}, newDaemonPasswordError(daemonPasswordErrInvalidPassword, "Password must be valid UTF-8")
+		}
+		if strings.TrimSpace(value) == "" {
+			return daemonPasswordChange{}, newDaemonPasswordError(daemonPasswordErrInvalidPassword, "Password cannot be blank")
+		}
+		if utf8.RuneCountInString(value) < 8 {
+			return daemonPasswordChange{}, newDaemonPasswordError(daemonPasswordErrInvalidPassword, "Password must be at least 8 characters")
+		}
+		if len(value) > daemonPasswordMaxUTF8Bytes {
+			return daemonPasswordChange{}, newDaemonPasswordError(daemonPasswordErrInvalidPassword, "Password must be 72 bytes or fewer")
 		}
 	}
 
@@ -387,6 +386,12 @@ func (s *daemonPasswordStore) setPassword(input setDaemonPasswordInput) (daemonP
 			)
 		}
 		verified := s.verify(input.CurrentPassword)
+		if verified.Throttled {
+			return daemonPasswordChange{}, newDaemonPasswordError(
+				daemonPasswordErrThrottled,
+				"Too many password attempts",
+			)
+		}
 		if !verified.OK {
 			return daemonPasswordChange{}, newDaemonPasswordError(
 				daemonPasswordErrIncorrectPassword,
@@ -454,6 +459,8 @@ type daemonPasswordReload struct {
 }
 
 func (s *daemonPasswordStore) reloadFromPersisted(persistedHash string) daemonPasswordReload {
+	s.mutationMu.Lock()
+	defer s.mutationMu.Unlock()
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
 	previousConfigured := s.hash != ""

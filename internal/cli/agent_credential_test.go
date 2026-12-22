@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
-
-	"github.com/ByteTrue/byspace/internal/server"
 )
 
 func cliHelloAuthOf(t *testing.T, message string) map[string]any {
@@ -25,20 +23,24 @@ func cliHelloAuthOf(t *testing.T, message string) map[string]any {
 func TestCLIHelloPrefersAgentCredential(t *testing.T) {
 	t.Setenv("BYSPACE_HOME", t.TempDir())
 	t.Setenv("BYSPACE_AGENT_CREDENTIAL", "agent-opaque-token")
+	t.Setenv("BYSPACE_PASSWORD", "human-password")
 	auth := cliHelloAuthOf(t, cliHelloMessage("cid"))
-	if auth["kind"] != "localCredential" || auth["token"] != "agent-opaque-token" {
+	if auth["kind"] != "agentCredential" || auth["token"] != "agent-opaque-token" {
 		t.Fatalf("hello auth = %#v, want per-agent credential", auth)
 	}
 }
 
-func TestCLIHelloHumanFallsBackToSharedCredential(t *testing.T) {
-	homeDir := t.TempDir()
-	t.Setenv("BYSPACE_HOME", homeDir)
+func TestCLIHelloHumanUsesPasswordEnvOrOwnerIPCWithoutAuth(t *testing.T) {
+	t.Setenv("BYSPACE_HOME", t.TempDir())
 	t.Setenv("BYSPACE_AGENT_CREDENTIAL", "")
-	credential := server.EnsureCLICredential(homeDir)
+	t.Setenv("BYSPACE_PASSWORD", "human-password")
 	auth := cliHelloAuthOf(t, cliHelloMessage("cid"))
-	if auth["kind"] != "localCredential" || auth["token"] != credential {
-		t.Fatalf("hello auth = %#v, want shared human credential", auth)
+	if auth["kind"] != "password" || auth["password"] != "human-password" {
+		t.Fatalf("hello auth = %#v, want password from BYSPACE_PASSWORD", auth)
+	}
+	t.Setenv("BYSPACE_PASSWORD", "")
+	if auth := cliHelloAuthOf(t, cliHelloMessage("cid")); auth != nil {
+		t.Fatalf("hello auth = %#v, want no auth (owner IPC)", auth)
 	}
 }
 
@@ -47,9 +49,6 @@ func TestChiefCLIUnixSocketUsesAgentCredential(t *testing.T) {
 	t.Setenv("BYSPACE_HOME", homeDir)
 	t.Setenv("BYSPACE_AGENT_ID", "agt_unix")
 	t.Setenv("BYSPACE_AGENT_CREDENTIAL", "agent-unix-token")
-	if shared := server.EnsureCLICredential(homeDir); shared == "" || shared == "agent-unix-token" {
-		t.Fatal("fixture needs a distinct shared human credential")
-	}
 
 	// A unix socket path is capped near 104 bytes, and t.TempDir() adds the long test name on top of
 	// an already deep macOS TMPDIR.
@@ -90,7 +89,7 @@ func TestChiefCLIUnixSocketUsesAgentCredential(t *testing.T) {
 	}
 	rec := mock.lastRequest(t)
 	auth, _ := rec.Hello["auth"].(map[string]any)
-	if auth["kind"] != "localCredential" || auth["token"] != "agent-unix-token" {
+	if auth["kind"] != "agentCredential" || auth["token"] != "agent-unix-token" {
 		t.Fatalf("hello auth = %#v, want the agent credential", rec.Hello["auth"])
 	}
 }
