@@ -95,5 +95,5 @@ func (s *Server) handleAgentProfileList(ctx context.Context, sink frameSink, raw
 	if err != nil {
 		payload["error"] = err.Error()
 	}
-	_ = sendSessionMsg(ctx, sink, "agent.profile.list.response", payload)
+	_ = s.sendSessionMsg(ctx, sink, "agent.profile.list.response", payload)
 }

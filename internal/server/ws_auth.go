@@ -610,7 +610,7 @@ func (s *Server) finalizeHello(ctx context.Context, sink frameSink, hello helloE
 	s.mu.Unlock()
 	s.notifyConnectedClientsChanged()
 
-	_ = sendSessionMsg(ctx, sink, "status", s.buildServerInfoPayloadForSink(sink))
+	_ = s.sendSessionMsg(ctx, sink, "status", s.buildServerInfoPayloadForSink(sink))
 	_ = owner
 }
 
