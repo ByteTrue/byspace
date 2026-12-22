@@ -26,6 +26,17 @@ async function openManualMetadataModelPicker(page: Page) {
   await page.getByRole("button", { name: /Select model/ }).click();
 }
 
+// A sole available provider opens straight onto its models; multiple providers show the rail first.
+async function findMockTenSecondStreamModel(page: Page) {
+  const picker = page.getByTestId("combobox-desktop-container");
+  const providerRow = picker.getByTestId("model-provider-mock");
+  const modelRow = picker.getByTestId("model-row-mock-ten-second-stream");
+  await expect(providerRow.or(modelRow)).toBeVisible();
+  if (await providerRow.isVisible()) await providerRow.click();
+  await expect(modelRow).toBeVisible();
+  return modelRow;
+}
+
 test("chooses a metadata model and can return to automatic selection", async ({
   page,
 }, testInfo) => {
@@ -45,10 +56,7 @@ test("chooses a metadata model and can return to automatic selection", async ({
   });
 
   await openManualMetadataModelPicker(page);
-  const picker = page.getByTestId("combobox-desktop-container");
-  await picker.getByTestId("model-provider-mock").click();
-  const modelRow = picker.getByTestId("model-row-mock-ten-second-stream");
-  await expect(modelRow).toBeVisible();
+  const modelRow = await findMockTenSecondStreamModel(page);
   await page.screenshot({
     path: testInfo.outputPath("metadata-model-picker.png"),
     fullPage: true,
@@ -103,9 +111,8 @@ test("replaces only the first configured metadata model", async ({ page }) => {
       "true",
     );
     await openManualMetadataModelPicker(page);
-    const picker = page.getByTestId("combobox-desktop-container");
-    await picker.getByTestId("model-provider-mock").click();
-    await picker.getByTestId("model-row-mock-ten-second-stream").click();
+    const modelRow = await findMockTenSecondStreamModel(page);
+    await modelRow.click();
 
     await expect
       .poll(async () => (await connection.getDaemonConfig()).config.metadataGeneration.providers)

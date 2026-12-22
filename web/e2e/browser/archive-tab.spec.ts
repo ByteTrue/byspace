@@ -24,6 +24,8 @@ import {
 } from "../support/helpers/archive-tab";
 import { expectAgentTabActive } from "../support/helpers/launcher";
 
+test.use({ e2eIsolateProviders: false });
+
 test.describe("Archive tab reconciliation", () => {
   let connection: Awaited<ReturnType<typeof connectSeedConnection>>;
   let tempRepo: { path: string; cleanup: () => Promise<void> };
