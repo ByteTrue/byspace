@@ -149,6 +149,9 @@ func (a *mcpApprovals) removeLocked(id string, notify bool) bool {
 	if !ok {
 		return false
 	}
+	if entry.Timer != nil {
+		entry.Timer.Stop()
+	}
 	delete(a.pending, id)
 	delete(a.byBrowserKey, entry.BrowserKey)
 	for i, existing := range a.order {
@@ -166,6 +169,9 @@ func (a *mcpApprovals) removeLocked(id string, notify bool) bool {
 func (a *mcpApprovals) pruneExpiredLocked(now time.Time) (removed bool) {
 	for id, entry := range a.pending {
 		if !entry.ExpiresAt.After(now) {
+			if entry.Timer != nil {
+				entry.Timer.Stop()
+			}
 			delete(a.pending, id)
 			delete(a.byBrowserKey, entry.BrowserKey)
 			removed = true
@@ -198,8 +204,7 @@ func cloneApprovalPayload(entry *mcpPendingApproval) map[string]any {
 
 func (a *mcpApprovals) list() []map[string]any {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.pruneExpiredLocked(a.now())
+	removed := a.pruneExpiredLocked(a.now())
 	out := make([]map[string]any, 0, len(a.order))
 	for _, id := range a.order {
 		entry := a.pending[id]
@@ -208,6 +213,12 @@ func (a *mcpApprovals) list() []map[string]any {
 		}
 		out = append(out, cloneApprovalPayload(entry))
 	}
+	var listeners []func()
+	if removed {
+		listeners = a.listenersLocked()
+	}
+	a.mu.Unlock()
+	a.notifyListeners(listeners)
 	return out
 }
 
@@ -252,6 +263,18 @@ func (a *mcpApprovals) open(request mcpOAuthAuthorizationRequest) (string, map[s
 		Approval: approval, ID: id, BrowserKey: browserKey, Request: request,
 		Outcome: mcpApprovalOutcome{State: "pending"}, CreatedAt: now, ExpiresAt: now.Add(mcpApprovalTTL),
 	}
+	entry.Timer = time.AfterFunc(mcpApprovalTTL, func() {
+		a.mu.Lock()
+		entry, ok := a.pending[id]
+		if ok && !entry.ExpiresAt.After(a.now()) {
+			a.removeLocked(id, false)
+			listeners := a.listenersLocked()
+			a.mu.Unlock()
+			a.notifyListeners(listeners)
+			return
+		}
+		a.mu.Unlock()
+	})
 	a.pending[id] = entry
 	a.order = append(a.order, id)
 	a.byBrowserKey[browserKey] = id
@@ -384,6 +407,11 @@ func (a *mcpApprovals) finish(browserKey string) {
 func (a *mcpApprovals) clear() {
 	a.mu.Lock()
 	hadPending := len(a.pending) > 0
+	for _, entry := range a.pending {
+		if entry.Timer != nil {
+			entry.Timer.Stop()
+		}
+	}
 	a.pending = map[string]*mcpPendingApproval{}
 	a.order = nil
 	a.byBrowserKey = map[string]string{}

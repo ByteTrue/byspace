@@ -148,11 +148,15 @@ func normalizeMCPServerPublicURL(value string) (string, error) {
 	if parsed.Scheme != "https" && !(parsed.Scheme == "http" && loopback) {
 		return "", newMCPServerError("invalid_config", "The public URL must start with https://, or http:// for localhost.")
 	}
-	if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.Path != "" || parsed.RawPath != "" {
+	path := parsed.Path
+	if path == "/" {
+		path = ""
+	}
+	if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || path != "" || parsed.RawPath != "" {
 		return "", newMCPServerError("invalid_config", "The public URL must be an origin like https://mcp.example.com, without a path.")
 	}
 	scheme := strings.ToLower(parsed.Scheme)
-	host := parsed.Host
+	host := strings.ToLower(parsed.Host)
 	return scheme + "://" + host, nil
 }
 

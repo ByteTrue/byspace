@@ -594,6 +594,23 @@ func (m *DaemonListeners) RefreshStatus(localEndpoint string) ListenerStatus {
 	for _, extra := range extras {
 		extra.retry()
 	}
+	deadline := time.Now().Add(250 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		allListening := true
+		for _, extra := range extras {
+			extra.mu.Lock()
+			state := extra.state
+			extra.mu.Unlock()
+			if state == "waiting" {
+				allListening = false
+				break
+			}
+		}
+		if allListening {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	return m.Status(localEndpoint)
 }
 
