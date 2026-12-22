@@ -21,44 +21,41 @@ func BuildProviderDiagnostic(ctx context.Context, providerID, piCommandOverride 
 	if id == "" {
 		id = "pi"
 	}
-	spec, _, err := ProviderSpecForLaunch(id, cfg)
+	launch := LaunchConfig{Provider: id, ProviderConfig: cfg, Env: acpConformanceEnvironment(cfg)}
+	if id == "pi" && configStringField(cfg, "extends") != "acp" {
+		launch.CommandOverride = piCommandOverride
+	}
+	spec, command, argv, err := ProviderCommandForLaunch(launch)
 	if err != nil {
 		return err.Error()
+	}
+	lines := []string{spec.Label + " (" + id + ")", "  Command: " + command}
+	if cfg["enabled"] == false {
+		return strings.Join(append(lines, "  Version: not run (provider disabled)"), "\n")
 	}
 	if isAntigravity(id) {
 		return agyDiagnostic(ctx, id, cfg)
 	}
-	command := strings.TrimSpace(spec.Binary)
-	// Mirror the launch order: an explicit Pi override beats the environment, and a
-	// <PROVIDER>_COMMAND environment variable beats the config/default binary.
-	envCommand := strings.TrimSpace(os.Getenv(strings.ToUpper(strings.ReplaceAll(id, "-", "_")) + "_COMMAND"))
-	switch {
-	case id == "pi" && strings.TrimSpace(piCommandOverride) != "":
-		command = strings.TrimSpace(piCommandOverride)
-	case envCommand != "":
-		command = envCommand
+	if spec.Protocol == "opencode-http" && configStringField(cfg, "extends") != "acp" {
+		command = strings.TrimSuffix(command, " acp")
 	}
-	if command == "" {
-		command = id
+	resolved := execres.LookupEnv(command, launch.Env)
+	if _, err := os.Stat(resolved); err != nil {
+		resolved = ""
 	}
-
-	lines := []string{spec.Label + " (" + id + ")", "  Command: " + command}
-	resolved := resolveDiagnosticCommand(ctx, command)
 	if resolved == "" {
-		lines = append(lines, "  Resolved path: not found")
-		lines = append(lines, "  Version: not run")
+		lines = append(lines, "  Resolved path: not found", "  Version: not run")
 	} else {
 		lines = append(lines, "  Resolved path: "+resolved)
-		version, err := execres.Version(ctx, resolved)
+		version, err := execres.VersionWithArgs(ctx, resolved, providerVersionPrefix(spec, argv, cfg), launch.Env)
 		if err != nil || version == "" {
 			lines = append(lines, "  Version: (--version failed)")
 		} else {
 			lines = append(lines, "  Version: "+version)
 		}
 	}
-
-	if !strings.ContainsAny(command, `/\`) {
-		matches := execres.Enumerate(command)
+	if !strings.ContainsAny(command, "/\\") {
+		matches := execres.EnumerateEnv(command, launch.Env)
 		if len(matches) == 0 {
 			lines = append(lines, "  PATH matches: none")
 		} else {
@@ -66,26 +63,10 @@ func BuildProviderDiagnostic(ctx context.Context, providerID, piCommandOverride 
 		}
 	}
 	lines = append(lines, "  Daemon PATH: "+os.Getenv("PATH"))
-
 	for _, row := range providerConfigRows(id) {
 		lines = append(lines, "  "+row[0]+": "+row[1])
 	}
 	return strings.Join(lines, "\n")
-}
-
-// resolveDiagnosticCommand resolves a bare name across PATH and the standard install dirs, and a
-// path with a separator literally.
-func resolveDiagnosticCommand(ctx context.Context, command string) string {
-	if strings.TrimSpace(command) == "" {
-		return ""
-	}
-	if strings.ContainsAny(command, `/\`) {
-		if execres.Probe(ctx, command) {
-			return command
-		}
-		return ""
-	}
-	return execres.Find(ctx, command)
 }
 
 // providerConfigRows reports the files whose contents select models or credentials for a provider.

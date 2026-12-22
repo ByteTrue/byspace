@@ -10,6 +10,11 @@ package authz
 // InboundPermission maps a request type to the permission it needs.
 // A nil requirement means "allowed for anyone".
 var InboundPermission = map[string][]string{
+	"provider.installation.inspect.request":         {"daemon.read"},
+	"provider.installation.check.request":           {"daemon.read"},
+	"provider.installation.get_update.request":      {"daemon.read"},
+	"provider.installation.update.request":          {"daemon.manage"},
+	"provider.installation.cancel_update.request":   {"daemon.manage"},
 	"agent.profile.list.request":                    {"workspace.write", "daemon.read"},
 	"agent.config.apply.request":                    {"workspace.write"},
 	"agent.handoff.resolve.request":                 {"workspace.write"},
