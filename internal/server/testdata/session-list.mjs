@@ -9,12 +9,24 @@ if (process.argv.includes("--version")) {
   process.exit(0);
 }
 if (kind === "opencode") {
-  if (!process.argv.includes("serve")) process.exit(4);
-  const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
-  http
+  if (
+    JSON.stringify(process.argv.slice(3)) !==
+    JSON.stringify(["serve", "--hostname", "127.0.0.1", "--port", "0"])
+  )
+    process.exit(4);
+  const password = process.env.OPENCODE_PASSWORD;
+  if (!password || password.length < 32) process.exit(7);
+  const authorization = `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`;
+  const server = http
     .createServer((request, response) => {
+      if (request.headers.authorization !== authorization) {
+        response.writeHead(401).end();
+        return;
+      }
       response.setHeader("Content-Type", "application/json");
-      if (request.url.startsWith("/api/session")) {
+      if (request.url === "/api/info") {
+        response.end(JSON.stringify({ version: "2.0.10", pid: process.pid }));
+      } else if (request.url.startsWith("/api/session")) {
         if (!request.url.includes(`directory=${encodeURIComponent(cwd)}`)) {
           response.writeHead(400).end("{}");
           return;
@@ -33,10 +45,12 @@ if (kind === "opencode") {
           }),
         );
       } else {
-        response.end(JSON.stringify({ healthy: true, version: "2.0.10" }));
+        response.writeHead(404).end();
       }
     })
-    .listen(port, "127.0.0.1");
+    .listen(0, "127.0.0.1", () => {
+      console.log(`server listening on http://127.0.0.1:${server.address().port}`);
+    });
 } else {
   if (!process.argv.includes("app-server") || process.cwd() !== cwd) process.exit(5);
   for await (const line of readline.createInterface({ input: process.stdin })) {

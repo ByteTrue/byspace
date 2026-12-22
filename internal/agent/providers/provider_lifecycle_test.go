@@ -16,6 +16,9 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if os.Getenv("BYSPACE_TEST_STRICT_ACP") == "1" {
+		os.Exit(runOpenCodeExplicitACPFixture())
+	}
 	if os.Getenv("BYSPACE_CLAUDE_QUOTA_PEER") == "1" {
 		runClaudeQuotaPeer()
 		return

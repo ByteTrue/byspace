@@ -62,9 +62,12 @@ in the step, Codex reports the last request directly, and ACP returns it once pe
 result. Account quota is separate; see [Host account usage](#host-account-usage).
 
 Provider and per-agent environments follow the [inheritance rules](custom-providers.md#extending-a-built-in-provider).
-OpenCode shares a server only among launches with the same resolved environment; it excludes per-agent
-BySpace identity from that shared process. Other provider processes receive daemon-assigned identity
-after the environment is resolved.
+OpenCode v2 shares a server for Agents with the same resolved process configuration. It sends a separate
+non-secret shell environment through the native session API: BySpace identity and host coordinates,
+plus an allowlist of shell paths, temporary directories and locale variables. Agent credentials,
+report tokens and arbitrary environment values never enter native session state. Arbitrary provider
+environment still configures an owned server process, not the session's shell. External servers refuse
+process overrides rather than silently ignoring them.
 
 "refused" means the daemon fails the request instead of running the turn without it: a caller that
 asked for a JSON object and got prose would parse garbage.
@@ -373,7 +376,16 @@ catalogs for both v1 and v2; only connected providers (and configured v1 API pro
 models. If a locally managed server's discovery fails, `opencode models` is an explicitly degraded
 ID-only listing: it cannot supply native labels, variants or modes. An external server selected by
 `OPENCODE_SERVER_URL` or a URL command never falls back to a local CLI: its models may belong to a
-different installation or account. No hardcoded model or mode fills that gap.
+different installation or account. No hardcoded model or mode fills that gap. External endpoint and
+authorization settings come from the resolved provider environment, including explicit removals.
+
+Owned v2 helpers bind only `127.0.0.1` with a kernel-selected port. Each process gets fresh private
+`OPENCODE_PASSWORD` authorization, independent of configured or inherited passwords; it is not a
+setting, catalog field, or diagnostic. A stdout ready signal and the authenticated native info API
+must both succeed. V1 keeps its wrapper-compatible `serve --port` startup and session endpoint;
+a wrapper without `--version` stays on HTTP v1. Recognized unsupported versions fail explicitly.
+A failed native start never retries through ACP. Select `extends: "acp"` for that protocol; the
+historical exact `binary acp` override remains supported, but a filename suffix does not select it.
 
 Variants belong to one model. Selecting Default omits the native variant, and changing models retains
 an effort only when the target advertises it. An unavailable explicit variant fails instead of being
@@ -386,11 +398,33 @@ toggle, but approvals already accepted by OpenCode cannot be undone. The daemon 
 options path before exposing this live toggle; the fire-and-forget feature setter cannot acknowledge
 native rejection.
 
-OpenCode keeps process environment outside the HTTP session boundary. The daemon pools
-`opencode serve` by command, arguments, and resolved environment (`internal/agent/providers/opencodepool.go`).
-`OPENCODE_SERVER_URL` and `OPENCODE_SERVER_PASSWORD` come from that same environment, including explicit
-removals. A selected external server failure must not launch a local CLI. Configure custom MCP with
-`mcp.add`; do not follow it with `mcp.connect`, which only toggles config-backed servers.
+OpenCode's native MCP configuration is directory-scoped, not session-scoped. An Agent with configured
+MCP servers gets an owned, dedicated helper, retired on close or failed setup through the same process-tree
+ownership as other OpenCode helpers. External services reject this configuration before creating a
+session; BySpace does not install a plugin or mutate their global configuration. Identity-only Agents
+still share helpers. Dedicated helpers are not automatically idle-collected: their shutdown could
+stop native work outside the owning Agent's family.
+
+Owned helpers rebind native session context on reconnect and clear identity on close. The snapshot
+preserves supported login/shell directories, locale and temporary-directory variables, and explicit
+SDK/toolchain roots from the resolved launch environment. Omitted keys stay omitted; empty values
+stay empty. Names follow the host OS's case rules, and `PWD` (when present) and `BYSPACE_AGENT_CWD`
+use the daemon-selected directory. Unlike upstream's complete environment snapshot, arbitrary
+variables, proxy URLs, credentials and nested-agent/build flags are deliberately not copied into
+native state. Changes another client makes to an owned session's environment are not merged back.
+
+Recovery walks the native paginated parent inventory, including descendants created while
+disconnected. It allows three bounded attempts per recovery trigger; further attempts wait for a new
+event or connection. A missing or unsupported child-list endpoint is remembered for that helper
+rather than retried on every stream reconnect; replacing the helper permits a new probe. An inventory
+read from an old helper cannot bind children on its replacement.
+This is CLI attribution, not a permission grant: no Agent credential is transferred. An event observer
+still cannot guarantee context is installed before a new descendant's first tool call. External
+services receive no environment writes: the native API replaces the whole shell environment and
+offers no verified merge operation, so BySpace cannot preserve an external service's environment
+while adding attribution. Daemon-supplied operational variables (including local `NO_PROXY` bypasses)
+do not require such writes. BySpace does not install a plugin or add a local context endpoint to
+bridge that gap.
 
 OpenCode owns user message IDs. Do not pass BySpace-generated IDs to OpenCode prompt APIs; let OpenCode
 create `msg*` IDs and record the user timeline item from the `message.updated` event.
@@ -443,10 +477,10 @@ tool catalog. A provider needs exactly one thing to participate: an agent proces
 `BYSPACE_AGENT_ID` is what makes a created agent a subagent of its caller; the CLI sends it as
 `callerAgentId`.
 
-A provider whose process environment is not per-agent (a shared server, for example) still gets the CLI,
-but the agent id is whatever the shared process carries — it cannot name its caller. That is a placement
-limitation, not a security one: the CLI's authority is the host's own `cli-credential`, the same principal
-the user's shell uses.
+Owned OpenCode v2 helpers carry non-secret caller identity through the native session environment even
+when the process is shared; see [OpenCode](#opencode) for the scope and descendant timing limits. Providers without
+a per-session environment can still run the CLI, but cannot reliably attribute its caller. CLI authority
+remains the host's own `cli-credential`, the same principal the user's shell uses.
 
 The skill comes from `internal/server/skills/byspace/SKILL.md` and installs into `~/.agents/skills` and
 `~/.claude/skills` when the user selects it; nothing is installed by default. A client that reads neither
