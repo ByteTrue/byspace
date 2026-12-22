@@ -1,4 +1,6 @@
+import type { z } from "zod";
 import type { AgentAttachment } from "./messages.js";
+import type { AgentModeSchema, AgentPermissionResponseSchema } from "./agent-schema.js";
 
 export type AgentProvider = string;
 
@@ -61,15 +63,7 @@ export interface McpSseServerConfig {
  */
 export type McpServerConfig = McpStdioServerConfig | McpHttpServerConfig | McpSseServerConfig;
 
-export interface AgentMode {
-  id: string;
-  label: string;
-  description?: string;
-  icon?: string;
-  colorTier?: string;
-  permissionTier?: "planning" | "safe" | "moderate" | "dangerous";
-  isUnattended?: boolean;
-}
+export type AgentMode = z.infer<typeof AgentModeSchema>;
 
 export type ProviderStatus = "ready" | "loading" | "error" | "unavailable";
 export type ProviderSnapshotStatus = ProviderStatus;
@@ -468,21 +462,7 @@ export interface AgentPermissionRequest {
   metadata?: AgentMetadata;
 }
 
-export type AgentPermissionResponse =
-  | {
-      behavior: "allow";
-      selectedActionId?: string;
-      metadata?: AgentMetadata;
-      updatedInput?: AgentMetadata;
-      updatedPermissions?: AgentPermissionUpdate[];
-    }
-  | {
-      behavior: "deny";
-      selectedActionId?: string;
-      metadata?: AgentMetadata;
-      message?: string;
-      interrupt?: boolean;
-    };
+export type AgentPermissionResponse = z.infer<typeof AgentPermissionResponseSchema>;
 
 export interface AgentRunResult {
   sessionId: string;

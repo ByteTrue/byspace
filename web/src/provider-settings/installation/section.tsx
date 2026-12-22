@@ -7,7 +7,9 @@ import type {
   ProviderInstallationCheck,
   ProviderInstallationOperation,
 } from "@/protocol/provider-installation";
+import { Alert, AlertDescription } from "@/ui/alert";
 import { Button } from "@/ui/button";
+import { FieldError } from "@/ui/field";
 import { useInstallation } from "./use-installation";
 
 interface InstallationSectionProps {
@@ -133,11 +135,7 @@ export function ProviderInstallationSection(props: InstallationSectionProps) {
           </SettingsRow>
         ) : null}
         {installed ? <InstallationLink installed={installed} /> : null}
-        {errors ? (
-          <div role="alert" className="px-4 pb-3 text-xs text-destructive">
-            {errors}
-          </div>
-        ) : null}
+        {errors ? <FieldError className="px-4 pb-3 text-xs">{errors}</FieldError> : null}
         {current ? (
           <UpdateOperation
             current={current}
@@ -192,14 +190,18 @@ function UpdateOperation({ current, provider, cancelling, cancel }: UpdateOperat
           </Button>
         ) : null}
       </div>
-      {current.message ? <p className="text-xs text-destructive">{current.message}</p> : null}
+      {current.message ? <FieldError className="text-xs">{current.message}</FieldError> : null}
       {current.status === "succeeded" ? (
         <p className="text-xs text-muted-foreground">{hint}</p>
       ) : null}
       {current.output ? (
-        <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all text-xs">
-          {current.output}
-        </pre>
+        <Alert className="min-w-0 px-3 py-2">
+          <AlertDescription>
+            <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-xs select-text">
+              {current.output}
+            </pre>
+          </AlertDescription>
+        </Alert>
       ) : null}
       {current.truncated ? (
         <p className="text-xs text-muted-foreground">

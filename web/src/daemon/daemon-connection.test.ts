@@ -220,12 +220,14 @@ test.each([
 test.each([
   {
     operation: "inspect",
-    invoke: (connection: DaemonConnection) => connection.inspectProviderInstallation("omp", true),
+    invoke: (connection: DaemonConnection) =>
+      connection.inspectProviderInstallation({ provider: "omp", refresh: true }),
     fields: { refresh: true },
   },
   {
     operation: "check",
-    invoke: (connection: DaemonConnection) => connection.checkProviderInstallation("omp"),
+    invoke: (connection: DaemonConnection) =>
+      connection.checkProviderInstallation({ provider: "omp" }),
     fields: { refresh: false },
   },
   {
@@ -4520,6 +4522,41 @@ test("resolves an uncertain handoff through the explicit operator RPC", async ()
   );
 
   await expect(promise).resolves.toBeUndefined();
+});
+
+test("throws a structured handoff resolution error when the operator RPC rejects", async () => {
+  const mock = createMockTransport();
+  const connection = new DaemonConnection({
+    url: "ws://test",
+    connectionId: "clsk_handoff_reject",
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  connections.push(connection);
+  const ready = connection.connect();
+  mock.triggerOpen();
+  await ready;
+  const recovery = { attemptId: "attempt-2", provider: "native", sessionId: "session-2" };
+  const promise = connection.resolveAgentHandoff("agent-2", recovery);
+  const request = parseSentFrame(mock.sent[0]);
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "agent.handoff.resolve.response",
+      payload: {
+        requestId: request.requestId,
+        agentId: "agent-2",
+        accepted: false,
+        error: "handoff changed",
+      },
+    }),
+  );
+  await expect(promise).rejects.toMatchObject({
+    name: "AgentHandoffResolutionError",
+    agentId: "agent-2",
+    recovery,
+    requestId: request.requestId,
+    message: "handoff changed",
+  });
 });
 
 test("sends active-scoped fetch_agents_request", async () => {

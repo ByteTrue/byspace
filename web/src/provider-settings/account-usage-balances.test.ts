@@ -13,7 +13,7 @@ async function present(raw: unknown) {
     resources: { en: { translation: en } },
     interpolation: { escapeValue: false },
   });
-  return accountUsagePresentation(ProviderAccountUsageSchema.parse(raw), i18n.t);
+  return accountUsagePresentation(ProviderAccountUsageSchema.parse(raw), i18n.t, i18n.language);
 }
 
 describe("authorized usage balance presentation", () => {

@@ -12,15 +12,6 @@ import (
 
 const handoffResolutionContinueWithoutResendingContext = "continue_without_resending_context"
 
-type handoffResolutionRequest struct {
-	RequestID         string `json:"requestId"`
-	AgentID           string `json:"agentId"`
-	ExpectedProvider  string `json:"expectedProvider"`
-	ExpectedSessionID string `json:"expectedSessionId"`
-	ExpectedAttemptID string `json:"expectedAttemptId"`
-	Resolution        string `json:"resolution"`
-}
-
 // handoffPersistenceID is the durable native identity the operator saw when
 // acknowledging an uncertain handoff. SessionID is canonical; a provider that
 // only exposed a session file still records that handle as NativeHandle.
@@ -54,23 +45,8 @@ func handoffRecordMatchesResolution(rec store.AgentRecord, req handoffResolution
 }
 
 func (s *Server) handleResolveHandoff(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var fields struct {
-		RequestID         string `json:"requestId"`
-		AgentID           string `json:"agentId"`
-		ExpectedProvider  string `json:"expectedProvider"`
-		ExpectedSessionID string `json:"expectedSessionId"`
-		ExpectedAttemptID string `json:"expectedAttemptId"`
-		Resolution        string `json:"resolution"`
-	}
-	err := json.Unmarshal(raw, &fields)
-	req := handoffResolutionRequest{
-		RequestID:         fields.RequestID,
-		AgentID:           fields.AgentID,
-		ExpectedProvider:  fields.ExpectedProvider,
-		ExpectedSessionID: fields.ExpectedSessionID,
-		ExpectedAttemptID: fields.ExpectedAttemptID,
-		Resolution:        fields.Resolution,
-	}
+	var req handoffResolutionRequest
+	err := json.Unmarshal(raw, &req)
 	if err == nil && !s.authorizationForSink(sink).AllowsInbound("agent.handoff.resolve.request") {
 		err = errors.New("permission denied for agent.handoff.resolve.request")
 	}
@@ -91,6 +67,15 @@ func (s *Server) handleResolveHandoff(ctx context.Context, sink frameSink, raw j
 		"accepted":  err == nil,
 		"error":     errorText(err),
 	})
+}
+
+type handoffResolutionRequest struct {
+	RequestID         string `json:"requestId"`
+	AgentID           string `json:"agentId"`
+	ExpectedProvider  string `json:"expectedProvider"`
+	ExpectedSessionID string `json:"expectedSessionId"`
+	ExpectedAttemptID string `json:"expectedAttemptId"`
+	Resolution        string `json:"resolution"`
 }
 
 func (s *Server) resolveHandoff(req handoffResolutionRequest) error {

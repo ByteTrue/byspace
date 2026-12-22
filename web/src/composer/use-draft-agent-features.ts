@@ -13,6 +13,18 @@ type DraftFeatureConfig = Pick<
 
 const NO_VALUES: Record<string, unknown> = {};
 
+export class ProviderFeatureError extends Error {
+  constructor(
+    readonly provider: AgentProvider | null,
+    readonly reason: "host-disconnected" | "daemon-error",
+    message: string,
+    cause?: unknown,
+  ) {
+    super(message, { cause });
+    this.name = "ProviderFeatureError";
+  }
+}
+
 export function useDraftAgentFeatures(input: {
   serverId: string | null | undefined;
   provider: AgentProvider | null;
@@ -61,9 +73,14 @@ export function useDraftAgentFeatures(input: {
     enabled: Boolean(serverId && connection && isConnected && draftConfig),
     staleTime: 5 * 60 * 1000,
     queryFn: async () => {
-      if (!connection || !draftConfig) throw new Error(t("workspace.terminal.hostDisconnected"));
+      if (!connection || !draftConfig)
+        throw new ProviderFeatureError(
+          provider,
+          "host-disconnected",
+          t("workspace.terminal.hostDisconnected"),
+        );
       const payload = await connection.listProviderFeatures(draftConfig);
-      if (payload.error) throw new Error(payload.error);
+      if (payload.error) throw new ProviderFeatureError(provider, "daemon-error", payload.error);
       return { requestKey, features: payload.features ?? [] };
     },
   });

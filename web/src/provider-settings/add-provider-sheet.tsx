@@ -10,8 +10,7 @@ import { useProviderConfigActions } from "./internal/provider-config";
 import { ProviderNotice } from "./internal/provider-notice";
 import { CatalogAddedTag, CatalogAddingIndicator, ProviderRow } from "./internal/provider-row";
 import { OVERLAY_SHEET_FRAME, type ProviderSheetFrame } from "./internal/sheet-frame";
-import { Button } from "@/ui/button";
-import { ExternalLink } from "lucide-react";
+import { ProviderCatalogInstructionLinks } from "@/settings/provider-catalog-instructions";
 import { rankProviderCatalog } from "@/settings/provider-catalog-search";
 
 function CatalogProviderRowItem({
@@ -66,36 +65,7 @@ function CatalogProviderRowItem({
         }
         testID={`catalog-provider-${entry.id}`}
       />
-      <div className="flex flex-wrap gap-2 px-4 pb-2">
-        <Button variant="link" size="xs" asChild>
-          <a
-            href={entry.installLink}
-            target="_blank"
-            rel="noreferrer"
-            aria-label={t("settings.providers.catalog.installInstructionsFor", {
-              provider: entry.title,
-            })}
-          >
-            {t("settings.providers.catalog.installInstructions")}
-            <ExternalLink data-icon="inline-end" />
-          </a>
-        </Button>
-        {entry.updateLink ? (
-          <Button variant="link" size="xs" asChild>
-            <a
-              href={entry.updateLink}
-              target="_blank"
-              rel="noreferrer"
-              aria-label={t("settings.providers.catalog.updateInstructionsFor", {
-                provider: entry.title,
-              })}
-            >
-              {t("settings.providers.catalog.updateInstructions")}
-              <ExternalLink data-icon="inline-end" />
-            </a>
-          </Button>
-        ) : null}
-      </div>
+      <ProviderCatalogInstructionLinks entry={entry} className="flex flex-wrap gap-2 px-4 pb-2" />
     </div>
   );
 }

@@ -46,26 +46,26 @@ function label(text: string, t: TFunction): string {
     .join(" · ");
 }
 
-function amount(value: number, unit: Balance["unit"], t: TFunction): string {
+function amount(value: number, unit: Balance["unit"], t: TFunction, locale: string): string {
   if (unit === "usd")
-    return new Intl.NumberFormat("en", { style: "currency", currency: "USD" }).format(value);
+    return new Intl.NumberFormat(locale, { style: "currency", currency: "USD" }).format(value);
   return `${value} ${t(`settings.providers.detail.accountUnit_${unit}`)}`;
 }
 
-function balanceValue(balance: Balance, t: TFunction): string {
+function balanceValue(balance: Balance, t: TFunction, locale: string): string {
   const parts: string[] = [];
   if (balance.used !== undefined) {
-    let value = amount(balance.used, balance.unit, t);
+    let value = amount(balance.used, balance.unit, t, locale);
     if (balance.limit !== undefined)
-      value = `${balance.used} / ${amount(balance.limit, balance.unit, t)}`;
+      value = `${balance.used} / ${amount(balance.limit, balance.unit, t, locale)}`;
     parts.push(t("settings.providers.detail.accountUsed", { value }));
   } else if (balance.limit !== undefined) {
-    parts.push(amount(balance.limit, balance.unit, t));
+    parts.push(amount(balance.limit, balance.unit, t, locale));
   }
   if (balance.remaining !== undefined) {
     parts.push(
       t("settings.providers.detail.accountRemaining", {
-        value: amount(balance.remaining, balance.unit, t),
+        value: amount(balance.remaining, balance.unit, t, locale),
       }),
     );
   }
@@ -97,7 +97,15 @@ function usageFailureHint(report: AccountUsage, t: TFunction): string | null {
   return report.status === "unsupported" && key ? t(`settings.providers.detail.${key}`) : null;
 }
 
-export function accountUsagePresentation(report: AccountUsage, t: TFunction): UsagePresentation {
+export function accountUsageIdentity(report: AccountUsage, t: TFunction): string {
+  return report.accountLabel ?? t("settings.providers.detail.accountIdentityUnknown");
+}
+
+export function accountUsagePresentation(
+  report: AccountUsage,
+  t: TFunction,
+  locale: string,
+): UsagePresentation {
   const successful = report.status === "available" ? report : report.lastSuccessful;
   const rows: UsageRow[] = [];
   for (const window of successful?.windows ?? []) {
@@ -107,7 +115,7 @@ export function accountUsagePresentation(report: AccountUsage, t: TFunction): Us
     rows.push({
       id: `balance:${balance.id}`,
       label: label(balance.label, t),
-      value: balanceValue(balance, t),
+      value: balanceValue(balance, t, locale),
       hint: balance.resetsAt ?? null,
     });
   }
@@ -125,7 +133,7 @@ export function accountUsagePresentation(report: AccountUsage, t: TFunction): Us
     failure = report.error ?? t(`settings.providers.detail.accountStatus_${report.status}`);
   }
   return {
-    identity: report.accountLabel ?? t("settings.providers.detail.accountIdentityUnknown"),
+    identity: accountUsageIdentity(report, t),
     sourceLabel: report.sourceLabel ?? null,
     planLabel: successful?.planLabel ?? null,
     rows,

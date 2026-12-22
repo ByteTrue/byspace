@@ -29,7 +29,7 @@ async function translator(language: string) {
     lng: language,
     resources: { en: { translation: en }, "zh-CN": { translation: zhCN } },
   });
-  return i18n.t;
+  return { t: i18n.t, language };
 }
 
 describe("account quota presentation", () => {
@@ -46,7 +46,8 @@ describe("account quota presentation", () => {
       error: "Native quota unavailable",
       lastSuccessful: good,
     });
-    const view = accountUsagePresentation(report, await translator("en"));
+    const { t, language } = await translator("en");
+    const view = accountUsagePresentation(report, t, language);
     expect(view).toEqual({
       identity: "Account identity not reported",
       sourceLabel: null,
@@ -81,7 +82,8 @@ describe("account quota presentation", () => {
       refresh: "observed",
       ...good,
     });
-    const view = accountUsagePresentation(report, await translator("zh-CN"));
+    const { t, language } = await translator("zh-CN");
+    const view = accountUsagePresentation(report, t, language);
     expect(view.rows.map((row) => row.label)).toEqual([
       "主要限额",
       "代码审查 · 主要限额",
@@ -94,7 +96,7 @@ describe("account quota presentation", () => {
   });
 
   it("does not fabricate quota for missing or unsupported reports", async () => {
-    const t = await translator("en");
+    const { t, language } = await translator("en");
     for (const status of ["missing", "unsupported", "not_fetched", "unavailable"] as const) {
       const report = ProviderAccountUsageSchema.parse({
         id: "source:",
@@ -107,11 +109,34 @@ describe("account quota presentation", () => {
         planLabel: null,
         windows: [],
       });
-      const view = accountUsagePresentation(report, t);
+      const view = accountUsagePresentation(report, t, language);
       expect(view.rows).toEqual([]);
       expect(view.planLabel).toBeNull();
       expect(view.failure).not.toBeNull();
       expect(view.staleHint).toBeNull();
     }
+  });
+
+  it("formats currency for the active locale instead of a fixed English locale", async () => {
+    const report = ProviderAccountUsageSchema.parse({
+      id: "source:account",
+      sourceId: "work-codex",
+      hostId: "own-host",
+      refresh: "observed",
+      providerId: "codex",
+      displayName: "Codex",
+      status: "available",
+      planLabel: null,
+      windows: [],
+      balances: [{ id: "spend", label: "Balance", unit: "usd", remaining: 74.75 }],
+    });
+    const english = await translator("en");
+    const chinese = await translator("zh-CN");
+    expect(accountUsagePresentation(report, english.t, english.language).rows[0]?.value).toBe(
+      "Remaining: $74.75",
+    );
+    expect(accountUsagePresentation(report, chinese.t, chinese.language).rows[0]?.value).toContain(
+      "US$74.75",
+    );
   });
 });

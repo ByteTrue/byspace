@@ -41,7 +41,7 @@ func connectOMPHostTools(ctx context.Context, servers map[string]sdk.MCPServerCo
 			}
 			command := proc.Command(config.Command, config.Args...)
 			command.Dir = cwd
-			command.Env = mergeEnvironment(env, config.Env)
+			command.Env = ompMCPEnvironment(env, config.Env)
 			transport = &mcp.CommandTransport{Command: command}
 		case "http", "sse":
 			if strings.TrimSpace(config.URL) == "" {
@@ -187,20 +187,6 @@ func currentOMPEnvironment(env []string) []string {
 	return os.Environ()
 }
 
-func mergeEnvironment(base []string, additions map[string]string) []string {
-	values := make(map[string]string)
-	for _, entry := range base {
-		key, value, ok := strings.Cut(entry, "=")
-		if ok {
-			values[key] = value
-		}
-	}
-	for key, value := range additions {
-		values[key] = value
-	}
-	out := make([]string, 0, len(values))
-	for key, value := range values {
-		out = append(out, key+"="+value)
-	}
-	return out
+func ompMCPEnvironment(base []string, additions map[string]string) []string {
+	return ProviderEnvironment(base, nil, additions)
 }

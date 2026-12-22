@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useEffect } from "react";
+import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import type { ProviderSnapshotEntry } from "@/protocol/agent-types";
 import { ProviderSwitchSchema, type ProviderSwitch } from "@/protocol/messages";
@@ -41,29 +41,25 @@ export function ProviderSwitchControls({
     initialFeatureValues: draft.featureValues,
   });
   const failure = useProviderSwitchFailure(serverId, agentId);
-  useEffect(() => {
-    if (!draft.featureValues && features.featureValues)
-      stage(
-        serverId,
-        agentId,
-        ProviderSwitchSchema.parse({ ...draft, featureValues: features.featureValues }),
-      );
-  }, [draft, features.featureValues, stage, serverId, agentId]);
+  const effectiveDraft = useMemo<ProviderSwitch>(() => {
+    if (draft.featureValues || !features.featureValues) return draft;
+    return ProviderSwitchSchema.parse({ ...draft, featureValues: features.featureValues });
+  }, [draft, features.featureValues]);
   const cancel = useCallback(() => stage(serverId, agentId, null), [stage, serverId, agentId]);
   const props = useMemo<DraftAgentControlsProps>(() => {
     const patch = (change: Partial<ProviderSwitch>) =>
-      stage(serverId, agentId, { ...draft, ...change });
+      stage(serverId, agentId, { ...effectiveDraft, ...change });
     const models = entry?.models ?? [];
-    const model = models.find((item) => item.id === draft.model);
-    const definition = resolveProviderDefinition(draft.provider, entries);
+    const model = models.find((item) => item.id === effectiveDraft.model);
+    const definition = resolveProviderDefinition(effectiveDraft.provider, entries);
     return {
       providerDefinitions: definition ? [definition] : [],
-      selectedProvider: draft.provider,
+      selectedProvider: effectiveDraft.provider,
       modeOptions: entry?.modes ?? [],
-      selectedMode: draft.modeId ?? entry?.defaultModeId ?? "",
+      selectedMode: effectiveDraft.modeId ?? entry?.defaultModeId ?? "",
       onSelectMode: (modeId) => patch({ modeId }),
       models,
-      selectedModel: draft.model ?? "",
+      selectedModel: effectiveDraft.model ?? "",
       onSelectModel: (modelId) => patch({ model: modelId, thinkingOptionId: null }),
       isModelLoading: entry?.status === "loading",
       isAllModelsLoading: false,
@@ -71,7 +67,8 @@ export function ProviderSwitchControls({
       onSelectProviderAndModel: (provider, modelId) =>
         stage(serverId, agentId, { provider, model: modelId }),
       thinkingOptions: model?.thinkingOptions ?? [],
-      selectedThinkingOptionId: draft.thinkingOptionId ?? model?.defaultThinkingOptionId ?? "",
+      selectedThinkingOptionId:
+        effectiveDraft.thinkingOptionId ?? model?.defaultThinkingOptionId ?? "",
       onSelectThinkingOption: (thinkingOptionId) => patch({ thinkingOptionId }),
       onApplyAgentProfile: (profile) =>
         stage(
@@ -90,8 +87,8 @@ export function ProviderSwitchControls({
         features.setFeatureValue(id, value);
         patch({
           featureValues: ProviderSwitchSchema.parse({
-            provider: draft.provider,
-            featureValues: { ...draft.featureValues, [id]: value },
+            provider: effectiveDraft.provider,
+            featureValues: { ...effectiveDraft.featureValues, [id]: value },
           }).featureValues,
         });
       },
@@ -99,7 +96,17 @@ export function ProviderSwitchControls({
       modelSelectorServerId: serverId,
       isCompactLayout,
     };
-  }, [stage, serverId, agentId, draft, entry, entries, features, disabled, isCompactLayout]);
+  }, [
+    stage,
+    serverId,
+    agentId,
+    effectiveDraft,
+    entry,
+    entries,
+    features,
+    disabled,
+    isCompactLayout,
+  ]);
   return (
     <div className="flex min-w-0 flex-col gap-1" data-testid="provider-switch-draft">
       <div className="flex items-center gap-2 text-xs text-muted-foreground">

@@ -525,6 +525,10 @@ interface ListCommandsOptions {
   requestId?: string;
   draftConfig?: ListCommandsDraftConfig;
 }
+interface ProviderInstallationInspectOptions {
+  provider: string;
+  refresh?: boolean;
+}
 type ListTerminalsPayload = ListTerminalsResponse["payload"];
 type CreateTerminalPayload = CreateTerminalResponse["payload"];
 export type RenameTerminalResult = z.infer<typeof RenameTerminalResponseSchema>["payload"];
@@ -1117,6 +1121,19 @@ export class WorkspaceRecoveryConflictError extends Error {
     super(message);
     this.name = "WorkspaceRecoveryConflictError";
     this.conflictingWorkspaceId = conflictingWorkspaceId;
+  }
+}
+
+export class AgentHandoffResolutionError extends Error {
+  constructor(
+    readonly agentId: string,
+    readonly recovery: AgentHandoffRecovery,
+    readonly requestId: string,
+    message: string,
+    cause?: unknown,
+  ) {
+    super(message, { cause });
+    this.name = "AgentHandoffResolutionError";
   }
 }
 
@@ -2825,7 +2842,12 @@ export class DaemonConnection {
         },
       });
     if (!payload.accepted) {
-      throw new Error(payload.error ?? "resolveAgentHandoff rejected");
+      throw new AgentHandoffResolutionError(
+        agentId,
+        recovery,
+        payload.requestId,
+        payload.error ?? "resolveAgentHandoff rejected",
+      );
     }
   }
 
@@ -4648,15 +4670,23 @@ export class DaemonConnection {
   // Provider Models / Commands
   // ============================================================================
 
-  async inspectProviderInstallation(provider: string, refresh = false) {
+  async inspectProviderInstallation(options: ProviderInstallationInspectOptions) {
     return this.sendNamespacedCorrelatedSessionRequest<"provider.installation.inspect.response">({
-      message: { type: "provider.installation.inspect.request", provider, refresh },
+      message: {
+        type: "provider.installation.inspect.request",
+        provider: options.provider,
+        refresh: options.refresh ?? false,
+      },
     });
   }
 
-  async checkProviderInstallation(provider: string, refresh = false) {
+  async checkProviderInstallation(options: ProviderInstallationInspectOptions) {
     return this.sendNamespacedCorrelatedSessionRequest<"provider.installation.check.response">({
-      message: { type: "provider.installation.check.request", provider, refresh },
+      message: {
+        type: "provider.installation.check.request",
+        provider: options.provider,
+        refresh: options.refresh ?? false,
+      },
     });
   }
 

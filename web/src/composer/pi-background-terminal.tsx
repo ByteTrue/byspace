@@ -17,6 +17,18 @@ interface PiBackgroundTerminalScope {
   agentId: string;
 }
 
+export class PiBackgroundTerminalError extends Error {
+  constructor(
+    readonly action: "list" | "stop",
+    readonly reason: "superseded" | "daemon-error" | "unavailable",
+    message: string,
+    readonly taskId?: string,
+  ) {
+    super(message);
+    this.name = "PiBackgroundTerminalError";
+  }
+}
+
 export function PiBackgroundTerminalTrack({ serverId, agentId }: PiBackgroundTerminalScope) {
   const connection = useHostRuntimeConnection(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
@@ -64,9 +76,14 @@ function ConnectedPiBackgroundTerminalTrack({
       const revision = ++generation.revision;
       const result = await connection.managePiBackgroundTerminal(agentId);
       if (signal.aborted || !generation.active || revision !== generation.revision) {
-        throw new Error("Background activity request was superseded");
+        throw new PiBackgroundTerminalError(
+          "list",
+          "superseded",
+          "Background activity request was superseded",
+        );
       }
-      if (result.error !== null) throw new Error(result.error);
+      if (result.error !== null)
+        throw new PiBackgroundTerminalError("list", "daemon-error", result.error);
       return result.tasks;
     },
     dataShape: "list",
@@ -105,7 +122,12 @@ function ConnectedPiBackgroundTerminalTrack({
         const result = await connection.managePiBackgroundTerminal(agentId, taskId);
         if (!isCurrent()) return;
         if (result.error !== null || result.tasks === null) {
-          throw new Error(result.error ?? t("piBackgroundTerminal.unavailable"));
+          throw new PiBackgroundTerminalError(
+            "stop",
+            result.error !== null ? "daemon-error" : "unavailable",
+            result.error ?? t("piBackgroundTerminal.unavailable"),
+            taskId,
+          );
         }
         // A newer refresh owns the roster. An older stop acknowledgement must not replace it.
         if (revision === generation.revision) {

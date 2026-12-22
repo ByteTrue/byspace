@@ -15,7 +15,8 @@ function present(sourceId: string, language = "en", status = "unsupported") {
     planLabel: null,
     windows: [],
   });
-  return accountUsagePresentation(report, i18n.cloneInstance({ lng: language }).t);
+  const clone = i18n.cloneInstance({ lng: language });
+  return accountUsagePresentation(report, clone.t, language);
 }
 
 describe("account usage integration boundaries", () => {

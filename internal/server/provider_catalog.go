@@ -535,13 +535,64 @@ func (s *Server) buildAndCommitProviderCatalogTicket(ctx context.Context, cfg ma
 	return catalog, s.commitProviderCatalogLocked(key, ticket, catalog, len(only) > 0)
 }
 
-// Background refreshes must not replace a usable catalog with a transient failure.
-func preserveBackgroundProviderCatalog(prior, refreshed *providerCatalog) *providerCatalog {
-	previous := make(map[string]map[string]any, len(prior.entries))
-	for _, entry := range prior.entries {
+func providerCatalogEntriesByProvider(entries []map[string]any) map[string]map[string]any {
+	previous := make(map[string]map[string]any, len(entries))
+	for _, entry := range entries {
 		id, _ := entry["provider"].(string)
 		previous[id] = entry
 	}
+	return previous
+}
+
+func preserveProviderCatalogFields(entry, old map[string]any, fields []string, metadataModes bool) {
+	if old == nil {
+		return
+	}
+	for _, field := range fields {
+		if field == "modes" && metadataModes {
+			continue
+		}
+		if old[field] != nil {
+			entry[field] = old[field]
+		}
+	}
+}
+
+func recordMetadataModeProvider(metadata map[string]bool, id string) map[string]bool {
+	if metadata == nil {
+		metadata = make(map[string]bool)
+	}
+	metadata[id] = true
+	return metadata
+}
+
+func clearMetadataModeProvider(metadata map[string]bool, id string) {
+	if metadata != nil {
+		delete(metadata, id)
+	}
+}
+
+func normalizeMetadataModeProviders(metadata map[string]bool) map[string]bool {
+	if len(metadata) == 0 {
+		return nil
+	}
+	return metadata
+}
+
+func providerCatalogFromEntries(entries []map[string]any, generatedAt string, metadata map[string]bool) *providerCatalog {
+	return &providerCatalog{
+		entries:               entries,
+		hash:                  providerSnapshotHash(entries),
+		fetchedAt:             providerFetchedAt(entries, generatedAt),
+		generatedAt:           generatedAt,
+		compact:               providers.BuildCompactSnapshot(entries),
+		metadataModeProviders: normalizeMetadataModeProviders(metadata),
+	}
+}
+
+// Background refreshes must not replace a usable catalog with a transient failure.
+func preserveBackgroundProviderCatalog(prior, refreshed *providerCatalog) *providerCatalog {
+	previous := providerCatalogEntriesByProvider(prior.entries)
 	metadata := cloneMetadataModeProviders(refreshed.metadataModeProviders)
 	for i, entry := range refreshed.entries {
 		id, _ := entry["provider"].(string)
@@ -549,10 +600,7 @@ func preserveBackgroundProviderCatalog(prior, refreshed *providerCatalog) *provi
 		if old["status"] == "ready" && (entry["status"] != "ready" || entry["incomplete"] == true) {
 			refreshed.entries[i] = old
 			if prior.metadataModeProviders[id] {
-				if metadata == nil {
-					metadata = make(map[string]bool)
-				}
-				metadata[id] = true
+				metadata = recordMetadataModeProvider(metadata, id)
 			}
 		}
 	}
@@ -561,33 +609,18 @@ func preserveBackgroundProviderCatalog(prior, refreshed *providerCatalog) *provi
 }
 
 func preserveFailedProviderCatalogEntries(prior, refreshed *providerCatalog) *providerCatalog {
-	previous := make(map[string]map[string]any, len(prior.entries))
-	for _, entry := range prior.entries {
-		id, _ := entry["provider"].(string)
-		previous[id] = entry
-	}
+	previous := providerCatalogEntriesByProvider(prior.entries)
 	entries := make([]map[string]any, 0, len(refreshed.entries))
 	metadata := make(map[string]bool)
 	for _, entry := range refreshed.entries {
 		id, _ := entry["provider"].(string)
 		old := previous[id]
 		if entry["error"] != nil && old != nil {
-			for _, field := range []string{"models", "modes", "shownModels", "fetchedAt"} {
-				if field == "modes" && prior.metadataModeProviders[id] {
-					continue
-				}
-				if old[field] != nil {
-					entry[field] = old[field]
-				}
-			}
+			preserveProviderCatalogFields(entry, old, []string{"models", "modes", "shownModels", "fetchedAt"}, prior.metadataModeProviders[id])
 		}
 		entries = append(entries, entry)
 	}
-	if len(metadata) == 0 {
-		metadata = nil
-	}
-	now := refreshed.generatedAt
-	return &providerCatalog{entries: entries, hash: providerSnapshotHash(entries), fetchedAt: providerFetchedAt(entries, now), generatedAt: now, compact: providers.BuildCompactSnapshot(entries), metadataModeProviders: metadata}
+	return providerCatalogFromEntries(entries, refreshed.generatedAt, metadata)
 }
 
 func mergeProviderCatalogEntries(prior, refreshed *providerCatalog, only []string) *providerCatalog {
@@ -612,27 +645,15 @@ func mergeProviderCatalogEntries(prior, refreshed *providerCatalog, only []strin
 		}
 		if next["error"] != nil {
 			delete(next, "fetchedAt")
-			for _, field := range []string{"models", "modes", "shownModels"} {
-				if field == "modes" && prior.metadataModeProviders[id] {
-					continue
-				}
-				if old[field] != nil {
-					next[field] = old[field]
-				}
-			}
+			preserveProviderCatalogFields(next, old, []string{"models", "modes", "shownModels"}, prior.metadataModeProviders[id])
 			if ts, ok := old["fetchedAt"]; ok {
 				next["fetchedAt"] = ts
 			}
-			if metadata != nil {
-				delete(metadata, id)
-			}
+			clearMetadataModeProvider(metadata, id)
 		} else if refreshed.metadataModeProviders[id] {
-			if metadata == nil {
-				metadata = make(map[string]bool)
-			}
-			metadata[id] = true
-		} else if metadata != nil {
-			delete(metadata, id)
+			metadata = recordMetadataModeProvider(metadata, id)
+		} else {
+			clearMetadataModeProvider(metadata, id)
 		}
 		entries = append(entries, next)
 		delete(updated, id)
@@ -642,21 +663,14 @@ func mergeProviderCatalogEntries(prior, refreshed *providerCatalog, only []strin
 		if updated[id] != nil {
 			entries = append(entries, next)
 			if refreshed.metadataModeProviders[id] {
-				if metadata == nil {
-					metadata = make(map[string]bool)
-				}
-				metadata[id] = true
-			} else if metadata != nil {
-				delete(metadata, id)
+				metadata = recordMetadataModeProvider(metadata, id)
+			} else {
+				clearMetadataModeProvider(metadata, id)
 			}
 			delete(updated, id)
 		}
 	}
-	if len(metadata) == 0 {
-		metadata = nil
-	}
-	now := refreshed.generatedAt
-	return &providerCatalog{entries: entries, hash: providerSnapshotHash(entries), fetchedAt: providerFetchedAt(entries, now), generatedAt: now, compact: providers.BuildCompactSnapshot(entries), metadataModeProviders: metadata}
+	return providerCatalogFromEntries(entries, refreshed.generatedAt, metadata)
 }
 
 func (s *Server) beginProviderCatalogBuild() uint64 {
