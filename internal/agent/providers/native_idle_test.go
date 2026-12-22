@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/testutil/idlenative"
 )
 
@@ -183,6 +184,80 @@ func TestOMPIdleRetainsLocalWorkDespiteSettledNativeState(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOMPIdleIgnoresUnchangedBackgroundStatus(t *testing.T) {
+	s, _ := startIdleOMP(t, false)
+	if _, err := s.GetState(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	event := map[string]any{"type": "extension_ui_request", "method": "setStatus", "statusKey": "byspace:background-work", "statusText": `{"v":1,"jobs":[]}`}
+	delivered := 0
+	stop := s.OnEvent(func(event map[string]any) {
+		if event["type"] == "background_work" {
+			delivered++
+		}
+	})
+	defer stop()
+	s.handleEvent(event)
+	revision, quiet := s.idleActivity.snapshot()
+	if !quiet || delivered != 1 {
+		t.Fatalf("initial background status: quiet=%t delivered=%d", quiet, delivered)
+	}
+	s.handleEvent(event)
+	after, quiet := s.idleActivity.snapshot()
+	if !quiet || after != revision || delivered != 1 {
+		t.Fatalf("unchanged background status renewed activity: revision %d -> %d, delivered=%d", revision, after, delivered)
+	}
+	requireNativeIdle(t, s, true)
+}
+
+func TestOMPIdleRetainsConcurrentPermissionAndQuestion(t *testing.T) {
+	state := idlenative.Settled()
+	state["queuedMessageCount"] = float64(0)
+	transport := &ompTestTransport{sends: make(chan map[string]any, 2), response: state}
+	s := &OMPManagedSession{
+		transport: transport, providerID: "omp", status: "idle",
+		pendingPermissions: map[string]map[string]any{},
+		subs:               map[int]func(map[string]any){},
+		timeline:           []sdk.TimelineEntry{},
+		frames:             sdk.NewStreamFrames(nil),
+		toolIndex:          map[string]int{},
+		toolArgs:           map[string]any{},
+		activeTextIdx:      -1, activeThinkIdx: -1,
+	}
+	s.handleEvent(map[string]any{
+		"type": "extension_ui_request", "id": "approval-1", "method": "select",
+		"title": "Allow tool: exec", "toolName": "exec", "toolInput": map[string]any{"cmd": "pwd"},
+		"options": []any{"Approve Once", "Deny"},
+	})
+	s.handleEvent(map[string]any{
+		"type": "extension_ui_request", "id": "question-1", "method": "select",
+		"title": "Choose", "options": []any{"A", "B"},
+	})
+	if pending := s.PendingPermissions(); len(pending) != 2 {
+		t.Fatalf("concurrent pending interactions = %v", pending)
+	}
+	if err := s.RespondToPermission("approval-1", map[string]any{"behavior": "allow"}); err != nil {
+		t.Fatal(err)
+	}
+	if wire := <-transport.sends; wire["type"] != "extension_ui_response" || wire["id"] != "approval-1" || wire["value"] != "Approve Once" {
+		t.Fatalf("approval response = %#v", wire)
+	}
+	remaining := s.PendingPermissions()
+	if len(remaining) != 1 || remaining[0]["id"] != "question-1" || s.ompLocallySettled() {
+		t.Fatalf("resolving the approval changed the question or settled idle: %v", remaining)
+	}
+	if err := s.RespondToPermission("question-1", map[string]any{"behavior": "allow", "updatedInput": map[string]any{"answers": map[string]any{"Response": "A"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if wire := <-transport.sends; wire["type"] != "extension_ui_response" || wire["id"] != "question-1" || wire["value"] != "A" {
+		t.Fatalf("question response = %#v", wire)
+	}
+	if pending := s.PendingPermissions(); len(pending) != 0 || !s.ompLocallySettled() {
+		t.Fatalf("resolved interactions kept runtime busy: %v", pending)
+	}
+	requireNativeIdle(t, s, true)
 }
 
 func TestNativeIdleRejectsPeerReplacement(t *testing.T) {
