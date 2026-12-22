@@ -74,6 +74,9 @@ func (s *Server) SetSinkPermissions(sink frameSink, permissions []string) {
 		s.sinkPermissions = make(map[frameSink][]string)
 	}
 	s.sinkPermissions[sink] = permissions
+	if session := s.sinkClients[sink]; session != nil {
+		session.Permissions = clonePermissionList(permissions)
+	}
 	s.mu.Unlock()
 }
 
@@ -114,6 +117,8 @@ func (s *Server) relayAuthForget(sink frameSink) {
 	delete(s.relayAuthPending_, sink)
 	delete(s.relayPasswordAuthed, sink)
 	delete(s.sinkProducers, sink)
+	delete(s.sinkSourceIDs, sink)
+	delete(s.sinkPermissionCeilings, sink)
 	delete(s.sinkAgentIDs, sink)
 	s.mu.Unlock()
 }

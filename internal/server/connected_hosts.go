@@ -12,7 +12,9 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ByteTrue/byspace/internal/home"
 )
@@ -99,11 +101,12 @@ type connectedHosts struct {
 	selfLabel    string
 	selfVersion  string
 
-	mu      sync.Mutex
-	rows    []*storedConnectedHost
-	live    map[string]*hostLinkLive
-	closed  bool
-	nextGen uint64
+	mu               sync.Mutex
+	rows             []*storedConnectedHost
+	live             map[string]*hostLinkLive
+	closed           bool
+	nextGen          uint64
+	activeRouteCount atomic.Int64
 
 	onChanged func()
 }
@@ -116,19 +119,25 @@ type hostLinkLive struct {
 }
 
 type hostLinkOutboundRoute struct {
-	conn            *hostLinkConnection
-	registrationID  string
-	routeID         string
-	scopeID         string
-	sourceID        string
-	originSessionID string
-	permissions     []string
-	helloSent       bool
-	closed          bool
-	mu              sync.Mutex
-	onFrame         func(data string) error
-	onBinary        func(data []byte) error
-	onEnded         func(code, message string)
+	conn             *hostLinkConnection
+	registrationID   string
+	routeID          string
+	scopeID          string
+	sourceID         string
+	originSessionID  string
+	permissions      []string
+	expectedServerID string
+	flowControl      bool
+	helloSent        bool
+	verified         bool
+	closed           bool
+	receivedFrames   uint64
+	handshakeTimer   *time.Timer
+	releaseOnce      sync.Once
+	mu               sync.Mutex
+	onFrame          func(data string) error
+	onBinary         func(data []byte) error
+	onEnded          func(code, message string)
 }
 
 func newConnectedHosts(homeDir string, server *Server) *connectedHosts {
@@ -232,16 +241,40 @@ func (r *connectedHosts) startLocked(row *storedConnectedHost) {
 }
 
 func (r *connectedHosts) stopLinkLocked(registrationID, routeCode, routeMessage string) {
+	if routeCode == "" {
+		routeCode = "host_offline"
+	}
+	if routeMessage == "" {
+		routeMessage = "Host connection closed"
+	}
 	if live, ok := r.live[registrationID]; ok {
+		if live.conn != nil {
+			// Close the routes with the requested reason before the connection teardown
+			// overwrites the close code with host_offline.
+			live.conn.closeWithCode(routeCode, routeMessage)
+		}
 		if live.cancel != nil {
 			live.cancel()
-		}
-		if live.conn != nil {
-			live.conn.close()
 		}
 		delete(r.live, registrationID)
 	}
 	r.closeRoutesForRegistrationLocked(registrationID, routeCode, routeMessage)
+}
+
+func (r *connectedHosts) acquireRouteSlot() bool {
+	for {
+		current := r.activeRouteCount.Load()
+		if current >= 128 {
+			return false
+		}
+		if r.activeRouteCount.CompareAndSwap(current, current+1) {
+			return true
+		}
+	}
+}
+
+func (r *connectedHosts) releaseRouteSlot() {
+	r.activeRouteCount.Add(-1)
 }
 
 func (r *connectedHosts) closeRoutesForRegistrationLocked(registrationID, code, message string) {
@@ -326,7 +359,7 @@ func hostSummary(row *storedConnectedHost) map[string]any {
 
 func validateHostMetadata(metadata map[string]string) *hostError {
 	for key, value := range metadata {
-		if len(key) > 256 || len(value) > 4096 {
+		if utf8.RuneCountInString(key) > 256 || utf8.RuneCountInString(value) > 4096 {
 			return newHostError("invalid_input", "Host metadata is invalid")
 		}
 	}
@@ -365,10 +398,15 @@ func (r *connectedHosts) add(input hostAddInput, actor hostActor) (map[string]an
 	}
 	sourceKey := ""
 	if input.SourceKey != nil {
-		sourceKey = strings.TrimSpace(*input.SourceKey)
-		if len(sourceKey) > 256 {
+		rawSourceKey := *input.SourceKey
+		trimmed := strings.TrimSpace(rawSourceKey)
+		if trimmed == "" {
+			return nil, newHostError("invalid_input", "Host source key is invalid")
+		}
+		if utf8.RuneCountInString(rawSourceKey) > 256 {
 			return nil, newHostError("invalid_input", "Host source key is too long")
 		}
+		sourceKey = trimmed
 	}
 	if sourceKey == "" {
 		sourceKey = randomHostUUID()

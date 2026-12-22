@@ -392,13 +392,21 @@ type Server struct {
 	passwords *daemonPasswordStore
 	// sinkClients holds the admitted client session metadata shown in Devices.
 	sinkClients map[frameSink]*connectedClientSession
+	// clientSessions holds live and reconnect-grace sessions by session ID and session key.
+	clientSessions         map[string]*connectedClientSession
+	clientSessionsByKey    map[clientSessionKey]*connectedClientSession
+	clientDisconnectTimers map[string]*time.Timer
 	// clientSubscriptions maps observing sockets to their daemon.clients.changed subscription.
 	clientSubscriptions map[frameSink]daemonClientsSubscription
 	// sinkTransports and sinkRemoteIPs describe how an admitted socket reached the daemon.
 	sinkTransports     map[frameSink]string
 	sinkRemoteIPs      map[frameSink]string
 	sinkLocalEndpoints map[frameSink]string
+	sinkUserAgents     map[frameSink]string
 	sinkProducers      map[frameSink]producerIdentity
+	sinkSourceIDs      map[frameSink]string
+	// sinkPermissionCeilings preserves the hello sessionPermissions ceiling across account updates.
+	sinkPermissionCeilings map[frameSink][]string
 	// listeners owns extra TCP listeners (Tailscale among them) when the daemon process attaches it.
 	listeners           *daemon.DaemonListeners
 	getTailscaleNetwork func() daemon.TailscaleNetwork
@@ -418,6 +426,10 @@ type Server struct {
 	hostsSubscriptions          map[frameSink]string
 	hostLinkChannels            map[string]*hostLinkChannel
 	hostRoutes                  map[string]*serverHostRoute
+	hostLinkFlowMu              sync.Mutex
+	hostLinkFlowBytes           map[frameSink]int64
+	hostLinkOutputMu            sync.Mutex
+	hostLinkOutputBytes         map[frameSink]int64
 	sinkRouted                  map[frameSink]bool
 	sinkServesHostLink          map[frameSink]bool
 	networkTunnel               *networkTunnelService
@@ -626,10 +638,14 @@ func New(opts Options) (*Server, error) {
 		diffSubs:                    make(map[string]diffSubscription),
 		connections:                 make(map[frameSink]bool),
 		sinkClients:                 make(map[frameSink]*connectedClientSession),
+		clientSessions:              make(map[string]*connectedClientSession),
+		clientSessionsByKey:         make(map[clientSessionKey]*connectedClientSession),
+		clientDisconnectTimers:      make(map[string]*time.Timer),
 		clientSubscriptions:         make(map[frameSink]daemonClientsSubscription),
 		sinkTransports:              make(map[frameSink]string),
 		sinkRemoteIPs:               make(map[frameSink]string),
 		sinkLocalEndpoints:          make(map[frameSink]string),
+		sinkUserAgents:              make(map[frameSink]string),
 		getTailscaleNetwork:         opts.GetTailscaleNetwork,
 		ownerSinks:                  make(map[frameSink]bool),
 		accessSubscriptions:         make(map[frameSink]string),
@@ -637,6 +653,7 @@ func New(opts Options) (*Server, error) {
 		sinkAccountIDs:              make(map[frameSink]string),
 		sinkCredentialIDs:           make(map[frameSink]string),
 		sinkProvenDevices:           make(map[frameSink]provenDeviceIdentity),
+		sinkSourceIDs:               make(map[frameSink]string),
 		pendingChallenges:           make(map[frameSink]*pendingHelloChallenge),
 		mcpStatusSubscriptions:      make(map[frameSink]mcpWSSubscription),
 		mcpAccessSubscriptions:      make(map[frameSink]mcpWSSubscription),
@@ -786,6 +803,10 @@ func (s *Server) Close() error {
 	s.diffEngine.Close()
 	s.mu.Lock()
 	s.closing = true
+	for id, timer := range s.clientDisconnectTimers {
+		timer.Stop()
+		delete(s.clientDisconnectTimers, id)
+	}
 	agents := make([]*managedPi, 0, len(s.agents))
 	for _, a := range s.agents {
 		agents = append(agents, a)
@@ -1001,6 +1022,7 @@ func (s *Server) handleDirectWS(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(64 * 1024 * 1024)
 
 	sink := &wsSink{ws: ws}
+	s.setSinkUserAgent(sink, r.UserAgent())
 	if IsOwnerRequest(r) {
 		s.markOwnerSink(sink)
 		s.setSinkTransport(sink, "local_ipc", "", "")
@@ -1292,12 +1314,15 @@ func (s *Server) serveSessionOnSinkGreeted(
 		delete(s.sinkPermissions, sink)
 		delete(s.sinkAgentIDs, sink)
 		delete(s.sinkAuthMethods, sink)
-		delete(s.sinkClients, sink)
+		s.detachClientSinkLocked(sink)
 		delete(s.clientSubscriptions, sink)
 		delete(s.sinkTransports, sink)
 		delete(s.sinkRemoteIPs, sink)
 		delete(s.sinkLocalEndpoints, sink)
+		delete(s.sinkUserAgents, sink)
 		delete(s.sinkProducers, sink)
+		delete(s.sinkSourceIDs, sink)
+		delete(s.sinkPermissionCeilings, sink)
 		delete(s.ownerSinks, sink)
 		delete(s.accessSubscriptions, sink)
 		delete(s.sinkScopes, sink)
@@ -1382,9 +1407,11 @@ func (s *Server) serveSessionOnSinkGreeted(
 func (s *Server) handleBinaryFrame(ctx context.Context, sink frameSink, raw []byte) {
 	if len(raw) > 0 && raw[0] == hostRouteOpcode {
 		routeID, payload, ok := decodeHostRouteFrame(raw)
-		if ok {
-			s.handleHostRouteBinaryFrame(ctx, sink, routeID, payload)
+		if !ok {
+			_ = sink.Close(websocket.StatusPolicyViolation, "Invalid host routing frame")
+			return
 		}
+		s.handleHostRouteBinaryFrame(ctx, sink, routeID, payload)
 		return
 	}
 	// A relay socket must complete authentication before it may move a single binary byte.
@@ -1585,6 +1612,20 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	// reached the handler. Local connections hold everything, which is what keeps the app
 	// working unchanged.
 	if !s.authorizationForSink(sink).AllowsInbound(base.Type) {
+		if base.Type == "network.tunnel.create_ticket.request" {
+			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+				"requestId": base.RequestID, "requestType": base.Type,
+				"error": "Session is not authorized for " + base.Type, "code": "access_denied",
+			})
+			return
+		}
+		if strings.HasPrefix(base.Type, "hosts.") {
+			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+				"requestId": base.RequestID, "requestType": base.Type,
+				"error": "Session is not authorized for " + base.Type, "code": "permission_denied",
+			})
+			return
+		}
 		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
 			"status":    "error",
 			"error":     "Permission denied for " + base.Type,

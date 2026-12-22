@@ -846,6 +846,28 @@ func (a *accessService) applyMetadataPatch(base map[string]any, patch map[string
 	return out
 }
 
+func (a *accessService) accountPermissions(accountID string) []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	account := a.accountLocked(accountID)
+	if account == nil {
+		return nil
+	}
+	return append([]string(nil), account.Permissions...)
+}
+
+func (a *accessService) externalAccountSummary(provider, subject string) (string, []string, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i := range a.state.Accounts {
+		account := &a.state.Accounts[i]
+		if account.ExternalProvider == provider && account.ExternalSubject == subject {
+			return account.ID, append([]string(nil), account.Permissions...), true
+		}
+	}
+	return "", nil, false
+}
+
 func (a *accessService) updateAccount(caller accessCaller, input accountUpdateInput) (map[string]any, *accessError) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
