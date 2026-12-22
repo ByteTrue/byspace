@@ -137,7 +137,6 @@ async function checkChannel() {
   const info = JSON.parse(await nextMessage(8000))?.message?.payload;
   const ok = info?.status === "server_info" && info?.serverId === serverId;
   console.log(`server_info: ${ok ? "received" : "MISSING"}`);
-  console.log(`features.hostSync: ${info?.features?.hostSync === true}`);
   ws.close();
   return ok;
 }

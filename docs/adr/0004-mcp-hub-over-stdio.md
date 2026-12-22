@@ -10,6 +10,6 @@ BySpace absorbs Satchel's capabilities (image understanding, image and video gen
 
 ## Consequences
 
-- Hub credentials live in their own owner-only file under `BYSPACE_HOME`, not in the daemon config, because the daemon config is sent whole to clients and host sync refuses credential fields. Clients can set or clear a secret but never read it back.
+- Hub credentials live in their own owner-only file under `BYSPACE_HOME`, not in the daemon config, because the daemon config is sent whole to clients. Clients can set or clear a secret but never read it back.
 - Turning a capability on or off changes the tool list, so it applies when the agent's next session starts its MCP process; vendor, model, and credential changes apply on the next call.
 - The parity surface guard (`scripts/parity-surface.test.mjs`) must name the Hub's tools explicitly rather than assert that Go serves no MCP.

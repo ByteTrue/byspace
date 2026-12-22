@@ -2,7 +2,7 @@
 //
 // Creating a rule writes both halves while the app holds a connection to each. The target records
 // a grant for the source's key; the source records the forward. Neither half carries the other's
-// password, and the grant never enters the synced replica.
+// password.
 
 export interface TunnelEndpointConnection {
   grantTunnel(grant: { publicKey: string; host?: string; port: number }): Promise<{
@@ -21,9 +21,6 @@ export interface TunnelEndpointConnection {
       label?: string;
     }[];
   }): Promise<{ ok: boolean; error?: string }>;
-  exchangeHostSync(input: {
-    changes?: { kind: "rule"; id: string; data?: Record<string, unknown> }[];
-  }): Promise<{ error?: string }>;
 }
 
 export interface TunnelRuleInput {
@@ -97,10 +94,8 @@ export async function grantTunnelDestination(input: {
   return { ok: true };
 }
 
-// establishTunnelRule writes the grant on the target, the forward on the source, and a display copy
-// of the rule into the replica. The grant is what permits the forward; the replica entry is there
-// so the chain keeps the rule's shape. The tunnel list itself is assembled live from every host
-// (fetchAggregatedTunnels), so nothing reads the replica entry yet.
+// establishTunnelRule writes the grant on the target and the forward on the source. The grant is
+// what permits the forward; the tunnel list is assembled live from every host.
 export async function establishTunnelRule(input: TunnelRuleInput): Promise<TunnelRuleResult> {
   // Loopback is the daemon default. The grant omits it, which is what grants written before hosts
   // mean; the forward below states it explicitly, because an absent host is the ambiguous form.
@@ -138,26 +133,6 @@ export async function establishTunnelRule(input: TunnelRuleInput): Promise<Tunne
     return { ok: false, error: forward.error ?? "The source refused the forward." };
   }
 
-  const rule = await input.source.connection.exchangeHostSync({
-    changes: [
-      {
-        kind: "rule",
-        id: `${input.source.serverId}->${input.target.serverId}:${input.targetPort}`,
-        data: {
-          sourceServerId: input.source.serverId,
-          targetServerId: input.target.serverId,
-          targetPort: input.targetPort,
-          ...(targetHost ? { targetHost } : {}),
-          listenHost: input.listenHost,
-          listenPort: input.listenPort,
-          ...(input.label ? { label: input.label } : {}),
-        },
-      },
-    ],
-  });
-  if (rule.error) {
-    return { ok: false, error: rule.error };
-  }
   return { ok: true };
 }
 

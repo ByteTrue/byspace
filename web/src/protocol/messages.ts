@@ -1569,29 +1569,6 @@ export const TunnelEntrySchema = z.object({
   lastError: z.string().nullable().optional(),
 });
 
-// Host sync: every daemon in the user's sync chain holds a replica of the host list, the daemon
-// membership, and the tunnel-rule view. Data never carries credentials; the daemon rejects a
-// record that contains one.
-export const HostSyncRecordKindSchema = z.enum(["host", "member", "rule"]);
-
-export const HostSyncRecordSchema = z.object({
-  kind: HostSyncRecordKindSchema,
-  id: z.string().min(1),
-  // Logical clock stamped by the daemon that accepted the edit; clients never pick it.
-  version: z.number().int().nonnegative(),
-  author: z.string(),
-  deleted: z.boolean().optional(),
-  deletedAt: z.number().int().optional(),
-  data: z.record(z.string(), z.unknown()).optional(),
-});
-
-export const HostSyncChangeSchema = z.object({
-  kind: HostSyncRecordKindSchema,
-  id: z.string().min(1),
-  delete: z.boolean().optional(),
-  data: z.record(z.string(), z.unknown()).optional(),
-});
-
 // Relay auth: a connection that arrived through the relay proves the daemon password inside the
 // encrypted channel, before it sends hello. The relay forwards the socket but never sees this,
 // because it is ciphertext by then. A daemon with no password set rejects the connection.
@@ -1599,15 +1576,6 @@ export const RelayPasswordSubmitRequestSchema = z.object({
   type: z.literal("auth.password.submit.request"),
   requestId: z.string(),
   password: z.string(),
-});
-
-export const HostSyncExchangeRequestSchema = z.object({
-  type: z.literal("hosts.sync.exchange.request"),
-  requestId: z.string(),
-  // Records the client carried over from other replicas; merged as-is.
-  records: z.array(HostSyncRecordSchema).optional(),
-  // The client's own edits; stamped by this daemon after the records are merged.
-  changes: z.array(HostSyncChangeSchema).optional(),
 });
 
 export const TunnelListRequestSchema = z.object({
@@ -3195,7 +3163,6 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   DaemonGetStatusRequestSchema,
   DaemonGetPairingOfferRequestSchema,
   DaemonConfigReloadRequestSchema,
-  HostSyncExchangeRequestSchema,
   RelayPasswordSubmitRequestSchema,
   TunnelListRequestSchema,
   TunnelOpenRequestSchema,
@@ -4577,17 +4544,6 @@ export const RelayPasswordSubmitResponseSchema = z.object({
   payload: z.object({
     requestId: z.string(),
     ok: z.boolean(),
-  }),
-});
-
-export const HostSyncExchangeResponseSchema = z.object({
-  type: z.literal("hosts.sync.exchange.response"),
-  payload: z.object({
-    requestId: z.string(),
-    // The whole replica after the exchange, tombstones included.
-    records: z.array(HostSyncRecordSchema),
-    // Set when the exchange was rejected; the replica is then unchanged.
-    error: z.string().optional(),
   }),
 });
 
@@ -6189,7 +6145,6 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   DaemonGetStatusResponseSchema,
   DaemonGetPairingOfferResponseSchema,
   DaemonConfigReloadResponseSchema,
-  HostSyncExchangeResponseSchema,
   RelayPasswordSubmitResponseSchema,
   TunnelListResponseSchema,
   TunnelOpenResponseSchema,
@@ -6605,10 +6560,6 @@ export type WorkspaceGithubSearchRepositoriesRequest = z.infer<
 export type ProjectGithubCloneRequest = z.infer<typeof ProjectGithubCloneRequestSchema>;
 export type ProjectGithubCloneProtocol = z.infer<typeof ProjectGithubCloneProtocolSchema>;
 export type TunnelEntry = z.infer<typeof TunnelEntrySchema>;
-export type HostSyncRecord = z.infer<typeof HostSyncRecordSchema>;
-export type HostSyncChange = z.infer<typeof HostSyncChangeSchema>;
-export type HostSyncExchangeRequest = z.infer<typeof HostSyncExchangeRequestSchema>;
-export type HostSyncExchangeResponse = z.infer<typeof HostSyncExchangeResponseSchema>;
 export type RelayPasswordSubmitRequest = z.infer<typeof RelayPasswordSubmitRequestSchema>;
 export type RelayPasswordSubmitResponse = z.infer<typeof RelayPasswordSubmitResponseSchema>;
 export type TunnelListRequest = z.infer<typeof TunnelListRequestSchema>;

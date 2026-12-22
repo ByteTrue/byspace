@@ -18,10 +18,6 @@ function fakeConnection() {
       calls.push({ method: "create", arg: config });
       return { ok: true };
     },
-    exchangeHostSync: async (input) => {
-      calls.push({ method: "sync", arg: input });
-      return {};
-    },
   };
   return { connection, calls };
 }
@@ -46,7 +42,7 @@ describe("establishTunnelRule", () => {
 
     expect(result.ok).toBe(true);
     expect(target.calls.map((call) => call.method)).toEqual(["grant"]);
-    expect(source.calls.map((call) => call.method)).toEqual(["create", "sync"]);
+    expect(source.calls.map((call) => call.method)).toEqual(["create"]);
     expect(JSON.stringify(source.calls)).not.toContain("password");
     expect(target.calls[0]?.arg).toMatchObject({ publicKey: "pk_vps", port: 3425 });
   });

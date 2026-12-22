@@ -12,8 +12,8 @@ import (
 
 // GrantsFilename is the target's local allow list: which daemon key may open which port.
 //
-// It never leaves this daemon. The synced rule list shows tunnels but grants nothing, so a tampered
-// replica cannot open a port here.
+// It never leaves this daemon. The tunnel list is assembled live from daemons, and no shared copy
+// of a rule can open a port here.
 const GrantsFilename = "tunnel-grants.json"
 
 // Grant allows one daemon, identified by its public key, to open one destination.
@@ -22,8 +22,7 @@ const GrantsFilename = "tunnel-grants.json"
 // on the same port there. Do not share a home with an older daemon while host grants exist.
 type Grant struct {
 	PublicKey string `json:"publicKey"`
-	// Host is another machine on this network. Empty means this machine's loopback, which is what
-	// every grant written before hosts existed means.
+	// Host is another machine on this network. Empty means this machine's loopback.
 	Host string `json:"host,omitempty"`
 	Port int    `json:"port"`
 }

@@ -10,7 +10,7 @@ The in-process server is for test code only. A product daemon is the executable 
 
 ## Multiple daemons and the browser (end-to-end)
 
-Some behaviour only exists once two real daemons and a browser are in the loop: host-list sync, tunnel authorization, the pairing flow, a password gate that only a relay connection hits. Unit tests and the in-process server below run one daemon, so they cannot see it. Two real bugs in the host-sync epic — a dropped direct-connection password, and a CLI command that booted the production home — showed up only on this path.
+Some behaviour only exists once two real daemons and a browser are in the loop: tunnel authorization, the pairing flow, and a password gate that only a relay connection hits. Unit tests and the in-process server below run one daemon, so they cannot see it.
 
 Run it locally without touching 6777. Build the binary first (`go build -o .dev/bin/byspace.exe .`), then:
 
@@ -49,8 +49,6 @@ E2E_HOME=$TEMP/v2a E2E_PASSWORD=pw node scripts/e2e-relay-client-check.mjs
 It checks two things a Go test cannot see. First, the daemon's per-session e2ee challenge: the Go client answers it, so the Go relay tests keep passing while the TypeScript client stays silent and every browser frame is dropped. Second, the terminal gate: the probe sends terminal input from a socket that proved no password, and the daemon's `ws_runtime_metrics` line must keep `sessions.terminals` at 0. `E2E_SKIP_AUTH=1` leaves out the authenticated control, which is what you want on a fresh daemon; a full run ends with `terminals` at 1.
 
 Use a fresh `connectionId` per run (the script does, from a timestamp). A reused one lets a socket left over from an earlier run receive frames meant for this one, which looks like a decryption failure.
-
-`scripts/e2e-host-replica-check.mjs` covers the other half: start one daemon (`./.dev/bin/byspace.exe --addr 127.0.0.1:8792 --home $TEMP/h`) and run it with no relay. It drives `hosts.sync.exchange` through `web/src/daemon/daemon-connection.ts` against that daemon and checks the record round trip: write, read back, delete leaving a tombstone, a record carrying a password refused, a carried record merged in from another replica, and the 256 KB cap. Run it after changing anything in `internal/hostsync` or the sync RPC.
 
 ## In-process test server (Go)
 

@@ -17,8 +17,7 @@ import {
   type HostConnection,
   type HostProfile,
 } from "@/types/host-connection";
-import { parseServerInfoStatusPayload, type HostSyncRecord } from "@/protocol/messages";
-import { exchangeReplica, pushReplica, replicaDiff } from "@/runtime/host-replica";
+import { parseServerInfoStatusPayload } from "@/protocol/messages";
 import { guardHostKey, memoryKeyStore } from "@/runtime/host-keys";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import {
@@ -1431,15 +1430,8 @@ export class HostRuntimeStore {
   private hostListVersion = 0;
   private hostRegistryLoaded = false;
   private hosts: HostProfile[] = [];
-  // The whole replica as records, kept so the browser can carry it to the next daemon it reaches.
-  // The browser is the only thing that talks to every daemon, so it is the chain's transport.
-  private carriedRecords: HostSyncRecord[] = [];
-  // Replica exchanges run one at a time. Two daemons coming online at once would otherwise answer
-  // out of order and the slower, staler reply would overwrite the merged list.
-  private replicaSyncTail: Promise<void> = Promise.resolve();
-  // Set when the end-to-end browser suite marked this profile (@byspace:e2e). A daemon replica
-  // outlives a browser context, so syncing would leak hosts from one spec into the next; the suite
-  // manages its own host list. Read once at boot, before any controller exists.
+  // Set when the end-to-end browser suite marked this profile (@byspace:e2e). The suite manages
+  // its own host list; read once at boot, before any controller exists.
   private e2eMode = false;
   // The daemon on this machine, learned from the bootstrap connection. The host list is shared across
   // devices, so a loopback connection in it may describe another machine's daemon.
@@ -2181,57 +2173,10 @@ export class HostRuntimeStore {
 
   private async persistHosts(hosts = this.hosts): Promise<void> {
     await this.writeBrowserCopy(hosts);
-    // The browser copy is a cache. Every daemon in the chain keeps the shared copy, and this
-    // browser is what carries edits between them: a phone that is the only frontend online still
-    // writes through to every daemon it can reach. Passwords stay in the browser copy.
-    const changes = replicaDiff(hosts, this.carriedRecords);
-    if (changes.length === 0) {
-      return;
-    }
-    for (const host of this.hosts) {
-      const connection = this.getDaemonConnection(host.serverId);
-      if (!connection) continue;
-      await pushReplica(connection, changes);
-    }
   }
 
   private async writeBrowserCopy(hosts: HostProfile[]): Promise<void> {
     await this.storage.setItem(REGISTRY_STORAGE_KEY, JSON.stringify(hosts));
-  }
-
-  // syncReplicaWithHost exchanges host lists with one daemon of the chain. Any daemon that
-  // advertises hostSync takes part, local or remote: the browser is the only participant that
-  // reaches every daemon, so carrying the records across is what makes the chain converge.
-  // Exchanges are serialized, because two daemons answering out of order would let the staler
-  // reply overwrite the merged list.
-  private syncReplicaWithHost(connection: DaemonConnection | null): void {
-    if (this.e2eMode || !connection) {
-      return;
-    }
-    this.replicaSyncTail = this.replicaSyncTail
-      .then(() => this.applySharedReplica(connection))
-      .catch(() => undefined);
-  }
-
-  private async applySharedReplica(connection: DaemonConnection): Promise<void> {
-    try {
-      const shared = await exchangeReplica(connection, this.hosts, this.carriedRecords);
-      if (!shared) {
-        return;
-      }
-      // Keep the whole replica, not just the hosts this app understands: the tunnel-rule records
-      // travel the same way, and dropping them here would stop the chain from learning them.
-      this.carriedRecords = shared.records;
-      if (equal(shared.profiles, this.hosts)) {
-        return;
-      }
-      this.hosts = shared.profiles;
-      this.syncHosts(shared.profiles);
-      this.emitHostList();
-      await this.writeBrowserCopy(shared.profiles);
-    } catch {
-      // A failed exchange leaves the copy as it was; the next connect tries again.
-    }
   }
 
   private emitHostList(): void {
@@ -2434,7 +2379,6 @@ export class HostRuntimeStore {
     if (didTransitionOnline) {
       this.noteHostSeen(serverId);
       useSessionStore.getState().bumpHistorySyncGeneration(serverId);
-      this.syncReplicaWithHost(snapshot.daemonConnection);
       // Checkout git data is push-driven; pushes emitted while disconnected are gone for
       // good (the daemon dedupes by snapshot fingerprint). Mark the caches stale so active
       // queries refetch now and evicted ones on their next mount.

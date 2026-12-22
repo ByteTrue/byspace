@@ -44,12 +44,7 @@ class FakeDaemonConnection {
   public sentAgentMessages: Array<Parameters<DaemonConnection["sendAgentMessage"]>> = [];
   public sendAgentMessageFailures: Error[] = [];
   public sendAgentMessageResponses: Promise<void>[] = [];
-  public serverInfo: { features?: { hostSync?: boolean } } | null = null;
-  public hostSyncExchanges: Array<{
-    records?: Array<Record<string, unknown>>;
-    changes?: Array<{ kind: string; id: string; delete?: boolean; data?: Record<string, unknown> }>;
-  }> = [];
-  public hostSyncRecords: Array<Record<string, unknown>> = [];
+  public serverInfo: { features?: Record<string, boolean> } | null = null;
   private agentUpdateListeners = new Set<
     (message: Extract<SessionOutboundMessage, { type: "agent_update" }>) => void
   >();
@@ -127,35 +122,8 @@ class FakeDaemonConnection {
     return this.state;
   }
 
-  getLastServerInfoMessage(): { features?: { hostSync?: boolean } } | null {
+  getLastServerInfoMessage(): { features?: Record<string, boolean> } | null {
     return this.serverInfo;
-  }
-
-  async exchangeHostSync(input: {
-    records?: Array<Record<string, unknown>>;
-    changes?: Array<{ kind: string; id: string; delete?: boolean; data?: Record<string, unknown> }>;
-  }): Promise<{ records: Array<Record<string, unknown>> }> {
-    this.hostSyncExchanges.push(input);
-    // Merge the pushed edits into the stored replica and echo it back, the way a
-    // real daemon does. Returning a static list would drop the edits this frontend
-    // just pushed, which the hostSync gate used to hide for featureless daemons.
-    const byKey = new Map<string, Record<string, unknown>>();
-    for (const record of [...this.hostSyncRecords, ...(input.records ?? [])]) {
-      byKey.set(`${String(record.kind)}:${String(record.id)}`, record);
-    }
-    for (const change of input.changes ?? []) {
-      const key = `${change.kind}:${change.id}`;
-      const prev = byKey.get(key);
-      const version = typeof prev?.version === "number" ? prev.version + 1 : 1;
-      byKey.set(
-        key,
-        change.delete
-          ? { kind: change.kind, id: change.id, version, author: "fake", deleted: true }
-          : { kind: change.kind, id: change.id, version, author: "fake", data: change.data },
-      );
-    }
-    this.hostSyncRecords = [...byKey.values()];
-    return { records: this.hostSyncRecords };
   }
 
   subscribeConnectionStatus(listener: (status: ConnectionState) => void): () => void {
@@ -4175,67 +4143,6 @@ describe("HostRuntimeStore last seen", () => {
 
     // Anything that is not a number is dropped instead of rendering "Last seen NaN".
     expect(store.getHostLastSeen("junk")).toBeUndefined();
-  });
-});
-
-describe("HostRuntimeStore host sync", () => {
-  // The browser is the chain's transport: it is the only participant that reaches every daemon.
-  // Before this, the exchange was gated on a loopback direct connection, so a frontend that only
-  // ever reached daemons over the relay never carried anything between them.
-  it("exchanges replicas with a daemon whatever the connection type", async () => {
-    const host = makeHost({
-      connections: [
-        {
-          id: "relay:srv_lan",
-          type: "relay",
-          relayEndpoint: "relay.example:443",
-          daemonPublicKeyB64: "pk_lan",
-        },
-      ],
-    });
-    const fakeConnection = new FakeDaemonConnection();
-    fakeConnection.hostSyncRecords = [
-      {
-        kind: "host",
-        id: "srv_remote",
-        version: 3,
-        author: "srv_remote",
-        data: {
-          label: "Remote",
-          connections: [
-            {
-              id: "relay:srv_remote",
-              type: "relay",
-              relayEndpoint: "relay.example:443",
-              daemonPublicKeyB64: "pk_remote",
-            },
-          ],
-        },
-      },
-    ];
-    fakeConnection.setConnectionState({ status: "connected" });
-    const store = new HostRuntimeStore({
-      storage: createMemoryHostRuntimeStorage(),
-      deps: {
-        createConnection: () => fakeConnection as unknown as DaemonConnection,
-        connectToDaemon: async ({ host: hostProfile }) => ({
-          connection: fakeConnection as unknown as DaemonConnection,
-          serverId: hostProfile.serverId,
-          hostname: hostProfile.label ?? null,
-        }),
-        getConnectionId: async () => "cid_test_runtime",
-      },
-    });
-
-    store.syncHosts([host]);
-    await waitForHostOnline(store, host.serverId);
-
-    // The exchange ran even though this host is a relay host, not loopback.
-    expect(fakeConnection.hostSyncExchanges.length).toBeGreaterThan(0);
-    // And the daemon's replica is adopted, so this frontend now knows the other host.
-    await vi.waitFor(() => expect(store.getSnapshot("srv_remote")).toBeDefined());
-
-    store.syncHosts([]);
   });
 });
 

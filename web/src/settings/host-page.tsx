@@ -35,24 +35,19 @@ import { DaemonUpdateCard } from "@/settings/daemon-update-card";
 import { DaemonConfigGate } from "@/settings/daemon-config-gate";
 import { DaemonLifecycleSection } from "@/settings/daemon-lifecycle-section";
 import { MetadataGenerationPage } from "@/settings/metadata-generation-page";
-import { hostPublicKey } from "@/runtime/host-keys";
 import {
   orderConnectionsByPriority,
   type ConnectionProbeState,
 } from "@/runtime/connection-selection";
-import type { HostSyncRecord } from "@/protocol/messages";
 import {
   getHostRuntimeStore,
   isHostRuntimeConnected,
   useHostMutations,
-  useHostLastSeen,
   useHostRuntimeConnection,
-  useHostRuntimeConnectionStatuses,
   useHostRuntimeIsConnected,
   useHostRuntimeSnapshot,
   useHosts,
 } from "@/runtime/host-runtime";
-import { formatTimeAgo } from "@/lib/time";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import { useSessionStore } from "@/stores/session-store";
 import type { HostConnection, HostProfile } from "@/types/host-connection";
@@ -256,7 +251,6 @@ export function HostDevicesPage({ serverId }: { serverId: string }) {
       <DaemonConfigGate serverId={serverId}>
         <NetworkSection serverId={serverId} />
       </DaemonConfigGate>
-      <DevicesSection serverId={serverId} />
     </div>
   );
 }
@@ -439,141 +433,6 @@ export function HostDaemonPage({ serverId }: { serverId: string }) {
         <RestartDaemonCard host={host} />
       </SettingsSection>
     </div>
-  );
-}
-
-function DeviceRow({
-  id,
-  label,
-  detail,
-  action,
-  remove,
-  onChange,
-}: {
-  id: string;
-  label: string;
-  detail?: string;
-  action: string;
-  remove: boolean;
-  onChange: (id: string, remove: boolean) => void;
-}) {
-  const onAction = useCallback(() => onChange(id, remove), [id, onChange, remove]);
-  const lastSeen = useHostLastSeen(id);
-  const status = useHostRuntimeConnectionStatuses([id]).get(id);
-  // "Last seen" is this frontend's own observation: the chain has no daemon-to-daemon channel, so
-  // a device's reachability is only known from here.
-  const presence = describeDevicePresence(status, lastSeen);
-  return (
-    <Item>
-      <ItemContent>
-        <ItemTitle>{label}</ItemTitle>
-        <ItemDescription>{presence}</ItemDescription>
-        {detail ? <ItemDescription className="truncate">{detail}</ItemDescription> : null}
-      </ItemContent>
-      <Button variant="ghost" onClick={onAction}>
-        {action}
-      </Button>
-    </Item>
-  );
-}
-
-function describeDevicePresence(status: string | undefined, lastSeen: number | undefined): string {
-  if (status === "online") return "Online now";
-  if (!lastSeen) return "Not reached from this device yet";
-  return `Last seen ${formatTimeAgo(new Date(lastSeen))}`;
-}
-
-function memberKey(record: HostSyncRecord): string {
-  const data = record.data as { publicKey?: unknown } | undefined;
-  return typeof data?.publicKey === "string" ? data.publicKey : "";
-}
-
-// DevicesSection lists the daemons in the sync chain and adds or removes them.
-//
-// Adding is offered for a host this device already connects to, because that connection is the
-// proof the user holds both passwords. Removing leaves a permanent tombstone, so the daemon cannot
-// be synced back in by a replica that missed the removal.
-function DevicesSection({ serverId }: { serverId: string }) {
-  const connection = useHostRuntimeConnection(serverId);
-  const hosts = useHosts();
-  const [members, setMembers] = useState<HostSyncRecord[]>([]);
-
-  const refresh = useCallback(() => {
-    if (!connection) return;
-    void connection
-      .exchangeHostSync({})
-      .then((result) => {
-        setMembers((result.records ?? []).filter((record) => record.kind === "member"));
-        return undefined;
-      })
-      .catch(() => undefined);
-  }, [connection]);
-
-  useEffect(() => {
-    refresh();
-  }, [refresh]);
-
-  const memberIds = useMemo(
-    () => new Set(members.filter((member) => !member.deleted).map((member) => member.id)),
-    [members],
-  );
-
-  const change = useCallback(
-    (id: string, remove: boolean) => {
-      if (!connection) return;
-      const host = hosts.find((candidate) => candidate.serverId === id);
-      const key = host ? hostPublicKey(host) : null;
-      void connection
-        .exchangeHostSync({
-          changes: [
-            remove
-              ? { kind: "member", id, delete: true }
-              : { kind: "member", id, data: { publicKey: key ?? "" } },
-          ],
-        })
-        .then(() => {
-          refresh();
-          return undefined;
-        })
-        .catch(() => undefined);
-    },
-    [connection, hosts, refresh],
-  );
-
-  const joinable = hosts.filter(
-    (host) => host.serverId !== serverId && !memberIds.has(host.serverId) && hostPublicKey(host),
-  );
-
-  const active = members.filter((member) => !member.deleted);
-
-  return (
-    <SettingsSection title="Devices">
-      {active.length === 0 ? (
-        <span className="block px-4 py-2 text-sm text-muted-foreground">No other devices yet.</span>
-      ) : (
-        active.map((member) => (
-          <DeviceRow
-            key={member.id}
-            id={member.id}
-            label={hosts.find((host) => host.serverId === member.id)?.label ?? member.id}
-            detail={memberKey(member)}
-            action="Remove"
-            remove
-            onChange={change}
-          />
-        ))
-      )}
-      {joinable.map((host) => (
-        <DeviceRow
-          key={host.serverId}
-          id={host.serverId}
-          label={host.label}
-          action="Add device"
-          remove={false}
-          onChange={change}
-        />
-      ))}
-    </SettingsSection>
   );
 }
 

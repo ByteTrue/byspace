@@ -29,8 +29,8 @@ func handshake(t *testing.T, clientKeys, daemonKeys KeyPair) (*ClientSession, *D
 	return client, daemon, clientTransport
 }
 
-// Spike for the host-sync epic (unit F): a daemon that opens a tunnel handshakes with its own
-// static key, so the target can identify it by that key without any new crypto.
+// A daemon that opens a tunnel handshakes with its own static key, so the target can identify it
+// by that key without any new crypto.
 func TestDaemonSessionIdentifiesStaticKeyPeer(t *testing.T) {
 	source, _ := GenerateKeyPair()
 	target, _ := GenerateKeyPair()

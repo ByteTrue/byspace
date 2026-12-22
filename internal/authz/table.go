@@ -155,7 +155,6 @@ var InboundPermission = map[string][]string{
 	"tunnel.create.request":                         {"tunnel.manage"},
 	"tunnel.grant.request":                          {"tunnel.manage"},
 	"tunnel.list.request":                           {"daemon.read"},
-	"hosts.sync.exchange.request":                   {"daemon.manage"},
 	// Proven before any permission exists: a relay connection sends this while it holds nothing,
 	// and the handler grants the owner set only after the password matches. It is intercepted
 	// ahead of the permission check, so this entry documents the route rather than gating it.
@@ -347,7 +346,6 @@ var OutboundPermission = map[string][]string{
 	"tunnel.create.response":                         {"tunnel.manage"},
 	"tunnel.grant.response":                          {"tunnel.manage"},
 	"tunnel.list.response":                           {"daemon.read"},
-	"hosts.sync.exchange.response":                   {"daemon.manage"},
 	"auth.password.submit.response":                  {"daemon.read"},
 	"tunnel.open.response":                           {"tunnel.manage"},
 	"tunnel.remove.response":                         {"tunnel.manage"},

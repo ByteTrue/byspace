@@ -10,8 +10,8 @@ import (
 )
 
 // The MCP Hub's configuration lives in its own file, $BYSPACE_HOME/mcp-hub.json, not in the
-// daemon config: that one is sent whole to clients and read by host sync, and the Hub's file
-// holds vendor credentials. These RPCs never send a secret's value; see mcphub.Settings.
+// daemon config: that one is sent whole to clients, and the Hub's file holds vendor credentials.
+// These RPCs never send a secret's value; see mcphub.Settings.
 
 // mcpHubErrorCode is the stable failure code a response carries. The settings page words each
 // one; the error's detail (paths, vendor names, causes) goes to the daemon log only.

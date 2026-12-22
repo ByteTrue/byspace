@@ -112,9 +112,6 @@ import type {
   AgentSkillsStatus,
   AgentSkillsSaveResult,
   AgentSkillTargets,
-  HostSyncRecord,
-  HostSyncChange,
-  HostSyncExchangeResponse,
   ChiefTriggerRequest,
   ChiefGetStatusResponse,
   ChiefTriggerResponse,
@@ -4714,26 +4711,6 @@ export class DaemonConnection {
     });
   }
 
-  // exchangeHostSync merges records and edits with the daemon's replica and returns the result.
-  //
-  // One call covers pull and push. The daemon rejects the whole exchange when a record carries a
-  // credential, and reports that in `error` rather than throwing.
-  async exchangeHostSync(input: {
-    records?: HostSyncRecord[];
-    changes?: HostSyncChange[];
-    requestId?: string;
-  }): Promise<HostSyncExchangeResponse["payload"]> {
-    return this.sendCorrelatedSessionRequest({
-      requestId: input.requestId,
-      message: {
-        type: "hosts.sync.exchange.request",
-        ...(input.records ? { records: input.records } : {}),
-        ...(input.changes ? { changes: input.changes } : {}),
-      },
-      responseType: "hosts.sync.exchange.response",
-    });
-  }
-
   async getDaemonPairingOffer(
     options?: DaemonPairingOfferOptions,
   ): Promise<DaemonPairingOfferPayload> {
@@ -5289,7 +5266,7 @@ export class DaemonConnection {
   // grantTunnel allows a daemon, identified by its public key, to open a destination on this host.
   //
   // Written on the target. The caller holds this daemon's password, which is what authorizes the
-  // grant. The grant is local and is not part of the synced replica.
+  // grant. The grant stays local to the target daemon.
   async grantTunnel(
     grant: { publicKey: string; host?: string; port: number },
     requestId?: string,
