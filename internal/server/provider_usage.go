@@ -60,6 +60,19 @@ func (s *Server) listProviderAccountUsage(ctx context.Context) []providers.Accou
 	return s.providerAccountUsage(ctx, "", false)
 }
 
+// usageLaunchConfig keeps only provider-entry fields that can change the quota
+// launch or its account identity. Display metadata and fixture/UI flags must not
+// invalidate a cached or in-flight last-known report.
+func usageLaunchConfig(cfg map[string]any) map[string]any {
+	selected := make(map[string]any)
+	for _, key := range []string{"extends", "command", "env", "extraArgs"} {
+		if value, ok := cfg[key]; ok {
+			selected[key] = value
+		}
+	}
+	return selected
+}
+
 func usageScope(cfg providers.LaunchConfig) (string, error) {
 	spec, command, argv, err := providers.ProviderCommandForLaunch(cfg)
 	if err != nil {
@@ -89,7 +102,7 @@ func usageScope(cfg providers.LaunchConfig) (string, error) {
 	// Resolution is metadata-only: listing quota must not run version probes.
 	// Include the effective last-value environment and cwd at every check, so a
 	// changed inherited launch cannot reuse a previous account's report.
-	encoded, _ := json.Marshal([]any{cfg.Provider, spec.ID, spec.Protocol, providers.AccountUsageFamily(cfg.Provider, cfg.ProviderConfig), cfg.ProviderConfig["extends"], cfg.ProviderConfig, command, resolved, binaryIdentity, launcherFiles, argv, cfg.Cwd, env})
+	encoded, _ := json.Marshal([]any{cfg.Provider, spec.ID, spec.Protocol, providers.AccountUsageFamily(cfg.Provider, cfg.ProviderConfig), cfg.ProviderConfig["extends"], usageLaunchConfig(cfg.ProviderConfig), command, resolved, binaryIdentity, launcherFiles, argv, cfg.Cwd, env})
 	return fmt.Sprintf("%x", sha256.Sum256(encoded)), nil
 }
 
