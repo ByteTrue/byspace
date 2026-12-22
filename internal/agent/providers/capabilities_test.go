@@ -62,6 +62,33 @@ func TestModeMetadataDoesNotOverrideExplicitUnattendedDenial(t *testing.T) {
 	}
 }
 
+type modeReportSession struct {
+	ManagedSession
+	modes []ModeDefinition
+}
+
+func (s *modeReportSession) AvailableModes() []ModeDefinition { return s.modes }
+
+func TestModesForUnifiesConfiguredNativeUnknownAndExplicitEmpty(t *testing.T) {
+	if modes := ModesFor("claude", nil); len(modes) == 0 {
+		t.Fatal("static provider lost its configured modes")
+	}
+	reported := &modeReportSession{modes: []ModeDefinition{{ID: "native", Label: "Native"}}}
+	if modes := ModesForConfig("derived", map[string]any{"extends": "acp"}, reported); len(modes) != 1 || modes[0].ID != "native" {
+		t.Fatalf("configured native modes = %#v", modes)
+	}
+	empty := &modeReportSession{modes: []ModeDefinition{}}
+	if modes := ModesForConfig("derived", map[string]any{"extends": "acp"}, empty); modes == nil || len(modes) != 0 {
+		t.Fatalf("explicit empty modes became unknown: %#v", modes)
+	}
+	if modes := ModesForConfig("derived", map[string]any{"extends": "acp"}, nil); modes != nil {
+		t.Fatalf("unknown dynamic modes invented an inventory: %#v", modes)
+	}
+	if modes := ModesForConfig("derived", map[string]any{"extends": "acp", "command": []any{"bad", ""}}, reported); modes != nil {
+		t.Fatalf("malformed command returned modes: %#v", modes)
+	}
+}
+
 func TestCapabilitiesFollowConfiguredAdapter(t *testing.T) {
 	for _, provider := range []string{"claude", "codex", "opencode", "omp", "muse", "pi"} {
 		t.Run(provider, func(t *testing.T) {

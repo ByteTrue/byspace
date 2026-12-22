@@ -80,13 +80,14 @@ func (s *Server) probePiLaunch(ctx context.Context, cfg providers.LaunchConfig) 
 
 func (s *Server) handleSetAgentModel(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
-		RequestID string  `json:"requestId"`
-		AgentID   string  `json:"agentId"`
-		ModelID   *string `json:"modelId"`
+		ExpectedProvider string  `json:"expectedProvider"`
+		RequestID        string  `json:"requestId"`
+		AgentID          string  `json:"agentId"`
+		ModelID          *string `json:"modelId"`
 	}
 	_ = json.Unmarshal(raw, &req)
 
-	mp, release, err := s.beginAgentControl(req.AgentID)
+	mp, release, err := s.beginAgentControl(req.AgentID, req.ExpectedProvider)
 	defer release()
 	if err != nil {
 		_ = sendSessionMsg(ctx, sink, "set_agent_model_response", map[string]any{
@@ -154,13 +155,14 @@ func errorText(err error) any {
 
 func (s *Server) handleSetAgentThinking(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
+		ExpectedProvider string  `json:"expectedProvider"`
 		RequestID        string  `json:"requestId"`
 		AgentID          string  `json:"agentId"`
 		ThinkingOptionID *string `json:"thinkingOptionId"`
 	}
 	_ = json.Unmarshal(raw, &req)
 
-	mp, release, err := s.beginAgentControl(req.AgentID)
+	mp, release, err := s.beginAgentControl(req.AgentID, req.ExpectedProvider)
 	defer release()
 	if err != nil {
 		_ = sendSessionMsg(ctx, sink, "set_agent_thinking_response", map[string]any{
@@ -226,13 +228,14 @@ func (s *Server) handleSetAgentThinking(ctx context.Context, sink frameSink, raw
 
 func (s *Server) handleSetAgentMode(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
-		RequestID string `json:"requestId"`
-		AgentID   string `json:"agentId"`
-		ModeID    string `json:"modeId"`
+		ExpectedProvider string `json:"expectedProvider"`
+		RequestID        string `json:"requestId"`
+		AgentID          string `json:"agentId"`
+		ModeID           string `json:"modeId"`
 	}
 	_ = json.Unmarshal(raw, &req)
 
-	mp, release, err := s.beginAgentControl(req.AgentID)
+	mp, release, err := s.beginAgentControl(req.AgentID, req.ExpectedProvider)
 	defer release()
 	if err != nil {
 		_ = sendSessionMsg(ctx, sink, "set_agent_mode_response", map[string]any{
@@ -306,14 +309,10 @@ func (s *Server) handleSetAgentMode(ctx context.Context, sink frameSink, raw jso
 
 func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
-		RequestID string `json:"requestId"`
-		AgentID   string `json:"agentId"`
-		Config    struct {
-			ModelID          *string        `json:"modelId"`
-			ModeID           *string        `json:"modeId"`
-			ThinkingOptionID *string        `json:"thinkingOptionId"`
-			FeatureValues    map[string]any `json:"featureValues"`
-		} `json:"config"`
+		ExpectedProvider string             `json:"expectedProvider"`
+		RequestID        string             `json:"requestId"`
+		AgentID          string             `json:"agentId"`
+		Config           agentControlConfig `json:"config"`
 	}
 	_ = json.Unmarshal(raw, &req)
 	var fields struct {
@@ -323,7 +322,7 @@ func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw
 	_, modelRequested := fields.Config["modelId"]
 	_, thinkingRequested := fields.Config["thinkingOptionId"]
 
-	mp, release, err := s.beginAgentControl(req.AgentID)
+	mp, release, err := s.beginAgentControl(req.AgentID, req.ExpectedProvider)
 	defer release()
 	if err != nil {
 		_ = sendSessionMsg(ctx, sink, "agent.config.apply.response", map[string]any{
@@ -335,114 +334,9 @@ func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw
 		return
 	}
 
-	// Preserve each acknowledged step even if a later step in the bundle fails.
-	var applyErr error
-	var modelApplied, thinkingApplied, modeApplied, featuresApplied bool
-	if modelRequested {
-		var selectedModel *string
-		selectedModel, modelApplied, applyErr = s.applyModelControl(ctx, mp, req.Config.ModelID)
-		if modelApplied {
-			req.Config.ModelID = selectedModel
-		}
-	}
-	if applyErr == nil && thinkingRequested {
-		req.Config.ThinkingOptionID = normalizedControl(req.Config.ThinkingOptionID)
-		level := ""
-		if req.Config.ThinkingOptionID != nil {
-			level = *req.Config.ThinkingOptionID
-		}
-		if err := mp.session.SetThinkingLevel(ctx, level); err != nil {
-			applyErr = err
-		} else {
-			thinkingApplied = true
-		}
-	}
-	spec := providers.ResolveProviderSpecWithConfig(mp.recordSnapshot().Provider, s.providerConfigFor(mp.recordSnapshot().Provider))
-	if applyErr == nil && req.Config.ModeID != nil && (strings.TrimSpace(*req.Config.ModeID) != "" || spec.Protocol == "claude-stream") {
-		if setter, ok := mp.session.(providers.ModeSetter); ok {
-			if err := setter.SetMode(ctx, *req.Config.ModeID); err != nil {
-				applyErr = err
-			} else {
-				modeApplied = true
-			}
-		} else if applyErr == nil {
-			applyErr = fmt.Errorf("%s reads its mode at launch; restart the agent to change it", mp.recordSnapshot().Provider)
-		}
-	}
-	featureValues := req.Config.FeatureValues
-	if modelRequested && mp.recordSnapshot().Provider == "codex" {
-		if len(featureValues) > 0 {
-			filtered := make(map[string]any, len(featureValues))
-			for key, value := range featureValues {
-				if key != "service_tier" {
-					filtered[key] = value
-				}
-			}
-			featureValues = filtered
-		}
-	}
-	if applyErr == nil && len(featureValues) > 0 {
-		applyErr = applyFeatureControl(ctx, mp, featureValues)
-		featuresApplied = applyErr == nil
-	}
-
-	selectedState, selectionErr := s.agentControlState(ctx, mp)
-	if applyErr == nil {
-		applyErr = selectionErr
-	}
-	if !modelApplied && !thinkingApplied && !modeApplied && !featuresApplied {
-		if applyErr != nil {
-			s.syncACPSelection(ctx, mp)
-		}
-		_ = sendSessionMsg(ctx, sink, "agent.config.apply.response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": applyErr == nil, "error": errorText(applyErr)})
-		return
-	}
-
-	if ownershipErr := s.checkAgentControl(mp); ownershipErr != nil {
-		_ = sendSessionMsg(ctx, sink, "agent.config.apply.response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": ownershipErr.Error()})
-		return
-	}
-
-	s.mu.Lock()
-	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
-		if rec.Config == nil {
-			rec.Config = &store.AgentConfig{}
-		}
-		if modelApplied {
-			rec.Config.Model = req.Config.ModelID
-		}
-		if modelApplied && rec.Provider == "codex" && rec.Config.FeatureValues != nil {
-			delete(rec.Config.FeatureValues, "service_tier")
-		}
-		if modeApplied {
-			rec.Config.ModeID = req.Config.ModeID
-			rec.LastModeID = req.Config.ModeID
-		}
-		if thinkingApplied {
-			rec.Config.ThinkingOptionID = req.Config.ThinkingOptionID
-		}
-		applyACPSelection(rec, selectedState)
-		if modeApplied && selectedState != nil && selectedState.ModeID != "" {
-			rec.LastModeID = &selectedState.ModeID
-		}
-		if modelApplied && req.Config.ModelID == nil {
-			rec.Config.Model = nil
-		}
-		if featuresApplied {
-			if rec.Config.FeatureValues == nil {
-				rec.Config.FeatureValues = map[string]any{}
-			}
-			for key, value := range featureValues {
-				rec.Config.FeatureValues[key] = value
-			}
-		}
-		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	})
-	s.mu.Unlock()
-	_ = s.store.UpsertAgent(recCopy)
-	// A bundle changes several fields at once; the composer and the picker both read them from the
-	// agent snapshot, so the update has to be pushed rather than left to the response.
-	s.broadcastAgentUpdate(recCopy)
+	req.Config.ModelRequested = modelRequested
+	req.Config.ThinkingRequested = thinkingRequested
+	applyErr := s.applyAgentControls(ctx, mp, req.Config)
 
 	_ = sendSessionMsg(ctx, sink, "agent.config.apply.response", map[string]any{
 		"requestId": req.RequestID,
@@ -1337,7 +1231,7 @@ func (s *Server) handleAgentPermissionResponse(ctx context.Context, sink frameSi
 	}
 	reject := func(problem string) {
 		_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
-			"requestId": req.RequestID, "requestType": "agent_permission_response", "error": problem,
+			"requestId": req.RequestID, "requestType": "agent.permission.respond.request", "error": problem,
 		})
 	}
 	if req.Response["behavior"] != "allow" && req.Response["behavior"] != "deny" {
@@ -1383,6 +1277,13 @@ func (s *Server) handleAgentPermissionResponse(ctx context.Context, sink frameSi
 	if err := s.store.RecordAgentInput(req.AgentID, input); err != nil {
 		slog.Warn("could not record permission decision", "agentId", req.AgentID, "error", err)
 	}
+	_ = sendSessionMsg(ctx, sink, "agent.permission.respond.response", map[string]any{
+		"agentId": req.AgentID, "requestId": req.RequestID,
+	})
+	// Native admission does not imply settlement (or that the current stage is final).
+	if admission, ok := mp.session.(interface{ PermissionResponsesAreAdmissions() bool }); ok && admission.PermissionResponsesAreAdmissions() {
+		return
+	}
 	// An accepted response need not produce a separate provider resolution event.
 	if len(mp.session.PendingPermissions()) == 0 {
 		s.clearAgentPermissionAttention(req.AgentID)
@@ -1421,10 +1322,13 @@ func (s *Server) handlePiManageBackgroundTerminal(ctx context.Context, sink fram
 	} else if req.TaskID != "" && !s.authorizationForSink(sink).Has("workspace.write") {
 		responseError = "Permission denied: stopping background work requires workspace.write"
 	} else {
-		// The roster lives in the running provider process; a cold agent cannot recover live work.
+		// Use the replacement lane without loading a cold runtime. A background control
+		// must never resurrect a session, and a response belongs only to this generation.
 		s.mu.Lock()
 		mp := s.agents[req.AgentID]
 		s.mu.Unlock()
+		release := s.beginLifecycleMutation(req.AgentID)
+		defer release()
 		var session interface {
 			ManageBackgroundTerminal(ctx context.Context, taskID string) ([]sdk.BackgroundTask, error)
 		}
@@ -1436,19 +1340,39 @@ func (s *Server) handlePiManageBackgroundTerminal(ctx context.Context, sink fram
 		}
 		if !ok {
 			responseError = "Background work requires a running agent with native task support"
+		} else if err := s.checkAgentControl(mp); err != nil {
+			responseError = err.Error()
 		} else {
+			// Do not trust a stale client row, even if its native ID still looks valid.
 			var err error
-			tasks, err = session.ManageBackgroundTerminal(ctx, req.TaskID)
-			if err != nil {
-				responseError = err.Error()
+			tasks, err = session.ManageBackgroundTerminal(ctx, "")
+			if err == nil && req.TaskID != "" {
+				allowed := false
+				for _, task := range tasks {
+					if task.ID == req.TaskID && task.Status == "running" && task.CanStop {
+						allowed = true
+						break
+					}
+				}
+				if !s.authorizationForSink(sink).Has("workspace.write") {
+					err = fmt.Errorf("Permission denied: stopping background work requires workspace.write")
+				} else if err = s.checkAgentControl(mp); err == nil {
+					if !allowed {
+						err = fmt.Errorf("Background task is no longer stoppable: %s", req.TaskID)
+					} else {
+						tasks, err = session.ManageBackgroundTerminal(ctx, req.TaskID)
+					}
+				}
 			}
-			for i := range tasks {
-				if tasks[i].Kind == "" {
-					tasks[i].Kind = "shell"
-				}
-				if tasks[i].Status == "running" {
-					tasks[i].CanStop = true
-				}
+			if err == nil && req.TaskID != "" && !s.authorizationForSink(sink).Has("workspace.write") {
+				err = fmt.Errorf("Permission denied: stopping background work requires workspace.write")
+			}
+			if err == nil {
+				err = s.checkAgentControl(mp)
+			}
+			if err != nil {
+				tasks = nil
+				responseError = err.Error()
 			}
 		}
 	}

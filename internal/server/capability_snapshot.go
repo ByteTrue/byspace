@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
@@ -77,6 +78,7 @@ func (s *Server) agentCapabilities(rec store.AgentRecord, session providers.Mana
 	}
 	if session == nil && rec.CapabilitySnapshot != nil && rec.CapabilitySnapshot.AdapterKey == key {
 		observed := *rec.CapabilitySnapshot
+		observed.Modes = slices.Clone(rec.CapabilitySnapshot.Modes)
 		if observed.Modes == nil {
 			observed.Modes, _ = s.providerModesForConfig(rec.Provider, rec.Cwd, nil, config)
 		}
@@ -88,10 +90,15 @@ func (s *Server) agentCapabilities(rec store.AgentRecord, session providers.Mana
 func (s *Server) capabilitySnapshot(rec store.AgentRecord, config map[string]any, session providers.ManagedSession, key string) sdk.CapabilitySnapshot {
 	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, config)
 	caps := providers.CapabilitiesForConfig(rec.Provider, config, session)
+	if _, reports := session.(providers.CapabilityReporter); !reports && session != nil &&
+		rec.CapabilitySnapshot != nil && rec.CapabilitySnapshot.AdapterKey == key {
+		// A wrapper session may hide negotiated reporters; keep the contract this runtime already observed.
+		caps = rec.CapabilitySnapshot.Capabilities
+	}
 	rewind := rewindCapabilitiesForSession(rec.Provider, session)
 	var modes []providers.ModeDefinition
 	if session != nil && rec.CapabilitySnapshot != nil && rec.CapabilitySnapshot.Modes != nil {
-		modes = rec.CapabilitySnapshot.Modes
+		modes = slices.Clone(rec.CapabilitySnapshot.Modes)
 		if reporter, ok := session.(providers.ModeReporter); ok {
 			// Keep the metadata of this running adapter, not a newly edited provider config.
 			modes = providers.DecorateModes(reporter.AvailableModes(), modes)

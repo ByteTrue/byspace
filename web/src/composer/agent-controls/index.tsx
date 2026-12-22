@@ -19,6 +19,8 @@ import { Settings2 } from "lucide-react";
 import { getAgentFeatureIcon, ThinkingIcon } from "@/agent-controls/icons";
 import { formatThinkingOptionLabel } from "@/agent-controls/labels";
 import { ComboboxTrigger } from "@/widgets/combobox-trigger";
+import { ProviderSwitchControls } from "@/composer/provider-switch/controls";
+import { useProviderSwitch, useStagedProviderSwitch } from "@/composer/provider-switch/store";
 import { CombinedModelSelector } from "@/provider-selection/combined-model-selector";
 import {
   buildProviderSelectorProviders,
@@ -1494,14 +1496,14 @@ export const AgentControls = memo(function AgentControls({
     [agent?.provider, models],
   );
   const agentModelSelectorProviders = useMemo(() => {
-    if (snapshotSelectedEntry) {
-      return buildSelectableProviderSelectorProviders([snapshotSelectedEntry]);
+    if (snapshotEntries) {
+      return buildSelectableProviderSelectorProviders(snapshotEntries);
     }
     return buildProviderSelectorProviders({
       providerDefinitions: agentProviderDefinitions,
       modelsByProvider: agentProviderModels,
     });
-  }, [agentProviderDefinitions, agentProviderModels, snapshotSelectedEntry]);
+  }, [agentProviderDefinitions, agentProviderModels, snapshotEntries]);
 
   const {
     runtimeModelId,
@@ -1531,6 +1533,8 @@ export const AgentControls = memo(function AgentControls({
     }));
   }, [modelSelection.thinkingOptions]);
 
+  const stagedSwitch = useStagedProviderSwitch(serverId, agentId);
+  const stageSwitch = useProviderSwitch((state) => state.stage);
   const agentProvider = agent?.provider;
   const canSelectModel = agent?.canSelectModel === true;
   const canSelectThinking = agent?.canSelectThinking === true;
@@ -1542,7 +1546,7 @@ export const AgentControls = memo(function AgentControls({
         return;
       }
       try {
-        await connection.setAgentModel(agentId, modelId);
+        await connection.setAgentModel(agentId, modelId, { expectedProvider: agentProvider });
         await updatePreferences((current) =>
           mergeProviderPreferences({
             preferences: current,
@@ -1558,8 +1562,11 @@ export const AgentControls = memo(function AgentControls({
     [agentId, agentProvider, canSelectModel, connection, toast, updatePreferences],
   );
   const handleSelectCommandCenterModel = useCallback(
-    (_provider: AgentProvider, modelId: string) => handleSelectModel(modelId),
-    [handleSelectModel],
+    (provider: AgentProvider, modelId: string) => {
+      if (provider === agentProvider) return handleSelectModel(modelId);
+      stageSwitch(serverId, agentId, { provider, model: modelId });
+    },
+    [handleSelectModel, agentProvider, stageSwitch, serverId, agentId],
   );
 
   // A running agent is one provider's process, so only that provider's profiles
@@ -1604,7 +1611,7 @@ export const AgentControls = memo(function AgentControls({
         });
       }
       void connection
-        .setAgentThinkingOption(agentId, thinkingOptionId)
+        .setAgentThinkingOption(agentId, thinkingOptionId, { expectedProvider: agentProvider })
         .then((notice) => showProviderNoticeToast(toast, notice))
         .catch((error) => {
           console.warn("[AgentControls] setAgentThinkingOption failed", error);
@@ -1656,10 +1663,12 @@ export const AgentControls = memo(function AgentControls({
       ).catch((error) => {
         console.warn("[AgentControls] persist feature preference failed", error);
       });
-      void connection.setAgentFeature(agentId, featureId, value).catch((error) => {
-        console.warn("[AgentControls] setAgentFeature failed", error);
-        toast.error(toErrorMessage(error));
-      });
+      void connection
+        .setAgentFeature(agentId, featureId, value, { expectedProvider: agentProvider })
+        .catch((error) => {
+          console.warn("[AgentControls] setAgentFeature failed", error);
+          toast.error(toErrorMessage(error));
+        });
     },
     [agentId, agentProvider, connection, toast, updatePreferences],
   );
@@ -1731,6 +1740,20 @@ export const AgentControls = memo(function AgentControls({
     return null;
   }
 
+  if (stagedSwitch)
+    return (
+      <ProviderSwitchControls
+        key={stagedSwitch.provider}
+        serverId={serverId}
+        agentId={agentId}
+        cwd={agent.cwd}
+        draft={stagedSwitch}
+        entries={snapshotEntries}
+        disabled={!connection}
+        isCompactLayout={isCompactLayout}
+      />
+    );
+
   return (
     <>
       {commandCenterRegistration}
@@ -1741,6 +1764,7 @@ export const AgentControls = memo(function AgentControls({
         modelOptions={modelOptions}
         selectedModelId={modelSelection.activeModelId ?? undefined}
         {...selectableControls}
+        onSelectProviderAndModel={handleSelectCommandCenterModel}
         agentProfiles={agentProfiles}
         onApplyAgentProfile={agentProfiles?.applyProfile}
         onEditAgentProfiles={handleEditAgentProfiles}

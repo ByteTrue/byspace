@@ -13,6 +13,31 @@ type ModeReporter interface {
 	AvailableModes() []ModeDefinition
 }
 
+// ModesFor resolves modes for the base provider definition and live native inventory.
+// Configured aliases should use ModesForConfig or the server's scoped catalog resolver.
+func ModesFor(provider string, session ManagedSession) []ModeDefinition {
+	return ModesForConfig(provider, nil, session)
+}
+
+// ModesForConfig resolves the configured adapter first. A dynamic adapter without a
+// live reporter has an unknown inventory (nil), distinct from an explicit empty list.
+func ModesForConfig(provider string, config map[string]any, session ManagedSession) []ModeDefinition {
+	spec, _, err := ProviderSpecForLaunch(provider, config)
+	if err != nil {
+		return nil
+	}
+	if reporter, ok := session.(ModeReporter); ok {
+		return DecorateModes(reporter.AvailableModes(), spec.Modes)
+	}
+	if HasDynamicModes(spec) {
+		return nil
+	}
+	if spec.Modes == nil {
+		return []ModeDefinition{}
+	}
+	return append([]ModeDefinition{}, spec.Modes...)
+}
+
 func defaultAgentCapabilities() sdk.AgentCapabilities {
 	return sdk.DefaultAgentCapabilities()
 }

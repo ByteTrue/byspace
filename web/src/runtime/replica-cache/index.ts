@@ -239,6 +239,13 @@ const StoredAgentSnapshotSchema = z.strictObject({
   pendingPermissions: z.array(z.never()).max(0),
   persistence: z.null(),
   lastError: z.string().optional(),
+  handoffRecovery: z
+    .strictObject({
+      attemptId: z.string(),
+      provider: AgentProviderSchema,
+      sessionId: z.string(),
+    })
+    .optional(),
   title: z.string().nullable(),
   labels: z.record(z.string(), z.string()),
   requiresAttention: z.boolean().optional(),
@@ -636,6 +643,7 @@ function serializeAgent(agent: Agent): StoredAgent {
     pendingPermissions: [],
     persistence: null,
     ...(agent.lastError ? { lastError: agent.lastError } : {}),
+    ...(agent.handoffRecovery ? { handoffRecovery: agent.handoffRecovery } : {}),
     title: agent.title,
     labels: agent.labels,
     requiresAttention: agent.requiresAttention ?? false,

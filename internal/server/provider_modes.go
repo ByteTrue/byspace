@@ -12,6 +12,12 @@ import (
 
 var errModeInventoryUnknown = errors.New("mode inventory is not available")
 
+// modeCatalogError is a failure retained by one scoped catalog probe. Intentional
+// listings and launches may retry it so a transient startup failure does not stick.
+type modeCatalogError struct{ message string }
+
+func (e *modeCatalogError) Error() string { return e.message }
+
 // Mode reads never discover providers. A live session owns its negotiated inventory;
 // otherwise dynamic modes belong to exactly one cached checkout, including the host scope.
 func (s *Server) providerModes(provider, cwd string, session providers.ManagedSession) ([]providers.ModeDefinition, error) {
@@ -42,36 +48,55 @@ func (s *Server) providerModesForConfig(provider, cwd string, session providers.
 			continue
 		}
 		if message, ok := entry["error"].(string); ok && message != "" {
-			return nil, errors.New(message)
+			return nil, &modeCatalogError{message: message}
 		}
 		if entry["status"] != "ready" {
-			return nil, fmt.Errorf("provider %q is unavailable", provider)
+			return nil, &modeCatalogError{message: fmt.Sprintf("provider %q is unavailable", provider)}
 		}
 		raw, ok := entry["modes"]
 		if !ok {
 			return nil, errModeInventoryUnknown
 		}
-		encoded, err := json.Marshal(raw)
+		modes, err := decodeCatalogModes(raw)
 		if err != nil {
 			return nil, err
-		}
-		modes := []providers.ModeDefinition{}
-		if err := json.Unmarshal(encoded, &modes); err != nil {
-			return nil, err
-		}
-		if modes == nil {
-			modes = []providers.ModeDefinition{}
 		}
 		return providers.DecorateModes(modes, spec.Modes), nil
 	}
 	return nil, errModeInventoryUnknown
 }
 
+// Typed catalog entries keep observation flags that JSON tags intentionally keep off the wire.
+func decodeCatalogModes(raw any) ([]providers.ModeDefinition, error) {
+	if typed, ok := raw.([]providers.ModeDefinition); ok {
+		if typed == nil {
+			return []providers.ModeDefinition{}, nil
+		}
+		return append([]providers.ModeDefinition{}, typed...), nil
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return nil, err
+	}
+	modes := []providers.ModeDefinition{}
+	if err := json.Unmarshal(encoded, &modes); err != nil {
+		return nil, err
+	}
+	if modes == nil {
+		modes = []providers.ModeDefinition{}
+	}
+	return modes, nil
+}
+
 // Only an intentional mode listing or launch may request discovery, and only for its provider.
 func (s *Server) readyProviderModes(ctx context.Context, provider, cwd string) ([]providers.ModeDefinition, error) {
 	modes, err := s.providerModes(provider, cwd, nil)
-	if !errors.Is(err, errModeInventoryUnknown) {
-		return modes, err
+	if err == nil {
+		return modes, nil
+	}
+	var catalogErr *modeCatalogError
+	if !errors.Is(err, errModeInventoryUnknown) && !errors.As(err, &catalogErr) {
+		return nil, err
 	}
 	s.rebuildProviderCatalogFor(ctx, s.store.LoadDaemonConfig(), cwd, []string{provider})
 	if err := ctx.Err(); err != nil {

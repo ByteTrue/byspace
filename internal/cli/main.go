@@ -68,6 +68,8 @@ const usageText = `byspace — single-binary AI coding agent host, desktop & mob
                                   wait for one foreground turn (default current or latest)
   byspace detach [--json] <agent-id>
                                   remove parent and Chief follow-up without stopping the agent
+  byspace resolve-handoff --continue-without-resending-context <agent-id>
+                                  acknowledge an uncertain provider handoff without resending prior private context
   byspace stop [--json] <agent-id>
                                   request foreground cancellation, then check with wait
   byspace schedule <create|list|update|delete|...> [options]
@@ -271,6 +273,12 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 	case "detach":
 		if err := runAgentDetach(rest, stdout); err != nil {
 			fmt.Fprintln(stderr, "byspace detach:", err)
+			return 1
+		}
+		return 0
+	case "resolve-handoff":
+		if err := runAgentResolveHandoff(rest, stdout); err != nil {
+			fmt.Fprintln(stderr, "byspace resolve-handoff:", err)
 			return 1
 		}
 		return 0

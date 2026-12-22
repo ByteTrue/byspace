@@ -849,7 +849,7 @@ func (s *ClaudeSession) ActiveTurn() (string, string) {
 	return s.activeTurnID, ""
 }
 
-func (s *ClaudeSession) Prompt(_ context.Context, message string, images []sdk.ImageContent) error {
+func (s *ClaudeSession) Prompt(ctx context.Context, message string, images []sdk.ImageContent) error {
 	s.mu.Lock()
 	s.turnCounter++
 	// The CLI deduplicates against the entire resumed transcript, not this process.
@@ -877,7 +877,11 @@ func (s *ClaudeSession) Prompt(_ context.Context, message string, images []sdk.I
 		fn(userEvent)
 	}
 
-	content := []map[string]any{{"type": "text", "text": message}}
+	content := []map[string]any{}
+	if history := sdk.ChatHistoryText(ctx); history != "" {
+		content = append(content, map[string]any{"type": "text", "text": history})
+	}
+	content = append(content, map[string]any{"type": "text", "text": message})
 	content = append(content, imageBlocksForClaude(images)...)
 	return s.proc.SendRaw(map[string]any{
 		"type": "user",
@@ -1532,6 +1536,7 @@ func parseClaudeSessionMeta(filePath string, fallbackTime time.Time) claudeSessi
 				}
 				txt = strings.Join(parts, "\n")
 			}
+			txt = sdk.StripChatHistory(txt)
 			if txt != "" {
 				if meta.firstPrompt == "" {
 					meta.firstPrompt = txt

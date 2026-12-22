@@ -590,3 +590,25 @@ func TestColdCapabilitySnapshotUsesConfiguredAdapter(t *testing.T) {
 		t.Fatalf("ACP inherited native capabilities: %#v", caps)
 	}
 }
+
+func TestCatalogExplicitUnattendedDenialSurvivesDecoration(t *testing.T) {
+	root := t.TempDir()
+	srv := &Server{store: store.New(root), homeDir: root, providerCatalogCacheLoaded: true, providerCatalogs: make(map[string]*providerCatalog)}
+	const provider = "antigravity"
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{
+		provider: map[string]any{"extends": "antigravity", "command": []any{"not-launched"}, "enabled": false},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	srv.providerCatalogs[providerCatalogKey(root)] = &providerCatalog{entries: []map[string]any{{
+		"provider": provider, "status": "ready",
+		"modes": []providers.ModeDefinition{{ID: "full-access", Label: "Native", IsUnattended: false, UnattendedExplicit: true}},
+	}}}
+	modes, err := srv.providerModes(provider, root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(modes) != 1 || modes[0].ID != "full-access" || modes[0].IsUnattended {
+		t.Fatalf("catalog metadata overrode explicit unattended denial: %#v", modes)
+	}
+}

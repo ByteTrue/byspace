@@ -73,6 +73,10 @@ import {
 } from "@/tool-calls/detail-level/nested-codemode";
 import { useProviderSubagentsByToolCallId } from "@/subagents/select";
 import type { ToolCallSubagentBinding } from "@/agent-stream/message";
+import {
+  ProviderSwitchMarker,
+  previousProviderMessageIds,
+} from "@/composer/provider-switch/marker";
 import type { ProviderSubagentDescriptorPayload } from "@/protocol/messages";
 import { OverviewToolCallGroupView } from "@/tool-calls/detail-level/overview/view";
 import type { OverviewToolCallGroup } from "@/tool-calls/detail-level/overview/model";
@@ -159,7 +163,7 @@ function renderPendingPermissionsNode(input: {
     <div className="flex flex-col gap-2">
       {input.pendingPermissions.map((permission) => (
         <PermissionRequestCard
-          key={permission.key}
+          key={`${permission.key}:${JSON.stringify(permission.request.metadata?.requirementId)}`}
           permission={permission}
           connection={input.connection}
         />
@@ -827,6 +831,10 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       });
     }, []);
 
+    const previousProviderMessages = useMemo(
+      () => previousProviderMessageIds(effectiveStreamItems),
+      [effectiveStreamItems],
+    );
     const renderUserMessageItem = useCallback(
       (layoutItem: StreamLayoutItem, item: Extract<StreamItem, { kind: "user_message" }>) => {
         return (
@@ -838,7 +846,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             images={item.images}
             attachments={item.attachments}
             timestamp={item.timestamp.getTime()}
-            capabilities={context.capabilities}
+            capabilities={previousProviderMessages.has(item.id) ? undefined : context.capabilities}
             connection={connection}
             isFirstInGroup={layoutItem.isFirstInUserGroup}
             isLastInGroup={layoutItem.isLastInUserGroup}
@@ -849,7 +857,14 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           />
         );
       },
-      [context.capabilities, agentId, connection, pendingOptimisticMessageIds, resolvedServerId],
+      [
+        context.capabilities,
+        agentId,
+        connection,
+        pendingOptimisticMessageIds,
+        resolvedServerId,
+        previousProviderMessages,
+      ],
     );
 
     const renderAssistantMessageItem = useCallback(
@@ -1115,7 +1130,11 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             return <Notification level={item.level} message={item.message} />;
 
           case "custom_message":
-            return <CustomMessage customType={item.customType} content={item.content} />;
+            return item.customType === "byspace-provider-switch" ? (
+              <ProviderSwitchMarker content={item.content} details={item.details} />
+            ) : (
+              <CustomMessage customType={item.customType} content={item.content} />
+            );
 
           case "todo_list":
             return <TodoListCard items={item.items} activity={item.activity} />;
@@ -1428,6 +1447,13 @@ function collectAgentScreenAgentDiffs(left: AgentScreenAgent, right: AgentScreen
     reasons.push("agent.capabilities");
   }
   if (left.lastError !== right.lastError) reasons.push("agent.lastError");
+  if (
+    left.handoffRecovery?.attemptId !== right.handoffRecovery?.attemptId ||
+    left.handoffRecovery?.provider !== right.handoffRecovery?.provider ||
+    left.handoffRecovery?.sessionId !== right.handoffRecovery?.sessionId
+  ) {
+    reasons.push("agent.handoffRecovery");
+  }
   reasons.push(...collectAgentSetupDiffs(left, right));
   reasons.push(...collectAgentProjectPlacementDiffs(left.projectPlacement, right.projectPlacement));
   return reasons;
@@ -1672,8 +1698,10 @@ function PermissionRequestCard({
   const {
     reset: resetPermissionMutation,
     mutateAsync: respondToPermission,
-    isPending: isResponding,
+    isPending,
+    isSuccess,
   } = permissionMutation;
+  const isResponding = isPending || isSuccess;
 
   const [respondingActionId, setRespondingActionId] = useState<string | null>(null);
 
@@ -1686,12 +1714,12 @@ function PermissionRequestCard({
       respondToPermission({
         agentId: permission.agentId,
         requestId: permission.request.id,
-        response,
+        response: { ...response, metadata: permission.request.metadata },
       }).catch((error) => {
         console.error("[PermissionRequestCard] Failed to respond to permission:", error);
       });
     },
-    [permission.agentId, permission.request.id, respondToPermission],
+    [permission.agentId, permission.request.id, permission.request.metadata, respondToPermission],
   );
   const handleActionPress = useCallback(
     (action: AgentPermissionAction) => {
@@ -1712,18 +1740,37 @@ function PermissionRequestCard({
     [handleResponse],
   );
 
+  const retryResponse = useCallback(() => {
+    if (permissionMutation.variables) {
+      void respondToPermission(permissionMutation.variables).catch(() => {});
+    }
+  }, [permissionMutation.variables, respondToPermission]);
+
+  const responseError = permissionMutation.error ? (
+    <div role="alert" className="text-sm text-destructive">
+      {permissionMutation.error.message}
+      <Button variant="outline" size="sm" onClick={retryResponse}>
+        {t("common.actions.retry")}
+      </Button>
+    </div>
+  ) : null;
+
   if (request.kind === "question") {
     return (
-      <QuestionFormCard
-        permission={permission}
-        onRespond={handleResponse}
-        isResponding={isResponding}
-      />
+      <>
+        {responseError}
+        <QuestionFormCard
+          permission={permission}
+          onRespond={handleResponse}
+          isResponding={isResponding}
+        />
+      </>
     );
   }
 
   const footer = (
     <>
+      {responseError}
       <span
         data-testid="permission-request-question"
         className="my-1 text-sm text-muted-foreground"
