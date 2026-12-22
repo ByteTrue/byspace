@@ -1,5 +1,20 @@
 import { z } from "zod";
 import {
+  HelloRejectedActionSchema,
+  parseHelloRejectedAction,
+  type HelloRejectedAction,
+  type HelloRejectedOpenUrlAction,
+} from "./hello-rejected-action.js";
+export {
+  HelloRejectedActionSchema,
+  HelloRejectedOpenUrlActionSchema,
+  HELLO_REJECTED_ACTION_LABEL_MAX,
+  HELLO_REJECTED_ACTION_URL_MAX,
+  parseHelloRejectedAction,
+  type HelloRejectedAction,
+  type HelloRejectedOpenUrlAction,
+} from "./hello-rejected-action.js";
+import {
   WorkspaceScriptTunnelSchema,
   TunnelExposureStateSchema,
   TunnelStabilitySchema,
@@ -7422,6 +7437,7 @@ export const WSHelloRejectedMessageSchema = z.object({
   reason: z.string().min(1),
   accepts: z.array(z.string().min(1)).optional(),
   message: z.string().optional(),
+  action: HelloRejectedActionSchema.optional(),
 });
 export type WSHelloRejectedMessage = z.infer<typeof WSHelloRejectedMessageSchema>;
 

@@ -169,7 +169,7 @@ func (s *Server) handleChiefInboxAck(ctx context.Context, sink frameSink, raw js
 	if err != nil {
 		payload["error"] = err.Error()
 	}
-	_ = sendSessionMsg(ctx, sink, "chief.inbox.ack.response", payload)
+	_ = s.sendSessionMsg(ctx, sink, "chief.inbox.ack.response", payload)
 }
 
 func (s *Server) handleChiefInboxList(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -184,5 +184,5 @@ func (s *Server) handleChiefInboxList(ctx context.Context, sink frameSink, raw j
 	} else if len(items) > 0 {
 		payload["items"] = items
 	}
-	_ = sendSessionMsg(ctx, sink, "chief.inbox.list.response", payload)
+	_ = s.sendSessionMsg(ctx, sink, "chief.inbox.list.response", payload)
 }

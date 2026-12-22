@@ -20,7 +20,7 @@ func (s *Server) sendMCPServerError(ctx context.Context, sink frameSink, request
 		code = serverErr.Code
 		message = serverErr.Message
 	}
-	_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 		"requestId": requestID, "requestType": requestType, "code": code, "error": message,
 	})
 }
@@ -38,7 +38,7 @@ func (s *Server) handleMCPServerGetStatus(ctx context.Context, sink frameSink, r
 	status := s.mcpServer.getStatus()
 	if !req.Observe {
 		s.cleanupMCPStatusSubscription(sink)
-		_ = sendSessionMsg(ctx, sink, "mcp_server.get_status.response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "mcp_server.get_status.response", map[string]any{
 			"requestId": req.RequestID, "status": status,
 		})
 		return
@@ -47,7 +47,7 @@ func (s *Server) handleMCPServerGetStatus(ctx context.Context, sink frameSink, r
 	stop := s.mcpServer.subscribeStatus(func(updated map[string]any) {
 		sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		_ = sendSessionMsg(sendCtx, sink, "mcp_server.status.changed", map[string]any{
+		_ = s.sendSessionMsg(sendCtx, sink, "mcp_server.status.changed", map[string]any{
 			"subscriptionId": subscriptionID, "status": updated,
 		})
 	})
@@ -57,7 +57,7 @@ func (s *Server) handleMCPServerGetStatus(ctx context.Context, sink frameSink, r
 	}
 	s.mcpStatusSubscriptions[sink] = mcpWSSubscription{ID: subscriptionID, Stop: stop}
 	s.mu.Unlock()
-	_ = sendSessionMsg(ctx, sink, "mcp_server.get_status.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "mcp_server.get_status.response", map[string]any{
 		"requestId": req.RequestID, "subscriptionId": subscriptionID, "status": status,
 	})
 }
@@ -90,7 +90,7 @@ func (s *Server) handleMCPServerConfigure(ctx context.Context, sink frameSink, r
 		s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.configure.request", err)
 		return
 	}
-	_ = sendSessionMsg(ctx, sink, "mcp_server.configure.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "mcp_server.configure.response", map[string]any{
 		"requestId": req.RequestID, "status": status,
 	})
 }
@@ -112,7 +112,7 @@ func (s *Server) handleMCPServerAccessList(ctx context.Context, sink frameSink, 
 		for k, v := range access {
 			payload[k] = v
 		}
-		_ = sendSessionMsg(ctx, sink, "mcp_server.access.list.response", payload)
+		_ = s.sendSessionMsg(ctx, sink, "mcp_server.access.list.response", payload)
 		return
 	}
 	subscriptionID := newClientSubscriptionID()
@@ -123,7 +123,7 @@ func (s *Server) handleMCPServerAccessList(ctx context.Context, sink frameSink, 
 		for k, v := range s.mcpServer.getAccess() {
 			payload[k] = v
 		}
-		_ = sendSessionMsg(sendCtx, sink, "mcp_server.access.changed", payload)
+		_ = s.sendSessionMsg(sendCtx, sink, "mcp_server.access.changed", payload)
 	})
 	s.mu.Lock()
 	if existing, ok := s.mcpAccessSubscriptions[sink]; ok && existing.Stop != nil {
@@ -135,7 +135,7 @@ func (s *Server) handleMCPServerAccessList(ctx context.Context, sink frameSink, 
 	for k, v := range access {
 		payload[k] = v
 	}
-	_ = sendSessionMsg(ctx, sink, "mcp_server.access.list.response", payload)
+	_ = s.sendSessionMsg(ctx, sink, "mcp_server.access.list.response", payload)
 }
 
 func (s *Server) handleMCPServerTokensCreate(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -165,7 +165,7 @@ func (s *Server) handleMCPServerTokensCreate(ctx context.Context, sink frameSink
 		s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.tokens.create.request", err)
 		return
 	}
-	_ = sendSessionMsg(ctx, sink, "mcp_server.tokens.create.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "mcp_server.tokens.create.response", map[string]any{
 		"requestId": req.RequestID, "credential": credential, "token": token,
 	})
 }
@@ -181,7 +181,7 @@ func (s *Server) handleMCPServerCredentialsRevoke(ctx context.Context, sink fram
 		return
 	}
 	revoked := s.mcpServer.credentials.revoke(req.CredentialID)
-	_ = sendSessionMsg(ctx, sink, "mcp_server.credentials.revoke.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "mcp_server.credentials.revoke.response", map[string]any{
 		"requestId": req.RequestID, "credentialId": req.CredentialID, "revoked": revoked,
 	})
 }
@@ -223,7 +223,7 @@ func (s *Server) handleMCPServerApprovalsDecide(ctx context.Context, sink frameS
 		s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.approvals.decide.request", err)
 		return
 	}
-	_ = sendSessionMsg(ctx, sink, "mcp_server.approvals.decide.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "mcp_server.approvals.decide.response", map[string]any{
 		"requestId": req.RequestID, "approvalId": req.ApprovalID,
 	})
 }
@@ -253,7 +253,7 @@ func (s *Server) handleMCPServerApprovalCodesCreate(ctx context.Context, sink fr
 		s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.approval_codes.create.request", err)
 		return
 	}
-	_ = sendSessionMsg(ctx, sink, "mcp_server.approval_codes.create.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "mcp_server.approval_codes.create.response", map[string]any{
 		"requestId": req.RequestID, "code": code, "expiresAt": expiresAt,
 	})
 }

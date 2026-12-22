@@ -280,7 +280,7 @@ func (s *Server) handleScopedWait(ctx context.Context, sink frameSink, requestID
 	if outcome.problem != "" {
 		problem = outcome.problem
 	}
-	_ = sendSessionMsg(ctx, sink, "wait_for_finish_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "wait_for_finish_response", map[string]any{
 		"requestId":   requestID,
 		"status":      status,
 		"final":       s.getAgentPayload(agentID),

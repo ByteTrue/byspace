@@ -511,7 +511,7 @@ func (s *Server) handleTunnelProvidersList(ctx context.Context, sink frameSink, 
 	if s.tunnelManager != nil {
 		providers = s.tunnelManager.listProviders(ctx)
 	}
-	_ = sendSessionMsg(ctx, sink, "tunnel.providers.list.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "tunnel.providers.list.response", map[string]any{
 		"requestId": req.RequestID, "providers": providers,
 	})
 }
@@ -530,7 +530,7 @@ func (s *Server) handleTunnelExposureEvent(event tunnelManagerEvent) {
 	s.mu.Unlock()
 	for sink, subID := range observers {
 		sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = sendSessionMsg(sendCtx, sink, "tunnel.exposure.changed", map[string]any{
+		_ = s.sendSessionMsg(sendCtx, sink, "tunnel.exposure.changed", map[string]any{
 			"subscriptionId": subID, "exposure": event.Exposure,
 		})
 		cancel()
@@ -561,7 +561,7 @@ func (s *Server) handleTunnelExposuresList(ctx context.Context, sink frameSink, 
 		delete(s.tunnelExposureSubscriptions, sink)
 		s.mu.Unlock()
 	}
-	_ = sendSessionMsg(ctx, sink, "tunnel.exposures.list.response", payload)
+	_ = s.sendSessionMsg(ctx, sink, "tunnel.exposures.list.response", payload)
 }
 
 func (s *Server) handleTunnelExposureOpen(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -575,14 +575,14 @@ func (s *Server) handleTunnelExposureOpen(ctx context.Context, sink frameSink, r
 		Slug       string `json:"slug"`
 	}
 	if err := json.Unmarshal(raw, &req); err != nil {
-		_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 			"requestId": req.RequestID, "requestType": "tunnel.exposure.open.request",
 			"code": "invalid_target", "error": "Invalid tunnel exposure request",
 		})
 		return
 	}
 	if s.tunnelManager == nil {
-		_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 			"requestId": req.RequestID, "requestType": "tunnel.exposure.open.request",
 			"code": "handler_error", "error": "Tunnel exposure manager is unavailable",
 		})
@@ -597,13 +597,13 @@ func (s *Server) handleTunnelExposureOpen(ctx context.Context, sink frameSink, r
 		slug       string
 	}{providerID: req.ProviderID, host: req.Host, port: req.Port, id: req.ID, label: req.Label, slug: req.Slug})
 	if err != nil {
-		_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 			"requestId": req.RequestID, "requestType": "tunnel.exposure.open.request",
 			"code": err.code, "error": err.message,
 		})
 		return
 	}
-	_ = sendSessionMsg(ctx, sink, "tunnel.exposure.open.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "tunnel.exposure.open.response", map[string]any{
 		"requestId": req.RequestID, "exposure": exposure,
 	})
 }
@@ -618,7 +618,7 @@ func (s *Server) handleTunnelExposureClose(ctx context.Context, sink frameSink, 
 	if s.tunnelManager != nil {
 		closed = s.tunnelManager.closeExposure(ctx, req.ExposureID)
 	}
-	_ = sendSessionMsg(ctx, sink, "tunnel.exposure.close.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "tunnel.exposure.close.response", map[string]any{
 		"requestId": req.RequestID, "exposureId": req.ExposureID, "closed": closed,
 	})
 }

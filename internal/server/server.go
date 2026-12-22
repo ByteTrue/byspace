@@ -1397,7 +1397,7 @@ func (s *Server) handleBinaryFrame(ctx context.Context, sink frameSink, raw []by
 			return
 		}
 		if response := s.receiveUploadFrame(fileFrame); response != nil {
-			_ = sendSessionMsg(ctx, sink, "file.upload.response", response)
+			_ = s.sendSessionMsg(ctx, sink, "file.upload.response", response)
 		}
 		return
 	}
@@ -1585,7 +1585,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	// reached the handler. Local connections hold everything, which is what keeps the app
 	// working unchanged.
 	if !s.authorizationForSink(sink).AllowsInbound(base.Type) {
-		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
 			"status":    "error",
 			"error":     "Permission denied for " + base.Type,
 			"requestId": base.RequestID,
@@ -1593,7 +1593,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		return
 	}
 	if ok, reason := s.sinkScopeAllows(sink, base.Type, raw); !ok {
-		_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 			"requestId": base.RequestID, "requestType": base.Type,
 			"error": reason, "code": "access_denied",
 		})
@@ -1608,7 +1608,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		}
 		_ = json.Unmarshal(raw, &ping)
 		now := time.Now().UnixMilli()
-		_ = sendSessionMsg(ctx, sink, "pong", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "pong", map[string]any{
 			"requestId":        ping.RequestID,
 			"connectionSentAt": ping.ConnectionSentAt,
 			"serverReceivedAt": now,
@@ -1653,7 +1653,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		s.mu.Lock()
 		s.timelineViews[sink] = view
 		s.mu.Unlock()
-		_ = sendSessionMsg(ctx, sink, "agent.timeline.set_subscription.response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "agent.timeline.set_subscription.response", map[string]any{
 			"requestId": base.RequestID,
 			"agentIds":  ids,
 		})
@@ -1761,7 +1761,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			listenValue = listen
 		}
 		tailscale, extraListeners := s.listenerStatusPayload(s.sinkLocalEndpoint(sink))
-		_ = sendSessionMsg(ctx, sink, "daemon.get_status.response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "daemon.get_status.response", map[string]any{
 			"requestId":      base.RequestID,
 			"serverId":       s.serverID,
 			"hostname":       hostname,
@@ -1776,14 +1776,14 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		})
 
 	case "get_daemon_config_request":
-		_ = sendSessionMsg(ctx, sink, "get_daemon_config_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "get_daemon_config_response", map[string]any{
 			"requestId": base.RequestID,
 			"config":    s.loadDaemonConfigView(),
 		})
 
 	case "list_available_providers_request":
 		now := time.Now().UTC().Format(time.RFC3339Nano)
-		_ = sendSessionMsg(ctx, sink, "list_available_providers_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "list_available_providers_response", map[string]any{
 			"requestId": base.RequestID,
 			"fetchedAt": now,
 			"error":     nil,
@@ -1805,7 +1805,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		// daemon identity reported "not modified" after a providers edit, so a removed provider
 		// stayed visible in the sheet until something else invalidated it.
 		notModified := req.IfNoneMatch != "" && req.IfNoneMatch == catalog.hash
-		_ = sendSessionMsg(ctx, sink, "get_providers_snapshot_response", catalog.payload(base.RequestID, req.Cwd, notModified))
+		_ = s.sendSessionMsg(ctx, sink, "get_providers_snapshot_response", catalog.payload(base.RequestID, req.Cwd, notModified))
 
 	case "refresh_providers_snapshot_request":
 		// `cwd` scopes the probe — a provider's model list can depend on the project — and
@@ -1834,7 +1834,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		// The providers sheet subscribes to providers_snapshot_update and swaps its cached
 		// catalog on this message; sending only the response left open sheets stale.
 		s.pushProviderSnapshot(ctx, s.store.LoadDaemonConfig(), refreshReq.Providers, refreshReq.Cwd)
-		_ = sendSessionMsg(ctx, sink, "refresh_providers_snapshot_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "refresh_providers_snapshot_response", map[string]any{
 			"requestId":    base.RequestID,
 			"acknowledged": true,
 		})
@@ -1857,7 +1857,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		// draft field here; accepting one let workspace.read callers spawn arbitrary commands while
 		// probing a draft provider.
 		models := s.providerModels(ctx, prov, req.Cwd, s.providerConfigFor(prov))
-		_ = sendSessionMsg(ctx, sink, "list_provider_models_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "list_provider_models_response", map[string]any{
 			"requestId": base.RequestID,
 			"provider":  prov,
 			"models":    models,
@@ -1881,7 +1881,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		// A configured provider inherits its base's modes: `GetProviderSpec` only knows the six
 		// built-ins, so a profile extending claude would otherwise expose the generic ACP mode set.
 		spec := providers.ResolveProviderSpecWithConfig(prov, s.providerConfigFor(prov))
-		_ = sendSessionMsg(ctx, sink, "list_provider_modes_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "list_provider_modes_response", map[string]any{
 			"requestId": base.RequestID,
 			"provider":  prov,
 			"modes":     spec.Modes,
@@ -1915,7 +1915,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		// draft only names the selection on screen and must not erase it.
 		providerCfg := mergeProviderConfig(s.providerConfigFor(prov), req.DraftConfig)
 		spec := providers.ResolveProviderSpecWithConfig(prov, providerCfg)
-		_ = sendSessionMsg(ctx, sink, "list_provider_features_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "list_provider_features_response", map[string]any{
 			"requestId": base.RequestID,
 			"provider":  prov,
 			// The model comes from the draft: the provider sheet asks for features while the user is
@@ -1995,7 +1995,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		if configured != "" {
 			shellDetectPayload["configured"] = configured
 		}
-		_ = sendSessionMsg(ctx, sink, "terminal.shell.detect.response", shellDetectPayload)
+		_ = s.sendSessionMsg(ctx, sink, "terminal.shell.detect.response", shellDetectPayload)
 
 	case "project.list.request":
 		s.handleProjectList(ctx, sink, raw)
@@ -2038,7 +2038,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 				result["recentInputs"] = inputs
 			}
 		}
-		_ = sendSessionMsg(ctx, sink, "fetch_agent_response", result)
+		_ = s.sendSessionMsg(ctx, sink, "fetch_agent_response", result)
 
 	case "create_agent_request":
 		s.handleCreateAgent(ctx, sink, raw)
@@ -2085,7 +2085,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		if snapshotRecord != nil {
 			agentSnapshot = s.buildAgentSnapshotPayload(*snapshotRecord)
 		}
-		_ = sendSessionMsg(ctx, sink, "cancel_agent_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "cancel_agent_response", map[string]any{
 			"requestId": req.RequestID,
 			"agentId":   req.AgentID,
 			"agent":     agentSnapshot,
@@ -2094,7 +2094,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		if cancelError != nil {
 			return
 		}
-		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
 			"status":    "agent_cancelled",
 			"agentId":   req.AgentID,
 			"requestId": req.RequestID,
@@ -2347,9 +2347,13 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 
 func (s *Server) handleProjectList(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	projects, _ := s.store.ListProjects()
+	checker := s.scopeCheckerForSink(sink)
 	descriptors := make([]map[string]any, 0, len(projects))
 	for _, p := range projects {
 		if p.ArchivedAt != nil {
+			continue
+		}
+		if checker != nil && !checker.allowsProject(p.ProjectID) {
 			continue
 		}
 		descriptors = append(descriptors, s.projectDescriptor(p))
@@ -2371,7 +2375,7 @@ func (s *Server) handleProjectList(ctx context.Context, sink frameSink, raw json
 	if hasCursor {
 		s.markDirectorySyncSink(sink)
 	}
-	_ = sendSessionMsg(ctx, sink, "project.list.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "project.list.response", map[string]any{
 		"requestId": requestID,
 		"projects":  entries,
 		"sync":      syncFromMetadata(meta),
@@ -2397,7 +2401,7 @@ func (s *Server) handleFetchWorkspaces(ctx context.Context, sink frameSink, raw 
 	// answering a cursor that silently skips rows.
 	cursor, sequenced := parseSyncCursor(raw, "sync")
 	if sequenced && req.Filter != nil {
-		_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 			"requestId":   req.RequestID,
 			"requestType": "fetch_workspaces_request",
 			"error":       "Sequenced workspace directory reads do not support filters.",
@@ -2412,6 +2416,7 @@ func (s *Server) handleFetchWorkspaces(ctx context.Context, sink frameSink, raw 
 
 	projects, _ := s.store.ListProjects()
 	workspaces, _ := s.store.ListWorkspaces()
+	checker := s.scopeCheckerForSink(sink)
 
 	prjByID := make(map[string]store.ProjectRecord, len(projects))
 	wsCountByPrj := make(map[string]int)
@@ -2428,6 +2433,9 @@ func (s *Server) handleFetchWorkspaces(ctx context.Context, sink frameSink, raw 
 		if !ok || prj.ArchivedAt != nil {
 			continue
 		}
+		if checker != nil && !checker.allowsWorkspace(ws.WorkspaceID) {
+			continue
+		}
 		wsCountByPrj[ws.ProjectID]++
 		entries = append(entries, s.workspaceDescriptor(ws, prj))
 	}
@@ -2440,6 +2448,9 @@ func (s *Server) handleFetchWorkspaces(ctx context.Context, sink frameSink, raw 
 	if !sequenced {
 		for _, p := range projects {
 			if p.ArchivedAt == nil && wsCountByPrj[p.ProjectID] == 0 {
+				if checker != nil && !checker.allowsProject(p.ProjectID) {
+					continue
+				}
 				emptyProjects = append(emptyProjects, s.projectDescriptor(p))
 			}
 		}
@@ -2464,7 +2475,7 @@ func (s *Server) handleFetchWorkspaces(ctx context.Context, sink frameSink, raw 
 	if req.Subscribe != nil && req.Subscribe.SubscriptionID != "" {
 		payload["subscriptionId"] = req.Subscribe.SubscriptionID
 	}
-	_ = sendSessionMsg(ctx, sink, "fetch_workspaces_response", payload)
+	_ = s.sendSessionMsg(ctx, sink, "fetch_workspaces_response", payload)
 }
 
 func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -2506,7 +2517,7 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 	if req.Title != nil {
 		trimmed := strings.TrimSpace(*req.Title)
 		if trimmed == "" {
-			_ = sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
 				"requestId": req.RequestID, "workspace": nil, "setupTerminalId": nil,
 				"error": "title cannot be empty",
 			})
@@ -2518,7 +2529,7 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 	if req.Metadata != nil {
 		parsed, metadataErr := mcpWorkspaceMetadataPatch(req.Metadata)
 		if metadataErr != nil {
-			_ = sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
 				"requestId": req.RequestID, "workspace": nil, "setupTerminalId": nil,
 				"error": metadataErr.Error(),
 			})
@@ -2536,7 +2547,7 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 			if trimmed := strings.TrimSpace(req.Source.ProjectID); trimmed != "" {
 				errorMessage = "Project not found: " + trimmed
 			}
-			_ = sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
 				"requestId":       req.RequestID,
 				"workspace":       nil,
 				"setupTerminalId": nil,
@@ -2553,7 +2564,7 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 
 	cwd := firstNonEmptyTrimmed(req.Source.Path, req.Cwd)
 	if cwd == "" {
-		_ = sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
 			"requestId":       req.RequestID,
 			"workspace":       nil,
 			"setupTerminalId": nil,
@@ -2576,7 +2587,7 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 				resp["existingWorkspaceId"] = conflict.ExistingWorkspaceID
 			}
 		}
-		_ = sendSessionMsg(ctx, sink, "workspace.create.response", resp)
+		_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", resp)
 		return
 	}
 	s.adoptWorktreePlacement(ctx, &ws)
@@ -2591,7 +2602,7 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 	}
 	if title != nil || initialMetadata != nil || background {
 		if upsertErr := s.store.UpsertWorkspace(ws); upsertErr != nil {
-			_ = sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
 				"requestId": req.RequestID, "workspace": nil, "setupTerminalId": nil,
 				"error": upsertErr.Error(),
 			})
@@ -2628,7 +2639,7 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 	if req.FirstAgentContext != nil {
 		respPayload["firstAgentContext"] = req.FirstAgentContext
 	}
-	_ = sendSessionMsg(ctx, sink, "workspace.create.response", respPayload)
+	_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", respPayload)
 }
 
 func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType string, raw json.RawMessage) {
@@ -2698,7 +2709,7 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 	// `scope=active` with no filter for the same reason.
 	agentCursor, sequenced := parseSyncCursor(raw, "sync")
 	if sequenced && (len(req.Filter) > 0 || strings.TrimSpace(searchQuery) != "") {
-		_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 			"requestId":   req.RequestID,
 			"requestType": reqType,
 			"error":       "Sequenced agent directory reads require no filter or search.",
@@ -2716,9 +2727,13 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 	}
 
 	allRecords, _ := s.store.ListAgents()
+	checker := s.scopeCheckerForSink(sink)
 	activeOrHist := make([]store.AgentRecord, 0, len(allRecords))
 	for _, rec := range allRecords {
 		if isClientHiddenAgent(rec) {
+			continue
+		}
+		if checker != nil && !checker.allowsAgentRecord(rec) {
 			continue
 		}
 		switch scope {
@@ -2836,7 +2851,7 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 	if reqType == "fetch_agent_history_request" {
 		payload["searchTruncated"] = false
 	}
-	_ = sendSessionMsg(ctx, sink, respType, payload)
+	_ = s.sendSessionMsg(ctx, sink, respType, payload)
 }
 
 func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -2894,12 +2909,12 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	}
 
 	if err := s.prepareAgentLaunch(ctx, &req.Config, req.AgentProfile, req.LaunchSelection, cwd, req.WorkspaceID, req.CallerAgentID); err != nil {
-		_ = sendSessionMsg(ctx, sink, "status", map[string]any{"status": "agent_create_failed", "requestId": req.RequestID, "error": err.Error()})
+		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{"status": "agent_create_failed", "requestId": req.RequestID, "error": err.Error()})
 		return
 	}
 	if strings.TrimSpace(req.IdempotencyKey) != "" {
 		if existing, ok := s.lookupIdempotentAgent(req.IdempotencyKey); ok {
-			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
 				"status":    "agent_created",
 				"agentId":   existing.ID,
 				"requestId": req.RequestID,
@@ -2916,7 +2931,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 				err = fmt.Errorf("%w (check worktree %s: %v)", err, launch.path, cleanupErr)
 			}
 		}
-		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
 			"status": "agent_create_failed", "requestId": req.RequestID, "error": err.Error(),
 		})
 	}
@@ -3145,7 +3160,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	}
 
 	createdSnapshot := mp.recordSnapshot()
-	_ = sendSessionMsg(ctx, sink, "status", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
 		"status":    "agent_created",
 		"agentId":   agentID,
 		"requestId": req.RequestID,
@@ -3273,7 +3288,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 			if err != nil {
 				problem = err.Error()
 			}
-			_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
 				"requestId": req.RequestID, "agentId": req.AgentID, "accepted": accepted, "error": problem,
 			})
 			return
@@ -3291,7 +3306,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	// Codex rejects thread/resume while archived, so loading first cannot work.
 	if record, readErr := s.store.GetAgent(req.AgentID); readErr == nil && record != nil && record.ArchivedAt != nil {
 		if _, archiveErr := s.unarchiveAgent(ctx, req.AgentID); archiveErr != nil {
-			_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
 				"requestId": req.RequestID,
 				"agentId":   req.AgentID,
 				"accepted":  false,
@@ -3304,7 +3319,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	s.reloadExternallyModifiedPiRuntime(ctx, req.AgentID)
 	mp, err := s.admitPrompt(req.AgentID)
 	if err != nil {
-		_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
 			"requestId": req.RequestID,
 			"agentId":   req.AgentID,
 			"accepted":  false,
@@ -3323,7 +3338,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		change, err = s.beginTurnTransition(ctx, mp, wantSteer)
 	}
 	if err != nil {
-		_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
 			"requestId": req.RequestID,
 			"agentId":   req.AgentID,
 			"accepted":  false,
@@ -3381,7 +3396,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	}
 	mp.transition.CompareAndSwap(change, nil)
 	if promptErr != nil {
-		_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
 			"requestId": req.RequestID,
 			"agentId":   req.AgentID,
 			"accepted":  false,
@@ -3414,7 +3429,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	// A steer has no new turn to wait for — the turn it joins is already running — so it is skipped.
 	if !wantSteer {
 		if startErr := s.waitForRunStart(ctx, req.AgentID, mp.recordSnapshot().Provider); startErr != nil {
-			_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
 				"requestId": req.RequestID,
 				"agentId":   req.AgentID,
 				"accepted":  false,
@@ -3437,7 +3452,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 
 	s.maybeScheduleAgentAutoNameOnFirstMessage(req.AgentID, text)
 
-	_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
 		"requestId": req.RequestID,
 		"agentId":   req.AgentID,
 		"accepted":  true,
@@ -3480,7 +3495,7 @@ func (s *Server) handleFetchAgentTimeline(ctx context.Context, sink frameSink, r
 		// Node's shape for an agent that cannot be loaded (session.ts): every required field present
 		// and empty. Leaving out agent/window/cursors/hasOlder/hasNewer made the client reject the
 		// response as invalid and retry it forever instead of showing the error.
-		_ = sendSessionMsg(ctx, sink, "fetch_agent_timeline_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "fetch_agent_timeline_response", map[string]any{
 			"requestId":   req.RequestID,
 			"agentId":     req.AgentID,
 			"agent":       nil,
@@ -3571,7 +3586,7 @@ func (s *Server) handleFetchAgentTimeline(ctx context.Context, sink frameSink, r
 		startCursor = map[string]any{"epoch": s.epoch, "seq": page.startSeq}
 		endCursor = map[string]any{"epoch": s.epoch, "seq": page.endSeq}
 	}
-	_ = sendSessionMsg(ctx, sink, "fetch_agent_timeline_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "fetch_agent_timeline_response", map[string]any{
 		"requestId":   req.RequestID,
 		"agentId":     req.AgentID,
 		"agent":       s.buildAgentSnapshotPayload(read.record),
@@ -3768,7 +3783,7 @@ func (s *Server) handleWaitForFinish(ctx context.Context, sink frameSink, raw js
 		loaded := s.agents[req.AgentID] != nil
 		s.mu.Unlock()
 		if !loaded {
-			_ = sendSessionMsg(ctx, sink, "wait_for_finish_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "wait_for_finish_response", map[string]any{
 				"requestId":   req.RequestID,
 				"status":      "error",
 				"final":       s.buildAgentSnapshotPayload(*rec),
@@ -3781,7 +3796,7 @@ func (s *Server) handleWaitForFinish(ctx context.Context, sink frameSink, raw js
 
 	mp, err := s.ensureAgentLoaded(req.AgentID)
 	if err != nil {
-		_ = sendSessionMsg(ctx, sink, "wait_for_finish_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "wait_for_finish_response", map[string]any{
 			"requestId": req.RequestID,
 			"status":    "error",
 			"final":     nil,
@@ -3801,7 +3816,7 @@ func (s *Server) handleWaitForFinish(ctx context.Context, sink frameSink, raw js
 
 	if err := mp.session.WaitForFinish(wctx); err != nil {
 		status := waitForFinishFailureStatus(err)
-		_ = sendSessionMsg(ctx, sink, "wait_for_finish_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "wait_for_finish_response", map[string]any{
 			"requestId":   req.RequestID,
 			"status":      status,
 			"final":       nil,
@@ -3848,7 +3863,7 @@ func (s *Server) handleWaitForFinish(ctx context.Context, sink frameSink, raw js
 		waitErr = message
 	}
 	finalText := mp.session.LastAssistantText()
-	_ = sendSessionMsg(ctx, sink, "wait_for_finish_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "wait_for_finish_response", map[string]any{
 		"requestId": req.RequestID,
 		"status":    finalStatus,
 		// `final` is the full agent snapshot, not an ad-hoc summary: clients merge it into
@@ -4863,7 +4878,7 @@ func (s *Server) broadcastSessionMsg(msgType string, payload any) {
 
 	ctx := context.Background()
 	for _, sink := range sinks {
-		_ = sendSessionMsg(ctx, sink, msgType, payload)
+		_ = s.sendSessionMsg(ctx, sink, msgType, payload)
 	}
 	if s.metrics != nil {
 		// Sampled per sink, like Node's recordOutboundMessage(message, bufferedAmount): a slow
@@ -5381,7 +5396,17 @@ func newAgentID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
-func sendSessionMsg(ctx context.Context, sink frameSink, msgType string, payload any) error {
+// sendSessionMsg is the single session-message send path. Scoped sinks get outbound events and
+// directory entries filtered to their session scope; unscoped sockets receive the payload untouched.
+func (s *Server) sendSessionMsg(ctx context.Context, sink frameSink, msgType string, payload any) error {
+	filtered, ok := s.scopeOutboundMessage(sink, msgType, payload)
+	if !ok {
+		return nil
+	}
+	return writeSessionMsg(ctx, sink, msgType, filtered)
+}
+
+func writeSessionMsg(ctx context.Context, sink frameSink, msgType string, payload any) error {
 	return sendJSON(ctx, sink, map[string]any{
 		"type": "session",
 		"message": map[string]any{
@@ -5801,13 +5826,13 @@ func (s *Server) broadcastDirectoryUpdate(msgType string, build func(includeSequ
 	if len(sequenced) > 0 {
 		payload := build(true)
 		for _, sink := range sequenced {
-			_ = sendSessionMsg(ctx, sink, msgType, payload)
+			_ = s.sendSessionMsg(ctx, sink, msgType, payload)
 		}
 	}
 	if len(plain) > 0 {
 		payload := build(false)
 		for _, sink := range plain {
-			_ = sendSessionMsg(ctx, sink, msgType, payload)
+			_ = s.sendSessionMsg(ctx, sink, msgType, payload)
 		}
 	}
 }

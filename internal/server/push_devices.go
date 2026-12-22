@@ -142,8 +142,8 @@ func (s *Server) handlePushSubscription(ctx context.Context, sink frameSink, raw
 		failure = &message
 	}
 	if remove {
-		_ = sendSessionMsg(ctx, sink, "push.unregister.response", map[string]any{"requestId": req.RequestID, "error": failure})
+		_ = s.sendSessionMsg(ctx, sink, "push.unregister.response", map[string]any{"requestId": req.RequestID, "error": failure})
 		return
 	}
-	_ = sendSessionMsg(ctx, sink, "push.register.response", map[string]any{"requestId": req.RequestID, "error": failure})
+	_ = s.sendSessionMsg(ctx, sink, "push.register.response", map[string]any{"requestId": req.RequestID, "error": failure})
 }

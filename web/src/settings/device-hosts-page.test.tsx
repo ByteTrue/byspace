@@ -3,6 +3,7 @@
  */
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { i18n as testI18n } from "@/i18n/i18next";
 import { normalizeEndpoint } from "@/protocol/daemon-endpoints";
@@ -12,8 +13,9 @@ import type { ConfirmDialogInput } from "@/utils/confirm-dialog";
 // The page under test renders its own copy through the real i18n instance (English).
 void testI18n;
 
-const { hosts, removeHostMock, confirmDialogMock } = vi.hoisted(() => ({
+const { hosts, snapshots, removeHostMock, confirmDialogMock } = vi.hoisted(() => ({
   hosts: [] as HostProfile[],
+  snapshots: new Map<string, unknown>(),
   removeHostMock: vi.fn(async (_serverId: string) => {}),
   confirmDialogMock: vi.fn(async (_input: ConfirmDialogInput) => true),
 }));
@@ -21,16 +23,20 @@ const { hosts, removeHostMock, confirmDialogMock } = vi.hoisted(() => ({
 vi.mock("@/runtime/host-runtime", () => ({
   useHosts: () => hosts,
   useHostMutations: () => ({ removeHost: removeHostMock }),
-  useHostRuntimeSnapshot: () => null,
+  useHostRuntimeSnapshot: (serverId: string) => snapshots.get(serverId) ?? null,
+  useHostRuntimeConnectionStatus: () => "error",
   getHostRuntimeStore: () => ({ refreshActiveLatencies: () => {} }),
 }));
 
 // Sibling sections of the detail page; the remove control is what this test is about.
-vi.mock("@/settings/host-page", () => ({ ConnectionsSection: () => null }));
+vi.mock("@/settings/host-page", () => ({
+  ConnectionsSection: () => null,
+  HostConnectionError: () => null,
+}));
 vi.mock("@/settings/host-appearance-section", () => ({ HostAppearanceSection: () => null }));
 vi.mock("@/utils/confirm-dialog", () => ({ confirmDialog: confirmDialogMock }));
 
-import { HostDetailPage } from "./device-hosts-page";
+import { HostDetailPage, HostsSection } from "./device-hosts-page";
 
 function hostServingThisPage(): HostProfile {
   return {
@@ -59,6 +65,7 @@ describe("HostDetailPage", () => {
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     hosts.length = 0;
+    snapshots.clear();
     hosts.push(hostServingThisPage());
     removeHostMock.mockClear();
     confirmDialogMock.mockClear();
@@ -107,5 +114,37 @@ describe("HostDetailPage", () => {
     );
     expect(removeHostMock).toHaveBeenCalledWith("srv_local");
     expect(onHostRemoved).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the refusal short status in the hosts list when a host is refused", async () => {
+    snapshots.set("srv_local", {
+      serverId: "srv_local",
+      connectionStatus: "error",
+      helloRejection: { reason: "password_required", accepts: ["password"] },
+      probeByConnectionId: new Map(),
+      activeConnection: null,
+      activeConnectionId: null,
+      daemonConnection: null,
+      lastError: "Password required",
+      lastOnlineAt: null,
+      agentDirectoryStatus: "idle",
+      agentDirectoryError: null,
+      hasEverLoadedAgentDirectory: false,
+      helloRejectionEpisode: 1,
+      connectionGeneration: 0,
+      connectionEpoch: 0,
+    });
+
+    const queryClient = new QueryClient();
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <HostsSection onSelectHost={() => {}} onAddHost={() => {}} />
+        </QueryClientProvider>,
+      );
+    });
+
+    const row = container.querySelector('[data-testid="client-host-row-srv_local"]');
+    expect(row?.textContent).toContain("Password required");
   });
 });

@@ -60,7 +60,7 @@ func (s *Server) clientSessionID(sink frameSink) string {
 }
 
 func (s *Server) sendAccessRPCError(ctx context.Context, sink frameSink, requestID, requestType string, err *accessError) {
-	_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 		"requestId": requestID, "requestType": requestType, "error": err.message, "code": err.code,
 	})
 }
@@ -84,7 +84,7 @@ func (s *Server) handleAccessStatusGet(ctx context.Context, sink frameSink, raw 
 		"requestId": req.RequestID, "policy": status["policy"],
 		"currentAccount": status["currentAccount"],
 	}
-	_ = sendSessionMsg(ctx, sink, "access.status.get.response", payload)
+	_ = s.sendSessionMsg(ctx, sink, "access.status.get.response", payload)
 }
 
 func (s *Server) handleAccessPolicySet(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -150,7 +150,7 @@ func (s *Server) handleAccessPolicySet(ctx context.Context, sink frameSink, raw 
 	if enrolledCredentialID != "" {
 		enrolledCredentialValue = enrolledCredentialID
 	}
-	_ = sendSessionMsg(ctx, sink, "access.policy.set.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "access.policy.set.response", map[string]any{
 		"requestId": req.RequestID, "policy": after,
 		"enrolledCredentialId":     enrolledCredentialValue,
 		"disconnectedSessionCount": evicted,
@@ -182,7 +182,7 @@ func (s *Server) notifyAccessAccountsChanged() {
 			if invitations, ok := snapshot["invitations"]; ok {
 				payload["invitations"] = invitations
 			}
-			_ = sendSessionMsg(sendCtx, sink, "access.accounts.changed", payload)
+			_ = s.sendSessionMsg(sendCtx, sink, "access.accounts.changed", payload)
 		}()
 	}
 }
@@ -223,7 +223,7 @@ func (s *Server) handleAccessAccountsList(ctx context.Context, sink frameSink, r
 		delete(s.accessSubscriptions, sink)
 		s.mu.Unlock()
 	}
-	_ = sendSessionMsg(ctx, sink, "access.accounts.list.response", payload)
+	_ = s.sendSessionMsg(ctx, sink, "access.accounts.list.response", payload)
 }
 
 func (s *Server) handleAccessAccountUpdate(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -257,7 +257,7 @@ func (s *Server) handleAccessAccountUpdate(ctx context.Context, sink frameSink, 
 		s.broadcastServerInfoToAdmitted()
 		s.notifyConnectedClientsChanged()
 	}
-	_ = sendSessionMsg(ctx, sink, "access.account.update.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "access.account.update.response", map[string]any{
 		"requestId": req.RequestID, "account": result["account"],
 	})
 }
@@ -298,7 +298,7 @@ func (s *Server) handleAccessAccountAvatarSet(ctx context.Context, sink frameSin
 		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.account.avatar.set.request", err)
 		return
 	}
-	_ = sendSessionMsg(ctx, sink, "access.account.avatar.set.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "access.account.avatar.set.response", map[string]any{
 		"requestId": req.RequestID, "accountId": result["accountId"], "avatarRevision": result["avatarRevision"],
 	})
 }
@@ -318,7 +318,7 @@ func (s *Server) handleAccessAccountAvatarGet(ctx context.Context, sink frameSin
 		"requestId": req.RequestID, "accountId": result["accountId"],
 		"avatarRevision": result["avatarRevision"], "avatar": result["avatar"],
 	}
-	_ = sendSessionMsg(ctx, sink, "access.account.avatar.get.response", payload)
+	_ = s.sendSessionMsg(ctx, sink, "access.account.avatar.get.response", payload)
 }
 
 func (s *Server) handleAccessAccountRevoke(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -340,7 +340,7 @@ func (s *Server) handleAccessAccountRevoke(ctx context.Context, sink frameSink, 
 		s.broadcastServerInfoToAdmitted()
 		s.notifyConnectedClientsChanged()
 	}
-	_ = sendSessionMsg(ctx, sink, "access.account.revoke.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "access.account.revoke.response", map[string]any{
 		"requestId": req.RequestID, "accountId": req.AccountID, "revoked": revoked,
 	})
 }
@@ -370,7 +370,7 @@ func (s *Server) handleAccessUpsertExternal(ctx context.Context, sink frameSink,
 		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.account.upsert_external.request", err)
 		return
 	}
-	_ = sendSessionMsg(ctx, sink, "access.account.upsert_external.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "access.account.upsert_external.response", map[string]any{
 		"requestId": req.RequestID, "account": result["account"],
 	})
 }
@@ -394,7 +394,7 @@ func (s *Server) handleAccessCredentialRevoke(ctx context.Context, sink frameSin
 		s.broadcastServerInfoToAdmitted()
 		s.notifyConnectedClientsChanged()
 	}
-	_ = sendSessionMsg(ctx, sink, "access.credential.revoke.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "access.credential.revoke.response", map[string]any{
 		"requestId": req.RequestID, "credentialId": req.CredentialID, "revoked": revoked,
 	})
 }
@@ -433,7 +433,7 @@ func (s *Server) handleAccessSessionEvict(ctx context.Context, sink frameSink, r
 		s.broadcastServerInfoToAdmitted()
 		s.notifyConnectedClientsChanged()
 	}
-	_ = sendSessionMsg(ctx, sink, "access.session.evict.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "access.session.evict.response", map[string]any{
 		"requestId": req.RequestID, "evicted": evicted,
 	})
 }
@@ -531,7 +531,7 @@ func (s *Server) handleAccessSessionSetScope(ctx context.Context, sink frameSink
 	if scope != nil {
 		wireScope = scope
 	}
-	_ = sendSessionMsg(ctx, sink, "access.session.set_scope.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "access.session.set_scope.response", map[string]any{
 		"requestId": req.RequestID, "sessionId": req.SessionID, "updated": updated, "scope": wireScope,
 	})
 }
@@ -662,7 +662,7 @@ func (s *Server) handleAccessInvitationCreate(ctx context.Context, sink frameSin
 		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.invitation.create.request", accessErr)
 		return
 	}
-	_ = sendSessionMsg(ctx, sink, "access.invitation.create.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "access.invitation.create.response", map[string]any{
 		"requestId":  req.RequestID,
 		"invitation": result["invitation"],
 		"token":      result["token"],
@@ -680,7 +680,7 @@ func (s *Server) handleAccessInvitationList(ctx context.Context, sink frameSink,
 		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.invitation.list.request", accessErr)
 		return
 	}
-	_ = sendSessionMsg(ctx, sink, "access.invitation.list.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "access.invitation.list.response", map[string]any{
 		"requestId": req.RequestID, "invitations": invitations,
 	})
 }
@@ -700,7 +700,7 @@ func (s *Server) handleAccessInvitationRevoke(ctx context.Context, sink frameSin
 		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.invitation.revoke.request", accessErr)
 		return
 	}
-	_ = sendSessionMsg(ctx, sink, "access.invitation.revoke.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "access.invitation.revoke.response", map[string]any{
 		"requestId": req.RequestID, "invitationId": req.InvitationID, "revoked": revoked,
 	})
 	s.notifyAccessAccountsChanged()
@@ -807,402 +807,6 @@ func (s *Server) evictAccessSessionsByCredential(credentialID string) int {
 	})
 }
 
-func (s *Server) sinkScopeAllows(sink frameSink, msgType string, raw json.RawMessage) (bool, string) {
-	s.mu.Lock()
-	scope := s.sinkScopes[sink]
-	s.mu.Unlock()
-	if scope == nil {
-		return true, ""
-	}
-	if scopeMessageUnrestricted(msgType) {
-		return true, ""
-	}
-	if msgType == "file.upload.request" {
-		return false, "Operation is not allowed under a scoped session"
-	}
-	var fields map[string]any
-	if json.Unmarshal(raw, &fields) != nil {
-		return true, ""
-	}
-	allowsProject := func(id string) bool {
-		if id == "" {
-			return true
-		}
-		if scope.ProjectIDs != nil && !accessContainsString(scope.ProjectIDs, id) {
-			return false
-		}
-		projects, _ := s.store.ListProjects()
-		var root string
-		for _, project := range projects {
-			if project.ProjectID == id {
-				root = project.RootPath
-				break
-			}
-		}
-		if root == "" {
-			return scope.WorkspaceIDs == nil && scope.PathPrefixes == nil
-		}
-		if scope.PathPrefixes != nil && !pathAllowedByPrefixes(scope.PathPrefixes, root) {
-			return false
-		}
-		if scope.WorkspaceIDs != nil {
-			workspaces, _ := s.store.ListWorkspaces()
-			for _, ws := range workspaces {
-				if ws.ProjectID == id && accessContainsString(scope.WorkspaceIDs, ws.WorkspaceID) {
-					return true
-				}
-			}
-			return false
-		}
-		return true
-	}
-	allowsWorkspace := func(id string) bool {
-		if id == "" {
-			return true
-		}
-		if scope.WorkspaceIDs != nil && !accessContainsString(scope.WorkspaceIDs, id) {
-			return false
-		}
-		workspaces, _ := s.store.ListWorkspaces()
-		for _, workspace := range workspaces {
-			if workspace.WorkspaceID != id {
-				continue
-			}
-			if scope.ProjectIDs != nil && workspace.ProjectID != "" && !accessContainsString(scope.ProjectIDs, workspace.ProjectID) {
-				return false
-			}
-			if scope.PathPrefixes != nil && !pathAllowedByPrefixes(scope.PathPrefixes, workspace.Cwd) {
-				return false
-			}
-			return true
-		}
-		return scope.WorkspaceIDs == nil && scope.ProjectIDs == nil && scope.PathPrefixes == nil
-	}
-	allowsPath := func(candidate string) bool {
-		if candidate == "" {
-			return true
-		}
-		cleaned := normalizeAccessScopePath(candidate)
-		if scope.PathPrefixes != nil && !pathAllowedByPrefixes(scope.PathPrefixes, cleaned) {
-			return false
-		}
-		if scope.WorkspaceIDs != nil || scope.ProjectIDs != nil {
-			allowed := false
-			if workspaces, err := s.store.ListWorkspaces(); err == nil {
-				for _, ws := range workspaces {
-					root := normalizeAccessScopePath(ws.Cwd)
-					if !pathutil.IsWithin(root, cleaned) {
-						continue
-					}
-					if scope.WorkspaceIDs != nil && !accessContainsString(scope.WorkspaceIDs, ws.WorkspaceID) {
-						continue
-					}
-					if scope.ProjectIDs != nil && ws.ProjectID != "" && !accessContainsString(scope.ProjectIDs, ws.ProjectID) {
-						continue
-					}
-					allowed = true
-					break
-				}
-			}
-			if !allowed && scope.ProjectIDs != nil {
-				projects, _ := s.store.ListProjects()
-				for _, project := range projects {
-					if !accessContainsString(scope.ProjectIDs, project.ProjectID) {
-						continue
-					}
-					if pathutil.IsWithin(normalizeAccessScopePath(project.RootPath), cleaned) {
-						allowed = true
-						break
-					}
-				}
-			}
-			if !allowed {
-				return false
-			}
-		}
-		return true
-	}
-	allowsWorkspaceLocation := func(workspaceID, cwd string) bool {
-		if workspaceID != "" && !allowsWorkspace(workspaceID) {
-			return false
-		}
-		if cwd != "" && !allowsPath(cwd) {
-			return false
-		}
-		return true
-	}
-	allowsAgent := func(id string) bool {
-		if id == "" {
-			return true
-		}
-		rec, err := s.store.GetAgent(id)
-		if err != nil || rec == nil || rec.ID == "" {
-			return false
-		}
-		if rec.WorkspaceID != "" && !allowsWorkspace(rec.WorkspaceID) {
-			return false
-		}
-		if rec.Cwd != "" && !allowsPath(rec.Cwd) {
-			return false
-		}
-		if rec.WorkspaceID == "" && rec.Cwd == "" && (scope.ProjectIDs != nil || scope.WorkspaceIDs != nil || scope.PathPrefixes != nil) {
-			return false
-		}
-		return true
-	}
-	allowsTerminal := func(id string) bool {
-		if id == "" {
-			return true
-		}
-		s.mu.Lock()
-		var found *terminalScopeLocation
-		for _, term := range s.terminals {
-			if term != nil && term.ID == id {
-				found = &terminalScopeLocation{workspaceID: term.WorkspaceID, cwd: term.Cwd}
-				break
-			}
-		}
-		s.mu.Unlock()
-		if found == nil {
-			return false
-		}
-		return allowsWorkspaceLocation(found.workspaceID, found.cwd)
-	}
-	checkString := func(key, value string, allow func(string) bool, label string) (bool, string) {
-		if strings.TrimSpace(value) == "" {
-			return true, ""
-		}
-		if allow(strings.TrimSpace(value)) {
-			return true, ""
-		}
-		return false, label + " " + value + " is outside session scope"
-	}
-	checkList := func(key string, allow func(string) bool, label string) (bool, bool) {
-		rawValue, ok := fields[key]
-		if !ok {
-			return true, false
-		}
-		items, ok := rawValue.([]any)
-		if !ok {
-			return true, false
-		}
-		for _, item := range items {
-			value, ok := item.(string)
-			if !ok || strings.TrimSpace(value) == "" {
-				continue
-			}
-			if !allow(strings.TrimSpace(value)) {
-				return false, true
-			}
-		}
-		return true, true
-	}
-	cwdValue, _ := fields["cwd"].(string)
-	allowed := true
-	reason := ""
-	hasTarget := false
-	for _, spec := range []struct {
-		key   string
-		allow func(string) bool
-		label string
-	}{
-		{"projectId", allowsProject, "Project"},
-		{"workspaceId", allowsWorkspace, "Workspace"},
-		{"agentId", allowsAgent, "Agent"},
-		{"parentAgentId", allowsAgent, "Agent"},
-		{"callerAgentId", allowsAgent, "Agent"},
-		{"terminalId", allowsTerminal, "Terminal"},
-	} {
-		rawValue, present := fields[spec.key]
-		if !present {
-			continue
-		}
-		if spec.key == "agentId" {
-			if list, ok := rawValue.([]any); ok {
-				for _, item := range list {
-					value, _ := item.(string)
-					if strings.TrimSpace(value) == "" {
-						continue
-					}
-					hasTarget = true
-					if !spec.allow(strings.TrimSpace(value)) {
-						allowed, reason = false, spec.label+" "+value+" is outside session scope"
-						break
-					}
-				}
-				continue
-			}
-		}
-		value, ok := rawValue.(string)
-		if !ok || strings.TrimSpace(value) == "" {
-			continue
-		}
-		hasTarget = true
-		if ok, nextReason := checkString(spec.key, value, spec.allow, spec.label); !ok {
-			allowed, reason = false, nextReason
-			break
-		}
-	}
-	if allowed {
-		for _, spec := range []struct {
-			key   string
-			allow func(string) bool
-			label string
-		}{
-			{"agentIds", allowsAgent, "Agent"},
-			{"terminalIds", allowsTerminal, "Terminal"},
-			{"workspaceIds", allowsWorkspace, "Workspace"},
-		} {
-			if ok, existed := checkList(spec.key, spec.allow, spec.label); !ok {
-				allowed, reason = false, spec.label+" is outside session scope"
-				break
-			} else if existed {
-				hasTarget = true
-			}
-		}
-	}
-	if allowed {
-		for _, key := range []string{"cwd", "repoRoot", "worktreePath", "path"} {
-			rawValue, ok := fields[key]
-			if !ok {
-				continue
-			}
-			value, ok := rawValue.(string)
-			if !ok || strings.TrimSpace(value) == "" {
-				continue
-			}
-			hasTarget = true
-			candidate := strings.TrimSpace(value)
-			if key == "path" && cwdValue != "" && !filepath.IsAbs(candidate) {
-				candidate = filepath.Join(cwdValue, candidate)
-			}
-			if !allowsPath(candidate) {
-				allowed, reason = false, key+" "+value+" is outside session scope"
-				break
-			}
-		}
-	}
-	if allowed {
-		for _, nestedKey := range []string{"config", "overrides", "source"} {
-			nested, ok := fields[nestedKey].(map[string]any)
-			if !ok {
-				continue
-			}
-			if value, ok := nested["cwd"].(string); ok && strings.TrimSpace(value) != "" {
-				hasTarget = true
-				if !allowsPath(value) {
-					allowed, reason = false, "Path "+value+" is outside session scope"
-					break
-				}
-			}
-			if value, ok := nested["path"].(string); ok && strings.TrimSpace(value) != "" {
-				hasTarget = true
-				if !allowsPath(value) {
-					allowed, reason = false, "Path "+value+" is outside session scope"
-					break
-				}
-			}
-			if value, ok := nested["projectId"].(string); ok && strings.TrimSpace(value) != "" {
-				hasTarget = true
-				if !allowsProject(strings.TrimSpace(value)) {
-					allowed, reason = false, "Project "+value+" is outside session scope"
-					break
-				}
-			}
-			if value, ok := nested["workspaceId"].(string); ok && strings.TrimSpace(value) != "" {
-				hasTarget = true
-				if !allowsWorkspace(strings.TrimSpace(value)) {
-					allowed, reason = false, "Workspace "+value+" is outside session scope"
-					break
-				}
-			}
-			if nestedKey == "source" && nested["kind"] == "managed_directory" {
-				allowed, reason = false, "Managed directory workspace creation is not allowed under a scoped session"
-				break
-			}
-		}
-	}
-	if allowed && msgType == "resume_agent_request" {
-		handle, _ := fields["handle"].(map[string]any)
-		provider, _ := handle["provider"].(string)
-		sessionID, _ := handle["sessionId"].(string)
-		if provider == "" || sessionID == "" {
-			allowed, reason = false, "Agent persistence handle is outside session scope"
-		} else {
-			agents, _ := s.store.ListAgents()
-			matched := false
-			for _, agent := range agents {
-				if agent.Persistence == nil || agent.Persistence.Provider != provider || agent.Persistence.SessionID != sessionID {
-					continue
-				}
-				matched = true
-				if !allowsAgent(agent.ID) {
-					allowed, reason = false, "Agent persistence handle is outside session scope"
-					break
-				}
-			}
-			if allowed && !matched {
-				allowed, reason = false, "Agent persistence handle is outside session scope"
-			}
-		}
-	}
-	if allowed && msgType == "project.remove.request" {
-		projectID, _ := fields["projectId"].(string)
-		if projectID != "" {
-			workspaces, _ := s.store.ListWorkspaces()
-			for _, ws := range workspaces {
-				if ws.ProjectID == projectID && !allowsWorkspace(ws.WorkspaceID) {
-					allowed, reason = false, "Workspace "+ws.WorkspaceID+" is outside session scope"
-					break
-				}
-			}
-		}
-	}
-	if allowed && scopeRequiresTarget(msgType) && !hasTarget {
-		allowed, reason = false, "Target is outside session scope"
-	}
-	if !allowed {
-		return false, reason
-	}
-	return true, ""
-}
-
-type terminalScopeLocation struct {
-	workspaceID string
-	cwd         string
-}
-
-func scopeMessageUnrestricted(msgType string) bool {
-	if strings.HasPrefix(msgType, "access.") || strings.HasPrefix(msgType, "daemon.") {
-		return true
-	}
-	switch msgType {
-	case "ping", "connection_heartbeat", "client_heartbeat",
-		"fetch_agent_history_request", "fetch_agents_request", "fetch_workspaces_request",
-		"project.list.request", "project.suggestions.request",
-		"list_available_providers_request", "list_commands_request", "list_provider_features_request",
-		"list_provider_models_request", "list_provider_modes_request",
-		"get_daemon_config_request", "get_providers_snapshot_request", "diagnostics.request",
-		"project.icon.get.request", "workspace.label.list.request", "schedule/list",
-		"agent.skills.get_status.request", "unsubscribe_terminal_request",
-		"unsubscribe_checkout_diff_request", "diff.unsubscribe.request",
-		"fs.file.unsubscribe.request":
-		return true
-	default:
-		return false
-	}
-}
-
-func scopeRequiresTarget(msgType string) bool {
-	switch msgType {
-	case "create_agent_request", "agent.create.request", "create_terminal_request",
-		"workspace.create.request", "import_agent_request":
-		return true
-	default:
-		return false
-	}
-}
-
 func accessContainsString(values []string, target string) bool {
 	for _, value := range values {
 		if value == target {
@@ -1213,9 +817,9 @@ func accessContainsString(values []string, target string) bool {
 }
 
 func pathAllowedByPrefixes(prefixes []string, candidate string) bool {
-	cleaned := filepath.Clean(candidate)
+	cleaned := normalizeAccessScopePath(candidate)
 	for _, prefix := range prefixes {
-		if pathutil.IsWithin(filepath.Clean(prefix), cleaned) {
+		if pathutil.IsWithin(normalizeAccessScopePath(prefix), cleaned) {
 			return true
 		}
 	}
