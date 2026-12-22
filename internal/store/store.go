@@ -157,6 +157,7 @@ type AgentRecord struct {
 	AttentionTimestamp *string                 `json:"attentionTimestamp,omitempty"`
 	Internal           bool                    `json:"internal,omitempty"`
 	ArchivedAt         *string                 `json:"archivedAt,omitempty"`
+	Background         bool                    `json:"background,omitempty"`
 }
 
 // Store manages the file-backed JSON stores under $BYSPACE_HOME.

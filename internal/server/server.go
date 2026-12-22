@@ -2882,8 +2882,9 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		// Labels sit at the top level of create_agent_request, not inside config: reading only
 		// config.labels dropped every label the client sent, including the parent link that groups a
 		// delegated agent under its caller.
-		Labels map[string]string `json:"labels"`
-		Config createAgentConfig `json:"config"`
+		Labels     map[string]string `json:"labels"`
+		Background *bool             `json:"background"`
+		Config     createAgentConfig `json:"config"`
 	}
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return
@@ -3081,6 +3082,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		LastModeID:     resolvedMode,
 		ParentAgentID:  callerPtr,
 		ChiefReviewKey: reviewKey,
+		Background:     req.Background != nil && *req.Background,
 		Config: &store.AgentConfig{
 			Model:            req.Config.Model,
 			ThinkingOptionID: req.Config.ThinkingOptionID,
@@ -5007,7 +5009,7 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 		},
 		"currentModeId":      modeID,
 		"availableModes":     providers.GetProviderSpec(rec.Provider).Modes,
-		"features":           providers.GetProviderSpec(rec.Provider).Features,
+		"features":           snapshotFeaturesForRecord(rec),
 		"pendingPermissions": pendingPerms,
 		"persistence":        rec.Persistence,
 		"title":              rec.Title,
@@ -5016,6 +5018,9 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 		"requiresAttention":  rec.RequiresAttention,
 		"attentionReason":    rec.AttentionReason,
 		"attentionTimestamp": rec.AttentionTimestamp,
+	}
+	if rec.Background {
+		payload["background"] = true
 	}
 	// runtimeInfo and lastError are optional, not nullable, in AgentSnapshotPayloadSchema:
 	// emitting null fails the whole response, so they are added only when they carry a value.
@@ -6321,6 +6326,23 @@ func mcpServersOf(rec store.AgentRecord) map[string]sdk.MCPServerConfig {
 		return nil
 	}
 	return rec.Config.MCPServers
+}
+
+// snapshotFeaturesForRecord overlays the agent's saved feature values onto the provider's
+// feature definitions so snapshots report what the agent actually runs with.
+func snapshotFeaturesForRecord(rec store.AgentRecord) []providers.FeatureDefinition {
+	features := providers.GetProviderSpec(rec.Provider).Features
+	if rec.Config == nil || len(rec.Config.FeatureValues) == 0 || len(features) == 0 {
+		return features
+	}
+	overridden := make([]providers.FeatureDefinition, len(features))
+	copy(overridden, features)
+	for index := range overridden {
+		if value, ok := rec.Config.FeatureValues[overridden[index].ID]; ok {
+			overridden[index].DefaultValue = value
+		}
+	}
+	return overridden
 }
 
 func featureValuesOf(rec store.AgentRecord) map[string]any {
