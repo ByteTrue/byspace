@@ -392,12 +392,17 @@ type Server struct {
 	passwords *daemonPasswordStore
 	// sinkClients holds the admitted client session metadata shown in Devices.
 	sinkClients map[frameSink]*connectedClientSession
+	// clientSessions holds live and reconnect-grace sessions by session ID and session key.
+	clientSessions         map[string]*connectedClientSession
+	clientSessionsByKey    map[clientSessionKey]*connectedClientSession
+	clientDisconnectTimers map[string]*time.Timer
 	// clientSubscriptions maps observing sockets to their daemon.clients.changed subscription.
 	clientSubscriptions map[frameSink]daemonClientsSubscription
 	// sinkTransports and sinkRemoteIPs describe how an admitted socket reached the daemon.
 	sinkTransports     map[frameSink]string
 	sinkRemoteIPs      map[frameSink]string
 	sinkLocalEndpoints map[frameSink]string
+	sinkUserAgents     map[frameSink]string
 	sinkProducers      map[frameSink]producerIdentity
 	sinkSourceIDs      map[frameSink]string
 	// sinkPermissionCeilings preserves the hello sessionPermissions ceiling across account updates.
@@ -633,10 +638,14 @@ func New(opts Options) (*Server, error) {
 		diffSubs:                    make(map[string]diffSubscription),
 		connections:                 make(map[frameSink]bool),
 		sinkClients:                 make(map[frameSink]*connectedClientSession),
+		clientSessions:              make(map[string]*connectedClientSession),
+		clientSessionsByKey:         make(map[clientSessionKey]*connectedClientSession),
+		clientDisconnectTimers:      make(map[string]*time.Timer),
 		clientSubscriptions:         make(map[frameSink]daemonClientsSubscription),
 		sinkTransports:              make(map[frameSink]string),
 		sinkRemoteIPs:               make(map[frameSink]string),
 		sinkLocalEndpoints:          make(map[frameSink]string),
+		sinkUserAgents:              make(map[frameSink]string),
 		getTailscaleNetwork:         opts.GetTailscaleNetwork,
 		ownerSinks:                  make(map[frameSink]bool),
 		accessSubscriptions:         make(map[frameSink]string),
@@ -794,6 +803,10 @@ func (s *Server) Close() error {
 	s.diffEngine.Close()
 	s.mu.Lock()
 	s.closing = true
+	for id, timer := range s.clientDisconnectTimers {
+		timer.Stop()
+		delete(s.clientDisconnectTimers, id)
+	}
 	agents := make([]*managedPi, 0, len(s.agents))
 	for _, a := range s.agents {
 		agents = append(agents, a)
@@ -1009,6 +1022,7 @@ func (s *Server) handleDirectWS(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(64 * 1024 * 1024)
 
 	sink := &wsSink{ws: ws}
+	s.setSinkUserAgent(sink, r.UserAgent())
 	if IsOwnerRequest(r) {
 		s.markOwnerSink(sink)
 		s.setSinkTransport(sink, "local_ipc", "", "")
@@ -1300,11 +1314,12 @@ func (s *Server) serveSessionOnSinkGreeted(
 		delete(s.sinkPermissions, sink)
 		delete(s.sinkAgentIDs, sink)
 		delete(s.sinkAuthMethods, sink)
-		delete(s.sinkClients, sink)
+		s.detachClientSinkLocked(sink)
 		delete(s.clientSubscriptions, sink)
 		delete(s.sinkTransports, sink)
 		delete(s.sinkRemoteIPs, sink)
 		delete(s.sinkLocalEndpoints, sink)
+		delete(s.sinkUserAgents, sink)
 		delete(s.sinkProducers, sink)
 		delete(s.sinkSourceIDs, sink)
 		delete(s.sinkPermissionCeilings, sink)

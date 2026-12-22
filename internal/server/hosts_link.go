@@ -282,26 +282,20 @@ func (channel *hostLinkChannel) handleFrame(ctx context.Context, data string) {
 	} else {
 		delete(server.sinkProducers, sink)
 	}
-	if server.sinkClients == nil {
-		server.sinkClients = make(map[frameSink]*connectedClientSession)
-	}
-	meta := &connectedClientSession{
-		SessionID: newClientSessionID(), ClientID: hello.ClientID, ClientType: clientType,
-		AppVersion: hello.AppVersion, AuthMethod: channel.parentAuthMethod,
-		PrincipalID: principalID, ConnectedAt: time.Now().UTC().Format(time.RFC3339Nano),
-		AccountID: channel.parentAccountID, AccountLabel: channel.parentAccountLabel,
-		Routed: true, ViaSessionID: viaSessionID,
-	}
-	if hello.ClientInfo != nil {
-		meta.Name = hello.ClientInfo.Name
-		meta.Platform = hello.ClientInfo.Platform
-		meta.AppKind = hello.ClientInfo.AppKind
-		meta.OSName = hello.ClientInfo.OSName
-		meta.OSVersion = hello.ClientInfo.OSVersion
-		meta.DeviceModel = hello.ClientInfo.DeviceModel
-		meta.BrowserName = hello.ClientInfo.BrowserName
-	}
-	server.sinkClients[sink] = meta
+	server.attachClientSessionLocked(sink, clientSessionAttachInput{
+		ClientID:     hello.ClientID,
+		ClientType:   clientType,
+		AppVersion:   hello.AppVersion,
+		ClientInfo:   hello.ClientInfo,
+		AuthMethod:   channel.parentAuthMethod,
+		PrincipalID:  principalID,
+		AccountID:    channel.parentAccountID,
+		AccountLabel: channel.parentAccountLabel,
+		Permissions:  ceiling,
+		Routed:       true,
+		ViaSessionID: viaSessionID,
+		Transport:    "via",
+	})
 	channel.mu.Unlock()
 	server.mu.Unlock()
 	server.notifyConnectedClientsChanged()
@@ -482,24 +476,9 @@ func (s *Server) cleanupVirtualHostSink(sink frameSink) {
 		return
 	}
 	s.mu.Lock()
-	delete(s.connections, sink)
-	delete(s.sinkClients, sink)
-	delete(s.clientSubscriptions, sink)
-	delete(s.accessSubscriptions, sink)
-	delete(s.sinkScopes, sink)
-	delete(s.sinkPermissions, sink)
-	delete(s.sinkAuthMethods, sink)
-	delete(s.sinkAgentIDs, sink)
-	delete(s.sinkAccountIDs, sink)
-	delete(s.sinkCredentialIDs, sink)
-	delete(s.sinkProvenDevices, sink)
-	delete(s.timelineViews, sink)
-	delete(s.connectionPresence, sink)
-	delete(s.sinkRouted, sink)
-	delete(s.sinkServesHostLink, sink)
+	s.detachClientSinkLocked(sink)
+	s.dropSinkStateLocked(sink)
 	delete(s.hostsSubscriptions, sink)
-	delete(s.sinkTransports, sink)
-	delete(s.sinkRemoteIPs, sink)
 	delete(s.sinkProducers, sink)
 	delete(s.sinkSourceIDs, sink)
 	delete(s.sinkPermissionCeilings, sink)
