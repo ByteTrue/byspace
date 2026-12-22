@@ -244,7 +244,13 @@ func (s *Server) handleAccessAccountUpdate(ctx context.Context, sink frameSink, 
 		input.HasMetadata = true
 		_ = json.Unmarshal(req.Metadata, &input.Metadata)
 	}
-	result, err := s.access.updateAccount(s.callerForSink(sink), input)
+	caller := s.callerForSink(sink)
+	targetAccountID := strings.TrimSpace(req.AccountID)
+	if targetAccountID == "" {
+		targetAccountID = caller.AccountID
+	}
+	oldPermissions := s.access.accountPermissions(targetAccountID)
+	result, err := s.access.updateAccount(caller, input)
 	if err != nil {
 		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.account.update.request", err)
 		return
@@ -253,7 +259,14 @@ func (s *Server) handleAccessAccountUpdate(ctx context.Context, sink frameSink, 
 	if accountID, ok := entry["id"].(string); ok && accountID != "" {
 		label, _ := entry["label"].(string)
 		permissions, _ := entry["permissions"].([]string)
+		permissionsChanged := !samePermissionSet(oldPermissions, permissions)
 		s.applyAccountDirectoryUpdate(accountID, label, permissions)
+		if permissionsChanged {
+			s.revokeHostAuthorityForAccount(accountID)
+			if !accessContainsString(permissions, "workspace.write") && s.networkTunnel != nil {
+				s.networkTunnel.revokePrincipal(accountID)
+			}
+		}
 		s.broadcastServerInfoToAdmitted()
 		s.notifyConnectedClientsChanged()
 	}
@@ -262,24 +275,75 @@ func (s *Server) handleAccessAccountUpdate(ctx context.Context, sink frameSink, 
 	})
 }
 
+func samePermissionSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	set := make(map[string]bool, len(a))
+	for _, value := range a {
+		set[value] = true
+	}
+	for _, value := range b {
+		if !set[value] {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Server) applyAccountDirectoryUpdate(accountID, label string, permissions []string) {
 	s.mu.Lock()
+	seen := make(map[frameSink]bool)
 	var sinks []frameSink
 	for target, meta := range s.sinkClients {
 		if meta != nil && s.connections[target] && s.sinkAccountIDs[target] == accountID {
-			sinks = append(sinks, target)
+			if !seen[target] {
+				seen[target] = true
+				sinks = append(sinks, target)
+			}
 			if label != "" {
 				meta.AccountLabel = label
 			}
 		}
 	}
-	var permsCopy []string
-	if permissions != nil {
-		permsCopy = append([]string(nil), permissions...)
+	for target, targetAccount := range s.sinkAccountIDs {
+		if targetAccount == accountID && s.connections[target] && !seen[target] {
+			seen[target] = true
+			sinks = append(sinks, target)
+		}
 	}
 	s.mu.Unlock()
 	for _, target := range sinks {
-		s.SetSinkPermissions(target, append([]string(nil), permsCopy...))
+		next := append([]string(nil), permissions...)
+		s.mu.Lock()
+		if ceiling, ok := s.sinkPermissionCeilings[target]; ok && ceiling != nil {
+			next = intersectHostPermissions(permissions, ceiling)
+		}
+		s.mu.Unlock()
+		s.SetSinkPermissions(target, next)
+	}
+}
+
+func (s *Server) revokeHostAuthorityForAccount(accountID string) {
+	s.mu.Lock()
+	seen := make(map[frameSink]bool)
+	var sinks []frameSink
+	for sink, targetAccount := range s.sinkAccountIDs {
+		if targetAccount == accountID && !seen[sink] {
+			seen[sink] = true
+			sinks = append(sinks, sink)
+		}
+	}
+	for sink, meta := range s.sinkClients {
+		if meta != nil && meta.AccountID == accountID && !seen[sink] {
+			seen[sink] = true
+			sinks = append(sinks, sink)
+		}
+	}
+	s.mu.Unlock()
+	for _, sink := range sinks {
+		s.revokeHostRoutesForSink(sink, "permission_denied", callerAuthorityChangedMessage)
+		s.revokeHostLinkChannelsForSink(sink, "Physical link authority or connection changed")
 	}
 }
 
@@ -365,10 +429,27 @@ func (s *Server) handleAccessUpsertExternal(ctx context.Context, sink frameSink,
 		input.HasMetadata = true
 		_ = json.Unmarshal(req.Metadata, &input.Metadata)
 	}
+	_, oldPermissions, existed := s.access.externalAccountSummary(strings.TrimSpace(req.Provider), strings.TrimSpace(req.Subject))
 	result, _, err := s.access.upsertExternalAccount(s.callerForSink(sink), input)
 	if err != nil {
 		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.account.upsert_external.request", err)
 		return
+	}
+	if entry, ok := result["account"].(map[string]any); ok {
+		if accountID, _ := entry["id"].(string); accountID != "" {
+			label, _ := entry["label"].(string)
+			permissions, _ := entry["permissions"].([]string)
+			permissionsChanged := existed && !samePermissionSet(oldPermissions, permissions)
+			s.applyAccountDirectoryUpdate(accountID, label, permissions)
+			if permissionsChanged {
+				s.revokeHostAuthorityForAccount(accountID)
+				if !accessContainsString(permissions, "workspace.write") && s.networkTunnel != nil {
+					s.networkTunnel.revokePrincipal(accountID)
+				}
+				s.broadcastServerInfoToAdmitted()
+				s.notifyConnectedClientsChanged()
+			}
+		}
 	}
 	_ = sendSessionMsg(ctx, sink, "access.account.upsert_external.response", map[string]any{
 		"requestId": req.RequestID, "account": result["account"],
@@ -779,10 +860,17 @@ func (s *Server) evictAccessSessions(exceptSink frameSink, closeReason string, f
 		delete(s.sinkAccountIDs, sink)
 		delete(s.sinkCredentialIDs, sink)
 		delete(s.sinkProvenDevices, sink)
+		delete(s.sinkProducers, sink)
+		delete(s.sinkSourceIDs, sink)
+		delete(s.sinkPermissionCeilings, sink)
 		delete(s.timelineViews, sink)
 		delete(s.connectionPresence, sink)
 	}
 	s.mu.Unlock()
+	for _, sink := range targets {
+		s.revokeHostRoutesForSink(sink, "permission_denied", callerAuthorityChangedMessage)
+		s.revokeHostLinkChannelsForSink(sink, "Physical link authority or connection changed")
+	}
 	if s.networkTunnel != nil {
 		for _, sessionID := range revokedSessionIDs {
 			s.networkTunnel.revokeSession(sessionID)

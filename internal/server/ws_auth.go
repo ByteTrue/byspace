@@ -511,15 +511,6 @@ func (s *Server) finalizeHello(ctx context.Context, sink frameSink, hello helloE
 		admission.permissions = intersectHostPermissions(admission.permissions, hello.SessionPermissions)
 	}
 	s.SetSinkPermissions(sink, admission.permissions)
-	if hello.Producer != nil && (hello.Routed || hello.HostLink) {
-		s.mu.Lock()
-		if s.sinkProducers == nil {
-			s.sinkProducers = make(map[frameSink]producerIdentity)
-		}
-		s.sinkProducers[sink] = producerIdentity{ServerID: hello.Producer.ServerID, SourceID: hello.Producer.SourceID}
-		s.mu.Unlock()
-	}
-
 	clientType := normalizeClientType(hello.ClientType)
 	accountID := admission.accountID
 	if accountID == "" && admission.method != "agent_credential" {
@@ -529,7 +520,41 @@ func (s *Server) finalizeHello(ctx context.Context, sink frameSink, hello helloE
 			accountID = admission.principal
 		}
 	}
+	effectivePrincipal := accountID
+	if effectivePrincipal == "" {
+		effectivePrincipal = admission.principal
+	}
+	if effectivePrincipal == "" {
+		effectivePrincipal = "owner"
+	}
+	var producer *producerIdentity
+	if hello.Producer != nil && (hello.Routed || hello.HostLink) {
+		producer = &producerIdentity{ServerID: hello.Producer.ServerID, SourceID: hello.Producer.SourceID}
+	}
+	sourceID := computeHostSourceID(effectivePrincipal, hello.Routed, producer)
 	s.mu.Lock()
+	if s.sinkSourceIDs == nil {
+		s.sinkSourceIDs = make(map[frameSink]string)
+	}
+	s.sinkSourceIDs[sink] = sourceID
+	if s.sinkPermissionCeilings == nil {
+		s.sinkPermissionCeilings = make(map[frameSink][]string)
+	}
+	if hello.SessionPermissions != nil {
+		ceiling := make([]string, len(hello.SessionPermissions))
+		copy(ceiling, hello.SessionPermissions)
+		s.sinkPermissionCeilings[sink] = ceiling
+	} else {
+		delete(s.sinkPermissionCeilings, sink)
+	}
+	if producer != nil {
+		if s.sinkProducers == nil {
+			s.sinkProducers = make(map[frameSink]producerIdentity)
+		}
+		s.sinkProducers[sink] = *producer
+	} else {
+		delete(s.sinkProducers, sink)
+	}
 	if s.sinkClients == nil {
 		s.sinkClients = make(map[frameSink]*connectedClientSession)
 	}
@@ -622,15 +647,20 @@ func (s *Server) buildServerInfoPayloadForSink(sink frameSink) map[string]any {
 	hostname, _ := os.Hostname()
 	permissions := authz.OwnerPermissions()
 	authMethod := ""
+	sourceID := ""
 	if sink != nil {
 		permissions = s.authorizationForSink(sink).List()
 		authMethod = s.sinkAuthMethodOf(sink)
+		sourceID = s.sinkSourceIDOf(sink)
 	}
 	passwordConfigured := s.daemonPasswordHash() != ""
 	passwordManagedByEnv := s.passwords != nil && s.passwords.managedByEnv
 	var currentAccount map[string]any
-	if sink != nil && s.sinkAccountIDs != nil && s.access != nil {
-		if accountID := s.sinkAccountIDs[sink]; accountID != "" {
+	if sink != nil && s.access != nil {
+		s.mu.Lock()
+		accountID := s.sinkAccountIDs[sink]
+		s.mu.Unlock()
+		if accountID != "" {
 			currentAccount = s.access.currentAccount(accountID)
 		}
 	}
@@ -665,6 +695,9 @@ func (s *Server) buildServerInfoPayloadForSink(sink frameSink) map[string]any {
 			"daemonDiagnostics":        true,
 		},
 	}
+	if sourceID != "" {
+		payload["sourceId"] = sourceID
+	}
 	if currentAccount != nil {
 		payload["currentAccount"] = currentAccount
 	}
@@ -684,4 +717,30 @@ func (s *Server) sinkAdmitted(sink frameSink) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.connections[sink]
+}
+
+func (s *Server) sinkSourceIDOf(sink frameSink) string {
+	if sink == nil {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sourceID := s.sinkSourceIDs[sink]; sourceID != "" {
+		return sourceID
+	}
+	principal := s.sinkAccountIDs[sink]
+	if principal == "" {
+		if meta := s.sinkClients[sink]; meta != nil {
+			principal = meta.PrincipalID
+		}
+	}
+	if principal == "" {
+		principal = "owner"
+	}
+	var producer *producerIdentity
+	if stored, ok := s.sinkProducers[sink]; ok {
+		copied := stored
+		producer = &copied
+	}
+	return computeHostSourceID(principal, s.sinkRouted[sink], producer)
 }
