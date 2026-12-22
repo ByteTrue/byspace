@@ -538,13 +538,14 @@ func (s *CodexSession) handleNotificationOrRequest(method string, rpcID any, msg
 	case "item/agentMessage/delta", "codex/event/agent_message_delta":
 		delta, _ := params["delta"].(string)
 		if delta != "" {
-			if s.activeTextIdx < 0 || s.activeTextIdx >= len(s.timeline) {
-				s.activeTextIdx = s.appendItemLocked(sdk.TimelineItem{
-					Type: "assistant_message",
-				})
+			itemID, _ := params["itemId"].(string)
+			if itemID == "" {
+				itemID, _ = params["id"].(string)
 			}
-			s.timeline[s.activeTextIdx].Item.Text += delta
-			if s.frames.AddText(s.activeTextIdx, sdk.TimelineItem{Type: "assistant_message", Text: delta}, s.activeTurnID) {
+			rowIndex := s.codexOutputIndexLocked("assistant_message", itemID, &s.activeTextIdx)
+			entry := &s.timeline[rowIndex]
+			entry.Item.Text += delta
+			if s.frames.AddText(rowIndex, sdk.TimelineItem{Type: "assistant_message", MessageID: entry.Item.MessageID, Text: delta}, s.activeTurnID) {
 				extraEvents = append(extraEvents, s.flushFramesLocked()...)
 			}
 		}
@@ -552,13 +553,14 @@ func (s *CodexSession) handleNotificationOrRequest(method string, rpcID any, msg
 	case "item/reasoning/summaryTextDelta", "codex/event/reasoning_delta":
 		delta, _ := params["delta"].(string)
 		if delta != "" {
-			if s.activeThinkIdx < 0 || s.activeThinkIdx >= len(s.timeline) {
-				s.activeThinkIdx = s.appendItemLocked(sdk.TimelineItem{
-					Type: "reasoning",
-				})
+			itemID, _ := params["itemId"].(string)
+			if itemID == "" {
+				itemID, _ = params["id"].(string)
 			}
-			s.timeline[s.activeThinkIdx].Item.Text += delta
-			if s.frames.AddText(s.activeThinkIdx, sdk.TimelineItem{Type: "reasoning", Text: delta}, s.activeTurnID) {
+			rowIndex := s.codexOutputIndexLocked("reasoning", itemID, &s.activeThinkIdx)
+			entry := &s.timeline[rowIndex]
+			entry.Item.Text += delta
+			if s.frames.AddText(rowIndex, sdk.TimelineItem{Type: "reasoning", MessageID: entry.Item.MessageID, Text: delta}, s.activeTurnID) {
 				extraEvents = append(extraEvents, s.flushFramesLocked()...)
 			}
 		}
@@ -1727,7 +1729,16 @@ func (s *CodexSession) flushFramesLocked() []map[string]any {
 		entry.SeqEnd = s.streamSeq
 		item := frame.Item
 		turnID := frame.TurnID
-		if frame.Kind == "tool_call" {
+		if frame.Kind == "text" {
+			// The stored row owns the canonical provider message id. Frames flush after the
+			// row may already have learned that id from item/completed; never broadcast an
+			// anonymous frame for a row whose history row carries a message id.
+			if entry.Item.MessageID != "" {
+				item.MessageID = entry.Item.MessageID
+			} else if item.MessageID != "" {
+				entry.Item.MessageID = item.MessageID
+			}
+		} else if frame.Kind == "tool_call" {
 			item = entry.Item
 			// A tool can resolve after its native turn has ended or while the next turn is
 			// active. Keep the original turn identity so the client updates the existing row.

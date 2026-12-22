@@ -794,30 +794,70 @@ function replaceLiveAssistantWithProjectedText(params: {
   return next;
 }
 
+function timelineUnitCoversSeq(
+  unit: TimelineUnit,
+  epoch: string,
+  position: { epoch: string; seq: number } | undefined,
+): boolean {
+  if (!position || position.epoch !== epoch) return false;
+  if (position.seq >= unit.seq && position.seq <= unit.seqEnd) return true;
+  return unit.sourceSeqRanges.some(
+    (range) => position.seq >= range.startSeq && position.seq <= range.endSeq,
+  );
+}
+
+function timelineUnitOverlapsLoadedRange(
+  unit: TimelineUnit,
+  currentEndSeq: number | undefined,
+): boolean {
+  if (currentEndSeq === undefined) return false;
+  return unit.sourceSeqRanges.some(
+    (range) => range.startSeq <= currentEndSeq && range.endSeq > currentEndSeq,
+  );
+}
+
 function reconcileOverlappingProjectedAssistant(params: {
   tail: StreamItem[];
   head: StreamItem[];
   unit: TimelineUnit;
   epoch: string;
-  currentEndSeq: number;
+  currentEndSeq: number | undefined;
 }): { tail: StreamItem[]; head: StreamItem[]; reconciled: boolean } {
-  const { unit } = params;
-  if (
-    unit.event.type !== "timeline" ||
-    unit.event.item.type !== "assistant_message" ||
-    !unit.sourceSeqRanges.some(
-      (range) => range.startSeq <= params.currentEndSeq && range.endSeq > params.currentEndSeq,
-    )
-  ) {
+  const { unit, epoch, currentEndSeq } = params;
+  if (unit.event.type !== "timeline" || unit.event.item.type !== "assistant_message") {
     return { tail: params.tail, head: params.head, reconciled: false };
   }
 
   const projectedText = unit.event.item.text;
   const projectedMessageId = unit.event.item.messageId;
+  const overlapsLoaded = timelineUnitOverlapsLoadedRange(unit, currentEndSeq);
+  const newerThanCursor = currentEndSeq === undefined || unit.seqEnd > currentEndSeq;
   const matches = (item: StreamItem) => {
     if (item.kind !== "assistant_message") return false;
-    if (projectedMessageId && item.messageId) return item.messageId === projectedMessageId;
-    return projectedText.startsWith(item.text);
+    if (
+      (overlapsLoaded || newerThanCursor) &&
+      timelineUnitCoversSeq(unit, epoch, item.timelineCursor)
+    ) {
+      return true;
+    }
+    if (overlapsLoaded) {
+      if (projectedMessageId && item.messageId) return item.messageId === projectedMessageId;
+      return projectedText.startsWith(item.text);
+    }
+    if (!newerThanCursor) return false;
+    if (projectedMessageId && item.messageId) {
+      if (!item.timelineCursor) return item.messageId === projectedMessageId;
+      return (
+        item.timelineCursor.epoch === epoch &&
+        item.timelineCursor.seq >= unit.seq &&
+        projectedText.startsWith(item.text) &&
+        item.messageId === projectedMessageId
+      );
+    }
+    if (!item.timelineCursor) {
+      return projectedText.startsWith(item.text);
+    }
+    return false;
   };
   const findMatch = (items: StreamItem[]) => {
     const index = items.findLastIndex(matches);
@@ -826,7 +866,7 @@ function reconcileOverlappingProjectedAssistant(params: {
   };
 
   const headMatch = findMatch(params.head);
-  const tailMatch = headMatch ? null : findMatch(params.tail);
+  const tailMatch = findMatch(params.tail);
   const match = headMatch ?? tailMatch;
   if (!match) {
     return { tail: params.tail, head: params.head, reconciled: false };
@@ -840,14 +880,24 @@ function reconcileOverlappingProjectedAssistant(params: {
     ...(messageId !== undefined ? { messageId } : {}),
     text: projectedText,
     timestamp: unit.timestamp,
-    timelineCursor: { epoch: params.epoch, seq: unit.seqEnd },
+    timelineCursor: { epoch, seq: unit.seqEnd },
   };
   const belongsToBlockGroup = (item: StreamItem) =>
     blockGroupId !== undefined &&
     item.kind === "assistant_message" &&
     item.blockGroupId === blockGroupId;
-  const removeBlockGroup = (items: StreamItem[]) =>
-    blockGroupId !== undefined ? items.filter((item) => !belongsToBlockGroup(item)) : items;
+  const replacementCursor = replacement.timelineCursor;
+  const isDuplicate = (item: StreamItem) => {
+    if (item === replacement || item.kind !== "assistant_message") return false;
+    if (belongsToBlockGroup(item)) return true;
+    if (item.id === match.current.id) return true;
+    return (
+      replacementCursor !== undefined &&
+      item.timelineCursor?.epoch === replacementCursor.epoch &&
+      item.timelineCursor.seq === replacementCursor.seq &&
+      matches(item)
+    );
+  };
   const replaceMatch = (items: StreamItem[], index: number) => {
     if (!blockGroupId) {
       const next = [...items];
@@ -869,14 +919,18 @@ function reconcileOverlappingProjectedAssistant(params: {
 
   if (headMatch) {
     return {
-      tail: removeBlockGroup(params.tail),
-      head: replaceMatch(params.head, headMatch.index),
+      tail: params.tail.filter((item) => !isDuplicate(item)),
+      head: replaceMatch(params.head, headMatch.index).filter(
+        (item) => item === replacement || !isDuplicate(item),
+      ),
       reconciled: true,
     };
   }
   return {
-    tail: replaceMatch(params.tail, match.index),
-    head: removeBlockGroup(params.head),
+    tail: replaceMatch(params.tail, match.index).filter(
+      (item) => item === replacement || !isDuplicate(item),
+    ),
+    head: params.head.filter((item) => !isDuplicate(item)),
     reconciled: true,
   };
 }
@@ -886,24 +940,31 @@ function reconcileOverlappingProjectedReasoning(params: {
   head: StreamItem[];
   unit: TimelineUnit;
   epoch: string;
-  currentEndSeq: number;
+  currentEndSeq: number | undefined;
 }): { tail: StreamItem[]; head: StreamItem[]; reconciled: boolean } {
-  const { unit } = params;
-  if (
-    unit.event.type !== "timeline" ||
-    unit.event.item.type !== "reasoning" ||
-    !unit.sourceSeqRanges.some(
-      (range) => range.startSeq <= params.currentEndSeq && range.endSeq > params.currentEndSeq,
-    )
-  ) {
+  const { unit, epoch, currentEndSeq } = params;
+  if (unit.event.type !== "timeline" || unit.event.item.type !== "reasoning") {
     return { tail: params.tail, head: params.head, reconciled: false };
   }
 
   const { text: projectedText, durationMs } = unit.event.item;
+  const overlapsLoaded = timelineUnitOverlapsLoadedRange(unit, currentEndSeq);
+  const newerThanCursor = currentEndSeq === undefined || unit.seqEnd > currentEndSeq;
+  const matches = (item: StreamItem) => {
+    if (item.kind !== "thought") return false;
+    if (
+      (overlapsLoaded || newerThanCursor) &&
+      timelineUnitCoversSeq(unit, epoch, item.timelineCursor)
+    ) {
+      return true;
+    }
+    if (overlapsLoaded || (newerThanCursor && !item.timelineCursor)) {
+      return projectedText.startsWith(item.text);
+    }
+    return false;
+  };
   const replaceIn = (items: StreamItem[]): StreamItem[] | null => {
-    const index = items.findLastIndex(
-      (item) => item.kind === "thought" && projectedText.startsWith(item.text),
-    );
+    const index = items.findLastIndex(matches);
     const current = items[index];
     if (!current || current.kind !== "thought") return null;
     const next = [...items];
@@ -911,7 +972,7 @@ function reconcileOverlappingProjectedReasoning(params: {
       ...current,
       text: projectedText,
       timestamp: unit.timestamp,
-      timelineCursor: { epoch: params.epoch, seq: unit.seqEnd },
+      timelineCursor: { epoch, seq: unit.seqEnd },
       durationMs: durationMs ?? current.durationMs,
       status: "loading",
     };
@@ -932,11 +993,14 @@ function reconcileOverlappingProjectedStreamItems(params: {
   units: TimelineUnit[];
   epoch: string;
   currentEndSeq: number | undefined;
-}): { tail: StreamItem[]; head: StreamItem[]; reconciledUnits: Set<TimelineUnit> } {
+}): {
+  tail: StreamItem[];
+  head: StreamItem[];
+  reconciledUnits: Set<TimelineUnit>;
+} {
   let tail = params.tail;
   let head = params.head;
   const reconciledUnits = new Set<TimelineUnit>();
-  if (params.currentEndSeq === undefined) return { tail, head, reconciledUnits };
 
   for (const unit of params.units) {
     let reconciled = reconcileOverlappingProjectedAssistant({
