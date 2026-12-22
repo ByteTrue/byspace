@@ -14,9 +14,11 @@ import {
   switchMode,
   type DirectConnectionInput,
   type DirectConnectionMode,
+  type DirectConnectionResolvedValue,
 } from "@/hosts/direct-connection";
 import { useHostMutations, useHosts } from "@/runtime/host-runtime";
-import type { HostProfile } from "@/types/host-connection";
+import type { HostConnection, HostProfile } from "@/types/host-connection";
+import { createRemoteSshHostConnection } from "@/types/host-connection";
 import { Button } from "@/ui/button";
 import { Checkbox } from "@/ui/checkbox";
 import { Field, FieldLabel } from "@/ui/field";
@@ -172,7 +174,8 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
   const { t } = useTranslation();
   const daemons = useHosts();
   const hostMutations = useHostMutations();
-  const { probeAndUpsertDirectConnection, upsertRelayConnection } = hostMutations;
+  const { probeAndUpsertConnection, probeAndUpsertDirectConnection, upsertRelayConnection } =
+    hostMutations;
 
   const [input, setInput] = useState<DirectConnectionInput>(() => openDirectConnection());
   const [isPasswordVisible, setIsPasswordVisible] = useState(false);
@@ -266,6 +269,46 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
     setIsPasswordVisible((prev) => !prev);
   }, []);
 
+  const saveLocalConnection = useCallback(
+    async (resolved: Extract<DirectConnectionResolvedValue, { kind: "socket" | "pipe" }>) => {
+      const connection: HostConnection =
+        resolved.kind === "socket"
+          ? { id: `socket:${resolved.path}`, type: "directSocket", path: resolved.path }
+          : { id: `pipe:${resolved.path}`, type: "directPipe", path: resolved.path };
+      const { profile, serverId, hostname } = await probeAndUpsertConnection({ connection });
+      onSaved?.({
+        profile,
+        serverId,
+        hostname,
+        isNewHost: !daemons.some((d) => d.serverId === serverId),
+      });
+      handleClose();
+    },
+    [daemons, handleClose, onSaved, probeAndUpsertConnection],
+  );
+
+  const saveRemoteSshConnection = useCallback(
+    async (resolved: Extract<DirectConnectionResolvedValue, { kind: "ssh" }>) => {
+      const connection = createRemoteSshHostConnection({
+        host: resolved.host,
+        ...(resolved.sshPort !== undefined ? { sshPort: resolved.sshPort } : {}),
+        ...(resolved.daemonPort !== undefined ? { daemonPort: resolved.daemonPort } : {}),
+      });
+      const { profile, serverId, hostname } = await probeAndUpsertConnection({
+        connection,
+        ...(resolved.password ? { password: resolved.password } : {}),
+      });
+      onSaved?.({
+        profile,
+        serverId,
+        hostname,
+        isNewHost: !daemons.some((d) => d.serverId === serverId),
+      });
+      handleClose();
+    },
+    [daemons, handleClose, onSaved, probeAndUpsertConnection],
+  );
+
   const executeResolvedSave = useCallback(
     async (
       resolved: Extract<ReturnType<typeof resolveDirectConnectionResult>, { ok: true }>["value"],
@@ -325,6 +368,14 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
         return;
       }
 
+      if (resolved.kind === "socket" || resolved.kind === "pipe") {
+        await saveLocalConnection(resolved);
+        return;
+      }
+      if (resolved.kind === "ssh") {
+        await saveRemoteSshConnection(resolved);
+        return;
+      }
       const { profile, serverId, hostname } = await probeAndUpsertDirectConnection({
         endpoint: resolved.endpoint,
         useTls: resolved.useTls,
@@ -343,6 +394,8 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
       hostMutations,
       onSaved,
       probeAndUpsertDirectConnection,
+      saveLocalConnection,
+      saveRemoteSshConnection,
       upsertRelayConnection,
     ],
   );
@@ -376,6 +429,10 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
       let endpointLabel = "";
       if (resolved.kind === "tcp") {
         endpointLabel = resolved.endpoint;
+      } else if (resolved.kind === "socket" || resolved.kind === "pipe") {
+        endpointLabel = resolved.path;
+      } else if (resolved.kind === "ssh") {
+        endpointLabel = resolved.host;
       } else if (resolved.kind === "relay") {
         endpointLabel = resolved.relayEndpoint;
       } else {

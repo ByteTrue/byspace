@@ -127,6 +127,7 @@ type hostLinkOutboundRoute struct {
 	closed          bool
 	mu              sync.Mutex
 	onFrame         func(data string) error
+	onBinary        func(data []byte) error
 	onEnded         func(code, message string)
 }
 

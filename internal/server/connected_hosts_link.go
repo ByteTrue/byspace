@@ -71,6 +71,18 @@ func (c *hostLinkConnection) writeJSON(ctx context.Context, value any) error {
 	return c.conn.Write(writeCtx, websocket.MessageText, raw)
 }
 
+func (c *hostLinkConnection) sendBinaryRoute(ctx context.Context, routeID string, payload []byte) error {
+	frame, err := encodeHostRouteFrame(routeID, payload)
+	if err != nil {
+		return err
+	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	writeCtx, cancel := context.WithTimeout(ctx, hostLinkConnectTimeout)
+	defer cancel()
+	return c.conn.Write(writeCtx, websocket.MessageBinary, frame)
+}
+
 func (c *hostLinkConnection) sendRequestMessage(ctx context.Context, messageType string, fields map[string]any) error {
 	message := map[string]any{"type": messageType}
 	for key, value := range fields {
@@ -399,6 +411,17 @@ func (c *hostLinkConnection) readStream(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if messageType == websocket.MessageBinary {
+			if routeID, payload, ok := decodeHostRouteFrame(raw); ok {
+				c.mu.Lock()
+				route := c.routes[routeID]
+				c.mu.Unlock()
+				if route != nil {
+					route.receiveBinary(payload)
+				}
+			}
+			continue
+		}
 		if messageType != websocket.MessageText {
 			continue
 		}
@@ -466,7 +489,7 @@ func (c *hostLinkConnection) handleSessionMessage(ctx context.Context, message m
 	}
 }
 
-func (r *connectedHosts) openRoute(serverID, scopeID, sourceID, originSessionID string, permissions []string, signal <-chan struct{}, onFrame func(string) error, onEnded func(string, string)) (*hostLinkOutboundRoute, *hostError) {
+func (r *connectedHosts) openRoute(serverID, scopeID, sourceID, originSessionID string, permissions []string, signal <-chan struct{}, onFrame func(string) error, onBinary func([]byte) error, onEnded func(string, string)) (*hostLinkOutboundRoute, *hostError) {
 	r.mu.Lock()
 	var row *storedConnectedHost
 	for _, candidate := range r.rows {
@@ -595,6 +618,36 @@ func (route *hostLinkOutboundRoute) send(data string) error {
 func sha256HexString(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])
+}
+
+func (route *hostLinkOutboundRoute) sendBinary(payload []byte) error {
+	route.mu.Lock()
+	closed := route.closed
+	helloSent := route.helloSent
+	route.mu.Unlock()
+	if closed || !helloSent {
+		return &hostError{code: "host_offline", message: "Host is offline"}
+	}
+	if err := route.conn.sendBinaryRoute(context.Background(), route.routeID, payload); err != nil {
+		return &hostError{code: "host_offline", message: "Host is offline"}
+	}
+	return nil
+}
+
+func (route *hostLinkOutboundRoute) receiveBinary(payload []byte) {
+	route.mu.Lock()
+	closed := route.closed
+	onBinary := route.onBinary
+	route.mu.Unlock()
+	if closed || onBinary == nil {
+		return
+	}
+	if err := onBinary(payload); err != nil {
+		route.conn.mu.Lock()
+		delete(route.conn.routes, route.routeID)
+		route.conn.mu.Unlock()
+		route.finish("resource_limit", "Host channel output limit reached")
+	}
 }
 
 func (route *hostLinkOutboundRoute) receiveFrame(data string) {

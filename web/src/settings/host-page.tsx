@@ -25,6 +25,7 @@ import { NetworkSection } from "@/settings/network-section";
 import { DevicesAccessSection } from "@/devices/devices-access-section";
 import { DevicesPairAction } from "@/devices/pair-or-invite-modal";
 import { ConnectedClientsSection } from "@/devices/connected-clients-section";
+import { ConnectedHostsSection } from "@/devices/connected-hosts-section";
 import { DaemonUpdateCard } from "@/settings/daemon-update-card";
 import { DaemonConfigGate } from "@/settings/daemon-config-gate";
 import { resolveHostRefusal } from "@/hosts/host-refusal";
@@ -65,6 +66,12 @@ function formatHostConnectionLabel(connection: HostConnection, t: TFunction): st
   }
   if (connection.type === "directPipe") {
     return `Pipe (${connection.path})`;
+  }
+  if (connection.type === "remoteSsh") {
+    return `SSH (${connection.host})`;
+  }
+  if (connection.type === "routed") {
+    return `Routed (${connection.originServerId})`;
   }
   return `TCP (${connection.endpoint})`;
 }
@@ -191,6 +198,7 @@ export function HostDevicesPage({ serverId }: { serverId: string }) {
       <DevicesPairAction serverId={serverId} />
       <DevicesAccessSection serverId={serverId} />
       <ConnectedClientsSection serverId={serverId} />
+      <ConnectedHostsSection serverId={serverId} />
       <PairDeviceRow serverId={serverId} />
       <DaemonConfigGate serverId={serverId}>
         <NetworkSection serverId={serverId} />

@@ -1803,6 +1803,22 @@ export const en = {
       permissionHint: "Your session does not have permission to view connected devices",
       errorTitle: "Could not load devices",
     },
+    hosts: {
+      title: "Connected hosts",
+      inbound: "Inbound",
+      outbound: "Outbound",
+      unnamed: "Connected host",
+      routedCount: "{{count}} routed",
+      routedSession: "Routed session",
+    },
+    details: {
+      access: "Access",
+      version: "Version",
+      error: "Error",
+      connected: "Connected",
+      lastSeen: "Last online",
+      ipAddress: "IP address",
+    },
     scopes: {
       fullAccess: "Full access",
       readOnly: "Read-only",
@@ -1843,6 +1859,10 @@ export const en = {
     },
     status: {
       reconnecting: "Reconnecting",
+      connecting: "Connecting",
+      offline: "Offline",
+      disabled: "Disabled",
+      error: "Error",
     },
   },
   hostRefusal: {
@@ -1940,6 +1960,10 @@ export const en = {
         title: "Direct connection",
         description: "Local network or VPN.",
       },
+      remoteSsh: {
+        title: "Remote SSH",
+        description: "Connect through the desktop SSH client.",
+      },
       scanQr: {
         title: "Scan QR code",
         description: "Encrypted relay connection.",
@@ -1947,6 +1971,15 @@ export const en = {
       pasteLink: {
         title: "Paste pairing link",
         description: "Encrypted relay connection.",
+      },
+    },
+    remoteSsh: {
+      title: "Remote SSH",
+      helper: "Connect to a BySpace daemon running on the remote host.",
+      fields: {
+        target: "SSH host",
+        password: "Daemon password",
+        optional: "Optional",
       },
     },
     direct: {

@@ -88,6 +88,7 @@ import { projectIconCache } from "@/projects/icon-cache";
 import { nativePerformanceTrace } from "@/performance/native-trace";
 import { revokePushNotifications } from "@/push-notifications";
 import { createAppWebSocketFactory } from "./websocket-factory";
+import { createRoutedTransportFactory } from "./routed-transport";
 
 export type HostRuntimeConnectionStatus = "idle" | "connecting" | "online" | "offline" | "error";
 
@@ -101,6 +102,8 @@ export type ActiveConnection =
   | { type: "directTcp"; endpoint: string; display: string }
   | { type: "directSocket"; endpoint: string; display: "socket" }
   | { type: "directPipe"; endpoint: string; display: "pipe" }
+  | { type: "remoteSsh"; endpoint: string; display: "ssh" }
+  | { type: "routed"; endpoint: string; display: "routed" }
   | { type: "relay"; endpoint: string; display: "relay" };
 
 export type HostRuntimeAgentDirectoryStatus =
@@ -241,6 +244,12 @@ function toActiveConnection(connection: HostConnection): ActiveConnection {
   }
   if (connection.type === "directPipe") {
     return { type: "directPipe", endpoint: connection.path, display: "pipe" };
+  }
+  if (connection.type === "remoteSsh") {
+    return { type: "remoteSsh", endpoint: connection.host, display: "ssh" };
+  }
+  if (connection.type === "routed") {
+    return { type: "routed", endpoint: connection.originServerId, display: "routed" };
   }
   return {
     type: "relay",
@@ -545,6 +554,26 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
         deviceKeyStore: getAppDeviceKeyStore(),
         ...(host.serverId ? { serverId: host.serverId } : {}),
       } satisfies Omit<DaemonConnectionConfig, "url">;
+      if (connection.type === "routed") {
+        return new DaemonConnection({
+          ...base,
+          url: "ws://routed-host/ws",
+          transportFactory: createRoutedTransportFactory(
+            () => {
+              const origin = getHostRuntimeStore().getDaemonConnection(connection.originServerId);
+              if (!origin?.isConnected) {
+                throw new Error(`Origin host ${connection.originServerId} is unavailable`);
+              }
+              return origin;
+            },
+            host.serverId,
+            connectionId,
+          ),
+        });
+      }
+      if (connection.type === "remoteSsh") {
+        throw new Error("Remote SSH is only available in the desktop app.");
+      }
       if (connection.type === "directTcp") {
         assertDirectTcpConnectionAllowed(connection);
         return new DaemonConnection({
@@ -587,14 +616,47 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
         },
       });
     },
-    connectToDaemon: ({ host, connection, timeoutMs, invite }) =>
-      connectToDaemon(connection, {
+    connectToDaemon: async ({ host, connection, timeoutMs, invite }) => {
+      if (connection.type === "routed") {
+        const connectionId = await getOrCreateConnectionId();
+        const routed = new DaemonConnection({
+          url: "ws://routed-host/ws",
+          connectionId,
+          appVersion: resolveAppVersion() ?? undefined,
+          suppressSendErrors: true,
+          reconnect: { enabled: false },
+          trace: nativePerformanceTrace,
+          transportFactory: createRoutedTransportFactory(
+            () => {
+              const origin = getHostRuntimeStore().getDaemonConnection(connection.originServerId);
+              if (!origin?.isConnected) {
+                throw new Error(`Origin host ${connection.originServerId} is unavailable`);
+              }
+              return origin;
+            },
+            host.serverId,
+            connectionId,
+          ),
+        });
+        try {
+          await routed.connect();
+          return { connection: routed, serverId: host.serverId, hostname: null };
+        } catch (error) {
+          await routed.close().catch(() => undefined);
+          throw error;
+        }
+      }
+      if (connection.type === "remoteSsh") {
+        throw new Error("Remote SSH is only available in the desktop app.");
+      }
+      return connectToDaemon(connection, {
         ...(host.serverId ? { serverId: host.serverId } : {}),
         ...(host.password ? { password: host.password } : {}),
         ...(invite ? { invite } : {}),
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
         trace: nativePerformanceTrace,
-      }),
+      });
+    },
     getConnectionId: () => getOrCreateConnectionId(),
     confirmKeyChange: (host) =>
       confirmDialog({
@@ -2977,6 +3039,12 @@ export interface HostMutations {
     invite?: string;
     label?: string;
   }) => Promise<{ profile: HostProfile; serverId: string; hostname: string | null }>;
+  probeAndUpsertConnection: (input: {
+    connection: HostConnection;
+    password?: string;
+    label?: string;
+    timeoutMs?: number;
+  }) => Promise<{ profile: HostProfile; serverId: string; hostname: string | null }>;
   upsertRelayConnection: (input: {
     serverId: string;
     relayEndpoint: string;
@@ -3013,6 +3081,7 @@ export function useHostMutations(): HostMutations {
     () => ({
       upsertDirectConnection: (input) => store.upsertDirectConnection(input),
       probeAndUpsertDirectConnection: (input) => store.probeAndUpsertDirectConnection(input),
+      probeAndUpsertConnection: (input) => store.probeAndUpsertConnection(input),
       upsertRelayConnection: (input) => store.upsertRelayConnection(input),
       upsertConnectionFromOffer: (offer, label, password) =>
         store.upsertConnectionFromOffer(offer, label, password),

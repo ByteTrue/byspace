@@ -207,6 +207,12 @@ export async function buildConnectionConfig(
       ...(options?.password ? { password: options.password } : {}),
     };
   }
+  if (connection.type === "remoteSsh") {
+    throw new Error("Remote SSH is only available in the desktop app.");
+  }
+  if (connection.type === "routed") {
+    throw new Error("Routed connections require an origin host");
+  }
 
   if (!serverId) {
     throw new Error("serverId is required to probe a relay connection");

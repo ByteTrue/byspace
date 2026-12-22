@@ -23,6 +23,10 @@ import {
   KNOWN_HELLO_REJECTED_REASONS,
   type ActiveTurnBehavior,
   type AccessInvitationSummary,
+  type HostAdd,
+  type HostDirectory,
+  type HostSummary,
+  type HostUpdate,
   type HelloClientInfo,
   type ServerInfoStatusPayload,
   type SessionScope,
@@ -155,6 +159,12 @@ import {
   type FileTransferFrame,
   type TunnelFrame,
 } from "@/protocol/binary-frames/index";
+import {
+  decodeHostRouteFrame,
+  encodeHostRouteFrame,
+  HOST_ROUTE_OPCODE,
+  type HostRouteFrame,
+} from "@/protocol/binary-frames/host-route";
 import {
   createRelayE2eeTransportFactory,
   createWebSocketTransportFactory,
@@ -1296,6 +1306,7 @@ export class DaemonConnection {
   private transport: DaemonTransport | null = null;
   private transportCleanup: Array<() => void> = [];
   private rawMessageListeners: Set<(message: SessionOutboundMessage) => void> = new Set();
+  private hostFrameListeners: Set<(frame: HostRouteFrame) => void> = new Set();
   private messageHandlers: Map<
     SessionOutboundMessage["type"],
     Set<(message: SessionOutboundMessage) => void>
@@ -1713,6 +1724,169 @@ export class DaemonConnection {
     return () => {
       this.rawMessageListeners.delete(handler);
     };
+  }
+
+  subscribeHostFrames(handler: (frame: HostRouteFrame) => void): () => void {
+    this.hostFrameListeners.add(handler);
+    return () => {
+      this.hostFrameListeners.delete(handler);
+    };
+  }
+
+  async listHosts(requestId?: string): Promise<HostDirectory> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "hosts.list.request" },
+      responseType: "hosts.list.response",
+    });
+    return payload.directory;
+  }
+
+  async observeHosts(requestId?: string): Promise<{
+    directory: HostDirectory;
+    subscriptionId?: string;
+  }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "hosts.list.request", observe: true },
+      responseType: "hosts.list.response",
+    });
+    return {
+      directory: payload.directory,
+      ...(payload.subscriptionId ? { subscriptionId: payload.subscriptionId } : {}),
+    };
+  }
+
+  async releaseHosts(): Promise<void> {
+    await this.sendCorrelatedSessionRequest({
+      message: { type: "hosts.list.request", observe: false },
+      responseType: "hosts.list.response",
+    });
+  }
+
+  async addHost(input: HostAdd, requestId?: string): Promise<HostSummary> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "hosts.add.request", input },
+      responseType: "hosts.add.response",
+    });
+    return payload.host;
+  }
+
+  async updateHost(
+    registrationId: string,
+    patch: HostUpdate,
+    requestId?: string,
+  ): Promise<HostSummary> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "hosts.update.request", registrationId, patch },
+      responseType: "hosts.update.response",
+    });
+    return payload.host;
+  }
+
+  async removeHost(registrationId: string, requestId?: string): Promise<void> {
+    await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "hosts.remove.request", registrationId },
+      responseType: "hosts.remove.response",
+    });
+  }
+
+  private requireConnectedHosts(): void {
+    if (this.getLastServerInfoMessage()?.features?.connectedHosts !== true) {
+      throw Object.assign(new Error("Update the destination daemon"), {
+        code: "unsupported_capability",
+      });
+    }
+  }
+
+  async openHostRoute(serverId: string, scopeId: string): Promise<string> {
+    this.requireConnectedHosts();
+    try {
+      const payload = await this.sendCorrelatedSessionRequest({
+        message: { type: "hosts.route.open.request", serverId, scopeId },
+        responseType: "hosts.route.open.response",
+      });
+      return payload.routeId;
+    } catch (error) {
+      throw Object.assign(error instanceof Error ? error : new Error("Host route failed"), {
+        serverId,
+      });
+    }
+  }
+
+  async openHostLink(
+    channelId: string,
+    options?: { flowControl: true },
+  ): Promise<string | { routeId: string; flowControl: boolean }> {
+    if (this.getLastServerInfoMessage()?.features?.hostMultiplexing !== true) {
+      throw Object.assign(new Error("Update the destination daemon"), {
+        code: "unsupported_capability",
+      });
+    }
+    const response = await this.sendCorrelatedSessionRequest({
+      message: {
+        type: "hosts.link.open.request",
+        channelId,
+        ...(options?.flowControl ? { flowControl: true } : {}),
+      },
+      responseType: "hosts.link.open.response",
+    });
+    return options?.flowControl
+      ? { routeId: response.routeId, flowControl: response.flowControl === true }
+      : response.routeId;
+  }
+
+  acknowledgeHostLink(routeId: string, sequence: number): Promise<void> {
+    this.sendSessionMessage(
+      SessionInboundMessageSchema.parse({
+        type: "hosts.link.ack.request",
+        routeId,
+        sequence,
+      }),
+    );
+    return Promise.resolve();
+  }
+
+  sendHostFrame(routeId: string, data: string | Uint8Array): Promise<void> {
+    if (typeof data === "string") {
+      this.sendSessionMessage(
+        SessionInboundMessageSchema.parse({
+          type: "hosts.route.frame.request",
+          routeId,
+          data,
+          binary: false,
+        }),
+      );
+      return Promise.resolve();
+    }
+    if (!this.isConnected || !this.transport) {
+      return Promise.reject(new Error("Transport not connected"));
+    }
+    this.sendTransportFrame(encodeHostRouteFrame(routeId, data));
+    return Promise.resolve();
+  }
+
+  cancelHostRoute(scopeId: string): void {
+    if (!this.isConnected || !this.transport) return;
+    this.sendSessionMessage(
+      SessionInboundMessageSchema.parse({
+        type: "hosts.route.close.request",
+        scopeId,
+      }),
+    );
+  }
+
+  closeHostRoute(routeId: string): void {
+    if (!this.isConnected || !this.transport) return;
+    this.sendSessionMessage(
+      SessionInboundMessageSchema.parse({
+        type: "hosts.route.close.request",
+        routeId,
+      }),
+    );
   }
 
   on<TType extends SessionOutboundMessage["type"]>(
@@ -6303,6 +6477,19 @@ export class DaemonConnection {
   private tryHandleBinaryFrame(rawBytes: Uint8Array): boolean {
     const traceEnabled = this.config.trace?.isEnabled() === true;
     const receivedAtMs = traceEnabled ? perfNow() : 0;
+    if (rawBytes[0] === HOST_ROUTE_OPCODE) {
+      const frame = decodeHostRouteFrame(rawBytes);
+      if (!frame) return false;
+      this.recordInbound();
+      for (const handler of this.hostFrameListeners) {
+        try {
+          handler(frame);
+        } catch {
+          // A listener failure must not break sibling routes.
+        }
+      }
+      return true;
+    }
     const tunnelFrame = decodeTunnelFrame(rawBytes);
     if (tunnelFrame) {
       this.recordInbound();

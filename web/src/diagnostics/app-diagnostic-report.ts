@@ -91,6 +91,10 @@ export function describeConnectionKind(type: HostConnection["type"] | string): s
       return "local pipe";
     case "relay":
       return "relay";
+    case "remoteSsh":
+      return "remote SSH";
+    case "routed":
+      return "routed";
     default:
       return "unknown";
   }
@@ -126,6 +130,10 @@ function collectSensitiveHostValues(hosts: HostProfile[]): string[] {
       } else if (connection.type === "relay") {
         values.add(connection.relayEndpoint);
         values.add(connection.daemonPublicKeyB64);
+      } else if (connection.type === "remoteSsh") {
+        values.add(connection.host);
+      } else if (connection.type === "routed") {
+        values.add(connection.originServerId);
       }
     }
   }

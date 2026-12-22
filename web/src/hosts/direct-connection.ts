@@ -35,6 +35,21 @@ export type DirectConnectionInput = DirectConnectionFormInput | DirectConnection
 
 export type DirectConnectionResolvedValue =
   | {
+      kind: "socket";
+      path: string;
+    }
+  | {
+      kind: "pipe";
+      path: string;
+    }
+  | {
+      kind: "ssh";
+      host: string;
+      sshPort?: number;
+      daemonPort?: number;
+      password?: string;
+    }
+  | {
       kind: "tcp";
       endpoint: string;
       useTls: boolean;
@@ -380,6 +395,74 @@ function parseLooseTcpUri(rawUri: string): DirectConnectionResolvedValue | null 
   }
 }
 
+function parseSocketOrPipeInput(trimmed: string): DirectConnectionResolvedValue | null {
+  let path = "";
+  let kind: "socket" | "pipe" = "socket";
+  if (trimmed.startsWith("unix://")) {
+    path = trimmed.slice("unix://".length).trim();
+  } else if (trimmed.startsWith("pipe://")) {
+    kind = "pipe";
+    path = trimmed.slice("pipe://".length).trim();
+  } else if (trimmed.startsWith("\\\\.\\pipe\\") || trimmed.startsWith("\\\\.\\pipe")) {
+    kind = "pipe";
+    path = trimmed;
+  } else if (trimmed.startsWith("/")) {
+    path = trimmed;
+  } else {
+    return null;
+  }
+  if (!path) return null;
+  return kind === "pipe" ? { kind: "pipe", path } : { kind: "socket", path };
+}
+
+function parsePortValue(value: string | null, fallback: number): number | null {
+  if (value === null) return fallback;
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535 ? parsed : null;
+}
+
+function isSupportedSshSearchParam(key: string): boolean {
+  return key === "daemonPort" || key === "password";
+}
+
+function parseRemoteSshInput(trimmed: string): DirectConnectionResolvedValue | null {
+  let uri: URL;
+  try {
+    uri = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (uri.protocol !== "ssh:" || !uri.hostname || uri.password || uri.hash) return null;
+  if (uri.pathname !== "" && uri.pathname !== "/") return null;
+  for (const key of uri.searchParams.keys()) {
+    if (!isSupportedSshSearchParam(key)) return null;
+  }
+  const sshPort = parsePortValue(uri.port || null, 0);
+  if (sshPort === null || (uri.port === "" && sshPort === 0)) return null;
+  const daemonPort = parsePortValue(uri.searchParams.get("daemonPort"), 6767);
+  if (daemonPort === null) return null;
+  const username = decodeURIComponent(uri.username);
+  const rawHost = uri.hostname.replace(/^\[|\]$/g, "");
+  const hostname = rawHost.includes(":") ? `[${rawHost}]` : rawHost;
+  const password = uri.searchParams.get("password");
+  return {
+    kind: "ssh",
+    host: username ? `${username}@${hostname}` : hostname,
+    ...(uri.port ? { sshPort } : {}),
+    daemonPort,
+    ...(password ? { password } : {}),
+  };
+}
+
+function resolveLocalOrSshUri(trimmed: string): DirectConnectionResolutionResult | null {
+  if (/^ssh:\/\//i.test(trimmed)) {
+    const parsedSsh = parseRemoteSshInput(trimmed);
+    return parsedSsh ? { ok: true, value: parsedSsh } : { ok: false, error: "invalid_connection" };
+  }
+  const localPath = parseSocketOrPipeInput(trimmed);
+  return localPath ? { ok: true, value: localPath } : null;
+}
+
 function tryResolveStructuredUri(
   trimmed: string,
   passwordOverride: string | undefined,
@@ -443,6 +526,10 @@ function resolveUriConnection(
   }
 
   const passwordOverride = promptPassword?.trim() || undefined;
+  const localOrSsh = resolveLocalOrSshUri(trimmed);
+  if (localOrSsh) {
+    return localOrSsh;
+  }
   const structured = tryResolveStructuredUri(trimmed, passwordOverride);
   if (structured) {
     return structured;
@@ -471,34 +558,39 @@ function resolveUriConnection(
     }
   }
 
-  if (!isUriLikeText(trimmed)) {
-    try {
-      const parsedHostPort = parseHostPort(trimmed);
-      return {
-        ok: true,
-        value: {
-          kind: "tcp",
-          endpoint: formatHostPort(parsedHostPort.host, parsedHostPort.port),
-          useTls: false,
-          ...(passwordOverride ? { password: passwordOverride } : {}),
-        },
-      };
-    } catch {
-      if (!trimmed.includes("/") && !trimmed.includes("?") && !trimmed.includes("#")) {
-        return {
-          ok: true,
-          value: {
-            kind: "tcp",
-            endpoint: formatHostPort(trimmed, Number(DEFAULT_PORT)),
-            useTls: false,
-            ...(passwordOverride ? { password: passwordOverride } : {}),
-          },
-        };
-      }
-    }
-  }
-
+  const bare = resolveBareHostConnection(trimmed, passwordOverride);
+  if (bare) return bare;
   return { ok: false, error: "invalid_connection" };
+}
+
+function resolveBareHostConnection(
+  trimmed: string,
+  passwordOverride: string | undefined,
+): DirectConnectionResolutionResult | null {
+  if (isUriLikeText(trimmed)) return null;
+  try {
+    const parsedHostPort = parseHostPort(trimmed);
+    return {
+      ok: true,
+      value: {
+        kind: "tcp",
+        endpoint: formatHostPort(parsedHostPort.host, parsedHostPort.port),
+        useTls: false,
+        ...(passwordOverride ? { password: passwordOverride } : {}),
+      },
+    };
+  } catch {
+    if (trimmed.includes("/") || trimmed.includes("?") || trimmed.includes("#")) return null;
+    return {
+      ok: true,
+      value: {
+        kind: "tcp",
+        endpoint: formatHostPort(trimmed, Number(DEFAULT_PORT)),
+        useTls: false,
+        ...(passwordOverride ? { password: passwordOverride } : {}),
+      },
+    };
+  }
 }
 
 export function resolveDirectConnectionResult(

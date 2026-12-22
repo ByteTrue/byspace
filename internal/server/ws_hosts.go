@@ -43,6 +43,17 @@ func (route *serverHostRoute) sendFrame(data string) error {
 	return handle.send(data)
 }
 
+func (route *serverHostRoute) sendBinaryFrame(data []byte) error {
+	route.mu.Lock()
+	handle := route.handle
+	closed := route.closed
+	route.mu.Unlock()
+	if closed || handle == nil {
+		return &hostError{code: "host_offline", message: "Host is connecting"}
+	}
+	return handle.sendBinary(data)
+}
+
 func (route *serverHostRoute) close() {
 	route.mu.Lock()
 	if route.closed {
@@ -340,6 +351,15 @@ func (s *Server) handleHostsRouteOpen(ctx context.Context, sink frameSink, raw j
 				"subscriptionId": routeID, "data": data, "binary": false,
 			})
 		},
+		func(payload []byte) error {
+			frame, err := encodeHostRouteFrame(routeID, payload)
+			if err != nil {
+				return err
+			}
+			sendCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			return sink.SendBinary(sendCtx, frame)
+		},
 		func(code, message string) {
 			s.removeHostRoute(routeID)
 			sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -450,3 +470,47 @@ func (s *Server) handleHostsRouteClose(ctx context.Context, sink frameSink, raw 
 }
 
 var _ = authz.OwnerPermissions
+
+func (s *Server) handleHostRouteBinaryFrame(ctx context.Context, sink frameSink, routeID string, payload []byte) {
+	s.mu.Lock()
+	channel := s.hostLinkChannels[routeID]
+	route := s.hostRoutes[routeID]
+	s.mu.Unlock()
+	if channel != nil {
+		channel.mu.Lock()
+		admitted := channel.admitted
+		closed := channel.closed
+		channel.mu.Unlock()
+		if closed {
+			return
+		}
+		if admitted {
+			s.handleBinaryFrame(ctx, channel.virtualSink, payload)
+			return
+		}
+		virtualSink := channel.virtualSink
+		if err := virtualSink.SendBinary(ctx, payload); err != nil {
+			s.closeHostChannel(channel, 1013, "Host channel output limit reached")
+		}
+		return
+	}
+	if route != nil && route.sink == sink {
+		if err := route.sendBinaryFrame(payload); err != nil {
+			hostErr, _ := err.(*hostError)
+			if hostErr == nil {
+				hostErr = newHostError("host_offline", "Host is offline")
+			}
+			s.failHostRoute(route, hostErr.code, hostErr.message)
+		}
+	}
+}
+
+func (s *Server) failHostRoute(route *serverHostRoute, code, message string) {
+	s.removeHostRoute(route.routeID)
+	route.close()
+	sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = sendSessionMsg(sendCtx, route.sink, "hosts.route.closed", map[string]any{
+		"subscriptionId": route.routeID, "code": code, "message": message,
+	})
+}

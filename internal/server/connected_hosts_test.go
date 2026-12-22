@@ -573,3 +573,29 @@ func mustJSONForTest(value any) []byte {
 	}
 	return encoded
 }
+
+func TestHostRouteBinaryFrameCodecAndPermissionIntersection(t *testing.T) {
+	payload := []byte{0x01, 0x02, 0xfe, 0xff}
+	encoded, err := encodeHostRouteFrame("sub_route", payload)
+	if err != nil || encoded[0] != hostRouteOpcode {
+		t.Fatalf("encode err=%v frame=%x", err, encoded)
+	}
+	routeID, decoded, ok := decodeHostRouteFrame(encoded)
+	if !ok || routeID != "sub_route" || string(decoded) != string(payload) {
+		t.Fatalf("decode = %q %x ok=%v", routeID, decoded, ok)
+	}
+	bad := []byte{0x10, 0, 1, 'a'}
+	if _, _, ok := decodeHostRouteFrame(bad); ok {
+		t.Fatal("wrong opcode must not decode as a host route")
+	}
+	ceiling := intersectHostPermissions(
+		[]string{"daemon.read", "daemon.manage", "tunnel.manage", "access.manage", "workspace.read", "workspace.write"},
+		[]string{"daemon.read", "workspace.read", "workspace.write", "access.manage", "not.a.permission"},
+	)
+	if len(ceiling) != 4 || ceiling[0] != "daemon.read" || ceiling[1] != "access.manage" || ceiling[2] != "workspace.read" || ceiling[3] != "workspace.write" {
+		t.Fatalf("intersected permissions = %+v", ceiling)
+	}
+	if empty := intersectHostPermissions([]string{"daemon.read"}, []string{}); len(empty) != 0 {
+		t.Fatalf("empty ceiling must fail closed: %+v", empty)
+	}
+}

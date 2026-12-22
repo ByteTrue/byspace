@@ -47,9 +47,20 @@ func (sink *hostChannelSink) SendText(ctx context.Context, text string) error {
 }
 
 func (sink *hostChannelSink) SendBinary(ctx context.Context, data []byte) error {
-	// The host-route binary codec is optional; text frames carry session traffic today.
-	_ = ctx
-	_ = data
+	channel := sink.channel
+	if channel.isClosed() {
+		return &hostError{code: "host_offline", message: "Host channel closed"}
+	}
+	frame, err := encodeHostRouteFrame(channel.routeID, data)
+	if err != nil {
+		return &hostError{code: "resource_limit", message: "Host channel output limit reached"}
+	}
+	sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := channel.parentSink.SendBinary(sendCtx, frame); err != nil {
+		sink.server.closeHostChannel(channel, websocket.StatusMessageTooBig, "Host channel output limit reached")
+		return err
+	}
 	return nil
 }
 
@@ -93,6 +104,7 @@ func (channel *hostLinkChannel) handleFrame(ctx context.Context, data string) {
 	server := channel.virtualSink.server
 	sink := channel.virtualSink
 	clientType := normalizeClientType(hello.ClientType)
+	viaSessionID := server.parentSessionID(channel.parentSink)
 
 	server.mu.Lock()
 	channel.mu.Lock()
@@ -133,7 +145,7 @@ func (channel *hostLinkChannel) handleFrame(ctx context.Context, data string) {
 		AppVersion: hello.AppVersion, AuthMethod: channel.parentAuthMethod,
 		PrincipalID: channel.parentAccountID, ConnectedAt: time.Now().UTC().Format(time.RFC3339Nano),
 		AccountID: channel.parentAccountID, AccountLabel: channel.parentAccountLabel,
-		Routed: true,
+		Routed: true, ViaSessionID: viaSessionID,
 	}
 	if channel.parentAccountID == "" {
 		meta.PrincipalID = "owner"
@@ -234,6 +246,15 @@ func (s *Server) handleHostsLinkOpen(ctx context.Context, sink frameSink, raw js
 	_ = sendSessionMsg(ctx, sink, "hosts.link.open.response", map[string]any{
 		"requestId": req.RequestID, "routeId": routeID,
 	})
+}
+
+func (s *Server) parentSessionID(parent frameSink) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if meta := s.sinkClients[parent]; meta != nil {
+		return meta.SessionID
+	}
+	return ""
 }
 
 func (s *Server) closeHostChannel(channel *hostLinkChannel, statusCode websocket.StatusCode, reason string) {

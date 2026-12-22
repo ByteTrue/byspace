@@ -31,6 +31,14 @@ export interface DirectPipeHostConnection {
   path: string;
 }
 
+export interface RemoteSshHostConnection {
+  id: string;
+  type: "remoteSsh";
+  host: string;
+  sshPort?: number;
+  daemonPort?: number;
+}
+
 export interface RelayHostConnection {
   id: string;
   type: "relay";
@@ -39,10 +47,18 @@ export interface RelayHostConnection {
   daemonPublicKeyB64: string;
 }
 
+export interface RoutedHostConnection {
+  id: string;
+  type: "routed";
+  originServerId: string;
+}
+
 export type HostConnection =
+  | RoutedHostConnection
   | DirectTcpHostConnection
   | DirectSocketHostConnection
   | DirectPipeHostConnection
+  | RemoteSshHostConnection
   | RelayHostConnection;
 
 export type HostLifecycle = Record<string, never>;
@@ -115,25 +131,38 @@ function hostConnectionEquals(left: HostConnection, right: HostConnection): bool
   if (left.type !== right.type || left.id !== right.id) {
     return false;
   }
+  return hostConnectionPayloadEquals(left, right);
+}
 
-  if (left.type === "directTcp" && right.type === "directTcp") {
-    return left.endpoint === right.endpoint && (left.useTls ?? false) === (right.useTls ?? false);
+function hostConnectionPayloadEquals(left: HostConnection, right: HostConnection): boolean {
+  switch (left.type) {
+    case "routed":
+      return right.type === "routed" && left.originServerId === right.originServerId;
+    case "directTcp":
+      return (
+        right.type === "directTcp" &&
+        left.endpoint === right.endpoint &&
+        (left.useTls ?? false) === (right.useTls ?? false)
+      );
+    case "directSocket":
+      return right.type === "directSocket" && left.path === right.path;
+    case "directPipe":
+      return right.type === "directPipe" && left.path === right.path;
+    case "remoteSsh":
+      return (
+        right.type === "remoteSsh" &&
+        left.host === right.host &&
+        left.sshPort === right.sshPort &&
+        left.daemonPort === right.daemonPort
+      );
+    case "relay":
+      return (
+        right.type === "relay" &&
+        left.relayEndpoint === right.relayEndpoint &&
+        left.useTls === right.useTls &&
+        left.daemonPublicKeyB64 === right.daemonPublicKeyB64
+      );
   }
-  if (left.type === "directSocket" && right.type === "directSocket") {
-    return left.path === right.path;
-  }
-  if (left.type === "directPipe" && right.type === "directPipe") {
-    return left.path === right.path;
-  }
-  if (left.type === "relay" && right.type === "relay") {
-    return (
-      left.relayEndpoint === right.relayEndpoint &&
-      left.useTls === right.useTls &&
-      left.daemonPublicKeyB64 === right.daemonPublicKeyB64
-    );
-  }
-
-  return false;
 }
 
 function hostLifecycleEquals(left: HostLifecycle, right: HostLifecycle): boolean {
@@ -352,6 +381,47 @@ export function connectionFromListen(listen: string): HostConnection | null {
   }
 }
 
+function validateSshPort(value: number, label: string): number {
+  if (!Number.isInteger(value) || value < 1 || value > 65535) {
+    throw new Error(`${label} must be between 1 and 65535`);
+  }
+  return value;
+}
+
+export function createRemoteSshHostConnection(input: {
+  host: string;
+  sshPort?: number;
+  daemonPort?: number;
+}): RemoteSshHostConnection {
+  const host = input.host.trim();
+  if (!host || /\s/u.test(host) || host.startsWith("-")) {
+    throw new Error("SSH host is invalid");
+  }
+  const sshPort =
+    input.sshPort === undefined ? undefined : validateSshPort(input.sshPort, "SSH port");
+  const daemonPort =
+    input.daemonPort === undefined ? undefined : validateSshPort(input.daemonPort, "Daemon port");
+  const id = [
+    "ssh",
+    encodeURIComponent(host),
+    sshPort === undefined ? "" : String(sshPort),
+    daemonPort === undefined ? "" : String(daemonPort),
+  ].join(":");
+  return {
+    id,
+    type: "remoteSsh",
+    host,
+    ...(sshPort !== undefined ? { sshPort } : {}),
+    ...(daemonPort !== undefined ? { daemonPort } : {}),
+  };
+}
+
+export function createRoutedHostConnection(originServerId: string): RoutedHostConnection {
+  const origin = originServerId.trim();
+  if (!origin) throw new Error("originServerId is required");
+  return { id: `routed:${origin}`, type: "routed", originServerId: origin };
+}
+
 const StoredHostConnectionSchema = z.discriminatedUnion("type", [
   z.strictObject({
     id: z.string().optional(),
@@ -374,11 +444,23 @@ const StoredHostConnectionSchema = z.discriminatedUnion("type", [
   }),
   z.strictObject({
     id: z.string().optional(),
+    type: z.literal("remoteSsh"),
+    host: z.string(),
+    sshPort: z.number().optional(),
+    daemonPort: z.number().optional(),
+  }),
+  z.strictObject({
+    id: z.string().optional(),
     type: z.literal("relay"),
     relayEndpoint: z.string(),
     useTls: z.boolean().optional(),
     daemonPublicKeyB64: z.string(),
     password: z.unknown().optional(),
+  }),
+  z.strictObject({
+    id: z.string(),
+    type: z.literal("routed"),
+    originServerId: z.string().min(1),
   }),
 ]);
 const StoredHostProfileSchema = z.strictObject({
@@ -417,6 +499,23 @@ function normalizeStoredConnection(connection: StoredHostConnection): HostConnec
   if (connection.type === "directPipe") {
     const path = connection.path.trim();
     return path ? { id: `pipe:${path}`, type: "directPipe", path } : null;
+  }
+  if (connection.type === "remoteSsh") {
+    try {
+      return createRemoteSshHostConnection({
+        host: connection.host,
+        ...(connection.sshPort !== undefined ? { sshPort: connection.sshPort } : {}),
+        ...(connection.daemonPort !== undefined ? { daemonPort: connection.daemonPort } : {}),
+      });
+    } catch {
+      return null;
+    }
+  }
+  if (connection.type === "routed") {
+    const originServerId = connection.originServerId.trim();
+    if (!originServerId) return null;
+    const connectionId = connection.id.trim() || `routed:${originServerId}`;
+    return { id: connectionId, type: "routed", originServerId };
   }
   if (connection.type === "relay") {
     try {
@@ -485,6 +584,36 @@ export function hostHasConnection(host: HostProfile, connection: HostConnection)
 
 export function registryHasConnection(hosts: HostProfile[], connection: HostConnection): boolean {
   return hosts.some((host) => hostHasConnection(host, connection));
+}
+
+export function hostConnectionUri(connection: HostConnection, serverId: string): string | null {
+  switch (connection.type) {
+    case "directTcp":
+      return `tcp://${connection.endpoint}${connection.useTls ? "?ssl=true" : ""}`;
+    case "directSocket":
+      return `unix://${connection.path}`;
+    case "directPipe":
+      return `pipe://${connection.path}`;
+    case "remoteSsh": {
+      const host = connection.host;
+      const at = host.lastIndexOf("@");
+      const user = at >= 0 ? host.slice(0, at) : "";
+      const hostname = (at >= 0 ? host.slice(at + 1) : host).replace(/^\[(.*)\]$/u, "$1");
+      const sshPort = connection.sshPort === undefined ? "" : `:${connection.sshPort}`;
+      const daemonPort =
+        connection.daemonPort === undefined || connection.daemonPort === 6767
+          ? ""
+          : `?daemonPort=${connection.daemonPort}`;
+      return `ssh://${user ? `${encodeURIComponent(user)}@` : ""}${
+        hostname.includes(":") ? `[${hostname}]` : hostname
+      }${sshPort}${daemonPort}`;
+    }
+    case "relay":
+      if (!serverId || !connection.daemonPublicKeyB64) return null;
+      return `relay://${connection.relayEndpoint}/${encodeURIComponent(serverId)}?key=${encodeURIComponent(connection.daemonPublicKeyB64)}${connection.useTls ? "&ssl=true" : ""}`;
+    case "routed":
+      return null;
+  }
 }
 
 export function relayConnectionFromOffer(offer: ConnectionOffer): RelayHostConnection {

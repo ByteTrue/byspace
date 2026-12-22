@@ -1330,6 +1330,13 @@ func (s *Server) serveSessionOnSinkGreeted(
 }
 
 func (s *Server) handleBinaryFrame(ctx context.Context, sink frameSink, raw []byte) {
+	if len(raw) > 0 && raw[0] == hostRouteOpcode {
+		routeID, payload, ok := decodeHostRouteFrame(raw)
+		if ok {
+			s.handleHostRouteBinaryFrame(ctx, sink, routeID, payload)
+		}
+		return
+	}
 	// A relay socket must prove something before it may move a single binary byte.
 	//
 	// Three identities reach this path: a local socket (never marked pending), an operator that

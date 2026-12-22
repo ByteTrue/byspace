@@ -1771,6 +1771,22 @@ export const zhCN: TranslationResources = {
       permissionHint: "当前会话没有查看已连接设备的权限",
       errorTitle: "无法加载设备",
     },
+    hosts: {
+      title: "已连接的主机",
+      inbound: "入站",
+      outbound: "出站",
+      unnamed: "已连接的主机",
+      routedCount: "{{count}} 个路由",
+      routedSession: "路由会话",
+    },
+    details: {
+      access: "访问权限",
+      version: "版本",
+      error: "错误",
+      connected: "已连接",
+      lastSeen: "上次在线",
+      ipAddress: "IP 地址",
+    },
     scopes: {
       fullAccess: "完全访问",
       readOnly: "只读",
@@ -1811,6 +1827,10 @@ export const zhCN: TranslationResources = {
     },
     status: {
       reconnecting: "正在重连",
+      connecting: "正在连接",
+      offline: "离线",
+      disabled: "已禁用",
+      error: "错误",
     },
   },
   hostRefusal: {
@@ -1906,6 +1926,10 @@ export const zhCN: TranslationResources = {
         title: "直接连接",
         description: "本地网络或 VPN。",
       },
+      remoteSsh: {
+        title: "远程 SSH",
+        description: "通过桌面 SSH 客户端连接。",
+      },
       scanQr: {
         title: "扫描二维码",
         description: "加密 relay 连接。",
@@ -1913,6 +1937,15 @@ export const zhCN: TranslationResources = {
       pasteLink: {
         title: "粘贴配对链接",
         description: "加密 relay 连接。",
+      },
+    },
+    remoteSsh: {
+      title: "远程 SSH",
+      helper: "连接到远程主机上运行的 BySpace 守护进程。",
+      fields: {
+        target: "SSH 主机",
+        password: "守护进程密码",
+        optional: "可选",
       },
     },
     direct: {

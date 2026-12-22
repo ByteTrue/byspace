@@ -107,6 +107,10 @@ export function describeActiveConnection(
       return { kind: "local", detail: shortenSocketPath(activeConnection.endpoint) };
     case "directPipe":
       return { kind: "local", detail: shortenPipePath(activeConnection.endpoint) };
+    case "remoteSsh":
+      return { kind: "ssh", detail: activeConnection.endpoint || null };
+    case "routed":
+      return { kind: "routed", detail: activeConnection.endpoint || null };
   }
 }
 
@@ -132,5 +136,9 @@ export function describeHostConnection(
       return { kind: "local", detail: shortenSocketPath(connection.path) };
     case "directPipe":
       return { kind: "local", detail: shortenPipePath(connection.path) };
+    case "remoteSsh":
+      return { kind: "ssh", detail: connection.host || null };
+    case "routed":
+      return { kind: "routed", detail: connection.originServerId || null };
   }
 }

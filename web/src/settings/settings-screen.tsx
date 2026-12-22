@@ -76,6 +76,7 @@ import {
 import { BackHeader } from "@/components/headers/back-header";
 import { ScreenHeader } from "@/components/headers/screen-header";
 import { AddHostMethodModal } from "@/hosts/add-host-method-modal";
+import { RemoteSshAddHostModal } from "@/hosts/remote-ssh-add-host-modal";
 import { AddHostModal } from "@/hosts/add-host-modal";
 import { PairLinkModal } from "@/hosts/pair-link-modal";
 import { Button } from "@/ui/button";
@@ -950,6 +951,7 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
   const [isAddHostMethodVisible, setIsAddHostMethodVisible] = useState(false);
   const [isDirectHostVisible, setIsDirectHostVisible] = useState(false);
   const [isPasteLinkVisible, setIsPasteLinkVisible] = useState(false);
+  const [isRemoteSshVisible, setIsRemoteSshVisible] = useState(false);
   const lastOpenedAddHostIntentRef = useRef<string | null>(null);
   const beforeLeaveRef = useRef<(() => boolean | Promise<boolean>) | null>(null);
   const _registerBeforeLeave = useCallback((guard: (() => boolean | Promise<boolean>) | null) => {
@@ -1045,11 +1047,13 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
     setIsAddHostMethodVisible(false);
     setIsDirectHostVisible(false);
     setIsPasteLinkVisible(false);
+    setIsRemoteSshVisible(false);
   }, []);
 
   const goBackToAddConnectionMethods = useCallback(() => {
     setIsDirectHostVisible(false);
     setIsPasteLinkVisible(false);
+    setIsRemoteSshVisible(false);
     setIsAddHostMethodVisible(true);
   }, []);
 
@@ -1073,6 +1077,11 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
   const handleSelectPasteLink = useCallback(() => {
     setIsAddHostMethodVisible(false);
     setIsPasteLinkVisible(true);
+  }, []);
+
+  const handleSelectRemoteSsh = useCallback(() => {
+    setIsAddHostMethodVisible(false);
+    setIsRemoteSshVisible(true);
   }, []);
 
   const handleHostAdded = useCallback(({ serverId }: { serverId: string }) => {
@@ -1226,7 +1235,14 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
         visible={isAddHostMethodVisible}
         onClose={closeAddConnectionFlow}
         onDirectConnection={handleSelectDirectConnection}
+        onRemoteSsh={handleSelectRemoteSsh}
         onPasteLink={handleSelectPasteLink}
+      />
+      <RemoteSshAddHostModal
+        visible={isRemoteSshVisible}
+        onClose={closeAddConnectionFlow}
+        onCancel={goBackToAddConnectionMethods}
+        onSaved={handleHostAdded}
       />
       <AddHostModal
         visible={isDirectHostVisible}
