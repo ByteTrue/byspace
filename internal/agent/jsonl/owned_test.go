@@ -49,6 +49,10 @@ func TestOwnedJSONLHelper(t *testing.T) {
 			os.Exit(2)
 		}
 	}
+	if mode == "stderr-secret" {
+		fmt.Fprintln(os.Stderr, "private login token fixture-secret C:/private/account.json")
+		os.Exit(1)
+	}
 	scanner := bufio.NewScanner(os.Stdin)
 	for scanner.Scan() {
 		var request map[string]any
@@ -185,5 +189,31 @@ func TestCloseJSONLPreservesFinalOutput(t *testing.T) {
 	}
 	if !strings.Contains(p.stderrBuf.String(), "final diagnostic") {
 		t.Fatal("lost final stderr")
+	}
+}
+
+func TestProcessExitErrorDoesNotExposeStderrSecrets(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := Start(LaunchConfig{Command: exe, Args: []string{"-test.run=^TestOwnedJSONLHelper$"}, Env: append(os.Environ(), "BYSPACE_JSONL_TREE_HELPER=stderr-secret")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	select {
+	case <-p.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("subprocess did not exit")
+	}
+	err = p.Err()
+	if err == nil || !strings.Contains(err.Error(), "process exited") {
+		t.Fatalf("exit error = %v", err)
+	}
+	for _, secret := range []string{"fixture-secret", "C:/private/account.json", "private login token"} {
+		if strings.Contains(err.Error(), secret) {
+			t.Fatalf("exit error leaked %q: %v", secret, err)
+		}
 	}
 }

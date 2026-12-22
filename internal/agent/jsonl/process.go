@@ -176,13 +176,11 @@ func (p *Process) readStdout() {
 	waitErr := p.process.Wait()
 	<-p.stderrDone
 	p.mu.Lock()
-	stderrText := strings.TrimSpace(p.stderrBuf.String())
+	// Native stderr may contain credentials or account paths. Keep the captured tail only
+	// for bounded internal diagnostics; the process error exposed through sessions,
+	// diagnostics, and UI surfaces stays a generic exit description.
 	if waitErr != nil {
-		if stderrText != "" {
-			p.exitErr = fmt.Errorf("process exited (%v): %s", waitErr, stderrText)
-		} else {
-			p.exitErr = fmt.Errorf("process exited (%v)", waitErr)
-		}
+		p.exitErr = fmt.Errorf("process exited (%v)", waitErr)
 	} else {
 		p.exitErr = errors.New("process exited")
 	}

@@ -52,8 +52,12 @@ func runMuseMSPHelper() {
 				_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"jsonrpc": "2.0", "method": "turn/completed", "params": map[string]any{"sessionId": "native-muse-1", "turnId": "turn-early"}})
 				time.Sleep(40 * time.Millisecond)
 			}
+			if os.Getenv("BYSPACE_MUSE_EARLY_COMPLETE_NO_STARTED") == "1" {
+				_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"jsonrpc": "2.0", "method": "turn/completed", "params": map[string]any{"sessionId": "native-muse-1", "turnId": "turn-early"}})
+				time.Sleep(40 * time.Millisecond)
+			}
 			turnID := "turn-1"
-			if os.Getenv("BYSPACE_MUSE_EARLY_COMPLETE") == "1" {
+			if os.Getenv("BYSPACE_MUSE_EARLY_COMPLETE") == "1" || os.Getenv("BYSPACE_MUSE_EARLY_COMPLETE_NO_STARTED") == "1" {
 				turnID = "turn-early"
 			}
 			result = map[string]any{"turnId": turnID, "disposition": "started", "commandId": req["params"].(map[string]any)["commandId"]}
@@ -150,6 +154,28 @@ func TestMuseStartResponseDoesNotReinstallCompletedTurn(t *testing.T) {
 	}
 	if s.Status() != "idle" {
 		t.Fatalf("completed turn reinstalled: status=%s active=%s", s.Status(), s.activeTurnID)
+	}
+}
+
+func TestMuseTerminalNotificationBeforeStartResponseIsApplied(t *testing.T) {
+	env := append(os.Environ(), "BYSPACE_MUSE_HELPER=1", "BYSPACE_MUSE_EARLY_COMPLETE_NO_STARTED=1")
+	s, err := StartMuseSession(LaunchConfig{Provider: "muse", Cwd: t.TempDir(), Env: env}, os.Args[0], []string{"-test.run=^$"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := s.Prompt(ctx, "hello", nil); err != nil {
+		t.Fatal(err)
+	}
+	if s.Status() != "idle" {
+		t.Fatalf("terminal notification before response was lost: status=%s active=%s", s.Status(), s.activeTurnID)
+	}
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), time.Second)
+	defer waitCancel()
+	if err := s.WaitForFinish(waitCtx); err != nil {
+		t.Fatalf("wait after early terminal notification = %v", err)
 	}
 }
 

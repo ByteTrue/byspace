@@ -1,20 +1,23 @@
 package providers
 
 import (
-	"os"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/ByteTrue/byspace/internal/execres"
 )
 
 // openCodePoolEnv appends the platform standard install dirs to PATH. With no
-// HOME/USERPROFILE supplied, only the fixed Unix directories can be added.
+// HOME/USERPROFILE supplied, the expected PATH is whatever the shared resolver
+// adds to an otherwise empty environment on this platform.
 func expectedOpenCodePoolPathWithoutHome() string {
-	if runtime.GOOS == "windows" {
-		return ""
+	for _, entry := range execres.AppendStandardDirs([]string{}) {
+		if key, value, ok := strings.Cut(entry, "="); ok && strings.EqualFold(key, "PATH") {
+			return value
+		}
 	}
-	return strings.Join([]string{"/usr/local/bin", "/opt/homebrew/bin"}, string(os.PathListSeparator))
+	return ""
 }
 
 // Two agents whose environment differs cannot share a server: the process environment is fixed at

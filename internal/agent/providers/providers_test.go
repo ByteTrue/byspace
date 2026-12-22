@@ -127,6 +127,12 @@ while read line; do
     *'"method":"initialize"'*)
       echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"userAgent\":\"codex-test\"}}"
       ;;
+    *'"method":"model/list"'*)
+      echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"data\":[{\"id\":\"gpt-5\",\"displayName\":\"GPT-5\",\"isDefault\":true}]}}"
+      ;;
+    *'"method":"collaborationMode/list"'*)
+      echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"data\":[]}}"
+      ;;
     *'"method":"thread/start"'*)
       echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"thread\":{\"id\":\"th_codex_99\"}}}"
       ;;

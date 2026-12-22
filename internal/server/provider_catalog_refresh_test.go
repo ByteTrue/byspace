@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -29,7 +30,10 @@ func TestProviderCatalogHostFallbackStartsWorkspaceBuild(t *testing.T) {
 	defer srv.Close()
 
 	waitForHostProviderCatalogProbe(t, srv)
-	host := &providerCatalog{hash: "psh_host"}
+	host := &providerCatalog{
+		hash:             "psh_host",
+		gooseFingerprint: gooseCatalogFingerprint(providersFromConfig(srv.store.LoadDaemonConfig())),
+	}
 	srv.storeProviderCatalog("", host)
 	project := t.TempDir()
 	if got := srv.providerCatalogOrBuild(project); got != host {
@@ -160,7 +164,10 @@ func TestProviderCatalogRetriesBuildInvalidatedWhileProbing(t *testing.T) {
 	// A home refresh invalidates W1 and publishes a fresh host catalog. The client's workspace
 	// refetch arrives while W1 still owns the build marker.
 	srv.invalidateProviderCatalogs()
-	refreshedHost := &providerCatalog{hash: "psh_refreshed_host"}
+	refreshedHost := &providerCatalog{
+		hash:             "psh_refreshed_host",
+		gooseFingerprint: gooseCatalogFingerprint(providersFromConfig(srv.store.LoadDaemonConfig())),
+	}
 	srv.storeProviderCatalog("", refreshedHost)
 	if got := srv.providerCatalogOrBuild(project); got != refreshedHost {
 		t.Fatal("workspace refetch did not use the refreshed host catalog")
@@ -194,7 +201,10 @@ func TestProviderCatalogRetriesWithFreshProbeDeadline(t *testing.T) {
 	}, "workspace probe to start")
 
 	srv.invalidateProviderCatalogs()
-	refreshedHost := &providerCatalog{hash: "psh_refreshed_host"}
+	refreshedHost := &providerCatalog{
+		hash:             "psh_refreshed_host",
+		gooseFingerprint: gooseCatalogFingerprint(providersFromConfig(srv.store.LoadDaemonConfig())),
+	}
 	srv.storeProviderCatalog("", refreshedHost)
 	if got := srv.providerCatalogOrBuild(project); got != refreshedHost {
 		t.Fatal("workspace refetch did not use the refreshed host catalog")
@@ -300,8 +310,9 @@ func TestProviderSettingsRefreshUpdatesWorkspaceCatalogs(t *testing.T) {
 	defer srv.Close()
 
 	project := t.TempDir()
-	srv.storeProviderCatalog("", &providerCatalog{hash: "psh_old_host"})
-	srv.storeProviderCatalog(project, &providerCatalog{hash: "psh_old_project"})
+	fingerprint := gooseCatalogFingerprint(providersFromConfig(srv.store.LoadDaemonConfig()))
+	srv.storeProviderCatalog("", &providerCatalog{hash: "psh_old_host", gooseFingerprint: fingerprint})
+	srv.storeProviderCatalog(project, &providerCatalog{hash: "psh_old_project", gooseFingerprint: fingerprint})
 	raw, _ := json.Marshal(map[string]any{
 		"type":      "refresh_providers_snapshot_request",
 		"requestId": "refresh-settings",
@@ -339,5 +350,72 @@ func TestTargetedProviderCatalogBuildSkipsPiUnlessRequested(t *testing.T) {
 	srv.buildProviderCatalogFor(context.Background(), srv.store.LoadDaemonConfig(), "", []string{"codex"})
 	if hasFile(marker) {
 		t.Fatal("targeted Codex catalog build also probed Pi")
+	}
+}
+
+// An explicit refresh that observes a changed launcher (for example an executable removed or
+// replaced while a probe was in flight) must wait for the single-flight slot and probe the
+// current launcher instead of returning the old probe's result.
+func TestProviderCatalogRefreshReprobesChangedLauncher(t *testing.T) {
+	srv := newProviderCatalogCacheServer(t.TempDir())
+	dir := t.TempDir()
+	executable := filepath.Join(dir, "provider")
+	if err := os.WriteFile(executable, []byte("first"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := map[string]any{"providers": map[string]any{"fixture": map[string]any{
+		"extends": "pi", "enabled": true,
+		"command": []any{executable, filepath.Join(dir, "provider-peer.mjs")},
+	}}}
+	srv.store.SaveDaemonConfig(cfg)
+	started, joined, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var joinedOnce sync.Once
+	srv.providerCatalogWaitStarted = func() { joinedOnce.Do(func() { close(joined) }) }
+	var calls atomic.Int32
+	srv.providerCatalogBuilder = func(_ context.Context, _ map[string]any, _ string, only []string) *providerCatalog {
+		n := calls.Add(1)
+		status := "ready"
+		if _, err := os.Stat(executable); err != nil {
+			status = "unavailable"
+		}
+		if n == 1 {
+			close(started)
+			<-release
+		}
+		return catalogFromEntries([]map[string]any{{"provider": only[0], "status": status, "enabled": true}})
+	}
+	firstDone := make(chan struct{})
+	go func() {
+		defer close(firstDone)
+		srv.rebuildProviderCatalogFor(context.Background(), cfg, "", []string{"fixture"})
+	}()
+	<-started
+	if err := os.Remove(executable); err != nil {
+		t.Fatal(err)
+	}
+	nextDone := make(chan struct{})
+	go func() {
+		defer close(nextDone)
+		srv.rebuildProviderCatalogFor(context.Background(), cfg, "", []string{"fixture"})
+	}()
+	select {
+	case <-joined:
+	case <-time.After(5 * time.Second):
+		t.Fatal("refresher did not observe the active provider flight")
+	}
+	close(release)
+	<-firstDone
+	<-nextDone
+	if calls.Load() != 2 {
+		t.Fatalf("provider probes = %d, want a fresh probe for the changed launcher", calls.Load())
+	}
+	var status any
+	for _, entry := range srv.cachedProviderCatalog("").entries {
+		if entry["provider"] == "fixture" {
+			status = entry["status"]
+		}
+	}
+	if status != "unavailable" {
+		t.Fatalf("cached launcher status = %v, want unavailable", status)
 	}
 }

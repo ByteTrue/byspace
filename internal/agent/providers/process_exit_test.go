@@ -364,6 +364,10 @@ func TestCodexAutoReviewInitializesThreadReviewer(t *testing.T) {
 }
 
 func runProcessExitOMPHelper() int {
+	if os.Getenv("BYSPACE_OMP_FAIL_STDERR") == "1" {
+		fmt.Fprintln(os.Stderr, "private login token fixture-secret C:/private/account.json")
+		return 1
+	}
 	encoder := json.NewEncoder(os.Stdout)
 	decoder := json.NewDecoder(os.Stdin)
 	if encoder.Encode(map[string]any{"type": "ready", "protocolVersion": 1}) != nil {
@@ -412,6 +416,30 @@ func runProcessExitOMPHelper() int {
 		}
 		if encoder.Encode(map[string]any{"type": "response", "id": id, "command": command, "success": true, "data": map[string]any{}}) != nil {
 			return 2
+		}
+	}
+}
+
+func TestOMPStartupErrorDoesNotExposeStderrSecrets(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := LaunchConfig{
+		Provider: "omp", Cwd: t.TempDir(),
+		Env:            append(os.Environ(), processExitHelperEnv+"=omp", "BYSPACE_OMP_FAIL_STDERR=1"),
+		ProviderConfig: map[string]any{"command": []any{exe, "-test.run=^TestProcessExitSubprocessHelper$", "--"}},
+	}
+	session, err := StartProviderSession(cfg)
+	if err == nil && session != nil {
+		_ = session.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "OMP exited before ready") {
+		t.Fatalf("startup error = %v", err)
+	}
+	for _, secret := range []string{"fixture-secret", "C:/private/account.json", "private login token"} {
+		if strings.Contains(err.Error(), secret) {
+			t.Fatalf("startup error leaked %q: %v", secret, err)
 		}
 	}
 }
