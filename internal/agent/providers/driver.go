@@ -53,6 +53,38 @@ type ManagedSession interface {
 // ModeDefinition describes a selectable provider mode (e.g. plan, default, auto, build).
 type ModeDefinition = sdk.ModeDefinition
 
+// HasDynamicModes reports whether selectable modes come from a workspace session.
+func HasDynamicModes(spec ProviderSpec) bool {
+	return spec.Protocol == "acp" || spec.Protocol == "opencode-http"
+}
+
+// DecorateModes preserves the runtime inventory and inherits metadata only for matching IDs.
+func DecorateModes(modes, definitions []ModeDefinition) []ModeDefinition {
+	decorated := append([]ModeDefinition{}, modes...)
+	for i := range decorated {
+		mode := &decorated[i]
+		for _, definition := range definitions {
+			if mode.ID != definition.ID {
+				continue
+			}
+			if mode.Icon == "" {
+				mode.Icon = definition.Icon
+			}
+			if mode.ColorTier == "" {
+				mode.ColorTier = definition.ColorTier
+			}
+			if mode.PermissionTier == "" {
+				mode.PermissionTier = definition.PermissionTier
+			}
+			if !mode.UnattendedExplicit && !mode.IsUnattended {
+				mode.IsUnattended = definition.IsUnattended
+			}
+			break
+		}
+	}
+	return decorated
+}
+
 // FeatureDefinition describes a provider toggle/select feature.
 type FeatureDefinition struct {
 	ID           string               `json:"id"`
@@ -85,14 +117,11 @@ type ProviderSpec struct {
 	Models         []sdk.CatalogModel
 }
 
-// CatalogIsGlobal reports whether discovery is independent of the workspace. Unknown runtimes
-// stay scoped. Hoplite intentionally opens remote workspaces only for workspace catalogs.
+// CatalogIsGlobal reports whether discovery is independent of the workspace.
+// ACP mode inventories are negotiated per workspace, even for the same configured adapter.
 func (spec ProviderSpec) CatalogIsGlobal() bool {
-	if spec.ID == "hoplite" {
-		return false
-	}
 	switch spec.Protocol {
-	case "claude-stream", "codex-rpc", "acp", "msp":
+	case "claude-stream", "codex-rpc", "msp":
 		return true
 	default:
 		return false
@@ -218,6 +247,13 @@ func GetProviderSpec(providerID string) ProviderSpec {
 	if isAntigravity(id) {
 		return agyProviderSpec(id)
 	}
+	// These integrations negotiate their modes with the native process. The generic
+	// placeholder must not reject a mode already offered by their runtime catalog.
+	modes := []ModeDefinition{{ID: "agent", Label: "Agent"}}
+	switch id {
+	case "fx", "hermes", "hoplite", "mistral-vibe":
+		modes = []ModeDefinition{}
+	}
 	return ProviderSpec{
 		ID:             id,
 		Label:          id,
@@ -226,7 +262,7 @@ func GetProviderSpec(providerID string) ProviderSpec {
 		DefaultArgs:    []string{"--acp"},
 		Protocol:       "acp",
 		CatalogRefresh: CatalogRefreshOnDemand,
-		Modes:          []ModeDefinition{{ID: "agent", Label: "Agent"}},
+		Modes:          modes,
 		Features:       []FeatureDefinition{},
 		Models: []sdk.CatalogModel{
 			{ID: "default", Label: id + " Default", Provider: id, IsDefault: true, IsSelectable: true},
@@ -315,7 +351,15 @@ func BuildSnapshotMetadata(piCommandOverride string, customProviders map[string]
 	claudeModels := func(cfg map[string]any) []sdk.CatalogModel {
 		return ClaudeModelsWithSettingsVersion(cfg, "", map[string]struct{}{})
 	}
-	return buildSnapshotEntries(nil, piCommandOverride, customProviders, nil, present, claudeModels)
+	entries := buildSnapshotEntries(nil, piCommandOverride, customProviders, nil, present, claudeModels)
+	for _, entry := range entries {
+		id, _ := entry["provider"].(string)
+		config, _ := customProviders[id].(map[string]any)
+		if HasDynamicModes(ResolveProviderSpecWithConfig(id, config)) {
+			delete(entry, "modes")
+		}
+	}
+	return entries
 }
 
 func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalog, piCommandOverride string, customProviders map[string]any, only []string, available func(LaunchConfig) bool, claudeModels func(map[string]any) []sdk.CatalogModel) []map[string]any {
@@ -398,7 +442,7 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		if providerErr != "" {
 			entry["error"] = providerErr
 		}
-		entries = append(entries, withShownModels(withCatalog(entry, MergeProviderModels(spec.ID, override, models), modes), override))
+		entries = append(entries, withShownModels(withCatalog(entry, MergeProviderModels(spec.ID, override, models), DecorateModes(modes, spec.Modes)), override))
 	}
 
 	// The scripted providers follow the built-ins, matching node's registry which lists every registered
@@ -509,7 +553,7 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		if providerErr != "" {
 			entry["error"] = providerErr
 		}
-		entries = append(entries, withShownModels(withCatalog(entry, MergeProviderModels(id, cfgMap, runtimeModels), runtimeModes), cfgMap))
+		entries = append(entries, withShownModels(withCatalog(entry, MergeProviderModels(id, cfgMap, runtimeModels), DecorateModes(runtimeModes, spec.Modes)), cfgMap))
 	}
 	return entries
 }
@@ -517,7 +561,7 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 // Only native runtimes with static modes can supply a complete configured catalog.
 // OpenCode agents and explicit ACP overrides still negotiate their modes at runtime.
 func hasConfiguredCatalog(spec ProviderSpec, cfg map[string]any) bool {
-	if spec.Protocol == "acp" || spec.Protocol == "opencode-http" || configStringField(cfg, "extends") == "acp" {
+	if HasDynamicModes(spec) || configStringField(cfg, "extends") == "acp" {
 		return false
 	}
 	return len(spec.Modes) > 0 && len(catalogModelsFromConfig(cfg["models"], spec.ID)) > 0

@@ -300,6 +300,117 @@ func TestCapabilitySnapshotInvalidatedByLauncherReplacement(t *testing.T) {
 	}
 }
 
+type snapshotModeSession struct {
+	providers.ManagedSession
+	modes []providers.ModeDefinition
+}
+
+func (s *snapshotModeSession) Capabilities() sdk.AgentCapabilities {
+	return sdk.AgentCapabilities{SupportsDynamicModes: true}
+}
+func (s *snapshotModeSession) AvailableModes() []providers.ModeDefinition { return s.modes }
+
+func TestLiveModeObservationOutranksEditedAdapterAndCanBecomeEmpty(t *testing.T) {
+	root := t.TempDir()
+	srv := &Server{store: store.New(root), homeDir: root}
+	const provider = "changing-mode-provider"
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{
+		provider: map[string]any{"extends": "acp", "command": []any{"not-launched"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	rec := store.AgentRecord{Provider: provider, Cwd: root}
+	session := &snapshotModeSession{ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: root}), modes: []providers.ModeDefinition{{ID: "bypassPermissions", Label: "Constrained", ColorTier: "safe"}}}
+	defer session.Close()
+	observed := srv.agentCapabilities(rec, session)
+	rec.CapabilitySnapshot = &observed
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{
+		provider: map[string]any{"extends": "claude", "command": []any{"not-launched"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	session.modes = []providers.ModeDefinition{{ID: "bypassPermissions", Label: "Constrained"}}
+	live := srv.agentCapabilities(rec, session)
+	if len(live.Modes) != 1 || live.Modes[0].ColorTier != "safe" || live.Modes[0].IsUnattended {
+		t.Fatalf("new adapter metadata altered the running session: %#v", live.Modes)
+	}
+	session.modes = []providers.ModeDefinition{}
+	live = srv.agentCapabilities(rec, session)
+	if len(live.Modes) != 0 || live.Capabilities.SupportsDynamicModes {
+		t.Fatalf("explicit empty live inventory retained old modes: %#v", live)
+	}
+}
+
+func TestUnknownObservedModeInventoryCanUseLaterScopedCatalog(t *testing.T) {
+	root := t.TempDir()
+	srv := &Server{store: store.New(root), homeDir: root, providerCatalogCacheLoaded: true, providerCatalogs: make(map[string]*providerCatalog)}
+	const provider = "unknown-opencode-modes"
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{
+		provider: map[string]any{"extends": "opencode", "command": []any{filepath.Join(root, "not-launched")}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	rec := store.AgentRecord{Provider: provider, Cwd: root}
+	session := &snapshotCapabilitySession{MockSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: root}), caps: sdk.AgentCapabilities{SupportsDynamicModes: true}}
+	defer session.Close()
+	observed := srv.agentCapabilities(rec, session)
+	if observed.Modes != nil {
+		t.Fatal("unavailable mode inventory was recorded as explicit empty")
+	}
+	rec.CapabilitySnapshot = &observed
+	cold := srv.buildAgentSnapshotPayload(rec)
+	if cold["capabilities"].(map[string]any)["supportsDynamicModes"] != false || len(cold["availableModes"].([]providers.ModeDefinition)) != 0 {
+		t.Fatalf("unknown modes were exposed: %#v", cold)
+	}
+	srv.providerCatalogs[providerCatalogKey(root)] = &providerCatalog{entries: []map[string]any{{"provider": provider, "status": "ready", "modes": []providers.ModeDefinition{{ID: "review", Label: "Review"}}}}}
+	known := srv.buildAgentSnapshotPayload(rec)
+	if known["capabilities"].(map[string]any)["supportsDynamicModes"] != true || len(known["availableModes"].([]providers.ModeDefinition)) != 1 {
+		t.Fatalf("later scoped observation was ignored: %#v", known)
+	}
+	// Reading may fill the view, but does not rewrite the durable observation.
+	if rec.CapabilitySnapshot.Modes != nil {
+		t.Fatal("read rewrote the original observation")
+	}
+}
+
+func TestColdCapabilitySnapshotUsesOnlyItsScopedModeInventory(t *testing.T) {
+	root := t.TempDir()
+	a, b, empty, unknown := filepath.Join(root, "a"), filepath.Join(root, "b"), filepath.Join(root, "empty"), filepath.Join(root, "unknown")
+	srv := &Server{store: store.New(root), homeDir: root, providerCatalogCacheLoaded: true, providerCatalogs: make(map[string]*providerCatalog)}
+	const provider = "scoped-capability"
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{
+		provider: map[string]any{"extends": "acp", "command": []any{filepath.Join(root, "not-launched")}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range []struct{ cwd, mode string }{{a, "review-a"}, {b, "review-b"}, {empty, ""}} {
+		modes := []providers.ModeDefinition{}
+		if entry.mode != "" {
+			modes = append(modes, providers.ModeDefinition{ID: entry.mode, Label: entry.mode})
+		}
+		srv.providerCatalogs[providerCatalogKey(entry.cwd)] = &providerCatalog{entries: []map[string]any{{"provider": provider, "status": "ready", "modes": modes}}}
+	}
+	for _, entry := range []struct{ cwd, mode string }{{a, "review-a"}, {b, "review-b"}, {empty, ""}, {unknown, ""}, {"", ""}} {
+		snapshot := srv.agentCapabilities(store.AgentRecord{Provider: provider, Cwd: entry.cwd}, nil)
+		if entry.mode == "" {
+			if len(snapshot.Modes) != 0 || snapshot.Capabilities.SupportsDynamicModes {
+				t.Fatalf("invented modes for %q: %#v", entry.cwd, snapshot)
+			}
+		} else if len(snapshot.Modes) != 1 || snapshot.Modes[0].ID != entry.mode || !snapshot.Capabilities.SupportsDynamicModes {
+			t.Fatalf("wrong scoped modes for %q: %#v", entry.cwd, snapshot)
+		}
+	}
+	// A session's explicit empty observation wins over a later catalog from another session.
+	rec := store.AgentRecord{Provider: provider, Cwd: a}
+	observed := srv.agentCapabilities(rec, nil)
+	observed.Modes = []providers.ModeDefinition{}
+	observed.Capabilities.SupportsDynamicModes = false
+	rec.CapabilitySnapshot = &observed
+	if snapshot := srv.agentCapabilities(rec, nil); len(snapshot.Modes) != 0 || snapshot.Capabilities.SupportsDynamicModes {
+		t.Fatalf("cached modes overrode explicit disabled observation: %#v", snapshot)
+	}
+}
+
 func TestObservedEmptyCapabilitiesAndModesAreNotUnknown(t *testing.T) {
 	srv := &Server{store: store.New(t.TempDir())}
 	rec := store.AgentRecord{ID: "empty-observation", Provider: "claude", Cwd: t.TempDir()}

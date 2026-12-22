@@ -16,7 +16,8 @@ import (
 	"github.com/ByteTrue/byspace/internal/home"
 )
 
-const providerCatalogCacheVersion = 1
+// Version 1 could persist generic ACP defaults as discovered mode inventories.
+const providerCatalogCacheVersion = 2
 
 type providerCatalogCacheEntry struct {
 	Entries     []map[string]any  `json:"entries"`

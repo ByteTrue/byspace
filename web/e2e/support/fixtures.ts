@@ -39,6 +39,7 @@ const daemonTest = browserTest.extend<
     e2eDaemonEnvironment: Record<string, string>;
     e2eForkProviders: string[];
     e2eInjectBySpaceTools: boolean;
+    e2eWorkerIsolation: string;
     e2eWorker: void;
     e2eWorkerConnection: SeedDaemonConnection;
   }
@@ -47,12 +48,21 @@ const daemonTest = browserTest.extend<
   e2eInjectBySpaceTools: [false, { scope: "worker", option: true }],
   e2eDaemonConfig: [undefined, { scope: "worker", option: true }],
   e2eDaemonEnvironment: [{}, { scope: "worker", option: true }],
+  e2eWorkerIsolation: ["", { scope: "worker", option: true }],
   e2eWorker: [
     async (
-      { e2eDaemonConfig, e2eDaemonEnvironment, e2eForkProviders, e2eInjectBySpaceTools },
+      {
+        e2eDaemonConfig,
+        e2eDaemonEnvironment,
+        e2eForkProviders,
+        e2eInjectBySpaceTools,
+        e2eWorkerIsolation,
+      },
       provide,
       workerInfo,
     ) => {
+      // The key forces a fresh Playwright worker for daemon-global catalog workflows.
+      void e2eWorkerIsolation;
       const worker = await startE2EWorker(workerInfo.workerIndex, {
         daemonConfig: e2eDaemonConfig,
         environment: e2eDaemonEnvironment,

@@ -76,21 +76,28 @@ func (s *Server) agentCapabilities(rec store.AgentRecord, session providers.Mana
 		}
 	}
 	if session == nil && rec.CapabilitySnapshot != nil && rec.CapabilitySnapshot.AdapterKey == key {
-		return *rec.CapabilitySnapshot
+		observed := *rec.CapabilitySnapshot
+		if observed.Modes == nil {
+			observed.Modes, _ = s.providerModesForConfig(rec.Provider, rec.Cwd, nil, config)
+		}
+		return observed
 	}
-	return capabilitySnapshot(rec, config, session, key)
+	return s.capabilitySnapshot(rec, config, session, key)
 }
 
-func capabilitySnapshot(rec store.AgentRecord, config map[string]any, session providers.ManagedSession, key string) sdk.CapabilitySnapshot {
+func (s *Server) capabilitySnapshot(rec store.AgentRecord, config map[string]any, session providers.ManagedSession, key string) sdk.CapabilitySnapshot {
 	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, config)
 	caps := providers.CapabilitiesForConfig(rec.Provider, config, session)
 	rewind := rewindCapabilitiesForSession(rec.Provider, session)
-	modes := spec.Modes
-	if spec.Protocol == "acp" {
-		modes = nil
-	}
-	if session != nil && rec.CapabilitySnapshot != nil {
+	var modes []providers.ModeDefinition
+	if session != nil && rec.CapabilitySnapshot != nil && rec.CapabilitySnapshot.Modes != nil {
 		modes = rec.CapabilitySnapshot.Modes
+		if reporter, ok := session.(providers.ModeReporter); ok {
+			// Keep the metadata of this running adapter, not a newly edited provider config.
+			modes = providers.DecorateModes(reporter.AvailableModes(), modes)
+		}
+	} else {
+		modes, _ = s.providerModesForConfig(rec.Provider, rec.Cwd, session, config)
 	}
 	if session == nil {
 		rewind = providers.RewindCapabilities{}
@@ -108,13 +115,12 @@ func capabilitySnapshot(rec store.AgentRecord, config map[string]any, session pr
 			// OpenCode's version is unknown before negotiation. No rewind mode is promised.
 		}
 	}
-	if reporter, ok := session.(interface {
-		AvailableModes() []providers.ModeDefinition
-	}); ok {
-		modes = reporter.AvailableModes()
-	}
-	if modes == nil {
-		modes = []providers.ModeDefinition{}
+	if modes != nil {
+		if session != nil {
+			caps.SupportsDynamicModes = caps.SupportsDynamicModes && len(modes) > 0
+		} else if providers.HasDynamicModes(spec) {
+			caps.SupportsDynamicModes = len(modes) > 0
+		}
 	}
 	return sdk.CapabilitySnapshot{AdapterKey: key, Capabilities: caps, Modes: modes,
 		RewindConversation: rewind.Conversation, RewindFiles: rewind.Files, RewindBoth: rewind.SupportsRewindBoth()}

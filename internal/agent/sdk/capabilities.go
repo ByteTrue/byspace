@@ -18,6 +18,8 @@ type ModeDefinition struct {
 	ColorTier      string `json:"colorTier,omitempty"`
 	PermissionTier string `json:"permissionTier,omitempty"`
 	IsUnattended   bool   `json:"isUnattended,omitempty"`
+	// UnattendedExplicit prevents inherited metadata from overriding an observed false value.
+	UnattendedExplicit bool `json:"-"`
 }
 
 // CapabilitySnapshot is a last observed session contract, scoped to its configured adapter.

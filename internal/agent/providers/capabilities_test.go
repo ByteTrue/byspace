@@ -53,6 +53,15 @@ func TestOMPCapabilitiesDoNotOfferLaunchOnlyModeControl(t *testing.T) {
 	}
 }
 
+func TestModeMetadataDoesNotOverrideExplicitUnattendedDenial(t *testing.T) {
+	definitions := []ModeDefinition{{ID: "same", Label: "Inherited", ColorTier: "dangerous", IsUnattended: true}}
+	observed := []ModeDefinition{{ID: "same", Label: "Native", IsUnattended: false, UnattendedExplicit: true}}
+	modes := DecorateModes(observed, definitions)
+	if len(modes) != 1 || modes[0].IsUnattended || modes[0].Label != "Native" || modes[0].ColorTier != "dangerous" {
+		t.Fatalf("explicit native denial or inherited presentation lost: %#v", modes)
+	}
+}
+
 func TestCapabilitiesFollowConfiguredAdapter(t *testing.T) {
 	for _, provider := range []string{"claude", "codex", "opencode", "omp", "muse", "pi"} {
 		t.Run(provider, func(t *testing.T) {
