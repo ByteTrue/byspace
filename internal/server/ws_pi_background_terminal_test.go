@@ -3,57 +3,86 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
+	"time"
 
-	"github.com/ByteTrue/byspace/internal/agent/pi"
 	"github.com/ByteTrue/byspace/internal/agent/providers"
+	"github.com/ByteTrue/byspace/internal/testutil/idlenative"
 )
 
-type piBackgroundTerminalSession struct {
-	providers.ManagedSession
-	calls int
-}
-
-func (s *piBackgroundTerminalSession) ManageBackgroundTerminal(_ context.Context, taskID string) ([]pi.BackgroundTerminalTask, error) {
-	s.calls++
-	tasks := []pi.BackgroundTerminalTask{{ID: "task-1", Command: "npm run dev", Status: "running"}}
-	if taskID == tasks[0].ID {
-		tasks[0].Status = "killed"
+// All native families use this same authenticated RPC/replacement lane. The provider here is
+// a real OMP adapter over a controlled subprocess, not an implementation of ManagedSession.
+func TestNativeJobsRPCPreservesCapabilityAndAccess(t *testing.T) {
+	srv, clock := newIdleCleanupTestServer(t)
+	exe, args, env, control := idlenative.Launch(t, "omp")
+	cwd := t.TempDir()
+	sess, err := providers.StartOMPSession(providers.LaunchConfig{Provider: "omp", Cwd: cwd, Env: env}, exe, args)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return tasks, nil
-}
-
-func TestPiManageBackgroundTerminal(t *testing.T) {
-	const runningRoster = `[{"id":"task-1","command":"npm run dev","kind":"shell","status":"running","canStop":true}]`
-	const stoppedRoster = `[{"id":"task-1","command":"npm run dev","kind":"shell","status":"killed"}]`
-	for _, tc := range []struct {
-		name, params, tasks, responseError string
-		permissions                        []string
-		calls                              int
-	}{
-		{name: "list", tasks: runningRoster, responseError: "null", permissions: []string{"workspace.read"}, calls: 1},
-		{name: "empty task lists", params: `,"taskId":""`, tasks: runningRoster, responseError: "null", permissions: []string{"workspace.read"}, calls: 1},
-		{name: "stop", params: `,"taskId":"task-1"`, tasks: stoppedRoster, responseError: "null", permissions: []string{"workspace.read", "workspace.write"}, calls: 1},
-		{name: "reject read-only stop", params: `,"taskId":"task-1"`, tasks: "null", responseError: `"Permission denied: stopping background work requires workspace.write"`, permissions: []string{"workspace.read"}},
-		{name: "cold agent", tasks: "null", responseError: `"Background work requires a running agent with native task support"`, permissions: []string{"workspace.read"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			piSession := &piBackgroundTerminalSession{}
-			srv := &Server{metrics: newRuntimeMetrics(), agents: map[string]*managedPi{}}
-			if tc.name != "cold agent" {
-				srv.agents["pi-agent"] = &managedPi{session: piSession}
-			}
-			sink := &recordingSink{}
-			srv.SetSinkPermissions(sink, tc.permissions)
-			raw := json.RawMessage(`{"type":"agent.pi.manage_background_terminal.request","requestId":"req-1","agentId":"pi-agent"` + tc.params + `}`)
-			srv.handleSessionMessage(context.Background(), sink, raw)
-			want := `{"message":{"payload":{"error":` + tc.responseError + `,"requestId":"req-1","tasks":` + tc.tasks + `},"type":"agent.pi.manage_background_terminal.response"},"type":"session"}`
-			if len(sink.texts) != 1 || sink.texts[0] != want {
-				t.Fatalf("response = %v, want %s", sink.texts, want)
-			}
-			if piSession.calls != tc.calls {
-				t.Fatalf("Pi calls = %d, want %d", piSession.calls, tc.calls)
-			}
-		})
+	defer sess.Close()
+	rec := idleTestAgentRecord(idleTestWorkspace(t, srv, cwd), "native-jobs", "omp", clock.Now().Add(-time.Hour))
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	srv.agents[rec.ID] = &managedPi{record: rec, session: sess}
+	idlenative.Write(t, control, idlenative.Control{State: idlenative.Settled(), Events: []map[string]any{{"type": "extension_ui_request", "method": "setStatus", "statusKey": "byspace:background-work", "statusText": `{"v":1,"jobs":[{"id":"job","type":"future-kind","label":"Native job"}]}`}}})
+	if _, err := sess.GetState(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	call := func(task string, permissions []string) map[string]any {
+		t.Helper()
+		sink := &recordingSink{}
+		srv.SetSinkPermissions(sink, permissions)
+		raw, _ := json.Marshal(map[string]any{"type": "agent.pi.manage_background_terminal.request", "requestId": "r", "agentId": rec.ID, "taskId": task})
+		srv.handleSessionMessage(context.Background(), sink, raw)
+		if len(sink.texts) != 1 {
+			t.Fatalf("response=%v", sink.texts)
+		}
+		var envelope struct {
+			Message struct {
+				Payload map[string]any `json:"payload"`
+			} `json:"message"`
+		}
+		if err := json.Unmarshal([]byte(sink.texts[0]), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		return envelope.Message.Payload
+	}
+	read := []string{"workspace.read"}
+	write := []string{"workspace.read", "workspace.write"}
+	result := call("", read)
+	if result["error"] != nil {
+		t.Fatal(result)
+	}
+	tasks := result["tasks"].([]any)
+	task := tasks[0].(map[string]any)
+	if task["canStop"] != false || task["kind"] != "future-kind" {
+		t.Fatalf("capability overwritten: %v", task)
+	}
+	if result := call("job", read); !strings.Contains(result["error"].(string), "workspace.write") {
+		t.Fatal(result)
+	}
+	if result := call("job", write); !strings.Contains(result["error"].(string), "no longer stoppable") {
+		t.Fatal(result)
+	}
+	// Stale client job IDs never become control text, even with write permission.
+	if result := call("missing /jobs kill all", write); !strings.Contains(result["error"].(string), "no longer stoppable") {
+		t.Fatal(result)
+	}
+	archived := clock.Now().Format(time.RFC3339Nano)
+	rec.ArchivedAt = &archived
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	if result := call("", read); !strings.Contains(result["error"].(string), "no longer active") {
+		t.Fatal(result)
+	}
+	srv.mu.Lock()
+	delete(srv.agents, rec.ID)
+	srv.mu.Unlock()
+	if result := call("", read); !strings.Contains(result["error"].(string), "running agent") {
+		t.Fatal(result)
 	}
 }

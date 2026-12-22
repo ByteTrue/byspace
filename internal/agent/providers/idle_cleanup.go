@@ -80,6 +80,38 @@ func (s *CodexSession) CanStopRuntime(ctx context.Context) (bool, error) {
 			return false, nil
 		}
 	}
+	// A completed command can leave a live native terminal, including one on a loaded
+	// child thread. The turn ledger alone cannot authorize destroying its app-server.
+	loaded, err := s.rpcCall(ctx, "thread/loaded/list", map[string]any{})
+	if err != nil {
+		return false, err
+	}
+	ids, ok := loaded["data"].([]any)
+	if !ok {
+		return false, fmt.Errorf("Codex loaded-thread inventory is incomplete")
+	}
+	threads := map[string]bool{threadID: true}
+	for _, raw := range ids {
+		id, ok := raw.(string)
+		if !ok || id == "" {
+			return false, fmt.Errorf("Codex loaded-thread identity is invalid")
+		}
+		threads[id] = true
+	}
+	for id := range threads {
+		inventory, err := s.rpcCall(ctx, "thread/backgroundTerminals/list", map[string]any{"threadId": id})
+		if err != nil {
+			return false, err
+		}
+		rows, ok := inventory["data"].([]any)
+		cursor, hasCursor := inventory["nextCursor"]
+		if !ok || !hasCursor || cursor != nil {
+			return false, fmt.Errorf("Codex terminal inventory is incomplete")
+		}
+		if len(rows) != 0 {
+			return false, nil
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.threadID != threadID || s.status != "idle" || s.activeTurnID != "" || s.nativeTurnID != "" || len(s.pendingPermissions) != 0 || len(s.pending) != 0 {

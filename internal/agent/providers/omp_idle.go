@@ -142,7 +142,16 @@ type OMPBackgroundJob struct {
 	Command string `json:"command,omitempty"`
 }
 
+type ompBackgroundControl struct {
+	Version    int    `json:"v"`
+	Capability string `json:"capability"`
+	Generation string `json:"generation"`
+	SessionID  string `json:"sessionId"`
+}
+
 type ompBackgroundWorkState struct {
+	control  *ompBackgroundControl
+	text     string
 	observed bool
 	valid    bool
 	jobs     []OMPBackgroundJob
@@ -157,22 +166,25 @@ func (s *OMPManagedSession) OMPBackgroundWorkSnapshot() (jobs []OMPBackgroundJob
 }
 
 func (s *OMPManagedSession) recordOMPBackgroundSafetyLocked(text string) {
-	s.backgroundWork = ompBackgroundWorkState{observed: true}
+	s.backgroundWork = ompBackgroundWorkState{observed: true, text: text}
 	var raw struct {
-		Version int              `json:"v"`
-		Jobs    []map[string]any `json:"jobs"`
+		Version int                   `json:"v"`
+		Jobs    []map[string]any      `json:"jobs"`
+		Control *ompBackgroundControl `json:"control"`
 	}
 	if json.Unmarshal([]byte(text), &raw) != nil || raw.Version != 1 || raw.Jobs == nil {
 		return
 	}
 	jobs := make([]OMPBackgroundJob, 0, len(raw.Jobs))
+	seen := make(map[string]bool)
 	for _, job := range raw.Jobs {
 		id, idOK := job["id"].(string)
 		kind, kindOK := job["type"].(string)
 		label, labelOK := job["label"].(string)
-		if !idOK || id == "" || !kindOK || kind == "" || !labelOK {
+		if !idOK || strings.TrimSpace(id) == "" || seen[id] || !kindOK || strings.TrimSpace(kind) == "" || !labelOK {
 			return
 		}
+		seen[id] = true
 		for _, key := range []string{"intent", "command"} {
 			if value, exists := job[key]; exists {
 				if _, ok := value.(string); !ok {
@@ -184,4 +196,7 @@ func (s *OMPManagedSession) recordOMPBackgroundSafetyLocked(text string) {
 	}
 	s.backgroundWork.valid = true
 	s.backgroundWork.jobs = jobs
+	if c := raw.Control; c != nil && c.Version == 1 && c.Capability == "cancelAsyncJob" && strings.TrimSpace(c.Generation) != "" && strings.TrimSpace(c.SessionID) != "" {
+		s.backgroundWork.control = c
+	}
 }

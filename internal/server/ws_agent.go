@@ -1425,10 +1425,13 @@ func (s *Server) handlePiManageBackgroundTerminal(ctx context.Context, sink fram
 	} else if req.TaskID != "" && !s.authorizationForSink(sink).Has("workspace.write") {
 		responseError = "Permission denied: stopping background work requires workspace.write"
 	} else {
-		// The roster lives in the running provider process; a cold agent cannot recover live work.
+		// Use the replacement lane without loading a cold runtime. A background control
+		// must never resurrect a session, and a response belongs only to this generation.
 		s.mu.Lock()
 		mp := s.agents[req.AgentID]
 		s.mu.Unlock()
+		release := s.beginLifecycleMutation(req.AgentID)
+		defer release()
 		var session interface {
 			ManageBackgroundTerminal(ctx context.Context, taskID string) ([]sdk.BackgroundTask, error)
 		}
@@ -1440,19 +1443,39 @@ func (s *Server) handlePiManageBackgroundTerminal(ctx context.Context, sink fram
 		}
 		if !ok {
 			responseError = "Background work requires a running agent with native task support"
+		} else if err := s.checkAgentControl(mp); err != nil {
+			responseError = err.Error()
 		} else {
+			// Do not trust a stale client row, even if its native ID still looks valid.
 			var err error
-			tasks, err = session.ManageBackgroundTerminal(ctx, req.TaskID)
-			if err != nil {
-				responseError = err.Error()
+			tasks, err = session.ManageBackgroundTerminal(ctx, "")
+			if err == nil && req.TaskID != "" {
+				allowed := false
+				for _, task := range tasks {
+					if task.ID == req.TaskID && task.Status == "running" && task.CanStop {
+						allowed = true
+						break
+					}
+				}
+				if !s.authorizationForSink(sink).Has("workspace.write") {
+					err = fmt.Errorf("Permission denied: stopping background work requires workspace.write")
+				} else if err = s.checkAgentControl(mp); err == nil {
+					if !allowed {
+						err = fmt.Errorf("Background task is no longer stoppable: %s", req.TaskID)
+					} else {
+						tasks, err = session.ManageBackgroundTerminal(ctx, req.TaskID)
+					}
+				}
 			}
-			for i := range tasks {
-				if tasks[i].Kind == "" {
-					tasks[i].Kind = "shell"
-				}
-				if tasks[i].Status == "running" {
-					tasks[i].CanStop = true
-				}
+			if err == nil && req.TaskID != "" && !s.authorizationForSink(sink).Has("workspace.write") {
+				err = fmt.Errorf("Permission denied: stopping background work requires workspace.write")
+			}
+			if err == nil {
+				err = s.checkAgentControl(mp)
+			}
+			if err != nil {
+				tasks = nil
+				responseError = err.Error()
 			}
 		}
 	}

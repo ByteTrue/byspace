@@ -18,6 +18,7 @@ test("the WebSocket validator distinguishes an unavailable roster from an empty 
     id: "task-1",
     command: "npm run dev",
     status: "timed_out",
+    canStop: false,
   };
   function response(tasks: unknown) {
     return {

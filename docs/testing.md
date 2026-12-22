@@ -199,6 +199,26 @@ Test suites in this repo are heavy. Running them in bulk freezes the machine, es
 - Live GitHub specs create `byspacetmp-*` repositories in whatever account `gh` is logged into and delete them afterwards, so they need a token with the `delete_repo` scope, not just `gh auth login`. `canCreateGithubFixtures()` gates on the scope; without it the specs skip, because every run would leak a repository and enough leaks make `repo create` fail with "too many repositories, too quickly". CI has no `gh` auth and skips them. To skip them locally, point `GH_CONFIG_DIR` at an empty directory.
 - A temporary repository must not outlive its run. Create it first and put every later step, the clone included, inside the `try` whose `finally` deletes it; `createTempGithubRepo` deletes the repository itself when its own setup fails after `repo create`. Give a hook or test that seeds one a timeout longer than the seeding: on a timeout the cleanup runs while the fixture is still being created, gets nothing to delete, and the fixture finishes afterwards. Global setup and teardown sweep up what slips through. Every repository name carries the run's id, and teardown deletes the run's own leftovers and their local clones. Setup deletes every `byspacetmp-*` repository and clone older than 30 minutes, which covers runs killed before their teardown; younger ones may belong to a run in progress.
 
+### Native background jobs browser proof
+
+`web/playwright.native-jobs.config.ts` is an opt-in browser suite with its own in-process Go
+server and loopback OpenCode peer. It does not use the ordinary E2E global setup, a daemon binary,
+provider CLIs, or account state. Run it only when browser testing is authorized.
+
+Build the web assets and compile the controlled fixture first:
+
+```sh
+npm run build:daemon-web-ui
+GOMAXPROCS=2 GOFLAGS=-p=1 GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local go test -c -o .dev/native-jobs.test.exe ./internal/server
+```
+
+Set `BYSPACE_NATIVE_JOBS_TEST_BINARY` to that executable's absolute path and
+`BYSPACE_NATIVE_JOBS_BROWSER_INDEX` to the built `internal/webui/dist/index.html` absolute path.
+The runner validates both before spawning. From `web/`, run
+`npm exec -- playwright test --config=playwright.native-jobs.config.ts`.
+The fixture owns a temporary home and OS-assigned loopback ports and exits through a
+runner-owned stop file. Do not substitute an existing daemon or a provider executable.
+
 ### Isolated performance baseline
 
 Run `bash scripts/perf-baseline.sh` from the repository root (Git Bash on Windows), or dispatch **Isolated performance baseline** for a Linux smoke run. Both use one in-process test server and a loopback relay. Keep the machine awake for a soak; use a local or dedicated runner because hosted jobs have a time limit.

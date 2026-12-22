@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -68,6 +69,9 @@ type OMPManagedSession struct {
 	sessionID               string
 	sessionFile             string
 	backgroundWork          ompBackgroundWorkState
+	backgroundCleanup       func()
+	backgroundControlDir    string
+	backgroundStopMu        sync.Mutex
 	hostTools               *ompHostTools
 }
 
@@ -100,13 +104,25 @@ func StartOMPSession(cfg LaunchConfig, command string, args []string) (*OMPManag
 	}
 	extra = append(extra, ompConfiguredExtraArgs(cfg.ProviderConfig)...)
 	extra = append(extra, ompModelRoleArgs(cfg.ProviderOptions)...)
-	extra = append(extra, ompSystemPromptArgs(cfg.SystemPrompt)...)
+	extension, cleanup, err := writeOMPBackgroundExtension(cfg.SystemPrompt)
+	if err != nil {
+		return nil, err
+	}
+	started := false
+	defer func() {
+		if !started {
+			cleanup()
+		}
+	}()
+	extra = append(extra, "--extension", extension)
 	transport, err := omp.Start(context.Background(), command, args, cfg.Cwd, cfg.Env, cfg.SessionHandle, cfg.NoSession, model, cfg.ThinkingOptionID, extra, 20*time.Second)
 	if err != nil {
 		return nil, err
 	}
 	s := &OMPManagedSession{transport: transport, providerID: cfg.Provider, status: "idle", model: model, thinking: cfg.ThinkingOptionID, modeID: cfg.ModeID, featureValues: cfg.FeatureValues, finish: closedSignal(), subs: make(map[int]func(map[string]any))}
 	s.noSession = cfg.NoSession
+	s.backgroundCleanup = cleanup
+	s.backgroundControlDir = filepath.Dir(extension)
 	s.sessionFile = cfg.SessionHandle
 	s.transport = &ompIdleTransport{ompTransport: transport, activity: &s.idleActivity}
 	if s.providerID == "" {
@@ -166,7 +182,12 @@ func StartOMPSession(cfg LaunchConfig, command string, args []string) (*OMPManag
 			s.handleEvent(event)
 		}
 	})
-	go func() { <-transport.Done(); s.handleOMPProcessExit(transport.Err()) }()
+	started = true
+	go func() {
+		<-transport.Done()
+		s.handleOMPProcessExit(transport.Err())
+		cleanup()
+	}()
 	return s, nil
 }
 
@@ -1342,7 +1363,11 @@ func (s *OMPManagedSession) Close() error {
 	s.frames.Stop()
 	s.mu.Unlock()
 	s.hostTools.close()
-	return errors.Join(s.transport.Close(), s.promptImages.Close())
+	err := errors.Join(s.transport.Close(), s.promptImages.Close())
+	if s.backgroundCleanup != nil {
+		s.backgroundCleanup()
+	}
+	return err
 }
 
 func (s *OMPManagedSession) appendVisibleItemLocked(item sdk.TimelineItem) map[string]any {
@@ -1477,6 +1502,14 @@ func (s *OMPManagedSession) appendCompactionLocked(event map[string]any) []map[s
 }
 
 func (s *OMPManagedSession) handleEvent(event map[string]any) {
+	if event["type"] == "extension_ui_request" && event["method"] == "setStatus" && event["statusKey"] == "byspace:background-work" {
+		s.mu.Lock()
+		unchanged := s.backgroundWork.observed && s.backgroundWork.text == stringValue(event["statusText"])
+		s.mu.Unlock()
+		if unchanged {
+			return
+		}
+	}
 	done := s.idleActivity.begin()
 	defer done()
 	s.mu.Lock()

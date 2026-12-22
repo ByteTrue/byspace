@@ -4315,7 +4315,7 @@ export const PiManageBackgroundTerminalResponseMessageSchema = z.object({
           id: z.string(),
           command: z.string(),
           description: z.string().nullable().optional(),
-          kind: z.enum(["shell", "monitor", "agent", "other"]).optional(),
+          kind: z.string().optional(),
           status: z.enum([
             "running",
             "exited",
@@ -4326,7 +4326,7 @@ export const PiManageBackgroundTerminalResponseMessageSchema = z.object({
             "canceled",
           ]),
           startedAt: z.string().nullable().optional(),
-          canStop: z.boolean().optional(),
+          canStop: z.boolean(),
           nativeSessionId: z.string().optional(),
         }),
       )
