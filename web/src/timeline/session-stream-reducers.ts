@@ -1741,6 +1741,26 @@ export function processAgentStreamEvent(
         timelineCursor,
         unmatchedUserMessageInsert: "head",
       });
+    } else if (
+      event.type === "timeline" &&
+      (event.item.type === "assistant_message" || event.item.type === "reasoning")
+    ) {
+      // Streamable rows must reduce over the live head itself so consecutive chunks coalesce
+      // into one row with a stable id before canonical history arrives.
+      const overlay = applyStreamEvent({
+        tail: [],
+        head: currentHead,
+        event,
+        timestamp,
+        source: "live",
+        timelineCursor,
+      });
+      streamResult = {
+        tail: currentTail,
+        head: [...overlay.tail, ...overlay.head],
+        changedTail: false,
+        changedHead: overlay.changedTail || overlay.changedHead,
+      };
     } else {
       const overlay = applyStreamEvent({
         tail: currentHead,

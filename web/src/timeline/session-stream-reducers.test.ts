@@ -5390,6 +5390,139 @@ describe("processAgentStreamEvents", () => {
       "Call-site API — exactly one primitive. Not gateValue, not filterEnum.",
     );
   });
+
+  it("coalesces pre-bootstrap live reasoning chunks under one stable id through catch-up", () => {
+    const epoch = "epoch-anchor";
+    const live = processAgentStreamEvents({
+      events: [
+        {
+          event: makeTimelineEvent("List", "reasoning"),
+          seq: 10,
+          epoch,
+          timestamp: new Date(10000),
+        },
+        {
+          event: makeTimelineEvent(" plus", "reasoning"),
+          seq: 11,
+          epoch,
+          timestamp: new Date(11000),
+        },
+        {
+          event: makeTimelineEvent(" a thought.", "reasoning"),
+          seq: 12,
+          epoch,
+          timestamp: new Date(12000),
+        },
+      ],
+      currentTail: [],
+      currentHead: [],
+      currentCursor: undefined,
+      hasAuthoritativeBaseline: false,
+    });
+    const liveThoughts = live.head.filter(
+      (item): item is Extract<StreamItem, { kind: "thought" }> => item.kind === "thought",
+    );
+    expect(liveThoughts).toHaveLength(1);
+    expect(liveThoughts[0]).toMatchObject({
+      text: "List plus a thought.",
+      timelineCursor: { epoch, seq: 12 },
+    });
+    const thoughtId = liveThoughts[0]!.id;
+
+    const hydrated = processTimelineResponse({
+      ...baseTimelineInput,
+      currentTail: live.tail,
+      currentHead: live.head,
+      currentCursor: undefined,
+      isInitializing: true,
+      hasActiveInitDeferred: true,
+      initRequestDirection: "tail",
+      payload: {
+        ...baseTimelineInput.payload,
+        direction: "tail",
+        epoch,
+        window: { minSeq: 1, maxSeq: 7, nextSeq: 8 },
+        startCursor: { seq: 1 },
+        endCursor: { seq: 7 },
+        entries: [
+          makeTimelineEntry(1, "prompt", "user_message"),
+          makeTimelineEntry(2, "## Cycle 1", "assistant_message", 7),
+        ],
+      },
+    });
+    expect(hydrated.head).toEqual([
+      expect.objectContaining({ kind: "thought", id: thoughtId, text: "List plus a thought." }),
+    ]);
+
+    const caughtUp = processTimelineResponse({
+      ...baseTimelineInput,
+      currentTail: hydrated.tail,
+      currentHead: hydrated.head,
+      currentCursor: hydrated.cursor ?? undefined,
+      payload: {
+        ...baseTimelineInput.payload,
+        direction: "after",
+        epoch,
+        window: { minSeq: 1, maxSeq: 12, nextSeq: 13 },
+        startCursor: { seq: 8 },
+        endCursor: { seq: 12 },
+        entries: [
+          {
+            ...makeTimelineEntry(10, "List plus a thought.", "reasoning", 12),
+            provider: "codex",
+            sourceSeqRanges: [{ startSeq: 10, endSeq: 12 }],
+            item: {
+              type: "reasoning" as const,
+              text: "List plus a thought.",
+              durationMs: 250,
+            },
+          },
+        ],
+      },
+    });
+    const caughtUpThoughts = [...caughtUp.tail, ...caughtUp.head].filter(
+      (item): item is Extract<StreamItem, { kind: "thought" }> => item.kind === "thought",
+    );
+    expect(caughtUpThoughts).toHaveLength(1);
+    expect(caughtUpThoughts[0]).toMatchObject({
+      id: thoughtId,
+      text: "List plus a thought.",
+      durationMs: 250,
+      timelineCursor: { epoch, seq: 12 },
+    });
+  });
+
+  it("coalesces pre-bootstrap live assistant chunks under one stable id", () => {
+    const result = processAgentStreamEvents({
+      events: [
+        {
+          event: makeTimelineEvent("Hello"),
+          seq: 10,
+          epoch: "epoch-anchor",
+          timestamp: new Date(10000),
+        },
+        {
+          event: makeTimelineEvent(" world"),
+          seq: 11,
+          epoch: "epoch-anchor",
+          timestamp: new Date(11000),
+        },
+      ],
+      currentTail: [],
+      currentHead: [],
+      currentCursor: undefined,
+      hasAuthoritativeBaseline: false,
+    });
+    const assistants = result.head.filter(
+      (item): item is Extract<StreamItem, { kind: "assistant_message" }> =>
+        item.kind === "assistant_message",
+    );
+    expect(assistants).toHaveLength(1);
+    expect(assistants[0]).toMatchObject({
+      text: "Hello world",
+      timelineCursor: { epoch: "epoch-anchor", seq: 11 },
+    });
+  });
 });
 
 describe("createAgentStreamReducerQueue", () => {
