@@ -49,6 +49,7 @@ type mcpPendingApproval struct {
 	Outcome    mcpApprovalOutcome
 	CreatedAt  time.Time
 	ExpiresAt  time.Time
+	Timer      *time.Timer
 }
 
 type mcpApprovalCode struct {
