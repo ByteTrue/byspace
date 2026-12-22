@@ -178,6 +178,9 @@ func TestResolvedOpenCodeEnvironmentHasNoAgentIdentity(t *testing.T) {
 	want := map[string]string{
 		"HTTP_PROXY": "http://127.0.0.1:12345", "NO_PROXY": "127.0.0.1,localhost,::1", "BYSPACE_HOME": "fixture-home",
 	}
+	if path := expectedOpenCodePoolPathWithoutHome(); path != "" {
+		want["PATH"] = path
+	}
 	if !reflect.DeepEqual(pooled, want) {
 		t.Fatalf("pooled environment = %v, want %v", pooled, want)
 	}

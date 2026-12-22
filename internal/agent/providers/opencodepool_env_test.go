@@ -1,9 +1,21 @@
 package providers
 
 import (
+	"os"
 	"reflect"
+	"runtime"
+	"strings"
 	"testing"
 )
+
+// openCodePoolEnv appends the platform standard install dirs to PATH. With no
+// HOME/USERPROFILE supplied, only the fixed Unix directories can be added.
+func expectedOpenCodePoolPathWithoutHome() string {
+	if runtime.GOOS == "windows" {
+		return ""
+	}
+	return strings.Join([]string{"/usr/local/bin", "/opt/homebrew/bin"}, string(os.PathListSeparator))
+}
 
 // Two agents whose environment differs cannot share a server: the process environment is fixed at
 // spawn. Agents with the same environment still share one, which is the common case.
@@ -91,6 +103,9 @@ func TestOpenCodePoolSharesAgentsWithDifferentCredentials(t *testing.T) {
 	}
 	first.mu.Unlock()
 	want := map[string]string{"BYSPACE_HOME": "/home"}
+	if path := expectedOpenCodePoolPathWithoutHome(); path != "" {
+		want["PATH"] = path
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("shared server environment = %#v, want %#v", got, want)
 	}
