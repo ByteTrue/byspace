@@ -39,11 +39,12 @@ type providerCatalogCacheMode struct {
 }
 
 type providerCatalogCacheEntry struct {
-	Entries     []map[string]any  `json:"entries"`
-	Hash        string            `json:"hash"`
-	FetchedAt   map[string]string `json:"fetchedAt,omitempty"`
-	GeneratedAt string            `json:"generatedAt"`
-	Compact     map[string]any    `json:"compact,omitempty"`
+	Entries               []map[string]any  `json:"entries"`
+	Hash                  string            `json:"hash"`
+	FetchedAt             map[string]string `json:"fetchedAt,omitempty"`
+	GeneratedAt           string            `json:"generatedAt"`
+	Compact               map[string]any    `json:"compact,omitempty"`
+	MetadataModeProviders map[string]bool   `json:"metadataModeProviders,omitempty"`
 }
 
 type providerCatalogCacheSnapshot struct {
@@ -219,6 +220,7 @@ func (s *Server) loadProviderCatalogCache() {
 		s.providerCatalogs[key] = &providerCatalog{
 			entries: entry.Entries, hash: entry.Hash, fetchedAt: entry.FetchedAt,
 			generatedAt: entry.GeneratedAt, compact: entry.Compact, gooseFingerprint: gooseFingerprint,
+			metadataModeProviders: cloneMetadataModeProviders(entry.MetadataModeProviders),
 		}
 		if s.providerCatalogDiscovered == nil {
 			s.providerCatalogDiscovered = make(map[string]bool)
@@ -381,6 +383,7 @@ func (s *Server) persistProviderCatalogCacheLocked() {
 		snapshot.Catalogs[key] = providerCatalogCacheEntry{
 			Entries: entries, Hash: catalog.hash, FetchedAt: catalog.fetchedAt,
 			GeneratedAt: catalog.generatedAt, Compact: catalog.compact,
+			MetadataModeProviders: cloneMetadataModeProviders(catalog.metadataModeProviders),
 		}
 	}
 	data, err := json.Marshal(snapshot)

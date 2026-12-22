@@ -114,6 +114,54 @@ func TestExplicitACPBuiltinMetadataUsesResolvedRuntime(t *testing.T) {
 	}
 }
 
+func TestExplicitACPBuiltinRuntimeModesDoNotUsePlaceholder(t *testing.T) {
+	for _, id := range []string{"opencode", "claude", "codex", "pi"} {
+		t.Run(id, func(t *testing.T) {
+			config := isolatedCatalogConfig(t, map[string]any{
+				id: map[string]any{"extends": "acp", "command": []any{mustTestExecutable(t)}},
+			})
+			providerConfig := config[id].(map[string]any)
+			if modes := ModesForConfig(id, providerConfig, nil); modes != nil {
+				t.Fatalf("unobserved ACP modes = %#v, want unknown", modes)
+			}
+			emptyReport := &modeReportSession{modes: []ModeDefinition{}}
+			if modes := ModesForConfig(id, providerConfig, emptyReport); modes == nil || len(modes) != 0 {
+				t.Fatalf("explicit empty ACP modes = %#v, want non-nil empty", modes)
+			}
+
+			unknown := BuildSnapshotEntries(func(string) ProviderCatalog { return ProviderCatalog{} }, "", config)
+			unknownEntry := providerSnapshotEntry(t, unknown, id)
+			if _, hasModes := unknownEntry["modes"]; hasModes {
+				t.Fatalf("runtime unknown inventory reused placeholder metadata: %#v", unknownEntry["modes"])
+			}
+
+			empty := BuildSnapshotEntries(func(providerID string) ProviderCatalog {
+				if providerID != id {
+					return ProviderCatalog{}
+				}
+				return ProviderCatalog{ModelsProvided: true, Models: []sdk.CatalogModel{}, ModesProvided: true, Modes: []ModeDefinition{}}
+			}, "", config)
+			emptyEntry := providerSnapshotEntry(t, empty, id)
+			emptyModes, ok := emptyEntry["modes"].([]ModeDefinition)
+			if !ok || emptyModes == nil || len(emptyModes) != 0 {
+				t.Fatalf("explicit empty runtime inventory = %#v, want non-nil empty", emptyEntry["modes"])
+			}
+
+			observedModes := []ModeDefinition{{ID: "native-review", Label: "Native Review"}}
+			observed := BuildSnapshotEntries(func(providerID string) ProviderCatalog {
+				if providerID != id {
+					return ProviderCatalog{}
+				}
+				return ProviderCatalog{ModelsProvided: true, Models: []sdk.CatalogModel{}, ModesProvided: true, Modes: observedModes}
+			}, "", config)
+			observedEntry := providerSnapshotEntry(t, observed, id)
+			if modes, ok := observedEntry["modes"].([]ModeDefinition); !ok || len(modes) != 1 || modes[0].ID != "native-review" {
+				t.Fatalf("runtime modes = %#v", observedEntry["modes"])
+			}
+		})
+	}
+}
+
 func TestExplicitACPOpenCodeUsesConfiguredPeer(t *testing.T) {
 	var requests atomic.Int64
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -162,7 +210,8 @@ func TestExplicitACPOpenCodeUsesConfiguredPeer(t *testing.T) {
 
 func TestNativeOpenCodeUsesHTTPPeer(t *testing.T) {
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/session" && r.Method == http.MethodPost {
+		if (r.URL.Path == "/api/session" && r.Method == http.MethodPost) ||
+			(r.URL.Path == "/api/session/controlled-native-session" && r.Method == http.MethodGet) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"data":{"id":"controlled-native-session"}}`))
 			return

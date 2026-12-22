@@ -53,6 +53,9 @@ func (s *Server) providerModesForConfig(provider, cwd string, session providers.
 		if entry["status"] != "ready" {
 			return nil, &modeCatalogError{message: fmt.Sprintf("provider %q is unavailable", provider)}
 		}
+		if catalog.metadataModeProviders[provider] {
+			return nil, errModeInventoryUnknown
+		}
 		raw, ok := entry["modes"]
 		if !ok {
 			return nil, errModeInventoryUnknown

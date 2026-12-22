@@ -139,9 +139,24 @@ func TestSessionListingUsesConfiguredNativeCommandTail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	node, err = filepath.Abs(node)
+	if err != nil {
+		t.Fatal(err)
+	}
 	script, err := filepath.Abs(filepath.Join("testdata", "session-list.mjs"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, path := range []string{node, script} {
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			t.Fatal("native listing fixture is not a regular file")
+		}
+	}
+	for _, arg := range []string{node, script, "configured-wrapper"} {
+		if strings.TrimSpace(arg) == "" {
+			t.Fatal("blank native listing fixture argument")
+		}
 	}
 	for _, base := range []string{"codex", "opencode"} {
 		t.Run(base, func(t *testing.T) {

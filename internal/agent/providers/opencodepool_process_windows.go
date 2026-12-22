@@ -4,18 +4,26 @@ package providers
 
 import (
 	"context"
+	"os"
 	"os/exec"
 
 	"github.com/ByteTrue/byspace/internal/proc"
 )
 
 func startOpenCodeProcess(_ context.Context, command string, args []string, dir string, env []string) (*openCodeProcess, error) {
-	process, stop, err := proc.StartOwnedProcess(command, args, dir, env)
+	stdout, output, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
+	defer output.Close()
+	process, stop, err := proc.StartOwnedProcessWithOutput(command, args, dir, env, output)
+	if err != nil {
+		_ = stdout.Close()
+		return nil, err
+	}
 	return &openCodeProcess{
-		root: process,
+		stdout: stdout,
+		root:   process,
 		wait: func() error {
 			state, err := process.Wait()
 			if err == nil && !state.Success() {

@@ -115,6 +115,8 @@ type ProviderSpec struct {
 	Modes          []ModeDefinition
 	Features       []FeatureDefinition
 	Models         []sdk.CatalogModel
+	// genericACP marks the placeholder spec used until a real ACP adapter is resolved.
+	genericACP bool
 }
 
 // CatalogIsGlobal reports whether discovery is independent of the workspace.
@@ -266,6 +268,7 @@ func genericACPProviderSpec(id string) ProviderSpec {
 		Models: []sdk.CatalogModel{
 			{ID: "default", Label: id + " Default", Provider: id, IsDefault: true, IsSelectable: true},
 		},
+		genericACP: true,
 	}
 }
 
@@ -337,11 +340,15 @@ func BuildSnapshotMetadata(piCommandOverride string, customProviders map[string]
 	claudeModels := func(cfg map[string]any) []sdk.CatalogModel {
 		return ClaudeModelsWithSettingsVersion(cfg, "", map[string]struct{}{})
 	}
-	entries := buildSnapshotEntries(nil, piCommandOverride, customProviders, nil, isProviderLaunchAvailable, claudeModels)
+	effective := EffectiveProviderConfigs(customProviders)
+	entries := buildSnapshotEntries(nil, piCommandOverride, effective, nil, isProviderLaunchAvailable, claudeModels)
 	for _, entry := range entries {
 		id, _ := entry["provider"].(string)
-		config, _ := customProviders[id].(map[string]any)
-		if HasDynamicModes(ResolveProviderSpecWithConfig(id, config)) {
+		config, _ := effective[id].(map[string]any)
+		spec := ResolveProviderSpecWithConfig(id, config)
+		// An explicit generic ACP override has a well-defined placeholder metadata shape.
+		// Runtime snapshots still omit this placeholder unless the ACP session advertises modes.
+		if HasDynamicModes(spec) && !(spec.genericACP && configStringField(config, "extends") == "acp") {
 			delete(entry, "modes")
 		}
 	}
@@ -376,6 +383,8 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		providerErr := ""
 		models := spec.Models
 		modes := spec.Modes
+		placeholderModes := spec.genericACP && len(spec.Modes) > 0
+		modesKnown := !placeholderModes || discoverCatalog == nil
 		defaultModeID := spec.DefaultModeID
 		launch := LaunchConfig{Provider: spec.ID, ProviderConfig: override}
 		if spec.Protocol == "pi-rpc" && spec.ID == "pi" {
@@ -415,6 +424,7 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 				}
 				if discovered.ModesProvided || len(discovered.Modes) > 0 {
 					modes = discovered.Modes
+					modesKnown = true
 				}
 				if providerErr != "" {
 					status = "error"
@@ -434,7 +444,11 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		if providerErr != "" {
 			entry["error"] = providerErr
 		}
-		entries = append(entries, withShownModels(withCatalog(entry, MergeProviderModels(spec.ID, override, models), DecorateModes(modes, spec.Modes)), override))
+		entry = withShownModels(withCatalog(entry, MergeProviderModels(spec.ID, override, models), DecorateModes(modes, spec.Modes)), override)
+		if !modesKnown {
+			delete(entry, "modes")
+		}
+		entries = append(entries, entry)
 	}
 
 	// The scripted providers follow the built-ins, matching node's registry which lists every registered
@@ -490,6 +504,8 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		// config named. A pi-derived provider merges onto pi's probed catalog rather than the placeholder spec.
 		runtimeModels := spec.Models
 		runtimeModes := spec.Modes
+		placeholderModes := spec.genericACP && len(spec.Modes) > 0
+		runtimeModesKnown := !placeholderModes || discoverCatalog == nil
 		label, _ := cfgMap["label"].(string)
 		if label == "" {
 			label = spec.Label
@@ -528,6 +544,7 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			}
 			if discovered.ModesProvided || len(discovered.Modes) > 0 {
 				runtimeModes = discovered.Modes
+				runtimeModesKnown = true
 			}
 			if providerErr != "" {
 				status = "error"
@@ -545,7 +562,11 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		if providerErr != "" {
 			entry["error"] = providerErr
 		}
-		entries = append(entries, withShownModels(withCatalog(entry, MergeProviderModels(id, cfgMap, runtimeModels), DecorateModes(runtimeModes, spec.Modes)), cfgMap))
+		entry = withShownModels(withCatalog(entry, MergeProviderModels(id, cfgMap, runtimeModels), DecorateModes(runtimeModes, spec.Modes)), cfgMap)
+		if !runtimeModesKnown {
+			delete(entry, "modes")
+		}
+		entries = append(entries, entry)
 	}
 	return entries
 }
