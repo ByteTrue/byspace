@@ -89,6 +89,11 @@ function osNameFromPlatform(platform: string | null | undefined): string | null 
   }
 }
 
+function shortenNumericVersion(version: string): string {
+  const match = version.match(/^(\d+(?:\.\d+)?)/);
+  return match?.[1] ?? version;
+}
+
 export function formatOsLabel(
   session: Pick<DaemonSessionSummary, "osName" | "osVersion" | "platform">,
   options: { compact: boolean },
@@ -96,10 +101,22 @@ export function formatOsLabel(
   const osName = session.osName ?? osNameFromPlatform(session.platform);
   const osVersion = session.osVersion ?? null;
   if (!osName) return osVersion;
+
   if (options.compact) {
+    if (
+      osVersion &&
+      (osName === "macOS" || osName === "iOS" || osName === "iPadOS" || osName === "Android") &&
+      /^\d/.test(osVersion)
+    ) {
+      return `${osName} ${shortenNumericVersion(osVersion)}`;
+    }
     return osName;
   }
+
   if (!osVersion) return osName;
+  if (osName === "Linux" && !/^\d/.test(osVersion)) {
+    return osVersion;
+  }
   return `${osName} ${osVersion}`;
 }
 
@@ -132,15 +149,58 @@ export function formatSessionHint(
   const shortOs = formatOsLabel(session, { compact: true });
   if (shortOs && !title.toLowerCase().includes(shortOs.toLowerCase())) {
     parts.push(shortOs);
-  } else if (!shortOs && !session.name && session.appVersion && session.transport !== "hub") {
-    parts.push(`${formatAppKindLabel(session, t)} ${session.appVersion}`);
+  } else if (
+    !shortOs &&
+    !session.name?.trim() &&
+    session.appVersion &&
+    session.transport !== "hub" &&
+    session.clientType !== "hub"
+  ) {
+    const kind = formatAppKindLabel(session, t);
+    const fallbackDetail = `${kind} ${session.appVersion}`;
+    if (fallbackDetail !== title) {
+      parts.push(fallbackDetail);
+    }
   }
   return parts.join(" · ");
+}
+
+export function formatDeviceDetail(session: DaemonSessionSummary): string | null {
+  const osDetail = formatOsLabel(session, { compact: false });
+  const primary =
+    session.deviceModel ??
+    session.browserName ??
+    (session.appKind === "desktop" ? session.name : null);
+
+  if (primary && osDetail) {
+    if (primary.toLowerCase() === osDetail.toLowerCase()) return primary;
+    return `${primary} · ${osDetail}`;
+  }
+  return primary ?? osDetail;
 }
 
 export function formatAppDetail(session: DaemonSessionSummary, t: TFunction): string {
   const kind = formatAppKindLabel(session, t);
   return session.appVersion ? `${kind} ${session.appVersion}` : kind;
+}
+
+export interface SessionStatus {
+  isReconnecting: boolean;
+  tone: "online" | "warning";
+  label: string | undefined;
+}
+
+/** A session the host keeps with no sockets is a client that dropped and has not come back yet. */
+export function describeSessionStatus(
+  session: Pick<DaemonSessionSummary, "socketCount">,
+  t: TFunction,
+): SessionStatus {
+  const isReconnecting = session.socketCount === 0;
+  return {
+    isReconnecting,
+    tone: isReconnecting ? "warning" : "online",
+    label: isReconnecting ? t("devices.status.reconnecting") : undefined,
+  };
 }
 
 export function formatAuthMethodLabel(

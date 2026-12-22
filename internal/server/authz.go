@@ -74,6 +74,9 @@ func (s *Server) SetSinkPermissions(sink frameSink, permissions []string) {
 		s.sinkPermissions = make(map[frameSink][]string)
 	}
 	s.sinkPermissions[sink] = permissions
+	if session := s.sinkClients[sink]; session != nil {
+		session.Permissions = clonePermissionList(permissions)
+	}
 	s.mu.Unlock()
 }
 

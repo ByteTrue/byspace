@@ -6,17 +6,27 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"log/slog"
+	"net"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/ByteTrue/byspace/internal/authz"
 )
 
-// connectedClientSession is the admitted client metadata for one WebSocket session.
+// connectedClientDisconnectGrace keeps a disconnected client session listable as reconnecting
+// while its client can resume it with the same session key.
+var connectedClientDisconnectGrace = 90 * time.Second
+
+// connectedClientSession is the admitted client metadata for one WebSocket session. Multiple
+// sockets of the same client identity share a session; a session with no sockets is retained in
+// reconnect grace.
 type connectedClientSession struct {
-	SessionID   string
-	ClientID    string
+	SessionID  string
+	SessionKey clientSessionKey
+	ClientID   string
+
 	ClientType  string
 	AppVersion  string
 	AuthMethod  string
@@ -31,12 +41,32 @@ type connectedClientSession struct {
 	DeviceModel string
 	BrowserName string
 
-	AccountID      string
-	AccountLabel   string
-	CredentialID   string
-	ViaSessionID   string
-	ServesHostLink bool
-	Routed         bool
+	AccountID          string
+	AccountLabel       string
+	CredentialID       string
+	ViaSessionID       string
+	ServesHostLink     bool
+	Routed             bool
+	ProvenPublicKeyB64 string
+
+	Permissions []string
+	Sinks       map[frameSink]bool
+	Scope       *sessionAccessScope
+
+	LastTransport     string
+	LastRemoteIP      string
+	LastLocalEndpoint string
+	LastUserAgent     string
+}
+
+// clientSessionKey mirrors the reference session connection key: one client identity resumes
+// the session its other sockets hold, while different devices/credentials stay separate.
+type clientSessionKey struct {
+	PrincipalID        string
+	TrustScope         string
+	ClientID           string
+	CredentialID       string
+	ProvenPublicKeyB64 string
 }
 
 type daemonClientsSubscription struct {
@@ -81,6 +111,18 @@ func (s *Server) setSinkTransport(sink frameSink, transport, remoteIP, localEndp
 	}
 }
 
+func (s *Server) setSinkUserAgent(sink frameSink, userAgent string) {
+	if userAgent == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sinkUserAgents == nil {
+		s.sinkUserAgents = make(map[frameSink]string)
+	}
+	s.sinkUserAgents[sink] = userAgent
+}
+
 func normalizeClientType(value string) string {
 	switch strings.TrimSpace(value) {
 	case "mobile", "browser", "cli", "mcp", "hub":
@@ -90,115 +132,366 @@ func normalizeClientType(value string) string {
 	}
 }
 
-// connectedClientSummaries returns the live admitted sessions visible to caller. The current
-// session is computed per recipient because each client sees itself as the current session.
+func isBidiControlRune(r rune) bool {
+	return (r >= 0x202A && r <= 0x202E) ||
+		(r >= 0x2066 && r <= 0x2069) ||
+		r == 0x200E || r == 0x200F || r == 0x061C
+}
+
+func sanitizeClientDisplayText(value string, maxLength int) string {
+	if value == "" {
+		return ""
+	}
+	var out strings.Builder
+	lastSpace := false
+	for _, r := range value {
+		if isBidiControlRune(r) {
+			continue
+		}
+		if r == '\t' || r == '\n' || r == '\v' || r == '\f' || r == '\r' {
+			r = ' '
+		}
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		if unicode.IsSpace(r) {
+			if out.Len() == 0 || lastSpace {
+				continue
+			}
+			lastSpace = true
+			out.WriteByte(' ')
+			continue
+		}
+		lastSpace = false
+		out.WriteRune(r)
+	}
+	cleaned := strings.TrimSpace(out.String())
+	if cleaned == "" {
+		return ""
+	}
+	runes := []rune(cleaned)
+	if maxLength > 0 && len(runes) > maxLength {
+		runes = runes[:maxLength]
+	}
+	return strings.TrimSpace(string(runes))
+}
+
+func normalizeObservedRemoteIP(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	candidate := strings.TrimSpace(raw)
+	if candidate == "" {
+		return ""
+	}
+	if strings.HasPrefix(candidate, "[") && strings.HasSuffix(candidate, "]") {
+		candidate = candidate[1 : len(candidate)-1]
+	}
+	if zoneIndex := strings.Index(candidate, "%"); zoneIndex != -1 {
+		candidate = candidate[:zoneIndex]
+	}
+	if strings.HasPrefix(strings.ToLower(candidate), "::ffff:") {
+		ipv4 := candidate[len("::ffff:"):]
+		if parsed := net.ParseIP(ipv4); parsed != nil && parsed.To4() != nil && strings.Contains(ipv4, ".") {
+			return ipv4
+		}
+		return ""
+	}
+	if net.ParseIP(candidate) == nil {
+		return ""
+	}
+	return candidate
+}
+
+func parseUserAgentBrowser(userAgent string) string {
+	if userAgent == "" {
+		return ""
+	}
+	if strings.Contains(userAgent, "Edg/") || strings.Contains(userAgent, "EdgA/") || strings.Contains(userAgent, "EdgiOS/") {
+		return "Edge"
+	}
+	if strings.Contains(userAgent, "OPR/") {
+		return "Opera"
+	}
+	if strings.Contains(userAgent, "Firefox/") || strings.Contains(userAgent, "FxiOS/") {
+		return "Firefox"
+	}
+	if strings.Contains(userAgent, "Chrome/") || strings.Contains(userAgent, "CriOS/") {
+		return "Chrome"
+	}
+	if strings.Contains(userAgent, "Safari/") {
+		return "Safari"
+	}
+	return ""
+}
+
+func parseUserAgentOS(userAgent string) (string, string, bool) {
+	if userAgent == "" {
+		return "", "", false
+	}
+	switch {
+	case strings.Contains(userAgent, "iPhone") || strings.Contains(userAgent, "iPad") || strings.Contains(userAgent, "iPod"):
+		return "ios", "iOS", true
+	case strings.Contains(userAgent, "Android"):
+		return "android", "Android", true
+	case strings.Contains(userAgent, "CrOS"):
+		return "web", "ChromeOS", true
+	case strings.Contains(userAgent, "Windows NT") || strings.Contains(userAgent, "Win64") || strings.Contains(userAgent, "WOW64"):
+		return "windows", "Windows", true
+	case strings.Contains(userAgent, "Macintosh") || strings.Contains(userAgent, "Mac OS X"):
+		return "macos", "macOS", true
+	case strings.Contains(userAgent, "Linux") || strings.Contains(userAgent, "X11"):
+		return "linux", "Linux", true
+	default:
+		return "", "", false
+	}
+}
+
+func normalizeClientPlatform(raw string) string {
+	cleaned := strings.ToLower(sanitizeClientDisplayText(raw, 32))
+	switch cleaned {
+	case "darwin":
+		return "macos"
+	case "win32":
+		return "windows"
+	default:
+		return cleaned
+	}
+}
+
+type resolvedClientMetadata struct {
+	Name        string
+	Platform    string
+	AppKind     string
+	OSName      string
+	OSVersion   string
+	DeviceModel string
+	BrowserName string
+	AppVersion  string
+}
+
+func resolveClientMetadata(session *connectedClientSession, userAgent string) resolvedClientMetadata {
+	meta := resolvedClientMetadata{
+		Name:        sanitizeClientDisplayText(session.Name, 128),
+		Platform:    normalizeClientPlatform(session.Platform),
+		AppKind:     sanitizeClientDisplayText(session.AppKind, 32),
+		OSName:      sanitizeClientDisplayText(session.OSName, 48),
+		OSVersion:   sanitizeClientDisplayText(session.OSVersion, 48),
+		DeviceModel: sanitizeClientDisplayText(session.DeviceModel, 96),
+		BrowserName: sanitizeClientDisplayText(session.BrowserName, 48),
+		AppVersion:  sanitizeClientDisplayText(session.AppVersion, 64),
+	}
+
+	if userAgent != "" {
+		parsedPlatform, parsedOSName, hasOS := parseUserAgentOS(userAgent)
+		if strings.Contains(userAgent, "Electron/") {
+			if meta.AppKind == "" {
+				meta.AppKind = "desktop"
+			}
+			if hasOS {
+				if meta.Platform == "" {
+					meta.Platform = parsedPlatform
+				}
+				if meta.OSName == "" {
+					meta.OSName = parsedOSName
+				}
+			}
+		} else if session.ClientType == "browser" {
+			if meta.AppKind == "" {
+				meta.AppKind = "web"
+			}
+			if meta.BrowserName == "" {
+				meta.BrowserName = parseUserAgentBrowser(userAgent)
+			}
+			if meta.OSName == "" && hasOS {
+				meta.OSName = parsedOSName
+			}
+			if meta.Name == "" && meta.BrowserName != "" {
+				if meta.OSName != "" {
+					meta.Name = meta.BrowserName + " on " + meta.OSName
+				} else {
+					meta.Name = meta.BrowserName
+				}
+			}
+		}
+	}
+
+	if meta.Name == "" && session.ClientType == "hub" {
+		meta.Name = "BySpace Hub"
+	}
+	if meta.AppKind == "" {
+		switch {
+		case session.ClientType == "hub":
+			meta.AppKind = "hub"
+		case session.ServesHostLink:
+			meta.AppKind = "daemon"
+		case session.ClientType == "cli":
+			meta.AppKind = "cli"
+		case session.ClientType == "mcp":
+			meta.AppKind = "mcp"
+		}
+	}
+	return meta
+}
+
+type connectedClientIdentitySnapshot struct {
+	transport     string
+	remoteIP      string
+	localEndpoint string
+	userAgent     string
+}
+
+func (s *Server) clientSessionIdentityLocked(session *connectedClientSession) connectedClientIdentitySnapshot {
+	for sink := range session.Sinks {
+		return connectedClientIdentitySnapshot{
+			transport:     s.sinkTransports[sink],
+			remoteIP:      s.sinkRemoteIPs[sink],
+			localEndpoint: s.sinkLocalEndpoints[sink],
+			userAgent:     s.sinkUserAgents[sink],
+		}
+	}
+	return connectedClientIdentitySnapshot{
+		transport:     session.LastTransport,
+		remoteIP:      session.LastRemoteIP,
+		localEndpoint: session.LastLocalEndpoint,
+		userAgent:     session.LastUserAgent,
+	}
+}
+
+func (s *Server) resolveClientTransport(viaSessionID string, identity connectedClientIdentitySnapshot) string {
+	if viaSessionID != "" {
+		return "via"
+	}
+	switch identity.transport {
+	case "local_ipc", "local", "tailscale", "relay", "hub", "via":
+		if identity.transport == "via" {
+			return "via"
+		}
+		return identity.transport
+	default:
+		if s.isTailscaleEndpoint(identity.localEndpoint) {
+			return "tailscale"
+		}
+		return "direct"
+	}
+}
+
+func resolveObservedRemoteIP(transport, rawRemoteIP string) (string, string) {
+	switch transport {
+	case "direct", "tailscale", "local":
+	default:
+		return "", ""
+	}
+	remoteIP := normalizeObservedRemoteIP(rawRemoteIP)
+	if remoteIP == "" {
+		return "", ""
+	}
+	return remoteIP, "direct"
+}
+
+func isInternalClientSession(session *connectedClientSession) bool {
+	return session.ClientType == "cli" || session.ClientType == "mcp"
+}
+
+type connectedClientSummaryEntry struct {
+	session     connectedClientSession
+	isCurrent   bool
+	socketCount int
+	permissions []string
+	identity    connectedClientIdentitySnapshot
+}
+
+// connectedClientSummaries returns the live and reconnect-grace sessions visible to caller. The
+// current session is computed per recipient because each client sees itself as the current
+// session.
 func (s *Server) connectedClientSummaries(caller frameSink, includeInternal bool) []map[string]any {
 	s.mu.Lock()
-	type entry struct {
-		sink      frameSink
-		meta      connectedClientSession
-		transport string
-		remoteIP  string
-		perms     []string
-	}
-	entries := make([]entry, 0, len(s.sinkClients))
-	for sink, meta := range s.sinkClients {
-		if meta == nil || !s.connections[sink] {
+	callerSession := s.sinkClients[caller]
+	entries := make([]connectedClientSummaryEntry, 0, len(s.clientSessions))
+	for _, session := range s.clientSessions {
+		isCurrent := callerSession != nil && session == callerSession
+		if !includeInternal && !isCurrent && !session.ServesHostLink && isInternalClientSession(session) {
 			continue
 		}
-		if !includeInternal && meta.AuthMethod == "agent_credential" {
-			continue
+		permissions := session.Permissions
+		if permissions == nil {
+			permissions = authz.OwnerPermissions()
 		}
-		perms := authz.OwnerPermissions()
-		if stored, ok := s.sinkPermissions[sink]; ok {
-			perms = append([]string(nil), stored...)
-		}
-		transport := s.sinkTransports[sink]
-		if transport == "" {
-			transport = "direct"
-		}
-		entries = append(entries, entry{
-			sink:      sink,
-			meta:      *meta,
-			transport: transport,
-			remoteIP:  s.sinkRemoteIPs[sink],
-			perms:     perms,
+		entries = append(entries, connectedClientSummaryEntry{
+			session:     *session,
+			isCurrent:   isCurrent,
+			socketCount: len(session.Sinks),
+			permissions: append([]string(nil), permissions...),
+			identity:    s.clientSessionIdentityLocked(session),
 		})
 	}
 	s.mu.Unlock()
 
 	sort.SliceStable(entries, func(i, j int) bool {
-		if entries[i].meta.ConnectedAt != entries[j].meta.ConnectedAt {
-			return entries[i].meta.ConnectedAt < entries[j].meta.ConnectedAt
+		if entries[i].isCurrent != entries[j].isCurrent {
+			return entries[i].isCurrent
 		}
-		return entries[i].meta.SessionID < entries[j].meta.SessionID
+		iLive := entries[i].socketCount > 0
+		jLive := entries[j].socketCount > 0
+		if iLive != jLive {
+			return iLive
+		}
+		if entries[i].session.ConnectedAt != entries[j].session.ConnectedAt {
+			return entries[i].session.ConnectedAt < entries[j].session.ConnectedAt
+		}
+		return entries[i].session.SessionID < entries[j].session.SessionID
 	})
 
 	out := make([]map[string]any, 0, len(entries))
 	for _, entry := range entries {
-		meta := entry.meta
-		var appVersion any
-		if strings.TrimSpace(meta.AppVersion) != "" {
-			appVersion = meta.AppVersion
-		}
-		var name any
-		if strings.TrimSpace(meta.Name) != "" {
-			name = meta.Name
-		}
-		var platform any
-		if strings.TrimSpace(meta.Platform) != "" {
-			platform = meta.Platform
+		session := &entry.session
+		transport := s.resolveClientTransport(session.ViaSessionID, entry.identity)
+		metadata := resolveClientMetadata(session, entry.identity.userAgent)
+		remoteIP, ipSource := resolveObservedRemoteIP(transport, entry.identity.remoteIP)
+		stringValue := func(value string) any {
+			if value == "" {
+				return nil
+			}
+			return value
 		}
 		row := map[string]any{
-			"sessionId":        meta.SessionID,
-			"deviceKey":        "client:" + meta.PrincipalID + ":" + meta.ClientID,
-			"principalId":      meta.PrincipalID,
-			"isCurrentSession": entry.sink == caller,
-			"name":             name,
-			"platform":         platform,
-			"clientType":       meta.ClientType,
-			"appVersion":       appVersion,
-			"transport":        entry.transport,
-			"authMethod":       meta.AuthMethod,
-			"permissions":      entry.perms,
-			"connectedAt":      meta.ConnectedAt,
-			"socketCount":      1,
-			"servesHostLink":   meta.ServesHostLink,
+			"sessionId":        session.SessionID,
+			"principalId":      session.PrincipalID,
+			"isCurrentSession": entry.isCurrent,
+			"name":             stringValue(metadata.Name),
+			"platform":         stringValue(metadata.Platform),
+			"clientType":       session.ClientType,
+			"appKind":          stringValue(metadata.AppKind),
+			"osName":           stringValue(metadata.OSName),
+			"osVersion":        stringValue(metadata.OSVersion),
+			"deviceModel":      stringValue(metadata.DeviceModel),
+			"browserName":      stringValue(metadata.BrowserName),
+			"appVersion":       stringValue(metadata.AppVersion),
+			"transport":        transport,
+			"remoteIp":         stringValue(remoteIP),
+			"ipSource":         stringValue(ipSource),
+			"authMethod":       stringValue(session.AuthMethod),
+			"permissions":      entry.permissions,
+			"connectedAt":      session.ConnectedAt,
+			"socketCount":      entry.socketCount,
 		}
-		if strings.TrimSpace(meta.AppKind) != "" {
-			row["appKind"] = meta.AppKind
+		if session.ClientID != "" {
+			row["deviceKey"] = "client:" + session.PrincipalID + ":" + session.ClientID
 		}
-		if strings.TrimSpace(meta.OSName) != "" {
-			row["osName"] = meta.OSName
+		if session.AccountID != "" {
+			row["accountId"] = session.AccountID
 		}
-		if strings.TrimSpace(meta.OSVersion) != "" {
-			row["osVersion"] = meta.OSVersion
+		if session.AccountLabel != "" {
+			row["accountLabel"] = session.AccountLabel
 		}
-		if strings.TrimSpace(meta.DeviceModel) != "" {
-			row["deviceModel"] = meta.DeviceModel
+		if session.CredentialID != "" {
+			row["credentialId"] = session.CredentialID
 		}
-		if strings.TrimSpace(meta.BrowserName) != "" {
-			row["browserName"] = meta.BrowserName
+		if session.ViaSessionID != "" {
+			row["viaSessionId"] = session.ViaSessionID
 		}
-		if meta.AccountID != "" {
-			row["accountId"] = meta.AccountID
-		}
-		if meta.AccountLabel != "" {
-			row["accountLabel"] = meta.AccountLabel
-		}
-		if meta.CredentialID != "" {
-			row["credentialId"] = meta.CredentialID
-		}
-		if meta.ViaSessionID != "" {
-			row["viaSessionId"] = meta.ViaSessionID
-		}
-		if entry.remoteIP != "" {
-			row["remoteIp"] = entry.remoteIP
-			if entry.transport == "relay" {
-				row["ipSource"] = "relay"
-			} else {
-				row["ipSource"] = "direct"
-			}
+		if session.ServesHostLink {
+			row["servesHostLink"] = true
 		}
 		out = append(out, row)
 	}
@@ -228,6 +521,304 @@ func (s *Server) notifyConnectedClientsChanged() {
 			})
 		}()
 	}
+}
+
+func clientSessionKeyFor(principalID, clientID, authMethod, credentialID, provenPublicKeyB64 string) clientSessionKey {
+	trustScope := "remote"
+	if authMethod == "local_credential" || authMethod == "hub" {
+		trustScope = authMethod
+	}
+	return clientSessionKey{
+		PrincipalID:        strings.TrimSpace(principalID),
+		TrustScope:         trustScope,
+		ClientID:           strings.TrimSpace(clientID),
+		CredentialID:       strings.TrimSpace(credentialID),
+		ProvenPublicKeyB64: strings.TrimSpace(provenPublicKeyB64),
+	}
+}
+
+type clientSessionAttachInput struct {
+	ClientID           string
+	ClientType         string
+	AppVersion         string
+	ClientInfo         *helloClientInfo
+	AuthMethod         string
+	PrincipalID        string
+	AccountID          string
+	AccountLabel       string
+	CredentialID       string
+	ProvenPublicKeyB64 string
+	Permissions        []string
+	ServesHostLink     bool
+	Routed             bool
+	ViaSessionID       string
+	Transport          string
+	RemoteIP           string
+	LocalEndpoint      string
+	UserAgent          string
+}
+
+func clonePermissionList(permissions []string) []string {
+	out := make([]string, len(permissions))
+	copy(out, permissions)
+	return out
+}
+
+func applyHelloClientInfoToSession(session *connectedClientSession, clientInfo *helloClientInfo) {
+	if clientInfo == nil {
+		return
+	}
+	session.Name = clientInfo.Name
+	session.Platform = clientInfo.Platform
+	session.AppKind = clientInfo.AppKind
+	session.OSName = clientInfo.OSName
+	session.OSVersion = clientInfo.OSVersion
+	session.DeviceModel = clientInfo.DeviceModel
+	session.BrowserName = clientInfo.BrowserName
+}
+
+// attachClientSessionLocked joins sink to an existing reconnectable session under the same
+// session key or creates a fresh one. s.mu must be held.
+func (s *Server) attachClientSessionLocked(sink frameSink, input clientSessionAttachInput) *connectedClientSession {
+	if s.sinkClients == nil {
+		s.sinkClients = make(map[frameSink]*connectedClientSession)
+	}
+	if s.clientSessions == nil {
+		s.clientSessions = make(map[string]*connectedClientSession)
+	}
+	if s.clientSessionsByKey == nil {
+		s.clientSessionsByKey = make(map[clientSessionKey]*connectedClientSession)
+	}
+	if s.clientDisconnectTimers == nil {
+		s.clientDisconnectTimers = make(map[string]*time.Timer)
+	}
+	if s.sinkScopes == nil {
+		s.sinkScopes = make(map[frameSink]*sessionAccessScope)
+	}
+	transport := input.Transport
+	if transport == "" {
+		transport = "direct"
+	}
+	key := clientSessionKeyFor(input.PrincipalID, input.ClientID, input.AuthMethod, input.CredentialID, input.ProvenPublicKeyB64)
+	if existing := s.clientSessionsByKey[key]; existing != nil {
+		if timer := s.clientDisconnectTimers[existing.SessionID]; timer != nil {
+			timer.Stop()
+			delete(s.clientDisconnectTimers, existing.SessionID)
+		}
+		existing.ClientID = strings.TrimSpace(input.ClientID)
+		existing.ClientType = input.ClientType
+		existing.AuthMethod = input.AuthMethod
+		existing.PrincipalID = input.PrincipalID
+		existing.CredentialID = input.CredentialID
+		existing.ProvenPublicKeyB64 = input.ProvenPublicKeyB64
+		existing.AccountID = input.AccountID
+		if input.AccountLabel != "" {
+			existing.AccountLabel = input.AccountLabel
+		}
+		if input.AppVersion != "" {
+			existing.AppVersion = input.AppVersion
+		}
+		if input.ClientInfo != nil {
+			applyHelloClientInfoToSession(existing, input.ClientInfo)
+		}
+		if input.ServesHostLink {
+			existing.ServesHostLink = true
+		}
+		existing.Routed = input.Routed
+		existing.ViaSessionID = input.ViaSessionID
+		existing.Permissions = clonePermissionList(input.Permissions)
+		existing.LastTransport = transport
+		existing.LastRemoteIP = input.RemoteIP
+		existing.LastLocalEndpoint = input.LocalEndpoint
+		existing.LastUserAgent = input.UserAgent
+		if existing.Sinks == nil {
+			existing.Sinks = make(map[frameSink]bool)
+		}
+		existing.Sinks[sink] = true
+		if existing.Scope != nil {
+			s.sinkScopes[sink] = existing.Scope
+		}
+		s.sinkClients[sink] = existing
+		return existing
+	}
+
+	session := &connectedClientSession{
+		SessionID:          newClientSessionID(),
+		SessionKey:         key,
+		ClientID:           strings.TrimSpace(input.ClientID),
+		ClientType:         input.ClientType,
+		AppVersion:         input.AppVersion,
+		AuthMethod:         input.AuthMethod,
+		PrincipalID:        input.PrincipalID,
+		ConnectedAt:        time.Now().UTC().Format(time.RFC3339Nano),
+		AccountID:          input.AccountID,
+		AccountLabel:       input.AccountLabel,
+		CredentialID:       input.CredentialID,
+		ViaSessionID:       input.ViaSessionID,
+		ServesHostLink:     input.ServesHostLink,
+		Routed:             input.Routed,
+		ProvenPublicKeyB64: input.ProvenPublicKeyB64,
+		Permissions:        clonePermissionList(input.Permissions),
+		Sinks:              map[frameSink]bool{sink: true},
+		LastTransport:      transport,
+		LastRemoteIP:       input.RemoteIP,
+		LastLocalEndpoint:  input.LocalEndpoint,
+		LastUserAgent:      input.UserAgent,
+	}
+	applyHelloClientInfoToSession(session, input.ClientInfo)
+	s.clientSessions[session.SessionID] = session
+	s.clientSessionsByKey[key] = session
+	s.sinkClients[sink] = session
+	return session
+}
+
+func (s *Server) deleteClientSessionLocked(session *connectedClientSession) {
+	if session == nil {
+		return
+	}
+	if s.clientSessions[session.SessionID] == session {
+		delete(s.clientSessions, session.SessionID)
+	}
+	if s.clientSessionsByKey[session.SessionKey] == session {
+		delete(s.clientSessionsByKey, session.SessionKey)
+	}
+	if timer := s.clientDisconnectTimers[session.SessionID]; timer != nil {
+		timer.Stop()
+		delete(s.clientDisconnectTimers, session.SessionID)
+	}
+}
+
+func (s *Server) scheduleClientSessionCleanupLocked(session *connectedClientSession) {
+	if s.clientDisconnectTimers == nil {
+		s.clientDisconnectTimers = make(map[string]*time.Timer)
+	}
+	if timer := s.clientDisconnectTimers[session.SessionID]; timer != nil {
+		timer.Stop()
+	}
+	sessionID := session.SessionID
+	timer := time.AfterFunc(connectedClientDisconnectGrace, func() {
+		s.mu.Lock()
+		current := s.clientSessions[sessionID]
+		remove := current == session && len(session.Sinks) == 0
+		if remove {
+			s.deleteClientSessionLocked(session)
+		}
+		s.mu.Unlock()
+		if remove {
+			s.notifyConnectedClientsChanged()
+		}
+	})
+	s.clientDisconnectTimers[sessionID] = timer
+}
+
+func (s *Server) detachClientSinkLocked(sink frameSink) {
+	session := s.sinkClients[sink]
+	delete(s.sinkClients, sink)
+	if session == nil {
+		return
+	}
+	delete(session.Sinks, sink)
+	if len(session.Sinks) == 0 {
+		if transport, ok := s.sinkTransports[sink]; ok {
+			session.LastTransport = transport
+		}
+		session.LastRemoteIP = s.sinkRemoteIPs[sink]
+		session.LastLocalEndpoint = s.sinkLocalEndpoints[sink]
+		session.LastUserAgent = s.sinkUserAgents[sink]
+		if session.Routed {
+			s.deleteClientSessionLocked(session)
+		} else {
+			s.scheduleClientSessionCleanupLocked(session)
+		}
+	}
+}
+
+func (s *Server) rekeyClientSessionLocked(session *connectedClientSession) {
+	if session == nil {
+		return
+	}
+	if s.clientSessionsByKey == nil {
+		s.clientSessionsByKey = make(map[clientSessionKey]*connectedClientSession)
+	}
+	if s.clientSessionsByKey[session.SessionKey] == session {
+		delete(s.clientSessionsByKey, session.SessionKey)
+	}
+	key := clientSessionKeyFor(session.PrincipalID, session.ClientID, session.AuthMethod, session.CredentialID, session.ProvenPublicKeyB64)
+	session.SessionKey = key
+	if s.clientSessionsByKey[key] == nil {
+		s.clientSessionsByKey[key] = session
+	}
+}
+
+func (s *Server) sessionCurrentTransportLocked(session *connectedClientSession) string {
+	for sink := range session.Sinks {
+		if transport := s.sinkTransports[sink]; transport != "" {
+			return transport
+		}
+	}
+	return session.LastTransport
+}
+
+func (s *Server) dropSinkStateLocked(sink frameSink) {
+	delete(s.connections, sink)
+	delete(s.sinkClients, sink)
+	delete(s.clientSubscriptions, sink)
+	delete(s.accessSubscriptions, sink)
+	delete(s.sinkScopes, sink)
+	delete(s.sinkPermissions, sink)
+	delete(s.sinkAuthMethods, sink)
+	delete(s.sinkAgentIDs, sink)
+	delete(s.sinkAccountIDs, sink)
+	delete(s.sinkCredentialIDs, sink)
+	delete(s.sinkProvenDevices, sink)
+	delete(s.timelineViews, sink)
+	delete(s.connectionPresence, sink)
+	delete(s.sinkTransports, sink)
+	delete(s.sinkRemoteIPs, sink)
+	delete(s.sinkLocalEndpoints, sink)
+	delete(s.sinkUserAgents, sink)
+	delete(s.sinkRouted, sink)
+	delete(s.sinkServesHostLink, sink)
+	delete(s.ownerSinks, sink)
+}
+
+func (s *Server) evictClientSessionsMatching(
+	exceptSink frameSink,
+	closeReason string,
+	shouldEvict func(session *connectedClientSession) bool,
+) int {
+	s.mu.Lock()
+	var targets []frameSink
+	var revokedSessionIDs []string
+	for _, session := range s.clientSessions {
+		if s.clientSessions[session.SessionID] != session {
+			continue
+		}
+		if exceptSink != nil && session.Sinks[exceptSink] {
+			continue
+		}
+		if !shouldEvict(session) {
+			continue
+		}
+		for sink := range session.Sinks {
+			targets = append(targets, sink)
+			s.dropSinkStateLocked(sink)
+		}
+		revokedSessionIDs = append(revokedSessionIDs, session.SessionID)
+		s.deleteClientSessionLocked(session)
+	}
+	s.mu.Unlock()
+	if s.networkTunnel != nil {
+		for _, sessionID := range revokedSessionIDs {
+			s.networkTunnel.revokeSession(sessionID)
+		}
+	}
+	for _, sink := range targets {
+		sink := sink
+		s.relayAuthForget(sink)
+		go func(sk frameSink) { _ = sk.Close(wsCloseAuthFailed, closeReason) }(sink)
+	}
+	return len(revokedSessionIDs)
 }
 
 func (s *Server) handleDaemonClientsList(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -389,37 +980,14 @@ func (s *Server) handleDaemonAuthPasswordSet(ctx context.Context, sink frameSink
 // evictPasswordSessions closes every admitted session whose credential the new password
 // invalidates. The caller, local-machine credentials and agent credentials stay connected.
 func (s *Server) evictPasswordSessions(exceptSink frameSink, closeReason string) int {
-	s.mu.Lock()
-	var targets []frameSink
-	for sink, admitted := range s.connections {
-		if !admitted || sink == exceptSink {
-			continue
-		}
-		switch s.sinkAuthMethods[sink] {
+	return s.evictClientSessionsMatching(exceptSink, closeReason, func(session *connectedClientSession) bool {
+		switch session.AuthMethod {
 		case "local_credential", "agent_credential":
-			continue
+			return false
+		default:
+			return true
 		}
-		targets = append(targets, sink)
-		delete(s.connections, sink)
-		delete(s.sinkClients, sink)
-		delete(s.clientSubscriptions, sink)
-		delete(s.sinkPermissions, sink)
-		delete(s.sinkAuthMethods, sink)
-		delete(s.sinkAgentIDs, sink)
-		delete(s.accessSubscriptions, sink)
-		delete(s.sinkScopes, sink)
-		delete(s.sinkAccountIDs, sink)
-		delete(s.sinkCredentialIDs, sink)
-		delete(s.sinkProvenDevices, sink)
-		delete(s.timelineViews, sink)
-		delete(s.connectionPresence, sink)
-	}
-	s.mu.Unlock()
-	for _, sink := range targets {
-		s.relayAuthForget(sink)
-		go func(sk frameSink) { _ = sk.Close(wsCloseAuthFailed, closeReason) }(sink)
-	}
-	return len(targets)
+	})
 }
 
 func (s *Server) recordPasswordConfigSnapshot() {
