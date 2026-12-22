@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,4 +97,71 @@ fi`)
 		t.Fatal("funnel provider did not report ready")
 	}
 	_ = handle.Close()
+}
+
+type scriptTunnelPendingProvider struct {
+	events *tunnelExposureProviderEvents
+	closed bool
+}
+
+func (p *scriptTunnelPendingProvider) ID() string          { return "script-test" }
+func (p *scriptTunnelPendingProvider) PluginID() string    { return "builtin" }
+func (p *scriptTunnelPendingProvider) Label() string       { return "Script Test" }
+func (p *scriptTunnelPendingProvider) Description() string { return "" }
+func (p *scriptTunnelPendingProvider) DocsURL() string     { return "" }
+func (p *scriptTunnelPendingProvider) Status(context.Context) map[string]any {
+	return map[string]any{"status": "available"}
+}
+func (p *scriptTunnelPendingProvider) Open(_ context.Context, _ string, _ map[string]any, events tunnelExposureProviderEvents) (tunnelExposureHandle, error) {
+	p.events = &events
+	go events.OnEvent("ready", "https://script.example.test", "ephemeral", "", "")
+	return &scriptTunnelHandle{provider: p}, nil
+}
+
+type scriptTunnelHandle struct{ provider *scriptTunnelPendingProvider }
+
+func (h *scriptTunnelHandle) Close() error {
+	h.provider.closed = true
+	return nil
+}
+
+func TestWorkspaceScriptTunnelLifecycle(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		for {
+			conn, acceptErr := listener.Accept()
+			if acceptErr != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	port := listener.Addr().(*net.TCPAddr).Port
+	provider := &scriptTunnelPendingProvider{}
+	if err := srv.tunnelManager.registerProvider(provider); err != nil {
+		t.Fatal(err)
+	}
+	key := srv.scriptKey("ws_1", "web")
+	srv.mu.Lock()
+	srv.workspaceScripts[key] = &workspaceScript{
+		WorkspaceID: "ws_1", Name: "web", Status: "running", IsService: true, Port: port, terminalID: "term_1",
+	}
+	srv.mu.Unlock()
+	script, err := srv.openWorkspaceScriptTunnel(context.Background(), "ws_1", "web", "script-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tunnel, _ := script["tunnel"].(map[string]any)
+	if tunnel == nil || tunnel["url"] != "https://script.example.test" || tunnel["state"] != "ready" {
+		t.Fatalf("script tunnel = %+v", script)
+	}
+	srv.closeWorkspaceScriptTunnel("ws_1", "web")
+	if !provider.closed || srv.tunnelManager.getExposure(scriptTunnelExposureID("ws_1", "web")) != nil {
+		t.Fatal("closing script tunnel did not remove exposure/provider")
+	}
 }

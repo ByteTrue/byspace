@@ -3144,6 +3144,51 @@ export class DaemonConnection {
     });
   }
 
+  async openWorkspaceScriptTunnel(
+    workspaceId: string,
+    scriptName: string,
+    providerId: string,
+    requestId?: string,
+  ): Promise<{
+    script: Extract<
+      SessionOutboundMessage,
+      { type: "workspace.script.tunnel.open.response" }
+    >["payload"]["script"];
+    error: string | null;
+  }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "workspace.script.tunnel.open.request",
+        workspaceId,
+        scriptName,
+        providerId,
+      },
+      responseType: "workspace.script.tunnel.open.response",
+      timeout: 35_000,
+    });
+    return { script: payload.script ?? null, error: payload.error ?? null };
+  }
+
+  async closeWorkspaceScriptTunnel(
+    workspaceId: string,
+    scriptName: string,
+    requestId?: string,
+  ): Promise<{
+    script: Extract<
+      SessionOutboundMessage,
+      { type: "workspace.script.tunnel.close.response" }
+    >["payload"]["script"];
+    error: string | null;
+  }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "workspace.script.tunnel.close.request", workspaceId, scriptName },
+      responseType: "workspace.script.tunnel.close.response",
+    });
+    return { script: payload.script ?? null, error: payload.error ?? null };
+  }
+
   async archiveWorkspace(
     workspaceId: string,
     requestId?: string,

@@ -1,3 +1,4 @@
+/* eslint-disable complexity, no-nested-ternary, promise/always-return, react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-function-as-prop */
 // Port of archive/expo-app:packages/app/src/screens/workspace/workspace-scripts-button.tsx: the header's
 // Scripts button and its panel (each script with run/stop/restart/view, services with their URL).
 // Same mutations, restart model and test IDs. The panel is a popover rather than a menu: its rows
@@ -175,6 +176,11 @@ function ScriptRow({
   onRestartScript,
   onCopyUrl,
   onViewTerminal,
+  tunnelState,
+  onOpenTunnelMenu,
+  onOpenTunnel,
+  onCloseTunnel,
+  onCopyTunnelUrl,
 }: {
   script: ScriptDescriptor;
   liveTerminalIdSet: Set<string>;
@@ -186,6 +192,21 @@ function ScriptRow({
   onRestartScript: (scriptName: string) => void;
   onCopyUrl: (url: string, label: string) => void;
   onViewTerminal?: (terminalId: string) => void;
+  tunnelState?: {
+    menuOpen: boolean;
+    loading: boolean;
+    error: string | null;
+    pending: boolean;
+    providers: readonly {
+      id: string;
+      label: string;
+      availability: { status: string; reason?: string; fixHint?: string };
+    }[];
+  };
+  onOpenTunnelMenu?: (scriptName: string) => void;
+  onOpenTunnel?: (scriptName: string, providerId: string) => void;
+  onCloseTunnel?: (scriptName: string) => void;
+  onCopyTunnelUrl?: (scriptName: string, url: string) => void;
 }): ReactElement {
   const { t } = useTranslation();
   const closePanel = useContext(ClosePanelContext);
@@ -211,6 +232,13 @@ function ScriptRow({
   const handleRun = useCallback(() => onStartScript(name), [name, onStartScript]);
   const handleStop = useCallback(() => onStopScript(name), [name, onStopScript]);
   const handleRestart = useCallback(() => onRestartScript(name), [name, onRestartScript]);
+  const handleTunnelToggle = useCallback(() => onOpenTunnelMenu?.(name), [name, onOpenTunnelMenu]);
+  const handleCloseTunnel = useCallback(() => onCloseTunnel?.(name), [name, onCloseTunnel]);
+  const tunnel = script.tunnel ?? null;
+  const tunnelUrl = tunnel?.url ?? null;
+  const handleCopyTunnel = useCallback(() => {
+    if (tunnelUrl) onCopyTunnelUrl?.(name, tunnelUrl);
+  }, [name, onCopyTunnelUrl, tunnelUrl]);
 
   return (
     <div
@@ -293,6 +321,112 @@ function ScriptRow({
       {selectedLink ? (
         <div className="mt-0.5 px-3">
           <ServiceLinkRow link={selectedLink} scriptName={name} onCopy={onCopyUrl} />
+        </div>
+      ) : null}
+      {isService && isRunning && script.port ? (
+        <div className="mt-1 px-3" data-testid={`workspace-scripts-tunnel-${name}`}>
+          {tunnel && tunnelUrl ? (
+            <div className="flex items-center gap-2 text-xs">
+              <a
+                href={tunnelUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="min-w-0 flex-1 truncate text-primary underline"
+                data-testid={`workspace-scripts-tunnel-url-${name}`}
+              >
+                {tunnelUrl}
+              </a>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={t("workspace.scripts.tunnel.copy")}
+                data-testid={`workspace-scripts-tunnel-copy-${name}`}
+                onClick={handleCopyTunnel}
+              >
+                <Copy size={11} />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                data-testid={`workspace-scripts-tunnel-stop-${name}`}
+                onClick={handleCloseTunnel}
+                disabled={tunnelState?.pending}
+              >
+                {t("workspace.scripts.tunnel.stop")}
+              </Button>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  data-testid={`workspace-scripts-tunnel-${name}`}
+                  onClick={handleTunnelToggle}
+                  disabled={tunnelState?.pending || tunnel?.state === "connecting"}
+                >
+                  {tunnel?.state === "connecting"
+                    ? t("workspace.scripts.tunnel.connecting")
+                    : t("workspace.scripts.tunnel.action")}
+                </Button>
+                {tunnel?.error ? (
+                  <span className="truncate text-xs text-destructive">{tunnel.error}</span>
+                ) : null}
+              </div>
+              {tunnelState?.menuOpen ? (
+                <div className="flex flex-col gap-1 rounded-md border border-border p-1">
+                  {tunnelState.loading ? (
+                    <span className="text-xs text-muted-foreground">
+                      {t("tunnels.loadingProviders")}
+                    </span>
+                  ) : tunnelState.error ? (
+                    <span className="text-xs text-destructive">{tunnelState.error}</span>
+                  ) : tunnelState.providers.length === 0 ? (
+                    <span className="text-xs text-muted-foreground">
+                      {t("tunnels.noProviders")}
+                    </span>
+                  ) : (
+                    tunnelState.providers.map((provider) => {
+                      const available = provider.availability.status === "available";
+                      return (
+                        <Button
+                          key={provider.id}
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          disabled={!available || tunnelState.pending}
+                          title={
+                            available
+                              ? undefined
+                              : [provider.availability.reason, provider.availability.fixHint]
+                                  .filter(Boolean)
+                                  .join(" — ")
+                          }
+                          className="justify-between"
+                          data-testid={`workspace-scripts-tunnel-provider-${name}-${provider.id}`}
+                          onClick={() => onOpenTunnel?.(name, provider.id)}
+                        >
+                          <span>{provider.label}</span>
+                          {!available ? (
+                            <span className="text-muted-foreground">
+                              {t("tunnels.unavailable")}
+                            </span>
+                          ) : null}
+                        </Button>
+                      );
+                    })
+                  )}
+                </div>
+              ) : null}
+              {tunnelState?.error &&
+              tunnelState.menuOpen ? null : tunnel?.error ? null : tunnelState?.error ? (
+                <span className="text-xs text-destructive">{tunnelState.error}</span>
+              ) : null}
+            </div>
+          )}
         </div>
       ) : null}
     </div>
@@ -405,6 +539,75 @@ export function useWorkspaceScriptsContent({
     },
     [toast],
   );
+  const [tunnelMenus, setTunnelMenus] = useState<Record<string, boolean>>({});
+  const [tunnelProviders, setTunnelProviders] = useState<
+    {
+      id: string;
+      label: string;
+      availability: { status: string; reason?: string; fixHint?: string };
+    }[]
+  >([]);
+  const [tunnelProvidersLoading, setTunnelProvidersLoading] = useState(false);
+  const [tunnelError, setTunnelError] = useState<string | null>(null);
+  const [tunnelPending, setTunnelPending] = useState(false);
+  const handleOpenTunnelMenu = useCallback(
+    (scriptName: string) => {
+      setTunnelMenus((current) => ({ ...current, [scriptName]: !current[scriptName] }));
+      setTunnelError(null);
+      if (!connection) return;
+      setTunnelProvidersLoading(true);
+      void connection
+        .listTunnelProviders()
+        .then((result) => setTunnelProviders(result.providers))
+        .catch((error: unknown) =>
+          setTunnelError(error instanceof Error ? error.message : String(error)),
+        )
+        .finally(() => setTunnelProvidersLoading(false));
+    },
+    [connection],
+  );
+  const handleOpenTunnel = useCallback(
+    (scriptName: string, providerId: string) => {
+      if (!connection) return;
+      setTunnelPending(true);
+      setTunnelError(null);
+      void connection
+        .openWorkspaceScriptTunnel(workspaceId, scriptName, providerId)
+        .then((result) => {
+          if (result.error) throw new Error(result.error);
+          setTunnelMenus((current) => ({ ...current, [scriptName]: false }));
+        })
+        .catch((error: unknown) =>
+          setTunnelError(error instanceof Error ? error.message : String(error)),
+        )
+        .finally(() => setTunnelPending(false));
+    },
+    [connection, workspaceId],
+  );
+  const handleCloseTunnel = useCallback(
+    (scriptName: string) => {
+      if (!connection) return;
+      setTunnelPending(true);
+      setTunnelError(null);
+      void connection
+        .closeWorkspaceScriptTunnel(workspaceId, scriptName)
+        .then((result) => {
+          if (result.error) throw new Error(result.error);
+        })
+        .catch((error: unknown) =>
+          setTunnelError(error instanceof Error ? error.message : String(error)),
+        )
+        .finally(() => setTunnelPending(false));
+    },
+    [connection, workspaceId],
+  );
+  const handleCopyTunnelUrl = useCallback(
+    (_scriptName: string, url: string) => {
+      void Clipboard.writeText(url);
+      toast.copied();
+    },
+    [toast],
+  );
 
   const renderContent = useCallback(
     (closePanel: () => void) => (
@@ -422,6 +625,17 @@ export function useWorkspaceScriptsContent({
             onRestartScript={handleRestartScript}
             onCopyUrl={handleCopyUrl}
             onViewTerminal={onViewTerminal}
+            tunnelState={{
+              menuOpen: Boolean(tunnelMenus[script.scriptName]),
+              loading: tunnelProvidersLoading,
+              error: tunnelError,
+              pending: tunnelPending,
+              providers: tunnelProviders,
+            }}
+            onOpenTunnelMenu={handleOpenTunnelMenu}
+            onOpenTunnel={handleOpenTunnel}
+            onCloseTunnel={handleCloseTunnel}
+            onCopyTunnelUrl={handleCopyTunnelUrl}
           />
         ))}
       </ClosePanelContext>
@@ -437,6 +651,15 @@ export function useWorkspaceScriptsContent({
       handleRestartScript,
       handleCopyUrl,
       onViewTerminal,
+      tunnelMenus,
+      tunnelProvidersLoading,
+      tunnelError,
+      tunnelPending,
+      tunnelProviders,
+      handleOpenTunnelMenu,
+      handleOpenTunnel,
+      handleCloseTunnel,
+      handleCopyTunnelUrl,
     ],
   );
   const hasScripts = scripts.length > 0;

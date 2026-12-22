@@ -743,6 +743,12 @@ export const en = {
       },
     },
     scripts: {
+      tunnel: {
+        action: "Tunnel",
+        connecting: "Connecting...",
+        copy: "Copy tunnel URL",
+        stop: "Stop tunnel",
+      },
       title: "Scripts",
       actions: {
         copyUrl: "Copy URL",

@@ -2247,7 +2247,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "start_workspace_script_request",
 		"workspace.script.list.request",
 		"workspace.script.start.request",
-		"workspace.script.stop.request":
+		"workspace.script.stop.request",
+		"workspace.script.tunnel.open.request",
+		"workspace.script.tunnel.close.request":
 		s.handleWorkspaceScripts(ctx, sink, base.Type, raw)
 
 	case "fs.entry.duplicate.request", "file_download_token_request", "file.upload.request":

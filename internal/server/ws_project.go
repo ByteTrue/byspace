@@ -523,6 +523,9 @@ func (s *Server) handleWorkspaceMutation(ctx context.Context, sink frameSink, ms
 		BranchName       string `json:"branchName"`
 	}
 	_ = json.Unmarshal(raw, &req)
+	if msgType == "archive_workspace_request" && req.WorkspaceID != "" {
+		s.closeWorkspaceServiceTunnels(req.WorkspaceID)
+	}
 	ids := make([]string, 1)
 	ids[0] = req.WorkspaceID
 	if msgType == "byspace_worktree_archive_request" {
@@ -1004,6 +1007,7 @@ func (s *Server) handleWorkspaceScripts(ctx context.Context, sink frameSink, msg
 		RequestID   string `json:"requestId"`
 		WorkspaceID string `json:"workspaceId"`
 		ScriptName  string `json:"scriptName"`
+		ProviderID  string `json:"providerId"`
 	}
 	_ = json.Unmarshal(raw, &req)
 
@@ -1074,6 +1078,30 @@ func (s *Server) handleWorkspaceScripts(ctx context.Context, sink frameSink, msg
 			"workspaceId": req.WorkspaceID,
 			"scriptName":  req.ScriptName,
 			"script":      script,
+			"error":       nil,
+		})
+		s.broadcastScriptStatus(req.WorkspaceID)
+	case "workspace.script.tunnel.open.request":
+		script, err := s.openWorkspaceScriptTunnel(ctx, req.WorkspaceID, req.ScriptName, req.ProviderID)
+		var errText any
+		if err != nil {
+			errText = err.Error()
+			script = s.workspaceScriptSnapshot(req.WorkspaceID, req.ScriptName)
+		}
+		_ = sendSessionMsg(ctx, sink, "workspace.script.tunnel.open.response", map[string]any{
+			"requestId":   req.RequestID,
+			"workspaceId": req.WorkspaceID,
+			"scriptName":  req.ScriptName,
+			"script":      script,
+			"error":       errText,
+		})
+	case "workspace.script.tunnel.close.request":
+		s.closeWorkspaceScriptTunnel(req.WorkspaceID, req.ScriptName)
+		_ = sendSessionMsg(ctx, sink, "workspace.script.tunnel.close.response", map[string]any{
+			"requestId":   req.RequestID,
+			"workspaceId": req.WorkspaceID,
+			"scriptName":  req.ScriptName,
+			"script":      s.workspaceScriptSnapshot(req.WorkspaceID, req.ScriptName),
 			"error":       nil,
 		})
 		s.broadcastScriptStatus(req.WorkspaceID)
