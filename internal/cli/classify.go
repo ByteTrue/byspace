@@ -117,6 +117,7 @@ var knownCommandNames = map[string]bool{
 	"script": true, "schedule": true, "heartbeat": true, "permit": true, "provider": true,
 	"worktree": true, "clone": true, "open": true, "pair": true, "onboard": true,
 	"hooks": true, "mcp-hub": true, "print-plist": true, "print-unit": true,
+	"host":    true,
 	"version": true, "help": true,
 }
 

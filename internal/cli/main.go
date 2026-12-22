@@ -79,6 +79,8 @@ const usageText = `byspace — single-binary AI coding agent host, desktop & mob
   byspace chief <status|cron|heartbeat|dream|memory> ...
                                   manage Chief personal assistant, cron reminders, heartbeat, and memory
   byspace mcp-hub <serve|config>  serve the MCP Hub to an agent over stdio, or print its connect entry
+  byspace host <ls|add|update|inspect|enable|disable|rm|open> [options]
+                                  manage hosts connected to the selected daemon
   byspace pair [--home <dir>] [--relay <host:port>] [--app-url <url>]
                                   print a remote pairing offer URL (#offer=...)
   byspace status                  alias for "byspace daemon status"
@@ -108,6 +110,13 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
+	if len(args) >= 3 && args[0] == "--host" {
+		_ = os.Setenv("BYSPACE_HOST", args[1])
+		args = args[2:]
+	} else if len(args) >= 1 && strings.HasPrefix(args[0], "--host=") {
+		_ = os.Setenv("BYSPACE_HOST", strings.TrimPrefix(args[0], "--host="))
+		args = args[1:]
+	}
 	cmd := args[0]
 	rest := args[1:]
 
@@ -205,6 +214,12 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 	case "wait":
 		if err := runWait(rest, stdout); err != nil {
 			fmt.Fprintln(stderr, "byspace wait:", err)
+			return 1
+		}
+		return 0
+	case "host":
+		if err := runHostCmd(rest, stdout); err != nil {
+			fmt.Fprintln(stderr, "byspace host:", err)
 			return 1
 		}
 		return 0

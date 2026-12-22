@@ -402,8 +402,15 @@ type Server struct {
 	sinkCredentialIDs   map[frameSink]string
 	sinkProvenDevices   map[frameSink]provenDeviceIdentity
 	pendingChallenges   map[frameSink]*pendingHelloChallenge
-	agentCredentialMu   sync.Mutex
-	agentCredentials    *agentCredentialStore
+	// connected hosts registry, observers, and the host-link channels/routes multiplexed over sockets.
+	connectedHosts     *connectedHosts
+	hostsSubscriptions map[frameSink]string
+	hostLinkChannels   map[string]*hostLinkChannel
+	hostRoutes         map[string]*serverHostRoute
+	sinkRouted         map[frameSink]bool
+	sinkServesHostLink map[frameSink]bool
+	agentCredentialMu  sync.Mutex
+	agentCredentials   *agentCredentialStore
 	// relayAuthPending_ marks relay connections that have not yet proven a password inside the
 	// encrypted channel. They hold nothing until they do (see authz.go).
 	relayAuthPending_ map[frameSink]bool
@@ -623,6 +630,11 @@ func New(opts Options) (*Server, error) {
 		sinkCredentialIDs:     make(map[frameSink]string),
 		sinkProvenDevices:     make(map[frameSink]provenDeviceIdentity),
 		pendingChallenges:     make(map[frameSink]*pendingHelloChallenge),
+		hostsSubscriptions:    make(map[frameSink]string),
+		hostLinkChannels:      make(map[string]*hostLinkChannel),
+		hostRoutes:            make(map[string]*serverHostRoute),
+		sinkRouted:            make(map[frameSink]bool),
+		sinkServesHostLink:    make(map[frameSink]bool),
 		timelineViews:         make(map[frameSink]map[string]bool),
 		connectionPresence:    make(map[frameSink]attention.ConnectionPresence),
 		directorySyncSinks:    make(map[frameSink]bool),
@@ -635,6 +647,9 @@ func New(opts Options) (*Server, error) {
 	}
 	srv.update = NewUpdateCore(ver, srv.updateExecutablePath)
 	srv.access.onAccountsChange = srv.notifyAccessAccountsChanged
+	srv.connectedHosts = newConnectedHosts(homeDir, srv)
+	srv.connectedHosts.onChanged = srv.notifyHostsChanged
+	srv.connectedHosts.startAll()
 	// BYSPACE_HOSTNAMES / BYSPACE_ALLOWED_HOSTS accept a comma-separated allow-list, and
 	// config.daemon.hostnames takes precedence when present.
 	srv.allowedHostnames = resolveAllowedHostnames(st)
@@ -693,6 +708,9 @@ func (s *Server) Store() *store.Store  { return s.store }
 
 // Close shuts down any live Pi agent subprocesses and PTY sessions.
 func (s *Server) Close() error {
+	if s.connectedHosts != nil {
+		s.connectedHosts.close()
+	}
 	s.closeProviderCatalogCache()
 	if s.bgCancel != nil {
 		s.bgCancel()
@@ -903,6 +921,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"connectedClients":         true,
 				"daemonPasswordManagement": s.passwords != nil,
 				"daemonAccounts":           s.access != nil,
+				"connectedHosts":           true,
+				"hostMultiplexing":         true,
 			},
 		})
 		return
@@ -1250,7 +1270,21 @@ func (s *Server) serveSessionOnSinkGreeted(
 		delete(s.sinkCredentialIDs, sink)
 		delete(s.sinkProvenDevices, sink)
 		delete(s.pendingChallenges, sink)
+		delete(s.hostsSubscriptions, sink)
+		delete(s.sinkRouted, sink)
+		delete(s.sinkServesHostLink, sink)
+		routes := make([]*serverHostRoute, 0)
+		for id, route := range s.hostRoutes {
+			if route.sink == sink {
+				delete(s.hostRoutes, id)
+				routes = append(routes, route)
+			}
+		}
 		s.mu.Unlock()
+		for _, route := range routes {
+			route.close()
+		}
+		s.closeHostLinkChannelsForSink(sink)
 		s.relayAuthForget(sink)
 		s.notifyConnectedClientsChanged()
 		s.notePRStatusConnectionsChanged()
@@ -1649,6 +1683,25 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		s.handleAccessInvitationList(ctx, sink, raw)
 	case "access.invitation.revoke.request":
 		s.handleAccessInvitationRevoke(ctx, sink, raw)
+
+	case "hosts.list.request":
+		s.handleHostsList(ctx, sink, raw)
+	case "hosts.add.request":
+		s.handleHostsAdd(ctx, sink, raw)
+	case "hosts.update.request":
+		s.handleHostsUpdate(ctx, sink, raw)
+	case "hosts.remove.request":
+		s.handleHostsRemove(ctx, sink, raw)
+	case "hosts.route.open.request":
+		s.handleHostsRouteOpen(ctx, sink, raw)
+	case "hosts.route.frame.request":
+		s.handleHostsRouteFrame(ctx, sink, raw)
+	case "hosts.route.close.request":
+		s.handleHostsRouteClose(ctx, sink, raw)
+	case "hosts.link.open.request":
+		s.handleHostsLinkOpen(ctx, sink, raw)
+	case "hosts.link.ack.request":
+		s.handleHostsLinkAck(ctx, sink, raw)
 
 	case "daemon.clients.list.request":
 		s.handleDaemonClientsList(ctx, sink, raw)

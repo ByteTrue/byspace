@@ -49,17 +49,26 @@ type helloCapabilitiesPayload struct {
 	DeviceAuth bool `json:"deviceAuth"`
 }
 
+type helloProducerPayload struct {
+	ServerID string `json:"serverId"`
+	SourceID string `json:"sourceId"`
+}
+
 type helloEnvelope struct {
-	Type            string                    `json:"type"`
-	ClientID        string                    `json:"clientId"`
-	ClientType      string                    `json:"clientType"`
-	ProtocolVersion int                       `json:"protocolVersion"`
-	AppVersion      string                    `json:"appVersion"`
-	ClientInfo      *helloClientInfo          `json:"clientInfo"`
-	Auth            *helloAuthPayload         `json:"auth"`
-	Invite          string                    `json:"invite"`
-	Device          *helloDevicePayload       `json:"device"`
-	Capabilities    *helloCapabilitiesPayload `json:"capabilities"`
+	Type               string                    `json:"type"`
+	ClientID           string                    `json:"clientId"`
+	ClientType         string                    `json:"clientType"`
+	ProtocolVersion    int                       `json:"protocolVersion"`
+	AppVersion         string                    `json:"appVersion"`
+	ClientInfo         *helloClientInfo          `json:"clientInfo"`
+	Auth               *helloAuthPayload         `json:"auth"`
+	Invite             string                    `json:"invite"`
+	Device             *helloDevicePayload       `json:"device"`
+	Capabilities       *helloCapabilitiesPayload `json:"capabilities"`
+	HostLink           bool                      `json:"hostLink"`
+	Routed             bool                      `json:"routed"`
+	Producer           *helloProducerPayload     `json:"producer"`
+	SessionPermissions []string                  `json:"sessionPermissions"`
 }
 
 // acceptedAuthMethods lists the credential kinds a client may retry with after a refusal.
@@ -546,17 +555,29 @@ func (s *Server) finalizeHello(ctx context.Context, sink frameSink, hello helloE
 	} else {
 		delete(s.sinkProvenDevices, sink)
 	}
+	if hello.HostLink {
+		s.sinkServesHostLink[sink] = true
+	} else {
+		delete(s.sinkServesHostLink, sink)
+	}
+	if hello.Routed {
+		s.sinkRouted[sink] = true
+	} else {
+		delete(s.sinkRouted, sink)
+	}
 	session := &connectedClientSession{
-		SessionID:    newClientSessionID(),
-		ClientID:     hello.ClientID,
-		ClientType:   clientType,
-		AppVersion:   hello.AppVersion,
-		AuthMethod:   admission.method,
-		PrincipalID:  admission.principal,
-		ConnectedAt:  time.Now().UTC().Format(time.RFC3339Nano),
-		AccountID:    accountID,
-		CredentialID: admission.credentialID,
-		AccountLabel: admission.accountLabel,
+		SessionID:      newClientSessionID(),
+		ClientID:       hello.ClientID,
+		ClientType:     clientType,
+		AppVersion:     hello.AppVersion,
+		AuthMethod:     admission.method,
+		PrincipalID:    admission.principal,
+		ConnectedAt:    time.Now().UTC().Format(time.RFC3339Nano),
+		AccountID:      accountID,
+		CredentialID:   admission.credentialID,
+		AccountLabel:   admission.accountLabel,
+		ServesHostLink: hello.HostLink,
+		Routed:         hello.Routed,
 	}
 	if session.AccountLabel == "" && accountID != "" && s.access != nil {
 		if current := s.access.currentAccount(accountID); current != nil {
@@ -621,6 +642,8 @@ func (s *Server) buildServerInfoPayloadForSink(sink frameSink) map[string]any {
 			"connectedClients":         true,
 			"daemonPasswordManagement": s.passwords != nil,
 			"daemonAccounts":           s.access != nil,
+			"connectedHosts":           true,
+			"hostMultiplexing":         true,
 		},
 	}
 	if currentAccount != nil {

@@ -31,10 +31,12 @@ type connectedClientSession struct {
 	DeviceModel string
 	BrowserName string
 
-	AccountID    string
-	AccountLabel string
-	CredentialID string
-	ViaSessionID string
+	AccountID      string
+	AccountLabel   string
+	CredentialID   string
+	ViaSessionID   string
+	ServesHostLink bool
+	Routed         bool
 }
 
 type daemonClientsSubscription struct {
@@ -155,7 +157,7 @@ func (s *Server) connectedClientSummaries(caller frameSink, includeInternal bool
 			"permissions":      entry.perms,
 			"connectedAt":      meta.ConnectedAt,
 			"socketCount":      1,
-			"servesHostLink":   false,
+			"servesHostLink":   meta.ServesHostLink,
 		}
 		if strings.TrimSpace(meta.AppKind) != "" {
 			row["appKind"] = meta.AppKind

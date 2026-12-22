@@ -10,6 +10,10 @@ package authz
 // InboundPermission maps a request type to the permission it needs.
 // A nil requirement means "allowed for anyone".
 var InboundPermission = map[string][]string{
+	"hosts.add.request":                             {"tunnel.manage"},
+	"hosts.list.request":                            {"daemon.read"},
+	"hosts.remove.request":                          {"tunnel.manage"},
+	"hosts.update.request":                          {"tunnel.manage"},
 	"access.account.avatar.get.request":             {"daemon.read", "daemon.manage", "tunnel.manage", "access.manage", "workspace.read", "workspace.write", "workspace.manage", "automation.manage"},
 	"access.account.avatar.set.request":             {"daemon.read", "daemon.manage", "tunnel.manage", "access.manage", "workspace.read", "workspace.write", "workspace.manage", "automation.manage"},
 	"access.account.revoke.request":                 {"access.manage"},
@@ -202,7 +206,13 @@ var InboundPermission = map[string][]string{
 }
 
 // InboundUnrestricted lists request types that need no permission.
-var InboundUnrestricted = map[string]bool{}
+var InboundUnrestricted = map[string]bool{
+	"hosts.link.ack.request":    true,
+	"hosts.link.open.request":   true,
+	"hosts.route.close.request": true,
+	"hosts.route.frame.request": true,
+	"hosts.route.open.request":  true,
+}
 
 // OutboundPermission maps a message type to the permission it needs to be delivered.
 var OutboundPermission = map[string][]string{
@@ -221,6 +231,11 @@ var OutboundPermission = map[string][]string{
 	"access.session.evict.response":                  {"access.manage"},
 	"access.session.set_scope.response":              {"access.manage"},
 	"access.status.get.response":                     {"daemon.read", "daemon.manage", "tunnel.manage", "access.manage", "workspace.read", "workspace.write", "workspace.manage", "automation.manage"},
+	"hosts.add.response":                             {"tunnel.manage"},
+	"hosts.changed":                                  {"daemon.read"},
+	"hosts.list.response":                            {"daemon.read"},
+	"hosts.remove.response":                          {"tunnel.manage"},
+	"hosts.update.response":                          {"tunnel.manage"},
 	"agent.profile.list.response":                    {"workspace.write", "daemon.read"},
 	"agent.config.apply.response":                    {"workspace.write"},
 	"agent.detach.response":                          {"workspace.write"},
@@ -408,5 +423,9 @@ var OutboundPermission = map[string][]string{
 
 // OutboundUnrestricted lists message types deliverable to anyone.
 var OutboundUnrestricted = map[string]bool{
-	"rpc_error": true,
+	"rpc_error":                 true,
+	"hosts.link.open.response":  true,
+	"hosts.route.closed":        true,
+	"hosts.route.frame":         true,
+	"hosts.route.open.response": true,
 }
