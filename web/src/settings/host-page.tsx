@@ -31,6 +31,8 @@ import { TailscaleSection } from "@/devices/ways-to-connect";
 import { DaemonUpdateCard } from "@/settings/daemon-update-card";
 import { DaemonConfigGate } from "@/settings/daemon-config-gate";
 import { resolveHostRefusal } from "@/hosts/host-refusal";
+import { classifyConnectionFailure, type ConnectionFailure } from "@/hosts/connection-failure";
+import { ConnectionFailureDetails } from "@/hosts/connection-failure-details";
 import { DaemonLifecycleSection } from "@/settings/daemon-lifecycle-section";
 import { MetadataGenerationPage } from "@/settings/metadata-generation-page";
 import {
@@ -181,9 +183,28 @@ function HostConnectionError({ serverId }: { serverId: string }) {
   const lastError = snapshot?.lastError ?? null;
   const connectionError =
     typeof lastError === "string" && lastError.trim().length > 0 ? lastError.trim() : null;
-  if (!connectionError) return null;
+  const handleRetry = useCallback(() => {
+    void getHostRuntimeStore().runProbeCycleNow(serverId);
+  }, [serverId]);
+  if (!connectionError && !snapshot?.lastFailure) return null;
+  const failure =
+    snapshot?.lastFailure ??
+    classifyConnectionFailure(
+      { message: connectionError ?? "" },
+      {
+        connectionType: snapshot?.activeConnection?.type ?? null,
+        helloRejection: snapshot?.helloRejection ?? null,
+      },
+    );
   return (
-    <span className="mb-2 block text-xs leading-[normal] text-red-300">{connectionError}</span>
+    <div className="mb-2" data-testid="host-connection-error">
+      <ConnectionFailureDetails
+        failure={failure}
+        raw={connectionError}
+        testID="host-connection-failure"
+        onRetry={handleRetry}
+      />
+    </div>
   );
 }
 
@@ -448,6 +469,10 @@ export function ConnectionsSection({ host }: { host: HostProfile }) {
     [host.serverId, reorderConnections, t],
   );
 
+  const handleRetryConnection = useCallback(() => {
+    void getHostRuntimeStore().runProbeCycleNow(host.serverId);
+  }, [host.serverId]);
+
   const renderConnection = useCallback(
     (conn: HostConnection, sortable: SortableItemProps) => {
       const probe = probeByConnectionId?.get(conn.id);
@@ -459,10 +484,17 @@ export function ConnectionsSection({ host }: { host: HostProfile }) {
           probe={probe}
           helloRejection={snapshot?.helloRejection ?? null}
           onRemove={handleRequestRemove}
+          onRetry={handleRetryConnection}
         />
       );
     },
-    [handleRequestRemove, orderedConnections.length, probeByConnectionId, snapshot?.helloRejection],
+    [
+      handleRequestRemove,
+      handleRetryConnection,
+      orderedConnections.length,
+      probeByConnectionId,
+      snapshot?.helloRejection,
+    ],
   );
 
   const handleConfirmRemove = useCallback(() => {
@@ -529,6 +561,47 @@ export function ConnectionsSection({ host }: { host: HostProfile }) {
   );
 }
 
+function resolveConnectionRowFailureInfo(
+  connection: HostConnection,
+  probe: ConnectionProbeState | undefined,
+  helloRejection: HostRuntimeSnapshot["helloRejection"],
+): ConnectionFailure | null {
+  if (probe?.status !== "unavailable") return null;
+  if (probe.failureInfo) return probe.failureInfo;
+  if (!probe.failure) return null;
+  return classifyConnectionFailure(
+    { message: probe.failure },
+    { connectionType: connection.type, helloRejection },
+  );
+}
+
+function resolveConnectionRowLatencyText(input: {
+  probe: ConnectionProbeState | undefined;
+  helloRejection: HostRuntimeSnapshot["helloRejection"];
+  failureInfo: ConnectionFailure | null;
+  t: TFunction;
+}): string {
+  const { probe, helloRejection, failureInfo, t } = input;
+  switch (probe?.status) {
+    case "standby":
+      return t("settings.host.connections.standby");
+    case "unavailable": {
+      if (helloRejection) {
+        return resolveHostRefusal({ rejection: helloRejection, hostName: "", t }).shortStatus;
+      }
+      if (failureInfo) {
+        return t(`connectionFailure.kinds.${failureInfo.kind}`);
+      }
+      if (probe.failure) return probe.failure;
+      return t("settings.host.connections.unavailable");
+    }
+    case "available":
+      return formatLatency(probe.latencyMs);
+    default:
+      return "...";
+  }
+}
+
 function ConnectionRow({
   connection,
   sortable,
@@ -536,6 +609,7 @@ function ConnectionRow({
   probe,
   helloRejection,
   onRemove,
+  onRetry,
 }: {
   connection: HostConnection;
   sortable: SortableItemProps;
@@ -543,33 +617,14 @@ function ConnectionRow({
   probe: ConnectionProbeState | undefined;
   helloRejection: HostRuntimeSnapshot["helloRejection"];
   onRemove: (connection: HostConnection) => void;
+  onRetry: () => void;
 }) {
   const { t } = useTranslation();
   const theme = useThemeObject();
   const title = formatHostConnectionLabel(connection, t);
 
-  let latencyText = "...";
-  switch (probe?.status) {
-    case "standby":
-      latencyText = t("settings.host.connections.standby");
-      break;
-    case "unavailable":
-      if (helloRejection) {
-        latencyText = resolveHostRefusal({
-          rejection: helloRejection,
-          hostName: "",
-          t,
-        }).shortStatus;
-      } else if (probe?.failure) {
-        latencyText = probe.failure;
-      } else {
-        latencyText = t("settings.host.connections.timeout");
-      }
-      break;
-    case "available":
-      latencyText = formatLatency(probe.latencyMs);
-      break;
-  }
+  const failureInfo = resolveConnectionRowFailureInfo(connection, probe, helloRejection);
+  const latencyText = resolveConnectionRowLatencyText({ probe, helloRejection, failureInfo, t });
   const latencyColor =
     probe?.status === "unavailable" ? theme.colors.palette.red[300] : theme.colors.foregroundMuted;
 
@@ -601,6 +656,16 @@ function ConnectionRow({
       </Button>
       <ItemContent>
         <ItemTitle className="truncate">{title}</ItemTitle>
+        {probe?.status === "unavailable" && (failureInfo || probe.failure) ? (
+          <ConnectionFailureDetails
+            failure={failureInfo}
+            raw={probe.failure ?? null}
+            compact
+            hideSummary
+            testID={`host-connection-failure-${connection.id}`}
+            onRetry={onRetry}
+          />
+        ) : null}
       </ItemContent>
       <span className="mr-2 text-sm leading-[normal]" style={latencyTextStyle}>
         {latencyText}

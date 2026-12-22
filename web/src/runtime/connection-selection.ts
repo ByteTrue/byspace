@@ -1,4 +1,5 @@
 import type { HostConnection, HostProfile } from "@/types/host-connection";
+import type { ConnectionFailure } from "@/hosts/connection-failure";
 
 export interface ConnectionCandidate {
   connectionId: string;
@@ -8,7 +9,12 @@ export interface ConnectionCandidate {
 export type ConnectionProbeState =
   | { status: "pending"; latencyMs: null }
   | { status: "standby"; latencyMs: null }
-  | { status: "unavailable"; latencyMs: null; failure?: string }
+  | {
+      status: "unavailable";
+      latencyMs: null;
+      failure?: string;
+      failureInfo?: ConnectionFailure;
+    }
   | { status: "available"; latencyMs: number };
 
 export function isLocalIpcConnection(connection: HostConnection): boolean {

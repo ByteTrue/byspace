@@ -362,8 +362,23 @@ export type ConnectionState =
   | { status: "idle" }
   | { status: "connecting"; attempt: number }
   | { status: "connected" }
-  | { status: "disconnected"; reason?: string }
+  | {
+      status: "disconnected";
+      reason?: string;
+      closeCode?: number;
+      closeReason?: string;
+    }
   | { status: "disposed" };
+
+/** Structured detail for the most recent failed connection attempt. */
+export interface DaemonConnectionFailureInfo {
+  message: string | null;
+  phase?: "connect" | "tls" | "relay" | "e2ee" | "hello" | "transport" | "unknown";
+  transport?: string;
+  closeCode?: number;
+  closeReason?: string;
+  helloRejection?: DaemonHelloRejection | null;
+}
 
 export type DaemonEvent =
   | {
@@ -425,6 +440,8 @@ export interface DaemonConnectionConfig {
   providerSnapshots?: "wire";
   url: string;
   connectionId: string;
+  /** Saved route kind, used to describe failures without exposing credentials. */
+  transportKind?: string;
   appVersion?: string;
   runtimeGeneration?: number | null;
   password?: string;
@@ -1166,6 +1183,59 @@ function hashForLog(value: string): string {
   return `h_${Math.abs(hash).toString(16)}`;
 }
 
+function extractTransportCloseInfo(event: unknown): {
+  code: number | null;
+  reason: string | null;
+} {
+  if (!event || typeof event !== "object") {
+    if (typeof event === "string" && event.trim()) {
+      return { code: null, reason: event.trim() };
+    }
+    return { code: null, reason: null };
+  }
+  const record = event as { code?: unknown; reason?: unknown; message?: unknown };
+  const code = typeof record.code === "number" && Number.isFinite(record.code) ? record.code : null;
+  const reason =
+    (typeof record.reason === "string" && record.reason.trim()) ||
+    (typeof record.message === "string" && record.message.trim()) ||
+    null;
+  return { code, reason };
+}
+
+function extractTransportErrorInfo(event: unknown): {
+  message: string | null;
+  code: number | null;
+  reason: string | null;
+} {
+  if (!event || typeof event !== "object") {
+    return {
+      message: typeof event === "string" && event.trim() ? event.trim() : null,
+      code: null,
+      reason: null,
+    };
+  }
+  const record = event as {
+    message?: unknown;
+    code?: unknown;
+    reason?: unknown;
+    error?: unknown;
+  };
+  const nested =
+    record.error && typeof record.error === "object"
+      ? (record.error as Record<string, unknown>)
+      : null;
+  const message =
+    (typeof record.message === "string" && record.message.trim()) ||
+    (typeof nested?.message === "string" && nested.message.trim()) ||
+    null;
+  const code = typeof record.code === "number" && Number.isFinite(record.code) ? record.code : null;
+  const reason =
+    (typeof record.reason === "string" && record.reason.trim()) ||
+    (typeof nested?.reason === "string" && nested.reason.trim()) ||
+    null;
+  return { message, code, reason };
+}
+
 function toReasonCode(reason: string | null | undefined): string | null {
   if (!reason) {
     return null;
@@ -1330,6 +1400,7 @@ export class DaemonConnection {
   private connectResolve: (() => void) | null = null;
   private connectReject: ((error: Error) => void) | null = null;
   private lastErrorValue: string | null = null;
+  private lastFailureValue: DaemonConnectionFailureInfo | null = null;
   private connectionState: ConnectionState = { status: "idle" };
   private checkoutDiffSubscriptions = new Map<
     string,
@@ -1436,6 +1507,32 @@ export class DaemonConnection {
     return this.connectPromise;
   }
 
+  private transportKind(): string | undefined {
+    if (this.config.transportKind) return this.config.transportKind;
+    if (this.config.e2ee?.enabled) return "relay";
+    if (this.config.url.startsWith("ws+unix:")) return "directSocket";
+    if (this.config.url.includes("role=client")) return "relay";
+    return undefined;
+  }
+
+  private recordFailure(
+    reason: string | null,
+    details?: Partial<DaemonConnectionFailureInfo>,
+  ): void {
+    const message =
+      reason && reason.trim().length > 0 ? reason.trim() : details?.message?.trim() || null;
+    if (message) {
+      this.lastErrorValue = message;
+    }
+    const transport = details?.transport ?? this.transportKind();
+    const { message: detailsMessage, ...rest } = details ?? {};
+    this.lastFailureValue = {
+      ...rest,
+      message: message ?? detailsMessage ?? null,
+      ...(transport ? { transport } : {}),
+    };
+  }
+
   private attemptConnect(): void {
     if (this.connectionState.status === "disposed") {
       this.rejectConnect(new Error("Daemon connection is disposed"));
@@ -1493,7 +1590,10 @@ export class DaemonConnection {
         if (this.connectionState.status !== "connecting") {
           return;
         }
-        this.lastErrorValue = "Connection timed out";
+        this.recordFailure("Connection timed out", {
+          phase: "connect",
+          closeReason: "Connection timed out",
+        });
         this.disposeTransport(1001, "Connection timed out");
         this.scheduleReconnect({
           reason: "Connection timed out",
@@ -1511,7 +1611,6 @@ export class DaemonConnection {
             clearTimeout(this.pendingGenericTransportErrorTimeout);
             this.pendingGenericTransportErrorTimeout = null;
           }
-          this.lastErrorValue = null;
           this.sendHelloMessage();
         }),
         transport.onClose((event) => {
@@ -1523,11 +1622,27 @@ export class DaemonConnection {
             clearTimeout(this.pendingGenericTransportErrorTimeout);
             this.pendingGenericTransportErrorTimeout = null;
           }
+          const closeInfo = extractTransportCloseInfo(event);
           const reason = this.helloRejectionValue
             ? describeHelloRejection(this.helloRejectionValue)
             : describeTransportClose(event);
           if (reason) {
-            this.lastErrorValue = reason;
+            const inherited = this.lastFailureValue;
+            const helloRejection = this.helloRejectionValue ?? inherited?.helloRejection ?? null;
+            const closeReason = closeInfo.reason ?? reason;
+            const phase = helloRejection ? ("hello" as const) : inherited?.phase;
+            let closeCode: number | undefined;
+            if (closeInfo.code !== null) {
+              closeCode = closeInfo.code;
+            } else if (inherited?.closeCode !== undefined) {
+              closeCode = inherited.closeCode;
+            }
+            this.recordFailure(reason, {
+              ...(phase ? { phase } : {}),
+              ...(helloRejection ? { helloRejection } : {}),
+              ...(closeCode !== undefined ? { closeCode } : {}),
+              ...(closeReason ? { closeReason } : {}),
+            });
           }
           this.cleanupTransport();
           this.transport = null;
@@ -1535,6 +1650,8 @@ export class DaemonConnection {
             reason,
             event: "TRANSPORT_CLOSE",
             reasonCode: "transport_closed",
+            ...(closeInfo.code !== null ? { closeCode: closeInfo.code } : {}),
+            ...(closeInfo.reason ? { closeReason: closeInfo.reason } : {}),
           });
         }),
         transport.onError((event) => {
@@ -1542,8 +1659,16 @@ export class DaemonConnection {
             return;
           }
           this.resetConnectTimeout();
+          const errorInfo = extractTransportErrorInfo(event);
           const reason = describeTransportError(event);
           const isGeneric = reason === "Transport error";
+          const failureDetails = {
+            phase: /e2ee|encrypted|handshake/i.test(reason)
+              ? ("e2ee" as const)
+              : ("connect" as const),
+            ...(errorInfo.code !== null ? { closeCode: errorInfo.code } : {}),
+            ...(errorInfo.reason ? { closeReason: errorInfo.reason } : {}),
+          };
           // Browser WebSocket.onerror often provides no useful details and is followed
           // by a close event (often with code 1006). Prefer surfacing the close details
           // instead of immediately disconnecting with a generic "Transport error".
@@ -1557,12 +1682,14 @@ export class DaemonConnection {
                   (this.connectionState.status === "connected" ||
                     this.connectionState.status === "connecting")
                 ) {
-                  this.lastErrorValue = reason;
+                  this.recordFailure(reason, failureDetails);
                   this.disposeTransport(1001, reason);
                   this.scheduleReconnect({
                     reason,
                     event: "TRANSPORT_ERROR",
                     reasonCode: "transport_error",
+                    ...(errorInfo.code !== null ? { closeCode: errorInfo.code } : {}),
+                    ...(errorInfo.reason ? { closeReason: errorInfo.reason } : {}),
                   });
                 }
               }, 250);
@@ -1574,12 +1701,14 @@ export class DaemonConnection {
             clearTimeout(this.pendingGenericTransportErrorTimeout);
             this.pendingGenericTransportErrorTimeout = null;
           }
-          this.lastErrorValue = reason;
+          this.recordFailure(reason, failureDetails);
           this.disposeTransport(1001, reason);
           this.scheduleReconnect({
             reason,
             event: "TRANSPORT_ERROR",
             reasonCode: "transport_error",
+            ...(errorInfo.code !== null ? { closeCode: errorInfo.code } : {}),
+            ...(errorInfo.reason ? { closeReason: errorInfo.reason } : {}),
           });
         }),
         transport.onMessage((data) => {
@@ -1592,7 +1721,7 @@ export class DaemonConnection {
     } catch (error) {
       this.resetConnectTimeout();
       const message = error instanceof Error ? error.message : "Failed to connect";
-      this.lastErrorValue = message;
+      this.recordFailure(message, { phase: "connect" });
       this.scheduleReconnect({
         reason: message,
         event: "CONNECT_FAILED",
@@ -1699,6 +1828,10 @@ export class DaemonConnection {
 
   get lastError(): string | null {
     return this.lastErrorValue;
+  }
+
+  get lastFailure(): DaemonConnectionFailureInfo | null {
+    return this.lastFailureValue;
   }
 
   get helloRejection(): DaemonHelloRejection | null {
@@ -6559,7 +6692,10 @@ export class DaemonConnection {
   }): void {
     const rejection = normalizeHelloRejection(message);
     this.helloRejectionValue = rejection;
-    this.lastErrorValue = describeHelloRejection(rejection);
+    this.recordFailure(describeHelloRejection(rejection), {
+      phase: "hello",
+      helloRejection: rejection,
+    });
     if (NON_RETRYABLE_HELLO_REJECTION_REASONS.has(rejection.reason)) {
       this.shouldReconnect = false;
     }
@@ -6860,10 +6996,34 @@ export class DaemonConnection {
     }
   }
 
+  private updateFailureOnReconnect(
+    reason: string,
+    input?: { closeCode?: number; closeReason?: string },
+  ): void {
+    const previous = this.lastFailureValue;
+    const next: Partial<DaemonConnectionFailureInfo> = previous ? { ...previous } : {};
+    next.message = reason.trim();
+    const transport = this.transportKind();
+    if (transport) next.transport = transport;
+    if (input?.closeCode !== undefined) next.closeCode = input.closeCode;
+    if (input?.closeReason !== undefined) {
+      next.closeReason = input.closeReason;
+    } else if (previous?.closeReason) {
+      next.closeReason = previous.closeReason;
+    }
+    this.lastFailureValue = {
+      ...next,
+      message: next.message ?? null,
+    };
+  }
+
+  // eslint-disable-next-line complexity
   private scheduleReconnect(input?: {
     reason?: string;
     event?: string;
     reasonCode?: string;
+    closeCode?: number;
+    closeReason?: string;
   }): void {
     if (this.reconnectTimeout) {
       clearTimeout(this.reconnectTimeout);
@@ -6874,6 +7034,7 @@ export class DaemonConnection {
 
     if (typeof reason === "string" && reason.trim().length > 0) {
       this.lastErrorValue = reason.trim();
+      this.updateFailureOnReconnect(reason, input);
     }
 
     this.providerSnapshotUpdates.pause();
@@ -6909,12 +7070,25 @@ export class DaemonConnection {
 
   private emitDisconnectedStateForReconnect(
     reason: string | undefined,
-    input: { reason?: string; event?: string; reasonCode?: string } | undefined,
+    input:
+      | {
+          reason?: string;
+          event?: string;
+          reasonCode?: string;
+          closeCode?: number;
+          closeReason?: string;
+        }
+      | undefined,
   ): void {
+    const failure = this.lastFailureValue;
+    const closeCode = input?.closeCode ?? failure?.closeCode;
+    const closeReason = input?.closeReason ?? failure?.closeReason;
     this.updateConnectionState(
       {
         status: "disconnected",
         ...(reason ? { reason } : {}),
+        ...(closeCode !== undefined ? { closeCode } : {}),
+        ...(closeCode !== undefined && closeReason ? { closeReason } : {}),
       },
       {
         event: input?.event ?? "TRANSPORT_CLOSE",
@@ -6978,7 +7152,7 @@ export class DaemonConnection {
   }
 
   private disconnectForLiveness(error: Error): void {
-    this.lastErrorValue = error.message;
+    this.recordFailure(error.message, { phase: "transport", closeReason: error.message });
     // Browser WebSocket.close rejects reserved status 1001 from application code.
     this.disposeTransport(4002, "Liveness check timed out");
     this.scheduleReconnect({
@@ -7025,6 +7199,8 @@ export class DaemonConnection {
         if (this.connectionState.status === "connecting") {
           this.resetConnectTimeout();
           this.reconnectAttempt = 0;
+          this.lastErrorValue = null;
+          this.lastFailureValue = null;
           this.updateConnectionState({ status: "connected" }, { event: "HELLO_SERVER_INFO" });
           this.startLivenessHeartbeat();
           this.subscriptions.restore();

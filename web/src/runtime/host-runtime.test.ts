@@ -4350,3 +4350,64 @@ describe("Local Web initial connection hint", () => {
     store.syncHosts([]);
   });
 });
+
+describe("connection failure persistence", () => {
+  it("keeps lastError and lastFailure through reconnect attempts and clears them once online", async () => {
+    const host = makeHost({
+      connections: [{ id: "direct:lan:6767", type: "directTcp", endpoint: "lan:6767" }],
+      preferredConnectionId: "direct:lan:6767",
+    });
+    const connections: FakeDaemonConnection[] = [];
+    const controller = new HostRuntimeController({
+      host,
+      deps: makeDeps({ "direct:lan:6767": 12 }, connections),
+    });
+    await controller.start({ autoProbe: false });
+    const active = controller.getSnapshot().daemonConnection as unknown as FakeDaemonConnection;
+
+    active.setConnectionState({ status: "disconnected", reason: "connect ECONNREFUSED" });
+    expect(controller.getSnapshot()).toMatchObject({
+      connectionStatus: "error",
+      lastError: "connect ECONNREFUSED",
+    });
+    expect(controller.getSnapshot().lastFailure?.kind).toBe("refused");
+
+    active.setConnectionState({ status: "connecting", attempt: 1 });
+    expect(controller.getSnapshot()).toMatchObject({
+      connectionStatus: "connecting",
+      lastError: "connect ECONNREFUSED",
+    });
+    expect(controller.getSnapshot().lastFailure?.kind).toBe("refused");
+
+    active.setConnectionState({ status: "connected" });
+    expect(controller.getSnapshot()).toMatchObject({
+      connectionStatus: "online",
+      lastError: null,
+      lastFailure: null,
+    });
+  });
+
+  it("records structured probe failure details on unavailable routes", async () => {
+    const host = makeHost({
+      connections: [{ id: "direct:lan:6767", type: "directTcp", endpoint: "lan:6767" }],
+      preferredConnectionId: "direct:lan:6767",
+    });
+    const store = new HostRuntimeStore({
+      deps: {
+        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        connectToDaemon: async () => {
+          throw new Error("connect ECONNREFUSED 127.0.0.1:6777");
+        },
+        getConnectionId: async () => "cid_probe_failure",
+      },
+    });
+    store.syncHosts([host]);
+    await store.runProbeCycleNow(host.serverId);
+    const probe = store.getSnapshot(host.serverId)?.probeByConnectionId.get("direct:lan:6767");
+    expect(probe?.status).toBe("unavailable");
+    if (probe?.status !== "unavailable") throw new Error("expected unavailable probe");
+    expect(probe.failure).toBe("connect ECONNREFUSED 127.0.0.1:6777");
+    expect(probe.failureInfo).toMatchObject({ kind: "refused", transport: "directTcp" });
+    store.syncHosts([]);
+  });
+});

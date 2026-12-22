@@ -51,6 +51,7 @@ import {
   type ConnectionCandidate,
   type ConnectionProbeState,
 } from "@/runtime/connection-selection";
+import { classifyConnectionFailure, type ConnectionFailure } from "@/hosts/connection-failure";
 import {
   daemonServerInfoFromPayload,
   useSessionStore,
@@ -120,6 +121,7 @@ export interface HostRuntimeSnapshot {
   connectionStatus: HostRuntimeConnectionStatus;
   daemonConnection: DaemonConnection | null;
   lastError: string | null;
+  lastFailure?: ConnectionFailure | null;
   helloRejection: DaemonHelloRejection | null;
   lastOnlineAt: string | null;
   agentDirectoryStatus: HostRuntimeAgentDirectoryStatus;
@@ -257,35 +259,45 @@ function toActiveConnection(connection: HostConnection): ActiveConnection {
   };
 }
 
+interface HostRuntimeConnectionFailureCarrier {
+  lastError: string | null;
+  lastFailure: ConnectionFailure | null;
+}
+
 type HostRuntimeConnectionMachineState =
   | { tag: "booting" }
-  | {
+  | ({
       tag: "connecting";
       activeConnectionId: string;
       activeConnection: ActiveConnection;
-    }
+    } & HostRuntimeConnectionFailureCarrier)
   | {
       tag: "online";
       activeConnectionId: string;
       activeConnection: ActiveConnection;
       lastOnlineAt: string;
     }
-  | {
+  | ({
       tag: "offline";
       activeConnectionId: string | null;
       activeConnection: ActiveConnection | null;
-    }
-  | {
+    } & HostRuntimeConnectionFailureCarrier)
+  | ({
       tag: "error";
       activeConnectionId: string | null;
       activeConnection: ActiveConnection | null;
       message: string;
-    };
+    } & HostRuntimeConnectionFailureCarrier);
 
 type HostRuntimeConnectionMachineEvent =
   | { type: "select_connection"; connectionId: string; connection: ActiveConnection }
-  | { type: "connection_state"; state: ConnectionState; lastError: string | null }
-  | { type: "connect_failed"; message: string }
+  | {
+      type: "connection_state";
+      state: ConnectionState;
+      lastError: string | null;
+      failure?: ConnectionFailure | null;
+    }
+  | { type: "connect_failed"; message: string; failure?: ConnectionFailure | null }
   | { type: "no_connections" }
   | { type: "stopped" };
 
@@ -304,11 +316,68 @@ function extractPreviousConnectionRef(state: HostRuntimeConnectionMachineState):
   return { id: null, connection: null };
 }
 
-function buildConnectionStateFromStatus(
+function extractPreviousFailure(state: HostRuntimeConnectionMachineState): {
+  lastError: string | null;
+  lastFailure: ConnectionFailure | null;
+} {
+  if (state.tag === "connecting" || state.tag === "offline") {
+    return { lastError: state.lastError, lastFailure: state.lastFailure };
+  }
+  if (state.tag === "error") {
+    return {
+      lastError: state.message,
+      lastFailure: state.lastFailure,
+    };
+  }
+  return { lastError: null, lastFailure: null };
+}
+
+function failureForConnectionState(input: {
+  state: ConnectionState;
+  lastError: string | null;
+  failure?: ConnectionFailure | null;
+  activeConnection: ActiveConnection | null;
+  previous: HostRuntimeConnectionFailureCarrier;
+}): ConnectionFailure | null {
+  const { state, lastError, activeConnection, previous } = input;
+  if (state.status === "connected") return null;
+  if (input.failure) return input.failure;
+  if (state.status === "connecting" || state.status === "idle") {
+    return previous.lastFailure;
+  }
+  if (state.status === "disposed") {
+    return previous.lastFailure;
+  }
+  const reason = state.status === "disconnected" ? (state.reason ?? lastError ?? null) : lastError;
+  if (!reason || reason === "connection_closed") {
+    return previous.lastFailure;
+  }
+  const stateRecord = state as unknown as Record<string, unknown>;
+  const closeCode = typeof stateRecord.closeCode === "number" ? stateRecord.closeCode : undefined;
+  const closeReason =
+    typeof stateRecord.closeReason === "string" ? stateRecord.closeReason : undefined;
+  return classifyConnectionFailure(
+    {
+      message: reason,
+      reason: state.status === "disconnected" ? state.reason : undefined,
+      lastError,
+      ...(closeCode !== undefined ? { closeCode } : {}),
+      ...(closeReason !== undefined ? { closeReason } : {}),
+    },
+    {
+      connectionType: activeConnection?.type ?? null,
+      helloRejection: previous.lastFailure?.helloRejection ?? null,
+    },
+  );
+}
+
+// eslint-disable-next-line complexity
+function resolveConnectionStateResult(
   previousActiveConnectionId: string,
   previousActiveConnection: ActiveConnection,
   event: Extract<HostRuntimeConnectionMachineEvent, { type: "connection_state" }>,
-): HostRuntimeConnectionMachineState | null {
+  previous: HostRuntimeConnectionFailureCarrier,
+): HostRuntimeConnectionMachineState {
   const status = event.state.status;
   if (status === "connected") {
     return {
@@ -319,10 +388,13 @@ function buildConnectionStateFromStatus(
     };
   }
   if (status === "connecting" || status === "idle") {
+    const carried = event.failure ?? previous.lastFailure;
     return {
       tag: "connecting",
       activeConnectionId: previousActiveConnectionId,
       activeConnection: previousActiveConnection,
+      lastError: carried?.message ?? event.lastError ?? previous.lastError ?? null,
+      lastFailure: carried,
     };
   }
   if (status === "disposed") {
@@ -330,23 +402,18 @@ function buildConnectionStateFromStatus(
       tag: "offline",
       activeConnectionId: previousActiveConnectionId,
       activeConnection: previousActiveConnection,
+      lastError: event.failure?.message ?? previous.lastError,
+      lastFailure: event.failure ?? previous.lastFailure,
     };
   }
-  return null;
-}
 
-function resolveConnectionStateResult(
-  previousActiveConnectionId: string,
-  previousActiveConnection: ActiveConnection,
-  event: Extract<HostRuntimeConnectionMachineEvent, { type: "connection_state" }>,
-): HostRuntimeConnectionMachineState {
-  const statusResult = buildConnectionStateFromStatus(
-    previousActiveConnectionId,
-    previousActiveConnection,
-    event,
-  );
-  if (statusResult) return statusResult;
-
+  const failure = failureForConnectionState({
+    state: event.state,
+    lastError: event.lastError,
+    failure: event.failure ?? null,
+    activeConnection: previousActiveConnection,
+    previous,
+  });
   const disconnectedReason =
     event.state.status === "disconnected" ? (event.state.reason ?? null) : null;
   const reason = disconnectedReason ?? event.lastError ?? null;
@@ -355,6 +422,8 @@ function resolveConnectionStateResult(
       tag: "offline",
       activeConnectionId: previousActiveConnectionId,
       activeConnection: previousActiveConnection,
+      lastError: failure?.message ?? previous.lastError,
+      lastFailure: failure,
     };
   }
   return {
@@ -362,6 +431,8 @@ function resolveConnectionStateResult(
     activeConnectionId: previousActiveConnectionId,
     activeConnection: previousActiveConnection,
     message: reason,
+    lastError: reason,
+    lastFailure: failure,
   };
 }
 
@@ -372,10 +443,13 @@ function nextConnectionMachineState(input: {
   const { state, event } = input;
 
   if (event.type === "select_connection") {
+    const previousFailure = extractPreviousFailure(state);
     return {
       tag: "connecting",
       activeConnectionId: event.connectionId,
       activeConnection: event.connection,
+      lastError: previousFailure.lastError,
+      lastFailure: previousFailure.lastFailure,
     };
   }
 
@@ -386,29 +460,46 @@ function nextConnectionMachineState(input: {
       activeConnectionId: failed.id,
       activeConnection: failed.connection,
       message: event.message,
+      lastError: event.message,
+      lastFailure:
+        event.failure ??
+        classifyConnectionFailure(
+          { message: event.message },
+          { connectionType: failed.connection?.type ?? null },
+        ),
     };
   }
 
   if (event.type === "no_connections" || event.type === "stopped") {
+    const previousFailure = extractPreviousFailure(state);
     return {
       tag: "offline",
       activeConnectionId: null,
       activeConnection: null,
+      lastError: previousFailure.lastError,
+      lastFailure: previousFailure.lastFailure,
     };
   }
 
   const previous = extractPreviousConnectionRef(state);
   if (!previous.id || !previous.connection) {
-    return state.tag === "booting"
-      ? state
-      : {
-          tag: "offline",
-          activeConnectionId: null,
-          activeConnection: null,
-        };
+    if (state.tag === "booting") return state;
+    const previousFailure = extractPreviousFailure(state);
+    return {
+      tag: "offline",
+      activeConnectionId: null,
+      activeConnection: null,
+      lastError: previousFailure.lastError,
+      lastFailure: previousFailure.lastFailure,
+    };
   }
 
-  return resolveConnectionStateResult(previous.id, previous.connection, event);
+  return resolveConnectionStateResult(
+    previous.id,
+    previous.connection,
+    event,
+    extractPreviousFailure(state),
+  );
 }
 
 function toSnapshotConnectionPatch(
@@ -420,6 +511,7 @@ function toSnapshotConnectionPatch(
   | "activeConnection"
   | "connectionStatus"
   | "lastError"
+  | "lastFailure"
   | "lastOnlineAt"
   | "connectionEpoch"
 > {
@@ -429,6 +521,7 @@ function toSnapshotConnectionPatch(
       activeConnection: null,
       connectionStatus: "connecting",
       lastError: null,
+      lastFailure: null,
       lastOnlineAt: null,
       connectionEpoch,
     };
@@ -438,7 +531,8 @@ function toSnapshotConnectionPatch(
       activeConnectionId: state.activeConnectionId,
       activeConnection: state.activeConnection,
       connectionStatus: "connecting",
-      lastError: null,
+      lastError: state.lastError,
+      lastFailure: state.lastFailure,
       lastOnlineAt: null,
       connectionEpoch,
     };
@@ -449,6 +543,7 @@ function toSnapshotConnectionPatch(
       activeConnection: state.activeConnection,
       connectionStatus: "online",
       lastError: null,
+      lastFailure: null,
       lastOnlineAt: state.lastOnlineAt,
       connectionEpoch,
     };
@@ -458,7 +553,8 @@ function toSnapshotConnectionPatch(
       activeConnectionId: state.activeConnectionId,
       activeConnection: state.activeConnection,
       connectionStatus: "offline",
-      lastError: null,
+      lastError: state.lastError,
+      lastFailure: state.lastFailure,
       lastOnlineAt: null,
       connectionEpoch,
     };
@@ -468,6 +564,7 @@ function toSnapshotConnectionPatch(
     activeConnection: state.activeConnection,
     connectionStatus: "error",
     lastError: state.message,
+    lastFailure: state.lastFailure,
     lastOnlineAt: null,
     connectionEpoch,
   };
@@ -547,6 +644,7 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
         suppressSendErrors: true,
         connectionId,
         appVersion: resolveAppVersion() ?? undefined,
+        transportKind: connection.type,
         runtimeGeneration,
         trace: nativePerformanceTrace,
         providerSnapshots: "wire",
@@ -732,6 +830,7 @@ export class HostRuntimeController {
       hasEverLoadedAgentDirectory: false,
       probeByConnectionId: new Map(),
       helloRejection: null,
+      lastFailure: null,
       connectionGeneration: 0,
     };
   }
@@ -903,7 +1002,11 @@ export class HostRuntimeController {
   }
 
   markStartupError(message: string): void {
-    this.applyConnectionEvent({ type: "connect_failed", message });
+    this.applyConnectionEvent({
+      type: "connect_failed",
+      message,
+      failure: classifyConnectionFailure({ message }),
+    });
     this.updateSnapshot({
       ...toSnapshotConnectionPatch(this.connectionMachineState, this.connectionEpoch),
     });
@@ -1093,10 +1196,18 @@ export class HostRuntimeController {
         }
         if (runtime.isCurrentProbeRequest(requestVersion)) {
           const failure = (error instanceof Error ? error.message : String(error)).trim();
+          const failureInfo = classifyConnectionFailure(error, {
+            connectionType: connection.type,
+            ...(rejection ? { helloRejection: rejection } : {}),
+          });
           const unavailable: ConnectionProbeState = { status: "unavailable", latencyMs: null };
           if (failure) {
             Object.defineProperty(unavailable, "failure", { value: failure, enumerable: false });
           }
+          Object.defineProperty(unavailable, "failureInfo", {
+            value: failureInfo,
+            enumerable: false,
+          });
           probeByConnectionId.set(connectionId, unavailable);
           publishProbeState(runtime);
         }
@@ -1444,10 +1555,24 @@ export class HostRuntimeController {
       if (rejection) {
         this.refusedConnectionIds.add(connection.id);
       }
+      const connectionFailure = daemonConnection.lastFailure ?? null;
+      let failure: ConnectionFailure | null = null;
+      const hasFailureSignal = Boolean(
+        daemonConnection.lastError || connectionFailure || rejection,
+      );
+      if (state.status !== "connected" && hasFailureSignal) {
+        const failureInput: Record<string, unknown> = {
+          message: daemonConnection.lastError ?? connectionFailure?.message ?? "",
+        };
+        if (connectionFailure) Object.assign(failureInput, connectionFailure);
+        if (rejection) failureInput.helloRejection = rejection;
+        failure = classifyConnectionFailure(failureInput, { connectionType: connection.type });
+      }
       this.applyConnectionEvent({
         type: "connection_state",
         state,
         lastError: daemonConnection.lastError,
+        failure,
       });
       const patch: HostRuntimeSnapshotPatch = {
         ...toSnapshotConnectionPatch(this.connectionMachineState, this.connectionEpoch),
@@ -1492,9 +1617,15 @@ export class HostRuntimeController {
     if (rejection) {
       this.refusedConnectionIds.add(connectionId);
     }
+    const hostConnection = findConnectionById(this.host, connectionId);
+    const failure = classifyConnectionFailure(error, {
+      connectionType: hostConnection?.type ?? null,
+      ...(rejection ? { helloRejection: rejection } : {}),
+    });
     this.applyConnectionEvent({
       type: "connect_failed",
       message: toErrorMessage(error),
+      failure,
     });
     this.updateSnapshot({
       ...toSnapshotConnectionPatch(this.connectionMachineState, this.connectionEpoch),
