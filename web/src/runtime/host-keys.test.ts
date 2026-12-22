@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { HostProfile } from "@/types/host-connection";
-import { acceptHostKey, guardHostKey, judgeHostKey } from "./host-keys";
+import { acceptHostKey, forgetHostKey, guardHostKey, judgeHostKey } from "./host-keys";
 
 function host(serverId: string, key: string | null): HostProfile {
   return {
@@ -80,5 +80,29 @@ describe("guardHostKey", () => {
     const allowed = await guardHostKey(store, host("srv_a", "key-b"), async () => true);
     expect(allowed).toBe(true);
     expect(await judgeHostKey(store, host("srv_a", "key-b"))).toBe("trusted");
+  });
+});
+
+describe("forgetHostKey", () => {
+  test("forgets a trusted key so the replacement key is first-seen again", async () => {
+    const store = memory();
+    await acceptHostKey(store, host("srv_a", "key-a"));
+    await forgetHostKey(store, "srv_a");
+    expect(await judgeHostKey(store, host("srv_a", "key-a"))).toBe("first-seen");
+    let asked = false;
+    expect(
+      await guardHostKey(store, host("srv_a", "key-b"), async () => {
+        asked = true;
+        return false;
+      }),
+    ).toBe(true);
+    expect(asked).toBe(false);
+  });
+
+  test("forgetting an unknown host is a no-op", async () => {
+    const store = memory();
+    await acceptHostKey(store, host("srv_a", "key-a"));
+    await forgetHostKey(store, "srv_b");
+    expect(await judgeHostKey(store, host("srv_a", "key-a"))).toBe("trusted");
   });
 });

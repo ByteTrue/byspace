@@ -30,6 +30,13 @@ describe("isTailscaleEndpoint", () => {
     expect(isTailscaleEndpoint("[fd7a:115c:a1e0::abcd]:6777")).toBe(true);
   });
 
+  it("classifies no-port MagicDNS and Tailscale addresses", () => {
+    expect(isTailscaleEndpoint("studio.tail99.ts.net")).toBe(true);
+    expect(isTailscaleEndpoint("100.64.0.1")).toBe(true);
+    expect(isTailscaleEndpoint("[fd7a:115c:a1e0::abcd]")).toBe(true);
+    expect(formatConnectionEndpoint("studio.tail99.ts.net")).toBe("studio.tail99.ts.net");
+  });
+
   it("ignores non-Tailscale 100.x ranges and LAN addresses", () => {
     expect(isTailscaleEndpoint("100.63.255.255:6777")).toBe(false);
     expect(isTailscaleEndpoint("100.128.0.1:6777")).toBe(false);
@@ -91,5 +98,44 @@ describe("describeHostConnection", () => {
         daemonPublicKeyB64: "pk",
       }),
     ).toEqual({ kind: "relay", detail: "relay.byspace.sh" });
+  });
+
+  it("classifies no-port MagicDNS and accepts bare loopback hosts", () => {
+    expect(
+      describeHostConnection({
+        id: "direct:studio.tail99.ts.net",
+        type: "directTcp",
+        endpoint: "studio.tail99.ts.net",
+      }),
+    ).toEqual({ kind: "tailscale", detail: "studio.tail99.ts.net" });
+    expect(
+      describeHostConnection({
+        id: "direct:localhost",
+        type: "directTcp",
+        endpoint: "localhost",
+      }),
+    ).toEqual({ kind: "local", detail: null });
+  });
+
+  it("uses the origin host label for routed connections", () => {
+    const connection = {
+      id: "routed:srv_origin",
+      type: "routed" as const,
+      originServerId: "srv_origin",
+    };
+    expect(describeHostConnection(connection, { originLabel: "Build Box" })).toEqual({
+      kind: "routed",
+      detail: "Build Box",
+    });
+    expect(
+      describeActiveConnection(
+        { type: "routed", endpoint: "srv_origin", display: "routed" },
+        { originLabel: "Build Box" },
+      ),
+    ).toEqual({ kind: "routed", detail: "Build Box" });
+    expect(describeHostConnection(connection)).toEqual({
+      kind: "routed",
+      detail: "srv_origin",
+    });
   });
 });

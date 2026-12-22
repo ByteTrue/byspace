@@ -188,23 +188,31 @@ function upsertHostConnectionById(
   return next;
 }
 
+function relayIdentityReplaced(
+  connections: readonly HostConnection[],
+  incoming: HostConnection,
+): boolean {
+  return (
+    incoming.type === "relay" &&
+    connections.some(
+      (connection) =>
+        connection.type === "relay" &&
+        connection.daemonPublicKeyB64 !== incoming.daemonPublicKeyB64,
+    )
+  );
+}
+
 function resolveUpsertedPassword(input: {
   prev: HostProfile;
+  connections: readonly HostConnection[];
   incoming: HostConnection;
   password?: string;
   clearPassword?: boolean;
 }): string | undefined {
   if (input.password) return input.password;
   if (input.clearPassword) return undefined;
-  const incomingRelayKey =
-    input.incoming.type === "relay" ? input.incoming.daemonPublicKeyB64 : null;
-  const identityReplaced =
-    incomingRelayKey !== null &&
-    input.prev.connections.some(
-      (connection) =>
-        connection.type === "relay" && connection.daemonPublicKeyB64 !== incomingRelayKey,
-    );
-  return identityReplaced ? undefined : input.prev.password;
+  if (relayIdentityReplaced(input.connections, input.incoming)) return undefined;
+  return input.prev.password;
 }
 
 function connectionsDiffer(next: HostConnection[], prev: HostConnection[]): boolean {
@@ -246,6 +254,7 @@ export function upsertHostConnectionInProfiles(input: {
   password?: string;
   clearPassword?: boolean;
   connection: HostConnection;
+  preferConnection?: boolean;
   now?: string;
 }): HostProfile[] {
   const serverId = input.serverId.trim();
@@ -284,13 +293,24 @@ export function upsertHostConnectionInProfiles(input: {
 
   const matchedProfiles = matchingIndexes.map((index) => existing[index]);
   const prev = matchedProfiles.find((daemon) => daemon.serverId === serverId) ?? matchedProfiles[0];
-  const nextConnections = upsertHostConnectionById(
-    matchedProfiles.flatMap((daemon) => daemon.connections),
-    input.connection,
-  );
+  const existingConnections = matchedProfiles.flatMap((daemon) => daemon.connections);
+  const identityReplaced = relayIdentityReplaced(existingConnections, input.connection);
+  const incomingConnection = input.connection;
+  const baseConnections = identityReplaced
+    ? existingConnections.filter((connection) => {
+        if (connection.type !== "relay") return true;
+        if (incomingConnection.type !== "relay") return true;
+        return (
+          connection.daemonPublicKeyB64 === incomingConnection.daemonPublicKeyB64 ||
+          connection.id === incomingConnection.id
+        );
+      })
+    : existingConnections;
+  const nextConnections = upsertHostConnectionById(baseConnections, input.connection);
   const nextLifecycle = prev.lifecycle;
   const nextLabel = prev.label === prev.serverId ? derivedLabel : prev.label;
   const nextPreferredConnectionId =
+    !input.preferConnection &&
     prev.preferredConnectionId &&
     nextConnections.some((connection) => connection.id === prev.preferredConnectionId)
       ? prev.preferredConnectionId
@@ -301,6 +321,7 @@ export function upsertHostConnectionInProfiles(input: {
   );
   const nextPassword = resolveUpsertedPassword({
     prev,
+    connections: existingConnections,
     incoming: input.connection,
     password: input.password,
     clearPassword: input.clearPassword,
@@ -338,6 +359,32 @@ export function upsertHostConnectionInProfiles(input: {
   const next = existing.filter((_daemon, index) => !matchingIndexSet.has(index));
   next.splice(firstIndex, 0, nextProfile);
   return next;
+}
+
+export function preferConnectionInProfiles(input: {
+  profiles: HostProfile[];
+  serverId: string;
+  connectionId: string;
+  now?: string;
+}): HostProfile[] {
+  const serverId = input.serverId.trim();
+  const connectionId = input.connectionId.trim();
+  if (!serverId || !connectionId) {
+    return input.profiles;
+  }
+  const now = input.now ?? new Date().toISOString();
+  const target = input.profiles.find((profile) => profile.serverId === serverId);
+  if (!target || !target.connections.some((connection) => connection.id === connectionId)) {
+    throw new Error(`Connection ${connectionId} does not belong to host ${serverId}`);
+  }
+  if (target.preferredConnectionId === connectionId) {
+    return input.profiles;
+  }
+  return input.profiles.map((profile) =>
+    profile.serverId === serverId
+      ? { ...profile, preferredConnectionId: connectionId, updatedAt: now }
+      : profile,
+  );
 }
 
 export function connectionFromListen(listen: string): HostConnection | null {

@@ -14,6 +14,7 @@ import {
   SettingsSection,
 } from "@/components/settings";
 import { resolveHostIcon } from "@/hosts/appearance";
+import { normalizeEndpoint } from "@/protocol/daemon-endpoints";
 import { resolveHostRefusal } from "@/hosts/host-refusal";
 import { HostConnectionLine, HostIconGlyph, HostLatencyLabel } from "@/hosts/host-icon";
 import { isVersionMismatch } from "@/lib/version-display";
@@ -32,11 +33,23 @@ import { HostAppearanceSection } from "@/settings/host-appearance-section";
 import { ConnectionsSection, HostConnectionError } from "@/settings/host-page";
 import { useSessionStore } from "@/stores/session-store";
 import { ICON_SIZE } from "@/styles/theme";
-import type { HostProfile } from "@/types/host-connection";
+import { orderHostsLocalFirst, type HostProfile } from "@/types/host-connection";
 import { Button } from "@/ui/button";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
 import { resolveAppVersion } from "@/utils/app-version";
 import { confirmDialog } from "@/utils/confirm-dialog";
+
+function isLocalHostConnection(connection: HostProfile["connections"][number]): boolean {
+  if (connection.type === "directSocket" || connection.type === "directPipe") {
+    return true;
+  }
+  if (connection.type !== "directTcp") return false;
+  try {
+    return normalizeEndpoint(connection.endpoint).toLowerCase().startsWith("localhost:");
+  } catch {
+    return false;
+  }
+}
 
 function formatDaemonVersion(version: string | null): string | null {
   const trimmed = version?.trim();
@@ -214,10 +227,14 @@ export function HostsSection({
   const { t } = useTranslation();
   const hosts = useHosts();
   const appVersion = useMemo(() => resolveAppVersion() ?? "", []);
+  const orderedHosts = useMemo(() => {
+    const localHost = hosts.find((host) => host.connections.some(isLocalHostConnection));
+    return orderHostsLocalFirst(hosts, localHost?.serverId ?? null);
+  }, [hosts]);
 
   useEffect(() => {
-    getHostRuntimeStore().refreshActiveLatencies(hosts.map((host) => host.serverId));
-  }, [hosts]);
+    getHostRuntimeStore().refreshActiveLatencies(orderedHosts.map((host) => host.serverId));
+  }, [orderedHosts]);
 
   const legacyHostNames = useLegacyHostNotice();
   const dismissLegacy = useCallback(() => dismissLegacyHostNotice(), []);
@@ -243,7 +260,7 @@ export function HostsSection({
     <SettingsSection title={t("settings.deviceHosts.sectionTitle")}>
       {legacyNotice}
       <SettingsCard testID="client-hosts-card">
-        {hosts.map((host) => (
+        {orderedHosts.map((host) => (
           <HostRow
             key={host.serverId}
             host={host}
@@ -346,6 +363,11 @@ export function HostDetailPage({
   const { t } = useTranslation();
   const hosts = useHosts();
   const host = hosts.find((entry) => entry.serverId === serverId) ?? null;
+  const originLabelFor = useCallback(
+    (originServerId: string) =>
+      hosts.find((candidate) => candidate.serverId === originServerId)?.label ?? null,
+    [hosts],
+  );
 
   if (!host) {
     return (
@@ -374,7 +396,7 @@ export function HostDetailPage({
         backTestID="client-host-detail-back"
       />
       <HostConnectionError serverId={serverId} />
-      <ConnectionsSection host={host} />
+      <ConnectionsSection host={host} originLabelFor={originLabelFor} />
       <HostAppearanceSection host={host} />
       <RemoveHostSection host={host} onRemoved={onHostRemoved} />
     </div>
