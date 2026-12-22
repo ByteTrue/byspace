@@ -20,7 +20,9 @@ import {
   DaemonUpdateGetStateResponseSchema,
   DaemonUpdateCheckAndInstallResponseSchema,
   SessionInboundMessageSchema,
+  parseHelloRejectedAction,
   type ActiveTurnBehavior,
+  type HelloRejectedAction,
   type ServerInfoStatusPayload,
 } from "@/protocol/messages";
 import { validateWSOutboundMessage } from "@/protocol/validation/ws-outbound";
@@ -342,7 +344,6 @@ export interface DaemonConnectionConfig {
   appVersion?: string;
   runtimeGeneration?: number | null;
   password?: string;
-  authHeader?: string;
   suppressSendErrors?: boolean;
   transportFactory?: DaemonTransportFactory;
   webSocketFactory?: WebSocketFactory;
@@ -1077,29 +1078,96 @@ interface PingProbe {
   drivesLivenessFailure: boolean;
 }
 
-// relayHandshakeAuth decides what a connection puts in its handshake.
-//
-// A relay connection proves its password inside the encrypted channel, after this handshake, so the
-// handshake carries nothing: the subprotocol and Authorization header are plaintext, and the relay
-// reads both. A direct connection has no such party in the middle, so it keeps the bearer.
-function relayHandshakeAuth(input: {
-  relay: boolean;
-  password: string | null;
-  authHeader?: string;
-}): { headers: Record<string, string>; protocols?: string[] } {
-  if (input.relay) {
-    return { headers: {} };
+export interface DaemonHelloRejection {
+  reason: string;
+  accepts: readonly string[];
+  message?: string;
+  action?: HelloRejectedAction;
+}
+
+export function normalizeHelloRejection(input: {
+  reason?: unknown;
+  accepts?: unknown;
+  message?: unknown;
+  action?: unknown;
+}): DaemonHelloRejection {
+  const reason =
+    typeof input.reason === "string" && input.reason.trim().length > 0
+      ? input.reason.trim()
+      : "unknown";
+  const accepts: string[] = [];
+  if (reason !== "incompatible_protocol" && Array.isArray(input.accepts)) {
+    for (const entry of input.accepts) {
+      if (typeof entry !== "string") continue;
+      const token = entry.trim().slice(0, 64);
+      if (!token || accepts.includes(token)) continue;
+      accepts.push(token);
+      if (accepts.length >= 16) break;
+    }
   }
-  if (input.password) {
-    return {
-      headers: { Authorization: `Bearer ${input.password}` },
-      protocols: [`byspace.bearer.${input.password}`],
-    };
+  const action = parseHelloRejectedAction(input.action);
+  return {
+    reason,
+    accepts,
+    ...(typeof input.message === "string" && input.message.trim().length > 0
+      ? { message: input.message.trim().slice(0, 1024) }
+      : {}),
+    ...(action ? { action } : {}),
+  };
+}
+
+const KNOWN_HELLO_REJECTION_REASONS = new Set([
+  "password_required",
+  "incorrect_password",
+  "incompatible_protocol",
+  "auth_required",
+  "invalid_credential",
+  "invalid_invite",
+  "invite_expired",
+  "account_revoked",
+]);
+
+const NON_RETRYABLE_HELLO_REJECTION_REASONS = new Set<string>(KNOWN_HELLO_REJECTION_REASONS);
+
+export function describeHelloRejection(rejection: DaemonHelloRejection): string {
+  switch (rejection.reason) {
+    case "password_required":
+      return "Password required";
+    case "incorrect_password":
+      return "Incorrect password";
+    case "incompatible_protocol":
+      return "Incompatible protocol version";
+    case "auth_required":
+      return "Authentication required";
+    case "invalid_credential":
+      return "Device not recognized";
+    case "invalid_invite":
+      return "Invalid invite";
+    case "invite_expired":
+      return "Invite expired";
+    case "account_revoked":
+      return "Account revoked";
+    default:
+      return rejection.message ?? `Connection refused (${rejection.reason})`;
   }
-  if (input.authHeader) {
-    return { headers: { Authorization: input.authHeader } };
+}
+
+export class DaemonHelloRejectedError extends Error {
+  readonly rejection: DaemonHelloRejection;
+  readonly reason: string;
+  readonly accepts: readonly string[];
+
+  constructor(rejection: DaemonHelloRejection, message?: string) {
+    super(message ?? describeHelloRejection(rejection));
+    this.name = "DaemonHelloRejectedError";
+    this.rejection = rejection;
+    this.reason = rejection.reason;
+    this.accepts = rejection.accepts;
   }
-  return { headers: {} };
+}
+
+export function getDaemonHelloRejection(error: unknown): DaemonHelloRejection | null {
+  return error instanceof DaemonHelloRejectedError ? error.rejection : null;
 }
 
 export class WorkspaceRecoveryConflictError extends Error {
@@ -1139,6 +1207,7 @@ export class DaemonConnection {
   private pendingGenericTransportErrorTimeout: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
   private shouldReconnect = true;
+  private helloRejectionValue: DaemonHelloRejection | null = null;
   private connectPromise: Promise<void> | null = null;
   private connectResolve: (() => void) | null = null;
   private connectReject: ((error: Error) => void) | null = null;
@@ -1264,16 +1333,8 @@ export class DaemonConnection {
     }
 
     const headers: Record<string, string> = {};
-    const password = normalizePassword(this.config.password);
-    const relayE2ee =
-      this.config.e2ee?.enabled === true && isRelayClientWebSocketUrl(this.config.url);
-    const handshake = relayHandshakeAuth({
-      relay: relayE2ee,
-      password,
-      authHeader: this.config.authHeader,
-    });
-    Object.assign(headers, handshake.headers);
-    const protocols = handshake.protocols;
+    const protocols: string[] | undefined = undefined;
+    this.helloRejectionValue = null;
 
     try {
       // Reconnect can overlap with browser close/error delivery ordering.
@@ -1338,11 +1399,6 @@ export class DaemonConnection {
             this.pendingGenericTransportErrorTimeout = null;
           }
           this.lastErrorValue = null;
-          // The relay password goes out before hello, inside the channel that just opened. The
-          // daemon closes a relay socket that says hello first.
-          if (relayE2ee) {
-            this.sendRelayPassword();
-          }
           this.sendHelloMessage();
         }),
         transport.onClose((event) => {
@@ -1354,7 +1410,9 @@ export class DaemonConnection {
             clearTimeout(this.pendingGenericTransportErrorTimeout);
             this.pendingGenericTransportErrorTimeout = null;
           }
-          const reason = describeTransportClose(event);
+          const reason = this.helloRejectionValue
+            ? describeHelloRejection(this.helloRejectionValue)
+            : describeTransportClose(event);
           if (reason) {
             this.lastErrorValue = reason;
           }
@@ -1528,6 +1586,10 @@ export class DaemonConnection {
 
   get lastError(): string | null {
     return this.lastErrorValue;
+  }
+
+  get helloRejection(): DaemonHelloRejection | null {
+    return this.helloRejectionValue;
   }
 
   getLastLivenessRttMs(): number | null {
@@ -5583,22 +5645,6 @@ export class DaemonConnection {
     return this.config.url;
   }
 
-  // sendRelayPassword proves the daemon password on a relay connection. It travels as a session
-  // message, which the relay transport encrypts, so the relay forwards ciphertext. It goes out on every
-  // relay connection, including one to a host with no password: there is nothing to prove then,
-  // and the answer is a plain ok so the handshake continues instead of stalling.
-  private sendRelayPassword(): void {
-    const password = normalizePassword(this.config.password);
-    this.sendJsonMessage("session", "auth.password.submit.request", {
-      type: "session",
-      message: {
-        type: "auth.password.submit.request",
-        requestId: this.createRequestId(),
-        password: password ?? "",
-      },
-    });
-  }
-
   private sendHelloMessage(): void {
     if (!this.transport) {
       this.scheduleReconnect({
@@ -5610,11 +5656,16 @@ export class DaemonConnection {
     }
 
     try {
+      const password = normalizePassword(this.config.password);
+      const auth = password ? { kind: "password" as const, password } : undefined;
       this.sendJsonMessage("hello", "hello", {
         type: "hello",
-        connectionId: this.config.connectionId,
+        clientId: this.config.connectionId,
+        clientType: "browser",
         protocolVersion: 1,
         ...(this.config.appVersion ? { appVersion: this.config.appVersion } : {}),
+        ...(auth ? { auth } : {}),
+        clientInfo: { platform: "web" },
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to send hello message";
@@ -5705,6 +5756,20 @@ export class DaemonConnection {
     }
   }
 
+  private handleHelloRejected(message: {
+    reason?: unknown;
+    accepts?: unknown;
+    message?: unknown;
+    action?: unknown;
+  }): void {
+    const rejection = normalizeHelloRejection(message);
+    this.helloRejectionValue = rejection;
+    this.lastErrorValue = describeHelloRejection(rejection);
+    if (NON_RETRYABLE_HELLO_REJECTION_REASONS.has(rejection.reason) || rejection.action) {
+      this.shouldReconnect = false;
+    }
+  }
+
   private handleJsonPayload(payload: string, rawBytesLength: number | undefined): void {
     const bytes = rawBytesLength ?? payload.length;
     const startMs = perfNow();
@@ -5749,6 +5814,15 @@ export class DaemonConnection {
     }
 
     this.recordInbound();
+
+    if (parsed.data.type === "hello.rejected") {
+      this.handleHelloRejected(parsed.data);
+      return;
+    }
+
+    if (parsed.data.type === "hello.challenge") {
+      return;
+    }
 
     if (parsed.data.type === "pong") {
       this.traceInstant("byspace.ws.message.inbound", {
@@ -6002,6 +6076,9 @@ export class DaemonConnection {
     this.rejectPingProbe(new Error(reason ?? "Connection lost"));
     this.terminalStreams.clearSlots();
     this.lastServerInfoMessage = null;
+    if (this.helloRejectionValue) {
+      this.shouldReconnect = false;
+    }
 
     if (wasDisposed) {
       this.rejectConnect(new Error(reason ?? "Daemon connection is disposed"));
@@ -6009,7 +6086,11 @@ export class DaemonConnection {
     }
     this.emitDisconnectedStateForReconnect(reason, input);
     if (!this.shouldReconnect || this.config.reconnect?.enabled === false) {
-      this.rejectConnect(new Error(reason ?? "Transport disconnected before connect"));
+      this.rejectConnect(
+        this.helloRejectionValue
+          ? new DaemonHelloRejectedError(this.helloRejectionValue)
+          : new Error(reason ?? "Transport disconnected before connect"),
+      );
       return;
     }
 

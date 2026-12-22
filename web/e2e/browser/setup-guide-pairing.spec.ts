@@ -110,6 +110,7 @@ for (const flow of PASTE_FLOWS) {
       await page.getByTestId(flow.linkTestId).fill(host.offer.url);
       await page.getByTestId(flow.passwordTestId).fill(DAEMON_PASSWORD);
       await page.getByTestId(flow.submitTestId).click();
+      await page.getByTestId("host-confirmation-connect").click();
 
       await expectPaired(page, host.relay);
     } finally {
@@ -132,6 +133,7 @@ test("pairs with an offer link", async ({ page }) => {
 
     await page.getByTestId("pair-link-daemon-password-input").fill(DAEMON_PASSWORD);
     await page.getByTestId("pair-link-submit").click();
+    await page.getByTestId("host-confirmation-connect").click();
 
     await expectPaired(page, host.relay);
   } finally {

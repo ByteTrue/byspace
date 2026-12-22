@@ -149,7 +149,7 @@ func TestFetchRecentProviderSessionsExcludesSubagentsAndMetadataHelpers(t *testi
 	defer ws.CloseNow()
 	ws.SetReadLimit(4 * 1024 * 1024)
 
-	_ = ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"import_test","protocolVersion":1}`))
+	_ = ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"import_test","clientType":"browser","protocolVersion":1}`))
 	_ = readUntilSessionType(t, ctx, ws, "status", "server_info")
 
 	faReq, _ := json.Marshal(map[string]any{

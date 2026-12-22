@@ -98,12 +98,17 @@ function createMockTransport() {
   return {
     transport,
     sent,
-    triggerOpen: (options?: { preserveSent?: boolean; features?: Record<string, boolean> }) => {
+    triggerOpen: (options?: {
+      preserveSent?: boolean;
+      skipServerInfo?: boolean;
+      features?: Record<string, boolean>;
+    }) => {
       onOpen();
       if (!options?.preserveSent) {
         // Ignore HELLO handshake payloads in assertions.
         sent.length = 0;
       }
+      if (options?.skipServerInfo) return;
       onMessage(
         JSON.stringify({
           type: "session",
@@ -310,8 +315,10 @@ test("sends hello with the connection identity", async () => {
   expect(mock.sent).toHaveLength(1);
   expect(JSON.parse(assertStr(mock.sent[0]))).toEqual({
     type: "hello",
-    connectionId: "hello_unit_test",
+    clientId: "hello_unit_test",
+    clientType: "browser",
     protocolVersion: 1,
+    clientInfo: { platform: "web" },
   });
 });
 
@@ -669,7 +676,7 @@ test("dedupes in-flight checkout status requests per agentId", async () => {
   });
 });
 
-test("passes password as HTTP bearer header and WebSocket subprotocol", async () => {
+test("sends the password in hello auth instead of handshake headers", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();
   const transportFactory = vi.fn(() => mock.transport);
@@ -685,20 +692,51 @@ test("passes password as HTTP bearer header and WebSocket subprotocol", async ()
   connections.push(connection);
 
   const connectPromise = connection.connect();
-  mock.triggerOpen();
+  mock.triggerOpen({ preserveSent: true });
   await connectPromise;
 
-  expect(transportFactory).toHaveBeenCalledWith({
+  expect(transportFactory).toHaveBeenCalledWith({ url: "ws://test", headers: {} });
+  const hello = JSON.parse(assertStr(mock.sent[0]));
+  expect(hello.type).toBe("hello");
+  expect(hello.auth).toEqual({ kind: "password", password: "shared-secret" });
+});
+
+test("rejects connect with the structured hello rejection", async () => {
+  const mock = createMockTransport();
+  const connection = new DaemonConnection({
     url: "ws://test",
-    headers: { Authorization: "Bearer shared-secret" },
-    protocols: ["byspace.bearer.shared-secret"],
+    connectionId: "clsk_rejected_test",
+    reconnect: { enabled: true, baseDelayMs: 1, maxDelayMs: 1 },
+    transportFactory: () => mock.transport,
+  });
+  connections.push(connection);
+
+  const connectPromise = connection.connect();
+  mock.triggerOpen({ skipServerInfo: true });
+  mock.triggerMessage(
+    JSON.stringify({
+      type: "hello.rejected",
+      reason: "incorrect_password",
+      accepts: ["password"],
+      message: "Incorrect password",
+    }),
+  );
+  mock.triggerClose({ code: 4401, reason: "Incorrect password" });
+
+  await expect(connectPromise).rejects.toMatchObject({
+    name: "DaemonHelloRejectedError",
+    reason: "incorrect_password",
+  });
+  expect(connection.helloRejection).toMatchObject({
+    reason: "incorrect_password",
+    accepts: ["password"],
   });
 });
 
 // A relay connection must not put the password anywhere the relay can read. The subprotocol and
 // the Authorization header are plaintext handshake fields the relay sees; the password belongs in
 // the first session frame, which the relay transport encrypts.
-test("proves a relay password inside the channel instead of the subprotocol", async () => {
+test("sends the relay password in the encrypted hello auth, not the handshake", async () => {
   vi.resetModules();
   vi.doMock("./daemon-connection-relay-e2ee-transport", () => ({
     createRelayE2eeTransportFactory:
@@ -733,12 +771,11 @@ test("proves a relay password inside the channel instead of the subprotocol", as
   // Nothing in the handshake carries the password: no header, no subprotocol.
   expect(transportFactory).toHaveBeenCalledWith({ url: relayUrl, headers: {} });
 
-  // The password is the first thing sent, inside a session frame the relay transport encrypts,
-  // and it goes out before hello.
+  // The password is the first thing sent, inside the hello the relay transport encrypts.
   const frames = mock.sent.map((frame) => JSON.parse(assertStr(frame)));
-  expect(frames[0]?.message?.type).toBe("auth.password.submit.request");
-  expect(frames[0]?.message?.password).toBe("shared-secret");
-  expect(frames[1]?.type).toBe("hello");
+  expect(frames).toHaveLength(1);
+  expect(frames[0]?.type).toBe("hello");
+  expect(frames[0]?.auth).toEqual({ kind: "password", password: "shared-secret" });
   expect(JSON.stringify(transportFactory.mock.calls)).not.toContain("shared-secret");
 
   vi.doUnmock("./daemon-connection-relay-e2ee-transport");

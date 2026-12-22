@@ -35,14 +35,12 @@ func TestAgentCredentialProviderModelsIgnoresDraftConfig(t *testing.T) {
 	defer httpServer.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(httpServer.URL, "http")+"/ws", &websocket.DialOptions{
-		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + token}},
-	})
+	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(httpServer.URL, "http")+"/ws", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer ws.CloseNow()
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"agent-provider-draft","protocolVersion":1}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"agent-provider-draft","clientType":"cli","protocolVersion":1,"auth":{"kind":"localCredential","token":"`+token+`"}}`)); err != nil {
 		t.Fatal(err)
 	}
 	readUntilSessionType(t, ctx, ws, "status", "server_info")
@@ -246,13 +244,11 @@ func TestAgentCredentialDirectWSAuthBindingAndCleanup(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(httpServer.URL, "http")+"/ws", &websocket.DialOptions{
-		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + token}},
-	})
+	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(httpServer.URL, "http")+"/ws", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"agent-auth-test","protocolVersion":1}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"agent-auth-test","clientType":"cli","protocolVersion":1,"auth":{"kind":"localCredential","token":"`+token+`"}}`)); err != nil {
 		t.Fatal(err)
 	}
 	_, payload, err := ws.Read(ctx)
@@ -379,10 +375,14 @@ func TestAgentRelayCredentialBindsAndCleansUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	conn, shared, cleanup := relaySession(t, srv)
-	writeEncrypted(t, conn, shared, passwordFrame(token))
+	hello, _ := json.Marshal(map[string]any{
+		"type": "hello", "clientId": "agent-relay", "clientType": "cli", "protocolVersion": WSProtocolVersion,
+		"auth": map[string]any{"kind": "localCredential", "token": token},
+	})
+	writeEncrypted(t, conn, shared, string(hello))
 	reply := readEncrypted(t, conn, shared)
-	if !strings.Contains(reply, `"ok":true`) || strings.Contains(reply, token) {
-		t.Fatal("relay agent credential rejected or leaked")
+	if !strings.Contains(reply, `"status":"server_info"`) || strings.Contains(reply, token) {
+		t.Fatalf("relay agent credential rejected or leaked: %s", reply)
 	}
 	srv.mu.Lock()
 	bound := 0

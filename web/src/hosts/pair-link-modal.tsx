@@ -35,7 +35,8 @@ export function PairLinkModal({
   const theme = useThemeObject();
   const { t } = useTranslation();
   const daemons = useHosts();
-  const { upsertConnectionFromOfferUrl: upsertDaemonFromOfferUrl } = useHostMutations();
+  const { upsertConnectionFromOfferUrl: upsertDaemonFromOfferUrl, confirmHostLink } =
+    useHostMutations();
 
   const offerUrlRef = useRef(initialOfferUrl ?? "");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -43,6 +44,7 @@ export function PairLinkModal({
   const [daemonPassword, setDaemonPassword] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const approvedOfferKeyRef = useRef<string | null>(null);
 
   const clearInput = useCallback(() => {
     offerUrlRef.current = "";
@@ -58,6 +60,7 @@ export function PairLinkModal({
     if (isSaving) return;
     clearInput();
     setErrorMessage("");
+    approvedOfferKeyRef.current = null;
     onClose();
   }, [isSaving, clearInput, onClose]);
 
@@ -83,9 +86,16 @@ export function PairLinkModal({
       setErrorMessage("");
 
       const password = daemonPassword.trim();
+      const offer = parsed.offer;
+      const offerKey = `${offer.serverId}|${offer.daemonPublicKeyB64}|${offer.relay.endpoint}|${offer.relay.useTls ?? false}`;
+      if (approvedOfferKeyRef.current !== offerKey) {
+        const confirmed = await confirmHostLink(offer);
+        if (!confirmed) return;
+        approvedOfferKeyRef.current = offerKey;
+      }
       const { profile, hostname, isNewHost } = await pairWithOfferUrl({
         rawUrl: raw,
-        offer: parsed.offer,
+        offer,
         knownServerIds: daemons.map((daemon) => daemon.serverId),
         upsert: upsertDaemonFromOfferUrl,
         ...(password ? { daemonPassword: password } : {}),
@@ -99,7 +109,16 @@ export function PairLinkModal({
     } finally {
       setIsSaving(false);
     }
-  }, [daemonPassword, daemons, handleClose, isSaving, onSaved, t, upsertDaemonFromOfferUrl]);
+  }, [
+    confirmHostLink,
+    daemonPassword,
+    daemons,
+    handleClose,
+    isSaving,
+    onSaved,
+    t,
+    upsertDaemonFromOfferUrl,
+  ]);
 
   const handleChangeDaemonPassword = useCallback((event: ChangeEvent<HTMLInputElement>) => {
     setDaemonPassword(event.target.value);

@@ -1645,7 +1645,93 @@ export const en = {
       hostDisconnected: "Host is not connected",
     },
   },
+  devices: {
+    password: {
+      show: "Show password",
+      hide: "Hide password",
+    },
+  },
+  hostRefusal: {
+    passwordRequired: {
+      title: "Password required",
+      description: "Enter this host's password to connect.",
+    },
+    incorrectPassword: {
+      title: "Incorrect password",
+      description: "The saved password was rejected by this host.",
+    },
+    updateRequired: {
+      title: "Update BySpace to connect",
+      incompatibleDescription: "This host requires a newer version of BySpace.",
+    },
+    inviteRequired: {
+      title: "Invite required",
+      description: "{{hostName}} only accepts invited accounts. Ask an owner for an invite.",
+    },
+    accessRevoked: {
+      title: "Access revoked",
+      description: "An owner removed your access to this host. Ask them for a new invite.",
+    },
+    deviceNotRecognized: {
+      title: "Device not recognized",
+      description: "{{hostName}} does not recognize this device. Ask an owner for a new invite.",
+    },
+    inviteExpired: {
+      title: "Invite expired",
+      description: "This invite is no longer valid. Ask an owner for a new invite.",
+    },
+    invalidInvite: {
+      title: "Invalid invite link",
+      description: "This invite link cannot be used. Ask an owner for a new invite.",
+    },
+    refusedByHost: {
+      title: "Connection refused by {{hostName}}",
+      description: "Check this host's settings and try again.",
+    },
+    messageFromHost: 'Message from {{hostName}}: "{{message}}"',
+    shortStatus: {
+      passwordRequired: "Password required",
+      updateRequired: "Update required",
+      inviteRequired: "Invite required",
+      accessRevoked: "Access revoked",
+      refused: "Refused",
+    },
+    actions: {
+      enterPassword: "Enter password",
+    },
+    passwordSheet: {
+      title: "Password for {{hostName}}",
+      label: "Password",
+      placeholder: "Enter host password",
+      connect: "Connect",
+      connecting: "Connecting...",
+      requiredError: "Enter a password to continue.",
+      incorrectError: "Incorrect password. Try again.",
+    },
+  },
   pairing: {
+    hostConfirmation: {
+      title: "Connect to this host?",
+      description:
+        "This host will be able to run code in this app and reach your other connected hosts. Only connect if you recognize it.",
+      descriptionChanged:
+        "This link changes how you connect to this host. The host will be able to run code in this app and reach your other connected hosts. Only connect if you recognize it.",
+      hostLabel: "Host",
+      fingerprintLabel: "Key fingerprint",
+      relayLabel: "Relay",
+      connect: "Connect",
+      savedHostLabel: "Saved host",
+      keyChanged: {
+        title: "Host identity changed",
+        description:
+          "This link uses the same host ID as “{{label}}”, but a different encryption key. This happens if you reset BySpace on that machine, or if someone is trying to impersonate your host.",
+        passwordNote:
+          "Replacing the identity clears any saved password for this host. Only continue if you reset this host yourself.",
+        savedKeyLabel: "Saved key",
+        newKeyLabel: "New key",
+        replace: "Replace host identity",
+      },
+    },
     hostPassword: {
       title: "Password for {{host}}",
       label: "Host password",

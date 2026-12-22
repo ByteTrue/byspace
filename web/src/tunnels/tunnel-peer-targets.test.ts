@@ -68,12 +68,12 @@ describe("resolveTunnelPeerTarget", () => {
   it("falls back to direct TCP and carries a stored password", () => {
     const target = resolveTunnelPeerTarget(
       host({
+        password: "hunter2",
         connections: [
           {
             id: "direct:127.0.0.1:6777",
             type: "directTcp",
             endpoint: "127.0.0.1:6777",
-            password: "hunter2",
           },
         ],
       }),

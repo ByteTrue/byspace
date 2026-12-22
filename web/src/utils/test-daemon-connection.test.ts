@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DaemonConnectionConfig } from "@/daemon/daemon-connection";
+import { DaemonHelloRejectedError, type DaemonConnectionConfig } from "@/daemon/daemon-connection";
 
 import type { DaemonConnectionDependencies, DaemonProbeConnection } from "./test-daemon-connection";
 
@@ -235,9 +235,8 @@ describe("test-daemon-connection connectToDaemon", () => {
         id: "direct:lan:6767",
         type: "directTcp",
         endpoint: "lan:6767",
-        password: "shared-secret",
       },
-      undefined,
+      { password: "shared-secret" },
       probe.deps,
     );
     await result.connection.close();
@@ -301,8 +300,8 @@ describe("test-daemon-connection connectToDaemon", () => {
   it("surfaces a relay auth rejection as an incorrect password", async () => {
     const { connectToDaemon } = await import("./test-daemon-connection");
     probe.failNextConnection(
-      new Error("Transport closed (code 4004)"),
-      "Transport closed (code 4004)",
+      new DaemonHelloRejectedError({ reason: "incorrect_password", accepts: ["password"] }),
+      "Incorrect password",
     );
 
     await expect(
@@ -313,9 +312,8 @@ describe("test-daemon-connection connectToDaemon", () => {
           relayEndpoint: "relay.example:443",
           useTls: true,
           daemonPublicKeyB64: "pubkey",
-          password: "wrong-secret",
         },
-        { serverId: "srv_probe_test" },
+        { serverId: "srv_probe_test", password: "wrong-secret" },
         probe.deps,
       ),
     ).rejects.toMatchObject({
@@ -338,22 +336,19 @@ describe("test-daemon-connection connectToDaemon", () => {
             relayEndpoint: "relay.example:443",
             useTls: true,
             daemonPublicKeyB64: "pubkey",
-            password: "shared-secret",
           },
-          { serverId: "srv_probe_test" },
+          { serverId: "srv_probe_test", password: "shared-secret" },
           probe.deps,
         ),
       ).rejects.toMatchObject({ message: lastError });
     }
   });
 
-  // The browser cannot read a rejected upgrade's status, so a wrong password on a direct
-  // connection arrives as a bare abnormal close and 1006 is the only signal there is.
-  it("surfaces a direct connection's abnormal close as an incorrect password", async () => {
+  it("surfaces a direct missing-password refusal as password required", async () => {
     const { connectToDaemon } = await import("./test-daemon-connection");
     probe.failNextConnection(
-      new Error("Transport closed (code 1006)"),
-      "Transport closed (code 1006)",
+      new DaemonHelloRejectedError({ reason: "password_required", accepts: ["password"] }),
+      "Password required",
     );
 
     await expect(
@@ -362,13 +357,12 @@ describe("test-daemon-connection connectToDaemon", () => {
           id: "direct:lan:6767",
           type: "directTcp",
           endpoint: "lan:6767",
-          password: "wrong-secret",
         },
         undefined,
         probe.deps,
       ),
     ).rejects.toMatchObject({
-      message: "Incorrect password",
+      message: "Password required",
     });
   });
 
@@ -382,9 +376,8 @@ describe("test-daemon-connection connectToDaemon", () => {
           id: "direct:lan:6767",
           type: "directTcp",
           endpoint: "lan:6767",
-          password: "shared-secret",
         },
-        undefined,
+        { password: "shared-secret" },
         probe.deps,
       ),
     ).rejects.toMatchObject({

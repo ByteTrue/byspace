@@ -80,9 +80,11 @@ export async function pairWithOfferUrl(args: {
       ),
       useTls: args.offer.relay.useTls,
       daemonPublicKeyB64: args.offer.daemonPublicKeyB64,
+    },
+    {
+      serverId: args.offer.serverId,
       ...(effectivePassword ? { password: effectivePassword } : {}),
     },
-    { serverId: args.offer.serverId },
   );
   await connection.close().catch(() => undefined);
 

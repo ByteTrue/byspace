@@ -15,11 +15,10 @@ import (
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
-// The protocol names a connection, not a client: the hello carries connectionId, the heartbeat is
-// connection_heartbeat, a control acknowledgement names the connection, and the identity a
-// connection gives its optimistic message travels as messageId. These tests drive the daemon over
-// the socket a door opens, because the app and the daemon ship together and a name that only one
-// side knows breaks every connection.
+// The hello carries clientId and clientType, the heartbeat is connection_heartbeat, a control
+// acknowledgement names the connection, and the identity a connection gives its optimistic message
+// travels as messageId. These tests drive the daemon over the socket a door opens, because the app
+// and the daemon ship together and a name that only one side knows breaks every connection.
 
 // dialDaemonSocket opens the WebSocket a door opens, before any hello.
 func dialDaemonSocket(t *testing.T, srv *Server) (context.Context, *websocket.Conn) {
@@ -53,7 +52,8 @@ func dialNamedConnection(t *testing.T, srv *Server, connectionID string) (contex
 	ctx, ws := dialDaemonSocket(t, srv)
 	hello := helloFrameFor(t, map[string]any{
 		"type":            "hello",
-		"connectionId":    connectionID,
+		"clientId":        connectionID,
+		"clientType":      "mcp",
 		"protocolVersion": WSProtocolVersion,
 	})
 	if err := ws.Write(ctx, websocket.MessageText, hello); err != nil {
@@ -63,29 +63,27 @@ func dialNamedConnection(t *testing.T, srv *Server, connectionID string) (contex
 	return ctx, ws
 }
 
-// A hello names the connection. A hello that still names a client is refused: there is one name,
-// and no second one to accept.
-func TestHelloNamesTheConnection(t *testing.T) {
+func TestHelloNamesTheClient(t *testing.T) {
 	srv := newIsolatedTestServer(t, filepath.Join(t.TempDir(), "home"))
 
 	ctx, ws := dialDaemonSocket(t, srv)
 	hello := helloFrameFor(t, map[string]any{
 		"type":            "hello",
-		"connectionId":    "conn_hello",
+		"clientId":        "conn_hello",
+		"clientType":      "browser",
 		"protocolVersion": WSProtocolVersion,
 	})
 	if err := ws.Write(ctx, websocket.MessageText, hello); err != nil {
 		t.Fatal(err)
 	}
 	if info := readUntilSessionType(t, ctx, ws, "status", "server_info"); info["serverId"] != srv.ServerID() {
-		t.Fatalf("a hello that names the connection was answered with %+v", info)
+		t.Fatalf("a hello that names the client was answered with %+v", info)
 	}
 
 	retiredCtx, retired := dialDaemonSocket(t, srv)
 	retiredHello := helloFrameFor(t, map[string]any{
 		"type":            "hello",
-		"clientId":        "conn_retired",
-		"clientType":      "mobile",
+		"connectionId":    "conn_retired",
 		"protocolVersion": WSProtocolVersion,
 	})
 	if err := retired.Write(retiredCtx, websocket.MessageText, retiredHello); err != nil {
@@ -94,11 +92,11 @@ func TestHelloNamesTheConnection(t *testing.T) {
 	for {
 		_, data, err := retired.Read(retiredCtx)
 		if err != nil {
-			// The daemon closed the socket: a hello that names no connection is not a connection.
+			// The daemon closed the socket: a hello that names no client is not admissible.
 			return
 		}
 		if _, ok := matchSessionFrame(data, "status", "server_info"); ok {
-			t.Fatal("a hello that names a client was answered with server_info")
+			t.Fatal("a hello that names a legacy connection id was answered with server_info")
 		}
 	}
 }

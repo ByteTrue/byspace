@@ -1,5 +1,5 @@
-import { DaemonConnection } from "@/daemon/daemon-connection";
-import type { DaemonConnectionConfig } from "@/daemon/daemon-connection";
+import { DaemonConnection, getDaemonHelloRejection } from "@/daemon/daemon-connection";
+import type { DaemonConnectionConfig, DaemonHelloRejection } from "@/daemon/daemon-connection";
 import type { HostConnection } from "@/types/host-connection";
 import { getOrCreateConnectionId } from "./connection-id";
 import { resolveAppVersion } from "./app-version";
@@ -7,6 +7,7 @@ import { buildDaemonWebSocketUrl, buildRelayWebSocketUrl, parseHostPort } from "
 
 export interface DaemonProbeConnection {
   readonly lastError: string | null;
+  readonly helloRejection?: DaemonHelloRejection | null;
   connect(): Promise<void>;
   close(): Promise<void>;
   getLastServerInfoMessage(): { serverId: string; hostname: string | null } | null;
@@ -98,40 +99,20 @@ export function assertDirectTcpConnectionAllowed(
 
 export type DaemonAuthFailureReason = "password_required" | "incorrect_password";
 
-function detectAuthFailureReason(input: {
-  config: DaemonConnectionConfig;
-  reason: string | null;
-  lastError: string | null;
-}): DaemonAuthFailureReason | null {
-  const hasPassword = Boolean(input.config.password);
-  const details = [input.reason, input.lastError].filter(Boolean).join("\n").toLowerCase();
-  if (
-    details.includes("401") ||
-    details.includes("4004") ||
-    details.includes("unauthorized") ||
-    details.includes("wrong daemon password") ||
-    details.includes("password required") ||
-    details.includes("incorrect password")
-  ) {
-    return hasPassword ? "incorrect_password" : "password_required";
+function deriveAuthFailureReason(
+  rejection: DaemonHelloRejection | null,
+): DaemonAuthFailureReason | null {
+  if (!rejection) return null;
+  if (rejection.reason === "password_required" || rejection.reason === "incorrect_password") {
+    return rejection.reason;
   }
-  if (!hasPassword) {
-    return null;
-  }
-  // A relay closes an unproven or wrong password with 4004; a 4001 there is the hello deadline
-  // and a 1006 is an abnormal drop. Reporting either as a password error sent a relay outage
-  // hunting for a password that was already correct.
-  if (input.config.e2ee?.enabled === true) {
-    return null;
-  }
-  // A direct browser WebSocket upgrade rejected with 401 surfaces as a bare 1006, with no status
-  // to read, so it is the only auth signal available on that path.
-  return details.includes("code 1006") ? "incorrect_password" : null;
+  return null;
 }
 
 export class DaemonConnectionTestError extends Error {
   reason: string | null;
   lastError: string | null;
+  helloRejection: DaemonHelloRejection | null;
   authFailureReason: DaemonAuthFailureReason | null;
 
   constructor(
@@ -139,6 +120,7 @@ export class DaemonConnectionTestError extends Error {
     details: {
       reason: string | null;
       lastError: string | null;
+      helloRejection?: DaemonHelloRejection | null;
       authFailureReason?: DaemonAuthFailureReason | null;
     },
   ) {
@@ -146,30 +128,27 @@ export class DaemonConnectionTestError extends Error {
     this.name = "DaemonConnectionTestError";
     this.reason = details.reason;
     this.lastError = details.lastError;
-    this.authFailureReason = details.authFailureReason ?? null;
+    this.helloRejection = details.helloRejection ?? null;
+    this.authFailureReason =
+      details.authFailureReason ?? deriveAuthFailureReason(this.helloRejection);
   }
 }
 
+export function getConnectionHelloRejection(error: unknown): DaemonHelloRejection | null {
+  if (error instanceof DaemonConnectionTestError) return error.helloRejection;
+  return getDaemonHelloRejection(error);
+}
+
 export function getConnectionAuthFailureReason(error: unknown): DaemonAuthFailureReason | null {
-  if (error instanceof DaemonConnectionTestError) {
-    return error.authFailureReason;
-  }
-  if (error instanceof Error) {
-    const msg = error.message.toLowerCase();
-    if (msg.includes("incorrect password") || msg.includes("wrong daemon password")) {
-      return "incorrect_password";
-    }
-    if (msg.includes("password required")) {
-      return "password_required";
-    }
-  }
-  return null;
+  if (error instanceof DaemonConnectionTestError) return error.authFailureReason;
+  return deriveAuthFailureReason(getDaemonHelloRejection(error));
 }
 
 export async function buildConnectionConfig(
   connection: HostConnection,
   serverId?: string,
   options?: {
+    password?: string;
     trace?: DaemonConnectionConfig["trace"];
     browserContext?: DaemonConnectionBrowserContext;
   },
@@ -192,7 +171,7 @@ export async function buildConnectionConfig(
     return {
       ...base,
       url: buildDaemonWebSocketUrl(connection.endpoint, { useTls: connection.useTls ?? false }),
-      ...(connection.password ? { password: connection.password } : {}),
+      ...(options?.password ? { password: options.password } : {}),
     };
   }
 
@@ -207,7 +186,7 @@ export async function buildConnectionConfig(
       useTls: connection.useTls ?? false,
       serverId,
     }),
-    ...(connection.password ? { password: connection.password } : {}),
+    ...(options?.password ? { password: options.password } : {}),
     e2ee: { enabled: true, daemonPublicKeyB64: connection.daemonPublicKeyB64 },
   };
 }
@@ -274,7 +253,8 @@ export function connectAndProbe(
           error instanceof Error ? error.message : String(error),
         );
         const lastError = normalizeNonEmptyString(connection.lastError);
-        const authFailureReason = detectAuthFailureReason({ config, reason, lastError });
+        const helloRejection = getDaemonHelloRejection(error) ?? connection.helloRejection ?? null;
+        const authFailureReason = deriveAuthFailureReason(helloRejection);
         let message = pickBestReason(reason, lastError);
         if (authFailureReason === "incorrect_password") {
           message = "Incorrect password";
@@ -282,13 +262,21 @@ export function connectAndProbe(
           message = "Password required";
         }
         void connection.close().catch(() => undefined);
-        reject(new DaemonConnectionTestError(message, { reason, lastError, authFailureReason }));
+        reject(
+          new DaemonConnectionTestError(message, {
+            reason,
+            lastError,
+            helloRejection,
+            authFailureReason,
+          }),
+        );
       });
   });
 }
 
 interface ProbeOptions {
   serverId?: string;
+  password?: string;
   timeoutMs?: number;
   trace?: DaemonConnectionConfig["trace"];
   browserContext?: DaemonConnectionBrowserContext;

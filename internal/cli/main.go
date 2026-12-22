@@ -1442,25 +1442,37 @@ func cliTransportCredential(shared string) string {
 }
 
 func cliWSDialOptions(transport *http.Transport) *websocket.DialOptions {
-	dialOptions := &websocket.DialOptions{
+	return &websocket.DialOptions{
 		HTTPClient: &http.Client{Transport: transport},
 	}
-	// A launched agent uses its own credential; an ordinary human CLI uses the home credential.
-	// BYSPACE_PASSWORD supports a CLI whose home credential file is not reachable.
-	credential := ""
-	if homeDir := homeDirForConnectionID(); homeDir != "" {
-		credential = server.LoadCLICredential(homeDir)
+}
+
+type cliHelloAuth struct {
+	Kind     string `json:"kind"`
+	Token    string `json:"token,omitempty"`
+	Password string `json:"password,omitempty"`
+}
+
+func cliHelloMessage(clientID string) string {
+	var auth *cliHelloAuth
+	if credential := strings.TrimSpace(os.Getenv("BYSPACE_AGENT_CREDENTIAL")); credential != "" {
+		auth = &cliHelloAuth{Kind: "localCredential", Token: credential}
+	} else if homeDir := homeDirForConnectionID(); homeDir != "" && server.LoadCLICredential(homeDir) != "" {
+		auth = &cliHelloAuth{Kind: "localCredential", Token: server.LoadCLICredential(homeDir)}
+	} else if password := strings.TrimSpace(os.Getenv("BYSPACE_PASSWORD")); password != "" {
+		auth = &cliHelloAuth{Kind: "password", Password: password}
 	}
-	if credential == "" {
-		credential = strings.TrimSpace(os.Getenv("BYSPACE_PASSWORD"))
+	hello := map[string]any{
+		"type":            "hello",
+		"clientId":        clientID,
+		"clientType":      "cli",
+		"protocolVersion": 1,
 	}
-	credential = cliTransportCredential(credential)
-	if credential != "" {
-		dialOptions.HTTPHeader = http.Header{"Authorization": []string{"Bearer " + credential}}
-		// The daemon also accepts the bearer as a subprotocol for proxies that strip Authorization.
-		dialOptions.Subprotocols = []string{"byspace.bearer." + credential}
+	if auth != nil {
+		hello["auth"] = auth
 	}
-	return dialOptions
+	encoded, _ := json.Marshal(hello)
+	return string(encoded)
 }
 
 func dialDaemonWSAt(ctx context.Context, addr string) (*websocket.Conn, error) {
@@ -1486,7 +1498,7 @@ func dialDaemonWSAt(ctx context.Context, addr string) (*websocket.Conn, error) {
 	}
 	ws.SetReadLimit(64 * 1024 * 1024)
 
-	hello := fmt.Sprintf(`{"type":"hello","connectionId":%q,"protocolVersion":1}`, cliConnectionKey(homeDirForConnectionID()))
+	hello := cliHelloMessage(cliConnectionKey(homeDirForConnectionID()))
 	if err := ws.Write(ctx, websocket.MessageText, []byte(hello)); err != nil {
 		ws.CloseNow()
 		return nil, err
@@ -1518,19 +1530,34 @@ func waitSessionResp(ctx context.Context, ws *websocket.Conn, wantType, wantStat
 			return nil, err
 		}
 		var env struct {
-			Type    string `json:"type"`
-			Message struct {
-				Type    string         `json:"type"`
-				Payload map[string]any `json:"payload"`
-			} `json:"message"`
+			Type    string          `json:"type"`
+			Reason  string          `json:"reason"`
+			Message json.RawMessage `json:"message"`
 		}
-		if err := json.Unmarshal(data, &env); err != nil || env.Type != "session" {
+		if err := json.Unmarshal(data, &env); err != nil {
 			continue
 		}
-		if env.Message.Type == "status" {
-			status, _ := env.Message.Payload["status"].(string)
+		if env.Type == "hello.rejected" {
+			reason := strings.TrimSpace(env.Reason)
+			if reason == "" {
+				reason = "connection refused"
+			}
+			return nil, fmt.Errorf("daemon rejected hello: %s", reason)
+		}
+		if env.Type != "session" {
+			continue
+		}
+		var msg struct {
+			Type    string         `json:"type"`
+			Payload map[string]any `json:"payload"`
+		}
+		if err := json.Unmarshal(env.Message, &msg); err != nil {
+			continue
+		}
+		if msg.Type == "status" {
+			status, _ := msg.Payload["status"].(string)
 			if status == "agent_create_failed" || status == "error" {
-				errMsg, _ := env.Message.Payload["error"].(string)
+				errMsg, _ := msg.Payload["error"].(string)
 				if strings.TrimSpace(errMsg) == "" {
 					errMsg = "the daemon reported an error"
 				}
@@ -1539,23 +1566,23 @@ func waitSessionResp(ctx context.Context, ws *websocket.Conn, wantType, wantStat
 		}
 		// A request the daemon refused answers with rpc_error instead of its response type. Waiting
 		// for the response type then ran into the timeout and reported that instead of the reason.
-		if env.Message.Type == "rpc_error" {
-			errMsg, _ := env.Message.Payload["error"].(string)
+		if msg.Type == "rpc_error" {
+			errMsg, _ := msg.Payload["error"].(string)
 			if strings.TrimSpace(errMsg) == "" {
 				errMsg = "the daemon rejected the request"
 			}
 			return nil, errors.New(errMsg)
 		}
-		if env.Message.Type != wantType {
+		if msg.Type != wantType {
 			continue
 		}
 		if wantStatus != "" {
-			st, _ := env.Message.Payload["status"].(string)
+			st, _ := msg.Payload["status"].(string)
 			if st != wantStatus {
 				continue
 			}
 		}
-		return env.Message.Payload, nil
+		return msg.Payload, nil
 	}
 }
 
@@ -1675,7 +1702,7 @@ func dialUnixSocket(ctx context.Context, socketPath string) (*websocket.Conn, er
 	}
 	ws.SetReadLimit(64 * 1024 * 1024)
 
-	hello := fmt.Sprintf(`{"type":"hello","connectionId":%q,"protocolVersion":1}`, cliConnectionKey(homeDirForConnectionID()))
+	hello := cliHelloMessage(cliConnectionKey(homeDirForConnectionID()))
 	if err := ws.Write(ctx, websocket.MessageText, []byte(hello)); err != nil {
 		ws.CloseNow()
 		return nil, err

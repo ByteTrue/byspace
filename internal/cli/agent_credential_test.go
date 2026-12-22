@@ -71,10 +71,8 @@ func TestChiefCLIUnixSocketUsesAgentCredential(t *testing.T) {
 		t.Fatalf("unix-socket Chief CLI failed (%d): stdout=%q stderr=%q", code, stdout, stderr)
 	}
 	rec := mock.lastRequest(t)
-	if got := rec.Headers.Get("Authorization"); got != "Bearer agent-unix-token" {
-		t.Fatalf("Authorization = %q, want the agent credential", got)
-	}
-	if got := rec.Headers.Get("Sec-WebSocket-Protocol"); got != "byspace.bearer.agent-unix-token" {
-		t.Fatalf("Sec-WebSocket-Protocol = %q, want the agent credential", got)
+	auth, _ := rec.Hello["auth"].(map[string]any)
+	if auth["kind"] != "localCredential" || auth["token"] != "agent-unix-token" {
+		t.Fatalf("hello auth = %#v, want the agent credential", rec.Hello["auth"])
 	}
 }

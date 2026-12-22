@@ -1,4 +1,11 @@
-import { useCallback, useMemo, useState, type ChangeEvent, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type KeyboardEvent,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Eye, EyeOff, Link2 } from "lucide-react";
 import { useThemeObject } from "@/app/theme-object";
@@ -177,6 +184,7 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
   const [isPasswordVisible, setIsPasswordVisible] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const approvedOfferKeyRef = useRef<string | null>(null);
 
   const clearInput = useCallback(() => {
     setInput(openDirectConnection());
@@ -209,6 +217,7 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
   const handleClose = useCallback(() => {
     if (isSaving) return;
     clearInput();
+    approvedOfferKeyRef.current = null;
     onClose();
   }, [clearInput, isSaving, onClose]);
 
@@ -272,6 +281,12 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
         if (!parsedOffer.ok) {
           setErrorMessage(directConnectionLabels.invalidConnection);
           return;
+        }
+        const offerKey = `${parsedOffer.offer.serverId}|${parsedOffer.offer.daemonPublicKeyB64}|${parsedOffer.offer.relay.endpoint}|${parsedOffer.offer.relay.useTls ?? false}`;
+        if (approvedOfferKeyRef.current !== offerKey) {
+          const confirmed = await hostMutations.confirmHostLink(parsedOffer.offer);
+          if (!confirmed) return;
+          approvedOfferKeyRef.current = offerKey;
         }
         const { profile, hostname, isNewHost } = await pairWithOfferUrl({
           rawUrl: resolved.offerUrl,

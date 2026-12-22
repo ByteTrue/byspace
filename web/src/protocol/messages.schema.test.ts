@@ -35,12 +35,13 @@ describe("wire schema compatibility", () => {
     expect(
       WSHelloMessageSchema.parse({
         type: "hello",
-        connectionId: "connection-1",
+        clientId: "connection-1",
         protocolVersion: 1,
       }),
     ).toEqual({
       type: "hello",
-      connectionId: "connection-1",
+      clientId: "connection-1",
+      clientType: "browser",
       protocolVersion: 1,
     });
   });

@@ -381,6 +381,8 @@ type Server struct {
 	sinkPermissions map[frameSink][]string
 	// sinkAgentIDs is the authenticated per-agent identity for a socket.
 	sinkAgentIDs      map[frameSink]string
+	sinkAuthMethods   map[frameSink]string
+	sinkClients       map[frameSink]*clientSessionInfo
 	agentCredentialMu sync.Mutex
 	agentCredentials  *agentCredentialStore
 	// relayAuthPending_ marks relay connections that have not yet proven a password inside the
@@ -785,7 +787,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Password auth. The daemon is reachable from anything that can open a loopback
 	// connection, and a relay/tunnel extends that; an operator who sets a password expects it
 	// to be enforced.
-	if path := r.URL.Path; !ShouldBypassBearerAuth(r.Method, path) {
+	if path := r.URL.Path; path != "/ws" && !ShouldBypassBearerAuth(r.Method, path) {
 		// Enforcement is triggered by a password alone. The CLI credential is an alternative way to
 		// present that authority, not a second reason to demand one: treating its mere presence as
 		// "auth is on" would 401 the browser app on every password-less home, because only the
@@ -856,18 +858,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte("Not found"))
 }
 
-// offeredBearerProtocols lists the client's bearer subprotocols, for the handshake echo.
-func offeredBearerProtocols(r *http.Request) []string {
-	var out []string
-	for _, part := range strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ",") {
-		trimmed := strings.TrimSpace(part)
-		if strings.HasPrefix(trimmed, "byspace.bearer.") {
-			out = append(out, trimmed)
-		}
-	}
-	return out
-}
-
 func (s *Server) handleDirectWS(w http.ResponseWriter, r *http.Request) {
 	// DNS-rebinding guard, on the WebSocket upgrade only — the same place the node daemon
 	// applies it (websocket-server.ts). Applying it to every HTTP request breaks the app: the
@@ -879,11 +869,6 @@ func (s *Server) handleDirectWS(w http.ResponseWriter, r *http.Request) {
 	}
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		InsecureSkipVerify: true,
-		// A browser offers `byspace.bearer.<token>` as a subprotocol because it cannot set an
-		// Authorization header. The server has to echo the selected one back or the handshake
-		// fails on the client ("server sent no subprotocol"), which would make the app unable to
-		// reach a protected daemon while the CLI, which sends a header, still worked.
-		Subprotocols: offeredBearerProtocols(r),
 	})
 	if err != nil {
 		return
@@ -891,9 +876,6 @@ func (s *Server) handleDirectWS(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(64 * 1024 * 1024)
 
 	sink := &wsSink{ws: ws}
-	if token, ok := requestBearerToken(r); ok {
-		s.bindAgentCredential(sink, token)
-	}
 	s.serveSessionOnSink(r.Context(), sink, func(ctx context.Context) (e2ee.Frame, error) {
 		msgType, data, err := ws.Read(ctx)
 		if err != nil {
@@ -1094,16 +1076,14 @@ func (s *Server) serveRelayDataConn(ctx context.Context, relayWSURL, cid string)
 	adapter := &e2eeSinkAdapter{ctx: ctx, raw: rawSink, sess: e2eeSess}
 
 	// A relay connection is reachable by anyone who saw the pairing offer, which carries the
-	// serverId and public key but not the password. It starts with no permissions and the first
-	// thing it sends inside the encrypted channel must be the password. The HTTP bearer check
-	// never sees this socket: the daemon dials it itself. A host with no password does not
-	// serve relay sessions at all (see handleRelayPassword).
+	// serverId and public key but not the password. It starts with no permissions and proves its
+	// credential in the encrypted hello. A host with no password does not serve relay sessions.
 	s.relayAuthPending(adapter)
 
 	// greeted: false. A relay socket starts unhandshaked, which keeps it out of every broadcast
-	// until it proves the daemon password (handleRelayPassword flips it). A socket that
-	// only proved its e2ee challenge key is a tunnel peer: it exchanges tunnel frames point to
-	// point and must never receive session broadcasts it did not ask for.
+	// until its hello is admitted. A socket that only proved its e2ee challenge key is a tunnel
+	// peer: it exchanges tunnel frames point to point and must never receive session broadcasts
+	// it did not ask for.
 	s.serveSessionOnSinkGreeted(ctx, adapter, func(rctx context.Context) (e2ee.Frame, error) {
 		for {
 			msgType, data, err := ws.Read(rctx)
@@ -1173,6 +1153,8 @@ func (s *Server) serveSessionOnSinkGreeted(
 		// leave its grant behind for a future sink pointer to inherit.
 		delete(s.sinkPermissions, sink)
 		delete(s.sinkAgentIDs, sink)
+		delete(s.sinkAuthMethods, sink)
+		delete(s.sinkClients, sink)
 		s.mu.Unlock()
 		s.relayAuthForget(sink)
 		s.notePRStatusConnectionsChanged()
@@ -1368,26 +1350,16 @@ func (s *Server) handleTextFrame(ctx context.Context, sink frameSink, raw []byte
 	case "ping":
 		_ = sendJSON(ctx, sink, map[string]any{"type": "pong"})
 	case "hello":
-		// A relay connection proves its password before it is a client. Accepting the hello first
-		// would hand it server_info and a connection slot with no credentials at all.
-		if s.relayAuthIsPending(sink) {
-			slog.Info("relay socket sent hello before proving the password")
-			_ = sink.Close(wsCloseRelayAuthRequired, "Password required")
-			return
-		}
-		if envelope.ProtocolVersion != WSProtocolVersion {
-			_ = sink.Close(wsCloseIncompatibleProto, "Incompatible protocol version")
-			return
-		}
-		if strings.TrimSpace(envelope.ConnectionID) == "" {
-			_ = sink.Close(wsCloseInvalidHello, "Invalid hello")
-			return
-		}
-		s.mu.Lock()
-		s.connections[sink] = true
-		s.mu.Unlock()
-		_ = sendSessionMsg(ctx, sink, "status", s.buildServerInfoPayload())
+		s.handleHello(ctx, sink, raw)
 	case "session":
+		if !s.sinkAdmitted(sink) {
+			if s.relayAuthIsPending(sink) && s.relayPeerKeyOf(sink) == "" {
+				_ = sink.Close(wsCloseRelayAuthRequired, "Password required")
+			} else {
+				_ = sink.Close(wsCloseInvalidHello, "Invalid hello")
+			}
+			return
+		}
 		// Node dispatches a session message without awaiting the handler (`void
 		// this.dispatchSessionMessage(...)`), so one slow read never delays the frames queued
 		// behind it. Handling them inline here made a send_agent_message wait ~950ms behind an
@@ -1444,10 +1416,6 @@ func sessionMessageNeedsOrder(raw json.RawMessage) bool {
 	_ = json.Unmarshal(raw, &head)
 	switch head.Type {
 	case
-		// The password proof has to be handled before the next frame is read. Dispatched
-		// asynchronously, the hello that follows it saw an unproven socket and closed the
-		// connection with "Password required" — a relay connection that never finished opening.
-		"auth.password.submit.request",
 		// A preference change or revocation must not overtake registration.
 		"register_push_token", "push.unregister.request",
 		// Reserve workspace operations before reading the following Undo frame.
@@ -1464,23 +1432,6 @@ func sessionMessageNeedsOrder(raw json.RawMessage) bool {
 	return false
 }
 
-func (s *Server) buildServerInfoPayload() map[string]any {
-	hostname, _ := os.Hostname()
-	return map[string]any{
-		"status":           "server_info",
-		"serverId":         s.serverID,
-		"hostname":         hostname,
-		"version":          s.version,
-		"machineKind":      detectHostMachineKind(),
-		"webPushPublicKey": s.vapidKeys.PublicKey,
-		// Runtime-state gates only. App and daemon ship together,
-		// so every always-on capability is unconditional — no version gates.
-		"features": map[string]any{
-			"webPush": s.vapidKeys.PublicKey != "",
-		},
-	}
-}
-
 func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var base struct {
 		Type      string `json:"type"`
@@ -1493,21 +1444,6 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	handleStart := time.Now()
 	defer func() { s.metrics.recordLatency(base.Type, time.Since(handleStart)) }()
 
-	// A relay connection owes its password before anything else. The proof travels inside the
-	// encrypted channel, so the relay that forwarded the socket never sees it. Until it lands, the
-	// connection holds no permissions and every other request is refused.
-	if s.relayAuthIsPending(sink) {
-		// Anything but the password proof closes the socket. The proof itself falls through to its
-		// case below; routing it here keeps the message a real route the parity audit can see.
-		if base.Type != "auth.password.submit.request" {
-			// Say what arrived. A relay socket that closes before proving the password looks
-			// identical from the client — "Server disconnected" — whatever the request was.
-			slog.Info("relay socket closed before proving the password", "request", base.Type)
-			_ = sink.Close(wsCloseRelayAuthRequired, "Password required")
-			return
-		}
-	}
-
 	// Every request is authorized before it is dispatched. The table says which semantic
 	// permission each operation needs; a connection that authenticated with a password but was
 	// granted no permissions must not be able to drive agents or edit files just because it
@@ -1517,7 +1453,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	// creates them. Running it through the table rejected it on a pending relay socket, so the
 	// proof was answered "Permission denied", the socket stayed unproven, and the hello that
 	// followed closed it — a client saw a relay connection that never finished connecting.
-	if base.Type != "auth.password.submit.request" && !s.authorizationForSink(sink).AllowsInbound(base.Type) {
+	if !s.authorizationForSink(sink).AllowsInbound(base.Type) {
 		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
 			"status":    "error",
 			"error":     "Permission denied for " + base.Type,
@@ -1527,14 +1463,6 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	}
 
 	switch base.Type {
-	case "auth.password.submit.request":
-		// Only a relay connection reaches this with anything to do. A direct connection already
-		// authenticated at the HTTP layer, so the message is a no-op there.
-		if s.relayAuthIsPending(sink) {
-			s.handleRelayPassword(ctx, sink, raw)
-		}
-		return
-
 	case "ping":
 		var ping struct {
 			RequestID        string `json:"requestId"`

@@ -64,7 +64,8 @@ export interface SetupGuideModalProps {
 export function SetupGuideModal({ visible, onClose, onSaved }: SetupGuideModalProps) {
   const { t } = useTranslation();
   const daemons = useHosts();
-  const { upsertConnectionFromOfferUrl: upsertDaemonFromOfferUrl } = useHostMutations();
+  const { upsertConnectionFromOfferUrl: upsertDaemonFromOfferUrl, confirmHostLink } =
+    useHostMutations();
 
   const [relayEndpoint, setRelayEndpoint] = useState("");
   // The daemon password. Relay is the path that needs one (loopback and SSH do not), and the
@@ -75,6 +76,7 @@ export function SetupGuideModal({ visible, onClose, onSaved }: SetupGuideModalPr
   const offerUrlRef = useRef("");
   const inputRef = useRef<HTMLInputElement>(null);
   const relayInputRef = useRef<HTMLInputElement>(null);
+  const approvedOfferKeyRef = useRef<string | null>(null);
 
   // Web-only API: read inside component scope, never at module scope.
   const webOrigin =
@@ -147,9 +149,16 @@ export function SetupGuideModal({ visible, onClose, onSaved }: SetupGuideModalPr
       setIsSaving(true);
       setErrorMessage("");
       const password = daemonPassword.trim();
+      const offer = parsed.offer;
+      const offerKey = `${offer.serverId}|${offer.daemonPublicKeyB64}|${offer.relay.endpoint}|${offer.relay.useTls ?? false}`;
+      if (approvedOfferKeyRef.current !== offerKey) {
+        const confirmed = await confirmHostLink(offer);
+        if (!confirmed) return;
+        approvedOfferKeyRef.current = offerKey;
+      }
       const { profile, hostname, isNewHost } = await pairWithOfferUrl({
         rawUrl: raw,
-        offer: parsed.offer,
+        offer,
         knownServerIds: daemons.map((daemon) => daemon.serverId),
         upsert: upsertDaemonFromOfferUrl,
         ...(password ? { daemonPassword: password } : {}),
@@ -164,6 +173,7 @@ export function SetupGuideModal({ visible, onClose, onSaved }: SetupGuideModalPr
       setIsSaving(false);
     }
   }, [
+    confirmHostLink,
     daemonPassword,
     daemons,
     handleClose,

@@ -51,24 +51,6 @@ func ExtractHTTPBearerToken(header string) (string, bool) {
 	return fields[1], true
 }
 
-// ExtractWSBearerToken reads the `byspace.bearer.<token>` subprotocol.
-//
-// Browsers cannot set an Authorization header on a WebSocket, so the token travels as a
-// subprotocol instead. The token may itself contain dots, so everything after the prefix is
-// the token.
-func ExtractWSBearerToken(protocols []string) (string, bool) {
-	for _, protocol := range protocols {
-		for _, part := range strings.Split(protocol, ",") {
-			trimmed := strings.TrimSpace(part)
-			segments := strings.Split(trimmed, ".")
-			if len(segments) >= 3 && segments[0] == "byspace" && segments[1] == "bearer" {
-				return strings.Join(segments[2:], "."), true
-			}
-		}
-	}
-	return "", false
-}
-
 // HashDaemonPassword produces the stored bcrypt hash.
 func HashDaemonPassword(password string) (string, error) {
 	return store.HashDaemonPassword(password)
@@ -161,10 +143,7 @@ func (s *Server) cliCredentialAccepted(homeDir, presented string) bool {
 
 // authorizedByDaemonCredential checks a bearer against both the password and the CLI credential.
 func requestBearerToken(r *http.Request) (string, bool) {
-	if token, ok := ExtractHTTPBearerToken(r.Header.Get("Authorization")); ok {
-		return token, true
-	}
-	return ExtractWSBearerToken(strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ","))
+	return ExtractHTTPBearerToken(r.Header.Get("Authorization"))
 }
 
 func (s *Server) authorizedByDaemonCredential(homeDir, presented string) bool {

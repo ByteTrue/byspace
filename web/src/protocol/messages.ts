@@ -1,5 +1,17 @@
 import { z } from "zod";
 import { NotificationPreferencesSchema } from "./notification-preferences.js";
+import {
+  HelloRejectedActionSchema,
+  parseHelloRejectedAction,
+  type HelloRejectedAction,
+  type HelloRejectedOpenUrlAction,
+} from "./hello-rejected-action.js";
+export {
+  HelloRejectedActionSchema,
+  parseHelloRejectedAction,
+  type HelloRejectedAction,
+  type HelloRejectedOpenUrlAction,
+};
 import { TerminalActivitySchema } from "./terminal-activity.js";
 import { AGENT_LIFECYCLE_STATUSES } from "./agent-lifecycle.js";
 import { MAX_EXPLICIT_AGENT_TITLE_CHARS } from "./agent-title-limits.js";
@@ -1567,15 +1579,6 @@ export const TunnelEntrySchema = z.object({
   state: z.enum(["connecting", "connected", "disconnected", "error"]),
   disabled: z.boolean().optional(),
   lastError: z.string().nullable().optional(),
-});
-
-// Relay auth: a connection that arrived through the relay proves the daemon password inside the
-// encrypted channel, before it sends hello. The relay forwards the socket but never sees this,
-// because it is ciphertext by then. A daemon with no password set rejects the connection.
-export const RelayPasswordSubmitRequestSchema = z.object({
-  type: z.literal("auth.password.submit.request"),
-  requestId: z.string(),
-  password: z.string(),
 });
 
 export const TunnelListRequestSchema = z.object({
@@ -3163,7 +3166,6 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   DaemonGetStatusRequestSchema,
   DaemonGetPairingOfferRequestSchema,
   DaemonConfigReloadRequestSchema,
-  RelayPasswordSubmitRequestSchema,
   TunnelListRequestSchema,
   TunnelOpenRequestSchema,
   TunnelCloseRequestSchema,
@@ -3345,6 +3347,9 @@ export const ServerInfoStatusPayloadSchema = z
     // VAPID application server public key (base64url, uncompressed P-256 point).
     // Only meaningful when features.webPush is true.
     webPushPublicKey: z.string().trim().min(1).optional(),
+    protocolVersion: z.number().int().optional(),
+    permissions: z.array(DaemonPermissionSchema).optional(),
+    localCredentialAuth: z.boolean().optional(),
     // Runtime-state gates only — not version gates. App and daemon
     // ship together, so every always-on capability is unconditional.
     features: z
@@ -4537,14 +4542,6 @@ export const DaemonGetStatusResponseSchema = z.object({
       ),
     })
     .passthrough(),
-});
-
-export const RelayPasswordSubmitResponseSchema = z.object({
-  type: z.literal("auth.password.submit.response"),
-  payload: z.object({
-    requestId: z.string(),
-    ok: z.boolean(),
-  }),
 });
 
 export const TunnelListResponseSchema = z.object({
@@ -6145,7 +6142,6 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   DaemonGetStatusResponseSchema,
   DaemonGetPairingOfferResponseSchema,
   DaemonConfigReloadResponseSchema,
-  RelayPasswordSubmitResponseSchema,
   TunnelListResponseSchema,
   TunnelOpenResponseSchema,
   TunnelCloseResponseSchema,
@@ -6560,8 +6556,6 @@ export type WorkspaceGithubSearchRepositoriesRequest = z.infer<
 export type ProjectGithubCloneRequest = z.infer<typeof ProjectGithubCloneRequestSchema>;
 export type ProjectGithubCloneProtocol = z.infer<typeof ProjectGithubCloneProtocolSchema>;
 export type TunnelEntry = z.infer<typeof TunnelEntrySchema>;
-export type RelayPasswordSubmitRequest = z.infer<typeof RelayPasswordSubmitRequestSchema>;
-export type RelayPasswordSubmitResponse = z.infer<typeof RelayPasswordSubmitResponseSchema>;
 export type TunnelListRequest = z.infer<typeof TunnelListRequestSchema>;
 export type TunnelOpenRequest = z.infer<typeof TunnelOpenRequestSchema>;
 export type TunnelCloseRequest = z.infer<typeof TunnelCloseRequestSchema>;
@@ -6677,12 +6671,80 @@ export const WSPongMessageSchema = z.object({
   type: z.literal("pong"),
 });
 
+export const WSClientTypeSchema = z.enum(["mobile", "browser", "cli", "mcp"]);
+export type WSClientType = z.infer<typeof WSClientTypeSchema>;
+
+export const HelloClientInfoSchema = z.object({
+  name: z.string().max(128).optional(),
+  platform: z.enum(["macos", "linux", "windows", "ios", "android", "web", "unknown"]).optional(),
+  appKind: z.string().max(32).optional(),
+  osName: z.string().max(48).optional(),
+  osVersion: z.string().max(48).optional(),
+  deviceModel: z.string().max(96).optional(),
+  browserName: z.string().max(48).optional(),
+});
+export type HelloClientInfo = z.infer<typeof HelloClientInfoSchema>;
+
+export const HelloAuthSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("password"), password: z.string() }),
+  z.object({ kind: z.literal("localCredential"), token: z.string() }),
+]);
+export type HelloAuth = z.infer<typeof HelloAuthSchema>;
+
 export const WSHelloMessageSchema = z.object({
   type: z.literal("hello"),
-  connectionId: z.string().min(1),
+  clientId: z.string().min(1),
+  clientType: WSClientTypeSchema.optional().default("browser"),
   protocolVersion: z.number().int(),
   appVersion: z.string().optional(),
+  auth: HelloAuthSchema.optional(),
+  device: z
+    .object({
+      alg: z.literal("ed25519"),
+      publicKeyB64: z.string(),
+      label: z.string().max(128).optional(),
+    })
+    .optional(),
+  invite: z.string().min(1).max(256).optional(),
+  clientInfo: HelloClientInfoSchema.optional(),
+  capabilities: z.record(z.string(), z.unknown()).optional(),
 });
+
+export const WSHelloChallengeMessageSchema = z.object({
+  type: z.literal("hello.challenge"),
+  nonce: z.string(),
+  daemonPublicKeyB64: z.string(),
+  serverId: z.string().optional(),
+});
+export type WSHelloChallengeMessage = z.infer<typeof WSHelloChallengeMessageSchema>;
+
+export const WSHelloProofMessageSchema = z.object({
+  type: z.literal("hello.proof"),
+  alg: z.literal("ed25519"),
+  signatureB64: z.string(),
+});
+export type WSHelloProofMessage = z.infer<typeof WSHelloProofMessageSchema>;
+
+export const KNOWN_HELLO_REJECTED_REASONS = [
+  "password_required",
+  "incorrect_password",
+  "incompatible_protocol",
+  "auth_required",
+  "invalid_credential",
+  "invalid_invite",
+  "invite_expired",
+  "account_revoked",
+] as const;
+export type KnownHelloRejectedReason = (typeof KNOWN_HELLO_REJECTED_REASONS)[number];
+
+export const WSHelloRejectedMessageSchema = z.object({
+  type: z.literal("hello.rejected"),
+  reason: z.string().min(1),
+  accepts: z.array(z.string().min(1)).optional(),
+  message: z.string().optional(),
+  action: HelloRejectedActionSchema.optional(),
+});
+export type WSHelloRejectedMessage = z.infer<typeof WSHelloRejectedMessageSchema>;
 
 // Wrapped session message
 export const WSSessionInboundSchema = z.object({
@@ -6704,6 +6766,8 @@ export const WSInboundMessageSchema = z.discriminatedUnion("type", [
 
 export const WSOutboundMessageSchema = z.discriminatedUnion("type", [
   WSPongMessageSchema,
+  WSHelloChallengeMessageSchema,
+  WSHelloRejectedMessageSchema,
   WSSessionOutboundSchema,
 ]);
 

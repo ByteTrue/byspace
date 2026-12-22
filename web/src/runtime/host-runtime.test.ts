@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { bindHostRuntimeAppState } from "@/navigation/host-runtime-bootstrap";
-import type {
-  DaemonConnection,
-  ConnectionState,
-  FetchAgentsEntry,
-  FetchAgentsOptions,
+import {
+  DaemonHelloRejectedError,
+  type DaemonConnection,
+  type ConnectionState,
+  type FetchAgentsEntry,
+  type FetchAgentsOptions,
 } from "@/daemon/daemon-connection";
 import type { ConnectionOffer } from "@/protocol/connection-offer";
 import type { SessionOutboundMessage } from "@/protocol/messages";
@@ -3709,9 +3710,9 @@ describe("HostRuntimeStore", () => {
         type: "directTcp",
         endpoint: "example.byspace.test:7443",
         useTls: true,
-        password: "shared-secret",
       },
     ]);
+    expect(host?.password).toBe("shared-secret");
 
     store.syncHosts([]);
   });
@@ -4107,6 +4108,73 @@ describe("HostRuntimeStore initial connection hint bootstrap", () => {
 
     expect(seenProbes).not.toContainEqual(expect.objectContaining({ endpoint: "metro-host:8081" }));
     expect(store.getHosts()).toHaveLength(0);
+  });
+});
+
+describe("Host-level password and hello refusal", () => {
+  it("records a hello rejection and connects after submitting the host password", async () => {
+    const host = makeHost({
+      serverId: "srv_password",
+      connections: [
+        {
+          id: "direct:lan:6767",
+          type: "directTcp",
+          endpoint: "lan:6767",
+        },
+      ],
+    });
+    const storage = createMemoryHostRuntimeStorage({
+      "@byspace:daemon-registry": JSON.stringify([host]),
+      "@byspace:e2e": "1",
+    });
+    const passwordsSeen: Array<string | undefined> = [];
+    const store = new HostRuntimeStore({
+      storage,
+      deps: {
+        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        connectToDaemon: async ({ host: hostProfile }) => {
+          passwordsSeen.push(hostProfile.password);
+          if (hostProfile.password !== "correct") {
+            throw new DaemonHelloRejectedError(
+              hostProfile.password
+                ? { reason: "incorrect_password", accepts: ["password"] }
+                : { reason: "password_required", accepts: ["password"] },
+            );
+          }
+          return {
+            connection: makeConnectedProbeConnection(5) as unknown as DaemonConnection,
+            serverId: hostProfile.serverId,
+            hostname: hostProfile.label ?? null,
+          };
+        },
+        getConnectionId: async () => "cid_password_test",
+      },
+    });
+    await store.boot();
+
+    await vi.waitFor(() =>
+      expect(store.getSnapshot(host.serverId)?.helloRejection).toMatchObject({
+        reason: "password_required",
+      }),
+    );
+
+    const wrong = await store.submitHostPassword(host.serverId, "wrong");
+    expect(wrong).toMatchObject({
+      status: "rejected",
+      rejection: { reason: "incorrect_password" },
+    });
+
+    const right = await store.submitHostPassword(host.serverId, "correct");
+    expect(right).toEqual({ status: "online" });
+    expect(store.getHosts().find((entry) => entry.serverId === host.serverId)?.password).toBe(
+      "correct",
+    );
+    expect(passwordsSeen.at(-1)).toBe("correct");
+    const persisted = JSON.parse(
+      (await storage.getItem("@byspace:daemon-registry")) ?? "[]",
+    ) as HostProfile[];
+    expect(persisted[0]?.password).toBe("correct");
+    store.syncHosts([]);
   });
 });
 

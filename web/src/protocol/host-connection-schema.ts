@@ -5,7 +5,6 @@ export const DirectTcpHostConnectionSchema = z.object({
   type: z.literal("directTcp"),
   endpoint: z.string(),
   useTls: z.boolean().optional().default(false),
-  password: z.string().optional(),
 });
 
 export type DirectTcpHostConnection = z.input<typeof DirectTcpHostConnectionSchema>;

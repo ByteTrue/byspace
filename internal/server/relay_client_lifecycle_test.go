@@ -286,23 +286,14 @@ func (c *relayTestClient) nextSession(ctx context.Context, typeName string) (rel
 
 func (c *relayTestClient) hello(t *testing.T, ctx context.Context, clientID string) {
 	t.Helper()
-	// A relay connection proves the daemon password inside the channel before hello. These tests
-	// give the daemon a hash that matches no password, so the proof is the empty string and the
-	// daemon closes the socket — unless the test set a real password, which it then sends here.
-	if err := c.send(ctx, map[string]any{
-		"type": "session",
-		"message": map[string]any{
-			"type": "auth.password.submit.request", "requestId": "req_pw", "password": c.password,
-		},
-	}, false); err != nil {
-		t.Fatal(err)
+	// A relay connection proves the daemon password in the encrypted hello.
+	hello := map[string]any{
+		"type": "hello", "clientId": clientID, "clientType": "browser", "protocolVersion": WSProtocolVersion,
 	}
-	if _, err := c.nextSession(ctx, "auth.password.submit.response"); err != nil {
-		t.Fatal(err)
+	if c.password != "" {
+		hello["auth"] = map[string]any{"kind": "password", "password": c.password}
 	}
-	if err := c.send(ctx, map[string]any{
-		"type": "hello", "connectionId": clientID, "protocolVersion": WSProtocolVersion,
-	}, false); err != nil {
+	if err := c.send(ctx, hello, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.nextSession(ctx, "status"); err != nil {
@@ -392,18 +383,13 @@ func newLocalTestClient(t *testing.T, ctx context.Context, srv *Server) *websock
 	t.Helper()
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
-	// The daemon carries a password here, so the HTTP layer demands authority on every
-	// request. A browser cannot set an Authorization header on a WebSocket, so the same token
-	// travels as a subprotocol — the path the app itself uses.
-	dialOptions := &websocket.DialOptions{
-		Subprotocols: []string{"byspace.bearer." + EnsureCLICredential(srv.HomeDir())},
-	}
-	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", dialOptions)
+	credential := EnsureCLICredential(srv.HomeDir())
+	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ws.CloseNow() })
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"local","protocolVersion":1}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"local","clientType":"cli","protocolVersion":1,"auth":{"kind":"localCredential","token":"`+credential+`"}}`)); err != nil {
 		t.Fatal(err)
 	}
 	_ = readUntilSessionType(t, ctx, ws, "status", "server_info")

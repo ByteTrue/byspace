@@ -163,18 +163,22 @@ func (c *daemonConnection) dial(ctx context.Context) (*websocket.Conn, error) {
 		}
 	}
 	options := &websocket.DialOptions{HTTPClient: &http.Client{Transport: transport}}
-	if credential := server.LoadCLICredential(c.homeDir); credential != "" {
-		options.HTTPHeader = http.Header{"Authorization": []string{"Bearer " + credential}}
-		// The daemon also accepts the bearer as a subprotocol for proxies that strip Authorization.
-		options.Subprotocols = []string{"byspace.bearer." + credential}
-	}
 	ws, _, err := websocket.Dial(ctx, wsURL, options)
 	if err != nil {
 		return nil, err
 	}
 	ws.SetReadLimit(trayReadLimit)
-	hello := `{"type":"hello","connectionId":"byspace_tray","protocolVersion":1}`
-	if err := ws.Write(ctx, websocket.MessageText, []byte(hello)); err != nil {
+	helloPayload := map[string]any{
+		"type":            "hello",
+		"clientId":        "byspace_tray",
+		"clientType":      "cli",
+		"protocolVersion": 1,
+	}
+	if credential := server.LoadCLICredential(c.homeDir); credential != "" {
+		helloPayload["auth"] = map[string]any{"kind": "localCredential", "token": credential}
+	}
+	hello, _ := json.Marshal(helloPayload)
+	if err := ws.Write(ctx, websocket.MessageText, hello); err != nil {
 		ws.CloseNow()
 		return nil, err
 	}

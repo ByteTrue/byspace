@@ -52,7 +52,7 @@ export function resolveTunnelPeerTarget(host: HostProfile): TunnelPeerTarget | n
       serverId: host.serverId,
       label: host.label,
       url: buildDaemonWebSocketUrl(direct.endpoint, { useTls: direct.useTls ?? false }),
-      ...(direct.password ? { password: direct.password } : {}),
+      ...(host.password ? { password: host.password } : {}),
       viaRelay: false,
     };
   }

@@ -107,16 +107,18 @@ func readEncrypted(t *testing.T, conn *websocket.Conn, shared e2ee.SharedKey) st
 	return string(plain)
 }
 
-func passwordFrame(password string) string {
-	b, _ := json.Marshal(map[string]any{
-		"type": "session",
-		"message": map[string]any{
-			"type":      "auth.password.submit.request",
-			"requestId": "req_pw",
-			"password":  password,
-		},
-	})
-	return string(b)
+func helloFrameWithPassword(clientID, password string) string {
+	hello := map[string]any{
+		"type":            "hello",
+		"clientId":        clientID,
+		"clientType":      "browser",
+		"protocolVersion": WSProtocolVersion,
+	}
+	if password != "" {
+		hello["auth"] = map[string]any{"kind": "password", "password": password}
+	}
+	raw, _ := json.Marshal(hello)
+	return string(raw)
 }
 
 // A host with no daemon password refuses relay sessions: the relay is reachable by anyone who
@@ -127,9 +129,9 @@ func TestRelayConnectionRefusedWhenNoPasswordSet(t *testing.T) {
 	conn, shared, cleanup := relaySession(t, srv)
 	defer cleanup()
 
-	writeEncrypted(t, conn, shared, passwordFrame(""))
+	writeEncrypted(t, conn, shared, helloFrameWithPassword("remote", ""))
 	reply := readEncrypted(t, conn, shared)
-	if !strings.Contains(reply, `"ok":false`) || !strings.Contains(reply, "no daemon password") {
+	if !strings.Contains(reply, `"type":"hello.rejected"`) || !strings.Contains(reply, `"reason":"password_required"`) {
 		t.Fatalf("refusal did not explain itself: %s", reply)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -155,9 +157,9 @@ func TestRelayConnectionRefusedOnWrongPassword(t *testing.T) {
 	conn, shared, cleanup := relaySession(t, srv)
 	defer cleanup()
 
-	writeEncrypted(t, conn, shared, passwordFrame("wrong"))
+	writeEncrypted(t, conn, shared, helloFrameWithPassword("remote", "wrong"))
 	reply := readEncrypted(t, conn, shared)
-	if !strings.Contains(reply, `"ok":false`) || !strings.Contains(reply, "Wrong daemon password") {
+	if !strings.Contains(reply, `"type":"hello.rejected"`) || !strings.Contains(reply, `"reason":"incorrect_password"`) {
 		t.Fatalf("refusal did not explain itself: %s", reply)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -174,32 +176,29 @@ func TestRelayConnectionAcceptsPasswordInsideChannel(t *testing.T) {
 	conn, shared, cleanup := relaySession(t, srv)
 	defer cleanup()
 
-	writeEncrypted(t, conn, shared, passwordFrame("correct"))
-	reply := readEncrypted(t, conn, shared)
-	if !strings.Contains(reply, `"auth.password.submit.response"`) || !strings.Contains(reply, `"ok":true`) {
-		t.Fatalf("password was not accepted: %s", reply)
-	}
-
-	writeEncrypted(t, conn, shared, `{"type":"hello","connectionId":"remote","protocolVersion":1}`)
+	writeEncrypted(t, conn, shared, helloFrameWithPassword("remote", "correct"))
 	info := readEncrypted(t, conn, shared)
 	if !strings.Contains(info, `"status":"server_info"`) || !strings.Contains(info, srv.ServerID()) {
 		t.Fatalf("no server_info after authentication: %s", info)
 	}
 }
 
-// Saying hello before the password is refused: the password is not optional.
-func TestRelayConnectionRefusesHelloBeforePassword(t *testing.T) {
+// A hello without the password is refused with a structured reason: the password is not optional.
+func TestRelayConnectionRefusesHelloWithoutPassword(t *testing.T) {
 	srv := newTestServer(t, t.TempDir())
 	setDaemonPassword(t, srv, "correct")
 	conn, shared, cleanup := relaySession(t, srv)
 	defer cleanup()
 
-	writeEncrypted(t, conn, shared, `{"type":"hello","connectionId":"remote","protocolVersion":1}`)
+	writeEncrypted(t, conn, shared, helloFrameWithPassword("remote", ""))
+	reply := readEncrypted(t, conn, shared)
+	if !strings.Contains(reply, `"type":"hello.rejected"`) || !strings.Contains(reply, `"reason":"password_required"`) {
+		t.Fatalf("expected password_required rejection, got: %s", reply)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_, _, err := conn.Read(ctx)
-	if err == nil {
-		t.Fatal("daemon accepted a hello before the password")
+	if _, _, err := conn.Read(ctx); err == nil {
+		t.Fatal("daemon accepted a hello without the password")
 	}
 }
 
@@ -240,41 +239,31 @@ func TestRelayConnectionCannotSpawnTerminalWithoutPassword(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	// The same socket, once it proves the password, is the operator and may drive a terminal.
-	writeEncrypted(t, conn, shared, passwordFrame("correct"))
-	if reply := readEncrypted(t, conn, shared); !strings.Contains(reply, `"ok":true`) {
+	// The same socket, once its hello proves the password, is the operator and may drive a terminal.
+	writeEncrypted(t, conn, shared, helloFrameWithPassword("remote", "correct"))
+	if reply := readEncrypted(t, conn, shared); !strings.Contains(reply, `"status":"server_info"`) {
 		t.Fatalf("password was not accepted: %s", reply)
 	}
 	writeEncryptedBinary(t, conn, shared, terminal.EncodeFrame(terminal.OpcodeInput, 7, []byte("id\n")))
 	waitForTerminalSlot(t, srv, 7)
 }
 
-// A client sends its password proof and its hello back to back, without waiting for the reply.
-// The proof used to be dispatched asynchronously, so the hello behind it was handled on the read
-// loop while the socket still looked unproven and closed it with "Password required". Every relay
-// connection from the app hit that, and it surfaced as a pairing flow that timed out.
-func TestRelayConnectionAcceptsHelloBatchedAfterPassword(t *testing.T) {
+// A hello with an incompatible protocol version is refused with a structured reason and close.
+func TestRelayConnectionRejectsIncompatibleProtocol(t *testing.T) {
 	srv := newTestServer(t, t.TempDir())
 	setDaemonPassword(t, srv, "correct")
 	conn, shared, cleanup := relaySession(t, srv)
 	defer cleanup()
 
-	hello, _ := json.Marshal(map[string]any{
-		"type":            "hello",
-		"connectionId":    "batched",
-		"protocolVersion": WSProtocolVersion,
-	})
-	writeEncrypted(t, conn, shared, passwordFrame("correct"))
-	writeEncrypted(t, conn, shared, string(hello))
-
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		reply := readEncrypted(t, conn, shared)
-		if strings.Contains(reply, "server_info") || strings.Contains(reply, "serverId") {
-			return
-		}
+	hello := map[string]any{
+		"type": "hello", "clientId": "old", "clientType": "browser", "protocolVersion": 99,
+		"auth": map[string]any{"kind": "password", "password": "correct"},
 	}
-	t.Fatal("hello sent right after the password proof never produced server_info")
+	writeEncrypted(t, conn, shared, mustJSON(t, hello))
+	reply := readEncrypted(t, conn, shared)
+	if !strings.Contains(reply, `"type":"hello.rejected"`) || !strings.Contains(reply, `"reason":"incompatible_protocol"`) {
+		t.Fatalf("expected incompatible_protocol rejection, got: %s", reply)
+	}
 }
 
 // waitForTerminalSlot polls until the slot exists; the frame is handled on the read loop's
@@ -308,12 +297,12 @@ func TestRelayConnectionReceivesNoBroadcastBeforePassword(t *testing.T) {
 		t.Fatal("a relay socket that proved no password is in the broadcast set")
 	}
 
-	writeEncrypted(t, conn, shared, passwordFrame("correct"))
-	if reply := readEncrypted(t, conn, shared); !strings.Contains(reply, `"ok":true`) {
+	writeEncrypted(t, conn, shared, helloFrameWithPassword("remote", "correct"))
+	if reply := readEncrypted(t, conn, shared); !strings.Contains(reply, `"status":"server_info"`) {
 		t.Fatalf("password was not accepted: %s", reply)
 	}
 
-	// The password flips the same socket into the broadcast set.
+	// The authenticated hello flips the same socket into the broadcast set.
 	if soleClientUnhandshaked(t, srv) {
 		t.Fatal("an authenticated relay socket is still outside the broadcast set")
 	}
@@ -372,9 +361,9 @@ func TestRelayIdleSocketExpiresButProvenPeerDoesNot(t *testing.T) {
 		t.Fatal("an idle relay socket outlived the hello deadline")
 	}
 
-	// The peer socket still answers: only a live socket can accept the password and reply.
-	writeEncrypted(t, peer, peerShared, passwordFrame("correct"))
-	if reply := readEncrypted(t, peer, peerShared); !strings.Contains(reply, `"ok":true`) {
+	// The peer socket still answers: only a live socket can admit a hello and reply.
+	writeEncrypted(t, peer, peerShared, helloFrameWithPassword("peer", "correct"))
+	if reply := readEncrypted(t, peer, peerShared); !strings.Contains(reply, `"status":"server_info"`) {
 		t.Fatalf("the proven peer was closed by the hello deadline: %s", reply)
 	}
 }
@@ -397,9 +386,9 @@ func TestRelayTunnelPeerSurvivesHelloDeadlineWithoutTraffic(t *testing.T) {
 
 	time.Sleep(wsHelloTimeout + 2*time.Second)
 
-	// Only a live socket can take the password and reply.
-	writeEncrypted(t, peer, peerShared, passwordFrame("correct"))
-	if reply := readEncrypted(t, peer, peerShared); !strings.Contains(reply, `"ok":true`) {
+	// Only a live socket can admit a hello and reply.
+	writeEncrypted(t, peer, peerShared, helloFrameWithPassword("peer", "correct"))
+	if reply := readEncrypted(t, peer, peerShared); !strings.Contains(reply, `"status":"server_info"`) {
 		t.Fatalf("an idle tunnel peer was closed by the hello deadline: %s", reply)
 	}
 }

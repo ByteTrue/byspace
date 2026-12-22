@@ -1,6 +1,8 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { HostRuntimeBootstrapProvider } from "@/app/_layout";
+import { HostRefusalSheetHost } from "@/hosts/host-refusal-sheet";
+import { HostConfirmationSheetHost } from "@/hosts/host-confirmation-sheet";
 import { AppearanceProvider } from "@/appearance/provider";
 import { SidebarCalloutProvider } from "@/sidebar/sidebar-callout-context";
 import { ToastProvider } from "@/contexts/toast-context";
@@ -73,6 +75,8 @@ export function Root() {
       <RuntimeProviders>
         <TooltipProvider delayDuration={HOVER_OPEN_DELAY_MS} skipDelayDuration={0}>
           <AppChrome />
+          <HostRefusalSheetHost />
+          <HostConfirmationSheetHost />
           <DownloadToast />
           <ConfirmDialogHost />
           <KeyboardShortcutsDialog />

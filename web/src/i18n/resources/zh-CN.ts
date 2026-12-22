@@ -1617,7 +1617,91 @@ export const zhCN: TranslationResources = {
       hostDisconnected: "Host 未连接",
     },
   },
+  devices: {
+    password: {
+      show: "显示密码",
+      hide: "隐藏密码",
+    },
+  },
+  hostRefusal: {
+    passwordRequired: {
+      title: "需要密码",
+      description: "输入此主机的密码以连接。",
+    },
+    incorrectPassword: {
+      title: "密码错误",
+      description: "已保存的密码被此主机拒绝。",
+    },
+    updateRequired: {
+      title: "更新 BySpace 以连接",
+      incompatibleDescription: "此主机需要更新版本的 BySpace。",
+    },
+    inviteRequired: {
+      title: "需要邀请",
+      description: "{{hostName}} 仅接受受邀账户。请向所有者索取邀请。",
+    },
+    accessRevoked: {
+      title: "访问已撤销",
+      description: "所有者已移除你对此主机的访问权限。请向其索取新的邀请。",
+    },
+    deviceNotRecognized: {
+      title: "无法识别此设备",
+      description: "{{hostName}} 无法识别此设备。请向所有者索取新的邀请。",
+    },
+    inviteExpired: {
+      title: "邀请已过期",
+      description: "此邀请已失效。请向所有者索取新的邀请。",
+    },
+    invalidInvite: {
+      title: "邀请链接无效",
+      description: "此邀请链接无法使用。请向所有者索取新的邀请。",
+    },
+    refusedByHost: {
+      title: "连接被 {{hostName}} 拒绝",
+      description: "请检查此主机的设置并重试。",
+    },
+    messageFromHost: "来自 {{hostName}} 的消息：“{{message}}”",
+    shortStatus: {
+      passwordRequired: "需要密码",
+      updateRequired: "需要更新",
+      inviteRequired: "需要邀请",
+      accessRevoked: "访问已撤销",
+      refused: "已拒绝",
+    },
+    actions: {
+      enterPassword: "输入密码",
+    },
+    passwordSheet: {
+      title: "{{hostName}} 的密码",
+      label: "密码",
+      placeholder: "输入主机密码",
+      connect: "连接",
+      connecting: "正在连接...",
+      requiredError: "请输入密码以继续。",
+      incorrectError: "密码错误，请重试。",
+    },
+  },
   pairing: {
+    hostConfirmation: {
+      title: "连接到此主机？",
+      description: "此主机将能在此应用中运行代码，并访问你其他已连接的主机。仅在你认识它时才连接。",
+      descriptionChanged:
+        "此链接会改变你连接此主机的方式。该主机将能在此应用中运行代码，并访问你其他已连接的主机。仅在你认识它时才连接。",
+      hostLabel: "主机",
+      fingerprintLabel: "密钥指纹",
+      relayLabel: "中继",
+      connect: "连接",
+      savedHostLabel: "已保存的主机",
+      keyChanged: {
+        title: "主机身份已更改",
+        description:
+          "此链接使用与“{{label}}”相同的主机 ID，但加密密钥不同。如果你在那台机器上重置了 BySpace，或有人试图冒充你的主机，就会出现这种情况。",
+        passwordNote: "替换身份会清除此主机已保存的密码。仅当你亲自重置了此主机时才继续。",
+        savedKeyLabel: "已保存的密钥",
+        newKeyLabel: "新密钥",
+        replace: "替换主机身份",
+      },
+    },
     hostPassword: {
       title: "{{host}} 的密码",
       label: "主机密码",

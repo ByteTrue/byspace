@@ -2,15 +2,7 @@
 // Converted from the Expo file by archive/expo-app:web/scripts/port/host-page.py; edit it directly.
 import { ChevronRight, Globe, GripVertical, Monitor, RotateCw } from "lucide-react";
 import type { TFunction } from "i18next";
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ChangeEvent,
-  type KeyboardEvent,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AgentProfilesPage } from "@/agent-profiles";
 import { AgentSkillsSection } from "@/agent-skills";
@@ -24,7 +16,6 @@ import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-s
 import { SortableList, type SortableItemProps } from "@/widgets/sortable-list";
 import { SettingsTextArea } from "@/widgets/settings-textarea";
 import { Button } from "@/ui/button";
-import { Input } from "@/ui/input";
 import { Badge } from "@/ui/badge";
 import { Switch } from "@/ui/switch";
 import { DefaultShellSection } from "@/settings/default-shell-section";
@@ -33,6 +24,7 @@ import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { NetworkSection } from "@/settings/network-section";
 import { DaemonUpdateCard } from "@/settings/daemon-update-card";
 import { DaemonConfigGate } from "@/settings/daemon-config-gate";
+import { resolveHostRefusal } from "@/hosts/host-refusal";
 import { DaemonLifecycleSection } from "@/settings/daemon-lifecycle-section";
 import { MetadataGenerationPage } from "@/settings/metadata-generation-page";
 import {
@@ -42,6 +34,7 @@ import {
 import {
   getHostRuntimeStore,
   isHostRuntimeConnected,
+  type HostRuntimeSnapshot,
   useHostMutations,
   useHostRuntimeConnection,
   useHostRuntimeIsConnected,
@@ -176,66 +169,6 @@ function HostConnectionError({ serverId }: { serverId: string }) {
   );
 }
 
-// HostPasswordPrompt asks for the password of a relay host that has none stored yet.
-//
-// Each host has its own password, and it lives only on this device. A relay host without one
-// cannot get past the daemon, so the prompt is the way in. Saving writes it onto the connection,
-// which reconnects with it.
-function HostPasswordPrompt({ host }: { host: HostProfile }) {
-  const { t } = useTranslation();
-  const { upsertRelayConnection } = useHostMutations();
-  const [password, setPassword] = useState("");
-  const [saving, setSaving] = useState(false);
-  const relay = host.connections.find((connection) => connection.type === "relay");
-  const save = useCallback(() => {
-    const trimmed = password.trim();
-    if (!relay || relay.type !== "relay" || !trimmed || saving) return;
-    setSaving(true);
-    void upsertRelayConnection({
-      serverId: host.serverId,
-      relayEndpoint: relay.relayEndpoint,
-      useTls: relay.useTls,
-      daemonPublicKeyB64: relay.daemonPublicKeyB64,
-      password: trimmed,
-    })
-      .catch(() => undefined)
-      .finally(() => setSaving(false));
-  }, [host.serverId, password, relay, saving, upsertRelayConnection]);
-  const onChange = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => setPassword(event.target.value),
-    [],
-  );
-  const onKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLInputElement>) => {
-      if (event.key === "Enter") save();
-    },
-    [save],
-  );
-  if (!relay || relay.type !== "relay" || relay.password) {
-    return null;
-  }
-  return (
-    <div className="mb-3 flex flex-col gap-2">
-      <span className="text-sm leading-[normal] text-muted-foreground">
-        {t("tunnels.addForm.passwordRequired")}
-      </span>
-      <div className="flex flex-row gap-2">
-        <Input
-          type="password"
-          value={password}
-          aria-label={t("tunnels.addForm.passwordLabel")}
-          placeholder={t("tunnels.addForm.passwordPlaceholder")}
-          onChange={onChange}
-          onKeyDown={onKeyDown}
-        />
-        <Button onClick={save} disabled={saving || password.trim().length === 0}>
-          {t("pairing.direct.actions.connect")}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
 export function HostDevicesPage({ serverId }: { serverId: string }) {
   const host = useHostProfile(serverId);
 
@@ -246,7 +179,6 @@ export function HostDevicesPage({ serverId }: { serverId: string }) {
   return (
     <div className="flex flex-col">
       <HostConnectionError serverId={serverId} />
-      <HostPasswordPrompt host={host} />
       <PairDeviceRow serverId={serverId} />
       <DaemonConfigGate serverId={serverId}>
         <NetworkSection serverId={serverId} />
@@ -498,11 +430,12 @@ export function ConnectionsSection({ host }: { host: HostProfile }) {
           sortable={sortable}
           dragDisabled={orderedConnections.length === 1}
           probe={probe}
+          helloRejection={snapshot?.helloRejection ?? null}
           onRemove={handleRequestRemove}
         />
       );
     },
-    [handleRequestRemove, orderedConnections.length, probeByConnectionId],
+    [handleRequestRemove, orderedConnections.length, probeByConnectionId, snapshot?.helloRejection],
   );
 
   const handleConfirmRemove = useCallback(() => {
@@ -574,12 +507,14 @@ function ConnectionRow({
   sortable,
   dragDisabled,
   probe,
+  helloRejection,
   onRemove,
 }: {
   connection: HostConnection;
   sortable: SortableItemProps;
   dragDisabled: boolean;
   probe: ConnectionProbeState | undefined;
+  helloRejection: HostRuntimeSnapshot["helloRejection"];
   onRemove: (connection: HostConnection) => void;
 }) {
   const { t } = useTranslation();
@@ -592,7 +527,9 @@ function ConnectionRow({
       latencyText = t("settings.host.connections.standby");
       break;
     case "unavailable":
-      latencyText = t("settings.host.connections.timeout");
+      latencyText = helloRejection
+        ? resolveHostRefusal({ rejection: helloRejection, hostName: "", t }).shortStatus
+        : t("settings.host.connections.timeout");
       break;
     case "available":
       latencyText = formatLatency(probe.latencyMs);

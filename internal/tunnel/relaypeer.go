@@ -37,7 +37,8 @@ type TunnelReconnector struct {
 	// PeerPublicKey is the target's E2EE public key, base64. Empty disables E2EE, which is only
 	// correct for a loopback relay.
 	PeerPublicKey string
-	// Token is the daemon password, sent as `byspace.bearer.<token>`.
+	// Token is retained for older tunnel configs; relay sockets authenticate in hello, not on the
+	// upgrade, and a tunnel peer authorizes by its e2ee key and grant.
 	Token string
 	// LocalKey is this daemon's own key pair. Set, the tunnel handshakes with it, so the target can
 	// tell which daemon is connecting and check its grants. Unset, a fresh key is used and the
@@ -153,14 +154,7 @@ func (r *TunnelReconnector) connectOnce(ctx context.Context, onConnected func())
 	dialCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 
-	var header map[string][]string
-	if token := strings.TrimSpace(r.Token); token != "" {
-		// The daemon password travels as a subprotocol because a browser cannot set an
-		// Authorization header on a WebSocket; the server-side check already accepts this form.
-		header = map[string][]string{"Sec-WebSocket-Protocol": {"byspace.bearer." + token}}
-	}
-
-	ws, _, err := websocket.Dial(dialCtx, wsURL, &websocket.DialOptions{HTTPHeader: header})
+	ws, _, err := websocket.Dial(dialCtx, wsURL, nil)
 	if err != nil {
 		return fmt.Errorf("cannot reach relay: %w", err)
 	}

@@ -102,7 +102,9 @@ async function openConnection(): Promise<{ connection: BySpaceConnection; ws: Fa
     type: "hello",
     protocolVersion: 1,
   });
-  expect(hello.connectionId).toEqual(expect.stringMatching(/^byspace-sdk-/));
+  expect(hello.clientId).toEqual(expect.stringMatching(/^byspace-sdk-/));
+  expect(hello.clientType).toBe("browser");
+  expect(hello.clientInfo).toEqual({ platform: "web" });
   ws.message(
     sessionMessage({
       type: "status",

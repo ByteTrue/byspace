@@ -5,7 +5,7 @@ import {
 } from "@/protocol/daemon-endpoints";
 import {
   DirectTcpHostConnectionSchema,
-  type DirectTcpHostConnection,
+  type DirectTcpHostConnection as WireDirectTcpHostConnection,
 } from "@/protocol/host-connection-schema";
 import {
   type HostAppearance,
@@ -13,9 +13,11 @@ import {
   HostAppearanceSchema,
   normalizeStoredHostAppearance,
 } from "@/hosts/appearance";
+import type { ConnectionOffer } from "@/protocol/connection-offer";
 import { z } from "zod";
 
-export { DirectTcpHostConnectionSchema, type DirectTcpHostConnection };
+export { DirectTcpHostConnectionSchema };
+export type DirectTcpHostConnection = Omit<WireDirectTcpHostConnection, "password">;
 
 export interface RelayHostConnection {
   id: string;
@@ -23,9 +25,6 @@ export interface RelayHostConnection {
   relayEndpoint: string;
   useTls?: boolean;
   daemonPublicKeyB64: string;
-  // Proven inside the encrypted channel, never in the relay handshake. Absent until the operator
-  // enters it (unit D owns the prompt); a daemon that requires one closes the socket without it.
-  password?: string;
 }
 
 export type HostConnection = DirectTcpHostConnection | RelayHostConnection;
@@ -34,6 +33,8 @@ export type HostLifecycle = Record<string, never>;
 
 export interface HostProfile {
   serverId: string;
+  /** The daemon password saved on this device for every route to this host. */
+  password?: string;
   label: string;
   appearance: HostAppearance;
   lifecycle: HostLifecycle;
@@ -100,18 +101,13 @@ function hostConnectionEquals(left: HostConnection, right: HostConnection): bool
   }
 
   if (left.type === "directTcp" && right.type === "directTcp") {
-    return (
-      left.endpoint === right.endpoint &&
-      (left.useTls ?? false) === (right.useTls ?? false) &&
-      left.password === right.password
-    );
+    return left.endpoint === right.endpoint && (left.useTls ?? false) === (right.useTls ?? false);
   }
   if (left.type === "relay" && right.type === "relay") {
     return (
       left.relayEndpoint === right.relayEndpoint &&
       left.useTls === right.useTls &&
-      left.daemonPublicKeyB64 === right.daemonPublicKeyB64 &&
-      left.password === right.password
+      left.daemonPublicKeyB64 === right.daemonPublicKeyB64
     );
   }
 
@@ -133,7 +129,6 @@ function upsertHostConnectionById(
       next.push(existing);
       continue;
     }
-
     if (replaced) continue;
     next.push(connection);
     replaced = true;
@@ -142,10 +137,63 @@ function upsertHostConnectionById(
   return next;
 }
 
+function resolveUpsertedPassword(input: {
+  prev: HostProfile;
+  incoming: HostConnection;
+  password?: string;
+  clearPassword?: boolean;
+}): string | undefined {
+  if (input.clearPassword) return undefined;
+  const incomingRelayKey =
+    input.incoming.type === "relay" ? input.incoming.daemonPublicKeyB64 : null;
+  const identityReplaced =
+    incomingRelayKey !== null &&
+    input.prev.connections.some(
+      (connection) =>
+        connection.type === "relay" && connection.daemonPublicKeyB64 !== incomingRelayKey,
+    );
+  if (input.password) return input.password;
+  return identityReplaced ? undefined : input.prev.password;
+}
+
+function connectionsDiffer(next: HostConnection[], prev: HostConnection[]): boolean {
+  if (next.length !== prev.length) return true;
+  return next.some((connection, index) => {
+    const previous = prev[index];
+    return !previous || !hostConnectionEquals(connection, previous);
+  });
+}
+
+function profileChanged(input: {
+  matchingCount: number;
+  prev: HostProfile;
+  serverId: string;
+  label: string;
+  preferredConnectionId: string;
+  password: string | undefined;
+  createdAt: string;
+  lifecycle: HostLifecycle;
+  connections: HostConnection[];
+}): boolean {
+  const { prev } = input;
+  return (
+    input.matchingCount > 1 ||
+    prev.serverId !== input.serverId ||
+    input.createdAt !== prev.createdAt ||
+    input.label !== prev.label ||
+    input.preferredConnectionId !== prev.preferredConnectionId ||
+    input.password !== prev.password ||
+    !hostLifecycleEquals(prev.lifecycle, input.lifecycle) ||
+    connectionsDiffer(input.connections, prev.connections)
+  );
+}
+
 export function upsertHostConnectionInProfiles(input: {
   profiles: HostProfile[];
   serverId: string;
   label?: string;
+  password?: string;
+  clearPassword?: boolean;
   connection: HostConnection;
   now?: string;
 }): HostProfile[] {
@@ -171,6 +219,7 @@ export function upsertHostConnectionInProfiles(input: {
   if (matchingIndexes.length === 0) {
     const profile: HostProfile = {
       serverId,
+      ...(input.password ? { password: input.password } : {}),
       label: derivedLabel,
       appearance: defaultHostAppearance(),
       lifecycle: defaultLifecycle(),
@@ -199,25 +248,32 @@ export function upsertHostConnectionInProfiles(input: {
     (earliest, daemon) => (daemon.createdAt < earliest ? daemon.createdAt : earliest),
     prev.createdAt,
   );
-  const changed =
-    matchingIndexes.length > 1 ||
-    prev.serverId !== serverId ||
-    nextCreatedAt !== prev.createdAt ||
-    nextLabel !== prev.label ||
-    nextPreferredConnectionId !== prev.preferredConnectionId ||
-    !hostLifecycleEquals(prev.lifecycle, nextLifecycle) ||
-    nextConnections.length !== prev.connections.length ||
-    nextConnections.some((connection, index) => {
-      const previousConnection = prev.connections[index];
-      return !previousConnection || !hostConnectionEquals(connection, previousConnection);
-    });
-
-  if (!changed) {
+  const nextPassword = resolveUpsertedPassword({
+    prev,
+    incoming: input.connection,
+    password: input.password,
+    clearPassword: input.clearPassword,
+  });
+  if (
+    !profileChanged({
+      matchingCount: matchingIndexes.length,
+      prev,
+      serverId,
+      label: nextLabel,
+      preferredConnectionId: nextPreferredConnectionId,
+      password: nextPassword,
+      createdAt: nextCreatedAt,
+      lifecycle: nextLifecycle,
+      connections: nextConnections,
+    })
+  ) {
     return existing;
   }
 
+  const { password: _previousPassword, ...prevWithoutPassword } = prev;
   const nextProfile: HostProfile = {
-    ...prev,
+    ...prevWithoutPassword,
+    ...(nextPassword ? { password: nextPassword } : {}),
     serverId,
     label: nextLabel,
     lifecycle: nextLifecycle,
@@ -226,7 +282,6 @@ export function upsertHostConnectionInProfiles(input: {
     createdAt: nextCreatedAt,
     updatedAt: now,
   };
-
   const firstIndex = matchingIndexes[0];
   const matchingIndexSet = new Set(matchingIndexes);
   const next = existing.filter((_daemon, index) => !matchingIndexSet.has(index));
@@ -258,7 +313,6 @@ const StoredHostConnectionSchema = z.discriminatedUnion("type", [
     type: z.literal("directTcp"),
     endpoint: z.string(),
     useTls: z.boolean().optional(),
-    password: z.string().optional(),
   }),
   z.strictObject({
     id: z.string().optional(),
@@ -266,11 +320,11 @@ const StoredHostConnectionSchema = z.discriminatedUnion("type", [
     relayEndpoint: z.string(),
     useTls: z.boolean().optional(),
     daemonPublicKeyB64: z.string(),
-    password: z.string().optional(),
   }),
 ]);
 const StoredHostProfileSchema = z.strictObject({
   serverId: z.string().trim().min(1),
+  password: z.string().optional(),
   label: z.string().optional(),
   appearance: HostAppearanceSchema.optional(),
   lifecycle: z.strictObject({}).optional(),
@@ -287,13 +341,12 @@ function normalizeStoredConnection(connection: StoredHostConnection): HostConnec
   if (connection.type === "directTcp") {
     try {
       const endpoint = normalizeLoopbackToLocalhost(normalizeHostPort(connection.endpoint));
-      return DirectTcpHostConnectionSchema.parse({
+      return {
         id: `direct:${endpoint}`,
         type: "directTcp",
         endpoint,
-        useTls: connection.useTls,
-        ...(connection.password !== undefined ? { password: connection.password } : {}),
-      });
+        useTls: connection.useTls ?? false,
+      };
     } catch {
       return null;
     }
@@ -313,7 +366,6 @@ function normalizeStoredConnection(connection: StoredHostConnection): HostConnec
         relayEndpoint,
         ...(useTls !== undefined ? { useTls } : {}),
         daemonPublicKeyB64,
-        ...(connection.password !== undefined ? { password: connection.password } : {}),
       };
     } catch {
       return null;
@@ -349,6 +401,7 @@ export function normalizeStoredHostProfile(entry: unknown): HostProfile | null {
 
   return {
     serverId,
+    ...(record.password ? { password: record.password } : {}),
     label,
     appearance: normalizeStoredHostAppearance(record.appearance),
     lifecycle: defaultLifecycle(),
@@ -365,4 +418,28 @@ export function hostHasConnection(host: HostProfile, connection: HostConnection)
 
 export function registryHasConnection(hosts: HostProfile[], connection: HostConnection): boolean {
   return hosts.some((host) => hostHasConnection(host, connection));
+}
+
+export function relayConnectionFromOffer(offer: ConnectionOffer): RelayHostConnection {
+  const useTls = offer.relay.useTls ?? false;
+  const relayEndpoint = normalizeRelayEndpointHostPort(offer.relay.endpoint, useTls);
+  return {
+    id: useTls ? `relay:wss:${relayEndpoint}` : `relay:${relayEndpoint}`,
+    type: "relay",
+    relayEndpoint,
+    useTls,
+    daemonPublicKeyB64: offer.daemonPublicKeyB64.trim(),
+  };
+}
+
+export function findReplacedRelayKey(
+  connections: readonly HostConnection[],
+  daemonPublicKeyB64: string,
+): string | null {
+  for (const connection of connections) {
+    if (connection.type === "relay" && connection.daemonPublicKeyB64 !== daemonPublicKeyB64) {
+      return connection.daemonPublicKeyB64;
+    }
+  }
+  return null;
 }

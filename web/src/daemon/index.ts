@@ -29,6 +29,13 @@ import type {
 } from "@/protocol/messages";
 import { DaemonConnection } from "./daemon-connection.js";
 export { WorkspaceRecoveryConflictError } from "./daemon-connection.js";
+export {
+  DaemonHelloRejectedError,
+  describeHelloRejection,
+  getDaemonHelloRejection,
+  normalizeHelloRejection,
+  type DaemonHelloRejection,
+} from "./daemon-connection.js";
 import {
   createTerminalActions,
   type BySpaceTerminalActions,
@@ -84,7 +91,6 @@ export interface BySpaceConnectionConfig {
   appVersion?: string;
   runtimeGeneration?: number | null;
   password?: string;
-  authHeader?: string;
   suppressSendErrors?: boolean;
   logger?: BySpaceLogger;
   connectTimeoutMs?: number;
