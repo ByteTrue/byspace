@@ -1,6 +1,6 @@
 import { DeliveryUnconfirmedError } from "@/daemon/delivery-error";
 import type { ForgeSearchItem } from "@/protocol/messages";
-import type { ActiveTurnBehavior } from "@/protocol/messages";
+import type { ActiveTurnBehavior, ProviderSwitch } from "@/protocol/messages";
 import type {
   AttachmentMetadata,
   ComposerAttachment,
@@ -21,6 +21,8 @@ export interface QueuedComposerMessage {
   id: string;
   text: string;
   attachments: ComposerAttachment[];
+  providerSwitch?: ProviderSwitch;
+  held?: boolean;
 }
 
 export interface AttachmentPersister {
@@ -49,6 +51,7 @@ export interface ComposerSendConnection {
     options: {
       messageId: string;
       activeTurnBehavior?: ActiveTurnBehavior;
+      providerSwitch?: ProviderSwitch;
       images: Array<{ data: string; mimeType: string }>;
       attachments: ReturnType<typeof splitComposerAttachmentsForSubmit>["attachments"];
     },
@@ -179,6 +182,7 @@ export interface DispatchComposerAgentMessageInput {
   submission: MessageSubmissionWriter;
   activeTurnBehavior?: ActiveTurnBehavior;
   activeTurnId?: string;
+  providerSwitch?: ProviderSwitch;
 }
 
 export async function dispatchComposerAgentMessage(
@@ -212,6 +216,7 @@ export async function dispatchComposerAgentMessage(
     await input.connection.sendAgentMessage(input.agentId, input.text, {
       messageId: optimisticMessageId,
       ...(input.activeTurnBehavior ? { activeTurnBehavior: input.activeTurnBehavior } : {}),
+      ...(input.providerSwitch ? { providerSwitch: input.providerSwitch } : {}),
       images: budgeted.images,
       attachments: budgeted.attachments,
     });
@@ -223,6 +228,7 @@ export async function dispatchComposerAgentMessage(
 }
 
 export interface QueueComposerMessageInput {
+  providerSwitch?: ProviderSwitch;
   agentId: string;
   text: string;
   attachments: ComposerAttachment[];
@@ -242,6 +248,7 @@ export function queueComposerMessage(input: QueueComposerMessageInput): QueueCom
     id: generateMessageId(),
     text: trimmed,
     attachments: input.attachments,
+    ...(input.providerSwitch ? { providerSwitch: input.providerSwitch } : {}),
   };
   input.queue.write((prev) => {
     const next = new Map(prev);
@@ -258,6 +265,7 @@ export interface EditQueuedComposerMessageInput {
 }
 
 export interface EditQueuedComposerMessageResult {
+  providerSwitch?: ProviderSwitch;
   text: string;
   attachments: UserComposerAttachment[];
 }
@@ -277,6 +285,7 @@ export function editQueuedComposerMessage(
   });
   return {
     text: item.text,
+    providerSwitch: item.providerSwitch,
     attachments: userAttachmentsOnly(item.attachments),
   };
 }
@@ -285,7 +294,11 @@ export interface SendQueuedComposerMessageNowInput {
   agentId: string;
   messageId: string;
   queue: QueueWriter;
-  submitMessage: (input: { text: string; attachments: ComposerAttachment[] }) => Promise<void>;
+  submitMessage: (input: {
+    text: string;
+    attachments: ComposerAttachment[];
+    providerSwitch?: ProviderSwitch;
+  }) => Promise<void>;
   failedToSendMessage?: string;
 }
 
@@ -311,7 +324,11 @@ export async function sendQueuedComposerMessageNow(
     return next;
   });
   try {
-    await input.submitMessage({ text: item.text, attachments: item.attachments });
+    await input.submitMessage({
+      text: item.text,
+      attachments: item.attachments,
+      providerSwitch: item.providerSwitch,
+    });
     return { status: "submitted" };
   } catch (error) {
     if (error instanceof DeliveryUnconfirmedError) {
@@ -327,7 +344,7 @@ export async function sendQueuedComposerMessageNow(
       const position = remaining.findLastIndex((row) => earlier.has(row.id)) + 1;
       next.set(input.agentId, [
         ...remaining.slice(0, position),
-        item,
+        { ...item, ...(item.providerSwitch ? { held: true } : {}) },
         ...remaining.slice(position),
       ]);
       return next;

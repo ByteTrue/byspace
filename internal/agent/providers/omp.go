@@ -494,8 +494,10 @@ func (s *OMPManagedSession) Prompt(ctx context.Context, message string, images [
 		return errors.New("OMP turn is already running")
 	}
 	s.mu.Unlock()
-	if handled, commandErr := s.handleSlashCommand(ctx, message); handled {
-		return commandErr
+	if sdk.ChatHistoryText(ctx) == "" {
+		if handled, commandErr := s.handleSlashCommand(ctx, message); handled {
+			return commandErr
+		}
 	}
 	message, images = s.promptImages.Prepare(message, images, s.supportsImageInput())
 	s.mu.Lock()
@@ -516,7 +518,7 @@ func (s *OMPManagedSession) Prompt(ctx context.Context, message string, images [
 	for _, fn := range callbacks {
 		fn(ompTimelineEvent(userEntry))
 	}
-	command := map[string]any{"type": "prompt", "message": message}
+	command := map[string]any{"type": "prompt", "message": sdk.ChatPromptText(ctx, message)}
 	if len(images) > 0 {
 		command["images"] = images
 	}
@@ -1654,7 +1656,7 @@ func (s *OMPManagedSession) handleEvent(event map[string]any) {
 				emitted = append(emitted, s.appendVisibleItemLocked(item))
 			}
 		} else if role == "user" {
-			text := ompMessageText(message["content"])
+			text := sdk.StripChatHistory(ompMessageText(message["content"]))
 			if text != "" {
 				if len(s.timeline) > 0 {
 					last := s.timeline[len(s.timeline)-1]

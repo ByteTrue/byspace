@@ -2,6 +2,16 @@
 // attachments, forge links, slash commands, autocomplete, queue, send/steer/interrupt, keyboard
 // actions); the view is DOM and Tailwind.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/composer.py; edit it directly.
+import type { ProviderSwitch } from "@/protocol/messages";
+import {
+  beginProviderSwitch,
+  failProviderSwitch,
+  endProviderSwitch,
+  settleCommittedProviderSwitch,
+  captureProviderSwitch,
+  settleProviderSwitch,
+  useProviderSwitch,
+} from "@/composer/provider-switch/store";
 import { Item, ItemActions, ItemContent, ItemDescription } from "@/ui/item";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { Spinner } from "@/ui/spinner";
@@ -592,6 +602,13 @@ function QueuedMessageRow({
     <Item variant="muted" size="sm">
       <ItemContent className="min-w-0">
         <ItemDescription className="line-clamp-2 text-foreground">{item.text}</ItemDescription>
+        {item.providerSwitch && (
+          <ItemDescription>
+            {t(item.held ? "providerSwitch.failed" : "providerSwitch.staged", {
+              provider: item.providerSwitch.provider,
+            })}
+          </ItemDescription>
+        )}
       </ItemContent>
       <ItemActions>
         <Button
@@ -1133,6 +1150,7 @@ function ComposerContentImpl({
     const manual = Array.from(manualQueue.values(), (item) => ({
       id: item.id,
       text: item.message,
+      providerSwitch: item.providerSwitch,
       attachments: item.attachments,
     }));
     return [...manual, ...queued];
@@ -1278,6 +1296,7 @@ function ComposerContentImpl({
         attachments: ComposerAttachment[],
         activeTurnBehavior: "interrupt" | "steer",
         messageId: string,
+        providerSwitch?: ProviderSwitch,
       ) => Promise<void>)
     | null
   >(null);
@@ -1333,7 +1352,12 @@ function ComposerContentImpl({
   }, [focusInput, onFocusInput]);
 
   const submitMessage = useCallback(
-    async (text: string, submitAttachments: ComposerAttachment[], messageId: string) => {
+    async (
+      text: string,
+      submitAttachments: ComposerAttachment[],
+      messageId: string,
+      providerSwitch?: ProviderSwitch,
+    ) => {
       onMessageSent?.();
       if (onSubmitMessageRef.current) {
         await onSubmitMessageRef.current({ text, attachments: submitAttachments, cwd });
@@ -1348,6 +1372,7 @@ function ComposerContentImpl({
         submitAttachments,
         appSettings.sendBehavior === "steer" ? "steer" : "interrupt",
         messageId,
+        providerSwitch,
       );
     },
     [appSettings.sendBehavior, cwd, onMessageSent, t],
@@ -1364,27 +1389,49 @@ function ComposerContentImpl({
       sendAttachments: ComposerAttachment[],
       activeTurnBehavior: "interrupt" | "steer",
       messageId: string,
+      providerSwitch?: ProviderSwitch,
     ) => {
       if (!connection) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
-      await dispatchComposerAgentMessage({
-        connection,
-        agentId: targetAgentId,
-        messageId,
-        text,
-        attachments: sendAttachments,
-        encodeImages,
-        submission: createMessageSubmissionWriter(serverId),
-        activeTurnBehavior,
-        activeTurnId:
-          activeTurnBehavior === "steer"
-            ? (selectAgentTurnPresentation(
-                useSessionStore.getState().sessions[serverId],
-                targetAgentId,
-              ).turnId ?? undefined)
-            : undefined,
-      });
+      if (providerSwitch) beginProviderSwitch(serverId, targetAgentId);
+      try {
+        await dispatchComposerAgentMessage({
+          connection,
+          agentId: targetAgentId,
+          messageId,
+          text,
+          attachments: sendAttachments,
+          providerSwitch,
+          encodeImages,
+          submission: createMessageSubmissionWriter(serverId),
+          activeTurnBehavior,
+          activeTurnId:
+            activeTurnBehavior === "steer"
+              ? (selectAgentTurnPresentation(
+                  useSessionStore.getState().sessions[serverId],
+                  targetAgentId,
+                ).turnId ?? undefined)
+              : undefined,
+        });
+        if (providerSwitch) {
+          const error = await settleCommittedProviderSwitch(
+            serverId,
+            targetAgentId,
+            providerSwitch,
+            connection,
+          );
+          if (error) setSendError(error);
+        }
+      } catch (error) {
+        if (providerSwitch) failProviderSwitch(serverId, targetAgentId, error);
+        throw error;
+      } finally {
+        if (providerSwitch) {
+          endProviderSwitch(serverId, targetAgentId);
+          getHostRuntimeStore().drainQueuedAgentMessage(serverId, targetAgentId);
+        }
+      }
       onAttentionPromptSend?.();
     };
   }, [appSettings.sendBehavior, connection, onAttentionPromptSend, serverId, t]);
@@ -1422,13 +1469,16 @@ function ComposerContentImpl({
 
   const queueMessage = useCallback(
     (queuedMessage: string, queuedAttachments: ComposerAttachment[]) => {
+      const providerSwitch = captureProviderSwitch(serverId, agentId);
       const result = queueComposerMessage({
         agentId,
+        providerSwitch,
         text: queuedMessage,
         attachments: queuedAttachments,
         queue: queueWriter,
       });
       if (!result.queued) return;
+      if (providerSwitch) settleProviderSwitch(serverId, agentId, providerSwitch);
 
       replaceUserInput("");
       setSelectedAttachments([]);
@@ -1437,6 +1487,7 @@ function ComposerContentImpl({
     },
     [
       agentId,
+      serverId,
       clearSentAttachments,
       queueWriter,
       resetSuppression,
@@ -1451,6 +1502,8 @@ function ComposerContentImpl({
       outgoingAttachments: ComposerAttachment[],
       options: { forceSend?: boolean; retry?: FailedMessage },
     ) => {
+      const providerSwitch =
+        options.retry?.providerSwitch ?? captureProviderSwitch(serverId, agentId);
       const restored = restoredDraft.current;
       const draftId = restored?.unchanged() ? restored.id : undefined;
       const id = options.retry?.id ?? draftId ?? generateMessageId();
@@ -1464,7 +1517,7 @@ function ComposerContentImpl({
         captureDraft,
         onUnconfirmed: (restore) => pendingRecovery.current.set(id, restore),
         onRetryAvailable: (failure) => {
-          setRetries((messages) => [...messages, { ...failure, id }]);
+          setRetries((messages) => [...messages, { ...failure, id, providerSwitch }]);
         },
         isAgentRunning,
         // Parent-managed submits are still valid submit paths even when the
@@ -1477,10 +1530,19 @@ function ComposerContentImpl({
           if (submitBehavior !== "preserve-and-lock") {
             beginSubmit(submitAttachments);
           }
-          const send = () => submitMessage(submitText, submitAttachments, id);
+          const send = () => submitMessage(submitText, submitAttachments, id, providerSwitch);
           if (options.retry) pendingRecovery.current.delete(id);
           if (onSubmitMessageRef.current) await send();
-          else await trackOutboxSend(serverId, agentId, submitText, submitAttachments, id, send);
+          else
+            await trackOutboxSend(
+              serverId,
+              agentId,
+              submitText,
+              submitAttachments,
+              id,
+              send,
+              providerSwitch,
+            );
         },
         clearDraft,
         setUserInput: replaceUserInput,
@@ -1756,10 +1818,12 @@ function ComposerContentImpl({
       });
       if (!result) return;
       replaceUserInput(result.text);
+      useProviderSwitch.getState().stage(serverId, agentId, result.providerSwitch ?? null);
       setSelectedAttachments(result.attachments);
     },
     [
       agentId,
+      serverId,
       captureDraft,
       dismissRetry,
       manualQueue,
@@ -1787,9 +1851,15 @@ function ComposerContentImpl({
         agentId,
         messageId: id,
         queue: queueWriter,
-        submitMessage: ({ text, attachments: queuedAttachments }) =>
-          trackOutboxSend(serverId, agentId, text, queuedAttachments, id, () =>
-            submitMessage(text, queuedAttachments, id),
+        submitMessage: ({ text, attachments: queuedAttachments, providerSwitch }) =>
+          trackOutboxSend(
+            serverId,
+            agentId,
+            text,
+            queuedAttachments,
+            id,
+            () => submitMessage(text, queuedAttachments, id, providerSwitch),
+            providerSwitch,
           ),
         failedToSendMessage: t("composer.errors.failedToSend"),
       });

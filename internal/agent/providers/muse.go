@@ -641,7 +641,7 @@ func (s *MuseSession) applyMuseItem(item map[string]any) {
 	var normalized sdk.TimelineItem
 	switch kind {
 	case "userMessage":
-		normalized = sdk.TimelineItem{Type: "user_message", Text: text, MessageID: id}
+		normalized = sdk.TimelineItem{Type: "user_message", Text: sdk.StripChatHistory(text), MessageID: id}
 	case "agentMessage":
 		normalized = sdk.TimelineItem{Type: "assistant_message", Text: text, MessageID: id}
 	case "reasoning":
@@ -899,7 +899,7 @@ func (s *MuseSession) SetNextOptimisticMessageID(id string) {
 	s.mu.Unlock()
 }
 func (s *MuseSession) Prompt(ctx context.Context, message string, images []sdk.ImageContent) error {
-	if len(images) == 0 && strings.HasPrefix(message, "/compact") && (message == "/compact" || strings.HasPrefix(message, "/compact ")) {
+	if sdk.ChatHistoryText(ctx) == "" && len(images) == 0 && strings.HasPrefix(message, "/compact") && (message == "/compact" || strings.HasPrefix(message, "/compact ")) {
 		return s.compact(ctx, strings.TrimSpace(strings.TrimPrefix(message, "/compact")))
 	}
 	return s.sendTurn(ctx, message, images, "queue")
@@ -941,7 +941,12 @@ func (s *MuseSession) sendTurn(ctx context.Context, message string, images []sdk
 	commands := append([]sdk.SlashCommand(nil), s.commands...)
 	s.mu.Unlock()
 	turnInput, displayText := museTurnInput(message, commands)
-	input := make([]map[string]any, 0, len(images)+2)
+	input := make([]map[string]any, 0, len(images)+3)
+	if history := sdk.ChatHistoryText(ctx); history != "" {
+		turnInput = map[string]any{"type": "text", "text": message}
+		displayText = message
+		input = append(input, map[string]any{"type": "text", "text": history})
+	}
 	if instructions := strings.TrimSpace(s.systemPrompt); instructions != "" {
 		input = append(input, map[string]any{"type": "text", "text": "Instructions from the host:\n" + instructions})
 	}

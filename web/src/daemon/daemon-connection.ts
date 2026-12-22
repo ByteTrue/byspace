@@ -117,6 +117,7 @@ import type {
   ChiefTriggerResponse,
 } from "@/protocol/messages";
 import type {
+  AgentHandoffRecovery,
   AgentPermissionRequest,
   AgentPermissionResponse,
   AgentPersistenceHandle,
@@ -369,6 +370,7 @@ export interface DaemonConnectionTrace {
 }
 
 export interface SendMessageOptions {
+  providerSwitch?: SendAgentMessageRequest["providerSwitch"];
   messageId?: string;
   activeTurnBehavior?: ActiveTurnBehavior;
   images?: Array<{ data: string; mimeType: string }>;
@@ -2772,6 +2774,23 @@ export class DaemonConnection {
     }
   }
 
+  async resolveAgentHandoff(agentId: string, recovery: AgentHandoffRecovery): Promise<void> {
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.handoff.resolve.response">({
+        message: {
+          type: "agent.handoff.resolve.request",
+          agentId,
+          expectedProvider: recovery.provider,
+          expectedSessionId: recovery.sessionId,
+          expectedAttemptId: recovery.attemptId,
+          resolution: "continue_without_resending_context",
+        },
+      });
+    if (!payload.accepted) {
+      throw new Error(payload.error ?? "resolveAgentHandoff rejected");
+    }
+  }
+
   async updateAgent(
     agentId: string,
     updates: { name?: string; labels?: Record<string, string> },
@@ -3292,6 +3311,7 @@ export class DaemonConnection {
       text,
       ...(messageId ? { messageId } : {}),
       ...(options?.activeTurnBehavior ? { activeTurnBehavior: options.activeTurnBehavior } : {}),
+      ...(options?.providerSwitch ? { providerSwitch: options.providerSwitch } : {}),
       ...(options?.images ? { images: options.images } : {}),
       ...(options?.attachments ? { attachments: options.attachments } : {}),
     });
@@ -3380,10 +3400,15 @@ export class DaemonConnection {
     }
   }
 
-  async setAgentMode(agentId: string, modeId: string): Promise<AgentProviderNotice | null> {
+  async setAgentMode(
+    agentId: string,
+    modeId: string,
+    options?: { expectedProvider: string },
+  ): Promise<AgentProviderNotice | null> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
       type: "set_agent_mode_request",
+      expectedProvider: options?.expectedProvider,
       agentId,
       modeId,
       requestId,
@@ -3408,10 +3433,15 @@ export class DaemonConnection {
     return payload.notice ?? null;
   }
 
-  async setAgentModel(agentId: string, modelId: string | null): Promise<void> {
+  async setAgentModel(
+    agentId: string,
+    modelId: string | null,
+    options?: { expectedProvider: string },
+  ): Promise<void> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
       type: "set_agent_model_request",
+      expectedProvider: options?.expectedProvider,
       agentId,
       modelId,
       requestId,
@@ -3435,10 +3465,16 @@ export class DaemonConnection {
     }
   }
 
-  async setAgentFeature(agentId: string, featureId: string, value: unknown): Promise<void> {
+  async setAgentFeature(
+    agentId: string,
+    featureId: string,
+    value: unknown,
+    options?: { expectedProvider: string },
+  ): Promise<void> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
       type: "set_agent_feature_request",
+      expectedProvider: options?.expectedProvider,
       agentId,
       featureId,
       value,
@@ -3466,10 +3502,12 @@ export class DaemonConnection {
   async setAgentThinkingOption(
     agentId: string,
     thinkingOptionId: string | null,
+    options?: { expectedProvider: string },
   ): Promise<AgentProviderNotice | null> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
       type: "set_agent_thinking_request",
+      expectedProvider: options?.expectedProvider,
       agentId,
       thinkingOptionId,
       requestId,
@@ -3503,10 +3541,12 @@ export class DaemonConnection {
   async applyAgentConfig(
     agentId: string,
     config: AgentConfigApply,
+    options?: { expectedProvider: string },
   ): Promise<AgentProviderNotice | null> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
       type: "agent.config.apply.request",
+      expectedProvider: options?.expectedProvider,
       agentId,
       config,
       requestId,
