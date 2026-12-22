@@ -39,10 +39,13 @@ func TestProviderCatalogHostFallbackStartsWorkspaceBuild(t *testing.T) {
 	if got := srv.providerCatalogOrBuild(project); got != host {
 		t.Fatalf("workspace cold read did not use the host fast path: %#v", got)
 	}
-	waitForCondition(t, providerCatalogProbeWait, func() bool {
-		return srv.cachedProviderCatalog(project) != nil
-	}, "workspace provider catalog probe")
+	// The workspace build commits each provider incrementally; waiting for the cache pointer is
+	// not enough. Wait for every provider flight so Pi's cwd-specific entry is fully committed.
+	srv.providerCatalogBuildWg.Wait()
 	catalog := srv.cachedProviderCatalog(project)
+	if catalog == nil {
+		t.Fatal("workspace provider catalog probe did not commit")
+	}
 	wantModel := "anthropic/" + filepath.Base(project)
 	for _, entry := range catalog.entries {
 		if entry["provider"] != "pi" {
@@ -110,6 +113,9 @@ func waitForHostProviderCatalogProbe(t *testing.T, srv *Server) *providerCatalog
 		}
 		return false
 	}, "host provider catalog probe")
+	// The warmup commits per provider. Do not let a caller observe or replace the catalog while
+	// another provider's incremental commit is still in flight.
+	srv.providerCatalogBuildWg.Wait()
 	return srv.providerCatalogOrBuild("")
 }
 

@@ -9,7 +9,7 @@ import {
   archiveAgentFromDaemon,
   archiveAgentFromSessions,
   clickSessionRow,
-  createIdleAgent,
+  createMockIdleAgent,
   expectArchivedAgentFocused,
   expectSessionRowArchived,
   expectSessionRowVisible,
@@ -23,8 +23,6 @@ import {
   reloadWorkspace,
 } from "../support/helpers/archive-tab";
 import { expectAgentTabActive } from "../support/helpers/launcher";
-
-test.use({ e2eIsolateProviders: false });
 
 test.describe("Archive tab reconciliation", () => {
   let connection: Awaited<ReturnType<typeof connectSeedConnection>>;
@@ -54,12 +52,12 @@ test.describe("Archive tab reconciliation", () => {
   });
 
   test("non-UI archive prunes the archived tab across open pages and reload", async ({ page }) => {
-    const archived = await createIdleAgent(connection, {
+    const archived = await createMockIdleAgent(connection, {
       cwd: tempRepo.path,
       workspaceId,
       title: `cli-archive-${randomUUID().slice(0, 8)}`,
     });
-    const surviving = await createIdleAgent(connection, {
+    const surviving = await createMockIdleAgent(connection, {
       cwd: tempRepo.path,
       workspaceId,
       title: `cli-control-${randomUUID().slice(0, 8)}`,
@@ -95,12 +93,12 @@ test.describe("Archive tab reconciliation", () => {
   });
 
   test("Sessions archive prunes the archived tab across open pages", async ({ page }) => {
-    const archived = await createIdleAgent(connection, {
+    const archived = await createMockIdleAgent(connection, {
       cwd: tempRepo.path,
       workspaceId,
       title: `ui-archive-${randomUUID().slice(0, 8)}`,
     });
-    const surviving = await createIdleAgent(connection, {
+    const surviving = await createMockIdleAgent(connection, {
       cwd: tempRepo.path,
       workspaceId,
       title: `ui-control-${randomUUID().slice(0, 8)}`,
@@ -127,12 +125,12 @@ test.describe("Archive tab reconciliation", () => {
   });
 
   test("clicking an archived session navigates without unarchiving it", async ({ page }) => {
-    const archived = await createIdleAgent(connection, {
+    const archived = await createMockIdleAgent(connection, {
       cwd: tempRepo.path,
       workspaceId,
       title: `unarchive-archived-${randomUUID().slice(0, 8)}`,
     });
-    const surviving = await createIdleAgent(connection, {
+    const surviving = await createMockIdleAgent(connection, {
       cwd: tempRepo.path,
       workspaceId,
       title: `unarchive-control-${randomUUID().slice(0, 8)}`,
