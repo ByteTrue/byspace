@@ -5,11 +5,18 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  AgentStreamMessageSchema,
+  AgentUpdateMessageSchema,
+  type AgentStreamMessage,
+  type AgentUpdateMessage,
+} from "@/protocol/messages";
 import { expect, test, type Page } from "../support/fixtures";
 import {
   submitDraftAgent,
@@ -151,22 +158,152 @@ function assertPersistedUncertain(recordPath: string, attemptId: string): void {
   expect(record.persistence?.sessionId).toBeTruthy();
 }
 
-function readSendFailure(frames: string[]): { error?: unknown } | null {
+function readSessionMessagePayload(frame: string): unknown {
+  let envelope: unknown;
+  try {
+    envelope = JSON.parse(frame);
+  } catch {
+    return null;
+  }
+  if (typeof envelope !== "object" || envelope === null || Array.isArray(envelope)) return null;
+  if (!("type" in envelope) || envelope.type !== "session" || !("message" in envelope)) return null;
+  return envelope.message;
+}
+
+function parseAgentStreamFrame(frame: string): AgentStreamMessage | null {
+  const message = readSessionMessagePayload(frame);
+  if (message === null) return null;
+  const parsed = AgentStreamMessageSchema.safeParse(message);
+  return parsed.success ? parsed.data : null;
+}
+
+function parseAgentUpdateFrame(frame: string): AgentUpdateMessage | null {
+  const message = readSessionMessagePayload(frame);
+  if (message === null) return null;
+  const parsed = AgentUpdateMessageSchema.safeParse(message);
+  return parsed.success ? parsed.data : null;
+}
+
+interface HandoffRejectionEvidence {
+  turnFailed: AgentStreamMessage | null;
+  turnFailedFrame: string | null;
+  recoveryUpdate: AgentUpdateMessage | null;
+  recoveryUpdateFrame: string | null;
+}
+
+function readHandoffRejectionEvidence(
+  frames: string[],
+  agentId: string,
+  attemptId: string,
+  sessionId: string,
+): HandoffRejectionEvidence {
+  let turnFailed: AgentStreamMessage | null = null;
+  let turnFailedFrame: string | null = null;
+  let recoveryUpdate: AgentUpdateMessage | null = null;
+  let recoveryUpdateFrame: string | null = null;
   for (const frame of frames) {
-    try {
-      const envelope = JSON.parse(frame) as {
-        type?: unknown;
-        message?: { type?: unknown; payload?: { accepted?: unknown; error?: unknown } };
-      };
-      const message = envelope.type === "session" ? envelope.message : undefined;
-      if (message?.type === "send_agent_message_response" && message.payload?.accepted === false) {
-        return { error: message.payload.error };
+    if (turnFailed === null) {
+      const stream = parseAgentStreamFrame(frame);
+      if (!stream || stream.payload.agentId !== agentId) continue;
+      const event = stream.payload.event;
+      if (
+        event.type === "turn_failed" &&
+        event.provider === "switch-target" &&
+        event.error.includes("controlled turn failure")
+      ) {
+        turnFailed = stream;
+        turnFailedFrame = frame;
       }
-    } catch {
-      // Ignore non-session frames.
+      continue;
+    }
+    const update = parseAgentUpdateFrame(frame);
+    if (!update || update.payload.kind !== "upsert" || update.payload.agent.id !== agentId) {
+      continue;
+    }
+    const recovery = update.payload.agent.handoffRecovery;
+    if (
+      recovery?.attemptId === attemptId &&
+      recovery.provider === "switch-target" &&
+      recovery.sessionId === sessionId
+    ) {
+      recoveryUpdate = update;
+      recoveryUpdateFrame = frame;
+      break;
     }
   }
-  return null;
+  return { turnFailed, turnFailedFrame, recoveryUpdate, recoveryUpdateFrame };
+}
+
+function boundedTail(file: string, limit = 64 * 1024): string {
+  try {
+    return readFileSync(file, "utf8").slice(-limit);
+  } catch {
+    return "";
+  }
+}
+
+function boundedFrames(frames: string[], limit = 64 * 1024): string {
+  return frames.slice(-120).join("\n").slice(-limit);
+}
+
+function daemonLogTail(home: string | undefined): string {
+  return home ? boundedTail(path.join(home, "daemon.log")) : "";
+}
+
+function diagnosticRecordState(recordPath: string): unknown {
+  try {
+    return statSync(recordPath).isDirectory()
+      ? "directory-replaces-record"
+      : readAgentRecord(recordPath);
+  } catch {
+    return "unreadable";
+  }
+}
+
+async function waitForHandoffRejectionEvidence(
+  frames: string[],
+  agentId: string,
+  attemptId: string,
+  sessionId: string,
+  recordPath: string,
+): Promise<string[]> {
+  await expect
+    .poll(
+      () => {
+        const evidence = readHandoffRejectionEvidence(frames, agentId, attemptId, sessionId);
+        return evidence.turnFailed !== null && evidence.recoveryUpdate !== null;
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(true);
+  expect(statSync(recordPath).isDirectory()).toBe(true);
+  const evidence = readHandoffRejectionEvidence(frames, agentId, attemptId, sessionId);
+  if (
+    !evidence.turnFailed ||
+    !evidence.turnFailedFrame ||
+    !evidence.recoveryUpdate ||
+    !evidence.recoveryUpdateFrame
+  ) {
+    throw new Error("Released /reject did not produce the expected handoff rejection evidence");
+  }
+  const turnFailedEvent = evidence.turnFailed.payload.event;
+  if (turnFailedEvent.type !== "turn_failed") {
+    throw new Error("Expected a turn_failed stream frame for the rejected handoff attempt");
+  }
+  expect(evidence.turnFailed.payload.agentId).toBe(agentId);
+  expect(turnFailedEvent.provider).toBe("switch-target");
+  expect(turnFailedEvent.error).toContain("controlled turn failure");
+  const recoveryUpdate = evidence.recoveryUpdate.payload;
+  if (recoveryUpdate.kind !== "upsert") {
+    throw new Error("Expected an upsert snapshot after the rejected handoff attempt");
+  }
+  expect(recoveryUpdate.agent.provider).toBe("switch-target");
+  expect(recoveryUpdate.agent.handoffRecovery).toEqual({
+    attemptId,
+    provider: "switch-target",
+    sessionId,
+  });
+  return [evidence.turnFailedFrame, evidence.recoveryUpdateFrame];
 }
 
 async function choose(page: Page, provider: string, model: string) {
@@ -198,6 +335,7 @@ test("uncertain provider handoff requires explicit recovery without resending co
   let agentId: string | undefined;
   let ownedRecordPath: string | undefined;
   let ownedBackupPath: string | undefined;
+  let handoffRejectionFrames: string[] = [];
   try {
     await gotoWorkspace(page, workspace.workspaceId);
     await clickNewChat(page);
@@ -215,8 +353,9 @@ test("uncertain provider handoff requires explicit recovery without resending co
     )?.agent;
     expect(sourceAgent).toBeTruthy();
     if (!sourceAgent) throw new Error("switch-source agent was not created");
-    agentId = sourceAgent.id;
-    ownedRecordPath = findAgentRecordPath(sourceAgent.id);
+    const sourceAgentId = sourceAgent.id;
+    agentId = sourceAgentId;
+    ownedRecordPath = findAgentRecordPath(sourceAgentId);
     const recordPath = ownedRecordPath;
 
     await choose(page, "switch-target", "base");
@@ -262,8 +401,15 @@ test("uncertain provider handoff requires explicit recovery without resending co
     rmSync(backupPath, { force: true });
     renameSync(recordPath, backupPath);
     mkdirSync(recordPath);
+    agentFrames.length = 0;
     writeFileSync(targetGate, "reject");
-    await expect.poll(() => readSendFailure(agentFrames), { timeout: 30_000 }).not.toBeNull();
+    handoffRejectionFrames = await waitForHandoffRejectionEvidence(
+      agentFrames,
+      sourceAgentId,
+      attemptId,
+      sessionId,
+      recordPath,
+    );
     rmSync(recordPath, { recursive: true, force: true });
     renameSync(backupPath, recordPath);
     expect(readFileSync(recordPath, "utf8")).toBe(persistedUncertain);
@@ -379,28 +525,20 @@ test("uncertain provider handoff requires explicit recovery without resending co
       agentId,
       recordPath: ownedRecordPath,
       targetPrompts: targetPrompts().length,
+      agentFrames: boundedFrames(agentFrames),
+      handoffRejectionFrames: boundedFrames(handoffRejectionFrames, 32 * 1024),
+      daemonLog: daemonLogTail(process.env.E2E_BYSPACE_HOME),
     };
     if (ownedRecordPath) {
-      try {
-        diagnostics.record = readAgentRecord(ownedRecordPath);
-      } catch {
-        diagnostics.record = "unreadable";
-      }
+      diagnostics.record = diagnosticRecordState(ownedRecordPath);
     }
     try {
-      const bounded = (file: string) => {
-        try {
-          return readFileSync(file, "utf8").slice(-64 * 1024);
-        } catch {
-          return "";
-        }
-      };
       await testInfo.attach("handoff-diagnostics.json", {
         body: JSON.stringify(
           {
             ...diagnostics,
-            sourceLog: bounded(path.join(peers, "source.log")),
-            targetLog: bounded(targetLog),
+            sourceLog: boundedTail(path.join(peers, "source.log")),
+            targetLog: boundedTail(targetLog),
           },
           null,
           2,
