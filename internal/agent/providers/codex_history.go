@@ -97,8 +97,11 @@ func ListCodexSessions(ctx context.Context, cfg LaunchConfig, limit int) ([]sdk.
 				continue
 			}
 			rowCwd, _ := row["cwd"].(string)
-			if cwd != "" && rowCwd != "" && !sameProviderPath(cwd, rowCwd) {
+			if cwd != "" && (rowCwd == "" || !sameProviderPath(cwd, rowCwd)) {
 				continue
+			}
+			if rowCwd == "" {
+				rowCwd = codexFallbackSessionCwd()
 			}
 			preview, _ := row["preview"].(string)
 			title, _ := row["name"].(string)
@@ -122,6 +125,16 @@ func ListCodexSessions(ctx context.Context, cfg LaunchConfig, limit int) ([]sdk.
 		cursor = next
 	}
 	return entries, nil
+}
+
+// codexFallbackSessionCwd matches the pinned descriptor builder's process-cwd
+// fallback when a host-wide thread row omits cwd. Scoped listings filter out
+// rows without an explicit cwd before reaching this fallback.
+func codexFallbackSessionCwd() string {
+	if cwd, err := os.Getwd(); err == nil && strings.TrimSpace(cwd) != "" {
+		return cwd
+	}
+	return "."
 }
 
 func isCodexSubagentThread(row map[string]any) bool {

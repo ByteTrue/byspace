@@ -9,6 +9,33 @@ import (
 	"github.com/ByteTrue/byspace/internal/testutil/codexfixture"
 )
 
+func TestCodexListingControlledPeerFillsScopedWorkspaceCwd(t *testing.T) {
+	peer := codexfixture.New(t, "", []map[string]any{
+		{"id": "missing-cwd", "modelProvider": "byspace:work-codex"},
+	})
+	rows, err := providers.ListCodexSessions(context.Background(), providers.LaunchConfig{
+		Provider: "work-codex", CommandOverride: peer.Command[0], ProviderConfig: peer.Config("work-codex"),
+		Cwd: peer.Home, Env: []string{"CODEX_HOME=" + peer.Home},
+	}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].ProviderHandleID != "missing-cwd" || rows[0].Cwd != peer.Home {
+		t.Fatalf("controlled peer scoped row = %+v, want cwd %q", rows, peer.Home)
+	}
+	for _, request := range peer.Requests(t) {
+		if request["method"] != "thread/list" {
+			continue
+		}
+		params, _ := request["params"].(map[string]any)
+		if params["cwd"] != peer.Home {
+			t.Fatalf("thread/list request cwd = %#v, want %q", params["cwd"], peer.Home)
+		}
+		return
+	}
+	t.Fatal("controlled peer did not receive thread/list")
+}
+
 func TestCodexDerivedIdentityListing(t *testing.T) {
 	peer := codexfixture.New(t, "", []map[string]any{
 		{"id": "owned", "modelProvider": "byspace:work-codex"},

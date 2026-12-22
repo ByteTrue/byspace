@@ -63,7 +63,19 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
       const providers = scenario.nativeProvider
         ? (request.params.modelProviders ?? [scenario.nativeProvider])
         : null;
-      const rows = scenario.rows ?? [];
+      const requestCwd = typeof request.params.cwd === "string" ? request.params.cwd : "";
+      const rows = [];
+      for (const row of scenario.rows ?? []) {
+        if (typeof row.cwd === "string" && row.cwd.trim() !== "") {
+          rows.push(row);
+          continue;
+        }
+        if (requestCwd.trim() === "") {
+          rows.push(row);
+          continue;
+        }
+        rows.push(Object.assign({}, row, { cwd: requestCwd }));
+      }
       result = {
         data: providers ? rows.filter((row) => providers.includes(row.modelProvider)) : rows,
         nextCursor: null,

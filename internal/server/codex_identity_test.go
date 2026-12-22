@@ -209,15 +209,26 @@ func TestCodexIdentityDaemonListImportAndMismatch(t *testing.T) {
 		t.Fatalf("instance listing = %#v", payload)
 	}
 	ownership := make(map[string]string)
+	importCwd := ""
 	for _, raw := range rows {
 		row := raw.(map[string]any)
-		ownership[row["providerHandleId"].(string)] = row["providerId"].(string)
+		handle := row["providerHandleId"].(string)
+		ownership[handle] = row["providerId"].(string)
+		if row["providerId"] == "work-codex" {
+			if handle != "work-thread" || row["cwd"] != work.Home {
+				t.Fatalf("scoped Codex row = %#v, want cwd %q", row, work.Home)
+			}
+			importCwd = row["cwd"].(string)
+		}
 	}
 	if !reflect.DeepEqual(ownership, map[string]string{"work-thread": "work-codex", "other-thread": "other-codex"}) {
 		t.Fatalf("cross-instance ownership: %#v", ownership)
 	}
+	if importCwd == "" {
+		t.Fatal("listing omitted the import cwd")
+	}
 	sink := &recordingSink{}
-	srv.handleImportAgent(context.Background(), sink, request(t, map[string]any{"providerId": "work-codex", "providerHandleId": "work-thread", "cwd": work.Home}))
+	srv.handleImportAgent(context.Background(), sink, request(t, map[string]any{"providerId": "work-codex", "providerHandleId": "work-thread", "cwd": importCwd}))
 	status := decodeSinkStatus(t, sink.texts[len(sink.texts)-1])
 	if status["status"] != "agent_resumed" {
 		t.Fatalf("import = %#v", status)
