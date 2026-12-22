@@ -33,6 +33,7 @@ function createSnapshot(
     availableModes: input.availableModes ?? [],
     pendingPermissions: input.pendingPermissions ?? [],
     persistence: input.persistence ?? null,
+    ...(input.handoffRecovery ? { handoffRecovery: input.handoffRecovery } : {}),
     title: input.title ?? null,
     labels: (input.labels ?? {}) as AgentSnapshotPayload["labels"],
   };
@@ -100,6 +101,19 @@ describe("normalizeAgentSnapshot", () => {
     );
 
     expect(agent.parentAgentId).toBe("parent-1");
+  });
+
+  it("preserves an uncertain handoff identity without exposing private context", () => {
+    const recovery = {
+      attemptId: "attempt-1",
+      provider: "codex",
+      sessionId: "native-session-1",
+    };
+    const snapshot = createSnapshot({ status: "closed", handoffRecovery: recovery });
+    const agent = normalizeAgentSnapshot(snapshot, "server-1");
+    expect(agent.handoffRecovery).toEqual(recovery);
+    expect(projectAgentSnapshot(agent).handoffRecovery).toEqual(recovery);
+    expect(snapshot).not.toHaveProperty("context");
   });
 
   it("maps missing, empty, and non-string parent labels to null", () => {

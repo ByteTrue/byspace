@@ -13,6 +13,10 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if os.Getenv("BYSPACE_MSP_BLOCK_STDIN") == "1" {
+		runBlockedMSPHelper()
+		return
+	}
 	if os.Getenv("BYSPACE_MSP_HELPER") == "1" {
 		runMSPHelper()
 		return

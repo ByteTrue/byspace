@@ -113,6 +113,17 @@ func TestBuildLaunchArgsUsesOnlyNativeOMPFlags(t *testing.T) {
 		t.Fatalf("argv=%#v, want %#v", got, want)
 	}
 }
+func TestBuildLaunchArgsPreservesExplicitCustomMode(t *testing.T) {
+	for _, mode := range [][]string{{"--mode", "rpc"}, {"--mode=rpc"}} {
+		command := append([]string{"omp"}, mode...)
+		got := BuildLaunchArgs(command, "", true, "", "", nil)
+		want := append(append([]string(nil), command...), "--no-session")
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("argv=%#v, want explicit custom mode %#v", got, want)
+		}
+	}
+}
+
 func TestEstablishProtocolReturnsNegotiationError(t *testing.T) {
 	transport := &fakeTransport{registered: make(chan struct{}), response: map[string]any{}, err: errors.New("rejected"), done: make(chan struct{})}
 	done := make(chan error, 1)

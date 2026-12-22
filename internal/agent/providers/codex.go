@@ -92,6 +92,7 @@ type CodexSession struct {
 	subagentTimelines   map[string][]sdk.TimelineEntry
 	subagentOutputIdx   map[string]int
 	finishWaiters       []chan error
+	backgroundMu        sync.Mutex
 	terminalProcesses   map[string]map[string]bool
 	interruptedTurns    map[string]bool
 	terminalTurnOrder   []string
@@ -880,7 +881,7 @@ func (s *CodexSession) Prompt(ctx context.Context, message string, images []sdk.
 }
 
 func (s *CodexSession) prompt(ctx context.Context, message string, images []sdk.ImageContent, allowSlash bool) error {
-	if allowSlash {
+	if allowSlash && sdk.ChatHistoryText(ctx) == "" {
 		handled, err := s.tryHandleCodexSlash(ctx, message)
 		if handled {
 			return err
@@ -914,7 +915,11 @@ func (s *CodexSession) prompt(ctx context.Context, message string, images []sdk.
 	s.nextInputPrefix = nil
 	s.mu.Unlock()
 
-	input := append([]map[string]any{}, inputPrefix...)
+	input := []map[string]any{}
+	if history := sdk.ChatHistoryText(ctx); history != "" {
+		input = append(input, map[string]any{"type": "text", "text": history})
+	}
+	input = append(input, inputPrefix...)
 	input = append(input, map[string]any{"type": "text", "text": message})
 	input = append(input, imageBlocksForCodex(images)...)
 	s.ensureCollaborationModes(ctx)

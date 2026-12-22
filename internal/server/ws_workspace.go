@@ -552,7 +552,7 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		return
 	}
 	if archived := s.archivedProviderSession(provider, handle); archived != nil {
-		original := *archived
+		original := archived.Clone()
 		if strings.TrimSpace(archived.Cwd) != "" {
 			if _, ws, wsErr := s.ensureWorkspaceForCwd(archived.Cwd); wsErr != nil {
 				failImport(wsErr.Error())
@@ -1298,28 +1298,34 @@ func (s *Server) importedProviderHandles() (map[string]bool, error) {
 	}
 	out := make(map[string]bool, len(agents))
 	for _, agent := range agents {
-		if agent.ArchivedAt != nil || agent.Persistence == nil {
+		if agent.ArchivedAt != nil {
 			continue
 		}
-		handle := strings.TrimSpace(agent.Persistence.SessionID)
-		if handle == "" {
-			continue
-		}
-		provider := agent.Provider
-		if secret := agent.Persistence.Provider; strings.TrimSpace(secret) != "" {
-			provider = secret
-		}
-		out[provider+":"+handle] = true
-		if normalized := normalizedProviderHandle(handle); normalized != "" {
-			out[provider+":"+normalized] = true
-		}
-		// The native handle records the provider's own id, which is what the picker lists. Both are
-		// recorded because a resumed session and an imported one identify the session differently.
-		if nh, ok := agent.Persistence.NativeHandle.(string); ok && strings.TrimSpace(nh) != "" {
-			nh = strings.TrimSpace(nh)
-			out[provider+":"+nh] = true
-			if normalized := normalizedProviderHandle(nh); normalized != "" {
+		for _, session := range ownedProviderSessions(agent) {
+			if session.Persistence == nil {
+				continue
+			}
+
+			handle := strings.TrimSpace(session.Persistence.SessionID)
+			if handle == "" {
+				continue
+			}
+			provider := session.Provider
+			if secret := session.Persistence.Provider; strings.TrimSpace(secret) != "" {
+				provider = secret
+			}
+			out[provider+":"+handle] = true
+			if normalized := normalizedProviderHandle(handle); normalized != "" {
 				out[provider+":"+normalized] = true
+			}
+			// The native handle records the provider's own id, which is what the picker lists. Both are
+			// recorded because a resumed session and an imported one identify the session differently.
+			if nh, ok := session.Persistence.NativeHandle.(string); ok && strings.TrimSpace(nh) != "" {
+				nh = strings.TrimSpace(nh)
+				out[provider+":"+nh] = true
+				if normalized := normalizedProviderHandle(nh); normalized != "" {
+					out[provider+":"+normalized] = true
+				}
 			}
 		}
 	}

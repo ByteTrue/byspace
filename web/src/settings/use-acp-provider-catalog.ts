@@ -35,7 +35,7 @@ const localPresets: AcpProviderCatalogItem[] = [
     iconSvg: null,
     installLink: "https://github.com/can1357/oh-my-pi",
     extends: "omp",
-    command: ["omp", "--mode", "rpc"],
+    command: ["omp", "--mode", "rpc-ui"],
   },
 ];
 

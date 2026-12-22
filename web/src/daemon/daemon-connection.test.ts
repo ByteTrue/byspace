@@ -4289,6 +4289,56 @@ test("detaches an agent through the namespaced detach RPC", async () => {
   await expect(promise).resolves.toBeUndefined();
 });
 
+test("resolves an uncertain handoff through the explicit operator RPC", async () => {
+  const logger = createMockLogger();
+  const mock = createMockTransport();
+
+  const connection = new DaemonConnection({
+    url: "ws://test",
+    connectionId: "clsk_unit_test",
+    logger,
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  connections.push(connection);
+
+  const connectPromise = connection.connect();
+  mock.triggerOpen();
+  await connectPromise;
+
+  const promise = connection.resolveAgentHandoff("agent-1", {
+    attemptId: "attempt-1",
+    provider: "native",
+    sessionId: "session-1",
+  });
+
+  expect(mock.sent).toHaveLength(1);
+  const request = parseSentFrame(mock.sent[0]);
+  expect(request).toMatchObject({
+    type: "agent.handoff.resolve.request",
+    agentId: "agent-1",
+    expectedProvider: "native",
+    expectedSessionId: "session-1",
+    expectedAttemptId: "attempt-1",
+    resolution: "continue_without_resending_context",
+  });
+  expect(typeof request.requestId).toBe("string");
+
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "agent.handoff.resolve.response",
+      payload: {
+        requestId: request.requestId,
+        agentId: "agent-1",
+        accepted: true,
+        error: null,
+      },
+    }),
+  );
+
+  await expect(promise).resolves.toBeUndefined();
+});
+
 test("sends active-scoped fetch_agents_request", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();

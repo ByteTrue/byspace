@@ -160,6 +160,12 @@ export interface AgentPersistenceHandle {
   metadata?: AgentMetadata;
 }
 
+export interface AgentHandoffRecovery {
+  attemptId: string;
+  provider: AgentProvider;
+  sessionId: string;
+}
+
 export type AgentPromptContentBlock =
   | { type: "text"; text: string }
   | { type: "image"; data: string; mimeType: string }
@@ -458,12 +464,14 @@ export type AgentPermissionResponse =
   | {
       behavior: "allow";
       selectedActionId?: string;
+      metadata?: AgentMetadata;
       updatedInput?: AgentMetadata;
       updatedPermissions?: AgentPermissionUpdate[];
     }
   | {
       behavior: "deny";
       selectedActionId?: string;
+      metadata?: AgentMetadata;
       message?: string;
       interrupt?: boolean;
     };

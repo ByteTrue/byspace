@@ -362,10 +362,50 @@ session follows the same rule in reverse.
 
 ## Background activity
 
-The composer's background track reads the same normalized task shape from Pi background terminals,
-Claude native background tasks, and OpenCode v2 shells. Stop operates on the selected native ID and
-returns the provider's refreshed roster; the daemon does not mark a task stopped before the provider
-confirms it. OpenCode v1 has no native shell inventory, so it does not show this track.
+The composer's background track is a view of provider-owned work. Keep unsupported job kinds visible,
+but offer Stop only when the provider supplies a structured, job-scoped control. A missing capability
+is not permission to send a slash command as a new prompt. The existing `agent.pi.manage_background_terminal`
+RPC name is historical; it serves every native adapter.
+
+| Native source                    | Stop capability                                                                     |
+| -------------------------------- | ----------------------------------------------------------------------------------- |
+| Claude background tasks          | `stop_task` for native shell tasks; unknown kinds remain read-only                  |
+| Codex thread terminals           | Per-process `thread/backgroundTerminals/terminate`, confirmed by a refreshed roster |
+| OpenCode v2 shells               | Per-shell DELETE after verifying current session ownership                          |
+| Pi background-terminal extension | Read-only: its slash-command prompt route is not a structured control               |
+| OMP extension job snapshot       | Context `cancelAsyncJob` when detected; older contexts remain read-only             |
+
+OpenCode v1 has no native shell inventory. OMP's display adapter must not filter or replace the full
+`OMPBackgroundWorkSnapshot()` used by idle collection: unknown jobs and malformed rosters still veto
+collection. OMP system instructions belong in the generated extension's `before_agent_start` hook so
+native `APPEND_SYSTEM.md` discovery survives. Keep that extension file alive until process exit,
+including failed startup cleanup.
+
+### Verified OMP and Pi control contracts
+
+OMP's command palette is not proof of an extension control API. At
+[v18.8.8 (`1ca13863`), `ExtensionContext`](https://github.com/can1357/oh-my-pi/blob/1ca13863a82825bdce02908b3db9713e9b084290/packages/coding-agent/src/extensibility/extensions/types.ts#L491-L494),
+the context exposes `getAsyncJobSnapshot` but no cancellation method. The pinned reference
+(`a657c855`, `omp/agent.ts:1346`) uses a prompt containing `/jobs kill`; BySpace does not use that route.
+
+The verified public
+[v19.4.4 (`a9fcb2a5`) context](https://github.com/can1357/oh-my-pi/blob/a9fcb2a51bc7fc9f35796d872ade47c9298e114e/packages/coding-agent/src/extensibility/extensions/types.ts#L880-L887)
+adds `cancelAsyncJob(id): boolean`. Its
+[runner binding](https://github.com/can1357/oh-my-pi/blob/a9fcb2a51bc7fc9f35796d872ade47c9298e114e/packages/coding-agent/src/extensibility/extensions/runner.ts#L2166-L2167)
+and [owner-scoped implementation](https://github.com/can1357/oh-my-pi/blob/a9fcb2a51bc7fc9f35796d872ade47c9298e114e/packages/coding-agent/src/session/async-job-views.ts#L157-L174)
+are the contract behind the generated handler. Detect that method on the live context rather than
+assuming a release number. Requests cross a private per-runtime file mailbox; no shell, model
+prompt, tool invocation, or synthetic permission dialog is involved. Native acceptance alone is
+not terminal confirmation. A replacement context invalidates the mailbox generation.
+
+Pi's inspected `@earendil-works/pi-coding-agent@1.10.0` declarations (`dist/core/extensions/types.d.ts`,
+`ExtensionContext` and `ExtensionAPI`) expose no native background-job cancellation method; `exec`
+executes shell commands. The inspected `pi-extensions-collection` commit
+[`6297b933`, background-terminal](https://github.com/ByteTrue/pi-extensions-collection/blob/6297b933e911574f62ec00ab6eb4c89ca37feb31/background-terminal/background-terminal.ts)
+registers `background_kill` as a tool and `/background` as a command, not an out-of-band host
+endpoint. Its exported default manager is not proof of the manager selected by a configured
+runtime. Pi therefore stays read-only until a configured extension supplies a verifiable
+session-scoped host contract; neither command discovery nor a guessed event-bus topic enables Stop.
 
 ## Protocol parity ledger
 

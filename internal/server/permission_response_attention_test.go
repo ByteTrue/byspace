@@ -145,7 +145,7 @@ func TestStaleAnswerRejectedWithoutOverwritingUserInput(t *testing.T) {
 	respondToAttentionQuestion(t, srv, "answered", "allow")
 	sink := &recordingSink{}
 	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{
-		"type": "agent_permission_response", "agentId": questionResponseAgentID,
+		"type": "agent.permission.respond.request", "agentId": questionResponseAgentID,
 		"requestId": "answered", "response": map[string]any{"behavior": "deny"},
 	}))
 	got := decodeLastSessionPayload(t, sink, "rpc_error")
@@ -165,5 +165,42 @@ func TestDuplicateQuestionResponsePreservesOtherAttention(t *testing.T) {
 				t.Fatalf("duplicate answer erased %s attention: %+v", reason, rec)
 			}
 		})
+	}
+}
+
+// Muse keeps the current request until its native stream settles it.
+type admittedQuestionSession struct{ *questionResponseSession }
+
+func (*admittedQuestionSession) PermissionResponsesAreAdmissions() bool           { return true }
+func (*admittedQuestionSession) RespondToPermission(string, map[string]any) error { return nil }
+
+func TestPermissionAdmissionDoesNotPublishResolution(t *testing.T) {
+	srv, sess, sink := newQuestionResponseFixture(t, "running", "stage-1")
+	srv.agents[questionResponseAgentID].session = &admittedQuestionSession{sess}
+	srv.markAgentAttention(questionResponseAgentID, AttentionReasonPermission, "2026-12-13T04:00:00Z")
+	srv.handleAgentPermissionResponse(t.Context(), sink, request(t, map[string]any{"agentId": questionResponseAgentID, "requestId": "stage-1", "response": map[string]any{"behavior": "allow"}}))
+	acknowledged := false
+	for _, frame := range decodeRecordedMessages(t, sink) {
+		message, _ := frame["message"].(map[string]any)
+		if message["type"] == "agent.permission.respond.response" {
+			acknowledged = true
+		}
+		if message["type"] == "agent_permission_resolved" {
+			t.Fatal("admission published terminal resolution")
+		}
+		if message["type"] == "agent_stream" {
+			payload, _ := message["payload"].(map[string]any)
+			event, _ := payload["event"].(map[string]any)
+			if event["type"] == "permission_resolved" {
+				t.Fatal("admission settled inline card")
+			}
+		}
+	}
+	if !acknowledged || len(sess.PendingPermissions()) != 1 {
+		t.Fatal("admission acknowledgement lost pending request")
+	}
+	rec, _ := srv.store.GetAgent(questionResponseAgentID)
+	if !rec.RequiresAttention {
+		t.Fatal("admission cleared pending attention")
 	}
 }

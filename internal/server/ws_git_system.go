@@ -1362,13 +1362,14 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 
 	case "set_agent_feature_request":
 		var featReq struct {
-			RequestID string `json:"requestId"`
-			AgentID   string `json:"agentId"`
-			FeatureID string `json:"featureId"`
-			Value     any    `json:"value"`
+			ExpectedProvider string `json:"expectedProvider"`
+			RequestID        string `json:"requestId"`
+			AgentID          string `json:"agentId"`
+			FeatureID        string `json:"featureId"`
+			Value            any    `json:"value"`
 		}
 		_ = json.Unmarshal(raw, &featReq)
-		mp, release, featureErr := s.beginAgentControl(featReq.AgentID)
+		mp, release, featureErr := s.beginAgentControl(featReq.AgentID, featReq.ExpectedProvider)
 		defer release()
 		if featureErr == nil && featReq.FeatureID == "" {
 			featureErr = fmt.Errorf("featureId is required")
@@ -1880,6 +1881,13 @@ func rewindCapabilitiesForSession(provider string, session providers.ManagedSess
 // than silently doing nothing.
 func (s *Server) rewindConversation(ctx context.Context, mp *managedPi, target, mode string) error {
 	agentRecord := mp.recordSnapshot()
+	if h := agentRecord.ProviderHistory; h != nil {
+		for _, row := range h.Prefix {
+			if row.Item.Type == "user_message" && (row.Item.MessageID == target || row.Item.OptimisticMessageID == target) {
+				return fmt.Errorf("cannot rewind before the latest provider switch")
+			}
+		}
+	}
 	rw, ok := mp.session.(interface {
 		RewindConversation(context.Context, string) error
 		TreeEntryForMessage(string) (string, bool)

@@ -2,8 +2,11 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"github.com/ByteTrue/byspace/internal/store"
 	"strings"
+	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -12,7 +15,7 @@ import (
 // Settings share the replacement lane so a native acknowledgement cannot race
 // another setting, archive, restart, or provider switch. Recheck the generation
 // after acquiring the lane: loading may have completed just before a replacement.
-func (s *Server) beginAgentControl(agentID string) (*managedPi, func(), error) {
+func (s *Server) beginAgentControl(agentID, expectedProvider string) (*managedPi, func(), error) {
 	mp, err := s.ensureAgentLoaded(agentID)
 	if err != nil {
 		return nil, func() {}, err
@@ -20,6 +23,9 @@ func (s *Server) beginAgentControl(agentID string) (*managedPi, func(), error) {
 	release := s.beginLifecycleMutation(agentID)
 	if err := s.checkAgentControl(mp); err != nil {
 		return nil, release, err
+	}
+	if expectedProvider != "" && mp.recordSnapshot().Provider != expectedProvider {
+		return nil, release, fmt.Errorf("agent provider changed before applying settings")
 	}
 	return mp, release, nil
 }
@@ -123,4 +129,131 @@ func applyFeatureControl(ctx context.Context, mp *managedPi, values map[string]a
 		return nil
 	}
 	return fmt.Errorf("%w: %s reads its feature toggles at launch", providers.ErrSettingNeedsRestart, mp.recordSnapshot().Provider)
+}
+
+type agentControlConfig struct {
+	ModelID           *string        `json:"modelId"`
+	ModeID            *string        `json:"modeId"`
+	ThinkingOptionID  *string        `json:"thinkingOptionId"`
+	FeatureValues     map[string]any `json:"featureValues"`
+	ModelRequested    bool           `json:"-"`
+	ThinkingRequested bool           `json:"-"`
+}
+
+// applyAgentControls runs under the caller's lifecycle reservation. Both live
+// settings and a queued turn keep the acknowledged prefix on partial failure.
+func (s *Server) applyAgentControls(ctx context.Context, mp *managedPi, config agentControlConfig) error {
+	if err := s.checkAgentControl(mp); err != nil {
+		return err
+	}
+	// Preserve each acknowledged step even if a later step in the bundle fails.
+	var applyErr error
+	var modelApplied, thinkingApplied, modeApplied, featuresApplied bool
+	if config.ModelRequested {
+		var selectedModel *string
+		selectedModel, modelApplied, applyErr = s.applyModelControl(ctx, mp, config.ModelID)
+		if modelApplied {
+			config.ModelID = selectedModel
+		}
+	}
+	if applyErr == nil && config.ThinkingRequested {
+		config.ThinkingOptionID = normalizedControl(config.ThinkingOptionID)
+		level := ""
+		if config.ThinkingOptionID != nil {
+			level = *config.ThinkingOptionID
+		}
+		if err := mp.session.SetThinkingLevel(ctx, level); err != nil {
+			applyErr = err
+		} else {
+			thinkingApplied = true
+		}
+	}
+	spec := providers.ResolveProviderSpecWithConfig(mp.recordSnapshot().Provider, s.providerConfigFor(mp.recordSnapshot().Provider))
+	if applyErr == nil && config.ModeID != nil && (strings.TrimSpace(*config.ModeID) != "" || spec.Protocol == "claude-stream") {
+		if setter, ok := mp.session.(providers.ModeSetter); ok {
+			if err := setter.SetMode(ctx, *config.ModeID); err != nil {
+				applyErr = err
+			} else {
+				modeApplied = true
+			}
+		} else if applyErr == nil {
+			applyErr = fmt.Errorf("%s reads its mode at launch; restart the agent to change it", mp.recordSnapshot().Provider)
+		}
+	}
+	featureValues := config.FeatureValues
+	if config.ModelRequested && mp.recordSnapshot().Provider == "codex" {
+		if len(featureValues) > 0 {
+			filtered := make(map[string]any, len(featureValues))
+			for key, value := range featureValues {
+				if key != "service_tier" {
+					filtered[key] = value
+				}
+			}
+			featureValues = filtered
+		}
+	}
+	if applyErr == nil && len(featureValues) > 0 {
+		applyErr = applyFeatureControl(ctx, mp, featureValues)
+		featuresApplied = applyErr == nil
+	}
+
+	selectedState, selectionErr := s.agentControlState(ctx, mp)
+	if applyErr == nil {
+		applyErr = selectionErr
+	}
+	if !modelApplied && !thinkingApplied && !modeApplied && !featuresApplied {
+		if applyErr != nil {
+			s.syncACPSelection(ctx, mp)
+		}
+		return applyErr
+	}
+
+	if ownershipErr := s.checkAgentControl(mp); ownershipErr != nil {
+		return ownershipErr
+	}
+
+	s.mu.Lock()
+	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
+		if rec.Config == nil {
+			rec.Config = &store.AgentConfig{}
+		}
+		if modelApplied {
+			rec.Config.Model = config.ModelID
+		}
+		if modelApplied && rec.Provider == "codex" && rec.Config.FeatureValues != nil {
+			delete(rec.Config.FeatureValues, "service_tier")
+		}
+		if modeApplied {
+			rec.Config.ModeID = config.ModeID
+			rec.LastModeID = config.ModeID
+		}
+		if thinkingApplied {
+			rec.Config.ThinkingOptionID = config.ThinkingOptionID
+		}
+		applyACPSelection(rec, selectedState)
+		if modeApplied && selectedState != nil && selectedState.ModeID != "" {
+			rec.LastModeID = &selectedState.ModeID
+		}
+		if modelApplied && config.ModelID == nil {
+			rec.Config.Model = nil
+		}
+		if featuresApplied {
+			if rec.Config.FeatureValues == nil {
+				rec.Config.FeatureValues = map[string]any{}
+			}
+			for key, value := range featureValues {
+				rec.Config.FeatureValues[key] = value
+			}
+		}
+		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	})
+	s.mu.Unlock()
+	if err := s.store.UpsertAgent(recCopy); err != nil {
+		return errors.Join(applyErr, err)
+	}
+	// A bundle changes several fields at once; the composer and the picker both read them from the
+	// agent snapshot, so the update has to be pushed rather than left to the response.
+	s.broadcastAgentUpdate(recCopy)
+
+	return applyErr
 }

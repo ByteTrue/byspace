@@ -255,7 +255,7 @@ export function QuestionFormCard({ permission, onRespond, isResponding }: Questi
               disabled={isResponding}
               data-testid="question-form-dismiss"
             >
-              {respondingAction === "dismiss" ? (
+              {isResponding && respondingAction === "dismiss" ? (
                 <Spinner data-icon="inline-start" />
               ) : (
                 <X data-icon="inline-start" />
@@ -274,7 +274,9 @@ export function QuestionFormCard({ permission, onRespond, isResponding }: Questi
                 data-testid="question-form-decline"
                 onClick={handleDecline}
               >
-                {respondingAction === "decline" ? <Spinner data-icon="inline-start" /> : null}
+                {isResponding && respondingAction === "decline" ? (
+                  <Spinner data-icon="inline-start" />
+                ) : null}
                 {t("message.question.decline")}
               </Button>
             ) : null}
@@ -282,7 +284,9 @@ export function QuestionFormCard({ permission, onRespond, isResponding }: Questi
               {t("message.question.next")}
             </QuestionnaireNext>
             <QuestionnaireSubmit data-testid="question-form-primary-action" disabled={isResponding}>
-              {respondingAction === "submit" ? <Spinner data-icon="inline-start" /> : null}
+              {isResponding && respondingAction === "submit" ? (
+                <Spinner data-icon="inline-start" />
+              ) : null}
               {t("message.question.submit")}
             </QuestionnaireSubmit>
           </QuestionnaireActions>

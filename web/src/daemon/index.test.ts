@@ -277,7 +277,7 @@ test("agent handles send permission responses for their agent", async () => {
   expect(parseSentFrame(ws.sent.at(-1))).toEqual({
     type: "session",
     message: {
-      type: "agent_permission_response",
+      type: "agent.permission.respond.request",
       agentId: "agent_sdk",
       requestId: "permission-request",
       response: {
@@ -289,6 +289,66 @@ test("agent handles send permission responses for their agent", async () => {
     },
   });
 
+  await connection.close();
+});
+
+async function openPermissionConnection() {
+  vi.stubGlobal("WebSocket", FakeWebSocket);
+  const connection = new DaemonConnection({
+    url: "ws://daemon.test",
+    connectionId: "permission-test",
+    reconnect: { enabled: false },
+  });
+  const connected = connection.connect();
+  const ws = FakeWebSocket.instances[0];
+  ws.open();
+  ws.message(
+    sessionMessage({
+      type: "status",
+      payload: {
+        status: "server_info",
+        serverId: "srv_permissions",
+        hostname: null,
+        version: null,
+      },
+    }),
+  );
+  await connected;
+  return { connection, ws };
+}
+
+test("permission admission acknowledges the command without requiring terminal resolution", async () => {
+  const { connection, ws } = await openPermissionConnection();
+  const response = connection.respondToPermissionAndWait("agent_sdk", "approval", {
+    behavior: "allow",
+  });
+  ws.message(
+    sessionMessage({
+      type: "agent.permission.respond.response",
+      payload: { agentId: "agent_sdk", requestId: "approval" },
+    }),
+  );
+  await expect(response).resolves.toBeUndefined();
+  await connection.close();
+});
+
+test("a rejected permission response stays a failure", async () => {
+  const { connection, ws } = await openPermissionConnection();
+  const response = connection.respondToPermissionAndWait("agent_sdk", "question", {
+    behavior: "allow",
+  });
+  const rejection = expect(response).rejects.toThrow("Native answer rejected");
+  ws.message(
+    sessionMessage({
+      type: "rpc_error",
+      payload: {
+        requestId: "question",
+        requestType: "agent.permission.respond.request",
+        error: "Native answer rejected",
+      },
+    }),
+  );
+  await rejection;
   await connection.close();
 });
 

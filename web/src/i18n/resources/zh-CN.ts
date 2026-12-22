@@ -185,6 +185,12 @@ export const zhCN: TranslationResources = {
       title_mr: "附加 issue 或 MR",
     },
   },
+  providerSwitch: {
+    staged: "下一条消息将切换至 {{provider}}",
+    cancel: "取消切换",
+    failed: "切换至 {{provider}} 失败。编辑或立即发送以重试。",
+    marker: "已从 {{from}} 切换至 {{to}}",
+  },
   agentControls: {
     provider: {
       fallback: "Provider",
@@ -284,6 +290,17 @@ export const zhCN: TranslationResources = {
     archived: {
       callout: "此 Agent 已归档",
       unarchive: "取消归档",
+    },
+    handoffRecovery: {
+      title: "提供商交接状态不确定",
+      description:
+        "BySpace 无法确认上一个提供商是否已收到私有聊天记录。请先查看其原生会话。继续操作不会重新发送该记录，但原生工作可能已经发生。",
+      action: "继续但不重新发送上下文",
+      confirmTitle: "继续但不重新发送之前的上下文？",
+      confirmMessage:
+        "BySpace 不会重新发送上一个提供商的私有聊天历史。原生工作可能已经发生，请在继续前确认原生会话。",
+      resolving: "正在继续...",
+      failed: "无法确认交接状态。",
     },
   },
   sessions: {
