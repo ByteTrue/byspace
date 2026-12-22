@@ -146,6 +146,15 @@ function SheetHeaderRow({
 }) {
   const { t } = useTranslation();
   const back = header.back;
+  let subtitleNode: ReactNode = null;
+  if (header.subtitle) {
+    subtitleNode =
+      typeof header.subtitle === "string" ? (
+        <Description>{header.subtitle}</Description>
+      ) : (
+        <Description asChild>{header.subtitle}</Description>
+      );
+  }
   return (
     <div className="flex items-center gap-2">
       {back ? (
@@ -164,7 +173,7 @@ function SheetHeaderRow({
         <Title className="truncate" data-testid={header.titleTestID}>
           {header.title}
         </Title>
-        {header.subtitle ? <Description asChild>{header.subtitle}</Description> : null}
+        {subtitleNode}
       </div>
       {header.actions ? <div className="flex items-center gap-2">{header.actions}</div> : null}
     </div>

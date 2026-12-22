@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useMemo,
+  useReducer,
+  useState,
+  useSyncExternalStore,
+  type ChangeEvent,
+  type KeyboardEvent,
+} from "react";
 import { useLocation } from "react-router";
 import { useTranslation } from "react-i18next";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
@@ -29,22 +37,20 @@ function serverIdFromPath(pathname: string): string | null {
   return null;
 }
 
-function useRejectedHosts(hosts: HostProfile[]): Array<{
+interface RejectedHostEntry {
   host: HostProfile;
   rejection: DaemonHelloRejection;
   snapshot: HostRuntimeSnapshot;
-}> {
+}
+
+function useRejectedHosts(hosts: HostProfile[]): RejectedHostEntry[] {
   const store = getHostRuntimeStore();
   useSyncExternalStore(
     (onStoreChange) => store.subscribeAll(onStoreChange),
     () => store.getVersion(),
     () => store.getVersion(),
   );
-  const result: Array<{
-    host: HostProfile;
-    rejection: DaemonHelloRejection;
-    snapshot: HostRuntimeSnapshot;
-  }> = [];
+  const result: RejectedHostEntry[] = [];
   for (const host of hosts) {
     const snapshot = store.getSnapshot(host.serverId);
     if (snapshot?.helloRejection) {
@@ -94,12 +100,53 @@ export function HostRefusalSheetHost() {
     <HostRefusalSheet
       key={activeKey}
       serverId={active.host.serverId}
-      hostName={active.host.label?.trim() || active.host.serverId}
+      hostName={active.host.label.trim() || active.host.serverId}
       rejection={active.rejection}
       onDismiss={handleDismiss}
       onRetry={handleRetry}
     />
   );
+}
+
+interface RefusalFormState {
+  password: string;
+  showPassword: boolean;
+  submitting: boolean;
+  error: string | null;
+  passwordRequested: boolean;
+}
+
+type RefusalFormAction =
+  | { type: "set_password"; value: string }
+  | { type: "toggle_show_password" }
+  | { type: "request_password" }
+  | { type: "submit_started" }
+  | { type: "submit_finished"; error: string | null }
+  | { type: "set_error"; error: string | null };
+
+const INITIAL_REFUSAL_FORM: RefusalFormState = {
+  password: "",
+  showPassword: false,
+  submitting: false,
+  error: null,
+  passwordRequested: false,
+};
+
+function refusalFormReducer(state: RefusalFormState, action: RefusalFormAction): RefusalFormState {
+  switch (action.type) {
+    case "set_password":
+      return { ...state, password: action.value, error: null };
+    case "toggle_show_password":
+      return { ...state, showPassword: !state.showPassword };
+    case "request_password":
+      return { ...state, passwordRequested: true };
+    case "submit_started":
+      return { ...state, submitting: true, error: null };
+    case "submit_finished":
+      return { ...state, submitting: false, error: action.error };
+    case "set_error":
+      return { ...state, error: action.error };
+  }
 }
 
 function HostRefusalSheet({
@@ -117,32 +164,29 @@ function HostRefusalSheet({
 }) {
   const { t } = useTranslation();
   const { submitHostPassword } = useHostMutations();
-  const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [passwordRequested, setPasswordRequested] = useState(false);
+  const [form, dispatch] = useReducer(refusalFormReducer, INITIAL_REFUSAL_FORM);
 
   const presentation = useMemo(
-    () => resolveHostRefusal({ rejection, hostName, t, passwordRequested }),
-    [hostName, passwordRequested, rejection, t],
+    () =>
+      resolveHostRefusal({
+        rejection,
+        hostName,
+        t,
+        passwordRequested: form.passwordRequested,
+      }),
+    [form.passwordRequested, hostName, rejection, t],
   );
   const showPasswordForm = presentation.canEnterPassword;
 
-  useEffect(() => {
-    setError(null);
-    setPasswordRequested(false);
-  }, [rejection.reason, rejection.message]);
-
   const handleSubmit = useCallback(async () => {
-    if (submitting) return;
-    const trimmed = password.trim();
+    if (form.submitting) return;
+    const trimmed = form.password.trim();
     if (!trimmed) {
-      setError(t("hostRefusal.passwordSheet.requiredError"));
+      dispatch({ type: "set_error", error: t("hostRefusal.passwordSheet.requiredError") });
       return;
     }
-    setSubmitting(true);
-    setError(null);
+    dispatch({ type: "submit_started" });
+    let error: string | null = null;
     try {
       const result = await submitHostPassword(serverId, trimmed);
       if (result.status === "online") {
@@ -150,25 +194,24 @@ function HostRefusalSheet({
         return;
       }
       if (result.status === "rejected") {
-        if (result.rejection?.reason === "incorrect_password") {
-          setError(t("hostRefusal.passwordSheet.incorrectError"));
-        } else if (result.rejection) {
-          const next = resolveHostRefusal({ rejection: result.rejection, hostName, t });
-          setError(
-            next.hostMessage ??
-              next.description ??
-              t("hostRefusal.refusedByHost.description", { hostName }),
-          );
+        if (result.rejection.reason === "incorrect_password") {
+          error = t("hostRefusal.passwordSheet.incorrectError");
         } else {
-          setError(t("hostRefusal.refusedByHost.description", { hostName }));
+          const next = resolveHostRefusal({ rejection: result.rejection, hostName, t });
+          error =
+            next.hostMessage ??
+            next.description ??
+            t("hostRefusal.refusedByHost.description", { hostName });
         }
-        return;
+      } else if (result.code === "host_not_found") {
+        error = t("settings.host.notFound");
+      } else {
+        error = result.message || t("hostRefusal.refusedByHost.description", { hostName });
       }
-      setError(result.message || t("hostRefusal.refusedByHost.description", { hostName }));
     } finally {
-      setSubmitting(false);
+      dispatch({ type: "submit_finished", error });
     }
-  }, [hostName, onDismiss, password, serverId, submitHostPassword, submitting, t]);
+  }, [form.password, form.submitting, hostName, onDismiss, serverId, submitHostPassword, t]);
 
   const handlePress = useCallback(() => {
     if (!showPasswordForm) {
@@ -178,26 +221,31 @@ function HostRefusalSheet({
     void handleSubmit();
   }, [handleSubmit, onRetry, showPasswordForm]);
 
-  const handlePasswordInput = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
-    setPassword(event.target.value);
-    setError(null);
+  const handlePasswordChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
+    dispatch({ type: "set_password", value: event.target.value });
   }, []);
   const handlePasswordKeyDown = useCallback(
-    (event: React.KeyboardEvent<HTMLInputElement>) => {
+    (event: KeyboardEvent<HTMLInputElement>) => {
       if (event.key === "Enter" && !event.nativeEvent.isComposing) {
         void handleSubmit();
       }
     },
     [handleSubmit],
   );
-  const toggleShowPassword = useCallback(() => setShowPassword((value) => !value), []);
-  const choosePassword = useCallback(() => setPasswordRequested(true), []);
+  const toggleShowPassword = useCallback(() => dispatch({ type: "toggle_show_password" }), []);
+  const choosePassword = useCallback(() => dispatch({ type: "request_password" }), []);
+
   let primaryLabel = t("common.actions.retry");
   if (showPasswordForm) {
-    primaryLabel = submitting
+    primaryLabel = form.submitting
       ? t("hostRefusal.passwordSheet.connecting")
       : t("hostRefusal.passwordSheet.connect");
   }
+  const shownError =
+    form.error ??
+    (rejection.reason === "incorrect_password"
+      ? t("hostRefusal.passwordSheet.incorrectError")
+      : null);
 
   const header = useMemo<SheetHeader>(
     () => ({ title: presentation.title, subtitle: hostName }),
@@ -230,41 +278,43 @@ function HostRefusalSheet({
               <FieldLabel>{t("hostRefusal.passwordSheet.label")}</FieldLabel>
               <div className="flex flex-row items-center gap-2">
                 <Input
-                  type={showPassword ? "text" : "password"}
-                  value={password}
+                  type={form.showPassword ? "text" : "password"}
+                  value={form.password}
                   placeholder={t("hostRefusal.passwordSheet.placeholder")}
                   autoFocus
                   autoCapitalize="none"
                   autoCorrect="off"
-                  onChange={handlePasswordInput}
+                  onChange={handlePasswordChange}
                   onKeyDown={handlePasswordKeyDown}
                   data-testid="host-refusal-password-input"
                 />
                 <Button variant="ghost" size="sm" type="button" onClick={toggleShowPassword}>
-                  {showPassword ? t("devices.password.hide") : t("devices.password.show")}
+                  {form.showPassword
+                    ? t("pairing.direct.passwordVisibility.hide")
+                    : t("pairing.direct.passwordVisibility.show")}
                 </Button>
               </div>
             </Field>
-            {error ? (
+            {shownError ? (
               <Alert variant="destructive" data-testid="host-refusal-error">
-                <AlertDescription>{error}</AlertDescription>
+                <AlertDescription>{shownError}</AlertDescription>
               </Alert>
             ) : null}
           </>
         ) : null}
         {!showPasswordForm && presentation.canEnterPassword ? (
-          <Button variant="outline" onClick={choosePassword} disabled={submitting}>
+          <Button variant="outline" onClick={choosePassword} disabled={form.submitting}>
             {t("hostRefusal.actions.enterPassword")}
           </Button>
         ) : null}
         <div className="flex flex-row justify-end gap-2">
-          <Button variant="secondary" onClick={onDismiss} disabled={submitting}>
+          <Button variant="secondary" onClick={onDismiss} disabled={form.submitting}>
             {t("common.actions.cancel")}
           </Button>
           <Button
             variant="default"
             onClick={handlePress}
-            disabled={submitting}
+            disabled={form.submitting}
             data-testid="host-refusal-primary"
           >
             {primaryLabel}

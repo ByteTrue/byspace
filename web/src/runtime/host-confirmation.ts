@@ -39,12 +39,12 @@ export class HostConfirmations {
     };
   }
 
-  answer(requestId: number, approved: boolean): void {
+  answer(input: { requestId: number; approved: boolean }): void {
     const current = this.pending;
-    if (!current || current.request.id !== requestId) return;
+    if (!current || current.request.id !== input.requestId) return;
     this.pending = null;
     this.emit();
-    current.resolve(approved);
+    current.resolve(input.approved);
   }
 
   confirmLink(offer: ConnectionOffer, savedHosts: HostProfile[]): Promise<boolean> {

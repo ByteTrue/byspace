@@ -113,29 +113,16 @@ async function checkChannel() {
 
   await channel.send(
     JSON.stringify({
-      type: "session",
-      message: {
-        type: "auth.password.submit.request",
-        requestId: "e2e_pw",
-        password,
-      },
-    }),
-  );
-  const auth = JSON.parse(await nextMessage(8000))?.message?.payload;
-  const authOk = auth?.ok === true;
-  console.log(`challenge echo + relay password: ${authOk ? "accepted" : "REFUSED"}`);
-  if (!authOk) return false;
-
-  await channel.send(
-    JSON.stringify({
       type: "hello",
-      connectionId: `e2e_ts_channel_${runId}`,
+      clientId: `e2e_ts_channel_${runId}`,
+      clientType: "browser",
       protocolVersion: 1,
-      capabilities: {},
+      auth: { kind: "password", password },
     }),
   );
   const info = JSON.parse(await nextMessage(8000))?.message?.payload;
   const ok = info?.status === "server_info" && info?.serverId === serverId;
+  console.log(`challenge echo + relay hello auth: ${ok ? "accepted" : "REFUSED"}`);
   console.log(`server_info: ${ok ? "received" : "MISSING"}`);
   ws.close();
   return ok;
@@ -210,12 +197,11 @@ async function checkAuthenticatedTerminal() {
         send(JSON.stringify({ type: "e2ee_challenge", challenge: ready.challenge }));
         send(
           JSON.stringify({
-            type: "session",
-            message: {
-              type: "auth.password.submit.request",
-              requestId: "e2e_auth_pw",
-              password,
-            },
+            type: "hello",
+            clientId: `e2e_terminal_auth_${runId}`,
+            clientType: "browser",
+            protocolVersion: 1,
+            auth: { kind: "password", password },
           }),
         );
       }
@@ -229,7 +215,7 @@ async function checkAuthenticatedTerminal() {
       return;
     }
     replies.push(JSON.parse(new TextDecoder().decode(opened)));
-    if (replies.at(-1)?.message?.payload?.ok === true) {
+    if (replies.at(-1)?.message?.payload?.status === "server_info") {
       const payload = new Uint8Array([0x02, slot, ...new TextEncoder().encode("id\n")]);
       ws.send(encrypt(shared, payload.buffer));
       console.log(`authenticated terminal input sent for slot ${slot}`);

@@ -131,7 +131,7 @@ func TestRelayConnectionRefusedWhenNoPasswordSet(t *testing.T) {
 
 	writeEncrypted(t, conn, shared, helloFrameWithPassword("remote", ""))
 	reply := readEncrypted(t, conn, shared)
-	if !strings.Contains(reply, `"type":"hello.rejected"`) || !strings.Contains(reply, `"reason":"password_required"`) {
+	if !strings.Contains(reply, `"type":"hello.rejected"`) || !strings.Contains(reply, `"reason":"auth_required"`) {
 		t.Fatalf("refusal did not explain itself: %s", reply)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

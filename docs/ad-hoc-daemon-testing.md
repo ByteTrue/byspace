@@ -61,7 +61,7 @@ func TestSomething(t *testing.T) {
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
-	// websocket.Dial(ctx, wsURL, ...) — see TestWebSocketHandshakeEchoesTheBearerSubprotocol
+	// websocket.Dial(ctx, wsURL, ...) — see TestDirectHelloStructuredRefusals
 }
 ```
 

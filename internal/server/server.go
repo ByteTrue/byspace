@@ -382,7 +382,6 @@ type Server struct {
 	// sinkAgentIDs is the authenticated per-agent identity for a socket.
 	sinkAgentIDs      map[frameSink]string
 	sinkAuthMethods   map[frameSink]string
-	sinkClients       map[frameSink]*clientSessionInfo
 	agentCredentialMu sync.Mutex
 	agentCredentials  *agentCredentialStore
 	// relayAuthPending_ marks relay connections that have not yet proven a password inside the
@@ -1154,7 +1153,6 @@ func (s *Server) serveSessionOnSinkGreeted(
 		delete(s.sinkPermissions, sink)
 		delete(s.sinkAgentIDs, sink)
 		delete(s.sinkAuthMethods, sink)
-		delete(s.sinkClients, sink)
 		s.mu.Unlock()
 		s.relayAuthForget(sink)
 		s.notePRStatusConnectionsChanged()
@@ -1449,10 +1447,6 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	// granted no permissions must not be able to drive agents or edit files just because it
 	// reached the handler. Local connections hold everything, which is what keeps the app
 	// working unchanged.
-	// The password proof is the one request that must work before permissions exist: it is what
-	// creates them. Running it through the table rejected it on a pending relay socket, so the
-	// proof was answered "Permission denied", the socket stayed unproven, and the hello that
-	// followed closed it — a client saw a relay connection that never finished connecting.
 	if !s.authorizationForSink(sink).AllowsInbound(base.Type) {
 		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
 			"status":    "error",

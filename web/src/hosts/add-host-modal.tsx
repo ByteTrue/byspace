@@ -1,11 +1,4 @@
-import {
-  useCallback,
-  useMemo,
-  useRef,
-  useState,
-  type ChangeEvent,
-  type KeyboardEvent,
-} from "react";
+import { useCallback, useMemo, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Eye, EyeOff, Link2 } from "lucide-react";
 import { useThemeObject } from "@/app/theme-object";
@@ -31,6 +24,7 @@ import { Input } from "@/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/ui/input-group";
 import { Tabs, TabsList, TabsTrigger } from "@/ui/tabs";
 import { pairWithOfferUrl, parsePairingOfferUrl } from "@/utils/pair-offer";
+import { useOfferConfirmation } from "@/hosts/use-offer-confirmation";
 import {
   DaemonConnectionTestError,
   getConnectionAuthFailureReason,
@@ -184,7 +178,7 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
   const [isPasswordVisible, setIsPasswordVisible] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
-  const approvedOfferKeyRef = useRef<string | null>(null);
+  const { confirmOffer, resetOfferConfirmation } = useOfferConfirmation();
 
   const clearInput = useCallback(() => {
     setInput(openDirectConnection());
@@ -217,9 +211,9 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
   const handleClose = useCallback(() => {
     if (isSaving) return;
     clearInput();
-    approvedOfferKeyRef.current = null;
+    resetOfferConfirmation();
     onClose();
-  }, [clearInput, isSaving, onClose]);
+  }, [clearInput, isSaving, onClose, resetOfferConfirmation]);
 
   const handleCancel = useCallback(() => {
     if (isSaving) return;
@@ -282,16 +276,12 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
           setErrorMessage(directConnectionLabels.invalidConnection);
           return;
         }
-        const offerKey = `${parsedOffer.offer.serverId}|${parsedOffer.offer.daemonPublicKeyB64}|${parsedOffer.offer.relay.endpoint}|${parsedOffer.offer.relay.useTls ?? false}`;
-        if (approvedOfferKeyRef.current !== offerKey) {
-          const confirmed = await hostMutations.confirmHostLink(parsedOffer.offer);
-          if (!confirmed) return;
-          approvedOfferKeyRef.current = offerKey;
-        }
+        if (!(await confirmOffer(parsedOffer.offer))) return;
         const { profile, hostname, isNewHost } = await pairWithOfferUrl({
           rawUrl: resolved.offerUrl,
           offer: parsedOffer.offer,
           knownServerIds: daemons.map((daemon) => daemon.serverId),
+          existingHosts: daemons,
           upsert: hostMutations.upsertConnectionFromOfferUrl,
           ...(resolved.password ? { daemonPassword: resolved.password } : {}),
         });
@@ -324,6 +314,7 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
       handleClose();
     },
     [
+      confirmOffer,
       daemons,
       directConnectionLabels.invalidConnection,
       handleClose,

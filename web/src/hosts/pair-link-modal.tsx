@@ -6,6 +6,7 @@ import { Link } from "lucide-react";
 import type { HostProfile } from "@/types/host-connection";
 import { useHosts, useHostMutations } from "@/runtime/host-runtime";
 import { pairWithOfferUrl, parsePairingOfferUrl } from "@/utils/pair-offer";
+import { useOfferConfirmation } from "@/hosts/use-offer-confirmation";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { Button } from "@/ui/button";
 import { useThemeObject } from "@/app/theme-object";
@@ -35,8 +36,8 @@ export function PairLinkModal({
   const theme = useThemeObject();
   const { t } = useTranslation();
   const daemons = useHosts();
-  const { upsertConnectionFromOfferUrl: upsertDaemonFromOfferUrl, confirmHostLink } =
-    useHostMutations();
+  const { upsertConnectionFromOfferUrl: upsertDaemonFromOfferUrl } = useHostMutations();
+  const { confirmOffer, resetOfferConfirmation } = useOfferConfirmation();
 
   const offerUrlRef = useRef(initialOfferUrl ?? "");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -44,7 +45,6 @@ export function PairLinkModal({
   const [daemonPassword, setDaemonPassword] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
-  const approvedOfferKeyRef = useRef<string | null>(null);
 
   const clearInput = useCallback(() => {
     offerUrlRef.current = "";
@@ -60,9 +60,9 @@ export function PairLinkModal({
     if (isSaving) return;
     clearInput();
     setErrorMessage("");
-    approvedOfferKeyRef.current = null;
+    resetOfferConfirmation();
     onClose();
-  }, [isSaving, clearInput, onClose]);
+  }, [isSaving, clearInput, onClose, resetOfferConfirmation]);
 
   const handleCancel = useCallback(() => {
     if (isSaving) return;
@@ -87,16 +87,12 @@ export function PairLinkModal({
 
       const password = daemonPassword.trim();
       const offer = parsed.offer;
-      const offerKey = `${offer.serverId}|${offer.daemonPublicKeyB64}|${offer.relay.endpoint}|${offer.relay.useTls ?? false}`;
-      if (approvedOfferKeyRef.current !== offerKey) {
-        const confirmed = await confirmHostLink(offer);
-        if (!confirmed) return;
-        approvedOfferKeyRef.current = offerKey;
-      }
+      if (!(await confirmOffer(offer))) return;
       const { profile, hostname, isNewHost } = await pairWithOfferUrl({
         rawUrl: raw,
         offer,
         knownServerIds: daemons.map((daemon) => daemon.serverId),
+        existingHosts: daemons,
         upsert: upsertDaemonFromOfferUrl,
         ...(password ? { daemonPassword: password } : {}),
       });
@@ -110,7 +106,7 @@ export function PairLinkModal({
       setIsSaving(false);
     }
   }, [
-    confirmHostLink,
+    confirmOffer,
     daemonPassword,
     daemons,
     handleClose,

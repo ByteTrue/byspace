@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// The file holds peer passwords, so it must not be world-readable.
+// The registry holds local peer configuration, so it must not be world-readable.
 func TestRegistrySavesPrivately(t *testing.T) {
 	requireTCP(t)
 	dir := t.TempDir()
@@ -20,7 +20,6 @@ func TestRegistrySavesPrivately(t *testing.T) {
 		PeerID:       "peer-1",
 		PeerHostname: &hostname,
 		URL:          "wss://relay.example.com",
-		Token:        "s3cret",
 		Forwards:     []ForwardConfig{{RemotePort: 3000, Label: "dev"}},
 	}); err != nil {
 		t.Fatal(err)

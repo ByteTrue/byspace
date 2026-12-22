@@ -1617,12 +1617,6 @@ export const zhCN: TranslationResources = {
       hostDisconnected: "Host 未连接",
     },
   },
-  devices: {
-    password: {
-      show: "显示密码",
-      hide: "隐藏密码",
-    },
-  },
   hostRefusal: {
     passwordRequired: {
       title: "需要密码",
@@ -1672,7 +1666,6 @@ export const zhCN: TranslationResources = {
       enterPassword: "输入密码",
     },
     passwordSheet: {
-      title: "{{hostName}} 的密码",
       label: "密码",
       placeholder: "输入主机密码",
       connect: "连接",

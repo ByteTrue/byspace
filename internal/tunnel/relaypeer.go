@@ -37,9 +37,6 @@ type TunnelReconnector struct {
 	// PeerPublicKey is the target's E2EE public key, base64. Empty disables E2EE, which is only
 	// correct for a loopback relay.
 	PeerPublicKey string
-	// Token is retained for older tunnel configs; relay sockets authenticate in hello, not on the
-	// upgrade, and a tunnel peer authorizes by its e2ee key and grant.
-	Token string
 	// LocalKey is this daemon's own key pair. Set, the tunnel handshakes with it, so the target can
 	// tell which daemon is connecting and check its grants. Unset, a fresh key is used and the
 	// target cannot authorize the connection.

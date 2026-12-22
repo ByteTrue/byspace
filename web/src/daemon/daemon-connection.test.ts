@@ -2,6 +2,7 @@ import { afterEach, expect, expectTypeOf, test, vi } from "vitest";
 import { z } from "zod";
 import {
   DaemonConnection,
+  normalizeHelloRejection,
   type DaemonConnectionTrace,
   type DaemonTransport,
   type Logger,
@@ -298,6 +299,23 @@ test("delivers dedicated agent attention notifications", async () => {
   expect(notifications).toEqual([payload]);
 });
 
+test("normalizes hello rejection reasons, accepted methods and messages", () => {
+  expect(
+    normalizeHelloRejection({
+      reason: " incorrect_password ",
+      accepts: ["password", "password", "", 7, "invite"],
+      message: "  Incorrect password  ",
+    }),
+  ).toEqual({
+    reason: "incorrect_password",
+    accepts: ["password", "invite"],
+    message: "Incorrect password",
+  });
+  expect(
+    normalizeHelloRejection({ reason: "incompatible_protocol", accepts: ["password"] }),
+  ).toEqual({ reason: "incompatible_protocol", accepts: [] });
+});
+
 test("sends hello with the connection identity", async () => {
   const mock = createMockTransport();
   const connection = new DaemonConnection({
@@ -318,7 +336,6 @@ test("sends hello with the connection identity", async () => {
     clientId: "hello_unit_test",
     clientType: "browser",
     protocolVersion: 1,
-    clientInfo: { platform: "web" },
   });
 });
 

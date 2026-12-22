@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { bindHostRuntimeAppState } from "@/navigation/host-runtime-bootstrap";
-import {
-  DaemonHelloRejectedError,
-  type DaemonConnection,
-  type ConnectionState,
-  type FetchAgentsEntry,
-  type FetchAgentsOptions,
+import type {
+  DaemonConnection,
+  ConnectionState,
+  FetchAgentsEntry,
+  FetchAgentsOptions,
 } from "@/daemon/daemon-connection";
+import { DaemonConnectionTestError } from "@/utils/test-daemon-connection";
 import type { ConnectionOffer } from "@/protocol/connection-offer";
 import type { SessionOutboundMessage } from "@/protocol/messages";
 import type { AgentPermissionRequest } from "@/protocol/agent-types";
@@ -4135,11 +4135,14 @@ describe("Host-level password and hello refusal", () => {
         connectToDaemon: async ({ host: hostProfile }) => {
           passwordsSeen.push(hostProfile.password);
           if (hostProfile.password !== "correct") {
-            throw new DaemonHelloRejectedError(
-              hostProfile.password
-                ? { reason: "incorrect_password", accepts: ["password"] }
-                : { reason: "password_required", accepts: ["password"] },
-            );
+            const rejection = hostProfile.password
+              ? { reason: "incorrect_password" as const, accepts: ["password"] as const }
+              : { reason: "password_required" as const, accepts: ["password"] as const };
+            throw new DaemonConnectionTestError("Connection refused", {
+              reason: rejection.reason,
+              lastError: null,
+              helloRejection: { ...rejection, accepts: [...rejection.accepts] },
+            });
           }
           return {
             connection: makeConnectedProbeConnection(5) as unknown as DaemonConnection,

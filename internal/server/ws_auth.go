@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/coder/websocket"
 
@@ -20,55 +19,18 @@ import (
 
 const wsCloseAuthFailed = 4401
 
-type clientSessionInfo struct {
-	SessionID   string
-	ClientType  string
-	Name        string
-	Platform    string
-	AppKind     string
-	OSName      string
-	OSVersion   string
-	DeviceModel string
-	BrowserName string
-	AppVersion  string
-	Transport   string
-	AuthMethod  string
-	ConnectedAt time.Time
-}
-
 type helloAuthPayload struct {
 	Kind     string `json:"kind"`
 	Password string `json:"password"`
 	Token    string `json:"token"`
 }
 
-type helloClientInfoPayload struct {
-	Name        string `json:"name"`
-	Platform    string `json:"platform"`
-	AppKind     string `json:"appKind"`
-	OSName      string `json:"osName"`
-	OSVersion   string `json:"osVersion"`
-	DeviceModel string `json:"deviceModel"`
-	BrowserName string `json:"browserName"`
-}
-
 type helloEnvelope struct {
-	Type            string                  `json:"type"`
-	ClientID        string                  `json:"clientId"`
-	ClientType      string                  `json:"clientType"`
-	ProtocolVersion int                     `json:"protocolVersion"`
-	AppVersion      string                  `json:"appVersion"`
-	Auth            *helloAuthPayload       `json:"auth"`
-	ClientInfo      *helloClientInfoPayload `json:"clientInfo"`
-	Capabilities    map[string]any          `json:"capabilities"`
-}
-
-func compactHelloString(value string, max int) string {
-	trimmed := strings.TrimSpace(value)
-	if len(trimmed) > max {
-		trimmed = trimmed[:max]
-	}
-	return trimmed
+	Type            string            `json:"type"`
+	ClientID        string            `json:"clientId"`
+	ProtocolVersion int               `json:"protocolVersion"`
+	AppVersion      string            `json:"appVersion"`
+	Auth            *helloAuthPayload `json:"auth"`
 }
 
 func (s *Server) rejectHello(
@@ -104,150 +66,156 @@ func (s *Server) rejectHello(
 		closeReason = "Authentication required"
 	case "invalid_credential":
 		closeReason = "Invalid credential"
+	case "invalid_invite":
+		closeReason = "Invalid invite"
+	case "invite_expired":
+		closeReason = "Invite expired"
+	case "account_revoked":
+		closeReason = "Account revoked"
 	}
 	_ = sink.Close(code, closeReason)
 	slog.Info("ws hello rejected", "reason", reason)
 }
 
-// handleHello admits or refuses a socket. It returns true when the socket is now
-// an admitted connection and server_info has been sent.
-func (s *Server) handleHello(ctx context.Context, sink frameSink, raw json.RawMessage) bool {
+type helloAdmission struct {
+	method      string
+	principal   string
+	permissions []string
+}
+
+type helloRefusal struct {
+	reason  string
+	accepts []string
+	message string
+}
+
+func (s *Server) admitHelloCredential(
+	sink frameSink,
+	auth *helloAuthPayload,
+	hash string,
+	relay bool,
+) (helloAdmission, *helloRefusal) {
+	if auth == nil {
+		if relay && hash == "" {
+			return helloAdmission{}, &helloRefusal{
+				reason:  "auth_required",
+				message: "This host has no daemon password set.",
+			}
+		}
+		if relay || hash != "" {
+			return helloAdmission{}, &helloRefusal{
+				reason:  "password_required",
+				accepts: []string{"password"},
+				message: "Daemon password required",
+			}
+		}
+		return helloAdmission{method: "unprotected", principal: "owner", permissions: authz.OwnerPermissions()}, nil
+	}
+
+	kind := strings.TrimSpace(auth.Kind)
+	token := auth.Password
+	if kind == "localCredential" {
+		token = auth.Token
+	} else if kind != "password" {
+		return helloAdmission{}, &helloRefusal{
+			reason:  "invalid_credential",
+			accepts: []string{"password"},
+			message: "Unsupported authentication method",
+		}
+	}
+
+	if token != "" && s.cliCredentialAccepted(s.homeDir, token) {
+		return helloAdmission{method: "local_credential", principal: "owner", permissions: authz.OwnerPermissions()}, nil
+	}
+	if agentID, ok := s.agentIDForCredential(token); token != "" && ok {
+		s.bindSinkAgentIdentity(sink, agentID)
+		return helloAdmission{
+			method:      "agent_credential",
+			principal:   "agent:" + agentID,
+			permissions: append([]string(nil), agentCredentialPermissions...),
+		}, nil
+	}
+	if hash == "" {
+		if kind == "localCredential" || !relay {
+			return helloAdmission{method: "unprotected", principal: "owner", permissions: authz.OwnerPermissions()}, nil
+		}
+		return helloAdmission{}, &helloRefusal{
+			reason:  "auth_required",
+			message: "This host has no daemon password set.",
+		}
+	}
+	if kind == "localCredential" {
+		return helloAdmission{}, &helloRefusal{
+			reason:  "incorrect_password",
+			accepts: []string{"password"},
+			message: "Incorrect password",
+		}
+	}
+	if token == "" {
+		return helloAdmission{}, &helloRefusal{
+			reason:  "password_required",
+			accepts: []string{"password"},
+			message: "Daemon password required",
+		}
+	}
+	if !VerifyDaemonPassword(hash, token) {
+		return helloAdmission{}, &helloRefusal{
+			reason:  "incorrect_password",
+			accepts: []string{"password"},
+			message: "Incorrect password",
+		}
+	}
+	return helloAdmission{method: "password", principal: "owner", permissions: authz.OwnerPermissions()}, nil
+}
+
+// handleHello admits or refuses a socket, sending server_info on admission.
+func (s *Server) handleHello(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var hello helloEnvelope
 	if err := json.Unmarshal(raw, &hello); err != nil {
 		_ = sink.Close(websocket.StatusCode(wsCloseInvalidHello), "Invalid hello")
-		return false
+		return
 	}
 	if hello.ProtocolVersion != WSProtocolVersion {
 		s.rejectHello(ctx, sink, "incompatible_protocol", nil, "Incompatible protocol version")
-		return false
+		return
 	}
 	if strings.TrimSpace(hello.ClientID) == "" {
 		_ = sink.Close(websocket.StatusCode(wsCloseInvalidHello), "Invalid hello")
-		return false
+		return
 	}
 
 	relay := s.relayAuthIsPending(sink)
-	hash := s.daemonPasswordHash()
-	authMethod := ""
-	principal := "owner"
-	permissions := authz.OwnerPermissions()
-
-	if hello.Auth == nil {
-		if relay || hash != "" {
-			s.rejectHello(ctx, sink, "password_required", []string{"password"}, "Daemon password required")
-			return false
-		}
-		authMethod = "unprotected"
-	} else {
-		switch strings.TrimSpace(hello.Auth.Kind) {
-		case "localCredential":
-			token := hello.Auth.Token
-			if token != "" && s.cliCredentialAccepted(s.homeDir, token) {
-				authMethod = "local_credential"
-			} else if agentID, ok := s.agentIDForCredential(token); token != "" && ok {
-				authMethod = "agent_credential"
-				principal = "agent:" + agentID
-				permissions = append([]string(nil), agentCredentialPermissions...)
-				s.bindSinkAgentIdentity(sink, agentID)
-			} else if hash == "" && !relay {
-				authMethod = "unprotected"
-			} else {
-				s.rejectHello(ctx, sink, "incorrect_password", []string{"password"}, "Incorrect password")
-				return false
-			}
-		case "password":
-			token := hello.Auth.Password
-			if token != "" && s.cliCredentialAccepted(s.homeDir, token) {
-				authMethod = "local_credential"
-			} else if agentID, ok := s.agentIDForCredential(token); token != "" && ok {
-				authMethod = "agent_credential"
-				principal = "agent:" + agentID
-				permissions = append([]string(nil), agentCredentialPermissions...)
-				s.bindSinkAgentIdentity(sink, agentID)
-			} else if hash == "" {
-				if relay {
-					s.rejectHello(ctx, sink, "auth_required", nil, "This host has no daemon password set.")
-					return false
-				}
-				authMethod = "unprotected"
-			} else if token == "" {
-				s.rejectHello(ctx, sink, "password_required", []string{"password"}, "Daemon password required")
-				return false
-			} else if !VerifyDaemonPassword(hash, token) {
-				s.rejectHello(ctx, sink, "incorrect_password", []string{"password"}, "Incorrect password")
-				return false
-			} else {
-				authMethod = "password"
-			}
-		default:
-			s.rejectHello(ctx, sink, "incorrect_password", []string{"password"}, "Incorrect password")
-			return false
-		}
+	admission, refusal := s.admitHelloCredential(sink, hello.Auth, s.daemonPasswordHash(), relay)
+	if refusal != nil {
+		s.rejectHello(ctx, sink, refusal.reason, refusal.accepts, refusal.message)
+		return
 	}
-
 	if relay {
-		if authMethod == "unprotected" || (hash == "" && authMethod != "agent_credential") {
+		if admission.method == "unprotected" || (s.daemonPasswordHash() == "" && admission.method != "agent_credential") {
 			s.rejectHello(ctx, sink, "auth_required", nil, "This host has no daemon password set.")
-			return false
+			return
 		}
 		s.relayAuthResolved(sink)
-		if principal == "owner" {
+		if admission.principal == "owner" {
 			s.mu.Lock()
 			if s.relayPasswordAuthed == nil {
 				s.relayPasswordAuthed = make(map[frameSink]bool)
 			}
 			s.relayPasswordAuthed[sink] = true
 			s.mu.Unlock()
-			s.SetSinkPermissions(sink, permissions)
 		}
-	} else if principal != "owner" {
-		s.SetSinkPermissions(sink, permissions)
-	} else {
-		s.SetSinkPermissions(sink, permissions)
 	}
-
-	clientType := strings.TrimSpace(hello.ClientType)
-	if clientType == "" {
-		clientType = "browser"
-	}
-	info := &clientSessionInfo{
-		SessionID:   strings.TrimSpace(hello.ClientID),
-		ClientType:  clientType,
-		AppVersion:  strings.TrimSpace(hello.AppVersion),
-		Transport:   "direct",
-		AuthMethod:  authMethod,
-		ConnectedAt: time.Now().UTC(),
-	}
-	if relay {
-		info.Transport = "relay"
-	}
-	if hello.ClientInfo != nil {
-		info.Name = compactHelloString(hello.ClientInfo.Name, 128)
-		info.Platform = compactHelloString(hello.ClientInfo.Platform, 48)
-		info.AppKind = compactHelloString(hello.ClientInfo.AppKind, 32)
-		info.OSName = compactHelloString(hello.ClientInfo.OSName, 48)
-		info.OSVersion = compactHelloString(hello.ClientInfo.OSVersion, 48)
-		info.DeviceModel = compactHelloString(hello.ClientInfo.DeviceModel, 96)
-		info.BrowserName = compactHelloString(hello.ClientInfo.BrowserName, 48)
-	}
-	if info.Name == "" {
-		info.Name = info.SessionID
-	}
+	s.SetSinkPermissions(sink, admission.permissions)
 
 	s.mu.Lock()
 	s.connections[sink] = true
 	if s.sinkAuthMethods == nil {
 		s.sinkAuthMethods = make(map[frameSink]string)
 	}
-	s.sinkAuthMethods[sink] = authMethod
-	if s.sinkClients == nil {
-		s.sinkClients = make(map[frameSink]*clientSessionInfo)
-	}
-	s.sinkClients[sink] = info
+	s.sinkAuthMethods[sink] = admission.method
 	s.mu.Unlock()
 
 	_ = sendSessionMsg(ctx, sink, "status", s.buildServerInfoPayloadForSink(sink))
-	return true
 }
 
 func (s *Server) buildServerInfoPayload() map[string]any {

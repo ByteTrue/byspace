@@ -10,6 +10,7 @@ import type { HostProfile } from "@/types/host-connection";
 import { useHosts, useHostMutations } from "@/runtime/host-runtime";
 import { buildSetupCommands } from "@/app/setup-commands";
 import { pairWithOfferUrl, parsePairingOfferUrl } from "@/utils/pair-offer";
+import { useOfferConfirmation } from "@/hosts/use-offer-confirmation";
 import { readStoredRelayEndpoint, storeRelayEndpoint } from "@/app/setup-guide-storage";
 import { isBySpaceHostedAppBaseUrl } from "@/protocol/release-channel";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
@@ -64,8 +65,8 @@ export interface SetupGuideModalProps {
 export function SetupGuideModal({ visible, onClose, onSaved }: SetupGuideModalProps) {
   const { t } = useTranslation();
   const daemons = useHosts();
-  const { upsertConnectionFromOfferUrl: upsertDaemonFromOfferUrl, confirmHostLink } =
-    useHostMutations();
+  const { upsertConnectionFromOfferUrl: upsertDaemonFromOfferUrl } = useHostMutations();
+  const { confirmOffer, resetOfferConfirmation } = useOfferConfirmation();
 
   const [relayEndpoint, setRelayEndpoint] = useState("");
   // The daemon password. Relay is the path that needs one (loopback and SSH do not), and the
@@ -76,7 +77,6 @@ export function SetupGuideModal({ visible, onClose, onSaved }: SetupGuideModalPr
   const offerUrlRef = useRef("");
   const inputRef = useRef<HTMLInputElement>(null);
   const relayInputRef = useRef<HTMLInputElement>(null);
-  const approvedOfferKeyRef = useRef<string | null>(null);
 
   // Web-only API: read inside component scope, never at module scope.
   const webOrigin =
@@ -109,8 +109,9 @@ export function SetupGuideModal({ visible, onClose, onSaved }: SetupGuideModalPr
   const handleClose = useCallback(() => {
     if (isSaving) return;
     setErrorMessage("");
+    resetOfferConfirmation();
     onClose();
-  }, [isSaving, onClose]);
+  }, [isSaving, onClose, resetOfferConfirmation]);
 
   const handleRelayEndpointChange = useCallback((next: string) => {
     setRelayEndpoint(next);
@@ -150,16 +151,12 @@ export function SetupGuideModal({ visible, onClose, onSaved }: SetupGuideModalPr
       setErrorMessage("");
       const password = daemonPassword.trim();
       const offer = parsed.offer;
-      const offerKey = `${offer.serverId}|${offer.daemonPublicKeyB64}|${offer.relay.endpoint}|${offer.relay.useTls ?? false}`;
-      if (approvedOfferKeyRef.current !== offerKey) {
-        const confirmed = await confirmHostLink(offer);
-        if (!confirmed) return;
-        approvedOfferKeyRef.current = offerKey;
-      }
+      if (!(await confirmOffer(offer))) return;
       const { profile, hostname, isNewHost } = await pairWithOfferUrl({
         rawUrl: raw,
         offer,
         knownServerIds: daemons.map((daemon) => daemon.serverId),
+        existingHosts: daemons,
         upsert: upsertDaemonFromOfferUrl,
         ...(password ? { daemonPassword: password } : {}),
       });
@@ -173,7 +170,7 @@ export function SetupGuideModal({ visible, onClose, onSaved }: SetupGuideModalPr
       setIsSaving(false);
     }
   }, [
-    confirmHostLink,
+    confirmOffer,
     daemonPassword,
     daemons,
     handleClose,

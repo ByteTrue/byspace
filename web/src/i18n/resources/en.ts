@@ -1645,12 +1645,6 @@ export const en = {
       hostDisconnected: "Host is not connected",
     },
   },
-  devices: {
-    password: {
-      show: "Show password",
-      hide: "Hide password",
-    },
-  },
   hostRefusal: {
     passwordRequired: {
       title: "Password required",
@@ -1700,7 +1694,6 @@ export const en = {
       enterPassword: "Enter password",
     },
     passwordSheet: {
-      title: "Password for {{hostName}}",
       label: "Password",
       placeholder: "Enter host password",
       connect: "Connect",

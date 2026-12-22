@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"net"
 	"os"
 	"path/filepath"
@@ -10,17 +11,34 @@ import (
 	"github.com/ByteTrue/byspace/internal/server"
 )
 
-func TestCLITransportPrefersAgentCredential(t *testing.T) {
+func cliHelloAuthOf(t *testing.T, message string) map[string]any {
+	t.Helper()
+	var hello struct {
+		Auth map[string]any `json:"auth"`
+	}
+	if err := json.Unmarshal([]byte(message), &hello); err != nil {
+		t.Fatalf("hello is not JSON: %v", err)
+	}
+	return hello.Auth
+}
+
+func TestCLIHelloPrefersAgentCredential(t *testing.T) {
+	t.Setenv("BYSPACE_HOME", t.TempDir())
 	t.Setenv("BYSPACE_AGENT_CREDENTIAL", "agent-opaque-token")
-	if got := cliTransportCredential("shared-cli-token"); got != "agent-opaque-token" {
-		t.Fatalf("transport credential = %q, want per-agent credential", got)
+	auth := cliHelloAuthOf(t, cliHelloMessage("cid"))
+	if auth["kind"] != "localCredential" || auth["token"] != "agent-opaque-token" {
+		t.Fatalf("hello auth = %#v, want per-agent credential", auth)
 	}
 }
 
-func TestCLITransportHumanFallsBackToSharedCredential(t *testing.T) {
+func TestCLIHelloHumanFallsBackToSharedCredential(t *testing.T) {
+	homeDir := t.TempDir()
+	t.Setenv("BYSPACE_HOME", homeDir)
 	t.Setenv("BYSPACE_AGENT_CREDENTIAL", "")
-	if got := cliTransportCredential("shared-cli-token"); got != "shared-cli-token" {
-		t.Fatalf("transport credential = %q, want shared human credential", got)
+	credential := server.EnsureCLICredential(homeDir)
+	auth := cliHelloAuthOf(t, cliHelloMessage("cid"))
+	if auth["kind"] != "localCredential" || auth["token"] != credential {
+		t.Fatalf("hello auth = %#v, want shared human credential", auth)
 	}
 }
 

@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { Button } from "@/ui/button";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
@@ -15,10 +16,10 @@ export function HostConfirmationSheetHost() {
     () => store.getPendingHostConfirmation(),
   );
   const cancel = useCallback(() => {
-    if (pending) store.answerHostConfirmation(pending.id, false);
+    if (pending) store.answerHostConfirmation({ requestId: pending.id, approved: false });
   }, [pending, store]);
   const connect = useCallback(() => {
-    if (pending) store.answerHostConfirmation(pending.id, true);
+    if (pending) store.answerHostConfirmation({ requestId: pending.id, approved: true });
   }, [pending, store]);
   const keyChanged = pending?.kind === "keyChanged";
 
@@ -105,10 +106,7 @@ export function HostConfirmationSheetHost() {
   );
 }
 
-function describeRequest(
-  request: HostConfirmationRequest,
-  t: (key: string, vars?: Record<string, string>) => string,
-): string {
+function describeRequest(request: HostConfirmationRequest, t: TFunction): string {
   if (request.kind === "keyChanged") {
     return t("pairing.hostConfirmation.keyChanged.description", { label: request.savedLabel });
   }

@@ -27,7 +27,6 @@ type PeerConfig struct {
 	PeerID          string          `json:"peerId"`
 	PeerHostname    *string         `json:"peerHostname,omitempty"`
 	URL             string          `json:"url"`
-	Token           string          `json:"password"`
 	DaemonPublicKey string          `json:"daemonPublicKeyB64,omitempty"`
 	Forwards        []ForwardConfig `json:"forwards"`
 }
@@ -361,7 +360,6 @@ func (r *Registry) runReconnector(peer PeerConfig, manager *Manager) {
 		RelayURL:      relayURL,
 		PeerServerID:  peer.PeerID,
 		PeerPublicKey: peer.DaemonPublicKey,
-		Token:         peer.Token,
 		LocalKey:      r.localKey,
 		OnPeer:        manager.SetPeer,
 		OnState:       manager.SetPeerState,

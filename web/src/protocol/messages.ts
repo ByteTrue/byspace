@@ -1,17 +1,5 @@
 import { z } from "zod";
 import { NotificationPreferencesSchema } from "./notification-preferences.js";
-import {
-  HelloRejectedActionSchema,
-  parseHelloRejectedAction,
-  type HelloRejectedAction,
-  type HelloRejectedOpenUrlAction,
-} from "./hello-rejected-action.js";
-export {
-  HelloRejectedActionSchema,
-  parseHelloRejectedAction,
-  type HelloRejectedAction,
-  type HelloRejectedOpenUrlAction,
-};
 import { TerminalActivitySchema } from "./terminal-activity.js";
 import { AGENT_LIFECYCLE_STATUSES } from "./agent-lifecycle.js";
 import { MAX_EXPLICIT_AGENT_TITLE_CHARS } from "./agent-title-limits.js";
@@ -6674,17 +6662,6 @@ export const WSPongMessageSchema = z.object({
 export const WSClientTypeSchema = z.enum(["mobile", "browser", "cli", "mcp"]);
 export type WSClientType = z.infer<typeof WSClientTypeSchema>;
 
-export const HelloClientInfoSchema = z.object({
-  name: z.string().max(128).optional(),
-  platform: z.enum(["macos", "linux", "windows", "ios", "android", "web", "unknown"]).optional(),
-  appKind: z.string().max(32).optional(),
-  osName: z.string().max(48).optional(),
-  osVersion: z.string().max(48).optional(),
-  deviceModel: z.string().max(96).optional(),
-  browserName: z.string().max(48).optional(),
-});
-export type HelloClientInfo = z.infer<typeof HelloClientInfoSchema>;
-
 export const HelloAuthSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("password"), password: z.string() }),
   z.object({ kind: z.literal("localCredential"), token: z.string() }),
@@ -6698,32 +6675,7 @@ export const WSHelloMessageSchema = z.object({
   protocolVersion: z.number().int(),
   appVersion: z.string().optional(),
   auth: HelloAuthSchema.optional(),
-  device: z
-    .object({
-      alg: z.literal("ed25519"),
-      publicKeyB64: z.string(),
-      label: z.string().max(128).optional(),
-    })
-    .optional(),
-  invite: z.string().min(1).max(256).optional(),
-  clientInfo: HelloClientInfoSchema.optional(),
-  capabilities: z.record(z.string(), z.unknown()).optional(),
 });
-
-export const WSHelloChallengeMessageSchema = z.object({
-  type: z.literal("hello.challenge"),
-  nonce: z.string(),
-  daemonPublicKeyB64: z.string(),
-  serverId: z.string().optional(),
-});
-export type WSHelloChallengeMessage = z.infer<typeof WSHelloChallengeMessageSchema>;
-
-export const WSHelloProofMessageSchema = z.object({
-  type: z.literal("hello.proof"),
-  alg: z.literal("ed25519"),
-  signatureB64: z.string(),
-});
-export type WSHelloProofMessage = z.infer<typeof WSHelloProofMessageSchema>;
 
 export const KNOWN_HELLO_REJECTED_REASONS = [
   "password_required",
@@ -6742,7 +6694,6 @@ export const WSHelloRejectedMessageSchema = z.object({
   reason: z.string().min(1),
   accepts: z.array(z.string().min(1)).optional(),
   message: z.string().optional(),
-  action: HelloRejectedActionSchema.optional(),
 });
 export type WSHelloRejectedMessage = z.infer<typeof WSHelloRejectedMessageSchema>;
 
@@ -6766,7 +6717,6 @@ export const WSInboundMessageSchema = z.discriminatedUnion("type", [
 
 export const WSOutboundMessageSchema = z.discriminatedUnion("type", [
   WSPongMessageSchema,
-  WSHelloChallengeMessageSchema,
   WSHelloRejectedMessageSchema,
   WSSessionOutboundSchema,
 ]);

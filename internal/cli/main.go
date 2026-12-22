@@ -1434,13 +1434,6 @@ func dialDaemonWS(ctx context.Context, addr string) (*websocket.Conn, error) {
 }
 
 // dialDaemonWSAt connects to one address.
-func cliTransportCredential(shared string) string {
-	if credential := strings.TrimSpace(os.Getenv("BYSPACE_AGENT_CREDENTIAL")); credential != "" {
-		return credential
-	}
-	return shared
-}
-
 func cliWSDialOptions(transport *http.Transport) *websocket.DialOptions {
 	return &websocket.DialOptions{
 		HTTPClient: &http.Client{Transport: transport},
@@ -1457,10 +1450,15 @@ func cliHelloMessage(clientID string) string {
 	var auth *cliHelloAuth
 	if credential := strings.TrimSpace(os.Getenv("BYSPACE_AGENT_CREDENTIAL")); credential != "" {
 		auth = &cliHelloAuth{Kind: "localCredential", Token: credential}
-	} else if homeDir := homeDirForConnectionID(); homeDir != "" && server.LoadCLICredential(homeDir) != "" {
-		auth = &cliHelloAuth{Kind: "localCredential", Token: server.LoadCLICredential(homeDir)}
-	} else if password := strings.TrimSpace(os.Getenv("BYSPACE_PASSWORD")); password != "" {
-		auth = &cliHelloAuth{Kind: "password", Password: password}
+	} else if homeDir := homeDirForConnectionID(); homeDir != "" {
+		if credential := server.LoadCLICredential(homeDir); credential != "" {
+			auth = &cliHelloAuth{Kind: "localCredential", Token: credential}
+		}
+	}
+	if auth == nil {
+		if password := strings.TrimSpace(os.Getenv("BYSPACE_PASSWORD")); password != "" {
+			auth = &cliHelloAuth{Kind: "password", Password: password}
+		}
 	}
 	hello := map[string]any{
 		"type":            "hello",
@@ -1490,7 +1488,7 @@ func dialDaemonWSAt(ctx context.Context, addr string) (*websocket.Conn, error) {
 		// A wildcard bind is dialed through loopback; 0.0.0.0 is not a connectable address.
 		wsURL = "ws://" + daemon.DialAddress(strings.TrimRight(wsURL, "/")) + "/ws"
 	}
-	// A daemon with a password rejects the upgrade outright, so a bearer has to ride on the handshake.
+	// Credentials travel in the hello, not on the upgrade request.
 	dialOptions := cliWSDialOptions(&http.Transport{Proxy: nil})
 	ws, _, err := websocket.Dial(ctx, wsURL, dialOptions)
 	if err != nil {

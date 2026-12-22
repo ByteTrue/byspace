@@ -1,5 +1,6 @@
 import type { TFunction } from "i18next";
 import type { DaemonHelloRejection } from "@/daemon/daemon-connection";
+import { KNOWN_HELLO_REJECTED_REASONS } from "@/protocol/messages";
 
 export interface HostRefusalPresentation {
   readonly title: string;
@@ -9,16 +10,7 @@ export interface HostRefusalPresentation {
   readonly canEnterPassword: boolean;
 }
 
-const KNOWN_REASONS = new Set([
-  "password_required",
-  "incorrect_password",
-  "incompatible_protocol",
-  "auth_required",
-  "invalid_credential",
-  "invalid_invite",
-  "invite_expired",
-  "account_revoked",
-]);
+const KNOWN_REASONS: ReadonlySet<string> = new Set(KNOWN_HELLO_REJECTED_REASONS);
 
 export function canRecoverWithPassword(rejection: DaemonHelloRejection): boolean {
   if (rejection.reason === "incompatible_protocol") return false;

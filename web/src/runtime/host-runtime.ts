@@ -4,7 +4,6 @@ import localStorageAsync from "@/platform/local-storage-async";
 import equal from "fast-deep-equal/es6";
 import {
   DaemonConnection,
-  getDaemonHelloRejection,
   type DaemonConnectionConfig,
   type DaemonHelloRejection,
   type ConnectionState,
@@ -39,7 +38,11 @@ import {
 } from "@/utils/daemon-endpoints";
 import { resolveAppVersion } from "@/utils/app-version";
 import { ConnectionOfferSchema, type ConnectionOffer } from "@/protocol/connection-offer";
-import { assertDirectTcpConnectionAllowed, connectToDaemon } from "@/utils/test-daemon-connection";
+import {
+  assertDirectTcpConnectionAllowed,
+  connectToDaemon,
+  getConnectionHelloRejection,
+} from "@/utils/test-daemon-connection";
 import { getOrCreateConnectionId } from "@/utils/connection-id";
 import { z } from "zod";
 import { readValidatedJson } from "@/storage/validated-storage";
@@ -85,6 +88,11 @@ import { revokePushNotifications } from "@/push-notifications";
 import { createAppWebSocketFactory } from "./websocket-factory";
 
 export type HostRuntimeConnectionStatus = "idle" | "connecting" | "online" | "offline" | "error";
+
+export type HostPasswordSubmissionResult =
+  | { status: "online" }
+  | { status: "rejected"; rejection: DaemonHelloRejection }
+  | { status: "failed"; code: "host_not_found" | "connection_failed"; message?: string };
 export type HostRegistryStatus = "loading" | "ready";
 
 export type ActiveConnection =
@@ -987,7 +995,8 @@ export class HostRuntimeController {
         if (connectedConnection) {
           await connectedConnection.close().catch(() => undefined);
         }
-        const rejection = getDaemonHelloRejection(error);
+        const rejection =
+          getConnectionHelloRejection(error) ?? connectedConnection?.helloRejection ?? null;
         if (rejection) {
           runtime.refusedConnectionIds.add(connectionId);
           runtime.updateSnapshot({ helloRejection: rejection });
@@ -1384,7 +1393,7 @@ export class HostRuntimeController {
     ) {
       return;
     }
-    const rejection = getDaemonHelloRejection(error) ?? daemonConnection.helloRejection ?? null;
+    const rejection = getConnectionHelloRejection(error) ?? daemonConnection.helloRejection ?? null;
     if (rejection) {
       this.refusedConnectionIds.add(connectionId);
     }
@@ -2070,8 +2079,8 @@ export class HostRuntimeStore {
     return this.hostConfirmations.subscribe(listener);
   }
 
-  answerHostConfirmation(requestId: number, approved: boolean): void {
-    this.hostConfirmations.answer(requestId, approved);
+  answerHostConfirmation(input: { requestId: number; approved: boolean }): void {
+    this.hostConfirmations.answer(input);
   }
 
   async setHostPassword(serverId: string, password: string): Promise<void> {
@@ -2084,19 +2093,15 @@ export class HostRuntimeStore {
   async submitHostPassword(
     serverId: string,
     password: string,
-  ): Promise<{
-    status: "online" | "rejected" | "failed";
-    rejection?: DaemonHelloRejection;
-    message?: string;
-  }> {
+  ): Promise<HostPasswordSubmissionResult> {
     const existingHost = this.hosts.find((host) => host.serverId === serverId);
     if (!existingHost) {
-      return { status: "failed", message: "Host not found" };
+      return { status: "failed", code: "host_not_found" };
     }
     await this.setHostPassword(serverId, password);
     const controller = this.controllers.get(serverId);
     if (!controller) {
-      return { status: "failed", message: "Host not found" };
+      return { status: "failed", code: "host_not_found" };
     }
     await controller.runProbeCycleNow({ clearRefusals: true });
     const snapshot = controller.getSnapshot();
@@ -2106,7 +2111,12 @@ export class HostRuntimeStore {
     if (snapshot.helloRejection) {
       return { status: "rejected", rejection: snapshot.helloRejection };
     }
-    return { status: "failed", message: snapshot.lastError ?? "" };
+    const message = snapshot.lastError ?? undefined;
+    return {
+      status: "failed",
+      code: "connection_failed",
+      ...(message ? { message } : {}),
+    };
   }
 
   async renameHost(serverId: string, label: string): Promise<void> {
@@ -2234,7 +2244,6 @@ export class HostRuntimeStore {
     serverId: string;
     label?: string;
     password?: string;
-    clearPassword?: boolean;
     connection: HostConnection;
     existingConnection?: DaemonConnection;
   }): Promise<HostProfile> {
@@ -2245,7 +2254,6 @@ export class HostRuntimeStore {
       serverId: input.serverId,
       label: input.label,
       password: input.password,
-      clearPassword: input.clearPassword,
       connection: input.connection,
       now,
     });
@@ -2936,15 +2944,7 @@ export interface HostMutations {
     label?: string,
     password?: string,
   ) => Promise<HostProfile>;
-  setHostPassword: (serverId: string, password: string) => Promise<void>;
-  submitHostPassword: (
-    serverId: string,
-    password: string,
-  ) => Promise<{
-    status: "online" | "rejected" | "failed";
-    rejection?: DaemonHelloRejection;
-    message?: string;
-  }>;
+  submitHostPassword: (serverId: string, password: string) => Promise<HostPasswordSubmissionResult>;
   confirmHostLink: (offer: ConnectionOffer) => Promise<boolean>;
   renameHost: (serverId: string, label: string) => Promise<void>;
   setHostColor: (serverId: string, color: HostColor) => Promise<void>;
@@ -2966,7 +2966,6 @@ export function useHostMutations(): HostMutations {
         store.upsertConnectionFromOffer(offer, label, password),
       upsertConnectionFromOfferUrl: (url, label, password) =>
         store.upsertConnectionFromOfferUrl(url, label, password),
-      setHostPassword: (serverId, password) => store.setHostPassword(serverId, password),
       submitHostPassword: (serverId, password) => store.submitHostPassword(serverId, password),
       confirmHostLink: (offer) => store.confirmLink(offer),
       renameHost: (serverId, label) => store.renameHost(serverId, label),

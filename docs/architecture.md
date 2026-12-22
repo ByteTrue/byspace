@@ -231,17 +231,19 @@ Every door — the app, the CLI, the tray — speaks the same WebSocket protocol
 ```
 Connection → Daemon:  WSHelloMessage {
                     type: "hello",
-                    connectionId,
+                    clientId,
+                    clientType?,
                     protocolVersion,
                     appVersion?,
+                    auth?,
                   }
 Daemon → Connection:  status message with payload { status: "server_info",
                     serverId, hostname, version, features }
 ```
 
-There is no dedicated welcome message; the daemon emits a `status` session message after accepting the hello, then begins streaming. A hello that names no connection is refused: `connectionId` is the one identity the protocol carries.
+There is no dedicated welcome message; the daemon emits a `status` session message after accepting the hello, then begins streaming. A refused hello is answered with a `hello.rejected` frame carrying reason, accepted methods and optional message before the socket closes.
 
-**Top-level WS envelopes** are `hello`, `ping`/`pong`, and `session` (which wraps the rich union of session messages).
+**Top-level WS envelopes** are `hello`, `hello.rejected`, `ping`/`pong`, and `session` (which wraps the rich union of session messages).
 
 Session messages are dispatched concurrently, the way Node's `void dispatchSessionMessage(...)` does: the read loop must not await a handler, or one slow RPC delays every frame behind it. A `send_agent_message` used to sit ~950ms behind a `checkout_pr_status` plus two provider snapshots. The exceptions are the messages that register socket-scoped state (`file.upload.request` before its binary chunks, and the terminal/file/diff/timeline subscriptions); those run inline because the next frame depends on the registration.
 

@@ -337,7 +337,6 @@ func (s *Server) handleTunnelCreate(ctx context.Context, sink frameSink, raw jso
 			PeerID            string  `json:"peerId"`
 			PeerHostname      *string `json:"peerHostname"`
 			URL               string  `json:"url"`
-			Token             string  `json:"password"`
 			DaemonPublicKey   string  `json:"daemonPublicKeyB64"`
 			ReplaceRemotePort int     `json:"replaceRemotePort"`
 			ReplaceRemoteHost string  `json:"replaceRemoteHost"`
@@ -399,7 +398,6 @@ func (s *Server) handleTunnelCreate(ctx context.Context, sink frameSink, raw jso
 		PeerID:          req.Config.PeerID,
 		PeerHostname:    req.Config.PeerHostname,
 		URL:             req.Config.URL,
-		Token:           req.Config.Token,
 		DaemonPublicKey: req.Config.DaemonPublicKey,
 		Forwards:        forwards,
 	}, tunnel.ForwardConfig{

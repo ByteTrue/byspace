@@ -53,12 +53,25 @@ export async function pairWithOfferUrl(args: {
   rawUrl: string;
   offer: ConnectionOffer;
   knownServerIds: readonly string[];
+  existingHosts?: readonly HostProfile[];
   upsert: (url: string, hostname?: string, password?: string) => Promise<HostProfile>;
   // The daemon password. A relay connection must prove it, so pairing without one only works
   // against a host that has none set — which is exactly what this probe finds out.
   daemonPassword?: string;
 }): Promise<{ profile: HostProfile; hostname: string | null; isNewHost: boolean }> {
   let effectivePassword = args.daemonPassword;
+  if (!effectivePassword && args.existingHosts) {
+    const saved = args.existingHosts.find(
+      (host) =>
+        host.serverId === args.offer.serverId &&
+        host.connections.some(
+          (connection) =>
+            connection.type === "relay" &&
+            connection.daemonPublicKeyB64 === args.offer.daemonPublicKeyB64,
+        ),
+    );
+    effectivePassword = saved?.password;
+  }
   const trimmedUrl = args.rawUrl.trim();
   if (
     !effectivePassword &&

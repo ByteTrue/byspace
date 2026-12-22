@@ -20,9 +20,8 @@ import {
   DaemonUpdateGetStateResponseSchema,
   DaemonUpdateCheckAndInstallResponseSchema,
   SessionInboundMessageSchema,
-  parseHelloRejectedAction,
+  KNOWN_HELLO_REJECTED_REASONS,
   type ActiveTurnBehavior,
-  type HelloRejectedAction,
   type ServerInfoStatusPayload,
 } from "@/protocol/messages";
 import { validateWSOutboundMessage } from "@/protocol/validation/ws-outbound";
@@ -1082,14 +1081,12 @@ export interface DaemonHelloRejection {
   reason: string;
   accepts: readonly string[];
   message?: string;
-  action?: HelloRejectedAction;
 }
 
 export function normalizeHelloRejection(input: {
   reason?: unknown;
   accepts?: unknown;
   message?: unknown;
-  action?: unknown;
 }): DaemonHelloRejection {
   const reason =
     typeof input.reason === "string" && input.reason.trim().length > 0
@@ -1105,29 +1102,16 @@ export function normalizeHelloRejection(input: {
       if (accepts.length >= 16) break;
     }
   }
-  const action = parseHelloRejectedAction(input.action);
   return {
     reason,
     accepts,
     ...(typeof input.message === "string" && input.message.trim().length > 0
       ? { message: input.message.trim().slice(0, 1024) }
       : {}),
-    ...(action ? { action } : {}),
   };
 }
 
-const KNOWN_HELLO_REJECTION_REASONS = new Set([
-  "password_required",
-  "incorrect_password",
-  "incompatible_protocol",
-  "auth_required",
-  "invalid_credential",
-  "invalid_invite",
-  "invite_expired",
-  "account_revoked",
-]);
-
-const NON_RETRYABLE_HELLO_REJECTION_REASONS = new Set<string>(KNOWN_HELLO_REJECTION_REASONS);
+const NON_RETRYABLE_HELLO_REJECTION_REASONS = new Set<string>(KNOWN_HELLO_REJECTED_REASONS);
 
 export function describeHelloRejection(rejection: DaemonHelloRejection): string {
   switch (rejection.reason) {
@@ -1333,7 +1317,6 @@ export class DaemonConnection {
     }
 
     const headers: Record<string, string> = {};
-    const protocols: string[] | undefined = undefined;
     this.helloRejectionValue = null;
 
     try {
@@ -1359,11 +1342,7 @@ export class DaemonConnection {
         });
       }
       const transportUrl = this.resolveTransportUrlForAttempt();
-      const transport = transportFactory({
-        url: transportUrl,
-        headers,
-        ...(protocols ? { protocols } : {}),
-      });
+      const transport = transportFactory({ url: transportUrl, headers });
       this.transport = transport;
       this.lastServerInfoMessage = null;
 
@@ -5665,7 +5644,6 @@ export class DaemonConnection {
         protocolVersion: 1,
         ...(this.config.appVersion ? { appVersion: this.config.appVersion } : {}),
         ...(auth ? { auth } : {}),
-        clientInfo: { platform: "web" },
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to send hello message";
@@ -5760,12 +5738,11 @@ export class DaemonConnection {
     reason?: unknown;
     accepts?: unknown;
     message?: unknown;
-    action?: unknown;
   }): void {
     const rejection = normalizeHelloRejection(message);
     this.helloRejectionValue = rejection;
     this.lastErrorValue = describeHelloRejection(rejection);
-    if (NON_RETRYABLE_HELLO_REJECTION_REASONS.has(rejection.reason) || rejection.action) {
+    if (NON_RETRYABLE_HELLO_REJECTION_REASONS.has(rejection.reason)) {
       this.shouldReconnect = false;
     }
   }
@@ -5817,10 +5794,6 @@ export class DaemonConnection {
 
     if (parsed.data.type === "hello.rejected") {
       this.handleHelloRejected(parsed.data);
-      return;
-    }
-
-    if (parsed.data.type === "hello.challenge") {
       return;
     }
 

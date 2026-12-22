@@ -17,7 +17,7 @@ import type { ConnectionOffer } from "@/protocol/connection-offer";
 import { z } from "zod";
 
 export { DirectTcpHostConnectionSchema };
-export type DirectTcpHostConnection = Omit<WireDirectTcpHostConnection, "password">;
+export type DirectTcpHostConnection = WireDirectTcpHostConnection;
 
 export interface RelayHostConnection {
   id: string;
@@ -141,9 +141,7 @@ function resolveUpsertedPassword(input: {
   prev: HostProfile;
   incoming: HostConnection;
   password?: string;
-  clearPassword?: boolean;
 }): string | undefined {
-  if (input.clearPassword) return undefined;
   const incomingRelayKey =
     input.incoming.type === "relay" ? input.incoming.daemonPublicKeyB64 : null;
   const identityReplaced =
@@ -193,7 +191,6 @@ export function upsertHostConnectionInProfiles(input: {
   serverId: string;
   label?: string;
   password?: string;
-  clearPassword?: boolean;
   connection: HostConnection;
   now?: string;
 }): HostProfile[] {
@@ -252,7 +249,6 @@ export function upsertHostConnectionInProfiles(input: {
     prev,
     incoming: input.connection,
     password: input.password,
-    clearPassword: input.clearPassword,
   });
   if (
     !profileChanged({
@@ -313,6 +309,9 @@ const StoredHostConnectionSchema = z.discriminatedUnion("type", [
     type: z.literal("directTcp"),
     endpoint: z.string(),
     useTls: z.boolean().optional(),
+    // Legacy per-connection password: accepted only so an old record is ignored instead of
+    // dropping the whole host. It is never read or migrated to HostProfile.password.
+    password: z.unknown().optional(),
   }),
   z.strictObject({
     id: z.string().optional(),
@@ -320,6 +319,7 @@ const StoredHostConnectionSchema = z.discriminatedUnion("type", [
     relayEndpoint: z.string(),
     useTls: z.boolean().optional(),
     daemonPublicKeyB64: z.string(),
+    password: z.unknown().optional(),
   }),
 ]);
 const StoredHostProfileSchema = z.strictObject({

@@ -26,6 +26,7 @@ type recordingDaemon struct {
 
 	mu       sync.Mutex
 	asks     []string
+	hellos   []map[string]any
 	config   map[string]any
 	state    map[string]any
 	progress []map[string]any
@@ -48,6 +49,15 @@ func (d *recordingDaemon) addr() string {
 
 func (d *recordingDaemon) connection() *daemonConnection {
 	return &daemonConnection{addr: d.addr}
+}
+
+func (d *recordingDaemon) firstHello() map[string]any {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.hellos) == 0 {
+		return nil
+	}
+	return d.hellos[0]
 }
 
 func (d *recordingDaemon) setState(state map[string]any) {
@@ -90,6 +100,11 @@ func (d *recordingDaemon) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		switch envelope.Type {
 		case "hello":
+			var hello map[string]any
+			_ = json.Unmarshal(data, &hello)
+			d.mu.Lock()
+			d.hellos = append(d.hellos, hello)
+			d.mu.Unlock()
 			d.send(ctx, ws, "status", map[string]any{"status": "server_info", "version": "0.33.2"})
 		case "session":
 			var message struct {
@@ -291,5 +306,23 @@ func TestTrayStateReadAsksTheDaemonForNothingButItsState(t *testing.T) {
 	}
 	if label := trayWordsForLocale("en").updateLabel(state); !strings.Contains(label, "0.34.0") || !strings.Contains(label, "waiting") {
 		t.Fatalf("the tray renders %q, want the installed version waiting for an idle moment", label)
+	}
+}
+
+func TestTrayHelloCarriesLocalCredential(t *testing.T) {
+	homeDir := t.TempDir()
+	credential := server.EnsureCLICredential(homeDir)
+	d := newRecordingDaemon(t)
+	connection := &daemonConnection{addr: d.addr, homeDir: homeDir}
+	if _, err := connection.UpdateState(context.Background()); err != nil {
+		t.Fatalf("UpdateState: %v", err)
+	}
+	hello := d.firstHello()
+	if hello == nil {
+		t.Fatal("tray sent no hello")
+	}
+	auth, _ := hello["auth"].(map[string]any)
+	if auth["kind"] != "localCredential" || auth["token"] != credential {
+		t.Fatalf("tray hello auth = %#v, want the home's local credential", hello["auth"])
 	}
 }

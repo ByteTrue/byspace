@@ -75,6 +75,33 @@ describe("normalizeStoredHostProfile", () => {
     expect(profile?.connections[0]).not.toHaveProperty("password");
   });
 
+  it("ignores a legacy per-connection password instead of dropping the host", () => {
+    const profile = normalizeStoredHostProfile({
+      serverId: "srv_legacy_password",
+      label: "Legacy Host",
+      connections: [
+        {
+          id: "direct:127.0.0.1:6767",
+          type: "directTcp",
+          endpoint: "127.0.0.1:6767",
+          password: "old-connection-password",
+        },
+        {
+          id: "relay:relay.example:443",
+          type: "relay",
+          relayEndpoint: "relay.example:443",
+          daemonPublicKeyB64: "pubkey",
+          password: "old-relay-password",
+        },
+      ],
+    });
+
+    expect(profile).not.toBeNull();
+    expect(profile?.password).toBeUndefined();
+    expect(profile?.connections[0]).not.toHaveProperty("password");
+    expect(profile?.connections[1]).not.toHaveProperty("password");
+  });
+
   it("preserves legacy relay ids when TLS is absent", () => {
     const profile = normalizeStoredHostProfile({
       serverId: "srv_relay",

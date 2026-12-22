@@ -44,7 +44,7 @@ describe("HostConfirmations", () => {
     const decision = confirmations.confirmLink(subject, []);
     expect(confirmations.getPending()).toMatchObject({ kind: "newHost", serverId: "srv_a" });
     const request = confirmations.getPending()!;
-    confirmations.answer(request.id, true);
+    confirmations.answer({ requestId: request.id, approved: true });
     await expect(decision).resolves.toBe(true);
     expect(confirmations.getPending()).toBeNull();
   });
@@ -66,7 +66,7 @@ describe("HostConfirmations", () => {
       savedLabel: "Laptop",
     });
     const request = confirmations.getPending()!;
-    confirmations.answer(request.id, false);
+    confirmations.answer({ requestId: request.id, approved: false });
     return expect(decision).resolves.toBe(false);
   });
 
@@ -77,7 +77,7 @@ describe("HostConfirmations", () => {
     await expect(first).resolves.toBe(false);
     const pending = confirmations.getPending()!;
     expect(pending.serverId).toBe("srv_2");
-    confirmations.answer(pending.id, true);
+    confirmations.answer({ requestId: pending.id, approved: true });
     await expect(second).resolves.toBe(true);
   });
 });
