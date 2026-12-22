@@ -4335,6 +4335,187 @@ describe("canonical forward catch-up ahead of live rows", () => {
       expect(older.cursor).toEqual({ epoch, startSeq: 1, endSeq: 12 });
     },
   );
+
+  it.each(["assistant_message", "reasoning"] as const)(
+    "preserves earlier prefix history when collapsing projected %s rows",
+    (kind) => {
+      const priorItem: StreamItem =
+        kind === "assistant_message"
+          ? {
+              kind: "assistant_message",
+              id: "assistant_prior_6",
+              text: "Let me",
+              timestamp: new Date(6000),
+              timelineCursor: { epoch, seq: 6 },
+            }
+          : {
+              kind: "thought",
+              id: "thought_prior_6",
+              text: "Let me",
+              timestamp: new Date(6000),
+              status: "ready",
+              timelineCursor: { epoch, seq: 6 },
+            };
+      const liveItem: StreamItem =
+        kind === "assistant_message"
+          ? {
+              kind: "assistant_message",
+              id: "assistant_live_8",
+              text: "Let me",
+              timestamp: new Date(8000),
+              timelineCursor: { epoch, seq: 8 },
+            }
+          : {
+              kind: "thought",
+              id: "thought_live_8",
+              text: "Let me",
+              timestamp: new Date(8000),
+              status: "loading",
+              timelineCursor: { epoch, seq: 8 },
+            };
+      const projectedEntry =
+        kind === "assistant_message"
+          ? {
+              ...makeTimelineEntry(8, "Let me check the file.", "assistant_message", 10),
+              provider: "codex",
+              sourceSeqRanges: [{ startSeq: 8, endSeq: 10 }],
+              item: {
+                type: "assistant_message" as const,
+                text: "Let me check the file.",
+              },
+            }
+          : {
+              ...makeTimelineEntry(8, "Let me check the file.", "reasoning", 10),
+              provider: "codex",
+              sourceSeqRanges: [{ startSeq: 8, endSeq: 10 }],
+              item: {
+                type: "reasoning" as const,
+                text: "Let me check the file.",
+                durationMs: 250,
+              },
+            };
+      const result = processTimelineResponse({
+        ...baseTimelineInput,
+        currentTail: [baseTail()[0]!, priorItem, liveItem],
+        currentHead: [],
+        currentCursor: { epoch, startSeq: 5, endSeq: 8 },
+        payload: {
+          ...baseTimelineInput.payload,
+          direction: "after",
+          epoch,
+          window: { minSeq: 1, maxSeq: 10, nextSeq: 11 },
+          startCursor: { seq: 8 },
+          endCursor: { seq: 10 },
+          entries: [projectedEntry],
+        },
+      });
+
+      expect(result.head).toEqual([]);
+      expect(result.tail.map(rowLabel)).toEqual([
+        "user:previous prompt",
+        kind === "assistant_message" ? "assistant:Let me" : "thought:Let me",
+        kind === "assistant_message"
+          ? "assistant:Let me check the file."
+          : "thought:Let me check the file.",
+      ]);
+      expect(result.tail[1]).toMatchObject({
+        id: kind === "assistant_message" ? "assistant_prior_6" : "thought_prior_6",
+        text: "Let me",
+        timelineCursor: { epoch, seq: 6 },
+      });
+      expect(result.tail[2]).toMatchObject({
+        id: kind === "assistant_message" ? "assistant_live_8" : "thought_live_8",
+        text: "Let me check the file.",
+        timelineCursor: { epoch, seq: 10 },
+      });
+    },
+  );
+
+  it.each(["assistant_message", "reasoning"] as const)(
+    "preserves a non-assistant row sharing an id with the projected %s row",
+    (kind) => {
+      const sharedId = "shared_row_id";
+      const preservedUser = createUserMessage({
+        id: sharedId,
+        text: "keep this prompt",
+        timestamp: new Date(6000),
+        timelineCursor: { epoch, seq: 6 },
+      });
+      const liveItem: StreamItem =
+        kind === "assistant_message"
+          ? {
+              kind: "assistant_message",
+              id: sharedId,
+              text: "Let me",
+              timestamp: new Date(8000),
+              timelineCursor: { epoch, seq: 8 },
+            }
+          : {
+              kind: "thought",
+              id: sharedId,
+              text: "Let me",
+              timestamp: new Date(8000),
+              status: "loading",
+              timelineCursor: { epoch, seq: 8 },
+            };
+      const projectedEntry =
+        kind === "assistant_message"
+          ? {
+              ...makeTimelineEntry(8, "Let me check the file.", "assistant_message", 10),
+              provider: "codex",
+              sourceSeqRanges: [{ startSeq: 8, endSeq: 10 }],
+              item: {
+                type: "assistant_message" as const,
+                text: "Let me check the file.",
+              },
+            }
+          : {
+              ...makeTimelineEntry(8, "Let me check the file.", "reasoning", 10),
+              provider: "codex",
+              sourceSeqRanges: [{ startSeq: 8, endSeq: 10 }],
+              item: {
+                type: "reasoning" as const,
+                text: "Let me check the file.",
+                durationMs: 250,
+              },
+            };
+      const result = processTimelineResponse({
+        ...baseTimelineInput,
+        currentTail: [baseTail()[0]!, preservedUser, liveItem],
+        currentHead: [],
+        currentCursor: { epoch, startSeq: 5, endSeq: 8 },
+        payload: {
+          ...baseTimelineInput.payload,
+          direction: "after",
+          epoch,
+          window: { minSeq: 1, maxSeq: 10, nextSeq: 11 },
+          startCursor: { seq: 8 },
+          endCursor: { seq: 10 },
+          entries: [projectedEntry],
+        },
+      });
+
+      expect(result.head).toEqual([]);
+      expect(result.tail.map(rowLabel)).toEqual([
+        "user:previous prompt",
+        "user:keep this prompt",
+        kind === "assistant_message"
+          ? "assistant:Let me check the file."
+          : "thought:Let me check the file.",
+      ]);
+      expect(result.tail[1]).toMatchObject({
+        kind: "user_message",
+        id: sharedId,
+        text: "keep this prompt",
+        timelineCursor: { epoch, seq: 6 },
+      });
+      expect(result.tail[2]).toMatchObject({
+        id: sharedId,
+        text: "Let me check the file.",
+        timelineCursor: { epoch, seq: 10 },
+      });
+    },
+  );
 });
 
 // ---------------------------------------------------------------------------

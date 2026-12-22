@@ -883,12 +883,13 @@ function reconcileOverlappingProjectedAssistant(params: {
     timestamp: unit.timestamp,
     timelineCursor: { epoch, seq: unit.seqEnd },
   };
-  const belongsToReplacedRow = (item: StreamItem) =>
-    matches(item) ||
-    item.id === matchedItem.id ||
-    (blockGroupId !== undefined &&
-      item.kind === "assistant_message" &&
-      item.blockGroupId === blockGroupId);
+  const belongsToReplacedRow = (item: StreamItem) => {
+    if (item.kind !== "assistant_message") return false;
+    if (item.id === matchedItem.id) return true;
+    if (blockGroupId !== undefined && item.blockGroupId === blockGroupId) return true;
+    if (timelineUnitCoversSeq(unit, epoch, item.timelineCursor)) return true;
+    return messageId !== undefined && item.messageId === messageId;
+  };
   const replaceMatchedRows = (items: StreamItem[]) => {
     const next: StreamItem[] = [];
     let inserted = false;
@@ -966,7 +967,11 @@ function reconcileOverlappingProjectedReasoning(params: {
     durationMs: durationMs ?? matchedItem.durationMs,
     status: "loading",
   };
-  const belongsToReplacedRow = (item: StreamItem) => matches(item) || item.id === matchedItem.id;
+  const belongsToReplacedRow = (item: StreamItem) => {
+    if (item.kind !== "thought") return false;
+    if (item.id === matchedItem.id) return true;
+    return timelineUnitCoversSeq(unit, epoch, item.timelineCursor);
+  };
   const replaceMatchedRows = (items: StreamItem[]) => {
     const next: StreamItem[] = [];
     let inserted = false;
