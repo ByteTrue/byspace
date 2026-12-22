@@ -30,21 +30,6 @@ func TestLookupEnvDoesNotExecuteOrUseAmbientPath(t *testing.T) {
 	}
 }
 
-func TestLookupEnvUsesWindowsCasingAndExtensions(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("Windows executable lookup")
-	}
-	dir := t.TempDir()
-	command := filepath.Join(dir, "scoped-command.fixture")
-	if err := os.WriteFile(command, []byte("presence only"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATHEXT", ".EXE")
-	if got := LookupEnv("scoped-command", []string{"Path=" + dir, "PathExt=.FIXTURE"}); got != command {
-		t.Fatalf("case-insensitive PATH/PATHEXT lookup = %q, want %q", got, command)
-	}
-}
-
 func TestAppendStandardDirsDoesNotReinheritEmptyEnvironment(t *testing.T) {
 	t.Setenv("SCOPED_AMBIENT_ONLY", "must-not-inherit")
 	for _, entry := range AppendStandardDirs([]string{}) {

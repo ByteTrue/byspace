@@ -4,7 +4,6 @@ package providerfixture
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -12,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
+	"github.com/ByteTrue/byspace/internal/proc"
 )
 
 // InstallSentinels puts controlled native executables ahead of host installations.
@@ -24,7 +24,7 @@ func InstallSentinels(t *testing.T) func() {
 	if runtime.GOOS == "windows" {
 		binary += ".exe"
 	}
-	cmd := exec.Command("go", "build", "-p", "1", "-o", binary, filepath.Join(filepath.Dir(source), "testdata", "sentinel.go"))
+	cmd := proc.Command("go", "build", "-p", "1", "-o", binary, filepath.Join(filepath.Dir(source), "testdata", "sentinel.go"))
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build provider sentinel: %v\n%s", err, output)
 	}
