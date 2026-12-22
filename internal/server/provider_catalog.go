@@ -450,55 +450,83 @@ func (s *Server) rebuildProviderCatalog(ctx context.Context, cfg map[string]any,
 	return s.cachedProviderCatalog(cwd), committed
 }
 
+type providerCatalogProviderFlight struct {
+	done     chan struct{}
+	identity string
+}
+
+func (s *Server) providerCatalogRefreshIdentity(cfg map[string]any, id string) string {
+	if cfg == nil && s.store != nil {
+		cfg = s.store.LoadDaemonConfig()
+	}
+	var providerConfig map[string]any
+	if cfg != nil {
+		providerConfig, _ = providersFromConfig(cfg)[id].(map[string]any)
+	}
+	return providerLaunchIdentity(providerCatalogLaunch(id, providerConfig, s.piCommand))
+}
+
 func (s *Server) refreshProviderCatalogEntry(ctx context.Context, cfg map[string]any, cwd, id string, reason catalogRefreshReason, invalidated <-chan struct{}) bool {
 	key := providerCatalogKey(cwd)
-	s.providerCatalogMu.Lock()
-	if s.providerCatalogCacheClosed || ctx.Err() != nil || invalidated != s.providerCatalogInvalidated {
-		s.providerCatalogMu.Unlock()
-		return false
-	}
-	wait := s.providerCatalogProviderRefreshing[key][id]
-	if wait != nil {
-		waitStarted := s.providerCatalogWaitStarted
-		s.providerCatalogMu.Unlock()
-		if waitStarted != nil {
-			waitStarted()
-		}
-		select {
-		case <-ctx.Done():
-			return false
-		case <-invalidated:
-			return false
-		case <-wait:
-			return false
-		}
-	}
-	if s.providerCatalogProviderRefreshing == nil {
-		s.providerCatalogProviderRefreshing = make(map[string]map[string]chan struct{})
-	}
-	if s.providerCatalogProviderRefreshing[key] == nil {
-		s.providerCatalogProviderRefreshing[key] = make(map[string]chan struct{})
-	}
-	wait = make(chan struct{})
-	s.providerCatalogProviderRefreshing[key][id] = wait
-	s.providerCatalogBuildWg.Add(1)
-	s.providerCatalogSeq++
-	ticket := s.providerCatalogSeq
-	s.providerCatalogMu.Unlock()
-	defer s.providerCatalogBuildWg.Done()
-	defer func() {
+	identity := s.providerCatalogRefreshIdentity(cfg, id)
+	for {
 		s.providerCatalogMu.Lock()
-		if s.providerCatalogProviderRefreshing[key][id] == wait {
-			delete(s.providerCatalogProviderRefreshing[key], id)
+		if s.providerCatalogCacheClosed || ctx.Err() != nil || invalidated != s.providerCatalogInvalidated {
+			s.providerCatalogMu.Unlock()
+			return false
 		}
-		close(wait)
+		flight := s.providerCatalogProviderRefreshing[key][id]
+		sameIdentity := flight != nil && flight.identity == identity
+		if flight != nil {
+			waitStarted := s.providerCatalogWaitStarted
+			s.providerCatalogMu.Unlock()
+			if waitStarted != nil {
+				waitStarted()
+			}
+			select {
+			case <-ctx.Done():
+				return false
+			case <-invalidated:
+				return false
+			case <-flight.done:
+			}
+			// A caller that observed the same launcher joins the active probe. If the
+			// launcher identity changed while that probe was running (for example the
+			// configured executable was removed or replaced), its result describes the
+			// old launcher and must not answer this refresh. Wait for it to leave the
+			// single-flight slot, then probe the current launcher.
+			if sameIdentity {
+				return false
+			}
+			continue
+		}
+		if s.providerCatalogProviderRefreshing == nil {
+			s.providerCatalogProviderRefreshing = make(map[string]map[string]*providerCatalogProviderFlight)
+		}
+		if s.providerCatalogProviderRefreshing[key] == nil {
+			s.providerCatalogProviderRefreshing[key] = make(map[string]*providerCatalogProviderFlight)
+		}
+		nextFlight := &providerCatalogProviderFlight{done: make(chan struct{}), identity: identity}
+		s.providerCatalogProviderRefreshing[key][id] = nextFlight
+		s.providerCatalogBuildWg.Add(1)
+		s.providerCatalogSeq++
+		ticket := s.providerCatalogSeq
 		s.providerCatalogMu.Unlock()
-	}()
-	_, current := s.buildAndCommitProviderCatalogTicket(ctx, cfg, cwd, []string{id}, ticket, reason)
-	if current {
-		s.broadcastProviderSnapshot(cwd)
+		defer s.providerCatalogBuildWg.Done()
+		defer func() {
+			s.providerCatalogMu.Lock()
+			if s.providerCatalogProviderRefreshing[key][id] == nextFlight {
+				delete(s.providerCatalogProviderRefreshing[key], id)
+			}
+			close(nextFlight.done)
+			s.providerCatalogMu.Unlock()
+		}()
+		_, current := s.buildAndCommitProviderCatalogTicket(ctx, cfg, cwd, []string{id}, ticket, reason)
+		if current {
+			s.broadcastProviderSnapshot(cwd)
+		}
+		return current
 	}
-	return current
 }
 
 func (s *Server) buildAndCommitProviderCatalogTicket(ctx context.Context, cfg map[string]any, cwd string, only []string, ticket uint64, reason catalogRefreshReason) (*providerCatalog, bool) {
@@ -738,7 +766,7 @@ func (s *Server) invalidateProviderCatalogs() {
 	}
 	s.providerCatalogInvalidated = make(chan struct{})
 	s.providerCatalogRefreshing = make(map[string]chan struct{})
-	s.providerCatalogProviderRefreshing = make(map[string]map[string]chan struct{})
+	s.providerCatalogProviderRefreshing = make(map[string]map[string]*providerCatalogProviderFlight)
 	s.providerCatalogProbes.shared = nil
 	s.providerCatalogCacheLoaded = true
 	s.clearProviderCatalogCache()

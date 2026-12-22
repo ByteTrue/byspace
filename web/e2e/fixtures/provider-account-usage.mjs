@@ -123,6 +123,10 @@ if (isAntigravity && process.argv.includes("-p")) {
         process.stdout.write(
           `${JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { session: { sessionId: "quota-fixture" }, viewCursor: "quota-cursor", history: { items: [] } } })}\n`,
         );
+      } else if (request.method === "session/list") {
+        process.stdout.write(
+          `${JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { sessions: [] } })}\n`,
+        );
       } else if (request.method === "view/page") {
         process.stdout.write(
           `${JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { items: [], nextCursor: "quota-cursor", hasMore: false } })}\n`,

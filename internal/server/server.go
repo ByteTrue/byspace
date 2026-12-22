@@ -574,7 +574,7 @@ type Server struct {
 	// The scope marker deduplicates warmup scheduling only; all probes reserve their provider.
 	// Invalidation wakes waiters and detaches retired reservations without waiting for old probes.
 	providerCatalogRefreshing         map[string]chan struct{}
-	providerCatalogProviderRefreshing map[string]map[string]chan struct{}
+	providerCatalogProviderRefreshing map[string]map[string]*providerCatalogProviderFlight
 	providerCatalogInvalidated        chan struct{}
 	checkoutProbes                    map[*checkoutProbe]struct{}
 	pausedCheckouts                   map[string]int

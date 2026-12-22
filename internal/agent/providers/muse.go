@@ -39,6 +39,11 @@ type musePermissionResponse struct {
 	state       musePermissionResponseState
 }
 
+type museTurnTerminal struct {
+	method string
+	params map[string]any
+}
+
 type MuseSession struct {
 	mu                  sync.Mutex
 	conn                museRPC
@@ -59,6 +64,8 @@ type MuseSession struct {
 	thinking            string
 	status              string
 	lastError           string
+	startingTurn        bool
+	earlyTurnTerminals  map[string]museTurnTerminal
 	seq                 int
 	timeline            []sdk.TimelineEntry
 	subs                map[int]func(map[string]any)
@@ -336,6 +343,8 @@ func (s *MuseSession) failMuseRuntime(processErr error) {
 	turnID := s.activeTurnID
 	turnToken := s.activeCommandID
 	s.status = "closed"
+	s.startingTurn = false
+	s.earlyTurnTerminals = nil
 	s.lastError = message
 	callbacks := s.subsValues()
 	if wasRunning {
@@ -576,7 +585,20 @@ func (s *MuseSession) processMuseNotification(method string, raw any) {
 }
 func (s *MuseSession) finishMuseTurn(turnID, method string, params map[string]any) {
 	s.mu.Lock()
-	if turnID == "" || turnID != s.activeTurnID {
+	if turnID == "" {
+		s.mu.Unlock()
+		return
+	}
+	if turnID != s.activeTurnID {
+		if s.startingTurn && s.status == "running" && s.activeTurnID == "" {
+			eventCommand, _ := params["commandId"].(string)
+			if eventCommand == "" || eventCommand == s.activeCommandID {
+				if s.earlyTurnTerminals == nil {
+					s.earlyTurnTerminals = make(map[string]museTurnTerminal)
+				}
+				s.earlyTurnTerminals[turnID] = museTurnTerminal{method: method, params: params}
+			}
+		}
 		s.mu.Unlock()
 		return
 	}
@@ -939,6 +961,8 @@ func (s *MuseSession) sendTurn(ctx context.Context, message string, images []sdk
 	s.interrupting = false
 	s.status = "running"
 	s.finish = make(chan struct{})
+	s.startingTurn = true
+	s.earlyTurnTerminals = nil
 	optimisticID := s.optimisticMessageID
 	s.optimisticMessageID = ""
 	s.seq++
@@ -976,6 +1000,9 @@ func (s *MuseSession) sendTurn(ctx context.Context, message string, images []sdk
 		}
 	}
 	s.mu.Lock()
+	s.startingTurn = false
+	earlyTerminals := s.earlyTurnTerminals
+	s.earlyTurnTerminals = nil
 	if err != nil {
 		if s.turnCounter == epoch && s.status == "running" {
 			s.status = "idle"
@@ -986,6 +1013,7 @@ func (s *MuseSession) sendTurn(ctx context.Context, message string, images []sdk
 		s.mu.Unlock()
 		return err
 	}
+	var replay *museTurnTerminal
 	if s.turnCounter == epoch && s.status == "running" {
 		if s.activeTurnID == "" {
 			s.activeTurnID = response.TurnID
@@ -1000,9 +1028,15 @@ func (s *MuseSession) sendTurn(ctx context.Context, message string, images []sdk
 			s.lastError = s.turnErr.Error()
 			close(s.finish)
 			err = s.turnErr
+		} else if early, ok := earlyTerminals[response.TurnID]; ok && s.status == "running" {
+			copy := early
+			replay = &copy
 		}
 	}
 	s.mu.Unlock()
+	if replay != nil {
+		s.finishMuseTurn(response.TurnID, replay.method, replay.params)
+	}
 	return err
 }
 func museRetryable(err error) bool {

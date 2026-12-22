@@ -102,9 +102,10 @@ test("Import Session uses configured history, keeps native identity, and reports
         .join("\n") + "\n",
     );
     const ompDir = path.join(root, "omp", "agent", "sessions", "project");
+    const ompFile = path.join(ompDir, "opt-in.jsonl");
     await mkdir(ompDir, { recursive: true });
     await writeFile(
-      path.join(ompDir, "opt-in.jsonl"),
+      ompFile,
       [
         {
           type: "session",
@@ -124,7 +125,7 @@ test("Import Session uses configured history, keeps native identity, and reports
     const row = page.getByTestId(`import-session-session-${derived}-${piFile}`);
     await expect(row).toBeVisible();
     await expect(row).toContainText("Only the selected Pi history");
-    await expect(page.getByTestId(`import-session-session-${optIn}-native-opt-in`)).toBeVisible();
+    await expect(page.getByTestId(`import-session-session-${optIn}-${ompFile}`)).toBeVisible();
     await flow.expectProviderError("Unavailable history");
     await flow.retryProvider(unavailable, "Unavailable history");
     await page.screenshot({
@@ -149,7 +150,7 @@ test("Import Session uses configured history, keeps native identity, and reports
       fullPage: true,
     });
     await flow.openFromWorkspaceHeader();
-    await expect(page.getByTestId(`import-session-session-${optIn}-native-opt-in`)).toBeVisible();
+    await expect(page.getByTestId(`import-session-session-${optIn}-${ompFile}`)).toBeVisible();
     await expect(row).toHaveCount(0);
     // Manual import of the same native handle must not create a second profile row.
     await page.getByTestId("import-session-manual-provider-trigger").click();
