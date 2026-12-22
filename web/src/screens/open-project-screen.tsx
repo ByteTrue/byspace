@@ -16,6 +16,10 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import { PairDeviceModal } from "@/settings/pair-device-modal";
 import { buildSettingsHostSectionRoute } from "@/utils/host-routes";
+import { useHosts } from "@/runtime/host-runtime";
+import { resolveActiveHostServerId } from "@/types/host-connection";
+import { useActiveRefusalHost } from "@/hosts/host-refusal-sheet-state";
+import { useLastWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 
 export function OpenProjectScreen() {
   const { t } = useTranslation();
@@ -25,6 +29,15 @@ export function OpenProjectScreen() {
   const importSession = useImportSession();
   const chooseHost = useHostChooser();
   const localServerId = useLocalDaemonServerId();
+  const hosts = useHosts();
+  const lastWorkspaceSelection = useLastWorkspaceSelection();
+  const activeRefusalServerId = resolveActiveHostServerId({
+    selectedServerId: lastWorkspaceSelection?.serverId ?? null,
+    localServerId,
+    hosts,
+    orderedHosts: hosts,
+  });
+  useActiveRefusalHost(activeRefusalServerId);
   const [isPairDeviceOpen, setIsPairDeviceOpen] = useState(false);
 
   const isCompactLayout = useIsCompactFormFactor();

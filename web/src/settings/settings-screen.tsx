@@ -1071,6 +1071,18 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
       return;
     }
     lastOpenedAddHostIntentRef.current = openAddHostIntent;
+    if (openAddHostIntent.startsWith("pair-link")) {
+      setIsAddHostMethodVisible(false);
+      setIsDirectHostVisible(false);
+      setIsPasteLinkVisible(true);
+      return;
+    }
+    if (openAddHostIntent.startsWith("direct")) {
+      setIsAddHostMethodVisible(false);
+      setIsDirectHostVisible(true);
+      setIsPasteLinkVisible(false);
+      return;
+    }
     handleAddHost();
   }, [handleAddHost, openAddHostIntent]);
 

@@ -121,6 +121,7 @@ export interface HostRuntimeSnapshot {
   daemonConnection: DaemonConnection | null;
   lastError: string | null;
   helloRejection: DaemonHelloRejection | null;
+  helloRejectionEpisode?: number;
   lastOnlineAt: string | null;
   agentDirectoryStatus: HostRuntimeAgentDirectoryStatus;
   agentDirectoryError: string | null;
@@ -732,6 +733,7 @@ export class HostRuntimeController {
       hasEverLoadedAgentDirectory: false,
       probeByConnectionId: new Map(),
       helloRejection: null,
+      helloRejectionEpisode: 0,
       connectionGeneration: 0,
     };
   }
@@ -1203,6 +1205,14 @@ export class HostRuntimeController {
 
   private updateSnapshot(patch: HostRuntimeSnapshotPatch): void {
     const preservedPatch: HostRuntimeSnapshotPatch = { ...patch };
+    if (
+      "helloRejection" in patch &&
+      patch.helloRejection !== null &&
+      patch.helloRejection !== undefined &&
+      !equal(this.snapshot.helloRejection, patch.helloRejection)
+    ) {
+      preservedPatch.helloRejectionEpisode = (this.snapshot.helloRejectionEpisode ?? 0) + 1;
+    }
     let hasChanged = this.host.serverId !== this.snapshot.serverId;
     for (const key of Object.keys(patch) as (keyof HostRuntimeSnapshotPatch)[]) {
       const incomingValue = patch[key];
@@ -2845,12 +2855,12 @@ export class HostRuntimeStore {
     }
   }
 
-  runProbeCycleNow(serverId?: string): Promise<void> {
+  runProbeCycleNow(serverId?: string, options?: { clearRefusals?: boolean }): Promise<void> {
     if (serverId) {
-      return this.controllers.get(serverId)?.runProbeCycleNow() ?? Promise.resolve();
+      return this.controllers.get(serverId)?.runProbeCycleNow(options) ?? Promise.resolve();
     }
     return Promise.all(
-      Array.from(this.controllers.values(), (controller) => controller.runProbeCycleNow()),
+      Array.from(this.controllers.values(), (controller) => controller.runProbeCycleNow(options)),
     ).then(() => undefined);
   }
 
@@ -2983,6 +2993,15 @@ export function useHostRuntimeConnection(serverId: string): DaemonConnection | n
     (onStoreChange) => store.subscribe(serverId, onStoreChange),
     () => store.getSnapshot(serverId)?.daemonConnection ?? null,
     () => store.getSnapshot(serverId)?.daemonConnection ?? null,
+  );
+}
+
+export function useHostRuntimeHelloRejection(serverId: string): DaemonHelloRejection | null {
+  const store = getHostRuntimeStore();
+  return useSyncExternalStore(
+    (onStoreChange) => store.subscribe(serverId, onStoreChange),
+    () => store.getSnapshot(serverId)?.helloRejection ?? null,
+    () => store.getSnapshot(serverId)?.helloRejection ?? null,
   );
 }
 
