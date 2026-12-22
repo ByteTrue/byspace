@@ -10,6 +10,17 @@ package authz
 // InboundPermission maps a request type to the permission it needs.
 // A nil requirement means "allowed for anyone".
 var InboundPermission = map[string][]string{
+	"access.account.avatar.get.request":             {"daemon.read", "daemon.manage", "tunnel.manage", "access.manage", "workspace.read", "workspace.write", "workspace.manage", "automation.manage"},
+	"access.account.avatar.set.request":             {"daemon.read", "daemon.manage", "tunnel.manage", "access.manage", "workspace.read", "workspace.write", "workspace.manage", "automation.manage"},
+	"access.account.revoke.request":                 {"access.manage"},
+	"access.account.update.request":                 {"daemon.read", "daemon.manage", "tunnel.manage", "access.manage", "workspace.read", "workspace.write", "workspace.manage", "automation.manage"},
+	"access.account.upsert_external.request":        {"access.manage"},
+	"access.accounts.list.request":                  {"daemon.read", "daemon.manage", "tunnel.manage", "access.manage", "workspace.read", "workspace.write", "workspace.manage", "automation.manage"},
+	"access.credential.revoke.request":              {"daemon.read", "daemon.manage", "tunnel.manage", "access.manage", "workspace.read", "workspace.write", "workspace.manage", "automation.manage"},
+	"access.policy.set.request":                     {"access.manage"},
+	"access.session.evict.request":                  {"access.manage"},
+	"access.session.set_scope.request":              {"access.manage"},
+	"access.status.get.request":                     {"daemon.read", "daemon.manage", "tunnel.manage", "access.manage", "workspace.read", "workspace.write", "workspace.manage", "automation.manage"},
 	"agent.profile.list.request":                    {"workspace.write", "daemon.read"},
 	"agent.config.apply.request":                    {"workspace.write"},
 	"agent.detach.request":                          {"workspace.write"},
@@ -192,6 +203,18 @@ var InboundUnrestricted = map[string]bool{}
 
 // OutboundPermission maps a message type to the permission it needs to be delivered.
 var OutboundPermission = map[string][]string{
+	"access.account.avatar.get.response":             {"daemon.read", "daemon.manage", "tunnel.manage", "access.manage", "workspace.read", "workspace.write", "workspace.manage", "automation.manage"},
+	"access.account.avatar.set.response":             {"daemon.read", "daemon.manage", "tunnel.manage", "access.manage", "workspace.read", "workspace.write", "workspace.manage", "automation.manage"},
+	"access.account.revoke.response":                 {"access.manage"},
+	"access.account.update.response":                 {"daemon.read", "daemon.manage", "tunnel.manage", "access.manage", "workspace.read", "workspace.write", "workspace.manage", "automation.manage"},
+	"access.account.upsert_external.response":        {"access.manage"},
+	"access.accounts.changed":                        {"daemon.read", "daemon.manage", "tunnel.manage", "access.manage", "workspace.read", "workspace.write", "workspace.manage", "automation.manage"},
+	"access.accounts.list.response":                  {"daemon.read", "daemon.manage", "tunnel.manage", "access.manage", "workspace.read", "workspace.write", "workspace.manage", "automation.manage"},
+	"access.credential.revoke.response":              {"daemon.read", "daemon.manage", "tunnel.manage", "access.manage", "workspace.read", "workspace.write", "workspace.manage", "automation.manage"},
+	"access.policy.set.response":                     {"access.manage"},
+	"access.session.evict.response":                  {"access.manage"},
+	"access.session.set_scope.response":              {"access.manage"},
+	"access.status.get.response":                     {"daemon.read", "daemon.manage", "tunnel.manage", "access.manage", "workspace.read", "workspace.write", "workspace.manage", "automation.manage"},
 	"agent.profile.list.response":                    {"workspace.write", "daemon.read"},
 	"agent.config.apply.response":                    {"workspace.write"},
 	"agent.detach.response":                          {"workspace.write"},

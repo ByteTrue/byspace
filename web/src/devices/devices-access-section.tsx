@@ -10,6 +10,7 @@ import {
   type DaemonPasswordOperation,
 } from "./daemon-password-form-model";
 import { DaemonPasswordSheet } from "./daemon-password-sheet";
+import { DevicesAccessControlSection } from "./access-control-section";
 
 export interface DevicesPasswordSummaryInput {
   serverInfo: Pick<
@@ -94,6 +95,11 @@ export function DevicesAccessSection({ serverId }: { serverId: string }) {
 
   return (
     <>
+      <DevicesAccessControlSection
+        serverId={serverId}
+        serverInfo={serverInfo}
+        isOnline={isOnline}
+      />
       <DevicesAccessCard
         serverInfo={serverInfo}
         isOnline={isOnline}

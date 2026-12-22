@@ -24,6 +24,7 @@ import {
   type ActiveTurnBehavior,
   type HelloClientInfo,
   type ServerInfoStatusPayload,
+  type SessionScope,
 } from "@/protocol/messages";
 import { validateWSOutboundMessage } from "@/protocol/validation/ws-outbound";
 import type {
@@ -676,6 +677,25 @@ export interface SetDaemonPasswordInput {
   currentPassword?: string;
 }
 export type SetDaemonPasswordResult = DaemonAuthPasswordSetResponse["payload"];
+export type AccessStatusPayload = Extract<
+  SessionOutboundMessage,
+  { type: "access.status.get.response" }
+>["payload"];
+export type AccessPolicyResult = Extract<
+  SessionOutboundMessage,
+  { type: "access.policy.set.response" }
+>["payload"];
+export type AccessAccountsPayload = Extract<
+  SessionOutboundMessage,
+  { type: "access.accounts.list.response" }
+>["payload"];
+export type AccessAccountEntry = AccessAccountsPayload["accounts"][number];
+export interface AccessAccountUpdate {
+  accountId?: string;
+  label?: string;
+  permissions?: string[];
+  metadata?: Record<string, unknown>;
+}
 export interface DaemonClientsListOptions {
   observe?: boolean;
   includeInternal?: boolean;
@@ -4852,6 +4872,177 @@ export class DaemonConnection {
       responseType: "daemon.clients.list.response",
       timeout: options?.timeout,
     });
+  }
+
+  async getAccessStatus(requestId?: string): Promise<AccessStatusPayload> {
+    return this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "access.status.get.request" },
+      responseType: "access.status.get.response",
+    });
+  }
+
+  async setAccessPolicy(
+    input: { mode?: "open" | "protected"; relayRequiresAuth?: boolean },
+    requestId?: string,
+  ): Promise<AccessPolicyResult> {
+    return this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "access.policy.set.request",
+        ...(input.mode !== undefined ? { mode: input.mode } : {}),
+        ...(input.relayRequiresAuth !== undefined
+          ? { relayRequiresAuth: input.relayRequiresAuth }
+          : {}),
+      },
+      responseType: "access.policy.set.response",
+    });
+  }
+
+  async listAccessAccounts(options?: {
+    observe?: boolean;
+    requestId?: string;
+  }): Promise<AccessAccountsPayload> {
+    return this.sendCorrelatedSessionRequest({
+      requestId: options?.requestId,
+      message: {
+        type: "access.accounts.list.request",
+        ...(options?.observe !== undefined ? { observe: options.observe } : {}),
+      },
+      responseType: "access.accounts.list.response",
+    });
+  }
+
+  async updateAccessAccount(
+    input: AccessAccountUpdate,
+    requestId?: string,
+  ): Promise<AccessAccountEntry> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "access.account.update.request",
+        ...(input.accountId !== undefined ? { accountId: input.accountId } : {}),
+        ...(input.label !== undefined ? { label: input.label } : {}),
+        ...(input.permissions !== undefined ? { permissions: input.permissions } : {}),
+        ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
+      },
+      responseType: "access.account.update.response",
+    });
+    return payload.account;
+  }
+
+  async setAccessAccountAvatar(
+    input: { accountId?: string; source: { type: "default" } | { type: "upload"; data: string } },
+    requestId?: string,
+  ): Promise<{ accountId: string; avatarRevision: string | null }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "access.account.avatar.set.request",
+        ...(input.accountId !== undefined ? { accountId: input.accountId } : {}),
+        source: input.source,
+      },
+      responseType: "access.account.avatar.set.response",
+    });
+    return { accountId: payload.accountId, avatarRevision: payload.avatarRevision };
+  }
+
+  async getAccessAccountAvatar(
+    accountId: string,
+    requestId?: string,
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "access.account.avatar.get.response" }>["payload"]
+  > {
+    return this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "access.account.avatar.get.request", accountId },
+      responseType: "access.account.avatar.get.response",
+    });
+  }
+
+  async revokeAccessAccount(
+    accountId: string,
+    requestId?: string,
+  ): Promise<{ accountId: string; revoked: boolean }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "access.account.revoke.request", accountId },
+      responseType: "access.account.revoke.response",
+    });
+    return { accountId: payload.accountId, revoked: payload.revoked };
+  }
+
+  async upsertExternalAccessAccount(
+    input: {
+      provider: string;
+      subject: string;
+      label: string;
+      service?: boolean;
+      permissions: string[];
+      metadata?: Record<string, unknown>;
+      allowReactivate?: boolean;
+    },
+    requestId?: string,
+  ): Promise<AccessAccountEntry> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "access.account.upsert_external.request",
+        provider: input.provider,
+        subject: input.subject,
+        label: input.label,
+        permissions: input.permissions,
+        ...(input.service !== undefined ? { service: input.service } : {}),
+        ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
+        ...(input.allowReactivate !== undefined ? { allowReactivate: input.allowReactivate } : {}),
+      },
+      responseType: "access.account.upsert_external.response",
+    });
+    return payload.account;
+  }
+
+  async revokeAccessCredential(
+    credentialId: string,
+    requestId?: string,
+  ): Promise<{ credentialId: string; revoked: boolean }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "access.credential.revoke.request", credentialId },
+      responseType: "access.credential.revoke.response",
+    });
+    return { credentialId: payload.credentialId, revoked: payload.revoked };
+  }
+
+  async evictAccessSession(
+    input: { sessionId?: string; accountId?: string },
+    requestId?: string,
+  ): Promise<{ evicted: number }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "access.session.evict.request",
+        ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
+        ...(input.accountId !== undefined ? { accountId: input.accountId } : {}),
+      },
+      responseType: "access.session.evict.response",
+    });
+    return { evicted: payload.evicted };
+  }
+
+  async setAccessSessionScope(
+    input: { sessionId: string; scope: SessionScope | null },
+    requestId?: string,
+  ): Promise<{ sessionId: string; updated: boolean; scope: SessionScope | null }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "access.session.set_scope.request",
+        sessionId: input.sessionId,
+        scope: input.scope,
+      },
+      responseType: "access.session.set_scope.response",
+    });
+    return { sessionId: payload.sessionId, updated: payload.updated, scope: payload.scope };
   }
 
   async collectDiagnostics(requestId?: string): Promise<DiagnosticsPayload> {

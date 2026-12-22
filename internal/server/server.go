@@ -32,6 +32,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/title"
 	"github.com/ByteTrue/byspace/internal/attachment"
 	"github.com/ByteTrue/byspace/internal/attention"
+	"github.com/ByteTrue/byspace/internal/authz"
 	"github.com/ByteTrue/byspace/internal/chief"
 	"github.com/ByteTrue/byspace/internal/e2ee"
 	"github.com/ByteTrue/byspace/internal/gitdiff"
@@ -392,9 +393,15 @@ type Server struct {
 	sinkTransports map[frameSink]string
 	sinkRemoteIPs  map[frameSink]string
 	// ownerSinks marks sockets accepted by the OS-authenticated owner IPC listener.
-	ownerSinks        map[frameSink]bool
-	agentCredentialMu sync.Mutex
-	agentCredentials  *agentCredentialStore
+	ownerSinks map[frameSink]bool
+	// access owns accounts, policy and avatars; sinkAccountIDs/sinkCredentialIDs identify sessions.
+	access              *accessService
+	accessSubscriptions map[frameSink]string
+	sinkScopes          map[frameSink]*sessionAccessScope
+	sinkAccountIDs      map[frameSink]string
+	sinkCredentialIDs   map[frameSink]string
+	agentCredentialMu   sync.Mutex
+	agentCredentials    *agentCredentialStore
 	// relayAuthPending_ marks relay connections that have not yet proven a password inside the
 	// encrypted channel. They hold nothing until they do (see authz.go).
 	relayAuthPending_ map[frameSink]bool
@@ -539,6 +546,13 @@ func New(opts Options) (*Server, error) {
 		managedByEnv: passwordManagedByEnv,
 		persistHash:  func(hash string) error { return st.SetDaemonPasswordHash(hash) },
 	})
+	accessSvc, accessErr := newAccessService(homeDir, func() daemonPasswordStatus {
+		return passwordStore.getStatus()
+	})
+	if accessErr != nil {
+		return nil, accessErr
+	}
+	accessSvc.recordPasswordLogin()
 	// E2E specs assert exact workspace counts, so the daemon-owned Chief workspace must be
 	// suppressible: with it present every count shifts by one.
 
@@ -577,6 +591,7 @@ func New(opts Options) (*Server, error) {
 		vapidKeys:             vapidKeys,
 		store:                 st,
 		passwords:             passwordStore,
+		access:                accessSvc,
 		webUI:                 ui,
 		piCommand:             opts.PiCommand,
 		piSessionDir:          opts.PiSessionDir,
@@ -600,6 +615,10 @@ func New(opts Options) (*Server, error) {
 		sinkTransports:        make(map[frameSink]string),
 		sinkRemoteIPs:         make(map[frameSink]string),
 		ownerSinks:            make(map[frameSink]bool),
+		accessSubscriptions:   make(map[frameSink]string),
+		sinkScopes:            make(map[frameSink]*sessionAccessScope),
+		sinkAccountIDs:        make(map[frameSink]string),
+		sinkCredentialIDs:     make(map[frameSink]string),
 		timelineViews:         make(map[frameSink]map[string]bool),
 		connectionPresence:    make(map[frameSink]attention.ConnectionPresence),
 		directorySyncSinks:    make(map[frameSink]bool),
@@ -611,6 +630,7 @@ func New(opts Options) (*Server, error) {
 		startProviderSession:  providers.StartProviderSession,
 	}
 	srv.update = NewUpdateCore(ver, srv.updateExecutablePath)
+	srv.access.onAccountsChange = srv.notifyAccessAccountsChanged
 	// BYSPACE_HOSTNAMES / BYSPACE_ALLOWED_HOSTS accept a comma-separated allow-list, and
 	// config.daemon.hostnames takes precedence when present.
 	srv.allowedHostnames = resolveAllowedHostnames(st)
@@ -809,9 +829,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if path := r.URL.Path; path != "/ws" && !ShouldBypassBearerAuth(r.Method, path) {
 		// Enforcement is triggered by a password alone. Owner IPC connections are authenticated by
 		// the OS (socket ownership / pipe DACL), so they bypass the HTTP bearer check.
-		if s.daemonPasswordHash() != "" && !IsOwnerRequest(r) {
+		passwordSet := s.daemonPasswordHash() != ""
+		protected := passwordSet || (s.access != nil && s.access.isProtected())
+		if protected && !IsOwnerRequest(r) {
 			token, ok := requestBearerToken(r)
-			if !ok {
+			if !ok || !passwordSet {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusUnauthorized)
 				_, _ = w.Write([]byte(`{"error":"Unauthorized"}`))
@@ -870,10 +892,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"passwordConfigured":   passwordStatus.Configured,
 			"passwordManagedByEnv": passwordStatus.ManagedByEnv,
 			"localCredentialAuth":  IsOwnerRequest(r),
+			"permissions":          authz.OwnerPermissions(),
+			"currentAccount":       s.access.currentAccount("owner"),
 			"features": map[string]any{
 				"webPush":                  s.vapidKeys.PublicKey != "",
 				"connectedClients":         true,
 				"daemonPasswordManagement": s.passwords != nil,
+				"daemonAccounts":           s.access != nil,
 			},
 		})
 		return
@@ -1215,6 +1240,10 @@ func (s *Server) serveSessionOnSinkGreeted(
 		delete(s.sinkTransports, sink)
 		delete(s.sinkRemoteIPs, sink)
 		delete(s.ownerSinks, sink)
+		delete(s.accessSubscriptions, sink)
+		delete(s.sinkScopes, sink)
+		delete(s.sinkAccountIDs, sink)
+		delete(s.sinkCredentialIDs, sink)
 		s.mu.Unlock()
 		s.relayAuthForget(sink)
 		s.notifyConnectedClientsChanged()
@@ -1518,6 +1547,13 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		})
 		return
 	}
+	if ok, reason := s.sinkScopeAllows(sink, base.Type, raw); !ok {
+		_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId": base.RequestID, "requestType": base.Type,
+			"error": reason, "code": "access_denied",
+		})
+		return
+	}
 
 	switch base.Type {
 	case "ping":
@@ -1576,6 +1612,29 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			"requestId": base.RequestID,
 			"agentIds":  ids,
 		})
+
+	case "access.status.get.request":
+		s.handleAccessStatusGet(ctx, sink, raw)
+	case "access.policy.set.request":
+		s.handleAccessPolicySet(ctx, sink, raw)
+	case "access.accounts.list.request":
+		s.handleAccessAccountsList(ctx, sink, raw)
+	case "access.account.update.request":
+		s.handleAccessAccountUpdate(ctx, sink, raw)
+	case "access.account.avatar.set.request":
+		s.handleAccessAccountAvatarSet(ctx, sink, raw)
+	case "access.account.avatar.get.request":
+		s.handleAccessAccountAvatarGet(ctx, sink, raw)
+	case "access.account.revoke.request":
+		s.handleAccessAccountRevoke(ctx, sink, raw)
+	case "access.account.upsert_external.request":
+		s.handleAccessUpsertExternal(ctx, sink, raw)
+	case "access.credential.revoke.request":
+		s.handleAccessCredentialRevoke(ctx, sink, raw)
+	case "access.session.evict.request":
+		s.handleAccessSessionEvict(ctx, sink, raw)
+	case "access.session.set_scope.request":
+		s.handleAccessSessionSetScope(ctx, sink, raw)
 
 	case "daemon.clients.list.request":
 		s.handleDaemonClientsList(ctx, sink, raw)

@@ -49,6 +49,26 @@ type helloEnvelope struct {
 	Auth            *helloAuthPayload `json:"auth"`
 }
 
+// acceptedAuthMethods lists the credential kinds a client may retry with after a refusal.
+func (s *Server) acceptedAuthMethods(reason string) []string {
+	passwordConfigured := s.daemonPasswordHash() != ""
+	switch reason {
+	case "password_required", "incorrect_password":
+		return []string{"password"}
+	case "auth_required", "invalid_credential":
+		if passwordConfigured {
+			return []string{"password", "device_auth", "invite"}
+		}
+		return []string{"device_auth", "invite"}
+	case "invalid_invite", "invite_expired":
+		return []string{"invite"}
+	case "account_revoked":
+		return []string{"device_auth", "invite"}
+	default:
+		return []string{}
+	}
+}
+
 func (s *Server) rejectHello(
 	ctx context.Context,
 	sink frameSink,
@@ -110,8 +130,15 @@ func (s *Server) admitHelloCredential(
 	auth *helloAuthPayload,
 	hash string,
 	relay bool,
+	policyProtected bool,
 ) (helloAdmission, *helloRefusal) {
 	if auth == nil {
+		if policyProtected && hash == "" {
+			return helloAdmission{}, &helloRefusal{
+				reason:  "auth_required",
+				message: "Authentication required",
+			}
+		}
 		if relay && hash == "" {
 			return helloAdmission{}, &helloRefusal{
 				reason:  "auth_required",
@@ -146,7 +173,6 @@ func (s *Server) admitHelloCredential(
 	if kind != "password" {
 		return helloAdmission{}, &helloRefusal{
 			reason:  "invalid_credential",
-			accepts: []string{"password"},
 			message: "Unsupported authentication method",
 		}
 	}
@@ -156,6 +182,12 @@ func (s *Server) admitHelloCredential(
 			return helloAdmission{}, &helloRefusal{
 				reason:  "auth_required",
 				message: "This host has no daemon password set.",
+			}
+		}
+		if policyProtected {
+			return helloAdmission{}, &helloRefusal{
+				reason:  "auth_required",
+				message: "Authentication required",
 			}
 		}
 		return helloAdmission{method: "unprotected", principal: "owner", permissions: authz.OwnerPermissions()}, nil
@@ -196,13 +228,18 @@ func (s *Server) handleHello(ctx context.Context, sink frameSink, raw json.RawMe
 	admission := helloAdmission{method: "local_credential", principal: "owner", permissions: authz.OwnerPermissions()}
 	if !owner {
 		var refusal *helloRefusal
-		admission, refusal = s.admitHelloCredential(sink, hello.Auth, s.daemonPasswordHash(), relay)
+		policyProtected := s.access != nil && s.access.isProtected()
+		admission, refusal = s.admitHelloCredential(sink, hello.Auth, s.daemonPasswordHash(), relay, policyProtected)
 		if refusal != nil {
 			if refusal.reason == "throttled" {
 				_ = sink.Close(websocket.StatusCode(wsCloseTryAgainLater), "Too many password attempts")
 				return
 			}
-			s.rejectHello(ctx, sink, refusal.reason, refusal.accepts, refusal.message)
+			accepts := refusal.accepts
+			if len(accepts) == 0 {
+				accepts = s.acceptedAuthMethods(refusal.reason)
+			}
+			s.rejectHello(ctx, sink, refusal.reason, accepts, refusal.message)
 			return
 		}
 	}
@@ -233,6 +270,21 @@ func (s *Server) handleHello(ctx context.Context, sink frameSink, raw json.RawMe
 		s.sinkAuthMethods = make(map[frameSink]string)
 	}
 	s.sinkAuthMethods[sink] = admission.method
+	if s.sinkAccountIDs == nil {
+		s.sinkAccountIDs = make(map[frameSink]string)
+	}
+	accountID := "owner"
+	if admission.method == "agent_credential" {
+		accountID = ""
+	}
+	if accountID != "" {
+		s.sinkAccountIDs[sink] = accountID
+	} else {
+		delete(s.sinkAccountIDs, sink)
+	}
+	if s.sinkCredentialIDs != nil {
+		delete(s.sinkCredentialIDs, sink)
+	}
 	session := &connectedClientSession{
 		SessionID:   newClientSessionID(),
 		ClientID:    hello.ClientID,
@@ -241,6 +293,14 @@ func (s *Server) handleHello(ctx context.Context, sink frameSink, raw json.RawMe
 		AuthMethod:  admission.method,
 		PrincipalID: admission.principal,
 		ConnectedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		AccountID:   accountID,
+	}
+	if accountID != "" && s.access != nil {
+		if current := s.access.currentAccount(accountID); current != nil {
+			if label, ok := current["label"].(string); ok {
+				session.AccountLabel = label
+			}
+		}
 	}
 	if hello.ClientInfo != nil {
 		session.Name = hello.ClientInfo.Name
@@ -272,7 +332,13 @@ func (s *Server) buildServerInfoPayloadForSink(sink frameSink) map[string]any {
 	}
 	passwordConfigured := s.daemonPasswordHash() != ""
 	passwordManagedByEnv := s.passwords != nil && s.passwords.managedByEnv
-	return map[string]any{
+	var currentAccount map[string]any
+	if sink != nil && s.sinkAccountIDs != nil && s.access != nil {
+		if accountID := s.sinkAccountIDs[sink]; accountID != "" {
+			currentAccount = s.access.currentAccount(accountID)
+		}
+	}
+	payload := map[string]any{
 		"status":               "server_info",
 		"protocolVersion":      WSProtocolVersion,
 		"serverId":             s.serverID,
@@ -290,8 +356,13 @@ func (s *Server) buildServerInfoPayloadForSink(sink frameSink) map[string]any {
 			"webPush":                  s.vapidKeys.PublicKey != "",
 			"connectedClients":         true,
 			"daemonPasswordManagement": s.passwords != nil,
+			"daemonAccounts":           s.access != nil,
 		},
 	}
+	if currentAccount != nil {
+		payload["currentAccount"] = currentAccount
+	}
+	return payload
 }
 
 func (s *Server) sinkAuthMethodOf(sink frameSink) string {

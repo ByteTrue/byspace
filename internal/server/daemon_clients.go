@@ -343,6 +343,9 @@ func (s *Server) handleDaemonAuthPasswordSet(ctx context.Context, sink frameSink
 	}
 	if result.Changed {
 		s.recordPasswordConfigSnapshot()
+		if s.access != nil && s.access.recordPasswordLogin() {
+			s.notifyAccessAccountsChanged()
+		}
 		s.ApplyRelayConfig(context.Background())
 		s.broadcastServerInfoToAdmitted()
 	}
@@ -374,6 +377,10 @@ func (s *Server) evictPasswordSessions(exceptSink frameSink, closeReason string)
 		delete(s.sinkPermissions, sink)
 		delete(s.sinkAuthMethods, sink)
 		delete(s.sinkAgentIDs, sink)
+		delete(s.accessSubscriptions, sink)
+		delete(s.sinkScopes, sink)
+		delete(s.sinkAccountIDs, sink)
+		delete(s.sinkCredentialIDs, sink)
 		delete(s.timelineViews, sink)
 		delete(s.connectionPresence, sink)
 	}
