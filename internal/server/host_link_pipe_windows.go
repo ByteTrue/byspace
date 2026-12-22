@@ -10,7 +10,7 @@ import (
 	"github.com/Microsoft/go-winio"
 )
 
-var errHostPipeUnsupported = nil
+var errHostPipeUnsupported error
 
 func dialHostPipeConnection(ctx context.Context, socketPath string) (net.Conn, error) {
 	if !strings.HasPrefix(strings.ToLower(socketPath), `\\.\pipe\`) {
