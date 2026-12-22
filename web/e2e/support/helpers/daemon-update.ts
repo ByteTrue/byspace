@@ -101,8 +101,9 @@ export async function startOutdatedDaemon(): Promise<OutdatedDaemon> {
   try {
     daemon = await startIsolatedHostDaemon(SERVER_ID, {
       daemonBinary: binary,
-      // The periodic check can otherwise acquire the download lock before the test clicks.
-      daemonConfig: { update: { autoCheck: false } },
+      // Let the card's check_and_install trigger attempt the download against the local feed.
+      // Periodic checks and idle restarts stay off, so nothing else reaches a release host.
+      allowDaemonUpdateDownload: true,
       environment: {
         NODE_ENV: "development",
         BYSPACE_UPDATE_FEED: `${releaseHost.url}/feed`,
