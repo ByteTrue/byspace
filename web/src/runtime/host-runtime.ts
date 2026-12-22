@@ -1092,7 +1092,12 @@ export class HostRuntimeController {
           runtime.updateSnapshot({ helloRejection: rejection });
         }
         if (runtime.isCurrentProbeRequest(requestVersion)) {
-          probeByConnectionId.set(connectionId, { status: "unavailable", latencyMs: null });
+          const failure = (error instanceof Error ? error.message : String(error)).trim();
+          const unavailable: ConnectionProbeState = { status: "unavailable", latencyMs: null };
+          if (failure) {
+            Object.defineProperty(unavailable, "failure", { value: failure, enumerable: false });
+          }
+          probeByConnectionId.set(connectionId, unavailable);
           publishProbeState(runtime);
         }
         return null;

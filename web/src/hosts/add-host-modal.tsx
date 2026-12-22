@@ -44,6 +44,7 @@ interface DirectConnectionLabels {
   hostNotFound: string;
   hostUnreachable: string;
   tlsError: string;
+  relayUnavailable?: string;
   unableToConnect: string;
 }
 
@@ -81,7 +82,12 @@ function formatTechnicalTransportDetails(
   return unique.join(" — ");
 }
 
-function buildConnectionFailureCopy(input: {
+function tRelayUnavailable(labels: DirectConnectionLabels): string {
+  return labels.relayUnavailable ?? labels.unableToConnect;
+}
+
+// eslint-disable-next-line complexity
+export function buildConnectionFailureCopy(input: {
   endpoint: string;
   error: unknown;
   labels: DirectConnectionLabels;
@@ -103,11 +109,18 @@ function buildConnectionFailureCopy(input: {
   })();
 
   const rawLower = raw?.toLowerCase() ?? "";
+  const helloRejection = error instanceof DaemonConnectionTestError ? error.helloRejection : null;
   let detail: string | null = null;
 
   if (raw === "Incorrect password" || raw === "Password required") {
     detail = raw;
-  } else if (rawLower.includes("timed out")) {
+  } else if (
+    helloRejection &&
+    helloRejection.reason !== "incorrect_password" &&
+    helloRejection.reason !== "password_required"
+  ) {
+    detail = helloRejection.message ?? raw ?? labels.unableToConnect;
+  } else if (rawLower.includes("timed out") || rawLower.includes("timeout")) {
     detail = labels.timedOut;
   } else if (
     rawLower.includes("econnrefused") ||
@@ -115,16 +128,27 @@ function buildConnectionFailureCopy(input: {
     rawLower.includes("err_connection_refused")
   ) {
     detail = labels.refused;
-  } else if (rawLower.includes("enotfound") || rawLower.includes("not found")) {
+  } else if (rawLower.includes("enotfound") || rawLower.includes("unable to resolve host")) {
     detail = labels.hostNotFound;
-  } else if (rawLower.includes("ehostunreach") || rawLower.includes("host is unreachable")) {
-    detail = labels.hostUnreachable;
   } else if (
     rawLower.includes("certificate") ||
+    rawLower.includes("certpathvalidator") ||
+    rawLower.includes("trust anchor") ||
     rawLower.includes("tls") ||
     rawLower.includes("ssl")
   ) {
     detail = labels.tlsError;
+  } else if (rawLower.includes("not found")) {
+    detail = labels.hostNotFound;
+  } else if (rawLower.includes("ehostunreach") || rawLower.includes("host is unreachable")) {
+    detail = labels.hostUnreachable;
+  } else if (
+    rawLower.includes("relay") &&
+    (rawLower.includes("unavailable") ||
+      rawLower.includes("failed") ||
+      rawLower.includes("disconnected"))
+  ) {
+    detail = tRelayUnavailable(labels);
   } else {
     detail = labels.unableToConnect;
   }
@@ -205,6 +229,7 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
       hostNotFound: t("pairing.direct.errors.hostNotFound"),
       hostUnreachable: t("pairing.direct.errors.hostUnreachable"),
       tlsError: t("pairing.direct.errors.tlsError"),
+      relayUnavailable: t("pairing.direct.errors.relayUnavailable"),
       unableToConnect: t("pairing.direct.errors.unableToConnect"),
     }),
     [t],

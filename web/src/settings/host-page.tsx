@@ -554,9 +554,17 @@ function ConnectionRow({
       latencyText = t("settings.host.connections.standby");
       break;
     case "unavailable":
-      latencyText = helloRejection
-        ? resolveHostRefusal({ rejection: helloRejection, hostName: "", t }).shortStatus
-        : t("settings.host.connections.timeout");
+      if (helloRejection) {
+        latencyText = resolveHostRefusal({
+          rejection: helloRejection,
+          hostName: "",
+          t,
+        }).shortStatus;
+      } else if (probe?.failure) {
+        latencyText = probe.failure;
+      } else {
+        latencyText = t("settings.host.connections.timeout");
+      }
       break;
     case "available":
       latencyText = formatLatency(probe.latencyMs);

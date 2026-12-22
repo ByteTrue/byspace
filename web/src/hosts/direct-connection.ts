@@ -415,49 +415,9 @@ function parseSocketOrPipeInput(trimmed: string): DirectConnectionResolvedValue 
   return kind === "pipe" ? { kind: "pipe", path } : { kind: "socket", path };
 }
 
-function parsePortValue(value: string | null, fallback: number): number | null {
-  if (value === null) return fallback;
-  const parsed = Number(value);
-  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535 ? parsed : null;
-}
-
-function isSupportedSshSearchParam(key: string): boolean {
-  return key === "daemonPort" || key === "password";
-}
-
-function parseRemoteSshInput(trimmed: string): DirectConnectionResolvedValue | null {
-  let uri: URL;
-  try {
-    uri = new URL(trimmed);
-  } catch {
-    return null;
-  }
-  if (uri.protocol !== "ssh:" || !uri.hostname || uri.password || uri.hash) return null;
-  if (uri.pathname !== "" && uri.pathname !== "/") return null;
-  for (const key of uri.searchParams.keys()) {
-    if (!isSupportedSshSearchParam(key)) return null;
-  }
-  const sshPort = parsePortValue(uri.port || null, 0);
-  if (sshPort === null || (uri.port === "" && sshPort === 0)) return null;
-  const daemonPort = parsePortValue(uri.searchParams.get("daemonPort"), 6767);
-  if (daemonPort === null) return null;
-  const username = decodeURIComponent(uri.username);
-  const rawHost = uri.hostname.replace(/^\[|\]$/g, "");
-  const hostname = rawHost.includes(":") ? `[${rawHost}]` : rawHost;
-  const password = uri.searchParams.get("password");
-  return {
-    kind: "ssh",
-    host: username ? `${username}@${hostname}` : hostname,
-    ...(uri.port ? { sshPort } : {}),
-    daemonPort,
-    ...(password ? { password } : {}),
-  };
-}
-
 function resolveLocalOrSshUri(trimmed: string): DirectConnectionResolutionResult | null {
   if (/^ssh:\/\//i.test(trimmed)) {
-    const parsedSsh = parseRemoteSshInput(trimmed);
-    return parsedSsh ? { ok: true, value: parsedSsh } : { ok: false, error: "invalid_connection" };
+    return { ok: false, error: "invalid_connection" };
   }
   const localPath = parseSocketOrPipeInput(trimmed);
   return localPath ? { ok: true, value: localPath } : null;

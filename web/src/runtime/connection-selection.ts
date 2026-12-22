@@ -8,7 +8,7 @@ export interface ConnectionCandidate {
 export type ConnectionProbeState =
   | { status: "pending"; latencyMs: null }
   | { status: "standby"; latencyMs: null }
-  | { status: "unavailable"; latencyMs: null }
+  | { status: "unavailable"; latencyMs: null; failure?: string }
   | { status: "available"; latencyMs: number };
 
 export function isLocalIpcConnection(connection: HostConnection): boolean {

@@ -2061,6 +2061,8 @@ export const en = {
         hostUnreachable: "Host is unreachable. Check your network and firewall.",
         tlsError:
           "TLS error. Direct connections use SSL only when a TLS terminator is in front of the daemon.",
+        relayUnavailable:
+          "Could not reach the relay. Check your relay connection or server status.",
         unableToConnect: "Unable to connect. Check the host/port and that the daemon is reachable.",
         details: "Details: {{detail}}",
       },

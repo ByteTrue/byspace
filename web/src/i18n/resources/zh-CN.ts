@@ -2025,6 +2025,7 @@ export const zhCN: TranslationResources = {
         hostNotFound: "未找到 host。请检查主机名后重试。",
         hostUnreachable: "Host 不可达。请检查网络和防火墙。",
         tlsError: "TLS 错误。只有 daemon 前方有 TLS terminator 时，直接连接才使用 SSL。",
+        relayUnavailable: "无法连接中继服务，请检查 relay 连接或服务器状态。",
         unableToConnect: "无法连接。请检查 host/port，并确认 daemon 可达。",
         details: "详情：{{detail}}",
       },
