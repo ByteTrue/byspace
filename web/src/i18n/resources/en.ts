@@ -294,6 +294,7 @@ export const en = {
       title: "Provider handoff is uncertain",
       description:
         "BySpace can't confirm whether the previous provider received the private chat history. Review its native conversation first. Continuing will not resend that history, but native work may already have occurred.",
+      identity: "Provider {{provider}} · Session {{sessionId}} · Attempt {{attemptId}}",
       action: "Continue without resending context",
       confirmTitle: "Continue without resending prior context?",
       confirmMessage:

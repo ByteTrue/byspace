@@ -49,7 +49,19 @@ export function AgentHandoffRecoveryCallout({
     <div className="mx-auto w-full max-w-[820px] px-4 pt-2" data-testid="agent-handoff-recovery">
       <Alert>
         <AlertTitle>{t("agentPanel.handoffRecovery.title")}</AlertTitle>
-        <AlertDescription>{t("agentPanel.handoffRecovery.description")}</AlertDescription>
+        <AlertDescription>
+          <span className="block">{t("agentPanel.handoffRecovery.description")}</span>
+          <span
+            className="mt-1 block font-mono text-xs break-all"
+            data-testid="agent-handoff-recovery-identity"
+          >
+            {t("agentPanel.handoffRecovery.identity", {
+              provider: recovery.provider,
+              sessionId: recovery.sessionId,
+              attemptId: recovery.attemptId,
+            })}
+          </span>
+        </AlertDescription>
         <AlertAction>
           <Button
             size="sm"

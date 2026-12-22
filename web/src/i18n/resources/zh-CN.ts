@@ -295,6 +295,7 @@ export const zhCN: TranslationResources = {
       title: "提供商交接状态不确定",
       description:
         "BySpace 无法确认上一个提供商是否已收到私有聊天记录。请先查看其原生会话。继续操作不会重新发送该记录，但原生工作可能已经发生。",
+      identity: "提供商 {{provider}} · 会话 {{sessionId}} · 尝试 {{attemptId}}",
       action: "继续但不重新发送上下文",
       confirmTitle: "继续但不重新发送之前的上下文？",
       confirmMessage:
