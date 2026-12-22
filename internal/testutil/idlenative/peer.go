@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -47,9 +48,29 @@ func Launch(t *testing.T, protocol string) (string, []string, []string, string) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	args := []string{"-test.run=^TestIdleNativePeer$", "--"}
+	ValidateExecutable(t, exe, args)
 	path := filepath.Join(t.TempDir(), "control.json")
 	Write(t, path, Control{State: Settled()})
-	return exe, []string{"-test.run=^TestIdleNativePeer$", "--"}, []string{"SystemRoot=" + os.Getenv("SystemRoot"), envKey + "=" + protocol, "BYSPACE_IDLE_NATIVE_CONTROL=" + path}, path
+	return exe, args, []string{"GOMAXPROCS=2", "GOFLAGS=-p=1", "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local", "SystemRoot=" + os.Getenv("SystemRoot"), envKey + "=" + protocol, "BYSPACE_IDLE_NATIVE_CONTROL=" + path}, path
+}
+
+// ValidateExecutable runs before any fixture launch configuration is persisted or constructed.
+// PATH discovery alone cannot establish that a test will run the controlled executable.
+func ValidateExecutable(t *testing.T, executable string, args []string) {
+	t.Helper()
+	if !filepath.IsAbs(executable) {
+		t.Fatalf("fixture executable is not absolute: %q", executable)
+	}
+	info, err := os.Stat(executable)
+	if err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("fixture executable is not a regular file: %q (%v)", executable, err)
+	}
+	for _, arg := range args {
+		if strings.TrimSpace(arg) == "" {
+			t.Fatal("fixture argv contains a blank argument")
+		}
+	}
 }
 
 // Run is called only by the dedicated test-binary entrypoint. It never launches a provider.

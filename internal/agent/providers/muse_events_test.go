@@ -78,7 +78,7 @@ func TestMuseApprovalNotificationUsesNormalizedRequestAndSuppressesSettledDuplic
 	s.OnEvent(func(event map[string]any) { events = append(events, event) })
 	params := map[string]any{"sessionId": "m", "approvalId": "a", "toolName": "shell", "toolInput": map[string]any{"command": "pwd"}, "currentRequirementId": "stage-a", "availableChoices": []any{map[string]any{"choiceId": "allow", "decision": "approved", "scope": "once"}}}
 	s.handleNotification("approval/requested", params)
-	if len(events) != 1 || events[0]["requestId"] != "a" || events[0]["request"].(map[string]any)["kind"] != "approval" {
+	if len(events) != 1 || events[0]["requestId"] != "a" || events[0]["request"].(map[string]any)["kind"] != "tool" {
 		t.Fatalf("events=%#v", events)
 	}
 	s.handleNotification("approval/resolved", map[string]any{"approvalId": "a"})
@@ -87,6 +87,10 @@ func TestMuseApprovalNotificationUsesNormalizedRequestAndSuppressesSettledDuplic
 	for _, event := range events {
 		if event["type"] == "permission_resolved" {
 			resolved++
+			resolution, ok := event["resolution"].(map[string]any)
+			if !ok || resolution["behavior"] != "deny" || resolution["message"] != "Request closed by Muse." {
+				t.Fatalf("native closure must have a wire-valid resolution: %#v", event)
+			}
 		}
 	}
 	if resolved != 1 {

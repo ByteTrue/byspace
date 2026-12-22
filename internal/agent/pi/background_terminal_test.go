@@ -76,20 +76,22 @@ export default function (pi) {
 	if _, err = s.ManageBackgroundTerminal(ctx, "bg_0000000000000000"); err == nil {
 		t.Fatal("unknown task was accepted")
 	}
-	updated, err := s.ManageBackgroundTerminal(ctx, roster[0].ID)
-	if err != nil || len(updated) != 2 {
-		t.Fatalf("stop: %+v, %v", updated, err)
+	if _, err := s.ManageBackgroundTerminal(ctx, roster[0].ID); err == nil {
+		t.Fatal("prompt-only extension advertised a structured stop")
 	}
-	for _, task := range updated {
-		if (task.ID == roster[0].ID && task.Status != "killed") || (task.ID == roster[1].ID && task.Status != "running") {
-			t.Fatalf("unexpected stop result: %+v", updated)
+	unchanged, err := s.ManageBackgroundTerminal(ctx, "")
+	if err != nil || len(unchanged) != 2 {
+		t.Fatalf("read-only roster: %+v, %v", unchanged, err)
+	}
+	for _, task := range unchanged {
+		if task.Status != "running" || task.CanStop {
+			t.Fatalf("unsupported stop changed native work: %+v", unchanged)
 		}
 	}
-	t.Logf("initial=%+v after stop=%+v", roster, updated)
 }
 
-// An extension that updates independently can invent a new status; the daemon must keep the row
-// visible and stoppable instead of failing the client's whole-frame enum validation.
+// An extension that updates independently can invent a new status; keep the row visible
+// without failing the client's whole-frame enum validation or inventing a stop capability.
 func TestBackgroundTerminalStatusNormalization(t *testing.T) {
 	s := &Session{}
 	s.applyBackgroundTerminalStatusLocked(`not-json`)

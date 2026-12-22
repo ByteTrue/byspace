@@ -26,7 +26,6 @@ import type {
   AgentStreamEventPayload,
   AgentSnapshotPayload,
   ProjectPlacementPayload,
-  AgentPermissionResolvedMessage,
   CreateAgentRequestMessage,
   CreateBySpaceWorktreeRequest,
   FileDownloadTokenResponse,
@@ -522,7 +521,6 @@ interface ListCommandsOptions {
   requestId?: string;
   draftConfig?: ListCommandsDraftConfig;
 }
-type AgentPermissionResolvedPayload = AgentPermissionResolvedMessage["payload"];
 type ListTerminalsPayload = ListTerminalsResponse["payload"];
 type CreateTerminalPayload = CreateTerminalResponse["payload"];
 export type RenameTerminalResult = z.infer<typeof RenameTerminalResponseSchema>["payload"];
@@ -4826,7 +4824,7 @@ export class DaemonConnection {
     response: AgentPermissionResponse,
   ): Promise<void> {
     this.sendSessionMessage({
-      type: "agent_permission_response",
+      type: "agent.permission.respond.request",
       agentId,
       requestId,
       response,
@@ -4838,20 +4836,20 @@ export class DaemonConnection {
     requestId: string,
     response: AgentPermissionResponse,
     timeout = 15000,
-  ): Promise<AgentPermissionResolvedPayload> {
+  ): Promise<void> {
     const message = SessionInboundMessageSchema.parse({
-      type: "agent_permission_response",
+      type: "agent.permission.respond.request",
       agentId,
       requestId,
       response,
     });
-    return this.sendRequest({
+    await this.sendRequest({
       requestId,
       message,
       timeout,
       options: { skipQueue: true },
       select: (msg) => {
-        if (msg.type !== "agent_permission_resolved") {
+        if (msg.type !== "agent.permission.respond.response") {
           return null;
         }
         if (msg.payload.requestId !== requestId) {

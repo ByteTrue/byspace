@@ -122,6 +122,10 @@ func TestMuseSessionUsesNativeTurnStartWire(t *testing.T) {
 	if s.Status() != "running" || s.activeTurnID != "turn-1" {
 		t.Fatalf("status=%s turn=%s", s.Status(), s.activeTurnID)
 	}
+	rows := s.Timeline()
+	if _, err := time.Parse(time.RFC3339Nano, rows[len(rows)-1].Timestamp); err != nil {
+		t.Fatalf("optimistic user row has no renderable timestamp: %+v", rows[len(rows)-1])
+	}
 }
 
 func TestMuseCompletedTurnBeforeStartResponseStaysSettled(t *testing.T) {
