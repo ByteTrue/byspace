@@ -99,6 +99,9 @@ func mapCodexCatalogModels(entries []any, supportsUnadvertisedFlex bool) ([]sdk.
 		}
 		description, _ := entry["description"].(string)
 		model := sdk.CatalogModel{Provider: "codex", ID: id, Label: name, Description: description, IsSelectable: true, IsDefault: entry["isDefault"] == true}
+		if native, _ := entry["model"].(string); native != "" && native != id {
+			model.Aliases = []string{native}
+		}
 		tiers, _ := entry["serviceTiers"].([]any)
 		if supportsUnadvertisedFlex {
 			hasFlex := false

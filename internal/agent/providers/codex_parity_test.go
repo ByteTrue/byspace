@@ -126,8 +126,8 @@ func TestCodexModelSwitchClearsStaleServiceTier(t *testing.T) {
 	if model.ID != "gpt-5.4-mini" {
 		t.Fatalf("model = %+v", model)
 	}
-	if _, exists := s.featureValues["service_tier"]; exists {
-		t.Fatalf("stale service tier retained after model switch: %+v", s.featureValues)
+	if s.featureValues["service_tier"] != "default" {
+		t.Fatalf("unsupported service tier must explicitly become Normal: %+v", s.featureValues)
 	}
 	if s.featureValues["plan_mode"] != true {
 		t.Fatalf("unrelated feature lost: %+v", s.featureValues)

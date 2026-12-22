@@ -68,18 +68,27 @@ export async function addProvider(
     ws.onMessage((raw) => {
       try {
         const envelope: unknown = JSON.parse(raw.toString());
-        if (!isRecord(envelope) || !isRecord(envelope.message))
-          throw new Error("Invalid daemon envelope");
+        if (!isRecord(envelope)) throw new Error("Invalid daemon frame");
+        // Handshake and other transport control frames are top-level, not session envelopes.
+        if (envelope.type !== "session") {
+          server.send(raw);
+          return;
+        }
+        if (!isRecord(envelope.message)) throw new Error("Invalid daemon envelope");
         const message = envelope.message;
-        if (message.type !== "set_daemon_config_request") {
+        if (message.type !== "set_daemon_config_request" || saved !== null) {
+          server.send(raw);
+          return;
+        }
+        if (!isRecord(message.config)) throw new Error("Invalid daemon config write");
+        // Profile and other settings writes are independent of the provider-add write.
+        if (!("providers" in message.config)) {
           server.send(raw);
           return;
         }
         if (
-          !isRecord(message.config) ||
           !isRecord(message.config.providers) ||
-          Object.keys(message.config.providers).length !== 1 ||
-          saved !== null
+          Object.keys(message.config.providers).length !== 1
         ) {
           throw new Error("Unexpected dedicated provider config write");
         }

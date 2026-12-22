@@ -1789,18 +1789,27 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		spec := providers.ResolveProviderSpecWithConfig(prov, providerCfg)
 		modelID := draftModelFromConfig(req.DraftConfig)
 		cwd := expandUserPath(draftString(req.DraftConfig, "cwd"))
+		options, optionsErr := providers.EffectiveProviderOptions(prov, providerCfg, draftMap(req.DraftConfig, "providerOptions"))
 		features := providers.ProviderFeaturesForModelSpec(spec, prov, modelID, s.providerModelsFromCatalog(prov, cwd))
-		if spec.Protocol == "acp" {
+		if optionsErr == nil && spec.Protocol == "acp" {
 			probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			catalog := s.discoveredProviderCatalog(probeCtx, prov, cwd)
 			cancel()
 			features = append(features, catalog.Features...)
 		}
+		var featureError any
+		if optionsErr != nil {
+			featureError = optionsErr.Error()
+			features = nil
+		} else {
+			values := providers.EffectiveProviderFeatureValues(spec, options, featureValuesOfDraft(req.DraftConfig), draftMap(req.DraftConfig, "providerOptions"))
+			features = providers.FeaturesWithValues(features, values)
+		}
 		_ = sendSessionMsg(ctx, sink, "list_provider_features_response", map[string]any{
 			"requestId": base.RequestID,
 			"provider":  prov,
 			"features":  features,
-			"error":     nil,
+			"error":     featureError,
 			"fetchedAt": now,
 		})
 
@@ -4845,20 +4854,54 @@ func resolveAgentStatus(lastStatus, sessionStatus string) string {
 	return sessionStatus
 }
 
+func (s *Server) agentModeDefinitions(rec store.AgentRecord, observed []providers.ModeDefinition) []providers.ModeDefinition {
+	s.mu.Lock()
+	mp := s.agents[rec.ID]
+	s.mu.Unlock()
+	if mp != nil {
+		if session, ok := mp.session.(interface {
+			ModeDefinitions() []providers.ModeDefinition
+		}); ok {
+			return session.ModeDefinitions()
+		}
+	}
+	if observed != nil {
+		return observed
+	}
+	return providers.ResolveProviderSpecWithConfig(rec.Provider, s.providerConfigFor(rec.Provider)).Modes
+}
+
 func (s *Server) agentFeatureDefinitions(rec store.AgentRecord) []providers.FeatureDefinition {
 	providerConfig := s.providerConfigFor(rec.Provider)
 	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, providerConfig)
 	s.mu.Lock()
 	mp := s.agents[rec.ID]
 	s.mu.Unlock()
-	if spec.Protocol == "acp" && mp != nil {
+	if mp != nil {
 		if session, ok := mp.session.(interface {
 			FeatureDefinitions() []providers.FeatureDefinition
 		}); ok {
-			return session.FeatureDefinitions()
+			features := session.FeatureDefinitions()
+			if source, ok := mp.session.(interface{ EffectiveFeatureValues() map[string]any }); ok {
+				features = providers.FeaturesWithValues(features, source.EffectiveFeatureValues())
+			}
+			return features
 		}
 	}
-	return spec.Features
+	features := spec.Features
+	if spec.Protocol == "codex-rpc" {
+		model := ""
+		if rec.Config != nil {
+			model = derefOr(rec.Config.Model, "")
+		}
+		features = providers.ProviderFeaturesForModelSpec(spec, rec.Provider, model, s.providerModelsFromCatalog(rec.Provider, rec.Cwd))
+	}
+	options, err := providers.EffectiveProviderOptions(rec.Provider, providerConfig, providerOptionsOf(rec))
+	if err != nil {
+		return features
+	}
+	values := providers.EffectiveProviderFeatureValues(spec, options, featureValuesOf(rec), providerOptionsOf(rec))
+	return providers.FeaturesWithValues(features, values)
 }
 
 func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any {
@@ -4949,7 +4992,7 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 			"supportsNativeSubagents":    caps.SupportsNativeSubagents,
 		},
 		"currentModeId":      modeID,
-		"availableModes":     availableModes,
+		"availableModes":     s.agentModeDefinitions(rec, availableModes),
 		"features":           s.agentFeatureDefinitions(rec),
 		"pendingPermissions": pendingPerms,
 		"persistence":        rec.Persistence,

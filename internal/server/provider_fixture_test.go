@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -60,10 +59,7 @@ func validateControlledFactoryCommand(command []string) error {
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("executable %q must be a regular file", argv[0])
 	}
-	if runtime.GOOS != "windows" && info.Mode().Perm()&0o111 == 0 {
-		return fmt.Errorf("executable %q is not executable", argv[0])
-	}
-	return nil
+	return validateControlledFactoryCommandExecutable(argv[0], info)
 }
 
 func configureFactoryTestProvider(t *testing.T, home, provider, base string, command []string, environment map[string]any) {
@@ -157,26 +153,6 @@ func TestControlledFactoryCommandValidation(t *testing.T) {
 				t.Fatalf("invalid factory command accepted: %q", command)
 			}
 		})
-	}
-	if runtime.GOOS != "windows" {
-		for _, tc := range []struct {
-			name string
-			mode os.FileMode
-			ok   bool
-		}{
-			{"script without execute permission", 0o600, false},
-			{"executable script", 0o700, true},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				script := filepath.Join(t.TempDir(), "fixture-script")
-				if err := os.WriteFile(script, []byte("#!/bin/sh\nexit 0\n"), tc.mode); err != nil {
-					t.Fatal(err)
-				}
-				if err := validateControlledFactoryCommand([]string{script}); (err == nil) != tc.ok {
-					t.Fatalf("mode %o validation error = %v", tc.mode, err)
-				}
-			})
-		}
 	}
 }
 

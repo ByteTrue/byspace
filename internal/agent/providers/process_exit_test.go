@@ -83,7 +83,9 @@ func runProcessExitCodexHelper() int {
 		var result map[string]any
 		switch method {
 		case "initialize":
-			result = map[string]any{"userAgent": "codex-helper"}
+			result = map[string]any{"userAgent": "codex-cli/0.128.0"}
+		case "model/list":
+			result = map[string]any{"data": []any{map[string]any{"id": "gpt-5.4", "isDefault": true}}}
 		case "thread/start":
 			result = map[string]any{"thread": map[string]any{"id": "thread-helper-1"}}
 		case "collaborationMode/list":
@@ -205,6 +207,7 @@ func TestCodexProcessExitAndCloseSuppression(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	requireCodexTestCommand(t, exe, []string{"-test.run=^TestProcessExitSubprocessHelper$", "--"})
 	helperArgs := []string{"-test.run=^TestProcessExitSubprocessHelper$", "--"}
 
 	t.Run("unexpected_death_emits_process_exit_after_unlock", func(t *testing.T) {
@@ -306,9 +309,14 @@ func TestCodexAutoReviewInitializesThreadReviewer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	requireCodexTestCommand(t, exe, []string{"-test.run=^TestProcessExitSubprocessHelper$", "--"})
 	for _, resume := range []bool{false, true} {
 		t.Run(map[bool]string{false: "start", true: "resume"}[resume], func(t *testing.T) {
 			capturePath := filepath.Join(t.TempDir(), "codex-requests.jsonl")
+			if err := os.WriteFile(capturePath, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			requireCodexTestCommand(t, capturePath, nil)
 			env := append(os.Environ(), processExitHelperEnv+"=codex", "BYSPACE_CODEX_CAPTURE_PATH="+capturePath)
 			handle := ""
 			if resume {
@@ -516,7 +524,12 @@ func TestCodexSessionHonorsReadOnlyVerifierTurnParams(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	requireCodexTestCommand(t, exe, []string{"-test.run=^TestProcessExitSubprocessHelper$", "--"})
 	capturePath := filepath.Join(t.TempDir(), "codex-requests.jsonl")
+	if err := os.WriteFile(capturePath, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	requireCodexTestCommand(t, capturePath, nil)
 	env := append(os.Environ(),
 		processExitHelperEnv+"=codex",
 		"BYSPACE_CODEX_CAPTURE_PATH="+capturePath,

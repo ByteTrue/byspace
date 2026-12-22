@@ -81,12 +81,13 @@ process overrides rather than silently ignoring them.
 asked for a JSON object and got prose would parse garbage.
 
 Claude changes mode through its `set_permission_mode` control. OMP approval modes are launch-only
-and are not offered as live controls. Codex and OpenCode v1 apply mode on the next turn; OpenCode
-v2 switches the native session's agent and model before acknowledging a change, and ACP applies
-modes through its native config option. Claude and Pi can switch models and supported thinking
-levels through their control channels. Wait for the provider to accept the change before saving it:
-a Claude gateway can reject a model during validation. Codex carries `plan_mode` and the system
-prompt the same way, in `collaborationMode.settings.developer_instructions`.
+and are not offered as live controls. Codex and OpenCode v1 apply mode on the next turn; Codex Plan
+selects a native collaboration mode whose system prompt travels in
+`collaborationMode.settings.developer_instructions`. OpenCode v2 switches the native session's agent
+and model before acknowledging a change, and ACP applies modes through its native config option.
+Claude and Pi can switch models and supported thinking levels through their control channels. Wait
+for the provider to accept the change before saving it: a Claude gateway can reject a model during
+validation.
 
 ## Host account usage
 
@@ -263,29 +264,88 @@ verified by this fixture-only work.
 ## Provider-native session options
 
 `AgentSessionConfig.providerOptions` carries JSON-safe configuration for the selected provider. The
-names and nesting are the provider's native contract; options are not portable between providers.
-BySpace passes the object through to the provider adapter without a per-provider schema check — an
-unknown key is the provider's to accept or reject, not BySpace's. BySpace-owned controls such as cwd,
-model, prompt, environment, session identity, MCP transport, callbacks, and hooks are separate fields,
-not keys inside `providerOptions`.
+names and nesting are native to that adapter; options are not portable between providers.
+
+For native providers, configure defaults in `agents.providers.<id>.options`. The deprecated `params`
+spelling is read only when that layer has no non-null `options` object. `options` replaces `params`
+within a layer, then defaults merge from the configured built-in through its derived provider to the
+Agent's own `providerOptions`. Objects merge recursively; arrays and other values replace. An empty
+object does not clear inherited keys. Explicit `false` and `null` replace a default rather than falling
+back to it. For controls present in both Agent fields, explicit `providerOptions` wins over legacy
+`featureValues`; both outrank configured defaults. A native adapter can still reject null for an
+option whose native contract forbids it.
+
+Resolution is a disposable view. Settings and Agent snapshots keep raw preferences, not the merged
+result. Removing an Agent override reveals the current configured default on the next launch; changing
+a configured default does not rewrite saved Agents. Launch, native resume, draft commands, model
+identity and supported feature listings use the same effective options. Catalog cache identity includes
+configured options. A malformed provider reports its own error without blocking other providers.
+
+BySpace validates the types of controls it consumes and refuses host-owned launch keys, including
+command, environment, cwd, prompt, session identity, hooks, MCP transport and capability grants.
+Use the corresponding launch/configuration fields instead. Native permission and sandbox settings are
+not new BySpace grants: they do not grant access to daemon operations or host tools. ACP is different:
+`params.clientCapabilities` remains host configuration, and neither `params` nor `options` becomes
+session defaults for ACP. An Agent cannot set `clientCapabilities` through `providerOptions`.
 
 How each adapter consumes the options:
 
-- **Codex:** passed verbatim into the `config` object of `thread/start` / `thread/resume`, so Codex
-  reads its own native keys: `approval_policy`, `sandbox_mode`,
+- **Codex:** native keys are passed into the `config` object of both `thread/start` and `thread/resume`.
+  Unknown native config keys are preserved for Codex to accept or reject. This includes
+  `approval_policy`, `sandbox_mode`,
   `sandbox_workspace_write.{writable_roots,network_access,exclude_slash_tmp,exclude_tmpdir_env_var}`,
-  `web_search`, `features.multi_agent_v2`, and `features.network_proxy`. See the
+  `web_search`, `features.multi_agent_v2`, and `features.network_proxy`. BySpace's `service_tier` and
+  `plan_mode` controls are kept out of that config object and applied on turns. Model-provider
+  selectors are consumed as identity, not copied into `config`; `model_providers` is reserved for
+  daemon-owned endpoint integration. Legacy `fast_mode` is
+  normalized per layer to `service_tier`, so an explicit false overrides an inherited Fast selection.
+  Explicit Normal/null and an absent speed send `serviceTier: "default"`, preventing a paid native
+  default from filling the gap. Native model/version capabilities normalize Fast to the supported tier
+  ID and unavailable paid selections to Normal. Runtime acknowledgements and safety downgrades replace
+  stale Agent control preferences; merely opening or restoring a session never saves inherited controls.
+  Explicit
+  [derived endpoint identities](custom-providers.md#codex-with-a-custom-openai-compatible-endpoint)
+  take precedence as the outer selector and inner `model_provider`/`model_providers` definitions, and
+  the daemon's MCP entries take precedence over configured MCP options. See the
   [Codex configuration reference](https://developers.openai.com/codex/config-reference).
 - **Claude:** mapped to launch flags and a merged `--settings` JSON. `allowedTools` →
   `--allowedTools`, `additionalDirectories` → `--add-dir`, and `disallowedTools` → `--disallowedTools`
   (merged with the provider entry's `disallowedTools`, duplicates dropped). `settings` and `sandbox`
   are nested objects the Claude CLI consumes itself, so they merge into `--settings` rather than being
-  mapped field by field. See the [Claude settings reference](https://code.claude.com/docs/en/settings).
-- **OpenCode:** configure permission rules in OpenCode's own config (`opencode.json`), not
-  `providerOptions.permission`. The adapter rejects that unsupported option rather than dropping a
-  requested restriction. `providerOptions.auto_accept` controls one-time replies to permission requests;
-  it does not replace the server's rules. See the
-  [OpenCode permissions reference](https://opencode.ai/docs/permissions/).
+  mapped field by field. Explicit Agent feature values, including false, override configured
+  `fast_mode` and `ultracode` defaults. Independent Ultracode is separate from the legacy thinking
+  selection. `extraArgs` is a string-or-null map of native Claude CLI flags; host-owned flags
+  (permission/mode, bypass, system prompt, session resume, protocol formats, tool policy, and
+  MCP/hook identity) are rejected so configured flags cannot replace host authority. An
+  `extraArgs.settings` file path or inline JSON object is merged into the same `--settings` JSON as
+  provider settings and feature updates, with host updates taking precedence. Other unmapped
+  top-level options are not forwarded. See the
+  [Claude settings reference](https://code.claude.com/docs/en/settings).
+- **OMP:** `fast_mode` and the existing model-role options use the effective view, including catalog
+  startup. A per-Agent Fast reset wins over the configured value. `sessionDir` sets the root used
+  for history listing and import (listed handles are native session file paths, and imports persist
+  the header session id with that file path). `rpcTimeoutMs` overrides both the ready handshake
+  timeout and every RPC deadline; when omitted or reset, OMP keeps its 20s ready and 60s RPC
+  defaults. Unknown options are still rejected.
+- **Muse:** the existing `sandbox` and `trustWorkspace` launch options use the effective view for
+  startup, catalog and session listing; Muse still rejects unknown options.
+- **Pi:** `sessionDir` sets the history listing and import root. `rpcTimeoutMs` bounds control-plane
+  RPCs (60s native default) while prompt and compaction keep their long-running behavior;
+  `extensionTimeoutMs` bounds extension-result waits such as rewind and notifications (30s native
+  default). Omitted or reset timeout values use those defaults, and non-positive or non-integer
+  values are rejected.
+- **OpenCode:** only its existing `agent` selector consumes effective options. Other `providerOptions`
+  are not forwarded. OpenCode permissions are application policy set in OpenCode's own config
+  (`opencode.json`), not a per-session parameter the HTTP API accepts, so configure them there. The
+  adapter rejects `providerOptions.permission` rather than dropping a requested restriction.
+  `providerOptions.auto_accept` controls one-time replies to permission requests; it does not replace
+  the server's rules. See the [OpenCode permissions reference](https://opencode.ai/docs/permissions/).
+
+Configured options do not add a general live-options mutation API. Existing live model, thinking and
+feature setters keep their adapter-specific support; launch-only native settings take effect on the
+next launch/resume. Default resolution does not implement cross-provider switching or widen its
+permission scope. Native history discovery and custom Codex endpoint identity must retain these same
+option-resolution boundaries when adding their own transport support.
 
 ## Provider-specific notes
 
@@ -310,6 +370,25 @@ For gateway pickers and profile-specific settings, see [Claude model discovery](
 Verify native resume by sending the next prompt, not just by checking that history is visible. Claude
 can replay JSONL locally while the CLI starts a fresh session. It also deduplicates input UUIDs across
 processes: reusing one can produce a completed command with no model request or turn result.
+
+### Codex
+
+Speed belongs to the selected native model. A saved Fast alias resolves to the model's advertised
+Fast tier; an exact native tier ID wins over the alias. Flex also works without a catalog entry on
+Codex 0.156.0 or newer. An unavailable saved speed becomes explicit Normal, so switching back to a
+faster model cannot silently re-enable a paid tier. The running adapter reports the resolved value to
+the daemon for persistence and the picker.
+
+Speed, Plan, mode and supported thinking changes apply on the next turn, not the active turn.
+`service_tier` and `plan_mode` in per-agent options supply initial controls but are not native config
+keys. Explicit per-agent controls, including legacy Fast off, override those defaults. Live patches
+cannot change approval, sandbox or other restart-only options. Native option objects remain intact;
+validating and merging configured provider-wide defaults is a separate provider-boundary concern.
+
+The adapter requires a successful native model catalog before opening a thread. It does not guess
+that an unknown model supports a paid tier. Plan is offered by a running session only when its native
+collaboration list includes it, and Auto-review requires Codex 0.115.0 or newer. Explicit native
+approval and sandbox settings take precedence over the workflow mode.
 
 ### Pi
 

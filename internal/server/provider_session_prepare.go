@@ -40,7 +40,11 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 	if sessionPath != "" && spec.Protocol == "acp" && rec.Provider != "agy" && rec.Provider != "antigravity" {
 		model, modeID, thinking = "", "", ""
 	}
-	modelProvider, modelID, modelErr := spec.ResolveModelIdentity(model, providerOptionsOf(rec))
+	providerOptions, optionsErr := providers.EffectiveProviderOptions(rec.Provider, providerConfig, providerOptionsOf(rec))
+	if optionsErr != nil {
+		return nil, rec, optionsErr
+	}
+	modelProvider, modelID, modelErr := spec.ResolveModelIdentity(model, providerOptions)
 	if modelErr != nil {
 		return nil, rec, modelErr
 	}
@@ -124,6 +128,7 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 		return nil, rec, stateErr
 	}
 	applyACPSelection(&rec, state)
+	applyEffectiveFeatures(&rec, sess)
 	if rec.Persistence != nil && hasNativePersistenceIdentity(sess) && !nativePersistenceMatches(sess, rec) {
 		_ = sess.Close()
 		return nil, rec, errors.New("restored native session does not match persisted identity")

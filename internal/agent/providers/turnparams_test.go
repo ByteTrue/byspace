@@ -53,8 +53,8 @@ func TestCodexTurnParamsSkipFastForUnsupportedModels(t *testing.T) {
 		ModeID:        "auto",
 		FeatureValues: map[string]any{"fast_mode": true},
 	})
-	if _, has := params["serviceTier"]; has {
-		t.Fatalf("serviceTier sent for a model that does not support it: %v", params)
+	if params["serviceTier"] != "default" {
+		t.Fatalf("unsupported speed must explicitly use Normal: %v", params)
 	}
 }
 
@@ -230,10 +230,14 @@ func TestClaudeLaunchArgsUltracodeSettings(t *testing.T) {
 			for key, value := range tt.options {
 				options[key] = value
 			}
-			args := claudeLaunchArgs(LaunchConfig{
-				Model: tt.model, ThinkingOptionID: tt.thinking,
+			cfg, err := effectiveLaunchConfig(LaunchConfig{
+				Provider: "claude", Model: tt.model, ThinkingOptionID: tt.thinking,
 				FeatureValues: tt.features, ProviderOptions: options,
 			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := claudeLaunchArgs(cfg)
 			effortIndex := slices.Index(args, "--effort")
 			if effortIndex < 0 || args[effortIndex+1] != tt.wantEffort {
 				t.Fatalf("effort: want %q, args %v", tt.wantEffort, args)

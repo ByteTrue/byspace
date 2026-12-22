@@ -127,10 +127,11 @@ support.
 
 ## Codex with a custom OpenAI-compatible endpoint
 
-Codex talks to OpenAI's Responses API. A provider extending `"codex"` can point it at any
-OpenAI-compatible endpoint (OpenRouter, LiteLLM, vLLM, an internal gateway) through `env`. BySpace
-passes those variables through to the Codex app-server process; it does not rewrite Codex's own
-config files.
+Codex talks to the OpenAI Responses API. An explicitly configured provider extending `"codex"`
+can select a compatible endpoint through its own `env.OPENAI_BASE_URL`. BySpace passes a named
+native provider to Codex on start, resume and rewind; it does not rewrite personal Codex config files.
+An inherited process environment, the built-in `codex` entry, or an ACP provider does not opt into
+this routing.
 
 ```json
 {
@@ -140,8 +141,7 @@ config files.
         "extends": "codex",
         "label": "My Codex",
         "env": {
-          "OPENAI_API_KEY": "sk-...",
-          "OPENAI_BASE_URL": "https://custom-relay.example.com"
+          "OPENAI_BASE_URL": "https://gateway.example.com/v1"
         },
         "models": [{ "id": "custom-model", "label": "Custom Model", "isDefault": true }]
       }
@@ -150,14 +150,28 @@ config files.
 }
 ```
 
-- The endpoint must speak the OpenAI **Responses API**, not just chat completions.
-- BySpace only passes `env` through; whether Codex actually routes to the custom endpoint is Codex's
-  own behavior, which BySpace does not control or verify. Test the endpoint with a real prompt.
-- Set `models` explicitly. BySpace does not discover a custom Codex endpoint's model IDs.
-- To run several endpoints side by side, define multiple entries extending `"codex"` with different
-  IDs, labels, and env.
-- To override only the binary (a nightly build) without changing the endpoint, omit
-  `OPENAI_BASE_URL` and use `command` — see [Custom binary](#custom-binary).
+- The endpoint must speak the **Responses API**, not only chat completions. A root URL gains `/v1`;
+  an existing `/v1` is retained, and a trailing `/responses` and trailing slashes are removed.
+  URLs containing user information, a query or a fragment are rejected without echoing their value.
+- Keyless local endpoints need no authentication fields. If the explicit provider environment has a
+  nonblank `OPENAI_API_KEY`, native config gets only `env_key: "OPENAI_API_KEY"` and
+  `requires_openai_auth: false`. An effective launch environment that removes or blanks the key
+  omits those fields. An ambient key alone never enables them. BySpace does not read an account,
+  fetch a credential, or copy the key into a thread or Agent record.
+- Set `models` explicitly. BySpace does not discover a custom endpoint's model IDs or contact the
+  endpoint to verify them. Wrapper arguments, native options and MCP configuration still apply.
+- Each entry uses `byspace:<provider-id>` as its native identity. Listing checks the identity returned
+  by Codex as well as requesting a native filter, so different entries cannot claim each other's
+  threads. Resume reads the saved identity first and refuses an unowned or missing identity.
+  Compatible legacy threads using the entry's unprefixed ID retain that ID on resume and rewind;
+  Codex built-in IDs such as `openai` and `ollama` are never treated as legacy custom identities.
+- To run several endpoints side by side, define entries with different IDs and labels. To override
+  only the binary without selecting an endpoint, omit `OPENAI_BASE_URL` and use `command` — see
+  [Custom binary](#custom-binary). Those endpoint-free aliases and built-in Codex use the native
+  app-server's selected-provider listing scope. Aliases sharing native config can therefore list the
+  same sessions, including legacy unprefixed custom provider names: that scope is not proof of
+  BySpace ownership. Unlike the pinned reference, BySpace refuses `byspace:` threads without an
+  explicit endpoint integration, even if native config selects that namespace.
 
 ## Multiple profiles
 
@@ -251,6 +265,8 @@ A fork that keeps Pi's `--mode rpc` API extends `pi` and replaces the command:
 Launching and resuming go through the configured command (`my-pi-fork --mode rpc --session <file>`).
 BySpace reads the fork's session list from the fork's own `settings.json` `sessionDir` (project-local
 `.pi/settings.json` first, then the global agent dir), falling back to the default sessions directory.
+`options.sessionDir` overrides that discovery for listing and import, and `options.rpcTimeoutMs` /
+`options.extensionTimeoutMs` apply the fork's RPC and extension-result timeouts.
 
 ## Disabling a provider
 
@@ -458,19 +474,20 @@ to keep them and append curated entries.
 
 Every entry under `agents.providers` accepts these fields:
 
-| Field              | Type                      | Required     | Description                                                        |
-| ------------------ | ------------------------- | ------------ | ------------------------------------------------------------------ |
-| `extends`          | `string`                  | Yes (custom) | Built-in provider ID to inherit, or `"acp"`                        |
-| `label`            | `string`                  | Yes (custom) | Display name in the UI                                             |
-| `description`      | `string`                  | No           | Short description shown in the UI                                  |
-| `command`          | `string[]`                | Yes (ACP)    | Launcher argv; first element is the binary, rest passed verbatim   |
-| `env`              | `Record<string, string>`  | No           | Environment for the agent process (baseline beneath per-agent env) |
-| `unsetEnv`         | `string[]`                | No           | Inherited keys removed before provider and per-agent env overlays  |
-| `params`           | `Record<string, unknown>` | No           | Provider-specific options; ACP reads `clientCapabilities`          |
-| `models`           | `ProviderProfileModel[]`  | No           | Static model list (replaces runtime discovery)                     |
-| `additionalModels` | `ProviderProfileModel[]`  | No           | Model additions merged with discovery or `models`                  |
-| `disallowedTools`  | `string[]`                | No           | Tool deny rules for Claude Code (e.g. `["WebSearch"]`)             |
-| `enabled`          | `boolean`                 | No           | `false` hides the provider (default `true`)                        |
+| Field              | Type                      | Required     | Description                                                                                                 |
+| ------------------ | ------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------- |
+| `extends`          | `string`                  | Yes (custom) | Built-in provider ID to inherit, or `"acp"`                                                                 |
+| `label`            | `string`                  | Yes (custom) | Display name in the UI                                                                                      |
+| `description`      | `string`                  | No           | Short description shown in the UI                                                                           |
+| `command`          | `string[]`                | Yes (ACP)    | Launcher argv; first element is the binary, rest passed verbatim                                            |
+| `env`              | `Record<string, string>`  | No           | Environment for the agent process (baseline beneath per-agent env)                                          |
+| `unsetEnv`         | `string[]`                | No           | Inherited keys removed before provider and per-agent env overlays                                           |
+| `options`          | `Record<string, unknown>` | No           | Native option defaults; see [provider-native session options](providers.md#provider-native-session-options) |
+| `params`           | `Record<string, unknown>` | No           | Legacy native defaults; ACP host `clientCapabilities` stays here                                            |
+| `models`           | `ProviderProfileModel[]`  | No           | Static model list (replaces runtime discovery)                                                              |
+| `additionalModels` | `ProviderProfileModel[]`  | No           | Model additions merged with discovery or `models`                                                           |
+| `disallowedTools`  | `string[]`                | No           | Tool deny rules for Claude Code (e.g. `["WebSearch"]`)                                                      |
+| `enabled`          | `boolean`                 | No           | `false` hides the provider (default `true`)                                                                 |
 
 ### Model definition
 

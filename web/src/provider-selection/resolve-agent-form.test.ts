@@ -1175,6 +1175,26 @@ describe("resolveAgentForm", () => {
       });
     });
 
+    it("preserves an explicit profile mode while the provider mode inventory is unknown", () => {
+      const next = resolveAgentForm(makeState(), {
+        type: "APPLY_PROFILE_FROM_USER",
+        provider: "copilot",
+        modelId: "standard",
+        modeId: "https://agentclientprotocol.com/protocol/session-modes#agent",
+        thinkingOptionId: "",
+        systemPrompt: "",
+        providerDef: { ...TEST_CODEX_DEFINITION, id: "copilot", modes: [], defaultModeId: null },
+        providerModels: null,
+        availableModeIds: null,
+      });
+
+      expect(next.form).toMatchObject({
+        provider: "copilot",
+        model: "standard",
+        modeId: "https://agentclientprotocol.com/protocol/session-modes#agent",
+      });
+    });
+
     it("restores thinking for the selected model when the profile omits it", () => {
       const next = resolveAgentForm(makeState(), {
         type: "APPLY_PROFILE_FROM_USER",
