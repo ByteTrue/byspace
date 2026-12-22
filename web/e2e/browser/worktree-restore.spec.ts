@@ -12,7 +12,7 @@ import {
   switchBranchFromChangesPanel,
 } from "../support/helpers/branch-switcher";
 import {
-  createIdleAgent,
+  createMockIdleAgent,
   expectSessionRowNotArchived,
   fetchAgentArchivedAt,
   openSessions,
@@ -28,8 +28,6 @@ import { connectSeedConnection } from "../support/helpers/seed-connection";
 import { getServerId } from "../support/helpers/server-id";
 import { createTempGitRepo } from "../support/helpers/workspace";
 import { waitForWorkspaceInSidebar } from "../support/helpers/workspace-ui";
-
-test.use({ e2eIsolateProviders: false });
 
 async function renameWithRetry(from: string, to: string): Promise<void> {
   let lastError: unknown;
@@ -75,7 +73,7 @@ test.describe("Worktree restore", () => {
     await archiveLocalWorkspaceFromDaemon(worktreeConnection, project.workspaceId);
     const agents = await Promise.all(
       Array.from({ length: options.agentCount ?? 1 }, () =>
-        createIdleAgent(connection, {
+        createMockIdleAgent(connection, {
           cwd: worktree.workspaceDirectory,
           workspaceId: worktree.workspaceId,
           title: `${prefix}-${randomUUID().slice(0, 8)}`,
@@ -173,7 +171,7 @@ test.describe("Worktree restore", () => {
     createdProjectIds.add(worktree.projectKey);
     createdWorktreeDirectories.add(worktree.workspaceDirectory);
 
-    const agent = await createIdleAgent(connection, {
+    const agent = await createMockIdleAgent(connection, {
       cwd: worktree.workspaceDirectory,
       workspaceId: worktree.workspaceId,
       title: `restore-inplace-${randomUUID().slice(0, 8)}`,
@@ -368,7 +366,7 @@ test.describe("Worktree restore", () => {
   }) => {
     const project = await openProjectViaDaemon(worktreeConnection, tempRepo.path);
     createdProjectIds.add(project.projectKey);
-    const agent = await createIdleAgent(connection, {
+    const agent = await createMockIdleAgent(connection, {
       cwd: project.workspaceDirectory,
       workspaceId: project.workspaceId,
       title: `unrecoverable-${randomUUID().slice(0, 8)}`,
