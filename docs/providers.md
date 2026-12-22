@@ -40,6 +40,14 @@ The built-in list is mirrored in `web/src/protocol/provider-manifest.ts`
 (`AGENT_PROVIDER_DEFINITIONS`) for UI scaffolding (labels, mode icons, color tiers). The runtime values
 the agent process reports are the source of truth; the manifest is not a capability gate.
 
+Agent reads never launch a provider to fill missing capabilities. Native aliases use their configured
+adapter; an explicit `extends: "acp"` replaces native support even when the ID is `claude` or `opencode`.
+Negotiated features stay unavailable until observed. A saved session observation preserves explicit
+negative flags and its mode inventory through unload, archive and browser-cache restore. It belongs
+to that provider configuration, effective launch environment, launcher metadata and daemon version,
+not to every session of the same provider. Changing them invalidates it; a resumed session replaces
+it with its newly negotiated contract after its native persistence identity has been verified.
+
 ## What the daemon can send each provider
 
 Each provider has its own channel for the settings the app exposes, and a channel that does not exist
@@ -72,12 +80,14 @@ process overrides rather than silently ignoring them.
 "refused" means the daemon fails the request instead of running the turn without it: a caller that
 asked for a JSON object and got prose would parse garbage.
 
-A mode is a launch flag on the Claude CLI, so Claude cannot change mode mid-session; Codex and
-OpenCode v1 apply it on the next turn. OpenCode v2 switches the native session's agent and model before
-acknowledging a change. Claude and Pi can switch models and supported thinking levels
-through their control channels. Wait for the provider to accept the change before saving it: a Claude
-gateway can reject a model during validation. Codex Plan selects a native collaboration mode;
-its system prompt travels in `collaborationMode.settings.developer_instructions`.
+Claude changes mode through its `set_permission_mode` control. OMP approval modes are launch-only
+and are not offered as live controls. Codex and OpenCode v1 apply mode on the next turn; Codex Plan
+selects a native collaboration mode whose system prompt travels in
+`collaborationMode.settings.developer_instructions`. OpenCode v2 switches the native session's agent
+and model before acknowledging a change, and ACP applies modes through its native config option.
+Claude and Pi can switch models and supported thinking levels through their control channels. Wait
+for the provider to accept the change before saving it: a Claude gateway can reject a model during
+validation.
 
 ## Host account usage
 
@@ -610,6 +620,10 @@ card was the only other copy of its text.
 
 Rewind accepts the canonical wire `messageId` and resolves it to the provider identity before calling the
 adapter. A submitted prompt cannot be rewound until its provider echo supplies that identity.
+Only declared modes appear in the menu: OpenCode v1 offers combined rewind, v2 also offers conversation
+rewind, and neither offers files-only rewind. An unobserved OpenCode session advertises neither mode.
+Retired provider-segment IDs and unsupported mode combinations are rejected before native operations.
+Rewind never substitutes a workspace-wide reset for a missing native operation.
 
 Provider adapters must terminalize every transient timeline row before emitting the turn's terminal event.
 Codex may omit the completed `contextCompaction` item when a turn ends during compaction, so its adapter
@@ -787,6 +801,13 @@ project form's initial selection. Settings refresh invalidates requested provide
 refreshes them in their actual execution context, so every connected client receives the refreshed view.
 Configuration replacement invalidates only changed providers; unchanged entries and discovery in flight
 survive.
+
+Mode inventories use the configured adapter and the exact workspace scope. Never borrow a host or
+another workspace's ACP/OpenCode modes, even for the same provider ID. An undiscovered inventory is
+unknown; a successful empty inventory is modeless. Mode listing and launch validation may discover
+that provider, but Agent snapshots and caller classification read only existing sessions or cached
+inventories. This keeps ordinary reads from starting provider processes. Agent profiles do not grant a constrained caller more
+permissive or unattended modes.
 
 ## The slash-command palette
 

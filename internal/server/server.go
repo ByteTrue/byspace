@@ -25,7 +25,6 @@ import (
 	"github.com/coder/websocket"
 
 	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
-	"github.com/ByteTrue/byspace/internal/agent/mode"
 	"github.com/ByteTrue/byspace/internal/agent/pi"
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -1722,7 +1721,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		// Only saved provider configuration may choose launches or commands. The wire schema has no
 		// draft field here; accepting one let workspace.read callers spawn arbitrary commands while
 		// probing a draft provider.
-		models := s.providerModels(ctx, prov, req.Cwd, s.providerConfigFor(prov))
+		models := s.providerModels(ctx, prov, expandUserPath(req.Cwd), s.providerConfigFor(prov))
 		_ = sendSessionMsg(ctx, sink, "list_provider_models_response", map[string]any{
 			"requestId": base.RequestID,
 			"provider":  prov,
@@ -1746,18 +1745,21 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		now := time.Now().UTC().Format(time.RFC3339Nano)
 		// A configured provider inherits its base's modes: `GetProviderSpec` only knows the six
 		// built-ins, so a profile extending claude would otherwise expose the generic ACP mode set.
-		spec := providers.ResolveProviderSpecWithConfig(prov, s.providerConfigFor(prov))
-		modes := s.providerModesFromCatalog(prov, req.Cwd)
-		if len(modes) == 0 {
-			modes = spec.Modes
+		modes, modeErr := s.readyProviderModes(ctx, prov, expandUserPath(req.Cwd))
+		var modeError any
+		if modeErr != nil {
+			modeError = modeErr.Error()
 		}
-		_ = sendSessionMsg(ctx, sink, "list_provider_modes_response", map[string]any{
+		payload := map[string]any{
 			"requestId": base.RequestID,
 			"provider":  prov,
-			"modes":     modes,
-			"error":     nil,
+			"error":     modeError,
 			"fetchedAt": now,
-		})
+		}
+		if modeErr == nil {
+			payload["modes"] = modes
+		}
+		_ = sendSessionMsg(ctx, sink, "list_provider_modes_response", payload)
 
 	case "list_provider_features_request":
 		var req struct {
@@ -1786,7 +1788,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		providerCfg := mergeProviderConfig(s.providerConfigFor(prov), req.DraftConfig)
 		spec := providers.ResolveProviderSpecWithConfig(prov, providerCfg)
 		modelID := draftModelFromConfig(req.DraftConfig)
-		cwd := draftString(req.DraftConfig, "cwd")
+		cwd := expandUserPath(draftString(req.DraftConfig, "cwd"))
 		options, optionsErr := providers.EffectiveProviderOptions(prov, providerCfg, draftMap(req.DraftConfig, "providerOptions"))
 		features := providers.ProviderFeaturesForModelSpec(spec, prov, modelID, s.providerModelsFromCatalog(prov, cwd))
 		if optionsErr == nil && spec.Protocol == "acp" {
@@ -2906,7 +2908,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	// inherit it: the child would run with a mode its provider does not recognise, silently using
 	// the provider default instead of the posture the caller asked for. Resolve refuses that unless
 	// the intent can be bridged (both sides unattended) or the caller passed an explicit mode.
-	resolvedMode, modeErr := agentmode.Resolve(s.agentModeInput(provider, req.Config.ModeID, callerPtr))
+	resolvedMode, modeErr := s.resolveAgentMode(ctx, provider, cwd, req.Config.ModeID, callerPtr, false)
 	if modeErr != nil {
 		fail(modeErr)
 		return
@@ -4682,6 +4684,7 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 	if st.SessionFile == "" && st.SessionID != "" {
 		handle = st.SessionID
 	}
+	observedCapabilities := s.agentCapabilities(mp.recordSnapshot(), mp.session)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// A failed create can discard the agent while GetState is in flight. Keep the liveness check
@@ -4708,6 +4711,7 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 			if current.Persistence != nil {
 				metadata = current.Persistence.Metadata
 			}
+			current.CapabilitySnapshot = &observedCapabilities
 			current.Persistence = &store.AgentPersistenceHandle{Provider: rec.Provider, SessionID: sid, NativeHandle: handle, Metadata: metadata}
 			return true
 		})
@@ -4740,9 +4744,9 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 	if provider == "" {
 		provider = "pi"
 	}
+	rec.CapabilitySnapshot = &observedCapabilities
 	if rec.ProviderHistory != nil {
 		rec.ProviderHistory.Snapshot = dedupeSubmittedPrompts(visibleTimelineEntries(mp.session.Timeline()))
-
 	}
 	rec.Persistence = &store.AgentPersistenceHandle{
 		Provider:     provider,
@@ -4850,7 +4854,7 @@ func resolveAgentStatus(lastStatus, sessionStatus string) string {
 	return sessionStatus
 }
 
-func (s *Server) agentModeDefinitions(rec store.AgentRecord) []providers.ModeDefinition {
+func (s *Server) agentModeDefinitions(rec store.AgentRecord, observed []providers.ModeDefinition) []providers.ModeDefinition {
 	s.mu.Lock()
 	mp := s.agents[rec.ID]
 	s.mu.Unlock()
@@ -4860,6 +4864,9 @@ func (s *Server) agentModeDefinitions(rec store.AgentRecord) []providers.ModeDef
 		}); ok {
 			return session.ModeDefinitions()
 		}
+	}
+	if observed != nil {
+		return observed
 	}
 	return providers.ResolveProviderSpecWithConfig(rec.Provider, s.providerConfigFor(rec.Provider)).Modes
 }
@@ -4935,8 +4942,12 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 		labels = map[string]string{}
 	}
 
-	rewindCaps := rewindCapabilitiesForSession(rec.Provider, session)
-	caps := providers.CapabilitiesFor(rec.Provider, session)
+	observedCapabilities := s.agentCapabilities(rec, session)
+	caps := observedCapabilities.Capabilities
+	availableModes := observedCapabilities.Modes
+	if availableModes == nil {
+		availableModes = []providers.ModeDefinition{}
+	}
 
 	payload := map[string]any{
 		"id":               rec.ID,
@@ -4961,15 +4972,16 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 		"capabilities": map[string]any{
 			"supportsStreaming":          caps.SupportsStreaming,
 			"supportsSessionPersistence": caps.SupportsSessionPersistence,
-			"supportsDynamicModes":       caps.SupportsDynamicModes,
+			"supportsSessionListing":     caps.SupportsSessionListing,
+			"supportsDynamicModes":       caps.SupportsDynamicModes && len(availableModes) > 0,
 			"supportsMcpServers":         caps.SupportsMcpServers,
 			"supportsReasoningStream":    caps.SupportsReasoningStream,
 			"supportsToolInvocations":    caps.SupportsToolInvocations,
 			// A capability is a promise the client renders a button from; claiming it everywhere made
 			// Rewind appear for providers that cannot do it, and pressing it fails.
-			"supportsRewindConversation": rewindCaps.Conversation,
-			"supportsRewindFiles":        rewindCaps.Files,
-			"supportsRewindBoth":         rewindCaps.SupportsRewindBoth(),
+			"supportsRewindConversation": observedCapabilities.RewindConversation,
+			"supportsRewindFiles":        observedCapabilities.RewindFiles,
+			"supportsRewindBoth":         observedCapabilities.RewindBoth,
 			"canCancel":                  caps.CanCancel,
 			"canSelectModel":             caps.CanSelectModel,
 			"canSelectThinking":          caps.CanSelectThinking,
@@ -4980,7 +4992,7 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 			"supportsNativeSubagents":    caps.SupportsNativeSubagents,
 		},
 		"currentModeId":      modeID,
-		"availableModes":     s.agentModeDefinitions(rec),
+		"availableModes":     s.agentModeDefinitions(rec, availableModes),
 		"features":           s.agentFeatureDefinitions(rec),
 		"pendingPermissions": pendingPerms,
 		"persistence":        rec.Persistence,
@@ -6207,72 +6219,6 @@ func derefOr(value *string, fallback string) string {
 		return fallback
 	}
 	return *value
-}
-
-// agentModeInput assembles the mode-resolution input for a create request.
-//
-// The parent is read from the stored record rather than the request: the request only carries the
-// caller's id, and the parent's provider is what decides whether its mode id means anything.
-func (s *Server) agentModeInput(provider string, requested *string, callerID *string) agentmode.Input {
-	input := agentmode.Input{Requested: requested, Provider: provider}
-
-	if callerID != nil {
-		if record, err := s.store.GetAgent(*callerID); err == nil && record != nil {
-			parent := &agentmode.Parent{Provider: record.Provider}
-			if record.Config != nil {
-				parent.ModeID = record.Config.ModeID
-			}
-			// A parent's mode is "unattended" when the provider says its mode runs without asking.
-			// The provider snapshot is the authority; without it the flag stays false and the
-			// cross-provider case is refused rather than guessed.
-			if parent.ModeID != nil {
-				parent.Unattended = s.providerModeIsUnattended(record.Provider, *parent.ModeID)
-			}
-			input.Parent = parent
-		}
-	}
-
-	// The target provider's modes come from the same snapshot the UI uses, so a mode the picker
-	// offered is a mode this accepts.
-	if modes, known := s.providerModeIDs(input.Provider); known {
-		input.AvailableModes = modes
-		for _, mode := range modes {
-			if s.providerModeIsUnattended(input.Provider, mode) {
-				unattended := mode
-				input.TargetUnattendedMode = &unattended
-				break
-			}
-		}
-	}
-	return input
-}
-
-// providerModeIDs returns a provider's mode ids, and whether the set is known.
-//
-// "Known" means the provider declares modes. A custom or unknown provider declares none, and the
-// distinction matters: unknown passes an explicit mode through unvalidated, while a provider with a
-// declared-but-empty set means "this provider has no modes".
-func (s *Server) providerModeIDs(provider string) ([]string, bool) {
-	spec := providers.GetProviderSpec(provider)
-	if len(spec.Modes) == 0 {
-		return nil, false
-	}
-	ids := make([]string, 0, len(spec.Modes))
-	for _, mode := range spec.Modes {
-		ids = append(ids, mode.ID)
-	}
-	return ids, true
-}
-
-// providerModeIsUnattended reports whether a mode runs without asking the user.
-func (s *Server) providerModeIsUnattended(provider, modeID string) bool {
-	spec := providers.GetProviderSpec(provider)
-	for _, mode := range spec.Modes {
-		if mode.ID == modeID {
-			return mode.IsUnattended
-		}
-	}
-	return false
 }
 
 // providerOptionsOf reads an agent's provider options, nil when it has none.

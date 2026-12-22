@@ -20,7 +20,7 @@ func (s *CodexSession) ArchiveNative(ctx context.Context, archived bool) error {
 }
 
 func (s *CodexSession) Capabilities() sdk.AgentCapabilities {
-	capabilities := sdk.DefaultAgentCapabilities()
+	capabilities := capabilitiesForProtocol("codex-rpc")
 	capabilities.SupportsNativeArchive = true
 	capabilities.SupportsHistoryImport = true
 	capabilities.SupportsNativeSubagents = true

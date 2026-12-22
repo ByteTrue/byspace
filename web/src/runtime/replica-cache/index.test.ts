@@ -266,6 +266,32 @@ describe("ReplicaCache", () => {
     expect(restoredTimeline).toEqual(timeline());
   });
 
+  it("preserves negotiated controls and modes across an offline restore", async () => {
+    const storage = new MemoryStorage();
+    const writer = createCache(storage);
+    const cached = agent();
+    cached.capabilities = {
+      ...cached.capabilities,
+      canCancel: true,
+      canSelectModel: false,
+      canSelectThinking: false,
+      supportsImages: false,
+      supportsAttachments: true,
+      supportsNativeArchive: false,
+      supportsHistoryImport: true,
+      supportsNativeSubagents: false,
+      supportsRewindBoth: true,
+    };
+    cached.availableModes = [{ id: "ask", label: "Ask", permissionTier: "safe" }];
+    const snapshot = directory();
+    snapshot.agents.set(cached.id, cached);
+    commitDirectory(writer, SERVER_ID, snapshot);
+    await writer.flush();
+    const restored = await createCache(storage).readAgent(SERVER_ID, cached.id);
+    expect(restored?.capabilities).toEqual(cached.capabilities);
+    expect(restored?.availableModes).toEqual(cached.availableModes);
+  });
+
   it("preserves pending timeline updates across directory baseline replacement", async () => {
     const storage = new MemoryStorage();
     const writer = createCache(storage);

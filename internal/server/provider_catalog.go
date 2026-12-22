@@ -24,6 +24,9 @@ type providerCatalog struct {
 	generatedAt      string
 	compact          map[string]any
 	gooseFingerprint string
+	// metadataModeProviders marks entries whose modes are only static metadata
+	// placeholders, not an observed level-scoped runtime inventory.
+	metadataModeProviders map[string]bool
 }
 
 // providerCatalogKey normalizes the scope a catalog belongs to.
@@ -48,14 +51,45 @@ func providerCatalogKey(cwd string) string {
 // A nil discover func means "spec metadata only": runtime discovery probes do not run,
 // which is what a request can afford while the probing build is still in flight.
 func (s *Server) buildCatalog(cfg map[string]any, discover func(providerID string) providers.ProviderCatalog) *providerCatalog {
+	configs := providersFromConfig(cfg)
 	var catalog *providerCatalog
 	if discover == nil {
-		catalog = catalogFromEntries(providers.BuildSnapshotMetadata(s.piCommand, providersFromConfig(cfg)))
+		entries := providers.BuildSnapshotMetadata(s.piCommand, configs)
+		catalog = catalogFromEntries(entries)
+		catalog.metadataModeProviders = staticMetadataModeProviders(entries, configs)
 	} else {
-		catalog = catalogFromEntries(providers.BuildSnapshotEntries(discover, s.piCommand, providersFromConfig(cfg)))
+		catalog = catalogFromEntries(providers.BuildSnapshotEntries(discover, s.piCommand, configs))
 	}
-	catalog.gooseFingerprint = gooseCatalogFingerprint(providersFromConfig(cfg))
+	catalog.gooseFingerprint = gooseCatalogFingerprint(configs)
 	return catalog
+}
+
+// staticMetadataModeProviders identifies dynamic providers whose preliminary
+// modes in a metadata-only catalog are not an observed runtime inventory.
+func staticMetadataModeProviders(entries []map[string]any, configs map[string]any) map[string]bool {
+	providersWithPlaceholder := make(map[string]bool)
+	for _, entry := range entries {
+		id, _ := entry["provider"].(string)
+		if id == "" {
+			continue
+		}
+		config, _ := configs[id].(map[string]any)
+		if providers.HasDynamicModes(providers.ResolveProviderSpecWithConfig(id, config)) {
+			providersWithPlaceholder[id] = true
+		}
+	}
+	return providersWithPlaceholder
+}
+
+func cloneMetadataModeProviders(source map[string]bool) map[string]bool {
+	if len(source) == 0 {
+		return nil
+	}
+	cloned := make(map[string]bool, len(source))
+	for id, value := range source {
+		cloned[id] = value
+	}
+	return cloned
 }
 
 func catalogFromEntries(entries []map[string]any) *providerCatalog {
@@ -259,43 +293,6 @@ func (s *Server) providerModelsFromCatalog(providerID, cwd string) []sdk.Catalog
 	return selected
 }
 
-func (s *Server) providerModesFromCatalog(providerID, cwd string) []providers.ModeDefinition {
-	s.invalidateChangedGooseCatalogs()
-	s.providerCatalogMu.Lock()
-	defer s.providerCatalogMu.Unlock()
-	var selected []providers.ModeDefinition
-	var latest string
-	preferredKey := ""
-	if cwd != "" {
-		preferredKey = providerCatalogKey(cwd)
-		if s.providerCatalogs[preferredKey] == nil {
-			preferredKey = ""
-		}
-	}
-	for key, catalog := range s.providerCatalogs {
-		if cwd != "" && key != preferredKey {
-			continue
-		}
-		if catalog.generatedAt < latest {
-			continue
-		}
-		for _, entry := range catalog.entries {
-			if entry["provider"] != providerID {
-				continue
-			}
-			encoded, err := json.Marshal(entry["modes"])
-			if err != nil {
-				continue
-			}
-			var modes []providers.ModeDefinition
-			if json.Unmarshal(encoded, &modes) == nil && len(modes) > 0 {
-				selected, latest = modes, catalog.generatedAt
-			}
-		}
-	}
-	return selected
-}
-
 // storeProviderCatalog caches a catalog for one scope. A nil catalog drops the scope, which is how
 // a refresh asks for a fresh probe instead of the cached answer.
 func (s *Server) storeProviderCatalog(cwd string, catalog *providerCatalog) {
@@ -445,13 +442,21 @@ func preserveBackgroundProviderCatalog(prior, refreshed *providerCatalog) *provi
 		id, _ := entry["provider"].(string)
 		previous[id] = entry
 	}
+	metadata := cloneMetadataModeProviders(refreshed.metadataModeProviders)
 	for i, entry := range refreshed.entries {
 		id, _ := entry["provider"].(string)
 		old := previous[id]
 		if old["status"] == "ready" && (entry["status"] != "ready" || entry["incomplete"] == true) {
 			refreshed.entries[i] = old
+			if prior.metadataModeProviders[id] {
+				if metadata == nil {
+					metadata = make(map[string]bool)
+				}
+				metadata[id] = true
+			}
 		}
 	}
+	refreshed.metadataModeProviders = metadata
 	return refreshed
 }
 
@@ -462,11 +467,15 @@ func preserveFailedProviderCatalogEntries(prior, refreshed *providerCatalog) *pr
 		previous[id] = entry
 	}
 	entries := make([]map[string]any, 0, len(refreshed.entries))
+	metadata := make(map[string]bool)
 	for _, entry := range refreshed.entries {
 		id, _ := entry["provider"].(string)
 		old := previous[id]
 		if entry["error"] != nil && old != nil {
 			for _, field := range []string{"models", "modes", "shownModels", "fetchedAt"} {
+				if field == "modes" && prior.metadataModeProviders[id] {
+					continue
+				}
 				if old[field] != nil {
 					entry[field] = old[field]
 				}
@@ -474,8 +483,11 @@ func preserveFailedProviderCatalogEntries(prior, refreshed *providerCatalog) *pr
 		}
 		entries = append(entries, entry)
 	}
+	if len(metadata) == 0 {
+		metadata = nil
+	}
 	now := refreshed.generatedAt
-	return &providerCatalog{entries: entries, hash: providerSnapshotHash(entries), fetchedAt: providerFetchedAt(entries, now), generatedAt: now, compact: providers.BuildCompactSnapshot(entries)}
+	return &providerCatalog{entries: entries, hash: providerSnapshotHash(entries), fetchedAt: providerFetchedAt(entries, now), generatedAt: now, compact: providers.BuildCompactSnapshot(entries), metadataModeProviders: metadata}
 }
 
 func mergeProviderCatalogEntries(prior, refreshed *providerCatalog, only []string) *providerCatalog {
@@ -489,21 +501,21 @@ func mergeProviderCatalogEntries(prior, refreshed *providerCatalog, only []strin
 			updated[id] = entry
 		}
 	}
+	metadata := cloneMetadataModeProviders(prior.metadataModeProviders)
 	entries := make([]map[string]any, 0, len(prior.entries))
 	for _, old := range prior.entries {
 		id, _ := old["provider"].(string)
 		next := updated[id]
-		if !wanted[id] {
-			entries = append(entries, old)
-			continue
-		}
-		if next == nil {
+		if !wanted[id] || next == nil {
 			entries = append(entries, old)
 			continue
 		}
 		if next["error"] != nil {
 			delete(next, "fetchedAt")
 			for _, field := range []string{"models", "modes", "shownModels"} {
+				if field == "modes" && prior.metadataModeProviders[id] {
+					continue
+				}
 				if old[field] != nil {
 					next[field] = old[field]
 				}
@@ -511,6 +523,16 @@ func mergeProviderCatalogEntries(prior, refreshed *providerCatalog, only []strin
 			if ts, ok := old["fetchedAt"]; ok {
 				next["fetchedAt"] = ts
 			}
+			if metadata != nil {
+				delete(metadata, id)
+			}
+		} else if refreshed.metadataModeProviders[id] {
+			if metadata == nil {
+				metadata = make(map[string]bool)
+			}
+			metadata[id] = true
+		} else if metadata != nil {
+			delete(metadata, id)
 		}
 		entries = append(entries, next)
 		delete(updated, id)
@@ -519,11 +541,22 @@ func mergeProviderCatalogEntries(prior, refreshed *providerCatalog, only []strin
 		id, _ := next["provider"].(string)
 		if updated[id] != nil {
 			entries = append(entries, next)
+			if refreshed.metadataModeProviders[id] {
+				if metadata == nil {
+					metadata = make(map[string]bool)
+				}
+				metadata[id] = true
+			} else if metadata != nil {
+				delete(metadata, id)
+			}
 			delete(updated, id)
 		}
 	}
+	if len(metadata) == 0 {
+		metadata = nil
+	}
 	now := refreshed.generatedAt
-	return &providerCatalog{entries: entries, hash: providerSnapshotHash(entries), fetchedAt: providerFetchedAt(entries, now), generatedAt: now, compact: providers.BuildCompactSnapshot(entries)}
+	return &providerCatalog{entries: entries, hash: providerSnapshotHash(entries), fetchedAt: providerFetchedAt(entries, now), generatedAt: now, compact: providers.BuildCompactSnapshot(entries), metadataModeProviders: metadata}
 }
 
 func (s *Server) beginProviderCatalogBuild() uint64 {

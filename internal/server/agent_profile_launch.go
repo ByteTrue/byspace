@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ByteTrue/byspace/internal/agent/mode"
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
@@ -78,10 +77,7 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 		return fmt.Errorf("provider %q is disabled", provider)
 	}
 	spec := providers.ResolveProviderSpecWithConfig(provider, override)
-	if cfg.ModeID != nil && !slices.ContainsFunc(spec.Modes, func(m providers.ModeDefinition) bool { return m.ID == *cfg.ModeID }) {
-		return fmt.Errorf("unsupported mode %q for provider %q", *cfg.ModeID, provider)
-	}
-	if _, err := agentmode.Resolve(s.agentModeInput(provider, cfg.ModeID, profileValue(caller))); err != nil {
+	if _, err := s.resolveAgentMode(ctx, provider, cwd, cfg.ModeID, profileValue(caller), false); err != nil {
 		return err
 	}
 	if cfg.Model == nil && cfg.ThinkingOptionID == nil && len(cfg.FeatureValues) == 0 {

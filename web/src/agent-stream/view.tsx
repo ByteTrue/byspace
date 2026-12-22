@@ -357,6 +357,7 @@ export interface AgentStreamViewProps {
 const AGENT_CAPABILITY_FLAG_KEYS: (keyof AgentCapabilityFlags)[] = [
   "supportsStreaming",
   "supportsSessionPersistence",
+  "supportsSessionListing",
   "supportsDynamicModes",
   "supportsMcpServers",
   "supportsReasoningStream",
@@ -364,6 +365,14 @@ const AGENT_CAPABILITY_FLAG_KEYS: (keyof AgentCapabilityFlags)[] = [
   "supportsRewindConversation",
   "supportsRewindFiles",
   "supportsRewindBoth",
+  "canCancel",
+  "canSelectModel",
+  "canSelectThinking",
+  "supportsImages",
+  "supportsAttachments",
+  "supportsNativeArchive",
+  "supportsHistoryImport",
+  "supportsNativeSubagents",
 ];
 
 const EMPTY_STREAM_HEAD: StreamItem[] = [];

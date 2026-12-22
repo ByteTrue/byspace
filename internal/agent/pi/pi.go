@@ -1209,6 +1209,7 @@ func (s *Session) Capabilities() sdk.AgentCapabilities {
 	caps.SupportsImages = true
 	caps.SupportsAttachments = true
 	caps.SupportsHistoryImport = true
+	caps.SupportsSessionListing = true
 	caps.SupportsNativeSubagents = true
 	return caps
 }

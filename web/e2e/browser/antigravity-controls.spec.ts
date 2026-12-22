@@ -23,6 +23,7 @@ import { clickNewChat, gotoWorkspace } from "../support/helpers/launcher";
 import { choosePermissionAction, waitForPermissionPrompt } from "../support/helpers/permissions";
 import { seedWorkspace } from "../support/helpers/seed-connection";
 import {
+  expectWorkspaceAgentConfiguration,
   submitDraftAgent,
   waitForDraftComposer,
 } from "../support/helpers/command-center-agent-controls";
@@ -443,6 +444,12 @@ test("Antigravity profile choices survive editing and reach draft and live contr
       page.getByRole("button", { name: "Select thinking option (Low)", exact: true }),
     ).toBeVisible();
     await submitDraftAgent(page, "Use saved profile");
+    // A profile can be applied before this workspace's native catalog is ready.
+    await expectWorkspaceAgentConfiguration(workspace, {
+      provider: "agy",
+      model: "gemini-4-neon",
+      modeId: "default",
+    });
     await expect(
       page.getByText("Selected gemini-4-neon; thinking low", { exact: true }),
     ).toBeVisible();
@@ -491,6 +498,11 @@ test("Antigravity legacy compound profiles and exact suffix IDs remain distinct"
       page.getByRole("button", { name: "Select thinking option (Low)", exact: true }),
     ).toBeVisible();
     await submitDraftAgent(page, "Use legacy profile");
+    await expectWorkspaceAgentConfiguration(workspace, {
+      provider: "agy",
+      model: "gemini-4-neon",
+      modeId: "default",
+    });
     await expect(page.getByText(/^Selected /)).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("legacy-before-assert.png") });
     await expect(
@@ -534,6 +546,11 @@ for (const scenario of ["reject", "unacknowledged"]) {
       await chooseModel(page, "gemini-4-neon");
       await selectThinking(page, "Low");
       await submitDraftAgent(page, "Start confirmed Neon");
+      await expectWorkspaceAgentConfiguration(workspace, {
+        provider: "agy",
+        model: "gemini-4-neon",
+        modeId: "default",
+      });
       await expect(
         page.getByText("Selected gemini-4-neon; thinking low", { exact: true }),
       ).toBeVisible();

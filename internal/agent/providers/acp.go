@@ -115,6 +115,7 @@ type ACPSession struct {
 	nextNegotiatedRevision       uint64
 	nativeModels                 []sdk.Model
 	nativeModes                  []ModeDefinition
+	nativeModesProvided          bool
 	waitDone                     chan struct{}
 	currentTitle                 string
 	lastActivityAt               string
@@ -385,6 +386,7 @@ func (s *ACPSession) applyACPSessionCatalog(result map[string]any) {
 	if modes, _ := result["modes"].(map[string]any); modes != nil {
 		s.modeID, _ = modes["currentModeId"].(string)
 		s.nativeModes = nil
+		s.nativeModesProvided = true
 		available, _ := modes["availableModes"].([]any)
 		for _, raw := range available {
 			entry, _ := raw.(map[string]any)
@@ -392,7 +394,13 @@ func (s *ACPSession) applyACPSessionCatalog(result map[string]any) {
 			name, _ := entry["name"].(string)
 			description, _ := entry["description"].(string)
 			if id != "" {
-				s.nativeModes = append(s.nativeModes, ModeDefinition{ID: id, Label: name, Description: description})
+				unattended, explicit := entry["isUnattended"].(bool)
+				s.nativeModes = append(s.nativeModes, ModeDefinition{
+					ID: id, Label: name, Description: description,
+					Icon: stringValue(entry["icon"]), ColorTier: stringValue(entry["colorTier"]),
+					PermissionTier: stringValue(entry["permissionTier"]),
+					IsUnattended:   unattended, UnattendedExplicit: explicit,
+				})
 			}
 		}
 	}
@@ -415,10 +423,22 @@ func acpResumeMethod(capabilities map[string]any) (string, error) {
 		return "session/load", nil
 	}
 	sessionCapabilities, _ := capabilities["sessionCapabilities"].(map[string]any)
-	if _, ok := sessionCapabilities["resume"]; ok {
+	if acpCapabilityPresent(sessionCapabilities["resume"]) {
 		return "session/resume", nil
 	}
 	return "", fmt.Errorf("ACP agent does not support session resume")
+}
+
+// ACP capability flags are either booleans or method-map markers. Malformed values fail closed.
+func acpCapabilityPresent(value any) bool {
+	switch typed := value.(type) {
+	case bool:
+		return typed
+	case map[string]any:
+		return typed != nil
+	default:
+		return false
+	}
 }
 
 func acpSupportsImages(capabilities map[string]any) bool {
@@ -1852,13 +1872,38 @@ func (s *ACPSession) Capabilities() sdk.AgentCapabilities {
 	if s.provider == "mistral-vibe" {
 		thinkingConfig = len(s.vibeThinkingLocked()) > 0
 	}
+	_, resumeErr := acpResumeMethod(s.agentCapabilities)
+	sessionCapabilities, _ := s.agentCapabilities["sessionCapabilities"].(map[string]any)
+	canLoad, _ := s.agentCapabilities["loadSession"].(bool)
+	canList := acpCapabilityPresent(sessionCapabilities["list"])
 	return sdk.AgentCapabilities{
-		SupportsStreaming: true, SupportsSessionPersistence: true, SupportsDynamicModes: len(s.nativeModes) > 0 || modeConfig,
+		SupportsStreaming: true, SupportsSessionPersistence: resumeErr == nil, SupportsDynamicModes: len(s.nativeModes) > 0 || modeConfig,
 		SupportsMcpServers: true, SupportsReasoningStream: true, SupportsToolInvocations: true,
 		CanCancel: true, CanSelectModel: modelConfig, CanSelectThinking: thinkingConfig,
 		SupportsImages: acpSupportsImages(s.agentCapabilities), SupportsAttachments: true,
-		SupportsNativeSubagents: s.agy != nil,
+		SupportsNativeSubagents: s.agy != nil, SupportsHistoryImport: canList && canLoad, SupportsSessionListing: canList,
 	}
+}
+
+// AvailableModes reports the negotiated session catalog, not the generic ACP placeholder.
+func (s *ACPSession) AvailableModes() []ModeDefinition {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.provider == "hermes" {
+		return s.hermesModesLocked()
+	}
+	modes := s.nativeModes
+	if len(modes) == 0 {
+		modes = acpOption(s.configOptions, "mode").choices
+	}
+	out := append([]ModeDefinition{}, modes...)
+	if s.provider == "mistral-vibe" {
+		decorateVibeModes(out)
+	}
+	if isAntigravity(s.provider) {
+		return agyModes(out)
+	}
+	return out
 }
 
 func (s *ACPSession) GetState(_ context.Context) (*sdk.SessionState, error) {

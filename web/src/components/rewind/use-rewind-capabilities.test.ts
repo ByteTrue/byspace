@@ -34,6 +34,17 @@ describe("resolveRewindMenuItems", () => {
     ]);
   });
 
+  test("OpenCode v1 does not invent conversation-only or file-only rewind", () => {
+    expect(
+      resolveRewindMenuItems({
+        supportsRewindConversation: false,
+        supportsRewindFiles: false,
+        supportsRewindBoth: true,
+      }).map((item) => item.mode),
+    ).toEqual(["both"]);
+    expect(resolveRewindMenuItems(undefined)).toEqual([]);
+  });
+
   test("uses caller-provided labels for available capabilities", () => {
     expect(
       resolveRewindMenuItems(

@@ -162,6 +162,81 @@ func TestCatalogDiscoversExplicitACPBuiltin(t *testing.T) {
 	}
 }
 
+func TestExplicitACPBuiltinPlaceholderMetadataIsNotRuntimeModes(t *testing.T) {
+	for _, id := range []string{"opencode", "claude", "codex", "pi"} {
+		t.Run(id, func(t *testing.T) {
+			cwd, config := catalogSelectedLauncherConfig(t, "acp")
+			t.Setenv(strings.ToUpper(id)+"_COMMAND", "")
+			providersCfg := map[string]any{}
+			for _, builtin := range []string{"opencode", "claude", "codex", "pi"} {
+				providersCfg[builtin] = map[string]any{"enabled": builtin == id}
+			}
+			providersCfg[id] = config
+			cfg := map[string]any{"providers": providersCfg}
+			srv := newProviderCatalogCacheServer(t.TempDir())
+			srv.store.SaveDaemonConfig(cfg)
+
+			static := srv.buildCatalog(cfg, nil)
+			entry := providerSnapshotEntryForTest(t, static.entries, id)
+			metadataModes, ok := entry["modes"].([]providers.ModeDefinition)
+			if !ok || len(metadataModes) != 1 || metadataModes[0].ID != "agent" {
+				t.Fatalf("ACP placeholder metadata = %#v", entry["modes"])
+			}
+			srv.storeProviderCatalog(cwd, static)
+			if modes, err := srv.providerModes(id, cwd, nil); err == nil || len(modes) != 0 {
+				t.Fatalf("static placeholder metadata became runtime modes=%#v err=%v", modes, err)
+			}
+
+			// The dedicated ACP runtime reports no modes: the inventory stays unknown.
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			discovered := srv.buildProviderCatalogFor(ctx, cfg, cwd, []string{id})
+			discoveredEntry := providerSnapshotEntryForTest(t, discovered.entries, id)
+			if _, hasModes := discoveredEntry["modes"]; hasModes {
+				t.Fatalf("unknown runtime inventory retained placeholder: %#v", discoveredEntry["modes"])
+			}
+			srv.storeProviderCatalog(cwd, discovered)
+			if modes, err := srv.providerModes(id, cwd, nil); err == nil || len(modes) != 0 {
+				t.Fatalf("unknown runtime modes = %#v err=%v", modes, err)
+			}
+
+			// A successful empty runtime inventory is explicit and distinct from unknown.
+			empty := srv.buildCatalog(cfg, func(providerID string) providers.ProviderCatalog {
+				if providerID != id {
+					return providers.ProviderCatalog{}
+				}
+				return providers.ProviderCatalog{ModelsProvided: true, Models: []sdk.CatalogModel{}, ModesProvided: true, Modes: []providers.ModeDefinition{}}
+			})
+			srv.storeProviderCatalog(cwd, empty)
+			if modes, err := srv.providerModes(id, cwd, nil); err != nil || modes == nil || len(modes) != 0 {
+				t.Fatalf("explicit empty runtime modes = %#v err=%v", modes, err)
+			}
+
+			observed := srv.buildCatalog(cfg, func(providerID string) providers.ProviderCatalog {
+				if providerID != id {
+					return providers.ProviderCatalog{}
+				}
+				return providers.ProviderCatalog{ModelsProvided: true, Models: []sdk.CatalogModel{}, ModesProvided: true, Modes: []providers.ModeDefinition{{ID: "native-review", Label: "Native Review"}}}
+			})
+			srv.storeProviderCatalog(cwd, observed)
+			if modes, err := srv.providerModes(id, cwd, nil); err != nil || len(modes) != 1 || modes[0].ID != "native-review" {
+				t.Fatalf("observed runtime modes = %#v err=%v", modes, err)
+			}
+		})
+	}
+}
+
+func providerSnapshotEntryForTest(t *testing.T, entries []map[string]any, providerID string) map[string]any {
+	t.Helper()
+	for _, entry := range entries {
+		if entry["provider"] == providerID {
+			return entry
+		}
+	}
+	t.Fatalf("missing provider %q", providerID)
+	return nil
+}
+
 func TestCatalogDiscoversDerivedCodexSelectedLauncher(t *testing.T) {
 	cwd, config := catalogSelectedLauncherConfig(t, "codex")
 	srv := newProviderCatalogCacheServer(t.TempDir())

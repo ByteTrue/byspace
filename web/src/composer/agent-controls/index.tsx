@@ -1536,11 +1536,13 @@ export const AgentControls = memo(function AgentControls({
   const stagedSwitch = useStagedProviderSwitch(serverId, agentId);
   const stageSwitch = useProviderSwitch((state) => state.stage);
   const agentProvider = agent?.provider;
+  const canSelectModel = agent?.canSelectModel === true;
+  const canSelectThinking = agent?.canSelectThinking === true;
   const activeModelId = modelSelection.activeModelId;
 
   const handleSelectModel = useCallback(
     async (modelId: string) => {
-      if (!connection || !agentProvider) {
+      if (!connection || !agentProvider || !canSelectModel) {
         return;
       }
       try {
@@ -1557,7 +1559,7 @@ export const AgentControls = memo(function AgentControls({
         toast.error(toErrorMessage(error));
       }
     },
-    [agentId, agentProvider, connection, toast, updatePreferences],
+    [agentId, agentProvider, canSelectModel, connection, toast, updatePreferences],
   );
   const handleSelectCommandCenterModel = useCallback(
     (provider: AgentProvider, modelId: string) => {
@@ -1589,7 +1591,7 @@ export const AgentControls = memo(function AgentControls({
 
   const handleSelectThinkingOption = useCallback(
     (thinkingOptionId: string) => {
-      if (!connection || !agentProvider) {
+      if (!connection || !agentProvider || !canSelectThinking) {
         return;
       }
       if (activeModelId) {
@@ -1616,7 +1618,31 @@ export const AgentControls = memo(function AgentControls({
           toast.error(toErrorMessage(error));
         });
     },
-    [activeModelId, agentId, agentProvider, connection, toast, updatePreferences],
+    [
+      activeModelId,
+      agentId,
+      agentProvider,
+      canSelectThinking,
+      connection,
+      toast,
+      updatePreferences,
+    ],
+  );
+
+  const selectableControls = useMemo(
+    () => ({
+      onSelectModel: canSelectModel ? handleSelectModel : undefined,
+      onSelectThinkingOption: canSelectThinking ? handleSelectThinkingOption : undefined,
+      thinkingOptions:
+        canSelectThinking && thinkingOptions.length > 1 ? thinkingOptions : undefined,
+    }),
+    [
+      canSelectModel,
+      canSelectThinking,
+      handleSelectModel,
+      handleSelectThinkingOption,
+      thinkingOptions,
+    ],
   );
 
   const handleSetFeature = useCallback(
@@ -1655,13 +1681,13 @@ export const AgentControls = memo(function AgentControls({
       providerDefinitions: modeProviderDefinitions,
       profiles: agentProfiles,
       models: {
-        providers: agentModelSelectorProviders,
+        providers: canSelectModel ? agentModelSelectorProviders : [],
         selectedProvider: agentProvider,
         selectedModelId: activeModelId,
         select: handleSelectCommandCenterModel,
       },
       thinking: {
-        options: modelSelection.thinkingOptions,
+        options: canSelectThinking ? modelSelection.thinkingOptions : undefined,
         selectedId: modelSelection.selectedThinkingId,
         select: handleSelectThinkingOption,
       },
@@ -1677,6 +1703,8 @@ export const AgentControls = memo(function AgentControls({
       agentId,
       agentModelSelectorProviders,
       agentProvider,
+      canSelectModel,
+      canSelectThinking,
       commandCenterModes,
       handleSelectCommandCenterModel,
       handleSelectThinkingOption,
@@ -1735,16 +1763,14 @@ export const AgentControls = memo(function AgentControls({
         modelSelectorProviders={agentModelSelectorProviders}
         modelOptions={modelOptions}
         selectedModelId={modelSelection.activeModelId ?? undefined}
-        onSelectModel={handleSelectModel}
+        {...selectableControls}
         onSelectProviderAndModel={handleSelectCommandCenterModel}
         agentProfiles={agentProfiles}
         onApplyAgentProfile={agentProfiles?.applyProfile}
         onEditAgentProfiles={handleEditAgentProfiles}
         onCreateAgentProfile={profileActions.create}
         onEditAgentProfile={profileActions.edit}
-        thinkingOptions={thinkingOptions.length > 1 ? thinkingOptions : undefined}
         selectedThinkingOptionId={modelSelection.selectedThinkingId ?? undefined}
-        onSelectThinkingOption={handleSelectThinkingOption}
         features={agent.features}
         onSetFeature={handleSetFeature}
         isModelLoading={snapshotIsLoading || selectedProviderIsLoading}

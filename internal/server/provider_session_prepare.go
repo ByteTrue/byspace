@@ -65,6 +65,12 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 	if s.startProviderSession == nil {
 		return nil, rec, errors.New("server was built without a provider launch seam")
 	}
+	launchCapabilityKey, err := s.capabilityAdapterKey(rec, providerConfig, providerEnv)
+	if err != nil {
+		return nil, rec, err
+	}
+	// A cloned target must never carry the source provider's observation into its load.
+	rec.CapabilitySnapshot = nil
 	var handoff, systemPrompt string
 	systemPrompt = s.systemPromptFor(rec)
 	if rec.ProviderHistory != nil && rec.ProviderHistory.ContextPending {
@@ -133,5 +139,8 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 		sess.SeedTimeline(restored)
 		rec.ProviderHistory.Snapshot = restored
 	}
+	// A resumed runtime replaces the prior observation only after its native identity is verified.
+	observedCapabilities := s.capabilitySnapshot(rec, providerConfig, sess, launchCapabilityKey)
+	rec.CapabilitySnapshot = &observedCapabilities
 	return sess, rec, nil
 }
