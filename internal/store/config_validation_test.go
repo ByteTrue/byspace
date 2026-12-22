@@ -116,3 +116,19 @@ func TestValidateDaemonConfigRelayEndpointNeedsPort(t *testing.T) {
 		t.Fatalf("message should say what is expected: %v", err)
 	}
 }
+
+func TestValidateDaemonConfigMetadataGeneration(t *testing.T) {
+	if err := ValidateDaemonConfig(map[string]any{
+		"metadataGeneration": map[string]any{
+			"providers":    []any{map[string]any{"provider": "pi"}},
+			"instructions": "Write in Simplified Chinese.",
+		},
+	}); err != nil {
+		t.Fatalf("valid metadataGeneration rejected: %v", err)
+	}
+	if err := ValidateDaemonConfig(map[string]any{
+		"metadataGeneration": map[string]any{"instructions": float64(1)},
+	}); err == nil || !strings.Contains(err.Error(), "metadataGeneration.instructions") {
+		t.Fatalf("non-string instructions error = %v", err)
+	}
+}

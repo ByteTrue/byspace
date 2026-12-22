@@ -46,23 +46,34 @@ type daemonNamingGenerator struct {
 	cwd    string
 }
 
+// metadataGenerationInstructions returns the host-wide metadata guidance from the daemon config.
+func (s *Server) metadataGenerationInstructions() string {
+	cfg := s.store.LoadDaemonConfig()
+	meta, _ := cfg["metadataGeneration"].(map[string]any)
+	instructions, _ := meta["instructions"].(string)
+	return strings.TrimSpace(instructions)
+}
+
 func (g daemonNamingGenerator) Generate(ctx context.Context, seed string) (naming.Result, error) {
 	overrides := naming.ReadProjectOverrides(g.cwd)
+	hostInstructions := g.server.metadataGenerationInstructions()
 	return g.server.generateWithMetadataProviders(ctx, g.cwd, func() (naming.Result, error) {
 		return naming.PiGenerator{
-			Command:   g.server.piCommand,
-			Model:     g.server.namingModel(),
-			Overrides: overrides,
+			Command:          g.server.piCommand,
+			Model:            g.server.namingModel(),
+			Overrides:        overrides,
+			HostInstructions: hostInstructions,
 		}.Generate(ctx, seed)
 	}, func(providerID, model string) (naming.Result, error) {
 		if providerID == "pi" {
 			return naming.PiGenerator{
-				Command:   g.server.piCommand,
-				Model:     model,
-				Overrides: overrides,
+				Command:          g.server.piCommand,
+				Model:            model,
+				Overrides:        overrides,
+				HostInstructions: hostInstructions,
 			}.Generate(ctx, seed)
 		}
-		reply, err := g.server.runMetadataSession(ctx, g.cwd, providerID, model, naming.TitlePrompt(overrides)+seed)
+		reply, err := g.server.runMetadataSession(ctx, g.cwd, providerID, model, naming.TitlePrompt(overrides, hostInstructions)+seed)
 		if err != nil {
 			return naming.Result{}, err
 		}
@@ -72,21 +83,24 @@ func (g daemonNamingGenerator) Generate(ctx context.Context, seed string) (namin
 
 func (s *Server) generateCommitMessage(ctx context.Context, cwd, diff string) (string, error) {
 	overrides := naming.ReadProjectOverrides(cwd)
+	hostInstructions := s.metadataGenerationInstructions()
 	return generateTypedWithMetadataProviders(s, func() (string, error) {
 		return naming.PiGenerator{
-			Command:   s.piCommand,
-			Model:     s.namingModel(),
-			Overrides: overrides,
+			Command:          s.piCommand,
+			Model:            s.namingModel(),
+			Overrides:        overrides,
+			HostInstructions: hostInstructions,
 		}.GenerateCommitMessage(ctx, diff)
 	}, func(providerID, model string) (string, error) {
 		if providerID == "pi" {
 			return naming.PiGenerator{
-				Command:   s.piCommand,
-				Model:     model,
-				Overrides: overrides,
+				Command:          s.piCommand,
+				Model:            model,
+				Overrides:        overrides,
+				HostInstructions: hostInstructions,
 			}.GenerateCommitMessage(ctx, diff)
 		}
-		reply, err := s.runMetadataSession(ctx, cwd, providerID, model, naming.CommitPrompt(overrides)+diff)
+		reply, err := s.runMetadataSession(ctx, cwd, providerID, model, naming.CommitPrompt(overrides, hostInstructions)+diff)
 		if err != nil {
 			return "", err
 		}
@@ -100,21 +114,24 @@ func (s *Server) generateCommitMessage(ctx context.Context, cwd, diff string) (s
 
 func (s *Server) generatePRText(ctx context.Context, cwd, diff string) (naming.PRText, error) {
 	overrides := naming.ReadProjectOverrides(cwd)
+	hostInstructions := s.metadataGenerationInstructions()
 	return generateTypedWithMetadataProviders(s, func() (naming.PRText, error) {
 		return naming.PiGenerator{
-			Command:   s.piCommand,
-			Model:     s.namingModel(),
-			Overrides: overrides,
+			Command:          s.piCommand,
+			Model:            s.namingModel(),
+			Overrides:        overrides,
+			HostInstructions: hostInstructions,
 		}.GeneratePRText(ctx, diff)
 	}, func(providerID, model string) (naming.PRText, error) {
 		if providerID == "pi" {
 			return naming.PiGenerator{
-				Command:   s.piCommand,
-				Model:     model,
-				Overrides: overrides,
+				Command:          s.piCommand,
+				Model:            model,
+				Overrides:        overrides,
+				HostInstructions: hostInstructions,
 			}.GeneratePRText(ctx, diff)
 		}
-		reply, err := s.runMetadataSession(ctx, cwd, providerID, model, naming.PullRequestPrompt(overrides)+diff)
+		reply, err := s.runMetadataSession(ctx, cwd, providerID, model, naming.PullRequestPrompt(overrides, hostInstructions)+diff)
 		if err != nil {
 			return naming.PRText{}, err
 		}

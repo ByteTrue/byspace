@@ -127,6 +127,8 @@ type PiGenerator struct {
 	Model string
 	// Overrides carries the project's own style instructions for each artifact.
 	Overrides ProjectOverrides
+	// HostInstructions is the daemon-wide metadata guidance applied to every prompt.
+	HostInstructions string
 }
 
 // Generate runs one non-interactive turn and parses the reply.
@@ -180,24 +182,24 @@ func StylePrompt(prompt, override, marker string) string {
 	return stylePrompt(prompt, override, marker)
 }
 
-// TitlePrompt renders the title/branch instruction with the project's title style applied.
-func TitlePrompt(overrides ProjectOverrides) string {
-	return StylePrompt(Prompt, overrides.Style(ArtifactTitle), seedMarker)
+// TitlePrompt renders the title/branch instruction with the project's title style and host guidance applied.
+func TitlePrompt(overrides ProjectOverrides, hostInstructions string) string {
+	return renderPrompt(Prompt, overrides.Style(ArtifactTitle), hostInstructions, seedMarker)
 }
 
-// CommitPrompt renders the commit-message instruction with the project's style applied.
-func CommitPrompt(overrides ProjectOverrides) string {
-	return StylePrompt(CommitMessagePrompt, overrides.Style(ArtifactCommitMessage), skipMarker)
+// CommitPrompt renders the commit-message instruction with the project's style and host guidance applied.
+func CommitPrompt(overrides ProjectOverrides, hostInstructions string) string {
+	return renderPrompt(CommitMessagePrompt, overrides.Style(ArtifactCommitMessage), hostInstructions, skipMarker)
 }
 
-// PullRequestPrompt renders the pull-request text instruction with the project's style applied.
-func PullRequestPrompt(overrides ProjectOverrides) string {
-	return StylePrompt(PRTextPrompt, overrides.Style(ArtifactPullRequest), skipMarker)
+// PullRequestPrompt renders the pull-request text instruction with the project's style and host guidance applied.
+func PullRequestPrompt(overrides ProjectOverrides, hostInstructions string) string {
+	return renderPrompt(PRTextPrompt, overrides.Style(ArtifactPullRequest), hostInstructions, skipMarker)
 }
 
-// prompt renders the title/branch instruction with the project's style applied.
+// prompt renders the title/branch instruction with the project's style and host guidance applied.
 func (g PiGenerator) prompt() string {
-	return stylePrompt(Prompt, g.Overrides.Style(ArtifactTitle), seedMarker)
+	return TitlePrompt(g.Overrides, g.HostInstructions)
 }
 
 // The markers separate each prompt's instruction from the material it is given. Inserting the project's style
@@ -212,12 +214,36 @@ const (
 // Inserted rather than appended so the material stays last: a model that reads the seed and then an instruction
 // treats the instruction as part of what it was given.
 func stylePrompt(prompt, override, marker string) string {
-	if strings.TrimSpace(override) == "" {
+	return renderPrompt(prompt, override, "", marker)
+}
+
+// renderPrompt inserts the project style and host guidance ahead of the material marker.
+//
+// The project block comes first; host guidance follows it with a label that reminds the model
+// the project's wording wins where the two overlap. Inserted rather than appended so the material
+// stays last: a model that reads the seed and then an instruction treats the instruction as part
+// of what it was given.
+func renderPrompt(prompt, override, hostInstructions, marker string) string {
+	trimmedOverride := strings.TrimSpace(override)
+	trimmedHost := strings.TrimSpace(hostInstructions)
+	if trimmedOverride == "" && trimmedHost == "" {
 		return prompt
 	}
+	blocks := make([]string, 0, 2)
+	if trimmedOverride != "" {
+		blocks = append(blocks, "Project style:\n"+trimmedOverride)
+	}
+	if trimmedHost != "" {
+		label := "Additional instructions"
+		if trimmedOverride != "" {
+			label = "Additional host instructions (follow these too, unless the style above says otherwise)"
+		}
+		blocks = append(blocks, label+":\n"+trimmedHost)
+	}
+	injection := strings.Join(blocks, "\n\n")
 	index := strings.Index(prompt, marker)
 	if index < 0 {
-		return prompt + "\n\nProject style:\n" + override
+		return prompt + "\n\n" + injection
 	}
-	return prompt[:index] + "Project style:\n" + override + "\n\n" + prompt[index:]
+	return prompt[:index] + injection + "\n\n" + prompt[index:]
 }
