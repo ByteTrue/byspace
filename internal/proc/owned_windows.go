@@ -23,7 +23,17 @@ import (
 // Assignment via PROC_THREAD_ATTRIBUTE_JOB_LIST happens inside CreateProcess, before any child
 // code runs. Assigning after Start (even with CREATE_SUSPENDED) can orphan a process if the owner
 // dies between creation and assignment. Fail closed if atomic job assignment is unavailable.
-func StartOwnedProcess(command string, args []string, dir string, env []string) (process *os.Process, closeJob func(), err error) {
+func StartOwnedProcess(command string, args []string, dir string, env []string) (*os.Process, func(), error) {
+	return startOwnedProcess(command, args, dir, env, nil)
+}
+
+// StartOwnedProcessWithOutput preserves atomic job assignment while exposing stdout to the owner.
+// The supplied file is not inherited directly; only a private duplicate is passed to the child.
+func StartOwnedProcessWithOutput(command string, args []string, dir string, env []string, stdout *os.File) (*os.Process, func(), error) {
+	return startOwnedProcess(command, args, dir, env, stdout)
+}
+
+func startOwnedProcess(command string, args []string, dir string, env []string, stdout *os.File) (process *os.Process, closeJob func(), err error) {
 	cmd := Command(command, args...)
 	cmd.Dir, cmd.Env = dir, env
 	if cmd.Err != nil {
@@ -122,19 +132,30 @@ func StartOwnedProcess(command string, args []string, dir string, env []string) 
 		return nil, closeJob, err
 	}
 	defer windows.CloseHandle(null)
-	if err = attributes.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unsafe.Pointer(&null), unsafe.Sizeof(null)); err != nil {
+	handles := []windows.Handle{null}
+	output := null
+	if stdout != nil {
+		current := windows.CurrentProcess()
+		if err = windows.DuplicateHandle(current, windows.Handle(stdout.Fd()), current, &output, 0, true, windows.DUPLICATE_SAME_ACCESS); err != nil {
+			return nil, closeJob, err
+		}
+		defer windows.CloseHandle(output)
+		handles = append(handles, output)
+	}
+	if err = attributes.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unsafe.Pointer(&handles[0]), uintptr(len(handles))*unsafe.Sizeof(handles[0])); err != nil {
 		return nil, closeJob, err
 	}
 	startup := windows.StartupInfoEx{ProcThreadAttributeList: attributes.List()}
 	startup.Cb = uint32(unsafe.Sizeof(startup))
 	startup.Flags = windows.STARTF_USESTDHANDLES
-	startup.StdInput, startup.StdOutput, startup.StdErr = null, null, null
+	startup.StdInput, startup.StdOutput, startup.StdErr = null, output, null
 	var created windows.ProcessInformation
 	flags |= windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_UNICODE_ENVIRONMENT
 	if err = windows.CreateProcess(application, commandLine, nil, nil, true, flags, &block[0], directory, &startup.StartupInfo, &created); err != nil {
 		return nil, closeJob, fmt.Errorf("create owned process: %w", err)
 	}
 	runtime.KeepAlive(block)
+	runtime.KeepAlive(handles)
 	defer windows.CloseHandle(created.Thread)
 	defer windows.CloseHandle(created.Process)
 	// Retain CreateProcess's handle until FindProcess has opened its own: even a root that

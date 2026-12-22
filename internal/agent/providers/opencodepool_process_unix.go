@@ -2,12 +2,24 @@
 
 package providers
 
-import "context"
+import (
+	"context"
+	"os"
+	"os/exec"
+)
 
 func startOpenCodeProcess(ctx context.Context, command string, args []string, dir string, env []string) (*openCodeProcess, error) {
-	cmd, err := defaultStartProcess(ctx, command, args, dir, env)
+	stdout, output, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
-	return &openCodeProcess{root: cmd.Process, wait: cmd.Wait}, nil
+	defer output.Close()
+	cmd := exec.CommandContext(ctx, command, args...)
+	cmd.Dir, cmd.Env, cmd.Stdout = dir, env, output
+	ownProcessGroup(cmd)
+	if err := cmd.Start(); err != nil {
+		_ = stdout.Close()
+		return nil, err
+	}
+	return &openCodeProcess{root: cmd.Process, wait: cmd.Wait, stdout: stdout}, nil
 }

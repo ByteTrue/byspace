@@ -49,7 +49,7 @@ func TestFetchRecentProviderSessionsDiscoversDerivedOMPProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	command := []string{executable, "-test.run=^TestStubFactoryPeer$", "--", "stub-factory", " argument with spaces "}
-	srv := newConfiguredFactoryTestServer(t, "omp", command, map[string]any{"BYSPACE_STUB_FACTORY_PEER": "1", "OMP_HOME": ompHome})
+	srv := newConfiguredFactoryTestServer(t, "omp", command, map[string]any{"BYSPACE_STUB_FACTORY_PEER": "1", "OMP_HOME": ompHome, "PI_CODING_AGENT_SESSION_DIR": ""})
 	srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{"derived-omp": map[string]any{"extends": "omp"}}})
 	req, _ := json.Marshal(map[string]any{"type": "fetch_recent_provider_sessions_request", "requestId": "omp-discovery", "providers": []string{"derived-omp"}, "cwd": cwd})
 	sink := &recordingSink{}

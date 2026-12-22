@@ -22,8 +22,12 @@ type ownedLaunchReport struct {
 
 func TestOwnedProcessLaunchContract(t *testing.T) {
 	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || !filepath.IsAbs(exe) {
+		t.Fatal("owned fixture executable must be absolute")
+	}
+	info, err := os.Stat(exe)
+	if err != nil || !info.Mode().IsRegular() {
+		t.Fatal("owned fixture executable must be a regular file")
 	}
 	dir := filepath.Join(t.TempDir(), "owned helper 空间")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -31,6 +35,11 @@ func TestOwnedProcessLaunchContract(t *testing.T) {
 	}
 	args := []string{"a b", `quote"inside`, `trailing\`, "空间"}
 	commandArgs := append([]string{"-test.run=^TestOwnedProcessHelper$", "--"}, args...)
+	for _, arg := range commandArgs {
+		if strings.TrimSpace(arg) == "" {
+			t.Fatal("blank owned fixture argument")
+		}
+	}
 	env := append(os.Environ(), "BYSPACE_OWNED_TEST_REPORT=report.json", "byspace_owned_test_value=old", "BYSPACE_OWNED_TEST_VALUE=last value 空间")
 	// An immediately exiting executable exercises acquiring the wait handle even if the
 	// root has finished by the time CreateProcess returns to the caller.

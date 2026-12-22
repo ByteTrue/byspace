@@ -65,7 +65,7 @@ func (s *Server) listProviderAccountUsage(ctx context.Context) []providers.Accou
 // invalidate a cached or in-flight last-known report.
 func usageLaunchConfig(cfg map[string]any) map[string]any {
 	selected := make(map[string]any)
-	for _, key := range []string{"extends", "command", "env", "extraArgs", "options", "params"} {
+	for _, key := range []string{"extends", "command", "env", "extraArgs"} {
 		if value, ok := cfg[key]; ok {
 			selected[key] = value
 		}

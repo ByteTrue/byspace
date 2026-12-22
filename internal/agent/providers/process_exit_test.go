@@ -742,11 +742,8 @@ func TestACPProcessExitAndCloseSuppression(t *testing.T) {
 }
 
 func TestOpenCodeProcessExitAndShutdownSuppression(t *testing.T) {
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	helperArgs := []string{"-test.run=^TestProcessExitSubprocessHelper$", "--"}
+	exe := verifiedOpenCodeFixtureCommand(t, helperArgs)
 
 	t.Run("unexpected_server_death_notifies_attached_sessions", func(t *testing.T) {
 		pool := NewOpenCodePool(t.TempDir(), exe, helperArgs)
@@ -758,14 +755,14 @@ func TestOpenCodeProcessExitAndShutdownSuppression(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		sess1, err := newHTTPOpenCodeSessionForVersion(LaunchConfig{Cwd: t.TempDir()}, server.URL, server.Version, server.Password)
+		sess1, err := newHTTPOpenCodeSessionForVersion(LaunchConfig{Cwd: t.TempDir()}, server.URL, server.Version, server.password)
 		if err != nil {
 			t.Fatal(err)
 		}
 		sess1.attachServer(server)
 		defer sess1.Close()
 
-		sess2, err := newHTTPOpenCodeSessionForVersion(LaunchConfig{Cwd: t.TempDir()}, server.URL, server.Version, server.Password)
+		sess2, err := newHTTPOpenCodeSessionForVersion(LaunchConfig{Cwd: t.TempDir()}, server.URL, server.Version, server.password)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -814,7 +811,7 @@ func TestOpenCodeProcessExitAndShutdownSuppression(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sess, err := newHTTPOpenCodeSessionForVersion(LaunchConfig{Cwd: t.TempDir()}, server.URL, server.Version, server.Password)
+		sess, err := newHTTPOpenCodeSessionForVersion(LaunchConfig{Cwd: t.TempDir()}, server.URL, server.Version, server.password)
 		if err != nil {
 			t.Fatal(err)
 		}

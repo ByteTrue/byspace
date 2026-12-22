@@ -162,7 +162,8 @@ func TestExplicitACPOpenCodeUsesConfiguredPeer(t *testing.T) {
 
 func TestNativeOpenCodeUsesHTTPPeer(t *testing.T) {
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/session" && r.Method == http.MethodPost {
+		if (r.URL.Path == "/api/session" && r.Method == http.MethodPost) ||
+			(r.URL.Path == "/api/session/controlled-native-session" && r.Method == http.MethodGet) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"data":{"id":"controlled-native-session"}}`))
 			return

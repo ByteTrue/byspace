@@ -290,6 +290,7 @@ func TestOpenCodePromptCarriesModelModeAndVariant(t *testing.T) {
 
 	session := &OpenCodeSession{
 		baseURL:       server.URL,
+		version:       1,
 		sessionID:     "s1",
 		httpClient:    server.Client(),
 		model:         "claude-sonnet-4-5",

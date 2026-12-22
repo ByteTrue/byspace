@@ -16,6 +16,7 @@ func ListOpenCodeSessions(ctx context.Context, cfg LaunchConfig, command, cwd st
 	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
 		return nil, err
 	}
+	cfg.Env = launchEnvironment(cfg)
 	if limit <= 0 {
 		limit = 50
 	}
@@ -30,7 +31,7 @@ func ListOpenCodeSessions(ctx context.Context, cfg LaunchConfig, command, cwd st
 		if err != nil {
 			return nil, err
 		}
-		baseURL, version, password = server.URL, server.Version, server.Password
+		baseURL, version, password = server.URL, server.Version, server.password
 	}
 	if version == 0 && strings.TrimSpace(openCodeCatalogEnv(cfg.Env, "OPENCODE_SERVER_URL")) != "" {
 		version = 2

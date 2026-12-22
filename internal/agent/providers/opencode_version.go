@@ -2,13 +2,17 @@ package providers
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"github.com/ByteTrue/byspace/internal/execres"
-	"github.com/ByteTrue/byspace/internal/proc"
+	"io"
+	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/execres"
+	"github.com/ByteTrue/byspace/internal/proc"
 )
 
 var (
@@ -44,15 +48,26 @@ func probeOpenCodeBinaryVersion(ctx context.Context, command string, args []stri
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	argv := append(append([]string{}, args...), "--version")
-	resolvedEnv := execres.AppendStandardDirs(openCodeLaunchEnvironment(env))
-	if resolved := execres.LookupEnv(command, resolvedEnv); resolved != "" {
-		command = resolved
+	resolvedEnv := execres.AppendStandardDirs(openCodeProcessEnvironment(env))
+	resolved := execres.LookupEnv(command, resolvedEnv)
+	if resolved == "" {
+		return 0, errors.New("opencode executable unavailable in resolved environment")
 	}
-	cmd := proc.CommandContext(probeCtx, command, argv...)
+	cmd := proc.CommandContext(probeCtx, resolved, argv...)
 	cmd.Env = resolvedEnv
-	output, err := cmd.CombinedOutput()
+	cmd.Stderr = io.Discard
+	output, err := cmd.Output()
 	if err != nil {
-		return 1, fmt.Errorf("opencode --version: %w: %s", err, strings.TrimSpace(string(output)))
+		if probeCtx.Err() != nil {
+			return 0, probeCtx.Err()
+		}
+		// Legacy wrappers need not implement --version; their protocol remains HTTP v1.
+		// This is not permission to retry a native failure through ACP.
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return 1, nil
+		}
+		return 0, fmt.Errorf("opencode --version: %w", err)
 	}
 	return openCodeMajorVersion(string(output))
 }
