@@ -450,7 +450,7 @@ func idleTestAssertRegistered(t *testing.T, srv *Server, agentID string, registe
 		if registered {
 			t.Fatalf("runtime %s was collected", agentID)
 		}
-		t.Fatalf("runtime %s is not registered any more", agentID)
+		t.Fatalf("runtime %s is still registered", agentID)
 	}
 }
 
