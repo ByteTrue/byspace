@@ -265,3 +265,114 @@ func TestProviderCatalogCacheTracksConfiguredBinaryIdentity(t *testing.T) {
 		t.Fatal("cache identity ignored a changed provider binary")
 	}
 }
+
+func TestProviderCatalogCachePreservesExplicitUnattendedDenialAcrossReload(t *testing.T) {
+	home := t.TempDir()
+	st := store.New(home)
+	if _, err := st.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{
+		"antigravity": map[string]any{"extends": "antigravity", "command": []any{"not-launched"}, "enabled": true},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	srv := newProviderCatalogCacheServer(home)
+	observed := []providers.ModeDefinition{{ID: "full-access", Label: "Native", IsUnattended: false, UnattendedExplicit: true}}
+	catalog := &providerCatalog{entries: []map[string]any{{
+		"provider": "antigravity", "status": "ready", "modes": observed,
+	}}}
+	if !srv.commitProviderCatalog("", 1, catalog) {
+		t.Fatal("catalog commit was rejected")
+	}
+	raw, err := os.ReadFile(providerCatalogCachePath(home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"unattendedExplicit":true`) {
+		t.Fatalf("internal cache did not persist the explicit unattended decision: %s", raw)
+	}
+
+	restarted := newProviderCatalogCacheServer(home)
+	cached := restarted.cachedProviderCatalog("")
+	if cached == nil {
+		t.Fatal("restart did not restore the discovered provider catalog")
+	}
+	wire, err := json.Marshal(cached.entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(wire), "unattendedExplicit") {
+		t.Fatalf("internal explicit marker leaked into public catalog wire encoding: %s", wire)
+	}
+	modes, err := restarted.providerModes("antigravity", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(modes) != 1 || modes[0].ID != "full-access" || modes[0].IsUnattended || !modes[0].UnattendedExplicit {
+		t.Fatalf("reloaded effective modes = %#v, want explicit unattended denial preserved", modes)
+	}
+}
+
+func TestProviderCatalogCacheRejectsMissingExplicitOrUnknownModeMetadata(t *testing.T) {
+	cases := map[string]func(map[string]any){
+		"legacy version": func(snapshot map[string]any) { snapshot["version"] = float64(2) },
+		"missing marker": func(snapshot map[string]any) {
+			mode := cacheTestFirstMode(snapshot)
+			delete(mode, "unattendedExplicit")
+		},
+		"unknown mode field": func(snapshot map[string]any) {
+			mode := cacheTestFirstMode(snapshot)
+			mode["unexpected"] = true
+		},
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			st := store.New(home)
+			if _, err := st.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{
+				"antigravity": map[string]any{"extends": "antigravity", "command": []any{"not-launched"}, "enabled": true},
+			}}); err != nil {
+				t.Fatal(err)
+			}
+			srv := newProviderCatalogCacheServer(home)
+			observed := []providers.ModeDefinition{{ID: "full-access", Label: "Native", IsUnattended: false, UnattendedExplicit: true}}
+			catalog := &providerCatalog{entries: []map[string]any{{
+				"provider": "antigravity", "status": "ready", "modes": observed,
+			}}}
+			if !srv.commitProviderCatalog("", 1, catalog) {
+				t.Fatal("catalog commit was rejected")
+			}
+			raw, err := os.ReadFile(providerCatalogCachePath(home))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var snapshot map[string]any
+			if err := json.Unmarshal(raw, &snapshot); err != nil {
+				t.Fatal(err)
+			}
+			mutate(snapshot)
+			rewritten, err := json.Marshal(snapshot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(providerCatalogCachePath(home), rewritten, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			restarted := newProviderCatalogCacheServer(home)
+			if cached := restarted.cachedProviderCatalog(""); cached != nil {
+				t.Fatalf("unsafe cache was reloaded: %#v", cached.entries)
+			}
+			modes, err := restarted.providerModes("antigravity", "", nil)
+			if err == nil || len(modes) != 0 {
+				t.Fatalf("unsafe cache produced modes=%#v err=%v, want fail-closed unknown inventory", modes, err)
+			}
+		})
+	}
+}
+
+func cacheTestFirstMode(snapshot map[string]any) map[string]any {
+	catalogs := snapshot["catalogs"].(map[string]any)
+	catalog := catalogs[""].(map[string]any)
+	entries := catalog["entries"].([]any)
+	entry := entries[0].(map[string]any)
+	modes := entry["modes"].([]any)
+	return modes[0].(map[string]any)
+}

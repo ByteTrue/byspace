@@ -1,10 +1,12 @@
 package server
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/exec"
@@ -17,7 +19,24 @@ import (
 )
 
 // Version 1 could persist generic ACP defaults as discovered mode inventories.
-const providerCatalogCacheVersion = 2
+// Version 3 persists each cached mode's explicit unattended decision in a private
+// encoding; older caches are discarded rather than reloaded without that guard.
+const providerCatalogCacheVersion = 3
+
+// providerCatalogCacheMode is the internal cache representation of a mode. The
+// public ModeDefinition omits UnattendedExplicit from JSON so it stays off the
+// wire; here a required pointer distinguishes an explicit false observation from
+// a cache entry whose decision is unknown and must not be trusted.
+type providerCatalogCacheMode struct {
+	ID                 string `json:"id"`
+	Label              string `json:"label"`
+	Description        string `json:"description,omitempty"`
+	Icon               string `json:"icon,omitempty"`
+	ColorTier          string `json:"colorTier,omitempty"`
+	PermissionTier     string `json:"permissionTier,omitempty"`
+	IsUnattended       bool   `json:"isUnattended,omitempty"`
+	UnattendedExplicit *bool  `json:"unattendedExplicit"`
+}
 
 type providerCatalogCacheEntry struct {
 	Entries     []map[string]any  `json:"entries"`
@@ -130,12 +149,23 @@ func (s *Server) loadProviderCatalogCache() {
 	if err != nil {
 		return
 	}
-	var snapshot providerCatalogCacheSnapshot
-	if json.Unmarshal(data, &snapshot) != nil || snapshot.Version != providerCatalogCacheVersion {
+	snapshot, err := decodeProviderCatalogCacheSnapshot(data)
+	if err != nil || snapshot.Version != providerCatalogCacheVersion {
 		return
 	}
 	if snapshot.ConfigHash != providerCatalogConfigHash(s.store.LoadDaemonConfig(), s.piCommand) {
 		return
+	}
+	loaded := make(map[string]providerCatalogCacheEntry, len(snapshot.Catalogs))
+	for key, entry := range snapshot.Catalogs {
+		entries, err := decodeProviderCatalogCacheEntries(entry.Entries)
+		if err != nil {
+			// A malformed, unknown, or legacy-encoded mode cannot be allowed to
+			// reload without its explicit unattended decision: fail closed.
+			return
+		}
+		entry.Entries = entries
+		loaded[key] = entry
 	}
 
 	gooseFingerprint := gooseCatalogFingerprint(providersFromConfig(s.store.LoadDaemonConfig()))
@@ -147,7 +177,7 @@ func (s *Server) loadProviderCatalogCache() {
 	if s.providerCatalogs == nil {
 		s.providerCatalogs = make(map[string]*providerCatalog)
 	}
-	for key, entry := range snapshot.Catalogs {
+	for key, entry := range loaded {
 		if s.providerCatalogs[key] != nil {
 			continue
 		}
@@ -160,6 +190,122 @@ func (s *Server) loadProviderCatalogCache() {
 		}
 		s.providerCatalogDiscovered[key] = true
 	}
+}
+
+func decodeProviderCatalogCacheSnapshot(data []byte) (providerCatalogCacheSnapshot, error) {
+	var snapshot providerCatalogCacheSnapshot
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&snapshot); err != nil {
+		return providerCatalogCacheSnapshot{}, err
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			err = fmt.Errorf("unexpected trailing cache data")
+		}
+		return providerCatalogCacheSnapshot{}, err
+	}
+	return snapshot, nil
+}
+
+func decodeProviderCatalogCacheEntries(entries []map[string]any) ([]map[string]any, error) {
+	decoded := make([]map[string]any, 0, len(entries))
+	for _, entry := range entries {
+		clone := make(map[string]any, len(entry))
+		for key, value := range entry {
+			clone[key] = value
+		}
+		raw, hasModes := entry["modes"]
+		if hasModes {
+			modes, err := decodeProviderCatalogCacheModes(raw)
+			if err != nil {
+				return nil, err
+			}
+			clone["modes"] = modes
+		}
+		decoded = append(decoded, clone)
+	}
+	return decoded, nil
+}
+
+func decodeProviderCatalogCacheModes(raw any) ([]providers.ModeDefinition, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return nil, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.DisallowUnknownFields()
+	var cached []providerCatalogCacheMode
+	if err := decoder.Decode(&cached); err != nil {
+		return nil, err
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		if err == nil {
+			err = fmt.Errorf("unexpected trailing mode data")
+		}
+		return nil, err
+	}
+	modes := make([]providers.ModeDefinition, 0, len(cached))
+	for _, mode := range cached {
+		if mode.ID == "" {
+			return nil, fmt.Errorf("provider catalog cache: mode is missing id")
+		}
+		if mode.UnattendedExplicit == nil {
+			return nil, fmt.Errorf("provider catalog cache: mode %q is missing unattendedExplicit", mode.ID)
+		}
+		modes = append(modes, providers.ModeDefinition{
+			ID: mode.ID, Label: mode.Label, Description: mode.Description,
+			Icon: mode.Icon, ColorTier: mode.ColorTier, PermissionTier: mode.PermissionTier,
+			IsUnattended: mode.IsUnattended, UnattendedExplicit: *mode.UnattendedExplicit,
+		})
+	}
+	return modes, nil
+}
+
+func encodeProviderCatalogCacheEntries(entries []map[string]any) ([]map[string]any, error) {
+	encoded := make([]map[string]any, 0, len(entries))
+	for _, entry := range entries {
+		clone := make(map[string]any, len(entry))
+		for key, value := range entry {
+			clone[key] = value
+		}
+		if raw, ok := entry["modes"]; ok && raw != nil {
+			modes, err := catalogModesForCacheEncoding(raw)
+			if err != nil {
+				return nil, err
+			}
+			cached := make([]providerCatalogCacheMode, 0, len(modes))
+			for _, mode := range modes {
+				explicit := mode.UnattendedExplicit
+				cached = append(cached, providerCatalogCacheMode{
+					ID: mode.ID, Label: mode.Label, Description: mode.Description,
+					Icon: mode.Icon, ColorTier: mode.ColorTier, PermissionTier: mode.PermissionTier,
+					IsUnattended: mode.IsUnattended, UnattendedExplicit: &explicit,
+				})
+			}
+			clone["modes"] = cached
+		}
+		encoded = append(encoded, clone)
+	}
+	return encoded, nil
+}
+
+func catalogModesForCacheEncoding(raw any) ([]providers.ModeDefinition, error) {
+	if typed, ok := raw.([]providers.ModeDefinition); ok {
+		return append([]providers.ModeDefinition{}, typed...), nil
+	}
+	data, err := json.Marshal(raw)
+	if err != nil {
+		return nil, err
+	}
+	var modes []providers.ModeDefinition
+	if err := json.Unmarshal(data, &modes); err != nil {
+		return nil, err
+	}
+	return modes, nil
 }
 
 // persistProviderCatalogCacheLocked snapshots only probed commits, never the static fallback.
@@ -177,8 +323,13 @@ func (s *Server) persistProviderCatalogCacheLocked() {
 		if catalog == nil || !s.providerCatalogDiscovered[key] {
 			continue
 		}
+		entries, err := encodeProviderCatalogCacheEntries(catalog.entries)
+		if err != nil {
+			log.Printf("provider catalog cache: encode %q: %v", key, err)
+			return
+		}
 		snapshot.Catalogs[key] = providerCatalogCacheEntry{
-			Entries: catalog.entries, Hash: catalog.hash, FetchedAt: catalog.fetchedAt,
+			Entries: entries, Hash: catalog.hash, FetchedAt: catalog.fetchedAt,
 			GeneratedAt: catalog.generatedAt, Compact: catalog.compact,
 		}
 	}
