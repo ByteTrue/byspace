@@ -77,7 +77,11 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 		return fmt.Errorf("provider %q is disabled", provider)
 	}
 	spec := providers.ResolveProviderSpecWithConfig(provider, override)
-	if _, err := s.resolveAgentMode(ctx, provider, cwd, cfg.ModeID, profileValue(caller), false); err != nil {
+	resolveMode := s.resolveAgentMode
+	if target != "" {
+		resolveMode = s.resolveProfileAgentMode
+	}
+	if _, err := resolveMode(ctx, provider, cwd, cfg.ModeID, profileValue(caller), false); err != nil {
 		return err
 	}
 	if cfg.Model == nil && cfg.ThinkingOptionID == nil && len(cfg.FeatureValues) == 0 {

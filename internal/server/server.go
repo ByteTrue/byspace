@@ -2933,7 +2933,11 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	// inherit it: the child would run with a mode its provider does not recognise, silently using
 	// the provider default instead of the posture the caller asked for. Resolve refuses that unless
 	// the intent can be bridged (both sides unattended) or the caller passed an explicit mode.
-	resolvedMode, modeErr := s.resolveAgentMode(ctx, provider, cwd, req.Config.ModeID, callerPtr, false)
+	resolveMode := s.resolveAgentMode
+	if req.AgentProfile != "" {
+		resolveMode = s.resolveProfileAgentMode
+	}
+	resolvedMode, modeErr := resolveMode(ctx, provider, cwd, req.Config.ModeID, callerPtr, false)
 	if modeErr != nil {
 		fail(modeErr)
 		return
