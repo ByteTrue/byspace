@@ -703,7 +703,18 @@ func PiCatalogLaunch(cfg LaunchConfig) (pi.LaunchOptions, error) {
 	if err != nil {
 		return pi.LaunchOptions{}, err
 	}
-	return pi.LaunchOptions{Command: command, Args: argv[min(1, len(argv)):], Cwd: cfg.Cwd, Env: cfg.Env}, nil
+	options, err := EffectiveProviderOptions(cfg.Provider, cfg.ProviderConfig, cfg.ProviderOptions)
+	if err != nil {
+		return pi.LaunchOptions{}, err
+	}
+	runtimeOptions, err := resolvePiRuntimeOptions(cfg.Provider, options)
+	if err != nil {
+		return pi.LaunchOptions{}, err
+	}
+	return pi.LaunchOptions{
+		Command: command, Args: argv[min(1, len(argv)):], Cwd: cfg.Cwd, Env: cfg.Env,
+		RPCTimeout: runtimeOptions.rpcTimeout, ExtensionTimeout: runtimeOptions.extensionTimeout,
+	}, nil
 }
 
 func MuseProviderSpec() ProviderSpec {
@@ -777,6 +788,11 @@ func StartProviderSession(cfg LaunchConfig) (ManagedSession, error) {
 		if cfg.ModelProvider != "" && cfg.Model != "" {
 			launchModel = cfg.ModelProvider + "/" + cfg.Model
 		}
+		runtimeOptions, optionsErr := resolvePiRuntimeOptions(cfg.Provider, cfg.ProviderOptions)
+		if optionsErr != nil {
+			extCleanup()
+			return nil, optionsErr
+		}
 		sess, err := pi.StartSession(pi.LaunchOptions{
 			Command:          cmd,
 			Args:             providerArgs,
@@ -789,6 +805,8 @@ func StartProviderSession(cfg LaunchConfig) (ManagedSession, error) {
 			HomeDir:          cfg.HomeDir,
 			NoSession:        cfg.NoSession,
 			RequireStop:      cfg.NoSession,
+			RPCTimeout:       runtimeOptions.rpcTimeout,
+			ExtensionTimeout: runtimeOptions.extensionTimeout,
 		})
 		if err != nil {
 			extCleanup()

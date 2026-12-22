@@ -62,8 +62,8 @@ func validateProviderOptions(spec ProviderSpec, options map[string]any) error {
 	}
 	switch spec.Protocol {
 	case "claude-stream":
-		if _, present := options["extraArgs"]; present {
-			return fmt.Errorf("provider %q option extraArgs is not supported by the CLI adapter", spec.ID)
+		if err := validateClaudeExtraArgs(spec.ID, options); err != nil {
+			return err
 		}
 		for _, key := range []string{"fast_mode", "ultracode", "independentUltracode"} {
 			if value := options[key]; value != nil {
@@ -122,16 +122,12 @@ func validateProviderOptions(spec ProviderSpec, options map[string]any) error {
 			}
 		}
 	case "pi-rpc":
-		for _, key := range []string{"sessionDir", "rpcTimeoutMs", "extensionTimeoutMs"} {
-			if _, present := options[key]; present {
-				return fmt.Errorf("provider %q option %s is not supported by the RPC adapter", spec.ID, key)
-			}
+		if _, err := resolvePiRuntimeOptions(spec.ID, options); err != nil {
+			return err
 		}
 	case "omp-rpc":
-		for _, key := range []string{"sessionDir", "rpcTimeoutMs"} {
-			if _, present := options[key]; present {
-				return fmt.Errorf("provider %q option %s is not supported by the RPC adapter", spec.ID, key)
-			}
+		if _, err := resolveOMPRuntimeOptions(spec.ID, options); err != nil {
+			return err
 		}
 		for _, key := range []string{"smolModel", "slowModel", "planModel"} {
 			if value := options[key]; value != nil {

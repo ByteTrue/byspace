@@ -90,6 +90,14 @@ func StartOMPSession(cfg LaunchConfig, command string, args []string) (*OMPManag
 	if cfg.SessionHandle != "" && strings.TrimSpace(cfg.SessionHandle) == "" {
 		return nil, errors.New("OMP session handle is blank")
 	}
+	cfg, err := effectiveLaunchConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	runtimeOptions, err := resolveOMPRuntimeOptions(cfg.Provider, cfg.ProviderOptions)
+	if err != nil {
+		return nil, err
+	}
 	model := cfg.Model
 	if cfg.ModelProvider != "" && model != "" {
 		model = cfg.ModelProvider + "/" + model
@@ -101,7 +109,7 @@ func StartOMPSession(cfg LaunchConfig, command string, args []string) (*OMPManag
 	extra = append(extra, ompConfiguredExtraArgs(cfg.ProviderConfig)...)
 	extra = append(extra, ompModelRoleArgs(cfg.ProviderOptions)...)
 	extra = append(extra, ompSystemPromptArgs(cfg.SystemPrompt)...)
-	transport, err := omp.Start(context.Background(), command, args, cfg.Cwd, cfg.Env, cfg.SessionHandle, cfg.NoSession, model, cfg.ThinkingOptionID, extra, 20*time.Second)
+	transport, err := omp.StartWithTimeouts(context.Background(), command, args, cfg.Cwd, cfg.Env, cfg.SessionHandle, cfg.NoSession, model, cfg.ThinkingOptionID, extra, runtimeOptions.readyTimeout, runtimeOptions.rpcTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -116,21 +124,26 @@ func StartOMPSession(cfg LaunchConfig, command string, args []string) (*OMPManag
 	s.activeThinkIdx = -1
 	if value, present := launchFeatureValue(cfg, "fast_mode"); present {
 		enabled, _ := value.(bool)
-		result, requestErr := transport.Request(context.Background(), map[string]any{"type": "set_fast_mode", "enabled": enabled})
-		if requestErr != nil {
-			_ = transport.Close()
-			return nil, fmt.Errorf("configure OMP fast mode: %w", requestErr)
+		_, explicitOption := cfg.ProviderOptions["fast_mode"].(bool)
+		// A legacy Agent false reset matches OMP's native default and needs no startup RPC;
+		// configured/explicit Fast selections still go through native acknowledgement.
+		if enabled || explicitOption {
+			result, requestErr := transport.Request(context.Background(), map[string]any{"type": "set_fast_mode", "enabled": enabled})
+			if requestErr != nil {
+				_ = transport.Close()
+				return nil, fmt.Errorf("configure OMP fast mode: %w", requestErr)
+			}
+			actual, hasActual := result["enabled"].(bool)
+			if !hasActual {
+				_ = transport.Close()
+				return nil, errors.New("configure OMP fast mode: response omitted enabled state")
+			}
+			if actual != enabled {
+				_ = transport.Close()
+				return nil, fmt.Errorf("configure OMP fast mode: requested %t, provider enabled %t", enabled, actual)
+			}
+			s.featureValues = map[string]any{"fast_mode": actual}
 		}
-		actual, hasActual := result["enabled"].(bool)
-		if !hasActual {
-			_ = transport.Close()
-			return nil, errors.New("configure OMP fast mode: response omitted enabled state")
-		}
-		if actual != enabled {
-			_ = transport.Close()
-			return nil, fmt.Errorf("configure OMP fast mode: requested %t, provider enabled %t", enabled, actual)
-		}
-		s.featureValues = map[string]any{"fast_mode": actual}
 	}
 	s.frames = sdk.NewStreamFrames(s.flushFramesOnTimer)
 	s.toolIndex = make(map[string]int)
@@ -1135,7 +1148,7 @@ func (s *OMPManagedSession) handleSlashCommand(ctx context.Context, message stri
 	}
 	switch name {
 	case "compact":
-		_, err := s.transport.Request(ctx, map[string]any{"type": "compact", "customInstructions": args})
+		_, err := s.transport.Request(omp.WithNoRequestTimeout(ctx), map[string]any{"type": "compact", "customInstructions": args})
 		if err == nil {
 			s.handleEvent(map[string]any{"type": "compaction_start", "reason": "manual"})
 			s.handleEvent(map[string]any{"type": "compaction_end", "reason": "manual"})

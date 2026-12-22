@@ -129,16 +129,26 @@ How each adapter consumes the options:
   are nested objects the Claude CLI consumes itself, so they merge into `--settings` rather than being
   mapped field by field. Explicit Agent feature values, including false, override configured
   `fast_mode` and `ultracode` defaults. Independent Ultracode is separate from the legacy thinking
-  selection. Arbitrary SDK `extraArgs` are not supported by the CLI adapter and are rejected; other
-  unmapped top-level options are not forwarded. See the
+  selection. `extraArgs` is a string-or-null map of native Claude CLI flags; host-owned flags
+  (permission/mode, bypass, system prompt, session resume, protocol formats, tool policy, and
+  MCP/hook identity) are rejected so configured flags cannot replace host authority. An
+  `extraArgs.settings` file path or inline JSON object is merged into the same `--settings` JSON as
+  provider settings and feature updates, with host updates taking precedence. Other unmapped
+  top-level options are not forwarded. See the
   [Claude settings reference](https://code.claude.com/docs/en/settings).
 - **OMP:** `fast_mode` and the existing model-role options use the effective view, including catalog
-  startup. A per-Agent Fast reset wins over the configured value. The reference adapter's
-  `sessionDir` and `rpcTimeoutMs` options are not implemented by the Go adapter and are rejected.
+  startup. A per-Agent Fast reset wins over the configured value. `sessionDir` sets the root used
+  for history listing and import (listed handles are native session file paths, and imports persist
+  the header session id with that file path). `rpcTimeoutMs` overrides both the ready handshake
+  timeout and every RPC deadline; when omitted or reset, OMP keeps its 20s ready and 60s RPC
+  defaults. Unknown options are still rejected.
 - **Muse:** the existing `sandbox` and `trustWorkspace` launch options use the effective view for
   startup, catalog and session listing; Muse still rejects unknown options.
-- **Pi:** the Go RPC adapter does not implement the reference adapter's `sessionDir`, `rpcTimeoutMs`
-  or `extensionTimeoutMs` options. They are rejected rather than silently appearing applied.
+- **Pi:** `sessionDir` sets the history listing and import root. `rpcTimeoutMs` bounds control-plane
+  RPCs (60s native default) while prompt and compaction keep their long-running behavior;
+  `extensionTimeoutMs` bounds extension-result waits such as rewind and notifications (30s native
+  default). Omitted or reset timeout values use those defaults, and non-positive or non-integer
+  values are rejected.
 - **OpenCode:** only its existing `agent` selector consumes effective options. Other `providerOptions`
   are not forwarded. OpenCode permissions are application policy set in
   OpenCode's own config (`opencode.json`), not a per-session parameter the HTTP API accepts, so configure

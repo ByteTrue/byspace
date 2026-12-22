@@ -101,13 +101,19 @@ func TestConfiguredOptionsRejectUnsupportedAdapterOptions(t *testing.T) {
 		provider string
 		options  map[string]any
 	}{
-		{"pi", map[string]any{"sessionDir": "/unused"}},
-		{"pi", map[string]any{"rpcTimeoutMs": 100}},
-		{"pi", map[string]any{"extensionTimeoutMs": 100}},
-		{"omp", map[string]any{"sessionDir": "/unused"}},
-		{"omp", map[string]any{"rpcTimeoutMs": 100}},
+		{"pi", map[string]any{"sessionDir": "  "}},
+		{"pi", map[string]any{"rpcTimeoutMs": 0}},
+		{"pi", map[string]any{"extensionTimeoutMs": -1}},
+		{"pi", map[string]any{"rpcTimeoutMs": 1.5}},
+		{"pi", map[string]any{"rpcTimeoutMs": "100"}},
+		{"omp", map[string]any{"sessionDir": 42}},
+		{"omp", map[string]any{"rpcTimeoutMs": 0}},
+		{"omp", map[string]any{"rpcTimeoutMs": true}},
 		{"omp", map[string]any{"smolModel": true}},
 		{"claude", map[string]any{"extraArgs": map[string]any{"resume": "other-session"}}},
+		{"claude", map[string]any{"extraArgs": map[string]any{"chrome": true}}},
+		{"claude", map[string]any{"extraArgs": []any{"--chrome"}}},
+		{"claude", map[string]any{"extraArgs": map[string]any{"permission-mode=bypassPermissions": ""}}},
 		{"codex", map[string]any{"service_tier": true}},
 		{"codex", map[string]any{"plan_mode": "true"}},
 	} {

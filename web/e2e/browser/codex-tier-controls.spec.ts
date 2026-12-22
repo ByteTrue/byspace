@@ -19,9 +19,18 @@ interface CodexPeer {
   command: string[];
 }
 
+async function codexModelCount(
+  connection: DaemonConnection,
+  cwd: string,
+): Promise<number | undefined> {
+  const snapshot = await connection.getProvidersSnapshot({ cwd });
+  return snapshot.entries.find((entry) => entry.provider === "codex")?.models?.length;
+}
+
 const test = base.extend<{}, { codexVersion: string; codexPeer: CodexPeer }>({
   codexVersion: ["0.156.0", { scope: "worker", option: true }],
   codexPeer: [
+    // oxlint-disable-next-line no-empty-pattern -- Playwright requires destructuring for fixture dependency discovery.
     async ({}, provide) => {
       const command = [process.execPath, path.resolve("e2e/fixtures/native-controls.mjs"), "codex"];
       for (const arg of command) {
@@ -122,12 +131,7 @@ for (const version of ["0.155.0", "0.156.0"]) {
           cwd: workspace.repoPath,
           providers: ["codex"],
         });
-        await expect
-          .poll(async () => {
-            const snapshot = await connection.getProvidersSnapshot({ cwd: workspace.repoPath });
-            return snapshot.entries.find((entry) => entry.provider === "codex")?.models?.length;
-          })
-          .toBe(3);
+        await expect.poll(() => codexModelCount(connection, workspace.repoPath)).toBe(3);
         await gotoWorkspace(page, workspace.workspaceId);
         await clickNewChat(page);
         await waitForDraftComposer(page);

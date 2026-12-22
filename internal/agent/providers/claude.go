@@ -118,7 +118,42 @@ func claudeResumeID(handle string) string {
 // only way the daemon's settings reach Claude, and a dropped flag is invisible at runtime — the
 // agent simply runs with Claude's defaults.
 func claudeLaunchArgs(cfg LaunchConfig) []string {
-	command, _ := configCommandArgv(cfg.ProviderConfig)
+	args, _ := buildClaudeLaunchArgs(cfg)
+	return args
+}
+
+func buildClaudeLaunchArgs(cfg LaunchConfig) ([]string, error) {
+	provider := cfg.Provider
+	if strings.TrimSpace(provider) == "" {
+		provider = "claude"
+	}
+	extraArgs, extraSettingsPath, hasExtraSettings, err := parseClaudeExtraArgs(provider, cfg.ProviderOptions["extraArgs"])
+	if err != nil {
+		return nil, err
+	}
+	var extraSettings map[string]any
+	if hasExtraSettings {
+		extraSettings, err = readClaudeExtraSettings(provider, extraSettingsPath, cfg.Cwd)
+		if err != nil {
+			return nil, err
+		}
+	}
+	for _, arg := range extraArgs {
+		switch normalizeClaudeExtraFlag(arg.name) {
+		case "model":
+			if cfg.Model != "" && cfg.Model != "default" {
+				return nil, fmt.Errorf("provider %q option extraArgs.model conflicts with the host-selected model", provider)
+			}
+		case "effort":
+			if claudeEffortArg(cfg.ThinkingOptionID) != "" {
+				return nil, fmt.Errorf("provider %q option extraArgs.effort conflicts with the host-selected thinking level", provider)
+			}
+		}
+	}
+	command, err := configCommandArgv(cfg.ProviderConfig)
+	if err != nil {
+		return nil, err
+	}
 	args := append([]string(nil), command[min(1, len(command)):]...)
 	args = append(args,
 		"-p",
@@ -159,6 +194,11 @@ func claudeLaunchArgs(cfg LaunchConfig) []string {
 	}
 	// Fast mode and independent Ultracode are CLI settings, not launch flags.
 	settings := map[string]any{}
+	if extraSettings != nil {
+		for key, value := range extraSettings {
+			settings[key] = value
+		}
+	}
 	// Per-agent provider options (config.options) reach the CLI two ways: tool rules and extra
 	// directories are launch flags, while `settings` and `sandbox` are nested objects the CLI consumes
 	// itself, so they merge into the same --settings JSON rather than being mapped field by field.
@@ -200,12 +240,13 @@ func claudeLaunchArgs(cfg LaunchConfig) []string {
 			settings["ultracode"] = true
 		}
 	}
+	args = append(args, claudeExtraArgv(extraArgs)...)
 	if len(settings) > 0 {
 		if encoded, err := json.Marshal(settings); err == nil {
 			args = append(args, "--settings", string(encoded))
 		}
 	}
-	return args
+	return args, nil
 }
 
 // optionStringList reads a string-array option, tolerating the JSON shapes a config file or a client
@@ -259,8 +300,14 @@ func StartClaudeSession(cfg LaunchConfig, cmdOverride string) (*ClaudeSession, e
 		bin = "claude"
 	}
 	cfg.Env = launchEnvironment(cfg)
-	args := claudeLaunchArgs(cfg)
-	command, _ := configCommandArgv(cfg.ProviderConfig)
+	args, err := buildClaudeLaunchArgs(cfg)
+	if err != nil {
+		return nil, err
+	}
+	command, err := configCommandArgv(cfg.ProviderConfig)
+	if err != nil {
+		return nil, err
+	}
 	version := probeClaudeCodeVersion(context.Background(), bin, command[min(1, len(command)):], cfg.Cwd, cfg.Env)
 	if claudeCodeVersionAtLeast(version, "2.1.284") {
 		options := make(map[string]any, len(cfg.ProviderOptions)+1)
@@ -269,7 +316,10 @@ func StartClaudeSession(cfg LaunchConfig, cmdOverride string) (*ClaudeSession, e
 		}
 		options["independentUltracode"] = true
 		cfg.ProviderOptions = options
-		args = claudeLaunchArgs(cfg)
+		args, err = buildClaudeLaunchArgs(cfg)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	proc, err := jsonl.Start(jsonl.LaunchConfig{
@@ -1867,9 +1917,13 @@ func (s *ClaudeSession) prepareClaudeConversationRewind(ctx context.Context, mes
 	} else {
 		launch.SessionHandle = ""
 	}
+	args, err := buildClaudeLaunchArgs(launch)
+	if err != nil {
+		return nil, err
+	}
 	proc, err := jsonl.Start(jsonl.LaunchConfig{
 		Command: command,
-		Args:    claudeLaunchArgs(launch),
+		Args:    args,
 		Cwd:     launch.Cwd,
 		Env: append(append([]string{}, launch.Env...),
 			"CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=true",

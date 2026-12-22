@@ -231,6 +231,8 @@ A fork that keeps Pi's `--mode rpc` API extends `pi` and replaces the command:
 Launching and resuming go through the configured command (`my-pi-fork --mode rpc --session <file>`).
 BySpace reads the fork's session list from the fork's own `settings.json` `sessionDir` (project-local
 `.pi/settings.json` first, then the global agent dir), falling back to the default sessions directory.
+`options.sessionDir` overrides that discovery for listing and import, and `options.rpcTimeoutMs` /
+`options.extensionTimeoutMs` apply the fork's RPC and extension-result timeouts.
 
 ## Disabling a provider
 

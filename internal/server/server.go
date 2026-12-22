@@ -3894,7 +3894,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	if err != nil {
 		return nil, err
 	}
-	if sessionPath != "" && spec.Protocol == "pi-rpc" && (rec.Provider == "pi" || rec.Provider == "") {
+	if sessionPath != "" && spec.Protocol == "pi-rpc" {
 		if restored, loadErr := pi.LoadTimelineFromJSONL(sessionPath); loadErr == nil && len(restored) > 0 {
 			sess.SeedTimeline(restored)
 		}

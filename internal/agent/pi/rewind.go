@@ -32,6 +32,8 @@ func (s *Session) RewindConversation(ctx context.Context, messageID string) erro
 
 	requestID := fmt.Sprintf("rewind_%d", time.Now().UnixNano())
 	resultCh := s.awaitCommandResult(requestID)
+	timer := time.NewTimer(s.extensionTimeoutDuration())
+	defer timer.Stop()
 
 	payload, err := json.Marshal(map[string]string{"targetId": target, "requestId": requestID})
 	if err != nil {
@@ -52,6 +54,9 @@ func (s *Session) RewindConversation(ctx context.Context, messageID string) erro
 			return fmt.Errorf("%s", result.err)
 		}
 		return nil
+	case <-timer.C:
+		s.dropCommandWaiter(requestID)
+		return fmt.Errorf("Pi extension result timed out for request %s", requestID)
 	case <-ctx.Done():
 		s.dropCommandWaiter(requestID)
 		return ctx.Err()

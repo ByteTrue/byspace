@@ -102,7 +102,7 @@ func TestListOMPSessionsReadsNativeFilesWithoutChangingThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || got[0].ProviderHandleID != "session-1" || got[0].Title != "Persisted title" || got[0].MessageCount != 3 || got[0].FirstPromptPreview == nil || *got[0].FirstPromptPreview != "first task" || got[0].LastPromptPreview == nil || *got[0].LastPromptPreview != "follow up" || got[0].LastActivityAt != "2025-02-03T04:05:03Z" {
+	if len(got) != 1 || got[0].ProviderHandleID != path || got[0].SessionID != "session-1" || got[0].Title != "Persisted title" || got[0].MessageCount != 3 || got[0].FirstPromptPreview == nil || *got[0].FirstPromptPreview != "first task" || got[0].LastPromptPreview == nil || *got[0].LastPromptPreview != "follow up" || got[0].LastActivityAt != "2025-02-03T04:05:03Z" {
 		t.Fatalf("sessions=%+v", got)
 	}
 	after, err := os.ReadFile(path)
@@ -124,7 +124,7 @@ func TestListOMPProviderSessionsUsesOMPHomeWithoutStartingOMP(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := ListOMPProviderSessions(LaunchConfig{Env: []string{"OMP_HOME=" + root}}, "/repo", 10)
-	if err != nil || len(got) != 1 || got[0].ProviderHandleID != "native-1" {
+	if err != nil || len(got) != 1 || got[0].ProviderHandleID != path || got[0].SessionID != "native-1" {
 		t.Fatalf("sessions=%+v err=%v", got, err)
 	}
 }
