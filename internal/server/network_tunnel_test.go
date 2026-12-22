@@ -360,11 +360,17 @@ func TestTunnelExposureLifecycleAndAuthorization(t *testing.T) {
 	sendSessionFrame(t, ctx, ws, map[string]any{"type": "tunnel.providers.list.request", "requestId": "req-providers"})
 	providers := readUntilSessionType(t, ctx, ws, "tunnel.providers.list.response", "")
 	list := providers["providers"].([]any)
-	if len(list) != 1 || list[0].(map[string]any)["id"] != "fake-cloudflared" {
-		t.Fatalf("providers response = %+v", providers)
+	var fake map[string]any
+	for _, entry := range list {
+		if item, ok := entry.(map[string]any); ok && item["id"] == "fake-cloudflared" {
+			fake = item
+		}
 	}
-	if list[0].(map[string]any)["availability"].(map[string]any)["status"] != "available" {
-		t.Fatalf("providers availability = %+v", list[0])
+	if fake == nil {
+		t.Fatalf("providers response missing fake provider = %+v", providers)
+	}
+	if fake["availability"].(map[string]any)["status"] != "available" {
+		t.Fatalf("providers availability = %+v", fake)
 	}
 
 	sendSessionFrame(t, ctx, ws, map[string]any{

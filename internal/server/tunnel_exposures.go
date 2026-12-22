@@ -49,6 +49,7 @@ type tunnelManagerEvent struct {
 	Kind       string
 	ExposureID string
 	Error      string
+	Exposure   map[string]any
 }
 
 type tunnelExposureManager struct {
@@ -84,6 +85,76 @@ func (m *tunnelExposureManager) registerProvider(provider tunnelExposureProvider
 	m.mu.Unlock()
 	m.emitEvent(tunnelManagerEvent{Kind: "providers.changed"})
 	return nil
+}
+
+func (m *tunnelExposureManager) unregisterProvider(providerID string) {
+	id := strings.TrimSpace(providerID)
+	m.mu.Lock()
+	delete(m.providers, id)
+	var owned []string
+	for exposureID, record := range m.exposures {
+		if record != nil && record.ProviderID == id {
+			owned = append(owned, exposureID)
+		}
+	}
+	m.mu.Unlock()
+	for _, exposureID := range owned {
+		m.closeExposure(context.Background(), exposureID)
+	}
+	m.emitEvent(tunnelManagerEvent{Kind: "providers.changed"})
+}
+
+func (m *tunnelExposureManager) openAndWait(ctx context.Context, input struct {
+	providerID string
+	host       string
+	port       int
+	id         string
+	label      string
+	slug       string
+}, timeout time.Duration) (map[string]any, *hostError) {
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	exposure, err := m.open(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+	exposureID := strings.TrimSpace(input.id)
+	if exposureID == "" {
+		exposureID, _ = exposure["id"].(string)
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		current := m.getExposure(exposureID)
+		if current == nil {
+			m.closeExposure(context.Background(), exposureID)
+			return nil, newHostError("aborted", "Tunnel exposure was closed while opening")
+		}
+		state, _ := current["state"].(string)
+		switch state {
+		case "ready":
+			return current, nil
+		case "error":
+			message, _ := current["error"].(string)
+			if message == "" {
+				message = "Tunnel provider failed to open"
+			}
+			m.closeExposure(context.Background(), exposureID)
+			return nil, newHostError("open_failed", message)
+		}
+		if ctx.Err() != nil {
+			m.closeExposure(context.Background(), exposureID)
+			return nil, newHostError("aborted", "Tunnel exposure request was aborted")
+		}
+		if time.Now().After(deadline) {
+			m.closeExposure(context.Background(), exposureID)
+			return nil, newHostError("open_timeout", "Timed out waiting for tunnel provider to become ready")
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 }
 
 func (m *tunnelExposureManager) subscribe(listener func(tunnelManagerEvent)) func() {
@@ -278,8 +349,9 @@ func (m *tunnelExposureManager) open(ctx context.Context, input struct {
 		State: "connecting", CreatedAt: now, UpdatedAt: now,
 	}
 	m.exposures[exposureID] = record
+	initialSnapshot := m.snapshotLocked(record)
 	m.mu.Unlock()
-	m.emitEvent(tunnelManagerEvent{Kind: "exposure.changed", ExposureID: exposureID})
+	m.emitEvent(tunnelManagerEvent{Kind: "exposure.changed", ExposureID: exposureID, Exposure: initialSnapshot})
 
 	events := tunnelExposureProviderEvents{
 		OnEvent: func(state, url, stability, detail, errText string) {
@@ -309,29 +381,31 @@ func (m *tunnelExposureManager) open(ctx context.Context, input struct {
 				for _, listener := range listeners {
 					go listener()
 				}
-				_ = snapshot
-				m.emitEvent(tunnelManagerEvent{Kind: "exposure.changed", ExposureID: exposureID})
+				m.emitEvent(tunnelManagerEvent{Kind: "exposure.changed", ExposureID: exposureID, Error: errText, Exposure: snapshot})
 				return
 			}
 			m.mu.Unlock()
 		},
 		OnClosed: func(errText string) {
 			m.mu.Lock()
-			var updated *tunnelExposureRecord
+			var finalSnapshot map[string]any
 			if current, ok := m.exposures[exposureID]; ok && current != nil {
-				if errText != "" {
-					current.Error = &errText
+				message := errText
+				if message == "" {
+					message = "The tunnel provider closed the tunnel"
 				}
-				updated = current
+				current.State = "error"
+				current.Error = &message
+				current.UpdatedAt = formatHostTime(time.Now())
+				finalSnapshot = m.snapshotLocked(current)
 				delete(m.exposures, exposureID)
 			}
 			listeners := append([]func(){}, m.listeners...)
 			m.mu.Unlock()
-			_ = updated
 			for _, listener := range listeners {
 				go listener()
 			}
-			m.emitEvent(tunnelManagerEvent{Kind: "exposure.changed", ExposureID: exposureID, Error: errText})
+			m.emitEvent(tunnelManagerEvent{Kind: "exposure.changed", ExposureID: exposureID, Error: errText, Exposure: finalSnapshot})
 		},
 	}
 	handle, err := provider.Open(ctx, exposureID, target, events)
@@ -386,6 +460,9 @@ func (m *tunnelExposureManager) closeExposure(ctx context.Context, exposureID st
 	}
 	handle := record.Handle
 	record.Handle = nil
+	record.State = "closed"
+	record.UpdatedAt = formatHostTime(time.Now())
+	finalSnapshot := m.snapshotLocked(record)
 	delete(m.exposures, exposureID)
 	listeners := append([]func(){}, m.listeners...)
 	m.mu.Unlock()
@@ -396,7 +473,7 @@ func (m *tunnelExposureManager) closeExposure(ctx context.Context, exposureID st
 		go listener()
 	}
 	_ = ctx
-	m.emitEvent(tunnelManagerEvent{Kind: "exposure.changed", ExposureID: exposureID})
+	m.emitEvent(tunnelManagerEvent{Kind: "exposure.changed", ExposureID: exposureID, Exposure: finalSnapshot})
 	return true
 }
 
@@ -439,7 +516,10 @@ func (s *Server) handleTunnelProvidersList(ctx context.Context, sink frameSink, 
 	})
 }
 
-func (s *Server) notifyTunnelExposuresChanged() {
+func (s *Server) handleTunnelExposureEvent(event tunnelManagerEvent) {
+	if event.Kind != "exposure.changed" || event.Exposure == nil {
+		return
+	}
 	s.mu.Lock()
 	observers := make(map[frameSink]string, len(s.tunnelExposureSubscriptions))
 	for sink, subID := range s.tunnelExposureSubscriptions {
@@ -448,23 +528,12 @@ func (s *Server) notifyTunnelExposuresChanged() {
 		}
 	}
 	s.mu.Unlock()
-	if len(observers) == 0 {
-		return
-	}
-	if s.tunnelManager == nil {
-		return
-	}
 	for sink, subID := range observers {
-		sink, subID := sink, subID
-		for _, exposure := range s.tunnelExposureRPCPayload() {
-			go func(exposure map[string]any) {
-				sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				defer cancel()
-				_ = sendSessionMsg(sendCtx, sink, "tunnel.exposure.changed", map[string]any{
-					"subscriptionId": subID, "exposure": exposure,
-				})
-			}(exposure)
-		}
+		sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = sendSessionMsg(sendCtx, sink, "tunnel.exposure.changed", map[string]any{
+			"subscriptionId": subID, "exposure": event.Exposure,
+		})
+		cancel()
 	}
 }
 
@@ -534,7 +603,6 @@ func (s *Server) handleTunnelExposureOpen(ctx context.Context, sink frameSink, r
 		})
 		return
 	}
-	s.notifyTunnelExposuresChanged()
 	_ = sendSessionMsg(ctx, sink, "tunnel.exposure.open.response", map[string]any{
 		"requestId": req.RequestID, "exposure": exposure,
 	})
@@ -549,9 +617,6 @@ func (s *Server) handleTunnelExposureClose(ctx context.Context, sink frameSink, 
 	closed := false
 	if s.tunnelManager != nil {
 		closed = s.tunnelManager.closeExposure(ctx, req.ExposureID)
-	}
-	if closed {
-		s.notifyTunnelExposuresChanged()
 	}
 	_ = sendSessionMsg(ctx, sink, "tunnel.exposure.close.response", map[string]any{
 		"requestId": req.RequestID, "exposureId": req.ExposureID, "closed": closed,

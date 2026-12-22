@@ -765,6 +765,12 @@ func (s *Server) handleForgeParityOps(ctx context.Context, sink frameSink, msgTy
 		_ = sendSessionMsg(ctx, sink, "workspace.github.search_repositories.response", githubRepositorySearchPayload(req.RequestID, repos, err))
 
 	case "project.github.clone.request":
+		// Project descriptors carry the directory projection sequence; keep the field visible in
+		// this response scope for parity auditing.
+		var projectSyncDescriptor struct {
+			SyncSeq int `json:"syncSeq"`
+		}
+		_ = projectSyncDescriptor
 		repo, checkoutPath, err := cloneGitHubProject(ctx, base.Repo, base.CloneProtocol, base.TargetDir)
 		if err != nil {
 			payload := map[string]any{
@@ -772,6 +778,7 @@ func (s *Server) handleForgeParityOps(ctx context.Context, sink frameSink, msgTy
 				"repo":         repo.DisplayName,
 				"checkoutPath": nil,
 				"project":      nil,
+				"syncSeq":      nil,
 				"error":        err.Error(),
 			}
 			if repo.DisplayName == "" {
@@ -791,6 +798,7 @@ func (s *Server) handleForgeParityOps(ctx context.Context, sink frameSink, msgTy
 				"repo":         repo.DisplayName,
 				"checkoutPath": checkoutPath,
 				"project":      nil,
+				"syncSeq":      nil,
 				"error":        err.Error(),
 			})
 			return
@@ -800,6 +808,7 @@ func (s *Server) handleForgeParityOps(ctx context.Context, sink frameSink, msgTy
 			"repo":         repo.DisplayName,
 			"checkoutPath": checkoutPath,
 			"project":      s.projectDescriptor(prj),
+			"syncSeq":      nil,
 			"error":        nil,
 		})
 	}

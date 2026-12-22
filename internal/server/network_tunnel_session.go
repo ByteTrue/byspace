@@ -33,10 +33,11 @@ type networkTunnelStream struct {
 	remoteHalfSent   bool
 	clientHalfClosed bool
 
-	creditWake chan struct{}
-	inboundCh  chan []byte
-	done       chan struct{}
-	cancel     context.CancelFunc
+	creditWake  chan struct{}
+	inboundCh   chan []byte
+	pendingRecv int64
+	done        chan struct{}
+	cancel      context.CancelFunc
 }
 
 type networkTunnelSession struct {
@@ -573,6 +574,13 @@ func (s *networkTunnelSession) tcpWriteLoop(stream *networkTunnelStream) {
 					return
 				}
 			}
+			s.mu.Lock()
+			if stream.pendingRecv >= int64(len(chunk)) {
+				stream.pendingRecv -= int64(len(chunk))
+			} else {
+				stream.pendingRecv = 0
+			}
+			s.mu.Unlock()
 			s.creditInboundConsumed(stream, int64(len(chunk)))
 		}
 	}
@@ -652,6 +660,7 @@ func (s *networkTunnelSession) handleInboundData(streamID uint32, data []byte) {
 	}
 	stream.recvWindow -= length
 	s.connRecvWindow -= length
+	stream.pendingRecv += length
 	inboundCh := stream.inboundCh
 	done := stream.done
 	s.mu.Unlock()
@@ -659,7 +668,17 @@ func (s *networkTunnelSession) handleInboundData(streamID uint32, data []byte) {
 	select {
 	case inboundCh <- chunk:
 	case <-done:
+		s.mu.Lock()
+		stream.pendingRecv -= length
+		s.connRecvWindow += length
+		s.mu.Unlock()
 	case <-s.ctx.Done():
+	default:
+		s.mu.Lock()
+		stream.pendingRecv -= length
+		s.connRecvWindow += length
+		s.mu.Unlock()
+		s.sendCloseFrame(streamID, tunnelCloseFlowControlError, fmt.Sprintf("Stream %d inbound queue full", streamID))
 	}
 }
 
@@ -742,6 +761,10 @@ func (s *networkTunnelSession) cleanupStreamLocked(stream *networkTunnelStream) 
 		return
 	}
 	stream.state = "closed"
+	if stream.pendingRecv > 0 {
+		s.connRecvWindow += stream.pendingRecv
+		stream.pendingRecv = 0
+	}
 	delete(s.streams, stream.id)
 	if stream.done != nil {
 		select {

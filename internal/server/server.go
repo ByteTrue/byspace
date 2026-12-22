@@ -658,7 +658,9 @@ func New(opts Options) (*Server, error) {
 	srv.access.onAccountsChange = srv.notifyAccessAccountsChanged
 	srv.networkTunnel = newNetworkTunnelService(networkTunnelServiceOptions{})
 	srv.tunnelManager = newTunnelExposureManager()
-	srv.tunnelManager.addListener(srv.notifyTunnelExposuresChanged)
+	_ = srv.tunnelManager.registerProvider(newCloudflaredTunnelProvider())
+	_ = srv.tunnelManager.registerProvider(newTailscaleFunnelProvider())
+	srv.tunnelManager.subscribe(srv.handleTunnelExposureEvent)
 	srv.connectedHosts = newConnectedHosts(homeDir, srv)
 	srv.connectedHosts.onChanged = srv.notifyHostsChanged
 	srv.connectedHosts.startAll()

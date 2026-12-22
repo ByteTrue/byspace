@@ -1,0 +1,466 @@
+package server
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const tunnelProbeTimeout = 5 * time.Second
+
+type cloudflaredTunnelProvider struct{}
+
+func newCloudflaredTunnelProvider() tunnelExposureProvider { return &cloudflaredTunnelProvider{} }
+
+func (p *cloudflaredTunnelProvider) ID() string          { return "cloudflared" }
+func (p *cloudflaredTunnelProvider) PluginID() string    { return "builtin" }
+func (p *cloudflaredTunnelProvider) Label() string       { return "Cloudflare Tunnel" }
+func (p *cloudflaredTunnelProvider) Description() string { return "Free quick tunnel from Cloudflare" }
+func (p *cloudflaredTunnelProvider) DocsURL() string {
+	return "https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/"
+}
+
+func cloudflaredBinary() string {
+	if value := strings.TrimSpace(os.Getenv("BYSPACE_CLOUDFLARED_PATH")); value != "" {
+		return value
+	}
+	return "cloudflared"
+}
+
+func (p *cloudflaredTunnelProvider) Status(ctx context.Context) map[string]any {
+	binary := cloudflaredBinary()
+	probeCtx, cancel := context.WithTimeout(ctx, tunnelProbeTimeout)
+	defer cancel()
+	output, err := exec.CommandContext(probeCtx, binary, "--version").CombinedOutput()
+	if err != nil {
+		var execErr *exec.Error
+		if errors.As(err, &execErr) || errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+			return map[string]any{
+				"status":     "unavailable",
+				"reason":     fmt.Sprintf("%s is not installed or not on PATH.", binary),
+				"installUrl": "https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/",
+				"fixHint":    "Install cloudflared and make sure it is on PATH, or set BYSPACE_CLOUDFLARED_PATH.",
+			}
+		}
+		return map[string]any{
+			"status":  "unavailable",
+			"reason":  strings.TrimSpace(string(output)),
+			"fixHint": "Run `" + binary + " --version` in a terminal to check the installation.",
+		}
+	}
+	line := strings.TrimSpace(strings.Split(strings.TrimSpace(string(output)), "\n")[0])
+	detail := "cloudflared (quick tunnel)"
+	if line != "" {
+		detail = line + " (quick tunnel)"
+	}
+	return map[string]any{"status": "available", "detail": detail}
+}
+
+var cloudflaredURLPattern = regexp.MustCompile(`(?i)https://[a-z0-9-]+\.trycloudflare\.com`)
+
+func formatTunnelTargetURL(host string, port int) string {
+	host = strings.TrimSpace(host)
+	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+		host = "[" + host + "]"
+	}
+	return fmt.Sprintf("http://%s:%d", host, port)
+}
+
+func (p *cloudflaredTunnelProvider) Open(ctx context.Context, _ string, target map[string]any, events tunnelExposureProviderEvents) (tunnelExposureHandle, error) {
+	host, _ := target["host"].(string)
+	port := anyInt(target["port"])
+	if events.OnEvent != nil {
+		events.OnEvent("connecting", "", "", "Starting cloudflared...", "")
+	}
+	binary := cloudflaredBinary()
+	cmd := exec.Command(binary, "tunnel", "--no-autoupdate", "--url", formatTunnelTargetURL(host, port))
+	reader, writer := io.Pipe()
+	cmd.Stdout = writer
+	cmd.Stderr = writer
+	if err := cmd.Start(); err != nil {
+		_ = writer.Close()
+		_ = reader.Close()
+		return nil, fmt.Errorf("could not start cloudflared: %w", err)
+	}
+	var handle *tunnelCLIProcessHandle
+	handle = &tunnelCLIProcessHandle{
+		cmd: cmd, writer: writer, events: events, context: ctx,
+		onLine: func(line string) bool {
+			match := cloudflaredURLPattern.FindString(line)
+			if match == "" || strings.EqualFold(hostOfURL(match), "api.trycloudflare.com") {
+				return false
+			}
+			handle.reportReady(match, "ephemeral", "")
+			return true
+		},
+		ready: false,
+	}
+	go handle.runScanner(reader)
+	return handle, nil
+}
+
+func hostOfURL(raw string) string {
+	trimmed := strings.TrimPrefix(strings.TrimPrefix(raw, "https://"), "http://")
+	if idx := strings.IndexAny(trimmed, "/:"); idx >= 0 {
+		trimmed = trimmed[:idx]
+	}
+	return trimmed
+}
+
+type tunnelCLIProcessHandle struct {
+	cmd     *exec.Cmd
+	writer  *io.PipeWriter
+	events  tunnelExposureProviderEvents
+	context context.Context
+	onLine  func(string) bool
+	ready   bool
+	mu      sync.Mutex
+	closed  bool
+	done    chan struct{}
+}
+
+func (h *tunnelCLIProcessHandle) reportReady(url, stability, detail string) {
+	h.mu.Lock()
+	if h.ready || h.closed {
+		h.mu.Unlock()
+		return
+	}
+	h.ready = true
+	h.mu.Unlock()
+	if h.events.OnEvent != nil {
+		h.events.OnEvent("ready", url, stability, detail, "")
+	}
+}
+
+func (h *tunnelCLIProcessHandle) runScanner(reader io.Reader) {
+	waitCh := make(chan error, 1)
+	go func() {
+		waitErr := h.cmd.Wait()
+		_ = h.writer.Close()
+		waitCh <- waitErr
+	}()
+	scanner := bufio.NewScanner(reader)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for scanner.Scan() {
+		h.mu.Lock()
+		closed := h.closed
+		h.mu.Unlock()
+		if closed {
+			continue
+		}
+		if h.onLine != nil && h.onLine(scanner.Text()) {
+			continue
+		}
+	}
+	waitErr := <-waitCh
+	h.mu.Lock()
+	closed := h.closed
+	ready := h.ready
+	h.mu.Unlock()
+	if closed {
+		if h.events.OnClosed != nil {
+			h.events.OnClosed("")
+		}
+		return
+	}
+	message := ""
+	if waitErr != nil {
+		message = waitErr.Error()
+	}
+	if !ready {
+		if message == "" {
+			message = "Tunnel process exited before reporting a URL"
+		}
+		if h.events.OnClosed != nil {
+			h.events.OnClosed(message)
+		}
+		return
+	}
+	if message == "" {
+		message = "Tunnel process exited"
+	}
+	if h.events.OnClosed != nil {
+		h.events.OnClosed(message)
+	}
+}
+
+func (h *tunnelCLIProcessHandle) Close() error {
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return nil
+	}
+	h.closed = true
+	h.mu.Unlock()
+	if h.cmd != nil && h.cmd.Process != nil {
+		terminateProcess(h.cmd.Process)
+		go func() {
+			time.Sleep(2 * time.Second)
+			if h.cmd != nil && h.cmd.Process != nil {
+				_ = h.cmd.Process.Kill()
+			}
+		}()
+	}
+	if h.writer != nil {
+		_ = h.writer.Close()
+	}
+	return nil
+}
+
+// Tailscale Funnel
+
+type tailscaleFunnelProvider struct{}
+
+func newTailscaleFunnelProvider() tunnelExposureProvider { return &tailscaleFunnelProvider{} }
+
+func (p *tailscaleFunnelProvider) ID() string          { return "tailscale-funnel" }
+func (p *tailscaleFunnelProvider) PluginID() string    { return "builtin" }
+func (p *tailscaleFunnelProvider) Label() string       { return "Tailscale Funnel" }
+func (p *tailscaleFunnelProvider) Description() string { return "Public HTTPS URL on your tailnet" }
+func (p *tailscaleFunnelProvider) DocsURL() string     { return "https://tailscale.com/kb/1223/funnel" }
+
+func tailscaleBinary() string {
+	if value := strings.TrimSpace(os.Getenv("BYSPACE_TAILSCALE_PATH")); value != "" {
+		return value
+	}
+	return "tailscale"
+}
+
+type tailscaleStatusPayload struct {
+	BackendState string `json:"BackendState"`
+	Self         struct {
+		DNSName      string         `json:"DNSName"`
+		Capabilities any            `json:"Capabilities"`
+		CapMap       map[string]any `json:"CapMap"`
+	} `json:"Self"`
+}
+
+func tailscaleHasFunnelCapability(status tailscaleStatusPayload) bool {
+	switch caps := status.Self.Capabilities.(type) {
+	case []any:
+		for _, capValue := range caps {
+			if text, ok := capValue.(string); ok && strings.Contains(strings.ToLower(text), "funnel") {
+				return true
+			}
+		}
+	case []string:
+		for _, text := range caps {
+			if strings.Contains(strings.ToLower(text), "funnel") {
+				return true
+			}
+		}
+	}
+	for key, value := range status.Self.CapMap {
+		if strings.Contains(strings.ToLower(key), "funnel") && value != nil && value != false {
+			return true
+		}
+	}
+	return false
+}
+
+func probeTailscaleFunnel(ctx context.Context, binary string) (map[string]any, string, error) {
+	probeCtx, cancel := context.WithTimeout(ctx, tunnelProbeTimeout)
+	defer cancel()
+	output, err := exec.CommandContext(probeCtx, binary, "status", "--json").CombinedOutput()
+	if err != nil {
+		var execErr *exec.Error
+		if errors.As(err, &execErr) || errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+			return map[string]any{
+				"status":     "unavailable",
+				"reason":     fmt.Sprintf("%s is not installed or not on PATH.", binary),
+				"installUrl": "https://tailscale.com/download",
+				"fixHint":    "Install Tailscale and sign in, or set BYSPACE_TAILSCALE_PATH.",
+			}, "", err
+		}
+		return map[string]any{
+			"status":  "unavailable",
+			"reason":  "Tailscale is not running on this host.",
+			"fixHint": "Run `tailscale up` and sign in to your tailnet.",
+		}, "", err
+	}
+	var status tailscaleStatusPayload
+	if err := json.Unmarshal(output, &status); err != nil {
+		return map[string]any{
+			"status": "unavailable", "reason": "Could not read Tailscale status.",
+			"fixHint": "Run `tailscale status --json` in a terminal to check Tailscale.",
+		}, "", err
+	}
+	switch {
+	case !strings.EqualFold(status.BackendState, "Running"):
+		return map[string]any{
+			"status":  "unavailable",
+			"reason":  "Tailscale is not connected on this host.",
+			"fixHint": "Sign in to Tailscale and make sure the tailnet is running.",
+		}, "", fmt.Errorf("Tailscale is not running")
+	case strings.TrimSpace(status.Self.DNSName) == "":
+		return map[string]any{
+			"status":  "unavailable",
+			"reason":  "Tailscale MagicDNS is not enabled for this host.",
+			"fixHint": "Enable MagicDNS in the Tailscale admin console.",
+		}, "", fmt.Errorf("Tailscale MagicDNS is unavailable")
+	case !tailscaleHasFunnelCapability(status):
+		return map[string]any{
+			"status": "unavailable", "reason": "Tailscale Funnel is not enabled for this host.",
+			"installUrl": "https://tailscale.com/kb/1223/funnel",
+			"fixHint":    "Enable Funnel in the Tailscale admin console and run `tailscale funnel` once.",
+		}, "", fmt.Errorf("Tailscale Funnel is not enabled")
+	}
+	dnsName := strings.TrimSuffix(strings.TrimSpace(status.Self.DNSName), ".")
+	return map[string]any{"status": "available", "detail": dnsName}, dnsName, nil
+}
+
+func (p *tailscaleFunnelProvider) Status(ctx context.Context) map[string]any {
+	status, _, _ := probeTailscaleFunnel(ctx, tailscaleBinary())
+	return status
+}
+
+var tailscaleFunnelPorts = []int{443, 8443, 10000}
+var tailscalePortMu sync.Mutex
+var tailscaleReservedPorts = map[int]string{}
+
+func occupiedTailscaleFunnelPorts(ctx context.Context, binary string) (map[int]bool, error) {
+	probeCtx, cancel := context.WithTimeout(ctx, tunnelProbeTimeout)
+	defer cancel()
+	output, err := exec.CommandContext(probeCtx, binary, "funnel", "status", "--json").CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("could not inspect Tailscale Funnel status: %w", err)
+	}
+	var payload struct {
+		TCP         map[string]any  `json:"TCP"`
+		Web         map[string]any  `json:"Web"`
+		AllowFunnel map[string]bool `json:"AllowFunnel"`
+	}
+	if err := json.Unmarshal(output, &payload); err != nil {
+		return nil, fmt.Errorf("could not parse Tailscale Funnel status: %w", err)
+	}
+	occupied := map[int]bool{}
+	for _, group := range []map[string]any{payload.TCP, payload.Web} {
+		for key := range group {
+			collectPortKey(key, occupied)
+		}
+	}
+	for key, enabled := range payload.AllowFunnel {
+		if enabled {
+			collectPortKey(key, occupied)
+		}
+	}
+	return occupied, nil
+}
+
+var tailscalePortKeyPattern = regexp.MustCompile(`(?::|^)(\d+)$`)
+
+func collectPortKey(key string, occupied map[int]bool) {
+	match := tailscalePortKeyPattern.FindStringSubmatch(strings.TrimSpace(key))
+	if len(match) != 2 {
+		return
+	}
+	port, err := strconv.Atoi(match[1])
+	if err == nil && port > 0 {
+		occupied[port] = true
+	}
+}
+
+func allocateTailscaleFunnelPort(occupied map[int]bool, exposureID string) (int, error) {
+	tailscalePortMu.Lock()
+	defer tailscalePortMu.Unlock()
+	for _, port := range tailscaleFunnelPorts {
+		if occupied[port] {
+			continue
+		}
+		if _, reserved := tailscaleReservedPorts[port]; reserved {
+			continue
+		}
+		tailscaleReservedPorts[port] = exposureID
+		return port, nil
+	}
+	return 0, fmt.Errorf("All Tailscale Funnel ports (443, 8443, and 10000) are already in use.")
+}
+
+func releaseTailscaleFunnelPort(port int, exposureID string) {
+	tailscalePortMu.Lock()
+	if tailscaleReservedPorts[port] == exposureID {
+		delete(tailscaleReservedPorts, port)
+	}
+	tailscalePortMu.Unlock()
+}
+
+func (p *tailscaleFunnelProvider) Open(ctx context.Context, exposureID string, target map[string]any, events tunnelExposureProviderEvents) (tunnelExposureHandle, error) {
+	binary := tailscaleBinary()
+	status, dnsName, err := probeTailscaleFunnel(ctx, binary)
+	if err != nil {
+		reason, _ := status["reason"].(string)
+		if reason == "" {
+			reason = err.Error()
+		}
+		if events.OnEvent != nil {
+			events.OnEvent("error", "", "", "", reason)
+		}
+		return nil, errors.New(reason)
+	}
+	statusMap, _ := status["detail"].(string)
+	if statusMap != "" {
+		dnsName = statusMap
+	}
+	occupied, err := occupiedTailscaleFunnelPorts(ctx, binary)
+	if err != nil {
+		if events.OnEvent != nil {
+			events.OnEvent("error", "", "", "", err.Error())
+		}
+		return nil, err
+	}
+	port, err := allocateTailscaleFunnelPort(occupied, exposureID)
+	if err != nil {
+		if events.OnEvent != nil {
+			events.OnEvent("error", "", "", "", err.Error())
+		}
+		return nil, err
+	}
+	host, _ := target["host"].(string)
+	portTarget := anyInt(target["port"])
+	if events.OnEvent != nil {
+		events.OnEvent("connecting", "", "", "Starting Tailscale Funnel...", "")
+	}
+	cmd := exec.Command(binary, "funnel", fmt.Sprintf("--https=%d", port), formatTunnelTargetURL(host, portTarget))
+	reader, writer := io.Pipe()
+	cmd.Stdout = writer
+	cmd.Stderr = writer
+	if err := cmd.Start(); err != nil {
+		releaseTailscaleFunnelPort(port, exposureID)
+		_ = writer.Close()
+		_ = reader.Close()
+		return nil, fmt.Errorf("could not start Tailscale Funnel: %w", err)
+	}
+	url := "https://" + dnsName
+	if port != 443 {
+		url = fmt.Sprintf("%s:%d", url, port)
+	}
+	var handle *tunnelCLIProcessHandle
+	handle = &tunnelCLIProcessHandle{
+		cmd: cmd, writer: writer, events: events, context: ctx,
+		onLine: func(line string) bool {
+			if !strings.Contains(strings.ToLower(line), "available on the internet") {
+				return false
+			}
+			handle.reportReady(url, "stable", "")
+			return true
+		},
+	}
+	go func() {
+		handle.runScanner(reader)
+		releaseTailscaleFunnelPort(port, exposureID)
+	}()
+	return handle, nil
+}
+
+var _ = net.JoinHostPort
