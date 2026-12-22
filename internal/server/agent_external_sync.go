@@ -222,6 +222,7 @@ func (s *Server) detachAndCloseRuntime(agentID string, mp *managedPi) error {
 		s.mu.Unlock()
 		return fmt.Errorf("close previous runtime: %w", err)
 	}
+	s.revokeAgentMCPTokenQuietly(agentID)
 	return nil
 }
 
@@ -233,7 +234,8 @@ func (s *Server) discardReplacementRuntime(agentID string, mp *managedPi) error 
 		return nil
 	}
 	s.mu.Lock()
-	if s.agents[agentID] == mp {
+	wasRegistered := s.agents[agentID] == mp
+	if wasRegistered {
 		delete(s.agents, agentID)
 	}
 	s.mu.Unlock()
@@ -245,6 +247,9 @@ func (s *Server) discardReplacementRuntime(agentID string, mp *managedPi) error 
 		}
 		s.mu.Unlock()
 		return fmt.Errorf("close replacement runtime: %w", err)
+	}
+	if wasRegistered {
+		s.revokeAgentMCPTokenQuietly(agentID)
 	}
 	return nil
 }

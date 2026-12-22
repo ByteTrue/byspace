@@ -23,6 +23,8 @@ var bearerFreeRoutes = map[string]bool{
 	"/health":             true,
 	"/api/health":         true,
 	"/api/files/download": true,
+	// Self-authenticating: per-agent capability tokens, local IPC, or the daemon password.
+	"/_internal/mcp/agents": true,
 }
 
 // ShouldBypassBearerAuth reports whether a request skips password auth.

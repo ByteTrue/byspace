@@ -402,6 +402,7 @@ func (s *Server) handleDeleteAgent(ctx context.Context, sink frameSink, raw json
 		_ = mp.closeSession()
 	}
 	_ = s.store.DeleteAgent(req.AgentID)
+	s.revokeAgentMCPTokenQuietly(req.AgentID)
 
 	_ = s.sendSessionMsg(ctx, sink, "agent_deleted", map[string]any{
 		"agentId":   req.AgentID,
@@ -452,6 +453,7 @@ func (s *Server) archiveAgentByID(ctx context.Context, agentID, requestID string
 		}
 		_ = mp.closeSession()
 	}
+	s.revokeAgentMCPTokenQuietly(agentID)
 	if rec, _ := s.store.GetAgent(agentID); rec != nil {
 		// BuildArchivedAgentRecord normalizes the status and clears attention; writing the fields
 		// by hand is what left an archived agent with a permanent unread dot.

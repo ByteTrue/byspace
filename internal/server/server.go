@@ -442,6 +442,9 @@ type Server struct {
 	mcpAccessSubscriptions      map[frameSink]mcpWSSubscription
 	agentCredentialMu           sync.Mutex
 	agentCredentials            *agentCredentialStore
+	agentMCPMu                  sync.Mutex
+	agentMCPTokens              *agentMCPTokenStore
+	agentMCPLaunching           map[string]bool
 	// relayAuthPending_ marks relay connections that have not yet proven a password inside the
 	// encrypted channel. They hold nothing until they do (see authz.go).
 	relayAuthPending_ map[frameSink]bool
@@ -657,6 +660,8 @@ func New(opts Options) (*Server, error) {
 		pendingChallenges:           make(map[frameSink]*pendingHelloChallenge),
 		mcpStatusSubscriptions:      make(map[frameSink]mcpWSSubscription),
 		mcpAccessSubscriptions:      make(map[frameSink]mcpWSSubscription),
+		agentMCPTokens:              newAgentMCPTokenStore(homeDir),
+		agentMCPLaunching:           make(map[string]bool),
 		hostsSubscriptions:          make(map[frameSink]string),
 		hostLinkChannels:            make(map[string]*hostLinkChannel),
 		tunnelSessions:              make(map[frameSink]*networkTunnelSession),
@@ -742,6 +747,15 @@ func (s *Server) Store() *store.Store  { return s.store }
 func (s *Server) Close() error {
 	if s.mcpServer != nil {
 		s.mcpServer.stop()
+	}
+	s.agentMCPMu.Lock()
+	mcpTokens := s.agentMCPTokens
+	s.agentMCPLaunching = nil
+	s.agentMCPMu.Unlock()
+	if mcpTokens != nil {
+		if err := mcpTokens.clear(); err != nil {
+			slog.Warn("could not clear agent MCP capability tokens", "error", err)
+		}
 	}
 	if s.networkTunnel != nil {
 		s.networkTunnel.close()
@@ -876,6 +890,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if isAgentMCPRoute(r.URL.Path) {
+		s.serveAgentMCP(w, r)
+		return
+	}
+	// The old /mcp/agents alias is retired; it must never fall through to the
+	// web UI SPA fallback or serve the internal agent endpoint.
+	if r.URL.Path == "/mcp/agents" || strings.HasPrefix(r.URL.Path, "/mcp/agents/") {
+		writeMCPJSON(w, http.StatusNotFound, map[string]any{"error": "not_found"})
+		return
+	}
 	if s.mcpServer != nil && s.mcpServer.ServeHTTP(w, r) {
 		return
 	}
@@ -3131,7 +3155,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 			SystemPrompt:     req.Config.SystemPrompt,
 			ProviderOptions:  req.Config.ProviderOptions,
 			FeatureValues:    req.Config.FeatureValues,
-			MCPServers:       req.Config.MCPServers,
+			MCPServers:       stripInternalAgentMCPServer(req.Config.MCPServers),
 			Env:              req.Env,
 		},
 	}
@@ -4090,6 +4114,14 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	if s.startProviderSession == nil {
 		return nil, errors.New("server was built without a provider launch seam")
 	}
+	noSession := rec.Labels[agentlabels.ChiefEphemeralSessionLabel] == "true"
+	disableTools := rec.Labels[agentlabels.ChiefNoToolsLabel] == "true"
+	s.setAgentMCPLaunching(rec.ID, true)
+	defer s.setAgentMCPLaunching(rec.ID, false)
+	launchMCPServers, err := s.agentLaunchMCPServers(rec, disableTools || noSession)
+	if err != nil {
+		return nil, err
+	}
 	sess, err := s.startProviderSession(providers.LaunchConfig{
 		Provider:         rec.Provider,
 		ProviderConfig:   providerConfig,
@@ -4104,14 +4136,15 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 		ProviderOptions:  providerOptionsOf(rec),
 		FeatureValues:    featureValuesOf(rec),
 		SystemPrompt:     s.systemPromptFor(rec),
-		MCPServers:       mcpServersOf(rec),
+		MCPServers:       launchMCPServers,
 		HomeDir:          s.homeDir,
-		NoSession:        rec.Labels[agentlabels.ChiefEphemeralSessionLabel] == "true",
-		DisableTools:     rec.Labels[agentlabels.ChiefNoToolsLabel] == "true",
+		NoSession:        noSession,
+		DisableTools:     disableTools,
 		ProtectedPaths:   s.chiefProtectedPaths(rec),
 		ToolPolicy:       s.chiefDreamToolPolicy(rec),
 	})
 	if err != nil {
+		s.revokeAgentMCPTokenQuietly(rec.ID)
 		return nil, err
 	}
 	if sessionPath != "" && (rec.Provider == "pi" || rec.Provider == "") {
@@ -4128,6 +4161,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			loadErr := loader.LoadNativeHistory(ctx)
 			cancel()
 			if loadErr != nil {
+				s.revokeAgentMCPTokenQuietly(rec.ID)
 				_ = sess.Close()
 				return nil, fmt.Errorf("load %s native history: %w", rec.Provider, loadErr)
 			}
@@ -4144,6 +4178,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
+		s.revokeAgentMCPTokenQuietly(rec.ID)
 		var closeErr error
 		if session, ok := sess.(interface{ CloseAndWait() error }); ok {
 			closeErr = session.CloseAndWait()
@@ -4597,6 +4632,9 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 					delete(s.agents, rec.ID)
 				}
 				s.mu.Unlock()
+				if registered {
+					s.revokeAgentMCPTokenQuietly(rec.ID)
+				}
 				return
 			}
 			reason := "provider process exited"
@@ -4613,6 +4651,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 			})
 			delete(s.agents, rec.ID)
 			s.mu.Unlock()
+			s.revokeAgentMCPTokenQuietly(rec.ID)
 			_ = s.store.UpsertAgent(recCopy)
 			mp.turns.endRuntime(turnFailed, reason)
 			turnKey := fmt.Sprintf("%s:seq:%d", mp.runtimeID, turnSeq)
@@ -6213,6 +6252,7 @@ func (s *Server) ensureUnarchivedAgentLoaded(agentID string) (*managedPi, error)
 		if stillRegistered {
 			_ = mp.closeSession()
 		}
+		s.revokeAgentMCPTokenQuietly(agentID)
 		return nil, fmt.Errorf("agent is archived: %s", agentID)
 	}
 	return mp, nil
@@ -6366,7 +6406,7 @@ func mcpServersOf(rec store.AgentRecord) map[string]sdk.MCPServerConfig {
 	if rec.Config == nil || len(rec.Config.MCPServers) == 0 {
 		return nil
 	}
-	return rec.Config.MCPServers
+	return stripInternalAgentMCPServer(rec.Config.MCPServers)
 }
 
 // snapshotFeaturesForRecord overlays the agent's saved feature values onto the provider's
@@ -6560,6 +6600,7 @@ func (s *Server) restartAgentSession(ctx context.Context, mp *managedPi) (*manag
 		}
 		s.mu.Unlock()
 		_ = mp.closeSession()
+		s.revokeAgentMCPTokenQuietly(rec.ID)
 	} else {
 		// The runtime was collected while this call waited, or an archive took it out of the map.
 		// Closing it again would close a session the sweep already closed, and relaunching an
@@ -6604,6 +6645,7 @@ func (s *Server) discardCreatedAgent(mp *managedPi, agentID string) {
 	if registered {
 		_ = mp.closeSession()
 	}
+	s.revokeAgentMCPTokenQuietly(agentID)
 	_ = s.store.DeleteAgent(agentID)
 	s.broadcastAgentRemoval(agentID)
 }

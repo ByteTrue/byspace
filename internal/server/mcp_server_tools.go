@@ -26,6 +26,17 @@ func mcpPermissionsFromContext(ctx context.Context) []string {
 	return permissions
 }
 
+type mcpCallerAgentIDContextKey struct{}
+
+func withMCPCallerAgentID(ctx context.Context, agentID string) context.Context {
+	return context.WithValue(ctx, mcpCallerAgentIDContextKey{}, agentID)
+}
+
+func mcpCallerAgentIDFromContext(ctx context.Context) string {
+	agentID, _ := ctx.Value(mcpCallerAgentIDContextKey{}).(string)
+	return strings.TrimSpace(agentID)
+}
+
 func newMCPStreamableHandler(r *mcpServerRuntime) *mcp.StreamableHTTPHandler {
 	return mcp.NewStreamableHTTPHandler(func(req *http.Request) *mcp.Server {
 		return buildMCPServerForPermissions(r, mcpPermissionsFromContext(req.Context()))
@@ -261,6 +272,7 @@ func (r *mcpServerRuntime) invokeRPCWithOptions(ctx context.Context, permissions
 	}
 	sink := newMCPCaptureSink()
 	s := r.s
+	callerAgentID := mcpCallerAgentIDFromContext(ctx)
 	s.mu.Lock()
 	if s.sinkPermissions == nil {
 		s.sinkPermissions = map[frameSink][]string{}
@@ -273,12 +285,19 @@ func (r *mcpServerRuntime) invokeRPCWithOptions(ctx context.Context, permissions
 	}
 	s.sinkPermissions[sink] = append([]string(nil), permissions...)
 	s.sinkAuthMethods[sink] = "mcp"
+	if callerAgentID != "" {
+		if s.sinkAgentIDs == nil {
+			s.sinkAgentIDs = map[frameSink]string{}
+		}
+		s.sinkAgentIDs[sink] = callerAgentID
+	}
 	s.mcpCaptureSinks[sink] = struct{}{}
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
 		delete(s.sinkPermissions, sink)
 		delete(s.sinkAuthMethods, sink)
+		delete(s.sinkAgentIDs, sink)
 		delete(s.mcpCaptureSinks, sink)
 		s.mu.Unlock()
 	}()
