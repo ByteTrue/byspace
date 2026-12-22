@@ -64,7 +64,7 @@ func writePiSessionRows(t *testing.T, path, cwd string, texts []string) {
 
 func newExternalSyncServer(t *testing.T) (*Server, *[]*idleStubSession) {
 	t.Helper()
-	srv := newIsolatedTestServer(t, t.TempDir())
+	srv := newStubFactoryTestServer(t, "pi", "")
 	var mu sync.Mutex
 	var sessions []*idleStubSession
 	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) {

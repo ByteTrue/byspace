@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -38,32 +39,20 @@ func (s *Server) agentEnvForLaunch(rec store.AgentRecord) ([]string, error) {
 }
 
 func (s *Server) agentEnvWithCredential(rec store.AgentRecord, credential string) []string {
-	env := os.Environ()
-	set := func(key, value string) { env = setEnv(env, key, value) }
+	return s.agentEnvFrom(rec, credential, os.Environ())
+}
 
-	// The provider entry's env is the baseline an ACP agent needs to reach its backend
-	// (API keys, base URLs). The per-agent env rides on top of it, and the BySpace identity
-	// below is applied last so neither layer can rename the agent.
+func (s *Server) agentEnvFrom(rec store.AgentRecord, credential string, base []string) []string {
+	var providerConfig map[string]any
 	if s.store != nil {
-		if providerCfg := s.providerConfigFor(rec.Provider); providerCfg != nil {
-			if providerEnv, ok := providerCfg["env"].(map[string]any); ok {
-				for key, value := range providerEnv {
-					text, isString := value.(string)
-					if strings.TrimSpace(key) != "" && isString {
-						set(key, text)
-					}
-				}
-			}
-		}
+		providerConfig = s.providerConfigFor(rec.Provider)
 	}
-
+	var sessionEnv map[string]string
 	if rec.Config != nil {
-		for key, value := range rec.Config.Env {
-			if strings.TrimSpace(key) != "" {
-				set(key, value)
-			}
-		}
+		sessionEnv = rec.Config.Env
 	}
+	env := providers.ProviderEnvironment(base, providerConfig, sessionEnv)
+	set := func(key, value string) { env = setEnv(env, key, value) }
 
 	if s.homeDir != "" {
 		set("BYSPACE_HOME", s.homeDir)

@@ -46,11 +46,11 @@ func probeCodexSessionWithArgs(ctx context.Context, command string, commandArgs 
 	return s, nil
 }
 
-func ListCodexSessions(ctx context.Context, command, cwd string, env []string, limit int) ([]sdk.ImportableSession, error) {
+func ListCodexSessions(ctx context.Context, command, cwd string, env []string, limit int, commandArgs ...string) ([]sdk.ImportableSession, error) {
 	if limit <= 0 {
 		limit = 50
 	}
-	s, err := probeCodexSession(ctx, command, cwd, env)
+	s, err := probeCodexSessionWithArgs(ctx, command, commandArgs, cwd, env)
 	if err != nil {
 		return nil, err
 	}

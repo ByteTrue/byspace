@@ -1,6 +1,9 @@
 package home
 
-import "strings"
+import (
+	"runtime"
+	"strings"
+)
 
 // Runtime-control environment keys, ported from byspace-env.ts.
 //
@@ -70,19 +73,15 @@ func ExternalProcessEnv(base []string, overlays ...map[string]string) []string {
 		}
 	}
 
-	for _, key := range runtimeControlEnvKeys {
-		if _, present := merged[key]; !present {
+	filtered := order[:0]
+	for _, key := range order {
+		if IsRuntimeControlEnvKey(key) {
+			delete(merged, key)
 			continue
 		}
-		delete(merged, key)
-		filtered := order[:0]
-		for _, existing := range order {
-			if existing != key {
-				filtered = append(filtered, existing)
-			}
-		}
-		order = filtered
+		filtered = append(filtered, key)
 	}
+	order = filtered
 
 	out := make([]string, 0, len(order))
 	for _, key := range order {
@@ -94,7 +93,7 @@ func ExternalProcessEnv(base []string, overlays ...map[string]string) []string {
 // IsRuntimeControlEnvKey reports whether a key is process-local state.
 func IsRuntimeControlEnvKey(key string) bool {
 	for _, candidate := range runtimeControlEnvKeys {
-		if candidate == key {
+		if sameEnvironmentKey(candidate, key) {
 			return true
 		}
 	}
@@ -113,6 +112,22 @@ var providerIdentityEnvKeys = []string{"BYSPACE_AGENT_ID"}
 // caller cannot inject an identity the daemon did not set for this agent.
 func ProviderProcessEnv(base []string) []string {
 	env := ExternalProcessEnv(base)
+	// A daemon started inside Claude must not make a new provider look like a nested session.
+	parentSessionKeys := map[string]bool{
+		"CLAUDECODE": true, "CLAUDE_CODE_ENTRYPOINT": true,
+		"CLAUDE_CODE_SSE_PORT": true, "CLAUDE_AGENT_SDK_VERSION": true,
+	}
+	filtered := env[:0]
+	for _, entry := range env {
+		key, _, _ := strings.Cut(entry, "=")
+		if runtime.GOOS == "windows" {
+			key = strings.ToUpper(key)
+		}
+		if !parentSessionKeys[key] {
+			filtered = append(filtered, entry)
+		}
+	}
+	env = filtered
 	values := make(map[string]string, len(providerIdentityEnvKeys))
 	for _, entry := range base {
 		key, value, ok := strings.Cut(entry, "=")
@@ -120,8 +135,8 @@ func ProviderProcessEnv(base []string) []string {
 			continue
 		}
 		for _, wanted := range providerIdentityEnvKeys {
-			if key == wanted {
-				values[key] = value
+			if sameEnvironmentKey(key, wanted) {
+				values[wanted] = value
 			}
 		}
 	}
@@ -130,5 +145,12 @@ func ProviderProcessEnv(base []string) []string {
 			env = append(env, key+"="+value)
 		}
 	}
-	return env
+	return withLoopbackNoProxy(env)
+}
+
+func sameEnvironmentKey(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }

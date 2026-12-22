@@ -213,13 +213,10 @@ func NewOpenCodePool(homeDir, command string, args []string) *OpenCodePool {
 		return probeOpenCodeBinaryVersion(ctx, pool.command, pool.args, pool.env)
 	}
 	pool.startupTimeout = OpenCodeServerStartupTimeout
-	if resolved := execres.Find(context.Background(), pool.command); resolved != "" {
-		pool.command = resolved
-	}
 	return pool
 }
 
-// SetEnv replaces the extra environment for the server process.
+// SetEnv replaces the resolved server environment. Nil inherits the daemon environment.
 func (p *OpenCodePool) SetEnv(env map[string]string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -388,16 +385,12 @@ func (p *OpenCodePool) startServer(ctx context.Context) (*OpenCodeServer, error)
 
 	args = append(args, "serve", "--port", fmt.Sprint(port))
 
-	env := make([]string, 0, len(p.env)+4)
-	env = append(env, os.Environ()...)
-	for key, value := range p.env {
-		env = append(env, key+"="+value)
-	}
+	env := openCodeLaunchEnvironment(p.env)
 	password := ""
 	if version == 2 {
-		password = os.Getenv("OPENCODE_SERVER_PASSWORD")
-		for key, value := range p.env {
-			if key == "OPENCODE_SERVER_PASSWORD" && value != "" {
+		for _, entry := range env {
+			key, value, _ := strings.Cut(entry, "=")
+			if providerEnvironmentKey(key) == "OPENCODE_SERVER_PASSWORD" {
 				password = value
 			}
 		}
@@ -417,7 +410,11 @@ func (p *OpenCodePool) startServer(ctx context.Context) (*OpenCodeServer, error)
 
 	// Do not pass startCtx to startProcess: startCtx is cancelled by defer as soon as startServer
 	// returns, which would immediately SIGKILL the newly started long-lived opencode serve process.
-	process, err := p.startProcess(context.Background(), p.command, args, p.homeDir, env)
+	command := p.command
+	if resolved := execres.LookupEnv(command, env); resolved != "" {
+		command = resolved
+	}
+	process, err := p.startProcess(context.Background(), command, args, p.homeDir, env)
 	if err != nil {
 		return nil, fmt.Errorf("opencode serve: %w", err)
 	}
@@ -594,6 +591,11 @@ func openCodePoolKey(homeDir, command string, args []string, env map[string]stri
 	builder.WriteString(command)
 	builder.WriteString("\x00")
 	builder.WriteString(strings.Join(args, "\x00"))
+	if env == nil {
+		builder.WriteString("\x00inherit-env")
+	} else {
+		builder.WriteString("\x00resolved-env")
+	}
 	keys := make([]string, 0, len(env))
 	for key := range env {
 		if key == "BYSPACE_AGENT_CREDENTIAL" {

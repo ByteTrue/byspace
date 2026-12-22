@@ -58,7 +58,23 @@ with its own label, environment, and models. Point `env` at a different backend:
 }
 ```
 
+A derived provider inherits the base provider's configured `command` when it omits its own,
+layers its `env` over the base environment, and keeps both providers' `disallowedTools` restrictions.
+Its label, enabled state, model list, and permission-related options remain independent; disabling
+the base provider does not disable a separately configured derived provider.
+
 The provider `env` is the baseline for the agent process; a per-agent env rides on top of it.
+Use `unsetEnv` to remove inherited variables before those overlays are applied. An `env` value
+can set a removed key again; an empty string remains an empty value, not a deletion. Neither layer
+can replace the daemon-assigned BySpace identity. Removed keys stay absent during command lookup,
+version checks, catalog discovery, and launch. Windows environment keys are case-insensitive.
+A changed launch environment invalidates cached catalogs and prevents quota data from another
+environment being shown as the last successful result.
+
+Provider launches preserve your proxy settings and add only `127.0.0.1`, `localhost`, and `::1`
+to `NO_PROXY` so local provider RPCs stay local. Existing exclusions and wildcards are retained.
+These changes affect child processes, not the daemon environment or host configuration.
+
 Valid `extends` values: `claude`, `codex`, `opencode`, `pi`, and `acp`.
 
 ## Third-party Anthropic-compatible endpoints
@@ -449,6 +465,7 @@ Every entry under `agents.providers` accepts these fields:
 | `description`      | `string`                  | No           | Short description shown in the UI                                  |
 | `command`          | `string[]`                | Yes (ACP)    | Launcher argv; first element is the binary, rest passed verbatim   |
 | `env`              | `Record<string, string>`  | No           | Environment for the agent process (baseline beneath per-agent env) |
+| `unsetEnv`         | `string[]`                | No           | Inherited keys removed before provider and per-agent env overlays  |
 | `params`           | `Record<string, unknown>` | No           | Provider-specific options; ACP reads `clientCapabilities`          |
 | `models`           | `ProviderProfileModel[]`  | No           | Static model list (replaces runtime discovery)                     |
 | `additionalModels` | `ProviderProfileModel[]`  | No           | Model additions merged with discovery or `models`                  |

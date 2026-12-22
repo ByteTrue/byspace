@@ -77,6 +77,9 @@ func (s *OpenCodeSession) handleV2Approval(kind string, data map[string]any) {
 	for _, fn := range subs {
 		fn(event)
 	}
+	if created {
+		s.autoAcceptOpenCodePermission(id)
+	}
 }
 
 // Subscribe first so requests created during the snapshots are queued on the
@@ -137,6 +140,9 @@ func (s *OpenCodeSession) recoverOpenCodeApprovals(ctx context.Context) {
 			for _, e := range events {
 				for _, fn := range subs {
 					fn(e)
+				}
+				if card, ok := e["request"].(map[string]any); ok {
+					s.autoAcceptOpenCodePermission(openCodeString(card["id"]))
 				}
 			}
 		}
