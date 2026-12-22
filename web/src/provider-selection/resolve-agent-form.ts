@@ -108,6 +108,8 @@ export type AgentFormAction =
       systemPrompt: string;
       providerDef: AgentProviderDefinition | undefined;
       providerModels: AgentModelDefinition[] | null;
+      /** null means the provider's mode inventory is unknown, not explicitly empty. */
+      availableModeIds?: string[] | null;
       providerPrefs?: ProviderPrefs | undefined;
     }
   | { type: "SET_MODE_FROM_USER"; modeId: string }
@@ -554,11 +556,22 @@ function applyProfile(state: AgentFormReducerState, action: ApplyProfileAction) 
   });
   const normalizedModelId = resolveCanonicalModelId(action.providerModels, preferred.modelId);
   const nextModelId = normalizedModelId || resolveDefaultModelId(action.providerModels);
-  const availableModeIds = new Set(action.providerDef?.modes.map((mode) => mode.id) ?? []);
+  let availableModeIds: Set<string> | null;
+  if (action.availableModeIds === undefined) {
+    availableModeIds = new Set(action.providerDef?.modes.map((mode) => mode.id) ?? []);
+  } else if (action.availableModeIds === null) {
+    availableModeIds = null;
+  } else {
+    availableModeIds = new Set(action.availableModeIds);
+  }
   const preferredModeId = action.modeId || action.providerPrefs?.mode || "";
   const defaultModeId = action.providerDef?.defaultModeId ?? "";
   let nextModeId = "";
-  if (availableModeIds.has(preferredModeId)) {
+  if (availableModeIds === null) {
+    // Unknown inventory: carry the profile's explicit mode through for launch validation
+    // instead of dropping it against a placeholder or empty static list.
+    nextModeId = action.modeId;
+  } else if (availableModeIds.has(preferredModeId)) {
     nextModeId = preferredModeId;
   } else if (availableModeIds.has(defaultModeId)) {
     nextModeId = defaultModeId;

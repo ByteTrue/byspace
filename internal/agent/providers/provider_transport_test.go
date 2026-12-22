@@ -114,6 +114,19 @@ func TestExplicitACPBuiltinMetadataUsesResolvedRuntime(t *testing.T) {
 	}
 }
 
+func TestExplicitACPCustomMetadataDoesNotPromiseRuntimePlaceholder(t *testing.T) {
+	config := isolatedCatalogConfig(t, map[string]any{
+		"fixture-acp": map[string]any{"extends": "acp", "command": []any{mustTestExecutable(t)}},
+	})
+	entry := providerSnapshotEntry(t, BuildSnapshotMetadata("", config), "fixture-acp")
+	if _, hasModels := entry["models"]; hasModels {
+		t.Fatalf("custom ACP metadata promised placeholder models: %#v", entry["models"])
+	}
+	if _, hasModes := entry["modes"]; hasModes {
+		t.Fatalf("custom ACP metadata promised placeholder modes: %#v", entry["modes"])
+	}
+}
+
 func TestExplicitACPBuiltinRuntimeModesDoNotUsePlaceholder(t *testing.T) {
 	for _, id := range []string{"opencode", "claude", "codex", "pi"} {
 		t.Run(id, func(t *testing.T) {

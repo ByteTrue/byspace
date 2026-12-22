@@ -346,13 +346,28 @@ func BuildSnapshotMetadata(piCommandOverride string, customProviders map[string]
 		id, _ := entry["provider"].(string)
 		config, _ := effective[id].(map[string]any)
 		spec := ResolveProviderSpecWithConfig(id, config)
-		// An explicit generic ACP override has a well-defined placeholder metadata shape.
-		// Runtime snapshots still omit this placeholder unless the ACP session advertises modes.
-		if HasDynamicModes(spec) && !(spec.genericACP && configStringField(config, "extends") == "acp") {
-			delete(entry, "modes")
+		if !HasDynamicModes(spec) {
+			continue
 		}
+		// Only explicit ACP overrides of the core built-ins have an accepted placeholder
+		// metadata shape. Other dynamic providers stay unknown until their workspace session
+		// advertises models and modes; explicit empty runtime inventories remain explicit.
+		if spec.genericACP && configStringField(config, "extends") == "acp" && isCoreBuiltinProvider(id) {
+			continue
+		}
+		delete(entry, "models")
+		delete(entry, "modes")
 	}
 	return entries
+}
+
+func isCoreBuiltinProvider(id string) bool {
+	for _, spec := range BuiltinProviders {
+		if spec.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalog, piCommandOverride string, customProviders map[string]any, only []string, available func(LaunchConfig) bool, claudeModels func(map[string]any) []sdk.CatalogModel) []map[string]any {
