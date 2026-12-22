@@ -70,9 +70,7 @@ func TestHealthStaysReachableWithAPasswordConfigured(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.Store().SetDaemonPasswordHash(hash); err != nil {
-		t.Fatal(err)
-	}
+	setDaemonPasswordHashForTest(t, srv, hash)
 
 	recorder := httptest.NewRecorder()
 	srv.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/health", nil))

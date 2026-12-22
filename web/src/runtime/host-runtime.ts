@@ -52,6 +52,7 @@ import {
   type ConnectionProbeState,
 } from "@/runtime/connection-selection";
 import {
+  daemonServerInfoFromPayload,
   useSessionStore,
   type Agent,
   type WorkspaceDescriptor,
@@ -578,13 +579,9 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
       });
       const recordServerInfo = (serverInfo: ReturnType<typeof parseServerInfoStatusPayload>) => {
         if (!serverInfo) return;
-        useSessionStore.getState().updateSessionServerInfo(host.serverId, {
-          serverId: serverInfo.serverId,
-          hostname: serverInfo.hostname,
-          version: serverInfo.version,
-          ...(serverInfo.machineKind !== undefined ? { machineKind: serverInfo.machineKind } : {}),
-          ...(serverInfo.features ? { features: serverInfo.features } : {}),
-        });
+        useSessionStore
+          .getState()
+          .updateSessionServerInfo(host.serverId, daemonServerInfoFromPayload(serverInfo));
       };
       recordServerInfo(connection.getLastServerInfoMessage());
       const unsubStatus = connection.on("status", (message) => {
@@ -2083,10 +2080,11 @@ export class HostRuntimeStore {
     this.hostConfirmations.answer(input);
   }
 
-  async setHostPassword(serverId: string, password: string): Promise<void> {
+  async setHostPassword(serverId: string, password: string | null): Promise<void> {
     await this.updateHost(serverId, (host) => {
       const { password: _previous, ...rest } = host;
-      return password ? { ...rest, password } : rest;
+      const trimmed = password?.trim();
+      return trimmed ? { ...rest, password: trimmed } : rest;
     });
   }
 
@@ -2945,6 +2943,7 @@ export interface HostMutations {
     password?: string,
   ) => Promise<HostProfile>;
   submitHostPassword: (serverId: string, password: string) => Promise<HostPasswordSubmissionResult>;
+  setHostPassword: (serverId: string, password: string | null) => Promise<void>;
   confirmHostLink: (offer: ConnectionOffer) => Promise<boolean>;
   renameHost: (serverId: string, label: string) => Promise<void>;
   setHostColor: (serverId: string, color: HostColor) => Promise<void>;
@@ -2967,6 +2966,7 @@ export function useHostMutations(): HostMutations {
       upsertConnectionFromOfferUrl: (url, label, password) =>
         store.upsertConnectionFromOfferUrl(url, label, password),
       submitHostPassword: (serverId, password) => store.submitHostPassword(serverId, password),
+      setHostPassword: (serverId, password) => store.setHostPassword(serverId, password),
       confirmHostLink: (offer) => store.confirmLink(offer),
       renameHost: (serverId, label) => store.renameHost(serverId, label),
       setHostColor: (serverId, color) => store.setHostColor(serverId, color),

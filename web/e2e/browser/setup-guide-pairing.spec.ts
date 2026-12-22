@@ -22,7 +22,7 @@ async function startPairableHost() {
   try {
     // The daemon starts from a config that enables the relay; the relay stays off until a password
     // exists, and setting one here is what brings it up.
-    await connection.patchDaemonConfig({ auth: { password: DAEMON_PASSWORD } });
+    await connection.setDaemonPassword({ password: DAEMON_PASSWORD });
     const offer = await connection.getDaemonPairingOffer();
     expect(offer.relayEnabled).toBe(true);
     expect(offer.url).toContain("#offer=");

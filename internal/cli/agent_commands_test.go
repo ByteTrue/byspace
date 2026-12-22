@@ -33,18 +33,18 @@ func agentCLIDaemon(t *testing.T, providers map[string]any) agentCLI {
 			t.Fatal(err)
 		}
 	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("isolated"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.New(home).SetDaemonPasswordHash(string(hash)); err != nil {
+		t.Fatal(err)
+	}
 	srv, err := server.New(server.Options{HomeDir: home, Version: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
-	hash, err := bcrypt.GenerateFromPassword([]byte("isolated"), bcrypt.MinCost)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := srv.Store().SetDaemonPasswordHash(string(hash)); err != nil {
-		t.Fatal(err)
-	}
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 	return agentCLI{addr: strings.TrimPrefix(ts.URL, "http://")}

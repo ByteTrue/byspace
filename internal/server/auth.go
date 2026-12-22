@@ -118,15 +118,30 @@ func EnsureCLICredential(homeDir string) string {
 
 // daemonPasswordHash returns the configured bcrypt hash, or "" when auth is off.
 //
-// Read per request rather than cached: changing the password in settings must take effect
-// without a restart, and a cache would silently keep accepting the old one.
+// The live store is authoritative, but it follows the persisted hash so direct config edits and
+// tests that seed the store see the same answer as a request path that persists through the store.
 func (s *Server) daemonPasswordHash() string {
+	if s.passwords != nil {
+		return s.passwords.getHash()
+	}
 	// Minimal test servers have no store. A nil store has no password, which is also the
 	// answer that disables every gate depending on one.
 	if s.store == nil {
 		return ""
 	}
 	return s.store.DaemonPasswordHash()
+}
+
+// verifyDaemonPassword checks a presented password through the shared limiter and version check.
+func (s *Server) verifyDaemonPassword(candidate string) passwordVerifyResult {
+	if s.passwords != nil {
+		return s.passwords.verify(candidate)
+	}
+	hash := s.daemonPasswordHash()
+	if hash == "" {
+		return passwordVerifyResult{OK: true}
+	}
+	return passwordVerifyResult{OK: VerifyDaemonPassword(hash, candidate)}
 }
 
 // cliCredentialAccepted reports whether a presented token is this host's CLI credential.
@@ -150,8 +165,8 @@ func (s *Server) authorizedByDaemonCredential(homeDir, presented string) bool {
 	if s.cliCredentialAccepted(homeDir, presented) {
 		return true
 	}
-	if hash := s.daemonPasswordHash(); hash != "" {
-		return VerifyDaemonPassword(hash, presented)
+	if s.daemonPasswordHash() != "" {
+		return s.verifyDaemonPassword(presented).OK
 	}
 	return false
 }

@@ -13,7 +13,7 @@ test("asks for the host password, reports a wrong one inline, then connects", as
     port: daemon.port,
   });
   try {
-    await connection.patchDaemonConfig({ auth: { password: DAEMON_PASSWORD } });
+    await connection.setDaemonPassword({ password: DAEMON_PASSWORD });
     await connection.close().catch(() => undefined);
 
     const host = buildSeededHost({

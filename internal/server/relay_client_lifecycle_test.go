@@ -344,9 +344,7 @@ func startObservedDaemon(t *testing.T, opts Options) (*Server, *observedRelay, s
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
-	if err := srv.store.SetDaemonPasswordHash(mustHashPassword(t, relayTestPassword)); err != nil {
-		t.Fatal(err)
-	}
+	setDaemonPasswordHashForTest(t, srv, mustHashPassword(t, relayTestPassword))
 	observed, relayURL := newObservedRelay(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	go func() { observed.controlDone(srv.ConnectRelay(ctx, relayURL)) }()
@@ -708,9 +706,7 @@ func TestTwoDaemonsResumeStreamAfterRelaySocketLoss(t *testing.T) {
 	port, stop := startPausableSSEPort(t, continueResponse)
 	defer stop()
 	target := newTunnelTestServer(t, true)
-	if err := target.store.SetDaemonPasswordHash(mustHashPassword(t, relayTestPassword)); err != nil {
-		t.Fatal(err)
-	}
+	setDaemonPasswordHashForTest(t, target, mustHashPassword(t, relayTestPassword))
 	target.ApplyTunnelConfig()
 	observed, relayURL := newObservedRelay(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -718,9 +714,7 @@ func TestTwoDaemonsResumeStreamAfterRelaySocketLoss(t *testing.T) {
 	go func() { _ = target.ConnectRelay(ctx, relayURL) }()
 
 	initiator := newTunnelTestServer(t, true)
-	if err := initiator.store.SetDaemonPasswordHash(mustHashPassword(t, relayTestPassword)); err != nil {
-		t.Fatal(err)
-	}
+	setDaemonPasswordHashForTest(t, initiator, mustHashPassword(t, relayTestPassword))
 	initiator.ApplyTunnelConfig()
 	// The grant is the only gate on a relay peer: it holds no password, so the target
 	// decides per destination which peer may open it.
@@ -787,9 +781,7 @@ func testTwoDaemonsForwardConcurrentStreamsOverRelay(t *testing.T, interrupt boo
 	port, stop := startSSEPort(t)
 	defer stop()
 	target := newTunnelTestServer(t, true)
-	if err := target.store.SetDaemonPasswordHash(mustHashPassword(t, relayTestPassword)); err != nil {
-		t.Fatal(err)
-	}
+	setDaemonPasswordHashForTest(t, target, mustHashPassword(t, relayTestPassword))
 	target.ApplyTunnelConfig()
 	_, relayURL := newObservedRelay(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -797,9 +789,7 @@ func testTwoDaemonsForwardConcurrentStreamsOverRelay(t *testing.T, interrupt boo
 	go func() { _ = target.ConnectRelay(ctx, relayURL) }()
 
 	initiator := newTunnelTestServer(t, true)
-	if err := initiator.store.SetDaemonPasswordHash(mustHashPassword(t, relayTestPassword)); err != nil {
-		t.Fatal(err)
-	}
+	setDaemonPasswordHashForTest(t, initiator, mustHashPassword(t, relayTestPassword))
 	initiator.ApplyTunnelConfig()
 	// The grant is the only gate on a relay peer: it holds no password, so the target
 	// decides per destination which peer may open it.

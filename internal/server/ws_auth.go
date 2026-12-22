@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -17,7 +18,10 @@ import (
 // the app can show a password prompt or an identity warning instead of guessing
 // from a bare close code.
 
-const wsCloseAuthFailed = 4401
+const (
+	wsCloseAuthFailed    = 4401
+	wsCloseTryAgainLater = 1013
+)
 
 type helloAuthPayload struct {
 	Kind     string `json:"kind"`
@@ -25,11 +29,23 @@ type helloAuthPayload struct {
 	Token    string `json:"token"`
 }
 
+type helloClientInfo struct {
+	Name        string `json:"name"`
+	Platform    string `json:"platform"`
+	AppKind     string `json:"appKind"`
+	OSName      string `json:"osName"`
+	OSVersion   string `json:"osVersion"`
+	DeviceModel string `json:"deviceModel"`
+	BrowserName string `json:"browserName"`
+}
+
 type helloEnvelope struct {
 	Type            string            `json:"type"`
 	ClientID        string            `json:"clientId"`
+	ClientType      string            `json:"clientType"`
 	ProtocolVersion int               `json:"protocolVersion"`
 	AppVersion      string            `json:"appVersion"`
+	ClientInfo      *helloClientInfo  `json:"clientInfo"`
 	Auth            *helloAuthPayload `json:"auth"`
 }
 
@@ -158,12 +174,10 @@ func (s *Server) admitHelloCredential(
 			message: "Daemon password required",
 		}
 	}
-	if !VerifyDaemonPassword(hash, token) {
-		return helloAdmission{}, &helloRefusal{
-			reason:  "incorrect_password",
-			accepts: []string{"password"},
-			message: "Incorrect password",
-		}
+	if verification := s.verifyDaemonPassword(token); verification.Throttled {
+		return helloAdmission{}, &helloRefusal{reason: "throttled", message: "Too many password attempts"}
+	} else if !verification.OK {
+		return helloAdmission{}, &helloRefusal{reason: "incorrect_password", accepts: []string{"password"}, message: "Incorrect password"}
 	}
 	return helloAdmission{method: "password", principal: "owner", permissions: authz.OwnerPermissions()}, nil
 }
@@ -187,6 +201,10 @@ func (s *Server) handleHello(ctx context.Context, sink frameSink, raw json.RawMe
 	relay := s.relayAuthIsPending(sink)
 	admission, refusal := s.admitHelloCredential(sink, hello.Auth, s.daemonPasswordHash(), relay)
 	if refusal != nil {
+		if refusal.reason == "throttled" {
+			_ = sink.Close(websocket.StatusCode(wsCloseTryAgainLater), "Too many password attempts")
+			return
+		}
 		s.rejectHello(ctx, sink, refusal.reason, refusal.accepts, refusal.message)
 		return
 	}
@@ -207,13 +225,37 @@ func (s *Server) handleHello(ctx context.Context, sink frameSink, raw json.RawMe
 	}
 	s.SetSinkPermissions(sink, admission.permissions)
 
+	clientType := normalizeClientType(hello.ClientType)
 	s.mu.Lock()
+	if s.sinkClients == nil {
+		s.sinkClients = make(map[frameSink]*connectedClientSession)
+	}
 	s.connections[sink] = true
 	if s.sinkAuthMethods == nil {
 		s.sinkAuthMethods = make(map[frameSink]string)
 	}
 	s.sinkAuthMethods[sink] = admission.method
+	session := &connectedClientSession{
+		SessionID:   newClientSessionID(),
+		ClientID:    hello.ClientID,
+		ClientType:  clientType,
+		AppVersion:  hello.AppVersion,
+		AuthMethod:  admission.method,
+		PrincipalID: admission.principal,
+		ConnectedAt: time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	if hello.ClientInfo != nil {
+		session.Name = hello.ClientInfo.Name
+		session.Platform = hello.ClientInfo.Platform
+		session.AppKind = hello.ClientInfo.AppKind
+		session.OSName = hello.ClientInfo.OSName
+		session.OSVersion = hello.ClientInfo.OSVersion
+		session.DeviceModel = hello.ClientInfo.DeviceModel
+		session.BrowserName = hello.ClientInfo.BrowserName
+	}
+	s.sinkClients[sink] = session
 	s.mu.Unlock()
+	s.notifyConnectedClientsChanged()
 
 	_ = sendSessionMsg(ctx, sink, "status", s.buildServerInfoPayloadForSink(sink))
 }
@@ -230,20 +272,26 @@ func (s *Server) buildServerInfoPayloadForSink(sink frameSink) map[string]any {
 		permissions = s.authorizationForSink(sink).List()
 		authMethod = s.sinkAuthMethodOf(sink)
 	}
+	passwordConfigured := s.daemonPasswordHash() != ""
+	passwordManagedByEnv := s.passwords != nil && s.passwords.managedByEnv
 	return map[string]any{
-		"status":              "server_info",
-		"protocolVersion":     WSProtocolVersion,
-		"serverId":            s.serverID,
-		"hostname":            hostname,
-		"version":             s.version,
-		"machineKind":         detectHostMachineKind(),
-		"webPushPublicKey":    s.vapidKeys.PublicKey,
-		"permissions":         permissions,
-		"localCredentialAuth": authMethod == "local_credential",
+		"status":               "server_info",
+		"protocolVersion":      WSProtocolVersion,
+		"serverId":             s.serverID,
+		"hostname":             hostname,
+		"version":              s.version,
+		"machineKind":          detectHostMachineKind(),
+		"webPushPublicKey":     s.vapidKeys.PublicKey,
+		"permissions":          permissions,
+		"passwordConfigured":   passwordConfigured,
+		"passwordManagedByEnv": passwordManagedByEnv,
+		"localCredentialAuth":  authMethod == "local_credential",
 		// Runtime-state gates only. App and daemon ship together,
 		// so every always-on capability is unconditional — no version gates.
 		"features": map[string]any{
-			"webPush": s.vapidKeys.PublicKey != "",
+			"webPush":                  s.vapidKeys.PublicKey != "",
+			"connectedClients":         true,
+			"daemonPasswordManagement": true,
 		},
 	}
 }

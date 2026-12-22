@@ -22,6 +22,8 @@ import { DefaultShellSection } from "@/settings/default-shell-section";
 import { PairDeviceModal } from "@/settings/pair-device-modal";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { NetworkSection } from "@/settings/network-section";
+import { DevicesAccessSection } from "@/devices/devices-access-section";
+import { ConnectedClientsSection } from "@/devices/connected-clients-section";
 import { DaemonUpdateCard } from "@/settings/daemon-update-card";
 import { DaemonConfigGate } from "@/settings/daemon-config-gate";
 import { resolveHostRefusal } from "@/hosts/host-refusal";
@@ -179,6 +181,8 @@ export function HostDevicesPage({ serverId }: { serverId: string }) {
   return (
     <div className="flex flex-col">
       <HostConnectionError serverId={serverId} />
+      <DevicesAccessSection serverId={serverId} />
+      <ConnectedClientsSection serverId={serverId} />
       <PairDeviceRow serverId={serverId} />
       <DaemonConfigGate serverId={serverId}>
         <NetworkSection serverId={serverId} />

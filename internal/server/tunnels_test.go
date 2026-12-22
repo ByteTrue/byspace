@@ -104,7 +104,7 @@ func TestTunnelOpenForwardsBytes(t *testing.T) {
 	srv.tunnelsEnabled = true
 	srv.mu.Unlock()
 	// A bcrypt-shaped hash satisfies the second gate without inventing a login.
-	srv.store.SetDaemonPasswordHash("$2a$12$abcdefghijklmnopqrstuv")
+	setDaemonPasswordHashForTest(t, srv, "$2a$12$abcdefghijklmnopqrstuv")
 
 	upstream := make(chan tunnel.Frame, 16)
 	result, err := srv.tunnelTarget().Open("t1", port, "", "", func(frame tunnel.Frame) error {

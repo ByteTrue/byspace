@@ -145,15 +145,23 @@ func newIsolatedTestServer(t *testing.T, homeDir string) *Server {
 // of key derivation inside every request these tests make — and past their deadlines once the race
 // detector is on and the runner is busy. What HashDaemonPassword produces is covered by its own unit
 // tests in the store package; these tests are about the auth path, not about the work factor.
+func setDaemonPasswordHashForTest(t *testing.T, srv *Server, hash string) {
+	t.Helper()
+	if err := srv.Store().SetDaemonPasswordHash(hash); err != nil {
+		t.Fatal(err)
+	}
+	if srv.passwords != nil {
+		srv.passwords.reloadFromPersisted(hash)
+	}
+}
+
 func setDaemonPassword(t *testing.T, srv *Server, plaintext string) {
 	t.Helper()
 	hash, err := bcrypt.GenerateFromPassword([]byte(plaintext), bcrypt.MinCost)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.Store().SetDaemonPasswordHash(string(hash)); err != nil {
-		t.Fatal(err)
-	}
+	setDaemonPasswordHashForTest(t, srv, string(hash))
 }
 
 // The credential file is readable only by its owner.

@@ -459,14 +459,6 @@ export const MutableDaemonConfigPatchSchema = z
       })
       .passthrough()
       .optional(),
-    // Plaintext goes in and is bcrypt-hashed server-side before persisting;
-    // null clears the password. The view never echoes either back.
-    auth: z
-      .object({
-        password: z.string().min(1).nullable().optional(),
-      })
-      .passthrough()
-      .optional(),
     // Daemon tunnel (issue 062/063): experimental, off by default.
     tunnel: z
       .object({
@@ -1534,6 +1526,20 @@ export const DaemonGetStatusRequestSchema = z.object({
 export const DaemonGetPairingOfferRequestSchema = z.object({
   type: z.literal("daemon.get_pairing_offer.request"),
   requestId: z.string(),
+});
+
+export const DaemonAuthPasswordSetRequestSchema = z.object({
+  type: z.literal("daemon.auth.password.set.request"),
+  requestId: z.string(),
+  password: z.string().nullable(),
+  currentPassword: z.string().optional(),
+});
+
+export const DaemonClientsListRequestSchema = z.object({
+  type: z.literal("daemon.clients.list.request"),
+  requestId: z.string(),
+  observe: z.boolean().optional(),
+  includeInternal: z.boolean().optional(),
 });
 
 export const DaemonConfigReloadRequestSchema = z.object({
@@ -3153,6 +3159,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WaitForFinishRequestSchema,
   DaemonGetStatusRequestSchema,
   DaemonGetPairingOfferRequestSchema,
+  DaemonAuthPasswordSetRequestSchema,
+  DaemonClientsListRequestSchema,
   DaemonConfigReloadRequestSchema,
   TunnelListRequestSchema,
   TunnelOpenRequestSchema,
@@ -3337,6 +3345,8 @@ export const ServerInfoStatusPayloadSchema = z
     webPushPublicKey: z.string().trim().min(1).optional(),
     protocolVersion: z.number().int().optional(),
     permissions: z.array(DaemonPermissionSchema).optional(),
+    passwordConfigured: z.boolean().optional(),
+    passwordManagedByEnv: z.boolean().optional(),
     localCredentialAuth: z.boolean().optional(),
     // Runtime-state gates only — not version gates. App and daemon
     // ship together, so every always-on capability is unconditional.
@@ -3345,6 +3355,8 @@ export const ServerInfoStatusPayloadSchema = z
         // Gates browser push: clients only subscribe when this is true and
         // webPushPublicKey is present. False when the daemon has no VAPID keys.
         webPush: z.boolean().optional(),
+        connectedClients: z.boolean().optional(),
+        daemonPasswordManagement: z.boolean().optional(),
       })
       .optional(),
   })
@@ -4600,6 +4612,61 @@ export const TunnelRemoveResponseSchema = z.object({
     peerId: z.string(),
     ok: z.boolean(),
     error: z.string().optional(),
+  }),
+});
+
+export const DaemonSessionSummarySchema = z.object({
+  sessionId: z.string(),
+  deviceKey: z.string().optional(),
+  principalId: z.string(),
+  accountId: z.string().optional(),
+  accountLabel: z.string().optional(),
+  credentialId: z.string().nullable().optional(),
+  isCurrentSession: z.boolean(),
+  name: z.string().nullable(),
+  platform: z.string().nullable(),
+  clientType: z.enum(["mobile", "browser", "cli", "mcp", "hub"]),
+  appKind: z.string().nullable().optional(),
+  osName: z.string().nullable().optional(),
+  osVersion: z.string().nullable().optional(),
+  deviceModel: z.string().nullable().optional(),
+  browserName: z.string().nullable().optional(),
+  appVersion: z.string().nullable(),
+  transport: z.enum(["local_ipc", "local", "tailscale", "direct", "relay", "via", "hub"]),
+  remoteIp: z.string().nullable().optional(),
+  ipSource: z.enum(["direct", "relay"]).nullable().optional(),
+  authMethod: z.string().nullable().optional(),
+  viaSessionId: z.string().optional(),
+  servesHostLink: z.boolean().optional(),
+  permissions: z.array(DaemonPermissionSchema),
+  connectedAt: z.string(),
+  socketCount: z.number().int().nonnegative(),
+});
+export type DaemonSessionSummary = z.infer<typeof DaemonSessionSummarySchema>;
+
+export const DaemonClientsListResponseSchema = z.object({
+  type: z.literal("daemon.clients.list.response"),
+  payload: z.object({
+    requestId: z.string(),
+    subscriptionId: z.string().optional(),
+    sessions: z.array(DaemonSessionSummarySchema),
+  }),
+});
+
+export const DaemonClientsChangedSchema = z.object({
+  type: z.literal("daemon.clients.changed"),
+  payload: z.object({
+    subscriptionId: z.string(),
+    sessions: z.array(DaemonSessionSummarySchema),
+  }),
+});
+
+export const DaemonAuthPasswordSetResponseSchema = z.object({
+  type: z.literal("daemon.auth.password.set.response"),
+  payload: z.object({
+    requestId: z.string(),
+    passwordConfigured: z.boolean(),
+    disconnectedSessionCount: z.number().int().nonnegative(),
   }),
 });
 
@@ -6129,6 +6196,9 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   SendAgentMessageResponseMessageSchema,
   DaemonGetStatusResponseSchema,
   DaemonGetPairingOfferResponseSchema,
+  DaemonAuthPasswordSetResponseSchema,
+  DaemonClientsListResponseSchema,
+  DaemonClientsChangedSchema,
   DaemonConfigReloadResponseSchema,
   TunnelListResponseSchema,
   TunnelOpenResponseSchema,
@@ -6360,6 +6430,9 @@ export type ListProviderFeaturesResponseMessage = z.infer<
 export type ListAvailableProvidersResponse = z.infer<typeof ListAvailableProvidersResponseSchema>;
 export type DaemonGetStatusResponse = z.infer<typeof DaemonGetStatusResponseSchema>;
 export type DaemonGetPairingOfferResponse = z.infer<typeof DaemonGetPairingOfferResponseSchema>;
+export type DaemonAuthPasswordSetResponse = z.infer<typeof DaemonAuthPasswordSetResponseSchema>;
+export type DaemonClientsListResponse = z.infer<typeof DaemonClientsListResponseSchema>;
+export type DaemonClientsChanged = z.infer<typeof DaemonClientsChangedSchema>;
 export type DaemonConfigReloadResponse = z.infer<typeof DaemonConfigReloadResponseSchema>;
 export type DiagnosticsResponse = z.infer<typeof DiagnosticsResponseSchema>;
 export type GetProvidersSnapshotResponseMessage = z.infer<
@@ -6668,12 +6741,33 @@ export const HelloAuthSchema = z.discriminatedUnion("kind", [
 ]);
 export type HelloAuth = z.infer<typeof HelloAuthSchema>;
 
+export const HelloClientPlatformSchema = z.enum([
+  "macos",
+  "linux",
+  "windows",
+  "ios",
+  "android",
+  "web",
+  "unknown",
+]);
+export const HelloClientInfoSchema = z.object({
+  name: z.string().max(128).optional(),
+  platform: HelloClientPlatformSchema.optional(),
+  appKind: z.string().max(32).optional(),
+  osName: z.string().max(48).optional(),
+  osVersion: z.string().max(48).optional(),
+  deviceModel: z.string().max(96).optional(),
+  browserName: z.string().max(48).optional(),
+});
+export type HelloClientInfo = z.infer<typeof HelloClientInfoSchema>;
+
 export const WSHelloMessageSchema = z.object({
   type: z.literal("hello"),
   clientId: z.string().min(1),
   clientType: WSClientTypeSchema.optional().default("browser"),
   protocolVersion: z.number().int(),
   appVersion: z.string().optional(),
+  clientInfo: HelloClientInfoSchema.optional(),
   auth: HelloAuthSchema.optional(),
 });
 

@@ -380,8 +380,17 @@ type Server struct {
 	// this map acts as the owner, which is how a direct local connection behaves.
 	sinkPermissions map[frameSink][]string
 	// sinkAgentIDs is the authenticated per-agent identity for a socket.
-	sinkAgentIDs      map[frameSink]string
-	sinkAuthMethods   map[frameSink]string
+	sinkAgentIDs    map[frameSink]string
+	sinkAuthMethods map[frameSink]string
+	// passwords owns the live daemon password lifecycle; nil on minimal test servers.
+	passwords *daemonPasswordStore
+	// sinkClients holds the admitted client session metadata shown in Devices.
+	sinkClients map[frameSink]*connectedClientSession
+	// clientSubscriptions maps observing sockets to their daemon.clients.changed subscription.
+	clientSubscriptions map[frameSink]string
+	// sinkTransports and sinkRemoteIPs describe how an admitted socket reached the daemon.
+	sinkTransports    map[frameSink]string
+	sinkRemoteIPs     map[frameSink]string
 	agentCredentialMu sync.Mutex
 	agentCredentials  *agentCredentialStore
 	// relayAuthPending_ marks relay connections that have not yet proven a password inside the
@@ -520,6 +529,15 @@ func New(opts Options) (*Server, error) {
 
 	st := store.New(homeDir)
 	st.SetServerID(serverID)
+	initialPasswordHash, passwordManagedByEnv, passwordErr := initialDaemonPassword(st)
+	if passwordErr != nil {
+		return nil, passwordErr
+	}
+	passwordStore := newDaemonPasswordStore(daemonPasswordStoreOptions{
+		initialHash:  initialPasswordHash,
+		managedByEnv: passwordManagedByEnv,
+		persistHash:  func(hash string) error { return st.SetDaemonPasswordHash(hash) },
+	})
 	// E2E specs assert exact workspace counts, so the daemon-owned Chief workspace must be
 	// suppressible: with it present every count shifts by one.
 
@@ -562,6 +580,7 @@ func New(opts Options) (*Server, error) {
 		pubKeyB64:             pubB64,
 		vapidKeys:             vapidKeys,
 		store:                 st,
+		passwords:             passwordStore,
 		webUI:                 ui,
 		piCommand:             opts.PiCommand,
 		piSessionDir:          opts.PiSessionDir,
@@ -580,6 +599,10 @@ func New(opts Options) (*Server, error) {
 		fileSubs:              make(map[string]fileSubscription),
 		diffSubs:              make(map[string]diffSubscription),
 		connections:           make(map[frameSink]bool),
+		sinkClients:           make(map[frameSink]*connectedClientSession),
+		clientSubscriptions:   make(map[frameSink]string),
+		sinkTransports:        make(map[frameSink]string),
+		sinkRemoteIPs:         make(map[frameSink]string),
 		timelineViews:         make(map[frameSink]map[string]bool),
 		connectionPresence:    make(map[frameSink]attention.ConnectionPresence),
 		directorySyncSinks:    make(map[frameSink]bool),
@@ -794,11 +817,27 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if s.daemonPasswordHash() != "" {
 			token, ok := requestBearerToken(r)
 			_, agentCredential := s.agentIDForCredential(token)
-			if !ok || (!s.authorizedByDaemonCredential(s.homeDir, token) && !(path == "/ws" && agentCredential)) {
+			if !ok {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusUnauthorized)
 				_, _ = w.Write([]byte(`{"error":"Unauthorized"}`))
 				return
+			}
+			authorized := s.cliCredentialAccepted(s.homeDir, token) || (path == "/ws" && agentCredential)
+			if !authorized {
+				verification := s.verifyDaemonPassword(token)
+				if verification.Throttled {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusTooManyRequests)
+					_, _ = w.Write([]byte(`{"error":"Too many authentication attempts"}`))
+					return
+				}
+				if !verification.OK {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusUnauthorized)
+					_, _ = w.Write([]byte(`{"error":"Unauthorized"}`))
+					return
+				}
 			}
 		}
 	}
@@ -824,15 +863,21 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if r.URL.Path == "/api/status" {
 		hostname, _ := os.Hostname()
+		passwordStatus := daemonPasswordStatus{Configured: s.daemonPasswordHash() != ""}
+		if s.passwords != nil {
+			passwordStatus = s.passwords.getStatus()
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":      "server_info",
-			"serverId":    s.serverID,
-			"hostname":    hostname,
-			"version":     s.version,
-			"machineKind": detectHostMachineKind(),
-			"listen":      r.Host,
+			"status":               "server_info",
+			"serverId":             s.serverID,
+			"hostname":             hostname,
+			"version":              s.version,
+			"machineKind":          detectHostMachineKind(),
+			"listen":               r.Host,
+			"passwordConfigured":   passwordStatus.Configured,
+			"passwordManagedByEnv": passwordStatus.ManagedByEnv,
 		})
 		return
 	}
@@ -875,6 +920,15 @@ func (s *Server) handleDirectWS(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(64 * 1024 * 1024)
 
 	sink := &wsSink{ws: ws}
+	remoteIP := ""
+	if host, _, splitErr := net.SplitHostPort(r.RemoteAddr); splitErr == nil {
+		remoteIP = host
+	}
+	transport := "direct"
+	if IsLoopbackHost(remoteIP) {
+		transport = "local"
+	}
+	s.setSinkTransport(sink, transport, remoteIP)
 	s.serveSessionOnSink(r.Context(), sink, func(ctx context.Context) (e2ee.Frame, error) {
 		msgType, data, err := ws.Read(ctx)
 		if err != nil {
@@ -1077,6 +1131,7 @@ func (s *Server) serveRelayDataConn(ctx context.Context, relayWSURL, cid string)
 	// A relay connection is reachable by anyone who saw the pairing offer, which carries the
 	// serverId and public key but not the password. It starts with no permissions and proves its
 	// credential in the encrypted hello. A host with no password does not serve relay sessions.
+	s.setSinkTransport(adapter, "relay", "")
 	s.relayAuthPending(adapter)
 
 	// greeted: false. A relay socket starts unhandshaked, which keeps it out of every broadcast
@@ -1153,8 +1208,13 @@ func (s *Server) serveSessionOnSinkGreeted(
 		delete(s.sinkPermissions, sink)
 		delete(s.sinkAgentIDs, sink)
 		delete(s.sinkAuthMethods, sink)
+		delete(s.sinkClients, sink)
+		delete(s.clientSubscriptions, sink)
+		delete(s.sinkTransports, sink)
+		delete(s.sinkRemoteIPs, sink)
 		s.mu.Unlock()
 		s.relayAuthForget(sink)
+		s.notifyConnectedClientsChanged()
 		s.notePRStatusConnectionsChanged()
 		// A closed socket must stop receiving terminal output; the terminal outlives it.
 		s.releaseTerminalSubscriptions(sink, "")
@@ -1513,6 +1573,12 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			"requestId": base.RequestID,
 			"agentIds":  ids,
 		})
+
+	case "daemon.clients.list.request":
+		s.handleDaemonClientsList(ctx, sink, raw)
+
+	case "daemon.auth.password.set.request":
+		s.handleDaemonAuthPasswordSet(ctx, sink, raw)
 
 	case "daemon.get_status.request":
 		hostname, _ := os.Hostname()

@@ -1572,21 +1572,10 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			Config    map[string]any `json:"config"`
 		}
 		_ = json.Unmarshal(raw, &req)
-		// The wire carries the plaintext password and reads back a derived boolean; the file
-		// carries the bcrypt hash. Translating here keeps the two apart — persisting the plaintext
-		// would leave the password in a readable file, and echoing the hash would hand every
-		// client a copy of it.
-		passwordHash, applyAuth, hashErr := takeDaemonAuthPatch(req.Config)
-		// Validated on write so a malformed entry is reported next to the edit that caused it,
-		// rather than failing later where the message says nothing about the settings.
-		if hashErr != nil {
-			_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
-				"requestId": req.RequestID,
-				"config":    s.loadDaemonConfigView(),
-				"error":     hashErr.Error(),
-			})
-			return
-		}
+		// Password changes have their own RPC with current-password verification and session
+		// eviction. A config patch that still carries an auth block must never write a password or
+		// overwrite the hash with the derived passwordSet boolean.
+		delete(req.Config, "auth")
 		// LAN access is stored as `daemon.listen`, not as the derived `network` view. Translating
 		// here is what makes the toggle take effect: the next start binds the saved address.
 		lanAccess, hasLANPatch := takeDaemonNetworkPatch(req.Config)
@@ -1608,44 +1597,24 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		// ability to drive agents, so the invariant is enforced here rather than trusted to the
 		// app. Checked on the resulting state so a single patch may disable LAN and clear the
 		// password together.
-		if (hasLANPatch || applyAuth) && lanOpen(s.listenIntent(persistedListen)) {
-			passwordSet := s.store.DaemonPasswordHash() != ""
-			if applyAuth {
-				passwordSet = strings.TrimSpace(passwordHash) != ""
-			}
-			if !passwordSet {
-				message := "set a password before allowing LAN access"
-				if applyAuth {
-					message = "turn LAN access off before clearing the password"
-				}
-				_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
-					"requestId": req.RequestID,
-					"config":    s.loadDaemonConfigView(),
-					"error":     message,
-				})
-				return
-			}
+		if hasLANPatch && lanOpen(s.listenIntent(persistedListen)) && s.daemonPasswordHash() == "" {
+			_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
+				"requestId": req.RequestID,
+				"config":    s.loadDaemonConfigView(),
+				"error":     "set a password before allowing LAN access",
+			})
+			return
 		}
 		// The relay is reachable from the internet, and the offering link carries the serverId and
 		// public key but no password. Enabling it without one would hand the machine to anyone
 		// holding that link, so the same invariant as LAN access applies: a password first.
-		if relayConfigFromStore(req.Config).Enabled {
-			passwordSet := s.store.DaemonPasswordHash() != ""
-			if applyAuth {
-				passwordSet = strings.TrimSpace(passwordHash) != ""
-			}
-			if !passwordSet {
-				message := "set a password before enabling the relay"
-				if applyAuth {
-					message = "turn the relay off before clearing the password"
-				}
-				_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
-					"requestId": req.RequestID,
-					"config":    s.loadDaemonConfigView(),
-					"error":     message,
-				})
-				return
-			}
+		if relayConfigFromStore(req.Config).Enabled && s.daemonPasswordHash() == "" {
+			_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
+				"requestId": req.RequestID,
+				"config":    s.loadDaemonConfigView(),
+				"error":     "set a password before enabling the relay",
+			})
+			return
 		}
 		if validationErr := store.ValidateEffectiveDaemonConfig(s.store.LoadDaemonConfig(), req.Config, providers.ServedProviderIDs()); validationErr != nil {
 			fmt.Fprintf(os.Stderr, "daemon config rejected: %v\n", validationErr)
@@ -1655,17 +1624,6 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 				"error":     validationErr.Error(),
 			})
 			return
-		}
-		if applyAuth {
-			if err := s.store.SetDaemonPasswordHash(passwordHash); err != nil {
-				fmt.Fprintf(os.Stderr, "daemon config rejected: %v\n", err)
-				_ = sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
-					"requestId": req.RequestID,
-					"config":    s.loadDaemonConfigView(),
-					"error":     err.Error(),
-				})
-				return
-			}
 		}
 		// The machine follows the configuration: a start-at-login preference this patch carries is
 		// applied before it is stored, so a registration that could not be written leaves the
@@ -1719,10 +1677,30 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		// Report what actually took effect. Three empty lists told the settings page nothing:
 		// it could not distinguish "applied", "needs a restart" and "the environment owns
 		// this setting, your edit is ignored".
+		s.mu.Lock()
+		previousSnapshot := s.lastConfigSnapshot
+		s.mu.Unlock()
 		next := s.daemonConfigSnapshot()
-		changed := diffConfigPaths(s.lastConfigSnapshot, next)
+		changed := diffConfigPaths(previousSnapshot, next)
+		s.mu.Lock()
 		s.lastConfigSnapshot = next
-		report := configReloadReport(s.lastConfigSnapshot, next, changed)
+		s.mu.Unlock()
+		report := configReloadReport(previousSnapshot, next, changed)
+		if s.passwords != nil {
+			reloaded := s.passwords.reloadFromPersisted(s.store.DaemonPasswordHash())
+			if reloaded.Changed {
+				if reloaded.Configured {
+					closeReason := "Password required"
+					if reloaded.PreviousConfigured {
+						closeReason = "Incorrect password"
+					}
+					_ = s.evictPasswordSessions(nil, closeReason)
+				}
+				s.ApplyRelayConfig(ctx)
+				s.broadcastServerInfoToAdmitted()
+				s.notifyConnectedClientsChanged()
+			}
+		}
 		// A setting the daemon only reads at startup needs a new process. Schedule that restart for
 		// the next idle moment instead of leaving the user to run a restart command by hand.
 		if restartRequired, _ := report["restartRequiredPaths"].([]string); len(restartRequired) > 0 {

@@ -234,19 +234,23 @@ func runDaemonSetPassword(args []string, stdin io.Reader, stdout io.Writer) erro
 	if !*clear {
 		passwordValue = password
 	}
-	if err := sendSessionReq(ctx, ws, map[string]any{
-		"type":      "set_daemon_config_request",
+	request := map[string]any{
+		"type":      "daemon.auth.password.set.request",
 		"requestId": "cli_setpw_1",
-		"config":    map[string]any{"auth": map[string]any{"password": passwordValue}},
-	}); err != nil {
+		"password":  passwordValue,
+	}
+	// A session authenticated by the local credential needs no current password. A remote CLI
+	// carrying the shared password in the environment supplies it as the current password.
+	if info := serverInfoFor(ws); info == nil || info["localCredentialAuth"] != true {
+		if current := strings.TrimSpace(os.Getenv("BYSPACE_PASSWORD")); current != "" {
+			request["currentPassword"] = current
+		}
+	}
+	if err := sendSessionReq(ctx, ws, request); err != nil {
 		return err
 	}
-	payload, err := waitSessionResp(ctx, ws, "set_daemon_config_response", "")
-	if err != nil {
+	if _, err := waitSessionResp(ctx, ws, "daemon.auth.password.set.response", ""); err != nil {
 		return err
-	}
-	if msg, ok := payload["error"].(string); ok && strings.TrimSpace(msg) != "" {
-		return errors.New(msg)
 	}
 	if *clear {
 		fmt.Fprintln(stdout, "password cleared")

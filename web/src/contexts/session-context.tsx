@@ -24,7 +24,11 @@ import { DEFAULT_NOTIFICATION_PREFERENCES } from "@/protocol/notification-prefer
 import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { AgentPermissionResponse } from "@/protocol/agent-types";
 import { getHostRuntimeStore, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
-import { selectAgentTimelineState, useSessionStore } from "@/stores/session-store";
+import {
+  daemonServerInfoFromPayload,
+  selectAgentTimelineState,
+  useSessionStore,
+} from "@/stores/session-store";
 import { useWorkspaceSetupStore } from "@/stores/workspace-setup-store";
 import { sendOsNotification } from "@/push-notifications/os-notifications";
 import { getIsAppActivelyVisible, getIsAppVisible } from "@/platform/app-visibility";
@@ -171,13 +175,7 @@ function SessionProviderInternal({
       return;
     }
 
-    updateSessionServerInfo(serverId, {
-      serverId: serverInfo.serverId,
-      hostname: serverInfo.hostname,
-      version: serverInfo.version,
-      ...(serverInfo.machineKind !== undefined ? { machineKind: serverInfo.machineKind } : {}),
-      ...(serverInfo.features ? { features: serverInfo.features } : {}),
-    });
+    updateSessionServerInfo(serverId, daemonServerInfoFromPayload(serverInfo));
   }, [connection, serverId, updateSessionServerInfo]);
 
   // Voice session registration is retired (issue 025 C8).
@@ -398,13 +396,7 @@ function SessionProviderInternal({
       if (message.type !== "status") return;
       const serverInfo = parseServerInfoStatusPayload(message.payload);
       if (serverInfo) {
-        updateSessionServerInfo(serverId, {
-          serverId: serverInfo.serverId,
-          hostname: serverInfo.hostname,
-          version: serverInfo.version,
-          ...(serverInfo.machineKind !== undefined ? { machineKind: serverInfo.machineKind } : {}),
-          ...(serverInfo.features ? { features: serverInfo.features } : {}),
-        });
+        updateSessionServerInfo(serverId, daemonServerInfoFromPayload(serverInfo));
         return;
       }
     });

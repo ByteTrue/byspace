@@ -7,6 +7,8 @@ import (
 	"strings"
 )
 
+const daemonAuthPatchKey = "password"
+
 // Config reload accounting, ported from daemon-config-store.ts.
 //
 // The client needs to tell the user which settings took effect and which need a restart. The

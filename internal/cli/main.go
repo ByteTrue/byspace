@@ -1705,9 +1705,11 @@ func dialUnixSocket(ctx context.Context, socketPath string) (*websocket.Conn, er
 		ws.CloseNow()
 		return nil, err
 	}
-	if _, err := waitSessionResp(ctx, ws, "status", "server_info"); err != nil {
+	info, err := waitSessionResp(ctx, ws, "status", "server_info")
+	if err != nil {
 		ws.CloseNow()
 		return nil, err
 	}
+	rememberServerInfo(ws, info)
 	return ws, nil
 }

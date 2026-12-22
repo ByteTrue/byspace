@@ -88,6 +88,10 @@ import type {
   ProviderDiagnosticResponseMessage,
   DaemonGetStatusResponse,
   DaemonGetPairingOfferResponse,
+  DaemonAuthPasswordSetResponse,
+  DaemonClientsListResponse,
+  DaemonClientsChanged,
+  DaemonSessionSummary,
   TunnelOpenResponse,
   TunnelListResponse,
   TunnelCreateResponse,
@@ -627,6 +631,19 @@ export interface DaemonPairingOfferOptions {
   requestId?: string;
   timeout?: number;
 }
+export interface SetDaemonPasswordInput {
+  password: string | null;
+  currentPassword?: string;
+}
+export type SetDaemonPasswordResult = DaemonAuthPasswordSetResponse["payload"];
+export interface DaemonClientsListOptions {
+  observe?: boolean;
+  includeInternal?: boolean;
+  requestId?: string;
+  timeout?: number;
+}
+export type DaemonClientsListPayload = DaemonClientsListResponse["payload"];
+export type { DaemonClientsChanged, DaemonSessionSummary };
 type DaemonUpdateState = z.infer<typeof DaemonUpdateGetStateResponseSchema>["payload"]["state"];
 type DaemonUpdateCheckAndInstallResult = z.infer<
   typeof DaemonUpdateCheckAndInstallResponseSchema
@@ -4761,6 +4778,38 @@ export class DaemonConnection {
         type: "daemon.get_pairing_offer.request",
       },
       responseType: "daemon.get_pairing_offer.response",
+      timeout: options?.timeout,
+    });
+  }
+
+  async setDaemonPassword(
+    input: SetDaemonPasswordInput,
+    requestId?: string,
+  ): Promise<SetDaemonPasswordResult> {
+    return this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "daemon.auth.password.set.request",
+        password: input.password,
+        ...(input.currentPassword !== undefined ? { currentPassword: input.currentPassword } : {}),
+      },
+      responseType: "daemon.auth.password.set.response",
+    });
+  }
+
+  async listConnectedClients(
+    options?: DaemonClientsListOptions,
+  ): Promise<DaemonClientsListPayload> {
+    return this.sendCorrelatedSessionRequest({
+      requestId: options?.requestId,
+      message: {
+        type: "daemon.clients.list.request",
+        ...(options?.observe !== undefined ? { observe: options.observe } : {}),
+        ...(options?.includeInternal !== undefined
+          ? { includeInternal: options.includeInternal }
+          : {}),
+      },
+      responseType: "daemon.clients.list.response",
       timeout: options?.timeout,
     });
   }
