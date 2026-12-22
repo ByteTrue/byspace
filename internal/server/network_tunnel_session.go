@@ -667,14 +667,16 @@ func (s *networkTunnelSession) handleInboundData(streamID uint32, data []byte) {
 	select {
 	case inboundCh <- chunk:
 	case <-done:
-		s.mu.Lock()
-		stream.pendingRecv -= length
-		s.connRecvWindow += length
-		s.mu.Unlock()
+		// cleanupStreamLocked already returned connection credit for every pending byte,
+		// including this chunk, before closing done.
 	case <-s.ctx.Done():
 	default:
 		s.mu.Lock()
-		stream.pendingRecv -= length
+		if stream.pendingRecv >= length {
+			stream.pendingRecv -= length
+		} else {
+			stream.pendingRecv = 0
+		}
 		s.connRecvWindow += length
 		s.mu.Unlock()
 		s.sendCloseFrame(streamID, tunnelCloseFlowControlError, fmt.Sprintf("Stream %d inbound queue full", streamID))

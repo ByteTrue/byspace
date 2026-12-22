@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/proc"
 )
 
 const tunnelProbeTimeout = 5 * time.Second
@@ -42,7 +44,7 @@ func (p *cloudflaredTunnelProvider) Status(ctx context.Context) map[string]any {
 	binary := cloudflaredBinary()
 	probeCtx, cancel := context.WithTimeout(ctx, tunnelProbeTimeout)
 	defer cancel()
-	output, err := exec.CommandContext(probeCtx, binary, "--version").CombinedOutput()
+	output, err := proc.CommandContext(probeCtx, binary, "--version").CombinedOutput()
 	if err != nil {
 		var execErr *exec.Error
 		if errors.As(err, &execErr) || errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
@@ -84,7 +86,7 @@ func (p *cloudflaredTunnelProvider) Open(ctx context.Context, _ string, target m
 		events.OnEvent("connecting", "", "", "Starting cloudflared...", "")
 	}
 	binary := cloudflaredBinary()
-	cmd := exec.Command(binary, "tunnel", "--no-autoupdate", "--url", formatTunnelTargetURL(host, port))
+	cmd := proc.Command(binary, "tunnel", "--no-autoupdate", "--url", formatTunnelTargetURL(host, port))
 	reader, writer := io.Pipe()
 	cmd.Stdout = writer
 	cmd.Stderr = writer
@@ -272,7 +274,7 @@ func tailscaleHasFunnelCapability(status tailscaleStatusPayload) bool {
 func probeTailscaleFunnel(ctx context.Context, binary string) (map[string]any, string, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, tunnelProbeTimeout)
 	defer cancel()
-	output, err := exec.CommandContext(probeCtx, binary, "status", "--json").CombinedOutput()
+	output, err := proc.CommandContext(probeCtx, binary, "status", "--json").CombinedOutput()
 	if err != nil {
 		var execErr *exec.Error
 		if errors.As(err, &execErr) || errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
@@ -332,7 +334,7 @@ var tailscaleReservedPorts = map[int]string{}
 func occupiedTailscaleFunnelPorts(ctx context.Context, binary string) (map[int]bool, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, tunnelProbeTimeout)
 	defer cancel()
-	output, err := exec.CommandContext(probeCtx, binary, "funnel", "status", "--json").CombinedOutput()
+	output, err := proc.CommandContext(probeCtx, binary, "funnel", "status", "--json").CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("could not inspect Tailscale Funnel status: %w", err)
 	}
@@ -431,7 +433,7 @@ func (p *tailscaleFunnelProvider) Open(ctx context.Context, exposureID string, t
 	if events.OnEvent != nil {
 		events.OnEvent("connecting", "", "", "Starting Tailscale Funnel...", "")
 	}
-	cmd := exec.Command(binary, "funnel", fmt.Sprintf("--https=%d", port), formatTunnelTargetURL(host, portTarget))
+	cmd := proc.Command(binary, "funnel", fmt.Sprintf("--https=%d", port), formatTunnelTargetURL(host, portTarget))
 	reader, writer := io.Pipe()
 	cmd.Stdout = writer
 	cmd.Stderr = writer

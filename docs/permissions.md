@@ -1,6 +1,6 @@
 # Daemon permissions
 
-The daemon authorizes principals with semantic permissions. RPC names and protocol namespaces are not authority.
+The daemon authorizes principals with semantic permissions. RPC names and protocol namespaces are not authority. The completed parity boundaries are recorded in [ADR-0010](adr/0010-parity-completion-boundaries.md).
 
 ## Identity and admission
 
@@ -10,8 +10,10 @@ The daemon authorizes principals with semantic permissions. RPC names and protoc
 - **Host password** — The daemon-wide secret set in Devices or `daemon.auth.password` (bcrypt in config, or managed by `BYSPACE_PASSWORD`). Changing it bumps the password version and disconnects sessions and credentials bound to the old version. The minimum policy is 8 characters, non-whitespace, at most 72 UTF-8 bytes, valid UTF-8.
 - **Owner IPC** — The local CLI and tray connect through an OS-authenticated owner socket (`0700` directory, `0600` Unix socket, or Windows named pipe DACL) published in the daemon PID record. OS ownership is the credential; no local credential file is created.
 - **Agent MCP capability token** — Each launched agent may receive an injected `byspace` HTTP MCP entry for `/_internal/mcp/agents` carrying a per-agent 256-bit token. The registry stores only SHA-256 hashes, binds a valid token to its agent id, rejects a mismatched `callerAgentId` query, requires the agent to be launching or loaded and unarchived, and revokes on close/archive/delete. Local owner IPC and the daemon password remain owner fallbacks (the password path shares the daemon verification limiter and returns 429 when throttled).
-- **Access policy** — The daemon is `open` or `protected`. A configured password makes the effective policy protected. `relayRequiresAuth` can additionally require authentication over relay while LAN/Tailscale/direct access stays open. Policy changes evict sessions that no longer qualify and revoke affected network tunnel tickets/sessions.
+- **Session permission ceiling** — A `hello` may carry `sessionPermissions`. Admission intersects that ceiling with the credential's permissions (and, for a routed or host-link channel, with the parent channel's ceiling); account updates re-apply the ceiling instead of widening the session. A routed session also carries a producer server/source identity, and a caller cannot spoof another caller's source.
+- **Access policy** — The daemon is `open` or `protected`. A configured password makes the effective policy protected. `relayRequiresAuth` can additionally require authentication over relay while LAN/Tailscale/direct access stays open. Turning on protection or relay auth from a remote connection without a proven device key is refused (the way-back-in guard) so the caller cannot lock itself out. Policy, permission, account, credential and password changes evict sessions and pending handshakes and revoke affected host channels, host routes, host links and network tunnel tickets/sessions.
 - **Device authentication** — Remote devices generate an Ed25519 keypair in the browser (`byspace-device-auth/1` transcript), request a challenge in `hello`, and answer with a signature covering the challenge, nonce, server ID, password version, and device label. Password admission enrolls the device key; later connections use `device_key` without resending the password. Revoking a credential or account evicts its sessions immediately.
+- **Host links and routed sessions** — Host-link channels intersect their permissions with the parent caller and carry a flow-control handshake with bounded queues (32 MiB per channel, 4096 pending frames, 256 MiB shared, acknowledgment sequence and 64 MiB parent backpressure). Per-caller, global and per-link route/channel caps bound fan-out; downstream `server_info` and rejection frames are verified; routed `tunnel_hello` is admitted only with `workspace.write`. Host-target parsing rejects duplicate query values, malformed ports and unsupported SSH query keys, and the web client rejects `ssh://` input while keeping stored Remote SSH profiles marked unsupported.
 
 Direct loopback and owner-IPC sessions are owned by the local user. Remote direct, relay, and routed sessions use the same admission rules: relay starts with no authority and must prove its credential in the encrypted `hello` inside the transport; a host with no password refuses relay sessions unless a device credential or invitation admits them under policy.
 
@@ -40,22 +42,22 @@ A delegating principal can grant only authority it already possesses. Creating t
 
 ## Session scopes
 
-An account session can be narrowed with a `SessionScope`: `projectIds`, `workspaceIds`, and `pathPrefixes`. Operation classification still decides what an operation needs; scope checking runs after the permission check and rejects resource-bearing messages whose IDs, paths, agent/workspace lookups, or file/config targets fall outside the scope. Scope cannot widen permissions, and `access.manage` session-scope changes themselves are checked against the caller's authority.
+An account session can be narrowed with a `SessionScope`: `projectIds`, `workspaceIds`, and `pathPrefixes`. Operation classification still decides what an operation needs; scope checking runs after the permission check and rejects resource-bearing messages whose IDs, paths, agent/workspace/terminal/schedule lookups, or file/config/clone/directory targets fall outside the scope. Scope also filters outbound session events and directory/list entries to in-scope resources. Scope cannot widen permissions, and `access.manage` session-scope changes themselves are checked against the caller's authority.
 
 ## MCP Server
 
 MCP Server access is a separate credential surface with the same permission model:
 
 - Static bearer tokens and OAuth-issued tokens are stored as credential records with explicit permissions, optional expiry, auth kind, redirect host for OAuth, and last-used timestamps.
-- Per-agent MCP capability tokens authenticate `/_internal/mcp/agents` with the same agent authority as the WebSocket `agentCredential` door (`workspace.read`, `workspace.write`); both doors use the same semantic authorization table.
-- Every MCP tool invocation runs through the daemon's normal semantic authorization grammar, scoped to the permissions of the credential that proved the request. Tool definitions are filtered by permission before exposure.
-- OAuth 2.1 sign-in uses PKCE, signed stateless client registration, short-lived single-use authorization codes, owner approval decisions, and owner-minted approval codes. Approval codes are single-use, expiring, and bounded; pending sign-ins are bounded and expire.
+- The `/mcp` catalog exposes 40 top-level tools with precise input schemas and structured output shapes; tool definitions are filtered by permission before exposure, and every invocation runs through the daemon's normal semantic authorization grammar scoped to the credential's permissions. Async, direct, broadcast and payload-error responses are normalized into real MCP tool results or errors.
+- Per-agent MCP capability tokens authenticate `/_internal/mcp/agents` with the same agent authority as the WebSocket `agentCredential` door (`workspace.read`, `workspace.write`); both doors use the same semantic authorization table. A token binds to one active/unarchived agent, rejects a mismatched `callerAgentId`, and is revoked on close/archive/delete. Owner IPC and the daemon password are owner fallbacks, with password checks sharing the throttled limiter (429 when throttled).
+- OAuth 2.1 sign-in uses PKCE, signed stateless client registration, short-lived single-use authorization codes, owner approval decisions, and owner-minted approval codes. Approval codes are single-use, expiring, and bounded; pending sign-ins are bounded and expire; approval-expiry removals are pushed on timers.
 - With both bearer tokens and OAuth off, requests receive `auth.defaultPermissions`. A tunnel exposure refuses to open while both methods are off.
-- Tunnel-exposed MCP uses a loopback-only listener with only MCP/OAuth routes and the same auth checks; it never exposes daemon APIs, WebSocket, or the web UI.
+- Tunnel-exposed MCP uses a loopback-only listener with only MCP/OAuth routes and the same auth checks; it never exposes daemon APIs, WebSocket, or the web UI. The configured public URL accepts and normalizes a trailing slash and case before exposure.
 
 ## MCP Hub and plugin authentication
 
-Two areas stay outside this model by decision ([ADR-0009](adr/0009-pairing-and-authorization-match-upstream.md)): the **MCP Hub** remains BySpace's own stdio tools server configured hosts-wide, and **plugin authentication** is not ported. Plugin tools/resources that need external credentials continue to own their auth configuration; they do not gain Hub integration or upstream plugin-authentication RPCs.
+Two areas stay outside this model by decision ([ADR-0009](adr/0009-pairing-and-authorization-match-upstream.md), [ADR-0010](adr/0010-parity-completion-boundaries.md)): the **MCP Hub** remains BySpace's own stdio tools server configured hosts-wide, and **plugin authentication/runtime** is not ported (built-in Cloudflare Tunnel and Tailscale Funnel providers are native Go registrations, not plugins). Plugin tools/resources that need external credentials continue to own their auth configuration; they do not gain Hub integration or upstream plugin-authentication RPCs.
 
 ## Resources and enforcement
 

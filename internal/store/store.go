@@ -491,7 +491,7 @@ func (s *Store) EnsureWorkspaceForCwd(cwd string) (ProjectRecord, WorkspaceRecor
 	}
 
 	for _, ws := range workspaces {
-		if ws.ArchivedAt == nil && ws.Cwd == absCwd {
+		if ws.ArchivedAt == nil && pathutil.AreEquivalent(ws.Cwd, absCwd) {
 			for _, prj := range projects {
 				if prj.ProjectID == ws.ProjectID {
 					return prj, ws, nil

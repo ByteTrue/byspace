@@ -45,7 +45,10 @@ func (s *Server) daemonListenForLAN(allow bool) (string, error) {
 	if strings.TrimSpace(os.Getenv("BYSPACE_LISTEN")) != "" {
 		return "", fmt.Errorf("BYSPACE_LISTEN owns the listen address, so change that variable to change LAN access")
 	}
-	current := s.store.PersistedListenAddr()
+	current := ""
+	if s.store != nil {
+		current = s.store.PersistedListenAddr()
+	}
 	if strings.TrimSpace(current) == "" {
 		current = strings.TrimSpace(s.listenAddr)
 	}

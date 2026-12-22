@@ -15,6 +15,10 @@ import { defaultHostAppearance } from "@/hosts/appearance";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import { acceptHostKey, judgeHostKey } from "./host-keys";
+import {
+  dismissLegacyHostNotice,
+  getLegacyHostNoticeSnapshot,
+} from "@/hosts/legacy-registry-notice";
 import { isAgentArchiving, setAgentArchiving } from "@/hooks/use-archive-agent";
 import { queryClient } from "@/data/query-client";
 import {
@@ -2512,6 +2516,69 @@ describe("HostRuntimeStore", () => {
 
     store.syncHosts([]);
     session.clearSession(host.serverId);
+  });
+
+  it("salvages legacy host records without discarding valid hosts and backs up unreadable entries", async () => {
+    dismissLegacyHostNotice();
+    const storage = createMemoryHostRuntimeStorage();
+    const valid = makeHost({ serverId: "srv_valid", label: "Valid host" });
+    const legacyEntry = {
+      serverId: "srv_legacy_salvaged",
+      label: "Legacy salvaged",
+      connections: [
+        {
+          type: "directTcp",
+          endpoint: "legacy.local:6777",
+          password: "old-secret",
+        },
+      ],
+      preferredConnectionId: "direct:legacy.local:6777",
+    };
+    const unreadableEntry = { notAValidHost: true };
+    await storage.setItem(
+      "@byspace:daemon-registry",
+      JSON.stringify([valid, legacyEntry, unreadableEntry]),
+    );
+    await storage.setItem("@byspace:e2e", "1");
+    const store = new HostRuntimeStore({
+      storage,
+      deps: {
+        createConnection: () => {
+          throw new Error("createConnection should not be called");
+        },
+        connectToDaemon: async () => {
+          throw new Error("connectToDaemon should not be called");
+        },
+        getConnectionId: async () => "cid_test_legacy_salvage",
+      },
+    });
+    const registryLoaded = onceHostListMatches(store, () => store.isHostRegistryLoaded());
+    store.boot();
+    await registryLoaded;
+
+    expect(store.getHosts().map((host) => host.serverId)).toEqual([
+      "srv_valid",
+      "srv_legacy_salvaged",
+    ]);
+    const salvaged = store.getHosts().find((host) => host.serverId === "srv_legacy_salvaged");
+    expect(salvaged?.connections).toHaveLength(1);
+    expect(salvaged?.connections[0]?.type).toBe("directTcp");
+    expect(JSON.stringify(salvaged)).not.toContain("old-secret");
+    expect(getLegacyHostNoticeSnapshot()).toEqual(["Legacy salvaged"]);
+    await vi.waitFor(async () => {
+      const persisted = JSON.parse(
+        (await storage.getItem("@byspace:daemon-registry")) ?? "[]",
+      ) as unknown[];
+      expect(persisted).toHaveLength(2);
+    });
+    const backedUp = JSON.parse(
+      (await storage.getItem("@byspace:daemon-registry:unreadable")) ?? "[]",
+    ) as unknown[];
+    expect(backedUp).toEqual([unreadableEntry]);
+
+    dismissLegacyHostNotice();
+    expect(getLegacyHostNoticeSnapshot()).toEqual([]);
+    expect(JSON.stringify(store.getHosts())).not.toContain("old-secret");
   });
 
   it("marks the host registry loaded after boot reads storage", async () => {

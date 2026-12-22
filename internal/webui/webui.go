@@ -113,10 +113,10 @@ func hasFile(fsys fs.FS, name string) bool {
 
 func isExcludedPath(reqPath string) bool {
 	switch reqPath {
-	case "/api", "/public", "/ws", "/health", "/_byspace":
+	case "/api", "/public", "/ws", "/health", "/_byspace", "/mcp", "/.well-known", "/_internal":
 		return true
 	}
-	for _, prefix := range []string{"/api/", "/public/", "/_byspace/"} {
+	for _, prefix := range []string{"/api/", "/public/", "/_byspace/", "/mcp/", "/.well-known/", "/_internal/"} {
 		if strings.HasPrefix(reqPath, prefix) {
 			return true
 		}
@@ -240,7 +240,7 @@ func injectDaemonConnectionHint(htmlBytes []byte, r *http.Request, label, server
 	host := r.Host
 	useTLS := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 	hint := map[string]any{
-		"listen": defaultPortHost(host),
+		"listen": defaultPortHost(host, useTLS),
 		"useTls": useTLS,
 	}
 	if strings.TrimSpace(label) != "" {
@@ -268,22 +268,26 @@ func injectDaemonConnectionHint(htmlBytes []byte, r *http.Request, label, server
 	return []byte(script + htmlStr)
 }
 
-func defaultPortHost(host string) string {
+func defaultPortHost(host string, useTLS bool) string {
 	trimmed := strings.TrimSpace(host)
 	if trimmed == "" {
 		return host
+	}
+	port := "80"
+	if useTLS {
+		port = "443"
 	}
 	if strings.HasPrefix(trimmed, "[") {
 		if strings.Contains(trimmed, "]:") {
 			return trimmed
 		}
-		return trimmed + ":443"
+		return trimmed + ":" + port
+	}
+	if strings.Count(trimmed, ":") == 0 {
+		return trimmed + ":" + port
 	}
 	if strings.Count(trimmed, ":") == 1 {
 		return trimmed
 	}
-	if strings.Contains(trimmed, ":") {
-		return "[" + trimmed + "]:443"
-	}
-	return trimmed + ":80"
+	return "[" + trimmed + "]:" + port
 }
