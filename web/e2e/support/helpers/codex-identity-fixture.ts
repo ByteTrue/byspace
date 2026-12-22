@@ -1,4 +1,13 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
@@ -51,6 +60,11 @@ export function validateCodexIdentityCommand(command: string[]): void {
       );
     }
   }
+  accessSync(
+    command[0],
+    process.platform === "win32" ? constants.R_OK : constants.R_OK | constants.X_OK,
+  );
+  accessSync(command[1], constants.R_OK);
   if (command[3] !== "codex-identity-fixture")
     throw new Error("Invalid Codex identity fixture marker");
 }
@@ -91,14 +105,10 @@ export function createCodexIdentityFixture(): CodexIdentityFixture {
       pi: { enabled: false },
       mock: { enabled: false },
     };
+    const peerCommands = new Map<string, string[]>();
     for (const peer of peers) {
       mkdirSync(peer.home);
       const scenario = path.join(peer.home, "scenario.json");
-      const env: Record<string, string> = {
-        CODEX_HOME: peer.home,
-        OPENAI_BASE_URL: "https://gateway.invalid/v1/responses/",
-      };
-      if (peer.keyed) env.OPENAI_API_KEY = syntheticCodexKey;
       writeFileSync(
         scenario,
         JSON.stringify({
@@ -113,6 +123,16 @@ export function createCodexIdentityFixture(): CodexIdentityFixture {
       );
       const command = [process.execPath, script, scenario, "codex-identity-fixture"];
       validateCodexIdentityCommand(command);
+      peerCommands.set(peer.id, command);
+    }
+    for (const peer of peers) {
+      const command = peerCommands.get(peer.id);
+      if (!command) throw new Error("missing validated Codex identity fixture command");
+      const env: Record<string, string> = {
+        CODEX_HOME: peer.home,
+        OPENAI_BASE_URL: "https://gateway.invalid/v1/responses/",
+      };
+      if (peer.keyed) env.OPENAI_API_KEY = syntheticCodexKey;
       providers[peer.id] = {
         extends: "codex",
         label: peer.label,

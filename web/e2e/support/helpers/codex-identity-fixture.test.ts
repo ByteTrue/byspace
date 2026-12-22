@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -77,8 +77,48 @@ describe("Codex identity worker fixtures", () => {
           "",
         ]),
       ).toThrow();
+      expect(() =>
+        validateCodexIdentityCommand([
+          process.execPath,
+          script,
+          scenario,
+          "codex-identity-\0fixture",
+        ]),
+      ).toThrow();
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it.skipIf(process.platform === "win32")(
+    "refuses unreadable and non-executable peer files where permissions are enforced",
+    () => {
+      const root = mkdtempSync(path.join(tmpdir(), "codex-command-access-"));
+      const executable = path.join(root, "peer-executable");
+      const script = path.join(root, "peer.mjs");
+      const scenario = path.join(root, "scenario.json");
+      writeFileSync(executable, "// controlled executable\n");
+      writeFileSync(script, "// controlled file\n");
+      writeFileSync(scenario, "{}");
+      const command = [executable, script, scenario, "codex-identity-fixture"];
+      try {
+        chmodSync(executable, 0o755);
+        chmodSync(script, 0o644);
+        expect(() => validateCodexIdentityCommand(command)).not.toThrow();
+
+        chmodSync(executable, 0o644);
+        expect(() => validateCodexIdentityCommand(command)).toThrow();
+
+        chmodSync(executable, 0o755);
+        chmodSync(script, 0o000);
+        expect(() => validateCodexIdentityCommand(command)).toThrow();
+
+        chmodSync(script, 0o644);
+        chmodSync(executable, 0o111);
+        expect(() => validateCodexIdentityCommand(command)).toThrow();
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 });
