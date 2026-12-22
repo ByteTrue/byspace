@@ -1881,6 +1881,52 @@ export const zhCN: TranslationResources = {
       error: "错误",
     },
   },
+  connectionFailure: {
+    copyDetails: "复制详情",
+    copied: "详情已复制",
+    copyFailed: "无法复制详情",
+    retry: "重试",
+    detailsLabel: "技术详情",
+    kinds: {
+      timeout: "连接超时",
+      dns: "未找到主机",
+      refused: "连接被拒绝",
+      tls: "TLS/证书错误",
+      relay_unreachable: "无法连接中继",
+      e2ee: "加密握手失败",
+      hello_refusal: "连接被主机拒绝",
+      host_unreachable: "主机不可达",
+      closed: "连接已关闭",
+      unknown: "无法连接",
+    },
+    descriptions: {
+      timeout: "服务器未及时响应。请检查 host/port 和网络。",
+      dns: "无法解析主机名。请检查地址和 DNS。",
+      refused: "服务器拒绝了连接。请确认 daemon 是否正在此地址运行。",
+      tls: "无法验证 TLS 证书或握手。",
+      relay_unreachable: "无法连接中继服务，请检查 relay 连接或服务器状态。",
+      e2ee: "加密连接握手失败。主机密钥可能已更改，或中继服务被篡改。",
+      hello_refusal: "主机拒绝了此连接。",
+      host_unreachable: "主机不可达。请检查网络和防火墙。",
+      closed: "主机上线前连接已关闭。",
+      unknown: "无法连接。请检查 host/port，并确认 daemon 可达。",
+    },
+    fields: {
+      kind: "失败类型",
+      phase: "阶段",
+      transport: "传输",
+      closeCode: "关闭码",
+      closeReason: "关闭原因",
+      helloReason: "主机拒绝原因",
+      relayProbe: "中继健康检查",
+      message: "消息",
+      reason: "原因",
+      lastError: "上次错误",
+    },
+    relayReachable: "可达",
+    relayUnreachable: "不可达",
+    relayProbeFailed: "健康检查失败",
+  },
   hostRefusal: {
     passwordRequired: {
       title: "需要密码",
@@ -1893,18 +1939,31 @@ export const zhCN: TranslationResources = {
     updateRequired: {
       title: "更新 BySpace 以连接",
       incompatibleDescription: "此主机需要更新版本的 BySpace。",
+      unsupportedAuthDescription: "此主机需要当前版本的 BySpace 不支持的登录方式。",
+    },
+    pairingRequired: {
+      title: "需要配对",
+      description: "请将此设备重新与此主机配对以连接。",
     },
     inviteRequired: {
       title: "需要邀请",
-      description: "{{hostName}} 仅接受受邀账户。请向所有者索取邀请。",
+      description: "只有受邀账户才能使用 {{hostName}}。请向所有者索取邀请。",
     },
     accessRevoked: {
       title: "访问已撤销",
       description: "所有者已移除你对此主机的访问权限。请向其索取新的邀请。",
     },
-    deviceNotRecognized: {
-      title: "无法识别此设备",
-      description: "{{hostName}} 无法识别此设备。请向所有者索取新的邀请。",
+    deviceRevoked: {
+      title: "设备访问权限已撤销",
+      description: "{{hostName}} 不再接受此设备。请向所有者索取新的邀请。",
+    },
+    deviceNotVerified: {
+      title: "设备验证失败",
+      description: "{{hostName}} 无法验证此设备。请向所有者索取新的邀请。",
+    },
+    inviteUsed: {
+      title: "邀请已被使用",
+      description: "此邀请已被使用或取消。请向所有者索取新的邀请。",
     },
     inviteExpired: {
       title: "邀请已过期",
@@ -1922,12 +1981,17 @@ export const zhCN: TranslationResources = {
     shortStatus: {
       passwordRequired: "需要密码",
       updateRequired: "需要更新",
+      pairingRequired: "需要配对",
       inviteRequired: "需要邀请",
       accessRevoked: "访问已撤销",
       refused: "已拒绝",
     },
     actions: {
       enterPassword: "输入密码",
+      pairLink: "粘贴邀请链接",
+      scanQr: "扫描二维码",
+      checkForUpdates: "检查更新",
+      openSignIn: "登录",
     },
     passwordSheet: {
       label: "密码",
@@ -1939,6 +2003,7 @@ export const zhCN: TranslationResources = {
     },
   },
   pairing: {
+    unknownHost: "此主机",
     hostConfirmation: {
       title: "连接到此主机？",
       description: "此主机将能在此应用中运行代码，并访问你其他已连接的主机。仅在你认识它时才连接。",
@@ -2039,6 +2104,9 @@ export const zhCN: TranslationResources = {
         hostUnreachable: "Host 不可达。请检查网络和防火墙。",
         tlsError: "TLS 错误。只有 daemon 前方有 TLS terminator 时，直接连接才使用 SSL。",
         relayUnavailable: "无法连接中继服务，请检查 relay 连接或服务器状态。",
+        e2eeFailed: "加密握手失败。主机密钥可能已更改，或中继连接可能被篡改。",
+        connectionClosed: "主机上线前连接已关闭。",
+        helloRefused: "主机拒绝了此连接。",
         unableToConnect: "无法连接。请检查 host/port，并确认 daemon 可达。",
         details: "详情：{{detail}}",
       },
@@ -2938,6 +3006,7 @@ export const zhCN: TranslationResources = {
         reorderErrorMessage: "无法调整连接顺序",
         dragHandle: "调整 {{name}} 的优先级",
         timeout: "超时",
+        unavailable: "不可用",
         standby: "备用",
       },
       pairDevices: {

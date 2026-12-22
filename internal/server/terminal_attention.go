@@ -33,7 +33,7 @@ func (s *Server) terminalActivityChanged(terminalID, cwd, workspaceID, reason st
 	preview := terminalAttentionPreview(session)
 	recipient := s.notifyAttention(pushEvent{TerminalID: terminalID, Reason: reason, Timestamp: timestamp, Preview: preview}, plan)
 	for i, sink := range sinks {
-		_ = sendSessionMsg(context.Background(), sink, "terminal_attention_required", map[string]any{
+		_ = s.sendSessionMsg(context.Background(), sink, "terminal_attention_required", map[string]any{
 			"serverId": s.serverID, "terminalId": terminalID, "workspaceId": workspaceID,
 			"cwd": cwd, "reason": reason, "timestamp": timestamp,
 			"title": title, "body": preview, "shouldNotify": i == recipient,

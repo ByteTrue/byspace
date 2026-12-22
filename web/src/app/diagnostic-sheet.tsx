@@ -256,8 +256,16 @@ async function collectHostDiagnosticSections(
       ]),
     );
 
-    const result = await connection.collectDiagnostics();
-    sections.push(result.diagnostic);
+    if (serverInfo?.features?.daemonDiagnostics === true) {
+      const result = await connection.collectDiagnostics();
+      sections.push(result.diagnostic);
+    } else {
+      sections.push(
+        formatDiagnosticSection(`Daemon diagnostics: ${host.label}`, [
+          { label: "Status", value: "unsupported by this daemon" },
+        ]),
+      );
+    }
 
     return { sections, status: "done" };
   } catch (error) {

@@ -64,7 +64,7 @@ func (s *Server) sendMCPHubConfig(ctx context.Context, sink frameSink, responseT
 		s.sendMCPHubError(ctx, sink, responseType, requestID, mcpHubErrorCodeOf(err), err)
 		return
 	}
-	_ = sendSessionMsg(ctx, sink, responseType, map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, responseType, map[string]any{
 		"status":       "ok",
 		"requestId":    requestID,
 		"config":       mcphub.SettingsOf(cfg),
@@ -75,7 +75,7 @@ func (s *Server) sendMCPHubConfig(ctx context.Context, sink frameSink, responseT
 
 func (s *Server) sendMCPHubError(ctx context.Context, sink frameSink, responseType, requestID string, code mcpHubErrorCode, err error) {
 	log.Printf("%s %s: %s: %v", responseType, requestID, code, err)
-	_ = sendSessionMsg(ctx, sink, responseType, map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, responseType, map[string]any{
 		"status":    "error",
 		"requestId": requestID,
 		"error":     code,

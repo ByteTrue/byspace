@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DaemonHelloRejectedError, type DaemonConnectionConfig } from "@/daemon/daemon-connection";
 
 import type { DaemonConnectionDependencies, DaemonProbeConnection } from "./test-daemon-connection";
+import { classifyConnectionFailure } from "@/hosts/connection-failure";
 
 class FakeDaemonConnection implements DaemonProbeConnection {
   readonly lastError: string | null;
@@ -383,5 +384,110 @@ describe("test-daemon-connection connectToDaemon", () => {
     ).rejects.toMatchObject({
       message: "Transport error",
     });
+  });
+
+  it("probes relay health after a relay failure and classifies an unreachable relay", async () => {
+    const { connectToDaemon } = await import("./test-daemon-connection");
+    const probes: Array<{ endpoint: string; useTls: boolean }> = [];
+    const deps = {
+      ...probe.deps,
+      probeRelayHealth: async (input: { endpoint: string; useTls: boolean }) => {
+        probes.push({ endpoint: input.endpoint, useTls: input.useTls });
+        return { reachable: false, status: null, error: "health check timed out" };
+      },
+    };
+    probe.failNextConnection(new Error("Connection timed out"), "Connection timed out");
+
+    const error = await connectToDaemon(
+      {
+        id: "relay:wss:relay.example:443",
+        type: "relay",
+        relayEndpoint: "relay.example:443",
+        useTls: true,
+        daemonPublicKeyB64: "pubkey",
+      },
+      { serverId: "srv_probe_test" },
+      deps,
+    ).catch((caught: unknown) => caught);
+
+    expect(probes).toEqual([{ endpoint: "relay.example:443", useTls: true }]);
+    expect(error).toMatchObject({
+      transport: "relay",
+      relayHealth: { reachable: false },
+    });
+    expect(classifyConnectionFailure(error, { connectionType: "relay" })).toMatchObject({
+      kind: "relay_unreachable",
+      phase: "relay",
+    });
+  });
+
+  it("keeps the original relay failure when the best-effort health probe throws", async () => {
+    const { connectToDaemon } = await import("./test-daemon-connection");
+    const deps = {
+      ...probe.deps,
+      probeRelayHealth: async () => {
+        throw new Error("probe crashed");
+      },
+    };
+    probe.failNextConnection(new Error("Connection timed out"), "Connection timed out");
+
+    const error = await connectToDaemon(
+      {
+        id: "relay:wss:relay.example:443",
+        type: "relay",
+        relayEndpoint: "relay.example:443",
+        useTls: true,
+        daemonPublicKeyB64: "pubkey",
+      },
+      { serverId: "srv_probe_test" },
+      deps,
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toMatchObject({
+      message: "Connection timed out",
+      relayHealth: { reachable: false, error: "probe crashed" },
+    });
+  });
+
+  it("does not probe relay health for an E2EE handshake or hello refusal", async () => {
+    const { connectToDaemon } = await import("./test-daemon-connection");
+    let probeCalls = 0;
+    const deps = {
+      ...probe.deps,
+      probeRelayHealth: async () => {
+        probeCalls += 1;
+        return { reachable: false };
+      },
+    };
+    probe.failNextConnection(new Error("E2EE handshake failed"), "E2EE handshake failed");
+    await connectToDaemon(
+      {
+        id: "relay:wss:relay.example:443",
+        type: "relay",
+        relayEndpoint: "relay.example:443",
+        useTls: true,
+        daemonPublicKeyB64: "pubkey",
+      },
+      { serverId: "srv_probe_test" },
+      deps,
+    ).catch(() => undefined);
+    expect(probeCalls).toBe(0);
+
+    probe.failNextConnection(
+      new DaemonHelloRejectedError({ reason: "incompatible_protocol", accepts: [] }),
+      "Incompatible protocol version",
+    );
+    await connectToDaemon(
+      {
+        id: "relay:wss:relay.example:443",
+        type: "relay",
+        relayEndpoint: "relay.example:443",
+        useTls: true,
+        daemonPublicKeyB64: "pubkey",
+      },
+      { serverId: "srv_probe_test" },
+      deps,
+    ).catch(() => undefined);
+    expect(probeCalls).toBe(0);
   });
 });

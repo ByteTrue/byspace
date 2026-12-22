@@ -4179,6 +4179,71 @@ describe("Host-level password and hello refusal", () => {
     expect(persisted[0]?.password).toBe("correct");
     store.syncHosts([]);
   });
+
+  it("bumps helloRejectionEpisode only for a new refusal and clears the rejection when online", async () => {
+    const host = makeHost({
+      serverId: "srv_episode",
+      connections: [
+        {
+          id: "direct:lan:6767",
+          type: "directTcp",
+          endpoint: "lan:6767",
+        },
+      ],
+    });
+    let nextRefusalReason = "password_required";
+    let allowConnect = false;
+    let probeAttempts = 0;
+    const store = new HostRuntimeStore({
+      storage: createMemoryHostRuntimeStorage({
+        "@byspace:daemon-registry": JSON.stringify([host]),
+        "@byspace:e2e": "1",
+      }),
+      deps: {
+        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        connectToDaemon: async ({ host: hostProfile }) => {
+          probeAttempts += 1;
+          if (!allowConnect) {
+            throw new DaemonConnectionTestError("Connection refused", {
+              reason: nextRefusalReason,
+              lastError: null,
+              helloRejection: { reason: nextRefusalReason, accepts: ["password"] },
+            });
+          }
+          return {
+            connection: makeConnectedProbeConnection(5) as unknown as DaemonConnection,
+            serverId: hostProfile.serverId,
+            hostname: hostProfile.label ?? null,
+          };
+        },
+        getConnectionId: async () => "cid_episode_test",
+      },
+    });
+    await store.boot();
+    await vi.waitFor(() =>
+      expect(store.getSnapshot(host.serverId)?.helloRejection?.reason).toBe("password_required"),
+    );
+    expect(store.getSnapshot(host.serverId)?.helloRejectionEpisode).toBe(1);
+    expect(probeAttempts).toBe(1);
+
+    await store.runProbeCycleNow(host.serverId);
+    expect(probeAttempts).toBe(1);
+    expect(store.getSnapshot(host.serverId)?.helloRejectionEpisode).toBe(1);
+
+    nextRefusalReason = "incorrect_password";
+    await store.runProbeCycleNow(host.serverId, { clearRefusals: true });
+    expect(store.getSnapshot(host.serverId)?.helloRejection?.reason).toBe("incorrect_password");
+    expect(store.getSnapshot(host.serverId)?.helloRejectionEpisode).toBe(2);
+
+    allowConnect = true;
+    await store.runProbeCycleNow(host.serverId, { clearRefusals: true });
+    await vi.waitFor(() =>
+      expect(store.getSnapshot(host.serverId)?.connectionStatus).toBe("online"),
+    );
+    expect(store.getSnapshot(host.serverId)?.helloRejection).toBeNull();
+    expect(store.getSnapshot(host.serverId)?.helloRejectionEpisode).toBe(2);
+    store.syncHosts([]);
+  });
 });
 
 describe("connectionUsableOnThisMachine", () => {
@@ -4347,6 +4412,67 @@ describe("Local Web initial connection hint", () => {
         path: "/tmp/byspace-owner.sock",
       }),
     ]);
+    store.syncHosts([]);
+  });
+});
+
+describe("connection failure persistence", () => {
+  it("keeps lastError and lastFailure through reconnect attempts and clears them once online", async () => {
+    const host = makeHost({
+      connections: [{ id: "direct:lan:6767", type: "directTcp", endpoint: "lan:6767" }],
+      preferredConnectionId: "direct:lan:6767",
+    });
+    const connections: FakeDaemonConnection[] = [];
+    const controller = new HostRuntimeController({
+      host,
+      deps: makeDeps({ "direct:lan:6767": 12 }, connections),
+    });
+    await controller.start({ autoProbe: false });
+    const active = controller.getSnapshot().daemonConnection as unknown as FakeDaemonConnection;
+
+    active.setConnectionState({ status: "disconnected", reason: "connect ECONNREFUSED" });
+    expect(controller.getSnapshot()).toMatchObject({
+      connectionStatus: "error",
+      lastError: "connect ECONNREFUSED",
+    });
+    expect(controller.getSnapshot().lastFailure?.kind).toBe("refused");
+
+    active.setConnectionState({ status: "connecting", attempt: 1 });
+    expect(controller.getSnapshot()).toMatchObject({
+      connectionStatus: "connecting",
+      lastError: "connect ECONNREFUSED",
+    });
+    expect(controller.getSnapshot().lastFailure?.kind).toBe("refused");
+
+    active.setConnectionState({ status: "connected" });
+    expect(controller.getSnapshot()).toMatchObject({
+      connectionStatus: "online",
+      lastError: null,
+      lastFailure: null,
+    });
+  });
+
+  it("records structured probe failure details on unavailable routes", async () => {
+    const host = makeHost({
+      connections: [{ id: "direct:lan:6767", type: "directTcp", endpoint: "lan:6767" }],
+      preferredConnectionId: "direct:lan:6767",
+    });
+    const store = new HostRuntimeStore({
+      deps: {
+        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        connectToDaemon: async () => {
+          throw new Error("connect ECONNREFUSED 127.0.0.1:6777");
+        },
+        getConnectionId: async () => "cid_probe_failure",
+      },
+    });
+    store.syncHosts([host]);
+    await store.runProbeCycleNow(host.serverId);
+    const probe = store.getSnapshot(host.serverId)?.probeByConnectionId.get("direct:lan:6767");
+    expect(probe?.status).toBe("unavailable");
+    if (probe?.status !== "unavailable") throw new Error("expected unavailable probe");
+    expect(probe.failure).toBe("connect ECONNREFUSED 127.0.0.1:6777");
+    expect(probe.failureInfo).toMatchObject({ kind: "refused", transport: "directTcp" });
     store.syncHosts([]);
   });
 });
