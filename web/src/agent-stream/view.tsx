@@ -159,7 +159,7 @@ function renderPendingPermissionsNode(input: {
     <div className="flex flex-col gap-2">
       {input.pendingPermissions.map((permission) => (
         <PermissionRequestCard
-          key={permission.key}
+          key={`${permission.key}:${JSON.stringify(permission.request.metadata?.requirementId)}`}
           permission={permission}
           connection={input.connection}
         />
@@ -1663,8 +1663,10 @@ function PermissionRequestCard({
   const {
     reset: resetPermissionMutation,
     mutateAsync: respondToPermission,
-    isPending: isResponding,
+    isPending,
+    isSuccess,
   } = permissionMutation;
+  const isResponding = isPending || isSuccess;
 
   const [respondingActionId, setRespondingActionId] = useState<string | null>(null);
 
@@ -1677,12 +1679,12 @@ function PermissionRequestCard({
       respondToPermission({
         agentId: permission.agentId,
         requestId: permission.request.id,
-        response,
+        response: { ...response, metadata: permission.request.metadata },
       }).catch((error) => {
         console.error("[PermissionRequestCard] Failed to respond to permission:", error);
       });
     },
-    [permission.agentId, permission.request.id, respondToPermission],
+    [permission.agentId, permission.request.id, permission.request.metadata, respondToPermission],
   );
   const handleActionPress = useCallback(
     (action: AgentPermissionAction) => {
@@ -1703,18 +1705,37 @@ function PermissionRequestCard({
     [handleResponse],
   );
 
+  const retryResponse = useCallback(() => {
+    if (permissionMutation.variables) {
+      void respondToPermission(permissionMutation.variables).catch(() => {});
+    }
+  }, [permissionMutation.variables, respondToPermission]);
+
+  const responseError = permissionMutation.error ? (
+    <div role="alert" className="text-sm text-destructive">
+      {permissionMutation.error.message}
+      <Button variant="outline" size="sm" onClick={retryResponse}>
+        {t("common.actions.retry")}
+      </Button>
+    </div>
+  ) : null;
+
   if (request.kind === "question") {
     return (
-      <QuestionFormCard
-        permission={permission}
-        onRespond={handleResponse}
-        isResponding={isResponding}
-      />
+      <>
+        {responseError}
+        <QuestionFormCard
+          permission={permission}
+          onRespond={handleResponse}
+          isResponding={isResponding}
+        />
+      </>
     );
   }
 
   const footer = (
     <>
+      {responseError}
       <span
         data-testid="permission-request-question"
         className="my-1 text-sm text-muted-foreground"
