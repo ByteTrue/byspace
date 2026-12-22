@@ -129,6 +129,9 @@ func readMCPHubFile(t *testing.T, homeDir string) *config.Config {
 func TestMCPHubConfigSetReplacesASecretInAnOwnerOnlyFile(t *testing.T) {
 	homeDir := t.TempDir()
 	srv := newIsolatedTestServer(t, homeDir)
+	// Let startup's background catalog cache write finish so its temp file cannot
+	// race this scan for leftovers from the Hub config write.
+	srv.providerCatalogBuildWg.Wait()
 
 	response, frames := mcpHubRPC(t, srv, map[string]any{
 		"type": "mcp_hub.config.set.request", "requestId": "set-1",

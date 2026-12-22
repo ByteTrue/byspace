@@ -57,3 +57,43 @@ func TestHomeServerIDAndKeyPairPersistence(t *testing.T) {
 		t.Fatalf("expected persisted VAPID keys to reload identically")
 	}
 }
+
+func TestWriteAtomicRemovesTempFileWhenRenameFails(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const original = "keep existing target"
+	if err := os.WriteFile(filepath.Join(target, "marker"), []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := WriteAtomic(target, []byte("replacement"), 0o600); err == nil {
+		t.Fatal("expected rename onto a directory to fail")
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".tmp-") {
+			t.Errorf("WriteAtomic left temp file behind: %s", entry.Name())
+		}
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.IsDir() {
+		t.Fatalf("target changed: mode %v", info.Mode())
+	}
+	data, err := os.ReadFile(filepath.Join(target, "marker"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != original {
+		t.Fatalf("original target changed: %q", data)
+	}
+}

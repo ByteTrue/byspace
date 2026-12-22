@@ -81,7 +81,7 @@ func TestArchiveWaitsForCheckoutCatalogProcesses(t *testing.T) {
 	if err := os.WriteFile(command, []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: command})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: command}))
 	if err != nil {
 		t.Fatal(err)
 	}
