@@ -1,13 +1,22 @@
-import { isLoopbackEndpoint } from "@/hooks/use-is-local-daemon";
+import { normalizeEndpoint } from "@/protocol/daemon-endpoints";
 import type { HostConnection } from "@/types/host-connection";
+
+function isLoopbackEndpoint(endpoint: string): boolean {
+  try {
+    return normalizeEndpoint(endpoint).toLowerCase().startsWith("localhost:");
+  } catch {
+    return false;
+  }
+}
 
 export const DAEMON_PASSWORD_MIN_CHARS = 8;
 export const DAEMON_PASSWORD_MAX_BYTES = 72;
 
-export type DaemonPasswordFormStep = "set" | "change" | "remove";
+export type DaemonPasswordFormStep = "set" | "change" | "remove" | "disableAccessControl";
 
+/** The steps that take the password away. They share its field and validation. */
 export function removesPassword(step: DaemonPasswordFormStep): boolean {
-  return step === "remove";
+  return step === "remove" || step === "disableAccessControl";
 }
 
 export type DaemonPasswordFieldErrorCode =
@@ -38,9 +47,29 @@ export interface DaemonPasswordFormState {
   submitError: string | null;
 }
 
-export interface DaemonPasswordOperation {
-  mode: "set" | "change";
+/** The two steps of taking the password away, for a caller that does more in between. */
+export interface PasswordRemoval {
+  /** Removes it from the host. */
+  remove(): Promise<unknown>;
+  /** Drops this device's saved copy, which reconnects to the host. */
+  forget(): Promise<unknown>;
 }
+
+/** `incomplete`: the password is gone from the host and a later step failed. */
+export type DisableAccessControlOutcome =
+  | { status: "done" }
+  | { status: "busy" }
+  | { status: "incomplete"; error: unknown };
+
+/** Removes the password and disables access control as one change. */
+export type DisableAccessControl = (
+  password: PasswordRemoval,
+) => Promise<DisableAccessControlOutcome>;
+
+/** What the password form is open to do. */
+export type DaemonPasswordOperation =
+  | { mode: "set" | "change" }
+  | { mode: "disableAccessControl"; disableAccessControl: DisableAccessControl };
 
 export const SET_PASSWORD: DaemonPasswordOperation = { mode: "set" };
 export const CHANGE_PASSWORD: DaemonPasswordOperation = { mode: "change" };

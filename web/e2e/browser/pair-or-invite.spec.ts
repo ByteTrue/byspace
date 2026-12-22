@@ -55,6 +55,7 @@ test("creates a single-use invite from the pair-or-invite flow and revokes it fr
         `[data-testid="devices-revoke-invitation-${invitationId!.replace("devices-invitation-", "")}"]`,
       )
       .click();
+    await page.getByTestId("confirm-dialog-confirm").click();
     await expect(invitationRow).toHaveCount(0, { timeout: 15_000 });
   } finally {
     await daemon.close();
