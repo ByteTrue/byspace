@@ -1791,6 +1791,7 @@ export const en = {
       localMachine: "Local machine",
       password: "Password",
       openAccess: "Open access",
+      deviceKey: "Device key",
       agent: "Agent",
       hub: "Hub",
     },

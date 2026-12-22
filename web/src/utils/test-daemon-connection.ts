@@ -2,6 +2,7 @@ import { DaemonConnection, getDaemonHelloRejection } from "@/daemon/daemon-conne
 import type { DaemonConnectionConfig, DaemonHelloRejection } from "@/daemon/daemon-connection";
 import type { HostConnection } from "@/types/host-connection";
 import { getOrCreateConnectionId } from "./connection-id";
+import { getAppDeviceKeyStore } from "@/devices/device-key-store";
 import { resolveAppVersion } from "./app-version";
 import { buildDaemonWebSocketUrl, buildRelayWebSocketUrl, parseHostPort } from "./daemon-endpoints";
 
@@ -144,6 +145,27 @@ export function getConnectionAuthFailureReason(error: unknown): DaemonAuthFailur
   return deriveAuthFailureReason(getDaemonHelloRejection(error));
 }
 
+function buildProbeBaseConfig(
+  connectionId: string,
+  appVersion: string | null,
+  serverId: string | undefined,
+  options:
+    | {
+        trace?: DaemonConnectionConfig["trace"];
+      }
+    | undefined,
+): Omit<DaemonConnectionConfig, "url"> {
+  return {
+    connectionId,
+    appVersion: appVersion ?? undefined,
+    suppressSendErrors: true,
+    reconnect: { enabled: false },
+    deviceKeyStore: getAppDeviceKeyStore(),
+    ...(serverId ? { serverId } : {}),
+    ...(options?.trace ? { trace: options.trace } : {}),
+  };
+}
+
 export async function buildConnectionConfig(
   connection: HostConnection,
   serverId?: string,
@@ -159,13 +181,7 @@ export async function buildConnectionConfig(
 ): Promise<DaemonConnectionConfig> {
   assertDirectTcpConnectionAllowed(connection, options?.browserContext);
   const connectionId = await deps.getConnectionId();
-  const base = {
-    connectionId,
-    appVersion: deps.resolveAppVersion() ?? undefined,
-    suppressSendErrors: true,
-    reconnect: { enabled: false },
-    ...(options?.trace ? { trace: options.trace } : {}),
-  };
+  const base = buildProbeBaseConfig(connectionId, deps.resolveAppVersion(), serverId, options);
 
   if (connection.type === "directTcp") {
     return {

@@ -25,8 +25,10 @@ import {
   type HelloClientInfo,
   type ServerInfoStatusPayload,
   type SessionScope,
+  type WSHelloChallengeMessage,
 } from "@/protocol/messages";
 import { validateWSOutboundMessage } from "@/protocol/validation/ws-outbound";
+import { signDeviceAuthChallenge, type DeviceKeypair, type DeviceKeyStore } from "./device-auth";
 import type {
   AgentStreamEventPayload,
   AgentSnapshotPayload,
@@ -265,6 +267,32 @@ function detectBrowserClientInfo(): HelloClientInfo | undefined {
   };
 }
 
+function resolveHelloDeviceLabel(
+  config: DaemonConnectionConfig,
+  clientInfo: HelloClientInfo | undefined,
+): string | undefined {
+  if (config.deviceLabel?.trim()) return config.deviceLabel.trim().slice(0, 128);
+  if (config.clientInfo?.name?.trim()) return config.clientInfo.name.trim().slice(0, 128);
+  const composed = [clientInfo?.browserName, clientInfo?.osName]
+    .filter((part): part is string => Boolean(part))
+    .join(" on ")
+    .trim();
+  return composed ? composed.slice(0, 128) : undefined;
+}
+
+function buildHelloDevice(
+  config: DaemonConnectionConfig,
+  keypair: DeviceKeypair,
+  clientInfo: HelloClientInfo | undefined,
+): { alg: "ed25519"; publicKeyB64: string; label?: string } {
+  const label = resolveHelloDeviceLabel(config, clientInfo);
+  return {
+    alg: keypair.alg,
+    publicKeyB64: keypair.publicKeyB64,
+    ...(label ? { label } : {}),
+  };
+}
+
 function normalizePassword(value: string | undefined): string | null {
   if (typeof value !== "string") {
     return null;
@@ -388,6 +416,10 @@ export interface DaemonConnectionConfig {
   appVersion?: string;
   runtimeGeneration?: number | null;
   password?: string;
+  deviceKeyStore?: DeviceKeyStore;
+  deviceLabel?: string;
+  serverId?: string;
+  pinnedDaemonPublicKeyB64?: string;
   suppressSendErrors?: boolean;
   transportFactory?: DaemonTransportFactory;
   webSocketFactory?: WebSocketFactory;
@@ -1269,6 +1301,8 @@ export class DaemonConnection {
   private reconnectAttempt = 0;
   private shouldReconnect = true;
   private helloRejectionValue: DaemonHelloRejection | null = null;
+  private activeDeviceKeypair: DeviceKeypair | null = null;
+  private sentDeviceAuthHello = false;
   private connectPromise: Promise<void> | null = null;
   private connectResolve: (() => void) | null = null;
   private connectReject: ((error: Error) => void) | null = null;
@@ -5905,7 +5939,8 @@ export class DaemonConnection {
   }
 
   private sendHelloMessage(): void {
-    if (!this.transport) {
+    const transport = this.transport;
+    if (!transport) {
       this.scheduleReconnect({
         reason: "Transport unavailable before hello",
         event: "HELLO_TRANSPORT_MISSING",
@@ -5913,11 +5948,25 @@ export class DaemonConnection {
       });
       return;
     }
+    void this.sendHelloMessageAsync(transport);
+  }
 
+  private async sendHelloMessageAsync(
+    transport: NonNullable<DaemonConnection["transport"]>,
+  ): Promise<void> {
     try {
+      const keyStore = this.config.deviceKeyStore ?? null;
+      const keypair = keyStore ? await keyStore.getOrCreateKeypair() : null;
+      if (this.transport !== transport) {
+        return;
+      }
+      this.activeDeviceKeypair = keypair;
+      this.sentDeviceAuthHello = keypair !== null;
       const password = normalizePassword(this.config.password);
       const auth = password ? { kind: "password" as const, password } : undefined;
       const clientInfo = this.config.clientInfo ?? detectBrowserClientInfo();
+      const device =
+        keypair !== null ? buildHelloDevice(this.config, keypair, clientInfo) : undefined;
       this.sendJsonMessage("hello", "hello", {
         type: "hello",
         clientId: this.config.connectionId,
@@ -5926,8 +5975,12 @@ export class DaemonConnection {
         ...(this.config.appVersion ? { appVersion: this.config.appVersion } : {}),
         ...(clientInfo ? { clientInfo } : {}),
         ...(auth ? { auth } : {}),
+        ...(device ? { device, capabilities: { deviceAuth: true } } : {}),
       });
     } catch (error) {
+      if (this.transport !== transport) {
+        return;
+      }
       const message = error instanceof Error ? error.message : "Failed to send hello message";
       this.lastErrorValue = message;
       this.scheduleReconnect({
@@ -5938,7 +5991,87 @@ export class DaemonConnection {
     }
   }
 
+  private resolvePinnedServerId(): string | null {
+    const configured = normalizePassword(this.config.serverId);
+    if (configured) return configured;
+    try {
+      const parsed = new URL(this.config.url);
+      if (!isRelayClientWebSocketUrl(this.config.url)) return null;
+      const raw = parsed.searchParams.get("serverId")?.trim();
+      return raw && raw.length > 0 ? raw : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private failDeviceAuthHandshake(message: string): void {
+    this.shouldReconnect = false;
+    this.lastErrorValue = message;
+    this.disposeTransport(4401, message);
+    this.updateConnectionState(
+      { status: "disconnected", reason: message },
+      { event: "DAEMON_IDENTITY_MISMATCH", reason: message, reasonCode: "auth_identity_mismatch" },
+    );
+    this.rejectConnect(new Error(message));
+  }
+
+  private handleHelloChallenge(challenge: WSHelloChallengeMessage): void {
+    if (!this.sentDeviceAuthHello) {
+      return;
+    }
+    const keypair = this.activeDeviceKeypair;
+    if (!keypair) {
+      this.failDeviceAuthHandshake("Device keypair unavailable for challenge response");
+      return;
+    }
+    if (!challenge.nonce || !challenge.daemonPublicKeyB64) {
+      this.failDeviceAuthHandshake("Invalid device authentication challenge");
+      return;
+    }
+    const pinnedDaemonPublicKeyB64 =
+      normalizePassword(this.config.pinnedDaemonPublicKeyB64) ??
+      normalizePassword(this.config.e2ee?.daemonPublicKeyB64);
+    if (pinnedDaemonPublicKeyB64 && challenge.daemonPublicKeyB64 !== pinnedDaemonPublicKeyB64) {
+      this.failDeviceAuthHandshake("Daemon public key mismatch");
+      return;
+    }
+    const pinnedServerId = this.resolvePinnedServerId();
+    const challengeServerId = normalizePassword(challenge.serverId);
+    if (pinnedServerId && challengeServerId && challengeServerId !== pinnedServerId) {
+      this.failDeviceAuthHandshake("Daemon serverId mismatch");
+      return;
+    }
+    const effectiveServerId = challengeServerId ?? pinnedServerId;
+    if (!effectiveServerId) {
+      this.failDeviceAuthHandshake("Daemon serverId is required for device authentication");
+      return;
+    }
+    try {
+      const signatureB64 = signDeviceAuthChallenge({
+        privateKeyBytes: keypair.privateKeyBytes,
+        serverId: effectiveServerId,
+        daemonPublicKeyB64: challenge.daemonPublicKeyB64,
+        nonce: challenge.nonce,
+      });
+      this.sendJsonMessage("hello.proof", "hello.proof", {
+        type: "hello.proof",
+        alg: "ed25519",
+        signatureB64,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to send hello.proof";
+      this.disposeTransport(1011, message);
+      this.scheduleReconnect({
+        reason: message,
+        event: "HELLO_PROOF_SEND_FAILED",
+        reasonCode: "transport_error",
+      });
+    }
+  }
+
   private disposeTransport(code = 1001, reason = "Reconnecting"): void {
+    this.activeDeviceKeypair = null;
+    this.sentDeviceAuthHello = false;
     this.providerSnapshotUpdates.pause();
     this.stopLivenessHeartbeat();
     this.cleanupTransport();
@@ -6073,6 +6206,11 @@ export class DaemonConnection {
     }
 
     this.recordInbound();
+
+    if (parsed.data.type === "hello.challenge") {
+      this.handleHelloChallenge(parsed.data);
+      return;
+    }
 
     if (parsed.data.type === "hello.rejected") {
       this.handleHelloRejected(parsed.data);

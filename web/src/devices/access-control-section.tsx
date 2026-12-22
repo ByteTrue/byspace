@@ -20,6 +20,7 @@ import {
   SettingsSwitch,
 } from "@/components/settings";
 import { useToast } from "@/contexts/toast-context";
+import { getAppDeviceKeyStore } from "./device-key-store";
 import type {
   AccessAccountEntry,
   AccessStatusPayload,
@@ -42,6 +43,7 @@ type AccessLoadState =
 interface AccessCredentialView {
   id: string;
   label: string;
+  publicKeyB64?: string;
   lastUsedAt: string;
   revokedAt: string | null;
 }
@@ -201,11 +203,13 @@ function ImpactSessionRow({ session }: { session: DaemonSessionSummary }) {
 function DeviceRow({
   device,
   canRevoke,
+  isThisDevice,
   nowMs,
   onRevoke,
 }: {
   device: AccessCredentialView;
   canRevoke: boolean;
+  isThisDevice: boolean;
   nowMs: number;
   onRevoke: (credentialId: string) => void;
 }) {
@@ -230,7 +234,11 @@ function DeviceRow({
   return (
     <SettingsRow
       label={device.label || t("devices.kind.client")}
-      hint={formatDurationLabel(device.lastUsedAt, nowMs, t)}
+      hint={
+        isThisDevice
+          ? t("devices.connected.thisDevice")
+          : formatDurationLabel(device.lastUsedAt, nowMs, t)
+      }
       testID={`devices-device-${device.id}`}
       right={revokeButton}
     />
@@ -243,6 +251,7 @@ function AccountRow({
   own,
   canManage,
   nowMs,
+  thisDevicePublicKey,
   onEdit,
 }: {
   connection: DaemonConnection;
@@ -250,6 +259,7 @@ function AccountRow({
   own: boolean;
   canManage: boolean;
   nowMs: number;
+  thisDevicePublicKey: string | null;
   onEdit: (account: AccessAccountEntry) => void;
 }) {
   const { t } = useTranslation();
@@ -299,16 +309,23 @@ function AccountRow({
   );
   const deviceRows = useMemo(
     () =>
-      devices.map((device) => (
-        <DeviceRow
-          key={device.id}
-          device={device}
-          canRevoke={canManage && (account.id !== "owner" || own)}
-          nowMs={nowMs}
-          onRevoke={handleRevokeDevice}
-        />
-      )),
-    [account.id, canManage, devices, handleRevokeDevice, nowMs, own],
+      devices.map((device) => {
+        const isThisDevice =
+          thisDevicePublicKey !== null &&
+          device.publicKeyB64 !== undefined &&
+          device.publicKeyB64 === thisDevicePublicKey;
+        return (
+          <DeviceRow
+            key={device.id}
+            device={device}
+            isThisDevice={isThisDevice}
+            canRevoke={canManage && !isThisDevice && (account.id !== "owner" || own)}
+            nowMs={nowMs}
+            onRevoke={handleRevokeDevice}
+          />
+        );
+      }),
+    [account.id, canManage, devices, handleRevokeDevice, nowMs, own, thisDevicePublicKey],
   );
   const actionRows = useMemo(
     () => (
@@ -914,10 +931,25 @@ function DevicesAccessReady({
   const [error, setError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [clients, setClients] = useState<DaemonSessionSummary[] | null>(null);
+  const [thisDevicePublicKey, setThisDevicePublicKey] = useState<string | null>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 60_000);
     return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void getAppDeviceKeyStore()
+      .peekPublicKeyB64()
+      .then((key) => {
+        if (active) setThisDevicePublicKey(key);
+        return undefined;
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
   }, []);
 
   const loadClientsForImpact = useCallback(async () => {
@@ -1058,6 +1090,7 @@ function DevicesAccessReady({
             own
             canManage={manageable}
             nowMs={nowMs}
+            thisDevicePublicKey={thisDevicePublicKey}
             onEdit={openEditSheet}
           />
         </SettingsCard>
@@ -1074,6 +1107,7 @@ function DevicesAccessReady({
                 own={false}
                 canManage
                 nowMs={nowMs}
+                thisDevicePublicKey={thisDevicePublicKey}
                 onEdit={openEditSheet}
               />
             ))}

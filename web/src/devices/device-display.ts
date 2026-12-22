@@ -155,6 +155,8 @@ export function formatAuthMethodLabel(
       return t("devices.auth.password");
     case "unprotected":
       return t("devices.auth.openAccess");
+    case "device_key":
+      return t("devices.auth.deviceKey");
     case "agent_credential":
       return t("devices.auth.agent");
     case "hub":

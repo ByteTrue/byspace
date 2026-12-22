@@ -350,11 +350,18 @@ func (a *accessService) getStatus(accountID string) (map[string]any, *accessErro
 	}, nil
 }
 
+type provenDeviceIdentity struct {
+	PublicKeyB64 string
+	Label        string
+	ClientType   string
+}
+
 type accessCaller struct {
-	AccountID   string
-	Permissions []string
-	LocalIPC    bool
-	SessionID   string
+	AccountID    string
+	Permissions  []string
+	LocalIPC     bool
+	SessionID    string
+	ProvenDevice *provenDeviceIdentity
 }
 
 func (c accessCaller) managesAccess() bool {
@@ -666,6 +673,128 @@ func (a *accessService) upsertExternalAccount(caller accessCaller, input externa
 	return map[string]any{"account": a.accountEntryLocked(&account, true, caller.AccountID)}, true, nil
 }
 
+type resolvedDeviceCredential struct {
+	Account    accessAccount
+	Credential accessCredential
+}
+
+// resolveCredentialByPublicKey finds the credential registered for a device key and refreshes
+// lastUsedAt for an active credential on an active account.
+func (a *accessService) resolveCredentialByPublicKey(publicKeyB64 string) *resolvedDeviceCredential {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	index := -1
+	for i := range a.state.Credentials {
+		if a.state.Credentials[i].PublicKeyB64 == publicKeyB64 {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		return nil
+	}
+	credential := a.state.Credentials[index]
+	account := a.accountLocked(credential.AccountID)
+	if account == nil {
+		return nil
+	}
+	if credential.RevokedAt == nil && account.RevokedAt == nil {
+		now := a.now().Format(time.RFC3339Nano)
+		a.state.Credentials[index].LastUsedAt = now
+		credential.LastUsedAt = now
+		_ = a.persistLocked()
+	}
+	return &resolvedDeviceCredential{Account: *account, Credential: credential}
+}
+
+func (a *accessService) upsertDeviceCredentialLocked(input struct {
+	accountID     string
+	alg           string
+	publicKeyB64  string
+	label         string
+	clientType    string
+	allowReassign bool
+}) (map[string]any, *accessError) {
+	now := a.now().Format(time.RFC3339Nano)
+	account := a.accountLocked(input.accountID)
+	if account == nil {
+		return nil, newAccessError("account_not_found", "Account not found")
+	}
+	if account.RevokedAt != nil {
+		return nil, newAccessError("account_revoked", "Account is revoked")
+	}
+	existingIndex := -1
+	for i := range a.state.Credentials {
+		if a.state.Credentials[i].PublicKeyB64 == input.publicKeyB64 {
+			existingIndex = i
+			break
+		}
+	}
+	if existingIndex >= 0 {
+		existing := &a.state.Credentials[existingIndex]
+		if existing.RevokedAt == nil && existing.AccountID == input.accountID {
+			existing.Label = input.label
+			existing.ClientType = input.clientType
+			existing.LastUsedAt = now
+			if err := a.persistLocked(); err != nil {
+				return nil, newAccessError("handler_error", err.Error())
+			}
+			return accessCredentialSummary(*existing), nil
+		}
+		if existing.RevokedAt == nil && existing.AccountID != input.accountID && !input.allowReassign {
+			return nil, newAccessError("device_key_conflict", "Device key is already registered to another account")
+		}
+		a.state.Credentials = append(a.state.Credentials[:existingIndex], a.state.Credentials[existingIndex+1:]...)
+	}
+	credential := accessCredential{
+		ID:           "cred_" + randomAccessHex(8),
+		AccountID:    input.accountID,
+		Alg:          "ed25519",
+		PublicKeyB64: input.publicKeyB64,
+		Label:        input.label,
+		ClientType:   input.clientType,
+		CreatedAt:    now,
+		LastUsedAt:   now,
+	}
+	a.state.Credentials = append(a.state.Credentials, credential)
+	if err := a.persistLocked(); err != nil {
+		return nil, newAccessError("handler_error", err.Error())
+	}
+	return accessCredentialSummary(credential), nil
+}
+
+// enrollDevice binds a proven device key to an account. Password enrollment reassigns keys that
+// belong to another account to the owner; policy-change enrollment does not.
+func (a *accessService) enrollDevice(accountID, alg, publicKeyB64, label, clientType string, allowReassign bool) (map[string]any, *accessError) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	summary, err := a.upsertDeviceCredentialLocked(struct {
+		accountID     string
+		alg           string
+		publicKeyB64  string
+		label         string
+		clientType    string
+		allowReassign bool
+	}{
+		accountID: accountID, alg: alg, publicKeyB64: publicKeyB64,
+		label: label, clientType: clientType, allowReassign: allowReassign,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if a.onAccountsChange != nil {
+		go a.onAccountsChange()
+	}
+	return summary, nil
+}
+
+// enrollPasswordDevice binds a proven device key to the built-in owner account. A key already
+// registered to another account is reassigned to the owner, matching the upstream password
+// enrollment path.
+func (a *accessService) enrollPasswordDevice(alg, publicKeyB64, label, clientType string) (map[string]any, *accessError) {
+	return a.enrollDevice("owner", alg, publicKeyB64, label, clientType, true)
+}
+
 func randomAccessHex(n int) string {
 	buf := make([]byte, n)
 	if _, err := rand.Read(buf); err != nil {
@@ -706,6 +835,26 @@ func (a *accessService) setPolicy(caller accessCaller, mode *string, relayRequir
 	nextRelay := a.state.Policy.RelayRequiresAuth || nextMode == "protected"
 	if relayRequiresAuth != nil && *relayRequiresAuth {
 		nextRelay = true
+	}
+	turnsOnAuth := (nextMode == "protected" && previous.Mode != "protected") ||
+		(nextRelay && !previous.RelayRequiresAuth)
+	if turnsOnAuth && caller.ProvenDevice != nil && caller.AccountID != "" {
+		if _, err := a.upsertDeviceCredentialLocked(struct {
+			accountID     string
+			alg           string
+			publicKeyB64  string
+			label         string
+			clientType    string
+			allowReassign bool
+		}{
+			accountID: caller.AccountID, alg: "ed25519",
+			publicKeyB64:  caller.ProvenDevice.PublicKeyB64,
+			label:         caller.ProvenDevice.Label,
+			clientType:    caller.ProvenDevice.ClientType,
+			allowReassign: false,
+		}); err != nil {
+			return accessPolicy{}, accessPolicy{}, err
+		}
 	}
 	a.state.Policy = accessPolicy{Mode: nextMode, RelayRequiresAuth: nextRelay, UpdatedAt: a.now().Format(time.RFC3339Nano)}
 	if err := a.persistLocked(); err != nil {

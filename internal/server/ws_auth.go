@@ -39,14 +39,26 @@ type helloClientInfo struct {
 	BrowserName string `json:"browserName"`
 }
 
+type helloDevicePayload struct {
+	Alg          string `json:"alg"`
+	PublicKeyB64 string `json:"publicKeyB64"`
+	Label        string `json:"label"`
+}
+
+type helloCapabilitiesPayload struct {
+	DeviceAuth bool `json:"deviceAuth"`
+}
+
 type helloEnvelope struct {
-	Type            string            `json:"type"`
-	ClientID        string            `json:"clientId"`
-	ClientType      string            `json:"clientType"`
-	ProtocolVersion int               `json:"protocolVersion"`
-	AppVersion      string            `json:"appVersion"`
-	ClientInfo      *helloClientInfo  `json:"clientInfo"`
-	Auth            *helloAuthPayload `json:"auth"`
+	Type            string                    `json:"type"`
+	ClientID        string                    `json:"clientId"`
+	ClientType      string                    `json:"clientType"`
+	ProtocolVersion int                       `json:"protocolVersion"`
+	AppVersion      string                    `json:"appVersion"`
+	ClientInfo      *helloClientInfo          `json:"clientInfo"`
+	Auth            *helloAuthPayload         `json:"auth"`
+	Device          *helloDevicePayload       `json:"device"`
+	Capabilities    *helloCapabilitiesPayload `json:"capabilities"`
 }
 
 // acceptedAuthMethods lists the credential kinds a client may retry with after a refusal.
@@ -114,9 +126,15 @@ func (s *Server) rejectHello(
 }
 
 type helloAdmission struct {
-	method      string
-	principal   string
-	permissions []string
+	method             string
+	principal          string
+	accountID          string
+	accountLabel       string
+	credentialID       string
+	provenPublicKeyB64 string
+	provenLabel        string
+	provenClientType   string
+	permissions        []string
 }
 
 type helloRefusal struct {
@@ -222,34 +240,229 @@ func (s *Server) handleHello(ctx context.Context, sink frameSink, raw json.RawMe
 		_ = sink.Close(websocket.StatusCode(wsCloseInvalidHello), "Invalid hello")
 		return
 	}
+	if s.pendingChallengeExists(sink) {
+		_ = sink.Close(websocket.StatusCode(wsCloseInvalidHello), "Session message before hello")
+		return
+	}
 
 	owner := s.sinkIsOwner(sink)
 	relay := !owner && s.relayAuthIsPending(sink)
-	admission := helloAdmission{method: "local_credential", principal: "owner", permissions: authz.OwnerPermissions()}
-	if !owner {
-		var refusal *helloRefusal
-		policyProtected := s.access != nil && s.access.isProtected()
-		admission, refusal = s.admitHelloCredential(sink, hello.Auth, s.daemonPasswordHash(), relay, policyProtected)
+	if owner {
+		s.finalizeHello(ctx, sink, hello, true, relay, helloAdmission{
+			method: "local_credential", principal: "owner", accountID: "owner",
+			permissions: authz.OwnerPermissions(),
+		})
+		return
+	}
+	if hello.Auth != nil && strings.TrimSpace(hello.Auth.Kind) == "agentCredential" {
+		admission, refusal := s.admitHelloCredential(sink, hello.Auth, s.daemonPasswordHash(), relay, s.access != nil && s.access.isProtected())
 		if refusal != nil {
-			if refusal.reason == "throttled" {
-				_ = sink.Close(websocket.StatusCode(wsCloseTryAgainLater), "Too many password attempts")
-				return
-			}
-			accepts := refusal.accepts
-			if len(accepts) == 0 {
-				accepts = s.acceptedAuthMethods(refusal.reason)
-			}
-			s.rejectHello(ctx, sink, refusal.reason, accepts, refusal.message)
+			s.rejectWithHelloRefusal(ctx, sink, refusal)
 			return
 		}
+		s.finalizeHello(ctx, sink, hello, false, relay, admission)
+		return
 	}
+	if hello.Device != nil {
+		s.issueHelloDeviceChallenge(ctx, sink, hello)
+		return
+	}
+	admission, refusal := s.admitHelloCredential(sink, hello.Auth, s.daemonPasswordHash(), relay, s.access != nil && s.access.isProtected())
+	if refusal != nil {
+		s.rejectWithHelloRefusal(ctx, sink, refusal)
+		return
+	}
+	s.finalizeHello(ctx, sink, hello, false, relay, admission)
+}
+
+func (s *Server) rejectWithHelloRefusal(ctx context.Context, sink frameSink, refusal *helloRefusal) {
+	if refusal.reason == "throttled" {
+		_ = sink.Close(websocket.StatusCode(wsCloseTryAgainLater), "Too many password attempts")
+		return
+	}
+	accepts := refusal.accepts
+	if len(accepts) == 0 {
+		accepts = s.acceptedAuthMethods(refusal.reason)
+	}
+	s.rejectHello(ctx, sink, refusal.reason, accepts, refusal.message)
+}
+
+func (s *Server) issueHelloDeviceChallenge(ctx context.Context, sink frameSink, hello helloEnvelope) {
+	if hello.Device == nil {
+		s.rejectHello(ctx, sink, "invalid_credential", s.acceptedAuthMethods("invalid_credential"), "Invalid device public key")
+		return
+	}
+	if hello.Capabilities == nil || !hello.Capabilities.DeviceAuth {
+		s.rejectHello(ctx, sink, "invalid_credential", s.acceptedAuthMethods("invalid_credential"), "device_auth capability is required when sending device credentials")
+		return
+	}
+	if hello.Device.Alg != "ed25519" || !isValidEd25519PublicKeyB64(hello.Device.PublicKeyB64) {
+		s.rejectHello(ctx, sink, "invalid_credential", s.acceptedAuthMethods("invalid_credential"), "Invalid device public key")
+		return
+	}
+	nonce, err := newDeviceChallengeNonce()
+	if err != nil {
+		_ = sink.Close(websocket.StatusCode(wsCloseTryAgainLater), "Internal error")
+		return
+	}
+	label := sanitizeDeviceLabel(hello.Device.Label, normalizeClientType(hello.ClientType))
+	s.storePendingChallenge(sink, &pendingHelloChallenge{
+		nonce: nonce, hello: hello,
+		devicePublicKeyB64: hello.Device.PublicKeyB64,
+		deviceLabel:        label,
+		passwordVersion:    passwordVersionOf(s),
+	})
+	encoded, err := json.Marshal(map[string]any{
+		"type":               "hello.challenge",
+		"nonce":              nonce,
+		"daemonPublicKeyB64": s.pubKeyB64,
+		"serverId":           s.serverID,
+	})
+	if err == nil {
+		_ = sink.SendText(ctx, string(encoded))
+	}
+}
+
+func (s *Server) handleHelloProof(ctx context.Context, sink frameSink, raw json.RawMessage) {
+	var proof struct {
+		Type         string `json:"type"`
+		Alg          string `json:"alg"`
+		SignatureB64 string `json:"signatureB64"`
+	}
+	if err := json.Unmarshal(raw, &proof); err != nil {
+		_ = sink.Close(websocket.StatusCode(wsCloseInvalidHello), "Invalid hello.proof")
+		return
+	}
+	pending := s.takePendingChallenge(sink)
+	if pending == nil {
+		if s.sinkAdmitted(sink) {
+			return
+		}
+		_ = sink.Close(websocket.StatusCode(wsCloseInvalidHello), "Invalid hello.proof")
+		return
+	}
+	transcript := buildDeviceAuthTranscript(s.serverID, s.pubKeyB64, pending.nonce)
+	if proof.Alg != "ed25519" ||
+		!verifyEd25519DeviceSignature(pending.devicePublicKeyB64, proof.SignatureB64, transcript) {
+		s.rejectHello(ctx, sink, "invalid_credential", s.acceptedAuthMethods("invalid_credential"), "Device signature verification failed")
+		return
+	}
+	relay := !s.sinkIsOwner(sink) && s.relayAuthIsPending(sink)
+	admission, refusal, throttled := s.resolveProvenDeviceAdmission(pending, relay)
+	if throttled {
+		_ = sink.Close(websocket.StatusCode(wsCloseTryAgainLater), "Too many password attempts")
+		return
+	}
+	if refusal != nil {
+		s.rejectWithHelloRefusal(ctx, sink, refusal)
+		return
+	}
+	s.finalizeHello(ctx, sink, pending.hello, false, relay, admission)
+}
+
+func (s *Server) resolveProvenDeviceAdmission(pending *pendingHelloChallenge, relay bool) (helloAdmission, *helloRefusal, bool) {
+	hello := pending.hello
+	passwordConfigured := s.daemonPasswordHash() != ""
+	withDevice := func(admission helloAdmission) helloAdmission {
+		admission.provenPublicKeyB64 = pending.devicePublicKeyB64
+		admission.provenLabel = pending.deviceLabel
+		admission.provenClientType = normalizeClientType(hello.ClientType)
+		return admission
+	}
+	verifyIncludedPassword := func() (*helloRefusal, bool) {
+		if hello.Auth == nil {
+			return &helloRefusal{reason: "password_required", accepts: []string{"password"}, message: "Daemon password required"}, false
+		}
+		if hello.Auth.Kind != "password" {
+			return &helloRefusal{reason: "incorrect_password", accepts: []string{"password"}, message: "Incorrect password"}, false
+		}
+		verification := s.verifyDaemonPassword(hello.Auth.Password)
+		if verification.Throttled {
+			return &helloRefusal{reason: "throttled", message: "Too many password attempts"}, true
+		}
+		if !verification.OK || (passwordVersionOf(s) != pending.passwordVersion && s.daemonPasswordHash() != "") {
+			return &helloRefusal{reason: "incorrect_password", accepts: []string{"password"}, message: "Incorrect password"}, false
+		}
+		return nil, false
+	}
+	enrollOwner := func() (helloAdmission, *helloRefusal, bool) {
+		if hello.Auth == nil {
+			return helloAdmission{}, &helloRefusal{reason: "password_required", accepts: []string{"password"}, message: "Daemon password required"}, false
+		}
+		if refusal, throttled := verifyIncludedPassword(); refusal != nil || throttled {
+			return helloAdmission{}, refusal, throttled
+		}
+		summary, enrollErr := s.access.enrollPasswordDevice("ed25519", pending.devicePublicKeyB64, pending.deviceLabel, normalizeClientType(hello.ClientType))
+		if enrollErr != nil {
+			reason := "invalid_credential"
+			if enrollErr.code == "account_revoked" {
+				reason = "account_revoked"
+			}
+			return helloAdmission{}, &helloRefusal{reason: reason, message: enrollErr.message}, false
+		}
+		credentialID, _ := summary["id"].(string)
+		accountLabel := "Owner"
+		if current := s.access.currentAccount("owner"); current != nil {
+			if label, ok := current["label"].(string); ok && label != "" {
+				accountLabel = label
+			}
+		}
+		return withDevice(helloAdmission{
+			method: "password", principal: "owner", accountID: "owner",
+			accountLabel: accountLabel, credentialID: credentialID,
+			permissions: authz.OwnerPermissions(),
+		}), nil, false
+	}
+
+	if resolved := s.access.resolveCredentialByPublicKey(pending.devicePublicKeyB64); resolved != nil {
+		if resolved.Account.RevokedAt == nil && resolved.Credential.RevokedAt == nil {
+			if passwordConfigured && hello.Auth != nil {
+				if refusal, throttled := verifyIncludedPassword(); refusal != nil || throttled {
+					return helloAdmission{}, refusal, throttled
+				}
+			}
+			permissions := resolved.Account.Permissions
+			if resolved.Account.ID == "owner" {
+				permissions = authz.OwnerPermissions()
+			}
+			return withDevice(helloAdmission{
+				method: "device_key", principal: resolved.Account.ID,
+				accountID: resolved.Account.ID, accountLabel: resolved.Account.Label,
+				credentialID: resolved.Credential.ID, permissions: permissions,
+			}), nil, false
+		}
+		if passwordConfigured && hello.Auth != nil {
+			return enrollOwner()
+		}
+		if resolved.Account.RevokedAt != nil {
+			return helloAdmission{}, &helloRefusal{reason: "account_revoked", message: "Account has been revoked"}, false
+		}
+		return helloAdmission{}, &helloRefusal{reason: "invalid_credential", message: "Device credential has been revoked"}, false
+	}
+
+	if passwordConfigured {
+		return enrollOwner()
+	}
+	policy := s.access.effectivePolicy()
+	authRequired := policy.Mode == "protected" || relay
+	if authRequired {
+		return helloAdmission{}, &helloRefusal{reason: "auth_required", message: "Daemon requires authentication"}, false
+	}
+	return withDevice(helloAdmission{
+		method: "unprotected", principal: "owner", accountID: "owner",
+		permissions: authz.OwnerPermissions(),
+	}), nil, false
+}
+
+func (s *Server) finalizeHello(ctx context.Context, sink frameSink, hello helloEnvelope, owner, relay bool, admission helloAdmission) {
 	if relay {
-		if admission.method == "unprotected" || (s.daemonPasswordHash() == "" && admission.method != "agent_credential") {
-			s.rejectHello(ctx, sink, "auth_required", nil, "This host has no daemon password set.")
+		if admission.method == "unprotected" ||
+			(s.daemonPasswordHash() == "" && admission.method != "agent_credential" && admission.method != "device_key") {
+			s.rejectHello(ctx, sink, "auth_required", s.acceptedAuthMethods("auth_required"), "This host has no daemon password set.")
 			return
 		}
 		s.relayAuthResolved(sink)
-		if admission.principal == "owner" {
+		if admission.principal == "owner" && admission.method != "agent_credential" {
 			s.mu.Lock()
 			if s.relayPasswordAuthed == nil {
 				s.relayPasswordAuthed = make(map[frameSink]bool)
@@ -261,6 +474,14 @@ func (s *Server) handleHello(ctx context.Context, sink frameSink, raw json.RawMe
 	s.SetSinkPermissions(sink, admission.permissions)
 
 	clientType := normalizeClientType(hello.ClientType)
+	accountID := admission.accountID
+	if accountID == "" && admission.method != "agent_credential" {
+		if admission.principal == "owner" {
+			accountID = "owner"
+		} else if admission.principal != "" {
+			accountID = admission.principal
+		}
+	}
 	s.mu.Lock()
 	if s.sinkClients == nil {
 		s.sinkClients = make(map[frameSink]*connectedClientSession)
@@ -273,29 +494,44 @@ func (s *Server) handleHello(ctx context.Context, sink frameSink, raw json.RawMe
 	if s.sinkAccountIDs == nil {
 		s.sinkAccountIDs = make(map[frameSink]string)
 	}
-	accountID := "owner"
-	if admission.method == "agent_credential" {
-		accountID = ""
-	}
 	if accountID != "" {
 		s.sinkAccountIDs[sink] = accountID
 	} else {
 		delete(s.sinkAccountIDs, sink)
 	}
-	if s.sinkCredentialIDs != nil {
+	if s.sinkCredentialIDs == nil {
+		s.sinkCredentialIDs = make(map[frameSink]string)
+	}
+	if admission.credentialID != "" {
+		s.sinkCredentialIDs[sink] = admission.credentialID
+	} else {
 		delete(s.sinkCredentialIDs, sink)
 	}
-	session := &connectedClientSession{
-		SessionID:   newClientSessionID(),
-		ClientID:    hello.ClientID,
-		ClientType:  clientType,
-		AppVersion:  hello.AppVersion,
-		AuthMethod:  admission.method,
-		PrincipalID: admission.principal,
-		ConnectedAt: time.Now().UTC().Format(time.RFC3339Nano),
-		AccountID:   accountID,
+	if s.sinkProvenDevices == nil {
+		s.sinkProvenDevices = make(map[frameSink]provenDeviceIdentity)
 	}
-	if accountID != "" && s.access != nil {
+	if admission.provenPublicKeyB64 != "" {
+		s.sinkProvenDevices[sink] = provenDeviceIdentity{
+			PublicKeyB64: admission.provenPublicKeyB64,
+			Label:        admission.provenLabel,
+			ClientType:   admission.provenClientType,
+		}
+	} else {
+		delete(s.sinkProvenDevices, sink)
+	}
+	session := &connectedClientSession{
+		SessionID:    newClientSessionID(),
+		ClientID:     hello.ClientID,
+		ClientType:   clientType,
+		AppVersion:   hello.AppVersion,
+		AuthMethod:   admission.method,
+		PrincipalID:  admission.principal,
+		ConnectedAt:  time.Now().UTC().Format(time.RFC3339Nano),
+		AccountID:    accountID,
+		CredentialID: admission.credentialID,
+		AccountLabel: admission.accountLabel,
+	}
+	if session.AccountLabel == "" && accountID != "" && s.access != nil {
 		if current := s.access.currentAccount(accountID); current != nil {
 			if label, ok := current["label"].(string); ok {
 				session.AccountLabel = label
@@ -316,6 +552,7 @@ func (s *Server) handleHello(ctx context.Context, sink frameSink, raw json.RawMe
 	s.notifyConnectedClientsChanged()
 
 	_ = sendSessionMsg(ctx, sink, "status", s.buildServerInfoPayloadForSink(sink))
+	_ = owner
 }
 
 func (s *Server) buildServerInfoPayload() map[string]any {

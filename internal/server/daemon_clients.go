@@ -343,7 +343,21 @@ func (s *Server) handleDaemonAuthPasswordSet(ctx context.Context, sink frameSink
 	}
 	if result.Changed {
 		s.recordPasswordConfigSnapshot()
+		enrolled := false
 		if s.access != nil && s.access.recordPasswordLogin() {
+			s.notifyAccessAccountsChanged()
+		}
+		if result.PasswordConfigured && s.access != nil {
+			if device, ok := s.sinkProvenDeviceOf(sink); ok {
+				if summary, err := s.access.enrollPasswordDevice("ed25519", device.PublicKeyB64, device.Label, device.ClientType); err == nil {
+					if credentialID, _ := summary["id"].(string); credentialID != "" {
+						s.adoptSinkCredential(sink, credentialID)
+					}
+					enrolled = true
+				}
+			}
+		}
+		if enrolled {
 			s.notifyAccessAccountsChanged()
 		}
 		s.ApplyRelayConfig(context.Background())
@@ -381,6 +395,7 @@ func (s *Server) evictPasswordSessions(exceptSink frameSink, closeReason string)
 		delete(s.sinkScopes, sink)
 		delete(s.sinkAccountIDs, sink)
 		delete(s.sinkCredentialIDs, sink)
+		delete(s.sinkProvenDevices, sink)
 		delete(s.timelineViews, sink)
 		delete(s.connectionPresence, sink)
 	}

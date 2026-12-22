@@ -1759,6 +1759,7 @@ export const zhCN: TranslationResources = {
       localMachine: "本机",
       password: "密码",
       openAccess: "开放访问",
+      deviceKey: "设备密钥",
       agent: "Agent",
       hub: "Hub",
     },

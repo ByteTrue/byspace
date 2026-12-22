@@ -33,12 +33,18 @@ func (s *Server) callerForSink(sink frameSink) accessCaller {
 	if meta := s.sinkClients[sink]; meta != nil {
 		sessionID = meta.SessionID
 	}
+	var proven *provenDeviceIdentity
+	if device, ok := s.sinkProvenDevices[sink]; ok {
+		copied := device
+		proven = &copied
+	}
 	s.mu.Unlock()
 	return accessCaller{
-		AccountID:   accountID,
-		Permissions: s.authorizationForSink(sink).List(),
-		LocalIPC:    localIPC,
-		SessionID:   sessionID,
+		AccountID:    accountID,
+		Permissions:  s.authorizationForSink(sink).List(),
+		LocalIPC:     localIPC,
+		SessionID:    sessionID,
+		ProvenDevice: proven,
 	}
 }
 
@@ -96,6 +102,20 @@ func (s *Server) handleAccessPolicySet(ctx context.Context, sink frameSink, raw 
 		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.policy.set.request", err)
 		return
 	}
+	enrolledCredentialID := ""
+	turnsOnAuth := (after.Mode == "protected" && previous.Mode != "protected") ||
+		(after.RelayRequiresAuth && !previous.RelayRequiresAuth)
+	if turnsOnAuth && caller.ProvenDevice != nil && caller.AccountID != "" {
+		if summary, enrollErr := s.access.enrollDevice(
+			caller.AccountID, "ed25519", caller.ProvenDevice.PublicKeyB64,
+			caller.ProvenDevice.Label, caller.ProvenDevice.ClientType, false,
+		); enrollErr == nil {
+			if credentialID, _ := summary["id"].(string); credentialID != "" {
+				enrolledCredentialID = credentialID
+				s.adoptSinkCredential(sink, credentialID)
+			}
+		}
+	}
 	evicted := 0
 	if after.Mode == "protected" && previous.Mode != "protected" {
 		evicted = s.evictAccessSessions(sink, "Authentication required", func(authMethod, _ string, _, _, _ string) bool {
@@ -111,8 +131,13 @@ func (s *Server) handleAccessPolicySet(ctx context.Context, sink frameSink, raw 
 		s.notifyConnectedClientsChanged()
 	}
 	s.notifyAccessAccountsChanged()
+	var enrolledCredentialValue any
+	if enrolledCredentialID != "" {
+		enrolledCredentialValue = enrolledCredentialID
+	}
 	_ = sendSessionMsg(ctx, sink, "access.policy.set.response", map[string]any{
-		"requestId": req.RequestID, "policy": after, "enrolledCredentialId": nil,
+		"requestId": req.RequestID, "policy": after,
+		"enrolledCredentialId":     enrolledCredentialValue,
 		"disconnectedSessionCount": evicted,
 	})
 }
@@ -588,6 +613,38 @@ func normalizeAccessSessionScope(scope *sessionAccessScope) *sessionAccessScope 
 	return next
 }
 
+func (s *Server) sinkProvenDeviceOf(sink frameSink) (provenDeviceIdentity, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	device, ok := s.sinkProvenDevices[sink]
+	return device, ok
+}
+
+// adoptSinkCredential records that a live session now authenticates on an enrolled device key.
+func (s *Server) adoptSinkCredential(sink frameSink, credentialID string) {
+	if credentialID == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.sinkCredentialIDs == nil {
+		s.sinkCredentialIDs = make(map[frameSink]string)
+	}
+	if s.connections[sink] {
+		s.sinkCredentialIDs[sink] = credentialID
+	}
+	if meta := s.sinkClients[sink]; meta != nil {
+		meta.CredentialID = credentialID
+		if meta.AuthMethod == "unprotected" {
+			meta.AuthMethod = "device_key"
+		}
+	}
+	if s.sinkAuthMethods[sink] == "unprotected" {
+		s.sinkAuthMethods[sink] = "device_key"
+	}
+	s.mu.Unlock()
+	s.notifyConnectedClientsChanged()
+}
+
 func (s *Server) evictAccessSessions(exceptSink frameSink, closeReason string, filter func(authMethod, transport, accountID, credentialID, sessionID string) bool) int {
 	s.mu.Lock()
 	var targets []frameSink
@@ -617,6 +674,7 @@ func (s *Server) evictAccessSessions(exceptSink frameSink, closeReason string, f
 		delete(s.sinkAgentIDs, sink)
 		delete(s.sinkAccountIDs, sink)
 		delete(s.sinkCredentialIDs, sink)
+		delete(s.sinkProvenDevices, sink)
 		delete(s.timelineViews, sink)
 		delete(s.connectionPresence, sink)
 	}

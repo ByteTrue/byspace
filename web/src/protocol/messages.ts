@@ -7000,6 +7000,19 @@ export const HelloClientInfoSchema = z.object({
 });
 export type HelloClientInfo = z.infer<typeof HelloClientInfoSchema>;
 
+export const HelloDeviceSchema = z.object({
+  alg: z.literal("ed25519"),
+  publicKeyB64: z.string(),
+  label: z.string().max(128).optional(),
+});
+export type HelloDevice = z.infer<typeof HelloDeviceSchema>;
+
+export const HelloCapabilitiesSchema = z
+  .object({
+    deviceAuth: z.boolean().optional(),
+  })
+  .passthrough();
+
 export const WSHelloMessageSchema = z.object({
   type: z.literal("hello"),
   clientId: z.string().min(1),
@@ -7008,6 +7021,8 @@ export const WSHelloMessageSchema = z.object({
   appVersion: z.string().optional(),
   clientInfo: HelloClientInfoSchema.optional(),
   auth: HelloAuthSchema.optional(),
+  device: HelloDeviceSchema.optional(),
+  capabilities: HelloCapabilitiesSchema.optional(),
 });
 
 export const KNOWN_HELLO_REJECTED_REASONS = [
@@ -7030,6 +7045,21 @@ export const WSHelloRejectedMessageSchema = z.object({
 });
 export type WSHelloRejectedMessage = z.infer<typeof WSHelloRejectedMessageSchema>;
 
+export const WSHelloChallengeMessageSchema = z.object({
+  type: z.literal("hello.challenge"),
+  nonce: z.string(),
+  daemonPublicKeyB64: z.string(),
+  serverId: z.string().optional(),
+});
+export type WSHelloChallengeMessage = z.infer<typeof WSHelloChallengeMessageSchema>;
+
+export const WSHelloProofMessageSchema = z.object({
+  type: z.literal("hello.proof"),
+  alg: z.literal("ed25519"),
+  signatureB64: z.string(),
+});
+export type WSHelloProofMessage = z.infer<typeof WSHelloProofMessageSchema>;
+
 // Wrapped session message
 export const WSSessionInboundSchema = z.object({
   type: z.literal("session"),
@@ -7045,11 +7075,13 @@ export const WSSessionOutboundSchema = z.object({
 export const WSInboundMessageSchema = z.discriminatedUnion("type", [
   WSPingMessageSchema,
   WSHelloMessageSchema,
+  WSHelloProofMessageSchema,
   WSSessionInboundSchema,
 ]);
 
 export const WSOutboundMessageSchema = z.discriminatedUnion("type", [
   WSPongMessageSchema,
+  WSHelloChallengeMessageSchema,
   WSHelloRejectedMessageSchema,
   WSSessionOutboundSchema,
 ]);

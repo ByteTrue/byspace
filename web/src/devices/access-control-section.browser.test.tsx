@@ -8,6 +8,8 @@ import { i18n } from "@/i18n/i18next";
 import type { AccessAccountEntry, AccessStatusPayload } from "@/daemon/daemon-connection";
 import type { DaemonSessionSummary } from "@/protocol/messages";
 import { DevicesAccessControlSection } from "./access-control-section";
+import { generateDeviceKeypair, serializeDeviceKeypairJson } from "@/daemon/device-auth";
+import { DEVICE_KEYPAIR_STORAGE_KEY } from "./device-key-store";
 
 const mockConnection = vi.hoisted(() => ({
   on: vi.fn(() => () => undefined),
@@ -273,4 +275,40 @@ it("edits the profile label through the account update RPC and revokes a device"
   await vi.waitFor(() => {
     expect(mockConnection.revokeAccessCredential).toHaveBeenCalledWith("cred_phone");
   });
+});
+
+it("marks this device's credential and does not offer to revoke it", async () => {
+  await i18n.changeLanguage("en");
+  const keypair = generateDeviceKeypair();
+  localStorage.setItem(DEVICE_KEYPAIR_STORAGE_KEY, serializeDeviceKeypairJson(keypair));
+  try {
+    mockConnection.getAccessStatus.mockResolvedValue(ownerStatus());
+    mockConnection.listAccessAccounts.mockResolvedValue({
+      requestId: "list",
+      accounts: [
+        account({
+          credentials: [
+            {
+              id: "cred_this",
+              accountId: "owner",
+              alg: "ed25519",
+              publicKeyB64: keypair.publicKeyB64,
+              label: "This browser",
+              clientType: "browser",
+              createdAt: "2026-01-01T00:00:00Z",
+              lastUsedAt: new Date().toISOString(),
+              revokedAt: null,
+            },
+          ],
+        }),
+      ],
+    });
+    render(<DevicesAccessControlSection serverId="srv_1" serverInfo={serverInfo} isOnline />);
+    const deviceRow = page.getByTestId("devices-device-cred_this");
+    await expect.element(deviceRow).toHaveTextContent("This browser");
+    await expect.element(deviceRow).toHaveTextContent("This device");
+    expect(document.querySelector('[data-testid="devices-revoke-device-cred_this"]')).toBeNull();
+  } finally {
+    localStorage.removeItem(DEVICE_KEYPAIR_STORAGE_KEY);
+  }
 });

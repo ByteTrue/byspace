@@ -400,6 +400,8 @@ type Server struct {
 	sinkScopes          map[frameSink]*sessionAccessScope
 	sinkAccountIDs      map[frameSink]string
 	sinkCredentialIDs   map[frameSink]string
+	sinkProvenDevices   map[frameSink]provenDeviceIdentity
+	pendingChallenges   map[frameSink]*pendingHelloChallenge
 	agentCredentialMu   sync.Mutex
 	agentCredentials    *agentCredentialStore
 	// relayAuthPending_ marks relay connections that have not yet proven a password inside the
@@ -619,6 +621,8 @@ func New(opts Options) (*Server, error) {
 		sinkScopes:            make(map[frameSink]*sessionAccessScope),
 		sinkAccountIDs:        make(map[frameSink]string),
 		sinkCredentialIDs:     make(map[frameSink]string),
+		sinkProvenDevices:     make(map[frameSink]provenDeviceIdentity),
+		pendingChallenges:     make(map[frameSink]*pendingHelloChallenge),
 		timelineViews:         make(map[frameSink]map[string]bool),
 		connectionPresence:    make(map[frameSink]attention.ConnectionPresence),
 		directorySyncSinks:    make(map[frameSink]bool),
@@ -1244,6 +1248,8 @@ func (s *Server) serveSessionOnSinkGreeted(
 		delete(s.sinkScopes, sink)
 		delete(s.sinkAccountIDs, sink)
 		delete(s.sinkCredentialIDs, sink)
+		delete(s.sinkProvenDevices, sink)
+		delete(s.pendingChallenges, sink)
 		s.mu.Unlock()
 		s.relayAuthForget(sink)
 		s.notifyConnectedClientsChanged()
@@ -1441,6 +1447,8 @@ func (s *Server) handleTextFrame(ctx context.Context, sink frameSink, raw []byte
 		_ = sendJSON(ctx, sink, map[string]any{"type": "pong"})
 	case "hello":
 		s.handleHello(ctx, sink, raw)
+	case "hello.proof":
+		s.handleHelloProof(ctx, sink, raw)
 	case "session":
 		if !s.sinkAdmitted(sink) {
 			if s.relayAuthIsPending(sink) && s.relayPeerKeyOf(sink) == "" {

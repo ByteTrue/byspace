@@ -20,6 +20,7 @@ import {
 } from "@/types/host-connection";
 import { parseServerInfoStatusPayload } from "@/protocol/messages";
 import { guardHostKey, memoryKeyStore } from "@/runtime/host-keys";
+import { getAppDeviceKeyStore } from "@/devices/device-key-store";
 import { HostConfirmations, type HostConfirmationRequest } from "@/runtime/host-confirmation";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import {
@@ -540,6 +541,8 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
         runtimeGeneration,
         trace: nativePerformanceTrace,
         providerSnapshots: "wire",
+        deviceKeyStore: getAppDeviceKeyStore(),
+        ...(host.serverId ? { serverId: host.serverId } : {}),
       } satisfies Omit<DaemonConnectionConfig, "url">;
       if (connection.type === "directTcp") {
         assertDirectTcpConnectionAllowed(connection);
