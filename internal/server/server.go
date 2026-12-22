@@ -421,6 +421,10 @@ type Server struct {
 	tunnelSessions              map[frameSink]*networkTunnelSession
 	tunnelManager               *tunnelExposureManager
 	tunnelExposureSubscriptions map[frameSink]string
+	mcpServer                   *mcpServerRuntime
+	mcpConfigMu                 sync.Mutex
+	mcpStatusSubscriptions      map[frameSink]mcpWSSubscription
+	mcpAccessSubscriptions      map[frameSink]mcpWSSubscription
 	agentCredentialMu           sync.Mutex
 	agentCredentials            *agentCredentialStore
 	// relayAuthPending_ marks relay connections that have not yet proven a password inside the
@@ -644,6 +648,8 @@ func New(opts Options) (*Server, error) {
 		sinkCredentialIDs:           make(map[frameSink]string),
 		sinkProvenDevices:           make(map[frameSink]provenDeviceIdentity),
 		pendingChallenges:           make(map[frameSink]*pendingHelloChallenge),
+		mcpStatusSubscriptions:      make(map[frameSink]mcpWSSubscription),
+		mcpAccessSubscriptions:      make(map[frameSink]mcpWSSubscription),
 		hostsSubscriptions:          make(map[frameSink]string),
 		hostLinkChannels:            make(map[string]*hostLinkChannel),
 		tunnelSessions:              make(map[frameSink]*networkTunnelSession),
@@ -716,6 +722,8 @@ func New(opts Options) (*Server, error) {
 	srv.startChiefIdleSweep()
 	// Last: recovering an interrupted run archives its workspace, which needs the rest of the
 	// server. Then the clock fires due schedules every second.
+	srv.mcpServer = newMCPServerRuntime(srv)
+	srv.mcpServer.start()
 	srv.schedules.Start()
 	return srv, nil
 }
@@ -727,6 +735,9 @@ func (s *Server) Store() *store.Store  { return s.store }
 
 // Close shuts down any live Pi agent subprocesses and PTY sessions.
 func (s *Server) Close() error {
+	if s.mcpServer != nil {
+		s.mcpServer.stop()
+	}
 	if s.networkTunnel != nil {
 		s.networkTunnel.close()
 	}
@@ -864,6 +875,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if s.mcpServer != nil && s.mcpServer.ServeHTTP(w, r) {
+		return
+	}
+
 	// The bundled web UI is served before auth, so the app shell and its assets load without the
 	// daemon password while every API and WebSocket call behind it stays protected. Auth first made
 	// the local UI unreachable in the one situation it exists for: a browser opened at
@@ -956,6 +971,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"connectedHosts":           true,
 				"hostMultiplexing":         true,
 				"tailscale":                true,
+				"mcpServer":                true,
+				"mcpServerOAuth":           true,
 			},
 		})
 		return
@@ -1333,6 +1350,7 @@ func (s *Server) serveSessionOnSinkGreeted(
 		}
 		s.closeHostLinkChannelsForSink(sink)
 		s.relayAuthForget(sink)
+		s.cleanupMCPServerSubscriptions(sink)
 		s.notifyConnectedClientsChanged()
 		s.notePRStatusConnectionsChanged()
 		// A closed socket must stop receiving terminal output; the terminal outlives it.
@@ -1788,6 +1806,21 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 
 	case "daemon.tailscale.set.request":
 		s.handleDaemonTailscaleSet(ctx, sink, raw)
+
+	case "mcp_server.get_status.request":
+		s.handleMCPServerGetStatus(ctx, sink, raw)
+	case "mcp_server.configure.request":
+		s.handleMCPServerConfigure(ctx, sink, raw)
+	case "mcp_server.access.list.request":
+		s.handleMCPServerAccessList(ctx, sink, raw)
+	case "mcp_server.tokens.create.request":
+		s.handleMCPServerTokensCreate(ctx, sink, raw)
+	case "mcp_server.credentials.revoke.request":
+		s.handleMCPServerCredentialsRevoke(ctx, sink, raw)
+	case "mcp_server.approvals.decide.request":
+		s.handleMCPServerApprovalsDecide(ctx, sink, raw)
+	case "mcp_server.approval_codes.create.request":
+		s.handleMCPServerApprovalCodesCreate(ctx, sink, raw)
 
 	case "daemon.get_status.request":
 		var statusReq struct {

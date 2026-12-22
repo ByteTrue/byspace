@@ -45,33 +45,71 @@ type tunnelExposureRecord struct {
 	Handle     tunnelExposureHandle
 }
 
+type tunnelManagerEvent struct {
+	Kind       string
+	ExposureID string
+	Error      string
+}
+
 type tunnelExposureManager struct {
-	mu        sync.Mutex
-	providers map[string]tunnelExposureProvider
-	exposures map[string]*tunnelExposureRecord
-	listeners []func()
+	mu             sync.Mutex
+	providers      map[string]tunnelExposureProvider
+	exposures      map[string]*tunnelExposureRecord
+	listeners      []func()
+	eventListeners map[int]func(tunnelManagerEvent)
+	nextEventSubID int
 }
 
 func newTunnelExposureManager() *tunnelExposureManager {
 	return &tunnelExposureManager{
-		providers: make(map[string]tunnelExposureProvider),
-		exposures: make(map[string]*tunnelExposureRecord),
+		providers:      make(map[string]tunnelExposureProvider),
+		exposures:      make(map[string]*tunnelExposureRecord),
+		eventListeners: map[int]func(tunnelManagerEvent){},
 	}
 }
 
 func (m *tunnelExposureManager) registerProvider(provider tunnelExposureProvider) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	id := strings.TrimSpace(provider.ID())
 	if id == "" {
+		m.mu.Unlock()
 		return newHostError("invalid_target", "Tunnel provider ID is required")
 	}
 	if _, exists := m.providers[id]; exists {
+		m.mu.Unlock()
 		return newHostError("provider_duplicate", fmt.Sprintf("Tunnel provider %q is already registered", id))
 	}
 	m.providers[id] = provider
 	m.emitChangedLocked(provider.ID())
+	m.mu.Unlock()
+	m.emitEvent(tunnelManagerEvent{Kind: "providers.changed"})
 	return nil
+}
+
+func (m *tunnelExposureManager) subscribe(listener func(tunnelManagerEvent)) func() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id := m.nextEventSubID
+	m.nextEventSubID++
+	m.eventListeners[id] = listener
+	return func() {
+		m.mu.Lock()
+		delete(m.eventListeners, id)
+		m.mu.Unlock()
+	}
+}
+
+func (m *tunnelExposureManager) emitEvent(event tunnelManagerEvent) {
+	m.mu.Lock()
+	listeners := make([]func(tunnelManagerEvent), 0, len(m.eventListeners))
+	for _, listener := range m.eventListeners {
+		listeners = append(listeners, listener)
+	}
+	m.mu.Unlock()
+	for _, listener := range listeners {
+		listener := listener
+		go listener(event)
+	}
 }
 
 func (m *tunnelExposureManager) emitChangedLocked(providerID string) {
@@ -85,24 +123,6 @@ func (m *tunnelExposureManager) addListener(listener func()) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.listeners = append(m.listeners, listener)
-}
-
-func (m *tunnelExposureManager) subscribe(listener func()) func() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.listeners = append(m.listeners, listener)
-	return func() {
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		for i, existing := range m.listeners {
-			if existing == nil {
-				continue
-			}
-			// Functions are not comparable; unsubscribe by replacing this listener's slot is
-			// handled by the server's connection cleanup instead.
-			_ = i
-		}
-	}
 }
 
 func tunnelNullableString(value *string) any {
@@ -259,6 +279,7 @@ func (m *tunnelExposureManager) open(ctx context.Context, input struct {
 	}
 	m.exposures[exposureID] = record
 	m.mu.Unlock()
+	m.emitEvent(tunnelManagerEvent{Kind: "exposure.changed", ExposureID: exposureID})
 
 	events := tunnelExposureProviderEvents{
 		OnEvent: func(state, url, stability, detail, errText string) {
@@ -289,31 +310,39 @@ func (m *tunnelExposureManager) open(ctx context.Context, input struct {
 					go listener()
 				}
 				_ = snapshot
+				m.emitEvent(tunnelManagerEvent{Kind: "exposure.changed", ExposureID: exposureID})
 				return
 			}
 			m.mu.Unlock()
 		},
 		OnClosed: func(errText string) {
 			m.mu.Lock()
+			var updated *tunnelExposureRecord
 			if current, ok := m.exposures[exposureID]; ok && current != nil {
-				current.State = "closed"
-				current.UpdatedAt = formatHostTime(time.Now())
 				if errText != "" {
 					current.Error = &errText
 				}
+				updated = current
+				delete(m.exposures, exposureID)
 			}
 			listeners := append([]func(){}, m.listeners...)
 			m.mu.Unlock()
+			_ = updated
 			for _, listener := range listeners {
 				go listener()
 			}
+			m.emitEvent(tunnelManagerEvent{Kind: "exposure.changed", ExposureID: exposureID, Error: errText})
 		},
 	}
 	handle, err := provider.Open(ctx, exposureID, target, events)
 	if err != nil {
 		m.mu.Lock()
 		delete(m.exposures, exposureID)
+		listeners := append([]func(){}, m.listeners...)
 		m.mu.Unlock()
+		for _, listener := range listeners {
+			go listener()
+		}
 		return nil, newHostError("open_failed", err.Error())
 	}
 	m.mu.Lock()
@@ -327,6 +356,16 @@ func (m *tunnelExposureManager) open(ctx context.Context, input struct {
 		_ = handle.Close()
 	}
 	return nil, newHostError("aborted", "Tunnel exposure was closed while opening")
+}
+
+func (m *tunnelExposureManager) getExposure(exposureID string) map[string]any {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	record, ok := m.exposures[exposureID]
+	if !ok || record == nil {
+		return nil
+	}
+	return m.snapshotLocked(record)
 }
 
 func (m *tunnelExposureManager) snapshotExposure(exposureID string) map[string]any {
@@ -347,8 +386,7 @@ func (m *tunnelExposureManager) closeExposure(ctx context.Context, exposureID st
 	}
 	handle := record.Handle
 	record.Handle = nil
-	record.State = "closed"
-	record.UpdatedAt = formatHostTime(time.Now())
+	delete(m.exposures, exposureID)
 	listeners := append([]func(){}, m.listeners...)
 	m.mu.Unlock()
 	if handle != nil {
@@ -358,6 +396,7 @@ func (m *tunnelExposureManager) closeExposure(ctx context.Context, exposureID st
 		go listener()
 	}
 	_ = ctx
+	m.emitEvent(tunnelManagerEvent{Kind: "exposure.changed", ExposureID: exposureID})
 	return true
 }
 
