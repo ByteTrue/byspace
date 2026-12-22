@@ -151,6 +151,39 @@ func TestRuntimeMetricsWindowReportsTraffic(t *testing.T) {
 	}
 }
 
+func TestRuntimeMetricsTracksRelayOutboundAndWarnsOnBurst(t *testing.T) {
+	metrics := newRuntimeMetrics()
+	metrics.collect = func(string) {}
+	type burst struct {
+		msgType string
+		count   int64
+		relay   int64
+	}
+	var warnings []burst
+	metrics.warnBurst = func(msgType string, count int64, relayCount int64) {
+		warnings = append(warnings, burst{msgType: msgType, count: count, relay: relayCount})
+	}
+
+	for i := 0; i <= runtimeMetricsBurstWarnThreshold; i++ {
+		metrics.recordOutbound("agent.provider_subagents.update", map[string]any{}, 0)
+		if i < 42 {
+			metrics.recordRelayOutbound("agent.provider_subagents.update")
+		}
+	}
+
+	out := metrics.snapshot(map[string]any{}, map[string]any{"activeSockets": 1, "relaySockets": 1}, map[string]any{}, 30)
+	relayTop := out["outboundRelayMessageTypesTop"].([][2]any)
+	if len(relayTop) != 1 || relayTop[0][0] != "agent.provider_subagents.update" || relayTop[0][1] != int64(42) {
+		t.Fatalf("outboundRelayMessageTypesTop = %v", relayTop)
+	}
+
+	metrics.flush(map[string]any{}, map[string]any{}, map[string]any{}, 30)
+	wantCount := int64(runtimeMetricsBurstWarnThreshold + 1)
+	if len(warnings) != 1 || warnings[0].msgType != "agent.provider_subagents.update" || warnings[0].count != wantCount || warnings[0].relay != 42 {
+		t.Fatalf("warnings = %+v, want single burst warning with count=%d relay=42", warnings, wantCount)
+	}
+}
+
 // eventLoopDelay is Node's setTimeout drift; here it is how late the flush timer fired.
 func TestRuntimeMetricsRecordsTimerDrift(t *testing.T) {
 	metrics := newRuntimeMetrics()

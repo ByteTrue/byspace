@@ -135,3 +135,41 @@ func TestSubagentRestoreBrokenChainReplaysLinearly(t *testing.T) {
 		t.Fatalf("linear replay: %+v, found=%t", sub, ok)
 	}
 }
+
+func TestSubagentLaunchEmitsProviderSubagentsEvent(t *testing.T) {
+	s := &Session{
+		activeTextIdx:    -1,
+		activeThinkIdx:   -1,
+		subagents:        make(map[string]SubagentDescriptor),
+		eventSubscribers: make(map[int]func(map[string]any)),
+	}
+	s.frames = sdk.NewStreamFrames(s.flushFramesOnTimer)
+	t.Cleanup(s.frames.Stop)
+
+	var emitted []SubagentDescriptor
+	s.OnEvent(func(ev map[string]any) {
+		if ev["type"] != "byspace_provider_subagents" {
+			return
+		}
+		if sub, ok := ev["subagent"].(SubagentDescriptor); ok {
+			emitted = append(emitted, sub)
+		}
+	})
+
+	s.handleRawEvent(map[string]any{
+		"type":       "tool_execution_end",
+		"toolName":   "subagent",
+		"toolCallId": "call1",
+		"result": map[string]any{
+			"details": map[string]any{"id": "task1", "status": "running", "sessionId": "child1", "asyncId": "task1", "results": []any{}},
+		},
+	})
+
+	if len(emitted) != 1 {
+		t.Fatalf("emitted subagent events = %+v, want 1 event", emitted)
+	}
+	got := emitted[0]
+	if got.ID != "task1" || got.Status != "running" || got.SessionID != "child1" || got.Provider != "pi" || got.ToolCallID == nil || *got.ToolCallID != "call1" {
+		t.Fatalf("emitted subagent = %+v, want running task1 (child1, call1, pi)", got)
+	}
+}

@@ -554,7 +554,12 @@ func (s *Session) handleRawEvent(ev map[string]any) {
 		}
 		if strings.HasPrefix(toolName, "subagent") {
 			for _, sub := range ParseSubagentDetails(callID, args, ev["result"], "") {
-				s.upsertSubagentLocked(sub)
+				if updated, ok := s.upsertSubagentLocked(sub); ok {
+					extraEvents = append(extraEvents, map[string]any{
+						"type":     "byspace_provider_subagents",
+						"subagent": updated,
+					})
+				}
 			}
 		}
 
@@ -1587,11 +1592,11 @@ func (s *Session) applySubagentExitLocked(details any, now string) []SubagentDes
 	return updates
 }
 
-func (s *Session) upsertSubagentLocked(sub SubagentDescriptor) {
+func (s *Session) upsertSubagentLocked(sub SubagentDescriptor) (SubagentDescriptor, bool) {
 	runID := sub.ID
 	id, current := s.trackSubagentRunLocked(sub)
 	if !current {
-		return
+		return SubagentDescriptor{}, false
 	}
 	sub.ID = id
 	if existing, ok := s.subagents[id]; ok && sub.Status == "running" && s.subagentTerminalRuns[id] == runID {
@@ -1601,6 +1606,7 @@ func (s *Session) upsertSubagentLocked(sub SubagentDescriptor) {
 		}
 	}
 	s.mergeSubagentLocked(sub)
+	return s.subagents[id], true
 }
 
 func (s *Session) mergeSubagentLocked(sub SubagentDescriptor) {

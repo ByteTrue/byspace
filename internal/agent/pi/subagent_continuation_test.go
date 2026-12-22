@@ -96,11 +96,17 @@ func TestSubagentContinuationKeepsOneSession(t *testing.T) {
 			t.Run(mode+tc.name, func(t *testing.T) {
 				s, updates := replaySubagentTranscript(t, tc.rows, live)
 				if live && tc.status == "completed" {
-					if len(updates) != 2 {
-						t.Fatalf("expected the failed execution and current completion updates: %+v", updates)
+					wantStatuses := []string{"running", "failed", "running", "completed"}
+					if len(updates) != len(wantStatuses) {
+						t.Fatalf("expected %v updates for the merged session, got: %+v", wantStatuses, updates)
+					}
+					for i, want := range wantStatuses {
+						if updates[i].ID != "first" || updates[i].Status != want {
+							t.Fatalf("update[%d] = (%q, %q), want (\"first\", %q)", i, updates[i].ID, updates[i].Status, want)
+						}
 					}
 					last := updates[len(updates)-1]
-					if last.ID != "first" || last.Status != "completed" || last.Description == nil || *last.Description != "Compare workspace controls" {
+					if last.Description == nil || *last.Description != "Compare workspace controls" {
 						t.Fatalf("live completion must publish the merged session descriptor: %+v", last)
 					}
 				}

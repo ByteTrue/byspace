@@ -88,6 +88,42 @@ upgrades to the container's `:8080` and terminate TLS yourself. If you reach
 the daemon by DNS name, allow that host header with `BYSPACE_HOSTNAMES` on
 the daemon.
 
+### Raw public IP with Let's Encrypt
+
+When running without a domain, Caddy can issue a Let's Encrypt `shortlived`
+IP certificate (valid ~6 days, auto-renewed):
+
+```caddyfile
+{
+	auto_https disable_redirects
+	default_sni 203.0.113.10
+}
+
+http://203.0.113.10 {
+	respond "not found" 404
+}
+
+203.0.113.10 {
+	tls {
+		issuer acme {
+			profile shortlived
+			disable_tlsalpn_challenge
+		}
+	}
+	reverse_proxy 127.0.0.1:8080
+}
+```
+
+- `default_sni` is required because RFC 6066 clients omit SNI when dialing a
+  literal IP address; without it Caddy rejects the handshake with
+  `tls: internal error`.
+- `disable_tlsalpn_challenge` forces `http-01` over port 80 when middleboxes
+  reset `tls-alpn-01`'s `*.in-addr.arpa` SNI on port 443.
+- Note that running `byspace relay` directly defaults to `:8787`, whereas the
+  container image passes `--addr 0.0.0.0:8080`. Pass `--metrics-addr` (or
+  `BYSPACE_RELAY_METRICS_ADDR`) with a private/loopback address to serve
+  anonymous aggregate counters at `/metrics`.
+
 TLS also matters for what the browser allows — see the next section.
 
 ## What you lose on plain HTTP
