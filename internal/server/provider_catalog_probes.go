@@ -80,7 +80,9 @@ func (s *Server) probeProviderCatalog(ctx context.Context, cfg map[string]any, c
 	if !providerCatalogIsGlobal(cfg, id) {
 		return s.runProviderCatalogProbe(ctx, cfg, cwd, id, ticket)
 	}
-	identityParts := []any{id, providersFromConfig(cfg)[id]}
+	config, _ := providersFromConfig(cfg)[id].(map[string]any)
+	launch := providerCatalogLaunch(id, config, s.piCommand)
+	identityParts := []any{id, config, providerLaunchIdentity(launch)}
 	if id == "goose" {
 		identityParts = append(identityParts, gooseCatalogFingerprint(providersFromConfig(cfg)))
 	}

@@ -474,7 +474,7 @@ type Server struct {
 	// cachedPiModelsCwd records which directory the cached model list was probed in: a different
 	// project can expose different models, so the cache must not outlive its context.
 	cachedPiModelsCwd    string
-	cachedPiLaunch       []string
+	cachedPiLaunch       string
 	cachedPiCommands     []pi.SlashCommand
 	providerAvailability providerAvailabilityState
 	// providerCatalogMu guards providerCatalogValue, which is the provider snapshot served to
@@ -3850,6 +3850,9 @@ func (s *Server) chiefDreamToolPolicy(rec store.AgentRecord) *pi.ToolPolicy {
 }
 
 func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
+	if _, err := s.sessionProvider(providerOrDefault(rec.Provider)); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()

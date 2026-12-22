@@ -94,7 +94,23 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         },
       });
     }
-    if (text === "/reject") return reject("controlled turn failure");
+    if (text === "/reject") {
+      if (gateValue() === "hold-reject") {
+        pending.set(id, text);
+        const timer = setInterval(() => {
+          if (!pending.has(id)) {
+            clearInterval(timer);
+            return;
+          }
+          if (gateValue() === "hold-reject") return;
+          clearInterval(timer);
+          if (!pending.delete(id)) return;
+          reject("controlled turn failure");
+        }, 10);
+        return;
+      }
+      return reject("controlled turn failure");
+    }
     for (const block of params.prompt.filter((candidate) => candidate.type === "resource")) {
       send({
         method: "session/update",

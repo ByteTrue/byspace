@@ -37,6 +37,9 @@ func (s *Server) unarchiveAgent(ctx context.Context, agentID string) (*store.Age
 	if rec.ArchivedAt == nil {
 		return rec, nil
 	}
+	if _, err := s.sessionProvider(rec.Provider); err != nil {
+		return nil, err
+	}
 	_, err = providers.UnarchiveNativeSession(ctx, providers.LaunchConfig{
 		Provider:        rec.Provider,
 		ProviderConfig:  s.providerConfigFor(rec.Provider),

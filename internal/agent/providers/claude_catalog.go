@@ -9,13 +9,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/execres"
-	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/proc"
 )
 
@@ -53,10 +51,7 @@ func ProbeClaudeModels(ctx context.Context, providerConfig map[string]any) (map[
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, claudeCatalogWait)
 	defer cancel()
-	binary := command
-	if !filepath.IsAbs(command) {
-		binary = execres.Find(probeCtx, command)
-	}
+	binary := execres.LookupEnv(command, claudeDiscoveryEnv(providerConfig))
 	if binary == "" {
 		return nil, fmt.Errorf("Claude model discovery: executable %q was not found", command)
 	}
@@ -189,23 +184,7 @@ func ShutdownClaudeModelDiscoveries() {
 }
 
 func claudeDiscoveryEnv(config map[string]any) []string {
-	env := home.ExternalProcessEnv(os.Environ())
-	configured, _ := config["env"].(map[string]any)
-	for key, value := range configured {
-		text, ok := value.(string)
-		if !ok {
-			continue
-		}
-		prefix := strings.ToUpper(key) + "="
-		filtered := env[:0]
-		for _, entry := range env {
-			if !strings.HasPrefix(strings.ToUpper(entry), prefix) {
-				filtered = append(filtered, entry)
-			}
-		}
-		env = append(filtered, key+"="+text)
-	}
-	return execres.AppendStandardDirs(env)
+	return execres.AppendStandardDirs(ProviderEnvironment(os.Environ(), config))
 }
 
 func mapClaudeDiscoveredModels(raw []byte) (map[string]struct{}, error) {

@@ -46,7 +46,7 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 	}
 
 	var cmdOverride string
-	if (rec.Provider == "pi" || rec.Provider == "") && spec.Protocol == "pi-rpc" {
+	if spec.Protocol == "pi-rpc" && (rec.Provider == "pi" || rec.Provider == "") {
 		cmdOverride = s.piCommand
 	}
 	// providerOptions is structured provider configuration (codex's sandbox_mode, approval_policy,
@@ -98,7 +98,7 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 		return nil, rec, err
 	}
 
-	if sessionPath != "" && (rec.Provider == "pi" || rec.Provider == "") {
+	if sessionPath != "" && spec.Protocol == "pi-rpc" {
 		if restored, loadErr := pi.LoadTimelineFromJSONL(sessionPath); loadErr == nil && len(restored) > 0 {
 			sess.SeedTimeline(restored)
 		}

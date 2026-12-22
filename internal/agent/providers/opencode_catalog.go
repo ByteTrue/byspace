@@ -3,11 +3,11 @@ package providers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -38,55 +38,65 @@ type openCodeV2Agent struct {
 	Hidden      bool   `json:"hidden"`
 }
 
-// ProbeOpenCodeCatalog reads the same live model, provider and agent catalog used by OpenCode v2
-// sessions. It shares the daemon's OpenCode server pool so discovery sees the same config and auth.
+// ProbeOpenCodeCatalog uses the configured server's catalogs for either protocol.
+// The CLI is a degraded listing only: it cannot report native names, variants or modes.
 func ProbeOpenCodeCatalog(ctx context.Context, homeDir, command string, commandArgs []string, cwd string, env []string) ProviderCatalog {
 	command = strings.TrimSpace(command)
-	if command == "" {
-		command = "opencode"
-	}
-	pool := sharedOpenCodePool(homeDir, command, commandArgs, openCodePoolEnv(env))
 	serverURL := openCodeCatalogEnv(env, "OPENCODE_SERVER_URL")
 	if strings.HasPrefix(command, "http://") || strings.HasPrefix(command, "https://") {
 		serverURL = command
 	}
-	var server *OpenCodeServer
-	if serverURL != "" {
-		server = pool.AcquireExisting(serverURL)
-	} else {
-		version, err := pool.ProbeVersion(ctx)
-		if err != nil || version != 2 {
-			return ProviderCatalog{Models: probeOpenCodeModels(ctx, command, commandArgs, cwd, env)}
-		}
-		server, err = pool.Acquire(ctx)
+	external := serverURL != ""
+	password := openCodeCatalogEnv(env, "OPENCODE_SERVER_PASSWORD")
+	version := 0
+	if serverURL == "" {
+		pool := sharedOpenCodePool(homeDir, command, commandArgs, openCodePoolEnv(env))
+		server, err := pool.Acquire(ctx)
 		if err != nil {
-			return ProviderCatalog{Models: probeOpenCodeModels(ctx, command, commandArgs, cwd, env)}
+			return degradedOpenCodeCatalog(ctx, command, commandArgs, cwd, env, err)
 		}
+		serverURL, password, version = server.URL, server.Password, server.Version
 	}
-	if server == nil {
-		return ProviderCatalog{Models: probeOpenCodeModels(ctx, command, commandArgs, cwd, env)}
+	catalog, err := readOpenCodeCatalog(ctx, newOpenCodeHTTPClient(password), strings.TrimRight(serverURL, "/"), cwd, version)
+	if err != nil {
+		// The selected external provider must never trigger a local CLI fallback.
+		if external {
+			return ProviderCatalog{ModelsProvided: true, ModesProvided: true, Error: fmt.Sprintf("OpenCode external server catalog unavailable: %v", err)}
+		}
+		return degradedOpenCodeCatalog(ctx, command, commandArgs, cwd, env, err)
 	}
-	if server.Version == 1 {
-		return ProviderCatalog{Models: probeOpenCodeModels(ctx, command, commandArgs, cwd, env)}
-	}
-	password := server.Password
-	if password == "" {
-		password = openCodeCatalogEnv(env, "OPENCODE_SERVER_PASSWORD")
-	}
-	client := newOpenCodeHTTPClient(password)
-	location := "?directory=" + url.QueryEscape(cwd)
+	return catalog
+}
 
+func degradedOpenCodeCatalog(ctx context.Context, command string, args []string, cwd string, env []string, cause error) ProviderCatalog {
+	return ProviderCatalog{
+		Models: probeOpenCodeModels(ctx, command, args, cwd, env), ModelsProvided: true, ModesProvided: true,
+		Error: fmt.Sprintf("OpenCode server catalog unavailable; CLI-only listing has no native labels, variants or modes: %v", cause),
+	}
+}
+
+func readOpenCodeCatalog(ctx context.Context, client *http.Client, serverURL, cwd string, version int) (ProviderCatalog, error) {
+	if version == 1 {
+		return readOpenCodeV1Catalog(ctx, client, serverURL, cwd)
+	}
+	location := "?location%5Bdirectory%5D=" + url.QueryEscape(cwd)
 	var models []openCodeV2Model
+	if err := fetchOpenCodeV2Catalog(ctx, client, serverURL+"/api/model"+location, &models); err != nil {
+		var status *openCodeCatalogHTTPError
+		if version == 0 && errors.As(err, &status) && status.StatusCode == http.StatusNotFound {
+			return readOpenCodeV1Catalog(ctx, client, serverURL, cwd)
+		}
+		return ProviderCatalog{}, err
+	}
 	var providerData json.RawMessage
 	var agents []openCodeV2Agent
-	if fetchOpenCodeV2Catalog(ctx, client, server.URL+"/api/model"+location, &models) != nil ||
-		fetchOpenCodeV2Catalog(ctx, client, server.URL+"/api/provider"+location, &providerData) != nil {
-		return ProviderCatalog{Models: probeOpenCodeModels(ctx, command, commandArgs, cwd, env)}
+	if err := fetchOpenCodeV2Catalog(ctx, client, serverURL+"/api/provider"+location, &providerData); err != nil {
+		return ProviderCatalog{}, err
 	}
-	if err := fetchOpenCodeV2Catalog(ctx, client, server.URL+"/api/agent"+location, &agents); err != nil {
-		return ProviderCatalog{Error: err.Error()}
+	if err := fetchOpenCodeV2Catalog(ctx, client, serverURL+"/api/agent"+location, &agents); err != nil {
+		return ProviderCatalog{}, err
 	}
-	return mapOpenCodeV2Catalog(models, providerData, agents)
+	return mapOpenCodeV2Catalog(models, providerData, agents), nil
 }
 
 func mapOpenCodeV2Catalog(models []openCodeV2Model, providerData json.RawMessage, agents []openCodeV2Agent) ProviderCatalog {
@@ -95,7 +105,7 @@ func mapOpenCodeV2Catalog(models []openCodeV2Model, providerData json.RawMessage
 		ModelsProvided: true, ModesProvided: true,
 	}
 	if !openCodeCatalogHasProviders(providerData) {
-		return ProviderCatalog{Error: "OpenCode has no connected providers. Authenticate using opencode auth login."}
+		return ProviderCatalog{ModelsProvided: true, ModesProvided: true, Error: "OpenCode has no connected providers. Authenticate using opencode auth login."}
 	}
 	for _, model := range models {
 		if !model.Enabled || model.ID == "" || model.ProviderID == "" {
@@ -133,13 +143,7 @@ func mapOpenCodeV2Catalog(models []openCodeV2Model, providerData json.RawMessage
 }
 
 func openCodeCatalogEnv(env []string, key string) string {
-	prefix := key + "="
-	for _, entry := range env {
-		if strings.HasPrefix(entry, prefix) {
-			return strings.TrimPrefix(entry, prefix)
-		}
-	}
-	return strings.TrimSpace(os.Getenv(key))
+	return providerEnvironmentValue(env, key)
 }
 
 func openCodeCatalogHasProviders(raw json.RawMessage) bool {
@@ -154,6 +158,13 @@ func openCodeCatalogHasProviders(raw json.RawMessage) bool {
 	return false
 }
 
+type openCodeCatalogHTTPError struct {
+	StatusCode int
+	Message    string
+}
+
+func (e *openCodeCatalogHTTPError) Error() string { return e.Message }
+
 func fetchOpenCodeV2Catalog(ctx context.Context, client *http.Client, endpoint string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -166,7 +177,7 @@ func fetchOpenCodeV2Catalog(ctx context.Context, client *http.Client, endpoint s
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return fmt.Errorf("OpenCode catalog %s: %s: %s", endpoint, resp.Status, strings.TrimSpace(string(body)))
+		return &openCodeCatalogHTTPError{StatusCode: resp.StatusCode, Message: fmt.Sprintf("OpenCode catalog %s: %s: %s", endpoint, resp.Status, strings.TrimSpace(string(body)))}
 	}
 	var envelope json.RawMessage
 	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {

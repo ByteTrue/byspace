@@ -209,7 +209,7 @@ func openCodeString(value any) string {
 }
 
 func openCodeModelParts(provider, model string) (string, string) {
-	if provider == "" {
+	if provider == "" || provider == "opencode" {
 		if prefix, id, ok := strings.Cut(model, "/"); ok {
 			provider, model = prefix, id
 		}
@@ -387,6 +387,7 @@ func (s *OpenCodeSession) handleOpenCodeEvent(envelope map[string]any) {
 		for _, fn := range subs {
 			fn(map[string]any{"type": "permission_requested", "request": request})
 		}
+		s.autoAcceptOpenCodePermission(openCodeString(properties["id"]))
 		return
 	case "session.idle":
 		s.partTypes = make(map[string]string)
@@ -656,23 +657,8 @@ func (s *OpenCodeSession) dispatchOpenCodePrompt(ctx context.Context, message st
 		}
 		endpoint = s.baseURL + "/session/" + url.PathEscape(sid) + "/prompt_async"
 	}
-	if s.version == 2 {
-		if model != "" {
-			provider, model = openCodeModelParts(provider, model)
-			modelRef := map[string]any{"id": model, "providerID": provider}
-			if variant != "" && variant != "default" {
-				modelRef["variant"] = variant
-			}
-			if err := s.postOpenCodeV2(ctx, "/api/session/"+url.PathEscape(sid)+"/model", map[string]any{"model": modelRef}); err != nil {
-				return err
-			}
-		}
-		if agent != "" {
-			if err := s.postOpenCodeV2(ctx, "/api/session/"+url.PathEscape(sid)+"/agent", map[string]any{"agent": agent}); err != nil {
-				return err
-			}
-		}
-	} else {
+	// v1 carries selections on each prompt; a legacy/unset version behaves as v1.
+	if s.version != 2 {
 		if model != "" {
 			provider, model = openCodeModelParts(provider, model)
 			body["model"] = map[string]any{"providerID": provider, "modelID": model}
@@ -1039,6 +1025,10 @@ func (s *OpenCodeSession) addOpenCodePermissionLocked(properties map[string]any)
 }
 
 func (s *OpenCodeSession) respondToOpenCodePermission(requestID string, response map[string]any) error {
+	return s.respondToOpenCodePermissionContext(context.Background(), requestID, response)
+}
+
+func (s *OpenCodeSession) respondToOpenCodePermissionContext(ctx context.Context, requestID string, response map[string]any) error {
 	s.mu.Lock()
 	pending := s.pendingPermissions[requestID]
 	if pending == nil || s.closed || pending.replying {
@@ -1121,7 +1111,7 @@ func (s *OpenCodeSession) respondToOpenCodePermission(requestID string, response
 		payload, _ = json.Marshal(body)
 	}
 	endpoint := s.baseURL + prefix + url.PathEscape(sid) + "/" + operation + "?directory=" + url.QueryEscape(cwd)
-	req, err := http.NewRequest(method, endpoint, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}

@@ -1860,7 +1860,7 @@ func rewindCapabilitiesForSession(provider string, session providers.ManagedSess
 	if session == nil {
 		return providers.RewindCapabilitiesFor(provider)
 	}
-	var declared providers.RewindCapabilities
+	declared := providers.RewindCapabilitiesFor(provider)
 	if capable, ok := session.(interface {
 		RewindCapabilities() providers.RewindCapabilities
 	}); ok {
@@ -1868,6 +1868,7 @@ func rewindCapabilitiesForSession(provider string, session providers.ManagedSess
 	} else if capable, ok := session.(interface {
 		RewindSupport() (conversation, files, both bool)
 	}); ok {
+		declared = providers.RewindCapabilities{}
 		declared.Conversation, declared.Files, declared.Both = capable.RewindSupport()
 	}
 	_, conversation := session.(interface {

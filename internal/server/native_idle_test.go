@@ -23,13 +23,19 @@ func TestIdleNativeCollectionAndRestore(t *testing.T) {
 			exe, args, env, control := idlenative.Launch(t, protocol)
 			providerID := "idle-native-" + protocol
 			providerConfig := map[string]any{"extends": protocol, "command": append([]string{exe}, args...)}
-			_, command, argv, err := providers.ProviderCommandForLaunch(providers.LaunchConfig{Provider: providerID, ProviderConfig: providerConfig})
-			if err != nil || command != exe || !reflect.DeepEqual(argv, append([]string{exe}, args...)) {
-				t.Fatalf("unsafe native fixture launcher: %q %v %v", command, argv, err)
+			_, resolved, argv, err := providers.ProviderCommandForLaunch(providers.LaunchConfig{Provider: providerID, ProviderConfig: providerConfig})
+			if err != nil || resolved != exe || !reflect.DeepEqual(argv, append([]string{exe}, args...)) {
+				t.Fatalf("unsafe native fixture launcher: %q %v %v", resolved, argv, err)
 			}
 			srv, clock := newIdleCleanupTestServer(t)
 			config := srv.store.LoadDaemonConfig()
-			config["providers"].(map[string]any)[providerID] = providerConfig
+			command := make([]string, 1+len(args))
+			command[0] = exe
+			copy(command[1:], args)
+			if err := validateControlledFactoryCommand(command); err != nil {
+				t.Fatal(err)
+			}
+			config["providers"].(map[string]any)[providerID] = map[string]any{"enabled": true, "extends": protocol, "command": command}
 			if _, err := srv.store.SaveDaemonConfigChecked(config); err != nil {
 				t.Fatal(err)
 			}
@@ -399,7 +405,13 @@ func TestIdleNativeFreshSessionPersistsAndResumes(t *testing.T) {
 			env = idlenative.WithConversation(t, env, filepath.Join(cwd, "native-store.json"), "unrelated-session", "unrelated-id", []idlenative.Message{{Role: "user", Text: "must not appear"}})
 			providerID := "idle-native-" + protocol
 			config := srv.store.LoadDaemonConfig()
-			config["providers"].(map[string]any)[providerID] = map[string]any{"extends": protocol, "command": append([]string{exe}, args...)}
+			command := make([]string, 1+len(args))
+			command[0] = exe
+			copy(command[1:], args)
+			if err := validateControlledFactoryCommand(command); err != nil {
+				t.Fatal(err)
+			}
+			config["providers"].(map[string]any)[providerID] = map[string]any{"enabled": true, "extends": protocol, "command": command}
 			if _, err := srv.store.SaveDaemonConfigChecked(config); err != nil {
 				t.Fatal(err)
 			}
@@ -469,7 +481,13 @@ func TestIdleNativeRejectsFreshReplacementOnRestore(t *testing.T) {
 			env = idlenative.WithConversation(t, env, filepath.Join(cwd, "native-store.json"), handle, id, []idlenative.Message{{Role: "user", Text: "must survive"}})
 			providerID := "idle-native-" + protocol
 			config := srv.store.LoadDaemonConfig()
-			config["providers"].(map[string]any)[providerID] = map[string]any{"extends": protocol, "command": append([]string{exe}, args...)}
+			command := make([]string, 1+len(args))
+			command[0] = exe
+			copy(command[1:], args)
+			if err := validateControlledFactoryCommand(command); err != nil {
+				t.Fatal(err)
+			}
+			config["providers"].(map[string]any)[providerID] = map[string]any{"enabled": true, "extends": protocol, "command": command}
 			if _, err := srv.store.SaveDaemonConfigChecked(config); err != nil {
 				t.Fatal(err)
 			}

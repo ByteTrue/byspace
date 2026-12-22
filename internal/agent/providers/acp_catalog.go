@@ -16,6 +16,7 @@ import (
 type ProviderCatalog struct {
 	Models         []sdk.CatalogModel
 	Modes          []ModeDefinition
+	DefaultModeID  string
 	Features       []FeatureDefinition
 	Error          string
 	ModelsProvided bool
@@ -24,6 +25,9 @@ type ProviderCatalog struct {
 
 // FetchACPProviderCatalog starts a disposable ACP session and snapshots its negotiated catalogs.
 func FetchACPProviderCatalog(ctx context.Context, providerID string, providerConfig map[string]any, cwd string) (ProviderCatalog, error) {
+	if _, _, err := ProviderSpecForLaunch(providerID, providerConfig); err != nil {
+		return ProviderCatalog{}, err
+	}
 	if providerID == "hoplite" && strings.TrimSpace(cwd) == "" {
 		return ProviderCatalog{Models: []sdk.CatalogModel{}, Modes: []ModeDefinition{}, ModelsProvided: true, ModesProvided: true}, nil
 	}
@@ -34,11 +38,15 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 		}
 		cwd = home
 	}
-	spec := ResolveProviderSpecWithConfig(providerID, providerConfig)
-	session, err := startACPSession(ctx, LaunchConfig{
+	launch := LaunchConfig{
 		Provider: providerID, ProviderConfig: providerConfig, Cwd: cwd,
 		Env: acpCatalogEnvironment(providerConfig),
-	}, spec, "")
+	}
+	spec, command, _, err := resolveProviderLaunch(launch)
+	if err != nil {
+		return ProviderCatalog{}, err
+	}
+	session, err := startACPSession(ctx, launch, spec, command)
 	if err != nil {
 		return ProviderCatalog{}, err
 	}
@@ -48,7 +56,7 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 	catalog := ProviderCatalog{
 		Models:        make([]sdk.CatalogModel, 0, len(session.nativeModels)),
 		Modes:         append([]ModeDefinition{}, session.nativeModes...),
-		ModesProvided: true,
+		ModesProvided: session.nativeModesProvided,
 	}
 	defaultModelID := session.model
 	modelOptionMetadata := acpModelConfigMetadata(session.configOptions)

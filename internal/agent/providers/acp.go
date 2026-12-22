@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/home"
 )
 
 func acpAutoAcceptEnabled(cfg LaunchConfig) bool {
@@ -114,6 +115,7 @@ type ACPSession struct {
 	nextNegotiatedRevision       uint64
 	nativeModels                 []sdk.Model
 	nativeModes                  []ModeDefinition
+	nativeModesProvided          bool
 	waitDone                     chan struct{}
 	currentTitle                 string
 	lastActivityAt               string
@@ -176,7 +178,8 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 		args = []string{"acp"}
 		bin = strings.TrimSuffix(bin, " acp")
 	}
-	if resolved := execres.Find(ctx, bin); resolved != "" {
+	env := launchEnvironment(cfg)
+	if resolved := execres.LookupEnv(bin, env); resolved != "" {
 		bin = resolved
 	}
 
@@ -184,11 +187,7 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 	if cfg.Cwd != "" {
 		cmd.Dir = cfg.Cwd
 	}
-	if len(cfg.Env) > 0 {
-		cmd.Env = cfg.Env
-	} else {
-		cmd.Env = os.Environ()
-	}
+	cmd.Env = home.ProviderProcessEnv(env)
 	cmd.Env = execres.AppendStandardDirs(cmd.Env)
 	if isAntigravity(spec.ID) {
 		if _, err := checkAgyVersion(ctx, bin, args, cmd.Env, cfg.Cwd); err != nil {
@@ -387,6 +386,7 @@ func (s *ACPSession) applyACPSessionCatalog(result map[string]any) {
 	if modes, _ := result["modes"].(map[string]any); modes != nil {
 		s.modeID, _ = modes["currentModeId"].(string)
 		s.nativeModes = nil
+		s.nativeModesProvided = true
 		available, _ := modes["availableModes"].([]any)
 		for _, raw := range available {
 			entry, _ := raw.(map[string]any)

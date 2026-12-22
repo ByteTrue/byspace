@@ -35,6 +35,11 @@ func TestAgentCapabilitySnapshotSurvivesUnloadAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{
+		"snapshot-fixture": map[string]any{"extends": "acp", "command": []any{"not-launched"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
 	// The launch boundary is controlled in-process: no provider binary or catalog is contacted.
 	srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
 		return &snapshotCapabilitySession{MockSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: cfg.Cwd}), caps: sdk.AgentCapabilities{SupportsStreaming: true, CanCancel: true}}, nil
@@ -481,6 +486,11 @@ func TestCapabilitySnapshotBindsEnvironmentBeforeProviderStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{
+		"fixture": map[string]any{"extends": "acp", "command": []any{"not-launched"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
 	srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
 		// The launch environment is already fixed. Later ambient edits belong to the next process.
 		t.Setenv("CODEX_HOME", filepath.Join(t.TempDir(), "next-settings"))

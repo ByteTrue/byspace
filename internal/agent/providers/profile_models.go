@@ -227,7 +227,9 @@ func ResolveProviderSpecWithConfig(providerID string, cfg map[string]any) Provid
 	spec := GetProviderSpec(providerID)
 	extends := configStringField(cfg, "extends")
 	if extends == "acp" {
-		spec = ProviderSpec{ID: providerID, Label: spec.Label, Binary: providerID, Protocol: "acp", DefaultArgs: []string{"--acp"}, CatalogRefresh: CatalogRefreshOnDemand, Modes: []ModeDefinition{}, Features: []FeatureDefinition{}}
+		if spec.Protocol != "acp" {
+			spec = genericACPProviderSpec(spec.ID)
+		}
 		return applySpecOverrides(spec, providerID, cfg)
 	}
 	if extends == "" || extends == providerID {

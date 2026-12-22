@@ -40,7 +40,9 @@ func (s *inboxSession) event(kind, turn string) {
 
 func inboxFixture(t *testing.T) (*Server, *inboxSession, *inboxSession, string) {
 	t.Helper()
-	return inboxSessions(t, newTestServer(t, t.TempDir()))
+	home := t.TempDir()
+	configureStubFactoryProvider(t, home, "pi", "")
+	return inboxSessions(t, newTestServer(t, home))
 }
 func inboxSessions(t *testing.T, srv *Server) (*Server, *inboxSession, *inboxSession, string) {
 	t.Helper()
