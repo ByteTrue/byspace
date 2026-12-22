@@ -65,7 +65,7 @@ func (s *Server) handleWorkspaceSetupProject(ctx context.Context, sink frameSink
 		if snap != nil {
 			snapshot = s.setupSnapshotPayload(snap)["snapshot"]
 		}
-		_ = sendSessionMsg(ctx, sink, "workspace_setup_status_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "workspace_setup_status_response", map[string]any{
 			"requestId":   req.RequestID,
 			"workspaceId": req.WorkspaceID,
 			"snapshot":    snapshot,
@@ -83,7 +83,7 @@ func (s *Server) handleWorkspaceSetupProject(ctx context.Context, sink frameSink
 	}
 	if target == nil {
 		errText := "workspace not found"
-		_ = sendSessionMsg(ctx, sink, "workspace.setup.run.response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "workspace.setup.run.response", map[string]any{
 			"requestId":   req.RequestID,
 			"workspaceId": req.WorkspaceID,
 			"started":     false,
@@ -103,7 +103,7 @@ func (s *Server) handleWorkspaceSetupProject(ctx context.Context, sink frameSink
 
 	commands := workspace.ReadSetupCommands(target.Cwd)
 	if len(commands) == 0 {
-		_ = sendSessionMsg(ctx, sink, "workspace.setup.run.response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "workspace.setup.run.response", map[string]any{
 			"requestId":   req.RequestID,
 			"workspaceId": req.WorkspaceID,
 			"started":     false,
@@ -121,7 +121,7 @@ func (s *Server) handleWorkspaceSetupProject(ctx context.Context, sink frameSink
 	if err != nil {
 		setupError = err.Error()
 	}
-	_ = sendSessionMsg(ctx, sink, "workspace.setup.run.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "workspace.setup.run.response", map[string]any{
 		"requestId":   req.RequestID,
 		"workspaceId": req.WorkspaceID,
 		"started":     err == nil,

@@ -27,7 +27,16 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "
 import { Tabs, TabsList, TabsTrigger } from "@/ui/tabs";
 import { pairWithOfferUrl, parsePairingOfferUrl } from "@/utils/pair-offer";
 import { useOfferConfirmation } from "@/hosts/use-offer-confirmation";
-import { getConnectionAuthFailureReason } from "@/utils/test-daemon-connection";
+import {
+  getConnectionAuthFailureReason,
+  getConnectionHelloRejection,
+} from "@/utils/test-daemon-connection";
+import {
+  canRecoverWithPassword,
+  resolveHostRefusal,
+  type HostRefusalPresentation,
+} from "@/hosts/host-refusal";
+import { HostRefusalInlineAlert } from "@/hosts/host-refusal-body";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import {
   buildConnectionFailureCopy,
@@ -40,6 +49,25 @@ export { buildConnectionFailureCopy } from "@/components/connection-failure-copy
 
 const LABEL = "text-sm leading-[normal] font-medium text-muted-foreground";
 
+function resolveRefusalHostName(
+  resolved: DirectConnectionResolvedValue,
+  daemons: readonly HostProfile[],
+  t: (key: string) => string,
+): string {
+  if (resolved.kind === "offer") {
+    const parsed = parsePairingOfferUrl(resolved.offerUrl);
+    if (!parsed.ok) return t("pairing.unknownHost");
+    const saved = daemons.find((daemon) => daemon.serverId === parsed.offer.serverId);
+    return saved?.label.trim() || parsed.offer.serverId;
+  }
+  if (resolved.kind === "relay") {
+    const saved = daemons.find((daemon) => daemon.serverId === resolved.serverId);
+    return saved?.label.trim() || resolved.serverId;
+  }
+  if (resolved.kind === "socket" || resolved.kind === "pipe") return resolved.path;
+  if (resolved.kind === "ssh") return resolved.host;
+  return resolved.endpoint;
+}
 export interface AddHostModalProps {
   visible: boolean;
   onClose: () => void;
@@ -93,14 +121,22 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
     failure: ConnectionFailure;
     raw: string | null;
   } | null>(null);
+  const [refusalPresentation, setRefusalPresentation] = useState<HostRefusalPresentation | null>(
+    null,
+  );
   const { confirmOffer, resetOfferConfirmation } = useOfferConfirmation();
+
+  const clearFailures = useCallback(() => {
+    setErrorMessage("");
+    setRefusalPresentation(null);
+    setConnectionFailure(null);
+  }, []);
 
   const clearInput = useCallback(() => {
     setInput(openDirectConnection());
     setIsPasswordVisible(false);
-    setErrorMessage("");
-    setConnectionFailure(null);
-  }, []);
+    clearFailures();
+  }, [clearFailures]);
 
   const connectIcon = useMemo(
     () => <Link2 size={16} color={theme.colors.accentForeground} />,
@@ -153,46 +189,52 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
     (nextMode: string) => {
       if (nextMode !== "form" && nextMode !== "uri") return;
       if (nextMode === "form" && !formSwitchAllowed) return;
-      setErrorMessage("");
-      setConnectionFailure(null);
+      clearFailures();
       setInput((prev) => switchMode(prev, nextMode as DirectConnectionMode));
     },
-    [formSwitchAllowed],
+    [clearFailures, formSwitchAllowed],
   );
 
-  const handleHostChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
-    setErrorMessage("");
-    setConnectionFailure(null);
-    setInput((prev) => editHost(prev, event.target.value));
-  }, []);
+  const handleHostChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      clearFailures();
+      setInput((prev) => editHost(prev, event.target.value));
+    },
+    [clearFailures],
+  );
 
-  const handlePortChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
-    setErrorMessage("");
-    setConnectionFailure(null);
-    setInput((prev) => editForm(prev, { port: event.target.value }));
-  }, []);
+  const handlePortChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      clearFailures();
+      setInput((prev) => editForm(prev, { port: event.target.value }));
+    },
+    [clearFailures],
+  );
 
-  const handlePasswordChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
-    setErrorMessage("");
-    setConnectionFailure(null);
-    setInput((prev) =>
-      prev.type === "uri"
-        ? editPromptPassword(prev, event.target.value)
-        : editForm(prev, { password: event.target.value }),
-    );
-  }, []);
+  const handlePasswordChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      clearFailures();
+      setInput((prev) =>
+        prev.type === "uri"
+          ? editPromptPassword(prev, event.target.value)
+          : editForm(prev, { password: event.target.value }),
+      );
+    },
+    [clearFailures],
+  );
 
-  const handleUriChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
-    setErrorMessage("");
-    setConnectionFailure(null);
-    setInput((prev) => editUri(prev, event.target.value));
-  }, []);
+  const handleUriChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      clearFailures();
+      setInput((prev) => editUri(prev, event.target.value));
+    },
+    [clearFailures],
+  );
 
   const handleToggleUseTls = useCallback(() => {
-    setErrorMessage("");
-    setConnectionFailure(null);
+    clearFailures();
     setInput((prev) => (prev.type === "form" ? editForm(prev, { useTls: !prev.useTls }) : prev));
-  }, []);
+  }, [clearFailures]);
 
   const togglePasswordVisibility = useCallback(() => {
     setIsPasswordVisible((prev) => !prev);
@@ -330,6 +372,7 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
     ],
   );
 
+  // eslint-disable-next-line complexity
   const handleSave = useCallback(async () => {
     if (isSaving) return;
 
@@ -341,22 +384,35 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
       } else if (resolution.error === "invalid_port") {
         copy = directConnectionLabels.invalidPort;
       }
+      clearFailures();
       setErrorMessage(copy);
-      setConnectionFailure(null);
       return;
     }
 
     const resolved = resolution.value;
     setIsSaving(true);
-    setErrorMessage("");
-    setConnectionFailure(null);
+    clearFailures();
 
     try {
       await executeResolvedSave(resolved);
     } catch (error) {
-      const authFailure = getConnectionAuthFailureReason(error);
-      if (authFailure && input.type === "uri") {
-        setInput((prev) => promptForPassword(prev, authFailure));
+      const rejection = getConnectionHelloRejection(error);
+      if (rejection) {
+        const hostName = resolveRefusalHostName(resolved, daemons, t);
+        setRefusalPresentation(
+          resolveHostRefusal({
+            rejection,
+            hostName,
+            t,
+            canUpdateApp: true,
+            canScanQr: false,
+          }),
+        );
+        if (input.type === "uri" && canRecoverWithPassword(rejection)) {
+          const authFailure = getConnectionAuthFailureReason(error) ?? "password_required";
+          setInput((prev) => promptForPassword(prev, authFailure));
+        }
+        return;
       }
       let endpointLabel = "";
       if (resolved.kind === "tcp") {
@@ -399,7 +455,7 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
     } finally {
       setIsSaving(false);
     }
-  }, [directConnectionLabels, executeResolvedSave, input, isSaving, t]);
+  }, [clearFailures, daemons, directConnectionLabels, executeResolvedSave, input, isSaving, t]);
 
   const handleConnectClick = useCallback(() => {
     void handleSave();
@@ -607,6 +663,9 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
             testID="direct-connection-failure"
             onRetry={handleConnectClick}
           />
+        ) : null}
+        {refusalPresentation ? (
+          <HostRefusalInlineAlert presentation={refusalPresentation} testID="direct-host-refusal" />
         ) : null}
 
         <div className="mt-2 flex flex-row gap-3">

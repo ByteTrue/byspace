@@ -1926,18 +1926,31 @@ export const zhCN: TranslationResources = {
     updateRequired: {
       title: "更新 BySpace 以连接",
       incompatibleDescription: "此主机需要更新版本的 BySpace。",
+      unsupportedAuthDescription: "此主机需要当前版本的 BySpace 不支持的登录方式。",
+    },
+    pairingRequired: {
+      title: "需要配对",
+      description: "请将此设备重新与此主机配对以连接。",
     },
     inviteRequired: {
       title: "需要邀请",
-      description: "{{hostName}} 仅接受受邀账户。请向所有者索取邀请。",
+      description: "只有受邀账户才能使用 {{hostName}}。请向所有者索取邀请。",
     },
     accessRevoked: {
       title: "访问已撤销",
       description: "所有者已移除你对此主机的访问权限。请向其索取新的邀请。",
     },
-    deviceNotRecognized: {
-      title: "无法识别此设备",
-      description: "{{hostName}} 无法识别此设备。请向所有者索取新的邀请。",
+    deviceRevoked: {
+      title: "设备访问权限已撤销",
+      description: "{{hostName}} 不再接受此设备。请向所有者索取新的邀请。",
+    },
+    deviceNotVerified: {
+      title: "设备验证失败",
+      description: "{{hostName}} 无法验证此设备。请向所有者索取新的邀请。",
+    },
+    inviteUsed: {
+      title: "邀请已被使用",
+      description: "此邀请已被使用或取消。请向所有者索取新的邀请。",
     },
     inviteExpired: {
       title: "邀请已过期",
@@ -1955,12 +1968,17 @@ export const zhCN: TranslationResources = {
     shortStatus: {
       passwordRequired: "需要密码",
       updateRequired: "需要更新",
+      pairingRequired: "需要配对",
       inviteRequired: "需要邀请",
       accessRevoked: "访问已撤销",
       refused: "已拒绝",
     },
     actions: {
       enterPassword: "输入密码",
+      pairLink: "粘贴邀请链接",
+      scanQr: "扫描二维码",
+      checkForUpdates: "检查更新",
+      openSignIn: "登录",
     },
     passwordSheet: {
       label: "密码",
@@ -1972,6 +1990,7 @@ export const zhCN: TranslationResources = {
     },
   },
   pairing: {
+    unknownHost: "此主机",
     hostConfirmation: {
       title: "连接到此主机？",
       description: "此主机将能在此应用中运行代码，并访问你其他已连接的主机。仅在你认识它时才连接。",

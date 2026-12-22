@@ -21,6 +21,8 @@ import {
   DaemonUpdateCheckAndInstallResponseSchema,
   SessionInboundMessageSchema,
   KNOWN_HELLO_REJECTED_REASONS,
+  parseHelloRejectedAction,
+  type HelloRejectedAction,
   type ActiveTurnBehavior,
   type AccessInvitationSummary,
   type TunnelExposure,
@@ -1282,12 +1284,14 @@ export interface DaemonHelloRejection {
   reason: string;
   accepts: readonly string[];
   message?: string;
+  action?: HelloRejectedAction;
 }
 
 export function normalizeHelloRejection(input: {
   reason?: unknown;
   accepts?: unknown;
   message?: unknown;
+  action?: unknown;
 }): DaemonHelloRejection {
   const reason =
     typeof input.reason === "string" && input.reason.trim().length > 0
@@ -1303,12 +1307,14 @@ export function normalizeHelloRejection(input: {
       if (accepts.length >= 16) break;
     }
   }
+  const action = parseHelloRejectedAction(input.action);
   return {
     reason,
     accepts,
     ...(typeof input.message === "string" && input.message.trim().length > 0
       ? { message: input.message.trim().slice(0, 1024) }
       : {}),
+    ...(action !== undefined ? { action } : {}),
   };
 }
 

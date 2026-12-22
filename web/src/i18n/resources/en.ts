@@ -1959,18 +1959,34 @@ export const en = {
     updateRequired: {
       title: "Update BySpace to connect",
       incompatibleDescription: "This host requires a newer version of BySpace.",
+      unsupportedAuthDescription:
+        "This host requires a sign-in method this version of BySpace does not support.",
+    },
+    pairingRequired: {
+      title: "Pairing required",
+      description: "Pair this device with the host again to connect.",
     },
     inviteRequired: {
       title: "Invite required",
-      description: "{{hostName}} only accepts invited accounts. Ask an owner for an invite.",
+      description: "Only invited accounts can use {{hostName}}. Ask an owner for an invite.",
     },
     accessRevoked: {
       title: "Access revoked",
       description: "An owner removed your access to this host. Ask them for a new invite.",
     },
-    deviceNotRecognized: {
-      title: "Device not recognized",
-      description: "{{hostName}} does not recognize this device. Ask an owner for a new invite.",
+    deviceRevoked: {
+      title: "Device access revoked",
+      description:
+        "This device no longer has access to {{hostName}}. Ask an owner for a new invite.",
+    },
+    deviceNotVerified: {
+      title: "Device verification failed",
+      description:
+        "This device could not be verified by {{hostName}}. Ask an owner for a new invite.",
+    },
+    inviteUsed: {
+      title: "Invite already used",
+      description: "This invite was already used or cancelled. Ask an owner for a new one.",
     },
     inviteExpired: {
       title: "Invite expired",
@@ -1984,16 +2000,21 @@ export const en = {
       title: "Connection refused by {{hostName}}",
       description: "Check this host's settings and try again.",
     },
-    messageFromHost: 'Message from {{hostName}}: "{{message}}"',
+    messageFromHost: "Message from {{hostName}}: “{{message}}”",
     shortStatus: {
       passwordRequired: "Password required",
       updateRequired: "Update required",
+      pairingRequired: "Pairing required",
       inviteRequired: "Invite required",
       accessRevoked: "Access revoked",
       refused: "Refused",
     },
     actions: {
       enterPassword: "Enter password",
+      pairLink: "Paste invite link",
+      scanQr: "Scan QR code",
+      checkForUpdates: "Check for updates",
+      openSignIn: "Sign in",
     },
     passwordSheet: {
       label: "Password",
@@ -2005,6 +2026,7 @@ export const en = {
     },
   },
   pairing: {
+    unknownHost: "this host",
     hostConfirmation: {
       title: "Connect to this host?",
       description:

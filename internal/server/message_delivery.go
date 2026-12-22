@@ -19,7 +19,7 @@ func (s *Server) handleMessageDelivery(ctx context.Context, sink frameSink, raw 
 	if err != nil {
 		problem = "Unable to read message receipt"
 	}
-	_ = sendSessionMsg(ctx, sink, "agent.message.get_delivery.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "agent.message.get_delivery.response", map[string]any{
 		"agentId": req.AgentID, "requestId": req.RequestID, "messageId": req.MessageID, "status": status, "error": problem,
 	})
 }

@@ -41,7 +41,7 @@ func (sink *hostChannelSink) SendText(ctx context.Context, text string) error {
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	return sendSessionMsg(sendCtx, channel.parentSink, "hosts.route.frame", map[string]any{
+	return sink.server.sendSessionMsg(sendCtx, channel.parentSink, "hosts.route.frame", map[string]any{
 		"subscriptionId": channel.routeID, "data": text, "binary": false,
 	})
 }
@@ -163,7 +163,7 @@ func (channel *hostLinkChannel) handleFrame(ctx context.Context, data string) {
 	channel.mu.Unlock()
 	server.mu.Unlock()
 	server.notifyConnectedClientsChanged()
-	_ = sendSessionMsg(context.Background(), sink, "status", server.buildServerInfoPayloadForSink(sink))
+	_ = server.sendSessionMsg(context.Background(), sink, "status", server.buildServerInfoPayloadForSink(sink))
 }
 
 func intersectHostPermissions(parent, ceiling []string) []string {
@@ -193,14 +193,14 @@ func (s *Server) handleHostsLinkOpen(ctx context.Context, sink frameSink, raw js
 		FlowControl bool   `json:"flowControl"`
 	}
 	if err := json.Unmarshal(raw, &req); err != nil || strings.TrimSpace(req.ChannelID) == "" {
-		_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 			"requestId": req.RequestID, "requestType": "hosts.link.open.request",
 			"code": "invalid_message", "error": "Host channel requires channelId",
 		})
 		return
 	}
 	if s.sinkIsRouted(sink) {
-		_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 			"requestId": req.RequestID, "requestType": "hosts.link.open.request",
 			"code": "unsupported_capability", "error": "Connected hosts support one hop",
 		})
@@ -210,7 +210,7 @@ func (s *Server) handleHostsLinkOpen(ctx context.Context, sink frameSink, raw js
 	s.mu.Lock()
 	if len(s.hostLinkChannels) >= 128 {
 		s.mu.Unlock()
-		_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 			"requestId": req.RequestID, "requestType": "hosts.link.open.request",
 			"code": "resource_limit", "error": "Too many host channels",
 		})
@@ -243,7 +243,7 @@ func (s *Server) handleHostsLinkOpen(ctx context.Context, sink frameSink, raw js
 	}
 	s.hostLinkChannels[routeID] = channel
 	s.mu.Unlock()
-	_ = sendSessionMsg(ctx, sink, "hosts.link.open.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "hosts.link.open.response", map[string]any{
 		"requestId": req.RequestID, "routeId": routeID,
 	})
 }
@@ -283,7 +283,7 @@ func (s *Server) closeHostChannel(channel *hostLinkChannel, statusCode websocket
 		}
 		sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		_ = sendSessionMsg(sendCtx, channel.parentSink, "hosts.route.closed", map[string]any{
+		_ = s.sendSessionMsg(sendCtx, channel.parentSink, "hosts.route.closed", map[string]any{
 			"subscriptionId": channel.routeID, "code": code, "message": reason,
 		})
 	})

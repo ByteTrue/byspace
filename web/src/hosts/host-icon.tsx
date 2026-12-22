@@ -13,6 +13,7 @@ import { resolveHostIcon, type HostColor } from "@/hosts/appearance";
 import { HostIconGlyph, getHostIconComponent } from "@/hosts/host-icon-glyph";
 import { useHostRuntimeSnapshot, useHosts } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
+import { resolveHostRefusal } from "@/hosts/host-refusal";
 
 export { HostIconGlyph, getHostIconComponent };
 
@@ -178,6 +179,7 @@ export function HostLatencyLabel({
   serverId: string;
   className?: string;
 }) {
+  const { t } = useTranslation();
   const snapshot = useHostRuntimeSnapshot(serverId);
   const activeConnectionId = snapshot?.activeConnectionId ?? null;
   const activeProbe = activeConnectionId
@@ -185,6 +187,29 @@ export function HostLatencyLabel({
     : undefined;
   const latencyMs = activeProbe?.status === "available" ? activeProbe.latencyMs : null;
   if (snapshot?.connectionStatus !== "online" || latencyMs === null) {
+    if (
+      (snapshot?.connectionStatus === "offline" || snapshot?.connectionStatus === "error") &&
+      snapshot.helloRejection
+    ) {
+      return (
+        <span
+          className={cn(
+            "shrink-0 truncate text-[11px] leading-[normal] text-muted-foreground",
+            className,
+          )}
+        >
+          {
+            resolveHostRefusal({
+              rejection: snapshot.helloRejection,
+              hostName: serverId,
+              t,
+              canUpdateApp: true,
+              canScanQr: false,
+            }).shortStatus
+          }
+        </span>
+      );
+    }
     return null;
   }
   const rounded = Math.max(1, Math.round(latencyMs));

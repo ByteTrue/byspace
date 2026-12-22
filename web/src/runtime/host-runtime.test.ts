@@ -4179,6 +4179,71 @@ describe("Host-level password and hello refusal", () => {
     expect(persisted[0]?.password).toBe("correct");
     store.syncHosts([]);
   });
+
+  it("bumps helloRejectionEpisode only for a new refusal and clears the rejection when online", async () => {
+    const host = makeHost({
+      serverId: "srv_episode",
+      connections: [
+        {
+          id: "direct:lan:6767",
+          type: "directTcp",
+          endpoint: "lan:6767",
+        },
+      ],
+    });
+    let nextRefusalReason = "password_required";
+    let allowConnect = false;
+    let probeAttempts = 0;
+    const store = new HostRuntimeStore({
+      storage: createMemoryHostRuntimeStorage({
+        "@byspace:daemon-registry": JSON.stringify([host]),
+        "@byspace:e2e": "1",
+      }),
+      deps: {
+        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        connectToDaemon: async ({ host: hostProfile }) => {
+          probeAttempts += 1;
+          if (!allowConnect) {
+            throw new DaemonConnectionTestError("Connection refused", {
+              reason: nextRefusalReason,
+              lastError: null,
+              helloRejection: { reason: nextRefusalReason, accepts: ["password"] },
+            });
+          }
+          return {
+            connection: makeConnectedProbeConnection(5) as unknown as DaemonConnection,
+            serverId: hostProfile.serverId,
+            hostname: hostProfile.label ?? null,
+          };
+        },
+        getConnectionId: async () => "cid_episode_test",
+      },
+    });
+    await store.boot();
+    await vi.waitFor(() =>
+      expect(store.getSnapshot(host.serverId)?.helloRejection?.reason).toBe("password_required"),
+    );
+    expect(store.getSnapshot(host.serverId)?.helloRejectionEpisode).toBe(1);
+    expect(probeAttempts).toBe(1);
+
+    await store.runProbeCycleNow(host.serverId);
+    expect(probeAttempts).toBe(1);
+    expect(store.getSnapshot(host.serverId)?.helloRejectionEpisode).toBe(1);
+
+    nextRefusalReason = "incorrect_password";
+    await store.runProbeCycleNow(host.serverId, { clearRefusals: true });
+    expect(store.getSnapshot(host.serverId)?.helloRejection?.reason).toBe("incorrect_password");
+    expect(store.getSnapshot(host.serverId)?.helloRejectionEpisode).toBe(2);
+
+    allowConnect = true;
+    await store.runProbeCycleNow(host.serverId, { clearRefusals: true });
+    await vi.waitFor(() =>
+      expect(store.getSnapshot(host.serverId)?.connectionStatus).toBe("online"),
+    );
+    expect(store.getSnapshot(host.serverId)?.helloRejection).toBeNull();
+    expect(store.getSnapshot(host.serverId)?.helloRejectionEpisode).toBe(2);
+    store.syncHosts([]);
+  });
 });
 
 describe("connectionUsableOnThisMachine", () => {

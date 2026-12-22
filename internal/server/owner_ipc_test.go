@@ -45,8 +45,7 @@ func (o *ownerTestServer) httpClient() *http.Client {
 	return &http.Client{Transport: &http.Transport{
 		Proxy: nil,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var dialer net.Dialer
-			return dialer.DialContext(ctx, "unix", o.endpoint)
+			return DialOwnerEndpoint(ctx, o.endpoint)
 		},
 	}}
 }

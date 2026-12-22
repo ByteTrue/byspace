@@ -27,6 +27,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/relay"
+	"github.com/ByteTrue/byspace/internal/server"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -1069,8 +1070,7 @@ func probeHealthPath(addr, healthPath string) (*healthStatus, error) {
 		transport = &http.Transport{
 			Proxy: nil,
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				var dialer net.Dialer
-				return dialer.DialContext(ctx, "unix", socketPath)
+				return server.DialOwnerEndpoint(ctx, socketPath)
 			},
 		}
 	} else if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
@@ -1716,8 +1716,7 @@ func dialUnixSocket(ctx context.Context, socketPath string) (*websocket.Conn, er
 	transport := &http.Transport{
 		Proxy: nil,
 		DialContext: func(dialCtx context.Context, _, _ string) (net.Conn, error) {
-			var dialer net.Dialer
-			return dialer.DialContext(dialCtx, "unix", socketPath)
+			return server.DialOwnerEndpoint(dialCtx, socketPath)
 		},
 	}
 	// The Host header is checked by the daemon's allowed-hosts rule; a socket connection has no

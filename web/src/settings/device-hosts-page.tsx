@@ -14,6 +14,7 @@ import {
   SettingsSection,
 } from "@/components/settings";
 import { resolveHostIcon } from "@/hosts/appearance";
+import { resolveHostRefusal } from "@/hosts/host-refusal";
 import { HostConnectionLine, HostIconGlyph, HostLatencyLabel } from "@/hosts/host-icon";
 import { isVersionMismatch } from "@/lib/version-display";
 import { showAlert } from "@/platform/alert";
@@ -28,7 +29,7 @@ import { HostStatusDot } from "@/widgets/host-status-dot";
 import { classifyConnectionFailure, type ConnectionFailure } from "@/hosts/connection-failure";
 import { ConnectionFailureDetails } from "@/hosts/connection-failure-details";
 import { HostAppearanceSection } from "@/settings/host-appearance-section";
-import { ConnectionsSection } from "@/settings/host-page";
+import { ConnectionsSection, HostConnectionError } from "@/settings/host-page";
 import { useSessionStore } from "@/stores/session-store";
 import { ICON_SIZE } from "@/styles/theme";
 import type { HostProfile } from "@/types/host-connection";
@@ -133,7 +134,17 @@ function HostRow({
   );
 
   const connectionStatus = snapshot?.connectionStatus ?? "connecting";
-  const statusSummary = summarizeHostStatus(connectionStatus, daemonVersion, t);
+  const helloRejection = snapshot?.helloRejection ?? null;
+  const statusSummary =
+    (connectionStatus === "offline" || connectionStatus === "error") && helloRejection
+      ? resolveHostRefusal({
+          rejection: helloRejection,
+          hostName: host.label,
+          t,
+          canUpdateApp: true,
+          canScanQr: false,
+        }).shortStatus
+      : summarizeHostStatus(connectionStatus, daemonVersion, t);
   const hasMismatch = connectionStatus === "online" && isVersionMismatch(appVersion, daemonVersion);
   const { failure: lastFailure, raw: failureRaw } = resolveHostRowFailure(host, snapshot);
   const handleRetry = useCallback(() => {
@@ -362,6 +373,7 @@ export function HostDetailPage({
         onBack={onBack}
         backTestID="client-host-detail-back"
       />
+      <HostConnectionError serverId={serverId} />
       <ConnectionsSection host={host} />
       <HostAppearanceSection host={host} />
       <RemoveHostSection host={host} onRemoved={onHostRemoved} />
