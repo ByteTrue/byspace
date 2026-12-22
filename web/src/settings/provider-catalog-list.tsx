@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { ExternalLink, PackagePlus, Search } from "lucide-react";
+import { PackagePlus, Search } from "lucide-react";
 import { Button } from "@/ui/button";
 import { Empty, EmptyHeader, EmptyTitle } from "@/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/ui/input-group";
@@ -22,7 +22,7 @@ import {
 } from "@/ui/item";
 import { Spinner } from "@/ui/spinner";
 import { SvgXml } from "@/platform/svg-xml";
-import { openExternalUrl } from "@/platform/open-external-url";
+import { ProviderCatalogInstructionLinks } from "@/settings/provider-catalog-instructions";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import {
   useAcpProviderCatalog,
@@ -50,13 +50,6 @@ function CatalogRow({
 }) {
   const { t } = useTranslation();
   const handleInstall = useCallback(() => onInstall(entry), [entry, onInstall]);
-  const handleOpenInstallLink = useCallback(() => {
-    void openExternalUrl(entry.installLink);
-  }, [entry.installLink]);
-  const updateLink = entry.updateLink;
-  const handleOpenUpdateLink = useCallback(() => {
-    if (updateLink) void openExternalUrl(updateLink);
-  }, [updateLink]);
 
   return (
     <Item variant="outline" size="sm">
@@ -77,38 +70,10 @@ function CatalogRow({
         <ItemDescription className="truncate">
           {entry.summaryKey ? t(entry.summaryKey) : entry.description || entry.id}
         </ItemDescription>
-        <Button
-          variant="link"
-          size="xs"
-          type="button"
-          role="link"
-          aria-label={t("settings.providers.catalog.installInstructionsFor", {
-            provider: entry.title,
-          })}
-          onClick={handleOpenInstallLink}
-          className="max-w-full self-start"
-        >
-          <span className="truncate text-xs leading-[normal] text-muted-foreground">
-            {t("settings.providers.catalog.installInstructions")}
-          </span>
-          <ExternalLink size={12} />
-        </Button>
-        {updateLink ? (
-          <Button
-            variant="link"
-            size="xs"
-            type="button"
-            role="link"
-            aria-label={t("settings.providers.catalog.updateInstructionsFor", {
-              provider: entry.title,
-            })}
-            onClick={handleOpenUpdateLink}
-            className="max-w-full self-start"
-          >
-            {t("settings.providers.catalog.updateInstructions")}
-            <ExternalLink size={12} />
-          </Button>
-        ) : null}
+        <ProviderCatalogInstructionLinks
+          entry={entry}
+          className="flex flex-wrap gap-2 self-start"
+        />
       </ItemContent>
       <ItemActions>
         <Button

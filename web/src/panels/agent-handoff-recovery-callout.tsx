@@ -1,5 +1,6 @@
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/ui/alert";
 import { Button } from "@/ui/button";
+import { Spinner } from "@/ui/spinner";
 import type { AgentHandoffRecovery } from "@/protocol/agent-types";
 import { toErrorMessage } from "@/lib/error-messages";
 import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
@@ -65,11 +66,12 @@ export function AgentHandoffRecoveryCallout({
         <AlertAction>
           <Button
             size="sm"
-            variant="secondary"
+            variant="outline"
             onClick={onContinueClick}
             disabled={!isConnected || isResolving}
             data-testid="agent-handoff-recovery-action"
           >
+            {isResolving ? <Spinner data-icon="inline-start" /> : null}
             {isResolving
               ? t("agentPanel.handoffRecovery.resolving")
               : t("agentPanel.handoffRecovery.action")}

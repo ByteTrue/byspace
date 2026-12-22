@@ -9,8 +9,8 @@ interface ReportProps {
 }
 
 export function AccountUsageReport({ report }: ReportProps) {
-  const { t } = useTranslation();
-  const view = accountUsagePresentation(report, t);
+  const { t, i18n } = useTranslation();
+  const view = accountUsagePresentation(report, t, i18n.language);
   return (
     <>
       {view.sourceLabel ? (

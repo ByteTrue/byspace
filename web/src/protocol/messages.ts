@@ -16,6 +16,11 @@ import { TerminalActivitySchema } from "./terminal-activity.js";
 import { AGENT_LIFECYCLE_STATUSES } from "./agent-lifecycle.js";
 import { MAX_EXPLICIT_AGENT_TITLE_CHARS } from "./agent-title-limits.js";
 import { AgentProviderSchema } from "./provider-manifest.js";
+import {
+  AgentModeSchema,
+  AgentPermissionResponseSchema,
+  AgentPermissionUpdateSchema,
+} from "./agent-schema.js";
 import { TOOL_CALL_ICON_NAMES } from "./agent-types.js";
 import { WORKSPACE_LABEL_COLORS } from "./workspace-labels.js";
 import {
@@ -509,9 +514,7 @@ export type MutableDaemonConfigPatch = z.infer<typeof MutableDaemonConfigPatchSc
 import type {
   AgentCapabilityFlags,
   AgentModelDefinition,
-  AgentMode,
   AgentPermissionRequest,
-  AgentPermissionResponse,
   AgentPersistenceHandle,
   ProviderStatus,
   AgentRuntimeInfo,
@@ -527,17 +530,9 @@ import type {
 // unknown avoids zod-aot's recursive z.json() object-codegen regression.
 const JsonWireValueSchema = z.unknown() as z.ZodType<JsonValue>;
 
-export const AgentStatusSchema = z.enum(AGENT_LIFECYCLE_STATUSES);
+export { AgentModeSchema, AgentPermissionResponseSchema };
 
-export const AgentModeSchema: z.ZodType<AgentMode> = z.object({
-  id: z.string(),
-  label: z.string(),
-  description: z.string().optional(),
-  icon: z.string().optional(),
-  colorTier: z.string().optional(),
-  permissionTier: z.enum(["planning", "safe", "moderate", "dangerous"]).optional(),
-  isUnattended: z.boolean().optional(),
-});
+export const AgentStatusSchema = z.enum(AGENT_LIFECYCLE_STATUSES);
 
 const ProviderStatusSchema: z.ZodType<ProviderStatus> = z.enum([
   "ready",
@@ -722,7 +717,6 @@ const AgentSessionConfigSchema = z.object({
   mcpServers: z.record(z.string(), McpServerConfigSchema).optional(),
 });
 
-const AgentPermissionUpdateSchema = z.record(z.string(), z.unknown());
 const AgentPermissionActionSchema = z.object({
   id: z.string(),
   label: z.string(),
@@ -730,24 +724,6 @@ const AgentPermissionActionSchema = z.object({
   variant: z.enum(["primary", "secondary", "danger"]).optional(),
   intent: z.enum(["implement", "implement_resume", "dismiss"]).optional(),
 });
-
-export const AgentPermissionResponseSchema: z.ZodType<AgentPermissionResponse> =
-  z.discriminatedUnion("behavior", [
-    z.object({
-      behavior: z.literal("allow"),
-      metadata: z.record(z.string(), z.unknown()).optional(),
-      selectedActionId: z.string().optional(),
-      updatedInput: z.record(z.string(), z.unknown()).optional(),
-      updatedPermissions: z.array(AgentPermissionUpdateSchema).optional(),
-    }),
-    z.object({
-      behavior: z.literal("deny"),
-      metadata: z.record(z.string(), z.unknown()).optional(),
-      selectedActionId: z.string().optional(),
-      message: z.string().optional(),
-      interrupt: z.boolean().optional(),
-    }),
-  ]);
 
 export const AgentPermissionRequestPayloadSchema: z.ZodType<AgentPermissionRequest, unknown> =
   z.object({

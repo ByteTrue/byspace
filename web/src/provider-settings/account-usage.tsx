@@ -12,9 +12,23 @@ import localStorageAsync from "@/platform/local-storage-async";
 import { readValidatedJson } from "@/storage/validated-storage";
 import { AccountUsageReport } from "./account-usage-report";
 import { refreshAccountUsage } from "./account-usage-refresh";
+import { accountUsageIdentity } from "./account-usage-presentation";
 
 const hiddenSchema = z.array(z.string());
 type AccountUsage = z.infer<typeof ProviderAccountUsageSchema>;
+
+export class ProviderAccountUsageError extends Error {
+  constructor(
+    readonly operation: "list" | "refresh",
+    readonly serverId: string,
+    readonly reason: "host-disconnected",
+    message: string,
+    cause?: unknown,
+  ) {
+    super(message, { cause });
+    this.name = "ProviderAccountUsageError";
+  }
+}
 
 interface UsageProps {
   serverId: string;
@@ -31,7 +45,13 @@ export function ProviderAccountUsage({ serverId, provider }: UsageProps) {
   const query = useFetchQuery({
     queryKey,
     queryFn: async ({ signal }) => {
-      if (!connection) throw new Error("Host connection is unavailable");
+      if (!connection)
+        throw new ProviderAccountUsageError(
+          "list",
+          serverId,
+          "host-disconnected",
+          "Host connection is unavailable",
+        );
       const result = await connection.listProviderAccountUsage({ sourceId: provider });
       signal.throwIfAborted();
       return result.providers;
@@ -83,7 +103,13 @@ function UsageSource({ serverId, reports }: { serverId: string; reports: Account
   const source = reports[0];
   const refresh = useMutation({
     mutationFn: async () => {
-      if (!connection) throw new Error("Host connection is unavailable");
+      if (!connection)
+        throw new ProviderAccountUsageError(
+          "refresh",
+          serverId,
+          "host-disconnected",
+          "Host connection is unavailable",
+        );
       return refreshAccountUsage({ queryClient, connection, serverId, sourceId: source.sourceId });
     },
   });
@@ -149,7 +175,7 @@ function AccountUsageCard({ report, serverId }: { report: AccountUsage; serverId
   });
   const toggle = useCallback((value: boolean) => setVisibility.mutate(value), [setVisibility]);
   const visible = !visibility.data?.includes(report.id);
-  const identity = report.accountLabel ?? t("settings.providers.detail.accountIdentityUnknown");
+  const identity = accountUsageIdentity(report, t);
   return (
     <div
       data-testid={`provider-account-usage-${report.providerId}`}

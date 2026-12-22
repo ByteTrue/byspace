@@ -6,29 +6,67 @@ import {
   type AgentConfigApply,
 } from "@/protocol/messages";
 
+export type ProviderSwitchPhase = "message" | "apply-config" | "restored";
+
+export class ProviderSwitchError extends Error {
+  constructor(
+    readonly host: string,
+    readonly agent: string,
+    readonly phase: ProviderSwitchPhase,
+    message: string,
+    cause?: unknown,
+  ) {
+    super(message, { cause });
+    this.name = "ProviderSwitchError";
+  }
+}
+
 interface SwitchState {
   drafts: ReadonlyMap<string, ProviderSwitch>;
-  failures: ReadonlyMap<string, string>;
+  failures: ReadonlyMap<string, ProviderSwitchError>;
   inFlight: ReadonlySet<string>;
   stage: (host: string, agent: string, draft: ProviderSwitch | null) => void;
 }
 const key = (host: string, agent: string) => JSON.stringify([host, agent]);
+const identitySchema = z.tuple([z.string(), z.string()]);
 const storageKey = "@byspace:provider-switch-drafts";
 const savedSwitches = z.object({
   drafts: z.array(z.tuple([z.string(), ProviderSwitchSchema])),
   failures: z.array(z.tuple([z.string(), z.string()])),
 });
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
+function failureError(
+  host: string,
+  agent: string,
+  phase: ProviderSwitchPhase,
+  error: unknown,
+): ProviderSwitchError {
+  if (error instanceof ProviderSwitchError) return error;
+  return new ProviderSwitchError(host, agent, phase, errorMessage(error), error);
+}
 function loadSwitches() {
   try {
     const saved = savedSwitches.safeParse(
       JSON.parse(globalThis.sessionStorage?.getItem(storageKey) ?? "null"),
     );
-    if (saved.success)
-      return { drafts: new Map(saved.data.drafts), failures: new Map(saved.data.failures) };
+    if (saved.success) {
+      const failures = new Map<string, ProviderSwitchError>();
+      for (const [id, message] of saved.data.failures) {
+        const parsedIdentity = identitySchema.safeParse(JSON.parse(id));
+        const [host, agent] = parsedIdentity.success ? parsedIdentity.data : ["", ""];
+        failures.set(id, new ProviderSwitchError(host, agent, "restored", message));
+      }
+      return { drafts: new Map(saved.data.drafts), failures };
+    }
   } catch {
     /* Storage can be unavailable; drafts still work in memory. */
   }
-  return { drafts: new Map<string, ProviderSwitch>(), failures: new Map<string, string>() };
+  return {
+    drafts: new Map<string, ProviderSwitch>(),
+    failures: new Map<string, ProviderSwitchError>(),
+  };
 }
 
 // Drafts are local intent. Neither staging nor editing can start a provider.
@@ -54,7 +92,10 @@ useProviderSwitch.subscribe((state, previous) => {
   try {
     globalThis.sessionStorage?.setItem(
       storageKey,
-      JSON.stringify({ drafts: [...state.drafts], failures: [...state.failures] }),
+      JSON.stringify({
+        drafts: [...state.drafts],
+        failures: [...state.failures].map(([id, failure]) => [id, failure.message]),
+      }),
     );
   } catch {
     /* Persistent outbox recovery remains separate from the staged selection. */
@@ -76,13 +117,13 @@ export function useStagedProviderSwitch(host: string, agent: string) {
 }
 
 export function failProviderSwitch(host: string, agent: string, error: unknown) {
-  const message = error instanceof Error ? error.message : String(error);
+  const failure = failureError(host, agent, "message", error);
   useProviderSwitch.setState((state) => ({
-    failures: new Map(state.failures).set(key(host, agent), message),
+    failures: new Map(state.failures).set(key(host, agent), failure),
   }));
 }
 export function useProviderSwitchFailure(host: string, agent: string) {
-  return useProviderSwitch((state) => state.failures.get(key(host, agent)));
+  return useProviderSwitch((state) => state.failures.get(key(host, agent))?.message);
 }
 
 export function beginProviderSwitch(host: string, agent: string) {
@@ -135,10 +176,10 @@ export async function settleCommittedProviderSwitch(
     settleProviderSwitch(host, agent, edited);
     return null;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const failure = failureError(host, agent, "apply-config", error);
     useProviderSwitch.setState((state) => ({
-      failures: new Map(state.failures).set(key(host, agent), message),
+      failures: new Map(state.failures).set(key(host, agent), failure),
     }));
-    return message;
+    return failure.message;
   }
 }
