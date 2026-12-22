@@ -17,6 +17,43 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func TestShutdownOwnedRootWithoutTaskkill(t *testing.T) {
+	cmd := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), "/d", "/q")
+	cmd.SysProcAttr = OwnProcessGroup(cmd.SysProcAttr)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	t.Cleanup(func() {
+		_ = stdin.Close()
+		_ = cmd.Process.Kill()
+		<-done
+	})
+	pid := cmd.Process.Pid
+	identity := CaptureProcessIdentity(pid)
+	if identity == "" {
+		t.Fatal("no root identity")
+	}
+	// Simulate taskkill failing to start. The owned root must still be stopped,
+	// but the same PID with an unrelated creation time must never be signalled.
+	t.Setenv("PATH", t.TempDir())
+	terminateOwnedRoot(uint32(pid), 1)
+	if !processAlive(pid) {
+		t.Fatal("terminated a foreign root")
+	}
+	if err := ShutdownProcessTree(pid, done, identity); err != nil {
+		t.Fatal(err)
+	}
+	if processAlive(pid) {
+		t.Fatal("owned root survived force shutdown")
+	}
+}
+
 func TestProcessIdentityRejectsLiveReplacement(t *testing.T) {
 	pid := os.Getpid()
 	if CaptureProcessIdentity(pid) == "" {
@@ -205,22 +242,22 @@ func TestRootStillOursRejectsAbsentAndForeignHolders(t *testing.T) {
 	t.Cleanup(func() { queryProcessIdentity = oldQuery })
 
 	queryProcessIdentity = func(int) (string, bool, error) { return "", false, nil }
-	if rootStillOurs(123, "original") {
-		t.Fatal("an absent root PID was treated as ours")
+	if ours, err := rootStillOurs(123, "original"); ours || err != nil {
+		t.Fatalf("absent root: ours=%v err=%v", ours, err)
 	}
 	queryProcessIdentity = func(int) (string, bool, error) { return "replacement", true, nil }
-	if rootStillOurs(123, "original") {
-		t.Fatal("a foreign holder of the root PID was treated as ours")
+	if ours, err := rootStillOurs(123, "original"); ours || err != nil {
+		t.Fatalf("foreign root: ours=%v err=%v", ours, err)
 	}
 	queryProcessIdentity = func(int) (string, bool, error) { return "", true, errors.New("query failed") }
-	if rootStillOurs(123, "original") {
-		t.Fatal("an unidentifiable holder of the root PID was treated as ours")
+	if ours, err := rootStillOurs(123, "original"); ours || err == nil {
+		t.Fatalf("unreadable root: ours=%v err=%v", ours, err)
 	}
 	queryProcessIdentity = func(int) (string, bool, error) { return "original", true, nil }
-	if !rootStillOurs(123, "original") {
+	if ours, err := rootStillOurs(123, "original"); !ours || err != nil {
 		t.Fatal("our own root was not recognised")
 	}
-	if rootStillOurs(123, "") {
+	if ours, err := rootStillOurs(123, ""); ours || err != nil {
 		t.Fatal("a missing identity was trusted")
 	}
 }
@@ -276,7 +313,7 @@ func TestShutdownProcessTreeKillsDescendantAfterRootPidIsRecycled(t *testing.T) 
 
 	shutdownExitedRoot(rootPID, identity)
 
-	if rootStillOurs(rootPID, identity) {
+	if ours, err := rootStillOurs(rootPID, identity); ours || err != nil {
 		t.Fatal("a recycled root PID was treated as ours")
 	}
 	killedDescendant := false

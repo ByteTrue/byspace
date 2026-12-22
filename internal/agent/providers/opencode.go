@@ -68,6 +68,7 @@ type OpenCodeSession struct {
 	eventCancel        context.CancelFunc
 	dispatchCancel     context.CancelFunc
 	stopServerWatch    func()
+	releaseServer      func() error
 	closed             bool
 	partTypes          map[string]string
 	messageRoles       map[string]string
@@ -147,6 +148,8 @@ func startOpenCodeSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandA
 		if sessErr != nil {
 			if dedicated {
 				pool.Shutdown()
+			} else {
+				_ = pool.Release(server)
 			}
 			return nil, sessErr
 		}
@@ -1004,17 +1007,28 @@ func (s *OpenCodeSession) attachServer(server *OpenCodeServer) {
 	if s == nil || server == nil {
 		return
 	}
+	release := func() error {
+		if server.pool == nil {
+			return nil
+		}
+		return server.pool.Release(server)
+	}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
+		_ = release()
 		return
 	}
-	if prev := s.stopServerWatch; prev != nil {
-		s.stopServerWatch = nil
-		s.mu.Unlock()
-		prev()
-	} else {
-		s.mu.Unlock()
+	prevStop := s.stopServerWatch
+	s.stopServerWatch = nil
+	prevRelease := s.releaseServer
+	s.releaseServer = nil
+	s.mu.Unlock()
+	if prevStop != nil {
+		prevStop()
+	}
+	if prevRelease != nil {
+		_ = prevRelease()
 	}
 
 	stop := server.OnExit(func(err error) { s.handleServerExitFrom(server, err) })
@@ -1023,11 +1037,15 @@ func (s *OpenCodeSession) attachServer(server *OpenCodeServer) {
 	if s.closed {
 		s.mu.Unlock()
 		stop()
+		_ = release()
 		return
 	}
 	s.stopServerWatch = stop
 	s.pool = server.pool
 	s.serverGeneration = server.generation
+	if server.pool != nil {
+		s.releaseServer = release
+	}
 	s.mu.Unlock()
 }
 
@@ -1056,10 +1074,20 @@ func (s *OpenCodeSession) handleServerExitFrom(server *OpenCodeServer, exitErr e
 		subs := s.copyOpenCodeSubscribersLocked()
 		eventCancel := s.eventCancel
 		s.eventCancel = nil
+		dispatchCancel := s.dispatchCancel
+		s.dispatchCancel = nil
 		s.stopServerWatch = nil
+		releaseServer := s.releaseServer
+		s.releaseServer = nil
 		s.mu.Unlock()
 		if eventCancel != nil {
 			eventCancel()
+		}
+		if dispatchCancel != nil {
+			dispatchCancel()
+		}
+		if releaseServer != nil {
+			_ = releaseServer()
 		}
 		_ = s.releaseOpenCodeContext()
 		for _, ch := range waiters {
@@ -1074,9 +1102,15 @@ func (s *OpenCodeSession) handleServerExitFrom(server *OpenCodeServer, exitErr e
 	streamCancel := s.eventCancel
 	s.eventCancel = nil
 	s.streamGeneration++
+	s.stopServerWatch = nil
+	releaseServer := s.releaseServer
+	s.releaseServer = nil
 	s.mu.Unlock()
 	if streamCancel != nil {
 		streamCancel()
+	}
+	if releaseServer != nil {
+		_ = releaseServer()
 	}
 	go s.recoverOpenCodeServer(pool)
 }
@@ -1092,11 +1126,17 @@ func (s *OpenCodeSession) recoverOpenCodeServer(pool *OpenCodePool) {
 		ctx, cancel := context.WithTimeout(context.Background(), OpenCodeServerStartupTimeout)
 		server, err := pool.Acquire(ctx)
 		if err == nil && server != nil {
+			releaseAbandoned := func() {
+				if server.pool != nil {
+					_ = server.pool.Release(server)
+				}
+			}
 			client := newOpenCodeHTTPClient(server.password)
 			probePath := "/session/" + url.PathEscape(sessionID)
 			if server.Version == 2 {
 				probePath = "/api/session/" + url.PathEscape(sessionID) + "?directory=" + url.QueryEscape(cwd)
 			}
+			ready := false
 			request, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+probePath, nil)
 			if requestErr == nil {
 				response, probeErr := client.Do(request)
@@ -1116,6 +1156,7 @@ func (s *OpenCodeSession) recoverOpenCodeServer(pool *OpenCodePool) {
 								}
 								if configureErr != nil {
 									s.controlMu.Unlock()
+									releaseAbandoned()
 									cancel()
 									time.Sleep(time.Second)
 									continue
@@ -1128,6 +1169,7 @@ func (s *OpenCodeSession) recoverOpenCodeServer(pool *OpenCodePool) {
 							if s.version == 2 {
 								s.recoverOpenCodeApprovals(ctx)
 							}
+							ready = true
 							cancel()
 							return
 						}
@@ -1135,6 +1177,9 @@ func (s *OpenCodeSession) recoverOpenCodeServer(pool *OpenCodePool) {
 						s.controlMu.Unlock()
 					}
 				}
+			}
+			if !ready {
+				releaseAbandoned()
 			}
 		}
 		cancel()
@@ -1158,6 +1203,8 @@ func (s *OpenCodeSession) Close() error {
 	eventCancel := s.eventCancel
 	s.eventCancel = nil
 	stopServerWatch := s.stopServerWatch
+	releaseServer := s.releaseServer
+	s.releaseServer = nil
 	s.stopServerWatch = nil
 	s.mu.Unlock()
 	if stopServerWatch != nil {
@@ -1171,6 +1218,9 @@ func (s *OpenCodeSession) Close() error {
 	s.eventSubscribers = make(map[int]func(map[string]any))
 	s.mu.Unlock()
 	contextErr := s.releaseOpenCodeContext()
+	if releaseServer != nil {
+		contextErr = errors.Join(contextErr, releaseServer())
+	}
 	if s.ownedPool != nil {
 		s.ownedPool.Shutdown()
 	}

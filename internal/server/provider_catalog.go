@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/store"
+	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
 // providerCatalog is the provider snapshot the daemon serves from memory.
@@ -27,6 +30,79 @@ type providerCatalog struct {
 	// metadataModeProviders marks entries whose modes are only static metadata
 	// placeholders, not an observed level-scoped runtime inventory.
 	metadataModeProviders map[string]bool
+}
+
+// A catalog refresh owns short-lived provider processes, not agent runtimes.
+// Their working directory can be anywhere inside a managed checkout.
+type checkoutProbe struct {
+	root   string
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func (s *Server) beginCheckoutProbe(ctx context.Context, cwd string) (context.Context, func()) {
+	checkout := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), cwd)
+	if !checkout.Owned {
+		return ctx, func() {}
+	}
+	root := worktreeLifecycleKey(checkout.Path)
+	s.providerCatalogMu.Lock()
+	defer s.providerCatalogMu.Unlock()
+	if s.pausedCheckouts[root] > 0 {
+		return ctx, nil
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	probe := &checkoutProbe{root: root, cancel: cancel, done: make(chan struct{})}
+	if s.checkoutProbes == nil {
+		s.checkoutProbes = make(map[*checkoutProbe]struct{})
+	}
+	s.checkoutProbes[probe] = struct{}{}
+	return ctx, func() {
+		cancel()
+		s.providerCatalogMu.Lock()
+		delete(s.checkoutProbes, probe)
+		close(probe.done)
+		s.providerCatalogMu.Unlock()
+	}
+}
+
+// Stop new probes before draining the current ones. Never hold the catalog
+// mutex while a provider exits: the build also takes it to publish its result.
+func (s *Server) pauseCheckoutProbes(ctx context.Context, path string) (func(), error) {
+	root := worktreeLifecycleKey(path)
+	s.providerCatalogMu.Lock()
+	if s.pausedCheckouts == nil {
+		s.pausedCheckouts = make(map[string]int)
+	}
+	s.pausedCheckouts[root]++
+	var probes []*checkoutProbe
+	for probe := range s.checkoutProbes {
+		if probe.root == root {
+			probes = append(probes, probe)
+		}
+	}
+	s.providerCatalogMu.Unlock()
+	resume := func() {
+		s.providerCatalogMu.Lock()
+		defer s.providerCatalogMu.Unlock()
+		s.pausedCheckouts[root]--
+		if s.pausedCheckouts[root] == 0 {
+			delete(s.pausedCheckouts, root)
+		}
+	}
+	for _, probe := range probes {
+		probe.cancel()
+	}
+	wait, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	for _, probe := range probes {
+		select {
+		case <-probe.done:
+		case <-wait.Done():
+			return resume, fmt.Errorf("waiting for provider catalog processes: %w", wait.Err())
+		}
+	}
+	return resume, nil
 }
 
 // providerCatalogKey normalizes the scope a catalog belongs to.
@@ -120,6 +196,9 @@ func (s *Server) buildProviderCatalogFor(ctx context.Context, cfg map[string]any
 	piConfig, _ := providersFromConfig(cfg)["pi"].(map[string]any)
 	piSpec := providers.ResolveProviderSpecWithConfig("pi", piConfig)
 	discover := func(providerID string) providers.ProviderCatalog {
+		if ctx.Err() != nil {
+			return providers.ProviderCatalog{}
+		}
 		// The registry calls discovery only after enablement and availability are established.
 		// An explicit ACP Pi entry must also keep its configured transport.
 		if providerID == "pi" && piSpec.Protocol == "pi-rpc" {
@@ -193,7 +272,7 @@ func (s *Server) probeOpenCodeCatalogFor(ctx context.Context, providerID string,
 	if err != nil {
 		return providers.ProviderCatalog{Error: err.Error()}
 	}
-	return providers.ProbeOpenCodeCatalog(ctx, s.homeDir, command, argv[min(1, len(argv)):], cwd, s.agentEnv(store.AgentRecord{Provider: providerID}))
+	return providers.ProbeOpenCodeCatalog(ctx, s.homeDir, command, argv[min(1, len(argv)):], s.openCodeModelScope(cwd), s.agentEnv(store.AgentRecord{Provider: providerID}))
 }
 
 // Only providers whose catalog depends on the user's own config live here. The result is empty when
@@ -222,6 +301,27 @@ func (s *Server) discoveredModels(ctx context.Context, providerID, cwd string) [
 		return s.probeOpenCodeCatalogFor(ctx, providerID, config, cwd).Models
 	}
 	return nil
+}
+
+// Even a read-only 'opencode models' can attach an external service and
+// its MCP children to the cwd long after the probe exits. Use host discovery
+// for a disposable checkout unless it has local OpenCode configuration.
+func (s *Server) openCodeModelScope(cwd string) string {
+	checkout := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), cwd)
+	if !checkout.Owned {
+		return cwd
+	}
+	for dir := filepath.Clean(cwd); ; dir = filepath.Dir(dir) {
+		for _, name := range []string{"opencode.json", "opencode.jsonc", ".opencode"} {
+			if _, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+				return cwd
+			}
+		}
+		if dir == checkout.Path || dir == filepath.Dir(dir) {
+			break
+		}
+	}
+	return ""
 }
 
 // providerConfigFor returns the effective launch entry for one provider, or nil.
@@ -721,7 +821,15 @@ func (s *Server) startProviderCatalogBuild(cwd string) bool {
 			return
 		}
 		cfg := s.store.LoadDaemonConfig()
-		_, isCurrent := s.rebuildProviderCatalog(ctx, cfg, cwd, nil, catalogRefreshWarmup)
+		probeCtx, finish := s.beginCheckoutProbe(ctx, cwd)
+		if finish == nil {
+			return
+		}
+		_, isCurrent := s.rebuildProviderCatalog(probeCtx, cfg, cwd, nil, catalogRefreshWarmup)
+		finish()
+		if probeCtx.Err() == context.Canceled {
+			return
+		}
 		if isCurrent {
 			return
 		}

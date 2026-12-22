@@ -528,10 +528,11 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 			Command:     scriptShell,
 			Args:        invocation.Args,
 			Env:         env,
+			ActivityURL: s.terminalActivityURL(),
 			// Activity travels inside terminals_changed, the payload the client already replaces
 			// its terminal list from.
-			OnActivityChange: func(_, _ string) {
-				s.broadcastTerminalsChanged(cwd, workspaceID)
+			OnActivityChange: func(_state, reason string) {
+				s.terminalActivityChanged(termID, cwd, workspaceID, reason)
 			},
 		})
 	}

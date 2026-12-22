@@ -122,7 +122,16 @@ func (s *Server) resolveAgentMode(ctx context.Context, provider, cwd string, req
 		return nil, err
 	}
 	var parentModes []providers.ModeDefinition
-	input := agentmode.Input{Provider: provider, Requested: requested, Unattended: unattended, AvailableModes: make([]string, 0, len(modes))}
+	availableModes := make([]string, 0, len(modes))
+	if len(modes) == 0 {
+		// A static provider that declares no modes keeps the legacy pass-through:
+		// nil means "unknown", unlike a dynamic provider whose observed inventory
+		// is genuinely empty.
+		if spec, _, specErr := providers.ProviderSpecForLaunch(provider, s.providerConfigFor(provider)); specErr == nil && !providers.HasDynamicModes(spec) {
+			availableModes = nil
+		}
+	}
+	input := agentmode.Input{Provider: provider, Requested: requested, Unattended: unattended, AvailableModes: availableModes}
 	if callerID != nil {
 		record, err := s.store.GetAgent(*callerID)
 		if err != nil {

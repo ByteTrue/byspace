@@ -1,5 +1,5 @@
-// The toast is global. Let another pane claim it during the same React commit
-// before asking Sonner to remove it (removal cannot be cancelled by re-showing).
+// A retained pane can claim the same reconnect notice during this React
+// commit. Dismiss only once the last presenter has actually gone away.
 let activePresenters = 0;
 
 export function retainReconnectToast(dismiss: () => void): () => void {

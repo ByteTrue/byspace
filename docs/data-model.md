@@ -240,7 +240,8 @@ snapshot so a mixed edit can apply its live subset and still name the paths that
     // built-ins or `"acp"`) and `label`. See `provider-config.ts`.
     providers: Record<providerId, ProviderOverride>,
     metadataGeneration: {
-      providers: [{ provider, model?, thinkingOptionId? }]
+      providers: [{ provider, model?, thinkingOptionId? }],
+      instructions?: string          // host-wide guidance; trimmed, removed when blank
     },
     idleRuntimeCleanup: boolean   // close idle provider runtimes; default true
   },
@@ -283,7 +284,7 @@ Agent profiles have no defaults, so absent and empty both mean none.
 Validation covers fields the daemon acts on. Unknown keys are preserved on write so one component
 does not erase configuration owned by another.
 
-`agents.metadataGeneration.providers` controls the preferred structured-generation fallback order for daemon-side metadata tasks such as commit messages, PR text, branch names, and generated agent titles. Entries are tried first in the configured order, then BySpace falls through to dynamically discovered defaults and finally the current selection when available.
+`agents.metadataGeneration.providers` sets the model order for daemon-side metadata tasks such as workspace titles, branch names, commit messages, and PR drafts. A non-empty list is Manual: only those entries are tried, in order. An empty list is Automatic: BySpace picks a model itself. `agents.metadataGeneration.instructions` is the host-wide guidance edited under Settings → Host → Workspaces → Metadata generation; it is trimmed on save, removed when blank, and added to every metadata prompt alongside per-project instructions.
 
 ### Git process limits
 
@@ -428,6 +429,7 @@ Array of workspace records. A workspace is a specific working directory within a
 | `createdAt`                    | `string` (ISO 8601)                                          |                                                                                                                                                                                               |
 | `updatedAt`                    | `string` (ISO 8601)                                          |                                                                                                                                                                                               |
 | `archivedAt`                   | `string \| null` (ISO 8601)                                  | Soft-delete; required nullable                                                                                                                                                                |
+| `archiveRequestId`             | `string?`                                                    | Request that archived this workspace. Undo must match it before canceling or restoring. Restore clears it.                                                                                    |
 | `autoArchivedChangeRequestUrl` | `string \| null`                                             | Change request whose merged state triggered auto-archive. Restore replaces it with the current merged change request, when present, so repeated snapshots cannot archive the workspace again. |
 | `labels`                       | `string[]?`                                                  | Normalized display names assigned from this host's shared label catalog. Missing means unlabelled.                                                                                            |
 | `pinnedAt`                     | `string \| null` (ISO 8601)                                  | Pinned-to-top-of-sidebar timestamp; null means "not pinned"                                                                                                                                   |
@@ -470,11 +472,7 @@ than treating it as valid.
 
 **Path:** `$BYSPACE_HOME/push-tokens.json`
 
-```json
-["{\"endpoint\":\"https://...\",\"keys\":{...}}"]
-```
-
-A JSON array of serialized Web Push subscriptions. Invalid subscriptions are ignored. Persisted with atomic temp-file rename; subscriptions reported gone by their push service are removed.
+Each array entry holds a serialized browser subscription (`token`), its `preferences`, `locale` and a 48-hour `expiresAt` lease. Registration replaces the entry for that endpoint and acknowledges the atomic write. A browser reconnect renews the lease with the device’s saved preferences. Entries without a current lease or preview policy receive nothing. A permanent 404 or 410 removes only the matching registration, not a replacement that arrived during delivery.
 
 ---
 

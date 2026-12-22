@@ -8,12 +8,14 @@ import {
 } from "@/contexts/session-workspace-upserts";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
 import {
-  applyWorktreeCleanupOutcome,
-  archiveWorkspaceOptimistically,
-  archiveWorkspacesOptimistically,
-  worktreeCleanupToastId,
+  releaseWorkspaceArchive,
+  beginOptimisticWorkspaceArchive,
+  undoWorkspaceArchiveOptimistically,
   type WorkspaceArchiveTarget,
 } from "@/workspace/workspace-archive";
+
+import { workspaceArchiveUndo } from "./archive-undo";
+import type { ToastApi, ToastShowOptions } from "@/widgets/toast-host";
 
 const SERVER_ID = "workspace-archive-test";
 const SECOND_SERVER_ID = "workspace-archive-test-2";
@@ -23,18 +25,15 @@ type ArchiveWorkspacePayload = Awaited<ReturnType<DaemonConnection["archiveWorks
 function archivePayload(input: {
   workspaceId: string;
   error?: string | null;
-  directoryError?: string | null;
-  directoryCleanupPending?: boolean;
-  directoryCleanupKey?: string;
+  directoryLeftBehind?: { path: string; reason: string };
 }): ArchiveWorkspacePayload {
   return {
     requestId: "request",
     workspaceId: input.workspaceId,
     archivedAt: null,
     error: input.error ?? null,
-    directoryError: input.directoryError ?? null,
-    directoryCleanupPending: input.directoryCleanupPending ?? false,
-    directoryCleanupKey: input.directoryCleanupKey ?? "",
+    requiresConfirmation: false,
+    directoryLeftBehind: input.directoryLeftBehind ?? null,
   };
 }
 
@@ -108,14 +107,111 @@ afterEach(() => {
   useSessionStore.setState((state) => ({ ...state, sessions: {} }));
 });
 
-describe("archiveWorkspaceOptimistically", () => {
+async function archiveOne(input: Parameters<typeof beginOptimisticWorkspaceArchive>[0]) {
+  const started = beginOptimisticWorkspaceArchive(input);
+  try {
+    return await started.done;
+  } finally {
+    releaseWorkspaceArchive(input.workspace, started.snapshot);
+  }
+}
+
+describe("beginOptimisticWorkspaceArchive", () => {
+  it("restores immediately on Undo and ignores the superseded archive result", async () => {
+    const archived = workspace();
+    getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [archived]);
+    const archiveReply = deferred<ArchiveWorkspacePayload>();
+    const undoReply = deferred<{ accepted: boolean; error: string | null }>();
+    const connection = {
+      archiveWorkspace: vi.fn(() => archiveReply.promise),
+      undoWorkspaceArchive: vi.fn(() => undoReply.promise),
+    };
+    const started = beginOptimisticWorkspaceArchive({ connection, workspace: target() });
+    expect(storedWorkspace(archived.id)).toBeUndefined();
+    const undo = undoWorkspaceArchiveOptimistically({
+      connection,
+      workspace: target(),
+      snapshot: started.snapshot,
+    });
+    expect(storedWorkspace(archived.id)).toEqual(archived);
+    expect(connection.archiveWorkspace).toHaveBeenCalledWith(
+      archived.id,
+      started.snapshot.archiveRequestId,
+      expect.anything(),
+    );
+    expect(connection.undoWorkspaceArchive).toHaveBeenCalledWith(
+      archived.id,
+      started.snapshot.archiveRequestId,
+    );
+    archiveReply.resolve(archivePayload({ workspaceId: archived.id, error: "old rejection" }));
+    await expect(started.done).resolves.toEqual({ status: "canceled" });
+    undoReply.resolve({ accepted: true, error: null });
+    await undo;
+    expect(storedWorkspace(archived.id)).toEqual(archived);
+  });
+
+  it("suppresses a failed old Undo after a newer archive owns the workspace", async () => {
+    const archived = workspace();
+    getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [archived]);
+    const undoReply = deferred<{ accepted: boolean; error: string | null }>();
+    const connection = {
+      archiveWorkspace: async () => archivePayload({ workspaceId: archived.id }),
+      undoWorkspaceArchive: () => undoReply.promise,
+    };
+    const first = beginOptimisticWorkspaceArchive({ connection, workspace: target() });
+    await first.done;
+    const undo = undoWorkspaceArchiveOptimistically({
+      connection,
+      workspace: target(),
+      snapshot: first.snapshot,
+    });
+    const second = beginOptimisticWorkspaceArchive({ connection, workspace: target() });
+    await second.done;
+    undoReply.resolve({ accepted: false, error: "old Undo failed" });
+    await expect(undo).resolves.toBeUndefined();
+    expect(storedWorkspace(archived.id)).toBeUndefined();
+  });
+
+  it("restores a row when another client cancels the in-flight archive", async () => {
+    const archived = workspace();
+    getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [archived]);
+    const connection = {
+      archiveWorkspace: async () => ({
+        ...archivePayload({ workspaceId: archived.id }),
+        canceled: true,
+      }),
+    };
+    const started = beginOptimisticWorkspaceArchive({ connection, workspace: target() });
+    await expect(started.done).resolves.toEqual({ status: "canceled" });
+    expect(storedWorkspace(archived.id)).toEqual(archived);
+  });
+
+  it("hides an optimistic Undo again if the daemon rejects it", async () => {
+    const archived = workspace();
+    getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [archived]);
+    const connection = {
+      archiveWorkspace: async () => archivePayload({ workspaceId: archived.id }),
+      undoWorkspaceArchive: async () => ({ accepted: false, error: "Cannot restore" }),
+    };
+    const started = beginOptimisticWorkspaceArchive({ connection, workspace: target() });
+    await started.done;
+    await expect(
+      undoWorkspaceArchiveOptimistically({
+        connection,
+        workspace: target(),
+        snapshot: started.snapshot,
+      }),
+    ).rejects.toThrow("Cannot restore");
+    expect(storedWorkspace(archived.id)).toBeUndefined();
+  });
+
   it("hides the workspace and marks the archive pending while the daemon call runs", async () => {
     const archived = workspace();
     getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [archived]);
     const releaseArchive = deferred<ArchiveWorkspacePayload>();
     const connection = createConnection(vi.fn(async () => releaseArchive.promise));
 
-    const archive = archiveWorkspaceOptimistically({
+    const archive = archiveOne({
       connection,
       workspace: target(),
     });
@@ -142,7 +238,7 @@ describe("archiveWorkspaceOptimistically", () => {
     );
 
     await expect(
-      archiveWorkspaceOptimistically({
+      archiveOne({
         connection,
         workspace: target(),
       }),
@@ -157,6 +253,24 @@ describe("archiveWorkspaceOptimistically", () => {
     ).toBe(false);
   });
 
+  it("does not force a new risk without confirmation", async () => {
+    const archived = workspace();
+    getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [archived]);
+    const request = vi.fn<DaemonConnection["archiveWorkspace"]>(async (workspaceId, _id, options) =>
+      options?.force
+        ? archivePayload({ workspaceId })
+        : { ...archivePayload({ workspaceId, error: "changed" }), requiresConfirmation: true },
+    );
+    const connection = createConnection(request);
+    await expect(archiveOne({ connection, workspace: target() })).rejects.toMatchObject({
+      requiresConfirmation: true,
+    });
+    expect(storedWorkspace(archived.id)).toEqual(archived);
+    expect(request).toHaveBeenCalledTimes(1);
+    await archiveOne({ connection, workspace: target(), force: true });
+    expect(storedWorkspace(archived.id)).toBeUndefined();
+  });
+
   it("keeps the workspace hidden when the archive outcome is unknown", async () => {
     const archived = workspace();
     getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [archived]);
@@ -167,11 +281,11 @@ describe("archiveWorkspaceOptimistically", () => {
     );
 
     await expect(
-      archiveWorkspaceOptimistically({
+      archiveOne({
         connection,
         workspace: target(),
       }),
-    ).rejects.toThrow("Timeout waiting for message (300000ms)");
+    ).resolves.toEqual({ status: "unknown" });
 
     // A timeout is not a refusal: the daemon may have archived the workspace
     // after the app stopped waiting, so the sidebar must not put it back.
@@ -191,54 +305,45 @@ describe("archiveWorkspaceOptimistically", () => {
       vi.fn(async (workspaceId) =>
         archivePayload({
           workspaceId,
-          directoryError: "Directory still present after rm: C:/repo/.byspace/worktrees/x",
-          directoryCleanupPending: true,
+          directoryLeftBehind: { path: "C:/repo/worktrees/x", reason: "directory locked" },
         }),
       ),
     );
-
-    await expect(
-      archiveWorkspaceOptimistically({
-        connection,
-        workspace: target(),
-      }),
-    ).rejects.toMatchObject({
-      name: "WorkspaceDirectoryRemovalError",
-      message: expect.stringContaining("Directory still present after rm"),
-      cleanupPending: true,
-      cleanupKey: "",
+    await expect(archiveOne({ connection, workspace: target() })).resolves.toEqual({
+      status: "archived",
+      directoryLeftBehind: { path: "C:/repo/worktrees/x", reason: "directory locked" },
     });
-
-    // The archive is authoritative: the workspace stays out of the sidebar even
-    // though its folder is still on disk. The residue is reported, not restored.
-    expect(storedWorkspace(archived.id)).toBeUndefined();
-  });
-
-  it("distinguishes a directory error without deferred cleanup", async () => {
-    const archived = workspace();
-    getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [archived]);
-    const connection = createConnection(
-      vi.fn(async (workspaceId) =>
-        archivePayload({
-          workspaceId,
-          directoryError: "teardown command failed: pnpm teardown",
-          directoryCleanupPending: false,
-        }),
-      ),
-    );
-
-    const archive = archiveWorkspaceOptimistically({ connection, workspace: target() });
-    await expect(archive).rejects.toEqual(
-      expect.objectContaining({
-        cleanupPending: false,
-        message: "teardown command failed: pnpm teardown",
-      }),
-    );
     expect(storedWorkspace(archived.id)).toBeUndefined();
   });
 });
 
-describe("archiveWorkspacesOptimistically", () => {
+async function archiveBatch(input: {
+  getDaemonConnection: (id: string) => Pick<DaemonConnection, "archiveWorkspace">;
+  workspaces: WorkspaceArchiveTarget[];
+}) {
+  let current: ToastShowOptions | undefined;
+  const toast: ToastApi = {
+    show: (_content, options) => {
+      current = options;
+    },
+    dismiss: () => current?.onDismiss?.("dismissed"),
+    whenIdle: (fn) => fn(),
+    copied: vi.fn(),
+    error: vi.fn(),
+  };
+  const result = await workspaceArchiveUndo.archive({
+    toast,
+    entries: input.workspaces.map((item) => ({
+      workspace: item,
+      connection: { ...input.getDaemonConnection(item.serverId), undoWorkspaceArchive: vi.fn() },
+      onArchiveCommitted: vi.fn(),
+    })),
+  });
+  current?.onDismiss?.("dismissed");
+  return result.failures;
+}
+
+describe("workspaceArchiveUndo.archive", () => {
   it("returns failures and restores only the workspaces whose archive failed", async () => {
     const first = workspace({ id: "workspace-1" });
     const second = workspace({
@@ -256,13 +361,13 @@ describe("archiveWorkspacesOptimistically", () => {
       ),
     );
 
-    const failures = await archiveWorkspacesOptimistically({
+    const failures = await archiveBatch({
       getDaemonConnection: () => connection,
       workspaces: [target({ workspaceId: first.id }), target({ workspaceId: second.id })],
     });
 
     expect(failures).toHaveLength(1);
-    expect(failures[0]?.workspaceId).toBe(second.id);
+    expect(failures[0]?.workspace.workspaceId).toBe(second.id);
     expect(storedWorkspace(first.id)).toBeUndefined();
     expect(storedWorkspace(second.id)).toEqual(second);
   });
@@ -285,7 +390,7 @@ describe("archiveWorkspacesOptimistically", () => {
         return archivePayload({ workspaceId });
       });
 
-    const failures = await archiveWorkspacesOptimistically({
+    const failures = await archiveBatch({
       getDaemonConnection: (serverId) => connectionFor(serverId),
       workspaces: [
         target({
@@ -308,54 +413,5 @@ describe("archiveWorkspacesOptimistically", () => {
     );
     expect(storedWorkspaceOn(SERVER_ID, first.id)).toBeUndefined();
     expect(storedWorkspaceOn(SECOND_SERVER_ID, second.id)).toBeUndefined();
-  });
-});
-
-describe("worktree cleanup toasts", () => {
-  it("uses the daemon's canonical key for path aliases and duplicate workspaces", () => {
-    const first = worktreeCleanupToastId({
-      serverId: SERVER_ID,
-      cleanupKey: "c:/resolved/worktrees/shared",
-    });
-    const second = worktreeCleanupToastId({
-      serverId: SERVER_ID,
-      cleanupKey: "c:/resolved/worktrees/shared",
-    });
-    expect(first).toBe(second);
-  });
-
-  it("dismisses the shared pending toast when cleanup is cancelled", () => {
-    const toast = { show: vi.fn(), dismiss: vi.fn() };
-    const cleanupKey = "c:/resolved/worktrees/shared";
-    applyWorktreeCleanupOutcome({
-      serverId: SERVER_ID,
-      cleanupKey,
-      status: "cancelled",
-      successMessage: "done",
-      failureMessage: "failed",
-      toast,
-    });
-    expect(toast.dismiss).toHaveBeenCalledWith(
-      worktreeCleanupToastId({ serverId: SERVER_ID, cleanupKey }),
-    );
-    expect(toast.show).not.toHaveBeenCalled();
-  });
-
-  it("replaces the canonically keyed pending toast with the final outcome", () => {
-    const toast = { show: vi.fn(), dismiss: vi.fn() };
-    const cleanupKey = "c:/resolved/worktrees/shared";
-    applyWorktreeCleanupOutcome({
-      serverId: SERVER_ID,
-      cleanupKey,
-      status: "failed",
-      successMessage: "done",
-      failureMessage: "failed",
-      toast,
-    });
-    expect(toast.show).toHaveBeenCalledWith("failed", {
-      id: worktreeCleanupToastId({ serverId: SERVER_ID, cleanupKey }),
-      variant: "error",
-      durationMs: 3200,
-    });
   });
 });

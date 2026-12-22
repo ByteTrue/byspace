@@ -946,20 +946,22 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
 }
 
 function AutoArchiveMergedWorkspacesCard({ serverId }: { serverId: string }) {
+  const { t } = useTranslation();
   const isConnected = useHostRuntimeIsConnected(serverId);
   const { config, patchConfig } = useDaemonConfig(serverId);
+  const label = t("settings.host.workspaces.archiveAfterMerge.label");
 
   const handleValueChange = useCallback(
     (next: boolean) => {
       void patchConfig({ autoArchiveAfterMerge: next }).catch((error) => {
         console.error("[HostPage] Failed to update auto-archive after merge", error);
         showAlert(
-          "Unable to update workspaces",
+          t("settings.host.workspaces.updateErrorTitle"),
           error instanceof Error ? error.message : String(error),
         );
       });
     },
-    [patchConfig],
+    [patchConfig, t],
   );
 
   if (!isConnected) return null;
@@ -968,15 +970,15 @@ function AutoArchiveMergedWorkspacesCard({ serverId }: { serverId: string }) {
     <ItemGroup data-testid="host-page-auto-archive-merged-workspaces-card">
       <Item variant="outline">
         <ItemContent>
-          <ItemTitle>Archive merged PR workspaces</ItemTitle>
+          <ItemTitle>{label}</ItemTitle>
           <ItemDescription>
-            Automatically archive clean BySpace workspaces after their pull request is merged
+            {t("settings.host.workspaces.archiveAfterMerge.description")}
           </ItemDescription>
         </ItemContent>
         <Switch
           checked={config?.autoArchiveAfterMerge === true}
           onCheckedChange={handleValueChange}
-          aria-label="Archive merged PR workspaces"
+          aria-label={label}
           data-testid="host-page-auto-archive-merged-workspaces-switch"
         />
       </Item>

@@ -46,6 +46,8 @@ type OpenCodeServer struct {
 	exited   chan error
 	done     chan struct{}
 	identity string
+	leases   int // guarded by the owning pool's mutex
+	stopErr  error
 	// generation increments on every restart; a client holding an old URL must not keep using it.
 	generation int
 	// retired marks a server that has been replaced and must not be handed out again.
@@ -249,7 +251,6 @@ func (p *OpenCodePool) Acquire(ctx context.Context) (*OpenCodeServer, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	var exitedServer *OpenCodeServer
 	p.mu.Lock()
 	if p.shuttingDown {
 		p.mu.Unlock()
@@ -257,20 +258,30 @@ func (p *OpenCodePool) Acquire(ctx context.Context) (*OpenCodeServer, error) {
 	}
 	if p.current != nil && !p.current.retired && !p.current.exitedAlready() && p.serverAlive(p.current) {
 		server := p.current
+		server.leases++
 		p.mu.Unlock()
 		return server, nil
 	}
-	if p.current != nil && p.current.exitedAlready() {
-		exitedServer = p.current
+	if p.current != nil {
+		// A failed HTTP probe is not proof of process exit. Leave other
+		// sessions' leases intact and let the new caller retry.
+		if p.current.leases > 0 && !p.current.exitedAlready() {
+			p.mu.Unlock()
+			return nil, errors.New("leased OpenCode server did not respond")
+		}
+		stale := p.current
 		p.current = nil
+		stale.retired = true
+		p.mu.Unlock()
+		if err := p.stopServer(stale); err != nil {
+			return nil, err
+		}
+		return p.Acquire(ctx)
 	}
 	if p.starting != nil {
 		// Someone is already starting one; wait for it rather than spawning a second.
 		wait := p.starting
 		p.mu.Unlock()
-		if exitedServer != nil {
-			p.stopServer(exitedServer)
-		}
 		select {
 		case <-wait.done:
 		case <-ctx.Done():
@@ -292,20 +303,17 @@ func (p *OpenCodePool) Acquire(ctx context.Context) (*OpenCodeServer, error) {
 		if server == nil {
 			return nil, errors.New("opencode server did not start")
 		}
-		return server, nil
+		return p.Acquire(ctx)
 	}
 
 	startCtx, cancel := context.WithCancel(ctx)
 	wait := &openCodeStart{done: make(chan struct{}), cancel: cancel}
 	p.starting = wait
 	p.mu.Unlock()
-	if exitedServer != nil {
-		p.stopServer(exitedServer)
-	}
 
 	server, err := p.startServer(startCtx)
 	if err == nil && ctx.Err() != nil {
-		p.stopServer(server)
+		_ = p.stopServer(server)
 		server, err = nil, ctx.Err()
 	}
 	cancel()
@@ -321,6 +329,7 @@ func (p *OpenCodePool) Acquire(ctx context.Context) (*OpenCodeServer, error) {
 			p.generation++
 			server.generation = p.generation
 			server.pool = p
+			server.leases++
 			p.current = server
 		} else {
 			wait.err = errors.New("opencode pool is shutting down")
@@ -351,6 +360,32 @@ func (p *OpenCodePool) AcquireExisting(rawURL string) *OpenCodeServer {
 		return nil
 	}
 	return server
+}
+
+// Release drops one acquisition. Only the last user of an owned server closes its tree.
+func (p *OpenCodePool) Release(server *OpenCodeServer) error {
+	if server == nil {
+		return nil
+	}
+	p.mu.Lock()
+	if server.leases == 0 {
+		p.mu.Unlock()
+		return nil
+	}
+	server.leases--
+	if server.leases != 0 {
+		p.mu.Unlock()
+		return nil
+	}
+	server.retired = true
+	if p.current == server {
+		p.current = nil
+	}
+	if p.servers != nil {
+		delete(p.servers, server)
+	}
+	p.mu.Unlock()
+	return p.stopServer(server)
 }
 
 // Shutdown stops the shared server.
@@ -388,7 +423,7 @@ func (p *OpenCodePool) Shutdown() {
 		break
 	}
 	for _, server := range servers {
-		p.stopServer(server)
+		_ = p.stopServer(server)
 	}
 }
 
@@ -490,23 +525,23 @@ func (p *OpenCodePool) startServer(ctx context.Context) (*OpenCodeServer, error)
 			select {
 			case port = <-endpoint:
 				if port == 0 {
-					p.stopServer(server)
+					_ = p.stopServer(server)
 					return nil, errors.New("opencode v2 exited without a valid loopback ready signal")
 				}
 				server.Port = port
 				server.URL = fmt.Sprintf("http://127.0.0.1:%d", port)
 			case <-startCtx.Done():
-				p.stopServer(server)
+				_ = p.stopServer(server)
 				return nil, startCtx.Err()
 			case <-done:
-				p.stopServer(server)
+				_ = p.stopServer(server)
 				return nil, errors.New("opencode v2 exited before becoming ready")
 			}
 		} else {
 			go func() { defer process.stdout.Close(); _, _ = io.Copy(io.Discard, process.stdout) }()
 		}
 	} else if version == 2 {
-		p.stopServer(server)
+		_ = p.stopServer(server)
 		return nil, errors.New("opencode v2 has no startup output")
 	}
 
@@ -514,8 +549,7 @@ func (p *OpenCodePool) startServer(ctx context.Context) (*OpenCodeServer, error)
 	// immediately, and handing out its URL produces "connection refused" from a code path that looks
 	// like the session is fine.
 	if err := p.waitReady(startCtx, server); err != nil {
-		p.stopServer(server)
-		return nil, err
+		return nil, errors.Join(err, p.stopServer(server))
 	}
 	server.ensureExitWatcher()
 	return server, nil
@@ -639,17 +673,17 @@ func probeOpenCodeServer(server *OpenCodeServer) bool {
 }
 
 // stopServer terminates the server and every process it spawned.
-func (p *OpenCodePool) stopServer(server *OpenCodeServer) {
+func (p *OpenCodePool) stopServer(server *OpenCodeServer) error {
 	if server == nil {
-		return
+		return nil
 	}
 	server.markIntentionalStop()
-	server.retireProcess()
+	return server.retireProcess()
 }
 
-func (server *OpenCodeServer) retireProcess() {
+func (server *OpenCodeServer) retireProcess() error {
 	if server.process == nil || server.process.root == nil {
-		return
+		return nil
 	}
 	server.stopOnce.Do(func() {
 		if server.process.stop != nil {
@@ -658,9 +692,10 @@ func (server *OpenCodeServer) retireProcess() {
 			return
 		}
 		if server.process.root.Pid > 0 {
-			proc.ShutdownProcessTree(server.process.root.Pid, server.done, server.identity)
+			server.stopErr = proc.ShutdownProcessTree(server.process.root.Pid, server.done, server.identity)
 		}
 	})
+	return server.stopErr
 }
 
 // freePort asks the OS for an unused port.

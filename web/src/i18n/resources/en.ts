@@ -10,6 +10,7 @@ export const en = {
       copyLine: "Copy line",
       dismiss: "Dismiss",
       retry: "Retry",
+      save: "Save",
       search: "Search",
       select: "Select",
       selectAll: "Select all",
@@ -1304,12 +1305,9 @@ export const en = {
         archived: "Workspace archived",
         archivedCount: "{{count}} workspaces archived",
         undoArchive: "Undo",
+        archiveUnknown: "Couldn’t confirm the archive. Check History after reconnecting.",
         undoArchiveFailed: "Couldn't undo the archive",
-        archiveDirectoryCleanupPending:
-          "Workspace archived. BySpace is still cleaning up {{path}} in the background.",
-        archiveDirectoryCleanupSucceeded: "Removed archived workspace folder {{path}}.",
-        archiveDirectoryCleanupFailed:
-          "Background cleanup failed for {{path}}. Close programs using it, then delete the folder manually.",
+        archivedDirectoryLeftBehind: "Folder still on disk: {{path}}. Reason: {{reason}}",
       },
     },
   },
@@ -2113,6 +2111,35 @@ export const en = {
       vimHint: "Applies to source files on web and desktop.",
     },
     notifications: {
+      title: "Notifications on this device",
+      openFailed: "Could not open this notification. Retry to look up the current session.",
+      waitingForHost: "Waiting for the notification's host to connect.",
+      allow: "Allow notifications",
+      denied: "Notifications are blocked. Allow this site in browser settings.",
+      unsupported: "System notifications are unavailable in this browser.",
+      authorizationFailed: "Could not request notification permission. Try again.",
+      description:
+        "Choose which activity reaches the operating system. Per-Host Web Push controls remain separate.",
+      enabled: "System notifications",
+      enabledHint: "Sidebar attention and in-app notices are unaffected.",
+      content: {
+        hidden: "Open BySpace to view the update.",
+        agentPermission: { title: "Agent needs permission", body: "Permission requested." },
+        agentError: { title: "Agent needs attention", body: "Encountered an error." },
+        agentFinished: { title: "Agent finished", body: "Finished working." },
+        terminalNeedsInput: { title: "Terminal needs input", body: "Input requested." },
+        terminalFinished: { title: "Terminal finished", body: "Finished working." },
+      },
+      hidePreviews: "Hide previews",
+      hidePreviewsHint: "Hide activity text, names and paths in notifications.",
+      saveFailed: "Could not save notification settings. Try changing the setting again.",
+      events: {
+        agentPermission: "Agent permission",
+        agentError: "Agent error",
+        agentFinished: "Agent finished",
+        terminalNeedsInput: "Terminal needs input",
+        terminalFinished: "Terminal finished",
+      },
       webPush: {
         title: "Browser notifications",
         description:
@@ -2125,6 +2152,8 @@ export const en = {
         iosHomeScreenHint:
           "On iPhone and iPad, add BySpace to the Home Screen first. Safari tabs cannot receive push notifications.",
         state: {
+          error:
+            "Could not update browser notifications. Retry Enable, or Disable to stop delivery.",
           enabled: "On for this browser.",
           prompt: "Off. Enable to allow notifications.",
           denied: "Blocked. Allow notifications for this site in browser settings.",
@@ -2271,14 +2300,18 @@ export const en = {
     metadataGeneration: {
       title: "Metadata generation",
       description:
-        "Choose the model BySpace uses for workspace titles, branch names, commit messages, and pull request drafts",
+        "Choose the model and instructions BySpace uses for workspace titles, branch names, commit messages, and pull request drafts",
       selection: "Model selection",
       automatic: "Automatic",
       preferred: "Manual",
       automaticHint: "BySpace picks a fast available model",
       preferredHint: "Choose the model BySpace uses",
       model: "Model",
-      fallbackHint: "If it is unavailable, BySpace falls back to another available model",
+      modelHint: "Only this model is used. If it fails, BySpace does not try another model",
+      instructions: "Instructions",
+      instructionsHint: "Applied to all generated metadata on this host",
+      instructionsPlaceholder:
+        "Example: Write in Simplified Chinese. Keep phrasing consistent across titles and commits. Do not use em dashes.",
       docs: "Docs",
       saveError: "Unable to update metadata generation",
     },
@@ -2696,6 +2729,12 @@ export const en = {
       },
       workspaces: {
         pullRequestsTitle: "Pull requests",
+        archiveAfterMerge: {
+          label: "Archive merged PR workspaces",
+          description:
+            "Automatically archive clean BySpace workspaces after their pull request is merged",
+        },
+        updateErrorTitle: "Unable to update workspaces",
         unavailable: "Connect to this host to manage workspaces",
       },
       agents: {

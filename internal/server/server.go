@@ -406,6 +406,7 @@ type Server struct {
 	// pushHTTPClient overrides the push transport; a test harness needs to reach a local
 	// TLS push service without a trusted certificate.
 	pushHTTPClient *http.Client
+	pushRegistry   pushRegistry
 	// pendingUploads holds in-flight chunked uploads, keyed by request id.
 	pendingUploads map[string]*pendingUpload
 	// lastConfigSnapshot is the config as of the previous reload, so the next reload can say
@@ -436,15 +437,12 @@ type Server struct {
 	// names (Node's ProjectIconReader). Its own map, not s.mu: descriptors are built under s.mu.
 	projectIcons sync.Map
 	// setupRuns guards against two concurrent setup runs for one workspace.
-	setupRunsMu sync.Mutex
-	setupRuns   map[string]*workspaceSetupRun
-	// deleteOwnedWorktree and waitWorktreeCleanup are focused-test overrides.
+	setupRunsMu                     sync.Mutex
+	setupRuns                       map[string]*workspaceSetupRun
 	deleteOwnedWorktree             func(context.Context, string, string, func() error) error
-	waitWorktreeCleanup             func(context.Context, time.Duration) error
 	beforeWorktreeWorkspaceRegister func(string)
 	worktreeLifecycleLocks          sync.Map
-	worktreeCleanupMu               sync.Mutex
-	worktreeCleanups                map[string]*worktreeCleanup
+	workspaceOperations             workspaceOperations
 	// controlRequests receives a client's restart/stop ask. The process owner listens: the
 	// executable that started the daemon. A server cannot restart itself.
 	controlRequests chan ControlRequest
@@ -496,6 +494,8 @@ type Server struct {
 	providerCatalogRefreshing         map[string]chan struct{}
 	providerCatalogProviderRefreshing map[string]map[string]chan struct{}
 	providerCatalogInvalidated        chan struct{}
+	checkoutProbes                    map[*checkoutProbe]struct{}
+	pausedCheckouts                   map[string]int
 	// providerCatalogProbeTimeout bounds each admitted provider probe; zero uses the 30s default.
 	providerCatalogProbeTimeout time.Duration
 	providerCatalogProbes       providerCatalogProbeState
@@ -1493,6 +1493,10 @@ func sessionMessageNeedsOrder(raw json.RawMessage) bool {
 		// asynchronously, the hello that follows it saw an unproven socket and closed the
 		// connection with "Password required" — a relay connection that never finished opening.
 		"auth.password.submit.request",
+		// A preference change or revocation must not overtake registration.
+		"register_push_token", "push.unregister.request",
+		// Reserve workspace operations before reading the following Undo frame.
+		"archive_workspace_request", "byspace_worktree_archive_request", "workspace.archive.undo.request", "workspace.recovery.restore.request",
 		"file.upload.request",
 		"create_terminal_request",
 		"subscribe_terminal_request",
@@ -1693,6 +1697,12 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		}
 		_ = json.Unmarshal(raw, &refreshReq)
 
+		s.mu.Lock()
+		s.cachedPiModels = nil
+		if strings.TrimSpace(refreshReq.Cwd) != "" {
+			s.cachedPiModelsCwd = refreshReq.Cwd
+		}
+		s.mu.Unlock()
 		// A targeted refresh must not trigger discovery for providers outside the request.
 		// The cache merge retains every untouched provider and keeps prior usable metadata
 		// for a provider whose new probe fails.
@@ -2093,11 +2103,8 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "daemon.get_pairing_offer.request":
 		s.handleGetPairingOffer(ctx, sink, raw)
 
-	case "register_push_token":
-		s.handleRegisterPushToken(raw)
-
-	case "push.unregister.request":
-		s.handlePushUnregister(ctx, sink, raw)
+	case "register_push_token", "push.unregister.request":
+		s.handlePushSubscription(ctx, sink, raw, base.Type == "push.unregister.request")
 
 	case "diagnostics.request":
 		s.handleDiagnostics(ctx, sink, raw)
@@ -2125,8 +2132,20 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "directory_suggestions_request":
 		s.handleDirectorySuggestions(ctx, sink, raw)
 
-	case "archive_workspace_request", "byspace_worktree_archive_request":
-		s.handleArchiveWorkspace(ctx, sink, base.Type, raw)
+	case "archive_workspace_request", "byspace_worktree_archive_request", "workspace.archive.undo.request", "workspace.recovery.restore.request":
+		if !s.registerBackgroundGoroutine() {
+			return
+		}
+		run := s.handleWorkspaceMutation(s.backgroundContext(), sink, base.Type, raw)
+		go func() {
+			defer s.bgWg.Done()
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					slog.Error("workspace operation panicked", "error", recovered, "stack", string(debug.Stack()))
+				}
+			}()
+			run()
+		}()
 
 	case "workspace.pin.set.request":
 		s.handleWorkspacePinSet(ctx, sink, raw)
@@ -2144,8 +2163,8 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "workspace.setup.run.request", "workspace_setup_status_request":
 		s.handleWorkspaceSetupProject(ctx, sink, base.Type, raw)
 
-	case "workspace.recovery.inspect.request", "workspace.recovery.restore.request":
-		s.handleWorkspaceRecovery(ctx, sink, base.Type, raw)
+	case "workspace.recovery.inspect.request":
+		s.handleWorkspaceRecoveryInspect(ctx, sink, raw)
 
 	case "read_project_config_request", "write_project_config_request":
 		s.handleProjectConfig(ctx, sink, base.Type, raw)
@@ -3918,8 +3937,10 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 	}
 
 	sess.OnEvent(func(ev map[string]any) {
+		evType, _ := ev["type"].(string)
+		nowStr := time.Now().UTC().Format(time.RFC3339Nano)
 		s.mu.Lock()
-		if s.agents[rec.ID] != mp || mp.closing.Load() {
+		if s.agents[rec.ID] != mp || (mp.closing.Load() && evType != "process_exit") {
 			s.mu.Unlock()
 			return
 		}
@@ -3932,8 +3953,6 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			mp.settlingTurns--
 			s.mu.Unlock()
 		}()
-		evType, _ := ev["type"].(string)
-		nowStr := time.Now().UTC().Format(time.RFC3339Nano)
 
 		// Custom Pi providers also emit raw agent_end before the settled BySpace event.
 		_, isPi := sess.(*pi.Session)
@@ -4696,7 +4715,7 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 	// A failed create can discard the agent while GetState is in flight. Keep the liveness check
 	// and the write under the same lock so that background sync cannot recreate the deleted record.
 	rec := mp.recordSnapshot()
-	if s.agents[rec.ID] != mp || mp.closing.Load() {
+	if s.agents[rec.ID] != mp || (mp.closing.Load() && !s.closing) {
 		return nil
 	}
 	if hasNativePersistenceIdentity(mp.session) {
@@ -4739,11 +4758,21 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 		if provider == "" {
 			provider = strings.TrimSpace(prev.Provider)
 		}
-		if handle == nil || handle == "" {
-			handle = prev.NativeHandle
-		}
-		if sid == "" {
-			sid = prev.SessionID
+		preserveDurablePi := recordIsPiBacked(rec) && st.SessionFile == ""
+		if preserveDurablePi {
+			if existingHandle, ok := prev.NativeHandle.(string); ok && existingHandle != "" {
+				handle = existingHandle
+			}
+			if prev.SessionID != "" {
+				sid = prev.SessionID
+			}
+		} else {
+			if handle == nil || handle == "" {
+				handle = prev.NativeHandle
+			}
+			if sid == "" {
+				sid = prev.SessionID
+			}
 		}
 		existingMeta = prev.Metadata
 	}

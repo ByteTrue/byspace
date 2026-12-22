@@ -80,6 +80,7 @@ jobs:
           scripts/config-schema.test.mjs
           scripts/terminal-hook-providers.test.mjs
           scripts/web-layout.test.mjs
+          scripts/audit-checkout.test.mjs
           scripts/lifecycle-ownership.test.mjs
           scripts/lifecycle-entrypoints.test.mjs
           scripts/e2e-runnable.test.mjs

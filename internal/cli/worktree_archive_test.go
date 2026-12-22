@@ -30,7 +30,7 @@ func TestWorktreeArchiveFallsBackToStaleWorkspaceRecord(t *testing.T) {
 		case "archive_workspace_request":
 			return mockChiefResponse{MessageType: "archive_workspace_response", Payload: map[string]any{
 				"requestId": req["requestId"], "workspaceId": req["workspaceId"], "archivedAt": "2026-12-18T12:00:00Z",
-				"directoryError": nil, "directoryCleanupPending": false, "directoryCleanupKey": "", "error": nil,
+				"directoryLeftBehind": nil, "error": nil,
 			}}
 		default:
 			t.Fatalf("unexpected request: %+v", req)
@@ -75,7 +75,7 @@ func TestWorktreeArchiveFindsStaleWorkspaceByBranch(t *testing.T) {
 		case "archive_workspace_request":
 			return mockChiefResponse{MessageType: "archive_workspace_response", Payload: map[string]any{
 				"requestId": req["requestId"], "workspaceId": req["workspaceId"], "archivedAt": "2026-12-18T12:00:00Z",
-				"directoryError": nil, "directoryCleanupPending": false, "directoryCleanupKey": "", "error": nil,
+				"directoryLeftBehind": nil, "error": nil,
 			}}
 		default:
 			t.Fatalf("unexpected request: %+v", req)
@@ -171,8 +171,8 @@ func TestWorkspaceArchiveReportsDaemonError(t *testing.T) {
 		}
 		return mockChiefResponse{MessageType: "archive_workspace_response", Payload: map[string]any{
 			"requestId": req["requestId"], "workspaceId": "wks_x", "archivedAt": nil,
-			"directoryError": nil, "directoryCleanupPending": false, "directoryCleanupKey": "",
-			"error": "workspace archive failed",
+			"directoryLeftBehind": nil,
+			"error":               "workspace archive failed",
 		}}
 	})
 	var stdout bytes.Buffer
@@ -182,15 +182,15 @@ func TestWorkspaceArchiveReportsDaemonError(t *testing.T) {
 	}
 }
 
-func TestWorkspaceArchivePrintsCleanupState(t *testing.T) {
+func TestWorkspaceArchivePrintsFinalDirectoryOutcome(t *testing.T) {
 	mock := startMockChiefDaemon(t, func(req map[string]any) mockChiefResponse {
 		if req["type"] != "archive_workspace_request" {
 			t.Fatalf("unexpected request: %+v", req)
 		}
 		return mockChiefResponse{MessageType: "archive_workspace_response", Payload: map[string]any{
 			"requestId": req["requestId"], "workspaceId": "wks_x", "archivedAt": "2026-12-18T12:00:00Z",
-			"directoryError": "worktree is still locked", "directoryCleanupPending": true, "directoryCleanupKey": "key",
-			"error": nil,
+			"directoryLeftBehind": map[string]any{"path": "/repo/locked", "reason": "worktree is still locked"},
+			"error":               nil,
 		}}
 	})
 	var stdout bytes.Buffer
@@ -198,7 +198,7 @@ func TestWorkspaceArchivePrintsCleanupState(t *testing.T) {
 		t.Fatalf("workspace archive: %v", err)
 	}
 	got := stdout.String()
-	if !strings.Contains(got, "wks_x\tarchived") || !strings.Contains(got, "worktree is still locked") || !strings.Contains(got, "pending") {
+	if !strings.Contains(got, "wks_x\tarchived") || !strings.Contains(got, "worktree is still locked") || !strings.Contains(got, "/repo/locked") || strings.Contains(got, "pending") {
 		t.Fatalf("stdout = %q, want archived and directory cleanup state", got)
 	}
 }

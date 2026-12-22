@@ -11,6 +11,9 @@ import (
 // events it asks for. Loosening this list silently corrupts uploads.
 func TestSessionMessageNeedsOrderCoversStateRegistrations(t *testing.T) {
 	ordered := []string{
+		"archive_workspace_request", "byspace_worktree_archive_request",
+		"workspace.archive.undo.request", "workspace.recovery.restore.request",
+		"register_push_token", "push.unregister.request",
 		"file.upload.request",
 		"create_terminal_request",
 		"subscribe_terminal_request",

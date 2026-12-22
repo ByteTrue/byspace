@@ -457,15 +457,25 @@ the whole dialog." Fire-and-forget extension UI requests such as notifications b
 notifications; the extension's `notifyType` maps to the timeline level and an unknown value falls back to
 `info`.
 
+### Process ownership
+
+On Windows, graceful shutdown asks `taskkill` to close the tree. Forced shutdown of an owned root does not depend on that command: BySpace checks the creation time and terminates the process through the same Windows handle. It also checks for descendants after the launcher exits.
+
+On close, BySpace gives an owned provider time to finish writing, then signals its process tree and checks for survivors before releasing the checkout. Waiting for the launcher alone can leave children holding files open. Output drains independently of the launcher so its final frames survive exit. An OpenCode session releases its lease; it cannot stop a server used by another session or an external server.
+
 ### OpenCode
 
 OpenCode has no reliable static catalog. Discovery uses the configured server's model and agent
 catalogs for both v1 and v2; only connected providers (and configured v1 API providers) contribute
-models. If a locally managed server's discovery fails, `opencode models` is an explicitly degraded
-ID-only listing: it cannot supply native labels, variants or modes. An external server selected by
-`OPENCODE_SERVER_URL` or a URL command never falls back to a local CLI: its models may belong to a
-different installation or account. No hardcoded model or mode fills that gap. External endpoint and
-authorization settings come from the resolved provider environment, including explicit removals.
+models. A managed worktree without local OpenCode configuration uses the Host catalog scope instead.
+Even a model probe can attach a long-lived external OpenCode service and its MCP children to the
+checkout, preventing Windows from removing it. An `opencode.json`, `opencode.jsonc` or `.opencode`
+between the workspace and checkout root keeps discovery local. If a locally managed server's discovery
+fails, `opencode models` is an explicitly degraded ID-only listing: it cannot supply native labels,
+variants or modes. An external server selected by `OPENCODE_SERVER_URL` or a URL command never falls
+back to a local CLI: its models may belong to a different installation or account. No hardcoded model
+or mode fills that gap. External endpoint and authorization settings come from the resolved provider
+environment, including explicit removals.
 
 Owned v2 helpers bind only `127.0.0.1` with a kernel-selected port. Each process gets fresh private
 `OPENCODE_PASSWORD` authorization, independent of configured or inherited passwords; it is not a

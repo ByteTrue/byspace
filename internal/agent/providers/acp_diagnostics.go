@@ -151,7 +151,12 @@ func (s *ACPSession) withDiagnostics(err error) error {
 }
 
 func (s *ACPSession) waitForProcess() {
-	err := s.cmd.Wait()
+	var err error
+	if s.process != nil {
+		err = s.process.Wait()
+	} else if s.cmd != nil {
+		err = s.cmd.Wait()
+	}
 	s.mu.Lock()
 	s.processErr = err
 	s.mu.Unlock()

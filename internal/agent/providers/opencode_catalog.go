@@ -55,6 +55,7 @@ func ProbeOpenCodeCatalog(ctx context.Context, homeDir, command string, commandA
 		if err != nil {
 			return degradedOpenCodeCatalog(ctx, command, commandArgs, cwd, env, err)
 		}
+		defer pool.Release(server)
 		serverURL, password, version = server.URL, server.password, server.Version
 	}
 	catalog, err := readOpenCodeCatalog(ctx, newOpenCodeHTTPClient(password), strings.TrimRight(serverURL, "/"), cwd, version)

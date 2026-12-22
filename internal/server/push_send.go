@@ -3,129 +3,150 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/attention"
-	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/push"
 )
 
-// Push delivery.
-//
-// The token store is opaque on purpose: a browser subscription and an Expo token are both
-// strings, so one store serves both without a protocol change. Dispatch is by shape — JSON is a
-// Web Push subscription, `ExponentPushToken[...]` is Expo.
+type pushEvent struct {
+	AgentID, TerminalID        string
+	Reason, Timestamp, Preview string
+}
 
-// sendPushToAllTokens delivers payload to every registered token, pruning dead subscriptions.
-func (s *Server) sendPushToAllTokens(ctx context.Context, payload map[string]any) int {
-	tokens := s.readPushTokens()
-	if len(tokens) == 0 {
-		return 0
-	}
-
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return 0
-	}
-
-	keys := push.Keys{
-		PublicKey:  s.vapidKeys.PublicKey,
-		PrivateKey: s.vapidKeys.PrivateKey,
-	}
-	client := &push.Client{Keys: keys, HTTP: s.pushHTTPClient}
-
-	delivered := 0
-	var dead []string
-	for _, token := range tokens {
-		sub, parseErr := push.ParseSubscription(token)
-		if parseErr != nil {
-			// Not a browser subscription. Expo tokens are intentionally not delivered here:
-			// that transport needs Expo's service, and pretending to deliver would make the
-			// settings page report success for notifications nobody receives.
-			continue
+func (e pushEvent) eventKey() string {
+	if e.AgentID != "" {
+		switch e.Reason {
+		case AttentionReasonError:
+			return "agentError"
+		case AttentionReasonPermission:
+			return "agentPermission"
+		case AttentionReasonFinished:
+			return "agentFinished"
 		}
-		status, sendErr := client.Send(ctx, *sub, body)
-		if sendErr != nil {
-			if push.IsGone(status) {
-				// Permanent: the browser unsubscribed or the endpoint expired.
-				dead = append(dead, token)
+	} else if e.TerminalID != "" {
+		switch e.Reason {
+		case "needs_input":
+			return "terminalNeedsInput"
+		case "finished":
+			return "terminalFinished"
+		}
+	}
+	return ""
+}
+
+var pushTitles = map[string][2]string{
+	"agentPermission":    {"Agent needs permission", "代理需要权限"},
+	"agentError":         {"Agent needs attention", "代理需要关注"},
+	"agentFinished":      {"Agent finished", "代理已完成"},
+	"terminalNeedsInput": {"Terminal needs input", "终端需要输入"},
+	"terminalFinished":   {"Terminal finished", "终端已完成"},
+}
+
+var previewControls = regexp.MustCompile(`(?i)\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))|</?[a-z][^>]*>|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x{009f}\x{200b}-\x{200f}\x{202a}-\x{202e}\x{2066}-\x{2069}]`)
+
+func pushPreview(text string) string {
+	plain := strings.Join(strings.Fields(previewControls.ReplaceAllString(text, "")), " ")
+	if runes := []rune(plain); len(runes) > 220 {
+		return string(runes[:217]) + "..."
+	}
+	return plain
+}
+
+// Construct a new payload per recipient. Never include arbitrary source data
+// (workspace hints, paths or terminal output) in a hidden notification.
+func (e pushEvent) payload(serverID string, d pushDevice) []byte {
+	key := e.eventKey()
+	if key == "" || !d.Preferences.Enabled || !d.Preferences.Events[key] {
+		return nil
+	}
+	language := 0
+	if d.Locale == "zh-CN" {
+		language = 1
+	}
+	title := "BySpace"
+	body := [2]string{"Open BySpace to view the update.", "打开 BySpace 查看更新。"}[language]
+	if d.Preferences.HidePreviews != nil && !*d.Preferences.HidePreviews {
+		title = pushTitles[key][language]
+		if preview := pushPreview(e.Preview); preview != "" {
+			body = preview
+		}
+	}
+	fields := map[string]string{"serverId": serverID, "timestamp": e.Timestamp, "reason": e.Reason, "title": title, "body": body}
+	if e.AgentID != "" {
+		fields["agentId"] = e.AgentID
+	} else {
+		fields["terminalId"] = e.TerminalID
+	}
+	raw, _ := json.Marshal(fields)
+	return raw
+}
+
+// Keep a short replay fence even for events routed to the live client: a
+// reconnect must not turn the same attention event into a background alert.
+func (s *Server) notifyAttention(event pushEvent, plan attention.Plan) int {
+	stamp, err := time.Parse(time.RFC3339Nano, event.Timestamp)
+	if err != nil || event.eventKey() == "" {
+		return -1
+	}
+	key := event.eventKey() + ":" + event.AgentID + event.TerminalID
+	registry := &s.pushRegistry
+	registry.mu.Lock()
+	if registry.latest == nil {
+		registry.latest = make(map[string]time.Time)
+	}
+	if !stamp.After(registry.latest[key]) {
+		registry.mu.Unlock()
+		return -1
+	}
+	if len(registry.latest) >= 512 {
+		var oldest string
+		for k, t := range registry.latest {
+			if oldest == "" || t.Before(registry.latest[oldest]) {
+				oldest = k
 			}
-			continue
 		}
-		delivered++
+		delete(registry.latest, oldest)
 	}
-
-	if len(dead) > 0 {
-		s.removePushTokens(dead)
-	}
-	return delivered
-}
-
-// readPushTokens loads the token list.
-func (s *Server) readPushTokens() []string {
-	raw, err := os.ReadFile(filepath.Join(s.homeDir, "push-tokens.json"))
-	if err != nil {
-		return nil
-	}
-	var tokens []string
-	if json.Unmarshal(raw, &tokens) != nil {
-		return nil
-	}
-	return tokens
-}
-
-// removePushTokens prunes tokens a push service reported as gone.
-//
-// Without this the store grows forever and every notification spends a round trip on an endpoint
-// that will never accept one.
-func (s *Server) removePushTokens(dead []string) {
-	deadSet := make(map[string]bool, len(dead))
-	for _, token := range dead {
-		deadSet[token] = true
-	}
-	kept := make([]string, 0, len(dead))
-	for _, token := range s.readPushTokens() {
-		if !deadSet[token] {
-			kept = append(kept, token)
-		}
-	}
-	out, err := json.MarshalIndent(kept, "", "  ")
-	if err != nil {
-		return
-	}
-	_ = home.WriteAtomic(filepath.Join(s.homeDir, "push-tokens.json"), append(out, '\n'), 0o600)
-}
-
-// notifyAttention sends a push for an agent that needs the user.
-//
-// Gated by the attention policy: a present client gets the in-app notice instead, and an error
-// never pushes (a failing provider would push on every retry).
-func (s *Server) notifyAttention(agentID, reason, title, body string) {
-	if !attention.IsPushEligibleReason(reason) {
-		return
-	}
-	plan := s.attentionPlan(agentID)
-	if !plan.ShouldPush {
-		return
-	}
-	payload := map[string]any{
-		"title":     title,
-		"body":      body,
-		"agentId":   agentID,
-		"reason":    reason,
-		"timestamp": time.Now().UTC().Format(time.RFC3339Nano),
+	registry.latest[key] = stamp
+	registry.mu.Unlock()
+	if !plan.ShouldPush || !s.registerBackgroundGoroutine() {
+		return plan.InAppRecipient
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer s.bgWg.Done()
+		ctx, cancel := context.WithTimeout(s.backgroundContext(), 30*time.Second)
 		defer cancel()
-		s.sendPushToAllTokens(ctx, payload)
+		s.sendPush(ctx, event)
 	}()
+	return -1
 }
 
-// attentionPlan evaluates the presence policy for one agent.
-func (s *Server) attentionPlan(agentID string) attention.Plan {
-	_, states := s.presenceSnapshot()
-	return attention.ComputePlan(states, &attention.FocusTarget{Kind: "agent", ID: agentID}, true, time.Now())
+func (s *Server) sendPush(ctx context.Context, event pushEvent) {
+	client := push.Client{Keys: push.Keys{PublicKey: s.vapidKeys.PublicKey, PrivateKey: s.vapidKeys.PrivateKey}, HTTP: s.pushHTTPClient}
+	devices := s.pushDevices(time.Now())
+	for endpoint, device := range devices {
+		if ctx.Err() != nil {
+			return
+		}
+		// Another recipient's HTTP request may have taken seconds. Recheck the
+		// lease and preferences before preparing the next delivery.
+		if len(devices) > 1 {
+			device = s.pushDevices(time.Now())[endpoint]
+		}
+		body := event.payload(s.serverID, device)
+		if body == nil {
+			continue
+		}
+		sub, err := push.ParseSubscription(device.Token)
+		if err != nil {
+			continue
+		}
+		status, err := client.Send(ctx, *sub, body)
+		if err != nil && push.IsGone(status) {
+			_ = s.updatePushDevice(device, true)
+		}
+	}
 }

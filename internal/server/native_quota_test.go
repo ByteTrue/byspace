@@ -14,14 +14,6 @@ import (
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
-func TestMain(m *testing.M) {
-	if os.Getenv("BYSPACE_HOST_CLAUDE_QUOTA") == "1" {
-		runHostClaudeQuotaPeer()
-		return
-	}
-	os.Exit(m.Run())
-}
-
 func runHostClaudeQuotaPeer() {
 	if reflect.DeepEqual(os.Args[1:], []string{"--version"}) {
 		_, _ = os.Stdout.WriteString("2.1.283\n")

@@ -126,6 +126,8 @@ byspace workspace rename <workspace-id> --reset   # back to the branch or direct
 byspace workspace archive <workspace-id>
 ```
 
+If a managed worktree has uncommitted changes, archive stops before deleting them. Pass `--force` to `byspace workspace archive` or `byspace worktree archive` only if you are ready to discard those changes. If the directory remains after a successful archive, the CLI reports the path and reason.
+
 Add `--forge <name>` to PR checkout when BySpace cannot infer the forge from the source checkout. See [Git worktrees](/docs/worktrees) for setup hooks and services.
 
 ## Terminals

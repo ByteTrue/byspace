@@ -431,3 +431,58 @@ func TestConfigWithUTF8BOMIsReadNotDiscarded(t *testing.T) {
 		t.Fatal("a save after a BOM-prefixed read destroyed the password hash")
 	}
 }
+
+// Host metadata instructions live under agents.metadataGeneration with the providers, trim on
+// save, and disappear from the config once cleared — the settings row shows absent, not blank.
+func TestMetadataGenerationInstructionsRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	s := New(dir)
+	s.SaveDaemonConfig(map[string]any{
+		"metadataGeneration": map[string]any{
+			"providers":    []any{map[string]any{"provider": "pi"}},
+			"instructions": "  Write in Simplified Chinese.  ",
+		},
+	})
+
+	disk := readConfigFile(t, dir)
+	agents, _ := disk["agents"].(map[string]any)
+	meta, _ := agents["metadataGeneration"].(map[string]any)
+	if meta["instructions"] != "Write in Simplified Chinese." {
+		t.Fatalf("instructions on disk = %#v", meta["instructions"])
+	}
+	cfg := s.LoadDaemonConfig()
+	flat, _ := cfg["metadataGeneration"].(map[string]any)
+	if flat["instructions"] != "Write in Simplified Chinese." {
+		t.Fatalf("loaded instructions = %#v", flat["instructions"])
+	}
+	providers, _ := flat["providers"].([]any)
+	if len(providers) != 1 {
+		t.Fatalf("providers = %#v, want the saved provider kept", flat["providers"])
+	}
+
+	// Changing instructions keeps the providers.
+	s.SaveDaemonConfig(map[string]any{"metadataGeneration": map[string]any{"instructions": "Keep commits short."}})
+	flat = s.LoadDaemonConfig()["metadataGeneration"].(map[string]any)
+	if flat["instructions"] != "Keep commits short." {
+		t.Fatalf("updated instructions = %#v", flat["instructions"])
+	}
+	if got, _ := flat["providers"].([]any); len(got) != 1 {
+		t.Fatalf("instructions patch dropped providers: %#v", flat["providers"])
+	}
+
+	// Clearing removes the field instead of storing an empty string.
+	s.SaveDaemonConfig(map[string]any{"metadataGeneration": map[string]any{"instructions": "   "}})
+	disk = readConfigFile(t, dir)
+	agents, _ = disk["agents"].(map[string]any)
+	meta, _ = agents["metadataGeneration"].(map[string]any)
+	if _, present := meta["instructions"]; present {
+		t.Fatalf("cleared instructions stayed on disk: %#v", meta)
+	}
+	flat, _ = s.LoadDaemonConfig()["metadataGeneration"].(map[string]any)
+	if _, present := flat["instructions"]; present {
+		t.Fatalf("cleared instructions stayed loaded: %#v", flat)
+	}
+	if got, _ := flat["providers"].([]any); len(got) != 1 {
+		t.Fatalf("clearing instructions dropped providers: %#v", flat["providers"])
+	}
+}

@@ -13,11 +13,9 @@ import (
 	"github.com/ByteTrue/byspace/internal/proc"
 	"io"
 	"os"
-	"os/exec"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 )
 
 const (
@@ -68,10 +66,11 @@ type pendingCall struct {
 
 // Process manages a bidirectional newline-delimited JSON RPC subprocess (such as Pi or Codex).
 type Process struct {
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	stdout io.ReadCloser
-	stderr io.ReadCloser
+	process    *proc.OwnedProcess
+	stderrDone chan struct{}
+	stdin      io.WriteCloser
+	stdout     io.ReadCloser
+	stderr     io.ReadCloser
 
 	writeMu sync.Mutex
 	mu      sync.Mutex
@@ -93,8 +92,6 @@ func Start(cfg LaunchConfig) (*Process, error) {
 		return nil, errors.New("empty command for JSONL RPC process")
 	}
 	cmd := proc.Command(cfg.Command, cfg.Args...)
-	// Own process group: killing only the parent would orphan whatever the provider spawned.
-	setupProcessGroup(cmd)
 	if cfg.Cwd != "" {
 		cmd.Dir = cfg.Cwd
 	}
@@ -111,31 +108,21 @@ func Start(cfg LaunchConfig) (*Process, error) {
 	}
 	cmd.Env = execres.AppendStandardDirs(cmd.Env)
 
-	stdin, err := cmd.StdinPipe()
+	owned, err := proc.StartOwned(cmd)
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return nil, err
-	}
-
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
+	stdin, stdout, stderr := owned.Stdin, owned.Stdout, owned.Stderr
 
 	p := &Process{
-		cmd:     cmd,
-		stdin:   stdin,
-		stdout:  stdout,
-		stderr:  stderr,
-		pending: make(map[string]*pendingCall),
-		subs:    make(map[int]func(map[string]any)),
-		done:    make(chan struct{}),
+		process:    owned,
+		stderrDone: make(chan struct{}),
+		stdin:      stdin,
+		stdout:     stdout,
+		stderr:     stderr,
+		pending:    make(map[string]*pendingCall),
+		subs:       make(map[int]func(map[string]any)),
+		done:       make(chan struct{}),
 	}
 	if cfg.OnEvent != nil {
 		p.subs[0] = cfg.OnEvent
@@ -148,6 +135,8 @@ func Start(cfg LaunchConfig) (*Process, error) {
 }
 
 func (p *Process) readStderr() {
+	defer close(p.stderrDone)
+	defer p.stderr.Close()
 	buf := make([]byte, 4096)
 	for {
 		n, err := p.stderr.Read(buf)
@@ -168,6 +157,7 @@ func (p *Process) readStderr() {
 }
 
 func (p *Process) readStdout() {
+	defer p.stdout.Close()
 	reader := bufio.NewReaderSize(p.stdout, 64*1024)
 	for {
 		line, err := reader.ReadBytes('\n')
@@ -183,7 +173,8 @@ func (p *Process) readStdout() {
 		}
 	}
 
-	waitErr := p.cmd.Wait()
+	waitErr := p.process.Wait()
+	<-p.stderrDone
 	p.mu.Lock()
 	stderrText := strings.TrimSpace(p.stderrBuf.String())
 	if waitErr != nil {
@@ -405,33 +396,5 @@ func (p *Process) Close() error {
 	p.closed = true
 	p.mu.Unlock()
 
-	// Three-stage close, following tree-kill.ts.
-	//
-	// Closing stdin is the graceful signal for these CLIs: they finish the current write and
-	// exit. If that does not happen the process gets SIGTERM, which still lets it flush; only
-	// after that is it worth risking SIGKILL. A truncated provider session file is not
-	// recoverable — the transcript is the user's history.
-	_ = p.stdin.Close()
-	select {
-	case <-p.done:
-		return nil
-	case <-time.After(gracefulCloseTimeout):
-	}
-
-	terminateProcessTree(p.cmd)
-	select {
-	case <-p.done:
-		return nil
-	case <-time.After(forceCloseTimeout):
-		killProcessTree(p.cmd)
-		<-p.done
-		return nil
-	}
+	return errors.Join(p.process.Close(), p.process.Drain(p.done))
 }
-
-// Close timeouts: long enough for a provider to finish writing, short enough that a stuck
-// process does not hold the daemon.
-const (
-	gracefulCloseTimeout = 2 * time.Second
-	forceCloseTimeout    = 2 * time.Second
-)

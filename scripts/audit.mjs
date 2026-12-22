@@ -17,6 +17,8 @@
  *   npm run audit -- --no-browser                  跳过浏览器验证
  *   npm run audit -- --packages=./internal/tray    仅跑指定 Go 包测试 + 全量字段对账
  *   npm run audit -- --verbose                     打印每一步的完整输出
+ *
+ * Go 测试期间若 HEAD 或工作树发生变化，该步结果无效，避免把不同源码与二进制混在一起。
  */
 
 import { execFileSync, spawn } from "node:child_process";
@@ -24,6 +26,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { captureCheckoutState, checkoutChanged } from "./audit-checkout.mjs";
 
 // fileURLToPath, not URL#pathname: pathname gives "/C:/..." on Windows, which resolves to a
 // nonexistent cwd and makes every step fail with ENOENT in 0.0s.
@@ -104,7 +107,7 @@ async function runPool(items, concurrency, worker) {
 
 const SERVER_IMPORT_PATH = "github.com/ByteTrue/byspace/internal/server";
 
-async function runGoTests() {
+async function runGoTestsUnchecked() {
   if (process.platform !== "win32") {
     const cmdArgs = verbose ? ["test", "-v", ...goTargets] : ["test", ...goTargets];
     return runCommand("go", cmdArgs);
@@ -221,6 +224,15 @@ async function runGoTests() {
   }
 }
 
+async function runGoTests() {
+  const before = captureCheckoutState(ROOT);
+  const result = await runGoTestsUnchecked();
+  const after = captureCheckoutState(ROOT);
+  if (!checkoutChanged(before, after)) return result;
+  const notice = `\n本次 Go 测试结果无效：审计期间 HEAD 或工作树发生了变化（${before.head.slice(0, 12)} → ${after.head.slice(0, 12)}）。请在固定 checkout 上重跑。\n`;
+  return { ok: false, status: 1, out: `${result.out}${notice}` };
+}
+
 /** 每一步：名字 + 命令 + 失败时的解释。 */
 const STEPS = [
   {
@@ -273,6 +285,14 @@ function markFor(result, guard) {
   return guard.ok ? "!" : "✘";
 }
 
+function summarizeGoTest(out, ok) {
+  if (out.includes("本次 Go 测试结果无效")) return "工作树在审计期间变化，结果无效";
+  const failed = [...out.matchAll(/^--- FAIL: (\S+)/gm)].map((x) => x[1]);
+  if (failed.length) return `失败 ${failed.length} 个: ${failed.slice(0, 3).join(", ")}`;
+  if (ok) return "全部通过";
+  return verbose ? "存在失败（见上方日志）" : "存在失败（详见 --verbose）";
+}
+
 function summarize(step, out, ok) {
   if (step.name === "入站字段对账") {
     const m = out.match(/入站字段缺口 \((\d+) 条消息\)/);
@@ -290,12 +310,7 @@ function summarize(step, out, ok) {
     const m = out.match(/(\d+)\/(\d+) checks passed/);
     if (m) return `${m[1]}/${m[2]} 通过`;
   }
-  if (step.name === "Go 测试") {
-    const failed = [...out.matchAll(/^--- FAIL: (\S+)/gm)].map((x) => x[1]);
-    if (failed.length) return `失败 ${failed.length} 个: ${failed.slice(0, 3).join(", ")}`;
-    if (ok) return "全部通过";
-    return verbose ? "存在失败（见上方日志）" : "存在失败（详见 --verbose）";
-  }
+  if (step.name === "Go 测试") return summarizeGoTest(out, ok);
   return "";
 }
 

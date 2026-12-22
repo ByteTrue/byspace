@@ -1,6 +1,5 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { toast as sonnerToast } from "sonner";
 import type { MutableDaemonConfig, MutableDaemonConfigPatch } from "@/protocol/messages";
 import { Button } from "@/ui/button";
 import { useToast } from "@/contexts/toast-context";
@@ -33,10 +32,7 @@ function ShownResetToast({
   }, [onRestore, previous]);
 
   return (
-    <div
-      className="flex flex-wrap items-center gap-3 rounded-lg border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-md"
-      data-testid="provider-shown-reset-toast"
-    >
+    <div className="flex flex-wrap items-center gap-3" data-testid="provider-shown-reset-toast">
       <span className="min-w-0 flex-1">{label}</span>
       <Button size="sm" type="button" onClick={handleUndo} data-testid="provider-shown-reset-undo">
         {undoLabel}
@@ -86,35 +82,30 @@ export function useShownModelsEditor(input: {
     [save, shownModels],
   );
 
-  const dismissResetToast = useRef<() => void>(() => {});
+  const resetToastId = useId();
   const restore = useCallback(
     (previous: readonly string[]) => {
-      dismissResetToast.current();
+      toast.dismiss(resetToastId);
       save(previous);
       setRevision((value) => value + 1);
     },
-    [save],
+    [resetToastId, save, toast],
   );
 
   const reset = useCallback(() => {
     const previous = shownModels;
     save([]);
     setRevision((value) => value + 1);
-    const id = sonnerToast.custom(
-      () => (
-        <ShownResetToast
-          label={t("settings.providers.models.shownReset")}
-          undoLabel={t("modelSelector.undo")}
-          previous={previous}
-          onRestore={restore}
-        />
-      ),
-      { duration: RESET_UNDO_WINDOW_MS },
+    toast.show(
+      <ShownResetToast
+        label={t("settings.providers.models.shownReset")}
+        undoLabel={t("modelSelector.undo")}
+        previous={previous}
+        onRestore={restore}
+      />,
+      { id: resetToastId, durationMs: RESET_UNDO_WINDOW_MS },
     );
-    dismissResetToast.current = () => {
-      sonnerToast.dismiss(id);
-    };
-  }, [restore, save, shownModels, t]);
+  }, [resetToastId, restore, save, shownModels, t, toast]);
 
   return { shownModels, toggle, reset, revision };
 }

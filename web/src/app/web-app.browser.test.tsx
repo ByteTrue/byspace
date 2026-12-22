@@ -8,7 +8,13 @@ import { WebAppProvider, WebAppActions, webEntryChanged } from "./web-app";
 
 let root: Root;
 let container: HTMLDivElement;
-const toast = { show: vi.fn(), dismiss: vi.fn(), error: vi.fn(), copied: vi.fn() };
+const toast = {
+  show: vi.fn(),
+  dismiss: vi.fn(),
+  error: vi.fn(),
+  copied: vi.fn(),
+  whenIdle: (callback: () => void) => callback(),
+};
 beforeEach(() => {
   void i18n.changeLanguage("en");
   container = document.createElement("div");

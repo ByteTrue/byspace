@@ -827,8 +827,9 @@ func (s *Server) restorePersistedTerminals() {
 			WorkspaceID: record.WorkspaceID,
 			Command:     s.resolveTerminalCommand(record.Command),
 			Args:        record.Args,
-			OnActivityChange: func(_state, _attentionReason string) {
-				s.broadcastTerminalsChanged(record.Cwd, record.WorkspaceID)
+			ActivityURL: s.terminalActivityURL(),
+			OnActivityChange: func(_state, reason string) {
+				s.terminalActivityChanged(record.ID, record.Cwd, record.WorkspaceID, reason)
 			},
 		})
 		if err != nil {
@@ -928,10 +929,21 @@ func (s *Server) runPlacementTick() {
 // cached workspace scopes. Workspace-scoped providers discover in their own cwd; global
 // providers bind the same fresh result without launching again. Confirmed missing scopes are pruned.
 func (s *Server) pushProviderSnapshot(ctx context.Context, cfg map[string]any, only []string, cwd string) bool {
+	probeCtx, finish := s.beginCheckoutProbe(ctx, cwd)
+	// An archived scope is no longer a client of discovery. Don't retry or
+	// publish a partial result when archive interrupts an in-flight build.
+	if finish == nil {
+		return true
+	}
+	defer finish()
+	ctx = probeCtx
 	s.invalidateChangedGooseCatalogs()
 	s.recordProviderCatalogRefresh(only)
 	if providerCatalogKey(cwd) != "" {
 		_, current := s.rebuildProviderCatalogFor(ctx, cfg, cwd, only)
+		if ctx.Err() == context.Canceled {
+			return true
+		}
 		return current
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -972,7 +984,15 @@ func (s *Server) pushProviderSnapshot(ctx context.Context, cfg map[string]any, o
 				reason = catalogRefreshReuse
 			}
 			for _, scope := range scopes {
-				updated := s.refreshProviderCatalogEntry(ctx, cfg, scope, id, reason, invalidated)
+				scopeCtx, done := s.beginCheckoutProbe(ctx, scope)
+				if done == nil {
+					continue
+				}
+				updated := s.refreshProviderCatalogEntry(scopeCtx, cfg, scope, id, reason, invalidated)
+				done()
+				if scopeCtx.Err() == context.Canceled {
+					updated = false
+				}
 				current = current || updated
 			}
 			results <- current

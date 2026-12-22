@@ -61,6 +61,7 @@ type WorkspaceRecord struct {
 	CreatedAt                    string           `json:"createdAt"`
 	UpdatedAt                    string           `json:"updatedAt"`
 	ArchivedAt                   *string          `json:"archivedAt"`
+	ArchiveRequestID             string           `json:"archiveRequestId,omitempty"`
 	AutoArchivedChangeRequestURL *string          `json:"autoArchivedChangeRequestUrl"`
 	PinnedAt                     *string          `json:"pinnedAt"`
 	Labels                       []string         `json:"labels,omitempty"`
@@ -512,6 +513,7 @@ func (s *Store) EnsureWorkspaceForCwd(cwd string) (ProjectRecord, WorkspaceRecor
 			}
 		}
 		ws.ArchivedAt = nil
+		ws.ArchiveRequestID = ""
 		ws.UpdatedAt = now
 		if err := s.UpsertWorkspace(ws); err != nil {
 			return ProjectRecord{}, WorkspaceRecord{}, err
@@ -1170,6 +1172,11 @@ func (s *Store) DeleteAgent(agentID string) error {
 
 // ArchiveWorkspace sets ArchivedAt on a workspace record and returns the updated record.
 func (s *Store) ArchiveWorkspace(workspaceID, archivedAt string) (*WorkspaceRecord, error) {
+	return s.ArchiveWorkspaceForRequest(workspaceID, archivedAt, "", "", "")
+}
+
+// ArchiveWorkspaceForRequest writes the Undo identity and archive stamp atomically.
+func (s *Store) ArchiveWorkspaceForRequest(workspaceID, archivedAt, requestID, worktreeRoot, mainRepoRoot string) (*WorkspaceRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	list, err := readJSONArray[WorkspaceRecord](s.workspacesPath())
@@ -1179,6 +1186,13 @@ func (s *Store) ArchiveWorkspace(workspaceID, archivedAt string) (*WorkspaceReco
 	for i := range list {
 		if list[i].WorkspaceID == workspaceID {
 			list[i].ArchivedAt = &archivedAt
+			list[i].ArchiveRequestID = requestID
+			if worktreeRoot != "" && mainRepoRoot != "" {
+				list[i].WorktreeRoot = &worktreeRoot
+				list[i].MainRepoRoot = &mainRepoRoot
+				list[i].Kind = "worktree"
+				list[i].IsBySpaceOwnedWorktree = true
+			}
 			list[i].UpdatedAt = archivedAt
 			if err := writeJSONArray(s.workspacesPath(), list); err != nil {
 				return nil, err
@@ -1674,7 +1688,35 @@ func daemonConfigFromDisk(disk map[string]any) map[string]any {
 	if daemon, ok := disk["daemon"].(map[string]any); ok {
 		liftAgentSettings(cfg, daemon["agents"])
 	}
+	cfg["metadataGeneration"] = normalizeMetadataGenerationEntry(cfg["metadataGeneration"])
 	return cfg
+}
+
+// normalizeMetadataGenerationEntry trims host metadata instructions and drops a blank one.
+//
+// The instruction is optional on disk and on the wire; storing an empty string would make the
+// settings view distinguish "cleared" from "never set".
+func normalizeMetadataGenerationEntry(raw any) any {
+	meta, ok := raw.(map[string]any)
+	if !ok {
+		return raw
+	}
+	value, present := meta["instructions"]
+	if !present {
+		return raw
+	}
+	text, _ := value.(string)
+	trimmed := strings.TrimSpace(text)
+	next := make(map[string]any, len(meta))
+	for k, v := range meta {
+		next[k] = v
+	}
+	if trimmed == "" {
+		delete(next, "instructions")
+	} else {
+		next["instructions"] = trimmed
+	}
+	return next
 }
 
 // daemonAuthView turns the persisted auth block into the only shape that may cross the wire.
@@ -1794,6 +1836,7 @@ func (s *Store) SaveDaemonConfigChecked(patch map[string]any) (map[string]any, e
 	cur = mergeConfigPatch(cur, patch)
 	cur = dropRemovedProviders(cur)
 	normalizeProvidersShownModels(cur)
+	cur["metadataGeneration"] = normalizeMetadataGenerationEntry(cur["metadataGeneration"])
 
 	cfgPath := filepath.Join(s.homeDir, "config.json")
 	if _, ok := disk["version"]; !ok {
@@ -1860,6 +1903,9 @@ func (s *Store) SaveDaemonConfigChecked(patch map[string]any) (map[string]any, e
 	normalizeProvidersShownModels(daemon)
 	if agentsTouched {
 		normalizeProvidersShownModels(agents)
+		if _, present := agents["metadataGeneration"]; present {
+			agents["metadataGeneration"] = normalizeMetadataGenerationEntry(agents["metadataGeneration"])
+		}
 		disk["agents"] = agents
 	}
 

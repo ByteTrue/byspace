@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 
 	"github.com/ByteTrue/byspace/internal/proc"
@@ -114,7 +115,19 @@ type WorktreeEntry struct {
 }
 
 // gitLocalTimeout bounds commands that only read local state.
-const gitLocalTimeout = 10 * time.Second
+//
+// Matches the node daemon's 30s default: large repositories on Windows can spend seconds in a
+// single read, and a tighter bound turns a slow read into an unexplained deadline.
+const gitLocalTimeout = 30 * time.Second
+
+// gitMutationTimeout bounds commands that change the working tree or repository. `git worktree
+// add` copies every file of a fresh checkout — 13s for one real repository on Windows — so the
+// local-read budget killed it halfway, left a locked partial worktree behind, and surfaced only
+// git's progress output as the error.
+const gitMutationTimeout = 120 * time.Second
+
+// gitPruneTimeout bounds `git worktree prune`, which walks every worktree admin directory.
+const gitPruneTimeout = 30 * time.Second
 
 // gitNetworkTimeout bounds commands that talk to a remote.
 //
@@ -134,6 +147,51 @@ var gitNetworkCommands = map[string]bool{
 	"push":      true,
 	"clone":     true,
 	"ls-remote": true,
+}
+
+// gitMutationCommands rewrite the index or working tree and can take as long as a checkout on a
+// large repository.
+var gitMutationCommands = map[string]bool{
+	"add":         true,
+	"am":          true,
+	"apply":       true,
+	"branch":      true,
+	"checkout":    true,
+	"cherry-pick": true,
+	"clean":       true,
+	"commit":      true,
+	"merge":       true,
+	"mv":          true,
+	"rebase":      true,
+	"reset":       true,
+	"restore":     true,
+	"revert":      true,
+	"rm":          true,
+	"stash":       true,
+	"switch":      true,
+}
+
+func gitCommandTimeout(args []string) time.Duration {
+	if len(args) == 0 {
+		return gitLocalTimeout
+	}
+	command := args[0]
+	if gitNetworkCommands[command] {
+		return gitNetworkTimeout
+	}
+	if command == "worktree" {
+		if len(args) > 1 && args[1] == "prune" {
+			return gitPruneTimeout
+		}
+		if len(args) > 1 && args[1] == "list" {
+			return gitLocalTimeout
+		}
+		return gitMutationTimeout
+	}
+	if gitMutationCommands[command] {
+		return gitMutationTimeout
+	}
+	return gitLocalTimeout
 }
 
 // gitEnv is the environment every git child gets.
@@ -190,11 +248,15 @@ func runGit(ctx context.Context, cwd string, args ...string) (string, error) {
 }
 
 type gitCommandError struct {
-	err    error
-	stderr string
+	err     error
+	stderr  string
+	message string
 }
 
 func (e *gitCommandError) Error() string {
+	if e.message != "" {
+		return e.message
+	}
 	return e.stderr
 }
 
@@ -207,10 +269,7 @@ func runGitInput(ctx context.Context, cwd, input string, args ...string) (string
 }
 
 func runGitInputMode(ctx context.Context, cwd, input string, trimSpace bool, args ...string) (string, error) {
-	timeout := gitLocalTimeout
-	if len(args) > 0 && gitNetworkCommands[args[0]] {
-		timeout = gitNetworkTimeout
-	}
+	timeout := gitCommandTimeout(args)
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	// Bounded: the daemon polls every subscribed workspace each second, and an unbounded burst
@@ -236,7 +295,15 @@ func runGitInputMode(ctx context.Context, cwd, input string, trimSpace bool, arg
 	startedAt := time.Now()
 	err := cmd.Run()
 	if err != nil {
-		if stderrMsg := strings.TrimSpace(stderr.String()); stderrMsg != "" {
+		stderrMsg := strings.TrimSpace(stderr.String())
+		if cctx.Err() != nil {
+			reason := "timed out"
+			if errors.Is(cctx.Err(), context.Canceled) {
+				reason = "was canceled"
+			}
+			message := fmt.Sprintf("git %s %s after %s", strings.Join(args, " "), reason, time.Since(startedAt).Round(time.Millisecond))
+			err = &gitCommandError{err: cctx.Err(), stderr: stderrMsg, message: message}
+		} else if stderrMsg != "" {
 			err = &gitCommandError{err: err, stderr: stderrMsg}
 		}
 	}
@@ -739,10 +806,32 @@ func createWorktree(ctx context.Context, repoCwd, worktreesBaseDir, slug, branch
 	if strings.TrimSpace(baseRef) != "" {
 		args = append(args, baseRef)
 	}
+	branchExisted, branchCheckErr := LocalBranchExists(ctx, topLevel, targetBranch)
+	worktreeExisted := !pathAbsent(wtPath)
 	if _, err := runGit(ctx, topLevel, args...); err != nil {
+		cleanupFailedWorktreeAdd(ctx, topLevel, wtPath, targetBranch, !worktreeExisted, branchCheckErr == nil && !branchExisted)
 		return "", "", err
 	}
 	return wtPath, targetBranch, nil
+}
+
+// cleanupFailedWorktreeAdd removes what a killed or rejected `git worktree add` left behind.
+//
+// The cleanup context is detached from the failed call's cancellation: a timeout that killed git
+// mid-checkout is exactly when the partial locked worktree needs removing. Removing the worktree
+// first lets `branch -D` release the branch the failed add created.
+func cleanupFailedWorktreeAdd(ctx context.Context, repoRoot, wtPath, branch string, removeWorktree, removeBranch bool) {
+	if !removeWorktree && !removeBranch {
+		return
+	}
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitPruneTimeout)
+	defer cancel()
+	if removeWorktree {
+		_ = DeleteOwnedWorktree(cleanupCtx, repoRoot, wtPath)
+	}
+	if removeBranch {
+		_, _ = runGit(cleanupCtx, repoRoot, "branch", "-D", branch)
+	}
 }
 
 // CheckoutWorktree describes one existing git worktree returned by checkout.worktrees.list.
@@ -1839,7 +1928,9 @@ func checkoutExistingBranch(ctx context.Context, repoCwd, worktreesBaseDir, slug
 			target = "origin/" + branch
 		}
 	}
+	worktreeExisted := !pathAbsent(wtPath)
 	if _, err := runGit(ctx, topLevel, "worktree", "add", wtPath, target); err != nil {
+		cleanupFailedWorktreeAdd(ctx, topLevel, wtPath, branch, !worktreeExisted, false)
 		return "", "", err
 	}
 	return wtPath, branch, nil
@@ -1893,7 +1984,9 @@ func checkoutChangeRequest(ctx context.Context, repoCwd, worktreesBaseDir, slug 
 		return "", "", err
 	}
 
+	worktreeExisted := !pathAbsent(wtPath)
 	if _, err := runGit(ctx, topLevel, "worktree", "add", wtPath, branchName); err != nil {
+		cleanupFailedWorktreeAdd(ctx, topLevel, wtPath, branchName, !worktreeExisted, true)
 		return "", "", err
 	}
 	// Track the origin branch when the head lives in this repository, so a later push goes to
@@ -1949,9 +2042,13 @@ func localBranchExists(ctx context.Context, cwd, branch string) (bool, error) {
 // LocalBranchExists reports whether refs/heads/<branch> exists in cwd's repository.
 func LocalBranchExists(ctx context.Context, cwd, branch string) (bool, error) {
 	if _, err := runGit(ctx, cwd, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
-		// show-ref exits non-zero for a missing ref; anything else is a real failure, but the
-		// caller only needs the boolean and a second git call per candidate is not worth it.
-		return false, nil
+		// show-ref exits 1 for a missing ref; anything else (a canceled context, a broken
+		// repository) is a real failure the caller must not mistake for "absent".
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			return false, nil
+		}
+		return false, err
 	}
 	return true, nil
 }

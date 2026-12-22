@@ -143,6 +143,10 @@ func procStartTime(pid uint32) (int64, bool) {
 		return 0, false
 	}
 	defer windows.CloseHandle(h)
+	return handleStartTime(h)
+}
+
+func handleStartTime(h windows.Handle) (int64, bool) {
 	var c, x, k, u windows.Filetime
 	if err := windows.GetProcessTimes(h, &c, &x, &k, &u); err != nil {
 		return 0, false

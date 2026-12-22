@@ -15,6 +15,13 @@ This is client-to-daemon transport. The upstream Hub service that started agents
 - [SSH](#ssh)
 - [BySpace relay](#byspace-relay)
 - [Tailscale](#tailscale)
+- [Notifications](#notifications)
+
+## Notifications
+
+Open **Settings → Notifications** and allow notifications in the browser. By default, BySpace alerts you when an agent requests permission, an agent encounters an error, or a terminal needs input. Turn on **Agent finished** or **Terminal finished** if you also want completion alerts. **Hide previews** keeps names, paths and activity text out of alerts. These settings apply to this browser across Hosts and do not change sidebar attention.
+
+To get alerts when BySpace is closed, enable **Browser notifications** for each Host you want. On iPhone or iPad, open BySpace from the Home Screen first. Reopen BySpace to renew background delivery if it has been more than 48 hours since the last connection. After changing privacy settings while offline, reconnect to the Host to sync them.
 
 ## SSH
 

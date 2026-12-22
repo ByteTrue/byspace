@@ -507,6 +507,7 @@ func runWorktreeCmd(args []string, stdout io.Writer) error {
 // hit the wrong worktree.
 func runWorktreeArchive(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("worktree archive", flag.ContinueOnError)
+	force := fs.Bool("force", false, "confirm removal of uncommitted changes")
 	addr := fs.String("addr", "", "daemon address (default "+defaultListenAddr()+")")
 	cwd := fs.String("cwd", "", "repository directory")
 	if err := parseInterspersedChiefFlags(fs, args); err != nil {
@@ -517,7 +518,7 @@ func runWorktreeArchive(args []string, stdout io.Writer) error {
 		name = strings.TrimSpace(fs.Arg(0))
 	}
 	if name == "" {
-		return errors.New("usage: byspace worktree archive <name|branch> [--cwd <repo>]")
+		return errors.New("usage: byspace worktree archive <name|branch> [--cwd <repo>] [--force]")
 	}
 	workCwd := strings.TrimSpace(*cwd)
 	if workCwd == "" {
@@ -562,6 +563,7 @@ func runWorktreeArchive(args []string, stdout io.Writer) error {
 		if err := sendSessionReq(ctx, ws, map[string]any{
 			"type":         "byspace_worktree_archive_request",
 			"requestId":    "req_wt_archive",
+			"force":        *force,
 			"worktreePath": matchPath,
 			"scope":        "worktree",
 			"repoRoot":     workCwd,
@@ -573,10 +575,10 @@ func runWorktreeArchive(args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if errStr, _ := payload["error"].(string); errStr != "" {
-			return errors.New(errStr)
+		if failure, ok := payload["error"].(map[string]any); ok {
+			return fmt.Errorf("worktree archive: %v", failure["message"])
 		}
-		fmt.Fprintf(stdout, "%s\tarchived\n", filepath.Base(matchPath))
+		printWorkspaceArchiveResult(stdout, filepath.Base(matchPath), payload)
 		return nil
 	}
 
@@ -600,7 +602,7 @@ func runWorktreeArchive(args []string, stdout io.Writer) error {
 	if len(matches) > 1 {
 		return fmt.Errorf("worktree name %q matches %d stale workspaces in %s; use a unique worktree slug", name, len(matches), workCwd)
 	}
-	connResp, err := sendWorkspaceArchive(ctx, ws, matches[0].id, "req_wt_archive_ws")
+	connResp, err := sendWorkspaceArchive(ctx, ws, matches[0].id, "req_wt_archive_ws", *force)
 	if err != nil {
 		return err
 	}
@@ -688,9 +690,10 @@ func worktreeNameMatches(want string, candidates []string) bool {
 	return false
 }
 
-func sendWorkspaceArchive(ctx context.Context, ws *websocket.Conn, workspaceID, requestID string) (map[string]any, error) {
+func sendWorkspaceArchive(ctx context.Context, ws *websocket.Conn, workspaceID, requestID string, force bool) (map[string]any, error) {
 	if err := sendSessionReq(ctx, ws, map[string]any{
 		"type":        "archive_workspace_request",
+		"force":       force,
 		"requestId":   requestID,
 		"workspaceId": workspaceID,
 	}); err != nil {
@@ -708,11 +711,8 @@ func sendWorkspaceArchive(ctx context.Context, ws *websocket.Conn, workspaceID, 
 
 func printWorkspaceArchiveResult(stdout io.Writer, label string, payload map[string]any) {
 	fmt.Fprintf(stdout, "%s\tarchived\n", label)
-	if dirErr, _ := payload["directoryError"].(string); dirErr != "" {
-		fmt.Fprintf(stdout, "directory not removed: %s\n", dirErr)
-	}
-	if pending, _ := payload["directoryCleanupPending"].(bool); pending {
-		fmt.Fprintln(stdout, "directory cleanup pending")
+	if left, ok := payload["directoryLeftBehind"].(map[string]any); ok {
+		fmt.Fprintf(stdout, "directory not removed: %s: %s\n", left["path"], left["reason"])
 	}
 }
 

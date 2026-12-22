@@ -70,6 +70,22 @@ func validateDaemonConfigMap(cfg map[string]any, served map[string]bool) error {
 			return err
 		}
 	}
+	if raw, ok := cfg["metadataGeneration"]; ok && raw != nil {
+		meta, isObject := raw.(map[string]any)
+		if !isObject {
+			return fmt.Errorf("metadataGeneration: must be an object")
+		}
+		if value, present := meta["instructions"]; present && value != nil {
+			if _, isString := value.(string); !isString {
+				return fmt.Errorf("metadataGeneration.instructions: must be a string")
+			}
+		}
+		if value, present := meta["providers"]; present && value != nil {
+			if _, isArray := value.([]any); !isArray {
+				return fmt.Errorf("metadataGeneration.providers: must be an array")
+			}
+		}
+	}
 	if raw, ok := cfg["autoArchiveAfterMerge"]; ok && raw != nil {
 		if _, isBool := raw.(bool); !isBool {
 			return fmt.Errorf("autoArchiveAfterMerge: must be a boolean")

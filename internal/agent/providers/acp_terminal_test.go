@@ -111,7 +111,7 @@ func TestACPTerminalsAreKilledWhenSessionEnds(t *testing.T) {
 	// `sh -c "sleep 30"` is killed between forking and execing under load sometimes, and the
 	// surviving `sleep` holds the stdout pipe, so the drain goroutines never see EOF and the
 	// terminal is never reaped.
-	_ = killProcessGroup(terminal.cmd, true)
+	_ = terminal.close()
 	select {
 	case <-terminal.done:
 	case <-time.After(5 * time.Second):

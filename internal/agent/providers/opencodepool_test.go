@@ -34,6 +34,21 @@ func TestAcquireExisting(t *testing.T) {
 	}
 }
 
+func TestAcquireDoesNotRetireLeasedServerOnProbeFailure(t *testing.T) {
+	pool := NewOpenCodePool(t.TempDir(), "opencode", nil)
+	live := &OpenCodeServer{leases: 1, URL: "http://127.0.0.1:1"}
+	pool.current = live
+	pool.probe = func(*OpenCodeServer) bool { return false }
+	pool.allocPort = func() (int, error) { return 0, errors.New("unexpected restart") }
+	if _, err := pool.Acquire(t.Context()); err == nil || live.retired || pool.current != live || live.leases != 1 {
+		t.Fatalf("failed probe disrupted lease: %v, retired=%v", err, live.retired)
+	}
+	pool.probe = func(*OpenCodeServer) bool { return true }
+	if server, err := pool.Acquire(t.Context()); err != nil || server != live || live.leases != 2 {
+		t.Fatalf("did not reuse live server: %v", err)
+	}
+}
+
 func TestAcquireDeduplicatesConcurrentStarts(t *testing.T) {
 	pool, ctx := nativeOpenCodeFixture(t, 1)
 	type result struct {

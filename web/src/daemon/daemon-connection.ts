@@ -1,3 +1,5 @@
+import type { NotificationPreferences } from "@/protocol/notification-preferences";
+import type { SupportedLocale } from "@/i18n/locales";
 import { DeliveryUnconfirmedError } from "@/daemon/delivery-error";
 import { ProviderSnapshotUpdates } from "./provider-snapshots/index.js";
 import { ConnectionSubscriptions, type TimelineSubscription } from "./connection/index.js";
@@ -1968,21 +1970,40 @@ export class DaemonConnection {
     });
   }
 
-  registerPushToken(token: string): void {
-    this.sendSessionMessage({
-      type: "register_push_token",
-      token,
+  async registerPushToken(
+    token: string,
+    preferences: NotificationPreferences,
+    locale: SupportedLocale,
+  ): Promise<void> {
+    const requestId = this.createRequestId();
+    const response = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "register_push_token", token, preferences, locale, requestId },
+      responseType: "push.register.response",
+      timeout: PUSH_TOKEN_REVOCATION_TIMEOUT_MS,
     });
+    if (response.error !== null)
+      throw new DaemonRpcError({
+        requestId,
+        requestType: "register_push_token",
+        error: response.error,
+      });
   }
 
   async unregisterPushToken(token: string): Promise<void> {
     const requestId = this.createRequestId();
-    await this.sendCorrelatedSessionRequest({
+    const response = await this.sendCorrelatedSessionRequest({
       requestId,
       message: { type: "push.unregister.request", token, requestId },
       responseType: "push.unregister.response",
       timeout: PUSH_TOKEN_REVOCATION_TIMEOUT_MS,
     });
+    if (response.error !== null)
+      throw new DaemonRpcError({
+        requestId,
+        requestType: "push.unregister.request",
+        error: response.error,
+      });
   }
 
   async ping(params?: { requestId?: string; timeoutMs?: number }): Promise<{
@@ -2502,14 +2523,31 @@ export class DaemonConnection {
   async archiveWorkspace(
     workspaceId: string,
     requestId?: string,
+    options?: { force?: boolean },
   ): Promise<ArchiveWorkspacePayload> {
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
         type: "archive_workspace_request",
         workspaceId,
+        ...(options?.force ? { force: true } : {}),
       },
       responseType: "archive_workspace_response",
+      timeout: ARCHIVE_WORKSPACE_TIMEOUT_MS,
+    });
+  }
+
+  async undoWorkspaceArchive(
+    workspaceId: string,
+    archiveRequestId: string,
+    requestId?: string,
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "workspace.archive.undo.response" }>["payload"]
+  > {
+    return this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "workspace.archive.undo.request", workspaceId, archiveRequestId },
+      responseType: "workspace.archive.undo.response",
       timeout: ARCHIVE_WORKSPACE_TIMEOUT_MS,
     });
   }
@@ -4178,6 +4216,7 @@ export class DaemonConnection {
       branchName?: string;
       workspaceId?: string;
       scope?: "workspace" | "worktree";
+      force?: boolean;
     },
     requestId?: string,
   ): Promise<BySpaceWorktreeArchivePayload> {
@@ -4185,6 +4224,7 @@ export class DaemonConnection {
       requestId,
       message: {
         type: "byspace_worktree_archive_request",
+        ...(input.force ? { force: true } : {}),
         worktreePath: input.worktreePath,
         repoRoot: input.repoRoot,
         branchName: input.branchName,

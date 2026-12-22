@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,24 +26,16 @@ func probeCodexSessionWithArgs(ctx context.Context, command string, commandArgs 
 	cmd := proc.Command(command, codexAppServerArgs(commandArgs)...)
 	cmd.Dir = cwd
 	cmd.Env = env
-	pipe, err := cmd.StdinPipe()
+	owned, err := proc.StartOwned(cmd)
 	if err != nil {
 		return nil, err
 	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	s := &CodexSession{cmd: cmd, stdin: pipe, cwd: cwd, pending: make(map[int64]chan map[string]any), frames: sdk.NewStreamFrames(func() {})}
-	go s.readLoop(out)
-	go func() { _ = cmd.Wait() }()
+	pipe := owned.Stdin
+	s := &CodexSession{process: owned, readDone: make(chan struct{}), cmd: cmd, stdin: pipe, cwd: cwd, pending: make(map[int64]chan map[string]any), frames: sdk.NewStreamFrames(func() {})}
+	readProviderOutput(owned, s.readLoop, s.readDone)
 	initialized, err := s.rpcCall(ctx, "initialize", map[string]any{"clientInfo": map[string]any{"name": "byspace", "version": "0.0.0"}, "capabilities": map[string]any{"experimentalApi": true}})
 	if err != nil {
-		_ = s.Close()
-		return nil, err
+		return nil, errors.Join(err, s.CloseAndWait())
 	}
 	s.supportsUnadvertisedFlex = codexUnadvertisedFlexSupported(initialized)
 	return s, nil

@@ -55,8 +55,9 @@ type ACPSession struct {
 	nextID           atomic.Int64
 
 	// acpTerminals holds the commands the agent asked the client to run (reverse terminal).
-	acpTerminals   map[string]*acpTerminal
-	acpTerminalsMu sync.Mutex
+	acpTerminals     map[string]*acpTerminal
+	acpTerminalsMu   sync.Mutex
+	terminalCloseErr error
 
 	mu        sync.Mutex
 	pending   map[int64]chan map[string]any
@@ -117,6 +118,8 @@ type ACPSession struct {
 	nativeModes                  []ModeDefinition
 	nativeModesProvided          bool
 	waitDone                     chan struct{}
+	process                      *proc.OwnedProcess
+	readDone                     chan struct{}
 	currentTitle                 string
 	lastActivityAt               string
 	importHistory                *acpImportHistory
@@ -195,19 +198,12 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 		}
 	}
 
-	stdin, err := cmd.StdinPipe()
+	owned, err := proc.StartOwned(cmd)
 	if err != nil {
 		return nil, &ACPStartupError{Stage: ACPStartupLaunch, Err: err}
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, &ACPStartupError{Stage: ACPStartupLaunch, Err: err}
-	}
+	stdin := owned.Stdin
 	diagnostics := newACPDiagnostics(cmd.Env)
-	cmd.Stderr = diagnostics
-	if err := cmd.Start(); err != nil {
-		return nil, &ACPStartupError{Stage: ACPStartupLaunch, Err: err}
-	}
 	// Executable discovery can probe several candidates. Keep the interactive negotiation budget
 	// intact by starting it only after the process has launched.
 	if negotiationTimeout > 0 {
@@ -237,14 +233,16 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 		eventSubscribers:   make(map[int]func(map[string]any)),
 		waitDone:           make(chan struct{}),
 		diagnostics:        diagnostics,
+		process:            owned,
+		readDone:           make(chan struct{}),
 	}
 	go s.waitForProcess()
 	s.frames = sdk.NewStreamFrames(s.flushFramesOnTimer)
-	go s.readLoop(stdout)
+	readProviderOutputTo(owned, s.readLoop, s.readDone, diagnostics)
 
 	failStart := func(stage ACPStartupStage, err error) (*ACPSession, error) {
-		_ = s.Close()
-		return nil, &ACPStartupError{Stage: stage, Err: s.withDiagnostics(err)}
+		closeErr := s.CloseAndWait()
+		return nil, &ACPStartupError{Stage: stage, Err: errors.Join(s.withDiagnostics(err), closeErr)}
 	}
 	initializeResult, err := s.rpcCall(ctx, "initialize", map[string]any{
 		"protocolVersion":    1,
@@ -609,21 +607,7 @@ func (s *ACPSession) readLoop(stdout io.Reader) {
 		}
 	}
 
-	// Kill every command the agent asked us to run. These are OUR children: when the ACP
-	// process dies the requests stop coming, and a build or a test run left behind becomes an
-	// orphan that keeps writing to stdout and holding a port.
-	s.acpTerminalsMu.Lock()
-	orphans := make([]*acpTerminal, 0, len(s.acpTerminals))
-	for _, terminal := range s.acpTerminals {
-		orphans = append(orphans, terminal)
-	}
-	s.acpTerminals = make(map[string]*acpTerminal)
-	s.acpTerminalsMu.Unlock()
-	for _, terminal := range orphans {
-		if terminal.cmd != nil && terminal.cmd.Process != nil {
-			_ = terminal.cmd.Process.Kill()
-		}
-	}
+	_ = s.closeACPTerminals()
 
 	s.flushTailOnExit()
 	exitErr := s.processExitError(sc.Err())
@@ -2490,6 +2474,9 @@ func (s *ACPSession) CloseAndWait() error {
 		drained := s.closed && s.delivering == 0
 		s.mu.Unlock()
 		if drained || err != nil {
+			if s.process != nil {
+				return errors.Join(err, s.process.Drain(s.readDone))
+			}
 			return err
 		}
 	}
@@ -2501,8 +2488,7 @@ func (s *ACPSession) Close() error {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
-		s.closeACPProcess()
-		return nil
+		return s.closeACPProcess()
 	}
 	if s.delivering > 0 {
 		s.closeRequested = true
@@ -2523,27 +2509,18 @@ func (s *ACPSession) Close() error {
 	s.eventSubscribers = make(map[int]func(map[string]any))
 	s.mu.Unlock()
 	s.deliverEvents(subs, frames)
-	s.closeACPProcess()
-	return nil
+	return s.closeACPProcess()
 }
 
-func (s *ACPSession) closeACPProcess() {
+func (s *ACPSession) closeACPProcess() error {
+	terminalErr := s.closeACPTerminals()
+	if s.process != nil {
+		return errors.Join(terminalErr, s.process.Close())
+	}
 	if s.stdin != nil {
 		_ = s.stdin.Close()
 	}
-	if s.cmd != nil && s.cmd.Process != nil {
-		if s.waitDone != nil {
-			select {
-			case <-s.waitDone:
-				return
-			case <-time.After(2 * time.Second):
-			}
-		}
-		_ = s.cmd.Process.Kill()
-		if s.waitDone != nil {
-			<-s.waitDone
-		}
-	}
+	return nil
 }
 
 // sliceLines returns the requested window of `content`, or "" when no window was asked for.

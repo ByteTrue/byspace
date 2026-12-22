@@ -71,9 +71,9 @@ Worktrees inherit committed Git state only; uncommitted source-checkout changes 
 
 ## Worktree archive cleanup
 
-Archiving a worktree is a successful soft delete even when its directory cannot be removed. The daemon first stops the processes and observation it owns, then retries deletion with delays of 0, 100, 300, 700, and 1500 ms. Only an actual removal failure schedules deferred attempts after 5 s, 15 s, 30 s, 1 min, 2 min, and 5 min; teardown and safety-check errors keep the directory and report their error without promising background cleanup. Reclaiming the path cancels deferred cleanup and dismisses the pending notification. Final failure keeps that path in the cleanup notification for manual resolution.
+Archiving starts immediately. Before teardown the daemon rechecks uncommitted work in the managed checkout, including untracked files. The CLI requires explicit `--force` for those changes. Restoring a removed worktree recreates the checkout from its branch; it cannot recover discarded edits.
 
-Deferred cleanup lives only in the running daemon. Restarting the daemon abandons pending attempts; BySpace does not resume them on startup or remove leftover directories automatically. Every attempt rechecks managed-worktree ownership and active workspace references, and stops silently if the path has been reclaimed. External applications can still hold Windows handles after all retries.
+The daemon stops owned processes and observation before removal. It also cancels provider catalog probes inside the checkout and waits for them to release their working directories. Probes for other checkouts keep running. Short retries cover handles still closing on Windows. Each destructive attempt checks ownership and active references. If a teardown command fails or an external program keeps the directory busy, the workspace stays archived and the result identifies the remaining directory and reason. No later deletion is scheduled: a user may reuse the path as soon as the archive returns.
 
 ## byspace.json service scripts
 

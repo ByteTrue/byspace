@@ -17,6 +17,7 @@ func runGitOut(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := proc.Command("git", args...)
 	cmd.Dir = dir
+	setTestGitIdentity(cmd)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
