@@ -4,6 +4,7 @@ import {
   describeHostConnection,
   formatConnectionEndpoint,
   isTailscaleEndpoint,
+  resolveHostDisplayConnection,
 } from "./connection-display";
 
 describe("formatConnectionEndpoint", () => {
@@ -75,8 +76,61 @@ describe("describeActiveConnection", () => {
         type: "relay",
         endpoint: "relay.byspace.sh:443",
         display: "relay",
+        useTls: true,
       }),
     ).toEqual({ kind: "relay", detail: "relay.byspace.sh" });
+
+    expect(
+      describeActiveConnection({
+        type: "relay",
+        endpoint: "relay.byspace.sh:443",
+        display: "relay",
+        useTls: true,
+        label: "Home VPS",
+      }),
+    ).toEqual({ kind: "relay", detail: "Home VPS" });
+  });
+});
+
+describe("resolveHostDisplayConnection", () => {
+  it("prefers the pinned route over the first saved route", () => {
+    const first = {
+      id: "direct:localhost:6777",
+      type: "directTcp" as const,
+      endpoint: "localhost:6777",
+    };
+    const pinned = {
+      id: "relay:wss:relay.example.com:443",
+      type: "relay" as const,
+      relayEndpoint: "relay.example.com:443",
+      useTls: true,
+      daemonPublicKeyB64: "pk",
+      label: "Home VPS",
+    };
+    expect(
+      resolveHostDisplayConnection({
+        serverId: "srv",
+        label: "Host",
+        appearance: { color: "none", badgeDisplay: "auto" },
+        lifecycle: {},
+        connections: [first, pinned],
+        pinnedConnectionId: pinned.id,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      }),
+    ).toBe(pinned);
+    expect(
+      resolveHostDisplayConnection({
+        serverId: "srv",
+        label: "Host",
+        appearance: { color: "none", badgeDisplay: "auto" },
+        lifecycle: {},
+        connections: [first, pinned],
+        pinnedConnectionId: null,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      }),
+    ).toBe(first);
   });
 });
 
@@ -98,6 +152,15 @@ describe("describeHostConnection", () => {
         daemonPublicKeyB64: "pk",
       }),
     ).toEqual({ kind: "relay", detail: "relay.byspace.sh" });
+    expect(
+      describeHostConnection({
+        id: "relay:relay.byspace.sh:443",
+        type: "relay",
+        relayEndpoint: "relay.byspace.sh:443",
+        daemonPublicKeyB64: "pk",
+        label: "Home VPS",
+      }),
+    ).toEqual({ kind: "relay", detail: "Home VPS" });
   });
 
   it("classifies no-port MagicDNS and accepts bare loopback hosts", () => {

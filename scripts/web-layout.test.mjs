@@ -321,6 +321,25 @@ test("new eslint-disable suppressions are not added (docs/coding-standards.md)",
   );
 });
 
+test("new web tests do not mock module exports with vi.mock or vi.hoisted (docs/testing.md)", () => {
+  const baseline = WEB_HYGIENE_BASELINE.viMock;
+  const violations = [];
+  for (const file of trackedSources()) {
+    if (!isTestFile(file)) continue;
+    const source = readFileSync(join(repoRoot, file), "utf8");
+    const count = countMatches(source, [/\bvi\.mock\s*\(/g, /\bvi\.hoisted\s*\(/g]);
+    const allowed = baseline[file] ?? 0;
+    if (count > allowed) {
+      violations.push(`${file}: ${count} vi.mock/vi.hoisted call(s), baseline allows ${allowed}`);
+    }
+  }
+  assert.deepEqual(
+    violations,
+    [],
+    `write tests through ports/adapters or real E2E instead of vi.mock/vi.hoisted; baseline may only shrink:\n${violations.join("\n")}`,
+  );
+});
+
 test("new unsafe type assertions are not added (docs/coding-standards.md Types)", () => {
   const baseline = WEB_HYGIENE_BASELINE.typeAssertions;
   const violations = [];

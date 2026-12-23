@@ -23,6 +23,7 @@ export const ConnectionOfferV2Schema = z.object({
   relay: RelayEndpointSchema,
   minimumSecurityMode: z.literal("protected").optional(),
   hostname: z.string().min(1).optional(),
+  label: z.string().min(1).optional(),
   invite: z.string().min(1).optional(),
 });
 
@@ -40,6 +41,7 @@ export const ConnectionOfferV3Schema = z.object({
   }),
   minimumSecurityMode: z.literal("protected").optional(),
   hostname: z.string().min(1).optional(),
+  label: z.string().min(1).optional(),
   invite: z.string().min(1).optional(),
 });
 

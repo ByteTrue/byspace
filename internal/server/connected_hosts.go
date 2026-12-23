@@ -386,8 +386,9 @@ func (r *connectedHosts) add(input hostAddInput, actor hostActor) (map[string]an
 	if err != nil {
 		return nil, err.(*hostError)
 	}
-	if input.Label != nil && len([]rune(*input.Label)) > 256 {
-		return nil, newHostError("invalid_input", "Host label is too long")
+	label, labelErr := hostLabelForTarget(input.Label, target)
+	if labelErr != nil {
+		return nil, labelErr
 	}
 	if metadataErr := validateHostMetadata(input.Metadata); metadataErr != nil {
 		return nil, metadataErr
@@ -421,7 +422,7 @@ func (r *connectedHosts) add(input hostAddInput, actor hostActor) (map[string]an
 	for _, row := range r.rows {
 		if row.Source.ID == source.ID && row.Source.Key == source.Key {
 			if row.Connection == input.Connection &&
-				hostLabelsEqual(row.Label, input.Label) &&
+				hostLabelsEqual(row.Label, label) &&
 				sameHostMetadata(row.Metadata, metadata) {
 				return hostSummary(row), nil
 			}
@@ -435,7 +436,7 @@ func (r *connectedHosts) add(input hostAddInput, actor hostActor) (map[string]an
 		RegistrationID:    "hst_" + randomHostUUID(),
 		ServerID:          nil,
 		Connection:        input.Connection,
-		Label:             cloneStringPtr(input.Label),
+		Label:             cloneStringPtr(label),
 		Metadata:          metadata,
 		Source:            source,
 		Enabled:           true,
@@ -450,6 +451,27 @@ func (r *connectedHosts) add(input hostAddInput, actor hostActor) (map[string]an
 	summary := hostSummary(row)
 	r.notifyChanged()
 	return summary, nil
+}
+
+// hostLabelForTarget applies a relay offer's display label only when the caller gave no explicit
+// host label. Explicit labels always win, including across later connection updates.
+func hostLabelForTarget(explicit *string, target *hostTarget) (*string, *hostError) {
+	if explicit != nil {
+		if len([]rune(*explicit)) > 256 {
+			return nil, newHostError("invalid_input", "Host label is too long")
+		}
+		return explicit, nil
+	}
+	if target.relay != nil {
+		label := strings.TrimSpace(target.relay.Label)
+		if label != "" {
+			if len([]rune(label)) > 256 {
+				return nil, newHostError("invalid_input", "Host label is too long")
+			}
+			return &label, nil
+		}
+	}
+	return nil, nil
 }
 
 func hostLabelsEqual(a, b *string) bool {
@@ -547,6 +569,13 @@ func (r *connectedHosts) update(id string, patch hostUpdateInput, actor hostActo
 	if patch.Connection != nil {
 		next.Connection = *patch.Connection
 		next.TargetDescription = target.description
+		if !patch.HasLabel && next.Label == nil {
+			label, labelErr := hostLabelForTarget(nil, target)
+			if labelErr != nil {
+				return nil, labelErr
+			}
+			next.Label = cloneStringPtr(label)
+		}
 	}
 	if patch.ReplaceIdentity {
 		next.ServerID = nil

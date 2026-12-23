@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import type { HostConnection } from "@/types/host-connection";
 import {
   buildCreateAgentPreferences,
   buildDirectTcpConnection,
@@ -25,6 +26,20 @@ interface SavedSettingsHostInput {
   label: string;
   endpoint: string;
   additionalEndpoints?: string[];
+}
+
+export interface StoredHostSeed {
+  serverId: string;
+  label: string;
+  connections: readonly HostConnection[];
+  daemonPassword?: string;
+  pinnedConnectionId?: string | null;
+}
+
+interface SeedRegistryHost {
+  serverId: string;
+  label: string;
+  connections: readonly HostConnection[];
 }
 
 const SECTION_LABELS = {
@@ -119,27 +134,10 @@ export async function openCompactSettings(page: Page, expectedStartRoute: string
   await expect(page.getByTestId("settings-sidebar")).toBeVisible();
 }
 
-export async function seedSavedSettingsHosts(
+async function writeSeededHostRegistry(
   page: Page,
-  hosts: SavedSettingsHostInput[],
+  registry: readonly SeedRegistryHost[],
 ): Promise<void> {
-  await page.goto("/");
-  const nowIso = new Date().toISOString();
-  const registry = hosts.map((host) => {
-    const seeded = buildSeededHost({
-      serverId: host.serverId,
-      label: host.label,
-      endpoint: host.endpoint,
-      nowIso,
-    });
-    return {
-      ...seeded,
-      connections: [
-        ...seeded.connections,
-        ...(host.additionalEndpoints ?? []).map(buildDirectTcpConnection),
-      ],
-    };
-  });
   const firstHost = registry[0];
   if (!firstHost) {
     throw new Error("Expected at least one settings host fixture.");
@@ -167,6 +165,48 @@ export async function seedSavedSettingsHosts(
       storedPreferences: preferences,
     },
   );
+}
+
+export async function seedSavedHostRecords(
+  page: Page,
+  hosts: readonly StoredHostSeed[],
+): Promise<void> {
+  await page.goto("/");
+  const nowIso = new Date().toISOString();
+  const registry = hosts.map((host) => ({
+    serverId: host.serverId,
+    label: host.label,
+    ...(host.daemonPassword ? { password: host.daemonPassword } : {}),
+    connections: host.connections,
+    pinnedConnectionId: host.pinnedConnectionId ?? null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  }));
+  await writeSeededHostRegistry(page, registry);
+}
+
+export async function seedSavedSettingsHosts(
+  page: Page,
+  hosts: SavedSettingsHostInput[],
+): Promise<void> {
+  await page.goto("/");
+  const nowIso = new Date().toISOString();
+  const registry = hosts.map((host) => {
+    const seeded = buildSeededHost({
+      serverId: host.serverId,
+      label: host.label,
+      endpoint: host.endpoint,
+      nowIso,
+    });
+    return {
+      ...seeded,
+      connections: [
+        ...seeded.connections,
+        ...(host.additionalEndpoints ?? []).map(buildDirectTcpConnection),
+      ],
+    };
+  });
+  await writeSeededHostRegistry(page, registry);
 }
 
 export async function selectSettingsHost(page: Page, serverId: string): Promise<void> {

@@ -9,8 +9,12 @@ import (
 	"time"
 )
 
-// standInEnv marks the child that stands in for a daemon process.
-const standInEnv = "BYSPACE_DAEMON_STAND_IN"
+// standInEnv marks the child that stands in for a daemon process; standInReadyEnv names the file
+// the child writes once it is running so the parent can synchronize on a real process.
+const (
+	standInEnv      = "BYSPACE_DAEMON_STAND_IN"
+	standInReadyEnv = "BYSPACE_DAEMON_STAND_IN_READY"
+)
 
 // TestDaemonProcessStandIn is not a test of anything: run as a child with standInEnv set, it is a
 // process that does nothing until it is signalled. It binds no port and serves nothing. What it
@@ -19,6 +23,11 @@ const standInEnv = "BYSPACE_DAEMON_STAND_IN"
 func TestDaemonProcessStandIn(t *testing.T) {
 	if os.Getenv(standInEnv) != "1" {
 		t.Skip("runs only as the stand-in child")
+	}
+	if readyPath := os.Getenv(standInReadyEnv); readyPath != "" {
+		if err := os.WriteFile(readyPath, []byte("ready"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	time.Sleep(time.Minute)
 }
@@ -49,8 +58,9 @@ func startDaemonStandIn(t *testing.T, fileName string, args ...string) (string, 
 	if err := os.WriteFile(executable, body, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	readyPath := executable + ".ready"
 	cmd := exec.Command(executable, append([]string{"-test.run=^TestDaemonProcessStandIn$"}, args...)...)
-	cmd.Env = append(os.Environ(), standInEnv+"=1")
+	cmd.Env = append(os.Environ(), standInEnv+"=1", standInReadyEnv+"="+readyPath)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -63,6 +73,21 @@ func startDaemonStandIn(t *testing.T, fileName string, args ...string) (string, 
 		_ = cmd.Process.Kill()
 		<-exited
 	})
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(readyPath); err == nil {
+			break
+		}
+		select {
+		case <-exited:
+			t.Fatalf("the stand-in process %d exited before it became ready", cmd.Process.Pid)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the stand-in process %d did not become ready", cmd.Process.Pid)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	if !ProcessAlive(cmd.Process.Pid) {
 		t.Fatalf("the stand-in process %d is not running", cmd.Process.Pid)
 	}

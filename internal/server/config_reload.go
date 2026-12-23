@@ -18,9 +18,7 @@ const daemonAuthPatchKey = "password"
 // reloadablePaths are the settings the daemon can pick up without restarting, keyed by their
 // persisted path.
 var reloadablePaths = []string{
-	"daemon.relay.enabled",
-	"daemon.relay.endpoint",
-	"daemon.relay.useTls",
+	"daemon.relayEndpoints",
 	"daemon.hostnames",
 	"daemon.cors.allowedOrigins",
 	"daemon.trustedProxies",
@@ -59,7 +57,7 @@ var reloadablePaths = []string{
 var environmentOwnedPaths = map[string]string{
 	"daemon.listen":                    "BYSPACE_LISTEN",
 	"daemon.auth.password":             "BYSPACE_PASSWORD",
-	"daemon.relay.endpoint":            "BYSPACE_RELAY_ENDPOINT",
+	"daemon.relayEndpoints":            "BYSPACE_RELAY_ENDPOINT",
 	"daemon.cors.allowedOrigins":       "BYSPACE_CORS_ORIGINS",
 	"daemon.hostnames":                 "BYSPACE_HOSTNAMES",
 	"daemon.trustedProxies":            "BYSPACE_TRUSTED_PROXIES",
@@ -134,7 +132,7 @@ func configReloadReport(previous, next map[string]any, changedPaths []string) ma
 	}
 }
 
-// flattenedConfigPaths lists every leaf path in a config map, e.g. `daemon.relay.enabled`.
+// flattenedConfigPaths lists every leaf path in a config map, e.g. `daemon.relayEndpoints`.
 func flattenedConfigPaths(cfg map[string]any, prefix string) map[string]any {
 	out := make(map[string]any)
 	var walk func(map[string]any, string)
@@ -189,8 +187,8 @@ func valuesEqual(a, b any) bool {
 
 // daemonConfigSnapshot is the persisted view used for diffing.
 //
-// The daemon stores settings flat (`relay`, `mcp`, `providers`…), while the wire and the node
-// daemon speak dotted paths (`daemon.relay.enabled`, `agents.providers`). Mapping happens here
+// The daemon stores settings flat (`relayEndpoints`, `mcp`, `providers`…), while the wire and the node
+// daemon speak dotted paths (`daemon.relayEndpoints`, `agents.providers`). Mapping happens here
 // so the diff compares user-facing paths.
 func (s *Server) daemonConfigSnapshot() map[string]any {
 	cfg := s.store.LoadDaemonConfig()
@@ -204,8 +202,10 @@ func (s *Server) daemonConfigSnapshot() map[string]any {
 			agents[key] = value
 		case "pluginsEnabled":
 			snapshot[key] = value
-		case "appBaseUrl":
-			snapshot["app"] = map[string]any{"baseUrl": value}
+		case "app":
+			if app, ok := value.(map[string]any); ok {
+				snapshot["app"] = app
+			}
 		case "corsOrigins":
 			daemon["cors"] = map[string]any{"allowedOrigins": value}
 		default:

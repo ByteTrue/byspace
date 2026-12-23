@@ -41,6 +41,23 @@ describe("composeInviteLinks", () => {
     expect(serializeRelayConnectionUri({ offer: relayUri.offer })).toContain("invite=tok");
   });
 
+  test("keeps the relay endpoint label on the app and CLI invite links", () => {
+    const offer = {
+      v: 2 as const,
+      serverId: "srv_relay",
+      daemonPublicKeyB64: "daemon_key",
+      relay: { endpoint: "relay.example:443", useTls: true },
+      label: "Home VPS",
+    };
+    const links = composeInviteLinks({
+      token: "tok",
+      relayPairingUrl: `https://app.example/#offer=${encodeConnectionOffer(offer)}`,
+      directEndpoint: null,
+    });
+    expect(parseConnectionOfferFromUrl(links.app!)?.label).toBe("Home VPS");
+    expect(parseRelayConnectionUri(links.relay!).offer.label).toBe("Home VPS");
+  });
+
   test("omits loopback and unspecified direct addresses", () => {
     for (const hostPort of [
       "127.0.0.1:6777",

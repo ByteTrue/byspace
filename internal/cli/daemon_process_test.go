@@ -44,7 +44,8 @@ func isolatedDaemonHome(t *testing.T) string {
 	t.Setenv("BYSPACE_HOME", homeDir)
 	t.Setenv("BYSPACE_LISTEN", "")
 	t.Setenv("BYSPACE_HOST", "")
-	t.Setenv("BYSPACE_RELAY_URL", "")
+	t.Setenv("BYSPACE_RELAY_ENDPOINT", "")
+	t.Setenv("BYSPACE_RELAY_USE_TLS", "")
 	// No tray: the daemon must not put an icon on the machine that runs the suite.
 	t.Setenv("BYSPACE_HEADLESS_TRAY", "1")
 	t.Setenv("BYSPACE_E2E", "1")

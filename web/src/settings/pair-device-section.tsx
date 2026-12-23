@@ -1,15 +1,10 @@
 // Port of archive/expo-app:packages/app/src/settings/pair-device-section.tsx: the pairing offer (relay consent, QR code, link), DOM view.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/pair-device-section.py; edit it directly.
-import { useCallback, useMemo, useState, type FocusEvent } from "react";
+import { useCallback } from "react";
 import { Alert, AlertAction, AlertDescription } from "@/ui/alert";
-import * as Clipboard from "@/platform/clipboard";
-import * as QRCode from "qrcode";
-import { useMutation } from "@tanstack/react-query";
 import {
   ArrowUpRight,
-  Check,
   CircleAlert,
-  Copy,
   Network,
   RotateCw,
   ShieldCheck,
@@ -18,21 +13,17 @@ import {
 import { useTranslation } from "react-i18next";
 import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
-import { useFetchQuery } from "@/data/query";
-import { daemonPairingOfferQueryKey } from "@/data/daemon-pairing";
-import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useHostRuntimeConnection, useHostRuntimeSnapshot } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import type { DaemonServerInfo } from "@/stores/session-store";
 import type { Theme } from "@/styles/theme";
 import { withTheme } from "@/app/theme-object";
-import { Input } from "@/ui/input";
 import { TailscaleRow } from "@/devices/tailscale-row";
 import { SettingsCard, SettingsSection } from "@/components/settings";
-
-function selectOnFocus(event: FocusEvent<HTMLInputElement>): void {
-  event.currentTarget.select();
-}
+import { PairingOfferCard } from "@/hosts/pairing-offer-card";
+import { useDaemonPairingOffers, useEnableOfficialRelay } from "@/hosts/use-daemon-pairing-offers";
+import { canManageDaemon } from "@/devices/access-model";
+import type { DaemonPairingOffer } from "@/protocol/messages";
 
 const RELAY_DOCS_URL = "https://github.com/ByteTrue/byspace/blob/main/SECURITY.md";
 const ThemedShieldCheck = withTheme(ShieldCheck);
@@ -66,52 +57,18 @@ export function PairDeviceSection({ serverId, onClose, onOpenPassword }: PairDev
   const isDisconnected =
     runtimeSnapshot?.connectionStatus === "offline" ||
     runtimeSnapshot?.connectionStatus === "error";
-  const { patchConfig } = useDaemonConfig(serverId);
-  const [copied, setCopied] = useState(false);
-
-  const pairingQuery = useFetchQuery({
-    queryKey: daemonPairingOfferQueryKey(serverId),
-    queryFn: async () => {
-      if (!connection) throw new Error(t("workspace.terminal.hostDisconnected"));
-      return connection.getDaemonPairingOffer();
-    },
+  const pairingQuery = useDaemonPairingOffers({
+    serverId,
     enabled: Boolean(connection && isConnected),
-    dataShape: "value",
     staleTimeMs: 5 * 60 * 1000,
     retry: 1,
   });
 
-  const enableRelay = useMutation({
-    mutationFn: async () => {
-      const config = await patchConfig({ relay: { enabled: true } });
-      if (!config) throw new Error(t("workspace.terminal.hostDisconnected"));
-      return pairingQuery.refetch();
-    },
+  const enableRelay = useEnableOfficialRelay({
+    serverId,
+    onEnabled: () => pairingQuery.refetch(),
   });
 
-  const qrQuery = useFetchQuery({
-    queryKey: ["daemon-pairing-offer-qr", pairingQuery.data?.url],
-    queryFn: () =>
-      QRCode.toString(pairingQuery.data?.url ?? "", {
-        type: "svg",
-        errorCorrectionLevel: "M",
-        margin: 1,
-        width: 480,
-      }),
-    enabled: Boolean(pairingQuery.data?.url),
-    dataShape: "value",
-    staleTimeMs: 5 * 60 * 1000,
-  });
-
-  const handleCopyLink = useCallback(async () => {
-    if (!pairingQuery.data?.url) return;
-    await Clipboard.writeText(pairingQuery.data.url);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  }, [pairingQuery.data?.url]);
-  const handleCopyPress = useCallback(() => {
-    void handleCopyLink();
-  }, [handleCopyLink]);
   const handleRetry = useCallback(() => {
     void pairingQuery.refetch();
   }, [pairingQuery]);
@@ -119,24 +76,19 @@ export function PairDeviceSection({ serverId, onClose, onOpenPassword }: PairDev
     enableRelay.mutate();
   }, [enableRelay]);
 
-  const qrSvg = useMemo(() => qrQuery.data ?? null, [qrQuery.data]);
-
   return (
     <div data-testid="pair-device-content">
       <PairDeviceBody
         isPending={pairingQuery.isPending}
         isDisconnected={isDisconnected}
         error={pairingQuery.error}
-        offer={pairingQuery.data}
+        offers={pairingQuery.data?.offers}
         enablePending={enableRelay.isPending}
         enableError={enableRelay.error}
-        qrSvg={qrSvg}
-        qrError={qrQuery.isError}
-        copied={copied}
         onRetry={handleRetry}
         onEnableRelay={handleEnableRelay}
+        canEnableRelay={canManageDaemon(serverInfo?.permissions)}
         onClose={onClose}
-        onCopy={handleCopyPress}
         passwordConfigured={serverInfo?.passwordConfigured === true}
         canSetPassword={canOfferSetPassword(serverInfo, onOpenPassword)}
         onOpenPassword={onOpenPassword}
@@ -156,16 +108,13 @@ interface PairDeviceBodyProps {
   isPending: boolean;
   isDisconnected: boolean;
   error: Error | null;
-  offer: { relayEnabled: boolean; url: string } | undefined;
+  offers: readonly DaemonPairingOffer[] | undefined;
   enablePending: boolean;
   enableError: Error | null;
-  qrSvg: string | null;
-  qrError: boolean;
-  copied: boolean;
   onRetry: () => void;
   onEnableRelay: () => void;
+  canEnableRelay: boolean;
   onClose: () => void;
-  onCopy: () => void;
   passwordConfigured: boolean;
   canSetPassword: boolean;
   onOpenPassword?: () => void;
@@ -188,17 +137,10 @@ function PairDeviceBody(props: PairDeviceBodyProps) {
   if (props.error) {
     return <OfferLoadError message={props.error.message} onRetry={props.onRetry} />;
   }
-  if (!props.offer?.relayEnabled) {
+  if (!props.offers || props.offers.length === 0) {
     return <RelayConsent {...props} />;
   }
-  if (!props.offer.url) {
-    return (
-      <span className="block py-6 text-center text-sm leading-[normal] text-muted-foreground">
-        {t("pairing.device.unavailable")}
-      </span>
-    );
-  }
-  return <PairingOffer {...props} offer={props.offer} />;
+  return <PairingOffers {...props} offers={props.offers} />;
 }
 
 function OfferLoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
@@ -283,20 +225,27 @@ function RelayConsent(props: PairDeviceBodyProps) {
           <AlertDescription>{props.enableError.message}</AlertDescription>
         </Alert>
       ) : null}
+      {props.canEnableRelay ? null : (
+        <Alert data-testid="pair-device-relay-permission">
+          <AlertDescription>{t("settings.host.relay.permission.manage")}</AlertDescription>
+        </Alert>
+      )}
       <UnprotectedPairingAlert {...props} />
       <div className="flex flex-row gap-3">
         <Button variant="secondary" className="flex-1" onClick={props.onClose}>
           {t("pairing.device.notNow")}
         </Button>
-        <Button
-          variant="default"
-          className="flex-1"
-          onClick={props.onEnableRelay}
-          disabled={props.enablePending}
-        >
-          {props.enablePending ? <Spinner data-icon="inline-start" /> : null}
-          {enableButtonLabel}
-        </Button>
+        {props.canEnableRelay ? (
+          <Button
+            variant="default"
+            className="flex-1"
+            onClick={props.onEnableRelay}
+            disabled={props.enablePending}
+          >
+            {props.enablePending ? <Spinner data-icon="inline-start" /> : null}
+            {enableButtonLabel}
+          </Button>
+        ) : null}
       </div>
       <div className="flex flex-row items-start gap-2 border-t pt-4">
         {/* mt-px: seats the glyph on the hint's first text line */}
@@ -317,55 +266,23 @@ function RelayHeroBadge() {
   );
 }
 
-function PairingOffer(props: PairDeviceBodyProps & { offer: { url: string } }) {
+function PairingOffers(props: PairDeviceBodyProps & { offers: readonly DaemonPairingOffer[] }) {
   const { t } = useTranslation();
   return (
     <div className="flex flex-col gap-4">
       <span className="text-center text-sm leading-[normal] text-muted-foreground">
         {t("pairing.device.hint")}
       </span>
-      <div className="flex aspect-square w-[304px] max-w-full items-center justify-center self-center rounded-xl border bg-white p-3">
-        <PairingQr svg={props.qrSvg} isError={props.qrError} />
-      </div>
-      <div className="flex flex-row items-center gap-2">
-        <div className="min-w-0 flex-1">
-          <Input
-            value={props.offer.url}
-            readOnly
-            onFocus={selectOnFocus}
-            aria-label={t("pairing.link.label")}
-          />
-        </div>
-        <Button variant="outline" size="sm" onClick={props.onCopy}>
-          {props.copied ? <Check data-icon="inline-start" /> : <Copy data-icon="inline-start" />}
-          {props.copied ? t("pairing.device.copied") : t("pairing.device.copy")}
-        </Button>
-      </div>
+      {props.offers.map((offer) => (
+        <PairingOfferCard
+          key={offer.endpointId}
+          offer={offer}
+          showLabel={props.offers.length > 1}
+          testID={`pairing-offer-${offer.endpointId}`}
+          copyTestID={`pairing-offer-copy-${offer.endpointId}`}
+        />
+      ))}
       <UnprotectedPairingAlert {...props} />
     </div>
   );
-}
-
-function PairingQr({ svg, isError }: { svg: string | null; isError: boolean }) {
-  const { t } = useTranslation();
-  const markup = useMemo(() => (svg ? { __html: svg } : null), [svg]);
-  if (markup) {
-    return (
-      // The qrcode package's own SVG markup, scaled to the tile.
-      <div
-        role="img"
-        aria-label={t("pairing.device.qrAccessibility")}
-        className="size-full [&>svg]:size-full"
-        dangerouslySetInnerHTML={markup}
-      />
-    );
-  }
-  if (isError) {
-    return (
-      <span className="text-xs leading-[normal] text-muted-foreground">
-        {t("pairing.device.qrUnavailable")}
-      </span>
-    );
-  }
-  return <Spinner className="text-muted-foreground" />;
 }

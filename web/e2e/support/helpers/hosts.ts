@@ -114,12 +114,14 @@ export async function addConnectedHostsAndReload(
 
 export async function waitForConnectedHost(
   page: Page,
-  input: { serverId: string; endpoint: string },
+  input: { serverId: string; endpoint: string; connectionLabel?: string },
 ): Promise<void> {
   await page.getByTestId("sidebar-hosts-trigger").click();
   const host = page.getByTestId(`sidebar-host-row-${input.serverId}`);
-  const escapedEndpoint = input.endpoint.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  await expect(host).toContainText(new RegExp(`${escapedEndpoint}|Local`), { timeout: 30_000 });
+  const expected = [input.endpoint, input.connectionLabel, "Local"]
+    .filter((value): value is string => Boolean(value))
+    .map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  await expect(host).toContainText(new RegExp(expected.join("|")), { timeout: 30_000 });
   await page.keyboard.press("Escape");
   await expect(host).not.toBeVisible();
 }
@@ -287,7 +289,6 @@ export async function disconnectAllHostsAndReload(page: Page): Promise<void> {
       const hosts = JSON.parse(localStorage.getItem(registryKey) ?? "[]");
       for (const host of hosts) {
         host.connections = [{ id: "offline", type: "directTcp", endpoint: "127.0.0.1:59999" }];
-        host.preferredConnectionId = "offline";
       }
       localStorage.setItem(registryKey, JSON.stringify(hosts));
       localStorage.setItem(disableSeedKey, nonce);

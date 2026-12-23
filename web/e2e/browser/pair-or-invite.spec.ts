@@ -7,8 +7,29 @@ test("creates a single-use invite from the pair-or-invite flow and revokes it fr
   page,
 }) => {
   const daemon = await startIsolatedHostDaemon("pair-or-invite", {
-    // A relay endpoint lets the host mint a relay pairing offer; the link is never dialed here.
-    mutableRelay: { enabled: true, endpoint: "127.0.0.1:9" },
+    // Relay endpoints let the host mint relay pairing offers; the links are never dialed here.
+    daemonConfig: {
+      relayEndpoints: [
+        {
+          id: "relay_home",
+          label: "Home VPS",
+          address: "127.0.0.1:9",
+          useTls: false,
+          internalAddress: null,
+          internalUseTls: null,
+          enabled: true,
+        },
+        {
+          id: "relay_work",
+          label: "Work",
+          address: "relay-work.example.com:8080",
+          useTls: false,
+          internalAddress: null,
+          internalUseTls: null,
+          enabled: true,
+        },
+      ],
+    },
   });
   try {
     await preparePairingHost(page, daemon);
@@ -21,6 +42,15 @@ test("creates a single-use invite from the pair-or-invite flow and revokes it fr
     const otherButton = page.getByTestId("pair-or-invite-audience-other");
     await expect(otherButton).toBeEnabled({ timeout: 15_000 });
     await otherButton.click();
+
+    const homeChoice = page.getByTestId("pair-or-invite-connection-relay-relay_home");
+    const workChoice = page.getByTestId("pair-or-invite-connection-relay-relay_work");
+    await expect(homeChoice).toContainText("Home VPS");
+    await expect(workChoice).toContainText("Work");
+    await expect(homeChoice).toHaveAttribute("aria-pressed", "true");
+    await workChoice.click();
+    await expect(workChoice).toHaveAttribute("aria-pressed", "true");
+    await expect(homeChoice).toHaveAttribute("aria-pressed", "false");
 
     const nameInput = page.getByTestId("pair-or-invite-name");
     await nameInput.fill("Alice");
@@ -38,6 +68,8 @@ test("creates a single-use invite from the pair-or-invite flow and revokes it fr
     expect(offer).not.toBeNull();
     expect(offer?.serverId).toBe(daemon.serverId);
     expect(offer?.invite).toMatch(/^byspace_inv_/);
+    expect(offer?.label).toBe("Work");
+    expect(offer?.relay).toEqual({ endpoint: "relay-work.example.com:8080", useTls: false });
     expect(linkValue).toContain("#offer=");
     await expect(page.getByTestId("pair-or-invite-expiry")).toContainText("Single-use");
     await expect(page.getByRole("img", { name: /QR code/i })).toBeVisible();

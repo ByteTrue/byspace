@@ -153,13 +153,17 @@ it("relay configuration preserves ordinary worker isolation and explicit fixture
         providerUpdateChecks: false,
         update: { autoCheck: false, autoDownload: false, idleAutoRestart: false },
         mcp: { enabled: true },
-        relay: {
-          enabled: true,
-          endpoint: "127.0.0.1:9",
-          publicEndpoint: "127.0.0.1:9",
-          useTls: false,
-          publicUseTls: false,
-        },
+        relayEndpoints: [
+          {
+            id: "relay_e2e",
+            label: "E2E relay",
+            address: "127.0.0.1:9",
+            useTls: false,
+            internalAddress: null,
+            internalUseTls: null,
+            enabled: true,
+          },
+        ],
         tunnel: { enabled: false },
       },
     });

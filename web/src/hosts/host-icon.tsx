@@ -6,12 +6,14 @@ import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import {
   describeActiveConnection,
   describeHostConnection,
+  resolveHostDisplayConnection,
   type HostConnectionDescriptor,
   type HostConnectionKind,
 } from "@/hosts/connection-display";
 import { resolveHostIcon, type HostColor } from "@/hosts/appearance";
 import { HostIconGlyph, getHostIconComponent } from "@/hosts/host-icon-glyph";
 import { useHostRuntimeSnapshot, useHosts } from "@/runtime/host-runtime";
+import { probeLatencyMs } from "@/runtime/connection-selection";
 import { useSessionStore } from "@/stores/session-store";
 import { resolveHostRefusal } from "@/hosts/host-refusal";
 
@@ -125,36 +127,32 @@ export function useHostConnectionDescriptor(serverId: string): HostConnectionDes
   );
   const snapshot = useHostRuntimeSnapshot(serverId);
   const localServerId = useLocalDaemonServerId();
-  const isLocalHost = localServerId !== null && localServerId === serverId;
+  const activeConnection = snapshot?.activeConnection ?? null;
+  const fallbackConnection = resolveHostDisplayConnection(host);
+  const displayedType = activeConnection?.type ?? fallbackConnection?.type ?? null;
+  const displaysNonLocalRoute =
+    displayedType === "relay" || displayedType === "routed" || displayedType === "remoteSsh";
+  const isLocalHost =
+    localServerId !== null && localServerId === serverId && !displaysNonLocalRoute;
 
   return useMemo(() => {
-    const preferredConnection =
-      host?.connections.find((conn) => conn.id === host.preferredConnectionId) ??
-      host?.connections[0] ??
-      null;
     let originServerId: string | null = null;
-    if (snapshot?.activeConnection?.type === "routed") {
-      originServerId = snapshot.activeConnection.endpoint;
-    } else if (preferredConnection?.type === "routed") {
-      originServerId = preferredConnection.originServerId;
+    if (activeConnection?.type === "routed") {
+      originServerId = activeConnection.endpoint;
+    } else if (fallbackConnection?.type === "routed") {
+      originServerId = fallbackConnection.originServerId;
     }
     const originLabel =
       originServerId !== null
         ? (hosts.find((candidate) => candidate.serverId === originServerId)?.label ?? null)
         : null;
     const options = { isLocalHost, originLabel };
-    const active = describeActiveConnection(snapshot?.activeConnection, options);
+    const active = describeActiveConnection(activeConnection, options);
     if (active) {
       return active;
     }
-    return describeHostConnection(preferredConnection, options);
-  }, [
-    host?.connections,
-    host?.preferredConnectionId,
-    hosts,
-    isLocalHost,
-    snapshot?.activeConnection,
-  ]);
+    return describeHostConnection(fallbackConnection, options);
+  }, [activeConnection, fallbackConnection, hosts, isLocalHost]);
 }
 
 export function HostConnectionLine({
@@ -205,7 +203,7 @@ export function HostLatencyLabel({
   const activeProbe = activeConnectionId
     ? snapshot?.probeByConnectionId.get(activeConnectionId)
     : undefined;
-  const latencyMs = activeProbe?.status === "available" ? activeProbe.latencyMs : null;
+  const latencyMs = probeLatencyMs(activeProbe);
   if (snapshot?.connectionStatus !== "online" || latencyMs === null) {
     if (
       (snapshot?.connectionStatus === "offline" || snapshot?.connectionStatus === "error") &&

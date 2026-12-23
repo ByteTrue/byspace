@@ -1,11 +1,6 @@
 import { describe, expect, test } from "vitest";
-import {
-  connectionFromListen,
-  normalizeStoredHostProfile,
-  type HostProfile,
-} from "./host-connection";
+import { connectionFromListen, normalizeStoredHostProfile } from "./host-connection";
 import { describeHostConnection } from "@/hosts/connection-display";
-import { orderConnectionsByPriority } from "@/runtime/connection-selection";
 
 describe("local IPC host connections", () => {
   test("connectionFromListen parses unix sockets and windows named pipes", () => {
@@ -40,7 +35,6 @@ describe("local IPC host connections", () => {
         { type: "directSocket", path: "/tmp/byspace.sock" },
         { type: "directPipe", path: "\\\\.\\pipe\\byspace-owner" },
       ],
-      preferredConnectionId: "direct:localhost:6777",
     });
     expect(profile?.connections).toEqual([
       { id: "direct:localhost:6777", type: "directTcp", endpoint: "localhost:6777", useTls: false },
@@ -53,8 +47,9 @@ describe("local IPC host connections", () => {
     ]);
   });
 
-  test("local IPC routes outrank network routes and have local display labels", () => {
-    const host: Pick<HostProfile, "connections" | "preferredConnectionId"> = {
+  test("preserves saved order across local IPC and network routes and gives them local display labels", () => {
+    const profile = normalizeStoredHostProfile({
+      serverId: "srv_local",
       connections: [
         { id: "direct:lan:6777", type: "directTcp", endpoint: "lan:6777" },
         { id: "socket:/tmp/byspace.sock", type: "directSocket", path: "/tmp/byspace.sock" },
@@ -65,11 +60,10 @@ describe("local IPC host connections", () => {
           daemonPublicKeyB64: "pk",
         },
       ],
-      preferredConnectionId: "direct:lan:6777",
-    };
-    expect(orderConnectionsByPriority(host).map((connection) => connection.id)).toEqual([
-      "socket:/tmp/byspace.sock",
+    });
+    expect(profile?.connections.map((connection) => connection.id)).toEqual([
       "direct:lan:6777",
+      "socket:/tmp/byspace.sock",
       "relay:relay:443",
     ]);
     expect(

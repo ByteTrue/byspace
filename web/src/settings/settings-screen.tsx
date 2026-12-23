@@ -30,6 +30,7 @@ import {
   Crown,
   GitBranch,
   Smartphone,
+  Globe,
   Sparkles,
   Plug,
   SquareTerminal,
@@ -98,6 +99,7 @@ import {
   type AppLanguage,
   type SupportedLocale,
 } from "@/i18n/locales";
+import { HostRelayPage } from "@/settings/host-relay-section";
 import {
   HostAgentProfilesPage,
   HostChiefPage,
@@ -177,6 +179,7 @@ const HOST_SECTION_ITEMS: HostSectionItem[] = [
   { id: "workspaces", labelKey: "settings.hostSections.workspaces", icon: GitBranch },
   { id: "terminals", labelKey: "settings.hostSections.terminals", icon: SquareTerminal },
   { id: "devices", labelKey: "settings.hostSections.devices", icon: Smartphone },
+  { id: "relay", labelKey: "settings.hostSections.relay", icon: Globe },
   { id: "daemon", labelKey: "settings.hostSections.daemon", icon: Server },
 ];
 
@@ -203,6 +206,8 @@ function renderHostSettingsContent(view: Extract<SettingsView, { kind: "host" }>
       return <HostTerminalsPage serverId={view.serverId} />;
     case "devices":
       return <HostDevicesPage serverId={view.serverId} />;
+    case "relay":
+      return <HostRelayPage serverId={view.serverId} />;
     case "daemon":
       return <HostDaemonPage serverId={view.serverId} />;
   }

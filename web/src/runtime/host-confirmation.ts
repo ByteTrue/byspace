@@ -1,7 +1,6 @@
 import type { ConnectionOffer } from "@/protocol/connection-offer";
 import {
   findReplacedRelayKey,
-  hostHasConnection,
   relayConnectionFromOffer,
   type HostProfile,
 } from "@/types/host-connection";
@@ -10,11 +9,7 @@ export type HostConfirmationQuestion = {
   serverId: string;
   keyFingerprint: string;
   relayEndpoint: string;
-} & (
-  | { kind: "newHost" }
-  | { kind: "changedConnection"; savedLabel: string }
-  | { kind: "keyChanged"; savedLabel: string; savedKeyFingerprint: string }
-);
+} & ({ kind: "newHost" } | { kind: "keyChanged"; savedLabel: string; savedKeyFingerprint: string });
 
 export type HostConfirmationRequest = HostConfirmationQuestion & { id: number };
 
@@ -87,8 +82,7 @@ function describeLink(
       savedKeyFingerprint: formatDaemonKeyFingerprint(replacedKey),
     };
   }
-  if (hostHasConnection(savedHost, connection)) return null;
-  return { ...link, kind: "changedConnection", savedLabel: savedHost.label };
+  return null;
 }
 
 function formatDaemonKeyFingerprint(daemonPublicKeyB64: string): string {

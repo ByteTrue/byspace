@@ -156,7 +156,9 @@ func TestRawListenAndRelayConfigPatchesEnforcePasswordInvariant(t *testing.T) {
 	if resp := patch(map[string]any{"listen": "0.0.0.0:6777"}); resp["error"] == nil {
 		t.Fatal("raw listen patch opened LAN without a password")
 	}
-	if resp := patch(map[string]any{"relay": map[string]any{"enabled": true, "endpoint": "relay.example:443"}}); resp["error"] == nil {
-		t.Fatal("raw relay patch enabled relay without a password")
+	if resp := patch(map[string]any{"relayEndpoints": []any{map[string]any{
+		"id": "relay_a", "label": "A", "address": "relay.example:443", "useTls": true, "enabled": true,
+	}}}); resp["error"] == nil {
+		t.Fatal("raw relayEndpoints patch enabled relay without a password")
 	}
 }

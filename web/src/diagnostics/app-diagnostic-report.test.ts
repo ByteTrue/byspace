@@ -15,7 +15,7 @@ function makeHost(): HostProfile {
     label: "Secret host",
     appearance: defaultHostAppearance(),
     lifecycle: {},
-    preferredConnectionId: "direct:secret.example.test:6767",
+    pinnedConnectionId: null,
     createdAt: "2026-06-25T00:00:00.000Z",
     updatedAt: "2026-06-25T00:00:00.000Z",
     connections: [
@@ -61,6 +61,7 @@ describe("app diagnostics report", () => {
         type: "relay",
         endpoint: "relay.secret.test:443",
         display: "relay",
+        useTls: true,
       },
       connectionStatus: "online",
       daemonConnection: null,
@@ -146,7 +147,12 @@ describe("app diagnostics report", () => {
     const snapshot: HostRuntimeSnapshot = {
       serverId: host.serverId,
       activeConnectionId: "relay:relay.secret.test:443",
-      activeConnection: { type: "relay", endpoint: "relay.secret.test:443", display: "relay" },
+      activeConnection: {
+        type: "relay",
+        endpoint: "relay.secret.test:443",
+        display: "relay",
+        useTls: true,
+      },
       connectionStatus: "error",
       daemonConnection: null,
       lastError: "Could not reach the relay",

@@ -57,7 +57,7 @@ export function buildSeededHost(input: {
     serverId: input.serverId,
     label: input.label ?? TEST_HOST_LABEL,
     connections: [connection],
-    preferredConnectionId: connection.id,
+    pinnedConnectionId: null,
     createdAt: input.nowIso,
     updatedAt: input.nowIso,
   };

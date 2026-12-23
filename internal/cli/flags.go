@@ -119,58 +119,64 @@ func reportRelayStatus(stdout io.Writer, homeFlag string, live *relayHealth) {
 		return
 	}
 	config := store.New(resolvedHome).LoadDaemonConfig()
-	// Read it through the same resolver the runtime uses, so `status` reports where the daemon
-	// actually connects rather than whatever literal the file happens to carry. Checking
-	// `publicEndpoint` by hand said "enabled but no publicEndpoint configured" for the common home
-	// that only stores `enabled: true`, while the daemon was connecting to the hosted relay fine.
-	relay := server.ResolveRelayConfig(config)
-	if !relay.Enabled {
+	endpoints, resolveErr := server.ResolveRelayEndpoints(config)
+	if resolveErr != nil {
+		fmt.Fprintf(stdout, "relay     invalid configuration: %v\n", resolveErr)
+		return
+	}
+	enabled := make([]store.RelayEndpoint, 0, len(endpoints))
+	for _, endpoint := range endpoints {
+		if endpoint.Enabled {
+			enabled = append(enabled, endpoint)
+		}
+	}
+	if len(enabled) == 0 {
 		fmt.Fprintln(stdout, "relay     disabled")
 		return
 	}
-	endpoint := relay.ClientRelayEndpoint()
-	if strings.TrimSpace(endpoint) == "" {
-		// Configured but incomplete: the daemon will never connect, and the user needs to know the
-		// endpoint is what is missing rather than assuming the network is at fault.
-		fmt.Fprintln(stdout, "relay     enabled but no endpoint configured")
-		return
+	for _, endpoint := range enabled {
+		scheme := "ws"
+		if endpoint.UseTLS {
+			scheme = "wss"
+		}
+		fmt.Fprintf(stdout, "relay     %s  %s://%s\n", endpoint.Label, scheme, endpoint.Address)
 	}
-	scheme := "ws"
-	if relay.ClientRelayUseTLS() {
-		scheme = "wss"
-	}
-	fmt.Fprintf(stdout, "relay     %s://%s\n", scheme, endpoint)
 }
 
-// reportLiveRelayStatus prints the daemon's own answer.
-//
-// "connected" and "configured but never reached" are separated because the first means a phone can
-// pair right now and the second means nothing will work until the endpoint or the network does.
+// reportLiveRelayStatus prints the daemon's own answer per endpoint.
 func reportLiveRelayStatus(stdout io.Writer, live *relayHealth) {
-	if !live.Enabled {
+	enabled := make([]server.RelayEndpointState, 0, len(live.Endpoints))
+	for _, endpoint := range live.Endpoints {
+		if endpoint.Enabled {
+			enabled = append(enabled, endpoint)
+		}
+	}
+	if len(enabled) == 0 {
 		fmt.Fprintln(stdout, "relay     disabled")
 		return
 	}
-	endpoint := strings.TrimSpace(live.Endpoint)
-	if endpoint == "" {
-		fmt.Fprintln(stdout, "relay     enabled but no endpoint configured")
-		return
-	}
-	scheme := "ws"
-	if live.UseTLS {
-		scheme = "wss"
-	}
-	if connected := strings.TrimSpace(live.Connected); connected != "" {
-		if connected != endpoint {
-			// A --relay override: the flag is the whole configuration for this run, so say what it
-			// reached rather than what the file asked for.
-			fmt.Fprintf(stdout, "relay     %s://%s (override)\n", scheme, connected)
-			return
+	for _, endpoint := range enabled {
+		scheme := "ws"
+		if endpoint.UseTLS {
+			scheme = "wss"
 		}
-		fmt.Fprintf(stdout, "relay     %s://%s\n", scheme, endpoint)
-		return
+		label := strings.TrimSpace(endpoint.Label)
+		if label == "" {
+			label = endpoint.Address
+		}
+		if endpoint.Status == server.RelayStatusConnected {
+			fmt.Fprintf(stdout, "relay     %s  %s://%s  connected\n", label, scheme, endpoint.Address)
+			continue
+		}
+		detail := string(endpoint.Status)
+		if endpoint.LastError != nil && strings.TrimSpace(*endpoint.LastError) != "" {
+			detail = strings.TrimSpace(*endpoint.LastError)
+		}
+		if detail == "" {
+			detail = "reconnecting"
+		}
+		fmt.Fprintf(stdout, "relay     %s  %s://%s  not connected (%s)\n", label, scheme, endpoint.Address, detail)
 	}
-	fmt.Fprintf(stdout, "relay     %s://%s (not connected)\n", scheme, endpoint)
 }
 
 // readPromptText resolves the message text and agent id from the three input forms.

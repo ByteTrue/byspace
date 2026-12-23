@@ -7,10 +7,6 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { useMutation } from "@tanstack/react-query";
-import * as Clipboard from "@/platform/clipboard";
-import * as QRCode from "qrcode";
-import { Check, Copy } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
@@ -19,16 +15,18 @@ import { Button } from "@/ui/button";
 import { Input } from "@/ui/input";
 import { Spinner } from "@/ui/spinner";
 import { useFetchQuery } from "@/data/query";
-import { daemonPairingOfferQueryKey } from "@/data/daemon-pairing";
-import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useHostRuntimeConnection, useHostRuntimeSnapshot } from "@/runtime/host-runtime";
+import { useDaemonPairingOffers, useEnableOfficialRelay } from "@/hosts/use-daemon-pairing-offers";
+import { PairingLinkField } from "@/hosts/pairing-link-field";
+import { PairingQrTile, usePairingQr } from "@/hosts/pairing-qr";
+import { canManageDaemon } from "@/devices/access-model";
 import { useSessionStore } from "@/stores/session-store";
 import type { DirectEndpoint } from "@/protocol/invite-links";
 import {
   MAX_NAME_LENGTH,
   openInviteForm,
   type InviteAudience,
-  type InviteConnection,
+  type InviteConnectionChoice,
   type InviteExpiry,
   type InviteFormModel,
   type InviteFormState,
@@ -43,6 +41,12 @@ const EXPIRY_KEYS: Record<InviteExpiry["unit"], string> = {
 };
 const TAILSCALE_LABEL = "Tailscale";
 const TCP_ADDRESS = /^[^\s/]+:\d+$/;
+
+interface EnableRelayControl {
+  enable: () => void;
+  isPending: boolean;
+  error: Error | null;
+}
 
 export interface PairOrInviteModalProps {
   serverId: string;
@@ -97,18 +101,11 @@ function useInviteEndpoints(serverId: string) {
   const epoch = runtime?.connectionEpoch ?? 0;
   const serverInfo = useSessionStore((state) => state.sessions[serverId]?.serverInfo ?? null);
   const passwordConfigured = serverInfo?.passwordConfigured === true;
-  const permissions = serverInfo?.permissions;
-  const canConfigureRelay = permissions === undefined || permissions.includes("daemon.manage");
-  const { patchConfig } = useDaemonConfig(serverId);
+  const canConfigureRelay = canManageDaemon(serverInfo?.permissions);
 
-  const pairingQuery = useFetchQuery({
-    queryKey: daemonPairingOfferQueryKey(serverId),
-    queryFn: async () => {
-      if (!connection) throw new Error(t("workspace.terminal.hostDisconnected"));
-      return connection.getDaemonPairingOffer();
-    },
+  const pairingQuery = useDaemonPairingOffers({
+    serverId,
     enabled: Boolean(connection && isConnected),
-    dataShape: "value",
     staleTimeMs: 0,
     retry: 1,
   });
@@ -134,18 +131,15 @@ function useInviteEndpoints(serverId: string) {
     staleTimeMs: 0,
     retry: 1,
   });
-  const enableRelayMutation = useMutation({
-    mutationFn: async () => {
-      const config = await patchConfig({ relay: { enabled: true } });
-      if (!config) throw new Error(t("workspace.terminal.hostDisconnected"));
-      await Promise.all([pairingQuery.refetch(), statusQuery.refetch()]);
-      return config;
-    },
+  const enableRelayMutation = useEnableOfficialRelay({
+    serverId,
+    onEnabled: () => Promise.all([pairingQuery.refetch(), statusQuery.refetch()]),
   });
 
   const endpoints = useMemo(() => {
     if (pairingQuery.isFetching || statusQuery.isFetching || accessQuery.isFetching) return null;
     const offer = pairingQuery.isError ? undefined : pairingQuery.data;
+    const offers = offer?.offers ?? [];
     const status = statusQuery.isError ? undefined : statusQuery.data;
     const policy = accessQuery.isError ? undefined : accessQuery.data?.policy;
     const tailscale = status?.tailscale;
@@ -158,8 +152,12 @@ function useInviteEndpoints(serverId: string) {
             passwordConfigured,
           }
         : null,
-      relayPairingUrl: offer?.relayEnabled && offer.url ? offer.url : null,
-      canEnableRelay: canConfigureRelay && offer?.relayEnabled === false,
+      relayEndpoints: offers.map((candidate) => ({
+        endpointId: candidate.endpointId,
+        label: candidate.label,
+        pairingUrl: candidate.url,
+      })),
+      canEnableRelay: canConfigureRelay && offer !== undefined && offers.length === 0,
       directEndpoints: directEndpointsOf(status, tailscaleAddress),
       tailscaleEndpoint: tailscaleAddress ? { hostPort: tailscaleAddress, useTls: false } : null,
     };
@@ -293,7 +291,7 @@ function FormStep({
 }: {
   model: InviteFormModel;
   state: InviteFormState;
-  enableRelay: { enable: () => void; isPending: boolean; error: Error | null };
+  enableRelay: EnableRelayControl;
   onSubmit: () => void;
   onClose: () => void;
 }) {
@@ -476,33 +474,53 @@ function NameAndRoleFields({ model, state }: { model: InviteFormModel; state: In
   );
 }
 
-function connectionLabel(connection: InviteConnection, t: TFunction): string {
-  if (connection === "relay") return t("devices.transport.relay");
-  if (connection === "direct") return t("devices.invite.direct");
-  return TAILSCALE_LABEL;
+function connectionLabel(choice: InviteConnectionChoice, t: TFunction): string {
+  switch (choice.kind) {
+    case "relay":
+      return choice.label.trim() || t("devices.transport.relay");
+    case "relay-enable":
+      return t("devices.transport.relay");
+    case "direct":
+      return t("devices.invite.direct");
+    case "tailscale":
+      return TAILSCALE_LABEL;
+  }
+}
+
+function connectionChoiceTestID(choice: InviteConnectionChoice): string {
+  switch (choice.kind) {
+    case "relay":
+      return `relay-${choice.endpointId}`;
+    case "relay-enable":
+      return "relay";
+    case "direct":
+      return "direct";
+    case "tailscale":
+      return "tailscale";
+  }
 }
 
 function ConnectionChoice({
-  connection,
+  choice,
   selected,
   disabled,
   onSelect,
 }: {
-  connection: InviteConnection;
+  choice: InviteConnectionChoice;
   selected: boolean;
   disabled: boolean;
-  onSelect: (connection: InviteConnection) => void;
+  onSelect: (connectionId: string) => void;
 }) {
   const { t } = useTranslation();
-  const handleSelect = useCallback(() => onSelect(connection), [connection, onSelect]);
+  const handleSelect = useCallback(() => onSelect(choice.id), [choice.id, onSelect]);
   return (
     <ChoiceButton
       selected={selected}
       disabled={disabled}
-      testID={`pair-or-invite-connection-${connection}`}
+      testID={`pair-or-invite-connection-${connectionChoiceTestID(choice)}`}
       onClick={handleSelect}
     >
-      {connectionLabel(connection, t)}
+      {connectionLabel(choice, t)}
     </ChoiceButton>
   );
 }
@@ -536,12 +554,12 @@ function ConnectionField({ model, state }: { model: InviteFormModel; state: Invi
           </AlertDescription>
         </Alert>
       ) : null}
-      <div className="flex gap-2" data-testid="pair-or-invite-connection">
-        {state.connections.map((connection) => (
+      <div className="flex flex-wrap gap-2" data-testid="pair-or-invite-connection">
+        {state.connections.map((choice) => (
           <ConnectionChoice
-            key={connection}
-            connection={connection}
-            selected={state.connection === connection}
+            key={choice.id}
+            choice={choice}
+            selected={state.connection === choice.id}
             disabled={state.step === "creating"}
             onSelect={model.setConnection}
           />
@@ -561,24 +579,8 @@ function ShareStep({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
   const { link, linkKind, expiry, expired, recipient } = state;
-  const qrQuery = useFetchQuery({
-    queryKey: ["pair-or-invite-qr", link],
-    queryFn: () =>
-      QRCode.toString(link, { type: "svg", errorCorrectionLevel: "M", margin: 1, width: 480 }),
-    enabled: Boolean(link) && !expired,
-    dataShape: "value",
-    staleTimeMs: 5 * 60 * 1000,
-  });
-  const markup = useMemo(() => (qrQuery.data ? { __html: qrQuery.data } : null), [qrQuery.data]);
-  const handleCopy = useCallback(() => {
-    void Clipboard.writeText(link).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2_000);
-      return undefined;
-    });
-  }, [link]);
+  const qrState = usePairingQr({ url: link, enabled: Boolean(link) && !expired });
   const handleStartOver = useCallback(() => model.startOver(), [model]);
   if (expired) {
     return (
@@ -615,30 +617,13 @@ function ShareStep({
   return (
     <div className="flex flex-col gap-3">
       <span className="text-center text-sm text-muted-foreground">{hint}</span>
-      <div className="flex aspect-square w-[304px] max-w-full items-center justify-center self-center rounded-xl border bg-white p-3">
-        {markup ? (
-          <div
-            role="img"
-            aria-label={t("pairing.device.qrAccessibility")}
-            className="size-full [&>svg]:size-full"
-            dangerouslySetInnerHTML={markup}
-          />
-        ) : (
-          <Spinner className="text-muted-foreground" />
-        )}
-      </div>
-      <div className="flex items-center gap-2">
-        <Input
-          readOnly
-          value={link}
-          aria-label={t("pairing.link.label")}
-          data-testid="pair-or-invite-link"
-        />
-        <Button variant="outline" size="sm" data-testid="pair-or-invite-copy" onClick={handleCopy}>
-          {copied ? <Check data-icon="inline-start" /> : <Copy data-icon="inline-start" />}
-          {copied ? t("pairing.device.copied") : t("pairing.device.copy")}
-        </Button>
-      </div>
+      <PairingQrTile state={qrState} />
+      <PairingLinkField
+        key={link}
+        url={link}
+        inputTestID="pair-or-invite-link"
+        copyTestID="pair-or-invite-copy"
+      />
       <span
         className="text-center text-sm text-muted-foreground"
         data-testid="pair-or-invite-expiry"

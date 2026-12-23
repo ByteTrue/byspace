@@ -110,9 +110,6 @@ function describeRequest(request: HostConfirmationRequest, t: TFunction): string
   if (request.kind === "keyChanged") {
     return t("pairing.hostConfirmation.keyChanged.description", { label: request.savedLabel });
   }
-  if (request.kind === "changedConnection") {
-    return t("pairing.hostConfirmation.descriptionChanged");
-  }
   return t("pairing.hostConfirmation.description");
 }
 

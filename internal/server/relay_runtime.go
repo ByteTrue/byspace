@@ -2,112 +2,289 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
-	"net"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
-// Relay lifecycle, ported from relay-runtime.ts.
+// Relay lifecycle.
 //
-// The relay is not a boot-time constant: the settings page can enable it, disable it, or point it
-// at a different endpoint, and the daemon must react without a restart. Starting it once from a
-// flag meant a user who enabled the relay in settings saw nothing happen, while
-// `daemon.config.reload` claimed the change was applied.
+// A daemon owns a list of Relay endpoints and attaches to every enabled one at the same time.
+// Each endpoint has its own supervisor so one unreachable relay never hides the health of another,
+// and applying config starts, stops or retargets only the endpoint that changed.
 
-// RelayConfig is the relay's runtime configuration.
-//
-// PublicEndpoint/PublicUseTLS are what clients are told to dial. They differ from the internal
-// pair when the daemon reaches the relay at a private address (a container, a tunnel) while the
-// app must use the public one, so anything handed to a client — the pairing offer — reads the
-// public pair.
-type RelayConfig struct {
-	Enabled        bool   `json:"enabled"`
-	Endpoint       string `json:"endpoint"`
-	UseTLS         bool   `json:"useTls"`
-	PublicEndpoint string `json:"publicEndpoint"`
-	PublicUseTLS   bool   `json:"publicUseTls"`
+type RelayEndpointStatus string
+
+const (
+	RelayStatusDisabled     RelayEndpointStatus = "disabled"
+	RelayStatusReconnecting RelayEndpointStatus = "reconnecting"
+	RelayStatusConnected    RelayEndpointStatus = "connected"
+	RelayStatusError        RelayEndpointStatus = "error"
+)
+
+const (
+	relayOverrideEndpointID    = "relay_override"
+	relayOverrideEndpointLabel = "Override relay"
+)
+
+// RelayEndpointState is one endpoint's configuration plus its live outbound state. The wire
+// keeps the flat internalAddress/internalUseTls pair that the app schema expects; diag and
+// runtime logic read the single optional dial target.
+type RelayEndpointState struct {
+	ID             string                 `json:"-"`
+	Label          string                 `json:"-"`
+	Address        string                 `json:"-"`
+	UseTLS         bool                   `json:"-"`
+	Internal       *store.RelayDialTarget `json:"-"`
+	Enabled        bool                   `json:"-"`
+	Status         RelayEndpointStatus    `json:"-"`
+	LastError      *string                `json:"-"`
+	ConnectedSince *string                `json:"-"`
 }
 
-// relayRuntime owns the relay connection's lifecycle.
+func (s RelayEndpointState) MarshalJSON() ([]byte, error) {
+	var internalAddress any
+	var internalUseTLS any
+	if s.Internal != nil {
+		internalAddress = s.Internal.Address
+		internalUseTLS = s.Internal.UseTLS
+	}
+	return json.Marshal(struct {
+		ID              string              `json:"id"`
+		Label           string              `json:"label"`
+		Address         string              `json:"address"`
+		UseTLS          bool                `json:"useTls"`
+		InternalAddress any                 `json:"internalAddress"`
+		InternalUseTLS  any                 `json:"internalUseTls"`
+		Enabled         bool                `json:"enabled"`
+		Status          RelayEndpointStatus `json:"status"`
+		LastError       *string             `json:"lastError"`
+		ConnectedSince  *string             `json:"connectedSince"`
+	}{
+		ID:              s.ID,
+		Label:           s.Label,
+		Address:         s.Address,
+		UseTLS:          s.UseTLS,
+		InternalAddress: internalAddress,
+		InternalUseTLS:  internalUseTLS,
+		Enabled:         s.Enabled,
+		Status:          s.Status,
+		LastError:       s.LastError,
+		ConnectedSince:  s.ConnectedSince,
+	})
+}
+
+type relayEndpointEntry struct {
+	config         store.RelayEndpoint
+	status         RelayEndpointStatus
+	lastError      *string
+	connectedSince *string
+	cancel         context.CancelFunc
+	running        bool
+	dialAddress    string
+	dialTLS        bool
+}
+
+func (e *relayEndpointEntry) state() RelayEndpointState {
+	return RelayEndpointState{
+		ID:             e.config.ID,
+		Label:          e.config.Label,
+		Address:        e.config.Address,
+		UseTLS:         e.config.UseTLS,
+		Internal:       cloneRelayDialTarget(e.config.Internal),
+		Enabled:        e.config.Enabled,
+		Status:         e.status,
+		LastError:      cloneRelayStringPtr(e.lastError),
+		ConnectedSince: cloneRelayStringPtr(e.connectedSince),
+	}
+}
+
+func cloneRelayDialTarget(target *store.RelayDialTarget) *store.RelayDialTarget {
+	if target == nil {
+		return nil
+	}
+	copied := *target
+	return &copied
+}
+
+func cloneRelayStringPtr(value *string) *string {
+	if value == nil {
+		return nil
+	}
+	copied := *value
+	return &copied
+}
+
+func stringPtr(value string) *string {
+	return &value
+}
+
+type relayConnectFunc func(ctx context.Context, endpoint store.RelayEndpoint, onConnected func()) error
+
+// relayRuntime owns every endpoint supervisor.
 type relayRuntime struct {
 	mu      sync.Mutex
-	config  RelayConfig
-	cancel  context.CancelFunc
+	entries map[string]*relayEndpointEntry
+	order   []string
 	stopped bool
-	// connectedEndpoint is the endpoint the last successful dial used. Config is what was asked
-	// for; this is what actually worked, and `daemon status` needs the second one — a `--relay`
-	// override or a dial that silently fell back would otherwise be reported as the configured
-	// address.
-	connectedEndpoint string
 	// Backoff policy and seams, set once at construction. Instance fields, not globals, so a test
 	// can drive one runtime's supervise loop without racing the goroutines other tests leave up.
-	stableAfter time.Duration
-	jitter      func(time.Duration) time.Duration
-	sleep       func(context.Context, time.Duration) bool
+	stableAfter         time.Duration
+	jitter              func(time.Duration) time.Duration
+	sleep               func(context.Context, time.Duration) bool
+	now                 func() time.Time
+	passwordWarningOnce sync.Once
 }
 
-func newRelayRuntime(cfg RelayConfig) *relayRuntime {
+func (r *relayRuntime) warnMissingPassword() {
+	r.passwordWarningOnce.Do(func() {
+		slog.Warn("relay stays off: this host has no daemon password set")
+	})
+}
+
+func newRelayRuntime() *relayRuntime {
 	return &relayRuntime{
-		config:      cfg,
+		entries:     make(map[string]*relayEndpointEntry),
 		stableAfter: relayStableAfter,
 		jitter:      relayJitter,
 		sleep:       relaySleep,
+		now:         time.Now,
 	}
 }
 
-// Config returns the current configuration.
-func (r *relayRuntime) Config() RelayConfig {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.config
-}
-
-// State is the live picture: what it is configured to dial, and what it last reached.
-func (r *relayRuntime) State() (RelayConfig, string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.config, r.connectedEndpoint
-}
-
-// markConnected records the endpoint a successful dial used.
-func (r *relayRuntime) markConnected(endpoint string) {
-	r.mu.Lock()
-	r.connectedEndpoint = endpoint
-	r.mu.Unlock()
-}
-
-// Apply starts, stops or restarts the relay so it matches cfg.
+// Apply reconciles the running supervisors with the desired endpoint list.
 //
-// A no-op when nothing relevant changed: reconnecting on every settings save would drop the
-// relay for phones that are connected through it.
-func (r *relayRuntime) Apply(parent context.Context, cfg RelayConfig, connect func(context.Context, string) error) {
+// Unchanged healthy endpoints keep their live connection; removed, disabled or retargeted ones
+// stop; new enabled ones start. Label-only changes update status metadata without reconnecting.
+func (r *relayRuntime) Apply(parent context.Context, endpoints []store.RelayEndpoint, connect relayConnectFunc) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	sameEndpoint := r.config.Endpoint == cfg.Endpoint && r.config.UseTLS == cfg.UseTLS
-	wasEnabled := r.config.Enabled && r.cancel != nil
-	r.config = cfg
-
-	if wasEnabled && cfg.Enabled && sameEndpoint {
-		return // nothing to do
-	}
-	if r.cancel != nil {
-		r.cancel()
-		r.cancel = nil
-	}
-	if !cfg.Enabled || strings.TrimSpace(cfg.Endpoint) == "" {
+	if r.stopped {
+		r.mu.Unlock()
 		return
 	}
+	previousEntries := r.entries
+	nextEntries := make(map[string]*relayEndpointEntry, len(endpoints))
+	nextOrder := make([]string, 0, len(endpoints))
+	type pendingStart struct {
+		ctx   context.Context
+		entry *relayEndpointEntry
+	}
+	starts := make([]pendingStart, 0, len(endpoints))
 
-	ctx, cancel := context.WithCancel(parent)
-	r.cancel = cancel
-	go r.supervise(ctx, cfg, connect)
+	for _, endpoint := range endpoints {
+		nextOrder = append(nextOrder, endpoint.ID)
+		dialAddress, dialTLS := endpoint.EffectiveRelayDial()
+		existing := previousEntries[endpoint.ID]
+		reusable := existing != nil &&
+			existing.running &&
+			existing.config.Enabled &&
+			endpoint.Enabled &&
+			existing.dialAddress == dialAddress &&
+			existing.dialTLS == dialTLS
+		if reusable {
+			existing.config = endpoint
+			nextEntries[endpoint.ID] = existing
+			continue
+		}
+		if existing != nil && existing.cancel != nil {
+			existing.cancel()
+		}
+		entry := &relayEndpointEntry{
+			config:      endpoint,
+			dialAddress: dialAddress,
+			dialTLS:     dialTLS,
+		}
+		if !endpoint.Enabled {
+			entry.status = RelayStatusDisabled
+			nextEntries[endpoint.ID] = entry
+			continue
+		}
+		entry.status = RelayStatusReconnecting
+		ctx, cancel := context.WithCancel(parent)
+		entry.cancel = cancel
+		entry.running = true
+		nextEntries[endpoint.ID] = entry
+		starts = append(starts, pendingStart{ctx: ctx, entry: entry})
+	}
+
+	for id, previous := range previousEntries {
+		if nextEntries[id] == previous {
+			continue
+		}
+		if previous.cancel != nil {
+			previous.cancel()
+		}
+	}
+	r.entries = nextEntries
+	r.order = nextOrder
+	r.mu.Unlock()
+
+	for _, start := range starts {
+		go r.supervise(start.ctx, start.entry, connect)
+	}
+}
+
+// State returns the configured endpoints in order with their live state.
+func (r *relayRuntime) State() []RelayEndpointState {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	states := make([]RelayEndpointState, 0, len(r.order))
+	for _, id := range r.order {
+		entry := r.entries[id]
+		if entry == nil {
+			continue
+		}
+		states = append(states, entry.state())
+	}
+	return states
+}
+
+func (r *relayRuntime) isCurrentLocked(entry *relayEndpointEntry) bool {
+	return r.entries[entry.config.ID] == entry
+}
+
+func (r *relayRuntime) markAttempting(entry *relayEndpointEntry) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.isCurrentLocked(entry) {
+		return
+	}
+	entry.status = RelayStatusReconnecting
+	entry.connectedSince = nil
+}
+
+func (r *relayRuntime) markConnected(entry *relayEndpointEntry) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.isCurrentLocked(entry) {
+		return
+	}
+	entry.status = RelayStatusConnected
+	entry.lastError = nil
+	entry.connectedSince = stringPtr(r.now().UTC().Format(time.RFC3339Nano))
+}
+
+func (r *relayRuntime) markDisconnected(entry *relayEndpointEntry, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.isCurrentLocked(entry) {
+		return
+	}
+	entry.connectedSince = nil
+	if err != nil {
+		entry.status = RelayStatusError
+		entry.lastError = stringPtr(err.Error())
+		return
+	}
+	entry.status = RelayStatusReconnecting
+	entry.lastError = nil
 }
 
 // relayStableAfter is how long a connection must live before a later drop is treated as a fresh
@@ -133,33 +310,38 @@ func relaySleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// supervise keeps the relay connected, with linear backoff to 30s.
-//
-// Ported from relay-transport.ts. A fixed short retry hammers a relay that is down for a while
-// and gives no signal that the outage is long.
-//
-// The first failure and every change of error is logged. Without that, a wrong endpoint, a
-// rejected handshake or a revoked relay looked exactly like a daemon that had simply not tried:
-// the settings page claimed the relay was on, phones timed out, and nothing in the log said why.
-func (r *relayRuntime) supervise(ctx context.Context, cfg RelayConfig, connect func(context.Context, string) error) {
+// supervise keeps one endpoint connected, with linear backoff to 30s. A fixed short retry hammers
+// a relay that is down for a while and gives no signal that the outage is long.
+func (r *relayRuntime) supervise(ctx context.Context, entry *relayEndpointEntry, connect relayConnectFunc) {
 	attempt := 0
-	var lastErr string
+	lastErr := ""
 	for ctx.Err() == nil {
-		start := time.Now()
-		err := connect(ctx, cfg.Endpoint)
+		r.markAttempting(entry)
+		r.mu.Lock()
+		if !r.isCurrentLocked(entry) {
+			r.mu.Unlock()
+			return
+		}
+		config := entry.config
+		r.mu.Unlock()
+		start := r.now()
+		err := connect(ctx, config, func() {
+			if ctx.Err() == nil {
+				r.markConnected(entry)
+			}
+		})
 		if ctx.Err() != nil {
 			return
 		}
-		// connect blocks for the life of the connection, so a long-lived one that just dropped is
-		// a fresh fault, not the tail of an outage. Reset before counting this drop so the next
-		// retry uses the 1s base instead of the 30s cap a long-running daemon would have built up.
-		if time.Since(start) >= r.stableAfter {
+		if r.now().Sub(start) >= r.stableAfter {
 			attempt = 0
 		}
 		attempt++
+		r.markDisconnected(entry, err)
 		if err != nil {
 			if message := err.Error(); message != lastErr {
-				fmt.Fprintf(os.Stderr, "relay: %s unreachable (attempt %d): %v\n", cfg.Endpoint, attempt, err)
+				fmt.Fprintf(os.Stderr, "relay %s (%s) unreachable (attempt %d): %v\n",
+					config.Label, entry.dialAddress, attempt, err)
 				lastErr = message
 			}
 		} else {
@@ -175,145 +357,29 @@ func (r *relayRuntime) supervise(ctx context.Context, cfg RelayConfig, connect f
 	}
 }
 
-// Stop tears the relay down.
+// Stop tears every relay supervisor down.
 func (r *relayRuntime) Stop() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.stopped = true
-	if r.cancel != nil {
-		r.cancel()
-		r.cancel = nil
+	for _, entry := range r.entries {
+		if entry.cancel != nil {
+			entry.cancel()
+			entry.cancel = nil
+		}
+		entry.running = false
 	}
 }
 
-// hostedRelayEndpoint is the relay a daemon reaches when its config says only `enabled`.
+// ResolveRelayEndpoints reads the endpoint list from a loaded daemon config.
 //
-// Matches `DEFAULT_RELAY_ENDPOINT` in web/src/protocol/daemon-endpoints.ts and the fallback
-// in the node daemon's resolveRelayConfig. Without it, `"relay": {"enabled": true}` — the shape
-// every existing home has, since the endpoint is optional — left Endpoint empty and the daemon
-// never dialled: relay looked on, and remote access was silently dead.
-const hostedRelayEndpoint = "app.byspace.cc.cd:443"
-
-// ResolveRelayConfig reads the relay settings from a loaded daemon config.
-//
-// Exported because the CLI has to report where the daemon actually connects; reading the file by
-// hand got the fallback and the public/internal split wrong.
-func ResolveRelayConfig(cfg map[string]any) RelayConfig {
-	return relayConfigFromStore(cfg)
+// Exported because the CLI has to report where the daemon actually connects:
+// reading the file by hand could disagree with the daemon's normalization.
+func ResolveRelayEndpoints(cfg map[string]any) ([]store.RelayEndpoint, error) {
+	return store.RelayEndpointsFromConfig(cfg)
 }
 
-// relayConfigFromStore reads the relay settings from the daemon config.
-//
-// LoadDaemonConfig already unwraps the `daemon` object, so the relay block sits at the top
-// level here. Reading it as cfg["daemon"]["relay"] silently returned the zero value, which is
-// why enabling the relay in settings never connected it.
-func relayConfigFromStore(cfg map[string]any) RelayConfig {
-	out := RelayConfig{}
-	if cfg == nil {
-		return out
-	}
-	relay, ok := cfg["relay"].(map[string]any)
-	if !ok {
-		if daemon, nested := cfg["daemon"].(map[string]any); nested {
-			relay, ok = daemon["relay"].(map[string]any)
-		}
-		if !ok {
-			return out
-		}
-	}
-	if enabled, ok := relay["enabled"].(bool); ok {
-		out.Enabled = enabled
-	}
-	if endpoint, ok := relay["endpoint"].(string); ok {
-		out.Endpoint = strings.TrimSpace(endpoint)
-	}
-	useTLSSet := false
-	if useTLS, ok := relay["useTls"].(bool); ok {
-		out.UseTLS = useTLS
-		useTLSSet = true
-	}
-	if endpoint, ok := relay["publicEndpoint"].(string); ok {
-		out.PublicEndpoint = strings.TrimSpace(endpoint)
-	}
-	publicUseTLSSet := false
-	if useTLS, ok := relay["publicUseTls"].(bool); ok {
-		out.PublicUseTLS = useTLS
-		publicUseTLSSet = true
-	}
-	// An endpoint with no `useTls` beside it still says how to reach it: the hosted relays answer
-	// on 443, and an operator who writes one without thinking about TLS means TLS. Leaving the
-	// zero value produced `ws://<host>:80/ws`, which never connects, and pairing offers carrying
-	// `:80`/`useTls:false` that the client then tried to open over plaintext.
-	if !useTLSSet {
-		out.UseTLS = relayEndpointImpliesTLS(out.Endpoint)
-	}
-	if !publicUseTLSSet {
-		// The public endpoint defaults to the internal one, so an absent public TLS flag follows
-		// whatever the internal one resolved to rather than re-deriving from an empty host.
-		if out.PublicEndpoint == "" {
-			out.PublicUseTLS = out.UseTLS
-		} else {
-			out.PublicUseTLS = relayEndpointImpliesTLS(out.PublicEndpoint)
-		}
-	}
-	// Enabled with no endpoint means the hosted relay, matching the node daemon's
-	// `?? input.hostedRelayEndpoint`. A home whose config only says `enabled: true` is the common
-	// case: the endpoint is optional there, and every home predating this field has nothing.
-	if out.Enabled {
-		if out.Endpoint == "" {
-			out.Endpoint = hostedRelayEndpoint
-			out.UseTLS = true
-		}
-		if out.PublicEndpoint == "" {
-			out.PublicEndpoint = out.Endpoint
-			out.PublicUseTLS = out.UseTLS
-		}
-	}
-	return out
-}
-
-// relayEndpointImpliesTLS reports whether an endpoint only makes sense over TLS.
-func relayEndpointImpliesTLS(endpoint string) bool {
-	ep := strings.TrimSpace(endpoint)
-	if ep == "" {
-		return false
-	}
-	if strings.HasPrefix(ep, "wss://") || strings.HasPrefix(ep, "https://") {
-		return true
-	}
-	if strings.HasPrefix(ep, "ws://") || strings.HasPrefix(ep, "http://") {
-		return false
-	}
-	if _, port, err := net.SplitHostPort(ep); err == nil {
-		return port == "443"
-	}
-	// A bare host is dialled at the scheme default, and every hosted relay is a bare host on 443.
-	return true
-}
-
-// ClientRelayEndpoint is the endpoint a client should dial, preferring the public one.
-func (c RelayConfig) ClientRelayEndpoint() string {
-	if c.PublicEndpoint != "" {
-		return c.PublicEndpoint
-	}
-	return c.Endpoint
-}
-
-// ClientRelayUseTLS mirrors ClientRelayEndpoint for the scheme flag.
-func (c RelayConfig) ClientRelayUseTLS() bool {
-	if c.PublicEndpoint != "" {
-		return c.PublicUseTLS
-	}
-	return c.UseTLS
-}
-
-// relayWebSocketURL turns a relay endpoint into a dialable WebSocket URL.
-//
-// The stored endpoint is host:port (`relay.byspace.cc.cd:443`), the same shape the pairing offer
-// carries and the client parses; it is not a URL. Passing it to url.Parse either failed outright
-// (`127.0.0.1:6778`: "first path segment in URL cannot contain colon") or parsed as a scheme
-// (`relay.byspace.cc.cd:443`), so the daemon never connected to any relay configured this way.
-// A `--relay ws://…` override is already a URL and is kept as one.
+// relayWebSocketURL turns a stored relay address into a dialable WebSocket URL.
 func relayWebSocketURL(endpoint string, useTLS bool) string {
 	ep := strings.TrimSpace(endpoint)
 	if strings.HasPrefix(ep, "ws://") || strings.HasPrefix(ep, "wss://") {
@@ -323,88 +389,112 @@ func relayWebSocketURL(endpoint string, useTLS bool) string {
 	if useTLS {
 		scheme = "wss"
 	}
-	// A bare host without a port is left to the scheme's default port.
 	return scheme + "://" + ep + "/ws"
 }
 
-// ApplyRelayConfig reconciles the relay connection with the stored config.
+func (s *Server) relayOverrideValue() string {
+	s.mu.Lock()
+	override := strings.TrimSpace(s.relayOverride)
+	s.mu.Unlock()
+	if override != "" {
+		return override
+	}
+	return strings.TrimSpace(os.Getenv("BYSPACE_RELAY_ENDPOINT"))
+}
+
+// effectiveRelayEndpoints returns the endpoint set the daemon should run right now.
 //
-// Called at boot and after every config write, so enabling the relay in settings connects it and
-// pointing it somewhere else reconnects there.
+// A startup --relay/BYSPACE_RELAY_ENDPOINT override replaces the whole persisted set for this
+// launch; the persisted config is never rewritten by an override. Invalid persisted or override
+// addresses are returned as errors instead of falling back to a different endpoint.
+func (s *Server) effectiveRelayEndpoints() ([]store.RelayEndpoint, error) {
+	override := s.relayOverrideValue()
+	if override == "" {
+		return store.RelayEndpointsFromConfig(s.store.LoadDaemonConfig())
+	}
+	s.mu.Lock()
+	useTLS := s.relayUseTLS
+	s.mu.Unlock()
+	if envTLS := strings.TrimSpace(os.Getenv("BYSPACE_RELAY_USE_TLS")); envTLS == "true" || envTLS == "1" {
+		useTLS = true
+	}
+	useTLS = useTLS || store.RelayAddressImpliesTLS(override)
+	address, resolvedTLS, err := store.NormalizeRelayAddress(override, &useTLS)
+	if err != nil {
+		return nil, fmt.Errorf("invalid relay override %q: %w", override, err)
+	}
+	return []store.RelayEndpoint{{
+		ID:      relayOverrideEndpointID,
+		Label:   relayOverrideEndpointLabel,
+		Address: address,
+		UseTLS:  resolvedTLS,
+		Enabled: true,
+	}}, nil
+}
+
+// ApplyRelayConfig reconciles outbound relay connections with the stored config.
+//
+// Called at boot and after every config write, so enabling, disabling, editing or removing a
+// relay endpoint updates connections live without restarting the daemon.
 func (s *Server) ApplyRelayConfig(ctx context.Context) {
 	if s.relay == nil {
 		return
 	}
-	cfg := relayConfigFromStore(s.store.LoadDaemonConfig())
-	s.mu.Lock()
-	override := s.relayOverride
-	s.mu.Unlock()
-	if override != "" {
-		// The flag is the whole configuration for this run: an operator who launches the daemon
-		// with `--relay` means that endpoint, and `--relay-use-tls` says how to reach it. Without
-		// reading the flag here it was parsed, stored, and never consulted, so `--relay-use-tls`
-		// did nothing and the connection was dialled over plaintext.
-		cfg.Enabled = true
-		cfg.Endpoint = override
-		cfg.UseTLS = s.relayUseTLS || relayEndpointImpliesTLS(override)
+	endpoints, err := s.effectiveRelayEndpoints()
+	if err != nil {
+		slog.Error("relay configuration rejected", "error", err)
+		return
 	}
-	if cfg.Enabled && s.daemonPasswordHash() == "" {
-		// Dialling anyway would open sockets this daemon then refuses at the first frame, which
-		// looks like a broken relay instead of a missing password. Say it once, clearly.
-		slog.Warn("relay stays off: this host has no daemon password set",
-			"endpoint", cfg.Endpoint)
-		cfg.Enabled = false
+	if store.HasEnabledRelayEndpoint(endpoints) && s.daemonPasswordHash() == "" {
+		// Dialling anyway opens sockets this daemon then refuses at the first frame. Keep them off
+		// and say so once, clearly.
+		s.relay.warnMissingPassword()
+		blocked := make([]store.RelayEndpoint, len(endpoints))
+		for i, endpoint := range endpoints {
+			endpoint.Enabled = false
+			blocked[i] = endpoint
+		}
+		endpoints = blocked
 	}
-	s.relay.Apply(ctx, cfg, func(ctx context.Context, endpoint string) error {
-		return s.ConnectRelay(ctx, relayWebSocketURL(endpoint, cfg.UseTLS))
+	parent := s.bgCtx
+	if parent == nil {
+		parent = ctx
+	}
+	s.relay.Apply(parent, endpoints, func(ctx context.Context, endpoint store.RelayEndpoint, onConnected func()) error {
+		address, useTLS := endpoint.EffectiveRelayDial()
+		return s.connectRelay(ctx, relayWebSocketURL(address, useTLS), onConnected)
 	})
 }
 
-// SetRelayOverride pins the relay endpoint from a CLI flag.
-//
-// The flag wins over the stored config: an operator who launches the daemon with `--relay` means
-// it, and a stale config must not silently redirect the connection.
-func (s *Server) SetRelayOverride(endpoint string) {
-	s.mu.Lock()
-	s.relayOverride = strings.TrimSpace(endpoint)
-	s.mu.Unlock()
-}
-
-// relayEndpointFromURL turns a dial URL back into the host:port an offer carries.
-func relayEndpointFromURL(u *url.URL) string {
-	if u == nil {
-		return ""
-	}
-	return u.Host
-}
-
-// relayRuntimeState is the live relay picture `/health` reports and `daemon status` prints.
-//
-// It answers "where is this daemon connected", which is not the same question as "what does
-// config.json say": a `--relay` override, or a dial that never succeeded, makes the two disagree.
-func (s *Server) relayRuntimeState() map[string]any {
+// relayRuntimeEndpointStates is the daemon status RPC's endpoint list.
+func (s *Server) relayRuntimeEndpointStates() []RelayEndpointState {
 	if s.relay == nil {
-		return map[string]any{"enabled": false}
+		return []RelayEndpointState{}
 	}
-	cfg, connected := s.relay.State()
-	state := map[string]any{
-		"enabled":  cfg.Enabled,
-		"useTls":   cfg.UseTLS,
-		"endpoint": cfg.Endpoint,
-	}
-	if connected != "" {
-		state["connected"] = relayEndpointFromURL2(connected)
-	}
-	return state
+	return s.relay.State()
 }
 
-// relayEndpointFromURL2 normalizes whatever markConnected received to host:port.
-func relayEndpointFromURL2(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if strings.HasPrefix(trimmed, "ws://") || strings.HasPrefix(trimmed, "wss://") {
-		if u, err := url.Parse(trimmed); err == nil {
-			return u.Host
+type RelayRuntimeState struct {
+	Enabled   bool                 `json:"enabled"`
+	Connected bool                 `json:"connected"`
+	Endpoints []RelayEndpointState `json:"endpoints"`
+}
+
+// relayRuntimeState is the live relay picture /health reports and `daemon status` prints.
+func (s *Server) relayRuntimeState() RelayRuntimeState {
+	if s.relay == nil {
+		return RelayRuntimeState{Endpoints: []RelayEndpointState{}}
+	}
+	states := s.relay.State()
+	enabled := false
+	connected := false
+	for _, state := range states {
+		if state.Enabled {
+			enabled = true
+		}
+		if state.Status == RelayStatusConnected {
+			connected = true
 		}
 	}
-	return trimmed
+	return RelayRuntimeState{Enabled: enabled, Connected: connected, Endpoints: states}
 }

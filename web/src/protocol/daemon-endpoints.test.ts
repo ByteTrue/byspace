@@ -5,7 +5,6 @@ import {
   buildRelayWebSocketUrl,
   CURRENT_RELAY_PROTOCOL_VERSION,
   extractHostPortFromWebSocketUrl,
-  normalizeRelayEndpointHostPort,
   parseConnectionUri,
   parseRelayConnectionUri,
   serializeConnectionUri,
@@ -169,36 +168,20 @@ describe("relay websocket URLs", () => {
   });
 });
 
-describe("normalizeRelayEndpointHostPort", () => {
-  test("fills the TLS default port for a bare host", () => {
-    expect(normalizeRelayEndpointHostPort("app-beta.byspace.cc.cd", true)).toBe(
-      "app-beta.byspace.cc.cd:443",
-    );
-  });
-
-  test("fills the plain default port when TLS is off", () => {
-    expect(normalizeRelayEndpointHostPort("relay.example.com", false)).toBe("relay.example.com:80");
-  });
-
-  test("assumes TLS when the flag is absent", () => {
-    expect(normalizeRelayEndpointHostPort("relay.example.com")).toBe("relay.example.com:443");
-  });
-
-  test("leaves an endpoint that already carries a port alone", () => {
-    expect(normalizeRelayEndpointHostPort("127.0.0.1:6778", true)).toBe("127.0.0.1:6778");
-  });
-
-  test("brackets a bare IPv6 host", () => {
-    expect(normalizeRelayEndpointHostPort("[::1]", true)).toBe("[::1]:443");
-  });
-
-  test("rejects an empty endpoint", () => {
-    expect(() => normalizeRelayEndpointHostPort("  ", true)).toThrow("Host is required");
-  });
-});
-
 describe("relay connection URI v3 route and security", () => {
   const routeId = "rt-2nrmx77olntinarpfhkhs7win5pheswrd3tjcup6foc3uqkiz4dq";
+
+  test("round-trips a relay endpoint label through relay://", () => {
+    const offer = {
+      v: 2 as const,
+      serverId: "srv_host",
+      daemonPublicKeyB64: "pk_test",
+      relay: { endpoint: "relay.example.com:443", useTls: true },
+      label: "Home VPS",
+    };
+    const uri = serializeRelayConnectionUri({ offer });
+    expect(parseRelayConnectionUri(uri).offer).toEqual(offer);
+  });
 
   test("round-trips route and protected security through relay://", () => {
     const uri = `relay://relay.example.com:443/srv_host?key=pk_test&route=${routeId}&ssl=true&security=protected`;

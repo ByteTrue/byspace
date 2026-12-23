@@ -50,7 +50,6 @@ export async function startPackagedWebDaemon(input: {
     daemonConfig: { update: { autoCheck: false, idleAutoRestart: false } },
     environment: {
       BYSPACE_RELAY_ENDPOINT: "",
-      BYSPACE_RELAY_PUBLIC_ENDPOINT: "",
       BYSPACE_HEADLESS_TRAY: "1",
       BYSPACE_NO_INSTALL: "1",
       BYSPACE_E2E: "1",

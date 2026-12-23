@@ -123,7 +123,10 @@ func TestDevelopmentModeDisablesMachineLifecycleAutomation(t *testing.T) {
 	if len(applied) != 1 || applied[0] {
 		t.Fatalf("development mode applied start-at-login %v, want once with false", applied)
 	}
-	config := srv.loadDaemonConfigView()
+	config, err := srv.loadDaemonConfigView()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if config["startAtLogin"] != false {
 		t.Fatalf("development config startAtLogin = %v, want false", config["startAtLogin"])
 	}

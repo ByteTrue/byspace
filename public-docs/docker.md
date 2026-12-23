@@ -28,9 +28,16 @@ on your machine from [GitHub Releases](https://github.com/ByteTrue/byspace/relea
 ## Optional: self-hosted relay
 
 The relay is in the same container — `wss://your-host/ws` — so there is no
-separate profile. The daemon normally uses the hosted relay at
-`app.byspace.cc.cd:443`; point it at your own relay instead when pairing
-(`byspace onboard --relay-endpoint your-host:443`).
+separate profile. Add it to the daemon's Relay endpoints under **Settings → your
+host → Relay**, or with `byspace onboard --relay-endpoint your-host:443`. It
+joins the pre-populated official endpoint at `app.byspace.cc.cd:443`; the daemon
+attaches to every enabled endpoint at once, and you can enable, disable, or
+remove either one.
+
+The web UI origin and the Relay endpoints are independent. Set the Web base URL
+to this container's URL so Pairing links open it, or leave the hosted default;
+pasting a Pairing link into the hosted web app still works because the Relay
+endpoint is embedded in the link.
 
 ## Version pinning
 
@@ -55,11 +62,11 @@ passwords on direct connections travel in cleartext. See
 
 ## What is where
 
-| Piece  | Runs where                             | Notes                                                                             |
-| ------ | -------------------------------------- | --------------------------------------------------------------------------------- |
-| Web UI | container `byspace`, port `:8080`      | static build, no daemon inside                                                    |
-| Daemon | your machine (`byspace` binary)        | `byspace onboard --web-origin https://your-host` points pairing links at your web |
-| Relay  | same container, or `app.byspace.cc.cd` | E2EE relay, untrusted by design                                                   |
+| Piece  | Runs where                             | Notes                                                                                     |
+| ------ | -------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Web UI | container `byspace`, port `:8080`      | static build, no daemon inside                                                            |
+| Daemon | your machine (`byspace` binary)        | `byspace onboard --web-origin https://your-host` sets the Web base URL Pairing links open |
+| Relay  | same container, or `app.byspace.cc.cd` | add `wss://your-host/ws` as a Relay endpoint; all enabled endpoints attach at once        |
 
 ## Running the daemon in a container
 

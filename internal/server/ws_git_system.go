@@ -1603,11 +1603,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		if hasLANPatch {
 			listen, listenErr := s.daemonListenForLAN(*lanAccess)
 			if listenErr != nil {
-				_ = s.sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
-					"requestId": req.RequestID,
-					"config":    s.loadDaemonConfigView(),
-					"error":     listenErr.Error(),
-				})
+				s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, listenErr.Error())
 				return
 			}
 			req.Config["listen"] = listen
@@ -1621,34 +1617,30 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			resultingListen = strings.TrimSpace(rawListen)
 		}
 		if lanOpen(mainListenValue(s.listenIntent(resultingListen))) && s.daemonPasswordHash() == "" {
-			_ = s.sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
-				"requestId": req.RequestID,
-				"config":    s.loadDaemonConfigView(),
-				"error":     "set a password before allowing LAN access",
-			})
+			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, "set a password before allowing LAN access")
 			return
 		}
-		effectiveRelay := relayConfigFromStore(s.store.LoadDaemonConfig())
-		if rawRelay, ok := req.Config["relay"].(map[string]any); ok {
-			if enabled, has := rawRelay["enabled"].(bool); has {
-				effectiveRelay.Enabled = enabled
-			}
+		persistedEndpoints, persistedErr := store.RelayEndpointsFromConfig(s.store.LoadDaemonConfig())
+		if persistedErr != nil {
+			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, persistedErr.Error())
+			return
 		}
-		if effectiveRelay.Enabled && s.daemonPasswordHash() == "" {
-			_ = s.sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
-				"requestId": req.RequestID,
-				"config":    s.loadDaemonConfigView(),
-				"error":     "set a password before enabling the relay",
-			})
+		anyRelayEnabled := store.HasEnabledRelayEndpoint(persistedEndpoints)
+		if rawEndpoints, touched := req.Config["relayEndpoints"]; touched {
+			endpoints, parseErr := store.ParseRelayEndpoints(rawEndpoints)
+			if parseErr != nil {
+				s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, parseErr.Error())
+				return
+			}
+			anyRelayEnabled = store.HasEnabledRelayEndpoint(endpoints)
+		}
+		if anyRelayEnabled && s.daemonPasswordHash() == "" {
+			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, "set a password before enabling the relay")
 			return
 		}
 		if validationErr := store.ValidateEffectiveDaemonConfig(s.store.LoadDaemonConfig(), req.Config, providers.ServedProviderIDs()); validationErr != nil {
 			fmt.Fprintf(os.Stderr, "daemon config rejected: %v\n", validationErr)
-			_ = s.sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
-				"requestId": req.RequestID,
-				"config":    s.loadDaemonConfigView(),
-				"error":     validationErr.Error(),
-			})
+			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, validationErr.Error())
 			return
 		}
 		// The machine follows the configuration: a start-at-login preference this patch carries is
@@ -1659,11 +1651,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			// that is not a boolean; a null is not a statement, so the resolved view answers it.
 			if enabled, isBool := raw.(bool); isBool {
 				if err := s.applyStartAtLogin(enabled); err != nil {
-					_ = s.sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
-						"requestId": req.RequestID,
-						"config":    s.loadDaemonConfigView(),
-						"error":     fmt.Sprintf("start at login: %v", err),
-					})
+					s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, fmt.Sprintf("start at login: %v", err))
 					return
 				}
 			}
@@ -1674,7 +1662,14 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		s.store.SaveDaemonConfig(req.Config)
 		// Re-read instead of trusting the merge: the view has to carry the port this daemon
 		// actually bound, and the saved password shows up as `passwordSet` only on a fresh load.
-		updated := s.loadDaemonConfigView()
+		updated, updatedErr := s.loadDaemonConfigView()
+		if updatedErr != nil {
+			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+				"requestId": req.RequestID, "requestType": "set_daemon_config_request",
+				"error": updatedErr.Error(), "code": "daemon_config_invalid",
+			})
+			return
+		}
 		s.applyTerminalAgentHookChange(previousConfig, updated)
 		s.ApplyRelayConfig(ctx)
 		if s.chief != nil {
@@ -2140,9 +2135,40 @@ func promptPreview(text string) string {
 	return string(runes[:promptPreviewMaxLen-1]) + "…"
 }
 
-func (s *Server) loadDaemonConfigView() map[string]any {
+func (s *Server) loadDaemonConfigView() (map[string]any, error) {
 	cfg := withLifecycleSettingsView(s.store.LoadDaemonConfig())
-	return withDaemonNetworkView(cfg, s.listenIntent(s.store.PersistedListenAddr()))
+	cfg = withDaemonNetworkView(cfg, s.listenIntent(s.store.PersistedListenAddr()))
+	return withDaemonRelayConfigView(cfg)
+}
+
+// sendSetDaemonConfigFailure answers a rejected config write with the unchanged view. If that
+// view itself cannot be loaded, the write fails explicitly instead of masking the broken config
+// as an empty one.
+func (s *Server) sendSetDaemonConfigFailure(ctx context.Context, sink frameSink, requestID, message string) {
+	view, err := s.loadDaemonConfigView()
+	if err != nil {
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId": requestID, "requestType": "set_daemon_config_request",
+			"error": fmt.Sprintf("%s (settings could not be loaded: %v)", message, err),
+			"code":  "daemon_config_invalid",
+		})
+		return
+	}
+	_ = s.sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
+		"requestId": requestID,
+		"config":    view,
+		"error":     message,
+	})
+}
+
+func withDaemonRelayConfigView(cfg map[string]any) (map[string]any, error) {
+	endpoints, err := store.RelayEndpointsFromConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	cfg["relayEndpoints"] = store.RelayEndpointsToAny(endpoints)
+	cfg["app"] = map[string]any{"baseUrl": storedAppBaseURL(cfg)}
+	return cfg, nil
 }
 
 // withDaemonNetworkView puts the network block into the shape the wire schema requires.

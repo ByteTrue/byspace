@@ -27,6 +27,16 @@ test("verification gate includes every static, guard, targeted and pairing E2E s
   ]) {
     assert.ok(names.has(required), `missing verification step: ${required}`);
   }
+  const webBuildIndex = steps.findIndex((step) => step.name === "Web build");
+  const daemonBinaryIndex = steps.findIndex((step) => step.name === "Daemon binary");
+  assert.ok(webBuildIndex >= 0, "missing Web build step");
+  assert.ok(daemonBinaryIndex >= 0, "missing Daemon binary step");
+  assert.ok(
+    webBuildIndex < daemonBinaryIndex,
+    "Web build must embed the daemon web UI before the daemon binary is compiled",
+  );
+  assert.deepEqual(steps[webBuildIndex].args, ["run", "build:daemon-web-ui"]);
+
   const e2e = steps.find((step) => step.name === "Pairing E2E specs");
   assert.ok(e2e);
   for (const spec of [

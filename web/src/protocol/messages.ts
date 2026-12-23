@@ -540,15 +540,41 @@ const AgentProfileListResponseMessageSchema = z.object({
   }),
 });
 
-// Endpoint/useTls are optional; set by `byspace onboard --relay-endpoint` to point
-// the daemon at a self-hosted relay. Absent means the default hosted relay.
-const MutableRelayConfigSchema = z
-  .object({
-    enabled: z.boolean(),
-    endpoint: z.string().min(1).optional(),
-    useTls: z.boolean().optional(),
-  })
-  .passthrough();
+export const RELAY_ENDPOINT_STATUSES = ["disabled", "reconnecting", "connected", "error"] as const;
+export const RelayEndpointStatusSchema = z.enum(RELAY_ENDPOINT_STATUSES);
+export type RelayEndpointStatus = z.infer<typeof RelayEndpointStatusSchema>;
+
+/**
+ * One daemon-wide Relay server the daemon attaches to. Address is the client-facing address
+ * pairing links use; internalAddress is the optional address the daemon itself dials.
+ */
+export const RelayEndpointSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  address: z.string().min(1),
+  useTls: z.boolean(),
+  internalAddress: z.string().nullable(),
+  internalUseTls: z.boolean().nullable(),
+  enabled: z.boolean(),
+});
+export type RelayEndpoint = z.infer<typeof RelayEndpointSchema>;
+
+/** One endpoint's configuration plus its live outbound state. */
+export const RelayEndpointStateSchema = RelayEndpointSchema.extend({
+  status: RelayEndpointStatusSchema,
+  lastError: z.string().nullable(),
+  connectedSince: z.string().nullable(),
+});
+export type RelayEndpointState = z.infer<typeof RelayEndpointStateSchema>;
+
+export const DaemonPairingOfferSchema = z.object({
+  endpointId: z.string().min(1),
+  label: z.string(),
+  address: z.string().min(1),
+  useTls: z.boolean(),
+  url: z.string().min(1),
+});
+export type DaemonPairingOffer = z.infer<typeof DaemonPairingOfferSchema>;
 
 export const AgentSkillSelectionSchema = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("all") }).strict(),
@@ -598,7 +624,7 @@ export const DaemonUpdatePreferencesSchema = z.object({
 
 export const MutableDaemonConfigSchema = z
   .object({
-    relay: MutableRelayConfigSchema.optional(),
+    relayEndpoints: z.array(RelayEndpointSchema),
     hostnames: z.union([z.literal(true), z.array(z.string())]).optional(),
     cors: z
       .object({
@@ -661,7 +687,7 @@ export const MutableDaemonConfigSchema = z
 
 export const MutableDaemonConfigPatchSchema = z
   .object({
-    relay: MutableRelayConfigSchema.partial().optional(),
+    relayEndpoints: z.array(RelayEndpointSchema).optional(),
     providers: z
       .record(z.string(), MutableDaemonProviderConfigSchema.partial().passthrough())
       .optional(),
@@ -681,8 +707,8 @@ export const MutableDaemonConfigPatchSchema = z
       })
       .passthrough()
       .optional(),
-    // Set by `byspace onboard --web-origin`: pairing links point at a self-hosted
-    // web app and its origin is allowlisted for WebSocket upgrades.
+    // Canonical Web base URL that Pairing links open. `byspace onboard --web-origin`
+    // writes it and allowlists the origin for WebSocket upgrades.
     app: z.object({ baseUrl: z.string().optional() }).passthrough().optional(),
     // The daemon's own lifecycle settings. A patch carries only what the user touched, so the
     // preferences inside `update` stay partial.
@@ -5372,16 +5398,7 @@ export const DaemonGetStatusResponseSchema = z.object({
       listen: z.string().nullable(),
       tailscale: TailscaleStatusSchema.optional(),
       extraListeners: z.array(ExtraListenerStatusSchema).optional(),
-      relay: z
-        .object({
-          enabled: z.boolean(),
-          endpoint: z.string(),
-          publicEndpoint: z.string(),
-          useTls: z.boolean(),
-          publicUseTls: z.boolean(),
-        })
-        .nullable()
-        .optional(),
+      relayEndpoints: z.array(RelayEndpointStateSchema),
       providers: z.array(
         z.object({
           provider: z.string(),
@@ -5453,9 +5470,7 @@ export const DaemonGetPairingOfferResponseSchema = z.object({
   payload: z
     .object({
       requestId: z.string(),
-      url: z.string(),
-      qr: z.string().nullable().optional(),
-      relayEnabled: z.boolean(),
+      offers: z.array(DaemonPairingOfferSchema),
     })
     .passthrough(),
 });

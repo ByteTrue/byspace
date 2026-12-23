@@ -36,6 +36,8 @@ The page is served from the same origin as the daemon's API and WebSocket. When 
 
 The same HTTP server keeps serving the API (`/api/*`) and the WebSocket upgrade. Only the static files are new. To point the served UI at a _different_ daemon, add that daemon as a host from the UI as usual.
 
+A static web app on any origin, hosted or self-hosted, can also pair by pasting a Pairing link. The link embeds the Relay endpoint it belongs to, so the page origin does not choose the relay.
+
 ## Topologies
 
 Three common ways to run it, in order of exposure:
@@ -164,7 +166,7 @@ Only use `trustedProxies: true` when your final trusted proxy overwrites client-
 
 If you serve the UI over HTTPS but the app tries to connect over `ws://` (and the browser blocks it as mixed content), your proxy isn't forwarding `X-Forwarded-Proto` or the daemon doesn't trust the proxy address. Fix whichever applies.
 
-For the remote/relay path (driving a daemon through the BySpace relay rather than a reverse proxy), the relay has its own public-vs-internal TLS settings; see [Security](/docs/security).
+For the remote/relay path (driving a daemon through the BySpace relay rather than a reverse proxy), configure Relay endpoints and the Web base URL under **Settings → your host → Relay**. Each Relay endpoint has a client-facing address and TLS setting for Pairing links, plus an optional internal address and TLS setting the daemon dials instead; the Web base URL is independent and sets where Pairing links open. See [Configuration](/docs/configuration#relay-endpoints) and [Security](/docs/security).
 
 ## Tunnels
 

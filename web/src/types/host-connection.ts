@@ -1,8 +1,8 @@
 import {
   normalizeHostPort,
   normalizeLoopbackToLocalhost,
-  normalizeRelayEndpointHostPort,
-  parseHostPort,
+  relayEndpointDefaultsToTls,
+  serializeRelayUri,
 } from "@/protocol/daemon-endpoints";
 import {
   DirectTcpHostConnectionSchema,
@@ -15,6 +15,7 @@ import {
   normalizeStoredHostAppearance,
 } from "@/hosts/appearance";
 import { RELAY_ROUTE_ID_PATTERN, type ConnectionOffer } from "@/protocol/connection-offer";
+import { normalizeRelayEndpointAddress } from "@/hosts/relay-endpoints";
 import { z } from "zod";
 
 export { DirectTcpHostConnectionSchema };
@@ -48,6 +49,7 @@ export interface RelayHostConnection {
   daemonPublicKeyB64: string;
   routeId?: string;
   minimumSecurityMode?: "protected";
+  label?: string;
 }
 
 export interface RoutedHostConnection {
@@ -74,7 +76,7 @@ export interface HostProfile {
   appearance: HostAppearance;
   lifecycle: HostLifecycle;
   connections: HostConnection[];
-  preferredConnectionId: string | null;
+  pinnedConnectionId: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -144,7 +146,8 @@ function relayConnectionsEqual(left: RelayHostConnection, right: HostConnection)
     left.useTls === right.useTls &&
     left.daemonPublicKeyB64 === right.daemonPublicKeyB64 &&
     left.routeId === right.routeId &&
-    left.minimumSecurityMode === right.minimumSecurityMode
+    left.minimumSecurityMode === right.minimumSecurityMode &&
+    left.label === right.label
   );
 }
 
@@ -182,6 +185,16 @@ function hostLifecycleEquals(left: HostLifecycle, right: HostLifecycle): boolean
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
+function sameConnectionSlot(existing: HostConnection, incoming: HostConnection): boolean {
+  if (existing.id === incoming.id) return true;
+  return (
+    existing.type === "relay" &&
+    incoming.type === "relay" &&
+    existing.relayEndpoint === incoming.relayEndpoint &&
+    (existing.useTls ?? false) === (incoming.useTls ?? false)
+  );
+}
+
 function upsertHostConnectionById(
   connections: HostConnection[],
   connection: HostConnection,
@@ -189,7 +202,7 @@ function upsertHostConnectionById(
   const next: HostConnection[] = [];
   let replaced = false;
   for (const existing of connections) {
-    if (existing.id !== connection.id) {
+    if (!sameConnectionSlot(existing, connection)) {
       next.push(existing);
       continue;
     }
@@ -245,16 +258,39 @@ function connectionsDiffer(next: HostConnection[], prev: HostConnection[]): bool
   });
 }
 
+function preservePinnedConnectionId(input: {
+  previousPinnedConnectionId: string | null;
+  baseConnections: HostConnection[];
+  nextConnections: HostConnection[];
+  incoming: HostConnection;
+}): string | null {
+  const previousPinnedConnectionId = input.previousPinnedConnectionId;
+  if (!previousPinnedConnectionId) return null;
+  const replaced = input.baseConnections.find(
+    (connection) =>
+      connection.id === previousPinnedConnectionId &&
+      sameConnectionSlot(connection, input.incoming),
+  );
+  if (replaced) {
+    return input.nextConnections.some((connection) => connection.id === input.incoming.id)
+      ? input.incoming.id
+      : null;
+  }
+  return input.nextConnections.some((connection) => connection.id === previousPinnedConnectionId)
+    ? previousPinnedConnectionId
+    : null;
+}
+
 function profileChanged(input: {
   matchingCount: number;
   prev: HostProfile;
   serverId: string;
   label: string;
-  preferredConnectionId: string;
   password: string | undefined;
   createdAt: string;
   lifecycle: HostLifecycle;
   connections: HostConnection[];
+  pinnedConnectionId: string | null;
 }): boolean {
   const { prev } = input;
   return (
@@ -262,10 +298,10 @@ function profileChanged(input: {
     prev.serverId !== input.serverId ||
     input.createdAt !== prev.createdAt ||
     input.label !== prev.label ||
-    input.preferredConnectionId !== prev.preferredConnectionId ||
     input.password !== prev.password ||
     !hostLifecycleEquals(prev.lifecycle, input.lifecycle) ||
-    connectionsDiffer(input.connections, prev.connections)
+    connectionsDiffer(input.connections, prev.connections) ||
+    input.pinnedConnectionId !== prev.pinnedConnectionId
   );
 }
 
@@ -276,7 +312,6 @@ export function upsertHostConnectionInProfiles(input: {
   password?: string;
   clearPassword?: boolean;
   connection: HostConnection;
-  preferConnection?: boolean;
   now?: string;
 }): HostProfile[] {
   const serverId = input.serverId.trim();
@@ -306,7 +341,7 @@ export function upsertHostConnectionInProfiles(input: {
       appearance: defaultHostAppearance(),
       lifecycle: defaultLifecycle(),
       connections: [input.connection],
-      preferredConnectionId: input.connection.id,
+      pinnedConnectionId: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -329,14 +364,14 @@ export function upsertHostConnectionInProfiles(input: {
       })
     : existingConnections;
   const nextConnections = upsertHostConnectionById(baseConnections, input.connection);
+  const nextPinnedConnectionId = preservePinnedConnectionId({
+    previousPinnedConnectionId: prev.pinnedConnectionId,
+    baseConnections,
+    nextConnections,
+    incoming: input.connection,
+  });
   const nextLifecycle = prev.lifecycle;
   const nextLabel = prev.label === prev.serverId ? derivedLabel : prev.label;
-  const nextPreferredConnectionId =
-    !input.preferConnection &&
-    prev.preferredConnectionId &&
-    nextConnections.some((connection) => connection.id === prev.preferredConnectionId)
-      ? prev.preferredConnectionId
-      : input.connection.id;
   const nextCreatedAt = matchedProfiles.reduce(
     (earliest, daemon) => (daemon.createdAt < earliest ? daemon.createdAt : earliest),
     prev.createdAt,
@@ -354,11 +389,11 @@ export function upsertHostConnectionInProfiles(input: {
       prev,
       serverId,
       label: nextLabel,
-      preferredConnectionId: nextPreferredConnectionId,
       password: nextPassword,
       createdAt: nextCreatedAt,
       lifecycle: nextLifecycle,
       connections: nextConnections,
+      pinnedConnectionId: nextPinnedConnectionId,
     })
   ) {
     return existing;
@@ -372,7 +407,7 @@ export function upsertHostConnectionInProfiles(input: {
     label: nextLabel,
     lifecycle: nextLifecycle,
     connections: nextConnections,
-    preferredConnectionId: nextPreferredConnectionId,
+    pinnedConnectionId: nextPinnedConnectionId,
     createdAt: nextCreatedAt,
     updatedAt: now,
   };
@@ -381,32 +416,6 @@ export function upsertHostConnectionInProfiles(input: {
   const next = existing.filter((_daemon, index) => !matchingIndexSet.has(index));
   next.splice(firstIndex, 0, nextProfile);
   return next;
-}
-
-export function preferConnectionInProfiles(input: {
-  profiles: HostProfile[];
-  serverId: string;
-  connectionId: string;
-  now?: string;
-}): HostProfile[] {
-  const serverId = input.serverId.trim();
-  const connectionId = input.connectionId.trim();
-  if (!serverId || !connectionId) {
-    return input.profiles;
-  }
-  const now = input.now ?? new Date().toISOString();
-  const target = input.profiles.find((profile) => profile.serverId === serverId);
-  if (!target || !target.connections.some((connection) => connection.id === connectionId)) {
-    throw new Error(`Connection ${connectionId} does not belong to host ${serverId}`);
-  }
-  if (target.preferredConnectionId === connectionId) {
-    return input.profiles;
-  }
-  return input.profiles.map((profile) =>
-    profile.serverId === serverId
-      ? { ...profile, preferredConnectionId: connectionId, updatedAt: now }
-      : profile,
-  );
 }
 
 export function connectionFromListen(listen: string): HostConnection | null {
@@ -523,6 +532,7 @@ const StoredHostConnectionSchema = z.discriminatedUnion("type", [
     daemonPublicKeyB64: z.string(),
     routeId: z.string().regex(RELAY_ROUTE_ID_PATTERN).optional(),
     minimumSecurityMode: z.literal("protected").optional(),
+    label: z.string().optional(),
   }),
   z.strictObject({
     id: z.string(),
@@ -537,7 +547,7 @@ const StoredHostProfileSchema = z.strictObject({
   appearance: HostAppearanceSchema.optional(),
   lifecycle: z.strictObject({}).optional(),
   connections: z.array(StoredHostConnectionSchema).min(1),
-  preferredConnectionId: z.string().nullable().optional(),
+  pinnedConnectionId: z.string().nullable().optional(),
   createdAt: z.string().datetime({ offset: true }).optional(),
   updatedAt: z.string().datetime({ offset: true }).optional(),
 });
@@ -595,13 +605,17 @@ function normalizeStoredRelayConnection(
   connection: Extract<StoredHostConnection, { type: "relay" }>,
 ): RelayHostConnection | null {
   try {
-    const relayEndpoint = normalizeRelayEndpointHostPort(
+    const normalized = normalizeRelayEndpointAddress(
       connection.relayEndpoint,
-      connection.useTls,
+      connection.useTls ?? false,
     );
+    const relayEndpoint = normalized.address;
     const daemonPublicKeyB64 = connection.daemonPublicKeyB64.trim();
     if (!daemonPublicKeyB64) return null;
-    const useTls = connection.useTls;
+    const useTls =
+      connection.useTls ??
+      (connection.relayEndpoint.includes("://") ? normalized.useTls : undefined);
+    const label = connection.label?.trim();
     return {
       id: useTls === true ? `relay:wss:${relayEndpoint}` : `relay:${relayEndpoint}`,
       type: "relay",
@@ -612,6 +626,7 @@ function normalizeStoredRelayConnection(
       ...(connection.minimumSecurityMode
         ? { minimumSecurityMode: connection.minimumSecurityMode }
         : {}),
+      ...(label ? { label } : {}),
     };
   } catch {
     return null;
@@ -635,12 +650,11 @@ export function normalizeStoredHostProfile(entry: unknown): HostProfile | null {
 
   const now = new Date().toISOString();
   const label = normalizeHostLabel(record.label, serverId);
-  const preferredConnectionId =
-    record.preferredConnectionId !== null &&
-    record.preferredConnectionId !== undefined &&
-    connections.some((connection) => connection.id === record.preferredConnectionId)
-      ? record.preferredConnectionId
-      : (connections[0]?.id ?? null);
+  const pinnedConnectionId =
+    record.pinnedConnectionId &&
+    connections.some((connection) => connection.id === record.pinnedConnectionId)
+      ? record.pinnedConnectionId
+      : null;
 
   return {
     serverId,
@@ -649,7 +663,7 @@ export function normalizeStoredHostProfile(entry: unknown): HostProfile | null {
     appearance: normalizeStoredHostAppearance(record.appearance),
     lifecycle: defaultLifecycle(),
     connections,
-    preferredConnectionId,
+    pinnedConnectionId,
     createdAt: record.createdAt ?? now,
     updatedAt: record.updatedAt ?? now,
   };
@@ -661,6 +675,21 @@ export function hostHasConnection(host: HostProfile, connection: HostConnection)
 
 export function registryHasConnection(hosts: HostProfile[], connection: HostConnection): boolean {
   return hosts.some((host) => hostHasConnection(host, connection));
+}
+
+function relayConnectionUri(connection: RelayHostConnection, serverId: string): string | null {
+  if (!serverId || !connection.daemonPublicKeyB64) return null;
+  return serializeRelayUri({
+    serverId,
+    daemonPublicKeyB64: connection.daemonPublicKeyB64,
+    endpoint: connection.relayEndpoint,
+    useTls: connection.useTls ?? false,
+    ...(connection.routeId ? { routeId: connection.routeId } : {}),
+    ...(connection.minimumSecurityMode
+      ? { minimumSecurityMode: connection.minimumSecurityMode }
+      : {}),
+    ...(connection.label ? { label: connection.label } : {}),
+  });
 }
 
 export function hostConnectionUri(connection: HostConnection, serverId: string): string | null {
@@ -685,33 +714,19 @@ export function hostConnectionUri(connection: HostConnection, serverId: string):
         hostname.includes(":") ? `[${hostname}]` : hostname
       }${sshPort}${daemonPort}`;
     }
-    case "relay": {
-      if (!serverId || !connection.daemonPublicKeyB64) return null;
-      const params = new URLSearchParams();
-      params.set("key", connection.daemonPublicKeyB64);
-      if (connection.routeId) params.set("route", connection.routeId);
-      if (connection.useTls) params.set("ssl", "true");
-      if (connection.minimumSecurityMode) {
-        params.set("security", connection.minimumSecurityMode);
-      }
-      return `relay://${connection.relayEndpoint}/${encodeURIComponent(serverId)}?${params.toString()}`;
-    }
+    case "relay":
+      return relayConnectionUri(connection, serverId);
     case "routed":
       return null;
   }
 }
 
-function relayEndpointDefaultsToTls(endpoint: string): boolean {
-  try {
-    return parseHostPort(endpoint).port === 443;
-  } catch {
-    return false;
-  }
-}
-
 export function relayConnectionFromOffer(offer: ConnectionOffer): RelayHostConnection {
-  const useTls = offer.relay.useTls ?? relayEndpointDefaultsToTls(offer.relay.endpoint);
-  const relayEndpoint = normalizeRelayEndpointHostPort(offer.relay.endpoint, useTls);
+  const inferredTls = offer.relay.useTls ?? relayEndpointDefaultsToTls(offer.relay.endpoint);
+  const normalized = normalizeRelayEndpointAddress(offer.relay.endpoint, inferredTls);
+  const relayEndpoint = normalized.address;
+  const useTls = normalized.useTls;
+  const label = offer.label?.trim();
   return {
     id: useTls ? `relay:wss:${relayEndpoint}` : `relay:${relayEndpoint}`,
     type: "relay",
@@ -720,6 +735,7 @@ export function relayConnectionFromOffer(offer: ConnectionOffer): RelayHostConne
     daemonPublicKeyB64: offer.daemonPublicKeyB64.trim(),
     ...(offer.v === 3 ? { routeId: offer.relay.routeId } : {}),
     ...(offer.minimumSecurityMode ? { minimumSecurityMode: offer.minimumSecurityMode } : {}),
+    ...(label ? { label } : {}),
   };
 }
 

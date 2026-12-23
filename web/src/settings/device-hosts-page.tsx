@@ -1,8 +1,6 @@
-import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/ui/alert";
-import { dismissLegacyHostNotice, useLegacyHostNotice } from "@/hosts/legacy-registry-notice";
 import { ChevronRight, Trash2 } from "lucide-react";
 import type { TFunction } from "i18next";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useThemeObject } from "@/app/theme-object";
@@ -14,6 +12,7 @@ import {
   SettingsSection,
 } from "@/components/settings";
 import { resolveHostIcon } from "@/hosts/appearance";
+import { resolveHostDisplayConnection } from "@/hosts/connection-display";
 import { normalizeEndpoint } from "@/protocol/daemon-endpoints";
 import { resolveHostRefusal } from "@/hosts/host-refusal";
 import { HostConnectionLine, HostIconGlyph, HostLatencyLabel } from "@/hosts/host-icon";
@@ -74,7 +73,7 @@ function hostRowConnectionType(
   host: HostProfile,
   snapshot: ReturnType<typeof useHostRuntimeSnapshot>,
 ): HostProfile["connections"][number]["type"] | null {
-  return snapshot?.activeConnection?.type ?? host.connections[0]?.type ?? null;
+  return snapshot?.activeConnection?.type ?? resolveHostDisplayConnection(host)?.type ?? null;
 }
 
 function classifyHostRowProbeFailure(
@@ -95,7 +94,8 @@ function resolveHostRowFailure(
   host: HostProfile,
   snapshot: ReturnType<typeof useHostRuntimeSnapshot>,
 ): { failure: ConnectionFailure | null; raw: string | null } {
-  const activeConnectionId = snapshot?.activeConnectionId ?? host.preferredConnectionId;
+  const activeConnectionId =
+    snapshot?.activeConnectionId ?? resolveHostDisplayConnection(host)?.id ?? null;
   const activeProbe = activeConnectionId
     ? snapshot?.probeByConnectionId.get(activeConnectionId)
     : undefined;
@@ -264,33 +264,8 @@ export function HostsSection({
     return orderHostsLocalFirst(hosts, localHost?.serverId ?? null);
   }, [hosts]);
 
-  useEffect(() => {
-    getHostRuntimeStore().refreshActiveLatencies(orderedHosts.map((host) => host.serverId));
-  }, [orderedHosts]);
-
-  const legacyHostNames = useLegacyHostNotice();
-  const dismissLegacy = useCallback(() => dismissLegacyHostNotice(), []);
-  const legacyNotice =
-    legacyHostNames.length > 0 ? (
-      <Alert data-testid="legacy-hosts-upgrade-notice">
-        <div className="flex flex-col gap-1">
-          <AlertTitle>{t("settings.deviceHosts.legacyUpgradeTitle")}</AlertTitle>
-          <AlertDescription>
-            {t("settings.deviceHosts.legacyUpgradeMessage", {
-              hosts: legacyHostNames.join(", "),
-            })}
-          </AlertDescription>
-        </div>
-        <AlertAction>
-          <Button type="button" variant="ghost" size="xs" onClick={dismissLegacy}>
-            {t("common.actions.dismiss")}
-          </Button>
-        </AlertAction>
-      </Alert>
-    ) : null;
   return (
     <SettingsSection title={t("settings.deviceHosts.sectionTitle")}>
-      {legacyNotice}
       <SettingsCard testID="client-hosts-card">
         {orderedHosts.map((host) => (
           <HostRow

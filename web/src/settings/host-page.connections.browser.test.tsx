@@ -1,5 +1,6 @@
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nextProvider } from "react-i18next";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
@@ -15,9 +16,13 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/runtime/host-runtime", () => ({
   useHostRuntimeSnapshot: () => mocks.snapshot,
+  useHostRuntimeConnection: () => null,
+  useHostRuntimeIsConnected: () => false,
   useHostMutations: () => ({
     removeConnection: mocks.removeConnection,
     reorderConnections: mocks.reorderConnections,
+    setPinnedConnection: vi.fn(async () => {}),
+    upsertConnectionFromOfferUrl: vi.fn(async () => mocks.host),
   }),
   getHostRuntimeStore: () => ({ runProbeCycleNow: vi.fn(async () => {}) }),
 }));
@@ -62,7 +67,7 @@ function makeHost(): HostProfile {
         originServerId: "srv_origin",
       },
     ],
-    preferredConnectionId: "direct:localhost:6777",
+    pinnedConnectionId: null,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
   };
@@ -70,12 +75,20 @@ function makeHost(): HostProfile {
 
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
+let queryClient: QueryClient | undefined;
 
 function mount(element: React.ReactElement): void {
   container = document.createElement("div");
   document.body.append(container);
+  queryClient = new QueryClient();
   root = createRoot(container);
-  flushSync(() => root!.render(<I18nextProvider i18n={i18n}>{element}</I18nextProvider>));
+  flushSync(() =>
+    root!.render(
+      <QueryClientProvider client={queryClient!}>
+        <I18nextProvider i18n={i18n}>{element}</I18nextProvider>
+      </QueryClientProvider>,
+    ),
+  );
 }
 
 beforeEach(async () => {
@@ -98,6 +111,8 @@ afterEach(() => {
   }
   container?.remove();
   container = undefined;
+  queryClient?.clear();
+  queryClient = undefined;
   document.body.replaceChildren();
 });
 
@@ -137,7 +152,7 @@ it("shows saved Remote SSH as unsupported and removes it", async () => {
         sshPort: 2222,
       },
     ],
-    preferredConnectionId: "ssh:me%40box::",
+    pinnedConnectionId: null,
   };
   mount(<ConnectionsSection host={mocks.host} />);
 

@@ -1,6 +1,6 @@
 import { isLoopbackHostname, parseHostPort } from "@/protocol/daemon-endpoints";
 import type { ActiveConnection } from "@/runtime/host-runtime";
-import type { HostConnection } from "@/types/host-connection";
+import type { HostConnection, HostProfile } from "@/types/host-connection";
 
 export type HostConnectionKind = "local" | "relay" | "tailscale" | "ssh" | "direct" | "routed";
 
@@ -12,6 +12,18 @@ export interface HostConnectionDescriptor {
 export interface DescribeConnectionOptions {
   isLocalHost?: boolean;
   originLabel?: string | null;
+}
+
+/** The route a host row names before one is active: the pinned route, else the first saved route. */
+export function resolveHostDisplayConnection(
+  host: HostProfile | null | undefined,
+): HostConnection | null {
+  if (!host) return null;
+  if (host.pinnedConnectionId) {
+    const pinned = host.connections.find((connection) => connection.id === host.pinnedConnectionId);
+    if (pinned) return pinned;
+  }
+  return host.connections[0] ?? null;
 }
 
 const DEFAULT_DISPLAY_PORTS: ReadonlySet<number> = new Set([80, 443, 6767, 6777]);
@@ -139,7 +151,10 @@ export function describeActiveConnection(
     case "relay":
       return {
         kind: "relay",
-        detail: formatConnectionEndpoint(activeConnection.endpoint) || null,
+        detail:
+          activeConnection.label?.trim() ||
+          formatConnectionEndpoint(activeConnection.endpoint) ||
+          null,
       };
     case "directTcp":
       return describeDirectEndpoint(activeConnection.endpoint, options);
@@ -171,7 +186,8 @@ export function describeHostConnection(
     case "relay":
       return {
         kind: "relay",
-        detail: formatConnectionEndpoint(connection.relayEndpoint) || null,
+        detail:
+          connection.label?.trim() || formatConnectionEndpoint(connection.relayEndpoint) || null,
       };
     case "directTcp":
       return describeDirectEndpoint(connection.endpoint, options);

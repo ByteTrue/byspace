@@ -32,6 +32,7 @@ function configWith(
   overrides: Partial<Pick<MutableDaemonConfig, "update" | "keepAwake" | "startAtLogin">> = {},
 ): MutableDaemonConfig {
   return {
+    relayEndpoints: [],
     providers: {},
     metadataGeneration: { providers: [] },
     autoArchiveAfterMerge: false,

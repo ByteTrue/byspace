@@ -208,6 +208,35 @@ func TestConnectedHostsAddListUpdateAuthorityAndPersistence(t *testing.T) {
 	}
 }
 
+func TestConnectedHostUsesRelayOfferLabelWhenNoExplicitLabel(t *testing.T) {
+	_, ts, _ := hostTestServer(t, t.TempDir())
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
+	ws := dialOpenSession(t, ctx, wsURL, "host-label-owner")
+
+	fromOffer := hostRPCRequest(t, ctx, ws, map[string]any{
+		"type": "hosts.add.request", "requestId": "add_offer_label",
+		"input": map[string]any{
+			"connection": "relay://127.0.0.1:1/srv_remote?key=pk_test&ssl=true&label=Home+VPS",
+		},
+	}, "hosts.add.response")["host"].(map[string]any)
+	if fromOffer["label"] != "Home VPS" {
+		t.Fatalf("offer label default = %+v, want Home VPS", fromOffer)
+	}
+
+	explicit := hostRPCRequest(t, ctx, ws, map[string]any{
+		"type": "hosts.add.request", "requestId": "add_explicit_label",
+		"input": map[string]any{
+			"connection": "relay://127.0.0.1:1/srv_remote?key=pk_test&ssl=true&label=Offer+Name",
+			"label":      "Explicit name",
+		},
+	}, "hosts.add.response")["host"].(map[string]any)
+	if explicit["label"] != "Explicit name" {
+		t.Fatalf("explicit label = %+v, want explicit to win", explicit)
+	}
+}
+
 func boolHostPtr(v bool) *bool    { return &v }
 func strHostPtr(v string) *string { return &v }
 

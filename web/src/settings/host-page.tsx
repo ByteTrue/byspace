@@ -31,6 +31,7 @@ import { ConnectedHostsSection } from "@/devices/connected-hosts-section";
 import { TailscaleSection } from "@/devices/ways-to-connect";
 import { DaemonUpdateCard } from "@/settings/daemon-update-card";
 import { DaemonConfigGate } from "@/settings/daemon-config-gate";
+import { resolveHostDisplayConnection } from "@/hosts/connection-display";
 import { classifyConnectionFailure, type ConnectionFailure } from "@/hosts/connection-failure";
 import { ConnectionFailureDetails } from "@/hosts/connection-failure-details";
 import { HostRefusalAlert } from "@/hosts/host-refusal-alert";
@@ -39,16 +40,18 @@ import { useIsFocused } from "@/platform/route-focus";
 import { DaemonLifecycleSection } from "@/settings/daemon-lifecycle-section";
 import { MetadataGenerationPage } from "@/settings/metadata-generation-page";
 import {
+  activeConnectionForConnection,
   getHostRuntimeStore,
   isHostRuntimeConnected,
   useHostRuntimeConnection,
   useHostRuntimeIsConnected,
   useHostRuntimeSnapshot,
   useHosts,
+  type ActiveConnection,
 } from "@/runtime/host-runtime";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import { useSessionStore } from "@/stores/session-store";
-import type { HostConnection, HostProfile } from "@/types/host-connection";
+import type { HostProfile } from "@/types/host-connection";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { formatConnectionStatus, getConnectionStatusTone } from "@/utils/daemons";
 import type { Theme } from "@/styles/theme";
@@ -59,17 +62,25 @@ import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/i
 
 export { ConnectionsSection } from "@/settings/connections-section";
 
+interface HostConnectionBadge {
+  icon: React.ReactNode;
+  text: string;
+}
+
 function formatActiveConnectionBadge(
-  activeConnection: { type: HostConnection["type"]; display: string } | null,
+  activeConnection: ActiveConnection | null,
   theme: Theme,
   t: TFunction,
   originLabel?: string | null,
-): { icon: React.ReactNode; text: string } | null {
+): HostConnectionBadge | null {
   if (!activeConnection) return null;
   if (activeConnection.type === "relay") {
+    const label = activeConnection.label?.trim();
     return {
       icon: <Globe size={theme.iconSize.sm} color={theme.colors.foregroundMuted} />,
-      text: t("settings.host.badges.relay"),
+      text: label
+        ? `${t("settings.host.badges.relay")} · ${label}`
+        : t("settings.host.badges.relay"),
     };
   }
   if (activeConnection.type === "routed") {
@@ -121,7 +132,13 @@ function HostStatusBadges({ serverId }: { serverId: string }) {
   );
 
   const connectionStatus = snapshot?.connectionStatus ?? "connecting";
-  const activeConnection = snapshot?.activeConnection ?? null;
+  const hostProfile = hosts.find((candidate) => candidate.serverId === serverId) ?? null;
+  const pinnedConnection = hostProfile?.pinnedConnectionId
+    ? resolveHostDisplayConnection(hostProfile)
+    : null;
+  const activeConnection =
+    snapshot?.activeConnection ??
+    (pinnedConnection ? activeConnectionForConnection(pinnedConnection) : null);
   const originLabel =
     activeConnection?.type === "routed"
       ? (hosts.find((candidate) => candidate.serverId === activeConnection.endpoint)?.label ?? null)

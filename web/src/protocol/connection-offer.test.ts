@@ -44,6 +44,21 @@ describe("connection offer", () => {
     );
   });
 
+  it("parses a labelled offer pasted on any static web origin", () => {
+    const payload = {
+      v: 2,
+      serverId: "server-123",
+      daemonPublicKeyB64: "pubkey",
+      relay: { endpoint: "relay.example.com:443", useTls: true },
+      label: "Home VPS",
+    };
+    const encoded = encodeBase64UrlNoPadUtf8(JSON.stringify(payload));
+
+    expect(
+      parseConnectionOfferFromUrl(`https://static.example.org/app/?view=pair#offer=${encoded}`),
+    ).toEqual(payload);
+  });
+
   it("round-trips the optional hostname in V2 offers", () => {
     const payload = {
       v: 2,

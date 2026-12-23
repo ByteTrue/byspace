@@ -40,8 +40,8 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("byspace", flag.ContinueOnError)
 	addr := fs.String("addr", "", "listen address (default "+defaultListenAddr()+")")
 	homeDir := fs.String("home", "", "byspace home directory")
-	relayURL := fs.String("relay", os.Getenv("BYSPACE_RELAY_URL"), "optional relay ws:// or wss:// endpoint")
-	relayUseTLS := fs.Bool("relay-use-tls", false, "use wss:// for the relay and pairing offers")
+	relayURL := fs.String("relay", os.Getenv("BYSPACE_RELAY_ENDPOINT"), "replace the relay endpoints for this launch with one host:port or ws(s):// endpoint")
+	relayUseTLS := fs.Bool("relay-use-tls", false, "use wss:// for the launch relay override and its pairing offer")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -80,8 +80,9 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 		Version: version,
 		// Agents learn the address the daemon actually binds as BYSPACE_HOST, which for a unix
 		// socket or a wildcard bind is not what was passed on the command line.
-		ListenAddr:  mainListenAddr,
-		RelayUseTLS: *relayUseTLS,
+		ListenAddr:    mainListenAddr,
+		RelayUseTLS:   *relayUseTLS,
+		RelayOverride: strings.TrimSpace(*relayURL),
 	})
 	if err != nil {
 		return err
@@ -171,12 +172,8 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 	defer stop()
 
 	// The relay's lifecycle is owned by the server so a settings change takes effect without a
-	// restart (see internal/server/relay_runtime.go). A --relay flag is an explicit override: an
-	// operator launching the daemon with an endpoint means it, whatever an old config holds.
-	if strings.TrimSpace(*relayURL) != "" {
-		srv.SetRelayOverride(*relayURL)
-		srv.ApplyRelayConfig(ctx)
-	}
+	// restart (see internal/server/relay_runtime.go). A --relay flag is an explicit override passed
+	// through Options so the boot reconciliation never dials the persisted endpoints first.
 
 	httpSrv := &http.Server{Handler: srv, ConnContext: server.OwnerConnContext}
 	shutdownHTTP := func() {

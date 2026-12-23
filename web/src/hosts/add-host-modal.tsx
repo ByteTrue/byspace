@@ -73,6 +73,7 @@ function relayOfferFromResolved(
     serverId: resolved.serverId,
     daemonPublicKeyB64: resolved.daemonPublicKeyB64,
     ...(resolved.minimumSecurityMode ? { minimumSecurityMode: resolved.minimumSecurityMode } : {}),
+    ...(resolved.label ? { label: resolved.label } : {}),
     ...(invite ? { invite } : {}),
   };
   if (resolved.routeId) {
@@ -334,6 +335,44 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
     [daemons, handleClose, onSaved, probeAndUpsertConnection],
   );
 
+  const saveRelayResolution = useCallback(
+    async (resolved: Extract<DirectConnectionResolvedValue, { kind: "relay" }>): Promise<void> => {
+      const isNewHost = !daemons.some((daemon) => daemon.serverId === resolved.serverId);
+      const relayOffer = relayOfferFromResolved(resolved, resolved.invite);
+      if (!(await confirmOffer(relayOffer))) return;
+      if (resolved.invite) {
+        const offer = relayOffer;
+        const { profile, hostname } = await pairWithOfferUrl({
+          rawUrl: "",
+          offer,
+          knownServerIds: daemons.map((daemon) => daemon.serverId),
+          existingHosts: daemons,
+          upsert: (_url, _hostname, password) =>
+            hostMutations.upsertConnectionFromOffer(offer, undefined, password),
+          ...(resolved.password ? { daemonPassword: resolved.password } : {}),
+        });
+        onSaved?.({ profile, serverId: resolved.serverId, hostname, isNewHost });
+        handleClose();
+        return;
+      }
+      const profile = await upsertRelayConnection({
+        serverId: resolved.serverId,
+        relayEndpoint: resolved.relayEndpoint,
+        useTls: resolved.useTls,
+        daemonPublicKeyB64: resolved.daemonPublicKeyB64,
+        ...(resolved.routeId ? { routeId: resolved.routeId } : {}),
+        ...(resolved.minimumSecurityMode
+          ? { minimumSecurityMode: resolved.minimumSecurityMode }
+          : {}),
+        ...(resolved.label ? { relayRouteLabel: resolved.label } : {}),
+        ...(resolved.password ? { password: resolved.password } : {}),
+      });
+      onSaved?.({ profile, serverId: resolved.serverId, hostname: profile.label, isNewHost });
+      handleClose();
+    },
+    [confirmOffer, daemons, handleClose, hostMutations, onSaved, upsertRelayConnection],
+  );
+
   const executeResolvedSave = useCallback(
     async (
       resolved: Extract<ReturnType<typeof resolveDirectConnectionResult>, { ok: true }>["value"],
@@ -360,35 +399,7 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
       }
 
       if (resolved.kind === "relay") {
-        const isNewHost = !daemons.some((daemon) => daemon.serverId === resolved.serverId);
-        if (resolved.invite) {
-          const offer = relayOfferFromResolved(resolved, resolved.invite);
-          const { profile, hostname } = await pairWithOfferUrl({
-            rawUrl: "",
-            offer,
-            knownServerIds: daemons.map((daemon) => daemon.serverId),
-            existingHosts: daemons,
-            upsert: (_url, _hostname, password) =>
-              hostMutations.upsertConnectionFromOffer(offer, undefined, password),
-            ...(resolved.password ? { daemonPassword: resolved.password } : {}),
-          });
-          onSaved?.({ profile, serverId: resolved.serverId, hostname, isNewHost });
-          handleClose();
-          return;
-        }
-        const profile = await upsertRelayConnection({
-          serverId: resolved.serverId,
-          relayEndpoint: resolved.relayEndpoint,
-          useTls: resolved.useTls,
-          daemonPublicKeyB64: resolved.daemonPublicKeyB64,
-          ...(resolved.routeId ? { routeId: resolved.routeId } : {}),
-          ...(resolved.minimumSecurityMode
-            ? { minimumSecurityMode: resolved.minimumSecurityMode }
-            : {}),
-          ...(resolved.password ? { password: resolved.password } : {}),
-        });
-        onSaved?.({ profile, serverId: resolved.serverId, hostname: profile.label, isNewHost });
-        handleClose();
+        await saveRelayResolution(resolved);
         return;
       }
 
@@ -415,7 +426,7 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
       onSaved,
       probeAndUpsertDirectConnection,
       saveLocalConnection,
-      upsertRelayConnection,
+      saveRelayResolution,
     ],
   );
 

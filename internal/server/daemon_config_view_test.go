@@ -1,6 +1,12 @@
 package server
 
-import "testing"
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 // A home that has toggled LAN access stores only `daemon.listen`; the block is a view of it.
 // Without the derived fields the client's schema rejected the whole config frame, so every
@@ -85,7 +91,9 @@ func TestTakeDaemonNetworkPatch(t *testing.T) {
 	enable := true
 	config := map[string]any{
 		"network": map[string]any{"allowLanAccess": true, "tcpPort": 6777},
-		"relay":   map[string]any{"enabled": true},
+		"relayEndpoints": []any{map[string]any{
+			"id": "relay_a", "label": "A", "address": "relay.example:443", "useTls": true, "enabled": true,
+		}},
 	}
 	got, ok := takeDaemonNetworkPatch(config)
 	if !ok || got == nil || *got != enable {
@@ -94,7 +102,37 @@ func TestTakeDaemonNetworkPatch(t *testing.T) {
 	if _, present := config["network"]; present {
 		t.Fatal("the view block must be removed from the patch")
 	}
-	if config["relay"] == nil {
+	if config["relayEndpoints"] == nil {
 		t.Fatal("other settings must survive")
+	}
+}
+
+// A rejected write must return the unchanged config view. When the stored config itself cannot
+// be loaded, the daemon reports that error instead of answering with an empty config object.
+func TestRejectedConfigWriteFailsExplicitlyWhenConfigViewIsUnreadable(t *testing.T) {
+	homeDir := t.TempDir()
+	srv := newIsolatedTestServer(t, homeDir)
+	raw, err := json.Marshal(map[string]any{
+		"version": 1,
+		"daemon":  map[string]any{"relayEndpoints": "not-a-list"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(homeDir, "config.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, ws := dialUpdateSession(t, srv)
+	sendSessionFrame(t, ctx, ws, map[string]any{
+		"type":      "set_daemon_config_request",
+		"requestId": "req_broken_config",
+		"config":    map[string]any{"autoArchiveAfterMerge": true},
+	})
+	resp := readUntilSessionType(t, ctx, ws, "rpc_error", "")
+	if resp["requestId"] != "req_broken_config" || resp["code"] != "daemon_config_invalid" {
+		t.Fatalf("unreadable config response = %+v, want explicit daemon_config_invalid rpc_error", resp)
+	}
+	if message, _ := resp["error"].(string); !strings.Contains(message, "relayEndpoints") {
+		t.Fatalf("unreadable config error = %q, want the underlying config error", message)
 	}
 }

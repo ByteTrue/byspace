@@ -21,7 +21,7 @@ func TestConfigReloadReportBuckets(t *testing.T) {
 	// hunting for a variable that is not there.
 	t.Setenv("BYSPACE_LISTEN", "127.0.0.1:6778")
 	report := configReloadReport(nil, nil, []string{
-		"daemon.relay.enabled",      // reloadable
+		"daemon.relayEndpoints",     // reloadable
 		"daemon.appendSystemPrompt", // reloadable
 		"daemon.listen",             // environment owns it
 		"daemon.port",               // restart required
@@ -45,9 +45,9 @@ func TestConfigReloadReportBuckets(t *testing.T) {
 // A nested setting counts as reloadable when its parent prefix is reloadable: the client only
 // sends leaf paths, so a nested key has to match the section it belongs to.
 func TestConfigReloadReportMatchesPrefixes(t *testing.T) {
-	report := configReloadReport(nil, nil, []string{"daemon.relay.endpoint"})
+	report := configReloadReport(nil, nil, []string{"daemon.relayEndpoints"})
 	if applied := report["appliedPaths"].([]string); len(applied) != 1 {
-		t.Fatalf("expected daemon.relay.endpoint to be reloadable, got %v", applied)
+		t.Fatalf("expected daemon.relayEndpoints to be reloadable, got %v", applied)
 	}
 }
 
@@ -72,10 +72,10 @@ func TestConfigReloadReportTreatsPerRequestSettingsAsReloadable(t *testing.T) {
 // value must not claim it was applied.
 func TestDiffConfigPathsOnlyChanged(t *testing.T) {
 	previous := map[string]any{
-		"daemon": map[string]any{"appendSystemPrompt": "zh", "relay": map[string]any{"enabled": true}},
+		"daemon": map[string]any{"appendSystemPrompt": "zh", "relayEndpoints": []any{map[string]any{"id": "relay_a", "label": "A", "address": "relay.example:443"}}},
 	}
 	next := map[string]any{
-		"daemon": map[string]any{"appendSystemPrompt": "en", "relay": map[string]any{"enabled": true}},
+		"daemon": map[string]any{"appendSystemPrompt": "en", "relayEndpoints": []any{map[string]any{"id": "relay_a", "label": "A", "address": "relay.example:443"}}},
 	}
 	changed := diffConfigPaths(previous, next)
 	if len(changed) != 1 || changed[0] != "daemon.appendSystemPrompt" {

@@ -73,13 +73,17 @@ export async function writeIsolatedDaemonConfig(
       ...existing.daemon,
       ...(options.mutableRelay
         ? {
-            relay: {
-              enabled: options.mutableRelay.enabled,
-              endpoint,
-              publicEndpoint: endpoint,
-              useTls: false,
-              publicUseTls: false,
-            },
+            relayEndpoints: [
+              {
+                id: "relay_e2e",
+                label: "E2E relay",
+                address: endpoint,
+                useTls: false,
+                internalAddress: null,
+                internalUseTls: null,
+                enabled: options.mutableRelay.enabled,
+              },
+            ],
           }
         : {}),
       ...options.daemonConfig,

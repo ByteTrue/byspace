@@ -50,7 +50,7 @@ export function seedSessionHosts(serverIds: readonly string[]): void {
       appearance: defaultHostAppearance(),
       lifecycle: {},
       connections: [],
-      preferredConnectionId: null,
+      pinnedConnectionId: null,
       createdAt: "2026-09-01T00:00:00.000Z",
       updatedAt: "2026-09-01T00:00:00.000Z",
     })),

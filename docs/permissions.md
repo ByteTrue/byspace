@@ -19,16 +19,16 @@ Direct loopback and owner-IPC sessions are owned by the local user. Remote direc
 
 ## Permissions
 
-| Permission          | Authority                                                                         |
-| ------------------- | --------------------------------------------------------------------------------- |
-| `daemon.read`       | Daemon status, diagnostics, configuration, update state, and provider data        |
-| `daemon.manage`     | Restart, update, configuration changes, providers, skills, Tailscale, and plugins |
-| `tunnel.manage`     | Relay, tunnel providers/exposures, connected host network settings                |
-| `access.manage`     | Accounts, credentials, invitations, sessions, access policy, and MCP Server auth  |
-| `workspace.read`    | Projects, workspaces, agents, timelines, files, diffs, and terminal output        |
-| `workspace.write`   | Prompts, agent control, files, terminals, git operations, and scripts             |
-| `workspace.manage`  | Create, rename, archive, and remove projects and workspaces                       |
-| `automation.manage` | Schedules, heartbeats, and loops                                                  |
+| Permission          | Authority                                                                                                                      |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `daemon.read`       | Daemon status, diagnostics, configuration, update state, and provider data                                                     |
+| `daemon.manage`     | Restart, update, configuration changes (including Relay endpoints and Web base URL), providers, skills, Tailscale, and plugins |
+| `tunnel.manage`     | Tunnel providers/exposures and connected host network settings                                                                 |
+| `access.manage`     | Accounts, credentials, invitations, Pairing links/QR, sessions, access policy, and MCP Server auth                             |
+| `workspace.read`    | Projects, workspaces, agents, timelines, files, diffs, and terminal output                                                     |
+| `workspace.write`   | Prompts, agent control, files, terminals, git operations, and scripts                                                          |
+| `workspace.manage`  | Create, rename, archive, and remove projects and workspaces                                                                    |
+| `automation.manage` | Schedules, heartbeats, and loops                                                                                               |
 
 An Agent profile summary is available to callers who can launch Agents (`workspace.write`) or read configuration (`daemon.read`). Provider and model catalog reads (`byspace provider ls`, `byspace provider models`) are available to callers holding either `workspace.read` or `daemon.read`.
 

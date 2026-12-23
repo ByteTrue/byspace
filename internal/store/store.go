@@ -1820,6 +1820,7 @@ func liftAgentSettings(cfg map[string]any, agentsRaw any) {
 
 func daemonConfigDefaults() map[string]any {
 	return map[string]any{
+		"relayEndpoints":        RelayEndpointsToAny(DefaultRelayEndpoints()),
 		"providers":             map[string]any{},
 		"metadataGeneration":    map[string]any{"providers": []any{}},
 		"autoArchiveAfterMerge": false,
@@ -1856,6 +1857,10 @@ func (s *Store) SaveDaemonConfigChecked(patch map[string]any) (map[string]any, e
 		return nil, err
 	}
 	cur := daemonConfigFromDisk(disk)
+	// The removed single-relay config and flat appBaseUrl are never read back; drop them here so
+	// a save leaves no stale legacy shape behind on disk.
+	delete(cur, "relay")
+	delete(cur, "appBaseUrl")
 	cur["auth"] = daemonAuthView(cur["auth"])
 	// Deep, not shallow. Node's daemon-config-store deep-merges the patch, and the providers map
 	// needs it: the settings switch sends `{providers: {codex: {enabled: false}}}`, and replacing
@@ -1865,6 +1870,22 @@ func (s *Store) SaveDaemonConfigChecked(patch map[string]any) (map[string]any, e
 	cur = dropRemovedProviders(cur)
 	normalizeProvidersShownModels(cur)
 	cur["metadataGeneration"] = normalizeMetadataGenerationEntry(cur["metadataGeneration"])
+	var normalizedRelayEndpoints []RelayEndpoint
+	if raw, present := cur["relayEndpoints"]; present && raw != nil {
+		endpoints, parseErr := ParseRelayEndpoints(raw)
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		normalizedRelayEndpoints = endpoints
+		cur["relayEndpoints"] = RelayEndpointsToAny(endpoints)
+	}
+	appBaseURL, hasAppBaseURL, appBaseURLErr := patchAppBaseURL(patch)
+	if appBaseURLErr != nil {
+		return nil, appBaseURLErr
+	}
+	if hasAppBaseURL {
+		cur["app"] = map[string]any{"baseUrl": appBaseURL}
+	}
 
 	cfgPath := filepath.Join(s.homeDir, "config.json")
 	if _, ok := disk["version"]; !ok {
@@ -1889,6 +1910,12 @@ func (s *Store) SaveDaemonConfigChecked(patch map[string]any) (map[string]any, e
 		// plaintext or replace the hash with the derived boolean, so it is ignored rather than
 		// merged — SetDaemonPasswordHash owns that field.
 		if k == "auth" {
+			continue
+		}
+		if k == "relayEndpoints" {
+			continue
+		}
+		if k == "app" && hasAppBaseURL {
 			continue
 		}
 		if nestedKey, ok := nestedAgentSettingKey(k); ok {
@@ -1923,6 +1950,23 @@ func (s *Store) SaveDaemonConfigChecked(patch map[string]any) (map[string]any, e
 		}
 	}
 	dropRemovedProviders(daemon)
+	if _, touched := patch["relayEndpoints"]; touched {
+		daemon["relayEndpoints"] = RelayEndpointsToAny(normalizedRelayEndpoints)
+	}
+	if hasAppBaseURL {
+		app, _ := disk["app"].(map[string]any)
+		if app == nil {
+			app = map[string]any{}
+		}
+		app["baseUrl"] = appBaseURL
+		disk["app"] = app
+	}
+	// Removed or relocated keys must not survive a save: old builds stored the relay under
+	// `daemon.relay` and the Web base URL as flat `appBaseUrl` (or under `daemon.app`).
+	delete(disk, "appBaseUrl")
+	delete(daemon, "relay")
+	delete(daemon, "appBaseUrl")
+	delete(daemon, "app")
 	// `network` is a view of `daemon.listen`, not a setting. Older builds persisted it, and a
 	// stale `allowLanAccess: true` there disagreed with the actual listener; drop it so the file
 	// has one source of truth.
@@ -1942,6 +1986,30 @@ func (s *Store) SaveDaemonConfigChecked(patch map[string]any) (map[string]any, e
 		return cur, err
 	}
 	return cur, nil
+}
+
+func normalizeAppBaseURL(raw string) string {
+	return strings.TrimRight(strings.TrimSpace(raw), "/")
+}
+
+func patchAppBaseURL(patch map[string]any) (string, bool, error) {
+	rawApp, present := patch["app"]
+	if !present || rawApp == nil {
+		return "", false, nil
+	}
+	app, ok := rawApp.(map[string]any)
+	if !ok {
+		return "", false, fmt.Errorf("app: must be an object")
+	}
+	raw, present := app["baseUrl"]
+	if !present {
+		return "", false, nil
+	}
+	text, ok := raw.(string)
+	if !ok {
+		return "", false, fmt.Errorf("app.baseUrl: must be a string")
+	}
+	return normalizeAppBaseURL(text), true, nil
 }
 
 // mergeConfigPatch deep-merges a patch into a config, matching the node daemon's deepMerge.

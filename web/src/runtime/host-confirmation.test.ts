@@ -30,7 +30,7 @@ function host(overrides?: Partial<HostProfile>): HostProfile {
         daemonPublicKeyB64: "pk_abcdefghijklmnop",
       },
     ],
-    preferredConnectionId: "relay:relay.example:443",
+    pinnedConnectionId: null,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
     ...overrides,
@@ -52,6 +52,15 @@ describe("HostConfirmations", () => {
   test("does not ask for a saved host reached by the same connection", async () => {
     const confirmations = new HostConfirmations();
     await expect(confirmations.confirmLink(offer(), [host()])).resolves.toBe(true);
+    expect(confirmations.getPending()).toBeNull();
+  });
+
+  test("does not ask when another relay link adds a second route to the same host key", async () => {
+    const confirmations = new HostConfirmations();
+    const second = offer({
+      relay: { endpoint: "relay-two.example:443", useTls: true },
+    });
+    await expect(confirmations.confirmLink(second, [host()])).resolves.toBe(true);
     expect(confirmations.getPending()).toBeNull();
   });
 

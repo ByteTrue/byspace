@@ -12,6 +12,7 @@ import { useShownModelsEditor } from "./use-shown-models";
 
 function ShownModelsSettings() {
   const [config, setConfig] = useState<MutableDaemonConfig>({
+    relayEndpoints: [],
     providers: { pi: { shownModels: ["model-b", "model-a"] } },
     metadataGeneration: { providers: [] },
     autoArchiveAfterMerge: false,

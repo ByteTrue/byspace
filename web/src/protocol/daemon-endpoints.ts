@@ -75,6 +75,15 @@ function readRelaySecurityFromParams(searchParams: URLSearchParams): "protected"
   return security;
 }
 
+function readRelayLabelFromParams(searchParams: URLSearchParams): string | undefined {
+  const values = searchParams.getAll("label");
+  if (values.length > 1) {
+    throw new Error("Relay connection URI has duplicate label parameters");
+  }
+  const label = values[0]?.trim();
+  return label ? label : undefined;
+}
+
 export function parseRelayConnectionUri(input: string): ParsedRelayConnectionUri {
   const trimmed = input.trim();
   const connectIndex = trimmed.indexOf("#connect=");
@@ -105,12 +114,14 @@ export function parseRelayConnectionUri(input: string): ParsedRelayConnectionUri
   const security = readRelaySecurityFromParams(url.searchParams);
   const routeId = readRelayRouteFromParams(url.searchParams);
   const invite = readSingleOptionalInvite(url.searchParams, "Relay connection URI");
+  const label = readRelayLabelFromParams(url.searchParams);
   const useTls = url.searchParams.get("ssl") === "true";
   const minimumSecurityMode = security ? { minimumSecurityMode: security } : {};
   const common = {
     serverId,
     daemonPublicKeyB64: key,
     ...minimumSecurityMode,
+    ...(label ? { label } : {}),
     ...(invite ? { invite } : {}),
   };
   return {
@@ -129,7 +140,7 @@ export function parseRelayConnectionUri(input: string): ParsedRelayConnectionUri
   };
 }
 
-function relayEndpointDefaultsToTls(endpoint: string): boolean {
+export function relayEndpointDefaultsToTls(endpoint: string): boolean {
   try {
     return parseHostPort(endpoint).port === 443;
   } catch {
@@ -137,43 +148,60 @@ function relayEndpointDefaultsToTls(endpoint: string): boolean {
   }
 }
 
-export function serializeRelayConnectionUri(parts: ParsedRelayConnectionUri): string {
-  const url = new URL(
-    `relay://${parts.offer.relay.endpoint}/${encodeURIComponent(parts.offer.serverId)}`,
-  );
-  url.searchParams.set("key", parts.offer.daemonPublicKeyB64);
-  let useTls = parts.offer.relay.useTls;
-  if (parts.offer.v === 3) {
-    if (!RELAY_ROUTE_ID_PATTERN.test(parts.offer.relay.routeId)) {
+export interface RelayUriParts {
+  serverId: string;
+  daemonPublicKeyB64: string;
+  endpoint: string;
+  useTls: boolean;
+  routeId?: string;
+  minimumSecurityMode?: "protected";
+  label?: string;
+  invite?: string;
+  password?: string;
+}
+
+/** One serializer for the relay:// grammar, shared by connection URIs and invite links. */
+export function serializeRelayUri(parts: RelayUriParts): string {
+  const url = new URL(`relay://${parts.endpoint}/${encodeURIComponent(parts.serverId)}`);
+  url.searchParams.set("key", parts.daemonPublicKeyB64);
+  if (parts.routeId !== undefined) {
+    if (!RELAY_ROUTE_ID_PATTERN.test(parts.routeId)) {
       throw new Error("Relay connection URI has an invalid route");
     }
-    url.searchParams.set("route", parts.offer.relay.routeId);
-    useTls ??= relayEndpointDefaultsToTls(parts.offer.relay.endpoint);
+    url.searchParams.set("route", parts.routeId);
   }
-  if (useTls) url.searchParams.set("ssl", "true");
-  if (parts.offer.minimumSecurityMode) {
-    url.searchParams.set("security", parts.offer.minimumSecurityMode);
+  if (parts.useTls) url.searchParams.set("ssl", "true");
+  if (parts.minimumSecurityMode) {
+    url.searchParams.set("security", parts.minimumSecurityMode);
   }
   if (parts.password) url.searchParams.set("password", parts.password);
-  if (parts.offer.invite) url.searchParams.set("invite", parts.offer.invite);
+  if (parts.label) url.searchParams.set("label", parts.label);
+  if (parts.invite) url.searchParams.set("invite", parts.invite);
   return url.toString();
+}
+
+export function serializeRelayConnectionUri(parts: ParsedRelayConnectionUri): string {
+  const offer = parts.offer;
+  let useTls = offer.relay.useTls;
+  if (offer.v === 3) {
+    useTls ??= relayEndpointDefaultsToTls(offer.relay.endpoint);
+  }
+  return serializeRelayUri({
+    serverId: offer.serverId,
+    daemonPublicKeyB64: offer.daemonPublicKeyB64,
+    endpoint: offer.relay.endpoint,
+    useTls: useTls ?? false,
+    ...(offer.v === 3 ? { routeId: offer.relay.routeId } : {}),
+    ...(offer.minimumSecurityMode ? { minimumSecurityMode: offer.minimumSecurityMode } : {}),
+    ...(parts.password ? { password: parts.password } : {}),
+    ...(offer.label ? { label: offer.label } : {}),
+    ...(offer.invite ? { invite: offer.invite } : {}),
+  });
 }
 
 export type RelayRole = "server" | "client";
 // The relay protocol is v2 only. v1 was removed, and the relay rejects any other value.
 export const CURRENT_RELAY_PROTOCOL_VERSION = "2";
-// The hosted relay lives on the app origin.
-//
-// `relay.byspace.cc.cd` was a second hostname for the same Worker, from when the relay was its own
-// service. The Worker serves `/ws` on the app origin (`run_worker_first`), so the extra hostname was
-// a second route to the same Durable Object namespace and a second thing to keep pointing somewhere.
-// Retired: one origin per channel carries both the PWA and its relay, which is what a pairing offer
-// already assumes.
-export const DEFAULT_RELAY_ENDPOINT = "app.byspace.cc.cd:443";
-
-export function isBySpaceHostedRelayEndpoint(value: string | undefined): boolean {
-  return value === DEFAULT_RELAY_ENDPOINT;
-}
 
 function parsePort(portStr: string, context: string): number {
   const port = Number(portStr);
@@ -214,32 +242,6 @@ export function parseHostPort(input: string): HostPortParts {
 export function normalizeHostPort(input: string): string {
   const { host, port, isIpv6 } = parseHostPort(input);
   return isIpv6 ? `[${host}]:${port}` : `${host}:${port}`;
-}
-
-/**
- * Normalize a relay endpoint, filling in the port the endpoint implies.
- *
- * A bare host is a legitimate relay endpoint — the scheme decides the port — but `parseHostPort`
- * rejects it, so pairing links minted before the port was filled in (and anything a user types by
- * hand) failed with `Invalid host:port (expected localhost:6777)`.
- */
-export function normalizeRelayEndpointHostPort(input: string, useTls?: boolean): string {
-  const trimmed = input.trim();
-  if (!trimmed) {
-    throw new Error("Host is required");
-  }
-  try {
-    return normalizeHostPort(trimmed);
-  } catch {
-    // No port: fall through and add the one the scheme implies.
-  }
-  const bracketed = trimmed.startsWith("[") && trimmed.endsWith("]");
-  const host = bracketed ? trimmed.slice(1, -1) : trimmed;
-  if (!host) {
-    throw new Error("Host is required");
-  }
-  const port = useTls === false ? 80 : 443;
-  return bracketed ? `[${host}]:${port}` : `${host}:${port}`;
 }
 
 export function parseConnectionUri(input: string): ParsedConnectionUri {

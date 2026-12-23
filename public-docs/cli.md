@@ -265,6 +265,8 @@ Running the executable is the daemon, so `byspace` and `byspace daemon start` pr
 
 Reload validates the whole file, applies runtime-safe changes, and reports `appliedPaths`, `restartRequiredPaths`, and `overrideControlledPaths`. A setting that needs a restart is scheduled for the next idle moment; human output says so, and names `byspace restart` for applying it now. Use `--json` or `--format yaml` for the structured result. Run `byspace --host <target> reload` to reload a remote daemon's own configuration file. An older host that does not support reload returns an update-host error.
 
+`byspace onboard` writes a working configuration in one step: `--relay` enables the official Relay endpoint, `--relay-endpoint <address>` adds or updates a self-hosted endpoint and enables it, `--no-relay` disables every endpoint, and `--web-origin <url>` sets the canonical Web base URL that Pairing links open. Running it again with one flag changed updates that setting without replacing the rest of the Relay endpoint list.
+
 An update installs the new executable and never restarts on its own: the daemon restarts into it as soon as nothing is busy. See [Updates](/docs/updates).
 
 Use `BYSPACE_HOME` to run multiple isolated daemon instances.
@@ -280,17 +282,17 @@ byspace mcp-hub serve            # Run the MCP Hub as an MCP server over stdio
 
 ## Connecting to a remote daemon
 
-The global `--host` option accepts a host-port, `tcp://`, `ws://`/`wss://`, Unix socket, `pipe://`/Windows pipe, `ssh://` (username, SSH port, and `daemonPort`), or a pairing offer URL, the same `https://app.byspace.cc.cd/#offer=...` link the mobile app uses for QR pairing. Relay offers (v2 or v3 `routeId` with `minimumSecurityMode`) connect through the BySpace relay with the offer key pinned and end-to-end encryption, so you can drive a daemon on another machine without exposing it to the network.
+The global `--host` option accepts a host-port, `tcp://`, `ws://`/`wss://`, Unix socket, `pipe://`/Windows pipe, `ssh://` (username, SSH port, and `daemonPort`), or a Pairing link, the same `https://app.byspace.cc.cd/#offer=...` link the mobile app uses for QR pairing. Relay Pairing links (v2 or v3 `routeId` with `minimumSecurityMode`) connect through the Relay endpoint embedded in the link with the daemon key pinned and end-to-end encryption, so you can drive a daemon on another machine without exposing it to the network.
 
-Get an offer URL from the daemon you want to control:
+Get a Pairing link from the daemon you want to control:
 
 ```bash
-byspace pair                    # prints the QR code and the pairing link
-byspace pair --no-qr            # prints only the link
-byspace pair --relay host:port  # mints the offer against that relay instead of asking the daemon
+byspace pair                  # prints one QR code and Pairing link per enabled Relay endpoint
+byspace pair --no-qr          # prints only the links
+byspace pair --relay home     # filters enabled Relay endpoints by label or address
 ```
 
-Relay is off for new installations: enable it with `byspace onboard --relay`, or from **Settings → your host → Pair a device**. `byspace pair` prints an offer for the daemon as it is configured and does not enable the relay. Relay pairing is end-to-end encrypted. See [Security](/docs/security).
+Each enabled Relay endpoint produces its own Pairing link, carrying the daemon identity, that endpoint's address and TLS setting, and its label. `byspace pair` prints links for the daemon as it is configured and does not enable the relay. Relay is off for new installations: enable the official endpoint in **Settings → your host → Relay** or with `byspace onboard --relay`, or add a self-hosted endpoint with `byspace onboard --relay-endpoint <address>`. Relay pairing is end-to-end encrypted. See [Security](/docs/security).
 
 Use it from anywhere:
 

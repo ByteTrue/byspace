@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1603,84 +1602,78 @@ func hostedAppBaseURL(version string) string {
 	return "https://app.byspace.cc.cd"
 }
 
-// normalizeRelayEndpoint fills in the port a bare host implies.
-//
-// The offer carries `host:port` and the client parses it with parseHostPort, which rejects a bare
-// host with `Invalid host:port (expected localhost:6777)`. Operators write `app-beta.byspace.cc.cd`
-// in config and on the command line, so the port is filled in rather than demanded.
-func normalizeRelayEndpoint(endpoint string, useTLS bool) string {
-	ep := strings.TrimSpace(endpoint)
-	if ep == "" {
-		return ep
-	}
-	if strings.Contains(ep, "://") {
-		// A ws:// or wss:// override names its own scheme and port.
-		return ep
-	}
-	if _, _, err := net.SplitHostPort(ep); err == nil {
-		return ep
-	}
-	host := strings.TrimSuffix(strings.TrimPrefix(ep, "["), "]")
-	if host == "" {
-		return ep
-	}
-	port := "80"
-	if useTLS {
-		port = "443"
-	}
-	return net.JoinHostPort(host, port)
+type PairingOfferIdentity struct {
+	ServerID     string
+	PublicKeyB64 string
+	Version      string
+}
+
+type PairingOfferTarget struct {
+	RelayEndpoint string
+	UseTLS        bool
+	AppBaseURL    string
+	Label         string
 }
 
 // BuildPairingOfferURL constructs a ConnectionOfferV2 fragment URL (#offer=<base64url>).
-func (s *Server) BuildPairingOfferURL(relayEndpoint string, useTLS bool, appBaseURL string) string {
-	return BuildPairingOfferURLForHome(s.serverID, s.pubKeyB64, s.version, relayEndpoint, useTLS, appBaseURL)
+func (s *Server) BuildPairingOfferURL(target PairingOfferTarget) (string, error) {
+	return BuildPairingOfferURLForHome(PairingOfferIdentity{
+		ServerID:     s.serverID,
+		PublicKeyB64: s.pubKeyB64,
+		Version:      s.version,
+	}, target)
 }
 
 // BuildPairingOfferURLForHome mints a pairing offer from a home's identity alone.
 //
-// The offer needs the server id, the public key, the version and the hostname — nothing else. The
-// CLI calls this to mint a link when no daemon is reachable, and it must not construct a Server to
-// do so: server.New runs the daemon's boot path (ensuring the home workspace, writing the CLI
-// credential, rebuilding the workspace registry, restoring terminal sessions), so a `byspace pair`
-// against an unreachable daemon would mutate a home it was only asked to read. Reading the two
-// identity files keeps the command side-effect free.
-func BuildPairingOfferURLForHome(serverID, pubKeyB64, version, relayEndpoint string, useTLS bool, appBaseURL string) string {
-	ep := strings.TrimSpace(relayEndpoint)
+// The offer needs the server id, the public key, the version, the relay endpoint, its label and
+// the Web base URL — nothing else. The CLI calls this to mint links when no daemon is reachable,
+// and it must not construct a Server to do so: server.New runs the daemon's boot path (ensuring
+// the home workspace, writing the CLI credential, rebuilding the workspace registry, restoring
+// terminal sessions), so a `byspace pair` against an unreachable daemon would mutate a home it was
+// only asked to read. Reading the two identity files keeps the command side-effect free.
+func BuildPairingOfferURLForHome(identity PairingOfferIdentity, target PairingOfferTarget) (string, error) {
+	ep := strings.TrimSpace(target.RelayEndpoint)
 	if ep == "" {
-		ep = strings.TrimSpace(os.Getenv("BYSPACE_RELAY_ENDPOINT"))
+		return "", errors.New("relay endpoint is required")
 	}
-	if ep == "" {
-		ep = "app.byspace.cc.cd:443"
-		useTLS = true
+	useTLS := target.UseTLS
+	normalized, resolvedTLS, err := store.NormalizeRelayAddress(ep, &useTLS)
+	if err != nil {
+		return "", fmt.Errorf("relay endpoint %q: %w", target.RelayEndpoint, err)
 	}
-	ep = normalizeRelayEndpoint(ep, useTLS)
-	baseURL := strings.TrimSpace(appBaseURL)
+	ep = normalized
+	useTLS = resolvedTLS
+	baseURL := strings.TrimSpace(target.AppBaseURL)
 	if baseURL == "" {
 		baseURL = strings.TrimSpace(os.Getenv("BYSPACE_APP_BASE_URL"))
 	}
 	if baseURL == "" {
-		baseURL = hostedAppBaseURL(version)
+		baseURL = hostedAppBaseURL(identity.Version)
 	}
 
 	hostname, _ := os.Hostname()
 	offer := map[string]any{
 		"v":                  2,
-		"serverId":           serverID,
-		"daemonPublicKeyB64": pubKeyB64,
+		"serverId":           identity.ServerID,
+		"daemonPublicKeyB64": identity.PublicKeyB64,
 		"relay": map[string]any{
 			"endpoint": ep,
 			"useTls":   useTLS,
 		},
 		"hostname": hostname,
 	}
-	b, _ := json.Marshal(offer)
+	if trimmedLabel := strings.TrimSpace(target.Label); trimmedLabel != "" {
+		offer["label"] = trimmedLabel
+	}
+	b, err := json.Marshal(offer)
+	if err != nil {
+		return "", err
+	}
 	encoded := base64.RawURLEncoding.EncodeToString(b)
-	return strings.TrimRight(baseURL, "/") + "/#offer=" + encoded
+	return strings.TrimRight(baseURL, "/") + "/#offer=" + encoded, nil
 }
 
-// storedAppBaseURL reads the app base URL from the daemon config. The daemon stores it flat
-// (`appBaseUrl`), while the wire and the node daemon speak `app.baseUrl`; the config snapshot
-// maps between them, so both spellings are accepted here.
 // StoredAppBaseURL is the app origin this home is configured for.
 //
 // Exported because the CLI mints pairing offers in-process when no daemon is reachable, and it has
@@ -1690,9 +1683,6 @@ func StoredAppBaseURL(cfg map[string]any) string {
 }
 
 func storedAppBaseURL(cfg map[string]any) string {
-	if v, ok := cfg["appBaseUrl"].(string); ok {
-		return strings.TrimSpace(v)
-	}
 	if app, ok := cfg["app"].(map[string]any); ok {
 		if v, ok := app["baseUrl"].(string); ok {
 			return strings.TrimSpace(v)
@@ -1707,43 +1697,45 @@ func (s *Server) handleGetPairingOffer(ctx context.Context, sink frameSink, raw 
 	}
 	_ = json.Unmarshal(raw, &req)
 
-	// A pairing offer only makes sense through a relay: the phone cannot reach this daemon
-	// directly. With the relay off, node returns no url and no qr rather than handing out a
-	// link that can never connect — a scanned QR that silently fails is worse than "enable the
-	// relay first".
-	relayCfg := relayConfigFromStore(s.store.LoadDaemonConfig())
-	// A `--relay` flag outranks the stored config: an operator who launched the daemon pointed
-	// somewhere means it, and handing out an offer for the stored endpoint would send devices to
-	// a relay this daemon is not connected to.
-	s.mu.Lock()
-	if override := s.relayOverride; override != "" {
-		relayCfg.Enabled = true
-		relayCfg.Endpoint = override
-		relayCfg.PublicEndpoint = override
-		relayCfg.UseTLS = s.relayUseTLS || relayEndpointImpliesTLS(override)
-		relayCfg.PublicUseTLS = relayCfg.UseTLS
-	}
-	s.mu.Unlock()
-	if !relayCfg.Enabled || strings.TrimSpace(relayCfg.Endpoint) == "" {
-		_ = s.sendSessionMsg(ctx, sink, "daemon.get_pairing_offer.response", map[string]any{
-			"requestId":    req.RequestID,
-			"url":          "",
-			"qr":           nil,
-			"relayEnabled": false,
+	// Pairing offers exist only for enabled Relay endpoints: a disabled endpoint cannot be dialled,
+	// and a scanned QR that silently fails is worse than reporting no offer.
+	endpoints, err := s.effectiveRelayEndpoints()
+	if err != nil {
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId": req.RequestID, "requestType": "daemon.get_pairing_offer.request",
+			"error": err.Error(), "code": "relay_config_invalid",
 		})
 		return
 	}
-
-	offerURL := s.BuildPairingOfferURL(relayCfg.ClientRelayEndpoint(), relayCfg.ClientRelayUseTLS(), storedAppBaseURL(s.store.LoadDaemonConfig()))
-	var qrText any
-	if qr, qrErr := RenderASCIIQRCode(offerURL); qrErr == nil {
-		qrText = qr
+	built, err := BuildPairingOffers(PairingOfferBuildInput{
+		Identity: PairingOfferIdentity{
+			ServerID:     s.serverID,
+			PublicKeyB64: s.pubKeyB64,
+			Version:      s.version,
+		},
+		AppBaseURL: storedAppBaseURL(s.store.LoadDaemonConfig()),
+		Endpoints:  endpoints,
+	})
+	if err != nil {
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId": req.RequestID, "requestType": "daemon.get_pairing_offer.request",
+			"error": err.Error(), "code": "pairing_offer_failed",
+		})
+		return
+	}
+	offers := make([]map[string]any, 0, len(built))
+	for _, offer := range built {
+		offers = append(offers, map[string]any{
+			"endpointId": offer.EndpointID,
+			"label":      offer.Label,
+			"address":    offer.Address,
+			"useTls":     offer.UseTLS,
+			"url":        offer.URL,
+		})
 	}
 	_ = s.sendSessionMsg(ctx, sink, "daemon.get_pairing_offer.response", map[string]any{
-		"requestId":    req.RequestID,
-		"url":          offerURL,
-		"qr":           qrText,
-		"relayEnabled": true,
+		"requestId": req.RequestID,
+		"offers":    offers,
 	})
 }
 

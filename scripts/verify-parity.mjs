@@ -27,12 +27,12 @@ export function createVerificationSteps(repoRoot = ROOT) {
     .map((name) => join("scripts", name));
   return [
     { name: "Go build", command: "go", args: ["build", "./..."] },
-    { name: "Daemon binary", command: "npm", args: ["run", "build:daemon"] },
     {
       name: "Web build",
       command: "npm",
-      args: ["run", "build", "--workspace=@bytetrue/web"],
+      args: ["run", "build:daemon-web-ui"],
     },
+    { name: "Daemon binary", command: "npm", args: ["run", "build:daemon"] },
     { name: "Typecheck", command: "npm", args: ["run", "typecheck"] },
     { name: "Lint", command: "npm", args: ["run", "lint"] },
     { name: "Format check", command: "npm", args: ["run", "format:check"] },

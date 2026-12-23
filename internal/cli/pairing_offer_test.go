@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -13,106 +14,199 @@ import (
 	"github.com/ByteTrue/byspace/internal/server"
 )
 
-// An offer minted without a reachable daemon must name the app origin the home is configured for.
-//
-// `byspace pair` asks the running daemon for the offer. That needs the websocket, which a
-// password-protected daemon refuses without the password, so the common case is the in-process
-// fallback. The fallback derived the origin from the CLI version — a hyphen meant the prerelease app
-// — which sent a home configured for `app.byspace.cc.cd` a link into a different deployment.
-func TestOfflinePairingOfferUsesTheConfiguredAppOrigin(t *testing.T) {
+func TestOfflinePairingOffersUseConfiguredEndpointsAndAppOrigin(t *testing.T) {
 	homeDir := t.TempDir()
 	writeHomeConfig(t, homeDir, `{
   "version": 1,
-  "daemon": {"relay": {"enabled": true}},
+  "daemon": {
+    "relayEndpoints": [
+      {"id":"relay_official","label":"Official relay","address":"app.byspace.cc.cd:443","useTls":true,"enabled":false},
+      {"id":"relay_vps","label":"Home VPS","address":"relay.example.com:443","useTls":true,"enabled":true}
+    ]
+  },
   "app": {"baseUrl": "https://app.byspace.cc.cd"}
 }`)
 
-	offer := buildOfflinePairingOffer("0.21.0-beta.4", homeDir, "", true, "")
-	origin, relay := decodeOffer(t, offer)
-
-	if origin != "https://app.byspace.cc.cd" {
-		t.Fatalf("app origin = %q, want the configured one", origin)
+	offers, err := buildOfflinePairingOffers("0.21.0-beta.4", homeDir, "")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if relay.Endpoint != "app.byspace.cc.cd:443" || !relay.UseTLS {
-		t.Fatalf("relay = %+v, want the hosted relay over TLS", relay)
+	if len(offers) != 1 {
+		t.Fatalf("offers = %+v, want one per enabled endpoint", offers)
+	}
+	offer := offers[0]
+	origin, label, relay := decodeOffer(t, offer.URL)
+	if origin != "https://app.byspace.cc.cd" {
+		t.Fatalf("app origin = %q, want the configured Web base URL", origin)
+	}
+	if label != "Home VPS" {
+		t.Fatalf("label = %q, want Home VPS", label)
+	}
+	if relay.Endpoint != "relay.example.com:443" || !relay.UseTLS {
+		t.Fatalf("relay = %+v, want the configured endpoint", relay)
 	}
 }
 
-// A home with no app configured keeps the version-derived default.
-func TestOfflinePairingOfferFallsBackToTheVersionDefault(t *testing.T) {
+func TestOfflinePairingOffersFallBackToTheVersionDefaultOrigin(t *testing.T) {
 	homeDir := t.TempDir()
-	writeHomeConfig(t, homeDir, `{"version": 1}`)
-
-	origin, _ := decodeOffer(t, buildOfflinePairingOffer("0.21.0-beta.4", homeDir, "", true, ""))
+	writeHomeConfig(t, homeDir, `{
+  "version": 1,
+  "daemon": {
+    "relayEndpoints": [
+      {"id":"relay_vps","label":"Home VPS","address":"relay.example.com:443","useTls":true,"enabled":true}
+    ]
+  }
+}`)
+	offers, err := buildOfflinePairingOffers("0.21.0-beta.4", homeDir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin, _, _ := decodeOffer(t, offers[0].URL)
 	if origin != "https://app-beta.byspace.cc.cd" {
-		t.Fatalf("app origin = %q, want the prerelease default for a prerelease build", origin)
+		t.Fatalf("app origin = %q, want the prerelease default", origin)
 	}
 
-	origin, _ = decodeOffer(t, buildOfflinePairingOffer("0.21.0", homeDir, "", true, ""))
+	offers, err = buildOfflinePairingOffers("0.21.0", homeDir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin, _, _ = decodeOffer(t, offers[0].URL)
 	if origin != "https://app.byspace.cc.cd" {
-		t.Fatalf("app origin = %q, want the stable default for a stable build", origin)
+		t.Fatalf("app origin = %q, want the stable default", origin)
 	}
 }
 
-// An explicit flag still wins: the operator asked for those values.
-func TestOfflinePairingOfferKeepsExplicitOverrides(t *testing.T) {
+func TestOfflinePairingOffersKeepExplicitAppOverride(t *testing.T) {
 	homeDir := t.TempDir()
 	writeHomeConfig(t, homeDir, `{
   "version": 1,
-  "daemon": {"relay": {"enabled": true, "endpoint": "relay.example:443"}},
+  "daemon": {
+    "relayEndpoints": [
+      {"id":"relay_vps","label":"Home VPS","address":"10.0.0.5:8787","useTls":false,"enabled":true}
+    ]
+  },
   "app": {"baseUrl": "https://app.byspace.cc.cd"}
 }`)
-
-	origin, relay := decodeOffer(t, buildOfflinePairingOffer(
-		"0.21.0-beta.4", homeDir, "10.0.0.5:8787", false, "https://staging.example",
-	))
+	offers, err := buildOfflinePairingOffers("0.21.0-beta.4", homeDir, "https://staging.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin, _, relay := decodeOffer(t, offers[0].URL)
 	if origin != "https://staging.example" {
-		t.Fatalf("app origin = %q, want the explicit one", origin)
+		t.Fatalf("app origin = %q, want the explicit override", origin)
 	}
 	if relay.Endpoint != "10.0.0.5:8787" || relay.UseTLS {
 		t.Fatalf("relay = %+v, want the explicit one over plaintext", relay)
 	}
 }
 
-// Minting an offer must not run the daemon's boot path.
-//
-// `byspace pair --addr <an unreachable daemon>` falls through to the offline offer, and that path
-// used to construct a Server to read two identity values. server.New creates the home workspace
-// (`chief`), writes the CLI credential, and rebuilds the workspace registry — so pointing `pair` at
-// a home started that home's daemon machinery just to print a link. Read the identity files instead
-// and none of that happens.
-func TestOfflinePairingOfferDoesNotBootTheHome(t *testing.T) {
+// Minting offers must not run the daemon's boot path.
+func TestOfflinePairingOffersDoNotBootTheHome(t *testing.T) {
 	homeDir := t.TempDir()
-	writeHomeConfig(t, homeDir, `{"version": 1}`)
+	writeHomeConfig(t, homeDir, `{
+  "version": 1,
+  "daemon": {
+    "relayEndpoints": [
+      {"id":"relay_official","label":"Official relay","address":"app.byspace.cc.cd:443","useTls":true,"enabled":true}
+    ]
+  }
+}`)
 
-	offer := buildOfflinePairingOffer("0.21.0", homeDir, "", true, "")
-	if !strings.Contains(offer, "#offer=") {
-		t.Fatalf("no offer minted: %q", offer)
+	offers, err := buildOfflinePairingOffers("0.21.0", homeDir, "")
+	if err != nil {
+		t.Fatal(err)
 	}
-
+	if len(offers) != 1 || !strings.Contains(offers[0].URL, "#offer=") {
+		t.Fatalf("offers = %+v", offers)
+	}
 	for _, bootArtifact := range []string{"chief", "cli-credential"} {
 		if _, err := os.Stat(filepath.Join(homeDir, bootArtifact)); err == nil {
-			t.Fatalf("minting the offer created %s, which is a daemon boot side effect", bootArtifact)
+			t.Fatalf("minting offers created %s, which is a daemon boot side effect", bootArtifact)
 		}
-	}
-
-	// The identity files the offer does need are created on demand and are not side effects.
-	if _, err := os.Stat(filepath.Join(homeDir, "server-id")); err != nil {
-		t.Fatalf("the offer minted without a server id: %v", err)
 	}
 }
 
-// An explicit --addr that cannot be reached must fail, not silently mint the default home's offer.
-//
-// The two homes have different server ids and keys. Falling back to an offline mint would hand the
-// operator a link that pairs a device against the wrong daemon, with nothing to say the named one
-// was not the one described. Port 1 on loopback is closed, so the dial fails fast. The explicit addr
-// short-circuits candidate resolution, so this never touches the default home's daemon on 6777.
-func TestPairingOfferRefusesToMintForAnotherHomeWhenAddrUnreachable(t *testing.T) {
-	homeDir := t.TempDir()
-	writeHomeConfig(t, homeDir, `{"version": 1}`)
+func TestPairingCommandPrintsOneLinkPerEnabledEndpointAndFilters(t *testing.T) {
+	mock := startMockChiefDaemon(t, func(req map[string]any) mockChiefResponse {
+		if req["type"] != "daemon.get_pairing_offer.request" {
+			t.Fatalf("unexpected request %v", req)
+		}
+		return mockChiefResponse{
+			MessageType: "daemon.get_pairing_offer.response",
+			Payload: map[string]any{
+				"requestId": req["requestId"],
+				"offers": []any{
+					map[string]any{
+						"endpointId": "relay_official", "label": "Official relay",
+						"address": "app.byspace.cc.cd:443", "useTls": true,
+						"url": "https://app.byspace.cc.cd/#offer=one",
+					},
+					map[string]any{
+						"endpointId": "relay_vps", "label": "Home VPS",
+						"address": "relay.example.com:443", "useTls": true,
+						"url": "https://app.byspace.cc.cd/#offer=two",
+					},
+				},
+			},
+		}
+	})
 
-	_, err := pairingOfferURL("0.21.0", homeDir, "127.0.0.1:1")
+	var out bytes.Buffer
+	if err := runPairCmd("0.21.0", []string{"--addr", mock.addr, "--no-qr"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	text := out.String()
+	if !strings.Contains(text, "Official relay") || !strings.Contains(text, "#offer=one") ||
+		!strings.Contains(text, "Home VPS") || !strings.Contains(text, "#offer=two") {
+		t.Fatalf("pair output missing offers:\n%s", text)
+	}
+
+	out.Reset()
+	if err := runPairCmd("0.21.0", []string{"--addr", mock.addr, "--no-qr", "--relay", "home"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "#offer=one") || !strings.Contains(out.String(), "#offer=two") {
+		t.Fatalf("label filter output:\n%s", out.String())
+	}
+
+	out.Reset()
+	if err := runPairCmd("0.21.0", []string{"--addr", mock.addr, "--no-qr", "--relay", "relay.example.com"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "#offer=one") || !strings.Contains(out.String(), "#offer=two") {
+		t.Fatalf("address filter output:\n%s", out.String())
+	}
+
+	if err := runPairCmd("0.21.0", []string{"--addr", mock.addr, "--no-qr", "--relay", "missing"}, &out); err == nil {
+		t.Fatal("a filter matching no endpoint must fail")
+	}
+}
+
+func TestPairingCommandRejectsInvalidOfferShapes(t *testing.T) {
+	mock := startMockChiefDaemon(t, func(req map[string]any) mockChiefResponse {
+		return mockChiefResponse{
+			MessageType: "daemon.get_pairing_offer.response",
+			Payload: map[string]any{
+				"requestId": req["requestId"],
+				"offers": []any{
+					map[string]any{
+						"endpointId": "relay_vps", "label": "Home VPS",
+						"address": "relay.example.com:443", "useTls": "yes",
+						"url": "https://app.byspace.cc.cd/#offer=one",
+					},
+				},
+			},
+		}
+	})
+
+	var out bytes.Buffer
+	if err := runPairCmd("0.21.0", []string{"--addr", mock.addr, "--no-qr"}, &out); err == nil {
+		t.Fatal("an invalid offers payload must fail explicitly")
+	}
+}
+
+func TestPairingOfferRefusesToMintForAnotherHomeWhenAddrUnreachable(t *testing.T) {
+	_, err := pairingOffers("0.21.0", t.TempDir(), "127.0.0.1:1")
 	if err == nil {
 		t.Fatal("an unreachable --addr minted an offer instead of failing")
 	}
@@ -133,7 +227,7 @@ type offerRelay struct {
 	UseTLS   bool   `json:"useTls"`
 }
 
-func decodeOffer(t *testing.T, offer string) (string, offerRelay) {
+func decodeOffer(t *testing.T, offer string) (string, string, offerRelay) {
 	t.Helper()
 	marker := "#offer="
 	idx := strings.Index(offer, marker)
@@ -146,6 +240,7 @@ func decodeOffer(t *testing.T, offer string) (string, offerRelay) {
 		t.Fatalf("offer fragment is not base64url: %v", err)
 	}
 	var payload struct {
+		Label string     `json:"label"`
 		Relay offerRelay `json:"relay"`
 	}
 	if err := json.Unmarshal(decoded, &payload); err != nil {
@@ -155,37 +250,11 @@ func decodeOffer(t *testing.T, offer string) (string, offerRelay) {
 	if err != nil {
 		t.Fatalf("offer origin is not a URL: %v", err)
 	}
-	return u.Scheme + "://" + u.Host, payload.Relay
+	return u.Scheme + "://" + u.Host, payload.Label, payload.Relay
 }
 
-// An unset --home means the default home, and its config must still be read.
-//
-// The fallback was handed the empty flag value, so it opened no config at all and derived the origin
-// from the version even though the home it was minting for names one.
-func TestOfflinePairingOfferResolvesTheDefaultHome(t *testing.T) {
-	homeDir := t.TempDir()
-	writeHomeConfig(t, homeDir, `{
-  "version": 1,
-  "daemon": {"relay": {"enabled": true}},
-  "app": {"baseUrl": "https://app.byspace.cc.cd"}
-}`)
-	t.Setenv("BYSPACE_HOME", homeDir)
-
-	origin, _ := decodeOffer(t, buildOfflinePairingOffer("0.21.0-beta.5", "", "", true, ""))
-	if origin != "https://app.byspace.cc.cd" {
-		t.Fatalf("app origin = %q, want the configured one from the default home", origin)
-	}
-}
-
-// The QR code is what `byspace pair` prints by default.
-//
-// The reference CLI always rendered one — pairing with a phone means scanning — but the Go port
-// made it an opt-in `--qr` flag, so the common case printed a link and nothing to scan.
 func TestPairingQRCodeIsRenderedNotOptIn(t *testing.T) {
 	offer := "https://app.example.test/#offer=abc"
-
-	// Not a terminal: the code is skipped silently, because block characters in a log are useless.
-	// (The test process is not a terminal, which is exactly the case being checked.)
 	qr, reason := renderPairingQRCode(offer, io.Discard)
 	if qr != "" {
 		t.Fatalf("a QR code was rendered to a non-terminal")
@@ -193,8 +262,6 @@ func TestPairingQRCodeIsRenderedNotOptIn(t *testing.T) {
 	if reason != "" {
 		t.Fatalf("a non-terminal got an explanation it cannot need: %q", reason)
 	}
-
-	// The renderer itself works, which is what the default path depends on.
 	code, err := server.RenderASCIIQRCode(offer)
 	if err != nil {
 		t.Fatalf("RenderASCIIQRCode: %v", err)

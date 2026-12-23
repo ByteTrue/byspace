@@ -9,21 +9,36 @@ import {
   type InviteFormSeed,
 } from "./invite-form-model";
 
-function endpoints(overrides?: Partial<InviteEndpoints>): InviteEndpoints {
+function pairingUrl(input: { endpoint: string; useTls: boolean; label?: string }): string {
   const offer = {
     v: 2 as const,
     serverId: "srv_1",
     daemonPublicKeyB64: "key",
-    relay: { endpoint: "relay.example:443", useTls: true },
+    relay: { endpoint: input.endpoint, useTls: input.useTls },
+    ...(input.label ? { label: input.label } : {}),
   };
   const encoded = globalThis
     .btoa(JSON.stringify(offer))
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
     .replace(/=+$/, "");
+  return `https://app.example/#offer=${encoded}`;
+}
+
+function endpoints(overrides?: Partial<InviteEndpoints>): InviteEndpoints {
   return {
     admission: { protectionOff: false, relayRequiresAuth: true, passwordConfigured: false },
-    relayPairingUrl: `https://app.example/#offer=${encoded}`,
+    relayEndpoints: [
+      {
+        endpointId: "relay_home",
+        label: "Home VPS",
+        pairingUrl: pairingUrl({
+          endpoint: "relay.example:443",
+          useTls: true,
+          label: "Home VPS",
+        }),
+      },
+    ],
     canEnableRelay: false,
     directEndpoints: [{ hostPort: "100.64.0.7:6777", useTls: false }],
     tailscaleEndpoint: null,
@@ -60,7 +75,7 @@ describe("invite form model", () => {
       audience: "self",
       showAudience: true,
       showNameAndRole: false,
-      connection: "relay",
+      connection: "relay:relay_home",
       recipient: null,
       canSubmit: true,
     });
@@ -75,6 +90,7 @@ describe("invite form model", () => {
     if (state.step !== "share") throw new Error("expected share");
     expect(state.link).toContain("https://app.example/#offer=");
     expect(parseConnectionOfferFromUrl(state.link)?.invite).toBe("byspace_inv_tok");
+    expect(parseConnectionOfferFromUrl(state.link)?.label).toBe("Home VPS");
     expect(state.expiry).toEqual({ unit: "minutes", count: 10 });
   });
 
@@ -127,7 +143,7 @@ describe("invite form model", () => {
     const submit = model.submit();
     expect(model.getState().step).toBe("creating");
     model.applyEndpoints(
-      endpoints({ relayPairingUrl: null, canEnableRelay: true, directEndpoints: [] }),
+      endpoints({ relayEndpoints: [], canEnableRelay: true, directEndpoints: [] }),
     );
     resolveCreate?.(created());
     await submit;
@@ -153,7 +169,7 @@ describe("invite form model", () => {
       seed({
         endpoints: endpoints({
           admission: { protectionOff: true, relayRequiresAuth: false, passwordConfigured: false },
-          relayPairingUrl: null,
+          relayEndpoints: [],
           canEnableRelay: true,
           directEndpoints: [],
         }),
@@ -166,8 +182,83 @@ describe("invite form model", () => {
       relayIsOff: true,
       canSubmit: false,
       openRouteWarning: true,
-      connections: ["relay"],
+      connections: [{ id: "relay", kind: "relay-enable" }],
     });
+  });
+
+  test("selects the first relay endpoint after relay is enabled", () => {
+    const model = openInviteForm(
+      seed({
+        endpoints: endpoints({
+          relayEndpoints: [],
+          canEnableRelay: true,
+          directEndpoints: [],
+        }),
+      }),
+      { createInvitation: vi.fn() },
+    );
+    expect(model.getState()).toMatchObject({
+      connection: "relay",
+      relayIsOff: true,
+      canSubmit: false,
+    });
+    model.applyEndpoints(endpoints());
+    expect(model.getState()).toMatchObject({
+      connection: "relay:relay_home",
+      relayIsOff: false,
+      connectionLost: null,
+      canSubmit: true,
+    });
+  });
+
+  test("chooses one relay endpoint and composes only that endpoint's link from one token", async () => {
+    const createInvitation = vi.fn().mockResolvedValue(created());
+    const model = openInviteForm(
+      seed({
+        endpoints: endpoints({
+          relayEndpoints: [
+            {
+              endpointId: "relay_home",
+              label: "Home VPS",
+              pairingUrl: pairingUrl({
+                endpoint: "relay-home.example:443",
+                useTls: true,
+                label: "Home VPS",
+              }),
+            },
+            {
+              endpointId: "relay_work",
+              label: "Work",
+              pairingUrl: pairingUrl({
+                endpoint: "relay-work.example:8080",
+                useTls: false,
+                label: "Work",
+              }),
+            },
+          ],
+        }),
+      }),
+      { createInvitation },
+    );
+    expect(model.getState()).toMatchObject({
+      connection: "relay:relay_home",
+      connections: [
+        { id: "relay:relay_home", kind: "relay", label: "Home VPS", endpointId: "relay_home" },
+        { id: "relay:relay_work", kind: "relay", label: "Work", endpointId: "relay_work" },
+        { id: "direct", kind: "direct" },
+      ],
+    });
+
+    model.setConnection("relay:relay_work");
+    await model.submit();
+    expect(createInvitation).toHaveBeenCalledTimes(1);
+    const state = model.getState();
+    expect(state.step).toBe("share");
+    if (state.step !== "share") throw new Error("expected share");
+    const offer = parseConnectionOfferFromUrl(state.link);
+    expect(offer?.invite).toBe("byspace_inv_tok");
+    expect(offer?.label).toBe("Work");
+    expect(offer?.relay).toEqual({ endpoint: "relay-work.example:8080", useTls: false });
   });
 
   test("times out the share step and supports creating a new invite", async () => {
@@ -220,14 +311,14 @@ describe("invite form model", () => {
     model.applyEndpoints(endpoints());
     expect(model.getState()).toMatchObject({
       loading: false,
-      connection: "relay",
+      connection: "relay:relay_home",
       canSubmit: true,
     });
     model.setConnection("direct");
     model.applyEndpoints(endpoints({ directEndpoints: [] }));
     expect(model.getState()).toMatchObject({
       connection: null,
-      connectionLost: "direct",
+      connectionLost: { id: "direct", kind: "direct" },
       canSubmit: false,
     });
   });
