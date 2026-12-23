@@ -4,6 +4,7 @@ import {
   describeHostConnection,
   formatConnectionEndpoint,
   isTailscaleEndpoint,
+  resolveHostDisplayConnection,
 } from "./connection-display";
 
 describe("formatConnectionEndpoint", () => {
@@ -86,6 +87,48 @@ describe("describeActiveConnection", () => {
         label: "Home VPS",
       }),
     ).toEqual({ kind: "relay", detail: "Home VPS" });
+  });
+});
+
+describe("resolveHostDisplayConnection", () => {
+  it("prefers the pinned route over the first saved route", () => {
+    const first = {
+      id: "direct:localhost:6777",
+      type: "directTcp" as const,
+      endpoint: "localhost:6777",
+    };
+    const pinned = {
+      id: "relay:wss:relay.example.com:443",
+      type: "relay" as const,
+      relayEndpoint: "relay.example.com:443",
+      useTls: true,
+      daemonPublicKeyB64: "pk",
+      label: "Home VPS",
+    };
+    expect(
+      resolveHostDisplayConnection({
+        serverId: "srv",
+        label: "Host",
+        appearance: { color: "none", badgeDisplay: "auto" },
+        lifecycle: {},
+        connections: [first, pinned],
+        pinnedConnectionId: pinned.id,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      }),
+    ).toBe(pinned);
+    expect(
+      resolveHostDisplayConnection({
+        serverId: "srv",
+        label: "Host",
+        appearance: { color: "none", badgeDisplay: "auto" },
+        lifecycle: {},
+        connections: [first, pinned],
+        pinnedConnectionId: null,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      }),
+    ).toBe(first);
   });
 });
 

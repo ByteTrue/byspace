@@ -27,6 +27,14 @@ interface SavedSettingsHostInput {
   additionalEndpoints?: string[];
 }
 
+export interface StoredHostSeed {
+  serverId: string;
+  label: string;
+  connections: readonly unknown[];
+  daemonPassword?: string;
+  pinnedConnectionId?: string | null;
+}
+
 const SECTION_LABELS = {
   general: "General",
   hosts: "Hosts",
@@ -117,6 +125,50 @@ export async function openCompactSettings(page: Page, expectedStartRoute: string
   await settingsButton.click();
   await expectAppRoute(page, buildSettingsRoute());
   await expect(page.getByTestId("settings-sidebar")).toBeVisible();
+}
+
+export async function seedSavedHostRecords(
+  page: Page,
+  hosts: readonly StoredHostSeed[],
+): Promise<void> {
+  await page.goto("/");
+  const nowIso = new Date().toISOString();
+  const registry = hosts.map((host) => ({
+    serverId: host.serverId,
+    label: host.label,
+    ...(host.daemonPassword ? { password: host.daemonPassword } : {}),
+    connections: host.connections,
+    pinnedConnectionId: host.pinnedConnectionId ?? null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  }));
+  const firstHost = registry[0];
+  if (!firstHost) {
+    throw new Error("Expected at least one settings host fixture.");
+  }
+  const preferences = buildCreateAgentPreferences();
+
+  await page.evaluate(
+    ({ keys, storedRegistry, storedPreferences }) => {
+      const nonce = localStorage.getItem(keys.seedNonce);
+      if (!nonce) {
+        throw new Error("Expected e2e seed nonce before overriding settings host registry.");
+      }
+
+      localStorage.setItem(keys.registry, JSON.stringify(storedRegistry));
+      localStorage.setItem("@byspace:create-agent-preferences", JSON.stringify(storedPreferences));
+      localStorage.setItem(keys.disableDefaultSeedOnce, nonce);
+    },
+    {
+      keys: {
+        disableDefaultSeedOnce: DISABLE_DEFAULT_SEED_ONCE_KEY,
+        registry: REGISTRY_KEY,
+        seedNonce: SEED_NONCE_KEY,
+      },
+      storedRegistry: registry,
+      storedPreferences: preferences,
+    },
+  );
 }
 
 export async function seedSavedSettingsHosts(

@@ -2204,7 +2204,9 @@ export const zhCN: TranslationResources = {
       qrAccessibility: "配对二维码",
       retry: "重试",
       copy: "复制",
+      copying: "复制中...",
       copied: "已复制",
+      copyFailed: "无法复制链接",
     },
   },
   rewind: {
@@ -3053,6 +3055,7 @@ export const zhCN: TranslationResources = {
           lastError: "上次错误：{{message}}",
           insecureWarning: "HTTPS Web 应用只能连接 wss 中继。ws 仅适用于本地网络。",
           connectedSince: "连接于 {{time}}",
+          override: "启动覆盖",
         },
         status: {
           connected: "已连接",

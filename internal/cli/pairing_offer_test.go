@@ -182,6 +182,29 @@ func TestPairingCommandPrintsOneLinkPerEnabledEndpointAndFilters(t *testing.T) {
 	}
 }
 
+func TestPairingCommandRejectsInvalidOfferShapes(t *testing.T) {
+	mock := startMockChiefDaemon(t, func(req map[string]any) mockChiefResponse {
+		return mockChiefResponse{
+			MessageType: "daemon.get_pairing_offer.response",
+			Payload: map[string]any{
+				"requestId": req["requestId"],
+				"offers": []any{
+					map[string]any{
+						"endpointId": "relay_vps", "label": "Home VPS",
+						"address": "relay.example.com:443", "useTls": "yes",
+						"url": "https://app.byspace.cc.cd/#offer=one",
+					},
+				},
+			},
+		}
+	})
+
+	var out bytes.Buffer
+	if err := runPairCmd("0.21.0", []string{"--addr", mock.addr, "--no-qr"}, &out); err == nil {
+		t.Fatal("an invalid offers payload must fail explicitly")
+	}
+}
+
 func TestPairingOfferRefusesToMintForAnotherHomeWhenAddrUnreachable(t *testing.T) {
 	_, err := pairingOffers("0.21.0", t.TempDir(), "127.0.0.1:1")
 	if err == nil {

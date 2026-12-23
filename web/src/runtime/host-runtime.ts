@@ -36,9 +36,9 @@ import {
   buildRelayWebSocketUrl,
   decodeOfferFragmentPayload,
   normalizeHostPort,
-  normalizeRelayEndpointHostPort,
   parseRelayConnectionUri,
 } from "@/utils/daemon-endpoints";
+import { normalizeRelayEndpointAddress } from "@/hosts/relay-endpoints";
 import { resolveAppVersion } from "@/utils/app-version";
 import { ConnectionOfferSchema, type ConnectionOffer } from "@/protocol/connection-offer";
 import {
@@ -50,6 +50,7 @@ import { getOrCreateConnectionId } from "@/utils/connection-id";
 import { z } from "zod";
 import { readValidatedJson } from "@/storage/validated-storage";
 import {
+  createUnavailableProbe,
   isProbeHealthy,
   probeLatencyMs,
   selectFirstHealthyConnection,
@@ -238,7 +239,7 @@ const PROBE_STEADY_MS = 10_000;
 const PROBE_MAX_BACKOFF_MS = 30_000;
 const CONFIGURED_OVERRIDE_BOOTSTRAP_RETRY_MS = 1_000;
 
-function toActiveConnection(connection: HostConnection): ActiveConnection {
+export function activeConnectionForConnection(connection: HostConnection): ActiveConnection {
   if (connection.type === "directTcp") {
     return {
       type: "directTcp",
@@ -629,6 +630,11 @@ function findConnectionById(host: HostProfile, connectionId: string | null): Hos
     return null;
   }
   return host.connections.find((connection) => connection.id === connectionId) ?? null;
+}
+
+interface ProbeFailureSummary {
+  message: string;
+  failure: ConnectionFailure;
 }
 
 interface HostConnectionDiff {
@@ -1220,23 +1226,18 @@ export class HostRuntimeController {
     error: unknown,
     rejection: DaemonHelloRejection | null,
   ): void {
-    const failure = toErrorMessage(error).trim();
     const failureInfo = classifyConnectionFailure(error, {
       connectionType: connection.type,
       ...(rejection ? { helloRejection: rejection } : {}),
     });
-    const unavailable: ConnectionProbeState = {
-      status: "unavailable",
-      latencyMs: probeLatencyMs(ctx.probeByConnectionId.get(connectionId)),
-    };
-    if (failure) {
-      Object.defineProperty(unavailable, "failure", { value: failure, enumerable: false });
-    }
-    Object.defineProperty(unavailable, "failureInfo", {
-      value: failureInfo,
-      enumerable: false,
-    });
-    ctx.probeByConnectionId.set(connectionId, unavailable);
+    ctx.probeByConnectionId.set(
+      connectionId,
+      createUnavailableProbe({
+        latencyMs: probeLatencyMs(ctx.probeByConnectionId.get(connectionId)),
+        failure: toErrorMessage(error),
+        failureInfo,
+      }),
+    );
   }
 
   private resetProbeState(): void {
@@ -1417,6 +1418,23 @@ export class HostRuntimeController {
     this.publishProbeState(ctx);
   }
 
+  private probeFailureForCandidates(ctx: ProbeCycleContext): ProbeFailureSummary | null {
+    const ordered = ctx.pinnedConnectionId
+      ? ctx.candidates.filter((candidate) => candidate.connectionId === ctx.pinnedConnectionId)
+      : ctx.candidates;
+    for (const candidate of ordered) {
+      const probe = ctx.probeByConnectionId.get(candidate.connectionId);
+      if (probe?.status !== "unavailable") continue;
+      const message = probe.failure ?? null;
+      if (!message) continue;
+      const failure =
+        probe.failureInfo ??
+        classifyConnectionFailure({ message }, { connectionType: candidate.connection.type });
+      return { message, failure };
+    }
+    return null;
+  }
+
   private async reconcileProbeResults(ctx: ProbeCycleContext): Promise<void> {
     try {
       if (!this.isCurrentProbeRequest(ctx.requestVersion)) return;
@@ -1428,7 +1446,24 @@ export class HostRuntimeController {
         probeByConnectionId: ctx.probeByConnectionId,
         pinnedConnectionId: ctx.pinnedConnectionId,
       });
-      if (!selectedConnectionId) return;
+      if (!selectedConnectionId) {
+        const probeFailure = this.probeFailureForCandidates(ctx);
+        if (
+          probeFailure &&
+          this.snapshot.connectionStatus !== "online" &&
+          !this.snapshot.lastError
+        ) {
+          this.applyConnectionEvent({
+            type: "connect_failed",
+            message: probeFailure.message,
+            failure: probeFailure.failure,
+          });
+          this.updateSnapshot(
+            toSnapshotConnectionPatch(this.connectionMachineState, this.connectionEpoch),
+          );
+        }
+        return;
+      }
       if (selectedConnectionId === liveActiveId) return;
       const target = ctx.successfulConnections.get(selectedConnectionId);
       if (!target) return;
@@ -1761,24 +1796,14 @@ export class HostRuntimeController {
     lastError: string | null,
   ): Map<string, ConnectionProbeState> {
     const probeByConnectionId = new Map(this.snapshot.probeByConnectionId);
-    const unavailable: ConnectionProbeState = {
-      status: "unavailable",
-      latencyMs: probeLatencyMs(probeByConnectionId.get(connectionId)),
-    };
-    const failureMessage = failure?.message ?? lastError ?? "";
-    if (failureMessage) {
-      Object.defineProperty(unavailable, "failure", {
-        value: failureMessage,
-        enumerable: false,
-      });
-    }
-    if (failure) {
-      Object.defineProperty(unavailable, "failureInfo", {
-        value: failure,
-        enumerable: false,
-      });
-    }
-    probeByConnectionId.set(connectionId, unavailable);
+    probeByConnectionId.set(
+      connectionId,
+      createUnavailableProbe({
+        latencyMs: probeLatencyMs(probeByConnectionId.get(connectionId)),
+        failure: failure?.message ?? lastError,
+        failureInfo: failure,
+      }),
+    );
     return probeByConnectionId;
   }
 
@@ -1864,7 +1889,7 @@ export class HostRuntimeController {
     this.applyConnectionEvent({
       type: "select_connection",
       connectionId: connection.id,
-      connection: toActiveConnection(connection),
+      connection: activeConnectionForConnection(connection),
     });
     this.snapshot = {
       ...this.snapshot,
@@ -2673,25 +2698,27 @@ export class HostRuntimeStore {
     daemonPublicKeyB64: string;
     routeId?: string;
     minimumSecurityMode?: "protected";
-    label?: string;
-    routeLabel?: string;
+    hostLabel?: string;
+    relayRouteLabel?: string;
     password?: string;
   }): Promise<HostProfile> {
-    const useTls = input.useTls ?? false;
+    const requestedUseTls = input.useTls ?? false;
     // The offer carries whatever the daemon configured, and a bare host is a legal choice there:
     // the scheme decides the port. `normalizeHostPort` demands an explicit one and threw
     // `Invalid host:port` before any connection was attempted.
-    const relayEndpoint = normalizeRelayEndpointHostPort(input.relayEndpoint, useTls);
+    const normalized = normalizeRelayEndpointAddress(input.relayEndpoint, requestedUseTls);
+    const relayEndpoint = normalized.address;
+    const useTls = normalized.useTls;
     const daemonPublicKeyB64 = input.daemonPublicKeyB64.trim();
     if (!daemonPublicKeyB64) {
       throw new Error("daemonPublicKeyB64 is required");
     }
-    const explicitUseTls = input.useTls !== undefined;
+    const explicitUseTls = input.useTls !== undefined || useTls !== requestedUseTls;
     const password = input.password?.trim();
-    const routeLabel = input.routeLabel?.trim();
+    const relayRouteLabel = input.relayRouteLabel?.trim();
     return this.upsertHostConnection({
       serverId: input.serverId,
-      label: input.label,
+      label: input.hostLabel,
       password,
       connection: {
         id: useTls ? `relay:wss:${relayEndpoint}` : `relay:${relayEndpoint}`,
@@ -2701,7 +2728,7 @@ export class HostRuntimeStore {
         daemonPublicKeyB64,
         ...(input.routeId ? { routeId: input.routeId } : {}),
         ...(input.minimumSecurityMode ? { minimumSecurityMode: input.minimumSecurityMode } : {}),
-        ...(routeLabel ? { label: routeLabel } : {}),
+        ...(relayRouteLabel ? { label: relayRouteLabel } : {}),
       },
     });
   }
@@ -2737,8 +2764,8 @@ export class HostRuntimeStore {
       ...(connection.minimumSecurityMode
         ? { minimumSecurityMode: connection.minimumSecurityMode }
         : {}),
-      ...(resolvedHostLabel ? { label: resolvedHostLabel } : {}),
-      ...(connection.label ? { routeLabel: connection.label } : {}),
+      ...(resolvedHostLabel ? { hostLabel: resolvedHostLabel } : {}),
+      ...(connection.label ? { relayRouteLabel: connection.label } : {}),
       ...(password ? { password } : {}),
     });
     if (offer.invite && !password && profile.password) {
@@ -2957,14 +2984,6 @@ export class HostRuntimeStore {
       }
       return { ...host, pinnedConnectionId: connectionId };
     });
-  }
-
-  async pinConnection(serverId: string, connectionId: string | null): Promise<void> {
-    await this.setPinnedConnection(serverId, connectionId);
-  }
-
-  async unpinConnection(serverId: string): Promise<void> {
-    await this.setPinnedConnection(serverId, null);
   }
 
   private async awaitControllerUpdate(serverId: string): Promise<void> {
@@ -3735,7 +3754,8 @@ export interface HostMutations {
     daemonPublicKeyB64: string;
     routeId?: string;
     minimumSecurityMode?: "protected";
-    label?: string;
+    hostLabel?: string;
+    relayRouteLabel?: string;
     password?: string;
   }) => Promise<HostProfile>;
   upsertConnectionFromOffer: (
@@ -3759,8 +3779,6 @@ export interface HostMutations {
   reorderConnections: (serverId: string, connectionIds: string[]) => Promise<void>;
   removeConnection: (serverId: string, connectionId: string) => Promise<void>;
   setPinnedConnection: (serverId: string, connectionId: string | null) => Promise<void>;
-  pinConnection: (serverId: string, connectionId: string | null) => Promise<void>;
-  unpinConnection: (serverId: string) => Promise<void>;
 }
 
 export function useHostMutations(): HostMutations {
@@ -3789,8 +3807,6 @@ export function useHostMutations(): HostMutations {
       removeConnection: (serverId, connectionId) => store.removeConnection(serverId, connectionId),
       setPinnedConnection: (serverId, connectionId) =>
         store.setPinnedConnection(serverId, connectionId),
-      pinConnection: (serverId, connectionId) => store.pinConnection(serverId, connectionId),
-      unpinConnection: (serverId) => store.unpinConnection(serverId),
     }),
     [store],
   );

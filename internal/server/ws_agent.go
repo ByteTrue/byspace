@@ -1590,9 +1590,26 @@ func hostedAppBaseURL(version string) string {
 	return "https://app.byspace.cc.cd"
 }
 
+type PairingOfferIdentity struct {
+	ServerID     string
+	PublicKeyB64 string
+	Version      string
+}
+
+type PairingOfferTarget struct {
+	RelayEndpoint string
+	UseTLS        bool
+	AppBaseURL    string
+	Label         string
+}
+
 // BuildPairingOfferURL constructs a ConnectionOfferV2 fragment URL (#offer=<base64url>).
-func (s *Server) BuildPairingOfferURL(relayEndpoint string, useTLS bool, appBaseURL string, label ...string) string {
-	return BuildPairingOfferURLForHome(s.serverID, s.pubKeyB64, s.version, relayEndpoint, useTLS, appBaseURL, label...)
+func (s *Server) BuildPairingOfferURL(target PairingOfferTarget) (string, error) {
+	return BuildPairingOfferURLForHome(PairingOfferIdentity{
+		ServerID:     s.serverID,
+		PublicKeyB64: s.pubKeyB64,
+		Version:      s.version,
+	}, target)
 }
 
 // BuildPairingOfferURLForHome mints a pairing offer from a home's identity alone.
@@ -1603,49 +1620,48 @@ func (s *Server) BuildPairingOfferURL(relayEndpoint string, useTLS bool, appBase
 // the home workspace, writing the CLI credential, rebuilding the workspace registry, restoring
 // terminal sessions), so a `byspace pair` against an unreachable daemon would mutate a home it was
 // only asked to read. Reading the two identity files keeps the command side-effect free.
-func BuildPairingOfferURLForHome(serverID, pubKeyB64, version, relayEndpoint string, useTLS bool, appBaseURL string, labelArg ...string) string {
-	label := ""
-	if len(labelArg) > 0 {
-		label = labelArg[0]
-	}
-	ep := strings.TrimSpace(relayEndpoint)
+func BuildPairingOfferURLForHome(identity PairingOfferIdentity, target PairingOfferTarget) (string, error) {
+	ep := strings.TrimSpace(target.RelayEndpoint)
 	if ep == "" {
-		return ""
+		return "", errors.New("relay endpoint is required")
 	}
-	if normalized, resolvedTLS, err := store.NormalizeRelayAddress(ep, &useTLS); err == nil {
-		ep = normalized
-		useTLS = resolvedTLS
+	useTLS := target.UseTLS
+	normalized, resolvedTLS, err := store.NormalizeRelayAddress(ep, &useTLS)
+	if err != nil {
+		return "", fmt.Errorf("relay endpoint %q: %w", target.RelayEndpoint, err)
 	}
-	baseURL := strings.TrimSpace(appBaseURL)
+	ep = normalized
+	useTLS = resolvedTLS
+	baseURL := strings.TrimSpace(target.AppBaseURL)
 	if baseURL == "" {
 		baseURL = strings.TrimSpace(os.Getenv("BYSPACE_APP_BASE_URL"))
 	}
 	if baseURL == "" {
-		baseURL = hostedAppBaseURL(version)
+		baseURL = hostedAppBaseURL(identity.Version)
 	}
 
 	hostname, _ := os.Hostname()
 	offer := map[string]any{
 		"v":                  2,
-		"serverId":           serverID,
-		"daemonPublicKeyB64": pubKeyB64,
+		"serverId":           identity.ServerID,
+		"daemonPublicKeyB64": identity.PublicKeyB64,
 		"relay": map[string]any{
 			"endpoint": ep,
 			"useTls":   useTLS,
 		},
 		"hostname": hostname,
 	}
-	if trimmedLabel := strings.TrimSpace(label); trimmedLabel != "" {
+	if trimmedLabel := strings.TrimSpace(target.Label); trimmedLabel != "" {
 		offer["label"] = trimmedLabel
 	}
-	b, _ := json.Marshal(offer)
+	b, err := json.Marshal(offer)
+	if err != nil {
+		return "", err
+	}
 	encoded := base64.RawURLEncoding.EncodeToString(b)
-	return strings.TrimRight(baseURL, "/") + "/#offer=" + encoded
+	return strings.TrimRight(baseURL, "/") + "/#offer=" + encoded, nil
 }
 
-// storedAppBaseURL reads the app base URL from the daemon config. The daemon stores it flat
-// (`appBaseUrl`), while the wire and the node daemon speak `app.baseUrl`; the config snapshot
-// maps between them, so both spellings are accepted here.
 // StoredAppBaseURL is the app origin this home is configured for.
 //
 // Exported because the CLI mints pairing offers in-process when no daemon is reachable, and it has
@@ -1656,12 +1672,9 @@ func StoredAppBaseURL(cfg map[string]any) string {
 
 func storedAppBaseURL(cfg map[string]any) string {
 	if app, ok := cfg["app"].(map[string]any); ok {
-		if v, ok := app["baseUrl"].(string); ok && strings.TrimSpace(v) != "" {
+		if v, ok := app["baseUrl"].(string); ok {
 			return strings.TrimSpace(v)
 		}
-	}
-	if v, ok := cfg["appBaseUrl"].(string); ok {
-		return strings.TrimSpace(v)
 	}
 	return ""
 }
@@ -1674,27 +1687,42 @@ func (s *Server) handleGetPairingOffer(ctx context.Context, sink frameSink, raw 
 
 	// Pairing offers exist only for enabled Relay endpoints: a disabled endpoint cannot be dialled,
 	// and a scanned QR that silently fails is worse than reporting no offer.
-	endpoints := s.effectiveRelayEndpoints()
-	baseURL := storedAppBaseURL(s.store.LoadDaemonConfig())
-	offers := make([]map[string]any, 0, len(endpoints))
-	for _, endpoint := range endpoints {
-		if !endpoint.Enabled || strings.TrimSpace(endpoint.Address) == "" {
-			continue
-		}
-		offerURL := s.BuildPairingOfferURL(endpoint.Address, endpoint.UseTLS, baseURL, endpoint.Label)
-		if strings.TrimSpace(offerURL) == "" {
-			continue
-		}
+	endpoints, err := s.effectiveRelayEndpoints()
+	if err != nil {
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId": req.RequestID, "requestType": "daemon.get_pairing_offer.request",
+			"error": err.Error(), "code": "relay_config_invalid",
+		})
+		return
+	}
+	built, err := BuildPairingOffers(PairingOfferBuildInput{
+		Identity: PairingOfferIdentity{
+			ServerID:     s.serverID,
+			PublicKeyB64: s.pubKeyB64,
+			Version:      s.version,
+		},
+		AppBaseURL: storedAppBaseURL(s.store.LoadDaemonConfig()),
+		Endpoints:  endpoints,
+	})
+	if err != nil {
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId": req.RequestID, "requestType": "daemon.get_pairing_offer.request",
+			"error": err.Error(), "code": "pairing_offer_failed",
+		})
+		return
+	}
+	offers := make([]map[string]any, 0, len(built))
+	for _, offer := range built {
 		var qrText any
-		if qr, qrErr := RenderASCIIQRCode(offerURL); qrErr == nil {
+		if qr, qrErr := RenderASCIIQRCode(offer.URL); qrErr == nil {
 			qrText = qr
 		}
 		offers = append(offers, map[string]any{
-			"endpointId": endpoint.ID,
-			"label":      endpoint.Label,
-			"address":    endpoint.Address,
-			"useTls":     endpoint.UseTLS,
-			"url":        offerURL,
+			"endpointId": offer.EndpointID,
+			"label":      offer.Label,
+			"address":    offer.Address,
+			"useTls":     offer.UseTLS,
+			"url":        offer.URL,
 			"qr":         qrText,
 		})
 	}

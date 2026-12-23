@@ -8,7 +8,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/home"
@@ -29,79 +28,19 @@ type relayEndpoint struct {
 	useTLS   bool
 }
 
-// parseRelayEndpoint accepts host[:port] or ws(s)://host[:port].
-//
-// The scheme implies useTls, and a missing port defaults to 443 for TLS and 80 otherwise — which
-// is why the scheme has to be read before the port is defaulted.
+// parseRelayEndpoint accepts host[:port] or ws(s):// URLs and normalizes them through the same
+// store policy the daemon and web settings use.
 func parseRelayEndpoint(raw string) (relayEndpoint, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return relayEndpoint{}, errors.New("--relay-endpoint requires a value")
 	}
-
-	scheme := ""
-	hostPort := trimmed
-	for _, candidate := range []string{"wss", "ws", "https", "http"} {
-		prefix := candidate + "://"
-		if strings.HasPrefix(trimmed, prefix) {
-			scheme = candidate
-			hostPort = strings.TrimRight(strings.TrimPrefix(trimmed, prefix), "/")
-			break
-		}
+	impliedTLS := store.RelayAddressImpliesTLS(trimmed)
+	endpoint, useTLS, err := store.NormalizeRelayAddress(trimmed, &impliedTLS)
+	if err != nil {
+		return relayEndpoint{}, fmt.Errorf("invalid --relay-endpoint value: %s: %w", raw, err)
 	}
-
-	defaultPort := func() int {
-		if scheme == "ws" || scheme == "http" {
-			return 80
-		}
-		return 443
-	}
-
-	var host, portText string
-	if strings.HasPrefix(hostPort, "[") {
-		// An IPv6 literal keeps its brackets; the port follows the closing bracket.
-		end := strings.Index(hostPort, "]")
-		if end < 0 {
-			return relayEndpoint{}, fmt.Errorf("invalid --relay-endpoint value: %s (expected [host]:port)", raw)
-		}
-		host = hostPort[:end+1]
-		rest := hostPort[end+1:]
-		if rest != "" {
-			if !strings.HasPrefix(rest, ":") {
-				return relayEndpoint{}, fmt.Errorf("invalid --relay-endpoint value: %s (expected [host]:port)", raw)
-			}
-			portText = rest[1:]
-		}
-	} else if index := strings.LastIndex(hostPort, ":"); index >= 0 {
-		host = hostPort[:index]
-		portText = hostPort[index+1:]
-		if strings.Contains(host, ":") {
-			return relayEndpoint{}, fmt.Errorf(
-				"invalid --relay-endpoint value: %s (wrap IPv6 hosts in brackets, e.g. [::1]:8081)", raw)
-		}
-	} else {
-		host = hostPort
-	}
-
-	port := defaultPort()
-	if portText != "" {
-		parsed, err := strconv.Atoi(portText)
-		if err != nil || parsed < 1 || parsed > 65535 {
-			return relayEndpoint{}, fmt.Errorf(
-				"invalid --relay-endpoint value: %s (expected host[:port] or ws(s)://host[:port])", raw)
-		}
-		port = parsed
-	}
-	if host == "" {
-		return relayEndpoint{}, fmt.Errorf(
-			"invalid --relay-endpoint value: %s (expected host[:port] or ws(s)://host[:port])", raw)
-	}
-
-	useTLS := port == 443
-	if scheme != "" {
-		useTLS = scheme == "wss" || scheme == "https"
-	}
-	return relayEndpoint{endpoint: net.JoinHostPort(strings.ToLower(strings.Trim(host, "[]")), strconv.Itoa(port)), useTLS: useTLS}, nil
+	return relayEndpoint{endpoint: endpoint, useTLS: useTLS}, nil
 }
 
 func relayLabelForEndpoint(endpoint string) string {
@@ -137,6 +76,12 @@ func runOnboard(args []string, stdout io.Writer) error {
 	if *noRelay && *relayEndpointFlag != "" {
 		return errors.New("cannot use --no-relay together with --relay-endpoint")
 	}
+	if *relayOn && *noRelay {
+		return errors.New("cannot use --relay together with --no-relay")
+	}
+	if *relayOn && *relayEndpointFlag != "" {
+		return errors.New("cannot use --relay together with --relay-endpoint")
+	}
 
 	resolvedHome, err := home.Resolve(*homeDir)
 	if err != nil {
@@ -155,7 +100,10 @@ func runOnboard(args []string, stdout io.Writer) error {
 		patch["bindAddress"] = fmt.Sprintf("127.0.0.1:%d", *port)
 	}
 
-	endpoints := store.RelayEndpointsFromConfig(st.LoadDaemonConfig())
+	endpoints, endpointsErr := store.RelayEndpointsFromConfig(st.LoadDaemonConfig())
+	if endpointsErr != nil {
+		return endpointsErr
+	}
 	relayTouched := false
 	// --relay-endpoint adds or updates that persisted endpoint and enables it. It does not replace
 	// the other configured endpoints: the list is daemon-wide and managed as a set.
@@ -163,10 +111,6 @@ func runOnboard(args []string, stdout io.Writer) error {
 		target, parseErr := parseRelayEndpoint(*relayEndpointFlag)
 		if parseErr != nil {
 			return parseErr
-		}
-		if normalized, resolvedTLS, normErr := store.NormalizeRelayAddress(target.endpoint, &target.useTLS); normErr == nil {
-			target.endpoint = normalized
-			target.useTLS = resolvedTLS
 		}
 		updated := false
 		for i := range endpoints {
@@ -220,19 +164,22 @@ func runOnboard(args []string, stdout io.Writer) error {
 
 	if *webOrigin != "" {
 		origin := strings.TrimRight(strings.TrimSpace(*webOrigin), "/")
+		if origin == "" {
+			return errors.New("--web-origin requires a URL")
+		}
 		patch["app"] = map[string]any{"baseUrl": origin}
 		existing := daemonConfigSection(st, "cors")
 		origins, _ := existing["allowedOrigins"].([]any)
 		merged := make([]any, 0, len(origins)+1)
 		seen := false
 		for _, item := range origins {
-			if text, ok := item.(string); ok && text == *webOrigin {
+			if text, ok := item.(string); ok && text == origin {
 				seen = true
 			}
 			merged = append(merged, item)
 		}
 		if !seen {
-			merged = append(merged, *webOrigin)
+			merged = append(merged, origin)
 		}
 		patch["cors"] = map[string]any{"allowedOrigins": merged}
 	}

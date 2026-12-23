@@ -1594,7 +1594,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			if listenErr != nil {
 				_ = s.sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
 					"requestId": req.RequestID,
-					"config":    s.loadDaemonConfigView(),
+					"config":    s.loadDaemonConfigViewOrEmpty(),
 					"error":     listenErr.Error(),
 				})
 				return
@@ -1612,23 +1612,37 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		if lanOpen(mainListenValue(s.listenIntent(resultingListen))) && s.daemonPasswordHash() == "" {
 			_ = s.sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
 				"requestId": req.RequestID,
-				"config":    s.loadDaemonConfigView(),
+				"config":    s.loadDaemonConfigViewOrEmpty(),
 				"error":     "set a password before allowing LAN access",
 			})
 			return
 		}
-		anyRelayEnabled := store.HasEnabledRelayEndpoint(
-			store.RelayEndpointsFromConfig(s.store.LoadDaemonConfig()),
-		)
+		persistedEndpoints, persistedErr := store.RelayEndpointsFromConfig(s.store.LoadDaemonConfig())
+		if persistedErr != nil {
+			_ = s.sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
+				"requestId": req.RequestID,
+				"config":    s.loadDaemonConfigViewOrEmpty(),
+				"error":     persistedErr.Error(),
+			})
+			return
+		}
+		anyRelayEnabled := store.HasEnabledRelayEndpoint(persistedEndpoints)
 		if rawEndpoints, touched := req.Config["relayEndpoints"]; touched {
-			if endpoints, parseErr := store.ParseRelayEndpoints(rawEndpoints); parseErr == nil {
-				anyRelayEnabled = store.HasEnabledRelayEndpoint(endpoints)
+			endpoints, parseErr := store.ParseRelayEndpoints(rawEndpoints)
+			if parseErr != nil {
+				_ = s.sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
+					"requestId": req.RequestID,
+					"config":    s.loadDaemonConfigViewOrEmpty(),
+					"error":     parseErr.Error(),
+				})
+				return
 			}
+			anyRelayEnabled = store.HasEnabledRelayEndpoint(endpoints)
 		}
 		if anyRelayEnabled && s.daemonPasswordHash() == "" {
 			_ = s.sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
 				"requestId": req.RequestID,
-				"config":    s.loadDaemonConfigView(),
+				"config":    s.loadDaemonConfigViewOrEmpty(),
 				"error":     "set a password before enabling the relay",
 			})
 			return
@@ -1637,7 +1651,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			fmt.Fprintf(os.Stderr, "daemon config rejected: %v\n", validationErr)
 			_ = s.sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
 				"requestId": req.RequestID,
-				"config":    s.loadDaemonConfigView(),
+				"config":    s.loadDaemonConfigViewOrEmpty(),
 				"error":     validationErr.Error(),
 			})
 			return
@@ -1652,7 +1666,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 				if err := s.applyStartAtLogin(enabled); err != nil {
 					_ = s.sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
 						"requestId": req.RequestID,
-						"config":    s.loadDaemonConfigView(),
+						"config":    s.loadDaemonConfigViewOrEmpty(),
 						"error":     fmt.Sprintf("start at login: %v", err),
 					})
 					return
@@ -1665,7 +1679,14 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		s.store.SaveDaemonConfig(req.Config)
 		// Re-read instead of trusting the merge: the view has to carry the port this daemon
 		// actually bound, and the saved password shows up as `passwordSet` only on a fresh load.
-		updated := s.loadDaemonConfigView()
+		updated, updatedErr := s.loadDaemonConfigView()
+		if updatedErr != nil {
+			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+				"requestId": req.RequestID, "requestType": "set_daemon_config_request",
+				"error": updatedErr.Error(), "code": "daemon_config_invalid",
+			})
+			return
+		}
 		s.applyTerminalAgentHookChange(previousConfig, updated)
 		s.ApplyRelayConfig(ctx)
 		if s.chief != nil {
@@ -2100,18 +2121,28 @@ func promptPreview(text string) string {
 	return string(runes[:promptPreviewMaxLen-1]) + "…"
 }
 
-func (s *Server) loadDaemonConfigView() map[string]any {
+func (s *Server) loadDaemonConfigView() (map[string]any, error) {
 	cfg := withLifecycleSettingsView(s.store.LoadDaemonConfig())
 	cfg = withDaemonNetworkView(cfg, s.listenIntent(s.store.PersistedListenAddr()))
 	return withDaemonRelayConfigView(cfg)
 }
 
-func withDaemonRelayConfigView(cfg map[string]any) map[string]any {
-	cfg["relayEndpoints"] = store.RelayEndpointsToAny(store.RelayEndpointsFromConfig(cfg))
-	baseURL := storedAppBaseURL(cfg)
-	cfg["app"] = map[string]any{"baseUrl": baseURL}
-	delete(cfg, "appBaseUrl")
-	return cfg
+func (s *Server) loadDaemonConfigViewOrEmpty() map[string]any {
+	view, err := s.loadDaemonConfigView()
+	if err != nil {
+		return map[string]any{}
+	}
+	return view
+}
+
+func withDaemonRelayConfigView(cfg map[string]any) (map[string]any, error) {
+	endpoints, err := store.RelayEndpointsFromConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	cfg["relayEndpoints"] = store.RelayEndpointsToAny(endpoints)
+	cfg["app"] = map[string]any{"baseUrl": storedAppBaseURL(cfg)}
+	return cfg, nil
 }
 
 // withDaemonNetworkView puts the network block into the shape the wire schema requires.

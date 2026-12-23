@@ -1,5 +1,10 @@
 import type { RelayEndpoint } from "@/protocol/messages";
-import { createRelayEndpointId, normalizeRelayEndpointAddress } from "@/protocol/relay-endpoints";
+import {
+  createRelayEndpointId,
+  normalizeRelayEndpointAddress,
+  relayEndpointNeedsHttpsWarning,
+  type NormalizedRelayAddress,
+} from "@/hosts/relay-endpoints";
 
 export type RelayEndpointFieldError = "required" | "invalid" | "duplicate" | null;
 
@@ -16,6 +21,7 @@ export interface RelayEndpointFormState {
   internalAddress: string;
   internalUseTls: boolean;
   enabled: boolean;
+  insecureWarning: boolean;
   errors: RelayEndpointFormErrors;
   showErrors: boolean;
   canSubmit: boolean;
@@ -49,8 +55,9 @@ interface Draft {
 }
 
 interface Derived {
-  normalizedAddress: ReturnType<typeof normalizeRelayEndpointAddress> | null;
-  normalizedInternal: ReturnType<typeof normalizeRelayEndpointAddress> | null;
+  normalizedAddress: NormalizedRelayAddress | null;
+  normalizedInternal: NormalizedRelayAddress | null;
+  insecureWarning: boolean;
   errors: RelayEndpointFormErrors;
 }
 
@@ -60,20 +67,20 @@ function deriveDraft(draft: Draft, snapshot: FormSnapshot): Derived {
     address: null,
     internalAddress: null,
   };
-  const label = draft.label.trim();
-  if (!label) errors.label = "required";
+  if (!draft.label.trim()) errors.label = "required";
 
-  let normalizedAddress: Derived["normalizedAddress"] = null;
+  let normalizedAddress: NormalizedRelayAddress | null = null;
   const address = draft.address.trim();
   if (!address) {
     errors.address = "required";
   } else {
     try {
-      normalizedAddress = normalizeRelayEndpointAddress(address, draft.useTls);
+      const normalized = normalizeRelayEndpointAddress(address, draft.useTls);
+      normalizedAddress = normalized;
       const duplicate = snapshot.existingEndpoints.some(
         (endpoint) =>
           endpoint.id !== snapshot.endpoint?.id &&
-          endpoint.address.toLowerCase() === normalizedAddress!.address.toLowerCase(),
+          endpoint.address.toLowerCase() === normalized.address.toLowerCase(),
       );
       if (duplicate) errors.address = "duplicate";
     } catch {
@@ -81,7 +88,7 @@ function deriveDraft(draft: Draft, snapshot: FormSnapshot): Derived {
     }
   }
 
-  let normalizedInternal: Derived["normalizedInternal"] = null;
+  let normalizedInternal: NormalizedRelayAddress | null = null;
   const internalAddress = draft.internalAddress.trim();
   if (internalAddress) {
     try {
@@ -90,7 +97,12 @@ function deriveDraft(draft: Draft, snapshot: FormSnapshot): Derived {
       errors.internalAddress = "invalid";
     }
   }
-  return { normalizedAddress, normalizedInternal, errors };
+  return {
+    normalizedAddress,
+    normalizedInternal,
+    insecureWarning: normalizedAddress ? relayEndpointNeedsHttpsWarning(normalizedAddress) : false,
+    errors,
+  };
 }
 
 export function openRelayEndpointForm(input: {
@@ -112,15 +124,17 @@ export function openRelayEndpointForm(input: {
     enabled: snapshot.endpoint?.enabled ?? true,
     showErrors: false,
   };
+  let derived = deriveDraft(draft, snapshot);
 
   function buildState(): RelayEndpointFormState {
-    const derived = deriveDraft(draft, snapshot);
+    derived = deriveDraft(draft, snapshot);
     const canSubmit =
       derived.errors.label === null &&
       derived.errors.address === null &&
       derived.errors.internalAddress === null;
     return {
       ...draft,
+      insecureWarning: derived.insecureWarning,
       errors: derived.errors,
       canSubmit,
     };
@@ -135,12 +149,12 @@ export function openRelayEndpointForm(input: {
   }
 
   function endpointFromState(): RelayEndpoint | null {
-    const derived = deriveDraft(draft, snapshot);
     if (
+      !state.canSubmit ||
       derived.errors.label !== null ||
       derived.errors.address !== null ||
       derived.errors.internalAddress !== null ||
-      !derived.normalizedAddress
+      derived.normalizedAddress === null
     ) {
       return null;
     }

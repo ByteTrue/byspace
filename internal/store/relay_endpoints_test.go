@@ -3,7 +3,10 @@ package store
 import "testing"
 
 func TestOfficialRelayEndpointIsTheDefaultEntry(t *testing.T) {
-	endpoints := RelayEndpointsFromConfig(New(t.TempDir()).LoadDaemonConfig())
+	endpoints, err := RelayEndpointsFromConfig(New(t.TempDir()).LoadDaemonConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(endpoints) != 1 {
 		t.Fatalf("default relay endpoints = %+v, want the official entry", endpoints)
 	}
@@ -92,7 +95,10 @@ func TestSavingRelayEndpointsNormalizesAndAllowsAnEmptyList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	endpoints := RelayEndpointsFromConfig(s.LoadDaemonConfig())
+	endpoints, err := RelayEndpointsFromConfig(s.LoadDaemonConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(endpoints) != 1 {
 		t.Fatalf("saved endpoints = %+v", endpoints)
 	}
@@ -114,8 +120,23 @@ func TestSavingRelayEndpointsNormalizesAndAllowsAnEmptyList(t *testing.T) {
 	if _, err := s.SaveDaemonConfigChecked(map[string]any{"relayEndpoints": []any{}}); err != nil {
 		t.Fatal(err)
 	}
-	if endpoints := RelayEndpointsFromConfig(s.LoadDaemonConfig()); len(endpoints) != 0 {
-		t.Fatalf("empty list loaded as %+v", endpoints)
+	if endpoints, err := RelayEndpointsFromConfig(s.LoadDaemonConfig()); err != nil || len(endpoints) != 0 {
+		t.Fatalf("empty list loaded as %+v (err %v)", endpoints, err)
+	}
+}
+
+func TestMalformedRelayEndpointsInConfigReturnAnError(t *testing.T) {
+	if _, err := RelayEndpointsFromConfig(map[string]any{"relayEndpoints": "nope"}); err == nil {
+		t.Fatal("malformed relayEndpoints must be an error, not an empty list")
+	}
+}
+
+func TestSavingAppBaseUrlRejectsWrongType(t *testing.T) {
+	s := New(t.TempDir())
+	if _, err := s.SaveDaemonConfigChecked(map[string]any{
+		"app": map[string]any{"baseUrl": 42},
+	}); err == nil {
+		t.Fatal("a non-string app.baseUrl must fail explicitly")
 	}
 }
 

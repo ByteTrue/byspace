@@ -2,7 +2,6 @@
 // Converted from the Expo file by archive/expo-app:web/scripts/port/pair-device-section.py; edit it directly.
 import { useCallback } from "react";
 import { Alert, AlertAction, AlertDescription } from "@/ui/alert";
-import { useMutation } from "@tanstack/react-query";
 import {
   ArrowUpRight,
   CircleAlert,
@@ -14,9 +13,6 @@ import {
 import { useTranslation } from "react-i18next";
 import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
-import { useFetchQuery } from "@/data/query";
-import { daemonPairingOfferQueryKey } from "@/data/daemon-pairing";
-import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useHostRuntimeConnection, useHostRuntimeSnapshot } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import type { DaemonServerInfo } from "@/stores/session-store";
@@ -25,7 +21,7 @@ import { withTheme } from "@/app/theme-object";
 import { TailscaleRow } from "@/devices/tailscale-row";
 import { SettingsCard, SettingsSection } from "@/components/settings";
 import { PairingOfferCard } from "@/hosts/pairing-offer-card";
-import { enableOfficialRelayEndpoint } from "@/protocol/relay-endpoints";
+import { useDaemonPairingOffers, useEnableOfficialRelay } from "@/hosts/use-daemon-pairing-offers";
 import type { DaemonPairingOffer } from "@/protocol/messages";
 
 const RELAY_DOCS_URL = "https://github.com/ByteTrue/byspace/blob/main/SECURITY.md";
@@ -60,30 +56,16 @@ export function PairDeviceSection({ serverId, onClose, onOpenPassword }: PairDev
   const isDisconnected =
     runtimeSnapshot?.connectionStatus === "offline" ||
     runtimeSnapshot?.connectionStatus === "error";
-  const { config, patchConfig } = useDaemonConfig(serverId);
-
-  const pairingQuery = useFetchQuery({
-    queryKey: daemonPairingOfferQueryKey(serverId),
-    queryFn: async () => {
-      if (!connection) throw new Error(t("workspace.terminal.hostDisconnected"));
-      return connection.getDaemonPairingOffer();
-    },
+  const pairingQuery = useDaemonPairingOffers({
+    serverId,
     enabled: Boolean(connection && isConnected),
-    dataShape: "value",
     staleTimeMs: 5 * 60 * 1000,
     retry: 1,
   });
 
-  const enableRelay = useMutation({
-    mutationFn: async () => {
-      if (!connection) throw new Error(t("workspace.terminal.hostDisconnected"));
-      const currentConfig = config ?? (await connection.getDaemonConfig()).config;
-      const next = await patchConfig({
-        relayEndpoints: enableOfficialRelayEndpoint(currentConfig.relayEndpoints),
-      });
-      if (!next) throw new Error(t("workspace.terminal.hostDisconnected"));
-      return pairingQuery.refetch();
-    },
+  const enableRelay = useEnableOfficialRelay({
+    serverId,
+    onEnabled: () => pairingQuery.refetch(),
   });
 
   const handleRetry = useCallback(() => {

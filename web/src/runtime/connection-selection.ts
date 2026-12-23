@@ -6,15 +6,35 @@ export interface ConnectionCandidate {
   connection: HostConnection;
 }
 
+export interface UnavailableProbeInput {
+  latencyMs: number | null;
+  failure?: string | null;
+  failureInfo?: ConnectionFailure | null;
+}
+
+export interface ConnectionProbeStateUnavailable {
+  status: "unavailable";
+  latencyMs: number | null;
+  failure?: string;
+  failureInfo?: ConnectionFailure;
+}
+
 export type ConnectionProbeState =
   | { status: "pending"; latencyMs: number | null }
-  | {
-      status: "unavailable";
-      latencyMs: number | null;
-      failure?: string;
-      failureInfo?: ConnectionFailure;
-    }
+  | ConnectionProbeStateUnavailable
   | { status: "available"; latencyMs: number };
+
+export function createUnavailableProbe(
+  input: UnavailableProbeInput,
+): ConnectionProbeStateUnavailable {
+  const failure = input.failure?.trim();
+  return {
+    status: "unavailable",
+    latencyMs: input.latencyMs,
+    ...(failure ? { failure } : {}),
+    ...(input.failureInfo ? { failureInfo: input.failureInfo } : {}),
+  };
+}
 
 export interface SelectFirstHealthyConnectionInput {
   candidates: ConnectionCandidate[];
@@ -33,6 +53,30 @@ export function isProbeHealthy(probe: ConnectionProbeState | undefined): boolean
   return probe?.status === "available" && Number.isFinite(probe.latencyMs);
 }
 
+function scanFirstHealthyConnection(
+  input: SelectFirstHealthyConnectionInput,
+  waitForPending: boolean,
+): string | null | undefined {
+  if (input.pinnedConnectionId) {
+    const pinned = input.candidates.find(
+      (candidate) => candidate.connectionId === input.pinnedConnectionId,
+    );
+    if (!pinned) return null;
+    const probe = input.probeByConnectionId.get(pinned.connectionId);
+    if (waitForPending && (!probe || probe.status === "pending")) return undefined;
+    return isProbeHealthy(probe) ? pinned.connectionId : null;
+  }
+  for (const candidate of input.candidates) {
+    const probe = input.probeByConnectionId.get(candidate.connectionId);
+    if (waitForPending) {
+      if (!probe) continue;
+      if (probe.status === "pending") return undefined;
+    }
+    if (isProbeHealthy(probe)) return candidate.connectionId;
+  }
+  return null;
+}
+
 /**
  * Returns the pinned route when it is healthy, never falling back to another route. Without a pin,
  * returns the first healthy saved route. Callers pass candidates in saved priority order.
@@ -40,21 +84,8 @@ export function isProbeHealthy(probe: ConnectionProbeState | undefined): boolean
 export function selectFirstHealthyConnection(
   input: SelectFirstHealthyConnectionInput,
 ): string | null {
-  if (input.pinnedConnectionId) {
-    const pinned = input.candidates.find(
-      (candidate) => candidate.connectionId === input.pinnedConnectionId,
-    );
-    if (!pinned) return null;
-    return isProbeHealthy(input.probeByConnectionId.get(pinned.connectionId))
-      ? pinned.connectionId
-      : null;
-  }
-  for (const candidate of input.candidates) {
-    if (isProbeHealthy(input.probeByConnectionId.get(candidate.connectionId))) {
-      return candidate.connectionId;
-    }
-  }
-  return null;
+  const selected = scanFirstHealthyConnection(input, false);
+  return selected === undefined ? null : selected;
 }
 
 /**
@@ -65,20 +96,5 @@ export function selectFirstHealthyConnection(
 export function selectSettledFirstHealthyConnection(
   input: SelectFirstHealthyConnectionInput,
 ): string | null | undefined {
-  if (input.pinnedConnectionId) {
-    const pinned = input.candidates.find(
-      (candidate) => candidate.connectionId === input.pinnedConnectionId,
-    );
-    if (!pinned) return null;
-    const probe = input.probeByConnectionId.get(pinned.connectionId);
-    if (!probe || probe.status === "pending") return undefined;
-    return isProbeHealthy(probe) ? pinned.connectionId : null;
-  }
-  for (const candidate of input.candidates) {
-    const probe = input.probeByConnectionId.get(candidate.connectionId);
-    if (!probe) continue;
-    if (probe.status === "pending") return undefined;
-    if (isProbeHealthy(probe)) return candidate.connectionId;
-  }
-  return null;
+  return scanFirstHealthyConnection(input, true);
 }

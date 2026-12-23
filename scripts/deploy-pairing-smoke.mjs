@@ -20,16 +20,14 @@ import { chromium } from "@playwright/test";
 const jiti = createJiti(import.meta.url, {
   alias: { "@": path.resolve(import.meta.dirname, "../web/src") },
 });
-const { normalizeRelayEndpointHostPort } = await jiti.import(
-  "../web/src/protocol/daemon-endpoints.ts",
-);
+const { normalizeRelayEndpointAddress } = await jiti.import("../web/src/hosts/relay-endpoints.ts");
 
 // Throwaway: the temp home is deleted, and the password only guards a daemon that lives for this
 // run. Keeping it fixed makes the log easy to read when the step fails.
 const PASSWORD = "deploy-pairing-smoke";
 const origin = (process.env.DEPLOY_WEB_ORIGIN ?? "").trim().replace(/\/+$/, "");
 if (!origin) throw new Error("DEPLOY_WEB_ORIGIN is required");
-const relayHost = normalizeRelayEndpointHostPort(new URL(origin).host, true);
+const relayHost = normalizeRelayEndpointAddress(new URL(origin).host, true).address;
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const binary = path.join(repoRoot, ".dev", "bin", "byspace");
 const keepHome = process.env.DEPLOY_SMOKE_KEEP_HOME === "1";

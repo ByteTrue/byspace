@@ -1933,9 +1933,17 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		})
 
 	case "get_daemon_config_request":
+		configView, viewErr := s.loadDaemonConfigView()
+		if viewErr != nil {
+			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+				"requestId": base.RequestID, "requestType": base.Type,
+				"error": viewErr.Error(), "code": "daemon_config_invalid",
+			})
+			return
+		}
 		_ = s.sendSessionMsg(ctx, sink, "get_daemon_config_response", map[string]any{
 			"requestId": base.RequestID,
-			"config":    s.loadDaemonConfigView(),
+			"config":    configView,
 		})
 
 	case "list_available_providers_request":

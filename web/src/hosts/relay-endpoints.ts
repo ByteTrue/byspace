@@ -1,12 +1,20 @@
-import type { RelayEndpoint, RelayEndpointStatus } from "./messages";
+import { isLoopbackHostname } from "@/protocol/daemon-endpoints";
+import type { RelayEndpoint } from "@/protocol/messages";
 
 export const OFFICIAL_RELAY_ENDPOINT_ID = "relay_official";
+export const OVERRIDE_RELAY_ENDPOINT_ID = "relay_override";
 export const OFFICIAL_RELAY_LABEL = "Official relay";
 export const OFFICIAL_RELAY_ENDPOINT = "app.byspace.cc.cd:443";
 
 export interface NormalizedRelayAddress {
   address: string;
   useTls: boolean;
+}
+
+export interface RelayHostPortParts {
+  host: string;
+  port: string;
+  isIpv6: boolean;
 }
 
 function defaultPort(useTls: boolean): string {
@@ -26,10 +34,6 @@ function formatHostPort(host: string, port: string, isIpv6: boolean): string {
   return isIpv6 ? `[${host}]:${port}` : `${host}:${port}`;
 }
 
-/**
- * Accepts host:port or ws(s):// / http(s):// URLs and returns the canonical host:port with a
- * lowercased host plus the resolved TLS flag. A URL scheme wins over the TLS switch.
- */
 function normalizeUrlRelayAddress(trimmed: string): NormalizedRelayAddress {
   let parsed: URL;
   try {
@@ -58,7 +62,7 @@ function normalizeUrlRelayAddress(trimmed: string): NormalizedRelayAddress {
   };
 }
 
-function splitBracketedHostPort(trimmed: string): { host: string; port: string; isIpv6: boolean } {
+function splitBracketedHostPort(trimmed: string): RelayHostPortParts {
   const end = trimmed.indexOf("]");
   if (end < 0) throw new Error("Invalid IPv6 relay address");
   const rest = trimmed.slice(end + 1);
@@ -66,7 +70,7 @@ function splitBracketedHostPort(trimmed: string): { host: string; port: string; 
   return { host: trimmed.slice(1, end), port: rest ? rest.slice(1) : "", isIpv6: true };
 }
 
-function splitHostPort(trimmed: string): { host: string; port: string; isIpv6: boolean } {
+function splitHostPort(trimmed: string): RelayHostPortParts {
   if (trimmed.startsWith("[")) return splitBracketedHostPort(trimmed);
   const colonCount = (trimmed.match(/:/g) ?? []).length;
   if (colonCount > 1) {
@@ -123,6 +127,10 @@ function isOfficialAddress(address: string): boolean {
   return address === OFFICIAL_RELAY_ENDPOINT;
 }
 
+export function isOfficialRelayEndpoint(endpoint: Pick<RelayEndpoint, "id" | "address">): boolean {
+  return endpoint.id === OFFICIAL_RELAY_ENDPOINT_ID || isOfficialAddress(endpoint.address);
+}
+
 /**
  * Ensures the pre-populated hosted endpoint exists and is enabled. Other endpoints keep their
  * enabled state: enabling relay for pairing should not re-enable something the user disabled.
@@ -130,10 +138,7 @@ function isOfficialAddress(address: string): boolean {
 export function enableOfficialRelayEndpoint(endpoints: readonly RelayEndpoint[]): RelayEndpoint[] {
   let found = false;
   const next = endpoints.map((endpoint) => {
-    if (
-      !found &&
-      (endpoint.id === OFFICIAL_RELAY_ENDPOINT_ID || isOfficialAddress(endpoint.address))
-    ) {
+    if (!found && isOfficialRelayEndpoint(endpoint)) {
       found = true;
       return {
         ...endpoint,
@@ -160,35 +165,10 @@ function relayAddressHost(address: string): string {
   return colon > 0 ? trimmed.slice(0, colon) : trimmed;
 }
 
-export function isLoopbackRelayAddress(address: string): boolean {
-  const host = relayAddressHost(address);
-  return host === "localhost" || host === "::1" || /^127(?:\.\d{1,3}){3}$/.test(host);
-}
-
 /** HTTPS web pages can only dial wss relays; plain ws is still allowed for LAN/internal use. */
 export function relayEndpointNeedsHttpsWarning(endpoint: {
   address: string;
   useTls: boolean;
 }): boolean {
-  return !endpoint.useTls && !isLoopbackRelayAddress(endpoint.address);
-}
-
-export function relayEndpointStatusLabelKey(status: RelayEndpointStatus): string {
-  switch (status) {
-    case "connected":
-      return "settings.host.relay.status.connected";
-    case "reconnecting":
-      return "settings.host.relay.status.reconnecting";
-    case "error":
-      return "settings.host.relay.status.error";
-    case "disabled":
-      return "settings.host.relay.status.disabled";
-  }
-}
-
-export function relayEndpointDialAddress(endpoint: RelayEndpoint): string {
-  if (endpoint.internalAddress && endpoint.internalAddress.trim().length > 0) {
-    return endpoint.internalAddress;
-  }
-  return endpoint.address;
+  return !endpoint.useTls && !isLoopbackHostname(relayAddressHost(endpoint.address));
 }

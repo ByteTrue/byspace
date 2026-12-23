@@ -60,7 +60,13 @@ func writeDiagnosticSection(b *strings.Builder, title string, entries []diagnost
 
 func (s *Server) runtimeConfigDiagnosticEntries() []diagnosticEntry {
 	states := s.relayRuntimeEndpointStates()
-	endpoints := s.effectiveRelayEndpoints()
+	endpoints, err := s.effectiveRelayEndpoints()
+	if err != nil {
+		return []diagnosticEntry{
+			{label: "Listen", value: formatListenKind(s.listenAddr)},
+			{label: "Relay configuration error", value: err.Error()},
+		}
+	}
 	enabled := false
 	for _, endpoint := range endpoints {
 		if endpoint.Enabled {
@@ -71,7 +77,7 @@ func (s *Server) runtimeConfigDiagnosticEntries() []diagnosticEntry {
 	connected := false
 	connectedCount := 0
 	for _, state := range states {
-		if state.Status == relayStatusConnected {
+		if state.Status == RelayStatusConnected {
 			connected = true
 			connectedCount++
 		}
@@ -118,13 +124,17 @@ func (s *Server) diagnosticSensitiveValues() []string {
 			values = append(values, *state.InternalAddress)
 		}
 	}
-	for _, endpoint := range s.effectiveRelayEndpoints() {
-		if strings.TrimSpace(endpoint.Address) != "" {
-			values = append(values, endpoint.Address)
+	if endpoints, err := s.effectiveRelayEndpoints(); err == nil {
+		for _, endpoint := range endpoints {
+			if strings.TrimSpace(endpoint.Address) != "" {
+				values = append(values, endpoint.Address)
+			}
+			if endpoint.InternalAddress != nil && strings.TrimSpace(*endpoint.InternalAddress) != "" {
+				values = append(values, *endpoint.InternalAddress)
+			}
 		}
-		if endpoint.InternalAddress != nil && strings.TrimSpace(*endpoint.InternalAddress) != "" {
-			values = append(values, *endpoint.InternalAddress)
-		}
+	} else if override := s.relayOverrideValue(); override != "" {
+		values = append(values, override)
 	}
 	return values
 }

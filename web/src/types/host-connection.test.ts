@@ -133,9 +133,16 @@ describe("normalizeStoredHostProfile", () => {
         },
       ],
     });
-    const connection = profile?.connections[0];
-    expect(connection).toBeDefined();
-    expect(hostConnectionUri(connection!, "srv_relay")).toBe(
+    const connection = profile?.connections[0] ?? null;
+    expect(connection).toEqual({
+      id: "relay:wss:relay.example.com:443",
+      type: "relay",
+      relayEndpoint: "relay.example.com:443",
+      useTls: true,
+      daemonPublicKeyB64: "pubkey",
+      label: "Home VPS",
+    });
+    expect(connection === null ? null : hostConnectionUri(connection, "srv_relay")).toBe(
       "relay://relay.example.com:443/srv_relay?key=pubkey&ssl=true&label=Home+VPS",
     );
   });

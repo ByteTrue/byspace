@@ -57,15 +57,10 @@ export async function pairWithOfferUrl(args: {
 }): Promise<{ profile: HostProfile; hostname: string | null; isNewHost: boolean }> {
   let effectivePassword = args.daemonPassword;
   if (!effectivePassword && !args.offer.invite && args.existingHosts) {
-    const saved = args.existingHosts.find(
-      (host) =>
-        host.serverId === args.offer.serverId &&
-        host.connections.some(
-          (connection) =>
-            connection.type === "relay" &&
-            connection.daemonPublicKeyB64 === args.offer.daemonPublicKeyB64,
-        ),
-    );
+    // The device saves one daemon credential per Host, shared by direct and relay routes. Reusing
+    // it when adding the first relay route lets that route prove the daemon password without
+    // asking again.
+    const saved = args.existingHosts.find((host) => host.serverId === args.offer.serverId);
     effectivePassword = saved?.password;
   }
   const trimmedUrl = args.rawUrl.trim();

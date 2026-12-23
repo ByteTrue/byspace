@@ -1873,10 +1873,12 @@ func (s *Store) SaveDaemonConfigChecked(patch map[string]any) (map[string]any, e
 		normalizedRelayEndpoints = endpoints
 		cur["relayEndpoints"] = RelayEndpointsToAny(endpoints)
 	}
-	appBaseURL, hasAppBaseURL := patchAppBaseURL(patch)
+	appBaseURL, hasAppBaseURL, appBaseURLErr := patchAppBaseURL(patch)
+	if appBaseURLErr != nil {
+		return nil, appBaseURLErr
+	}
 	if hasAppBaseURL {
 		cur["app"] = map[string]any{"baseUrl": appBaseURL}
-		delete(cur, "appBaseUrl")
 	}
 
 	cfgPath := filepath.Join(s.homeDir, "config.json")
@@ -1952,7 +1954,6 @@ func (s *Store) SaveDaemonConfigChecked(patch map[string]any) (map[string]any, e
 		}
 		app["baseUrl"] = appBaseURL
 		disk["app"] = app
-		delete(daemon, "appBaseUrl")
 		delete(daemon, "app")
 	}
 	// `network` is a view of `daemon.listen`, not a setting. Older builds persisted it, and a
@@ -1980,20 +1981,24 @@ func normalizeAppBaseURL(raw string) string {
 	return strings.TrimRight(strings.TrimSpace(raw), "/")
 }
 
-func patchAppBaseURL(patch map[string]any) (string, bool) {
-	app, ok := patch["app"].(map[string]any)
+func patchAppBaseURL(patch map[string]any) (string, bool, error) {
+	rawApp, present := patch["app"]
+	if !present || rawApp == nil {
+		return "", false, nil
+	}
+	app, ok := rawApp.(map[string]any)
 	if !ok {
-		return "", false
+		return "", false, fmt.Errorf("app: must be an object")
 	}
 	raw, present := app["baseUrl"]
 	if !present {
-		return "", false
+		return "", false, nil
 	}
 	text, ok := raw.(string)
 	if !ok {
-		return "", false
+		return "", false, fmt.Errorf("app.baseUrl: must be a string")
 	}
-	return normalizeAppBaseURL(text), true
+	return normalizeAppBaseURL(text), true, nil
 }
 
 // mergeConfigPatch deep-merges a patch into a config, matching the node daemon's deepMerge.

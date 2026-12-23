@@ -22,7 +22,12 @@ func TestBuildPairingOfferUsesTheChannelAppOrigin(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			s := &Server{serverID: "srv_x", pubKeyB64: "pk", version: c.version}
-			got := s.BuildPairingOfferURL(c.endpoint, true, c.appBase, "Home relay")
+			got, err := s.BuildPairingOfferURL(PairingOfferTarget{
+				RelayEndpoint: c.endpoint, UseTLS: true, AppBaseURL: c.appBase, Label: "Home relay",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
 			if !strings.HasPrefix(got, c.want) {
 				t.Fatalf("got %s, want prefix %s", got, c.want)
 			}
@@ -31,7 +36,12 @@ func TestBuildPairingOfferUsesTheChannelAppOrigin(t *testing.T) {
 }
 
 func TestBuildPairingOfferNormalizesAndCarriesTheRelayLabel(t *testing.T) {
-	got := BuildPairingOfferURLForHome("srv_x", "pk", "0.21.0", "WSS://Relay.Example.com/ws", false, "", "Home relay")
+	got, err := BuildPairingOfferURLForHome(PairingOfferIdentity{ServerID: "srv_x", PublicKeyB64: "pk", Version: "0.21.0"}, PairingOfferTarget{
+		RelayEndpoint: "WSS://Relay.Example.com/ws", UseTLS: false, AppBaseURL: "", Label: "Home relay",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	marker := "#offer="
 	idx := strings.Index(got, marker)
 	if idx < 0 {
@@ -58,7 +68,19 @@ func TestBuildPairingOfferNormalizesAndCarriesTheRelayLabel(t *testing.T) {
 		t.Fatalf("relay = %+v, want normalized TLS endpoint", payload.Relay)
 	}
 
-	if empty := BuildPairingOfferURLForHome("srv_x", "pk", "0.21.0", "", false, "", ""); empty != "" {
-		t.Fatalf("empty endpoint produced %q", empty)
+	if _, err := BuildPairingOfferURLForHome(PairingOfferIdentity{ServerID: "srv_x", PublicKeyB64: "pk", Version: "0.21.0"}, PairingOfferTarget{}); err == nil {
+		t.Fatal("empty endpoint must fail explicitly")
+	}
+	if _, err := BuildPairingOfferURLForHome(PairingOfferIdentity{ServerID: "srv_x", PublicKeyB64: "pk", Version: "0.21.0"}, PairingOfferTarget{RelayEndpoint: "not a host"}); err == nil {
+		t.Fatal("invalid endpoint must fail explicitly")
+	}
+}
+
+func TestStoredAppBaseURLReadsOnlyCanonicalAppBaseUrl(t *testing.T) {
+	if got := StoredAppBaseURL(map[string]any{"appBaseUrl": "https://legacy.example"}); got != "" {
+		t.Fatalf("legacy flat appBaseUrl was read as %q", got)
+	}
+	if got := StoredAppBaseURL(map[string]any{"app": map[string]any{"baseUrl": "https://canonical.example/"}}); got != "https://canonical.example/" {
+		t.Fatalf("canonical app.baseUrl = %q", got)
 	}
 }

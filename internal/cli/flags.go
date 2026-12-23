@@ -119,7 +119,11 @@ func reportRelayStatus(stdout io.Writer, homeFlag string, live *relayHealth) {
 		return
 	}
 	config := store.New(resolvedHome).LoadDaemonConfig()
-	endpoints := server.ResolveRelayEndpoints(config)
+	endpoints, resolveErr := server.ResolveRelayEndpoints(config)
+	if resolveErr != nil {
+		fmt.Fprintf(stdout, "relay     invalid configuration: %v\n", resolveErr)
+		return
+	}
 	enabled := make([]store.RelayEndpoint, 0, len(endpoints))
 	for _, endpoint := range endpoints {
 		if endpoint.Enabled {
@@ -141,7 +145,7 @@ func reportRelayStatus(stdout io.Writer, homeFlag string, live *relayHealth) {
 
 // reportLiveRelayStatus prints the daemon's own answer per endpoint.
 func reportLiveRelayStatus(stdout io.Writer, live *relayHealth) {
-	enabled := make([]relayEndpointHealth, 0, len(live.Endpoints))
+	enabled := make([]server.RelayEndpointState, 0, len(live.Endpoints))
 	for _, endpoint := range live.Endpoints {
 		if endpoint.Enabled {
 			enabled = append(enabled, endpoint)
@@ -160,11 +164,11 @@ func reportLiveRelayStatus(stdout io.Writer, live *relayHealth) {
 		if label == "" {
 			label = endpoint.Address
 		}
-		if endpoint.Status == "connected" {
+		if endpoint.Status == server.RelayStatusConnected {
 			fmt.Fprintf(stdout, "relay     %s  %s://%s  connected\n", label, scheme, endpoint.Address)
 			continue
 		}
-		detail := endpoint.Status
+		detail := string(endpoint.Status)
 		if endpoint.LastError != nil && strings.TrimSpace(*endpoint.LastError) != "" {
 			detail = strings.TrimSpace(*endpoint.LastError)
 		}

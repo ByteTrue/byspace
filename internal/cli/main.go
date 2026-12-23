@@ -1024,24 +1024,8 @@ type healthStatus struct {
 	addr string
 }
 
-// relayEndpointHealth is one endpoint in the relay section of /health.
-type relayEndpointHealth struct {
-	ID             string  `json:"id"`
-	Label          string  `json:"label"`
-	Address        string  `json:"address"`
-	UseTLS         bool    `json:"useTls"`
-	Enabled        bool    `json:"enabled"`
-	Status         string  `json:"status"`
-	LastError      *string `json:"lastError"`
-	ConnectedSince *string `json:"connectedSince"`
-}
-
 // relayHealth is the relay section of /health.
-type relayHealth struct {
-	Enabled   bool                  `json:"enabled"`
-	Connected bool                  `json:"connected"`
-	Endpoints []relayEndpointHealth `json:"endpoints"`
-}
+type relayHealth = server.RelayRuntimeState
 
 // probeRecordedDaemon probes the address the CLI would talk to, then the one the daemon recorded.
 //

@@ -847,9 +847,10 @@ describe("HostRuntimeController", () => {
       latencyMs: 0.6,
     });
     for (const connection of [lan, other, relay]) {
-      expect(snapshot.probeByConnectionId.get(connection.id)).toEqual({
+      expect(snapshot.probeByConnectionId.get(connection.id)).toMatchObject({
         status: "unavailable",
         latencyMs: null,
+        failure: `${connection.id} unavailable`,
       });
     }
   });
@@ -889,9 +890,12 @@ describe("HostRuntimeController", () => {
 
     expect(attempts).toEqual(connections.map((connection) => connection.id));
     expect(controller.getSnapshot().activeConnectionId).toBe(connections[2]?.id);
-    expect(controller.getSnapshot().probeByConnectionId.get(connections[3]?.id ?? "")).toEqual({
+    expect(
+      controller.getSnapshot().probeByConnectionId.get(connections[3]?.id ?? ""),
+    ).toMatchObject({
       status: "unavailable",
       latencyMs: null,
+      failure: `${connections[3]?.id} unavailable`,
     });
   });
 
@@ -970,16 +974,14 @@ describe("HostRuntimeController", () => {
     expect(probeAttempts).toEqual([relay.id]);
     let snapshot = controller.getSnapshot();
     expect(snapshot.activeConnectionId).toBeNull();
-    expect(snapshot.connectionStatus).not.toBe("online");
+    expect(snapshot.connectionStatus).toBe("error");
+    expect(snapshot.lastError).toBe("connect ECONNREFUSED");
     expect(snapshot.probeByConnectionId.get(direct.id)).toBeUndefined();
     expect(snapshot.probeByConnectionId.get(relay.id)).toMatchObject({
       status: "unavailable",
       latencyMs: null,
+      failure: "connect ECONNREFUSED",
     });
-    const relayProbe = snapshot.probeByConnectionId.get(relay.id);
-    expect(relayProbe?.status === "unavailable" ? relayProbe.failure : null).toBe(
-      "connect ECONNREFUSED",
-    );
 
     probeAttempts.length = 0;
     await vi.advanceTimersByTimeAsync(2_000);
@@ -988,12 +990,14 @@ describe("HostRuntimeController", () => {
     expect(probeAttempts).toEqual([relay.id]);
     snapshot = controller.getSnapshot();
     expect(snapshot.activeConnectionId).toBeNull();
-    expect(snapshot.connectionStatus).not.toBe("online");
+    expect(snapshot.connectionStatus).toBe("error");
+    expect(snapshot.lastError).toBe("connect ECONNREFUSED");
     expect(snapshot.probeByConnectionId.get(direct.id)).toBeUndefined();
-    const retriedProbe = snapshot.probeByConnectionId.get(relay.id);
-    expect(retriedProbe?.status === "unavailable" ? retriedProbe.failure : null).toBe(
-      "connect ECONNREFUSED",
-    );
+    expect(snapshot.probeByConnectionId.get(relay.id)).toMatchObject({
+      status: "unavailable",
+      latencyMs: null,
+      failure: "connect ECONNREFUSED",
+    });
 
     probeAttempts.length = 0;
     relayHealthy = true;
@@ -1045,10 +1049,12 @@ describe("HostRuntimeController", () => {
     let snapshot = controller.getSnapshot();
     expect(oldActive.isDisposed()).toBe(true);
     expect(snapshot.activeConnectionId).toBeNull();
-    expect(snapshot.connectionStatus).not.toBe("online");
+    expect(snapshot.connectionStatus).toBe("error");
+    expect(snapshot.lastError).toBe("relay unreachable");
     expect(snapshot.probeByConnectionId.get(relay.id)).toMatchObject({
       status: "unavailable",
       latencyMs: null,
+      failure: "relay unreachable",
     });
     expect(snapshot.probeByConnectionId.get(direct.id)).toEqual({
       status: "available",
@@ -1156,6 +1162,8 @@ describe("HostRuntimeController", () => {
 
     await controller.start({ autoProbe: false });
     expect(controller.getSnapshot().activeConnectionId).toBeNull();
+    expect(controller.getSnapshot().connectionStatus).toBe("error");
+    expect(controller.getSnapshot().lastError).toBe("relay unreachable");
     probeAttempts.length = 0;
 
     await controller.updateHost({ ...host, pinnedConnectionId: null });
@@ -1716,12 +1724,18 @@ describe("HostRuntimeController", () => {
 
     await controller.start({ autoProbe: false });
 
-    expect(controller.getSnapshot().connectionStatus).toBe("connecting");
+    expect(controller.getSnapshot().connectionStatus).toBe("error");
+    expect(controller.getSnapshot().lastError).toBe(
+      "Connection resolved to srv_current, expected srv_old.",
+    );
     expect(controller.getSnapshot().activeConnectionId).toBeNull();
-    expect(controller.getSnapshot().probeByConnectionId.get("direct:localhost:6767")).toEqual({
-      status: "unavailable",
-      latencyMs: null,
-    });
+    expect(controller.getSnapshot().probeByConnectionId.get("direct:localhost:6767")).toMatchObject(
+      {
+        status: "unavailable",
+        latencyMs: null,
+        failure: "Connection resolved to srv_current, expected srv_old.",
+      },
+    );
     expect(mismatchedConnection.isDisposed()).toBe(true);
   });
 
@@ -2078,9 +2092,10 @@ describe("HostRuntimeController", () => {
     expect(snapshot.daemonConnection).toBeNull();
     expect(oldActive.isDisposed()).toBe(true);
     expect(snapshot.probeByConnectionId.has(direct.id)).toBe(false);
-    expect(snapshot.probeByConnectionId.get(relay.id)).toEqual({
+    expect(snapshot.probeByConnectionId.get(relay.id)).toMatchObject({
       status: "unavailable",
       latencyMs: null,
+      failure: "relay unavailable",
     });
   });
 
@@ -4313,7 +4328,7 @@ describe("HostRuntimeStore", () => {
     useSessionStore.getState().clearSession(host.serverId);
   });
 
-  it("records unavailable startup probes when no connection can be established", async () => {
+  it("emits a failure state and unavailable startup probes when no connection can be established", async () => {
     const host = makeHost({
       connections: [
         {
@@ -4346,11 +4361,12 @@ describe("HostRuntimeStore", () => {
       snapshot = store.getSnapshot(host.serverId);
     }
 
-    expect(snapshot?.connectionStatus).toBe("connecting");
-    expect(snapshot?.lastError).toBeNull();
-    expect(snapshot?.probeByConnectionId.get("direct:lan:6767")).toEqual({
+    expect(snapshot?.connectionStatus).toBe("error");
+    expect(snapshot?.lastError).toBe("probe unavailable");
+    expect(snapshot?.probeByConnectionId.get("direct:lan:6767")).toMatchObject({
       status: "unavailable",
       latencyMs: null,
+      failure: "probe unavailable",
     });
   });
 
@@ -4723,6 +4739,47 @@ describe("HostRuntimeStore", () => {
     store.syncHosts([]);
   });
 
+  it("reuses a direct-paired host credential when adding its first relay route", async () => {
+    const store = new HostRuntimeStore({
+      deps: {
+        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        connectToDaemon: async ({ host }) => ({
+          connection: makeConnectedProbeConnection(5) as unknown as DaemonConnection,
+          serverId: host.serverId,
+          hostname: host.label ?? null,
+        }),
+        getConnectionId: async () => "cid_test_runtime",
+      },
+      storage: createMemoryHostRuntimeStorage(),
+    });
+
+    await store.upsertDirectConnection({
+      serverId: "srv_direct_paired",
+      endpoint: "127.0.0.1:6777",
+      password: "shared-secret",
+      label: "Direct host",
+    });
+    await store.upsertConnectionFromOffer({
+      ...makeOffer(),
+      serverId: "srv_direct_paired",
+      daemonPublicKeyB64: "pk_shared",
+      relay: { endpoint: "relay.example.com:443", useTls: true },
+      label: "Home VPS",
+    } as ConnectionOffer);
+
+    const host = store.getHosts().find((entry) => entry.serverId === "srv_direct_paired");
+    expect(host?.password).toBe("shared-secret");
+    expect(host?.label).toBe("Direct host");
+    expect(host?.connections).toHaveLength(2);
+    expect(host?.connections[1]).toMatchObject({
+      type: "relay",
+      relayEndpoint: "relay.example.com:443",
+      label: "Home VPS",
+    });
+
+    store.syncHosts([]);
+  });
+
   it("preserves the existing host label when re-pairing an existing relay host", async () => {
     const store = new HostRuntimeStore({
       deps: {
@@ -4741,7 +4798,7 @@ describe("HostRuntimeStore", () => {
       serverId: "srv_offer",
       relayEndpoint: "relay.byspace.cc.cd:443",
       daemonPublicKeyB64: "pk_test_offer",
-      label: "Custom name",
+      hostLabel: "Custom name",
     });
 
     await store.upsertConnectionFromOffer(

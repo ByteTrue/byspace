@@ -2251,7 +2251,9 @@ export const en = {
       qrAccessibility: "Pairing QR code",
       retry: "Retry",
       copy: "Copy",
+      copying: "Copying...",
       copied: "Copied",
+      copyFailed: "Could not copy the link",
     },
   },
   rewind: {
@@ -3112,6 +3114,7 @@ export const en = {
           insecureWarning:
             "HTTPS web apps can only connect to wss relays. Use ws only on a local network.",
           connectedSince: "Connected since {{time}}",
+          override: "Launch override",
         },
         status: {
           connected: "Connected",
