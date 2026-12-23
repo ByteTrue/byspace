@@ -8,12 +8,14 @@ category: Getting started
 
 # Connectivity
 
-Your BySpace app connects to the daemon running on your computer or server. The daemon and CLI can reach a daemon through SSH or named-pipe host targets. Mobile clients can connect through the BySpace relay or directly with Tailscale.
+Your BySpace app connects to the daemon running on your computer or server. A daemon can attach to several Relay endpoints at once, and each device keeps its own ordered route list to every Host. The daemon and CLI can also reach a daemon through SSH or named-pipe host targets. Mobile clients can connect through the BySpace relay or directly with Tailscale.
 
 This is client-to-daemon transport. The upstream Hub service that started agents from GitHub, Slack, and Discord events was retired.
 
-- [SSH](#ssh)
+- [SSH and named pipes](#ssh-and-named-pipes)
 - [BySpace relay](#byspace-relay)
+- [Routes and route priority](#routes-and-route-priority)
+- [Daemon tunnels](#daemon-tunnels)
 - [Tailscale](#tailscale)
 - [Notifications](#notifications)
 
@@ -54,15 +56,25 @@ byspace host add 'pipe:///run/byspace/direct.sock' --label local-pipe
 
 ## BySpace relay
 
-The relay works without Tailscale, port forwarding, or network configuration. Traffic is end-to-end encrypted.
+The relay works without Tailscale, port forwarding, or network configuration. Traffic is end-to-end encrypted. A daemon attaches to every enabled Relay endpoint at the same time, so the hosted relay and self-hosted relays are one daemon-wide list. New installations pre-populate the official hosted endpoint, disabled until you enable it.
 
-Relay is disabled until you enable it.
+### Manage Relay endpoints
 
-### Enable relay from BySpace Desktop
+Open **Settings → your host → Relay** to view, add, edit, disable, or remove Relay endpoints. Each endpoint has a label, an address (`host:port` or a `ws://`/`wss://` URL), a TLS setting, an enabled switch, and an optional internal address the daemon dials while Pairing links keep advertising the public address. Addresses normalize to lowercase hosts and the port implied by TLS; invalid or duplicate addresses are rejected. An unreachable endpoint can still be saved and shows its error while it retries.
 
-1. Open **Settings → your host → Pair a device**.
-2. Select **Enable relay**.
-3. Scan the QR code with BySpace on your phone, or copy the pairing link and paste it into the phone app.
+Every enabled endpoint attaches at once with its own `connected`, `reconnecting`, or `error` status, last error, and connected-since time. Changes apply live without restarting unchanged endpoints. Managing Relay endpoints and the Web base URL uses daemon configuration permission; viewing or copying Pairing links uses pairing permission.
+
+Each enabled endpoint has its own Pairing link and QR code, shown on the Relay page and printed by `byspace pair`. The link carries the daemon identity plus that endpoint's address, TLS setting, and label. Opening it uses the configured Web base URL; pasting it into any BySpace web app still dials the relay named inside the link, not the page origin. HTTPS web apps can only dial non-loopback `wss://` endpoints, so use a TLS relay there.
+
+### Web base URL
+
+The Relay page also sets the canonical Web base URL that every Pairing link opens. It is independent of the Relay endpoints: use the hosted Cloudflare app while attaching to a self-hosted VPS relay, or point links at your own web app. Leave it empty for the hosted app of this build's release channel. `byspace onboard --web-origin <url>` writes the same value from the CLI.
+
+### Enable relay from the web app
+
+1. Open **Settings → your host → Relay**.
+2. Enable the official relay endpoint, or add and enable a self-hosted endpoint.
+3. Scan the QR code for that endpoint with BySpace on your phone, or copy its Pairing link and choose **Paste pairing link** in the phone app.
 
 ### Enable relay from the CLI
 
@@ -70,20 +82,36 @@ Relay is disabled until you enable it.
 byspace onboard --relay
 ```
 
-Then print a pairing offer:
+`--relay` enables the official endpoint (and adds it back if removed). Use `--relay-endpoint your-relay.example.com:443` to add or update a self-hosted endpoint and enable it; the other endpoints stay in the list. `--no-relay` disables every endpoint.
+
+Then print the Pairing links:
 
 ```bash
 byspace pair
 ```
 
-BySpace prints a QR code and pairing link. Scan the QR code with BySpace on your phone, or choose **Paste pairing link** in the phone app. `byspace pair` prints an offer for the daemon as it is configured; `byspace onboard --no-relay` turns the relay off again.
+BySpace prints a QR code and Pairing link for each enabled Relay endpoint. Use `--relay <label|address>` to filter to one endpoint and `--no-qr` to print only links. `byspace pair` prints links for the daemon as it is configured and does not enable the relay. Scan a QR code with BySpace on your phone, or choose **Paste pairing link** in the phone app.
+
+## Routes and route priority
+
+A Host saves every route on this device in one ordered list: Relay routes and direct, Tailscale, socket, pipe, and routed connections together. Drag routes in **Settings → your host → Connections** to set priority. Saved order is the automatic priority model; latency never reorders it.
+
+In automatic mode, the client probes the saved routes in parallel on connect or reconnect and uses the first healthy route in that order. Once connected, it stops probing other routes and never switches for lower latency. If the active route drops, automatic mode runs the selection again and retries when no route is healthy.
+
+Pin one route to force it: a pinned route bypasses the saved order, is used exclusively, and never falls back to another route. When unavailable, the Host stays visibly disconnected with its failure reason and retries only that route. Unpin it to return to automatic selection; reordering while a route is pinned keeps the pin. The selection badge on Connections shows **Automatic** or **Pinned to <route>**.
+
+Each route shows its last-known end-to-end probe latency. The value refreshes on connection probes and reconnects, or when you press **Test**; a connected route does not measure latency in the background. Failed routes keep structured failure details on the row and in diagnostics.
+
+Pasting a second Pairing link for the same Host and Daemon key adds another Relay route instead of creating a second Host, updates a saved route with the same normalized endpoint, and takes the Relay endpoint label as the route name. A Pairing link with a different Daemon key asks for the existing identity-change confirmation. On a connected Host, **Relay endpoints on this host** lets you add one Relay route with one action; routes are never added automatically.
+
+Creating an **Invitation** chooses one target — one Relay endpoint, direct, or Tailscale — and issues one single-use invitation link for that choice. One Invitation token never backs multiple relay links.
 
 ## Daemon tunnels
 
 A daemon tunnel forwards a port on a remote daemon's machine to a local port on
 your machine — for example, a dev server running in another studio. The tunnel
-travels the same relay path as app connections, end-to-end encrypted. **This is
-an experimental feature and is off by default.**
+travels the connection path your app uses to reach that daemon, end-to-end
+encrypted. **This is an experimental feature and is off by default.**
 
 Requirements:
 
@@ -96,10 +124,9 @@ If your `config.json` still has `daemon.tunnel.allowedPorts` or
 `daemon.tunnel.allowedTargets`, delete them: the daemon ignores them now, and
 the schema flags them as unknown.
 
-Tunnels use the relay that the remote daemon's pairing link carries — the same
-relay your app connections use. If the remote daemon is paired through a
-self-hosted relay, tunnels go through that relay too; traffic stays
-end-to-end encrypted either way.
+When your app reaches the remote daemon through a Relay route, tunnels go through
+that Relay endpoint too; a direct connection carries them directly. Traffic
+stays end-to-end encrypted either way.
 
 To create one, open **Tunnels** on any host you are connected to, press
 **Add tunnel**, and choose both ends: **Listen on** is the host that opens the
@@ -161,6 +188,9 @@ If the host was already paired through the relay, BySpace adds the direct connec
 
 ## Troubleshooting
 
+- **A Relay endpoint stays disconnected:** Open **Settings → your host → Relay** and read its status and last error. Every enabled endpoint attaches independently, so one failing does not stop the others; fix its address or TLS setting and save, or disable it.
+- **The Host uses a route you did not expect:** Open **Settings → your host → Connections** and check the saved order and pin. Automatic selection takes the first healthy route in saved order, not the lowest latency; a pinned route never falls back. Press **Test** to refresh the last-known latency on every route.
+- **Pairing links open the wrong web app:** Set the Web base URL in **Settings → your host → Relay**, or run `byspace onboard --web-origin <url>`. A Pairing link pasted into another web app still dials the Relay endpoint embedded in the link.
 - **SSH authentication failed:** Run `ssh user@host` in a terminal and fix the key, agent, host key, or `~/.ssh/config` entry there. BySpace does not prompt for SSH passwords.
 - **SSH connects but BySpace is refused:** Run `byspace daemon status` on the remote host. SSH transport does not start the daemon.
 - **Connection timed out:** Check that Tailscale is connected on both devices and that you used the daemon machine's Tailscale IP.

@@ -3,8 +3,8 @@
  *
  * The commands are platform-independent (npm + byspace CLI), so a single
  * variant per guide is enough. `webOrigin` is the origin of the web app the
- * user is looking at right now; `relayEndpoint` is the user's self-hosted
- * relay, when they have one.
+ * user is looking at right now, passed as the canonical Web base URL;
+ * `relayEndpoint` is the user's self-hosted Relay endpoint, when they have one.
  */
 export interface SetupCommandsInput {
   /** null on the hosted web app: onboard needs no --web-origin flag. */

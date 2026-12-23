@@ -2193,7 +2193,7 @@ export const en = {
       },
       descriptions: {
         onboard:
-          "This allowlists this web app, enables the relay connection, and points pairing links at your relay.",
+          "This allowlists this web app, sets it as the Web base URL pairing links open, and enables the relay.",
         onboardHosted: "This enables the relay connection.",
         pair: "When onboarding finishes, it prints a pairing link. Paste it below to connect.",
       },
@@ -2517,9 +2517,6 @@ export const en = {
       about: "About",
     },
     deviceHosts: {
-      legacyUpgradeTitle: "Host passwords need to be re-entered",
-      legacyUpgradeMessage:
-        "These saved hosts used an old connection password and were kept without it: {{hosts}}. Re-enter the host password to reconnect.",
       title: "Hosts",
       sectionTitle: "Saved hosts",
       addHost: "Add host",

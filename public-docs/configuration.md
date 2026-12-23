@@ -58,13 +58,11 @@ byspace reload
 
 The daemon validates the complete file before applying anything. It applies runtime-safe changes and lists any settings that still need a restart. A setting that needs a restart is scheduled for the next idle moment: the daemon restarts itself once nothing is busy, the same way it restarts into an installed update. `byspace restart` applies it right now, and with **Restart automatically when idle** off the reload says so and you restart by hand.
 
-Runtime-safe settings include relay enablement, hostnames, CORS origins, trusted proxies, Git process limits, agent profiles, provider definitions, metadata generation, the app base URL, the provider catalog timeout, and the update preferences, keep-awake and start-at-login. Removing one of these settings applies its omitted-field behavior; removing a provider removes it from future launches.
+Runtime-safe settings include the Relay endpoint list, the canonical Web base URL, hostnames, CORS origins, trusted proxies, Git process limits, agent profiles, provider definitions, metadata generation, the provider catalog timeout, and the update preferences, keep-awake and start-at-login. Removing one of these settings applies its omitted-field behavior; removing a provider removes it from future launches. Relay endpoint changes start, stop, and retarget outbound attachments live without restarting unchanged healthy endpoints.
 
-When `daemon.relay.enabled` is omitted, the relay is disabled. Set it explicitly to `true` to enable remote access.
+Listen addresses, worktree allocation, logging, credentials, and local model settings require a restart. The daemon password changes live without a restart. Reload applies other valid edits in the same file before reporting those paths.
 
-Listen addresses, relay endpoints and TLS, worktree allocation, logging, credentials, and local model settings require a restart. The daemon password changes live without a restart. Reload applies other valid edits in the same file before reporting those paths.
-
-Environment variables and daemon start flags remain authoritative. Reload reports a changed file setting under `overrideControlledPaths` when a launch override prevents it from taking effect. This includes startup settings such as listen addresses, relay endpoints and TLS, logging configuration, and `BYSPACE_PASSWORD`. List settings such as hostnames and CORS origins still append across sources, so values from `config.json` continue to apply. Remove the override and restart the daemon if you want the file value to become authoritative.
+Environment variables and daemon start flags remain authoritative. Reload reports a changed file setting under `overrideControlledPaths` when a launch override prevents it from taking effect. This includes one-launch overrides such as listen addresses, `BYSPACE_RELAY_ENDPOINT`, logging configuration, and `BYSPACE_PASSWORD`. List settings such as hostnames and CORS origins still append across sources, so values from `config.json` continue to apply. Remove the override and restart the daemon if you want the file value to become authoritative.
 
 ## Updates and startup
 
@@ -201,23 +199,39 @@ A `password=` in the URI always wins over the env var, so you can keep `BYSPACE_
 
 On a mobile device, enter the password in the direct connection setup screen.
 
-## Relay
+## Relay endpoints
 
-New homes write `daemon.relay.enabled: false`. BySpace asks before enabling relay when you pair a device; existing homes keep their saved value. See [Connectivity](/docs/connectivity) to choose and configure a connection method, and [Security](/docs/security) for the relay encryption model.
+A daemon attaches to every enabled Relay endpoint at the same time. The endpoint list is daemon-wide configuration in `daemon.relayEndpoints`. New homes pre-populate one ordinary official entry (`relay_official`, label `Official relay`, address `app.byspace.cc.cd:443`, TLS on) with `enabled: false`. Toggle it, edit it, remove it, or add it back from **Settings → your host → Relay**. An absent `relayEndpoints` key materializes the official entry; an explicitly empty list stays empty.
 
-Set the persisted value in `config.json`:
+Each entry has:
 
-```json
-{
-  "daemon": {
-    "relay": {
-      "enabled": true
-    }
-  }
-}
-```
+- `id` — a stable endpoint identity.
+- `label` — the name shown in Relay settings and carried by its Pairing link.
+- `address` — the client-facing address, as `host:port` or a `ws://`, `wss://`, `http://`, or `https://` URL. Hostnames lowercase and the port defaults from TLS (443 or 80), so equivalent addresses normalize to one endpoint; invalid and duplicate addresses are rejected.
+- `useTls` — whether clients dial `wss://` instead of `ws://`. HTTPS web apps can only dial non-loopback `wss://` endpoints; BySpace warns on `ws://` but still saves it for a local network.
+- `internalAddress` and `internalUseTls` — optional private address the daemon dials while Pairing links keep advertising `address`.
+- `enabled` — whether the daemon attaches to this endpoint.
 
-`BYSPACE_RELAY_ENDPOINT` overrides `daemon.relay.endpoint` for that daemon launch, as does `byspace daemon start --relay <host:port>`. Relay enablement has no environment override: `byspace onboard --relay` and `--no-relay` write `daemon.relay.enabled`, and BySpace Desktop writes the same setting.
+Every enabled endpoint has its own outbound connection supervisor and reports `connected`, `reconnecting`, or `error` status with its last error and connected-since time; one unreachable endpoint does not stop the others. **Settings → your host → Relay** edits the list and shows each endpoint's status and Pairing link. Managing the list and Web base URL uses daemon configuration permission; viewing or copying Pairing links uses pairing permission.
+
+Each enabled endpoint produces its own Pairing link and QR code. The link carries the shared daemon identity plus that endpoint's address, TLS setting, and label. Disabled endpoints produce no Pairing link.
+
+### Web base URL
+
+Pairing links open the canonical Web base URL in `app.baseUrl`, independent of the Relay endpoints. Leave it empty to use the hosted app for this build's release channel (`app.byspace.cc.cd` stable, `app-beta.byspace.cc.cd` prerelease). **Settings → your host → Relay** edits it; `byspace onboard --web-origin <url>` writes it and allowlists the origin in `daemon.cors.allowedOrigins`. The trailing slash is trimmed.
+
+The Web base URL only chooses which web app a Pairing link opens. Pasting a Pairing link into any static BySpace web app still reads the Relay endpoint from the link and dials it, not the page origin.
+
+### Launch overrides and CLI onboarding
+
+`BYSPACE_RELAY_ENDPOINT` and `byspace daemon start --relay <host:port|ws(s)://...>` replace the whole persisted endpoint set for that daemon launch with one enabled endpoint; they do not rewrite `config.json`. `BYSPACE_RELAY_USE_TLS=true` or `--relay-use-tls` forces TLS for that launch override. Relay enablement otherwise has no environment variable: edit the endpoint list, or use `byspace onboard`:
+
+- `byspace onboard --relay` enables the official hosted endpoint, adding it back if it was removed.
+- `byspace onboard --no-relay` disables every endpoint.
+- `byspace onboard --relay-endpoint <host:port|ws(s)://...>` adds or updates that persisted endpoint and enables it without replacing the others.
+- `byspace onboard --web-origin <url>` writes the canonical Web base URL and adds the origin to the CORS allowlist.
+
+See [Connectivity](/docs/connectivity) to choose a connection method and [Security](/docs/security) for the relay encryption model.
 
 ## Common env vars
 
@@ -225,7 +239,8 @@ Set the persisted value in `config.json`:
 - `BYSPACE_HOST`, set the daemon target for CLI commands
 - `BYSPACE_PASSWORD`, on the daemon, the password to require (plaintext, hashed at startup); on the CLI, the password used to connect when the host URI doesn't include one
 - `BYSPACE_LISTEN`, override `daemon.listen`
-- `BYSPACE_RELAY_ENDPOINT`, override `daemon.relay.endpoint` for this daemon launch
+- `BYSPACE_RELAY_ENDPOINT`, replace the Relay endpoint list for this daemon launch with one endpoint
+- `BYSPACE_RELAY_USE_TLS`, use wss for the launch Relay endpoint override
 - `BYSPACE_HOSTNAMES`, override/extend `daemon.hostnames`
 - `BYSPACE_ALLOWED_HOSTS`, deprecated alias for `BYSPACE_HOSTNAMES`
 - `BYSPACE_TRUSTED_PROXIES`, configure trusted reverse proxy ranges for `X-Forwarded-*` headers

@@ -213,11 +213,12 @@ Setting only `BYSPACE_HOME` is not enough — `BYSPACE_LISTEN` still pulls the c
 ### Never rewrite the production home to test something
 
 The packaged daemon on `6777` is not only a local service. When BySpace drives a remote session, the
-`~/.byspace` daemon's relay endpoint is the path that session travels over. `byspace onboard
---relay-endpoint …` plus `daemon reload` rewrites that path in place, so the next reconnect has
-nowhere to land, the remote client loses the host, and the work stops mid-task — including the
-assistant that made the change. The config file being revertible does not help: the running daemon
-keeps the new endpoint until the next reload.
+`~/.byspace` daemon's Relay endpoints are the paths that session may travel over. Saving a changed
+Relay endpoint list or running `byspace onboard --relay-endpoint …` plus `daemon reload` can retarget
+or remove the endpoint carrying that session, so the next reconnect has nowhere to land, the remote
+client loses the host, and the work stops mid-task — including the assistant that made the change.
+Relay endpoint changes apply on reload without a restart, and the config file being revertible does
+not help until the endpoint is restored and re-applied.
 
 Change production relay, tunnel, or listen settings only when you can afford to lose that session,
 and say so before you start. To exercise a relay or pairing change, point the dev home at it instead:
@@ -227,9 +228,10 @@ npm run cli -- onboard --relay-endpoint wss://relay.example.net:8443   # writes 
 npm run dev:daemon                                                     # 127.0.0.1:6778
 ```
 
-Two details that bite in that flow: `--relay-endpoint` needs the `wss://` scheme, because a bare
-`host:8443` is parsed as plaintext (`useTLS := port == 443` in `internal/cli/onboard.go`); and the dev
-home keeps whatever endpoint you set there, so a dev daemon started later reconnects to it.
+Two details that bite in that flow: `--relay-endpoint` treats a bare `host:8443` as plaintext
+(`useTLS := port == 443` in `internal/cli/onboard.go`), so spell `wss://relay.example.net:8443` for
+TLS on another port; and the dev home keeps whatever endpoint you add or enable there, so a dev
+daemon started later reconnects to it.
 
 Automation uses `byspace project create/ls/rename/delete`, `byspace workspace create/ls/rename/archive`, `byspace heartbeat create/delete`, and the full `byspace schedule` group. Heartbeats stay deliberately smaller than schedules: create and delete only. Detach remains an explicit user lifecycle action rather than an agent command. `byspace run --new-workspace local|worktree` composes workspace creation with agent creation. `byspace worktree create/ls/archive` provides direct worktree operations.
 
@@ -258,7 +260,7 @@ npm run cli -- --host 'pipe:///tmp/byspace.sock' ls -a
 Set `BYSPACE_HOST` to use the same target across invocations. An explicit
 `--host` overrides the environment variable.
 
-In an SSH URI, the URL port is the SSH server port. The remote daemon defaults to `127.0.0.1:6777`; use `?daemonPort=6778` to override it. The transport runs non-interactively through the local OpenSSH client and never installs, starts, or configures the remote daemon. Named pipes use `pipe://` or a Windows `\\.\pipe\...` path. Pairing offers and `relay://` URIs dial the relay with the offer key pinned and E2EE. User-facing setup and troubleshooting live in [public-docs/connectivity.md](../public-docs/connectivity.md#ssh).
+In an SSH URI, the URL port is the SSH server port. The remote daemon defaults to `127.0.0.1:6777`; use `?daemonPort=6778` to override it. The transport runs non-interactively through the local OpenSSH client and never installs, starts, or configures the remote daemon. Named pipes use `pipe://` or a Windows `\\.\pipe\...` path. Pairing links and `relay://` URIs dial the Relay endpoint with the daemon key pinned and E2EE. User-facing setup and troubleshooting live in [public-docs/connectivity.md](../public-docs/connectivity.md#ssh).
 
 Desktop integrations can focus an existing agent without creating one or
 sending a message. Use `byspace://h/<server-id>/agent/<agent-id>`, or run

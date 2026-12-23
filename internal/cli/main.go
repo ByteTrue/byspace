@@ -38,7 +38,7 @@ const DefaultDevAddr = "127.0.0.1:6778"
 
 const usageText = `byspace — single-binary AI coding agent host, desktop & mobile app, web workbench, CLI & E2EE relay
 
-  byspace [--addr host:port] [--home <dir>] [--relay <ws-url>] [--relay-use-tls]
+  byspace [--addr host:port] [--home <dir>] [--relay <host:port|ws-url>] [--relay-use-tls]
                                   run the daemon, Pi agent host, and web UI (default 127.0.0.1:6777)
   byspace web [link]              open the running daemon's web UI, optionally at a deep link
   byspace relay [--addr host:port] [--web-dir <dir>]
@@ -1181,8 +1181,8 @@ func runDaemonCmd(cliVersion string, args []string, stdout io.Writer) error {
 		fs := flag.NewFlagSet("daemon start", flag.ContinueOnError)
 		addr := fs.String("addr", "", "daemon listen address (default "+defaultListenAddr()+")")
 		homeDir := fs.String("home", "", "byspace home directory")
-		relayURL := fs.String("relay", os.Getenv("BYSPACE_RELAY_URL"), "optional relay URL")
-		relayUseTLS := fs.Bool("relay-use-tls", false, "use wss:// for the relay and pairing offers")
+		relayURL := fs.String("relay", os.Getenv("BYSPACE_RELAY_ENDPOINT"), "replace the relay endpoints for this launch with one endpoint")
+		relayUseTLS := fs.Bool("relay-use-tls", false, "use wss:// for the launch relay override and its pairing offer")
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
@@ -1308,7 +1308,7 @@ func runDaemonCmd(cliVersion string, args []string, stdout io.Writer) error {
 		fs := flag.NewFlagSet("daemon restart", flag.ContinueOnError)
 		addr := fs.String("addr", "", "daemon listen address (default "+defaultListenAddr()+")")
 		homeDir := fs.String("home", "", "byspace home directory")
-		relayURL := fs.String("relay", os.Getenv("BYSPACE_RELAY_URL"), "optional relay URL")
+		relayURL := fs.String("relay", os.Getenv("BYSPACE_RELAY_ENDPOINT"), "replace the relay endpoints for this launch with one endpoint")
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}

@@ -7,8 +7,8 @@ UI is static files. What you can self-host is one container,
 same port:
 
 - `https://your-host/` — the web UI (static build, no daemon inside).
-- `wss://your-host/ws` — the relay, for clients that prefer your relay over
-  the hosted one.
+- `wss://your-host/ws` — a Relay endpoint you can add alongside the hosted
+  one. The daemon attaches to every enabled Relay endpoint at once.
 
 Agents need your real dev environment, so the daemon belongs on the machine
 that holds your repositories. If you want a containerized daemon anyway, build
@@ -34,11 +34,11 @@ first.
 
 ## What is where
 
-| Piece  | Runs where                             | Notes                                                                                                                       |
-| ------ | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Web UI | container `byspace`, port `:8080`      | static build, no daemon inside                                                                                              |
-| Daemon | your machine (`byspace` binary)        | `byspace onboard --web-origin http://your-host:8080` points pairing links at your web (see the connect guide in the web UI) |
-| Relay  | same container, or `app.byspace.cc.cd` | the daemon normally uses the hosted relay; a self-hosted one needs `--relay` at onboard time                                |
+| Piece  | Runs where                             | Notes                                                                                                        |
+| ------ | -------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Web UI | container `byspace`, port `:8080`      | static build, no daemon inside                                                                               |
+| Daemon | your machine (`byspace` binary)        | `byspace onboard --web-origin http://your-host:8080` sets the canonical Web base URL that Pairing links open |
+| Relay  | same container, or `app.byspace.cc.cd` | add `wss://your-host/ws` as a Relay endpoint; the daemon attaches to every enabled endpoint at once          |
 
 Sessions on a self-hosted relay live in memory only; restarting the container
 just forces reconnects.
@@ -46,16 +46,25 @@ just forces reconnects.
 ## Using only the relay
 
 The web UI is optional. If you use the hosted web UI (`app.byspace.cc.cd`)
-and only want your own relay, point the daemon at it:
+and only want your own relay, add it to the daemon's Relay endpoint list:
 
 ```bash
 byspace onboard --relay-endpoint your-host:443
 ```
 
+`--relay-endpoint` adds or updates that persisted Relay endpoint and enables it
+without replacing the others. New homes start with only the official endpoint,
+disabled, so this leaves your self-hosted relay as the enabled one. Manage the
+list in **Settings → your host → Relay**; the daemon attaches to every enabled
+endpoint at once. If the daemon should dial the container on a private address
+while Pairing links advertise a public name, set that endpoint's internal
+address in Relay settings.
+
 Behind the hosted HTTPS web UI, browsers refuse non-loopback `ws://`
 connections, so a self-hosted relay must sit behind TLS — see the next
-section. The endpoint defaults to `wss://` (port 443); pass `ws://host:port`
-if your relay is plain HTTP (that only works from non-HTTPS pages).
+section. A bare host with no port defaults to `wss://` on port 443; pass
+`ws://host:port` if your relay is plain HTTP (that only works from non-HTTPS
+pages).
 
 ## Version pinning
 
@@ -82,6 +91,12 @@ With TLS on, onboard the daemon fully self-hosted:
 ```bash
 byspace onboard --web-origin https://app.example.com --relay-endpoint app.example.com:443
 ```
+
+`--web-origin` writes the canonical Web base URL Pairing links open and adds
+that origin to the CORS allowlist; it does not choose the Relay endpoint. All
+Pairing links then open this web app while carrying whichever enabled Relay
+endpoint each one belongs to. The same Web base URL is editable under
+**Settings → your host → Relay**.
 
 Already behind your own reverse proxy? Forward normal HTTP and WebSocket
 upgrades to the container's `:8080` and terminate TLS yourself. If you reach

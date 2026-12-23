@@ -36,7 +36,6 @@ vi.mock("@/settings/host-page", () => ({
 vi.mock("@/settings/host-appearance-section", () => ({ HostAppearanceSection: () => null }));
 vi.mock("@/utils/confirm-dialog", () => ({ confirmDialog: confirmDialogMock }));
 
-import { dismissLegacyHostNotice, setLegacyHostNames } from "@/hosts/legacy-registry-notice";
 import { HostDetailPage, HostsSection } from "./device-hosts-page";
 
 function hostServingThisPage(): HostProfile {
@@ -181,51 +180,5 @@ describe("HostDetailPage", () => {
       "client-host-row-srv_local",
       "client-host-row-srv_remote",
     ]);
-  });
-});
-
-describe("HostsSection legacy salvage notice", () => {
-  let container: HTMLDivElement;
-  let root: Root;
-
-  beforeEach(() => {
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    hosts.length = 0;
-    dismissLegacyHostNotice();
-    container = document.createElement("div");
-    document.body.appendChild(container);
-    root = createRoot(container);
-  });
-
-  afterEach(() => {
-    dismissLegacyHostNotice();
-    act(() => {
-      root.unmount();
-    });
-    container.remove();
-  });
-
-  it("shows the one-time re-entry notice and dismisses it persistently", async () => {
-    setLegacyHostNames(["Legacy salvaged"]);
-    const queryClient = new QueryClient();
-    await act(async () => {
-      root.render(
-        <QueryClientProvider client={queryClient}>
-          <HostsSection onSelectHost={() => {}} onAddHost={() => {}} />
-        </QueryClientProvider>,
-      );
-    });
-    const notice = container.querySelector('[data-testid="legacy-hosts-upgrade-notice"]');
-    expect(notice?.textContent).toContain("Legacy salvaged");
-    expect(notice?.textContent).toContain("Re-enter the host password");
-
-    const dismiss = Array.from(container.querySelectorAll("button")).find((button) =>
-      button.textContent?.includes("Dismiss"),
-    );
-    expect(dismiss).not.toBeUndefined();
-    await act(async () => {
-      dismiss?.click();
-    });
-    expect(container.querySelector('[data-testid="legacy-hosts-upgrade-notice"]')).toBeNull();
   });
 });

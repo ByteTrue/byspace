@@ -187,7 +187,7 @@ func valuesEqual(a, b any) bool {
 
 // daemonConfigSnapshot is the persisted view used for diffing.
 //
-// The daemon stores settings flat (`relay`, `mcp`, `providers`…), while the wire and the node
+// The daemon stores settings flat (`relayEndpoints`, `mcp`, `providers`…), while the wire and the node
 // daemon speak dotted paths (`daemon.relayEndpoints`, `agents.providers`). Mapping happens here
 // so the diff compares user-facing paths.
 func (s *Server) daemonConfigSnapshot() map[string]any {

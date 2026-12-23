@@ -40,8 +40,8 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("byspace", flag.ContinueOnError)
 	addr := fs.String("addr", "", "listen address (default "+defaultListenAddr()+")")
 	homeDir := fs.String("home", "", "byspace home directory")
-	relayURL := fs.String("relay", os.Getenv("BYSPACE_RELAY_URL"), "optional relay ws:// or wss:// endpoint")
-	relayUseTLS := fs.Bool("relay-use-tls", false, "use wss:// for the relay and pairing offers")
+	relayURL := fs.String("relay", os.Getenv("BYSPACE_RELAY_ENDPOINT"), "replace the relay endpoints for this launch with one host:port or ws(s):// endpoint")
+	relayUseTLS := fs.Bool("relay-use-tls", false, "use wss:// for the launch relay override and its pairing offer")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

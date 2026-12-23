@@ -18,3 +18,7 @@ The wholesale pairing/authorization alignment in [ADR-0009](0009-pairing-and-aut
 - Old host registries are repaired in place without secrets; users must re-enter host passwords once.
 - Web/PWA never shows a dead Remote SSH action; CLI/daemon host links gain SSH/pipe and protected relay support.
 - Agent callers gain the reference MCP endpoint while existing agent CLI credentials continue to work.
+
+## Amendment
+
+[ADR-0011](0011-multiple-relay-endpoints-and-route-priority.md) removed the legacy host registry salvage and re-entry notice. The browser host registry is parsed strictly with no legacy-host parser or backup; devices re-pair after the shape change.

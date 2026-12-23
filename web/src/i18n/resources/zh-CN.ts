@@ -2150,7 +2150,7 @@ export const zhCN: TranslationResources = {
         pair: "粘贴配对链接",
       },
       descriptions: {
-        onboard: "此命令会把当前 web 应用加入白名单、开启中继连接，并让配对链接指向你的中继。",
+        onboard: "此命令会把当前 Web 应用加入白名单、设为配对链接打开的 Web base URL，并启用中继。",
         onboardHosted: "此命令会开启中继连接。",
         pair: "引导完成后会打印一条配对链接，粘贴到下方即可连接。",
       },
@@ -2470,9 +2470,6 @@ export const zhCN: TranslationResources = {
       about: "关于",
     },
     deviceHosts: {
-      legacyUpgradeTitle: "需要重新输入主机密码",
-      legacyUpgradeMessage:
-        "以下已保存主机使用了旧版连接密码，已保留主机但移除了密码：{{hosts}}。请重新输入主机密码以重新连接。",
       title: "主机",
       sectionTitle: "已保存的主机",
       addHost: "添加主机",

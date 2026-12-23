@@ -1,5 +1,3 @@
-import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/ui/alert";
-import { dismissLegacyHostNotice, useLegacyHostNotice } from "@/hosts/legacy-registry-notice";
 import { ChevronRight, Trash2 } from "lucide-react";
 import type { TFunction } from "i18next";
 import { useCallback, useMemo, useState } from "react";
@@ -264,29 +262,8 @@ export function HostsSection({
     return orderHostsLocalFirst(hosts, localHost?.serverId ?? null);
   }, [hosts]);
 
-  const legacyHostNames = useLegacyHostNotice();
-  const dismissLegacy = useCallback(() => dismissLegacyHostNotice(), []);
-  const legacyNotice =
-    legacyHostNames.length > 0 ? (
-      <Alert data-testid="legacy-hosts-upgrade-notice">
-        <div className="flex flex-col gap-1">
-          <AlertTitle>{t("settings.deviceHosts.legacyUpgradeTitle")}</AlertTitle>
-          <AlertDescription>
-            {t("settings.deviceHosts.legacyUpgradeMessage", {
-              hosts: legacyHostNames.join(", "),
-            })}
-          </AlertDescription>
-        </div>
-        <AlertAction>
-          <Button type="button" variant="ghost" size="xs" onClick={dismissLegacy}>
-            {t("common.actions.dismiss")}
-          </Button>
-        </AlertAction>
-      </Alert>
-    ) : null;
   return (
     <SettingsSection title={t("settings.deviceHosts.sectionTitle")}>
-      {legacyNotice}
       <SettingsCard testID="client-hosts-card">
         {orderedHosts.map((host) => (
           <HostRow
