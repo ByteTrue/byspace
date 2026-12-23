@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { router } from "@/platform/navigation";
 import { create } from "zustand";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import { HostConnectionLine, HostIcon, HostLatencyLabel } from "@/hosts/host-icon";
-import { getHostRuntimeStore, useHosts } from "@/runtime/host-runtime";
+import { useHosts } from "@/runtime/host-runtime";
 import { orderHostsLocalFirst, type HostProfile } from "@/types/host-connection";
 import { buildSettingsAddHostRoute } from "@/utils/host-routes";
 import { HostStatusDot } from "@/widgets/host-status-dot";
@@ -118,11 +118,6 @@ export function HostChooserModal() {
       return host ? [host] : [];
     });
   }, [hosts, request]);
-
-  useEffect(() => {
-    if (!request || requestHosts.length === 0) return;
-    getHostRuntimeStore().refreshActiveLatencies(requestHosts.map((host) => host.serverId));
-  }, [request, requestHosts]);
 
   const handleOpenChange = useCallback(
     (open: boolean) => {

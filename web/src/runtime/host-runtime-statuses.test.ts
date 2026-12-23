@@ -11,7 +11,6 @@ function offlineHost(serverId: string): HostProfile {
     serverId,
     label: serverId,
     connections: [],
-    preferredConnectionId: null,
     appearance: defaultHostAppearance(),
     lifecycle: {},
     createdAt: now,

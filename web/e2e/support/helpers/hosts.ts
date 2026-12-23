@@ -287,7 +287,6 @@ export async function disconnectAllHostsAndReload(page: Page): Promise<void> {
       const hosts = JSON.parse(localStorage.getItem(registryKey) ?? "[]");
       for (const host of hosts) {
         host.connections = [{ id: "offline", type: "directTcp", endpoint: "127.0.0.1:59999" }];
-        host.preferredConnectionId = "offline";
       }
       localStorage.setItem(registryKey, JSON.stringify(hosts));
       localStorage.setItem(disableSeedKey, nonce);

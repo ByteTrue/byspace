@@ -30,7 +30,6 @@ function host(overrides?: Partial<HostProfile>): HostProfile {
         daemonPublicKeyB64: "pk_abcdefghijklmnop",
       },
     ],
-    preferredConnectionId: "relay:relay.example:443",
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
     ...overrides,

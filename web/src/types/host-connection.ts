@@ -75,7 +75,6 @@ export interface HostProfile {
   appearance: HostAppearance;
   lifecycle: HostLifecycle;
   connections: HostConnection[];
-  preferredConnectionId: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -261,7 +260,6 @@ function profileChanged(input: {
   prev: HostProfile;
   serverId: string;
   label: string;
-  preferredConnectionId: string;
   password: string | undefined;
   createdAt: string;
   lifecycle: HostLifecycle;
@@ -273,7 +271,6 @@ function profileChanged(input: {
     prev.serverId !== input.serverId ||
     input.createdAt !== prev.createdAt ||
     input.label !== prev.label ||
-    input.preferredConnectionId !== prev.preferredConnectionId ||
     input.password !== prev.password ||
     !hostLifecycleEquals(prev.lifecycle, input.lifecycle) ||
     connectionsDiffer(input.connections, prev.connections)
@@ -287,7 +284,6 @@ export function upsertHostConnectionInProfiles(input: {
   password?: string;
   clearPassword?: boolean;
   connection: HostConnection;
-  preferConnection?: boolean;
   now?: string;
 }): HostProfile[] {
   const serverId = input.serverId.trim();
@@ -317,7 +313,6 @@ export function upsertHostConnectionInProfiles(input: {
       appearance: defaultHostAppearance(),
       lifecycle: defaultLifecycle(),
       connections: [input.connection],
-      preferredConnectionId: input.connection.id,
       createdAt: now,
       updatedAt: now,
     };
@@ -342,12 +337,6 @@ export function upsertHostConnectionInProfiles(input: {
   const nextConnections = upsertHostConnectionById(baseConnections, input.connection);
   const nextLifecycle = prev.lifecycle;
   const nextLabel = prev.label === prev.serverId ? derivedLabel : prev.label;
-  const nextPreferredConnectionId =
-    !input.preferConnection &&
-    prev.preferredConnectionId &&
-    nextConnections.some((connection) => connection.id === prev.preferredConnectionId)
-      ? prev.preferredConnectionId
-      : input.connection.id;
   const nextCreatedAt = matchedProfiles.reduce(
     (earliest, daemon) => (daemon.createdAt < earliest ? daemon.createdAt : earliest),
     prev.createdAt,
@@ -365,7 +354,6 @@ export function upsertHostConnectionInProfiles(input: {
       prev,
       serverId,
       label: nextLabel,
-      preferredConnectionId: nextPreferredConnectionId,
       password: nextPassword,
       createdAt: nextCreatedAt,
       lifecycle: nextLifecycle,
@@ -383,7 +371,6 @@ export function upsertHostConnectionInProfiles(input: {
     label: nextLabel,
     lifecycle: nextLifecycle,
     connections: nextConnections,
-    preferredConnectionId: nextPreferredConnectionId,
     createdAt: nextCreatedAt,
     updatedAt: now,
   };
@@ -392,32 +379,6 @@ export function upsertHostConnectionInProfiles(input: {
   const next = existing.filter((_daemon, index) => !matchingIndexSet.has(index));
   next.splice(firstIndex, 0, nextProfile);
   return next;
-}
-
-export function preferConnectionInProfiles(input: {
-  profiles: HostProfile[];
-  serverId: string;
-  connectionId: string;
-  now?: string;
-}): HostProfile[] {
-  const serverId = input.serverId.trim();
-  const connectionId = input.connectionId.trim();
-  if (!serverId || !connectionId) {
-    return input.profiles;
-  }
-  const now = input.now ?? new Date().toISOString();
-  const target = input.profiles.find((profile) => profile.serverId === serverId);
-  if (!target || !target.connections.some((connection) => connection.id === connectionId)) {
-    throw new Error(`Connection ${connectionId} does not belong to host ${serverId}`);
-  }
-  if (target.preferredConnectionId === connectionId) {
-    return input.profiles;
-  }
-  return input.profiles.map((profile) =>
-    profile.serverId === serverId
-      ? { ...profile, preferredConnectionId: connectionId, updatedAt: now }
-      : profile,
-  );
 }
 
 export function connectionFromListen(listen: string): HostConnection | null {
@@ -549,7 +510,6 @@ const StoredHostProfileSchema = z.strictObject({
   appearance: HostAppearanceSchema.optional(),
   lifecycle: z.strictObject({}).optional(),
   connections: z.array(StoredHostConnectionSchema).min(1),
-  preferredConnectionId: z.string().nullable().optional(),
   createdAt: z.string().datetime({ offset: true }).optional(),
   updatedAt: z.string().datetime({ offset: true }).optional(),
 });
@@ -649,12 +609,6 @@ export function normalizeStoredHostProfile(entry: unknown): HostProfile | null {
 
   const now = new Date().toISOString();
   const label = normalizeHostLabel(record.label, serverId);
-  const preferredConnectionId =
-    record.preferredConnectionId !== null &&
-    record.preferredConnectionId !== undefined &&
-    connections.some((connection) => connection.id === record.preferredConnectionId)
-      ? record.preferredConnectionId
-      : (connections[0]?.id ?? null);
 
   return {
     serverId,
@@ -663,7 +617,6 @@ export function normalizeStoredHostProfile(entry: unknown): HostProfile | null {
     appearance: normalizeStoredHostAppearance(record.appearance),
     lifecycle: defaultLifecycle(),
     connections,
-    preferredConnectionId,
     createdAt: record.createdAt ?? now,
     updatedAt: record.updatedAt ?? now,
   };

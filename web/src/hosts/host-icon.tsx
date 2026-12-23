@@ -12,6 +12,7 @@ import {
 import { resolveHostIcon, type HostColor } from "@/hosts/appearance";
 import { HostIconGlyph, getHostIconComponent } from "@/hosts/host-icon-glyph";
 import { useHostRuntimeSnapshot, useHosts } from "@/runtime/host-runtime";
+import { probeLatencyMs } from "@/runtime/connection-selection";
 import { useSessionStore } from "@/stores/session-store";
 import { resolveHostRefusal } from "@/hosts/host-refusal";
 
@@ -128,15 +129,12 @@ export function useHostConnectionDescriptor(serverId: string): HostConnectionDes
   const isLocalHost = localServerId !== null && localServerId === serverId;
 
   return useMemo(() => {
-    const preferredConnection =
-      host?.connections.find((conn) => conn.id === host.preferredConnectionId) ??
-      host?.connections[0] ??
-      null;
+    const fallbackConnection = host?.connections[0] ?? null;
     let originServerId: string | null = null;
     if (snapshot?.activeConnection?.type === "routed") {
       originServerId = snapshot.activeConnection.endpoint;
-    } else if (preferredConnection?.type === "routed") {
-      originServerId = preferredConnection.originServerId;
+    } else if (fallbackConnection?.type === "routed") {
+      originServerId = fallbackConnection.originServerId;
     }
     const originLabel =
       originServerId !== null
@@ -147,14 +145,8 @@ export function useHostConnectionDescriptor(serverId: string): HostConnectionDes
     if (active) {
       return active;
     }
-    return describeHostConnection(preferredConnection, options);
-  }, [
-    host?.connections,
-    host?.preferredConnectionId,
-    hosts,
-    isLocalHost,
-    snapshot?.activeConnection,
-  ]);
+    return describeHostConnection(fallbackConnection, options);
+  }, [host?.connections, hosts, isLocalHost, snapshot?.activeConnection]);
 }
 
 export function HostConnectionLine({
@@ -205,7 +197,7 @@ export function HostLatencyLabel({
   const activeProbe = activeConnectionId
     ? snapshot?.probeByConnectionId.get(activeConnectionId)
     : undefined;
-  const latencyMs = activeProbe?.status === "available" ? activeProbe.latencyMs : null;
+  const latencyMs = probeLatencyMs(activeProbe);
   if (snapshot?.connectionStatus !== "online" || latencyMs === null) {
     if (
       (snapshot?.connectionStatus === "offline" || snapshot?.connectionStatus === "error") &&

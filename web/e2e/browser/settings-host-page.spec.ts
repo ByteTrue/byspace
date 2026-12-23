@@ -29,7 +29,6 @@ async function readStoredConnectionPriority(page: Page) {
   const host = Array.isArray(entries) ? normalizeStoredHostProfile(entries[0]) : null;
   return {
     order: host?.connections.map((connection) => connection.id),
-    preferredConnectionId: host?.preferredConnectionId,
   };
 }
 
@@ -99,7 +98,6 @@ test.describe("Settings host page", () => {
       .poll(() => readStoredConnectionPriority(page))
       .toEqual({
         order: [secondId, `direct:${firstEndpoint}`],
-        preferredConnectionId: secondId,
       });
   });
 

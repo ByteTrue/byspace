@@ -25,7 +25,7 @@ vi.mock("@/runtime/host-runtime", () => ({
   useHostMutations: () => ({ removeHost: removeHostMock }),
   useHostRuntimeSnapshot: (serverId: string) => snapshots.get(serverId) ?? null,
   useHostRuntimeConnectionStatus: () => "error",
-  getHostRuntimeStore: () => ({ refreshActiveLatencies: () => {} }),
+  getHostRuntimeStore: () => ({ runProbeCycleNow: vi.fn(async () => {}) }),
 }));
 
 // Sibling sections of the detail page; the remove control is what this test is about.
@@ -53,7 +53,6 @@ function hostServingThisPage(): HostProfile {
         useTls: false,
       },
     ],
-    preferredConnectionId: null,
     createdAt: "",
     updatedAt: "",
   };

@@ -2,7 +2,7 @@ import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/ui/alert";
 import { dismissLegacyHostNotice, useLegacyHostNotice } from "@/hosts/legacy-registry-notice";
 import { ChevronRight, Trash2 } from "lucide-react";
 import type { TFunction } from "i18next";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useThemeObject } from "@/app/theme-object";
@@ -95,7 +95,7 @@ function resolveHostRowFailure(
   host: HostProfile,
   snapshot: ReturnType<typeof useHostRuntimeSnapshot>,
 ): { failure: ConnectionFailure | null; raw: string | null } {
-  const activeConnectionId = snapshot?.activeConnectionId ?? host.preferredConnectionId;
+  const activeConnectionId = snapshot?.activeConnectionId ?? host.connections[0]?.id ?? null;
   const activeProbe = activeConnectionId
     ? snapshot?.probeByConnectionId.get(activeConnectionId)
     : undefined;
@@ -263,10 +263,6 @@ export function HostsSection({
     const localHost = hosts.find((host) => host.connections.some(isLocalHostConnection));
     return orderHostsLocalFirst(hosts, localHost?.serverId ?? null);
   }, [hosts]);
-
-  useEffect(() => {
-    getHostRuntimeStore().refreshActiveLatencies(orderedHosts.map((host) => host.serverId));
-  }, [orderedHosts]);
 
   const legacyHostNames = useLegacyHostNotice();
   const dismissLegacy = useCallback(() => dismissLegacyHostNotice(), []);
