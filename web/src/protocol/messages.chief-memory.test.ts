@@ -8,6 +8,7 @@ import {
 import { WSOutboundMessageSchema as GeneratedWSOutboundMessageSchema } from "./generated/validation/ws-outbound.aot.js";
 
 const baseConfig = {
+  relayEndpoints: [],
   providers: {},
   metadataGeneration: { providers: [] },
   idleRuntimeCleanup: true,

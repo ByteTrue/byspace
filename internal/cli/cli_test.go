@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/server"
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
 func TestCLIVersionHelpLsRunAndLogs(t *testing.T) {
@@ -214,7 +215,13 @@ done
 		t.Fatalf("heartbeat delete failed (%d): %s", code, errOut.String())
 	}
 
-	// 8. byspace pair --home ...
+	// 8. byspace pair --home ... mints one link per enabled persisted endpoint.
+	store.New(homeDir).SaveDaemonConfig(map[string]any{
+		"relayEndpoints": []any{map[string]any{
+			"id": store.OfficialRelayEndpointID, "label": store.OfficialRelayLabel,
+			"address": store.DefaultRelayAddress, "useTls": true, "enabled": true,
+		}},
+	})
 	out.Reset()
 	if code := Main("0.20.2-go", []string{"pair", "--home", homeDir, "--app-url", "https://app.byspace.cc.cd"}, &out, &errOut); code != 0 {
 		t.Fatalf("pair failed (%d): %s", code, errOut.String())

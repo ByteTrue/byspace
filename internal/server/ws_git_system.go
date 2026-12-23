@@ -1617,13 +1617,15 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			})
 			return
 		}
-		effectiveRelay := relayConfigFromStore(s.store.LoadDaemonConfig())
-		if rawRelay, ok := req.Config["relay"].(map[string]any); ok {
-			if enabled, has := rawRelay["enabled"].(bool); has {
-				effectiveRelay.Enabled = enabled
+		anyRelayEnabled := store.HasEnabledRelayEndpoint(
+			store.RelayEndpointsFromConfig(s.store.LoadDaemonConfig()),
+		)
+		if rawEndpoints, touched := req.Config["relayEndpoints"]; touched {
+			if endpoints, parseErr := store.ParseRelayEndpoints(rawEndpoints); parseErr == nil {
+				anyRelayEnabled = store.HasEnabledRelayEndpoint(endpoints)
 			}
 		}
-		if effectiveRelay.Enabled && s.daemonPasswordHash() == "" {
+		if anyRelayEnabled && s.daemonPasswordHash() == "" {
 			_ = s.sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
 				"requestId": req.RequestID,
 				"config":    s.loadDaemonConfigView(),
@@ -2100,7 +2102,16 @@ func promptPreview(text string) string {
 
 func (s *Server) loadDaemonConfigView() map[string]any {
 	cfg := withLifecycleSettingsView(s.store.LoadDaemonConfig())
-	return withDaemonNetworkView(cfg, s.listenIntent(s.store.PersistedListenAddr()))
+	cfg = withDaemonNetworkView(cfg, s.listenIntent(s.store.PersistedListenAddr()))
+	return withDaemonRelayConfigView(cfg)
+}
+
+func withDaemonRelayConfigView(cfg map[string]any) map[string]any {
+	cfg["relayEndpoints"] = store.RelayEndpointsToAny(store.RelayEndpointsFromConfig(cfg))
+	baseURL := storedAppBaseURL(cfg)
+	cfg["app"] = map[string]any{"baseUrl": baseURL}
+	delete(cfg, "appBaseUrl")
+	return cfg
 }
 
 // withDaemonNetworkView puts the network block into the shape the wire schema requires.

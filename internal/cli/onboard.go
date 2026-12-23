@@ -101,7 +101,18 @@ func parseRelayEndpoint(raw string) (relayEndpoint, error) {
 	if scheme != "" {
 		useTLS = scheme == "wss" || scheme == "https"
 	}
-	return relayEndpoint{endpoint: net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(port)), useTLS: useTLS}, nil
+	return relayEndpoint{endpoint: net.JoinHostPort(strings.ToLower(strings.Trim(host, "[]")), strconv.Itoa(port)), useTLS: useTLS}, nil
+}
+
+func relayLabelForEndpoint(endpoint string) string {
+	host, _, err := net.SplitHostPort(endpoint)
+	if err != nil || strings.TrimSpace(host) == "" {
+		return "Relay"
+	}
+	if endpoint == store.DefaultRelayAddress {
+		return store.OfficialRelayLabel
+	}
+	return host
 }
 
 // runOnboard writes the configuration.
@@ -110,10 +121,10 @@ func runOnboard(args []string, stdout io.Writer) error {
 	homeDir := fs.String("home", "", "byspace home directory")
 	listen := fs.String("listen", "", "daemon listen address")
 	port := fs.Int("port", 0, "daemon port")
-	relayOn := fs.Bool("relay", false, "enable the relay")
+	relayOn := fs.Bool("relay", false, "enable the hosted relay")
 	noRelay := fs.Bool("no-relay", false, "disable the relay")
 	relayEndpointFlag := fs.String("relay-endpoint", "", "self-hosted relay (host[:port] or ws(s)://host[:port])")
-	webOrigin := fs.String("web-origin", "", "allowed CORS origin for a separately hosted web UI")
+	webOrigin := fs.String("web-origin", "", "canonical Web base URL for a separately hosted web UI")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -144,32 +155,81 @@ func runOnboard(args []string, stdout io.Writer) error {
 		patch["bindAddress"] = fmt.Sprintf("127.0.0.1:%d", *port)
 	}
 
-	// --relay-endpoint implies the relay: the user is pointing at their own, so the hosted
-	// default and the enable prompt are moot.
-	switch {
-	case *relayEndpointFlag != "":
+	endpoints := store.RelayEndpointsFromConfig(st.LoadDaemonConfig())
+	relayTouched := false
+	// --relay-endpoint adds or updates that persisted endpoint and enables it. It does not replace
+	// the other configured endpoints: the list is daemon-wide and managed as a set.
+	if *relayEndpointFlag != "" {
 		target, parseErr := parseRelayEndpoint(*relayEndpointFlag)
 		if parseErr != nil {
 			return parseErr
 		}
-		relayConfig := map[string]any{"enabled": true, "endpoint": target.endpoint, "useTls": target.useTLS}
-		patch["relay"] = relayConfig
-	case *noRelay:
-		patch["relay"] = map[string]any{"enabled": false}
-	case *relayOn:
-		patch["relay"] = map[string]any{"enabled": true}
+		if normalized, resolvedTLS, normErr := store.NormalizeRelayAddress(target.endpoint, &target.useTLS); normErr == nil {
+			target.endpoint = normalized
+			target.useTLS = resolvedTLS
+		}
+		updated := false
+		for i := range endpoints {
+			if endpoints[i].Address != target.endpoint {
+				continue
+			}
+			endpoints[i].UseTLS = target.useTLS
+			endpoints[i].Enabled = true
+			updated = true
+			break
+		}
+		if !updated {
+			endpoint := store.RelayEndpoint{
+				ID:      store.NewRelayEndpointID(),
+				Label:   relayLabelForEndpoint(target.endpoint),
+				Address: target.endpoint,
+				UseTLS:  target.useTLS,
+				Enabled: true,
+			}
+			if endpoint.Address == store.DefaultRelayAddress {
+				endpoint.ID = store.OfficialRelayEndpointID
+				endpoint.Label = store.OfficialRelayLabel
+			}
+			endpoints = append(endpoints, endpoint)
+		}
+		relayTouched = true
+	} else if *noRelay {
+		for i := range endpoints {
+			endpoints[i].Enabled = false
+		}
+		relayTouched = true
+	} else if *relayOn {
+		enabledOfficial := false
+		for i := range endpoints {
+			if endpoints[i].ID == store.OfficialRelayEndpointID || endpoints[i].Address == store.DefaultRelayAddress {
+				endpoints[i].Enabled = true
+				enabledOfficial = true
+				break
+			}
+		}
+		if !enabledOfficial {
+			official := store.OfficialRelayEndpoint()
+			official.Enabled = true
+			endpoints = append(endpoints, official)
+		}
+		relayTouched = true
+	}
+	if relayTouched {
+		patch["relayEndpoints"] = store.RelayEndpointsToAny(endpoints)
 	}
 
 	if *webOrigin != "" {
+		origin := strings.TrimRight(strings.TrimSpace(*webOrigin), "/")
+		patch["app"] = map[string]any{"baseUrl": origin}
 		existing := daemonConfigSection(st, "cors")
 		origins, _ := existing["allowedOrigins"].([]any)
 		merged := make([]any, 0, len(origins)+1)
 		seen := false
-		for _, origin := range origins {
-			if text, ok := origin.(string); ok && text == *webOrigin {
+		for _, item := range origins {
+			if text, ok := item.(string); ok && text == *webOrigin {
 				seen = true
 			}
-			merged = append(merged, origin)
+			merged = append(merged, item)
 		}
 		if !seen {
 			merged = append(merged, *webOrigin)
@@ -177,17 +237,24 @@ func runOnboard(args []string, stdout io.Writer) error {
 		patch["cors"] = map[string]any{"allowedOrigins": merged}
 	}
 
-	st.SaveDaemonConfig(patch)
+	if _, err := st.SaveDaemonConfigChecked(patch); err != nil {
+		return err
+	}
 
 	fmt.Fprintf(stdout, "bySpace home: %s\n", resolvedHome)
 	fmt.Fprintf(stdout, "config:       %s\n", filepath.Join(resolvedHome, "config.json"))
 	if address, ok := patch["bindAddress"].(string); ok {
 		fmt.Fprintf(stdout, "listen:       %s\n", address)
 	}
-	if relay, ok := patch["relay"].(map[string]any); ok {
-		if on, _ := relay["enabled"].(bool); on {
-			endpoint, _ := relay["endpoint"].(string)
-			fmt.Fprintf(stdout, "relay:        enabled %s\n", endpoint)
+	if relayTouched {
+		enabled := make([]string, 0, len(endpoints))
+		for _, endpoint := range endpoints {
+			if endpoint.Enabled {
+				enabled = append(enabled, fmt.Sprintf("%s (%s)", endpoint.Label, endpoint.Address))
+			}
+		}
+		if len(enabled) > 0 {
+			fmt.Fprintf(stdout, "relay:        enabled %s\n", strings.Join(enabled, ", "))
 		} else {
 			fmt.Fprintln(stdout, "relay:        disabled")
 		}

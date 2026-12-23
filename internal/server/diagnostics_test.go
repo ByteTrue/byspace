@@ -16,17 +16,14 @@ func TestDaemonDiagnosticsReportIncludesContextAndRedactsSecrets(t *testing.T) {
 	defer func() { _ = srv.Close() }()
 
 	srv.store.SaveDaemonConfig(map[string]any{
-		"relay": map[string]any{
-			"enabled":        true,
-			"endpoint":       "relay.secret.test:443",
-			"useTls":         true,
-			"publicEndpoint": "relay.secret.test:443",
-			"publicUseTls":   true,
+		"relayEndpoints": []any{
+			map[string]any{
+				"id": "relay_secret", "label": "Secret relay",
+				"address": "relay.secret.test:443", "useTls": true,
+				"internalAddress": "relay.secret.test:443", "enabled": true,
+			},
 		},
 	})
-	srv.relay.mu.Lock()
-	srv.relay.config = relayConfigFromStore(srv.store.LoadDaemonConfig())
-	srv.relay.mu.Unlock()
 	routeID := "rt-" + strings.Repeat("a", 52)
 	preimage := "preimage.v1." + strings.Repeat("A", 43)
 	logPath := filepath.Join(homeDir, "daemon.log")

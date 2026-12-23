@@ -85,7 +85,9 @@ func TestTakeDaemonNetworkPatch(t *testing.T) {
 	enable := true
 	config := map[string]any{
 		"network": map[string]any{"allowLanAccess": true, "tcpPort": 6777},
-		"relay":   map[string]any{"enabled": true},
+		"relayEndpoints": []any{map[string]any{
+			"id": "relay_a", "label": "A", "address": "relay.example:443", "useTls": true, "enabled": true,
+		}},
 	}
 	got, ok := takeDaemonNetworkPatch(config)
 	if !ok || got == nil || *got != enable {
@@ -94,7 +96,7 @@ func TestTakeDaemonNetworkPatch(t *testing.T) {
 	if _, present := config["network"]; present {
 		t.Fatal("the view block must be removed from the patch")
 	}
-	if config["relay"] == nil {
+	if config["relayEndpoints"] == nil {
 		t.Fatal("other settings must survive")
 	}
 }

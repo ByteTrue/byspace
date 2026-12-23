@@ -1314,6 +1314,7 @@ test("config actions delegate to existing daemon config RPCs", async () => {
       payload: {
         requestId: "config-get-request",
         config: {
+          relayEndpoints: [],
           providers: {},
           autoArchiveAfterMerge: false,
           idleRuntimeCleanup: true,
@@ -1332,6 +1333,7 @@ test("config actions delegate to existing daemon config RPCs", async () => {
   await expect(getPromise).resolves.toEqual({
     requestId: "config-get-request",
     config: {
+      relayEndpoints: [],
       providers: {},
       metadataGeneration: { providers: [] },
       autoArchiveAfterMerge: false,
@@ -1375,6 +1377,7 @@ test("config actions delegate to existing daemon config RPCs", async () => {
       payload: {
         requestId: "config-patch-request",
         config: {
+          relayEndpoints: [],
           providers: {
             codex: {
               enabled: false,
@@ -1397,6 +1400,7 @@ test("config actions delegate to existing daemon config RPCs", async () => {
   await expect(patchPromise).resolves.toEqual({
     requestId: "config-patch-request",
     config: {
+      relayEndpoints: [],
       providers: {
         codex: {
           enabled: false,

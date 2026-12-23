@@ -82,8 +82,8 @@ const usageText = `byspace — single-binary AI coding agent host, desktop & mob
   byspace mcp-hub <serve|config>  serve the MCP Hub to an agent over stdio, or print its connect entry
   byspace host <ls|add|update|inspect|enable|disable|rm|open> [options]
                                   manage hosts connected to the selected daemon
-  byspace pair [--home <dir>] [--relay <host:port>] [--app-url <url>]
-                                  print a remote pairing offer URL (#offer=...)
+  byspace pair [--home <dir>] [--addr host:port] [--relay <label|address>] [--app-url <url>]
+                                  print one pairing link per enabled relay endpoint
   byspace status                  alias for "byspace daemon status"
   byspace reload                  alias for "byspace daemon reload"
   byspace restart                 alias for "byspace daemon restart"
@@ -1024,12 +1024,23 @@ type healthStatus struct {
 	addr string
 }
 
+// relayEndpointHealth is one endpoint in the relay section of /health.
+type relayEndpointHealth struct {
+	ID             string  `json:"id"`
+	Label          string  `json:"label"`
+	Address        string  `json:"address"`
+	UseTLS         bool    `json:"useTls"`
+	Enabled        bool    `json:"enabled"`
+	Status         string  `json:"status"`
+	LastError      *string `json:"lastError"`
+	ConnectedSince *string `json:"connectedSince"`
+}
+
 // relayHealth is the relay section of /health.
 type relayHealth struct {
-	Enabled   bool   `json:"enabled"`
-	Endpoint  string `json:"endpoint"`
-	Connected string `json:"connected"`
-	UseTLS    bool   `json:"useTls"`
+	Enabled   bool                  `json:"enabled"`
+	Connected bool                  `json:"connected"`
+	Endpoints []relayEndpointHealth `json:"endpoints"`
 }
 
 // probeRecordedDaemon probes the address the CLI would talk to, then the one the daemon recorded.

@@ -714,43 +714,74 @@ func printWorkspaceArchiveResult(stdout io.Writer, label string, payload map[str
 	}
 }
 
+type pairingOfferOutput struct {
+	EndpointID string  `json:"endpointId"`
+	Label      string  `json:"label"`
+	Address    string  `json:"address"`
+	UseTLS     bool    `json:"useTls"`
+	URL        string  `json:"url"`
+	QR         *string `json:"qr"`
+}
+
 func runPairCmd(version string, args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("pair", flag.ContinueOnError)
 	homeDir := fs.String("home", "", "byspace home directory")
-	addr := fs.String("addr", "", "daemon address (default "+defaultListenAddr()+"); empty mints the offer offline")
-	relayEndpoint := fs.String("relay", os.Getenv("BYSPACE_RELAY_ENDPOINT"), "relay host:port")
-	useTLS := fs.Bool("tls", true, "use TLS for relay")
-	appURL := fs.String("app-url", os.Getenv("BYSPACE_APP_BASE_URL"), "web app base URL")
-	noQR := fs.Bool("no-qr", false, "skip the QR code and print only the link")
+	addr := fs.String("addr", "", "daemon address (default "+defaultListenAddr()+"); empty mints offers offline")
+	relayFilter := ""
+	fs.StringVar(&relayFilter, "relay", "", "filter enabled relay endpoints by label or address")
+	fs.StringVar(&relayFilter, "relay-filter", "", "filter enabled relay endpoints by label or address")
+	appURL := fs.String("app-url", os.Getenv("BYSPACE_APP_BASE_URL"), "web app base URL override for offline offers")
+	noQR := fs.Bool("no-qr", false, "skip QR codes and print only the links")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
-	url, err := pairingOfferURL(version, *homeDir, *addr)
+	var (
+		offers []pairingOfferOutput
+		err    error
+	)
+	if strings.TrimSpace(*appURL) != "" {
+		offers, err = buildOfflinePairingOffers(version, *homeDir, *appURL)
+	} else {
+		offers, err = pairingOffers(version, *homeDir, *addr)
+	}
 	if err != nil {
 		return err
 	}
-	if *relayEndpoint != "" || *appURL != "" || !*useTLS {
-		// An explicit flag means the operator wants those values, not whatever the daemon has.
-		url = buildOfflinePairingOffer(version, *homeDir, *relayEndpoint, *useTLS, *appURL)
-	}
-	// The QR code is the default, not an opt-in.
-	//
-	// The reference CLI always printed one — `formatPairingInstructions` renders "Scan to pair"
-	// unconditionally — because pairing with a phone means scanning. Requiring a flag meant the
-	// common case, running `byspace pair` and picking up the phone, printed nothing to scan.
-	//
-	// Its absence is explained rather than silent: a narrow terminal cannot fit the symbol, and a
-	// link without that explanation looks like the feature is missing.
-	if !*noQR {
-		switch qr, reason := renderPairingQRCode(url, stdout); {
-		case qr != "":
-			fmt.Fprintln(stdout, qr)
-		case reason != "":
-			fmt.Fprintln(stdout, reason)
+	filter := strings.ToLower(strings.TrimSpace(relayFilter))
+	if filter != "" {
+		filtered := make([]pairingOfferOutput, 0, len(offers))
+		for _, offer := range offers {
+			if strings.Contains(strings.ToLower(offer.Label), filter) ||
+				strings.Contains(strings.ToLower(offer.Address), filter) {
+				filtered = append(filtered, offer)
+			}
+		}
+		offers = filtered
+		if len(offers) == 0 {
+			return fmt.Errorf("no enabled relay endpoint matches %q", relayFilter)
 		}
 	}
-	fmt.Fprintln(stdout, url)
+	if len(offers) == 0 {
+		if strings.TrimSpace(*addr) != "" {
+			return fmt.Errorf("the daemon at %s has no enabled relay endpoints, so it has no pairing offer; enable a relay endpoint and retry", *addr)
+		}
+		return errors.New("no enabled relay endpoints; enable one with `byspace onboard --relay` or `byspace onboard --relay-endpoint <host:port>`")
+	}
+	for _, offer := range offers {
+		if len(offers) > 1 && strings.TrimSpace(offer.Label) != "" {
+			fmt.Fprintln(stdout, offer.Label)
+		}
+		if !*noQR {
+			switch qr, reason := renderPairingQRCode(offer.URL, stdout); {
+			case qr != "":
+				fmt.Fprintln(stdout, qr)
+			case reason != "":
+				fmt.Fprintln(stdout, reason)
+			}
+		}
+		fmt.Fprintln(stdout, offer.URL)
+	}
 	return nil
 }
 
@@ -792,30 +823,21 @@ func widestLine(text string) int {
 	return widest
 }
 
-// pairingOfferURL asks the running daemon for its pairing offer.
+// pairingOffers asks the running daemon for its per-endpoint pairing offers.
 //
-// The daemon is the only party that knows how the relay is actually configured: which public
-// endpoint clients should dial, whether it is behind TLS, and which app origin this build belongs
-// to. Minting the offer in-process uses the defaults instead, so an operator who pointed the relay
-// at their own host got a link to the hosted relay.
-func pairingOfferURL(version, homeDir, addr string) (string, error) {
+// The daemon is the only party that knows which Relay endpoints are actually configured and what
+// their public address/TLS pair is. When no daemon is reachable the offers are minted from the
+// home's persisted config, but never boot the home: server.New writes daemon state.
+func pairingOffers(version, homeDir, addr string) ([]pairingOfferOutput, error) {
 	explicitAddr := strings.TrimSpace(addr) != ""
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	ws, err := dialDaemonWS(ctx, addr)
 	if err != nil {
-		// No daemon running: fall back to the offline offer rather than failing. `pair` is also
-		// how people mint a link before starting the daemon.
-		//
-		// But only when the operator did not name a daemon. An offline offer carries the identity
-		// of `homeDir` — the default home when --home is unset — which is a different serverId and
-		// key than the --addr daemon that could not be reached. Silently minting it would hand back
-		// a link that pairs a device against the wrong daemon, with nothing to say so. Name the
-		// failure instead.
 		if explicitAddr {
-			return "", fmt.Errorf("no daemon reachable at %s (%v); refusing to mint an offer for a different home — start that daemon, or run `byspace pair` with no --addr to mint for this home", addr, err)
+			return nil, fmt.Errorf("no daemon reachable at %s (%v); refusing to mint offers for a different home — start that daemon, or run `byspace pair` with no --addr to mint for this home", addr, err)
 		}
-		return buildOfflinePairingOffer(version, homeDir, "", true, ""), nil
+		return buildOfflinePairingOffers(version, homeDir, "")
 	}
 	defer ws.CloseNow()
 
@@ -823,68 +845,79 @@ func pairingOfferURL(version, homeDir, addr string) (string, error) {
 		"type":      "daemon.get_pairing_offer.request",
 		"requestId": "req_pair",
 	}); err != nil {
-		return "", err
+		return nil, err
 	}
 	payload, err := waitSessionResp(ctx, ws, "daemon.get_pairing_offer.response", "")
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	url, _ := payload["url"].(string)
-	if strings.TrimSpace(url) == "" {
-		// The daemon only answers with a url when its relay is on, and a daemon that has never
-		// been configured reads as off — node defaults the relay to enabled, so this is the
-		// common case on a fresh home. `pair` is a manual command: someone who runs it wants a
-		// link, so mint one from the defaults rather than making them configure the relay first.
-		//
-		// The named-daemon case is the same hazard as the unreachable one: this daemon has no
-		// offer, and an offline mint would describe a different home. Report the real reason.
-		if explicitAddr {
-			return "", fmt.Errorf("the daemon at %s has no relay configured, so it has no pairing offer; enable its relay and retry", addr)
+	rawOffers, _ := payload["offers"].([]any)
+	offers := make([]pairingOfferOutput, 0, len(rawOffers))
+	for _, raw := range rawOffers {
+		entry, ok := raw.(map[string]any)
+		if !ok {
+			continue
 		}
-		return buildOfflinePairingOffer(version, homeDir, "", true, ""), nil
+		offer := pairingOfferOutput{}
+		offer.EndpointID, _ = entry["endpointId"].(string)
+		offer.Label, _ = entry["label"].(string)
+		offer.Address, _ = entry["address"].(string)
+		offer.UseTLS, _ = entry["useTls"].(bool)
+		offer.URL, _ = entry["url"].(string)
+		if offer.URL == "" {
+			continue
+		}
+		offers = append(offers, offer)
 	}
-	return url, nil
+	if len(offers) == 0 {
+		if explicitAddr {
+			return nil, fmt.Errorf("the daemon at %s has no enabled relay endpoints, so it has no pairing offer; enable a relay endpoint and retry", addr)
+		}
+		return buildOfflinePairingOffers(version, homeDir, "")
+	}
+	return offers, nil
 }
 
-// buildOfflinePairingOffer mints an offer without asking a daemon.
-//
-// It reads the home's own config first. Minting purely from the version sent an operator whose home
-// names `app.baseUrl: https://app.byspace.cc.cd` a link to the prerelease app, because the fallback
-// derived the origin from "this build's version has a hyphen" — the offer pointed at a different
-// deployment than the daemon's owner had configured and was using.
-func buildOfflinePairingOffer(version, homeDir, relayEndpoint string, useTLS bool, appURL string) string {
-	// Resolve first. `--home` unset means the default home, and an empty string would read no config
-	// at all — the offer then fell back to the version-derived origin even though the home it was
-	// minted for names one.
+// buildOfflinePairingOffers mints one offer per enabled persisted Relay endpoint without asking a
+// daemon. It reads the home's own config and identity files and never constructs a Server.
+func buildOfflinePairingOffers(version, homeDir, appURL string) ([]pairingOfferOutput, error) {
 	resolvedHome := homeDir
 	if resolved, err := home.Resolve(homeDir); err == nil {
 		resolvedHome = resolved
 	}
-	// Read the home's identity rather than constructing a Server. server.New runs the daemon's
-	// boot path — EnsureHomeWorkspace, writing the CLI credential, rebuilding the workspace
-	// registry, restoring terminal sessions — and it runs all of that just to print a link.
-	// `byspace pair --addr <an unreachable daemon>` falls through to here, so that boot path was
-	// aimed at whatever home the command resolved to: a command asked for a link wrote the home it
-	// was pointed at.
 	serverID, err := home.GetOrCreateServerID(resolvedHome)
 	if err != nil {
-		return ""
+		return nil, err
 	}
 	_, pubKeyB64, err := home.LoadOrCreateKeyPair(resolvedHome)
 	if err != nil {
-		return ""
+		return nil, err
 	}
 	cfg := store.New(resolvedHome).LoadDaemonConfig()
 	if strings.TrimSpace(appURL) == "" {
 		appURL = server.StoredAppBaseURL(cfg)
 	}
-	if strings.TrimSpace(relayEndpoint) == "" {
-		if relay := server.ResolveRelayConfig(cfg); relay.Enabled {
-			relayEndpoint = relay.ClientRelayEndpoint()
-			useTLS = relay.ClientRelayUseTLS()
+	endpoints := server.ResolveRelayEndpoints(cfg)
+	offers := make([]pairingOfferOutput, 0, len(endpoints))
+	for _, endpoint := range endpoints {
+		if !endpoint.Enabled {
+			continue
 		}
+		url := server.BuildPairingOfferURLForHome(
+			serverID, pubKeyB64, version, endpoint.Address, endpoint.UseTLS, appURL, endpoint.Label,
+		)
+		if strings.TrimSpace(url) == "" {
+			continue
+		}
+		offers = append(offers, pairingOfferOutput{
+			EndpointID: endpoint.ID,
+			Label:      endpoint.Label,
+			Address:    endpoint.Address,
+			UseTLS:     endpoint.UseTLS,
+			URL:        url,
+		})
 	}
-	return server.BuildPairingOfferURLForHome(serverID, pubKeyB64, version, relayEndpoint, useTLS, appURL)
+	return offers, nil
 }
 
 // resolveProviderAndModel splits only the outer provider, preserving native model IDs with slashes.

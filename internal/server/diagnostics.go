@@ -59,28 +59,30 @@ func writeDiagnosticSection(b *strings.Builder, title string, entries []diagnost
 }
 
 func (s *Server) runtimeConfigDiagnosticEntries() []diagnosticEntry {
-	relay := s.relayRuntimeState()
-	enabled, _ := relay["enabled"].(bool)
-	endpoint, _ := relay["endpoint"].(string)
-	useTLS, _ := relay["useTls"].(bool)
-	connected, _ := relay["connected"].(string)
-	entries := []diagnosticEntry{
+	states := s.relayRuntimeEndpointStates()
+	endpoints := s.effectiveRelayEndpoints()
+	enabled := false
+	for _, endpoint := range endpoints {
+		if endpoint.Enabled {
+			enabled = true
+			break
+		}
+	}
+	connected := false
+	connectedCount := 0
+	for _, state := range states {
+		if state.Status == relayStatusConnected {
+			connected = true
+			connectedCount++
+		}
+	}
+	return []diagnosticEntry{
 		{label: "Listen", value: formatListenKind(s.listenAddr)},
 		{label: "Relay enabled", value: fmt.Sprintf("%t", enabled)},
-		{label: "Relay endpoint configured", value: fmt.Sprintf("%t", strings.TrimSpace(endpoint) != "")},
-		{label: "Relay TLS", value: fmt.Sprintf("%t", useTLS)},
-		{label: "Relay connected", value: fmt.Sprintf("%t", strings.TrimSpace(connected) != "")},
+		{label: "Relay endpoints", value: fmt.Sprintf("%d", len(endpoints))},
+		{label: "Relay connected", value: fmt.Sprintf("%t", connected)},
+		{label: "Relay connected endpoints", value: fmt.Sprintf("%d", connectedCount)},
 	}
-	cfg := s.store.LoadDaemonConfig()
-	if rawRelay, ok := cfg["relay"].(map[string]any); ok {
-		publicEndpoint, _ := rawRelay["publicEndpoint"].(string)
-		publicUseTLS, _ := rawRelay["publicUseTls"].(bool)
-		entries = append(entries,
-			diagnosticEntry{label: "Relay public endpoint configured", value: fmt.Sprintf("%t", strings.TrimSpace(publicEndpoint) != "")},
-			diagnosticEntry{label: "Relay public TLS", value: fmt.Sprintf("%t", publicUseTLS)},
-		)
-	}
-	return entries
 }
 
 func (s *Server) daemonLogTailDiagnosticEntries() []diagnosticEntry {
@@ -105,18 +107,23 @@ func (s *Server) daemonLogTailDiagnosticEntries() []diagnosticEntry {
 
 func (s *Server) diagnosticSensitiveValues() []string {
 	values := []string{strings.TrimSpace(s.listenAddr)}
-	relay := s.relayRuntimeState()
-	for _, key := range []string{"endpoint", "connected"} {
-		if value, ok := relay[key].(string); ok && strings.TrimSpace(value) != "" {
-			values = append(values, value)
+	for _, state := range s.relayRuntimeEndpointStates() {
+		if strings.TrimSpace(state.Address) != "" {
+			values = append(values, state.Address)
+		}
+		if state.LastError != nil && strings.TrimSpace(*state.LastError) != "" {
+			values = append(values, *state.LastError)
+		}
+		if state.InternalAddress != nil && strings.TrimSpace(*state.InternalAddress) != "" {
+			values = append(values, *state.InternalAddress)
 		}
 	}
-	cfg := s.store.LoadDaemonConfig()
-	if rawRelay, ok := cfg["relay"].(map[string]any); ok {
-		for _, key := range []string{"endpoint", "publicEndpoint"} {
-			if value, ok := rawRelay[key].(string); ok && strings.TrimSpace(value) != "" {
-				values = append(values, value)
-			}
+	for _, endpoint := range s.effectiveRelayEndpoints() {
+		if strings.TrimSpace(endpoint.Address) != "" {
+			values = append(values, endpoint.Address)
+		}
+		if endpoint.InternalAddress != nil && strings.TrimSpace(*endpoint.InternalAddress) != "" {
+			values = append(values, *endpoint.InternalAddress)
 		}
 	}
 	return values
