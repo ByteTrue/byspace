@@ -423,6 +423,7 @@ func (s *Server) collectIdleRuntime(mp *managedPi, revalidate func() bool) bool 
 			"subagentId":    sub.ID,
 		})
 	}
+	mp.clearPublishedSubagents()
 	mp.stopUsagePolling()
 	if err := mp.closeSession(); err != nil && mp.session.Status() != "closed" {
 		// The runtime survived the close attempt, so it stays registered and usable.
