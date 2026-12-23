@@ -12,6 +12,7 @@ import {
   SettingsSection,
 } from "@/components/settings";
 import { resolveHostIcon } from "@/hosts/appearance";
+import { resolveHostDisplayConnection } from "@/hosts/connection-display";
 import { normalizeEndpoint } from "@/protocol/daemon-endpoints";
 import { resolveHostRefusal } from "@/hosts/host-refusal";
 import { HostConnectionLine, HostIconGlyph, HostLatencyLabel } from "@/hosts/host-icon";
@@ -72,7 +73,7 @@ function hostRowConnectionType(
   host: HostProfile,
   snapshot: ReturnType<typeof useHostRuntimeSnapshot>,
 ): HostProfile["connections"][number]["type"] | null {
-  return snapshot?.activeConnection?.type ?? host.connections[0]?.type ?? null;
+  return snapshot?.activeConnection?.type ?? resolveHostDisplayConnection(host)?.type ?? null;
 }
 
 function classifyHostRowProbeFailure(
@@ -93,7 +94,8 @@ function resolveHostRowFailure(
   host: HostProfile,
   snapshot: ReturnType<typeof useHostRuntimeSnapshot>,
 ): { failure: ConnectionFailure | null; raw: string | null } {
-  const activeConnectionId = snapshot?.activeConnectionId ?? host.connections[0]?.id ?? null;
+  const activeConnectionId =
+    snapshot?.activeConnectionId ?? resolveHostDisplayConnection(host)?.id ?? null;
   const activeProbe = activeConnectionId
     ? snapshot?.probeByConnectionId.get(activeConnectionId)
     : undefined;

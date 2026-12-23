@@ -14,6 +14,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/ByteTrue/byspace/internal/relay"
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
 type testRelayInstance struct {
@@ -150,9 +151,9 @@ func TestRelayEndpointsApplyLiveWithIndependentConcurrentAttachments(t *testing.
 		a := byID(states, "relay_a")
 		b := byID(states, "relay_b")
 		c := byID(states, "relay_c")
-		return a != nil && a["status"] == relayStatusConnected &&
-			b != nil && b["status"] == relayStatusConnected &&
-			c != nil && c["status"] == relayStatusDisabled
+		return a != nil && a["status"] == string(RelayStatusConnected) &&
+			b != nil && b["status"] == string(RelayStatusConnected) &&
+			c != nil && c["status"] == string(RelayStatusDisabled)
 	}, "relay_a and relay_b connected, relay_c disabled")
 	states := status()
 	a := byID(states, "relay_a")
@@ -170,12 +171,12 @@ func TestRelayEndpointsApplyLiveWithIndependentConcurrentAttachments(t *testing.
 	relayA.close()
 	waitForRelayCondition(t, "relay_a to report failure", 10*time.Second, func() bool {
 		a := byID(status(), "relay_a")
-		return a != nil && a["status"] != relayStatusConnected && a["lastError"] != nil
+		return a != nil && a["status"] != string(RelayStatusConnected) && a["lastError"] != nil
 	}, "relay_a error status with lastError")
 	states = status()
 	a = byID(states, "relay_a")
 	b = byID(states, "relay_b")
-	if b["status"] != relayStatusConnected || b["connectedSince"] != bConnectedSince {
+	if b["status"] != string(RelayStatusConnected) || b["connectedSince"] != bConnectedSince {
 		t.Fatalf("relay_b was disrupted by relay_a failing: %+v", b)
 	}
 
@@ -195,14 +196,14 @@ func TestRelayEndpointsApplyLiveWithIndependentConcurrentAttachments(t *testing.
 	}
 	waitForRelayCondition(t, "relay_d to connect", 10*time.Second, func() bool {
 		d := byID(status(), "relay_d")
-		return d != nil && d["status"] == relayStatusConnected
+		return d != nil && d["status"] == string(RelayStatusConnected)
 	}, "relay_d connected")
 	states = status()
 	if byID(states, "relay_a") != nil {
 		t.Fatalf("removed relay_a is still reported: %+v", states)
 	}
 	b = byID(states, "relay_b")
-	if b["label"] != "Work renamed" || b["status"] != relayStatusConnected ||
+	if b["label"] != "Work renamed" || b["status"] != string(RelayStatusConnected) ||
 		b["connectedSince"] != bConnectedSince {
 		t.Fatalf("unchanged relay_b was restarted or misreported: %+v (since was %v)", b, bConnectedSince)
 	}
@@ -219,10 +220,10 @@ func TestRelayEndpointsApplyLiveWithIndependentConcurrentAttachments(t *testing.
 	}
 	waitForRelayCondition(t, "unreachable endpoint to report its error", 10*time.Second, func() bool {
 		u := byID(status(), "relay_unreachable")
-		return u != nil && (u["status"] == relayStatusError || u["status"] == relayStatusReconnecting) &&
+		return u != nil && (u["status"] == string(RelayStatusError) || u["status"] == string(RelayStatusReconnecting)) &&
 			u["lastError"] != nil
 	}, "unreachable endpoint status with lastError")
-	if b := byID(status(), "relay_b"); b == nil || b["status"] != relayStatusConnected {
+	if b := byID(status(), "relay_b"); b == nil || b["status"] != string(RelayStatusConnected) {
 		t.Fatalf("healthy relay_b lost its connection while unreachable endpoint failed: %+v", b)
 	}
 }
@@ -332,26 +333,30 @@ func TestPairingOffersAndConfigValidationUseTheRelayEndpointList(t *testing.T) {
 }
 
 func TestStartupRelayOverrideReplacesTheEndpointSetForThatLaunch(t *testing.T) {
-	srv := newIsolatedTestServer(t, t.TempDir())
+	homeDir := t.TempDir()
+	if _, err := store.New(homeDir).SaveDaemonConfigChecked(map[string]any{
+		"relayEndpoints": []any{
+			map[string]any{"id": "relay_stored", "label": "Stored", "address": "127.0.0.1:1", "useTls": false, "enabled": true},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	override := startTestRelayInstance(t)
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	srv, err := New(Options{HomeDir: homeDir, Version: "test", RelayOverride: override.address})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
 	setDaemonPassword(t, srv, relayTestPassword)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	ws := newOwnerRelayClient(t, srv, ctx)
-	resp := ownerPatchRelayConfig(t, ctx, ws, map[string]any{
-		"relayEndpoints": []any{
-			map[string]any{"id": "relay_stored", "label": "Stored", "address": "127.0.0.1:1", "useTls": false, "enabled": true},
-		},
-	})
-	if errText, _ := resp["error"].(string); errText != "" {
-		t.Fatalf("stored endpoint patch rejected: %s", errText)
-	}
-	override := startTestRelayInstance(t)
-	srv.SetRelayOverride(override.address)
 	srv.ApplyRelayConfig(ctx)
 	waitForRelayCondition(t, "override relay to connect", 10*time.Second, func() bool {
 		states := ownerRelayStatus(t, ctx, ws)
 		return len(states) == 1 && states[0]["id"] == relayOverrideEndpointID &&
-			states[0]["status"] == relayStatusConnected
+			states[0]["status"] == string(RelayStatusConnected)
 	}, "single override endpoint connected")
 
 	sendSessionFrame(t, ctx, ws, map[string]any{"type": "daemon.get_pairing_offer.request", "requestId": "req_override_offers"})
@@ -382,7 +387,7 @@ func TestStartupRelayEnvOverrideReplacesTheEndpointSet(t *testing.T) {
 	waitForRelayCondition(t, "env override relay to connect", 10*time.Second, func() bool {
 		states := ownerRelayStatus(t, ctx, ws)
 		return len(states) == 1 && states[0]["id"] == relayOverrideEndpointID &&
-			states[0]["status"] == relayStatusConnected
+			states[0]["status"] == string(RelayStatusConnected)
 	}, "single env override endpoint connected")
 	sendSessionFrame(t, ctx, ws, map[string]any{"type": "daemon.get_pairing_offer.request", "requestId": "req_env_offers"})
 	pairResp := readUntilSessionType(t, ctx, ws, "daemon.get_pairing_offer.response", "")

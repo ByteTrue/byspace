@@ -30,6 +30,7 @@ import { ConnectedHostsSection } from "@/devices/connected-hosts-section";
 import { TailscaleSection } from "@/devices/ways-to-connect";
 import { DaemonUpdateCard } from "@/settings/daemon-update-card";
 import { DaemonConfigGate } from "@/settings/daemon-config-gate";
+import { resolveHostDisplayConnection } from "@/hosts/connection-display";
 import { classifyConnectionFailure, type ConnectionFailure } from "@/hosts/connection-failure";
 import { ConnectionFailureDetails } from "@/hosts/connection-failure-details";
 import { HostRefusalAlert } from "@/hosts/host-refusal-alert";
@@ -38,6 +39,7 @@ import { useIsFocused } from "@/platform/route-focus";
 import { DaemonLifecycleSection } from "@/settings/daemon-lifecycle-section";
 import { MetadataGenerationPage } from "@/settings/metadata-generation-page";
 import {
+  activeConnectionForConnection,
   getHostRuntimeStore,
   isHostRuntimeConnected,
   useHostRuntimeConnection,
@@ -123,7 +125,13 @@ function HostStatusBadges({ serverId }: { serverId: string }) {
   );
 
   const connectionStatus = snapshot?.connectionStatus ?? "connecting";
-  const activeConnection = snapshot?.activeConnection ?? null;
+  const hostProfile = hosts.find((candidate) => candidate.serverId === serverId) ?? null;
+  const pinnedConnection = hostProfile?.pinnedConnectionId
+    ? resolveHostDisplayConnection(hostProfile)
+    : null;
+  const activeConnection =
+    snapshot?.activeConnection ??
+    (pinnedConnection ? activeConnectionForConnection(pinnedConnection) : null);
   const originLabel =
     activeConnection?.type === "routed"
       ? (hosts.find((candidate) => candidate.serverId === activeConnection.endpoint)?.label ?? null)

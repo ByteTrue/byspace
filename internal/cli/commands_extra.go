@@ -714,13 +714,45 @@ func printWorkspaceArchiveResult(stdout io.Writer, label string, payload map[str
 	}
 }
 
-type pairingOfferOutput struct {
-	EndpointID string  `json:"endpointId"`
-	Label      string  `json:"label"`
-	Address    string  `json:"address"`
-	UseTLS     bool    `json:"useTls"`
-	URL        string  `json:"url"`
-	QR         *string `json:"qr"`
+type daemonPairingOfferPayload struct {
+	EndpointID *string `json:"endpointId"`
+	Label      *string `json:"label"`
+	Address    *string `json:"address"`
+	UseTLS     *bool   `json:"useTls"`
+	URL        *string `json:"url"`
+}
+
+func decodeDaemonPairingOffers(payload map[string]any) ([]server.PairingOfferEndpoint, error) {
+	raw, present := payload["offers"]
+	if !present || raw == nil {
+		return nil, errors.New("daemon pairing offer response is missing offers")
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return nil, fmt.Errorf("encode pairing offers: %w", err)
+	}
+	var entries []daemonPairingOfferPayload
+	if err := json.Unmarshal(encoded, &entries); err != nil {
+		return nil, fmt.Errorf("invalid pairing offers: %w", err)
+	}
+	offers := make([]server.PairingOfferEndpoint, 0, len(entries))
+	for index, entry := range entries {
+		if entry.EndpointID == nil || strings.TrimSpace(*entry.EndpointID) == "" ||
+			entry.Label == nil ||
+			entry.Address == nil || strings.TrimSpace(*entry.Address) == "" ||
+			entry.UseTLS == nil ||
+			entry.URL == nil || strings.TrimSpace(*entry.URL) == "" {
+			return nil, fmt.Errorf("pairing offer %d is missing required fields", index)
+		}
+		offers = append(offers, server.PairingOfferEndpoint{
+			EndpointID: strings.TrimSpace(*entry.EndpointID),
+			Label:      strings.TrimSpace(*entry.Label),
+			Address:    strings.TrimSpace(*entry.Address),
+			UseTLS:     *entry.UseTLS,
+			URL:        strings.TrimSpace(*entry.URL),
+		})
+	}
+	return offers, nil
 }
 
 func runPairCmd(version string, args []string, stdout io.Writer) error {
@@ -737,7 +769,7 @@ func runPairCmd(version string, args []string, stdout io.Writer) error {
 	}
 
 	var (
-		offers []pairingOfferOutput
+		offers []server.PairingOfferEndpoint
 		err    error
 	)
 	if strings.TrimSpace(*appURL) != "" {
@@ -750,7 +782,7 @@ func runPairCmd(version string, args []string, stdout io.Writer) error {
 	}
 	filter := strings.ToLower(strings.TrimSpace(relayFilter))
 	if filter != "" {
-		filtered := make([]pairingOfferOutput, 0, len(offers))
+		filtered := make([]server.PairingOfferEndpoint, 0, len(offers))
 		for _, offer := range offers {
 			if strings.Contains(strings.ToLower(offer.Label), filter) ||
 				strings.Contains(strings.ToLower(offer.Address), filter) {
@@ -828,7 +860,7 @@ func widestLine(text string) int {
 // The daemon is the only party that knows which Relay endpoints are actually configured and what
 // their public address/TLS pair is. When no daemon is reachable the offers are minted from the
 // home's persisted config, but never boot the home: server.New writes daemon state.
-func pairingOffers(version, homeDir, addr string) ([]pairingOfferOutput, error) {
+func pairingOffers(version, homeDir, addr string) ([]server.PairingOfferEndpoint, error) {
 	explicitAddr := strings.TrimSpace(addr) != ""
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -851,36 +883,12 @@ func pairingOffers(version, homeDir, addr string) ([]pairingOfferOutput, error) 
 	if err != nil {
 		return nil, err
 	}
-	rawOffers, _ := payload["offers"].([]any)
-	offers := make([]pairingOfferOutput, 0, len(rawOffers))
-	for _, raw := range rawOffers {
-		entry, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		offer := pairingOfferOutput{}
-		offer.EndpointID, _ = entry["endpointId"].(string)
-		offer.Label, _ = entry["label"].(string)
-		offer.Address, _ = entry["address"].(string)
-		offer.UseTLS, _ = entry["useTls"].(bool)
-		offer.URL, _ = entry["url"].(string)
-		if offer.URL == "" {
-			continue
-		}
-		offers = append(offers, offer)
-	}
-	if len(offers) == 0 {
-		if explicitAddr {
-			return nil, fmt.Errorf("the daemon at %s has no enabled relay endpoints, so it has no pairing offer; enable a relay endpoint and retry", addr)
-		}
-		return buildOfflinePairingOffers(version, homeDir, "")
-	}
-	return offers, nil
+	return decodeDaemonPairingOffers(payload)
 }
 
 // buildOfflinePairingOffers mints one offer per enabled persisted Relay endpoint without asking a
 // daemon. It reads the home's own config and identity files and never constructs a Server.
-func buildOfflinePairingOffers(version, homeDir, appURL string) ([]pairingOfferOutput, error) {
+func buildOfflinePairingOffers(version, homeDir, appURL string) ([]server.PairingOfferEndpoint, error) {
 	resolvedHome := homeDir
 	if resolved, err := home.Resolve(homeDir); err == nil {
 		resolvedHome = resolved
@@ -897,27 +905,19 @@ func buildOfflinePairingOffers(version, homeDir, appURL string) ([]pairingOfferO
 	if strings.TrimSpace(appURL) == "" {
 		appURL = server.StoredAppBaseURL(cfg)
 	}
-	endpoints := server.ResolveRelayEndpoints(cfg)
-	offers := make([]pairingOfferOutput, 0, len(endpoints))
-	for _, endpoint := range endpoints {
-		if !endpoint.Enabled {
-			continue
-		}
-		url := server.BuildPairingOfferURLForHome(
-			serverID, pubKeyB64, version, endpoint.Address, endpoint.UseTLS, appURL, endpoint.Label,
-		)
-		if strings.TrimSpace(url) == "" {
-			continue
-		}
-		offers = append(offers, pairingOfferOutput{
-			EndpointID: endpoint.ID,
-			Label:      endpoint.Label,
-			Address:    endpoint.Address,
-			UseTLS:     endpoint.UseTLS,
-			URL:        url,
-		})
+	endpoints, err := server.ResolveRelayEndpoints(cfg)
+	if err != nil {
+		return nil, err
 	}
-	return offers, nil
+	return server.BuildPairingOffers(server.PairingOfferBuildInput{
+		Identity: server.PairingOfferIdentity{
+			ServerID:     serverID,
+			PublicKeyB64: pubKeyB64,
+			Version:      version,
+		},
+		AppBaseURL: appURL,
+		Endpoints:  endpoints,
+	})
 }
 
 // resolveProviderAndModel splits only the outer provider, preserving native model IDs with slashes.

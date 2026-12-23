@@ -217,7 +217,7 @@ func TestCLIDialsRelayOfferWithPinnedE2EEAndV3Route(t *testing.T) {
 	offerURL := "https://app.byspace.cc.cd/#offer=" + base64.RawURLEncoding.EncodeToString(rawOffer)
 	// The relay URI path also exercises the v3 route query grammar.
 	relayURI := "relay://" + strings.TrimPrefix(relay.URL, "http://") + "/srv_cli_original?key=" +
-		url.QueryEscape(e2ee.ExportKey(keys.PublicKey)) + "&route=" + routeID + "&ssl=false&security=protected&invite=inv_cli"
+		url.QueryEscape(e2ee.ExportKey(keys.PublicKey)) + "&route=" + routeID + "&ssl=false&security=protected&label=Home+VPS&invite=inv_cli"
 
 	for _, target := range []string{offerURL, relayURI} {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

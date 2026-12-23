@@ -148,6 +148,72 @@ describe("HostDetailPage", () => {
     expect(row?.textContent).toContain("Password required");
   });
 
+  it("shows the pinned route identity and its failure reason in the hosts list", async () => {
+    const pinned: HostProfile = {
+      ...hostServingThisPage(),
+      serverId: "srv_pinned",
+      label: "Pinned Host",
+      connections: [
+        {
+          id: "direct:localhost:6777",
+          type: "directTcp",
+          endpoint: "localhost:6777",
+          useTls: false,
+        },
+        {
+          id: "relay:wss:relay.example.com:443",
+          type: "relay",
+          relayEndpoint: "relay.example.com:443",
+          useTls: true,
+          daemonPublicKeyB64: "pk",
+          label: "Home VPS",
+        },
+      ],
+      pinnedConnectionId: "relay:wss:relay.example.com:443",
+    };
+    hosts.splice(0, hosts.length, pinned);
+    snapshots.set("srv_pinned", {
+      serverId: "srv_pinned",
+      connectionStatus: "error",
+      activeConnection: null,
+      activeConnectionId: null,
+      probeByConnectionId: new Map([
+        [
+          "relay:wss:relay.example.com:443",
+          {
+            status: "unavailable",
+            latencyMs: null,
+            failure: "connect ECONNREFUSED",
+          },
+        ],
+      ]),
+      helloRejection: null,
+      daemonConnection: null,
+      lastError: "connect ECONNREFUSED",
+      lastOnlineAt: null,
+      agentDirectoryStatus: "idle",
+      agentDirectoryError: null,
+      hasEverLoadedAgentDirectory: false,
+      helloRejectionEpisode: 0,
+      connectionGeneration: 0,
+      connectionEpoch: 0,
+    });
+
+    const queryClient = new QueryClient();
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <HostsSection onSelectHost={() => {}} onAddHost={() => {}} />
+        </QueryClientProvider>,
+      );
+    });
+
+    const row = container.querySelector('[data-testid="client-host-row-srv_pinned"]');
+    expect(row?.textContent).toContain("Relay · Home VPS");
+    expect(row?.textContent).toContain("Offline");
+    expect(row?.textContent).toContain("Could not reach the relay");
+  });
+
   it("orders the local host first in the saved hosts list", async () => {
     const remote: HostProfile = {
       ...hostServingThisPage(),

@@ -784,7 +784,11 @@ func TestIdleRuntimeCleanupChangeShowsUpInTheConfigSnapshot(t *testing.T) {
 func TestIdleRuntimeCleanupRoundTripsThroughTheWireConfigPath(t *testing.T) {
 	srv, _ := newIdleCleanupTestServer(t)
 
-	if got := srv.loadDaemonConfigView()["idleRuntimeCleanup"]; got != true {
+	view, err := srv.loadDaemonConfigView()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := view["idleRuntimeCleanup"]; got != true {
 		t.Fatalf("wire config idleRuntimeCleanup = %#v, want true by default", got)
 	}
 	if err := store.ValidateEffectiveDaemonConfig(srv.store.LoadDaemonConfig(), map[string]any{"idleRuntimeCleanup": false}, nil); err != nil {
@@ -793,7 +797,11 @@ func TestIdleRuntimeCleanupRoundTripsThroughTheWireConfigPath(t *testing.T) {
 	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"idleRuntimeCleanup": false}); err != nil {
 		t.Fatal(err)
 	}
-	if got := srv.loadDaemonConfigView()["idleRuntimeCleanup"]; got != false {
+	view, err = srv.loadDaemonConfigView()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := view["idleRuntimeCleanup"]; got != false {
 		t.Fatalf("wire config idleRuntimeCleanup = %#v, want false after saving the patch", got)
 	}
 	if err := store.ValidateEffectiveDaemonConfig(srv.store.LoadDaemonConfig(), map[string]any{"idleRuntimeCleanup": "yes"}, nil); err == nil {

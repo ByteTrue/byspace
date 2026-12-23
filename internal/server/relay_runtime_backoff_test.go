@@ -68,7 +68,7 @@ func TestRelaySuperviseBackoffResetsAfterStableConnection(t *testing.T) {
 	}
 
 	endpoint := store.RelayEndpoint{ID: "relay_a", Label: "A", Address: "wss://r", UseTLS: true, Enabled: true}
-	entry := &relayEndpointEntry{config: endpoint, status: relayStatusReconnecting, dialAddress: "wss://r", dialTLS: true}
+	entry := &relayEndpointEntry{config: endpoint, status: RelayStatusReconnecting, dialAddress: "wss://r", dialTLS: true}
 	// drive supervise directly so the state updates land on the entry we inspect
 	rt.entries[endpoint.ID] = entry
 	rt.order = []string{endpoint.ID}

@@ -90,8 +90,8 @@ func TestRelayRuntimeSupervisesEachEndpointIndependently(t *testing.T) {
 	})
 	waitForRuntimeState(t, "both endpoints connected", func() bool {
 		states := rt.State()
-		return stateFor(states, "relay_a").Status == relayStatusConnected &&
-			stateFor(states, "relay_b").Status == relayStatusConnected
+		return stateFor(states, "relay_a").Status == RelayStatusConnected &&
+			stateFor(states, "relay_b").Status == RelayStatusConnected
 	})
 
 	// Re-applying the same config, or changing only the label, must not churn the connection.
@@ -102,7 +102,7 @@ func TestRelayRuntimeSupervisesEachEndpointIndependently(t *testing.T) {
 	if starts := connector.startsFor("relay_b"); starts != 1 {
 		t.Fatalf("label-only change restarted relay_b: %d starts", starts)
 	}
-	if state := stateFor(rt.State(), "relay_b"); state.Label != "Renamed" || state.Status != relayStatusConnected {
+	if state := stateFor(rt.State(), "relay_b"); state.Label != "Renamed" || state.Status != RelayStatusConnected {
 		t.Fatalf("relay_b state after rename = %+v", state)
 	}
 
@@ -112,11 +112,11 @@ func TestRelayRuntimeSupervisesEachEndpointIndependently(t *testing.T) {
 	aDisabled.Enabled = false
 	rt.Apply(ctx, []store.RelayEndpoint{aDisabled, renamed}, connector.connect)
 	waitForRuntimeState(t, "relay_a to stop", func() bool { return connector.activeFor("relay_a") == 0 })
-	if state := stateFor(rt.State(), "relay_a"); state.Status != relayStatusDisabled || state.ConnectedSince != nil {
+	if state := stateFor(rt.State(), "relay_a"); state.Status != RelayStatusDisabled || state.ConnectedSince != nil {
 		t.Fatalf("relay_a state = %+v", state)
 	}
 	bAfter := stateFor(rt.State(), "relay_b")
-	if connector.startsFor("relay_b") != 1 || bAfter.Status != relayStatusConnected ||
+	if connector.startsFor("relay_b") != 1 || bAfter.Status != RelayStatusConnected ||
 		bAfter.ConnectedSince == nil || bBefore.ConnectedSince == nil ||
 		*bAfter.ConnectedSince != *bBefore.ConnectedSince {
 		t.Fatalf("relay_b was disrupted: starts=%d before=%+v after=%+v", connector.startsFor("relay_b"), bBefore, bAfter)
@@ -165,7 +165,7 @@ func TestRelayRuntimeReportsErrorAndLastErrorAndRecovers(t *testing.T) {
 	}
 	rt.Apply(ctx, []store.RelayEndpoint{endpoint}, connect)
 	waitForRuntimeState(t, "relay to connect after an error", func() bool {
-		return stateFor(rt.State(), "relay_a").Status == relayStatusConnected
+		return stateFor(rt.State(), "relay_a").Status == RelayStatusConnected
 	})
 	state := stateFor(rt.State(), "relay_a")
 	if state.LastError != nil {
@@ -194,7 +194,7 @@ func TestHealthReportsPerEndpointLiveState(t *testing.T) {
 		ID: "relay_a", Label: "Home", Address: "relay.example.com:443", UseTLS: true, Enabled: true,
 	}}, connect)
 	waitForRuntimeState(t, "connected", func() bool {
-		return len(srv.relay.State()) == 1 && srv.relay.State()[0].Status == relayStatusConnected
+		return len(srv.relay.State()) == 1 && srv.relay.State()[0].Status == RelayStatusConnected
 	})
 
 	recorder := httptest.NewRecorder()
@@ -223,7 +223,7 @@ func TestHealthReportsPerEndpointLiveState(t *testing.T) {
 	}
 	got := body.Relay.Endpoints[0]
 	if got.ID != "relay_a" || got.Label != "Home" || got.Address != "relay.example.com:443" ||
-		got.Status != relayStatusConnected || got.ConnectedSince == "" {
+		got.Status != string(RelayStatusConnected) || got.ConnectedSince == "" {
 		t.Fatalf("health endpoint = %+v", got)
 	}
 }

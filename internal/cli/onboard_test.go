@@ -24,6 +24,8 @@ func TestParseRelayEndpoint(t *testing.T) {
 		{"https://relay.example.com", "relay.example.com:443", true},
 		{"http://relay.example.com", "relay.example.com:80", false},
 		{"wss://relay.example.com/", "relay.example.com:443", true},
+		{"wss://relay.example.com/ws", "relay.example.com:443", true},
+		{"ws://relay.example.com:8080/path", "relay.example.com:8080", false},
 		{"[::1]:8080", "[::1]:8080", false},
 		{"ws://[::1]:9000", "[::1]:9000", false},
 		{"localhost:443", "localhost:443", true},
@@ -58,6 +60,12 @@ func TestOnboardRejectsContradictions(t *testing.T) {
 	}
 	if err := runOnboard([]string{"--no-relay", "--relay-endpoint", "x:1"}, &discardWriter{}); err == nil {
 		t.Fatal("--no-relay with --relay-endpoint must be rejected")
+	}
+	if err := runOnboard([]string{"--relay", "--no-relay"}, &discardWriter{}); err == nil {
+		t.Fatal("--relay with --no-relay must be rejected")
+	}
+	if err := runOnboard([]string{"--relay", "--relay-endpoint", "x:1"}, &discardWriter{}); err == nil {
+		t.Fatal("--relay with --relay-endpoint must be rejected")
 	}
 }
 
@@ -121,6 +129,11 @@ func TestOnboardAddsAndUpdatesPersistedRelayEndpoints(t *testing.T) {
 	app, _ := cfg["app"].(map[string]any)
 	if got := app["baseUrl"]; got != "https://web.example.com" {
 		t.Fatalf("app.baseUrl = %#v, want canonical Web base URL", app)
+	}
+	cors, _ := cfg["daemon"].(map[string]any)["cors"].(map[string]any)
+	origins, _ := cors["allowedOrigins"].([]any)
+	if len(origins) != 1 || origins[0] != "https://web.example.com" {
+		t.Fatalf("cors.allowedOrigins = %#v, want canonical trimmed origin", cors["allowedOrigins"])
 	}
 	offers, err := buildOfflinePairingOffers("0.21.0", homeDir, "")
 	if err != nil {

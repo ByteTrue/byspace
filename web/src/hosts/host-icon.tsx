@@ -6,6 +6,7 @@ import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import {
   describeActiveConnection,
   describeHostConnection,
+  resolveHostDisplayConnection,
   type HostConnectionDescriptor,
   type HostConnectionKind,
 } from "@/hosts/connection-display";
@@ -126,13 +127,18 @@ export function useHostConnectionDescriptor(serverId: string): HostConnectionDes
   );
   const snapshot = useHostRuntimeSnapshot(serverId);
   const localServerId = useLocalDaemonServerId();
-  const isLocalHost = localServerId !== null && localServerId === serverId;
+  const activeConnection = snapshot?.activeConnection ?? null;
+  const fallbackConnection = resolveHostDisplayConnection(host);
+  const displayedType = activeConnection?.type ?? fallbackConnection?.type ?? null;
+  const displaysNonLocalRoute =
+    displayedType === "relay" || displayedType === "routed" || displayedType === "remoteSsh";
+  const isLocalHost =
+    localServerId !== null && localServerId === serverId && !displaysNonLocalRoute;
 
   return useMemo(() => {
-    const fallbackConnection = host?.connections[0] ?? null;
     let originServerId: string | null = null;
-    if (snapshot?.activeConnection?.type === "routed") {
-      originServerId = snapshot.activeConnection.endpoint;
+    if (activeConnection?.type === "routed") {
+      originServerId = activeConnection.endpoint;
     } else if (fallbackConnection?.type === "routed") {
       originServerId = fallbackConnection.originServerId;
     }
@@ -141,12 +147,12 @@ export function useHostConnectionDescriptor(serverId: string): HostConnectionDes
         ? (hosts.find((candidate) => candidate.serverId === originServerId)?.label ?? null)
         : null;
     const options = { isLocalHost, originLabel };
-    const active = describeActiveConnection(snapshot?.activeConnection, options);
+    const active = describeActiveConnection(activeConnection, options);
     if (active) {
       return active;
     }
     return describeHostConnection(fallbackConnection, options);
-  }, [host?.connections, hosts, isLocalHost, snapshot?.activeConnection]);
+  }, [activeConnection, fallbackConnection, hosts, isLocalHost]);
 }
 
 export function HostConnectionLine({

@@ -1,22 +1,22 @@
-import { useCallback, useMemo, useState, type FocusEvent } from "react";
-import { Check, Copy } from "lucide-react";
-import * as Clipboard from "@/platform/clipboard";
-import * as QRCode from "qrcode";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/ui/button";
-import { Input } from "@/ui/input";
+import * as QRCode from "qrcode";
 import { Spinner } from "@/ui/spinner";
 import { useFetchQuery } from "@/data/query";
+import { daemonPairingOfferQrQueryKey } from "@/data/daemon-pairing";
+import { PairingLinkField } from "@/hosts/pairing-link-field";
 
-function selectOnFocus(event: FocusEvent<HTMLInputElement>): void {
-  event.currentTarget.select();
+export interface PairingOfferSummary {
+  label: string;
+  url: string;
 }
 
 export interface PairingOfferCardProps {
-  offer: { label: string; url: string };
+  offer: PairingOfferSummary;
   showLabel?: boolean;
   testID?: string;
   copyTestID?: string;
+  linkTestID?: string;
 }
 
 export function PairingOfferCard({
@@ -24,11 +24,10 @@ export function PairingOfferCard({
   showLabel = false,
   testID,
   copyTestID,
+  linkTestID,
 }: PairingOfferCardProps) {
-  const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
   const qrQuery = useFetchQuery({
-    queryKey: ["daemon-pairing-offer-qr", offer.url],
+    queryKey: daemonPairingOfferQrQueryKey(offer.url),
     queryFn: () =>
       QRCode.toString(offer.url, {
         type: "svg",
@@ -40,16 +39,7 @@ export function PairingOfferCard({
     dataShape: "value",
     staleTimeMs: 5 * 60 * 1000,
   });
-  const qrSvg = useMemo(() => qrQuery.data ?? null, [qrQuery.data]);
-
-  const handleCopyLink = useCallback(async () => {
-    await Clipboard.writeText(offer.url);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  }, [offer.url]);
-  const handleCopyPress = useCallback(() => {
-    void handleCopyLink();
-  }, [handleCopyLink]);
+  const qrSvg = qrQuery.data ?? null;
 
   return (
     <div className="flex flex-col gap-3" data-testid={testID}>
@@ -59,20 +49,12 @@ export function PairingOfferCard({
       <div className="flex aspect-square w-[304px] max-w-full items-center justify-center self-center rounded-xl border bg-white p-3">
         <PairingQr svg={qrSvg} isError={qrQuery.isError} />
       </div>
-      <div className="flex flex-row items-center gap-2">
-        <div className="min-w-0 flex-1">
-          <Input
-            value={offer.url}
-            readOnly
-            onFocus={selectOnFocus}
-            aria-label={t("pairing.link.label")}
-          />
-        </div>
-        <Button variant="outline" size="sm" onClick={handleCopyPress} data-testid={copyTestID}>
-          {copied ? <Check data-icon="inline-start" /> : <Copy data-icon="inline-start" />}
-          {copied ? t("pairing.device.copied") : t("pairing.device.copy")}
-        </Button>
-      </div>
+      <PairingLinkField
+        key={offer.url}
+        url={offer.url}
+        inputTestID={linkTestID}
+        copyTestID={copyTestID}
+      />
     </div>
   );
 }

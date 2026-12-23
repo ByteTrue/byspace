@@ -120,11 +120,6 @@ func validateDaemonConfigMap(cfg map[string]any, served map[string]bool) error {
 			return err
 		}
 	}
-	if raw, ok := cfg["appBaseUrl"]; ok && raw != nil {
-		if _, isString := raw.(string); !isString {
-			return fmt.Errorf("app.baseUrl: must be a string")
-		}
-	}
 	if raw, ok := cfg["app"]; ok && raw != nil {
 		app, isObject := raw.(map[string]any)
 		if !isObject {

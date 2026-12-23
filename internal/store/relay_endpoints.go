@@ -53,39 +53,28 @@ func NewRelayEndpointID() string {
 }
 
 // RelayEndpointsFromConfig reads the endpoint list from a daemon config map. An absent key means
-// the pre-populated official entry; an explicitly empty list stays empty.
-func RelayEndpointsFromConfig(cfg map[string]any) []RelayEndpoint {
+// the pre-populated official entry; an explicitly empty list stays empty. A malformed list is an
+// error rather than an empty list so callers cannot mistake a broken config for "relay disabled".
+func RelayEndpointsFromConfig(cfg map[string]any) ([]RelayEndpoint, error) {
 	if cfg == nil {
-		return DefaultRelayEndpoints()
+		return DefaultRelayEndpoints(), nil
 	}
 	raw, present := cfg["relayEndpoints"]
 	if !present || raw == nil {
-		return DefaultRelayEndpoints()
+		return DefaultRelayEndpoints(), nil
 	}
 	endpoints, err := ParseRelayEndpoints(raw)
 	if err != nil {
-		return []RelayEndpoint{}
+		return nil, err
 	}
-	return endpoints
+	return endpoints, nil
 }
 
 // ParseRelayEndpoints validates and normalizes a persisted or wire endpoint list.
 func ParseRelayEndpoints(raw any) ([]RelayEndpoint, error) {
 	items, ok := raw.([]any)
 	if !ok {
-		if typed, typedOK := raw.([]RelayEndpoint); typedOK {
-			items = make([]any, len(typed))
-			for i, endpoint := range typed {
-				items[i] = relayEndpointToMap(endpoint)
-			}
-		} else if maps, mapsOK := raw.([]map[string]any); mapsOK {
-			items = make([]any, len(maps))
-			for i, endpoint := range maps {
-				items[i] = endpoint
-			}
-		} else {
-			return nil, fmt.Errorf("relayEndpoints: must be a list")
-		}
+		return nil, fmt.Errorf("relayEndpoints: must be a list")
 	}
 	out := make([]RelayEndpoint, 0, len(items))
 	seenIDs := make(map[string]bool, len(items))
@@ -135,7 +124,7 @@ func parseRelayEndpointMap(entry map[string]any, index int) (RelayEndpoint, erro
 		useTLSPtr = &value
 	}
 	if useTLSPtr == nil {
-		inferred := relayAddressImpliesTLS(addressRaw)
+		inferred := RelayAddressImpliesTLS(addressRaw)
 		useTLSPtr = &inferred
 	}
 	address, useTLS, err := NormalizeRelayAddress(addressRaw, useTLSPtr)
@@ -160,7 +149,7 @@ func parseRelayEndpointMap(entry map[string]any, index int) (RelayEndpoint, erro
 				internalTLSPtr = &tlsValue
 			}
 			if internalTLSPtr == nil {
-				inferred := relayAddressImpliesTLS(value)
+				inferred := RelayAddressImpliesTLS(value)
 				internalTLSPtr = &inferred
 			}
 			normalizedInternal, internalTLS, internalErr := NormalizeRelayAddress(value, internalTLSPtr)
@@ -297,7 +286,7 @@ func validateRelayPort(port string) error {
 	return nil
 }
 
-func relayAddressImpliesTLS(raw string) bool {
+func RelayAddressImpliesTLS(raw string) bool {
 	trimmed := strings.TrimSpace(raw)
 	if strings.HasPrefix(strings.ToLower(trimmed), "wss://") ||
 		strings.HasPrefix(strings.ToLower(trimmed), "https://") {

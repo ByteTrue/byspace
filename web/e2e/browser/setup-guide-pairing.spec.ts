@@ -4,6 +4,13 @@ import { connectToDaemon } from "../support/helpers/daemon-connection-loader";
 import { waitForConnectedHost } from "../support/helpers/hosts";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import { startLocalGoRelay } from "../support/helpers/local-go-relay";
+import { openSettings } from "../support/helpers/app";
+import { buildDirectTcpConnection } from "../support/helpers/daemon-registry";
+import {
+  openAddHostFlow,
+  seedSavedHostRecords,
+  selectHostConnectionType,
+} from "../support/helpers/settings";
 
 const SERVER_ID = "setup-guide-pairing";
 // Relay is the path that requires a daemon password; loopback and SSH do not. The pairing link
@@ -47,7 +54,11 @@ async function expectPaired(
   relay: Awaited<ReturnType<typeof startPairableHost>>["relay"],
 ) {
   await expect(page.getByTestId("sidebar-settings")).toBeVisible({ timeout: 30_000 });
-  await waitForConnectedHost(page, { serverId: SERVER_ID, endpoint: relay.endpoint });
+  await waitForConnectedHost(page, {
+    serverId: SERVER_ID,
+    endpoint: relay.endpoint,
+    connectionLabel: "E2E relay",
+  });
 }
 
 // The auto-seed fixture writes a host registry entry on every navigation. Load once to let it write
@@ -137,6 +148,57 @@ test("pairs with an offer link", async ({ page }) => {
     await page.getByTestId("host-confirmation-connect").click();
 
     await expectPaired(page, host.relay);
+  } finally {
+    await stopPairableHost(host);
+  }
+});
+
+test("reuses the saved Host credential when a relay link adds the first relay route to a direct-paired host", async ({
+  page,
+}) => {
+  const host = await startPairableHost();
+  try {
+    await seedSavedHostRecords(page, [
+      {
+        serverId: SERVER_ID,
+        label: "Direct paired host",
+        daemonPassword: DAEMON_PASSWORD,
+        connections: [buildDirectTcpConnection(`127.0.0.1:${host.daemon.port}`)],
+      },
+    ]);
+    await page.reload();
+    await expect(page.getByTestId("sidebar-settings")).toBeVisible({ timeout: 30_000 });
+    await openSettings(page);
+    await openAddHostFlow(page);
+    await selectHostConnectionType(page, "relay");
+    await expect(page.getByTestId("pair-link-modal")).toBeVisible();
+    await page.getByTestId("pair-link-input").fill(host.offer.url);
+    // No password entered here: the saved Host credential is shared by every route.
+    await page.getByTestId("pair-link-submit").click();
+    await expect(page.getByTestId("pair-link-modal")).toHaveCount(0, { timeout: 20_000 });
+
+    await expect
+      .poll(async () => {
+        const stored = await page.evaluate(() => localStorage.getItem("@byspace:daemon-registry"));
+        const entries = JSON.parse(stored ?? "[]") as Array<{
+          serverId: string;
+          connections: Array<{ type: string; label?: string }>;
+        }>;
+        return entries.find((entry) => entry.serverId === SERVER_ID)?.connections.length;
+      })
+      .toBe(2);
+    const stored = await page.evaluate(() => localStorage.getItem("@byspace:daemon-registry"));
+    const entries = JSON.parse(stored ?? "[]") as Array<{
+      serverId: string;
+      connections: Array<{ type: string; label?: string; relayEndpoint?: string }>;
+    }>;
+    const saved = entries.find((entry) => entry.serverId === SERVER_ID);
+    expect(saved?.connections[0]).toMatchObject({ type: "directTcp" });
+    expect(saved?.connections[1]).toMatchObject({
+      type: "relay",
+      relayEndpoint: host.relay.endpoint,
+      label: "E2E relay",
+    });
   } finally {
     await stopPairableHost(host);
   }

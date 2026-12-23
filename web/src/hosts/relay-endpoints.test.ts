@@ -5,7 +5,7 @@ import {
   normalizeRelayEndpointAddress,
   OFFICIAL_RELAY_ENDPOINT_ID,
 } from "./relay-endpoints";
-import type { RelayEndpoint } from "./messages";
+import type { RelayEndpoint } from "@/protocol/messages";
 
 describe("relay endpoint address normalization", () => {
   test.each([

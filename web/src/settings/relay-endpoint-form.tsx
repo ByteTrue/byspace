@@ -9,10 +9,6 @@ import { Input } from "@/ui/input";
 import { Switch } from "@/ui/switch";
 import { CircleAlert } from "lucide-react";
 import {
-  normalizeRelayEndpointAddress,
-  relayEndpointNeedsHttpsWarning,
-} from "@/protocol/relay-endpoints";
-import {
   openRelayEndpointForm,
   type RelayEndpointFieldError,
   type RelayEndpointFormModel,
@@ -93,13 +89,6 @@ export function RelayEndpointFormSheet({
     state.showErrors && state.errors.internalAddress
       ? t("settings.host.relay.form.errors.invalidInternalAddress")
       : null;
-  let insecureWarning = false;
-  try {
-    const normalized = normalizeRelayEndpointAddress(state.address, state.useTls);
-    insecureWarning = relayEndpointNeedsHttpsWarning(normalized);
-  } catch {
-    insecureWarning = false;
-  }
 
   return (
     <AdaptiveModalSheet
@@ -150,7 +139,7 @@ export function RelayEndpointFormSheet({
             inputMode="url"
           />
           {addressError ? <FieldError>{addressError}</FieldError> : null}
-          {insecureWarning ? (
+          {state.insecureWarning ? (
             <span
               role="note"
               className="text-xs leading-[normal] text-status-warning"

@@ -34,6 +34,7 @@ type hostRelayOffer struct {
 	UseTLS              bool
 	RouteID             string
 	MinimumSecurityMode string // "" or "protected"
+	Label               string
 	Invite              string
 }
 
@@ -299,10 +300,10 @@ func parseRelayHostTarget(input string) (*hostTarget, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := rejectDuplicateQueryValues(query, "key", "password", "invite", "ssl", "route", "security"); err != nil {
+	if err := rejectDuplicateQueryValues(query, "key", "password", "invite", "ssl", "route", "security", "label"); err != nil {
 		return nil, err
 	}
-	if err := rejectUnknownQueryKeys(query, "key", "password", "invite", "ssl", "route", "security"); err != nil {
+	if err := rejectUnknownQueryKeys(query, "key", "password", "invite", "ssl", "route", "security", "label"); err != nil {
 		return nil, err
 	}
 	key := query.Get("key")
@@ -333,6 +334,7 @@ func parseRelayHostTarget(input string) (*hostTarget, error) {
 		Endpoint:           endpoint,
 		UseTLS:             query.Get("ssl") == "true",
 		RouteID:            routeID,
+		Label:              strings.TrimSpace(query.Get("label")),
 		Invite:             invite,
 	}
 	if security == "protected" {
@@ -433,6 +435,12 @@ func parseOfferHostTarget(input string) (*hostTarget, error) {
 	if _, _, err := offerStringField(fields, "hostname", false); err != nil {
 		return nil, err
 	}
+	label := ""
+	if value, present, err := offerStringField(fields, "label", false); err != nil {
+		return nil, err
+	} else if present {
+		label = strings.TrimSpace(value)
+	}
 	relayRaw, ok := fields["relay"]
 	if !ok {
 		return nil, invalidHostConnection()
@@ -481,6 +489,7 @@ func parseOfferHostTarget(input string) (*hostTarget, error) {
 		UseTLS:              useTLS,
 		RouteID:             routeID,
 		MinimumSecurityMode: security,
+		Label:               label,
 		Invite:              invite,
 	}
 	return &hostTarget{

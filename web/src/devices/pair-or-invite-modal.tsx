@@ -7,10 +7,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { useMutation } from "@tanstack/react-query";
-import * as Clipboard from "@/platform/clipboard";
 import * as QRCode from "qrcode";
-import { Check, Copy } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
@@ -19,10 +16,11 @@ import { Button } from "@/ui/button";
 import { Input } from "@/ui/input";
 import { Spinner } from "@/ui/spinner";
 import { useFetchQuery } from "@/data/query";
-import { daemonPairingOfferQueryKey } from "@/data/daemon-pairing";
-import { enableOfficialRelayEndpoint } from "@/protocol/relay-endpoints";
-import { useDaemonConfig } from "@/hooks/use-daemon-config";
+import { daemonPairingOfferQrQueryKey } from "@/data/daemon-pairing";
 import { useHostRuntimeConnection, useHostRuntimeSnapshot } from "@/runtime/host-runtime";
+import { useDaemonPairingOffers, useEnableOfficialRelay } from "@/hosts/use-daemon-pairing-offers";
+import { PairingLinkField } from "@/hosts/pairing-link-field";
+import { canManageDaemon } from "@/devices/access-model";
 import { useSessionStore } from "@/stores/session-store";
 import type { DirectEndpoint } from "@/protocol/invite-links";
 import {
@@ -44,6 +42,12 @@ const EXPIRY_KEYS: Record<InviteExpiry["unit"], string> = {
 };
 const TAILSCALE_LABEL = "Tailscale";
 const TCP_ADDRESS = /^[^\s/]+:\d+$/;
+
+interface EnableRelayControl {
+  enable: () => void;
+  isPending: boolean;
+  error: Error | null;
+}
 
 export interface PairOrInviteModalProps {
   serverId: string;
@@ -98,18 +102,11 @@ function useInviteEndpoints(serverId: string) {
   const epoch = runtime?.connectionEpoch ?? 0;
   const serverInfo = useSessionStore((state) => state.sessions[serverId]?.serverInfo ?? null);
   const passwordConfigured = serverInfo?.passwordConfigured === true;
-  const permissions = serverInfo?.permissions;
-  const canConfigureRelay = permissions === undefined || permissions.includes("daemon.manage");
-  const { config, patchConfig } = useDaemonConfig(serverId);
+  const canConfigureRelay = canManageDaemon(serverInfo?.permissions);
 
-  const pairingQuery = useFetchQuery({
-    queryKey: daemonPairingOfferQueryKey(serverId),
-    queryFn: async () => {
-      if (!connection) throw new Error(t("workspace.terminal.hostDisconnected"));
-      return connection.getDaemonPairingOffer();
-    },
+  const pairingQuery = useDaemonPairingOffers({
+    serverId,
     enabled: Boolean(connection && isConnected),
-    dataShape: "value",
     staleTimeMs: 0,
     retry: 1,
   });
@@ -135,17 +132,9 @@ function useInviteEndpoints(serverId: string) {
     staleTimeMs: 0,
     retry: 1,
   });
-  const enableRelayMutation = useMutation({
-    mutationFn: async () => {
-      if (!connection) throw new Error(t("workspace.terminal.hostDisconnected"));
-      const currentConfig = config ?? (await connection.getDaemonConfig()).config;
-      const next = await patchConfig({
-        relayEndpoints: enableOfficialRelayEndpoint(currentConfig.relayEndpoints),
-      });
-      if (!next) throw new Error(t("workspace.terminal.hostDisconnected"));
-      await Promise.all([pairingQuery.refetch(), statusQuery.refetch()]);
-      return next;
-    },
+  const enableRelayMutation = useEnableOfficialRelay({
+    serverId,
+    onEnabled: () => Promise.all([pairingQuery.refetch(), statusQuery.refetch()]),
   });
 
   const endpoints = useMemo(() => {
@@ -303,7 +292,7 @@ function FormStep({
 }: {
   model: InviteFormModel;
   state: InviteFormState;
-  enableRelay: { enable: () => void; isPending: boolean; error: Error | null };
+  enableRelay: EnableRelayControl;
   onSubmit: () => void;
   onClose: () => void;
 }) {
@@ -493,8 +482,8 @@ function connectionLabel(choice: InviteConnectionChoice, t: TFunction): string {
 }
 
 function connectionChoiceTestID(choice: InviteConnectionChoice): string {
-  if (choice.kind === "relay" && choice.id.startsWith("relay:")) {
-    return `relay-${choice.id.slice("relay:".length)}`;
+  if (choice.kind === "relay" && choice.endpointId !== null) {
+    return `relay-${choice.endpointId}`;
   }
   return choice.kind;
 }
@@ -578,10 +567,9 @@ function ShareStep({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
   const { link, linkKind, expiry, expired, recipient } = state;
   const qrQuery = useFetchQuery({
-    queryKey: ["pair-or-invite-qr", link],
+    queryKey: daemonPairingOfferQrQueryKey(link),
     queryFn: () =>
       QRCode.toString(link, { type: "svg", errorCorrectionLevel: "M", margin: 1, width: 480 }),
     enabled: Boolean(link) && !expired,
@@ -589,13 +577,6 @@ function ShareStep({
     staleTimeMs: 5 * 60 * 1000,
   });
   const markup = useMemo(() => (qrQuery.data ? { __html: qrQuery.data } : null), [qrQuery.data]);
-  const handleCopy = useCallback(() => {
-    void Clipboard.writeText(link).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2_000);
-      return undefined;
-    });
-  }, [link]);
   const handleStartOver = useCallback(() => model.startOver(), [model]);
   if (expired) {
     return (
@@ -644,18 +625,12 @@ function ShareStep({
           <Spinner className="text-muted-foreground" />
         )}
       </div>
-      <div className="flex items-center gap-2">
-        <Input
-          readOnly
-          value={link}
-          aria-label={t("pairing.link.label")}
-          data-testid="pair-or-invite-link"
-        />
-        <Button variant="outline" size="sm" data-testid="pair-or-invite-copy" onClick={handleCopy}>
-          {copied ? <Check data-icon="inline-start" /> : <Copy data-icon="inline-start" />}
-          {copied ? t("pairing.device.copied") : t("pairing.device.copy")}
-        </Button>
-      </div>
+      <PairingLinkField
+        key={link}
+        url={link}
+        inputTestID="pair-or-invite-link"
+        copyTestID="pair-or-invite-copy"
+      />
       <span
         className="text-center text-sm text-muted-foreground"
         data-testid="pair-or-invite-expiry"

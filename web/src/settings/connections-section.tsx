@@ -6,18 +6,17 @@ import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-s
 import { SortableList, type SortableItemProps } from "@/widgets/sortable-list";
 import { Button } from "@/ui/button";
 import { Badge } from "@/ui/badge";
-import { SettingsAddRow } from "@/components/settings";
+import { SettingsAddRow, SettingsCard, SettingsRow } from "@/components/settings";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
-import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
+import { Item, ItemContent, ItemTitle } from "@/ui/item";
 import { Spinner } from "@/ui/spinner";
 import { resolveHostRefusal } from "@/hosts/host-refusal";
 import { classifyConnectionFailure, type ConnectionFailure } from "@/hosts/connection-failure";
 import { ConnectionFailureDetails } from "@/hosts/connection-failure-details";
 import { AddHostModal } from "@/hosts/add-host-modal";
-import { useFetchQuery } from "@/data/query";
-import { daemonPairingOfferQueryKey } from "@/data/daemon-pairing";
 import { canManageAccess } from "@/devices/access-model";
-import { normalizeRelayEndpointAddress } from "@/protocol/relay-endpoints";
+import { useDaemonPairingOffers } from "@/hosts/use-daemon-pairing-offers";
+import { normalizeRelayEndpointAddress } from "@/hosts/relay-endpoints";
 import type { DaemonPairingOffer } from "@/protocol/messages";
 import { toErrorMessage } from "@/lib/error-messages";
 import { useSessionStore } from "@/stores/session-store";
@@ -26,10 +25,8 @@ import { probeLatencyMs, type ConnectionProbeState } from "@/runtime/connection-
 import {
   getHostRuntimeStore,
   useHostMutations,
-  useHostRuntimeConnection,
   useHostRuntimeSnapshot,
   type HostRuntimeSnapshot,
-  type HostMutations,
 } from "@/runtime/host-runtime";
 import type { HostConnection, HostProfile } from "@/types/host-connection";
 import { formatLatency } from "@/lib/latency";
@@ -66,22 +63,6 @@ function getConnectionId(connection: HostConnection): string {
   return connection.id;
 }
 
-async function setHostPinnedConnection(
-  mutations: HostMutations,
-  serverId: string,
-  connectionId: string | null,
-): Promise<void> {
-  if (typeof mutations.setPinnedConnection === "function") {
-    await mutations.setPinnedConnection(serverId, connectionId);
-    return;
-  }
-  if (connectionId === null && typeof mutations.unpinConnection === "function") {
-    await mutations.unpinConnection(serverId);
-    return;
-  }
-  await mutations.pinConnection(serverId, connectionId);
-}
-
 function normalizeRelayEndpointKey(address: string, useTls: boolean): string {
   try {
     return normalizeRelayEndpointAddress(address, useTls).address;
@@ -91,18 +72,11 @@ function normalizeRelayEndpointKey(address: string, useTls: boolean): string {
 }
 
 function useAvailableRelayOffers(host: HostProfile, isOnline: boolean): DaemonPairingOffer[] {
-  const { t } = useTranslation();
-  const connection = useHostRuntimeConnection(host.serverId);
   const serverInfo = useSessionStore((state) => state.sessions[host.serverId]?.serverInfo ?? null);
   const canViewPairing = canManageAccess(serverInfo?.permissions);
-  const pairingQuery = useFetchQuery({
-    queryKey: daemonPairingOfferQueryKey(host.serverId),
-    queryFn: async () => {
-      if (!connection) throw new Error(t("workspace.terminal.hostDisconnected"));
-      return connection.getDaemonPairingOffer();
-    },
-    enabled: Boolean(connection && isOnline && canViewPairing),
-    dataShape: "value",
+  const pairingQuery = useDaemonPairingOffers({
+    serverId: host.serverId,
+    enabled: Boolean(isOnline && canViewPairing),
     staleTimeMs: 0,
     retry: 1,
   });
@@ -119,7 +93,12 @@ export function ConnectionsSection({
 }) {
   const { t } = useTranslation();
   const hostMutations = useHostMutations();
-  const { removeConnection, reorderConnections, upsertConnectionFromOfferUrl } = hostMutations;
+  const {
+    removeConnection,
+    reorderConnections,
+    setPinnedConnection,
+    upsertConnectionFromOfferUrl,
+  } = hostMutations;
   const snapshot = useHostRuntimeSnapshot(host.serverId);
   const probeByConnectionId = snapshot?.probeByConnectionId;
   const activeConnectionId = snapshot?.activeConnectionId ?? null;
@@ -210,17 +189,15 @@ export function ConnectionsSection({
     (connection: HostConnection) => {
       const nextPinnedConnectionId =
         host.pinnedConnectionId === connection.id ? null : connection.id;
-      void setHostPinnedConnection(hostMutations, host.serverId, nextPinnedConnectionId).catch(
-        (error) => {
-          console.error("[HostPage] Failed to pin connection", error);
-          showAlert(
-            t("settings.host.connections.pinErrorTitle"),
-            t("settings.host.connections.pinErrorMessage"),
-          );
-        },
-      );
+      void setPinnedConnection(host.serverId, nextPinnedConnectionId).catch((error) => {
+        console.error("[HostPage] Failed to pin connection", error);
+        showAlert(
+          t("settings.host.connections.pinErrorTitle"),
+          t("settings.host.connections.pinErrorMessage"),
+        );
+      });
     },
-    [host.pinnedConnectionId, host.serverId, hostMutations, t],
+    [host.pinnedConnectionId, host.serverId, setPinnedConnection, t],
   );
 
   const renderConnection = useCallback(
@@ -317,7 +294,7 @@ export function ConnectionsSection({
         description={t("settings.deviceHosts.routes.description", { name: host.label })}
         trailing={selectionModeBadge}
       >
-        <ItemGroup data-testid="host-page-connections-card">
+        <SettingsCard testID="host-page-connections-card">
           <SortableList
             items={orderedConnections}
             getId={getConnectionId}
@@ -329,7 +306,7 @@ export function ConnectionsSection({
             onPress={openAddConnection}
             testID="host-page-add-connection"
           />
-        </ItemGroup>
+        </SettingsCard>
         {isAddConnectionVisible ? <AddHostModal visible onClose={closeAddConnection} /> : null}
 
         {pendingRemoveConnection ? (
@@ -382,7 +359,7 @@ export function ConnectionsSection({
               {addRelayEndpointError}
             </span>
           ) : null}
-          <ItemGroup data-testid="host-relay-endpoints-card">
+          <SettingsCard testID="host-relay-endpoints-card">
             {availableRelayOffers.map((offer) => (
               <RelayEndpointRow
                 key={offer.endpointId}
@@ -396,7 +373,7 @@ export function ConnectionsSection({
                 onAdd={handleAddRelayEndpoint}
               />
             ))}
-          </ItemGroup>
+          </SettingsCard>
         </SettingsSection>
       ) : null}
     </>
@@ -418,6 +395,12 @@ function RelayEndpointRow({
 }) {
   const { t } = useTranslation();
   const handleAdd = useCallback(() => onAdd(offer), [offer, onAdd]);
+  const hint = useMemo(
+    () => (
+      <span data-testid={`host-relay-endpoint-address-${offer.endpointId}`}>{offer.address}</span>
+    ),
+    [offer.address, offer.endpointId],
+  );
   let actionLabel = t("settings.host.connections.relayEndpoints.addRoute");
   if (isSaved) {
     actionLabel = t("settings.host.connections.relayEndpoints.added");
@@ -425,11 +408,7 @@ function RelayEndpointRow({
     actionLabel = t("settings.host.connections.relayEndpoints.adding");
   }
   return (
-    <Item variant="outline" data-testid={`host-relay-endpoint-${offer.endpointId}`}>
-      <ItemContent>
-        <ItemTitle>{offer.label}</ItemTitle>
-        <ItemDescription>{offer.address}</ItemDescription>
-      </ItemContent>
+    <SettingsRow label={offer.label} hint={hint} testID={`host-relay-endpoint-${offer.endpointId}`}>
       <Button
         variant="outline"
         size="sm"
@@ -440,7 +419,7 @@ function RelayEndpointRow({
         {isAdding ? <Spinner data-icon="inline-start" /> : null}
         {actionLabel}
       </Button>
-    </Item>
+    </SettingsRow>
   );
 }
 
@@ -571,6 +550,7 @@ function ConnectionRow({
       variant="outline"
       className={sortable.isDragging ? "bg-background" : undefined}
       style={sortable.style}
+      data-connection-id={connection.id}
       data-testid={`host-connection-${connection.id}`}
     >
       <Button

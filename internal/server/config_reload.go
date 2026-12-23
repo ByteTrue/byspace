@@ -206,8 +206,6 @@ func (s *Server) daemonConfigSnapshot() map[string]any {
 			if app, ok := value.(map[string]any); ok {
 				snapshot["app"] = app
 			}
-		case "appBaseUrl":
-			snapshot["app"] = map[string]any{"baseUrl": value}
 		case "corsOrigins":
 			daemon["cors"] = map[string]any{"allowedOrigins": value}
 		default:

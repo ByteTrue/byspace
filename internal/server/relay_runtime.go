@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
-	"net"
 	"os"
 	"strings"
 	"sync"
@@ -20,11 +19,13 @@ import (
 // Each endpoint has its own supervisor so one unreachable relay never hides the health of another,
 // and applying config starts, stops or retargets only the endpoint that changed.
 
+type RelayEndpointStatus string
+
 const (
-	relayStatusDisabled     = "disabled"
-	relayStatusReconnecting = "reconnecting"
-	relayStatusConnected    = "connected"
-	relayStatusError        = "error"
+	RelayStatusDisabled     RelayEndpointStatus = "disabled"
+	RelayStatusReconnecting RelayEndpointStatus = "reconnecting"
+	RelayStatusConnected    RelayEndpointStatus = "connected"
+	RelayStatusError        RelayEndpointStatus = "error"
 )
 
 const (
@@ -34,21 +35,21 @@ const (
 
 // RelayEndpointState is one endpoint's configuration plus its live outbound state.
 type RelayEndpointState struct {
-	ID              string  `json:"id"`
-	Label           string  `json:"label"`
-	Address         string  `json:"address"`
-	UseTLS          bool    `json:"useTls"`
-	InternalAddress *string `json:"internalAddress"`
-	InternalUseTLS  *bool   `json:"internalUseTls"`
-	Enabled         bool    `json:"enabled"`
-	Status          string  `json:"status"`
-	LastError       *string `json:"lastError"`
-	ConnectedSince  *string `json:"connectedSince"`
+	ID              string              `json:"id"`
+	Label           string              `json:"label"`
+	Address         string              `json:"address"`
+	UseTLS          bool                `json:"useTls"`
+	InternalAddress *string             `json:"internalAddress"`
+	InternalUseTLS  *bool               `json:"internalUseTls"`
+	Enabled         bool                `json:"enabled"`
+	Status          RelayEndpointStatus `json:"status"`
+	LastError       *string             `json:"lastError"`
+	ConnectedSince  *string             `json:"connectedSince"`
 }
 
 type relayEndpointEntry struct {
 	config         store.RelayEndpoint
-	status         string
+	status         RelayEndpointStatus
 	lastError      *string
 	connectedSince *string
 	cancel         context.CancelFunc
@@ -161,11 +162,11 @@ func (r *relayRuntime) Apply(parent context.Context, endpoints []store.RelayEndp
 			dialTLS:     dialTLS,
 		}
 		if !endpoint.Enabled {
-			entry.status = relayStatusDisabled
+			entry.status = RelayStatusDisabled
 			nextEntries[endpoint.ID] = entry
 			continue
 		}
-		entry.status = relayStatusReconnecting
+		entry.status = RelayStatusReconnecting
 		ctx, cancel := context.WithCancel(parent)
 		entry.cancel = cancel
 		entry.running = true
@@ -215,7 +216,7 @@ func (r *relayRuntime) markAttempting(entry *relayEndpointEntry) {
 	if !r.isCurrentLocked(entry) {
 		return
 	}
-	entry.status = relayStatusReconnecting
+	entry.status = RelayStatusReconnecting
 	entry.connectedSince = nil
 }
 
@@ -225,7 +226,7 @@ func (r *relayRuntime) markConnected(entry *relayEndpointEntry) {
 	if !r.isCurrentLocked(entry) {
 		return
 	}
-	entry.status = relayStatusConnected
+	entry.status = RelayStatusConnected
 	entry.lastError = nil
 	entry.connectedSince = stringPtr(r.now().UTC().Format(time.RFC3339Nano))
 }
@@ -238,11 +239,11 @@ func (r *relayRuntime) markDisconnected(entry *relayEndpointEntry, err error) {
 	}
 	entry.connectedSince = nil
 	if err != nil {
-		entry.status = relayStatusError
+		entry.status = RelayStatusError
 		entry.lastError = stringPtr(err.Error())
 		return
 	}
-	entry.status = relayStatusReconnecting
+	entry.status = RelayStatusReconnecting
 	entry.lastError = nil
 }
 
@@ -334,28 +335,8 @@ func (r *relayRuntime) Stop() {
 //
 // Exported because the CLI has to report where the daemon actually connects:
 // reading the file by hand could disagree with the daemon's normalization.
-func ResolveRelayEndpoints(cfg map[string]any) []store.RelayEndpoint {
+func ResolveRelayEndpoints(cfg map[string]any) ([]store.RelayEndpoint, error) {
 	return store.RelayEndpointsFromConfig(cfg)
-}
-
-// relayEndpointImpliesTLS reports whether an endpoint only makes sense over TLS.
-func relayEndpointImpliesTLS(endpoint string) bool {
-	ep := strings.TrimSpace(endpoint)
-	if ep == "" {
-		return false
-	}
-	lower := strings.ToLower(ep)
-	if strings.HasPrefix(lower, "wss://") || strings.HasPrefix(lower, "https://") {
-		return true
-	}
-	if strings.HasPrefix(lower, "ws://") || strings.HasPrefix(lower, "http://") {
-		return false
-	}
-	if _, port, err := net.SplitHostPort(strings.Trim(ep, "[]")); err == nil {
-		return port == "443"
-	}
-	// A bare host is dialled at the scheme default, and every hosted relay is a bare host on 443.
-	return true
 }
 
 // relayWebSocketURL turns a stored relay address into a dialable WebSocket URL.
@@ -384,8 +365,9 @@ func (s *Server) relayOverrideValue() string {
 // effectiveRelayEndpoints returns the endpoint set the daemon should run right now.
 //
 // A startup --relay/BYSPACE_RELAY_ENDPOINT override replaces the whole persisted set for this
-// launch; the persisted config is never rewritten by an override.
-func (s *Server) effectiveRelayEndpoints() []store.RelayEndpoint {
+// launch; the persisted config is never rewritten by an override. Invalid persisted or override
+// addresses are returned as errors instead of falling back to a different endpoint.
+func (s *Server) effectiveRelayEndpoints() ([]store.RelayEndpoint, error) {
 	override := s.relayOverrideValue()
 	if override == "" {
 		return store.RelayEndpointsFromConfig(s.store.LoadDaemonConfig())
@@ -396,21 +378,18 @@ func (s *Server) effectiveRelayEndpoints() []store.RelayEndpoint {
 	if envTLS := strings.TrimSpace(os.Getenv("BYSPACE_RELAY_USE_TLS")); envTLS == "true" || envTLS == "1" {
 		useTLS = true
 	}
-	useTLS = useTLS || relayEndpointImpliesTLS(override)
-	address := override
-	if normalized, resolvedTLS, err := store.NormalizeRelayAddress(override, &useTLS); err == nil {
-		address = normalized
-		useTLS = resolvedTLS
-	} else {
-		address = strings.TrimSpace(override)
+	useTLS = useTLS || store.RelayAddressImpliesTLS(override)
+	address, resolvedTLS, err := store.NormalizeRelayAddress(override, &useTLS)
+	if err != nil {
+		return nil, fmt.Errorf("invalid relay override %q: %w", override, err)
 	}
 	return []store.RelayEndpoint{{
 		ID:      relayOverrideEndpointID,
 		Label:   relayOverrideEndpointLabel,
 		Address: address,
-		UseTLS:  useTLS,
+		UseTLS:  resolvedTLS,
 		Enabled: true,
-	}}
+	}}, nil
 }
 
 // ApplyRelayConfig reconciles outbound relay connections with the stored config.
@@ -421,7 +400,11 @@ func (s *Server) ApplyRelayConfig(ctx context.Context) {
 	if s.relay == nil {
 		return
 	}
-	endpoints := s.effectiveRelayEndpoints()
+	endpoints, err := s.effectiveRelayEndpoints()
+	if err != nil {
+		slog.Error("relay configuration rejected", "error", err)
+		return
+	}
 	if store.HasEnabledRelayEndpoint(endpoints) && s.daemonPasswordHash() == "" {
 		// Dialling anyway opens sockets this daemon then refuses at the first frame. Keep them off
 		// and say so once, clearly.
@@ -443,16 +426,6 @@ func (s *Server) ApplyRelayConfig(ctx context.Context) {
 	})
 }
 
-// SetRelayOverride pins the relay endpoint from a CLI flag.
-//
-// The flag wins over the stored config: an operator who launches the daemon with --relay means
-// that one endpoint replaces the persisted set for this launch.
-func (s *Server) SetRelayOverride(endpoint string) {
-	s.mu.Lock()
-	s.relayOverride = strings.TrimSpace(endpoint)
-	s.mu.Unlock()
-}
-
 // relayRuntimeEndpointStates is the daemon status RPC's endpoint list.
 func (s *Server) relayRuntimeEndpointStates() []RelayEndpointState {
 	if s.relay == nil {
@@ -461,10 +434,16 @@ func (s *Server) relayRuntimeEndpointStates() []RelayEndpointState {
 	return s.relay.State()
 }
 
+type RelayRuntimeState struct {
+	Enabled   bool                 `json:"enabled"`
+	Connected bool                 `json:"connected"`
+	Endpoints []RelayEndpointState `json:"endpoints"`
+}
+
 // relayRuntimeState is the live relay picture /health reports and `daemon status` prints.
-func (s *Server) relayRuntimeState() map[string]any {
+func (s *Server) relayRuntimeState() RelayRuntimeState {
 	if s.relay == nil {
-		return map[string]any{"enabled": false, "connected": false, "endpoints": []RelayEndpointState{}}
+		return RelayRuntimeState{Endpoints: []RelayEndpointState{}}
 	}
 	states := s.relay.State()
 	enabled := false
@@ -473,13 +452,9 @@ func (s *Server) relayRuntimeState() map[string]any {
 		if state.Enabled {
 			enabled = true
 		}
-		if state.Status == relayStatusConnected {
+		if state.Status == RelayStatusConnected {
 			connected = true
 		}
 	}
-	return map[string]any{
-		"enabled":   enabled,
-		"connected": connected,
-		"endpoints": states,
-	}
+	return RelayRuntimeState{Enabled: enabled, Connected: connected, Endpoints: states}
 }

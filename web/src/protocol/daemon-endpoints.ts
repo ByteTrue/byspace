@@ -140,7 +140,7 @@ export function parseRelayConnectionUri(input: string): ParsedRelayConnectionUri
   };
 }
 
-function relayEndpointDefaultsToTls(endpoint: string): boolean {
+export function relayEndpointDefaultsToTls(endpoint: string): boolean {
   try {
     return parseHostPort(endpoint).port === 443;
   } catch {
@@ -174,18 +174,6 @@ export function serializeRelayConnectionUri(parts: ParsedRelayConnectionUri): st
 export type RelayRole = "server" | "client";
 // The relay protocol is v2 only. v1 was removed, and the relay rejects any other value.
 export const CURRENT_RELAY_PROTOCOL_VERSION = "2";
-// The hosted relay lives on the app origin.
-//
-// `relay.byspace.cc.cd` was a second hostname for the same Worker, from when the relay was its own
-// service. The Worker serves `/ws` on the app origin (`run_worker_first`), so the extra hostname was
-// a second route to the same Durable Object namespace and a second thing to keep pointing somewhere.
-// Retired: one origin per channel carries both the PWA and its relay, which is what a pairing offer
-// already assumes.
-export const DEFAULT_RELAY_ENDPOINT = "app.byspace.cc.cd:443";
-
-export function isBySpaceHostedRelayEndpoint(value: string | undefined): boolean {
-  return value === DEFAULT_RELAY_ENDPOINT;
-}
 
 function parsePort(portStr: string, context: string): number {
   const port = Number(portStr);
@@ -226,34 +214,6 @@ export function parseHostPort(input: string): HostPortParts {
 export function normalizeHostPort(input: string): string {
   const { host, port, isIpv6 } = parseHostPort(input);
   return isIpv6 ? `[${host}]:${port}` : `${host}:${port}`;
-}
-
-/**
- * Normalize a relay endpoint, filling in the port the endpoint implies.
- *
- * A bare host is a legitimate relay endpoint — the scheme decides the port — but `parseHostPort`
- * rejects it, so pairing links minted before the port was filled in (and anything a user types by
- * hand) failed with `Invalid host:port (expected localhost:6777)`.
- */
-export function normalizeRelayEndpointHostPort(input: string, useTls?: boolean): string {
-  const trimmed = input.trim();
-  if (!trimmed) {
-    throw new Error("Host is required");
-  }
-  try {
-    const { host, port, isIpv6 } = parseHostPort(trimmed);
-    const normalizedHost = host.toLowerCase();
-    return isIpv6 ? `[${normalizedHost}]:${port}` : `${normalizedHost}:${port}`;
-  } catch {
-    // No port: fall through and add the one the scheme implies.
-  }
-  const bracketed = trimmed.startsWith("[") && trimmed.endsWith("]");
-  const host = (bracketed ? trimmed.slice(1, -1) : trimmed).toLowerCase();
-  if (!host) {
-    throw new Error("Host is required");
-  }
-  const port = useTls === false ? 80 : 443;
-  return bracketed ? `[${host}]:${port}` : `${host}:${port}`;
 }
 
 export function parseConnectionUri(input: string): ParsedConnectionUri {

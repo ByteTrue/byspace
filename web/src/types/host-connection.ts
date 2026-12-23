@@ -1,7 +1,7 @@
 import {
   normalizeHostPort,
   normalizeLoopbackToLocalhost,
-  parseHostPort,
+  relayEndpointDefaultsToTls,
 } from "@/protocol/daemon-endpoints";
 import {
   DirectTcpHostConnectionSchema,
@@ -14,7 +14,7 @@ import {
   normalizeStoredHostAppearance,
 } from "@/hosts/appearance";
 import { RELAY_ROUTE_ID_PATTERN, type ConnectionOffer } from "@/protocol/connection-offer";
-import { normalizeRelayEndpointAddress } from "@/protocol/relay-endpoints";
+import { normalizeRelayEndpointAddress } from "@/hosts/relay-endpoints";
 import { z } from "zod";
 
 export { DirectTcpHostConnectionSchema };
@@ -603,13 +603,16 @@ function normalizeStoredRelayConnection(
   connection: Extract<StoredHostConnection, { type: "relay" }>,
 ): RelayHostConnection | null {
   try {
-    const relayEndpoint = normalizeRelayEndpointAddress(
+    const normalized = normalizeRelayEndpointAddress(
       connection.relayEndpoint,
       connection.useTls ?? false,
-    ).address;
+    );
+    const relayEndpoint = normalized.address;
     const daemonPublicKeyB64 = connection.daemonPublicKeyB64.trim();
     if (!daemonPublicKeyB64) return null;
-    const useTls = connection.useTls;
+    const useTls =
+      connection.useTls ??
+      (connection.relayEndpoint.includes("://") ? normalized.useTls : undefined);
     const label = connection.label?.trim();
     return {
       id: useTls === true ? `relay:wss:${relayEndpoint}` : `relay:${relayEndpoint}`,
@@ -714,20 +717,11 @@ export function hostConnectionUri(connection: HostConnection, serverId: string):
   }
 }
 
-function relayEndpointDefaultsToTls(endpoint: string): boolean {
-  try {
-    return parseHostPort(endpoint).port === 443;
-  } catch {
-    return false;
-  }
-}
-
 export function relayConnectionFromOffer(offer: ConnectionOffer): RelayHostConnection {
   const inferredTls = offer.relay.useTls ?? relayEndpointDefaultsToTls(offer.relay.endpoint);
   const normalized = normalizeRelayEndpointAddress(offer.relay.endpoint, inferredTls);
-  const useTls =
-    offer.relay.useTls ?? (offer.relay.endpoint.includes("://") ? normalized.useTls : inferredTls);
   const relayEndpoint = normalized.address;
+  const useTls = normalized.useTls;
   const label = offer.label?.trim();
   return {
     id: useTls ? `relay:wss:${relayEndpoint}` : `relay:${relayEndpoint}`,

@@ -38,12 +38,13 @@ func TestParseHostTargetDescriptionsAndCredentials(t *testing.T) {
 		{"ssh defaults", "ssh://deploy@build-box", "ssh://build-box (daemon port 6767)", "ssh"},
 		{"ssh ports", "ssh://deploy@build-box:2222?daemonPort=7777&password=" + secret, "ssh://build-box:2222 (daemon port 7777)", "ssh"},
 		{"ssh ipv6", "ssh://deploy@[2001:db8::1]:2222", "ssh://[2001:db8::1]:2222 (daemon port 6767)", "ssh"},
-		{"relay v2", "relay://relay.example.com:443/srv_host?key=pk_test&ssl=true&security=protected&invite=inv_secret", "relay://relay.example.com:443/srv_host", "relay"},
+		{"relay v2", "relay://relay.example.com:443/srv_host?key=pk_test&ssl=true&security=protected&label=Home+VPS&invite=inv_secret", "relay://relay.example.com:443/srv_host", "relay"},
 		{"relay v3", "relay://relay.example.com:443/srv_host?key=pk_test&route=" + routeID + "&ssl=true&security=protected", "relay://relay.example.com:443/srv_host", "relay"},
 		{"offer v2", offerURLForTest(t, map[string]any{
 			"v": 2, "serverId": "srv_host", "daemonPublicKeyB64": "pk_test",
 			"relay":               map[string]any{"endpoint": "relay.example.com:443", "useTls": true},
 			"minimumSecurityMode": "protected",
+			"label":               "Home VPS",
 		}), "relay://relay.example.com:443/srv_host", "relay"},
 		{"offer v3", offerURLForTest(t, map[string]any{
 			"v": 3, "serverId": "srv_host", "daemonPublicKeyB64": "pk_test",
@@ -100,12 +101,13 @@ func TestParseHostTargetSSHPreservesUsernameAndPorts(t *testing.T) {
 
 func TestParseHostTargetRelayV3AndSecurity(t *testing.T) {
 	const routeID = "rt-2nrmx77olntinarpfhkhs7win5pheswrd3tjcup6foc3uqkiz4dq"
-	uri, err := parseHostTarget("relay://relay.example.com:443/srv_host?key=pk_test&route=" + routeID + "&ssl=true&security=protected")
+	uri, err := parseHostTarget("relay://relay.example.com:443/srv_host?key=pk_test&route=" + routeID + "&ssl=true&security=protected&label=Home+VPS")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if uri.relay == nil || uri.relay.Version != 3 || uri.relay.RouteID != routeID ||
-		uri.relay.MinimumSecurityMode != "protected" || !uri.relay.UseTLS || uri.relay.ServerID != "srv_host" {
+		uri.relay.MinimumSecurityMode != "protected" || !uri.relay.UseTLS || uri.relay.ServerID != "srv_host" ||
+		uri.relay.Label != "Home VPS" {
 		t.Fatalf("relay uri offer = %+v", uri.relay)
 	}
 	if uri.description != "relay://relay.example.com:443/srv_host" || strings.Contains(uri.description, routeID) {
@@ -119,13 +121,15 @@ func TestParseHostTargetRelayV3AndSecurity(t *testing.T) {
 		"v": 3, "serverId": "srv_host", "daemonPublicKeyB64": "pk_test",
 		"relay":               map[string]any{"endpoint": "relay.example.com:443", "useTls": true, "routeId": routeID},
 		"minimumSecurityMode": "protected",
+		"label":               "Home VPS",
 		"invite":              "inv_secret",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if offer.relay == nil || offer.relay.Version != 3 || offer.relay.RouteID != routeID ||
-		offer.relay.MinimumSecurityMode != "protected" || offer.relay.Invite != "inv_secret" || offer.invite != "inv_secret" {
+		offer.relay.MinimumSecurityMode != "protected" || offer.relay.Label != "Home VPS" ||
+		offer.relay.Invite != "inv_secret" || offer.invite != "inv_secret" {
 		t.Fatalf("offer v3 = %+v relay=%+v", offer, offer.relay)
 	}
 }
@@ -168,6 +172,7 @@ func TestParseHostTargetRejectsMalformedAndDuplicateInputsWithoutLeaking(t *test
 		"relay://relay.example.com:443/srv?key=pk&route=rt-bad",
 		"relay://relay.example.com:443/srv?key=pk&security=legacy",
 		"relay://relay.example.com:443/srv?key=pk&invite=a&invite=b",
+		"relay://relay.example.com:443/srv?key=pk&label=a&label=b",
 		"relay://relay.example.com:443/srv?key=pk&key=other",
 		"relay://relay.example.com:443/srv",
 		"relay://alice:" + secret + "@localhost:6767/server?key=private",
