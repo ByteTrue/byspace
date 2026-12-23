@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { MutableDaemonConfigPatchSchema, MutableDaemonConfigSchema } from "./messages.js";
 
 const baseConfig = {
+  relayEndpoints: [],
   providers: {},
   metadataGeneration: { providers: [] },
   idleRuntimeCleanup: true,

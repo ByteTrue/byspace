@@ -31,7 +31,9 @@ func TestValidateDaemonConfigAcceptsValid(t *testing.T) {
 		{"update": map[string]any{"autoCheck": true, "autoDownload": false, "idleAutoRestart": true, "checkIntervalMinutes": float64(360)}},
 		// A patch carries only the preferences the user touched.
 		{"update": map[string]any{"autoDownload": true}},
-		{"relay": map[string]any{"enabled": true, "endpoint": "relay.example.com:443"}},
+		{"relayEndpoints": []any{map[string]any{
+			"id": "relay_official", "label": "Official relay", "address": "relay.example.com:443", "useTls": true, "enabled": true,
+		}}},
 		// Unknown keys are allowed: a newer client may send fields this build does not know, and
 		// rejecting them would refuse a config the UI itself produced.
 		{"somethingFromTheFuture": map[string]any{"x": 1}},
@@ -57,8 +59,9 @@ func TestValidateDaemonConfigRejectsBadShapes(t *testing.T) {
 		{"network": map[string]any{"tcpPort": float64(0)}},
 		{"network": map[string]any{"tcpPort": float64(70000)}},
 		{"network": map[string]any{"allowLanAccess": "yes"}},
-		{"relay": map[string]any{"enabled": "yes"}},
-		{"relay": map[string]any{"endpoint": "no-port"}},
+		{"relayEndpoints": "nope"},
+		{"relayEndpoints": []any{map[string]any{"id": "relay_a", "label": "A", "address": "relay.example.com:0"}}},
+		{"relayEndpoints": []any{map[string]any{"id": "relay_a", "label": "A", "address": "relay.example.com:443", "enabled": "yes"}}},
 		{"keepAwake": "sometimes"},
 		{"startAtLogin": "yes"},
 		{"update": "nope"},
@@ -106,14 +109,6 @@ func TestValidateDaemonConfigNamesTheDuplicate(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "fast") {
 		t.Fatalf("message should name the duplicate: %v", err)
-	}
-}
-
-// The relay client needs host and port; a bare host silently connects to nothing.
-func TestValidateDaemonConfigRelayEndpointNeedsPort(t *testing.T) {
-	err := ValidateDaemonConfig(map[string]any{"relay": map[string]any{"endpoint": "relay.example.com"}})
-	if err == nil || !strings.Contains(err.Error(), "host:port") {
-		t.Fatalf("message should say what is expected: %v", err)
 	}
 }
 

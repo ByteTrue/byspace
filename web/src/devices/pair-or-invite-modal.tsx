@@ -20,6 +20,7 @@ import { Input } from "@/ui/input";
 import { Spinner } from "@/ui/spinner";
 import { useFetchQuery } from "@/data/query";
 import { daemonPairingOfferQueryKey } from "@/data/daemon-pairing";
+import { enableOfficialRelayEndpoint } from "@/protocol/relay-endpoints";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useHostRuntimeConnection, useHostRuntimeSnapshot } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
@@ -99,7 +100,7 @@ function useInviteEndpoints(serverId: string) {
   const passwordConfigured = serverInfo?.passwordConfigured === true;
   const permissions = serverInfo?.permissions;
   const canConfigureRelay = permissions === undefined || permissions.includes("daemon.manage");
-  const { patchConfig } = useDaemonConfig(serverId);
+  const { config, patchConfig } = useDaemonConfig(serverId);
 
   const pairingQuery = useFetchQuery({
     queryKey: daemonPairingOfferQueryKey(serverId),
@@ -136,16 +137,21 @@ function useInviteEndpoints(serverId: string) {
   });
   const enableRelayMutation = useMutation({
     mutationFn: async () => {
-      const config = await patchConfig({ relay: { enabled: true } });
-      if (!config) throw new Error(t("workspace.terminal.hostDisconnected"));
+      if (!connection) throw new Error(t("workspace.terminal.hostDisconnected"));
+      const currentConfig = config ?? (await connection.getDaemonConfig()).config;
+      const next = await patchConfig({
+        relayEndpoints: enableOfficialRelayEndpoint(currentConfig.relayEndpoints),
+      });
+      if (!next) throw new Error(t("workspace.terminal.hostDisconnected"));
       await Promise.all([pairingQuery.refetch(), statusQuery.refetch()]);
-      return config;
+      return next;
     },
   });
 
   const endpoints = useMemo(() => {
     if (pairingQuery.isFetching || statusQuery.isFetching || accessQuery.isFetching) return null;
     const offer = pairingQuery.isError ? undefined : pairingQuery.data;
+    const offers = offer?.offers ?? [];
     const status = statusQuery.isError ? undefined : statusQuery.data;
     const policy = accessQuery.isError ? undefined : accessQuery.data?.policy;
     const tailscale = status?.tailscale;
@@ -158,8 +164,8 @@ function useInviteEndpoints(serverId: string) {
             passwordConfigured,
           }
         : null,
-      relayPairingUrl: offer?.relayEnabled && offer.url ? offer.url : null,
-      canEnableRelay: canConfigureRelay && offer?.relayEnabled === false,
+      relayPairingUrl: offers[0]?.url ?? null,
+      canEnableRelay: canConfigureRelay && offer !== undefined && offers.length === 0,
       directEndpoints: directEndpointsOf(status, tailscaleAddress),
       tailscaleEndpoint: tailscaleAddress ? { hostPort: tailscaleAddress, useTls: false } : null,
     };

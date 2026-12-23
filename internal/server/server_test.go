@@ -654,13 +654,10 @@ func TestServerFileExplorerPiSessionImportAndTerminalRPC(t *testing.T) {
 	})
 	_ = ws.Write(ctx, websocket.MessageText, pairReq)
 	pairResp := readUntilSessionType(t, ctx, ws, "daemon.get_pairing_offer.response", "")
-	// A pairing offer only makes sense through a relay: without one the daemon reports
-	// relayEnabled=false and no URL, rather than handing out a link that cannot connect.
-	if enabled, _ := pairResp["relayEnabled"].(bool); enabled {
-		t.Fatalf("relay is not configured in this harness, expected relayEnabled=false: %+v", pairResp)
-	}
-	if pairURL, _ := pairResp["url"].(string); pairURL != "" {
-		t.Fatalf("expected no offer URL without a relay: %+v", pairResp)
+	// A pairing offer only makes sense through an enabled relay endpoint: without one the daemon
+	// returns no offers rather than handing out a link that cannot connect.
+	if offers, _ := pairResp["offers"].([]any); len(offers) != 0 {
+		t.Fatalf("relay is not configured in this harness, expected no offers: %+v", pairResp)
 	}
 
 	// 7. File download token -> HTTP /api/files/download

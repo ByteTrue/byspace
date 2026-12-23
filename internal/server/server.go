@@ -73,8 +73,11 @@ type Options struct {
 	PiSessionDir string
 	// ListenAddr is the address the daemon bound to; agents learn it as BYSPACE_HOST.
 	ListenAddr string
-	// RelayUseTLS marks pairing offers as wss://. Set from the root command's --relay-use-tls.
+	// RelayUseTLS marks the startup override relay as wss://. Set from --relay-use-tls.
 	RelayUseTLS bool
+	// RelayOverride is a --relay launch override: one endpoint that replaces the persisted
+	// endpoint set for this launch without rewriting config.json.
+	RelayOverride string
 	// ChiefIdleSweepInterval overrides how often the server looks for Chief sessions that have gone
 	// idle. Zero keeps the one-minute default the chief bridge carries.
 	ChiefIdleSweepInterval time.Duration
@@ -690,7 +693,8 @@ func New(opts Options) (*Server, error) {
 		updateExecutable:            opts.UpdateExecutable,
 		homeDir:                     homeDir,
 		listenAddr:                  opts.ListenAddr,
-		relay:                       newRelayRuntime(RelayConfig{}),
+		relay:                       newRelayRuntime(),
+		relayOverride:               strings.TrimSpace(opts.RelayOverride),
 		relayUseTLS:                 opts.RelayUseTLS,
 		serverID:                    serverID,
 		version:                     ver,
@@ -849,6 +853,9 @@ func (s *Server) Close() error {
 		s.connectedHosts.close()
 	}
 	s.closeProviderCatalogCache()
+	if s.relay != nil {
+		s.relay.Stop()
+	}
 	if s.bgCancel != nil {
 		s.bgCancel()
 	}
@@ -1065,6 +1072,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"listen":               r.Host,
 			"tailscale":            apiTailscale,
 			"extraListeners":       apiExtraListeners,
+			"relayEndpoints":       s.relayRuntimeEndpointStates(),
 			"passwordConfigured":   passwordStatus.Configured,
 			"passwordManagedByEnv": passwordStatus.ManagedByEnv,
 			"localCredentialAuth":  IsOwnerRequest(r),
@@ -1172,6 +1180,10 @@ var (
 )
 
 func (s *Server) ConnectRelay(ctx context.Context, relayWSURL string) error {
+	return s.connectRelay(ctx, relayWSURL, nil)
+}
+
+func (s *Server) connectRelay(ctx context.Context, relayWSURL string, onConnected func()) error {
 	u, err := url.Parse(relayWSURL)
 	if err != nil {
 		return err
@@ -1187,11 +1199,8 @@ func (s *Server) ConnectRelay(ctx context.Context, relayWSURL string) error {
 		return err
 	}
 	defer ctrlWS.CloseNow()
-	// The dial is the proof: record what was reached while it holds, so `/health` can report the
-	// live endpoint instead of the configured one. Nil in tests that dial without a runtime, and a
-	// status detail is never worth failing a connection over.
-	if s.relay != nil {
-		s.relay.markConnected(relayEndpointFromURL(u))
+	if onConnected != nil {
+		onConnected()
 	}
 
 	// A relay that vanishes without a FIN leaves the socket half-open: `Read` never returns and
@@ -1919,6 +1928,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			"listen":         listenValue,
 			"tailscale":      tailscale,
 			"extraListeners": extraListeners,
+			"relayEndpoints": s.relayRuntimeEndpointStates(),
 			"providers":      statusProviders,
 		})
 

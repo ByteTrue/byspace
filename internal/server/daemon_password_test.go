@@ -581,7 +581,7 @@ func TestDaemonPasswordReloadFromDiskEvictsRemoteSessions(t *testing.T) {
 	})
 	var report map[string]any
 	var reloadedInfo map[string]any
-	for report == nil {
+	for report == nil || reloadedInfo == nil {
 		_, data, err := localWS.Read(ctx)
 		if err != nil {
 			t.Fatal(err)

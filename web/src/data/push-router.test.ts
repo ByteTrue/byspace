@@ -35,7 +35,7 @@ type RouterHandler = (message: RouterMessage) => void;
 type RouterConnection = Parameters<typeof mountServerDataPushRouter>[0]["connection"];
 
 const daemonConfig: MutableDaemonConfig = {
-  relay: { enabled: false },
+  relayEndpoints: [],
   mcp: { injectIntoAgents: true },
   providers: {},
   metadataGeneration: { providers: [] },
@@ -228,7 +228,7 @@ describe("server data push router", () => {
     const fake = createFakeConnection();
     const serverId = "server-1";
     const pairingOfferKey = daemonPairingOfferQueryKey(serverId);
-    queryClient.setQueryData(pairingOfferKey, { relayEnabled: true, url: "https://pairing" });
+    queryClient.setQueryData(pairingOfferKey, { offers: [] });
     const unmount = mountServerDataPushRouter({
       connection: fake.connection,
       queryClient,
@@ -622,7 +622,7 @@ describe("server data push router", () => {
 
     queryClient.setQueryData(providerKey, { entries: [], generatedAt: "now", requestId: "p" });
     queryClient.setQueryData(daemonConfigKey, daemonConfig);
-    queryClient.setQueryData(pairingOfferKey, { relayEnabled: false, url: "" });
+    queryClient.setQueryData(pairingOfferKey, { offers: [] });
     queryClient.setQueryData(diffKey, { cwd: "/repo", files: [], error: null, requestId: "d" });
     queryClient.setQueryData(terminalKey, { cwd: "/repo", terminals: [], requestId: "t" });
     queryClient.setQueryData(otherProviderKey, {

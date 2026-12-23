@@ -115,9 +115,25 @@ func validateDaemonConfigMap(cfg map[string]any, served map[string]bool) error {
 			return err
 		}
 	}
-	if raw, ok := cfg["relay"]; ok && raw != nil {
-		if err := validateRelay(raw); err != nil {
+	if raw, ok := cfg["relayEndpoints"]; ok && raw != nil {
+		if _, err := ParseRelayEndpoints(raw); err != nil {
 			return err
+		}
+	}
+	if raw, ok := cfg["appBaseUrl"]; ok && raw != nil {
+		if _, isString := raw.(string); !isString {
+			return fmt.Errorf("app.baseUrl: must be a string")
+		}
+	}
+	if raw, ok := cfg["app"]; ok && raw != nil {
+		app, isObject := raw.(map[string]any)
+		if !isObject {
+			return fmt.Errorf("app: must be an object")
+		}
+		if value, present := app["baseUrl"]; present && value != nil {
+			if _, isString := value.(string); !isString {
+				return fmt.Errorf("app.baseUrl: must be a string")
+			}
 		}
 	}
 	if raw, ok := cfg["chief"]; ok && raw != nil {
@@ -642,29 +658,6 @@ func validateNetwork(raw any) error {
 	if value, ok := network["allowLanAccess"]; ok && value != nil {
 		if _, isBool := value.(bool); !isBool {
 			return fmt.Errorf("network.allowLanAccess: must be a boolean")
-		}
-	}
-	return nil
-}
-
-func validateRelay(raw any) error {
-	relay, isObject := raw.(map[string]any)
-	if !isObject {
-		return fmt.Errorf("relay: must be an object")
-	}
-	if value, ok := relay["enabled"]; ok && value != nil {
-		if _, isBool := value.(bool); !isBool {
-			return fmt.Errorf("relay.enabled: must be a boolean")
-		}
-	}
-	if value, ok := relay["endpoint"]; ok && value != nil {
-		endpoint, isString := value.(string)
-		if !isString {
-			return fmt.Errorf("relay.endpoint: must be a string")
-		}
-		trimmed := strings.TrimSpace(endpoint)
-		if trimmed != "" && !strings.Contains(trimmed, ":") {
-			return fmt.Errorf("relay.endpoint: expected host:port, got %q", endpoint)
 		}
 	}
 	return nil

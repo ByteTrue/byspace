@@ -59,6 +59,7 @@ describe("chief protocol schemas & labels", () => {
 
   it("parses MutableDaemonConfig.chief defaults and patches", () => {
     const config = MutableDaemonConfigSchema.parse({
+      relayEndpoints: [],
       idleRuntimeCleanup: true,
       update: {
         autoCheck: true,
@@ -135,6 +136,7 @@ describe("chief protocol schemas & labels", () => {
       payload: {
         requestId: "config-after-chief-reset",
         config: {
+          relayEndpoints: [],
           idleRuntimeCleanup: true,
           update: {
             autoCheck: true,

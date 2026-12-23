@@ -134,15 +134,19 @@ try {
     path.join(home, "config.json"),
     `${JSON.stringify({
       version: 1,
-      appBaseUrl: origin,
+      app: { baseUrl: origin },
       daemon: {
-        relay: {
-          enabled: true,
-          endpoint: relayHost,
-          publicEndpoint: relayHost,
-          useTls: true,
-          publicUseTls: true,
-        },
+        relayEndpoints: [
+          {
+            id: "relay_smoke",
+            label: "Deploy smoke relay",
+            address: relayHost,
+            useTls: true,
+            internalAddress: null,
+            internalUseTls: null,
+            enabled: true,
+          },
+        ],
       },
     })}\n`,
   );

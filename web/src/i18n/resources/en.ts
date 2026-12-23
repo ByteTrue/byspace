@@ -2608,6 +2608,7 @@ export const en = {
       workspaces: "Workspaces",
       terminals: "Terminals",
       devices: "Devices",
+      relay: "Relay",
       daemon: "Daemon",
       connections: "Connections",
       agents: "Agents",
@@ -3080,6 +3081,93 @@ export const en = {
         unsupported: "Unsupported",
         remoteSshUnsupported:
           "Remote SSH is not supported in the web app. Remove this connection and add the host another way.",
+      },
+      relay: {
+        endpoints: {
+          sectionTitle: "Relay endpoints",
+          sectionInfo:
+            "Relay servers this daemon connects to. Every enabled endpoint attaches at the same time.",
+          empty: "No relay endpoints yet",
+          add: "Add relay endpoint",
+          addOfficial: "Add official relay",
+          edit: "Edit",
+          remove: "Remove",
+          toggleLabel: "Enable {{label}}",
+          internalAddress: "Internal: {{address}}",
+          lastError: "Last error: {{message}}",
+          insecureWarning:
+            "HTTPS web apps can only connect to wss relays. Use ws only on a local network.",
+          connectedSince: "Connected since {{time}}",
+        },
+        status: {
+          connected: "Connected",
+          reconnecting: "Reconnecting",
+          error: "Error",
+          disabled: "Disabled",
+        },
+        permission: {
+          manage: "Daemon configuration permission is required to manage relay endpoints.",
+          pairing: "Pairing permission is required to view pairing links.",
+        },
+        errors: {
+          saveTitle: "Could not save relay endpoints",
+        },
+        inUse: {
+          title: "Relay endpoint in use",
+          editMessage:
+            "This device is connected through {{label}}. Changing it will disconnect the current session.",
+          disableMessage:
+            "This device is connected through {{label}}. Disabling it will disconnect the current session.",
+          removeMessage:
+            "This device is connected through {{label}}. Removing it will disconnect the current session.",
+          save: "Save changes",
+          disable: "Disable",
+          remove: "Remove",
+        },
+        removeConfirm: {
+          title: "Remove relay endpoint?",
+          message: "Remove {{label}}? Its pairing links will stop working.",
+          action: "Remove",
+        },
+        form: {
+          addTitle: "Add relay endpoint",
+          editTitle: "Edit relay endpoint",
+          label: "Label",
+          labelPlaceholder: "Home VPS",
+          address: "Address",
+          addressPlaceholder: "relay.example.com:443",
+          useTls: "Use TLS",
+          internalAddress: "Internal address (optional)",
+          internalAddressPlaceholder: "127.0.0.1:8787",
+          internalUseTls: "Use TLS for internal address",
+          enabled: "Enabled",
+          save: "Save",
+          saving: "Saving...",
+          saveErrorTitle: "Could not save relay endpoint",
+          errors: {
+            required: "This field is required",
+            invalidAddress: "Enter a host:port or ws(s):// address",
+            duplicateAddress: "This relay endpoint already exists",
+            invalidInternalAddress: "Enter a valid internal address",
+          },
+        },
+        pairing: {
+          sectionTitle: "Pairing links",
+          sectionInfo: "Every enabled relay endpoint has its own pairing link and QR code.",
+          empty: "Enable a relay endpoint to show its pairing link.",
+          loading: "Loading pairing links...",
+        },
+        webBaseUrl: {
+          sectionTitle: "Web base URL",
+          info: "The web app origin pairing links open. Leave empty to use this build's default.",
+          label: "Web base URL",
+          placeholder: "https://app.byspace.cc.cd",
+          save: "Save",
+          saving: "Saving...",
+          saved: "Saved",
+          invalid: "Enter an http:// or https:// URL",
+          errorTitle: "Could not save Web base URL",
+        },
       },
       pairDevices: {
         rowTitle: "Pair a device",

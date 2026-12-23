@@ -4,6 +4,7 @@ import { buildIdleRuntimeCleanupPatch, isIdleRuntimeCleanupEnabled } from "./idl
 
 function configWith(idleRuntimeCleanup: boolean): MutableDaemonConfig {
   return {
+    relayEndpoints: [],
     providers: {},
     metadataGeneration: { providers: [] },
     autoArchiveAfterMerge: false,
