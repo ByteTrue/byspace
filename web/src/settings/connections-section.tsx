@@ -1,4 +1,4 @@
-import { GripVertical } from "lucide-react";
+import { Activity, GripVertical } from "lucide-react";
 import type { TFunction } from "i18next";
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -22,10 +22,7 @@ import type { DaemonPairingOffer } from "@/protocol/messages";
 import { toErrorMessage } from "@/lib/error-messages";
 import { useSessionStore } from "@/stores/session-store";
 import { formatConnectionEndpoint } from "@/hosts/connection-display";
-import {
-  orderConnectionsByPriority,
-  type ConnectionProbeState,
-} from "@/runtime/connection-selection";
+import { probeLatencyMs, type ConnectionProbeState } from "@/runtime/connection-selection";
 import {
   getHostRuntimeStore,
   useHostMutations,
@@ -35,7 +32,6 @@ import {
 } from "@/runtime/host-runtime";
 import type { HostConnection, HostProfile } from "@/types/host-connection";
 import { formatLatency } from "@/lib/latency";
-import { useThemeObject } from "@/app/theme-object";
 import { showAlert } from "@/platform/alert";
 
 function formatHostConnectionLabel(
@@ -109,7 +105,7 @@ export function ConnectionsSection({
   const snapshot = useHostRuntimeSnapshot(host.serverId);
   const probeByConnectionId = snapshot?.probeByConnectionId;
   const activeConnectionId = snapshot?.activeConnectionId ?? null;
-  const orderedConnections = useMemo(() => orderConnectionsByPriority(host), [host]);
+  const orderedConnections = host.connections;
   const isOnline = snapshot?.connectionStatus === "online";
   const availableRelayOffers = useAvailableRelayOffers(host, isOnline);
   const [addedRelayEndpoints, setAddedRelayEndpoints] = useState<Set<string>>(() => new Set());
@@ -180,9 +176,17 @@ export function ConnectionsSection({
     [host.serverId, reorderConnections, t],
   );
 
-  const handleRetryConnection = useCallback(() => {
-    void getHostRuntimeStore().runProbeCycleNow(host.serverId);
-  }, [host.serverId]);
+  const handleTestConnections = useCallback(() => {
+    void getHostRuntimeStore()
+      .testRoutes(host.serverId)
+      .catch((error) => {
+        console.error("[HostPage] Failed to test connections", error);
+        showAlert(
+          t("settings.host.connections.testErrorTitle"),
+          t("settings.host.connections.testErrorMessage"),
+        );
+      });
+  }, [host.serverId, t]);
 
   const renderConnection = useCallback(
     (conn: HostConnection, sortable: SortableItemProps) => {
@@ -197,7 +201,7 @@ export function ConnectionsSection({
           probe={probe}
           helloRejection={snapshot?.helloRejection ?? null}
           onRemove={handleRequestRemove}
-          onRetry={handleRetryConnection}
+          onTest={handleTestConnections}
         />
       );
     },
@@ -205,7 +209,7 @@ export function ConnectionsSection({
       activeConnectionId,
       connectionTitle,
       handleRequestRemove,
-      handleRetryConnection,
+      handleTestConnections,
       orderedConnections.length,
       probeByConnectionId,
       snapshot?.helloRejection,
@@ -400,7 +404,7 @@ function resolveConnectionRowFailureInfo(
   );
 }
 
-function resolveConnectionRowLatencyText(input: {
+function resolveConnectionRowStatusText(input: {
   connection: HostConnection;
   probe: ConnectionProbeState | undefined;
   helloRejection: HostRuntimeSnapshot["helloRejection"];
@@ -412,22 +416,20 @@ function resolveConnectionRowLatencyText(input: {
     return t("settings.host.connections.unsupported");
   }
   switch (probe?.status) {
-    case "standby":
-      return t("settings.host.connections.standby");
+    case "pending":
+      return t("settings.host.connections.testing");
     case "unavailable": {
       if (helloRejection) {
         return resolveHostRefusal({ rejection: helloRejection, hostName: "", t }).shortStatus;
       }
-      if (failureInfo) {
-        return t(`connectionFailure.kinds.${failureInfo.kind}`);
-      }
+      if (failureInfo) return t(`connectionFailure.kinds.${failureInfo.kind}`);
       if (probe.failure) return probe.failure;
       return t("settings.host.connections.unavailable");
     }
     case "available":
-      return formatLatency(probe.latencyMs);
+      return t("settings.host.connections.available");
     default:
-      return "...";
+      return t("settings.host.connections.notTested");
   }
 }
 
@@ -440,7 +442,7 @@ function ConnectionRow({
   probe,
   helloRejection,
   onRemove,
-  onRetry,
+  onTest,
 }: {
   connection: HostConnection;
   title: string;
@@ -450,30 +452,27 @@ function ConnectionRow({
   probe: ConnectionProbeState | undefined;
   helloRejection: HostRuntimeSnapshot["helloRejection"];
   onRemove: (connection: HostConnection) => void;
-  onRetry: () => void;
+  onTest: () => void;
 }) {
   const { t } = useTranslation();
-  const theme = useThemeObject();
   const unsupported = isUnsupportedHostConnection(connection);
-
+  const isTesting = probe?.status === "pending";
   const failureInfo = resolveConnectionRowFailureInfo(connection, probe, helloRejection);
-  const latencyText = resolveConnectionRowLatencyText({
+  const statusText = resolveConnectionRowStatusText({
     connection,
     probe,
     helloRejection,
     failureInfo,
     t,
   });
-  const latencyColor =
-    !unsupported && probe?.status === "unavailable"
-      ? theme.colors.palette.red[300]
-      : theme.colors.foregroundMuted;
+  const latencyMs = probeLatencyMs(probe);
+  const latencyText = latencyMs === null ? "—" : formatLatency(latencyMs);
+  const statusColorClasses =
+    probe?.status === "unavailable" && !unsupported ? "text-destructive" : "text-muted-foreground";
 
   const handlePressRemove = useCallback(() => {
     onRemove(connection);
   }, [onRemove, connection]);
-
-  const latencyTextStyle = useMemo(() => ({ color: latencyColor }), [latencyColor]);
 
   return (
     <Item
@@ -504,6 +503,12 @@ function ConnectionRow({
             </Badge>
           ) : null}
         </div>
+        <span
+          className={`text-sm leading-[normal] ${statusColorClasses}`}
+          data-testid={`host-route-status-${connection.id}`}
+        >
+          {statusText}
+        </span>
         {unsupported ? (
           <span
             className="text-sm leading-[normal] text-muted-foreground"
@@ -519,13 +524,32 @@ function ConnectionRow({
             compact
             hideSummary
             testID={`host-connection-failure-${connection.id}`}
-            onRetry={onRetry}
+            onRetry={onTest}
           />
         ) : null}
       </ItemContent>
-      <span className="mr-2 text-sm leading-[normal]" style={latencyTextStyle}>
+      <span
+        className="mr-2 shrink-0 font-mono text-sm leading-[normal] tabular-nums text-muted-foreground"
+        data-testid={`host-route-latency-${connection.id}`}
+      >
         {latencyText}
       </span>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={onTest}
+        disabled={unsupported || isTesting}
+        data-testid={`host-route-test-${connection.id}`}
+      >
+        {isTesting ? (
+          <Spinner data-icon="inline-start" aria-hidden="true" />
+        ) : (
+          <Activity aria-hidden="true" />
+        )}
+        {isTesting
+          ? t("settings.host.connections.testing")
+          : t("settings.host.connections.testAction")}
+      </Button>
       <Button variant="outline" size="sm" onClick={handlePressRemove}>
         {t("settings.host.connections.removeAction")}
       </Button>

@@ -4,7 +4,6 @@ import {
   hostConnectionUri,
   normalizeStoredHostProfile,
   orderHostsLocalFirst,
-  preferConnectionInProfiles,
   resolveActiveHostServerId,
   upsertHostConnectionInProfiles,
   type HostConnection,
@@ -18,7 +17,6 @@ function makeHost(serverId: string): HostProfile {
     appearance: defaultHostAppearance(),
     lifecycle: {},
     connections: [],
-    preferredConnectionId: null,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
   };
@@ -62,7 +60,6 @@ describe("normalizeStoredHostProfile", () => {
           endpoint: "127.0.0.1:6767",
         },
       ],
-      preferredConnectionId: "direct:127.0.0.1:6767",
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-02T00:00:00.000Z",
     });
@@ -234,7 +231,6 @@ describe("upsertHostConnectionInProfiles", () => {
       ...makeHost("srv_known"),
       password: "old-secret",
       connections: [existingConnection],
-      preferredConnectionId: existingConnection.id,
     };
     const replacement: HostConnection = {
       ...existingConnection,
@@ -250,7 +246,6 @@ describe("upsertHostConnectionInProfiles", () => {
 
     expect(profile.connections).toEqual([replacement]);
     expect(profile.password).toBe("new-secret");
-    expect(profile.preferredConnectionId).toBe(replacement.id);
   });
 
   it("replaces old relay routes, password, and preference when the relay identity changes", () => {
@@ -276,7 +271,6 @@ describe("upsertHostConnectionInProfiles", () => {
       ...makeHost("srv_known"),
       password: "old-secret",
       connections: [oldRelay, direct],
-      preferredConnectionId: oldRelay.id,
     };
 
     const [profile] = upsertHostConnectionInProfiles({
@@ -287,7 +281,6 @@ describe("upsertHostConnectionInProfiles", () => {
 
     expect(profile.connections).toEqual([newRelay, direct]);
     expect(profile.password).toBeUndefined();
-    expect(profile.preferredConnectionId).toBe(newRelay.id);
   });
 
   it("updates one relay route instead of duplicating the same normalized endpoint", () => {
@@ -309,7 +302,6 @@ describe("upsertHostConnectionInProfiles", () => {
     const existing: HostProfile = {
       ...makeHost("srv_known"),
       connections: [saved],
-      preferredConnectionId: saved.id,
     };
 
     const [profile] = upsertHostConnectionInProfiles({
@@ -319,7 +311,6 @@ describe("upsertHostConnectionInProfiles", () => {
     });
 
     expect(profile.connections).toEqual([incoming]);
-    expect(profile.preferredConnectionId).toBe(incoming.id);
   });
 
   it("keeps relay routes that share the same daemon identity", () => {
@@ -339,7 +330,6 @@ describe("upsertHostConnectionInProfiles", () => {
       ...makeHost("srv_known"),
       password: "secret",
       connections: [firstRelay],
-      preferredConnectionId: firstRelay.id,
     };
 
     const [profile] = upsertHostConnectionInProfiles({
@@ -350,10 +340,9 @@ describe("upsertHostConnectionInProfiles", () => {
 
     expect(profile.connections).toEqual([firstRelay, secondRelay]);
     expect(profile.password).toBe("secret");
-    expect(profile.preferredConnectionId).toBe(firstRelay.id);
   });
 
-  it("can prefer an existing connection without reordering the saved routes", () => {
+  it("keeps an updated route in its saved position and appends new routes", () => {
     const first: HostConnection = {
       id: "direct:a:6777",
       type: "directTcp",
@@ -366,22 +355,39 @@ describe("upsertHostConnectionInProfiles", () => {
       endpoint: "b:6777",
       useTls: false,
     };
+    const third: HostConnection = {
+      id: "direct:c:6777",
+      type: "directTcp",
+      endpoint: "c:6777",
+      useTls: false,
+    };
     const existing: HostProfile = {
       ...makeHost("srv_known"),
       connections: [first, second],
-      preferredConnectionId: first.id,
     };
 
-    const [profile] = preferConnectionInProfiles({
+    const updated = upsertHostConnectionInProfiles({
       profiles: [existing],
       serverId: "srv_known",
-      connectionId: second.id,
-      now: "2026-02-01T00:00:00.000Z",
+      connection: { ...first, useTls: true },
     });
+    expect(updated[0]?.connections.map((entry) => entry.id)).toEqual([first.id, second.id]);
 
-    expect(profile?.preferredConnectionId).toBe(second.id);
-    expect(profile?.connections).toEqual([first, second]);
-    expect(profile?.updatedAt).toBe("2026-02-01T00:00:00.000Z");
+    const added = upsertHostConnectionInProfiles({
+      profiles: updated,
+      serverId: "srv_known",
+      connection: third,
+    });
+    expect(added[0]?.connections.map((entry) => entry.id)).toEqual([first.id, second.id, third.id]);
+  });
+
+  it("rejects a stored profile carrying the removed preferred connection field", () => {
+    const profile = normalizeStoredHostProfile({
+      serverId: "srv_old_shape",
+      connections: [{ id: "direct:localhost:6777", type: "directTcp", endpoint: "localhost:6777" }],
+      preferredConnectionId: "direct:localhost:6777",
+    });
+    expect(profile).toBeNull();
   });
 });
 

@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   snapshot: null as unknown,
   removeConnection: vi.fn(async () => {}),
   reorderConnections: vi.fn(async () => {}),
+  testRoutes: vi.fn(async () => {}),
   upsertConnectionFromOfferUrl: vi.fn(async () => mocks.host),
   connection: {
     getDaemonPairingOffer: vi.fn<() => Promise<{ offers: DaemonPairingOffer[] }>>(async () => ({
@@ -29,7 +30,7 @@ vi.mock("@/runtime/host-runtime", () => ({
     reorderConnections: mocks.reorderConnections,
     upsertConnectionFromOfferUrl: mocks.upsertConnectionFromOfferUrl,
   }),
-  getHostRuntimeStore: () => ({ runProbeCycleNow: vi.fn(async () => {}) }),
+  getHostRuntimeStore: () => ({ testRoutes: mocks.testRoutes }),
 }));
 
 vi.mock("@/app/theme-object", async () => {
@@ -72,7 +73,6 @@ function makeHost(): HostProfile {
         originServerId: "srv_origin",
       },
     ],
-    preferredConnectionId: "direct:localhost:6777",
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
   };
@@ -116,6 +116,7 @@ beforeEach(async () => {
   };
   mocks.removeConnection.mockClear();
   mocks.reorderConnections.mockClear();
+  mocks.testRoutes.mockClear();
   mocks.upsertConnectionFromOfferUrl.mockReset();
   mocks.upsertConnectionFromOfferUrl.mockImplementation(async () => mocks.host);
   mocks.connection.getDaemonPairingOffer.mockReset();
@@ -170,7 +171,6 @@ it("shows saved Remote SSH as unsupported and removes it", async () => {
         sshPort: 2222,
       },
     ],
-    preferredConnectionId: "ssh:me%40box::",
   };
   mount(<ConnectionsSection host={mocks.host} />);
 
@@ -206,7 +206,6 @@ it("shows relay route labels and falls back to the endpoint when the label is ab
         daemonPublicKeyB64: "pk",
       },
     ],
-    preferredConnectionId: "relay:wss:relay-a.example.com:443",
   };
   mount(<ConnectionsSection host={mocks.host} />);
 
@@ -281,4 +280,99 @@ it("keeps an added route failure visible and allows retrying", async () => {
     expect(mocks.upsertConnectionFromOfferUrl).toHaveBeenCalledTimes(2);
   });
   await expect.element(page.getByTestId("host-relay-endpoint-add-error")).not.toBeInTheDocument();
+});
+
+it("keeps saved route order across direct and local IPC routes without promoting local IPC", async () => {
+  const socket = {
+    id: "socket:/tmp/byspace.sock",
+    type: "directSocket" as const,
+    path: "/tmp/byspace.sock",
+  };
+  mocks.host = {
+    ...makeHost(),
+    connections: [mocks.host!.connections[0]!, socket],
+  };
+  mount(<ConnectionsSection host={mocks.host} />);
+
+  const rows = Array.from(
+    document.querySelectorAll<HTMLElement>('[data-testid^="host-connection-"]'),
+  );
+  expect(rows.map((row) => row.dataset.testid)).toEqual([
+    "host-connection-direct:localhost:6777",
+    "host-connection-socket:/tmp/byspace.sock",
+  ]);
+});
+
+it("shows route status, last-known latency, failure details, and runs a manual test", async () => {
+  mocks.host = {
+    ...makeHost(),
+    connections: [
+      {
+        id: "direct:localhost:6777",
+        type: "directTcp",
+        endpoint: "localhost:6777",
+        useTls: false,
+      },
+      {
+        id: "relay:wss:relay.example.com:443",
+        type: "relay",
+        relayEndpoint: "relay.example.com:443",
+        useTls: true,
+        daemonPublicKeyB64: "pk",
+        label: "Home VPS",
+      },
+    ],
+  };
+  mocks.snapshot = {
+    ...(mocks.snapshot as Record<string, unknown>),
+    probeByConnectionId: new Map([
+      ["direct:localhost:6777", { status: "available", latencyMs: 12 }],
+      [
+        "relay:wss:relay.example.com:443",
+        {
+          status: "unavailable",
+          latencyMs: 48,
+          failure: "connect ECONNREFUSED",
+        },
+      ],
+    ]),
+  };
+  mount(<ConnectionsSection host={mocks.host} />);
+
+  await expect
+    .element(page.getByTestId("host-route-status-direct:localhost:6777"))
+    .toHaveTextContent("Available");
+  await expect
+    .element(page.getByTestId("host-route-latency-direct:localhost:6777"))
+    .toHaveTextContent("12ms");
+  await expect
+    .element(page.getByTestId("host-route-status-relay:wss:relay.example.com:443"))
+    .toHaveTextContent("Relay unreachable");
+  await expect
+    .element(page.getByTestId("host-route-latency-relay:wss:relay.example.com:443"))
+    .toHaveTextContent("48ms");
+  await expect
+    .element(page.getByTestId("host-connection-failure-relay:wss:relay.example.com:443"))
+    .toHaveTextContent("connect ECONNREFUSED");
+
+  await page.getByTestId("host-route-test-relay:wss:relay.example.com:443").click();
+  await vi.waitFor(() => {
+    expect(mocks.testRoutes).toHaveBeenCalledWith("srv_local");
+  });
+});
+
+it("shows a disabled testing state while a route probe is pending", async () => {
+  mocks.snapshot = {
+    ...(mocks.snapshot as Record<string, unknown>),
+    probeByConnectionId: new Map([["direct:localhost:6777", { status: "pending", latencyMs: 12 }]]),
+  };
+  mount(<ConnectionsSection host={mocks.host!} />);
+
+  await expect
+    .element(page.getByTestId("host-route-status-direct:localhost:6777"))
+    .toHaveTextContent("Testing...");
+  await expect
+    .element(page.getByTestId("host-route-latency-direct:localhost:6777"))
+    .toHaveTextContent("12ms");
+  await expect.element(page.getByTestId("host-route-test-direct:localhost:6777")).toBeDisabled();
 });

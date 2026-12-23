@@ -147,7 +147,6 @@ function makeHost(): HostProfile {
     appearance: defaultHostAppearance(),
     lifecycle: {},
     connections: [],
-    preferredConnectionId: null,
     createdAt: now,
     updatedAt: now,
   };

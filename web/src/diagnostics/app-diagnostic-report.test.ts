@@ -15,7 +15,6 @@ function makeHost(): HostProfile {
     label: "Secret host",
     appearance: defaultHostAppearance(),
     lifecycle: {},
-    preferredConnectionId: "direct:secret.example.test:6767",
     createdAt: "2026-06-25T00:00:00.000Z",
     updatedAt: "2026-06-25T00:00:00.000Z",
     connections: [

@@ -17,7 +17,6 @@ function hostWith(serverId: string, endpoint: string): HostProfile {
     appearance: { color: "none", badgeDisplay: "auto" },
     lifecycle: {},
     connections: [{ id: `${serverId}-conn`, type: "directTcp", endpoint, useTls: false }],
-    preferredConnectionId: null,
     createdAt: "",
     updatedAt: "",
   };
@@ -53,7 +52,6 @@ describe("resolveLocalDaemonServerId", () => {
             daemonPublicKeyB64: "abc",
           },
         ],
-        preferredConnectionId: null,
         createdAt: "",
         updatedAt: "",
       },

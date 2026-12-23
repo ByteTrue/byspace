@@ -1,6 +1,5 @@
 import {
   useCallback,
-  useEffect,
   useMemo,
   type MouseEvent,
   type ReactElement,
@@ -18,7 +17,7 @@ import {
 import { HostConnectionLine, HostIcon, HostLatencyLabel } from "@/hosts/host-icon";
 import { Combobox, ComboboxItem, type ComboboxProps } from "@/widgets/combobox";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
-import { getHostRuntimeStore, useHostRuntimeSnapshot } from "@/runtime/host-runtime";
+import { useHostRuntimeSnapshot } from "@/runtime/host-runtime";
 import { ICON_SIZE } from "@/styles/theme";
 import { orderHostsLocalFirst } from "@/types/host-connection";
 
@@ -212,11 +211,6 @@ export function HostPicker({
     () => orderHostsLocalFirst(hosts, localServerId),
     [hosts, localServerId],
   );
-
-  useEffect(() => {
-    if (!open) return;
-    getHostRuntimeStore().refreshActiveLatencies(orderedHosts.map((host) => host.serverId));
-  }, [open, orderedHosts]);
 
   const options = useMemo(() => {
     const hostOptions = orderedHosts.map((host) => ({ id: host.serverId, label: host.label }));

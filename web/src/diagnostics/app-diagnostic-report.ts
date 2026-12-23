@@ -1,6 +1,6 @@
 import type { ServerInfoStatusPayload } from "@/protocol/messages";
 import type { HostRuntimeSnapshot } from "@/runtime/host-runtime";
-import type { ConnectionProbeState } from "@/runtime/connection-selection";
+import { probeLatencyMs, type ConnectionProbeState } from "@/runtime/connection-selection";
 import type { HostConnection, HostProfile } from "@/types/host-connection";
 import { classifyConnectionFailure } from "@/hosts/connection-failure";
 
@@ -128,13 +128,14 @@ function formatHostConnectionDiagnostic(
   const probe = snapshot?.probeByConnectionId.get(connection.id) ?? null;
   const isActive = snapshot?.activeConnectionId === connection.id;
   const probeFailure = probeFailureForConnection(connection, probe);
+  const latencyMs = probeLatencyMs(probe ?? undefined);
   return {
     label: `Connection ${index + 1}`,
     value: [
       describeConnectionKind(connection.type),
       isActive ? "active" : "inactive",
       probe ? `probe=${probe.status}` : "probe=unknown",
-      probe?.status === "available" ? `latency=${Math.round(probe.latencyMs)}ms` : null,
+      latencyMs !== null ? `latency=${Math.round(latencyMs)}ms` : null,
       probe?.status === "unavailable" && probe.failure
         ? `failure=${probeFailure?.kind ?? "unknown"}, detail=${probe.failure}`
         : null,
