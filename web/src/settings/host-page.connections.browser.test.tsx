@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   snapshot: null as unknown,
   removeConnection: vi.fn(async () => {}),
   reorderConnections: vi.fn(async () => {}),
+  setPinnedConnection: vi.fn(async (_serverId: string, _connectionId: string | null) => {}),
   testRoutes: vi.fn(async () => {}),
   upsertConnectionFromOfferUrl: vi.fn(async () => mocks.host),
   connection: {
@@ -28,6 +29,7 @@ vi.mock("@/runtime/host-runtime", () => ({
   useHostMutations: () => ({
     removeConnection: mocks.removeConnection,
     reorderConnections: mocks.reorderConnections,
+    setPinnedConnection: mocks.setPinnedConnection,
     upsertConnectionFromOfferUrl: mocks.upsertConnectionFromOfferUrl,
   }),
   getHostRuntimeStore: () => ({ testRoutes: mocks.testRoutes }),
@@ -73,6 +75,7 @@ function makeHost(): HostProfile {
         originServerId: "srv_origin",
       },
     ],
+    pinnedConnectionId: null,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
   };
@@ -116,6 +119,7 @@ beforeEach(async () => {
   };
   mocks.removeConnection.mockClear();
   mocks.reorderConnections.mockClear();
+  mocks.setPinnedConnection.mockClear();
   mocks.testRoutes.mockClear();
   mocks.upsertConnectionFromOfferUrl.mockReset();
   mocks.upsertConnectionFromOfferUrl.mockImplementation(async () => mocks.host);
@@ -158,6 +162,58 @@ it("shows the active route badge and adds a route from host detail", async () =>
   expect(page.getByTestId("add-host-modal").query()).toBeNull();
   await addButton.click();
   await expect.element(page.getByTestId("add-host-modal")).toBeVisible();
+});
+
+it("shows automatic route selection and pins a route from Connections", async () => {
+  mount(
+    <ConnectionsSection
+      host={mocks.host!}
+      originLabelFor={(serverId) => (serverId === "srv_origin" ? "Build Box" : null)}
+    />,
+  );
+
+  await expect
+    .element(page.getByTestId("host-connections-selection-mode"))
+    .toHaveTextContent("Automatic");
+  expect(page.getByTestId("host-route-pinned-routed:srv_origin").query()).toBeNull();
+
+  const pinButton = page.getByTestId("host-route-pin-routed:srv_origin");
+  await expect.element(pinButton).toHaveTextContent("Pin");
+  await pinButton.click();
+  await vi.waitFor(() => {
+    expect(mocks.setPinnedConnection).toHaveBeenCalledWith("srv_local", "routed:srv_origin");
+  });
+});
+
+it("shows the pinned route distinctly and unpins it back to automatic selection", async () => {
+  mocks.host = {
+    ...makeHost(),
+    pinnedConnectionId: "routed:srv_origin",
+  };
+  mount(
+    <ConnectionsSection
+      host={mocks.host}
+      originLabelFor={(serverId) => (serverId === "srv_origin" ? "Build Box" : null)}
+    />,
+  );
+
+  await expect
+    .element(page.getByTestId("host-connections-selection-mode"))
+    .toHaveTextContent("Pinned to Routed (Build Box)");
+  await expect
+    .element(page.getByTestId("host-route-pinned-routed:srv_origin"))
+    .toHaveTextContent("Pinned");
+  expect(page.getByTestId("host-route-pinned-direct:localhost:6777").query()).toBeNull();
+
+  const unpinButton = page.getByTestId("host-route-pin-routed:srv_origin");
+  await expect.element(unpinButton).toHaveTextContent("Unpin");
+  await expect
+    .element(page.getByTestId("host-route-pin-direct:localhost:6777"))
+    .toHaveTextContent("Pin");
+  await unpinButton.click();
+  await vi.waitFor(() => {
+    expect(mocks.setPinnedConnection).toHaveBeenCalledWith("srv_local", null);
+  });
 });
 
 it("shows saved Remote SSH as unsupported and removes it", async () => {

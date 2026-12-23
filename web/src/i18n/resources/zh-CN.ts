@@ -3025,6 +3025,13 @@ export const zhCN: TranslationResources = {
         testErrorMessage: "请重试。",
         unavailable: "不可用",
         unsupported: "不支持",
+        pinned: "已固定",
+        pinAction: "固定",
+        unpinAction: "取消固定",
+        pinErrorTitle: "无法固定路由",
+        pinErrorMessage: "请重试。",
+        selectionAutomatic: "自动",
+        selectionPinned: "已固定到 {{name}}",
         remoteSshUnsupported: "Web 应用不支持远程 SSH。请移除此连接并使用其他方式添加 Host。",
         addRelayRouteError: "无法添加路由：{{message}}",
         relayEndpoints: {

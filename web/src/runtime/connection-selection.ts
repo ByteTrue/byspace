@@ -19,6 +19,7 @@ export type ConnectionProbeState =
 export interface SelectFirstHealthyConnectionInput {
   candidates: ConnectionCandidate[];
   probeByConnectionId: Map<string, ConnectionProbeState>;
+  pinnedConnectionId?: string | null;
 }
 
 export function probeLatencyMs(probe: ConnectionProbeState | undefined): number | null {
@@ -32,10 +33,22 @@ export function isProbeHealthy(probe: ConnectionProbeState | undefined): boolean
   return probe?.status === "available" && Number.isFinite(probe.latencyMs);
 }
 
-/** Returns the first healthy saved route. Callers pass candidates in saved priority order. */
+/**
+ * Returns the pinned route when it is healthy, never falling back to another route. Without a pin,
+ * returns the first healthy saved route. Callers pass candidates in saved priority order.
+ */
 export function selectFirstHealthyConnection(
   input: SelectFirstHealthyConnectionInput,
 ): string | null {
+  if (input.pinnedConnectionId) {
+    const pinned = input.candidates.find(
+      (candidate) => candidate.connectionId === input.pinnedConnectionId,
+    );
+    if (!pinned) return null;
+    return isProbeHealthy(input.probeByConnectionId.get(pinned.connectionId))
+      ? pinned.connectionId
+      : null;
+  }
   for (const candidate of input.candidates) {
     if (isProbeHealthy(input.probeByConnectionId.get(candidate.connectionId))) {
       return candidate.connectionId;
@@ -52,6 +65,15 @@ export function selectFirstHealthyConnection(
 export function selectSettledFirstHealthyConnection(
   input: SelectFirstHealthyConnectionInput,
 ): string | null | undefined {
+  if (input.pinnedConnectionId) {
+    const pinned = input.candidates.find(
+      (candidate) => candidate.connectionId === input.pinnedConnectionId,
+    );
+    if (!pinned) return null;
+    const probe = input.probeByConnectionId.get(pinned.connectionId);
+    if (!probe || probe.status === "pending") return undefined;
+    return isProbeHealthy(probe) ? pinned.connectionId : null;
+  }
   for (const candidate of input.candidates) {
     const probe = input.probeByConnectionId.get(candidate.connectionId);
     if (!probe) continue;

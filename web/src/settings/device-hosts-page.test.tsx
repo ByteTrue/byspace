@@ -53,6 +53,7 @@ function hostServingThisPage(): HostProfile {
         useTls: false,
       },
     ],
+    pinnedConnectionId: null,
     createdAt: "",
     updatedAt: "",
   };

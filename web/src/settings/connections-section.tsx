@@ -1,4 +1,4 @@
-import { Activity, GripVertical } from "lucide-react";
+import { Activity, GripVertical, Pin, PinOff } from "lucide-react";
 import type { TFunction } from "i18next";
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -29,6 +29,7 @@ import {
   useHostRuntimeConnection,
   useHostRuntimeSnapshot,
   type HostRuntimeSnapshot,
+  type HostMutations,
 } from "@/runtime/host-runtime";
 import type { HostConnection, HostProfile } from "@/types/host-connection";
 import { formatLatency } from "@/lib/latency";
@@ -63,6 +64,22 @@ function formatHostConnectionLabel(
 
 function getConnectionId(connection: HostConnection): string {
   return connection.id;
+}
+
+async function setHostPinnedConnection(
+  mutations: HostMutations,
+  serverId: string,
+  connectionId: string | null,
+): Promise<void> {
+  if (typeof mutations.setPinnedConnection === "function") {
+    await mutations.setPinnedConnection(serverId, connectionId);
+    return;
+  }
+  if (connectionId === null && typeof mutations.unpinConnection === "function") {
+    await mutations.unpinConnection(serverId);
+    return;
+  }
+  await mutations.pinConnection(serverId, connectionId);
 }
 
 function normalizeRelayEndpointKey(address: string, useTls: boolean): string {
@@ -101,7 +118,8 @@ export function ConnectionsSection({
   originLabelFor?: (serverId: string) => string | null | undefined;
 }) {
   const { t } = useTranslation();
-  const { removeConnection, reorderConnections, upsertConnectionFromOfferUrl } = useHostMutations();
+  const hostMutations = useHostMutations();
+  const { removeConnection, reorderConnections, upsertConnectionFromOfferUrl } = hostMutations;
   const snapshot = useHostRuntimeSnapshot(host.serverId);
   const probeByConnectionId = snapshot?.probeByConnectionId;
   const activeConnectionId = snapshot?.activeConnectionId ?? null;
@@ -188,6 +206,23 @@ export function ConnectionsSection({
       });
   }, [host.serverId, t]);
 
+  const handleTogglePin = useCallback(
+    (connection: HostConnection) => {
+      const nextPinnedConnectionId =
+        host.pinnedConnectionId === connection.id ? null : connection.id;
+      void setHostPinnedConnection(hostMutations, host.serverId, nextPinnedConnectionId).catch(
+        (error) => {
+          console.error("[HostPage] Failed to pin connection", error);
+          showAlert(
+            t("settings.host.connections.pinErrorTitle"),
+            t("settings.host.connections.pinErrorMessage"),
+          );
+        },
+      );
+    },
+    [host.pinnedConnectionId, host.serverId, hostMutations, t],
+  );
+
   const renderConnection = useCallback(
     (conn: HostConnection, sortable: SortableItemProps) => {
       const probe = probeByConnectionId?.get(conn.id);
@@ -196,10 +231,12 @@ export function ConnectionsSection({
           connection={conn}
           title={connectionTitle(conn)}
           isActive={activeConnectionId === conn.id}
+          isPinned={host.pinnedConnectionId === conn.id}
           sortable={sortable}
           dragDisabled={orderedConnections.length === 1}
           probe={probe}
           helloRejection={snapshot?.helloRejection ?? null}
+          onTogglePin={handleTogglePin}
           onRemove={handleRequestRemove}
           onTest={handleTestConnections}
         />
@@ -210,6 +247,8 @@ export function ConnectionsSection({
       connectionTitle,
       handleRequestRemove,
       handleTestConnections,
+      handleTogglePin,
+      host.pinnedConnectionId,
       orderedConnections.length,
       probeByConnectionId,
       snapshot?.helloRejection,
@@ -253,11 +292,30 @@ export function ConnectionsSection({
       .finally(() => setIsRemovingConnection(false));
   }, [pendingRemoveConnection, removeConnection, host.serverId, t]);
 
+  const pinnedConnection =
+    host.pinnedConnectionId === null
+      ? null
+      : (host.connections.find((connection) => connection.id === host.pinnedConnectionId) ?? null);
+  const selectionModeText = pinnedConnection
+    ? t("settings.host.connections.selectionPinned", {
+        name: connectionTitle(pinnedConnection),
+      })
+    : t("settings.host.connections.selectionAutomatic");
+  const selectionModeBadge = useMemo(
+    () => (
+      <Badge variant="outline" data-testid="host-connections-selection-mode">
+        {selectionModeText}
+      </Badge>
+    ),
+    [selectionModeText],
+  );
+
   return (
     <>
       <SettingsSection
         title={t("settings.host.connections.title")}
         description={t("settings.deviceHosts.routes.description", { name: host.label })}
+        trailing={selectionModeBadge}
       >
         <ItemGroup data-testid="host-page-connections-card">
           <SortableList
@@ -433,24 +491,54 @@ function resolveConnectionRowStatusText(input: {
   }
 }
 
+function ConnectionPinButton({
+  connectionId,
+  isPinned,
+  onToggle,
+}: {
+  connectionId: string;
+  isPinned: boolean;
+  onToggle: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      onClick={onToggle}
+      aria-pressed={isPinned}
+      data-testid={`host-route-pin-${connectionId}`}
+    >
+      {isPinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}
+      {isPinned
+        ? t("settings.host.connections.unpinAction")
+        : t("settings.host.connections.pinAction")}
+    </Button>
+  );
+}
+
 function ConnectionRow({
   connection,
   title,
   isActive,
+  isPinned,
   sortable,
   dragDisabled,
   probe,
   helloRejection,
+  onTogglePin,
   onRemove,
   onTest,
 }: {
   connection: HostConnection;
   title: string;
   isActive: boolean;
+  isPinned: boolean;
   sortable: SortableItemProps;
   dragDisabled: boolean;
   probe: ConnectionProbeState | undefined;
   helloRejection: HostRuntimeSnapshot["helloRejection"];
+  onTogglePin: (connection: HostConnection) => void;
   onRemove: (connection: HostConnection) => void;
   onTest: () => void;
 }) {
@@ -473,6 +561,9 @@ function ConnectionRow({
   const handlePressRemove = useCallback(() => {
     onRemove(connection);
   }, [onRemove, connection]);
+  const handlePressPin = useCallback(() => {
+    onTogglePin(connection);
+  }, [onTogglePin, connection]);
 
   return (
     <Item
@@ -500,6 +591,11 @@ function ConnectionRow({
           {isActive ? (
             <Badge variant="secondary" data-testid={`host-route-active-${connection.id}`}>
               {t("settings.host.connections.active")}
+            </Badge>
+          ) : null}
+          {isPinned ? (
+            <Badge variant="secondary" data-testid={`host-route-pinned-${connection.id}`}>
+              {t("settings.host.connections.pinned")}
             </Badge>
           ) : null}
         </div>
@@ -534,6 +630,11 @@ function ConnectionRow({
       >
         {latencyText}
       </span>
+      <ConnectionPinButton
+        connectionId={connection.id}
+        isPinned={isPinned}
+        onToggle={handlePressPin}
+      />
       <Button
         variant="outline"
         size="sm"

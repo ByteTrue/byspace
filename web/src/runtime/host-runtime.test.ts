@@ -375,6 +375,7 @@ function makeHost(input?: Partial<HostProfile>): HostProfile {
     appearance: input?.appearance ?? defaultHostAppearance(),
     lifecycle: input?.lifecycle ?? {},
     connections: input?.connections ?? [direct, relay],
+    pinnedConnectionId: input?.pinnedConnectionId ?? null,
     createdAt: input?.createdAt ?? new Date(0).toISOString(),
     updatedAt: input?.updatedAt ?? new Date(0).toISOString(),
   };
@@ -895,6 +896,329 @@ describe("HostRuntimeController", () => {
     expect(controller.getSnapshot().probeByConnectionId.get(connections[3]?.id ?? "")).toEqual({
       status: "unavailable",
       latencyMs: null,
+    });
+  });
+
+  it("uses the pinned route even when earlier routes are healthy with lower latency", async () => {
+    const host = makeHost();
+    const [direct, relay] = host.connections;
+    if (!direct || !relay) throw new Error("missing test connections");
+    const probeAttempts: string[] = [];
+    const controller = new HostRuntimeController({
+      host: { ...host, pinnedConnectionId: relay.id },
+      deps: {
+        createConnection: () => {
+          throw new Error("should adopt probe connections");
+        },
+        connectToDaemon: async ({ connection }) => {
+          probeAttempts.push(connection.id);
+          const latencyMs = connection.id === direct.id ? 5 : 80;
+          return {
+            connection: connectedProbeDaemonConnection(latencyMs),
+            serverId: host.serverId,
+            hostname: host.label,
+          };
+        },
+        getConnectionId: async () => "cid_test_runtime",
+      },
+    });
+
+    await controller.start({ autoProbe: false });
+
+    const snapshot = controller.getSnapshot();
+    expect(probeAttempts).toEqual([relay.id]);
+    expect(snapshot.activeConnectionId).toBe(relay.id);
+    expect(snapshot.connectionStatus).toBe("online");
+    expect(snapshot.probeByConnectionId.get(relay.id)).toEqual({
+      status: "available",
+      latencyMs: 80,
+    });
+    expect(snapshot.probeByConnectionId.has(direct.id)).toBe(false);
+  });
+
+  it("keeps a pinned unavailable route disconnected, shows its failure, and retries only itself", async () => {
+    useHostRuntimeClock();
+    const host = makeHost();
+    const [direct, relay] = host.connections;
+    if (!direct || !relay) throw new Error("missing test connections");
+    let relayHealthy = false;
+    const probeAttempts: string[] = [];
+    const controller = new HostRuntimeController({
+      host: { ...host, pinnedConnectionId: relay.id },
+      deps: {
+        createConnection: () => {
+          throw new Error("should adopt probe connections");
+        },
+        connectToDaemon: async ({ connection }) => {
+          probeAttempts.push(connection.id);
+          if (connection.id === direct.id) {
+            return {
+              connection: connectedProbeDaemonConnection(5),
+              serverId: host.serverId,
+              hostname: host.label,
+            };
+          }
+          if (!relayHealthy) throw new Error("connect ECONNREFUSED");
+          return {
+            connection: connectedProbeDaemonConnection(80),
+            serverId: host.serverId,
+            hostname: host.label,
+          };
+        },
+        getConnectionId: async () => "cid_test_runtime",
+      },
+    });
+
+    await controller.start({ autoProbe: false });
+
+    expect(probeAttempts).toEqual([relay.id]);
+    let snapshot = controller.getSnapshot();
+    expect(snapshot.activeConnectionId).toBeNull();
+    expect(snapshot.connectionStatus).not.toBe("online");
+    expect(snapshot.probeByConnectionId.get(direct.id)).toBeUndefined();
+    expect(snapshot.probeByConnectionId.get(relay.id)).toMatchObject({
+      status: "unavailable",
+      latencyMs: null,
+    });
+    const relayProbe = snapshot.probeByConnectionId.get(relay.id);
+    expect(relayProbe?.status === "unavailable" ? relayProbe.failure : null).toBe(
+      "connect ECONNREFUSED",
+    );
+
+    probeAttempts.length = 0;
+    await vi.advanceTimersByTimeAsync(2_000);
+    await controller.runProbeCycleNow();
+
+    expect(probeAttempts).toEqual([relay.id]);
+    snapshot = controller.getSnapshot();
+    expect(snapshot.activeConnectionId).toBeNull();
+    expect(snapshot.connectionStatus).not.toBe("online");
+    expect(snapshot.probeByConnectionId.get(direct.id)).toBeUndefined();
+    const retriedProbe = snapshot.probeByConnectionId.get(relay.id);
+    expect(retriedProbe?.status === "unavailable" ? retriedProbe.failure : null).toBe(
+      "connect ECONNREFUSED",
+    );
+
+    probeAttempts.length = 0;
+    relayHealthy = true;
+    await vi.advanceTimersByTimeAsync(2_000);
+    await controller.runProbeCycleNow();
+
+    expect(probeAttempts).toEqual([relay.id]);
+    expect(controller.getSnapshot().activeConnectionId).toBe(relay.id);
+    expect(controller.getSnapshot().connectionStatus).toBe("online");
+  });
+
+  it("switches immediately when a route is pinned and never falls back to the old active route", async () => {
+    useHostRuntimeClock();
+    const host = makeHost();
+    const [direct, relay] = host.connections;
+    if (!direct || !relay) throw new Error("missing test connections");
+    let relayHealthy = false;
+    const probeAttempts: string[] = [];
+    const controller = new HostRuntimeController({
+      host,
+      deps: {
+        createConnection: () => {
+          throw new Error("should adopt probe connections");
+        },
+        connectToDaemon: async ({ connection }) => {
+          probeAttempts.push(connection.id);
+          if (connection.id === relay.id && !relayHealthy) {
+            throw new Error("relay unreachable");
+          }
+          const latencyMs = connection.id === direct.id ? 5 : 80;
+          return {
+            connection: connectedProbeDaemonConnection(latencyMs),
+            serverId: host.serverId,
+            hostname: host.label,
+          };
+        },
+        getConnectionId: async () => "cid_test_runtime",
+      },
+    });
+
+    await controller.start({ autoProbe: false });
+    expect(controller.getSnapshot().activeConnectionId).toBe(direct.id);
+    const oldActive = controller.getSnapshot().daemonConnection as unknown as FakeDaemonConnection;
+    probeAttempts.length = 0;
+
+    await controller.updateHost({ ...host, pinnedConnectionId: relay.id });
+
+    expect(probeAttempts).toEqual([relay.id]);
+    let snapshot = controller.getSnapshot();
+    expect(oldActive.isDisposed()).toBe(true);
+    expect(snapshot.activeConnectionId).toBeNull();
+    expect(snapshot.connectionStatus).not.toBe("online");
+    expect(snapshot.probeByConnectionId.get(relay.id)).toMatchObject({
+      status: "unavailable",
+      latencyMs: null,
+    });
+    expect(snapshot.probeByConnectionId.get(direct.id)).toEqual({
+      status: "available",
+      latencyMs: 5,
+    });
+
+    probeAttempts.length = 0;
+    relayHealthy = true;
+    await vi.advanceTimersByTimeAsync(2_000);
+    await controller.runProbeCycleNow();
+
+    snapshot = controller.getSnapshot();
+    expect(probeAttempts).toEqual([relay.id]);
+    expect(snapshot.activeConnectionId).toBe(relay.id);
+    expect(snapshot.connectionStatus).toBe("online");
+  });
+
+  it("retries only the pinned route after its active connection drops", async () => {
+    useHostRuntimeClock();
+    const host = makeHost();
+    const [direct, relay] = host.connections;
+    if (!direct || !relay) throw new Error("missing test connections");
+    let relayHealthy = true;
+    const probeAttempts: string[] = [];
+    const controller = new HostRuntimeController({
+      host: { ...host, pinnedConnectionId: relay.id },
+      deps: {
+        createConnection: () => {
+          throw new Error("should adopt probe connections");
+        },
+        connectToDaemon: async ({ connection }) => {
+          probeAttempts.push(connection.id);
+          if (connection.id === direct.id) {
+            return {
+              connection: connectedProbeDaemonConnection(5),
+              serverId: host.serverId,
+              hostname: host.label,
+            };
+          }
+          if (!relayHealthy) throw new Error("connect ETIMEDOUT");
+          return {
+            connection: connectedProbeDaemonConnection(80),
+            serverId: host.serverId,
+            hostname: host.label,
+          };
+        },
+        getConnectionId: async () => "cid_test_runtime",
+      },
+    });
+
+    await controller.start({ autoProbe: false });
+    expect(controller.getSnapshot().activeConnectionId).toBe(relay.id);
+    const activeConnection = controller.getSnapshot()
+      .daemonConnection as unknown as FakeDaemonConnection;
+    probeAttempts.length = 0;
+    relayHealthy = false;
+    activeConnection.setConnectionState({ status: "disconnected", reason: "network lost" });
+
+    await controller.runProbeCycleNow();
+
+    expect(probeAttempts).toEqual([relay.id]);
+    let snapshot = controller.getSnapshot();
+    expect(snapshot.connectionStatus).not.toBe("online");
+    expect(snapshot.probeByConnectionId.has(direct.id)).toBe(false);
+    const relayProbe = snapshot.probeByConnectionId.get(relay.id);
+    expect(relayProbe).toMatchObject({ status: "unavailable", latencyMs: 80 });
+    expect(relayProbe?.status === "unavailable" ? relayProbe.failure : null).toBe(
+      "connect ETIMEDOUT",
+    );
+
+    probeAttempts.length = 0;
+    relayHealthy = true;
+    await vi.advanceTimersByTimeAsync(2_000);
+    await controller.runProbeCycleNow();
+
+    expect(probeAttempts).toEqual([relay.id]);
+    snapshot = controller.getSnapshot();
+    expect(snapshot.activeConnectionId).toBe(relay.id);
+    expect(snapshot.connectionStatus).toBe("online");
+  });
+
+  it("returns to automatic order selection after unpinning an unavailable pinned route", async () => {
+    const host = makeHost();
+    const [direct, relay] = host.connections;
+    if (!direct || !relay) throw new Error("missing test connections");
+    const probeAttempts: string[] = [];
+    const controller = new HostRuntimeController({
+      host: { ...host, pinnedConnectionId: relay.id },
+      deps: {
+        createConnection: () => {
+          throw new Error("should adopt probe connections");
+        },
+        connectToDaemon: async ({ connection }) => {
+          probeAttempts.push(connection.id);
+          if (connection.id === relay.id) throw new Error("relay unreachable");
+          return {
+            connection: connectedProbeDaemonConnection(5),
+            serverId: host.serverId,
+            hostname: host.label,
+          };
+        },
+        getConnectionId: async () => "cid_test_runtime",
+      },
+    });
+
+    await controller.start({ autoProbe: false });
+    expect(controller.getSnapshot().activeConnectionId).toBeNull();
+    probeAttempts.length = 0;
+
+    await controller.updateHost({ ...host, pinnedConnectionId: null });
+
+    expect(probeAttempts).toEqual([direct.id, relay.id]);
+    expect(controller.getSnapshot().activeConnectionId).toBe(direct.id);
+    expect(controller.getSnapshot().connectionStatus).toBe("online");
+  });
+
+  it("keeps the pinned route selected across reordering and when manually testing", async () => {
+    const host = makeHost();
+    const [direct, relay] = host.connections;
+    if (!direct || !relay) throw new Error("missing test connections");
+    const probeAttempts: string[] = [];
+    const latencies: Record<string, number> = { [direct.id]: 5, [relay.id]: 80 };
+    const controller = new HostRuntimeController({
+      host: { ...host, pinnedConnectionId: relay.id },
+      deps: {
+        createConnection: () => {
+          throw new Error("should adopt probe connections");
+        },
+        connectToDaemon: async ({ connection }) => {
+          probeAttempts.push(connection.id);
+          return {
+            connection: connectedProbeDaemonConnection(latencies[connection.id] ?? 10),
+            serverId: host.serverId,
+            hostname: host.label,
+          };
+        },
+        getConnectionId: async () => "cid_test_runtime",
+      },
+    });
+
+    await controller.start({ autoProbe: false });
+    expect(controller.getSnapshot().activeConnectionId).toBe(relay.id);
+    probeAttempts.length = 0;
+
+    await controller.updateHost({
+      ...host,
+      connections: [relay, direct],
+      pinnedConnectionId: relay.id,
+    });
+    expect(controller.getSnapshot().activeConnectionId).toBe(relay.id);
+
+    latencies[direct.id] = 1;
+    latencies[relay.id] = 90;
+    await controller.testRoutes();
+
+    const snapshot = controller.getSnapshot();
+    expect(probeAttempts).toEqual([direct.id]);
+    expect(snapshot.activeConnectionId).toBe(relay.id);
+    expect(snapshot.connectionStatus).toBe("online");
+    expect(snapshot.probeByConnectionId.get(relay.id)).toEqual({
+      status: "available",
+      latencyMs: 80,
+    });
+    expect(snapshot.probeByConnectionId.get(direct.id)).toEqual({
+      status: "available",
+      latencyMs: 1,
     });
   });
 
@@ -2414,6 +2738,66 @@ describe("HostRuntimeStore", () => {
       (await storage.getItem("@byspace:daemon-registry")) ?? "[]",
     ) as HostProfile[];
     expect(persisted[0]?.connections.map((connection) => connection.id)).toEqual(reversedIds);
+    store.syncHosts([]);
+  });
+
+  it("persists a device-local pinned route across reorder and unpins it", async () => {
+    const host = makeHost({ serverId: "srv_pin" });
+    const [direct, relay] = host.connections;
+    if (!direct || !relay) throw new Error("missing test connections");
+    const storage = createMemoryHostRuntimeStorage({
+      "@byspace:daemon-registry": JSON.stringify([host]),
+      "@byspace:e2e": "1",
+    });
+    const store = new HostRuntimeStore({ storage, deps: makeDeps({}, []) });
+    await store.boot();
+
+    await store.setPinnedConnection(host.serverId, relay.id);
+    let updated = store.getHosts().find((candidate) => candidate.serverId === host.serverId);
+    expect(updated?.pinnedConnectionId).toBe(relay.id);
+    let persisted = JSON.parse(
+      (await storage.getItem("@byspace:daemon-registry")) ?? "[]",
+    ) as HostProfile[];
+    expect(persisted[0]?.pinnedConnectionId).toBe(relay.id);
+
+    await store.reorderConnections(host.serverId, [relay.id, direct.id]);
+    updated = store.getHosts().find((candidate) => candidate.serverId === host.serverId);
+    expect(updated?.connections.map((connection) => connection.id)).toEqual([relay.id, direct.id]);
+    expect(updated?.pinnedConnectionId).toBe(relay.id);
+
+    await store.setPinnedConnection(host.serverId, null);
+    updated = store.getHosts().find((candidate) => candidate.serverId === host.serverId);
+    expect(updated?.pinnedConnectionId).toBeNull();
+    persisted = JSON.parse(
+      (await storage.getItem("@byspace:daemon-registry")) ?? "[]",
+    ) as HostProfile[];
+    expect(persisted[0]?.pinnedConnectionId).toBeNull();
+    await expect(store.setPinnedConnection(host.serverId, "missing")).rejects.toThrow();
+    store.syncHosts([]);
+  });
+
+  it("clears the pin when its route is removed", async () => {
+    const host = makeHost({ serverId: "srv_pin_remove" });
+    const [direct, relay] = host.connections;
+    if (!direct || !relay) throw new Error("missing test connections");
+    const storage = createMemoryHostRuntimeStorage({
+      "@byspace:daemon-registry": JSON.stringify([{ ...host, pinnedConnectionId: direct.id }]),
+      "@byspace:e2e": "1",
+    });
+    const store = new HostRuntimeStore({
+      storage,
+      deps: makeDeps({ [direct.id]: 10, [relay.id]: 50 }, []),
+    });
+    await store.boot();
+
+    await store.removeConnection(host.serverId, direct.id);
+
+    const updated = store.getHosts().find((candidate) => candidate.serverId === host.serverId);
+    expect(updated?.pinnedConnectionId).toBeNull();
+    const persisted = JSON.parse(
+      (await storage.getItem("@byspace:daemon-registry")) ?? "[]",
+    ) as HostProfile[];
+    expect(persisted[0]?.pinnedConnectionId).toBeNull();
     store.syncHosts([]);
   });
 

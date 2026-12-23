@@ -13,6 +13,7 @@ function offlineHost(serverId: string): HostProfile {
     connections: [],
     appearance: defaultHostAppearance(),
     lifecycle: {},
+    pinnedConnectionId: null,
     createdAt: now,
     updatedAt: now,
   };
