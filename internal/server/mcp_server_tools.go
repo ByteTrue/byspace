@@ -223,7 +223,7 @@ type mcpRPCOptions struct {
 
 func mcpMessageExpectsNoResponse(messageType string) bool {
 	switch messageType {
-	case "terminal_input", "agent_permission_response":
+	case "terminal_input", "agent.permission.respond.request":
 		return true
 	}
 	return false

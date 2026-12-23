@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -123,8 +124,10 @@ func TestConnectedHostsAddListUpdateAuthorityAndPersistence(t *testing.T) {
 		t.Fatalf("list leaked private connection: %s", rawList)
 	}
 	hostsPath := filepath.Join(home, "hosts.json")
-	if info, err := os.Stat(hostsPath); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("hosts.json mode = %v err=%v", info, err)
+	if runtime.GOOS != "windows" {
+		if info, err := os.Stat(hostsPath); err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("hosts.json mode = %v err=%v", info, err)
+		}
 	}
 
 	disabled := hostRPCRequest(t, ctx, ws, map[string]any{

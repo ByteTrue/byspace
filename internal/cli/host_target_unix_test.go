@@ -19,7 +19,7 @@ func TestCLIDialsSSHHostTarget(t *testing.T) {
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	t.Setenv("BYSPACE_AGENT_CREDENTIAL", "")
 	t.Setenv("BYSPACE_PASSWORD", "ssh-cli-secret")
-	dest, err := server.New(server.Options{HomeDir: t.TempDir(), Version: "test"})
+	dest, err := server.New(isolatedCLIServerOptions(t, server.Options{HomeDir: t.TempDir(), Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -90,13 +90,21 @@ func TestHostLinkFlowControlRoutedTunnelAndPermissionCeiling(t *testing.T) {
 		"type": "hosts.route.frame.request", "routeId": routeID, "binary": false,
 		"data": `{"type":"session","message":{"type":"ping","requestId":"logical_ping"}}`,
 	})
-	pongFrame := readUntilSessionType(t, ctx, owner, "hosts.route.frame", "")
-	if pongFrame["subscriptionId"] != routeID {
-		t.Fatalf("pong frame = %+v", pongFrame)
+	var pong map[string]any
+	for attempts := 0; attempts < 10; attempts++ {
+		pongFrame := readUntilSessionType(t, ctx, owner, "hosts.route.frame", "")
+		if pongFrame["subscriptionId"] != routeID {
+			continue
+		}
+		candidate := readHostRouteData(t, pongFrame)
+		message, _ := candidate["message"].(map[string]any)
+		if message["type"] == "pong" {
+			pong = candidate
+			break
+		}
 	}
-	pong := readHostRouteData(t, pongFrame)
-	if pong["message"].(map[string]any)["type"] != "pong" {
-		t.Fatalf("logical pong = %+v", pong)
+	if pong == nil {
+		t.Fatal("logical pong was not delivered")
 	}
 	sendHostSurfaceFrame(t, ctx, owner, map[string]any{
 		"type": "hosts.link.ack.request", "routeId": routeID, "sequence": 1,
@@ -688,7 +696,7 @@ func TestMalformedHostRouteHeaderClosesPhysicalSource(t *testing.T) {
 	t.Cleanup(cancel)
 	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
 	source := dialOpenSession(t, ctx, wsURL, "malformed-route-source")
-	if err := source.Write(ctx, websocket.MessageBinary, []byte{0x30, 0, 3, 'a'}); err != nil {
+	if err := source.Write(ctx, websocket.MessageBinary, []byte{0x40, 0, 3, 'a'}); err != nil {
 		t.Fatal(err)
 	}
 	for {

@@ -330,7 +330,7 @@ func TestTrayDialsOwnerIPCOverPublishingHome(t *testing.T) {
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	t.Setenv("BYSPACE_PASSWORD", "{{SECRET_3phtvzjc}}")
 	homeDir := t.TempDir()
-	srv, err := server.New(server.Options{HomeDir: homeDir, Version: "0.33.2"})
+	srv, err := server.New(isolatedServerOptions(t, server.Options{HomeDir: homeDir, Version: "0.33.2"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,4 +356,10 @@ func TestTrayDialsOwnerIPCOverPublishingHome(t *testing.T) {
 	if _, err := connection.UpdateState(context.Background()); err != nil {
 		t.Fatalf("tray could not reach password-protected daemon over owner IPC: %v", err)
 	}
+}
+
+func isolatedServerOptions(t *testing.T, opts server.Options) server.Options {
+	t.Helper()
+	opts.PiCommand = providerfixture.Configure(t, opts.HomeDir, opts.PiCommand)
+	return opts
 }

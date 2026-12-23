@@ -43,6 +43,46 @@ function finish() {
   send({ type: "turn_end", message });
   send({ type: "agent_end", messages: [message] });
 }
+function replySimpleRequest(request) {
+  switch (request.type) {
+    case "negotiate_protocol":
+      reply(request, { protocolVersion: 2 });
+      return true;
+    case "get_state":
+      reply(request, {
+        model,
+        sessionId: "omp-timeline",
+        sessionFile: path.resolve("omp-session.jsonl"),
+        isStreaming: false,
+      });
+      return true;
+    case "get_available_models":
+      reply(request, { models: [model] });
+      return true;
+    case "get_session_stats":
+      reply(request, { tokens: { input: 0, output: 0 } });
+      return true;
+    case "get_messages":
+    case "get_available_commands":
+    case "get_subagents": {
+      const field = {
+        get_messages: "messages",
+        get_available_commands: "commands",
+        get_subagents: "subagents",
+      }[request.type];
+      reply(request, { [field]: [] });
+      return true;
+    }
+    case "set_subagent_subscription":
+      reply(request, { level: request.level });
+      return true;
+    case "set_host_tools":
+      reply(request, { toolNames: (request.tools ?? []).map((tool) => tool.name) });
+      return true;
+    default:
+      return false;
+  }
+}
 send({ type: "ready", protocolVersion: 1 });
 readline.createInterface({ input: process.stdin }).on("line", (line) => {
   const request = JSON.parse(line);
@@ -51,36 +91,8 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     writeFileSync(path.resolve("omp-argv.json"), JSON.stringify(argv));
   }
   if (recording) appendFileSync(path.resolve("omp-peer.jsonl"), `${line}\n`);
+  if (replySimpleRequest(request)) return;
   switch (request.type) {
-    case "negotiate_protocol":
-      reply(request, { protocolVersion: 2 });
-      break;
-    case "get_state":
-      reply(request, {
-        model,
-        sessionId: "omp-timeline",
-        sessionFile: path.resolve("omp-session.jsonl"),
-        isStreaming: false,
-      });
-      break;
-    case "get_available_models":
-      reply(request, { models: [model] });
-      break;
-    case "get_messages":
-      reply(request, { messages: [] });
-      break;
-    case "get_session_stats":
-      reply(request, { tokens: { input: 0, output: 0 } });
-      break;
-    case "get_available_commands":
-      reply(request, { commands: [] });
-      break;
-    case "get_subagents":
-      reply(request, { subagents: [] });
-      break;
-    case "set_subagent_subscription":
-      reply(request, { level: request.level });
-      break;
     case "prompt":
       if (request.message === "fail") {
         send({

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http/httptest"
 	"os"
@@ -11,20 +12,93 @@ import (
 	"time"
 )
 
-func writeFakeCLI(t *testing.T, body string) string {
+func writeFakeCLI(t *testing.T, mode string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "fake-cli")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+	t.Setenv("BYSPACE_TUNNEL_CLI_HELPER", mode)
+	exe, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
-	return path
+	return exe
+}
+
+func fakeTailscaleOutputCLI(t *testing.T, payload string) string {
+	t.Helper()
+	t.Setenv("BYSPACE_TAILSCALE_FAKE_OUTPUT", payload)
+	return writeFakeCLI(t, "tailscale-output")
+}
+
+// runFakeTunnelCLI is the child-process side of the builtin tunnel provider tests.
+// It keeps the fixture cross-platform: the test binary itself stands in for the native CLI.
+func runFakeTunnelCLI() int {
+	mode := os.Getenv("BYSPACE_TUNNEL_CLI_HELPER")
+	args := os.Args[1:]
+	switch mode {
+	case "cloudflared-ready":
+		if len(args) > 0 && args[0] == "--version" {
+			fmt.Println("cloudflared version 2026.1.0")
+			return 0
+		}
+		fmt.Println("INF starting tunnel")
+		fmt.Println("INF |  https://demo-test.trycloudflare.com  |")
+		time.Sleep(30 * time.Second)
+	case "cloudflared-ipv6":
+		if len(args) > 0 && args[0] == "--version" {
+			fmt.Println("cloudflared version 2026.1.0")
+			return 0
+		}
+		_ = os.WriteFile(os.Getenv("ARGS_FILE"), []byte(strings.Join(args, "\n")+"\n"), 0o600)
+		fmt.Println("INF |  https://ipv6-test.trycloudflare.com  |")
+		time.Sleep(30 * time.Second)
+	case "cloudflared-exit":
+		if len(args) > 0 && args[0] == "--version" {
+			fmt.Println("cloudflared version 2026.1.0")
+			return 0
+		}
+		fmt.Println("INF starting tunnel")
+		return 1
+	case "cloudflared-hang":
+		if len(args) > 0 && args[0] == "--version" {
+			fmt.Println("cloudflared version 2026.1.0")
+			return 0
+		}
+		fmt.Println("INF starting tunnel")
+		time.Sleep(30 * time.Second)
+	case "tailscale-running":
+		if len(args) > 0 && args[0] == "status" {
+			fmt.Println("{\"BackendState\":\"Running\",\"Self\":{\"DNSName\":\"devbox.tailnet.ts.net.\",\"Capabilities\":[\"funnel\"]}}")
+			return 0
+		}
+		if len(args) > 1 && args[0] == "funnel" && args[1] == "status" {
+			fmt.Println("{\"TCP\":{},\"Web\":{},\"AllowFunnel\":{}}")
+			return 0
+		}
+		if len(args) > 0 && args[0] == "funnel" {
+			fmt.Println("Available on the internet")
+			time.Sleep(30 * time.Second)
+		}
+	case "tailscale-occupied":
+		if len(args) > 0 && args[0] == "status" {
+			fmt.Println("{\"BackendState\":\"Running\",\"Self\":{\"DNSName\":\"devbox.tailnet.ts.net.\",\"Capabilities\":[\"funnel\"]}}")
+			return 0
+		}
+		if len(args) > 1 && args[0] == "funnel" && args[1] == "status" {
+			fmt.Println("{\"TCP\":{\"443\":{}},\"Web\":{},\"AllowFunnel\":{}}")
+			return 0
+		}
+		if len(args) > 0 && args[0] == "funnel" {
+			_ = os.WriteFile(os.Getenv("ARGS_FILE"), []byte(strings.Join(args, "\n")+"\n"), 0o600)
+			fmt.Println("Available on the internet")
+			time.Sleep(30 * time.Second)
+		}
+	case "tailscale-output":
+		fmt.Println(os.Getenv("BYSPACE_TAILSCALE_FAKE_OUTPUT"))
+	}
+	return 0
 }
 
 func TestBuiltinCloudflaredProviderLifecycle(t *testing.T) {
-	binary := writeFakeCLI(t, `if [ "$1" = "--version" ]; then echo "cloudflared version 2026.1.0"; exit 0; fi
-echo "INF starting tunnel"
-echo "INF |  https://demo-test.trycloudflare.com  |"
-sleep 30`)
+	binary := writeFakeCLI(t, "cloudflared-ready")
 	t.Setenv("BYSPACE_CLOUDFLARED_PATH", binary)
 	provider := newCloudflaredTunnelProvider()
 	status := provider.Status(context.Background())
@@ -60,18 +134,7 @@ sleep 30`)
 }
 
 func TestBuiltinTailscaleFunnelProviderLifecycle(t *testing.T) {
-	binary := writeFakeCLI(t, `if [ "$1" = "status" ]; then
-  echo '{"BackendState":"Running","Self":{"DNSName":"devbox.tailnet.ts.net.","Capabilities":["funnel"]}}'
-  exit 0
-fi
-if [ "$1" = "funnel" ] && [ "$2" = "status" ]; then
-  echo '{"TCP":{},"Web":{},"AllowFunnel":{}}'
-  exit 0
-fi
-if [ "$1" = "funnel" ]; then
-  echo "Available on the internet"
-  sleep 30
-fi`)
+	binary := writeFakeCLI(t, "tailscale-running")
 	t.Setenv("BYSPACE_TAILSCALE_PATH", binary)
 	provider := newTailscaleFunnelProvider()
 	status := provider.Status(context.Background())
@@ -169,10 +232,7 @@ func TestWorkspaceScriptTunnelLifecycle(t *testing.T) {
 
 func TestBuiltinCloudflaredIPv6TargetAndContextCancellation(t *testing.T) {
 	argsFile := filepath.Join(t.TempDir(), "cloudflared-args.log")
-	binary := writeFakeCLI(t, `if [ "$1" = "--version" ]; then echo "cloudflared version 2026.1.0"; exit 0; fi
-printf '%s\n' "$@" > "$ARGS_FILE"
-echo "INF |  https://ipv6-test.trycloudflare.com  |"
-exec sleep 30`)
+	binary := writeFakeCLI(t, "cloudflared-ipv6")
 	t.Setenv("BYSPACE_CLOUDFLARED_PATH", binary)
 	t.Setenv("ARGS_FILE", argsFile)
 	provider := newCloudflaredTunnelProvider()
@@ -222,9 +282,7 @@ exec sleep 30`)
 }
 
 func TestBuiltinCloudflaredExitsBeforeReadyReportsClosedError(t *testing.T) {
-	binary := writeFakeCLI(t, `if [ "$1" = "--version" ]; then echo "cloudflared version 2026.1.0"; exit 0; fi
-echo "INF starting tunnel"
-exit 1`)
+	binary := writeFakeCLI(t, "cloudflared-exit")
 	t.Setenv("BYSPACE_CLOUDFLARED_PATH", binary)
 	provider := newCloudflaredTunnelProvider()
 	closed := make(chan string, 1)
@@ -257,7 +315,7 @@ func TestBuiltinTailscaleFunnelStatusUnavailableReasons(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			binary := writeFakeCLI(t, "echo '"+tc.payload+"'\n")
+			binary := fakeTailscaleOutputCLI(t, tc.payload)
 			t.Setenv("BYSPACE_TAILSCALE_PATH", binary)
 			provider := newTailscaleFunnelProvider()
 			status := provider.Status(context.Background())
@@ -320,19 +378,7 @@ func TestTailscaleFunnelPortAllocationReuseAndRelease(t *testing.T) {
 
 func TestBuiltinTailscaleFunnelOccupiedPortAndReleaseOnClose(t *testing.T) {
 	argsFile := filepath.Join(t.TempDir(), "tailscale-args.log")
-	binary := writeFakeCLI(t, `if [ "$1" = "status" ]; then
-  echo '{"BackendState":"Running","Self":{"DNSName":"devbox.tailnet.ts.net.","Capabilities":["funnel"]}}'
-  exit 0
-fi
-if [ "$1" = "funnel" ] && [ "$2" = "status" ]; then
-  echo '{"TCP":{"443":{}},"Web":{},"AllowFunnel":{}}'
-  exit 0
-fi
-if [ "$1" = "funnel" ]; then
-  printf '%s\n' "$@" > "$ARGS_FILE"
-  echo "Available on the internet"
-  exec sleep 30
-fi`)
+	binary := writeFakeCLI(t, "tailscale-occupied")
 	t.Setenv("BYSPACE_TAILSCALE_PATH", binary)
 	t.Setenv("ARGS_FILE", argsFile)
 	tailscalePortMu.Lock()
@@ -490,9 +536,7 @@ func TestWorkspaceScriptTunnelEventsPushScriptStatus(t *testing.T) {
 }
 
 func TestBuiltinCloudflaredCancelBeforeReadyStopsProcess(t *testing.T) {
-	binary := writeFakeCLI(t, `if [ "$1" = "--version" ]; then echo "cloudflared version 2026.1.0"; exit 0; fi
-echo "INF starting tunnel"
-exec sleep 30`)
+	binary := writeFakeCLI(t, "cloudflared-hang")
 	t.Setenv("BYSPACE_CLOUDFLARED_PATH", binary)
 	provider := newCloudflaredTunnelProvider()
 	ctx, cancel := context.WithCancel(context.Background())

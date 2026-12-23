@@ -1616,15 +1616,8 @@ func waitSessionResp(ctx context.Context, ws cliWS, wantType, wantStatus string)
 			if reason == "" {
 				reason = "connection refused"
 			}
-			switch reason {
-			case "password_required":
+			if reason == "password_required" {
 				reason = "Password required"
-			case "incorrect_password":
-				reason = "Incorrect password"
-			case "auth_required":
-				reason = "Authentication required"
-			case "invalid_credential":
-				reason = "Invalid credential"
 			}
 			return nil, fmt.Errorf("daemon rejected hello: %s", reason)
 		}

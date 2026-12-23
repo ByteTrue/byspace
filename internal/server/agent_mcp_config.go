@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"net/url"
 	"strings"
 
@@ -131,6 +132,9 @@ func (s *Server) agentLaunchMCPServers(rec store.AgentRecord, toolless bool) (ma
 	}
 	baseURL := s.agentMCPBaseURL()
 	inject := s.agentMCPInjectionEnabled() && !toolless && !rec.Internal && baseURL != ""
+	if inject && s.providerIsExternalOpenCodeServer(rec) {
+		inject = false
+	}
 	if !inject {
 		s.revokeAgentMCPTokenQuietly(rec.ID)
 		return user, nil
@@ -144,4 +148,23 @@ func (s *Server) agentLaunchMCPServers(rec store.AgentRecord, toolless bool) (ma
 		return nil, fmt.Errorf("issue agent MCP capability token: %w", err)
 	}
 	return withRuntimeAgentMCPServer(user, baseURL, token), nil
+}
+
+// An external OpenCode server owns its process configuration. The daemon cannot attach its
+// per-session byspace MCP server there without mutating shared server state, so automatic MCP
+// injection is skipped; explicit user MCP servers still follow the provider's ownership boundary.
+func (s *Server) providerIsExternalOpenCodeServer(rec store.AgentRecord) bool {
+	config := s.providerConfigFor(rec.Provider)
+	launch := providers.LaunchConfig{
+		Provider: rec.Provider, ProviderConfig: config, Cwd: rec.Cwd, HomeDir: s.homeDir,
+		Env: s.agentEnv(rec),
+	}
+	spec, command, _, err := providers.ProviderCommandForLaunch(launch)
+	if err != nil || spec.Protocol != "opencode-http" {
+		return false
+	}
+	if strings.HasPrefix(command, "http://") || strings.HasPrefix(command, "https://") {
+		return true
+	}
+	return strings.TrimSpace(envValue(launch.Env, "OPENCODE_SERVER_URL")) != ""
 }
