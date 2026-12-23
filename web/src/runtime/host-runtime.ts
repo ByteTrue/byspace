@@ -109,7 +109,7 @@ export type ActiveConnection =
   | { type: "directPipe"; endpoint: string; display: "pipe" }
   | { type: "remoteSsh"; endpoint: string; display: "ssh" }
   | { type: "routed"; endpoint: string; display: "routed" }
-  | { type: "relay"; endpoint: string; display: "relay" };
+  | { type: "relay"; endpoint: string; display: "relay"; label?: string };
 
 export type HostRuntimeAgentDirectoryStatus =
   | "idle"
@@ -262,6 +262,7 @@ function toActiveConnection(connection: HostConnection): ActiveConnection {
     type: "relay",
     endpoint: connection.relayEndpoint,
     display: "relay",
+    ...(connection.label ? { label: connection.label } : {}),
   };
 }
 
@@ -2735,6 +2736,7 @@ export class HostRuntimeStore {
     routeId?: string;
     minimumSecurityMode?: "protected";
     label?: string;
+    routeLabel?: string;
     password?: string;
   }): Promise<HostProfile> {
     const useTls = input.useTls ?? false;
@@ -2748,6 +2750,7 @@ export class HostRuntimeStore {
     }
     const explicitUseTls = input.useTls !== undefined;
     const password = input.password?.trim();
+    const routeLabel = input.routeLabel?.trim();
     return this.upsertHostConnection({
       serverId: input.serverId,
       label: input.label,
@@ -2760,6 +2763,7 @@ export class HostRuntimeStore {
         daemonPublicKeyB64,
         ...(input.routeId ? { routeId: input.routeId } : {}),
         ...(input.minimumSecurityMode ? { minimumSecurityMode: input.minimumSecurityMode } : {}),
+        ...(routeLabel ? { label: routeLabel } : {}),
       },
     });
   }
@@ -2783,7 +2787,9 @@ export class HostRuntimeStore {
       pinnedProtected && baseConnection.minimumSecurityMode !== "protected"
         ? { ...baseConnection, minimumSecurityMode: "protected" as const }
         : baseConnection;
-    const resolvedLabel = label?.trim() || offer.hostname?.trim() || undefined;
+    const resolvedHostLabel = savedHost
+      ? undefined
+      : label?.trim() || offer.hostname?.trim() || undefined;
     const profile = await this.upsertRelayConnection({
       serverId: offer.serverId,
       relayEndpoint: connection.relayEndpoint,
@@ -2793,7 +2799,8 @@ export class HostRuntimeStore {
       ...(connection.minimumSecurityMode
         ? { minimumSecurityMode: connection.minimumSecurityMode }
         : {}),
-      label: resolvedLabel,
+      ...(resolvedHostLabel ? { label: resolvedHostLabel } : {}),
+      ...(connection.label ? { routeLabel: connection.label } : {}),
       ...(password ? { password } : {}),
     });
     if (offer.invite && !password && profile.password) {

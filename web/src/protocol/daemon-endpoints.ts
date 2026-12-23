@@ -75,6 +75,15 @@ function readRelaySecurityFromParams(searchParams: URLSearchParams): "protected"
   return security;
 }
 
+function readRelayLabelFromParams(searchParams: URLSearchParams): string | undefined {
+  const values = searchParams.getAll("label");
+  if (values.length > 1) {
+    throw new Error("Relay connection URI has duplicate label parameters");
+  }
+  const label = values[0]?.trim();
+  return label ? label : undefined;
+}
+
 export function parseRelayConnectionUri(input: string): ParsedRelayConnectionUri {
   const trimmed = input.trim();
   const connectIndex = trimmed.indexOf("#connect=");
@@ -105,12 +114,14 @@ export function parseRelayConnectionUri(input: string): ParsedRelayConnectionUri
   const security = readRelaySecurityFromParams(url.searchParams);
   const routeId = readRelayRouteFromParams(url.searchParams);
   const invite = readSingleOptionalInvite(url.searchParams, "Relay connection URI");
+  const label = readRelayLabelFromParams(url.searchParams);
   const useTls = url.searchParams.get("ssl") === "true";
   const minimumSecurityMode = security ? { minimumSecurityMode: security } : {};
   const common = {
     serverId,
     daemonPublicKeyB64: key,
     ...minimumSecurityMode,
+    ...(label ? { label } : {}),
     ...(invite ? { invite } : {}),
   };
   return {
@@ -155,6 +166,7 @@ export function serializeRelayConnectionUri(parts: ParsedRelayConnectionUri): st
     url.searchParams.set("security", parts.offer.minimumSecurityMode);
   }
   if (parts.password) url.searchParams.set("password", parts.password);
+  if (parts.offer.label) url.searchParams.set("label", parts.offer.label);
   if (parts.offer.invite) url.searchParams.set("invite", parts.offer.invite);
   return url.toString();
 }
@@ -229,12 +241,14 @@ export function normalizeRelayEndpointHostPort(input: string, useTls?: boolean):
     throw new Error("Host is required");
   }
   try {
-    return normalizeHostPort(trimmed);
+    const { host, port, isIpv6 } = parseHostPort(trimmed);
+    const normalizedHost = host.toLowerCase();
+    return isIpv6 ? `[${normalizedHost}]:${port}` : `${normalizedHost}:${port}`;
   } catch {
     // No port: fall through and add the one the scheme implies.
   }
   const bracketed = trimmed.startsWith("[") && trimmed.endsWith("]");
-  const host = bracketed ? trimmed.slice(1, -1) : trimmed;
+  const host = (bracketed ? trimmed.slice(1, -1) : trimmed).toLowerCase();
   if (!host) {
     throw new Error("Host is required");
   }

@@ -29,7 +29,7 @@ import {
   MAX_NAME_LENGTH,
   openInviteForm,
   type InviteAudience,
-  type InviteConnection,
+  type InviteConnectionChoice,
   type InviteExpiry,
   type InviteFormModel,
   type InviteFormState,
@@ -164,7 +164,11 @@ function useInviteEndpoints(serverId: string) {
             passwordConfigured,
           }
         : null,
-      relayPairingUrl: offers[0]?.url ?? null,
+      relayEndpoints: offers.map((candidate) => ({
+        endpointId: candidate.endpointId,
+        label: candidate.label,
+        pairingUrl: candidate.url,
+      })),
       canEnableRelay: canConfigureRelay && offer !== undefined && offers.length === 0,
       directEndpoints: directEndpointsOf(status, tailscaleAddress),
       tailscaleEndpoint: tailscaleAddress ? { hostPort: tailscaleAddress, useTls: false } : null,
@@ -482,33 +486,40 @@ function NameAndRoleFields({ model, state }: { model: InviteFormModel; state: In
   );
 }
 
-function connectionLabel(connection: InviteConnection, t: TFunction): string {
-  if (connection === "relay") return t("devices.transport.relay");
-  if (connection === "direct") return t("devices.invite.direct");
+function connectionLabel(choice: InviteConnectionChoice, t: TFunction): string {
+  if (choice.kind === "relay") return choice.label?.trim() || t("devices.transport.relay");
+  if (choice.kind === "direct") return t("devices.invite.direct");
   return TAILSCALE_LABEL;
 }
 
+function connectionChoiceTestID(choice: InviteConnectionChoice): string {
+  if (choice.kind === "relay" && choice.id.startsWith("relay:")) {
+    return `relay-${choice.id.slice("relay:".length)}`;
+  }
+  return choice.kind;
+}
+
 function ConnectionChoice({
-  connection,
+  choice,
   selected,
   disabled,
   onSelect,
 }: {
-  connection: InviteConnection;
+  choice: InviteConnectionChoice;
   selected: boolean;
   disabled: boolean;
-  onSelect: (connection: InviteConnection) => void;
+  onSelect: (connectionId: string) => void;
 }) {
   const { t } = useTranslation();
-  const handleSelect = useCallback(() => onSelect(connection), [connection, onSelect]);
+  const handleSelect = useCallback(() => onSelect(choice.id), [choice.id, onSelect]);
   return (
     <ChoiceButton
       selected={selected}
       disabled={disabled}
-      testID={`pair-or-invite-connection-${connection}`}
+      testID={`pair-or-invite-connection-${connectionChoiceTestID(choice)}`}
       onClick={handleSelect}
     >
-      {connectionLabel(connection, t)}
+      {connectionLabel(choice, t)}
     </ChoiceButton>
   );
 }
@@ -542,12 +553,12 @@ function ConnectionField({ model, state }: { model: InviteFormModel; state: Invi
           </AlertDescription>
         </Alert>
       ) : null}
-      <div className="flex gap-2" data-testid="pair-or-invite-connection">
-        {state.connections.map((connection) => (
+      <div className="flex flex-wrap gap-2" data-testid="pair-or-invite-connection">
+        {state.connections.map((choice) => (
           <ConnectionChoice
-            key={connection}
-            connection={connection}
-            selected={state.connection === connection}
+            key={choice.id}
+            choice={choice}
+            selected={state.connection === choice.id}
             disabled={state.step === "creating"}
             onSelect={model.setConnection}
           />

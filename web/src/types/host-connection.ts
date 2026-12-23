@@ -1,7 +1,6 @@
 import {
   normalizeHostPort,
   normalizeLoopbackToLocalhost,
-  normalizeRelayEndpointHostPort,
   parseHostPort,
 } from "@/protocol/daemon-endpoints";
 import {
@@ -15,6 +14,7 @@ import {
   normalizeStoredHostAppearance,
 } from "@/hosts/appearance";
 import { RELAY_ROUTE_ID_PATTERN, type ConnectionOffer } from "@/protocol/connection-offer";
+import { normalizeRelayEndpointAddress } from "@/protocol/relay-endpoints";
 import { z } from "zod";
 
 export { DirectTcpHostConnectionSchema };
@@ -48,6 +48,7 @@ export interface RelayHostConnection {
   daemonPublicKeyB64: string;
   routeId?: string;
   minimumSecurityMode?: "protected";
+  label?: string;
 }
 
 export interface RoutedHostConnection {
@@ -144,7 +145,8 @@ function relayConnectionsEqual(left: RelayHostConnection, right: HostConnection)
     left.useTls === right.useTls &&
     left.daemonPublicKeyB64 === right.daemonPublicKeyB64 &&
     left.routeId === right.routeId &&
-    left.minimumSecurityMode === right.minimumSecurityMode
+    left.minimumSecurityMode === right.minimumSecurityMode &&
+    left.label === right.label
   );
 }
 
@@ -182,6 +184,15 @@ function hostLifecycleEquals(left: HostLifecycle, right: HostLifecycle): boolean
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
+function sameConnectionSlot(existing: HostConnection, incoming: HostConnection): boolean {
+  if (existing.id === incoming.id) return true;
+  return (
+    existing.type === "relay" &&
+    incoming.type === "relay" &&
+    existing.relayEndpoint === incoming.relayEndpoint
+  );
+}
+
 function upsertHostConnectionById(
   connections: HostConnection[],
   connection: HostConnection,
@@ -189,7 +200,7 @@ function upsertHostConnectionById(
   const next: HostConnection[] = [];
   let replaced = false;
   for (const existing of connections) {
-    if (existing.id !== connection.id) {
+    if (!sameConnectionSlot(existing, connection)) {
       next.push(existing);
       continue;
     }
@@ -523,6 +534,7 @@ const StoredHostConnectionSchema = z.discriminatedUnion("type", [
     daemonPublicKeyB64: z.string(),
     routeId: z.string().regex(RELAY_ROUTE_ID_PATTERN).optional(),
     minimumSecurityMode: z.literal("protected").optional(),
+    label: z.string().optional(),
   }),
   z.strictObject({
     id: z.string(),
@@ -595,13 +607,14 @@ function normalizeStoredRelayConnection(
   connection: Extract<StoredHostConnection, { type: "relay" }>,
 ): RelayHostConnection | null {
   try {
-    const relayEndpoint = normalizeRelayEndpointHostPort(
+    const relayEndpoint = normalizeRelayEndpointAddress(
       connection.relayEndpoint,
-      connection.useTls,
-    );
+      connection.useTls ?? false,
+    ).address;
     const daemonPublicKeyB64 = connection.daemonPublicKeyB64.trim();
     if (!daemonPublicKeyB64) return null;
     const useTls = connection.useTls;
+    const label = connection.label?.trim();
     return {
       id: useTls === true ? `relay:wss:${relayEndpoint}` : `relay:${relayEndpoint}`,
       type: "relay",
@@ -612,6 +625,7 @@ function normalizeStoredRelayConnection(
       ...(connection.minimumSecurityMode
         ? { minimumSecurityMode: connection.minimumSecurityMode }
         : {}),
+      ...(label ? { label } : {}),
     };
   } catch {
     return null;
@@ -663,6 +677,19 @@ export function registryHasConnection(hosts: HostProfile[], connection: HostConn
   return hosts.some((host) => hostHasConnection(host, connection));
 }
 
+function relayConnectionUri(connection: RelayHostConnection, serverId: string): string | null {
+  if (!serverId || !connection.daemonPublicKeyB64) return null;
+  const params = new URLSearchParams();
+  params.set("key", connection.daemonPublicKeyB64);
+  if (connection.routeId) params.set("route", connection.routeId);
+  if (connection.useTls) params.set("ssl", "true");
+  if (connection.minimumSecurityMode) {
+    params.set("security", connection.minimumSecurityMode);
+  }
+  if (connection.label) params.set("label", connection.label);
+  return `relay://${connection.relayEndpoint}/${encodeURIComponent(serverId)}?${params.toString()}`;
+}
+
 export function hostConnectionUri(connection: HostConnection, serverId: string): string | null {
   switch (connection.type) {
     case "directTcp":
@@ -685,17 +712,8 @@ export function hostConnectionUri(connection: HostConnection, serverId: string):
         hostname.includes(":") ? `[${hostname}]` : hostname
       }${sshPort}${daemonPort}`;
     }
-    case "relay": {
-      if (!serverId || !connection.daemonPublicKeyB64) return null;
-      const params = new URLSearchParams();
-      params.set("key", connection.daemonPublicKeyB64);
-      if (connection.routeId) params.set("route", connection.routeId);
-      if (connection.useTls) params.set("ssl", "true");
-      if (connection.minimumSecurityMode) {
-        params.set("security", connection.minimumSecurityMode);
-      }
-      return `relay://${connection.relayEndpoint}/${encodeURIComponent(serverId)}?${params.toString()}`;
-    }
+    case "relay":
+      return relayConnectionUri(connection, serverId);
     case "routed":
       return null;
   }
@@ -710,8 +728,12 @@ function relayEndpointDefaultsToTls(endpoint: string): boolean {
 }
 
 export function relayConnectionFromOffer(offer: ConnectionOffer): RelayHostConnection {
-  const useTls = offer.relay.useTls ?? relayEndpointDefaultsToTls(offer.relay.endpoint);
-  const relayEndpoint = normalizeRelayEndpointHostPort(offer.relay.endpoint, useTls);
+  const inferredTls = offer.relay.useTls ?? relayEndpointDefaultsToTls(offer.relay.endpoint);
+  const normalized = normalizeRelayEndpointAddress(offer.relay.endpoint, inferredTls);
+  const useTls =
+    offer.relay.useTls ?? (offer.relay.endpoint.includes("://") ? normalized.useTls : inferredTls);
+  const relayEndpoint = normalized.address;
+  const label = offer.label?.trim();
   return {
     id: useTls ? `relay:wss:${relayEndpoint}` : `relay:${relayEndpoint}`,
     type: "relay",
@@ -720,6 +742,7 @@ export function relayConnectionFromOffer(offer: ConnectionOffer): RelayHostConne
     daemonPublicKeyB64: offer.daemonPublicKeyB64.trim(),
     ...(offer.v === 3 ? { routeId: offer.relay.routeId } : {}),
     ...(offer.minimumSecurityMode ? { minimumSecurityMode: offer.minimumSecurityMode } : {}),
+    ...(label ? { label } : {}),
   };
 }
 

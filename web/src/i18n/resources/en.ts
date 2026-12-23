@@ -2057,8 +2057,6 @@ export const en = {
       title: "Connect to this host?",
       description:
         "This host will be able to run code in this app and reach your other connected hosts. Only connect if you recognize it.",
-      descriptionChanged:
-        "This link changes how you connect to this host. The host will be able to run code in this app and reach your other connected hosts. Only connect if you recognize it.",
       hostLabel: "Host",
       fingerprintLabel: "Key fingerprint",
       relayLabel: "Relay",
@@ -3081,6 +3079,14 @@ export const en = {
         unsupported: "Unsupported",
         remoteSshUnsupported:
           "Remote SSH is not supported in the web app. Remove this connection and add the host another way.",
+        addRelayRouteError: "Unable to add route: {{message}}",
+        relayEndpoints: {
+          title: "Relay endpoints on this host",
+          info: "Add a relay endpoint configured on this host as a route for this device.",
+          addRoute: "Add route",
+          adding: "Adding...",
+          added: "Added",
+        },
       },
       relay: {
         endpoints: {

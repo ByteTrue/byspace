@@ -4358,6 +4358,89 @@ describe("HostRuntimeStore", () => {
     store.syncHosts([]);
   });
 
+  it("merges a second relay pairing offer into the same host and deduplicates a repeated endpoint", async () => {
+    const store = new HostRuntimeStore({
+      deps: makeDeps({}, []),
+      storage: createMemoryHostRuntimeStorage(),
+    });
+
+    await store.upsertConnectionFromOffer(
+      {
+        ...makeOffer(),
+        serverId: "srv_merge",
+        daemonPublicKeyB64: "pk_same",
+        relay: { endpoint: "relay-a.example.com:443", useTls: true },
+        hostname: "mbp.local",
+        label: "Home VPS",
+      } as ConnectionOffer,
+      undefined,
+      "shared-secret",
+    );
+    await store.renameHost("srv_merge", "Laptop");
+    await store.setHostColor("srv_merge", "teal");
+
+    await store.upsertConnectionFromOffer({
+      ...makeOffer(),
+      serverId: "srv_merge",
+      daemonPublicKeyB64: "pk_same",
+      relay: { endpoint: "RELAY-B.example.com", useTls: true },
+      hostname: "other-host",
+      label: "Work",
+    } as ConnectionOffer);
+
+    let host = store.getHosts().find((entry) => entry.serverId === "srv_merge");
+    expect(store.getHosts()).toHaveLength(1);
+    expect(host?.label).toBe("Laptop");
+    expect(host?.appearance.color).toBe("teal");
+    expect(host?.password).toBe("shared-secret");
+    expect(host?.connections).toHaveLength(2);
+    expect(host?.connections[0]).toMatchObject({
+      relayEndpoint: "relay-a.example.com:443",
+      useTls: true,
+      daemonPublicKeyB64: "pk_same",
+      label: "Home VPS",
+    });
+    expect(host?.connections[1]).toMatchObject({
+      relayEndpoint: "relay-b.example.com:443",
+      useTls: true,
+      daemonPublicKeyB64: "pk_same",
+      label: "Work",
+    });
+
+    await store.upsertConnectionFromOffer({
+      ...makeOffer(),
+      serverId: "srv_merge",
+      daemonPublicKeyB64: "pk_same",
+      relay: { endpoint: "wss://RELAY-B.example.com", useTls: true },
+      label: "Work renamed",
+    } as ConnectionOffer);
+
+    host = store.getHosts().find((entry) => entry.serverId === "srv_merge");
+    expect(host?.connections).toHaveLength(2);
+    expect(host?.connections[1]).toMatchObject({
+      relayEndpoint: "relay-b.example.com:443",
+      useTls: true,
+      label: "Work renamed",
+    });
+
+    const decision = store.confirmLink({
+      ...makeOffer(),
+      serverId: "srv_merge",
+      daemonPublicKeyB64: "pk_different",
+      relay: { endpoint: "relay-b.example.com:443", useTls: true },
+    } as ConnectionOffer);
+    await vi.waitFor(() => expect(store.getPendingHostConfirmation()).not.toBeNull());
+    const pending = store.getPendingHostConfirmation();
+    expect(pending).toMatchObject({ kind: "keyChanged", savedLabel: "Laptop" });
+    store.answerHostConfirmation({ requestId: pending!.id, approved: false });
+    await expect(decision).resolves.toBe(false);
+    expect(store.getHosts().find((entry) => entry.serverId === "srv_merge")?.connections).toEqual(
+      host?.connections,
+    );
+
+    store.syncHosts([]);
+  });
+
   it("preserves the existing host label when re-pairing an existing relay host", async () => {
     const store = new HostRuntimeStore({
       deps: {

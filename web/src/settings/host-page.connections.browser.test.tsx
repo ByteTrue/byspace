@@ -1,23 +1,33 @@
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nextProvider } from "react-i18next";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { i18n } from "@/i18n/i18next";
 import type { HostProfile } from "@/types/host-connection";
+import type { DaemonPairingOffer } from "@/protocol/messages";
 
 const mocks = vi.hoisted(() => ({
   host: null as HostProfile | null,
   snapshot: null as unknown,
   removeConnection: vi.fn(async () => {}),
   reorderConnections: vi.fn(async () => {}),
+  upsertConnectionFromOfferUrl: vi.fn(async () => mocks.host),
+  connection: {
+    getDaemonPairingOffer: vi.fn<() => Promise<{ offers: DaemonPairingOffer[] }>>(async () => ({
+      offers: [],
+    })),
+  },
 }));
 
 vi.mock("@/runtime/host-runtime", () => ({
   useHostRuntimeSnapshot: () => mocks.snapshot,
+  useHostRuntimeConnection: () => mocks.connection,
   useHostMutations: () => ({
     removeConnection: mocks.removeConnection,
     reorderConnections: mocks.reorderConnections,
+    upsertConnectionFromOfferUrl: mocks.upsertConnectionFromOfferUrl,
   }),
   getHostRuntimeStore: () => ({ runProbeCycleNow: vi.fn(async () => {}) }),
 }));
@@ -70,12 +80,28 @@ function makeHost(): HostProfile {
 
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
+let queryClient: QueryClient | undefined;
 
 function mount(element: React.ReactElement): void {
   container = document.createElement("div");
   document.body.append(container);
+  queryClient = new QueryClient();
   root = createRoot(container);
-  flushSync(() => root!.render(<I18nextProvider i18n={i18n}>{element}</I18nextProvider>));
+  flushSync(() =>
+    root!.render(
+      <QueryClientProvider client={queryClient!}>
+        <I18nextProvider i18n={i18n}>{element}</I18nextProvider>
+      </QueryClientProvider>,
+    ),
+  );
+}
+
+function offerFor(input: { endpointId: string; label: string; address: string; useTls: boolean }) {
+  return {
+    ...input,
+    url: `https://app.example/#offer=${input.endpointId}`,
+    qr: null,
+  };
 }
 
 beforeEach(async () => {
@@ -83,12 +109,17 @@ beforeEach(async () => {
   mocks.host = makeHost();
   mocks.snapshot = {
     serverId: "srv_local",
+    connectionStatus: "online",
     activeConnectionId: "direct:localhost:6777",
     probeByConnectionId: new Map(),
     helloRejection: null,
   };
   mocks.removeConnection.mockClear();
   mocks.reorderConnections.mockClear();
+  mocks.upsertConnectionFromOfferUrl.mockReset();
+  mocks.upsertConnectionFromOfferUrl.mockImplementation(async () => mocks.host);
+  mocks.connection.getDaemonPairingOffer.mockReset();
+  mocks.connection.getDaemonPairingOffer.mockResolvedValue({ offers: [] });
 });
 
 afterEach(() => {
@@ -98,6 +129,8 @@ afterEach(() => {
   }
   container?.remove();
   container = undefined;
+  queryClient?.clear();
+  queryClient = undefined;
   document.body.replaceChildren();
 });
 
@@ -152,4 +185,100 @@ it("shows saved Remote SSH as unsupported and removes it", async () => {
   await expect.element(confirm).toBeVisible();
   await confirm.click();
   expect(mocks.removeConnection).toHaveBeenCalledWith("srv_local", "ssh:me%40box::");
+});
+
+it("shows relay route labels and falls back to the endpoint when the label is absent", async () => {
+  mocks.host = {
+    ...makeHost(),
+    connections: [
+      {
+        id: "relay:wss:relay-a.example.com:443",
+        type: "relay",
+        relayEndpoint: "relay-a.example.com:443",
+        useTls: true,
+        daemonPublicKeyB64: "pk",
+        label: "Home VPS",
+      },
+      {
+        id: "relay:relay-b.example.com:8080",
+        type: "relay",
+        relayEndpoint: "relay-b.example.com:8080",
+        daemonPublicKeyB64: "pk",
+      },
+    ],
+    preferredConnectionId: "relay:wss:relay-a.example.com:443",
+  };
+  mount(<ConnectionsSection host={mocks.host} />);
+
+  await expect
+    .element(page.getByTestId("host-connection-relay:wss:relay-a.example.com:443"))
+    .toHaveTextContent("Relay (Home VPS)");
+  await expect
+    .element(page.getByTestId("host-connection-relay:relay-b.example.com:8080"))
+    .toHaveTextContent("Relay (relay-b.example.com:8080)");
+});
+
+it("lists daemon relay endpoints and adds one route only when the user asks", async () => {
+  mocks.connection.getDaemonPairingOffer.mockResolvedValue({
+    offers: [
+      offerFor({
+        endpointId: "relay_home",
+        label: "Home VPS",
+        address: "relay-home.example.com:443",
+        useTls: true,
+      }),
+      offerFor({
+        endpointId: "relay_work",
+        label: "Work",
+        address: "relay-work.example.com:8080",
+        useTls: false,
+      }),
+    ],
+  });
+  mount(<ConnectionsSection host={mocks.host!} />);
+
+  await expect
+    .element(page.getByTestId("host-relay-endpoint-relay_home"))
+    .toHaveTextContent("Home VPS");
+  await expect
+    .element(page.getByTestId("host-relay-endpoint-relay_work"))
+    .toHaveTextContent("Work");
+  expect(mocks.upsertConnectionFromOfferUrl).not.toHaveBeenCalled();
+
+  await page.getByTestId("host-relay-endpoint-add-relay_work").click();
+  await vi.waitFor(() => {
+    expect(mocks.upsertConnectionFromOfferUrl).toHaveBeenCalledWith(
+      "https://app.example/#offer=relay_work",
+    );
+  });
+  await expect
+    .element(page.getByTestId("host-relay-endpoint-add-relay_work"))
+    .toHaveTextContent("Added");
+});
+
+it("keeps an added route failure visible and allows retrying", async () => {
+  mocks.connection.getDaemonPairingOffer.mockResolvedValue({
+    offers: [
+      offerFor({
+        endpointId: "relay_home",
+        label: "Home VPS",
+        address: "relay-home.example.com:443",
+        useTls: true,
+      }),
+    ],
+  });
+  mocks.upsertConnectionFromOfferUrl.mockRejectedValueOnce(new Error("route save failed"));
+  mount(<ConnectionsSection host={mocks.host!} />);
+
+  await page.getByTestId("host-relay-endpoint-add-relay_home").click();
+  await expect
+    .element(page.getByTestId("host-relay-endpoint-add-error"))
+    .toHaveTextContent("route save failed");
+  await expect.element(page.getByTestId("host-relay-endpoint-add-relay_home")).toBeEnabled();
+
+  await page.getByTestId("host-relay-endpoint-add-relay_home").click();
+  await vi.waitFor(() => {
+    expect(mocks.upsertConnectionFromOfferUrl).toHaveBeenCalledTimes(2);
+  });
+  await expect.element(page.getByTestId("host-relay-endpoint-add-error")).not.toBeInTheDocument();
 });

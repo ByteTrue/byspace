@@ -2019,8 +2019,6 @@ export const zhCN: TranslationResources = {
     hostConfirmation: {
       title: "连接到此主机？",
       description: "此主机将能在此应用中运行代码，并访问你其他已连接的主机。仅在你认识它时才连接。",
-      descriptionChanged:
-        "此链接会改变你连接此主机的方式。该主机将能在此应用中运行代码，并访问你其他已连接的主机。仅在你认识它时才连接。",
       hostLabel: "主机",
       fingerprintLabel: "密钥指纹",
       relayLabel: "中继",
@@ -3024,6 +3022,14 @@ export const zhCN: TranslationResources = {
         standby: "备用",
         unsupported: "不支持",
         remoteSshUnsupported: "Web 应用不支持远程 SSH。请移除此连接并使用其他方式添加 Host。",
+        addRelayRouteError: "无法添加路由：{{message}}",
+        relayEndpoints: {
+          title: "此主机上的中继端点",
+          info: "将此主机上配置的中继端点添加为此设备的路由。",
+          addRoute: "添加路由",
+          adding: "正在添加...",
+          added: "已添加",
+        },
       },
       relay: {
         endpoints: {

@@ -189,6 +189,19 @@ describe("Direct connection input", () => {
     expect(state.type === "uri" && state.passwordPrompt).toBeNull();
   });
 
+  test("parseDirectConnectionInput keeps the relay endpoint label from a pairing URI", () => {
+    expect(
+      parseDirectConnectionInput(
+        "relay://relay.example.com:443/srv_test?key=abc&ssl=true&label=Home%20VPS",
+      ),
+    ).toMatchObject({
+      kind: "relay",
+      serverId: "srv_test",
+      relayEndpoint: "relay.example.com:443",
+      label: "Home VPS",
+    });
+  });
+
   test("parseDirectConnectionInput parses raw connection URIs", () => {
     expect(parseDirectConnectionInput("tcp://192.168.1.40:6777?ssl=true&password=alpha")).toEqual({
       kind: "tcp",

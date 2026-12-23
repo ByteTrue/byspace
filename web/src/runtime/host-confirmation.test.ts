@@ -55,6 +55,15 @@ describe("HostConfirmations", () => {
     expect(confirmations.getPending()).toBeNull();
   });
 
+  test("does not ask when another relay link adds a second route to the same host key", async () => {
+    const confirmations = new HostConfirmations();
+    const second = offer({
+      relay: { endpoint: "relay-two.example:443", useTls: true },
+    });
+    await expect(confirmations.confirmLink(second, [host()])).resolves.toBe(true);
+    expect(confirmations.getPending()).toBeNull();
+  });
+
   test("warns when a link changes a saved host's daemon key", () => {
     const confirmations = new HostConfirmations();
     const decision = confirmations.confirmLink(

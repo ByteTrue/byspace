@@ -73,6 +73,7 @@ function relayOfferFromResolved(
     serverId: resolved.serverId,
     daemonPublicKeyB64: resolved.daemonPublicKeyB64,
     ...(resolved.minimumSecurityMode ? { minimumSecurityMode: resolved.minimumSecurityMode } : {}),
+    ...(resolved.label ? { label: resolved.label } : {}),
     ...(invite ? { invite } : {}),
   };
   if (resolved.routeId) {
@@ -385,6 +386,7 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
           ...(resolved.minimumSecurityMode
             ? { minimumSecurityMode: resolved.minimumSecurityMode }
             : {}),
+          ...(resolved.label ? { routeLabel: resolved.label } : {}),
           ...(resolved.password ? { password: resolved.password } : {}),
         });
         onSaved?.({ profile, serverId: resolved.serverId, hostname: profile.label, isNewHost });
