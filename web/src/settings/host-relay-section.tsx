@@ -7,38 +7,92 @@ import { useHostRuntimeConnection, useHostRuntimeSnapshot } from "@/runtime/host
 import { useSessionStore } from "@/stores/session-store";
 import { canManageAccess, canManageDaemon } from "@/devices/access-model";
 import { useDaemonPairingOffers } from "@/hosts/use-daemon-pairing-offers";
+import { relayEndpointAddressKey } from "@/hosts/relay-endpoints";
 import { DaemonConfigGate } from "@/settings/daemon-config-gate";
-import type { DaemonPairingOffer, RelayEndpoint, RelayEndpointState } from "@/protocol/messages";
+import { SettingsSection } from "@/components/settings/headings/settings-section";
+import type { DaemonPairingOffer, RelayEndpointState } from "@/protocol/messages";
 import { RelayEndpointsSection } from "@/settings/relay-endpoints-section";
-import { RelayPairingSection } from "@/settings/relay-pairing-section";
+import { RelayPairingSection, type RelayPairingLoadState } from "@/settings/relay-pairing-section";
 import { RelayWebBaseUrlSection } from "@/settings/relay-web-base-url-section";
 
-const NO_ENDPOINTS: readonly RelayEndpoint[] = [];
 const NO_OFFERS: readonly DaemonPairingOffer[] = [];
 
 export function HostRelayPage({ serverId }: { serverId: string }) {
   return (
     <div className="flex flex-col">
-      <DaemonConfigGate serverId={serverId}>
-        <HostRelaySettings serverId={serverId} />
-      </DaemonConfigGate>
+      <HostRelaySettings serverId={serverId} />
     </div>
   );
 }
 
-function endpointAddressKey(value: string): string {
-  return value.trim().toLowerCase();
+interface RelayConfigSectionsProps {
+  serverId: string;
+  statusById: ReadonlyMap<string, RelayEndpointState>;
+  canManage: boolean;
+  activeRelayEndpoint: string | null;
+  onChanged: () => Promise<void>;
+}
+
+function RelayConfigSections({
+  serverId,
+  statusById,
+  canManage,
+  activeRelayEndpoint,
+  onChanged,
+}: RelayConfigSectionsProps) {
+  const { config, patchConfig } = useDaemonConfig(serverId);
+  if (!config) return null;
+  return (
+    <>
+      <RelayEndpointsSection
+        serverId={serverId}
+        endpoints={config.relayEndpoints}
+        statusById={statusById}
+        canManage={canManage}
+        activeRelayEndpoint={activeRelayEndpoint}
+        onChanged={onChanged}
+      />
+      <RelayWebBaseUrlSection
+        key={serverId}
+        canManage={canManage}
+        configBaseUrl={config.app?.baseUrl ?? ""}
+        patchConfig={patchConfig}
+        onSaved={onChanged}
+      />
+    </>
+  );
+}
+
+function RelayConfigPermissionNotice({ canManage }: { canManage: boolean }) {
+  const { t } = useTranslation();
+  const messageKey = canManage
+    ? "settings.host.relay.permission.read"
+    : "settings.host.relay.permission.manage";
+  return (
+    <SettingsSection
+      title={t("settings.host.relay.endpoints.sectionTitle")}
+      testID="host-relay-endpoints-section"
+    >
+      <span
+        className="text-sm leading-[normal] text-muted-foreground"
+        data-testid="host-relay-manage-permission"
+      >
+        {t(messageKey)}
+      </span>
+    </SettingsSection>
+  );
 }
 
 function HostRelaySettings({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
-  const { config, patchConfig } = useDaemonConfig(serverId);
   const connection = useHostRuntimeConnection(serverId);
   const snapshot = useHostRuntimeSnapshot(serverId);
   const serverInfo = useSessionStore((state) => state.sessions[serverId]?.serverInfo ?? null);
   const isOnline = snapshot?.connectionStatus === "online";
-  const canManage = canManageDaemon(serverInfo?.permissions);
-  const canViewPairing = canManageAccess(serverInfo?.permissions);
+  const permissions = serverInfo?.permissions;
+  const canManage = canManageDaemon(permissions);
+  const canViewPairing = canManageAccess(permissions);
+  const canReadConfig = permissions === undefined || permissions.includes("daemon.read");
 
   const statusQuery = useFetchQuery({
     queryKey: daemonRelayStatusQueryKey(serverId),
@@ -46,7 +100,7 @@ function HostRelaySettings({ serverId }: { serverId: string }) {
       if (!connection) throw new Error(t("workspace.terminal.hostDisconnected"));
       return connection.getDaemonStatus({ includeProviders: false });
     },
-    enabled: Boolean(connection && isOnline),
+    enabled: Boolean(connection && isOnline && canReadConfig),
     dataShape: "value",
     staleTimeMs: 0,
     retry: 1,
@@ -60,7 +114,6 @@ function HostRelaySettings({ serverId }: { serverId: string }) {
     retry: 1,
   });
 
-  const endpoints = config?.relayEndpoints ?? NO_ENDPOINTS;
   const statusById = useMemo(() => {
     const map = new Map<string, RelayEndpointState>();
     for (const state of statusQuery.data?.relayEndpoints ?? []) {
@@ -72,7 +125,7 @@ function HostRelaySettings({ serverId }: { serverId: string }) {
   const activeRelayEndpoint = useMemo(() => {
     const active = snapshot?.activeConnection;
     if (!active || active.type !== "relay") return null;
-    return endpointAddressKey(active.endpoint);
+    return relayEndpointAddressKey({ address: active.endpoint, useTls: active.useTls });
   }, [snapshot?.activeConnection]);
 
   const refetchAfterPatch = useCallback(async () => {
@@ -84,29 +137,33 @@ function HostRelaySettings({ serverId }: { serverId: string }) {
     void pairingQuery.refetch();
   }, [pairingQuery]);
 
-  if (!config) return null;
+  let pairingLoadState: RelayPairingLoadState;
+  if (pairingQuery.isError) {
+    pairingLoadState = { status: "error", message: pairingQuery.error.message };
+  } else if (pairingQuery.isPending) {
+    pairingLoadState = { status: "loading" };
+  } else {
+    pairingLoadState = { status: "loaded", offers: pairingQuery.data?.offers ?? NO_OFFERS };
+  }
 
   return (
     <div className="flex flex-col" data-testid="host-relay-settings">
-      <RelayEndpointsSection
-        serverId={serverId}
-        endpoints={endpoints}
-        statusById={statusById}
-        canManage={canManage}
-        activeRelayEndpoint={activeRelayEndpoint}
-        onChanged={refetchAfterPatch}
-      />
-      <RelayWebBaseUrlSection
-        canManage={canManage}
-        configBaseUrl={config.app?.baseUrl ?? ""}
-        patchConfig={patchConfig}
-        onSaved={refetchAfterPatch}
-      />
+      {canReadConfig ? (
+        <DaemonConfigGate serverId={serverId}>
+          <RelayConfigSections
+            serverId={serverId}
+            statusById={statusById}
+            canManage={canManage}
+            activeRelayEndpoint={activeRelayEndpoint}
+            onChanged={refetchAfterPatch}
+          />
+        </DaemonConfigGate>
+      ) : (
+        <RelayConfigPermissionNotice canManage={canManage} />
+      )}
       <RelayPairingSection
         canViewPairing={canViewPairing}
-        isPending={pairingQuery.isPending}
-        error={pairingQuery.error}
-        offers={pairingQuery.data?.offers ?? NO_OFFERS}
+        loadState={pairingLoadState}
         onRetry={handleRetryPairing}
       />
     </div>

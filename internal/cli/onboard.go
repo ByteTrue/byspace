@@ -43,6 +43,17 @@ func parseRelayEndpoint(raw string) (relayEndpoint, error) {
 	return relayEndpoint{endpoint: endpoint, useTLS: useTLS}, nil
 }
 
+// officialRelayID returns the official endpoint's stable id unless a customized entry already
+// holds it; in that case the hosted entry gets a fresh id instead of colliding or overwriting it.
+func officialRelayID(existing []store.RelayEndpoint) string {
+	for _, endpoint := range existing {
+		if endpoint.ID == store.OfficialRelayEndpointID {
+			return store.NewRelayEndpointID()
+		}
+	}
+	return store.OfficialRelayEndpointID
+}
+
 func relayLabelForEndpoint(endpoint string) string {
 	host, _, err := net.SplitHostPort(endpoint)
 	if err != nil || strings.TrimSpace(host) == "" {
@@ -131,7 +142,7 @@ func runOnboard(args []string, stdout io.Writer) error {
 				Enabled: true,
 			}
 			if endpoint.Address == store.DefaultRelayAddress {
-				endpoint.ID = store.OfficialRelayEndpointID
+				endpoint.ID = officialRelayID(endpoints)
 				endpoint.Label = store.OfficialRelayLabel
 			}
 			endpoints = append(endpoints, endpoint)
@@ -145,7 +156,7 @@ func runOnboard(args []string, stdout io.Writer) error {
 	} else if *relayOn {
 		enabledOfficial := false
 		for i := range endpoints {
-			if endpoints[i].ID == store.OfficialRelayEndpointID || endpoints[i].Address == store.DefaultRelayAddress {
+			if endpoints[i].Address == store.DefaultRelayAddress {
 				endpoints[i].Enabled = true
 				enabledOfficial = true
 				break
@@ -153,6 +164,7 @@ func runOnboard(args []string, stdout io.Writer) error {
 		}
 		if !enabledOfficial {
 			official := store.OfficialRelayEndpoint()
+			official.ID = officialRelayID(endpoints)
 			official.Enabled = true
 			endpoints = append(endpoints, official)
 		}

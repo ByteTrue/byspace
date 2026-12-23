@@ -11,6 +11,11 @@ export interface NormalizedRelayAddress {
   useTls: boolean;
 }
 
+export interface RelayEndpointAddressIdentity {
+  address: string;
+  useTls: boolean;
+}
+
 export interface RelayHostPortParts {
   host: string;
   port: string;
@@ -104,6 +109,20 @@ export function normalizeRelayEndpointAddress(
   };
 }
 
+/**
+ * Stable comparison key for a Relay endpoint address: normalized host:port plus the TLS choice.
+ * Two entries are the same Relay route only when both match.
+ */
+export function relayEndpointAddressKey(endpoint: RelayEndpointAddressIdentity): string {
+  const scheme = endpoint.useTls ? "wss" : "ws";
+  try {
+    const normalized = normalizeRelayEndpointAddress(endpoint.address, endpoint.useTls);
+    return `${normalized.useTls ? "wss" : "ws"}://${normalized.address}`;
+  } catch {
+    return `${scheme}://${endpoint.address.trim().toLowerCase()}`;
+  }
+}
+
 export function createRelayEndpointId(): string {
   const bytes = new Uint8Array(8);
   globalThis.crypto.getRandomValues(bytes);
@@ -111,15 +130,27 @@ export function createRelayEndpointId(): string {
   return `relay_${hex}`;
 }
 
-export function createOfficialRelayEndpoint(enabled = false): RelayEndpoint {
+export interface OfficialRelayEndpointInput {
+  enabled: boolean;
+  existingEndpoints: readonly RelayEndpoint[];
+}
+
+/**
+ * Builds the ordinary hosted endpoint. If a customized entry already holds the official id, the
+ * hosted entry takes a fresh id instead of colliding with it.
+ */
+export function createOfficialRelayEndpoint(input: OfficialRelayEndpointInput): RelayEndpoint {
+  const officialIdTaken = input.existingEndpoints.some(
+    (endpoint) => endpoint.id === OFFICIAL_RELAY_ENDPOINT_ID,
+  );
   return {
-    id: OFFICIAL_RELAY_ENDPOINT_ID,
+    id: officialIdTaken ? createRelayEndpointId() : OFFICIAL_RELAY_ENDPOINT_ID,
     label: OFFICIAL_RELAY_LABEL,
     address: OFFICIAL_RELAY_ENDPOINT,
     useTls: true,
     internalAddress: null,
     internalUseTls: null,
-    enabled,
+    enabled: input.enabled,
   };
 }
 
@@ -127,32 +158,30 @@ function isOfficialAddress(address: string): boolean {
   return address === OFFICIAL_RELAY_ENDPOINT;
 }
 
-export function isOfficialRelayEndpoint(endpoint: Pick<RelayEndpoint, "id" | "address">): boolean {
-  return endpoint.id === OFFICIAL_RELAY_ENDPOINT_ID || isOfficialAddress(endpoint.address);
+export function isOfficialRelayEndpoint(endpoint: Pick<RelayEndpoint, "address">): boolean {
+  return isOfficialAddress(endpoint.address);
 }
 
 /**
- * Ensures the pre-populated hosted endpoint exists and is enabled. Other endpoints keep their
- * enabled state: enabling relay for pairing should not re-enable something the user disabled.
+ * Ensures the pre-populated hosted endpoint exists and is enabled. A matching official-address
+ * entry is only enabled (its edited label/TLS stays intact), and a customized entry is never
+ * rewritten: when none matches, the hosted endpoint is appended.
  */
 export function enableOfficialRelayEndpoint(endpoints: readonly RelayEndpoint[]): RelayEndpoint[] {
-  let found = false;
+  let matched = false;
+  let changed = false;
   const next = endpoints.map((endpoint) => {
-    if (!found && isOfficialRelayEndpoint(endpoint)) {
-      found = true;
-      return {
-        ...endpoint,
-        id: OFFICIAL_RELAY_ENDPOINT_ID,
-        label: endpoint.label || OFFICIAL_RELAY_LABEL,
-        address: OFFICIAL_RELAY_ENDPOINT,
-        useTls: true,
-        enabled: true,
-      };
-    }
-    return endpoint;
+    if (matched || !isOfficialRelayEndpoint(endpoint)) return endpoint;
+    matched = true;
+    if (endpoint.enabled) return endpoint;
+    changed = true;
+    return { ...endpoint, enabled: true };
   });
-  if (!found) next.push(createOfficialRelayEndpoint(true));
-  return next;
+  if (matched) return changed ? next : [...endpoints];
+  return [
+    ...endpoints,
+    createOfficialRelayEndpoint({ enabled: true, existingEndpoints: endpoints }),
+  ];
 }
 
 function relayAddressHost(address: string): string {
@@ -166,9 +195,8 @@ function relayAddressHost(address: string): string {
 }
 
 /** HTTPS web pages can only dial wss relays; plain ws is still allowed for LAN/internal use. */
-export function relayEndpointNeedsHttpsWarning(endpoint: {
-  address: string;
-  useTls: boolean;
-}): boolean {
+export function relayEndpointNeedsHttpsWarning(
+  endpoint: Pick<RelayEndpoint, "address" | "useTls">,
+): boolean {
   return !endpoint.useTls && !isLoopbackHostname(relayAddressHost(endpoint.address));
 }

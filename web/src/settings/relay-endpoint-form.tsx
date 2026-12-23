@@ -79,9 +79,6 @@ export function RelayEndpointFormSheet({
     const next = model.submit();
     if (next) onSave(next);
   }, [model, onSave]);
-  const handleSubmitPress = useCallback(() => {
-    handleSubmit();
-  }, [handleSubmit]);
 
   const labelError = state.showErrors ? fieldErrorText(state.errors.label, t) : null;
   const addressError = state.showErrors ? fieldErrorText(state.errors.address, t) : null;
@@ -150,17 +147,21 @@ export function RelayEndpointFormSheet({
           ) : null}
         </Field>
 
-        <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
-          <span className="text-sm font-normal text-foreground">
+        <Field orientation="horizontal" className="items-center justify-between">
+          <FieldLabel
+            htmlFor="relay-endpoint-form-use-tls"
+            className="text-sm font-normal text-foreground"
+          >
             {t("settings.host.relay.form.useTls")}
-          </span>
+          </FieldLabel>
           <Switch
+            id="relay-endpoint-form-use-tls"
             checked={state.useTls}
             onCheckedChange={handleUseTlsChange}
             aria-label={t("settings.host.relay.form.useTls")}
             data-testid="relay-endpoint-form-use-tls"
           />
-        </div>
+        </Field>
 
         <Field data-invalid={internalError ? true : undefined}>
           <FieldLabel htmlFor="relay-endpoint-internal-address">
@@ -181,30 +182,38 @@ export function RelayEndpointFormSheet({
         </Field>
 
         {state.internalAddress.trim().length > 0 ? (
-          <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
-            <span className="text-sm font-normal text-foreground">
+          <Field orientation="horizontal" className="items-center justify-between">
+            <FieldLabel
+              htmlFor="relay-endpoint-form-internal-use-tls"
+              className="text-sm font-normal text-foreground"
+            >
               {t("settings.host.relay.form.internalUseTls")}
-            </span>
+            </FieldLabel>
             <Switch
+              id="relay-endpoint-form-internal-use-tls"
               checked={state.internalUseTls}
               onCheckedChange={handleInternalUseTlsChange}
               aria-label={t("settings.host.relay.form.internalUseTls")}
               data-testid="relay-endpoint-form-internal-use-tls"
             />
-          </div>
+          </Field>
         ) : null}
 
-        <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
-          <span className="text-sm font-normal text-foreground">
+        <Field orientation="horizontal" className="items-center justify-between">
+          <FieldLabel
+            htmlFor="relay-endpoint-form-enabled"
+            className="text-sm font-normal text-foreground"
+          >
             {t("settings.host.relay.form.enabled")}
-          </span>
+          </FieldLabel>
           <Switch
+            id="relay-endpoint-form-enabled"
             checked={state.enabled}
             onCheckedChange={handleEnabledChange}
             aria-label={t("settings.host.relay.form.enabled")}
             data-testid="relay-endpoint-form-enabled"
           />
-        </div>
+        </Field>
 
         <div className="mt-2 flex flex-row justify-end gap-2">
           <Button variant="secondary" size="sm" onClick={onClose} disabled={isSaving}>
@@ -213,7 +222,7 @@ export function RelayEndpointFormSheet({
           <Button
             variant="default"
             size="sm"
-            onClick={handleSubmitPress}
+            onClick={handleSubmit}
             disabled={isSaving}
             data-testid="relay-endpoint-form-save"
           >

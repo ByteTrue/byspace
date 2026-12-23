@@ -18,7 +18,7 @@ The BySpace daemon can run anywhere you want to execute agents: your laptop, a M
 
 Clients connect to the daemon over WebSocket. There are two ways to establish this connection:
 
-- **Relay connection (recommended)**, The daemon connects outbound to our relay server, and clients meet it there. No open ports required.
+- **Relay connection (recommended)**, The daemon connects outbound to every enabled Relay endpoint (the hosted relay or self-hosted ones), and clients meet it through the endpoint their Pairing link names. No open ports required.
 - **Direct connection**, The daemon listens on a network address and clients connect directly.
 
 ## Relay connections (recommended)

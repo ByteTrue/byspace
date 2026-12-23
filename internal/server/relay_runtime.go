@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
@@ -33,18 +34,51 @@ const (
 	relayOverrideEndpointLabel = "Override relay"
 )
 
-// RelayEndpointState is one endpoint's configuration plus its live outbound state.
+// RelayEndpointState is one endpoint's configuration plus its live outbound state. The wire
+// keeps the flat internalAddress/internalUseTls pair that the app schema expects; diag and
+// runtime logic read the single optional dial target.
 type RelayEndpointState struct {
-	ID              string              `json:"id"`
-	Label           string              `json:"label"`
-	Address         string              `json:"address"`
-	UseTLS          bool                `json:"useTls"`
-	InternalAddress *string             `json:"internalAddress"`
-	InternalUseTLS  *bool               `json:"internalUseTls"`
-	Enabled         bool                `json:"enabled"`
-	Status          RelayEndpointStatus `json:"status"`
-	LastError       *string             `json:"lastError"`
-	ConnectedSince  *string             `json:"connectedSince"`
+	ID             string                 `json:"-"`
+	Label          string                 `json:"-"`
+	Address        string                 `json:"-"`
+	UseTLS         bool                   `json:"-"`
+	Internal       *store.RelayDialTarget `json:"-"`
+	Enabled        bool                   `json:"-"`
+	Status         RelayEndpointStatus    `json:"-"`
+	LastError      *string                `json:"-"`
+	ConnectedSince *string                `json:"-"`
+}
+
+func (s RelayEndpointState) MarshalJSON() ([]byte, error) {
+	var internalAddress any
+	var internalUseTLS any
+	if s.Internal != nil {
+		internalAddress = s.Internal.Address
+		internalUseTLS = s.Internal.UseTLS
+	}
+	return json.Marshal(struct {
+		ID              string              `json:"id"`
+		Label           string              `json:"label"`
+		Address         string              `json:"address"`
+		UseTLS          bool                `json:"useTls"`
+		InternalAddress any                 `json:"internalAddress"`
+		InternalUseTLS  any                 `json:"internalUseTls"`
+		Enabled         bool                `json:"enabled"`
+		Status          RelayEndpointStatus `json:"status"`
+		LastError       *string             `json:"lastError"`
+		ConnectedSince  *string             `json:"connectedSince"`
+	}{
+		ID:              s.ID,
+		Label:           s.Label,
+		Address:         s.Address,
+		UseTLS:          s.UseTLS,
+		InternalAddress: internalAddress,
+		InternalUseTLS:  internalUseTLS,
+		Enabled:         s.Enabled,
+		Status:          s.Status,
+		LastError:       s.LastError,
+		ConnectedSince:  s.ConnectedSince,
+	})
 }
 
 type relayEndpointEntry struct {
@@ -60,28 +94,27 @@ type relayEndpointEntry struct {
 
 func (e *relayEndpointEntry) state() RelayEndpointState {
 	return RelayEndpointState{
-		ID:              e.config.ID,
-		Label:           e.config.Label,
-		Address:         e.config.Address,
-		UseTLS:          e.config.UseTLS,
-		InternalAddress: cloneRelayStringPtr(e.config.InternalAddress),
-		InternalUseTLS:  cloneRelayBoolPtr(e.config.InternalUseTLS),
-		Enabled:         e.config.Enabled,
-		Status:          e.status,
-		LastError:       cloneRelayStringPtr(e.lastError),
-		ConnectedSince:  cloneRelayStringPtr(e.connectedSince),
+		ID:             e.config.ID,
+		Label:          e.config.Label,
+		Address:        e.config.Address,
+		UseTLS:         e.config.UseTLS,
+		Internal:       cloneRelayDialTarget(e.config.Internal),
+		Enabled:        e.config.Enabled,
+		Status:         e.status,
+		LastError:      cloneRelayStringPtr(e.lastError),
+		ConnectedSince: cloneRelayStringPtr(e.connectedSince),
 	}
 }
 
-func cloneRelayStringPtr(value *string) *string {
-	if value == nil {
+func cloneRelayDialTarget(target *store.RelayDialTarget) *store.RelayDialTarget {
+	if target == nil {
 		return nil
 	}
-	copied := *value
+	copied := *target
 	return &copied
 }
 
-func cloneRelayBoolPtr(value *bool) *bool {
+func cloneRelayStringPtr(value *string) *string {
 	if value == nil {
 		return nil
 	}
@@ -103,10 +136,17 @@ type relayRuntime struct {
 	stopped bool
 	// Backoff policy and seams, set once at construction. Instance fields, not globals, so a test
 	// can drive one runtime's supervise loop without racing the goroutines other tests leave up.
-	stableAfter time.Duration
-	jitter      func(time.Duration) time.Duration
-	sleep       func(context.Context, time.Duration) bool
-	now         func() time.Time
+	stableAfter         time.Duration
+	jitter              func(time.Duration) time.Duration
+	sleep               func(context.Context, time.Duration) bool
+	now                 func() time.Time
+	passwordWarningOnce sync.Once
+}
+
+func (r *relayRuntime) warnMissingPassword() {
+	r.passwordWarningOnce.Do(func() {
+		slog.Warn("relay stays off: this host has no daemon password set")
+	})
 }
 
 func newRelayRuntime() *relayRuntime {
@@ -408,7 +448,7 @@ func (s *Server) ApplyRelayConfig(ctx context.Context) {
 	if store.HasEnabledRelayEndpoint(endpoints) && s.daemonPasswordHash() == "" {
 		// Dialling anyway opens sockets this daemon then refuses at the first frame. Keep them off
 		// and say so once, clearly.
-		slog.Warn("relay stays off: this host has no daemon password set")
+		s.relay.warnMissingPassword()
 		blocked := make([]store.RelayEndpoint, len(endpoints))
 		for i, endpoint := range endpoints {
 			endpoint.Enabled = false

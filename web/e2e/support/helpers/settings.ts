@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import type { HostConnection } from "@/types/host-connection";
 import {
   buildCreateAgentPreferences,
   buildDirectTcpConnection,
@@ -30,9 +31,15 @@ interface SavedSettingsHostInput {
 export interface StoredHostSeed {
   serverId: string;
   label: string;
-  connections: readonly unknown[];
+  connections: readonly HostConnection[];
   daemonPassword?: string;
   pinnedConnectionId?: string | null;
+}
+
+interface SeedRegistryHost {
+  serverId: string;
+  label: string;
+  connections: readonly HostConnection[];
 }
 
 const SECTION_LABELS = {
@@ -127,21 +134,10 @@ export async function openCompactSettings(page: Page, expectedStartRoute: string
   await expect(page.getByTestId("settings-sidebar")).toBeVisible();
 }
 
-export async function seedSavedHostRecords(
+async function writeSeededHostRegistry(
   page: Page,
-  hosts: readonly StoredHostSeed[],
+  registry: readonly SeedRegistryHost[],
 ): Promise<void> {
-  await page.goto("/");
-  const nowIso = new Date().toISOString();
-  const registry = hosts.map((host) => ({
-    serverId: host.serverId,
-    label: host.label,
-    ...(host.daemonPassword ? { password: host.daemonPassword } : {}),
-    connections: host.connections,
-    pinnedConnectionId: host.pinnedConnectionId ?? null,
-    createdAt: nowIso,
-    updatedAt: nowIso,
-  }));
   const firstHost = registry[0];
   if (!firstHost) {
     throw new Error("Expected at least one settings host fixture.");
@@ -171,6 +167,24 @@ export async function seedSavedHostRecords(
   );
 }
 
+export async function seedSavedHostRecords(
+  page: Page,
+  hosts: readonly StoredHostSeed[],
+): Promise<void> {
+  await page.goto("/");
+  const nowIso = new Date().toISOString();
+  const registry = hosts.map((host) => ({
+    serverId: host.serverId,
+    label: host.label,
+    ...(host.daemonPassword ? { password: host.daemonPassword } : {}),
+    connections: host.connections,
+    pinnedConnectionId: host.pinnedConnectionId ?? null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  }));
+  await writeSeededHostRegistry(page, registry);
+}
+
 export async function seedSavedSettingsHosts(
   page: Page,
   hosts: SavedSettingsHostInput[],
@@ -192,33 +206,7 @@ export async function seedSavedSettingsHosts(
       ],
     };
   });
-  const firstHost = registry[0];
-  if (!firstHost) {
-    throw new Error("Expected at least one settings host fixture.");
-  }
-  const preferences = buildCreateAgentPreferences();
-
-  await page.evaluate(
-    ({ keys, storedRegistry, storedPreferences }) => {
-      const nonce = localStorage.getItem(keys.seedNonce);
-      if (!nonce) {
-        throw new Error("Expected e2e seed nonce before overriding settings host registry.");
-      }
-
-      localStorage.setItem(keys.registry, JSON.stringify(storedRegistry));
-      localStorage.setItem("@byspace:create-agent-preferences", JSON.stringify(storedPreferences));
-      localStorage.setItem(keys.disableDefaultSeedOnce, nonce);
-    },
-    {
-      keys: {
-        disableDefaultSeedOnce: DISABLE_DEFAULT_SEED_ONCE_KEY,
-        registry: REGISTRY_KEY,
-        seedNonce: SEED_NONCE_KEY,
-      },
-      storedRegistry: registry,
-      storedPreferences: preferences,
-    },
-  );
+  await writeSeededHostRegistry(page, registry);
 }
 
 export async function selectSettingsHost(page: Page, serverId: string): Promise<void> {

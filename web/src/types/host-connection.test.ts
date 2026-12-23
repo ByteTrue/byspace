@@ -336,11 +336,12 @@ describe("upsertHostConnectionInProfiles", () => {
     expect(profile.password).toBeUndefined();
   });
 
-  it("updates one relay route instead of duplicating the same normalized endpoint", () => {
+  it("updates one relay route instead of duplicating the same normalized endpoint and TLS", () => {
     const saved: HostConnection = {
-      id: "relay:relay.example:443",
+      id: "relay:wss:relay.example:443",
       type: "relay",
       relayEndpoint: "relay.example:443",
+      useTls: true,
       daemonPublicKeyB64: "same-key",
       label: "Old label",
     };
@@ -364,6 +365,37 @@ describe("upsertHostConnectionInProfiles", () => {
     });
 
     expect(profile.connections).toEqual([incoming]);
+  });
+
+  it("treats the same relay address with a different TLS setting as a distinct route", () => {
+    const plaintext: HostConnection = {
+      id: "relay:relay.example:443",
+      type: "relay",
+      relayEndpoint: "relay.example:443",
+      useTls: false,
+      daemonPublicKeyB64: "same-key",
+      label: "Plain",
+    };
+    const tls: HostConnection = {
+      id: "relay:wss:relay.example:443",
+      type: "relay",
+      relayEndpoint: "relay.example:443",
+      useTls: true,
+      daemonPublicKeyB64: "same-key",
+      label: "TLS",
+    };
+    const existing: HostProfile = {
+      ...makeHost("srv_known"),
+      connections: [plaintext],
+    };
+
+    const [profile] = upsertHostConnectionInProfiles({
+      profiles: [existing],
+      serverId: "srv_known",
+      connection: tls,
+    });
+
+    expect(profile.connections).toEqual([plaintext, tls]);
   });
 
   it("keeps relay routes that share the same daemon identity", () => {
@@ -473,6 +505,7 @@ describe("upsertHostConnectionInProfiles", () => {
       id: "relay:relay.example:443",
       type: "relay",
       relayEndpoint: "relay.example:443",
+      useTls: true,
       daemonPublicKeyB64: "same-key",
     };
     const tlsRelay: HostConnection = {

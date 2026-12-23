@@ -1,10 +1,13 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -225,5 +228,69 @@ func TestHealthReportsPerEndpointLiveState(t *testing.T) {
 	if got.ID != "relay_a" || got.Label != "Home" || got.Address != "relay.example.com:443" ||
 		got.Status != string(RelayStatusConnected) || got.ConnectedSince == "" {
 		t.Fatalf("health endpoint = %+v", got)
+	}
+}
+
+func TestRelayMissingPasswordWarningIsLoggedOnce(t *testing.T) {
+	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	srv.store.SaveDaemonConfig(map[string]any{
+		"relayEndpoints": []any{
+			map[string]any{
+				"id": "relay_plain", "label": "Plain",
+				"address": "127.0.0.1:1", "useTls": false, "enabled": true,
+			},
+		},
+	})
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	srv.ApplyRelayConfig(ctx)
+	srv.ApplyRelayConfig(ctx)
+	srv.ApplyRelayConfig(ctx)
+	if count := strings.Count(logs.String(), "relay stays off"); count != 1 {
+		t.Fatalf("missing-password warning count = %d, want 1; logs: %s", count, logs.String())
+	}
+}
+
+func TestRelayEndpointStateMarshalsFlatInternalDialTarget(t *testing.T) {
+	state := RelayEndpointState{
+		ID:        "relay_a",
+		Label:     "Home",
+		Address:   "relay.example.com:443",
+		UseTLS:    true,
+		Internal:  &store.RelayDialTarget{Address: "10.0.0.5:8787", UseTLS: false},
+		Enabled:   true,
+		Status:    RelayStatusConnected,
+		LastError: nil,
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire map[string]any
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if wire["internalAddress"] != "10.0.0.5:8787" || wire["internalUseTls"] != false {
+		t.Fatalf("marshaled state = %+v, want flat internalAddress/internalUseTls", wire)
+	}
+	withoutInternal, err := json.Marshal(RelayEndpointState{ID: "relay_b", Status: RelayStatusDisabled})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wireWithout map[string]any
+	if err := json.Unmarshal(withoutInternal, &wireWithout); err != nil {
+		t.Fatal(err)
+	}
+	if wireWithout["internalAddress"] != nil || wireWithout["internalUseTls"] != nil {
+		t.Fatalf("marshaled state without internal target = %+v, want nulls", wireWithout)
 	}
 }

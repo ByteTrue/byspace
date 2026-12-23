@@ -217,6 +217,16 @@ test.describe("Host connections settings", () => {
         relayEndpoint: "127.0.0.1:2",
         label: "Work",
       });
+
+      // Removing the route returns the one-action row to its add state without a reload.
+      const relayRow = page.getByTestId("host-connection-relay:127.0.0.1:2");
+      await expect(relayRow).toBeVisible();
+      await relayRow.getByRole("button", { name: "Remove", exact: true }).click();
+      await page.getByTestId("remove-connection-confirm").click();
+      await expect(relayRow).toHaveCount(0);
+      const addButton = page.getByTestId("host-relay-endpoint-add-relay_work");
+      await expect(addButton).toHaveText("Add route");
+      await expect(addButton).toBeEnabled();
     } finally {
       await authenticated?.close().catch(() => undefined);
       await setup.close().catch(() => undefined);
@@ -228,7 +238,7 @@ test.describe("Host connections settings", () => {
   }) => {
     const oldConnection = {
       id: "relay:wss:relay-old.example.com:443",
-      type: "relay",
+      type: "relay" as const,
       relayEndpoint: "relay-old.example.com:443",
       useTls: true,
       daemonPublicKeyB64: "old_key",

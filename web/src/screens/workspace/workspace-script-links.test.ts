@@ -24,7 +24,12 @@ describe("resolveWorkspaceScriptLink", () => {
   it("links to localhost when there is no direct connection", () => {
     expect(resolveLink(null)).toEqual({ label: "localhost:3000", url: "http://localhost:3000" });
     expect(
-      resolveLink({ type: "relay", endpoint: "relay.byspace.cc.cd:443", display: "relay" }),
+      resolveLink({
+        type: "relay",
+        endpoint: "relay.byspace.cc.cd:443",
+        display: "relay",
+        useTls: true,
+      }),
     ).toEqual({ label: "localhost:3000", url: "http://localhost:3000" });
   });
 

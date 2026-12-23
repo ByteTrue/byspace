@@ -16,7 +16,7 @@ import { ConnectionFailureDetails } from "@/hosts/connection-failure-details";
 import { AddHostModal } from "@/hosts/add-host-modal";
 import { canManageAccess } from "@/devices/access-model";
 import { useDaemonPairingOffers } from "@/hosts/use-daemon-pairing-offers";
-import { normalizeRelayEndpointAddress } from "@/hosts/relay-endpoints";
+import { relayEndpointAddressKey } from "@/hosts/relay-endpoints";
 import type { DaemonPairingOffer } from "@/protocol/messages";
 import { toErrorMessage } from "@/lib/error-messages";
 import { useSessionStore } from "@/stores/session-store";
@@ -63,14 +63,6 @@ function getConnectionId(connection: HostConnection): string {
   return connection.id;
 }
 
-function normalizeRelayEndpointKey(address: string, useTls: boolean): string {
-  try {
-    return normalizeRelayEndpointAddress(address, useTls).address;
-  } catch {
-    return address.trim().toLowerCase();
-  }
-}
-
 function useAvailableRelayOffers(host: HostProfile, isOnline: boolean): DaemonPairingOffer[] {
   const serverInfo = useSessionStore((state) => state.sessions[host.serverId]?.serverInfo ?? null);
   const canViewPairing = canManageAccess(serverInfo?.permissions);
@@ -105,7 +97,6 @@ export function ConnectionsSection({
   const orderedConnections = host.connections;
   const isOnline = snapshot?.connectionStatus === "online";
   const availableRelayOffers = useAvailableRelayOffers(host, isOnline);
-  const [addedRelayEndpoints, setAddedRelayEndpoints] = useState<Set<string>>(() => new Set());
   const [addingRelayEndpointId, setAddingRelayEndpointId] = useState<string | null>(null);
   const [addRelayEndpointError, setAddRelayEndpointError] = useState<string | null>(null);
   const savedRelayEndpoints = useMemo(() => {
@@ -113,7 +104,10 @@ export function ConnectionsSection({
     for (const connection of host.connections) {
       if (connection.type !== "relay") continue;
       endpoints.add(
-        normalizeRelayEndpointKey(connection.relayEndpoint, connection.useTls ?? false),
+        relayEndpointAddressKey({
+          address: connection.relayEndpoint,
+          useTls: connection.useTls ?? false,
+        }),
       );
     }
     return endpoints;
@@ -238,10 +232,6 @@ export function ConnectionsSection({
       setAddingRelayEndpointId(offer.endpointId);
       setAddRelayEndpointError(null);
       void upsertConnectionFromOfferUrl(offer.url)
-        .then(() => {
-          setAddedRelayEndpoints((current) => new Set(current).add(offer.endpointId));
-          return undefined;
-        })
         .catch((error) => {
           console.error("[HostPage] Failed to add relay route", error);
           setAddRelayEndpointError(
@@ -364,10 +354,7 @@ export function ConnectionsSection({
               <RelayEndpointRow
                 key={offer.endpointId}
                 offer={offer}
-                isSaved={
-                  savedRelayEndpoints.has(normalizeRelayEndpointKey(offer.address, offer.useTls)) ||
-                  addedRelayEndpoints.has(offer.endpointId)
-                }
+                isSaved={savedRelayEndpoints.has(relayEndpointAddressKey(offer))}
                 isAdding={addingRelayEndpointId === offer.endpointId}
                 disabled={addingRelayEndpointId !== null}
                 onAdd={handleAddRelayEndpoint}

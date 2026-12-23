@@ -182,7 +182,7 @@ describe("invite form model", () => {
       relayIsOff: true,
       canSubmit: false,
       openRouteWarning: true,
-      connections: [{ id: "relay", kind: "relay", label: null }],
+      connections: [{ id: "relay", kind: "relay-enable" }],
     });
   });
 
@@ -243,9 +243,9 @@ describe("invite form model", () => {
     expect(model.getState()).toMatchObject({
       connection: "relay:relay_home",
       connections: [
-        { id: "relay:relay_home", kind: "relay", label: "Home VPS" },
-        { id: "relay:relay_work", kind: "relay", label: "Work" },
-        { id: "direct", kind: "direct", label: null },
+        { id: "relay:relay_home", kind: "relay", label: "Home VPS", endpointId: "relay_home" },
+        { id: "relay:relay_work", kind: "relay", label: "Work", endpointId: "relay_work" },
+        { id: "direct", kind: "direct" },
       ],
     });
 
@@ -318,7 +318,7 @@ describe("invite form model", () => {
     model.applyEndpoints(endpoints({ directEndpoints: [] }));
     expect(model.getState()).toMatchObject({
       connection: null,
-      connectionLost: { id: "direct", kind: "direct", label: null },
+      connectionLost: { id: "direct", kind: "direct" },
       canSubmit: false,
     });
   });

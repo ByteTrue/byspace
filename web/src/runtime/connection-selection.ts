@@ -53,28 +53,42 @@ export function isProbeHealthy(probe: ConnectionProbeState | undefined): boolean
   return probe?.status === "available" && Number.isFinite(probe.latencyMs);
 }
 
-function scanFirstHealthyConnection(
+type ProbeCycleMode = "immediately" | "settled";
+
+function selectPinnedConnection(
   input: SelectFirstHealthyConnectionInput,
-  waitForPending: boolean,
+  mode: ProbeCycleMode,
 ): string | null | undefined {
-  if (input.pinnedConnectionId) {
-    const pinned = input.candidates.find(
-      (candidate) => candidate.connectionId === input.pinnedConnectionId,
-    );
-    if (!pinned) return null;
-    const probe = input.probeByConnectionId.get(pinned.connectionId);
-    if (waitForPending && (!probe || probe.status === "pending")) return undefined;
-    return isProbeHealthy(probe) ? pinned.connectionId : null;
-  }
+  const pinned = input.candidates.find(
+    (candidate) => candidate.connectionId === input.pinnedConnectionId,
+  );
+  if (!pinned) return null;
+  const probe = input.probeByConnectionId.get(pinned.connectionId);
+  if (mode === "settled" && (!probe || probe.status === "pending")) return undefined;
+  return isProbeHealthy(probe) ? pinned.connectionId : null;
+}
+
+function selectUnpinnedConnection(
+  input: SelectFirstHealthyConnectionInput,
+  mode: ProbeCycleMode,
+): string | null | undefined {
   for (const candidate of input.candidates) {
     const probe = input.probeByConnectionId.get(candidate.connectionId);
-    if (waitForPending) {
+    if (mode === "settled") {
       if (!probe) continue;
       if (probe.status === "pending") return undefined;
     }
     if (isProbeHealthy(probe)) return candidate.connectionId;
   }
   return null;
+}
+
+function scanFirstHealthyConnection(
+  input: SelectFirstHealthyConnectionInput,
+  mode: ProbeCycleMode,
+): string | null | undefined {
+  if (input.pinnedConnectionId) return selectPinnedConnection(input, mode);
+  return selectUnpinnedConnection(input, mode);
 }
 
 /**
@@ -84,7 +98,7 @@ function scanFirstHealthyConnection(
 export function selectFirstHealthyConnection(
   input: SelectFirstHealthyConnectionInput,
 ): string | null {
-  const selected = scanFirstHealthyConnection(input, false);
+  const selected = scanFirstHealthyConnection(input, "immediately");
   return selected === undefined ? null : selected;
 }
 
@@ -96,5 +110,5 @@ export function selectFirstHealthyConnection(
 export function selectSettledFirstHealthyConnection(
   input: SelectFirstHealthyConnectionInput,
 ): string | null | undefined {
-  return scanFirstHealthyConnection(input, true);
+  return scanFirstHealthyConnection(input, "settled");
 }

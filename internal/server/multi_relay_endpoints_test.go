@@ -280,8 +280,8 @@ func TestPairingOffersAndConfigValidationUseTheRelayEndpointList(t *testing.T) {
 		if !strings.HasPrefix(urlText, "https://web.example.test/#offer=") {
 			t.Fatalf("offer url = %q, want canonical web base URL", urlText)
 		}
-		if offer["qr"] == nil || offer["qr"] == "" {
-			t.Fatalf("offer missing QR: %+v", offer)
+		if _, present := offer["qr"]; present {
+			t.Fatalf("offer carries removed qr field: %+v", offer)
 		}
 		index := strings.Index(urlText, "#offer=")
 		decoded, err := base64.RawURLEncoding.DecodeString(urlText[index+len("#offer="):])

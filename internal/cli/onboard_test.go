@@ -185,6 +185,77 @@ func TestOnboardAddsAndUpdatesPersistedRelayEndpoints(t *testing.T) {
 	}
 }
 
+func TestOnboardOfficialRelayNeverRewritesCustomizedOfficialIDEntry(t *testing.T) {
+	homeDir := t.TempDir()
+	saved, err := store.New(homeDir).SaveDaemonConfigChecked(map[string]any{
+		"relayEndpoints": []any{
+			map[string]any{
+				"id": store.OfficialRelayEndpointID, "label": "My self-hosted relay",
+				"address": "relay.example.com:443", "useTls": true, "enabled": false,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = saved
+	if err := runOnboard([]string{"--home", homeDir, "--relay"}, &discardWriter{}); err != nil {
+		t.Fatal(err)
+	}
+	endpoints := storedEndpoints(t, loadStoredConfig(t, homeDir))
+	if len(endpoints) != 2 {
+		t.Fatalf("endpoints = %+v, want customized entry plus hosted official", endpoints)
+	}
+	customized := endpoints[0]
+	if customized.Label != "My self-hosted relay" || customized.Address != "relay.example.com:443" ||
+		customized.Enabled {
+		t.Fatalf("customized entry was rewritten: %+v", customized)
+	}
+	hosted := endpoints[1]
+	if hosted.Address != store.DefaultRelayAddress || !hosted.UseTLS || !hosted.Enabled ||
+		hosted.ID == store.OfficialRelayEndpointID {
+		t.Fatalf("hosted official endpoint = %+v, want a fresh id and enabled official address", hosted)
+	}
+
+	// Adding the hosted address by flag must also avoid the occupied official id.
+	if err := runOnboard([]string{"--home", homeDir, "--relay-endpoint", "wss://app.byspace.cc.cd:443"}, &discardWriter{}); err != nil {
+		t.Fatal(err)
+	}
+	endpoints = storedEndpoints(t, loadStoredConfig(t, homeDir))
+	if len(endpoints) != 2 {
+		t.Fatalf("equivalent official endpoint duplicated: %+v", endpoints)
+	}
+	if endpoints[0].Label != "My self-hosted relay" || endpoints[0].Address != "relay.example.com:443" {
+		t.Fatalf("customized entry was rewritten by --relay-endpoint: %+v", endpoints[0])
+	}
+
+	freshHome := t.TempDir()
+	if _, err := store.New(freshHome).SaveDaemonConfigChecked(map[string]any{
+		"relayEndpoints": []any{
+			map[string]any{
+				"id": store.OfficialRelayEndpointID, "label": "Custom",
+				"address": "relay.example.com:443", "useTls": true, "enabled": false,
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := runOnboard([]string{"--home", freshHome, "--relay-endpoint", "wss://app.byspace.cc.cd:443"}, &discardWriter{}); err != nil {
+		t.Fatal(err)
+	}
+	fresh := storedEndpoints(t, loadStoredConfig(t, freshHome))
+	if len(fresh) != 2 {
+		t.Fatalf("fresh-home endpoints = %+v, want custom plus hosted official", fresh)
+	}
+	if fresh[0].Label != "Custom" || fresh[0].Address != "relay.example.com:443" {
+		t.Fatalf("fresh-home customized entry was rewritten: %+v", fresh[0])
+	}
+	if fresh[1].Address != store.DefaultRelayAddress || !fresh[1].UseTLS || !fresh[1].Enabled ||
+		fresh[1].ID == store.OfficialRelayEndpointID {
+		t.Fatalf("fresh-home hosted endpoint = %+v, want fresh id and official address", fresh[1])
+	}
+}
+
 func loadStoredConfig(t *testing.T, homeDir string) map[string]any {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(homeDir, "config.json"))

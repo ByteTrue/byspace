@@ -1713,17 +1713,12 @@ func (s *Server) handleGetPairingOffer(ctx context.Context, sink frameSink, raw 
 	}
 	offers := make([]map[string]any, 0, len(built))
 	for _, offer := range built {
-		var qrText any
-		if qr, qrErr := RenderASCIIQRCode(offer.URL); qrErr == nil {
-			qrText = qr
-		}
 		offers = append(offers, map[string]any{
 			"endpointId": offer.EndpointID,
 			"label":      offer.Label,
 			"address":    offer.Address,
 			"useTls":     offer.UseTLS,
 			"url":        offer.URL,
-			"qr":         qrText,
 		})
 	}
 	_ = s.sendSessionMsg(ctx, sink, "daemon.get_pairing_offer.response", map[string]any{

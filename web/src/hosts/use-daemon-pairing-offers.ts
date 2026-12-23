@@ -45,7 +45,6 @@ export function useEnableOfficialRelay(input: UseEnableOfficialRelayInput) {
       const next = await patchConfig({
         relayEndpoints: enableOfficialRelayEndpoint(currentConfig.relayEndpoints),
       });
-      if (!next) throw new Error(t("workspace.terminal.hostDisconnected"));
       await input.onEnabled?.();
       return next;
     },

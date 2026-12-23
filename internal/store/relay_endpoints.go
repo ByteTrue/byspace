@@ -16,18 +16,25 @@ const (
 	DefaultRelayAddress     = "app.byspace.cc.cd:443"
 )
 
+// RelayDialTarget is an address pair the daemon can dial, with the TLS choice that belongs to it.
+// Keeping the address and TLS setting in one value removes the impossible "TLS without address"
+// state.
+type RelayDialTarget struct {
+	Address string `json:"address"`
+	UseTLS  bool   `json:"useTls"`
+}
+
 // RelayEndpoint is one daemon-wide Relay server the daemon attaches to.
 //
-// Address is the client-facing address clients dial. InternalAddress is the optional address the
-// daemon itself dials when the relay is reachable on a private network; nil means Address.
+// Address is the client-facing address clients dial. Internal is the optional private dial target
+// the daemon uses when the relay is reachable on a private network; nil means dial Address.
 type RelayEndpoint struct {
-	ID              string  `json:"id"`
-	Label           string  `json:"label"`
-	Address         string  `json:"address"`
-	UseTLS          bool    `json:"useTls"`
-	InternalAddress *string `json:"internalAddress"`
-	InternalUseTLS  *bool   `json:"internalUseTls"`
-	Enabled         bool    `json:"enabled"`
+	ID       string           `json:"id"`
+	Label    string           `json:"label"`
+	Address  string           `json:"address"`
+	UseTLS   bool             `json:"useTls"`
+	Internal *RelayDialTarget `json:"internal"`
+	Enabled  bool             `json:"enabled"`
 }
 
 // OfficialRelayEndpoint returns the pre-populated hosted relay entry.
@@ -111,59 +118,13 @@ func parseRelayEndpointMap(entry map[string]any, index int) (RelayEndpoint, erro
 	if !ok || strings.TrimSpace(labelRaw) == "" {
 		return RelayEndpoint{}, fmt.Errorf("%s.label: must be a non-empty string", prefix)
 	}
-	addressRaw, ok := entry["address"].(string)
-	if !ok {
-		return RelayEndpoint{}, fmt.Errorf("%s.address: must be a string", prefix)
-	}
-	var useTLSPtr *bool
-	if raw, present := entry["useTls"]; present && raw != nil {
-		value, isBool := raw.(bool)
-		if !isBool {
-			return RelayEndpoint{}, fmt.Errorf("%s.useTls: must be a boolean", prefix)
-		}
-		useTLSPtr = &value
-	}
-	if useTLSPtr == nil {
-		inferred := RelayAddressImpliesTLS(addressRaw)
-		useTLSPtr = &inferred
-	}
-	address, useTLS, err := NormalizeRelayAddress(addressRaw, useTLSPtr)
+	address, useTLS, err := normalizeRelayDialTarget(entry, "address", "useTls", prefix)
 	if err != nil {
-		return RelayEndpoint{}, fmt.Errorf("%s.address: %w", prefix, err)
+		return RelayEndpoint{}, err
 	}
-
-	var internalAddress *string
-	var internalUseTLS *bool
-	if raw, present := entry["internalAddress"]; present && raw != nil {
-		value, isString := raw.(string)
-		if !isString {
-			return RelayEndpoint{}, fmt.Errorf("%s.internalAddress: must be a string or null", prefix)
-		}
-		if strings.TrimSpace(value) != "" {
-			var internalTLSPtr *bool
-			if tlsRaw, tlsPresent := entry["internalUseTls"]; tlsPresent && tlsRaw != nil {
-				tlsValue, isBool := tlsRaw.(bool)
-				if !isBool {
-					return RelayEndpoint{}, fmt.Errorf("%s.internalUseTls: must be a boolean or null", prefix)
-				}
-				internalTLSPtr = &tlsValue
-			}
-			if internalTLSPtr == nil {
-				inferred := RelayAddressImpliesTLS(value)
-				internalTLSPtr = &inferred
-			}
-			normalizedInternal, internalTLS, internalErr := NormalizeRelayAddress(value, internalTLSPtr)
-			if internalErr != nil {
-				return RelayEndpoint{}, fmt.Errorf("%s.internalAddress: %w", prefix, internalErr)
-			}
-			internalAddress = &normalizedInternal
-			internalUseTLS = &internalTLS
-		}
-	}
-	if raw, present := entry["internalUseTls"]; present && raw != nil && internalAddress == nil {
-		if _, isBool := raw.(bool); !isBool {
-			return RelayEndpoint{}, fmt.Errorf("%s.internalUseTls: must be a boolean or null", prefix)
-		}
+	internal, err := parseInternalRelayDialTarget(entry, prefix)
+	if err != nil {
+		return RelayEndpoint{}, err
 	}
 
 	enabled := false
@@ -175,14 +136,78 @@ func parseRelayEndpointMap(entry map[string]any, index int) (RelayEndpoint, erro
 		enabled = value
 	}
 	return RelayEndpoint{
-		ID:              strings.TrimSpace(idRaw),
-		Label:           strings.TrimSpace(labelRaw),
-		Address:         address,
-		UseTLS:          useTLS,
-		InternalAddress: internalAddress,
-		InternalUseTLS:  internalUseTLS,
-		Enabled:         enabled,
+		ID:       strings.TrimSpace(idRaw),
+		Label:    strings.TrimSpace(labelRaw),
+		Address:  address,
+		UseTLS:   useTLS,
+		Internal: internal,
+		Enabled:  enabled,
 	}, nil
+}
+
+// resolveRelayTLS applies the explicit TLS switch when present and otherwise infers it from the
+// address spelling. One helper covers both the public and internal dial targets.
+func resolveRelayTLS(raw any, addressRaw, field string) (bool, error) {
+	if raw == nil {
+		return RelayAddressImpliesTLS(addressRaw), nil
+	}
+	value, ok := raw.(bool)
+	if !ok {
+		return false, fmt.Errorf("%s: must be a boolean or null", field)
+	}
+	return value, nil
+}
+
+func normalizeRelayDialTarget(
+	entry map[string]any,
+	addressKey string,
+	tlsKey string,
+	prefix string,
+) (string, bool, error) {
+	addressRaw, ok := entry[addressKey].(string)
+	if !ok {
+		return "", false, fmt.Errorf("%s.%s: must be a string", prefix, addressKey)
+	}
+	useTLS, err := resolveRelayTLS(entry[tlsKey], addressRaw, prefix+"."+tlsKey)
+	if err != nil {
+		return "", false, err
+	}
+	normalized, resolvedTLS, normalizeErr := NormalizeRelayAddress(addressRaw, &useTLS)
+	if normalizeErr != nil {
+		return "", false, fmt.Errorf("%s.%s: %w", prefix, addressKey, normalizeErr)
+	}
+	return normalized, resolvedTLS, nil
+}
+
+func parseInternalRelayDialTarget(entry map[string]any, prefix string) (*RelayDialTarget, error) {
+	rawAddress, hasAddress := entry["internalAddress"]
+	if !hasAddress || rawAddress == nil {
+		if rawTLS, hasTLS := entry["internalUseTls"]; hasTLS && rawTLS != nil {
+			if _, ok := rawTLS.(bool); !ok {
+				return nil, fmt.Errorf("%s.internalUseTls: must be a boolean or null", prefix)
+			}
+			return nil, fmt.Errorf("%s.internalUseTls requires internalAddress", prefix)
+		}
+		return nil, nil
+	}
+	addressRaw, ok := rawAddress.(string)
+	if !ok {
+		return nil, fmt.Errorf("%s.internalAddress: must be a string or null", prefix)
+	}
+	if strings.TrimSpace(addressRaw) == "" {
+		if rawTLS, hasTLS := entry["internalUseTls"]; hasTLS && rawTLS != nil {
+			if _, ok := rawTLS.(bool); !ok {
+				return nil, fmt.Errorf("%s.internalUseTls: must be a boolean or null", prefix)
+			}
+			return nil, fmt.Errorf("%s.internalUseTls requires internalAddress", prefix)
+		}
+		return nil, nil
+	}
+	address, useTLS, err := normalizeRelayDialTarget(entry, "internalAddress", "internalUseTls", prefix)
+	if err != nil {
+		return nil, err
+	}
+	return &RelayDialTarget{Address: address, UseTLS: useTLS}, nil
 }
 
 // NormalizeRelayAddress accepts host:port or ws(s):// (and http(s)://) URLs and returns the
@@ -322,11 +347,9 @@ func relayEndpointToMap(endpoint RelayEndpoint) map[string]any {
 		"internalUseTls":  nil,
 		"enabled":         endpoint.Enabled,
 	}
-	if endpoint.InternalAddress != nil {
-		entry["internalAddress"] = *endpoint.InternalAddress
-	}
-	if endpoint.InternalUseTLS != nil {
-		entry["internalUseTls"] = *endpoint.InternalUseTLS
+	if endpoint.Internal != nil {
+		entry["internalAddress"] = endpoint.Internal.Address
+		entry["internalUseTls"] = endpoint.Internal.UseTLS
 	}
 	return entry
 }
@@ -343,12 +366,8 @@ func HasEnabledRelayEndpoint(endpoints []RelayEndpoint) bool {
 
 // EffectiveRelayDial returns the address and TLS setting the daemon dials for an endpoint.
 func (e RelayEndpoint) EffectiveRelayDial() (string, bool) {
-	if e.InternalAddress != nil && strings.TrimSpace(*e.InternalAddress) != "" {
-		tls := e.UseTLS
-		if e.InternalUseTLS != nil {
-			tls = *e.InternalUseTLS
-		}
-		return *e.InternalAddress, tls
+	if e.Internal != nil {
+		return e.Internal.Address, e.Internal.UseTLS
 	}
 	return e.Address, e.UseTLS
 }

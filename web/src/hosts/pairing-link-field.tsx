@@ -54,9 +54,6 @@ export function PairingLinkField({ url, inputTestID, copyTestID }: PairingLinkFi
       setStatus("failed");
     }
   }, [status, url]);
-  const handleCopyPress = useCallback(() => {
-    void handleCopy();
-  }, [handleCopy]);
 
   let buttonLabel = t("pairing.device.copy");
   if (status === "pending") buttonLabel = t("pairing.device.copying");
@@ -81,7 +78,7 @@ export function PairingLinkField({ url, inputTestID, copyTestID }: PairingLinkFi
         <Button
           variant="outline"
           size="sm"
-          onClick={handleCopyPress}
+          onClick={handleCopy}
           disabled={status === "pending"}
           data-testid={copyTestID}
         >

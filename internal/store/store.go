@@ -1855,6 +1855,10 @@ func (s *Store) SaveDaemonConfigChecked(patch map[string]any) (map[string]any, e
 		return nil, err
 	}
 	cur := daemonConfigFromDisk(disk)
+	// The removed single-relay config and flat appBaseUrl are never read back; drop them here so
+	// a save leaves no stale legacy shape behind on disk.
+	delete(cur, "relay")
+	delete(cur, "appBaseUrl")
 	cur["auth"] = daemonAuthView(cur["auth"])
 	// Deep, not shallow. Node's daemon-config-store deep-merges the patch, and the providers map
 	// needs it: the settings switch sends `{providers: {codex: {enabled: false}}}`, and replacing
@@ -1954,8 +1958,13 @@ func (s *Store) SaveDaemonConfigChecked(patch map[string]any) (map[string]any, e
 		}
 		app["baseUrl"] = appBaseURL
 		disk["app"] = app
-		delete(daemon, "app")
 	}
+	// Removed or relocated keys must not survive a save: old builds stored the relay under
+	// `daemon.relay` and the Web base URL as flat `appBaseUrl` (or under `daemon.app`).
+	delete(disk, "appBaseUrl")
+	delete(daemon, "relay")
+	delete(daemon, "appBaseUrl")
+	delete(daemon, "app")
 	// `network` is a view of `daemon.listen`, not a setting. Older builds persisted it, and a
 	// stale `allowLanAccess: true` there disagreed with the actual listener; drop it so the file
 	// has one source of truth.

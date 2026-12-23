@@ -105,10 +105,12 @@ function deriveDraft(draft: Draft, snapshot: FormSnapshot): Derived {
   };
 }
 
-export function openRelayEndpointForm(input: {
+export interface OpenRelayEndpointFormInput {
   endpoint?: RelayEndpoint | null;
   existingEndpoints: readonly RelayEndpoint[];
-}): RelayEndpointFormModel {
+}
+
+export function openRelayEndpointForm(input: OpenRelayEndpointFormInput): RelayEndpointFormModel {
   const snapshot: FormSnapshot = {
     endpoint: input.endpoint ?? null,
     existingEndpoints: input.existingEndpoints,
@@ -124,7 +126,7 @@ export function openRelayEndpointForm(input: {
     enabled: snapshot.endpoint?.enabled ?? true,
     showErrors: false,
   };
-  let derived = deriveDraft(draft, snapshot);
+  let derived: Derived;
 
   function buildState(): RelayEndpointFormState {
     derived = deriveDraft(draft, snapshot);
@@ -149,15 +151,7 @@ export function openRelayEndpointForm(input: {
   }
 
   function endpointFromState(): RelayEndpoint | null {
-    if (
-      !state.canSubmit ||
-      derived.errors.label !== null ||
-      derived.errors.address !== null ||
-      derived.errors.internalAddress !== null ||
-      derived.normalizedAddress === null
-    ) {
-      return null;
-    }
+    if (!state.canSubmit || derived.normalizedAddress === null) return null;
     return {
       id: snapshot.endpoint?.id ?? generatedId,
       label: draft.label.trim(),
