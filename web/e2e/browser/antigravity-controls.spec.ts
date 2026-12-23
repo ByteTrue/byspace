@@ -555,11 +555,9 @@ for (const scenario of ["reject", "unacknowledged"]) {
         observer.observe(element, { childList: true, subtree: true, characterData: true });
       });
       await chooseLiveModel(page, "gemini-4-carbon");
-      await expect(
-        page.getByText(
-          /did not confirm|not acknowledged|failed to.*model|confirm.*model|model unavailable/i,
-        ),
-      ).toBeVisible();
+      await expect(page.getByTestId("app-toast-message")).toContainText(
+        /did not confirm|not acknowledged|failed to.*model|confirm.*model|model unavailable/i,
+      );
       expect(await modelControl.getAttribute("data-observed-model-labels")).not.toContain(
         "Gemini 4 Carbon",
       );

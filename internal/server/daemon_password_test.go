@@ -315,6 +315,15 @@ func TestDaemonPasswordStoreReloadAndStaleVerification(t *testing.T) {
 	}
 }
 
+func waitForWebSocketClose(ctx context.Context, ws *websocket.Conn) (int, error) {
+	for {
+		_, _, err := ws.Read(ctx)
+		if err != nil {
+			return int(websocket.CloseStatus(err)), err
+		}
+	}
+}
+
 func TestDaemonPasswordRPCLifecycleAndEviction(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	ts := httptest.NewServer(srv)
@@ -360,10 +369,10 @@ func TestDaemonPasswordRPCLifecycleAndEviction(t *testing.T) {
 	if remoteInfo["localCredentialAuth"] != false {
 		t.Fatalf("remote localCredentialAuth = %+v", remoteInfo)
 	}
-	remoteClose := make(chan int, 1)
+	remoteClose := make(chan error, 1)
 	go func() {
-		_, _, err := remoteB.Read(ctx)
-		remoteClose <- int(websocket.CloseStatus(err))
+		_, err := waitForWebSocketClose(ctx, remoteB)
+		remoteClose <- err
 	}()
 
 	requestPassword := func(ws *websocket.Conn, requestID string, password any, current string) map[string]any {
@@ -411,9 +420,9 @@ func TestDaemonPasswordRPCLifecycleAndEviction(t *testing.T) {
 		t.Fatalf("set response = %+v", setResp)
 	}
 	select {
-	case code := <-remoteClose:
-		if code != 4401 {
-			t.Fatalf("evicted remote close = %d, want 4401", code)
+	case err := <-remoteClose:
+		if code := int(websocket.CloseStatus(err)); code != 4401 {
+			t.Fatalf("evicted remote close = %d (err=%v), want 4401", code, err)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("remote session was not evicted")
@@ -465,10 +474,10 @@ func TestDaemonPasswordRPCLifecycleAndEviction(t *testing.T) {
 
 	// Another password session is evicted when the change succeeds; the caller and local survive.
 	remoteC, _ := dial("remote-c", "mobile", map[string]any{"kind": "password", "password": first})
-	remoteCClose := make(chan int, 1)
+	remoteCClose := make(chan error, 1)
 	go func() {
-		_, _, err := remoteC.Read(ctx)
-		remoteCClose <- int(websocket.CloseStatus(err))
+		_, err := waitForWebSocketClose(ctx, remoteC)
+		remoteCClose <- err
 	}()
 	second := "second-password-123"
 	changed := requestPassword(remoteCaller, "change_ok", second, first)
@@ -476,9 +485,9 @@ func TestDaemonPasswordRPCLifecycleAndEviction(t *testing.T) {
 		t.Fatalf("change response = %+v", changed)
 	}
 	select {
-	case code := <-remoteCClose:
-		if code != 4401 {
-			t.Fatalf("evicted second remote close = %d, want 4401", code)
+	case err := <-remoteCClose:
+		if code := int(websocket.CloseStatus(err)); code != 4401 {
+			t.Fatalf("evicted second remote close = %d (err=%v), want 4401", code, err)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("the other password session was not evicted")
@@ -563,10 +572,10 @@ func TestDaemonPasswordReloadFromDiskEvictsRemoteSessions(t *testing.T) {
 		"type": "hello", "clientId": "local-reload", "clientType": "browser", "protocolVersion": 1,
 	})
 	remoteWS := dial("remote-reload", nil)
-	remoteClose := make(chan int, 1)
+	remoteClose := make(chan error, 1)
 	go func() {
-		_, _, err := remoteWS.Read(ctx)
-		remoteClose <- int(websocket.CloseStatus(err))
+		_, err := waitForWebSocketClose(ctx, remoteWS)
+		remoteClose <- err
 	}()
 
 	hash, err := fastDaemonPasswordHash("disk-password-123")
@@ -581,7 +590,7 @@ func TestDaemonPasswordReloadFromDiskEvictsRemoteSessions(t *testing.T) {
 	})
 	var report map[string]any
 	var reloadedInfo map[string]any
-	for report == nil {
+	for report == nil || reloadedInfo == nil {
 		_, data, err := localWS.Read(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -614,9 +623,9 @@ func TestDaemonPasswordReloadFromDiskEvictsRemoteSessions(t *testing.T) {
 		t.Fatalf("reload report = %+v, want daemon.auth.password in appliedPaths", report)
 	}
 	select {
-	case code := <-remoteClose:
-		if code != 4401 {
-			t.Fatalf("remote close after reload = %d, want 4401", code)
+	case err := <-remoteClose:
+		if code := int(websocket.CloseStatus(err)); code != 4401 {
+			t.Fatalf("remote close after reload = %d (err=%v), want 4401", code, err)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("remote session was not evicted after password reload")
