@@ -864,7 +864,7 @@ func startSessionFrameReader(t *testing.T, ws *websocket.Conn) *sessionFrameRead
 			}
 			payload := envelope.Message.Payload
 			if envelope.Message.Type == "status" && payload["status"] == "server_info" {
-				reader.latest = payload
+				reader.setLatestServerInfo(payload)
 			}
 			reader.frames <- map[string]any{"type": envelope.Message.Type, "payload": payload}
 		}

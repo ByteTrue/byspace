@@ -405,10 +405,22 @@ func TestConnectedHostsRouteFramesAndPermissionCeiling(t *testing.T) {
 	sendSessionFrame(t, ctx, ws, map[string]any{
 		"type": "hosts.route.frame.request", "routeId": routeID, "data": hello, "binary": false,
 	})
-	frame := readUntilSessionType(t, ctx, ws, "hosts.route.frame", "")
-	if frame["subscriptionId"] != routeID {
-		t.Fatalf("route frame = %+v", frame)
+	readRouted := func(match func(string) bool) string {
+		t.Helper()
+		for {
+			frame := readUntilSessionType(t, ctx, ws, "hosts.route.frame", "")
+			if frame["subscriptionId"] != routeID {
+				t.Fatalf("route frame = %+v", frame)
+			}
+			data, _ := frame["data"].(string)
+			if match(data) {
+				return data
+			}
+		}
 	}
+	data := readRouted(func(raw string) bool {
+		return strings.Contains(raw, `"status":"server_info"`)
+	})
 	var serverInfoEnvelope struct {
 		Type    string `json:"type"`
 		Message struct {
@@ -420,8 +432,8 @@ func TestConnectedHostsRouteFramesAndPermissionCeiling(t *testing.T) {
 			} `json:"payload"`
 		} `json:"message"`
 	}
-	if err := json.Unmarshal([]byte(frame["data"].(string)), &serverInfoEnvelope); err != nil {
-		t.Fatalf("route server_info data = %v", frame["data"])
+	if err := json.Unmarshal([]byte(data), &serverInfoEnvelope); err != nil {
+		t.Fatalf("route server_info data = %v", data)
 	}
 	if serverInfoEnvelope.Message.Type != "status" ||
 		serverInfoEnvelope.Message.Payload.Status != "server_info" ||
@@ -436,13 +448,12 @@ func TestConnectedHostsRouteFramesAndPermissionCeiling(t *testing.T) {
 		"type": "hosts.route.frame.request", "routeId": routeID, "binary": false,
 		"data": `{"type":"session","message":{"type":"fetch_workspaces_request","requestId":"ws_req_1"}}`,
 	})
-	responseFrame := readUntilSessionType(t, ctx, ws, "hosts.route.frame", "")
-	if responseFrame["subscriptionId"] != routeID {
-		t.Fatalf("route response frame = %+v", responseFrame)
-	}
-	if !strings.Contains(responseFrame["data"].(string), `"fetch_workspaces_response"`) ||
-		!strings.Contains(responseFrame["data"].(string), `"ws_req_1"`) {
-		t.Fatalf("routed response data = %s", responseFrame["data"])
+	responseData := readRouted(func(raw string) bool {
+		return strings.Contains(raw, `"fetch_workspaces_response"`)
+	})
+	if !strings.Contains(responseData, `"fetch_workspaces_response"`) ||
+		!strings.Contains(responseData, `"ws_req_1"`) {
+		t.Fatalf("routed response data = %s", responseData)
 	}
 
 	// Closing the route returns the route to the caller and closes the remote channel.
