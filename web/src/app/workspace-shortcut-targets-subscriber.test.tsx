@@ -54,6 +54,7 @@ function hostProfile(serverId = "srv"): HostProfile {
     appearance: defaultHostAppearance(),
     lifecycle: {},
     connections: [],
+    pinnedConnectionId: null,
     createdAt: now,
     updatedAt: now,
   };

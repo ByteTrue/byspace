@@ -75,6 +75,7 @@ export interface HostProfile {
   appearance: HostAppearance;
   lifecycle: HostLifecycle;
   connections: HostConnection[];
+  pinnedConnectionId: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -255,6 +256,29 @@ function connectionsDiffer(next: HostConnection[], prev: HostConnection[]): bool
   });
 }
 
+function preservePinnedConnectionId(input: {
+  previousPinnedConnectionId: string | null;
+  baseConnections: HostConnection[];
+  nextConnections: HostConnection[];
+  incoming: HostConnection;
+}): string | null {
+  const previousPinnedConnectionId = input.previousPinnedConnectionId;
+  if (!previousPinnedConnectionId) return null;
+  const replaced = input.baseConnections.find(
+    (connection) =>
+      connection.id === previousPinnedConnectionId &&
+      sameConnectionSlot(connection, input.incoming),
+  );
+  if (replaced) {
+    return input.nextConnections.some((connection) => connection.id === input.incoming.id)
+      ? input.incoming.id
+      : null;
+  }
+  return input.nextConnections.some((connection) => connection.id === previousPinnedConnectionId)
+    ? previousPinnedConnectionId
+    : null;
+}
+
 function profileChanged(input: {
   matchingCount: number;
   prev: HostProfile;
@@ -264,6 +288,7 @@ function profileChanged(input: {
   createdAt: string;
   lifecycle: HostLifecycle;
   connections: HostConnection[];
+  pinnedConnectionId: string | null;
 }): boolean {
   const { prev } = input;
   return (
@@ -273,7 +298,8 @@ function profileChanged(input: {
     input.label !== prev.label ||
     input.password !== prev.password ||
     !hostLifecycleEquals(prev.lifecycle, input.lifecycle) ||
-    connectionsDiffer(input.connections, prev.connections)
+    connectionsDiffer(input.connections, prev.connections) ||
+    input.pinnedConnectionId !== prev.pinnedConnectionId
   );
 }
 
@@ -313,6 +339,7 @@ export function upsertHostConnectionInProfiles(input: {
       appearance: defaultHostAppearance(),
       lifecycle: defaultLifecycle(),
       connections: [input.connection],
+      pinnedConnectionId: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -335,6 +362,12 @@ export function upsertHostConnectionInProfiles(input: {
       })
     : existingConnections;
   const nextConnections = upsertHostConnectionById(baseConnections, input.connection);
+  const nextPinnedConnectionId = preservePinnedConnectionId({
+    previousPinnedConnectionId: prev.pinnedConnectionId,
+    baseConnections,
+    nextConnections,
+    incoming: input.connection,
+  });
   const nextLifecycle = prev.lifecycle;
   const nextLabel = prev.label === prev.serverId ? derivedLabel : prev.label;
   const nextCreatedAt = matchedProfiles.reduce(
@@ -358,6 +391,7 @@ export function upsertHostConnectionInProfiles(input: {
       createdAt: nextCreatedAt,
       lifecycle: nextLifecycle,
       connections: nextConnections,
+      pinnedConnectionId: nextPinnedConnectionId,
     })
   ) {
     return existing;
@@ -371,6 +405,7 @@ export function upsertHostConnectionInProfiles(input: {
     label: nextLabel,
     lifecycle: nextLifecycle,
     connections: nextConnections,
+    pinnedConnectionId: nextPinnedConnectionId,
     createdAt: nextCreatedAt,
     updatedAt: now,
   };
@@ -510,6 +545,7 @@ const StoredHostProfileSchema = z.strictObject({
   appearance: HostAppearanceSchema.optional(),
   lifecycle: z.strictObject({}).optional(),
   connections: z.array(StoredHostConnectionSchema).min(1),
+  pinnedConnectionId: z.string().nullable().optional(),
   createdAt: z.string().datetime({ offset: true }).optional(),
   updatedAt: z.string().datetime({ offset: true }).optional(),
 });
@@ -609,6 +645,11 @@ export function normalizeStoredHostProfile(entry: unknown): HostProfile | null {
 
   const now = new Date().toISOString();
   const label = normalizeHostLabel(record.label, serverId);
+  const pinnedConnectionId =
+    record.pinnedConnectionId &&
+    connections.some((connection) => connection.id === record.pinnedConnectionId)
+      ? record.pinnedConnectionId
+      : null;
 
   return {
     serverId,
@@ -617,6 +658,7 @@ export function normalizeStoredHostProfile(entry: unknown): HostProfile | null {
     appearance: normalizeStoredHostAppearance(record.appearance),
     lifecycle: defaultLifecycle(),
     connections,
+    pinnedConnectionId,
     createdAt: record.createdAt ?? now,
     updatedAt: record.updatedAt ?? now,
   };

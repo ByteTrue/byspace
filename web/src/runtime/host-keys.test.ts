@@ -18,6 +18,7 @@ function host(serverId: string, key: string | null): HostProfile {
           },
         ]
       : [{ id: "direct:localhost:6777", type: "directTcp", endpoint: "localhost:6777" }],
+    pinnedConnectionId: null,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
   };

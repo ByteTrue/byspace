@@ -3081,6 +3081,13 @@ export const en = {
         testErrorMessage: "Try again.",
         unavailable: "Unavailable",
         unsupported: "Unsupported",
+        pinned: "Pinned",
+        pinAction: "Pin",
+        unpinAction: "Unpin",
+        pinErrorTitle: "Unable to pin route",
+        pinErrorMessage: "Try again.",
+        selectionAutomatic: "Automatic",
+        selectionPinned: "Pinned to {{name}}",
         remoteSshUnsupported:
           "Remote SSH is not supported in the web app. Remove this connection and add the host another way.",
         addRelayRouteError: "Unable to add route: {{message}}",

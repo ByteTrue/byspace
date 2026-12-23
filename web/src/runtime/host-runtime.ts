@@ -633,6 +633,7 @@ function findConnectionById(host: HostProfile, connectionId: string | null): Hos
 interface HostConnectionDiff {
   passwordChanged: boolean;
   priorityChanged: boolean;
+  pinnedChanged: boolean;
   removedConnectionIds: string[];
   addedConnectionIds: string[];
   changedConnectionIds: string[];
@@ -646,6 +647,7 @@ function diffHostConnections(previousHost: HostProfile, host: HostProfile): Host
     previousHost.connections.some(
       (connection, index) => connection.id !== host.connections[index]?.id,
     );
+  const pinnedChanged = previousHost.pinnedConnectionId !== host.pinnedConnectionId;
   const removedConnectionIds = previousHost.connections
     .filter((connection) => !host.connections.some((next) => next.id === connection.id))
     .map((connection) => connection.id);
@@ -661,12 +663,14 @@ function diffHostConnections(previousHost: HostProfile, host: HostProfile): Host
   return {
     passwordChanged,
     priorityChanged,
+    pinnedChanged,
     removedConnectionIds,
     addedConnectionIds,
     changedConnectionIds,
     hasRouteEdit:
       passwordChanged ||
       priorityChanged ||
+      pinnedChanged ||
       removedConnectionIds.length > 0 ||
       changedConnectionIds.length > 0,
   };
@@ -870,6 +874,7 @@ interface ProbeCycleContext {
   now: number;
   forceProbe: boolean;
   selectionEnabled: boolean;
+  pinnedConnectionId: string | null;
   candidates: ConnectionCandidate[];
   probeByConnectionId: Map<string, ConnectionProbeState>;
   successfulConnections: Map<string, DaemonConnection>;
@@ -953,6 +958,25 @@ export class HostRuntimeController {
     });
   }
 
+  private resolvedPinnedConnectionId(): string | null {
+    const pinnedConnectionId = this.host.pinnedConnectionId;
+    if (!pinnedConnectionId) return null;
+    return findConnectionById(this.host, pinnedConnectionId) ? pinnedConnectionId : null;
+  }
+
+  private async enforcePinnedExclusiveActive(pinnedConnectionId: string | null): Promise<void> {
+    const activeConnectionId = this.snapshot.activeConnectionId;
+    if (!pinnedConnectionId || !activeConnectionId || activeConnectionId === pinnedConnectionId) {
+      return;
+    }
+    await this.disposePreviousActiveConnection();
+    this.applyConnectionEvent({ type: "no_connections" });
+    this.updateSnapshot({
+      ...toSnapshotConnectionPatch(this.connectionMachineState, this.connectionEpoch),
+      daemonConnection: null,
+    });
+  }
+
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => {
@@ -967,10 +991,15 @@ export class HostRuntimeController {
     this.started = true;
     this.trackConnectionFirstSeen();
     if (options?.initialConnection) {
-      await this.switchToConnection({
-        connectionId: options.initialConnection.connectionId,
-        existingConnection: options.initialConnection.existingConnection,
-      });
+      const pinnedConnectionId = this.resolvedPinnedConnectionId();
+      if (pinnedConnectionId && options.initialConnection.connectionId !== pinnedConnectionId) {
+        await options.initialConnection.existingConnection.close().catch(() => undefined);
+      } else {
+        await this.switchToConnection({
+          connectionId: options.initialConnection.connectionId,
+          existingConnection: options.initialConnection.existingConnection,
+        });
+      }
     }
     await this.runProbeCycleNow();
     if (options?.autoProbe !== false) {
@@ -1162,6 +1191,13 @@ export class HostRuntimeController {
     connectionId: string;
     existingConnection?: DaemonConnection;
   }): Promise<void> {
+    const pinnedConnectionId = this.resolvedPinnedConnectionId();
+    if (pinnedConnectionId && input.connectionId !== pinnedConnectionId) {
+      if (input.existingConnection) {
+        await input.existingConnection.close().catch(() => undefined);
+      }
+      return;
+    }
     await this.switchToConnection(input);
   }
 
@@ -1285,6 +1321,7 @@ export class HostRuntimeController {
       const selectedConnectionId = selectSettledFirstHealthyConnection({
         candidates: ctx.candidates,
         probeByConnectionId: ctx.probeByConnectionId,
+        pinnedConnectionId: ctx.pinnedConnectionId,
       });
       if (!selectedConnectionId) return undefined;
       if (this.snapshot.activeConnectionId === selectedConnectionId) {
@@ -1388,6 +1425,7 @@ export class HostRuntimeController {
       const selectedConnectionId = selectFirstHealthyConnection({
         candidates: ctx.candidates,
         probeByConnectionId: ctx.probeByConnectionId,
+        pinnedConnectionId: ctx.pinnedConnectionId,
       });
       if (!selectedConnectionId) return;
       if (selectedConnectionId === liveActiveId) return;
@@ -1457,13 +1495,25 @@ export class HostRuntimeController {
       return;
     }
 
+    const pinnedConnectionId = this.resolvedPinnedConnectionId();
+    if (
+      pinnedConnectionId &&
+      this.snapshot.activeConnectionId &&
+      this.snapshot.activeConnectionId !== pinnedConnectionId
+    ) {
+      await this.enforcePinnedExclusiveActive(pinnedConnectionId);
+    }
     const now = performance.now();
-    const candidates = this.buildCandidates();
+    const allCandidates = this.buildCandidates();
+    const candidates =
+      pinnedConnectionId && !input.manual
+        ? allCandidates.filter((candidate) => candidate.connectionId === pinnedConnectionId)
+        : allCandidates;
     const activeConnectionId = this.snapshot.activeConnectionId;
     const activeConnection = findConnectionById(this.host, activeConnectionId);
     const activeDaemonConnection = this.snapshot.daemonConnection;
     const activeOnline = this.isActiveConnectionOnline({
-      candidates,
+      candidates: allCandidates,
       activeConnectionId,
       activeConnection,
       activeDaemonConnection,
@@ -1476,6 +1526,7 @@ export class HostRuntimeController {
       now,
       forceProbe: input.forceProbe || input.manual,
       selectionEnabled: !activeOnline,
+      pinnedConnectionId,
       candidates,
       probeByConnectionId: new Map(this.snapshot.probeByConnectionId),
       successfulConnections: new Map(),
@@ -2644,6 +2695,7 @@ export class HostRuntimeStore {
       appearance: defaultHostAppearance(),
       lifecycle: {},
       connections: [input.connection],
+      pinnedConnectionId: null,
       createdAt: new Date(0).toISOString(),
       updatedAt: new Date(0).toISOString(),
     };
@@ -2971,6 +3023,26 @@ export class HostRuntimeStore {
     });
   }
 
+  async setPinnedConnection(serverId: string, connectionId: string | null): Promise<void> {
+    await this.updateHost(serverId, (host) => {
+      if (connectionId === null) {
+        return { ...host, pinnedConnectionId: null };
+      }
+      if (!host.connections.some((connection) => connection.id === connectionId)) {
+        throw new Error("Pinned connection is not saved on this host");
+      }
+      return { ...host, pinnedConnectionId: connectionId };
+    });
+  }
+
+  async pinConnection(serverId: string, connectionId: string | null): Promise<void> {
+    await this.setPinnedConnection(serverId, connectionId);
+  }
+
+  async unpinConnection(serverId: string): Promise<void> {
+    await this.setPinnedConnection(serverId, null);
+  }
+
   private async awaitControllerUpdate(serverId: string): Promise<void> {
     const pending = this.hostUpdatePromises.get(serverId);
     if (!pending) return;
@@ -2995,6 +3067,8 @@ export class HostRuntimeStore {
         return {
           ...daemon,
           connections: remaining,
+          pinnedConnectionId:
+            daemon.pinnedConnectionId === connectionId ? null : daemon.pinnedConnectionId,
           updatedAt: now,
         } satisfies HostProfile;
       })
@@ -3760,6 +3834,9 @@ export interface HostMutations {
   removeHost: (serverId: string) => Promise<void>;
   reorderConnections: (serverId: string, connectionIds: string[]) => Promise<void>;
   removeConnection: (serverId: string, connectionId: string) => Promise<void>;
+  setPinnedConnection: (serverId: string, connectionId: string | null) => Promise<void>;
+  pinConnection: (serverId: string, connectionId: string | null) => Promise<void>;
+  unpinConnection: (serverId: string) => Promise<void>;
 }
 
 export function useHostMutations(): HostMutations {
@@ -3786,6 +3863,10 @@ export function useHostMutations(): HostMutations {
       reorderConnections: (serverId, connectionIds) =>
         store.reorderConnections(serverId, connectionIds),
       removeConnection: (serverId, connectionId) => store.removeConnection(serverId, connectionId),
+      setPinnedConnection: (serverId, connectionId) =>
+        store.setPinnedConnection(serverId, connectionId),
+      pinConnection: (serverId, connectionId) => store.pinConnection(serverId, connectionId),
+      unpinConnection: (serverId) => store.unpinConnection(serverId),
     }),
     [store],
   );

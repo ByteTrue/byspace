@@ -17,6 +17,7 @@ function makeHost(serverId: string): HostProfile {
     appearance: defaultHostAppearance(),
     lifecycle: {},
     connections: [],
+    pinnedConnectionId: null,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
   };
@@ -184,6 +185,51 @@ describe("normalizeStoredHostProfile", () => {
     });
 
     expect(profile?.appearance).toEqual({ color: "teal", badgeDisplay: "icon" });
+  });
+
+  it("preserves a device-local pinned route and clears a stale pin", () => {
+    const pinned = normalizeStoredHostProfile({
+      serverId: "srv_new",
+      pinnedConnectionId: "direct:second.byspace.test:6777",
+      connections: [
+        {
+          id: "direct:first.byspace.test:6777",
+          type: "directTcp",
+          endpoint: "first.byspace.test:6777",
+        },
+        {
+          id: "direct:second.byspace.test:6777",
+          type: "directTcp",
+          endpoint: "second.byspace.test:6777",
+        },
+      ],
+    });
+    expect(pinned?.pinnedConnectionId).toBe("direct:second.byspace.test:6777");
+
+    const stale = normalizeStoredHostProfile({
+      serverId: "srv_new",
+      pinnedConnectionId: "direct:removed.byspace.test:6777",
+      connections: [
+        {
+          id: "direct:first.byspace.test:6777",
+          type: "directTcp",
+          endpoint: "first.byspace.test:6777",
+        },
+      ],
+    });
+    expect(stale?.pinnedConnectionId).toBeNull();
+
+    const automatic = normalizeStoredHostProfile({
+      serverId: "srv_new",
+      connections: [
+        {
+          id: "direct:first.byspace.test:6777",
+          type: "directTcp",
+          endpoint: "first.byspace.test:6777",
+        },
+      ],
+    });
+    expect(automatic?.pinnedConnectionId).toBeNull();
   });
 });
 
@@ -379,6 +425,81 @@ describe("upsertHostConnectionInProfiles", () => {
       connection: third,
     });
     expect(added[0]?.connections.map((entry) => entry.id)).toEqual([first.id, second.id, third.id]);
+  });
+
+  it("preserves a pinned route when updating or adding routes", () => {
+    const first: HostConnection = {
+      id: "direct:a:6777",
+      type: "directTcp",
+      endpoint: "a:6777",
+      useTls: false,
+    };
+    const second: HostConnection = {
+      id: "direct:b:6777",
+      type: "directTcp",
+      endpoint: "b:6777",
+      useTls: false,
+    };
+    const existing: HostProfile = {
+      ...makeHost("srv_known"),
+      connections: [first],
+      pinnedConnectionId: first.id,
+    };
+
+    const added = upsertHostConnectionInProfiles({
+      profiles: [existing],
+      serverId: "srv_known",
+      connection: second,
+    });
+    expect(added[0]?.pinnedConnectionId).toBe(first.id);
+
+    const updated = upsertHostConnectionInProfiles({
+      profiles: added,
+      serverId: "srv_known",
+      connection: { ...second, useTls: true },
+    });
+    expect(updated[0]?.pinnedConnectionId).toBe(first.id);
+  });
+
+  it("remaps or clears a pinned route when its connection identity changes", () => {
+    const savedRelay: HostConnection = {
+      id: "relay:relay.example:443",
+      type: "relay",
+      relayEndpoint: "relay.example:443",
+      daemonPublicKeyB64: "same-key",
+    };
+    const tlsRelay: HostConnection = {
+      id: "relay:wss:relay.example:443",
+      type: "relay",
+      relayEndpoint: "relay.example:443",
+      useTls: true,
+      daemonPublicKeyB64: "same-key",
+    };
+    const withPinnedRelay: HostProfile = {
+      ...makeHost("srv_known"),
+      connections: [savedRelay],
+      pinnedConnectionId: savedRelay.id,
+    };
+    const remapped = upsertHostConnectionInProfiles({
+      profiles: [withPinnedRelay],
+      serverId: "srv_known",
+      connection: tlsRelay,
+    });
+    expect(remapped[0]?.pinnedConnectionId).toBe(tlsRelay.id);
+
+    const replacedHost: HostConnection = {
+      id: "relay:wss:new-relay.example:443",
+      type: "relay",
+      relayEndpoint: "new-relay.example:443",
+      useTls: true,
+      daemonPublicKeyB64: "new-key",
+    };
+    const cleared = upsertHostConnectionInProfiles({
+      profiles: remapped,
+      serverId: "srv_known",
+      connection: replacedHost,
+    });
+    expect(cleared[0]?.pinnedConnectionId).toBeNull();
   });
 
   it("rejects a stored profile carrying the removed preferred connection field", () => {

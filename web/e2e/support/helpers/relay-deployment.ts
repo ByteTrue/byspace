@@ -37,6 +37,7 @@ export async function connectDaemonWebAppOnlyThroughRelay(
     serverId: offer.serverId,
     label: "Relay deployment host",
     connections: [relayConnection],
+    pinnedConnectionId: null,
     createdAt: now,
     updatedAt: now,
   };

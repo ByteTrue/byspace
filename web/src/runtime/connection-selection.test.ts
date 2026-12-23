@@ -77,6 +77,60 @@ describe("selectFirstHealthyConnection", () => {
   });
 });
 
+describe("pinned route selection", () => {
+  const candidates = [
+    candidate(makeDirect("direct:a", "a:6777")),
+    candidate(makeRelay("relay:b", "relay.example:443")),
+  ];
+
+  it("selects only the pinned route even when earlier routes are healthy", () => {
+    const probeByConnectionId = probes({
+      "direct:a": { status: "available", latencyMs: 5 },
+      "relay:b": { status: "available", latencyMs: 80 },
+    });
+    expect(
+      selectFirstHealthyConnection({
+        candidates,
+        probeByConnectionId,
+        pinnedConnectionId: "relay:b",
+      }),
+    ).toBe("relay:b");
+    expect(
+      selectFirstHealthyConnection({
+        candidates,
+        probeByConnectionId: probes({
+          "direct:a": { status: "available", latencyMs: 5 },
+          "relay:b": { status: "unavailable", latencyMs: null },
+        }),
+        pinnedConnectionId: "relay:b",
+      }),
+    ).toBeNull();
+  });
+
+  it("waits for the pinned probe and never falls back to another healthy route", () => {
+    expect(
+      selectSettledFirstHealthyConnection({
+        candidates,
+        probeByConnectionId: probes({
+          "direct:a": { status: "available", latencyMs: 5 },
+          "relay:b": { status: "pending", latencyMs: null },
+        }),
+        pinnedConnectionId: "relay:b",
+      }),
+    ).toBeUndefined();
+    expect(
+      selectSettledFirstHealthyConnection({
+        candidates,
+        probeByConnectionId: probes({
+          "direct:a": { status: "available", latencyMs: 5 },
+          "relay:b": { status: "unavailable", latencyMs: null },
+        }),
+        pinnedConnectionId: "relay:b",
+      }),
+    ).toBeNull();
+  });
+});
+
 describe("selectSettledFirstHealthyConnection", () => {
   it("keeps waiting while an earlier saved route is still pending", () => {
     const candidates = [
