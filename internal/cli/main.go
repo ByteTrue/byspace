@@ -1616,6 +1616,16 @@ func waitSessionResp(ctx context.Context, ws cliWS, wantType, wantStatus string)
 			if reason == "" {
 				reason = "connection refused"
 			}
+			switch reason {
+			case "password_required":
+				reason = "Password required"
+			case "incorrect_password":
+				reason = "Incorrect password"
+			case "auth_required":
+				reason = "Authentication required"
+			case "invalid_credential":
+				reason = "Invalid credential"
+			}
 			return nil, fmt.Errorf("daemon rejected hello: %s", reason)
 		}
 		if env.Type != "session" {
@@ -1764,6 +1774,13 @@ func dialUnixSocket(ctx context.Context, socketPath string) (cliWS, error) {
 	transport := &http.Transport{
 		Proxy: nil,
 		DialContext: func(dialCtx context.Context, _, _ string) (net.Conn, error) {
+			// Windows owner IPC is a named pipe, but a Unix-domain socket path is also a valid
+			// local endpoint on Windows. Dial that filesystem socket directly instead of treating
+			// an absolute path as a named pipe.
+			if runtime.GOOS == "windows" && !strings.HasPrefix(socketPath, "\\\\.\\pipe\\") {
+				var dialer net.Dialer
+				return dialer.DialContext(dialCtx, "unix", socketPath)
+			}
 			return server.DialOwnerEndpoint(dialCtx, socketPath)
 		},
 	}
