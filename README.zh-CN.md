@@ -132,29 +132,27 @@ npm run lint
 
 ### 自托管 relay TLS
 
-自托管 relay 默认使用 `ws://`，除非显式启用 TLS。对于 nginx 后面、监听 443 的 relay，可以这样启动 daemon：
-
-```bash
-BYSPACE_RELAY_ENDPOINT=127.0.0.1:8080 \
-BYSPACE_RELAY_PUBLIC_ENDPOINT=relay.example.com:443 \
-BYSPACE_RELAY_USE_TLS=true \
-byspace daemon start
-```
-
-等价配置：
+自托管 relay 默认使用 `ws://`，除非显式启用 TLS。对于 nginx 后面、监听 443 的 relay，可以在 **Settings → your host → Relay** 添加一个 Relay endpoint，或写入配置：`address` 是配对链接公布的公网地址，`internalAddress` 是 daemon 实际拨号的内网地址。
 
 ```json
 {
   "daemon": {
-    "relay": {
-      "enabled": true,
-      "endpoint": "127.0.0.1:8080",
-      "publicEndpoint": "relay.example.com:443",
-      "useTls": true
-    }
+    "relayEndpoints": [
+      {
+        "id": "relay_vps",
+        "label": "VPS relay",
+        "address": "relay.example.com:443",
+        "useTls": true,
+        "internalAddress": "127.0.0.1:8080",
+        "internalUseTls": false,
+        "enabled": true
+      }
+    ]
   }
 }
 ```
+
+也可以在命令行添加并启用：`byspace onboard --relay-endpoint relay.example.com:443`。官方托管 relay 是列表里预置的一条普通端点，可以与自托管 relay 同时启用。配对链接打开的 Web 应用由独立的 Web base URL 决定（`byspace onboard --web-origin <url>` 或 Relay 设置页）。
 
 最小 nginx WebSocket 代理配置：
 

@@ -374,13 +374,8 @@ func relayWebSocketURL(endpoint string, useTLS bool) string {
 func (s *Server) relayOverrideValue() string {
 	s.mu.Lock()
 	override := strings.TrimSpace(s.relayOverride)
-	useTLS := s.relayUseTLS
 	s.mu.Unlock()
 	if override != "" {
-		if envTLS := strings.TrimSpace(os.Getenv("BYSPACE_RELAY_USE_TLS")); envTLS == "true" || envTLS == "1" {
-			useTLS = true
-		}
-		_ = useTLS
 		return override
 	}
 	return strings.TrimSpace(os.Getenv("BYSPACE_RELAY_ENDPOINT"))

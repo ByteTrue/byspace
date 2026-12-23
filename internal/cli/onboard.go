@@ -18,7 +18,7 @@ import (
 // `byspace onboard` writes a working configuration in one step.
 //
 // Ported from commands/onboard.ts. The wizard exists because a first run has several decisions
-// that all have to be right before anything works — listen address, relay endpoint, CORS origin,
+// that all have to be right before anything works — listen address, relay endpoints, Web base URL, CORS origin,
 // MCP injection — and discovering them one failure at a time is a bad introduction. Every flag is
 // optional; the defaults are what a single-machine setup wants, and running it again with one
 // flag changed is how the user fixes it.
@@ -121,10 +121,10 @@ func runOnboard(args []string, stdout io.Writer) error {
 	homeDir := fs.String("home", "", "byspace home directory")
 	listen := fs.String("listen", "", "daemon listen address")
 	port := fs.Int("port", 0, "daemon port")
-	relayOn := fs.Bool("relay", false, "enable the hosted relay")
-	noRelay := fs.Bool("no-relay", false, "disable the relay")
-	relayEndpointFlag := fs.String("relay-endpoint", "", "self-hosted relay (host[:port] or ws(s)://host[:port])")
-	webOrigin := fs.String("web-origin", "", "canonical Web base URL for a separately hosted web UI")
+	relayOn := fs.Bool("relay", false, "enable the official hosted relay endpoint")
+	noRelay := fs.Bool("no-relay", false, "disable every relay endpoint")
+	relayEndpointFlag := fs.String("relay-endpoint", "", "add or update a relay endpoint (host[:port] or ws(s)://host[:port])")
+	webOrigin := fs.String("web-origin", "", "canonical Web base URL that pairing links open")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

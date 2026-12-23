@@ -229,7 +229,7 @@ snapshot so a mixed edit can apply its live subset and still name the paths that
     appendSystemPrompt: string,    // appended to supported provider system/developer prompts
     agentProfiles: AgentProfile[],        // named agent launch bundles; omitted means none
     cors: { allowedOrigins: string[] },
-    relay: { enabled: boolean, endpoint: string, publicEndpoint: string, useTls: boolean, publicUseTls: boolean }, // new homes materialize enabled: false
+    relayEndpoints: RelayEndpoint[], // ordered daemon-wide list; pre-populated official entry disabled by default
     update: {                      // the daemon's own update cadence; read on every pass
       autoCheck: boolean,          // look the newest release up on a schedule; default true
       autoDownload: boolean,       // a scheduled check installs what it finds; default true
@@ -239,7 +239,7 @@ snapshot so a mixed edit can apply its live subset and still name the paths that
     auth: { password: string }    // bcrypt hash, optional
   },
   app: {
-    baseUrl: string
+    baseUrl: string                  // canonical Web base URL that Pairing links open; independent of relayEndpoints
   },
   worktrees?: {
     root?: string            // optional root for new worktrees; defaults to $BYSPACE_HOME/worktrees
@@ -282,6 +282,8 @@ snapshot so a mixed edit can apply its live subset and still name the paths that
   }
 }
 ```
+
+`relayEndpoints` entries carry `id`, `label`, `address`, `useTls`, `internalAddress`, `internalUseTls`, and `enabled`. Addresses normalize to a lowercase `host:port` with the port implied by TLS; invalid entries and duplicate normalized addresses are rejected. An absent key materializes the disabled official entry, and an explicitly empty list stays empty.
 
 All fields are optional with sensible defaults. `internal/store/config_validation.go` validates the
 flat config: it rejects a non-boolean `idleRuntimeCleanup`, and `validateChiefConfig` rejects an
@@ -575,9 +577,9 @@ bookkeeping may scan opaque row sizes during a deferred write, never during host
 before a requested cache row can paint. The row store is not encrypted. A cached timeline can contain
 source code, prompts, and tool output; encrypted-at-rest storage is a separate security decision.
 
-### Host registry salvage notice
+### Browser host registry
 
-The browser host registry remains `@byspace:daemon-registry`, now parsed per entry so one bad or legacy record cannot wipe valid hosts. Legacy hosts keep their host/connection metadata without old per-connection password values (no secret migration), unreadable entries are preserved under `@byspace:daemon-registry:unreadable` when the registry is rewritten, and `@byspace:host-legacy-notice-v1` stores the affected host names until the user dismisses the one-time notice.
+The browser host registry is `@byspace:daemon-registry`, an array of `HostProfile` records validated against `StoredHostRegistrySchema` and normalized on load. Each Host stores its label, appearance, shared host password, `connections` array in device-local priority order (Relay routes with an optional label plus direct/socket/pipe/SSH/routed routes), and `pinnedConnectionId` (`string | null`). Relay route identity uses the normalized endpoint and TLS setting; pasting a Pairing link appends or updates a Relay route in place while preserving host metadata and the shared credential. There is no legacy host parser, unreadable-entry backup, or migration path: a registry that fails validation is discarded and the device re-pairs.
 
 ### Draft Store
 

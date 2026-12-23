@@ -23,16 +23,16 @@ Clients connect to the daemon over WebSocket. There are two ways to establish th
 
 ## Relay connections (recommended)
 
-The relay is the simplest way to connect from your phone. It requires no VPN setup, no port forwarding, and no firewall configuration. The daemon can stay bound to localhost or a socket file, it connects _outbound_ to the relay, and your phone meets it there. The relay routes ciphertext and cannot read your content; the full threat model is in [SECURITY.md](https://github.com/ByteTrue/byspace/blob/main/SECURITY.md).
+The relay is the simplest way to connect from your phone. It requires no VPN setup, no port forwarding, and no firewall configuration. The daemon can stay bound to localhost or a socket file, it connects _outbound_ to every enabled Relay endpoint, and your phone meets it there. The relay routes ciphertext and cannot read your content; the full threat model is in [SECURITY.md](https://github.com/ByteTrue/byspace/blob/main/SECURITY.md).
 
-Relay is off on new installations. Turn it on explicitly: **Enable relay** in **Settings → your host → Pair a device**, or `byspace onboard --relay` on the daemon machine. Leaving it off keeps the daemon available for direct TCP, Tailscale, or other VPN connections. `byspace pair` prints a pairing offer for the daemon as it is configured and does not enable the relay.
+Relay is off on new installations until you enable an endpoint. Turn it on explicitly in **Settings → your host → Relay** (enable the official endpoint or add a self-hosted Relay endpoint), or with `byspace onboard --relay` or `--relay-endpoint <address>` on the daemon machine. Leaving every endpoint disabled keeps the daemon available for direct TCP, Tailscale, or other VPN connections. `byspace pair` prints one Pairing link per enabled Relay endpoint and does not enable the relay.
 
 > **The relay is designed to be untrusted.** All traffic between your phone and daemon is end-to-end encrypted. The relay server cannot read your messages, see your code, or modify traffic without detection. Even if the relay is compromised, your data remains protected.
 
 ### How it works
 
 1. The daemon generates a persistent ECDH keypair and stores it in `$BYSPACE_HOME/daemon-keypair.json`
-2. When you scan the QR code or click the pairing link, your phone receives the daemon's public key
+2. When you scan the QR code or click a Pairing link, your phone receives the daemon's public key and the Relay endpoint that link names
 3. Your phone sends a handshake message with its own public key. The daemon will not accept any commands until this handshake completes.
 4. Each side combines its Curve25519 key with the peer public key, then uses the resulting NaCl
    `box` channel for XSalsa20-Poly1305 protected payloads.
@@ -50,7 +50,7 @@ The daemon requires a valid cryptographic handshake before processing any comman
 
 ### Trust model
 
-The QR code or pairing link is the trust anchor. It contains the daemon's public key, which is required to establish the encrypted connection. Treat it like a password, don't share it publicly.
+The QR code or Pairing link is the trust anchor. It contains the daemon's public key, which is required to establish the encrypted connection, and names one Relay endpoint. Every enabled Relay endpoint produces its own Pairing link with the same daemon key. Treat each link like a password, don't share it publicly.
 
 ## Direct connections
 
@@ -126,7 +126,7 @@ BySpace never stores or transmits provider API keys. Agents run in your user con
 ## Recommendations
 
 - **Use the relay** for mobile access, it's the simplest option and all traffic is end-to-end encrypted
-- **Treat the QR code like a password**, anyone with the pairing offer can connect to your daemon
+- **Treat a Pairing link or its QR code like a password**, anyone with it can connect to your daemon
 - **Set a password** if you bind to a network address, it prevents unauthorized clients from controlling your agents
 - **Never bind to 0.0.0.0 without a password**, without one, any device on your network can connect
 - **Scope Docker mounts tightly**, agents can access mounted workspaces and provider credentials

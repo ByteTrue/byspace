@@ -708,8 +708,8 @@ export const MutableDaemonConfigPatchSchema = z
       })
       .passthrough()
       .optional(),
-    // Set by `byspace onboard --web-origin`: pairing links point at a self-hosted
-    // web app and its origin is allowlisted for WebSocket upgrades.
+    // Canonical Web base URL that Pairing links open. `byspace onboard --web-origin`
+    // writes it and allowlists the origin for WebSocket upgrades.
     app: z.object({ baseUrl: z.string().optional() }).passthrough().optional(),
     // The daemon's own lifecycle settings. A patch carries only what the user touched, so the
     // preferences inside `update` stay partial.
