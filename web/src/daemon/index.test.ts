@@ -1466,6 +1466,7 @@ test("settings config round-trip retains provider environment removals", async (
       payload: {
         requestId: "scoped-environment",
         config: {
+          relayEndpoints: [],
           providers,
           autoArchiveAfterMerge: false,
           idleRuntimeCleanup: true,

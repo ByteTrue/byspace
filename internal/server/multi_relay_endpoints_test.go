@@ -343,7 +343,7 @@ func TestStartupRelayOverrideReplacesTheEndpointSetForThatLaunch(t *testing.T) {
 	}
 	override := startTestRelayInstance(t)
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
-	srv, err := New(Options{HomeDir: homeDir, Version: "test", RelayOverride: override.address})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: homeDir, Version: "test", RelayOverride: override.address}))
 	if err != nil {
 		t.Fatal(err)
 	}

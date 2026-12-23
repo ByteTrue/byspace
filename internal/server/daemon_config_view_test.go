@@ -111,6 +111,7 @@ func TestTakeDaemonNetworkPatch(t *testing.T) {
 // be loaded, the daemon reports that error instead of answering with an empty config object.
 func TestRejectedConfigWriteFailsExplicitlyWhenConfigViewIsUnreadable(t *testing.T) {
 	homeDir := t.TempDir()
+	srv := newIsolatedTestServer(t, homeDir)
 	raw, err := json.Marshal(map[string]any{
 		"version": 1,
 		"daemon":  map[string]any{"relayEndpoints": "not-a-list"},
@@ -121,7 +122,6 @@ func TestRejectedConfigWriteFailsExplicitlyWhenConfigViewIsUnreadable(t *testing
 	if err := os.WriteFile(filepath.Join(homeDir, "config.json"), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	srv := newIsolatedTestServer(t, homeDir)
 	ctx, ws := dialUpdateSession(t, srv)
 	sendSessionFrame(t, ctx, ws, map[string]any{
 		"type":      "set_daemon_config_request",
