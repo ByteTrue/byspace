@@ -17,6 +17,7 @@ import {
   createOfficialRelayEndpoint,
   isOfficialRelayEndpoint,
   OVERRIDE_RELAY_ENDPOINT_ID,
+  relayEndpointAddressKey,
   relayEndpointNeedsHttpsWarning,
 } from "@/hosts/relay-endpoints";
 import {
@@ -55,10 +56,6 @@ function inUsePromptCopy(action: "edit" | "disable" | "remove"): InUsePromptCopy
         confirmKey: "settings.host.relay.inUse.remove",
       };
   }
-}
-
-function endpointAddressKey(value: string): string {
-  return value.trim().toLowerCase();
 }
 
 function RelayStatusBadge({
@@ -269,7 +266,7 @@ export function RelayEndpointsSection({
 
   const isEndpointInUse = useCallback(
     (endpoint: RelayEndpoint) =>
-      activeRelayEndpoint !== null && endpointAddressKey(endpoint.address) === activeRelayEndpoint,
+      activeRelayEndpoint !== null && relayEndpointAddressKey(endpoint) === activeRelayEndpoint,
     [activeRelayEndpoint],
   );
 
@@ -379,7 +376,10 @@ export function RelayEndpointsSection({
 
   const hasOfficialEndpoint = endpoints.some(isOfficialRelayEndpoint);
   const handleAddOfficial = useCallback(() => {
-    void applyEndpoints([...endpoints, createOfficialRelayEndpoint(false)]);
+    void applyEndpoints([
+      ...endpoints,
+      createOfficialRelayEndpoint({ enabled: false, existingEndpoints: endpoints }),
+    ]);
   }, [applyEndpoints, endpoints]);
 
   const persistedIds = new Set(endpoints.map((endpoint) => endpoint.id));

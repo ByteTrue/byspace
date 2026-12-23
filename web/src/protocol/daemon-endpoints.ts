@@ -148,27 +148,55 @@ export function relayEndpointDefaultsToTls(endpoint: string): boolean {
   }
 }
 
-export function serializeRelayConnectionUri(parts: ParsedRelayConnectionUri): string {
-  const url = new URL(
-    `relay://${parts.offer.relay.endpoint}/${encodeURIComponent(parts.offer.serverId)}`,
-  );
-  url.searchParams.set("key", parts.offer.daemonPublicKeyB64);
-  let useTls = parts.offer.relay.useTls;
-  if (parts.offer.v === 3) {
-    if (!RELAY_ROUTE_ID_PATTERN.test(parts.offer.relay.routeId)) {
+export interface RelayUriParts {
+  serverId: string;
+  daemonPublicKeyB64: string;
+  endpoint: string;
+  useTls: boolean;
+  routeId?: string;
+  minimumSecurityMode?: "protected";
+  label?: string;
+  invite?: string;
+  password?: string;
+}
+
+/** One serializer for the relay:// grammar, shared by connection URIs and invite links. */
+export function serializeRelayUri(parts: RelayUriParts): string {
+  const url = new URL(`relay://${parts.endpoint}/${encodeURIComponent(parts.serverId)}`);
+  url.searchParams.set("key", parts.daemonPublicKeyB64);
+  if (parts.routeId !== undefined) {
+    if (!RELAY_ROUTE_ID_PATTERN.test(parts.routeId)) {
       throw new Error("Relay connection URI has an invalid route");
     }
-    url.searchParams.set("route", parts.offer.relay.routeId);
-    useTls ??= relayEndpointDefaultsToTls(parts.offer.relay.endpoint);
+    url.searchParams.set("route", parts.routeId);
   }
-  if (useTls) url.searchParams.set("ssl", "true");
-  if (parts.offer.minimumSecurityMode) {
-    url.searchParams.set("security", parts.offer.minimumSecurityMode);
+  if (parts.useTls) url.searchParams.set("ssl", "true");
+  if (parts.minimumSecurityMode) {
+    url.searchParams.set("security", parts.minimumSecurityMode);
   }
   if (parts.password) url.searchParams.set("password", parts.password);
-  if (parts.offer.label) url.searchParams.set("label", parts.offer.label);
-  if (parts.offer.invite) url.searchParams.set("invite", parts.offer.invite);
+  if (parts.label) url.searchParams.set("label", parts.label);
+  if (parts.invite) url.searchParams.set("invite", parts.invite);
   return url.toString();
+}
+
+export function serializeRelayConnectionUri(parts: ParsedRelayConnectionUri): string {
+  const offer = parts.offer;
+  let useTls = offer.relay.useTls;
+  if (offer.v === 3) {
+    useTls ??= relayEndpointDefaultsToTls(offer.relay.endpoint);
+  }
+  return serializeRelayUri({
+    serverId: offer.serverId,
+    daemonPublicKeyB64: offer.daemonPublicKeyB64,
+    endpoint: offer.relay.endpoint,
+    useTls: useTls ?? false,
+    ...(offer.v === 3 ? { routeId: offer.relay.routeId } : {}),
+    ...(offer.minimumSecurityMode ? { minimumSecurityMode: offer.minimumSecurityMode } : {}),
+    ...(parts.password ? { password: parts.password } : {}),
+    ...(offer.label ? { label: offer.label } : {}),
+    ...(offer.invite ? { invite: offer.invite } : {}),
+  });
 }
 
 export type RelayRole = "server" | "client";

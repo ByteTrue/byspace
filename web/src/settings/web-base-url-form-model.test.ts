@@ -62,4 +62,21 @@ describe("web base URL form model", () => {
     failing.setDraft("https://next.example");
     expect(failing.getState().phase).toEqual({ status: "idle" });
   });
+
+  test("applies external config values without overwriting a dirty or saving draft", () => {
+    const model = openWebBaseUrlForm({
+      initialValue: "https://app.example",
+      save: vi.fn(async () => {}),
+    });
+    model.applyExternalValue("https://external.example/");
+    expect(model.getState()).toMatchObject({
+      draft: "https://external.example/",
+      normalized: "https://external.example",
+      phase: { status: "idle" },
+    });
+
+    model.setDraft("https://draft.example");
+    model.applyExternalValue("https://other.example");
+    expect(model.getState().draft).toBe("https://draft.example");
+  });
 });

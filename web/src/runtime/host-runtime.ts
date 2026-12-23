@@ -111,7 +111,35 @@ export type ActiveConnection =
   | { type: "directPipe"; endpoint: string; display: "pipe" }
   | { type: "remoteSsh"; endpoint: string; display: "ssh" }
   | { type: "routed"; endpoint: string; display: "routed" }
-  | { type: "relay"; endpoint: string; display: "relay"; label?: string };
+  | { type: "relay"; endpoint: string; display: "relay"; useTls: boolean; label?: string };
+
+interface ActiveConnectionOnlineInput {
+  candidates: ConnectionCandidate[];
+  activeConnectionId: string | null;
+  activeConnection: HostConnection | null;
+  activeDaemonConnection: DaemonConnection | null;
+}
+
+interface ProbeCycleInput {
+  manual: boolean;
+  forceProbe: boolean;
+}
+
+interface ActiveConnectionFailureInput {
+  daemonConnection: DaemonConnection;
+  connection: HostConnection;
+  state: ConnectionState;
+}
+
+interface BuildActiveConnectionPatchInput {
+  daemonConnection: DaemonConnection;
+  connection: HostConnection;
+  state: ConnectionState;
+  failure: ConnectionFailure | null;
+  rejection: DaemonConnection["helloRejection"];
+}
+
+type HandleActiveConnectionStatusInput = ActiveConnectionFailureInput;
 
 export type HostRuntimeAgentDirectoryStatus =
   | "idle"
@@ -263,6 +291,7 @@ export function activeConnectionForConnection(connection: HostConnection): Activ
     type: "relay",
     endpoint: connection.relayEndpoint,
     display: "relay",
+    useTls: connection.useTls ?? false,
     ...(connection.label ? { label: connection.label } : {}),
   };
 }
@@ -1485,12 +1514,7 @@ export class HostRuntimeController {
     }
   }
 
-  private isActiveConnectionOnline(input: {
-    candidates: ConnectionCandidate[];
-    activeConnectionId: string | null;
-    activeConnection: HostConnection | null;
-    activeDaemonConnection: DaemonConnection | null;
-  }): boolean {
+  private isActiveConnectionOnline(input: ActiveConnectionOnlineInput): boolean {
     const { candidates, activeConnectionId, activeConnection, activeDaemonConnection } = input;
     if (!activeConnectionId || !activeConnection || !activeDaemonConnection) return false;
     if (!candidates.some((candidate) => candidate.connectionId === activeConnectionId)) {
@@ -1519,7 +1543,7 @@ export class HostRuntimeController {
     return tasks;
   }
 
-  private async runProbeCycle(input: { manual: boolean; forceProbe: boolean }): Promise<void> {
+  private async runProbeCycle(input: ProbeCycleInput): Promise<void> {
     const requestVersion = ++this.probeRequestVersion;
     if (this.host.connections.length === 0) {
       if (!this.isCurrentProbeRequest(requestVersion)) return;
@@ -1772,11 +1796,9 @@ export class HostRuntimeController {
     }
   }
 
-  private activeConnectionFailureForState(input: {
-    daemonConnection: DaemonConnection;
-    connection: HostConnection;
-    state: ConnectionState;
-  }): ConnectionFailure | null {
+  private activeConnectionFailureForState(
+    input: ActiveConnectionFailureInput,
+  ): ConnectionFailure | null {
     const { daemonConnection, connection, state } = input;
     const rejection = daemonConnection.helloRejection;
     const connectionFailure = daemonConnection.lastFailure ?? null;
@@ -1807,13 +1829,9 @@ export class HostRuntimeController {
     return probeByConnectionId;
   }
 
-  private buildActiveConnectionPatch(input: {
-    daemonConnection: DaemonConnection;
-    connection: HostConnection;
-    state: ConnectionState;
-    failure: ConnectionFailure | null;
-    rejection: DaemonConnection["helloRejection"];
-  }): HostRuntimeSnapshotPatch {
+  private buildActiveConnectionPatch(
+    input: BuildActiveConnectionPatchInput,
+  ): HostRuntimeSnapshotPatch {
     const { daemonConnection, connection, state, failure, rejection } = input;
     const patch: HostRuntimeSnapshotPatch = {
       ...toSnapshotConnectionPatch(this.connectionMachineState, this.connectionEpoch),
@@ -1834,11 +1852,7 @@ export class HostRuntimeController {
     return patch;
   }
 
-  private handleActiveConnectionStatus(input: {
-    daemonConnection: DaemonConnection;
-    connection: HostConnection;
-    state: ConnectionState;
-  }): void {
+  private handleActiveConnectionStatus(input: HandleActiveConnectionStatusInput): void {
     const { daemonConnection, connection, state } = input;
     if (this.activeDaemonConnection !== daemonConnection) return;
     if (state.status === "disconnected" || state.status === "disposed") {

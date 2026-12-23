@@ -120,8 +120,8 @@ func (s *Server) diagnosticSensitiveValues() []string {
 		if state.LastError != nil && strings.TrimSpace(*state.LastError) != "" {
 			values = append(values, *state.LastError)
 		}
-		if state.InternalAddress != nil && strings.TrimSpace(*state.InternalAddress) != "" {
-			values = append(values, *state.InternalAddress)
+		if state.Internal != nil && strings.TrimSpace(state.Internal.Address) != "" {
+			values = append(values, state.Internal.Address)
 		}
 	}
 	if endpoints, err := s.effectiveRelayEndpoints(); err == nil {
@@ -129,8 +129,8 @@ func (s *Server) diagnosticSensitiveValues() []string {
 			if strings.TrimSpace(endpoint.Address) != "" {
 				values = append(values, endpoint.Address)
 			}
-			if endpoint.InternalAddress != nil && strings.TrimSpace(*endpoint.InternalAddress) != "" {
-				values = append(values, *endpoint.InternalAddress)
+			if endpoint.Internal != nil && strings.TrimSpace(endpoint.Internal.Address) != "" {
+				values = append(values, endpoint.Internal.Address)
 			}
 		}
 	} else if override := s.relayOverrideValue(); override != "" {

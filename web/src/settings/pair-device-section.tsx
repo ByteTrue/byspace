@@ -22,6 +22,7 @@ import { TailscaleRow } from "@/devices/tailscale-row";
 import { SettingsCard, SettingsSection } from "@/components/settings";
 import { PairingOfferCard } from "@/hosts/pairing-offer-card";
 import { useDaemonPairingOffers, useEnableOfficialRelay } from "@/hosts/use-daemon-pairing-offers";
+import { canManageDaemon } from "@/devices/access-model";
 import type { DaemonPairingOffer } from "@/protocol/messages";
 
 const RELAY_DOCS_URL = "https://github.com/ByteTrue/byspace/blob/main/SECURITY.md";
@@ -86,6 +87,7 @@ export function PairDeviceSection({ serverId, onClose, onOpenPassword }: PairDev
         enableError={enableRelay.error}
         onRetry={handleRetry}
         onEnableRelay={handleEnableRelay}
+        canEnableRelay={canManageDaemon(serverInfo?.permissions)}
         onClose={onClose}
         passwordConfigured={serverInfo?.passwordConfigured === true}
         canSetPassword={canOfferSetPassword(serverInfo, onOpenPassword)}
@@ -111,6 +113,7 @@ interface PairDeviceBodyProps {
   enableError: Error | null;
   onRetry: () => void;
   onEnableRelay: () => void;
+  canEnableRelay: boolean;
   onClose: () => void;
   passwordConfigured: boolean;
   canSetPassword: boolean;
@@ -222,20 +225,27 @@ function RelayConsent(props: PairDeviceBodyProps) {
           <AlertDescription>{props.enableError.message}</AlertDescription>
         </Alert>
       ) : null}
+      {props.canEnableRelay ? null : (
+        <Alert data-testid="pair-device-relay-permission">
+          <AlertDescription>{t("settings.host.relay.permission.manage")}</AlertDescription>
+        </Alert>
+      )}
       <UnprotectedPairingAlert {...props} />
       <div className="flex flex-row gap-3">
         <Button variant="secondary" className="flex-1" onClick={props.onClose}>
           {t("pairing.device.notNow")}
         </Button>
-        <Button
-          variant="default"
-          className="flex-1"
-          onClick={props.onEnableRelay}
-          disabled={props.enablePending}
-        >
-          {props.enablePending ? <Spinner data-icon="inline-start" /> : null}
-          {enableButtonLabel}
-        </Button>
+        {props.canEnableRelay ? (
+          <Button
+            variant="default"
+            className="flex-1"
+            onClick={props.onEnableRelay}
+            disabled={props.enablePending}
+          >
+            {props.enablePending ? <Spinner data-icon="inline-start" /> : null}
+            {enableButtonLabel}
+          </Button>
+        ) : null}
       </div>
       <div className="flex flex-row items-start gap-2 border-t pt-4">
         {/* mt-px: seats the glyph on the hint's first text line */}

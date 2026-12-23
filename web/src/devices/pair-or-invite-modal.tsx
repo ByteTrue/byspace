@@ -7,7 +7,6 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import * as QRCode from "qrcode";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
@@ -16,10 +15,10 @@ import { Button } from "@/ui/button";
 import { Input } from "@/ui/input";
 import { Spinner } from "@/ui/spinner";
 import { useFetchQuery } from "@/data/query";
-import { daemonPairingOfferQrQueryKey } from "@/data/daemon-pairing";
 import { useHostRuntimeConnection, useHostRuntimeSnapshot } from "@/runtime/host-runtime";
 import { useDaemonPairingOffers, useEnableOfficialRelay } from "@/hosts/use-daemon-pairing-offers";
 import { PairingLinkField } from "@/hosts/pairing-link-field";
+import { PairingQrTile, usePairingQr } from "@/hosts/pairing-qr";
 import { canManageDaemon } from "@/devices/access-model";
 import { useSessionStore } from "@/stores/session-store";
 import type { DirectEndpoint } from "@/protocol/invite-links";
@@ -476,16 +475,29 @@ function NameAndRoleFields({ model, state }: { model: InviteFormModel; state: In
 }
 
 function connectionLabel(choice: InviteConnectionChoice, t: TFunction): string {
-  if (choice.kind === "relay") return choice.label?.trim() || t("devices.transport.relay");
-  if (choice.kind === "direct") return t("devices.invite.direct");
-  return TAILSCALE_LABEL;
+  switch (choice.kind) {
+    case "relay":
+      return choice.label.trim() || t("devices.transport.relay");
+    case "relay-enable":
+      return t("devices.transport.relay");
+    case "direct":
+      return t("devices.invite.direct");
+    case "tailscale":
+      return TAILSCALE_LABEL;
+  }
 }
 
 function connectionChoiceTestID(choice: InviteConnectionChoice): string {
-  if (choice.kind === "relay" && choice.endpointId !== null) {
-    return `relay-${choice.endpointId}`;
+  switch (choice.kind) {
+    case "relay":
+      return `relay-${choice.endpointId}`;
+    case "relay-enable":
+      return "relay";
+    case "direct":
+      return "direct";
+    case "tailscale":
+      return "tailscale";
   }
-  return choice.kind;
 }
 
 function ConnectionChoice({
@@ -568,15 +580,7 @@ function ShareStep({
 }) {
   const { t } = useTranslation();
   const { link, linkKind, expiry, expired, recipient } = state;
-  const qrQuery = useFetchQuery({
-    queryKey: daemonPairingOfferQrQueryKey(link),
-    queryFn: () =>
-      QRCode.toString(link, { type: "svg", errorCorrectionLevel: "M", margin: 1, width: 480 }),
-    enabled: Boolean(link) && !expired,
-    dataShape: "value",
-    staleTimeMs: 5 * 60 * 1000,
-  });
-  const markup = useMemo(() => (qrQuery.data ? { __html: qrQuery.data } : null), [qrQuery.data]);
+  const qrState = usePairingQr({ url: link, enabled: Boolean(link) && !expired });
   const handleStartOver = useCallback(() => model.startOver(), [model]);
   if (expired) {
     return (
@@ -613,18 +617,7 @@ function ShareStep({
   return (
     <div className="flex flex-col gap-3">
       <span className="text-center text-sm text-muted-foreground">{hint}</span>
-      <div className="flex aspect-square w-[304px] max-w-full items-center justify-center self-center rounded-xl border bg-white p-3">
-        {markup ? (
-          <div
-            role="img"
-            aria-label={t("pairing.device.qrAccessibility")}
-            className="size-full [&>svg]:size-full"
-            dangerouslySetInnerHTML={markup}
-          />
-        ) : (
-          <Spinner className="text-muted-foreground" />
-        )}
-      </div>
+      <PairingQrTile state={qrState} />
       <PairingLinkField
         key={link}
         url={link}

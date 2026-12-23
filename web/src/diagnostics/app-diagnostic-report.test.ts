@@ -61,6 +61,7 @@ describe("app diagnostics report", () => {
         type: "relay",
         endpoint: "relay.secret.test:443",
         display: "relay",
+        useTls: true,
       },
       connectionStatus: "online",
       daemonConnection: null,
@@ -146,7 +147,12 @@ describe("app diagnostics report", () => {
     const snapshot: HostRuntimeSnapshot = {
       serverId: host.serverId,
       activeConnectionId: "relay:relay.secret.test:443",
-      activeConnection: { type: "relay", endpoint: "relay.secret.test:443", display: "relay" },
+      activeConnection: {
+        type: "relay",
+        endpoint: "relay.secret.test:443",
+        display: "relay",
+        useTls: true,
+      },
       connectionStatus: "error",
       daemonConnection: null,
       lastError: "Could not reach the relay",

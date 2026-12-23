@@ -18,6 +18,7 @@ export interface WebBaseUrlFormModel {
   getState(): WebBaseUrlFormState;
   subscribe(listener: () => void): () => void;
   setDraft(value: string): void;
+  applyExternalValue(value: string): void;
   save(): Promise<void>;
 }
 
@@ -46,6 +47,7 @@ function isValidWebBaseUrl(value: string): boolean {
 
 export function openWebBaseUrlForm(input: WebBaseUrlFormInput): WebBaseUrlFormModel {
   const listeners = new Set<() => void>();
+  let externalValue = input.initialValue;
   let draft = input.initialValue;
   let phase: WebBaseUrlSavePhase = { status: "idle" };
 
@@ -76,10 +78,27 @@ export function openWebBaseUrlForm(input: WebBaseUrlFormInput): WebBaseUrlFormMo
     publish({ phase: { status: "saving" } });
     try {
       await input.save(value);
+      externalValue = value;
       publish({ draft: value, phase: { status: "saved" } });
     } catch (error) {
       publish({ phase: { status: "failed", message: toErrorMessage(error) } });
     }
+  }
+
+  function applyExternalValue(value: string): void {
+    const previousNormalized = normalizeWebBaseUrl(externalValue);
+    const nextNormalized = normalizeWebBaseUrl(value);
+    if (nextNormalized === previousNormalized) {
+      externalValue = value;
+      return;
+    }
+    externalValue = value;
+    if (phase.status === "saving") return;
+    if (normalizeWebBaseUrl(draft) !== previousNormalized) return;
+    draft = value;
+    phase = { status: "idle" };
+    state = buildState();
+    for (const listener of listeners) listener();
   }
 
   return {
@@ -93,6 +112,7 @@ export function openWebBaseUrlForm(input: WebBaseUrlFormInput): WebBaseUrlFormMo
     setDraft(value) {
       publish({ draft: value, phase: { status: "idle" } });
     },
+    applyExternalValue,
     save,
   };
 }

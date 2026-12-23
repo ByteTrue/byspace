@@ -76,6 +76,7 @@ describe("describeActiveConnection", () => {
         type: "relay",
         endpoint: "relay.byspace.sh:443",
         display: "relay",
+        useTls: true,
       }),
     ).toEqual({ kind: "relay", detail: "relay.byspace.sh" });
 
@@ -84,6 +85,7 @@ describe("describeActiveConnection", () => {
         type: "relay",
         endpoint: "relay.byspace.sh:443",
         display: "relay",
+        useTls: true,
         label: "Home VPS",
       }),
     ).toEqual({ kind: "relay", detail: "Home VPS" });

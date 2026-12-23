@@ -573,7 +573,6 @@ export const DaemonPairingOfferSchema = z.object({
   address: z.string().min(1),
   useTls: z.boolean(),
   url: z.string().min(1),
-  qr: z.string().nullable(),
 });
 export type DaemonPairingOffer = z.infer<typeof DaemonPairingOfferSchema>;
 

@@ -1,4 +1,11 @@
-import { useCallback, useState, useSyncExternalStore, type ChangeEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ChangeEvent,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { CircleAlert } from "lucide-react";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
@@ -21,15 +28,22 @@ export function RelayWebBaseUrlSection({
   onSaved: () => Promise<void>;
 }) {
   const { t } = useTranslation();
+  const patchConfigRef = useRef(patchConfig);
+  const onSavedRef = useRef(onSaved);
+  patchConfigRef.current = patchConfig;
+  onSavedRef.current = onSaved;
   const [model] = useState<WebBaseUrlFormModel>(() =>
     openWebBaseUrlForm({
       initialValue: configBaseUrl,
       async save(normalizedValue) {
-        await patchConfig({ app: { baseUrl: normalizedValue } });
-        await onSaved();
+        await patchConfigRef.current({ app: { baseUrl: normalizedValue } });
+        await onSavedRef.current();
       },
     }),
   );
+  useEffect(() => {
+    model.applyExternalValue(configBaseUrl);
+  }, [model, configBaseUrl]);
   const state = useSyncExternalStore(model.subscribe, model.getState, model.getState);
   const handleChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => model.setDraft(event.target.value),

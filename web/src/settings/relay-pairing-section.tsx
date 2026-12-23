@@ -10,19 +10,20 @@ import { Spinner } from "@/ui/spinner";
 import { PairingOfferCard } from "@/hosts/pairing-offer-card";
 import type { DaemonPairingOffer } from "@/protocol/messages";
 
+export type RelayPairingLoadState =
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | { status: "loaded"; offers: readonly DaemonPairingOffer[] };
+
 export interface RelayPairingSectionProps {
   canViewPairing: boolean;
-  isPending: boolean;
-  error: Error | null;
-  offers: readonly DaemonPairingOffer[];
+  loadState: RelayPairingLoadState;
   onRetry: () => void;
 }
 
 export function RelayPairingSection({
   canViewPairing,
-  isPending,
-  error,
-  offers,
+  loadState,
   onRetry,
 }: RelayPairingSectionProps) {
   const { t } = useTranslation();
@@ -36,11 +37,11 @@ export function RelayPairingSection({
         {t("settings.host.relay.permission.pairing")}
       </span>
     );
-  } else if (error) {
+  } else if (loadState.status === "error") {
     content = (
       <Alert variant="destructive" data-testid="host-relay-pairing-error">
         <CircleAlert />
-        <AlertDescription>{error.message}</AlertDescription>
+        <AlertDescription>{loadState.message}</AlertDescription>
         <AlertAction>
           <Button variant="outline" size="sm" onClick={onRetry}>
             <RotateCw data-icon="inline-start" />
@@ -49,14 +50,14 @@ export function RelayPairingSection({
         </AlertAction>
       </Alert>
     );
-  } else if (isPending) {
+  } else if (loadState.status === "loading") {
     content = (
       <div className="flex items-center gap-2 text-sm text-muted-foreground">
         <Spinner />
         {t("settings.host.relay.pairing.loading")}
       </div>
     );
-  } else if (offers.length === 0) {
+  } else if (loadState.offers.length === 0) {
     content = (
       <Empty className="border-0" data-testid="host-relay-pairing-empty">
         <EmptyHeader>
@@ -67,7 +68,7 @@ export function RelayPairingSection({
   } else {
     content = (
       <div className="flex flex-col gap-4">
-        {offers.map((offer) => (
+        {loadState.offers.map((offer) => (
           <Card
             key={offer.endpointId}
             className="p-4"

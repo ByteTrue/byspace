@@ -2,6 +2,7 @@ import {
   normalizeHostPort,
   normalizeLoopbackToLocalhost,
   relayEndpointDefaultsToTls,
+  serializeRelayUri,
 } from "@/protocol/daemon-endpoints";
 import {
   DirectTcpHostConnectionSchema,
@@ -189,7 +190,8 @@ function sameConnectionSlot(existing: HostConnection, incoming: HostConnection):
   return (
     existing.type === "relay" &&
     incoming.type === "relay" &&
-    existing.relayEndpoint === incoming.relayEndpoint
+    existing.relayEndpoint === incoming.relayEndpoint &&
+    (existing.useTls ?? false) === (incoming.useTls ?? false)
   );
 }
 
@@ -677,15 +679,17 @@ export function registryHasConnection(hosts: HostProfile[], connection: HostConn
 
 function relayConnectionUri(connection: RelayHostConnection, serverId: string): string | null {
   if (!serverId || !connection.daemonPublicKeyB64) return null;
-  const params = new URLSearchParams();
-  params.set("key", connection.daemonPublicKeyB64);
-  if (connection.routeId) params.set("route", connection.routeId);
-  if (connection.useTls) params.set("ssl", "true");
-  if (connection.minimumSecurityMode) {
-    params.set("security", connection.minimumSecurityMode);
-  }
-  if (connection.label) params.set("label", connection.label);
-  return `relay://${connection.relayEndpoint}/${encodeURIComponent(serverId)}?${params.toString()}`;
+  return serializeRelayUri({
+    serverId,
+    daemonPublicKeyB64: connection.daemonPublicKeyB64,
+    endpoint: connection.relayEndpoint,
+    useTls: connection.useTls ?? false,
+    ...(connection.routeId ? { routeId: connection.routeId } : {}),
+    ...(connection.minimumSecurityMode
+      ? { minimumSecurityMode: connection.minimumSecurityMode }
+      : {}),
+    ...(connection.label ? { label: connection.label } : {}),
+  });
 }
 
 export function hostConnectionUri(connection: HostConnection, serverId: string): string | null {

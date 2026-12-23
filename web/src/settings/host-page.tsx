@@ -46,10 +46,11 @@ import {
   useHostRuntimeIsConnected,
   useHostRuntimeSnapshot,
   useHosts,
+  type ActiveConnection,
 } from "@/runtime/host-runtime";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import { useSessionStore } from "@/stores/session-store";
-import type { HostConnection, HostProfile } from "@/types/host-connection";
+import type { HostProfile } from "@/types/host-connection";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { formatConnectionStatus, getConnectionStatusTone } from "@/utils/daemons";
 import type { Theme } from "@/styles/theme";
@@ -60,12 +61,17 @@ import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/i
 
 export { ConnectionsSection } from "@/settings/connections-section";
 
+interface HostConnectionBadge {
+  icon: React.ReactNode;
+  text: string;
+}
+
 function formatActiveConnectionBadge(
-  activeConnection: { type: HostConnection["type"]; display: string; label?: string } | null,
+  activeConnection: ActiveConnection | null,
   theme: Theme,
   t: TFunction,
   originLabel?: string | null,
-): { icon: React.ReactNode; text: string } | null {
+): HostConnectionBadge | null {
   if (!activeConnection) return null;
   if (activeConnection.type === "relay") {
     const label = activeConnection.label?.trim();

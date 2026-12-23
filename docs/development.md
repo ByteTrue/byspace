@@ -229,9 +229,9 @@ npm run dev:daemon                                                     # 127.0.0
 ```
 
 Two details that bite in that flow: `--relay-endpoint` treats a bare `host:8443` as plaintext
-(`useTLS := port == 443` in `internal/cli/onboard.go`), so spell `wss://relay.example.net:8443` for
-TLS on another port; and the dev home keeps whatever endpoint you add or enable there, so a dev
-daemon started later reconnects to it.
+(only port 443 implies TLS), so spell `wss://relay.example.net:8443` for TLS on another port; and
+the dev home keeps whatever endpoint you add or enable there, so a dev daemon started later
+reconnects to it.
 
 Automation uses `byspace project create/ls/rename/delete`, `byspace workspace create/ls/rename/archive`, `byspace heartbeat create/delete`, and the full `byspace schedule` group. Heartbeats stay deliberately smaller than schedules: create and delete only. Detach remains an explicit user lifecycle action rather than an agent command. `byspace run --new-workspace local|worktree` composes workspace creation with agent creation. `byspace worktree create/ls/archive` provides direct worktree operations.
 

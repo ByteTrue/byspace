@@ -2,8 +2,10 @@ import { describe, expect, test } from "vitest";
 import {
   createOfficialRelayEndpoint,
   enableOfficialRelayEndpoint,
+  isOfficialRelayEndpoint,
   normalizeRelayEndpointAddress,
   OFFICIAL_RELAY_ENDPOINT_ID,
+  relayEndpointAddressKey,
 } from "./relay-endpoints";
 import type { RelayEndpoint } from "@/protocol/messages";
 
@@ -43,7 +45,7 @@ describe("relay endpoint address normalization", () => {
 
 describe("official relay endpoint", () => {
   test("is disabled by default and can be enabled or added back", () => {
-    expect(createOfficialRelayEndpoint()).toMatchObject({
+    expect(createOfficialRelayEndpoint({ enabled: false, existingEndpoints: [] })).toMatchObject({
       id: OFFICIAL_RELAY_ENDPOINT_ID,
       address: "app.byspace.cc.cd:443",
       useTls: true,
@@ -64,10 +66,60 @@ describe("official relay endpoint", () => {
     expect(added[1]).toMatchObject({ id: OFFICIAL_RELAY_ENDPOINT_ID, enabled: true });
     expect(added[0].enabled).toBe(false);
 
-    const enabled = enableOfficialRelayEndpoint([
-      { ...createOfficialRelayEndpoint(false), label: "Hosted" },
-    ]);
+    const hosted: RelayEndpoint = {
+      ...createOfficialRelayEndpoint({ enabled: false, existingEndpoints: [] }),
+      label: "Hosted",
+    };
+    const enabled = enableOfficialRelayEndpoint([hosted]);
     expect(enabled).toHaveLength(1);
     expect(enabled[0]).toMatchObject({ id: OFFICIAL_RELAY_ENDPOINT_ID, enabled: true });
+  });
+
+  test("never rewrites a customized entry that holds the official id", () => {
+    const customized: RelayEndpoint = {
+      id: OFFICIAL_RELAY_ENDPOINT_ID,
+      label: "My self-hosted relay",
+      address: "relay.example.com:443",
+      useTls: false,
+      internalAddress: null,
+      internalUseTls: null,
+      enabled: false,
+    };
+    expect(isOfficialRelayEndpoint(customized)).toBe(false);
+    const enabled = enableOfficialRelayEndpoint([customized]);
+    expect(enabled).toHaveLength(2);
+    expect(enabled[0]).toEqual(customized);
+    expect(enabled[1]).toMatchObject({
+      label: "Official relay",
+      address: "app.byspace.cc.cd:443",
+      useTls: true,
+      enabled: true,
+    });
+    expect(enabled[1].id).not.toBe(OFFICIAL_RELAY_ENDPOINT_ID);
+  });
+
+  test("enables a matching official-address entry without rewriting its label or TLS", () => {
+    const edited: RelayEndpoint = {
+      id: "relay_my_official",
+      label: "Edited hosted",
+      address: "app.byspace.cc.cd:443",
+      useTls: false,
+      internalAddress: null,
+      internalUseTls: null,
+      enabled: false,
+    };
+    const enabled = enableOfficialRelayEndpoint([edited]);
+    expect(enabled).toEqual([{ ...edited, enabled: true }]);
+  });
+});
+
+describe("relay endpoint address key", () => {
+  test("normalizes address spelling and keeps TLS settings distinct", () => {
+    expect(relayEndpointAddressKey({ address: "WSS://Relay.Example.com/ws", useTls: false })).toBe(
+      relayEndpointAddressKey({ address: "relay.example.com", useTls: true }),
+    );
+    expect(relayEndpointAddressKey({ address: "relay.example.com:443", useTls: true })).not.toBe(
+      relayEndpointAddressKey({ address: "relay.example.com:443", useTls: false }),
+    );
   });
 });
