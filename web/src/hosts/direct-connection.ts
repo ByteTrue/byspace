@@ -35,10 +35,19 @@ export type DirectConnectionInput = DirectConnectionFormInput | DirectConnection
 
 export type DirectConnectionResolvedValue =
   | {
+      kind: "socket";
+      path: string;
+    }
+  | {
+      kind: "pipe";
+      path: string;
+    }
+  | {
       kind: "tcp";
       endpoint: string;
       useTls: boolean;
       password?: string;
+      invite?: string;
     }
   | {
       kind: "relay";
@@ -46,7 +55,10 @@ export type DirectConnectionResolvedValue =
       relayEndpoint: string;
       useTls: boolean;
       daemonPublicKeyB64: string;
+      routeId?: string;
+      minimumSecurityMode?: "protected";
       password?: string;
+      invite?: string;
     }
   | {
       kind: "offer";
@@ -365,15 +377,45 @@ function parseLooseTcpUri(rawUri: string): DirectConnectionResolvedValue | null 
     const useTls = sslParam ? TLS_QUERY_VALUES.has(sslParam.trim().toLowerCase()) : false;
     const rawPassword = url.password || url.searchParams.get("password") || "";
     const password = rawPassword ? decodeURIComponent(rawPassword) : undefined;
+    const invite = url.searchParams.get("invite") || undefined;
     return {
       kind: "tcp",
       endpoint: formatHostPort(host, port),
       useTls,
       ...(password ? { password } : {}),
+      ...(invite ? { invite } : {}),
     };
   } catch {
     return null;
   }
+}
+
+function parseSocketOrPipeInput(trimmed: string): DirectConnectionResolvedValue | null {
+  let path = "";
+  let kind: "socket" | "pipe" = "socket";
+  if (trimmed.startsWith("unix://")) {
+    path = trimmed.slice("unix://".length).trim();
+  } else if (trimmed.startsWith("pipe://")) {
+    kind = "pipe";
+    path = trimmed.slice("pipe://".length).trim();
+  } else if (trimmed.startsWith("\\\\.\\pipe\\") || trimmed.startsWith("\\\\.\\pipe")) {
+    kind = "pipe";
+    path = trimmed;
+  } else if (trimmed.startsWith("/")) {
+    path = trimmed;
+  } else {
+    return null;
+  }
+  if (!path) return null;
+  return kind === "pipe" ? { kind: "pipe", path } : { kind: "socket", path };
+}
+
+function resolveLocalUri(trimmed: string): DirectConnectionResolutionResult | null {
+  if (/^ssh:\/\//i.test(trimmed)) {
+    return { ok: false, error: "invalid_connection" };
+  }
+  const localPath = parseSocketOrPipeInput(trimmed);
+  return localPath ? { ok: true, value: localPath } : null;
 }
 
 function tryResolveStructuredUri(
@@ -390,6 +432,7 @@ function tryResolveStructuredUri(
         endpoint: formatHostPort(parsedTcp.host, parsedTcp.port),
         useTls: parsedTcp.useTls,
         ...(password ? { password } : {}),
+        ...(parsedTcp.invite ? { invite: parsedTcp.invite } : {}),
       },
     };
   } catch {
@@ -419,7 +462,12 @@ function tryResolveStructuredUri(
         relayEndpoint: parsedRelay.offer.relay.endpoint,
         useTls: Boolean(parsedRelay.offer.relay.useTls),
         daemonPublicKeyB64: parsedRelay.offer.daemonPublicKeyB64,
+        ...(parsedRelay.offer.v === 3 ? { routeId: parsedRelay.offer.relay.routeId } : {}),
+        ...(parsedRelay.offer.minimumSecurityMode
+          ? { minimumSecurityMode: parsedRelay.offer.minimumSecurityMode }
+          : {}),
         ...(password ? { password } : {}),
+        ...(parsedRelay.offer.invite ? { invite: parsedRelay.offer.invite } : {}),
       },
     };
   } catch {
@@ -437,6 +485,10 @@ function resolveUriConnection(
   }
 
   const passwordOverride = promptPassword?.trim() || undefined;
+  const local = resolveLocalUri(trimmed);
+  if (local) {
+    return local;
+  }
   const structured = tryResolveStructuredUri(trimmed, passwordOverride);
   if (structured) {
     return structured;
@@ -465,34 +517,39 @@ function resolveUriConnection(
     }
   }
 
-  if (!isUriLikeText(trimmed)) {
-    try {
-      const parsedHostPort = parseHostPort(trimmed);
-      return {
-        ok: true,
-        value: {
-          kind: "tcp",
-          endpoint: formatHostPort(parsedHostPort.host, parsedHostPort.port),
-          useTls: false,
-          ...(passwordOverride ? { password: passwordOverride } : {}),
-        },
-      };
-    } catch {
-      if (!trimmed.includes("/") && !trimmed.includes("?") && !trimmed.includes("#")) {
-        return {
-          ok: true,
-          value: {
-            kind: "tcp",
-            endpoint: formatHostPort(trimmed, Number(DEFAULT_PORT)),
-            useTls: false,
-            ...(passwordOverride ? { password: passwordOverride } : {}),
-          },
-        };
-      }
-    }
-  }
-
+  const bare = resolveBareHostConnection(trimmed, passwordOverride);
+  if (bare) return bare;
   return { ok: false, error: "invalid_connection" };
+}
+
+function resolveBareHostConnection(
+  trimmed: string,
+  passwordOverride: string | undefined,
+): DirectConnectionResolutionResult | null {
+  if (isUriLikeText(trimmed)) return null;
+  try {
+    const parsedHostPort = parseHostPort(trimmed);
+    return {
+      ok: true,
+      value: {
+        kind: "tcp",
+        endpoint: formatHostPort(parsedHostPort.host, parsedHostPort.port),
+        useTls: false,
+        ...(passwordOverride ? { password: passwordOverride } : {}),
+      },
+    };
+  } catch {
+    if (trimmed.includes("/") || trimmed.includes("?") || trimmed.includes("#")) return null;
+    return {
+      ok: true,
+      value: {
+        kind: "tcp",
+        endpoint: formatHostPort(trimmed, Number(DEFAULT_PORT)),
+        useTls: false,
+        ...(passwordOverride ? { password: passwordOverride } : {}),
+      },
+    };
+  }
 }
 
 export function resolveDirectConnectionResult(

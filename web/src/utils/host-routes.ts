@@ -384,10 +384,6 @@ export function buildSchedulesRoute() {
   return "/schedules" as const;
 }
 
-export function buildTunnelsRoute() {
-  return "/tunnels" as const;
-}
-
 export function buildOpenProjectRoute() {
   return "/open-project" as const;
 }
@@ -494,6 +490,7 @@ export const HOST_SECTION_SLUGS = [
   "terminals",
   "devices",
   "daemon",
+  "mcp-server",
 ] as const;
 
 export type HostSectionSlug = (typeof HOST_SECTION_SLUGS)[number];

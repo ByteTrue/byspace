@@ -32,6 +32,7 @@ export interface SettingsRowProps {
   link?: boolean;
   accessibilityLabel?: string;
   testID?: string;
+  errorTestID?: string;
 }
 
 export interface SettingsSwitchProps extends SettingsRowProps {
@@ -76,6 +77,7 @@ export function SettingsRow({
   link,
   accessibilityLabel,
   testID,
+  errorTestID,
 }: SettingsRowProps) {
   const compact = useIsCompactFormFactor();
   const trailing = right ?? children;
@@ -92,7 +94,7 @@ export function SettingsRow({
           <div className="mt-0.5 text-xs text-muted-foreground">{hint}</div>
         ) : null}
         {error ? (
-          <ItemDescription role="alert" className="text-destructive">
+          <ItemDescription role="alert" className="text-destructive" data-testid={errorTestID}>
             {error}
           </ItemDescription>
         ) : null}
@@ -341,8 +343,11 @@ export function SettingsDetailHeader({
 
 export function SettingsCollapsibleRow({
   label,
+  labelAccessory,
+  hint,
   summary,
   leading,
+  trailing,
   expanded: controlledExpanded,
   defaultExpanded = false,
   onToggle,
@@ -350,8 +355,11 @@ export function SettingsCollapsibleRow({
   testID,
 }: {
   label: string;
+  labelAccessory?: ReactNode;
+  hint?: ReactNode;
   summary?: ReactNode;
   leading?: ReactNode;
+  trailing?: ReactNode;
   expanded?: boolean;
   defaultExpanded?: boolean;
   onToggle?: () => void;
@@ -379,7 +387,13 @@ export function SettingsCollapsibleRow({
         >
           <div className="flex min-w-0 flex-row items-center gap-3">
             {leading}
-            <span className="truncate text-sm font-medium text-foreground">{label}</span>
+            <div className="flex min-w-0 flex-col text-left">
+              <div className="flex min-w-0 flex-row items-center gap-2">
+                <span className="truncate text-sm font-medium text-foreground">{label}</span>
+                {labelAccessory}
+              </div>
+              {hint ? <span className="truncate text-xs text-muted-foreground">{hint}</span> : null}
+            </div>
           </div>
           <div className="flex shrink-0 flex-row items-center gap-2">
             {!expanded && summary ? (
@@ -387,6 +401,7 @@ export function SettingsCollapsibleRow({
                 {summary}
               </span>
             ) : null}
+            {trailing}
             <ChevronDown
               size={ICON_SIZE.sm}
               className={cn("text-muted-foreground transition-transform", expanded && "rotate-180")}

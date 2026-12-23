@@ -31,18 +31,18 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/title"
 	"github.com/ByteTrue/byspace/internal/attachment"
 	"github.com/ByteTrue/byspace/internal/attention"
+	"github.com/ByteTrue/byspace/internal/authz"
 	"github.com/ByteTrue/byspace/internal/chief"
+	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/e2ee"
 	"github.com/ByteTrue/byspace/internal/gitdiff"
 	"github.com/ByteTrue/byspace/internal/home"
-	"github.com/ByteTrue/byspace/internal/hostsync"
 	"github.com/ByteTrue/byspace/internal/naming"
 	"github.com/ByteTrue/byspace/internal/providerinstallation"
 	"github.com/ByteTrue/byspace/internal/schedule"
 	"github.com/ByteTrue/byspace/internal/server/idlecleanup"
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/terminal"
-	"github.com/ByteTrue/byspace/internal/tunnel"
 	"github.com/ByteTrue/byspace/internal/webui"
 	"github.com/ByteTrue/byspace/internal/workspace"
 	"github.com/ByteTrue/byspace/internal/workspace/directorysync"
@@ -89,8 +89,11 @@ type Options struct {
 	UpdateExecutable string
 	// UsageTransport is the explicit HTTP transport port for authorized usage integrations.
 	// Nil uses the restricted production transport, never the process-global client.
-	UsageTransport            http.RoundTripper
+	UsageTransport http.RoundTripper
+	// SkipProviderCatalogWarmup disables background provider catalog warmup.
 	SkipProviderCatalogWarmup bool
+	// GetTailscaleNetwork overrides Tailscale interface inspection in tests and embedded servers.
+	GetTailscaleNetwork func() daemon.TailscaleNetwork
 }
 
 type managedPi struct {
@@ -396,6 +399,9 @@ type Server struct {
 	// agent request in the Running bucket until the agent record lands or the grace window expires.
 	pendingInitialAgentDeadlines map[string]time.Time
 	connections                  map[frameSink]bool
+	// mcpCaptureSinks are temporary tool-executor sinks that receive broadcasts while a tool call
+	// runs. They are not admitted client sessions and carry no presence/client metadata.
+	mcpCaptureSinks map[frameSink]struct{}
 	// timelineViews holds each socket's viewed-agent set from
 	// agent.timeline.set_subscription.request. It scopes agent_stream to the chats a
 	// client is actually showing; without it every socket receives every agent's tokens.
@@ -475,15 +481,69 @@ type Server struct {
 	// this map acts as the owner, which is how a direct local connection behaves.
 	sinkPermissions map[frameSink][]string
 	// sinkAgentIDs is the authenticated per-agent identity for a socket.
-	sinkAgentIDs      map[frameSink]string
-	agentCredentialMu sync.Mutex
-	agentCredentials  *agentCredentialStore
+	sinkAgentIDs    map[frameSink]string
+	sinkAuthMethods map[frameSink]string
+	// passwords owns the live daemon password lifecycle; nil on minimal test servers.
+	passwords *daemonPasswordStore
+	// sinkClients holds the admitted client session metadata shown in Devices.
+	sinkClients map[frameSink]*connectedClientSession
+	// clientSessions holds live and reconnect-grace sessions by session ID and session key.
+	clientSessions         map[string]*connectedClientSession
+	clientSessionsByKey    map[clientSessionKey]*connectedClientSession
+	clientDisconnectTimers map[string]*time.Timer
+	// clientSubscriptions maps observing sockets to their daemon.clients.changed subscription.
+	clientSubscriptions map[frameSink]daemonClientsSubscription
+	// sinkTransports and sinkRemoteIPs describe how an admitted socket reached the daemon.
+	sinkTransports     map[frameSink]string
+	sinkRemoteIPs      map[frameSink]string
+	sinkLocalEndpoints map[frameSink]string
+	sinkUserAgents     map[frameSink]string
+	sinkProducers      map[frameSink]producerIdentity
+	sinkSourceIDs      map[frameSink]string
+	// sinkPermissionCeilings preserves the hello sessionPermissions ceiling across account updates.
+	sinkPermissionCeilings map[frameSink][]string
+	// listeners owns extra TCP listeners (Tailscale among them) when the daemon process attaches it.
+	listeners           *daemon.DaemonListeners
+	getTailscaleNetwork func() daemon.TailscaleNetwork
+	tailscaleSetMu      sync.Mutex
+	// ownerSinks marks sockets accepted by the OS-authenticated owner IPC listener.
+	ownerSinks map[frameSink]bool
+	// access owns accounts, policy and avatars; sinkAccountIDs/sinkCredentialIDs identify sessions.
+	access              *accessService
+	accessSubscriptions map[frameSink]string
+	sinkScopes          map[frameSink]*sessionAccessScope
+	sinkAccountIDs      map[frameSink]string
+	sinkCredentialIDs   map[frameSink]string
+	sinkProvenDevices   map[frameSink]provenDeviceIdentity
+	pendingChallenges   map[frameSink]*pendingHelloChallenge
+	// connected hosts registry, observers, and the host-link channels/routes multiplexed over sockets.
+	connectedHosts              *connectedHosts
+	hostsSubscriptions          map[frameSink]string
+	hostLinkChannels            map[string]*hostLinkChannel
+	hostRoutes                  map[string]*serverHostRoute
+	hostLinkFlowMu              sync.Mutex
+	hostLinkFlowBytes           map[frameSink]int64
+	hostLinkOutputMu            sync.Mutex
+	hostLinkOutputBytes         map[frameSink]int64
+	sinkRouted                  map[frameSink]bool
+	sinkServesHostLink          map[frameSink]bool
+	networkTunnel               *networkTunnelService
+	tunnelSessions              map[frameSink]*networkTunnelSession
+	tunnelManager               *tunnelExposureManager
+	tunnelExposureSubscriptions map[frameSink]string
+	mcpServer                   *mcpServerRuntime
+	mcpConfigMu                 sync.Mutex
+	mcpStatusSubscriptions      map[frameSink]mcpWSSubscription
+	mcpAccessSubscriptions      map[frameSink]mcpWSSubscription
+	agentCredentialMu           sync.Mutex
+	agentCredentials            *agentCredentialStore
+	agentMCPMu                  sync.Mutex
+	agentMCPTokens              *agentMCPTokenStore
+	agentMCPLaunching           map[string]bool
 	// relayAuthPending_ marks relay connections that have not yet proven a password inside the
 	// encrypted channel. They hold nothing until they do (see authz.go).
 	relayAuthPending_ map[frameSink]bool
-	// relayPeerKey holds the public key a relay peer proved, keyed by its socket.
-	relayPeerKey map[frameSink]string
-	// relayPasswordAuthed marks relay sockets that proved the daemon password.
+	// relayPasswordAuthed marks operator relay sockets that proved the daemon password.
 	relayPasswordAuthed map[frameSink]bool
 	// pushHTTPClient overrides the push transport; a test harness needs to reach a local
 	// TLS push service without a trusted certificate.
@@ -498,19 +558,6 @@ type Server struct {
 	corsCache          []string
 	setupSnapshots     map[string]*setupSnapshot
 	workspaceScripts   map[string]*workspaceScript
-	// tunnels is the outbound (D1) registry, created on first use.
-	tunnels *tunnel.Registry
-	// hostSync is this daemon's replica of the sync chain; nil until first use (host_sync.go).
-	hostSync *hostsync.Store
-	// tunnelTargetServer is the inbound (D2) handler, created on first use.
-	tunnelTargetServer *tunnel.Target
-	// tunnelStreamSinks maps an inbound stream id to the client that opened it, so downstream
-	// bytes return to that socket rather than being broadcast.
-	tunnelStreamSinks map[string]frameSink
-	// tunnelsEnabled is the experimental gate (issue 063). Read from `daemon.tunnel.enabled` at
-	// boot and on every config write; it used to be declared and never assigned, so the gate was
-	// permanently closed and every inbound tunnel open was refused.
-	tunnelsEnabled bool
 	// labelSubscribers are sinks that asked for incremental label updates.
 	labelSubscribers map[frameSink]bool
 
@@ -623,12 +670,27 @@ func New(opts Options) (*Server, error) {
 		ui = webui.NewHandler("")
 	}
 	if ui != nil {
-		localToken := EnsureCLICredential(homeDir)
-		ui = ui.WithConnectionHint("BySpace").WithLocalCredential(localToken)
+		ui = ui.WithConnectionHint("BySpace").WithServerID(serverID)
 	}
 
 	st := store.New(homeDir)
 	st.SetServerID(serverID)
+	initialPasswordHash, passwordManagedByEnv, passwordErr := initialDaemonPassword(st)
+	if passwordErr != nil {
+		return nil, passwordErr
+	}
+	passwordStore := newDaemonPasswordStore(daemonPasswordStoreOptions{
+		initialHash:  initialPasswordHash,
+		managedByEnv: passwordManagedByEnv,
+		persistHash:  func(hash string) error { return st.SetDaemonPasswordHash(hash) },
+	})
+	accessSvc, accessErr := newAccessService(homeDir, func() daemonPasswordStatus {
+		return passwordStore.getStatus()
+	})
+	if accessErr != nil {
+		return nil, accessErr
+	}
+	accessSvc.recordPasswordLogin()
 	// E2E specs assert exact workspace counts, so the daemon-owned Chief workspace must be
 	// suppressible: with it present every count shifts by one.
 
@@ -646,66 +708,101 @@ func New(opts Options) (*Server, error) {
 		}
 		_ = st.EnsureHomeWorkspaceAt(serverID, homeCwd)
 	}
-	// The CLI's own credential, created here so the first command on a protected home finds it.
-	// Written on every start rather than only when a password exists: setting one later must not
-	// leave the CLI locked out until the daemon restarts.
-	_ = EnsureCLICredential(homeDir)
-
 	srv := &Server{
-		providerCatalogs:          make(map[string]*providerCatalog),
-		controlRequests:           make(chan ControlRequest, 1),
-		updateNow:                 opts.UpdateClock,
-		updateWatchInterval:       opts.UpdateWatchInterval,
-		updateExecutable:          opts.UpdateExecutable,
-		skipProviderCatalogWarmup: opts.SkipProviderCatalogWarmup,
-		homeDir:                   homeDir,
-		listenAddr:                opts.ListenAddr,
-		relay:                     newRelayRuntime(RelayConfig{}),
-		relayUseTLS:               opts.RelayUseTLS,
-		serverID:                  serverID,
-		version:                   ver,
-		epoch:                     fmt.Sprintf("ep_%d", time.Now().UnixMilli()),
-		startedAt:                 time.Now(),
-		metrics:                   newRuntimeMetrics(),
-		directory:                 directorysync.NewService(),
-		keyPair:                   kp,
-		pubKeyB64:                 pubB64,
-		vapidKeys:                 vapidKeys,
-		store:                     st,
-		webUI:                     ui,
-		piCommand:                 opts.PiCommand,
-		piSessionDir:              opts.PiSessionDir,
-		agents:                    make(map[string]*managedPi),
-		terminals:                 make(map[uint8]*terminal.Session),
-		terminalSlotsByID:         make(map[string]uint8),
-		downloadTokens:            make(map[string]downloadTokenEntry),
-		setupSnapshots:            make(map[string]*setupSnapshot),
-		workspaceScripts:          make(map[string]*workspaceScript),
-		scriptPorts:               newServicePortAllocator(),
-		agentLoads:                make(map[string]*agentLoad),
-		lifecycleMutations:        make(map[string]int),
-		terminalUnsubscribers:     make(map[frameSink]map[string][]func()),
-		terminalDelivered:         make(map[frameSink]map[string]int64),
-		idempotentAgents:          make(map[string]string),
-		fileSubs:                  make(map[string]fileSubscription),
-		diffSubs:                  make(map[string]diffSubscription),
-		connections:               make(map[frameSink]bool),
-		timelineViews:             make(map[frameSink]map[string]bool),
-		connectionPresence:        make(map[frameSink]attention.ConnectionPresence),
-		directorySyncSinks:        make(map[frameSink]bool),
-		pollStop:                  make(chan struct{}),
-		gitInvalidations:          newGitInvalidationQueue(),
-		gitRefs:                   newGitRefProbe(),
-		diffEngine:                gitdiff.New(),
-		skillsQueue:               newSerialQueue(),
-		startProviderSession:      providers.StartProviderSession,
-		externalUsageReports:      make(map[string]*accountUsageState),
-		externalUsageReader:       providers.NewExternalUsageReader(opts.UsageTransport),
-		accountUsageReports:       make(map[string]*accountUsageState),
+		providerCatalogs:            make(map[string]*providerCatalog),
+		controlRequests:             make(chan ControlRequest, 1),
+		updateNow:                   opts.UpdateClock,
+		updateWatchInterval:         opts.UpdateWatchInterval,
+		updateExecutable:            opts.UpdateExecutable,
+		homeDir:                     homeDir,
+		listenAddr:                  opts.ListenAddr,
+		relay:                       newRelayRuntime(RelayConfig{}),
+		relayUseTLS:                 opts.RelayUseTLS,
+		serverID:                    serverID,
+		version:                     ver,
+		epoch:                       fmt.Sprintf("ep_%d", time.Now().UnixMilli()),
+		startedAt:                   time.Now(),
+		metrics:                     newRuntimeMetrics(),
+		directory:                   directorysync.NewService(),
+		keyPair:                     kp,
+		pubKeyB64:                   pubB64,
+		vapidKeys:                   vapidKeys,
+		store:                       st,
+		passwords:                   passwordStore,
+		access:                      accessSvc,
+		webUI:                       ui,
+		piCommand:                   opts.PiCommand,
+		piSessionDir:                opts.PiSessionDir,
+		agents:                      make(map[string]*managedPi),
+		terminals:                   make(map[uint8]*terminal.Session),
+		terminalSlotsByID:           make(map[string]uint8),
+		downloadTokens:              make(map[string]downloadTokenEntry),
+		setupSnapshots:              make(map[string]*setupSnapshot),
+		workspaceScripts:            make(map[string]*workspaceScript),
+		scriptPorts:                 newServicePortAllocator(),
+		agentLoads:                  make(map[string]*agentLoad),
+		lifecycleMutations:          make(map[string]int),
+		terminalUnsubscribers:       make(map[frameSink]map[string][]func()),
+		terminalDelivered:           make(map[frameSink]map[string]int64),
+		idempotentAgents:            make(map[string]string),
+		fileSubs:                    make(map[string]fileSubscription),
+		diffSubs:                    make(map[string]diffSubscription),
+		connections:                 make(map[frameSink]bool),
+		sinkClients:                 make(map[frameSink]*connectedClientSession),
+		clientSessions:              make(map[string]*connectedClientSession),
+		clientSessionsByKey:         make(map[clientSessionKey]*connectedClientSession),
+		clientDisconnectTimers:      make(map[string]*time.Timer),
+		clientSubscriptions:         make(map[frameSink]daemonClientsSubscription),
+		sinkTransports:              make(map[frameSink]string),
+		sinkRemoteIPs:               make(map[frameSink]string),
+		sinkLocalEndpoints:          make(map[frameSink]string),
+		sinkUserAgents:              make(map[frameSink]string),
+		getTailscaleNetwork:         opts.GetTailscaleNetwork,
+		ownerSinks:                  make(map[frameSink]bool),
+		accessSubscriptions:         make(map[frameSink]string),
+		sinkScopes:                  make(map[frameSink]*sessionAccessScope),
+		sinkAccountIDs:              make(map[frameSink]string),
+		sinkCredentialIDs:           make(map[frameSink]string),
+		sinkProvenDevices:           make(map[frameSink]provenDeviceIdentity),
+		sinkSourceIDs:               make(map[frameSink]string),
+		pendingChallenges:           make(map[frameSink]*pendingHelloChallenge),
+		mcpStatusSubscriptions:      make(map[frameSink]mcpWSSubscription),
+		mcpAccessSubscriptions:      make(map[frameSink]mcpWSSubscription),
+		agentMCPTokens:              newAgentMCPTokenStore(homeDir),
+		agentMCPLaunching:           make(map[string]bool),
+		hostsSubscriptions:          make(map[frameSink]string),
+		hostLinkChannels:            make(map[string]*hostLinkChannel),
+		tunnelSessions:              make(map[frameSink]*networkTunnelSession),
+		tunnelExposureSubscriptions: make(map[frameSink]string),
+		hostRoutes:                  make(map[string]*serverHostRoute),
+		sinkRouted:                  make(map[frameSink]bool),
+		sinkServesHostLink:          make(map[frameSink]bool),
+		timelineViews:               make(map[frameSink]map[string]bool),
+		connectionPresence:          make(map[frameSink]attention.ConnectionPresence),
+		directorySyncSinks:          make(map[frameSink]bool),
+		pollStop:                    make(chan struct{}),
+		gitInvalidations:            newGitInvalidationQueue(),
+		gitRefs:                     newGitRefProbe(),
+		diffEngine:                  gitdiff.New(),
+		skillsQueue:                 newSerialQueue(),
+		startProviderSession:        providers.StartProviderSession,
+		skipProviderCatalogWarmup:   opts.SkipProviderCatalogWarmup,
+		externalUsageReports:        make(map[string]*accountUsageState),
+		externalUsageReader:         providers.NewExternalUsageReader(opts.UsageTransport),
+		accountUsageReports:         make(map[string]*accountUsageState),
 	}
 	srv.fetchAccountUsageReports = srv.fetchNativeAccountUsageReports
 	srv.installations = providerinstallation.New(providerinstallation.Options{Resolve: srv.installationLaunch, OnUpdated: func(string) { srv.invalidateProviderCatalogs() }})
 	srv.update = NewUpdateCore(ver, srv.updateExecutablePath)
+	srv.access.onAccountsChange = srv.notifyAccessAccountsChanged
+	srv.networkTunnel = newNetworkTunnelService(networkTunnelServiceOptions{})
+	srv.tunnelManager = newTunnelExposureManager()
+	_ = srv.tunnelManager.registerProvider(newCloudflaredTunnelProvider())
+	_ = srv.tunnelManager.registerProvider(newTailscaleFunnelProvider())
+	srv.tunnelManager.subscribe(srv.handleTunnelExposureEvent)
+	srv.connectedHosts = newConnectedHosts(homeDir, srv)
+	srv.connectedHosts.onChanged = srv.notifyHostsChanged
+	srv.connectedHosts.startAll()
 	// BYSPACE_HOSTNAMES / BYSPACE_ALLOWED_HOSTS accept a comma-separated allow-list, and
 	// config.daemon.hostnames takes precedence when present.
 	srv.allowedHostnames = resolveAllowedHostnames(st)
@@ -729,10 +826,6 @@ func New(opts Options) (*Server, error) {
 	srv.startFilePoller()
 	// A relay configured in settings must connect at boot, not only when a CLI flag is passed.
 	srv.ApplyRelayConfig(context.Background())
-	// Tunnels are the same shape of setting: the gate and the configured peers come from config,
-	// and a daemon that boots with them enabled has to dial them. Nothing called this before, so
-	// the Tunnels page listed nothing and no peer port was ever forwarded.
-	srv.ApplyTunnelConfig()
 	// Terminal tabs are recreated at startup from the persisted metadata. The processes and their
 	// scrollback are gone — nothing can bring a shell back — but the tabs are not: reopening the
 	// app should show the terminal the user was using, with its original id so the client's saved
@@ -756,6 +849,8 @@ func New(opts Options) (*Server, error) {
 	srv.startChiefIdleSweep()
 	// Last: recovering an interrupted run archives its workspace, which needs the rest of the
 	// server. Then the clock fires due schedules every second.
+	srv.mcpServer = newMCPServerRuntime(srv)
+	srv.mcpServer.start()
 	srv.schedules.Start()
 	return srv, nil
 }
@@ -770,6 +865,27 @@ func (s *Server) Close() error {
 	s.closeProviderAvailability()
 	if s.installations != nil {
 		s.installations.Close()
+	}
+	if s.mcpServer != nil {
+		s.mcpServer.stop()
+	}
+	s.agentMCPMu.Lock()
+	mcpTokens := s.agentMCPTokens
+	s.agentMCPLaunching = nil
+	s.agentMCPMu.Unlock()
+	if mcpTokens != nil {
+		if err := mcpTokens.clear(); err != nil {
+			slog.Warn("could not clear agent MCP capability tokens", "error", err)
+		}
+	}
+	if s.networkTunnel != nil {
+		s.networkTunnel.close()
+	}
+	if s.tunnelManager != nil {
+		s.tunnelManager.close()
+	}
+	if s.connectedHosts != nil {
+		s.connectedHosts.close()
 	}
 	s.closeProviderCatalogCache()
 	if s.bgCancel != nil {
@@ -791,14 +907,10 @@ func (s *Server) Close() error {
 	// both, or the daemon leaves ports bound and keeps dialling the relay after shutdown — and every
 	// test that enables tunnels inherits a goroutine that outlives the test.
 	s.mu.Lock()
-	tunnels := s.tunnels
-	target := s.tunnelTargetServer
+	listeners := s.listeners
 	s.mu.Unlock()
-	if tunnels != nil {
-		tunnels.Close()
-	}
-	if target != nil {
-		target.Close()
+	if listeners != nil {
+		listeners.Stop()
 	}
 
 	// Stop the subscription poller before tearing down state it reads.
@@ -825,6 +937,10 @@ func (s *Server) Close() error {
 	s.diffEngine.Close()
 	s.mu.Lock()
 	s.closing = true
+	for id, timer := range s.clientDisconnectTimers {
+		timer.Stop()
+		delete(s.clientDisconnectTimers, id)
+	}
 	agents := make([]*managedPi, 0, len(s.agents))
 	for _, a := range s.agents {
 		agents = append(agents, a)
@@ -899,6 +1015,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if isAgentMCPRoute(r.URL.Path) {
+		s.serveAgentMCP(w, r)
+		return
+	}
+	// The old /mcp/agents alias is retired; it must never fall through to the
+	// web UI SPA fallback or serve the internal agent endpoint.
+	if r.URL.Path == "/mcp/agents" || strings.HasPrefix(r.URL.Path, "/mcp/agents/") {
+		writeMCPJSON(w, http.StatusNotFound, map[string]any{"error": "not_found"})
+		return
+	}
+	if s.mcpServer != nil && s.mcpServer.ServeHTTP(w, r) {
+		return
+	}
+
 	// The bundled web UI is served before auth, so the app shell and its assets load without the
 	// daemon password while every API and WebSocket call behind it stays protected. Auth first made
 	// the local UI unreachable in the one situation it exists for: a browser opened at
@@ -912,15 +1042,27 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Password auth. The daemon is reachable from anything that can open a loopback
 	// connection, and a relay/tunnel extends that; an operator who sets a password expects it
 	// to be enforced.
-	if path := r.URL.Path; !ShouldBypassBearerAuth(r.Method, path) {
-		// Enforcement is triggered by a password alone. The CLI credential is an alternative way to
-		// present that authority, not a second reason to demand one: treating its mere presence as
-		// "auth is on" would 401 the browser app on every password-less home, because only the
-		// CLI can read the file.
-		if s.daemonPasswordHash() != "" {
+	if path := r.URL.Path; path != "/ws" && !ShouldBypassBearerAuth(r.Method, path) {
+		// Enforcement is triggered by a password alone. Owner IPC connections are authenticated by
+		// the OS (socket ownership / pipe DACL), so they bypass the HTTP bearer check.
+		passwordSet := s.daemonPasswordHash() != ""
+		protected := passwordSet || (s.access != nil && s.access.isProtected())
+		if protected && !IsOwnerRequest(r) {
 			token, ok := requestBearerToken(r)
-			_, agentCredential := s.agentIDForCredential(token)
-			if !ok || (!s.authorizedByDaemonCredential(s.homeDir, token) && !(path == "/ws" && agentCredential)) {
+			if !ok || !passwordSet {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"Unauthorized"}`))
+				return
+			}
+			verification := s.verifyDaemonPassword(token)
+			if verification.Throttled {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = w.Write([]byte(`{"error":"Too many authentication attempts"}`))
+				return
+			}
+			if !verification.OK {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusUnauthorized)
 				_, _ = w.Write([]byte(`{"error":"Unauthorized"}`))
@@ -950,15 +1092,43 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if r.URL.Path == "/api/status" {
 		hostname, _ := os.Hostname()
+		passwordStatus := daemonPasswordStatus{Configured: s.daemonPasswordHash() != ""}
+		if s.passwords != nil {
+			passwordStatus = s.passwords.getStatus()
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
+		apiTailscale, apiExtraListeners := s.listenerStatusPayload(s.localEndpointFromHTTPRequest(r), false)
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":      "server_info",
-			"serverId":    s.serverID,
-			"hostname":    hostname,
-			"version":     s.version,
-			"machineKind": detectHostMachineKind(),
-			"listen":      r.Host,
+			"status":               "server_info",
+			"serverId":             s.serverID,
+			"hostname":             hostname,
+			"version":              s.version,
+			"machineKind":          detectHostMachineKind(),
+			"listen":               r.Host,
+			"tailscale":            apiTailscale,
+			"extraListeners":       apiExtraListeners,
+			"passwordConfigured":   passwordStatus.Configured,
+			"passwordManagedByEnv": passwordStatus.ManagedByEnv,
+			"localCredentialAuth":  IsOwnerRequest(r),
+			"permissions":          authz.OwnerPermissions(),
+			"currentAccount":       s.access.currentAccount("owner"),
+			"features": map[string]any{
+				"webPush":                  s.vapidKeys.PublicKey != "",
+				"connectedClients":         true,
+				"daemonPasswordManagement": s.passwords != nil,
+				"daemonAccounts":           s.access != nil,
+				"connectedHosts":           true,
+				"hostMultiplexing":         true,
+				"tailscale":                true,
+				"mcpServer":                true,
+				"mcpServerOAuth":           true,
+				"networkTunnel":            true,
+				"routedNetworkTunnel":      true,
+				"workspaceScriptTunnels":   true,
+				"tunnelProviders":          true,
+				"daemonDiagnostics":        true,
+			},
 		})
 		return
 	}
@@ -983,18 +1153,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte("Not found"))
 }
 
-// offeredBearerProtocols lists the client's bearer subprotocols, for the handshake echo.
-func offeredBearerProtocols(r *http.Request) []string {
-	var out []string
-	for _, part := range strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ",") {
-		trimmed := strings.TrimSpace(part)
-		if strings.HasPrefix(trimmed, "byspace.bearer.") {
-			out = append(out, trimmed)
-		}
-	}
-	return out
-}
-
 func (s *Server) handleDirectWS(w http.ResponseWriter, r *http.Request) {
 	// DNS-rebinding guard, on the WebSocket upgrade only — the same place the node daemon
 	// applies it (websocket-server.ts). Applying it to every HTTP request breaks the app: the
@@ -1006,11 +1164,6 @@ func (s *Server) handleDirectWS(w http.ResponseWriter, r *http.Request) {
 	}
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		InsecureSkipVerify: true,
-		// A browser offers `byspace.bearer.<token>` as a subprotocol because it cannot set an
-		// Authorization header. The server has to echo the selected one back or the handshake
-		// fails on the client ("server sent no subprotocol"), which would make the app unable to
-		// reach a protected daemon while the CLI, which sends a header, still worked.
-		Subprotocols: offeredBearerProtocols(r),
 	})
 	if err != nil {
 		return
@@ -1018,8 +1171,27 @@ func (s *Server) handleDirectWS(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(64 * 1024 * 1024)
 
 	sink := &wsSink{ws: ws}
-	if token, ok := requestBearerToken(r); ok {
-		s.bindAgentCredential(sink, token)
+	s.setSinkUserAgent(sink, r.UserAgent())
+	if IsOwnerRequest(r) {
+		s.markOwnerSink(sink)
+		s.setSinkTransport(sink, "local_ipc", "", "")
+	} else {
+		remoteIP := ""
+		if host, _, splitErr := net.SplitHostPort(r.RemoteAddr); splitErr == nil {
+			remoteIP = host
+		}
+		localEndpoint := ""
+		if addr, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
+			localEndpoint = addr.String()
+		}
+		transport := "direct"
+		if IsLoopbackHost(remoteIP) {
+			transport = "local"
+		}
+		if s.isTailscaleEndpoint(localEndpoint) {
+			transport = "tailscale"
+		}
+		s.setSinkTransport(sink, transport, remoteIP, localEndpoint)
 	}
 	s.serveSessionOnSink(r.Context(), sink, func(ctx context.Context) (e2ee.Frame, error) {
 		msgType, data, err := ws.Read(ctx)
@@ -1221,16 +1393,15 @@ func (s *Server) serveRelayDataConn(ctx context.Context, relayWSURL, cid string)
 	adapter := &e2eeSinkAdapter{ctx: ctx, raw: rawSink, sess: e2eeSess}
 
 	// A relay connection is reachable by anyone who saw the pairing offer, which carries the
-	// serverId and public key but not the password. It starts with no permissions and the first
-	// thing it sends inside the encrypted channel must be the password. The HTTP bearer check
-	// never sees this socket: the daemon dials it itself. A host with no password does not
-	// serve relay sessions at all (see handleRelayPassword).
+	// serverId and public key but not the password. It starts with no permissions and proves its
+	// credential in the encrypted hello. A host with no password does not serve relay sessions.
+	s.setSinkTransport(adapter, "relay", "", "")
 	s.relayAuthPending(adapter)
 
 	// greeted: false. A relay socket starts unhandshaked, which keeps it out of every broadcast
-	// until it proves the daemon password (handleRelayPassword flips it). A socket that
-	// only proved its e2ee challenge key is a tunnel peer: it exchanges tunnel frames point to
-	// point and must never receive session broadcasts it did not ask for.
+	// until its hello is admitted. A socket that only proved its e2ee challenge key is a tunnel
+	// peer: it exchanges tunnel frames point to point and must never receive session broadcasts
+	// it did not ask for.
 	s.serveSessionOnSinkGreeted(ctx, adapter, func(rctx context.Context) (e2ee.Frame, error) {
 		for {
 			msgType, data, err := ws.Read(rctx)
@@ -1245,15 +1416,6 @@ func (s *Server) serveRelayDataConn(ctx context.Context, relayWSURL, cid string)
 			if err != nil {
 				_ = rawSink.Close(websocket.StatusInternalError, err.Error())
 				return e2ee.Frame{}, err
-			}
-			// The challenge echo is the proof, and it is never delivered as an application frame:
-			// DaemonSession.Receive swallows it. A tunnel peer that carries no traffic yet has still
-			// answered the nonce, so record the key here rather than at delivery — otherwise the hello
-			// deadline in serveSessionOnSinkGreeted closes an idle tunnel's socket every 15s.
-			if e2eeSess.ChallengeMet() {
-				if key, ok := e2eeSess.PeerPublicKey(); ok {
-					s.setRelayPeerKey(adapter, tunnel.PublicKeyOf(key[:]))
-				}
 			}
 			if plain != nil {
 				return *plain, nil
@@ -1300,8 +1462,47 @@ func (s *Server) serveSessionOnSinkGreeted(
 		// leave its grant behind for a future sink pointer to inherit.
 		delete(s.sinkPermissions, sink)
 		delete(s.sinkAgentIDs, sink)
+		delete(s.sinkAuthMethods, sink)
+		s.detachClientSinkLocked(sink)
+		delete(s.clientSubscriptions, sink)
+		delete(s.sinkTransports, sink)
+		delete(s.sinkRemoteIPs, sink)
+		delete(s.sinkLocalEndpoints, sink)
+		delete(s.sinkUserAgents, sink)
+		delete(s.sinkProducers, sink)
+		delete(s.sinkSourceIDs, sink)
+		delete(s.sinkPermissionCeilings, sink)
+		delete(s.ownerSinks, sink)
+		delete(s.accessSubscriptions, sink)
+		delete(s.sinkScopes, sink)
+		delete(s.sinkAccountIDs, sink)
+		delete(s.sinkCredentialIDs, sink)
+		delete(s.sinkProvenDevices, sink)
+		delete(s.pendingChallenges, sink)
+		delete(s.hostsSubscriptions, sink)
+		delete(s.sinkRouted, sink)
+		delete(s.sinkServesHostLink, sink)
+		delete(s.tunnelExposureSubscriptions, sink)
+		tunnelSession := s.tunnelSessions[sink]
+		delete(s.tunnelSessions, sink)
+		routes := make([]*serverHostRoute, 0)
+		for id, route := range s.hostRoutes {
+			if route.sink == sink {
+				delete(s.hostRoutes, id)
+				routes = append(routes, route)
+			}
+		}
 		s.mu.Unlock()
+		for _, route := range routes {
+			route.close()
+		}
+		if tunnelSession != nil {
+			tunnelSession.teardown()
+		}
+		s.closeHostLinkChannelsForSink(sink)
 		s.relayAuthForget(sink)
+		s.cleanupMCPServerSubscriptions(sink)
+		s.notifyConnectedClientsChanged()
 		s.notePRStatusConnectionsChanged()
 		// A closed socket must stop receiving terminal output; the terminal outlives it.
 		s.releaseTerminalSubscriptions(sink, "")
@@ -1323,7 +1524,7 @@ func (s *Server) serveSessionOnSinkGreeted(
 			if accepted {
 				return
 			}
-			if s.relayAuthIsPending(sink) && s.relayPeerKeyOf(sink) != "" {
+			if s.tunnelSessions[sink] != nil {
 				return
 			}
 			_ = sink.Close(wsCloseHelloTimeout, "Timed out waiting for hello")
@@ -1336,6 +1537,14 @@ func (s *Server) serveSessionOnSinkGreeted(
 		if err != nil {
 			return
 		}
+		if tunnelSession := s.tunnelSessionForSink(sink); tunnelSession != nil {
+			if frame.IsBinary {
+				tunnelSession.handleBinaryFrame(frame.Data)
+			} else {
+				tunnelSession.close(1002, "Expected binary tunnel frame")
+			}
+			continue
+		}
 		if frame.IsBinary {
 			s.handleBinaryFrame(ctx, sink, frame.Data)
 			continue
@@ -1345,73 +1554,26 @@ func (s *Server) serveSessionOnSinkGreeted(
 }
 
 func (s *Server) handleBinaryFrame(ctx context.Context, sink frameSink, raw []byte) {
-	// A relay socket must prove something before it may move a single binary byte.
-	//
-	// Three identities reach this path: a local socket (never marked pending), an operator that
-	// proved the daemon password, and a tunnel peer daemon that proved only its e2ee challenge
-	// key. A relay socket still pending with no proven key is not even a known peer, so it is
-	// refused outright rather than allowed to drive terminals, uploads or tunnels. A socket that
-	// proved only its challenge key may speak the tunnel family and nothing else — terminal input
-	// and file transfer are operator surfaces.
-	peerKey := s.relayPeerKeyOf(sink)
-	passwordProven := s.relayPasswordAuthenticated(sink)
-	if peerKey == "" && !passwordProven && s.relayAuthIsPending(sink) {
-		return
-	}
-	tunnelOnly := peerKey != "" && !passwordProven
-	// Terminal frames and file-transfer frames share the byte stream; they are discriminated by
-	// opcode. Trying the terminal decoder first dropped every upload silently, because a file
-	// frame carries a request id where the terminal decoder expects a slot.
-	// Tunnel frames come first: their opcodes (0x20..0x22) sit above both other families, and
-	// the terminal decoder would reject them as a bad slot — silently dropping every forwarded
-	// byte from a peer.
-	if len(raw) > 0 && tunnel.IsTunnelOpcode(raw[0]) {
-		frame, ok := tunnel.DecodeFrame(raw)
+	if len(raw) > 0 && raw[0] == hostRouteOpcode {
+		routeID, payload, ok := decodeHostRouteFrame(raw)
 		if !ok {
+			_ = sink.Close(websocket.StatusPolicyViolation, "Invalid host routing frame")
 			return
 		}
-		// Replies go back on the socket the request arrived on.
-		//
-		// This used to resolve the owner through `tunnelFrameSinks`, which only the JSON-RPC
-		// `tunnel.open.request` path populates. A peer forwarding over the relay never registers
-		// there, so every acknowledgement — including the answer to the open itself — was looked up,
-		// missed, and dropped without a trace: the target dialled the port and then nobody heard
-		// from it again.
-		send := func(outgoing tunnel.Frame) error {
-			encoded, encodeErr := tunnel.EncodeFrame(outgoing.Opcode, outgoing.TunnelID, outgoing.Payload)
-			if encodeErr != nil {
-				return encodeErr
-			}
-			return sink.SendBinary(ctx, encoded)
-		}
-		// A relay peer opens destinations only when this daemon granted its proven key. A local client
-		// proved the password instead, so it reaches any destination, as it does a terminal.
-		//
-		// The grant is per destination: a grant for this machine's loopback does not authorize the
-		// same port on another host, which is what the check would degrade to if it compared ports.
-		if tunnelOnly && frame.Opcode == tunnel.OpcodeOpen {
-			if !s.tunnelOpenAuthorized(peerKey, frame.Payload) {
-				_ = send(tunnel.Frame{Opcode: tunnel.OpcodeOpenAck, TunnelID: frame.TunnelID,
-					Payload: tunnel.EncodeOpenAck(false, "This daemon is not authorized to forward that destination.")})
-				return
-			}
-		}
-		// A peer may only drive the streams it opened; an operator drives anything it can reach.
-		s.tunnelTarget().HandleFrame(frame, peerKey, passwordProven || peerKey == "", send)
+		s.handleHostRouteBinaryFrame(ctx, sink, routeID, payload)
 		return
 	}
-	if tunnelOnly {
-		// A tunnel peer reached a non-tunnel binary frame: terminal input or a file transfer.
+	// A relay socket must complete authentication before it may move a single binary byte.
+	if s.relayAuthIsPending(sink) {
 		return
 	}
-
 	if len(raw) > 0 && terminal.IsFileTransferOpcode(terminal.Opcode(raw[0])) {
 		fileFrame, err := terminal.DecodeFileFrame(raw)
 		if err != nil {
 			return
 		}
 		if response := s.receiveUploadFrame(fileFrame); response != nil {
-			_ = sendSessionMsg(ctx, sink, "file.upload.response", response)
+			_ = s.sendSessionMsg(ctx, sink, "file.upload.response", response)
 		}
 		return
 	}
@@ -1495,26 +1657,20 @@ func (s *Server) handleTextFrame(ctx context.Context, sink frameSink, raw []byte
 	case "ping":
 		_ = sendJSON(ctx, sink, map[string]any{"type": "pong"})
 	case "hello":
-		// A relay connection proves its password before it is a client. Accepting the hello first
-		// would hand it server_info and a connection slot with no credentials at all.
-		if s.relayAuthIsPending(sink) {
-			slog.Info("relay socket sent hello before proving the password")
-			_ = sink.Close(wsCloseRelayAuthRequired, "Password required")
-			return
-		}
-		if envelope.ProtocolVersion != WSProtocolVersion {
-			_ = sink.Close(wsCloseIncompatibleProto, "Incompatible protocol version")
-			return
-		}
-		if strings.TrimSpace(envelope.ConnectionID) == "" {
-			_ = sink.Close(wsCloseInvalidHello, "Invalid hello")
-			return
-		}
-		s.mu.Lock()
-		s.connections[sink] = true
-		s.mu.Unlock()
-		_ = sendSessionMsg(ctx, sink, "status", s.buildServerInfoPayload())
+		s.handleHello(ctx, sink, raw)
+	case "hello.proof":
+		s.handleHelloProof(ctx, sink, raw)
+	case "tunnel_hello":
+		s.handleTunnelHello(ctx, sink, raw)
 	case "session":
+		if !s.sinkAdmitted(sink) {
+			if s.relayAuthIsPending(sink) {
+				_ = sink.Close(wsCloseRelayAuthRequired, "Password required")
+			} else {
+				_ = sink.Close(wsCloseInvalidHello, "Invalid hello")
+			}
+			return
+		}
 		// Node dispatches a session message without awaiting the handler (`void
 		// this.dispatchSessionMessage(...)`), so one slow read never delays the frames queued
 		// behind it. Handling them inline here made a send_agent_message wait ~950ms behind an
@@ -1571,10 +1727,6 @@ func sessionMessageNeedsOrder(raw json.RawMessage) bool {
 	_ = json.Unmarshal(raw, &head)
 	switch head.Type {
 	case
-		// The password proof has to be handled before the next frame is read. Dispatched
-		// asynchronously, the hello that follows it saw an unproven socket and closed the
-		// connection with "Password required" — a relay connection that never finished opening.
-		"auth.password.submit.request",
 		// A preference change or revocation must not overtake registration.
 		"register_push_token", "push.unregister.request",
 		// Reserve workspace operations before reading the following Undo frame.
@@ -1591,23 +1743,6 @@ func sessionMessageNeedsOrder(raw json.RawMessage) bool {
 	return false
 }
 
-func (s *Server) buildServerInfoPayload() map[string]any {
-	hostname, _ := os.Hostname()
-	return map[string]any{
-		"status":           "server_info",
-		"serverId":         s.serverID,
-		"hostname":         hostname,
-		"version":          s.version,
-		"machineKind":      detectHostMachineKind(),
-		"webPushPublicKey": s.vapidKeys.PublicKey,
-		// Runtime-state gates only. App and daemon ship together,
-		// so every always-on capability is unconditional — no version gates.
-		"features": map[string]any{
-			"webPush": s.vapidKeys.PublicKey != "",
-		},
-	}
-}
-
 func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var base struct {
 		Type      string `json:"type"`
@@ -1620,48 +1755,44 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	handleStart := time.Now()
 	defer func() { s.metrics.recordLatency(base.Type, time.Since(handleStart)) }()
 
-	// A relay connection owes its password before anything else. The proof travels inside the
-	// encrypted channel, so the relay that forwarded the socket never sees it. Until it lands, the
-	// connection holds no permissions and every other request is refused.
-	if s.relayAuthIsPending(sink) {
-		// Anything but the password proof closes the socket. The proof itself falls through to its
-		// case below; routing it here keeps the message a real route the parity audit can see.
-		if base.Type != "auth.password.submit.request" {
-			// Say what arrived. A relay socket that closes before proving the password looks
-			// identical from the client — "Server disconnected" — whatever the request was.
-			slog.Info("relay socket closed before proving the password", "request", base.Type)
-			_ = sink.Close(wsCloseRelayAuthRequired, "Password required")
-			return
-		}
-	}
-
 	// Every request is authorized before it is dispatched. The table says which semantic
 	// permission each operation needs; a connection that authenticated with a password but was
 	// granted no permissions must not be able to drive agents or edit files just because it
 	// reached the handler. Local connections hold everything, which is what keeps the app
 	// working unchanged.
-	// The password proof is the one request that must work before permissions exist: it is what
-	// creates them. Running it through the table rejected it on a pending relay socket, so the
-	// proof was answered "Permission denied", the socket stayed unproven, and the hello that
-	// followed closed it — a client saw a relay connection that never finished connecting.
+	// The auth proof is the one request that must work before permissions exist: it is what
+	// creates them. Payload-dependent authorization runs before dispatch.
 	if base.Type != "auth.password.submit.request" && !s.authorizationForSink(sink).AllowsRequest(base.Type, raw) {
-		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
+		if base.Type == "network.tunnel.create_ticket.request" {
+			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+				"requestId": base.RequestID, "requestType": base.Type,
+				"error": "Session is not authorized for " + base.Type, "code": "access_denied",
+			})
+			return
+		}
+		if strings.HasPrefix(base.Type, "hosts.") {
+			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+				"requestId": base.RequestID, "requestType": base.Type,
+				"error": "Session is not authorized for " + base.Type, "code": "permission_denied",
+			})
+			return
+		}
+		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
 			"status":    "error",
 			"error":     "Permission denied for " + base.Type,
 			"requestId": base.RequestID,
 		})
 		return
 	}
+	if ok, reason := s.sinkScopeAllows(sink, base.Type, raw); !ok {
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId": base.RequestID, "requestType": base.Type,
+			"error": reason, "code": "access_denied",
+		})
+		return
+	}
 
 	switch base.Type {
-	case "auth.password.submit.request":
-		// Only a relay connection reaches this with anything to do. A direct connection already
-		// authenticated at the HTTP layer, so the message is a no-op there.
-		if s.relayAuthIsPending(sink) {
-			s.handleRelayPassword(ctx, sink, raw)
-		}
-		return
-
 	case "ping":
 		var ping struct {
 			RequestID        string `json:"requestId"`
@@ -1669,7 +1800,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		}
 		_ = json.Unmarshal(raw, &ping)
 		now := time.Now().UnixMilli()
-		_ = sendSessionMsg(ctx, sink, "pong", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "pong", map[string]any{
 			"requestId":        ping.RequestID,
 			"connectionSentAt": ping.ConnectionSentAt,
 			"serverReceivedAt": now,
@@ -1714,37 +1845,137 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		s.mu.Lock()
 		s.timelineViews[sink] = view
 		s.mu.Unlock()
-		_ = sendSessionMsg(ctx, sink, "agent.timeline.set_subscription.response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "agent.timeline.set_subscription.response", map[string]any{
 			"requestId": base.RequestID,
 			"agentIds":  ids,
 		})
 
+	case "access.status.get.request":
+		s.handleAccessStatusGet(ctx, sink, raw)
+	case "access.policy.set.request":
+		s.handleAccessPolicySet(ctx, sink, raw)
+	case "access.accounts.list.request":
+		s.handleAccessAccountsList(ctx, sink, raw)
+	case "access.account.update.request":
+		s.handleAccessAccountUpdate(ctx, sink, raw)
+	case "access.account.avatar.set.request":
+		s.handleAccessAccountAvatarSet(ctx, sink, raw)
+	case "access.account.avatar.get.request":
+		s.handleAccessAccountAvatarGet(ctx, sink, raw)
+	case "access.account.revoke.request":
+		s.handleAccessAccountRevoke(ctx, sink, raw)
+	case "access.account.upsert_external.request":
+		s.handleAccessUpsertExternal(ctx, sink, raw)
+	case "access.credential.revoke.request":
+		s.handleAccessCredentialRevoke(ctx, sink, raw)
+	case "access.session.evict.request":
+		s.handleAccessSessionEvict(ctx, sink, raw)
+	case "access.session.set_scope.request":
+		s.handleAccessSessionSetScope(ctx, sink, raw)
+	case "access.invitation.create.request":
+		s.handleAccessInvitationCreate(ctx, sink, raw)
+	case "access.invitation.list.request":
+		s.handleAccessInvitationList(ctx, sink, raw)
+	case "access.invitation.revoke.request":
+		s.handleAccessInvitationRevoke(ctx, sink, raw)
+
+	case "hosts.list.request":
+		s.handleHostsList(ctx, sink, raw)
+	case "hosts.add.request":
+		s.handleHostsAdd(ctx, sink, raw)
+	case "hosts.update.request":
+		s.handleHostsUpdate(ctx, sink, raw)
+	case "hosts.remove.request":
+		s.handleHostsRemove(ctx, sink, raw)
+	case "hosts.route.open.request":
+		s.handleHostsRouteOpen(ctx, sink, raw)
+	case "hosts.route.frame.request":
+		s.handleHostsRouteFrame(ctx, sink, raw)
+	case "hosts.route.close.request":
+		s.handleHostsRouteClose(ctx, sink, raw)
+	case "hosts.link.open.request":
+		s.handleHostsLinkOpen(ctx, sink, raw)
+	case "hosts.link.ack.request":
+		s.handleHostsLinkAck(ctx, sink, raw)
+
+	case "network.tunnel.create_ticket.request":
+		s.handleNetworkTunnelCreateTicket(ctx, sink, raw)
+	case "tunnel.providers.list.request":
+		s.handleTunnelProvidersList(ctx, sink, raw)
+	case "tunnel.exposures.list.request":
+		s.handleTunnelExposuresList(ctx, sink, raw)
+	case "tunnel.exposure.open.request":
+		s.handleTunnelExposureOpen(ctx, sink, raw)
+	case "tunnel.exposure.close.request":
+		s.handleTunnelExposureClose(ctx, sink, raw)
+	case "daemon.clients.list.request":
+		s.handleDaemonClientsList(ctx, sink, raw)
+
+	case "daemon.auth.password.set.request":
+		s.handleDaemonAuthPasswordSet(ctx, sink, raw)
+
+	case "daemon.tailscale.set.request":
+		s.handleDaemonTailscaleSet(ctx, sink, raw)
+
+	case "mcp_server.get_status.request":
+		s.handleMCPServerGetStatus(ctx, sink, raw)
+	case "mcp_server.configure.request":
+		s.handleMCPServerConfigure(ctx, sink, raw)
+	case "mcp_server.access.list.request":
+		s.handleMCPServerAccessList(ctx, sink, raw)
+	case "mcp_server.tokens.create.request":
+		s.handleMCPServerTokensCreate(ctx, sink, raw)
+	case "mcp_server.credentials.revoke.request":
+		s.handleMCPServerCredentialsRevoke(ctx, sink, raw)
+	case "mcp_server.approvals.decide.request":
+		s.handleMCPServerApprovalsDecide(ctx, sink, raw)
+	case "mcp_server.approval_codes.create.request":
+		s.handleMCPServerApprovalCodesCreate(ctx, sink, raw)
+
 	case "daemon.get_status.request":
+		var statusReq struct {
+			RequestID        string `json:"requestId"`
+			IncludeProviders *bool  `json:"includeProviders"`
+			ForceRefresh     *bool  `json:"forceRefresh"`
+		}
+		_ = json.Unmarshal(raw, &statusReq)
+		forceRefresh := statusReq.ForceRefresh != nil && *statusReq.ForceRefresh
+		var statusProviders any = []providerAvailability{}
+		if statusReq.IncludeProviders == nil || *statusReq.IncludeProviders {
+			statusProviders = s.listProviderAvailability(ctx)
+		}
 		hostname, _ := os.Hostname()
 		// The executable the daemon runs and the one an install replaces are the same file, so a
 		// door that has to say whether it is that executable reads it from here.
 		exe, _ := s.updateExecutablePath()
-		_ = sendSessionMsg(ctx, sink, "daemon.get_status.response", map[string]any{
-			"requestId":    base.RequestID,
-			"serverId":     s.serverID,
-			"hostname":     hostname,
-			"version":      s.version,
-			"publicKeyB64": s.pubKeyB64,
-			"pid":          os.Getpid(),
-			"nodePath":     exe,
-			"listen":       nil,
-			"providers":    s.listProviderAvailability(ctx),
+		var listenValue any
+		if listen := strings.TrimSpace(s.listenAddr); listen != "" {
+			listenValue = listen
+		}
+		tailscale, extraListeners := s.listenerStatusPayload(s.sinkLocalEndpoint(sink), forceRefresh)
+		_ = s.sendSessionMsg(ctx, sink, "daemon.get_status.response", map[string]any{
+			"requestId":      base.RequestID,
+			"serverId":       s.serverID,
+			"hostname":       hostname,
+			"version":        s.version,
+			"publicKeyB64":   s.pubKeyB64,
+			"pid":            os.Getpid(),
+			"nodePath":       exe,
+			"listen":         listenValue,
+			"tailscale":      tailscale,
+			"extraListeners": extraListeners,
+			"providers":      statusProviders,
 		})
 
 	case "get_daemon_config_request":
-		_ = sendSessionMsg(ctx, sink, "get_daemon_config_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "get_daemon_config_response", map[string]any{
 			"requestId": base.RequestID,
 			"config":    s.loadDaemonConfigView(),
 		})
 
 	case "list_available_providers_request":
 		now := time.Now().UTC().Format(time.RFC3339Nano)
-		_ = sendSessionMsg(ctx, sink, "list_available_providers_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "list_available_providers_response", map[string]any{
 			"requestId": base.RequestID,
 			"fetchedAt": now,
 			"error":     nil,
@@ -1766,7 +1997,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		// daemon identity reported "not modified" after a providers edit, so a removed provider
 		// stayed visible in the sheet until something else invalidated it.
 		notModified := req.IfNoneMatch != "" && req.IfNoneMatch == catalog.hash
-		_ = sendSessionMsg(ctx, sink, "get_providers_snapshot_response", catalog.payload(base.RequestID, req.Cwd, notModified))
+		_ = s.sendSessionMsg(ctx, sink, "get_providers_snapshot_response", catalog.payload(base.RequestID, req.Cwd, notModified))
 
 	case "refresh_providers_snapshot_request":
 		// `cwd` scopes the probe — a provider's model list can depend on the project — and
@@ -1791,7 +2022,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		s.invalidateProviderAvailability(refreshReq.Providers)
 		s.notifyProviderCatalogRefresh()
 		s.pushProviderSnapshot(ctx, s.store.LoadDaemonConfig(), refreshReq.Providers, refreshReq.Cwd)
-		_ = sendSessionMsg(ctx, sink, "refresh_providers_snapshot_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "refresh_providers_snapshot_response", map[string]any{
 			"requestId":    base.RequestID,
 			"acknowledged": true,
 		})
@@ -1814,7 +2045,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		// draft field here; accepting one let workspace.read callers spawn arbitrary commands while
 		// probing a draft provider.
 		models := s.providerModels(ctx, prov, expandUserPath(req.Cwd), s.providerConfigFor(prov))
-		_ = sendSessionMsg(ctx, sink, "list_provider_models_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "list_provider_models_response", map[string]any{
 			"requestId": base.RequestID,
 			"provider":  prov,
 			"models":    models,
@@ -1849,9 +2080,15 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			"fetchedAt": now,
 		}
 		if modeErr == nil {
-			payload["modes"] = modes
+			payload = map[string]any{
+				"requestId": base.RequestID,
+				"provider":  prov,
+				"error":     modeError,
+				"fetchedAt": now,
+				"modes":     providerModePayloads(modes),
+			}
 		}
-		_ = sendSessionMsg(ctx, sink, "list_provider_modes_response", payload)
+		_ = s.sendSessionMsg(ctx, sink, "list_provider_modes_response", payload)
 
 	case "list_provider_features_request":
 		var req struct {
@@ -1909,7 +2146,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		if features != nil {
 			payload["features"] = features
 		}
-		_ = sendSessionMsg(ctx, sink, "list_provider_features_response", payload)
+		_ = s.sendSessionMsg(ctx, sink, "list_provider_features_response", payload)
 
 	case "file_explorer_request":
 		s.handleFileExplorer(ctx, sink, raw)
@@ -1980,7 +2217,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		if configured != "" {
 			shellDetectPayload["configured"] = configured
 		}
-		_ = sendSessionMsg(ctx, sink, "terminal.shell.detect.response", shellDetectPayload)
+		_ = s.sendSessionMsg(ctx, sink, "terminal.shell.detect.response", shellDetectPayload)
 
 	case "project.list.request":
 		s.handleProjectList(ctx, sink, raw)
@@ -2023,7 +2260,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 				result["recentInputs"] = inputs
 			}
 		}
-		_ = sendSessionMsg(ctx, sink, "fetch_agent_response", result)
+		_ = s.sendSessionMsg(ctx, sink, "fetch_agent_response", result)
 
 	case "create_agent_request":
 		s.handleCreateAgent(ctx, sink, raw)
@@ -2070,7 +2307,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		if snapshotRecord != nil {
 			agentSnapshot = s.buildAgentSnapshotPayload(*snapshotRecord)
 		}
-		_ = sendSessionMsg(ctx, sink, "cancel_agent_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "cancel_agent_response", map[string]any{
 			"requestId": req.RequestID,
 			"agentId":   req.AgentID,
 			"agent":     agentSnapshot,
@@ -2079,7 +2316,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		if cancelError != nil {
 			return
 		}
-		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
 			"status":    "agent_cancelled",
 			"agentId":   req.AgentID,
 			"requestId": req.RequestID,
@@ -2158,7 +2395,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		}
 		// Refresh is always scoped. An unscoped read must never start every provider.
 		refresh := usageRequest.Refresh && usageRequest.SourceID != ""
-		_ = sendSessionMsg(ctx, sink, "provider.usage.list.response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "provider.usage.list.response", map[string]any{
 			"requestId": base.RequestID,
 			"fetchedAt": time.Now().UTC().Format(time.RFC3339Nano),
 			"providers": s.providerAccountUsage(ctx, usageRequest.SourceID, refresh),
@@ -2257,7 +2494,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "start_workspace_script_request",
 		"workspace.script.list.request",
 		"workspace.script.start.request",
-		"workspace.script.stop.request":
+		"workspace.script.stop.request",
+		"workspace.script.tunnel.open.request",
+		"workspace.script.tunnel.close.request":
 		s.handleWorkspaceScripts(ctx, sink, base.Type, raw)
 
 	case "fs.entry.duplicate.request", "file_download_token_request", "file.upload.request":
@@ -2300,9 +2539,6 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			s.notePRStatusCheckoutChanged(requestCwd(raw))
 		}
 
-	case "hosts.sync.exchange.request":
-		s.handleHostSyncExchange(ctx, sink, raw)
-
 	case "subscribe_terminals_request",
 		"unsubscribe_terminals_request",
 		"unsubscribe_terminal_request",
@@ -2334,14 +2570,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		"daemon.update.check_and_install.request",
 		"daemon.update.install.request",
 		"restart_server_request",
-		"shutdown_server_request",
-		"tunnel.list.request",
-		"tunnel.open.request",
-		"tunnel.close.request",
-		"tunnel.stats.request",
-		"tunnel.create.request",
-		"tunnel.grant.request",
-		"tunnel.remove.request":
+		"shutdown_server_request":
 		s.handleSystemParityOps(ctx, sink, base.Type, raw)
 	case "chief.get_status.request":
 		s.handleChiefGetStatus(ctx, sink, raw)
@@ -2362,9 +2591,13 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 
 func (s *Server) handleProjectList(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	projects, _ := s.store.ListProjects()
+	checker := s.scopeCheckerForSink(sink)
 	descriptors := make([]map[string]any, 0, len(projects))
 	for _, p := range projects {
 		if p.ArchivedAt != nil {
+			continue
+		}
+		if checker != nil && !checker.allowsProject(p.ProjectID) {
 			continue
 		}
 		descriptors = append(descriptors, s.projectDescriptor(p))
@@ -2386,7 +2619,7 @@ func (s *Server) handleProjectList(ctx context.Context, sink frameSink, raw json
 	if hasCursor {
 		s.markDirectorySyncSink(sink)
 	}
-	_ = sendSessionMsg(ctx, sink, "project.list.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "project.list.response", map[string]any{
 		"requestId": requestID,
 		"projects":  entries,
 		"sync":      syncFromMetadata(meta),
@@ -2412,7 +2645,7 @@ func (s *Server) handleFetchWorkspaces(ctx context.Context, sink frameSink, raw 
 	// answering a cursor that silently skips rows.
 	cursor, sequenced := parseSyncCursor(raw, "sync")
 	if sequenced && req.Filter != nil {
-		_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 			"requestId":   req.RequestID,
 			"requestType": "fetch_workspaces_request",
 			"error":       "Sequenced workspace directory reads do not support filters.",
@@ -2427,6 +2660,7 @@ func (s *Server) handleFetchWorkspaces(ctx context.Context, sink frameSink, raw 
 
 	projects, _ := s.store.ListProjects()
 	workspaces, _ := s.store.ListWorkspaces()
+	checker := s.scopeCheckerForSink(sink)
 
 	prjByID := make(map[string]store.ProjectRecord, len(projects))
 	wsCountByPrj := make(map[string]int)
@@ -2443,6 +2677,9 @@ func (s *Server) handleFetchWorkspaces(ctx context.Context, sink frameSink, raw 
 		if !ok || prj.ArchivedAt != nil {
 			continue
 		}
+		if checker != nil && !checker.allowsWorkspace(ws.WorkspaceID) {
+			continue
+		}
 		wsCountByPrj[ws.ProjectID]++
 		entries = append(entries, s.workspaceDescriptor(ws, prj))
 	}
@@ -2455,6 +2692,9 @@ func (s *Server) handleFetchWorkspaces(ctx context.Context, sink frameSink, raw 
 	if !sequenced {
 		for _, p := range projects {
 			if p.ArchivedAt == nil && wsCountByPrj[p.ProjectID] == 0 {
+				if checker != nil && !checker.allowsProject(p.ProjectID) {
+					continue
+				}
 				emptyProjects = append(emptyProjects, s.projectDescriptor(p))
 			}
 		}
@@ -2479,7 +2719,7 @@ func (s *Server) handleFetchWorkspaces(ctx context.Context, sink frameSink, raw 
 	if req.Subscribe != nil && req.Subscribe.SubscriptionID != "" {
 		payload["subscriptionId"] = req.Subscribe.SubscriptionID
 	}
-	_ = sendSessionMsg(ctx, sink, "fetch_workspaces_response", payload)
+	_ = s.sendSessionMsg(ctx, sink, "fetch_workspaces_response", payload)
 }
 
 func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -2512,8 +2752,36 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 			// CheckoutSource names a change request to check out.
 			CheckoutSource *sourceCheckoutSource `json:"checkoutSource"`
 		} `json:"source"`
+		Title      *string        `json:"title"`
+		Metadata   map[string]any `json:"metadata"`
+		Background *bool          `json:"background"`
 	}
 	_ = json.Unmarshal(raw, &req)
+	var title *string
+	if req.Title != nil {
+		trimmed := strings.TrimSpace(*req.Title)
+		if trimmed == "" {
+			_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
+				"requestId": req.RequestID, "workspace": nil, "setupTerminalId": nil,
+				"error": "title cannot be empty",
+			})
+			return
+		}
+		title = &trimmed
+	}
+	var initialMetadata map[string]any
+	if req.Metadata != nil {
+		parsed, metadataErr := mcpWorkspaceMetadataPatch(req.Metadata)
+		if metadataErr != nil {
+			_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
+				"requestId": req.RequestID, "workspace": nil, "setupTerminalId": nil,
+				"error": metadataErr.Error(),
+			})
+			return
+		}
+		initialMetadata = mcpApplyMetadataPatch(nil, parsed)
+	}
+	background := req.Background != nil && *req.Background
 
 	// A worktree source resolves its cwd from the request or from the project it names.
 	if strings.TrimSpace(req.Source.Kind) == "worktree" {
@@ -2523,7 +2791,7 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 			if trimmed := strings.TrimSpace(req.Source.ProjectID); trimmed != "" {
 				errorMessage = "Project not found: " + trimmed
 			}
-			_ = sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
 				"requestId":       req.RequestID,
 				"workspace":       nil,
 				"setupTerminalId": nil,
@@ -2534,13 +2802,13 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 		}
 		s.handleWorkspaceCreateFromWorktree(ctx, sink, req.RequestID, projectRoot, req.Source.ProjectID, worktreeSourceIntentInput(req.Source.Action, req.Source.RefName,
 			req.Source.BaseBranch, req.Source.BranchName, req.Source.WorktreeSlug,
-			req.Source.CheckoutSource), req.FirstAgentContext)
+			req.Source.CheckoutSource), req.FirstAgentContext, title, initialMetadata, background)
 		return
 	}
 
 	cwd := firstNonEmptyTrimmed(req.Source.Path, req.Cwd)
 	if cwd == "" {
-		_ = sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
 			"requestId":       req.RequestID,
 			"workspace":       nil,
 			"setupTerminalId": nil,
@@ -2563,10 +2831,28 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 				resp["existingWorkspaceId"] = conflict.ExistingWorkspaceID
 			}
 		}
-		_ = sendSessionMsg(ctx, sink, "workspace.create.response", resp)
+		_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", resp)
 		return
 	}
 	s.adoptWorktreePlacement(ctx, &ws)
+	if title != nil {
+		ws.Title = title
+	}
+	if initialMetadata != nil {
+		ws.Metadata = initialMetadata
+	}
+	if background {
+		ws.Background = true
+	}
+	if title != nil || initialMetadata != nil || background {
+		if upsertErr := s.store.UpsertWorkspace(ws); upsertErr != nil {
+			_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
+				"requestId": req.RequestID, "workspace": nil, "setupTerminalId": nil,
+				"error": upsertErr.Error(),
+			})
+			return
+		}
+	}
 	// Setup only runs for worktrees BySpace creates (a fresh checkout has no node_modules —
 	// see the worktree create paths). A directory the user points at is already set up, and
 	// re-running `worktree.setup` there would e.g. wipe node_modules; the Setup panel's run
@@ -2597,7 +2883,7 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 	if req.FirstAgentContext != nil {
 		respPayload["firstAgentContext"] = req.FirstAgentContext
 	}
-	_ = sendSessionMsg(ctx, sink, "workspace.create.response", respPayload)
+	_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", respPayload)
 }
 
 func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType string, raw json.RawMessage) {
@@ -2667,7 +2953,7 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 	// `scope=active` with no filter for the same reason.
 	agentCursor, sequenced := parseSyncCursor(raw, "sync")
 	if sequenced && (len(req.Filter) > 0 || strings.TrimSpace(searchQuery) != "") {
-		_ = sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 			"requestId":   req.RequestID,
 			"requestType": reqType,
 			"error":       "Sequenced agent directory reads require no filter or search.",
@@ -2685,9 +2971,13 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 	}
 
 	allRecords, _ := s.store.ListAgents()
+	checker := s.scopeCheckerForSink(sink)
 	activeOrHist := make([]store.AgentRecord, 0, len(allRecords))
 	for _, rec := range allRecords {
 		if isClientHiddenAgent(rec) {
+			continue
+		}
+		if checker != nil && !checker.allowsAgentRecord(rec) {
 			continue
 		}
 		switch scope {
@@ -2805,7 +3095,7 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 	if reqType == "fetch_agent_history_request" {
 		payload["searchTruncated"] = false
 	}
-	_ = sendSessionMsg(ctx, sink, respType, payload)
+	_ = s.sendSessionMsg(ctx, sink, respType, payload)
 }
 
 func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -2836,8 +3126,9 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		// Labels sit at the top level of create_agent_request, not inside config: reading only
 		// config.labels dropped every label the client sent, including the parent link that groups a
 		// delegated agent under its caller.
-		Labels map[string]string `json:"labels"`
-		Config createAgentConfig `json:"config"`
+		Labels     map[string]string `json:"labels"`
+		Background *bool             `json:"background"`
+		Config     createAgentConfig `json:"config"`
 	}
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return
@@ -2863,12 +3154,12 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	}
 
 	if err := s.prepareAgentLaunch(ctx, &req.Config, req.AgentProfile, req.LaunchSelection, cwd, req.WorkspaceID, req.CallerAgentID); err != nil {
-		_ = sendSessionMsg(ctx, sink, "status", map[string]any{"status": "agent_create_failed", "requestId": req.RequestID, "error": err.Error()})
+		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{"status": "agent_create_failed", "requestId": req.RequestID, "error": err.Error()})
 		return
 	}
 	if strings.TrimSpace(req.IdempotencyKey) != "" {
 		if existing, ok := s.lookupIdempotentAgent(req.IdempotencyKey); ok {
-			_ = sendSessionMsg(ctx, sink, "status", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
 				"status":    "agent_created",
 				"agentId":   existing.ID,
 				"requestId": req.RequestID,
@@ -2885,7 +3176,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 				err = fmt.Errorf("%w (check worktree %s: %v)", err, launch.path, cleanupErr)
 			}
 		}
-		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
 			"status": "agent_create_failed", "requestId": req.RequestID, "error": err.Error(),
 		})
 	}
@@ -3039,6 +3330,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		LastModeID:     resolvedMode,
 		ParentAgentID:  callerPtr,
 		ChiefReviewKey: reviewKey,
+		Background:     req.Background != nil && *req.Background,
 		Config: &store.AgentConfig{
 			Model:            req.Config.Model,
 			ThinkingOptionID: req.Config.ThinkingOptionID,
@@ -3046,7 +3338,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 			SystemPrompt:     req.Config.SystemPrompt,
 			ProviderOptions:  req.Config.ProviderOptions,
 			FeatureValues:    req.Config.FeatureValues,
-			MCPServers:       req.Config.MCPServers,
+			MCPServers:       stripInternalAgentMCPServer(req.Config.MCPServers),
 			Env:              req.Env,
 		},
 	}
@@ -3118,7 +3410,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	}
 
 	createdSnapshot := mp.recordSnapshot()
-	_ = sendSessionMsg(ctx, sink, "status", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
 		"status":    "agent_created",
 		"agentId":   agentID,
 		"requestId": req.RequestID,
@@ -3247,7 +3539,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 			if err != nil {
 				problem = err.Error()
 			}
-			_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
 				"requestId": req.RequestID, "agentId": req.AgentID, "accepted": accepted, "error": problem,
 			})
 			return
@@ -3265,7 +3557,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	// Codex rejects thread/resume while archived, so loading first cannot work.
 	if record, readErr := s.store.GetAgent(req.AgentID); readErr == nil && record != nil && record.ArchivedAt != nil {
 		if _, archiveErr := s.unarchiveAgent(ctx, req.AgentID); archiveErr != nil {
-			_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
 				"requestId": req.RequestID,
 				"agentId":   req.AgentID,
 				"accepted":  false,
@@ -3289,7 +3581,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		mp, err = s.admitPrompt(req.AgentID)
 	}
 	if err != nil {
-		_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
 			"requestId": req.RequestID,
 			"agentId":   req.AgentID,
 			"accepted":  false,
@@ -3308,7 +3600,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		change, err = s.beginTurnTransition(ctx, mp, wantSteer)
 	}
 	if err != nil {
-		_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
 			"requestId": req.RequestID,
 			"agentId":   req.AgentID,
 			"accepted":  false,
@@ -3366,7 +3658,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	}
 	mp.transition.CompareAndSwap(change, nil)
 	if promptErr != nil {
-		_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
 			"requestId": req.RequestID,
 			"agentId":   req.AgentID,
 			"accepted":  false,
@@ -3400,7 +3692,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	// A steer has no new turn to wait for — the turn it joins is already running — so it is skipped.
 	if !wantSteer {
 		if startErr := s.waitForRunStart(ctx, req.AgentID, mp.recordSnapshot().Provider); startErr != nil {
-			_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
 				"requestId": req.RequestID,
 				"agentId":   req.AgentID,
 				"accepted":  false,
@@ -3423,7 +3715,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 
 	s.maybeScheduleAgentAutoNameOnFirstMessage(req.AgentID, text)
 
-	_ = sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
 		"requestId": req.RequestID,
 		"agentId":   req.AgentID,
 		"accepted":  true,
@@ -3466,7 +3758,7 @@ func (s *Server) handleFetchAgentTimeline(ctx context.Context, sink frameSink, r
 		// Node's shape for an agent that cannot be loaded (session.ts): every required field present
 		// and empty. Leaving out agent/window/cursors/hasOlder/hasNewer made the client reject the
 		// response as invalid and retry it forever instead of showing the error.
-		_ = sendSessionMsg(ctx, sink, "fetch_agent_timeline_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "fetch_agent_timeline_response", map[string]any{
 			"requestId":   req.RequestID,
 			"agentId":     req.AgentID,
 			"agent":       nil,
@@ -3557,7 +3849,7 @@ func (s *Server) handleFetchAgentTimeline(ctx context.Context, sink frameSink, r
 		startCursor = map[string]any{"epoch": s.epoch, "seq": page.startSeq}
 		endCursor = map[string]any{"epoch": s.epoch, "seq": page.endSeq}
 	}
-	_ = sendSessionMsg(ctx, sink, "fetch_agent_timeline_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "fetch_agent_timeline_response", map[string]any{
 		"requestId":   req.RequestID,
 		"agentId":     req.AgentID,
 		"agent":       s.buildAgentSnapshotPayload(read.record),
@@ -3754,7 +4046,7 @@ func (s *Server) handleWaitForFinish(ctx context.Context, sink frameSink, raw js
 		loaded := s.agents[req.AgentID] != nil
 		s.mu.Unlock()
 		if !loaded {
-			_ = sendSessionMsg(ctx, sink, "wait_for_finish_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "wait_for_finish_response", map[string]any{
 				"requestId":   req.RequestID,
 				"status":      "error",
 				"final":       s.buildAgentSnapshotPayload(*rec),
@@ -3767,7 +4059,7 @@ func (s *Server) handleWaitForFinish(ctx context.Context, sink frameSink, raw js
 
 	mp, err := s.ensureAgentLoaded(req.AgentID)
 	if err != nil {
-		_ = sendSessionMsg(ctx, sink, "wait_for_finish_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "wait_for_finish_response", map[string]any{
 			"requestId": req.RequestID,
 			"status":    "error",
 			"final":     nil,
@@ -3787,7 +4079,7 @@ func (s *Server) handleWaitForFinish(ctx context.Context, sink frameSink, raw js
 
 	if err := mp.session.WaitForFinish(wctx); err != nil {
 		status := waitForFinishFailureStatus(err)
-		_ = sendSessionMsg(ctx, sink, "wait_for_finish_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "wait_for_finish_response", map[string]any{
 			"requestId":   req.RequestID,
 			"status":      status,
 			"final":       nil,
@@ -3834,7 +4126,7 @@ func (s *Server) handleWaitForFinish(ctx context.Context, sink frameSink, raw js
 		waitErr = message
 	}
 	finalText := mp.session.LastAssistantText()
-	_ = sendSessionMsg(ctx, sink, "wait_for_finish_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "wait_for_finish_response", map[string]any{
 		"requestId": req.RequestID,
 		"status":    finalStatus,
 		// `final` is the full agent snapshot, not an ad-hoc summary: clients merge it into
@@ -3986,6 +4278,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 
 	sess, rec, err := s.prepareAgentSession(rec)
 	if err != nil {
+		s.revokeAgentMCPTokenQuietly(rec.ID)
 		return nil, err
 	}
 	return s.registerAgentSession(rec, sess)
@@ -4003,6 +4296,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
+		s.revokeAgentMCPTokenQuietly(rec.ID)
 		var closeErr error
 		if session, ok := sess.(interface{ CloseAndWait() error }); ok {
 			closeErr = session.CloseAndWait()
@@ -4542,6 +4836,9 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 					delete(s.agents, rec.ID)
 				}
 				s.mu.Unlock()
+				if registered {
+					s.revokeAgentMCPTokenQuietly(rec.ID)
+				}
 				return
 			}
 			reason := "provider process exited"
@@ -4558,6 +4855,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			})
 			delete(s.agents, rec.ID)
 			s.mu.Unlock()
+			s.revokeAgentMCPTokenQuietly(rec.ID)
 			_ = s.store.UpsertAgent(recCopy)
 			mp.turns.endRuntime(turnFailed, reason)
 			turnKey := fmt.Sprintf("%s:seq:%d", mp.runtimeID, turnSeq)
@@ -4895,7 +5193,7 @@ func (s *Server) broadcastSessionMsg(msgType string, payload any) {
 	}
 
 	s.mu.Lock()
-	sinks := make([]frameSink, 0, len(s.connections))
+	sinks := make([]frameSink, 0, len(s.connections)+len(s.mcpCaptureSinks))
 	hasRelaySink := false
 	for sink, handshaked := range s.connections {
 		if !handshaked {
@@ -4909,11 +5207,17 @@ func (s *Server) broadcastSessionMsg(msgType string, payload any) {
 			hasRelaySink = true
 		}
 	}
+	for sink := range s.mcpCaptureSinks {
+		if _, already := s.connections[sink]; already {
+			continue
+		}
+		sinks = append(sinks, sink)
+	}
 	s.mu.Unlock()
 
 	ctx := context.Background()
 	for _, sink := range sinks {
-		_ = sendSessionMsg(ctx, sink, msgType, payload)
+		_ = s.sendSessionMsg(ctx, sink, msgType, payload)
 	}
 	if s.metrics != nil {
 		// Sampled per sink, like Node's recordOutboundMessage(message, bufferedAmount): a slow
@@ -4959,6 +5263,30 @@ func resolveAgentStatus(lastStatus, sessionStatus string) string {
 		return "error"
 	}
 	return sessionStatus
+}
+
+func providerModePayloads(modes []providers.ModeDefinition) []map[string]any {
+	out := make([]map[string]any, 0, len(modes))
+	for _, mode := range modes {
+		row := map[string]any{"id": mode.ID, "label": mode.Label}
+		if mode.Description != "" {
+			row["description"] = mode.Description
+		}
+		if mode.Icon != "" {
+			row["icon"] = mode.Icon
+		}
+		if mode.ColorTier != "" {
+			row["colorTier"] = mode.ColorTier
+		}
+		if mode.PermissionTier != "" {
+			row["permissionTier"] = mode.PermissionTier
+		}
+		if mode.IsUnattended {
+			row["isUnattended"] = true
+		}
+		out = append(out, row)
+	}
+	return out
 }
 
 func (s *Server) agentModeDefinitions(rec store.AgentRecord, observed []providers.ModeDefinition) []providers.ModeDefinition {
@@ -5125,6 +5453,9 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 			"sessionId": handoffPersistenceID(rec),
 		}
 	}
+	if rec.Background {
+		payload["background"] = true
+	}
 	// features, runtimeInfo and lastError are optional, not nullable, in
 	// AgentSnapshotPayloadSchema: emitting null fails the whole response, so they are added
 	// only when they carry a value. Explicit empty feature inventories remain [].
@@ -5259,6 +5590,11 @@ func deriveWorkspaceDescriptorName(ws store.WorkspaceRecord, projectDisplayName,
 }
 
 func deriveWorkspaceDescriptorNameWithMissing(ws store.WorkspaceRecord, projectDisplayName, projectKind, workspaceKind string, checkoutMissing bool) string {
+	if ws.Title != nil {
+		if title := strings.TrimSpace(*ws.Title); title != "" {
+			return title
+		}
+	}
 	if isHomeWorkspaceRecord(ws) {
 		return store.HomeWorkspaceTitle
 	}
@@ -5502,7 +5838,17 @@ func newAgentID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
-func sendSessionMsg(ctx context.Context, sink frameSink, msgType string, payload any) error {
+// sendSessionMsg is the single session-message send path. Scoped sinks get outbound events and
+// directory entries filtered to their session scope; unscoped sockets receive the payload untouched.
+func (s *Server) sendSessionMsg(ctx context.Context, sink frameSink, msgType string, payload any) error {
+	filtered, ok := s.scopeOutboundMessage(sink, msgType, payload)
+	if !ok {
+		return nil
+	}
+	return writeSessionMsg(ctx, sink, msgType, filtered)
+}
+
+func writeSessionMsg(ctx context.Context, sink frameSink, msgType string, payload any) error {
 	return sendJSON(ctx, sink, map[string]any{
 		"type": "session",
 		"message": map[string]any{
@@ -5918,19 +6264,24 @@ func (s *Server) broadcastDirectoryUpdate(msgType string, build func(includeSequ
 		}
 		plain = append(plain, sink)
 	}
+	for sink := range s.mcpCaptureSinks {
+		if _, connected := s.connections[sink]; !connected {
+			plain = append(plain, sink)
+		}
+	}
 	s.mu.Unlock()
 
 	ctx := context.Background()
 	if len(sequenced) > 0 {
 		payload := build(true)
 		for _, sink := range sequenced {
-			_ = sendSessionMsg(ctx, sink, msgType, payload)
+			_ = s.sendSessionMsg(ctx, sink, msgType, payload)
 		}
 	}
 	if len(plain) > 0 {
 		payload := build(false)
 		for _, sink := range plain {
-			_ = sendSessionMsg(ctx, sink, msgType, payload)
+			_ = s.sendSessionMsg(ctx, sink, msgType, payload)
 		}
 	}
 }
@@ -6268,6 +6619,7 @@ func (s *Server) ensureUnarchivedAgentLoaded(agentID string) (*managedPi, error)
 		if stillRegistered {
 			_ = mp.closeSession()
 		}
+		s.revokeAgentMCPTokenQuietly(agentID)
 		return nil, fmt.Errorf("agent is archived: %s", agentID)
 	}
 	return mp, nil
@@ -6355,7 +6707,24 @@ func mcpServersOf(rec store.AgentRecord) map[string]sdk.MCPServerConfig {
 	if rec.Config == nil || len(rec.Config.MCPServers) == 0 {
 		return nil
 	}
-	return rec.Config.MCPServers
+	return stripInternalAgentMCPServer(rec.Config.MCPServers)
+}
+
+// snapshotFeaturesForRecord overlays the agent's saved feature values onto the provider's
+// feature definitions so snapshots report what the agent actually runs with.
+func snapshotFeaturesForRecord(rec store.AgentRecord) []providers.FeatureDefinition {
+	features := providers.GetProviderSpec(rec.Provider).Features
+	if rec.Config == nil || len(rec.Config.FeatureValues) == 0 || len(features) == 0 {
+		return features
+	}
+	overridden := make([]providers.FeatureDefinition, len(features))
+	copy(overridden, features)
+	for index := range overridden {
+		if value, ok := rec.Config.FeatureValues[overridden[index].ID]; ok {
+			overridden[index].DefaultValue = value
+		}
+	}
+	return overridden
 }
 
 func featureValuesOf(rec store.AgentRecord) map[string]any {
@@ -6532,6 +6901,7 @@ func (s *Server) restartAgentSession(ctx context.Context, mp *managedPi) (*manag
 		}
 		s.mu.Unlock()
 		_ = mp.closeSession()
+		s.revokeAgentMCPTokenQuietly(rec.ID)
 	} else {
 		// The runtime was collected while this call waited, or an archive took it out of the map.
 		// Closing it again would close a session the sweep already closed, and relaunching an
@@ -6576,6 +6946,7 @@ func (s *Server) discardCreatedAgent(mp *managedPi, agentID string) {
 	if registered {
 		_ = mp.closeSession()
 	}
+	s.revokeAgentMCPTokenQuietly(agentID)
 	_ = s.store.DeleteAgent(agentID)
 	s.broadcastAgentRemoval(agentID)
 }

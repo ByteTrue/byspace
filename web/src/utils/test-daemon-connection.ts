@@ -1,27 +1,92 @@
-import { DaemonConnection } from "@/daemon/daemon-connection";
-import type { DaemonConnectionConfig } from "@/daemon/daemon-connection";
+import {
+  DaemonConnection,
+  getDaemonHelloRejection,
+  normalizeHelloRejection,
+} from "@/daemon/daemon-connection";
+import type {
+  DaemonConnectionConfig,
+  DaemonConnectionFailureInfo,
+  DaemonHelloRejection,
+} from "@/daemon/daemon-connection";
 import type { HostConnection } from "@/types/host-connection";
+import type { RelayHealthResult } from "@/hosts/connection-failure";
 import { getOrCreateConnectionId } from "./connection-id";
+import { getAppDeviceKeyStore } from "@/devices/device-key-store";
 import { resolveAppVersion } from "./app-version";
 import { buildDaemonWebSocketUrl, buildRelayWebSocketUrl, parseHostPort } from "./daemon-endpoints";
+import { isRelayClientWebSocketUrl } from "@/protocol/daemon-endpoints";
 
 export interface DaemonProbeConnection {
   readonly lastError: string | null;
+  readonly helloRejection?: DaemonHelloRejection | null;
+  readonly lastFailure?: DaemonConnectionFailureInfo | null;
   connect(): Promise<void>;
   close(): Promise<void>;
   getLastServerInfoMessage(): { serverId: string; hostname: string | null } | null;
 }
 
+export type RelayHealthProber = (input: {
+  endpoint: string;
+  useTls: boolean;
+  timeoutMs?: number;
+}) => Promise<RelayHealthResult>;
+
 export interface DaemonConnectionDependencies<TConnection extends DaemonProbeConnection> {
   getConnectionId(): Promise<string>;
   resolveAppVersion(): string | null;
   createConnection(config: DaemonConnectionConfig): TConnection;
+  /** Best-effort relay /health check used after a relay connection fails. */
+  probeRelayHealth?: RelayHealthProber;
 }
+
+export const probeRelayHealth: RelayHealthProber = async ({ endpoint, useTls, timeoutMs }) => {
+  if (typeof fetch !== "function") {
+    return { reachable: false, error: "fetch is unavailable" };
+  }
+  let url: string;
+  try {
+    const hostPort = parseHostPort(endpoint);
+    const host = hostPort.isIpv6 ? `[${hostPort.host}]` : hostPort.host;
+    url = `${useTls ? "https" : "http"}://${host}:${hostPort.port}/health`;
+  } catch (error) {
+    return {
+      reachable: false,
+      status: null,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs ?? 1_000);
+  try {
+    const response = await fetch(url, {
+      method: "GET",
+      mode: "no-cors",
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    const status = typeof response.status === "number" ? response.status : null;
+    const reachable = status === null || status === 0 || status < 500;
+    return {
+      reachable,
+      status,
+      error: reachable ? null : `relay health check returned ${status}`,
+    };
+  } catch (error) {
+    return {
+      reachable: false,
+      status: null,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+};
 
 const defaultDaemonConnectionDependencies: DaemonConnectionDependencies<DaemonConnection> = {
   getConnectionId: getOrCreateConnectionId,
   resolveAppVersion,
   createConnection: (config) => new DaemonConnection(config),
+  probeRelayHealth,
 };
 
 function normalizeNonEmptyString(value: unknown): string | null {
@@ -98,78 +163,99 @@ export function assertDirectTcpConnectionAllowed(
 
 export type DaemonAuthFailureReason = "password_required" | "incorrect_password";
 
-function detectAuthFailureReason(input: {
-  config: DaemonConnectionConfig;
-  reason: string | null;
-  lastError: string | null;
-}): DaemonAuthFailureReason | null {
-  const hasPassword = Boolean(input.config.password);
-  const details = [input.reason, input.lastError].filter(Boolean).join("\n").toLowerCase();
-  if (
-    details.includes("401") ||
-    details.includes("4004") ||
-    details.includes("unauthorized") ||
-    details.includes("wrong daemon password") ||
-    details.includes("password required") ||
-    details.includes("incorrect password")
-  ) {
-    return hasPassword ? "incorrect_password" : "password_required";
+function deriveAuthFailureReason(
+  rejection: DaemonHelloRejection | null,
+): DaemonAuthFailureReason | null {
+  if (!rejection) return null;
+  if (rejection.reason === "password_required" || rejection.reason === "incorrect_password") {
+    return rejection.reason;
   }
-  if (!hasPassword) {
-    return null;
-  }
-  // A relay closes an unproven or wrong password with 4004; a 4001 there is the hello deadline
-  // and a 1006 is an abnormal drop. Reporting either as a password error sent a relay outage
-  // hunting for a password that was already correct.
-  if (input.config.e2ee?.enabled === true) {
-    return null;
-  }
-  // A direct browser WebSocket upgrade rejected with 401 surfaces as a bare 1006, with no status
-  // to read, so it is the only auth signal available on that path.
-  return details.includes("code 1006") ? "incorrect_password" : null;
+  return null;
 }
 
 export class DaemonConnectionTestError extends Error {
   reason: string | null;
   lastError: string | null;
+  helloRejection: DaemonHelloRejection | null;
   authFailureReason: DaemonAuthFailureReason | null;
+  phase: string | null;
+  transport: string | null;
+  closeCode: number | null;
+  closeReason: string | null;
+  relayHealth: RelayHealthResult | null;
 
   constructor(
     message: string,
     details: {
       reason: string | null;
       lastError: string | null;
+      helloRejection?: DaemonHelloRejection | null;
       authFailureReason?: DaemonAuthFailureReason | null;
+      phase?: string | null;
+      transport?: string | null;
+      closeCode?: number | null;
+      closeReason?: string | null;
+      relayHealth?: RelayHealthResult | null;
     },
   ) {
     super(message);
     this.name = "DaemonConnectionTestError";
     this.reason = details.reason;
     this.lastError = details.lastError;
-    this.authFailureReason = details.authFailureReason ?? null;
+    this.helloRejection =
+      details.helloRejection ??
+      (details.authFailureReason
+        ? normalizeHelloRejection({ reason: details.authFailureReason, accepts: ["password"] })
+        : null);
+    this.authFailureReason =
+      details.authFailureReason ?? deriveAuthFailureReason(this.helloRejection);
+    this.phase = details.phase ?? null;
+    this.transport = details.transport ?? null;
+    this.closeCode = details.closeCode ?? null;
+    this.closeReason = details.closeReason ?? null;
+    this.relayHealth = details.relayHealth ?? null;
   }
 }
 
+export function getConnectionHelloRejection(error: unknown): DaemonHelloRejection | null {
+  if (error instanceof DaemonConnectionTestError) return error.helloRejection;
+  return getDaemonHelloRejection(error);
+}
+
 export function getConnectionAuthFailureReason(error: unknown): DaemonAuthFailureReason | null {
-  if (error instanceof DaemonConnectionTestError) {
-    return error.authFailureReason;
-  }
-  if (error instanceof Error) {
-    const msg = error.message.toLowerCase();
-    if (msg.includes("incorrect password") || msg.includes("wrong daemon password")) {
-      return "incorrect_password";
-    }
-    if (msg.includes("password required")) {
-      return "password_required";
-    }
-  }
-  return null;
+  if (error instanceof DaemonConnectionTestError) return error.authFailureReason;
+  return deriveAuthFailureReason(getDaemonHelloRejection(error));
+}
+
+function buildProbeBaseConfig(
+  connectionId: string,
+  appVersion: string | null,
+  serverId: string | undefined,
+  options:
+    | {
+        invite?: string;
+        trace?: DaemonConnectionConfig["trace"];
+      }
+    | undefined,
+): Omit<DaemonConnectionConfig, "url"> {
+  return {
+    connectionId,
+    appVersion: appVersion ?? undefined,
+    suppressSendErrors: true,
+    reconnect: { enabled: false },
+    deviceKeyStore: getAppDeviceKeyStore(),
+    ...(serverId ? { serverId } : {}),
+    ...(options?.invite ? { invite: options.invite } : {}),
+    ...(options?.trace ? { trace: options.trace } : {}),
+  };
 }
 
 export async function buildConnectionConfig(
   connection: HostConnection,
   serverId?: string,
   options?: {
+    password?: string;
+    invite?: string;
     trace?: DaemonConnectionConfig["trace"];
     browserContext?: DaemonConnectionBrowserContext;
   },
@@ -180,20 +266,37 @@ export async function buildConnectionConfig(
 ): Promise<DaemonConnectionConfig> {
   assertDirectTcpConnectionAllowed(connection, options?.browserContext);
   const connectionId = await deps.getConnectionId();
-  const base = {
-    connectionId,
-    appVersion: deps.resolveAppVersion() ?? undefined,
-    suppressSendErrors: true,
-    reconnect: { enabled: false },
-    ...(options?.trace ? { trace: options.trace } : {}),
-  };
+  const base = buildProbeBaseConfig(connectionId, deps.resolveAppVersion(), serverId, options);
 
   if (connection.type === "directTcp") {
     return {
       ...base,
+      transportKind: connection.type,
       url: buildDaemonWebSocketUrl(connection.endpoint, { useTls: connection.useTls ?? false }),
-      ...(connection.password ? { password: connection.password } : {}),
+      ...(options?.password ? { password: options.password } : {}),
     };
+  }
+  if (connection.type === "directSocket") {
+    return {
+      ...base,
+      transportKind: connection.type,
+      url: `ws+unix://${connection.path}:/ws`,
+      ...(options?.password ? { password: options.password } : {}),
+    };
+  }
+  if (connection.type === "directPipe") {
+    return {
+      ...base,
+      transportKind: connection.type,
+      url: "ws://localhost/ws",
+      ...(options?.password ? { password: options.password } : {}),
+    };
+  }
+  if (connection.type === "remoteSsh") {
+    throw new Error("Remote SSH is only available in the desktop app.");
+  }
+  if (connection.type === "routed") {
+    throw new Error("Routed connections require an origin host");
   }
 
   if (!serverId) {
@@ -202,14 +305,118 @@ export async function buildConnectionConfig(
 
   return {
     ...base,
+    transportKind: connection.type,
     url: buildRelayWebSocketUrl({
       endpoint: connection.relayEndpoint,
       useTls: connection.useTls ?? false,
       serverId,
+      ...(connection.routeId ? { routeId: connection.routeId } : {}),
     }),
-    ...(connection.password ? { password: connection.password } : {}),
+    ...(options?.password ? { password: options.password } : {}),
     e2ee: { enabled: true, daemonPublicKeyB64: connection.daemonPublicKeyB64 },
   };
+}
+
+function relayProbeTargetFromConfig(config: DaemonConnectionConfig): {
+  endpoint: string;
+  useTls: boolean;
+} | null {
+  const isRelay =
+    config.transportKind === "relay" ||
+    config.e2ee?.enabled === true ||
+    isRelayClientWebSocketUrl(config.url);
+  if (!isRelay) return null;
+  try {
+    const parsed = new URL(config.url);
+    if (parsed.protocol !== "ws:" && parsed.protocol !== "wss:") return null;
+    const host = parsed.hostname.includes(":") ? `[${parsed.hostname}]` : parsed.hostname;
+    const defaultPort = parsed.protocol === "wss:" ? "443" : "80";
+    return {
+      endpoint: `${host}:${parsed.port || defaultPort}`,
+      useTls: parsed.protocol === "wss:",
+    };
+  } catch {
+    return null;
+  }
+}
+
+function finiteNumberOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function trimmedStringOrNull(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function firstStringValue(...values: (string | null | undefined)[]): string | null {
+  for (const value of values) {
+    if (value != null) return value;
+  }
+  return null;
+}
+
+function firstNumberValue(...values: (number | null | undefined)[]): number | null {
+  for (const value of values) {
+    if (value != null) return value;
+  }
+  return null;
+}
+
+function failureDetailsFromUnknown(input: { error: unknown; connection: DaemonProbeConnection }): {
+  phase: string | null;
+  transport: string | null;
+  closeCode: number | null;
+  closeReason: string | null;
+} {
+  const { error, connection } = input;
+  const record = error && typeof error === "object" ? (error as Record<string, unknown>) : null;
+  const fromConnection = connection.lastFailure ?? null;
+  return {
+    phase: firstStringValue(trimmedStringOrNull(record?.phase), fromConnection?.phase),
+    transport: firstStringValue(
+      trimmedStringOrNull(record?.transport),
+      trimmedStringOrNull(record?.transportKind),
+      fromConnection?.transport,
+    ),
+    closeCode: firstNumberValue(finiteNumberOrNull(record?.closeCode), fromConnection?.closeCode),
+    closeReason: firstStringValue(
+      trimmedStringOrNull(record?.closeReason),
+      fromConnection?.closeReason,
+    ),
+  };
+}
+
+async function bestEffortRelayHealth(input: {
+  config: DaemonConnectionConfig;
+  error: unknown;
+  connection: DaemonProbeConnection;
+  deps: Pick<DaemonConnectionDependencies<DaemonProbeConnection>, "probeRelayHealth">;
+}): Promise<RelayHealthResult | null> {
+  const target = relayProbeTargetFromConfig(input.config);
+  if (!target) return null;
+  const helloRejection =
+    getDaemonHelloRejection(input.error) ?? input.connection.helloRejection ?? null;
+  if (helloRejection) return null;
+  const combined = [
+    input.error instanceof Error ? input.error.message : String(input.error ?? ""),
+    input.connection.lastError ?? "",
+    input.connection.lastFailure?.message ?? "",
+  ]
+    .join(" ")
+    .toLowerCase();
+  if (combined.includes("e2ee") || combined.includes("encrypted channel")) return null;
+  const prober = input.deps.probeRelayHealth ?? probeRelayHealth;
+  try {
+    const result = await prober({ ...target, timeoutMs: 800 });
+    if (result && typeof result.reachable === "boolean") return result;
+    return null;
+  } catch (error) {
+    return {
+      reachable: false,
+      status: null,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
 }
 
 export function connectAndProbe(
@@ -219,14 +426,14 @@ export function connectAndProbe(
 export function connectAndProbe<TConnection extends DaemonProbeConnection>(
   config: DaemonConnectionConfig,
   timeoutMs: number,
-  deps: Pick<DaemonConnectionDependencies<TConnection>, "createConnection">,
+  deps: Pick<DaemonConnectionDependencies<TConnection>, "createConnection" | "probeRelayHealth">,
 ): Promise<{ connection: TConnection; serverId: string; hostname: string | null }>;
 export function connectAndProbe(
   config: DaemonConnectionConfig,
   timeoutMs: number,
   deps: Pick<
     DaemonConnectionDependencies<DaemonProbeConnection>,
-    "createConnection"
+    "createConnection" | "probeRelayHealth"
   > = defaultDaemonConnectionDependencies,
 ): Promise<{ connection: DaemonProbeConnection; serverId: string; hostname: string | null }> {
   const connection = deps.createConnection(config);
@@ -237,13 +444,30 @@ export function connectAndProbe(
     hostname: string | null;
   }>((resolve, reject) => {
     const timer = setTimeout(() => {
-      void connection.close().catch(() => undefined);
-      reject(
-        new DaemonConnectionTestError("Connection timed out", {
+      void (async () => {
+        const timeoutError = new DaemonConnectionTestError("Connection timed out", {
           reason: "Connection timed out",
           lastError: connection.lastError ?? null,
-        }),
-      );
+          phase: "connect",
+          transport: connection.lastFailure?.transport ?? config.transportKind ?? null,
+        });
+        const relayHealth = await bestEffortRelayHealth({
+          config,
+          error: timeoutError,
+          connection,
+          deps,
+        });
+        void connection.close().catch(() => undefined);
+        reject(
+          new DaemonConnectionTestError("Connection timed out", {
+            reason: "Connection timed out",
+            lastError: connection.lastError ?? null,
+            phase: timeoutError.phase,
+            transport: timeoutError.transport,
+            relayHealth,
+          }),
+        );
+      })();
     }, timeoutMs);
 
     void connection
@@ -252,13 +476,30 @@ export function connectAndProbe(
         clearTimeout(timer);
         const serverInfo = connection.getLastServerInfoMessage();
         if (!serverInfo) {
-          void connection.close().catch(() => undefined);
-          reject(
-            new DaemonConnectionTestError("Missing server info message", {
+          void (async () => {
+            const missingError = new DaemonConnectionTestError("Missing server info message", {
               reason: "Missing server info message",
               lastError: connection.lastError ?? null,
-            }),
-          );
+              phase: "hello",
+              transport: connection.lastFailure?.transport ?? config.transportKind ?? null,
+            });
+            const relayHealth = await bestEffortRelayHealth({
+              config,
+              error: missingError,
+              connection,
+              deps,
+            });
+            void connection.close().catch(() => undefined);
+            reject(
+              new DaemonConnectionTestError("Missing server info message", {
+                reason: "Missing server info message",
+                lastError: connection.lastError ?? null,
+                phase: missingError.phase,
+                transport: missingError.transport,
+                relayHealth,
+              }),
+            );
+          })();
           return;
         }
         resolve({
@@ -270,25 +511,50 @@ export function connectAndProbe(
       })
       .catch((error) => {
         clearTimeout(timer);
-        const reason = normalizeNonEmptyString(
-          error instanceof Error ? error.message : String(error),
-        );
-        const lastError = normalizeNonEmptyString(connection.lastError);
-        const authFailureReason = detectAuthFailureReason({ config, reason, lastError });
-        let message = pickBestReason(reason, lastError);
-        if (authFailureReason === "incorrect_password") {
-          message = "Incorrect password";
-        } else if (authFailureReason === "password_required") {
-          message = "Password required";
-        }
-        void connection.close().catch(() => undefined);
-        reject(new DaemonConnectionTestError(message, { reason, lastError, authFailureReason }));
+        void (async () => {
+          const reason = normalizeNonEmptyString(
+            error instanceof Error ? error.message : String(error),
+          );
+          const lastError = normalizeNonEmptyString(connection.lastError);
+          const helloRejection =
+            getDaemonHelloRejection(error) ?? connection.helloRejection ?? null;
+          const authFailureReason = deriveAuthFailureReason(helloRejection);
+          let message = pickBestReason(reason, lastError);
+          if (authFailureReason === "incorrect_password") {
+            message = "Incorrect password";
+          } else if (authFailureReason === "password_required") {
+            message = "Password required";
+          }
+          const details = failureDetailsFromUnknown({ error, connection });
+          const relayHealth = await bestEffortRelayHealth({
+            config,
+            error,
+            connection,
+            deps,
+          });
+          void connection.close().catch(() => undefined);
+          reject(
+            new DaemonConnectionTestError(message, {
+              reason,
+              lastError,
+              helloRejection,
+              authFailureReason,
+              phase: details.phase,
+              transport: details.transport ?? config.transportKind ?? null,
+              closeCode: details.closeCode,
+              closeReason: details.closeReason,
+              relayHealth,
+            }),
+          );
+        })();
       });
   });
 }
 
 interface ProbeOptions {
   serverId?: string;
+  password?: string;
+  invite?: string;
   timeoutMs?: number;
   trace?: DaemonConnectionConfig["trace"];
   browserContext?: DaemonConnectionBrowserContext;

@@ -2,13 +2,12 @@ import React from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { Agent } from "@/stores/session-store";
 import { useSessionStore } from "@/stores/session-store";
 import { useLiveAgentModeControl } from "./mode-control";
 
 const updatePreferences = vi.fn(async () => ({}));
-const setAgentMode = vi.fn(async () => ({ notice: null }));
+const setAgentMode = vi.fn(async () => null);
 
 vi.mock("@/hooks/use-providers-snapshot", () => ({
   useProvidersSnapshot: () => ({ entries: undefined }),
@@ -65,7 +64,7 @@ function staticModeAgent(supportsDynamicModes: boolean): Agent {
 }
 
 function ModeControlProbe() {
-  const connection = { setAgentMode } as unknown as DaemonConnection;
+  const connection = { setAgentMode };
   const control = useLiveAgentModeControl({ serverId: SERVER_ID, agentId: AGENT_ID, connection });
   return (
     <div>
@@ -100,8 +99,7 @@ beforeEach(() => {
   setAgentMode.mockClear();
   vi.stubGlobal("React", React);
   useSessionStore.setState((state) => ({ ...state, sessions: {} }));
-  const connection = { setAgentMode } as unknown as DaemonConnection;
-  useSessionStore.getState().initializeSession(SERVER_ID, connection);
+  useSessionStore.getState().initializeSession(SERVER_ID, null);
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);

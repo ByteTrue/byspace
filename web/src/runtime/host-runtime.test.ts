@@ -6,6 +6,7 @@ import type {
   FetchAgentsEntry,
   FetchAgentsOptions,
 } from "@/daemon/daemon-connection";
+import { DaemonConnectionTestError } from "@/utils/test-daemon-connection";
 import type { ConnectionOffer } from "@/protocol/connection-offer";
 import type { SessionOutboundMessage } from "@/protocol/messages";
 import type { AgentPermissionRequest } from "@/protocol/agent-types";
@@ -13,6 +14,11 @@ import type { HostConnection, HostProfile } from "@/types/host-connection";
 import { defaultHostAppearance } from "@/hosts/appearance";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
+import { acceptHostKey, judgeHostKey } from "./host-keys";
+import {
+  dismissLegacyHostNotice,
+  getLegacyHostNoticeSnapshot,
+} from "@/hosts/legacy-registry-notice";
 import { isAgentArchiving, setAgentArchiving } from "@/hooks/use-archive-agent";
 import { queryClient } from "@/data/query-client";
 import {
@@ -44,12 +50,7 @@ class FakeDaemonConnection {
   public sentAgentMessages: Array<Parameters<DaemonConnection["sendAgentMessage"]>> = [];
   public sendAgentMessageFailures: Error[] = [];
   public sendAgentMessageResponses: Promise<void>[] = [];
-  public serverInfo: { features?: { hostSync?: boolean } } | null = null;
-  public hostSyncExchanges: Array<{
-    records?: Array<Record<string, unknown>>;
-    changes?: Array<{ kind: string; id: string; delete?: boolean; data?: Record<string, unknown> }>;
-  }> = [];
-  public hostSyncRecords: Array<Record<string, unknown>> = [];
+  public serverInfo: { features?: Record<string, boolean> } | null = null;
   private agentUpdateListeners = new Set<
     (message: Extract<SessionOutboundMessage, { type: "agent_update" }>) => void
   >();
@@ -127,35 +128,8 @@ class FakeDaemonConnection {
     return this.state;
   }
 
-  getLastServerInfoMessage(): { features?: { hostSync?: boolean } } | null {
+  getLastServerInfoMessage(): { features?: Record<string, boolean> } | null {
     return this.serverInfo;
-  }
-
-  async exchangeHostSync(input: {
-    records?: Array<Record<string, unknown>>;
-    changes?: Array<{ kind: string; id: string; delete?: boolean; data?: Record<string, unknown> }>;
-  }): Promise<{ records: Array<Record<string, unknown>> }> {
-    this.hostSyncExchanges.push(input);
-    // Merge the pushed edits into the stored replica and echo it back, the way a
-    // real daemon does. Returning a static list would drop the edits this frontend
-    // just pushed, which the hostSync gate used to hide for featureless daemons.
-    const byKey = new Map<string, Record<string, unknown>>();
-    for (const record of [...this.hostSyncRecords, ...(input.records ?? [])]) {
-      byKey.set(`${String(record.kind)}:${String(record.id)}`, record);
-    }
-    for (const change of input.changes ?? []) {
-      const key = `${change.kind}:${change.id}`;
-      const prev = byKey.get(key);
-      const version = typeof prev?.version === "number" ? prev.version + 1 : 1;
-      byKey.set(
-        key,
-        change.delete
-          ? { kind: change.kind, id: change.id, version, author: "fake", deleted: true }
-          : { kind: change.kind, id: change.id, version, author: "fake", data: change.data },
-      );
-    }
-    this.hostSyncRecords = [...byKey.values()];
-    return { records: this.hostSyncRecords };
   }
 
   subscribeConnectionStatus(listener: (status: ConnectionState) => void): () => void {
@@ -736,7 +710,7 @@ describe("HostRuntimeController", () => {
     expect(lifecycle.active).toEqual([]);
   });
 
-  it("adopts the preferred probe without connecting to lower-priority routes", async () => {
+  it("probes every route in parallel and selects the fastest healthy route", async () => {
     const host = makeHost({ preferredConnectionId: "direct:lan:6767" });
     const connections: FakeDaemonConnection[] = [];
     const latencies: Record<string, number | Error> = {
@@ -750,14 +724,18 @@ describe("HostRuntimeController", () => {
 
     await controller.start({ autoProbe: false });
     const snapshot = controller.getSnapshot();
-    expect(snapshot.activeConnectionId).toBe("direct:lan:6767");
+    expect(snapshot.activeConnectionId).toBe("relay:relay.byspace.cc.cd:443");
     expect(snapshot.connectionStatus).toBe("online");
-    expect(connections).toHaveLength(1);
-    expect(snapshot.daemonConnection).toBe(connections[0] as unknown as DaemonConnection);
-    expect(connections[0]?.connectCalls).toBe(1);
+    expect(connections).toHaveLength(2);
+    expect(snapshot.daemonConnection).toBe(connections[1] as unknown as DaemonConnection);
+    expect(connections[0]?.isDisposed()).toBe(true);
+    expect(snapshot.probeByConnectionId.get("direct:lan:6767")).toEqual({
+      status: "available",
+      latencyMs: 82,
+    });
     expect(snapshot.probeByConnectionId.get("relay:relay.byspace.cc.cd:443")).toEqual({
-      status: "standby",
-      latencyMs: null,
+      status: "available",
+      latencyMs: 18,
     });
   });
 
@@ -811,7 +789,7 @@ describe("HostRuntimeController", () => {
     await probeCycle;
   });
 
-  it("uses the preferred route and leaves every lower-priority route on standby", async () => {
+  it("probes every route in parallel and leaves unavailable routes marked unavailable", async () => {
     const local: HostConnection = {
       id: "direct:localhost:6777",
       type: "directTcp",
@@ -847,7 +825,7 @@ describe("HostRuntimeController", () => {
         connectToDaemon: async ({ connection }) => {
           attempts.push(connection.id);
           if (connection.id !== local.id) {
-            throw new Error(`${connection.id} must stay on standby`);
+            throw new Error(`${connection.id} unavailable`);
           }
           return {
             connection: makeConnectedProbeConnection(0.6) as unknown as DaemonConnection,
@@ -862,7 +840,7 @@ describe("HostRuntimeController", () => {
     await controller.start({ autoProbe: false });
 
     const snapshot = controller.getSnapshot();
-    expect(attempts).toEqual([local.id]);
+    expect(attempts).toEqual([local.id, lan.id, other.id, relay.id]);
     expect(snapshot.activeConnectionId).toBe(local.id);
     expect(snapshot.connectionStatus).toBe("online");
     expect(snapshot.probeByConnectionId.get(local.id)).toEqual({
@@ -871,13 +849,13 @@ describe("HostRuntimeController", () => {
     });
     for (const connection of [lan, other, relay]) {
       expect(snapshot.probeByConnectionId.get(connection.id)).toEqual({
-        status: "standby",
+        status: "unavailable",
         latencyMs: null,
       });
     }
   });
 
-  it("falls back in priority order without probing routes below the first success", async () => {
+  it("probes every route in parallel during failover and activates the only healthy route", async () => {
     const connections = ["first", "second", "third", "fourth"].map(
       (name): HostConnection => ({
         id: `direct:${name}:6777`,
@@ -910,15 +888,15 @@ describe("HostRuntimeController", () => {
 
     await controller.start({ autoProbe: false });
 
-    expect(attempts).toEqual(connections.slice(0, 3).map((connection) => connection.id));
+    expect(attempts).toEqual(connections.map((connection) => connection.id));
     expect(controller.getSnapshot().activeConnectionId).toBe(connections[2]?.id);
     expect(controller.getSnapshot().probeByConnectionId.get(connections[3]?.id ?? "")).toEqual({
-      status: "standby",
+      status: "unavailable",
       latencyMs: null,
     });
   });
 
-  it("recovers to a higher-priority route without probing lower-priority standbys", async () => {
+  it("recovers to a route whose latency becomes significantly faster", async () => {
     useHostRuntimeClock();
     const host = makeHost();
     const [preferred, fallback, standby] = [
@@ -936,8 +914,8 @@ describe("HostRuntimeController", () => {
     });
     const latencies: Record<string, number | Error> = {
       [preferred.id]: new Error("preferred unavailable"),
-      [fallback.id]: 20,
-      [standby.id]: 1,
+      [fallback.id]: 120,
+      [standby.id]: new Error("standby unavailable"),
     };
     const attempts: string[] = [];
     const controller = new HostRuntimeController({
@@ -968,26 +946,26 @@ describe("HostRuntimeController", () => {
     latencies[preferred.id] = 5;
     const activeConnection = controller.getSnapshot()
       .daemonConnection as unknown as FakeDaemonConnection;
-    activeConnection.heartbeatReportsRtt(20);
+    activeConnection.heartbeatReportsRtt(120);
     await vi.advanceTimersByTimeAsync(120_000);
 
     await controller.runProbeCycleNow();
 
-    expect(attempts).toEqual([preferred.id]);
+    expect(attempts).toEqual([preferred.id, standby.id]);
     expect(controller.getSnapshot().activeConnectionId).toBe(preferred.id);
-    expect(controller.getSnapshot().probeByConnectionId.get(standby.id)).toEqual({
-      status: "standby",
-      latencyMs: null,
+    expect(controller.getSnapshot().probeByConnectionId.get(preferred.id)).toEqual({
+      status: "available",
+      latencyMs: 5,
     });
   });
 
-  it("probes a newly preferred route before activating it", async () => {
+  it("probes a newly preferred route and activates it once it is significantly faster", async () => {
     useHostRuntimeClock();
     const host = makeHost();
     const [direct, relay] = host.connections;
     if (!direct || !relay) throw new Error("missing test connections");
     const latencies: Record<string, number | Error> = {
-      [direct.id]: 5,
+      [direct.id]: 120,
       [relay.id]: new Error("new priority is unavailable"),
     };
     const controller = new HostRuntimeController({
@@ -1032,7 +1010,7 @@ describe("HostRuntimeController", () => {
     const latencies: Record<string, number | Error> = {
       [first.id]: new Error("first unavailable"),
       [second.id]: new Error("second unavailable"),
-      [third.id]: 30,
+      [third.id]: 120,
     };
     const controller = new HostRuntimeController({
       host: initialHost,
@@ -1113,8 +1091,8 @@ describe("HostRuntimeController", () => {
     expect(controller.getSnapshot().activeConnectionId).toBe(relay.id);
     expect(controller.getSnapshot().connectionStatus).toBe("online");
     expect(controller.getSnapshot().probeByConnectionId.get(direct.id)).toEqual({
-      status: "standby",
-      latencyMs: null,
+      status: "available",
+      latencyMs: 5,
     });
     expect(slowDirectConnections[0]?.isDisposed()).toBe(true);
   });
@@ -1337,7 +1315,7 @@ describe("HostRuntimeController", () => {
     expect(mismatchedConnection.isDisposed()).toBe(true);
   });
 
-  it("keeps the live connection when one probe cycle looks slow", async () => {
+  it("switches to a significantly faster route even when active latency measurement fails", async () => {
     useHostRuntimeClock();
     const host = makeHost({ preferredConnectionId: "direct:lan:6767" });
     const connections: FakeDaemonConnection[] = [];
@@ -1363,10 +1341,10 @@ describe("HostRuntimeController", () => {
     await controller.runProbeCycleNow();
 
     const snapshot = controller.getSnapshot();
-    expect(snapshot.activeConnectionId).toBe("direct:lan:6767");
+    expect(snapshot.activeConnectionId).toBe("relay:relay.byspace.cc.cd:443");
     expect(snapshot.connectionStatus).toBe("online");
-    expect(snapshot.daemonConnection).toBe(initialConnection);
-    expect(activeConnection.isDisposed()).toBe(false);
+    expect(snapshot.daemonConnection).not.toBe(initialConnection);
+    expect(activeConnection.isDisposed()).toBe(true);
   });
 
   it("does not mark the live connection unavailable before its first heartbeat resolves", async () => {
@@ -1464,7 +1442,7 @@ describe("HostRuntimeController", () => {
     );
   });
 
-  it("keeps the preferred route when a lower-priority route has lower latency", async () => {
+  it("switches to a lower-priority route when it beats the hysteresis thresholds", async () => {
     useHostRuntimeClock();
     const host = makeHost({ preferredConnectionId: "direct:lan:6767" });
     const connections: FakeDaemonConnection[] = [];
@@ -1487,30 +1465,24 @@ describe("HostRuntimeController", () => {
     activeConnection.heartbeatReportsRtt(95);
     await vi.advanceTimersByTimeAsync(120_000);
     await controller.runProbeCycleNow();
-    expect(controller.getSnapshot().activeConnectionId).toBe("direct:lan:6767");
 
-    await vi.advanceTimersByTimeAsync(120_000);
-    await controller.runProbeCycleNow();
-    expect(controller.getSnapshot().activeConnectionId).toBe("direct:lan:6767");
-
-    expect(controller.getSnapshot().daemonConnection).toBe(
-      activeConnection as unknown as DaemonConnection,
-    );
-    expect(
-      controller.getSnapshot().probeByConnectionId.get("relay:relay.byspace.cc.cd:443"),
-    ).toEqual({
-      status: "standby",
-      latencyMs: null,
+    const snapshot = controller.getSnapshot();
+    expect(snapshot.activeConnectionId).toBe("relay:relay.byspace.cc.cd:443");
+    expect(snapshot.connectionStatus).toBe("online");
+    expect(activeConnection.isDisposed()).toBe(true);
+    expect(snapshot.probeByConnectionId.get("relay:relay.byspace.cc.cd:443")).toEqual({
+      status: "available",
+      latencyMs: 30,
     });
   });
 
-  it("does not switch to a lower-priority route after transient latency changes", async () => {
+  it("requires both 40ms and 35% improvement before switching routes", async () => {
     useHostRuntimeClock();
     const host = makeHost({ preferredConnectionId: "direct:lan:6767" });
     const connections: FakeDaemonConnection[] = [];
     const latencies: Record<string, number | Error> = {
-      "direct:lan:6767": 15,
-      "relay:relay.byspace.cc.cd:443": 80,
+      "direct:lan:6767": 100,
+      "relay:relay.byspace.cc.cd:443": 150,
     };
     const controller = new HostRuntimeController({
       host,
@@ -1522,34 +1494,306 @@ describe("HostRuntimeController", () => {
     const activeConnection = controller.getSnapshot()
       .daemonConnection as unknown as FakeDaemonConnection;
 
+    // 60ms faster but only 33% — below the relative hysteresis threshold.
+    latencies["direct:lan:6767"] = 180;
+    latencies["relay:relay.byspace.cc.cd:443"] = 120;
+    activeConnection.heartbeatReportsRtt(180);
+    await vi.advanceTimersByTimeAsync(120_000);
+    await controller.runProbeCycleNow();
+    expect(controller.getSnapshot().activeConnectionId).toBe("direct:lan:6767");
+    expect(
+      controller.getSnapshot().probeByConnectionId.get("relay:relay.byspace.cc.cd:443"),
+    ).toEqual({
+      status: "available",
+      latencyMs: 120,
+    });
+
+    // 50ms faster and 50% — clears both thresholds.
     latencies["direct:lan:6767"] = 100;
-    latencies["relay:relay.byspace.cc.cd:443"] = 20;
+    latencies["relay:relay.byspace.cc.cd:443"] = 50;
     activeConnection.heartbeatReportsRtt(100);
     await vi.advanceTimersByTimeAsync(120_000);
     await controller.runProbeCycleNow();
-    expect(controller.getSnapshot().activeConnectionId).toBe("direct:lan:6767");
+    expect(controller.getSnapshot().activeConnectionId).toBe("relay:relay.byspace.cc.cd:443");
+    expect(activeConnection.isDisposed()).toBe(true);
+  });
 
-    latencies["direct:lan:6767"] = 20;
-    latencies["relay:relay.byspace.cc.cd:443"] = 90;
-    activeConnection.heartbeatReportsRtt(20);
+  it("upgrades from a network route to an available local IPC route", async () => {
+    const socket: HostConnection = {
+      id: "socket:/tmp/byspace-owner.sock",
+      type: "directSocket",
+      path: "/tmp/byspace-owner.sock",
+    };
+    const direct: HostConnection = {
+      id: "direct:example:6777",
+      type: "directTcp",
+      endpoint: "example:6777",
+    };
+    const host = makeHost({ connections: [direct, socket], preferredConnectionId: direct.id });
+    const connections: FakeDaemonConnection[] = [];
+    const controller = new HostRuntimeController({
+      host,
+      deps: makeDeps({ [direct.id]: 5, [socket.id]: 80 }, connections),
+    });
+
+    await controller.start({ autoProbe: false });
+
+    const snapshot = controller.getSnapshot();
+    expect(snapshot.activeConnectionId).toBe(socket.id);
+    expect(snapshot.connectionStatus).toBe("online");
+    expect(snapshot.probeByConnectionId.get(direct.id)).toEqual({
+      status: "available",
+      latencyMs: 5,
+    });
+    expect(snapshot.probeByConnectionId.get(socket.id)).toEqual({
+      status: "available",
+      latencyMs: 80,
+    });
+  });
+
+  it("never downgrades from a local IPC route to a faster network route", async () => {
+    useHostRuntimeClock();
+    const socket: HostConnection = {
+      id: "socket:/tmp/byspace-owner.sock",
+      type: "directSocket",
+      path: "/tmp/byspace-owner.sock",
+    };
+    const relay: HostConnection = {
+      id: "relay:relay.byspace.cc.cd:443",
+      type: "relay",
+      relayEndpoint: "relay.byspace.cc.cd:443",
+      daemonPublicKeyB64: "pk_test",
+    };
+    const host = makeHost({ connections: [relay, socket], preferredConnectionId: relay.id });
+    const latencies: Record<string, number | Error> = {
+      [socket.id]: 90,
+      [relay.id]: 60,
+    };
+    const controller = new HostRuntimeController({
+      host,
+      deps: makeDeps(latencies, []),
+    });
+
+    await controller.start({ autoProbe: false });
+    expect(controller.getSnapshot().activeConnectionId).toBe(socket.id);
+    const activeConnection = controller.getSnapshot()
+      .daemonConnection as unknown as FakeDaemonConnection;
+    activeConnection.heartbeatReportsRtt(90);
+    latencies[relay.id] = 5;
     await vi.advanceTimersByTimeAsync(120_000);
     await controller.runProbeCycleNow();
-    expect(controller.getSnapshot().activeConnectionId).toBe("direct:lan:6767");
 
-    latencies["direct:lan:6767"] = 100;
-    latencies["relay:relay.byspace.cc.cd:443"] = 20;
-    activeConnection.heartbeatReportsRtt(100);
-    await vi.advanceTimersByTimeAsync(120_000);
-    await controller.runProbeCycleNow();
-    expect(controller.getSnapshot().activeConnectionId).toBe("direct:lan:6767");
-
-    await vi.advanceTimersByTimeAsync(120_000);
-    await controller.runProbeCycleNow();
-    expect(controller.getSnapshot().activeConnectionId).toBe("direct:lan:6767");
-
+    expect(controller.getSnapshot().activeConnectionId).toBe(socket.id);
     expect(controller.getSnapshot().daemonConnection).toBe(
       activeConnection as unknown as DaemonConnection,
     );
+    expect(controller.getSnapshot().probeByConnectionId.get(relay.id)).toEqual({
+      status: "available",
+      latencyMs: 5,
+    });
+  });
+
+  it("selects the fastest route at startup even when another probe resolves first", async () => {
+    const host = makeHost({ preferredConnectionId: "direct:lan:6767" });
+    const connections: FakeDaemonConnection[] = [];
+    const controller = new HostRuntimeController({
+      host,
+      deps: makeDeps(
+        {
+          "direct:lan:6767": 50,
+          "relay:relay.byspace.cc.cd:443": 40,
+        },
+        connections,
+      ),
+    });
+
+    await controller.start({ autoProbe: false });
+    expect(controller.getSnapshot().activeConnectionId).toBe("relay:relay.byspace.cc.cd:443");
+  });
+
+  it("switches make-before-break after the replacement route connects", async () => {
+    const direct: HostConnection = {
+      id: "direct:lan:6767",
+      type: "directTcp",
+      endpoint: "lan:6767",
+    };
+    const relay: HostConnection = {
+      id: "relay:relay.byspace.cc.cd:443",
+      type: "relay",
+      relayEndpoint: "relay.byspace.cc.cd:443",
+      daemonPublicKeyB64: "pk_test",
+    };
+    const host = makeHost({ connections: [direct, relay], preferredConnectionId: direct.id });
+    const oldDirect = makeConnectedProbeConnection(10);
+    const newRelay = new FakeDaemonConnection();
+    const connectStarted = createDeferred<void>();
+    const releaseConnect = createDeferred<void>();
+    newRelay.connect = async () => {
+      newRelay.connectCalls += 1;
+      connectStarted.resolve();
+      await releaseConnect.promise;
+      newRelay.setConnectionState({ status: "connected" });
+    };
+    const controller = new HostRuntimeController({
+      host,
+      deps: {
+        createConnection: ({ connection }) => {
+          expect(connection.id).toBe(relay.id);
+          return newRelay as unknown as DaemonConnection;
+        },
+        connectToDaemon: async () => {
+          throw new Error("probe unavailable");
+        },
+        getConnectionId: async () => "cid_test_runtime",
+      },
+    });
+    await controller.start({
+      autoProbe: false,
+      initialConnection: {
+        connectionId: direct.id,
+        existingConnection: oldDirect as unknown as DaemonConnection,
+      },
+    });
+    expect(controller.getSnapshot().activeConnectionId).toBe(direct.id);
+    expect(controller.getSnapshot().connectionStatus).toBe("online");
+
+    const switchPromise = controller.activateConnection({ connectionId: relay.id });
+    await connectStarted.promise;
+    expect(oldDirect.isDisposed()).toBe(false);
+    expect(controller.getSnapshot().activeConnectionId).toBe(direct.id);
+    expect(controller.getSnapshot().connectionStatus).toBe("online");
+    expect(controller.getSnapshot().daemonConnection).toBe(
+      oldDirect as unknown as DaemonConnection,
+    );
+
+    releaseConnect.resolve();
+    await switchPromise;
+
+    expect(controller.getSnapshot().activeConnectionId).toBe(relay.id);
+    expect(controller.getSnapshot().connectionStatus).toBe("online");
+    expect(controller.getSnapshot().daemonConnection).toBe(newRelay as unknown as DaemonConnection);
+    expect(oldDirect.isDisposed()).toBe(true);
+    expect(newRelay.isDisposed()).toBe(false);
+  });
+
+  it("keeps the working route when a replacement route fails to connect", async () => {
+    const direct: HostConnection = {
+      id: "direct:lan:6767",
+      type: "directTcp",
+      endpoint: "lan:6767",
+    };
+    const relay: HostConnection = {
+      id: "relay:relay.byspace.cc.cd:443",
+      type: "relay",
+      relayEndpoint: "relay.byspace.cc.cd:443",
+      daemonPublicKeyB64: "pk_test",
+    };
+    const host = makeHost({ connections: [direct, relay], preferredConnectionId: direct.id });
+    const oldDirect = makeConnectedProbeConnection(10);
+    const newRelay = new FakeDaemonConnection();
+    newRelay.connect = async () => {
+      newRelay.connectCalls += 1;
+      throw new Error("replacement failed");
+    };
+    const controller = new HostRuntimeController({
+      host,
+      deps: {
+        createConnection: () => newRelay as unknown as DaemonConnection,
+        connectToDaemon: async () => {
+          throw new Error("probe unavailable");
+        },
+        getConnectionId: async () => "cid_test_runtime",
+      },
+    });
+    await controller.start({
+      autoProbe: false,
+      initialConnection: {
+        connectionId: direct.id,
+        existingConnection: oldDirect as unknown as DaemonConnection,
+      },
+    });
+
+    await controller.activateConnection({ connectionId: relay.id });
+
+    expect(controller.getSnapshot().activeConnectionId).toBe(direct.id);
+    expect(controller.getSnapshot().connectionStatus).toBe("online");
+    expect(controller.getSnapshot().daemonConnection).toBe(
+      oldDirect as unknown as DaemonConnection,
+    );
+    expect(oldDirect.isDisposed()).toBe(false);
+    expect(newRelay.isDisposed()).toBe(true);
+  });
+
+  it("cleans up a removed active route and activates a remaining route", async () => {
+    const host = makeHost({ preferredConnectionId: "direct:lan:6767" });
+    const [direct, relay] = host.connections;
+    if (!direct || !relay) throw new Error("missing test connections");
+    const connections: FakeDaemonConnection[] = [];
+    const controller = new HostRuntimeController({
+      host,
+      deps: makeDeps(
+        {
+          [direct.id]: 10,
+          [relay.id]: 50,
+        },
+        connections,
+      ),
+    });
+    await controller.start({ autoProbe: false });
+    expect(controller.getSnapshot().activeConnectionId).toBe(direct.id);
+    const oldActive = controller.getSnapshot().daemonConnection as unknown as FakeDaemonConnection;
+
+    await controller.updateHost({
+      ...host,
+      connections: [relay],
+      preferredConnectionId: relay.id,
+    });
+
+    const snapshot = controller.getSnapshot();
+    expect(snapshot.activeConnectionId).toBe(relay.id);
+    expect(snapshot.connectionStatus).toBe("online");
+    expect(oldActive.isDisposed()).toBe(true);
+    expect(snapshot.probeByConnectionId.has(direct.id)).toBe(false);
+    expect(snapshot.probeByConnectionId.get(relay.id)).toEqual({
+      status: "available",
+      latencyMs: 50,
+    });
+  });
+
+  it("cleans up the active connection when removing its route leaves no reachable replacement", async () => {
+    const host = makeHost({ preferredConnectionId: "direct:lan:6767" });
+    const [direct, relay] = host.connections;
+    if (!direct || !relay) throw new Error("missing test connections");
+    const connections: FakeDaemonConnection[] = [];
+    const controller = new HostRuntimeController({
+      host,
+      deps: makeDeps(
+        {
+          [direct.id]: 10,
+          [relay.id]: new Error("relay unavailable"),
+        },
+        connections,
+      ),
+    });
+    await controller.start({ autoProbe: false });
+    expect(controller.getSnapshot().activeConnectionId).toBe(direct.id);
+    const oldActive = controller.getSnapshot().daemonConnection as unknown as FakeDaemonConnection;
+
+    await controller.updateHost({
+      ...host,
+      connections: [relay],
+      preferredConnectionId: relay.id,
+    });
+
+    const snapshot = controller.getSnapshot();
+    expect(snapshot.activeConnectionId).toBeNull();
+    expect(snapshot.daemonConnection).toBeNull();
+    expect(oldActive.isDisposed()).toBe(true);
+    expect(snapshot.probeByConnectionId.has(direct.id)).toBe(false);
+    expect(snapshot.probeByConnectionId.get(relay.id)).toEqual({
+      status: "unavailable",
+      latencyMs: null,
+    });
   });
 
   it("exposes one snapshot with active connection and status from same source", async () => {
@@ -2062,6 +2306,124 @@ describe("HostRuntimeStore", () => {
     expect(store.getHosts()).toEqual([]);
   });
 
+  it("clears the old relay route, password, and key trust when the daemon identity is replaced", async () => {
+    const oldRelay: HostConnection = {
+      id: "relay:relay-old.byspace.test:443",
+      type: "relay",
+      relayEndpoint: "relay-old.byspace.test:443",
+      daemonPublicKeyB64: "pk_old",
+    };
+    const host = makeHost({
+      serverId: "srv_relay_rekey",
+      connections: [oldRelay],
+      preferredConnectionId: oldRelay.id,
+      password: "old-password",
+    });
+    const storage = createMemoryHostRuntimeStorage({
+      "@byspace:daemon-registry": JSON.stringify([host]),
+      "@byspace:e2e": "1",
+    });
+    const store = new HostRuntimeStore({ storage, deps: makeDeps({}, []) });
+    await store.boot();
+    await acceptHostKey(storage, host);
+    expect(await judgeHostKey(storage, host)).toBe("trusted");
+
+    await store.upsertRelayConnection({
+      serverId: host.serverId,
+      relayEndpoint: "relay-new.byspace.test:443",
+      daemonPublicKeyB64: "pk_new",
+    });
+
+    const updated = store.getHosts().find((candidate) => candidate.serverId === host.serverId);
+    expect(updated?.connections).toEqual([
+      {
+        id: "relay:relay-new.byspace.test:443",
+        type: "relay",
+        relayEndpoint: "relay-new.byspace.test:443",
+        daemonPublicKeyB64: "pk_new",
+      },
+    ]);
+    expect(updated?.password).toBeUndefined();
+    expect(updated ? await judgeHostKey(storage, updated) : null).toBe("first-seen");
+    store.syncHosts([]);
+  });
+
+  it("removes the active route and switches to a remaining route", async () => {
+    const host = makeHost({
+      serverId: "srv_remove_active",
+      preferredConnectionId: "direct:lan:6767",
+    });
+    const [direct, relay] = host.connections;
+    if (!direct || !relay) throw new Error("missing test connections");
+    const storage = createMemoryHostRuntimeStorage({
+      "@byspace:daemon-registry": JSON.stringify([host]),
+      "@byspace:e2e": "1",
+    });
+    const connections: FakeDaemonConnection[] = [];
+    const store = new HostRuntimeStore({
+      storage,
+      deps: makeDeps(
+        {
+          [direct.id]: 10,
+          [relay.id]: 50,
+        },
+        connections,
+      ),
+    });
+    await store.boot();
+    await waitForHostOnline(store, host.serverId);
+    const oldActive = store.getSnapshot(host.serverId)
+      ?.daemonConnection as unknown as FakeDaemonConnection;
+    expect(store.getSnapshot(host.serverId)?.activeConnectionId).toBe(direct.id);
+
+    await store.removeConnection(host.serverId, direct.id);
+
+    const snapshot = store.getSnapshot(host.serverId);
+    expect(snapshot?.activeConnectionId).toBe(relay.id);
+    expect(snapshot?.connectionStatus).toBe("online");
+    expect(oldActive.isDisposed()).toBe(true);
+    expect(snapshot?.probeByConnectionId.has(direct.id)).toBe(false);
+    store.syncHosts([]);
+  });
+
+  it("prefers an existing connection without reordering its saved routes", async () => {
+    const first: HostConnection = {
+      id: "direct:first.byspace.test:6777",
+      type: "directTcp",
+      endpoint: "first.byspace.test:6777",
+      useTls: false,
+    };
+    const second: HostConnection = {
+      id: "direct:second.byspace.test:6777",
+      type: "directTcp",
+      endpoint: "second.byspace.test:6777",
+      useTls: false,
+    };
+    const host = makeHost({
+      serverId: "srv_prefer",
+      connections: [first, second],
+      preferredConnectionId: first.id,
+    });
+    const storage = createMemoryHostRuntimeStorage({
+      "@byspace:daemon-registry": JSON.stringify([host]),
+      "@byspace:e2e": "1",
+    });
+    const store = new HostRuntimeStore({ storage, deps: makeDeps({}, []) });
+    await store.boot();
+
+    await expect(store.preferConnection(host.serverId, "missing")).rejects.toThrow();
+    await store.preferConnection(host.serverId, second.id);
+
+    const updated = store.getHosts().find((candidate) => candidate.serverId === host.serverId);
+    expect(updated?.preferredConnectionId).toBe(second.id);
+    expect(updated?.connections.map((connection) => connection.id)).toEqual([first.id, second.id]);
+    const persisted = JSON.parse(
+      (await storage.getItem("@byspace:daemon-registry")) ?? "[]",
+    ) as HostProfile[];
+    expect(persisted[0]?.preferredConnectionId).toBe(second.id);
+    store.syncHosts([]);
+  });
+
   it("persists connection priority and rejects incomplete reordering", async () => {
     const host = makeHost();
     const storage = createMemoryHostRuntimeStorage({
@@ -2154,6 +2516,69 @@ describe("HostRuntimeStore", () => {
 
     store.syncHosts([]);
     session.clearSession(host.serverId);
+  });
+
+  it("salvages legacy host records without discarding valid hosts and backs up unreadable entries", async () => {
+    dismissLegacyHostNotice();
+    const storage = createMemoryHostRuntimeStorage();
+    const valid = makeHost({ serverId: "srv_valid", label: "Valid host" });
+    const legacyEntry = {
+      serverId: "srv_legacy_salvaged",
+      label: "Legacy salvaged",
+      connections: [
+        {
+          type: "directTcp",
+          endpoint: "legacy.local:6777",
+          password: "old-secret",
+        },
+      ],
+      preferredConnectionId: "direct:legacy.local:6777",
+    };
+    const unreadableEntry = { notAValidHost: true };
+    await storage.setItem(
+      "@byspace:daemon-registry",
+      JSON.stringify([valid, legacyEntry, unreadableEntry]),
+    );
+    await storage.setItem("@byspace:e2e", "1");
+    const store = new HostRuntimeStore({
+      storage,
+      deps: {
+        createConnection: () => {
+          throw new Error("createConnection should not be called");
+        },
+        connectToDaemon: async () => {
+          throw new Error("connectToDaemon should not be called");
+        },
+        getConnectionId: async () => "cid_test_legacy_salvage",
+      },
+    });
+    const registryLoaded = onceHostListMatches(store, () => store.isHostRegistryLoaded());
+    store.boot();
+    await registryLoaded;
+
+    expect(store.getHosts().map((host) => host.serverId)).toEqual([
+      "srv_valid",
+      "srv_legacy_salvaged",
+    ]);
+    const salvaged = store.getHosts().find((host) => host.serverId === "srv_legacy_salvaged");
+    expect(salvaged?.connections).toHaveLength(1);
+    expect(salvaged?.connections[0]?.type).toBe("directTcp");
+    expect(JSON.stringify(salvaged)).not.toContain("old-secret");
+    expect(getLegacyHostNoticeSnapshot()).toEqual(["Legacy salvaged"]);
+    await vi.waitFor(async () => {
+      const persisted = JSON.parse(
+        (await storage.getItem("@byspace:daemon-registry")) ?? "[]",
+      ) as unknown[];
+      expect(persisted).toHaveLength(2);
+    });
+    const backedUp = JSON.parse(
+      (await storage.getItem("@byspace:daemon-registry:unreadable")) ?? "[]",
+    ) as unknown[];
+    expect(backedUp).toEqual([unreadableEntry]);
+
+    dismissLegacyHostNotice();
+    expect(getLegacyHostNoticeSnapshot()).toEqual([]);
+    expect(JSON.stringify(store.getHosts())).not.toContain("old-secret");
   });
 
   it("marks the host registry loaded after boot reads storage", async () => {
@@ -3741,9 +4166,9 @@ describe("HostRuntimeStore", () => {
         type: "directTcp",
         endpoint: "example.byspace.test:7443",
         useTls: true,
-        password: "shared-secret",
       },
     ]);
+    expect(host?.password).toBe("shared-secret");
 
     store.syncHosts([]);
   });
@@ -4142,99 +4567,137 @@ describe("HostRuntimeStore initial connection hint bootstrap", () => {
   });
 });
 
-describe("HostRuntimeStore last seen", () => {
-  // The Devices list shows "Last seen ..." per member. The chain has no daemon-to-daemon channel,
-  // so the observation is the frontend's own and has to survive a reload.
-  it("restores when each host was last reached from storage", async () => {
-    const previousOverride = process.env.BYSPACE_LOCAL_DAEMON;
-    process.env.BYSPACE_LOCAL_DAEMON = "not-an-endpoint";
-    const storage = createMemoryHostRuntimeStorage({
-      "@byspace:daemon-last-seen": JSON.stringify({ srv_seen: 1_700_000_000_000, junk: "x" }),
-    });
-    const store = new HostRuntimeStore({
-      storage,
-      deps: {
-        createConnection: () => {
-          throw new Error("createConnection should not be called");
-        },
-        connectToDaemon: async () => {
-          throw new Error("connectToDaemon should not be called");
-        },
-        getConnectionId: async () => "cid_test_runtime",
-      },
-    });
-    try {
-      const loaded = onceHostListMatches(store, () => store.isHostRegistryLoaded());
-      store.boot();
-      await loaded;
-      await vi.waitFor(() => expect(store.getHostLastSeen("srv_seen")).toBe(1_700_000_000_000));
-    } finally {
-      process.env.BYSPACE_LOCAL_DAEMON = previousOverride;
-      if (previousOverride === undefined) delete process.env.BYSPACE_LOCAL_DAEMON;
-    }
-
-    // Anything that is not a number is dropped instead of rendering "Last seen NaN".
-    expect(store.getHostLastSeen("junk")).toBeUndefined();
-  });
-});
-
-describe("HostRuntimeStore host sync", () => {
-  // The browser is the chain's transport: it is the only participant that reaches every daemon.
-  // Before this, the exchange was gated on a loopback direct connection, so a frontend that only
-  // ever reached daemons over the relay never carried anything between them.
-  it("exchanges replicas with a daemon whatever the connection type", async () => {
+describe("Host-level password and hello refusal", () => {
+  it("records a hello rejection and connects after submitting the host password", async () => {
     const host = makeHost({
+      serverId: "srv_password",
       connections: [
         {
-          id: "relay:srv_lan",
-          type: "relay",
-          relayEndpoint: "relay.example:443",
-          daemonPublicKeyB64: "pk_lan",
+          id: "direct:lan:6767",
+          type: "directTcp",
+          endpoint: "lan:6767",
         },
       ],
     });
-    const fakeConnection = new FakeDaemonConnection();
-    fakeConnection.hostSyncRecords = [
-      {
-        kind: "host",
-        id: "srv_remote",
-        version: 3,
-        author: "srv_remote",
-        data: {
-          label: "Remote",
-          connections: [
-            {
-              id: "relay:srv_remote",
-              type: "relay",
-              relayEndpoint: "relay.example:443",
-              daemonPublicKeyB64: "pk_remote",
-            },
-          ],
-        },
-      },
-    ];
-    fakeConnection.setConnectionState({ status: "connected" });
+    const storage = createMemoryHostRuntimeStorage({
+      "@byspace:daemon-registry": JSON.stringify([host]),
+      "@byspace:e2e": "1",
+    });
+    const passwordsSeen: Array<string | undefined> = [];
     const store = new HostRuntimeStore({
-      storage: createMemoryHostRuntimeStorage(),
+      storage,
       deps: {
-        createConnection: () => fakeConnection as unknown as DaemonConnection,
-        connectToDaemon: async ({ host: hostProfile }) => ({
-          connection: fakeConnection as unknown as DaemonConnection,
-          serverId: hostProfile.serverId,
-          hostname: hostProfile.label ?? null,
-        }),
-        getConnectionId: async () => "cid_test_runtime",
+        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        connectToDaemon: async ({ host: hostProfile }) => {
+          passwordsSeen.push(hostProfile.password);
+          if (hostProfile.password !== "correct") {
+            const rejection = hostProfile.password
+              ? { reason: "incorrect_password" as const, accepts: ["password"] as const }
+              : { reason: "password_required" as const, accepts: ["password"] as const };
+            throw new DaemonConnectionTestError("Connection refused", {
+              reason: rejection.reason,
+              lastError: null,
+              helloRejection: { ...rejection, accepts: [...rejection.accepts] },
+            });
+          }
+          return {
+            connection: makeConnectedProbeConnection(5) as unknown as DaemonConnection,
+            serverId: hostProfile.serverId,
+            hostname: hostProfile.label ?? null,
+          };
+        },
+        getConnectionId: async () => "cid_password_test",
       },
     });
+    await store.boot();
 
-    store.syncHosts([host]);
-    await waitForHostOnline(store, host.serverId);
+    await vi.waitFor(() =>
+      expect(store.getSnapshot(host.serverId)?.helloRejection).toMatchObject({
+        reason: "password_required",
+      }),
+    );
 
-    // The exchange ran even though this host is a relay host, not loopback.
-    expect(fakeConnection.hostSyncExchanges.length).toBeGreaterThan(0);
-    // And the daemon's replica is adopted, so this frontend now knows the other host.
-    await vi.waitFor(() => expect(store.getSnapshot("srv_remote")).toBeDefined());
+    const wrong = await store.submitHostPassword(host.serverId, "wrong");
+    expect(wrong).toMatchObject({
+      status: "rejected",
+      rejection: { reason: "incorrect_password" },
+    });
 
+    const right = await store.submitHostPassword(host.serverId, "correct");
+    expect(right).toEqual({ status: "online" });
+    expect(store.getHosts().find((entry) => entry.serverId === host.serverId)?.password).toBe(
+      "correct",
+    );
+    expect(passwordsSeen.at(-1)).toBe("correct");
+    const persisted = JSON.parse(
+      (await storage.getItem("@byspace:daemon-registry")) ?? "[]",
+    ) as HostProfile[];
+    expect(persisted[0]?.password).toBe("correct");
+    store.syncHosts([]);
+  });
+
+  it("bumps helloRejectionEpisode only for a new refusal and clears the rejection when online", async () => {
+    const host = makeHost({
+      serverId: "srv_episode",
+      connections: [
+        {
+          id: "direct:lan:6767",
+          type: "directTcp",
+          endpoint: "lan:6767",
+        },
+      ],
+    });
+    let nextRefusalReason = "password_required";
+    let allowConnect = false;
+    let probeAttempts = 0;
+    const store = new HostRuntimeStore({
+      storage: createMemoryHostRuntimeStorage({
+        "@byspace:daemon-registry": JSON.stringify([host]),
+        "@byspace:e2e": "1",
+      }),
+      deps: {
+        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        connectToDaemon: async ({ host: hostProfile }) => {
+          probeAttempts += 1;
+          if (!allowConnect) {
+            throw new DaemonConnectionTestError("Connection refused", {
+              reason: nextRefusalReason,
+              lastError: null,
+              helloRejection: { reason: nextRefusalReason, accepts: ["password"] },
+            });
+          }
+          return {
+            connection: makeConnectedProbeConnection(5) as unknown as DaemonConnection,
+            serverId: hostProfile.serverId,
+            hostname: hostProfile.label ?? null,
+          };
+        },
+        getConnectionId: async () => "cid_episode_test",
+      },
+    });
+    await store.boot();
+    await vi.waitFor(() =>
+      expect(store.getSnapshot(host.serverId)?.helloRejection?.reason).toBe("password_required"),
+    );
+    expect(store.getSnapshot(host.serverId)?.helloRejectionEpisode).toBe(1);
+    expect(probeAttempts).toBe(1);
+
+    await store.runProbeCycleNow(host.serverId);
+    expect(probeAttempts).toBe(1);
+    expect(store.getSnapshot(host.serverId)?.helloRejectionEpisode).toBe(1);
+
+    nextRefusalReason = "incorrect_password";
+    await store.runProbeCycleNow(host.serverId, { clearRefusals: true });
+    expect(store.getSnapshot(host.serverId)?.helloRejection?.reason).toBe("incorrect_password");
+    expect(store.getSnapshot(host.serverId)?.helloRejectionEpisode).toBe(2);
+
+    allowConnect = true;
+    await store.runProbeCycleNow(host.serverId, { clearRefusals: true });
+    await vi.waitFor(() =>
+      expect(store.getSnapshot(host.serverId)?.connectionStatus).toBe("online"),
+    );
+    expect(store.getSnapshot(host.serverId)?.helloRejection).toBeNull();
+    expect(store.getSnapshot(host.serverId)?.helloRejectionEpisode).toBe(2);
     store.syncHosts([]);
   });
 });
@@ -4326,5 +4789,146 @@ describe("connectionUsableOnThisMachine", () => {
     await controller.start({ autoProbe: false });
     expect(probeAttempts).toEqual([relay.id]);
     expect(controller.getSnapshot().activeConnectionId).toBe(relay.id);
+  });
+});
+
+describe("Local Web initial connection hint", () => {
+  it("drops any password from the hint and keeps the server id only for refusal seeding", async () => {
+    (globalThis as Record<string, unknown>).__BYSPACE_INITIAL_DAEMON_CONNECTION__ = {
+      listen: "127.0.0.1:6777",
+      serverId: "srv_local_web",
+      password: "must-not-be-trusted",
+    };
+    expect(readInitialDaemonConnectionHint({ isWebRuntime: true })).toEqual({
+      listen: "127.0.0.1:6777",
+      useTls: false,
+      serverId: "srv_local_web",
+    });
+    delete (globalThis as Record<string, unknown>).__BYSPACE_INITIAL_DAEMON_CONNECTION__;
+
+    const store = new HostRuntimeStore({
+      storage: createMemoryHostRuntimeStorage(),
+      deps: {
+        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        connectToDaemon: async () => {
+          throw new DaemonConnectionTestError("Password required", {
+            reason: "password_required",
+            lastError: null,
+            helloRejection: { reason: "password_required", accepts: ["password"] },
+          });
+        },
+        getConnectionId: async () => "cid_local_web",
+        readInitialConnectionHint: () => ({
+          listen: "127.0.0.1:6777",
+          serverId: "srv_local_web",
+        }),
+      },
+    });
+    await store.boot();
+    await vi.waitFor(() =>
+      expect(store.getSnapshot("srv_local_web")?.helloRejection).toMatchObject({
+        reason: "password_required",
+      }),
+    );
+    expect(store.getHosts()).toEqual([
+      expect.objectContaining({
+        serverId: "srv_local_web",
+        connections: [expect.objectContaining({ type: "directTcp", endpoint: "localhost:6777" })],
+      }),
+    ]);
+    expect(store.getHosts()[0]?.password).toBeUndefined();
+    store.syncHosts([]);
+  });
+
+  it("probes and stores a local socket connection from the initial hint", async () => {
+    const seen: string[] = [];
+    const store = new HostRuntimeStore({
+      storage: createMemoryHostRuntimeStorage(),
+      deps: {
+        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        connectToDaemon: async ({ connection }) => {
+          seen.push(connection.type);
+          return {
+            connection: makeConnectedProbeConnection(5) as unknown as DaemonConnection,
+            serverId: "srv_socket",
+            hostname: "socket-host",
+          };
+        },
+        getConnectionId: async () => "cid_socket",
+        readInitialConnectionHint: () => ({ listen: "unix:///tmp/byspace-owner.sock" }),
+      },
+    });
+    await store.boot();
+    await vi.waitFor(() => expect(store.getHosts()).toHaveLength(1));
+    expect(seen).toContain("directSocket");
+    expect(store.getHosts()[0]?.connections).toEqual([
+      expect.objectContaining({
+        id: "socket:/tmp/byspace-owner.sock",
+        type: "directSocket",
+        path: "/tmp/byspace-owner.sock",
+      }),
+    ]);
+    store.syncHosts([]);
+  });
+});
+
+describe("connection failure persistence", () => {
+  it("keeps lastError and lastFailure through reconnect attempts and clears them once online", async () => {
+    const host = makeHost({
+      connections: [{ id: "direct:lan:6767", type: "directTcp", endpoint: "lan:6767" }],
+      preferredConnectionId: "direct:lan:6767",
+    });
+    const connections: FakeDaemonConnection[] = [];
+    const controller = new HostRuntimeController({
+      host,
+      deps: makeDeps({ "direct:lan:6767": 12 }, connections),
+    });
+    await controller.start({ autoProbe: false });
+    const active = controller.getSnapshot().daemonConnection as unknown as FakeDaemonConnection;
+
+    active.setConnectionState({ status: "disconnected", reason: "connect ECONNREFUSED" });
+    expect(controller.getSnapshot()).toMatchObject({
+      connectionStatus: "error",
+      lastError: "connect ECONNREFUSED",
+    });
+    expect(controller.getSnapshot().lastFailure?.kind).toBe("refused");
+
+    active.setConnectionState({ status: "connecting", attempt: 1 });
+    expect(controller.getSnapshot()).toMatchObject({
+      connectionStatus: "connecting",
+      lastError: "connect ECONNREFUSED",
+    });
+    expect(controller.getSnapshot().lastFailure?.kind).toBe("refused");
+
+    active.setConnectionState({ status: "connected" });
+    expect(controller.getSnapshot()).toMatchObject({
+      connectionStatus: "online",
+      lastError: null,
+      lastFailure: null,
+    });
+  });
+
+  it("records structured probe failure details on unavailable routes", async () => {
+    const host = makeHost({
+      connections: [{ id: "direct:lan:6767", type: "directTcp", endpoint: "lan:6767" }],
+      preferredConnectionId: "direct:lan:6767",
+    });
+    const store = new HostRuntimeStore({
+      deps: {
+        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        connectToDaemon: async () => {
+          throw new Error("connect ECONNREFUSED 127.0.0.1:6777");
+        },
+        getConnectionId: async () => "cid_probe_failure",
+      },
+    });
+    store.syncHosts([host]);
+    await store.runProbeCycleNow(host.serverId);
+    const probe = store.getSnapshot(host.serverId)?.probeByConnectionId.get("direct:lan:6767");
+    expect(probe?.status).toBe("unavailable");
+    if (probe?.status !== "unavailable") throw new Error("expected unavailable probe");
+    expect(probe.failure).toBe("connect ECONNREFUSED 127.0.0.1:6777");
+    expect(probe.failureInfo).toMatchObject({ kind: "refused", transport: "directTcp" });
+    store.syncHosts([]);
   });
 });

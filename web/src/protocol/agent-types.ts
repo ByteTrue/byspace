@@ -1,6 +1,9 @@
 import type { z } from "zod";
-import type { AgentAttachment } from "./messages.js";
-import type { AgentModeSchema, AgentPermissionResponseSchema } from "./agent-schema.js";
+import type {
+  AgentAttachment,
+  AgentModeSchema,
+  AgentPermissionResponseSchema,
+} from "./messages.js";
 
 export type AgentProvider = string;
 

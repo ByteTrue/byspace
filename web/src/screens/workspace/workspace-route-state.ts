@@ -1,4 +1,5 @@
 import type { HostRuntimeConnectionStatus } from "@/runtime/host-runtime";
+import type { ConnectionFailure } from "@/hosts/connection-failure";
 import type { WorkspaceDescriptor } from "@/stores/session-store";
 import type { WorkspaceRecoveryModel } from "@/workspace-recovery/model";
 
@@ -9,12 +10,14 @@ export type WorkspaceRouteState =
       hostName: string;
       connectionStatus: Exclude<HostRuntimeConnectionStatus, "online">;
       lastError: string | null;
+      failure?: ConnectionFailure | null;
     }
   | {
       kind: "unreachable";
       hostName: string;
       connectionStatus: Exclude<HostRuntimeConnectionStatus, "online">;
       lastError: string | null;
+      failure?: ConnectionFailure | null;
     }
   | { kind: "loading"; hostName: string }
   | { kind: "missing"; hostName: string }
@@ -35,6 +38,7 @@ export function resolveWorkspaceRouteState(input: {
   hostName: string;
   connectionStatus: HostRuntimeConnectionStatus;
   lastError: string | null;
+  lastFailure?: ConnectionFailure | null;
   workspace: WorkspaceDescriptor | null;
   hasHydratedWorkspaces: boolean;
   recovery: WorkspaceRecoveryModel;
@@ -52,6 +56,7 @@ export function resolveWorkspaceRouteState(input: {
       hostName: input.hostName,
       connectionStatus: input.connectionStatus,
       lastError: input.lastError,
+      ...(input.lastFailure ? { failure: input.lastFailure } : {}),
     };
   }
 
@@ -61,6 +66,7 @@ export function resolveWorkspaceRouteState(input: {
       hostName: input.hostName,
       connectionStatus: input.connectionStatus,
       lastError: input.lastError,
+      ...(input.lastFailure ? { failure: input.lastFailure } : {}),
     };
   }
 

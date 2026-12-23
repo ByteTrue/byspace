@@ -27,8 +27,9 @@
  *
  * ## 用法
  *
- *   node scripts/go-emit-parity.mjs          人读报告
- *   node scripts/go-emit-parity.mjs --json   机器读
+ *   node scripts/go-emit-parity.mjs            紧凑人读报告（只列非零段）
+ *   node scripts/go-emit-parity.mjs --verbose  完整人读报告（含 UNVERIFIED 明细）
+ *   node scripts/go-emit-parity.mjs --json     机器读
  *
  * 退出码：存在 MISSING 时为 1（默认接入 CI 前先人工确认噪音水平）。
  */
@@ -58,7 +59,7 @@ const CONDITIONALLY_OMITTED = new Map([
   ["create_byspace_worktree_response", new Set(["errorCode", "setupSkippedReason"])],
   ["tunnel.create.response", new Set(["error"])], // 仅失败时
   ["tunnel.remove.response", new Set(["error"])],
-  ["providers_snapshot_update", new Set(["cwd", "entries.iconSvg"])], // cwd：仅请求带 cwd 时
+  ["providers_snapshot_update", new Set(["cwd", "compactSnapshot", "entries.iconSvg"])], // cwd：仅请求带 cwd 时；更新公告只带 hash，客户端按需拉取 compact 内容
   // 目录同步的 `sync` 块按读取方式变化：`reason` 只在快照时说明为什么退回全量（no_cursor /
   // generation_changed / cursor_expired），增量响应没有「原因」可言；发一个空字符串等于发了
   // 一个不存在的 reason。`emptyProjects` 是「没有活跃 workspace 的 project」，定序读只回答
@@ -774,31 +775,57 @@ if (isMain) {
   if (process.argv.includes("--json")) {
     console.log(JSON.stringify(report, null, 2));
   } else {
+    const verbose = process.argv.includes("--verbose");
     console.log(
       `协议出站类型: ${members.size}   Go 字面量: ${emits.literals.size}   Go 变量型: ${emits.dynamic.size}`,
     );
-    console.log(`\n== MISSING（协议有、Go 未发；确定缺口）${report.missing.length} ==`);
-    for (const row of report.missing.sort((a, b) => b.fields.length - a.fields.length)) {
-      console.log(`  ${row.type}: ${row.fields.join(", ")}`);
-    }
-    console.log(
-      `\n== OPTIONAL_GAP（协议可选、Go 未发；界面特性可能静默缺失）${report.optionalGaps.length} ==`,
-    );
-    for (const row of report.optionalGaps.sort((a, b) => b.fields.length - a.fields.length)) {
-      console.log(`  ${row.type}: ${row.fields.join(", ")}`);
-    }
-    console.log(
-      `\n== NULLED_OPTIONAL（可选但不可 null 的字段被发成 null；会让整条响应失效）${report.nulledOptional.length} ==`,
-    );
-    for (const row of report.nulledOptional) {
-      console.log(`  ${row.type}.${row.field}`);
-    }
-    console.log(`\n== NEVER_SENT（协议有、Go 从未发送）${report.neverSent.length} ==`);
-    for (const row of report.neverSent) console.log(`  ${row.type}`);
-    console.log(`\n== UNVERIFIED（payload 是变量，需人工核对）${report.unverified.length} ==`);
-    for (const row of report.unverified.slice(0, 20)) {
+    const hasGaps =
+      report.missing.length +
+        report.optionalGaps.length +
+        report.nulledOptional.length +
+        report.neverSent.length >
+      0;
+    if (!hasGaps) {
       console.log(
-        `  ${row.type}: ${row.fields.slice(0, 8).join(", ")}${row.fields.length > 8 ? " …" : ""}`,
+        `出站字段对账: OK (MISSING 0, OPTIONAL_GAP 0, NULLED_OPTIONAL 0, NEVER_SENT 0; UNVERIFIED ${report.unverified.length})`,
+      );
+    }
+    if (verbose || report.missing.length > 0) {
+      console.log(`\n== MISSING（协议有、Go 未发；确定缺口）${report.missing.length} ==`);
+      for (const row of report.missing.sort((a, b) => b.fields.length - a.fields.length)) {
+        console.log(`  ${row.type}: ${row.fields.join(", ")}`);
+      }
+    }
+    if (verbose || report.optionalGaps.length > 0) {
+      console.log(
+        `\n== OPTIONAL_GAP（协议可选、Go 未发；界面特性可能静默缺失）${report.optionalGaps.length} ==`,
+      );
+      for (const row of report.optionalGaps.sort((a, b) => b.fields.length - a.fields.length)) {
+        console.log(`  ${row.type}: ${row.fields.join(", ")}`);
+      }
+    }
+    if (verbose || report.nulledOptional.length > 0) {
+      console.log(
+        `\n== NULLED_OPTIONAL（可选但不可 null 的字段被发成 null；会让整条响应失效）${report.nulledOptional.length} ==`,
+      );
+      for (const row of report.nulledOptional) {
+        console.log(`  ${row.type}.${row.field}`);
+      }
+    }
+    if (verbose || report.neverSent.length > 0) {
+      console.log(`\n== NEVER_SENT（协议有、Go 从未发送）${report.neverSent.length} ==`);
+      for (const row of report.neverSent) console.log(`  ${row.type}`);
+    }
+    if (verbose) {
+      console.log(`\n== UNVERIFIED（payload 是变量，需人工核对）${report.unverified.length} ==`);
+      for (const row of report.unverified.slice(0, 20)) {
+        console.log(
+          `  ${row.type}: ${row.fields.slice(0, 8).join(", ")}${row.fields.length > 8 ? " …" : ""}`,
+        );
+      }
+    } else if (report.unverified.length > 0) {
+      console.log(
+        `UNVERIFIED（payload 是变量，需人工核对）: ${report.unverified.length} 条 — 用 --verbose 查看明细`,
       );
     }
   }

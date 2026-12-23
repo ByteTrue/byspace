@@ -6,6 +6,10 @@ import { Link } from "lucide-react";
 import type { HostProfile } from "@/types/host-connection";
 import { useHosts, useHostMutations } from "@/runtime/host-runtime";
 import { pairWithOfferUrl, parsePairingOfferUrl } from "@/utils/pair-offer";
+import { getConnectionHelloRejection } from "@/utils/test-daemon-connection";
+import { resolveHostRefusal, type HostRefusalPresentation } from "@/hosts/host-refusal";
+import { HostRefusalInlineAlert } from "@/hosts/host-refusal-body";
+import { useOfferConfirmation } from "@/hosts/use-offer-confirmation";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { Button } from "@/ui/button";
 import { useThemeObject } from "@/app/theme-object";
@@ -36,6 +40,7 @@ export function PairLinkModal({
   const { t } = useTranslation();
   const daemons = useHosts();
   const { upsertConnectionFromOfferUrl: upsertDaemonFromOfferUrl } = useHostMutations();
+  const { confirmOffer, resetOfferConfirmation } = useOfferConfirmation();
 
   const offerUrlRef = useRef(initialOfferUrl ?? "");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -43,10 +48,14 @@ export function PairLinkModal({
   const [daemonPassword, setDaemonPassword] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const [refusalPresentation, setRefusalPresentation] = useState<HostRefusalPresentation | null>(
+    null,
+  );
 
   const clearInput = useCallback(() => {
     offerUrlRef.current = "";
     if (inputRef.current) inputRef.current.value = "";
+    setRefusalPresentation(null);
   }, []);
 
   const pairIcon = useMemo(
@@ -58,13 +67,16 @@ export function PairLinkModal({
     if (isSaving) return;
     clearInput();
     setErrorMessage("");
+    setRefusalPresentation(null);
+    resetOfferConfirmation();
     onClose();
-  }, [isSaving, clearInput, onClose]);
+  }, [isSaving, clearInput, onClose, resetOfferConfirmation]);
 
   const handleCancel = useCallback(() => {
     if (isSaving) return;
     clearInput();
     setErrorMessage("");
+    setRefusalPresentation(null);
     (onCancel ?? onClose)();
   }, [isSaving, clearInput, onCancel, onClose]);
 
@@ -81,31 +93,61 @@ export function PairLinkModal({
     try {
       setIsSaving(true);
       setErrorMessage("");
+      setRefusalPresentation(null);
 
       const password = daemonPassword.trim();
+      const offer = parsed.offer;
+      if (!(await confirmOffer(offer))) return;
       const { profile, hostname, isNewHost } = await pairWithOfferUrl({
         rawUrl: raw,
-        offer: parsed.offer,
+        offer,
         knownServerIds: daemons.map((daemon) => daemon.serverId),
+        existingHosts: daemons,
         upsert: upsertDaemonFromOfferUrl,
         ...(password ? { daemonPassword: password } : {}),
       });
       onSaved?.({ profile, serverId: parsed.offer.serverId, hostname, isNewHost });
       handleClose();
     } catch (error) {
+      const rejection = getConnectionHelloRejection(error);
+      if (rejection) {
+        const saved = daemons.find((daemon) => daemon.serverId === parsed.offer.serverId);
+        setRefusalPresentation(
+          resolveHostRefusal({
+            rejection,
+            hostName: saved?.label.trim() || parsed.offer.serverId,
+            t,
+            canUpdateApp: true,
+            canScanQr: false,
+          }),
+        );
+        return;
+      }
       const message =
         error instanceof Error ? error.message : t("pairing.link.errors.unableToPair");
       setErrorMessage(message);
     } finally {
       setIsSaving(false);
     }
-  }, [daemonPassword, daemons, handleClose, isSaving, onSaved, t, upsertDaemonFromOfferUrl]);
+  }, [
+    confirmOffer,
+    daemonPassword,
+    daemons,
+    handleClose,
+    isSaving,
+    onSaved,
+    t,
+    upsertDaemonFromOfferUrl,
+  ]);
 
   const handleChangeDaemonPassword = useCallback((event: ChangeEvent<HTMLInputElement>) => {
     setDaemonPassword(event.target.value);
+    setErrorMessage("");
   }, []);
   const handleChangeOfferUrl = useCallback((next: string) => {
     offerUrlRef.current = next;
+    setErrorMessage("");
+    setRefusalPresentation(null);
   }, []);
   const handleChangeOfferUrlInput = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => handleChangeOfferUrl(event.target.value),
@@ -161,6 +203,9 @@ export function PairLinkModal({
         <span className="text-sm leading-[normal] text-muted-foreground">
           {t("pairing.setupGuide.fields.daemonPasswordHelper")}
         </span>
+        {refusalPresentation ? (
+          <HostRefusalInlineAlert presentation={refusalPresentation} testID="pair-link-refusal" />
+        ) : null}
         {errorMessage ? (
           <span className="whitespace-pre-line text-sm leading-[normal] text-destructive">
             {errorMessage}

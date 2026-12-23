@@ -8,8 +8,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/coder/websocket"
-
 	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/home"
 )
@@ -57,8 +55,16 @@ func daemonHostCandidatesForHome(explicit, homeDir string) []string {
 		}
 	}
 	if homeDir != "" {
-		if lock, ok := daemon.ReadPIDLock(homeDir); ok && lock.Listen != nil && strings.TrimSpace(*lock.Listen) != "" {
-			candidates = append(candidates, strings.TrimSpace(*lock.Listen))
+		if lock, ok := daemon.ReadPIDLock(homeDir); ok {
+			// Agent credential sessions must dial the daemon's normal listener: owner IPC would
+			// promote them to the owner instead of the restricted agent principal.
+			if ownerEndpoint := strings.TrimSpace(lock.OwnerEndpoint); ownerEndpoint != "" &&
+				strings.TrimSpace(os.Getenv("BYSPACE_AGENT_CREDENTIAL")) == "" {
+				candidates = append(candidates, ownerEndpoint)
+			}
+			if lock.Listen != nil && strings.TrimSpace(*lock.Listen) != "" {
+				candidates = append(candidates, strings.TrimSpace(*lock.Listen))
+			}
 		}
 	}
 	candidates = append(candidates, DefaultTCPListen)
@@ -83,12 +89,12 @@ func daemonHostCandidatesForHome(explicit, homeDir string) []string {
 var serverInfoByConn sync.Map
 
 // rememberServerInfo records the hello answer for a connection.
-func rememberServerInfo(ws *websocket.Conn, info map[string]any) {
+func rememberServerInfo(ws cliWS, info map[string]any) {
 	serverInfoByConn.Store(ws, info)
 }
 
 // serverInfoFor reads the cached hello answer.
-func serverInfoFor(ws *websocket.Conn) map[string]any {
+func serverInfoFor(ws cliWS) map[string]any {
 	if cached, ok := serverInfoByConn.Load(ws); ok {
 		if info, ok := cached.(map[string]any); ok {
 			return info
@@ -101,7 +107,7 @@ func serverInfoFor(ws *websocket.Conn) map[string]any {
 //
 // The error reports every address tried: "connection refused" against one address says nothing
 // when three were attempted, and the user needs to know which daemon was not there.
-func dialDaemonAnyHost(ctx context.Context, explicit string) (*websocket.Conn, error) {
+func dialDaemonAnyHost(ctx context.Context, explicit string) (cliWS, error) {
 	candidates := daemonHostCandidates(explicit)
 	failures := make([]string, 0, len(candidates))
 	for _, candidate := range candidates {

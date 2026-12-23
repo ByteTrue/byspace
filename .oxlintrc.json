@@ -25,6 +25,7 @@
     "no-self-assign": "error",
     "no-shadow": "error",
     "unicorn/consistent-function-scoping": "off",
+    "unicorn/no-abusive-eslint-disable": "error",
     "unicorn/no-array-sort": "off",
 
     "unicorn/no-useless-spread": "error",

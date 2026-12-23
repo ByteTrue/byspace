@@ -5,7 +5,6 @@ import HostIndexRoute from "@/app/h/[serverId]/index";
 import NewWorkspaceRoute from "@/app/new";
 import OpenProjectRoute from "@/app/open-project";
 import SchedulesRoute from "@/app/schedules";
-import TunnelsRoute from "@/app/tunnels";
 import PairScanRoute from "@/app/pair-scan";
 import SessionsRoute from "@/app/sessions";
 import WelcomeRoute from "@/app/welcome";
@@ -38,7 +37,6 @@ export const router = createBrowserRouter([
       { path: "open-project", element: <OpenProjectRoute /> },
       { path: "sessions", element: <SessionsRoute /> },
       { path: "schedules", element: <SchedulesRoute /> },
-      { path: "tunnels", element: <TunnelsRoute /> },
       { path: "settings", element: <SettingsIndexRoute /> },
       { path: "settings/:section", element: <SettingsSectionRoute /> },
       { path: "settings/device-hosts/:serverId", element: <SettingsDeviceHostRoute /> },

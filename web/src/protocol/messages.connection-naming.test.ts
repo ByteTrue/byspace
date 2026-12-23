@@ -11,38 +11,39 @@ import {
 // name is simply not read: nothing here keeps it alive.
 
 describe("connection naming", () => {
-  test("a hello names the connection", () => {
+  test("a hello names the client", () => {
     expect(
       WSHelloMessageSchema.parse({
         type: "hello",
-        connectionId: "conn-1",
+        clientId: "client-1",
         protocolVersion: 1,
       }),
     ).toEqual({
       type: "hello",
-      connectionId: "conn-1",
+      clientId: "client-1",
+      clientType: "browser",
       protocolVersion: 1,
     });
   });
 
-  test("a hello that names no connection is not a hello", () => {
+  test("a hello that names no client is not a hello", () => {
     expect(
       WSHelloMessageSchema.safeParse({
         type: "hello",
-        clientId: "conn-1",
+        connectionId: "client-1",
         protocolVersion: 1,
       }).success,
     ).toBe(false);
   });
 
-  test("a hello carries no client type", () => {
+  test("a hello carries a client type", () => {
     const parsed = WSHelloMessageSchema.parse({
       type: "hello",
-      connectionId: "conn-1",
+      clientId: "client-1",
       clientType: "mobile",
       protocolVersion: 1,
     });
-    expect(parsed).not.toHaveProperty("clientType");
+    expect(parsed.clientType).toBe("mobile");
   });
 
   test("the heartbeat is named for the connection", () => {

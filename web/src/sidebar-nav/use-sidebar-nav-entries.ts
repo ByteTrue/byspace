@@ -1,7 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { usePathname, router } from "@/platform/navigation";
 import {
-  ArrowRightLeft,
   CalendarClock,
   CircleHelp,
   FolderPlus,
@@ -30,7 +29,6 @@ import {
   buildSchedulesRoute,
   buildSessionsRoute,
   buildSettingsRoute,
-  buildTunnelsRoute,
 } from "@/utils/host-routes";
 import type { ShortcutKey } from "@/utils/format-shortcut";
 
@@ -50,7 +48,6 @@ export const SIDEBAR_NAV_ICONS: Record<BuiltinSidebarNavId, LucideIcon> = {
   "add-project": FolderPlus,
   search: Search,
   schedules: CalendarClock,
-  tunnels: ArrowRightLeft,
   hosts: Server,
   "import-session": Import,
   help: CircleHelp,
@@ -64,7 +61,6 @@ export const SIDEBAR_NAV_TEST_IDS: Record<BuiltinSidebarNavId, string> = {
   "add-project": "sidebar-add-project",
   search: "sidebar-search",
   schedules: "sidebar-schedules",
-  tunnels: "sidebar-tunnels",
   hosts: "sidebar-hosts-trigger",
   "import-session": "sidebar-import-session",
   help: "sidebar-help",
@@ -91,7 +87,6 @@ export function useSidebarNavMenuEntries(options?: {
   const addProjectShortcut = useShortcutKeys(builtinSidebarNavShortcutAction("add-project"));
   const searchShortcut = useShortcutKeys(builtinSidebarNavShortcutAction("search"));
   const schedulesShortcut = useShortcutKeys(builtinSidebarNavShortcutAction("schedules"));
-  const tunnelsShortcut = useShortcutKeys(builtinSidebarNavShortcutAction("tunnels"));
   const hostsShortcut = useShortcutKeys(builtinSidebarNavShortcutAction("hosts"));
   const importSessionShortcut = useShortcutKeys(builtinSidebarNavShortcutAction("import-session"));
   const helpShortcut = useShortcutKeys(builtinSidebarNavShortcutAction("help"));
@@ -111,10 +106,6 @@ export function useSidebarNavMenuEntries(options?: {
 
   const onSchedules = useCallback(() => {
     router.push(buildSchedulesRoute());
-  }, []);
-
-  const onTunnels = useCallback(() => {
-    router.push(buildTunnelsRoute());
   }, []);
 
   const onImportSession = useCallback(() => {
@@ -151,14 +142,6 @@ export function useSidebarNavMenuEntries(options?: {
         shortcutKeys: schedulesShortcut,
         isActive: pathname.includes("/schedules"),
         onSelect: onSchedules,
-      },
-      tunnels: {
-        id: "tunnels",
-        icon: SIDEBAR_NAV_ICONS.tunnels,
-        label: t(builtinSidebarNavLabelKey("tunnels")),
-        shortcutKeys: tunnelsShortcut,
-        isActive: pathname.includes("/tunnels"),
-        onSelect: onTunnels,
       },
       hosts: {
         id: "hosts",
@@ -201,13 +184,11 @@ export function useSidebarNavMenuEntries(options?: {
       onSchedules,
       onSearch,
       onSettings,
-      onTunnels,
       pathname,
       schedulesShortcut,
       searchShortcut,
       settingsShortcut,
       t,
-      tunnelsShortcut,
     ],
   );
 

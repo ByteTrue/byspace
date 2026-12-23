@@ -51,7 +51,6 @@ var legacyOSSkipFiles = map[string]bool{
 	"internal/server/workspace_archive_safety_test.go":        true,
 	"internal/terminal/shells_test.go":                        true,
 	"internal/terminal/terminal_test.go":                      true,
-	"internal/tunnel/tcp_test.go":                             true,
 	"internal/workspace/checkdetails_failed_jobs_test.go":     true,
 	"internal/workspace/checkdetails_test.go":                 true,
 	"internal/workspace/forge_search_test.go":                 true,

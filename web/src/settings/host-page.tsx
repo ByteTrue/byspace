@@ -1,16 +1,8 @@
 // Port of archive/expo-app:packages/app/src/screens/settings/host-page.tsx: a host's Host, Connections and Agents pages; DOM view.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/host-page.py; edit it directly.
-import { ChevronRight, Globe, GripVertical, Monitor, RotateCw } from "lucide-react";
+import { ArrowRightLeft, ChevronRight, Globe, Monitor, RotateCw } from "lucide-react";
 import type { TFunction } from "i18next";
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ChangeEvent,
-  type KeyboardEvent,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AgentProfilesPage } from "@/agent-profiles";
 import { AgentSkillsSection } from "@/agent-skills";
@@ -18,71 +10,75 @@ import { ChiefMemorySection } from "@/settings/chief-memory-section";
 import { ChiefRoutingSection } from "@/settings/chief-routing-section";
 import { IdleRuntimeCleanupSection } from "@/settings/idle-runtime-cleanup-section";
 import { McpHubSettings } from "@/mcp-hub/settings";
+import { McpServerSettings } from "@/mcp-server/settings-page";
 import { ProviderAccountUsage } from "@/provider-settings/account-usage";
 import { ProviderList, ProviderRefreshButton, useProviderListRefresh } from "@/provider-settings";
 import { openProviderSettings } from "@/navigation/settings-navigation";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
-import { SortableList, type SortableItemProps } from "@/widgets/sortable-list";
 import { SettingsTextArea } from "@/widgets/settings-textarea";
 import { Button } from "@/ui/button";
-import { Input } from "@/ui/input";
 import { Badge } from "@/ui/badge";
 import { Switch } from "@/ui/switch";
 import { DefaultShellSection } from "@/settings/default-shell-section";
 import { PairDeviceModal } from "@/settings/pair-device-modal";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { NetworkSection } from "@/settings/network-section";
+import { DevicesAccessSection } from "@/devices/devices-access-section";
+import { PairDeviceHeaderAction } from "@/devices/pair-device-header-action";
+import { canManageAccess, canManageDaemon } from "@/devices/access-model";
+import { ConnectedClientsSection } from "@/devices/connected-clients-section";
+import { ConnectedHostsSection } from "@/devices/connected-hosts-section";
+import { TailscaleSection } from "@/devices/ways-to-connect";
 import { DaemonUpdateCard } from "@/settings/daemon-update-card";
 import { DaemonConfigGate } from "@/settings/daemon-config-gate";
+import { classifyConnectionFailure, type ConnectionFailure } from "@/hosts/connection-failure";
+import { ConnectionFailureDetails } from "@/hosts/connection-failure-details";
+import { HostRefusalAlert } from "@/hosts/host-refusal-alert";
+import { useActiveRefusalHost } from "@/hosts/host-refusal-sheet-state";
+import { useIsFocused } from "@/platform/route-focus";
 import { DaemonLifecycleSection } from "@/settings/daemon-lifecycle-section";
 import { MetadataGenerationPage } from "@/settings/metadata-generation-page";
-import { hostPublicKey } from "@/runtime/host-keys";
-import {
-  orderConnectionsByPriority,
-  type ConnectionProbeState,
-} from "@/runtime/connection-selection";
-import type { HostSyncRecord } from "@/protocol/messages";
 import {
   getHostRuntimeStore,
   isHostRuntimeConnected,
-  useHostMutations,
-  useHostLastSeen,
   useHostRuntimeConnection,
-  useHostRuntimeConnectionStatuses,
   useHostRuntimeIsConnected,
   useHostRuntimeSnapshot,
   useHosts,
 } from "@/runtime/host-runtime";
-import { formatTimeAgo } from "@/lib/time";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import { useSessionStore } from "@/stores/session-store";
 import type { HostConnection, HostProfile } from "@/types/host-connection";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { formatConnectionStatus, getConnectionStatusTone } from "@/utils/daemons";
-import { formatLatency } from "@/lib/latency";
 import type { Theme } from "@/styles/theme";
 import { restartDaemonFromSettings } from "@/settings/daemon-restart";
 import { useThemeObject } from "@/app/theme-object";
 import { showAlert } from "@/platform/alert";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
 
-function formatHostConnectionLabel(connection: HostConnection, t: TFunction): string {
-  if (connection.type === "relay") {
-    return `${t("settings.host.badges.relay")} (${connection.relayEndpoint})`;
-  }
-  return `TCP (${connection.endpoint})`;
-}
+export { ConnectionsSection } from "@/settings/connections-section";
 
 function formatActiveConnectionBadge(
   activeConnection: { type: HostConnection["type"]; display: string } | null,
   theme: Theme,
   t: TFunction,
+  originLabel?: string | null,
 ): { icon: React.ReactNode; text: string } | null {
   if (!activeConnection) return null;
   if (activeConnection.type === "relay") {
     return {
       icon: <Globe size={theme.iconSize.sm} color={theme.colors.foregroundMuted} />,
       text: t("settings.host.badges.relay"),
+    };
+  }
+  if (activeConnection.type === "routed") {
+    const label = originLabel?.trim();
+    return {
+      icon: <ArrowRightLeft size={theme.iconSize.sm} color={theme.colors.foregroundMuted} />,
+      text: label
+        ? `${t("settings.host.connectionKinds.routed")} · ${label}`
+        : t("settings.host.connectionKinds.routed"),
     };
   }
   return {
@@ -119,12 +115,17 @@ function HostStatusBadges({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const theme = useThemeObject();
   const snapshot = useHostRuntimeSnapshot(serverId);
+  const hosts = useHosts();
   const daemonVersion = useSessionStore(
     (state) => state.sessions[serverId]?.serverInfo?.version ?? null,
   );
 
   const connectionStatus = snapshot?.connectionStatus ?? "connecting";
   const activeConnection = snapshot?.activeConnection ?? null;
+  const originLabel =
+    activeConnection?.type === "routed"
+      ? (hosts.find((candidate) => candidate.serverId === activeConnection.endpoint)?.label ?? null)
+      : null;
   const statusLabel = formatConnectionStatus(connectionStatus);
   const statusTone = getConnectionStatusTone(connectionStatus);
   let statusClassName: string | undefined;
@@ -139,7 +140,7 @@ function HostStatusBadges({ serverId }: { serverId: string }) {
     statusClassName = "text-status-danger";
     statusDotColor = theme.colors.statusDotDanger;
   }
-  const connectionBadge = formatActiveConnectionBadge(activeConnection, theme, t);
+  const connectionBadge = formatActiveConnectionBadge(activeConnection, theme, t, originLabel);
   const versionBadgeText = formatDaemonVersionBadge(daemonVersion);
   const statusDotStyle = useMemo(() => ({ backgroundColor: statusDotColor }), [statusDotColor]);
   const statusLeading = useMemo(
@@ -171,73 +172,79 @@ function HostStatusBadges({ serverId }: { serverId: string }) {
   );
 }
 
-function HostConnectionError({ serverId }: { serverId: string }) {
-  const snapshot = useHostRuntimeSnapshot(serverId);
-  const lastError = snapshot?.lastError ?? null;
-  const connectionError =
-    typeof lastError === "string" && lastError.trim().length > 0 ? lastError.trim() : null;
-  if (!connectionError) return null;
+function isUnsupportedRemoteSshHost(host: HostProfile | null): boolean {
   return (
-    <span className="mb-2 block text-xs leading-[normal] text-red-300">{connectionError}</span>
+    host !== null &&
+    host.connections.length > 0 &&
+    host.connections.every((connection) => connection.type === "remoteSsh")
   );
 }
 
-// HostPasswordPrompt asks for the password of a relay host that has none stored yet.
-//
-// Each host has its own password, and it lives only on this device. A relay host without one
-// cannot get past the daemon, so the prompt is the way in. Saving writes it onto the connection,
-// which reconnects with it.
-function HostPasswordPrompt({ host }: { host: HostProfile }) {
-  const { t } = useTranslation();
-  const { upsertRelayConnection } = useHostMutations();
-  const [password, setPassword] = useState("");
-  const [saving, setSaving] = useState(false);
-  const relay = host.connections.find((connection) => connection.type === "relay");
-  const save = useCallback(() => {
-    const trimmed = password.trim();
-    if (!relay || relay.type !== "relay" || !trimmed || saving) return;
-    setSaving(true);
-    void upsertRelayConnection({
-      serverId: host.serverId,
-      relayEndpoint: relay.relayEndpoint,
-      useTls: relay.useTls,
-      daemonPublicKeyB64: relay.daemonPublicKeyB64,
-      password: trimmed,
-    })
-      .catch(() => undefined)
-      .finally(() => setSaving(false));
-  }, [host.serverId, password, relay, saving, upsertRelayConnection]);
-  const onChange = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => setPassword(event.target.value),
-    [],
-  );
-  const onKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLInputElement>) => {
-      if (event.key === "Enter") save();
-    },
-    [save],
-  );
-  if (!relay || relay.type !== "relay" || relay.password) {
-    return null;
-  }
+function resolveHostConnectionError(
+  snapshot: ReturnType<typeof useHostRuntimeSnapshot>,
+): { failure: ConnectionFailure; raw: string | null } | null {
+  const raw =
+    typeof snapshot?.lastError === "string" && snapshot.lastError.trim().length > 0
+      ? snapshot.lastError.trim()
+      : null;
+  if (!raw && !snapshot?.lastFailure) return null;
+  const failure =
+    snapshot?.lastFailure ??
+    classifyConnectionFailure(
+      { message: raw ?? "" },
+      {
+        connectionType: snapshot?.activeConnection?.type ?? null,
+        helloRejection: snapshot?.helloRejection ?? null,
+      },
+    );
+  return { failure, raw };
+}
+
+function UnsupportedRemoteSshNotice({ t }: { t: (key: string) => string }) {
   return (
-    <div className="mb-3 flex flex-col gap-2">
-      <span className="text-sm leading-[normal] text-muted-foreground">
-        {t("tunnels.addForm.passwordRequired")}
-      </span>
-      <div className="flex flex-row gap-2">
-        <Input
-          type="password"
-          value={password}
-          aria-label={t("tunnels.addForm.passwordLabel")}
-          placeholder={t("tunnels.addForm.passwordPlaceholder")}
-          onChange={onChange}
-          onKeyDown={onKeyDown}
+    <div
+      className="mb-2 text-sm leading-[normal] text-muted-foreground"
+      data-testid="host-connection-unsupported"
+    >
+      {t("settings.host.connections.remoteSshUnsupported")}
+    </div>
+  );
+}
+
+export function HostConnectionError({ serverId }: { serverId: string }) {
+  const { t } = useTranslation();
+  const isFocused = useIsFocused();
+  useActiveRefusalHost(serverId, isFocused);
+  const snapshot = useHostRuntimeSnapshot(serverId);
+  const host = useHostProfile(serverId);
+  const hostName = host?.label.trim() || serverId;
+  const handleRetry = useCallback(() => {
+    void getHostRuntimeStore().runProbeCycleNow(serverId);
+  }, [serverId]);
+
+  if (isUnsupportedRemoteSshHost(host)) return <UnsupportedRemoteSshNotice t={t} />;
+  if (snapshot?.helloRejection) {
+    return (
+      <div className="mb-2">
+        <HostRefusalAlert
+          serverId={serverId}
+          hostName={hostName}
+          rejection={snapshot.helloRejection}
+          testID="host-connection-error"
         />
-        <Button onClick={save} disabled={saving || password.trim().length === 0}>
-          {t("pairing.direct.actions.connect")}
-        </Button>
       </div>
+    );
+  }
+  const error = resolveHostConnectionError(snapshot);
+  if (!error) return null;
+  return (
+    <div className="mb-2" data-testid="host-connection-error">
+      <ConnectionFailureDetails
+        failure={error.failure}
+        raw={error.raw}
+        testID="host-connection-failure"
+        onRetry={handleRetry}
+      />
     </div>
   );
 }
@@ -252,13 +259,51 @@ export function HostDevicesPage({ serverId }: { serverId: string }) {
   return (
     <div className="flex flex-col">
       <HostConnectionError serverId={serverId} />
-      <HostPasswordPrompt host={host} />
-      <PairDeviceRow serverId={serverId} />
+      <HostDevicesBody serverId={serverId} />
+    </div>
+  );
+}
+
+function HostDevicesBody({ serverId }: { serverId: string }) {
+  const serverInfo = useSessionStore((state) => state.sessions[serverId]?.serverInfo ?? null);
+  const accountsSupported = serverInfo?.features?.daemonAccounts === true;
+
+  if (accountsSupported) {
+    const canManage = canManageAccess(serverInfo?.permissions);
+    const canManageHost = canManageDaemon(serverInfo?.permissions);
+    if (!canManage) {
+      return (
+        <>
+          <DevicesAccessSection serverId={serverId} />
+          {canManageHost ? <TailscaleSection serverId={serverId} /> : null}
+        </>
+      );
+    }
+    return (
+      <>
+        <PairDeviceHeaderAction serverId={serverId} />
+        <DevicesAccessSection serverId={serverId} />
+        <ConnectedHostsSection serverId={serverId} />
+        <TailscaleSection serverId={serverId} />
+        <PairDeviceRow serverId={serverId} />
+        <DaemonConfigGate serverId={serverId}>
+          <NetworkSection serverId={serverId} />
+        </DaemonConfigGate>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <PairDeviceHeaderAction serverId={serverId} />
+      <DevicesAccessSection serverId={serverId} />
+      <ConnectedClientsSection serverId={serverId} />
+      <ConnectedHostsSection serverId={serverId} />
+      <TailscaleSection serverId={serverId} />
       <DaemonConfigGate serverId={serverId}>
         <NetworkSection serverId={serverId} />
       </DaemonConfigGate>
-      <DevicesSection serverId={serverId} />
-    </div>
+    </>
   );
 }
 
@@ -290,6 +335,10 @@ export function HostToolsPage({ serverId }: { serverId: string }) {
       <AgentSkillsSection serverId={serverId} />
     </div>
   );
+}
+
+export function HostMcpServerPage({ serverId }: { serverId: string }) {
+  return <McpServerSettings serverId={serverId} />;
 }
 
 export function HostMcpHubPage({ serverId }: { serverId: string }) {
@@ -441,345 +490,6 @@ export function HostDaemonPage({ serverId }: { serverId: string }) {
         <RestartDaemonCard host={host} />
       </SettingsSection>
     </div>
-  );
-}
-
-function DeviceRow({
-  id,
-  label,
-  detail,
-  action,
-  remove,
-  onChange,
-}: {
-  id: string;
-  label: string;
-  detail?: string;
-  action: string;
-  remove: boolean;
-  onChange: (id: string, remove: boolean) => void;
-}) {
-  const onAction = useCallback(() => onChange(id, remove), [id, onChange, remove]);
-  const lastSeen = useHostLastSeen(id);
-  const status = useHostRuntimeConnectionStatuses([id]).get(id);
-  // "Last seen" is this frontend's own observation: the chain has no daemon-to-daemon channel, so
-  // a device's reachability is only known from here.
-  const presence = describeDevicePresence(status, lastSeen);
-  return (
-    <Item>
-      <ItemContent>
-        <ItemTitle>{label}</ItemTitle>
-        <ItemDescription>{presence}</ItemDescription>
-        {detail ? <ItemDescription className="truncate">{detail}</ItemDescription> : null}
-      </ItemContent>
-      <Button variant="ghost" onClick={onAction}>
-        {action}
-      </Button>
-    </Item>
-  );
-}
-
-function describeDevicePresence(status: string | undefined, lastSeen: number | undefined): string {
-  if (status === "online") return "Online now";
-  if (!lastSeen) return "Not reached from this device yet";
-  return `Last seen ${formatTimeAgo(new Date(lastSeen))}`;
-}
-
-function memberKey(record: HostSyncRecord): string {
-  const data = record.data as { publicKey?: unknown } | undefined;
-  return typeof data?.publicKey === "string" ? data.publicKey : "";
-}
-
-// DevicesSection lists the daemons in the sync chain and adds or removes them.
-//
-// Adding is offered for a host this device already connects to, because that connection is the
-// proof the user holds both passwords. Removing leaves a permanent tombstone, so the daemon cannot
-// be synced back in by a replica that missed the removal.
-function DevicesSection({ serverId }: { serverId: string }) {
-  const connection = useHostRuntimeConnection(serverId);
-  const hosts = useHosts();
-  const [members, setMembers] = useState<HostSyncRecord[]>([]);
-
-  const refresh = useCallback(() => {
-    if (!connection) return;
-    void connection
-      .exchangeHostSync({})
-      .then((result) => {
-        setMembers((result.records ?? []).filter((record) => record.kind === "member"));
-        return undefined;
-      })
-      .catch(() => undefined);
-  }, [connection]);
-
-  useEffect(() => {
-    refresh();
-  }, [refresh]);
-
-  const memberIds = useMemo(
-    () => new Set(members.filter((member) => !member.deleted).map((member) => member.id)),
-    [members],
-  );
-
-  const change = useCallback(
-    (id: string, remove: boolean) => {
-      if (!connection) return;
-      const host = hosts.find((candidate) => candidate.serverId === id);
-      const key = host ? hostPublicKey(host) : null;
-      void connection
-        .exchangeHostSync({
-          changes: [
-            remove
-              ? { kind: "member", id, delete: true }
-              : { kind: "member", id, data: { publicKey: key ?? "" } },
-          ],
-        })
-        .then(() => {
-          refresh();
-          return undefined;
-        })
-        .catch(() => undefined);
-    },
-    [connection, hosts, refresh],
-  );
-
-  const joinable = hosts.filter(
-    (host) => host.serverId !== serverId && !memberIds.has(host.serverId) && hostPublicKey(host),
-  );
-
-  const active = members.filter((member) => !member.deleted);
-
-  return (
-    <SettingsSection title="Devices">
-      {active.length === 0 ? (
-        <span className="block px-4 py-2 text-sm text-muted-foreground">No other devices yet.</span>
-      ) : (
-        active.map((member) => (
-          <DeviceRow
-            key={member.id}
-            id={member.id}
-            label={hosts.find((host) => host.serverId === member.id)?.label ?? member.id}
-            detail={memberKey(member)}
-            action="Remove"
-            remove
-            onChange={change}
-          />
-        ))
-      )}
-      {joinable.map((host) => (
-        <DeviceRow
-          key={host.serverId}
-          id={host.serverId}
-          label={host.label}
-          action="Add device"
-          remove={false}
-          onChange={change}
-        />
-      ))}
-    </SettingsSection>
-  );
-}
-
-function getConnectionId(connection: HostConnection): string {
-  return connection.id;
-}
-
-export function ConnectionsSection({ host }: { host: HostProfile }) {
-  const { t } = useTranslation();
-  const { removeConnection, reorderConnections } = useHostMutations();
-  const snapshot = useHostRuntimeSnapshot(host.serverId);
-  const probeByConnectionId = snapshot?.probeByConnectionId;
-  const orderedConnections = useMemo(() => orderConnectionsByPriority(host), [host]);
-  const [pendingRemoveConnection, setPendingRemoveConnection] = useState<{
-    connectionId: string;
-    title: string;
-  } | null>(null);
-  const [isRemovingConnection, setIsRemovingConnection] = useState(false);
-  const removeConnectionHeader = useMemo<SheetHeader>(
-    () => ({ title: t("settings.host.connections.removeTitle") }),
-    [t],
-  );
-
-  const handleRequestRemove = useCallback(
-    (connection: HostConnection) => {
-      setPendingRemoveConnection({
-        connectionId: connection.id,
-        title: formatHostConnectionLabel(connection, t),
-      });
-    },
-    [t],
-  );
-
-  const handleCloseConfirm = useCallback(() => {
-    if (isRemovingConnection) return;
-    setPendingRemoveConnection(null);
-  }, [isRemovingConnection]);
-
-  const handleCancelConfirm = useCallback(() => {
-    setPendingRemoveConnection(null);
-  }, []);
-
-  const handleReorder = useCallback(
-    (connections: HostConnection[]) => {
-      const connectionIds = connections.map((connection) => connection.id);
-      void reorderConnections(host.serverId, connectionIds).catch((error) => {
-        console.error("[HostPage] Failed to reorder connections", error);
-        showAlert(
-          t("settings.host.connections.removeErrorTitle"),
-          t("settings.host.connections.reorderErrorMessage"),
-        );
-      });
-    },
-    [host.serverId, reorderConnections, t],
-  );
-
-  const renderConnection = useCallback(
-    (conn: HostConnection, sortable: SortableItemProps) => {
-      const probe = probeByConnectionId?.get(conn.id);
-      return (
-        <ConnectionRow
-          connection={conn}
-          sortable={sortable}
-          dragDisabled={orderedConnections.length === 1}
-          probe={probe}
-          onRemove={handleRequestRemove}
-        />
-      );
-    },
-    [handleRequestRemove, orderedConnections.length, probeByConnectionId],
-  );
-
-  const handleConfirmRemove = useCallback(() => {
-    if (!pendingRemoveConnection) return;
-    const { connectionId } = pendingRemoveConnection;
-    setIsRemovingConnection(true);
-    void removeConnection(host.serverId, connectionId)
-      .then(() => setPendingRemoveConnection(null))
-      .catch((error) => {
-        console.error("[HostPage] Failed to remove connection", error);
-        showAlert(
-          t("settings.host.connections.removeErrorTitle"),
-          t("settings.host.connections.removeErrorMessage"),
-        );
-      })
-      .finally(() => setIsRemovingConnection(false));
-  }, [pendingRemoveConnection, removeConnection, host.serverId, t]);
-
-  return (
-    <SettingsSection title={t("settings.host.connections.title")}>
-      <ItemGroup data-testid="host-page-connections-card">
-        <SortableList
-          items={orderedConnections}
-          getId={getConnectionId}
-          onReorder={handleReorder}
-          render={renderConnection}
-        />
-      </ItemGroup>
-
-      {pendingRemoveConnection ? (
-        <AdaptiveModalSheet
-          header={removeConnectionHeader}
-          visible
-          onClose={handleCloseConfirm}
-          testID="remove-connection-confirm-modal"
-        >
-          <span className="block text-sm leading-[normal] text-muted-foreground">
-            {t("settings.host.connections.removeMessage", {
-              name: pendingRemoveConnection.title,
-            })}
-          </span>
-          <div className="mt-4 flex flex-row items-center justify-end gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={handleCancelConfirm}
-              disabled={isRemovingConnection}
-            >
-              {t("common.actions.cancel")}
-            </Button>
-            <Button
-              variant="destructive"
-              size="sm"
-              onClick={handleConfirmRemove}
-              data-testid="remove-connection-confirm"
-              disabled={isRemovingConnection}
-            >
-              {t("settings.host.connections.removeAction")}
-            </Button>
-          </div>
-        </AdaptiveModalSheet>
-      ) : null}
-    </SettingsSection>
-  );
-}
-
-function ConnectionRow({
-  connection,
-  sortable,
-  dragDisabled,
-  probe,
-  onRemove,
-}: {
-  connection: HostConnection;
-  sortable: SortableItemProps;
-  dragDisabled: boolean;
-  probe: ConnectionProbeState | undefined;
-  onRemove: (connection: HostConnection) => void;
-}) {
-  const { t } = useTranslation();
-  const theme = useThemeObject();
-  const title = formatHostConnectionLabel(connection, t);
-
-  let latencyText = "...";
-  switch (probe?.status) {
-    case "standby":
-      latencyText = t("settings.host.connections.standby");
-      break;
-    case "unavailable":
-      latencyText = t("settings.host.connections.timeout");
-      break;
-    case "available":
-      latencyText = formatLatency(probe.latencyMs);
-      break;
-  }
-  const latencyColor =
-    probe?.status === "unavailable" ? theme.colors.palette.red[300] : theme.colors.foregroundMuted;
-
-  const handlePressRemove = useCallback(() => {
-    onRemove(connection);
-  }, [onRemove, connection]);
-
-  const latencyTextStyle = useMemo(() => ({ color: latencyColor }), [latencyColor]);
-
-  return (
-    <Item
-      ref={sortable.nodeRef}
-      variant="outline"
-      className={sortable.isDragging ? "bg-background" : undefined}
-      style={sortable.style}
-      data-testid={`host-connection-${connection.id}`}
-    >
-      <Button
-        ref={sortable.handle.ref}
-        variant="ghost"
-        size="icon-sm"
-        className="cursor-grab touch-none active:cursor-grabbing"
-        disabled={dragDisabled}
-        aria-label={t("settings.host.connections.dragHandle", { name: title })}
-        {...sortable.handle.attributes}
-        {...sortable.handle.listeners}
-      >
-        <GripVertical aria-hidden="true" />
-      </Button>
-      <ItemContent>
-        <ItemTitle className="truncate">{title}</ItemTitle>
-      </ItemContent>
-      <span className="mr-2 text-sm leading-[normal]" style={latencyTextStyle}>
-        {latencyText}
-      </span>
-      <Button variant="ghost" size="sm" className="text-destructive" onClick={handlePressRemove}>
-        {t("settings.host.connections.removeAction")}
-      </Button>
-    </Item>
   );
 }
 

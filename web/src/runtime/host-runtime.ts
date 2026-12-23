@@ -1,3 +1,4 @@
+import { setLegacyHostNames } from "@/hosts/legacy-registry-notice";
 import { useCallback, useSyncExternalStore, useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 import localStorageAsync from "@/platform/local-storage-async";
@@ -5,21 +6,25 @@ import equal from "fast-deep-equal/es6";
 import {
   DaemonConnection,
   type DaemonConnectionConfig,
+  type DaemonHelloRejection,
   type ConnectionState,
   type FetchAgentsOptions,
 } from "@/daemon/daemon-connection";
 import {
   connectionFromListen,
+  findReplacedRelayKey,
   normalizeStoredHostProfile,
+  preferConnectionInProfiles,
+  relayConnectionFromOffer,
   upsertHostConnectionInProfiles,
   registryHasConnection,
-  StoredHostRegistrySchema,
   type HostConnection,
   type HostProfile,
 } from "@/types/host-connection";
-import { parseServerInfoStatusPayload, type HostSyncRecord } from "@/protocol/messages";
-import { exchangeReplica, pushReplica, replicaDiff } from "@/runtime/host-replica";
-import { guardHostKey, memoryKeyStore } from "@/runtime/host-keys";
+import { parseServerInfoStatusPayload } from "@/protocol/messages";
+import { forgetHostKey, guardHostKey, memoryKeyStore } from "@/runtime/host-keys";
+import { getAppDeviceKeyStore } from "@/devices/device-key-store";
+import { HostConfirmations, type HostConfirmationRequest } from "@/runtime/host-confirmation";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import {
   defaultHostAppearance,
@@ -37,16 +42,23 @@ import {
 } from "@/utils/daemon-endpoints";
 import { resolveAppVersion } from "@/utils/app-version";
 import { ConnectionOfferSchema, type ConnectionOffer } from "@/protocol/connection-offer";
-import { assertDirectTcpConnectionAllowed, connectToDaemon } from "@/utils/test-daemon-connection";
+import {
+  assertDirectTcpConnectionAllowed,
+  connectToDaemon,
+  getConnectionHelloRejection,
+} from "@/utils/test-daemon-connection";
 import { getOrCreateConnectionId } from "@/utils/connection-id";
 import { z } from "zod";
-import { readValidatedJson } from "@/storage/validated-storage";
 import {
   orderConnectionsByPriority,
+  selectBestConnection,
+  shouldSwitchConnection,
   type ConnectionCandidate,
   type ConnectionProbeState,
 } from "@/runtime/connection-selection";
+import { classifyConnectionFailure, type ConnectionFailure } from "@/hosts/connection-failure";
 import {
+  daemonServerInfoFromPayload,
   useSessionStore,
   type Agent,
   type WorkspaceDescriptor,
@@ -82,12 +94,22 @@ import { projectIconCache } from "@/projects/icon-cache";
 import { nativePerformanceTrace } from "@/performance/native-trace";
 import { revokePushNotifications } from "@/push-notifications";
 import { createAppWebSocketFactory } from "./websocket-factory";
+import { createRoutedTransportFactory } from "./routed-transport";
 
 export type HostRuntimeConnectionStatus = "idle" | "connecting" | "online" | "offline" | "error";
+
+export type HostPasswordSubmissionResult =
+  | { status: "online" }
+  | { status: "rejected"; rejection: DaemonHelloRejection }
+  | { status: "failed"; code: "host_not_found" | "connection_failed"; message?: string };
 export type HostRegistryStatus = "loading" | "ready";
 
 export type ActiveConnection =
   | { type: "directTcp"; endpoint: string; display: string }
+  | { type: "directSocket"; endpoint: string; display: "socket" }
+  | { type: "directPipe"; endpoint: string; display: "pipe" }
+  | { type: "remoteSsh"; endpoint: string; display: "ssh" }
+  | { type: "routed"; endpoint: string; display: "routed" }
   | { type: "relay"; endpoint: string; display: "relay" };
 
 export type HostRuntimeAgentDirectoryStatus =
@@ -105,6 +127,9 @@ export interface HostRuntimeSnapshot {
   connectionStatus: HostRuntimeConnectionStatus;
   daemonConnection: DaemonConnection | null;
   lastError: string | null;
+  lastFailure?: ConnectionFailure | null;
+  helloRejection: DaemonHelloRejection | null;
+  helloRejectionEpisode?: number;
   lastOnlineAt: string | null;
   agentDirectoryStatus: HostRuntimeAgentDirectoryStatus;
   agentDirectoryError: string | null;
@@ -169,6 +194,7 @@ export interface HostRuntimeControllerDeps {
     host: HostProfile;
     connection: HostConnection;
     timeoutMs?: number;
+    invite?: string;
   }) => Promise<{
     connection: DaemonConnection;
     serverId: string;
@@ -221,6 +247,18 @@ function toActiveConnection(connection: HostConnection): ActiveConnection {
       display: connection.endpoint,
     };
   }
+  if (connection.type === "directSocket") {
+    return { type: "directSocket", endpoint: connection.path, display: "socket" };
+  }
+  if (connection.type === "directPipe") {
+    return { type: "directPipe", endpoint: connection.path, display: "pipe" };
+  }
+  if (connection.type === "remoteSsh") {
+    return { type: "remoteSsh", endpoint: connection.host, display: "ssh" };
+  }
+  if (connection.type === "routed") {
+    return { type: "routed", endpoint: connection.originServerId, display: "routed" };
+  }
   return {
     type: "relay",
     endpoint: connection.relayEndpoint,
@@ -228,35 +266,45 @@ function toActiveConnection(connection: HostConnection): ActiveConnection {
   };
 }
 
+interface HostRuntimeConnectionFailureCarrier {
+  lastError: string | null;
+  lastFailure: ConnectionFailure | null;
+}
+
 type HostRuntimeConnectionMachineState =
   | { tag: "booting" }
-  | {
+  | ({
       tag: "connecting";
       activeConnectionId: string;
       activeConnection: ActiveConnection;
-    }
+    } & HostRuntimeConnectionFailureCarrier)
   | {
       tag: "online";
       activeConnectionId: string;
       activeConnection: ActiveConnection;
       lastOnlineAt: string;
     }
-  | {
+  | ({
       tag: "offline";
       activeConnectionId: string | null;
       activeConnection: ActiveConnection | null;
-    }
-  | {
+    } & HostRuntimeConnectionFailureCarrier)
+  | ({
       tag: "error";
       activeConnectionId: string | null;
       activeConnection: ActiveConnection | null;
       message: string;
-    };
+    } & HostRuntimeConnectionFailureCarrier);
 
 type HostRuntimeConnectionMachineEvent =
   | { type: "select_connection"; connectionId: string; connection: ActiveConnection }
-  | { type: "connection_state"; state: ConnectionState; lastError: string | null }
-  | { type: "connect_failed"; message: string }
+  | {
+      type: "connection_state";
+      state: ConnectionState;
+      lastError: string | null;
+      failure?: ConnectionFailure | null;
+    }
+  | { type: "connect_failed"; message: string; failure?: ConnectionFailure | null }
   | { type: "no_connections" }
   | { type: "stopped" };
 
@@ -275,11 +323,112 @@ function extractPreviousConnectionRef(state: HostRuntimeConnectionMachineState):
   return { id: null, connection: null };
 }
 
-function buildConnectionStateFromStatus(
+function extractPreviousFailure(state: HostRuntimeConnectionMachineState): {
+  lastError: string | null;
+  lastFailure: ConnectionFailure | null;
+} {
+  if (state.tag === "connecting" || state.tag === "offline") {
+    return { lastError: state.lastError, lastFailure: state.lastFailure };
+  }
+  if (state.tag === "error") {
+    return {
+      lastError: state.message,
+      lastFailure: state.lastFailure,
+    };
+  }
+  return { lastError: null, lastFailure: null };
+}
+
+function failureForConnectionState(input: {
+  state: ConnectionState;
+  lastError: string | null;
+  failure?: ConnectionFailure | null;
+  activeConnection: ActiveConnection | null;
+  previous: HostRuntimeConnectionFailureCarrier;
+}): ConnectionFailure | null {
+  const { state, lastError, activeConnection, previous } = input;
+  if (state.status === "connected") return null;
+  if (input.failure) return input.failure;
+  if (state.status === "connecting" || state.status === "idle") {
+    return previous.lastFailure;
+  }
+  if (state.status === "disposed") {
+    return previous.lastFailure;
+  }
+  if (state.status !== "disconnected") {
+    return previous.lastFailure;
+  }
+  const reason = state.reason ?? lastError ?? null;
+  if (!reason || reason === "connection_closed") {
+    return previous.lastFailure;
+  }
+  return classifyConnectionFailure(
+    {
+      message: reason,
+      reason: state.reason,
+      lastError,
+      ...(state.closeCode !== undefined ? { closeCode: state.closeCode } : {}),
+      ...(state.closeReason !== undefined ? { closeReason: state.closeReason } : {}),
+    },
+    {
+      connectionType: activeConnection?.type ?? null,
+      helloRejection: previous.lastFailure?.helloRejection ?? null,
+    },
+  );
+}
+
+function connectingConnectionState(
   previousActiveConnectionId: string,
   previousActiveConnection: ActiveConnection,
   event: Extract<HostRuntimeConnectionMachineEvent, { type: "connection_state" }>,
-): HostRuntimeConnectionMachineState | null {
+  previous: HostRuntimeConnectionFailureCarrier,
+): HostRuntimeConnectionMachineState {
+  const carried = event.failure ?? previous.lastFailure;
+  return {
+    tag: "connecting",
+    activeConnectionId: previousActiveConnectionId,
+    activeConnection: previousActiveConnection,
+    lastError: carried?.message ?? event.lastError ?? previous.lastError ?? null,
+    lastFailure: carried,
+  };
+}
+
+function disposedConnectionState(
+  previousActiveConnectionId: string,
+  previousActiveConnection: ActiveConnection,
+  event: Extract<HostRuntimeConnectionMachineEvent, { type: "connection_state" }>,
+  previous: HostRuntimeConnectionFailureCarrier,
+): HostRuntimeConnectionMachineState {
+  return {
+    tag: "offline",
+    activeConnectionId: previousActiveConnectionId,
+    activeConnection: previousActiveConnection,
+    lastError: event.failure?.message ?? previous.lastError,
+    lastFailure: event.failure ?? previous.lastFailure,
+  };
+}
+
+function offlineConnectionState(
+  previousActiveConnectionId: string,
+  previousActiveConnection: ActiveConnection,
+  failure: ConnectionFailure | null,
+  previous: HostRuntimeConnectionFailureCarrier,
+): HostRuntimeConnectionMachineState {
+  return {
+    tag: "offline",
+    activeConnectionId: previousActiveConnectionId,
+    activeConnection: previousActiveConnection,
+    lastError: failure?.message ?? previous.lastError,
+    lastFailure: failure,
+  };
+}
+
+function resolveConnectionStateResult(
+  previousActiveConnectionId: string,
+  previousActiveConnection: ActiveConnection,
+  event: Extract<HostRuntimeConnectionMachineEvent, { type: "connection_state" }>,
+  previous: HostRuntimeConnectionFailureCarrier,
+): HostRuntimeConnectionMachineState {
   const status = event.state.status;
   if (status === "connected") {
     return {
@@ -290,49 +439,47 @@ function buildConnectionStateFromStatus(
     };
   }
   if (status === "connecting" || status === "idle") {
-    return {
-      tag: "connecting",
-      activeConnectionId: previousActiveConnectionId,
-      activeConnection: previousActiveConnection,
-    };
+    return connectingConnectionState(
+      previousActiveConnectionId,
+      previousActiveConnection,
+      event,
+      previous,
+    );
   }
   if (status === "disposed") {
-    return {
-      tag: "offline",
-      activeConnectionId: previousActiveConnectionId,
-      activeConnection: previousActiveConnection,
-    };
+    return disposedConnectionState(
+      previousActiveConnectionId,
+      previousActiveConnection,
+      event,
+      previous,
+    );
   }
-  return null;
-}
 
-function resolveConnectionStateResult(
-  previousActiveConnectionId: string,
-  previousActiveConnection: ActiveConnection,
-  event: Extract<HostRuntimeConnectionMachineEvent, { type: "connection_state" }>,
-): HostRuntimeConnectionMachineState {
-  const statusResult = buildConnectionStateFromStatus(
-    previousActiveConnectionId,
-    previousActiveConnection,
-    event,
-  );
-  if (statusResult) return statusResult;
-
+  const failure = failureForConnectionState({
+    state: event.state,
+    lastError: event.lastError,
+    failure: event.failure ?? null,
+    activeConnection: previousActiveConnection,
+    previous,
+  });
   const disconnectedReason =
     event.state.status === "disconnected" ? (event.state.reason ?? null) : null;
   const reason = disconnectedReason ?? event.lastError ?? null;
   if (!reason || reason === "connection_closed") {
-    return {
-      tag: "offline",
-      activeConnectionId: previousActiveConnectionId,
-      activeConnection: previousActiveConnection,
-    };
+    return offlineConnectionState(
+      previousActiveConnectionId,
+      previousActiveConnection,
+      failure,
+      previous,
+    );
   }
   return {
     tag: "error",
     activeConnectionId: previousActiveConnectionId,
     activeConnection: previousActiveConnection,
     message: reason,
+    lastError: reason,
+    lastFailure: failure,
   };
 }
 
@@ -343,10 +490,13 @@ function nextConnectionMachineState(input: {
   const { state, event } = input;
 
   if (event.type === "select_connection") {
+    const previousFailure = extractPreviousFailure(state);
     return {
       tag: "connecting",
       activeConnectionId: event.connectionId,
       activeConnection: event.connection,
+      lastError: previousFailure.lastError,
+      lastFailure: previousFailure.lastFailure,
     };
   }
 
@@ -357,29 +507,46 @@ function nextConnectionMachineState(input: {
       activeConnectionId: failed.id,
       activeConnection: failed.connection,
       message: event.message,
+      lastError: event.message,
+      lastFailure:
+        event.failure ??
+        classifyConnectionFailure(
+          { message: event.message },
+          { connectionType: failed.connection?.type ?? null },
+        ),
     };
   }
 
   if (event.type === "no_connections" || event.type === "stopped") {
+    const previousFailure = extractPreviousFailure(state);
     return {
       tag: "offline",
       activeConnectionId: null,
       activeConnection: null,
+      lastError: previousFailure.lastError,
+      lastFailure: previousFailure.lastFailure,
     };
   }
 
   const previous = extractPreviousConnectionRef(state);
   if (!previous.id || !previous.connection) {
-    return state.tag === "booting"
-      ? state
-      : {
-          tag: "offline",
-          activeConnectionId: null,
-          activeConnection: null,
-        };
+    if (state.tag === "booting") return state;
+    const previousFailure = extractPreviousFailure(state);
+    return {
+      tag: "offline",
+      activeConnectionId: null,
+      activeConnection: null,
+      lastError: previousFailure.lastError,
+      lastFailure: previousFailure.lastFailure,
+    };
   }
 
-  return resolveConnectionStateResult(previous.id, previous.connection, event);
+  return resolveConnectionStateResult(
+    previous.id,
+    previous.connection,
+    event,
+    extractPreviousFailure(state),
+  );
 }
 
 function toSnapshotConnectionPatch(
@@ -391,6 +558,7 @@ function toSnapshotConnectionPatch(
   | "activeConnection"
   | "connectionStatus"
   | "lastError"
+  | "lastFailure"
   | "lastOnlineAt"
   | "connectionEpoch"
 > {
@@ -400,6 +568,7 @@ function toSnapshotConnectionPatch(
       activeConnection: null,
       connectionStatus: "connecting",
       lastError: null,
+      lastFailure: null,
       lastOnlineAt: null,
       connectionEpoch,
     };
@@ -409,7 +578,8 @@ function toSnapshotConnectionPatch(
       activeConnectionId: state.activeConnectionId,
       activeConnection: state.activeConnection,
       connectionStatus: "connecting",
-      lastError: null,
+      lastError: state.lastError,
+      lastFailure: state.lastFailure,
       lastOnlineAt: null,
       connectionEpoch,
     };
@@ -420,6 +590,7 @@ function toSnapshotConnectionPatch(
       activeConnection: state.activeConnection,
       connectionStatus: "online",
       lastError: null,
+      lastFailure: null,
       lastOnlineAt: state.lastOnlineAt,
       connectionEpoch,
     };
@@ -429,7 +600,8 @@ function toSnapshotConnectionPatch(
       activeConnectionId: state.activeConnectionId,
       activeConnection: state.activeConnection,
       connectionStatus: "offline",
-      lastError: null,
+      lastError: state.lastError,
+      lastFailure: state.lastFailure,
       lastOnlineAt: null,
       connectionEpoch,
     };
@@ -439,6 +611,7 @@ function toSnapshotConnectionPatch(
     activeConnection: state.activeConnection,
     connectionStatus: "error",
     lastError: state.message,
+    lastFailure: state.lastFailure,
     lastOnlineAt: null,
     connectionEpoch,
   };
@@ -458,9 +631,55 @@ function findConnectionById(host: HostProfile, connectionId: string | null): Hos
   return host.connections.find((connection) => connection.id === connectionId) ?? null;
 }
 
-// isLoopbackDirectConnection reports whether a direct socket addresses this machine. The host list
-// is shared across devices, so such a route is only meaningful to the daemon that wrote it.
+interface HostConnectionDiff {
+  passwordChanged: boolean;
+  priorityChanged: boolean;
+  removedConnectionIds: string[];
+  addedConnectionIds: string[];
+  changedConnectionIds: string[];
+  hasRouteEdit: boolean;
+}
+
+function diffHostConnections(previousHost: HostProfile, host: HostProfile): HostConnectionDiff {
+  const passwordChanged = previousHost.password !== host.password;
+  const priorityChanged =
+    previousHost.preferredConnectionId !== host.preferredConnectionId ||
+    previousHost.connections.length !== host.connections.length ||
+    previousHost.connections.some(
+      (connection, index) => connection.id !== host.connections[index]?.id,
+    );
+  const removedConnectionIds = previousHost.connections
+    .filter((connection) => !host.connections.some((next) => next.id === connection.id))
+    .map((connection) => connection.id);
+  const addedConnectionIds = host.connections
+    .filter((connection) => !previousHost.connections.some((prev) => prev.id === connection.id))
+    .map((connection) => connection.id);
+  const changedConnectionIds = host.connections
+    .filter((connection) => {
+      const previous = findConnectionById(previousHost, connection.id);
+      return previous !== null && !equal(previous, connection);
+    })
+    .map((connection) => connection.id);
+  return {
+    passwordChanged,
+    priorityChanged,
+    removedConnectionIds,
+    addedConnectionIds,
+    changedConnectionIds,
+    hasRouteEdit:
+      passwordChanged ||
+      priorityChanged ||
+      removedConnectionIds.length > 0 ||
+      changedConnectionIds.length > 0,
+  };
+}
+
+// isLoopbackDirectConnection reports whether a direct socket addresses this machine. The host
+// profile is device-local, so such a route only ever names this machine's daemon.
 export function isLoopbackDirectConnection(connection: HostConnection): boolean {
+  if (connection.type === "directSocket" || connection.type === "directPipe") {
+    return true;
+  }
   if (connection.type !== "directTcp") {
     return false;
   }
@@ -473,9 +692,8 @@ export function isLoopbackDirectConnection(connection: HostConnection): boolean 
   );
 }
 
-// connectionUsableOnThisMachine hides another machine's loopback route. Adopting a host record from
-// the chain used to leave a remote host pointing at localhost, so the runtime connected to the daemon
-// on this machine under the remote host's name (or failed outright).
+// connectionUsableOnThisMachine hides a loopback route whose host is not this machine's daemon.
+// Such a profile would otherwise connect to the local daemon under another host's name.
 export function connectionUsableOnThisMachine(input: {
   connection: HostConnection;
   hostServerId: string;
@@ -516,10 +734,33 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
         suppressSendErrors: true,
         connectionId,
         appVersion: resolveAppVersion() ?? undefined,
+        transportKind: connection.type,
         runtimeGeneration,
         trace: nativePerformanceTrace,
         providerSnapshots: "wire",
+        deviceKeyStore: getAppDeviceKeyStore(),
+        ...(host.serverId ? { serverId: host.serverId } : {}),
       } satisfies Omit<DaemonConnectionConfig, "url">;
+      if (connection.type === "routed") {
+        return new DaemonConnection({
+          ...base,
+          url: "ws://routed-host/ws",
+          transportFactory: createRoutedTransportFactory(
+            () => {
+              const origin = getHostRuntimeStore().getDaemonConnection(connection.originServerId);
+              if (!origin?.isConnected) {
+                throw new Error(`Origin host ${connection.originServerId} is unavailable`);
+              }
+              return origin;
+            },
+            host.serverId,
+            connectionId,
+          ),
+        });
+      }
+      if (connection.type === "remoteSsh") {
+        throw new Error("Remote SSH is only available in the desktop app.");
+      }
       if (connection.type === "directTcp") {
         assertDirectTcpConnectionAllowed(connection);
         return new DaemonConnection({
@@ -528,7 +769,23 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
           url: buildDaemonWebSocketUrl(connection.endpoint, {
             useTls: connection.useTls ?? false,
           }),
-          ...(connection.password ? { password: connection.password } : {}),
+          ...(host.password ? { password: host.password } : {}),
+        });
+      }
+      if (connection.type === "directSocket") {
+        return new DaemonConnection({
+          ...base,
+          ...webSocketConfig,
+          url: `ws+unix://${connection.path}:/ws`,
+          ...(host.password ? { password: host.password } : {}),
+        });
+      }
+      if (connection.type === "directPipe") {
+        return new DaemonConnection({
+          ...base,
+          ...webSocketConfig,
+          url: "ws://localhost/ws",
+          ...(host.password ? { password: host.password } : {}),
         });
       }
       return new DaemonConnection({
@@ -538,20 +795,56 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
           endpoint: connection.relayEndpoint,
           useTls: connection.useTls ?? false,
           serverId: host.serverId,
+          ...(connection.routeId ? { routeId: connection.routeId } : {}),
         }),
-        ...(connection.password ? { password: connection.password } : {}),
+        ...(host.password ? { password: host.password } : {}),
         e2ee: {
           enabled: true,
           daemonPublicKeyB64: connection.daemonPublicKeyB64,
         },
       });
     },
-    connectToDaemon: ({ host, connection, timeoutMs }) =>
-      connectToDaemon(connection, {
+    connectToDaemon: async ({ host, connection, timeoutMs, invite }) => {
+      if (connection.type === "routed") {
+        const connectionId = await getOrCreateConnectionId();
+        const routed = new DaemonConnection({
+          url: "ws://routed-host/ws",
+          connectionId,
+          appVersion: resolveAppVersion() ?? undefined,
+          suppressSendErrors: true,
+          reconnect: { enabled: false },
+          trace: nativePerformanceTrace,
+          transportFactory: createRoutedTransportFactory(
+            () => {
+              const origin = getHostRuntimeStore().getDaemonConnection(connection.originServerId);
+              if (!origin?.isConnected) {
+                throw new Error(`Origin host ${connection.originServerId} is unavailable`);
+              }
+              return origin;
+            },
+            host.serverId,
+            connectionId,
+          ),
+        });
+        try {
+          await routed.connect();
+          return { connection: routed, serverId: host.serverId, hostname: null };
+        } catch (error) {
+          await routed.close().catch(() => undefined);
+          throw error;
+        }
+      }
+      if (connection.type === "remoteSsh") {
+        throw new Error("Remote SSH is only available in the desktop app.");
+      }
+      return connectToDaemon(connection, {
         ...(host.serverId ? { serverId: host.serverId } : {}),
+        ...(host.password ? { password: host.password } : {}),
+        ...(invite ? { invite } : {}),
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
         trace: nativePerformanceTrace,
-      }),
+      });
+    },
     getConnectionId: () => getOrCreateConnectionId(),
     confirmKeyChange: (host) =>
       confirmDialog({
@@ -568,13 +861,9 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
       });
       const recordServerInfo = (serverInfo: ReturnType<typeof parseServerInfoStatusPayload>) => {
         if (!serverInfo) return;
-        useSessionStore.getState().updateSessionServerInfo(host.serverId, {
-          serverId: serverInfo.serverId,
-          hostname: serverInfo.hostname,
-          version: serverInfo.version,
-          ...(serverInfo.machineKind !== undefined ? { machineKind: serverInfo.machineKind } : {}),
-          ...(serverInfo.features ? { features: serverInfo.features } : {}),
-        });
+        useSessionStore
+          .getState()
+          .updateSessionServerInfo(host.serverId, daemonServerInfoFromPayload(serverInfo));
       };
       recordServerInfo(connection.getLastServerInfoMessage());
       const unsubStatus = connection.on("status", (message) => {
@@ -589,6 +878,16 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
   };
 }
 
+interface ProbeCycleContext {
+  requestVersion: number;
+  now: number;
+  activeOnline: boolean;
+  probeByConnectionId: Map<string, ConnectionProbeState>;
+  successfulConnections: Map<string, DaemonConnection>;
+  activatedDuringCycle: boolean;
+  activationTail: Promise<void>;
+}
+
 export class HostRuntimeController {
   private host: HostProfile;
   private deps: HostRuntimeControllerDeps;
@@ -598,6 +897,7 @@ export class HostRuntimeController {
   private snapshot: HostRuntimeSnapshot;
   private listeners = new Set<() => void>();
   private activeDaemonConnection: DaemonConnection | null = null;
+  private activeHostConnection: HostConnection | null = null;
   private unsubscribeConnectionStatus: (() => void) | null = null;
   private unsubscribeConnectionHandlers: (() => void) | null = null;
   private probeIntervalHandle: ReturnType<typeof setInterval> | null = null;
@@ -610,6 +910,7 @@ export class HostRuntimeController {
   private probeRequestVersion = 0;
   private fallbackKeyStore = memoryKeyStore();
   private probeCycleInFlight: Promise<void> | null = null;
+  private readonly refusedConnectionIds = new Set<string>();
 
   constructor(input: {
     host: HostProfile;
@@ -630,6 +931,9 @@ export class HostRuntimeController {
       agentDirectoryError: null,
       hasEverLoadedAgentDirectory: false,
       probeByConnectionId: new Map(),
+      helloRejection: null,
+      lastFailure: null,
+      helloRejectionEpisode: 0,
       connectionGeneration: 0,
     };
   }
@@ -653,7 +957,10 @@ export class HostRuntimeController {
   private buildCandidates(): ConnectionCandidate[] {
     return buildConnectionCandidates({
       ...this.host,
-      connections: this.host.connections.filter((connection) => this.connectionUsable(connection)),
+      connections: this.host.connections.filter(
+        (connection) =>
+          this.connectionUsable(connection) && !this.refusedConnectionIds.has(connection.id),
+      ),
     });
   }
 
@@ -703,6 +1010,7 @@ export class HostRuntimeController {
     if (this.activeDaemonConnection) {
       const prev = this.activeDaemonConnection;
       this.activeDaemonConnection = null;
+      this.activeHostConnection = null;
       await prev.close().catch(() => undefined);
     }
     this.applyConnectionEvent({ type: "stopped" });
@@ -712,38 +1020,97 @@ export class HostRuntimeController {
     });
   }
 
+  private applyHostUpdate(host: HostProfile, passwordChanged: boolean): void {
+    this.host = host;
+    if (passwordChanged) {
+      this.refusedConnectionIds.clear();
+      this.connectionLastProbedAt.clear();
+      this.connectionFirstSeenAt.clear();
+      this.updateSnapshot({ helloRejection: null, probeByConnectionId: new Map() });
+    }
+    this.trackConnectionFirstSeen();
+  }
+
+  private pruneEditedConnectionProbeState(diff: HostConnectionDiff): void {
+    const probeByConnectionId = new Map(this.snapshot.probeByConnectionId);
+    let probeStateChanged = false;
+    for (const connectionId of [
+      ...diff.removedConnectionIds,
+      ...diff.addedConnectionIds,
+      ...diff.changedConnectionIds,
+    ]) {
+      if (probeByConnectionId.delete(connectionId)) probeStateChanged = true;
+      this.connectionLastProbedAt.delete(connectionId);
+      this.refusedConnectionIds.delete(connectionId);
+    }
+    for (const connectionId of diff.removedConnectionIds) {
+      this.connectionFirstSeenAt.delete(connectionId);
+    }
+    if (probeStateChanged) {
+      this.updateSnapshot({ probeByConnectionId });
+    }
+  }
+
+  private async resetProbesAfterRouteEdit(): Promise<void> {
+    // Results from the old routes/order must not activate a route after the edit.
+    for (const connection of this.host.connections) {
+      this.connectionLastProbedAt.delete(connection.id);
+    }
+    this.probeRequestVersion += 1;
+    await this.probeCycleInFlight;
+  }
+
+  private async reconcileEditedActiveConnection(
+    activeConnectionId: string | null,
+    previousActiveConnection: HostConnection | null,
+  ): Promise<boolean> {
+    if (!activeConnectionId || !previousActiveConnection) return false;
+    const nextActiveConnection = findConnectionById(this.host, activeConnectionId);
+    if (nextActiveConnection && !equal(previousActiveConnection, nextActiveConnection)) {
+      this.connectionLastProbedAt.delete(activeConnectionId);
+      const remainingProbes = new Map(this.snapshot.probeByConnectionId);
+      if (remainingProbes.delete(activeConnectionId)) {
+        this.updateSnapshot({ probeByConnectionId: remainingProbes });
+      }
+      await this.switchToConnection({ connectionId: activeConnectionId });
+      return false;
+    }
+    if (nextActiveConnection || this.host.connections.length > 0) return false;
+    await this.disposePreviousActiveConnection();
+    this.applyConnectionEvent({ type: "no_connections" });
+    this.updateSnapshot({
+      ...toSnapshotConnectionPatch(this.connectionMachineState, this.connectionEpoch),
+      daemonConnection: null,
+      probeByConnectionId: new Map(),
+    });
+    return true;
+  }
+
+  private async removeLingeringRemovedActiveConnection(): Promise<void> {
+    // A removed active route must not linger after its replacement failed to connect.
+    const currentActiveId = this.snapshot.activeConnectionId;
+    if (!currentActiveId || findConnectionById(this.host, currentActiveId)) return;
+    await this.disposePreviousActiveConnection();
+    this.applyConnectionEvent({ type: "no_connections" });
+    this.updateSnapshot({
+      ...toSnapshotConnectionPatch(this.connectionMachineState, this.connectionEpoch),
+      daemonConnection: null,
+    });
+  }
+
   async updateHost(host: HostProfile): Promise<void> {
     const previousHost = this.host;
-    const priorityChanged =
-      previousHost.preferredConnectionId !== host.preferredConnectionId ||
-      previousHost.connections.length !== host.connections.length ||
-      previousHost.connections.some(
-        (connection, index) => connection.id !== host.connections[index]?.id,
-      );
-    this.host = host;
-    this.trackConnectionFirstSeen();
-    if (priorityChanged) {
-      // Results from the old order must not activate a route after the edit.
-      for (const connection of host.connections) {
-        this.connectionLastProbedAt.delete(connection.id);
-      }
-      this.probeRequestVersion += 1;
-      await this.probeCycleInFlight;
-    }
-
     const activeConnectionId = this.snapshot.activeConnectionId;
     const previousActiveConnection = findConnectionById(previousHost, activeConnectionId);
-    const nextActiveConnection = findConnectionById(this.host, activeConnectionId);
-    if (
-      activeConnectionId &&
-      previousActiveConnection &&
-      nextActiveConnection &&
-      !equal(previousActiveConnection, nextActiveConnection)
-    ) {
-      this.connectionLastProbedAt.delete(activeConnectionId);
-      await this.switchToConnection({ connectionId: activeConnectionId });
+    const diff = diffHostConnections(previousHost, host);
+    this.applyHostUpdate(host, diff.passwordChanged);
+    this.pruneEditedConnectionProbeState(diff);
+    if (diff.hasRouteEdit) await this.resetProbesAfterRouteEdit();
+    if (await this.reconcileEditedActiveConnection(activeConnectionId, previousActiveConnection)) {
+      return;
     }
     await this.runProbeCycleNow();
+    await this.removeLingeringRemovedActiveConnection();
   }
 
   ensureConnected(): void {
@@ -792,7 +1159,11 @@ export class HostRuntimeController {
   }
 
   markStartupError(message: string): void {
-    this.applyConnectionEvent({ type: "connect_failed", message });
+    this.applyConnectionEvent({
+      type: "connect_failed",
+      message,
+      failure: classifyConnectionFailure({ message }),
+    });
     this.updateSnapshot({
       ...toSnapshotConnectionPatch(this.connectionMachineState, this.connectionEpoch),
     });
@@ -854,8 +1225,23 @@ export class HostRuntimeController {
     this.setConnectionProbe(connectionId, { status: "available", latencyMs: rttMs });
   }
 
-  async runProbeCycleNow(): Promise<void> {
-    if (this.probeCycleInFlight) {
+  private resetProbeState(): void {
+    this.probeRequestVersion += 1;
+    this.probeCycleInFlight = null;
+    this.refusedConnectionIds.clear();
+    this.connectionLastProbedAt.clear();
+    this.connectionFirstSeenAt.clear();
+    this.trackConnectionFirstSeen();
+    this.updateSnapshot({
+      helloRejection: null,
+      probeByConnectionId: new Map(),
+    });
+  }
+
+  async runProbeCycleNow(options?: { clearRefusals?: boolean }): Promise<void> {
+    if (options?.clearRefusals) {
+      this.resetProbeState();
+    } else if (this.probeCycleInFlight) {
       return this.probeCycleInFlight;
     }
 
@@ -868,12 +1254,321 @@ export class HostRuntimeController {
     return cycle;
   }
 
+  private publishProbeState(ctx: ProbeCycleContext): void {
+    if (!this.isCurrentProbeRequest(ctx.requestVersion)) return;
+    this.updateSnapshot({ probeByConnectionId: new Map(ctx.probeByConnectionId) });
+  }
+
+  private shouldProbeConnection(
+    ctx: ProbeCycleContext,
+    connectionId: string,
+    isActiveOnline: boolean,
+  ): boolean {
+    const lastProbed = this.connectionLastProbedAt.get(connectionId);
+    if (lastProbed == null) return true;
+    const firstSeen = this.connectionFirstSeenAt.get(connectionId) ?? ctx.now;
+    const interval = probeIntervalForConnection(
+      firstSeen,
+      isActiveOnline,
+      ctx.activeOnline,
+      ctx.now,
+    );
+    return ctx.now - lastProbed >= interval;
+  }
+
+  private setUnavailableProbe(
+    ctx: ProbeCycleContext,
+    connectionId: string,
+    connection: HostConnection,
+    error: unknown,
+    rejection: DaemonHelloRejection | null,
+  ): void {
+    const failure = toErrorMessage(error).trim();
+    const failureInfo = classifyConnectionFailure(error, {
+      connectionType: connection.type,
+      ...(rejection ? { helloRejection: rejection } : {}),
+    });
+    const unavailable: ConnectionProbeState = { status: "unavailable", latencyMs: null };
+    if (failure) {
+      Object.defineProperty(unavailable, "failure", { value: failure, enumerable: false });
+    }
+    Object.defineProperty(unavailable, "failureInfo", {
+      value: failureInfo,
+      enumerable: false,
+    });
+    ctx.probeByConnectionId.set(connectionId, unavailable);
+  }
+
+  private async maybeActivateProbedConnection(
+    ctx: ProbeCycleContext,
+    candidate: ConnectionCandidate,
+    daemonConnection: DaemonConnection,
+  ): Promise<void> {
+    const run = ctx.activationTail.then(async (): Promise<void> => {
+      if (!this.isCurrentProbeRequest(ctx.requestVersion)) return undefined;
+      const snapshot = this.snapshot;
+      const currentConnection = snapshot.daemonConnection;
+      const currentOnline =
+        snapshot.connectionStatus === "online" &&
+        currentConnection?.getConnectionState().status === "connected";
+      if (currentOnline) return undefined;
+      if (currentConnection?.getConnectionState().status === "connecting") return undefined;
+      await this.switchToConnection({
+        connectionId: candidate.connectionId,
+        expectedProbeVersion: ctx.requestVersion,
+        existingConnection: daemonConnection,
+      });
+      if (this.snapshot.daemonConnection === daemonConnection) {
+        ctx.activatedDuringCycle = true;
+      }
+      return undefined;
+    });
+    ctx.activationTail = run.catch(() => undefined);
+    await run;
+  }
+
+  private async probeConnection(
+    ctx: ProbeCycleContext,
+    candidate: ConnectionCandidate,
+  ): Promise<void> {
+    const { connection, connectionId } = candidate;
+    this.connectionLastProbedAt.set(connectionId, performance.now());
+    ctx.probeByConnectionId.set(connectionId, { status: "pending", latencyMs: null });
+    this.publishProbeState(ctx);
+    let connectedConnection: DaemonConnection | null = null;
+    try {
+      const { connection: daemonConnection, serverId } = await this.deps.connectToDaemon({
+        host: this.host,
+        connection,
+      });
+      connectedConnection = daemonConnection;
+      if (serverId !== this.host.serverId) {
+        if (isPlaceholderServerId(this.host.serverId) && this.onReconcileServerId) {
+          this.onReconcileServerId(this.host.serverId, serverId);
+        } else {
+          throw new Error(`Connection resolved to ${serverId}, expected ${this.host.serverId}.`);
+        }
+      }
+      if (!this.isCurrentProbeRequest(ctx.requestVersion)) {
+        await daemonConnection.close().catch(() => undefined);
+        return;
+      }
+      const latencyMs = await daemonConnection.measureLatency({ timeoutMs: 5000 });
+      if (!this.isCurrentProbeRequest(ctx.requestVersion)) {
+        await daemonConnection.close().catch(() => undefined);
+        return;
+      }
+      ctx.probeByConnectionId.set(connectionId, { status: "available", latencyMs });
+      ctx.successfulConnections.set(connectionId, daemonConnection);
+      this.publishProbeState(ctx);
+      if (this.snapshot.helloRejection) {
+        this.updateSnapshot({ helloRejection: null });
+      }
+      await this.maybeActivateProbedConnection(ctx, candidate, daemonConnection);
+    } catch (error) {
+      if (connectedConnection) {
+        await connectedConnection.close().catch(() => undefined);
+      }
+      const rejection =
+        getConnectionHelloRejection(error) ?? connectedConnection?.helloRejection ?? null;
+      if (rejection) {
+        this.refusedConnectionIds.add(connectionId);
+        this.updateSnapshot({ helloRejection: rejection });
+      }
+      if (this.isCurrentProbeRequest(ctx.requestVersion)) {
+        this.setUnavailableProbe(ctx, connectionId, connection, error, rejection);
+        this.publishProbeState(ctx);
+      }
+    }
+  }
+
+  private probeActiveConnection(
+    ctx: ProbeCycleContext,
+    activeConnectionId: string | null,
+    activeConnection: HostConnection | null,
+    activeDaemonConnection: DaemonConnection | null,
+    activeConfigurationCurrent: boolean,
+  ): void {
+    if (!activeConnectionId) return;
+    if (ctx.activeOnline && activeDaemonConnection) {
+      // The live route reports its latency from the heartbeat; never open a second connection
+      // for it while it reconnects, and never ping it again just to rank it.
+      if (!this.shouldProbeConnection(ctx, activeConnectionId, true)) return;
+      this.connectionLastProbedAt.set(activeConnectionId, performance.now());
+      const rttMs = activeDaemonConnection.getLastLivenessRttMs();
+      if (rttMs !== null) {
+        ctx.probeByConnectionId.set(activeConnectionId, {
+          status: "available",
+          latencyMs: rttMs,
+        });
+      } else if (ctx.probeByConnectionId.get(activeConnectionId)?.status !== "available") {
+        ctx.probeByConnectionId.set(activeConnectionId, {
+          status: "pending",
+          latencyMs: null,
+        });
+      }
+      this.publishProbeState(ctx);
+      return;
+    }
+    if (!activeConnection || !activeDaemonConnection || !activeConfigurationCurrent) return;
+    if (!this.connectionUsable(activeConnection)) return;
+    const activeState = activeDaemonConnection.getConnectionState();
+    const activeFaulted =
+      activeState.status === "disconnected" ||
+      activeState.status === "disposed" ||
+      this.snapshot.connectionStatus === "offline" ||
+      this.snapshot.connectionStatus === "error";
+    if (activeFaulted) {
+      ctx.probeByConnectionId.set(activeConnectionId, {
+        status: "unavailable",
+        latencyMs: null,
+      });
+      this.publishProbeState(ctx);
+      return;
+    }
+    if (ctx.probeByConnectionId.has(activeConnectionId)) return;
+    ctx.probeByConnectionId.set(activeConnectionId, { status: "pending", latencyMs: null });
+    this.publishProbeState(ctx);
+  }
+
+  private connectionForProbeResult(
+    ctx: ProbeCycleContext,
+    connectionId: string,
+  ): DaemonConnection | null {
+    const currentSnapshot = this.snapshot;
+    const probedConnection = ctx.successfulConnections.get(connectionId);
+    if (probedConnection && probedConnection !== currentSnapshot.daemonConnection) {
+      return probedConnection;
+    }
+    if (connectionId === currentSnapshot.activeConnectionId && currentSnapshot.daemonConnection) {
+      return currentSnapshot.daemonConnection;
+    }
+    return probedConnection ?? null;
+  }
+
+  private activeConnectionHealthyAfterProbe(liveActiveId: string | null): boolean {
+    const snapshot = this.snapshot;
+    const liveActiveConnection = findConnectionById(this.host, liveActiveId);
+    const liveActiveDaemon = snapshot.daemonConnection;
+    const liveActiveCandidate = this.buildCandidates().some(
+      (candidate) => candidate.connectionId === liveActiveId,
+    );
+    const liveActiveConfigurationCurrent = Boolean(
+      liveActiveConnection &&
+      this.activeHostConnection &&
+      equal(liveActiveConnection, this.activeHostConnection),
+    );
+    return Boolean(
+      liveActiveId &&
+      liveActiveConnection &&
+      liveActiveCandidate &&
+      liveActiveConfigurationCurrent &&
+      liveActiveDaemon &&
+      snapshot.connectionStatus === "online" &&
+      liveActiveDaemon.getConnectionState().status === "connected",
+    );
+  }
+
+  private async replaceUnhealthyActiveFromProbe(
+    ctx: ProbeCycleContext,
+    bestConnectionId: string | null,
+  ): Promise<void> {
+    const snapshot = this.snapshot;
+    const liveActiveId = snapshot.activeConnectionId;
+    const liveActiveConnection = findConnectionById(this.host, liveActiveId);
+    const liveActiveDaemon = snapshot.daemonConnection;
+    const liveActiveConfigurationCurrent = Boolean(
+      liveActiveConnection &&
+      this.activeHostConnection &&
+      equal(liveActiveConnection, this.activeHostConnection),
+    );
+    const liveActiveConnecting = Boolean(
+      liveActiveId &&
+      liveActiveConnection &&
+      liveActiveDaemon &&
+      snapshot.connectionStatus === "connecting" &&
+      liveActiveDaemon.getConnectionState().status !== "disconnected",
+    );
+    if (liveActiveConnecting || !bestConnectionId) return;
+    const needsReplacement = bestConnectionId !== liveActiveId || !liveActiveConfigurationCurrent;
+    if (!needsReplacement) return;
+    const target = this.connectionForProbeResult(ctx, bestConnectionId);
+    if (!target || target === liveActiveDaemon) return;
+    await this.switchToConnection({
+      connectionId: bestConnectionId,
+      expectedProbeVersion: ctx.requestVersion,
+      existingConnection: target,
+    });
+  }
+
+  private async upgradeHealthyActiveFromProbe(
+    ctx: ProbeCycleContext,
+    bestConnectionId: string | null,
+    liveActiveId: string | null,
+  ): Promise<void> {
+    if (!liveActiveId || !bestConnectionId || bestConnectionId === liveActiveId) return;
+    const activeProbe = ctx.probeByConnectionId.get(liveActiveId);
+    const bestProbe = ctx.probeByConnectionId.get(bestConnectionId);
+    const activeHostConnection = findConnectionById(this.host, liveActiveId);
+    const bestHostConnection = findConnectionById(this.host, bestConnectionId);
+    const target = this.connectionForProbeResult(ctx, bestConnectionId);
+    if (
+      activeProbe?.status !== "available" ||
+      bestProbe?.status !== "available" ||
+      !activeHostConnection ||
+      !bestHostConnection ||
+      !target
+    ) {
+      return;
+    }
+    const shouldSwitch =
+      ctx.activatedDuringCycle ||
+      shouldSwitchConnection({
+        activeConnection: activeHostConnection,
+        activeLatencyMs: activeProbe.latencyMs,
+        candidateConnection: bestHostConnection,
+        candidateLatencyMs: bestProbe.latencyMs,
+      });
+    if (!shouldSwitch) return;
+    await this.switchToConnection({
+      connectionId: bestConnectionId,
+      expectedProbeVersion: ctx.requestVersion,
+      existingConnection: target,
+    });
+  }
+
+  private async reconcileProbeResults(ctx: ProbeCycleContext): Promise<void> {
+    try {
+      if (!this.isCurrentProbeRequest(ctx.requestVersion)) return;
+      const liveCandidates = this.buildCandidates();
+      const bestConnectionId = selectBestConnection({
+        candidates: liveCandidates,
+        probeByConnectionId: ctx.probeByConnectionId,
+        preferredConnectionId: this.host.preferredConnectionId,
+      });
+      const liveActiveId = this.snapshot.activeConnectionId;
+      if (!this.activeConnectionHealthyAfterProbe(liveActiveId)) {
+        await this.replaceUnhealthyActiveFromProbe(ctx, bestConnectionId);
+      } else {
+        await this.upgradeHealthyActiveFromProbe(ctx, bestConnectionId, liveActiveId);
+      }
+    } finally {
+      for (const daemonConnection of ctx.successfulConnections.values()) {
+        if (
+          daemonConnection === this.activeDaemonConnection ||
+          daemonConnection === this.snapshot.daemonConnection
+        ) {
+          continue;
+        }
+        await daemonConnection.close().catch(() => undefined);
+      }
+    }
+  }
+
   private async runProbeCycle(): Promise<void> {
     const requestVersion = ++this.probeRequestVersion;
     if (this.host.connections.length === 0) {
-      if (!this.isCurrentProbeRequest(requestVersion)) {
-        return;
-      }
+      if (!this.isCurrentProbeRequest(requestVersion)) return;
       this.applyConnectionEvent({ type: "no_connections" });
       this.updateSnapshot({
         ...toSnapshotConnectionPatch(this.connectionMachineState, this.connectionEpoch),
@@ -885,189 +1580,67 @@ export class HostRuntimeController {
     const now = performance.now();
     const candidates = this.buildCandidates();
     const activeConnectionId = this.snapshot.activeConnectionId;
+    const activeConnection = findConnectionById(this.host, activeConnectionId);
     const activeDaemonConnection = this.snapshot.daemonConnection;
     const activeIndex = candidates.findIndex(
       (candidate) => candidate.connectionId === activeConnectionId,
     );
+    const activeConfigurationCurrent = Boolean(
+      activeConnection &&
+      this.activeHostConnection &&
+      equal(activeConnection, this.activeHostConnection),
+    );
     const activeOnline =
       activeIndex >= 0 &&
+      activeConfigurationCurrent &&
       this.snapshot.connectionStatus === "online" &&
       activeDaemonConnection?.getConnectionState().status === "connected";
-    const probeByConnectionId = new Map(this.snapshot.probeByConnectionId);
+    const ctx: ProbeCycleContext = {
+      requestVersion,
+      now,
+      activeOnline,
+      probeByConnectionId: new Map(this.snapshot.probeByConnectionId),
+      successfulConnections: new Map(),
+      activatedDuringCycle: false,
+      activationTail: Promise.resolve(),
+    };
 
-    function publishProbeState(runtime: HostRuntimeController): void {
-      if (!runtime.isCurrentProbeRequest(requestVersion)) {
-        return;
-      }
-      runtime.updateSnapshot({ probeByConnectionId: new Map(probeByConnectionId) });
-    }
+    this.probeActiveConnection(
+      ctx,
+      activeConnectionId,
+      activeConnection,
+      activeDaemonConnection,
+      activeConfigurationCurrent,
+    );
 
-    function markLowerPriorityStandby(connectionId: string): void {
-      const index = candidates.findIndex((candidate) => candidate.connectionId === connectionId);
-      for (const candidate of candidates.slice(index + 1)) {
-        probeByConnectionId.set(candidate.connectionId, { status: "standby", latencyMs: null });
-      }
-    }
-
-    function shouldProbe(
-      runtime: HostRuntimeController,
-      connectionId: string,
-      isActiveOnline: boolean,
-    ): boolean {
-      const lastProbed = runtime.connectionLastProbedAt.get(connectionId);
-      if (lastProbed == null) return true;
-      const firstSeen = runtime.connectionFirstSeenAt.get(connectionId) ?? now;
-      const interval = probeIntervalForConnection(firstSeen, isActiveOnline, activeOnline, now);
-      return now - lastProbed >= interval;
-    }
-
-    async function probeConnection(
-      runtime: HostRuntimeController,
-      candidate: ConnectionCandidate,
-    ): Promise<DaemonConnection | null> {
-      const { connection, connectionId } = candidate;
-      runtime.connectionLastProbedAt.set(connectionId, performance.now());
-      probeByConnectionId.set(connectionId, { status: "pending", latencyMs: null });
-      publishProbeState(runtime);
-      let connectedConnection: DaemonConnection | null = null;
-      try {
-        const { connection: daemonConnection, serverId } = await runtime.deps.connectToDaemon({
-          host: runtime.host,
-          connection,
-        });
-        connectedConnection = daemonConnection;
-        if (serverId !== runtime.host.serverId) {
-          if (isPlaceholderServerId(runtime.host.serverId) && runtime.onReconcileServerId) {
-            runtime.onReconcileServerId(runtime.host.serverId, serverId);
-          } else {
-            throw new Error(
-              `Connection resolved to ${serverId}, expected ${runtime.host.serverId}.`,
-            );
-          }
-        }
-        if (!runtime.isCurrentProbeRequest(requestVersion)) {
-          await daemonConnection.close().catch(() => undefined);
-          return null;
-        }
-        const latencyMs = await daemonConnection.measureLatency({ timeoutMs: 5000 });
-        if (!runtime.isCurrentProbeRequest(requestVersion)) {
-          await daemonConnection.close().catch(() => undefined);
-          return null;
-        }
-        probeByConnectionId.set(connectionId, { status: "available", latencyMs });
-        publishProbeState(runtime);
-        return daemonConnection;
-      } catch {
-        if (connectedConnection) {
-          await connectedConnection.close().catch(() => undefined);
-        }
-        if (runtime.isCurrentProbeRequest(requestVersion)) {
-          probeByConnectionId.set(connectionId, { status: "unavailable", latencyMs: null });
-          publishProbeState(runtime);
-        }
-        return null;
-      }
-    }
-
-    async function activateProbedConnection(
-      runtime: HostRuntimeController,
-      candidate: ConnectionCandidate,
-      daemonConnection: DaemonConnection,
-    ): Promise<boolean> {
-      await runtime.switchToConnection({
-        connectionId: candidate.connectionId,
-        expectedProbeVersion: requestVersion,
-        existingConnection: daemonConnection,
-      });
-      if (runtime.snapshot.daemonConnection !== daemonConnection) {
-        await daemonConnection.close().catch(() => undefined);
-        return false;
-      }
-      markLowerPriorityStandby(candidate.connectionId);
-      publishProbeState(runtime);
-      return true;
-    }
-
-    async function runActiveOnlineCycle(
-      runtime: HostRuntimeController,
-      onlineConnectionId: string,
-      onlineDaemonConnection: DaemonConnection,
-      onlineIndex: number,
-    ): Promise<void> {
-      markLowerPriorityStandby(onlineConnectionId);
-      publishProbeState(runtime);
-
-      for (const candidate of candidates.slice(0, onlineIndex)) {
-        if (!shouldProbe(runtime, candidate.connectionId, false)) continue;
-        const daemonConnection = await probeConnection(runtime, candidate);
-        if (!daemonConnection) {
-          if (!runtime.isCurrentProbeRequest(requestVersion)) return;
-          continue;
-        }
-        await activateProbedConnection(runtime, candidate, daemonConnection);
-        return;
-      }
-
-      if (shouldProbe(runtime, onlineConnectionId, true)) {
-        runtime.connectionLastProbedAt.set(onlineConnectionId, performance.now());
-        const rttMs = onlineDaemonConnection.getLastLivenessRttMs();
-        if (rttMs !== null) {
-          probeByConnectionId.set(onlineConnectionId, {
-            status: "available",
-            latencyMs: rttMs,
-          });
-        } else if (probeByConnectionId.get(onlineConnectionId)?.status !== "available") {
-          probeByConnectionId.set(onlineConnectionId, { status: "pending", latencyMs: null });
-        }
-        publishProbeState(runtime);
-      }
-    }
-
-    async function runFailoverCycle(
-      runtime: HostRuntimeController,
-      failedConnectionId: string | null,
-    ): Promise<void> {
+    const tasks: Promise<void>[] = [];
+    for (const candidate of candidates) {
       if (
-        failedConnectionId &&
-        activeIndex >= 0 &&
-        runtime.snapshot.connectionStatus === "connecting"
+        candidate.connectionId === activeConnectionId &&
+        activeDaemonConnection &&
+        activeConfigurationCurrent
       ) {
-        return;
+        continue;
       }
-
-      const activeFailed =
-        failedConnectionId !== null &&
-        (activeIndex < 0 ||
-          runtime.snapshot.connectionStatus === "offline" ||
-          runtime.snapshot.connectionStatus === "error");
-      if (activeFailed && failedConnectionId) {
-        probeByConnectionId.set(failedConnectionId, { status: "unavailable", latencyMs: null });
-        publishProbeState(runtime);
+      if (!this.shouldProbeConnection(ctx, candidate.connectionId, false)) {
+        continue;
       }
-
-      for (const candidate of candidates) {
-        if (candidate.connectionId === failedConnectionId && activeFailed) continue;
-        if (!shouldProbe(runtime, candidate.connectionId, false)) continue;
-        const daemonConnection = await probeConnection(runtime, candidate);
-        if (!daemonConnection) {
-          if (!runtime.isCurrentProbeRequest(requestVersion)) return;
-          continue;
-        }
-        await activateProbedConnection(runtime, candidate, daemonConnection);
-        return;
-      }
+      tasks.push(this.probeConnection(ctx, candidate));
     }
-
-    if (activeOnline && activeConnectionId && activeDaemonConnection) {
-      await runActiveOnlineCycle(this, activeConnectionId, activeDaemonConnection, activeIndex);
-      return;
-    }
-
-    await runFailoverCycle(this, activeConnectionId);
+    await Promise.all(tasks);
+    await this.reconcileProbeResults(ctx);
   }
 
   private updateSnapshot(patch: HostRuntimeSnapshotPatch): void {
     const preservedPatch: HostRuntimeSnapshotPatch = { ...patch };
+    if (
+      "helloRejection" in patch &&
+      patch.helloRejection !== null &&
+      patch.helloRejection !== undefined &&
+      !equal(this.snapshot.helloRejection, patch.helloRejection)
+    ) {
+      preservedPatch.helloRejectionEpisode = (this.snapshot.helloRejectionEpisode ?? 0) + 1;
+    }
     let hasChanged = this.host.serverId !== this.snapshot.serverId;
     for (const key of Object.keys(patch) as (keyof HostRuntimeSnapshotPatch)[]) {
       const incomingValue = patch[key];
@@ -1195,6 +1768,7 @@ export class HostRuntimeController {
     if (this.activeDaemonConnection) {
       const previousConnection = this.activeDaemonConnection;
       this.activeDaemonConnection = null;
+      this.activeHostConnection = null;
       await previousConnection.close().catch(() => undefined);
     }
   }
@@ -1214,68 +1788,14 @@ export class HostRuntimeController {
     return { agentDirectoryStatus: "idle", agentDirectoryError: null };
   }
 
-  private async switchToConnection(input: {
-    connectionId: string;
-    expectedProbeVersion?: number;
-    existingConnection?: DaemonConnection;
+  private async attachActiveConnection(input: {
+    daemonConnection: DaemonConnection;
+    connection: HostConnection;
+    nextGeneration: number;
   }): Promise<void> {
-    const { connectionId, expectedProbeVersion, existingConnection } = input;
-    if (!this.canProceedForProbe(expectedProbeVersion)) {
-      await this.abortSwitchWithConnection(existingConnection);
-      return;
-    }
-    const connection = findConnectionById(this.host, connectionId);
-    if (!connection) {
-      await this.abortSwitchWithConnection(existingConnection);
-      return;
-    }
-    const requestVersion = ++this.switchRequestVersion;
-
-    const nextConnectionId = await this.resolveConnectionIdForSwitch({
-      existingConnection,
-      requestVersion,
-    });
-    if (nextConnectionId === null) return;
-
-    if (!this.isSwitchStillValid(requestVersion, expectedProbeVersion)) {
-      await this.abortSwitchWithConnection(existingConnection);
-      return;
-    }
-
-    await this.disposePreviousActiveConnection();
-
-    if (!this.isSwitchStillValid(requestVersion, expectedProbeVersion)) {
-      await this.abortSwitchWithConnection(existingConnection);
-      return;
-    }
-
-    const nextGeneration = this.snapshot.connectionGeneration + 1;
-    if (
-      !(await guardHostKey(
-        this.deps.keyStore ?? this.fallbackKeyStore,
-        this.host,
-        this.deps.confirmKeyChange ?? (async () => false),
-      ))
-    ) {
-      await this.abortSwitchWithConnection(existingConnection);
-      return;
-    }
-    const daemonConnection =
-      existingConnection ??
-      this.deps.createConnection({
-        host: this.host,
-        connection,
-        connectionId: nextConnectionId,
-        runtimeGeneration: nextGeneration,
-      });
-    daemonConnection.setReconnectEnabled(true);
-
-    if (!this.isSwitchStillValid(requestVersion, expectedProbeVersion)) {
-      await daemonConnection.close().catch(() => undefined);
-      return;
-    }
-
+    const { daemonConnection, connection, nextGeneration } = input;
     this.activeDaemonConnection = daemonConnection;
+    this.activeHostConnection = connection;
     this.unsubscribeConnectionHandlers =
       this.deps.mountConnectionHandlers?.({
         connection: daemonConnection,
@@ -1299,44 +1819,276 @@ export class HostRuntimeController {
     }
 
     this.unsubscribeConnectionStatus = daemonConnection.subscribeConnectionStatus((state) => {
-      if (
-        !this.isCurrentSwitchRequest(requestVersion) ||
-        this.activeDaemonConnection !== daemonConnection
-      ) {
+      if (this.activeDaemonConnection !== daemonConnection) {
         return;
+      }
+      if (state.status === "disconnected") {
+        // Let the next failover cycle retry fallback routes immediately instead of waiting
+        // for the probe backoff that was earned while this route was healthy.
+        for (const candidate of this.host.connections) {
+          if (candidate.id !== connection.id) {
+            this.connectionLastProbedAt.delete(candidate.id);
+          }
+        }
+      }
+      const rejection = daemonConnection.helloRejection;
+      if (rejection) {
+        this.refusedConnectionIds.add(connection.id);
+      }
+      const connectionFailure = daemonConnection.lastFailure ?? null;
+      let failure: ConnectionFailure | null = null;
+      const hasFailureSignal = Boolean(
+        daemonConnection.lastError || connectionFailure || rejection,
+      );
+      if (state.status !== "connected" && hasFailureSignal) {
+        const failureInput: Record<string, unknown> = {
+          message: daemonConnection.lastError ?? connectionFailure?.message ?? "",
+        };
+        if (connectionFailure) Object.assign(failureInput, connectionFailure);
+        if (rejection) failureInput.helloRejection = rejection;
+        failure = classifyConnectionFailure(failureInput, { connectionType: connection.type });
       }
       this.applyConnectionEvent({
         type: "connection_state",
         state,
         lastError: daemonConnection.lastError,
+        failure,
       });
       const patch: HostRuntimeSnapshotPatch = {
         ...toSnapshotConnectionPatch(this.connectionMachineState, this.connectionEpoch),
         ...this.buildAgentDirectoryStatusPatch(),
       };
+      if (rejection) {
+        patch.helloRejection = rejection;
+      } else if (state.status === "connected") {
+        patch.helloRejection = null;
+      }
       this.updateSnapshot(patch);
     });
+  }
 
+  private detachActiveConnectionListeners(): void {
+    if (this.unsubscribeConnectionStatus) {
+      this.unsubscribeConnectionStatus();
+      this.unsubscribeConnectionStatus = null;
+    }
+    if (this.unsubscribeConnectionHandlers) {
+      this.unsubscribeConnectionHandlers();
+      this.unsubscribeConnectionHandlers = null;
+    }
+  }
+
+  private async completeExistingSwitch(input: {
+    daemonConnection: DaemonConnection;
+    connection: HostConnection;
+    nextGeneration: number;
+  }): Promise<void> {
+    const { daemonConnection, connection, nextGeneration } = input;
+    const previousConnection = this.activeDaemonConnection;
+    this.detachActiveConnectionListeners();
+    await this.attachActiveConnection({ daemonConnection, connection, nextGeneration });
+    if (previousConnection && previousConnection !== daemonConnection) {
+      await previousConnection.close().catch(() => undefined);
+    }
+  }
+
+  private async completeMakeBeforeBreakSwitch(input: {
+    daemonConnection: DaemonConnection;
+    connection: HostConnection;
+    nextGeneration: number;
+    requestVersion: number;
+    expectedProbeVersion?: number;
+    workingActiveConnection: DaemonConnection;
+  }): Promise<void> {
+    const {
+      daemonConnection,
+      connection,
+      nextGeneration,
+      requestVersion,
+      expectedProbeVersion,
+      workingActiveConnection,
+    } = input;
     try {
-      if (!existingConnection) {
-        await daemonConnection.connect();
-      }
+      await daemonConnection.connect();
+    } catch {
+      await daemonConnection.close().catch(() => undefined);
+      return;
+    }
+    if (
+      !this.isSwitchStillValid(requestVersion, expectedProbeVersion) ||
+      daemonConnection.getConnectionState().status !== "connected"
+    ) {
+      await daemonConnection.close().catch(() => undefined);
+      return;
+    }
+    this.detachActiveConnectionListeners();
+    await this.attachActiveConnection({ daemonConnection, connection, nextGeneration });
+    this.activeDaemonConnection = daemonConnection;
+    if (workingActiveConnection !== daemonConnection) {
+      await workingActiveConnection.close().catch(() => undefined);
+    }
+  }
+
+  private async completeFreshSwitch(input: {
+    daemonConnection: DaemonConnection;
+    connection: HostConnection;
+    nextGeneration: number;
+    connectionId: string;
+    requestVersion: number;
+    expectedProbeVersion?: number;
+  }): Promise<void> {
+    const {
+      daemonConnection,
+      connection,
+      nextGeneration,
+      connectionId,
+      requestVersion,
+      expectedProbeVersion,
+    } = input;
+    await this.disposePreviousActiveConnection();
+    if (!this.isSwitchStillValid(requestVersion, expectedProbeVersion)) {
+      await daemonConnection.close().catch(() => undefined);
+      return;
+    }
+    await this.attachActiveConnection({ daemonConnection, connection, nextGeneration });
+    try {
+      await daemonConnection.connect();
     } catch (error) {
-      if (
-        !this.isCurrentSwitchRequest(requestVersion) ||
-        this.activeDaemonConnection !== daemonConnection
-      ) {
-        return;
-      }
-      const message = toErrorMessage(error);
-      this.applyConnectionEvent({
-        type: "connect_failed",
-        message,
-      });
-      this.updateSnapshot({
-        ...toSnapshotConnectionPatch(this.connectionMachineState, this.connectionEpoch),
+      this.handleSwitchConnectFailure({
+        daemonConnection,
+        connectionId,
+        requestVersion,
+        error,
       });
     }
+  }
+
+  private async switchToConnection(input: {
+    connectionId: string;
+    expectedProbeVersion?: number;
+    existingConnection?: DaemonConnection;
+  }): Promise<void> {
+    const { connectionId, expectedProbeVersion, existingConnection } = input;
+    if (!this.canProceedForProbe(expectedProbeVersion)) {
+      await this.abortSwitchWithConnection(existingConnection);
+      return;
+    }
+    const connection = findConnectionById(this.host, connectionId);
+    if (!connection) {
+      await this.abortSwitchWithConnection(existingConnection);
+      return;
+    }
+    const requestVersion = ++this.switchRequestVersion;
+    const workingActiveConnection =
+      this.snapshot.connectionStatus === "online" &&
+      this.activeDaemonConnection?.getConnectionState().status === "connected"
+        ? this.activeDaemonConnection
+        : null;
+
+    const nextConnectionId = await this.resolveConnectionIdForSwitch({
+      existingConnection,
+      requestVersion,
+    });
+    if (nextConnectionId === null) return;
+
+    if (!this.isSwitchStillValid(requestVersion, expectedProbeVersion)) {
+      await this.abortSwitchWithConnection(existingConnection);
+      return;
+    }
+
+    const nextGeneration = this.snapshot.connectionGeneration + 1;
+    if (
+      !(await guardHostKey(
+        this.deps.keyStore ?? this.fallbackKeyStore,
+        this.host,
+        this.deps.confirmKeyChange ?? (async () => false),
+      ))
+    ) {
+      await this.abortSwitchWithConnection(existingConnection);
+      return;
+    }
+    if (!this.isSwitchStillValid(requestVersion, expectedProbeVersion)) {
+      await this.abortSwitchWithConnection(existingConnection);
+      return;
+    }
+
+    const daemonConnection =
+      existingConnection ??
+      this.deps.createConnection({
+        host: this.host,
+        connection,
+        connectionId: nextConnectionId,
+        runtimeGeneration: nextGeneration,
+      });
+    daemonConnection.setReconnectEnabled(true);
+
+    if (!this.isSwitchStillValid(requestVersion, expectedProbeVersion)) {
+      await daemonConnection.close().catch(() => undefined);
+      return;
+    }
+
+    // An already-probed replacement is connected before the switch; swap it in before closing the
+    // route it replaces so there is never a snapshot where no route is active.
+    if (existingConnection) {
+      await this.completeExistingSwitch({ daemonConnection, connection, nextGeneration });
+      return;
+    }
+
+    // Make before break: when a live route is online, a freshly created replacement connects
+    // while the old route keeps serving. Only swap after the replacement is connected.
+    if (workingActiveConnection) {
+      await this.completeMakeBeforeBreakSwitch({
+        daemonConnection,
+        connection,
+        nextGeneration,
+        requestVersion,
+        expectedProbeVersion,
+        workingActiveConnection,
+      });
+      return;
+    }
+
+    await this.completeFreshSwitch({
+      daemonConnection,
+      connection,
+      nextGeneration,
+      connectionId,
+      requestVersion,
+      expectedProbeVersion,
+    });
+  }
+
+  private handleSwitchConnectFailure(input: {
+    daemonConnection: DaemonConnection;
+    connectionId: string;
+    requestVersion: number;
+    error: unknown;
+  }): void {
+    const { daemonConnection, connectionId, requestVersion, error } = input;
+    if (
+      !this.isCurrentSwitchRequest(requestVersion) ||
+      this.activeDaemonConnection !== daemonConnection
+    ) {
+      return;
+    }
+    const rejection = getConnectionHelloRejection(error) ?? daemonConnection.helloRejection ?? null;
+    if (rejection) {
+      this.refusedConnectionIds.add(connectionId);
+    }
+    const hostConnection = findConnectionById(this.host, connectionId);
+    const failure = classifyConnectionFailure(error, {
+      connectionType: hostConnection?.type ?? null,
+      ...(rejection ? { helloRejection: rejection } : {}),
+    });
+    this.applyConnectionEvent({
+      type: "connect_failed",
+      message: toErrorMessage(error),
+      failure,
+    });
+    this.updateSnapshot({
+      ...toSnapshotConnectionPatch(this.connectionMachineState, this.connectionEpoch),
+      ...(rejection ? { helloRejection: rejection } : {}),
+    });
   }
 
   adoptReconciledServerId(newServerId: string): void {
@@ -1359,9 +2111,6 @@ export class HostRuntimeController {
 }
 
 const REGISTRY_STORAGE_KEY = "@byspace:daemon-registry";
-const HOST_LAST_SEEN_STORAGE_KEY = "@byspace:daemon-last-seen";
-// One write a minute per host is enough for a label a person reads.
-const HOST_LAST_SEEN_WRITE_INTERVAL_MS = 60_000;
 const LOCALHOST_FALLBACK_ENDPOINT = "localhost:6777";
 const DEFAULT_LOCALHOST_BOOTSTRAP_TIMEOUT_MS = 2500;
 const E2E_STORAGE_KEY = "@byspace:e2e";
@@ -1371,14 +2120,14 @@ export interface InitialDaemonConnectionHint {
   listen: string;
   useTls?: boolean;
   label?: string;
-  password?: string;
+  serverId?: string;
 }
 
 const InitialDaemonConnectionHintSchema: z.ZodType<InitialDaemonConnectionHint> = z.object({
   listen: z.string().trim().min(1),
   useTls: z.boolean().optional().default(false),
   label: z.string().trim().min(1).optional(),
-  password: z.string().trim().min(1).optional(),
+  serverId: z.string().trim().min(1).optional(),
 });
 
 export function readInitialDaemonConnectionHint(input?: {
@@ -1423,31 +2172,90 @@ interface AgentDirectoryRefreshInput {
   page?: FetchAgentsOptions["page"];
 }
 
+function legacyConnectionPasswordPresent(entry: unknown): boolean {
+  if (typeof entry !== "object" || entry === null) return false;
+  const connections = (entry as Record<string, unknown>).connections;
+  if (!Array.isArray(connections)) return false;
+  return connections.some(
+    (connection) =>
+      typeof connection === "object" &&
+      connection !== null &&
+      "password" in (connection as Record<string, unknown>),
+  );
+}
+
+function parseStoredHostEntry(entry: unknown): {
+  profile: HostProfile | null;
+  legacyName: string | null;
+} {
+  const direct = normalizeStoredHostProfile(entry);
+  if (direct) return { profile: direct, legacyName: null };
+  let salvaged: unknown = null;
+  try {
+    const clone = JSON.parse(JSON.stringify(entry)) as Record<string, unknown>;
+    if (clone && Array.isArray(clone.connections)) {
+      for (const connection of clone.connections as Record<string, unknown>[]) {
+        if (connection && typeof connection === "object") {
+          delete connection.password;
+        }
+      }
+      salvaged = clone;
+    }
+  } catch {
+    salvaged = null;
+  }
+  const recovered = salvaged ? normalizeStoredHostProfile(salvaged) : null;
+  if (recovered) {
+    return { profile: recovered, legacyName: recovered.label || recovered.serverId };
+  }
+  if (legacyConnectionPasswordPresent(entry)) {
+    const raw = entry as Record<string, unknown>;
+    return {
+      profile: null,
+      legacyName: typeof raw.label === "string" && raw.label.trim() ? raw.label.trim() : "Host",
+    };
+  }
+  return { profile: null, legacyName: null };
+}
+
+function parseStoredHostRegistry(entries: unknown[]): {
+  profiles: HostProfile[];
+  legacyNames: string[];
+  unreadable: unknown[];
+} {
+  const profiles: HostProfile[] = [];
+  const legacyNames: string[] = [];
+  const unreadable: unknown[] = [];
+  for (const entry of entries) {
+    const result = parseStoredHostEntry(entry);
+    if (result.profile) {
+      profiles.push(result.profile);
+      if (result.legacyName) legacyNames.push(result.legacyName);
+    } else if (result.legacyName) {
+      legacyNames.push(result.legacyName);
+    } else {
+      unreadable.push(entry);
+    }
+  }
+  return { profiles, legacyNames, unreadable };
+}
+
 export class HostRuntimeStore {
   private controllers = new Map<string, HostRuntimeController>();
   private serverListeners = new Map<string, Set<() => void>>();
   private globalListeners = new Set<() => void>();
   private hostListListeners = new Set<() => void>();
+  private hostUpdatePromises = new Map<string, Promise<void>>();
   private version = 0;
   private hostListVersion = 0;
   private hostRegistryLoaded = false;
   private hosts: HostProfile[] = [];
-  // The whole replica as records, kept so the browser can carry it to the next daemon it reaches.
-  // The browser is the only thing that talks to every daemon, so it is the chain's transport.
-  private carriedRecords: HostSyncRecord[] = [];
-  // Replica exchanges run one at a time. Two daemons coming online at once would otherwise answer
-  // out of order and the slower, staler reply would overwrite the merged list.
-  private replicaSyncTail: Promise<void> = Promise.resolve();
-  // Set when the end-to-end browser suite marked this profile (@byspace:e2e). A daemon replica
-  // outlives a browser context, so syncing would leak hosts from one spec into the next; the suite
-  // manages its own host list. Read once at boot, before any controller exists.
+  // Set when the end-to-end browser suite marked this profile (@byspace:e2e). The suite manages
+  // its own host list; read once at boot, before any controller exists.
   private e2eMode = false;
-  // The daemon on this machine, learned from the bootstrap connection. The host list is shared across
-  // devices, so a loopback connection in it may describe another machine's daemon.
+  // The daemon on this machine, learned from the bootstrap connection. A host profile may carry a
+  // loopback connection, but only this server id may use it.
   private localDaemonServerId: string | null = null;
-  // When each host was last seen online, kept on this frontend. The chain has no daemon-to-daemon
-  // channel, so "last seen" is an app-side observation rather than a synced record.
-  private lastSeenByServer = new Map<string, number>();
   private hostAppearanceMutationTail: Promise<void> = Promise.resolve();
   private hostRegistryStatus: HostRegistryStatus = "loading";
   private deps: HostRuntimeControllerDeps;
@@ -1523,7 +2331,7 @@ export class HostRuntimeStore {
   // registry would replace every stored host instead of merging with it.
   private ensureHostRegistryLoaded(): Promise<void> {
     if (!this.hostRegistryLoadPromise) {
-      this.hostRegistryLoadPromise = this.loadFromStorage().then(() => this.loadLastSeen());
+      this.hostRegistryLoadPromise = this.loadFromStorage();
       // loadFromStorage() never rejects on its own (catch-all body + guarded
       // finally); this only guards against a throwing host-list listener during
       // the finally-block emit, so one bad listener can't brick every mutation.
@@ -1564,25 +2372,34 @@ export class HostRuntimeStore {
     let shouldPersistHosts = false;
     let profiles: HostProfile[] = [];
     try {
-      const stored = await readValidatedJson(
-        this.storage,
-        REGISTRY_STORAGE_KEY,
-        StoredHostRegistrySchema,
-      );
-      if (stored) {
-        const normalizedProfiles: HostProfile[] = [];
-        for (const entry of stored) {
-          const profile = normalizeStoredHostProfile(entry);
-          if (!profile) {
-            await this.storage.removeItem(REGISTRY_STORAGE_KEY);
-            normalizedProfiles.length = 0;
-            break;
-          }
-          normalizedProfiles.push(profile);
+      const rawRegistry = await this.storage.getItem(REGISTRY_STORAGE_KEY);
+      if (rawRegistry !== null) {
+        let decoded: unknown;
+        try {
+          decoded = JSON.parse(rawRegistry);
+        } catch {
+          decoded = null;
         }
-        profiles = normalizedProfiles.filter((entry) => !isPlaceholderServerId(entry.serverId));
-        if (profiles.length !== normalizedProfiles.length) {
-          shouldPersistHosts = true;
+        if (!Array.isArray(decoded)) {
+          await this.storage.removeItem(REGISTRY_STORAGE_KEY);
+        } else {
+          const parsedRegistry = parseStoredHostRegistry(decoded);
+          const salvagedLegacyNames = parsedRegistry.legacyNames;
+          const unreadable = parsedRegistry.unreadable;
+          const normalizedProfiles = parsedRegistry.profiles;
+          if (salvagedLegacyNames.length > 0) {
+            shouldPersistHosts = true;
+            setLegacyHostNames(salvagedLegacyNames);
+          }
+          if (unreadable.length > 0) {
+            await this.storage
+              .setItem(`${REGISTRY_STORAGE_KEY}:unreadable`, JSON.stringify(unreadable))
+              .catch(() => undefined);
+          }
+          profiles = normalizedProfiles.filter((entry) => !isPlaceholderServerId(entry.serverId));
+          if (profiles.length !== normalizedProfiles.length) {
+            shouldPersistHosts = true;
+          }
         }
       }
       this.hosts = profiles;
@@ -1705,25 +2522,17 @@ export class HostRuntimeStore {
         ? {
             ...connection,
             useTls: hint.useTls ?? connection.useTls ?? false,
-            ...(hint.password ? { password: hint.password } : {}),
           }
         : connection;
     if (registryHasConnection(this.hosts, connectionWithHint)) {
       const matched = this.hosts.find((h) => registryHasConnection([h], connectionWithHint));
-      const existingCred =
-        matched?.connections[0]?.type === "directTcp" ? matched.connections[0].password : undefined;
       if (matched) {
         this.localDaemonServerId = matched.serverId;
-      }
-      if (hint.password && existingCred !== hint.password) {
-        // Fall through to probeAndUpsertConnection so a refreshed local CLI credential or a
-        // newly seeded dev home updates the stored connection and serverId.
-      } else {
-        if (hint.label && hint.label !== "BySpace" && matched && matched.label === "BySpace") {
+        if (hint.label && hint.label !== "BySpace" && matched.label === "BySpace") {
           await this.renameHost(matched.serverId, hint.label);
         }
-        return true;
       }
+      return true;
     }
 
     try {
@@ -1735,6 +2544,18 @@ export class HostRuntimeStore {
       this.localDaemonServerId = bootstrapped.serverId;
       return true;
     } catch (error) {
+      const hintServerId = hint.serverId?.trim();
+      if (hintServerId && getConnectionHelloRejection(error)) {
+        // Local Web knows which daemon served it. Keep the host profile so the refusal sheet can
+        // ask for the password even though the first hello was rejected before server_info.
+        await this.upsertHostConnection({
+          serverId: hintServerId,
+          ...(hint.label ? { label: hint.label } : {}),
+          connection: connectionWithHint,
+        });
+        this.localDaemonServerId = hintServerId;
+        return true;
+      }
       console.warn("[HostRuntime] initial connection hint probe failed", {
         listen: hint.listen,
         useTls: hint.useTls,
@@ -1832,12 +2653,12 @@ export class HostRuntimeStore {
     return this.upsertHostConnection({
       serverId: input.serverId,
       label: input.label,
+      password,
       connection: {
         id: `direct:${endpoint}`,
         type: "directTcp",
         endpoint,
         useTls: input.useTls ?? false,
-        ...(password ? { password } : {}),
       },
       existingConnection: input.existingConnection,
     });
@@ -1845,6 +2666,8 @@ export class HostRuntimeStore {
 
   async probeAndUpsertConnection(input: {
     connection: HostConnection;
+    password?: string;
+    invite?: string;
     label?: string;
     timeoutMs?: number;
   }): Promise<{ profile: HostProfile; serverId: string; hostname: string | null }> {
@@ -1853,6 +2676,7 @@ export class HostRuntimeStore {
     }
     const probeHost: HostProfile = {
       serverId: "",
+      ...(input.password ? { password: input.password } : {}),
       label: input.label ?? input.connection.id,
       appearance: defaultHostAppearance(),
       lifecycle: {},
@@ -1869,10 +2693,13 @@ export class HostRuntimeStore {
       host: probeHost,
       connection: input.connection,
       ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+      ...(input.invite ? { invite: input.invite } : {}),
     });
     const profile = await this.upsertHostConnection({
       serverId,
       label: input.label ?? hostname ?? undefined,
+      password: input.password,
+      clearPassword: Boolean(input.invite && !input.password),
       connection: input.connection,
       existingConnection: daemonConnection,
     });
@@ -1883,18 +2710,20 @@ export class HostRuntimeStore {
     endpoint: string;
     useTls?: boolean;
     password?: string;
+    invite?: string;
     label?: string;
   }): Promise<{ profile: HostProfile; serverId: string; hostname: string | null }> {
     const endpoint = normalizeHostPort(input.endpoint);
     const password = input.password?.trim();
     return this.probeAndUpsertConnection({
       label: input.label,
+      password,
+      ...(input.invite !== undefined ? { invite: input.invite } : {}),
       connection: {
         id: `direct:${endpoint}`,
         type: "directTcp",
         endpoint,
         useTls: input.useTls ?? false,
-        ...(password ? { password } : {}),
       },
     });
   }
@@ -1904,6 +2733,8 @@ export class HostRuntimeStore {
     relayEndpoint: string;
     useTls?: boolean;
     daemonPublicKeyB64: string;
+    routeId?: string;
+    minimumSecurityMode?: "protected";
     label?: string;
     password?: string;
   }): Promise<HostProfile> {
@@ -1921,13 +2752,15 @@ export class HostRuntimeStore {
     return this.upsertHostConnection({
       serverId: input.serverId,
       label: input.label,
+      password,
       connection: {
         id: useTls ? `relay:wss:${relayEndpoint}` : `relay:${relayEndpoint}`,
         type: "relay",
         relayEndpoint,
         ...(explicitUseTls ? { useTls } : {}),
         daemonPublicKeyB64,
-        ...(password ? { password } : {}),
+        ...(input.routeId ? { routeId: input.routeId } : {}),
+        ...(input.minimumSecurityMode ? { minimumSecurityMode: input.minimumSecurityMode } : {}),
       },
     });
   }
@@ -1937,16 +2770,44 @@ export class HostRuntimeStore {
     label?: string,
     password?: string,
   ): Promise<HostProfile> {
-    const useTls = offer.relay.useTls ?? false;
+    const baseConnection = relayConnectionFromOffer(offer);
+    await this.ensureHostRegistryLoaded();
+    const savedHost = this.hosts.find((host) => host.serverId === offer.serverId);
+    const pinnedProtected =
+      savedHost?.connections.some(
+        (connection) =>
+          connection.type === "relay" &&
+          connection.daemonPublicKeyB64 === baseConnection.daemonPublicKeyB64 &&
+          connection.minimumSecurityMode === "protected",
+      ) ?? false;
+    const connection =
+      pinnedProtected && baseConnection.minimumSecurityMode !== "protected"
+        ? { ...baseConnection, minimumSecurityMode: "protected" as const }
+        : baseConnection;
     const resolvedLabel = label?.trim() || offer.hostname?.trim() || undefined;
-    return this.upsertRelayConnection({
+    const profile = await this.upsertRelayConnection({
       serverId: offer.serverId,
-      relayEndpoint: offer.relay.endpoint,
-      useTls,
-      daemonPublicKeyB64: offer.daemonPublicKeyB64,
+      relayEndpoint: connection.relayEndpoint,
+      useTls: connection.useTls,
+      daemonPublicKeyB64: connection.daemonPublicKeyB64,
+      ...(connection.routeId ? { routeId: connection.routeId } : {}),
+      ...(connection.minimumSecurityMode
+        ? { minimumSecurityMode: connection.minimumSecurityMode }
+        : {}),
       label: resolvedLabel,
       ...(password ? { password } : {}),
     });
+    if (offer.invite && !password && profile.password) {
+      await this.updateHost(profile.serverId, (host) => {
+        const { password: _previous, ...rest } = host;
+        return rest;
+      });
+      return (
+        (await this.ensureHostRegistryLoaded(),
+        this.hosts.find((host) => host.serverId === profile.serverId)) ?? profile
+      );
+    }
+    return profile;
   }
 
   async upsertConnectionFromOfferUrl(
@@ -2004,7 +2865,62 @@ export class HostRuntimeStore {
       host.serverId === serverId ? { ...apply(host), updatedAt } : host,
     );
     this.setHostsAndSync(next);
-    await this.persistHosts();
+    await Promise.all([this.persistHosts(), this.awaitControllerUpdate(serverId)]);
+  }
+
+  private readonly hostConfirmations = new HostConfirmations();
+
+  async confirmLink(offer: ConnectionOffer): Promise<boolean> {
+    await this.ensureHostRegistryLoaded();
+    return this.hostConfirmations.confirmLink(offer, this.hosts);
+  }
+
+  getPendingHostConfirmation(): HostConfirmationRequest | null {
+    return this.hostConfirmations.getPending();
+  }
+
+  subscribeHostConfirmation(listener: () => void): () => void {
+    return this.hostConfirmations.subscribe(listener);
+  }
+
+  answerHostConfirmation(input: { requestId: number; approved: boolean }): void {
+    this.hostConfirmations.answer(input);
+  }
+
+  async setHostPassword(serverId: string, password: string | null): Promise<void> {
+    await this.updateHost(serverId, (host) => {
+      const { password: _previous, ...rest } = host;
+      return password ? { ...rest, password } : rest;
+    });
+  }
+
+  async submitHostPassword(
+    serverId: string,
+    password: string,
+  ): Promise<HostPasswordSubmissionResult> {
+    const existingHost = this.hosts.find((host) => host.serverId === serverId);
+    if (!existingHost) {
+      return { status: "failed", code: "host_not_found" };
+    }
+    await this.setHostPassword(serverId, password);
+    const controller = this.controllers.get(serverId);
+    if (!controller) {
+      return { status: "failed", code: "host_not_found" };
+    }
+    await controller.runProbeCycleNow({ clearRefusals: true });
+    const snapshot = controller.getSnapshot();
+    if (snapshot.connectionStatus === "online") {
+      return { status: "online" };
+    }
+    if (snapshot.helloRejection) {
+      return { status: "rejected", rejection: snapshot.helloRejection };
+    }
+    const message = snapshot.lastError ?? undefined;
+    return {
+      status: "failed",
+      code: "connection_failed",
+      ...(message ? { message } : {}),
+    };
   }
 
   async renameHost(serverId: string, label: string): Promise<void> {
@@ -2097,6 +3013,26 @@ export class HostRuntimeStore {
     });
   }
 
+  private async awaitControllerUpdate(serverId: string): Promise<void> {
+    const pending = this.hostUpdatePromises.get(serverId);
+    if (!pending) return;
+    await pending.catch(() => undefined);
+  }
+
+  async preferConnection(serverId: string, connectionId: string): Promise<void> {
+    await this.ensureHostRegistryLoaded();
+    const next = preferConnectionInProfiles({
+      profiles: this.hosts,
+      serverId,
+      connectionId,
+    });
+    if (next === this.hosts) {
+      return;
+    }
+    this.setHostsAndSync(next);
+    await Promise.all([this.persistHosts(), this.awaitControllerUpdate(serverId)]);
+  }
+
   async removeConnection(serverId: string, connectionId: string): Promise<void> {
     await this.ensureHostRegistryLoaded();
     const host = this.hosts.find((candidate) => candidate.serverId === serverId);
@@ -2125,24 +3061,38 @@ export class HostRuntimeStore {
       })
       .filter((entry): entry is HostProfile => entry !== null);
     this.setHostsAndSync(next);
-    await this.persistHosts();
+    await Promise.all([this.persistHosts(), this.awaitControllerUpdate(serverId)]);
   }
 
   private async upsertHostConnection(input: {
     serverId: string;
     label?: string;
+    password?: string;
+    clearPassword?: boolean;
     connection: HostConnection;
     existingConnection?: DaemonConnection;
   }): Promise<HostProfile> {
     await this.ensureHostRegistryLoaded();
     const now = new Date().toISOString();
+    const existingHost = this.hosts.find((host) => host.serverId === input.serverId);
+    const identityReplaced =
+      input.connection.type === "relay" &&
+      existingHost !== undefined &&
+      findReplacedRelayKey(existingHost.connections, input.connection.daemonPublicKeyB64) !== null;
     const next = upsertHostConnectionInProfiles({
       profiles: this.hosts,
       serverId: input.serverId,
       label: input.label,
+      password: input.password,
+      clearPassword: input.clearPassword,
       connection: input.connection,
       now,
     });
+    if (identityReplaced) {
+      await forgetHostKey(this.storage, input.serverId).catch((error) =>
+        console.error("[HostRuntime] Failed to forget replaced host key", error),
+      );
+    }
     this.setHostsAndSync(next, {
       initialConnectionByServerId: input.existingConnection
         ? new Map([
@@ -2181,58 +3131,7 @@ export class HostRuntimeStore {
   }
 
   private async persistHosts(hosts = this.hosts): Promise<void> {
-    await this.writeBrowserCopy(hosts);
-    // The browser copy is a cache. Every daemon in the chain keeps the shared copy, and this
-    // browser is what carries edits between them: a phone that is the only frontend online still
-    // writes through to every daemon it can reach. Passwords stay in the browser copy.
-    const changes = replicaDiff(hosts, this.carriedRecords);
-    if (changes.length === 0) {
-      return;
-    }
-    for (const host of this.hosts) {
-      const connection = this.getDaemonConnection(host.serverId);
-      if (!connection) continue;
-      await pushReplica(connection, changes);
-    }
-  }
-
-  private async writeBrowserCopy(hosts: HostProfile[]): Promise<void> {
     await this.storage.setItem(REGISTRY_STORAGE_KEY, JSON.stringify(hosts));
-  }
-
-  // syncReplicaWithHost exchanges host lists with one daemon of the chain. Any daemon that
-  // advertises hostSync takes part, local or remote: the browser is the only participant that
-  // reaches every daemon, so carrying the records across is what makes the chain converge.
-  // Exchanges are serialized, because two daemons answering out of order would let the staler
-  // reply overwrite the merged list.
-  private syncReplicaWithHost(connection: DaemonConnection | null): void {
-    if (this.e2eMode || !connection) {
-      return;
-    }
-    this.replicaSyncTail = this.replicaSyncTail
-      .then(() => this.applySharedReplica(connection))
-      .catch(() => undefined);
-  }
-
-  private async applySharedReplica(connection: DaemonConnection): Promise<void> {
-    try {
-      const shared = await exchangeReplica(connection, this.hosts, this.carriedRecords);
-      if (!shared) {
-        return;
-      }
-      // Keep the whole replica, not just the hosts this app understands: the tunnel-rule records
-      // travel the same way, and dropping them here would stop the chain from learning them.
-      this.carriedRecords = shared.records;
-      if (equal(shared.profiles, this.hosts)) {
-        return;
-      }
-      this.hosts = shared.profiles;
-      this.syncHosts(shared.profiles);
-      this.emitHostList();
-      await this.writeBrowserCopy(shared.profiles);
-    } catch {
-      // A failed exchange leaves the copy as it was; the next connect tries again.
-    }
   }
 
   private emitHostList(): void {
@@ -2240,50 +3139,6 @@ export class HostRuntimeStore {
     for (const listener of this.hostListListeners) {
       listener();
     }
-  }
-
-  // noteHostSeen records that a host answered just now, for the Devices list. Writes are throttled:
-  // a reconnect loop would otherwise hit storage on every attempt.
-  private noteHostSeen(serverId: string): void {
-    const now = Date.now();
-    const previous = this.lastSeenByServer.get(serverId);
-    if (previous !== undefined && now - previous < HOST_LAST_SEEN_WRITE_INTERVAL_MS) {
-      return;
-    }
-    this.lastSeenByServer.set(serverId, now);
-    void this.writeLastSeen();
-  }
-
-  private async writeLastSeen(): Promise<void> {
-    try {
-      await this.storage.setItem(
-        HOST_LAST_SEEN_STORAGE_KEY,
-        JSON.stringify(Object.fromEntries(this.lastSeenByServer)),
-      );
-    } catch {
-      // A failed write only loses the display value; the next online transition rewrites it.
-    }
-  }
-
-  private async loadLastSeen(): Promise<void> {
-    try {
-      const raw = await this.storage.getItem(HOST_LAST_SEEN_STORAGE_KEY);
-      if (!raw) return;
-      const parsed: unknown = JSON.parse(raw);
-      if (typeof parsed !== "object" || parsed === null) return;
-      for (const [serverId, value] of Object.entries(parsed)) {
-        if (typeof value === "number" && Number.isFinite(value)) {
-          this.lastSeenByServer.set(serverId, value);
-        }
-      }
-      this.emitHostList();
-    } catch {
-      // A corrupt entry is dropped: it only drives a label.
-    }
-  }
-
-  getHostLastSeen(serverId: string): number | undefined {
-    return this.lastSeenByServer.get(serverId);
   }
 
   syncHosts(
@@ -2303,6 +3158,7 @@ export class HostRuntimeStore {
         continue;
       }
       this.controllers.delete(serverId);
+      this.hostUpdatePromises.delete(serverId);
       this.lastConnectionStatusByServer.delete(serverId);
       this.connectionStatusStartedAtByServer.delete(serverId);
       this.directorySyncByServer.get(serverId)?.dispose();
@@ -2317,7 +3173,15 @@ export class HostRuntimeStore {
       const initialConnection = options?.initialConnectionByServerId?.get(host.serverId);
       const existing = this.controllers.get(host.serverId);
       if (existing) {
-        void existing.updateHost(host);
+        const update = existing.updateHost(host);
+        this.hostUpdatePromises.set(host.serverId, update);
+        void update
+          .catch((error) => console.error("[HostRuntime] Failed to reconcile host", error))
+          .finally(() => {
+            if (this.hostUpdatePromises.get(host.serverId) === update) {
+              this.hostUpdatePromises.delete(host.serverId);
+            }
+          });
         if (initialConnection) {
           void existing.activateConnection(initialConnection).catch(() => {
             void initialConnection.existingConnection.close().catch(() => undefined);
@@ -2433,9 +3297,7 @@ export class HostRuntimeStore {
     const didTransitionOnline =
       snapshot.connectionStatus === "online" && previousStatus !== "online";
     if (didTransitionOnline) {
-      this.noteHostSeen(serverId);
       useSessionStore.getState().bumpHistorySyncGeneration(serverId);
-      this.syncReplicaWithHost(snapshot.daemonConnection);
       // Checkout git data is push-driven; pushes emitted while disconnected are gone for
       // good (the daemon dedupes by snapshot fingerprint). Mark the caches stale so active
       // queries refetch now and evicted ones on their next mount.
@@ -2644,12 +3506,19 @@ export class HostRuntimeStore {
     this.ensureConnectedAll();
   }
 
-  runProbeCycleNow(serverId?: string): Promise<void> {
+  async retryHostConnection(serverId: string): Promise<void> {
+    const controller = this.controllers.get(serverId);
+    if (controller) {
+      await controller.runProbeCycleNow({ clearRefusals: true });
+    }
+  }
+
+  runProbeCycleNow(serverId?: string, options?: { clearRefusals?: boolean }): Promise<void> {
     if (serverId) {
-      return this.controllers.get(serverId)?.runProbeCycleNow() ?? Promise.resolve();
+      return this.controllers.get(serverId)?.runProbeCycleNow(options) ?? Promise.resolve();
     }
     return Promise.all(
-      Array.from(this.controllers.values(), (controller) => controller.runProbeCycleNow()),
+      Array.from(this.controllers.values(), (controller) => controller.runProbeCycleNow(options)),
     ).then(() => undefined);
   }
 
@@ -2785,6 +3654,15 @@ export function useHostRuntimeConnection(serverId: string): DaemonConnection | n
   );
 }
 
+export function useHostRuntimeHelloRejection(serverId: string): DaemonHelloRejection | null {
+  const store = getHostRuntimeStore();
+  return useSyncExternalStore(
+    (onStoreChange) => store.subscribe(serverId, onStoreChange),
+    () => store.getSnapshot(serverId)?.helloRejection ?? null,
+    () => store.getSnapshot(serverId)?.helloRejection ?? null,
+  );
+}
+
 export function useHostRuntimeIsConnected(serverId: string): boolean {
   const store = getHostRuntimeStore();
   return useSyncExternalStore(
@@ -2868,17 +3746,6 @@ export function useHostRuntimeConnectionStatuses(
   return useSyncExternalStore(subscribe, getStatuses, getStatuses);
 }
 
-// useHostLastSeen returns when this frontend last reached a host, in epoch ms.
-export function useHostLastSeen(serverId: string): number | undefined {
-  const store = getHostRuntimeStore();
-  useSyncExternalStore(
-    (onStoreChange) => store.subscribeHostList(onStoreChange),
-    () => store.getHostListVersion(),
-    () => store.getHostListVersion(),
-  );
-  return store.getHostLastSeen(serverId);
-}
-
 export function useHostRuntimeLastError(serverId: string): string | null {
   const store = getHostRuntimeStore();
   return useSyncExternalStore(
@@ -2927,13 +3794,22 @@ export interface HostMutations {
     endpoint: string;
     useTls?: boolean;
     password?: string;
+    invite?: string;
     label?: string;
+  }) => Promise<{ profile: HostProfile; serverId: string; hostname: string | null }>;
+  probeAndUpsertConnection: (input: {
+    connection: HostConnection;
+    password?: string;
+    label?: string;
+    timeoutMs?: number;
   }) => Promise<{ profile: HostProfile; serverId: string; hostname: string | null }>;
   upsertRelayConnection: (input: {
     serverId: string;
     relayEndpoint: string;
     useTls?: boolean;
     daemonPublicKeyB64: string;
+    routeId?: string;
+    minimumSecurityMode?: "protected";
     label?: string;
     password?: string;
   }) => Promise<HostProfile>;
@@ -2947,12 +3823,16 @@ export interface HostMutations {
     label?: string,
     password?: string,
   ) => Promise<HostProfile>;
+  submitHostPassword: (serverId: string, password: string) => Promise<HostPasswordSubmissionResult>;
+  setHostPassword: (serverId: string, password: string | null) => Promise<void>;
+  confirmHostLink: (offer: ConnectionOffer) => Promise<boolean>;
   renameHost: (serverId: string, label: string) => Promise<void>;
   setHostColor: (serverId: string, color: HostColor) => Promise<void>;
   setHostIcon: (serverId: string, icon: HostIcon | null) => Promise<void>;
   setHostBadgeDisplay: (serverId: string, badgeDisplay: HostBadgeDisplay) => Promise<void>;
   removeHost: (serverId: string) => Promise<void>;
   reorderConnections: (serverId: string, connectionIds: string[]) => Promise<void>;
+  preferConnection: (serverId: string, connectionId: string) => Promise<void>;
   removeConnection: (serverId: string, connectionId: string) => Promise<void>;
 }
 
@@ -2962,11 +3842,15 @@ export function useHostMutations(): HostMutations {
     () => ({
       upsertDirectConnection: (input) => store.upsertDirectConnection(input),
       probeAndUpsertDirectConnection: (input) => store.probeAndUpsertDirectConnection(input),
+      probeAndUpsertConnection: (input) => store.probeAndUpsertConnection(input),
       upsertRelayConnection: (input) => store.upsertRelayConnection(input),
       upsertConnectionFromOffer: (offer, label, password) =>
         store.upsertConnectionFromOffer(offer, label, password),
       upsertConnectionFromOfferUrl: (url, label, password) =>
         store.upsertConnectionFromOfferUrl(url, label, password),
+      submitHostPassword: (serverId, password) => store.submitHostPassword(serverId, password),
+      setHostPassword: (serverId, password) => store.setHostPassword(serverId, password),
+      confirmHostLink: (offer) => store.confirmLink(offer),
       renameHost: (serverId, label) => store.renameHost(serverId, label),
       setHostColor: (serverId, color) => store.setHostColor(serverId, color),
       setHostIcon: (serverId, icon) => store.setHostIcon(serverId, icon),
@@ -2975,6 +3859,7 @@ export function useHostMutations(): HostMutations {
       removeHost: (serverId) => store.removeHost(serverId),
       reorderConnections: (serverId, connectionIds) =>
         store.reorderConnections(serverId, connectionIds),
+      preferConnection: (serverId, connectionId) => store.preferConnection(serverId, connectionId),
       removeConnection: (serverId, connectionId) => store.removeConnection(serverId, connectionId),
     }),
     [store],

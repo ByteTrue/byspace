@@ -70,3 +70,20 @@ test("the repository sends no null for optional-not-nullable fields", async () =
 function runAuditWith(protocolSource, goSnippet) {
   return auditFromSources({ protocolSource, goSource: goSnippet });
 }
+
+test("default human output is compact while --verbose keeps unverified details", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const compact = execFileSync(process.execPath, ["scripts/go-emit-parity.mjs"], {
+    encoding: "utf8",
+    cwd: root,
+  });
+  assert.match(compact, /出站字段对账: OK/);
+  assert.match(compact, /UNVERIFIED（payload 是变量，需人工核对）: \d+ 条/);
+  assert.doesNotMatch(compact, /UNVERIFIED（payload 是变量，需人工核对）\d+ ==/);
+  const verbose = execFileSync(process.execPath, ["scripts/go-emit-parity.mjs", "--verbose"], {
+    encoding: "utf8",
+    cwd: root,
+  });
+  assert.match(verbose, /== UNVERIFIED（payload 是变量，需人工核对）\d+ ==/);
+});

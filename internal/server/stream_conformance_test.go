@@ -262,7 +262,7 @@ func TestStreamConformanceMultiStepTurn(t *testing.T) {
 	}
 	defer ws.CloseNow()
 
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"conformance","protocolVersion":1}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"conformance","clientType":"browser","protocolVersion":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	readUntilSessionType(t, ctx, ws, "status", "server_info")
@@ -537,7 +537,7 @@ esac
 		t.Fatal(err)
 	}
 	defer ws.CloseNow()
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"exit","protocolVersion":1}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"exit","clientType":"browser","protocolVersion":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	readUntilSessionType(t, ctx, ws, "status", "server_info")
@@ -668,7 +668,7 @@ esac
 		t.Fatal(err)
 	}
 	defer ws.CloseNow()
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"chief-exit","protocolVersion":1}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"chief-exit","clientType":"browser","protocolVersion":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	readUntilSessionType(t, ctx, ws, "status", "server_info")
@@ -756,7 +756,7 @@ done
 		t.Fatal(err)
 	}
 	defer ws.CloseNow()
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"second","protocolVersion":1}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"second","clientType":"browser","protocolVersion":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	readUntilSessionType(t, ctx, ws, "status", "server_info")
@@ -981,7 +981,7 @@ func TestWorkspaceCreateSkipsSetupForDirectories(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ws.CloseNow()
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"setup","protocolVersion":1}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"setup","clientType":"browser","protocolVersion":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	readUntilSessionType(t, ctx, ws, "status", "server_info")
@@ -1059,7 +1059,7 @@ func TestWorkspaceCreateReportsSkippedSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ws.CloseNow()
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"nosetup","protocolVersion":1}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"nosetup","clientType":"browser","protocolVersion":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	readUntilSessionType(t, ctx, ws, "status", "server_info")
@@ -1128,7 +1128,7 @@ func TestArchiveWorkspaceStopsItsAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ws.CloseNow()
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"arch","protocolVersion":1}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"arch","clientType":"browser","protocolVersion":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	readUntilSessionType(t, ctx, ws, "status", "server_info")
@@ -1255,7 +1255,7 @@ func TestFileSubscriptionFiresWithoutManualPoll(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ws.CloseNow()
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"filesub","protocolVersion":1}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"filesub","clientType":"browser","protocolVersion":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	readUntilSessionType(t, ctx, ws, "status", "server_info")

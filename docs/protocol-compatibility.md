@@ -24,13 +24,14 @@ Schemas live in `web/src/protocol/messages.ts`. New RPC names follow [rpc-namesp
 
 `features` on `server_info` carries what the host offers, not which version it is:
 
-- Runtime-state gates stay: `webPush` (VAPID keys configured). These vary per host at the same version.
-- Version gates don't exist. Don't add a flag to detect an old daemon; there are no old daemons.
+- Runtime-state gates stay: `webPush` (VAPID keys configured), `connectedClients`, `daemonPasswordManagement`, `daemonAccounts`, `connectedHosts`, `hostMultiplexing`, `networkTunnel`, `routedNetworkTunnel`, `tailscale`, `mcpServer`, `mcpServerOAuth`, `workspaceScriptTunnels`, `tunnelProviders`, and `daemonDiagnostics`. These vary per host at the same version, and WS `server_info` and HTTP `/api/status` publish the same map.
+- Version gates don't exist. Don't add a flag to detect an old daemon; there are no old daemons, no `COMPAT(...)` shims, and no legacy pairing/auth/connection-password/host-sync/tunnel fields.
+- Pairing, access, Tailscale, connected-host, network-tunnel, and MCP Server message schemas have one shape; fields are required when both sides always send them (for example MCP Server auth/credential/access fields). Access presets are expanded on the client and stored as explicit permissions. `hello` carries the optional `sessionPermissions` ceiling and routed/host-link `producer` identity; `hello.rejected` carries reason, accepted methods, close code and safe recovery actions.
 
 ## Subscription ownership
 
-The hello carries no capabilities: it names the connection, the protocol version and the app
-version. A schema accepting a message does not establish support for its delivery semantics, so
+The hello names the connection, protocol version, app version, optional device identity/proof,
+and optional client capabilities. A schema accepting a message does not establish support for its delivery semantics, so
 implement the subscription or decoding behavior where the message is consumed.
 
 Connecting creates no timeline or event demand. Subscriptions own their network membership,
@@ -48,6 +49,13 @@ The relay is a separate deployable (hosted Cloudflare Worker, self-hosted Go con
 - The relay never inspects message payloads beyond plaintext handshake frames; E2EE applies to everything after `e2ee_hello`/`e2ee_ready`.
 
 Behavioral spec: `internal/relay/protocol.go` (the frame router) with two hosts — `internal/relay/relay.go` for the self-hosted relay subcommand and `workers/relay` for the hosted Worker. Both run the same router, so the Worker and the self-hosted relay cannot drift.
+
+## Connected-host offers and host links
+
+- Host targets accept the BySpace connection grammar: TCP/WebSocket, Unix socket, `pipe://`/Windows named pipe, `ssh://` (preserving username, SSH port and `daemonPort`) and relay offers (`#offer=`, `#connect=`, `relay://`) including v2 and v3 offers. Target parsing rejects duplicate or unknown query keys (TCP/WebSocket/relay/SSH), malformed/out-of-range ports and ambiguous forms.
+- Relay host links pin the offer's daemon public key and run the same E2EE handshake as client relay connections. V3 offers carry `routeId` (`rt-<base32>`) and optional `minimumSecurityMode: "protected"`; the relay sees the route identifier in place of the plain server id, while the offer key stays local.
+- Host links negotiate `flowControl: true` on `hosts.link.open.request`; the responder returns `routeId` plus `flowControl`, and the sender awaits `hosts.link.ack.request` sequence acknowledgments. Channels bound pending bytes/frames (32 MiB / 4096), a physical link shares a 256 MiB pending window, and parent output keeps 64 MiB headroom. Routed sessions carry verified downstream `server_info` identity and producer/source fields, close with structured route codes, and route limits and authority changes close owned routes/channels.
+- `/_internal/mcp/agents` is the agent MCP endpoint with `/mcp` remaining the external client endpoint; the retired `/mcp/agents` alias returns 404 and never falls through to SPA HTML.
 
 ## QA
 

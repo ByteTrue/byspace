@@ -1,26 +1,46 @@
 package cli
 
 import (
+	"encoding/json"
 	"net"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
-
-	"github.com/ByteTrue/byspace/internal/server"
 )
 
-func TestCLITransportPrefersAgentCredential(t *testing.T) {
+func cliHelloAuthOf(t *testing.T, message string) map[string]any {
+	t.Helper()
+	var hello struct {
+		Auth map[string]any `json:"auth"`
+	}
+	if err := json.Unmarshal([]byte(message), &hello); err != nil {
+		t.Fatalf("hello is not JSON: %v", err)
+	}
+	return hello.Auth
+}
+
+func TestCLIHelloPrefersAgentCredential(t *testing.T) {
+	t.Setenv("BYSPACE_HOME", t.TempDir())
 	t.Setenv("BYSPACE_AGENT_CREDENTIAL", "agent-opaque-token")
-	if got := cliTransportCredential("shared-cli-token"); got != "agent-opaque-token" {
-		t.Fatalf("transport credential = %q, want per-agent credential", got)
+	t.Setenv("BYSPACE_PASSWORD", "human-password")
+	auth := cliHelloAuthOf(t, cliHelloMessage("cid"))
+	if auth["kind"] != "agentCredential" || auth["token"] != "agent-opaque-token" {
+		t.Fatalf("hello auth = %#v, want per-agent credential", auth)
 	}
 }
 
-func TestCLITransportHumanFallsBackToSharedCredential(t *testing.T) {
+func TestCLIHelloHumanUsesPasswordEnvOrOwnerIPCWithoutAuth(t *testing.T) {
+	t.Setenv("BYSPACE_HOME", t.TempDir())
 	t.Setenv("BYSPACE_AGENT_CREDENTIAL", "")
-	if got := cliTransportCredential("shared-cli-token"); got != "shared-cli-token" {
-		t.Fatalf("transport credential = %q, want shared human credential", got)
+	t.Setenv("BYSPACE_PASSWORD", "human-password")
+	auth := cliHelloAuthOf(t, cliHelloMessage("cid"))
+	if auth["kind"] != "password" || auth["password"] != "human-password" {
+		t.Fatalf("hello auth = %#v, want password from BYSPACE_PASSWORD", auth)
+	}
+	t.Setenv("BYSPACE_PASSWORD", "")
+	if auth := cliHelloAuthOf(t, cliHelloMessage("cid")); auth != nil {
+		t.Fatalf("hello auth = %#v, want no auth (owner IPC)", auth)
 	}
 }
 
@@ -29,9 +49,6 @@ func TestChiefCLIUnixSocketUsesAgentCredential(t *testing.T) {
 	t.Setenv("BYSPACE_HOME", homeDir)
 	t.Setenv("BYSPACE_AGENT_ID", "agt_unix")
 	t.Setenv("BYSPACE_AGENT_CREDENTIAL", "agent-unix-token")
-	if shared := server.EnsureCLICredential(homeDir); shared == "" || shared == "agent-unix-token" {
-		t.Fatal("fixture needs a distinct shared human credential")
-	}
 
 	// A unix socket path is capped near 104 bytes, and t.TempDir() adds the long test name on top of
 	// an already deep macOS TMPDIR.
@@ -71,10 +88,8 @@ func TestChiefCLIUnixSocketUsesAgentCredential(t *testing.T) {
 		t.Fatalf("unix-socket Chief CLI failed (%d): stdout=%q stderr=%q", code, stdout, stderr)
 	}
 	rec := mock.lastRequest(t)
-	if got := rec.Headers.Get("Authorization"); got != "Bearer agent-unix-token" {
-		t.Fatalf("Authorization = %q, want the agent credential", got)
-	}
-	if got := rec.Headers.Get("Sec-WebSocket-Protocol"); got != "byspace.bearer.agent-unix-token" {
-		t.Fatalf("Sec-WebSocket-Protocol = %q, want the agent credential", got)
+	auth, _ := rec.Hello["auth"].(map[string]any)
+	if auth["kind"] != "agentCredential" || auth["token"] != "agent-unix-token" {
+		t.Fatalf("hello auth = %#v, want the agent credential", rec.Hello["auth"])
 	}
 }

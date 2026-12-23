@@ -11,6 +11,7 @@ import { defaultHostAppearance } from "@/hosts/appearance";
 function makeHost(): HostProfile {
   return {
     serverId: "srv-secret",
+    password: "tcp-password",
     label: "Secret host",
     appearance: defaultHostAppearance(),
     lifecycle: {},
@@ -23,7 +24,6 @@ function makeHost(): HostProfile {
         type: "directTcp",
         endpoint: "secret.example.test:6767",
         useTls: true,
-        password: "tcp-password",
       },
       {
         id: "relay:relay.secret.test:443",
@@ -65,6 +65,7 @@ describe("app diagnostics report", () => {
       connectionStatus: "online",
       daemonConnection: null,
       lastError: null,
+      helloRejection: null,
       lastOnlineAt: "2026-06-25T00:00:00.000Z",
       agentDirectoryStatus: "ready",
       agentDirectoryError: null,
@@ -89,6 +90,16 @@ describe("app diagnostics report", () => {
 
   test("redacts saved connection secrets from collected daemon and desktop text", () => {
     const host = makeHost();
+    const routeId = "rt-2nrmx77olntinarpfhkhs7win5pheswrd3tjcup6foc3uqkiz4dq";
+    const otherRouteId = "rt-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    host.connections.push({
+      id: "relay:wss:relay.secret.test:443",
+      type: "relay",
+      relayEndpoint: "relay.secret.test:443",
+      useTls: true,
+      daemonPublicKeyB64: "daemon-public-key-secret",
+      routeId,
+    } as never);
     const redacted = redactAppDiagnosticReport(
       [
         "Desktop app log tail",
@@ -97,6 +108,17 @@ describe("app diagnostics report", () => {
         "daemon-public-key-secret",
         "password=tcp-password",
         "byspace://pairing-secret",
+        `route=${otherRouteId}`,
+        "route: directTcp",
+        `routeId: ${otherRouteId}`,
+        "routeSecret=json-route-secret",
+        `{"routeSecret":"json-route-secret","secretB64Url":"secret-b64-value"}`,
+        `Authorization: Bearer preimage.v1.${"A".repeat(43)}`,
+        "tcp://secret.example.test:6767?invite=inv_query_secret",
+        `{"invite":"inv_json_secret"}`,
+        `https://app.example/#offer=secretOfferPayloadWithInvite`,
+        `https://app.example/#connect=secretConnectPayload`,
+        "byspace_inv_secretToken",
       ].join("\n"),
       [host],
     );
@@ -106,5 +128,80 @@ describe("app diagnostics report", () => {
     expect(redacted).not.toContain("daemon-public-key-secret");
     expect(redacted).not.toContain("tcp-password");
     expect(redacted).not.toContain("pairing-secret");
+    expect(redacted).not.toContain(routeId);
+    expect(redacted).not.toContain(otherRouteId);
+    expect(redacted).not.toContain("json-route-secret");
+    expect(redacted).not.toContain("secret-b64-value");
+    expect(redacted).not.toContain("inv_query_secret");
+    expect(redacted).not.toContain("inv_json_secret");
+    expect(redacted).not.toContain("secretOfferPayloadWithInvite");
+    expect(redacted).not.toContain("secretConnectPayload");
+    expect(redacted).not.toContain("byspace_inv_secretToken");
+    expect(redacted).not.toContain(`preimage.v1.${"A".repeat(43)}`);
+    expect(redacted).toContain("route: directTcp");
+  });
+
+  test("includes failure classification and probe details", () => {
+    const host = makeHost();
+    const snapshot: HostRuntimeSnapshot = {
+      serverId: host.serverId,
+      activeConnectionId: "relay:relay.secret.test:443",
+      activeConnection: { type: "relay", endpoint: "relay.secret.test:443", display: "relay" },
+      connectionStatus: "error",
+      daemonConnection: null,
+      lastError: "Could not reach the relay",
+      lastFailure: {
+        kind: "relay_unreachable",
+        phase: "relay",
+        transport: "relay",
+        closeCode: 1006,
+        closeReason: "abnormal closure",
+        helloRejection: null,
+        relayHealth: { reachable: false, status: null, error: "probe timed out" },
+        message: "Connection timed out",
+        reason: "Connection timed out",
+        lastError: "Connection timed out",
+        retryable: true,
+        retryAction: "retry",
+      },
+      helloRejection: null,
+      lastOnlineAt: null,
+      agentDirectoryStatus: "idle",
+      agentDirectoryError: null,
+      hasEverLoadedAgentDirectory: false,
+      probeByConnectionId: new Map([
+        [
+          "direct:secret.example.test:6767",
+          {
+            status: "unavailable",
+            latencyMs: null,
+            failure: "connect ECONNREFUSED",
+            failureInfo: {
+              kind: "refused",
+              phase: "connect",
+              transport: "directTcp",
+              closeCode: null,
+              closeReason: null,
+              helloRejection: null,
+              relayHealth: null,
+              message: "connect ECONNREFUSED",
+              reason: null,
+              lastError: null,
+              retryable: true,
+              retryAction: "retry",
+            },
+          },
+        ],
+      ]),
+      connectionGeneration: 1,
+      connectionEpoch: 1,
+    };
+    const report = formatHostRuntimeSection({ host, snapshot });
+    expect(report).toContain("Failure kind: relay_unreachable");
+    expect(report).toContain("Failure phase: relay");
+    expect(report).toContain("Failure close code: 1006");
+    expect(report).toContain("Relay health probe: unreachable");
+    expect(report).toContain("failure=refused");
+    expect(report).toContain("connect ECONNREFUSED");
   });
 });

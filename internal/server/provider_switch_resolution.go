@@ -61,7 +61,7 @@ func (s *Server) handleResolveHandoff(ctx context.Context, sink frameSink, raw j
 	if err == nil {
 		err = s.resolveHandoff(req)
 	}
-	_ = sendSessionMsg(ctx, sink, "agent.handoff.resolve.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "agent.handoff.resolve.response", map[string]any{
 		"requestId": req.RequestID,
 		"agentId":   req.AgentID,
 		"accepted":  err == nil,

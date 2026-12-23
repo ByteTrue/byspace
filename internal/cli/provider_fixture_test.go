@@ -30,7 +30,6 @@ func TestOrdinaryCLIFixturesDoNotProbeOrServeHostProviders(t *testing.T) {
 			profileCLI(t, "provider", "models", "--addr", addr, "mock")
 		})
 	}
-	t.Run("devices", TestDevicesAddListAndRemove)
 	// Explicit status tests separately install controlled CLI health executables:
 	// disabling providers in daemon config cannot isolate that host-side command.
 	assertNoProbes()

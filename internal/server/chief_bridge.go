@@ -2296,7 +2296,7 @@ func (s *Server) handleChiefGetStatus(ctx context.Context, sink frameSink, raw j
 	} else {
 		status = s.chief.StatusPayload(false)
 	}
-	_ = sendSessionMsg(ctx, sink, "chief.get_status.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "chief.get_status.response", map[string]any{
 		"requestId": req.RequestID,
 		"status":    status,
 		"error":     errStr,
@@ -2349,7 +2349,7 @@ func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw jso
 	}
 	_ = json.Unmarshal(raw, &req)
 	if s.chief == nil {
-		_ = sendSessionMsg(ctx, sink, "chief.trigger.response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "chief.trigger.response", map[string]any{
 			"requestId": req.RequestID,
 			"accepted":  false,
 			"status":    nil,
@@ -2442,7 +2442,7 @@ func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw jso
 	if runErr != nil {
 		errVal = runErr.Error()
 	}
-	_ = sendSessionMsg(ctx, sink, "chief.trigger.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "chief.trigger.response", map[string]any{
 		"requestId": req.RequestID,
 		"accepted":  runErr == nil,
 		"status":    status,

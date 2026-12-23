@@ -61,6 +61,44 @@ func (s *Server) installationLaunch(id string) (providerinstallation.Launch, err
 	return providerinstallation.Launch{Kind: kind, Command: command, Args: args, Env: env, Cwd: s.homeDir, ChecksDisabled: config["providerUpdateChecks"] == false}, nil
 }
 
+func providerInstallationInspectionPayload(inspection providerinstallation.Inspection) map[string]any {
+	return map[string]any{
+		"status":     inspection.Status,
+		"version":    inspection.Version,
+		"installUrl": inspection.InstallURL,
+		"updateUrl":  inspection.UpdateURL,
+		"canUpdate":  inspection.CanUpdate,
+		"message":    inspection.Message,
+	}
+}
+
+func providerInstallationCheckPayload(check providerinstallation.Check) map[string]any {
+	versions := check.Versions
+	if versions == nil {
+		versions = []string{}
+	}
+	return map[string]any{
+		"status":   check.Status,
+		"versions": versions,
+		"message":  check.Message,
+	}
+}
+
+func providerInstallationOperationPayload(op *providerinstallation.Operation) any {
+	if op == nil {
+		return nil
+	}
+	return map[string]any{
+		"id":         op.ID,
+		"status":     op.Status,
+		"output":     op.Output,
+		"truncated":  op.Truncated,
+		"message":    op.Message,
+		"startedAt":  op.StartedAt,
+		"finishedAt": op.FinishedAt,
+	}
+}
+
 func (s *Server) handleProviderInstallation(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var request struct {
 		Type        string `json:"type"`
@@ -73,19 +111,31 @@ func (s *Server) handleProviderInstallation(ctx context.Context, sink frameSink,
 	decoder.DisallowUnknownFields()
 	err := decoder.Decode(&request)
 	response := map[string]any{"requestId": request.RequestID, "provider": request.Provider, "error": nil}
+	responseType := strings.TrimSuffix(request.Type, ".request") + ".response"
 	if err == nil {
 		switch request.Type {
 		case "provider.installation.inspect.request":
-			response["installation"], err = s.installations.Inspect(ctx, request.Provider, request.Refresh)
+			responseType = "provider.installation.inspect.response"
+			installation, inspectErr := s.installations.Inspect(ctx, request.Provider, request.Refresh)
+			response["installation"] = providerInstallationInspectionPayload(installation)
+			err = inspectErr
 		case "provider.installation.check.request":
-			response["check"], err = s.installations.Check(ctx, request.Provider, request.Refresh)
+			responseType = "provider.installation.check.response"
+			check, checkErr := s.installations.Check(ctx, request.Provider, request.Refresh)
+			response["check"] = providerInstallationCheckPayload(check)
+			err = checkErr
 		case "provider.installation.update.request":
-			response["operation"], err = s.installations.Update(request.Provider)
+			responseType = "provider.installation.update.response"
+			operation, updateErr := s.installations.Update(request.Provider)
+			response["operation"] = providerInstallationOperationPayload(operation)
+			err = updateErr
 		case "provider.installation.get_update.request":
-			response["operation"] = s.installations.Snapshot(request.Provider)
+			responseType = "provider.installation.get_update.response"
+			response["operation"] = providerInstallationOperationPayload(s.installations.Snapshot(request.Provider))
 		case "provider.installation.cancel_update.request":
+			responseType = "provider.installation.cancel_update.response"
 			err = s.installations.Cancel(request.Provider, request.OperationID)
-			response["operation"] = s.installations.Snapshot(request.Provider)
+			response["operation"] = providerInstallationOperationPayload(s.installations.Snapshot(request.Provider))
 		}
 	}
 	if err != nil {
@@ -94,5 +144,18 @@ func (s *Server) handleProviderInstallation(ctx context.Context, sink frameSink,
 		delete(response, "check")
 		delete(response, "operation")
 	}
-	_ = sendSessionMsg(ctx, sink, strings.TrimSuffix(request.Type, ".request")+".response", response)
+	switch request.Type {
+	case "provider.installation.inspect.request":
+		_ = s.sendSessionMsg(ctx, sink, "provider.installation.inspect.response", response)
+	case "provider.installation.check.request":
+		_ = s.sendSessionMsg(ctx, sink, "provider.installation.check.response", response)
+	case "provider.installation.update.request":
+		_ = s.sendSessionMsg(ctx, sink, "provider.installation.update.response", response)
+	case "provider.installation.get_update.request":
+		_ = s.sendSessionMsg(ctx, sink, "provider.installation.get_update.response", response)
+	case "provider.installation.cancel_update.request":
+		_ = s.sendSessionMsg(ctx, sink, "provider.installation.cancel_update.response", response)
+	default:
+		_ = s.sendSessionMsg(ctx, sink, responseType, response)
+	}
 }

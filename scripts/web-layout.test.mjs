@@ -294,3 +294,187 @@ test("new web tests do not introduce JSDOM or @testing-library/react (docs/testi
     `new tests must not use JSDOM or @testing-library/react (docs/testing.md):\n${violations.join("\n")}`,
   );
 });
+
+const WEB_HYGIENE_BASELINE = JSON.parse(
+  readFileSync(join(repoRoot, "scripts/web-hygiene-baseline.json"), "utf8"),
+);
+
+function countMatches(source, patterns) {
+  return patterns.reduce((total, pattern) => total + (source.match(pattern)?.length ?? 0), 0);
+}
+
+test("new eslint-disable suppressions are not added (docs/coding-standards.md)", () => {
+  const baseline = WEB_HYGIENE_BASELINE.eslintDisable;
+  const violations = [];
+  for (const file of trackedSources()) {
+    const source = readFileSync(join(repoRoot, file), "utf8");
+    const count = countMatches(source, [/eslint-disable/g]);
+    const allowed = baseline[file] ?? 0;
+    if (count > allowed) {
+      violations.push(`${file}: ${count} eslint-disable comment(s), baseline allows ${allowed}`);
+    }
+  }
+  assert.deepEqual(
+    violations,
+    [],
+    `fix the issue instead of adding eslint-disable suppressions; baseline may only shrink:\n${violations.join("\n")}`,
+  );
+});
+
+test("new unsafe type assertions are not added (docs/coding-standards.md Types)", () => {
+  const baseline = WEB_HYGIENE_BASELINE.typeAssertions;
+  const violations = [];
+  for (const file of trackedSources()) {
+    const source = readFileSync(join(repoRoot, file), "utf8");
+    const count = countMatches(source, [/\bas\s+unknown\s+as\b/g, /\bas\s+never\b/g]);
+    const allowed = baseline[file] ?? 0;
+    if (count > allowed) {
+      violations.push(`${file}: ${count} unsafe assertion(s), baseline allows ${allowed}`);
+    }
+  }
+  assert.deepEqual(
+    violations,
+    [],
+    `use real protocol/runtime types instead of new as unknown as / as never assertions:\n${violations.join("\n")}`,
+  );
+});
+
+test("protocol Zod schema exports live in web/src/protocol/messages.ts", () => {
+  const allowed = new Map(
+    Object.entries(WEB_HYGIENE_BASELINE.protocolSchemaExports).map(([file, names]) => [
+      file,
+      new Set(names),
+    ]),
+  );
+  const violations = [];
+  for (const file of trackedSources()) {
+    if (isTestFile(file) || file === "web/src/protocol/messages.ts") continue;
+    const source = readFileSync(join(repoRoot, file), "utf8");
+    const names = [...source.matchAll(/export const ([A-Za-z0-9_]+Schema)\s*=/g)].map(
+      (match) => match[1],
+    );
+    for (const name of names) {
+      if (!allowed.get(file)?.has(name)) violations.push(`${file}: ${name}`);
+    }
+  }
+  assert.deepEqual(
+    violations,
+    [],
+    `declare new protocol schemas in web/src/protocol/messages.ts (do not add schema exports elsewhere):\n${violations.join("\n")}`,
+  );
+});
+
+// Shared buckets hold cross-domain modules; a helper used by one feature belongs beside it.
+const SHARED_BUCKET_DIRS = new Set([
+  "components",
+  "utils",
+  "lib",
+  "ui",
+  "platform",
+  "protocol",
+  "types",
+  "daemon",
+]);
+
+function sourceModuleKeys(file) {
+  const modulePath = file.slice("web/src/".length).replace(/\.(ts|tsx)$/, "");
+  if (modulePath === "index") return [""];
+  if (modulePath.endsWith("/index")) return [modulePath, modulePath.slice(0, -"/index".length)];
+  return [modulePath];
+}
+
+function isTestFile(file) {
+  return /\.(test|spec)\.(ts|tsx)$/.test(file);
+}
+
+function moduleTargetsByKey(sources) {
+  const moduleTargets = new Map();
+  for (const file of sources) {
+    for (const key of sourceModuleKeys(file)) {
+      const targets = moduleTargets.get(key) ?? [];
+      targets.push(file);
+      moduleTargets.set(key, targets);
+    }
+  }
+  return moduleTargets;
+}
+
+function importersByModuleTarget(sources, moduleTargets) {
+  const importersByTarget = new Map();
+  for (const importer of sources) {
+    if (isTestFile(importer)) continue;
+    const source = readFileSync(join(repoRoot, importer), "utf8");
+    for (const match of source.matchAll(SPECIFIER)) {
+      const spec = match[1];
+      if (!spec.startsWith("@/components/") && !spec.startsWith("@/utils/")) continue;
+      const key = spec.slice("@/".length).replace(/\.(ts|tsx)$/, "");
+      for (const target of moduleTargets.get(key) ?? []) {
+        if (target === importer) continue;
+        const importers = importersByTarget.get(target) ?? new Set();
+        importers.add(importer);
+        importersByTarget.set(target, importers);
+      }
+    }
+  }
+  return importersByTarget;
+}
+
+function featureOwnersForSharedFile(file, importersByTarget) {
+  const featureDirs = new Set();
+  for (const importer of importersByTarget.get(file) ?? []) {
+    const owner = importer.slice("web/src/".length).split("/")[0];
+    if (!SHARED_BUCKET_DIRS.has(owner)) featureDirs.add(owner);
+  }
+  return featureDirs;
+}
+
+test("new components/ and utils/ modules are shared by more than one feature", () => {
+  const allowed = new Set(WEB_HYGIENE_BASELINE.sharedModules);
+  const sources = trackedSources();
+  const importersByTarget = importersByModuleTarget(sources, moduleTargetsByKey(sources));
+  const violations = [];
+  for (const file of sources) {
+    const relative = file.slice("web/src/".length);
+    if (!relative.startsWith("components/") && !relative.startsWith("utils/")) continue;
+    if (isTestFile(file) || allowed.has(file)) continue;
+    const featureDirs = featureOwnersForSharedFile(file, importersByTarget);
+    if (featureDirs.size < 2) {
+      violations.push(
+        `${file}: imported by ${featureDirs.size} feature(s) [${[...featureDirs].join(", ")}]`,
+      );
+    }
+  }
+  assert.deepEqual(
+    violations,
+    [],
+    `move single-owner modules beside their feature; components/ and utils/ only hold cross-domain modules:\n${violations.join("\n")}`,
+  );
+});
+
+test("page-level destructive buttons use outline, not ghost/destructive chrome (docs/design.md §3)", () => {
+  const baseline = WEB_HYGIENE_BASELINE.destructiveButtons;
+  const violations = [];
+  for (const file of trackedSources()) {
+    if (!file.endsWith(".tsx") || isTestFile(file) || file.startsWith("web/src/ui/")) continue;
+    const source = readFileSync(join(repoRoot, file), "utf8");
+    const buttons = [];
+    for (const match of source.matchAll(/<Button\b[^>]*>/g)) {
+      const tag = match[0];
+      if (!/\btext-destructive\b/.test(tag)) continue;
+      const variant = tag.match(/\bvariant="([^"]+)"/)?.[1];
+      if (variant === "outline" || variant === "destructive") continue;
+      buttons.push(tag.replace(/\s+/g, " ").slice(0, 120));
+    }
+    const allowed = baseline[file] ?? 0;
+    if (buttons.length > allowed) {
+      violations.push(
+        `${file}: ${buttons.length} non-outline destructive button(s), allowed ${allowed}`,
+      );
+    }
+  }
+  assert.deepEqual(
+    violations,
+    [],
+    `destructive-colored row actions use <Button variant="outline">; keep destructive styling inside confirmDialog:\n${violations.join("\n")}`,
+  );
+});

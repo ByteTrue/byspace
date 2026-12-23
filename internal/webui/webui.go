@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"io"
 	"io/fs"
-	"net"
 	"net/http"
 	"os"
 	"path"
@@ -47,7 +46,7 @@ type Handler struct {
 	fsys                 fs.FS
 	injectConnectionHint bool
 	label                string
-	credential           string
+	serverID             string
 }
 
 // WithConnectionHint enables injecting window.__BYSPACE_INITIAL_DAEMON_CONNECTION__ into index.html
@@ -61,14 +60,14 @@ func (h *Handler) WithConnectionHint(label string) *Handler {
 	return h
 }
 
-// WithLocalCredential attaches this host's local CLI credential to the injected connection hint
-// for direct loopback requests (127.0.0.1 / ::1 / localhost) so the local browser or installed PWA
-// authenticates automatically even when a daemon password is configured.
-func (h *Handler) WithLocalCredential(token string) *Handler {
+// WithServerID publishes the daemon's server id in the injected connection hint so a browser
+// whose first hello is refused for a missing password can still create the host profile that
+// asks for it.
+func (h *Handler) WithServerID(serverID string) *Handler {
 	if h == nil {
 		return nil
 	}
-	h.credential = strings.TrimSpace(token)
+	h.serverID = strings.TrimSpace(serverID)
 	return h
 }
 
@@ -114,10 +113,10 @@ func hasFile(fsys fs.FS, name string) bool {
 
 func isExcludedPath(reqPath string) bool {
 	switch reqPath {
-	case "/api", "/public", "/ws", "/health", "/_byspace":
+	case "/api", "/public", "/ws", "/health", "/_byspace", "/mcp", "/.well-known", "/_internal":
 		return true
 	}
-	for _, prefix := range []string{"/api/", "/public/", "/_byspace/"} {
+	for _, prefix := range []string{"/api/", "/public/", "/_byspace/", "/mcp/", "/.well-known/", "/_internal/"} {
 		if strings.HasPrefix(reqPath, prefix) {
 			return true
 		}
@@ -164,7 +163,7 @@ func (h *Handler) TryServe(w http.ResponseWriter, r *http.Request) bool {
 	}
 
 	if isIndex && h.injectConnectionHint {
-		data = injectDaemonConnectionHint(data, r, h.label, h.credential)
+		data = injectDaemonConnectionHint(data, r, h.label, h.serverID)
 	}
 
 	w.Header().Set("Content-Type", getContentType(resolvedFile))
@@ -237,46 +236,18 @@ func setCacheHeaders(w http.ResponseWriter, isIndex bool, resolvedFile string) {
 	}
 }
 
-func isLoopbackHost(hostPort string) bool {
-	host := strings.TrimSpace(hostPort)
-	if host == "" {
-		return false
-	}
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	host = strings.ToLower(strings.Trim(host, "[]"))
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
-}
-
-func isDirectLoopbackRequest(r *http.Request) bool {
-	if r == nil {
-		return false
-	}
-	for _, header := range []string{"X-Forwarded-For", "X-Real-IP", "Forwarded", "CF-Connecting-IP"} {
-		if strings.TrimSpace(r.Header.Get(header)) != "" {
-			return false
-		}
-	}
-	return isLoopbackHost(r.RemoteAddr) && isLoopbackHost(r.Host)
-}
-
-func injectDaemonConnectionHint(htmlBytes []byte, r *http.Request, label, credential string) []byte {
+func injectDaemonConnectionHint(htmlBytes []byte, r *http.Request, label, serverID string) []byte {
 	host := r.Host
 	useTLS := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 	hint := map[string]any{
-		"listen": host,
+		"listen": defaultPortHost(host, useTLS),
 		"useTls": useTLS,
 	}
 	if strings.TrimSpace(label) != "" {
 		hint["label"] = strings.TrimSpace(label)
 	}
-	if credential != "" && isDirectLoopbackRequest(r) {
-		hint["password"] = credential
+	if strings.TrimSpace(serverID) != "" {
+		hint["serverId"] = strings.TrimSpace(serverID)
 	}
 	b, err := json.Marshal(hint)
 	if err != nil {
@@ -295,4 +266,28 @@ func injectDaemonConnectionHint(htmlBytes []byte, r *http.Request, label, creden
 		return []byte(htmlStr[:idx] + script + htmlStr[idx:])
 	}
 	return []byte(script + htmlStr)
+}
+
+func defaultPortHost(host string, useTLS bool) string {
+	trimmed := strings.TrimSpace(host)
+	if trimmed == "" {
+		return host
+	}
+	port := "80"
+	if useTLS {
+		port = "443"
+	}
+	if strings.HasPrefix(trimmed, "[") {
+		if strings.Contains(trimmed, "]:") {
+			return trimmed
+		}
+		return trimmed + ":" + port
+	}
+	if strings.Count(trimmed, ":") == 0 {
+		return trimmed + ":" + port
+	}
+	if strings.Count(trimmed, ":") == 1 {
+		return trimmed
+	}
+	return "[" + trimmed + "]:" + port
 }

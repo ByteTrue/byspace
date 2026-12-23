@@ -110,6 +110,7 @@ func (s *Server) archiveChildren(parentID, now, archivingWorkspace string) error
 				_ = mp.closeSession()
 			}
 		}
+		s.revokeAgentMCPTokenQuietly(child.ID)
 
 		archivedChild := store.BuildArchivedAgentRecord(*child, now)
 		*child = archivedChild

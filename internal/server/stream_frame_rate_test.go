@@ -85,7 +85,7 @@ func TestStreamFramesAreCoalesced(t *testing.T) {
 	}
 	defer ws.CloseNow()
 
-	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"frame-rate","protocolVersion":1}`)); err != nil {
+	if err := ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"frame-rate","clientType":"browser","protocolVersion":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	readUntilSessionType(t, ctx, ws, "status", "server_info")

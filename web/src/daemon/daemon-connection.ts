@@ -20,10 +20,30 @@ import {
   DaemonUpdateGetStateResponseSchema,
   DaemonUpdateCheckAndInstallResponseSchema,
   SessionInboundMessageSchema,
+  KNOWN_HELLO_REJECTED_REASONS,
+  type HelloRejectedAction,
   type ActiveTurnBehavior,
+  type AccessInvitationSummary,
+  type TunnelExposure,
+  type TunnelProviderInfo,
+  type HostAdd,
+  type HostDirectory,
+  type HostSummary,
+  type HostUpdate,
+  type HelloClientInfo,
   type ServerInfoStatusPayload,
+  type SessionScope,
+  type McpServerStatus,
+  type McpServerCredential,
+  type McpServerApproval,
+  type McpServerConfigureAuthPatch,
+  type WSOutboundMessage,
+  type WSHelloChallengeMessage,
 } from "@/protocol/messages";
+import { parseHelloRejectedAction } from "@/protocol/hello-rejected-action";
 import { validateWSOutboundMessage } from "@/protocol/validation/ws-outbound";
+import { signDeviceAuthChallenge, type DeviceKeypair, type DeviceKeyStore } from "./device-auth";
+import { detectBrowserClientInfo } from "./client-info";
 import type {
   AgentStreamEventPayload,
   AgentSnapshotPayload,
@@ -86,10 +106,11 @@ import type {
   ProviderDiagnosticResponseMessage,
   DaemonGetStatusResponse,
   DaemonGetPairingOfferResponse,
-  TunnelOpenResponse,
-  TunnelListResponse,
-  TunnelCreateResponse,
-  TunnelRemoveResponse,
+  DaemonAuthPasswordSetResponse,
+  DaemonTailscaleSetResponse,
+  DaemonClientsListResponse,
+  DaemonClientsChanged,
+  DaemonSessionSummary,
   DiagnosticsResponse,
   AgentRewindResponseMessage,
   ListTerminalsResponse,
@@ -111,9 +132,6 @@ import type {
   AgentSkillsStatus,
   AgentSkillsSaveResult,
   AgentSkillTargets,
-  HostSyncRecord,
-  HostSyncChange,
-  HostSyncExchangeResponse,
   ChiefTriggerRequest,
   ChiefGetStatusResponse,
   ChiefTriggerResponse,
@@ -140,14 +158,17 @@ import {
   decodeFileTransferFrame,
   encodeFileTransferFrame,
   decodeTerminalStreamFrame,
-  decodeTunnelFrame,
-  encodeTunnelFrame,
   FileTransferOpcode,
   TerminalStreamOpcode,
   type DiffFrame,
   type FileTransferFrame,
-  type TunnelFrame,
 } from "@/protocol/binary-frames/index";
+import {
+  decodeHostRouteFrame,
+  encodeHostRouteFrame,
+  HOST_ROUTE_OPCODE,
+  type HostRouteFrame,
+} from "@/protocol/binary-frames/host-route";
 import {
   createRelayE2eeTransportFactory,
   createWebSocketTransportFactory,
@@ -223,6 +244,32 @@ export type ImportAgentInput =
       sessionId: string;
     });
 
+function resolveHelloDeviceLabel(
+  config: DaemonConnectionConfig,
+  clientInfo: HelloClientInfo | undefined,
+): string | undefined {
+  if (config.deviceLabel?.trim()) return config.deviceLabel.trim().slice(0, 128);
+  if (config.clientInfo?.name?.trim()) return config.clientInfo.name.trim().slice(0, 128);
+  const composed = [clientInfo?.browserName, clientInfo?.osName]
+    .filter((part): part is string => Boolean(part))
+    .join(" on ")
+    .trim();
+  return composed ? composed.slice(0, 128) : undefined;
+}
+
+function buildHelloDevice(
+  config: DaemonConnectionConfig,
+  keypair: DeviceKeypair,
+  clientInfo: HelloClientInfo | undefined,
+): { alg: "ed25519"; publicKeyB64: string; label?: string } {
+  const label = resolveHelloDeviceLabel(config, clientInfo);
+  return {
+    alg: keypair.alg,
+    publicKeyB64: keypair.publicKeyB64,
+    ...(label ? { label } : {}),
+  };
+}
+
 function normalizePassword(value: string | undefined): string | null {
   if (typeof value !== "string") {
     return null;
@@ -280,8 +327,23 @@ export type ConnectionState =
   | { status: "idle" }
   | { status: "connecting"; attempt: number }
   | { status: "connected" }
-  | { status: "disconnected"; reason?: string }
+  | {
+      status: "disconnected";
+      reason?: string;
+      closeCode?: number;
+      closeReason?: string;
+    }
   | { status: "disposed" };
+
+/** Structured detail for the most recent failed connection attempt. */
+export interface DaemonConnectionFailureInfo {
+  message: string | null;
+  phase?: "connect" | "tls" | "relay" | "e2ee" | "hello" | "transport" | "unknown";
+  transport?: string;
+  closeCode?: number;
+  closeReason?: string;
+  helloRejection?: DaemonHelloRejection | null;
+}
 
 export type DaemonEvent =
   | {
@@ -337,15 +399,22 @@ export type DaemonEvent =
 export type DaemonEventHandler = (event: DaemonEvent) => void;
 
 export interface DaemonConnectionConfig {
+  clientInfo?: HelloClientInfo;
   /** Deliver compact bodies/hash references to a caller-owned snapshot cache.
    * The default keeps public SDK snapshot entries expanded. */
   providerSnapshots?: "wire";
   url: string;
   connectionId: string;
+  /** Saved route kind, used to describe failures without exposing credentials. */
+  transportKind?: string;
   appVersion?: string;
   runtimeGeneration?: number | null;
   password?: string;
-  authHeader?: string;
+  deviceKeyStore?: DeviceKeyStore;
+  deviceLabel?: string;
+  invite?: string;
+  serverId?: string;
+  pinnedDaemonPublicKeyB64?: string;
   suppressSendErrors?: boolean;
   transportFactory?: DaemonTransportFactory;
   webSocketFactory?: WebSocketFactory;
@@ -633,11 +702,52 @@ export interface ShutdownServerOptions {
 export interface DaemonStatusOptions {
   requestId?: string;
   timeout?: number;
+  includeProviders?: boolean;
+  forceRefresh?: boolean;
 }
 export interface DaemonPairingOfferOptions {
   requestId?: string;
   timeout?: number;
 }
+export interface SetDaemonPasswordInput {
+  password: string | null;
+  currentPassword?: string;
+}
+export type SetDaemonPasswordResult = DaemonAuthPasswordSetResponse["payload"];
+export type AccessStatusPayload = Extract<
+  SessionOutboundMessage,
+  { type: "access.status.get.response" }
+>["payload"];
+export type AccessPolicyResult = Extract<
+  SessionOutboundMessage,
+  { type: "access.policy.set.response" }
+>["payload"];
+export type AccessAccountsPayload = Extract<
+  SessionOutboundMessage,
+  { type: "access.accounts.list.response" }
+>["payload"];
+export type AccessAccountEntry = AccessAccountsPayload["accounts"][number];
+export interface AccessInvitationCreateInput {
+  targetKind: "existing_account" | "new_account";
+  targetAccountId?: string;
+  targetLabel?: string;
+  targetPermissions?: readonly string[];
+  expiresInMs?: number;
+}
+export interface AccessAccountUpdate {
+  accountId?: string;
+  label?: string;
+  permissions?: string[];
+  metadata?: Record<string, unknown>;
+}
+export interface DaemonClientsListOptions {
+  observe?: boolean;
+  includeInternal?: boolean;
+  requestId?: string;
+  timeout?: number;
+}
+export type DaemonClientsListPayload = DaemonClientsListResponse["payload"];
+export type { DaemonClientsChanged, DaemonSessionSummary };
 type DaemonUpdateState = z.infer<typeof DaemonUpdateGetStateResponseSchema>["payload"]["state"];
 type DaemonUpdateCheckAndInstallResult = z.infer<
   typeof DaemonUpdateCheckAndInstallResponseSchema
@@ -1047,6 +1157,59 @@ function hashForLog(value: string): string {
   return `h_${Math.abs(hash).toString(16)}`;
 }
 
+function extractTransportCloseInfo(event: unknown): {
+  code: number | null;
+  reason: string | null;
+} {
+  if (!event || typeof event !== "object") {
+    if (typeof event === "string" && event.trim()) {
+      return { code: null, reason: event.trim() };
+    }
+    return { code: null, reason: null };
+  }
+  const record = event as { code?: unknown; reason?: unknown; message?: unknown };
+  const code = typeof record.code === "number" && Number.isFinite(record.code) ? record.code : null;
+  const reason =
+    (typeof record.reason === "string" && record.reason.trim()) ||
+    (typeof record.message === "string" && record.message.trim()) ||
+    null;
+  return { code, reason };
+}
+
+function extractTransportErrorInfo(event: unknown): {
+  message: string | null;
+  code: number | null;
+  reason: string | null;
+} {
+  if (!event || typeof event !== "object") {
+    return {
+      message: typeof event === "string" && event.trim() ? event.trim() : null,
+      code: null,
+      reason: null,
+    };
+  }
+  const record = event as {
+    message?: unknown;
+    code?: unknown;
+    reason?: unknown;
+    error?: unknown;
+  };
+  const nested =
+    record.error && typeof record.error === "object"
+      ? (record.error as Record<string, unknown>)
+      : null;
+  const message =
+    (typeof record.message === "string" && record.message.trim()) ||
+    (typeof nested?.message === "string" && nested.message.trim()) ||
+    null;
+  const code = typeof record.code === "number" && Number.isFinite(record.code) ? record.code : null;
+  const reason =
+    (typeof record.reason === "string" && record.reason.trim()) ||
+    (typeof nested?.reason === "string" && nested.reason.trim()) ||
+    null;
+  return { message, code, reason };
+}
+
 function toReasonCode(reason: string | null | undefined): string | null {
   if (!reason) {
     return null;
@@ -1089,29 +1252,85 @@ interface PingProbe {
   drivesLivenessFailure: boolean;
 }
 
-// relayHandshakeAuth decides what a connection puts in its handshake.
-//
-// A relay connection proves its password inside the encrypted channel, after this handshake, so the
-// handshake carries nothing: the subprotocol and Authorization header are plaintext, and the relay
-// reads both. A direct connection has no such party in the middle, so it keeps the bearer.
-function relayHandshakeAuth(input: {
-  relay: boolean;
-  password: string | null;
-  authHeader?: string;
-}): { headers: Record<string, string>; protocols?: string[] } {
-  if (input.relay) {
-    return { headers: {} };
+export interface DaemonHelloRejection {
+  reason: string;
+  accepts: readonly string[];
+  message?: string;
+  action?: HelloRejectedAction;
+}
+
+export function normalizeHelloRejection(input: {
+  reason?: unknown;
+  accepts?: unknown;
+  message?: unknown;
+  action?: unknown;
+}): DaemonHelloRejection {
+  const reason =
+    typeof input.reason === "string" && input.reason.trim().length > 0
+      ? input.reason.trim()
+      : "unknown";
+  const accepts: string[] = [];
+  if (reason !== "incompatible_protocol" && Array.isArray(input.accepts)) {
+    for (const entry of input.accepts) {
+      if (typeof entry !== "string") continue;
+      const token = entry.trim().slice(0, 64);
+      if (!token || accepts.includes(token)) continue;
+      accepts.push(token);
+      if (accepts.length >= 16) break;
+    }
   }
-  if (input.password) {
-    return {
-      headers: { Authorization: `Bearer ${input.password}` },
-      protocols: [`byspace.bearer.${input.password}`],
-    };
+  const action = parseHelloRejectedAction(input.action);
+  return {
+    reason,
+    accepts,
+    ...(typeof input.message === "string" && input.message.trim().length > 0
+      ? { message: input.message.trim().slice(0, 1024) }
+      : {}),
+    ...(action !== undefined ? { action } : {}),
+  };
+}
+
+const NON_RETRYABLE_HELLO_REJECTION_REASONS = new Set<string>(KNOWN_HELLO_REJECTED_REASONS);
+
+export function describeHelloRejection(rejection: DaemonHelloRejection): string {
+  switch (rejection.reason) {
+    case "password_required":
+      return "Password required";
+    case "incorrect_password":
+      return "Incorrect password";
+    case "incompatible_protocol":
+      return "Incompatible protocol version";
+    case "auth_required":
+      return "Authentication required";
+    case "invalid_credential":
+      return "Device not recognized";
+    case "invalid_invite":
+      return "Invalid invite";
+    case "invite_expired":
+      return "Invite expired";
+    case "account_revoked":
+      return "Account revoked";
+    default:
+      return rejection.message ?? `Connection refused (${rejection.reason})`;
   }
-  if (input.authHeader) {
-    return { headers: { Authorization: input.authHeader } };
+}
+
+export class DaemonHelloRejectedError extends Error {
+  readonly rejection: DaemonHelloRejection;
+  readonly reason: string;
+  readonly accepts: readonly string[];
+
+  constructor(rejection: DaemonHelloRejection, message?: string) {
+    super(message ?? describeHelloRejection(rejection));
+    this.name = "DaemonHelloRejectedError";
+    this.rejection = rejection;
+    this.reason = rejection.reason;
+    this.accepts = rejection.accepts;
   }
-  return { headers: {} };
+}
+
+export function getDaemonHelloRejection(error: unknown): DaemonHelloRejection | null {
+  return error instanceof DaemonHelloRejectedError ? error.rejection : null;
 }
 
 export class WorkspaceRecoveryConflictError extends Error {
@@ -1151,6 +1370,7 @@ export class DaemonConnection {
   private transport: DaemonTransport | null = null;
   private transportCleanup: Array<() => void> = [];
   private rawMessageListeners: Set<(message: SessionOutboundMessage) => void> = new Set();
+  private hostFrameListeners: Set<(frame: HostRouteFrame) => void> = new Set();
   private messageHandlers: Map<
     SessionOutboundMessage["type"],
     Set<(message: SessionOutboundMessage) => void>
@@ -1164,10 +1384,14 @@ export class DaemonConnection {
   private pendingGenericTransportErrorTimeout: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
   private shouldReconnect = true;
+  private helloRejectionValue: DaemonHelloRejection | null = null;
+  private activeDeviceKeypair: DeviceKeypair | null = null;
+  private sentDeviceAuthHello = false;
   private connectPromise: Promise<void> | null = null;
   private connectResolve: (() => void) | null = null;
   private connectReject: ((error: Error) => void) | null = null;
   private lastErrorValue: string | null = null;
+  private lastFailureValue: DaemonConnectionFailureInfo | null = null;
   private connectionState: ConnectionState = { status: "idle" };
   private checkoutDiffSubscriptions = new Map<
     string,
@@ -1274,6 +1498,32 @@ export class DaemonConnection {
     return this.connectPromise;
   }
 
+  private transportKind(): string | undefined {
+    if (this.config.transportKind) return this.config.transportKind;
+    if (this.config.e2ee?.enabled) return "relay";
+    if (this.config.url.startsWith("ws+unix:")) return "directSocket";
+    if (this.config.url.includes("role=client")) return "relay";
+    return undefined;
+  }
+
+  private recordFailure(
+    reason: string | null,
+    details?: Partial<DaemonConnectionFailureInfo>,
+  ): void {
+    const message =
+      reason && reason.trim().length > 0 ? reason.trim() : details?.message?.trim() || null;
+    if (message) {
+      this.lastErrorValue = message;
+    }
+    const transport = details?.transport ?? this.transportKind();
+    const { message: detailsMessage, ...rest } = details ?? {};
+    this.lastFailureValue = {
+      ...rest,
+      message: message ?? detailsMessage ?? null,
+      ...(transport ? { transport } : {}),
+    };
+  }
+
   private attemptConnect(): void {
     if (this.connectionState.status === "disposed") {
       this.rejectConnect(new Error("Daemon connection is disposed"));
@@ -1289,16 +1539,7 @@ export class DaemonConnection {
     }
 
     const headers: Record<string, string> = {};
-    const password = normalizePassword(this.config.password);
-    const relayE2ee =
-      this.config.e2ee?.enabled === true && isRelayClientWebSocketUrl(this.config.url);
-    const handshake = relayHandshakeAuth({
-      relay: relayE2ee,
-      password,
-      authHeader: this.config.authHeader,
-    });
-    Object.assign(headers, handshake.headers);
-    const protocols = handshake.protocols;
+    this.helloRejectionValue = null;
 
     try {
       // Reconnect can overlap with browser close/error delivery ordering.
@@ -1323,11 +1564,7 @@ export class DaemonConnection {
         });
       }
       const transportUrl = this.resolveTransportUrlForAttempt();
-      const transport = transportFactory({
-        url: transportUrl,
-        headers,
-        ...(protocols ? { protocols } : {}),
-      });
+      const transport = transportFactory({ url: transportUrl, headers });
       this.transport = transport;
       this.lastServerInfoMessage = null;
 
@@ -1344,7 +1581,10 @@ export class DaemonConnection {
         if (this.connectionState.status !== "connecting") {
           return;
         }
-        this.lastErrorValue = "Connection timed out";
+        this.recordFailure("Connection timed out", {
+          phase: "connect",
+          closeReason: "Connection timed out",
+        });
         this.disposeTransport(1001, "Connection timed out");
         this.scheduleReconnect({
           reason: "Connection timed out",
@@ -1362,12 +1602,6 @@ export class DaemonConnection {
             clearTimeout(this.pendingGenericTransportErrorTimeout);
             this.pendingGenericTransportErrorTimeout = null;
           }
-          this.lastErrorValue = null;
-          // The relay password goes out before hello, inside the channel that just opened. The
-          // daemon closes a relay socket that says hello first.
-          if (relayE2ee) {
-            this.sendRelayPassword();
-          }
           this.sendHelloMessage();
         }),
         transport.onClose((event) => {
@@ -1379,9 +1613,27 @@ export class DaemonConnection {
             clearTimeout(this.pendingGenericTransportErrorTimeout);
             this.pendingGenericTransportErrorTimeout = null;
           }
-          const reason = describeTransportClose(event);
+          const closeInfo = extractTransportCloseInfo(event);
+          const reason = this.helloRejectionValue
+            ? describeHelloRejection(this.helloRejectionValue)
+            : describeTransportClose(event);
           if (reason) {
-            this.lastErrorValue = reason;
+            const inherited = this.lastFailureValue;
+            const helloRejection = this.helloRejectionValue ?? inherited?.helloRejection ?? null;
+            const closeReason = closeInfo.reason ?? reason;
+            const phase = helloRejection ? ("hello" as const) : inherited?.phase;
+            let closeCode: number | undefined;
+            if (closeInfo.code !== null) {
+              closeCode = closeInfo.code;
+            } else if (inherited?.closeCode !== undefined) {
+              closeCode = inherited.closeCode;
+            }
+            this.recordFailure(reason, {
+              ...(phase ? { phase } : {}),
+              ...(helloRejection ? { helloRejection } : {}),
+              ...(closeCode !== undefined ? { closeCode } : {}),
+              ...(closeReason ? { closeReason } : {}),
+            });
           }
           this.cleanupTransport();
           this.transport = null;
@@ -1389,6 +1641,8 @@ export class DaemonConnection {
             reason,
             event: "TRANSPORT_CLOSE",
             reasonCode: "transport_closed",
+            ...(closeInfo.code !== null ? { closeCode: closeInfo.code } : {}),
+            ...(closeInfo.reason ? { closeReason: closeInfo.reason } : {}),
           });
         }),
         transport.onError((event) => {
@@ -1396,8 +1650,16 @@ export class DaemonConnection {
             return;
           }
           this.resetConnectTimeout();
+          const errorInfo = extractTransportErrorInfo(event);
           const reason = describeTransportError(event);
           const isGeneric = reason === "Transport error";
+          const failureDetails = {
+            phase: /e2ee|encrypted|handshake/i.test(reason)
+              ? ("e2ee" as const)
+              : ("connect" as const),
+            ...(errorInfo.code !== null ? { closeCode: errorInfo.code } : {}),
+            ...(errorInfo.reason ? { closeReason: errorInfo.reason } : {}),
+          };
           // Browser WebSocket.onerror often provides no useful details and is followed
           // by a close event (often with code 1006). Prefer surfacing the close details
           // instead of immediately disconnecting with a generic "Transport error".
@@ -1411,12 +1673,14 @@ export class DaemonConnection {
                   (this.connectionState.status === "connected" ||
                     this.connectionState.status === "connecting")
                 ) {
-                  this.lastErrorValue = reason;
+                  this.recordFailure(reason, failureDetails);
                   this.disposeTransport(1001, reason);
                   this.scheduleReconnect({
                     reason,
                     event: "TRANSPORT_ERROR",
                     reasonCode: "transport_error",
+                    ...(errorInfo.code !== null ? { closeCode: errorInfo.code } : {}),
+                    ...(errorInfo.reason ? { closeReason: errorInfo.reason } : {}),
                   });
                 }
               }, 250);
@@ -1428,12 +1692,14 @@ export class DaemonConnection {
             clearTimeout(this.pendingGenericTransportErrorTimeout);
             this.pendingGenericTransportErrorTimeout = null;
           }
-          this.lastErrorValue = reason;
+          this.recordFailure(reason, failureDetails);
           this.disposeTransport(1001, reason);
           this.scheduleReconnect({
             reason,
             event: "TRANSPORT_ERROR",
             reasonCode: "transport_error",
+            ...(errorInfo.code !== null ? { closeCode: errorInfo.code } : {}),
+            ...(errorInfo.reason ? { closeReason: errorInfo.reason } : {}),
           });
         }),
         transport.onMessage((data) => {
@@ -1446,7 +1712,7 @@ export class DaemonConnection {
     } catch (error) {
       this.resetConnectTimeout();
       const message = error instanceof Error ? error.message : "Failed to connect";
-      this.lastErrorValue = message;
+      this.recordFailure(message, { phase: "connect" });
       this.scheduleReconnect({
         reason: message,
         event: "CONNECT_FAILED",
@@ -1555,6 +1821,14 @@ export class DaemonConnection {
     return this.lastErrorValue;
   }
 
+  get lastFailure(): DaemonConnectionFailureInfo | null {
+    return this.lastFailureValue;
+  }
+
+  get helloRejection(): DaemonHelloRejection | null {
+    return this.helloRejectionValue;
+  }
+
   getLastLivenessRttMs(): number | null {
     return this.lastLivenessRttMs;
   }
@@ -1577,6 +1851,463 @@ export class DaemonConnection {
     return () => {
       this.rawMessageListeners.delete(handler);
     };
+  }
+
+  subscribeHostFrames(handler: (frame: HostRouteFrame) => void): () => void {
+    this.hostFrameListeners.add(handler);
+    return () => {
+      this.hostFrameListeners.delete(handler);
+    };
+  }
+
+  async listHosts(requestId?: string): Promise<HostDirectory> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "hosts.list.request" },
+      responseType: "hosts.list.response",
+    });
+    return payload.directory;
+  }
+
+  async observeHosts(requestId?: string): Promise<{
+    directory: HostDirectory;
+    subscriptionId?: string;
+  }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "hosts.list.request", observe: true },
+      responseType: "hosts.list.response",
+    });
+    return {
+      directory: payload.directory,
+      ...(payload.subscriptionId ? { subscriptionId: payload.subscriptionId } : {}),
+    };
+  }
+
+  async releaseHosts(): Promise<void> {
+    await this.sendCorrelatedSessionRequest({
+      message: { type: "hosts.list.request", observe: false },
+      responseType: "hosts.list.response",
+    });
+  }
+
+  async addHost(input: HostAdd, requestId?: string): Promise<HostSummary> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "hosts.add.request", input },
+      responseType: "hosts.add.response",
+    });
+    return payload.host;
+  }
+
+  async updateHost(
+    registrationId: string,
+    patch: HostUpdate,
+    requestId?: string,
+  ): Promise<HostSummary> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "hosts.update.request", registrationId, patch },
+      responseType: "hosts.update.response",
+    });
+    return payload.host;
+  }
+
+  async removeHost(registrationId: string, requestId?: string): Promise<void> {
+    await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "hosts.remove.request", registrationId },
+      responseType: "hosts.remove.response",
+    });
+  }
+
+  async getMcpServerStatus(options?: {
+    observe?: boolean;
+    requestId?: string;
+  }): Promise<{ status: McpServerStatus; subscriptionId?: string }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId: options?.requestId,
+      message: {
+        type: "mcp_server.get_status.request",
+        ...(options?.observe !== undefined ? { observe: options.observe } : {}),
+      },
+      responseType: "mcp_server.get_status.response",
+    });
+    return {
+      status: payload.status,
+      ...(payload.subscriptionId ? { subscriptionId: payload.subscriptionId } : {}),
+    };
+  }
+
+  observeMcpServerStatus(): {
+    subscribe(observer: {
+      snapshot(snapshot: { status: McpServerStatus }): void;
+      update(message: { type: string; payload: unknown }): void;
+      error?(error: unknown): void;
+    }): () => void;
+    release(): Promise<void>;
+  } {
+    let off: (() => void) | null = null;
+    const active = { value: true };
+    return {
+      subscribe: (observer) => {
+        off?.();
+        let subscribed = true;
+        const unsubscribe = this.on("mcp_server.status.changed", (message) => {
+          if (subscribed) observer.update(message);
+        });
+        off = () => {
+          subscribed = false;
+          unsubscribe();
+        };
+        void (async () => {
+          try {
+            const payload = await this.getMcpServerStatus({ observe: true });
+            if (subscribed && active.value) observer.snapshot({ status: payload.status });
+          } catch (error) {
+            if (subscribed && active.value) observer.error?.(error);
+          }
+        })();
+        return () => {
+          if (off) {
+            off();
+            off = null;
+          }
+        };
+      },
+      release: async () => {
+        active.value = false;
+        off?.();
+        off = null;
+        await this.getMcpServerStatus({ observe: false }).catch(() => undefined);
+      },
+    };
+  }
+
+  async configureMcpServer(
+    patch: {
+      enabled?: boolean;
+      tunnelProviderId?: string | null;
+      publicUrl?: string | null;
+      auth?: McpServerConfigureAuthPatch;
+    },
+    requestId?: string,
+  ): Promise<McpServerStatus> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "mcp_server.configure.request",
+        ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+        ...(patch.tunnelProviderId !== undefined
+          ? { tunnelProviderId: patch.tunnelProviderId }
+          : {}),
+        ...(patch.publicUrl !== undefined ? { publicUrl: patch.publicUrl } : {}),
+        ...(patch.auth !== undefined ? { auth: patch.auth } : {}),
+      },
+      responseType: "mcp_server.configure.response",
+    });
+    return payload.status;
+  }
+
+  async getMcpServerAccess(options?: { observe?: boolean; requestId?: string }): Promise<{
+    credentials: McpServerCredential[];
+    approvals: McpServerApproval[];
+    subscriptionId?: string;
+  }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId: options?.requestId,
+      message: {
+        type: "mcp_server.access.list.request",
+        ...(options?.observe !== undefined ? { observe: options.observe } : {}),
+      },
+      responseType: "mcp_server.access.list.response",
+    });
+    return {
+      credentials: payload.credentials,
+      approvals: payload.approvals,
+      ...(payload.subscriptionId ? { subscriptionId: payload.subscriptionId } : {}),
+    };
+  }
+
+  observeMcpServerAccess(): {
+    subscribe(observer: {
+      snapshot(snapshot: {
+        credentials: McpServerCredential[];
+        approvals: McpServerApproval[];
+      }): void;
+      update(message: { type: string; payload: unknown }): void;
+      error?(error: unknown): void;
+    }): () => void;
+    release(): Promise<void>;
+  } {
+    let off: (() => void) | null = null;
+    const active = { value: true };
+    return {
+      subscribe: (observer) => {
+        off?.();
+        let subscribed = true;
+        const unsubscribe = this.on("mcp_server.access.changed", (message) => {
+          if (subscribed) observer.update(message);
+        });
+        off = () => {
+          subscribed = false;
+          unsubscribe();
+        };
+        void (async () => {
+          try {
+            const payload = await this.getMcpServerAccess({ observe: true });
+            if (subscribed && active.value) {
+              observer.snapshot({
+                credentials: payload.credentials,
+                approvals: payload.approvals,
+              });
+            }
+          } catch (error) {
+            if (subscribed && active.value) observer.error?.(error);
+          }
+        })();
+        return () => {
+          if (off) {
+            off();
+            off = null;
+          }
+        };
+      },
+      release: async () => {
+        active.value = false;
+        off?.();
+        off = null;
+        await this.getMcpServerAccess({ observe: false }).catch(() => undefined);
+      },
+    };
+  }
+
+  async createMcpServerToken(
+    input: { label: string; permissions: string[]; expiresAt?: string },
+    requestId?: string,
+  ): Promise<{ credential: McpServerCredential; token: string }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "mcp_server.tokens.create.request",
+        label: input.label,
+        permissions: input.permissions,
+        ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
+      },
+      responseType: "mcp_server.tokens.create.response",
+    });
+    return { credential: payload.credential, token: payload.token };
+  }
+
+  async revokeMcpServerCredential(credentialId: string, requestId?: string): Promise<boolean> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "mcp_server.credentials.revoke.request", credentialId },
+      responseType: "mcp_server.credentials.revoke.response",
+    });
+    return payload.revoked;
+  }
+
+  async decideMcpServerApproval(
+    input:
+      | { approvalId: string; decision: "approve"; permissions: string[] }
+      | { approvalId: string; decision: "deny" },
+    requestId?: string,
+  ): Promise<void> {
+    await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "mcp_server.approvals.decide.request",
+        approvalId: input.approvalId,
+        decision: input.decision,
+        ...(input.decision === "approve" ? { permissions: input.permissions } : {}),
+      },
+      responseType: "mcp_server.approvals.decide.response",
+    });
+  }
+
+  async createMcpServerApprovalCode(
+    permissions: string[],
+    requestId?: string,
+  ): Promise<{ code: string; expiresAt: string }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "mcp_server.approval_codes.create.request", permissions },
+      responseType: "mcp_server.approval_codes.create.response",
+    });
+    return { code: payload.code, expiresAt: payload.expiresAt };
+  }
+
+  async createNetworkTunnelTicket(
+    requestId?: string,
+  ): Promise<{ ticket: string; expiresAtMs: number }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "network.tunnel.create_ticket.request" },
+      responseType: "network.tunnel.create_ticket.response",
+    });
+    return { ticket: payload.ticket, expiresAtMs: payload.expiresAtMs };
+  }
+
+  async listTunnelProviders(requestId?: string): Promise<{ providers: TunnelProviderInfo[] }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "tunnel.providers.list.request" },
+      responseType: "tunnel.providers.list.response",
+    });
+    return { providers: payload.providers };
+  }
+
+  async listTunnelExposures(options?: {
+    observe?: boolean;
+    requestId?: string;
+  }): Promise<{ exposures: TunnelExposure[]; subscriptionId?: string }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId: options?.requestId,
+      message: {
+        type: "tunnel.exposures.list.request",
+        ...(options?.observe !== undefined ? { observe: options.observe } : {}),
+      },
+      responseType: "tunnel.exposures.list.response",
+    });
+    return {
+      exposures: payload.exposures,
+      ...(payload.subscriptionId ? { subscriptionId: payload.subscriptionId } : {}),
+    };
+  }
+
+  async openTunnelExposure(
+    input: {
+      providerId: string;
+      host: string;
+      port: number;
+      id?: string;
+      label?: string;
+      slug?: string;
+    },
+    requestId?: string,
+  ): Promise<TunnelExposure> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "tunnel.exposure.open.request",
+        providerId: input.providerId,
+        host: input.host,
+        port: input.port,
+        ...(input.id !== undefined ? { id: input.id } : {}),
+        ...(input.label !== undefined ? { label: input.label } : {}),
+        ...(input.slug !== undefined ? { slug: input.slug } : {}),
+      },
+      responseType: "tunnel.exposure.open.response",
+    });
+    return payload.exposure;
+  }
+
+  async closeTunnelExposure(
+    exposureId: string,
+    requestId?: string,
+  ): Promise<{ exposureId: string; closed: boolean }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "tunnel.exposure.close.request", exposureId },
+      responseType: "tunnel.exposure.close.response",
+    });
+    return { exposureId: payload.exposureId, closed: payload.closed };
+  }
+
+  private requireConnectedHosts(): void {
+    if (this.getLastServerInfoMessage()?.features?.connectedHosts !== true) {
+      throw Object.assign(new Error("Update the destination daemon"), {
+        code: "unsupported_capability",
+      });
+    }
+  }
+
+  async openHostRoute(serverId: string, scopeId: string): Promise<string> {
+    this.requireConnectedHosts();
+    try {
+      const payload = await this.sendCorrelatedSessionRequest({
+        message: { type: "hosts.route.open.request", serverId, scopeId },
+        responseType: "hosts.route.open.response",
+      });
+      return payload.routeId;
+    } catch (error) {
+      throw Object.assign(error instanceof Error ? error : new Error("Host route failed"), {
+        serverId,
+      });
+    }
+  }
+
+  async openHostLink(
+    channelId: string,
+    options?: { flowControl: true },
+  ): Promise<string | { routeId: string; flowControl: boolean }> {
+    if (this.getLastServerInfoMessage()?.features?.hostMultiplexing !== true) {
+      throw Object.assign(new Error("Update the destination daemon"), {
+        code: "unsupported_capability",
+      });
+    }
+    const response = await this.sendCorrelatedSessionRequest({
+      message: {
+        type: "hosts.link.open.request",
+        channelId,
+        ...(options?.flowControl ? { flowControl: true } : {}),
+      },
+      responseType: "hosts.link.open.response",
+    });
+    return options?.flowControl
+      ? { routeId: response.routeId, flowControl: response.flowControl === true }
+      : response.routeId;
+  }
+
+  acknowledgeHostLink(routeId: string, sequence: number): Promise<void> {
+    this.sendSessionMessage(
+      SessionInboundMessageSchema.parse({
+        type: "hosts.link.ack.request",
+        routeId,
+        sequence,
+      }),
+    );
+    return Promise.resolve();
+  }
+
+  sendHostFrame(routeId: string, data: string | Uint8Array): Promise<void> {
+    if (typeof data === "string") {
+      this.sendSessionMessage(
+        SessionInboundMessageSchema.parse({
+          type: "hosts.route.frame.request",
+          routeId,
+          data,
+          binary: false,
+        }),
+      );
+      return Promise.resolve();
+    }
+    if (!this.isConnected || !this.transport) {
+      return Promise.reject(new Error("Transport not connected"));
+    }
+    this.sendTransportFrame(encodeHostRouteFrame(routeId, data));
+    return Promise.resolve();
+  }
+
+  cancelHostRoute(scopeId: string): void {
+    if (!this.isConnected || !this.transport) return;
+    this.sendSessionMessage(
+      SessionInboundMessageSchema.parse({
+        type: "hosts.route.close.request",
+        scopeId,
+      }),
+    );
+  }
+
+  closeHostRoute(routeId: string): void {
+    if (!this.isConnected || !this.transport) return;
+    this.sendSessionMessage(
+      SessionInboundMessageSchema.parse({
+        type: "hosts.route.close.request",
+        routeId,
+      }),
+    );
   }
 
   on<TType extends SessionOutboundMessage["type"]>(
@@ -2535,6 +3266,51 @@ export class DaemonConnection {
       message: { type: "workspace.script.stop.request", workspaceId, scriptName },
       responseType: "workspace.script.stop.response",
     });
+  }
+
+  async openWorkspaceScriptTunnel(
+    workspaceId: string,
+    scriptName: string,
+    providerId: string,
+    requestId?: string,
+  ): Promise<{
+    script: Extract<
+      SessionOutboundMessage,
+      { type: "workspace.script.tunnel.open.response" }
+    >["payload"]["script"];
+    error: string | null;
+  }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "workspace.script.tunnel.open.request",
+        workspaceId,
+        scriptName,
+        providerId,
+      },
+      responseType: "workspace.script.tunnel.open.response",
+      timeout: 35_000,
+    });
+    return { script: payload.script ?? null, error: payload.error ?? null };
+  }
+
+  async closeWorkspaceScriptTunnel(
+    workspaceId: string,
+    scriptName: string,
+    requestId?: string,
+  ): Promise<{
+    script: Extract<
+      SessionOutboundMessage,
+      { type: "workspace.script.tunnel.close.response" }
+    >["payload"]["script"];
+    error: string | null;
+  }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "workspace.script.tunnel.close.request", workspaceId, scriptName },
+      responseType: "workspace.script.tunnel.close.response",
+    });
+    return { script: payload.script ?? null, error: payload.error ?? null };
   }
 
   async archiveWorkspace(
@@ -4823,34 +5599,34 @@ export class DaemonConnection {
     });
   }
 
+  async setTailscaleEnabled(
+    enabled: boolean,
+    confirmed = false,
+    requestId?: string,
+  ): Promise<DaemonTailscaleSetResponse["payload"]> {
+    return this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "daemon.tailscale.set.request",
+        enabled,
+        confirmed,
+      },
+      responseType: "daemon.tailscale.set.response",
+    });
+  }
+
   async getDaemonStatus(options?: DaemonStatusOptions): Promise<DaemonStatusPayload> {
     return this.sendCorrelatedSessionRequest({
       requestId: options?.requestId,
       message: {
         type: "daemon.get_status.request",
+        ...(options?.includeProviders !== undefined
+          ? { includeProviders: options.includeProviders }
+          : {}),
+        ...(options?.forceRefresh !== undefined ? { forceRefresh: options.forceRefresh } : {}),
       },
       responseType: "daemon.get_status.response",
       timeout: options?.timeout,
-    });
-  }
-
-  // exchangeHostSync merges records and edits with the daemon's replica and returns the result.
-  //
-  // One call covers pull and push. The daemon rejects the whole exchange when a record carries a
-  // credential, and reports that in `error` rather than throwing.
-  async exchangeHostSync(input: {
-    records?: HostSyncRecord[];
-    changes?: HostSyncChange[];
-    requestId?: string;
-  }): Promise<HostSyncExchangeResponse["payload"]> {
-    return this.sendCorrelatedSessionRequest({
-      requestId: input.requestId,
-      message: {
-        type: "hosts.sync.exchange.request",
-        ...(input.records ? { records: input.records } : {}),
-        ...(input.changes ? { changes: input.changes } : {}),
-      },
-      responseType: "hosts.sync.exchange.response",
     });
   }
 
@@ -4865,6 +5641,253 @@ export class DaemonConnection {
       responseType: "daemon.get_pairing_offer.response",
       timeout: options?.timeout,
     });
+  }
+
+  async setDaemonPassword(
+    input: SetDaemonPasswordInput,
+    requestId?: string,
+  ): Promise<SetDaemonPasswordResult> {
+    return this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "daemon.auth.password.set.request",
+        password: input.password,
+        ...(input.currentPassword !== undefined ? { currentPassword: input.currentPassword } : {}),
+      },
+      responseType: "daemon.auth.password.set.response",
+    });
+  }
+
+  async listConnectedClients(
+    options?: DaemonClientsListOptions,
+  ): Promise<DaemonClientsListPayload> {
+    return this.sendCorrelatedSessionRequest({
+      requestId: options?.requestId,
+      message: {
+        type: "daemon.clients.list.request",
+        ...(options?.observe !== undefined ? { observe: options.observe } : {}),
+        ...(options?.includeInternal !== undefined
+          ? { includeInternal: options.includeInternal }
+          : {}),
+      },
+      responseType: "daemon.clients.list.response",
+      timeout: options?.timeout,
+    });
+  }
+
+  async getAccessStatus(requestId?: string): Promise<AccessStatusPayload> {
+    return this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "access.status.get.request" },
+      responseType: "access.status.get.response",
+    });
+  }
+
+  async setAccessPolicy(
+    input: { mode?: "open" | "protected"; relayRequiresAuth?: boolean },
+    requestId?: string,
+  ): Promise<AccessPolicyResult> {
+    return this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "access.policy.set.request",
+        ...(input.mode !== undefined ? { mode: input.mode } : {}),
+        ...(input.relayRequiresAuth !== undefined
+          ? { relayRequiresAuth: input.relayRequiresAuth }
+          : {}),
+      },
+      responseType: "access.policy.set.response",
+    });
+  }
+
+  async listAccessAccounts(options?: {
+    observe?: boolean;
+    requestId?: string;
+  }): Promise<AccessAccountsPayload> {
+    return this.sendCorrelatedSessionRequest({
+      requestId: options?.requestId,
+      message: {
+        type: "access.accounts.list.request",
+        ...(options?.observe !== undefined ? { observe: options.observe } : {}),
+      },
+      responseType: "access.accounts.list.response",
+    });
+  }
+
+  async createAccessInvitation(
+    input: AccessInvitationCreateInput,
+    requestId?: string,
+  ): Promise<{ invitation: AccessInvitationSummary; token: string }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "access.invitation.create.request",
+        targetKind: input.targetKind,
+        ...(input.targetAccountId !== undefined ? { targetAccountId: input.targetAccountId } : {}),
+        ...(input.targetLabel !== undefined ? { targetLabel: input.targetLabel } : {}),
+        ...(input.targetPermissions !== undefined
+          ? { targetPermissions: input.targetPermissions }
+          : {}),
+        ...(input.expiresInMs !== undefined ? { expiresInMs: input.expiresInMs } : {}),
+      },
+      responseType: "access.invitation.create.response",
+    });
+    return { invitation: payload.invitation, token: payload.token };
+  }
+
+  async listAccessInvitations(
+    requestId?: string,
+  ): Promise<{ invitations: AccessInvitationSummary[] }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "access.invitation.list.request" },
+      responseType: "access.invitation.list.response",
+    });
+    return { invitations: payload.invitations };
+  }
+
+  async revokeAccessInvitation(
+    invitationId: string,
+    requestId?: string,
+  ): Promise<{ invitationId: string; revoked: boolean }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "access.invitation.revoke.request", invitationId },
+      responseType: "access.invitation.revoke.response",
+    });
+    return { invitationId: payload.invitationId, revoked: payload.revoked };
+  }
+
+  async updateAccessAccount(
+    input: AccessAccountUpdate,
+    requestId?: string,
+  ): Promise<AccessAccountEntry> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "access.account.update.request",
+        ...(input.accountId !== undefined ? { accountId: input.accountId } : {}),
+        ...(input.label !== undefined ? { label: input.label } : {}),
+        ...(input.permissions !== undefined ? { permissions: input.permissions } : {}),
+        ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
+      },
+      responseType: "access.account.update.response",
+    });
+    return payload.account;
+  }
+
+  async setAccessAccountAvatar(
+    input: { accountId?: string; source: { type: "default" } | { type: "upload"; data: string } },
+    requestId?: string,
+  ): Promise<{ accountId: string; avatarRevision: string | null }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "access.account.avatar.set.request",
+        ...(input.accountId !== undefined ? { accountId: input.accountId } : {}),
+        source: input.source,
+      },
+      responseType: "access.account.avatar.set.response",
+    });
+    return { accountId: payload.accountId, avatarRevision: payload.avatarRevision };
+  }
+
+  async getAccessAccountAvatar(
+    accountId: string,
+    requestId?: string,
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "access.account.avatar.get.response" }>["payload"]
+  > {
+    return this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "access.account.avatar.get.request", accountId },
+      responseType: "access.account.avatar.get.response",
+    });
+  }
+
+  async revokeAccessAccount(
+    accountId: string,
+    requestId?: string,
+  ): Promise<{ accountId: string; revoked: boolean }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "access.account.revoke.request", accountId },
+      responseType: "access.account.revoke.response",
+    });
+    return { accountId: payload.accountId, revoked: payload.revoked };
+  }
+
+  async upsertExternalAccessAccount(
+    input: {
+      provider: string;
+      subject: string;
+      label: string;
+      service?: boolean;
+      permissions: string[];
+      metadata?: Record<string, unknown>;
+      allowReactivate?: boolean;
+    },
+    requestId?: string,
+  ): Promise<AccessAccountEntry> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "access.account.upsert_external.request",
+        provider: input.provider,
+        subject: input.subject,
+        label: input.label,
+        permissions: input.permissions,
+        ...(input.service !== undefined ? { service: input.service } : {}),
+        ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
+        ...(input.allowReactivate !== undefined ? { allowReactivate: input.allowReactivate } : {}),
+      },
+      responseType: "access.account.upsert_external.response",
+    });
+    return payload.account;
+  }
+
+  async revokeAccessCredential(
+    credentialId: string,
+    requestId?: string,
+  ): Promise<{ credentialId: string; revoked: boolean }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "access.credential.revoke.request", credentialId },
+      responseType: "access.credential.revoke.response",
+    });
+    return { credentialId: payload.credentialId, revoked: payload.revoked };
+  }
+
+  async evictAccessSession(
+    input: { sessionId?: string; accountId?: string },
+    requestId?: string,
+  ): Promise<{ evicted: number }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "access.session.evict.request",
+        ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
+        ...(input.accountId !== undefined ? { accountId: input.accountId } : {}),
+      },
+      responseType: "access.session.evict.response",
+    });
+    return { evicted: payload.evicted };
+  }
+
+  async setAccessSessionScope(
+    input: { sessionId: string; scope: SessionScope | null },
+    requestId?: string,
+  ): Promise<{ sessionId: string; updated: boolean; scope: SessionScope | null }> {
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "access.session.set_scope.request",
+        sessionId: input.sessionId,
+        scope: input.scope,
+      },
+      responseType: "access.session.set_scope.response",
+    });
+    return { sessionId: payload.sessionId, updated: payload.updated, scope: payload.scope };
   }
 
   async collectDiagnostics(requestId?: string): Promise<DiagnosticsPayload> {
@@ -5292,194 +6315,6 @@ export class DaemonConnection {
   }
 
   // ============================================================================
-  // Tunnel binary frames (daemon-to-daemon port forwarding)
-  // ============================================================================
-
-  private tunnelFrameListeners: Set<(frame: TunnelFrame) => void> = new Set();
-
-  onTunnelFrame(handler: (frame: TunnelFrame) => void): () => void {
-    this.tunnelFrameListeners.add(handler);
-    return () => {
-      this.tunnelFrameListeners.delete(handler);
-    };
-  }
-
-  private handleTunnelFrame(frame: TunnelFrame): void {
-    for (const handler of this.tunnelFrameListeners) {
-      try {
-        handler(frame);
-      } catch (error) {
-        this.logger.error({ err: error }, "Tunnel frame listener failed");
-      }
-    }
-  }
-
-  sendTunnelFrame(
-    opcode: TunnelFrame["opcode"],
-    tunnelId: string,
-    payload?: Uint8Array | ArrayBuffer | string,
-  ): void {
-    this.sendBinaryFrame(encodeTunnelFrame({ opcode, tunnelId, payload }));
-  }
-
-  // ============================================================================
-  // Tunnel RPCs (daemon-to-daemon port forwarding)
-  // ============================================================================
-
-  async openTunnel(remotePort: number, requestId?: string): Promise<TunnelOpenResponse["payload"]> {
-    const resolvedRequestId = this.createRequestId(requestId);
-    const message = SessionInboundMessageSchema.parse({
-      type: "tunnel.open.request",
-      remotePort,
-      requestId: resolvedRequestId,
-    });
-    const response = await this.sendRequest({
-      requestId: resolvedRequestId,
-      message,
-      options: { skipQueue: true },
-      select: (msg) => {
-        if (msg.type !== "tunnel.open.response") return null;
-        if (msg.payload.requestId !== resolvedRequestId) return null;
-        return msg.payload;
-      },
-    });
-    return response;
-  }
-
-  async listTunnels(
-    requestId?: string,
-  ): Promise<Extract<TunnelListResponse, { type: "tunnel.list.response" }>["payload"]> {
-    const resolvedRequestId = this.createRequestId(requestId);
-    const message = SessionInboundMessageSchema.parse({
-      type: "tunnel.list.request",
-      requestId: resolvedRequestId,
-    });
-    const response = await this.sendRequest({
-      requestId: resolvedRequestId,
-      message,
-      options: { skipQueue: true },
-      select: (msg) => {
-        if (msg.type !== "tunnel.list.response") return null;
-        if (msg.payload.requestId !== resolvedRequestId) return null;
-        return msg.payload;
-      },
-    });
-    return response;
-  }
-
-  async createTunnel(
-    config: {
-      peerId: string;
-      peerHostname?: string;
-      url?: string;
-      password?: string;
-      daemonPublicKeyB64?: string;
-      replaceRemotePort?: number;
-      replaceRemoteHost?: string;
-      forwards: Array<{
-        remotePort: number;
-        remoteHost?: string;
-        localPort?: number;
-        listenHost?: string;
-        disabled?: boolean;
-        label?: string;
-      }>;
-    },
-    requestId?: string,
-  ): Promise<Extract<TunnelCreateResponse, { type: "tunnel.create.response" }>["payload"]> {
-    const resolvedRequestId = this.createRequestId(requestId);
-    const message = SessionInboundMessageSchema.parse({
-      type: "tunnel.create.request",
-      config,
-      requestId: resolvedRequestId,
-    });
-    const response = await this.sendRequest({
-      requestId: resolvedRequestId,
-      message,
-      options: { skipQueue: true },
-      select: (msg) => {
-        if (msg.type !== "tunnel.create.response") return null;
-        if (msg.payload.requestId !== resolvedRequestId) return null;
-        return msg.payload;
-      },
-    });
-    return response;
-  }
-
-  // grantTunnel allows a daemon, identified by its public key, to open a destination on this host.
-  //
-  // Written on the target. The caller holds this daemon's password, which is what authorizes the
-  // grant. The grant is local and is not part of the synced replica.
-  async grantTunnel(
-    grant: { publicKey: string; host?: string; port: number },
-    requestId?: string,
-  ): Promise<{ ok: boolean; error?: string }> {
-    const resolvedRequestId = this.createRequestId(requestId);
-    const message = SessionInboundMessageSchema.parse({
-      type: "tunnel.grant.request",
-      publicKey: grant.publicKey,
-      ...(grant.host ? { host: grant.host } : {}),
-      port: grant.port,
-      requestId: resolvedRequestId,
-    });
-    return this.sendRequest({
-      requestId: resolvedRequestId,
-      message,
-      options: { skipQueue: true },
-      select: (msg) => {
-        if (msg.type !== "tunnel.grant.response") return null;
-        if (msg.payload.requestId !== resolvedRequestId) return null;
-        return { ok: msg.payload.ok, error: msg.payload.error };
-      },
-    });
-  }
-
-  async removeTunnel(
-    peerId: string,
-    requestId?: string,
-    remotePort?: number,
-    remoteHost?: string,
-  ): Promise<Extract<TunnelRemoveResponse, { type: "tunnel.remove.response" }>["payload"]> {
-    const resolvedRequestId = this.createRequestId(requestId);
-    const message = SessionInboundMessageSchema.parse({
-      type: "tunnel.remove.request",
-      peerId,
-      ...(remotePort !== undefined ? { remotePort } : {}),
-      ...(remoteHost ? { remoteHost } : {}),
-      requestId: resolvedRequestId,
-    });
-    const response = await this.sendRequest({
-      requestId: resolvedRequestId,
-      message,
-      options: { skipQueue: true },
-      select: (msg) => {
-        if (msg.type !== "tunnel.remove.response") return null;
-        if (msg.payload.requestId !== resolvedRequestId) return null;
-        return msg.payload;
-      },
-    });
-    return response;
-  }
-
-  async closeTunnel(tunnelId: string, requestId?: string): Promise<void> {
-    const resolvedRequestId = this.createRequestId(requestId);
-    const message = SessionInboundMessageSchema.parse({
-      type: "tunnel.close.request",
-      tunnelId,
-      requestId: resolvedRequestId,
-    });
-    await this.sendRequest({
-      requestId: resolvedRequestId,
-      message,
-      options: { skipQueue: true },
-      select: (msg) => {
-        if (msg.type !== "tunnel.close.response") return null;
-        if (msg.payload.requestId !== resolvedRequestId) return null;
-        return msg.payload;
-      },
-    });
-  }
-
   sendTerminalInput(terminalId: string, message: TerminalInput["message"]): void {
     const frame = this.terminalStreams.encodeInput(terminalId, message);
     if (frame) {
@@ -5726,24 +6561,9 @@ export class DaemonConnection {
     return this.config.url;
   }
 
-  // sendRelayPassword proves the daemon password on a relay connection. It travels as a session
-  // message, which the relay transport encrypts, so the relay forwards ciphertext. It goes out on every
-  // relay connection, including one to a host with no password: there is nothing to prove then,
-  // and the answer is a plain ok so the handshake continues instead of stalling.
-  private sendRelayPassword(): void {
-    const password = normalizePassword(this.config.password);
-    this.sendJsonMessage("session", "auth.password.submit.request", {
-      type: "session",
-      message: {
-        type: "auth.password.submit.request",
-        requestId: this.createRequestId(),
-        password: password ?? "",
-      },
-    });
-  }
-
   private sendHelloMessage(): void {
-    if (!this.transport) {
+    const transport = this.transport;
+    if (!transport) {
       this.scheduleReconnect({
         reason: "Transport unavailable before hello",
         event: "HELLO_TRANSPORT_MISSING",
@@ -5751,15 +6571,41 @@ export class DaemonConnection {
       });
       return;
     }
+    void this.sendHelloMessageAsync(transport);
+  }
 
+  private async sendHelloMessageAsync(
+    transport: NonNullable<DaemonConnection["transport"]>,
+  ): Promise<void> {
     try {
+      const keyStore = this.config.deviceKeyStore ?? null;
+      const keypair = keyStore ? await keyStore.getOrCreateKeypair() : null;
+      if (this.transport !== transport) {
+        return;
+      }
+      this.activeDeviceKeypair = keypair;
+      this.sentDeviceAuthHello = keypair !== null;
+      const password = normalizePassword(this.config.password);
+      const auth = password ? { kind: "password" as const, password } : undefined;
+      const invite = normalizePassword(this.config.invite);
+      const clientInfo = this.config.clientInfo ?? detectBrowserClientInfo();
+      const device =
+        keypair !== null ? buildHelloDevice(this.config, keypair, clientInfo) : undefined;
       this.sendJsonMessage("hello", "hello", {
         type: "hello",
-        connectionId: this.config.connectionId,
+        clientId: this.config.connectionId,
+        clientType: "browser",
         protocolVersion: 1,
         ...(this.config.appVersion ? { appVersion: this.config.appVersion } : {}),
+        ...(clientInfo ? { clientInfo } : {}),
+        ...(auth ? { auth } : {}),
+        ...(invite ? { invite } : {}),
+        ...(device ? { device, capabilities: { deviceAuth: true } } : {}),
       });
     } catch (error) {
+      if (this.transport !== transport) {
+        return;
+      }
       const message = error instanceof Error ? error.message : "Failed to send hello message";
       this.lastErrorValue = message;
       this.scheduleReconnect({
@@ -5770,7 +6616,87 @@ export class DaemonConnection {
     }
   }
 
+  private resolvePinnedServerId(): string | null {
+    const configured = normalizePassword(this.config.serverId);
+    if (configured) return configured;
+    try {
+      const parsed = new URL(this.config.url);
+      if (!isRelayClientWebSocketUrl(this.config.url)) return null;
+      const raw = parsed.searchParams.get("serverId")?.trim();
+      return raw && raw.length > 0 ? raw : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private failDeviceAuthHandshake(message: string): void {
+    this.shouldReconnect = false;
+    this.lastErrorValue = message;
+    this.disposeTransport(4401, message);
+    this.updateConnectionState(
+      { status: "disconnected", reason: message },
+      { event: "DAEMON_IDENTITY_MISMATCH", reason: message, reasonCode: "auth_identity_mismatch" },
+    );
+    this.rejectConnect(new Error(message));
+  }
+
+  private handleHelloChallenge(challenge: WSHelloChallengeMessage): void {
+    if (!this.sentDeviceAuthHello) {
+      return;
+    }
+    const keypair = this.activeDeviceKeypair;
+    if (!keypair) {
+      this.failDeviceAuthHandshake("Device keypair unavailable for challenge response");
+      return;
+    }
+    if (!challenge.nonce || !challenge.daemonPublicKeyB64) {
+      this.failDeviceAuthHandshake("Invalid device authentication challenge");
+      return;
+    }
+    const pinnedDaemonPublicKeyB64 =
+      normalizePassword(this.config.pinnedDaemonPublicKeyB64) ??
+      normalizePassword(this.config.e2ee?.daemonPublicKeyB64);
+    if (pinnedDaemonPublicKeyB64 && challenge.daemonPublicKeyB64 !== pinnedDaemonPublicKeyB64) {
+      this.failDeviceAuthHandshake("Daemon public key mismatch");
+      return;
+    }
+    const pinnedServerId = this.resolvePinnedServerId();
+    const challengeServerId = normalizePassword(challenge.serverId);
+    if (pinnedServerId && challengeServerId && challengeServerId !== pinnedServerId) {
+      this.failDeviceAuthHandshake("Daemon serverId mismatch");
+      return;
+    }
+    const effectiveServerId = challengeServerId ?? pinnedServerId;
+    if (!effectiveServerId) {
+      this.failDeviceAuthHandshake("Daemon serverId is required for device authentication");
+      return;
+    }
+    try {
+      const signatureB64 = signDeviceAuthChallenge({
+        privateKeyBytes: keypair.privateKeyBytes,
+        serverId: effectiveServerId,
+        daemonPublicKeyB64: challenge.daemonPublicKeyB64,
+        nonce: challenge.nonce,
+      });
+      this.sendJsonMessage("hello.proof", "hello.proof", {
+        type: "hello.proof",
+        alg: "ed25519",
+        signatureB64,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to send hello.proof";
+      this.disposeTransport(1011, message);
+      this.scheduleReconnect({
+        reason: message,
+        event: "HELLO_PROOF_SEND_FAILED",
+        reasonCode: "transport_error",
+      });
+    }
+  }
+
   private disposeTransport(code = 1001, reason = "Reconnecting"): void {
+    this.activeDeviceKeypair = null;
+    this.sentDeviceAuthHello = false;
     this.providerSnapshotUpdates.pause();
     this.stopLivenessHeartbeat();
     this.cleanupTransport();
@@ -5848,6 +6774,22 @@ export class DaemonConnection {
     }
   }
 
+  private handleHelloRejected(message: {
+    reason?: unknown;
+    accepts?: unknown;
+    message?: unknown;
+  }): void {
+    const rejection = normalizeHelloRejection(message);
+    this.helloRejectionValue = rejection;
+    this.recordFailure(describeHelloRejection(rejection), {
+      phase: "hello",
+      helloRejection: rejection,
+    });
+    if (NON_RETRYABLE_HELLO_REJECTION_REASONS.has(rejection.reason)) {
+      this.shouldReconnect = false;
+    }
+  }
+
   private handleJsonPayload(payload: string, rawBytesLength: number | undefined): void {
     const bytes = rawBytesLength ?? payload.length;
     const startMs = perfNow();
@@ -5893,13 +6835,8 @@ export class DaemonConnection {
 
     this.recordInbound();
 
-    if (parsed.data.type === "pong") {
-      this.traceInstant("byspace.ws.message.inbound", {
-        envelopeType: "pong",
-        messageType: "pong",
-      });
-      this.resolvePingProbe();
-      this.runtimeMetrics?.recordMessage("pong", bytes, perfNow() - startMs);
+    if (parsed.data.type !== "session") {
+      this.handleNonSessionMessage(parsed.data, bytes, startMs);
       return;
     }
 
@@ -5921,14 +6858,43 @@ export class DaemonConnection {
     }
   }
 
+  private handleNonSessionMessage(
+    message: Exclude<WSOutboundMessage, { type: "session" }>,
+    bytes: number,
+    startMs: number,
+  ): void {
+    if (message.type === "hello.challenge") {
+      this.handleHelloChallenge(message);
+      return;
+    }
+    if (message.type === "hello.rejected") {
+      this.handleHelloRejected(message);
+      return;
+    }
+    if (message.type === "pong") {
+      this.traceInstant("byspace.ws.message.inbound", {
+        envelopeType: "pong",
+        messageType: "pong",
+      });
+      this.resolvePingProbe();
+      this.runtimeMetrics?.recordMessage("pong", bytes, perfNow() - startMs);
+    }
+  }
+
   private tryHandleBinaryFrame(rawBytes: Uint8Array): boolean {
     const traceEnabled = this.config.trace?.isEnabled() === true;
     const receivedAtMs = traceEnabled ? perfNow() : 0;
-    const tunnelFrame = decodeTunnelFrame(rawBytes);
-    if (tunnelFrame) {
+    if (rawBytes[0] === HOST_ROUTE_OPCODE) {
+      const frame = decodeHostRouteFrame(rawBytes);
+      if (!frame) return false;
       this.recordInbound();
-      this.handleTunnelFrame(tunnelFrame);
-      this.runtimeMetrics?.recordBinaryFrame("other", rawBytes.byteLength, 0);
+      for (const handler of this.hostFrameListeners) {
+        try {
+          handler(frame);
+        } catch {
+          // A listener failure must not break sibling routes.
+        }
+      }
       return true;
     }
     const fileFrame = decodeFileTransferFrame(rawBytes);
@@ -6119,25 +7085,36 @@ export class DaemonConnection {
     }
   }
 
-  private scheduleReconnect(input?: {
-    reason?: string;
-    event?: string;
-    reasonCode?: string;
-  }): void {
-    if (this.reconnectTimeout) {
-      clearTimeout(this.reconnectTimeout);
-      this.reconnectTimeout = null;
+  private updateFailureOnReconnect(
+    reason: string,
+    input?: { closeCode?: number; closeReason?: string },
+  ): void {
+    const previous = this.lastFailureValue;
+    const next: Partial<DaemonConnectionFailureInfo> = previous ? { ...previous } : {};
+    next.message = reason.trim();
+    const transport = this.transportKind();
+    if (transport) next.transport = transport;
+    if (input?.closeCode !== undefined) next.closeCode = input.closeCode;
+    if (input?.closeReason !== undefined) {
+      next.closeReason = input.closeReason;
+    } else if (previous?.closeReason) {
+      next.closeReason = previous.closeReason;
     }
-    const wasDisposed = this.connectionState.status === "disposed";
-    const reason = input?.reason;
+    this.lastFailureValue = {
+      ...next,
+      message: next.message ?? null,
+    };
+  }
 
-    if (typeof reason === "string" && reason.trim().length > 0) {
-      this.lastErrorValue = reason.trim();
-    }
+  private clearReconnectTimeout(): void {
+    if (!this.reconnectTimeout) return;
+    clearTimeout(this.reconnectTimeout);
+    this.reconnectTimeout = null;
+  }
 
+  private pausePendingWorkForReconnect(reason: string | undefined): void {
     this.providerSnapshotUpdates.pause();
     this.stopLivenessHeartbeat();
-
     // Clear all pending waiters and queued sends since the connection was lost
     // and responses from the previous connection will never arrive.
     this.clearWaiters(new Error(reason ?? "Connection lost"));
@@ -6145,6 +7122,36 @@ export class DaemonConnection {
     this.rejectPingProbe(new Error(reason ?? "Connection lost"));
     this.terminalStreams.clearSlots();
     this.lastServerInfoMessage = null;
+    if (this.helloRejectionValue) {
+      this.shouldReconnect = false;
+    }
+  }
+
+  private rejectStoppedReconnect(reason: string | undefined): void {
+    this.rejectConnect(
+      this.helloRejectionValue
+        ? new DaemonHelloRejectedError(this.helloRejectionValue)
+        : new Error(reason ?? "Transport disconnected before connect"),
+    );
+  }
+
+  private scheduleReconnect(input?: {
+    reason?: string;
+    event?: string;
+    reasonCode?: string;
+    closeCode?: number;
+    closeReason?: string;
+  }): void {
+    this.clearReconnectTimeout();
+    const wasDisposed = this.connectionState.status === "disposed";
+    const reason = input?.reason;
+
+    if (typeof reason === "string" && reason.trim().length > 0) {
+      this.lastErrorValue = reason.trim();
+      this.updateFailureOnReconnect(reason, input);
+    }
+
+    this.pausePendingWorkForReconnect(reason);
 
     if (wasDisposed) {
       this.rejectConnect(new Error(reason ?? "Daemon connection is disposed"));
@@ -6152,7 +7159,7 @@ export class DaemonConnection {
     }
     this.emitDisconnectedStateForReconnect(reason, input);
     if (!this.shouldReconnect || this.config.reconnect?.enabled === false) {
-      this.rejectConnect(new Error(reason ?? "Transport disconnected before connect"));
+      this.rejectStoppedReconnect(reason);
       return;
     }
 
@@ -6161,12 +7168,25 @@ export class DaemonConnection {
 
   private emitDisconnectedStateForReconnect(
     reason: string | undefined,
-    input: { reason?: string; event?: string; reasonCode?: string } | undefined,
+    input:
+      | {
+          reason?: string;
+          event?: string;
+          reasonCode?: string;
+          closeCode?: number;
+          closeReason?: string;
+        }
+      | undefined,
   ): void {
+    const failure = this.lastFailureValue;
+    const closeCode = input?.closeCode ?? failure?.closeCode;
+    const closeReason = input?.closeReason ?? failure?.closeReason;
     this.updateConnectionState(
       {
         status: "disconnected",
         ...(reason ? { reason } : {}),
+        ...(closeCode !== undefined ? { closeCode } : {}),
+        ...(closeCode !== undefined && closeReason ? { closeReason } : {}),
       },
       {
         event: input?.event ?? "TRANSPORT_CLOSE",
@@ -6230,7 +7250,7 @@ export class DaemonConnection {
   }
 
   private disconnectForLiveness(error: Error): void {
-    this.lastErrorValue = error.message;
+    this.recordFailure(error.message, { phase: "transport", closeReason: error.message });
     // Browser WebSocket.close rejects reserved status 1001 from application code.
     this.disposeTransport(4002, "Liveness check timed out");
     this.scheduleReconnect({
@@ -6264,10 +7284,21 @@ export class DaemonConnection {
     if (consumerMessage.type === "status") {
       const serverInfo = parseServerInfoStatusPayload(consumerMessage.payload);
       if (serverInfo) {
+        const pinnedServerId = this.resolvePinnedServerId();
+        if (pinnedServerId && serverInfo.serverId !== pinnedServerId) {
+          this.failDeviceAuthHandshake("Daemon serverId mismatch");
+          return;
+        }
         this.lastServerInfoMessage = serverInfo;
+        if (this.config.invite && serverInfo.currentAccount) {
+          // A one-time invite token is consumed once admission proves it was redeemed.
+          this.config = { ...this.config, invite: undefined };
+        }
         if (this.connectionState.status === "connecting") {
           this.resetConnectTimeout();
           this.reconnectAttempt = 0;
+          this.lastErrorValue = null;
+          this.lastFailureValue = null;
           this.updateConnectionState({ status: "connected" }, { event: "HELLO_SERVER_INFO" });
           this.startLivenessHeartbeat();
           this.subscriptions.restore();

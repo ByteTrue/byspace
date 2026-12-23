@@ -69,6 +69,16 @@ type WorkspaceRecord struct {
 	// generated slug (no explicit branchName) and has not yet been auto-renamed or manually touched.
 	BranchAutoNameEligible bool    `json:"branchAutoNameEligible,omitempty"`
 	InitialAutoBranch      *string `json:"initialAutoBranch,omitempty"`
+	// Title is the user-visible workspace title, layered over the derived display name.
+	Title *string `json:"title,omitempty"`
+	// Metadata is the structured, JSON-serializable workspace metadata map.
+	Metadata map[string]any `json:"metadata,omitempty"`
+	// Background hides a workspace from default listings and the sidebar.
+	Background bool `json:"background,omitempty"`
+	// IsBySpaceOwnedDirectory marks a standalone, projectless managed workspace directory.
+	IsBySpaceOwnedDirectory bool `json:"isBySpaceOwnedDirectory,omitempty"`
+	// ParentWorkspaceID records creation ancestry, independent of placement.
+	ParentWorkspaceID string `json:"parentWorkspaceId,omitempty"`
 }
 
 // AgentRuntimeInfo mirrors runtimeInfo in StoredAgentRecord.
@@ -149,6 +159,7 @@ type AgentRecord struct {
 	AttentionTimestamp *string                 `json:"attentionTimestamp,omitempty"`
 	Internal           bool                    `json:"internal,omitempty"`
 	ArchivedAt         *string                 `json:"archivedAt,omitempty"`
+	Background         bool                    `json:"background,omitempty"`
 }
 
 // Store manages the file-backed JSON stores under $BYSPACE_HOME.
@@ -435,6 +446,31 @@ func (s *Store) UpsertWorkspace(record WorkspaceRecord) error {
 	return writeJSONArray(s.workspacesPath(), list)
 }
 
+// UpdateWorkspace mutates one workspace record atomically under the store lock.
+// It returns nil when no record has that id.
+func (s *Store) UpdateWorkspace(workspaceID string, mutate func(*WorkspaceRecord) error) (*WorkspaceRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list, err := readJSONArray[WorkspaceRecord](s.workspacesPath())
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		if list[i].WorkspaceID != workspaceID {
+			continue
+		}
+		if err := mutate(&list[i]); err != nil {
+			return nil, err
+		}
+		if err := writeJSONArray(s.workspacesPath(), list); err != nil {
+			return nil, err
+		}
+		record := list[i]
+		return &record, nil
+	}
+	return nil, nil
+}
+
 // EnsureWorkspaceForCwd finds an active workspace matching cwd, or creates a project + workspace pair.
 func (s *Store) EnsureWorkspaceForCwd(cwd string) (ProjectRecord, WorkspaceRecord, error) {
 	absCwd, err := filepath.Abs(cwd)
@@ -457,7 +493,7 @@ func (s *Store) EnsureWorkspaceForCwd(cwd string) (ProjectRecord, WorkspaceRecor
 	}
 
 	for _, ws := range workspaces {
-		if ws.ArchivedAt == nil && ws.Cwd == absCwd {
+		if ws.ArchivedAt == nil && pathutil.AreEquivalent(ws.Cwd, absCwd) {
 			for _, prj := range projects {
 				if prj.ProjectID == ws.ProjectID {
 					return prj, ws, nil
@@ -1679,11 +1715,6 @@ func daemonConfigFromDisk(disk map[string]any) map[string]any {
 			cfg[k] = v
 		}
 	}
-	if tun, ok := cfg["tunnel"].(map[string]any); ok {
-		if _, hasEnabled := tun["enabled"].(bool); !hasEnabled {
-			tun["enabled"] = false
-		}
-	}
 	liftAgentSettings(cfg, disk["agents"])
 	if daemon, ok := disk["daemon"].(map[string]any); ok {
 		liftAgentSettings(cfg, daemon["agents"])
@@ -1799,9 +1830,6 @@ func daemonConfigDefaults() map[string]any {
 		"cors":                  map[string]any{"allowedOrigins": []any{}},
 		"auth": map[string]any{
 			"passwordSet": false,
-		},
-		"tunnel": map[string]any{
-			"enabled": false,
 		},
 	}
 }

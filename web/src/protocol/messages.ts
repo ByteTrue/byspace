@@ -1,26 +1,25 @@
 import { z } from "zod";
 import {
-  ProviderInstallationInspectRequestSchema,
-  ProviderInstallationCheckRequestSchema,
-  ProviderInstallationUpdateRequestSchema,
-  ProviderInstallationGetUpdateRequestSchema,
-  ProviderInstallationCancelUpdateRequestSchema,
-  ProviderInstallationInspectResponseSchema,
-  ProviderInstallationCheckResponseSchema,
-  ProviderInstallationUpdateResponseSchema,
-  ProviderInstallationGetUpdateResponseSchema,
-  ProviderInstallationCancelUpdateResponseSchema,
-} from "./provider-installation.js";
+  WorkspaceScriptTunnelSchema,
+  TunnelExposureStateSchema,
+  TunnelStabilitySchema,
+  TunnelExposureChangedSchema,
+  TunnelExposureCloseRequestSchema,
+  TunnelExposureCloseResponseSchema,
+  TunnelExposureOpenRequestSchema,
+  TunnelExposureOpenResponseSchema,
+  TunnelExposuresListRequestSchema,
+  TunnelExposuresListResponseSchema,
+  TunnelProvidersListRequestSchema,
+  TunnelProvidersListResponseSchema,
+} from "./tunnels";
+export * from "./tunnels";
+
 import { NotificationPreferencesSchema } from "./notification-preferences.js";
 import { TerminalActivitySchema } from "./terminal-activity.js";
 import { AGENT_LIFECYCLE_STATUSES } from "./agent-lifecycle.js";
 import { MAX_EXPLICIT_AGENT_TITLE_CHARS } from "./agent-title-limits.js";
 import { AgentProviderSchema } from "./provider-manifest.js";
-import {
-  AgentModeSchema,
-  AgentPermissionResponseSchema,
-  AgentPermissionUpdateSchema,
-} from "./agent-schema.js";
 import { TOOL_CALL_ICON_NAMES } from "./agent-types.js";
 import { WORKSPACE_LABEL_COLORS } from "./workspace-labels.js";
 import {
@@ -95,6 +94,220 @@ export const DAEMON_PERMISSIONS = [
 ] as const;
 export const DaemonPermissionSchema = z.enum(DAEMON_PERMISSIONS);
 export type DaemonPermission = z.infer<typeof DaemonPermissionSchema>;
+
+export const McpServerTunnelStatusSchema = z.object({
+  providerId: z.string(),
+  state: TunnelExposureStateSchema,
+  url: z.string().nullable(),
+  stability: TunnelStabilitySchema.nullable(),
+  detail: z.string().nullable(),
+  error: z.string().nullable(),
+});
+
+export const McpServerAuthSettingsSchema = z.object({
+  bearerTokens: z.boolean(),
+  oauth: z.boolean(),
+  defaultPermissions: z.array(DaemonPermissionSchema),
+});
+
+export const McpServerStatusSchema = z.object({
+  enabled: z.boolean(),
+  tunnel: McpServerTunnelStatusSchema.nullable(),
+  publicUrl: z.string().nullable(),
+  mcpUrls: z.array(z.string()),
+  auth: McpServerAuthSettingsSchema,
+});
+
+export const McpServerAuthKindSchema = z.enum(["token", "oauth"]);
+
+export const McpServerCredentialSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  authKind: McpServerAuthKindSchema,
+  redirectHost: z.string().nullable(),
+  permissions: z.array(DaemonPermissionSchema),
+  createdAt: z.string(),
+  lastUsedAt: z.string().nullable(),
+  expiresAt: z.string().nullable(),
+});
+
+export const McpServerApprovalSchema = z.object({
+  id: z.string(),
+  clientName: z.string(),
+  redirectHost: z.string(),
+  verificationCode: z.string(),
+  createdAt: z.string(),
+  expiresAt: z.string(),
+});
+
+const McpServerPermissionsSchema = z.array(DaemonPermissionSchema).min(1).max(32);
+const McpServerDefaultPermissionsSchema = z.array(DaemonPermissionSchema).max(32);
+
+export const McpServerGetStatusRequestSchema = z.object({
+  type: z.literal("mcp_server.get_status.request"),
+  requestId: z.string(),
+  observe: z.boolean().optional(),
+});
+
+export const McpServerGetStatusResponseSchema = z.object({
+  type: z.literal("mcp_server.get_status.response"),
+  payload: z.object({
+    requestId: z.string(),
+    status: McpServerStatusSchema,
+    subscriptionId: z.string().optional(),
+  }),
+});
+
+export const McpServerStatusChangedSchema = z.object({
+  type: z.literal("mcp_server.status.changed"),
+  payload: z.object({ subscriptionId: z.string(), status: McpServerStatusSchema }),
+});
+
+export const McpServerConfigureAuthPatchSchema = z.object({
+  bearerTokens: z.boolean().optional(),
+  oauth: z.boolean().optional(),
+  defaultPermissions: McpServerDefaultPermissionsSchema.optional(),
+});
+
+export const McpServerConfigureRequestSchema = z.object({
+  type: z.literal("mcp_server.configure.request"),
+  requestId: z.string(),
+  enabled: z.boolean().optional(),
+  tunnelProviderId: z.string().min(1).max(256).nullable().optional(),
+  publicUrl: z.string().min(1).max(2048).nullable().optional(),
+  auth: McpServerConfigureAuthPatchSchema.optional(),
+});
+
+export const McpServerConfigureResponseSchema = z.object({
+  type: z.literal("mcp_server.configure.response"),
+  payload: z.object({ requestId: z.string(), status: McpServerStatusSchema }),
+});
+
+export const McpServerAccessListRequestSchema = z.object({
+  type: z.literal("mcp_server.access.list.request"),
+  requestId: z.string(),
+  observe: z.boolean().optional(),
+});
+
+const McpServerAccessSchema = z.object({
+  credentials: z.array(McpServerCredentialSchema),
+  approvals: z.array(McpServerApprovalSchema),
+});
+
+export const McpServerAccessListResponseSchema = z.object({
+  type: z.literal("mcp_server.access.list.response"),
+  payload: McpServerAccessSchema.extend({
+    requestId: z.string(),
+    subscriptionId: z.string().optional(),
+  }),
+});
+
+export const McpServerAccessChangedSchema = z.object({
+  type: z.literal("mcp_server.access.changed"),
+  payload: McpServerAccessSchema.extend({ subscriptionId: z.string() }),
+});
+
+export const McpServerTokensCreateRequestSchema = z.object({
+  type: z.literal("mcp_server.tokens.create.request"),
+  requestId: z.string(),
+  label: z.string().trim().min(1).max(100),
+  permissions: McpServerPermissionsSchema,
+  expiresAt: z.string().optional(),
+});
+
+export const McpServerTokensCreateResponseSchema = z.object({
+  type: z.literal("mcp_server.tokens.create.response"),
+  payload: z.object({
+    requestId: z.string(),
+    credential: McpServerCredentialSchema,
+    token: z.string(),
+  }),
+});
+
+export const McpServerCredentialsRevokeRequestSchema = z.object({
+  type: z.literal("mcp_server.credentials.revoke.request"),
+  requestId: z.string(),
+  credentialId: z.string().min(1).max(256),
+});
+
+export const McpServerCredentialsRevokeResponseSchema = z.object({
+  type: z.literal("mcp_server.credentials.revoke.response"),
+  payload: z.object({ requestId: z.string(), credentialId: z.string(), revoked: z.boolean() }),
+});
+
+export const McpServerApprovalsDecideRequestSchema = z.object({
+  type: z.literal("mcp_server.approvals.decide.request"),
+  requestId: z.string(),
+  approvalId: z.string().min(1).max(256),
+  decision: z.enum(["approve", "deny"]),
+  permissions: McpServerPermissionsSchema.optional(),
+});
+
+export const McpServerApprovalsDecideResponseSchema = z.object({
+  type: z.literal("mcp_server.approvals.decide.response"),
+  payload: z.object({ requestId: z.string(), approvalId: z.string() }),
+});
+
+export const McpServerApprovalCodesCreateRequestSchema = z.object({
+  type: z.literal("mcp_server.approval_codes.create.request"),
+  requestId: z.string(),
+  permissions: McpServerPermissionsSchema,
+});
+
+export const McpServerApprovalCodesCreateResponseSchema = z.object({
+  type: z.literal("mcp_server.approval_codes.create.response"),
+  payload: z.object({ requestId: z.string(), code: z.string(), expiresAt: z.string() }),
+});
+
+export type McpServerTunnelStatus = z.infer<typeof McpServerTunnelStatusSchema>;
+export type McpServerAuthSettings = z.infer<typeof McpServerAuthSettingsSchema>;
+export type McpServerConfigureAuthPatch = z.infer<typeof McpServerConfigureAuthPatchSchema>;
+export type McpServerStatus = z.infer<typeof McpServerStatusSchema>;
+export type McpServerCredential = z.infer<typeof McpServerCredentialSchema>;
+export type McpServerAccess = z.infer<typeof McpServerAccessSchema>;
+export type McpServerAuthKind = z.infer<typeof McpServerAuthKindSchema>;
+export type McpServerApproval = z.infer<typeof McpServerApprovalSchema>;
+
+export const MCP_SERVER_PERMISSION_PRESETS = {
+  read: ["daemon.read", "workspace.read"],
+  orchestrate: ["daemon.read", "workspace.read", "workspace.write"],
+  full: [
+    "daemon.read",
+    "workspace.read",
+    "workspace.write",
+    "workspace.manage",
+    "automation.manage",
+  ],
+} as const satisfies Record<string, readonly DaemonPermission[]>;
+
+export type McpServerPermissionPreset = keyof typeof MCP_SERVER_PERMISSION_PRESETS;
+
+export const MCP_SERVER_PERMISSION_PRESET_ORDER: readonly McpServerPermissionPreset[] = [
+  "read",
+  "orchestrate",
+  "full",
+];
+
+export function matchMcpServerPermissionPreset(
+  permissions: readonly DaemonPermission[],
+): McpServerPermissionPreset | null {
+  const granted = new Set(permissions);
+  for (const preset of MCP_SERVER_PERMISSION_PRESET_ORDER) {
+    const expected = MCP_SERVER_PERMISSION_PRESETS[preset];
+    if (expected.length === granted.size && expected.every((p) => granted.has(p))) return preset;
+  }
+  return null;
+}
+export const ACCESS_PERMISSION_PRESETS = {
+  owner: [...DAEMON_PERMISSIONS],
+  collaborator: DAEMON_PERMISSIONS.filter(
+    (permission) =>
+      permission !== "daemon.manage" &&
+      permission !== "access.manage" &&
+      permission !== "tunnel.manage",
+  ),
+} as const satisfies Record<string, readonly DaemonPermission[]>;
+export type AccessPermissionPreset = keyof typeof ACCESS_PERMISSION_PRESETS;
 
 const MutableDaemonProviderModelSchema = z
   .object({
@@ -437,14 +650,6 @@ export const MutableDaemonConfigSchema = z
       })
       .passthrough()
       .optional(),
-    // Daemon tunnel (issue 062/063): experimental, off by default. Patchable
-    // from the app; persisted to daemon.tunnel.enabled.
-    tunnel: z
-      .object({
-        enabled: z.boolean().default(false),
-      })
-      .passthrough()
-      .optional(),
     // The daemon's own lifecycle settings: its update preferences, keep-awake and start-at-login.
     // Every view reports them resolved — the daemon writes all three on each one — so they are
     // part of the shape rather than something a view may leave out.
@@ -473,21 +678,6 @@ export const MutableDaemonConfigPatchSchema = z
     network: z
       .object({
         allowLanAccess: z.boolean().optional(),
-      })
-      .passthrough()
-      .optional(),
-    // Plaintext goes in and is bcrypt-hashed server-side before persisting;
-    // null clears the password. The view never echoes either back.
-    auth: z
-      .object({
-        password: z.string().min(1).nullable().optional(),
-      })
-      .passthrough()
-      .optional(),
-    // Daemon tunnel (issue 062/063): experimental, off by default.
-    tunnel: z
-      .object({
-        enabled: z.boolean().optional(),
       })
       .passthrough()
       .optional(),
@@ -530,7 +720,130 @@ import type {
 // unknown avoids zod-aot's recursive z.json() object-codegen regression.
 const JsonWireValueSchema = z.unknown() as z.ZodType<JsonValue>;
 
-export { AgentModeSchema, AgentPermissionResponseSchema };
+export const AgentModeSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  description: z.string().optional(),
+  icon: z.string().optional(),
+  colorTier: z.string().optional(),
+  permissionTier: z.enum(["planning", "safe", "moderate", "dangerous"]).optional(),
+  isUnattended: z.boolean().optional(),
+});
+
+export const AgentPermissionUpdateSchema = z.record(z.string(), z.unknown());
+
+export const AgentPermissionResponseSchema = z.discriminatedUnion("behavior", [
+  z.object({
+    behavior: z.literal("allow"),
+    metadata: z.record(z.string(), z.unknown()).optional(),
+    selectedActionId: z.string().optional(),
+    updatedInput: z.record(z.string(), z.unknown()).optional(),
+    updatedPermissions: z.array(AgentPermissionUpdateSchema).optional(),
+  }),
+  z.object({
+    behavior: z.literal("deny"),
+    metadata: z.record(z.string(), z.unknown()).optional(),
+    selectedActionId: z.string().optional(),
+    message: z.string().optional(),
+    interrupt: z.boolean().optional(),
+  }),
+]);
+
+export const ProviderInstallationSchema = z.object({
+  status: z.enum(["installed", "not_installed", "unsupported", "error"]),
+  version: z.string(),
+  installUrl: z.string(),
+  updateUrl: z.string(),
+  canUpdate: z.boolean(),
+  message: z.string(),
+});
+export const ProviderInstallationCheckSchema = z.object({
+  status: z.enum(["current", "available", "unknown", "unsupported", "error"]),
+  versions: z.array(z.string()),
+  message: z.string(),
+});
+export const ProviderInstallationOperationSchema = z.object({
+  id: z.string(),
+  status: z.enum(["running", "succeeded", "failed", "cancelled"]),
+  output: z.string(),
+  truncated: z.boolean(),
+  message: z.string(),
+  startedAt: z.string(),
+  finishedAt: z.string(),
+});
+const providerInstallationIdentity = { provider: z.string().min(1), requestId: z.string() };
+export const ProviderInstallationInspectRequestSchema = z
+  .object({
+    type: z.literal("provider.installation.inspect.request"),
+    ...providerInstallationIdentity,
+    refresh: z.boolean(),
+  })
+  .strict();
+export const ProviderInstallationCheckRequestSchema = z
+  .object({
+    type: z.literal("provider.installation.check.request"),
+    ...providerInstallationIdentity,
+    refresh: z.boolean(),
+  })
+  .strict();
+export const ProviderInstallationUpdateRequestSchema = z
+  .object({
+    type: z.literal("provider.installation.update.request"),
+    ...providerInstallationIdentity,
+  })
+  .strict();
+export const ProviderInstallationGetUpdateRequestSchema = z
+  .object({
+    type: z.literal("provider.installation.get_update.request"),
+    ...providerInstallationIdentity,
+  })
+  .strict();
+export const ProviderInstallationCancelUpdateRequestSchema = z
+  .object({
+    type: z.literal("provider.installation.cancel_update.request"),
+    ...providerInstallationIdentity,
+    operationId: z.string(),
+  })
+  .strict();
+const providerInstallationResponse = {
+  ...providerInstallationIdentity,
+  error: z.string().nullable(),
+};
+export const ProviderInstallationInspectResponseSchema = z.object({
+  type: z.literal("provider.installation.inspect.response"),
+  payload: z.object({
+    ...providerInstallationResponse,
+    installation: ProviderInstallationSchema.optional(),
+  }),
+});
+export const ProviderInstallationCheckResponseSchema = z.object({
+  type: z.literal("provider.installation.check.response"),
+  payload: z.object({
+    ...providerInstallationResponse,
+    check: ProviderInstallationCheckSchema.optional(),
+  }),
+});
+export const ProviderInstallationUpdateResponseSchema = z.object({
+  type: z.literal("provider.installation.update.response"),
+  payload: z.object({
+    ...providerInstallationResponse,
+    operation: ProviderInstallationOperationSchema.nullable().optional(),
+  }),
+});
+export const ProviderInstallationGetUpdateResponseSchema = z.object({
+  type: z.literal("provider.installation.get_update.response"),
+  payload: z.object({
+    ...providerInstallationResponse,
+    operation: ProviderInstallationOperationSchema.nullable().optional(),
+  }),
+});
+export const ProviderInstallationCancelUpdateResponseSchema = z.object({
+  type: z.literal("provider.installation.cancel_update.response"),
+  payload: z.object({
+    ...providerInstallationResponse,
+    operation: ProviderInstallationOperationSchema.nullable().optional(),
+  }),
+});
 
 export const AgentStatusSchema = z.enum(AGENT_LIFECYCLE_STATUSES);
 
@@ -1539,11 +1852,432 @@ export const WaitForFinishRequestSchema = z.object({
 export const DaemonGetStatusRequestSchema = z.object({
   type: z.literal("daemon.get_status.request"),
   requestId: z.string(),
+  includeProviders: z.boolean().optional(),
+  forceRefresh: z.boolean().optional(),
 });
 
 export const DaemonGetPairingOfferRequestSchema = z.object({
   type: z.literal("daemon.get_pairing_offer.request"),
   requestId: z.string(),
+});
+
+export const SessionScopeSchema = z.object({
+  projectIds: z.array(z.string().min(1)).optional(),
+  workspaceIds: z.array(z.string().min(1)).optional(),
+  pathPrefixes: z.array(z.string().min(1)).optional(),
+});
+export type SessionScope = z.infer<typeof SessionScopeSchema>;
+
+export const AccessPolicySchema = z.object({
+  mode: z.enum(["open", "protected"]),
+  relayRequiresAuth: z.boolean(),
+  updatedAt: z.string(),
+});
+export const AccessAccountSummarySchema = z.object({
+  id: z.string(),
+  service: z.boolean(),
+  label: z.string(),
+  avatarRevision: z.string().nullable(),
+});
+export const AccessCredentialSummarySchema = z.object({
+  id: z.string(),
+  accountId: z.string(),
+  alg: z.literal("ed25519"),
+  publicKeyB64: z.string(),
+  label: z.string(),
+  clientType: z.string(),
+  createdAt: z.string(),
+  lastUsedAt: z.string(),
+  revokedAt: z.string().nullable(),
+});
+export const AccessAccountEntrySchema = AccessAccountSummarySchema.extend({
+  permissions: z.array(DaemonPermissionSchema).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
+  createdAt: z.string().optional(),
+  credentials: z.array(AccessCredentialSummarySchema).optional(),
+});
+export const AccessInvitationTargetKindSchema = z.enum(["existing_account", "new_account"]);
+export const AccessInvitationSummarySchema = z.object({
+  id: z.string(),
+  targetKind: AccessInvitationTargetKindSchema,
+  targetAccountId: z.string().nullable(),
+  targetLabel: z.string().nullable(),
+  targetPermissions: z.array(DaemonPermissionSchema).nullable(),
+  expiresAt: z.string(),
+  createdByAccountId: z.string(),
+  createdAt: z.string(),
+});
+export type AccessInvitationSummary = z.infer<typeof AccessInvitationSummarySchema>;
+export const AccessAvatarSourceSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("default") }),
+  z.object({ type: z.literal("upload"), data: z.string().min(1).max(720_000) }),
+]);
+export const AccessAvatarPayloadSchema = z.object({
+  data: z.string(),
+  mimeType: z.string(),
+});
+export const AccessStatusGetRequestSchema = z.object({
+  type: z.literal("access.status.get.request"),
+  requestId: z.string(),
+});
+export const AccessStatusGetResponseSchema = z.object({
+  type: z.literal("access.status.get.response"),
+  payload: z.object({
+    requestId: z.string(),
+    policy: AccessPolicySchema,
+    currentAccount: AccessAccountSummarySchema.extend({
+      permissions: z.array(DaemonPermissionSchema),
+    }),
+  }),
+});
+export const AccessPolicySetRequestSchema = z.object({
+  type: z.literal("access.policy.set.request"),
+  requestId: z.string(),
+  mode: z.enum(["open", "protected"]).optional(),
+  relayRequiresAuth: z.boolean().optional(),
+});
+export const AccessPolicySetResponseSchema = z.object({
+  type: z.literal("access.policy.set.response"),
+  payload: z.object({
+    requestId: z.string(),
+    policy: AccessPolicySchema,
+    enrolledCredentialId: z.string().nullable().optional(),
+    disconnectedSessionCount: z.number().int().nonnegative(),
+  }),
+});
+export const AccessAccountsListRequestSchema = z.object({
+  type: z.literal("access.accounts.list.request"),
+  requestId: z.string(),
+  observe: z.boolean().optional(),
+});
+export const AccessAccountsListResponseSchema = z.object({
+  type: z.literal("access.accounts.list.response"),
+  payload: z.object({
+    requestId: z.string(),
+    subscriptionId: z.string().optional(),
+    accounts: z.array(AccessAccountEntrySchema),
+    invitations: z.array(AccessInvitationSummarySchema).optional(),
+  }),
+});
+export const AccessAccountsChangedSchema = z.object({
+  type: z.literal("access.accounts.changed"),
+  payload: z.object({
+    subscriptionId: z.string(),
+    accounts: z.array(AccessAccountEntrySchema),
+    invitations: z.array(AccessInvitationSummarySchema).optional(),
+  }),
+});
+export const AccessAccountUpdateRequestSchema = z.object({
+  type: z.literal("access.account.update.request"),
+  requestId: z.string(),
+  accountId: z.string().min(1).optional(),
+  label: z.string().trim().min(1).max(128).optional(),
+  permissions: z.array(DaemonPermissionSchema).min(1).max(32).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
+});
+export const AccessAccountUpdateResponseSchema = z.object({
+  type: z.literal("access.account.update.response"),
+  payload: z.object({
+    requestId: z.string(),
+    account: AccessAccountEntrySchema,
+  }),
+});
+export const AccessAccountAvatarSetRequestSchema = z.object({
+  type: z.literal("access.account.avatar.set.request"),
+  requestId: z.string(),
+  accountId: z.string().min(1).optional(),
+  source: AccessAvatarSourceSchema,
+});
+export const AccessAccountAvatarSetResponseSchema = z.object({
+  type: z.literal("access.account.avatar.set.response"),
+  payload: z.object({
+    requestId: z.string(),
+    accountId: z.string(),
+    avatarRevision: z.string().nullable(),
+  }),
+});
+export const AccessAccountAvatarGetRequestSchema = z.object({
+  type: z.literal("access.account.avatar.get.request"),
+  requestId: z.string(),
+  accountId: z.string().min(1),
+});
+export const AccessAccountAvatarGetResponseSchema = z.object({
+  type: z.literal("access.account.avatar.get.response"),
+  payload: z.object({
+    requestId: z.string(),
+    accountId: z.string(),
+    avatarRevision: z.string().nullable(),
+    avatar: AccessAvatarPayloadSchema.nullable(),
+  }),
+});
+export const AccessAccountRevokeRequestSchema = z.object({
+  type: z.literal("access.account.revoke.request"),
+  requestId: z.string(),
+  accountId: z.string().min(1),
+});
+export const AccessAccountRevokeResponseSchema = z.object({
+  type: z.literal("access.account.revoke.response"),
+  payload: z.object({
+    requestId: z.string(),
+    accountId: z.string(),
+    revoked: z.boolean(),
+  }),
+});
+export const AccessAccountUpsertExternalRequestSchema = z.object({
+  type: z.literal("access.account.upsert_external.request"),
+  requestId: z.string(),
+  provider: z.string().trim().min(1).max(128),
+  subject: z.string().trim().min(1).max(256),
+  label: z.string().trim().min(1).max(128),
+  service: z.boolean().optional(),
+  permissions: z.array(DaemonPermissionSchema).min(1).max(32),
+  metadata: z.record(z.string(), z.unknown()).optional(),
+  allowReactivate: z.boolean().optional(),
+});
+export const AccessAccountUpsertExternalResponseSchema = z.object({
+  type: z.literal("access.account.upsert_external.response"),
+  payload: z.object({
+    requestId: z.string(),
+    account: AccessAccountEntrySchema,
+  }),
+});
+export const AccessSessionEvictRequestSchema = z.object({
+  type: z.literal("access.session.evict.request"),
+  requestId: z.string(),
+  sessionId: z.string().min(1).optional(),
+  accountId: z.string().min(1).optional(),
+});
+export const AccessSessionEvictResponseSchema = z.object({
+  type: z.literal("access.session.evict.response"),
+  payload: z.object({
+    requestId: z.string(),
+    evicted: z.number().int().nonnegative(),
+  }),
+});
+export const AccessSessionSetScopeRequestSchema = z.object({
+  type: z.literal("access.session.set_scope.request"),
+  requestId: z.string(),
+  sessionId: z.string().min(1),
+  scope: SessionScopeSchema.nullable(),
+});
+export const AccessSessionSetScopeResponseSchema = z.object({
+  type: z.literal("access.session.set_scope.response"),
+  payload: z.object({
+    requestId: z.string(),
+    sessionId: z.string(),
+    updated: z.boolean(),
+    scope: SessionScopeSchema.nullable(),
+  }),
+});
+export const AccessCredentialRevokeRequestSchema = z.object({
+  type: z.literal("access.credential.revoke.request"),
+  requestId: z.string(),
+  credentialId: z.string().min(1),
+});
+export const AccessCredentialRevokeResponseSchema = z.object({
+  type: z.literal("access.credential.revoke.response"),
+  payload: z.object({
+    requestId: z.string(),
+    credentialId: z.string(),
+    revoked: z.boolean(),
+  }),
+});
+
+export const AccessInvitationCreateRequestSchema = z.object({
+  type: z.literal("access.invitation.create.request"),
+  requestId: z.string(),
+  targetKind: AccessInvitationTargetKindSchema,
+  targetAccountId: z.string().min(1).optional(),
+  targetLabel: z.string().trim().min(1).max(128).optional(),
+  targetPermissions: z.array(DaemonPermissionSchema).min(1).max(32).optional(),
+  expiresInMs: z.number().int().positive().optional(),
+});
+export type AccessInvitationCreateRequest = z.infer<typeof AccessInvitationCreateRequestSchema>;
+export const AccessInvitationCreateResponseSchema = z.object({
+  type: z.literal("access.invitation.create.response"),
+  payload: z.object({
+    requestId: z.string(),
+    invitation: AccessInvitationSummarySchema,
+    token: z.string(),
+  }),
+});
+export const AccessInvitationListRequestSchema = z.object({
+  type: z.literal("access.invitation.list.request"),
+  requestId: z.string(),
+});
+export const AccessInvitationListResponseSchema = z.object({
+  type: z.literal("access.invitation.list.response"),
+  payload: z.object({
+    requestId: z.string(),
+    invitations: z.array(AccessInvitationSummarySchema),
+  }),
+});
+export const AccessInvitationRevokeRequestSchema = z.object({
+  type: z.literal("access.invitation.revoke.request"),
+  requestId: z.string(),
+  invitationId: z.string().min(1),
+});
+export const AccessInvitationRevokeResponseSchema = z.object({
+  type: z.literal("access.invitation.revoke.response"),
+  payload: z.object({
+    requestId: z.string(),
+    invitationId: z.string(),
+    revoked: z.boolean(),
+  }),
+});
+
+export const HostMetadataSchema = z.record(z.string().max(256), z.string().max(4096));
+export const HostAddSchema = z.object({
+  connection: z.string().min(1).max(16384),
+  label: z.string().max(256).optional(),
+  metadata: HostMetadataSchema.optional(),
+  sourceKey: z.string().min(1).max(256).optional(),
+});
+export const HostUpdateSchema = z.object({
+  label: z.string().max(256).nullable().optional(),
+  metadata: HostMetadataSchema.optional(),
+  enabled: z.boolean().optional(),
+  connection: z.string().min(1).max(16384).optional(),
+  replaceIdentity: z.boolean().optional(),
+});
+export const HostSummarySchema = z.object({
+  registrationId: z.string(),
+  serverId: z.string().nullable(),
+  label: z.string().nullable(),
+  source: z.object({ id: z.string(), key: z.string() }),
+  metadata: HostMetadataSchema,
+  enabled: z.boolean(),
+  status: z.enum(["connecting", "online", "offline", "error", "disabled"]),
+  targetDescription: z.string(),
+  lastOnlineAt: z.string().nullable(),
+  nextRetryAt: z.string().nullable(),
+  error: z.object({ code: z.string(), message: z.string() }).nullable(),
+  version: z.string().nullable().optional(),
+  permissions: z.array(DaemonPermissionSchema).optional(),
+  connectedAt: z.string().nullable().optional(),
+});
+export const HostDirectorySchema = z.object({
+  self: z.object({ serverId: z.string(), label: z.string() }),
+  hosts: z.array(HostSummarySchema),
+});
+export type HostAdd = z.infer<typeof HostAddSchema>;
+export type HostUpdate = z.infer<typeof HostUpdateSchema>;
+export type HostSummary = z.infer<typeof HostSummarySchema>;
+export type HostDirectory = z.infer<typeof HostDirectorySchema>;
+
+export const HostsListRequestSchema = z.object({
+  type: z.literal("hosts.list.request"),
+  requestId: z.string(),
+  observe: z.boolean().optional(),
+});
+export const HostsAddRequestSchema = z.object({
+  type: z.literal("hosts.add.request"),
+  requestId: z.string(),
+  input: HostAddSchema,
+});
+export const HostsUpdateRequestSchema = z.object({
+  type: z.literal("hosts.update.request"),
+  requestId: z.string(),
+  registrationId: z.string(),
+  patch: HostUpdateSchema,
+});
+export const HostsRemoveRequestSchema = z.object({
+  type: z.literal("hosts.remove.request"),
+  requestId: z.string(),
+  registrationId: z.string(),
+});
+export const HostsRouteOpenRequestSchema = z.object({
+  type: z.literal("hosts.route.open.request"),
+  requestId: z.string(),
+  serverId: z.string(),
+  scopeId: z.string().min(1).max(256),
+});
+export const HostsRouteFrameRequestSchema = z.object({
+  type: z.literal("hosts.route.frame.request"),
+  routeId: z.string(),
+  data: z.string().max(100 * 1024 * 1024),
+  binary: z.literal(false),
+});
+export const HostsRouteCloseRequestSchema = z.object({
+  type: z.literal("hosts.route.close.request"),
+  routeId: z.string().optional(),
+  scopeId: z.string().optional(),
+});
+export const HostsListResponseSchema = z.object({
+  type: z.literal("hosts.list.response"),
+  payload: z.object({
+    requestId: z.string(),
+    directory: HostDirectorySchema,
+    subscriptionId: z.string().optional(),
+  }),
+});
+export const HostsChangedSchema = z.object({
+  type: z.literal("hosts.changed"),
+  payload: z.object({ subscriptionId: z.string(), directory: HostDirectorySchema }),
+});
+export const HostsAddResponseSchema = z.object({
+  type: z.literal("hosts.add.response"),
+  payload: z.object({ requestId: z.string(), host: HostSummarySchema }),
+});
+export const HostsUpdateResponseSchema = z.object({
+  type: z.literal("hosts.update.response"),
+  payload: z.object({ requestId: z.string(), host: HostSummarySchema }),
+});
+export const HostsRemoveResponseSchema = z.object({
+  type: z.literal("hosts.remove.response"),
+  payload: z.object({ requestId: z.string() }),
+});
+export const HostsRouteOpenResponseSchema = z.object({
+  type: z.literal("hosts.route.open.response"),
+  payload: z.object({ requestId: z.string(), routeId: z.string() }),
+});
+export const HostsRouteFrameSchema = z.object({
+  type: z.literal("hosts.route.frame"),
+  payload: z.object({ subscriptionId: z.string(), data: z.string(), binary: z.literal(false) }),
+});
+export const HostsRouteClosedSchema = z.object({
+  type: z.literal("hosts.route.closed"),
+  payload: z.object({ subscriptionId: z.string(), code: z.string(), message: z.string() }),
+});
+export const HostsLinkOpenRequestSchema = z.object({
+  type: z.literal("hosts.link.open.request"),
+  requestId: z.string(),
+  channelId: z.string().min(1).max(256),
+  flowControl: z.boolean().optional(),
+});
+export const HostsLinkOpenResponseSchema = z.object({
+  type: z.literal("hosts.link.open.response"),
+  payload: z.object({
+    requestId: z.string(),
+    routeId: z.string(),
+    flowControl: z.boolean().optional(),
+  }),
+});
+export const HostsLinkAckSchema = z.object({
+  type: z.literal("hosts.link.ack.request"),
+  routeId: z.string(),
+  sequence: z.number().int().positive(),
+});
+
+export const DaemonAuthPasswordSetRequestSchema = z.object({
+  type: z.literal("daemon.auth.password.set.request"),
+  requestId: z.string(),
+  password: z.string().nullable(),
+  currentPassword: z.string().optional(),
+});
+
+export const DaemonTailscaleSetRequestSchema = z.object({
+  type: z.literal("daemon.tailscale.set.request"),
+  requestId: z.string(),
+  enabled: z.boolean(),
+  confirmed: z.boolean().optional(),
+});
+
+export const DaemonClientsListRequestSchema = z.object({
+  type: z.literal("daemon.clients.list.request"),
+  requestId: z.string(),
+  observe: z.boolean().optional(),
+  includeInternal: z.boolean().optional(),
 });
 
 export const DaemonConfigReloadRequestSchema = z.object({
@@ -1562,134 +2296,18 @@ export const DiagnosticsRequestSchema = z.object({
 // ports on the D2 host. Control RPCs are plain session messages;
 // byte streams ride dedicated binary frames (binary-frames/tunnel.ts).
 
-export const TunnelEntrySchema = z.object({
-  tunnelId: z.string(),
-  // "outbound": this daemon initiated the tunnel (D1 view, carries localPort).
-  // "inbound": a peer daemon connected to this daemon (D2 view).
-  direction: z.enum(["outbound", "inbound"]),
-  remotePort: z.number().int(),
-  // The destination on the peer's side; absent means its loopback.
-  remoteHost: z.string().optional(),
-  localPort: z.number().int().nullable().optional(),
-  // The local interface the listener bound to; absent means loopback.
-  listenHost: z.string().optional(),
-  peerHostname: z.string().nullable().optional(),
-  state: z.enum(["connecting", "connected", "disconnected", "error"]),
-  disabled: z.boolean().optional(),
-  lastError: z.string().nullable().optional(),
-});
-
-// Host sync: every daemon in the user's sync chain holds a replica of the host list, the daemon
-// membership, and the tunnel-rule view. Data never carries credentials; the daemon rejects a
-// record that contains one.
-export const HostSyncRecordKindSchema = z.enum(["host", "member", "rule"]);
-
-export const HostSyncRecordSchema = z.object({
-  kind: HostSyncRecordKindSchema,
-  id: z.string().min(1),
-  // Logical clock stamped by the daemon that accepted the edit; clients never pick it.
-  version: z.number().int().nonnegative(),
-  author: z.string(),
-  deleted: z.boolean().optional(),
-  deletedAt: z.number().int().optional(),
-  data: z.record(z.string(), z.unknown()).optional(),
-});
-
-export const HostSyncChangeSchema = z.object({
-  kind: HostSyncRecordKindSchema,
-  id: z.string().min(1),
-  delete: z.boolean().optional(),
-  data: z.record(z.string(), z.unknown()).optional(),
-});
-
-// Relay auth: a connection that arrived through the relay proves the daemon password inside the
-// encrypted channel, before it sends hello. The relay forwards the socket but never sees this,
-// because it is ciphertext by then. A daemon with no password set rejects the connection.
-export const RelayPasswordSubmitRequestSchema = z.object({
-  type: z.literal("auth.password.submit.request"),
-  requestId: z.string(),
-  password: z.string(),
-});
-
-export const HostSyncExchangeRequestSchema = z.object({
-  type: z.literal("hosts.sync.exchange.request"),
-  requestId: z.string(),
-  // Records the client carried over from other replicas; merged as-is.
-  records: z.array(HostSyncRecordSchema).optional(),
-  // The client's own edits; stamped by this daemon after the records are merged.
-  changes: z.array(HostSyncChangeSchema).optional(),
-});
-
-export const TunnelListRequestSchema = z.object({
-  type: z.literal("tunnel.list.request"),
+export const NetworkTunnelCreateTicketRequestSchema = z.object({
+  type: z.literal("network.tunnel.create_ticket.request"),
   requestId: z.string(),
 });
 
-export const TunnelOpenRequestSchema = z.object({
-  type: z.literal("tunnel.open.request"),
-  requestId: z.string(),
-  // Destination on the D2 host to forward to. Absent host means 127.0.0.1 there.
-  remotePort: z.number().int().min(1).max(65535),
-  remoteHost: z.string().optional(),
-});
-
-export const TunnelCloseRequestSchema = z.object({
-  type: z.literal("tunnel.close.request"),
-  requestId: z.string(),
-  tunnelId: z.string().min(1),
-});
-
-export const TunnelStatsRequestSchema = z.object({
-  type: z.literal("tunnel.stats.request"),
-  requestId: z.string(),
-});
-
-export const TunnelGrantRequestSchema = z.object({
-  type: z.literal("tunnel.grant.request"),
-  requestId: z.string(),
-  // The daemon allowed to open the destination, identified by its public key.
-  publicKey: z.string().min(1),
-  // A host on this network; absent means this machine's loopback.
-  host: z.string().optional(),
-  port: z.number().int().min(1).max(65535),
-});
-
-export const TunnelCreateRequestSchema = z.object({
-  type: z.literal("tunnel.create.request"),
-  requestId: z.string(),
-  config: z.object({
-    peerId: z.string().min(1),
-    peerHostname: z.string().optional(),
-    url: z.string().optional(),
-    password: z.string().optional(),
-    daemonPublicKeyB64: z.string().optional(),
-    replaceRemotePort: z.number().int().min(1).max(65535).optional(),
-    // The destination host of the rule being replaced; absent means loopback.
-    replaceRemoteHost: z.string().optional(),
-    forwards: z
-      .array(
-        z.object({
-          remotePort: z.number().int().min(1).max(65535),
-          // The destination on the peer's side; absent means its loopback.
-          remoteHost: z.string().optional(),
-          localPort: z.number().int().min(1).max(65535).optional(),
-          // The local listener address; absent or empty means loopback.
-          listenHost: z.string().optional(),
-          disabled: z.boolean().optional(),
-          label: z.string().optional(),
-        }),
-      )
-      .min(1),
+export const NetworkTunnelCreateTicketResponseSchema = z.object({
+  type: z.literal("network.tunnel.create_ticket.response"),
+  payload: z.object({
+    requestId: z.string(),
+    ticket: z.string().min(1),
+    expiresAtMs: z.number().int(),
   }),
-});
-
-export const TunnelRemoveRequestSchema = z.object({
-  type: z.literal("tunnel.remove.request"),
-  requestId: z.string(),
-  peerId: z.string().min(1),
-  remotePort: z.number().int().min(1).max(65535).optional(),
-  // Which rule on that port; absent means loopback.
-  remoteHost: z.string().optional(),
 });
 
 export const AgentSkillOperationSchema = z.discriminatedUnion("kind", [
@@ -2696,6 +3314,10 @@ export const ArchiveWorkspaceRequestSchema = z.object({
 export const WorkspaceCreateRequestSchema = z.object({
   type: z.literal("workspace.create.request"),
   requestId: z.string(),
+  // Optional structured workspace fields persisted with the new record.
+  title: z.string().min(1).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
+  background: z.boolean().optional(),
   // Optional prompt context for workspace-level branch/tab naming.
   firstAgentContext: FirstAgentContextSchema.optional(),
   source: z.discriminatedUnion("kind", [
@@ -3081,6 +3703,21 @@ export const WorkspaceScriptStopRequestSchema = z.object({
   requestId: z.string(),
 });
 
+export const WorkspaceScriptTunnelOpenRequestSchema = z.object({
+  type: z.literal("workspace.script.tunnel.open.request"),
+  workspaceId: z.string(),
+  scriptName: z.string(),
+  providerId: z.string().min(1).max(256),
+  requestId: z.string(),
+});
+
+export const WorkspaceScriptTunnelCloseRequestSchema = z.object({
+  type: z.literal("workspace.script.tunnel.close.request"),
+  workspaceId: z.string(),
+  scriptName: z.string(),
+  requestId: z.string(),
+});
+
 export const SubscribeTerminalRequestSchema = z.object({
   type: z.literal("subscribe_terminal_request"),
   terminalId: z.string(),
@@ -3275,16 +3912,45 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WaitForFinishRequestSchema,
   DaemonGetStatusRequestSchema,
   DaemonGetPairingOfferRequestSchema,
+  AccessStatusGetRequestSchema,
+  AccessPolicySetRequestSchema,
+  AccessAccountsListRequestSchema,
+  AccessAccountUpdateRequestSchema,
+  AccessAccountAvatarSetRequestSchema,
+  AccessAccountAvatarGetRequestSchema,
+  AccessAccountRevokeRequestSchema,
+  AccessAccountUpsertExternalRequestSchema,
+  AccessSessionEvictRequestSchema,
+  AccessSessionSetScopeRequestSchema,
+  AccessCredentialRevokeRequestSchema,
+  AccessInvitationCreateRequestSchema,
+  AccessInvitationListRequestSchema,
+  AccessInvitationRevokeRequestSchema,
+  HostsListRequestSchema,
+  HostsAddRequestSchema,
+  HostsUpdateRequestSchema,
+  HostsRemoveRequestSchema,
+  HostsRouteOpenRequestSchema,
+  HostsRouteFrameRequestSchema,
+  HostsRouteCloseRequestSchema,
+  HostsLinkOpenRequestSchema,
+  HostsLinkAckSchema,
+  NetworkTunnelCreateTicketRequestSchema,
+  TunnelProvidersListRequestSchema,
+  TunnelExposuresListRequestSchema,
+  TunnelExposureOpenRequestSchema,
+  TunnelExposureCloseRequestSchema,
+  McpServerGetStatusRequestSchema,
+  McpServerConfigureRequestSchema,
+  McpServerAccessListRequestSchema,
+  McpServerTokensCreateRequestSchema,
+  McpServerCredentialsRevokeRequestSchema,
+  McpServerApprovalsDecideRequestSchema,
+  McpServerApprovalCodesCreateRequestSchema,
+  DaemonAuthPasswordSetRequestSchema,
+  DaemonTailscaleSetRequestSchema,
+  DaemonClientsListRequestSchema,
   DaemonConfigReloadRequestSchema,
-  HostSyncExchangeRequestSchema,
-  RelayPasswordSubmitRequestSchema,
-  TunnelListRequestSchema,
-  TunnelOpenRequestSchema,
-  TunnelCloseRequestSchema,
-  TunnelStatsRequestSchema,
-  TunnelGrantRequestSchema,
-  TunnelCreateRequestSchema,
-  TunnelRemoveRequestSchema,
   DiagnosticsRequestSchema,
   AgentSkillsGetStatusRequestSchema,
   AgentSkillsReconcileRequestSchema,
@@ -3409,6 +4075,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceScriptListRequestSchema,
   WorkspaceScriptStartRequestSchema,
   WorkspaceScriptStopRequestSchema,
+  WorkspaceScriptTunnelOpenRequestSchema,
+  WorkspaceScriptTunnelCloseRequestSchema,
   SubscribeTerminalRequestSchema,
   UnsubscribeTerminalRequestSchema,
   TerminalInputSchema,
@@ -3466,6 +4134,18 @@ export const ServerInfoStatusPayloadSchema = z
     // VAPID application server public key (base64url, uncompressed P-256 point).
     // Only meaningful when features.webPush is true.
     webPushPublicKey: z.string().trim().min(1).optional(),
+    protocolVersion: z.number().int().optional(),
+    permissions: z.array(DaemonPermissionSchema).optional(),
+    passwordConfigured: z.boolean().optional(),
+    passwordManagedByEnv: z.boolean().optional(),
+    localCredentialAuth: z.boolean().optional(),
+    currentAccount: z
+      .object({
+        id: z.string(),
+        label: z.string(),
+        avatarRevision: z.string().nullable(),
+      })
+      .optional(),
     // Runtime-state gates only — not version gates. App and daemon
     // ship together, so every always-on capability is unconditional.
     features: z
@@ -3473,6 +4153,19 @@ export const ServerInfoStatusPayloadSchema = z
         // Gates browser push: clients only subscribe when this is true and
         // webPushPublicKey is present. False when the daemon has no VAPID keys.
         webPush: z.boolean().optional(),
+        connectedClients: z.boolean().optional(),
+        daemonPasswordManagement: z.boolean().optional(),
+        daemonAccounts: z.boolean().optional(),
+        connectedHosts: z.boolean().optional(),
+        hostMultiplexing: z.boolean().optional(),
+        networkTunnel: z.boolean().optional(),
+        routedNetworkTunnel: z.boolean().optional(),
+        tailscale: z.boolean().optional(),
+        mcpServer: z.boolean().optional(),
+        mcpServerOAuth: z.boolean().optional(),
+        workspaceScriptTunnels: z.boolean().optional(),
+        tunnelProviders: z.boolean().optional(),
+        daemonDiagnostics: z.boolean().optional(),
       })
       .optional(),
   })
@@ -3649,6 +4342,7 @@ export const WorkspaceScriptPayloadSchema = z.object({
   health: WorkspaceScriptHealthSchema.nullable(),
   exitCode: z.number().nullable().optional().default(null),
   terminalId: z.string().nullable().optional().default(null),
+  tunnel: WorkspaceScriptTunnelSchema.nullable().optional(),
 });
 
 const WorkspaceGitRuntimePayloadSchema = z
@@ -4215,6 +4909,16 @@ export const WorkspaceScriptStopResponseMessageSchema = z.object({
   payload: WorkspaceScriptOperationPayloadSchema,
 });
 
+export const WorkspaceScriptTunnelOpenResponseSchema = z.object({
+  type: z.literal("workspace.script.tunnel.open.response"),
+  payload: WorkspaceScriptOperationPayloadSchema,
+});
+
+export const WorkspaceScriptTunnelCloseResponseSchema = z.object({
+  type: z.literal("workspace.script.tunnel.close.response"),
+  payload: WorkspaceScriptOperationPayloadSchema,
+});
+
 const DirectoryLeftBehindSchema = z.object({ path: z.string(), reason: z.string() });
 
 export const WorkspaceArchiveUndoResponseMessageSchema = z.object({
@@ -4628,6 +5332,33 @@ export const GetDaemonConfigResponseMessageSchema = z.object({
     .passthrough(),
 });
 
+export const TailscaleStatusSchema = z.object({
+  ip: z.string().nullable(),
+  address: z.string().nullable(),
+  state: z.enum(["unavailable", "off", "waiting", "on"]),
+  lockedBy: z.enum(["main", "launch"]).optional(),
+  mainIsSocket: z.literal(true).optional(),
+  disconnectsCurrentConnection: z.boolean().optional(),
+});
+export type TailscaleStatus = z.infer<typeof TailscaleStatusSchema>;
+
+export const ExtraListenerStatusSchema = z.object({
+  address: z.string(),
+  state: z.enum(["waiting", "listening"]),
+});
+export type ExtraListenerStatus = z.infer<typeof ExtraListenerStatusSchema>;
+
+export const DaemonTailscaleSetResponseSchema = z.object({
+  type: z.literal("daemon.tailscale.set.response"),
+  payload: z.object({
+    requestId: z.string(),
+    confirmationRequired: z.boolean(),
+    tailscale: TailscaleStatusSchema,
+    extraListeners: z.array(ExtraListenerStatusSchema),
+  }),
+});
+export type DaemonTailscaleSetResponse = z.infer<typeof DaemonTailscaleSetResponseSchema>;
+
 export const DaemonGetStatusResponseSchema = z.object({
   type: z.literal("daemon.get_status.response"),
   payload: z
@@ -4639,6 +5370,8 @@ export const DaemonGetStatusResponseSchema = z.object({
       nodePath: z.string(),
       startedAt: z.string().nullable().optional(),
       listen: z.string().nullable(),
+      tailscale: TailscaleStatusSchema.optional(),
+      extraListeners: z.array(ExtraListenerStatusSchema).optional(),
       relay: z
         .object({
           enabled: z.boolean(),
@@ -4660,93 +5393,58 @@ export const DaemonGetStatusResponseSchema = z.object({
     .passthrough(),
 });
 
-export const RelayPasswordSubmitResponseSchema = z.object({
-  type: z.literal("auth.password.submit.response"),
+export const DaemonSessionSummarySchema = z.object({
+  sessionId: z.string(),
+  deviceKey: z.string().optional(),
+  principalId: z.string(),
+  accountId: z.string().optional(),
+  accountLabel: z.string().optional(),
+  credentialId: z.string().nullable().optional(),
+  isCurrentSession: z.boolean(),
+  name: z.string().nullable(),
+  platform: z.string().nullable(),
+  clientType: z.enum(["mobile", "browser", "cli", "mcp", "hub"]),
+  appKind: z.string().nullable().optional(),
+  osName: z.string().nullable().optional(),
+  osVersion: z.string().nullable().optional(),
+  deviceModel: z.string().nullable().optional(),
+  browserName: z.string().nullable().optional(),
+  appVersion: z.string().nullable(),
+  transport: z.enum(["local_ipc", "local", "tailscale", "direct", "relay", "via", "hub"]),
+  remoteIp: z.string().nullable().optional(),
+  ipSource: z.enum(["direct", "relay"]).nullable().optional(),
+  authMethod: z.string().nullable().optional(),
+  viaSessionId: z.string().optional(),
+  servesHostLink: z.boolean().optional(),
+  permissions: z.array(DaemonPermissionSchema),
+  connectedAt: z.string(),
+  socketCount: z.number().int().nonnegative(),
+});
+export type DaemonSessionSummary = z.infer<typeof DaemonSessionSummarySchema>;
+
+export const DaemonClientsListResponseSchema = z.object({
+  type: z.literal("daemon.clients.list.response"),
   payload: z.object({
     requestId: z.string(),
-    ok: z.boolean(),
+    subscriptionId: z.string().optional(),
+    sessions: z.array(DaemonSessionSummarySchema),
   }),
 });
 
-export const HostSyncExchangeResponseSchema = z.object({
-  type: z.literal("hosts.sync.exchange.response"),
+export const DaemonClientsChangedSchema = z.object({
+  type: z.literal("daemon.clients.changed"),
   payload: z.object({
-    requestId: z.string(),
-    // The whole replica after the exchange, tombstones included.
-    records: z.array(HostSyncRecordSchema),
-    // Set when the exchange was rejected; the replica is then unchanged.
-    error: z.string().optional(),
+    subscriptionId: z.string(),
+    sessions: z.array(DaemonSessionSummarySchema),
   }),
 });
 
-export const TunnelListResponseSchema = z.object({
-  type: z.literal("tunnel.list.response"),
+export const DaemonAuthPasswordSetResponseSchema = z.object({
+  type: z.literal("daemon.auth.password.set.response"),
   payload: z.object({
     requestId: z.string(),
-    entries: z.array(TunnelEntrySchema),
-  }),
-});
-
-export const TunnelOpenResponseSchema = z.object({
-  type: z.literal("tunnel.open.response"),
-  payload: z.object({
-    requestId: z.string(),
-    tunnelId: z.string(),
-    remotePort: z.number().int(),
-    allowed: z.boolean(),
-    reason: z.string().optional(),
-  }),
-});
-
-export const TunnelCloseResponseSchema = z.object({
-  type: z.literal("tunnel.close.response"),
-  payload: z.object({
-    requestId: z.string(),
-    tunnelId: z.string(),
-  }),
-});
-
-export const TunnelStatsResponseSchema = z.object({
-  type: z.literal("tunnel.stats.response"),
-  payload: z.object({
-    requestId: z.string(),
-    entries: z.array(
-      z.object({
-        tunnelId: z.string(),
-        remotePort: z.number().int(),
-        bytesUp: z.number().int().nonnegative(),
-        bytesDown: z.number().int().nonnegative(),
-      }),
-    ),
-  }),
-});
-
-export const TunnelGrantResponseSchema = z.object({
-  type: z.literal("tunnel.grant.response"),
-  payload: z.object({
-    requestId: z.string(),
-    ok: z.boolean(),
-    error: z.string().optional(),
-  }),
-});
-
-export const TunnelCreateResponseSchema = z.object({
-  type: z.literal("tunnel.create.response"),
-  payload: z.object({
-    requestId: z.string(),
-    peerId: z.string(),
-    ok: z.boolean(),
-    error: z.string().optional(),
-  }),
-});
-
-export const TunnelRemoveResponseSchema = z.object({
-  type: z.literal("tunnel.remove.response"),
-  payload: z.object({
-    requestId: z.string(),
-    peerId: z.string(),
-    ok: z.boolean(),
-    error: z.string().optional(),
+    passwordConfigured: z.boolean(),
+    disconnectedSessionCount: z.number().int().nonnegative(),
   }),
 });
 
@@ -6269,6 +6967,8 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceScriptListResponseMessageSchema,
   WorkspaceScriptStartResponseMessageSchema,
   WorkspaceScriptStopResponseMessageSchema,
+  WorkspaceScriptTunnelOpenResponseSchema,
+  WorkspaceScriptTunnelCloseResponseSchema,
   ArchiveWorkspaceResponseMessageSchema,
   WorkspaceArchiveUndoResponseMessageSchema,
   FetchAgentResponseMessageSchema,
@@ -6294,16 +6994,50 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   SendAgentMessageResponseMessageSchema,
   DaemonGetStatusResponseSchema,
   DaemonGetPairingOfferResponseSchema,
+  AccessStatusGetResponseSchema,
+  AccessPolicySetResponseSchema,
+  AccessAccountsListResponseSchema,
+  AccessAccountsChangedSchema,
+  AccessAccountUpdateResponseSchema,
+  AccessAccountAvatarSetResponseSchema,
+  AccessAccountAvatarGetResponseSchema,
+  AccessAccountRevokeResponseSchema,
+  AccessAccountUpsertExternalResponseSchema,
+  AccessSessionEvictResponseSchema,
+  AccessSessionSetScopeResponseSchema,
+  AccessCredentialRevokeResponseSchema,
+  AccessInvitationCreateResponseSchema,
+  AccessInvitationListResponseSchema,
+  AccessInvitationRevokeResponseSchema,
+  HostsListResponseSchema,
+  HostsChangedSchema,
+  HostsAddResponseSchema,
+  HostsUpdateResponseSchema,
+  HostsRemoveResponseSchema,
+  HostsRouteOpenResponseSchema,
+  HostsRouteFrameSchema,
+  HostsRouteClosedSchema,
+  HostsLinkOpenResponseSchema,
+  NetworkTunnelCreateTicketResponseSchema,
+  TunnelProvidersListResponseSchema,
+  TunnelExposuresListResponseSchema,
+  TunnelExposureChangedSchema,
+  TunnelExposureOpenResponseSchema,
+  TunnelExposureCloseResponseSchema,
+  McpServerGetStatusResponseSchema,
+  McpServerStatusChangedSchema,
+  McpServerConfigureResponseSchema,
+  McpServerAccessListResponseSchema,
+  McpServerAccessChangedSchema,
+  McpServerTokensCreateResponseSchema,
+  McpServerCredentialsRevokeResponseSchema,
+  McpServerApprovalsDecideResponseSchema,
+  McpServerApprovalCodesCreateResponseSchema,
+  DaemonAuthPasswordSetResponseSchema,
+  DaemonTailscaleSetResponseSchema,
+  DaemonClientsListResponseSchema,
+  DaemonClientsChangedSchema,
   DaemonConfigReloadResponseSchema,
-  HostSyncExchangeResponseSchema,
-  RelayPasswordSubmitResponseSchema,
-  TunnelListResponseSchema,
-  TunnelOpenResponseSchema,
-  TunnelCloseResponseSchema,
-  TunnelStatsResponseSchema,
-  TunnelGrantResponseSchema,
-  TunnelCreateResponseSchema,
-  TunnelRemoveResponseSchema,
   DiagnosticsResponseSchema,
   GetDaemonConfigResponseMessageSchema,
   SetDaemonConfigResponseMessageSchema,
@@ -6475,6 +7209,12 @@ export type StartWorkspaceScriptResponseMessage = z.infer<
 export type WorkspaceScriptListRequest = z.infer<typeof WorkspaceScriptListRequestSchema>;
 export type WorkspaceScriptStartRequest = z.infer<typeof WorkspaceScriptStartRequestSchema>;
 export type WorkspaceScriptStopRequest = z.infer<typeof WorkspaceScriptStopRequestSchema>;
+export type WorkspaceScriptTunnelOpenRequest = z.infer<
+  typeof WorkspaceScriptTunnelOpenRequestSchema
+>;
+export type WorkspaceScriptTunnelCloseRequest = z.infer<
+  typeof WorkspaceScriptTunnelCloseRequestSchema
+>;
 export type WorkspaceScriptListResponseMessage = z.infer<
   typeof WorkspaceScriptListResponseMessageSchema
 >;
@@ -6538,6 +7278,10 @@ export type ListProviderFeaturesResponseMessage = z.infer<
 export type ListAvailableProvidersResponse = z.infer<typeof ListAvailableProvidersResponseSchema>;
 export type DaemonGetStatusResponse = z.infer<typeof DaemonGetStatusResponseSchema>;
 export type DaemonGetPairingOfferResponse = z.infer<typeof DaemonGetPairingOfferResponseSchema>;
+export type DaemonAuthPasswordSetResponse = z.infer<typeof DaemonAuthPasswordSetResponseSchema>;
+export type DaemonTailscaleSetRequest = z.infer<typeof DaemonTailscaleSetRequestSchema>;
+export type DaemonClientsListResponse = z.infer<typeof DaemonClientsListResponseSchema>;
+export type DaemonClientsChanged = z.infer<typeof DaemonClientsChangedSchema>;
 export type DaemonConfigReloadResponse = z.infer<typeof DaemonConfigReloadResponseSchema>;
 export type DiagnosticsResponse = z.infer<typeof DiagnosticsResponseSchema>;
 export type GetProvidersSnapshotResponseMessage = z.infer<
@@ -6726,25 +7470,6 @@ export type WorkspaceGithubSearchRepositoriesRequest = z.infer<
 >;
 export type ProjectGithubCloneRequest = z.infer<typeof ProjectGithubCloneRequestSchema>;
 export type ProjectGithubCloneProtocol = z.infer<typeof ProjectGithubCloneProtocolSchema>;
-export type TunnelEntry = z.infer<typeof TunnelEntrySchema>;
-export type HostSyncRecord = z.infer<typeof HostSyncRecordSchema>;
-export type HostSyncChange = z.infer<typeof HostSyncChangeSchema>;
-export type HostSyncExchangeRequest = z.infer<typeof HostSyncExchangeRequestSchema>;
-export type HostSyncExchangeResponse = z.infer<typeof HostSyncExchangeResponseSchema>;
-export type RelayPasswordSubmitRequest = z.infer<typeof RelayPasswordSubmitRequestSchema>;
-export type RelayPasswordSubmitResponse = z.infer<typeof RelayPasswordSubmitResponseSchema>;
-export type TunnelListRequest = z.infer<typeof TunnelListRequestSchema>;
-export type TunnelOpenRequest = z.infer<typeof TunnelOpenRequestSchema>;
-export type TunnelCloseRequest = z.infer<typeof TunnelCloseRequestSchema>;
-export type TunnelStatsRequest = z.infer<typeof TunnelStatsRequestSchema>;
-export type TunnelListResponse = z.infer<typeof TunnelListResponseSchema>;
-export type TunnelOpenResponse = z.infer<typeof TunnelOpenResponseSchema>;
-export type TunnelCloseResponse = z.infer<typeof TunnelCloseResponseSchema>;
-export type TunnelStatsResponse = z.infer<typeof TunnelStatsResponseSchema>;
-export type TunnelCreateRequest = z.infer<typeof TunnelCreateRequestSchema>;
-export type TunnelRemoveRequest = z.infer<typeof TunnelRemoveRequestSchema>;
-export type TunnelCreateResponse = z.infer<typeof TunnelCreateResponseSchema>;
-export type TunnelRemoveResponse = z.infer<typeof TunnelRemoveResponseSchema>;
 export type ArchiveWorkspaceRequest = z.infer<typeof ArchiveWorkspaceRequestSchema>;
 export type WorkspaceClearAttentionRequest = z.infer<typeof WorkspaceClearAttentionRequestSchema>;
 export type WorkspaceMarkUnreadRequest = z.infer<typeof WorkspaceMarkUnreadRequestSchema>;
@@ -6848,12 +7573,138 @@ export const WSPongMessageSchema = z.object({
   type: z.literal("pong"),
 });
 
+export const WSClientTypeSchema = z.enum(["mobile", "browser", "cli", "mcp"]);
+export type WSClientType = z.infer<typeof WSClientTypeSchema>;
+
+export const HelloAuthSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("password"), password: z.string() }),
+  z.object({ kind: z.literal("agentCredential"), token: z.string() }),
+]);
+export type HelloAuth = z.infer<typeof HelloAuthSchema>;
+
+export const HelloClientPlatformSchema = z.enum([
+  "macos",
+  "linux",
+  "windows",
+  "ios",
+  "android",
+  "web",
+  "unknown",
+]);
+export const HelloClientInfoSchema = z.object({
+  name: z.string().max(128).optional(),
+  platform: HelloClientPlatformSchema.optional(),
+  appKind: z.string().max(32).optional(),
+  osName: z.string().max(48).optional(),
+  osVersion: z.string().max(48).optional(),
+  deviceModel: z.string().max(96).optional(),
+  browserName: z.string().max(48).optional(),
+});
+export type HelloClientInfo = z.infer<typeof HelloClientInfoSchema>;
+
+export const HelloDeviceSchema = z.object({
+  alg: z.literal("ed25519"),
+  publicKeyB64: z.string(),
+  label: z.string().max(128).optional(),
+});
+export type HelloDevice = z.infer<typeof HelloDeviceSchema>;
+
+export const HelloCapabilitiesSchema = z
+  .object({
+    deviceAuth: z.boolean().optional(),
+  })
+  .passthrough();
+
 export const WSHelloMessageSchema = z.object({
   type: z.literal("hello"),
-  connectionId: z.string().min(1),
+  clientId: z.string().min(1),
+  clientType: WSClientTypeSchema.optional().default("browser"),
   protocolVersion: z.number().int(),
   appVersion: z.string().optional(),
+  clientInfo: HelloClientInfoSchema.optional(),
+  auth: HelloAuthSchema.optional(),
+  device: HelloDeviceSchema.optional(),
+  capabilities: HelloCapabilitiesSchema.optional(),
+  sessionPermissions: z.array(DaemonPermissionSchema).optional(),
+  routed: z.boolean().optional(),
+  hostLink: z.boolean().optional(),
+  producer: z
+    .object({ serverId: z.string().min(1).max(256), sourceId: z.string().min(1).max(1024) })
+    .optional(),
 });
+
+export const KNOWN_HELLO_REJECTED_REASONS = [
+  "password_required",
+  "incorrect_password",
+  "incompatible_protocol",
+  "auth_required",
+  "invalid_credential",
+  "invalid_invite",
+  "invite_expired",
+  "account_revoked",
+] as const;
+export type KnownHelloRejectedReason = (typeof KNOWN_HELLO_REJECTED_REASONS)[number];
+
+export const HELLO_REJECTED_ACTION_URL_MAX = 2048;
+export const HELLO_REJECTED_ACTION_LABEL_MAX = 120;
+
+export const HelloRejectedOpenUrlActionSchema = z.object({
+  type: z.literal("open_url"),
+  url: z.string().min(1).max(HELLO_REJECTED_ACTION_URL_MAX),
+  label: z.string().min(1).max(HELLO_REJECTED_ACTION_LABEL_MAX).optional(),
+});
+
+export const HelloRejectedActionSchema = HelloRejectedOpenUrlActionSchema;
+
+export type HelloRejectedOpenUrlAction = z.infer<typeof HelloRejectedOpenUrlActionSchema>;
+export type HelloRejectedAction = z.infer<typeof HelloRejectedActionSchema>;
+
+export const WSHelloRejectedMessageSchema = z.object({
+  type: z.literal("hello.rejected"),
+  reason: z.string().min(1),
+  accepts: z.array(z.string().min(1)).optional(),
+  message: z.string().optional(),
+  action: HelloRejectedActionSchema.optional(),
+});
+export type WSHelloRejectedMessage = z.infer<typeof WSHelloRejectedMessageSchema>;
+
+export const WSTunnelHelloMessageSchema = z.object({
+  type: z.literal("tunnel_hello"),
+  ticket: z.string().min(1),
+});
+
+export const WSTunnelReadyMessageSchema = z.object({
+  type: z.literal("tunnel_ready"),
+  maxFramePayloadBytes: z.number().int().positive(),
+  initialStreamWindowBytes: z.number().int().positive(),
+  initialConnectionWindowBytes: z.number().int().positive(),
+});
+
+export const WSTunnelErrorMessageSchema = z.object({
+  type: z.literal("tunnel_error"),
+  code: z.string().min(1),
+  message: z.string(),
+});
+
+export const WSTunnelHandshakeResponseSchema = z.discriminatedUnion("type", [
+  WSTunnelReadyMessageSchema,
+  WSTunnelErrorMessageSchema,
+]);
+
+export const WSHelloChallengeMessageSchema = z.object({
+  type: z.literal("hello.challenge"),
+  nonce: z.string(),
+  daemonPublicKeyB64: z.string(),
+  serverId: z.string().optional(),
+});
+export type WSHelloChallengeMessage = z.infer<typeof WSHelloChallengeMessageSchema>;
+
+export const WSHelloProofMessageSchema = z.object({
+  type: z.literal("hello.proof"),
+  alg: z.literal("ed25519"),
+  signatureB64: z.string(),
+});
+export type WSHelloProofMessage = z.infer<typeof WSHelloProofMessageSchema>;
 
 // Wrapped session message
 export const WSSessionInboundSchema = z.object({
@@ -6870,11 +7721,17 @@ export const WSSessionOutboundSchema = z.object({
 export const WSInboundMessageSchema = z.discriminatedUnion("type", [
   WSPingMessageSchema,
   WSHelloMessageSchema,
+  WSHelloProofMessageSchema,
+  WSTunnelHelloMessageSchema,
   WSSessionInboundSchema,
 ]);
 
 export const WSOutboundMessageSchema = z.discriminatedUnion("type", [
   WSPongMessageSchema,
+  WSHelloChallengeMessageSchema,
+  WSHelloRejectedMessageSchema,
+  WSTunnelReadyMessageSchema,
+  WSTunnelErrorMessageSchema,
   WSSessionOutboundSchema,
 ]);
 

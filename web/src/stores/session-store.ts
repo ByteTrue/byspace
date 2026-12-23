@@ -288,6 +288,30 @@ export interface DaemonServerInfo {
   version: string | null;
   machineKind?: string | null;
   features?: ServerInfoStatusPayload["features"];
+  permissions?: ServerInfoStatusPayload["permissions"];
+  passwordConfigured?: boolean;
+  passwordManagedByEnv?: boolean;
+  localCredentialAuth?: boolean;
+}
+
+export function daemonServerInfoFromPayload(payload: ServerInfoStatusPayload): DaemonServerInfo {
+  return {
+    serverId: payload.serverId,
+    hostname: payload.hostname,
+    version: payload.version,
+    ...(payload.machineKind !== undefined ? { machineKind: payload.machineKind } : {}),
+    ...(payload.features ? { features: payload.features } : {}),
+    ...(payload.permissions ? { permissions: payload.permissions } : {}),
+    ...(payload.passwordConfigured !== undefined
+      ? { passwordConfigured: payload.passwordConfigured }
+      : {}),
+    ...(payload.passwordManagedByEnv !== undefined
+      ? { passwordManagedByEnv: payload.passwordManagedByEnv }
+      : {}),
+    ...(payload.localCredentialAuth !== undefined
+      ? { localCredentialAuth: payload.localCredentialAuth }
+      : {}),
+  };
 }
 
 export interface AgentTimelineCursorState {
@@ -666,32 +690,42 @@ function createInitialSessionState(
   };
 }
 
-function areServerInfoFeaturesEqual(
-  current: ServerInfoStatusPayload["features"] | undefined,
-  next: ServerInfoStatusPayload["features"] | undefined,
-): boolean {
-  return JSON.stringify(current ?? null) === JSON.stringify(next ?? null);
-}
-
 function isSessionServerInfoUnchanged(input: {
   currentServerInfo: SessionState["serverInfo"] | undefined;
   nextHostname: string | null;
   nextVersion: string | null;
   nextMachineKind: string | null;
   nextFeatures: ServerInfoStatusPayload["features"] | undefined;
+  nextPermissions: ServerInfoStatusPayload["permissions"] | undefined;
+  nextPasswordConfigured: boolean | undefined;
+  nextPasswordManagedByEnv: boolean | undefined;
+  nextLocalCredentialAuth: boolean | undefined;
   nextServerId: string;
 }): boolean {
-  const { currentServerInfo, nextHostname, nextVersion, nextMachineKind, nextFeatures } = input;
-  const prevHostname = currentServerInfo?.hostname?.trim() || null;
-  const prevVersion = currentServerInfo?.version?.trim() || null;
-  const prevMachineKind = currentServerInfo?.machineKind?.trim() || null;
-  return (
-    currentServerInfo?.serverId === input.nextServerId &&
-    prevHostname === nextHostname &&
-    prevVersion === nextVersion &&
-    prevMachineKind === nextMachineKind &&
-    areServerInfoFeaturesEqual(currentServerInfo?.features, nextFeatures)
-  );
+  const current = input.currentServerInfo;
+  const prev = {
+    serverId: current?.serverId,
+    hostname: current?.hostname?.trim() || null,
+    version: current?.version?.trim() || null,
+    machineKind: current?.machineKind?.trim() || null,
+    features: current?.features ?? null,
+    permissions: current?.permissions ?? null,
+    passwordConfigured: current?.passwordConfigured,
+    passwordManagedByEnv: current?.passwordManagedByEnv,
+    localCredentialAuth: current?.localCredentialAuth,
+  };
+  const next = {
+    serverId: input.nextServerId,
+    hostname: input.nextHostname,
+    version: input.nextVersion,
+    machineKind: input.nextMachineKind,
+    features: input.nextFeatures ?? null,
+    permissions: input.nextPermissions ?? null,
+    passwordConfigured: input.nextPasswordConfigured,
+    passwordManagedByEnv: input.nextPasswordManagedByEnv,
+    localCredentialAuth: input.nextLocalCredentialAuth,
+  };
+  return JSON.stringify(prev) === JSON.stringify(next);
 }
 
 export const useSessionStore = create<SessionStore>()(
@@ -830,6 +864,10 @@ export const useSessionStore = create<SessionStore>()(
           const nextVersion = info.version?.trim() || null;
           const nextMachineKind = info.machineKind?.trim() || null;
           const nextFeatures = info.features;
+          const nextPermissions = info.permissions;
+          const nextPasswordConfigured = info.passwordConfigured;
+          const nextPasswordManagedByEnv = info.passwordManagedByEnv;
+          const nextLocalCredentialAuth = info.localCredentialAuth;
 
           if (
             isSessionServerInfoUnchanged({
@@ -838,6 +876,10 @@ export const useSessionStore = create<SessionStore>()(
               nextVersion,
               nextMachineKind,
               nextFeatures,
+              nextPermissions,
+              nextPasswordConfigured,
+              nextPasswordManagedByEnv,
+              nextLocalCredentialAuth,
               nextServerId: info.serverId,
             })
           ) {
@@ -856,6 +898,16 @@ export const useSessionStore = create<SessionStore>()(
                   version: nextVersion,
                   ...(nextMachineKind !== null ? { machineKind: nextMachineKind } : {}),
                   ...(nextFeatures ? { features: nextFeatures } : {}),
+                  ...(nextPermissions ? { permissions: nextPermissions } : {}),
+                  ...(nextPasswordConfigured !== undefined
+                    ? { passwordConfigured: nextPasswordConfigured }
+                    : {}),
+                  ...(nextPasswordManagedByEnv !== undefined
+                    ? { passwordManagedByEnv: nextPasswordManagedByEnv }
+                    : {}),
+                  ...(nextLocalCredentialAuth !== undefined
+                    ? { localCredentialAuth: nextLocalCredentialAuth }
+                    : {}),
                 },
               },
             },

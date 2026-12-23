@@ -1,10 +1,7 @@
 package server
 
 import (
-	"context"
-	"encoding/json"
 	"errors"
-	"log/slog"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/authz"
@@ -77,6 +74,9 @@ func (s *Server) SetSinkPermissions(sink frameSink, permissions []string) {
 		s.sinkPermissions = make(map[frameSink][]string)
 	}
 	s.sinkPermissions[sink] = permissions
+	if session := s.sinkClients[sink]; session != nil {
+		session.Permissions = clonePermissionList(permissions)
+	}
 	s.mu.Unlock()
 }
 
@@ -104,8 +104,7 @@ func (s *Server) relayAuthResolved(sink frameSink) bool {
 
 // relayAuthIsPending reports whether this socket still has to prove a password.
 //
-// Relay sockets always do. A host with no daemon password still accepts a private agent
-// credential, but refuses unauthenticated operator sessions in handleRelayPassword.
+// Relay sockets always do; their hello resolves it.
 func (s *Server) relayAuthIsPending(sink frameSink) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -116,102 +115,15 @@ func (s *Server) relayAuthIsPending(sink frameSink) bool {
 func (s *Server) relayAuthForget(sink frameSink) {
 	s.mu.Lock()
 	delete(s.relayAuthPending_, sink)
-	delete(s.relayPeerKey, sink)
 	delete(s.relayPasswordAuthed, sink)
+	delete(s.sinkProducers, sink)
+	delete(s.sinkSourceIDs, sink)
+	delete(s.sinkPermissionCeilings, sink)
 	delete(s.sinkAgentIDs, sink)
 	s.mu.Unlock()
 }
 
-// relayPasswordAuthenticated reports whether a relay socket proved the daemon password. Such a
-// socket belongs to the operator, so it is not subject to the per-daemon tunnel grants.
-func (s *Server) relayPasswordAuthenticated(sink frameSink) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.relayPasswordAuthed[sink]
-}
-
-// setRelayPeerKey records the public key a relay connection proved by answering the session
-// challenge. The tunnel authorizer reads it to decide which grants apply.
-func (s *Server) setRelayPeerKey(sink frameSink, publicKey string) {
-	s.mu.Lock()
-	if s.relayPeerKey == nil {
-		s.relayPeerKey = make(map[frameSink]string)
-	}
-	s.relayPeerKey[sink] = publicKey
-	s.mu.Unlock()
-}
-
-// relayPeerKeyOf returns the proven key for a relay connection, or "" for a local one.
-func (s *Server) relayPeerKeyOf(sink frameSink) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.relayPeerKey[sink]
-}
-
-// handleRelayPassword checks the password a relay connection sent inside the encrypted channel.
-//
-// An agent credential binds only that agent identity. Without one, a daemon with no password
-// refuses operator access because its pairing offer would otherwise be sufficient for control.
-// The right daemon password grants the owner set. A wrong credential closes the socket rather
-// than leaving it half-authenticated.
-func (s *Server) handleRelayPassword(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-		Password  string `json:"password"`
-	}
-	if err := json.Unmarshal(raw, &req); err != nil {
-		_ = sink.Close(wsCloseRelayAuthRequired, "Password required")
-		return
-	}
-	if agentID, ok := s.agentIDForCredential(req.Password); ok {
-		s.relayAuthResolved(sink)
-		s.bindSinkAgentIdentity(sink, agentID)
-		s.mu.Lock()
-		if _, tracked := s.connections[sink]; tracked {
-			s.connections[sink] = true
-		}
-		s.mu.Unlock()
-		_ = sendSessionMsg(ctx, sink, "auth.password.submit.response", map[string]any{
-			"requestId": req.RequestID,
-			"ok":        true,
-		})
-		return
-	}
-	hash := s.daemonPasswordHash()
-	if hash == "" || !s.authorizedByDaemonCredential(s.homeDir, req.Password) {
-		// Answer before closing. A bare disconnect leaves the app showing "connection failed"
-		// with no idea that a password was asked for and refused.
-		reason := "Wrong daemon password."
-		if hash == "" {
-			reason = "This host has no daemon password set."
-		}
-		// The relay turns this close into "Server disconnected", so the reason travels to the client
-		// inside the response and nowhere else. Without this line the daemon side says nothing at
-		// all about a refused relay session.
-		slog.Warn("relay session refused", "reason", reason, "submitted", len(req.Password) > 0)
-		_ = sendSessionMsg(ctx, sink, "auth.password.submit.response", map[string]any{
-			"requestId": req.RequestID,
-			"ok":        false,
-			"error":     reason,
-		})
-		_ = sink.Close(wsCloseRelayAuthRequired, reason)
-		return
-	}
-	s.relayAuthResolved(sink)
-	s.SetSinkPermissions(sink, authz.DaemonPermissions)
-	// The password proves this is the operator, so the socket becomes a real client: it joins the
-	// broadcast set it was held out of until now (a relay socket starts unhandshaked).
-	s.mu.Lock()
-	if s.relayPasswordAuthed == nil {
-		s.relayPasswordAuthed = make(map[frameSink]bool)
-	}
-	s.relayPasswordAuthed[sink] = true
-	if _, tracked := s.connections[sink]; tracked {
-		s.connections[sink] = true
-	}
-	s.mu.Unlock()
-	_ = sendSessionMsg(ctx, sink, "auth.password.submit.response", map[string]any{
-		"requestId": req.RequestID,
-		"ok":        true,
-	})
+type producerIdentity struct {
+	ServerID string
+	SourceID string
 }

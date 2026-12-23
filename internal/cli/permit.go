@@ -5,13 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-
-	"github.com/coder/websocket"
 )
 
 // A decision can admit only one stage of a pending permission. Its terminal
 // event is neither the command acknowledgement nor correlated RPC failure.
-func waitPermitAdmission(ctx context.Context, ws *websocket.Conn, agentID, requestID string) error {
+func waitPermitAdmission(ctx context.Context, ws cliWS, agentID, requestID string) error {
 	for {
 		_, raw, err := ws.Read(ctx)
 		if err != nil {

@@ -366,7 +366,7 @@ func (s *Server) startRuntimeMetrics() {
 }
 
 func (s *Server) isRelaySinkLocked(sink frameSink) bool {
-	return s.relayAuthPending_[sink] || s.relayPasswordAuthed[sink] || s.relayPeerKey[sink] != ""
+	return s.sinkTransports[sink] == "relay" || s.relayAuthPending_[sink] || s.relayPasswordAuthed[sink]
 }
 
 // runtimeCounts is the live connection picture the metrics line reports.

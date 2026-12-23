@@ -1,10 +1,6 @@
-import {
-  decodeOfferFragmentPayload,
-  normalizeRelayEndpointHostPort,
-  parseRelayConnectionUri,
-} from "@/utils/daemon-endpoints";
+import { decodeOfferFragmentPayload, parseRelayConnectionUri } from "@/utils/daemon-endpoints";
 import { connectToDaemon } from "@/utils/test-daemon-connection";
-import type { HostProfile } from "@/types/host-connection";
+import { relayConnectionFromOffer, type HostProfile } from "@/types/host-connection";
 import { ConnectionOfferSchema, type ConnectionOffer } from "@/protocol/connection-offer";
 
 export type PairOfferErrorKey = "required" | "missingOffer" | "emptyOffer" | "invalid";
@@ -53,15 +49,29 @@ export async function pairWithOfferUrl(args: {
   rawUrl: string;
   offer: ConnectionOffer;
   knownServerIds: readonly string[];
+  existingHosts?: readonly HostProfile[];
   upsert: (url: string, hostname?: string, password?: string) => Promise<HostProfile>;
   // The daemon password. A relay connection must prove it, so pairing without one only works
   // against a host that has none set — which is exactly what this probe finds out.
   daemonPassword?: string;
 }): Promise<{ profile: HostProfile; hostname: string | null; isNewHost: boolean }> {
   let effectivePassword = args.daemonPassword;
+  if (!effectivePassword && !args.offer.invite && args.existingHosts) {
+    const saved = args.existingHosts.find(
+      (host) =>
+        host.serverId === args.offer.serverId &&
+        host.connections.some(
+          (connection) =>
+            connection.type === "relay" &&
+            connection.daemonPublicKeyB64 === args.offer.daemonPublicKeyB64,
+        ),
+    );
+    effectivePassword = saved?.password;
+  }
   const trimmedUrl = args.rawUrl.trim();
   if (
     !effectivePassword &&
+    !args.offer.invite &&
     (trimmedUrl.startsWith("relay://") || trimmedUrl.includes("#connect="))
   ) {
     try {
@@ -70,21 +80,25 @@ export async function pairWithOfferUrl(args: {
       // ignore
     }
   }
-  const { connection, hostname } = await connectToDaemon(
-    {
-      id: "probe",
-      type: "relay",
-      relayEndpoint: normalizeRelayEndpointHostPort(
-        args.offer.relay.endpoint,
-        args.offer.relay.useTls,
-      ),
-      useTls: args.offer.relay.useTls,
-      daemonPublicKeyB64: args.offer.daemonPublicKeyB64,
-      ...(effectivePassword ? { password: effectivePassword } : {}),
-    },
-    { serverId: args.offer.serverId },
-  );
-  await connection.close().catch(() => undefined);
+  const baseConnection = relayConnectionFromOffer(args.offer);
+  const savedHost = args.existingHosts?.find((host) => host.serverId === args.offer.serverId);
+  const pinnedProtected =
+    savedHost?.connections.some(
+      (connection) =>
+        connection.type === "relay" &&
+        connection.daemonPublicKeyB64 === baseConnection.daemonPublicKeyB64 &&
+        connection.minimumSecurityMode === "protected",
+    ) ?? false;
+  const connection =
+    pinnedProtected && baseConnection.minimumSecurityMode !== "protected"
+      ? { ...baseConnection, minimumSecurityMode: "protected" as const }
+      : baseConnection;
+  const { connection: probeConnection, hostname } = await connectToDaemon(connection, {
+    serverId: args.offer.serverId,
+    ...(effectivePassword ? { password: effectivePassword } : {}),
+    ...(args.offer.invite ? { invite: args.offer.invite } : {}),
+  });
+  await probeConnection.close().catch(() => undefined);
 
   const isNewHost = !args.knownServerIds.includes(args.offer.serverId);
   const profile = await args.upsert(args.rawUrl, hostname ?? undefined, effectivePassword);

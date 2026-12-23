@@ -28,23 +28,24 @@ func agentCLIDaemon(t *testing.T, providers map[string]any) agentCLI {
 	t.Setenv("BYSPACE_NODE_ENV", "development")
 	t.Setenv("BYSPACE_AGENT_ID", "")
 	t.Setenv("BYSPACE_AGENT_CREDENTIAL", "")
+	t.Setenv("BYSPACE_PASSWORD", "isolated")
 	if providers != nil {
 		if _, err := store.New(home).SaveDaemonConfigChecked(map[string]any{"providers": providers}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("isolated"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.New(home).SetDaemonPasswordHash(string(hash)); err != nil {
+		t.Fatal(err)
 	}
 	srv, err := server.New(isolatedCLIServerOptions(t, server.Options{HomeDir: home, Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
-	hash, err := bcrypt.GenerateFromPassword([]byte("isolated"), bcrypt.MinCost)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := srv.Store().SetDaemonPasswordHash(string(hash)); err != nil {
-		t.Fatal(err)
-	}
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
 	return agentCLI{addr: strings.TrimPrefix(ts.URL, "http://")}
@@ -259,7 +260,7 @@ func TestAgentCLIDenied(t *testing.T) {
 	c.json(t, 0, "send", "--message-id", "pending", "emit synthetic plan approval")
 	t.Setenv("BYSPACE_AGENT_CREDENTIAL", "invalid-test-identity")
 	for _, result := range []map[string]any{c.json(t, 1, "send", "--message-id", "denied", "must not run"), c.json(t, 1, "stop")} {
-		if !strings.Contains(result["error"].(string), "401") {
+		if !strings.Contains(result["error"].(string), "invalid_credential") {
 			t.Fatalf("denied: %v", result)
 		}
 	}

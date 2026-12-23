@@ -1,58 +1,38 @@
-// Port of archive/expo-app:packages/app/src/screens/settings/network-section.tsx: access password and LAN exposure, DOM view.
-// Converted from the Expo file by archive/expo-app:web/scripts/port/settings-small-sections.py; edit it directly.
-import { CircleAlert, Eye, EyeOff, Info } from "lucide-react";
+// Port of archive/expo-app:packages/app/src/screens/settings/network-section.tsx: LAN exposure, DOM view.
+// The daemon password lives on the Devices screen now and applies live without a restart.
+import { CircleAlert, Info } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/ui/alert";
-import { useCallback, useMemo, useState, type ChangeEvent, type KeyboardEvent } from "react";
+import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
-import { Button } from "@/ui/button";
 import { Switch } from "@/ui/switch";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { restartDaemonFromSettings } from "@/settings/daemon-restart";
 import type { MutableDaemonConfigPatch } from "@/protocol/messages";
-import {
-  useHostRuntimeConnection,
-  useHostRuntimeIsConnected,
-  useHosts,
-  useHostMutations,
-} from "@/runtime/host-runtime";
+import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { confirmDialog } from "@/utils/confirm-dialog";
-import { withTheme } from "@/app/theme-object";
 import { showAlert } from "@/platform/alert";
-import { Input } from "@/ui/input";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/ui/field";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
-
-const mutedColorMapping = (theme: { colors: { foregroundMuted: string } }) => ({
-  color: theme.colors.foregroundMuted,
-});
-
-const ThemedEye = withTheme(Eye);
-const ThemedEyeOff = withTheme(EyeOff);
+import { useSessionStore } from "@/stores/session-store";
 
 /**
- * Daemon network settings: access password and LAN exposure. The server enforces the
- * password-before-LAN invariant and applies both changes on restart.
+ * Daemon network settings: LAN exposure. The server enforces the password-before-LAN
+ * invariant; LAN exposure still applies on the next daemon start.
  */
 export function NetworkSection({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const isConnected = useHostRuntimeIsConnected(serverId);
   const { config, patchConfig } = useDaemonConfig(serverId);
   const daemonConnection = useHostRuntimeConnection(serverId);
-  const hosts = useHosts();
-  const { upsertDirectConnection } = useHostMutations();
+  const passwordSet = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.passwordConfigured === true,
+  );
   const [error, setError] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [needsRestart, setNeedsRestart] = useState(false);
-  const [isSheetOpen, setIsSheetOpen] = useState(false);
 
-  const passwordSet = config?.auth?.passwordSet === true;
   const allowLanAccess = config?.network?.allowLanAccess === true;
   const tcpPort = config?.network?.tcpPort ?? null;
-
-  const handleOpenSheet = useCallback(() => setIsSheetOpen(true), []);
-  const handleCloseSheet = useCallback(() => setIsSheetOpen(false), []);
 
   const applyPatch = useCallback(
     async (patch: MutableDaemonConfigPatch): Promise<boolean> => {
@@ -94,40 +74,6 @@ export function NetworkSection({ serverId }: { serverId: string }) {
       });
   }, [daemonConnection, serverId, t]);
 
-  // Keep the app's own direct-TCP profiles in sync so reconnecting after the
-  // restart uses the new password. Relay and SSH profiles carry different
-  // credentials and are left alone.
-  const syncLocalProfilePassword = useCallback(
-    (password: string | null) => {
-      const host = hosts.find((entry) => entry.serverId === serverId);
-      const direct = host?.connections.find((connection) => connection.type === "directTcp");
-      if (!direct) return;
-      void upsertDirectConnection({
-        serverId,
-        endpoint: direct.endpoint,
-        useTls: direct.useTls,
-        ...(password ? { password } : {}),
-      }).catch((err) => {
-        // Without the stored password the reconnect after the restart fails
-        // with 401 — surface it instead of leaving a silent trap.
-        console.error("[NetworkSection] Failed to update local connection password", err);
-        showAlert(t("settings.host.daemon.network.password.profileSyncFailed"));
-      });
-    },
-    [hosts, serverId, t, upsertDirectConnection],
-  );
-
-  const handleSavePassword = useCallback(
-    async (password: string | null) => {
-      const saved = await applyPatch({ auth: { password } });
-      if (!saved) return;
-      syncLocalProfilePassword(password);
-      promptRestart();
-      setIsSheetOpen(false);
-    },
-    [applyPatch, promptRestart, syncLocalProfilePassword],
-  );
-
   const handleAllowLanChange = useCallback(
     async (next: boolean) => {
       if (await applyPatch({ network: { allowLanAccess: next } })) {
@@ -137,8 +83,6 @@ export function NetworkSection({ serverId }: { serverId: string }) {
     [applyPatch, promptRestart],
   );
 
-  // Plain string per render; the branches map to real UI states and a memo
-  // only obscures which dependency changes them.
   let lanHint: string;
   if (tcpPort === null) {
     lanHint = t("settings.host.daemon.network.allowLan.noTcp");
@@ -178,33 +122,6 @@ export function NetworkSection({ serverId }: { serverId: string }) {
         </div>
       ) : null}
       <ItemGroup data-testid="host-page-network-card">
-        <Item
-          variant="outline"
-          className="cursor-pointer"
-          onClick={handleOpenSheet}
-          role="button"
-          tabIndex={-1}
-          data-testid="host-page-network-password-row"
-        >
-          <ItemContent>
-            <ItemTitle>{t("settings.host.daemon.network.password.title")}</ItemTitle>
-            <ItemDescription>
-              {passwordSet
-                ? t("settings.host.daemon.network.password.setHint")
-                : t("settings.host.daemon.network.password.unsetHint")}
-            </ItemDescription>
-          </ItemContent>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleOpenSheet}
-            data-testid="host-page-network-password-edit"
-            disabled={isBusy}
-          >
-            {t("settings.host.daemon.network.password.edit")}
-          </Button>
-        </Item>
-
         <Item variant="outline">
           <ItemContent>
             <ItemTitle>{t("settings.host.daemon.network.allowLan.title")}</ItemTitle>
@@ -219,140 +136,6 @@ export function NetworkSection({ serverId }: { serverId: string }) {
           />
         </Item>
       </ItemGroup>
-
-      <PasswordSheet
-        visible={isSheetOpen}
-        passwordSet={passwordSet}
-        allowLanAccess={allowLanAccess}
-        isBusy={isBusy}
-        error={error}
-        onClose={handleCloseSheet}
-        onSave={handleSavePassword}
-      />
     </SettingsSection>
-  );
-}
-
-function PasswordSheet({
-  visible,
-  passwordSet,
-  allowLanAccess,
-  isBusy,
-  error,
-  onClose,
-  onSave,
-}: {
-  visible: boolean;
-  passwordSet: boolean;
-  allowLanAccess: boolean;
-  isBusy: boolean;
-  error: string | null;
-  onClose: () => void;
-  onSave: (password: string | null) => void;
-}) {
-  const { t } = useTranslation();
-  const [password, setPassword] = useState("");
-  const handlePasswordInput = useCallback(
-    (event: ChangeEvent<HTMLInputElement>) => setPassword(event.target.value),
-    [setPassword],
-  );
-  const [isPasswordVisible, setIsPasswordVisible] = useState(false);
-  const handleToggleVisibility = useCallback(
-    () => setIsPasswordVisible((previous) => !previous),
-    [],
-  );
-  const header = useMemo<SheetHeader>(
-    () => ({ title: t("settings.host.daemon.network.password.sheetTitle") }),
-    [t],
-  );
-
-  const canSave = password.trim().length > 0;
-  // The daemon rejects clearing the password while LAN access is enabled, so
-  // keep the action unavailable instead of surfacing a server error.
-  const canClear = passwordSet && !allowLanAccess;
-
-  const handleSave = useCallback(() => {
-    if (!canSave || isBusy) return;
-    onSave(password.trim());
-  }, [canSave, isBusy, onSave, password]);
-  const handleSaveEnter = useCallback(
-    (event: KeyboardEvent<HTMLInputElement>) => {
-      if (event.key === "Enter" && !event.nativeEvent.isComposing) handleSave();
-    },
-    [handleSave],
-  );
-
-  const handleClear = useCallback(() => {
-    if (isBusy) return;
-    onSave(null);
-  }, [isBusy, onSave]);
-
-  return (
-    <AdaptiveModalSheet
-      header={header}
-      visible={visible}
-      onClose={onClose}
-      testID="host-page-network-password-sheet"
-      desktopMaxWidth={480}
-    >
-      <Field data-testid="host-page-network-password" data-invalid={Boolean(error)}>
-        <FieldLabel>{t("settings.host.daemon.network.password.fieldLabel")}</FieldLabel>
-        <div className="flex flex-row items-center gap-2">
-          <div className="min-w-0 flex-1">
-            <Input
-              data-testid="host-page-network-password-input"
-              aria-label={t("settings.host.daemon.network.password.fieldLabel")}
-              onChange={handlePasswordInput}
-              autoCapitalize="none"
-              autoCorrect="off"
-              type={isPasswordVisible ? "text" : "password"}
-              enterKeyHint="done"
-              onKeyDown={handleSaveEnter}
-            />
-          </div>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            type="button"
-            onClick={handleToggleVisibility}
-            aria-label={t("settings.host.daemon.network.password.toggleVisibility")}
-            data-testid="host-page-network-password-visibility"
-          >
-            {isPasswordVisible ? (
-              <ThemedEyeOff size={16} themeProps={mutedColorMapping} />
-            ) : (
-              <ThemedEye size={16} themeProps={mutedColorMapping} />
-            )}
-          </Button>
-        </div>
-        <FieldDescription data-testid="host-page-network-password-hint">
-          {t("settings.host.daemon.network.password.fieldHint")}
-        </FieldDescription>
-        <FieldError data-testid="host-page-network-password-error">{error}</FieldError>
-      </Field>
-      <div className="mt-4 flex flex-row items-center justify-end gap-2">
-        {canClear ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-destructive"
-            onClick={handleClear}
-            data-testid="host-page-network-password-clear"
-            disabled={isBusy}
-          >
-            {t("settings.host.daemon.network.password.clear")}
-          </Button>
-        ) : null}
-        <Button
-          variant="default"
-          size="sm"
-          onClick={handleSave}
-          data-testid="host-page-network-password-save"
-          disabled={!canSave || isBusy}
-        >
-          {t("settings.host.daemon.network.password.save")}
-        </Button>
-      </div>
-    </AdaptiveModalSheet>
   );
 }

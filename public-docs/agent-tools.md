@@ -19,12 +19,12 @@ starts is recorded as its subagent.
 
 ## What the agent gets
 
-| Piece        | How it arrives                                                                                                 |
-| ------------ | -------------------------------------------------------------------------------------------------------------- |
-| The commands | `byspace` on `PATH`, pointing at the daemon that launched the agent.                                           |
-| The skill    | `~/.agents/skills/byspace` (and `~/.claude/skills/byspace` when that home is used), once selected in Settings. |
-| Identity     | `BYSPACE_AGENT_ID`, stamped on agents and schedules the agent creates.                                         |
-| Credentials  | The host's own CLI credential file. The agent never handles your password.                                     |
+| Piece        | How it arrives                                                                                                                                                |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The commands | `byspace` on `PATH`, pointing at the daemon that launched the agent.                                                                                          |
+| The skill    | `~/.agents/skills/byspace` (and `~/.claude/skills/byspace` when that home is used), once selected in Settings.                                                |
+| Identity     | `BYSPACE_AGENT_ID`, stamped on agents and schedules the agent creates.                                                                                        |
+| Credentials  | A per-agent credential (`BYSPACE_AGENT_CREDENTIAL`) and a per-launch MCP capability token for `/_internal/mcp/agents`. The agent never handles your password. |
 
 Agents read the skill from those directories. A client that does not read them — most ACP
 clients, for example — gets no BySpace tools; the skill can be copied into that client's own skill
@@ -78,7 +78,7 @@ Workspaces decide where work happens; agent parentage decides who owns the work.
 
 ## MCP servers belong to the client
 
-BySpace does not carry MCP server configuration for its agents. Each CLI reads its own config —
-Claude Code reads `~/.claude.json` and `.mcp.json`, Codex reads `config.toml`, Pi reads
-`mcp.json` — and those stay in effect because BySpace launches the same binaries you would run
-yourself.
+BySpace injects only its own per-launch `byspace` MCP entry for `/_internal/mcp/agents`; your own
+MCP servers still belong to each client. Each CLI reads its own config — Claude Code reads
+`~/.claude.json` and `.mcp.json`, Codex reads `config.toml`, Pi reads `mcp.json` — and those stay
+in effect because BySpace launches the same binaries you would run yourself.

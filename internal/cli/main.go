@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -81,6 +82,8 @@ const usageText = `byspace — single-binary AI coding agent host, desktop & mob
   byspace chief <status|cron|heartbeat|dream|memory> ...
                                   manage Chief personal assistant, cron reminders, heartbeat, and memory
   byspace mcp-hub <serve|config>  serve the MCP Hub to an agent over stdio, or print its connect entry
+  byspace host <ls|add|update|inspect|enable|disable|rm|open> [options]
+                                  manage hosts connected to the selected daemon
   byspace pair [--home <dir>] [--relay <host:port>] [--app-url <url>]
                                   print a remote pairing offer URL (#offer=...)
   byspace status                  alias for "byspace daemon status"
@@ -110,6 +113,13 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
+	if len(args) >= 3 && args[0] == "--host" {
+		_ = os.Setenv("BYSPACE_HOST", args[1])
+		args = args[2:]
+	} else if len(args) >= 1 && strings.HasPrefix(args[0], "--host=") {
+		_ = os.Setenv("BYSPACE_HOST", strings.TrimPrefix(args[0], "--host="))
+		args = args[1:]
+	}
 	cmd := args[0]
 	rest := args[1:]
 
@@ -210,15 +220,15 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return 0
-	case "daemon":
-		if err := runDaemonCmd(version, rest, stdout); err != nil {
-			fmt.Fprintln(stderr, "byspace daemon:", err)
+	case "host":
+		if err := runHostCmd(rest, stdout); err != nil {
+			fmt.Fprintln(stderr, "byspace host:", err)
 			return 1
 		}
 		return 0
-	case "devices":
-		if err := runDevicesCmd(rest, stdout); err != nil {
-			fmt.Fprintln(stderr, "byspace devices:", err)
+	case "daemon":
+		if err := runDaemonCmd(version, rest, stdout); err != nil {
+			fmt.Fprintln(stderr, "byspace daemon:", err)
 			return 1
 		}
 		return 0
@@ -876,7 +886,7 @@ func runAgentPrompt(args []string, stdout io.Writer) (err error) {
 // Needed because `wait_for_finish_response.lastMessage` can be empty while the transcript holds the
 // answer. Printing the agent id instead is a silent failure: a script gets an opaque string and no
 // way to tell it apart from a real reply.
-func lastAssistantTextFromTimeline(ctx context.Context, ws *websocket.Conn, agentID string) string {
+func lastAssistantTextFromTimeline(ctx context.Context, ws cliWS, agentID string) string {
 	if err := sendSessionReq(ctx, ws, map[string]any{
 		"type":      "fetch_agent_timeline_request",
 		"requestId": "cli_timeline",
@@ -914,7 +924,7 @@ func runLogs(args []string, stdout io.Writer) error {
 	tail := c.Int("tail", 0, "last N entries (JSON defaults to 50)")
 	since := c.Duration("since", 0, "show entries from the last duration (e.g. 10m)")
 	filter := c.String("filter", "", "show only entries whose text contains this")
-	return c.run(args, 24*time.Hour, func(ctx context.Context, ws *websocket.Conn) error {
+	return c.run(args, 24*time.Hour, func(ctx context.Context, ws cliWS) error {
 		if *tail < 0 || *tail == 0 && flagWasSet(c.FlagSet, "tail") {
 			return errors.New("--tail must be positive")
 		}
@@ -1087,8 +1097,7 @@ func probeHealthPath(addr, healthPath string) (*healthStatus, error) {
 		transport = &http.Transport{
 			Proxy: nil,
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				var dialer net.Dialer
-				return dialer.DialContext(ctx, "unix", socketPath)
+				return server.DialOwnerEndpoint(ctx, socketPath)
 			},
 		}
 	} else if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
@@ -1447,7 +1456,7 @@ func withoutFlag(args []string, name string) []string {
 // When no explicit address was given, every recorded candidate is tried: a daemon may be listening
 // on a unix socket or on TCP, and the CLI cannot know which without asking. Trying only one meant a
 // command failed against a daemon that was plainly running.
-func dialDaemonWS(ctx context.Context, addr string) (*websocket.Conn, error) {
+func dialDaemonWS(ctx context.Context, addr string) (cliWS, error) {
 	candidates := daemonHostCandidates(addr)
 	if len(candidates) > 1 {
 		failures := make([]string, 0, len(candidates))
@@ -1467,73 +1476,117 @@ func dialDaemonWS(ctx context.Context, addr string) (*websocket.Conn, error) {
 }
 
 // dialDaemonWSAt connects to one address.
-func cliTransportCredential(shared string) string {
-	if credential := strings.TrimSpace(os.Getenv("BYSPACE_AGENT_CREDENTIAL")); credential != "" {
-		return credential
-	}
-	return shared
-}
-
 func cliWSDialOptions(transport *http.Transport) *websocket.DialOptions {
-	dialOptions := &websocket.DialOptions{
+	return &websocket.DialOptions{
 		HTTPClient: &http.Client{Transport: transport},
 	}
-	// A launched agent uses its own credential; an ordinary human CLI uses the home credential.
-	// BYSPACE_PASSWORD supports a CLI whose home credential file is not reachable.
-	credential := ""
-	if homeDir := homeDirForConnectionID(); homeDir != "" {
-		credential = server.LoadCLICredential(homeDir)
-	}
-	if credential == "" {
-		credential = strings.TrimSpace(os.Getenv("BYSPACE_PASSWORD"))
-	}
-	credential = cliTransportCredential(credential)
-	if credential != "" {
-		dialOptions.HTTPHeader = http.Header{"Authorization": []string{"Bearer " + credential}}
-		// The daemon also accepts the bearer as a subprotocol for proxies that strip Authorization.
-		dialOptions.Subprotocols = []string{"byspace.bearer." + credential}
-	}
-	return dialOptions
 }
 
-func dialDaemonWSAt(ctx context.Context, addr string) (*websocket.Conn, error) {
+type cliHelloAuth struct {
+	Kind     string `json:"kind"`
+	Token    string `json:"token,omitempty"`
+	Password string `json:"password,omitempty"`
+}
+
+func cliHelloMessage(clientID string) string {
+	return cliHelloMessageFor(clientID, "", "")
+}
+
+func cliHelloMessageFor(clientID, passwordOverride, invite string) string {
+	var auth *cliHelloAuth
+	if passwordOverride != "" {
+		auth = &cliHelloAuth{Kind: "password", Password: passwordOverride}
+	} else if credential := strings.TrimSpace(os.Getenv("BYSPACE_AGENT_CREDENTIAL")); credential != "" {
+		auth = &cliHelloAuth{Kind: "agentCredential", Token: credential}
+	} else if password := strings.TrimSpace(os.Getenv("BYSPACE_PASSWORD")); password != "" {
+		auth = &cliHelloAuth{Kind: "password", Password: password}
+	}
+	clientInfo := map[string]any{"appKind": "cli"}
+	switch runtime.GOOS {
+	case "darwin":
+		clientInfo["platform"] = "macos"
+		clientInfo["osName"] = "macOS"
+	case "linux":
+		clientInfo["platform"] = "linux"
+		clientInfo["osName"] = "Linux"
+	case "windows":
+		clientInfo["platform"] = "windows"
+		clientInfo["osName"] = "Windows"
+	default:
+		clientInfo["platform"] = "unknown"
+	}
+	if hostname, err := os.Hostname(); err == nil {
+		if name := strings.TrimSuffix(strings.TrimSpace(hostname), ".local"); name != "" {
+			clientInfo["name"] = name
+		}
+	}
+	hello := map[string]any{
+		"type":            "hello",
+		"clientId":        clientID,
+		"clientType":      "cli",
+		"protocolVersion": 1,
+		"clientInfo":      clientInfo,
+	}
+	if auth != nil {
+		hello["auth"] = auth
+	}
+	if invite != "" {
+		hello["invite"] = invite
+	}
+	encoded, _ := json.Marshal(hello)
+	return string(encoded)
+}
+
+type cliWS = server.HostConnectionSocket
+
+func normalizeCLIHostTarget(addr string) string {
+	trimmed := strings.TrimSpace(addr)
+	if rest, ok := strings.CutPrefix(trimmed, "http://"); ok {
+		return "ws://" + rest
+	}
+	if rest, ok := strings.CutPrefix(trimmed, "https://"); ok {
+		return "wss://" + rest
+	}
+	if !strings.Contains(trimmed, "://") {
+		trimmed = daemon.DialAddress(strings.TrimRight(trimmed, "/"))
+	}
+	return trimmed
+}
+
+func dialDaemonWSAt(ctx context.Context, addr string) (cliWS, error) {
 	// A unix socket address (an absolute path, or named pipe on Windows) has no host to dial.
 	// The daemon supports listening on one for restricted environments, and without this every
-	// command would fail to connect to a daemon that is plainly running.
+	// command would fail to connect to a daemon that is plainly running. Owner IPC must keep
+	// using DialOwnerEndpoint so the OS ownership proof identifies the local owner.
 	if socketPath, ok := unixSocketPath(addr); ok {
 		return dialUnixSocket(ctx, socketPath)
 	}
 
-	wsURL := addr
-	if !strings.HasPrefix(wsURL, "ws://") && !strings.HasPrefix(wsURL, "wss://") {
-		wsURL = strings.TrimPrefix(wsURL, "http://")
-		wsURL = strings.TrimPrefix(wsURL, "https://")
-		// A wildcard bind is dialed through loopback; 0.0.0.0 is not a connectable address.
-		wsURL = "ws://" + daemon.DialAddress(strings.TrimRight(wsURL, "/")) + "/ws"
-	}
-	// A daemon with a password rejects the upgrade outright, so a bearer has to ride on the handshake.
-	dialOptions := cliWSDialOptions(&http.Transport{Proxy: nil})
-	ws, _, err := websocket.Dial(ctx, wsURL, dialOptions)
+	dialed, err := server.DialHostConnection(ctx, normalizeCLIHostTarget(addr))
 	if err != nil {
 		return nil, err
 	}
-	ws.SetReadLimit(64 * 1024 * 1024)
-
-	hello := fmt.Sprintf(`{"type":"hello","connectionId":%q,"protocolVersion":1}`, cliConnectionKey(homeDirForConnectionID()))
-	if err := ws.Write(ctx, websocket.MessageText, []byte(hello)); err != nil {
-		ws.CloseNow()
+	if err := completeCLIHello(ctx, dialed.Socket, dialed.Password, dialed.Invite); err != nil {
+		_ = dialed.Socket.CloseNow()
 		return nil, err
+	}
+	return dialed.Socket, nil
+}
+
+func completeCLIHello(ctx context.Context, ws cliWS, passwordOverride, invite string) error {
+	hello := cliHelloMessageFor(cliConnectionKey(homeDirForConnectionID()), passwordOverride, invite)
+	if err := ws.Write(ctx, websocket.MessageText, []byte(hello)); err != nil {
+		return err
 	}
 	info, err := waitSessionResp(ctx, ws, "status", "server_info")
 	if err != nil {
-		ws.CloseNow()
-		return nil, err
+		return err
 	}
 	rememberServerInfo(ws, info)
-	return ws, nil
+	return nil
 }
 
-func sendSessionReq(ctx context.Context, ws *websocket.Conn, msg map[string]any) error {
+func sendSessionReq(ctx context.Context, ws cliWS, msg map[string]any) error {
 	b, err := json.Marshal(map[string]any{
 		"type":    "session",
 		"message": msg,
@@ -1544,26 +1597,41 @@ func sendSessionReq(ctx context.Context, ws *websocket.Conn, msg map[string]any)
 	return ws.Write(ctx, websocket.MessageText, b)
 }
 
-func waitSessionResp(ctx context.Context, ws *websocket.Conn, wantType, wantStatus string) (map[string]any, error) {
+func waitSessionResp(ctx context.Context, ws cliWS, wantType, wantStatus string) (map[string]any, error) {
 	for {
 		_, data, err := ws.Read(ctx)
 		if err != nil {
 			return nil, err
 		}
 		var env struct {
-			Type    string `json:"type"`
-			Message struct {
-				Type    string         `json:"type"`
-				Payload map[string]any `json:"payload"`
-			} `json:"message"`
+			Type    string          `json:"type"`
+			Reason  string          `json:"reason"`
+			Message json.RawMessage `json:"message"`
 		}
-		if err := json.Unmarshal(data, &env); err != nil || env.Type != "session" {
+		if err := json.Unmarshal(data, &env); err != nil {
 			continue
 		}
-		if env.Message.Type == "status" {
-			status, _ := env.Message.Payload["status"].(string)
+		if env.Type == "hello.rejected" {
+			reason := strings.TrimSpace(env.Reason)
+			if reason == "" {
+				reason = "connection refused"
+			}
+			return nil, fmt.Errorf("daemon rejected hello: %s", reason)
+		}
+		if env.Type != "session" {
+			continue
+		}
+		var msg struct {
+			Type    string         `json:"type"`
+			Payload map[string]any `json:"payload"`
+		}
+		if err := json.Unmarshal(env.Message, &msg); err != nil {
+			continue
+		}
+		if msg.Type == "status" {
+			status, _ := msg.Payload["status"].(string)
 			if status == "agent_create_failed" || status == "error" {
-				errMsg, _ := env.Message.Payload["error"].(string)
+				errMsg, _ := msg.Payload["error"].(string)
 				if strings.TrimSpace(errMsg) == "" {
 					errMsg = "the daemon reported an error"
 				}
@@ -1572,23 +1640,23 @@ func waitSessionResp(ctx context.Context, ws *websocket.Conn, wantType, wantStat
 		}
 		// A request the daemon refused answers with rpc_error instead of its response type. Waiting
 		// for the response type then ran into the timeout and reported that instead of the reason.
-		if env.Message.Type == "rpc_error" {
-			errMsg, _ := env.Message.Payload["error"].(string)
+		if msg.Type == "rpc_error" {
+			errMsg, _ := msg.Payload["error"].(string)
 			if strings.TrimSpace(errMsg) == "" {
 				errMsg = "the daemon rejected the request"
 			}
 			return nil, errors.New(errMsg)
 		}
-		if env.Message.Type != wantType {
+		if msg.Type != wantType {
 			continue
 		}
 		if wantStatus != "" {
-			st, _ := env.Message.Payload["status"].(string)
+			st, _ := msg.Payload["status"].(string)
 			if st != wantStatus {
 				continue
 			}
 		}
-		return env.Message.Payload, nil
+		return msg.Payload, nil
 	}
 }
 
@@ -1692,12 +1760,11 @@ func unixSocketPath(addr string) (string, bool) {
 }
 
 // dialUnixSocket opens a WebSocket over a unix socket.
-func dialUnixSocket(ctx context.Context, socketPath string) (*websocket.Conn, error) {
+func dialUnixSocket(ctx context.Context, socketPath string) (cliWS, error) {
 	transport := &http.Transport{
 		Proxy: nil,
 		DialContext: func(dialCtx context.Context, _, _ string) (net.Conn, error) {
-			var dialer net.Dialer
-			return dialer.DialContext(dialCtx, "unix", socketPath)
+			return server.DialOwnerEndpoint(dialCtx, socketPath)
 		},
 	}
 	// The Host header is checked by the daemon's allowed-hosts rule; a socket connection has no
@@ -1707,13 +1774,7 @@ func dialUnixSocket(ctx context.Context, socketPath string) (*websocket.Conn, er
 		return nil, fmt.Errorf("cannot connect to daemon socket %s: %w", socketPath, err)
 	}
 	ws.SetReadLimit(64 * 1024 * 1024)
-
-	hello := fmt.Sprintf(`{"type":"hello","connectionId":%q,"protocolVersion":1}`, cliConnectionKey(homeDirForConnectionID()))
-	if err := ws.Write(ctx, websocket.MessageText, []byte(hello)); err != nil {
-		ws.CloseNow()
-		return nil, err
-	}
-	if _, err := waitSessionResp(ctx, ws, "status", "server_info"); err != nil {
+	if err := completeCLIHello(ctx, ws, "", ""); err != nil {
 		ws.CloseNow()
 		return nil, err
 	}

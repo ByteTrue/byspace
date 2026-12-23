@@ -13,6 +13,7 @@ import { resolveHostIcon, type HostColor } from "@/hosts/appearance";
 import { HostIconGlyph, getHostIconComponent } from "@/hosts/host-icon-glyph";
 import { useHostRuntimeSnapshot, useHosts } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
+import { resolveHostRefusal } from "@/hosts/host-refusal";
 
 export { HostIconGlyph, getHostIconComponent };
 
@@ -127,26 +128,45 @@ export function useHostConnectionDescriptor(serverId: string): HostConnectionDes
   const isLocalHost = localServerId !== null && localServerId === serverId;
 
   return useMemo(() => {
-    const active = describeActiveConnection(snapshot?.activeConnection, { isLocalHost });
-    if (active) {
-      return active;
-    }
     const preferredConnection =
       host?.connections.find((conn) => conn.id === host.preferredConnectionId) ??
       host?.connections[0] ??
       null;
-    return describeHostConnection(preferredConnection, { isLocalHost });
-  }, [host?.connections, host?.preferredConnectionId, isLocalHost, snapshot?.activeConnection]);
+    let originServerId: string | null = null;
+    if (snapshot?.activeConnection?.type === "routed") {
+      originServerId = snapshot.activeConnection.endpoint;
+    } else if (preferredConnection?.type === "routed") {
+      originServerId = preferredConnection.originServerId;
+    }
+    const originLabel =
+      originServerId !== null
+        ? (hosts.find((candidate) => candidate.serverId === originServerId)?.label ?? null)
+        : null;
+    const options = { isLocalHost, originLabel };
+    const active = describeActiveConnection(snapshot?.activeConnection, options);
+    if (active) {
+      return active;
+    }
+    return describeHostConnection(preferredConnection, options);
+  }, [
+    host?.connections,
+    host?.preferredConnectionId,
+    hosts,
+    isLocalHost,
+    snapshot?.activeConnection,
+  ]);
 }
 
 export function HostConnectionLine({
   serverId,
   trailing,
   className,
+  compact = false,
 }: {
   serverId: string;
   trailing?: ReactNode;
   className?: string;
+  compact?: boolean;
 }) {
   const { t } = useTranslation();
   const descriptor = useHostConnectionDescriptor(serverId);
@@ -154,6 +174,7 @@ export function HostConnectionLine({
     return null;
   }
   const kindLabel = t(`settings.host.connectionKinds.${descriptor.kind}`);
+  const detail = compact ? null : descriptor.detail;
   return (
     <span
       className={cn(
@@ -164,7 +185,7 @@ export function HostConnectionLine({
       <ConnectionKindIcon kind={descriptor.kind} size={11} className="shrink-0" />
       <span className="truncate">
         {kindLabel}
-        {descriptor.detail ? ` · ${descriptor.detail}` : ""}
+        {detail ? ` · ${detail}` : ""}
       </span>
       {trailing}
     </span>
@@ -178,6 +199,7 @@ export function HostLatencyLabel({
   serverId: string;
   className?: string;
 }) {
+  const { t } = useTranslation();
   const snapshot = useHostRuntimeSnapshot(serverId);
   const activeConnectionId = snapshot?.activeConnectionId ?? null;
   const activeProbe = activeConnectionId
@@ -185,6 +207,29 @@ export function HostLatencyLabel({
     : undefined;
   const latencyMs = activeProbe?.status === "available" ? activeProbe.latencyMs : null;
   if (snapshot?.connectionStatus !== "online" || latencyMs === null) {
+    if (
+      (snapshot?.connectionStatus === "offline" || snapshot?.connectionStatus === "error") &&
+      snapshot.helloRejection
+    ) {
+      return (
+        <span
+          className={cn(
+            "shrink-0 truncate text-[11px] leading-[normal] text-muted-foreground",
+            className,
+          )}
+        >
+          {
+            resolveHostRefusal({
+              rejection: snapshot.helloRejection,
+              hostName: serverId,
+              t,
+              canUpdateApp: true,
+              canScanQr: false,
+            }).shortStatus
+          }
+        </span>
+      );
+    }
     return null;
   }
   const rounded = Math.max(1, Math.round(latencyMs));

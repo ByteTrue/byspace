@@ -68,13 +68,19 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 	// The settings page saves daemon.listen; honouring it here is what makes the LAN toggle take
 	// effect after a restart. An explicit --addr or BYSPACE_LISTEN still outranks it.
 	listenAddr := resolveServeListenAddr(*addr, resolvedHome)
+	listenParts, err := daemon.SplitListen(listenAddr)
+	if err != nil {
+		return err
+	}
+	listenOverridden := flagWasSet(fs, "addr") || strings.TrimSpace(os.Getenv("BYSPACE_LISTEN")) != ""
+	mainListenAddr := listenParts[0]
 
 	srv, err := server.New(server.Options{
 		HomeDir: resolvedHome,
 		Version: version,
 		// Agents learn the address the daemon actually binds as BYSPACE_HOST, which for a unix
 		// socket or a wildcard bind is not what was passed on the command line.
-		ListenAddr:  listenAddr,
+		ListenAddr:  mainListenAddr,
 		RelayUseTLS: *relayUseTLS,
 	})
 	if err != nil {
@@ -105,7 +111,7 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 
 	// BYSPACE_LISTEN accepts tcp, unix socket and windows named pipe forms; see
 	// daemon.ParseListenTarget for why sockets matter in restricted environments.
-	listenTarget, err := daemon.ParseListenTarget(listenAddr)
+	listenTarget, err := daemon.ParseListenTarget(mainListenAddr)
 	if err != nil {
 		return err
 	}
@@ -113,6 +119,20 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	defer func() { _ = ln.Close() }()
+	listeners := daemon.NewDaemonListeners(srv, listenAddr, listenOverridden, func() daemon.ListenTarget {
+		return listenTarget
+	}, nil, 0)
+	srv.SetListeners(listeners)
+	if _, _, err := listeners.Apply(srv.Store().PersistedListenAddr()); err != nil {
+		return err
+	}
+	defer listeners.Stop()
+	ownerLn, err := server.StartOwnerListener(resolvedHome)
+	if err != nil {
+		return fmt.Errorf("start owner IPC listener: %w", err)
+	}
+	defer func() { _ = ownerLn.Close() }()
 	boundAddr := listenTarget.Address()
 	startupExe, _ := selfupdate.Executable()
 	exeName := ""
@@ -122,9 +142,11 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 		exeName = filepath.Base(exe)
 	}
 	_ = daemon.WritePIDLock(srv.HomeDir(), daemon.PIDLockInfo{
-		PID:     myPID,
-		Listen:  &boundAddr,
-		ExeName: exeName,
+		PID:           myPID,
+		Listen:        &boundAddr,
+		OwnerEndpoint: ownerLn.Endpoint(),
+		ServerID:      srv.ServerID(),
+		ExeName:       exeName,
 	})
 	var removeOnce sync.Once
 	removePID := func() { removeOnce.Do(func() { daemon.RemovePID(srv.HomeDir(), myPID) }) }
@@ -156,7 +178,7 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 		srv.ApplyRelayConfig(ctx)
 	}
 
-	httpSrv := &http.Server{Handler: srv}
+	httpSrv := &http.Server{Handler: srv, ConnContext: server.OwnerConnContext}
 	shutdownHTTP := func() {
 		sctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
@@ -164,6 +186,11 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 	}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- httpSrv.Serve(ln) }()
+	go func() {
+		if err := httpSrv.Serve(ownerLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			fmt.Fprintf(os.Stderr, "owner IPC listener: %v\n", err)
+		}
+	}()
 
 	fmt.Fprintf(stdout, "\u25cf byspace daemon (%s) listening on %s [serverId=%s]\n", version, listenTarget.Address(), srv.ServerID())
 
@@ -195,9 +222,10 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 		if !control.Restart {
 			return
 		}
-		// The pid lock has to go before the replacement starts, or it fails the second-instance
-		// check and exits into an empty port.
+		// The pid lock and owner socket have to go before the replacement starts, or it fails the
+		// second-instance check or finds the owner socket still in use.
 		removePID()
+		_ = ownerLn.Close()
 		closeServer()
 		if daemon.Supervised() {
 			handoffErr = errRestartUnderSupervisor

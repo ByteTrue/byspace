@@ -4,7 +4,6 @@ import { useMemo } from "react";
 import { router, type Href } from "@/platform/navigation";
 import { useTranslation } from "react-i18next";
 import {
-  ArrowRightLeft,
   CalendarClock,
   FolderPlus,
   History,
@@ -28,7 +27,6 @@ import { clearCommandCenterFocusRestoreElement } from "@/command-center/command-
 import {
   buildOpenProjectRoute,
   buildSchedulesRoute,
-  buildTunnelsRoute,
   buildSessionsRoute,
   buildSettingsRoute,
 } from "@/utils/host-routes";
@@ -61,10 +59,6 @@ function SchedulesIcon({ size }: CommandCenterIconProps) {
   return <CalendarClock size={size} strokeWidth={2.2} className={ICON_CLASS} />;
 }
 
-function TunnelsIcon({ size }: CommandCenterIconProps) {
-  return <ArrowRightLeft size={size} strokeWidth={2.2} className={ICON_CLASS} />;
-}
-
 function KeyboardIcon({ size }: CommandCenterIconProps) {
   return <Keyboard size={size} strokeWidth={2.2} className={ICON_CLASS} />;
 }
@@ -92,7 +86,6 @@ export function CommandCenterRootActions() {
   const homeRoute = useMemo<Href>(() => buildOpenProjectRoute(), []);
   const sessionsRoute = useMemo<Href>(() => buildSessionsRoute(), []);
   const schedulesRoute = useMemo<Href>(() => buildSchedulesRoute(), []);
-  const tunnelsRoute = useMemo<Href>(() => buildTunnelsRoute(), []);
   const setShortcutsDialogOpen = useKeyboardShortcutsStore((state) => state.setShortcutsDialogOpen);
   const isCompact = useIsCompactFormFactor();
   const toggleMobileAgentList = usePanelStore((state) => state.toggleMobileAgentList);
@@ -214,24 +207,6 @@ export function CommandCenterRootActions() {
         },
       },
       {
-        id: "tunnels",
-        group: "actions",
-        groupRank: 0,
-        rank: 6,
-        keywords: ["tunnels", "tunnel", "networking", "forwarding", "ports"],
-        visibility: "always",
-        run: () => {
-          clearCommandCenterFocusRestoreElement();
-          router.push(tunnelsRoute);
-        },
-        presentation: {
-          kind: "action",
-          title: t("sidebar.sections.tunnels"),
-          sectionTitle: t("shell.commandCenter.actions"),
-          icon: TunnelsIcon,
-        },
-      },
-      {
         id: "settings",
         group: "actions",
         groupRank: 0,
@@ -317,7 +292,6 @@ export function CommandCenterRootActions() {
     shortcutsAvailable,
     t,
     toggleAgentList,
-    tunnelsRoute,
   ]);
 
   useCommandCenterActions({ sourceId: "root", enabled: true, actions });

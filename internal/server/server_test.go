@@ -238,7 +238,7 @@ func TestServerDirectWebSocketAndPiAgentLifecycle(t *testing.T) {
 	defer ws.CloseNow()
 
 	// 1. Send hello -> receive server_info
-	hello := `{"type":"hello","connectionId":"cli_test","protocolVersion":1}`
+	hello := `{"type":"hello","clientId":"cli_test","clientType":"browser","protocolVersion":1}`
 	if err := ws.Write(ctx, websocket.MessageText, []byte(hello)); err != nil {
 		t.Fatal(err)
 	}
@@ -377,28 +377,11 @@ func TestServerOverRelayE2EEHandshake(t *testing.T) {
 		}
 	}
 
-	// A relay connection proves the daemon password inside the channel before hello. The daemon
-	// under test has one set; without it the socket is closed and no server_info follows.
+	// A relay connection proves the daemon password in its encrypted hello. The daemon under test
+	// has one set; without it the socket is closed and no server_info follows.
 	setDaemonPassword(t, srv, "relay-secret")
-	proof, _ := json.Marshal(map[string]any{
-		"type": "session",
-		"message": map[string]any{
-			"type":      "auth.password.submit.request",
-			"requestId": "req_pw",
-			"password":  "relay-secret",
-		},
-	})
-	cipherProof, _ := e2ee.Encrypt(sharedKey, proof)
-	if err := cliWS.Write(ctx, websocket.MessageText, []byte(base64.StdEncoding.EncodeToString(cipherProof))); err != nil {
-		t.Fatal(err)
-	}
-	proofReply := readEncryptedUntilSessionType(t, ctx, cliWS, sharedKey, "auth.password.submit.response", "")
-	if ok, _ := proofReply["ok"].(bool); !ok {
-		t.Fatalf("password was not accepted: %+v", proofReply)
-	}
-
 	// Send encrypted BySpace hello
-	plainHello := []byte(`{"type":"hello","connectionId":"remote_mobile","protocolVersion":1}`)
+	plainHello := []byte(`{"type":"hello","clientId":"remote_mobile","clientType":"browser","protocolVersion":1,"auth":{"kind":"password","password":"relay-secret"}}`)
 	cipherHello, _ := e2ee.Encrypt(sharedKey, plainHello)
 	b64Hello := base64.StdEncoding.EncodeToString(cipherHello)
 	if err := cliWS.Write(ctx, websocket.MessageText, []byte(b64Hello)); err != nil {
@@ -468,7 +451,7 @@ func TestServerFileExplorerPiSessionImportAndTerminalRPC(t *testing.T) {
 	}
 	defer ws.CloseNow()
 
-	_ = ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"cli_2","protocolVersion":1}`))
+	_ = ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"cli_2","clientType":"browser","protocolVersion":1}`))
 	_ = readUntilSessionType(t, ctx, ws, "status", "server_info")
 
 	// 1. File explorer read file

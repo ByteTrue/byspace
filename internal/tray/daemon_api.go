@@ -6,7 +6,9 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -146,6 +148,11 @@ func (c *daemonConnection) ask(ctx context.Context, timeout time.Duration, messa
 // dial opens a WebSocket to the daemon and completes the handshake, the way the CLI does.
 func (c *daemonConnection) dial(ctx context.Context) (*websocket.Conn, error) {
 	addr := strings.TrimSpace(c.addr())
+	if c.homeDir != "" {
+		if lock, ok := daemon.ReadPIDLock(c.homeDir); ok && strings.TrimSpace(lock.OwnerEndpoint) != "" {
+			addr = strings.TrimSpace(lock.OwnerEndpoint)
+		}
+	}
 	if addr == "" {
 		return nil, errors.New("the daemon's address is unknown")
 	}
@@ -158,23 +165,43 @@ func (c *daemonConnection) dial(ctx context.Context) (*websocket.Conn, error) {
 		// always accepts loopback as the Host.
 		wsURL = "ws://localhost/ws"
 		transport.DialContext = func(dialCtx context.Context, _, _ string) (net.Conn, error) {
-			var dialer net.Dialer
-			return dialer.DialContext(dialCtx, "unix", socketPath)
+			return server.DialOwnerEndpoint(dialCtx, socketPath)
 		}
 	}
 	options := &websocket.DialOptions{HTTPClient: &http.Client{Transport: transport}}
-	if credential := server.LoadCLICredential(c.homeDir); credential != "" {
-		options.HTTPHeader = http.Header{"Authorization": []string{"Bearer " + credential}}
-		// The daemon also accepts the bearer as a subprotocol for proxies that strip Authorization.
-		options.Subprotocols = []string{"byspace.bearer." + credential}
-	}
 	ws, _, err := websocket.Dial(ctx, wsURL, options)
 	if err != nil {
 		return nil, err
 	}
 	ws.SetReadLimit(trayReadLimit)
-	hello := `{"type":"hello","connectionId":"byspace_tray","protocolVersion":1}`
-	if err := ws.Write(ctx, websocket.MessageText, []byte(hello)); err != nil {
+	clientInfo := map[string]any{"appKind": "desktop"}
+	switch runtime.GOOS {
+	case "darwin":
+		clientInfo["platform"] = "macos"
+		clientInfo["osName"] = "macOS"
+	case "linux":
+		clientInfo["platform"] = "linux"
+		clientInfo["osName"] = "Linux"
+	case "windows":
+		clientInfo["platform"] = "windows"
+		clientInfo["osName"] = "Windows"
+	default:
+		clientInfo["platform"] = "unknown"
+	}
+	if hostname, err := os.Hostname(); err == nil {
+		if name := strings.TrimSuffix(strings.TrimSpace(hostname), ".local"); name != "" {
+			clientInfo["name"] = name
+		}
+	}
+	helloPayload := map[string]any{
+		"type":            "hello",
+		"clientId":        "byspace_tray",
+		"clientType":      "cli",
+		"protocolVersion": 1,
+		"clientInfo":      clientInfo,
+	}
+	hello, _ := json.Marshal(helloPayload)
+	if err := ws.Write(ctx, websocket.MessageText, hello); err != nil {
 		ws.CloseNow()
 		return nil, err
 	}

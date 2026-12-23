@@ -65,6 +65,14 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 	if s.startProviderSession == nil {
 		return nil, rec, errors.New("server was built without a provider launch seam")
 	}
+	noSession := rec.Labels[agentlabels.ChiefEphemeralSessionLabel] == "true"
+	disableTools := rec.Labels[agentlabels.ChiefNoToolsLabel] == "true"
+	s.setAgentMCPLaunching(rec.ID, true)
+	defer s.setAgentMCPLaunching(rec.ID, false)
+	launchMCPServers, err := s.agentLaunchMCPServers(rec, disableTools || noSession)
+	if err != nil {
+		return nil, rec, err
+	}
 	launchCapabilityKey, err := s.capabilityAdapterKey(rec, providerConfig, providerEnv)
 	if err != nil {
 		return nil, rec, err
@@ -91,10 +99,10 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 		FeatureValues:    featureValuesOf(rec),
 		SystemPrompt:     systemPrompt,
 		HandoffContext:   handoff,
-		MCPServers:       mcpServersOf(rec),
+		MCPServers:       launchMCPServers,
 		HomeDir:          s.homeDir,
-		NoSession:        rec.Labels[agentlabels.ChiefEphemeralSessionLabel] == "true",
-		DisableTools:     rec.Labels[agentlabels.ChiefNoToolsLabel] == "true",
+		NoSession:        noSession,
+		DisableTools:     disableTools,
 		ProtectedPaths:   s.chiefProtectedPaths(rec),
 		ToolPolicy:       s.chiefDreamToolPolicy(rec),
 	})

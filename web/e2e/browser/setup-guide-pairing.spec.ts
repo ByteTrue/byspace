@@ -22,7 +22,7 @@ async function startPairableHost() {
   try {
     // The daemon starts from a config that enables the relay; the relay stays off until a password
     // exists, and setting one here is what brings it up.
-    await connection.patchDaemonConfig({ auth: { password: DAEMON_PASSWORD } });
+    await connection.setDaemonPassword({ password: DAEMON_PASSWORD });
     const offer = await connection.getDaemonPairingOffer();
     expect(offer.relayEnabled).toBe(true);
     expect(offer.url).toContain("#offer=");
@@ -110,6 +110,7 @@ for (const flow of PASTE_FLOWS) {
       await page.getByTestId(flow.linkTestId).fill(host.offer.url);
       await page.getByTestId(flow.passwordTestId).fill(DAEMON_PASSWORD);
       await page.getByTestId(flow.submitTestId).click();
+      await page.getByTestId("host-confirmation-connect").click();
 
       await expectPaired(page, host.relay);
     } finally {
@@ -132,6 +133,7 @@ test("pairs with an offer link", async ({ page }) => {
 
     await page.getByTestId("pair-link-daemon-password-input").fill(DAEMON_PASSWORD);
     await page.getByTestId("pair-link-submit").click();
+    await page.getByTestId("host-confirmation-connect").click();
 
     await expectPaired(page, host.relay);
   } finally {

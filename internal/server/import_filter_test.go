@@ -17,7 +17,7 @@ import (
 // An already-imported session must not appear in the picker again: the row would fail or silently
 // duplicate when clicked, and the count tells the user the list is filtered rather than short.
 func TestImportedProviderHandles(t *testing.T) {
-	srv := newTunnelTestServer(t, false)
+	srv := newCleanTestServer(t)
 
 	// Nothing imported yet.
 	handles, err := srv.importedProviderHandles()
@@ -159,7 +159,7 @@ func TestFetchRecentProviderSessionsExcludesSubagentsAndMetadataHelpers(t *testi
 	defer ws.CloseNow()
 	ws.SetReadLimit(4 * 1024 * 1024)
 
-	_ = ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","connectionId":"import_test","protocolVersion":1}`))
+	_ = ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","clientId":"import_test","clientType":"browser","protocolVersion":1}`))
 	_ = readUntilSessionType(t, ctx, ws, "status", "server_info")
 
 	faReq, _ := json.Marshal(map[string]any{

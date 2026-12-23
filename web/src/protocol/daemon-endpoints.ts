@@ -1,4 +1,4 @@
-import type { ConnectionOfferV2 } from "./connection-offer";
+import { RELAY_ROUTE_ID_PATTERN, type ConnectionOffer } from "./connection-offer";
 
 export interface HostPortParts {
   host: string;
@@ -12,11 +12,67 @@ export interface ConnectionUriParts extends HostPortParts {
 
 export interface ParsedConnectionUri extends ConnectionUriParts {
   password?: string;
+  invite?: string;
 }
 
 export interface ParsedRelayConnectionUri {
-  offer: ConnectionOfferV2;
+  offer: ConnectionOffer;
   password?: string;
+}
+
+function readSingleOptionalInvite(
+  searchParams: URLSearchParams,
+  context: string,
+): string | undefined {
+  const invites = searchParams.getAll("invite");
+  if (invites.length > 1) {
+    throw new Error(`${context} has duplicate invite parameters`);
+  }
+  const invite = invites[0];
+  return invite && invite.length > 0 ? invite : undefined;
+}
+
+export function normalizeHostname(url: URL): string {
+  return url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+}
+
+function ipv4Loopback(host: string): boolean {
+  return /^127(?:\.\d{1,3}){3}$/.test(host);
+}
+
+/** True for a host name that never leaves this machine. */
+export function isLoopbackHostname(host: string): boolean {
+  return (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host === "::1" ||
+    ipv4Loopback(host) ||
+    host === "::ffff:127.0.0.1"
+  );
+}
+
+function readRelayRouteFromParams(searchParams: URLSearchParams): string | undefined {
+  const routes = searchParams.getAll("route");
+  if (routes.length > 1) {
+    throw new Error("Relay connection URI has duplicate route parameters");
+  }
+  const routeId = routes[0];
+  if (routeId !== undefined && !RELAY_ROUTE_ID_PATTERN.test(routeId)) {
+    throw new Error("Relay connection URI has an invalid route");
+  }
+  return routeId;
+}
+
+function readRelaySecurityFromParams(searchParams: URLSearchParams): "protected" | undefined {
+  const values = searchParams.getAll("security");
+  if (values.length > 1) {
+    throw new Error("Relay connection URI has duplicate security parameters");
+  }
+  const security = values[0];
+  if (security !== undefined && security !== "protected") {
+    throw new Error("Relay connection URI has an unsupported security mode");
+  }
+  return security;
 }
 
 export function parseRelayConnectionUri(input: string): ParsedRelayConnectionUri {
@@ -36,21 +92,49 @@ export function parseRelayConnectionUri(input: string): ParsedRelayConnectionUri
     throw new Error("Invalid relay connection URI");
   }
   const serverId = decodeURIComponent(url.pathname.slice(1));
-  const key = url.searchParams.get("key");
+  const keys = url.searchParams.getAll("key");
+  if (keys.length > 1) {
+    throw new Error("Relay connection URI requires a server id and key");
+  }
+  const key = keys[0];
   if (!serverId || !key || serverId.includes("/")) {
     throw new Error("Relay connection URI requires a server id and key");
   }
   const endpoint = normalizeHostPort(url.host);
   const password = url.searchParams.get("password") || undefined;
+  const security = readRelaySecurityFromParams(url.searchParams);
+  const routeId = readRelayRouteFromParams(url.searchParams);
+  const invite = readSingleOptionalInvite(url.searchParams, "Relay connection URI");
+  const useTls = url.searchParams.get("ssl") === "true";
+  const minimumSecurityMode = security ? { minimumSecurityMode: security } : {};
+  const common = {
+    serverId,
+    daemonPublicKeyB64: key,
+    ...minimumSecurityMode,
+    ...(invite ? { invite } : {}),
+  };
   return {
-    offer: {
-      v: 2,
-      serverId,
-      daemonPublicKeyB64: key,
-      relay: { endpoint, useTls: url.searchParams.get("ssl") === "true" },
-    },
+    offer: routeId
+      ? {
+          v: 3,
+          ...common,
+          relay: { endpoint, useTls, routeId },
+        }
+      : {
+          v: 2,
+          ...common,
+          relay: { endpoint, useTls },
+        },
     ...(password ? { password } : {}),
   };
+}
+
+function relayEndpointDefaultsToTls(endpoint: string): boolean {
+  try {
+    return parseHostPort(endpoint).port === 443;
+  } catch {
+    return false;
+  }
 }
 
 export function serializeRelayConnectionUri(parts: ParsedRelayConnectionUri): string {
@@ -58,8 +142,20 @@ export function serializeRelayConnectionUri(parts: ParsedRelayConnectionUri): st
     `relay://${parts.offer.relay.endpoint}/${encodeURIComponent(parts.offer.serverId)}`,
   );
   url.searchParams.set("key", parts.offer.daemonPublicKeyB64);
-  if (parts.offer.relay.useTls) url.searchParams.set("ssl", "true");
+  let useTls = parts.offer.relay.useTls;
+  if (parts.offer.v === 3) {
+    if (!RELAY_ROUTE_ID_PATTERN.test(parts.offer.relay.routeId)) {
+      throw new Error("Relay connection URI has an invalid route");
+    }
+    url.searchParams.set("route", parts.offer.relay.routeId);
+    useTls ??= relayEndpointDefaultsToTls(parts.offer.relay.endpoint);
+  }
+  if (useTls) url.searchParams.set("ssl", "true");
+  if (parts.offer.minimumSecurityMode) {
+    url.searchParams.set("security", parts.offer.minimumSecurityMode);
+  }
   if (parts.password) url.searchParams.set("password", parts.password);
+  if (parts.offer.invite) url.searchParams.set("invite", parts.offer.invite);
   return url.toString();
 }
 
@@ -175,6 +271,7 @@ export function parseConnectionUri(input: string): ParsedConnectionUri {
   const isIpv6 = parsed.hostname.startsWith("[") && parsed.hostname.endsWith("]");
   const host = isIpv6 ? parsed.hostname.slice(1, -1) : parsed.hostname;
   const password = parsed.searchParams.get("password") || undefined;
+  const invite = readSingleOptionalInvite(parsed.searchParams, "Connection URI");
 
   return {
     host,
@@ -182,6 +279,7 @@ export function parseConnectionUri(input: string): ParsedConnectionUri {
     isIpv6,
     useTls: parsed.searchParams.get("ssl") === "true",
     ...(password ? { password } : {}),
+    ...(invite ? { invite } : {}),
   };
 }
 
@@ -193,6 +291,9 @@ export function serializeConnectionUriForStorage(parts: ParsedConnectionUri): st
   const url = createConnectionUri(parts);
   if (parts.password) {
     url.searchParams.set("password", parts.password);
+  }
+  if (parts.invite) {
+    url.searchParams.set("invite", parts.invite);
   }
   return url.toString();
 }
@@ -248,6 +349,7 @@ export function buildRelayWebSocketUrl(params: {
   endpoint: string;
   useTls: boolean;
   serverId: string;
+  routeId?: string;
   role: RelayRole;
   /**
    * Per-connection routing identifier used by the daemon to open server data sockets.
@@ -259,7 +361,7 @@ export function buildRelayWebSocketUrl(params: {
   const protocol = params.useTls ? "wss" : "ws";
   const hostPart = isIpv6 ? `[${host}]` : host;
   const url = new URL(`${protocol}://${hostPart}:${port}/ws`);
-  url.searchParams.set("serverId", params.serverId);
+  url.searchParams.set("serverId", params.routeId ?? params.serverId);
   url.searchParams.set("role", params.role);
   url.searchParams.set("v", CURRENT_RELAY_PROTOCOL_VERSION);
   if (params.connectionId) {

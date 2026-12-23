@@ -46,9 +46,7 @@ func startMockChiefDaemonOnListener(t *testing.T, listener net.Listener, handler
 			http.NotFound(w, r)
 			return
 		}
-		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-			Subprotocols: []string{"byspace.bearer." + strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")},
-		})
+		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			return
 		}

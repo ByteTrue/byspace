@@ -294,6 +294,9 @@ func (s *Server) deliverDiffUpdate(subID string, sink frameSink, cwd string, com
 	s.diffSubs[subID] = ds
 	sent := s.diffSent[subID]
 	s.mu.Unlock()
+	if checker := s.scopeCheckerForSink(sink); checker != nil && !checker.allowsPath(cwd) {
+		return
+	}
 
 	var diffErr *gitdiff.Error
 	if res.Err != nil {
@@ -427,7 +430,7 @@ func (s *Server) PollSubscriptionsOnce(ctx context.Context) {
 				s.fileSubs[fs.id] = cur
 			}
 			s.mu.Unlock()
-			_ = sendSessionMsg(ctx, fs.sink, "fs.file.update", map[string]any{
+			_ = s.sendSessionMsg(ctx, fs.sink, "fs.file.update", map[string]any{
 				"subscriptionId": fs.id,
 				"version":        workspace.StatFileVersion(fs.cwd, fs.path),
 			})
@@ -454,7 +457,7 @@ func (s *Server) PollSubscriptionsOnce(ctx context.Context) {
 				s.fileSubs[fs.id] = cur
 			}
 			s.mu.Unlock()
-			_ = sendSessionMsg(ctx, fs.sink, "fs.file.update", map[string]any{
+			_ = s.sendSessionMsg(ctx, fs.sink, "fs.file.update", map[string]any{
 				"subscriptionId": fs.id,
 				"version":        version,
 			})
@@ -481,7 +484,7 @@ func (s *Server) PollSubscriptionsOnce(ctx context.Context) {
 		// `version` is the FileVersion union (status/cwd/path/size/modifiedAt), not a bare revision string. Sending
 		// the string made every update fail validation, so no file pane ever learned that its file had changed on
 		// disk — the "changed on disk" callout and its reload/overwrite actions were unreachable.
-		_ = sendSessionMsg(ctx, fs.sink, "fs.file.update", map[string]any{
+		_ = s.sendSessionMsg(ctx, fs.sink, "fs.file.update", map[string]any{
 			"subscriptionId": fs.id,
 			"version": workspace.FileVersion{
 				Status:     "ready",

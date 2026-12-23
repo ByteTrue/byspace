@@ -40,6 +40,7 @@ import {
   ChevronRight,
   ChevronsUpDown,
   type LucideIcon,
+  Cable,
 } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/ui/select";
 import { SidebarHeaderRow } from "@/sidebar/sidebar-header-row";
@@ -109,6 +110,8 @@ import {
   HostWorkspacesPage,
 } from "@/settings/host-page";
 
+import { McpServerSettings } from "@/mcp-server/settings-page";
+import { useHostFeature } from "@/runtime/host-features";
 import ProjectsScreen from "@/projects/projects-screen";
 import ProjectSettingsScreen from "@/projects/project-settings-screen";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -168,6 +171,7 @@ const HOST_SECTION_ITEMS: HostSectionItem[] = [
   { id: "agent-profiles", labelKey: "settings.hostSections.agentProfiles", icon: Bot },
   { id: "tools", labelKey: "settings.hostSections.tools", icon: Sparkles },
   { id: "mcp-hub", labelKey: "settings.hostSections.mcpHub", icon: Plug },
+  { id: "mcp-server", labelKey: "settings.hostSections.mcpServer", icon: Cable },
   { id: "chief", labelKey: "settings.hostSections.chief", icon: Crown },
   { id: "projects", labelKey: "settings.hostSections.projects", icon: FolderGit2 },
   { id: "workspaces", labelKey: "settings.hostSections.workspaces", icon: GitBranch },
@@ -187,6 +191,8 @@ function renderHostSettingsContent(view: Extract<SettingsView, { kind: "host" }>
       return <HostToolsPage serverId={view.serverId} />;
     case "mcp-hub":
       return <HostMcpHubPage serverId={view.serverId} />;
+    case "mcp-server":
+      return <McpServerSettings serverId={view.serverId} />;
     case "chief":
       return <HostChiefPage serverId={view.serverId} />;
     case "projects":
@@ -673,6 +679,7 @@ function SettingsSidebar({
   const enableBuiltInDaemonOption = useEnableBuiltInDaemonOption();
   const items = SIDEBAR_SECTION_ITEMS;
   const isDesktop = layout === "desktop";
+  const supportsMcpServer = useHostFeature(activeHostServerId, "mcpServer");
   let selectedSectionId: SettingsSectionSlug | null = null;
   if (view.kind === "section") selectedSectionId = view.section;
   if (view.kind === "deviceHost") selectedSectionId = "hosts";
@@ -714,7 +721,9 @@ function SettingsSidebar({
                   onAddHost={onAddHost}
                   enableBuiltInDaemonOption={enableBuiltInDaemonOption}
                 />
-                {HOST_SECTION_ITEMS.map((item) => (
+                {HOST_SECTION_ITEMS.filter(
+                  (item) => item.id !== "mcp-server" || supportsMcpServer,
+                ).map((item) => (
                   <SidebarHostSectionButton
                     key={item.id}
                     itemId={item.id}
@@ -1062,6 +1071,18 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
       return;
     }
     lastOpenedAddHostIntentRef.current = openAddHostIntent;
+    if (openAddHostIntent.startsWith("pair-link")) {
+      setIsAddHostMethodVisible(false);
+      setIsDirectHostVisible(false);
+      setIsPasteLinkVisible(true);
+      return;
+    }
+    if (openAddHostIntent.startsWith("direct")) {
+      setIsAddHostMethodVisible(false);
+      setIsDirectHostVisible(true);
+      setIsPasteLinkVisible(false);
+      return;
+    }
     handleAddHost();
   }, [handleAddHost, openAddHostIntent]);
 

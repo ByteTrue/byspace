@@ -207,7 +207,7 @@ function compareAvailableModes(a: AgentMode[], b: AgentMode[]): boolean {
 interface LiveAgentModeControlInput {
   serverId: string;
   agentId: string;
-  connection: DaemonConnection | null;
+  connection: Pick<DaemonConnection, "setAgentMode"> | null;
 }
 
 export function useLiveAgentModeControl({

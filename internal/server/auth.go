@@ -1,15 +1,9 @@
 package server
 
 import (
-	"crypto/rand"
-	"crypto/subtle"
-	"encoding/base64"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 
-	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -29,6 +23,8 @@ var bearerFreeRoutes = map[string]bool{
 	"/health":             true,
 	"/api/health":         true,
 	"/api/files/download": true,
+	// Self-authenticating: per-agent capability tokens, local IPC, or the daemon password.
+	"/_internal/mcp/agents": true,
 }
 
 // ShouldBypassBearerAuth reports whether a request skips password auth.
@@ -51,24 +47,6 @@ func ExtractHTTPBearerToken(header string) (string, bool) {
 	return fields[1], true
 }
 
-// ExtractWSBearerToken reads the `byspace.bearer.<token>` subprotocol.
-//
-// Browsers cannot set an Authorization header on a WebSocket, so the token travels as a
-// subprotocol instead. The token may itself contain dots, so everything after the prefix is
-// the token.
-func ExtractWSBearerToken(protocols []string) (string, bool) {
-	for _, protocol := range protocols {
-		for _, part := range strings.Split(protocol, ",") {
-			trimmed := strings.TrimSpace(part)
-			segments := strings.Split(trimmed, ".")
-			if len(segments) >= 3 && segments[0] == "byspace" && segments[1] == "bearer" {
-				return strings.Join(segments[2:], "."), true
-			}
-		}
-	}
-	return "", false
-}
-
 // HashDaemonPassword produces the stored bcrypt hash.
 func HashDaemonPassword(password string) (string, error) {
 	return store.HashDaemonPassword(password)
@@ -82,63 +60,14 @@ func VerifyDaemonPassword(hash, password string) bool {
 	return store.VerifyDaemonPassword(hash, password)
 }
 
-// ConstantTimeEqual compares two tokens without leaking length via timing.
-func ConstantTimeEqual(a, b string) bool {
-	// Guard first: subtle.ConstantTimeCompare returns 0 for differing lengths anyway, but an
-	// explicit check keeps the intent obvious.
-	if len(a) != len(b) {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
-}
-
-// CLICredentialFile holds the token this host's own CLI presents.
-//
-// The CLI runs on the machine that owns the home, but it reaches the daemon over a websocket like
-// any other client, so a daemon with a password refused every command that was not a plain file
-// read: `project list`, `schedule list`, `run`, `pair` all 401'd. Reading the password from an
-// environment variable was not a workaround someone would find; `BYSPACE_PASSWORD` is not in any
-// home, and the value is a bcrypt hash on disk.
-//
-// A file rather than an environment variable because it has to survive a shell that never set one.
-// `0o600` inside the home is the same protection the password hash itself gets: anything that can
-// read this can already rewrite config.json.
-const CLICredentialFile = "cli-credential"
-
-// LoadCLICredential reads the CLI token for a home, or "" when there is none.
-func LoadCLICredential(homeDir string) string {
-	raw, err := os.ReadFile(filepath.Join(homeDir, CLICredentialFile))
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(raw))
-}
-
-// EnsureCLICredential returns the home's CLI token, creating it on first use.
-//
-// Rotating the password does not invalidate it: this is a separate credential for a different
-// principal (the CLI on this host), which is what `docs/permissions.md` asks for — credentials are
-// proven per principal and rotated independently.
-func EnsureCLICredential(homeDir string) string {
-	if existing := LoadCLICredential(homeDir); existing != "" {
-		return existing
-	}
-	buf := make([]byte, 24)
-	if _, err := rand.Read(buf); err != nil {
-		return ""
-	}
-	token := base64.RawURLEncoding.EncodeToString(buf)
-	if err := home.WriteAtomic(filepath.Join(homeDir, CLICredentialFile), []byte(token+"\n"), 0o600); err != nil {
-		return ""
-	}
-	return token
-}
-
 // daemonPasswordHash returns the configured bcrypt hash, or "" when auth is off.
 //
-// Read per request rather than cached: changing the password in settings must take effect
-// without a restart, and a cache would silently keep accepting the old one.
+// The live store is authoritative, but it follows the persisted hash so direct config edits and
+// tests that seed the store see the same answer as a request path that persists through the store.
 func (s *Server) daemonPasswordHash() string {
+	if s.passwords != nil {
+		return s.passwords.getHash()
+	}
 	// Minimal test servers have no store. A nil store has no password, which is also the
 	// answer that disables every gate depending on one.
 	if s.store == nil {
@@ -147,32 +76,19 @@ func (s *Server) daemonPasswordHash() string {
 	return s.store.DaemonPasswordHash()
 }
 
-// cliCredentialAccepted reports whether a presented token is this host's CLI credential.
-func (s *Server) cliCredentialAccepted(homeDir, presented string) bool {
-	if presented == "" {
-		return false
+// verifyDaemonPassword checks a presented password through the shared limiter and version check.
+func (s *Server) verifyDaemonPassword(candidate string) passwordVerifyResult {
+	if s.passwords != nil {
+		return s.passwords.verify(candidate)
 	}
-	expected := LoadCLICredential(homeDir)
-	if expected == "" {
-		return false
+	hash := s.daemonPasswordHash()
+	if hash == "" {
+		return passwordVerifyResult{OK: true}
 	}
-	return ConstantTimeEqual(presented, expected)
+	return passwordVerifyResult{OK: VerifyDaemonPassword(hash, candidate)}
 }
 
-// authorizedByDaemonCredential checks a bearer against both the password and the CLI credential.
+// requestBearerToken reads the HTTP Authorization bearer for the password middleware.
 func requestBearerToken(r *http.Request) (string, bool) {
-	if token, ok := ExtractHTTPBearerToken(r.Header.Get("Authorization")); ok {
-		return token, true
-	}
-	return ExtractWSBearerToken(strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ","))
-}
-
-func (s *Server) authorizedByDaemonCredential(homeDir, presented string) bool {
-	if s.cliCredentialAccepted(homeDir, presented) {
-		return true
-	}
-	if hash := s.daemonPasswordHash(); hash != "" {
-		return VerifyDaemonPassword(hash, presented)
-	}
-	return false
+	return ExtractHTTPBearerToken(r.Header.Get("Authorization"))
 }

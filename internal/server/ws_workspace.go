@@ -42,7 +42,7 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 	}
 	cwd := strings.TrimSpace(req.Cwd)
 	if cwd == "" {
-		_ = sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
 			"cwd":       req.Cwd,
 			"path":      relPath,
 			"mode":      req.Mode,
@@ -57,7 +57,7 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 	if req.Mode == "list" {
 		dir, err := workspace.ListDirectory(cwd, relPath)
 		if err != nil {
-			_ = sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
 				"cwd":       cwd,
 				"path":      relPath,
 				"mode":      req.Mode,
@@ -68,7 +68,18 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 			})
 			return
 		}
-		_ = sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
+		if checker := s.scopeCheckerForSink(sink); checker != nil && dir != nil {
+			filtered := make([]workspace.Entry, 0, len(dir.Entries))
+			for _, entry := range dir.Entries {
+				if checker.allowsPath(resolveScopePath(cwd, entry.Path)) {
+					filtered = append(filtered, entry)
+				}
+			}
+			copied := *dir
+			copied.Entries = filtered
+			dir = &copied
+		}
+		_ = s.sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
 			"cwd":       cwd,
 			"path":      dir.Path,
 			"mode":      req.Mode,
@@ -82,7 +93,7 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 
 	fc, err := workspace.ReadFileIfImageChanged(cwd, relPath, req.MaxBytes, req.IfImageDigest)
 	if err == workspace.ErrFileTooLarge {
-		_ = sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
 			"cwd":       cwd,
 			"path":      relPath,
 			"mode":      req.Mode,
@@ -95,7 +106,7 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 		return
 	}
 	if err != nil {
-		_ = sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
 			"cwd":       cwd,
 			"path":      relPath,
 			"mode":      req.Mode,
@@ -112,7 +123,7 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 		fc.Content = ""
 		fc.Encoding = "none"
 	}
-	_ = sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
 		"cwd":       cwd,
 		"path":      fc.Path,
 		"mode":      req.Mode,
@@ -133,7 +144,7 @@ func (s *Server) handleFileSubscribe(ctx context.Context, sink frameSink, raw js
 	_ = json.Unmarshal(raw, &req)
 	ver := workspace.StatFileVersion(req.Cwd, req.Path)
 	s.RegisterFileSubscription(req.SubscriptionID, sink, req.Cwd, req.Path, ver.Revision)
-	_ = sendSessionMsg(ctx, sink, "fs.file.subscribe.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "fs.file.subscribe.response", map[string]any{
 		"subscriptionId": req.SubscriptionID,
 		"initial":        ver,
 		"requestId":      req.RequestID,
@@ -147,7 +158,7 @@ func (s *Server) handleFileUnsubscribe(ctx context.Context, sink frameSink, raw 
 	}
 	_ = json.Unmarshal(raw, &req)
 	s.UnregisterFileSubscription(req.SubscriptionID)
-	_ = sendSessionMsg(ctx, sink, "fs.file.unsubscribe.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "fs.file.unsubscribe.response", map[string]any{
 		"subscriptionId": req.SubscriptionID,
 		"requestId":      req.RequestID,
 	})
@@ -164,7 +175,7 @@ func (s *Server) handleFileWrite(ctx context.Context, sink frameSink, raw json.R
 	}
 	_ = json.Unmarshal(raw, &req)
 	res := workspace.WriteFile(req.Cwd, req.Path, req.Content, req.ExpectedModifiedAt, req.ExpectedRevision)
-	_ = sendSessionMsg(ctx, sink, "fs.file.write.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "fs.file.write.response", map[string]any{
 		"result":    res,
 		"requestId": req.RequestID,
 	})
@@ -181,7 +192,7 @@ func (s *Server) handleFileEntryCreate(ctx context.Context, sink frameSink, raw 
 	_ = json.Unmarshal(raw, &req)
 	createdPath, err := workspace.CreateEntry(req.Cwd, req.ParentPath, req.Name, req.Kind)
 	if err != nil {
-		_ = sendSessionMsg(ctx, sink, "fs.entry.create.response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "fs.entry.create.response", map[string]any{
 			"cwd":        req.Cwd,
 			"parentPath": req.ParentPath,
 			"path":       nil,
@@ -191,7 +202,7 @@ func (s *Server) handleFileEntryCreate(ctx context.Context, sink frameSink, raw 
 		})
 		return
 	}
-	_ = sendSessionMsg(ctx, sink, "fs.entry.create.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "fs.entry.create.response", map[string]any{
 		"cwd":        req.Cwd,
 		"parentPath": req.ParentPath,
 		"path":       createdPath,
@@ -211,7 +222,7 @@ func (s *Server) handleFileEntryRename(ctx context.Context, sink frameSink, raw 
 	_ = json.Unmarshal(raw, &req)
 	renamed, err := workspace.RenameEntry(req.Cwd, req.Path, req.Name)
 	if err != nil {
-		_ = sendSessionMsg(ctx, sink, "fs.entry.rename.response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "fs.entry.rename.response", map[string]any{
 			"cwd":         req.Cwd,
 			"path":        req.Path,
 			"renamedPath": nil,
@@ -221,7 +232,7 @@ func (s *Server) handleFileEntryRename(ctx context.Context, sink frameSink, raw 
 		})
 		return
 	}
-	_ = sendSessionMsg(ctx, sink, "fs.entry.rename.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "fs.entry.rename.response", map[string]any{
 		"cwd":         req.Cwd,
 		"path":        req.Path,
 		"renamedPath": renamed,
@@ -239,7 +250,7 @@ func (s *Server) handleFileEntryDelete(ctx context.Context, sink frameSink, raw 
 	}
 	_ = json.Unmarshal(raw, &req)
 	if err := workspace.DeleteEntry(req.Cwd, req.Path); err != nil {
-		_ = sendSessionMsg(ctx, sink, "fs.entry.delete.response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "fs.entry.delete.response", map[string]any{
 			"cwd":       req.Cwd,
 			"path":      req.Path,
 			"success":   false,
@@ -248,7 +259,7 @@ func (s *Server) handleFileEntryDelete(ctx context.Context, sink frameSink, raw 
 		})
 		return
 	}
-	_ = sendSessionMsg(ctx, sink, "fs.entry.delete.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "fs.entry.delete.response", map[string]any{
 		"cwd":       req.Cwd,
 		"path":      req.Path,
 		"success":   true,
@@ -264,7 +275,7 @@ func (s *Server) handleCheckoutStatus(ctx context.Context, sink frameSink, raw j
 	}
 	_ = json.Unmarshal(raw, &req)
 	st := workspace.GetCheckoutStatus(ctx, req.Cwd, req.RequestID)
-	_ = sendSessionMsg(ctx, sink, "checkout_status_response", st)
+	_ = s.sendSessionMsg(ctx, sink, "checkout_status_response", st)
 }
 
 func (s *Server) handleCheckoutCommitsList(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -275,7 +286,7 @@ func (s *Server) handleCheckoutCommitsList(ctx context.Context, sink frameSink, 
 	_ = json.Unmarshal(raw, &req)
 	baseRef, commits, err := workspace.ListCommits(ctx, req.Cwd, 30)
 	if err != nil {
-		_ = sendSessionMsg(ctx, sink, "checkout.commits.list.response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "checkout.commits.list.response", map[string]any{
 			"cwd":       req.Cwd,
 			"baseRef":   nil,
 			"commits":   []any{},
@@ -284,7 +295,7 @@ func (s *Server) handleCheckoutCommitsList(ctx context.Context, sink frameSink, 
 		})
 		return
 	}
-	_ = sendSessionMsg(ctx, sink, "checkout.commits.list.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "checkout.commits.list.response", map[string]any{
 		"cwd":       req.Cwd,
 		"baseRef":   baseRef,
 		"commits":   commits,
@@ -301,7 +312,7 @@ func (s *Server) handleCheckoutWorktreesList(ctx context.Context, sink frameSink
 	_ = json.Unmarshal(raw, &req)
 	worktrees, err := workspace.ListCheckoutWorktrees(ctx, req.Cwd)
 	if err != nil {
-		_ = sendSessionMsg(ctx, sink, "checkout.worktrees.list.response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "checkout.worktrees.list.response", map[string]any{
 			"cwd":       req.Cwd,
 			"worktrees": []any{},
 			"error":     map[string]any{"code": "git_error", "message": err.Error()},
@@ -309,7 +320,7 @@ func (s *Server) handleCheckoutWorktreesList(ctx context.Context, sink frameSink
 		})
 		return
 	}
-	_ = sendSessionMsg(ctx, sink, "checkout.worktrees.list.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "checkout.worktrees.list.response", map[string]any{
 		"cwd":       req.Cwd,
 		"worktrees": worktrees,
 		"error":     nil,
@@ -357,8 +368,12 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 	}
 	query := strings.ToLower(strings.TrimSpace(req.Query))
 	entries := make([]map[string]any, 0)
+	checker := s.scopeCheckerForSink(sink)
 	appendEntry := func(provider, providerLabel, handleID, cwd, title string, firstPrompt, lastPrompt *string, lastActivityAt string) {
 		if isMetadataGenerationSession(title, firstPrompt) {
+			return
+		}
+		if checker != nil && (strings.TrimSpace(cwd) == "" || !checker.allowsPath(cwd)) {
 			return
 		}
 		if query != "" && !matchesSessionPreview(title, firstPrompt, lastPrompt, query) {
@@ -415,7 +430,7 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 		entries = entries[:req.Limit]
 	}
 
-	_ = sendSessionMsg(ctx, sink, "fetch_recent_provider_sessions_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "fetch_recent_provider_sessions_response", map[string]any{
 		"requestId": req.RequestID,
 		"entries":   entries,
 		// The import picker shows "N already imported" beside the list; it was hardcoded to 0 and
@@ -521,7 +536,7 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		req.ProviderHandleID = req.SessionID
 	}
 	failImport := func(message string) {
-		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
 			"status":    "agent_create_failed",
 			"requestId": req.RequestID,
 			"error":     message,
@@ -586,7 +601,7 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 			reopened = &restored
 		}
 		s.broadcastAgentUpdate(*reopened)
-		_ = sendSessionMsg(ctx, sink, "status", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
 			"status":       "agent_resumed",
 			"agentId":      reopened.ID,
 			"requestId":    req.RequestID,
@@ -745,7 +760,7 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 	s.broadcastAgentUpdate(agentRecord)
 	// The client waits for `agent_resumed`: that is the status its import request selects on, and
 	// answering with `agent_created` left the import sheet open forever.
-	_ = sendSessionMsg(ctx, sink, "status", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
 		"status":       "agent_resumed",
 		"agentId":      agentRecord.ID,
 		"requestId":    req.RequestID,
@@ -850,7 +865,7 @@ func (s *Server) handleCreateTerminal(ctx context.Context, sink frameSink, raw j
 		},
 	})
 	if err != nil {
-		_ = sendSessionMsg(ctx, sink, "create_terminal_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "create_terminal_response", map[string]any{
 			"terminal":  nil,
 			"error":     err.Error(),
 			"requestId": req.RequestID,
@@ -864,7 +879,7 @@ func (s *Server) handleCreateTerminal(ctx context.Context, sink frameSink, raw j
 	s.broadcastTerminalsChanged(sess.Cwd, sess.WorkspaceID)
 
 	nowMs := time.Now().UnixMilli()
-	_ = sendSessionMsg(ctx, sink, "create_terminal_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "create_terminal_response", map[string]any{
 		"terminal": map[string]any{
 			"id":          sess.ID,
 			"name":        sess.Name,
@@ -894,9 +909,13 @@ func (s *Server) handleListTerminals(ctx context.Context, sink frameSink, raw js
 	}
 	s.mu.Unlock()
 
+	checker := s.scopeCheckerForSink(sink)
 	list := make([]map[string]any, 0, len(all))
 	for _, t := range all {
 		if !s.terminalInScope(t, req.Cwd, req.WorkspaceID) {
+			continue
+		}
+		if checker != nil && !checker.allowsTerminalFields(t.ID, t.WorkspaceID, t.Cwd) {
 			continue
 		}
 		entry := map[string]any{
@@ -921,7 +940,7 @@ func (s *Server) handleListTerminals(ctx context.Context, sink frameSink, raw js
 	if req.Cwd != "" {
 		payload["cwd"] = req.Cwd
 	}
-	_ = sendSessionMsg(ctx, sink, "list_terminals_response", payload)
+	_ = s.sendSessionMsg(ctx, sink, "list_terminals_response", payload)
 }
 
 // terminalInScope reports whether a terminal belongs to the workspace the caller asked about.
@@ -993,7 +1012,7 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 	s.mu.Unlock()
 
 	if sess == nil {
-		_ = sendSessionMsg(ctx, sink, "subscribe_terminal_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "subscribe_terminal_response", map[string]any{
 			"terminalId": req.TerminalID,
 			"error":      "Terminal not found",
 			"requestId":  req.RequestID,
@@ -1001,7 +1020,7 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 		return
 	}
 
-	_ = sendSessionMsg(ctx, sink, "subscribe_terminal_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "subscribe_terminal_response", map[string]any{
 		"terminalId": req.TerminalID,
 		"slot":       slot,
 		"error":      nil,
@@ -1086,6 +1105,9 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 				batch := buffer.take()
 				if len(batch) == 0 {
 					break
+				}
+				if checker := s.scopeCheckerForSink(sink); checker != nil && !checker.allowsTerminal(req.TerminalID) {
+					continue
 				}
 				for _, ev := range batch {
 					outputSinceSnapshot += int64(len(ev.Data))

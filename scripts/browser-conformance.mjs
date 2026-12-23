@@ -93,7 +93,7 @@ export async function runBrowserConformance({ base, daemonBase = base, serverId 
     const ws = new WebSocket(${JSON.stringify(DAEMON_BASE.replace(/^http/, "ws") + "/ws")});
     let done = false;
     const finish = (value) => { if (!done) { done = true; console.log(JSON.stringify(value)); process.exit(0); } };
-    ws.on("open", () => ws.send(JSON.stringify({ type: "hello", connectionId: "conf-providers", protocolVersion: 1 })));
+    ws.on("open", () => ws.send(JSON.stringify({ type: "hello", clientId: "conf-providers", clientType: "browser", protocolVersion: 1 })));
     ws.on("message", (data) => {
       const json = JSON.parse(data.toString());
       const p = json?.message?.payload;
@@ -169,7 +169,7 @@ const ws = new WebSocket(${JSON.stringify(DAEMON_BASE.replace(/^http/, "ws") + "
 const repoPath = ${JSON.stringify(repoPath)};
 const out = { updates: [], archived: null, removed: null };
 const send = (message) => ws.send(JSON.stringify({ type: "session", message }));
-ws.on("open", () => ws.send(JSON.stringify({ type: "hello", connectionId: "seq-probe", protocolVersion: 1 })));
+ws.on("open", () => ws.send(JSON.stringify({ type: "hello", clientId: "seq-probe", clientType: "browser", protocolVersion: 1 })));
 ws.on("message", (raw) => {
   const env = JSON.parse(raw.toString());
   const payload = env?.message?.payload;
@@ -312,7 +312,7 @@ setTimeout(() => { console.log(JSON.stringify({ ...out, timeout: true })); proce
 const WebSocket = require(${JSON.stringify(WS_MODULE)});
 const ws = new WebSocket(${JSON.stringify(DAEMON_BASE.replace(/^http/, "ws") + "/ws")});
 const send = (message) => ws.send(JSON.stringify({ type: "session", message }));
-ws.on("open", () => ws.send(JSON.stringify({ type: "hello", connectionId: "wks-probe", protocolVersion: 1 })));
+ws.on("open", () => ws.send(JSON.stringify({ type: "hello", clientId: "wks-probe", clientType: "browser", protocolVersion: 1 })));
 ws.on("message", (raw) => {
   const env = JSON.parse(raw.toString());
   if (env?.message?.type === "fetch_workspaces_response") {

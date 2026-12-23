@@ -30,18 +30,6 @@ func TestExtractHTTPBearerToken(t *testing.T) {
 	}
 }
 
-// Browsers cannot set an Authorization header on a WebSocket, so the token travels as a
-// subprotocol and may itself contain dots.
-func TestExtractWSBearerToken(t *testing.T) {
-	token, ok := ExtractWSBearerToken([]string{"byspace.bearer.a.b.c"})
-	if !ok || token != "a.b.c" {
-		t.Fatalf("got %q,%v", token, ok)
-	}
-	if _, ok := ExtractWSBearerToken([]string{"other", "byspace.bearer"}); ok {
-		t.Fatal("a two-segment protocol is not a token")
-	}
-}
-
 // Health and the file download route must stay reachable before a client has a password, or the
 // app could never discover the daemon it needs to authenticate against.
 //
@@ -82,9 +70,7 @@ func TestHealthStaysReachableWithAPasswordConfigured(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.Store().SetDaemonPasswordHash(hash); err != nil {
-		t.Fatal(err)
-	}
+	setDaemonPasswordHashForTest(t, srv, hash)
 
 	recorder := httptest.NewRecorder()
 	srv.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/health", nil))

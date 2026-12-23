@@ -22,9 +22,13 @@ import { useFetchQuery } from "@/data/query";
 import { daemonPairingOfferQueryKey } from "@/data/daemon-pairing";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useHostRuntimeConnection, useHostRuntimeSnapshot } from "@/runtime/host-runtime";
+import { useSessionStore } from "@/stores/session-store";
+import type { DaemonServerInfo } from "@/stores/session-store";
 import type { Theme } from "@/styles/theme";
 import { withTheme } from "@/app/theme-object";
 import { Input } from "@/ui/input";
+import { TailscaleRow } from "@/devices/tailscale-row";
+import { SettingsCard, SettingsSection } from "@/components/settings";
 
 function selectOnFocus(event: FocusEvent<HTMLInputElement>): void {
   event.currentTarget.select();
@@ -35,15 +39,29 @@ const ThemedShieldCheck = withTheme(ShieldCheck);
 const ThemedNetwork = withTheme(Network);
 const accentBrightColorMapping = (theme: Theme) => ({ color: theme.colors.accentBright });
 
+function canOfferSetPassword(
+  serverInfo: DaemonServerInfo | null,
+  onOpenPassword: (() => void) | undefined,
+): boolean {
+  if (!onOpenPassword) return false;
+  if (serverInfo?.features?.daemonPasswordManagement !== true) return false;
+  if (serverInfo.passwordManagedByEnv === true) return false;
+  const permissions = serverInfo.permissions;
+  if (!permissions) return true;
+  return permissions.includes("daemon.manage") && permissions.includes("access.manage");
+}
+
 export interface PairDeviceSectionProps {
   serverId: string;
   onClose: () => void;
+  onOpenPassword?: () => void;
 }
 
-export function PairDeviceSection({ serverId, onClose }: PairDeviceSectionProps) {
+export function PairDeviceSection({ serverId, onClose, onOpenPassword }: PairDeviceSectionProps) {
   const { t } = useTranslation();
   const connection = useHostRuntimeConnection(serverId);
   const runtimeSnapshot = useHostRuntimeSnapshot(serverId);
+  const serverInfo = useSessionStore((state) => state.sessions[serverId]?.serverInfo ?? null);
   const isConnected = runtimeSnapshot?.connectionStatus === "online";
   const isDisconnected =
     runtimeSnapshot?.connectionStatus === "offline" ||
@@ -119,7 +137,17 @@ export function PairDeviceSection({ serverId, onClose }: PairDeviceSectionProps)
         onEnableRelay={handleEnableRelay}
         onClose={onClose}
         onCopy={handleCopyPress}
+        passwordConfigured={serverInfo?.passwordConfigured === true}
+        canSetPassword={canOfferSetPassword(serverInfo, onOpenPassword)}
+        onOpenPassword={onOpenPassword}
       />
+      <div className="mt-6">
+        <SettingsSection title={t("devices.waysToConnect")}>
+          <SettingsCard testID="pair-device-connectivity-card">
+            <TailscaleRow serverId={serverId} />
+          </SettingsCard>
+        </SettingsSection>
+      </div>
     </div>
   );
 }
@@ -138,6 +166,9 @@ interface PairDeviceBodyProps {
   onEnableRelay: () => void;
   onClose: () => void;
   onCopy: () => void;
+  passwordConfigured: boolean;
+  canSetPassword: boolean;
+  onOpenPassword?: () => void;
 }
 
 function PairDeviceBody(props: PairDeviceBodyProps) {
@@ -186,6 +217,36 @@ function OfferLoadError({ message, onRetry }: { message: string; onRetry: () => 
   );
 }
 
+function UnprotectedPairingAlert(props: PairDeviceBodyProps) {
+  const { t } = useTranslation();
+  if (props.passwordConfigured) {
+    return (
+      <Alert data-testid="pairing-password-protected-alert">
+        <ShieldCheck />
+        <AlertDescription>{t("pairing.device.passwordProtected")}</AlertDescription>
+      </Alert>
+    );
+  }
+  return (
+    <Alert data-testid="pairing-no-password-alert">
+      <TriangleAlert />
+      <div className="flex flex-col items-start gap-2">
+        <AlertDescription>{t("pairing.device.securityWarning")}</AlertDescription>
+        {props.canSetPassword && props.onOpenPassword ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={props.onOpenPassword}
+            data-testid="pairing-set-password-button"
+          >
+            {t("devices.password.setAction")}
+          </Button>
+        ) : null}
+      </div>
+    </Alert>
+  );
+}
+
 function RelayConsent(props: PairDeviceBodyProps) {
   const { t } = useTranslation();
   let enableButtonLabel = t("pairing.device.enableRelay");
@@ -222,6 +283,7 @@ function RelayConsent(props: PairDeviceBodyProps) {
           <AlertDescription>{props.enableError.message}</AlertDescription>
         </Alert>
       ) : null}
+      <UnprotectedPairingAlert {...props} />
       <div className="flex flex-row gap-3">
         <Button variant="secondary" className="flex-1" onClick={props.onClose}>
           {t("pairing.device.notNow")}
@@ -279,10 +341,7 @@ function PairingOffer(props: PairDeviceBodyProps & { offer: { url: string } }) {
           {props.copied ? t("pairing.device.copied") : t("pairing.device.copy")}
         </Button>
       </div>
-      <Alert>
-        <TriangleAlert />
-        <AlertDescription>{t("pairing.device.securityWarning")}</AlertDescription>
-      </Alert>
+      <UnprotectedPairingAlert {...props} />
     </div>
   );
 }

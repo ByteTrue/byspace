@@ -87,12 +87,12 @@ describe("daemon-connection transport helpers", () => {
     createWebSocketTransportFactory(socketFactory)({
       url: "ws://example.test",
       headers: { Authorization: "Bearer shared-secret" },
-      protocols: ["byspace.bearer.shared-secret"],
+      protocols: ["test.protocol"],
     });
 
     expect(socketFactory).toHaveBeenCalledWith("ws://example.test", {
       headers: { Authorization: "Bearer shared-secret" },
-      protocols: ["byspace.bearer.shared-secret"],
+      protocols: ["test.protocol"],
     });
   });
 

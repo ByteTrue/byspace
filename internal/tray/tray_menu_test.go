@@ -13,6 +13,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/server"
 	"github.com/ByteTrue/byspace/internal/testutil/providerfixture"
 )
@@ -27,6 +28,7 @@ type recordingDaemon struct {
 
 	mu       sync.Mutex
 	asks     []string
+	hellos   []map[string]any
 	config   map[string]any
 	state    map[string]any
 	progress []map[string]any
@@ -49,6 +51,15 @@ func (d *recordingDaemon) addr() string {
 
 func (d *recordingDaemon) connection() *daemonConnection {
 	return &daemonConnection{addr: d.addr}
+}
+
+func (d *recordingDaemon) firstHello() map[string]any {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.hellos) == 0 {
+		return nil
+	}
+	return d.hellos[0]
 }
 
 func (d *recordingDaemon) setState(state map[string]any) {
@@ -91,6 +102,11 @@ func (d *recordingDaemon) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		switch envelope.Type {
 		case "hello":
+			var hello map[string]any
+			_ = json.Unmarshal(data, &hello)
+			d.mu.Lock()
+			d.hellos = append(d.hellos, hello)
+			d.mu.Unlock()
 			d.send(ctx, ws, "status", map[string]any{"status": "server_info", "version": "0.33.2"})
 		case "session":
 			var message struct {
@@ -292,5 +308,52 @@ func TestTrayStateReadAsksTheDaemonForNothingButItsState(t *testing.T) {
 	}
 	if label := trayWordsForLocale("en").updateLabel(state); !strings.Contains(label, "0.34.0") || !strings.Contains(label, "waiting") {
 		t.Fatalf("the tray renders %q, want the installed version waiting for an idle moment", label)
+	}
+}
+
+func TestTrayHelloCarriesNoLocalCredential(t *testing.T) {
+	d := newRecordingDaemon(t)
+	connection := &daemonConnection{addr: d.addr}
+	if _, err := connection.UpdateState(context.Background()); err != nil {
+		t.Fatalf("UpdateState: %v", err)
+	}
+	hello := d.firstHello()
+	if hello == nil {
+		t.Fatal("tray sent no hello")
+	}
+	if _, present := hello["auth"]; present {
+		t.Fatalf("tray hello must rely on owner IPC, got auth = %#v", hello["auth"])
+	}
+}
+
+func TestTrayDialsOwnerIPCOverPublishingHome(t *testing.T) {
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	t.Setenv("BYSPACE_PASSWORD", "{{SECRET_3phtvzjc}}")
+	homeDir := t.TempDir()
+	srv, err := server.New(server.Options{HomeDir: homeDir, Version: "0.33.2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	ownerLn, err := server.StartOwnerListener(homeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpSrv := &http.Server{Handler: srv, ConnContext: server.OwnerConnContext}
+	go func() { _ = httpSrv.Serve(ownerLn) }()
+	t.Cleanup(func() {
+		_ = httpSrv.Close()
+		_ = ownerLn.Close()
+	})
+	discardListen := "127.0.0.1:1"
+	if err := daemon.WritePIDLock(homeDir, daemon.PIDLockInfo{PID: 999_999, Listen: &discardListen, OwnerEndpoint: ownerLn.Endpoint()}); err != nil {
+		t.Fatal(err)
+	}
+	connection := &daemonConnection{
+		addr:    func() string { return discardListen },
+		homeDir: homeDir,
+	}
+	if _, err := connection.UpdateState(context.Background()); err != nil {
+		t.Fatalf("tray could not reach password-protected daemon over owner IPC: %v", err)
 	}
 }

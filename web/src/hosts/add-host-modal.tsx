@@ -14,9 +14,10 @@ import {
   switchMode,
   type DirectConnectionInput,
   type DirectConnectionMode,
+  type DirectConnectionResolvedValue,
 } from "@/hosts/direct-connection";
 import { useHostMutations, useHosts } from "@/runtime/host-runtime";
-import type { HostProfile } from "@/types/host-connection";
+import type { HostConnection, HostProfile } from "@/types/host-connection";
 import { Button } from "@/ui/button";
 import { Checkbox } from "@/ui/checkbox";
 import { Field, FieldLabel } from "@/ui/field";
@@ -24,109 +25,123 @@ import { Input } from "@/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/ui/input-group";
 import { Tabs, TabsList, TabsTrigger } from "@/ui/tabs";
 import { pairWithOfferUrl, parsePairingOfferUrl } from "@/utils/pair-offer";
+import { useOfferConfirmation } from "@/hosts/use-offer-confirmation";
 import {
-  DaemonConnectionTestError,
   getConnectionAuthFailureReason,
+  getConnectionHelloRejection,
 } from "@/utils/test-daemon-connection";
+import {
+  canRecoverWithPassword,
+  resolveHostRefusal,
+  type HostRefusalPresentation,
+} from "@/hosts/host-refusal";
+import { HostRefusalInlineAlert } from "@/hosts/host-refusal-body";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
-
-interface DirectConnectionLabels {
-  hostRequired: string;
-  invalidPort: string;
-  invalidConnection: string;
-  failedToConnect: (endpoint: string) => string;
-  noAdditionalDetails: (detail: string) => string;
-  timedOut: string;
-  refused: string;
-  hostNotFound: string;
-  hostUnreachable: string;
-  tlsError: string;
-  unableToConnect: string;
-}
+import {
+  buildConnectionFailureCopy,
+  type ConnectionFailureLabels,
+} from "@/hosts/connection-failure-copy";
+import { classifyConnectionFailure, type ConnectionFailure } from "@/hosts/connection-failure";
+import type { ConnectionOffer } from "@/protocol/connection-offer";
+import { ConnectionFailureDetails } from "@/hosts/connection-failure-details";
 
 const LABEL = "text-sm leading-[normal] font-medium text-muted-foreground";
 
-function normalizeTransportMessage(message: string | null | undefined): string | null {
-  if (!message) return null;
-  const trimmed = message.trim();
-  return trimmed.length > 0 ? trimmed : null;
+function resolveRefusalHostName(
+  resolved: DirectConnectionResolvedValue,
+  daemons: readonly HostProfile[],
+  t: (key: string) => string,
+): string {
+  if (resolved.kind === "offer") {
+    const parsed = parsePairingOfferUrl(resolved.offerUrl);
+    if (!parsed.ok) return t("pairing.unknownHost");
+    const saved = daemons.find((daemon) => daemon.serverId === parsed.offer.serverId);
+    return saved?.label.trim() || parsed.offer.serverId;
+  }
+  if (resolved.kind === "relay") {
+    const saved = daemons.find((daemon) => daemon.serverId === resolved.serverId);
+    return saved?.label.trim() || resolved.serverId;
+  }
+  if (resolved.kind === "socket" || resolved.kind === "pipe") return resolved.path;
+  return resolved.endpoint;
+}
+function relayOfferFromResolved(
+  resolved: Extract<DirectConnectionResolvedValue, { kind: "relay" }>,
+  invite?: string,
+): ConnectionOffer {
+  const common = {
+    serverId: resolved.serverId,
+    daemonPublicKeyB64: resolved.daemonPublicKeyB64,
+    ...(resolved.minimumSecurityMode ? { minimumSecurityMode: resolved.minimumSecurityMode } : {}),
+    ...(invite ? { invite } : {}),
+  };
+  if (resolved.routeId) {
+    return {
+      v: 3,
+      ...common,
+      relay: {
+        endpoint: resolved.relayEndpoint,
+        useTls: resolved.useTls,
+        routeId: resolved.routeId,
+      },
+    };
+  }
+  return {
+    v: 2,
+    ...common,
+    relay: { endpoint: resolved.relayEndpoint, useTls: resolved.useTls },
+  };
 }
 
-function formatTechnicalTransportDetails(
-  details: (string | null)[],
-  labels: DirectConnectionLabels,
-): string | null {
-  const unique = Array.from(
-    new Set(
-      details
-        .map((value) => normalizeTransportMessage(value))
-        .filter((value): value is string => Boolean(value)),
-    ),
-  );
-
-  if (unique.length === 0) return null;
-
-  const allGeneric = unique.every((value) => {
-    const lower = value.toLowerCase();
-    return lower === "transport error" || lower === "transport closed";
-  });
-
-  if (allGeneric) {
-    return labels.noAdditionalDetails(unique[0] ?? "");
+function resolutionErrorMessage(
+  error: "host_required" | "invalid_port" | "invalid_connection",
+  labels: ConnectionFailureLabels & {
+    hostRequired: string;
+    invalidPort: string;
+    invalidConnection: string;
+  },
+): string {
+  switch (error) {
+    case "host_required":
+      return labels.hostRequired;
+    case "invalid_port":
+      return labels.invalidPort;
+    case "invalid_connection":
+      return labels.invalidConnection;
   }
-
-  return unique.join(" — ");
 }
 
-function buildConnectionFailureCopy(input: {
-  endpoint: string;
-  error: unknown;
-  labels: DirectConnectionLabels;
-}): { title: string; detail: string | null; raw: string | null } {
-  const { endpoint, error, labels } = input;
-  const title = labels.failedToConnect(endpoint);
-
-  const raw = (() => {
-    if (error instanceof DaemonConnectionTestError) {
-      return (
-        formatTechnicalTransportDetails([error.reason, error.lastError], labels) ??
-        normalizeTransportMessage(error.message)
-      );
-    }
-    if (error instanceof Error) {
-      return normalizeTransportMessage(error.message);
-    }
-    return null;
-  })();
-
-  const rawLower = raw?.toLowerCase() ?? "";
-  let detail: string | null = null;
-
-  if (raw === "Incorrect password" || raw === "Password required") {
-    detail = raw;
-  } else if (rawLower.includes("timed out")) {
-    detail = labels.timedOut;
-  } else if (
-    rawLower.includes("econnrefused") ||
-    rawLower.includes("connection refused") ||
-    rawLower.includes("err_connection_refused")
-  ) {
-    detail = labels.refused;
-  } else if (rawLower.includes("enotfound") || rawLower.includes("not found")) {
-    detail = labels.hostNotFound;
-  } else if (rawLower.includes("ehostunreach") || rawLower.includes("host is unreachable")) {
-    detail = labels.hostUnreachable;
-  } else if (
-    rawLower.includes("certificate") ||
-    rawLower.includes("tls") ||
-    rawLower.includes("ssl")
-  ) {
-    detail = labels.tlsError;
-  } else {
-    detail = labels.unableToConnect;
+function endpointLabelForResolved(resolved: DirectConnectionResolvedValue): string {
+  switch (resolved.kind) {
+    case "tcp":
+      return resolved.endpoint;
+    case "socket":
+    case "pipe":
+      return resolved.path;
+    case "relay":
+      return resolved.relayEndpoint;
+    case "offer":
+      return resolved.offerUrl;
   }
+}
 
-  return { title, detail, raw };
+function connectionTypeForResolved(resolved: DirectConnectionResolvedValue): string {
+  if (resolved.kind === "tcp") return "directTcp";
+  if (resolved.kind === "offer") return "relay";
+  return resolved.kind;
+}
+
+function combineFailureCopy(input: {
+  title: string;
+  detail: string | null;
+  rawDetail: string | null;
+  t: (key: string, options?: Record<string, string>) => string;
+}): string {
+  const { title, detail, rawDetail, t } = input;
+  if (rawDetail && detail && rawDetail !== detail) {
+    return `${title}\n${detail}\n${t("pairing.direct.errors.details", { detail: rawDetail })}`;
+  }
+  return detail ? `${title}\n${detail}` : title;
 }
 
 export interface AddHostModalProps {
@@ -171,24 +186,45 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
   const { t } = useTranslation();
   const daemons = useHosts();
   const hostMutations = useHostMutations();
-  const { probeAndUpsertDirectConnection, upsertRelayConnection } = hostMutations;
+  const { probeAndUpsertConnection, probeAndUpsertDirectConnection, upsertRelayConnection } =
+    hostMutations;
 
   const [input, setInput] = useState<DirectConnectionInput>(() => openDirectConnection());
   const [isPasswordVisible, setIsPasswordVisible] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const [connectionFailure, setConnectionFailure] = useState<{
+    failure: ConnectionFailure;
+    raw: string | null;
+  } | null>(null);
+  const [refusalPresentation, setRefusalPresentation] = useState<HostRefusalPresentation | null>(
+    null,
+  );
+  const { confirmOffer, resetOfferConfirmation } = useOfferConfirmation();
+
+  const clearFailures = useCallback(() => {
+    setErrorMessage("");
+    setRefusalPresentation(null);
+    setConnectionFailure(null);
+  }, []);
 
   const clearInput = useCallback(() => {
     setInput(openDirectConnection());
     setIsPasswordVisible(false);
-    setErrorMessage("");
-  }, []);
+    clearFailures();
+  }, [clearFailures]);
 
   const connectIcon = useMemo(
     () => <Link2 size={16} color={theme.colors.accentForeground} />,
     [theme.colors.accentForeground],
   );
-  const directConnectionLabels = useMemo<DirectConnectionLabels>(
+  const directConnectionLabels = useMemo<
+    ConnectionFailureLabels & {
+      hostRequired: string;
+      invalidPort: string;
+      invalidConnection: string;
+    }
+  >(
     () => ({
       hostRequired: t("pairing.direct.errors.hostRequired"),
       invalidPort: t("pairing.direct.errors.invalidPort"),
@@ -200,6 +236,10 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
       hostNotFound: t("pairing.direct.errors.hostNotFound"),
       hostUnreachable: t("pairing.direct.errors.hostUnreachable"),
       tlsError: t("pairing.direct.errors.tlsError"),
+      relayUnavailable: t("pairing.direct.errors.relayUnavailable"),
+      e2eeFailed: t("pairing.direct.errors.e2eeFailed"),
+      connectionClosed: t("pairing.direct.errors.connectionClosed"),
+      helloRefused: t("pairing.direct.errors.helloRefused"),
       unableToConnect: t("pairing.direct.errors.unableToConnect"),
     }),
     [t],
@@ -209,8 +249,9 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
   const handleClose = useCallback(() => {
     if (isSaving) return;
     clearInput();
+    resetOfferConfirmation();
     onClose();
-  }, [clearInput, isSaving, onClose]);
+  }, [clearInput, isSaving, onClose, resetOfferConfirmation]);
 
   const handleCancel = useCallback(() => {
     if (isSaving) return;
@@ -224,44 +265,74 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
     (nextMode: string) => {
       if (nextMode !== "form" && nextMode !== "uri") return;
       if (nextMode === "form" && !formSwitchAllowed) return;
-      setErrorMessage("");
+      clearFailures();
       setInput((prev) => switchMode(prev, nextMode as DirectConnectionMode));
     },
-    [formSwitchAllowed],
+    [clearFailures, formSwitchAllowed],
   );
 
-  const handleHostChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
-    setErrorMessage("");
-    setInput((prev) => editHost(prev, event.target.value));
-  }, []);
+  const handleHostChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      clearFailures();
+      setInput((prev) => editHost(prev, event.target.value));
+    },
+    [clearFailures],
+  );
 
-  const handlePortChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
-    setErrorMessage("");
-    setInput((prev) => editForm(prev, { port: event.target.value }));
-  }, []);
+  const handlePortChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      clearFailures();
+      setInput((prev) => editForm(prev, { port: event.target.value }));
+    },
+    [clearFailures],
+  );
 
-  const handlePasswordChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
-    setErrorMessage("");
-    setInput((prev) =>
-      prev.type === "uri"
-        ? editPromptPassword(prev, event.target.value)
-        : editForm(prev, { password: event.target.value }),
-    );
-  }, []);
+  const handlePasswordChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      clearFailures();
+      setInput((prev) =>
+        prev.type === "uri"
+          ? editPromptPassword(prev, event.target.value)
+          : editForm(prev, { password: event.target.value }),
+      );
+    },
+    [clearFailures],
+  );
 
-  const handleUriChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
-    setErrorMessage("");
-    setInput((prev) => editUri(prev, event.target.value));
-  }, []);
+  const handleUriChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      clearFailures();
+      setInput((prev) => editUri(prev, event.target.value));
+    },
+    [clearFailures],
+  );
 
   const handleToggleUseTls = useCallback(() => {
-    setErrorMessage("");
+    clearFailures();
     setInput((prev) => (prev.type === "form" ? editForm(prev, { useTls: !prev.useTls }) : prev));
-  }, []);
+  }, [clearFailures]);
 
   const togglePasswordVisibility = useCallback(() => {
     setIsPasswordVisible((prev) => !prev);
   }, []);
+
+  const saveLocalConnection = useCallback(
+    async (resolved: Extract<DirectConnectionResolvedValue, { kind: "socket" | "pipe" }>) => {
+      const connection: HostConnection =
+        resolved.kind === "socket"
+          ? { id: `socket:${resolved.path}`, type: "directSocket", path: resolved.path }
+          : { id: `pipe:${resolved.path}`, type: "directPipe", path: resolved.path };
+      const { profile, serverId, hostname } = await probeAndUpsertConnection({ connection });
+      onSaved?.({
+        profile,
+        serverId,
+        hostname,
+        isNewHost: !daemons.some((d) => d.serverId === serverId),
+      });
+      handleClose();
+    },
+    [daemons, handleClose, onSaved, probeAndUpsertConnection],
+  );
 
   const executeResolvedSave = useCallback(
     async (
@@ -271,12 +342,15 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
         const parsedOffer = parsePairingOfferUrl(resolved.offerUrl);
         if (!parsedOffer.ok) {
           setErrorMessage(directConnectionLabels.invalidConnection);
+          setConnectionFailure(null);
           return;
         }
+        if (!(await confirmOffer(parsedOffer.offer))) return;
         const { profile, hostname, isNewHost } = await pairWithOfferUrl({
           rawUrl: resolved.offerUrl,
           offer: parsedOffer.offer,
           knownServerIds: daemons.map((daemon) => daemon.serverId),
+          existingHosts: daemons,
           upsert: hostMutations.upsertConnectionFromOfferUrl,
           ...(resolved.password ? { daemonPassword: resolved.password } : {}),
         });
@@ -287,11 +361,30 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
 
       if (resolved.kind === "relay") {
         const isNewHost = !daemons.some((daemon) => daemon.serverId === resolved.serverId);
+        if (resolved.invite) {
+          const offer = relayOfferFromResolved(resolved, resolved.invite);
+          const { profile, hostname } = await pairWithOfferUrl({
+            rawUrl: "",
+            offer,
+            knownServerIds: daemons.map((daemon) => daemon.serverId),
+            existingHosts: daemons,
+            upsert: (_url, _hostname, password) =>
+              hostMutations.upsertConnectionFromOffer(offer, undefined, password),
+            ...(resolved.password ? { daemonPassword: resolved.password } : {}),
+          });
+          onSaved?.({ profile, serverId: resolved.serverId, hostname, isNewHost });
+          handleClose();
+          return;
+        }
         const profile = await upsertRelayConnection({
           serverId: resolved.serverId,
           relayEndpoint: resolved.relayEndpoint,
           useTls: resolved.useTls,
           daemonPublicKeyB64: resolved.daemonPublicKeyB64,
+          ...(resolved.routeId ? { routeId: resolved.routeId } : {}),
+          ...(resolved.minimumSecurityMode
+            ? { minimumSecurityMode: resolved.minimumSecurityMode }
+            : {}),
           ...(resolved.password ? { password: resolved.password } : {}),
         });
         onSaved?.({ profile, serverId: resolved.serverId, hostname: profile.label, isNewHost });
@@ -299,22 +392,29 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
         return;
       }
 
+      if (resolved.kind === "socket" || resolved.kind === "pipe") {
+        await saveLocalConnection(resolved);
+        return;
+      }
       const { profile, serverId, hostname } = await probeAndUpsertDirectConnection({
         endpoint: resolved.endpoint,
         useTls: resolved.useTls,
         ...(resolved.password ? { password: resolved.password } : {}),
+        ...(resolved.invite ? { invite: resolved.invite } : {}),
       });
       const isNewHost = !daemons.some((daemon) => daemon.serverId === serverId);
       onSaved?.({ profile, serverId, hostname, isNewHost });
       handleClose();
     },
     [
+      confirmOffer,
       daemons,
       directConnectionLabels.invalidConnection,
       handleClose,
       hostMutations,
       onSaved,
       probeAndUpsertDirectConnection,
+      saveLocalConnection,
       upsertRelayConnection,
     ],
   );
@@ -324,57 +424,56 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
 
     const resolution = resolveDirectConnectionResult(input);
     if (!resolution.ok) {
-      let copy = directConnectionLabels.invalidConnection;
-      if (resolution.error === "host_required") {
-        copy = directConnectionLabels.hostRequired;
-      } else if (resolution.error === "invalid_port") {
-        copy = directConnectionLabels.invalidPort;
-      }
-      setErrorMessage(copy);
+      clearFailures();
+      setErrorMessage(resolutionErrorMessage(resolution.error, directConnectionLabels));
       return;
     }
 
     const resolved = resolution.value;
     setIsSaving(true);
-    setErrorMessage("");
+    clearFailures();
 
     try {
       await executeResolvedSave(resolved);
     } catch (error) {
-      const authFailure = getConnectionAuthFailureReason(error);
-      if (authFailure && input.type === "uri") {
-        setInput((prev) => promptForPassword(prev, authFailure));
+      const rejection = getConnectionHelloRejection(error);
+      if (rejection) {
+        const hostName = resolveRefusalHostName(resolved, daemons, t);
+        setRefusalPresentation(
+          resolveHostRefusal({
+            rejection,
+            hostName,
+            t,
+            canUpdateApp: true,
+            canScanQr: false,
+          }),
+        );
+        if (input.type === "uri" && canRecoverWithPassword(rejection)) {
+          const authFailure = getConnectionAuthFailureReason(error) ?? "password_required";
+          setInput((prev) => promptForPassword(prev, authFailure));
+        }
+        return;
       }
-      let endpointLabel = "";
-      if (resolved.kind === "tcp") {
-        endpointLabel = resolved.endpoint;
-      } else if (resolved.kind === "relay") {
-        endpointLabel = resolved.relayEndpoint;
-      } else {
-        endpointLabel = resolved.offerUrl;
-      }
+      const connectionType = connectionTypeForResolved(resolved);
       const {
         title,
         detail,
         raw: rawDetail,
       } = buildConnectionFailureCopy({
-        endpoint: endpointLabel,
+        endpoint: endpointLabelForResolved(resolved),
         error,
         labels: directConnectionLabels,
+        connectionType,
       });
-      let combined = title;
-      if (rawDetail && detail && rawDetail !== detail) {
-        combined = `${title}\n${detail}\n${t("pairing.direct.errors.details", {
-          detail: rawDetail,
-        })}`;
-      } else if (detail) {
-        combined = `${title}\n${detail}`;
-      }
-      setErrorMessage(combined);
+      setConnectionFailure({
+        failure: classifyConnectionFailure(error, { connectionType }),
+        raw: rawDetail,
+      });
+      setErrorMessage(combineFailureCopy({ title, detail, rawDetail, t }));
     } finally {
       setIsSaving(false);
     }
-  }, [directConnectionLabels, executeResolvedSave, input, isSaving, t]);
+  }, [clearFailures, daemons, directConnectionLabels, executeResolvedSave, input, isSaving, t]);
 
   const handleConnectClick = useCallback(() => {
     void handleSave();
@@ -572,6 +671,19 @@ export function AddHostModal({ visible, onClose, onCancel, onSaved }: AddHostMod
           >
             {errorMessage}
           </span>
+        ) : null}
+        {connectionFailure ? (
+          <ConnectionFailureDetails
+            failure={connectionFailure.failure}
+            raw={connectionFailure.raw}
+            hideSummary
+            hideDescription
+            testID="direct-connection-failure"
+            onRetry={handleConnectClick}
+          />
+        ) : null}
+        {refusalPresentation ? (
+          <HostRefusalInlineAlert presentation={refusalPresentation} testID="direct-host-refusal" />
         ) : null}
 
         <div className="mt-2 flex flex-row gap-3">

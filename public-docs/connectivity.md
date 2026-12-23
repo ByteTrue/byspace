@@ -8,7 +8,7 @@ category: Getting started
 
 # Connectivity
 
-Your BySpace app connects to the daemon running on your computer or server. BySpace Desktop and the CLI can tunnel through SSH. Mobile clients can connect through the BySpace relay or directly with Tailscale.
+Your BySpace app connects to the daemon running on your computer or server. The daemon and CLI can reach a daemon through SSH or named-pipe host targets. Mobile clients can connect through the BySpace relay or directly with Tailscale.
 
 This is client-to-daemon transport. The upstream Hub service that started agents from GitHub, Slack, and Discord events was retired.
 
@@ -23,37 +23,34 @@ Open **Settings → Notifications** and allow notifications in the browser. By d
 
 To get alerts when BySpace is closed, enable **Browser notifications** for each Host you want. On iPhone or iPad, open BySpace from the Home Screen first. Reopen BySpace to renew background delivery if it has been more than 48 hours since the last connection. After changing privacy settings while offline, reconnect to the Host to sync them.
 
-## SSH
+## SSH and named pipes
 
-SSH transport connects to an existing daemon through your local OpenSSH client. It does not install, start, or configure BySpace on the remote host.
+SSH transport connects to an existing daemon through your local OpenSSH client. It does not install, start, or configure BySpace on the remote host. Named-pipe targets use `pipe://` (or a Windows `\\.\pipe\...` path).
 
-Before connecting:
+The web/PWA app hides the Remote SSH entry and rejects `ssh://` in the direct connection form. Stored Remote SSH connections from an older build remain visible in the host's Connections list as unsupported, with a Remove action.
+
+Configure SSH authentication before connecting:
 
 1. Start the BySpace daemon on the remote host.
-2. Confirm `ssh user@host` works with a key or SSH agent. BySpace uses non-interactive SSH and follows your OpenSSH config. If the host only supports password authentication, enter the password in the Remote SSH dialog instead — connections with a password use a built-in SSH client.
-3. On the first connection BySpace shows the host's key fingerprint and asks you to trust it; later connections verify against that choice. A changed fingerprint triggers an explicit warning before anything is sent to the host.
+2. Confirm `ssh user@host` works with a key or SSH agent. BySpace uses non-interactive SSH and follows your OpenSSH config.
+3. Confirm the remote host key once in a terminal. BySpace fails closed on host-key verification or SSH authentication errors instead of prompting interactively.
 
-The CLI accepts an SSH URI as its host (key or agent authentication only; confirm the host key once in a terminal):
+The CLI and connected-host registry accept an SSH URI, preserving the SSH username:
 
 ```bash
 byspace --host ssh://user@host ls -a
-```
-
-The daemon is expected at `127.0.0.1:6777` on the remote host. The port in the SSH URL is the SSH server port:
-
-```bash
 byspace --host ssh://user@host:2222 ls -a
+byspace --host 'ssh://user@host:2222?daemonPort=7777&password=my-secret' ls -a
 ```
 
-Set a different remote daemon port with `daemonPort`:
+The daemon is expected at `127.0.0.1:6777` on the remote host; the port in the SSH URL is the SSH server port and `daemonPort` selects the remote daemon port. Put `--host` before the command for one-off CLI use, or register a connected host:
 
 ```bash
-byspace --host 'ssh://user@host?daemonPort=7777' ls -a
+byspace host add 'ssh://deploy@build-box:2222?daemonPort=7777' --label build-box
+byspace host add 'pipe:///run/byspace/direct.sock' --label local-pipe
 ```
 
-Put `--host` before the command. `byspace daemon status` checks only the local daemon; use `byspace --host ssh://user@host ls` to verify a remote connection. `byspace --host ssh://user@host run --cwd /path/on/remote ...` requires a working directory that exists on the remote host.
-
-In BySpace Desktop, open **Settings → Add host → Remote SSH** and enter the same destination. The `ssh://` prefix is optional: `user@host`, `user@host:2222`, and full `ssh://` URIs all work. The password field is optional; leave it empty to authenticate with your keys or SSH agent. Desktop connections prompt for the host key fingerprint on first use and warn if it ever changes.
+`byspace daemon status` checks only the local daemon; use `byspace --host ssh://user@host ls` to verify a remote connection. `byspace --host ssh://user@host run --cwd /path/on/remote ...` requires a working directory that exists on the remote host.
 
 ## BySpace relay
 

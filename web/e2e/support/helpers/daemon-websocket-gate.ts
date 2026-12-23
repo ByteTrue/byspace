@@ -456,8 +456,8 @@ export async function installDaemonWebSocketGate(page: Page, pattern = daemonWsR
       if (reconnectWithFreshConnection && typeof message === "string") {
         const hello = readConnectionRequest(message);
         if (hello?.type === "hello") {
-          const parsed = JSON.parse(message) as { connectionId?: string };
-          parsed.connectionId = `${parsed.connectionId ?? "playwright"}-fresh-${Date.now()}`;
+          const parsed = JSON.parse(message) as { clientId?: string };
+          parsed.clientId = `${parsed.clientId ?? "playwright"}-fresh-${Date.now()}`;
           reconnectWithFreshConnection = false;
           server.send(JSON.stringify(parsed));
           return;

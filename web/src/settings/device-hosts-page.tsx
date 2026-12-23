@@ -1,3 +1,5 @@
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/ui/alert";
+import { dismissLegacyHostNotice, useLegacyHostNotice } from "@/hosts/legacy-registry-notice";
 import { ChevronRight, Trash2 } from "lucide-react";
 import type { TFunction } from "i18next";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -12,6 +14,8 @@ import {
   SettingsSection,
 } from "@/components/settings";
 import { resolveHostIcon } from "@/hosts/appearance";
+import { normalizeEndpoint } from "@/protocol/daemon-endpoints";
+import { resolveHostRefusal } from "@/hosts/host-refusal";
 import { HostConnectionLine, HostIconGlyph, HostLatencyLabel } from "@/hosts/host-icon";
 import { isVersionMismatch } from "@/lib/version-display";
 import { showAlert } from "@/platform/alert";
@@ -23,15 +27,30 @@ import {
   type HostRuntimeConnectionStatus,
 } from "@/runtime/host-runtime";
 import { HostStatusDot } from "@/widgets/host-status-dot";
+import { classifyConnectionFailure, type ConnectionFailure } from "@/hosts/connection-failure";
+import type { ConnectionProbeState } from "@/runtime/connection-selection";
+import { ConnectionFailureDetails } from "@/hosts/connection-failure-details";
 import { HostAppearanceSection } from "@/settings/host-appearance-section";
-import { ConnectionsSection } from "@/settings/host-page";
+import { ConnectionsSection, HostConnectionError } from "@/settings/host-page";
 import { useSessionStore } from "@/stores/session-store";
 import { ICON_SIZE } from "@/styles/theme";
-import type { HostProfile } from "@/types/host-connection";
+import { orderHostsLocalFirst, type HostProfile } from "@/types/host-connection";
 import { Button } from "@/ui/button";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
 import { resolveAppVersion } from "@/utils/app-version";
 import { confirmDialog } from "@/utils/confirm-dialog";
+
+function isLocalHostConnection(connection: HostProfile["connections"][number]): boolean {
+  if (connection.type === "directSocket" || connection.type === "directPipe") {
+    return true;
+  }
+  if (connection.type !== "directTcp") return false;
+  try {
+    return normalizeEndpoint(connection.endpoint).toLowerCase().startsWith("localhost:");
+  } catch {
+    return false;
+  }
+}
 
 function formatDaemonVersion(version: string | null): string | null {
   const trimmed = version?.trim();
@@ -49,6 +68,60 @@ function summarizeHostStatus(
   }
   if (connectionStatus === "connecting") return t("settings.about.hosts.connecting");
   return formatDaemonVersion(daemonVersion);
+}
+
+function hostRowConnectionType(
+  host: HostProfile,
+  snapshot: ReturnType<typeof useHostRuntimeSnapshot>,
+): HostProfile["connections"][number]["type"] | null {
+  return snapshot?.activeConnection?.type ?? host.connections[0]?.type ?? null;
+}
+
+function classifyHostRowProbeFailure(
+  host: HostProfile,
+  snapshot: ReturnType<typeof useHostRuntimeSnapshot>,
+  activeProbe: ConnectionProbeState | undefined,
+): ConnectionFailure | null {
+  if (activeProbe?.status !== "unavailable") return null;
+  if (activeProbe.failureInfo) return activeProbe.failureInfo;
+  if (!activeProbe.failure) return null;
+  return classifyConnectionFailure(
+    { message: activeProbe.failure },
+    { connectionType: hostRowConnectionType(host, snapshot) },
+  );
+}
+
+function resolveHostRowFailure(
+  host: HostProfile,
+  snapshot: ReturnType<typeof useHostRuntimeSnapshot>,
+): { failure: ConnectionFailure | null; raw: string | null } {
+  const activeConnectionId = snapshot?.activeConnectionId ?? host.preferredConnectionId;
+  const activeProbe = activeConnectionId
+    ? snapshot?.probeByConnectionId.get(activeConnectionId)
+    : undefined;
+  const probeFailure = classifyHostRowProbeFailure(host, snapshot, activeProbe);
+  const snapshotLastError = snapshot?.lastError;
+  let lastFailure = snapshot?.lastFailure ?? probeFailure;
+  if (!lastFailure && snapshotLastError) {
+    lastFailure = classifyConnectionFailure(
+      { message: snapshotLastError },
+      {
+        connectionType: hostRowConnectionType(host, snapshot),
+        helloRejection: snapshot?.helloRejection ?? null,
+      },
+    );
+  }
+  const raw =
+    snapshotLastError ??
+    (activeProbe?.status === "unavailable" ? (activeProbe.failure ?? null) : null);
+  return { failure: lastFailure, raw };
+}
+
+function hostOnlyHasUnsupportedConnections(host: HostProfile): boolean {
+  return (
+    host.connections.length > 0 &&
+    host.connections.every((connection) => connection.type === "remoteSsh")
+  );
 }
 
 function HostRow({
@@ -90,16 +163,61 @@ function HostRow({
   );
 
   const connectionStatus = snapshot?.connectionStatus ?? "connecting";
-  const statusSummary = summarizeHostStatus(connectionStatus, daemonVersion, t);
+  const helloRejection = snapshot?.helloRejection ?? null;
+  const unsupportedOnly = hostOnlyHasUnsupportedConnections(host);
+  let statusSummary = summarizeHostStatus(connectionStatus, daemonVersion, t);
+  if ((connectionStatus === "offline" || connectionStatus === "error") && helloRejection) {
+    statusSummary = resolveHostRefusal({
+      rejection: helloRejection,
+      hostName: host.label,
+      t,
+      canUpdateApp: true,
+      canScanQr: false,
+    }).shortStatus;
+  }
+  if (unsupportedOnly) {
+    statusSummary = t("settings.host.connections.unsupported");
+  }
   const hasMismatch = connectionStatus === "online" && isVersionMismatch(appVersion, daemonVersion);
+  const { failure: lastFailure, raw: failureRaw } = resolveHostRowFailure(host, snapshot);
+  const handleRetry = useCallback(() => {
+    void getHostRuntimeStore().runProbeCycleNow(host.serverId);
+  }, [host.serverId]);
   const latencyTrailing = useMemo(
     () => <HostLatencyLabel serverId={host.serverId} />,
     [host.serverId],
   );
-  const hint = useMemo(
-    () => <HostConnectionLine serverId={host.serverId} trailing={latencyTrailing} />,
-    [host.serverId, latencyTrailing],
-  );
+  const hint = useMemo(() => {
+    let detail: React.ReactNode = null;
+    if (unsupportedOnly) {
+      detail = (
+        <span
+          className="text-xs leading-[normal] text-muted-foreground"
+          data-testid={`client-host-unsupported-${host.serverId}`}
+        >
+          {t("settings.host.connections.remoteSshUnsupported")}
+        </span>
+      );
+    } else if (lastFailure || failureRaw) {
+      detail = (
+        <ConnectionFailureDetails
+          failure={lastFailure}
+          raw={failureRaw}
+          compact
+          inline
+          hideSummary
+          testID={`client-host-failure-${host.serverId}`}
+          onRetry={handleRetry}
+        />
+      );
+    }
+    return (
+      <div className="flex min-w-0 flex-col gap-1">
+        <HostConnectionLine serverId={host.serverId} trailing={latencyTrailing} />
+        {detail}
+      </div>
+    );
+  }, [failureRaw, handleRetry, host.serverId, lastFailure, latencyTrailing, t, unsupportedOnly]);
 
   const handlePress = useCallback(() => {
     onSelect(host.serverId);
@@ -141,15 +259,40 @@ export function HostsSection({
   const { t } = useTranslation();
   const hosts = useHosts();
   const appVersion = useMemo(() => resolveAppVersion() ?? "", []);
-
-  useEffect(() => {
-    getHostRuntimeStore().refreshActiveLatencies(hosts.map((host) => host.serverId));
+  const orderedHosts = useMemo(() => {
+    const localHost = hosts.find((host) => host.connections.some(isLocalHostConnection));
+    return orderHostsLocalFirst(hosts, localHost?.serverId ?? null);
   }, [hosts]);
 
+  useEffect(() => {
+    getHostRuntimeStore().refreshActiveLatencies(orderedHosts.map((host) => host.serverId));
+  }, [orderedHosts]);
+
+  const legacyHostNames = useLegacyHostNotice();
+  const dismissLegacy = useCallback(() => dismissLegacyHostNotice(), []);
+  const legacyNotice =
+    legacyHostNames.length > 0 ? (
+      <Alert data-testid="legacy-hosts-upgrade-notice">
+        <div className="flex flex-col gap-1">
+          <AlertTitle>{t("settings.deviceHosts.legacyUpgradeTitle")}</AlertTitle>
+          <AlertDescription>
+            {t("settings.deviceHosts.legacyUpgradeMessage", {
+              hosts: legacyHostNames.join(", "),
+            })}
+          </AlertDescription>
+        </div>
+        <AlertAction>
+          <Button type="button" variant="ghost" size="xs" onClick={dismissLegacy}>
+            {t("common.actions.dismiss")}
+          </Button>
+        </AlertAction>
+      </Alert>
+    ) : null;
   return (
     <SettingsSection title={t("settings.deviceHosts.sectionTitle")}>
+      {legacyNotice}
       <SettingsCard testID="client-hosts-card">
-        {hosts.map((host) => (
+        {orderedHosts.map((host) => (
           <HostRow
             key={host.serverId}
             host={host}
@@ -252,6 +395,11 @@ export function HostDetailPage({
   const { t } = useTranslation();
   const hosts = useHosts();
   const host = hosts.find((entry) => entry.serverId === serverId) ?? null;
+  const originLabelFor = useCallback(
+    (originServerId: string) =>
+      hosts.find((candidate) => candidate.serverId === originServerId)?.label ?? null,
+    [hosts],
+  );
 
   if (!host) {
     return (
@@ -279,7 +427,8 @@ export function HostDetailPage({
         onBack={onBack}
         backTestID="client-host-detail-back"
       />
-      <ConnectionsSection host={host} />
+      <HostConnectionError serverId={serverId} />
+      <ConnectionsSection host={host} originLabelFor={originLabelFor} />
       <HostAppearanceSection host={host} />
       <RemoveHostSection host={host} onRemoved={onHostRemoved} />
     </div>

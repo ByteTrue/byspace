@@ -569,17 +569,19 @@ BySpace handles (see [custom-providers.md](custom-providers.md#acp-providers)).
 
 ## BySpace tools and the launch environment
 
-BySpace delivers its own tools through the bundled `byspace` skill and the CLI, not through a per-provider
-tool catalog. A provider needs exactly one thing to participate: an agent process whose shell can run
-`byspace`. The daemon supplies that in the launch environment (`internal/server/agentenv.go`):
-`BYSPACE_HOME`, `BYSPACE_HOST`, `BYSPACE_AGENT_ID`, and the daemon's own directory prepended to `PATH`.
-`BYSPACE_AGENT_ID` is what makes a created agent a subagent of its caller; the CLI sends it as
-`callerAgentId`.
+BySpace delivers its own tools through the bundled `byspace` skill and the CLI, and injects a per-launch
+`byspace` HTTP MCP entry for `/_internal/mcp/agents` (with a per-agent capability token) into providers that
+accept MCP servers. A provider needs an agent process whose shell can run `byspace`; the daemon supplies that
+in the launch environment (`internal/server/agentenv.go`): `BYSPACE_HOME`, `BYSPACE_HOST`,
+`BYSPACE_AGENT_ID`, and the daemon's own directory prepended to `PATH`. `BYSPACE_AGENT_ID` is what makes a
+created agent a subagent of its caller; the CLI sends it as `callerAgentId`.
 
 Owned OpenCode v2 helpers carry non-secret caller identity through the native session environment even
-when the process is shared; see [OpenCode](#opencode) for the scope and descendant timing limits. Providers without
-a per-session environment can still run the CLI, but cannot reliably attribute its caller. CLI authority
-remains the host's own `cli-credential`, the same principal the user's shell uses.
+when the process is shared; see [OpenCode](#opencode) for the scope and descendant timing limits. A provider
+whose process environment is not per-agent (a shared server, for example) still gets the CLI, but the agent
+id is whatever the shared process carries - it cannot name its caller. That is a placement limitation, not a
+security one: an agent's CLI authority comes from its own `BYSPACE_AGENT_CREDENTIAL`, scoped to that agent
+rather than promoted to the host owner.
 
 The skill comes from `internal/server/skills/byspace/SKILL.md` and installs into `~/.agents/skills` and
 `~/.claude/skills` when the user selects it; nothing is installed by default. A client that reads neither

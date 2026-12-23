@@ -65,7 +65,7 @@ func (s *Server) handleWorkspaceSetupProject(ctx context.Context, sink frameSink
 		if snap != nil {
 			snapshot = s.setupSnapshotPayload(snap)["snapshot"]
 		}
-		_ = sendSessionMsg(ctx, sink, "workspace_setup_status_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "workspace_setup_status_response", map[string]any{
 			"requestId":   req.RequestID,
 			"workspaceId": req.WorkspaceID,
 			"snapshot":    snapshot,
@@ -83,7 +83,7 @@ func (s *Server) handleWorkspaceSetupProject(ctx context.Context, sink frameSink
 	}
 	if target == nil {
 		errText := "workspace not found"
-		_ = sendSessionMsg(ctx, sink, "workspace.setup.run.response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "workspace.setup.run.response", map[string]any{
 			"requestId":   req.RequestID,
 			"workspaceId": req.WorkspaceID,
 			"started":     false,
@@ -103,7 +103,7 @@ func (s *Server) handleWorkspaceSetupProject(ctx context.Context, sink frameSink
 
 	commands := workspace.ReadSetupCommands(target.Cwd)
 	if len(commands) == 0 {
-		_ = sendSessionMsg(ctx, sink, "workspace.setup.run.response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "workspace.setup.run.response", map[string]any{
 			"requestId":   req.RequestID,
 			"workspaceId": req.WorkspaceID,
 			"started":     false,
@@ -121,7 +121,7 @@ func (s *Server) handleWorkspaceSetupProject(ctx context.Context, sink frameSink
 	if err != nil {
 		setupError = err.Error()
 	}
-	_ = sendSessionMsg(ctx, sink, "workspace.setup.run.response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "workspace.setup.run.response", map[string]any{
 		"requestId":   req.RequestID,
 		"workspaceId": req.WorkspaceID,
 		"started":     err == nil,
@@ -572,6 +572,7 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 			}
 		}
 		s.mu.Unlock()
+		s.closeWorkspaceScriptTunnel(workspaceID, name)
 		s.broadcastScriptStatus(workspaceID)
 	}()
 
@@ -603,6 +604,7 @@ func (s *Server) stopWorkspaceScript(workspaceID, name string) {
 	if sess != nil && wasRunning {
 		sess.Terminate()
 	}
+	s.closeWorkspaceScriptTunnel(workspaceID, name)
 }
 
 // workspaceScriptSnapshot renders one script in the shape WorkspaceScriptPayloadSchema
@@ -610,12 +612,20 @@ func (s *Server) stopWorkspaceScript(workspaceID, name string) {
 // `name`/`status` instead makes the whole response fail client-side validation.
 func (s *Server) workspaceScriptSnapshot(workspaceID, name string) map[string]any {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	entry, ok := s.workspaceScripts[s.scriptKey(workspaceID, name)]
 	if !ok {
+		s.mu.Unlock()
 		return nil
 	}
-	return workspaceScriptPayload(entry)
+	payload := workspaceScriptPayload(entry)
+	runningService := entry.Status == "running" && entry.IsService && entry.Port > 0
+	s.mu.Unlock()
+	if runningService {
+		if tunnel := s.scriptTunnelSnapshot(workspaceID, name); tunnel != nil {
+			payload["tunnel"] = tunnel
+		}
+	}
+	return payload
 }
 
 // workspaceScriptPayload maps an entry onto WorkspaceScriptPayloadSchema.
@@ -684,6 +694,14 @@ func (s *Server) workspaceScriptsPayload(workspaceID, cwd string) []map[string]a
 		scripts = append(scripts, row)
 	}
 	s.mu.Unlock()
+	for _, row := range scripts {
+		name, _ := row["scriptName"].(string)
+		if row["lifecycle"] == "running" && row["port"] != nil {
+			if tunnel := s.scriptTunnelSnapshot(workspaceID, name); tunnel != nil {
+				row["tunnel"] = tunnel
+			}
+		}
+	}
 
 	// Sort by the wire field name: the payload carries `scriptName`, so sorting on `name`
 	// compared nil values and left the list in map order.

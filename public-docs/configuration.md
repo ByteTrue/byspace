@@ -62,9 +62,9 @@ Runtime-safe settings include relay enablement, hostnames, CORS origins, trusted
 
 When `daemon.relay.enabled` is omitted, the relay is disabled. Set it explicitly to `true` to enable remote access.
 
-Listen addresses, authentication, relay endpoints and TLS, worktree allocation, logging, credentials, and local model settings require a restart. Reload applies other valid edits in the same file before reporting those paths.
+Listen addresses, relay endpoints and TLS, worktree allocation, logging, credentials, and local model settings require a restart. The daemon password changes live without a restart. Reload applies other valid edits in the same file before reporting those paths.
 
-Environment variables and daemon start flags remain authoritative. Reload reports a changed file setting under `overrideControlledPaths` when a launch override prevents it from taking effect. This includes startup settings such as listen addresses, passwords, relay endpoints and TLS, and logging configuration. List settings such as hostnames and CORS origins still append across sources, so values from `config.json` continue to apply. Remove the override and restart the daemon if you want the file value to become authoritative.
+Environment variables and daemon start flags remain authoritative. Reload reports a changed file setting under `overrideControlledPaths` when a launch override prevents it from taking effect. This includes startup settings such as listen addresses, relay endpoints and TLS, logging configuration, and `BYSPACE_PASSWORD`. List settings such as hostnames and CORS origins still append across sources, so values from `config.json` continue to apply. Remove the override and restart the daemon if you want the file value to become authoritative.
 
 ## Updates and startup
 
@@ -156,13 +156,15 @@ The easiest way to set a password is with the CLI:
 byspace daemon set-password
 ```
 
-This prompts for a password, writes the bcrypt hash to `config.json`, and tells you to restart the daemon. Authentication is a startup setting, so `byspace reload` will also report it as restart-required.
+This prompts for a password and applies it immediately through the same live RPC the Devices screen uses. Setting or changing the password disconnects other remote sessions while keeping the current session connected; removing it reopens the daemon. The bcrypt hash is persisted to `config.json` without a restart.
 
 Alternatively, set the `BYSPACE_PASSWORD` environment variable (plaintext, hashed automatically at startup):
 
 ```bash
 BYSPACE_PASSWORD=my-secret byspace daemon start
 ```
+
+When `BYSPACE_PASSWORD` is set, the password is managed by the environment and cannot be changed from the app or CLI.
 
 Or write the hash directly in `config.json`:
 
@@ -176,7 +178,7 @@ Or write the hash directly in `config.json`:
 }
 ```
 
-After setting a password, restart the daemon for the change to take effect.
+Editing the stored hash and running `byspace reload` applies it live; sessions authenticated with the previous password are disconnected without a restart.
 
 ### Connecting with a password
 

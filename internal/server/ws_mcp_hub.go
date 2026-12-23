@@ -10,8 +10,8 @@ import (
 )
 
 // The MCP Hub's configuration lives in its own file, $BYSPACE_HOME/mcp-hub.json, not in the
-// daemon config: that one is sent whole to clients and read by host sync, and the Hub's file
-// holds vendor credentials. These RPCs never send a secret's value; see mcphub.Settings.
+// daemon config: that one is sent whole to clients, and the Hub's file holds vendor credentials.
+// These RPCs never send a secret's value; see mcphub.Settings.
 
 // mcpHubErrorCode is the stable failure code a response carries. The settings page words each
 // one; the error's detail (paths, vendor names, causes) goes to the daemon log only.
@@ -64,7 +64,7 @@ func (s *Server) sendMCPHubConfig(ctx context.Context, sink frameSink, responseT
 		s.sendMCPHubError(ctx, sink, responseType, requestID, mcpHubErrorCodeOf(err), err)
 		return
 	}
-	_ = sendSessionMsg(ctx, sink, responseType, map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, responseType, map[string]any{
 		"status":       "ok",
 		"requestId":    requestID,
 		"config":       mcphub.SettingsOf(cfg),
@@ -75,7 +75,7 @@ func (s *Server) sendMCPHubConfig(ctx context.Context, sink frameSink, responseT
 
 func (s *Server) sendMCPHubError(ctx context.Context, sink frameSink, responseType, requestID string, code mcpHubErrorCode, err error) {
 	log.Printf("%s %s: %s: %v", responseType, requestID, code, err)
-	_ = sendSessionMsg(ctx, sink, responseType, map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, responseType, map[string]any{
 		"status":    "error",
 		"requestId": requestID,
 		"error":     code,

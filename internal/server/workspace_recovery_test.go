@@ -47,7 +47,7 @@ func seedArchivedWorktree(t *testing.T, srv *Server) (store.WorkspaceRecord, str
 // the client knows. The Go port answered `recreate_directory`, which the client's
 // getSupportedRecovery does not recognise, so the recovery button never rendered.
 func TestResolveWorkspaceRecoveryReportsRestoreForDeletedWorktree(t *testing.T) {
-	srv := newTunnelTestServer(t, false)
+	srv := newCleanTestServer(t)
 	rec, _ := seedArchivedWorktree(t, srv)
 
 	state, refusal := srv.resolveWorkspaceRecovery(rec.WorkspaceID)
@@ -68,7 +68,7 @@ func TestResolveWorkspaceRecoveryReportsRestoreForDeletedWorktree(t *testing.T) 
 
 // A workspace whose directory is still on disk is unarchived, not recreated.
 func TestResolveWorkspaceRecoveryReportsUnarchiveForPresentDirectory(t *testing.T) {
-	srv := newTunnelTestServer(t, false)
+	srv := newCleanTestServer(t)
 	dir := t.TempDir()
 	branch := "main"
 	if err := srv.store.UpsertWorkspace(store.WorkspaceRecord{
@@ -97,7 +97,7 @@ func TestResolveWorkspaceRecoveryReportsUnarchiveForPresentDirectory(t *testing.
 // A plain checkout whose directory is gone cannot be recreated, and the message says which fact
 // is missing so the user can act on it.
 func TestResolveWorkspaceRecoveryRefusesMissingNonWorktreeDirectory(t *testing.T) {
-	srv := newTunnelTestServer(t, false)
+	srv := newCleanTestServer(t)
 	branch := "main"
 	if err := srv.store.UpsertWorkspace(store.WorkspaceRecord{
 		WorkspaceID: "ws_3", ProjectID: "p_3", Cwd: filepath.Join(t.TempDir(), "gone"),
@@ -125,7 +125,7 @@ func TestResolveWorkspaceRecoveryRefusesMissingNonWorktreeDirectory(t *testing.T
 // Restoring a deleted worktree recreates the checkout at the path the record names and clears the
 // archive flag, so the client's stored cwd keeps working.
 func TestRestoreWorkspaceRecreatesDeletedWorktree(t *testing.T) {
-	srv := newTunnelTestServer(t, false)
+	srv := newCleanTestServer(t)
 	rec, _ := seedArchivedWorktree(t, srv)
 
 	if err := srv.restoreWorkspace(context.Background(), rec.WorkspaceID); err != nil {
@@ -149,7 +149,7 @@ func TestRestoreWorkspaceRecreatesDeletedWorktree(t *testing.T) {
 // A restore whose source repository is gone fails with the message the client shows verbatim,
 // and leaves nothing behind.
 func TestRestoreWorkspaceFailsWhenSourceRepositoryMissing(t *testing.T) {
-	srv := newTunnelTestServer(t, false)
+	srv := newCleanTestServer(t)
 	rec, repoRoot := seedArchivedWorktree(t, srv)
 
 	if err := os.Rename(repoRoot, repoRoot+"-moved"); err != nil {
@@ -170,7 +170,7 @@ func TestRestoreWorkspaceFailsWhenSourceRepositoryMissing(t *testing.T) {
 }
 
 func TestResolveAndRestoreWorkspaceRejectConflictWhenDirectoryOrBranchOccupied(t *testing.T) {
-	srv := newTunnelTestServer(t, false)
+	srv := newCleanTestServer(t)
 	rec, repoRoot := seedArchivedWorktree(t, srv)
 
 	// Another active workspace now occupies the same branch "feature/x" in the same repo.

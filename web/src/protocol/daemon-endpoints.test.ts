@@ -7,7 +7,9 @@ import {
   extractHostPortFromWebSocketUrl,
   normalizeRelayEndpointHostPort,
   parseConnectionUri,
+  parseRelayConnectionUri,
   serializeConnectionUri,
+  serializeRelayConnectionUri,
   serializeConnectionUriForStorage,
 } from "./daemon-endpoints.js";
 
@@ -192,5 +194,46 @@ describe("normalizeRelayEndpointHostPort", () => {
 
   test("rejects an empty endpoint", () => {
     expect(() => normalizeRelayEndpointHostPort("  ", true)).toThrow("Host is required");
+  });
+});
+
+describe("relay connection URI v3 route and security", () => {
+  const routeId = "rt-2nrmx77olntinarpfhkhs7win5pheswrd3tjcup6foc3uqkiz4dq";
+
+  test("round-trips route and protected security through relay://", () => {
+    const uri = `relay://relay.example.com:443/srv_host?key=pk_test&route=${routeId}&ssl=true&security=protected`;
+    const parsed = parseRelayConnectionUri(uri);
+    expect(parsed.offer).toEqual({
+      v: 3,
+      serverId: "srv_host",
+      daemonPublicKeyB64: "pk_test",
+      relay: { endpoint: "relay.example.com:443", useTls: true, routeId },
+      minimumSecurityMode: "protected",
+    });
+    expect(serializeRelayConnectionUri({ offer: parsed.offer })).toBe(uri);
+  });
+
+  test("serializes v3 offers omitting TLS with the port-443 default", () => {
+    const uri = serializeRelayConnectionUri({
+      offer: {
+        v: 3,
+        serverId: "srv_host",
+        daemonPublicKeyB64: "pk_test",
+        relay: { endpoint: "relay.example.com:443", routeId },
+      },
+    });
+    const parsedUrl = new URL(uri);
+    expect(parsedUrl.searchParams.get("ssl")).toBe("true");
+    expect(parseRelayConnectionUri(uri).offer.relay.useTls).toBe(true);
+  });
+
+  test.each([
+    "relay://relay.example.com:443/srv_test?key=k&security=legacy",
+    "relay://relay.example.com:443/srv_test?key=k&security=protected&security=protected",
+    "relay://relay.example.com:443/srv_test?key=k&route=" + routeId + "&route=" + routeId,
+    "relay://relay.example.com:443/srv_test?key=k&route=srv_other",
+    "relay://relay.example.com:443/srv_test?key=k&route=rt-bad",
+  ])("rejects invalid route/security parameters in %s", (badUri) => {
+    expect(() => parseRelayConnectionUri(badUri)).toThrow();
   });
 });

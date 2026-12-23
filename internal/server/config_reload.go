@@ -7,6 +7,8 @@ import (
 	"strings"
 )
 
+const daemonAuthPatchKey = "password"
+
 // Config reload accounting, ported from daemon-config-store.ts.
 //
 // The client needs to tell the user which settings took effect and which need a restart. The
@@ -19,7 +21,6 @@ var reloadablePaths = []string{
 	"daemon.relay.enabled",
 	"daemon.relay.endpoint",
 	"daemon.relay.useTls",
-	"daemon.tunnel.enabled",
 	"daemon.hostnames",
 	"daemon.cors.allowedOrigins",
 	"daemon.trustedProxies",
