@@ -1,4 +1,9 @@
-import type { AgentAttachment } from "./messages.js";
+import type { z } from "zod";
+import type {
+  AgentAttachment,
+  AgentModeSchema,
+  AgentPermissionResponseSchema,
+} from "./messages.js";
 
 export type AgentProvider = string;
 
@@ -61,13 +66,7 @@ export interface McpSseServerConfig {
  */
 export type McpServerConfig = McpStdioServerConfig | McpHttpServerConfig | McpSseServerConfig;
 
-export interface AgentMode {
-  id: string;
-  label: string;
-  description?: string;
-  icon?: string;
-  colorTier?: string;
-}
+export type AgentMode = z.infer<typeof AgentModeSchema>;
 
 export type ProviderStatus = "ready" | "loading" | "error" | "unavailable";
 export type ProviderSnapshotStatus = ProviderStatus;
@@ -148,6 +147,14 @@ export interface AgentCapabilityFlags {
   supportsRewindConversation: boolean;
   supportsRewindFiles: boolean;
   supportsRewindBoth: boolean;
+  canCancel?: boolean;
+  canSelectModel?: boolean;
+  canSelectThinking?: boolean;
+  supportsImages?: boolean;
+  supportsAttachments?: boolean;
+  supportsNativeArchive?: boolean;
+  supportsHistoryImport?: boolean;
+  supportsNativeSubagents?: boolean;
 }
 
 export interface AgentPersistenceHandle {
@@ -156,6 +163,12 @@ export interface AgentPersistenceHandle {
   /** Provider specific handle (Codex thread id, Claude resume token, etc). */
   nativeHandle?: string;
   metadata?: AgentMetadata;
+}
+
+export interface AgentHandoffRecovery {
+  attemptId: string;
+  provider: AgentProvider;
+  sessionId: string;
 }
 
 export type AgentPromptContentBlock =
@@ -452,19 +465,7 @@ export interface AgentPermissionRequest {
   metadata?: AgentMetadata;
 }
 
-export type AgentPermissionResponse =
-  | {
-      behavior: "allow";
-      selectedActionId?: string;
-      updatedInput?: AgentMetadata;
-      updatedPermissions?: AgentPermissionUpdate[];
-    }
-  | {
-      behavior: "deny";
-      selectedActionId?: string;
-      message?: string;
-      interrupt?: boolean;
-    };
+export type AgentPermissionResponse = z.infer<typeof AgentPermissionResponseSchema>;
 
 export interface AgentRunResult {
   sessionId: string;

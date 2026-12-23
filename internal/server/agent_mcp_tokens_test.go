@@ -242,6 +242,7 @@ func testAgentMCPInjectedConfig(t *testing.T, launch providers.LaunchConfig) (st
 }
 
 func TestAgentMCPEndpointLaunchInjectionAndAgentAuthz(t *testing.T) {
+	t.Setenv("BYSPACE_NODE_ENV", "development")
 	home := t.TempDir()
 	srv := newIsolatedTestServer(t, home)
 	var launchesMu sync.Mutex
@@ -539,6 +540,7 @@ func TestAgentMCPEndpointOwnerFallbacksAndPasswordThrottling(t *testing.T) {
 }
 
 func TestAgentMCPLaunchSkipsToolLessAndDisabledInjection(t *testing.T) {
+	t.Setenv("BYSPACE_NODE_ENV", "development")
 	srv := newIsolatedTestServer(t, t.TempDir())
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)

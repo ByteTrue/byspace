@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -31,17 +33,29 @@ func probeCodexSessionWithArgs(ctx context.Context, command string, commandArgs 
 	pipe := owned.Stdin
 	s := &CodexSession{process: owned, readDone: make(chan struct{}), cmd: cmd, stdin: pipe, cwd: cwd, pending: make(map[int64]chan map[string]any), frames: sdk.NewStreamFrames(func() {})}
 	readProviderOutput(owned, s.readLoop, s.readDone)
-	if _, err := s.rpcCall(ctx, "initialize", map[string]any{"clientInfo": map[string]any{"name": "byspace", "version": "0.0.0"}, "capabilities": map[string]any{"experimentalApi": true}}); err != nil {
+	initialized, err := s.rpcCall(ctx, "initialize", map[string]any{"clientInfo": map[string]any{"name": "byspace", "version": "0.0.0"}, "capabilities": map[string]any{"experimentalApi": true}})
+	if err != nil {
 		return nil, errors.Join(err, s.CloseAndWait())
 	}
+	s.supportsUnadvertisedFlex = codexUnadvertisedFlexSupported(initialized)
 	return s, nil
 }
 
-func ListCodexSessions(ctx context.Context, command, cwd string, env []string, limit int) ([]sdk.ImportableSession, error) {
+func ListCodexSessions(ctx context.Context, cfg LaunchConfig, limit int) ([]sdk.ImportableSession, error) {
+	cfg.Env = launchEnvironment(cfg)
+	instance, err := resolveCodexInstance(cfg)
+	if err != nil {
+		return nil, err
+	}
+	spec, command, argv, err := ResolveProviderLaunch(cfg)
+	if err != nil {
+		return nil, err
+	}
+	cwd := cfg.Cwd
 	if limit <= 0 {
 		limit = 50
 	}
-	s, err := probeCodexSession(ctx, command, cwd, env)
+	s, err := probeCodexSessionWithArgs(ctx, command, argv[min(1, len(argv)):], cwd, cfg.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -51,6 +65,9 @@ func ListCodexSessions(ctx context.Context, command, cwd string, env []string, l
 	cursor := ""
 	for len(entries) < limit && len(seen) < 500 {
 		params := map[string]any{"limit": 50, "sortKey": "updated_at"}
+		if instance != nil {
+			params["modelProviders"] = instance.keys()
+		}
 		if cwd != "" {
 			params["cwd"] = cwd
 		}
@@ -69,12 +86,15 @@ func ListCodexSessions(ctx context.Context, command, cwd string, env []string, l
 				continue
 			}
 			seen[id] = true
-			if isCodexSubagentThread(row) {
+			if isCodexSubagentThread(row) || !codexThreadOwned(instance, row) {
 				continue
 			}
 			rowCwd, _ := row["cwd"].(string)
-			if cwd != "" && rowCwd != "" && !sameProviderPath(cwd, rowCwd) {
+			if cwd != "" && (rowCwd == "" || !sameProviderPath(cwd, rowCwd)) {
 				continue
+			}
+			if rowCwd == "" {
+				rowCwd = codexFallbackSessionCwd()
 			}
 			preview, _ := row["preview"].(string)
 			title, _ := row["name"].(string)
@@ -85,7 +105,7 @@ func ListCodexSessions(ctx context.Context, command, cwd string, env []string, l
 			if preview != "" {
 				previewPtr = &preview
 			}
-			entries = append(entries, sdk.ImportableSession{Provider: "codex", ProviderLabel: "Codex", ProviderHandleID: id, Cwd: rowCwd, Title: title, FirstPromptPreview: previewPtr, LastPromptPreview: previewPtr, LastActivityAt: codexSessionTime(row)})
+			entries = append(entries, sdk.ImportableSession{Provider: cfg.Provider, ProviderLabel: spec.Label, ProviderHandleID: id, Cwd: rowCwd, Title: title, FirstPromptPreview: previewPtr, LastPromptPreview: previewPtr, LastActivityAt: codexSessionTime(row)})
 			if len(entries) >= limit {
 				break
 			}
@@ -98,6 +118,16 @@ func ListCodexSessions(ctx context.Context, command, cwd string, env []string, l
 		cursor = next
 	}
 	return entries, nil
+}
+
+// codexFallbackSessionCwd matches the pinned descriptor builder's process-cwd
+// fallback when a host-wide thread row omits cwd. Scoped listings filter out
+// rows without an explicit cwd before reaching this fallback.
+func codexFallbackSessionCwd() string {
+	if cwd, err := os.Getwd(); err == nil && strings.TrimSpace(cwd) != "" {
+		return cwd
+	}
+	return "."
 }
 
 func isCodexSubagentThread(row map[string]any) bool {
@@ -116,12 +146,28 @@ func isCodexSubagentThread(row map[string]any) bool {
 }
 
 func sameProviderPath(a, b string) bool {
-	ac, errA := filepath.Abs(a)
-	bc, errB := filepath.Abs(b)
-	if errA == nil && errB == nil {
-		return strings.EqualFold(filepath.Clean(ac), filepath.Clean(bc))
+	left, err := filepath.Abs(a)
+	if err != nil {
+		left = filepath.Clean(a)
 	}
-	return filepath.Clean(a) == filepath.Clean(b)
+	right, err := filepath.Abs(b)
+	if err != nil {
+		right = filepath.Clean(b)
+	}
+	if left == right {
+		return true
+	}
+	// Filesystem identity handles links and the volume's actual case rules.
+	// Missing historical workspaces still need a lexical comparison.
+	leftInfo, leftErr := os.Stat(left)
+	rightInfo, rightErr := os.Stat(right)
+	if leftErr == nil && rightErr == nil {
+		return os.SameFile(leftInfo, rightInfo)
+	}
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(left, right)
+	}
+	return left == right
 }
 
 func codexSessionTime(row map[string]any) string {
@@ -138,12 +184,16 @@ func codexSessionTime(row map[string]any) string {
 func (s *CodexSession) LoadNativeHistory(ctx context.Context) error {
 	s.mu.Lock()
 	threadID := s.threadID
+	instance, selectedProvider := s.instance, s.modelProvider
 	s.mu.Unlock()
 	if threadID == "" {
 		return fmt.Errorf("codex thread is not initialized")
 	}
 	response, err := s.rpcCall(ctx, "thread/read", map[string]any{"threadId": threadID, "includeTurns": true})
 	if err != nil {
+		return err
+	}
+	if err := instance.verify(response, selectedProvider); err != nil {
 		return err
 	}
 	thread, _ := response["thread"].(map[string]any)

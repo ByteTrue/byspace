@@ -18,7 +18,7 @@ func readChiefFile(t *testing.T, root, name string) string {
 
 func openChiefWorkspace(t *testing.T, home string) {
 	t.Helper()
-	srv, err := New(Options{HomeDir: home, Version: "test"})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: home, Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}

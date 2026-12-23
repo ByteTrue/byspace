@@ -17,7 +17,7 @@ func newChiefDreamFixture(t *testing.T) (*chiefBridge, *chief.TelegramMessage, *
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skipf("git unavailable: %v", err)
 	}
-	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test"})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}

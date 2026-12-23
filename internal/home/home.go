@@ -94,7 +94,11 @@ func WriteAtomic(targetPath string, data []byte, perm os.FileMode) error {
 		_ = os.Remove(tmpName)
 		return err
 	}
-	return os.Rename(tmpName, targetPath)
+	if err := os.Rename(tmpName, targetPath); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
 }
 
 // GetOrCreateServerID loads or creates $BYSPACE_HOME/server-id ("srv_<12 base64url chars>").

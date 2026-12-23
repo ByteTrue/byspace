@@ -82,7 +82,7 @@ func claudeMessageHasToolResult(msg map[string]any) bool {
 func claudeTranscriptUserText(msg map[string]any) string {
 	switch content := msg["content"].(type) {
 	case string:
-		return content
+		return sdk.StripChatHistory(content)
 	case []any:
 		parts := make([]string, 0, len(content))
 		for _, raw := range content {
@@ -93,7 +93,7 @@ func claudeTranscriptUserText(msg map[string]any) string {
 				}
 			}
 		}
-		return strings.Join(parts, "\n")
+		return sdk.StripChatHistory(strings.Join(parts, "\n"))
 	}
 	return ""
 }

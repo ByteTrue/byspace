@@ -30,6 +30,8 @@ func (s *Session) appendCustomMessage(ctx context.Context, msg customMessageRequ
 	}
 	result := s.awaitCommandResult(id)
 	defer s.dropCommandWaiter(id)
+	timer := time.NewTimer(s.extensionTimeoutDuration())
+	defer timer.Stop()
 	_, err = s.proc.Request(ctx, map[string]any{"type": "prompt", "message": "/byspace_notify " + base64.RawURLEncoding.EncodeToString(payload)})
 	if err != nil {
 		return err
@@ -40,6 +42,8 @@ func (s *Session) appendCustomMessage(ctx context.Context, msg customMessageRequ
 			return fmt.Errorf("pi custom message: %s", res.err)
 		}
 		return nil
+	case <-timer.C:
+		return fmt.Errorf("Pi extension result timed out for request %s", id)
 	case <-ctx.Done():
 		return ctx.Err()
 	}

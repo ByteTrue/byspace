@@ -14,7 +14,7 @@ import (
 // worktrees share the repository's refs, and a fetch against every worktree of the same repo is the
 // same network round trip paid N times.
 func TestBackgroundGitFetchTargetsArePerRepository(t *testing.T) {
-	srv, err := New(Options{HomeDir: filepath.Join(t.TempDir(), "home"), Version: "test"})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(t.TempDir(), "home"), Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}

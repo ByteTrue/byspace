@@ -40,7 +40,7 @@ test.describe("Sidebar items in Sidebar settings", () => {
 
     await test.step("the sidebar starts in the default shape", async () => {
       // New workspace and History sit on the Workspaces header; 4 compact icons sit in the top
-      // icon bar and the other 4 sit in the More (⋯) menu.
+      // icon bar and the other 3 sit in the More (⋯) menu.
       await expectHeaderNavOrder(page, HEADER_NAV_KEYS);
       await expectSidebarOrder(page, DEFAULT_ICON_BAR_KEYS);
       await expect(page.getByTestId("sidebar-nav-more")).toBeVisible();
@@ -94,7 +94,6 @@ test.describe("Sidebar items in Sidebar settings", () => {
         "search",
         "add-project",
         "schedules",
-        "tunnels",
         "hosts",
         "import-session",
         "help",
@@ -116,7 +115,6 @@ test.describe("Sidebar items in Sidebar settings", () => {
         { key: "search", visible: true },
         { key: "add-project", visible: true },
         { key: "schedules", visible: true, compact: true },
-        { key: "tunnels", visible: true },
         { key: "hosts", visible: true },
         { key: "import-session", visible: true },
         { key: "help", visible: true },
@@ -144,7 +142,6 @@ test.describe("Sidebar items in Sidebar settings", () => {
       { key: "add-project", visible: false },
       { key: "search", visible: false },
       { key: "schedules", visible: false },
-      { key: "tunnels", visible: false },
       { key: "hosts", visible: false },
       { key: "import-session", visible: false },
       { key: "help", visible: false },
@@ -175,7 +172,6 @@ test.describe("Compact sidebar with every nav item turned off", () => {
       { key: "add-project", visible: false },
       { key: "search", visible: false },
       { key: "schedules", visible: false },
-      { key: "tunnels", visible: false },
       { key: "hosts", visible: false },
       { key: "import-session", visible: false },
       { key: "help", visible: false },

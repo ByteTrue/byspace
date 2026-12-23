@@ -21,7 +21,7 @@ import (
 // showed letter tiles for repositories with a favicon and kept a stale icon after a change.
 func TestProjectIconRevisionsAndEffectiveIcon(t *testing.T) {
 	tmp := t.TempDir()
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "0.20.2-test"})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "0.20.2-test"}))
 	if err != nil {
 		t.Fatal(err)
 	}

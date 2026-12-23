@@ -19,6 +19,7 @@ func TestCLIVersionHelpLsRunAndLogs(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("spawns /bin/sh")
 	}
+	installCLIHealthExecutables(t)
 	var out, errOut bytes.Buffer
 
 	// 1. version
@@ -67,12 +68,12 @@ done
 		t.Fatal(err)
 	}
 	bindAddr := listener.Addr().String()
-	srv, err := server.New(server.Options{
+	srv, err := server.New(isolatedCLIServerOptions(t, server.Options{
 		HomeDir:    homeDir,
 		Version:    "0.20.2-go",
 		PiCommand:  fakePi,
 		ListenAddr: bindAddr,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

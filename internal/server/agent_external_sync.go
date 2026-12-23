@@ -53,12 +53,12 @@ func (s *Server) markPiSessionBaseline(mp *managedPi) {
 	}
 }
 
-func (mp *managedPi) piSessionExternallyModified() bool {
+func (s *Server) piSessionExternallyModified(mp *managedPi) bool {
 	if mp == nil {
 		return false
 	}
 	rec := mp.recordSnapshot()
-	if !recordIsPiBacked(rec) {
+	if !s.recordIsPiBacked(rec) {
 		return false
 	}
 	mp.sessionBaselineMu.Lock()
@@ -261,7 +261,7 @@ func (s *Server) reloadExternallyModifiedPiRuntime(ctx context.Context, agentID 
 	s.mu.Lock()
 	mp := s.agents[agentID]
 	s.mu.Unlock()
-	if mp == nil || mp.session == nil || mp.session.Status() == "running" || !mp.piSessionExternallyModified() {
+	if mp == nil || mp.session == nil || mp.session.Status() == "running" || !s.piSessionExternallyModified(mp) {
 		return
 	}
 	if _, err := s.reloadPiRuntimeFromDisk(ctx, mp); err != nil {

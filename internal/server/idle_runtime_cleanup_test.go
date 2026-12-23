@@ -219,6 +219,18 @@ func newIdleStubPiSession() *idleStubPiSession {
 	return &idleStubPiSession{idleStubSession: &idleStubSession{}}
 }
 
+type idleProviderProbeSession struct {
+	*idleStubSession
+	probeFn func(context.Context) (bool, error)
+}
+
+func (s *idleProviderProbeSession) CanStopRuntime(ctx context.Context) (bool, error) {
+	s.mu.Lock()
+	s.probeCalls++
+	s.mu.Unlock()
+	return s.probeFn(ctx)
+}
+
 func (s *idleStubPiSession) CanStopRuntime(ctx context.Context) (bool, error) {
 	s.mu.Lock()
 	s.probeCalls++
@@ -251,7 +263,7 @@ func (c *idleTestClock) Advance(d time.Duration) {
 // idle period without waiting an hour. The probe timeout never fires unless a test replaces After.
 func newIdleCleanupTestServer(t *testing.T) (*Server, *idleTestClock) {
 	t.Helper()
-	srv := newIsolatedTestServer(t, t.TempDir())
+	srv := newStubFactoryTestServer(t, "pi", "")
 	clock := &idleTestClock{now: time.Now().UTC()}
 	srv.idleCleanup = idlecleanup.New(idlecleanup.Options{
 		Enabled:  srv.idleRuntimeCleanupEnabled,
@@ -438,7 +450,7 @@ func idleTestAssertRegistered(t *testing.T, srv *Server, agentID string, registe
 		if registered {
 			t.Fatalf("runtime %s was collected", agentID)
 		}
-		t.Fatalf("runtime %s is not registered any more", agentID)
+		t.Fatalf("runtime %s is still registered", agentID)
 	}
 }
 
@@ -547,12 +559,13 @@ func TestIdleSweepKeepsARuntimeWhenTheCloseFails(t *testing.T) {
 	}
 }
 
-// Only Pi-backed agents report a safety probe, and an agent on any other provider is never collected.
+// Only built-in providers with native safety probes can be collected, even if another session type
+// happens to expose the same method.
 func TestIdleSweepNeverCollectsARuntimeOnAnotherProvider(t *testing.T) {
 	f := newIdleFixture(t)
-	rec := idleTestAgentRecord(f.ws, "agent_codex", "codex", f.clock.Now().Add(-2*time.Hour))
+	rec := idleTestAgentRecord(f.ws, "agent_acp", "acp", f.clock.Now().Add(-2*time.Hour))
 	path := idleTestWriteSessionFile(t, f.cwd)
-	rec.Persistence = &store.AgentPersistenceHandle{Provider: "codex", SessionID: path, NativeHandle: path}
+	rec.Persistence = &store.AgentPersistenceHandle{Provider: "acp", SessionID: path, NativeHandle: path}
 	sess := newIdleStubPiSession()
 	mp := idleTestRegister(t, f.srv, rec, sess)
 
@@ -1296,5 +1309,47 @@ func TestIdleCollectionDoesNotResurrectAnArchivedRecord(t *testing.T) {
 	}
 	if after.ArchivedAt == nil {
 		t.Fatal("the sweep resurrected an archived agent by writing its own closed record")
+	}
+}
+
+func TestIdleSweepUsesNonPiProviderSafeStopProbe(t *testing.T) {
+	srv, clock := newIdleCleanupTestServer(t)
+	ws := idleTestWorkspace(t, srv, t.TempDir())
+	rec := idleTestAgentRecord(ws, "agent_claude", "claude", clock.Now().Add(-2*time.Hour))
+	rec.Persistence = &store.AgentPersistenceHandle{Provider: "claude", SessionID: "native-session", NativeHandle: "native-session"}
+	sess := &idleProviderProbeSession{idleStubSession: &idleStubSession{}, probeFn: func(context.Context) (bool, error) { return true, nil }}
+	idleTestRegister(t, srv, rec, sess)
+
+	srv.idleCleanup.Sweep()
+
+	idleTestAssertRegistered(t, srv, rec.ID, false)
+	if got := sess.probeCount(); got != 1 {
+		t.Fatalf("provider safe-stop probes = %d, want 1", got)
+	}
+}
+
+func TestIdleSweepObsoleteProviderProbeCannotCollectReplacement(t *testing.T) {
+	srv, clock := newIdleCleanupTestServer(t)
+	ws := idleTestWorkspace(t, srv, t.TempDir())
+	rec := idleTestAgentRecord(ws, "agent_replaced", "codex", clock.Now().Add(-2*time.Hour))
+	rec.Persistence = &store.AgentPersistenceHandle{Provider: "codex", SessionID: "native-session", NativeHandle: "native-session"}
+	started, release := make(chan struct{}), make(chan struct{})
+	old := &idleProviderProbeSession{idleStubSession: &idleStubSession{}, probeFn: func(context.Context) (bool, error) {
+		close(started)
+		<-release
+		return true, nil
+	}}
+	idleTestRegister(t, srv, rec, old)
+	done := make(chan struct{})
+	go func() { srv.idleCleanup.Sweep(); close(done) }()
+	<-started
+	replacement := &idleProviderProbeSession{idleStubSession: &idleStubSession{}, probeFn: func(context.Context) (bool, error) { return true, nil }}
+	idleTestRegister(t, srv, rec, replacement)
+	close(release)
+	<-done
+
+	idleTestAssertRegistered(t, srv, rec.ID, true)
+	if got := replacement.closeCount(); got != 0 {
+		t.Fatalf("replacement close calls = %d, want 0", got)
 	}
 }

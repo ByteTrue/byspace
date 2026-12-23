@@ -141,7 +141,10 @@ func (r *mcpServerRuntime) mcpListModels(ctx context.Context, input map[string]a
 	if status != "ready" || len(rawModels) == 0 {
 		// An enabled provider whose CLI is not installed still advertises its static or
 		// configured catalog, mirroring list_provider_models_request.
-		spec, _ := providers.ProviderSpecForLaunch(providerID, r.s.providerConfigFor(providerID))
+		spec, _, specErr := providers.ProviderSpecForLaunch(providerID, r.s.providerConfigFor(providerID))
+		if specErr != nil {
+			return nil, specErr
+		}
 		rawModels = mcpJSONSlice(spec.Models)
 		if len(rawModels) == 0 && status != "ready" {
 			if message, _ := entry["error"].(string); strings.TrimSpace(message) != "" {

@@ -65,7 +65,7 @@ export interface UseAgentFormStateResult {
   allProviderEntries?: ProviderSnapshotEntry[];
   modeOptions: AgentMode[];
   availableModels: AgentModelDefinition[];
-  allProviderModels: Map<string, AgentModelDefinition[]>;
+  allProviderModels: Map<string, AgentModelDefinition[] | null>;
   modelSelectorProviders: ProviderSelectorProvider[];
   isAllModelsLoading: boolean;
   isProviderModelsRefreshing: boolean;
@@ -98,10 +98,16 @@ function resolveSelectedProviderModes(input: {
 
 function buildAllProviderModels(
   snapshotEntries: ProviderSnapshotEntry[] | undefined,
-): Map<string, AgentModelDefinition[]> {
-  const map = new Map<string, AgentModelDefinition[]>();
+): Map<string, AgentModelDefinition[] | null> {
+  const map = new Map<string, AgentModelDefinition[] | null>();
   for (const entry of snapshotEntries ?? []) {
-    map.set(entry.provider, filterSelectableModels(entry.models ?? []) ?? []);
+    // Missing models mean the provider's inventory is still unknown; an explicit
+    // empty list is a modeless provider. Profile application must preserve the
+    // profile's model in the first case and not substitute placeholder metadata.
+    map.set(
+      entry.provider,
+      entry.models === undefined ? null : filterSelectableModels(entry.models),
+    );
   }
   return map;
 }
@@ -323,6 +329,7 @@ export function useAgentFormState(options: UseAgentFormStateOptions): UseAgentFo
       const providerDef = selectableProviderDefinitionMap.get(provider);
       const providerModels = allProviderModels.get(provider) ?? null;
       const providerPrefs = preferenceOverlayRef.current.current().providerPreferences?.[provider];
+      const selectedEntry = snapshotEntries?.find((entry) => entry.provider === provider) ?? null;
       const action = {
         type: "APPLY_PROFILE_FROM_USER" as const,
         provider,
@@ -332,6 +339,8 @@ export function useAgentFormState(options: UseAgentFormStateOptions): UseAgentFo
         systemPrompt: profile.systemPrompt,
         providerDef,
         providerModels,
+        availableModeIds:
+          selectedEntry?.modes === undefined ? null : selectedEntry.modes.map((mode) => mode.id),
         providerPrefs,
       };
       const nextState = resolveAgentForm({ form: formState, userModified, resolution }, action);
@@ -362,6 +371,7 @@ export function useAgentFormState(options: UseAgentFormStateOptions): UseAgentFo
       providerDefinitionMap,
       resolution,
       selectableProviderDefinitionMap,
+      snapshotEntries,
       updateCurrentPreferences,
       userModified,
     ],

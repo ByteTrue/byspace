@@ -168,7 +168,7 @@ It runs `npm run build:daemon-web-ui`, which builds `web/` and copies `web/dist`
 
 `npm run build --workspace=@bytetrue/web` alone does not change what the daemon origin serves: the running binary answers from the UI embedded when it was compiled. Rebuilding `web/dist` and pressing reload shows the old page, which reads as a frontend change that "did nothing". Run `make build-web` (or `npm run build:daemon-web-ui`), then rebuild and restart the binary.
 
-`npm run audit` drives the dev daemon origin with `scripts/browser-conformance.mjs`. A dev daemon started from a binary without the embedded UI answers every page with 404, and the audit's browser step fails there.
+`npm run audit` runs browser conformance on a disposable same-origin E2E worker, not your dev daemon. Build the embedded UI before the executable; see [Disposable browser conformance](ad-hoc-daemon-testing.md#disposable-browser-conformance) for the isolated command, cleanup checks, and explicit operator-host option.
 
 Measured size of the daemon web UI at v0.23.6 (`web/`), counting every file in the build; `gzip` and `brotli` count only the precompressed copies, so `raw` excludes them:
 

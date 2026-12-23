@@ -124,6 +124,36 @@ func TestCodexNativeStartRejected(t *testing.T) {
 	}
 }
 
+func TestCodexAbortWaitDoesNotCaptureNextTurn(t *testing.T) {
+	c := newCodexTurnScript(t)
+	startA := c.start("A")
+	done := make(chan error, 1)
+	go func() { done <- c.Abort(c.ctx) }()
+	select {
+	case req := <-c.wire:
+		t.Fatalf("interrupt sent before A identity: %v", req)
+	case err := <-done:
+		t.Fatalf("abort returned before A settled: %v", err)
+	case <-time.After(10 * time.Millisecond):
+	}
+	startA(map[string]any{})
+	c.notifyTurn("turn/completed", "", "completed")
+	startB := c.start("B")
+	startB(map[string]any{"turnId": "native-B"})
+	if err := <-done; err != nil {
+		t.Fatalf("abort A: %v", err)
+	}
+	if id, _ := c.ActiveTurn(); id != "turn_2" {
+		t.Fatalf("abort changed next turn: active=%q", id)
+	}
+	select {
+	case req := <-c.wire:
+		t.Fatalf("abort A interrupted another turn: %v", req)
+	default:
+	}
+	c.steer("native-B")
+}
+
 func TestCodexNativeStart(t *testing.T) {
 	t.Run("response before notification", func(t *testing.T) {
 		c := newCodexTurnScript(t)
@@ -149,18 +179,51 @@ func TestCodexNativeStart(t *testing.T) {
 					done <- c.Abort(c.ctx)
 				}
 			}()
+			if op == "steer" {
+				select {
+				case req := <-c.wire:
+					t.Fatalf("sent RPC without turn identity: %v", req)
+				case err := <-done:
+					if err == nil || err == context.DeadlineExceeded {
+						t.Fatalf("want explicit rejection, got %v", err)
+					}
+				case <-c.ctx.Done():
+					t.Fatal(c.ctx.Err())
+				}
+				reply(map[string]any{"turnId": "native-A"})
+				c.steer("native-A")
+				return
+			}
+			c.pendingPermissions["approval-1"] = map[string]any{"kind": "command"}
 			select {
 			case req := <-c.wire:
-				t.Fatalf("sent RPC without turn identity: %v", req)
+				t.Fatalf("interrupt sent without turn identity: %v", req)
 			case err := <-done:
-				if err == nil || err == context.DeadlineExceeded {
-					t.Fatalf("want explicit rejection, got %v", err)
+				t.Fatalf("interrupt returned before turn identity: %v", err)
+			case <-time.After(10 * time.Millisecond):
+			}
+			c.notifyTurn("turn/started", "native-A", "inProgress")
+			select {
+			case req := <-c.wire:
+				if req["method"] != "turn/interrupt" || req["params"].(map[string]any)["turnId"] != "native-A" {
+					t.Fatalf("interrupt request = %+v", req)
+				}
+				if err := c.replies.Encode(map[string]any{"id": req["id"], "result": map[string]any{}}); err != nil {
+					t.Fatal(err)
 				}
 			case <-c.ctx.Done():
 				t.Fatal(c.ctx.Err())
 			}
+			if err := <-done; err != nil {
+				t.Fatalf("interrupt failed after turn identification: %v", err)
+			}
+			if len(c.PendingPermissions()) != 0 {
+				t.Fatal("interrupt did not clear pending permission")
+			}
+			if len(c.events) == 0 || c.events[len(c.events)-1]["type"] != "byspace_turn_canceled" {
+				t.Fatalf("missing canceled-turn event: %+v", c.events)
+			}
 			reply(map[string]any{"turnId": "native-A"})
-			c.steer("native-A")
 		})
 	}
 }

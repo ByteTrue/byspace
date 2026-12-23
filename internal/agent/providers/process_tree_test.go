@@ -76,7 +76,7 @@ func runShutdownTreeHelper() int {
 		if err := encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": request["id"], "result": result}); err != nil {
 			return 2
 		}
-		if request["method"] == "session/list" || request["method"] == "model/list" {
+		if request["method"] == "session/list" || (request["method"] == "model/list" && os.Getenv("BYSPACE_FINAL_RESPONSE") == "1") {
 			return 0
 		}
 		if request["method"] == "initialize" && os.Getenv("BYSPACE_REVERSE_TREE") == "1" {

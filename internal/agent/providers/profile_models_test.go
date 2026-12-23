@@ -1,6 +1,8 @@
 package providers
 
 import (
+	"os"
+	"slices"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -108,6 +110,39 @@ func TestResolveProviderSpecWithConfigInheritsExtends(t *testing.T) {
 	}
 }
 
+func TestConfiguredOMPAndMuseKeepTheirNativeProtocols(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		id       string
+		protocol string
+		command  []string
+		defaults []string
+	}{
+		{name: "omp", id: "omp", protocol: "omp-rpc", command: []string{"omp"}, defaults: []string{"--mode", "rpc-ui"}},
+		{name: "omp explicit rpc-ui", id: "omp", protocol: "omp-rpc", command: []string{"omp", "--mode", "rpc-ui"}, defaults: []string{"--mode", "rpc-ui"}},
+		{name: "omp explicit legacy suffix", id: "omp", protocol: "omp-rpc", command: []string{"omp", "--mode", "rpc"}, defaults: []string{"--mode", "rpc-ui"}},
+		{name: "omp explicit legacy equals", id: "omp", protocol: "omp-rpc", command: []string{"omp", "--mode=rpc"}, defaults: []string{"--mode", "rpc-ui"}},
+		{name: "muse", id: "muse", protocol: "msp", command: []string{"muse"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := map[string]any{"extends": tc.id, "label": tc.id, "command": tc.command}
+			spec, argv, err := ProviderSpecForLaunch(tc.id, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if spec.Protocol != tc.protocol || spec.Binary != tc.id {
+				t.Fatalf("spec=%+v", spec)
+			}
+			if !slices.Equal(argv, tc.command) {
+				t.Fatalf("argv=%v, want exact configured command %v", argv, tc.command)
+			}
+			if !slices.Equal(spec.DefaultArgs, tc.defaults) {
+				t.Fatalf("default args=%v, want %v", spec.DefaultArgs, tc.defaults)
+			}
+		})
+	}
+}
+
 func TestResolveProviderSpecWithConfigACPKeepsGenericTransport(t *testing.T) {
 	cfg := map[string]any{"extends": "acp", "command": []any{"my-agent", "--acp"}}
 
@@ -148,10 +183,52 @@ func TestResolveProviderSpecWithConfigACPUsesCommandTail(t *testing.T) {
 	}
 }
 
+func TestBuildSnapshotEntriesPreservesCustomDiscoveryError(t *testing.T) {
+	exe, _ := os.Executable()
+	entries := BuildSnapshotEntries(func(id string) ProviderCatalog {
+		if id == "broken" {
+			return ProviderCatalog{Error: "initialize failed"}
+		}
+		return ProviderCatalog{}
+	}, "", isolatedCatalogConfig(t, map[string]any{"broken": map[string]any{"extends": "acp", "command": []any{exe}, "enabled": true}}))
+	for _, entry := range entries {
+		if entry["provider"] == "broken" {
+			if entry["status"] != "error" || entry["error"] != "initialize failed" {
+				t.Fatalf("entry=%#v", entry)
+			}
+			return
+		}
+	}
+	t.Fatal("broken provider entry missing")
+}
+func TestBuildSnapshotEntriesDiscoversConfiguredOMPModels(t *testing.T) {
+	exe, _ := os.Executable()
+	constProviderConfig := map[string]any{"providers": map[string]any{"byomp": map[string]any{"extends": "omp", "command": []any{exe}, "enabled": true}}}
+	entries := BuildSnapshotEntries(func(id string) ProviderCatalog {
+		if id == "byomp" {
+			return ProviderCatalog{Models: []sdk.CatalogModel{{ID: "openai/gpt-5", Label: "GPT-5", Provider: "byomp", IsSelectable: true}}, ModelsProvided: true}
+		}
+		return ProviderCatalog{}
+	}, "", isolatedCatalogConfig(t, constProviderConfig["providers"].(map[string]any)))
+	for _, entry := range entries {
+		if entry["provider"] == "byomp" {
+			models, _ := entry["models"].([]sdk.CatalogModel)
+			if len(models) != 1 || models[0].ID != "openai/gpt-5" {
+				t.Fatalf("entry=%#v", entry)
+			}
+			return
+		}
+	}
+	t.Fatal("configured OMP entry missing")
+}
+
 func TestProviderSpecForLaunchKeepsCommandTail(t *testing.T) {
 	cfg := map[string]any{"extends": "pi", "command": []any{"node", "/tmp/fake-pi.mjs"}}
 
-	_, argv := ProviderSpecForLaunch("diagnostic", cfg)
+	_, argv, commandErr := ProviderSpecForLaunch("diagnostic", cfg)
+	if commandErr != nil {
+		t.Fatal(commandErr)
+	}
 
 	// Only the interpreter was kept before, so the provider started `node` with pi's flags and exited.
 	if len(argv) != 2 || argv[1] != "/tmp/fake-pi.mjs" {
@@ -160,13 +237,16 @@ func TestProviderSpecForLaunchKeepsCommandTail(t *testing.T) {
 }
 
 func TestResolveProviderLaunchUsesAliasProtocolAndConfiguredCommand(t *testing.T) {
-	spec, command, argv := resolveProviderLaunch(LaunchConfig{
+	spec, command, argv, commandErr := resolveProviderLaunch(LaunchConfig{
 		Provider: "codex-alias",
 		ProviderConfig: map[string]any{
 			"extends": "codex",
 			"command": []any{"node", "/tmp/fake-codex.mjs"},
 		},
 	})
+	if commandErr != nil {
+		t.Fatal(commandErr)
+	}
 	if spec.Protocol != "codex-rpc" || len(argv) != 2 || argv[0] != "node" || argv[1] != "/tmp/fake-codex.mjs" {
 		t.Fatalf("protocol=%q command=%q argv=%v", spec.Protocol, command, argv)
 	}
@@ -184,4 +264,27 @@ func TestIsConfiguredProvider(t *testing.T) {
 	if IsConfiguredProvider(nil, "diagnostic") {
 		t.Fatal("nil config reported a provider")
 	}
+}
+
+func TestBuildSnapshotEntriesDiscoversPiDerivedProviderByItsOwnID(t *testing.T) {
+	exe, _ := os.Executable()
+	derived := map[string]any{"extends": "pi", "command": []any{exe, "--profile", "work"}}
+	called := ""
+	entries := BuildSnapshotEntries(func(id string) ProviderCatalog {
+		called = id
+		return ProviderCatalog{Models: []sdk.CatalogModel{{ID: "custom/model", Label: "Custom", Provider: id}}, ModelsProvided: true}
+	}, "", isolatedCatalogConfig(t, map[string]any{"work-pi": derived}))
+	if called != "work-pi" {
+		t.Fatalf("discovery requested %q, want configured derived Provider work-pi", called)
+	}
+	for _, entry := range entries {
+		if entry["provider"] == "work-pi" {
+			models, _ := entry["models"].([]sdk.CatalogModel)
+			if len(models) != 1 || models[0].ID != "custom/model" {
+				t.Fatalf("derived entry=%#v", entry)
+			}
+			return
+		}
+	}
+	t.Fatal("derived Provider entry missing")
 }

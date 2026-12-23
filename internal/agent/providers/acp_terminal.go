@@ -161,7 +161,11 @@ func (s *ACPSession) acpCreateTerminal(rpcID any, params map[string]any) {
 	go drain(stdout)
 	go drain(stderr)
 
+	// Release may remove the visible terminal before its process and output drains finish.
+	// Keep ownership until Wait completes, independently of the terminal inventory.
+	terminalFinished := s.idleActivity.begin()
 	go func() {
+		defer terminalFinished()
 		waitErr := owned.Wait()
 		wg.Wait()
 		if waitErr != nil {

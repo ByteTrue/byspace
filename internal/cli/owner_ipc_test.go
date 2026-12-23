@@ -18,7 +18,7 @@ func TestCLIReachesPasswordProtectedDaemonOverOwnerIPC(t *testing.T) {
 	t.Setenv("BYSPACE_LISTEN", "")
 	homeDir := t.TempDir()
 	t.Setenv("BYSPACE_HOME", homeDir)
-	srv, err := server.New(server.Options{HomeDir: homeDir, Version: "test"})
+	srv, err := server.New(isolatedCLIServerOptions(t, server.Options{HomeDir: homeDir, Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}

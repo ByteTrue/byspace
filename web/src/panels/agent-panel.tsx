@@ -29,6 +29,7 @@ import { shallow, useShallow } from "zustand/shallow";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import { AgentStreamView, type AgentStreamViewHandle } from "@/agent-stream/view";
 import { ArchivedAgentCallout } from "@/panels/archived-agent-callout";
+import { AgentHandoffRecoveryCallout } from "@/panels/agent-handoff-recovery-callout";
 import { FileDropZone } from "@/components/file-drop/file-drop-zone";
 import { useRetainedPanelActive } from "@/widgets/retained-panel";
 import { Composer } from "@/composer";
@@ -122,6 +123,7 @@ interface ChatAgentStateShape {
   runtimeInfo?: Agent["runtimeInfo"];
   features?: Agent["features"];
   lastError?: Agent["lastError"] | null;
+  handoffRecovery?: Agent["handoffRecovery"] | null;
 }
 
 const RECONNECT_TOAST_DELAY_MS = 1_000;
@@ -186,6 +188,7 @@ function selectChatAgentState(
     runtimeInfo: agent.runtimeInfo,
     features: agent.features,
     lastError: agent.lastError ?? null,
+    handoffRecovery: agent.handoffRecovery ?? null,
     archivedAt: agent.archivedAt ?? null,
     requiresAttention: agent.requiresAttention ?? false,
     attentionReason: agent.attentionReason ?? null,
@@ -213,6 +216,7 @@ function buildChatAgentFromState(
     runtimeInfo: state.runtimeInfo,
     features: state.features,
     lastError: state.lastError ?? null,
+    handoffRecovery: state.handoffRecovery ?? null,
     projectPlacement,
   };
 }
@@ -758,6 +762,7 @@ function AgentPanelBody({
           runtimeInfo: agentState.runtimeInfo,
           features: agentState.features,
           lastError: agentState.lastError ?? null,
+          handoffRecovery: agentState.handoffRecovery ?? null,
           projectPlacement,
         }
       : null;
@@ -1438,6 +1443,14 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
         <DockedChatSurface disabled={isArchivingCurrentAgent}>
           {isChiefAgent ? <ChiefMissionPanel serverId={serverId} chiefAgentId={agentId} /> : null}
           {contentContainer}
+
+          {effectiveAgent.handoffRecovery ? (
+            <AgentHandoffRecoveryCallout
+              serverId={serverId}
+              agentId={agentId}
+              recovery={effectiveAgent.handoffRecovery}
+            />
+          ) : null}
 
           {showHistorySyncError ? (
             <div className="mx-auto w-full max-w-[820px] px-4 pt-2">

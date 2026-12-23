@@ -4,7 +4,38 @@ Reproduce daemon behaviour in an isolated test server without touching the main 
 
 **Do not spawn a real daemon to reproduce something.** `byspace daemon start --home <tmp>` is not actually isolated: without `--addr` it resolves the packaged listen address `127.0.0.1:6777`, so it either refuses against the daemon that already owns that port or takes the production port for a throwaway home. A second instance only reports the daemon that owns a home — nothing heals or takes one over — so the app then shows empty data under a new server id until you stop the interloper yourself. Nothing is deleted, but it looks like data loss. Use an in-process Go test server, or a Vitest run, instead.
 
-The ban is on that ad-hoc spawn, not on running a daemon. When the thing under test only exists in a real daemon — a provider binary answering, a model call failing, the browser conformance audit — run the dev daemon: `npm run dev:daemon` binds `127.0.0.1:6778` with `BYSPACE_HOME` at `.dev/byspace-home`, so it cannot collide with 6777. Drive it with `npm run cli -- run/logs/ls/inspect` and stop it when done. See [docs/development.md](development.md#running-the-dev-server).
+The ban is on that ad-hoc spawn, not on the approved E2E worker below. When deliberately exercising a real provider or model call against the development home, use `npm run dev:daemon`; see [docs/development.md](development.md#running-the-dev-server). Ordinary browser conformance does not use that home or an existing daemon.
+
+## Disposable browser conformance
+
+Build the same-origin UI and executable in sequence, then run the audit:
+
+```bash
+npm run build:daemon-web-ui
+npm run build:daemon
+npm run audit:browser
+```
+
+For a memory-constrained checkout, prefix the builds with `GOMAXPROCS=2 GOFLAGS='-p=1'`. The audit owns one temporary E2E worker and one headless Chromium browser. No Vite server, personal configuration, copied credentials, or existing daemon is needed. The worker uses an OS-assigned loopback port excluding production/development ports and serves the embedded UI itself. Missing embedded assets fail the run instead of falling back to another host.
+
+`scripts/browser-conformance-host.mjs` uses the approved `startIsolatedHostDaemon` helper, not `daemon start`. Native providers are disabled with missing-executable overrides; Pi's command is a controlled local RPC peer, leaving its enabled setting unset to verify the daemon's actual default. Chief remains present, but its schedulers and Telegram integration are off. Relay, tunnel, MCP injection, login registration, provider release checks (`daemon.providerUpdateChecks: false`), and automatic daemon updates are disabled before startup. User/config directories and GitHub configuration are empty temporary directories; inherited integration settings and GitHub tokens are cleared. The runner does not load `.env.test` or run the general E2E suite's GitHub setup.
+
+Provider assertions inspect Provider rows and daemon definitions, never page-wide account/quota labels. The real model picker must select the resolved catalog entry and show its exact declared thinking levels. Chief placement, workspace archive/removal transitions, and protocol-console validation remain hard failures. The runner closes Chromium and the worker even when an assertion throws; cleanup verifies recorded worker/provider PIDs and the listening port are gone, then removes the temporary home. Catchable interruption also closes the worker; no process can clean itself up after a forced OS kill.
+
+Run the assertion regressions and the real-worker failure-cleanup regression separately:
+
+```bash
+node --test scripts/browser-conformance-checks.test.mjs
+node --test --test-concurrency=1 scripts/browser-conformance.lifecycle.spec.mjs
+```
+
+The lifecycle regression requires the same built executable/UI. Neither command contacts an existing host. The explicit operator path remains available when you intentionally want to inspect a particular host:
+
+```bash
+npm run audit:browser -- --base http://127.0.0.1:6778
+```
+
+That path operates on the supplied host, including temporary workspace transitions; it is not isolated and must not be used as the ordinary verification command. For a separate app origin, set `BYSPACE_CONFORMANCE_DAEMON_BASE` explicitly. It is ignored by the disposable path.
 
 The in-process server is for test code only. A product daemon is the executable itself — `byspace`, or `byspace daemon start` to make sure one is running — never a `Server` constructed directly.
 

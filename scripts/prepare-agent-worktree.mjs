@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, symlinkSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 
 // Agent worktrees only check out tracked files, so npm tools and hooks cannot run there until
 // dependencies exist. Linking the source checkout's installed node_modules takes milliseconds
@@ -51,10 +51,14 @@ for (const relativePath of candidates) {
 if (linked.length === 0) {
   console.log("Worktree dependency links: already present");
 } else {
-  console.log(`Worktree dependency links: ${linked.join(", ")}`);
+  console.log(
+    `Worktree dependency links: ${linked.map((item) => item.split(sep).join("/")).join(", ")}`,
+  );
 }
 if (skipped.length > 0) {
-  console.log(`Existing paths left untouched: ${skipped.join(", ")}`);
+  console.log(
+    `Existing paths left untouched: ${skipped.map((item) => item.split(sep).join("/")).join(", ")}`,
+  );
 }
 
 function resolveSourceRoot(target) {

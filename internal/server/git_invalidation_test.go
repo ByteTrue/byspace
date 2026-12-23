@@ -72,7 +72,7 @@ func TestGitObservationRoutesOwnerChangesToTheOwner(t *testing.T) {
 // the opposite: the checkout's branch is the fact the sidebar leads with. One must schedule no
 // work, the other a refresh that writes the new branch to the record.
 func TestGitObservationRefreshesOnBranchRefChange(t *testing.T) {
-	srv, err := New(Options{HomeDir: filepath.Join(t.TempDir(), "home"), Version: "test"})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(t.TempDir(), "home"), Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}

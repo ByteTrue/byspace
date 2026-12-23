@@ -456,7 +456,7 @@ func (r *mcpServerRuntime) mcpGetAgentActivity(input map[string]any) (map[string
 	var rows []sdk.TimelineEntry
 	currentRecord := *rec
 	if rec.ArchivedAt != nil {
-		if diskRows, ok := historyOnDisk(*rec); ok {
+		if diskRows, ok := r.s.historyOnDisk(*rec); ok {
 			rows = visibleTimelineEntries(diskRows)
 		}
 	} else {
@@ -975,7 +975,7 @@ func (r *mcpServerRuntime) mcpRespondToPermission(ctx context.Context, permissio
 	}
 	timeoutCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if _, err := r.invokeRPCWithOptions(timeoutCtx, permissions, "agent_permission_response", message, nil, mcpRPCOptions{
+	if _, err := r.invokeRPCWithOptions(timeoutCtx, permissions, "agent.permission.respond.request", message, nil, mcpRPCOptions{
 		noResponse:        true,
 		preserveRequestID: true,
 	}); err != nil {

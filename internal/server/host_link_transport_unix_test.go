@@ -95,7 +95,7 @@ func TestHostLinkPipeDialsUnixSocket(t *testing.T) {
 	if err != nil {
 		t.Skipf("unix sockets unavailable: %v", err)
 	}
-	dest, err := New(Options{HomeDir: t.TempDir(), Version: "test"})
+	dest, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}

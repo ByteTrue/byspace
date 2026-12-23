@@ -15,6 +15,13 @@ const (
 // package environment isolated the way CI is; shared test helpers opt in with
 // an explicit fixture identity when they need to create commits.
 func TestMain(m *testing.M) {
+	if os.Getenv("BYSPACE_TUNNEL_CLI_HELPER") != "" {
+		os.Exit(runFakeTunnelCLI())
+	}
+	if os.Getenv("BYSPACE_HOST_CLAUDE_QUOTA") == "1" {
+		runHostClaudeQuotaPeer()
+		return
+	}
 	if os.Getenv("BYSPACE_TEST_FAKE_SSH") == "1" {
 		os.Exit(runFakeSSHHelper())
 	}

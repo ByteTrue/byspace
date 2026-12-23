@@ -5,6 +5,25 @@ import "testing"
 // A launched subagent is tracked by the id the tool result carries; the completion that arrives
 // later only knows the child session. Without joining on sessionId the descriptor stayed "running"
 // forever, which is what a finished subagent looked like in the app.
+func TestSubagentReplayDoesNotReopenTerminalRun(t *testing.T) {
+	terminal := SubagentDescriptor{ID: "task", Provider: "pi", Status: "completed", SessionID: "child", UpdatedAt: "2026-11-09T10:00:02Z"}
+	s := &Session{
+		subagents:            map[string]SubagentDescriptor{"task": terminal},
+		subagentRunIDs:       map[string]string{"run-old": "task"},
+		subagentActiveRuns:   map[string]string{"task": "run-old"},
+		subagentTerminalRuns: map[string]string{"task": "run-old"},
+	}
+	s.upsertSubagentLocked(SubagentDescriptor{ID: "run-old", Provider: "pi", Status: "running", SessionID: "child"})
+	if got := s.subagents["task"]; got.Status != "completed" || got.UpdatedAt != terminal.UpdatedAt {
+		t.Fatalf("late launch reopened completed execution: %+v", got)
+	}
+
+	s.upsertSubagentLocked(SubagentDescriptor{ID: "run-new", Provider: "pi", Status: "running", SessionID: "child"})
+	if got := s.subagents["task"]; got.Status != "running" {
+		t.Fatalf("new execution did not become active: %+v", got)
+	}
+}
+
 func TestSubagentExitUpdatesJoinBySession(t *testing.T) {
 	launched := []SubagentDescriptor{
 		{ID: "sub_1", Provider: "pi", Status: "running", SessionID: "sess_a", Title: strPtr("reviewer"), CreatedAt: "2026-11-09T10:00:00Z"},

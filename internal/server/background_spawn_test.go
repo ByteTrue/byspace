@@ -12,7 +12,7 @@ import (
 // runtime can panic on.
 func TestSpawnAutoNameIsRefusedOnceTheServerHasClosed(t *testing.T) {
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
-	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test"})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestSpawnAutoNameIsRefusedOnceTheServerHasClosed(t *testing.T) {
 func TestSpawnAutoNameDoesNotRaceCloseWaitingOnBackgroundWork(t *testing.T) {
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	for round := 0; round < 25; round++ {
-		srv, err := New(Options{HomeDir: t.TempDir(), Version: "test"})
+		srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test"}))
 		if err != nil {
 			t.Fatal(err)
 		}

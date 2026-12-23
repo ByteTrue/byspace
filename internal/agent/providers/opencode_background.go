@@ -14,17 +14,27 @@ import (
 
 // ManageBackgroundTerminal reads OpenCode's native v2 shell roster. OpenCode v1 has no shell API.
 func (s *OpenCodeSession) ManageBackgroundTerminal(ctx context.Context, taskID string) ([]sdk.BackgroundTask, error) {
+	s.mu.Lock()
+	owner := s.sessionID
+	closed := s.closed
+	s.mu.Unlock()
 	if s.version != 2 {
+		if taskID != "" {
+			return nil, fmt.Errorf("OpenCode v1 has no native background-shell stop capability")
+		}
 		return nil, nil
 	}
-	tasks, err := s.listOpenCodeBackgroundTasks(ctx)
+	if closed || strings.TrimSpace(owner) == "" {
+		return nil, fmt.Errorf("OpenCode session is unavailable")
+	}
+	tasks, err := s.listOpenCodeBackgroundTasks(ctx, owner)
 	if err != nil {
 		return nil, err
 	}
 	if taskID != "" {
 		owned := false
 		for _, task := range tasks {
-			if task.ID == taskID {
+			if task.ID == taskID && task.CanStop && task.Status == "running" {
 				owned = true
 				break
 			}
@@ -32,11 +42,14 @@ func (s *OpenCodeSession) ManageBackgroundTerminal(ctx context.Context, taskID s
 		if !owned {
 			return nil, fmt.Errorf("OpenCode background shell %s is not running in this session", taskID)
 		}
-		path := "/api/shell/" + url.PathEscape(taskID) + "?directory=" + url.QueryEscape(s.cwd)
+		if err := s.checkOpenCodeBackgroundOwner(owner); err != nil {
+			return nil, err
+		}
+		path := "/api/shell/" + url.PathEscape(taskID) + openCodeV2LocationQuery(s.cwd)
 		if err := s.requestOpenCodeV2(ctx, http.MethodDelete, path, nil); err != nil {
 			return nil, err
 		}
-		tasks, err = s.listOpenCodeBackgroundTasks(ctx)
+		tasks, err = s.listOpenCodeBackgroundTasks(ctx, owner)
 		if err != nil {
 			return nil, err
 		}
@@ -48,11 +61,23 @@ func (s *OpenCodeSession) ManageBackgroundTerminal(ctx context.Context, taskID s
 			}
 		}
 	}
+	if err := s.checkOpenCodeBackgroundOwner(owner); err != nil {
+		return nil, err
+	}
 	return tasks, nil
 }
 
-func (s *OpenCodeSession) listOpenCodeBackgroundTasks(ctx context.Context) ([]sdk.BackgroundTask, error) {
-	path := "/api/shell?directory=" + url.QueryEscape(s.cwd)
+func (s *OpenCodeSession) checkOpenCodeBackgroundOwner(owner string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.sessionID != owner {
+		return fmt.Errorf("OpenCode background-shell session changed")
+	}
+	return nil
+}
+
+func (s *OpenCodeSession) listOpenCodeBackgroundTasks(ctx context.Context, owner string) ([]sdk.BackgroundTask, error) {
+	path := "/api/shell" + openCodeV2LocationQuery(s.cwd)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.baseURL+path, nil)
 	if err != nil {
 		return nil, err
@@ -71,9 +96,15 @@ func (s *OpenCodeSession) listOpenCodeBackgroundTasks(ctx context.Context) ([]sd
 	}
 	rows, ok := payload.([]any)
 	if !ok {
-		object, _ := payload.(map[string]any)
-		rows, _ = object["data"].([]any)
+		object, objectOK := payload.(map[string]any)
+		if objectOK {
+			rows, ok = object["data"].([]any)
+		}
+		if !ok {
+			return nil, fmt.Errorf("OpenCode background-shell inventory is incomplete")
+		}
 	}
+	seen := make(map[string]bool)
 	tasks := make([]sdk.BackgroundTask, 0, len(rows))
 	for _, raw := range rows {
 		shell, _ := raw.(map[string]any)
@@ -81,18 +112,26 @@ func (s *OpenCodeSession) listOpenCodeBackgroundTasks(ctx context.Context) ([]sd
 		status, _ := shell["status"].(string)
 		metadata, _ := shell["metadata"].(map[string]any)
 		sessionID, _ := metadata["sessionID"].(string)
-		if id == "" || sessionID != s.sessionID || status != "running" {
+		if id == "" || sessionID != owner || status != "running" {
 			continue
 		}
+		if seen[id] {
+			return nil, fmt.Errorf("OpenCode background-shell identity is ambiguous")
+		}
+		seen[id] = true
 		command, _ := shell["command"].(string)
 		description, _ := metadata["description"].(string)
 		if description == "" {
 			description, _ = shell["description"].(string)
 		}
 		task := sdk.BackgroundTask{
-			ID: id, Kind: "shell", Status: status, CanStop: true,
+			ID: id, Kind: "shell", Status: status, CanStop: true, NativeSessionID: owner,
 			Command: command, Description: optionalBackgroundString(description),
 			StartedAt: openCodeBackgroundStartedAt(shell),
+		}
+		if raw, present := shell["canStop"]; present {
+			canStop, valid := raw.(bool)
+			task.CanStop = valid && canStop
 		}
 		tasks = append(tasks, task)
 	}

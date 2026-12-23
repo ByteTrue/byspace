@@ -5,7 +5,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -42,6 +41,9 @@ type claudeManifestEntry struct {
 	Label                    string
 	Description              string
 	Aliases                  []string
+	MinimumClaudeCodeVersion string
+	RequiresDiscovery        bool
+	DefaultThinkingOptionID  string
 	ContextWindowMaxTokens   int
 	EffortLevels             []string
 	SupportsThinkingDisabled bool
@@ -61,18 +63,20 @@ type claudeManifestEntry struct {
 // Ordering is the manifest's own: the picker renders in this order and the default is chosen by
 // defaultPriority, not by position.
 var claudeModelManifest = []claudeManifestEntry{
-	{ID: "claude-opus-5", Label: "Opus 5", DefaultPriority: 2, ContextWindowMaxTokens: 1_000_000,
-		EffortLevels: claudeEffortXHigh, SupportsThinkingDisabled: true, SupportsFastMode: true},
-	{ID: "claude-fable-5-1", Label: "Fable 5.1", ContextWindowMaxTokens: 1_000_000,
-		EffortLevels: claudeEffortXHigh},
+	{ID: "claude-opus-5-5", Label: "Opus 5.5", Description: "Opus 5.5 · Latest release", MinimumClaudeCodeVersion: "2.1.280", DefaultThinkingOptionID: "medium", DefaultPriority: 3, ContextWindowMaxTokens: 1_000_000, EffortLevels: claudeEffortXHigh, SupportsFastMode: true},
+	{ID: "claude-opus-5", Label: "Opus 5", Description: "Opus 5 · Previous release", MinimumClaudeCodeVersion: "2.1.219", DefaultPriority: 2, ContextWindowMaxTokens: 1_000_000, EffortLevels: claudeEffortXHigh, SupportsThinkingDisabled: true, SupportsFastMode: true, Legacy: true},
+	{ID: "claude-mythos-5-2", Label: "Mythos 5.2", Description: "Mythos 5.2 · Requires verified access", MinimumClaudeCodeVersion: "2.1.321", RequiresDiscovery: true, DefaultThinkingOptionID: "medium", ContextWindowMaxTokens: 1_000_000, EffortLevels: claudeEffortXHigh, SupportsFastMode: true},
+	{ID: "claude-mythos-5-1", Label: "Mythos 5.1", Description: "Mythos 5.1 · Requires verified access", RequiresDiscovery: true, ContextWindowMaxTokens: 1_000_000, EffortLevels: claudeEffortXHigh, Legacy: true},
+	{ID: "claude-fable-5-2", Label: "Fable 5.2", Description: "Fable 5.2 · Most powerful model", MinimumClaudeCodeVersion: "2.1.321", DefaultThinkingOptionID: "medium", ContextWindowMaxTokens: 1_000_000, EffortLevels: claudeEffortXHigh, SupportsFastMode: true},
+	{ID: "claude-fable-5-1", Label: "Fable 5.1", Description: "Fable 5.1 · Previous release", ContextWindowMaxTokens: 1_000_000, EffortLevels: claudeEffortXHigh, Legacy: true},
 	{ID: "claude-fable-5", Label: "Fable 5", Aliases: []string{"claude-fable-5[1m]"},
 		ContextWindowMaxTokens: 1_000_000, EffortLevels: claudeEffortXHigh},
 	{ID: "claude-opus-4-8[1m]", Label: "Opus 4.8 1M", Legacy: true, ContextWindowMaxTokens: 1_000_000,
 		EffortLevels: claudeEffortXHigh, SupportsThinkingDisabled: true, SupportsFastMode: true},
 	{ID: "claude-opus-4-8", Label: "Opus 4.8", Legacy: true, DefaultPriority: 1, ContextWindowMaxTokens: 200_000,
 		EffortLevels: claudeEffortXHigh, SupportsThinkingDisabled: true, SupportsFastMode: true},
-	{ID: "claude-sonnet-5", Label: "Sonnet 5", ContextWindowMaxTokens: 200_000,
-		EffortLevels: claudeEffortXHigh, SupportsThinkingDisabled: true},
+	{ID: "claude-sonnet-5-5", Label: "Sonnet 5.5", Description: "Sonnet 5.5 · Best for everyday tasks", MinimumClaudeCodeVersion: "2.1.284", DefaultThinkingOptionID: "medium", ContextWindowMaxTokens: 1_000_000, EffortLevels: claudeEffortXHigh},
+	{ID: "claude-sonnet-5", Label: "Sonnet 5", Description: "Sonnet 5 · Previous release", ContextWindowMaxTokens: 200_000, EffortLevels: claudeEffortXHigh, SupportsThinkingDisabled: true, Legacy: true},
 	{ID: "claude-sonnet-5[1m]", Label: "Sonnet 5 1M", ContextWindowMaxTokens: 1_000_000,
 		EffortLevels: claudeEffortXHigh, SupportsThinkingDisabled: true},
 	{ID: "claude-opus-4-7[1m]", Label: "Opus 4.7 1M", Legacy: true, ContextWindowMaxTokens: 1_000_000,
@@ -87,8 +91,8 @@ var claudeModelManifest = []claudeManifestEntry{
 		EffortLevels: claudeEffortStandard, SupportsThinkingDisabled: true},
 	{ID: "claude-sonnet-4-6", Label: "Sonnet 4.6", Legacy: true, ContextWindowMaxTokens: 200_000,
 		EffortLevels: claudeEffortStandard, SupportsThinkingDisabled: true},
-	{ID: "claude-haiku-4-5", Label: "Haiku 4.5", Description: "Haiku 4.5 · Fastest for quick answers",
-		ContextWindowMaxTokens: 200_000},
+	{ID: "claude-haiku-5-5", Label: "Haiku 5.5", Description: "Haiku 5.5 · Fastest for quick answers", MinimumClaudeCodeVersion: "2.1.293", DefaultThinkingOptionID: "medium", ContextWindowMaxTokens: 1_000_000, EffortLevels: claudeEffortXHigh, SupportsThinkingDisabled: true},
+	{ID: "claude-haiku-4-5", Label: "Haiku 4.5", Description: "Haiku 4.5 · Previous release", ContextWindowMaxTokens: 200_000, Legacy: true},
 }
 
 // ClaudeManifestModels builds the catalog entries for Claude.
@@ -97,45 +101,55 @@ var claudeModelManifest = []claudeManifestEntry{
 // model id, so the picker has to offer it, but choosing it must not create a second "model" with its own
 // thinking configuration.
 func ClaudeManifestModels() []sdk.CatalogModel {
+	return ClaudeManifestModelsForVersion("", nil)
+}
+
+// ClaudeManifestModelsForVersion applies release and verified-access gates from the upstream
+// curated Claude manifest. A nil discovery set means no discovery result was requested.
+func ClaudeManifestModelsForVersion(version string, discovered map[string]struct{}) []sdk.CatalogModel {
+	independentUltracode := version == "" || claudeCodeVersionAtLeast(version, "2.1.284")
+	available := make([]claudeManifestEntry, 0, len(claudeModelManifest))
+	for _, entry := range claudeModelManifest {
+		if entry.MinimumClaudeCodeVersion != "" && version != "" && !claudeCodeVersionAtLeast(version, entry.MinimumClaudeCodeVersion) {
+			continue
+		}
+		if discovered != nil && entry.RequiresDiscovery {
+			if _, ok := discovered[entry.ID]; !ok {
+				continue
+			}
+		}
+		available = append(available, entry)
+	}
 	defaultID := ""
 	highestPriority := 0
-	for _, entry := range claudeModelManifest {
+	for _, entry := range available {
 		if entry.DefaultPriority > highestPriority {
 			highestPriority = entry.DefaultPriority
 			defaultID = entry.ID
 		}
 	}
 
-	out := make([]sdk.CatalogModel, 0, len(claudeModelManifest))
-	for _, entry := range claudeModelManifest {
+	out := make([]sdk.CatalogModel, 0, len(available))
+	for _, entry := range available {
+		thinkingOptions := claudeThinkingOptions(entry, independentUltracode)
 		model := sdk.CatalogModel{
-			ID:                      entry.ID,
-			Label:                   entry.Label,
-			Description:             entry.Description,
-			Provider:                "claude",
-			IsSelectable:            true,
-			IsDefault:               entry.ID == defaultID,
-			Legacy:                  entry.ID != defaultID && entry.Legacy,
-			ThinkingOptions:         claudeThinkingOptions(entry),
-			DefaultThinkingOptionID: "",
+			ID: entry.ID, Label: entry.Label, Description: entry.Description, Provider: "claude",
+			IsSelectable: true, IsDefault: entry.ID == defaultID,
+			Legacy:          entry.ID != defaultID && entry.Legacy,
+			ThinkingOptions: thinkingOptions, DefaultThinkingOptionID: entry.DefaultThinkingOptionID,
+			ContextWindowMaxTokens: entry.ContextWindowMaxTokens,
+			Metadata:               map[string]any{"independentUltracode": independentUltracode},
 		}
-		if len(model.ThinkingOptions) > 0 {
+		if model.DefaultThinkingOptionID == "" && len(thinkingOptions) > 0 {
 			model.DefaultThinkingOptionID = claudeDefaultThinkingOptionID
 		}
-		// The catalog schema has no context-window field; the value rides in metadata, which the
-		// protocol passes through and the UI reads for the usage ring's denominator.
-		if entry.ContextWindowMaxTokens > 0 {
-			model.Metadata = map[string]string{
-				"contextWindowMaxTokens": strconv.Itoa(entry.ContextWindowMaxTokens),
-			}
-		}
 		out = append(out, model)
-
 		for _, alias := range entry.Aliases {
-			// An alias resolves to the same settings, so it carries them. The id is what differs.
 			aliased := model
 			aliased.ID = alias
 			aliased.IsDefault = false
+			aliased.IsSelectable = false
+			aliased.Aliases = nil
 			out = append(out, aliased)
 		}
 	}
@@ -159,7 +173,11 @@ func ClaudeCatalogSettings(cfg map[string]any) ClaudePicker {
 // `modelPicker.options`, `model` and the `ANTHROPIC_*_MODEL` env keys. The daemon shipped only the
 // Anthropic manifest, so those users saw no model they could actually run.
 func ClaudeModelsWithSettings(cfg map[string]any) []sdk.CatalogModel {
-	models := ClaudeManifestModels()
+	return ClaudeModelsWithSettingsVersion(cfg, "", map[string]struct{}{})
+}
+
+func ClaudeModelsWithSettingsVersion(cfg map[string]any, version string, discovered map[string]struct{}) []sdk.CatalogModel {
+	models := ClaudeManifestModelsForVersion(version, discovered)
 	picker := ClaudeCatalogSettings(cfg)
 	configured, gatewayDefault := picker.Models, picker.GatewayDefault
 	if gatewayDefault != "" {
@@ -298,11 +316,11 @@ func claudeCustomCatalogModel(configured claudeSettingsModel) sdk.CatalogModel {
 		Description:             configured.Description,
 		Provider:                "claude",
 		IsSelectable:            true,
-		ThinkingOptions:         claudeThinkingOptions(claudeManifestEntry{EffortLevels: claudeEffortStandard}),
+		ThinkingOptions:         claudeThinkingOptions(claudeManifestEntry{EffortLevels: claudeEffortStandard}, true),
 		DefaultThinkingOptionID: claudeDefaultThinkingOptionID,
 	}
 	if strings.HasSuffix(strings.ToLower(configured.ID), "[1m]") {
-		model.Metadata = map[string]string{"contextWindowMaxTokens": "1000000"}
+		model.ContextWindowMaxTokens = 1_000_000
 	}
 	return model
 }
@@ -312,7 +330,7 @@ func claudeCustomCatalogModel(configured claudeSettingsModel) sdk.CatalogModel {
 // Ported from buildThinkingOptions: `Off` only when the model accepts disabling thinking, the effort
 // levels it declares, and `Ultra Code` only when it declares `xhigh` (the option is that level in a
 // different posture, so a model without it would reject the value).
-func claudeThinkingOptions(entry claudeManifestEntry) []sdk.ThinkingOption {
+func claudeThinkingOptions(entry claudeManifestEntry, independentUltracode bool) []sdk.ThinkingOption {
 	if len(entry.EffortLevels) == 0 {
 		return nil
 	}
@@ -320,27 +338,49 @@ func claudeThinkingOptions(entry claudeManifestEntry) []sdk.ThinkingOption {
 	if entry.SupportsThinkingDisabled {
 		out = append(out, sdk.ThinkingOption{ID: claudeDisabledThinkingOptionID, Label: "Off"})
 	}
+	defaultID := entry.DefaultThinkingOptionID
+	if defaultID == "" {
+		defaultID = claudeDefaultThinkingOptionID
+	}
 	for _, level := range entry.EffortLevels {
 		label := claudeEffortLabels[level]
 		if label == "" {
 			label = level
 		}
-		out = append(out, sdk.ThinkingOption{ID: level, Label: label})
-	}
-	for _, level := range entry.EffortLevels {
-		if level == "xhigh" {
-			out = append(out, sdk.ThinkingOption{ID: claudeUltraCodeThinkingOptionID, Label: "Ultra Code"})
-			break
+		option := sdk.ThinkingOption{ID: level, Label: label, IsDefault: level == defaultID}
+		if level == "xhigh" && independentUltracode {
+			option.Metadata = map[string]any{"replacesThinkingOptionId": claudeUltraCodeThinkingOptionID}
 		}
+		out = append(out, option)
+	}
+	if !independentUltracode && claudeHasEffortLevel(entry.EffortLevels, "xhigh") {
+		out = append(out, sdk.ThinkingOption{ID: claudeUltraCodeThinkingOptionID, Label: "Ultra Code"})
 	}
 	return out
 }
 
-// ClaudeModelSupportsFastMode reports whether a model accepts the fast-mode toggle.
-//
+func claudeHasEffortLevel(levels []string, expected string) bool {
+	for _, level := range levels {
+		if level == expected {
+			return true
+		}
+	}
+	return false
+}
+
 // Fast mode is a per-model capability: enabling it on a model that does not support it makes the provider
 // reject the launch. An unknown model returns false so the toggle is hidden rather than offered and then
 // failing.
+func ClaudeModelSupportsUltracode(modelID string) bool {
+	normalized := normalizeClaudeModelID(modelID)
+	for _, entry := range claudeModelManifest {
+		if entry.ID == normalized {
+			return claudeHasEffortLevel(entry.EffortLevels, "xhigh")
+		}
+	}
+	return false
+}
+
 func ClaudeModelSupportsFastMode(modelID string) bool {
 	normalized := normalizeClaudeModelID(modelID)
 	for _, entry := range claudeModelManifest {
@@ -351,8 +391,6 @@ func ClaudeModelSupportsFastMode(modelID string) bool {
 	return false
 }
 
-// normalizeClaudeModelID resolves an alias or a dated id to its manifest id.
-//
 // The provider accepts ids like `claude-opus-4-8-20260101`; matching those to the manifest entry keeps
 // fast-mode and thinking options correct for a model the user typed by hand.
 func normalizeClaudeModelID(modelID string) string {
@@ -391,42 +429,108 @@ func isAllDigits(value string) bool {
 }
 
 // ProviderFeaturesFor returns a provider's features, filtered to what the chosen model supports.
-//
-// Ported from buildClaudeFeatures. Fast mode is per model: offering the toggle on a model that does not
-// support it lets the user turn on something the provider then rejects at launch, which reads as the
-// provider being broken. A provider with no model-specific features returns its list unchanged.
 func ProviderFeaturesFor(provider, modelID string) []FeatureDefinition {
 	return ProviderFeaturesForSpec(GetProviderSpec(provider), provider, modelID)
 }
 
-// ProviderFeaturesForSpec is ProviderFeaturesFor for a spec that did not come from the built-in
-// table — a configured provider inherits its base's features, and `GetProviderSpec` cannot see it.
+// ProviderFeaturesForSpec resolves the controls offered by a provider model.
 func ProviderFeaturesForSpec(spec ProviderSpec, provider, modelID string) []FeatureDefinition {
 	if len(spec.Features) == 0 {
 		return spec.Features
 	}
-	// Two providers gate fast mode on the model. The gate is named here rather than as a flag on the
-	// definition so the definition table stays a description of the provider, not of the client.
-	// A configured provider that extends one of them inherits the gate: match on the spec's protocol
-	// and id, not the raw provider id, so `my-claude` behaves like `claude`.
-	fastModeAvailable := false
-	switch {
-	case provider == "claude" || spec.ID == "claude" || spec.Protocol == "claude-stream":
-		fastModeAvailable = ClaudeModelSupportsFastMode(modelID)
-	case provider == "codex" || spec.ID == "codex" || spec.Protocol == "codex-rpc":
-		fastModeAvailable = CodexModelSupportsFastMode(modelID)
-	default:
+	isClaude := provider == "claude" || spec.ID == "claude" || spec.Protocol == "claude-stream"
+	isCodex := provider == "codex" || spec.ID == "codex" || spec.Protocol == "codex-rpc"
+	if !isClaude && !isCodex {
 		return spec.Features
 	}
-
 	out := make([]FeatureDefinition, 0, len(spec.Features))
 	for _, feature := range spec.Features {
-		// The node daemon calls this `fast_mode`; Go shipped `fast`. Both are accepted so an older
-		// client that remembers the previous id still finds its toggle.
-		if (feature.ID == "fast" || feature.ID == "fast_mode") && !fastModeAvailable {
+		if isClaude && (feature.ID == "fast" || feature.ID == "fast_mode") && !ClaudeModelSupportsFastMode(modelID) {
+			continue
+		}
+		// Codex Speed is built from the selected model's live serviceTiers. Keep accepting
+		// fast_mode at runtime for saved sessions, but stop offering the legacy toggle.
+		if isCodex && feature.ID == "fast_mode" {
 			continue
 		}
 		out = append(out, feature)
 	}
 	return out
+}
+
+// ProviderFeaturesForModel adds model-specific controls discovered from a live catalog entry.
+func ProviderFeaturesForModel(spec ProviderSpec, provider string, model sdk.CatalogModel) []FeatureDefinition {
+	features := ProviderFeaturesForSpec(spec, provider, model.ID)
+	if spec.Protocol == "claude-stream" || provider == "claude" || spec.ID == "claude" {
+		independent, _ := model.Metadata["independentUltracode"].(bool)
+		if independent && ClaudeModelSupportsUltracode(model.ID) {
+			features = append(features, FeatureDefinition{
+				ID: "ultracode", Label: "Ultracode", Description: "Let Claude plan workflows for substantive tasks",
+				Kind: "toggle", DefaultValue: false,
+			})
+		}
+		return features
+	}
+	if spec.Protocol != "codex-rpc" && provider != "codex" && spec.ID != "codex" {
+		return features
+	}
+	var tiers []struct {
+		ID          string `json:"id"`
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	}
+	if raw, exists := model.Metadata["serviceTiers"]; exists {
+		if encoded, err := json.Marshal(raw); err == nil {
+			_ = json.Unmarshal(encoded, &tiers)
+		}
+	}
+	options := []sdk.ThinkingOption{{ID: "default", Label: "Normal", IsDefault: true}}
+	seen := map[string]bool{"default": true}
+	for _, tier := range tiers {
+		if tier.ID == "" || seen[tier.ID] {
+			continue
+		}
+		seen[tier.ID] = true
+		label := tier.Name
+		if label == "" {
+			label = tier.ID
+		}
+		options = append(options, sdk.ThinkingOption{ID: tier.ID, Label: label, Description: tier.Description})
+	}
+	if len(options) > 1 {
+		feature := FeatureDefinition{
+			ID: "service_tier", Label: "Speed", Description: "Choose processing speed. Faster tiers increase usage.",
+			Kind: "select", DefaultValue: "default", Options: options,
+		}
+		insertAt := len(features)
+		for i, existing := range features {
+			if existing.ID == "plan_mode" {
+				insertAt = i
+				break
+			}
+		}
+		features = append(features, FeatureDefinition{})
+		copy(features[insertAt+1:], features[insertAt:])
+		features[insertAt] = feature
+	}
+	return features
+}
+
+// ProviderFeaturesForModelSpec also resolves aliases when the model came from a merged catalog.
+func ProviderFeaturesForModelSpec(spec ProviderSpec, provider, modelID string, models []sdk.CatalogModel) []FeatureDefinition {
+	for _, model := range models {
+		matches := model.ID == modelID
+		if !matches {
+			for _, alias := range model.Aliases {
+				if alias == modelID {
+					matches = true
+					break
+				}
+			}
+		}
+		if matches {
+			return ProviderFeaturesForModel(spec, provider, model)
+		}
+	}
+	return ProviderFeaturesForSpec(spec, provider, modelID)
 }

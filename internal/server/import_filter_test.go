@@ -49,6 +49,7 @@ func TestFetchRecentProviderSessionsExcludesSubagentsAndMetadataHelpers(t *testi
 	fakeHome := filepath.Join(tmp, "userhome")
 	t.Setenv("HOME", fakeHome)
 	t.Setenv("USERPROFILE", fakeHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(fakeHome, ".claude"))
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 
 	workDir := filepath.Join(tmp, "repo")
@@ -118,11 +119,20 @@ func TestFetchRecentProviderSessionsExcludesSubagentsAndMetadataHelpers(t *testi
 		`{"type":"message","id":"p4","timestamp":"2026-12-17T02:10:01Z","message":{"role":"user","content":[{"type":"text","text":"Generate metadata for a coding agent based on the user prompt."}]}}`,
 	)
 
-	srv, err := New(Options{
-		HomeDir:      filepath.Join(tmp, "byspace-home"),
+	// Listing explicitly opts into the local file-based transcript readers. No installed
+	// CLI is needed or probed; the ordinary fixture's other providers stay disabled.
+	home := filepath.Join(tmp, "byspace-home")
+	if _, err := store.New(home).SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{
+		"claude": map[string]any{"enabled": true, "command": []any{filepath.Join(tmp, "missing-claude")}},
+		"pi":     map[string]any{"enabled": true, "command": []any{filepath.Join(tmp, "missing-pi")}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(isolatedServerOptions(t, Options{
+		HomeDir:      home,
 		Version:      "test",
 		PiSessionDir: filepath.Join(piAgentDir, "sessions"),
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

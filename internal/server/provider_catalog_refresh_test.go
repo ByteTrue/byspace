@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,23 +23,29 @@ const providerCatalogProbeWait = 40 * time.Second
 // probe: Pi can discover a different model list in that checkout.
 func TestProviderCatalogHostFallbackStartsWorkspaceBuild(t *testing.T) {
 	tmp := t.TempDir()
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeCwdCatalogFakePi(t, tmp)})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeCwdCatalogFakePi(t, tmp)}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer srv.Close()
 
 	waitForHostProviderCatalogProbe(t, srv)
-	host := &providerCatalog{hash: "psh_host"}
+	host := &providerCatalog{
+		hash:             "psh_host",
+		gooseFingerprint: gooseCatalogFingerprint(providersFromConfig(srv.store.LoadDaemonConfig())),
+	}
 	srv.storeProviderCatalog("", host)
 	project := t.TempDir()
 	if got := srv.providerCatalogOrBuild(project); got != host {
 		t.Fatalf("workspace cold read did not use the host fast path: %#v", got)
 	}
-	waitForCondition(t, providerCatalogProbeWait, func() bool {
-		return srv.cachedProviderCatalog(project) != nil
-	}, "workspace provider catalog probe")
+	// The workspace build commits each provider incrementally; waiting for the cache pointer is
+	// not enough. Wait for every provider flight so Pi's cwd-specific entry is fully committed.
+	srv.providerCatalogBuildWg.Wait()
 	catalog := srv.cachedProviderCatalog(project)
+	if catalog == nil {
+		t.Fatal("workspace provider catalog probe did not commit")
+	}
 	wantModel := "anthropic/" + filepath.Base(project)
 	for _, entry := range catalog.entries {
 		if entry["provider"] != "pi" {
@@ -55,7 +63,7 @@ func TestProviderCatalogHostFallbackStartsWorkspaceBuild(t *testing.T) {
 
 func TestPiCatalogCacheTracksWorkspaceHostWorkspace(t *testing.T) {
 	tmp := t.TempDir()
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeCwdCatalogFakePi(t, tmp)})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeCwdCatalogFakePi(t, tmp)}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,6 +113,9 @@ func waitForHostProviderCatalogProbe(t *testing.T, srv *Server) *providerCatalog
 		}
 		return false
 	}, "host provider catalog probe")
+	// The warmup commits per provider. Do not let a caller observe or replace the catalog while
+	// another provider's incremental commit is still in flight.
+	srv.providerCatalogBuildWg.Wait()
 	return srv.providerCatalogOrBuild("")
 }
 
@@ -115,7 +126,7 @@ func writeCwdCatalogFakePi(t *testing.T, dir string) string {
 	}
 	path := filepath.Join(dir, "cwd-catalog-pi.sh")
 	script := `#!/bin/sh
-model_id="$(basename "$PWD")"
+model_id="$(basename "$(pwd -P)")"
 while read line; do
   req_id=$(echo "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
   [ -z "$req_id" ] && req_id="req_1"
@@ -142,7 +153,7 @@ func TestProviderCatalogRetriesBuildInvalidatedWhileProbing(t *testing.T) {
 	tmp := t.TempDir()
 	project := t.TempDir()
 	piCommand, started, release := writeBlockingCwdCatalogFakePi(t, tmp, project)
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: piCommand})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: piCommand}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +170,10 @@ func TestProviderCatalogRetriesBuildInvalidatedWhileProbing(t *testing.T) {
 	// A home refresh invalidates W1 and publishes a fresh host catalog. The client's workspace
 	// refetch arrives while W1 still owns the build marker.
 	srv.invalidateProviderCatalogs()
-	refreshedHost := &providerCatalog{hash: "psh_refreshed_host"}
+	refreshedHost := &providerCatalog{
+		hash:             "psh_refreshed_host",
+		gooseFingerprint: gooseCatalogFingerprint(providersFromConfig(srv.store.LoadDaemonConfig())),
+	}
 	srv.storeProviderCatalog("", refreshedHost)
 	if got := srv.providerCatalogOrBuild(project); got != refreshedHost {
 		t.Fatal("workspace refetch did not use the refreshed host catalog")
@@ -177,7 +191,7 @@ func TestProviderCatalogRetriesWithFreshProbeDeadline(t *testing.T) {
 	tmp := t.TempDir()
 	project := t.TempDir()
 	piCommand, started, _ := writeBlockingCwdCatalogFakePi(t, tmp, project)
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: piCommand})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: piCommand}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +207,10 @@ func TestProviderCatalogRetriesWithFreshProbeDeadline(t *testing.T) {
 	}, "workspace probe to start")
 
 	srv.invalidateProviderCatalogs()
-	refreshedHost := &providerCatalog{hash: "psh_refreshed_host"}
+	refreshedHost := &providerCatalog{
+		hash:             "psh_refreshed_host",
+		gooseFingerprint: gooseCatalogFingerprint(providersFromConfig(srv.store.LoadDaemonConfig())),
+	}
 	srv.storeProviderCatalog("", refreshedHost)
 	if got := srv.providerCatalogOrBuild(project); got != refreshedHost {
 		t.Fatal("workspace refetch did not use the refreshed host catalog")
@@ -218,7 +235,7 @@ func writeBlockingCwdCatalogFakePi(t *testing.T, dir, project string) (string, s
 	release := filepath.Join(dir, "workspace-probe-release")
 	path := filepath.Join(dir, "blocking-cwd-catalog-pi.sh")
 	script := fmt.Sprintf(`#!/bin/sh
-if [ "$(basename "$PWD")" = %q ]; then
+if [ "$(basename "$(pwd -P)")" = %q ]; then
   if [ -f %q ]; then
     : > %q
   else
@@ -234,19 +251,74 @@ exec %q "$@"
 	return path, started, release
 }
 
+func TestProviderCatalogRefreshPathsAreSingleFlight(t *testing.T) {
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test", SkipProviderCatalogWarmup: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	firstStarted := make(chan struct{})
+	waiterStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var builds atomic.Int32
+	var active atomic.Int32
+	var overlap atomic.Bool
+	srv.providerCatalogWaitStarted = func() { close(waiterStarted) }
+	srv.providerCatalogBuilder = func(_ context.Context, _ map[string]any, _ string, only []string) *providerCatalog {
+		if only[0] != "pi" {
+			return fixtureProviderCatalog(only[0], "independent")
+		}
+		if active.Add(1) != 1 {
+			overlap.Store(true)
+		}
+		defer active.Add(-1)
+		build := builds.Add(1)
+		if build == 1 {
+			close(firstStarted)
+			<-releaseFirst
+		}
+		return &providerCatalog{generatedAt: time.Now().UTC().Format(time.RFC3339Nano), entries: []map[string]any{{
+			"provider": "pi", "enabled": true, "status": "ready",
+			"models": []sdk.CatalogModel{{ID: "pi/default", Provider: "pi", IsDefault: true, IsSelectable: true}},
+		}}}
+	}
+
+	project := t.TempDir()
+	if !srv.startProviderCatalogBuild(project) {
+		t.Fatal("startup catalog build did not start")
+	}
+	<-firstStarted
+	manualDone := make(chan struct{})
+	go func() {
+		defer close(manualDone)
+		srv.rebuildProviderCatalogFor(context.Background(), srv.store.LoadDaemonConfig(), project, []string{"pi"})
+	}()
+	<-waiterStarted
+	close(releaseFirst)
+	select {
+	case <-manualDone:
+	case <-time.After(providerCatalogProbeWait):
+		t.Fatal("manual refresh did not finish")
+	}
+	if overlap.Load() || builds.Load() != 1 {
+		t.Fatalf("catalog probes overlapped or had unexpected count: overlap=%t builds=%d", overlap.Load(), builds.Load())
+	}
+}
+
 // The settings sheet refreshes the host scope while the composer reads a workspace scope. A host
-// refresh must invalidate every workspace copy or a reload keeps answering from the old catalog.
-func TestProviderSettingsRefreshInvalidatesWorkspaceCatalogs(t *testing.T) {
+// refresh must refresh every cached workspace copy using its own cwd.
+func TestProviderSettingsRefreshUpdatesWorkspaceCatalogs(t *testing.T) {
 	tmp := t.TempDir()
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFakePiScript(t, tmp)})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFakePiScript(t, tmp)}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer srv.Close()
 
 	project := t.TempDir()
-	srv.storeProviderCatalog("", &providerCatalog{hash: "psh_old_host"})
-	srv.storeProviderCatalog(project, &providerCatalog{hash: "psh_old_project"})
+	fingerprint := gooseCatalogFingerprint(providersFromConfig(srv.store.LoadDaemonConfig()))
+	srv.storeProviderCatalog("", &providerCatalog{hash: "psh_old_host", gooseFingerprint: fingerprint})
+	srv.storeProviderCatalog(project, &providerCatalog{hash: "psh_old_project", gooseFingerprint: fingerprint})
 	raw, _ := json.Marshal(map[string]any{
 		"type":      "refresh_providers_snapshot_request",
 		"requestId": "refresh-settings",
@@ -254,12 +326,102 @@ func TestProviderSettingsRefreshInvalidatesWorkspaceCatalogs(t *testing.T) {
 	})
 	srv.handleSessionMessage(context.Background(), &recordingSink{}, raw)
 
-	if cached := srv.cachedProviderCatalog(project); cached != nil {
-		t.Fatalf("settings refresh kept the stale workspace catalog: %#v", cached)
+	if cached := srv.cachedProviderCatalog(project); cached == nil || cached.hash == "psh_old_project" {
+		t.Fatalf("settings refresh did not refresh the workspace catalog: %#v", cached)
 	}
 	cached := srv.cachedProviderCatalog("")
 	hasRefreshedHost := cached != nil && cached.hash != "psh_old_host"
 	if !hasRefreshedHost {
 		t.Fatalf("settings refresh did not rebuild the host catalog: %#v", cached)
+	}
+}
+
+func TestTargetedProviderCatalogBuildSkipsPiUnlessRequested(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell helper")
+	}
+	tmp := t.TempDir()
+	marker := filepath.Join(tmp, "pi-probed")
+	inner := writeFakePiScript(t, tmp)
+	pi := filepath.Join(tmp, "pi.sh")
+	script := fmt.Sprintf("#!/bin/sh\n: > %q\nexec %q \"$@\"\n", marker, inner)
+	if err := os.WriteFile(pi, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: pi, SkipProviderCatalogWarmup: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	srv.buildProviderCatalogFor(context.Background(), srv.store.LoadDaemonConfig(), "", []string{"codex"})
+	if hasFile(marker) {
+		t.Fatal("targeted Codex catalog build also probed Pi")
+	}
+}
+
+// An explicit refresh that observes a changed launcher (for example an executable removed or
+// replaced while a probe was in flight) must wait for the single-flight slot and probe the
+// current launcher instead of returning the old probe's result.
+func TestProviderCatalogRefreshReprobesChangedLauncher(t *testing.T) {
+	srv := newProviderCatalogCacheServer(t.TempDir())
+	dir := t.TempDir()
+	executable := filepath.Join(dir, "provider")
+	if err := os.WriteFile(executable, []byte("first"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := map[string]any{"providers": map[string]any{"fixture": map[string]any{
+		"extends": "pi", "enabled": true,
+		"command": []any{executable, filepath.Join(dir, "provider-peer.mjs")},
+	}}}
+	srv.store.SaveDaemonConfig(cfg)
+	started, joined, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var joinedOnce sync.Once
+	srv.providerCatalogWaitStarted = func() { joinedOnce.Do(func() { close(joined) }) }
+	var calls atomic.Int32
+	srv.providerCatalogBuilder = func(_ context.Context, _ map[string]any, _ string, only []string) *providerCatalog {
+		n := calls.Add(1)
+		status := "ready"
+		if _, err := os.Stat(executable); err != nil {
+			status = "unavailable"
+		}
+		if n == 1 {
+			close(started)
+			<-release
+		}
+		return catalogFromEntries([]map[string]any{{"provider": only[0], "status": status, "enabled": true}})
+	}
+	firstDone := make(chan struct{})
+	go func() {
+		defer close(firstDone)
+		srv.rebuildProviderCatalogFor(context.Background(), cfg, "", []string{"fixture"})
+	}()
+	<-started
+	if err := os.Remove(executable); err != nil {
+		t.Fatal(err)
+	}
+	nextDone := make(chan struct{})
+	go func() {
+		defer close(nextDone)
+		srv.rebuildProviderCatalogFor(context.Background(), cfg, "", []string{"fixture"})
+	}()
+	select {
+	case <-joined:
+	case <-time.After(5 * time.Second):
+		t.Fatal("refresher did not observe the active provider flight")
+	}
+	close(release)
+	<-firstDone
+	<-nextDone
+	if calls.Load() != 2 {
+		t.Fatalf("provider probes = %d, want a fresh probe for the changed launcher", calls.Load())
+	}
+	var status any
+	for _, entry := range srv.cachedProviderCatalog("").entries {
+		if entry["provider"] == "fixture" {
+			status = entry["status"]
+		}
+	}
+	if status != "unavailable" {
+		t.Fatalf("cached launcher status = %v, want unavailable", status)
 	}
 }

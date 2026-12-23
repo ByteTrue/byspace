@@ -42,6 +42,8 @@ func TestProcessExitSubprocessHelper(t *testing.T) {
 			startShutdownLeaf()
 		}
 		os.Exit(runProcessExitOpenCodeHelper())
+	case "omp":
+		os.Exit(runProcessExitOMPHelper())
 	default:
 		os.Exit(2)
 	}
@@ -84,7 +86,9 @@ func runProcessExitCodexHelper() int {
 		var result map[string]any
 		switch method {
 		case "initialize":
-			result = map[string]any{"userAgent": "codex-helper"}
+			result = map[string]any{"userAgent": "codex-cli/0.128.0"}
+		case "model/list":
+			result = map[string]any{"data": []any{map[string]any{"id": "gpt-5.4", "isDefault": true}}}
 		case "thread/start":
 			result = map[string]any{"thread": map[string]any{"id": "thread-helper-1"}}
 		case "collaborationMode/list":
@@ -207,6 +211,7 @@ func TestCodexProcessExitAndCloseSuppression(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	requireCodexTestCommand(t, exe, []string{"-test.run=^TestProcessExitSubprocessHelper$", "--"})
 	helperArgs := []string{"-test.run=^TestProcessExitSubprocessHelper$", "--"}
 
 	t.Run("unexpected_death_emits_process_exit_after_unlock", func(t *testing.T) {
@@ -303,12 +308,260 @@ func TestCodexProcessExitAndCloseSuppression(t *testing.T) {
 	})
 }
 
+func TestCodexAutoReviewInitializesThreadReviewer(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireCodexTestCommand(t, exe, []string{"-test.run=^TestProcessExitSubprocessHelper$", "--"})
+	for _, resume := range []bool{false, true} {
+		t.Run(map[bool]string{false: "start", true: "resume"}[resume], func(t *testing.T) {
+			capturePath := filepath.Join(t.TempDir(), "codex-requests.jsonl")
+			if err := os.WriteFile(capturePath, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			requireCodexTestCommand(t, capturePath, nil)
+			env := append(os.Environ(), processExitHelperEnv+"=codex", "BYSPACE_CODEX_CAPTURE_PATH="+capturePath)
+			handle := ""
+			if resume {
+				handle = "thread-existing"
+			}
+			sess, err := startCodexSessionWithArgs(LaunchConfig{
+				Cwd: t.TempDir(), Model: "gpt-5.4", ModeID: "auto-review", SessionHandle: handle, Env: env,
+			}, exe, []string{"-test.run=^TestProcessExitSubprocessHelper$", "--"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer sess.Close()
+			raw, err := os.ReadFile(capturePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var threadParams map[string]any
+			wantedMethod := "thread/start"
+			if resume {
+				wantedMethod = "thread/resume"
+			}
+			for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+				var req map[string]any
+				if json.Unmarshal([]byte(line), &req) != nil || req["method"] != wantedMethod {
+					continue
+				}
+				threadParams, _ = req["params"].(map[string]any)
+			}
+			if threadParams == nil || threadParams["approvalsReviewer"] != "auto_review" {
+				t.Fatalf("%s params = %#v", wantedMethod, threadParams)
+			}
+			if threadParams["approvalPolicy"] != "on-request" {
+				t.Fatalf("%s approvalPolicy = %#v", wantedMethod, threadParams["approvalPolicy"])
+			}
+			sandbox, _ := threadParams["sandbox"].(string)
+			if sandbox != "workspace-write" {
+				t.Fatalf("%s sandbox = %q, want workspace-write", wantedMethod, sandbox)
+			}
+		})
+	}
+}
+
+func runProcessExitOMPHelper() int {
+	if os.Getenv("BYSPACE_OMP_FAIL_STDERR") == "1" {
+		fmt.Fprintln(os.Stderr, "private login token fixture-secret C:/private/account.json")
+		return 1
+	}
+	encoder := json.NewEncoder(os.Stdout)
+	decoder := json.NewDecoder(os.Stdin)
+	if encoder.Encode(map[string]any{"type": "ready", "protocolVersion": 1}) != nil {
+		return 2
+	}
+	for {
+		var request map[string]any
+		if err := decoder.Decode(&request); err != nil {
+			return 0
+		}
+		id := request["id"]
+		command := request["type"]
+		if command == "get_available_models" {
+			if encoder.Encode(map[string]any{"type": "response", "id": id, "command": command, "success": true, "data": map[string]any{"models": []any{map[string]any{"provider": "openai", "id": "gpt-5", "name": "GPT-5", "reasoning": true, "thinking": map[string]any{"efforts": []string{"low", "high"}, "defaultLevel": "high"}}}}}) != nil {
+				return 2
+			}
+			continue
+		}
+		if command == "set_fast_mode" {
+			if encoder.Encode(map[string]any{"type": "response", "id": id, "command": command, "success": true, "data": map[string]any{"enabled": request["enabled"], "active": request["enabled"]}}) != nil {
+				return 2
+			}
+			continue
+		}
+		if command == "prompt" {
+			if encoder.Encode(map[string]any{"type": "extension_ui_request", "id": "approval-1", "method": "select", "title": "Allow tool: read", "options": []string{"Approve Once", "Deny"}}) != nil {
+				return 2
+			}
+			var permissionResponse map[string]any
+			if err := decoder.Decode(&permissionResponse); err != nil || permissionResponse["type"] != "extension_ui_response" || permissionResponse["id"] != "approval-1" || permissionResponse["value"] != "Approve Once" {
+				return 3
+			}
+			for _, event := range []map[string]any{
+				{"type": "agent_start"},
+				{"type": "turn_start"},
+				{"type": "tool_execution_start", "toolCallId": "tool-1", "toolName": "read", "args": map[string]any{"path": "README.md"}},
+				{"type": "tool_execution_update", "toolCallId": "tool-1", "toolName": "read", "partialResult": map[string]any{"content": "partial"}},
+				{"type": "tool_execution_end", "toolCallId": "tool-1", "toolName": "read", "result": map[string]any{"content": "done"}},
+				{"type": "message_end", "message": map[string]any{"role": "assistant", "responseId": "response-1", "content": []any{map[string]any{"type": "text", "text": "OMP reply"}}}},
+				{"type": "agent_end", "isTerminal": true},
+			} {
+				if encoder.Encode(event) != nil {
+					return 2
+				}
+			}
+		}
+		if encoder.Encode(map[string]any{"type": "response", "id": id, "command": command, "success": true, "data": map[string]any{}}) != nil {
+			return 2
+		}
+	}
+}
+
+func TestOMPStartupErrorDoesNotExposeStderrSecrets(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := LaunchConfig{
+		Provider: "omp", Cwd: t.TempDir(),
+		Env:            append(os.Environ(), processExitHelperEnv+"=omp", "BYSPACE_OMP_FAIL_STDERR=1"),
+		ProviderConfig: map[string]any{"command": []any{exe, "-test.run=^TestProcessExitSubprocessHelper$", "--"}},
+	}
+	session, err := StartProviderSession(cfg)
+	if err == nil && session != nil {
+		_ = session.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "OMP exited before ready") {
+		t.Fatalf("startup error = %v", err)
+	}
+	for _, secret := range []string{"fixture-secret", "C:/private/account.json", "private login token"} {
+		if strings.Contains(err.Error(), secret) {
+			t.Fatalf("startup error leaked %q: %v", secret, err)
+		}
+	}
+}
+
+func TestProbeOMPCatalogUsesNativeModelRPC(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := LaunchConfig{Provider: "omp", Cwd: t.TempDir(), Env: append(os.Environ(), processExitHelperEnv+"=omp"), ProviderConfig: map[string]any{"command": []any{exe, "-test.run=^TestProcessExitSubprocessHelper$", "--"}}}
+	catalog := ProbeOMPCatalog(t.Context(), cfg)
+	if catalog.Error != "" || !catalog.ModelsProvided || len(catalog.Models) != 1 {
+		t.Fatalf("catalog = %+v", catalog)
+	}
+	model := catalog.Models[0]
+	if model.ID != "openai/gpt-5" || model.DefaultThinkingOptionID != "high" || len(model.ThinkingOptions) != 3 {
+		t.Fatalf("model = %+v", model)
+	}
+}
+
+func TestConfiguredOMPUsesNativeJSONLSession(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := LaunchConfig{
+		Provider: "byomp", Cwd: t.TempDir(), Env: append(os.Environ(), processExitHelperEnv+"=omp"),
+		ProviderConfig: map[string]any{"extends": "omp", "command": []any{exe, "-test.run=^TestProcessExitSubprocessHelper$", "--"}},
+	}
+	session, err := StartProviderSession(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	permissionEvents := make(chan map[string]any, 1)
+	var streamEvents []map[string]any
+	unsubscribe := session.OnEvent(func(event map[string]any) {
+		if event["type"] == "permission_requested" {
+			permissionEvents <- event
+		}
+		streamEvents = append(streamEvents, event)
+	})
+	defer unsubscribe()
+	promptDone := make(chan error, 1)
+	go func() { promptDone <- session.Prompt(t.Context(), "hello OMP", nil) }()
+	select {
+	case event := <-permissionEvents:
+		request, _ := event["request"].(map[string]any)
+		if request["id"] != "approval-1" || request["kind"] != "tool" {
+			t.Fatalf("permission request = %#v", request)
+		}
+		if len(session.PendingPermissions()) != 1 {
+			t.Fatal("pending OMP permission missing")
+		}
+		if err := session.RespondToPermission("approval-1", map[string]any{"behavior": "allow", "selectedActionId": "option-0"}); err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("OMP permission request was not emitted")
+	}
+	if err := <-promptDone; err != nil {
+		t.Fatal(err)
+	}
+	if err := session.WaitForFinish(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := session.LastAssistantText(); got != "OMP reply" {
+		t.Fatalf("assistant text = %q", got)
+	}
+	if len(session.PendingPermissions()) != 0 {
+		t.Fatal("OMP permission remained pending after response")
+	}
+	streamed := false
+	runningToolStream := false
+	completedToolStream := false
+	for _, event := range streamEvents {
+		if event["type"] == "byspace_stream_timeline" {
+			streamed = true
+			item, _ := event["item"].(sdk.TimelineItem)
+			if item.CallID == "tool-1" && item.Status == "running" {
+				runningToolStream = true
+			}
+			if item.CallID == "tool-1" && item.Status == "completed" {
+				completedToolStream = true
+			}
+		}
+	}
+	if !streamed {
+		t.Fatalf("OMP text delta was not streamed: %+v", streamEvents)
+	}
+	if !runningToolStream || !completedToolStream {
+		t.Fatalf("OMP tool lifecycle states not streamed (running=%t completed=%t): %+v", runningToolStream, completedToolStream, streamEvents)
+	}
+	toolCompleted := false
+	assistantFound := false
+	for _, entry := range session.Timeline() {
+		if entry.Item.CallID == "tool-1" && entry.Item.Type == "tool_call" && entry.Item.Status == "completed" {
+			toolCompleted = true
+		}
+		if entry.Item.Text == "OMP reply" && entry.Item.Type == "assistant_message" {
+			assistantFound = true
+		}
+	}
+	if !assistantFound {
+		t.Fatalf("OMP response missing from timeline: %+v", session.Timeline())
+	}
+	if !toolCompleted {
+		t.Fatalf("OMP tool lifecycle did not complete: %+v", session.Timeline())
+	}
+}
+
 func TestCodexSessionHonorsReadOnlyVerifierTurnParams(t *testing.T) {
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
+	requireCodexTestCommand(t, exe, []string{"-test.run=^TestProcessExitSubprocessHelper$", "--"})
 	capturePath := filepath.Join(t.TempDir(), "codex-requests.jsonl")
+	if err := os.WriteFile(capturePath, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	requireCodexTestCommand(t, capturePath, nil)
 	env := append(os.Environ(),
 		processExitHelperEnv+"=codex",
 		"BYSPACE_CODEX_CAPTURE_PATH="+capturePath,
@@ -521,11 +774,8 @@ func TestACPProcessExitAndCloseSuppression(t *testing.T) {
 }
 
 func TestOpenCodeProcessExitAndShutdownSuppression(t *testing.T) {
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	helperArgs := []string{"-test.run=^TestProcessExitSubprocessHelper$", "--"}
+	exe := verifiedOpenCodeFixtureCommand(t, helperArgs)
 
 	t.Run("unexpected_server_death_notifies_attached_sessions", func(t *testing.T) {
 		pool := NewOpenCodePool(t.TempDir(), exe, helperArgs)
@@ -537,88 +787,43 @@ func TestOpenCodeProcessExitAndShutdownSuppression(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		sess1, err := newHTTPOpenCodeSessionForVersion(LaunchConfig{Cwd: t.TempDir()}, server.URL, server.Version, server.Password)
+		sess1, err := newHTTPOpenCodeSessionForVersion(LaunchConfig{Cwd: t.TempDir()}, server.URL, server.Version, server.password)
 		if err != nil {
 			t.Fatal(err)
 		}
 		sess1.attachServer(server)
 		defer sess1.Close()
 
-		sess2, err := newHTTPOpenCodeSessionForVersion(LaunchConfig{Cwd: t.TempDir()}, server.URL, server.Version, server.Password)
+		sess2, err := newHTTPOpenCodeSessionForVersion(LaunchConfig{Cwd: t.TempDir()}, server.URL, server.Version, server.password)
 		if err != nil {
 			t.Fatal(err)
 		}
 		sess2.attachServer(server)
 		defer sess2.Close()
 
-		events1 := make(chan map[string]any, 8)
-		status1InCallback := make(chan string, 1)
-		sess1.OnEvent(func(ev map[string]any) {
-			if ev["type"] == "process_exit" {
-				status1InCallback <- sess1.Status()
-				_ = sess1.Close()
-			}
-			events1 <- ev
-		})
-
-		events2 := make(chan map[string]any, 8)
-		sess2.OnEvent(func(ev map[string]any) { events2 <- ev })
-
-		if err := sess2.Prompt(context.Background(), "hello", nil); err != nil {
+		oldSessionID := sess2.sessionID
+		events := make(chan map[string]any, 8)
+		sess2.OnEvent(func(ev map[string]any) { events <- ev })
+		if err := server.process.root.Kill(); err != nil {
 			t.Fatal(err)
 		}
-		waitDone := make(chan error, 1)
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
-			waitDone <- sess2.WaitForFinish(ctx)
-		}()
-		deadline := time.Now().Add(2 * time.Second)
+		deadline := time.Now().Add(5 * time.Second)
 		for {
 			sess2.mu.Lock()
-			registered := len(sess2.finishWaiters) == 1
+			recovered := sess2.baseURL != server.URL && sess2.sessionID == oldSessionID && sess2.status != "closed"
 			sess2.mu.Unlock()
-			if registered {
+			if recovered {
 				break
 			}
 			if time.Now().After(deadline) {
-				t.Fatal("WaitForFinish waiter did not register")
+				t.Fatal("session did not reconnect to replacement OpenCode server")
 			}
-			time.Sleep(5 * time.Millisecond)
+			time.Sleep(10 * time.Millisecond)
 		}
-
-		if err := server.cmd.Process.Kill(); err != nil {
-			t.Fatal(err)
+		if sess1.Status() == "closed" || sess2.Status() == "closed" {
+			t.Fatal("server replacement closed an existing session")
 		}
-
-		ev1 := waitForProcessExitEvent(t, events1, 3*time.Second)
-		ev2 := waitForProcessExitEvent(t, events2, 3*time.Second)
-		for _, ev := range []map[string]any{ev1, ev2} {
-			msg, _ := ev["error"].(string)
-			if !strings.Contains(msg, "opencode server exited") {
-				t.Fatalf("process_exit error = %q", msg)
-			}
-		}
-		if got := <-status1InCallback; got != "closed" {
-			t.Fatalf("status inside callback = %q, want closed", got)
-		}
-		if sess1.Status() != "closed" || sess2.Status() != "closed" {
-			t.Fatalf("statuses = (%q, %q), want both closed", sess1.Status(), sess2.Status())
-		}
-		if !strings.Contains(sess1.LastError(), "opencode server exited") || !strings.Contains(sess2.LastError(), "opencode server exited") {
-			t.Fatalf("LastError = (%q, %q)", sess1.LastError(), sess2.LastError())
-		}
-		select {
-		case waitErr := <-waitDone:
-			if waitErr == nil {
-				t.Fatal("WaitForFinish returned nil on unexpected server death")
-			}
-		case <-time.After(3 * time.Second):
-			t.Fatal("WaitForFinish remained blocked")
-		}
-		if err := sess2.WaitForFinish(context.Background()); err == nil || !strings.Contains(err.Error(), "opencode server exited") {
-			t.Fatalf("late waiter did not receive retained server exit: %v", err)
-		}
+		assertNoProcessExitEvent(t, events, 100*time.Millisecond)
 
 		nextServer, err := pool.Acquire(context.Background())
 		if err != nil {
@@ -638,7 +843,7 @@ func TestOpenCodeProcessExitAndShutdownSuppression(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sess, err := newHTTPOpenCodeSessionForVersion(LaunchConfig{Cwd: t.TempDir()}, server.URL, server.Version, server.Password)
+		sess, err := newHTTPOpenCodeSessionForVersion(LaunchConfig{Cwd: t.TempDir()}, server.URL, server.Version, server.password)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -697,17 +902,21 @@ func TestOpenCodeProcessExitAndShutdownSuppression(t *testing.T) {
 		pool.mu.Lock()
 		srv := pool.current
 		pool.mu.Unlock()
-		if srv == nil || srv.cmd == nil || srv.cmd.Process == nil {
+		if srv == nil || srv.process == nil || srv.process.root == nil {
 			t.Fatalf("expected live shared OpenCodeServer, got %+v", srv)
 		}
-		if err := srv.cmd.Process.Kill(); err != nil {
+		if err := srv.process.root.Kill(); err != nil {
 			t.Fatal(err)
 		}
 
-		waitForProcessExitEvent(t, events2, 3*time.Second)
-		if sess2.Status() != "closed" {
-			t.Fatalf("sess2.Status() = %q, want closed", sess2.Status())
+		deadline := time.Now().Add(5 * time.Second)
+		for sess2.Status() == "closed" || sess2.baseURL == srv.URL {
+			if time.Now().After(deadline) {
+				t.Fatal("remaining session did not recover after sibling close")
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
 		assertNoProcessExitEvent(t, events1, 200*time.Millisecond)
+		assertNoProcessExitEvent(t, events2, 200*time.Millisecond)
 	})
 }

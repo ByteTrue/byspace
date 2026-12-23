@@ -49,7 +49,7 @@ func TestUninstallRecordsEmptySelectionSoStartupDoesNotReinstall(t *testing.T) {
 	// A real Pi probe may still be writing its model store into the temporary
 	// user home when the second server shuts down. This test only needs skills.
 	opts := Options{HomeDir: homeDir, Version: "0.0.0-test", PiCommand: filepath.Join(homeDir, "no-pi")}
-	srv, err := New(opts)
+	srv, err := New(isolatedServerOptions(t, opts))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestUninstallRecordsEmptySelectionSoStartupDoesNotReinstall(t *testing.T) {
 
 	// The real check: the next startup on the same home must not bring them back.
 	waitForProviderCatalogIdle(srv)
-	restarted, err := New(opts)
+	restarted, err := New(isolatedServerOptions(t, opts))
 	if err != nil {
 		t.Fatal(err)
 	}

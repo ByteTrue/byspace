@@ -98,7 +98,7 @@ type rewoundTimelineSession struct{ *idleStubSession }
 func (*rewoundTimelineSession) StreamSeq() int { return 100 }
 
 func TestFetchAgentTimelineRewoundWindow(t *testing.T) {
-	srv := newIsolatedTestServer(t, t.TempDir())
+	srv := newStubFactoryTestServer(t, "pi", "")
 	rec := coldAgent(t, srv, "agent_rewound", "pi")
 	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) {
 		sess := &rewoundTimelineSession{&idleStubSession{}}
@@ -127,7 +127,7 @@ func TestFetchAgentTimelineRewoundWindow(t *testing.T) {
 }
 
 func TestFetchAgentTimelineProjectedCoverage(t *testing.T) {
-	srv := newIsolatedTestServer(t, t.TempDir())
+	srv := newStubFactoryTestServer(t, "pi", "")
 	rec := coldAgent(t, srv, "agent_pages", "pi")
 	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) {
 		sess := &idleStubSession{}

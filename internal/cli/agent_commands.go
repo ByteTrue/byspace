@@ -135,6 +135,60 @@ func runAgentDetach(args []string, stdout io.Writer) error {
 	})
 }
 
+func runAgentResolveHandoff(args []string, stdout io.Writer) error {
+	c := newAgentCommand("resolve-handoff", stdout)
+	continueWithoutResend := c.Bool("continue-without-resending-context", false, "acknowledge the uncertain handoff and continue without resending prior private context")
+	expectedAttempt := c.String("attempt-id", "", "only resolve this recorded handoff attempt")
+	return c.run(args, 10*time.Second, func(ctx context.Context, ws cliWS) error {
+		if !*continueWithoutResend {
+			return errors.New("explicit confirmation is required: pass --continue-without-resending-context after reviewing the native conversation; native work may already have occurred and prior private context will not be resent")
+		}
+		agent, err := c.snapshot(ctx, ws)
+		if err != nil {
+			return err
+		}
+		recovery, _ := agent["handoffRecovery"].(map[string]any)
+		if recovery == nil {
+			return fmt.Errorf("agent %s has no uncertain provider handoff", c.id)
+		}
+		attemptID, _ := recovery["attemptId"].(string)
+		provider, _ := recovery["provider"].(string)
+		if provider == "" {
+			provider, _ = agent["provider"].(string)
+		}
+		sessionID, _ := recovery["sessionId"].(string)
+		if sessionID == "" {
+			if persistence, ok := agent["persistence"].(map[string]any); ok {
+				sessionID, _ = persistence["sessionId"].(string)
+			}
+		}
+		if attemptID == "" || provider == "" || sessionID == "" {
+			return errors.New("agent handoff recovery identity is incomplete")
+		}
+		if *expectedAttempt != "" && *expectedAttempt != attemptID {
+			return fmt.Errorf("handoff attempt changed: expected %s but current attempt is %s", *expectedAttempt, attemptID)
+		}
+		result, err := c.request(ctx, ws, map[string]any{
+			"type":              "agent.handoff.resolve.request",
+			"expectedProvider":  provider,
+			"expectedSessionId": sessionID,
+			"expectedAttemptId": attemptID,
+			"resolution":        "continue_without_resending_context",
+		}, "agent.handoff.resolve.response")
+		if err != nil {
+			return err
+		}
+		if result["accepted"] != true {
+			return errors.New("handoff resolution was not confirmed")
+		}
+		c.result["resolved"] = true
+		if !c.json {
+			fmt.Fprintf(stdout, "continued %s without resending prior private context\n", c.id)
+		}
+		return nil
+	})
+}
+
 func runAgentStop(args []string, stdout io.Writer) error {
 	c := newAgentCommand("stop", stdout)
 	return c.run(args, 30*time.Second, func(ctx context.Context, ws cliWS) error {

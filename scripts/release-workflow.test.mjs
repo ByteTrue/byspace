@@ -54,7 +54,7 @@ test("race partitions only server, and runs the other packages exactly once", ()
   assert.match(race, /shard: \[race, race-server-1, race-server-2, race-server-3\]/);
   assert.match(
     race,
-    /if \[\[ "\$\{\{ matrix.shard \}\}" == race \]\]; then\s+go test -race \.\/internal\/cli \.\/internal\/store \.\/internal\/tunnel -count=1\s+else\s+node scripts\/go-server-shard.mjs \$\{\{ strategy.job-index \}\} \$\(\( \$\{\{ strategy.job-total \}\} - 1 \)\) --race/,
+    /if \[\[ "\$\{\{ matrix.shard \}\}" == race \]\]; then\s+go test -race \.\/internal\/cli \.\/internal\/store -count=1\s+else\s+node scripts\/go-server-shard.mjs \$\{\{ strategy.job-index \}\} \$\(\( \$\{\{ strategy.job-total \}\} - 1 \)\) --race/,
   );
 });
 

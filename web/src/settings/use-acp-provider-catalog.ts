@@ -20,14 +20,22 @@ const localPresets: AcpProviderCatalogItem[] = [
     command: ["agy", "acp"],
   },
   {
-    id: "muse-code",
+    id: "muse",
     title: "Muse Code",
-    description: "Experimental ACP for Meta Muse Code (muse acp)",
-    summaryKey: "providerCatalog.museCode.summary",
+    description: "Meta Muse Code native MSP agent",
     iconSvg: null,
     installLink: "https://dev.meta.ai/docs/muse-code",
-    command: ["muse", "acp"],
-    env: { MUSE_EXPERIMENTAL_ACP: "on" },
+    extends: "muse",
+    command: ["muse"],
+  },
+  {
+    id: "omp",
+    title: "Oh My Pi",
+    description: "Oh My Pi native JSONL RPC coding agent",
+    iconSvg: null,
+    installLink: "https://github.com/can1357/oh-my-pi",
+    extends: "omp",
+    command: ["omp", "--mode", "rpc-ui"],
   },
 ];
 
@@ -57,7 +65,7 @@ export function buildAcpProviderConfigPatch(
   return {
     providers: {
       [entry.id]: {
-        extends: "acp",
+        extends: entry.extends ?? "acp",
         label: entry.title,
         description: entry.description,
         command: [...entry.command],

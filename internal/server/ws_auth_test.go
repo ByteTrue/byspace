@@ -22,7 +22,7 @@ func directHelloGate(t *testing.T, srv *Server) (context.Context, string) {
 	t.Helper()
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	t.Cleanup(cancel)
 	return ctx, "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
 }

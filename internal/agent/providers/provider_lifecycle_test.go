@@ -4,17 +4,40 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
 func TestMain(m *testing.M) {
+	if os.Getenv("BYSPACE_TEST_STRICT_ACP") == "1" {
+		os.Exit(runOpenCodeExplicitACPFixture())
+	}
+	if os.Getenv("BYSPACE_CLAUDE_QUOTA_PEER") == "1" {
+		runClaudeQuotaPeer()
+		return
+	}
+	if os.Getenv("BYSPACE_MUSE_ADMISSION_PEER") == "1" {
+		runMuseAdmissionPeer()
+		return
+	}
+	if (os.Getenv("BYSPACE_AGY_FIXTURE") == "1" || os.Getenv("BYSPACE_AGY_SCRIPT") != "" || os.Getenv("BYSPACE_AGY_REPLAY_DIR") != "") && slices.Contains(os.Args, "--version") {
+		fmt.Println("1.5.25")
+		os.Exit(0)
+	}
+	if os.Getenv("BYSPACE_MUSE_HELPER") == "1" {
+		runMuseMSPHelper()
+		return
+	}
 	switch os.Getenv("BYSPACE_PROVIDER_HELPER") {
+	case "scoped-launch":
+		os.Exit(runScopedLaunchHelper())
 	case "shutdown-tree", "shutdown-leaf":
 		os.Exit(runShutdownTreeHelper())
 	case "jsonrpc-error":
@@ -23,6 +46,8 @@ func TestMain(m *testing.M) {
 	case "claude-prompt":
 		runClaudePromptHelper()
 		return
+	case "provider-transport":
+		os.Exit(runProviderTransportHelper())
 	case "acp-conformance":
 		os.Exit(runACPConformanceHelper())
 	}
@@ -42,6 +67,9 @@ func runJSONRPCErrorHelper() {
 			os.Exit(2)
 		}
 		response := map[string]any{"jsonrpc": "2.0", "id": request["id"], "result": map[string]any{}}
+		if request["method"] == "model/list" {
+			response["result"] = map[string]any{"data": []any{map[string]any{"id": "fixture-model", "isDefault": true}}}
+		}
 		if request["method"] == failMethod {
 			response = map[string]any{
 				"jsonrpc": "2.0",
@@ -140,12 +168,26 @@ func TestACPStartReportsStartupStage(t *testing.T) {
 	})
 }
 
+func requireCodexTestCommand(t *testing.T, exe string, args []string) {
+	t.Helper()
+	info, err := os.Stat(exe)
+	if !filepath.IsAbs(exe) || err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("invalid controlled executable %q: %v", exe, err)
+	}
+	for _, arg := range args {
+		if strings.TrimSpace(arg) == "" {
+			t.Fatal("blank controlled argv")
+		}
+	}
+}
+
 func TestCodexStartReturnsNativeHandshakeErrors(t *testing.T) {
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, method := range []string{"initialize", "thread/start"} {
+	requireCodexTestCommand(t, exe, nil)
+	for _, method := range []string{"initialize", "model/list", "thread/start"} {
 		t.Run(method, func(t *testing.T) {
 			env := append(os.Environ(),
 				"BYSPACE_PROVIDER_HELPER=jsonrpc-error",

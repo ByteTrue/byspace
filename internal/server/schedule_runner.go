@@ -9,7 +9,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	agentmode "github.com/ByteTrue/byspace/internal/agent/mode"
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	agenttitle "github.com/ByteTrue/byspace/internal/agent/title"
@@ -240,9 +239,7 @@ func (s *Server) startScheduledAgent(sched schedule.StoredSchedule, runID string
 	if mode := strings.TrimSpace(config.ModeID); mode != "" {
 		requestedMode = &mode
 	}
-	modeInput := s.agentModeInput(provider, requestedMode, nil)
-	modeInput.Unattended = true
-	resolvedMode, err := agentmode.Resolve(modeInput)
+	resolvedMode, err := s.resolveAgentMode(s.backgroundContext(), provider, ws.Cwd, requestedMode, nil, true)
 	if err != nil {
 		return nil, err
 	}

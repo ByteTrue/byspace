@@ -64,9 +64,11 @@ func Resolve(in Input) (*string, error) {
 		return nil, nil
 	}
 
-	// Same provider: the parent's mode id means the same thing, so it carries over.
+	// The same provider can advertise different modes in another checkout.
 	if in.Parent.Provider == in.Provider {
-		return in.Parent.ModeID, nil
+		in.Requested = in.Parent.ModeID
+		in.Parent = nil
+		return Resolve(in)
 	}
 
 	// Different provider, but both sides are unattended and the target has an unattended mode:

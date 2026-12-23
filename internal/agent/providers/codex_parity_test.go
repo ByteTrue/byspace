@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -112,6 +113,25 @@ func TestCodexToolOutcomeLiveAndHistory(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCodexModelSwitchClearsStaleServiceTier(t *testing.T) {
+	s := &CodexSession{
+		featureValues: map[string]any{"service_tier": "flex", "plan_mode": true},
+	}
+	model, err := s.SetModel(t.Context(), "codex", "gpt-5.4-mini")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if model.ID != "gpt-5.4-mini" {
+		t.Fatalf("model = %+v", model)
+	}
+	if s.featureValues["service_tier"] != "default" {
+		t.Fatalf("unsupported service tier must explicitly become Normal: %+v", s.featureValues)
+	}
+	if s.featureValues["plan_mode"] != true {
+		t.Fatalf("unrelated feature lost: %+v", s.featureValues)
 	}
 }
 
@@ -333,5 +353,73 @@ func TestCodexCompactUsesNativeRPC(t *testing.T) {
 	}
 	if len(s.timeline) != 0 {
 		t.Fatalf("compact created a literal user turn: %#v", s.timeline)
+	}
+}
+
+func TestCodexOutputFramesAndHistoryShareCanonicalMessageID(t *testing.T) {
+	var events []map[string]any
+	s := newCodexStreamTestSession(&events)
+	s.frames = frozenFrames(s.flushFramesOnTimer)
+	defer s.frames.Stop()
+	s.handleNotificationOrRequest("item/agentMessage/delta", nil, map[string]any{"params": map[string]any{
+		"itemId": "message-4", "delta": "Native codex: ",
+	}})
+	s.handleNotificationOrRequest("item/agentMessage/delta", nil, map[string]any{"params": map[string]any{
+		"itemId": "message-4", "delta": "turn=4",
+	}})
+	item := map[string]any{"id": "message-4", "type": "agentMessage", "text": "Native codex: turn=4"}
+	s.handleNotificationOrRequest("item/completed", nil, codexItem("item/completed", item))
+
+	frames := timelineEvents(events)
+	if len(frames) != 2 {
+		t.Fatalf("frames = %#v, want leading and trailing delta frames", frames)
+	}
+	var text strings.Builder
+	for index, event := range frames {
+		streamed, _ := event["item"].(sdk.TimelineItem)
+		if streamed.Type != "assistant_message" || streamed.MessageID != "message-4" {
+			t.Fatalf("frame %d = %#v, want assistant_message message-4", index, streamed)
+		}
+		if event["seq"] != index+1 {
+			t.Fatalf("frame %d seq = %v, want %d", index, event["seq"], index+1)
+		}
+		text.WriteString(streamed.Text)
+	}
+	if text.String() != "Native codex: turn=4" {
+		t.Fatalf("streamed text = %q", text.String())
+	}
+	if len(s.timeline) != 1 || s.timeline[0].Item.Type != "assistant_message" ||
+		s.timeline[0].Item.Text != "Native codex: turn=4" || s.timeline[0].Item.MessageID != "message-4" {
+		t.Fatalf("live timeline = %#v", s.timeline)
+	}
+
+	var historyEvents []map[string]any
+	history := newCodexStreamTestSession(&historyEvents)
+	defer history.frames.Stop()
+	history.completeCodexHistoryItem(item)
+	if len(history.timeline) != 1 || history.timeline[0].Item.Type != "assistant_message" ||
+		history.timeline[0].Item.Text != s.timeline[0].Item.Text ||
+		history.timeline[0].Item.MessageID != s.timeline[0].Item.MessageID {
+		t.Fatalf("history row = %#v, live row = %#v", history.timeline, s.timeline)
+	}
+}
+
+func TestCodexCompletedOutputFrameCarriesCanonicalMessageID(t *testing.T) {
+	var events []map[string]any
+	s := newCodexStreamTestSession(&events)
+	defer s.frames.Stop()
+	item := map[string]any{"id": "message-7", "type": "agentMessage", "text": "only final"}
+	s.handleNotificationOrRequest("item/completed", nil, codexItem("item/completed", item))
+
+	frames := timelineEvents(events)
+	if len(frames) != 1 {
+		t.Fatalf("frames = %#v", frames)
+	}
+	streamed, _ := frames[0]["item"].(sdk.TimelineItem)
+	if streamed.Type != "assistant_message" || streamed.Text != "only final" || streamed.MessageID != "message-7" {
+		t.Fatalf("final frame = %#v", streamed)
+	}
+	if len(s.timeline) != 1 || s.timeline[0].Item.MessageID != streamed.MessageID || s.timeline[0].Item.Text != streamed.Text {
+		t.Fatalf("stored row = %#v, frame = %#v", s.timeline, streamed)
 	}
 }

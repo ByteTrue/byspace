@@ -40,7 +40,9 @@ func (s *inboxSession) event(kind, turn string) {
 
 func inboxFixture(t *testing.T) (*Server, *inboxSession, *inboxSession, string) {
 	t.Helper()
-	return inboxSessions(t, newTestServer(t, t.TempDir()))
+	home := t.TempDir()
+	configureStubFactoryProvider(t, home, "pi", "")
+	return inboxSessions(t, newTestServer(t, home))
 }
 func inboxSessions(t *testing.T, srv *Server) (*Server, *inboxSession, *inboxSession, string) {
 	t.Helper()
@@ -168,7 +170,7 @@ func TestChiefInboxRechecksRequestsAndAssociations(t *testing.T) {
 	if items := inboxList(t, srv); len(items) != 2 || items[0]["requestId"] != "ask-1" || items[0]["turnId"] != "build" {
 		t.Fatalf("pending: %v", items)
 	}
-	srv.handleSessionMessage(context.Background(), &recordingSink{}, json.RawMessage(`{"type":"agent_permission_response","agentId":"worker","requestId":"ask-1","response":{"behavior":"deny"}}`))
+	srv.handleSessionMessage(context.Background(), &recordingSink{}, json.RawMessage(`{"type":"agent.permission.respond.request","agentId":"worker","requestId":"ask-1","response":{"behavior":"deny"}}`))
 	srv.handleSessionMessage(context.Background(), &recordingSink{}, json.RawMessage(`{"type":"agent.detach.request","agentId":"detached","requestId":"unlink"}`))
 	second.event("failed", "macos")
 	if items := inboxList(t, srv); len(items) != 1 || items[0]["agentId"] != "second" {
@@ -198,7 +200,7 @@ func TestChiefInboxPiRestartWithHeartbeatDisabled(t *testing.T) {
 	if err := srv.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := New(Options{HomeDir: srv.HomeDir(), Version: "test", PiCommand: "node"})
+	reopened, err := New(isolatedServerOptions(t, Options{HomeDir: srv.HomeDir(), Version: "test", PiCommand: "node"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,7 +340,7 @@ func TestChiefInboxLateAnswerSuppressesStaleDelivery(t *testing.T) {
 		t.Fatal(p)
 	}
 	worker.message("correction")
-	srv.handleSessionMessage(context.Background(), &recordingSink{}, json.RawMessage(`{"type":"agent_permission_response","agentId":"worker","requestId":"question","response":{"behavior":"deny"}}`))
+	srv.handleSessionMessage(context.Background(), &recordingSink{}, json.RawMessage(`{"type":"agent.permission.respond.request","agentId":"worker","requestId":"question","response":{"behavior":"deny"}}`))
 	second.event("completed", "independent")
 	chief.event("completed", "approval")
 	if p := nextInboxPrompt(t, chief); !strings.Contains(p, "independent") || strings.Contains(p, `"messageId":"correction"`) {
@@ -367,7 +369,7 @@ func TestChiefInboxResolvedPermissionInvalidatesMixedDraft(t *testing.T) {
 		t.Fatalf("expected a mixed batch: %s", p)
 	}
 	chief.event("started", "review")
-	srv.handleSessionMessage(t.Context(), &recordingSink{}, json.RawMessage(`{"type":"agent_permission_response","agentId":"worker","requestId":"approval","response":{"behavior":"deny"}}`))
+	srv.handleSessionMessage(t.Context(), &recordingSink{}, json.RawMessage(`{"type":"agent.permission.respond.request","agentId":"worker","requestId":"approval","response":{"behavior":"deny"}}`))
 	if items := inboxList(t, srv); len(items) != 1 || items[0]["turnId"] != "build" {
 		t.Fatalf("answered request still active: %v", items)
 	}
@@ -533,7 +535,7 @@ func TestChiefInboxRestartAfterWorkerInterruption(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Prevent an actual provider launch while inspecting the recovered work.
-	reopened, err := New(Options{HomeDir: srv.HomeDir(), Version: "test", PiCommand: filepath.Join(t.TempDir(), "missing")})
+	reopened, err := New(isolatedServerOptions(t, Options{HomeDir: srv.HomeDir(), Version: "test", PiCommand: filepath.Join(t.TempDir(), "missing")}))
 	if err != nil {
 		t.Fatal(err)
 	}

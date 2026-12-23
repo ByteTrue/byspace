@@ -9,7 +9,7 @@ import "testing"
 // Only runtime-state gates remain (app and daemon ship together, so always-on
 // capabilities are unconditional). This test keeps the surviving gates honest.
 func TestDeclaredFeaturesAreImplemented(t *testing.T) {
-	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test", PiCommand: writeFaithfulFakePi(t)})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test", PiCommand: writeFaithfulFakePi(t)}))
 	if err != nil {
 		t.Fatal(err)
 	}

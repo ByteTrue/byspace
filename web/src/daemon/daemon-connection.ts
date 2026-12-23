@@ -48,7 +48,6 @@ import type {
   AgentStreamEventPayload,
   AgentSnapshotPayload,
   ProjectPlacementPayload,
-  AgentPermissionResolvedMessage,
   CreateAgentRequestMessage,
   CreateBySpaceWorktreeRequest,
   FileDownloadTokenResponse,
@@ -138,6 +137,7 @@ import type {
   ChiefTriggerResponse,
 } from "@/protocol/messages";
 import type {
+  AgentHandoffRecovery,
   AgentPermissionRequest,
   AgentPermissionResponse,
   AgentPersistenceHandle,
@@ -441,6 +441,7 @@ export interface DaemonConnectionTrace {
 }
 
 export interface SendMessageOptions {
+  providerSwitch?: SendAgentMessageRequest["providerSwitch"];
   messageId?: string;
   activeTurnBehavior?: ActiveTurnBehavior;
   images?: Array<{ data: string; mimeType: string }>;
@@ -561,6 +562,10 @@ type ListAvailableProvidersPayload = ListAvailableProvidersResponse["payload"];
 type GetProvidersSnapshotPayload = GetProvidersSnapshotResponseMessage["payload"];
 type RefreshProvidersSnapshotPayload = RefreshProvidersSnapshotResponseMessage["payload"];
 type ProviderDiagnosticPayload = ProviderDiagnosticResponseMessage["payload"];
+type ProviderUsageListPayload = Extract<
+  SessionOutboundMessage,
+  { type: "provider.usage.list.response" }
+>["payload"];
 type DaemonStatusPayload = DaemonGetStatusResponse["payload"];
 type DaemonPairingOfferPayload = DaemonGetPairingOfferResponse["payload"];
 type DiagnosticsPayload = DiagnosticsResponse["payload"];
@@ -589,7 +594,10 @@ interface ListCommandsOptions {
   requestId?: string;
   draftConfig?: ListCommandsDraftConfig;
 }
-type AgentPermissionResolvedPayload = AgentPermissionResolvedMessage["payload"];
+interface ProviderInstallationInspectOptions {
+  provider: string;
+  refresh?: boolean;
+}
 type ListTerminalsPayload = ListTerminalsResponse["payload"];
 type CreateTerminalPayload = CreateTerminalResponse["payload"];
 export type RenameTerminalResult = z.infer<typeof RenameTerminalResponseSchema>["payload"];
@@ -986,7 +994,8 @@ type SetDaemonConfigResponse = Extract<
 type CorrelatedResponseMessage =
   | Extract<SessionOutboundMessage, { payload: { requestId: string } }>
   | GetDaemonConfigResponse
-  | SetDaemonConfigResponse;
+  | SetDaemonConfigResponse
+  | PullRequestTimelineResponse;
 type CorrelatedResponseType = CorrelatedResponseMessage["type"];
 type CorrelatedResponsePayload<TType extends CorrelatedResponseType> = Extract<
   CorrelatedResponseMessage,
@@ -1331,6 +1340,19 @@ export class WorkspaceRecoveryConflictError extends Error {
     super(message);
     this.name = "WorkspaceRecoveryConflictError";
     this.conflictingWorkspaceId = conflictingWorkspaceId;
+  }
+}
+
+export class AgentHandoffResolutionError extends Error {
+  constructor(
+    readonly agentId: string,
+    readonly recovery: AgentHandoffRecovery,
+    readonly requestId: string,
+    message: string,
+    cause?: unknown,
+  ) {
+    super(message, { cause });
+    this.name = "AgentHandoffResolutionError";
   }
 }
 
@@ -3583,6 +3605,28 @@ export class DaemonConnection {
     }
   }
 
+  async resolveAgentHandoff(agentId: string, recovery: AgentHandoffRecovery): Promise<void> {
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.handoff.resolve.response">({
+        message: {
+          type: "agent.handoff.resolve.request",
+          agentId,
+          expectedProvider: recovery.provider,
+          expectedSessionId: recovery.sessionId,
+          expectedAttemptId: recovery.attemptId,
+          resolution: "continue_without_resending_context",
+        },
+      });
+    if (!payload.accepted) {
+      throw new AgentHandoffResolutionError(
+        agentId,
+        recovery,
+        payload.requestId,
+        payload.error ?? "resolveAgentHandoff rejected",
+      );
+    }
+  }
+
   async updateAgent(
     agentId: string,
     updates: { name?: string; labels?: Record<string, string> },
@@ -4103,6 +4147,7 @@ export class DaemonConnection {
       text,
       ...(messageId ? { messageId } : {}),
       ...(options?.activeTurnBehavior ? { activeTurnBehavior: options.activeTurnBehavior } : {}),
+      ...(options?.providerSwitch ? { providerSwitch: options.providerSwitch } : {}),
       ...(options?.images ? { images: options.images } : {}),
       ...(options?.attachments ? { attachments: options.attachments } : {}),
     });
@@ -4191,10 +4236,15 @@ export class DaemonConnection {
     }
   }
 
-  async setAgentMode(agentId: string, modeId: string): Promise<AgentProviderNotice | null> {
+  async setAgentMode(
+    agentId: string,
+    modeId: string,
+    options?: { expectedProvider: string },
+  ): Promise<AgentProviderNotice | null> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
       type: "set_agent_mode_request",
+      expectedProvider: options?.expectedProvider,
       agentId,
       modeId,
       requestId,
@@ -4219,10 +4269,15 @@ export class DaemonConnection {
     return payload.notice ?? null;
   }
 
-  async setAgentModel(agentId: string, modelId: string | null): Promise<void> {
+  async setAgentModel(
+    agentId: string,
+    modelId: string | null,
+    options?: { expectedProvider: string },
+  ): Promise<void> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
       type: "set_agent_model_request",
+      expectedProvider: options?.expectedProvider,
       agentId,
       modelId,
       requestId,
@@ -4246,10 +4301,16 @@ export class DaemonConnection {
     }
   }
 
-  async setAgentFeature(agentId: string, featureId: string, value: unknown): Promise<void> {
+  async setAgentFeature(
+    agentId: string,
+    featureId: string,
+    value: unknown,
+    options?: { expectedProvider: string },
+  ): Promise<void> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
       type: "set_agent_feature_request",
+      expectedProvider: options?.expectedProvider,
       agentId,
       featureId,
       value,
@@ -4277,10 +4338,12 @@ export class DaemonConnection {
   async setAgentThinkingOption(
     agentId: string,
     thinkingOptionId: string | null,
+    options?: { expectedProvider: string },
   ): Promise<AgentProviderNotice | null> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
       type: "set_agent_thinking_request",
+      expectedProvider: options?.expectedProvider,
       agentId,
       thinkingOptionId,
       requestId,
@@ -4314,10 +4377,12 @@ export class DaemonConnection {
   async applyAgentConfig(
     agentId: string,
     config: AgentConfigApply,
+    options?: { expectedProvider: string },
   ): Promise<AgentProviderNotice | null> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
       type: "agent.config.apply.request",
+      expectedProvider: options?.expectedProvider,
       agentId,
       config,
       requestId,
@@ -5381,6 +5446,61 @@ export class DaemonConnection {
   // Provider Models / Commands
   // ============================================================================
 
+  async inspectProviderInstallation(options: ProviderInstallationInspectOptions) {
+    return this.sendNamespacedCorrelatedSessionRequest<"provider.installation.inspect.response">({
+      message: {
+        type: "provider.installation.inspect.request",
+        provider: options.provider,
+        refresh: options.refresh ?? false,
+      },
+    });
+  }
+
+  async checkProviderInstallation(options: ProviderInstallationInspectOptions) {
+    return this.sendNamespacedCorrelatedSessionRequest<"provider.installation.check.response">({
+      message: {
+        type: "provider.installation.check.request",
+        provider: options.provider,
+        refresh: options.refresh ?? false,
+      },
+    });
+  }
+
+  async updateProviderInstallation(provider: string) {
+    return this.sendNamespacedCorrelatedSessionRequest<"provider.installation.update.response">({
+      message: { type: "provider.installation.update.request", provider },
+    });
+  }
+
+  async getProviderInstallationUpdate(provider: string) {
+    return this.sendNamespacedCorrelatedSessionRequest<"provider.installation.get_update.response">(
+      {
+        message: { type: "provider.installation.get_update.request", provider },
+      },
+    );
+  }
+
+  async cancelProviderInstallationUpdate(provider: string, operationId: string) {
+    return this.sendNamespacedCorrelatedSessionRequest<"provider.installation.cancel_update.response">(
+      {
+        message: { type: "provider.installation.cancel_update.request", provider, operationId },
+      },
+    );
+  }
+
+  async listProviderAccountUsage(
+    options: { sourceId?: string; refresh?: boolean; requestId?: string } = {},
+  ): Promise<ProviderUsageListPayload> {
+    return this.sendNamespacedCorrelatedSessionRequest({
+      requestId: options.requestId,
+      message: {
+        type: "provider.usage.list.request",
+        sourceId: options.sourceId,
+        refresh: options.refresh,
+      },
+    });
+  }
+
   async listProviderModels(
     provider: AgentProvider,
     options?: { cwd?: string; requestId?: string },
@@ -5877,7 +5997,7 @@ export class DaemonConnection {
     response: AgentPermissionResponse,
   ): Promise<void> {
     this.sendSessionMessage({
-      type: "agent_permission_response",
+      type: "agent.permission.respond.request",
       agentId,
       requestId,
       response,
@@ -5889,20 +6009,20 @@ export class DaemonConnection {
     requestId: string,
     response: AgentPermissionResponse,
     timeout = 15000,
-  ): Promise<AgentPermissionResolvedPayload> {
+  ): Promise<void> {
     const message = SessionInboundMessageSchema.parse({
-      type: "agent_permission_response",
+      type: "agent.permission.respond.request",
       agentId,
       requestId,
       response,
     });
-    return this.sendRequest({
+    await this.sendRequest({
       requestId,
       message,
       timeout,
       options: { skipQueue: true },
       select: (msg) => {
-        if (msg.type !== "agent_permission_resolved") {
+        if (msg.type !== "agent.permission.respond.response") {
           return null;
         }
         if (msg.payload.requestId !== requestId) {

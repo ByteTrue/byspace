@@ -122,11 +122,15 @@ func isObjectSchemaNode(node map[string]any) bool {
 
 // ModeSetter is a session that can change mode without being relaunched.
 //
-// A mode is a launch flag on the Claude CLI, so Claude cannot implement this; Codex, OpenCode and
-// ACP apply it on the next turn. The daemon asks instead of assuming, because writing the record
-// and telling the user "applies next turn" was true for none of them.
+// Claude applies it through an acknowledged control request; Codex, OpenCode and
+// ACP can apply it on the next turn. The daemon asks instead of assuming.
 type ModeSetter interface {
 	SetMode(ctx context.Context, modeID string) error
+}
+
+// FeatureValueApplier acknowledges fallible native feature mutations before they are persisted.
+type FeatureValueApplier interface {
+	ApplyFeatureValues(ctx context.Context, values map[string]any) error
 }
 
 // FeatureValueSetter is a session whose provider reads feature toggles per turn.

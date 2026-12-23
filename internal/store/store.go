@@ -148,9 +148,11 @@ type AgentRecord struct {
 	LastStatus         string                  `json:"lastStatus"`
 	LastModeID         *string                 `json:"lastModeId,omitempty"`
 	Config             *AgentConfig            `json:"config,omitempty"`
+	CapabilitySnapshot *sdk.CapabilitySnapshot `json:"capabilitySnapshot,omitempty"`
 	RuntimeInfo        *AgentRuntimeInfo       `json:"runtimeInfo,omitempty"`
 	Usage              any                     `json:"lastUsage,omitempty"`
 	Persistence        *AgentPersistenceHandle `json:"persistence,omitempty"`
+	ProviderHistory    *ProviderHistory        `json:"providerHistory,omitempty"`
 	LastError          *string                 `json:"lastError,omitempty"`
 	RequiresAttention  bool                    `json:"requiresAttention,omitempty"`
 	AttentionReason    *string                 `json:"attentionReason,omitempty"`

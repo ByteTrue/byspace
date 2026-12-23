@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { SettingsCard } from "@/components/settings";
@@ -10,6 +10,8 @@ import { useProviderConfigActions } from "./internal/provider-config";
 import { ProviderNotice } from "./internal/provider-notice";
 import { CatalogAddedTag, CatalogAddingIndicator, ProviderRow } from "./internal/provider-row";
 import { OVERLAY_SHEET_FRAME, type ProviderSheetFrame } from "./internal/sheet-frame";
+import { ProviderCatalogInstructionLinks } from "@/settings/provider-catalog-instructions";
+import { rankProviderCatalog } from "@/settings/provider-catalog-search";
 
 function CatalogProviderRowItem({
   serverId,
@@ -45,23 +47,26 @@ function CatalogProviderRowItem({
   }, [entry, onSelect]);
 
   return (
-    <ProviderRow
-      serverId={serverId}
-      provider={entry.id}
-      label={entry.title}
-      hint={hint}
-      muted={added}
-      link={!added && !adding}
-      right={right}
-      disabled={disabled}
-      onPress={handlePress}
-      accessibilityLabel={
-        added
-          ? t("settings.providers.providerDetails", { name: entry.title })
-          : t("providerCatalog.actions.addProvider", { provider: entry.title })
-      }
-      testID={`catalog-provider-${entry.id}`}
-    />
+    <div>
+      <ProviderRow
+        serverId={serverId}
+        provider={entry.id}
+        label={entry.title}
+        hint={hint}
+        muted={added}
+        link={!added && !adding}
+        right={right}
+        disabled={disabled}
+        onPress={handlePress}
+        accessibilityLabel={
+          added
+            ? t("settings.providers.providerDetails", { name: entry.title })
+            : t("providerCatalog.actions.addProvider", { provider: entry.title })
+        }
+        testID={`catalog-provider-${entry.id}`}
+      />
+      <ProviderCatalogInstructionLinks entry={entry} className="flex flex-wrap gap-2 px-4 pb-2" />
+    </div>
   );
 }
 
@@ -87,49 +92,60 @@ export function AddProviderSheet({
   const { configuredIds, addingProviderId, add } = useProviderConfigActions(serverId);
   const [query, setQuery] = useState("");
   const [searchResetKey, setSearchResetKey] = useState(0);
+  const sessionRef = useRef(0);
+
+  const endSession = useCallback(() => {
+    setQuery("");
+    setSearchResetKey((key) => key + 1);
+    sessionRef.current += 1;
+  }, []);
+
+  const handleClose = useCallback(() => {
+    endSession();
+    onClose();
+  }, [endSession, onClose]);
 
   useEffect(() => {
-    if (!visible) {
-      setQuery("");
-      setSearchResetKey((key) => key + 1);
-    }
-  }, [visible]);
+    if (!visible) endSession();
+  }, [endSession, visible]);
 
   const filtered = useMemo(() => {
-    const trimmed = query.trim().toLowerCase();
-    if (!trimmed) return catalog;
-    return catalog.filter((entry) => {
-      const summary = entry.summaryKey ? t(entry.summaryKey) : entry.description;
-      return (
-        entry.title.toLowerCase().includes(trimmed) ||
-        entry.id.toLowerCase().includes(trimmed) ||
-        summary.toLowerCase().includes(trimmed)
-      );
-    });
-  }, [catalog, query, t]);
+    if (!configuredIds) return [];
+    const available = catalog.filter((entry) => !configuredIds.has(entry.id));
+    const trimmed = query.trim();
+    if (!trimmed) return rankProviderCatalog(available, "");
+    const normalized = trimmed.toLowerCase();
+    return rankProviderCatalog(
+      available.filter((entry) => {
+        const summary = entry.summaryKey ? t(entry.summaryKey) : entry.description;
+        return (
+          entry.title.toLowerCase().includes(normalized) ||
+          entry.id.toLowerCase().includes(normalized) ||
+          summary.toLowerCase().includes(normalized)
+        );
+      }),
+      trimmed,
+    );
+  }, [catalog, configuredIds, query, t]);
 
   const handleSelect = useCallback(
     (entry: AcpProviderCatalogItem) => {
-      if (configuredIds?.has(entry.id)) {
+      const startedIn = sessionRef.current;
+      void add(entry).then((ok) => {
+        if (!ok || sessionRef.current !== startedIn) return false;
+        endSession();
         onClose();
         onAdded?.(entry.id);
-        return;
-      }
-      void add(entry).then((ok) => {
-        if (ok) {
-          onClose();
-          onAdded?.(entry.id);
-        }
-        return null;
+        return true;
       });
     },
-    [add, configuredIds, onAdded, onClose],
+    [add, endSession, onAdded, onClose],
   );
 
   const header = useMemo<SheetHeader>(
     () => ({
       title: t("settings.providers.addSheet.title"),
-      ...(frame.returns ? { back: { onPress: onClose, label: t("common.actions.back") } } : {}),
+      back: frame.returns ? { onPress: handleClose, label: t("common.actions.back") } : undefined,
       search: {
         onChange: setQuery,
         resetKey: searchResetKey,
@@ -137,7 +153,7 @@ export function AddProviderSheet({
         testID: "add-provider-search",
       },
     }),
-    [frame.returns, onClose, searchResetKey, t],
+    [frame.returns, handleClose, searchResetKey, t],
   );
   const addedLabel = t("settings.providers.addSheet.added");
 
@@ -145,7 +161,7 @@ export function AddProviderSheet({
     <AdaptiveModalSheet
       header={header}
       visible={visible}
-      onClose={onClose}
+      onClose={handleClose}
       desktopMaxWidth={frame.desktopMaxWidth ?? 520}
       desktopHeight={frame.desktopHeight ?? 480}
       snapPoints={frame.snapPoints}

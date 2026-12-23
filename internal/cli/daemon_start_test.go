@@ -21,9 +21,10 @@ import (
 // empty URL and printed "stopped" for every running daemon. The address that works is in the PID
 // lock the daemon wrote — the same one the rest of the CLI dials.
 func TestDaemonStatusProbesTheAddressTheDaemonRecorded(t *testing.T) {
+	installCLIHealthExecutables(t)
 	t.Setenv("BYSPACE_HOST", "")
 	homeDir := t.TempDir()
-	srv, err := server.New(server.Options{HomeDir: filepath.Join(homeDir, "daemon"), Version: "9.9.9-test"})
+	srv, err := server.New(isolatedCLIServerOptions(t, server.Options{HomeDir: filepath.Join(homeDir, "daemon"), Version: "9.9.9-test"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,10 +48,14 @@ func TestDaemonStatusProbesTheAddressTheDaemonRecorded(t *testing.T) {
 
 // A home with no daemon must keep saying so instead of inventing one.
 func TestDaemonStatusReportsStoppedWithoutADaemon(t *testing.T) {
+	installCLIHealthExecutables(t)
 	homeDir := t.TempDir()
+	// An explicitly closed fixture address must not fall through to port 6777.
+	host := httptest.NewServer(http.NotFoundHandler())
+	host.Close()
 
 	var out, errOut bytes.Buffer
-	if code := Main("9.9.9-test", []string{"daemon", "status", "--home", homeDir}, &out, &errOut); code != 0 {
+	if code := Main("9.9.9-test", []string{"daemon", "status", "--home", homeDir, "--addr", host.URL}, &out, &errOut); code != 0 {
 		t.Fatalf("daemon status failed (%d): %s", code, errOut.String())
 	}
 	if !strings.Contains(out.String(), "stopped") {
@@ -147,7 +152,7 @@ func TestDaemonLogTailFallsBackToTheWholeLog(t *testing.T) {
 // spawned a second process for the same home, which lost the bind race and reported a timeout.
 func TestDaemonStartReportsADaemonAlreadyOwnsTheHome(t *testing.T) {
 	homeDir := t.TempDir()
-	srv, err := server.New(server.Options{HomeDir: filepath.Join(homeDir, "daemon"), Version: "9.9.9-test"})
+	srv, err := server.New(isolatedCLIServerOptions(t, server.Options{HomeDir: filepath.Join(homeDir, "daemon"), Version: "9.9.9-test"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,6 +187,7 @@ func TestDaemonStartReportsADaemonAlreadyOwnsTheHome(t *testing.T) {
 // The Node daemon answers /api/health without a serverId. Counting that as "running" sent the user
 // to a daemon that cannot speak this protocol at all, and made a start fail somewhere further down.
 func TestDaemonStatusIgnoresADaemonFromAnotherBuild(t *testing.T) {
+	installCLIHealthExecutables(t)
 	legacy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/health" {
 			http.NotFound(w, r)

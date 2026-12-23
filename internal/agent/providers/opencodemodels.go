@@ -16,16 +16,13 @@ import (
 // which is slower than a bare --version but must not hold the provider sheet open.
 const openCodeModelsTimeout = 15 * time.Second
 
-// ProbeOpenCodeModels lists the models OpenCode reports for a directory.
-//
-// OpenCode has no static catalog: which providers and models exist depends on its own config,
-// credentials and environment. The CLI's `models` command is the surface that already applies all
-// of that, and unlike the HTTP API it is the same on both the v1 and v2 server protocols.
-//
-// shortcut: the command prints provider/model ids with no display names or thinking variants, so
-// labels are derived from the id and no variant picker is offered; switch to the server's model
-// listing when OpenCode's own names and variants become required.
+// ProbeOpenCodeModels is the degraded CLI-only listing. Server catalog discovery
+// uses ProbeOpenCodeCatalog to retain native names, modes and per-model variants.
 func ProbeOpenCodeModels(ctx context.Context, command, cwd string) []sdk.CatalogModel {
+	return probeOpenCodeModels(ctx, command, nil, cwd, nil)
+}
+
+func probeOpenCodeModels(ctx context.Context, command string, args []string, cwd string, env []string) []sdk.CatalogModel {
 	command = strings.TrimSpace(command)
 	if command == "" {
 		command = "opencode"
@@ -34,20 +31,23 @@ func ProbeOpenCodeModels(ctx context.Context, command, cwd string) []sdk.Catalog
 		// The user pointed the provider at an already-running server; `models` is a CLI call.
 		return nil
 	}
-	executable := execres.Find(ctx, command)
+	if env == nil {
+		env = ProviderEnvironment(os.Environ(), nil)
+	}
+	executable := execres.LookupEnv(command, env)
 	if executable == "" {
 		return nil
 	}
 
 	probeCtx, cancel := context.WithTimeout(ctx, openCodeModelsTimeout)
 	defer cancel()
-	cmd := proc.CommandContext(probeCtx, executable, "models")
+	cmd := proc.CommandContext(probeCtx, executable, append(append([]string(nil), args...), "models")...)
 	if dir := strings.TrimSpace(cwd); dir != "" {
 		if info, err := os.Stat(dir); err == nil && info.IsDir() {
 			cmd.Dir = dir
 		}
 	}
-	cmd.Env = execres.AppendStandardDirs(home.ExternalProcessEnv(os.Environ()))
+	cmd.Env = execres.AppendStandardDirs(home.ExternalProcessEnv(env))
 	output, err := cmd.Output()
 	if err != nil {
 		return nil

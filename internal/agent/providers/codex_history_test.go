@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -107,21 +108,69 @@ func TestCodexListSessionsHelperProcess(t *testing.T) {
 		case "initialize":
 			fmt.Printf(`{"jsonrpc":"2.0","id":%d,"result":{"userAgent":"codex-test"}}`+"\n", int64(id))
 		case "thread/list":
+			data := []any{
+				map[string]any{"id": "th_root", "cwd": cwd, "preview": "Root codex prompt", "source": "cli", "updatedAt": 1700000003},
+				map[string]any{"id": "th_sub_str", "cwd": cwd, "preview": "String subagent source", "source": "subagent", "updatedAt": 1700000002},
+				map[string]any{"id": "th_sub_obj", "cwd": cwd, "preview": "Nested subagent source", "source": map[string]any{"subagent": map[string]any{"thread_spawn": map[string]any{"parent_thread_id": "th_root"}}}, "updatedAt": 1700000001},
+				map[string]any{"id": "th_sub_parent", "cwd": cwd, "preview": "Parent thread id child", "parentThreadId": "th_root", "updatedAt": 1700000000},
+			}
+			if os.Getenv("BYSPACE_CODEX_LIST_MISSING_CWD_ONLY") == "1" {
+				data = []any{map[string]any{"id": "th_missing_cwd", "preview": "Missing cwd", "source": "cli", "updatedAt": 1700000004}}
+			}
 			resp := map[string]any{
 				"jsonrpc": "2.0",
 				"id":      int64(id),
 				"result": map[string]any{
-					"data": []any{
-						map[string]any{"id": "th_root", "cwd": cwd, "preview": "Root codex prompt", "source": "cli", "updatedAt": 1700000003},
-						map[string]any{"id": "th_sub_str", "cwd": cwd, "preview": "String subagent source", "source": "subagent", "updatedAt": 1700000002},
-						map[string]any{"id": "th_sub_obj", "cwd": cwd, "preview": "Nested subagent source", "source": map[string]any{"subagent": map[string]any{"thread_spawn": map[string]any{"parent_thread_id": "th_root"}}}, "updatedAt": 1700000001},
-						map[string]any{"id": "th_sub_parent", "cwd": cwd, "preview": "Parent thread id child", "parentThreadId": "th_root", "updatedAt": 1700000000},
-					},
+					"data": data,
 				},
 			}
 			b, _ := json.Marshal(resp)
 			fmt.Println(string(b))
 		}
+	}
+}
+
+func TestListCodexSessionsMissingCwdFallbackAndScopedFilter(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	workDir := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wrapper := filepath.Join(tmp, "fake-codex")
+	body := fmt.Sprintf("#!/bin/sh\nexec %q -test.run=^TestCodexListSessionsHelperProcess$\n", exe)
+	if runtime.GOOS == "windows" {
+		wrapper = filepath.Join(tmp, "fake-codex.cmd")
+		body = fmt.Sprintf("@\"%s\" -test.run=^TestCodexListSessionsHelperProcess$\r\n", exe)
+	}
+	if err := os.WriteFile(wrapper, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := append(os.Environ(),
+		"BYSPACE_CODEX_LIST_HELPER=1",
+		"BYSPACE_CODEX_LIST_MISSING_CWD_ONLY=1",
+	)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	scoped, err := ListCodexSessions(ctx, LaunchConfig{Provider: "codex", CommandOverride: wrapper, Cwd: workDir, Env: env}, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(scoped) != 0 {
+		t.Fatalf("scoped listing admitted a row without cwd: %+v", scoped)
+	}
+	wide, err := ListCodexSessions(ctx, LaunchConfig{Provider: "codex", CommandOverride: wrapper, Env: env}, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(wide) != 1 || wide[0].ProviderHandleID != "th_missing_cwd" || strings.TrimSpace(wide[0].Cwd) == "" {
+		t.Fatalf("host-wide listing did not provide a nonempty fallback cwd: %+v", wide)
+	}
+	if hostCwd, err := os.Getwd(); err == nil && wide[0].Cwd != hostCwd {
+		t.Fatalf("fallback cwd = %q, want process cwd %q", wide[0].Cwd, hostCwd)
 	}
 }
 
@@ -150,7 +199,7 @@ func TestListCodexSessionsExcludesSubagentThreads(t *testing.T) {
 	)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	sessions, err := ListCodexSessions(ctx, wrapper, workDir, env, 20)
+	sessions, err := ListCodexSessions(ctx, LaunchConfig{Provider: "codex", CommandOverride: wrapper, Cwd: workDir, Env: env}, 20)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,3 +1,4 @@
+import type { ProviderSwitch } from "@/protocol/messages";
 import type { ComposerAttachment } from "@/attachments/types";
 import { useSessionStore } from "@/stores/session-store";
 import { DeliveryUnconfirmedError } from "@/daemon/delivery-error";
@@ -10,11 +11,12 @@ export async function trackOutboxSend(
   attachments: ComposerAttachment[],
   id: string,
   send: () => Promise<void>,
+  providerSwitch?: ProviderSwitch,
 ): Promise<void> {
   const update = useSessionStore.getState().updateFailedMessages;
   // Retrying replaces the review item in place. A reload while retrying must
   // recover one unconfirmed send with the same ID, never a second copy.
-  const sending = { id, message, attachments, error: null, sending: true };
+  const sending = { id, message, attachments, providerSwitch, error: null, sending: true };
   update(serverId, agentId, (items) => {
     const index = items.findIndex((item) => item.id === id);
     return index === -1 ? [...items, sending] : items.with(index, sending);

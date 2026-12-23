@@ -49,6 +49,29 @@ func readHostRouteData(t *testing.T, frame map[string]any) map[string]any {
 	return parsed
 }
 
+func readHostRouteDataUntil(t *testing.T, ctx context.Context, ws *websocket.Conn, routeID string, match func(map[string]any) bool) map[string]any {
+	t.Helper()
+	for {
+		frame := readUntilSessionType(t, ctx, ws, "hosts.route.frame", "")
+		if frame["subscriptionId"] != routeID {
+			t.Fatalf("unexpected route frame for %s = %+v", routeID, frame)
+		}
+		parsed := readHostRouteData(t, frame)
+		if match(parsed) {
+			return parsed
+		}
+	}
+}
+
+func isHostRouteServerInfo(parsed map[string]any) bool {
+	message, _ := parsed["message"].(map[string]any)
+	if message == nil || message["type"] != "status" {
+		return false
+	}
+	payload, _ := message["payload"].(map[string]any)
+	return payload != nil && payload["status"] == "server_info"
+}
+
 func TestHostLinkFlowControlRoutedTunnelAndPermissionCeiling(t *testing.T) {
 	srv, ts, _ := hostTestServer(t, t.TempDir())
 	_ = srv
@@ -77,11 +100,7 @@ func TestHostLinkFlowControlRoutedTunnelAndPermissionCeiling(t *testing.T) {
 		"type": "hosts.route.frame.request", "routeId": routeID, "binary": false,
 		"data": `{"type":"hello","clientId":"logical-flow","clientType":"browser","protocolVersion":1}`,
 	})
-	infoFrame := readUntilSessionType(t, ctx, owner, "hosts.route.frame", "")
-	if infoFrame["subscriptionId"] != routeID {
-		t.Fatalf("info frame = %+v", infoFrame)
-	}
-	info := readHostRouteData(t, infoFrame)
+	info := readHostRouteDataUntil(t, ctx, owner, routeID, isHostRouteServerInfo)
 	if info["message"].(map[string]any)["payload"].(map[string]any)["status"] != "server_info" {
 		t.Fatalf("logical server_info = %+v", info)
 	}
@@ -90,13 +109,12 @@ func TestHostLinkFlowControlRoutedTunnelAndPermissionCeiling(t *testing.T) {
 		"type": "hosts.route.frame.request", "routeId": routeID, "binary": false,
 		"data": `{"type":"session","message":{"type":"ping","requestId":"logical_ping"}}`,
 	})
-	pongFrame := readUntilSessionType(t, ctx, owner, "hosts.route.frame", "")
-	if pongFrame["subscriptionId"] != routeID {
-		t.Fatalf("pong frame = %+v", pongFrame)
-	}
-	pong := readHostRouteData(t, pongFrame)
-	if pong["message"].(map[string]any)["type"] != "pong" {
-		t.Fatalf("logical pong = %+v", pong)
+	pong := readHostRouteDataUntil(t, ctx, owner, routeID, func(candidate map[string]any) bool {
+		message, _ := candidate["message"].(map[string]any)
+		return message != nil && message["type"] == "pong"
+	})
+	if pong == nil {
+		t.Fatal("logical pong was not delivered")
 	}
 	sendHostSurfaceFrame(t, ctx, owner, map[string]any{
 		"type": "hosts.link.ack.request", "routeId": routeID, "sequence": 1,
@@ -158,13 +176,19 @@ func TestHostLinkFlowControlRoutedTunnelAndPermissionCeiling(t *testing.T) {
 		"type": "hosts.route.frame.request", "routeId": allowedRouteID, "binary": false,
 		"data": string(mustJSONForTest(map[string]any{"type": "tunnel_hello", "ticket": allowedTicket})),
 	})
-	readyFrame := readUntilSessionType(t, ctx, owner, "hosts.route.frame", "")
-	if readyFrame["subscriptionId"] != allowedRouteID {
-		t.Fatalf("tunnel ready frame = %+v", readyFrame)
-	}
-	ready := readHostRouteData(t, readyFrame)
-	if ready["type"] != "tunnel_ready" {
-		t.Fatalf("tunnel ready = %+v", ready)
+	var ready map[string]any
+	for {
+		readyFrame := readUntilSessionType(t, ctx, owner, "hosts.route.frame", "")
+		if readyFrame["subscriptionId"] != allowedRouteID {
+			t.Fatalf("tunnel ready frame = %+v", readyFrame)
+		}
+		ready = readHostRouteData(t, readyFrame)
+		if ready["type"] == "tunnel_ready" {
+			break
+		}
+		if ready["type"] == "tunnel_error" {
+			t.Fatalf("tunnel ready = %+v", ready)
+		}
 	}
 	sendHostSurfaceFrame(t, ctx, owner, map[string]any{
 		"type": "hosts.link.ack.request", "routeId": allowedRouteID, "sequence": 1,
@@ -201,11 +225,7 @@ func TestHostRouteCloseCodesVerificationAndSourceIdentity(t *testing.T) {
 			"type": "hosts.route.frame.request", "routeId": routeID, "binary": false,
 			"data": `{"type":"hello","clientId":"routed-` + scopeID + `","clientType":"browser","protocolVersion":1}`,
 		})
-		frame := readUntilSessionType(t, ctx, ws, "hosts.route.frame", "")
-		if frame["subscriptionId"] != routeID {
-			t.Fatalf("route server_info frame = %+v", frame)
-		}
-		serverInfo := readHostRouteData(t, frame)
+		serverInfo := readHostRouteDataUntil(t, ctx, ws, routeID, isHostRouteServerInfo)
 		payload := serverInfo["message"].(map[string]any)["payload"].(map[string]any)
 		wantSource := "route:owner:" + a.ServerID() + ":owner"
 		if payload["sourceId"] != wantSource {
@@ -215,15 +235,11 @@ func TestHostRouteCloseCodesVerificationAndSourceIdentity(t *testing.T) {
 			"type": "hosts.route.frame.request", "routeId": routeID, "binary": false,
 			"data": `{"type":"session","message":{"type":"hosts.add.request","requestId":"routed_add","input":{"connection":"127.0.0.1:1"}}}`,
 		})
-		responseFrame := readUntilSessionType(t, ctx, ws, "hosts.route.frame", "")
-		if responseFrame["subscriptionId"] != routeID {
-			t.Fatalf("routed host add frame = %+v", responseFrame)
-		}
-		addResponse := readHostRouteData(t, responseFrame)
+		addResponse := readHostRouteDataUntil(t, ctx, ws, routeID, func(candidate map[string]any) bool {
+			inner, _ := candidate["message"].(map[string]any)
+			return inner != nil && inner["type"] == "hosts.add.response"
+		})
 		addInner := addResponse["message"].(map[string]any)
-		if addInner["type"] != "hosts.add.response" {
-			t.Fatalf("routed host add response = %+v", addResponse)
-		}
 		addedHost := addInner["payload"].(map[string]any)["host"].(map[string]any)
 		if addedHost["source"].(map[string]any)["id"] != wantSource {
 			t.Fatalf("routed host source = %+v, want %s", addedHost["source"], wantSource)
@@ -415,10 +431,7 @@ func TestAccountPermissionChangeRevokesHostRoutesChannelsAndTunnels(t *testing.T
 		"type": "hosts.route.frame.request", "routeId": routeID, "binary": false,
 		"data": `{"type":"hello","clientId":"alice-logical","clientType":"browser","protocolVersion":1}`,
 	})
-	frame := readUntilSessionType(t, ctx, alice, "hosts.route.frame", "")
-	if frame["subscriptionId"] != routeID {
-		t.Fatalf("alice route frame = %+v", frame)
-	}
+	_ = readHostRouteDataUntil(t, ctx, alice, routeID, isHostRouteServerInfo)
 	openedChannel := hostRPCRequest(t, ctx, alice, map[string]any{
 		"type": "hosts.link.open.request", "requestId": "alice_channel", "channelId": "alice-link",
 	}, "hosts.link.open.response")
@@ -688,7 +701,7 @@ func TestMalformedHostRouteHeaderClosesPhysicalSource(t *testing.T) {
 	t.Cleanup(cancel)
 	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
 	source := dialOpenSession(t, ctx, wsURL, "malformed-route-source")
-	if err := source.Write(ctx, websocket.MessageBinary, []byte{0x30, 0, 3, 'a'}); err != nil {
+	if err := source.Write(ctx, websocket.MessageBinary, []byte{0x40, 0, 3, 'a'}); err != nil {
 		t.Fatal(err)
 	}
 	for {

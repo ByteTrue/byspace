@@ -335,7 +335,7 @@ func startObservedDaemon(t *testing.T, opts Options) (*Server, *observedRelay, s
 	if opts.Version == "" {
 		opts.Version = "relay-lifecycle-test"
 	}
-	srv, err := New(opts)
+	srv, err := New(isolatedServerOptions(t, opts))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1460,6 +1460,11 @@ func structuredBranchName(message string) string {
 // it: keep the target and the two disagree silently, which is exactly what happened when the mock
 // kept the first prompt regardless of the target. A configured mockRewindError fails first,
 // exercising the client's error path without touching the timeline.
+// RewindSupport describes the scripted adapter, including when its configured ID is an alias.
+func (s *MockSession) RewindSupport() (conversation, files, both bool) {
+	return true, false, false
+}
+
 func (s *MockSession) RewindConversation(_ context.Context, messageID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

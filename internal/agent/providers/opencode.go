@@ -10,12 +10,13 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/execres"
 )
 
 // OpenCodeSession hosts an OpenCode agent via its HTTP/SSE server (`opencode serve`)
@@ -25,8 +26,16 @@ type OpenCodeSession struct {
 	version          int
 	httpClient       *http.Client
 	streamHTTPClient *http.Client
+	cmd              *exec.Cmd
+	pool             *OpenCodePool
+	serverGeneration int
+	streamGeneration int
 	acpFallbk        *ACPSession
+	sessionContext   *openCodeSessionContext
+	ownedPool        *OpenCodePool
+	ownsMCP          bool
 
+	controlMu               sync.Mutex
 	mu                      sync.Mutex
 	status                  string
 	sessionID               string
@@ -36,6 +45,7 @@ type OpenCodeSession struct {
 	modeID                  string
 	providerAgent           string
 	thinking                string
+	autoAccept              bool
 	systemPrompt            string
 	mcpServers              map[string]sdk.MCPServerConfig
 	turnCounter             int
@@ -81,41 +91,79 @@ func StartOpenCodeSession(cfg LaunchConfig, cmdOverride string) (ManagedSession,
 }
 
 func startOpenCodeSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs []string) (ManagedSession, error) {
-	urlOverride := strings.TrimSpace(os.Getenv("OPENCODE_SERVER_URL"))
+	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
+		return nil, err
+	}
+	cfg.Env = launchEnvironment(cfg)
+	// Preserve only the historical explicit `binary acp` command, not filenames ending in acp.
+	// Normal ACP providers are selected by the resolved spec in StartProviderSession.
+	if strings.HasSuffix(cmdOverride, " acp") {
+		spec := GetProviderSpec("opencode")
+		spec.DefaultArgs = append(append([]string{}, commandArgs...), "acp")
+		session, err := StartACPSession(cfg, spec, strings.TrimSuffix(cmdOverride, " acp"))
+		if err != nil {
+			return nil, err
+		}
+		return session, nil
+	}
+	urlOverride := strings.TrimSpace(openCodeCatalogEnv(cfg.Env, "OPENCODE_SERVER_URL"))
 	if strings.HasPrefix(cmdOverride, "http://") || strings.HasPrefix(cmdOverride, "https://") {
 		urlOverride = cmdOverride
 	}
 
 	if urlOverride != "" {
-		return newHTTPOpenCodeSessionForVersion(cfg, strings.TrimRight(urlOverride, "/"), 2, os.Getenv("OPENCODE_SERVER_PASSWORD"))
+		if len(cfg.MCPServers) != 0 {
+			return nil, fmt.Errorf("OpenCode session MCP requires an owned server; an external server's directory configuration cannot be changed")
+		}
+		if err := validateExternalOpenCodeEnvironment(cfg.Env); err != nil {
+			return nil, err
+		}
+		session, err := newHTTPOpenCodeSessionForVersion(cfg, strings.TrimRight(urlOverride, "/"), 2, openCodeCatalogEnv(cfg.Env, "OPENCODE_SERVER_PASSWORD"))
+		if err != nil {
+			return nil, err
+		}
+		return session, nil
 	}
 
-	// No override and no explicit ACP request: start (or reuse) an `opencode serve` process. Without this
-	// an OpenCode agent on a machine with no manually started server did not work at all — the session
-	// appeared to exist and every request failed.
-	if !strings.HasSuffix(cmdOverride, "acp") {
-		// Only configured command-tail arguments are forwarded. Provider default args contain
-		// "acp" and must not turn the server launch into `opencode acp serve`.
-		pool := sharedOpenCodePool(cfg.HomeDir, cmdOverride, commandArgs, openCodePoolEnv(cfg.Env))
-		server, err := pool.Acquire(context.Background())
-		if err == nil && server != nil {
-			sess, sessErr := newHTTPOpenCodeSessionForVersion(cfg, server.URL, server.Version, server.Password)
-			if sessErr == nil && sess != nil {
-				sess.releaseServer = func() error { return pool.Release(server) }
-				sess.attachServer(server)
+	// Forward only the configured command tail, not the provider's default verb.
+	// A failed native launch never retries a different protocol.
+	dedicated := len(cfg.MCPServers) != 0
+	var pool *OpenCodePool
+	if dedicated {
+		pool = NewOpenCodePool(cfg.HomeDir, cmdOverride, commandArgs)
+		pool.SetEnv(openCodePoolEnv(cfg.Env))
+	} else {
+		pool = sharedOpenCodePool(cfg.HomeDir, cmdOverride, commandArgs, openCodePoolEnv(cfg.Env))
+	}
+	server, err := pool.Acquire(context.Background())
+	if err == nil && server != nil {
+		var sess *OpenCodeSession
+		var sessErr error
+		if server.Version == 2 {
+			sess, sessErr = newOpenCodeV2SessionWithContext(cfg, server.URL, server.password, dedicated, newOpenCodeSessionContext(cfg))
+		} else if dedicated {
+			sessErr = fmt.Errorf("scoped MCP requires OpenCode v2")
+		} else {
+			sess, sessErr = newHTTPOpenCodeSessionForVersion(cfg, server.URL, server.Version, server.password)
+		}
+		if sessErr != nil {
+			if dedicated {
+				pool.Shutdown()
 			} else {
 				_ = pool.Release(server)
 			}
-			return sess, sessErr
+			return nil, sessErr
 		}
-		// Fall through to ACP: a machine without the server binary can still drive the agent through
-		// stdio, and that is better than failing the create.
+		if dedicated {
+			sess.ownedPool = pool
+		}
+		sess.attachServer(server)
+		return sess, nil
 	}
-
-	// If command override points to a stdio script/binary or `opencode acp`, drive via ACP/stdio
-	spec := GetProviderSpec("opencode")
-	spec.DefaultArgs = append(append([]string{}, commandArgs...), "acp")
-	return StartACPSession(cfg, spec, cmdOverride)
+	if dedicated {
+		pool.Shutdown()
+	}
+	return nil, err
 }
 
 func newHTTPOpenCodeSession(cfg LaunchConfig, baseURL string) (*OpenCodeSession, error) {
@@ -170,6 +218,9 @@ func newHTTPOpenCodeSessionForVersion(cfg LaunchConfig, baseURL string, version 
 			return nil, fmt.Errorf("opencode create session: response has no id")
 		}
 		s.sessionID = id
+	}
+	if err := s.initializeControls(context.Background(), cfg); err != nil {
+		return nil, err
 	}
 	s.startEventStream()
 	return s, nil
@@ -363,7 +414,7 @@ func (s *OpenCodeSession) Prompt(ctx context.Context, message string, images []s
 				return
 			}
 		}
-		if err := s.dispatchOpenCodePrompt(requestCtx, message, images, openCodePromptOptions{outputSchema: outputSchema, messageID: requestMessageID}); err != nil {
+		if err := s.dispatchOpenCodePrompt(requestCtx, sdk.ChatPromptText(ctx, message), images, openCodePromptOptions{outputSchema: outputSchema, messageID: requestMessageID}); err != nil {
 			// A dispatch timeout is a terminal dispatch failure, not permission to leave the turn
 			// running forever. A late error still cannot settle a newer turn.
 			s.finishOpenCodeTurnForID(turnID, err, false)
@@ -589,7 +640,7 @@ func (s *OpenCodeSession) ArchiveNative(ctx context.Context, archived bool) erro
 		body = map[string]any{"time": map[string]any{"archived": archivedAt}}
 	}
 	payload, _ := json.Marshal(body)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, endpoint+"?directory="+url.QueryEscape(cwd), bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, endpoint+openCodeSessionQuery(s.version, cwd), bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
@@ -607,39 +658,56 @@ func (s *OpenCodeSession) ArchiveNative(ctx context.Context, archived bool) erro
 }
 
 func (s *OpenCodeSession) Capabilities() sdk.AgentCapabilities {
-	return sdk.AgentCapabilities{SupportsStreaming: true, SupportsSessionPersistence: true, SupportsMcpServers: true, SupportsReasoningStream: true, SupportsToolInvocations: true, CanCancel: true, CanSelectModel: true, CanSelectThinking: true, SupportsImages: true, SupportsAttachments: true, SupportsNativeArchive: true, SupportsHistoryImport: true, SupportsNativeSubagents: true}
+	return capabilitiesForProtocol("opencode-http")
 }
 
-func (s *OpenCodeSession) GetState(_ context.Context) (*sdk.SessionState, error) {
+func (s *OpenCodeSession) GetState(ctx context.Context) (*sdk.SessionState, error) {
+	s.controlMu.Lock()
+	defer s.controlMu.Unlock()
+	if s.version == 2 {
+		if err := s.refreshV2Controls(ctx); err != nil {
+			return nil, err
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return &sdk.SessionState{
+	state := &sdk.SessionState{
 		SessionID:     s.sessionID,
 		ThinkingLevel: s.thinking,
+		ModeID:        s.modeID,
 		IsStreaming:   s.status == "running",
-	}, nil
+	}
+	if s.model != "" {
+		state.Model = &sdk.Model{Provider: s.modelProvider, ID: s.model}
+	}
+	return state, nil
 }
 
-func (s *OpenCodeSession) SetModel(_ context.Context, provider, modelID string) (*sdk.Model, error) {
-	s.mu.Lock()
-	s.model = modelID
-	s.modelProvider = provider
-	s.mu.Unlock()
-	return &sdk.Model{Provider: provider, ID: modelID, Name: modelID}, nil
+func (s *OpenCodeSession) SetModel(ctx context.Context, provider, modelID string) (*sdk.Model, error) {
+	s.controlMu.Lock()
+	defer s.controlMu.Unlock()
+	if s.version == 2 {
+		return s.setV2Model(ctx, provider, modelID)
+	}
+	return s.setV1Model(ctx, provider, modelID)
 }
 
-func (s *OpenCodeSession) SetMode(_ context.Context, modeID string) error {
-	s.mu.Lock()
-	s.modeID = modeID
-	s.mu.Unlock()
-	return nil
+func (s *OpenCodeSession) SetMode(ctx context.Context, modeID string) error {
+	s.controlMu.Lock()
+	defer s.controlMu.Unlock()
+	if s.version == 2 {
+		return s.setV2Mode(ctx, modeID)
+	}
+	return s.setV1Mode(ctx, modeID)
 }
 
-func (s *OpenCodeSession) SetThinkingLevel(_ context.Context, level string) error {
-	s.mu.Lock()
-	s.thinking = level
-	s.mu.Unlock()
-	return nil
+func (s *OpenCodeSession) SetThinkingLevel(ctx context.Context, level string) error {
+	s.controlMu.Lock()
+	defer s.controlMu.Unlock()
+	if s.version == 2 {
+		return s.setV2Thinking(ctx, level)
+	}
+	return s.setV1Thinking(ctx, level)
 }
 
 // GetCommands asks the server for the commands it knows.
@@ -672,47 +740,154 @@ func (s *OpenCodeSession) RespondToPermission(requestID string, response map[str
 
 func (s *OpenCodeSession) ListSubagents(parentAgentID string) []sdk.SubagentDescriptor {
 	s.mu.Lock()
-	sid, cwd := s.sessionID, s.cwd
-	endpoint := s.baseURL + "/session/" + url.PathEscape(sid) + "/children"
-	if s.version == 2 {
-		// OpenCode 2.3 removed the v1 children route. Its flat session list retains
-		// parentID, which is the native ownership relation.
-		endpoint = s.baseURL + "/api/session"
-	}
+	sid, cwd, base, version, client := s.sessionID, s.cwd, s.baseURL, s.version, s.httpClient
 	s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"?directory="+url.QueryEscape(cwd), nil)
-	if err != nil {
-		return []sdk.SubagentDescriptor{}
+	var sessions []map[string]any
+	if version == 2 {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/session?directory="+url.QueryEscape(cwd), nil)
+		if err != nil {
+			return []sdk.SubagentDescriptor{}
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return []sdk.SubagentDescriptor{}
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode >= 400 {
+			return []sdk.SubagentDescriptor{}
+		}
+		var payload any
+		if json.NewDecoder(resp.Body).Decode(&payload) != nil {
+			return []sdk.SubagentDescriptor{}
+		}
+		rows, _ := payload.([]any)
+		if object, ok := payload.(map[string]any); ok {
+			rows, _ = object["data"].([]any)
+		}
+		for _, raw := range rows {
+			if row, ok := raw.(map[string]any); ok {
+				sessions = append(sessions, row)
+			}
+		}
+	} else {
+		visited := map[string]bool{sid: true}
+		var discover func(string)
+		discover = func(parent string) {
+			if visited[parent] {
+				return
+			}
+			visited[parent] = true
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/session/"+url.PathEscape(parent)+"/children?directory="+url.QueryEscape(cwd), nil)
+			if err != nil {
+				return
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				return
+			}
+			if resp.StatusCode >= 400 {
+				resp.Body.Close()
+				return
+			}
+			var rows []map[string]any
+			decodeErr := json.NewDecoder(resp.Body).Decode(&rows)
+			resp.Body.Close()
+			if decodeErr != nil {
+				return
+			}
+			for _, row := range rows {
+				id := openCodeString(row["id"])
+				if id == "" || visited[id] {
+					continue
+				}
+				row["parentID"] = parent
+				sessions = append(sessions, row)
+				discover(id)
+			}
+		}
+		discover(sid)
 	}
-	resp, err := s.httpClient.Do(req)
-	if err != nil {
-		return []sdk.SubagentDescriptor{}
+	var active map[string]json.RawMessage
+	if version == 2 {
+		if err := s.readV2State(ctx, "active", &active); err != nil {
+			active = nil
+		}
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		return []sdk.SubagentDescriptor{}
+	reachable := map[string]bool{sid: true}
+	parents := map[string]string{}
+	for {
+		changed := false
+		for _, row := range sessions {
+			id, parent := openCodeString(row["id"]), openCodeParentID(row)
+			if id != "" && reachable[parent] && !reachable[id] {
+				parents[id] = parent
+				reachable[id] = true
+				changed = true
+			}
+		}
+		if !changed {
+			break
+		}
 	}
-	var payload any
-	if json.NewDecoder(resp.Body).Decode(&payload) != nil {
-		return []sdk.SubagentDescriptor{}
-	}
-	children, _ := payload.([]any)
-	if object, _ := payload.(map[string]any); object != nil {
-		children, _ = object["data"].([]any)
-	}
-	result := make([]sdk.SubagentDescriptor, 0, len(children))
-	for _, raw := range children {
-		child, _ := raw.(map[string]any)
+	result := make([]sdk.SubagentDescriptor, 0, len(sessions))
+	for _, child := range sessions {
 		id := openCodeString(child["id"])
-		if id == "" || (s.version == 2 && openCodeString(child["parentID"]) != sid) {
+		parent := openCodeParentID(child)
+		if id == "" || !reachable[id] || parents[id] == "" {
 			continue
+		}
+		parentSubagentID := parent
+		if parent == sid {
+			parentSubagentID = ""
 		}
 		title := openCodeString(child["title"])
 		status := openCodeString(child["status"])
 		if status == "" {
+			status = openCodeString(mapStringMap(child["status"])["type"])
+		}
+		if status == "" {
+			status = openCodeString(child["outcome"])
+		}
+		if status == "" && openCodeSessionCompleted(child) {
 			status = "completed"
+		}
+		if status == "" {
+			status = "running"
+		}
+		if status == "busy" {
+			status = "running"
+		}
+		if status == "succeeded" {
+			status = "completed"
+		}
+		if status == "interrupted" {
+			status = "canceled"
+		}
+		if status == "error" {
+			status = "failed"
+		}
+		if status == "idle" && openCodeSessionCompleted(child) {
+			status = "completed"
+		}
+		if status != "running" && status != "completed" && status != "failed" && status != "canceled" {
+			status = "running"
+		}
+		if active != nil {
+			// Only a successful active snapshot can confirm inactivity; metadata can
+			// lack a terminal timestamp or retain a stale busy status after completion.
+			_, running := active[id]
+			switch {
+			case running:
+				status = "running"
+			case openCodeString(child["outcome"]) == "failed":
+				status = "failed"
+			case openCodeString(child["outcome"]) == "interrupted":
+				status = "canceled"
+			case status == "running":
+				status = "completed"
+			}
 		}
 		childCwd := openCodeString(child["directory"])
 		if childCwd == "" {
@@ -721,9 +896,12 @@ func (s *OpenCodeSession) ListSubagents(parentAgentID string) []sdk.SubagentDesc
 		timing, _ := child["time"].(map[string]any)
 		createdAt := openCodeTimeField(timing, "created")
 		updatedAt := openCodeTimeField(timing, "updated", "created")
-		descriptor := sdk.SubagentDescriptor{ID: id, ParentAgentID: parentAgentID, Provider: "opencode", Title: &title, Description: nil, Status: status, CreatedAt: createdAt, UpdatedAt: updatedAt, ToolCallID: nil, Cwd: &childCwd, SessionID: id}
+		descriptor := sdk.SubagentDescriptor{ID: id, ParentAgentID: parentAgentID, Provider: "opencode", Title: &title, Status: status, CreatedAt: createdAt, UpdatedAt: updatedAt, Cwd: &childCwd, SessionID: id}
+		if parentSubagentID != "" {
+			descriptor.ParentSubagentID = &parentSubagentID
+		}
 		applyOpenCodeSubagentFacts(child, &descriptor)
-		if s.version == 2 {
+		if version == 2 {
 			s.addOpenCodeSubagentFacts(ctx, id, childCwd, &descriptor)
 		} else {
 			descriptor.Subtitle = sdk.BuildSubagentSubtitle(descriptor.Kind, descriptor.Model, descriptor.Effort, descriptor.TotalTokens)
@@ -733,8 +911,16 @@ func (s *OpenCodeSession) ListSubagents(parentAgentID string) []sdk.SubagentDesc
 	return result
 }
 
+func mapStringMap(value any) map[string]any { result, _ := value.(map[string]any); return result }
+
+func openCodeSessionCompleted(session map[string]any) bool {
+	timing, _ := session["time"].(map[string]any)
+	_, completed := timing["completed"]
+	return completed
+}
+
 func (s *OpenCodeSession) addOpenCodeSubagentFacts(ctx context.Context, sessionID, cwd string, descriptor *sdk.SubagentDescriptor) {
-	endpoint := s.baseURL + "/api/session/" + url.PathEscape(sessionID) + "/message?directory=" + url.QueryEscape(cwd)
+	endpoint := s.baseURL + "/api/session/" + url.PathEscape(sessionID) + "/message" + openCodeSessionQuery(2, cwd)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return
@@ -757,7 +943,12 @@ func (s *OpenCodeSession) addOpenCodeSubagentFacts(ctx context.Context, sessionI
 	}
 	for _, raw := range messages {
 		message, _ := raw.(map[string]any)
-		if openCodeString(message["type"]) == "assistant" {
+		info, _ := message["info"].(map[string]any)
+		if info != nil {
+			if openCodeString(info["role"]) == "assistant" {
+				applyOpenCodeSubagentFacts(info, descriptor)
+			}
+		} else if openCodeString(message["type"]) == "assistant" {
 			applyOpenCodeSubagentFacts(message, descriptor)
 		}
 	}
@@ -819,78 +1010,183 @@ func (s *OpenCodeSession) attachServer(server *OpenCodeServer) {
 	if s == nil || server == nil {
 		return
 	}
+	release := func() error {
+		if server.pool == nil {
+			return nil
+		}
+		return server.pool.Release(server)
+	}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
+		_ = release()
 		return
 	}
-	if prev := s.stopServerWatch; prev != nil {
-		s.stopServerWatch = nil
-		s.mu.Unlock()
-		prev()
-	} else {
-		s.mu.Unlock()
+	prevStop := s.stopServerWatch
+	s.stopServerWatch = nil
+	prevRelease := s.releaseServer
+	s.releaseServer = nil
+	s.mu.Unlock()
+	if prevStop != nil {
+		prevStop()
+	}
+	if prevRelease != nil {
+		_ = prevRelease()
 	}
 
-	stop := server.OnExit(s.handleServerExit)
+	stop := server.OnExit(func(err error) { s.handleServerExitFrom(server, err) })
 
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		stop()
+		_ = release()
 		return
 	}
 	s.stopServerWatch = stop
+	s.pool = server.pool
+	s.serverGeneration = server.generation
+	if server.pool != nil {
+		s.releaseServer = release
+	}
 	s.mu.Unlock()
 }
 
 func (s *OpenCodeSession) handleServerExit(exitErr error) {
-	errMsg := "opencode server exited"
-	if exitErr != nil {
-		errMsg = fmt.Sprintf("opencode server exited: %v", exitErr)
-	}
+	s.handleServerExitFrom(nil, exitErr)
+}
+
+func (s *OpenCodeSession) handleServerExitFrom(server *OpenCodeServer, exitErr error) {
 	s.mu.Lock()
-	if s.closed {
+	if s.closed || (server != nil && s.serverGeneration != server.generation) {
 		s.mu.Unlock()
 		return
 	}
-	s.closed = true
-	s.status = "closed"
-	s.lastError = errMsg
-	s.terminalErr = errors.New(errMsg)
-	s.activeTurnID = ""
-	clear(s.pendingPermissions)
-	eventCancel := s.eventCancel
+	pool := s.pool
+	if pool == nil || server == nil {
+		errMsg := "opencode server exited"
+		if exitErr != nil {
+			errMsg = fmt.Sprintf("opencode server exited: %v", exitErr)
+		}
+		s.closed, s.status, s.lastError = true, "closed", errMsg
+		s.terminalErr = errors.New(errMsg)
+		s.activeTurnID = ""
+		clear(s.pendingPermissions)
+		waiters := s.finishWaiters
+		s.finishWaiters = nil
+		subs := s.copyOpenCodeSubscribersLocked()
+		eventCancel := s.eventCancel
+		s.eventCancel = nil
+		dispatchCancel := s.dispatchCancel
+		s.dispatchCancel = nil
+		s.stopServerWatch = nil
+		releaseServer := s.releaseServer
+		s.releaseServer = nil
+		s.mu.Unlock()
+		if eventCancel != nil {
+			eventCancel()
+		}
+		if dispatchCancel != nil {
+			dispatchCancel()
+		}
+		if releaseServer != nil {
+			_ = releaseServer()
+		}
+		_ = s.releaseOpenCodeContext()
+		for _, ch := range waiters {
+			ch <- s.terminalErr
+			close(ch)
+		}
+		for _, fn := range subs {
+			fn(map[string]any{"type": "process_exit", "error": errMsg})
+		}
+		return
+	}
+	streamCancel := s.eventCancel
 	s.eventCancel = nil
-	dispatchCancel := s.dispatchCancel
-	s.dispatchCancel = nil
+	s.streamGeneration++
 	s.stopServerWatch = nil
 	releaseServer := s.releaseServer
 	s.releaseServer = nil
-	waiters := s.finishWaiters
-	s.finishWaiters = nil
-	subs := s.copyOpenCodeSubscribersLocked()
 	s.mu.Unlock()
-
-	if eventCancel != nil {
-		eventCancel()
-	}
-	if dispatchCancel != nil {
-		dispatchCancel()
+	if streamCancel != nil {
+		streamCancel()
 	}
 	if releaseServer != nil {
 		_ = releaseServer()
 	}
-	for _, ch := range waiters {
-		ch <- s.terminalErr
-		close(ch)
-	}
-	ev := map[string]any{
-		"type":  "process_exit",
-		"error": errMsg,
-	}
-	for _, fn := range subs {
-		fn(ev)
+	go s.recoverOpenCodeServer(pool)
+}
+
+func (s *OpenCodeSession) recoverOpenCodeServer(pool *OpenCodePool) {
+	for {
+		s.mu.Lock()
+		closed, sessionID := s.closed, s.sessionID
+		s.mu.Unlock()
+		if closed {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), OpenCodeServerStartupTimeout)
+		server, err := pool.Acquire(ctx)
+		if err == nil && server != nil {
+			releaseAbandoned := func() {
+				if server.pool != nil {
+					_ = server.pool.Release(server)
+				}
+			}
+			client := newOpenCodeHTTPClient(server.password)
+			probePath := "/session/" + url.PathEscape(sessionID)
+			if server.Version == 2 {
+				probePath = "/api/session/" + url.PathEscape(sessionID)
+			}
+			ready := false
+			request, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+probePath, nil)
+			if requestErr == nil {
+				response, probeErr := client.Do(request)
+				if probeErr == nil {
+					response.Body.Close()
+					if response.StatusCode == http.StatusOK {
+						s.controlMu.Lock()
+						s.mu.Lock()
+						if !s.closed {
+							s.baseURL, s.version, s.httpClient = server.URL, server.Version, client
+							s.streamHTTPClient = newOpenCodeStreamHTTPClient(server.password)
+							s.mu.Unlock()
+							if server.Version == 2 {
+								configureErr := s.configureV2(ctx)
+								if configureErr == nil {
+									configureErr = s.refreshV2Controls(ctx)
+								}
+								if configureErr != nil {
+									s.controlMu.Unlock()
+									releaseAbandoned()
+									cancel()
+									time.Sleep(time.Second)
+									continue
+								}
+							}
+							s.controlMu.Unlock()
+							s.attachServer(server)
+							s.startEventStream()
+							_, _ = s.replayOpenCodeHistory(ctx, sessionID)
+							if s.version == 2 {
+								s.recoverOpenCodeApprovals(ctx)
+							}
+							ready = true
+							cancel()
+							return
+						}
+						s.mu.Unlock()
+						s.controlMu.Unlock()
+					}
+				}
+			}
+			if !ready {
+				releaseAbandoned()
+			}
+		}
+		cancel()
+		time.Sleep(time.Second)
 	}
 }
 
@@ -906,6 +1202,7 @@ func (s *OpenCodeSession) Close() error {
 	if turnID == "" {
 		clear(s.pendingPermissions)
 	}
+	cmd := s.cmd
 	eventCancel := s.eventCancel
 	s.eventCancel = nil
 	stopServerWatch := s.stopServerWatch
@@ -923,10 +1220,17 @@ func (s *OpenCodeSession) Close() error {
 	s.mu.Lock()
 	s.eventSubscribers = make(map[int]func(map[string]any))
 	s.mu.Unlock()
+	contextErr := s.releaseOpenCodeContext()
 	if releaseServer != nil {
-		return releaseServer()
+		contextErr = errors.Join(contextErr, releaseServer())
 	}
-	return nil
+	if s.ownedPool != nil {
+		s.ownedPool.Shutdown()
+	}
+	if cmd != nil && cmd.Process != nil {
+		_ = cmd.Process.Kill()
+	}
+	return contextErr
 }
 
 // ConversationFSRewind reports what this provider can rewind.
@@ -1112,10 +1416,8 @@ func (s *OpenCodeSession) listCommandsFromServer(ctx context.Context) []sdk.Slas
 	if err != nil {
 		return nil
 	}
-	if cwd != "" {
-		query := request.URL.Query()
-		query.Set("directory", cwd)
-		request.URL.RawQuery = query.Encode()
+	if query := openCodeLocationQuery(s.version, cwd); query != "" {
+		request.URL.RawQuery = strings.TrimPrefix(query, "?")
 	}
 	resp, err := s.httpClient.Do(request)
 	if err != nil {
@@ -1176,20 +1478,24 @@ func (s *OpenCodeSession) listCommandsFromServer(ctx context.Context) []sdk.Slas
 	return append(out, skills...)
 }
 
-// openCodePoolEnv extracts the environment a pooled server can carry.
-//
-// The BySpace identity is dropped: one server hosts many sessions and cannot vary it per session, so
-// including it would give every agent its own server. The host variables stay, so `byspace` inside
-// OpenCode reaches the daemon — as the host's own CLI principal, which is the documented limit.
+// openCodePoolEnv removes per-session identity and authority from helper processes.
+// The remaining process configuration forms the pool key; unlike native session
+// context, it never gets sent to a remote server.
 func openCodePoolEnv(env []string) map[string]string {
+	if env == nil {
+		return nil
+	}
+	// Every client that can attach to the shared server must derive the same
+	// PATH, whether it came through session startup or catalog/history probing.
+	env = execres.AppendStandardDirs(env)
 	out := make(map[string]string, len(env))
 	for _, entry := range env {
 		key, value, ok := strings.Cut(entry, "=")
 		if !ok || strings.TrimSpace(key) == "" {
 			continue
 		}
-		switch key {
-		case "BYSPACE_AGENT_ID", "BYSPACE_AGENT_CWD", "BYSPACE_SUBAGENT_REPORT_TOKEN", "BYSPACE_SUBAGENT_REPORT_URL":
+		switch strings.ToUpper(key) {
+		case "BYSPACE_AGENT_ID", "BYSPACE_AGENT_CWD", "BYSPACE_AGENT_CREDENTIAL", "BYSPACE_SUBAGENT_REPORT_TOKEN", "BYSPACE_SUBAGENT_REPORT_URL":
 			continue
 		}
 		out[key] = value

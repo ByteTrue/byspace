@@ -22,7 +22,7 @@ type chiefTurnConfirmation struct {
 
 // promptSession is the only server entry to a new provider prompt. Persistent Chief sessions
 // serialize here, attach undelivered checkpoints, and acknowledge them only after a model request starts.
-func (s *Server) promptSession(ctx context.Context, mp *managedPi, prompt string, images []sdk.ImageContent) error {
+func (s *Server) promptSessionWithChief(ctx context.Context, mp *managedPi, prompt string, images []sdk.ImageContent) error {
 	if mp == nil || mp.session == nil {
 		return fmt.Errorf("agent session is unavailable")
 	}
@@ -166,6 +166,8 @@ func providerConfirmedTurnStart(session providers.ManagedSession, eventType stri
 		return eventType == "byspace_provider_turn_started"
 	case *providers.CodexSession:
 		return eventType == "turn_start"
+	case *providers.OMPManagedSession, *providers.MuseSession:
+		return eventType == "byspace_turn_started"
 	case *providers.MockSession:
 		return eventType == "byspace_turn_started"
 	case *providers.OpenCodeSession:

@@ -9,6 +9,15 @@ import (
 )
 
 func (s *ClaudeSession) ManageBackgroundTerminal(ctx context.Context, taskID string) ([]sdk.BackgroundTask, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	closed := s.status == "closed"
+	s.mu.Unlock()
+	if closed {
+		return nil, fmt.Errorf("Claude session is closed")
+	}
 	if taskID == "" {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -38,6 +47,7 @@ func (s *ClaudeSession) ManageBackgroundTerminal(ctx context.Context, taskID str
 		s.backgroundStops = make(map[string]bool)
 	}
 	s.backgroundStops[taskID] = true
+	proc, owner := s.proc, s.sessionID
 	s.mu.Unlock()
 	if _, err := s.control(ctx, "stop_task", map[string]any{"task_id": taskID}); err != nil {
 		s.mu.Lock()
@@ -49,6 +59,9 @@ func (s *ClaudeSession) ManageBackgroundTerminal(ctx context.Context, taskID str
 	// claim a task stopped merely because the CLI accepted the control request.
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.proc != proc || s.sessionID != owner || s.status == "closed" {
+		return nil, fmt.Errorf("Claude background task session changed")
+	}
 	return append([]sdk.BackgroundTask(nil), s.backgroundTasks...), nil
 }
 
@@ -62,20 +75,37 @@ func (s *ClaudeSession) handleClaudeBackgroundTasksLocked(tasks []any) {
 		}
 		command, _ := task["command"].(string)
 		description, _ := task["description"].(string)
-		kind, _ := task["type"].(string)
+		kind, _ := task["task_type"].(string)
 		if kind == "" {
+			kind, _ = task["type"].(string)
+		}
+		if kind == "local_agent" || kind == "local_workflow" {
+			continue // already presented by the subagent track
+		}
+		canStop := kind == "local_bash" || kind == "shell"
+		if kind == "local_bash" {
 			kind = "shell"
 		}
+		if kind == "" {
+			kind = "other"
+		}
+		if capability, ok := task["canStop"].(bool); ok {
+			canStop = canStop && capability
+		}
 		startedAt := claudeBackgroundTime(task["started_at"])
-		nativeSessionID, _ := task["task_id"].(string)
+		status := claudeNativeTaskStatus(task["status"])
+		if rawStatus, present := task["status"]; present && rawStatus != "running" && rawStatus != "in_progress" {
+			canStop = false
+		}
 		inventory = append(inventory, sdk.BackgroundTask{
 			ID: id, Command: command, Description: &description, Kind: kind,
-			Status: claudeNativeTaskStatus(task["status"]), StartedAt: &startedAt,
-			CanStop: claudeNativeTaskStatus(task["status"]) == "running", NativeSessionID: nativeSessionID,
+			Status: status, StartedAt: &startedAt,
+			CanStop: canStop && status == "running", NativeSessionID: s.sessionID,
 		})
 		delete(s.backgroundStops, id)
 	}
 	s.backgroundTasks = inventory
+	s.backgroundTasksKnown = true
 }
 
 func claudeBackgroundTime(raw any) string {

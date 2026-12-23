@@ -18,7 +18,7 @@ import (
 
 func TestAgentCredentialProviderModelsIgnoresDraftConfig(t *testing.T) {
 	home := t.TempDir()
-	srv, err := New(Options{HomeDir: home})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: home}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestAgentCredentialProviderModelsIgnoresDraftConfig(t *testing.T) {
 
 func TestAgentCredentialPersistsAcrossRestartWithoutLeaking(t *testing.T) {
 	home := t.TempDir()
-	srv, err := New(Options{HomeDir: home})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: home}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestAgentCredentialPersistsAcrossRestartWithoutLeaking(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	restarted, err := New(Options{HomeDir: home})
+	restarted, err := New(isolatedServerOptions(t, Options{HomeDir: home}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestAgentCredentialPersistsAcrossRestartWithoutLeaking(t *testing.T) {
 }
 
 func TestAgentCredentialRequiresExistingAgentIdentity(t *testing.T) {
-	srv, err := New(Options{HomeDir: t.TempDir()})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,8 +190,10 @@ func TestAgentCredentialRequiresExistingAgentIdentity(t *testing.T) {
 }
 
 func TestAgentCredentialPersistenceFailureFailsProviderLaunchClosed(t *testing.T) {
+	// The mock provider exists only in a development build.
+	t.Setenv("BYSPACE_NODE_ENV", "development")
 	home := t.TempDir()
-	srv, err := New(Options{HomeDir: home})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: home}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +215,7 @@ func TestAgentCredentialPersistenceFailureFailsProviderLaunchClosed(t *testing.T
 }
 
 func TestAgentCredentialDirectWSAuthBindingAndCleanup(t *testing.T) {
-	srv, err := New(Options{HomeDir: t.TempDir()})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -362,7 +364,7 @@ func agentCredentialRPCFrameWithParams(requestID, method string, params map[stri
 
 func TestAgentRelayCredentialBindsAndCleansUp(t *testing.T) {
 	home := t.TempDir()
-	srv, err := New(Options{HomeDir: home})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: home}))
 	if err != nil {
 		t.Fatal(err)
 	}

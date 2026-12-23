@@ -16,12 +16,25 @@ func (s *ClaudeSession) handleClaudeSystemLocked(ev map[string]any) []map[string
 		s.handleClaudeBackgroundTasksLocked(tasks)
 		return nil
 	case "task_started", "task_progress", "task_updated", "task_notification":
+		if subtype == "task_notification" {
+			id, _ := ev["task_id"].(string)
+			for i := range s.backgroundTasks {
+				if s.backgroundTasks[i].ID == id {
+					s.backgroundTasks[i].Status = claudeNativeTaskStatus(ev["status"])
+					if s.backgroundTasks[i].Status != "running" {
+						s.backgroundTasks[i].CanStop = false
+						delete(s.backgroundStops, id)
+					}
+					return nil
+				}
+			}
+		}
 		return s.handleClaudeTaskLocked(subtype, ev)
 	case "status":
 		var events []map[string]any
 		if mode, _ := ev["permissionMode"].(string); mode != "" && mode != s.modeID {
 			s.modeID = mode
-			events = append(events, map[string]any{"type": "mode_changed", "modeId": mode})
+			events = append(events, map[string]any{"type": "mode_changed", "currentModeId": mode})
 		}
 		if status, _ := ev["status"].(string); status == "compacting" && !s.compactionOpen {
 			idx := s.appendItemLocked(sdk.TimelineItem{Type: "compaction", Status: "loading"})
@@ -167,7 +180,15 @@ func (s *ClaudeSession) handleClaudeTaskLocked(subtype string, ev map[string]any
 		descriptor.TotalTokens = &tokens64
 	case "task_updated":
 		patch, _ := ev["patch"].(map[string]any)
-		descriptor.Status = claudeNativeTaskStatus(patch["status"])
+		if status, ok := patch["status"].(string); ok {
+			descriptor.Status = claudeNativeTaskStatus(status)
+		}
+		if background, ok := patch["is_backgrounded"].(bool); ok {
+			if s.subagentBackground == nil {
+				s.subagentBackground = make(map[string]bool)
+			}
+			s.subagentBackground[canonical] = background
+		}
 	case "task_notification":
 		descriptor.Status = claudeNativeTaskStatus(ev["status"])
 		if summary, _ := ev["summary"].(string); summary != "" && (descriptor.Kind == nil || *descriptor.Kind != "Workflow") {
@@ -210,4 +231,29 @@ func (s *ClaudeSession) claudeTimelineEventLocked(idx int) map[string]any {
 		"type": "byspace_stream_timeline", "seq": s.streamSeq,
 		"turnId": s.activeTurnID, "item": entry.Item,
 	}
+}
+
+// Keep the session-scoped native routing intact: background work can outlive an
+// interrupted turn, and a terminal task notification can correct this local guess.
+func (s *ClaudeSession) interruptClaudeSubagentsLocked() []map[string]any {
+	var events []map[string]any
+	for id, descriptor := range s.subagents {
+		background := s.subagentBackground[id]
+		if input, _ := s.toolArgsByID[id].(map[string]any); input != nil {
+			if _, observed := s.subagentBackground[id]; !observed {
+				background, _ = input["run_in_background"].(bool)
+			}
+		}
+		if descriptor.Status != "running" || background {
+			continue
+		}
+		descriptor.Status = "canceled"
+		descriptor.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		s.subagents[id] = descriptor
+		events = append(events, map[string]any{
+			"type": "byspace_provider_subagents", "kind": "upsert",
+			"subagent": descriptor, "updatedAt": descriptor.UpdatedAt,
+		})
+	}
+	return events
 }

@@ -67,6 +67,11 @@ type subagentBroadcastFixture struct {
 func newSubagentBroadcastFixture(t *testing.T, id, provider string) *subagentBroadcastFixture {
 	t.Helper()
 	srv := newIsolatedTestServer(t, t.TempDir())
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{
+		provider: map[string]any{"enabled": true},
+	}}); err != nil {
+		t.Fatal(err)
+	}
 	stub := &subagentStubSession{
 		ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: t.TempDir()}),
 	}

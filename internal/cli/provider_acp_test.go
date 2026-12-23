@@ -24,7 +24,7 @@ func TestProviderAddACPValidatesCanonicalInput(t *testing.T) {
 		{name: "built-in ID", args: []string{"acp", "--id", "pi", "--label", "Pi", "--", "pi"}, want: "built in"},
 		{name: "empty label", args: []string{"acp", "--id", "agy", "--label", " ", "--", "agy", "acp"}, want: "label cannot be empty"},
 		{name: "empty argv", args: []string{"acp", "--id", "agy", "--label", "Antigravity", "--"}, want: "argv cannot be empty"},
-		{name: "empty argument", args: []string{"acp", "--id", "agy", "--label", "Antigravity", "--", "agy", ""}, want: "empty arguments"},
+		{name: "empty argument", args: []string{"acp", "--id", "agy", "--label", "Antigravity", "--", "agy", ""}, want: "command[1]"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

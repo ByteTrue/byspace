@@ -14,6 +14,9 @@ func (s *Session) CanStopRuntime(ctx context.Context) (bool, error) {
 	if s.Status() == "closed" {
 		return true, nil
 	}
+	if s.hasLocalRuntimeWork() {
+		return false, nil
+	}
 	state, err := s.GetState(ctx)
 	if err != nil {
 		return false, err
@@ -25,5 +28,21 @@ func (s *Session) CanStopRuntime(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return len(tasks) == 0, nil
+	if len(tasks) > 0 {
+		return false, nil
+	}
+	return !s.hasLocalRuntimeWork(), nil
+}
+
+// hasLocalRuntimeWork protects provider operations that may be waiting for an RPC reply or user
+// input but are not represented by Pi's get_state response.
+func (s *Session) hasLocalRuntimeWork() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.status == "closed" {
+		return false
+	}
+	return s.status == "running" || s.activeTurnID != "" || s.pendingPromptID != "" ||
+		(s.activeCompactionID >= 0 && s.activeCompactionID < len(s.timeline)) ||
+		len(s.pendingPermissions) > 0 || len(s.commandWaiters) > 0
 }

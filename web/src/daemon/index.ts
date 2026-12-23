@@ -394,6 +394,10 @@ export type BySpaceProviderSnapshotUpdate = Extract<
 >["payload"];
 export type BySpaceProviderRefreshResult = RefreshProvidersSnapshotResponseMessage["payload"];
 export type BySpaceProviderDiagnosticResult = ProviderDiagnosticResponseMessage["payload"];
+export type BySpaceProviderUsageResult = Extract<
+  SessionOutboundMessage,
+  { type: "provider.usage.list.response" }
+>["payload"];
 
 export interface BySpaceProviderListOptions {
   cwd?: string;
@@ -428,6 +432,7 @@ export interface BySpaceProviderActions {
   /** Resolves after the daemon's lazy provider discovery has finished. */
   waitForReady(options?: BySpaceProviderWaitOptions): Promise<BySpaceProviderSnapshotResult>;
   refresh(options?: BySpaceProviderRefreshOptions): Promise<BySpaceProviderRefreshResult>;
+  accountUsage(requestId?: string): Promise<BySpaceProviderUsageResult>;
   diagnostic(
     provider: BySpaceAgentProvider,
     options?: { requestId?: string },
@@ -591,6 +596,7 @@ export function createBySpaceApi(daemonConnection: DaemonConnection): BySpaceApi
       waitForReady: (options) => waitForProvidersReady(daemonConnection, options),
       refresh: (options) => daemonConnection.refreshProvidersSnapshot(options),
       diagnostic: (provider, options) => daemonConnection.getProviderDiagnostic(provider, options),
+      accountUsage: (requestId) => daemonConnection.listProviderAccountUsage({ requestId }),
       subscribe: (handler) =>
         daemonConnection.on("providers_snapshot_update", (message) => {
           handler(message.payload);

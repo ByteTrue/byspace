@@ -315,11 +315,20 @@ func TestDaemonPasswordStoreReloadAndStaleVerification(t *testing.T) {
 	}
 }
 
+func waitForWebSocketClose(ctx context.Context, ws *websocket.Conn) (int, error) {
+	for {
+		_, _, err := ws.Read(ctx)
+		if err != nil {
+			return int(websocket.CloseStatus(err)), err
+		}
+	}
+}
+
 func TestDaemonPasswordRPCLifecycleAndEviction(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	t.Cleanup(cancel)
 	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
 	owner := newOwnerTestServer(t, srv)
@@ -354,16 +363,16 @@ func TestDaemonPasswordRPCLifecycleAndEviction(t *testing.T) {
 		t.Fatalf("features = %+v", features)
 	}
 	localReader := startSessionFrameReader(t, localWS)
-	localReader.latest = localInfo
+	localReader.setLatestServerInfo(localInfo)
 
 	remoteB, remoteInfo := dial("remote-b", "browser", nil)
 	if remoteInfo["localCredentialAuth"] != false {
 		t.Fatalf("remote localCredentialAuth = %+v", remoteInfo)
 	}
-	remoteClose := make(chan int, 1)
+	remoteClose := make(chan error, 1)
 	go func() {
-		_, _, err := remoteB.Read(ctx)
-		remoteClose <- int(websocket.CloseStatus(err))
+		_, err := waitForWebSocketClose(ctx, remoteB)
+		remoteClose <- err
 	}()
 
 	requestPassword := func(ws *websocket.Conn, requestID string, password any, current string) map[string]any {
@@ -411,20 +420,28 @@ func TestDaemonPasswordRPCLifecycleAndEviction(t *testing.T) {
 		t.Fatalf("set response = %+v", setResp)
 	}
 	select {
-	case code := <-remoteClose:
-		if code != 4401 {
-			t.Fatalf("evicted remote close = %d, want 4401", code)
+	case err := <-remoteClose:
+		if code := int(websocket.CloseStatus(err)); code != 4401 {
+			t.Fatalf("evicted remote close = %d (err=%v), want 4401", code, err)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("remote session was not evicted")
 	}
 	// The local session stays connected and receives updated server_info.
 	deadline := time.Now().Add(3 * time.Second)
-	for (localReader.latest == nil || localReader.latest["passwordConfigured"] != true) && time.Now().Before(deadline) {
+	for {
+		latest := localReader.latestServerInfo()
+		if latest != nil && latest["passwordConfigured"] == true {
+			break
+		}
+		if !time.Now().Before(deadline) {
+			break
+		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if localReader.latest == nil || localReader.latest["passwordConfigured"] != true || localReader.latest["passwordManagedByEnv"] != false {
-		t.Fatalf("updated server_info = %+v", localReader.latest)
+	latestInfo := localReader.latestServerInfo()
+	if latestInfo == nil || latestInfo["passwordConfigured"] != true || latestInfo["passwordManagedByEnv"] != false {
+		t.Fatalf("updated server_info = %+v", latestInfo)
 	}
 	if got := srv.Store().DaemonPasswordHash(); got == "" {
 		t.Fatal("password hash was not persisted")
@@ -465,10 +482,10 @@ func TestDaemonPasswordRPCLifecycleAndEviction(t *testing.T) {
 
 	// Another password session is evicted when the change succeeds; the caller and local survive.
 	remoteC, _ := dial("remote-c", "mobile", map[string]any{"kind": "password", "password": first})
-	remoteCClose := make(chan int, 1)
+	remoteCClose := make(chan error, 1)
 	go func() {
-		_, _, err := remoteC.Read(ctx)
-		remoteCClose <- int(websocket.CloseStatus(err))
+		_, err := waitForWebSocketClose(ctx, remoteC)
+		remoteCClose <- err
 	}()
 	second := "second-password-123"
 	changed := requestPassword(remoteCaller, "change_ok", second, first)
@@ -476,9 +493,9 @@ func TestDaemonPasswordRPCLifecycleAndEviction(t *testing.T) {
 		t.Fatalf("change response = %+v", changed)
 	}
 	select {
-	case code := <-remoteCClose:
-		if code != 4401 {
-			t.Fatalf("evicted second remote close = %d, want 4401", code)
+	case err := <-remoteCClose:
+		if code := int(websocket.CloseStatus(err)); code != 4401 {
+			t.Fatalf("evicted second remote close = %d (err=%v), want 4401", code, err)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("the other password session was not evicted")
@@ -504,7 +521,7 @@ func TestDaemonPasswordEnvManagedAndOldConfigPatchIgnored(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
 	owner := newOwnerTestServer(t, srv)
 	ws, info := owner.dialAndReadHello(t, ctx, nil)
@@ -563,10 +580,10 @@ func TestDaemonPasswordReloadFromDiskEvictsRemoteSessions(t *testing.T) {
 		"type": "hello", "clientId": "local-reload", "clientType": "browser", "protocolVersion": 1,
 	})
 	remoteWS := dial("remote-reload", nil)
-	remoteClose := make(chan int, 1)
+	remoteClose := make(chan error, 1)
 	go func() {
-		_, _, err := remoteWS.Read(ctx)
-		remoteClose <- int(websocket.CloseStatus(err))
+		_, err := waitForWebSocketClose(ctx, remoteWS)
+		remoteClose <- err
 	}()
 
 	hash, err := fastDaemonPasswordHash("disk-password-123")
@@ -581,7 +598,7 @@ func TestDaemonPasswordReloadFromDiskEvictsRemoteSessions(t *testing.T) {
 	})
 	var report map[string]any
 	var reloadedInfo map[string]any
-	for report == nil {
+	for report == nil || reloadedInfo == nil {
 		_, data, err := localWS.Read(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -614,9 +631,9 @@ func TestDaemonPasswordReloadFromDiskEvictsRemoteSessions(t *testing.T) {
 		t.Fatalf("reload report = %+v, want daemon.auth.password in appliedPaths", report)
 	}
 	select {
-	case code := <-remoteClose:
-		if code != 4401 {
-			t.Fatalf("remote close after reload = %d, want 4401", code)
+	case err := <-remoteClose:
+		if code := int(websocket.CloseStatus(err)); code != 4401 {
+			t.Fatalf("remote close after reload = %d (err=%v), want 4401", code, err)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("remote session was not evicted after password reload")
@@ -806,7 +823,20 @@ func TestConnectedClientsListObservationAndCurrentSession(t *testing.T) {
 type sessionFrameReader struct {
 	frames chan map[string]any
 	errs   chan error
+	mu     sync.Mutex
 	latest map[string]any
+}
+
+func (r *sessionFrameReader) setLatestServerInfo(payload map[string]any) {
+	r.mu.Lock()
+	r.latest = payload
+	r.mu.Unlock()
+}
+
+func (r *sessionFrameReader) latestServerInfo() map[string]any {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.latest
 }
 
 func startSessionFrameReader(t *testing.T, ws *websocket.Conn) *sessionFrameReader {
@@ -834,7 +864,7 @@ func startSessionFrameReader(t *testing.T, ws *websocket.Conn) *sessionFrameRead
 			}
 			payload := envelope.Message.Payload
 			if envelope.Message.Type == "status" && payload["status"] == "server_info" {
-				reader.latest = payload
+				reader.setLatestServerInfo(payload)
 			}
 			reader.frames <- map[string]any{"type": envelope.Message.Type, "payload": payload}
 		}

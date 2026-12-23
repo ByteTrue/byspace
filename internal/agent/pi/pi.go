@@ -82,7 +82,14 @@ type LaunchOptions struct {
 	RequireStop      bool
 	ExtensionPaths   []string
 	HomeDir          string
+	RPCTimeout       time.Duration
+	ExtensionTimeout time.Duration
 }
+
+const (
+	defaultPiRPCTimeout       = 60 * time.Second
+	defaultPiExtensionTimeout = 30 * time.Second
+)
 
 // BuildLaunchArgs constructs the command and argument slice matching buildPiLaunch in runtime.ts.
 func BuildLaunchArgs(opts LaunchOptions) (string, []string) {
@@ -99,7 +106,7 @@ func BuildLaunchArgs(opts LaunchOptions) (string, []string) {
 	// A desktop daemon does not inherit the shell PATH, and Pi 1.5.1+ installs its launcher under
 	// ~/.pi. Resolve a bare name through the standard install dirs so the catalog probe, auto-naming
 	// and direct launches find the same binary that availability detection reports.
-	if resolved := execres.Lookup(cmd); resolved != "" {
+	if resolved := execres.LookupEnv(cmd, opts.Env); resolved != "" {
 		cmd = resolved
 	}
 
@@ -176,35 +183,39 @@ type Session struct {
 	reviewTurn              bool
 	reviewText              string
 	// turnError is the failure carried by the last assistant message of the running turn, if any.
-	turnError          string
-	requireStop        bool
-	abortRequested     bool
-	pendingPromptID    string
-	promptSawAgent     bool
-	modelInput         []string
-	activeCompactionID int
-	homeDir            string
-	timeline           []TimelineEntry
-	activeTextIdx      int
-	activeThinkIdx     int
-	activeThinkStart   time.Time
-	toolIndexByID      map[string]int
-	toolArgsByID       map[string]any
-	pendingPermissions map[string]map[string]any
-	subagents          map[string]SubagentDescriptor
-	subagentRunIDs     map[string]string
-	subagentActiveRuns map[string]string
-	backgroundTasks    []BackgroundTerminalTask
-	backgroundError    string
-	backgroundChecked  bool
-	backgroundStopMu   sync.Mutex
-	commandWaiters     map[string]chan commandResult
-	treeEntryCaptures  []piTreeEntryCapture
-	ready              bool
-	cleanup            func()
-	finishWaiters      []chan error
-	eventSubscribers   map[int]func(map[string]any)
-	nextSubID          int
+	turnError            string
+	requireStop          bool
+	abortRequested       bool
+	pendingPromptID      string
+	promptSawAgent       bool
+	modelInput           []string
+	promptImages         sdk.PromptImages
+	activeCompactionID   int
+	homeDir              string
+	timeline             []TimelineEntry
+	activeTextIdx        int
+	activeThinkIdx       int
+	activeThinkStart     time.Time
+	toolIndexByID        map[string]int
+	toolArgsByID         map[string]any
+	pendingPermissions   map[string]map[string]any
+	subagents            map[string]SubagentDescriptor
+	subagentRunIDs       map[string]string
+	subagentActiveRuns   map[string]string
+	subagentTerminalRuns map[string]string
+	backgroundTasks      []BackgroundTerminalTask
+	backgroundError      string
+	backgroundChecked    bool
+	backgroundStopMu     sync.Mutex
+	commandWaiters       map[string]chan commandResult
+	treeEntryCaptures    []piTreeEntryCapture
+	ready                bool
+	rpcTimeout           time.Duration
+	extensionTimeout     time.Duration
+	cleanup              func()
+	finishWaiters        []chan error
+	eventSubscribers     map[int]func(map[string]any)
+	nextSubID            int
 	// frames holds streamed updates until they go out, merged as Node merged them; an update gets its
 	// seq when it goes out, so consecutive frames carry consecutive seqs (see sdk.StreamFrames).
 	frames *sdk.StreamFrames
@@ -226,6 +237,14 @@ func StartSession(opts LaunchOptions) (*Session, error) {
 		return nil, err
 	}
 
+	rpcTimeout := opts.RPCTimeout
+	if rpcTimeout <= 0 {
+		rpcTimeout = defaultPiRPCTimeout
+	}
+	extensionTimeout := opts.ExtensionTimeout
+	if extensionTimeout <= 0 {
+		extensionTimeout = defaultPiExtensionTimeout
+	}
 	s := &Session{
 		proc:               proc,
 		status:             "idle",
@@ -240,6 +259,8 @@ func StartSession(opts LaunchOptions) (*Session, error) {
 		activeCompactionID: -1,
 		homeDir:            opts.HomeDir,
 		requireStop:        opts.RequireStop,
+		rpcTimeout:         rpcTimeout,
+		extensionTimeout:   extensionTimeout,
 	}
 	s.frames = sdk.NewStreamFrames(s.flushFramesOnTimer)
 	if !opts.NoSession && filepath.IsAbs(opts.Session) && strings.HasSuffix(opts.Session, ".jsonl") {
@@ -708,6 +729,7 @@ func (s *Session) handleRawEvent(ev map[string]any) {
 		}
 
 	case "process_exit":
+		_ = s.promptImages.Close()
 		errMsg, _ := ev["error"].(string)
 		s.status = "closed"
 		s.lastError = errMsg
@@ -1025,15 +1047,43 @@ func (s *Session) SetNextOptimisticMessageID(id string) {
 	s.mu.Unlock()
 }
 
+func (s *Session) rpcTimeoutDuration() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.rpcTimeout <= 0 {
+		return defaultPiRPCTimeout
+	}
+	return s.rpcTimeout
+}
+
+func (s *Session) extensionTimeoutDuration() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.extensionTimeout <= 0 {
+		return defaultPiExtensionTimeout
+	}
+	return s.extensionTimeout
+}
+
+// request bounds control-plane RPCs with the configured rpcTimeoutMs while preserving a
+// shorter caller deadline. Prompt and compaction are deliberately not bounded by this
+// control-plane timeout; they can legitimately wait for a user dialog or long model work.
+func (s *Session) request(ctx context.Context, command map[string]any) (json.RawMessage, error) {
+	timeout := s.rpcTimeoutDuration()
+	started := time.Now()
+	rctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	raw, err := s.proc.Request(rctx, command)
+	if err != nil && errors.Is(err, context.DeadlineExceeded) && rctx.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+		phase, _ := command["type"].(string)
+		return nil, fmt.Errorf("Pi RPC request timed out phase=%s elapsedMs=%d timeoutMs=%d", phase, time.Since(started).Milliseconds(), timeout.Milliseconds())
+	}
+	return raw, err
+}
+
 // Prompt sends a user prompt to Pi and appends the user_message to the timeline.
 func (s *Session) Prompt(ctx context.Context, message string, images []ImageContent) error {
-	if len(images) > 0 {
-		known, supported := s.imageInputSupport()
-		// Nil capabilities mean startup has not negotiated input kinds yet; let Pi decide then.
-		if known && !supported {
-			return errors.New("the selected Pi model does not support image input")
-		}
-	}
+	message, images = s.promptImages.Prepare(message, images, s.supportsImages())
 	// Held until the prompt's row is delivered, so its seq reaches subscribers in order with the
 	// frames around it. What is still merging goes out first: it arrived before the prompt.
 	s.emitMu.Lock()
@@ -1104,27 +1154,10 @@ func (s *Session) Prompt(ctx context.Context, message string, images []ImageCont
 
 	cmd := map[string]any{
 		"type":    "prompt",
-		"message": message,
+		"message": sdk.ChatPromptText(ctx, message),
 	}
 	if len(images) > 0 {
-		blocks := make([]map[string]any, 0, len(images))
-		for _, img := range images {
-			if img.Data == "" {
-				continue
-			}
-			mimeType := img.MimeType
-			if mimeType == "" {
-				mimeType = "image/png"
-			}
-			blocks = append(blocks, map[string]any{
-				"type":     "image",
-				"data":     img.Data,
-				"mimeType": mimeType,
-			})
-		}
-		if len(blocks) > 0 {
-			cmd["images"] = blocks
-		}
+		cmd["images"] = images
 	}
 	go func() {
 		rctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -1177,9 +1210,11 @@ func (s *Session) handlePromptRequestError(requestID, turnID string, err error) 
 
 func (s *Session) Capabilities() sdk.AgentCapabilities {
 	caps := sdk.DefaultAgentCapabilities()
-	caps.SupportsImages = s.supportsImages()
-	caps.SupportsAttachments = caps.SupportsImages
+	// These describe accepted composer input, not the model's native content blocks.
+	caps.SupportsImages = true
+	caps.SupportsAttachments = true
 	caps.SupportsHistoryImport = true
+	caps.SupportsSessionListing = true
 	caps.SupportsNativeSubagents = true
 	return caps
 }
@@ -1247,6 +1282,7 @@ func (s *Session) Compact(ctx context.Context, instructions string) error {
 
 // Steer sends a steering message during an active turn.
 func (s *Session) Steer(ctx context.Context, message string, images []ImageContent) error {
+	message, images = s.promptImages.Prepare(message, images, s.supportsImages())
 	cmd := map[string]any{
 		"type":    "steer",
 		"message": message,
@@ -1254,7 +1290,7 @@ func (s *Session) Steer(ctx context.Context, message string, images []ImageConte
 	if len(images) > 0 {
 		cmd["images"] = images
 	}
-	_, err := s.proc.Request(ctx, cmd)
+	_, err := s.request(ctx, cmd)
 	return err
 }
 
@@ -1263,7 +1299,7 @@ func (s *Session) Abort(ctx context.Context) error {
 	s.mu.Lock()
 	turnID := s.activeTurnID
 	s.mu.Unlock()
-	if _, err := s.proc.Request(ctx, map[string]any{"type": "clear_queue"}); err != nil && err.Error() != "Unknown command: clear_queue" {
+	if _, err := s.request(ctx, map[string]any{"type": "clear_queue"}); err != nil && err.Error() != "Unknown command: clear_queue" {
 		return err
 	}
 	// The turn may settle while Pi drains its queue. Never interrupt its successor.
@@ -1289,7 +1325,7 @@ func (s *Session) Abort(ctx context.Context) error {
 	if settled {
 		return nil
 	}
-	_, err := s.proc.Request(ctx, map[string]any{"type": "abort"})
+	_, err := s.request(ctx, map[string]any{"type": "abort"})
 	if err != nil {
 		s.mu.Lock()
 		if s.activeTurnID == turnID {
@@ -1335,7 +1371,7 @@ func (s *Session) Ready() bool {
 }
 
 func (s *Session) GetState(ctx context.Context) (*SessionState, error) {
-	raw, err := s.proc.Request(ctx, map[string]any{"type": "get_state"})
+	raw, err := s.request(ctx, map[string]any{"type": "get_state"})
 	if err != nil {
 		return nil, err
 	}
@@ -1343,18 +1379,19 @@ func (s *Session) GetState(ctx context.Context) (*SessionState, error) {
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return nil, err
 	}
+	s.mu.Lock()
+	s.modelInput = nil
 	if st.Model != nil {
-		s.mu.Lock()
 		s.modelInput = cloneModelInput(st.Model.Input)
-		s.mu.Unlock()
 	}
+	s.mu.Unlock()
 	return &st, nil
 }
 
 // GetSessionStats queries token and cost accounting for the session.
 // Older pi builds lack this command; callers fall back to GetState.
 func (s *Session) GetSessionStats(ctx context.Context) (*SessionStats, error) {
-	raw, err := s.proc.Request(ctx, map[string]any{"type": "get_session_stats"})
+	raw, err := s.request(ctx, map[string]any{"type": "get_session_stats"})
 	if err != nil {
 		return nil, err
 	}
@@ -1399,7 +1436,7 @@ func usageFromStats(st *SessionStats) *AgentUsage {
 
 // GetAvailableModels queries Pi's model catalog.
 func (s *Session) GetAvailableModels(ctx context.Context) ([]Model, error) {
-	raw, err := s.proc.Request(ctx, map[string]any{"type": "get_available_models"})
+	raw, err := s.request(ctx, map[string]any{"type": "get_available_models"})
 	if err != nil {
 		return nil, err
 	}
@@ -1414,7 +1451,7 @@ func (s *Session) GetAvailableModels(ctx context.Context) ([]Model, error) {
 
 // SetModel changes Pi's active provider and model.
 func (s *Session) SetModel(ctx context.Context, provider, modelID string) (*Model, error) {
-	raw, err := s.proc.Request(ctx, map[string]any{
+	raw, err := s.request(ctx, map[string]any{
 		"type":     "set_model",
 		"provider": provider,
 		"modelId":  modelID,
@@ -1434,7 +1471,7 @@ func (s *Session) SetModel(ctx context.Context, provider, modelID string) (*Mode
 
 // SetThinkingLevel updates Pi's reasoning effort level.
 func (s *Session) SetThinkingLevel(ctx context.Context, level string) error {
-	_, err := s.proc.Request(ctx, map[string]any{
+	_, err := s.request(ctx, map[string]any{
 		"type":  "set_thinking_level",
 		"level": level,
 	})
@@ -1454,7 +1491,7 @@ var piBuiltinSlashCommands = []SlashCommand{
 // SlashCommand dropped `source`, which labelled every skill a command and left the composer's inline
 // skill filter empty. Pi also omits commands it handles itself, so they are seeded first.
 func (s *Session) GetCommands(ctx context.Context) ([]SlashCommand, error) {
-	raw, err := s.proc.Request(ctx, map[string]any{"type": "get_commands"})
+	raw, err := s.request(ctx, map[string]any{"type": "get_commands"})
 	if err != nil {
 		return nil, err
 	}
@@ -1535,7 +1572,19 @@ func (s *Session) subagentListLocked() []SubagentDescriptor {
 // Normalize execution ids before joining completions to their native child session. Older
 // extensions identify only the session; later runs must not inherit a prior execution's exit.
 func (s *Session) applySubagentExitLocked(details any, now string) []SubagentDescriptor {
-	updates := SubagentExitUpdates(s.subagentListLocked(), s.currentSubagentExitsLocked(details), now)
+	records := s.currentSubagentExitsLocked(details)
+	for _, rec := range subagentRecords(records) {
+		id, _ := rec["id"].(string)
+		executionID, _ := rec["executionId"].(string)
+		status, _ := rec["status"].(string)
+		if id != "" && executionID != "" && isSubagentTerminalStatus(mapSubagentStatus(status)) {
+			if s.subagentTerminalRuns == nil {
+				s.subagentTerminalRuns = make(map[string]string)
+			}
+			s.subagentTerminalRuns[id] = executionID
+		}
+	}
+	updates := SubagentExitUpdates(s.subagentListLocked(), records, now)
 	for i, sub := range updates {
 		s.mergeSubagentLocked(sub)
 		updates[i] = s.subagents[sub.ID]
@@ -1544,11 +1593,18 @@ func (s *Session) applySubagentExitLocked(details any, now string) []SubagentDes
 }
 
 func (s *Session) upsertSubagentLocked(sub SubagentDescriptor) (SubagentDescriptor, bool) {
+	runID := sub.ID
 	id, current := s.trackSubagentRunLocked(sub)
 	if !current {
 		return SubagentDescriptor{}, false
 	}
 	sub.ID = id
+	if existing, ok := s.subagents[id]; ok && sub.Status == "running" && s.subagentTerminalRuns[id] == runID {
+		sub.Status = existing.Status
+		if existing.UpdatedAt != "" {
+			sub.UpdatedAt = existing.UpdatedAt
+		}
+	}
 	s.mergeSubagentLocked(sub)
 	return s.subagents[id], true
 }
@@ -1584,6 +1640,15 @@ func (s *Session) mergeSubagentLocked(sub SubagentDescriptor) {
 		}
 	}
 	s.subagents[sub.ID] = sub
+}
+
+func isSubagentTerminalStatus(status string) bool {
+	switch status {
+	case "completed", "failed", "canceled":
+		return true
+	default:
+		return false
+	}
 }
 
 func piQuestionCanceled(id string) map[string]any {
@@ -1693,7 +1758,7 @@ func (s *Session) Close() error {
 	if cleanup != nil {
 		cleanup()
 	}
-	return err
+	return errors.Join(err, s.promptImages.Close())
 }
 
 // readyTimeout bounds how long StartSession waits for pi's startup sequence. A cold start with

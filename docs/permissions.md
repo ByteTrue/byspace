@@ -32,6 +32,10 @@ Direct loopback and owner-IPC sessions are owned by the local user. Remote direc
 
 An Agent profile summary is available to callers who can launch Agents (`workspace.write`) or read configuration (`daemon.read`). Provider and model catalog reads (`byspace provider ls`, `byspace provider models`) are available to callers holding either `workspace.read` or `daemon.read`.
 
+Provider quota lists are cached reads under `daemon.read`. An explicit quota refresh requires
+`daemon.manage` before dispatch because configured native readers can execute commands. A denied
+refresh returns a permission error; it never falls back to executing with read authority.
+
 Agents and terminals use workspace authority. Both can execute code and mutate the workspace, so separate write permissions would claim an isolation boundary the daemon cannot enforce.
 
 Access presets are UI/API conveniences expanded into explicit permissions before they are stored. The MCP Server presets are `read` (`daemon.read`, `workspace.read`), `orchestrate` (adds `workspace.write`), and `full` (adds `workspace.manage`, `automation.manage`). Accounts store only the expanded permissions, so growing a preset never widens an existing grant. UI presets (owner/operator/viewer, collaborator) follow the same rule.

@@ -77,3 +77,67 @@ func TestClaudeSidecarsRecoverHistoryAndNestedOwnership(t *testing.T) {
 		t.Fatalf("sidecar tool output or notification missing: %s", encoded)
 	}
 }
+
+func TestClaudeSidecarsRequireProvenOwnershipBeforePublishing(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "root.jsonl")
+	sidecars := filepath.Join(dir, "root", "subagents")
+	if err := os.MkdirAll(sidecars, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	declare := func(id string) string {
+		return `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"` + id + `","name":"Agent","input":{}}]}}`
+	}
+	write(root, declare("direct"))
+	// Descendants precede parents in directory order. Neither depth nor another
+	// unowned sidecar's declaration proves membership in this session's tree.
+	for name, fixture := range map[string]struct{ id, body string }{
+		"a-grandchild":  {"grandchild", declare("great-grandchild")},
+		"b-great":       {"great-grandchild", `{"type":"assistant","message":{"content":[{"type":"text","text":"owned output"}]}}`},
+		"z-direct":      {"direct", declare("grandchild")},
+		"ambient":       {"ambient", declare("ambient-child")},
+		"ambient-child": {"ambient-child", `{"type":"assistant","message":{"content":[{"type":"text","text":"unrelated output"}]}}`},
+		"cycle-a":       {"cycle-a", declare("cycle-b")},
+		"cycle-b":       {"cycle-b", declare("cycle-a")},
+		"late":          {"late", `{"type":"assistant","message":{"content":[]}}`},
+	} {
+		write(filepath.Join(sidecars, "agent-"+name+".jsonl"), fixture.body)
+		write(filepath.Join(sidecars, "agent-"+name+".meta.json"), `{"toolUseId":"`+fixture.id+`","spawnDepth":1}`)
+	}
+	s := &ClaudeSession{sessionFile: root, subagents: make(map[string]sdk.SubagentDescriptor)}
+	children := s.ListSubagents("parent")
+	if len(children) != 3 {
+		t.Fatalf("published %d children, want only the three proven descendants: %#v", len(children), children)
+	}
+	for id, parent := range map[string]string{"direct": "", "grandchild": "direct", "great-grandchild": "grandchild"} {
+		child, ok := s.GetSubagent("parent", id)
+		if !ok || child.ParentAgentID != "parent" {
+			t.Fatalf("missing owned child %q: %#v", id, child)
+		}
+		if parent == "" {
+			if child.ParentSubagentID != nil {
+				t.Fatalf("direct child has a parent: %#v", child)
+			}
+		} else if child.ParentSubagentID == nil || *child.ParentSubagentID != parent {
+			t.Fatalf("%s parent = %v, want %s", id, child.ParentSubagentID, parent)
+		}
+	}
+	if child, ok := s.GetSubagent("parent", "ambient-child"); ok {
+		t.Fatalf("unrelated child was discoverable: %#v", child)
+	}
+	if timeline, err := s.SubagentTimeline("parent", "ambient-child"); err != nil || len(timeline) != 0 {
+		t.Fatalf("unrelated timeline = %#v, err=%v", timeline, err)
+	}
+	// A late file remains excluded until an already-owned transcript declares it.
+	write(filepath.Join(sidecars, "agent-a-grandchild.jsonl"), declare("great-grandchild")+"\n"+declare("late"))
+	late, ok := s.GetSubagent("parent", "late")
+	if !ok || late.ParentSubagentID == nil || *late.ParentSubagentID != "grandchild" {
+		t.Fatalf("late proven child = %#v, present=%v", late, ok)
+	}
+}

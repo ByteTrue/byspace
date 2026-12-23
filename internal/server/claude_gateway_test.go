@@ -25,6 +25,7 @@ func (s *gatewayFailureSession) GetState(context.Context) (*sdk.SessionState, er
 
 func TestClaudeFirstFailureSurvivesColdLoad(t *testing.T) {
 	home := t.TempDir()
+	configureStubFactoryProvider(t, home, "claude", "")
 	const id = "agt_gateway_failure"
 	const nativeID = "232d675c-73da-447b-812e-456e1f2a8235"
 	cwd := t.TempDir()
@@ -77,10 +78,7 @@ func (s *gatewayModelSession) SetModel(_ context.Context, provider, id string) (
 func TestClaudeGatewayModelRoundTrip(t *testing.T) {
 	for _, provider := range []string{"claude", "my-claude"} {
 		t.Run(provider, func(t *testing.T) {
-			srv := newIsolatedTestServer(t, t.TempDir())
-			if provider != "claude" {
-				srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{provider: map[string]any{"extends": "claude"}}})
-			}
+			srv := newStubFactoryTestServer(t, provider, "claude")
 			rec := coldAgent(t, srv, "agent_gateway", provider)
 			model := "deepseek/deepseek-flash[1m]"
 			rec.Config = &store.AgentConfig{Model: &model}
@@ -112,5 +110,56 @@ func TestClaudeGatewayModelRoundTrip(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestProviderFeatureUpdateFromSessionPersistsNegotiatedValue(t *testing.T) {
+	srv := newStubFactoryTestServer(t, "copilot", "acp")
+	rec := coldAgent(t, srv, "agent_copilot_feature_sync", "copilot")
+	session := &idleStubSession{}
+	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) { return session, nil }
+	if _, err := srv.startOrGetPiAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	session.mu.Lock()
+	subs := append([]func(map[string]any){}, session.subs...)
+	session.mu.Unlock()
+	if len(subs) == 0 {
+		t.Fatal("session did not subscribe to provider events")
+	}
+	subs[0](map[string]any{"type": "feature_values_changed", "featureValues": map[string]any{"agent": ""}})
+	updated, err := srv.store.GetAgent(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Config == nil || updated.Config.FeatureValues["agent"] != "" {
+		t.Fatalf("provider feature selection was not persisted: %+v", updated.Config)
+	}
+}
+
+type negotiatedFeatureSession struct {
+	*idleStubSession
+	features []providers.FeatureDefinition
+}
+
+func (s *negotiatedFeatureSession) FeatureDefinitions() []providers.FeatureDefinition {
+	return s.features
+}
+
+func TestAgentSnapshotUsesNegotiatedProviderFeatureDefinitions(t *testing.T) {
+	srv := newStubFactoryTestServer(t, "configured-acp", "acp")
+	rec := coldAgent(t, srv, "agent_configured_acp_features", "configured-acp")
+	session := &negotiatedFeatureSession{
+		idleStubSession: &idleStubSession{},
+		features:        []providers.FeatureDefinition{{ID: "custom_option", Label: "Custom option", Kind: "select", DefaultValue: "accepted"}},
+	}
+	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) { return session, nil }
+	if _, err := srv.startOrGetPiAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	payload := srv.buildAgentSnapshotPayload(rec)
+	features, _ := payload["features"].([]providers.FeatureDefinition)
+	if len(features) != 1 || features[0].ID != "custom_option" || features[0].DefaultValue != "accepted" {
+		t.Fatalf("snapshot features = %+v", features)
 	}
 }

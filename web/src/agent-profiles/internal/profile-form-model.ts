@@ -12,8 +12,17 @@ import {
   resolveAgentProfileTier,
 } from "@/protocol/messages";
 import { formatAgentModeLabel, formatThinkingOptionLabel } from "@/agent-controls/labels";
-import { applyFeatureValues, pruneFeatureValues } from "@/agent-profiles/feature-preferences";
-import { filterSelectableModels } from "@/provider-selection/model-catalog";
+import {
+  applyFeatureValues,
+  resolveOwnedFeatureValues,
+  withLegacyUltracode,
+  withoutLostFeatureValues,
+} from "@/agent-profiles/feature-preferences";
+import {
+  filterSelectableModels,
+  resolveLegacyAntigravitySelection,
+  resolveLegacyUltracodeThinking,
+} from "@/provider-selection/model-catalog";
 import { formatShortModelLabel } from "./profile-summary";
 
 export interface AgentProfileValue {
@@ -99,6 +108,8 @@ export interface AgentProfileFormState {
   thinkingOptionId: string;
   tier: AgentProfileTier;
   featureValues: Record<string, unknown>;
+  drawnFeatureIds: ReadonlySet<string>;
+  availableFeatures: AgentFeature[];
 
   providerOptions: AgentProfileFormOption[];
   modelOptions: AgentProfileFormOption[];
@@ -431,10 +442,17 @@ function seedSelections(
     modes: readonly AgentMode[];
   },
 ): AgentProfileFormState {
-  const modelId = next.modelId || defaultModelId(input.models);
+  const selection = resolveLegacyAntigravitySelection({
+    provider: next.provider,
+    models: input.models,
+    modelId: next.modelId,
+    thinkingOptionId: next.thinkingOptionId,
+  });
+  const modelId = selection.modelId || defaultModelId(input.models);
   const modeId = next.modeId || defaultModeId(input.entry, input.modes);
   const thinkingOptionId =
-    next.thinkingOptionId || defaultThinkingOptionId(resolveEffectiveModel(input.models, modelId));
+    selection.thinkingOptionId ||
+    defaultThinkingOptionId(resolveEffectiveModel(input.models, modelId));
   if (
     modelId === next.modelId &&
     modeId === next.modeId &&
@@ -570,6 +588,10 @@ function applyProviderModelSelection(
   const nextName =
     current.mode === "create" && !nameTouchedByUser && suggestedName ? suggestedName : current.name;
 
+  const featureState = providerChanged
+    ? { featureValues: {}, drawnFeatureIds: new Set<string>(), availableFeatures: [] }
+    : current;
+
   return {
     ...current,
     name: nextName,
@@ -581,14 +603,30 @@ function applyProviderModelSelection(
     modeDisplay: providerChanged ? null : current.modeDisplay,
     thinkingOptionId: keepsThinking ? current.thinkingOptionId : "",
     thinkingDisplay: keepsThinking ? current.thinkingDisplay : null,
-    featureValues: providerChanged ? {} : current.featureValues,
+    featureValues: featureState.featureValues,
+    drawnFeatureIds: featureState.drawnFeatureIds,
+    availableFeatures: featureState.availableFeatures,
   };
 }
 
-function draftValue(state: AgentProfileFormState): AgentProfileValue {
+function draftValue(
+  state: AgentProfileFormState,
+  models: readonly AgentModelDefinition[],
+): AgentProfileValue {
   const name = state.name.trim();
   const notes = state.notes.trim();
   const systemPrompt = state.systemPrompt.trim();
+  const ownedValues = withoutLostFeatureValues(
+    state.featureValues,
+    state.drawnFeatureIds,
+    state.availableFeatures,
+  );
+  const featureValues = resolveOwnedFeatureValues(ownedValues, state.availableFeatures);
+  const thinkingOptionId = resolveLegacyUltracodeThinking({
+    model: resolveEffectiveModel(models, state.modelId),
+    thinkingOptionId: state.thinkingOptionId,
+    features: state.availableFeatures,
+  });
   return {
     name,
     ...(state.icon ? { icon: state.icon } : {}),
@@ -596,9 +634,9 @@ function draftValue(state: AgentProfileFormState): AgentProfileValue {
     provider: state.provider,
     ...(state.modelId ? { model: state.modelId } : {}),
     ...(state.modeId ? { modeId: state.modeId } : {}),
-    ...(state.thinkingOptionId ? { thinkingOptionId: state.thinkingOptionId } : {}),
+    ...(thinkingOptionId ? { thinkingOptionId } : {}),
     tier: state.tier,
-    ...(Object.keys(state.featureValues).length > 0 ? { featureValues: state.featureValues } : {}),
+    ...(Object.keys(featureValues).length > 0 ? { featureValues } : {}),
     ...(notes ? { notes } : {}),
     ...(systemPrompt ? { systemPrompt } : {}),
   };
@@ -639,6 +677,8 @@ function buildInitialState(snapshot: AgentProfileFormSnapshot): AgentProfileForm
     thinkingOptionId: profile.thinkingOptionId ?? "",
     tier: resolveAgentProfileTier(snapshot.mode === "edit" ? snapshot.profile : undefined),
     featureValues: { ...profile.featureValues },
+    drawnFeatureIds: new Set(),
+    availableFeatures: [],
     providerOptions: [],
     modelOptions: [],
     unifiedModelOptions: [],
@@ -785,9 +825,10 @@ export function openAgentProfileForm(snapshot: AgentProfileFormSnapshot): AgentP
       withOptions.provider.length > 0 &&
       !withOptions.isSubmitting;
     const resolved: AgentProfileFormState = { ...withOptions, disclosure, canSubmit };
-    const draft = draftValue(resolved);
+    const draft = draftValue(resolved, models);
     const submitValue = canSubmit ? draft : null;
-    const isDirty = !isProfileValueEqual(draft, draftValue(baseline));
+    const baselineModels = resolveModels(entries, baseline.provider);
+    const isDirty = !isProfileValueEqual(draft, draftValue(baseline, baselineModels));
     return { ...resolved, isDirty, submitValue };
   }
 
@@ -846,15 +887,31 @@ export function openAgentProfileForm(snapshot: AgentProfileFormSnapshot): AgentP
       }
       resolvedFeatureKey = requestKey;
       resolvedFeatures = [...features];
+      const drawnFeatureIds = new Set([
+        ...state.drawnFeatureIds,
+        ...features.map((feature) => feature.id),
+      ]);
       if (requestKey === buildFeatureRequestKey(buildFeatureRequest(baseline))) {
         baseline = {
           ...baseline,
-          featureValues: pruneFeatureValues(baseline.featureValues, resolvedFeatures),
+          drawnFeatureIds,
+          availableFeatures: resolvedFeatures,
+          featureValues: withLegacyUltracode(
+            baseline.featureValues,
+            resolvedFeatures,
+            baseline.thinkingOptionId,
+          ),
         };
       }
       publish((current) => ({
         ...current,
-        featureValues: pruneFeatureValues(current.featureValues, resolvedFeatures),
+        drawnFeatureIds,
+        availableFeatures: resolvedFeatures,
+        featureValues: withLegacyUltracode(
+          current.featureValues,
+          resolvedFeatures,
+          current.thinkingOptionId,
+        ),
       }));
     },
     applyFeaturesUnavailable: (requestKey) => {
@@ -893,6 +950,8 @@ export function openAgentProfileForm(snapshot: AgentProfileFormSnapshot): AgentP
             thinkingOptionId: "",
             thinkingDisplay: null,
             featureValues: {},
+            drawnFeatureIds: new Set(),
+            availableFeatures: [],
           };
         },
         { userEdit: true },

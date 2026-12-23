@@ -27,7 +27,7 @@ func runGitOut(t *testing.T, dir string, args ...string) string {
 
 func newBranchRenameTestServer(t *testing.T) *Server {
 	t.Helper()
-	srv, err := New(Options{HomeDir: filepath.Join(t.TempDir(), "home"), Version: "test"})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(t.TempDir(), "home"), Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}

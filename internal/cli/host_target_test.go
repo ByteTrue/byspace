@@ -56,7 +56,7 @@ func TestCLIDialsPipeAndTCPHostTargets(t *testing.T) {
 	t.Setenv("BYSPACE_PASSWORD", "")
 
 	if runtime.GOOS != "windows" {
-		srv, err := server.New(server.Options{HomeDir: t.TempDir(), Version: "test"})
+		srv, err := server.New(isolatedCLIServerOptions(t, server.Options{HomeDir: t.TempDir(), Version: "test"}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -86,7 +86,7 @@ func TestCLIDialsPipeAndTCPHostTargets(t *testing.T) {
 	}
 
 	t.Setenv("BYSPACE_PASSWORD", "cli-secret")
-	srv, err := server.New(server.Options{HomeDir: t.TempDir(), Version: "test"})
+	srv, err := server.New(isolatedCLIServerOptions(t, server.Options{HomeDir: t.TempDir(), Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}

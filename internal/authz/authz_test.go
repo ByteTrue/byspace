@@ -151,6 +151,38 @@ func TestParsePermissions(t *testing.T) {
 	}
 }
 
+func TestPermissionAdmissionUsesWorkspaceWriteForBothDirections(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		permissions []string
+		canRespond  bool
+		canList     bool
+	}{
+		{name: "none"},
+		{name: "reader", permissions: []string{"workspace.read"}, canList: true},
+		{name: "writer-only CLI", permissions: []string{"workspace.write"}, canRespond: true},
+		{name: "agent CLI", permissions: []string{"workspace.read", "workspace.write"}, canRespond: true, canList: true},
+		{name: "daemon manager", permissions: []string{"daemon.manage"}},
+		{name: "owner CLI", permissions: OwnerPermissions(), canRespond: true, canList: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := New(tc.permissions)
+			if got := a.AllowsInbound("agent.permission.respond.request"); got != tc.canRespond {
+				t.Errorf("permission response request allowed=%v, want %v", got, tc.canRespond)
+			}
+			if got := a.AllowsOutbound("agent.permission.respond.response"); got != tc.canRespond {
+				t.Errorf("permission admission ACK allowed=%v, want %v", got, tc.canRespond)
+			}
+			if got := a.AllowsInbound("fetch_agents_request"); got != tc.canList {
+				t.Errorf("permit ls request allowed=%v, want %v", got, tc.canList)
+			}
+			if got := a.AllowsOutbound("fetch_agents_response"); got != tc.canList {
+				t.Errorf("permit ls response allowed=%v, want %v", got, tc.canList)
+			}
+		})
+	}
+}
+
 func TestListIsStable(t *testing.T) {
 	a := New([]string{"workspace.write", "daemon.read"})
 	got := a.List()

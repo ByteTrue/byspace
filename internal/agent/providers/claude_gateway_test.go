@@ -29,8 +29,8 @@ func TestClaudeGatewayProfileUsesItsOwnPicker(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(settings), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := map[string]any{"extends": "claude", "command": []any{"git"}, "env": map[string]any{"CLAUDE_CONFIG_DIR": dir, "ANTHROPIC_BASE_URL": "https://gateway.invalid"}}
-	for _, entry := range BuildSnapshotEntries(nil, "", map[string]any{"gateway": cfg}) {
+	cfg := map[string]any{"extends": "claude", "command": []any{mustTestExecutable(t)}, "env": map[string]any{"CLAUDE_CONFIG_DIR": dir, "ANTHROPIC_BASE_URL": "https://gateway.invalid"}}
+	for _, entry := range BuildSnapshotEntries(nil, "", isolatedCatalogConfig(t, map[string]any{"gateway": cfg})) {
 		if entry["provider"] != "gateway" {
 			continue
 		}
@@ -50,7 +50,7 @@ func TestClaudeGatewayOfficialEndpointKeepsManifest(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"modelPicker":{"options":[{"model":"vendor/one"}]}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(ClaudeModelsWithSettings(nil)); n != len(ClaudeManifestModels())+1 {
+	if n := len(ClaudeModelsWithSettings(nil)); n != len(ClaudeManifestModelsForVersion("", map[string]struct{}{}))+1 {
 		t.Fatalf("official catalog size = %d", n)
 	}
 }

@@ -59,6 +59,7 @@ jobs:
         run: >-
           node --test
           scripts/docs-links.test.mjs
+          scripts/browser-conformance-checks.test.mjs
           scripts/dev-home.test.mjs
           scripts/is-main-module.test.mjs
           scripts/release-version-utils.test.mjs
@@ -325,7 +326,7 @@ jobs:
       - name: Run Go tests with the race detector
         run: |
           if [[ "${{ matrix.shard }}" == race ]]; then
-            go test -race ./internal/cli ./internal/store ./internal/tunnel -count=1
+            go test -race ./internal/cli ./internal/store -count=1
           else
             node scripts/go-server-shard.mjs ${{ strategy.job-index }} $(( ${{ strategy.job-total }} - 1 )) --race
           fi

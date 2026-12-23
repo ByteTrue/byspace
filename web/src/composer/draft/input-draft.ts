@@ -21,6 +21,10 @@ import {
   resolveEffectiveComposerThinkingOptionId,
   type ProviderSelectionState,
 } from "@/provider-selection/provider-selection";
+import {
+  findModelByReference,
+  resolveLegacyUltracodeThinking,
+} from "@/provider-selection/model-catalog";
 import { useDraftStore } from "@/stores/draft-store";
 import { toDraftInputIfReady } from "@/stores/draft-store/state";
 import { AfterPaintPublication } from "@/composer/after-paint-publication";
@@ -236,7 +240,7 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
     [providerSelection],
   );
 
-  const effectiveThinkingOptionId = useMemo(
+  const requestedThinkingOptionId = useMemo(
     () => resolveEffectiveComposerThinkingOptionId(providerSelection, effectiveModelId),
     [effectiveModelId, providerSelection],
   );
@@ -252,14 +256,21 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
     cwd: workingDir,
     modeId: formState.selectedMode,
     modelId: effectiveModelId,
-    thinkingOptionId: effectiveThinkingOptionId,
+    thinkingOptionId: requestedThinkingOptionId,
     initialFeatureValues: composerOptions?.initialFeatureValues,
+    initialThinkingOptionId: composerOptions?.initialValues?.thinkingOptionId,
+  });
+
+  const effectiveThinkingOptionId = resolveLegacyUltracodeThinking({
+    model: findModelByReference(formState.availableModels, effectiveModelId),
+    thinkingOptionId: requestedThinkingOptionId,
+    features: draftFeatures,
   });
 
   const applyDraftAgentProfile = useCallback(
     (profile: Parameters<typeof formState.applyProfileFromUser>[0]) => {
       formState.applyProfileFromUser(profile);
-      applyProfileFeatureValues(profile.featureValues);
+      applyProfileFeatureValues(profile);
     },
     [applyProfileFeatureValues, formState],
   );
@@ -297,7 +308,7 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
       effectiveThinkingOptionId,
       featureValues: draftFeatureValues,
       agentControls: buildDraftAgentControls({
-        formState,
+        formState: { ...formState, selectedThinkingOptionId: effectiveThinkingOptionId },
         features: draftFeatures,
         onSetFeature: setDraftFeatureValue,
         onApplyAgentProfile: applyDraftAgentProfile,
