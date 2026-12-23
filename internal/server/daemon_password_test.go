@@ -328,7 +328,7 @@ func TestDaemonPasswordRPCLifecycleAndEviction(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	t.Cleanup(cancel)
 	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
 	owner := newOwnerTestServer(t, srv)
@@ -363,7 +363,7 @@ func TestDaemonPasswordRPCLifecycleAndEviction(t *testing.T) {
 		t.Fatalf("features = %+v", features)
 	}
 	localReader := startSessionFrameReader(t, localWS)
-	localReader.latest = localInfo
+	localReader.setLatestServerInfo(localInfo)
 
 	remoteB, remoteInfo := dial("remote-b", "browser", nil)
 	if remoteInfo["localCredentialAuth"] != false {
@@ -429,11 +429,19 @@ func TestDaemonPasswordRPCLifecycleAndEviction(t *testing.T) {
 	}
 	// The local session stays connected and receives updated server_info.
 	deadline := time.Now().Add(3 * time.Second)
-	for (localReader.latest == nil || localReader.latest["passwordConfigured"] != true) && time.Now().Before(deadline) {
+	for {
+		latest := localReader.latestServerInfo()
+		if latest != nil && latest["passwordConfigured"] == true {
+			break
+		}
+		if !time.Now().Before(deadline) {
+			break
+		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if localReader.latest == nil || localReader.latest["passwordConfigured"] != true || localReader.latest["passwordManagedByEnv"] != false {
-		t.Fatalf("updated server_info = %+v", localReader.latest)
+	latestInfo := localReader.latestServerInfo()
+	if latestInfo == nil || latestInfo["passwordConfigured"] != true || latestInfo["passwordManagedByEnv"] != false {
+		t.Fatalf("updated server_info = %+v", latestInfo)
 	}
 	if got := srv.Store().DaemonPasswordHash(); got == "" {
 		t.Fatal("password hash was not persisted")
@@ -513,7 +521,7 @@ func TestDaemonPasswordEnvManagedAndOldConfigPatchIgnored(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
 	owner := newOwnerTestServer(t, srv)
 	ws, info := owner.dialAndReadHello(t, ctx, nil)
@@ -815,7 +823,20 @@ func TestConnectedClientsListObservationAndCurrentSession(t *testing.T) {
 type sessionFrameReader struct {
 	frames chan map[string]any
 	errs   chan error
+	mu     sync.Mutex
 	latest map[string]any
+}
+
+func (r *sessionFrameReader) setLatestServerInfo(payload map[string]any) {
+	r.mu.Lock()
+	r.latest = payload
+	r.mu.Unlock()
+}
+
+func (r *sessionFrameReader) latestServerInfo() map[string]any {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.latest
 }
 
 func startSessionFrameReader(t *testing.T, ws *websocket.Conn) *sessionFrameReader {

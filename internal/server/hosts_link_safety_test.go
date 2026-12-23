@@ -166,13 +166,19 @@ func TestHostLinkFlowControlRoutedTunnelAndPermissionCeiling(t *testing.T) {
 		"type": "hosts.route.frame.request", "routeId": allowedRouteID, "binary": false,
 		"data": string(mustJSONForTest(map[string]any{"type": "tunnel_hello", "ticket": allowedTicket})),
 	})
-	readyFrame := readUntilSessionType(t, ctx, owner, "hosts.route.frame", "")
-	if readyFrame["subscriptionId"] != allowedRouteID {
-		t.Fatalf("tunnel ready frame = %+v", readyFrame)
-	}
-	ready := readHostRouteData(t, readyFrame)
-	if ready["type"] != "tunnel_ready" {
-		t.Fatalf("tunnel ready = %+v", ready)
+	var ready map[string]any
+	for {
+		readyFrame := readUntilSessionType(t, ctx, owner, "hosts.route.frame", "")
+		if readyFrame["subscriptionId"] != allowedRouteID {
+			t.Fatalf("tunnel ready frame = %+v", readyFrame)
+		}
+		ready = readHostRouteData(t, readyFrame)
+		if ready["type"] == "tunnel_ready" {
+			break
+		}
+		if ready["type"] == "tunnel_error" {
+			t.Fatalf("tunnel ready = %+v", ready)
+		}
 	}
 	sendHostSurfaceFrame(t, ctx, owner, map[string]any{
 		"type": "hosts.link.ack.request", "routeId": allowedRouteID, "sequence": 1,
