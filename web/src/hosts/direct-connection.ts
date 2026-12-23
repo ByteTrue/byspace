@@ -57,6 +57,7 @@ export type DirectConnectionResolvedValue =
       daemonPublicKeyB64: string;
       routeId?: string;
       minimumSecurityMode?: "protected";
+      label?: string;
       password?: string;
       invite?: string;
     }
@@ -466,6 +467,7 @@ function tryResolveStructuredUri(
         ...(parsedRelay.offer.minimumSecurityMode
           ? { minimumSecurityMode: parsedRelay.offer.minimumSecurityMode }
           : {}),
+        ...(parsedRelay.offer.label ? { label: parsedRelay.offer.label } : {}),
         ...(password ? { password } : {}),
         ...(parsedRelay.offer.invite ? { invite: parsedRelay.offer.invite } : {}),
       },

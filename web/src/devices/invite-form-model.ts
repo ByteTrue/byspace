@@ -10,7 +10,6 @@ export type InviteNameError = "required" | "tooLong";
 
 export const INVITE_EXPIRES_IN_MS = 10 * 60_000;
 export const MAX_NAME_LENGTH = 128;
-const CONNECTION_ORDER: readonly InviteConnection[] = ["relay", "direct", "tailscale"];
 
 export interface InviteAdmission {
   protectionOff: boolean;
@@ -18,12 +17,24 @@ export interface InviteAdmission {
   passwordConfigured: boolean;
 }
 
+export interface InviteRelayEndpoint {
+  endpointId: string;
+  label: string;
+  pairingUrl: string;
+}
+
 export interface InviteEndpoints {
   admission: InviteAdmission | null;
-  relayPairingUrl: string | null;
+  relayEndpoints: readonly InviteRelayEndpoint[];
   canEnableRelay: boolean;
   directEndpoints: DirectEndpoint[];
   tailscaleEndpoint: DirectEndpoint | null;
+}
+
+export interface InviteConnectionChoice {
+  id: string;
+  kind: InviteConnection;
+  label: string | null;
 }
 
 export interface InviteTargetAccount {
@@ -54,9 +65,9 @@ interface InviteFormFields {
   audience: InviteAudience;
   name: string;
   role: InviteRole;
-  connection: InviteConnection | null;
-  connections: InviteConnection[];
-  connectionLost: InviteConnection | null;
+  connection: string | null;
+  connections: InviteConnectionChoice[];
+  connectionLost: InviteConnectionChoice | null;
   relayIsOff: boolean;
   showAudience: boolean;
   showNameAndRole: boolean;
@@ -85,7 +96,7 @@ export interface InviteFormModel {
   setAudience(audience: InviteAudience): void;
   setName(name: string): void;
   setRole(role: InviteRole): void;
-  setConnection(connection: InviteConnection): void;
+  setConnection(connectionId: string): void;
   submit(): Promise<void>;
   refresh(): void;
   startOver(): void;
@@ -95,7 +106,7 @@ interface Submitted {
   audience: InviteAudience;
   name: string;
   role: InviteRole;
-  connection: InviteConnection;
+  connection: string;
   recipient: string | null;
 }
 
@@ -113,8 +124,8 @@ interface Inputs {
   audience: InviteAudience;
   name: string;
   role: InviteRole;
-  connectionChoice: InviteConnection | null;
-  shownConnection: InviteConnection | null;
+  connectionChoice: string | null;
+  shownConnection: InviteConnectionChoice | null;
   currentAccountId: string | null;
   endpoints: InviteEndpoints | null;
   phase: Phase;
@@ -129,48 +140,107 @@ interface ShareableLink {
   kind: InviteLinkKind;
 }
 
-type Links = Record<InviteConnection, ShareableLink | undefined>;
+const RELAY_CHOICE_PREFIX = "relay:";
+const RELAY_OFF_CHOICE_ID = "relay";
 
-function linksFor(token: string, endpoints: InviteEndpoints): Links {
-  const compose = (relayPairingUrl: string | null, directEndpoint: DirectEndpoint | null) =>
-    composeInviteLinks({ token, relayPairingUrl, directEndpoint });
-  const relay = compose(endpoints.relayPairingUrl, null);
-  const firstDirect = endpoints.directEndpoints
-    .map((endpoint) => compose(null, endpoint).direct)
-    .find((link) => link !== undefined);
-  const paste = (url: string | undefined): ShareableLink | undefined =>
-    url === undefined ? undefined : { url, kind: "paste" };
-  return {
-    relay: relay.app === undefined ? undefined : { url: relay.app, kind: "open" },
-    direct: paste(firstDirect),
-    tailscale: paste(compose(null, endpoints.tailscaleEndpoint).direct),
-  };
+function relayChoiceId(endpointId: string): string {
+  return `${RELAY_CHOICE_PREFIX}${endpointId}`;
 }
 
-interface Connections {
-  offered: InviteConnection[];
-  ready: InviteConnection[];
+function choiceKind(connectionId: string | null): InviteConnection | null {
+  if (connectionId === null) return null;
+  if (connectionId === "direct") return "direct";
+  if (connectionId === "tailscale") return "tailscale";
+  return "relay";
 }
 
-function availableConnections(endpoints: InviteEndpoints | null): Connections {
-  if (endpoints === null) return { offered: [], ready: [] };
-  const links = linksFor("probe", endpoints);
-  const ready = CONNECTION_ORDER.filter((connection) => links[connection] !== undefined);
-  const offered = CONNECTION_ORDER.filter(
-    (connection) =>
-      ready.includes(connection) || (connection === "relay" && endpoints.canEnableRelay),
-  );
+function linkForChoice(
+  token: string,
+  endpoints: InviteEndpoints,
+  connectionId: string,
+): ShareableLink | undefined {
+  if (connectionId.startsWith(RELAY_CHOICE_PREFIX)) {
+    const endpointId = connectionId.slice(RELAY_CHOICE_PREFIX.length);
+    const endpoint = endpoints.relayEndpoints.find(
+      (candidate) => candidate.endpointId === endpointId,
+    );
+    if (!endpoint) return undefined;
+    const relay = composeInviteLinks({
+      token,
+      relayPairingUrl: endpoint.pairingUrl,
+      directEndpoint: null,
+    });
+    return relay.app === undefined ? undefined : { url: relay.app, kind: "open" };
+  }
+  if (connectionId === "direct") {
+    for (const endpoint of endpoints.directEndpoints) {
+      const link = composeInviteLinks({
+        token,
+        relayPairingUrl: null,
+        directEndpoint: endpoint,
+      }).direct;
+      if (link !== undefined) return { url: link, kind: "paste" };
+    }
+    return undefined;
+  }
+  if (connectionId === "tailscale") {
+    const link = composeInviteLinks({
+      token,
+      relayPairingUrl: null,
+      directEndpoint: endpoints.tailscaleEndpoint,
+    }).direct;
+    return link === undefined ? undefined : { url: link, kind: "paste" };
+  }
+  return undefined;
+}
+
+function optionsFor(endpoints: InviteEndpoints): {
+  offered: InviteConnectionChoice[];
+  ready: InviteConnectionChoice[];
+} {
+  const offered: InviteConnectionChoice[] = [];
+  const ready: InviteConnectionChoice[] = [];
+  for (const endpoint of endpoints.relayEndpoints) {
+    const choice: InviteConnectionChoice = {
+      id: relayChoiceId(endpoint.endpointId),
+      kind: "relay",
+      label: endpoint.label,
+    };
+    offered.push(choice);
+    if (linkForChoice("probe", endpoints, choice.id) !== undefined) ready.push(choice);
+  }
+  if (endpoints.canEnableRelay && endpoints.relayEndpoints.length === 0) {
+    offered.push({ id: RELAY_OFF_CHOICE_ID, kind: "relay", label: null });
+  }
+  const direct: InviteConnectionChoice = { id: "direct", kind: "direct", label: null };
+  if (linkForChoice("probe", endpoints, direct.id) !== undefined) {
+    offered.push(direct);
+    ready.push(direct);
+  }
+  const tailscale: InviteConnectionChoice = { id: "tailscale", kind: "tailscale", label: null };
+  if (linkForChoice("probe", endpoints, tailscale.id) !== undefined) {
+    offered.push(tailscale);
+    ready.push(tailscale);
+  }
   return { offered, ready };
+}
+
+function availableConnections(endpoints: InviteEndpoints | null): {
+  offered: InviteConnectionChoice[];
+  ready: InviteConnectionChoice[];
+} {
+  if (endpoints === null) return { offered: [], ready: [] };
+  return optionsFor(endpoints);
 }
 
 function letsUninvitedIn(
   admission: InviteAdmission | null,
-  connection: InviteConnection | null,
+  connectionKind: InviteConnection | null,
   isCollaboratorInvite: boolean,
 ): boolean {
-  if (!isCollaboratorInvite || connection === null || admission === null) return false;
+  if (!isCollaboratorInvite || connectionKind === null || admission === null) return false;
   if (!admission.protectionOff || admission.passwordConfigured) return false;
-  return !(connection === "relay" && admission.relayRequiresAuth);
+  return !(connectionKind === "relay" && admission.relayRequiresAuth);
 }
 
 function recipientRole(
@@ -235,16 +305,30 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
 
   function resolveConnection(
     current: Inputs,
-    { offered, ready }: Connections,
-  ): { connection: InviteConnection | null; lost: InviteConnection | null } {
-    if (current.connectionChoice && offered.includes(current.connectionChoice)) {
-      return { connection: current.connectionChoice, lost: null };
+    available: { offered: InviteConnectionChoice[]; ready: InviteConnectionChoice[] },
+  ): { connection: InviteConnectionChoice | null; lost: InviteConnectionChoice | null } {
+    const chosen =
+      current.connectionChoice === null
+        ? null
+        : (available.offered.find((choice) => choice.id === current.connectionChoice) ?? null);
+    if (chosen) {
+      return { connection: chosen, lost: null };
     }
     const shown = current.shownConnection;
-    if (shown !== null && !offered.includes(shown) && offered.length > 0) {
-      return { connection: null, lost: shown };
+    if (shown !== null && !available.offered.some((choice) => choice.id === shown.id)) {
+      const relayOff = available.offered.find((choice) => choice.id === RELAY_OFF_CHOICE_ID);
+      if (shown.kind === "relay" && relayOff) {
+        return { connection: relayOff, lost: null };
+      }
+      if (shown.id === RELAY_OFF_CHOICE_ID && shown.kind === "relay") {
+        const relay = available.ready.find((choice) => choice.kind === "relay") ?? null;
+        if (relay) return { connection: relay, lost: null };
+      }
+      if (available.offered.length > 0) {
+        return { connection: null, lost: shown };
+      }
     }
-    return { connection: ready[0] ?? offered[0] ?? null, lost: null };
+    return { connection: available.ready[0] ?? available.offered[0] ?? null, lost: null };
   }
 
   function recipientOf(audience: InviteAudience, name: string): string | null {
@@ -252,23 +336,40 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
     return audience === "other" ? name.trim() || null : null;
   }
 
+  function resolveSelectedConnection(
+    current: Inputs,
+    available: { offered: InviteConnectionChoice[]; ready: InviteConnectionChoice[] },
+  ): {
+    connection: string | null;
+    kind: InviteConnection | null;
+    lost: InviteConnectionChoice | null;
+  } {
+    if (current.phase.step !== "form") {
+      const connection = current.phase.submitted.connection;
+      return { connection, kind: choiceKind(connection), lost: null };
+    }
+    const resolved = resolveConnection(current, available);
+    return {
+      connection: resolved.connection?.id ?? null,
+      kind: resolved.connection?.kind ?? null,
+      lost: resolved.lost,
+    };
+  }
+
   function deriveFields(current: Inputs): InviteFormFields {
     const available = availableConnections(current.endpoints);
     const { phase } = current;
     const submitted = phase.step === "form" ? null : phase.submitted;
-    const resolved = submitted
-      ? { connection: submitted.connection, lost: null }
-      : resolveConnection(current, available);
-    const { connection } = resolved;
+    const selected = resolveSelectedConnection(current, available);
     const audience = submitted ? submitted.audience : current.audience;
     const name = submitted ? submitted.name : current.name;
     const role = submitted ? submitted.role : current.role;
     const asksWho = !targetAccount && audience === "other";
     const needsCurrentAccount = !targetAccount && audience === "self";
     const relayIsOff =
-      connection === "relay" &&
+      selected.kind === "relay" &&
       current.endpoints !== null &&
-      current.endpoints.relayPairingUrl === null;
+      current.endpoints.relayEndpoints.length === 0;
     const loading =
       current.endpoints === null || (needsCurrentAccount && current.currentAccountId === null);
     return {
@@ -276,9 +377,9 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
       audience,
       name,
       role,
-      connection,
+      connection: selected.connection,
       connections: available.offered,
-      connectionLost: resolved.lost,
+      connectionLost: selected.lost,
       relayIsOff,
       showAudience: !targetAccount,
       showNameAndRole: asksWho,
@@ -287,10 +388,10 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
       submitError: current.submitError,
       openRouteWarning: letsUninvitedIn(
         current.endpoints?.admission ?? null,
-        connection,
+        selected.kind,
         recipientRole(targetAccount, asksWho, role) === "collaborator",
       ),
-      canSubmit: phase.step === "form" && !loading && connection !== null && !relayIsOff,
+      canSubmit: phase.step === "form" && !loading && selected.connection !== null && !relayIsOff,
     };
   }
 
@@ -313,7 +414,8 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
 
   function rememberShownConnection(): void {
     if (state.connection !== null && state.step === "form" && !state.loading) {
-      inputs = { ...inputs, shownConnection: state.connection };
+      const shown = state.connections.find((choice) => choice.id === state.connection) ?? null;
+      if (shown) inputs = { ...inputs, shownConnection: shown };
     }
   }
   rememberShownConnection();
@@ -369,7 +471,7 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
     try {
       const created = await deps.createInvitation(request);
       const link = inputs.endpoints
-        ? linksFor(created.token, inputs.endpoints)[connection]
+        ? linkForChoice(created.token, inputs.endpoints, connection)
         : undefined;
       if (link === undefined) {
         publish({ phase: { step: "form" }, submitError: { kind: "noLink" } });
@@ -407,9 +509,9 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
     setAudience: (audience) => editForm({ audience, nameError: null, submitError: null }),
     setName: (name) => editForm({ name, nameError: null, submitError: null }),
     setRole: (role) => editForm({ role }),
-    setConnection(connection) {
-      if (state.connections.includes(connection)) {
-        editForm({ connectionChoice: connection, submitError: null });
+    setConnection(connectionId) {
+      if (state.connections.some((choice) => choice.id === connectionId)) {
+        editForm({ connectionChoice: connectionId, submitError: null });
       }
     },
     submit,

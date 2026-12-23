@@ -59,16 +59,19 @@ import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/i
 export { ConnectionsSection } from "@/settings/connections-section";
 
 function formatActiveConnectionBadge(
-  activeConnection: { type: HostConnection["type"]; display: string } | null,
+  activeConnection: { type: HostConnection["type"]; display: string; label?: string } | null,
   theme: Theme,
   t: TFunction,
   originLabel?: string | null,
 ): { icon: React.ReactNode; text: string } | null {
   if (!activeConnection) return null;
   if (activeConnection.type === "relay") {
+    const label = activeConnection.label?.trim();
     return {
       icon: <Globe size={theme.iconSize.sm} color={theme.colors.foregroundMuted} />,
-      text: t("settings.host.badges.relay"),
+      text: label
+        ? `${t("settings.host.badges.relay")} · ${label}`
+        : t("settings.host.badges.relay"),
     };
   }
   if (activeConnection.type === "routed") {

@@ -139,7 +139,10 @@ export function describeActiveConnection(
     case "relay":
       return {
         kind: "relay",
-        detail: formatConnectionEndpoint(activeConnection.endpoint) || null,
+        detail:
+          activeConnection.label?.trim() ||
+          formatConnectionEndpoint(activeConnection.endpoint) ||
+          null,
       };
     case "directTcp":
       return describeDirectEndpoint(activeConnection.endpoint, options);
@@ -171,7 +174,8 @@ export function describeHostConnection(
     case "relay":
       return {
         kind: "relay",
-        detail: formatConnectionEndpoint(connection.relayEndpoint) || null,
+        detail:
+          connection.label?.trim() || formatConnectionEndpoint(connection.relayEndpoint) || null,
       };
     case "directTcp":
       return describeDirectEndpoint(connection.endpoint, options);

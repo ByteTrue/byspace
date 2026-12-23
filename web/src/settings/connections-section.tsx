@@ -8,11 +8,20 @@ import { Button } from "@/ui/button";
 import { Badge } from "@/ui/badge";
 import { SettingsAddRow } from "@/components/settings";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
-import { Item, ItemContent, ItemGroup, ItemTitle } from "@/ui/item";
+import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
+import { Spinner } from "@/ui/spinner";
 import { resolveHostRefusal } from "@/hosts/host-refusal";
 import { classifyConnectionFailure, type ConnectionFailure } from "@/hosts/connection-failure";
 import { ConnectionFailureDetails } from "@/hosts/connection-failure-details";
 import { AddHostModal } from "@/hosts/add-host-modal";
+import { useFetchQuery } from "@/data/query";
+import { daemonPairingOfferQueryKey } from "@/data/daemon-pairing";
+import { canManageAccess } from "@/devices/access-model";
+import { normalizeRelayEndpointAddress } from "@/protocol/relay-endpoints";
+import type { DaemonPairingOffer } from "@/protocol/messages";
+import { toErrorMessage } from "@/lib/error-messages";
+import { useSessionStore } from "@/stores/session-store";
+import { formatConnectionEndpoint } from "@/hosts/connection-display";
 import {
   orderConnectionsByPriority,
   type ConnectionProbeState,
@@ -20,6 +29,7 @@ import {
 import {
   getHostRuntimeStore,
   useHostMutations,
+  useHostRuntimeConnection,
   useHostRuntimeSnapshot,
   type HostRuntimeSnapshot,
 } from "@/runtime/host-runtime";
@@ -34,7 +44,11 @@ function formatHostConnectionLabel(
   originLabel?: string | null,
 ): string {
   if (connection.type === "relay") {
-    return `${t("settings.host.badges.relay")} (${connection.relayEndpoint})`;
+    const label =
+      connection.label?.trim() ||
+      formatConnectionEndpoint(connection.relayEndpoint) ||
+      connection.relayEndpoint;
+    return `${t("settings.host.badges.relay")} (${label})`;
   }
   if (connection.type === "directSocket") {
     return `Unix (${connection.path})`;
@@ -55,6 +69,34 @@ function getConnectionId(connection: HostConnection): string {
   return connection.id;
 }
 
+function normalizeRelayEndpointKey(address: string, useTls: boolean): string {
+  try {
+    return normalizeRelayEndpointAddress(address, useTls).address;
+  } catch {
+    return address.trim().toLowerCase();
+  }
+}
+
+function useAvailableRelayOffers(host: HostProfile, isOnline: boolean): DaemonPairingOffer[] {
+  const { t } = useTranslation();
+  const connection = useHostRuntimeConnection(host.serverId);
+  const serverInfo = useSessionStore((state) => state.sessions[host.serverId]?.serverInfo ?? null);
+  const canViewPairing = canManageAccess(serverInfo?.permissions);
+  const pairingQuery = useFetchQuery({
+    queryKey: daemonPairingOfferQueryKey(host.serverId),
+    queryFn: async () => {
+      if (!connection) throw new Error(t("workspace.terminal.hostDisconnected"));
+      return connection.getDaemonPairingOffer();
+    },
+    enabled: Boolean(connection && isOnline && canViewPairing),
+    dataShape: "value",
+    staleTimeMs: 0,
+    retry: 1,
+  });
+  if (!canViewPairing) return [];
+  return pairingQuery.data?.offers ?? [];
+}
+
 export function ConnectionsSection({
   host,
   originLabelFor,
@@ -63,11 +105,26 @@ export function ConnectionsSection({
   originLabelFor?: (serverId: string) => string | null | undefined;
 }) {
   const { t } = useTranslation();
-  const { removeConnection, reorderConnections } = useHostMutations();
+  const { removeConnection, reorderConnections, upsertConnectionFromOfferUrl } = useHostMutations();
   const snapshot = useHostRuntimeSnapshot(host.serverId);
   const probeByConnectionId = snapshot?.probeByConnectionId;
   const activeConnectionId = snapshot?.activeConnectionId ?? null;
   const orderedConnections = useMemo(() => orderConnectionsByPriority(host), [host]);
+  const isOnline = snapshot?.connectionStatus === "online";
+  const availableRelayOffers = useAvailableRelayOffers(host, isOnline);
+  const [addedRelayEndpoints, setAddedRelayEndpoints] = useState<Set<string>>(() => new Set());
+  const [addingRelayEndpointId, setAddingRelayEndpointId] = useState<string | null>(null);
+  const [addRelayEndpointError, setAddRelayEndpointError] = useState<string | null>(null);
+  const savedRelayEndpoints = useMemo(() => {
+    const endpoints = new Set<string>();
+    for (const connection of host.connections) {
+      if (connection.type !== "relay") continue;
+      endpoints.add(
+        normalizeRelayEndpointKey(connection.relayEndpoint, connection.useTls ?? false),
+      );
+    }
+    return endpoints;
+  }, [host.connections]);
   const [pendingRemoveConnection, setPendingRemoveConnection] = useState<{
     connectionId: string;
     title: string;
@@ -155,6 +212,27 @@ export function ConnectionsSection({
     ],
   );
 
+  const handleAddRelayEndpoint = useCallback(
+    (offer: DaemonPairingOffer) => {
+      if (addingRelayEndpointId !== null) return;
+      setAddingRelayEndpointId(offer.endpointId);
+      setAddRelayEndpointError(null);
+      void upsertConnectionFromOfferUrl(offer.url)
+        .then(() => {
+          setAddedRelayEndpoints((current) => new Set(current).add(offer.endpointId));
+          return undefined;
+        })
+        .catch((error) => {
+          console.error("[HostPage] Failed to add relay route", error);
+          setAddRelayEndpointError(
+            t("settings.host.connections.addRelayRouteError", { message: toErrorMessage(error) }),
+          );
+        })
+        .finally(() => setAddingRelayEndpointId(null));
+    },
+    [addingRelayEndpointId, t, upsertConnectionFromOfferUrl],
+  );
+
   const handleConfirmRemove = useCallback(() => {
     if (!pendingRemoveConnection) return;
     const { connectionId } = pendingRemoveConnection;
@@ -172,59 +250,135 @@ export function ConnectionsSection({
   }, [pendingRemoveConnection, removeConnection, host.serverId, t]);
 
   return (
-    <SettingsSection
-      title={t("settings.host.connections.title")}
-      description={t("settings.deviceHosts.routes.description", { name: host.label })}
-    >
-      <ItemGroup data-testid="host-page-connections-card">
-        <SortableList
-          items={orderedConnections}
-          getId={getConnectionId}
-          onReorder={handleReorder}
-          render={renderConnection}
-        />
-        <SettingsAddRow
-          label={t("settings.deviceHosts.routes.addConnection")}
-          onPress={openAddConnection}
-          testID="host-page-add-connection"
-        />
-      </ItemGroup>
-      {isAddConnectionVisible ? <AddHostModal visible onClose={closeAddConnection} /> : null}
+    <>
+      <SettingsSection
+        title={t("settings.host.connections.title")}
+        description={t("settings.deviceHosts.routes.description", { name: host.label })}
+      >
+        <ItemGroup data-testid="host-page-connections-card">
+          <SortableList
+            items={orderedConnections}
+            getId={getConnectionId}
+            onReorder={handleReorder}
+            render={renderConnection}
+          />
+          <SettingsAddRow
+            label={t("settings.deviceHosts.routes.addConnection")}
+            onPress={openAddConnection}
+            testID="host-page-add-connection"
+          />
+        </ItemGroup>
+        {isAddConnectionVisible ? <AddHostModal visible onClose={closeAddConnection} /> : null}
 
-      {pendingRemoveConnection ? (
-        <AdaptiveModalSheet
-          header={removeConnectionHeader}
-          visible
-          onClose={handleCloseConfirm}
-          testID="remove-connection-confirm-modal"
+        {pendingRemoveConnection ? (
+          <AdaptiveModalSheet
+            header={removeConnectionHeader}
+            visible
+            onClose={handleCloseConfirm}
+            testID="remove-connection-confirm-modal"
+          >
+            <span className="block text-sm leading-[normal] text-muted-foreground">
+              {t("settings.host.connections.removeMessage", {
+                name: pendingRemoveConnection.title,
+              })}
+            </span>
+            <div className="mt-4 flex flex-row items-center justify-end gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={handleCancelConfirm}
+                disabled={isRemovingConnection}
+              >
+                {t("common.actions.cancel")}
+              </Button>
+              <Button
+                variant="destructive"
+                size="sm"
+                onClick={handleConfirmRemove}
+                data-testid="remove-connection-confirm"
+                disabled={isRemovingConnection}
+              >
+                {t("settings.host.connections.removeAction")}
+              </Button>
+            </div>
+          </AdaptiveModalSheet>
+        ) : null}
+      </SettingsSection>
+
+      {isOnline && availableRelayOffers.length > 0 ? (
+        <SettingsSection
+          title={t("settings.host.connections.relayEndpoints.title")}
+          info={t("settings.host.connections.relayEndpoints.info")}
+          testID="host-relay-endpoints-section"
         >
-          <span className="block text-sm leading-[normal] text-muted-foreground">
-            {t("settings.host.connections.removeMessage", {
-              name: pendingRemoveConnection.title,
-            })}
-          </span>
-          <div className="mt-4 flex flex-row items-center justify-end gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={handleCancelConfirm}
-              disabled={isRemovingConnection}
+          {addRelayEndpointError ? (
+            <span
+              role="alert"
+              className="mb-2 block text-sm leading-[normal] text-destructive"
+              data-testid="host-relay-endpoint-add-error"
             >
-              {t("common.actions.cancel")}
-            </Button>
-            <Button
-              variant="destructive"
-              size="sm"
-              onClick={handleConfirmRemove}
-              data-testid="remove-connection-confirm"
-              disabled={isRemovingConnection}
-            >
-              {t("settings.host.connections.removeAction")}
-            </Button>
-          </div>
-        </AdaptiveModalSheet>
+              {addRelayEndpointError}
+            </span>
+          ) : null}
+          <ItemGroup data-testid="host-relay-endpoints-card">
+            {availableRelayOffers.map((offer) => (
+              <RelayEndpointRow
+                key={offer.endpointId}
+                offer={offer}
+                isSaved={
+                  savedRelayEndpoints.has(normalizeRelayEndpointKey(offer.address, offer.useTls)) ||
+                  addedRelayEndpoints.has(offer.endpointId)
+                }
+                isAdding={addingRelayEndpointId === offer.endpointId}
+                disabled={addingRelayEndpointId !== null}
+                onAdd={handleAddRelayEndpoint}
+              />
+            ))}
+          </ItemGroup>
+        </SettingsSection>
       ) : null}
-    </SettingsSection>
+    </>
+  );
+}
+
+function RelayEndpointRow({
+  offer,
+  isSaved,
+  isAdding,
+  disabled,
+  onAdd,
+}: {
+  offer: DaemonPairingOffer;
+  isSaved: boolean;
+  isAdding: boolean;
+  disabled: boolean;
+  onAdd: (offer: DaemonPairingOffer) => void;
+}) {
+  const { t } = useTranslation();
+  const handleAdd = useCallback(() => onAdd(offer), [offer, onAdd]);
+  let actionLabel = t("settings.host.connections.relayEndpoints.addRoute");
+  if (isSaved) {
+    actionLabel = t("settings.host.connections.relayEndpoints.added");
+  } else if (isAdding) {
+    actionLabel = t("settings.host.connections.relayEndpoints.adding");
+  }
+  return (
+    <Item variant="outline" data-testid={`host-relay-endpoint-${offer.endpointId}`}>
+      <ItemContent>
+        <ItemTitle>{offer.label}</ItemTitle>
+        <ItemDescription>{offer.address}</ItemDescription>
+      </ItemContent>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={isSaved || disabled}
+        onClick={handleAdd}
+        data-testid={`host-relay-endpoint-add-${offer.endpointId}`}
+      >
+        {isAdding ? <Spinner data-icon="inline-start" /> : null}
+        {actionLabel}
+      </Button>
+    </Item>
   );
 }
 

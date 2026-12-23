@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { defaultHostAppearance } from "@/hosts/appearance";
 import {
+  hostConnectionUri,
   normalizeStoredHostProfile,
   orderHostsLocalFirst,
   preferConnectionInProfiles,
@@ -118,6 +119,45 @@ describe("normalizeStoredHostProfile", () => {
       useTls: true,
       daemonPublicKeyB64: "pubkey",
     });
+  });
+
+  it("round-trips a relay route display label through its connection URI", () => {
+    const profile = normalizeStoredHostProfile({
+      serverId: "srv_relay",
+      connections: [
+        {
+          id: "relay:wss:relay.example.com:443",
+          type: "relay",
+          relayEndpoint: "relay.example.com:443",
+          useTls: true,
+          daemonPublicKeyB64: "pubkey",
+          label: "Home VPS",
+        },
+      ],
+    });
+    const connection = profile?.connections[0];
+    expect(connection).toBeDefined();
+    expect(hostConnectionUri(connection!, "srv_relay")).toBe(
+      "relay://relay.example.com:443/srv_relay?key=pubkey&ssl=true&label=Home+VPS",
+    );
+  });
+
+  it("preserves a relay route display label", () => {
+    const profile = normalizeStoredHostProfile({
+      serverId: "srv_relay",
+      connections: [
+        {
+          id: "relay:wss:relay.example.com:443",
+          type: "relay",
+          relayEndpoint: "relay.example.com:443",
+          useTls: true,
+          daemonPublicKeyB64: "pubkey",
+          label: "Home VPS",
+        },
+      ],
+    });
+
+    expect(profile?.connections[0]).toMatchObject({ label: "Home VPS" });
   });
 
   it("gives a host stored before appearance existed the default appearance", () => {
@@ -248,6 +288,38 @@ describe("upsertHostConnectionInProfiles", () => {
     expect(profile.connections).toEqual([newRelay, direct]);
     expect(profile.password).toBeUndefined();
     expect(profile.preferredConnectionId).toBe(newRelay.id);
+  });
+
+  it("updates one relay route instead of duplicating the same normalized endpoint", () => {
+    const saved: HostConnection = {
+      id: "relay:relay.example:443",
+      type: "relay",
+      relayEndpoint: "relay.example:443",
+      daemonPublicKeyB64: "same-key",
+      label: "Old label",
+    };
+    const incoming: HostConnection = {
+      id: "relay:wss:relay.example:443",
+      type: "relay",
+      relayEndpoint: "relay.example:443",
+      useTls: true,
+      daemonPublicKeyB64: "same-key",
+      label: "Home VPS",
+    };
+    const existing: HostProfile = {
+      ...makeHost("srv_known"),
+      connections: [saved],
+      preferredConnectionId: saved.id,
+    };
+
+    const [profile] = upsertHostConnectionInProfiles({
+      profiles: [existing],
+      serverId: "srv_known",
+      connection: incoming,
+    });
+
+    expect(profile.connections).toEqual([incoming]);
+    expect(profile.preferredConnectionId).toBe(incoming.id);
   });
 
   it("keeps relay routes that share the same daemon identity", () => {

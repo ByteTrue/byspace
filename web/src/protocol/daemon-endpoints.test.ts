@@ -170,6 +170,10 @@ describe("relay websocket URLs", () => {
 });
 
 describe("normalizeRelayEndpointHostPort", () => {
+  test("lowercases the host so equivalent spellings share one endpoint", () => {
+    expect(normalizeRelayEndpointHostPort("Relay.Example.com", true)).toBe("relay.example.com:443");
+  });
+
   test("fills the TLS default port for a bare host", () => {
     expect(normalizeRelayEndpointHostPort("app-beta.byspace.cc.cd", true)).toBe(
       "app-beta.byspace.cc.cd:443",
@@ -199,6 +203,18 @@ describe("normalizeRelayEndpointHostPort", () => {
 
 describe("relay connection URI v3 route and security", () => {
   const routeId = "rt-2nrmx77olntinarpfhkhs7win5pheswrd3tjcup6foc3uqkiz4dq";
+
+  test("round-trips a relay endpoint label through relay://", () => {
+    const offer = {
+      v: 2 as const,
+      serverId: "srv_host",
+      daemonPublicKeyB64: "pk_test",
+      relay: { endpoint: "relay.example.com:443", useTls: true },
+      label: "Home VPS",
+    };
+    const uri = serializeRelayConnectionUri({ offer });
+    expect(parseRelayConnectionUri(uri).offer).toEqual(offer);
+  });
 
   test("round-trips route and protected security through relay://", () => {
     const uri = `relay://relay.example.com:443/srv_host?key=pk_test&route=${routeId}&ssl=true&security=protected`;

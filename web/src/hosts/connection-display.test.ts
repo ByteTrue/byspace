@@ -77,6 +77,15 @@ describe("describeActiveConnection", () => {
         display: "relay",
       }),
     ).toEqual({ kind: "relay", detail: "relay.byspace.sh" });
+
+    expect(
+      describeActiveConnection({
+        type: "relay",
+        endpoint: "relay.byspace.sh:443",
+        display: "relay",
+        label: "Home VPS",
+      }),
+    ).toEqual({ kind: "relay", detail: "Home VPS" });
   });
 });
 
@@ -98,6 +107,15 @@ describe("describeHostConnection", () => {
         daemonPublicKeyB64: "pk",
       }),
     ).toEqual({ kind: "relay", detail: "relay.byspace.sh" });
+    expect(
+      describeHostConnection({
+        id: "relay:relay.byspace.sh:443",
+        type: "relay",
+        relayEndpoint: "relay.byspace.sh:443",
+        daemonPublicKeyB64: "pk",
+        label: "Home VPS",
+      }),
+    ).toEqual({ kind: "relay", detail: "Home VPS" });
   });
 
   it("classifies no-port MagicDNS and accepts bare loopback hosts", () => {
