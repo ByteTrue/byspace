@@ -15,7 +15,7 @@ import (
 func TestSetDaemonConfigTogglesLANThroughDaemonListen(t *testing.T) {
 	t.Setenv("BYSPACE_LISTEN", "")
 	homeDir := t.TempDir()
-	srv, err := New(Options{HomeDir: homeDir, Version: "test", ListenAddr: "127.0.0.1:6777"})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: homeDir, Version: "test", ListenAddr: "127.0.0.1:6777"}))
 	if err != nil {
 		t.Fatal(err)
 	}

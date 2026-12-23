@@ -243,7 +243,7 @@ func TestStreamConformanceMultiStepTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "0.20.2-test", PiCommand: fakePi})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "0.20.2-test", PiCommand: fakePi}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -522,7 +522,7 @@ esac
 		t.Fatal(err)
 	}
 
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "0.20.2-test", PiCommand: dying})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "0.20.2-test", PiCommand: dying}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -654,7 +654,7 @@ esac
 	if err := os.WriteFile(dying, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: dying})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: dying}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -741,7 +741,7 @@ done
 		t.Fatal(err)
 	}
 
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "0.20.2-test", PiCommand: echoPi})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "0.20.2-test", PiCommand: echoPi}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -966,7 +966,7 @@ func TestWorkspaceCreateSkipsSetupForDirectories(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "0.20.2-test", PiCommand: fakePi})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "0.20.2-test", PiCommand: fakePi}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1045,7 +1045,7 @@ func TestWorkspaceCreateReportsSkippedSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "0.20.2-test", PiCommand: fakePi})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "0.20.2-test", PiCommand: fakePi}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1114,7 +1114,7 @@ func TestArchiveWorkspaceStopsItsAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "0.20.2-test", PiCommand: fakePi})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "0.20.2-test", PiCommand: fakePi}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1241,7 +1241,7 @@ func TestFileSubscriptionFiresWithoutManualPoll(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "0.20.2-test", PiCommand: fakePi})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "0.20.2-test", PiCommand: fakePi}))
 	if err != nil {
 		t.Fatal(err)
 	}

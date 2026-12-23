@@ -188,6 +188,96 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+test.each([
+  { options: {}, expected: {} },
+  {
+    options: { sourceId: "omp", refresh: true, requestId: "quota-request" },
+    expected: { sourceId: "omp", refresh: true, requestId: "quota-request" },
+  },
+])("preserves quota RPC scope and refresh options: $options", async ({ options, expected }) => {
+  const mock = createMockTransport();
+  const connection = new DaemonConnection({
+    url: "ws://test",
+    connectionId: "quota-reconcile",
+    transportFactory: () => mock.transport,
+    reconnect: { enabled: false },
+  });
+  connections.push(connection);
+  const ready = connection.connect();
+  mock.triggerOpen();
+  await ready;
+  const pending = connection.listProviderAccountUsage(options);
+  const request = parseSentFrame(mock.sent[0]);
+  expect(request).toEqual({
+    type: "provider.usage.list.request",
+    requestId: expect.any(String),
+    ...expected,
+  });
+  const payload = {
+    requestId: request.requestId,
+    fetchedAt: "2030-01-01T00:00:00Z",
+    providers: [],
+  };
+  mock.triggerMessage(wrapSessionMessage({ type: "provider.usage.list.response", payload }));
+  await expect(pending).resolves.toEqual(payload);
+});
+
+test.each([
+  {
+    operation: "inspect",
+    invoke: (connection: DaemonConnection) =>
+      connection.inspectProviderInstallation({ provider: "omp", refresh: true }),
+    fields: { refresh: true },
+  },
+  {
+    operation: "check",
+    invoke: (connection: DaemonConnection) =>
+      connection.checkProviderInstallation({ provider: "omp" }),
+    fields: { refresh: false },
+  },
+  {
+    operation: "update",
+    invoke: (connection: DaemonConnection) => connection.updateProviderInstallation("omp"),
+    fields: {},
+  },
+  {
+    operation: "get_update",
+    invoke: (connection: DaemonConnection) => connection.getProviderInstallationUpdate("omp"),
+    fields: {},
+  },
+  {
+    operation: "cancel_update",
+    invoke: (connection: DaemonConnection) =>
+      connection.cancelProviderInstallationUpdate("omp", "operation-id"),
+    fields: { operationId: "operation-id" },
+  },
+])("preserves installation RPC correlation: $operation", async ({ operation, invoke, fields }) => {
+  const mock = createMockTransport();
+  const connection = new DaemonConnection({
+    url: "ws://test",
+    connectionId: "installation-reconcile",
+    transportFactory: () => mock.transport,
+    reconnect: { enabled: false },
+  });
+  connections.push(connection);
+  const ready = connection.connect();
+  mock.triggerOpen();
+  await ready;
+  const pending = invoke(connection);
+  const request = parseSentFrame(mock.sent[0]);
+  expect(request).toEqual({
+    type: `provider.installation.${operation}.request`,
+    provider: "omp",
+    requestId: expect.any(String),
+    ...fields,
+  });
+  const payload = { requestId: request.requestId, provider: "omp", error: null };
+  mock.triggerMessage(
+    wrapSessionMessage({ type: `provider.installation.${operation}.response`, payload }),
+  );
+  await expect(pending).resolves.toEqual(payload);
+});
+
 test("traces WebSocket frames, message types, and JSON parse duration", async () => {
   const mock = createMockTransport();
   const recorder = createTraceRecorder();
@@ -4455,6 +4545,91 @@ test("detaches an agent through the namespaced detach RPC", async () => {
   );
 
   await expect(promise).resolves.toBeUndefined();
+});
+
+test("resolves an uncertain handoff through the explicit operator RPC", async () => {
+  const logger = createMockLogger();
+  const mock = createMockTransport();
+
+  const connection = new DaemonConnection({
+    url: "ws://test",
+    connectionId: "clsk_unit_test",
+    logger,
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  connections.push(connection);
+
+  const connectPromise = connection.connect();
+  mock.triggerOpen();
+  await connectPromise;
+
+  const promise = connection.resolveAgentHandoff("agent-1", {
+    attemptId: "attempt-1",
+    provider: "native",
+    sessionId: "session-1",
+  });
+
+  expect(mock.sent).toHaveLength(1);
+  const request = parseSentFrame(mock.sent[0]);
+  expect(request).toMatchObject({
+    type: "agent.handoff.resolve.request",
+    agentId: "agent-1",
+    expectedProvider: "native",
+    expectedSessionId: "session-1",
+    expectedAttemptId: "attempt-1",
+    resolution: "continue_without_resending_context",
+  });
+  expect(typeof request.requestId).toBe("string");
+
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "agent.handoff.resolve.response",
+      payload: {
+        requestId: request.requestId,
+        agentId: "agent-1",
+        accepted: true,
+        error: null,
+      },
+    }),
+  );
+
+  await expect(promise).resolves.toBeUndefined();
+});
+
+test("throws a structured handoff resolution error when the operator RPC rejects", async () => {
+  const mock = createMockTransport();
+  const connection = new DaemonConnection({
+    url: "ws://test",
+    connectionId: "clsk_handoff_reject",
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  connections.push(connection);
+  const ready = connection.connect();
+  mock.triggerOpen();
+  await ready;
+  const recovery = { attemptId: "attempt-2", provider: "native", sessionId: "session-2" };
+  const promise = connection.resolveAgentHandoff("agent-2", recovery);
+  const request = parseSentFrame(mock.sent[0]);
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "agent.handoff.resolve.response",
+      payload: {
+        requestId: request.requestId,
+        agentId: "agent-2",
+        accepted: false,
+        error: "handoff changed",
+      },
+    }),
+  );
+  await expect(promise).rejects.toMatchObject({
+    name: "AgentHandoffResolutionError",
+    agentId: "agent-2",
+    recovery,
+    requestId: request.requestId,
+    message: "handoff changed",
+  });
 });
 
 test("sends active-scoped fetch_agents_request", async () => {

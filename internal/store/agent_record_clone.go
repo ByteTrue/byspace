@@ -23,7 +23,13 @@ func (r AgentRecord) Clone() AgentRecord {
 	out.LastModeID = cloneStringPtr(r.LastModeID)
 	out.Config = r.Config.clone()
 	out.RuntimeInfo = r.RuntimeInfo.clone()
+	if r.CapabilitySnapshot != nil {
+		capabilities := *r.CapabilitySnapshot
+		capabilities.Modes = slices.Clone(capabilities.Modes)
+		out.CapabilitySnapshot = &capabilities
+	}
 	out.Persistence = r.Persistence.clone()
+	out.ProviderHistory = r.ProviderHistory.clone()
 	out.LastError = cloneStringPtr(r.LastError)
 	out.AttentionReason = cloneStringPtr(r.AttentionReason)
 	out.AttentionTimestamp = cloneStringPtr(r.AttentionTimestamp)

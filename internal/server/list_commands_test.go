@@ -12,7 +12,7 @@ import (
 // new-agent composer.
 func TestListDraftCommandsAsksTheDraftProvider(t *testing.T) {
 	t.Setenv("BYSPACE_NODE_ENV", "development")
-	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test"})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestListDraftCommandsAsksTheDraftProvider(t *testing.T) {
 // Without a model there is nothing to ask: spawning a provider would answer for a choice the user
 // has not made.
 func TestListDraftCommandsSkipsWithoutModel(t *testing.T) {
-	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test"})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestListDraftCommandsSkipsWithoutModel(t *testing.T) {
 }
 
 func TestListDraftCommandsReportsUnavailableProvider(t *testing.T) {
-	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test"})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}

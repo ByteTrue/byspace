@@ -583,7 +583,7 @@ func TestMCPScheduleToolsEndToEnd(t *testing.T) {
 	cwd := t.TempDir()
 	createRes, created := callMCPTool(t, session, "create_schedule", map[string]any{
 		"prompt":          "Run check",
-		"cron":            "0 9 * * 1-5",
+		"cron":            "0 0 1 1 *",
 		"timezone":        "America/New_York",
 		"name":            "Daily check",
 		"provider":        "mock/e2e-fast-stream",
@@ -600,7 +600,7 @@ func TestMCPScheduleToolsEndToEnd(t *testing.T) {
 		t.Fatalf("create_schedule = %+v", created)
 	}
 	cadence := created["cadence"].(map[string]any)
-	if cadence["type"] != "cron" || cadence["expression"] != "0 9 * * 1-5" || cadence["timezone"] != "America/New_York" {
+	if cadence["type"] != "cron" || cadence["expression"] != "0 0 1 1 *" || cadence["timezone"] != "America/New_York" {
 		t.Fatalf("cadence = %+v", cadence)
 	}
 	target := created["target"].(map[string]any)
@@ -613,7 +613,7 @@ func TestMCPScheduleToolsEndToEnd(t *testing.T) {
 	}
 	// Provider alone works; provider/model with slash is split.
 	_, providerOnly := callMCPTool(t, session, "create_schedule", map[string]any{
-		"prompt": "Second", "cron": "*/10 * * * *", "provider": "mock", "cwd": cwd,
+		"prompt": "Second", "cron": "0 0 1 1 *", "provider": "mock", "cwd": cwd,
 	})
 	providerOnlyID := providerOnly["id"].(string)
 	providerOnlyConfig := providerOnly["target"].(map[string]any)["config"].(map[string]any)
@@ -711,6 +711,14 @@ func TestMCPScheduleToolsEndToEnd(t *testing.T) {
 		if !res.IsError {
 			t.Fatalf("update_schedule %+v must fail", args)
 		}
+	}
+	// Park the cadence far in the future so a wall-clock boundary cannot start
+	// an automatic run while the test exercises pause, resume, and run-once.
+	parkRes, parked := callMCPTool(t, session, "update_schedule", map[string]any{
+		"id": scheduleID, "cron": "0 0 1 1 *",
+	})
+	if parkRes.IsError || parked["cadence"].(map[string]any)["expression"] != "0 0 1 1 *" {
+		t.Fatalf("park schedule = %+v %s", parked, mcpErrorText(parkRes))
 	}
 
 	// pause/resume.

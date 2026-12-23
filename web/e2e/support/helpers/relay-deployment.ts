@@ -30,11 +30,11 @@ export async function connectDaemonWebAppOnlyThroughRelay(
     relayEndpoint: offer.relay.endpoint,
     useTls: offer.relay.useTls ?? false,
     daemonPublicKeyB64: offer.daemonPublicKeyB64,
-    password: daemon.password,
   };
   const now = new Date().toISOString();
   const host = {
     serverId: offer.serverId,
+    password: daemon.password,
     label: "Relay deployment host",
     connections: [relayConnection],
     pinnedConnectionId: null,

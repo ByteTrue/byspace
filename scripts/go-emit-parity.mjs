@@ -59,7 +59,7 @@ const CONDITIONALLY_OMITTED = new Map([
   ["create_byspace_worktree_response", new Set(["errorCode", "setupSkippedReason"])],
   ["tunnel.create.response", new Set(["error"])], // 仅失败时
   ["tunnel.remove.response", new Set(["error"])],
-  ["providers_snapshot_update", new Set(["cwd", "entries.iconSvg"])], // cwd：仅请求带 cwd 时
+  ["providers_snapshot_update", new Set(["cwd", "compactSnapshot", "entries.iconSvg"])], // cwd：仅请求带 cwd 时；更新公告只带 hash，客户端按需拉取 compact 内容
   // 目录同步的 `sync` 块按读取方式变化：`reason` 只在快照时说明为什么退回全量（no_cursor /
   // generation_changed / cursor_expired），增量响应没有「原因」可言；发一个空字符串等于发了
   // 一个不存在的 reason。`emptyProjects` 是「没有活跃 workspace 的 project」，定序读只回答

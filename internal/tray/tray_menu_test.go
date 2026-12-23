@@ -15,6 +15,7 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/server"
+	"github.com/ByteTrue/byspace/internal/testutil/providerfixture"
 )
 
 // The tray is tested as a trigger: every menu action is asserted to call the daemon API, over the
@@ -191,7 +192,7 @@ func TestTrayCheckForUpdatesAsksTheDaemonForTheOneOperation(t *testing.T) {
 func TestTrayRestartAndQuitReachTheDaemonControlChannel(t *testing.T) {
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	homeDir := t.TempDir()
-	srv, err := server.New(server.Options{HomeDir: homeDir, Version: "0.0.0-test"})
+	srv, err := server.New(server.Options{HomeDir: homeDir, Version: "0.0.0-test", PiCommand: providerfixture.Configure(t, homeDir, "")})
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
 	}
@@ -329,7 +330,7 @@ func TestTrayDialsOwnerIPCOverPublishingHome(t *testing.T) {
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	t.Setenv("BYSPACE_PASSWORD", "{{SECRET_3phtvzjc}}")
 	homeDir := t.TempDir()
-	srv, err := server.New(server.Options{HomeDir: homeDir, Version: "0.33.2"})
+	srv, err := server.New(isolatedServerOptions(t, server.Options{HomeDir: homeDir, Version: "0.33.2"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,4 +356,10 @@ func TestTrayDialsOwnerIPCOverPublishingHome(t *testing.T) {
 	if _, err := connection.UpdateState(context.Background()); err != nil {
 		t.Fatalf("tray could not reach password-protected daemon over owner IPC: %v", err)
 	}
+}
+
+func isolatedServerOptions(t *testing.T, opts server.Options) server.Options {
+	t.Helper()
+	opts.PiCommand = providerfixture.Configure(t, opts.HomeDir, opts.PiCommand)
+	return opts
 }

@@ -77,6 +77,7 @@ import {
 import { schedulesQueryBaseKey } from "@/schedules/aggregated-schedules";
 import { trackOutboxSend } from "@/composer/track-outbox-send";
 import { clearOutbox } from "@/composer/outbox";
+import { providerSwitchBlocksQueue } from "@/composer/provider-switch/store";
 import { dispatchComposerAgentMessage, sendQueuedComposerMessageNow } from "@/composer/actions";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { encodeImages } from "@/attachments/encode-images";
@@ -3283,7 +3284,8 @@ export class HostRuntimeStore {
     source: "snapshot" | "turn-closed" = "snapshot",
   ): void {
     const drainKey = `${serverId}:${agentId}`;
-    if (this.queuedAgentDrainInFlight.has(drainKey)) return;
+    if (this.queuedAgentDrainInFlight.has(drainKey) || providerSwitchBlocksQueue(serverId, agentId))
+      return;
     const store = useSessionStore.getState();
     const session = store.sessions[serverId];
     const queue = session?.queuedMessages.get(agentId);
@@ -3303,6 +3305,11 @@ export class HostRuntimeStore {
       return;
     this.queuedAgentDrainInFlight.add(drainKey);
     const next = queue[0];
+    if (next.held) {
+      this.queuedAgentDrainInFlight.delete(drainKey);
+      return;
+    }
+    let submitted = false;
     void sendQueuedComposerMessageNow({
       agentId,
       messageId: next.id,
@@ -3311,21 +3318,30 @@ export class HostRuntimeStore {
           useSessionStore.getState().sessions[serverId]?.queuedMessages.get(queuedAgentId) ?? [],
         write: (update) => useSessionStore.getState().setQueuedMessages(serverId, update),
       },
-      submitMessage: async ({ text, attachments }) => {
-        await trackOutboxSend(serverId, agentId, text, attachments, next.id, () =>
-          dispatchComposerAgentMessage({
-            messageId: next.id,
-            connection,
-            agentId,
-            text,
-            attachments,
-            encodeImages,
-            submission: createMessageSubmissionWriter(serverId),
-          }),
+      submitMessage: async ({ text, attachments, providerSwitch }) => {
+        await trackOutboxSend(
+          serverId,
+          agentId,
+          text,
+          attachments,
+          next.id,
+          () =>
+            dispatchComposerAgentMessage({
+              messageId: next.id,
+              providerSwitch,
+              connection,
+              agentId,
+              text,
+              attachments,
+              encodeImages,
+              submission: createMessageSubmissionWriter(serverId),
+            }),
+          providerSwitch,
         );
       },
     })
       .then((result) => {
+        submitted = result.status === "submitted";
         if (result.status === "failed") {
           console.error("[HostRuntime] failed to drain queued agent message", {
             serverId,
@@ -3337,6 +3353,7 @@ export class HostRuntimeStore {
       })
       .finally(() => {
         this.queuedAgentDrainInFlight.delete(drainKey);
+        if (submitted) this.drainQueuedAgentMessage(serverId, agentId);
       });
   }
 

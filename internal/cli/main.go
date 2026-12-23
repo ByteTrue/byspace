@@ -69,6 +69,8 @@ const usageText = `byspace — single-binary AI coding agent host, desktop & mob
                                   wait for one foreground turn (default current or latest)
   byspace detach [--json] <agent-id>
                                   remove parent and Chief follow-up without stopping the agent
+  byspace resolve-handoff --continue-without-resending-context <agent-id>
+                                  acknowledge an uncertain provider handoff without resending prior private context
   byspace stop [--json] <agent-id>
                                   request foreground cancellation, then check with wait
   byspace schedule <create|list|update|delete|...> [options]
@@ -281,6 +283,12 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 	case "detach":
 		if err := runAgentDetach(rest, stdout); err != nil {
 			fmt.Fprintln(stderr, "byspace detach:", err)
+			return 1
+		}
+		return 0
+	case "resolve-handoff":
+		if err := runAgentResolveHandoff(rest, stdout); err != nil {
+			fmt.Fprintln(stderr, "byspace resolve-handoff:", err)
 			return 1
 		}
 		return 0
@@ -1603,6 +1611,9 @@ func waitSessionResp(ctx context.Context, ws cliWS, wantType, wantStatus string)
 			if reason == "" {
 				reason = "connection refused"
 			}
+			if reason == "password_required" {
+				reason = "Password required"
+			}
 			return nil, fmt.Errorf("daemon rejected hello: %s", reason)
 		}
 		if env.Type != "session" {
@@ -1751,6 +1762,13 @@ func dialUnixSocket(ctx context.Context, socketPath string) (cliWS, error) {
 	transport := &http.Transport{
 		Proxy: nil,
 		DialContext: func(dialCtx context.Context, _, _ string) (net.Conn, error) {
+			// Windows owner IPC is a named pipe, but a Unix-domain socket path is also a valid
+			// local endpoint on Windows. Dial that filesystem socket directly instead of treating
+			// an absolute path as a named pipe.
+			if runtime.GOOS == "windows" && !strings.HasPrefix(socketPath, "\\\\.\\pipe\\") {
+				var dialer net.Dialer
+				return dialer.DialContext(dialCtx, "unix", socketPath)
+			}
 			return server.DialOwnerEndpoint(dialCtx, socketPath)
 		},
 	}

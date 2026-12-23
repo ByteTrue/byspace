@@ -18,7 +18,7 @@ vi.mock("@/runtime/host-runtime", () => ({
 
 vi.mock("@/widgets/status-ring", () => ({ StatusRing: () => null }));
 
-const first = { id: "first", command: "npm run dev", status: "running" };
+const first = { id: "first", command: "npm run dev", status: "running", canStop: true };
 const second = { ...first, id: "second", command: "npm run watch" };
 
 function renderTrack() {

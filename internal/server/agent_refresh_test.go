@@ -17,7 +17,7 @@ func TestRefreshAgentRestartsLoadedProviderAndPreservesTimeline(t *testing.T) {
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	tmp := t.TempDir()
 	fakePi := writeFakePiScript(t, tmp)
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: fakePi})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: fakePi}))
 	if err != nil {
 		t.Fatal(err)
 	}

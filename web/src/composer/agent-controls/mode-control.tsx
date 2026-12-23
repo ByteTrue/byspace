@@ -207,7 +207,7 @@ function compareAvailableModes(a: AgentMode[], b: AgentMode[]): boolean {
 interface LiveAgentModeControlInput {
   serverId: string;
   agentId: string;
-  connection: DaemonConnection | null;
+  connection: Pick<DaemonConnection, "setAgentMode"> | null;
 }
 
 export function useLiveAgentModeControl({
@@ -254,7 +254,7 @@ export function useLiveAgentModeControl({
         console.warn("[AgentModeControl] persist mode preference failed", error);
       });
       void connection
-        .setAgentMode(agentId, modeId)
+        .setAgentMode(agentId, modeId, { expectedProvider: slice.provider })
         .then((notice) => showProviderNoticeToast(toast, notice))
         .catch((error) => {
           console.warn("[AgentModeControl] setAgentMode failed", error);

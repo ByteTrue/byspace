@@ -9,8 +9,10 @@ export interface AcpProviderCatalogEntry {
   version?: string;
   iconSvg: string | null;
   installLink: string;
+  updateLink?: string;
   install?: string;
   command: readonly [string, ...string[]];
+  extends?: string;
   env?: Readonly<Record<string, string>>;
   params?: Readonly<Record<string, unknown>>;
 }
@@ -66,6 +68,16 @@ const CATALOG_DATA = [
     iconId: "cline",
     installLink: "https://cline.bot/cli",
     command: ["npx", "-y", "cline@3.0.73", "--acp"],
+  },
+  {
+    id: "copilot",
+    title: "GitHub Copilot CLI",
+    description: "GitHub Copilot's CLI agent with native ACP support",
+    version: "manual",
+    iconId: "copilot",
+    installLink:
+      "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
+    command: ["copilot", "--acp"],
   },
   {
     id: "codebuddy-code",
@@ -162,10 +174,10 @@ const CATALOG_DATA = [
     id: "factory-droid",
     title: "Factory Droid",
     description: "Factory Droid - AI coding agent powered by Factory AI",
-    version: "0.249.0",
+    version: "1.20.0",
     iconId: "factory-droid",
     installLink: "https://factory.ai/product/cli",
-    command: ["npx", "-y", "droid@0.249.0", "exec", "--output-format", "acp-daemon"],
+    command: ["npx", "-y", "droid@1.20.0", "exec", "--output-format", "acp-daemon"],
     env: {
       DROID_DISABLE_AUTO_UPDATE: "true",
       FACTORY_DROID_AUTO_UPDATE_ENABLED: "false",
@@ -257,6 +269,7 @@ const CATALOG_DATA = [
     version: "manual",
     iconId: "hoplite",
     installLink: "https://hoplite.sh/docs/cli#install",
+    updateLink: "https://hoplite.sh/docs/cli#upgrade",
     command: ["hoplite", "acp"],
   },
   {
@@ -414,6 +427,7 @@ export const ACP_PROVIDER_CATALOG: AcpProviderCatalogEntry[] = CATALOG_DATA.map(
     description: entry.description,
     version: entry.version,
     installLink: entry.installLink,
+    updateLink: "updateLink" in entry ? entry.updateLink : undefined,
     command: entry.command,
     env: "env" in entry ? entry.env : undefined,
     params: "params" in entry ? entry.params : undefined,

@@ -19,6 +19,7 @@ import {
   useMobileModelPage,
 } from "@/provider-selection/mobile-model-page";
 import type { ProviderSelectorProvider } from "@/provider-selection/provider-selection";
+import { shortModelLabel } from "@/composer/agent-controls/utils";
 import { ICON_SIZE } from "@/styles/theme";
 import {
   AdaptiveModalSheet,
@@ -52,11 +53,6 @@ interface CompactModelSheetProps {
   glyphSize: number;
   canSwitchProvider: boolean;
   children: ReactNode;
-}
-
-function shortModelLabel(label: string): string {
-  const separatorIndex = label.lastIndexOf("/");
-  return separatorIndex === -1 ? label : label.slice(separatorIndex + 1);
 }
 
 function blurActiveElement() {

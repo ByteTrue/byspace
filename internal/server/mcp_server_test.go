@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -45,8 +46,10 @@ func TestMCPCredentialStorePersistsHashesAndLifecycle(t *testing.T) {
 	if !strings.Contains(string(raw), hashMCPSecret(token[len("pmcp_")+17:])) {
 		t.Fatal("store missing sha256 hash")
 	}
-	if info, err := os.Stat(store.path()); err == nil && info.Mode().Perm() != 0o600 {
-		t.Fatalf("credentials file mode = %o", info.Mode().Perm())
+	if runtime.GOOS != "windows" {
+		if info, err := os.Stat(store.path()); err == nil && info.Mode().Perm() != 0o600 {
+			t.Fatalf("credentials file mode = %o", info.Mode().Perm())
+		}
 	}
 	reopened := newMCPCredentialStore(home)
 	reopened.now = func() time.Time { return now }

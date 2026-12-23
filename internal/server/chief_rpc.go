@@ -55,10 +55,18 @@ func (b *chiefBridge) listNativeSessions(ctx context.Context, provider string) (
 	if err != nil {
 		return nil, err
 	}
-	if provider == "pi" {
-		listed, err := pi.ListImportableSessions(pi.HistoryOptions{SessionDir: b.srv.piSessionDir, Cwd: workspace.Cwd, Limit: 500})
+	if b.srv.providerIsPiBacked(provider) {
+		options, optionsErr := b.srv.piHistoryOptions(provider, workspace.Cwd, 500)
+		if optionsErr != nil {
+			return nil, optionsErr
+		}
+		listed, err := pi.ListImportableSessions(options)
 		if err != nil {
 			return nil, err
+		}
+		label := "Pi"
+		if spec, _, specErr := b.srv.resolveConfiguredProvider(provider); specErr == nil && spec.Label != "" {
+			label = spec.Label
 		}
 		result := make([]sdk.ImportableSession, 0, len(listed))
 		for _, session := range listed {
@@ -68,7 +76,7 @@ func (b *chiefBridge) listNativeSessions(ctx context.Context, provider string) (
 			}
 			result = append(result, sdk.ImportableSession{
 				SessionID: session.SessionID, MessageCount: session.MessageCount,
-				Provider: "pi", ProviderLabel: "Pi", ProviderHandleID: session.ProviderHandleID,
+				Provider: provider, ProviderLabel: label, ProviderHandleID: session.ProviderHandleID,
 				Cwd: session.Cwd, Title: title, FirstPromptPreview: session.FirstPromptPreview,
 				LastPromptPreview: session.LastPromptPreview, LastActivityAt: session.LastActivityAt,
 			})

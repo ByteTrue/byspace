@@ -15,8 +15,13 @@ Four providers are built in, each with a native adapter under `internal/agent/pr
 | `opencode` | `opencode-http` | `opencode.go`        | `opencode serve`                          |
 | `pi`       | `pi-rpc`        | `internal/agent/pi/` | `pi --mode rpc --approve`                 |
 
+Oh My Pi (`omp`) and Muse Code (`muse`) are opt-in native provider choices, not defaults. OMP uses
+native JSONL RPC; Muse uses native MSP.
+
 Every other agent — GitHub Copilot, Cursor, Kimi, Kiro, Trae, and any ACP-compatible binary — connects
-through the generic ACP host (`acp.go`), not a built-in adapter. There are two ways in:
+through the generic ACP host (`acp.go`), not a built-in adapter. Optional local presets can still have
+provider-specific presentation and controls; FX, Hermes, Hoplite and Mistral Vibe remain opt-in and do
+not change the four defaults. There are two ways in:
 
 - **Copy setup prompt** (Settings → Agents → Add provider): copies a prompt whose absolute guide
   path points into `$BYSPACE_HOME/resources/byspace-provider-adapter`. An agent reads that guide
@@ -35,65 +40,325 @@ The built-in list is mirrored in `web/src/protocol/provider-manifest.ts`
 (`AGENT_PROVIDER_DEFINITIONS`) for UI scaffolding (labels, mode icons, color tiers). The runtime values
 the agent process reports are the source of truth; the manifest is not a capability gate.
 
+Agent reads never launch a provider to fill missing capabilities. Native aliases use their configured
+adapter; an explicit `extends: "acp"` replaces native support even when the ID is `claude` or `opencode`.
+Negotiated features stay unavailable until observed. A saved session observation preserves explicit
+negative flags and its mode inventory through unload, archive and browser-cache restore. It belongs
+to that provider configuration, effective launch environment, launcher metadata and daemon version,
+not to every session of the same provider. Changing them invalidates it; a resumed session replaces
+it with its newly negotiated contract after its native persistence identity has been verified.
+
 ## What the daemon can send each provider
 
 Each provider has its own channel for the settings the app exposes, and a channel that does not exist
 fails silently: the record changes, the UI shows the new value, and the provider keeps its default.
 This table is the inventory. When adding a provider, fill a row; when adding a setting, fill a column.
 
-|          | Model                             | Mode                                          | Thinking                   | System prompt                                                                                | Output schema               | Fast                       |
-| -------- | --------------------------------- | --------------------------------------------- | -------------------------- | -------------------------------------------------------------------------------------------- | --------------------------- | -------------------------- |
-| Claude   | `--model`                         | `--permission-mode`                           | `--effort` (low..max only) | `--append-system-prompt`                                                                     | refused                     | `--settings` fastMode      |
-| Codex    | `thread/start` + `turn/start`     | `turn/start` `approvalPolicy`/`sandboxPolicy` | `turn/start` `effort`      | `collaborationMode` settings; `turn/start` `developerInstructions` when no mode is available | `turn/start` `outputSchema` | `turn/start` `serviceTier` |
-| Pi       | `--model`                         | — (no mode list)                              | `--thinking`               | generated extension                                                                          | refused                     | —                          |
-| OpenCode | message `model`                   | message `agent`                               | message `variant`          | not sent                                                                                     | message `format`            | —                          |
-| ACP      | `session/set_config_option` model | `session/set_config_option` mode              | `thought_level`            | not sent                                                                                     | refused                     | —                          |
+|          | Model                             | Mode                                          | Thinking                    | System prompt                                                                                | Output schema               | Fast                       |
+| -------- | --------------------------------- | --------------------------------------------- | --------------------------- | -------------------------------------------------------------------------------------------- | --------------------------- | -------------------------- |
+| Claude   | `--model`                         | `--permission-mode`                           | `--effort` (low..max only)  | `--append-system-prompt`                                                                     | refused                     | `--settings` fastMode      |
+| Codex    | `thread/start` + `turn/start`     | `turn/start` `approvalPolicy`/`sandboxPolicy` | `turn/start` `effort`       | `collaborationMode` settings; `turn/start` `developerInstructions` when no mode is available | `turn/start` `outputSchema` | `turn/start` `serviceTier` |
+| Pi       | `--model`                         | — (no mode list)                              | `--thinking`                | generated extension                                                                          | refused                     | —                          |
+| OMP      | native `set_model`                | launch approval flags                         | native `set_thinking_level` | `--append-system-prompt`                                                                     | refused                     | native `set_fast_mode`     |
+| Muse     | MSP `session/setModel`            | MSP approval mode                             | `reasoningEffort`           | turn input                                                                                   | refused                     | none                       |
+| OpenCode | v1 message / v2 session model     | v1 message / v2 session agent                 | model-specific variant      | v2 session instruction entry (`byspace`); v1 not sent                                        | message `format`            | —                          |
+| ACP      | `session/set_config_option` model | `session/set_config_option` mode              | `thought_level`             | not sent                                                                                     | refused                     | —                          |
 
 Usage: every provider reports token accounting, which feeds the composer's context ring. Claude's
 "used" is the whole prompt (fresh input plus both cache buckets), OpenCode's is the sum of every bucket
 in the step, Codex reports the last request directly, and ACP returns it once per turn on the prompt
-result.
+result. Account quota is separate; see [Host account usage](#host-account-usage).
 
-A per-agent `env` is handed to the provider process (Claude, Pi, Codex, ACP). OpenCode cannot take one:
-it drives a shared `opencode serve`, so the environment is the daemon's own — and that is also the one
-provider where `BYSPACE_AGENT_ID` is missing. The BySpace identity variables are applied last, so an
-agent cannot rename itself through `env`.
+Provider and per-agent environments follow the [inheritance rules](custom-providers.md#extending-a-built-in-provider).
+OpenCode v2 shares a server for Agents with the same resolved process configuration. It sends a separate
+non-secret shell environment through the native session API: BySpace identity and host coordinates,
+plus an allowlist of shell paths, temporary directories and locale variables. Agent credentials,
+report tokens and arbitrary environment values never enter native session state. Arbitrary provider
+environment still configures an owned server process, not the session's shell. External servers refuse
+process overrides rather than silently ignoring them.
 
 "refused" means the daemon fails the request instead of running the turn without it: a caller that
 asked for a JSON object and got prose would parse garbage.
 
-A mode is a launch flag on the Claude CLI, so Claude cannot change mode mid-session; Codex, OpenCode
-and ACP apply it on the next turn. Claude and Pi can switch models and supported thinking levels
-through their control channels. Wait for the provider to accept the change before saving it: a Claude
-gateway can reject a model during validation. Codex carries `plan_mode` and the system prompt the same way, in
-`collaborationMode.settings.developer_instructions`.
+Claude changes mode through its `set_permission_mode` control. OMP approval modes are launch-only
+and are not offered as live controls. Codex and OpenCode v1 apply mode on the next turn; Codex Plan
+selects a native collaboration mode whose system prompt travels in
+`collaborationMode.settings.developer_instructions`. OpenCode v2 switches the native session's agent
+and model before acknowledging a change, and ACP applies modes through its native config option.
+Claude and Pi can switch models and supported thinking levels through their control channels. Wait
+for the provider to accept the change before saving it: a Claude gateway can reject a model during
+validation.
+
+## Host account usage
+
+Settings → Host → Providers lists quota sources separately from installed agent providers. A source
+can be registered without an authorized reader. `unsupported` means no reader exists; `missing` means
+a supported source has no configured launch, native observation, or enabled API integration. Neither means zero usage.
+
+Listing and reconnecting never launch quota commands or read API key files. Refresh names one source; OMP and
+Antigravity run only after that explicit request. Muse refresh reads only matching, already attached
+MSP sessions; it neither launches a helper nor resumes an idle Agent. Antigravity must remain manual-only: `agy -p /usage`
+refreshes quota on Google's backend, which publishes no safe polling interval. The app's visibility
+switch hides an individual source/account report on this device; it does not authorize polling.
+Quota reads and explicit refreshes use different [daemon permissions](permissions.md#permissions).
+The Antigravity source accepts the configured `agy` or `antigravity` key. Configured aliases extending
+`agy`, `antigravity`, `omp`, or `muse` retain their own source and launch scope.
+
+Cache entries stay inside one daemon and one configured launch/environment. OMP reports with native
+account metadata remain separate, including on failure. Claude and Codex observations remain scoped to their
+reporting agent and native process: matching plans or quotas are not an account identity. A Codex
+account-change notification and a replacement native session clear previous observations. Muse and Antigravity expose no account identity through these readers;
+the UI says so. Attached Muse reports are scoped to the reporting Agent's current process; command
+readers receive opaque
+host-local IDs scoped to the launch, never configuration fingerprints. Muse reuse compares the captured
+command, arguments, working directory and effective environment against the requested source. Per-agent
+environment overrides cannot authorize a different account for a host refresh. A newer refresh or configuration invalidation discards older in-flight results. A login change inside the same native home
+cannot be inferred from a plan label. Do not merge these reports with identified accounts.
+
+The comparison target for #271 is Paseo `a657c855`: its server usage-source registry, app usage
+options, and individual plugin usage readers. Native command adapters are implemented, not full reference parity:
+
+| Source          | Current reader and reports                                                                                                                                                           | Provider-specific follow-up                                                                                                                                                 |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude          | **Implemented observation reader**: native `rate_limit_event` session/weekly windows; only windows actually published by the process                                                 | Authorized OAuth windows and extra-usage billing remain separate work in #294; no credential-store scanning.                                                                |
+| Codex           | **Implemented observation reader**: native app-server quota windows, independently published named limits (including code review), and credit balances; one reporting Agent per card | Authorized host account discovery and stable native account identity remain #294 work. No host OAuth endpoint reader is implemented.                                        |
+| Copilot         | **Unsupported in this ACP integration**; the official SDK exposes `account.getQuota`, but no SDK connection is attached                                                              | No premium-interaction percentage/count, unlimited entitlement, reset or plan card. Do not send SDK RPCs over ACP or reuse its login in a second process.                   |
+| Cursor          | **Unsupported in this ACP integration**; session context/cost do not establish an account observation                                                                                | No total/Cursor/third-party plan percentages, USD used/remaining/limit balance or billing-cycle reset. No dashboard endpoint or credential-store reader is implemented.     |
+| Grok            | **Unsupported**: the pinned CLI billing report has no approved documented reader in this integration                                                                                 | No CLI login/session extraction; inference keys do not establish billing authorization.                                                                                     |
+| Kimi            | **Unsupported**: no approved documented regional Code usage/limits reader is integrated                                                                                              | Neither regional OAuth credential discovery nor session reuse is supported.                                                                                                 |
+| MiniMax         | **Explicit API integration**: global/CN M Plan percentage windows, independent resets, and no-limit metadata                                                                         | Uses the current documented percentage endpoint, not the pinned legacy count endpoint. No per-model count, credit, subscription tier or verified identity data is inferred. |
+| OMP             | **Implemented native command**: `usage --json`, reported accounts, fractional/amount/percent windows, balances, resets, plan metadata and native account-without-usage errors        | Unidentified native entries are not verified account identities. No account-store scanning.                                                                                 |
+| OpenCode Go     | **Unsupported**: no approved documented public Go subscription billing reader is integrated                                                                                          | No Console session, workspace login or OpenCode credential-store reading; Go quota remains separate from Zen/inference billing.                                             |
+| OpenRouter host | **Explicit API integration**: separate key-spend and account-credit meters in USD                                                                                                    | Key spend is daily/weekly/monthly UTC; credits are purchased minus used. No Agent provider, merged accounts, subscription, or quota percentage is inferred.                 |
+| Z.ai            | **Unsupported**: no approved documented public subscription-list reader is integrated                                                                                                | The pinned report is product/status/purchase/validity metadata, not quota. Inference authorization does not grant private billing access.                                   |
+| Antigravity     | **Implemented manual native command**: `agy -p /usage --output-format json`, grouped buckets, resets, disabled limits and no-quota/API-key result                                    | Stable native account identity and full reference label/summary formatting.                                                                                                 |
+| Muse            | **Implemented attached MSP reader**: explicit `usage/read` on a matching attached session, current/weekly windows, tier and observed time                                            | MSP exposes no stable account identity. A missing/mismatched/closed session cannot be woken for quota.                                                                      |
+
+BySpace does not scan credential stores for these sources. Test fixtures contain synthetic accounts and
+reports, not real credentials. `internal/server/host_usage_test.go` checks the RPC's source inventory,
+refresh isolation, account separation, persistent errors and launch/host cache boundaries.
+`internal/server/host_usage_permissions_test.go` covers pre-dispatch permission denial, opaque IDs,
+configured aliases and superseded refreshes at the RPC seam. Controlled native peers in
+`internal/agent/providers/native_quota_test.go` and `internal/server/native_quota_test.go` cover report
+variants, attached ownership, source aliases, replacement sessions and account-specific retained errors.
+Isolated app refresh tests cover request
+races and host cache invalidation without invoking providers.
+`web/e2e/browser/provider-account-usage.spec.ts` and `web/e2e/browser/codex-account-usage.spec.ts` run
+through isolated daemon workers and a browser. They cover visibility, explicit refresh, native report
+rendering, exact resets, last-good failures and Codex account-change clearing. These do not verify live
+vendor authentication or live account responses.
+
+### Authorized account observation boundary
+
+Copilot and Cursor stay `unsupported`, including when an ACP agent is attached and reporting session
+usage. Installing or configuring an agent does not authorize another account integration. A missing
+reader is not an exhausted account, an unlimited allowance, a zero balance, or a zero-cost session.
+No account identity, plan, reset or retained account data is inferred from a session's token counts,
+cost, model, launch environment, or identical reports from different agents.
+
+[ACP `usage_update`](https://agentclientprotocol.com/protocol/prompt-turn) reports session context
+and cumulative cost. [Copilot's official usage and billing guide](https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/usage-and-billing)
+separately documents `account.getQuota` on an SDK connection: quota-keyed entitlement, used requests,
+remaining percentage and reset date, including `-1` for unlimited entitlement. BySpace's
+[Copilot ACP connection](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server)
+is not an SDK connection. Neither the SDK account method nor its experimental session-quota methods
+are assumed to exist on ACP. A future reader needs an intentionally attached, account-scoped official
+connection and identity-change invalidation; it must not start a second login context or pass copied
+credentials. An advertised `/usage` command can be used interactively, but its human-readable output
+is not a structured account snapshot for Host → Providers.
+
+The pinned Copilot reader uses an internal user endpoint and discovers a token from environment or
+GitHub CLI storage. Its report includes plan, premium-request percentage/count and reset, suppressing
+the finite window for unlimited entitlement. The pinned Cursor reader discovers credentials and
+calls a dashboard endpoint, then reports total/Cursor/third-party percentages or a USD balance and
+billing-cycle end. These are comparison targets only, not authorized integration specifications.
+No official Cursor account snapshot is attached to BySpace's ACP connection; no claim is made that
+Cursor has no other public APIs. Cursor's live documentation was not verified in this work.
+Claude's native rate-limit events and Codex's native extra limits, credits and code-review
+observations belong to #292. The pinned Claude OAuth identity/scoped-weekly/extra-usage reader
+and Codex host-account discovery are not added by #294.
+
+`internal/server/acp_account_usage_test.go` uses the current test executable as a controlled ACP peer,
+with verified absolute fixture paths and nonblank argv. It checks actual context notifications through
+the attached session, the quota-list/refresh RPC, and a changed synthetic launch scope: no SDK call,
+new account data, retained balance or provider request is produced. No vendor account change can be
+observed on this path. `web/src/provider-settings/account-usage.test.tsx` verifies the pure report
+presentation, including English and Simplified Chinese boundaries without inventing zero quota. `web/e2e/browser/account-integration-boundaries.spec.ts` prepares screenshot proof
+using the isolated browser-worker harness without adding provider configuration. It has not been run;
+browser execution needs separate authorization. No live accounts, provider CLI, credentials, vendor
+requests, or daemon processes were used for #294 verification.
+
+### Explicit API usage integrations
+
+`usageIntegrations` is a host-only daemon config object, separate from `providers`. There is no
+integration-setup UI. An authorized operator provisions a dedicated key file outside BySpace and
+configures its absolute local path; never put the key itself in daemon config, diagnostics or logs.
+The reader accepts one bare key, not JSON login/session stores. It never reads the process environment,
+searches a home directory, launches a CLI, refreshes OAuth, discovers accounts or borrows Agent auth.
+
+```json
+{
+  "usageIntegrations": {
+    "work-key": {
+      "enabled": true,
+      "source": "openrouter-host",
+      "meter": "key",
+      "region": "global",
+      "label": "Work API key spend",
+      "credentialFile": "/absolute/local/dedicated-usage-key",
+      "revision": "1"
+    }
+  }
+}
+```
+
+On Windows, use a direct absolute local drive path instead. UNC/device paths, junctions,
+symlinks, SUBST aliases and unrecognized native volume mappings are rejected without following them.
+POSIX local symlinks are resolved before checking the regular target; the final open is nonblocking,
+no-follow, and checked against the pre-open file identity. Both paths reject special files before
+opening for data and verify the opened identity. Provision keys
+with access limited to this integration and protect the file with the user's local filesystem
+permissions. OpenRouter's `key` meter needs the key whose spend you intend to read; `credits` is a
+separate integration and authorization, requiring a management/admin-authorized key for organization
+accounts. MiniMax requires an M Plan subscription key, not a pay-as-you-go inference key.
+
+Key reads and HTTP share a 15-second context budget. A canceled `Read` returns before file access;
+cancellation is also checked between filesystem stages and before dispatch. Synchronous kernel
+filesystem calls cannot be forcibly interrupted by Go context cancellation. A hung local driver or
+a POSIX mount backed by remote storage remains an operator-controlled filesystem boundary: use a
+regular key file on responsive local storage, not a network/FUSE mount. The reader stays synchronous;
+it does not abandon a background key read on timeout.
+
+| Source / meter                | Region   | Fixed GET endpoint and official documentation                                                                                                          |
+| ----------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `openrouter-host` / `key`     | `global` | `https://openrouter.ai/api/v1/key` — [current key](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key)                          |
+| `openrouter-host` / `credits` | `global` | `https://openrouter.ai/api/v1/credits` — [remaining credits](https://openrouter.ai/docs/api/api-reference/credits/get-remaining-credits)               |
+| `minimax` / `quota`           | `global` | `https://api.minimax.io/backend/account/token_plan/remains_percent` — [M Plan usage](https://platform.minimax.io/docs/m-plan/usage-rules#api-query)    |
+| `minimax` / `quota`           | `cn`     | `https://api.minimax.cn/backend/account/token_plan/remains_percent` — [CN M Plan usage](https://platform.minimax.cn/docs/m-plan/usage-rules#api-query) |
+
+No custom endpoints, redirects, ambient proxies, alternate-region retries or account fallbacks are
+accepted. Unknown fields (including inline keys), unsupported meters and unspecified regions fail
+closed. The current MiniMax public contract differs from Paseo `a657c855`: compare interval/weekly
+percentages, Unix-ms resets and explicit no-limit status, not the legacy count field names. Missing
+fields never become zero; an empty/no-subscription response is unavailable, while status 3 is explicit
+no-limit metadata. OpenRouter money remains a balance/spend amount, not a quota window.
+
+Each entry appears as `usage:<entry-id>` in Host usage. Refresh exactly that ID with `daemon.manage`;
+`daemon.read` only reads cached reports. Source-family reads do not fan out across integrations.
+A configured label identifies the operator-selected scope, not a verified vendor identity. Different
+entries, meters, regions and hosts are never merged. Increment `revision` whenever rotating or
+retargeting a key file, even at the same path. Config changes discard cache and in-flight results;
+cached list reads intentionally perform no key-file I/O and cannot detect an out-of-band file edit.
+External failures replace the report without a last-good fallback, so changing a file cannot attach
+old money/quota to an authorization failure. Rejected authorization, missing files and invalid
+reports use fixed messages; response bodies and transport errors never reach records or logs.
+
+`external_usage_test.go` in the providers and server packages exercises synthetic transport,
+regional routing, rejection/redirect boundaries, missing versus zero, manual permissions, account
+scopes and cache invalidation. The shared `authorized-usage.json` fixture compares native RPC output
+to the UI's protocol and presentation tests. `account-usage-report.browser.test.tsx` is prepared for
+an authorized browser proof run; it renders the production rows without any vendor requests. Browser
+execution, live API interoperability, credential provisioning and integration-setup UI are not
+verified by this fixture-only work.
 
 ## Provider-native session options
 
 `AgentSessionConfig.providerOptions` carries JSON-safe configuration for the selected provider. The
-names and nesting are the provider's native contract; options are not portable between providers.
-BySpace passes the object through to the provider adapter without a per-provider schema check — an
-unknown key is the provider's to accept or reject, not BySpace's. BySpace-owned controls such as cwd,
-model, prompt, environment, session identity, MCP transport, callbacks, and hooks are separate fields,
-not keys inside `providerOptions`.
+names and nesting are native to that adapter; options are not portable between providers.
+
+For native providers, configure defaults in `agents.providers.<id>.options`. The deprecated `params`
+spelling is read only when that layer has no non-null `options` object. `options` replaces `params`
+within a layer, then defaults merge from the configured built-in through its derived provider to the
+Agent's own `providerOptions`. Objects merge recursively; arrays and other values replace. An empty
+object does not clear inherited keys. Explicit `false` and `null` replace a default rather than falling
+back to it. For controls present in both Agent fields, explicit `providerOptions` wins over legacy
+`featureValues`; both outrank configured defaults. A native adapter can still reject null for an
+option whose native contract forbids it.
+
+Resolution is a disposable view. Settings and Agent snapshots keep raw preferences, not the merged
+result. Removing an Agent override reveals the current configured default on the next launch; changing
+a configured default does not rewrite saved Agents. Launch, native resume, draft commands, model
+identity and supported feature listings use the same effective options. Catalog cache identity includes
+configured options. A malformed provider reports its own error without blocking other providers.
+
+BySpace validates the types of controls it consumes and refuses host-owned launch keys, including
+command, environment, cwd, prompt, session identity, hooks, MCP transport and capability grants.
+Use the corresponding launch/configuration fields instead. Native permission and sandbox settings are
+not new BySpace grants: they do not grant access to daemon operations or host tools. ACP is different:
+`params.clientCapabilities` remains host configuration, and neither `params` nor `options` becomes
+session defaults for ACP. An Agent cannot set `clientCapabilities` through `providerOptions`.
 
 How each adapter consumes the options:
 
-- **Codex:** passed verbatim into the `config` object of `thread/start` / `thread/resume`, so Codex
-  reads its own native keys: `approval_policy`, `sandbox_mode`,
+- **Codex:** native keys are passed into the `config` object of both `thread/start` and `thread/resume`.
+  Unknown native config keys are preserved for Codex to accept or reject. This includes
+  `approval_policy`, `sandbox_mode`,
   `sandbox_workspace_write.{writable_roots,network_access,exclude_slash_tmp,exclude_tmpdir_env_var}`,
-  `web_search`, `features.multi_agent_v2`, and `features.network_proxy`. See the
+  `web_search`, `features.multi_agent_v2`, and `features.network_proxy`. BySpace's `service_tier` and
+  `plan_mode` controls are kept out of that config object and applied on turns. Model-provider
+  selectors are consumed as identity, not copied into `config`; `model_providers` is reserved for
+  daemon-owned endpoint integration. Legacy `fast_mode` is
+  normalized per layer to `service_tier`, so an explicit false overrides an inherited Fast selection.
+  Explicit Normal/null and an absent speed send `serviceTier: "default"`, preventing a paid native
+  default from filling the gap. Native model/version capabilities normalize Fast to the supported tier
+  ID and unavailable paid selections to Normal. Runtime acknowledgements and safety downgrades replace
+  stale Agent control preferences; merely opening or restoring a session never saves inherited controls.
+  Explicit
+  [derived endpoint identities](custom-providers.md#codex-with-a-custom-openai-compatible-endpoint)
+  take precedence as the outer selector and inner `model_provider`/`model_providers` definitions, and
+  the daemon's MCP entries take precedence over configured MCP options. See the
   [Codex configuration reference](https://developers.openai.com/codex/config-reference).
 - **Claude:** mapped to launch flags and a merged `--settings` JSON. `allowedTools` →
   `--allowedTools`, `additionalDirectories` → `--add-dir`, and `disallowedTools` → `--disallowedTools`
   (merged with the provider entry's `disallowedTools`, duplicates dropped). `settings` and `sandbox`
   are nested objects the Claude CLI consumes itself, so they merge into `--settings` rather than being
-  mapped field by field. See the [Claude settings reference](https://code.claude.com/docs/en/settings).
-- **OpenCode:** `providerOptions` is not forwarded. OpenCode permissions are application policy set in
-  OpenCode's own config (`opencode.json`), not a per-session parameter the HTTP API accepts, so configure
-  them there. See the [OpenCode permissions reference](https://opencode.ai/docs/permissions/).
+  mapped field by field. Explicit Agent feature values, including false, override configured
+  `fast_mode` and `ultracode` defaults. Independent Ultracode is separate from the legacy thinking
+  selection. `extraArgs` is a string-or-null map of native Claude CLI flags; host-owned flags
+  (permission/mode, bypass, system prompt, session resume, protocol formats, tool policy, and
+  MCP/hook identity) are rejected so configured flags cannot replace host authority. An
+  `extraArgs.settings` file path or inline JSON object is merged into the same `--settings` JSON as
+  provider settings and feature updates, with host updates taking precedence. Other unmapped
+  top-level options are not forwarded. See the
+  [Claude settings reference](https://code.claude.com/docs/en/settings).
+- **OMP:** `fast_mode` and the existing model-role options use the effective view, including catalog
+  startup. A per-Agent Fast reset wins over the configured value. `sessionDir` sets the root used
+  for history listing and import (listed handles are native session file paths, and imports persist
+  the header session id with that file path). `rpcTimeoutMs` overrides both the ready handshake
+  timeout and every RPC deadline; when omitted or reset, OMP keeps its 20s ready and 60s RPC
+  defaults. Unknown options are still rejected.
+- **Muse:** the existing `sandbox` and `trustWorkspace` launch options use the effective view for
+  startup, catalog and session listing; Muse still rejects unknown options.
+- **Pi:** `sessionDir` sets the history listing and import root. `rpcTimeoutMs` bounds control-plane
+  RPCs (60s native default) while prompt and compaction keep their long-running behavior;
+  `extensionTimeoutMs` bounds extension-result waits such as rewind and notifications (30s native
+  default). Omitted or reset timeout values use those defaults, and non-positive or non-integer
+  values are rejected.
+- **OpenCode:** only its existing `agent` selector consumes effective options. Other `providerOptions`
+  are not forwarded. OpenCode permissions are application policy set in OpenCode's own config
+  (`opencode.json`), not a per-session parameter the HTTP API accepts, so configure them there. The
+  adapter rejects `providerOptions.permission` rather than dropping a requested restriction.
+  `providerOptions.auto_accept` controls one-time replies to permission requests; it does not replace
+  the server's rules. See the [OpenCode permissions reference](https://opencode.ai/docs/permissions/).
+
+Configured options do not add a general live-options mutation API. Existing live model, thinking and
+feature setters keep their adapter-specific support; launch-only native settings take effect on the
+next launch/resume. Default resolution does not implement cross-provider switching or widen its
+permission scope. Native history discovery and custom Codex endpoint identity must retain these same
+option-resolution boundaries when adding their own transport support.
 
 ## Provider-specific notes
+
+### Optional local ACP presets
+
+Hoplite provisions a cloud workspace when it opens an ACP session. Its global catalog deliberately
+stays empty; select a workspace to discover its models and modes. Settings links to Hoplite's install
+and upgrade instructions rather than running its installer or a self-updater. Update checks read the
+release metadata at `https://hoplite.sh/downloads/latest.json` unless `HOPLITE_NO_UPDATE_CHECK=1`.
+
+Hermes **Full access** keeps the native edit policy at **ask** and approves ordinary tool requests in
+BySpace. It does not auto-answer a chooser with several allowed actions. The native policy modes
+remain available when you want Hermes to own approval decisions instead.
 
 ### Claude
 
@@ -106,6 +371,25 @@ For gateway pickers and profile-specific settings, see [Claude model discovery](
 Verify native resume by sending the next prompt, not just by checking that history is visible. Claude
 can replay JSONL locally while the CLI starts a fresh session. It also deduplicates input UUIDs across
 processes: reusing one can produce a completed command with no model request or turn result.
+
+### Codex
+
+Speed belongs to the selected native model. A saved Fast alias resolves to the model's advertised
+Fast tier; an exact native tier ID wins over the alias. Flex also works without a catalog entry on
+Codex 0.156.0 or newer. An unavailable saved speed becomes explicit Normal, so switching back to a
+faster model cannot silently re-enable a paid tier. The running adapter reports the resolved value to
+the daemon for persistence and the picker.
+
+Speed, Plan, mode and supported thinking changes apply on the next turn, not the active turn.
+`service_tier` and `plan_mode` in per-agent options supply initial controls but are not native config
+keys. Explicit per-agent controls, including legacy Fast off, override those defaults. Live patches
+cannot change approval, sandbox or other restart-only options. Native option objects remain intact;
+validating and merging configured provider-wide defaults is a separate provider-boundary concern.
+
+The adapter requires a successful native model catalog before opening a thread. It does not guess
+that an unknown model supports a paid tier. Plan is offered by a running session only when its native
+collaboration list includes it, and Auto-review requires Codex 0.115.0 or newer. Explicit native
+approval and sandbox settings take precedence over the workflow mode.
 
 ### Pi
 
@@ -182,21 +466,64 @@ On close, BySpace gives an owned provider time to finish writing, then signals i
 
 ### OpenCode
 
-OpenCode has no reliable static catalog. The daemon asks `opencode models` in the workspace. A managed
-worktree without local OpenCode configuration uses the Host catalog scope instead. Even a model probe
-can attach a long-lived external OpenCode service and its MCP children to the checkout, preventing
-Windows from removing it. An `opencode.json`, `opencode.jsonc` or `.opencode` between the workspace and
-checkout root keeps discovery local. The model list depends on the user's own config and credentials; the
-spec list is only a fallback when the command is unavailable. The command prints ids only, so labels come
-from the id and thinking variants are not offered; use OpenCode's server model listing when those become
-required.
+OpenCode has no reliable static catalog. Discovery uses the configured server's model and agent
+catalogs for both v1 and v2; only connected providers (and configured v1 API providers) contribute
+models. A managed worktree without local OpenCode configuration uses the Host catalog scope instead.
+Even a model probe can attach a long-lived external OpenCode service and its MCP children to the
+checkout, preventing Windows from removing it. An `opencode.json`, `opencode.jsonc` or `.opencode`
+between the workspace and checkout root keeps discovery local. If a locally managed server's discovery
+fails, `opencode models` is an explicitly degraded ID-only listing: it cannot supply native labels,
+variants or modes. An external server selected by `OPENCODE_SERVER_URL` or a URL command never falls
+back to a local CLI: its models may belong to a different installation or account. No hardcoded model
+or mode fills that gap. External endpoint and authorization settings come from the resolved provider
+environment, including explicit removals.
 
-OpenCode keeps the process environment outside the session boundary. The Go daemon starts or reuses one
-`opencode serve` and drives it over HTTP (`internal/agent/providers/opencodepool.go`); session
-configuration, including `mcpServers`, arrives per session, but the environment does not. An OpenCode agent
-therefore inherits the daemon's environment: `byspace` works only if the daemon's own `PATH` and
-`BYSPACE_HOME` reach it, and `BYSPACE_AGENT_ID` names no agent. Configure custom MCP with `mcp.add`; do not
-follow it with `mcp.connect`, which only toggles config-backed servers.
+Owned v2 helpers bind only `127.0.0.1` with a kernel-selected port. Each process gets fresh private
+`OPENCODE_PASSWORD` authorization, independent of configured or inherited passwords; it is not a
+setting, catalog field, or diagnostic. A stdout ready signal and the authenticated native info API
+must both succeed. V1 keeps its wrapper-compatible `serve --port` startup and session endpoint;
+a wrapper without `--version` stays on HTTP v1. Recognized unsupported versions fail explicitly.
+A failed native start never retries through ACP. Select `extends: "acp"` for that protocol; the
+historical exact `binary acp` override remains supported, but a filename suffix does not select it.
+
+Variants belong to one model. Selecting Default omits the native variant, and changing models retains
+an effort only when the target advertises it. An unavailable explicit variant fails instead of being
+silently replaced. V2 runtime reads reconcile with the native session, including after reconnect.
+
+Auto-accept is separate from agent selection. The session adapter's explicit `auto_accept` option
+answers pending tool permissions once; it never writes a broader permission ruleset, answers questions,
+or maps legacy full-access modes to an approval policy. A failed live enable restores the previous
+toggle, but approvals already accepted by OpenCode cannot be undone. The daemon needs a fallible
+options path before exposing this live toggle; the fire-and-forget feature setter cannot acknowledge
+native rejection.
+
+OpenCode's native MCP configuration is directory-scoped, not session-scoped. An Agent with configured
+MCP servers gets an owned, dedicated helper, retired on close or failed setup through the same process-tree
+ownership as other OpenCode helpers. External services reject this configuration before creating a
+session; BySpace does not install a plugin or mutate their global configuration. Identity-only Agents
+still share helpers. Dedicated helpers are not automatically idle-collected: their shutdown could
+stop native work outside the owning Agent's family.
+
+Owned helpers rebind native session context on reconnect and clear identity on close. The snapshot
+preserves supported login/shell directories, locale and temporary-directory variables, and explicit
+SDK/toolchain roots from the resolved launch environment. Omitted keys stay omitted; empty values
+stay empty. Names follow the host OS's case rules, and `PWD` (when present) and `BYSPACE_AGENT_CWD`
+use the daemon-selected directory. Unlike upstream's complete environment snapshot, arbitrary
+variables, proxy URLs, credentials and nested-agent/build flags are deliberately not copied into
+native state. Changes another client makes to an owned session's environment are not merged back.
+
+Recovery walks the native paginated parent inventory, including descendants created while
+disconnected. It allows three bounded attempts per recovery trigger; further attempts wait for a new
+event or connection. A missing or unsupported child-list endpoint is remembered for that helper
+rather than retried on every stream reconnect; replacing the helper permits a new probe. An inventory
+read from an old helper cannot bind children on its replacement.
+This is CLI attribution, not a permission grant: no Agent credential is transferred. An event observer
+still cannot guarantee context is installed before a new descendant's first tool call. External
+services receive no environment writes: the native API replaces the whole shell environment and
+offers no verified merge operation, so BySpace cannot preserve an external service's environment
+while adding attribution. Daemon-supplied operational variables (including local `NO_PROXY` bypasses)
+do not require such writes. BySpace does not install a plugin or add a local context endpoint to
+bridge that gap.
 
 OpenCode owns user message IDs. Do not pass BySpace-generated IDs to OpenCode prompt APIs; let OpenCode
 create `msg*` IDs and record the user timeline item from the `message.updated` event.
@@ -249,10 +576,12 @@ in the launch environment (`internal/server/agentenv.go`): `BYSPACE_HOME`, `BYSP
 `BYSPACE_AGENT_ID`, and the daemon's own directory prepended to `PATH`. `BYSPACE_AGENT_ID` is what makes a
 created agent a subagent of its caller; the CLI sends it as `callerAgentId`.
 
-A provider whose process environment is not per-agent (a shared server, for example) still gets the CLI,
-but the agent id is whatever the shared process carries — it cannot name its caller. That is a placement
-limitation, not a security one: an agent's CLI authority comes from its own `BYSPACE_AGENT_CREDENTIAL`, scoped
-to that agent rather than promoted to the host owner.
+Owned OpenCode v2 helpers carry non-secret caller identity through the native session environment even
+when the process is shared; see [OpenCode](#opencode) for the scope and descendant timing limits. A provider
+whose process environment is not per-agent (a shared server, for example) still gets the CLI, but the agent
+id is whatever the shared process carries - it cannot name its caller. That is a placement limitation, not a
+security one: an agent's CLI authority comes from its own `BYSPACE_AGENT_CREDENTIAL`, scoped to that agent
+rather than promoted to the host owner.
 
 The skill comes from `internal/server/skills/byspace/SKILL.md` and installs into `~/.agents/skills` and
 `~/.claude/skills` when the user selects it; nothing is installed by default. A client that reads neither
@@ -304,6 +633,10 @@ card was the only other copy of its text.
 
 Rewind accepts the canonical wire `messageId` and resolves it to the provider identity before calling the
 adapter. A submitted prompt cannot be rewound until its provider echo supplies that identity.
+Only declared modes appear in the menu: OpenCode v1 offers combined rewind, v2 also offers conversation
+rewind, and neither offers files-only rewind. An unobserved OpenCode session advertises neither mode.
+Retired provider-segment IDs and unsupported mode combinations are rejected before native operations.
+Rewind never substitutes a workspace-wide reset for a missing native operation.
 
 Provider adapters must terminalize every transient timeline row before emitting the turn's terminal event.
 Codex may omit the completed `contextCompaction` item when a turn ends during compaction, so its adapter
@@ -335,10 +668,50 @@ session follows the same rule in reverse.
 
 ## Background activity
 
-The composer's background track reads the same normalized task shape from Pi background terminals,
-Claude native background tasks, and OpenCode v2 shells. Stop operates on the selected native ID and
-returns the provider's refreshed roster; the daemon does not mark a task stopped before the provider
-confirms it. OpenCode v1 has no native shell inventory, so it does not show this track.
+The composer's background track is a view of provider-owned work. Keep unsupported job kinds visible,
+but offer Stop only when the provider supplies a structured, job-scoped control. A missing capability
+is not permission to send a slash command as a new prompt. The existing `agent.pi.manage_background_terminal`
+RPC name is historical; it serves every native adapter.
+
+| Native source                    | Stop capability                                                                     |
+| -------------------------------- | ----------------------------------------------------------------------------------- |
+| Claude background tasks          | `stop_task` for native shell tasks; unknown kinds remain read-only                  |
+| Codex thread terminals           | Per-process `thread/backgroundTerminals/terminate`, confirmed by a refreshed roster |
+| OpenCode v2 shells               | Per-shell DELETE after verifying current session ownership                          |
+| Pi background-terminal extension | Read-only: its slash-command prompt route is not a structured control               |
+| OMP extension job snapshot       | Context `cancelAsyncJob` when detected; older contexts remain read-only             |
+
+OpenCode v1 has no native shell inventory. OMP's display adapter must not filter or replace the full
+`OMPBackgroundWorkSnapshot()` used by idle collection: unknown jobs and malformed rosters still veto
+collection. OMP system instructions belong in the generated extension's `before_agent_start` hook so
+native `APPEND_SYSTEM.md` discovery survives. Keep that extension file alive until process exit,
+including failed startup cleanup.
+
+### Verified OMP and Pi control contracts
+
+OMP's command palette is not proof of an extension control API. At
+[v18.8.8 (`1ca13863`), `ExtensionContext`](https://github.com/can1357/oh-my-pi/blob/1ca13863a82825bdce02908b3db9713e9b084290/packages/coding-agent/src/extensibility/extensions/types.ts#L491-L494),
+the context exposes `getAsyncJobSnapshot` but no cancellation method. The pinned reference
+(`a657c855`, `omp/agent.ts:1346`) uses a prompt containing `/jobs kill`; BySpace does not use that route.
+
+The verified public
+[v19.4.4 (`a9fcb2a5`) context](https://github.com/can1357/oh-my-pi/blob/a9fcb2a51bc7fc9f35796d872ade47c9298e114e/packages/coding-agent/src/extensibility/extensions/types.ts#L880-L887)
+adds `cancelAsyncJob(id): boolean`. Its
+[runner binding](https://github.com/can1357/oh-my-pi/blob/a9fcb2a51bc7fc9f35796d872ade47c9298e114e/packages/coding-agent/src/extensibility/extensions/runner.ts#L2166-L2167)
+and [owner-scoped implementation](https://github.com/can1357/oh-my-pi/blob/a9fcb2a51bc7fc9f35796d872ade47c9298e114e/packages/coding-agent/src/session/async-job-views.ts#L157-L174)
+are the contract behind the generated handler. Detect that method on the live context rather than
+assuming a release number. Requests cross a private per-runtime file mailbox; no shell, model
+prompt, tool invocation, or synthetic permission dialog is involved. Native acceptance alone is
+not terminal confirmation. A replacement context invalidates the mailbox generation.
+
+Pi's inspected `@earendil-works/pi-coding-agent@1.10.0` declarations (`dist/core/extensions/types.d.ts`,
+`ExtensionContext` and `ExtensionAPI`) expose no native background-job cancellation method; `exec`
+executes shell commands. The inspected `pi-extensions-collection` commit
+[`6297b933`, background-terminal](https://github.com/ByteTrue/pi-extensions-collection/blob/6297b933e911574f62ec00ab6eb4c89ca37feb31/background-terminal/background-terminal.ts)
+registers `background_kill` as a tool and `/background` as a command, not an out-of-band host
+endpoint. Its exported default manager is not proof of the manager selected by a configured
+runtime. Pi therefore stays read-only until a configured extension supplies a verifiable
+session-scoped host contract; neither command discovery nor a guessed event-bus topic enables Stop.
 
 ## Protocol parity ledger
 
@@ -424,9 +797,10 @@ from records BySpace previously wrote.
 ## Provider snapshot refresh
 
 Provider snapshots are views of the catalogs needed for a target. The daemon caches them by provider key
-and refreshes on demand (`internal/server/provider_catalog.go`). A refresh has one deadline per provider
-(30 seconds) covering availability plus the complete catalog probe; a stalled provider does not block
-discovery for others.
+and refreshes on demand (`internal/server/provider_catalog.go`). Each admitted provider gets its own
+30-second budget for availability and the complete catalog probe. Waiting for capacity does not consume
+the next provider's budget, and a stalled provider does not block discovery for others. Global catalogs
+are shared only while the resolved provider, protocol, launcher and environment still match.
 
 The wire envelope carries `snapshotHash` (a fingerprint of the entries), `compactSnapshot` (the same catalog
 with thinking-option lists deduped), `fetchedAt` (per-provider discovery time), and `generatedAt`. A client
@@ -440,6 +814,13 @@ project form's initial selection. Settings refresh invalidates requested provide
 refreshes them in their actual execution context, so every connected client receives the refreshed view.
 Configuration replacement invalidates only changed providers; unchanged entries and discovery in flight
 survive.
+
+Mode inventories use the configured adapter and the exact workspace scope. Never borrow a host or
+another workspace's ACP/OpenCode modes, even for the same provider ID. An undiscovered inventory is
+unknown; a successful empty inventory is modeless. Mode listing and launch validation may discover
+that provider, but Agent snapshots and caller classification read only existing sessions or cached
+inventories. This keeps ordinary reads from starting provider processes. Agent profiles do not grant a constrained caller more
+permissive or unattended modes.
 
 ## The slash-command palette
 

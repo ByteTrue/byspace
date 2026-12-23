@@ -20,6 +20,7 @@ func TestCLIVersionHelpLsRunAndLogs(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("spawns /bin/sh")
 	}
+	installCLIHealthExecutables(t)
 	var out, errOut bytes.Buffer
 
 	// 1. version
@@ -33,9 +34,12 @@ func TestCLIVersionHelpLsRunAndLogs(t *testing.T) {
 	// 2. Spin up in-memory test daemon with a fake Pi binary
 	tmp := t.TempDir()
 	fakePi := filepath.Join(tmp, "fake-pi.sh")
-	envProbe := filepath.Join(tmp, "pi-env.txt")
+	envProbeDir := filepath.Join(tmp, "pi-env")
+	if err := os.MkdirAll(envProbeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	script := `#!/bin/sh
-	printf '%s|%s|%s\n' "$BYSPACE_AGENT_ID" "$BYSPACE_HOST" "$PATH" >> "` + envProbe + `"
+	printf '%s|%s|%s\n' "$BYSPACE_AGENT_ID" "$BYSPACE_HOST" "$PATH" > "` + envProbeDir + `/probe-$$.txt"
 while read line; do
   req_id=$(echo "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
   [ -z "$req_id" ] && req_id="req_1"
@@ -68,12 +72,12 @@ done
 		t.Fatal(err)
 	}
 	bindAddr := listener.Addr().String()
-	srv, err := server.New(server.Options{
+	srv, err := server.New(isolatedCLIServerOptions(t, server.Options{
 		HomeDir:    homeDir,
 		Version:    "0.20.2-go",
 		PiCommand:  fakePi,
 		ListenAddr: bindAddr,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,19 +104,31 @@ done
 	// Every fake pi invocation appends a line: the daemon also runs a short-lived session to name
 	// the workspace, and that one carries no agent identity. The agent's own line is the one with
 	// an id.
-	probe, readErr := os.ReadFile(envProbe)
+	probes, readErr := os.ReadDir(envProbeDir)
 	if readErr != nil {
 		t.Fatalf("the agent never saw its environment: %v", readErr)
 	}
 	var fields []string
-	for _, line := range strings.Split(strings.TrimSpace(string(probe)), "\n") {
-		if parts := strings.Split(line, "|"); len(parts) == 3 && parts[0] != "" {
-			fields = parts
+	for _, entry := range probes {
+		if entry.IsDir() {
+			continue
+		}
+		probe, err := os.ReadFile(filepath.Join(envProbeDir, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(strings.TrimSpace(string(probe)), "\n") {
+			if parts := strings.Split(line, "|"); len(parts) == 3 && parts[0] != "" {
+				fields = parts
+				break
+			}
+		}
+		if len(fields) == 3 {
 			break
 		}
 	}
 	if len(fields) != 3 {
-		t.Fatalf("the agent process has no BYSPACE_AGENT_ID (probe %q)", probe)
+		t.Fatalf("the agent process has no BYSPACE_AGENT_ID (probes in %s: %d)", envProbeDir, len(probes))
 	}
 	if fields[1] != addr {
 		t.Fatalf("BYSPACE_HOST = %q, want the daemon address %q", fields[1], addr)

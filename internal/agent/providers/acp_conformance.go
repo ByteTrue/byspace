@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"runtime"
 	"strings"
 	"time"
 
@@ -111,7 +110,7 @@ func RunACPConformance(ctx context.Context, providerID string, providerConfig ma
 	}
 	defer os.RemoveAll(cwd)
 
-	spec, _ := ProviderSpecForLaunch(providerID, providerConfig)
+	spec := ResolveProviderSpecWithConfig(providerID, providerConfig)
 	launch := func(ctx context.Context, sessionHandle string) (*ACPSession, error) {
 		return startACPSession(ctx, LaunchConfig{
 			Provider: providerID, ProviderConfig: providerConfig, Cwd: cwd,
@@ -339,10 +338,11 @@ func runACPSelectionCheck(ctx context.Context, report *ACPConformanceReport, ses
 func acpSelectionValues(session *ACPSession, kind string) []string {
 	session.mu.Lock()
 	defer session.mu.Unlock()
-	if kind == "model" && len(session.nativeModels) > 0 {
-		values := make([]string, 0, len(session.nativeModels))
-		for _, model := range session.nativeModels {
-			values = append(values, model.ID)
+	if kind == "model" {
+		choices := session.modelChoicesLocked()
+		values := make([]string, 0, len(choices))
+		for _, choice := range choices {
+			values = append(values, choice.ID)
 		}
 		return values
 	}
@@ -365,22 +365,5 @@ func acpSelectionValues(session *ACPSession, kind string) []string {
 }
 
 func acpConformanceEnvironment(providerConfig map[string]any) []string {
-	env := os.Environ()
-	overrides, _ := providerConfig["env"].(map[string]any)
-	for key, raw := range overrides {
-		value, ok := raw.(string)
-		if !ok || strings.TrimSpace(key) == "" {
-			continue
-		}
-		filtered := env[:0]
-		for _, entry := range env {
-			name, _, _ := strings.Cut(entry, "=")
-			if name == key || runtime.GOOS == "windows" && strings.EqualFold(name, key) {
-				continue
-			}
-			filtered = append(filtered, entry)
-		}
-		env = append(filtered, key+"="+value)
-	}
-	return env
+	return ProviderEnvironment(os.Environ(), providerConfig)
 }

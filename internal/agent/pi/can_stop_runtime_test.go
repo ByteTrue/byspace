@@ -99,6 +99,24 @@ func TestCanStopRuntime(t *testing.T) {
 		})
 	}
 
+	for name, markPending := range map[string]func(*Session){
+		"pending permission":     func(s *Session) { s.pendingPermissions["permission-1"] = map[string]any{"toolName": "bash"} },
+		"pending rewind command": func(s *Session) { s.commandWaiters["rewind-1"] = make(chan commandResult, 1) },
+		"pending prompt":         func(s *Session) { s.pendingPromptID = "prompt-1" },
+		"active compaction":      func(s *Session) { s.activeCompactionID = 0; s.timeline = []TimelineEntry{{}} },
+	} {
+		t.Run(name+" keeps the runtime", func(t *testing.T) {
+			s := probeSession(t, `{}`)
+			s.mu.Lock()
+			markPending(s)
+			s.mu.Unlock()
+			stoppable, err := s.CanStopRuntime(ctx)
+			if err != nil || stoppable {
+				t.Fatalf("CanStopRuntime = %t, %v; want false, nil", stoppable, err)
+			}
+		})
+	}
+
 	t.Run("a background terminal keeps the runtime", func(t *testing.T) {
 		s := probeSession(t, `{}`)
 		s.applyBackgroundTerminalStatusLocked(`[{"id":"t1","command":"npm run dev","status":"running"}]`)

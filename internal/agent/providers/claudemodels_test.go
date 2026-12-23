@@ -5,15 +5,16 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
 // Three models on one side and sixteen plus aliases on the other meant the picker offered a fraction of
 // what the provider has, missing every long-context variant.
 func TestClaudeManifestModelsCoverage(t *testing.T) {
 	models := ClaudeManifestModels()
-	// 14 manifest entries plus one alias (`claude-fable-5[1m]`).
-	if len(models) != 15 {
-		t.Fatalf("models = %d, want the full manifest (14 entries + 1 alias)", len(models))
+	if len(models) != 21 {
+		t.Fatalf("models = %d, want 20 manifest entries plus alias", len(models))
 	}
 
 	ids := make(map[string]bool, len(models))
@@ -36,7 +37,25 @@ func TestClaudeManifestModelsCoverage(t *testing.T) {
 	}
 }
 
-// The default is chosen by defaultPriority, not by position in the list.
+func TestClaudeDiscoveryGatesVerifiedModels(t *testing.T) {
+	for _, model := range ClaudeManifestModelsForVersion("2.1.321", map[string]struct{}{}) {
+		if strings.HasPrefix(model.ID, "claude-mythos-") {
+			t.Fatalf("verified model %q appeared without discovery", model.ID)
+		}
+	}
+	discovered := map[string]struct{}{"claude-mythos-5-2": {}}
+	models := ClaudeManifestModelsForVersion("2.1.321", discovered)
+	found := false
+	for _, model := range models {
+		if model.ID == "claude-mythos-5-2" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("discovered Mythos model missing from catalog")
+	}
+}
+
 func TestClaudeManifestDefaultModel(t *testing.T) {
 	var defaults []string
 	for _, model := range ClaudeManifestModels() {
@@ -47,8 +66,8 @@ func TestClaudeManifestDefaultModel(t *testing.T) {
 	if len(defaults) != 1 {
 		t.Fatalf("defaults = %v", defaults)
 	}
-	if defaults[0] != "claude-opus-5" {
-		t.Fatalf("default = %q, want the highest defaultPriority", defaults[0])
+	if defaults[0] != "claude-opus-5-5" {
+		t.Fatalf("default = %q, want the latest manifest model", defaults[0])
 	}
 }
 
@@ -59,18 +78,28 @@ func TestClaudeThinkingOptions(t *testing.T) {
 		ids := make([]string, 0, len(model.ThinkingOptions))
 		for _, option := range model.ThinkingOptions {
 			ids = append(ids, option.ID)
-			if option.ID == "high" && model.DefaultThinkingOptionID != "high" {
-				t.Fatalf("%s: high is the default thinking level", model.ID)
+			if model.DefaultThinkingOptionID != "" {
+				foundDefault := false
+				for _, candidate := range model.ThinkingOptions {
+					if candidate.ID == model.DefaultThinkingOptionID && candidate.IsDefault {
+						foundDefault = true
+					}
+				}
+				if !foundDefault {
+					t.Fatalf("%s: default %q is not marked", model.ID, model.DefaultThinkingOptionID)
+				}
 			}
 		}
 		byID[model.ID] = ids
 	}
 
-	// xhigh model: Off, the five levels, then Ultra Code.
-	opus5 := byID["claude-opus-5"]
-	want := []string{"off", "low", "medium", "high", "xhigh", "max", "ultracode"}
-	if strings.Join(opus5, ",") != strings.Join(want, ",") {
-		t.Fatalf("opus-5 options = %v, want %v", opus5, want)
+	// Independent Ultracode folds onto xhigh on supported versions.
+	var opus5Options []string
+	for _, option := range byID["claude-opus-5"] {
+		opus5Options = append(opus5Options, option)
+	}
+	if strings.Contains(strings.Join(opus5Options, ","), "ultracode") {
+		t.Fatalf("independent Ultracode still offered on current version: %v", opus5Options)
 	}
 
 	// A standard-effort model has no xhigh and therefore no Ultra Code.
@@ -148,21 +177,55 @@ func TestProviderFeaturesForFiltersFastMode(t *testing.T) {
 		}
 	}
 
-	// Another provider's features are unaffected.
-	// Codex gates fast mode on its own model list.
-	hasFast := func(features []FeatureDefinition) bool {
-		for _, feature := range features {
-			if feature.ID == "fast_mode" {
-				return true
-			}
+	claudeSpec := GetProviderSpec("claude")
+	claudeModel := sdk.CatalogModel{
+		ID: "claude-opus-5-5", Provider: "claude",
+		Metadata: map[string]any{"independentUltracode": true},
+	}
+	claudeFeatures := ProviderFeaturesForModel(claudeSpec, "claude", claudeModel)
+	foundUltracode := false
+	for _, feature := range claudeFeatures {
+		if feature.ID == "ultracode" && feature.Kind == "toggle" {
+			foundUltracode = true
 		}
-		return false
 	}
-	if !hasFast(ProviderFeaturesFor("codex", "gpt-5.4")) {
-		t.Fatal("codex should offer fast mode on gpt-5.4")
+	if !foundUltracode {
+		t.Fatalf("Claude Ultracode control missing: %+v", claudeFeatures)
 	}
-	if hasFast(ProviderFeaturesFor("codex", "gpt-5.3-codex")) {
-		t.Fatal("codex should not offer fast mode on gpt-5.3-codex")
+
+	// Codex exposes its speed selector from per-model service tiers instead of a fixed fast toggle.
+	codexSpec := GetProviderSpec("codex")
+	codexModel := sdk.CatalogModel{
+		ID: "gpt-5.4", Provider: "codex",
+		Metadata: map[string]any{"serviceTiers": []map[string]any{{"id": "priority", "name": "Fast", "description": "Faster processing"}}},
+	}
+	codexFeatures := ProviderFeaturesForModel(codexSpec, "codex", codexModel)
+	var speed *FeatureDefinition
+	for i := range codexFeatures {
+		if codexFeatures[i].ID == "service_tier" {
+			speed = &codexFeatures[i]
+		}
+		if codexFeatures[i].ID == "fast_mode" {
+			t.Fatal("legacy Codex fast toggle should not be offered")
+		}
+	}
+	if speed == nil || len(speed.Options) != 2 || speed.Options[1].ID != "priority" {
+		t.Fatalf("Codex service tier options: %+v", codexFeatures)
+	}
+	planIndex, speedIndex := -1, -1
+	for i, feature := range codexFeatures {
+		if feature.ID == "plan_mode" {
+			planIndex = i
+		}
+		if feature.ID == "service_tier" {
+			speedIndex = i
+		}
+	}
+	if speedIndex < 0 || planIndex < 0 || speedIndex > planIndex {
+		t.Fatalf("Codex Speed should precede Plan: %+v", codexFeatures)
+	}
+	if len(ProviderFeaturesForModel(codexSpec, "codex", sdk.CatalogModel{ID: "plain", Provider: "codex"})) > 1 {
+		t.Fatal("Codex speed selector offered without model service tiers")
 	}
 }
 
@@ -205,8 +268,8 @@ func TestClaudeModelsIncludeSettingsModels(t *testing.T) {
 	if models[custom].DefaultThinkingOptionID != "high" {
 		t.Fatalf("custom model default thinking = %q, want high", models[custom].DefaultThinkingOptionID)
 	}
-	if models[custom].Metadata["contextWindowMaxTokens"] != "1000000" {
-		t.Fatalf("custom [1m] metadata = %v", models[custom].Metadata)
+	if models[custom].ContextWindowMaxTokens != 1_000_000 {
+		t.Fatalf("custom [1m] context window = %d", models[custom].ContextWindowMaxTokens)
 	}
 
 	if _, ok := byID["my-gateway/sonnet"]; !ok {
@@ -216,7 +279,7 @@ func TestClaudeModelsIncludeSettingsModels(t *testing.T) {
 		t.Fatal("settings.model alias is missing")
 	}
 
-	manifestCount := len(ClaudeManifestModels())
+	manifestCount := len(ClaudeManifestModelsForVersion("", map[string]struct{}{}))
 	seen := make(map[string]bool, len(models))
 	for _, model := range models {
 		if seen[model.ID] {
@@ -231,6 +294,14 @@ func TestClaudeModelsIncludeSettingsModels(t *testing.T) {
 	}
 }
 
+func TestClaudeSettingsCatalogHidesVerifiedModelsUntilDiscovery(t *testing.T) {
+	for _, model := range ClaudeModelsWithSettings(nil) {
+		if strings.HasPrefix(model.ID, "claude-mythos-") {
+			t.Fatalf("verified model appeared before discovery: %s", model.ID)
+		}
+	}
+}
+
 // A corrupt settings file must leave the manifest catalog intact rather than empty the picker.
 func TestClaudeSettingsMalformedFallsBackToManifest(t *testing.T) {
 	dir := t.TempDir()
@@ -238,7 +309,7 @@ func TestClaudeSettingsMalformedFallsBackToManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("CLAUDE_CONFIG_DIR", dir)
-	if got := len(ClaudeModelsWithSettings(nil)); got != len(ClaudeManifestModels()) {
+	if got := len(ClaudeModelsWithSettings(nil)); got != len(ClaudeManifestModelsForVersion("", map[string]struct{}{})) {
 		t.Fatalf("models = %d, want manifest only", got)
 	}
 }

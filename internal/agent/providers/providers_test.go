@@ -21,7 +21,7 @@ func TestBuiltinProvidersCatalog(t *testing.T) {
 	if len(BuiltinProviders) != 4 {
 		t.Fatalf("expected 4 core built-in providers, got %d", len(BuiltinProviders))
 	}
-	snaps := BuildSnapshotEntries(nil, "/bin/sh", nil)
+	snaps := BuildSnapshotEntries(nil, "", isolatedCatalogConfig(t, nil))
 	// The four product providers come first and in order; the scripted providers follow, matching node's
 	// registry which lists every registered provider. Asserting the product list by name rather than by a
 	// bare length keeps "the product ships four" true while allowing the test-only providers to exist.
@@ -42,15 +42,15 @@ func TestBuiltinProvidersCatalog(t *testing.T) {
 	if scripted != 0 {
 		t.Fatalf("a non-development build must not list the scripted provider, got %d entries", scripted)
 	}
-	snapsWithCustom := BuildSnapshotEntries(nil, "/bin/sh", map[string]any{
+	snapsWithCustom := BuildSnapshotEntries(nil, "", isolatedCatalogConfig(t, map[string]any{
 		"cursor": map[string]any{"extends": "acp", "label": "Cursor", "enabled": true},
-	})
+	}))
 	if len(snapsWithCustom) != len(snaps)+1 {
 		t.Fatalf("expected one more entry with an opt-in custom provider, got %d", len(snapsWithCustom))
 	}
 
 	t.Setenv("BYSPACE_NODE_ENV", "development")
-	devSnaps := BuildSnapshotEntries(nil, "/bin/sh", nil)
+	devSnaps := BuildSnapshotEntries(nil, "", isolatedCatalogConfig(t, nil))
 	scripted = 0
 	for _, entry := range devSnaps {
 		if id, _ := entry["provider"].(string); id == MockProviderID {
@@ -59,10 +59,6 @@ func TestBuiltinProvidersCatalog(t *testing.T) {
 	}
 	if scripted != 1 {
 		t.Fatalf("the development build must list the scripted provider exactly once, got %d", scripted)
-	}
-	avail := BuildAvailableProviders("/bin/sh")
-	if len(avail) != 4 {
-		t.Fatalf("expected 4 available provider entries, got %d", len(avail))
 	}
 }
 
@@ -130,6 +126,12 @@ while read line; do
   case "$line" in
     *'"method":"initialize"'*)
       echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"userAgent\":\"codex-test\"}}"
+      ;;
+    *'"method":"model/list"'*)
+      echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"data\":[{\"id\":\"gpt-5\",\"displayName\":\"GPT-5\",\"isDefault\":true}]}}"
+      ;;
+    *'"method":"collaborationMode/list"'*)
+      echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"data\":[]}}"
       ;;
     *'"method":"thread/start"'*)
       echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"thread\":{\"id\":\"th_codex_99\"}}}"

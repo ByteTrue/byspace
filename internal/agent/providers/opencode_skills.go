@@ -16,8 +16,9 @@ func (s *OpenCodeSession) listSkillsFromServer(ctx context.Context) []sdk.SlashC
 	s.mu.Lock()
 	baseURL := s.baseURL
 	cwd := s.cwd
+	version := s.version
 	path := "/skill"
-	if s.version == 2 {
+	if version == 2 {
 		path = "/api/skill"
 	}
 	s.mu.Unlock()
@@ -28,10 +29,8 @@ func (s *OpenCodeSession) listSkillsFromServer(ctx context.Context) []sdk.SlashC
 	if err != nil {
 		return nil
 	}
-	if cwd != "" {
-		query := request.URL.Query()
-		query.Set("location[directory]", cwd)
-		request.URL.RawQuery = query.Encode()
+	if query := openCodeLocationQuery(version, cwd); query != "" {
+		request.URL.RawQuery = strings.TrimPrefix(query, "?")
 	}
 	resp, err := s.httpClient.Do(request)
 	if err != nil {

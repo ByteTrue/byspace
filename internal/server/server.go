@@ -25,7 +25,6 @@ import (
 	"github.com/coder/websocket"
 
 	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
-	"github.com/ByteTrue/byspace/internal/agent/mode"
 	"github.com/ByteTrue/byspace/internal/agent/pi"
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -39,6 +38,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/gitdiff"
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/naming"
+	"github.com/ByteTrue/byspace/internal/providerinstallation"
 	"github.com/ByteTrue/byspace/internal/schedule"
 	"github.com/ByteTrue/byspace/internal/server/idlecleanup"
 	"github.com/ByteTrue/byspace/internal/store"
@@ -90,6 +90,11 @@ type Options struct {
 	// from, which is what a daemon always uses; a fixture that must not overwrite the binary it is
 	// running from names a file of its own.
 	UpdateExecutable string
+	// UsageTransport is the explicit HTTP transport port for authorized usage integrations.
+	// Nil uses the restricted production transport, never the process-global client.
+	UsageTransport http.RoundTripper
+	// SkipProviderCatalogWarmup disables background provider catalog warmup.
+	SkipProviderCatalogWarmup bool
 	// GetTailscaleNetwork overrides Tailscale interface inspection in tests and embedded servers.
 	GetTailscaleNetwork func() daemon.TailscaleNetwork
 }
@@ -110,11 +115,13 @@ type managedPi struct {
 	// stopUsagePolling closes it. A test seeds the field directly to pin a running sampler.
 	usageMu sync.Mutex
 	// usageStop closes the in-flight usage sampler for this turn.
-	usageStop    chan struct{}
-	turnSeq      int64
-	chiefPending *chiefTurnConfirmation // guarded by Server.mu; one per serialized dispatch
-	runtimeID    string
-	turns        recentTurns
+	usageStop       chan struct{}
+	turnSeq         int64
+	chiefPending    *chiefTurnConfirmation // guarded by Server.mu; one per serialized dispatch
+	handoffPending  *chiefTurnConfirmation // guarded by Server.mu; native admission for the pending handoff
+	handoffInFlight bool                   // guarded by Server.mu; prompt carrying handoffPending has not returned
+	runtimeID       string
+	turns           recentTurns
 	// admittedPrompts counts prompts the daemon has admitted and not yet handed off to the
 	// provider. While it is non-zero the runtime is not idle and must not be collected.
 	admittedPrompts int
@@ -337,10 +344,16 @@ type Server struct {
 	// startAtLoginApplier registers BySpace to start at login. The preference lives in the daemon
 	// configuration; the registration is applied through this executor, which the process that
 	// serves the daemon installs (see SetStartAtLoginApplier).
-	startAtLoginMu      sync.Mutex
-	startAtLoginApplier func(enabled bool) error
-	piCommand           string
-	piSessionDir        string
+	startAtLoginMu           sync.Mutex
+	startAtLoginApplier      func(enabled bool) error
+	piCommand                string
+	piSessionDir             string
+	installations            *providerinstallation.Service
+	accountUsageMu           sync.Mutex
+	externalUsageReader      *providers.ExternalUsageReader
+	externalUsageReports     map[string]*accountUsageState
+	accountUsageReports      map[string]*accountUsageState
+	fetchAccountUsageReports func(context.Context, providers.LaunchConfig) ([]providers.AccountUsage, error)
 
 	mu                sync.Mutex
 	agents            map[string]*managedPi
@@ -590,30 +603,43 @@ type Server struct {
 	cachedPiModels     []pi.CatalogModel
 	// cachedPiModelsCwd records which directory the cached model list was probed in: a different
 	// project can expose different models, so the cache must not outlive its context.
-	cachedPiModelsCwd string
-	cachedPiLaunch    []string
-	cachedPiCommands  []pi.SlashCommand
+	cachedPiModelsCwd    string
+	cachedPiLaunch       string
+	cachedPiCommands     []pi.SlashCommand
+	providerAvailability providerAvailabilityState
 	// providerCatalogMu guards providerCatalogValue, which is the provider snapshot served to
 	// clients. It has its own lock: building one shells out to every provider CLI, and holding s.mu
 	// for that would stall every other request.
 	providerCatalogMu          sync.Mutex
+	providerCatalogPublishMu   sync.Mutex
 	providerCatalogs           map[string]*providerCatalog
 	providerCatalogCacheLoaded bool
 	providerCatalogCacheClosed bool
 	providerCatalogDiscovered  map[string]bool
-	// providerCatalogSeq numbers catalog builds as they start; providerCatalogPublished holds, per
-	// scope, the number of the build that is cached; providerCatalogFloor is the last number issued
-	// before a providers-config edit. A build at or below either is stale (provider_catalog.go).
+	// Builds reserve sequence numbers before probing. Full-scope publication is ordered by ticket;
+	// disjoint provider results merge atomically. Invalidation retires every reserved ticket.
 	providerCatalogSeq       uint64
 	providerCatalogPublished map[string]uint64
 	providerCatalogFloor     uint64
-	// providerCatalogBuilding marks the scopes a background probe is filling, so a burst of cold
-	// requests starts one build instead of one per request (provider_catalog.go).
-	providerCatalogBuilding map[string]bool
-	checkoutProbes          map[*checkoutProbe]struct{}
-	pausedCheckouts         map[string]int
-	// providerCatalogProbeTimeout shortens a probe attempt in tests; zero uses the 30s default.
+	// The scope marker deduplicates warmup scheduling only; all probes reserve their provider.
+	// Invalidation wakes waiters and detaches retired reservations without waiting for old probes.
+	providerCatalogRefreshing         map[string]chan struct{}
+	providerCatalogProviderRefreshing map[string]map[string]*providerCatalogProviderFlight
+	providerCatalogInvalidated        chan struct{}
+	checkoutProbes                    map[*checkoutProbe]struct{}
+	pausedCheckouts                   map[string]int
+	// providerCatalogProbeTimeout bounds each admitted provider probe; zero uses the 30s default.
 	providerCatalogProbeTimeout time.Duration
+	providerCatalogProbes       providerCatalogProbeState
+	providerCatalogDirectories  providerCatalogDirectoryState
+	// providerCatalogBuilder is an explicit probe seam for lifecycle tests; production uses the
+	// provider registry builder directly. providerCatalogWaitStarted synchronizes the single-flight
+	// test with the wait branch, so its concurrency assertion needs no timing window.
+	providerCatalogBuilder     func(context.Context, map[string]any, string, []string) *providerCatalog
+	providerCatalogWaitStarted func()
+	providerCatalogSchedule    *providerRefreshSchedule
+	providerCatalogBuildWg     sync.WaitGroup
+	skipProviderCatalogWarmup  bool
 
 	namingGenerator naming.Generator
 	autoNameMu      sync.Mutex
@@ -764,7 +790,13 @@ func New(opts Options) (*Server, error) {
 		diffEngine:                  gitdiff.New(),
 		skillsQueue:                 newSerialQueue(),
 		startProviderSession:        providers.StartProviderSession,
+		skipProviderCatalogWarmup:   opts.SkipProviderCatalogWarmup,
+		externalUsageReports:        make(map[string]*accountUsageState),
+		externalUsageReader:         providers.NewExternalUsageReader(opts.UsageTransport),
+		accountUsageReports:         make(map[string]*accountUsageState),
 	}
+	srv.fetchAccountUsageReports = srv.fetchNativeAccountUsageReports
+	srv.installations = providerinstallation.New(providerinstallation.Options{Resolve: srv.installationLaunch, OnUpdated: func(string) { srv.invalidateProviderCatalogs() }})
 	srv.update = NewUpdateCore(ver, srv.updateExecutablePath)
 	srv.access.onAccountsChange = srv.notifyAccessAccountsChanged
 	srv.networkTunnel = newNetworkTunnelService(networkTunnelServiceOptions{})
@@ -786,7 +818,10 @@ func New(opts Options) (*Server, error) {
 	// Build the catalog before anyone asks for it. Proving which providers are installed and
 	// discovering their models runs each CLI, and a client that asks first must not wait for that
 	// probe — it reads the spec-only catalog until this lands.
-	srv.startProviderCatalogBuild("")
+	if !srv.skipProviderCatalogWarmup {
+		srv.startProviderCatalogBuild("")
+		srv.startProviderCatalogRefreshScheduler()
+	}
 
 	// Nothing else drives file and git-diff subscriptions. Without this loop they are
 	// registered and then never fire, so an open editor never sees a file change made by an
@@ -831,6 +866,10 @@ func (s *Server) Store() *store.Store  { return s.store }
 
 // Close shuts down any live Pi agent subprocesses and PTY sessions.
 func (s *Server) Close() error {
+	s.closeProviderAvailability()
+	if s.installations != nil {
+		s.installations.Close()
+	}
 	if s.mcpServer != nil {
 		s.mcpServer.stop()
 	}
@@ -859,6 +898,10 @@ func (s *Server) Close() error {
 	if s.bgCancel != nil {
 		s.bgCancel()
 	}
+	// Provider catalog discovery can start an OpenCode server after shutdown begins. Closing the
+	// cache and cancelling background work prevents new discovery commits and stops scheduled probes.
+	// Wait for started builds after agent persistence drains, before shutting down shared OpenCode pools.
+	providers.ShutdownClaudeModelDiscoveries()
 	if s.chief != nil {
 		s.chief.Close()
 	}
@@ -866,11 +909,6 @@ func (s *Server) Close() error {
 		s.schedules.Stop()
 	}
 	s.closePRStatus()
-
-	// The shared `opencode serve` process outlives individual agents, so it is stopped here rather
-	// than in an agent's Close. Without this the daemon exits and leaves an orphaned server holding a
-	// port until the machine restarts.
-	providers.ShutdownOpenCodePool()
 
 	// Tunnels hold local listeners and a reconnect loop per peer. Closing the server has to stop
 	// both, or the daemon leaves ports bound and keeps dialling the relay after shutdown — and every
@@ -955,6 +993,11 @@ func (s *Server) Close() error {
 	// No Add can race this Wait now. No server mutex is held: persistence needs it for its
 	// liveness check, and already-registered writes are still allowed to finish.
 	s.agentPersistence.Wait()
+	s.providerCatalogBuildWg.Wait()
+	// The shared `opencode serve` process outlives individual agents, so it is stopped here rather
+	// than in an agent's Close. Without this the daemon exits and leaves an orphaned server holding a
+	// port until the machine restarts.
+	providers.ShutdownOpenCodePool()
 	for _, t := range terms {
 		_ = t.Close()
 	}
@@ -1726,7 +1769,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	// granted no permissions must not be able to drive agents or edit files just because it
 	// reached the handler. Local connections hold everything, which is what keeps the app
 	// working unchanged.
-	if !s.authorizationForSink(sink).AllowsInbound(base.Type) {
+	// The auth proof is the one request that must work before permissions exist: it is what
+	// creates them. Payload-dependent authorization runs before dispatch.
+	if base.Type != "auth.password.submit.request" && !s.authorizationForSink(sink).AllowsRequest(base.Type, raw) {
 		if base.Type == "network.tunnel.create_ticket.request" {
 			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 				"requestId": base.RequestID, "requestType": base.Type,
@@ -1904,9 +1949,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		}
 		_ = json.Unmarshal(raw, &statusReq)
 		forceRefresh := statusReq.ForceRefresh != nil && *statusReq.ForceRefresh
-		statusProviders := []map[string]any{}
+		var statusProviders any = []providerAvailability{}
 		if statusReq.IncludeProviders == nil || *statusReq.IncludeProviders {
-			statusProviders = append(statusProviders, map[string]any{"provider": "pi", "available": true, "error": nil})
+			statusProviders = s.listProviderAvailability(ctx)
 		}
 		hostname, _ := os.Hostname()
 		// The executable the daemon runs and the one an install replaces are the same file, so a
@@ -1952,7 +1997,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			"requestId": base.RequestID,
 			"fetchedAt": now,
 			"error":     nil,
-			"providers": providers.BuildAvailableProviders(s.piCommand),
+			"providers": s.listProviderAvailability(ctx),
 		})
 
 	case "get_providers_snapshot_request":
@@ -1989,15 +2034,11 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			s.cachedPiModelsCwd = refreshReq.Cwd
 		}
 		s.mu.Unlock()
-		// A settings refresh has no cwd, but workspace composers have their own cached snapshots.
-		// Drop every scope so those clients cannot reload the old project catalog after the host push.
-		if strings.TrimSpace(refreshReq.Cwd) == "" {
-			s.invalidateProviderCatalogs()
-		} else {
-			s.storeProviderCatalog(refreshReq.Cwd, nil)
-		}
-		// The providers sheet subscribes to providers_snapshot_update and swaps its cached
-		// catalog on this message; sending only the response left open sheets stale.
+		// A targeted refresh must not trigger discovery for providers outside the request.
+		// The cache merge retains every untouched provider and keeps prior usable metadata
+		// for a provider whose new probe fails.
+		s.invalidateProviderAvailability(refreshReq.Providers)
+		s.notifyProviderCatalogRefresh()
 		s.pushProviderSnapshot(ctx, s.store.LoadDaemonConfig(), refreshReq.Providers, refreshReq.Cwd)
 		_ = s.sendSessionMsg(ctx, sink, "refresh_providers_snapshot_response", map[string]any{
 			"requestId":    base.RequestID,
@@ -2021,7 +2062,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		// Only saved provider configuration may choose launches or commands. The wire schema has no
 		// draft field here; accepting one let workspace.read callers spawn arbitrary commands while
 		// probing a draft provider.
-		models := s.providerModels(ctx, prov, req.Cwd, s.providerConfigFor(prov))
+		models := s.providerModels(ctx, prov, expandUserPath(req.Cwd), s.providerConfigFor(prov))
 		_ = s.sendSessionMsg(ctx, sink, "list_provider_models_response", map[string]any{
 			"requestId": base.RequestID,
 			"provider":  prov,
@@ -2045,14 +2086,27 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		now := time.Now().UTC().Format(time.RFC3339Nano)
 		// A configured provider inherits its base's modes: `GetProviderSpec` only knows the six
 		// built-ins, so a profile extending claude would otherwise expose the generic ACP mode set.
-		spec := providers.ResolveProviderSpecWithConfig(prov, s.providerConfigFor(prov))
-		_ = s.sendSessionMsg(ctx, sink, "list_provider_modes_response", map[string]any{
+		modes, modeErr := s.readyProviderModes(ctx, prov, expandUserPath(req.Cwd))
+		var modeError any
+		if modeErr != nil {
+			modeError = modeErr.Error()
+		}
+		payload := map[string]any{
 			"requestId": base.RequestID,
 			"provider":  prov,
-			"modes":     spec.Modes,
-			"error":     nil,
+			"error":     modeError,
 			"fetchedAt": now,
-		})
+		}
+		if modeErr == nil {
+			payload = map[string]any{
+				"requestId": base.RequestID,
+				"provider":  prov,
+				"error":     modeError,
+				"fetchedAt": now,
+				"modes":     providerModePayloads(modes),
+			}
+		}
+		_ = s.sendSessionMsg(ctx, sink, "list_provider_modes_response", payload)
 
 	case "list_provider_features_request":
 		var req struct {
@@ -2080,16 +2134,37 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		// draft only names the selection on screen and must not erase it.
 		providerCfg := mergeProviderConfig(s.providerConfigFor(prov), req.DraftConfig)
 		spec := providers.ResolveProviderSpecWithConfig(prov, providerCfg)
-		_ = s.sendSessionMsg(ctx, sink, "list_provider_features_response", map[string]any{
+		modelID := draftModelFromConfig(req.DraftConfig)
+		cwd := expandUserPath(draftString(req.DraftConfig, "cwd"))
+		options, optionsErr := providers.EffectiveProviderOptions(prov, providerCfg, draftMap(req.DraftConfig, "providerOptions"))
+		features := providers.ProviderFeaturesForModelSpec(spec, prov, modelID, s.providerModelsFromCatalog(prov, cwd))
+		if optionsErr == nil && spec.Protocol == "acp" {
+			probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			catalog := s.discoveredProviderCatalog(probeCtx, prov, cwd)
+			cancel()
+			features = append(features, catalog.Features...)
+		}
+		var featureError any
+		if optionsErr != nil {
+			featureError = optionsErr.Error()
+			features = nil
+		} else {
+			values := providers.EffectiveProviderFeatureValues(spec, options, featureValuesOfDraft(req.DraftConfig), draftMap(req.DraftConfig, "providerOptions"))
+			features = providers.FeaturesWithValues(features, values)
+		}
+		payload := map[string]any{
 			"requestId": base.RequestID,
 			"provider":  prov,
-			// The model comes from the draft: the provider sheet asks for features while the user is
-			// still choosing, and a model-gated feature (fast mode) must not appear before a model that
-			// supports it is picked.
-			"features":  providers.ProviderFeaturesForSpec(spec, prov, draftModelFromConfig(req.DraftConfig)),
-			"error":     nil,
+			"error":     featureError,
 			"fetchedAt": now,
-		})
+		}
+		// features is optional (not nullable) in ListProviderFeaturesResponseMessageSchema:
+		// emitting null fails validation, so omit it when the provider has no inventory,
+		// including option-rejection errors, while preserving an explicit empty array.
+		if features != nil {
+			payload["features"] = features
+		}
+		_ = s.sendSessionMsg(ctx, sink, "list_provider_features_response", payload)
 
 	case "file_explorer_request":
 		s.handleFileExplorer(ctx, sink, raw)
@@ -2277,6 +2352,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "agent.profile.list.request":
 		s.handleAgentProfileList(ctx, sink, raw)
 
+	case "agent.handoff.resolve.request":
+		s.handleResolveHandoff(ctx, sink, raw)
+
 	case "agent.config.apply.request":
 		s.handleAgentConfigApply(ctx, sink, raw)
 
@@ -2319,8 +2397,27 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		"schedule/update":
 		s.handleScheduleMessage(ctx, sink, base.Type, raw)
 
-	case "agent_permission_response":
+	case "agent.permission.respond.request":
 		s.handleAgentPermissionResponse(ctx, sink, raw)
+
+	case "provider.installation.inspect.request", "provider.installation.check.request", "provider.installation.update.request", "provider.installation.get_update.request", "provider.installation.cancel_update.request":
+		s.handleProviderInstallation(ctx, sink, raw)
+
+	case "provider.usage.list.request":
+		var usageRequest struct {
+			SourceID string `json:"sourceId"`
+			Refresh  bool   `json:"refresh"`
+		}
+		if err := json.Unmarshal(raw, &usageRequest); err != nil {
+			return
+		}
+		// Refresh is always scoped. An unscoped read must never start every provider.
+		refresh := usageRequest.Refresh && usageRequest.SourceID != ""
+		_ = s.sendSessionMsg(ctx, sink, "provider.usage.list.response", map[string]any{
+			"requestId": base.RequestID,
+			"fetchedAt": time.Now().UTC().Format(time.RFC3339Nano),
+			"providers": s.providerAccountUsage(ctx, usageRequest.SourceID, refresh),
+		})
 
 	case "provider.acp.get_onboarding_prompt.request":
 		s.handleACPOnboardingPrompt(ctx, sink, base.RequestID)
@@ -3227,7 +3324,11 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	// inherit it: the child would run with a mode its provider does not recognise, silently using
 	// the provider default instead of the posture the caller asked for. Resolve refuses that unless
 	// the intent can be bridged (both sides unattended) or the caller passed an explicit mode.
-	resolvedMode, modeErr := agentmode.Resolve(s.agentModeInput(provider, req.Config.ModeID, callerPtr))
+	resolveMode := s.resolveAgentMode
+	if req.AgentProfile != "" {
+		resolveMode = s.resolveProfileAgentMode
+	}
+	resolvedMode, modeErr := resolveMode(ctx, provider, cwd, req.Config.ModeID, callerPtr, false)
 	if modeErr != nil {
 		fail(modeErr)
 		return
@@ -3409,12 +3510,13 @@ func (mp *managedPi) interruptTurn(ctx context.Context) error {
 
 func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
-		RequestID          string `json:"requestId"`
-		AgentID            string `json:"agentId"`
-		Text               string `json:"text"`
-		Prompt             string `json:"prompt"`
-		MessageID          string `json:"messageId"`
-		ActiveTurnBehavior string `json:"activeTurnBehavior"`
+		RequestID          string                   `json:"requestId"`
+		AgentID            string                   `json:"agentId"`
+		Text               string                   `json:"text"`
+		Prompt             string                   `json:"prompt"`
+		MessageID          string                   `json:"messageId"`
+		ActiveTurnBehavior string                   `json:"activeTurnBehavior"`
+		ProviderSwitch     *providerSwitchSelection `json:"providerSwitch"`
 		Images             []struct {
 			Data     string `json:"data"`
 			MimeType string `json:"mimeType"`
@@ -3444,7 +3546,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	// Reserve before unarchiving or interrupting: a replay must not disturb a later turn.
 	track := normalizeOptimisticMessageID(req.MessageID) != ""
 	if track {
-		rawContent, err := json.Marshal([]any{text, images, req.Attachments})
+		rawContent, err := json.Marshal([]any{text, images, req.Attachments, req.ProviderSwitch})
 		if err != nil {
 			return
 		}
@@ -3484,7 +3586,18 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	}
 
 	s.reloadExternallyModifiedPiRuntime(ctx, req.AgentID)
-	mp, err := s.admitPrompt(req.AgentID)
+	var mp *managedPi
+	var err error
+	if req.ProviderSwitch != nil {
+		var release func()
+		caller, _ := s.verifiedChiefActor(sink, "", false)
+		mp, release, err = s.switchProviderForTurn(ctx, req.AgentID, *req.ProviderSwitch, req.ActiveTurnBehavior == "interrupt", caller)
+		if release != nil {
+			defer release()
+		}
+	} else {
+		mp, err = s.admitPrompt(req.AgentID)
+	}
 	if err != nil {
 		_ = s.sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
 			"requestId": req.RequestID,
@@ -3584,6 +3697,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		}
 	}
 	s.appendSubmittedPromptRow(mp.recordSnapshot(), mp.session, optimisticMessageID, text)
+	s.persistProviderSwitchTimeline(mp)
 	if actor, _ := s.verifiedChiefActor(sink, "", false); actor == "" {
 		input := store.AgentInput{Timestamp: stampedAt, Kind: "message", MessageID: optimisticMessageID, MessageDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(text)))}
 		if err := s.store.RecordAgentInput(req.AgentID, input); err != nil {
@@ -4153,7 +4267,7 @@ func (s *Server) chiefDreamToolPolicy(rec store.AgentRecord) *pi.ToolPolicy {
 	if rec.Labels[agentlabels.ChiefDreamSessionLabel] != "true" {
 		return nil
 	}
-	spec, _ := providers.ProviderSpecForLaunch(rec.Provider, s.providerConfigFor(rec.Provider))
+	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, s.providerConfigFor(rec.Provider))
 	if spec.Protocol != "pi-rpc" {
 		return nil
 	}
@@ -4166,6 +4280,9 @@ func (s *Server) chiefDreamToolPolicy(rec store.AgentRecord) *pi.ToolPolicy {
 }
 
 func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
+	if _, err := s.sessionProvider(providerOrDefault(rec.Provider)); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
@@ -4177,97 +4294,16 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	}
 	s.mu.Unlock()
 
-	var model, modeID, thinking, sessionPath string
-	if rec.Config != nil {
-		if rec.Config.Model != nil {
-			model = *rec.Config.Model
-		}
-		if rec.Config.ModeID != nil {
-			modeID = *rec.Config.ModeID
-		}
-		if rec.Config.ThinkingOptionID != nil {
-			thinking = *rec.Config.ThinkingOptionID
-		}
-	}
-	sessionPath = nativeSessionHandle(rec)
-
-	providerConfig := s.providerConfigFor(rec.Provider)
-	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, providerConfig)
-	modelProvider, modelID, modelErr := spec.ResolveModelIdentity(model, providerOptionsOf(rec))
-	if modelErr != nil {
-		return nil, modelErr
-	}
-
-	var cmdOverride string
-	if rec.Provider == "pi" || rec.Provider == "" {
-		cmdOverride = s.piCommand
-	}
-	// providerOptions is structured provider configuration (codex's sandbox_mode, approval_policy,
-	// sandbox_workspace_write), passed through to the adapter — not environment variables. Turning
-	// each string value into `key=value` in the child environment gave the provider nothing it
-	// understood and polluted every process it started. What does belong in the environment is how
-	// the agent finds this daemon; see agentEnv.
-	providerEnv, err := s.agentEnvForLaunch(rec)
-	if err != nil {
-		return nil, fmt.Errorf("issue agent credential: %w", err)
-	}
-	if s.startProviderSession == nil {
-		return nil, errors.New("server was built without a provider launch seam")
-	}
-	noSession := rec.Labels[agentlabels.ChiefEphemeralSessionLabel] == "true"
-	disableTools := rec.Labels[agentlabels.ChiefNoToolsLabel] == "true"
-	s.setAgentMCPLaunching(rec.ID, true)
-	defer s.setAgentMCPLaunching(rec.ID, false)
-	launchMCPServers, err := s.agentLaunchMCPServers(rec, disableTools || noSession)
-	if err != nil {
-		return nil, err
-	}
-	sess, err := s.startProviderSession(providers.LaunchConfig{
-		Provider:         rec.Provider,
-		ProviderConfig:   providerConfig,
-		CommandOverride:  cmdOverride,
-		Cwd:              rec.Cwd,
-		Model:            modelID,
-		ModelProvider:    modelProvider,
-		ModeID:           modeID,
-		ThinkingOptionID: thinking,
-		SessionHandle:    sessionPath,
-		Env:              providerEnv,
-		ProviderOptions:  providerOptionsOf(rec),
-		FeatureValues:    featureValuesOf(rec),
-		SystemPrompt:     s.systemPromptFor(rec),
-		MCPServers:       launchMCPServers,
-		HomeDir:          s.homeDir,
-		NoSession:        noSession,
-		DisableTools:     disableTools,
-		ProtectedPaths:   s.chiefProtectedPaths(rec),
-		ToolPolicy:       s.chiefDreamToolPolicy(rec),
-	})
+	sess, rec, err := s.prepareAgentSession(rec)
 	if err != nil {
 		s.revokeAgentMCPTokenQuietly(rec.ID)
 		return nil, err
 	}
-	if sessionPath != "" && (rec.Provider == "pi" || rec.Provider == "") {
-		if restored, loadErr := pi.LoadTimelineFromJSONL(sessionPath); loadErr == nil && len(restored) > 0 {
-			sess.SeedTimeline(restored)
-		}
-	}
-	if sessionPath != "" && (rec.Provider == "codex" || rec.Provider == "opencode") {
-		loader, ok := sess.(interface {
-			LoadNativeHistory(context.Context) error
-		})
-		if ok {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			loadErr := loader.LoadNativeHistory(ctx)
-			cancel()
-			if loadErr != nil {
-				s.revokeAgentMCPTokenQuietly(rec.ID)
-				_ = sess.Close()
-				return nil, fmt.Errorf("load %s native history: %w", rec.Provider, loadErr)
-			}
-		}
-	}
+	return s.registerAgentSession(rec, sess)
+}
 
+func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.ManagedSession) (*managedPi, error) {
+	sessionPath := nativeSessionHandle(rec)
 	mp := &managedPi{
 		record:    rec,
 		session:   sess,
@@ -4290,7 +4326,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	persistInitially := rec.Persistence == nil && s.registerAgentPersistence()
 	s.agents[rec.ID] = mp
 	s.mu.Unlock()
-	if sessionPath != "" && recordIsPiBacked(rec) {
+	if sessionPath != "" && s.recordIsPiBacked(rec) {
 		mp.setPiSessionBaseline(sessionPath)
 	}
 
@@ -4301,6 +4337,20 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	sess.OnEvent(func(ev map[string]any) {
 		evType, _ := ev["type"].(string)
 		nowStr := time.Now().UTC().Format(time.RFC3339Nano)
+		s.mu.Lock()
+		if s.agents[rec.ID] != mp || (mp.closing.Load() && evType != "process_exit") {
+			s.mu.Unlock()
+			return
+		}
+		// Reuse the settlement reservation: replacement cannot retire this
+		// runtime after the ownership check while its callback is still writing.
+		mp.settlingTurns++
+		s.mu.Unlock()
+		defer func() {
+			s.mu.Lock()
+			mp.settlingTurns--
+			s.mu.Unlock()
+		}()
 
 		// Custom Pi providers also emit raw agent_end before the settled BySpace event.
 		_, isPi := sess.(*pi.Session)
@@ -4308,6 +4358,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 		// Provider-local prompt admission events update the UI, but do not prove that a model
 		// request started. Checkpoint delivery waits for each provider's execution signal instead.
 		s.observeChiefProviderTurnStart(mp, sess, evType, ev)
+		s.observeHandoffAdmission(mp, sess, evType, ev)
 
 		switch evType {
 		case "byspace_turn_started":
@@ -4500,6 +4551,60 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 				s.markAgentAttention(rec.ID, AttentionReasonPermission, nowStr)
 			}
 
+		case "session_info_updated":
+			state, err := acpSelectionState(context.Background(), sess)
+			if err != nil || state == nil {
+				break
+			}
+			updated := mp.mutateRecord(func(record *store.AgentRecord) {
+				applyACPSessionInfo(record, state)
+			})
+			_ = s.store.UpsertAgent(updated)
+			s.broadcastAgentUpdate(updated)
+
+		case "feature_values_changed":
+			values, _ := ev["values"].(map[string]any)
+			if len(values) == 0 {
+				values, _ = ev["featureValues"].(map[string]any)
+			}
+			if len(values) == 0 {
+				break
+			}
+			s.mu.Lock()
+			if s.agents[rec.ID] != mp || mp.closing.Load() || mp.recordSnapshot().ArchivedAt != nil {
+				s.mu.Unlock()
+				return
+			}
+			setFeatures := func(record *store.AgentRecord) {
+				if record.Config == nil {
+					record.Config = &store.AgentConfig{}
+				}
+				if record.Config.FeatureValues == nil {
+					record.Config.FeatureValues = map[string]any{}
+				}
+				for key, value := range values {
+					record.Config.FeatureValues[key] = value
+				}
+				record.UpdatedAt = nowStr
+			}
+			_, changed, err := s.store.UpdateAgent(rec.ID, func(record *store.AgentRecord) bool {
+				if record.ArchivedAt != nil {
+					return false
+				}
+				setFeatures(record)
+				return true
+			})
+			if err != nil || !changed {
+				s.mu.Unlock()
+				if err != nil {
+					slog.Error("persist observed agent features", "agentId", rec.ID, "error", err)
+				}
+				return
+			}
+			updated := mp.mutateRecord(setFeatures)
+			s.mu.Unlock()
+			s.broadcastAgentUpdate(updated)
+
 		case "usage_updated", "mode_changed", "model_changed", "thinking_option_changed":
 			event := map[string]any{"type": ev["type"], "provider": rec.Provider}
 			switch ev["type"] {
@@ -4508,6 +4613,44 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 				event["turnId"] = ev["turnId"]
 			case "mode_changed":
 				event["currentModeId"] = ev["currentModeId"]
+				// Claude can leave plan mode inside the native session, without an RPC.
+				// Keep the next launch and the displayed controls on that observed mode.
+				mode, _ := ev["currentModeId"].(string)
+				spec := providers.ResolveProviderSpecWithConfig(rec.Provider, s.providerConfigFor(rec.Provider))
+				if spec.Protocol == "claude-stream" && mode != "" {
+					// A callback can outlive its runtime. Serialize the ownership check and
+					// persistence with replacement, and never recreate a removed/archived agent.
+					s.mu.Lock()
+					if s.agents[rec.ID] != mp || mp.closing.Load() || mp.recordSnapshot().ArchivedAt != nil {
+						s.mu.Unlock()
+						return
+					}
+					setMode := func(record *store.AgentRecord) {
+						if record.Config == nil {
+							record.Config = &store.AgentConfig{}
+						}
+						record.Config.ModeID = &mode
+						record.LastModeID = &mode
+						record.UpdatedAt = nowStr
+					}
+					_, changed, err := s.store.UpdateAgent(rec.ID, func(record *store.AgentRecord) bool {
+						if record.ArchivedAt != nil {
+							return false
+						}
+						setMode(record)
+						return true
+					})
+					if err != nil || !changed {
+						s.mu.Unlock()
+						if err != nil {
+							slog.Error("persist observed Claude mode", "agentId", rec.ID, "error", err)
+						}
+						return
+					}
+					updated := mp.mutateRecord(setMode)
+					s.mu.Unlock()
+					s.broadcastAgentUpdate(updated)
+				}
 				event["availableModes"] = ev["availableModes"]
 				if event["availableModes"] == nil {
 					event["availableModes"] = []any{}
@@ -4807,6 +4950,9 @@ func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSessio
 	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
 		rec.LastStatus = "idle"
 		rec.UpdatedAt = nowStr
+		if rec.ProviderHistory != nil {
+			rec.ProviderHistory.Snapshot = dedupeSubmittedPrompts(visibleTimelineEntries(sess.Timeline()))
+		}
 	})
 	s.mu.Unlock()
 
@@ -4827,7 +4973,7 @@ func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSessio
 		"timelineEndSeq": sess.StreamSeq(),
 		"provider":       rec.Provider,
 	}
-	if turnID != "" || rec.Provider == "pi" || rec.Provider == "" {
+	if turnID != "" || s.recordIsPiBacked(rec) {
 		event["turnId"] = turnID
 	}
 	s.broadcastSessionMsg("agent_stream", map[string]any{
@@ -4944,12 +5090,44 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 	if st.SessionFile == "" && st.SessionID != "" {
 		handle = st.SessionID
 	}
+	observedCapabilities := s.agentCapabilities(mp.recordSnapshot(), mp.session)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// A failed create can discard the agent while GetState is in flight. Keep the liveness check
 	// and the write under the same lock so that background sync cannot recreate the deleted record.
 	rec := mp.recordSnapshot()
-	if s.agents[rec.ID] != mp {
+	if s.agents[rec.ID] != mp || (mp.closing.Load() && !s.closing) {
+		return nil
+	}
+	if hasNativePersistenceIdentity(mp.session) {
+		proposed := rec
+		proposed.Persistence = &store.AgentPersistenceHandle{Provider: rec.Provider, SessionID: sid, NativeHandle: handle}
+		if !nativePersistenceMatches(mp.session, proposed) ||
+			(rec.Persistence != nil && !nativePersistenceMatches(mp.session, rec)) {
+			return errors.New("native persistence does not match the owned runtime")
+		}
+		// Compare and write under the store lock. A new session may establish its first
+		// handle, but a late writer cannot replace or resurrect an existing conversation.
+		stored, updated, err := s.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
+			if current.Provider != rec.Provider || current.ArchivedAt != nil || (rec.Persistence != nil && current.Persistence == nil) ||
+				(current.Persistence != nil && !nativePersistenceMatches(mp.session, *current)) {
+				return false
+			}
+			metadata := map[string]any(nil)
+			if current.Persistence != nil {
+				metadata = current.Persistence.Metadata
+			}
+			current.CapabilitySnapshot = &observedCapabilities
+			current.Persistence = &store.AgentPersistenceHandle{Provider: rec.Provider, SessionID: sid, NativeHandle: handle, Metadata: metadata}
+			return true
+		})
+		if err != nil {
+			return err
+		}
+		if !updated {
+			return errors.New("native persistence record changed or is no longer live")
+		}
+		mp.replaceRecord(*stored)
 		return nil
 	}
 	if st.SessionFile != "" {
@@ -4961,16 +5139,30 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 		if provider == "" {
 			provider = strings.TrimSpace(prev.Provider)
 		}
-		if handle == nil || handle == "" {
-			handle = prev.NativeHandle
-		}
-		if sid == "" {
-			sid = prev.SessionID
+		preserveDurablePi := s.recordIsPiBacked(rec) && st.SessionFile == ""
+		if preserveDurablePi {
+			if existingHandle, ok := prev.NativeHandle.(string); ok && existingHandle != "" {
+				handle = existingHandle
+			}
+			if prev.SessionID != "" {
+				sid = prev.SessionID
+			}
+		} else {
+			if handle == nil || handle == "" {
+				handle = prev.NativeHandle
+			}
+			if sid == "" {
+				sid = prev.SessionID
+			}
 		}
 		existingMeta = prev.Metadata
 	}
 	if provider == "" {
 		provider = "pi"
+	}
+	rec.CapabilitySnapshot = &observedCapabilities
+	if rec.ProviderHistory != nil {
+		rec.ProviderHistory.Snapshot = dedupeSubmittedPrompts(visibleTimelineEntries(mp.session.Timeline()))
 	}
 	rec.Persistence = &store.AgentPersistenceHandle{
 		Provider:     provider,
@@ -5091,6 +5283,86 @@ func resolveAgentStatus(lastStatus, sessionStatus string) string {
 	return sessionStatus
 }
 
+func providerModePayloads(modes []providers.ModeDefinition) []map[string]any {
+	out := make([]map[string]any, 0, len(modes))
+	for _, mode := range modes {
+		row := map[string]any{"id": mode.ID, "label": mode.Label}
+		if mode.Description != "" {
+			row["description"] = mode.Description
+		}
+		if mode.Icon != "" {
+			row["icon"] = mode.Icon
+		}
+		if mode.ColorTier != "" {
+			row["colorTier"] = mode.ColorTier
+		}
+		if mode.PermissionTier != "" {
+			row["permissionTier"] = mode.PermissionTier
+		}
+		if mode.IsUnattended {
+			row["isUnattended"] = true
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+func (s *Server) agentModeDefinitions(rec store.AgentRecord, observed []providers.ModeDefinition) []providers.ModeDefinition {
+	s.mu.Lock()
+	mp := s.agents[rec.ID]
+	s.mu.Unlock()
+	if mp != nil {
+		if session, ok := mp.session.(interface {
+			ModeDefinitions() []providers.ModeDefinition
+		}); ok {
+			if modes := session.ModeDefinitions(); modes != nil {
+				return modes
+			}
+		}
+	}
+	if observed != nil {
+		return observed
+	}
+	modes := providers.ResolveProviderSpecWithConfig(rec.Provider, s.providerConfigFor(rec.Provider)).Modes
+	if modes == nil {
+		return []providers.ModeDefinition{}
+	}
+	return modes
+}
+
+func (s *Server) agentFeatureDefinitions(rec store.AgentRecord) []providers.FeatureDefinition {
+	providerConfig := s.providerConfigFor(rec.Provider)
+	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, providerConfig)
+	s.mu.Lock()
+	mp := s.agents[rec.ID]
+	s.mu.Unlock()
+	if mp != nil {
+		if session, ok := mp.session.(interface {
+			FeatureDefinitions() []providers.FeatureDefinition
+		}); ok {
+			features := session.FeatureDefinitions()
+			if source, ok := mp.session.(interface{ EffectiveFeatureValues() map[string]any }); ok {
+				features = providers.FeaturesWithValues(features, source.EffectiveFeatureValues())
+			}
+			return features
+		}
+	}
+	features := spec.Features
+	if spec.Protocol == "codex-rpc" {
+		model := ""
+		if rec.Config != nil {
+			model = derefOr(rec.Config.Model, "")
+		}
+		features = providers.ProviderFeaturesForModelSpec(spec, rec.Provider, model, s.providerModelsFromCatalog(rec.Provider, rec.Cwd))
+	}
+	options, err := providers.EffectiveProviderOptions(rec.Provider, providerConfig, providerOptionsOf(rec))
+	if err != nil {
+		return features
+	}
+	values := providers.EffectiveProviderFeatureValues(spec, options, featureValuesOf(rec), providerOptionsOf(rec))
+	return providers.FeaturesWithValues(features, values)
+}
+
 func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any {
 	status := rec.LastStatus
 	pendingPerms := []map[string]any{}
@@ -5100,7 +5372,9 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 	if mp, ok := s.agents[rec.ID]; ok && mp.session != nil {
 		session = mp.session
 		status = resolveAgentStatus(rec.LastStatus, mp.session.Status())
-		pendingPerms = mp.session.PendingPermissions()
+		if pending := mp.session.PendingPermissions(); pending != nil {
+			pendingPerms = pending
+		}
 		if tid, startedAt := mp.session.ActiveTurn(); tid != "" && status == "running" {
 			var sa any
 			if startedAt != "" {
@@ -5129,8 +5403,13 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 		labels = map[string]string{}
 	}
 
-	rewindCaps := rewindCapabilitiesForSession(rec.Provider, session)
-	caps := providers.CapabilitiesFor(rec.Provider, session)
+	observedCapabilities := s.agentCapabilities(rec, session)
+	caps := observedCapabilities.Capabilities
+	availableModes := observedCapabilities.Modes
+	if availableModes == nil {
+		availableModes = []providers.ModeDefinition{}
+	}
+	features := s.agentFeatureDefinitions(rec)
 
 	payload := map[string]any{
 		"id":               rec.ID,
@@ -5155,15 +5434,16 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 		"capabilities": map[string]any{
 			"supportsStreaming":          caps.SupportsStreaming,
 			"supportsSessionPersistence": caps.SupportsSessionPersistence,
-			"supportsDynamicModes":       caps.SupportsDynamicModes,
+			"supportsSessionListing":     caps.SupportsSessionListing,
+			"supportsDynamicModes":       caps.SupportsDynamicModes && len(availableModes) > 0,
 			"supportsMcpServers":         caps.SupportsMcpServers,
 			"supportsReasoningStream":    caps.SupportsReasoningStream,
 			"supportsToolInvocations":    caps.SupportsToolInvocations,
 			// A capability is a promise the client renders a button from; claiming it everywhere made
 			// Rewind appear for providers that cannot do it, and pressing it fails.
-			"supportsRewindConversation": rewindCaps.Conversation,
-			"supportsRewindFiles":        rewindCaps.Files,
-			"supportsRewindBoth":         rewindCaps.SupportsRewindBoth(),
+			"supportsRewindConversation": observedCapabilities.RewindConversation,
+			"supportsRewindFiles":        observedCapabilities.RewindFiles,
+			"supportsRewindBoth":         observedCapabilities.RewindBoth,
 			"canCancel":                  caps.CanCancel,
 			"canSelectModel":             caps.CanSelectModel,
 			"canSelectThinking":          caps.CanSelectThinking,
@@ -5174,8 +5454,7 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 			"supportsNativeSubagents":    caps.SupportsNativeSubagents,
 		},
 		"currentModeId":      modeID,
-		"availableModes":     providers.GetProviderSpec(rec.Provider).Modes,
-		"features":           snapshotFeaturesForRecord(rec),
+		"availableModes":     s.agentModeDefinitions(rec, availableModes),
 		"pendingPermissions": pendingPerms,
 		"persistence":        rec.Persistence,
 		"title":              rec.Title,
@@ -5185,12 +5464,22 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 		"attentionReason":    rec.AttentionReason,
 		"attentionTimestamp": rec.AttentionTimestamp,
 	}
+	if h := rec.ProviderHistory; h != nil && h.ContextPending && h.ContextAttemptID != "" {
+		payload["handoffRecovery"] = map[string]any{
+			"attemptId": h.ContextAttemptID,
+			"provider":  rec.Provider,
+			"sessionId": handoffPersistenceID(rec),
+		}
+	}
 	if rec.Background {
 		payload["background"] = true
 	}
-	// runtimeInfo and lastError are optional, not nullable, in AgentSnapshotPayloadSchema:
-	// emitting null fails the whole response, so they are added only when they carry a value.
-	// Optional, not nullable: sending null fails the schema, so the key is omitted when unset.
+	// features, runtimeInfo and lastError are optional, not nullable, in
+	// AgentSnapshotPayloadSchema: emitting null fails the whole response, so they are added
+	// only when they carry a value. Explicit empty feature inventories remain [].
+	if features != nil {
+		payload["features"] = features
+	}
 	if options := providerOptionsOf(rec); options != nil {
 		payload["providerOptions"] = options
 	}
@@ -5759,12 +6048,7 @@ func (mp *managedPi) startUsagePolling(s *Server, sess providers.ManagedSession)
 				if usage == nil {
 					continue
 				}
-				s.mu.Lock()
-				recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
-					rec.Usage = usage
-				})
-				s.mu.Unlock()
-				s.broadcastAgentUpdate(recCopy)
+				s.publishAgentUsage(mp, usage)
 			}
 		}
 	}()
@@ -5825,11 +6109,23 @@ func (s *Server) captureFinalUsage(mp *managedPi, sess providers.ManagedSession)
 	if usage == nil {
 		return
 	}
+	s.publishAgentUsage(mp, usage)
+}
+
+func (s *Server) publishAgentUsage(mp *managedPi, usage *sdk.AgentUsage) {
 	s.mu.Lock()
-	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
-		rec.Usage = usage
-	})
+	if s.agents[mp.recordSnapshot().ID] != mp || mp.closing.Load() {
+		s.mu.Unlock()
+		return
+	}
+	mp.settlingTurns++
+	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) { rec.Usage = usage })
 	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		mp.settlingTurns--
+		s.mu.Unlock()
+	}()
 	s.broadcastAgentUpdate(recCopy)
 }
 
@@ -6059,6 +6355,9 @@ func providerFetchedAt(entries []map[string]any, fallback string) map[string]str
 		}
 		if ts, ok := entry["fetchedAt"].(string); ok && ts != "" {
 			out[provider] = ts
+			continue
+		}
+		if entry["error"] != nil {
 			continue
 		}
 		out[provider] = fallback
@@ -6408,72 +6707,6 @@ func derefOr(value *string, fallback string) string {
 		return fallback
 	}
 	return *value
-}
-
-// agentModeInput assembles the mode-resolution input for a create request.
-//
-// The parent is read from the stored record rather than the request: the request only carries the
-// caller's id, and the parent's provider is what decides whether its mode id means anything.
-func (s *Server) agentModeInput(provider string, requested *string, callerID *string) agentmode.Input {
-	input := agentmode.Input{Requested: requested, Provider: provider}
-
-	if callerID != nil {
-		if record, err := s.store.GetAgent(*callerID); err == nil && record != nil {
-			parent := &agentmode.Parent{Provider: record.Provider}
-			if record.Config != nil {
-				parent.ModeID = record.Config.ModeID
-			}
-			// A parent's mode is "unattended" when the provider says its mode runs without asking.
-			// The provider snapshot is the authority; without it the flag stays false and the
-			// cross-provider case is refused rather than guessed.
-			if parent.ModeID != nil {
-				parent.Unattended = s.providerModeIsUnattended(record.Provider, *parent.ModeID)
-			}
-			input.Parent = parent
-		}
-	}
-
-	// The target provider's modes come from the same snapshot the UI uses, so a mode the picker
-	// offered is a mode this accepts.
-	if modes, known := s.providerModeIDs(input.Provider); known {
-		input.AvailableModes = modes
-		for _, mode := range modes {
-			if s.providerModeIsUnattended(input.Provider, mode) {
-				unattended := mode
-				input.TargetUnattendedMode = &unattended
-				break
-			}
-		}
-	}
-	return input
-}
-
-// providerModeIDs returns a provider's mode ids, and whether the set is known.
-//
-// "Known" means the provider declares modes. A custom or unknown provider declares none, and the
-// distinction matters: unknown passes an explicit mode through unvalidated, while a provider with a
-// declared-but-empty set means "this provider has no modes".
-func (s *Server) providerModeIDs(provider string) ([]string, bool) {
-	spec := providers.GetProviderSpec(provider)
-	if len(spec.Modes) == 0 {
-		return nil, false
-	}
-	ids := make([]string, 0, len(spec.Modes))
-	for _, mode := range spec.Modes {
-		ids = append(ids, mode.ID)
-	}
-	return ids, true
-}
-
-// providerModeIsUnattended reports whether a mode runs without asking the user.
-func (s *Server) providerModeIsUnattended(provider, modeID string) bool {
-	spec := providers.GetProviderSpec(provider)
-	for _, mode := range spec.Modes {
-		if mode.ID == modeID {
-			return mode.IsUnattended
-		}
-	}
-	return false
 }
 
 // providerOptionsOf reads an agent's provider options, nil when it has none.

@@ -1,4 +1,9 @@
-import { defineLanguageFacet, Language, StreamLanguage } from "@codemirror/language";
+import {
+  defineLanguageFacet,
+  Language,
+  StreamLanguage,
+  type StreamParser,
+} from "@codemirror/language";
 import { dart } from "@codemirror/legacy-modes/mode/clike";
 import { swift } from "@codemirror/legacy-modes/mode/swift";
 import { parser as jsParser } from "@lezer/javascript";
@@ -24,6 +29,10 @@ import { configureNesting, defaultNesting } from "./svelte/nesting.js";
 
 function language(parser: Parser): Language {
   return new Language(defineLanguageFacet(), parser);
+}
+
+function legacyModeLanguage(parser: StreamParser<unknown>): Language {
+  return StreamLanguage.define(parser);
 }
 
 const languagesByExtension: Record<string, Language> = {
@@ -72,9 +81,9 @@ const languagesByExtension: Record<string, Language> = {
   // Rust
   rs: language(rustParser),
   // Swift
-  swift: StreamLanguage.define(swift),
+  swift: legacyModeLanguage(swift),
   // Dart
-  dart: StreamLanguage.define(dart),
+  dart: legacyModeLanguage(dart),
   // C#
   cs: csharpLanguage,
   // Nix

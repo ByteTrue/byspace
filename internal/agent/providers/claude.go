@@ -62,7 +62,9 @@ type ClaudeSession struct {
 	subagentLogs *subagentlog.Tracker
 	// lastUsage is the token accounting from the most recent request, for the context ring. Claude
 	// reports it per assistant message and totals it on the turn's result event.
-	lastUsage *sdk.AgentUsage
+	lastUsage           *sdk.AgentUsage
+	lastAccountUsage    *AccountUsage
+	accountUsageInvalid bool
 	// homeDir is where materialised provider images land. Empty disables image output.
 	homeDir   string
 	nextSubID int
@@ -70,26 +72,28 @@ type ClaudeSession struct {
 	commands []sdk.SlashCommand
 	// commandsReady closes when that init message arrives. A listing asked for before it would answer
 	// with the two-command fallback below and never the user's own skills.
-	commandsReady      chan struct{}
-	controlCounter     int
-	pendingControls    map[string]chan claudeControlResult
-	queuedMessages     map[string]bool
-	mainMessageID      string
-	frames             *sdk.StreamFrames
-	streamSeq          int
-	streamMessageID    string
-	streamText         map[string]string
-	streamReasoning    map[string]string
-	streamTextIdx      map[string]int
-	streamReasoningIdx map[string]int
-	streamBlocks       map[int]string
-	streamToolJSON     map[string]string
-	nativeTasks        bool
-	nativeTaskIDs      map[string]string
-	compactionOpen     bool
-	compactionIdx      int
-	backgroundTasks    []sdk.BackgroundTask
-	backgroundStops    map[string]bool
+	commandsReady        chan struct{}
+	controlCounter       int
+	pendingControls      map[string]chan claudeControlResult
+	queuedMessages       map[string]bool
+	mainMessageID        string
+	frames               *sdk.StreamFrames
+	streamSeq            int
+	streamMessageID      string
+	streamText           map[string]string
+	streamReasoning      map[string]string
+	streamTextIdx        map[string]int
+	streamReasoningIdx   map[string]int
+	streamBlocks         map[int]string
+	streamToolJSON       map[string]string
+	nativeTasks          bool
+	nativeTaskIDs        map[string]string
+	subagentBackground   map[string]bool
+	compactionOpen       bool
+	compactionIdx        int
+	backgroundTasks      []sdk.BackgroundTask
+	backgroundTasksKnown bool
+	backgroundStops      map[string]bool
 	// Claude may acknowledge interrupt before emitting the canceled command's result.
 	canceledMessageIDs map[string]bool
 	canceledTurnIDs    map[string]bool
@@ -116,7 +120,44 @@ func claudeResumeID(handle string) string {
 // only way the daemon's settings reach Claude, and a dropped flag is invisible at runtime — the
 // agent simply runs with Claude's defaults.
 func claudeLaunchArgs(cfg LaunchConfig) []string {
-	args := []string{
+	args, _ := buildClaudeLaunchArgs(cfg)
+	return args
+}
+
+func buildClaudeLaunchArgs(cfg LaunchConfig) ([]string, error) {
+	provider := cfg.Provider
+	if strings.TrimSpace(provider) == "" {
+		provider = "claude"
+	}
+	extraArgs, extraSettingsPath, hasExtraSettings, err := parseClaudeExtraArgs(provider, cfg.ProviderOptions["extraArgs"])
+	if err != nil {
+		return nil, err
+	}
+	var extraSettings map[string]any
+	if hasExtraSettings {
+		extraSettings, err = readClaudeExtraSettings(provider, extraSettingsPath, cfg.Cwd)
+		if err != nil {
+			return nil, err
+		}
+	}
+	for _, arg := range extraArgs {
+		switch normalizeClaudeExtraFlag(arg.name) {
+		case "model":
+			if cfg.Model != "" && cfg.Model != "default" {
+				return nil, fmt.Errorf("provider %q option extraArgs.model conflicts with the host-selected model", provider)
+			}
+		case "effort":
+			if claudeEffortArg(cfg.ThinkingOptionID) != "" {
+				return nil, fmt.Errorf("provider %q option extraArgs.effort conflicts with the host-selected thinking level", provider)
+			}
+		}
+	}
+	command, err := configCommandArgv(cfg.ProviderConfig)
+	if err != nil {
+		return nil, err
+	}
+	args := append([]string(nil), command[min(1, len(command)):]...)
+	args = append(args,
 		"-p",
 		"--output-format", "stream-json",
 		"--input-format", "stream-json",
@@ -124,7 +165,10 @@ func claudeLaunchArgs(cfg LaunchConfig) []string {
 		"--permission-prompt-tool", "stdio",
 		"--verbose",
 		"--include-partial-messages",
-	}
+		// Enable the control operation, not bypass mode: the selected mode and
+		// policy settings still decide whether Claude accepts a later change.
+		"--allow-dangerously-skip-permissions",
+	)
 	if cfg.Model != "" && cfg.Model != "default" {
 		args = append(args, "--model", cfg.Model)
 	}
@@ -150,11 +194,12 @@ func claudeLaunchArgs(cfg LaunchConfig) []string {
 		}
 		args = append(args, "--mcp-config", string(encoded))
 	}
-	// Fast mode is a settings flag, not a launch flag: the CLI merges --settings into its settings
-	// file. Codex has a per-turn serviceTier; Claude reads this once per process.
+	// Fast mode and independent Ultracode are CLI settings, not launch flags.
 	settings := map[string]any{}
-	if fast, _ := cfg.FeatureValues["fast_mode"].(bool); fast && ClaudeModelSupportsFastMode(cfg.Model) {
-		settings["fastMode"] = true
+	if extraSettings != nil {
+		for key, value := range extraSettings {
+			settings[key] = value
+		}
 	}
 	// Per-agent provider options (config.options) reach the CLI two ways: tool rules and extra
 	// directories are launch flags, while `settings` and `sandbox` are nested objects the CLI consumes
@@ -185,17 +230,37 @@ func claudeLaunchArgs(cfg LaunchConfig) []string {
 	if sandbox, ok := opts["sandbox"].(map[string]any); ok && len(sandbox) > 0 {
 		settings["sandbox"] = sandbox
 	}
+	if fast, present := launchFeatureValue(cfg, "fast_mode"); present && ClaudeModelSupportsFastMode(cfg.Model) {
+		settings["fastMode"] = fast == true
+	}
+	independentUltracode, _ := cfg.ProviderOptions["independentUltracode"].(bool)
+	ultracode, present := launchFeatureValue(cfg, "ultracode")
+	if ClaudeModelSupportsUltracode(cfg.Model) {
+		if independentUltracode && present {
+			settings["ultracode"] = ultracode == true
+		} else if cfg.ThinkingOptionID == claudeUltraCodeThinkingOptionID {
+			settings["ultracode"] = true
+		}
+	}
+	args = append(args, claudeExtraArgv(extraArgs)...)
 	if len(settings) > 0 {
 		if encoded, err := json.Marshal(settings); err == nil {
 			args = append(args, "--settings", string(encoded))
 		}
 	}
-	return args
+	return args, nil
 }
 
 // optionStringList reads a string-array option, tolerating the JSON shapes a config file or a client
 // patch can produce ([]any or []string), dropping blanks.
 func optionStringList(raw any) []string {
+	if values, ok := raw.([]string); ok {
+		items := make([]any, len(values))
+		for i, value := range values {
+			items[i] = value
+		}
+		raw = items
+	}
 	items, _ := raw.([]any)
 	out := make([]string, 0, len(items))
 	for _, item := range items {
@@ -224,23 +289,40 @@ func appendUniqueStrings(base, extra []string) []string {
 // providerDisallowedTools reads the deny rules from a provider config entry, tolerating the JSON
 // shapes a config file or a client patch can produce ([]any or []string).
 func providerDisallowedTools(providerConfig map[string]any) []string {
-	raw, _ := providerConfig["disallowedTools"].([]any)
-	rules := make([]string, 0, len(raw))
-	for _, item := range raw {
-		if rule, ok := item.(string); ok && strings.TrimSpace(rule) != "" {
-			rules = append(rules, rule)
-		}
-	}
-	return rules
+	return optionStringList(providerConfig["disallowedTools"])
 }
 
 // StartClaudeSession launches a Claude Code stream-json subprocess.
 func StartClaudeSession(cfg LaunchConfig, cmdOverride string) (*ClaudeSession, error) {
+	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
+		return nil, err
+	}
 	bin := strings.TrimSpace(cmdOverride)
 	if bin == "" {
 		bin = "claude"
 	}
-	args := claudeLaunchArgs(cfg)
+	cfg.Env = launchEnvironment(cfg)
+	args, err := buildClaudeLaunchArgs(cfg)
+	if err != nil {
+		return nil, err
+	}
+	command, err := configCommandArgv(cfg.ProviderConfig)
+	if err != nil {
+		return nil, err
+	}
+	version := probeClaudeCodeVersion(context.Background(), bin, command[min(1, len(command)):], cfg.Cwd, cfg.Env)
+	if claudeCodeVersionAtLeast(version, "2.1.284") {
+		options := make(map[string]any, len(cfg.ProviderOptions)+1)
+		for key, value := range cfg.ProviderOptions {
+			options[key] = value
+		}
+		options["independentUltracode"] = true
+		cfg.ProviderOptions = options
+		args, err = buildClaudeLaunchArgs(cfg)
+		if err != nil {
+			return nil, err
+		}
+	}
 
 	proc, err := jsonl.Start(jsonl.LaunchConfig{
 		Command: bin,
@@ -255,12 +337,7 @@ func StartClaudeSession(cfg LaunchConfig, cmdOverride string) (*ClaudeSession, e
 		return nil, err
 	}
 
-	configDir := ""
-	for _, entry := range cfg.Env {
-		if value, ok := strings.CutPrefix(entry, "CLAUDE_CONFIG_DIR="); ok {
-			configDir = value
-		}
-	}
+	configDir := providerEnvironmentValue(cfg.Env, "CLAUDE_CONFIG_DIR")
 	s := &ClaudeSession{
 		proc:               proc,
 		sessionID:          claudeResumeID(cfg.SessionHandle),
@@ -362,8 +439,14 @@ func (s *ClaudeSession) handleRawEvent(ev map[string]any) {
 
 	s.mu.Lock()
 	switch evType {
+	case "rate_limit_event":
+		s.observeClaudeAccountUsageLocked(ev["rate_limit_info"])
 	case "system":
 		if sid, ok := ev["session_id"].(string); ok && sid != "" {
+			if s.sessionID != "" && s.sessionID != sid {
+				s.lastAccountUsage = nil
+				s.accountUsageInvalid = false
+			}
 			s.sessionID = sid
 			if s.sessionFile == "" && s.launchConfig.Cwd != "" {
 				s.sessionFile = filepath.Join(ClaudeProjectDir(s.launchConfig.Cwd, s.configDir), sid+".jsonl")
@@ -819,7 +902,7 @@ func (s *ClaudeSession) ActiveTurn() (string, string) {
 	return s.activeTurnID, ""
 }
 
-func (s *ClaudeSession) Prompt(_ context.Context, message string, images []sdk.ImageContent) error {
+func (s *ClaudeSession) Prompt(ctx context.Context, message string, images []sdk.ImageContent) error {
 	s.mu.Lock()
 	s.turnCounter++
 	// The CLI deduplicates against the entire resumed transcript, not this process.
@@ -847,7 +930,11 @@ func (s *ClaudeSession) Prompt(_ context.Context, message string, images []sdk.I
 		fn(userEvent)
 	}
 
-	content := []map[string]any{{"type": "text", "text": message}}
+	content := []map[string]any{}
+	if history := sdk.ChatHistoryText(ctx); history != "" {
+		content = append(content, map[string]any{"type": "text", "text": history})
+	}
+	content = append(content, map[string]any{"type": "text", "text": message})
 	content = append(content, imageBlocksForClaude(images)...)
 	return s.proc.SendRaw(map[string]any{
 		"type": "user",
@@ -970,7 +1057,7 @@ func (s *ClaudeSession) Abort(ctx context.Context) error {
 	}
 	s.pendingPermissions = make(map[string]map[string]any)
 	updated := failRunningToolCalls(s.timeline, "Interrupted")
-	events := make([]map[string]any, 0, len(updated)+1)
+	events := s.interruptClaudeSubagentsLocked()
 	for _, index := range updated {
 		entry := &s.timeline[index]
 		if entry.SeqEnd == 0 {
@@ -1031,7 +1118,36 @@ func (s *ClaudeSession) GetState(_ context.Context) (*sdk.SessionState, error) {
 	}, nil
 }
 
+func (s *ClaudeSession) SetMode(ctx context.Context, modeID string) error {
+	valid := false
+	for _, mode := range GetProviderSpec("claude").Modes {
+		if mode.ID == modeID {
+			valid = true
+			break
+		}
+	}
+	if !valid {
+		return fmt.Errorf("invalid mode %q for Claude", modeID)
+	}
+	if _, err := s.control(ctx, "set_permission_mode", map[string]any{"mode": modeID}); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.modeID = modeID
+	s.launchConfig.ModeID = modeID
+	s.mu.Unlock()
+	return nil
+}
+
 func (s *ClaudeSession) SetModel(ctx context.Context, provider, modelID string) (*sdk.Model, error) {
+	s.mu.Lock()
+	previousModel := s.model
+	fast, _ := s.launchConfig.FeatureValues["fast_mode"].(bool)
+	ultracode, configuredUltra := s.launchConfig.FeatureValues["ultracode"].(bool)
+	if value, ok := s.launchConfig.ProviderOptions["ultracode"].(bool); ok {
+		ultracode, configuredUltra = value, true
+	}
+	s.mu.Unlock()
 	var nativeModel any = modelID
 	if modelID == "" || modelID == "default" {
 		nativeModel = nil
@@ -1039,10 +1155,45 @@ func (s *ClaudeSession) SetModel(ctx context.Context, provider, modelID string) 
 	if _, err := s.control(ctx, "set_model", map[string]any{"model": nativeModel}); err != nil {
 		return nil, err
 	}
+	selected := &sdk.Model{Provider: provider, ID: modelID}
 	s.mu.Lock()
 	s.model = modelID
+	s.launchConfig.Model = modelID
 	s.mu.Unlock()
-	return &sdk.Model{Provider: provider, ID: modelID}, nil
+	settings := map[string]any{}
+	fastSupported := ClaudeModelSupportsFastMode(modelID)
+	if fast {
+		settings["fastMode"] = fastSupported
+	}
+	previousUltra := ultracode && ClaudeModelSupportsUltracode(previousModel)
+	nextUltra := ultracode && ClaudeModelSupportsUltracode(modelID)
+	if configuredUltra && previousUltra != nextUltra {
+		settings["ultracode"] = nextUltra
+	}
+	if len(settings) > 0 {
+		if _, err := s.control(ctx, "apply_flag_settings", map[string]any{"settings": settings}); err != nil {
+			// The model was acknowledged even when a dependent flag was refused.
+			return selected, err
+		}
+	}
+	if fast && !fastSupported {
+		s.mu.Lock()
+		values := make(map[string]any, len(s.launchConfig.FeatureValues))
+		for key, value := range s.launchConfig.FeatureValues {
+			values[key] = value
+		}
+		values["fast_mode"] = false
+		s.launchConfig.FeatureValues = values
+		callbacks := make([]func(map[string]any), 0, len(s.eventSubscribers))
+		for _, callback := range s.eventSubscribers {
+			callbacks = append(callbacks, callback)
+		}
+		s.mu.Unlock()
+		for _, callback := range callbacks {
+			callback(map[string]any{"type": "feature_values_changed", "values": map[string]any{"fast_mode": false}})
+		}
+	}
+	return selected, nil
 }
 
 func (s *ClaudeSession) SetThinkingLevel(ctx context.Context, level string) error {
@@ -1181,9 +1332,19 @@ func ListClaudeSessions(claudeDirOverride, cwdFilter string, limit int) ([]sdk.I
 		}
 		root = filepath.Join(h, ".claude")
 	}
+	if info, err := os.Stat(root); err == nil && !info.IsDir() {
+		return nil, fmt.Errorf("Claude config directory is not a directory: %s", root)
+	} else if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
 	projectsDir := filepath.Join(root, "projects")
-	if _, err := os.Stat(projectsDir); err != nil {
-		return []sdk.ImportableSession{}, nil
+	if info, err := os.Stat(projectsDir); err != nil {
+		if os.IsNotExist(err) {
+			return []sdk.ImportableSession{}, nil
+		}
+		return nil, err
+	} else if !info.IsDir() {
+		return nil, fmt.Errorf("Claude projects directory is not a directory: %s", projectsDir)
 	}
 
 	// A cwd filter can be answered by reading exactly one project directory: the SDK names it after the
@@ -1208,9 +1369,11 @@ func ListClaudeSessions(claudeDirOverride, cwdFilter string, limit int) ([]sdk.I
 		mtime time.Time
 	}
 	var files []cand
+	var scanErr error
 	collectProjectDir := func(projectDir string) {
 		entries, err := os.ReadDir(projectDir)
 		if err != nil {
+			scanErr = err
 			return
 		}
 		// Claude places subagent sidecars under <sessionId>/subagents/agent-*.jsonl; scanning only
@@ -1235,6 +1398,11 @@ func ListClaudeSessions(claudeDirOverride, cwdFilter string, limit int) ([]sdk.I
 				collectProjectDir(projectPath)
 			}
 		}
+	} else {
+		scanErr = err
+	}
+	if scanErr != nil {
+		return nil, scanErr
 	}
 	sort.Slice(files, func(i, j int) bool {
 		return files[i].mtime.After(files[j].mtime)
@@ -1313,6 +1481,16 @@ func LoadClaudeTimelineFromJSONL(filePath string) ([]sdk.TimelineEntry, error) {
 func LoadClaudeTranscript(filePath string) ([]sdk.TimelineEntry, string, string, error) {
 	entries, cwd, title := parseClaudeJSONLMeta(filePath, time.Now())
 	return entries, cwd, title, nil
+}
+
+// ReadClaudeImport reads the native identity and replay from the same transcript.
+// A caller-supplied filename is not a native session ID.
+func ReadClaudeImport(filePath string) (sdk.ImportableSession, []sdk.TimelineEntry, error) {
+	meta := parseClaudeSessionMeta(filePath, time.Now())
+	if strings.TrimSpace(meta.handle) == "" {
+		return sdk.ImportableSession{}, nil, fmt.Errorf("Claude transcript has no native session ID: %s", filePath)
+	}
+	return sdk.ImportableSession{Provider: "claude", ProviderLabel: "Claude", ProviderHandleID: meta.handle, Cwd: meta.cwd, Title: meta.displayTitle()}, meta.entries, nil
 }
 
 // claudeSessionMeta is everything the import sheet shows for one transcript.
@@ -1438,6 +1616,7 @@ func parseClaudeSessionMeta(filePath string, fallbackTime time.Time) claudeSessi
 				}
 				txt = strings.Join(parts, "\n")
 			}
+			txt = sdk.StripChatHistory(txt)
 			if txt != "" {
 				if meta.firstPrompt == "" {
 					meta.firstPrompt = txt
@@ -1778,9 +1957,13 @@ func (s *ClaudeSession) prepareClaudeConversationRewind(ctx context.Context, mes
 	} else {
 		launch.SessionHandle = ""
 	}
+	args, err := buildClaudeLaunchArgs(launch)
+	if err != nil {
+		return nil, err
+	}
 	proc, err := jsonl.Start(jsonl.LaunchConfig{
 		Command: command,
-		Args:    claudeLaunchArgs(launch),
+		Args:    args,
 		Cwd:     launch.Cwd,
 		Env: append(append([]string{}, launch.Env...),
 			"CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=true",
@@ -1803,6 +1986,8 @@ func (s *ClaudeSession) commitClaudeConversationRewind(prepared *claudePreparedC
 	sessionFile := s.sessionFile
 	s.interruptedTurn = 0
 	s.proc = prepared.proc
+	s.lastAccountUsage = nil
+	s.accountUsageInvalid = false
 	s.sessionID = prepared.sessionID
 	s.sessionFile = prepared.sessionFile
 	if !prepared.hasConversation {
@@ -1874,6 +2059,8 @@ func (s *ClaudeSession) TreeEntryForMessage(messageID string) (string, bool) {
 // effort levels: passing them as --effort makes the CLI reject the launch.
 func claudeEffortArg(thinking string) string {
 	switch strings.TrimSpace(thinking) {
+	case "ultracode":
+		return "xhigh"
 	case "low", "medium", "high", "xhigh", "max":
 		return strings.TrimSpace(thinking)
 	}

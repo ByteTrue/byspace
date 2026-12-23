@@ -278,7 +278,7 @@ test("agent handles send permission responses for their agent", async () => {
   expect(parseSentFrame(ws.sent.at(-1))).toEqual({
     type: "session",
     message: {
-      type: "agent_permission_response",
+      type: "agent.permission.respond.request",
       agentId: "agent_sdk",
       requestId: "permission-request",
       response: {
@@ -290,6 +290,66 @@ test("agent handles send permission responses for their agent", async () => {
     },
   });
 
+  await connection.close();
+});
+
+async function openPermissionConnection() {
+  vi.stubGlobal("WebSocket", FakeWebSocket);
+  const connection = new DaemonConnection({
+    url: "ws://daemon.test",
+    connectionId: "permission-test",
+    reconnect: { enabled: false },
+  });
+  const connected = connection.connect();
+  const ws = FakeWebSocket.instances[0];
+  ws.open();
+  ws.message(
+    sessionMessage({
+      type: "status",
+      payload: {
+        status: "server_info",
+        serverId: "srv_permissions",
+        hostname: null,
+        version: null,
+      },
+    }),
+  );
+  await connected;
+  return { connection, ws };
+}
+
+test("permission admission acknowledges the command without requiring terminal resolution", async () => {
+  const { connection, ws } = await openPermissionConnection();
+  const response = connection.respondToPermissionAndWait("agent_sdk", "approval", {
+    behavior: "allow",
+  });
+  ws.message(
+    sessionMessage({
+      type: "agent.permission.respond.response",
+      payload: { agentId: "agent_sdk", requestId: "approval" },
+    }),
+  );
+  await expect(response).resolves.toBeUndefined();
+  await connection.close();
+});
+
+test("a rejected permission response stays a failure", async () => {
+  const { connection, ws } = await openPermissionConnection();
+  const response = connection.respondToPermissionAndWait("agent_sdk", "question", {
+    behavior: "allow",
+  });
+  const rejection = expect(response).rejects.toThrow("Native answer rejected");
+  ws.message(
+    sessionMessage({
+      type: "rpc_error",
+      payload: {
+        requestId: "question",
+        requestType: "agent.permission.respond.request",
+        error: "Native answer rejected",
+      },
+    }),
+  );
+  await rejection;
   await connection.close();
 });
 
@@ -973,6 +1033,50 @@ test("agent handles expose the observed snapshot through readonly properties", a
   await connection.close();
 });
 
+test("agent updates apply featureless and explicit-empty snapshots", async () => {
+  const { connection, ws } = await openConnection();
+  const agent = connection.agents.ref("agent_pi_features");
+  const updates: BySpaceAgent[] = [];
+  const unsubscribe = agent.subscribe((update) => {
+    if (update.kind === "upsert") updates.push(update.agent);
+  });
+
+  const featureless = createAgent({
+    id: "agent_pi_features",
+    provider: "pi",
+    title: "Featureless Pi",
+  });
+  expect(featureless).not.toHaveProperty("features");
+  ws.message(
+    sessionMessage({
+      type: "agent_update",
+      payload: { kind: "upsert", agent: featureless, project: null },
+    }),
+  );
+  expect(agent.current()).toEqual(featureless);
+  expect(agent.features).toBeNull();
+  expect(updates.at(-1)).toEqual(featureless);
+
+  const explicitEmpty = createAgent({
+    id: "agent_pi_features",
+    provider: "pi",
+    title: "Explicit Empty Pi",
+    features: [],
+  });
+  ws.message(
+    sessionMessage({
+      type: "agent_update",
+      payload: { kind: "upsert", agent: explicitEmpty, project: null },
+    }),
+  );
+  expect(agent.current()).toEqual(explicitEmpty);
+  expect(agent.features).toEqual([]);
+  expect(updates.at(-1)).toEqual(explicitEmpty);
+
+  unsubscribe();
+  await connection.close();
+});
+
 test("provider actions delegate to existing provider RPCs and local snapshot updates", async () => {
   const { connection, ws } = await openConnection();
 
@@ -1067,6 +1171,31 @@ test("provider actions delegate to existing provider RPCs and local snapshot upd
   await expect(featuresPromise).resolves.toMatchObject({
     provider: "codex",
     features: [{ type: "toggle", id: "webSearch", label: "Web Search", value: true }],
+  });
+
+  const rejectedFeaturesPromise = connection.providers.listFeatures(
+    { provider: "pi/default", cwd: "/repo/sdk" },
+    { requestId: "provider-features-error" },
+  );
+  const rejectedFeaturesRequest = parseSentSessionMessage(ws.sent.at(-1));
+  expect(rejectedFeaturesRequest).toMatchObject({
+    type: "list_provider_features_request",
+    requestId: "provider-features-error",
+  });
+  ws.message(
+    sessionMessage({
+      type: "list_provider_features_response",
+      payload: {
+        requestId: rejectedFeaturesRequest.requestId,
+        provider: "pi",
+        error: 'provider "pi" option "command" is owned by the host',
+        fetchedAt: "2026-05-16T00:00:00.000Z",
+      },
+    }),
+  );
+  await expect(rejectedFeaturesPromise).resolves.toMatchObject({
+    provider: "pi",
+    error: 'provider "pi" option "command" is owned by the host',
   });
 
   const availablePromise = connection.providers.listAvailable({
@@ -1297,6 +1426,62 @@ test("waitForReady scopes provider discovery to the requested cwd", async () => 
   );
 
   await expect(waitPromise).resolves.toMatchObject({ cwd: "/repo/./sdk" });
+  await connection.close();
+});
+
+test("settings config round-trip retains provider environment removals", async () => {
+  vi.stubGlobal("WebSocket", FakeWebSocket);
+  const connection = new DaemonConnection({
+    url: "ws://daemon.test",
+    connectionId: "scoped-settings",
+    reconnect: { enabled: false },
+  });
+  const connected = connection.connect();
+  const ws = FakeWebSocket.instances[0];
+  ws.open();
+  ws.message(
+    sessionMessage({
+      type: "status",
+      payload: {
+        status: "server_info",
+        serverId: "scoped-settings",
+        hostname: null,
+        version: null,
+      },
+    }),
+  );
+  await connected;
+  const providers = {
+    codex: { unsetEnv: ["SCOPED_INHERITED"], env: { SCOPED_REPLACEMENT: "configured" } },
+  };
+  const saved = connection.patchDaemonConfig({ providers }, "scoped-environment");
+  expect(parseSentSessionMessage(ws.sent.at(-1))).toMatchObject({
+    type: "set_daemon_config_request",
+    requestId: "scoped-environment",
+    config: { providers },
+  });
+  ws.message(
+    sessionMessage({
+      type: "set_daemon_config_response",
+      payload: {
+        requestId: "scoped-environment",
+        config: {
+          providers,
+          autoArchiveAfterMerge: false,
+          idleRuntimeCleanup: true,
+          update: {
+            autoCheck: true,
+            autoDownload: true,
+            idleAutoRestart: true,
+            checkIntervalMinutes: 360,
+          },
+          keepAwake: "system",
+          startAtLogin: true,
+        },
+      },
+    }),
+  );
+  await expect(saved).resolves.toMatchObject({ config: { providers } });
   await connection.close();
 });
 

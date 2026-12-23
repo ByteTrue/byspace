@@ -81,7 +81,7 @@ func TestArchiveWaitsForCheckoutCatalogProcesses(t *testing.T) {
 	if err := os.WriteFile(command, []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: command})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: command}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestOpenCodeDiscoveryAvoidsPinningPlainManagedWorktrees(t *testing.T) {
 // trip away.
 func TestProviderCatalogServesRepeatRequestsFromCache(t *testing.T) {
 	tmp := t.TempDir()
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestProviderCatalogColdReadSkipsProbes(t *testing.T) {
 	if err := os.WriteFile(slowPi, []byte(fmt.Sprintf("#!/bin/sh\n: > '%s'\nwhile [ ! -f '%s' ]; do sleep 0.02; done\n", probeStarted, releaseProbe)), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: slowPi})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: slowPi}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +239,7 @@ func TestProviderCatalogColdReadSkipsProbes(t *testing.T) {
 // reach a client that asks for the snapshot again.
 func TestStoreProviderCatalogReplacesCachedValue(t *testing.T) {
 	tmp := t.TempDir()
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +291,7 @@ func TestProviderCatalogPayloadNotModifiedKeepsHash(t *testing.T) {
 // its cached snapshot by cwd for exactly this reason.
 func TestProviderCatalogScopesByCwd(t *testing.T) {
 	tmp := t.TempDir()
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +327,7 @@ func TestProviderCatalogBuildsGenericACPRuntimeMetadata(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		executable = "cmd.exe"
 	}
-	srv, err := New(Options{HomeDir: filepath.Join(t.TempDir(), "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(t.TempDir(), "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,7 @@ func TestProviderCatalogBuildsGenericACPRuntimeMetadata(t *testing.T) {
 
 func TestProviderCatalogDropsBuildsOvertakenByNewerOnes(t *testing.T) {
 	tmp := t.TempDir()
-	srv, err := New(Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -393,5 +393,52 @@ func TestProviderCatalogDropsBuildsOvertakenByNewerOnes(t *testing.T) {
 	}
 	if !srv.commitProviderCatalog("", srv.beginProviderCatalogBuild(), &providerCatalog{hash: "psh_after_edit"}) {
 		t.Fatal("a build started after the edit was rejected")
+	}
+}
+
+func TestFullProviderRefreshKeepsLastSuccessfulModelsOnError(t *testing.T) {
+	prior := &providerCatalog{entries: []map[string]any{{
+		"provider": "codex", "status": "ready",
+		"models":    []sdk.CatalogModel{{ID: "old/model", Provider: "codex"}},
+		"modes":     []providers.ModeDefinition{{ID: "old-mode", Label: "Old"}},
+		"fetchedAt": "2025-01-01T00:00:00Z",
+	}}}
+	refreshed := &providerCatalog{generatedAt: "2025-02-01T00:00:00Z", entries: []map[string]any{{
+		"provider": "codex", "status": "error", "error": "login required",
+		"models": []sdk.CatalogModel{{ID: "static/model", Provider: "codex"}},
+	}}}
+
+	merged := preserveFailedProviderCatalogEntries(prior, refreshed)
+	entry := merged.entries[0]
+	models := entry["models"].([]sdk.CatalogModel)
+	modes := entry["modes"].([]providers.ModeDefinition)
+	if entry["error"] != "login required" || len(models) != 1 || models[0].ID != "old/model" || len(modes) != 1 || modes[0].ID != "old-mode" {
+		t.Fatalf("full failed refresh did not preserve usable catalog data: %#v", entry)
+	}
+}
+
+func TestTargetedProviderRefreshKeepsLastSuccessfulModelsAndTimestampOnError(t *testing.T) {
+	prior := &providerCatalog{entries: []map[string]any{
+		{"provider": "codex", "status": "ready", "models": []sdk.CatalogModel{{ID: "old/model", Label: "Old", Provider: "codex"}}, "fetchedAt": "2025-01-01T00:00:00Z"},
+		{"provider": "pi", "status": "ready", "models": []sdk.CatalogModel{{ID: "pi/model", Label: "Pi", Provider: "pi"}}, "fetchedAt": "2025-01-01T00:00:00Z"},
+	}}
+	refreshed := &providerCatalog{generatedAt: "2025-02-01T00:00:00Z", entries: []map[string]any{
+		{"provider": "codex", "status": "error", "error": "login required", "models": []sdk.CatalogModel{{ID: "static/model", Provider: "codex"}}, "fetchedAt": "2025-02-01T00:00:00Z"},
+		{"provider": "pi", "status": "ready", "models": []sdk.CatalogModel{{ID: "wrong/model", Provider: "pi"}}},
+	}}
+	merged := mergeProviderCatalogEntries(prior, refreshed, []string{"codex"})
+	for _, entry := range merged.entries {
+		switch entry["provider"] {
+		case "codex":
+			models := entry["models"].([]sdk.CatalogModel)
+			if entry["error"] != "login required" || len(models) != 1 || models[0].ID != "old/model" || entry["fetchedAt"] != "2025-01-01T00:00:00Z" {
+				t.Fatalf("failed refresh did not preserve usable success: %#v", entry)
+			}
+		case "pi":
+			models := entry["models"].([]sdk.CatalogModel)
+			if len(models) != 1 || models[0].ID != "pi/model" {
+				t.Fatalf("unrequested Provider changed: %#v", entry)
+			}
+		}
 	}
 }

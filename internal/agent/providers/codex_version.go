@@ -2,10 +2,11 @@ package providers
 
 import (
 	"context"
-	"github.com/ByteTrue/byspace/internal/proc"
 	"regexp"
 	"strconv"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/proc"
 )
 
 var codexVersionPattern = regexp.MustCompile(`([0-9]+)[.]([0-9]+)[.]([0-9]+)`)
@@ -26,6 +27,11 @@ func codexVersionAtLeast(versionOutput string, major, minor, patch int) bool {
 		}
 	}
 	return true
+}
+
+func codexUnadvertisedFlexSupported(response map[string]any) bool {
+	userAgent, _ := response["userAgent"].(string)
+	return codexVersionAtLeast(userAgent, 0, 156, 0)
 }
 
 func codexBinarySupportsGoals(binary string, commandArgs ...string) bool {

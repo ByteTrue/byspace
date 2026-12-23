@@ -3876,6 +3876,648 @@ describe("processTimelineResponse", () => {
   });
 });
 
+describe("canonical forward catch-up ahead of live rows", () => {
+  const epoch = "ep_1797962836007";
+  const userId = "msg_1797962846317_5i5776ayd";
+  const userText = "Check reloaded explicit Normal";
+  const assistantMessageId = "message-4";
+  const assistantText =
+    "Native codex: model=native-a; effort=low; speed=default; plan=default; turn=4";
+
+  function baseTail(): StreamItem[] {
+    return [
+      createUserMessage({
+        id: "user-before",
+        messageId: "user-before",
+        optimisticMessageId: "user-before",
+        text: "previous prompt",
+        timestamp: new Date(5000),
+        timelineCursor: { epoch, seq: 5 },
+      }),
+      {
+        kind: "assistant_message",
+        id: "assistant_before_0",
+        messageId: "message-3",
+        text: "previous answer",
+        timestamp: new Date(6000),
+        timelineCursor: { epoch, seq: 6 },
+      },
+    ];
+  }
+
+  function liveUserItem(): StreamItem {
+    return createUserMessage({
+      id: userId,
+      messageId: userId,
+      optimisticMessageId: userId,
+      text: userText,
+      timestamp: new Date(7000),
+      timelineCursor: { epoch, seq: 7 },
+    });
+  }
+
+  function liveAssistantItem(messageId: string | undefined, text: string): StreamItem {
+    return {
+      kind: "assistant_message",
+      id: "assistant_1797962846415_62c5zy_0",
+      ...(messageId !== undefined ? { messageId } : {}),
+      text,
+      timestamp: new Date(8000),
+      timelineCursor: { epoch, seq: 8 },
+    };
+  }
+
+  type LivePlacement = "head" | "trace-split" | "flushed-tail";
+
+  function liveState(input: {
+    placement: LivePlacement;
+    assistantMessageId: string | undefined;
+    liveText: string;
+  }): { tail: StreamItem[]; head: StreamItem[] } {
+    if (input.placement === "head") {
+      const result = processAgentStreamEvents({
+        events: [
+          {
+            event: {
+              type: "timeline",
+              provider: "codex",
+              item: {
+                type: "user_message",
+                text: userText,
+                messageId: userId,
+                optimisticMessageId: userId,
+              },
+            } as AgentStreamEventPayload,
+            seq: 7,
+            epoch,
+            timestamp: new Date(7000),
+          },
+          {
+            event: {
+              type: "timeline",
+              provider: "codex",
+              item: {
+                type: "assistant_message",
+                text: input.liveText,
+                ...(input.assistantMessageId !== undefined
+                  ? { messageId: input.assistantMessageId }
+                  : {}),
+              },
+            } as AgentStreamEventPayload,
+            seq: 8,
+            epoch,
+            timestamp: new Date(8000),
+          },
+        ],
+        currentTail: baseTail(),
+        currentHead: [],
+        currentCursor: { epoch, startSeq: 1, endSeq: 6 },
+        hasAuthoritativeBaseline: false,
+      });
+      return { tail: result.tail, head: result.head };
+    }
+    const assistant = liveAssistantItem(input.assistantMessageId, input.liveText);
+    if (input.placement === "trace-split") {
+      return { tail: [...baseTail(), liveUserItem()], head: [assistant] };
+    }
+    return { tail: [...baseTail(), liveUserItem(), assistant], head: [] };
+  }
+
+  function rowLabel(item: StreamItem): string {
+    if (item.kind === "user_message") return `user:${item.text}`;
+    if (item.kind === "assistant_message") return `assistant:${item.text}`;
+    if (item.kind === "thought") return `thought:${item.text}`;
+    return item.kind;
+  }
+
+  function canonicalUserEntry() {
+    return {
+      ...makeTimelineEntry(7, userText, "user_message"),
+      provider: "codex",
+      item: {
+        type: "user_message" as const,
+        text: userText,
+        messageId: userId,
+        optimisticMessageId: userId,
+      },
+    };
+  }
+
+  function canonicalAssistantEntry(text = assistantText) {
+    return {
+      ...makeTimelineEntry(8, text, "assistant_message"),
+      provider: "codex",
+      item: {
+        type: "assistant_message" as const,
+        text,
+        messageId: assistantMessageId,
+      },
+    };
+  }
+
+  it.each([
+    {
+      placement: "head" as const,
+      assistantId: undefined,
+      liveText: assistantText,
+      label: "head idless",
+    },
+    {
+      placement: "head" as const,
+      assistantId: assistantMessageId,
+      liveText: assistantText,
+      label: "head identified",
+    },
+    {
+      placement: "trace-split" as const,
+      assistantId: undefined,
+      liveText: assistantText,
+      label: "trace split idless",
+    },
+    {
+      placement: "trace-split" as const,
+      assistantId: assistantMessageId,
+      liveText: assistantText,
+      label: "trace split identified",
+    },
+    {
+      placement: "flushed-tail" as const,
+      assistantId: undefined,
+      liveText: assistantText,
+      label: "flushed tail idless",
+    },
+    {
+      placement: "head" as const,
+      assistantId: undefined,
+      liveText: assistantText.slice(0, 24),
+      label: "head partial canonical prefix",
+    },
+    {
+      placement: "trace-split" as const,
+      assistantId: assistantMessageId,
+      liveText: assistantText.slice(0, 24),
+      label: "trace split identified partial canonical prefix",
+    },
+  ])(
+    "reconciles canonical user and assistant rows with $label placement without duplicating",
+    ({ placement, assistantId, liveText }) => {
+      const live = liveState({ placement, assistantMessageId: assistantId, liveText });
+      const liveAssistant = [...live.tail, ...live.head].findLast(
+        (item): item is Extract<StreamItem, { kind: "assistant_message" }> =>
+          item.kind === "assistant_message",
+      );
+      expect(liveAssistant?.text).toBe(liveText);
+      const result = processTimelineResponse({
+        ...baseTimelineInput,
+        currentTail: live.tail,
+        currentHead: live.head,
+        currentCursor: { epoch, startSeq: 1, endSeq: 6 },
+        payload: {
+          ...baseTimelineInput.payload,
+          direction: "after",
+          epoch,
+          window: { minSeq: 1, maxSeq: 8, nextSeq: 9 },
+          startCursor: { seq: 7 },
+          endCursor: { seq: 8 },
+          entries: [canonicalUserEntry(), canonicalAssistantEntry()],
+        },
+      });
+
+      expect(result.head).toEqual([]);
+      expect(result.tail.map(rowLabel)).toEqual([
+        "user:previous prompt",
+        "assistant:previous answer",
+        `user:${userText}`,
+        `assistant:${assistantText}`,
+      ]);
+
+      const users = result.tail.filter(
+        (item): item is Extract<StreamItem, { kind: "user_message" }> =>
+          item.kind === "user_message",
+      );
+      expect(users.map((item) => item.timelineCursor)).toEqual([
+        { epoch, seq: 5 },
+        { epoch, seq: 7 },
+      ]);
+      expect(users.at(-1)).toMatchObject({
+        messageId: userId,
+        optimisticMessageId: userId,
+        text: userText,
+      });
+
+      const assistants = result.tail.filter(
+        (item): item is Extract<StreamItem, { kind: "assistant_message" }> =>
+          item.kind === "assistant_message",
+      );
+      expect(assistants.map((item) => item.text)).toEqual(["previous answer", assistantText]);
+      expect(assistants.at(-1)).toMatchObject({
+        id: liveAssistant?.id,
+        messageId: assistantMessageId,
+        text: assistantText,
+        timelineCursor: { epoch, seq: 8 },
+      });
+      expect(result.cursor).toEqual({ epoch, startSeq: 1, endSeq: 8 });
+      expect(result.cursorChanged).toBe(true);
+    },
+  );
+
+  it("keeps live rows ordered while catch-up advances across two after pages", () => {
+    const live = liveState({
+      placement: "head",
+      assistantMessageId: undefined,
+      liveText: assistantText.slice(0, 24),
+    });
+    const liveAssistant = [...live.tail, ...live.head].findLast(
+      (item): item is Extract<StreamItem, { kind: "assistant_message" }> =>
+        item.kind === "assistant_message",
+    );
+    expect(liveAssistant?.text).toBe(assistantText.slice(0, 24));
+    const first = processTimelineResponse({
+      ...baseTimelineInput,
+      currentTail: live.tail,
+      currentHead: live.head,
+      currentCursor: { epoch, startSeq: 1, endSeq: 6 },
+      payload: {
+        ...baseTimelineInput.payload,
+        direction: "after",
+        epoch,
+        window: { minSeq: 1, maxSeq: 7, nextSeq: 8 },
+        startCursor: { seq: 7 },
+        endCursor: { seq: 7 },
+        entries: [canonicalUserEntry()],
+        hasNewer: true,
+      },
+    });
+
+    expect(first.head).toEqual([]);
+    expect(first.tail.map(rowLabel)).toEqual([
+      "user:previous prompt",
+      "assistant:previous answer",
+      `user:${userText}`,
+      `assistant:${assistantText.slice(0, 24)}`,
+    ]);
+    expect(first.cursor).toEqual({ epoch, startSeq: 1, endSeq: 7 });
+
+    const second = processTimelineResponse({
+      ...baseTimelineInput,
+      currentTail: first.tail,
+      currentHead: first.head,
+      currentCursor: first.cursor ?? undefined,
+      payload: {
+        ...baseTimelineInput.payload,
+        direction: "after",
+        epoch,
+        window: { minSeq: 1, maxSeq: 8, nextSeq: 9 },
+        startCursor: { seq: 8 },
+        endCursor: { seq: 8 },
+        entries: [canonicalAssistantEntry()],
+      },
+    });
+
+    expect(second.head).toEqual([]);
+    expect(second.tail.map(rowLabel)).toEqual([
+      "user:previous prompt",
+      "assistant:previous answer",
+      `user:${userText}`,
+      `assistant:${assistantText}`,
+    ]);
+    const assistants = second.tail.filter(
+      (item): item is Extract<StreamItem, { kind: "assistant_message" }> =>
+        item.kind === "assistant_message",
+    );
+    expect(assistants).toHaveLength(2);
+    expect(assistants.at(-1)).toMatchObject({
+      id: liveAssistant?.id,
+      messageId: assistantMessageId,
+      text: assistantText,
+      timelineCursor: { epoch, seq: 8 },
+    });
+    expect(second.cursor).toEqual({ epoch, startSeq: 1, endSeq: 8 });
+  });
+
+  it.each([
+    { lane: "head" as const, identified: false },
+    { lane: "head" as const, identified: true },
+    { lane: "tail" as const, identified: false },
+    { lane: "tail" as const, identified: true },
+  ])(
+    "collapses duplicate live rows within projected ranges during catch-up in $lane ($identified)",
+    ({ lane, identified }) => {
+      const liveAssistantRows: StreamItem[] = [];
+      for (const [index, seq] of [8, 9, 10].entries()) {
+        liveAssistantRows.push({
+          kind: "assistant_message",
+          id: `assistant_live_${seq}`,
+          ...(identified ? { messageId: assistantMessageId } : {}),
+          text: ["Hel", "Hello", "Hello world"][index]!,
+          timestamp: new Date(8000 + seq),
+          timelineCursor: { epoch, seq },
+        });
+      }
+      const liveThoughtRows: StreamItem[] = [];
+      for (const [index, seq] of [11, 12].entries()) {
+        liveThoughtRows.push({
+          kind: "thought",
+          id: `thought_live_${seq}`,
+          text: ["Th", "Thinking"][index]!,
+          timestamp: new Date(8000 + seq),
+          status: "loading",
+          timelineCursor: { epoch, seq },
+        });
+      }
+      const liveItems = [liveUserItem(), ...liveAssistantRows, ...liveThoughtRows];
+      const result = processTimelineResponse({
+        ...baseTimelineInput,
+        currentTail: lane === "tail" ? [...baseTail(), ...liveItems] : baseTail(),
+        currentHead: lane === "head" ? liveItems : [],
+        currentCursor: { epoch, startSeq: 5, endSeq: 6 },
+        payload: {
+          ...baseTimelineInput.payload,
+          direction: "after",
+          epoch,
+          window: { minSeq: 1, maxSeq: 12, nextSeq: 13 },
+          startCursor: { seq: 7 },
+          endCursor: { seq: 12 },
+          entries: [
+            canonicalUserEntry(),
+            {
+              ...makeTimelineEntry(8, "Hello world", "assistant_message", 10),
+              provider: "codex",
+              sourceSeqRanges: [{ startSeq: 8, endSeq: 10 }],
+              item: {
+                type: "assistant_message" as const,
+                text: "Hello world",
+                messageId: assistantMessageId,
+              },
+            },
+            {
+              ...makeTimelineEntry(11, "Thinking", "reasoning", 12),
+              provider: "codex",
+              sourceSeqRanges: [{ startSeq: 11, endSeq: 12 }],
+              item: {
+                type: "reasoning" as const,
+                text: "Thinking",
+                durationMs: 333,
+              },
+            },
+          ],
+        },
+      });
+
+      expect(result.head).toEqual([]);
+      expect(result.tail.map(rowLabel)).toEqual([
+        "user:previous prompt",
+        "assistant:previous answer",
+        `user:${userText}`,
+        "assistant:Hello world",
+        "thought:Thinking",
+      ]);
+      const liveAssistants = result.tail.filter(
+        (item): item is Extract<StreamItem, { kind: "assistant_message" }> =>
+          item.kind === "assistant_message",
+      );
+      expect(liveAssistants).toHaveLength(2);
+      expect(liveAssistants.at(-1)).toMatchObject({
+        id: "assistant_live_10",
+        messageId: assistantMessageId,
+        text: "Hello world",
+        timelineCursor: { epoch, seq: 10 },
+      });
+      const thoughts = result.tail.filter(
+        (item): item is Extract<StreamItem, { kind: "thought" }> => item.kind === "thought",
+      );
+      expect(thoughts).toHaveLength(1);
+      expect(thoughts[0]).toMatchObject({
+        id: "thought_live_12",
+        text: "Thinking",
+        durationMs: 333,
+        timelineCursor: { epoch, seq: 12 },
+      });
+      const users = result.tail.filter(
+        (item): item is Extract<StreamItem, { kind: "user_message" }> =>
+          item.kind === "user_message",
+      );
+      expect(users).toHaveLength(2);
+      expect(users.at(-1)).toMatchObject({
+        id: userId,
+        messageId: userId,
+        text: userText,
+        timelineCursor: { epoch, seq: 7 },
+      });
+      expect(result.cursor).toEqual({ epoch, startSeq: 5, endSeq: 12 });
+
+      const older = processTimelineResponse({
+        ...baseTimelineInput,
+        currentTail: result.tail,
+        currentHead: result.head,
+        currentCursor: result.cursor ?? undefined,
+        payload: {
+          ...baseTimelineInput.payload,
+          direction: "before",
+          epoch,
+          window: { minSeq: 1, maxSeq: 12, nextSeq: 13 },
+          startCursor: { seq: 1 },
+          endCursor: { seq: 4 },
+          hasOlder: true,
+          entries: [makeTimelineEntry(4, "older prompt", "user_message")],
+        },
+      });
+
+      expect(older.head).toEqual([]);
+      expect(older.tail.map(rowLabel)).toEqual([
+        "user:older prompt",
+        "user:previous prompt",
+        "assistant:previous answer",
+        `user:${userText}`,
+        "assistant:Hello world",
+        "thought:Thinking",
+      ]);
+      expect(older.cursor).toEqual({ epoch, startSeq: 1, endSeq: 12 });
+    },
+  );
+
+  it.each(["assistant_message", "reasoning"] as const)(
+    "preserves earlier prefix history when collapsing projected %s rows",
+    (kind) => {
+      const priorItem: StreamItem =
+        kind === "assistant_message"
+          ? {
+              kind: "assistant_message",
+              id: "assistant_prior_6",
+              text: "Let me",
+              timestamp: new Date(6000),
+              timelineCursor: { epoch, seq: 6 },
+            }
+          : {
+              kind: "thought",
+              id: "thought_prior_6",
+              text: "Let me",
+              timestamp: new Date(6000),
+              status: "ready",
+              timelineCursor: { epoch, seq: 6 },
+            };
+      const liveItem: StreamItem =
+        kind === "assistant_message"
+          ? {
+              kind: "assistant_message",
+              id: "assistant_live_8",
+              text: "Let me",
+              timestamp: new Date(8000),
+              timelineCursor: { epoch, seq: 8 },
+            }
+          : {
+              kind: "thought",
+              id: "thought_live_8",
+              text: "Let me",
+              timestamp: new Date(8000),
+              status: "loading",
+              timelineCursor: { epoch, seq: 8 },
+            };
+      const projectedEntry =
+        kind === "assistant_message"
+          ? {
+              ...makeTimelineEntry(8, "Let me check the file.", "assistant_message", 10),
+              provider: "codex",
+              sourceSeqRanges: [{ startSeq: 8, endSeq: 10 }],
+              item: {
+                type: "assistant_message" as const,
+                text: "Let me check the file.",
+              },
+            }
+          : {
+              ...makeTimelineEntry(8, "Let me check the file.", "reasoning", 10),
+              provider: "codex",
+              sourceSeqRanges: [{ startSeq: 8, endSeq: 10 }],
+              item: {
+                type: "reasoning" as const,
+                text: "Let me check the file.",
+                durationMs: 250,
+              },
+            };
+      const result = processTimelineResponse({
+        ...baseTimelineInput,
+        currentTail: [baseTail()[0]!, priorItem, liveItem],
+        currentHead: [],
+        currentCursor: { epoch, startSeq: 5, endSeq: 8 },
+        payload: {
+          ...baseTimelineInput.payload,
+          direction: "after",
+          epoch,
+          window: { minSeq: 1, maxSeq: 10, nextSeq: 11 },
+          startCursor: { seq: 8 },
+          endCursor: { seq: 10 },
+          entries: [projectedEntry],
+        },
+      });
+
+      expect(result.head).toEqual([]);
+      expect(result.tail.map(rowLabel)).toEqual([
+        "user:previous prompt",
+        kind === "assistant_message" ? "assistant:Let me" : "thought:Let me",
+        kind === "assistant_message"
+          ? "assistant:Let me check the file."
+          : "thought:Let me check the file.",
+      ]);
+      expect(result.tail[1]).toMatchObject({
+        id: kind === "assistant_message" ? "assistant_prior_6" : "thought_prior_6",
+        text: "Let me",
+        timelineCursor: { epoch, seq: 6 },
+      });
+      expect(result.tail[2]).toMatchObject({
+        id: kind === "assistant_message" ? "assistant_live_8" : "thought_live_8",
+        text: "Let me check the file.",
+        timelineCursor: { epoch, seq: 10 },
+      });
+    },
+  );
+
+  it.each(["assistant_message", "reasoning"] as const)(
+    "preserves a non-assistant row sharing an id with the projected %s row",
+    (kind) => {
+      const sharedId = "shared_row_id";
+      const preservedUser = createUserMessage({
+        id: sharedId,
+        text: "keep this prompt",
+        timestamp: new Date(6000),
+        timelineCursor: { epoch, seq: 6 },
+      });
+      const liveItem: StreamItem =
+        kind === "assistant_message"
+          ? {
+              kind: "assistant_message",
+              id: sharedId,
+              text: "Let me",
+              timestamp: new Date(8000),
+              timelineCursor: { epoch, seq: 8 },
+            }
+          : {
+              kind: "thought",
+              id: sharedId,
+              text: "Let me",
+              timestamp: new Date(8000),
+              status: "loading",
+              timelineCursor: { epoch, seq: 8 },
+            };
+      const projectedEntry =
+        kind === "assistant_message"
+          ? {
+              ...makeTimelineEntry(8, "Let me check the file.", "assistant_message", 10),
+              provider: "codex",
+              sourceSeqRanges: [{ startSeq: 8, endSeq: 10 }],
+              item: {
+                type: "assistant_message" as const,
+                text: "Let me check the file.",
+              },
+            }
+          : {
+              ...makeTimelineEntry(8, "Let me check the file.", "reasoning", 10),
+              provider: "codex",
+              sourceSeqRanges: [{ startSeq: 8, endSeq: 10 }],
+              item: {
+                type: "reasoning" as const,
+                text: "Let me check the file.",
+                durationMs: 250,
+              },
+            };
+      const result = processTimelineResponse({
+        ...baseTimelineInput,
+        currentTail: [baseTail()[0]!, preservedUser, liveItem],
+        currentHead: [],
+        currentCursor: { epoch, startSeq: 5, endSeq: 8 },
+        payload: {
+          ...baseTimelineInput.payload,
+          direction: "after",
+          epoch,
+          window: { minSeq: 1, maxSeq: 10, nextSeq: 11 },
+          startCursor: { seq: 8 },
+          endCursor: { seq: 10 },
+          entries: [projectedEntry],
+        },
+      });
+
+      expect(result.head).toEqual([]);
+      expect(result.tail.map(rowLabel)).toEqual([
+        "user:previous prompt",
+        "user:keep this prompt",
+        kind === "assistant_message"
+          ? "assistant:Let me check the file."
+          : "thought:Let me check the file.",
+      ]);
+      expect(result.tail[1]).toMatchObject({
+        kind: "user_message",
+        id: sharedId,
+        text: "keep this prompt",
+        timelineCursor: { epoch, seq: 6 },
+      });
+      expect(result.tail[2]).toMatchObject({
+        id: sharedId,
+        text: "Let me check the file.",
+        timelineCursor: { epoch, seq: 10 },
+      });
+    },
+  );
+});
+
 // ---------------------------------------------------------------------------
 // processAgentStreamEvent
 // ---------------------------------------------------------------------------
@@ -4747,6 +5389,139 @@ describe("processAgentStreamEvents", () => {
     expect(finalAssistantItems[0]?.text).toBe(
       "Call-site API — exactly one primitive. Not gateValue, not filterEnum.",
     );
+  });
+
+  it("coalesces pre-bootstrap live reasoning chunks under one stable id through catch-up", () => {
+    const epoch = "epoch-anchor";
+    const live = processAgentStreamEvents({
+      events: [
+        {
+          event: makeTimelineEvent("List", "reasoning"),
+          seq: 10,
+          epoch,
+          timestamp: new Date(10000),
+        },
+        {
+          event: makeTimelineEvent(" plus", "reasoning"),
+          seq: 11,
+          epoch,
+          timestamp: new Date(11000),
+        },
+        {
+          event: makeTimelineEvent(" a thought.", "reasoning"),
+          seq: 12,
+          epoch,
+          timestamp: new Date(12000),
+        },
+      ],
+      currentTail: [],
+      currentHead: [],
+      currentCursor: undefined,
+      hasAuthoritativeBaseline: false,
+    });
+    const liveThoughts = live.head.filter(
+      (item): item is Extract<StreamItem, { kind: "thought" }> => item.kind === "thought",
+    );
+    expect(liveThoughts).toHaveLength(1);
+    expect(liveThoughts[0]).toMatchObject({
+      text: "List plus a thought.",
+      timelineCursor: { epoch, seq: 12 },
+    });
+    const thoughtId = liveThoughts[0]!.id;
+
+    const hydrated = processTimelineResponse({
+      ...baseTimelineInput,
+      currentTail: live.tail,
+      currentHead: live.head,
+      currentCursor: undefined,
+      isInitializing: true,
+      hasActiveInitDeferred: true,
+      initRequestDirection: "tail",
+      payload: {
+        ...baseTimelineInput.payload,
+        direction: "tail",
+        epoch,
+        window: { minSeq: 1, maxSeq: 7, nextSeq: 8 },
+        startCursor: { seq: 1 },
+        endCursor: { seq: 7 },
+        entries: [
+          makeTimelineEntry(1, "prompt", "user_message"),
+          makeTimelineEntry(2, "## Cycle 1", "assistant_message", 7),
+        ],
+      },
+    });
+    expect(hydrated.head).toEqual([
+      expect.objectContaining({ kind: "thought", id: thoughtId, text: "List plus a thought." }),
+    ]);
+
+    const caughtUp = processTimelineResponse({
+      ...baseTimelineInput,
+      currentTail: hydrated.tail,
+      currentHead: hydrated.head,
+      currentCursor: hydrated.cursor ?? undefined,
+      payload: {
+        ...baseTimelineInput.payload,
+        direction: "after",
+        epoch,
+        window: { minSeq: 1, maxSeq: 12, nextSeq: 13 },
+        startCursor: { seq: 8 },
+        endCursor: { seq: 12 },
+        entries: [
+          {
+            ...makeTimelineEntry(10, "List plus a thought.", "reasoning", 12),
+            provider: "codex",
+            sourceSeqRanges: [{ startSeq: 10, endSeq: 12 }],
+            item: {
+              type: "reasoning" as const,
+              text: "List plus a thought.",
+              durationMs: 250,
+            },
+          },
+        ],
+      },
+    });
+    const caughtUpThoughts = [...caughtUp.tail, ...caughtUp.head].filter(
+      (item): item is Extract<StreamItem, { kind: "thought" }> => item.kind === "thought",
+    );
+    expect(caughtUpThoughts).toHaveLength(1);
+    expect(caughtUpThoughts[0]).toMatchObject({
+      id: thoughtId,
+      text: "List plus a thought.",
+      durationMs: 250,
+      timelineCursor: { epoch, seq: 12 },
+    });
+  });
+
+  it("coalesces pre-bootstrap live assistant chunks under one stable id", () => {
+    const result = processAgentStreamEvents({
+      events: [
+        {
+          event: makeTimelineEvent("Hello"),
+          seq: 10,
+          epoch: "epoch-anchor",
+          timestamp: new Date(10000),
+        },
+        {
+          event: makeTimelineEvent(" world"),
+          seq: 11,
+          epoch: "epoch-anchor",
+          timestamp: new Date(11000),
+        },
+      ],
+      currentTail: [],
+      currentHead: [],
+      currentCursor: undefined,
+      hasAuthoritativeBaseline: false,
+    });
+    const assistants = result.head.filter(
+      (item): item is Extract<StreamItem, { kind: "assistant_message" }> =>
+        item.kind === "assistant_message",
+    );
+    expect(assistants).toHaveLength(1);
+    expect(assistants[0]).toMatchObject({
+      text: "Hello world",
+      timelineCursor: { epoch: "epoch-anchor", seq: 11 },
+    });
   });
 });
 

@@ -193,7 +193,7 @@ Test suites in this repo are heavy. Running them in bulk freezes the machine, es
 - Playwright specs that exercise only the daemon import `daemonTest` from the shared fixtures so they do not create a browser context or page.
 - Helpers that create projects or workspaces own those records until cleanup. Their clients remove the daemon project on close, and the automatic `projectOwnership` fixture fails any test that leaks a project record. It diffs `listProjects()`, not `fetchWorkspaces()` — a project whose last workspace was archived has no workspace entry, so diffing workspaces reports it as clean. Deleting only the temporary directory is not cleanup. Agent helpers pass the intended `workspaceId` through to agent creation; they never infer ownership from `cwd`.
 - **A sidebar project row's `data-testid` is keyed by the project _view key_, not the daemon project id.** For an equivalence view that is the project key, so passing the testid suffix to `removeProject` rejects and the leak hides behind `.catch(() => undefined)`. Use the `addProject`-then-read-`projectId` idiom in `empty-project-persists.spec.ts` to resolve the real id.
-- Tests whose subject is daemon-global state, such as an empty history or daemon restart, start a dedicated host explicitly. Filenames and directories describe product behavior, never execution order or isolation mechanics.
+- Tests whose subject is daemon-global state, such as an empty history or daemon restart, start a dedicated host explicitly. Catalog specs can instead set a distinct `e2eWorkerIsolation` key to request a fresh sanctioned worker. Dedicated-provider specs validate their controlled executable, fixture files, and nonblank argv before any provider config write; they do not repair an outdated preset to make it pass. Filenames and directories describe product behavior, never execution order or isolation mechanics.
 - The browser suite uses direct local daemon connections and does not start a relay.
 - The app Playwright harness boots on Windows as well as POSIX. Spawn Node entrypoints through `process.execPath`, not `npx` or `node_modules/.bin` shims: Node refuses to spawn `.cmd` or `.bat` without `shell: true`, and shell mode concatenates argv without escaping and sends kill signals to `cmd.exe` instead of the real child.
 - Teardown kills the process tree, because a Windows signal reaches only the direct child and leaves forked workers holding the listening port.
@@ -204,6 +204,26 @@ Test suites in this repo are heavy. Running them in bulk freezes the machine, es
 - To identify a lingering Windows directory holder, run `powershell -NoProfile -File scripts/windows-dir-lock-holders.ps1 <path>` (add `-WatchSeconds 12` to catch short-lived holders). It prints PID, executable and command line using read-only handle inspection. Check what the process is before cleanup; never terminate an unrelated external service or a recycled PID. Only stop a process you started or can otherwise prove you own.
 - Live GitHub specs create `byspacetmp-*` repositories in whatever account `gh` is logged into and delete them afterwards, so they need a token with the `delete_repo` scope, not just `gh auth login`. `canCreateGithubFixtures()` gates on the scope; without it the specs skip, because every run would leak a repository and enough leaks make `repo create` fail with "too many repositories, too quickly". CI has no `gh` auth and skips them. To skip them locally, point `GH_CONFIG_DIR` at an empty directory.
 - A temporary repository must not outlive its run. Create it first and put every later step, the clone included, inside the `try` whose `finally` deletes it; `createTempGithubRepo` deletes the repository itself when its own setup fails after `repo create`. Give a hook or test that seeds one a timeout longer than the seeding: on a timeout the cleanup runs while the fixture is still being created, gets nothing to delete, and the fixture finishes afterwards. Global setup and teardown sweep up what slips through. Every repository name carries the run's id, and teardown deletes the run's own leftovers and their local clones. Setup deletes every `byspacetmp-*` repository and clone older than 30 minutes, which covers runs killed before their teardown; younger ones may belong to a run in progress.
+
+### Native background jobs browser proof
+
+`web/playwright.native-jobs.config.ts` is an opt-in browser suite with its own in-process Go
+server and loopback OpenCode peer. It does not use the ordinary E2E global setup, a daemon binary,
+provider CLIs, or account state. Run it only when browser testing is authorized.
+
+Build the web assets and compile the controlled fixture first:
+
+```sh
+npm run build:daemon-web-ui
+GOMAXPROCS=2 GOFLAGS=-p=1 GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local go test -c -o .dev/native-jobs.test.exe ./internal/server
+```
+
+Set `BYSPACE_NATIVE_JOBS_TEST_BINARY` to that executable's absolute path and
+`BYSPACE_NATIVE_JOBS_BROWSER_INDEX` to the built `internal/webui/dist/index.html` absolute path.
+The runner validates both before spawning. From `web/`, run
+`npm exec -- playwright test --config=playwright.native-jobs.config.ts`.
+The fixture owns a temporary home and OS-assigned loopback ports and exits through a
+runner-owned stop file. Do not substitute an existing daemon or a provider executable.
 
 ### Isolated performance baseline
 

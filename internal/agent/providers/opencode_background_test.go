@@ -11,8 +11,10 @@ import (
 func TestOpenCodeBackgroundTasksUseNativeShellRoster(t *testing.T) {
 	var deleted string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("directory") != "/work" {
-			t.Errorf("directory = %q", r.URL.Query().Get("directory"))
+		if r.URL.RawQuery != "location%5Bdirectory%5D=%2Fwork" {
+			t.Errorf("%s raw query = %q, want nested v2 location", r.Method+" "+r.URL.Path, r.URL.RawQuery)
+			http.NotFound(w, r)
+			return
 		}
 		switch r.Method + " " + r.URL.Path {
 		case "GET /api/shell":

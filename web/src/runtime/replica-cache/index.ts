@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  AgentModeSchema,
   AgentStatusSchema,
   AgentTimelineItemPayloadSchema,
   WorkspaceGitHubRuntimePayloadSchema,
@@ -167,6 +168,14 @@ const AgentCapabilitiesSchema = z.strictObject({
   supportsRewindConversation: z.boolean(),
   supportsRewindFiles: z.boolean(),
   supportsRewindBoth: z.boolean(),
+  canCancel: z.boolean().optional(),
+  canSelectModel: z.boolean().optional(),
+  canSelectThinking: z.boolean().optional(),
+  supportsImages: z.boolean().optional(),
+  supportsAttachments: z.boolean().optional(),
+  supportsNativeArchive: z.boolean().optional(),
+  supportsHistoryImport: z.boolean().optional(),
+  supportsNativeSubagents: z.boolean().optional(),
 });
 
 const StoredProjectCheckoutSchema = z.union([
@@ -226,10 +235,17 @@ const StoredAgentSnapshotSchema = z.strictObject({
     .optional(),
   capabilities: AgentCapabilitiesSchema,
   currentModeId: z.string().nullable(),
-  availableModes: z.array(z.never()).max(0),
+  availableModes: z.array(AgentModeSchema),
   pendingPermissions: z.array(z.never()).max(0),
   persistence: z.null(),
   lastError: z.string().optional(),
+  handoffRecovery: z
+    .strictObject({
+      attemptId: z.string(),
+      provider: AgentProviderSchema,
+      sessionId: z.string(),
+    })
+    .optional(),
   title: z.string().nullable(),
   labels: z.record(z.string(), z.string()),
   requiresAttention: z.boolean().optional(),
@@ -613,12 +629,21 @@ function serializeAgent(agent: Agent): StoredAgent {
       supportsRewindConversation: agent.capabilities.supportsRewindConversation,
       supportsRewindFiles: agent.capabilities.supportsRewindFiles,
       supportsRewindBoth: agent.capabilities.supportsRewindBoth,
+      canCancel: agent.capabilities.canCancel,
+      canSelectModel: agent.capabilities.canSelectModel,
+      canSelectThinking: agent.capabilities.canSelectThinking,
+      supportsImages: agent.capabilities.supportsImages,
+      supportsAttachments: agent.capabilities.supportsAttachments,
+      supportsNativeArchive: agent.capabilities.supportsNativeArchive,
+      supportsHistoryImport: agent.capabilities.supportsHistoryImport,
+      supportsNativeSubagents: agent.capabilities.supportsNativeSubagents,
     },
     currentModeId: agent.currentModeId,
-    availableModes: [],
+    availableModes: agent.availableModes,
     pendingPermissions: [],
     persistence: null,
     ...(agent.lastError ? { lastError: agent.lastError } : {}),
+    ...(agent.handoffRecovery ? { handoffRecovery: agent.handoffRecovery } : {}),
     title: agent.title,
     labels: agent.labels,
     requiresAttention: agent.requiresAttention ?? false,

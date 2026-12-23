@@ -19,6 +19,8 @@ import { Settings2 } from "lucide-react";
 import { getAgentFeatureIcon, ThinkingIcon } from "@/agent-controls/icons";
 import { formatThinkingOptionLabel } from "@/agent-controls/labels";
 import { ComboboxTrigger } from "@/widgets/combobox-trigger";
+import { ProviderSwitchControls } from "@/composer/provider-switch/controls";
+import { useProviderSwitch, useStagedProviderSwitch } from "@/composer/provider-switch/store";
 import { CombinedModelSelector } from "@/provider-selection/combined-model-selector";
 import {
   buildProviderSelectorProviders,
@@ -57,6 +59,7 @@ import {
   getAgentControlHintKey,
   resolveAgentModelSelection,
   resolveThinkingTriggerLabel,
+  selectAgentControlsSlice,
 } from "@/composer/agent-controls/utils";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
@@ -374,36 +377,6 @@ function pickDesktopModel({
   if (nextProviderId === currentProvider) {
     onSelectModel?.(modelId);
   }
-}
-
-type AgentControlsSlice = {
-  provider: string;
-  cwd: string | null;
-  runtimeModelId: string | null;
-  model: string | null | undefined;
-  features: AgentFeature[] | undefined;
-  thinkingOptionId: string | null | undefined;
-  lastUsage: unknown;
-} | null;
-
-function selectAgentControlsSlice(
-  state: ReturnType<typeof useSessionStore.getState>,
-  serverId: string,
-  agentId: string,
-): AgentControlsSlice {
-  const currentAgent = state.sessions[serverId]?.agents?.get(agentId) ?? null;
-  if (!currentAgent) {
-    return null;
-  }
-  return {
-    provider: currentAgent.provider,
-    cwd: currentAgent.cwd,
-    runtimeModelId: currentAgent.runtimeInfo?.model ?? null,
-    model: currentAgent.model,
-    features: currentAgent.features,
-    thinkingOptionId: currentAgent.thinkingOptionId,
-    lastUsage: currentAgent.lastUsage,
-  };
 }
 
 function resolveSnapshotSelectedEntry(
@@ -1483,7 +1456,9 @@ export const AgentControls = memo(function AgentControls({
 }: AgentControlsProps) {
   const { updatePreferences } = useFormPreferences();
   const agent = useSessionStore(
-    useShallow((state) => selectAgentControlsSlice(state, serverId, agentId)),
+    useShallow((state) =>
+      selectAgentControlsSlice(state.sessions[serverId]?.agents?.get(agentId) ?? null),
+    ),
   );
   const isConnected = useHostRuntimeIsConnected(serverId);
   const sessionConnection = useSessionStore(
@@ -1521,20 +1496,27 @@ export const AgentControls = memo(function AgentControls({
     [agent?.provider, models],
   );
   const agentModelSelectorProviders = useMemo(() => {
-    if (snapshotSelectedEntry) {
-      return buildSelectableProviderSelectorProviders([snapshotSelectedEntry]);
+    if (snapshotEntries) {
+      return buildSelectableProviderSelectorProviders(snapshotEntries);
     }
     return buildProviderSelectorProviders({
       providerDefinitions: agentProviderDefinitions,
       modelsByProvider: agentProviderModels,
     });
-  }, [agentProviderDefinitions, agentProviderModels, snapshotSelectedEntry]);
+  }, [agentProviderDefinitions, agentProviderModels, snapshotEntries]);
 
+  const {
+    runtimeModelId,
+    model: configuredModelId,
+    runtimeThinkingOptionId,
+    thinkingOptionId: explicitThinkingOptionId,
+  } = agent ?? {};
   const modelSelection = resolveAgentModelSelection({
     models,
-    runtimeModelId: agent?.runtimeModelId,
-    configuredModelId: agent?.model,
-    explicitThinkingOptionId: agent?.thinkingOptionId,
+    runtimeModelId,
+    configuredModelId,
+    runtimeThinkingOptionId,
+    explicitThinkingOptionId,
   });
 
   const modelOptions = useMemo<AgentControlOption[]>(() => {
@@ -1551,16 +1533,20 @@ export const AgentControls = memo(function AgentControls({
     }));
   }, [modelSelection.thinkingOptions]);
 
+  const stagedSwitch = useStagedProviderSwitch(serverId, agentId);
+  const stageSwitch = useProviderSwitch((state) => state.stage);
   const agentProvider = agent?.provider;
+  const canSelectModel = agent?.canSelectModel === true;
+  const canSelectThinking = agent?.canSelectThinking === true;
   const activeModelId = modelSelection.activeModelId;
 
   const handleSelectModel = useCallback(
     async (modelId: string) => {
-      if (!connection || !agentProvider) {
+      if (!connection || !agentProvider || !canSelectModel) {
         return;
       }
       try {
-        await connection.setAgentModel(agentId, modelId);
+        await connection.setAgentModel(agentId, modelId, { expectedProvider: agentProvider });
         await updatePreferences((current) =>
           mergeProviderPreferences({
             preferences: current,
@@ -1573,11 +1559,14 @@ export const AgentControls = memo(function AgentControls({
         toast.error(toErrorMessage(error));
       }
     },
-    [agentId, agentProvider, connection, toast, updatePreferences],
+    [agentId, agentProvider, canSelectModel, connection, toast, updatePreferences],
   );
   const handleSelectCommandCenterModel = useCallback(
-    (_provider: AgentProvider, modelId: string) => handleSelectModel(modelId),
-    [handleSelectModel],
+    (provider: AgentProvider, modelId: string) => {
+      if (provider === agentProvider) return handleSelectModel(modelId);
+      stageSwitch(serverId, agentId, { provider, model: modelId });
+    },
+    [handleSelectModel, agentProvider, stageSwitch, serverId, agentId],
   );
 
   // A running agent is one provider's process, so only that provider's profiles
@@ -1602,7 +1591,7 @@ export const AgentControls = memo(function AgentControls({
 
   const handleSelectThinkingOption = useCallback(
     (thinkingOptionId: string) => {
-      if (!connection || !agentProvider) {
+      if (!connection || !agentProvider || !canSelectThinking) {
         return;
       }
       if (activeModelId) {
@@ -1622,14 +1611,38 @@ export const AgentControls = memo(function AgentControls({
         });
       }
       void connection
-        .setAgentThinkingOption(agentId, thinkingOptionId)
+        .setAgentThinkingOption(agentId, thinkingOptionId, { expectedProvider: agentProvider })
         .then((notice) => showProviderNoticeToast(toast, notice))
         .catch((error) => {
           console.warn("[AgentControls] setAgentThinkingOption failed", error);
           toast.error(toErrorMessage(error));
         });
     },
-    [activeModelId, agentId, agentProvider, connection, toast, updatePreferences],
+    [
+      activeModelId,
+      agentId,
+      agentProvider,
+      canSelectThinking,
+      connection,
+      toast,
+      updatePreferences,
+    ],
+  );
+
+  const selectableControls = useMemo(
+    () => ({
+      onSelectModel: canSelectModel ? handleSelectModel : undefined,
+      onSelectThinkingOption: canSelectThinking ? handleSelectThinkingOption : undefined,
+      thinkingOptions:
+        canSelectThinking && thinkingOptions.length > 1 ? thinkingOptions : undefined,
+    }),
+    [
+      canSelectModel,
+      canSelectThinking,
+      handleSelectModel,
+      handleSelectThinkingOption,
+      thinkingOptions,
+    ],
   );
 
   const handleSetFeature = useCallback(
@@ -1650,10 +1663,12 @@ export const AgentControls = memo(function AgentControls({
       ).catch((error) => {
         console.warn("[AgentControls] persist feature preference failed", error);
       });
-      void connection.setAgentFeature(agentId, featureId, value).catch((error) => {
-        console.warn("[AgentControls] setAgentFeature failed", error);
-        toast.error(toErrorMessage(error));
-      });
+      void connection
+        .setAgentFeature(agentId, featureId, value, { expectedProvider: agentProvider })
+        .catch((error) => {
+          console.warn("[AgentControls] setAgentFeature failed", error);
+          toast.error(toErrorMessage(error));
+        });
     },
     [agentId, agentProvider, connection, toast, updatePreferences],
   );
@@ -1666,13 +1681,13 @@ export const AgentControls = memo(function AgentControls({
       providerDefinitions: modeProviderDefinitions,
       profiles: agentProfiles,
       models: {
-        providers: agentModelSelectorProviders,
+        providers: canSelectModel ? agentModelSelectorProviders : [],
         selectedProvider: agentProvider,
         selectedModelId: activeModelId,
         select: handleSelectCommandCenterModel,
       },
       thinking: {
-        options: modelSelection.thinkingOptions,
+        options: canSelectThinking ? modelSelection.thinkingOptions : undefined,
         selectedId: modelSelection.selectedThinkingId,
         select: handleSelectThinkingOption,
       },
@@ -1688,6 +1703,8 @@ export const AgentControls = memo(function AgentControls({
       agentId,
       agentModelSelectorProviders,
       agentProvider,
+      canSelectModel,
+      canSelectThinking,
       commandCenterModes,
       handleSelectCommandCenterModel,
       handleSelectThinkingOption,
@@ -1723,6 +1740,20 @@ export const AgentControls = memo(function AgentControls({
     return null;
   }
 
+  if (stagedSwitch)
+    return (
+      <ProviderSwitchControls
+        key={stagedSwitch.provider}
+        serverId={serverId}
+        agentId={agentId}
+        cwd={agent.cwd}
+        draft={stagedSwitch}
+        entries={snapshotEntries}
+        disabled={!connection}
+        isCompactLayout={isCompactLayout}
+      />
+    );
+
   return (
     <>
       {commandCenterRegistration}
@@ -1732,15 +1763,14 @@ export const AgentControls = memo(function AgentControls({
         modelSelectorProviders={agentModelSelectorProviders}
         modelOptions={modelOptions}
         selectedModelId={modelSelection.activeModelId ?? undefined}
-        onSelectModel={handleSelectModel}
+        {...selectableControls}
+        onSelectProviderAndModel={handleSelectCommandCenterModel}
         agentProfiles={agentProfiles}
         onApplyAgentProfile={agentProfiles?.applyProfile}
         onEditAgentProfiles={handleEditAgentProfiles}
         onCreateAgentProfile={profileActions.create}
         onEditAgentProfile={profileActions.edit}
-        thinkingOptions={thinkingOptions.length > 1 ? thinkingOptions : undefined}
         selectedThinkingOptionId={modelSelection.selectedThinkingId ?? undefined}
-        onSelectThinkingOption={handleSelectThinkingOption}
         features={agent.features}
         onSetFeature={handleSetFeature}
         isModelLoading={snapshotIsLoading || selectedProviderIsLoading}

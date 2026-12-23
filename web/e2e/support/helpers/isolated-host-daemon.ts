@@ -1,10 +1,16 @@
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
-import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { appendFile, mkdtemp, readFile, rm } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { goDaemonBinary } from "./daemon-binary";
 import { killProcessTree } from "./spawn-node";
+import {
+  validateWorkerProviderCommands,
+  writeWorkerDaemonConfig,
+  type WorkerDaemonConfig,
+} from "./worker-provider-config";
 
 // The daemon under test is the Go single binary (internal/, cmd/byspace). The Node daemon
 // lived in packages/server and is archived; specs, routes and the wire protocol are
@@ -40,40 +46,56 @@ export interface IsolatedHostDaemonOptions {
    * which only existed because the daemon used to ship as an npm package.
    */
   daemonBinary?: string;
+  /**
+   * Dedicated daemon-update fixtures point BYSPACE_UPDATE_FEED at a test-local release host and
+   * need the update door to actually attempt a download. Only the download path is enabled: the
+   * periodic check and idle restart stay off so every other isolated host remains offline.
+   */
+  allowDaemonUpdateDownload?: boolean;
 }
 
-async function writeIsolatedDaemonConfig(
+export async function writeIsolatedDaemonConfig(
   byspaceHome: string,
   options: IsolatedHostDaemonOptions,
 ): Promise<void> {
-  if (!options.mutableRelay && !options.daemonConfig) return;
+  const configPath = path.join(byspaceHome, "config.json");
+  const existing: WorkerDaemonConfig & { daemon?: Record<string, unknown> } = existsSync(configPath)
+    ? JSON.parse(await readFile(configPath, "utf8"))
+    : {};
+  validateWorkerProviderCommands(existing);
   const endpoint =
     options.mutableRelay?.endpoint ??
     (process.env.E2E_RELAY_PORT ? `127.0.0.1:${process.env.E2E_RELAY_PORT}` : "127.0.0.1:9");
-  await writeFile(
-    path.join(byspaceHome, "config.json"),
-    `${JSON.stringify({
-      version: 1,
-      daemon: {
-        ...(options.mutableRelay
-          ? {
-              relayEndpoints: [
-                {
-                  id: "relay_e2e",
-                  label: "E2E relay",
-                  address: endpoint,
-                  useTls: false,
-                  internalAddress: null,
-                  internalUseTls: null,
-                  enabled: options.mutableRelay.enabled,
-                },
-              ],
-            }
-          : {}),
-        ...options.daemonConfig,
+  await writeWorkerDaemonConfig(byspaceHome, {
+    ...existing,
+    version: 1,
+    daemon: {
+      ...existing.daemon,
+      ...(options.mutableRelay
+        ? {
+            relayEndpoints: [
+              {
+                id: "relay_e2e",
+                label: "E2E relay",
+                address: endpoint,
+                useTls: false,
+                internalAddress: null,
+                internalUseTls: null,
+                enabled: options.mutableRelay.enabled,
+              },
+            ],
+          }
+        : {}),
+      ...options.daemonConfig,
+      // Options must not re-enable release feeds, including for real-provider fixtures.
+      providerUpdateChecks: false,
+      update: {
+        autoCheck: false,
+        autoDownload: options.allowDaemonUpdateDownload === true,
+        idleAutoRestart: false,
       },
-    })}\n`,
-  );
+    },
+  });
 }
 
 async function getAvailablePort(): Promise<number> {
@@ -133,7 +155,15 @@ export async function startIsolatedHostDaemon(
 ): Promise<IsolatedHostDaemon> {
   const primaryPort = Number(process.env.E2E_DAEMON_PORT ?? 0);
   let port = await getAvailablePort();
-  while (port === 6767 || port === 6777 || port === primaryPort) port = await getAvailablePort();
+  while (
+    port === 6767 ||
+    port === 6777 ||
+    port === 6778 ||
+    port === 61680 ||
+    port === primaryPort
+  ) {
+    port = await getAvailablePort();
+  }
 
   const webPort = process.env.E2E_WEB_PORT;
   if (!webPort) throw new Error("E2E_WEB_PORT is required to start an isolated host daemon");

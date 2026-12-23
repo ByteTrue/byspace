@@ -19,20 +19,40 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/home"
 )
+
+func acpAutoAcceptEnabled(cfg LaunchConfig) bool {
+	if configured, exists := cfg.ProviderOptions[acpAutoAcceptFeatureID]; exists {
+		enabled, _ := configured.(bool)
+		return enabled
+	}
+	enabled, _ := cfg.FeatureValues[acpAutoAcceptFeatureID].(bool)
+	return enabled
+}
 
 // ErrACPTurnCanceled distinguishes a provider-cancelled turn from a wait deadline.
 var ErrACPTurnCanceled = errors.New("ACP turn cancelled")
 
 // ACPSession hosts any Agent Client Protocol (ACP) JSON-RPC 2.0 agent
 // (Copilot, Cursor, Kimi, Kiro, Trae, or any custom ACP binary a user connects).
-type ACPSession struct {
-	provider string
-	cmd      *exec.Cmd
-	stdin    io.WriteCloser
+const (
+	copilotAgentModeID      = "https://agentclientprotocol.com/protocol/session-modes#agent"
+	copilotAutopilotModeID  = "https://agentclientprotocol.com/protocol/session-modes#autopilot"
+	copilotAllowAllModeID   = "allow-all"
+	copilotAllowAllConfigID = "allow_all"
+	acpAutoAcceptFeatureID  = "auto_accept"
+)
 
-	writeMu sync.Mutex
-	nextID  atomic.Int64
+type ACPSession struct {
+	idleActivity nativeIdleActivity
+	provider     string
+	cmd          *exec.Cmd
+	stdin        io.WriteCloser
+
+	writeMu          sync.Mutex
+	gooseSelectionMu sync.Mutex
+	nextID           atomic.Int64
 
 	// acpTerminals holds the commands the agent asked the client to run (reverse terminal).
 	acpTerminals     map[string]*acpTerminal
@@ -51,6 +71,9 @@ type ACPSession struct {
 	model                   string
 	modeID                  string
 	thinking                string
+	autoAccept              bool
+	hermesFullAccess        bool
+	antigravity             antigravityTurnState
 	turnCounter             int
 	nextOptimisticMessageID string
 	activeTurnID            string
@@ -63,6 +86,7 @@ type ACPSession struct {
 	emitMu                  sync.Mutex
 	timeline                []sdk.TimelineEntry
 	toolIndexByID           map[string]int
+	mcpServerNames          []string
 	commands                []sdk.SlashCommand
 	// commandsUpdatedAt is when the agent last published part of its command inventory, and
 	// commandsSettled records that the first listing already waited for it. ACP agents publish in
@@ -92,10 +116,18 @@ type ACPSession struct {
 	nextNegotiatedRevision       uint64
 	nativeModels                 []sdk.Model
 	nativeModes                  []ModeDefinition
+	nativeModesProvided          bool
+	waitDone                     chan struct{}
 	process                      *proc.OwnedProcess
 	readDone                     chan struct{}
 	currentTitle                 string
 	lastActivityAt               string
+	importHistory                *acpImportHistory
+	diagnostics                  *acpDiagnostics
+	processErr                   error
+	agy                          *agySubagents
+	loadReplay                   *antigravityLoadReplay
+	loadReplayEndsAtResponse     bool
 }
 
 // ACPStartupStage identifies the startup operation that failed.
@@ -118,7 +150,13 @@ func (e *ACPStartupError) Unwrap() error { return e.Err }
 
 // StartACPSession spawns an ACP agent process and completes `initialize` + `session/new` (or `session/load`).
 func StartACPSession(cfg LaunchConfig, spec ProviderSpec, cmdOverride string) (*ACPSession, error) {
-	return startACPSessionWithNegotiationTimeout(context.Background(), 3*time.Second, cfg, spec, cmdOverride)
+	session, err := startACPSessionWithNegotiationTimeout(context.Background(), 3*time.Second, cfg, spec, cmdOverride)
+	if err == nil && spec.ID == "mistral-vibe" {
+		// Catalog probes need only selectors; interactive sessions must also be ready to
+		// publish Vibe's delayed command/skill inventory before the composer opens.
+		session.settleCommands(context.Background())
+	}
+	return session, err
 }
 
 func startACPSession(ctx context.Context, cfg LaunchConfig, spec ProviderSpec, cmdOverride string) (*ACPSession, error) {
@@ -126,6 +164,12 @@ func startACPSession(ctx context.Context, cfg LaunchConfig, spec ProviderSpec, c
 }
 
 func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeout time.Duration, cfg LaunchConfig, spec ProviderSpec, cmdOverride string) (*ACPSession, error) {
+	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
+		return nil, &ACPStartupError{Stage: ACPStartupLaunch, Err: err}
+	}
+	if cfg.SessionHandle != "" && strings.TrimSpace(cfg.SessionHandle) == "" {
+		return nil, &ACPStartupError{Stage: ACPStartupSession, Err: errors.New("ACP session handle is blank")}
+	}
 	bin := strings.TrimSpace(cmdOverride)
 	args := append([]string(nil), spec.DefaultArgs...)
 	if bin == "" {
@@ -137,7 +181,8 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 		args = []string{"acp"}
 		bin = strings.TrimSuffix(bin, " acp")
 	}
-	if resolved := execres.Find(ctx, bin); resolved != "" {
+	env := launchEnvironment(cfg)
+	if resolved := execres.LookupEnv(bin, env); resolved != "" {
 		bin = resolved
 	}
 
@@ -145,18 +190,20 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 	if cfg.Cwd != "" {
 		cmd.Dir = cfg.Cwd
 	}
-	if len(cfg.Env) > 0 {
-		cmd.Env = cfg.Env
-	} else {
-		cmd.Env = os.Environ()
-	}
+	cmd.Env = home.ProviderProcessEnv(env)
 	cmd.Env = execres.AppendStandardDirs(cmd.Env)
+	if isAntigravity(spec.ID) {
+		if _, err := checkAgyVersion(ctx, bin, args, cmd.Env, cfg.Cwd); err != nil {
+			return nil, &ACPStartupError{Stage: ACPStartupLaunch, Err: err}
+		}
+	}
 
 	owned, err := proc.StartOwned(cmd)
 	if err != nil {
 		return nil, &ACPStartupError{Stage: ACPStartupLaunch, Err: err}
 	}
 	stdin := owned.Stdin
+	diagnostics := newACPDiagnostics(cmd.Env)
 	// Executable discovery can probe several candidates. Keep the interactive negotiation budget
 	// intact by starting it only after the process has launched.
 	if negotiationTimeout > 0 {
@@ -175,35 +222,54 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 		model:              cfg.Model,
 		modeID:             cfg.ModeID,
 		thinking:           cfg.ThinkingOptionID,
+		autoAccept:         acpAutoAcceptEnabled(cfg),
 		activeTextIdx:      -1,
 		activeThinkIdx:     -1,
 		activeUserTextIdx:  -1,
 		toolIndexByID:      make(map[string]int),
+		mcpServerNames:     acpMCPServerNames(cfg.MCPServers),
 		pendingPermissions: make(map[string]map[string]any),
 		permissionRPCIDs:   make(map[string]any),
 		eventSubscribers:   make(map[int]func(map[string]any)),
+		waitDone:           make(chan struct{}),
+		diagnostics:        diagnostics,
 		process:            owned,
 		readDone:           make(chan struct{}),
 	}
+	go s.waitForProcess()
 	s.frames = sdk.NewStreamFrames(s.flushFramesOnTimer)
-	readProviderOutput(owned, s.readLoop, s.readDone)
+	readProviderOutputTo(owned, s.readLoop, s.readDone, diagnostics)
 
 	failStart := func(stage ACPStartupStage, err error) (*ACPSession, error) {
-		return nil, &ACPStartupError{Stage: stage, Err: errors.Join(err, s.CloseAndWait())}
+		closeErr := s.CloseAndWait()
+		return nil, &ACPStartupError{Stage: stage, Err: errors.Join(s.withDiagnostics(err), closeErr)}
 	}
 	initializeResult, err := s.rpcCall(ctx, "initialize", map[string]any{
 		"protocolVersion":    1,
-		"clientCapabilities": acpClientCapabilities(cfg.ProviderConfig),
+		"clientCapabilities": acpProviderClientCapabilities(cfg.Provider, cfg.ProviderConfig),
 	})
 	if err != nil {
 		return failStart(ACPStartupInitialize, fmt.Errorf("acp initialize: %w", err))
 	}
 	s.agentCapabilities, _ = initializeResult["agentCapabilities"].(map[string]any)
+	if cfg.HandoffContext != "" {
+		promptCapabilities, _ := s.agentCapabilities["promptCapabilities"].(map[string]any)
+		if promptCapabilities["embeddedContext"] != true {
+			return failStart(ACPStartupInitialize, fmt.Errorf("ACP provider cannot receive private chat history: embedded context is unsupported"))
+		}
+	}
+	s.configureAntigravityReplay(initializeResult)
 	mcpServers, err := normalizeACPMCPServers(cfg.MCPServers)
 	if err != nil {
 		return failStart(ACPStartupSession, err)
 	}
 
+	openParams := map[string]any{"cwd": cfg.Cwd, "mcpServers": mcpServers}
+	if isAntigravity(spec.ID) {
+		if metadata := agySessionMetadata(initializeResult, cfg.SystemPrompt); metadata != nil {
+			openParams["_meta"] = metadata
+		}
+	}
 	if cfg.SessionHandle != "" {
 		method, err := acpResumeMethod(s.agentCapabilities)
 		if err != nil {
@@ -212,45 +278,64 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 		// Replay belongs to the existing native session, so its id must be set before updates arrive.
 		s.mu.Lock()
 		s.sessionID = cfg.SessionHandle
+		s.initAGYSubagents(cfg, args, cmd.Env)
 		s.mu.Unlock()
-		res, err := s.rpcCall(ctx, method, map[string]any{
-			"sessionId":  cfg.SessionHandle,
-			"cwd":        cfg.Cwd,
-			"mcpServers": mcpServers,
-		})
+		openParams["sessionId"] = cfg.SessionHandle
+		res, err := s.rpcCall(ctx, method, openParams)
 		if err != nil {
 			return failStart(ACPStartupSession, fmt.Errorf("acp %s: %w", method, err))
 		}
+		if res == nil {
+			return failStart(ACPStartupSession, fmt.Errorf("acp %s: response has no session state", method))
+		}
+		if returned, present := res["sessionId"]; present && returned != cfg.SessionHandle {
+			return failStart(ACPStartupSession, fmt.Errorf("acp %s: response changed the restored session identity", method))
+		}
+		// The load response ends replay. Commit its last buffered message before exposing
+		// the session, and do not leave replay cursors looking like foreground work.
+		s.flushFramesOnTimer()
+		s.mu.Lock()
+		s.activeTextIdx, s.activeThinkIdx, s.activeUserTextIdx = -1, -1, -1
+		s.activeUserMessageID = ""
+		s.mu.Unlock()
 		s.applyACPSessionCatalog(res)
-		// A restored config snapshot supersedes choices cached before the session was loaded.
-		if _, ok := res["configOptions"].([]any); ok {
+		// Hermes' client-owned approval mode is not part of the native session snapshot.
+		if !cfg.ApplyResumeOverrides && cfg.Provider != "agy" && cfg.Provider != "antigravity" && cfg.Provider != "hermes" {
 			return s, nil
 		}
 	} else {
-		res, err := s.rpcCall(ctx, "session/new", map[string]any{
-			"cwd":        cfg.Cwd,
-			"mcpServers": mcpServers,
-		})
+		res, err := s.rpcCall(ctx, "session/new", openParams)
 		if err != nil {
 			return failStart(ACPStartupSession, fmt.Errorf("acp session/new: %w", err))
 		}
 		sid, _ := res["sessionId"].(string)
-		if sid == "" {
+		if strings.TrimSpace(sid) == "" {
 			return failStart(ACPStartupSession, fmt.Errorf("acp session/new: response has no sessionId"))
 		}
 		s.mu.Lock()
 		s.sessionID = sid
+		s.initAGYSubagents(cfg, args, cmd.Env)
 		s.mu.Unlock()
 		s.applyACPSessionCatalog(res)
 	}
 
-	// Native catalogs use their dedicated RPCs; config-only agents use set_config_option.
-	if value := strings.TrimSpace(cfg.Model); value != "" && value != "default" {
-		if _, err := s.SetModel(ctx, cfg.Provider, value); err != nil {
+	// Prefer the negotiated config selector; native-only catalogs use their dedicated RPC.
+	modelToSet := strings.TrimSpace(cfg.Model)
+	if cfg.Provider == "copilot" {
+		s.mu.Lock()
+		modelToSet = copilotInitialModel(modelToSet, s.model)
+		s.mu.Unlock()
+	}
+	if modelToSet != "" && modelToSet != "default" {
+		if _, err := s.SetModel(ctx, cfg.Provider, modelToSet); err != nil {
 			return failStart(ACPStartupSession, err)
 		}
 	}
-	if value := strings.TrimSpace(cfg.ModeID); value != "" && value != "default" {
+	if isAntigravity(spec.ID) {
+		if err := s.setAgyInitialMode(ctx, cfg.ModeID); err != nil {
+			return failStart(ACPStartupSession, err)
+		}
+	} else if value := strings.TrimSpace(cfg.ModeID); value != "" && (value != "default" || cfg.Provider == "hermes") {
 		if err := s.SetMode(ctx, value); err != nil {
 			return failStart(ACPStartupSession, err)
 		}
@@ -260,7 +345,22 @@ func startACPSessionWithNegotiationTimeout(ctx context.Context, negotiationTimeo
 			return failStart(ACPStartupSession, err)
 		}
 	}
+	if cfg.Provider == "copilot" {
+		if value, _ := cfg.FeatureValues["agent"].(string); strings.TrimSpace(value) != "" {
+			if err := s.setConfigOptionValue(ctx, "_agent", strings.TrimSpace(value)); err != nil {
+				return failStart(ACPStartupSession, err)
+			}
+		}
+	}
+	if cfg.Provider == "cursor" {
+		if value, _ := cfg.FeatureValues["fast"].(string); strings.TrimSpace(value) != "" {
+			if err := s.setConfigOptionValue(ctx, "fast", strings.TrimSpace(value)); err != nil {
+				return failStart(ACPStartupSession, err)
+			}
+		}
+	}
 
+	s.readyAGYSubagents()
 	return s, nil
 }
 
@@ -276,13 +376,15 @@ func (s *ACPSession) applyACPSessionCatalog(result map[string]any) {
 			id, _ := entry["modelId"].(string)
 			name, _ := entry["name"].(string)
 			if id != "" {
-				s.nativeModels = append(s.nativeModels, sdk.Model{Provider: s.provider, ID: id, Name: name})
+				metadata, _ := entry["_meta"].(map[string]any)
+				s.nativeModels = append(s.nativeModels, sdk.Model{Provider: s.provider, ID: id, Name: name, Metadata: metadata})
 			}
 		}
 	}
 	if modes, _ := result["modes"].(map[string]any); modes != nil {
 		s.modeID, _ = modes["currentModeId"].(string)
 		s.nativeModes = nil
+		s.nativeModesProvided = true
 		available, _ := modes["availableModes"].([]any)
 		for _, raw := range available {
 			entry, _ := raw.(map[string]any)
@@ -290,12 +392,24 @@ func (s *ACPSession) applyACPSessionCatalog(result map[string]any) {
 			name, _ := entry["name"].(string)
 			description, _ := entry["description"].(string)
 			if id != "" {
-				s.nativeModes = append(s.nativeModes, ModeDefinition{ID: id, Label: name, Description: description})
+				unattended, explicit := entry["isUnattended"].(bool)
+				s.nativeModes = append(s.nativeModes, ModeDefinition{
+					ID: id, Label: name, Description: description,
+					Icon: stringValue(entry["icon"]), ColorTier: stringValue(entry["colorTier"]),
+					PermissionTier: stringValue(entry["permissionTier"]),
+					IsUnattended:   unattended, UnattendedExplicit: explicit,
+				})
 			}
 		}
 	}
 	if options, ok := result["configOptions"].([]any); ok {
 		s.applyNegotiatedConfigOptionsLocked(options)
+	}
+	if s.provider == "copilot" {
+		s.normalizeCopilotCatalogLocked()
+	}
+	if s.provider == "hermes" {
+		s.normalizeHermesModeLocked()
 	}
 }
 
@@ -307,16 +421,36 @@ func acpResumeMethod(capabilities map[string]any) (string, error) {
 		return "session/load", nil
 	}
 	sessionCapabilities, _ := capabilities["sessionCapabilities"].(map[string]any)
-	if _, ok := sessionCapabilities["resume"]; ok {
+	if acpCapabilityPresent(sessionCapabilities["resume"]) {
 		return "session/resume", nil
 	}
 	return "", fmt.Errorf("ACP agent does not support session resume")
+}
+
+// ACP capability flags are either booleans or method-map markers. Malformed values fail closed.
+func acpCapabilityPresent(value any) bool {
+	switch typed := value.(type) {
+	case bool:
+		return typed
+	case map[string]any:
+		return typed != nil
+	default:
+		return false
+	}
 }
 
 func acpSupportsImages(capabilities map[string]any) bool {
 	promptCapabilities, _ := capabilities["promptCapabilities"].(map[string]any)
 	supported, _ := promptCapabilities["image"].(bool)
 	return supported
+}
+
+func acpProviderClientCapabilities(providerID string, providerConfig map[string]any) map[string]any {
+	caps := acpClientCapabilities(providerConfig)
+	if providerID == "cursor" {
+		caps["_meta"] = map[string]any{"parameterizedModelPicker": true}
+	}
+	return caps
 }
 
 func acpClientCapabilities(providerConfig map[string]any) map[string]any {
@@ -353,6 +487,8 @@ func (s *ACPSession) rpcCall(ctx context.Context, method string, params map[stri
 }
 
 func (s *ACPSession) rpcCallWithSent(ctx context.Context, method string, params map[string]any, sent chan struct{}) (map[string]any, error) {
+	done := s.idleActivity.begin()
+	defer done()
 	id := s.nextID.Add(1)
 	ch := make(chan map[string]any, 1)
 
@@ -365,6 +501,10 @@ func (s *ACPSession) rpcCallWithSent(ctx context.Context, method string, params 
 		return nil, fmt.Errorf("acp process closed")
 	}
 	s.pending[id] = ch
+	replay := s.beginAntigravityLoadLocked(id, method, params)
+	if isAntigravity(s.provider) && method == "session/prompt" {
+		s.antigravity.promptID = id
+	}
 	s.mu.Unlock()
 
 	req := map[string]any{
@@ -388,9 +528,13 @@ func (s *ACPSession) rpcCallWithSent(ctx context.Context, method string, params 
 	case resp := <-ch:
 		if errObj, ok := resp["error"].(map[string]any); ok {
 			msg, _ := errObj["message"].(string)
-			return nil, fmt.Errorf("acp rpc error: %s", msg)
+			code, _ := errObj["code"].(float64)
+			return nil, &acpRPCError{Code: int(code), Message: msg}
 		}
 		res, _ := resp["result"].(map[string]any)
+		if err := s.waitAntigravityReplay(ctx, replay); err != nil {
+			return nil, err
+		}
 		return res, nil
 	case <-ctx.Done():
 		s.mu.Lock()
@@ -422,6 +566,12 @@ func (s *ACPSession) writeJSONLocked(v any) error {
 func (s *ACPSession) readLoop(stdout io.Reader) {
 	sc := bufio.NewScanner(stdout)
 	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	sc.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		if len(data) > 0 {
+			s.noteAntigravityReplayRead()
+		}
+		return bufio.ScanLines(data, atEOF)
+	})
 	for sc.Scan() {
 		var msg map[string]any
 		if json.Unmarshal(sc.Bytes(), &msg) != nil {
@@ -442,6 +592,8 @@ func (s *ACPSession) readLoop(stdout io.Reader) {
 			ch, ok := s.pending[numID]
 			if ok {
 				delete(s.pending, numID)
+				s.noteAntigravityLoadResponseLocked(numID)
+				s.noteAntigravityPromptResponseLocked(numID, msg)
 			}
 			s.mu.Unlock()
 			if ok {
@@ -458,15 +610,15 @@ func (s *ACPSession) readLoop(stdout io.Reader) {
 	_ = s.closeACPTerminals()
 
 	s.flushTailOnExit()
-	exitErr := fmt.Errorf("acp process exited")
-	if scErr := sc.Err(); scErr != nil {
-		exitErr = fmt.Errorf("acp process exited: %w", scErr)
-	}
+	exitErr := s.processExitError(sc.Err())
 	s.mu.Lock()
 	alreadyClosed := s.closed || s.closeRequested
 	s.closed = true
 	s.clearPermissionsLocked()
 	s.status = "closed"
+	if s.agy != nil {
+		s.agy.close()
+	}
 	s.activeTurnID = ""
 	if !alreadyClosed {
 		s.lastError = exitErr.Error()
@@ -477,7 +629,7 @@ func (s *ACPSession) readLoop(stdout io.Reader) {
 	}
 	for id, ch := range s.pending {
 		delete(s.pending, id)
-		ch <- map[string]any{"error": map[string]any{"message": "process exited"}}
+		ch <- map[string]any{"error": map[string]any{"message": exitErr.Error()}}
 	}
 	if !alreadyClosed || len(s.finishWaiters) > 0 {
 		s.notifyFinishLocked(exitErr)
@@ -486,20 +638,38 @@ func (s *ACPSession) readLoop(stdout io.Reader) {
 	if !alreadyClosed {
 		subs = s.copySubscribersLocked()
 	}
+	var events []map[string]any
+	if s.agy != nil {
+		events = s.agy.takeEvents()
+	}
 	s.mu.Unlock()
+	// A closed stdout can precede process exit. Reclaim that owned process even
+	// when the daemon drops this runtime after receiving process_exit.
+	if s.cmd != nil {
+		go s.closeACPProcess()
+	}
+	s.deliverEvents(subs, events)
 	if len(subs) > 0 {
 		s.deliverEvents(subs, []map[string]any{{"type": "process_exit", "error": exitErr.Error()}})
 	}
 }
 
 func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg map[string]any) {
+	done := s.idleActivity.begin()
+	defer done()
 	params, _ := msg["params"].(map[string]any)
+	if method == "session/update" && (s.skipAntigravityLateReplay(params) || s.collectImportUpdate(params)) {
+		return
+	}
 	var extraEvents []map[string]any
 
 	s.emitMu.Lock()
 	defer s.emitMu.Unlock()
 	// The reverse terminal family. Handled first so the main switch stays about session state.
 	if s.handleACPReverseTerminal(rpcID, method, params) {
+		return
+	}
+	if s.handleHopliteRunPhase(method, params) {
 		return
 	}
 
@@ -560,15 +730,25 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 		return
 	case "session/request_permission":
 		reqID := fmt.Sprintf("acp_perm_%v", rpcID)
-		title := "Approve ACP tool?"
-		toolKind := ""
 		toolCall, _ := params["toolCall"].(map[string]any)
-		if tc := toolCall; tc != nil {
-			if t, ok := tc["title"].(string); ok && t != "" {
-				title = t
-			}
-			toolKind, _ = tc["kind"].(string)
+		s.mu.Lock()
+		callID, _ := toolCall["toolCallId"].(string)
+		canceledTool := isAntigravity(s.provider) && (s.antigravity.canceledCalls[callID] || (s.activeTurnID != "" && s.interruptTurnID == s.activeTurnID))
+		snapshot := sdk.TimelineItem{Type: "tool_call", CallID: callID}
+		idx, exists := s.toolIndexByID[callID]
+		if exists && idx >= 0 && idx < len(s.timeline) {
+			snapshot = s.timeline[idx].Item
 		}
+		if s.provider == "copilot" {
+			toolCall = s.transformCopilotToolUpdate(toolCall)
+		}
+		s.mergeACPToolSnapshot(&snapshot, toolCall)
+		if !canceledTool && exists && idx >= 0 && idx < len(s.timeline) {
+			s.timeline[idx].Item = snapshot
+		}
+		s.mu.Unlock()
+		title := snapshot.Name
+		toolKind, _ := snapshot.Metadata["kind"].(string)
 		name := toolKind
 		if name == "" {
 			name = title
@@ -590,11 +770,22 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 			}
 			actions = append(actions, map[string]any{"id": optionID, "label": label, "behavior": behavior})
 		}
+		if !canceledTool && s.shouldAutoAcceptPermission(nativeOptions) {
+			if allow := firstACPAllowOption(nativeOptions); allow != nil {
+				_ = s.sendJSON(map[string]any{"jsonrpc": "2.0", "id": rpcID, "result": map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": allow["optionId"]}}})
+				return
+			}
+		}
+		requestParams := make(map[string]any, len(params))
+		for key, value := range params {
+			requestParams[key] = value
+		}
+		requestParams["toolCall"] = safeACPToolUpdate(toolCall)
 		request := map[string]any{
 			"id": reqID, "provider": s.provider, "name": name, "kind": kind, "title": title,
-			"detail":   map[string]any{"type": "plain_text", "text": title},
+			"detail":   snapshot.Detail,
 			"actions":  actions,
-			"metadata": map[string]any{"toolCallId": toolCall["toolCallId"], "rawRequest": params, "options": nativeOptions},
+			"metadata": map[string]any{"toolCallId": callID, "rawRequest": requestParams, "options": nativeOptions},
 		}
 		s.publishACPPermission(rpcID, request, nil)
 		return
@@ -604,10 +795,14 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 		// available_commands_update: built-ins arrive under `commands` with a leading "/", skills and
 		// prompts under `prompts`. Reading only `commands` left every Kiro skill out of the composer.
 		s.mu.Lock()
+		// Notifications can precede session/new's response or omit the session ID entirely.
+		if sessionID, scoped := params["sessionId"].(string); scoped && s.sessionID != "" && sessionID != s.sessionID {
+			s.mu.Unlock()
+			return
+		}
 		s.commandsUpdatedAt = time.Now()
-		if mapped := mapKiroAvailableCommands(params["commands"], params["prompts"]); len(mapped) > 0 {
-			s.commands = mapped
-		} else {
+		s.commands = mapKiroAvailableCommands(params["commands"], params["prompts"])
+		if len(s.commands) == 0 {
 			s.commandsSettled = true
 		}
 		s.mu.Unlock()
@@ -625,6 +820,14 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 	updType, _ := upd["sessionUpdate"].(string)
 
 	s.mu.Lock()
+	if sessionID, present := params["sessionId"]; present && s.sessionID != "" && sessionID != s.sessionID {
+		s.mu.Unlock()
+		return
+	}
+	if s.suppressAntigravityUpdateLocked(updType) {
+		s.mu.Unlock()
+		return
+	}
 	switch updType {
 	case "user_message_chunk":
 		s.activeTextIdx = -1
@@ -682,15 +885,32 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 		s.activeUserTextIdx = -1
 		s.activeUserMessageID = ""
 		callID, _ := upd["toolCallId"].(string)
+		if s.skipAntigravityToolLocked(callID) {
+			if status := acpToolStatus(acpDetailString(upd, "status")); status != "running" {
+				extraEvents = append(extraEvents, s.retirePermissionsLocked(func(id string) bool {
+					metadata, _ := s.pendingPermissions[id]["metadata"].(map[string]any)
+					return metadata["toolCallId"] == callID
+				})...)
+			}
+			break
+		}
 		idx, exists := s.toolIndexByID[callID]
 		if !exists || idx < 0 || idx >= len(s.timeline) {
 			idx = s.appendItemLocked(sdk.TimelineItem{Type: "tool_call", CallID: callID, Error: nil})
 			s.toolIndexByID[callID] = idx
 		}
 		item := s.timeline[idx].Item
+		if s.provider == "copilot" {
+			upd = s.transformCopilotToolUpdate(upd)
+		}
 		previousStatus := item.Status
-		mergeACPToolSnapshot(&item, upd)
+		s.mergeACPToolSnapshot(&item, upd)
 		s.timeline[idx].Item = item
+		if s.agy != nil {
+			s.agy.tool(item, upd)
+			item = s.timeline[idx].Item
+			extraEvents = append(extraEvents, s.agy.takeEvents()...)
+		}
 		visible := s.sentItemLocked(idx)
 		if s.frames.AddToolCall(idx, item, s.activeTurnID, visible) {
 			extraEvents = append(extraEvents, s.flushFramesLocked()...)
@@ -732,19 +952,44 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 
 	case "current_mode_update":
 		if modeID, ok := upd["currentModeId"].(string); ok {
+			if s.provider == "copilot" {
+				modeID = copilotModeID(modeID)
+			}
+			if isAntigravity(s.provider) {
+				modeID = s.agyReportedModeLocked(modeID)
+			}
 			s.modeID = modeID
+			if s.provider == "hermes" {
+				s.normalizeHermesModeLocked()
+				modeID = s.modeID
+			}
 			s.recordNegotiatedSelectionLocked("mode", modeID)
 		}
 		extraEvents = append(extraEvents, map[string]any{"type": "mode_changed", "provider": s.provider, "currentModeId": s.modeID})
 
 	case "config_option_update":
 		if options, ok := upd["configOptions"].([]any); ok {
+			previousMode := s.modeID
+			previousFeatures := acpFeatureSelections(s.provider, s.configOptions)
 			extraEvents = append(extraEvents, s.applyNegotiatedConfigOptionsLocked(options)...)
+			if nextFeatures := acpFeatureSelections(s.provider, options); !equalACPFeatureSelections(previousFeatures, nextFeatures) {
+				extraEvents = append(extraEvents, map[string]any{"type": "feature_values_changed", "featureValues": nextFeatures})
+			}
+			if s.provider == "copilot" && previousMode != s.modeID {
+				extraEvents = append(extraEvents, map[string]any{"type": "mode_changed", "provider": s.provider, "currentModeId": s.modeID})
+			}
 		}
 
 	case "session_info_update":
-		s.currentTitle, _ = upd["title"].(string)
-		s.lastActivityAt, _ = upd["updatedAt"].(string)
+		if title, ok := upd["title"].(string); ok {
+			s.currentTitle = title
+		}
+		if updated, ok := upd["updatedAt"].(string); ok {
+			if _, err := time.Parse(time.RFC3339Nano, updated); err == nil {
+				s.lastActivityAt = updated
+			}
+		}
+		extraEvents = append(extraEvents, map[string]any{"type": "session_info_updated"})
 
 	case "usage_update":
 		maxTokens, maxOK := numericParam(upd, "size")
@@ -780,7 +1025,7 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 							Name:         strings.TrimLeft(name, "/"),
 							Description:  desc,
 							ArgumentHint: hint,
-							Kind:         "command",
+							Kind:         acpCommandKind(s.provider, strings.TrimLeft(name, "/")),
 							Source:       "acp",
 						})
 					}
@@ -794,6 +1039,7 @@ func (s *ACPSession) handleNotificationOrRequest(method string, rpcID any, msg m
 		}
 	}
 
+	s.noteAntigravityUpdateLocked(updType)
 	if updType != "user_message_chunk" && updType != "agent_message_chunk" && updType != "agent_thought_chunk" &&
 		updType != "tool_call" && updType != "tool_call_update" {
 		extraEvents = append(s.flushFramesLocked(), extraEvents...)
@@ -823,7 +1069,10 @@ func (s *ACPSession) publishACPPermission(rpcID any, request map[string]any, for
 	s.permissionTurns[reqID] = s.activeTurnID
 	s.permissionRPCIDs[reqID] = rpcID
 	s.pendingPermissions[reqID] = request
-	if s.activeTurnID != "" && s.interruptTurnID == s.activeTurnID {
+	metadata, _ := request["metadata"].(map[string]any)
+	callID, _ := metadata["toolCallId"].(string)
+	canceledTool := isAntigravity(s.provider) && s.antigravity.canceledCalls[callID]
+	if canceledTool || (s.activeTurnID != "" && s.interruptTurnID == s.activeTurnID) {
 		s.retirePermissionsLocked(func(id string) bool { return id == reqID })
 		if s.pendingPermissions[reqID] == nil {
 			s.mu.Unlock()
@@ -862,7 +1111,9 @@ func acpToolStatus(raw string) string {
 	}
 }
 
-func mergeACPToolSnapshot(item *sdk.TimelineItem, upd map[string]any) {
+func (s *ACPSession) mergeACPToolSnapshot(item *sdk.TimelineItem, upd map[string]any) {
+	previous := item.Metadata
+	upd = safeACPToolUpdate(upd)
 	if title, _ := upd["title"].(string); title != "" {
 		item.Name = title
 	} else if kind, _ := upd["kind"].(string); kind != "" && item.Name == "" {
@@ -878,7 +1129,7 @@ func mergeACPToolSnapshot(item *sdk.TimelineItem, upd map[string]any) {
 	for key, value := range item.Metadata {
 		metadata[key] = value
 	}
-	for _, key := range []string{"content", "locations", "kind", "rawInput", "rawOutput"} {
+	for _, key := range []string{"name", "content", "locations", "kind", "rawInput", "rawOutput", "mcp"} {
 		if value, exists := upd[key]; exists && value != nil {
 			metadata[key] = value
 		}
@@ -889,17 +1140,43 @@ func mergeACPToolSnapshot(item *sdk.TimelineItem, upd map[string]any) {
 		metadata["terminalId"] = terminalID
 	}
 	item.Metadata = metadata
-	item.Detail = sdk.BuildToolCallDetail(strings.ToLower(item.Name), metadata["rawInput"], metadata["rawOutput"])
+	if s.provider == "fx" {
+		decorateFXTool(item)
+	}
+	if s.provider == "hermes" {
+		decorateHermesTool(item, previous)
+	}
+	if s.provider == "mistral-vibe" {
+		decorateVibeTool(item, previous, upd)
+	}
+	item.Detail = s.buildACPToolDetail(*item)
+	if isAntigravity(s.provider) {
+		s.decorateAntigravityTool(item)
+	}
+	item.Error = nil
 	if item.Status == "failed" {
 		item.Error = metadata["rawOutput"]
+		if item.Error == nil {
+			message := acpToolText(metadata["content"])
+			if message == "" {
+				message = "Tool call failed"
+			}
+			item.Error = map[string]any{"message": message}
+		}
 	}
 }
 
 func extractACPChunkText(upd map[string]any) string {
 	if c, ok := upd["content"].(map[string]any); ok {
-		if t, ok := c["text"].(string); ok {
-			return t
+		// The daemon's handoff is an embedded context resource, never a user
+		// message. Native live echoes and session/load replay use this same path.
+		if c["type"] == "resource" {
+			resource, _ := c["resource"].(map[string]any)
+			if resource["uri"] == "byspace://chat-history" {
+				return ""
+			}
 		}
+		return acpContentText(c)
 	}
 	if t, ok := upd["text"].(string); ok {
 		return t
@@ -984,6 +1261,80 @@ func (s *ACPSession) flushTailOnExit() {
 	}
 }
 
+// ApplyFeatureValues waits for native controls before acknowledging the change.
+func (s *ACPSession) ApplyFeatureValues(ctx context.Context, values map[string]any) error {
+	for key, value := range values {
+		switch key {
+		case acpAutoAcceptFeatureID:
+			if _, ok := value.(bool); !ok {
+				return fmt.Errorf("auto_accept requires a boolean")
+			}
+		case "agent", "fast":
+			if _, ok := value.(string); !ok {
+				return fmt.Errorf("%s requires a native selection", key)
+			}
+		default:
+			return fmt.Errorf("unsupported ACP feature %q", key)
+		}
+	}
+	for _, control := range []struct{ key, category string }{{"agent", "_agent"}, {"fast", "fast"}} {
+		if value, exists := values[control.key]; exists {
+			if err := s.setConfigOptionValue(ctx, control.category, value.(string)); err != nil {
+				return err
+			}
+		}
+	}
+	if value, exists := values[acpAutoAcceptFeatureID]; exists {
+		s.mu.Lock()
+		s.autoAccept = value.(bool)
+		s.mu.Unlock()
+	}
+	return nil
+}
+
+// FeatureDefinitions returns the controls negotiated by this native ACP session.
+func (s *ACPSession) FeatureDefinitions() []FeatureDefinition {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	features := acpFeaturesForProvider(s.provider, s.configOptions)
+	for index := range features {
+		if features[index].ID == acpAutoAcceptFeatureID {
+			features[index].DefaultValue = s.autoAccept
+		}
+	}
+	return features
+}
+
+func (s *ACPSession) shouldAutoAcceptPermission(options []any) bool {
+	s.mu.Lock()
+	enabled := s.autoAccept || s.hermesFullAccess
+	s.mu.Unlock()
+	return enabled && !isACPChooserRequest(options)
+}
+
+func firstACPAllowOption(options []any) map[string]any {
+	for _, raw := range options {
+		option, _ := raw.(map[string]any)
+		kind, _ := option["kind"].(string)
+		if option != nil && strings.HasPrefix(kind, "allow") {
+			return option
+		}
+	}
+	return nil
+}
+
+func isACPChooserRequest(options []any) bool {
+	allowed := 0
+	for _, raw := range options {
+		option, _ := raw.(map[string]any)
+		kind, _ := option["kind"].(string)
+		if strings.HasPrefix(kind, "allow") {
+			allowed++
+		}
+	}
+	return allowed > 1
+}
+
 // recordNegotiatedSelectionLocked records state returned by the agent, separately from the
 // optimistic fields assigned by setters. Conformance uses this distinction to verify selection.
 func (s *ACPSession) recordNegotiatedSelectionLocked(kind, value string) {
@@ -1001,14 +1352,22 @@ func (s *ACPSession) recordNegotiatedSelectionLocked(kind, value string) {
 func (s *ACPSession) applyNegotiatedConfigOptionsLocked(options []any) []map[string]any {
 	s.configOptions = options
 	var events []map[string]any
-	model := acpOption(options, "model").current
-	// Some native agents acknowledge set_model via config_option_update.
-	if model != "" && (len(s.nativeModels) == 0 || slices.ContainsFunc(s.nativeModels, func(m sdk.Model) bool { return m.ID == model })) {
+	modelOption := acpOption(options, "model")
+	model := modelOption.current
+	// Config selectors can supersede a deprecated native model inventory. Goose can clear
+	// the current model when a newly selected backend has not picked one yet.
+	if model != "" || s.provider == "goose" && modelOption.id != "" {
 		s.model = model
 		s.recordNegotiatedSelectionLocked("model", model)
-		events = append(events, map[string]any{"type": "model_changed", "provider": s.provider, "modelId": model})
+		events = append(events, map[string]any{"type": "model_changed", "provider": s.provider, "modelId": s.gooseModelIDLocked(model)})
 	}
-	if mode := acpOption(options, "mode").current; mode != "" && len(s.nativeModes) == 0 {
+	if mode := acpOption(options, "mode").current; mode != "" && (len(s.nativeModes) == 0 || s.provider == "hermes") {
+		if isAntigravity(s.provider) {
+			mode = s.agyReportedModeLocked(mode)
+		}
+		if s.provider == "hermes" && s.hermesFullAccess && mode == "ask" {
+			mode = hermesFullAccessMode
+		}
 		s.modeID = mode
 		s.recordNegotiatedSelectionLocked("mode", mode)
 		events = append(events, map[string]any{"type": "mode_changed", "provider": s.provider, "currentModeId": mode})
@@ -1017,6 +1376,12 @@ func (s *ACPSession) applyNegotiatedConfigOptionsLocked(options []any) []map[str
 		s.thinking = effort
 		s.recordNegotiatedSelectionLocked("thinking", effort)
 		events = append(events, map[string]any{"type": "thinking_option_changed", "provider": s.provider, "thinkingOptionId": effort})
+	}
+	if s.provider == "copilot" {
+		s.normalizeCopilotCatalogLocked()
+	}
+	if s.provider == "hermes" {
+		s.normalizeHermesModeLocked()
 	}
 	return events
 }
@@ -1128,6 +1493,7 @@ func (s *ACPSession) Prompt(ctx context.Context, message string, images []sdk.Im
 		return fmt.Errorf("ACP agent does not support image input")
 	}
 	s.turnCounter++
+	s.resetAntigravityTurnLocked()
 	s.activeTurnID = fmt.Sprintf("turn_%d", s.turnCounter)
 	turnID := s.activeTurnID
 	promptCtx, promptCancel := context.WithCancel(context.Background())
@@ -1145,6 +1511,7 @@ func (s *ACPSession) Prompt(ctx context.Context, message string, images []sdk.Im
 	optimisticMsgID := takeOptimisticMessageID(&s.nextOptimisticMessageID)
 	s.appendUserMessageLocked(userMessage(message, optimisticMsgID))
 	sid := s.sessionID
+	handoff := sdk.ChatHistoryText(ctx)
 	subs := s.copySubscribersLocked()
 	s.mu.Unlock()
 
@@ -1154,6 +1521,9 @@ func (s *ACPSession) Prompt(ctx context.Context, message string, images []sdk.Im
 
 	go func() {
 		promptBlocks := []map[string]any{{"type": "text", "text": message}}
+		if handoff != "" {
+			promptBlocks = append([]map[string]any{{"type": "resource", "resource": map[string]any{"uri": "byspace://chat-history", "mimeType": "text/plain", "text": handoff}}}, promptBlocks...)
+		}
 		promptBlocks = append(promptBlocks, imageBlocksForACP(images)...)
 		res, err := s.rpcCallWithSent(promptCtx, "session/prompt", map[string]any{
 			"sessionId": sid,
@@ -1174,7 +1544,16 @@ func (s *ACPSession) Prompt(ctx context.Context, message string, images []sdk.Im
 			s.cancelPromptForID(turnID, "Cancelled by agent")
 			return
 		}
-		s.finishPromptForID(turnID, err)
+		if err == nil && stopReason == "end_turn" && isAntigravity(s.provider) {
+			s.mu.Lock()
+			if s.activeTurnID == turnID {
+				err = s.antigravityTurnErrorLocked()
+			}
+			s.mu.Unlock()
+		}
+		if !s.deferAntigravityPrompt(turnID, stopReason, err) {
+			s.finishPromptForID(turnID, err)
+		}
 	}()
 	_ = ctx
 	return nil
@@ -1191,10 +1570,16 @@ func (s *ACPSession) finishPromptForID(expectedTurnID string, err error) {
 	s.emitMu.Lock()
 	defer s.emitMu.Unlock()
 	s.mu.Lock()
+	s.finishPromptLocked(expectedTurnID, err)
+}
+
+// Called with emitMu and mu held; releases mu before delivering the terminal.
+func (s *ACPSession) finishPromptLocked(expectedTurnID string, err error) {
 	if s.activeTurnID == "" || s.activeTurnID != expectedTurnID {
 		s.mu.Unlock()
 		return
 	}
+	s.stopAntigravityTimerLocked()
 	if s.interruptTurnID == expectedTurnID && err == nil {
 		s.deliverCancellationLocked("Interrupted")
 		return
@@ -1209,7 +1594,17 @@ func (s *ACPSession) finishPromptForID(expectedTurnID string, err error) {
 		s.mu.Unlock()
 		return
 	}
+	if s.agy != nil {
+		outcome := "completed"
+		if err != nil {
+			outcome = "failed"
+		}
+		s.agy.turnEnd(outcome)
+	}
 	tail := append(s.flushFramesLocked(), resolved...)
+	if s.agy != nil {
+		tail = append(tail, s.agy.takeEvents()...)
+	}
 	hadText := s.activeTextIdx >= 0
 	finishedTurnID := s.activeTurnID
 	if err != nil {
@@ -1237,9 +1632,10 @@ func (s *ACPSession) finishPromptForID(expectedTurnID string, err error) {
 		// A prompt the agent refused (auth, quota, a rejected request) is a failed turn. Reporting
 		// agent_end made the daemon call it completed and write no [System Error] row.
 		events = append(events, map[string]any{
-			"type":   "byspace_turn_failed",
-			"turnId": finishedTurnID,
-			"error":  err.Error(),
+			"type":              "byspace_turn_failed",
+			"turnId":            finishedTurnID,
+			"error":             err.Error(),
+			"admissionRejected": IsNativePromptRejection(err),
 		})
 	} else {
 		events = append(events, map[string]any{"type": "agent_end"})
@@ -1276,6 +1672,13 @@ func (s *ACPSession) Abort(ctx context.Context) error {
 		return nil
 	}
 	s.interruptTurnID = turnID
+	if isAntigravity(s.provider) {
+		s.rememberAntigravityCanceledRequestsLocked()
+	}
+	if isAntigravity(s.provider) && s.antigravity.wireDone {
+		s.deliverCancellationLocked("Interrupted")
+		return nil
+	}
 	events := s.retirePermissionsLocked(nil)
 	subs := s.copySubscribersLocked()
 	s.mu.Unlock()
@@ -1303,6 +1706,7 @@ func (s *ACPSession) sendTurnCancel(ctx context.Context, turnID string) error {
 
 // Teardown ends the transport itself; don't wait on a final pipe write.
 func (s *ACPSession) clearPermissionsLocked() {
+	s.stopAntigravityTimerLocked()
 	clear(s.pendingPermissions)
 	clear(s.permissionRPCIDs)
 	clear(s.permissionTurns)
@@ -1380,6 +1784,10 @@ func (s *ACPSession) retirePermissionsLocked(match func(string) bool) []map[stri
 // finishCancellationLocked clears every client-visible interaction before the
 // turn's terminal event. Native permission requests are answered as cancelled.
 func (s *ACPSession) finishCancellationLocked(reason string) []map[string]any {
+	s.stopAntigravityTimerLocked()
+	if isAntigravity(s.provider) {
+		s.rememberAntigravityCanceledRequestsLocked()
+	}
 	turnID := s.activeTurnID
 	if s.promptCancel != nil {
 		s.promptCancel()
@@ -1389,10 +1797,22 @@ func (s *ACPSession) finishCancellationLocked(reason string) []map[string]any {
 	if s.closed && s.activeTurnID != turnID {
 		return nil
 	}
-	for _, index := range failRunningToolCalls(s.timeline, reason) {
+	var changedTools []int
+	if isAntigravity(s.provider) {
+		changedTools = s.cancelAntigravityToolsLocked()
+	} else {
+		changedTools = failRunningToolCalls(s.timeline, reason)
+	}
+	for _, index := range changedTools {
 		s.frames.AddToolCall(index, s.timeline[index].Item, turnID, nil)
 	}
+	if s.agy != nil {
+		s.agy.turnEnd("canceled")
+	}
 	events := append(s.flushFramesLocked(), resolved...)
+	if s.agy != nil {
+		events = append(events, s.agy.takeEvents()...)
+	}
 	s.status = "idle"
 	s.activeTurnID = ""
 	s.activeTextIdx = -1
@@ -1430,45 +1850,222 @@ func (s *ACPSession) WaitForFinish(ctx context.Context) error {
 func (s *ACPSession) Capabilities() sdk.AgentCapabilities {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	modelConfig := len(acpOption(s.configOptions, "model").choices) > 0
+	modelConfig := len(s.modelChoicesLocked()) > 0
 	modeConfig := len(acpOption(s.configOptions, "mode").choices) > 0
 	thinkingConfig := len(acpOption(s.configOptions, "thought_level").choices) > 0
-	return sdk.AgentCapabilities{
-		SupportsStreaming: true, SupportsSessionPersistence: true, SupportsDynamicModes: len(s.nativeModes) > 0 || modeConfig,
-		SupportsMcpServers: true, SupportsReasoningStream: true, SupportsToolInvocations: true,
-		CanCancel: true, CanSelectModel: len(s.nativeModels) > 0 || modelConfig, CanSelectThinking: thinkingConfig,
-		SupportsImages: acpSupportsImages(s.agentCapabilities), SupportsAttachments: true,
+	if s.provider == "mistral-vibe" {
+		thinkingConfig = len(s.vibeThinkingLocked()) > 0
 	}
+	_, resumeErr := acpResumeMethod(s.agentCapabilities)
+	sessionCapabilities, _ := s.agentCapabilities["sessionCapabilities"].(map[string]any)
+	canLoad, _ := s.agentCapabilities["loadSession"].(bool)
+	canList := acpCapabilityPresent(sessionCapabilities["list"])
+	return sdk.AgentCapabilities{
+		SupportsStreaming: true, SupportsSessionPersistence: resumeErr == nil, SupportsDynamicModes: len(s.nativeModes) > 0 || modeConfig,
+		SupportsMcpServers: true, SupportsReasoningStream: true, SupportsToolInvocations: true,
+		CanCancel: true, CanSelectModel: modelConfig, CanSelectThinking: thinkingConfig,
+		SupportsImages: acpSupportsImages(s.agentCapabilities), SupportsAttachments: true,
+		SupportsNativeSubagents: s.agy != nil, SupportsHistoryImport: canList && canLoad, SupportsSessionListing: canList,
+	}
+}
+
+// AvailableModes reports the negotiated session catalog, not the generic ACP placeholder.
+func (s *ACPSession) AvailableModes() []ModeDefinition {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.provider == "hermes" {
+		return s.hermesModesLocked()
+	}
+	modes := s.nativeModes
+	if len(modes) == 0 {
+		modes = acpOption(s.configOptions, "mode").choices
+	}
+	out := append([]ModeDefinition{}, modes...)
+	if s.provider == "mistral-vibe" {
+		decorateVibeModes(out)
+	}
+	if isAntigravity(s.provider) {
+		return agyModes(out)
+	}
+	return out
 }
 
 func (s *ACPSession) GetState(_ context.Context) (*sdk.SessionState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	state := &sdk.SessionState{
-		SessionID:     s.sessionID,
-		ThinkingLevel: s.thinking,
-		IsStreaming:   s.status == "running",
+		SessionID:      s.sessionID,
+		SessionName:    s.currentTitle,
+		LastActivityAt: s.lastActivityAt,
+		ModeID:         s.modeID,
+		ThinkingLevel:  s.thinking,
+		IsStreaming:    s.status == "running",
 	}
 	if s.model != "" {
-		state.Model = &sdk.Model{Provider: s.provider, ID: s.model, Name: s.model}
+		model := s.gooseModelIDLocked(s.model)
+		state.Model = &sdk.Model{Provider: s.provider, ID: model, Name: model}
 	}
 	return state, nil
 }
 
-func (s *ACPSession) SetModel(ctx context.Context, provider, modelID string) (*sdk.Model, error) {
-	if err := s.setSelection(ctx, "model", modelID); err != nil {
-		return nil, err
+func (s *ACPSession) setConfigOptionValue(ctx context.Context, category, value string) error {
+	s.mu.Lock()
+	sid := s.sessionID
+	option := acpOption(s.configOptions, category)
+	s.mu.Unlock()
+	if option.id == "" || !option.contains(value) {
+		return fmt.Errorf("ACP %s %q is not available as a config option", category, value)
+	}
+	result, err := s.rpcCall(ctx, "session/set_config_option", map[string]any{
+		"sessionId": sid, "configId": option.id, "value": value,
+	})
+	if err != nil {
+		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return &sdk.Model{Provider: provider, ID: s.model, Name: s.model}, nil
+	if options, ok := result["configOptions"].([]any); ok {
+		s.applyNegotiatedConfigOptionsLocked(options)
+	} else {
+		for _, raw := range s.configOptions {
+			entry, _ := raw.(map[string]any)
+			entryCategory, _ := entry["category"].(string)
+			if entryCategory == category {
+				entry["currentValue"] = value
+				break
+			}
+		}
+		switch category {
+		case "model":
+			s.model = value
+		case "thought_level":
+			s.thinking = value
+		}
+	}
+	return nil
+}
+
+func (s *ACPSession) SetModel(ctx context.Context, provider, modelID string) (*sdk.Model, error) {
+	s.mu.Lock()
+	var modelIDs []string
+	for _, choice := range s.modelChoicesLocked() {
+		modelIDs = append(modelIDs, choice.ID)
+	}
+	modelID, legacyThinking := ResolveACPModelSelection(s.provider, modelID, modelIDs)
+	s.mu.Unlock()
+	handled := false
+	if s.provider == "goose" {
+		var err error
+		handled, err = s.setGooseModel(ctx, modelID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if !handled {
+		if err := s.setSelection(ctx, "model", modelID); err != nil {
+			return nil, err
+		}
+
+	}
+	if legacyThinking != "" {
+		s.mu.Lock()
+		advertised := acpOption(s.configOptions, "thought_level").contains(legacyThinking)
+		s.mu.Unlock()
+		if advertised {
+			if err := s.SetThinkingLevel(ctx, legacyThinking); err != nil {
+				return nil, err
+			}
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	model := s.gooseModelIDLocked(s.model)
+	return &sdk.Model{Provider: provider, ID: model, Name: model}, nil
 }
 
 func (s *ACPSession) SetMode(ctx context.Context, modeID string) error {
+	if isAntigravity(s.provider) {
+		return s.setAgyMode(ctx, modeID)
+	}
+	if s.provider == "hermes" {
+		return s.setHermesMode(ctx, modeID)
+	}
+	if s.provider != "copilot" {
+		return s.setSelection(ctx, "mode", modeID)
+	}
+	if modeID == copilotAllowAllModeID {
+		if err := s.setSelection(ctx, "mode", copilotAgentModeID); err != nil {
+			return err
+		}
+		if err := s.setACPConfigID(ctx, copilotAllowAllConfigID, "on"); err != nil {
+			return err
+		}
+		s.mu.Lock()
+		s.modeID = copilotAllowAllModeID
+		s.mu.Unlock()
+		return nil
+	}
+	modeID = copilotModeID(modeID)
+	s.mu.Lock()
+	leavingAllowAll := s.modeID == copilotAllowAllModeID
+	s.mu.Unlock()
+	if leavingAllowAll {
+		if err := s.setACPConfigID(ctx, copilotAllowAllConfigID, "off"); err != nil {
+			return err
+		}
+	}
 	return s.setSelection(ctx, "mode", modeID)
 }
 
+func (s *ACPSession) setACPConfigID(ctx context.Context, configID, value string) error {
+	s.mu.Lock()
+	var option acpConfigOption
+	for _, raw := range s.configOptions {
+		entry, _ := raw.(map[string]any)
+		id, _ := entry["id"].(string)
+		if id == configID {
+			choices, _ := entry["options"].([]any)
+			current, _ := entry["currentValue"].(string)
+			option = acpConfigOption{id: id, current: current, choices: acpChoices(choices)}
+			break
+		}
+	}
+	sid := s.sessionID
+	s.mu.Unlock()
+	if option.id == "" || !option.contains(value) {
+		return fmt.Errorf("ACP config %s value %q is unavailable", configID, value)
+	}
+	result, err := s.rpcCall(ctx, "session/set_config_option", map[string]any{
+		"sessionId": sid, "configId": configID, "value": value,
+	})
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if options, ok := result["configOptions"].([]any); ok {
+		s.applyNegotiatedConfigOptionsLocked(options)
+	} else {
+		for _, raw := range s.configOptions {
+			entry, _ := raw.(map[string]any)
+			if entry["id"] == configID {
+				entry["currentValue"] = value
+			}
+		}
+	}
+	s.normalizeCopilotCatalogLocked()
+	s.mu.Unlock()
+	return nil
+}
+
 func (s *ACPSession) SetThinkingLevel(ctx context.Context, level string) error {
+	if s.provider == "mistral-vibe" {
+		s.mu.Lock()
+		available := s.vibeSupportsThinkingLocked(level)
+		s.mu.Unlock()
+		if !available {
+			return fmt.Errorf("Vibe thinking level %q is not available for the selected model", level)
+		}
+	}
 	return s.setSelection(ctx, "thought_level", level)
 }
 
@@ -1476,12 +2073,16 @@ func (s *ACPSession) setSelection(ctx context.Context, category, value string) e
 	s.mu.Lock()
 	sid := s.sessionID
 	models, modes, options := s.nativeModels, s.nativeModes, s.configOptions
+	modelRevision := s.negotiatedSelectionRevisions["model"]
+	modeRevision := s.negotiatedSelectionRevisions["mode"]
+	requireModelConfirmation := category == "model" && acpPerModelThinking(s.provider) && acpOption(options, "model").hasChoices
+	requireModeConfirmation := category == "mode" && isAntigravity(s.provider) && len(modes) == 0 && acpOption(options, "mode").hasChoices
 	s.mu.Unlock()
 	method := "session/set_config_option"
 	params := map[string]any{"sessionId": sid}
 	unavailable := fmt.Errorf("ACP %s %q is not available", category, value)
 	switch {
-	case category == "model" && len(models) > 0:
+	case category == "model" && !acpOption(options, "model").hasChoices && len(models) > 0:
 		if !slices.ContainsFunc(models, func(model sdk.Model) bool { return model.ID == value }) {
 			return unavailable
 		}
@@ -1513,7 +2114,7 @@ func (s *ACPSession) setSelection(ctx context.Context, category, value string) e
 	defer s.mu.Unlock()
 	if options, ok := result["configOptions"].([]any); ok {
 		s.applyNegotiatedConfigOptionsLocked(options)
-	} else {
+	} else if !requireModelConfirmation && !requireModeConfirmation {
 		switch category {
 		case "model":
 			s.model = value
@@ -1522,6 +2123,12 @@ func (s *ACPSession) setSelection(ctx context.Context, category, value string) e
 		case "thought_level":
 			s.thinking = value
 		}
+	}
+	if requireModelConfirmation && (s.negotiatedSelectionRevisions["model"] <= modelRevision || s.negotiatedSelections["model"] != value) {
+		return fmt.Errorf("ACP agent did not confirm model selection %q", value)
+	}
+	if requireModeConfirmation && (s.negotiatedSelectionRevisions["mode"] <= modeRevision || acpOption(s.configOptions, "mode").current != value) {
+		return fmt.Errorf("ACP agent did not confirm mode selection %q", value)
 	}
 	return nil
 }
@@ -1537,6 +2144,11 @@ func (s *ACPSession) GetCommands(ctx context.Context) ([]sdk.SlashCommand, error
 	defer s.mu.Unlock()
 	out := make([]sdk.SlashCommand, len(s.commands))
 	copy(out, s.commands)
+	if isAntigravity(s.provider) {
+		for index := range out {
+			out[index].Kind = agyCommandKind(out[index].Name)
+		}
+	}
 	return out, nil
 }
 
@@ -1552,10 +2164,11 @@ const (
 // would answer with an empty palette. Ported from the node daemon's per-provider
 // initialCommandsWaitTimeoutMs (cursor/kiro/trae = 10s).
 var acpSlowCommandProviders = map[string]time.Duration{
-	"cursor":  10 * time.Second,
-	"kiro":    10 * time.Second,
-	"trae":    10 * time.Second,
-	"traecli": 10 * time.Second,
+	"cursor":       10 * time.Second,
+	"kiro":         10 * time.Second,
+	"trae":         10 * time.Second,
+	"traecli":      10 * time.Second,
+	"mistral-vibe": 10 * time.Second,
 }
 
 func (s *ACPSession) commandWaitTimeout() time.Duration {
@@ -1674,7 +2287,11 @@ func (s *ACPSession) RespondToPermission(requestID string, resp map[string]any) 
 	var result map[string]any
 	var err error
 	if form := s.elicitationForms[requestID]; form != nil {
-		result, err = form.result(resp)
+		if isAntigravity(s.provider) {
+			result, err = antigravityFormResult(form, request, resp)
+		} else {
+			result, err = form.result(resp)
+		}
 	} else {
 		var selected map[string]any
 		selected, err = acpPermissionOutcome(request, resp)
@@ -1695,6 +2312,9 @@ func (s *ACPSession) RespondToPermission(requestID string, resp map[string]any) 
 	}
 	s.mu.Lock()
 	s.settlePermissionLocked(requestID, rpcID, err)
+	if s.antigravity.deferred {
+		s.scheduleAntigravitySettlementLocked()
+	}
 	s.mu.Unlock()
 	return err
 }
@@ -1743,14 +2363,6 @@ func acpPermissionOutcome(request, resp map[string]any) (map[string]any, error) 
 		outcome = map[string]any{"outcome": "selected", "optionId": selected["optionId"]}
 	}
 	return outcome, nil
-}
-
-func (s *ACPSession) ListSubagents(_ string) []sdk.SubagentDescriptor {
-	return []sdk.SubagentDescriptor{}
-}
-
-func (s *ACPSession) GetSubagent(_, _ string) (sdk.SubagentDescriptor, bool) {
-	return sdk.SubagentDescriptor{}, false
 }
 
 func (s *ACPSession) OnEvent(fn func(map[string]any)) func() {
@@ -1888,6 +2500,10 @@ func (s *ACPSession) Close() error {
 	s.clearPermissionsLocked()
 	s.status = "closed"
 	frames := s.finishCancellationLocked("Session closed")
+	if s.agy != nil {
+		s.agy.close()
+		frames = append(frames, s.agy.takeEvents()...)
+	}
 	s.frames.Stop()
 	subs := s.copySubscribersLocked()
 	s.eventSubscribers = make(map[int]func(map[string]any))

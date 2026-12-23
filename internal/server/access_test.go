@@ -240,11 +240,23 @@ func TestAccessRPCsPolicyEvictionAndSessionScope(t *testing.T) {
 	sendSessionFrame(t, ctx, ownerWS, map[string]any{
 		"type": "access.account.update.request", "requestId": "update_1", "label": "Owner One",
 	})
-	updatePayload := readUntilSessionType(t, ctx, ownerWS, "access.account.update.response", "")
+	var updatePayload, changed map[string]any
+	for updatePayload == nil || changed == nil {
+		_, data, err := ownerWS.Read(ctx)
+		if err != nil {
+			t.Fatalf("waiting for account update response and changed push: %v", err)
+		}
+		if payload, ok := matchSessionFrame(data, "access.account.update.response", ""); ok {
+			updatePayload = payload
+			continue
+		}
+		if payload, ok := matchSessionFrame(data, "access.accounts.changed", ""); ok {
+			changed = payload
+		}
+	}
 	if updatePayload["account"].(map[string]any)["label"] != "Owner One" {
 		t.Fatalf("update payload = %+v", updatePayload)
 	}
-	changed := readUntilSessionType(t, ctx, ownerWS, "access.accounts.changed", "")
 	if changed["subscriptionId"] != subscriptionID {
 		t.Fatalf("changed payload = %+v", changed)
 	}

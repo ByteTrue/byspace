@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { forkBySpaceHomeMetadata, resolveBySpaceHomePath } from "./byspace-home-fork";
 import { startIsolatedHostDaemon } from "./isolated-host-daemon";
 import { startLocalGoRelay, type LocalGoRelay } from "./local-go-relay";
+import { configureWorkerProviders, writeWorkerDaemonConfig } from "./worker-provider-config";
 
 export interface E2EWorker {
   close(): Promise<void>;
@@ -16,6 +17,8 @@ export interface E2EWorkerOptions {
   injectBySpaceTools?: boolean;
   daemonConfig?: Record<string, unknown>;
   environment?: Record<string, string>;
+  /** Real-provider suites opt out; ordinary workers use only explicit provider fixtures. */
+  isolateProviders?: boolean;
 }
 
 function resolveOptionalHome(value: string | undefined): string | null {
@@ -158,10 +161,7 @@ async function applyMetadataFork(targetHome: string, providerIds: string[]): Pro
       return [providerId, provider];
     }),
   );
-  await writeFile(
-    path.join(targetHome, "config.json"),
-    `${JSON.stringify({ version: 1, agents: { providers } }, null, 2)}\n`,
-  );
+  await writeWorkerDaemonConfig(targetHome, { version: 1, agents: { providers } });
 }
 
 export async function startE2EWorker(
@@ -180,15 +180,14 @@ export async function startE2EWorker(
   let relay: LocalGoRelay | null = null;
   let daemon: Awaited<ReturnType<typeof startIsolatedHostDaemon>> | null = null;
   try {
+    await mkdir(byspaceHome, { recursive: true });
     await applyMetadataFork(byspaceHome, options.forkProviders ?? []);
     // Worker-scoped fixture config lets a spec exercise provider discovery without
     // reading the developer's provider state or sharing configuration with other specs.
     if (options.daemonConfig) {
-      await writeFile(
-        path.join(byspaceHome, "config.json"),
-        `${JSON.stringify(options.daemonConfig, null, 2)}\n`,
-      );
+      await writeWorkerDaemonConfig(byspaceHome, options.daemonConfig);
     }
+    await configureWorkerProviders(byspaceHome, options.isolateProviders !== false);
     if (options.injectBySpaceTools) {
       await enableBySpaceTools(byspaceHome);
     }
@@ -263,22 +262,15 @@ async function enableBySpaceTools(byspaceHome: string): Promise<void> {
   const existing = existsSync(configPath)
     ? JSON.parse(await readFile(configPath, "utf8"))
     : { version: 1 };
-  await writeFile(
-    configPath,
-    `${JSON.stringify(
-      {
-        ...existing,
-        daemon: {
-          ...existing.daemon,
-          mcp: {
-            ...existing.daemon?.mcp,
-            enabled: true,
-            injectIntoAgents: true,
-          },
-        },
+  await writeWorkerDaemonConfig(byspaceHome, {
+    ...existing,
+    daemon: {
+      ...existing.daemon,
+      mcp: {
+        ...existing.daemon?.mcp,
+        enabled: true,
+        injectIntoAgents: true,
       },
-      null,
-      2,
-    )}\n`,
-  );
+    },
+  });
 }

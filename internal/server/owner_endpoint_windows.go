@@ -4,22 +4,24 @@ package server
 
 import (
 	"context"
-	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"net"
+	"path/filepath"
 
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
 )
 
-func resolveOwnerEndpoint(_ string) (ownerEndpointSpec, error) {
-	buf := make([]byte, 16)
-	if _, err := rand.Read(buf); err != nil {
+func resolveOwnerEndpoint(homeDir string) (ownerEndpointSpec, error) {
+	absHome, err := filepath.Abs(homeDir)
+	if err != nil {
 		return ownerEndpointSpec{}, err
 	}
+	sum := sha256.Sum256([]byte(absHome))
 	return ownerEndpointSpec{
-		endpoint: `\\.\pipe\byspace-owner-` + hex.EncodeToString(buf),
+		endpoint: "\\\\.\\pipe\\byspace-owner-" + hex.EncodeToString(sum[:16]),
 	}, nil
 }
 

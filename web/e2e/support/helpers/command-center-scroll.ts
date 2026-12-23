@@ -25,12 +25,19 @@ export async function observeCommandCenterScroll(page: Page): Promise<void> {
 
     const discoverPanel = new MutationObserver(() => {
       const panel = document.querySelector<HTMLElement>('[data-testid="command-center-panel"]');
-      const firstResult = panel?.querySelector<HTMLElement>('[role="option"], [role="button"]');
+      const firstResult =
+        panel?.querySelector<HTMLElement>('[role="option"]') ??
+        panel?.querySelector<HTMLElement>('[role="button"]');
       if (!panel || !firstResult) return;
 
       let viewport = firstResult.parentElement;
       while (viewport && viewport !== panel && viewport.scrollHeight <= viewport.clientHeight) {
         viewport = viewport.parentElement;
+      }
+      if (!viewport || viewport === panel) {
+        viewport =
+          firstResult.closest<HTMLElement>('[role="listbox"]') ??
+          panel.querySelector<HTMLElement>('[data-testid="command-center-results"]');
       }
       if (!viewport || viewport === panel) return;
 
@@ -127,9 +134,20 @@ export async function expectVisibleKeyboardNavigationNotToScroll(
   const scrollSamples = await commandCenterRows(panel)
     .first()
     .evaluate(async (firstResult) => {
+      const panelElement = firstResult.closest<HTMLElement>('[data-testid="command-center-panel"]');
       let viewport = firstResult.parentElement;
-      while (viewport && viewport.scrollHeight <= viewport.clientHeight) {
+      while (
+        viewport &&
+        viewport !== panelElement &&
+        viewport.scrollHeight <= viewport.clientHeight
+      ) {
         viewport = viewport.parentElement;
+      }
+      if (!viewport || viewport === panelElement) {
+        viewport =
+          firstResult.closest<HTMLElement>('[role="listbox"]') ??
+          panelElement?.querySelector<HTMLElement>('[data-testid="command-center-results"]') ??
+          null;
       }
       if (!viewport) throw new Error("Could not find the command center scroll viewport");
 

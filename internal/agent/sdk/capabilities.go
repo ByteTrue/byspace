@@ -10,19 +10,43 @@ func DefaultAgentCapabilities() AgentCapabilities {
 	}
 }
 
+type ModeDefinition struct {
+	ID             string `json:"id"`
+	Label          string `json:"label"`
+	Description    string `json:"description,omitempty"`
+	Icon           string `json:"icon,omitempty"`
+	ColorTier      string `json:"colorTier,omitempty"`
+	PermissionTier string `json:"permissionTier,omitempty"`
+	IsUnattended   bool   `json:"isUnattended,omitempty"`
+	// UnattendedExplicit prevents inherited metadata from overriding an observed false value.
+	UnattendedExplicit bool `json:"-"`
+}
+
+// CapabilitySnapshot is a last observed session contract, scoped to its configured adapter.
+// A nil snapshot means unobserved; false fields in a present snapshot mean unsupported.
+type CapabilitySnapshot struct {
+	AdapterKey         string            `json:"adapterKey"`
+	Capabilities       AgentCapabilities `json:"capabilities"`
+	RewindConversation bool              `json:"rewindConversation"`
+	RewindFiles        bool              `json:"rewindFiles"`
+	RewindBoth         bool              `json:"rewindBoth"`
+	Modes              []ModeDefinition  `json:"modes"`
+}
+
 type AgentCapabilities struct {
-	SupportsStreaming          bool
-	SupportsSessionPersistence bool
-	SupportsDynamicModes       bool
-	SupportsMcpServers         bool
-	SupportsReasoningStream    bool
-	SupportsToolInvocations    bool
-	CanCancel                  bool
-	CanSelectModel             bool
-	CanSelectThinking          bool
-	SupportsImages             bool
-	SupportsAttachments        bool
-	SupportsNativeArchive      bool
-	SupportsHistoryImport      bool
-	SupportsNativeSubagents    bool
+	SupportsStreaming          bool `json:"supportsStreaming"`
+	SupportsSessionPersistence bool `json:"supportsSessionPersistence"`
+	SupportsSessionListing     bool `json:"supportsSessionListing"`
+	SupportsDynamicModes       bool `json:"supportsDynamicModes"`
+	SupportsMcpServers         bool `json:"supportsMcpServers"`
+	SupportsReasoningStream    bool `json:"supportsReasoningStream"`
+	SupportsToolInvocations    bool `json:"supportsToolInvocations"`
+	CanCancel                  bool `json:"canCancel"`
+	CanSelectModel             bool `json:"canSelectModel"`
+	CanSelectThinking          bool `json:"canSelectThinking"`
+	SupportsImages             bool `json:"supportsImages"`
+	SupportsAttachments        bool `json:"supportsAttachments"`
+	SupportsNativeArchive      bool `json:"supportsNativeArchive"`
+	SupportsHistoryImport      bool `json:"supportsHistoryImport"`
+	SupportsNativeSubagents    bool `json:"supportsNativeSubagents"`
 }

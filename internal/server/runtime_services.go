@@ -928,8 +928,9 @@ func (s *Server) runPlacementTick() {
 // renders from it, so a catalog change has to reach them without a manual refresh; `only` narrows
 // the push to the cards a caller touched. The push omits requestId because it answers no request.
 //
-// The rebuilt catalog also replaces the cached one, so a sheet that reconnects right after gets the
-// same entries the push carried instead of re-probing every provider CLI.
+// Each provider publishes as soon as it settles. A host refresh also refreshes that provider in
+// cached workspace scopes. Workspace-scoped providers discover in their own cwd; global
+// providers bind the same fresh result without launching again. Confirmed missing scopes are pruned.
 func (s *Server) pushProviderSnapshot(ctx context.Context, cfg map[string]any, only []string, cwd string) bool {
 	probeCtx, finish := s.beginCheckoutProbe(ctx, cwd)
 	// An archived scope is no longer a client of discovery. Don't retry or
@@ -938,30 +939,96 @@ func (s *Server) pushProviderSnapshot(ctx context.Context, cfg map[string]any, o
 		return true
 	}
 	defer finish()
-	catalog, current := s.rebuildProviderCatalog(probeCtx, cfg, cwd)
-	if probeCtx.Err() == context.Canceled {
-		return true
+	ctx = probeCtx
+	s.invalidateChangedGooseCatalogs()
+	s.recordProviderCatalogRefresh(only)
+	if providerCatalogKey(cwd) != "" {
+		_, current := s.rebuildProviderCatalogFor(ctx, cfg, cwd, only)
+		if ctx.Err() == context.Canceled {
+			return true
+		}
+		return current
 	}
-	if !current {
-		// A newer build or a providers edit overtook this one while it probed: broadcasting it
-		// would put back a provider the user just removed, or take away one just added.
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(s.backgroundContext(), cancel)
+	defer stop()
+	defer cancel()
+	s.providerCatalogMu.Lock()
+	if s.providerCatalogCacheClosed || ctx.Err() != nil {
+		s.providerCatalogMu.Unlock()
 		return false
 	}
-	entries := catalog.entries
-	if len(only) > 0 {
-		entries = filterSnapshotEntries(entries, only)
+	if s.providerCatalogInvalidated == nil {
+		s.providerCatalogInvalidated = make(chan struct{})
 	}
-	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
+	invalidated := s.providerCatalogInvalidated
+	s.providerCatalogMu.Unlock()
+	scopes := s.pruneProviderCatalogWorkspaces(ctx, invalidated)
+	if len(only) == 0 {
+		for _, entry := range s.buildCatalog(cfg, nil).entries {
+			if id, ok := entry["provider"].(string); ok {
+				only = append(only, id)
+			}
+		}
+	}
+	results := make(chan bool, len(only))
+	seen := make(map[string]bool, len(only))
+	for _, id := range only {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		go func() {
+			// Populate shared global catalogs before binding workspaces. Each scoped provider walks
+			// its workspaces serially; independent providers remain parallel within the probe limit.
+			current := s.refreshProviderCatalogEntry(ctx, cfg, "", id, catalogRefreshManual, invalidated)
+			reason := catalogRefreshManual
+			if providerCatalogIsGlobal(cfg, id) {
+				reason = catalogRefreshReuse
+			}
+			for _, scope := range scopes {
+				scopeCtx, done := s.beginCheckoutProbe(ctx, scope)
+				if done == nil {
+					continue
+				}
+				updated := s.refreshProviderCatalogEntry(scopeCtx, cfg, scope, id, reason, invalidated)
+				done()
+				if scopeCtx.Err() == context.Canceled {
+					updated = false
+				}
+				current = current || updated
+			}
+			results <- current
+		}()
+	}
+	committed := false
+	for range seen {
+		current := <-results
+		committed = committed || current
+	}
+	return committed
+}
+
+func (s *Server) broadcastProviderSnapshot(cwd string) bool {
+	s.providerCatalogPublishMu.Lock()
+	defer s.providerCatalogPublishMu.Unlock()
+	s.providerCatalogMu.Lock()
+	current := s.providerCatalogs[providerCatalogKey(cwd)]
+	closed := s.providerCatalogCacheClosed
+	s.providerCatalogMu.Unlock()
+	if closed || current == nil {
+		return false
+	}
+	// Announce the complete current scope, not the provider that triggered this refresh.
+	// Both the app cache and the SDK replace a scope when they resolve an announcement.
+	// Reuse the catalog identity/freshness and let observed clients pull its compact body;
+	// independent provider completions must not each serialize the whole model catalog.
 	payload := map[string]any{
-		"generatedAt":     nowStr,
-		"entries":         entries,
-		"snapshotHash":    providerSnapshotHash(entries),
-		"fetchedAt":       providerFetchedAt(entries, nowStr),
-		"compactSnapshot": providers.BuildCompactSnapshot(entries),
+		"generatedAt":  current.generatedAt,
+		"entries":      []any{},
+		"snapshotHash": current.hash,
+		"fetchedAt":    current.fetchedAt,
 	}
-	// `cwd` scopes the push: the client keys its cached snapshot by scope, and a narrowed refresh
-	// in one workspace must not overwrite the host catalog. It is optional, not nullable — a null
-	// makes the client drop the whole update.
 	if key := providerCatalogKey(cwd); key != "" {
 		payload["cwd"] = key
 	}
@@ -979,7 +1046,9 @@ func patchTouchesProviders(patch map[string]any) bool {
 	return hasProviders || hasRemovals || hasGeneration
 }
 
+// providersFromConfig is a read-only effective view. Persist patches against the raw config,
+// never this projection, so inherited launch settings do not become overrides.
 func providersFromConfig(cfg map[string]any) map[string]any {
-	providers, _ := cfg["providers"].(map[string]any)
-	return providers
+	configured, _ := cfg["providers"].(map[string]any)
+	return providers.EffectiveProviderConfigs(configured)
 }

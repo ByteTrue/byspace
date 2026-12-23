@@ -219,3 +219,56 @@ func TestACPPermissionDenyCanSelectNativeReject(t *testing.T) {
 		t.Fatalf("deny response = %s", writer.String())
 	}
 }
+
+func TestACPAutoAcceptApprovesSingleAllowOptionButLeavesChooserForUser(t *testing.T) {
+	var events []map[string]any
+	s := newACPUpdateTestSession(&events)
+	defer s.frames.Stop()
+	s.autoAccept = true
+	s.pendingPermissions = map[string]map[string]any{}
+	s.permissionRPCIDs = map[string]any{}
+	s.permissionTurns = map[string]string{}
+	writer := &acpPermissionWriter{}
+	s.stdin = writer
+	s.handleNotificationOrRequest("session/request_permission", 10, map[string]any{"params": map[string]any{
+		"toolCall": map[string]any{"toolCallId": "single", "title": "Read file"},
+		"options":  []any{map[string]any{"optionId": "allow-once", "name": "Allow", "kind": "allow_once"}},
+	}})
+	if len(events) != 0 || !bytes.Contains(writer.Bytes(), []byte(`"optionId":"allow-once"`)) {
+		t.Fatalf("single permission was not accepted locally: events=%+v response=%s", events, writer.String())
+	}
+	s.handleNotificationOrRequest("session/request_permission", 11, map[string]any{"params": map[string]any{
+		"toolCall": map[string]any{"toolCallId": "choice", "title": "Choose approach"},
+		"options": []any{
+			map[string]any{"optionId": "a", "name": "Option A", "kind": "allow_once"},
+			map[string]any{"optionId": "b", "name": "Option B", "kind": "allow_once"},
+		},
+	}})
+	if len(events) != 1 || events[0]["type"] != "permission_requested" {
+		t.Fatalf("permission chooser was auto accepted: %+v", events)
+	}
+}
+
+func TestACPFeatureSelectionUpdatePublishesNegotiatedValue(t *testing.T) {
+	var events []map[string]any
+	s := newACPUpdateTestSession(&events)
+	defer s.frames.Stop()
+	s.provider = "copilot"
+	s.configOptions = []any{map[string]any{
+		"id": "agent", "category": "_agent", "type": "select", "currentValue": "review",
+		"options": []any{map[string]any{"value": "review", "name": "Review"}},
+	}}
+	acpUpdate(s, map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{map[string]any{
+		"id": "agent", "category": "_agent", "type": "select", "currentValue": "", "options": []any{map[string]any{"value": "review", "name": "Review"}},
+	}}})
+	found := false
+	for _, event := range events {
+		if event["type"] == "feature_values_changed" {
+			values, _ := event["featureValues"].(map[string]any)
+			found = values["agent"] == ""
+		}
+	}
+	if !found {
+		t.Fatalf("missing provider-originated default selection event: %+v", events)
+	}
+}

@@ -31,6 +31,7 @@ type LaunchConfig struct {
 	Args    []string
 	Cwd     string
 	Env     []string
+	OnEvent func(map[string]any)
 }
 
 type rpcResponse struct {
@@ -123,6 +124,10 @@ func Start(cfg LaunchConfig) (*Process, error) {
 		subs:       make(map[int]func(map[string]any)),
 		done:       make(chan struct{}),
 	}
+	if cfg.OnEvent != nil {
+		p.subs[0] = cfg.OnEvent
+		p.nextSub = 1
+	}
 
 	go p.readStderr()
 	go p.readStdout()
@@ -171,13 +176,11 @@ func (p *Process) readStdout() {
 	waitErr := p.process.Wait()
 	<-p.stderrDone
 	p.mu.Lock()
-	stderrText := strings.TrimSpace(p.stderrBuf.String())
+	// Native stderr may contain credentials or account paths. Keep the captured tail only
+	// for bounded internal diagnostics; the process error exposed through sessions,
+	// diagnostics, and UI surfaces stays a generic exit description.
 	if waitErr != nil {
-		if stderrText != "" {
-			p.exitErr = fmt.Errorf("process exited (%v): %s", waitErr, stderrText)
-		} else {
-			p.exitErr = fmt.Errorf("process exited (%v)", waitErr)
-		}
+		p.exitErr = fmt.Errorf("process exited (%v)", waitErr)
 	} else {
 		p.exitErr = errors.New("process exited")
 	}
@@ -369,6 +372,16 @@ func (p *Process) RequestWithID(ctx context.Context, reqID string, command map[s
 		p.mu.Unlock()
 		return nil, ctx.Err()
 	}
+}
+
+// Done closes when the subprocess exits and its final event has been delivered.
+func (p *Process) Done() <-chan struct{} { return p.done }
+
+// Err reports the process exit error after Done closes.
+func (p *Process) Err() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.exitErr
 }
 
 // Close terminates the subprocess and waits for reader goroutines to finish.

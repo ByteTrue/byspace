@@ -2,8 +2,23 @@ package providers
 
 import (
 	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/ByteTrue/byspace/internal/execres"
 )
+
+// openCodePoolEnv appends the platform standard install dirs to PATH. With no
+// HOME/USERPROFILE supplied, the expected PATH is whatever the shared resolver
+// adds to an otherwise empty environment on this platform.
+func expectedOpenCodePoolPathWithoutHome() string {
+	for _, entry := range execres.AppendStandardDirs([]string{}) {
+		if key, value, ok := strings.Cut(entry, "="); ok && strings.EqualFold(key, "PATH") {
+			return value
+		}
+	}
+	return ""
+}
 
 // Two agents whose environment differs cannot share a server: the process environment is fixed at
 // spawn. Agents with the same environment still share one, which is the common case.
@@ -91,6 +106,9 @@ func TestOpenCodePoolSharesAgentsWithDifferentCredentials(t *testing.T) {
 	}
 	first.mu.Unlock()
 	want := map[string]string{"BYSPACE_HOME": "/home"}
+	if path := expectedOpenCodePoolPathWithoutHome(); path != "" {
+		want["PATH"] = path
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("shared server environment = %#v, want %#v", got, want)
 	}

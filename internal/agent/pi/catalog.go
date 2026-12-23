@@ -126,7 +126,7 @@ func ProbeCatalog(ctx context.Context, opts LaunchOptions) ([]CatalogModel, []Sl
 			Label:        label,
 			Description:  fullID,
 			Provider:     "pi",
-			Metadata:     map[string]string{"provider": m.Provider, "modelId": m.ID},
+			Metadata:     map[string]any{"provider": m.Provider, "modelId": m.ID},
 			IsDefault:    isDef,
 			IsSelectable: true,
 		}

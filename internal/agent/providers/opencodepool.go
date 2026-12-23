@@ -4,14 +4,17 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,7 +23,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/proc"
 )
 
-// OpenCode startup and shutdown budgets, ported from server-manager.ts.
+// OpenCode startup budget, ported from server-manager.ts.
 const (
 	// OpenCodeServerStartupTimeout bounds how long `opencode serve` may take to answer.
 	OpenCodeServerStartupTimeout = 30 * time.Second
@@ -34,17 +37,17 @@ const openCodeHomeDirName = "opencode-home"
 
 // OpenCodeServer is one running `opencode serve` process.
 type OpenCodeServer struct {
-	URL             string
-	Port            int
-	Version         int
-	Password        string
-	cmd             *exec.Cmd
-	exited          chan error
-	done            chan struct{}
-	processIdentity string
-	leases          int // guarded by the owning pool's mutex
-	stopOnce        sync.Once
-	stopErr         error
+	pool     *OpenCodePool
+	URL      string
+	Port     int
+	Version  int
+	password string
+	process  *openCodeProcess
+	exited   chan error
+	done     chan struct{}
+	identity string
+	leases   int // guarded by the owning pool's mutex
+	stopErr  error
 	// generation increments on every restart; a client holding an old URL must not keep using it.
 	generation int
 	// retired marks a server that has been replaced and must not be handed out again.
@@ -57,6 +60,12 @@ type OpenCodeServer struct {
 	exitListeners  map[int]func(error)
 	nextListenerID int
 	watchOnce      sync.Once
+	stopOnce       sync.Once
+}
+
+func (s *OpenCodeServer) Format(w fmt.State, _ rune) {
+	// Even diagnostic formatting must not disclose the per-process credential.
+	fmt.Fprintf(w, "OpenCodeServer{URL:%q, Version:%d}", s.URL, s.Version)
 }
 
 // OnExit registers a callback invoked once if the backing server process exits unexpectedly.
@@ -97,6 +106,7 @@ func (s *OpenCodeServer) ensureExitWatcher() {
 		ch := s.exited
 		go func() {
 			err := <-ch
+			s.retireProcess()
 			s.notifyExit(err)
 		}()
 	})
@@ -147,6 +157,22 @@ func (s *OpenCodeServer) notifyExit(err error) {
 	}
 }
 
+// openCodeProcess owns one launch and its tree retirement boundary. On Windows retirement is
+// a job-handle close; on Unix the existing process-group shutdown is used.
+type openCodeProcess struct {
+	root   *os.Process
+	wait   func() error
+	stop   func()
+	stdout io.ReadCloser
+}
+
+type openCodeStart struct {
+	done   chan struct{}
+	cancel context.CancelFunc
+	server *OpenCodeServer
+	err    error
+}
+
 // OpenCodePool starts and reuses `opencode serve` processes.
 //
 // Ported from server-manager.ts. Go had no pool at all: StartOpenCodeSession either connected to an
@@ -156,12 +182,13 @@ type OpenCodePool struct {
 	mu sync.Mutex
 	// current is the shared server, reused by every agent that has no special environment.
 	current *OpenCodeServer
-	// starting deduplicates concurrent starts: two agents created at once must not spawn two servers.
-	starting chan struct{}
-	// started is the result of the in-flight start, read after starting closes.
-	started *OpenCodeServer
-	// lastErr is the failure the in-flight start ended with.
-	lastErr error
+	// servers retains every generation until it is stopped. A replaced server can have spawned
+	// descendants even after its root exits, so losing current must not lose shutdown ownership.
+	servers map[*OpenCodeServer]struct{}
+	// Each waiter retains its own startup result, even when a failed start is immediately retried.
+	starting *openCodeStart
+	// shuttingDown prevents a start from publishing a server after Shutdown has drained ownership.
+	shuttingDown bool
 	// generation counts restarts.
 	generation int
 
@@ -170,12 +197,12 @@ type OpenCodePool struct {
 	args    []string
 	// homeDir is where the server runs and keeps its state.
 	homeDir string
-	// env is extra environment for the server process.
+	// env is the resolved server environment; nil inherits the daemon environment.
 	env map[string]string
 	// allocPort picks a free port. Overridable for tests.
 	allocPort func() (int, error)
 	// startProcess launches the server. Overridable for tests.
-	startProcess func(ctx context.Context, command string, args []string, dir string, env []string) (*exec.Cmd, error)
+	startProcess func(ctx context.Context, command string, args []string, dir string, env []string) (*openCodeProcess, error)
 	// probe reports whether a server answers. Overridable for tests, which cannot start a real
 	// opencode binary.
 	probe func(server *OpenCodeServer) bool
@@ -197,31 +224,38 @@ func NewOpenCodePool(homeDir, command string, args []string) *OpenCodePool {
 		pool.command = "opencode"
 	}
 	pool.allocPort = freePort
-	pool.startProcess = defaultStartProcess
+	pool.startProcess = startOpenCodeProcess
 	pool.probe = probeOpenCodeServer
 	pool.probeVersion = func(ctx context.Context) (int, error) {
 		return probeOpenCodeBinaryVersion(ctx, pool.command, pool.args, pool.env)
 	}
 	pool.startupTimeout = OpenCodeServerStartupTimeout
-	if resolved := execres.Find(context.Background(), pool.command); resolved != "" {
-		pool.command = resolved
-	}
 	return pool
 }
 
-// SetEnv replaces the extra environment for the server process.
+// SetEnv replaces the resolved server environment. Nil inherits the daemon environment.
 func (p *OpenCodePool) SetEnv(env map[string]string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.env = env
 }
 
-// Acquire returns a live server, starting one if needed.
-//
-// Every agent shares one server: an OpenCode server hosts many sessions, and one process per agent would
-// multiply the ports and the memory for no benefit.
+// ProbeVersion checks which catalog API the installed OpenCode binary supports.
+func (p *OpenCodePool) ProbeVersion(ctx context.Context) (int, error) {
+	return p.probeVersion(ctx)
+}
+
+// Acquire returns a live server, starting one if needed. Every agent shares one server: an OpenCode
+// server hosts many sessions, and one process per agent would multiply ports and memory.
 func (p *OpenCodePool) Acquire(ctx context.Context) (*OpenCodeServer, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	p.mu.Lock()
+	if p.shuttingDown {
+		p.mu.Unlock()
+		return nil, errors.New("opencode pool is shutting down")
+	}
 	if p.current != nil && !p.current.retired && !p.current.exitedAlready() && p.serverAlive(p.current) {
 		server := p.current
 		server.leases++
@@ -249,13 +283,20 @@ func (p *OpenCodePool) Acquire(ctx context.Context) (*OpenCodeServer, error) {
 		wait := p.starting
 		p.mu.Unlock()
 		select {
-		case <-wait:
+		case <-wait.done:
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
 		p.mu.Lock()
-		server, err := p.started, p.lastErr
+		server, err := wait.server, wait.err
+		if p.shuttingDown {
+			p.mu.Unlock()
+			return nil, errors.New("opencode pool is shutting down")
+		}
 		p.mu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -265,24 +306,43 @@ func (p *OpenCodePool) Acquire(ctx context.Context) (*OpenCodeServer, error) {
 		return p.Acquire(ctx)
 	}
 
-	p.starting = make(chan struct{})
-	wait := p.starting
+	startCtx, cancel := context.WithCancel(ctx)
+	wait := &openCodeStart{done: make(chan struct{}), cancel: cancel}
+	p.starting = wait
 	p.mu.Unlock()
 
-	server, err := p.startServer(ctx)
+	server, err := p.startServer(startCtx)
+	if err == nil && ctx.Err() != nil {
+		_ = p.stopServer(server)
+		server, err = nil, ctx.Err()
+	}
+	cancel()
 
 	p.mu.Lock()
-	p.started, p.lastErr = server, err
+	wait.server, wait.err = server, err
 	if err == nil && server != nil {
-		p.generation++
-		server.generation = p.generation
-		server.leases++
-		p.current = server
+		if p.servers == nil {
+			p.servers = make(map[*OpenCodeServer]struct{})
+		}
+		p.servers[server] = struct{}{}
+		if !p.shuttingDown {
+			p.generation++
+			server.generation = p.generation
+			server.pool = p
+			server.leases++
+			p.current = server
+		} else {
+			wait.err = errors.New("opencode pool is shutting down")
+		}
 	}
+	shuttingDown := p.shuttingDown
 	p.starting = nil
 	p.mu.Unlock()
-	close(wait)
+	close(wait.done)
 
+	if shuttingDown {
+		return nil, errors.New("opencode pool is shutting down")
+	}
 	return server, err
 }
 
@@ -304,6 +364,9 @@ func (p *OpenCodePool) AcquireExisting(rawURL string) *OpenCodeServer {
 
 // Release drops one acquisition. Only the last user of an owned server closes its tree.
 func (p *OpenCodePool) Release(server *OpenCodeServer) error {
+	if server == nil {
+		return nil
+	}
 	p.mu.Lock()
 	if server.leases == 0 {
 		p.mu.Unlock()
@@ -318,67 +381,93 @@ func (p *OpenCodePool) Release(server *OpenCodeServer) error {
 	if p.current == server {
 		p.current = nil
 	}
+	if p.servers != nil {
+		delete(p.servers, server)
+	}
 	p.mu.Unlock()
 	return p.stopServer(server)
 }
 
 // Shutdown stops the shared server.
 func (p *OpenCodePool) Shutdown() {
-	p.mu.Lock()
-	server := p.current
-	p.current = nil
-	if server != nil {
-		server.retired = true
-		server.markIntentionalStop()
+	var servers []*OpenCodeServer
+	for {
+		p.mu.Lock()
+		p.shuttingDown = true
+		if p.starting != nil {
+			wait := p.starting
+			wait.cancel()
+			p.mu.Unlock()
+			<-wait.done
+			continue
+		}
+		servers = make([]*OpenCodeServer, 0, len(p.servers)+1)
+		seen := make(map[*OpenCodeServer]struct{}, len(p.servers)+1)
+		if p.current != nil {
+			servers = append(servers, p.current)
+			seen[p.current] = struct{}{}
+		}
+		for server := range p.servers {
+			if _, exists := seen[server]; exists {
+				continue
+			}
+			servers = append(servers, server)
+		}
+		p.current = nil
+		p.servers = nil
+		for _, server := range servers {
+			server.retired = true
+			server.markIntentionalStop()
+		}
+		p.mu.Unlock()
+		break
 	}
-	p.mu.Unlock()
-	if server != nil {
-		p.stopServer(server)
+	for _, server := range servers {
+		_ = p.stopServer(server)
 	}
 }
 
-// startServer launches `opencode serve --port <free>` and waits for it to answer.
+// startServer keeps the legacy v1 wrapper argv; v2 publishes its kernel-selected loopback port.
 func (p *OpenCodePool) startServer(ctx context.Context) (*OpenCodeServer, error) {
-	port, err := p.allocPort()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	version, err := p.probeVersion(ctx)
 	if err != nil {
 		return nil, err
 	}
-	// The server keeps its own state under the BySpace home: a shared one would rewrite config the user
-	// set up by hand.
-	if mkErr := os.MkdirAll(p.homeDir, 0o700); mkErr != nil {
-		return nil, mkErr
+	port := 0
+	args := append([]string{}, p.args...)
+	if version == 2 {
+		args = append(args, "serve", "--hostname", "127.0.0.1", "--port", "0")
+	} else {
+		port, err = p.allocPort()
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, "serve", "--port", fmt.Sprint(port))
+	}
+	if err := os.MkdirAll(p.homeDir, 0o700); err != nil {
+		return nil, err
 	}
 
-	args := make([]string, 0, len(p.args)+3)
-	args = append(args, p.args...)
-	version, versionErr := p.probeVersion(ctx)
-	if versionErr != nil {
-		return nil, versionErr
-	}
-
-	args = append(args, "serve", "--port", fmt.Sprint(port))
-
-	env := make([]string, 0, len(p.env)+4)
-	env = append(env, os.Environ()...)
-	for key, value := range p.env {
-		env = append(env, key+"="+value)
-	}
+	env := openCodeProcessEnvironment(p.env)
 	password := ""
 	if version == 2 {
-		password = os.Getenv("OPENCODE_SERVER_PASSWORD")
-		for key, value := range p.env {
-			if key == "OPENCODE_SERVER_PASSWORD" && value != "" {
-				password = value
+		buf := make([]byte, 32)
+		if _, err := rand.Read(buf); err != nil {
+			return nil, errors.New("opencode server authorization could not be created")
+		}
+		password = hex.EncodeToString(buf)
+		// Never reuse host authorization. v2 uses OPENCODE_PASSWORD, not the v1 setting.
+		filtered := env[:0]
+		for _, entry := range env {
+			key, _, _ := strings.Cut(entry, "=")
+			if !strings.EqualFold(key, "OPENCODE_PASSWORD") && !strings.EqualFold(key, "OPENCODE_SERVER_PASSWORD") {
+				filtered = append(filtered, entry)
 			}
 		}
-		if password == "" {
-			buf := make([]byte, 16)
-			if _, err := rand.Read(buf); err != nil {
-				return nil, fmt.Errorf("opencode server password: %w", err)
-			}
-			password = hex.EncodeToString(buf)
-		}
-		env = append(env, "OPENCODE_SERVER_PASSWORD="+password)
+		env = append(filtered, "OPENCODE_PASSWORD="+password)
 	}
 	env = execres.AppendStandardDirs(env)
 
@@ -387,33 +476,73 @@ func (p *OpenCodePool) startServer(ctx context.Context) (*OpenCodeServer, error)
 
 	// Do not pass startCtx to startProcess: startCtx is cancelled by defer as soon as startServer
 	// returns, which would immediately SIGKILL the newly started long-lived opencode serve process.
-	cmd, err := p.startProcess(context.Background(), p.command, args, p.homeDir, env)
+	if err := startCtx.Err(); err != nil {
+		return nil, err
+	}
+	command := execres.LookupEnv(p.command, env)
+	if command == "" {
+		return nil, errors.New("opencode executable unavailable in resolved environment")
+	}
+	process, err := p.startProcess(context.Background(), command, args, p.homeDir, env)
 	if err != nil {
 		return nil, fmt.Errorf("opencode serve: %w", err)
 	}
 
-	var done chan struct{}
-	identity := ""
+	var identity string
+	if process != nil && process.root != nil {
+		identity = proc.CaptureProcessIdentity(process.root.Pid)
+	}
+
 	var exited chan error
-	if cmd != nil && cmd.Process != nil {
-		identity = proc.CaptureProcessIdentity(cmd.Process.Pid)
-		done = make(chan struct{})
+	var done chan struct{}
+	if process != nil && process.root != nil {
 		exited = make(chan error, 1)
+		done = make(chan struct{})
 		go func() {
-			exited <- cmd.Wait()
-			close(exited)
+			err := process.wait()
+			if process.stdout != nil {
+				_ = process.stdout.Close()
+			}
 			close(done)
+			exited <- err
+			close(exited)
 		}()
 	}
 	server := &OpenCodeServer{
-		URL:             fmt.Sprintf("http://127.0.0.1:%d", port),
-		Port:            port,
-		Version:         version,
-		Password:        password,
-		cmd:             cmd,
-		exited:          exited,
-		done:            done,
-		processIdentity: identity,
+		URL:      fmt.Sprintf("http://127.0.0.1:%d", port),
+		Port:     port,
+		Version:  version,
+		password: password,
+		process:  process,
+		exited:   exited,
+		done:     done,
+		identity: identity,
+	}
+
+	if process != nil && process.stdout != nil {
+		if version == 2 {
+			endpoint := readOpenCodeEndpoint(process.stdout)
+			select {
+			case port = <-endpoint:
+				if port == 0 {
+					_ = p.stopServer(server)
+					return nil, errors.New("opencode v2 exited without a valid loopback ready signal")
+				}
+				server.Port = port
+				server.URL = fmt.Sprintf("http://127.0.0.1:%d", port)
+			case <-startCtx.Done():
+				_ = p.stopServer(server)
+				return nil, startCtx.Err()
+			case <-done:
+				_ = p.stopServer(server)
+				return nil, errors.New("opencode v2 exited before becoming ready")
+			}
+		} else {
+			go func() { defer process.stdout.Close(); _, _ = io.Copy(io.Discard, process.stdout) }()
+		}
+	} else if version == 2 {
+		_ = p.stopServer(server)
+		return nil, errors.New("opencode v2 has no startup output")
 	}
 
 	// Wait for it to answer rather than assuming it is up: a server that failed to bind returns
@@ -426,28 +555,70 @@ func (p *OpenCodePool) startServer(ctx context.Context) (*OpenCodeServer, error)
 	return server, nil
 }
 
+var openCodeReadyPattern = regexp.MustCompile(`(?:^|\n)server listening on http://127\.0\.0\.1:([0-9]+)\r?\n`)
+
+// Retain at most one small output window, and keep draining after readiness. Provider
+// output may contain secrets; none of it belongs in an error, log or persisted record.
+func readOpenCodeEndpoint(stdout io.ReadCloser) <-chan int {
+	ready := make(chan int, 1)
+	go func() {
+		defer stdout.Close()
+		defer close(ready)
+		buffer := make([]byte, 4096)
+		window := ""
+		announced := false
+		for {
+			n, err := stdout.Read(buffer)
+			if !announced {
+				window += string(buffer[:n])
+				if match := openCodeReadyPattern.FindStringSubmatch(window); match != nil {
+					port, parseErr := strconv.Atoi(match[1])
+					if parseErr == nil && port > 0 && port <= 65535 {
+						ready <- port
+						announced = true
+					}
+				}
+				if len(window) > 8192 {
+					window = window[len(window)-8192:]
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return ready
+}
+
 // waitReady polls the server until it answers or the budget expires.
 func (p *OpenCodePool) waitReady(ctx context.Context, server *OpenCodeServer) error {
 	deadline := time.Now().Add(p.startupTimeout)
 	for {
-		if p.serverAlive(server) {
-			return nil
-		}
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		select {
+		case <-server.done:
+			return errors.New("opencode serve exited before becoming ready")
+		default:
+		}
+		if p.serverAlive(server) {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			select {
+			case <-server.done:
+				return errors.New("opencode serve exited before becoming ready")
+			default:
+			}
+			return nil
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("opencode serve did not answer on %s within %s", server.URL, p.startupTimeout)
 		}
 		select {
-		case err, ok := <-server.exited:
-			if p.serverAlive(server) {
-				return nil
-			}
-			if ok && err != nil {
-				return fmt.Errorf("opencode serve exited before becoming ready: %w", err)
-			}
-			return fmt.Errorf("opencode serve exited before answering on %s", server.URL)
+		case <-server.done:
+			return errors.New("opencode serve exited before becoming ready")
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(150 * time.Millisecond):
@@ -465,33 +636,64 @@ func (p *OpenCodePool) serverAlive(server *OpenCodeServer) bool {
 
 // probeOpenCodeServer checks a server's HTTP endpoint.
 //
-// Any HTTP answer means the process is up: a 4xx from a stricter route is still a live server, and
-// treating it as dead would restart a working one on every acquire.
+// V1 wrappers need only a successful session endpoint. V2 must answer its native info API;
+// a listening socket, 401, redirect or unrelated HTTP handler is not readiness.
 func probeOpenCodeServer(server *OpenCodeServer) bool {
-	client := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{Proxy: nil}}
-	req, err := http.NewRequest(http.MethodGet, server.URL+"/session", nil)
+	client := newOpenCodeHTTPClientWithTimeout(server.password, 2*time.Second)
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	defer client.CloseIdleConnections()
+	endpoint := "/session"
+	if server.Version == 2 {
+		endpoint = "/api/info"
+	}
+	req, err := http.NewRequest(http.MethodGet, server.URL+endpoint, nil)
 	if err != nil {
 		return false
-	}
-	if server.Password != "" {
-		req.SetBasicAuth("opencode", server.Password)
 	}
 	response, err := client.Do(req)
 	if err != nil {
 		return false
 	}
-	_ = response.Body.Close()
-	return true
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return false
+	}
+	if server.Version != 2 {
+		return true
+	}
+	var info struct {
+		Version string `json:"version"`
+		PID     int    `json:"pid"`
+	}
+	if json.NewDecoder(io.LimitReader(response.Body, 64*1024)).Decode(&info) != nil {
+		return false
+	}
+	version, err := openCodeMajorVersion(info.Version)
+	return err == nil && version == 2 && info.PID > 0
 }
 
-// stopServer terminates the server, escalating to SIGKILL.
+// stopServer terminates the server and every process it spawned.
 func (p *OpenCodePool) stopServer(server *OpenCodeServer) error {
-	if server == nil || server.cmd == nil || server.cmd.Process == nil {
+	if server == nil {
+		return nil
+	}
+	server.markIntentionalStop()
+	return server.retireProcess()
+}
+
+func (server *OpenCodeServer) retireProcess() error {
+	if server.process == nil || server.process.root == nil {
 		return nil
 	}
 	server.stopOnce.Do(func() {
-		server.markIntentionalStop()
-		server.stopErr = proc.ShutdownProcessTree(server.cmd.Process.Pid, server.done, server.processIdentity)
+		if server.process.stop != nil {
+			// The job remains ours after root exit, independent of PID reuse or identity capture.
+			server.process.stop()
+			return
+		}
+		if server.process.root.Pid > 0 {
+			server.stopErr = proc.ShutdownProcessTree(server.process.root.Pid, server.done, server.identity)
+		}
 	})
 	return server.stopErr
 }
@@ -545,6 +747,17 @@ func sharedOpenCodePool(homeDir, command string, args []string, env map[string]s
 	return pool
 }
 
+// The resolved environment is authoritative. Re-inheriting os.Environ here would
+// undo configured removals; filtering still keeps Agent authority out of helpers.
+func openCodeProcessEnvironment(resolved map[string]string) []string {
+	values := openCodePoolEnv(openCodeLaunchEnvironment(resolved))
+	env := make([]string, 0, len(values))
+	for key, value := range values {
+		env = append(env, key+"="+value)
+	}
+	return env
+}
+
 // openCodePoolKey identifies a pool by everything that changes the server process.
 func openCodePoolKey(homeDir, command string, args []string, env map[string]string) string {
 	var builder strings.Builder
@@ -553,6 +766,11 @@ func openCodePoolKey(homeDir, command string, args []string, env map[string]stri
 	builder.WriteString(command)
 	builder.WriteString("\x00")
 	builder.WriteString(strings.Join(args, "\x00"))
+	if env == nil {
+		builder.WriteString("\x00inherit-env")
+	} else {
+		builder.WriteString("\x00resolved-env")
+	}
 	keys := make([]string, 0, len(env))
 	for key := range env {
 		if key == "BYSPACE_AGENT_CREDENTIAL" {

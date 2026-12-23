@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/coder/websocket"
 )
 
@@ -176,6 +178,26 @@ func TestDaemonConfigRejectsAMalformedLifecycleSetting(t *testing.T) {
 	}
 }
 
+// writeEditedLifecycleTestConfig replaces the file like a user editing settings.
+func writeEditedLifecycleTestConfig(t *testing.T, home string) {
+	t.Helper()
+	// A settings edit must not discard the fixture's explicit provider boundary.
+	edited, err := json.Marshal(map[string]any{
+		"version": 1,
+		"daemon": map[string]any{
+			"keepAwake":    "display",
+			"startAtLogin": false,
+			"providers":    store.New(home).LoadDaemonConfig()["providers"],
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "config.json"), edited, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A hand-edited configuration is applied by a reload: the lifecycle settings are reloadable, so
 // no restart is scheduled for them, and the machine follows the start-at-login preference the file
 // now carries.
@@ -192,10 +214,7 @@ func TestReloadAppliesTheLifecycleSettingsFromDisk(t *testing.T) {
 	})
 	ctx, ws := dialUpdateSession(t, srv)
 
-	edited := `{"version":1,"daemon":{"keepAwake":"display","startAtLogin":false}}`
-	if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(edited), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeEditedLifecycleTestConfig(t, home)
 
 	report := reloadConfig(t, ctx, ws)
 	appliedPaths, _ := report["appliedPaths"].([]any)

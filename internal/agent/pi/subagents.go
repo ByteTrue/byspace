@@ -259,11 +259,19 @@ func (s *Session) currentSubagentExitsLocked(details any) []any {
 			if s.subagentActiveRuns[id] != runID {
 				continue
 			}
-			normalized := make(map[string]any, len(rec))
+			normalized := make(map[string]any, len(rec)+2)
 			for key, value := range rec {
 				normalized[key] = value
 			}
 			normalized["id"] = id
+			normalized["executionId"] = runID
+			rec = normalized
+		} else {
+			normalized := make(map[string]any, len(rec)+1)
+			for key, value := range rec {
+				normalized[key] = value
+			}
+			normalized["executionId"] = runID
 			rec = normalized
 		}
 		current = append(current, rec)

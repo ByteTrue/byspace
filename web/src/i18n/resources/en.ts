@@ -184,6 +184,12 @@ export const en = {
       title_mr: "Attach issue or MR",
     },
   },
+  providerSwitch: {
+    staged: "Next message switches to {{provider}}",
+    cancel: "Cancel switch",
+    failed: "Switch to {{provider}} failed. Edit or send now to retry.",
+    marker: "Switched from {{from}} to {{to}}",
+  },
   agentControls: {
     provider: {
       fallback: "Provider",
@@ -284,6 +290,18 @@ export const en = {
     archived: {
       callout: "This agent is archived",
       unarchive: "Unarchive",
+    },
+    handoffRecovery: {
+      title: "Provider handoff is uncertain",
+      description:
+        "BySpace can't confirm whether the previous provider received the private chat history. Review its native conversation first. Continuing will not resend that history, but native work may already have occurred.",
+      identity: "Provider {{provider}} · Session {{sessionId}} · Attempt {{attemptId}}",
+      action: "Continue without resending context",
+      confirmTitle: "Continue without resending prior context?",
+      confirmMessage:
+        "BySpace will not resend the private chat history from the previous provider. Native work may already have occurred, so check the native conversation before continuing.",
+      resolving: "Continuing...",
+      failed: "Couldn't acknowledge the handoff.",
     },
   },
   sessions: {
@@ -3728,6 +3746,44 @@ export const en = {
         terminalSectionTitle: "Terminal",
         troubleshootingSectionTitle: "Troubleshooting",
         diagnosticHint: "Inspect how BySpace detects and launches {{name}} on this host",
+        accountUsage: "Account usage",
+        accountSourcesHint:
+          "Usage sources are separate from agent providers. Native commands and explicitly configured API integrations run only when you refresh a source. BySpace does not scan credential stores.",
+        accountHost: "Host",
+        accountShow: "Show usage",
+        accountIdentityUnknown: "Account identity not reported",
+        accountVisibilityFailed: "Could not save usage visibility. Try again.",
+        accountStatus_missing:
+          "No account report. Configure this source or start its native session.",
+        accountStatus_unsupported:
+          "Not supported. This usage source has no authorized adapter in BySpace.",
+        accountCopilotUnsupported:
+          "Copilot account quota is available through its SDK, which is not attached here. ACP session tokens and cost are not account quota.",
+        accountCursorUnsupported:
+          "No Cursor account quota reader is attached. ACP session tokens and cost do not report plan usage, balances, or billing-cycle resets.",
+        accountStatus_not_fetched: "Not refreshed. Run a manual refresh to read native quota.",
+        accountStatus_unavailable: "No quota reported by the native provider.",
+        accountStatus_error: "Usage refresh failed. Try again.",
+        accountObserved:
+          "Account quota published by each native agent, not session token usage. Observations are not combined across agents or accounts.",
+        accountSource: "Reporting agent",
+        accountPrimary: "Primary limit",
+        accountSecondary: "Secondary limit",
+        accountIndividual: "Individual spend limit",
+        accountCredits: "Credits",
+        accountCodeReview: "Code review",
+        accountSession: "Session",
+        accountWeekly: "Weekly",
+        accountRemaining: "Remaining: {{value}}",
+        accountUsed: "Used: {{value}}",
+        accountUnit_credits: "credits",
+        accountUnit_requests: "requests",
+        accountUnit_tokens: "tokens",
+        accountLastGood: "Last successful observation: {{time}}",
+        accountRefresh: "Refresh usage",
+        accountRefreshFailed: "Could not refresh account usage. Try again.",
+        accountTier: "Tier",
+        accountUnavailable: "Unavailable",
       },
       catalog: {
         search: "Search providers",
@@ -3738,6 +3794,8 @@ export const en = {
         addProvider: "Add {{provider}}",
         adding: "Adding",
         installInstructions: "Install instructions",
+        updateInstructions: "Update instructions",
+        updateInstructionsFor: "{{provider}} update instructions",
         installInstructionsFor: "{{provider}} install instructions",
       },
       updateErrorTitle: "Unable to update provider",
@@ -3806,6 +3864,23 @@ export const en = {
         updated: "Updated {{time}}",
       },
       installation: {
+        title: "Installation",
+        unsupported: "Installation inspection is not supported",
+        checkingUpdates: "Checking for updates...",
+        inconclusive: "Update check is inconclusive",
+        checkUnsupported: "Automatic update checks are not supported",
+        updateGuide: "Update instructions",
+        cancel: "Cancel update",
+        truncated: "Earlier output was truncated",
+        newAgents: "New agents use the updated version. Running agents are unchanged.",
+        restartOpenCode:
+          "Restart the BySpace daemon when convenient to use the updated OpenCode server. Running agents are unchanged.",
+        operation: {
+          running: "Update running",
+          succeeded: "Update completed",
+          failed: "Update failed — retry Update or follow the update instructions",
+          cancelled: "Update cancelled",
+        },
         checking: "Checking installation...",
         installedVersion: "Installed ({{version}})",
         installedUnknownVersion: "Installed",

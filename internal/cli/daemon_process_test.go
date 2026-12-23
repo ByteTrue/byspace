@@ -14,6 +14,7 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/store"
+	"github.com/ByteTrue/byspace/internal/testutil/providerfixture"
 	"github.com/ByteTrue/byspace/internal/webui"
 )
 
@@ -100,6 +101,7 @@ func askTheDaemonToStop(t *testing.T, addr string) {
 // code arrives on.
 func startTheDaemon(t *testing.T, homeDir, addr string, out, errOut *bytes.Buffer) <-chan int {
 	t.Helper()
+	t.Setenv("PI_COMMAND", providerfixture.Configure(t, homeDir, ""))
 	exited := make(chan int, 1)
 	go func() {
 		exited <- Main("9.9.9-test", []string{"--home", homeDir, "--addr", addr}, out, errOut)

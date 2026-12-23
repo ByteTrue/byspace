@@ -1,3 +1,4 @@
+import type { ProviderPreferences } from "@/hooks/use-form-preferences";
 import { describe, expect, it } from "vitest";
 import {
   resolveAgentForm,
@@ -445,6 +446,117 @@ describe("resolveFormState", () => {
     );
 
     expect(resolved.thinkingOptionId).toBe("xhigh");
+  });
+
+  it("uses the selected model's preference instead of another model's initial effort", () => {
+    const resolved = resolveFormState(
+      { provider: "codex", model: "previous-model", thinkingOptionId: "low" },
+      {
+        provider: "codex",
+        providerPreferences: {
+          codex: { thinkingByModel: { "gpt-5.3-codex": "xhigh" } },
+        },
+      },
+      CODEX_MODELS,
+      { ...INITIAL_USER_MODIFIED, model: true },
+      makeState({ provider: "codex", model: "gpt-5.3-codex" }).form,
+      codexProviderMap,
+    );
+
+    expect(resolved.model).toBe("gpt-5.3-codex");
+    expect(resolved.thinkingOptionId).toBe("xhigh");
+  });
+
+  it.each<[ProviderPreferences["thinkingByModel"], string]>([
+    [{ "gpt-5.3-codex": "low" }, "low"],
+    [{ "gpt-5.3-codex-legacy": "low" }, "low"],
+    [{ "gpt-5.3-codex": "unsupported" }, "xhigh"],
+    [undefined, "xhigh"],
+  ])(
+    "uses target preferences or its default after switching models: %j",
+    (thinkingByModel, expected) => {
+      const resolved = resolveFormState(
+        { model: "previous-model", thinkingOptionId: "xhigh" },
+        { provider: "codex", providerPreferences: { codex: { thinkingByModel } } },
+        ALIASED_CODEX_MODELS,
+        { ...INITIAL_USER_MODIFIED, model: true },
+        makeState({ provider: "codex", model: "gpt-5.3-codex" }).form,
+        codexProviderMap,
+      );
+
+      expect(resolved.model).toBe("gpt-5.3-codex");
+      expect(resolved.thinkingOptionId).toBe(expected);
+    },
+  );
+
+  it.each([
+    { initialModel: "gpt-5.3-codex-legacy", selectedModel: "gpt-5.3-codex" },
+    { initialModel: "gpt-5.3-codex", selectedModel: "gpt-5.3-codex-legacy" },
+    { initialModel: undefined, selectedModel: "gpt-5.3-codex" },
+  ])(
+    "keeps initial effort for the same model or no initial model: $initialModel to $selectedModel",
+    ({ initialModel, selectedModel }) => {
+      const resolved = resolveFormState(
+        { model: initialModel, thinkingOptionId: "low" },
+        {
+          provider: "codex",
+          providerPreferences: { codex: { thinkingByModel: { "gpt-5.3-codex": "xhigh" } } },
+        },
+        ALIASED_CODEX_MODELS,
+        { ...INITIAL_USER_MODIFIED, model: true },
+        makeState({ provider: "codex", model: selectedModel }).form,
+        codexProviderMap,
+      );
+
+      expect(resolved.model).toBe(selectedModel);
+      expect(resolved.thinkingOptionId).toBe("low");
+    },
+  );
+
+  it("preserves initial effort and unknown model intent while the catalogue is absent", () => {
+    const resolved = resolveFormState(
+      { model: "unlisted-model", thinkingOptionId: "max" },
+      { provider: "codex" },
+      null,
+      INITIAL_USER_MODIFIED,
+      makeState({ provider: "codex" }).form,
+      codexProviderMap,
+    );
+
+    expect(resolved.model).toBe("unlisted-model");
+    expect(resolved.thinkingOptionId).toBe("max");
+  });
+
+  it("preserves manually modified effort over initial and saved preferences", () => {
+    const resolved = resolveFormState(
+      { model: "previous-model", thinkingOptionId: "xhigh" },
+      {
+        provider: "codex",
+        providerPreferences: { codex: { thinkingByModel: { "gpt-5.3-codex": "xhigh" } } },
+      },
+      CODEX_MODELS,
+      { ...INITIAL_USER_MODIFIED, model: true, thinkingOptionId: true },
+      makeState({ provider: "codex", model: "gpt-5.3-codex", thinkingOptionId: "low" }).form,
+      codexProviderMap,
+    );
+
+    expect(resolved.thinkingOptionId).toBe("low");
+  });
+
+  it("clears initial and saved effort when the target model has no thinking options", () => {
+    const resolved = resolveFormState(
+      { model: "previous-model", thinkingOptionId: "low" },
+      {
+        provider: "codex",
+        providerPreferences: { codex: { thinkingByModel: { "no-effort": "low" } } },
+      },
+      [{ provider: "codex", id: "no-effort", label: "No effort" }],
+      { ...INITIAL_USER_MODIFIED, model: true },
+      makeState({ provider: "codex", model: "no-effort" }).form,
+      codexProviderMap,
+    );
+
+    expect(resolved.thinkingOptionId).toBe("");
   });
 
   it("keeps an explicit initial thinking option when it is valid", () => {
@@ -1060,6 +1172,26 @@ describe("resolveAgentForm", () => {
         provider: "pi",
         model: "anthropic/sonnet",
         modeId: "",
+      });
+    });
+
+    it("preserves an explicit profile mode while the provider mode inventory is unknown", () => {
+      const next = resolveAgentForm(makeState(), {
+        type: "APPLY_PROFILE_FROM_USER",
+        provider: "copilot",
+        modelId: "standard",
+        modeId: "https://agentclientprotocol.com/protocol/session-modes#agent",
+        thinkingOptionId: "",
+        systemPrompt: "",
+        providerDef: { ...TEST_CODEX_DEFINITION, id: "copilot", modes: [], defaultModeId: null },
+        providerModels: null,
+        availableModeIds: null,
+      });
+
+      expect(next.form).toMatchObject({
+        provider: "copilot",
+        model: "standard",
+        modeId: "https://agentclientprotocol.com/protocol/session-modes#agent",
       });
     });
 

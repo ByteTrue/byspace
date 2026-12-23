@@ -17,7 +17,7 @@ func (spec ProviderSpec) ResolveModelIdentity(combined string, options map[strin
 		}
 		// Native Codex model IDs may contain several slashes. Only split the wire prefixes
 		// BySpace itself emits; other prefixes belong to the native model ID.
-		if spec.Protocol == "pi-rpc" || spec.Protocol == "opencode-http" ||
+		if spec.Protocol == "pi-rpc" || spec.Protocol == "omp-rpc" || spec.Protocol == "opencode-http" || spec.Protocol == "msp" ||
 			(spec.Protocol == "codex-rpc" && (before == "openai" || before == "magpie")) {
 			provider, model = strings.TrimSpace(before), strings.TrimSpace(after)
 		}

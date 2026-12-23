@@ -86,7 +86,7 @@ data: [DONE]
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(Options{HomeDir: home, Version: "test", PiCommand: "node"})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: home, Version: "test", PiCommand: "node"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +326,7 @@ func checkHeartbeatHistory(t *testing.T, srv *Server, want ...string) {
 	if err := srv.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := New(Options{HomeDir: srv.homeDir, Version: "test", PiCommand: "node"})
+	reopened, err := New(isolatedServerOptions(t, Options{HomeDir: srv.homeDir, Version: "test", PiCommand: "node"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -462,7 +462,7 @@ func TestChiefHeartbeatPiDeliversOnlyApprovedResult(t *testing.T) {
 	if err := srv.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := New(Options{HomeDir: home, Version: "test", PiCommand: "node"})
+	reopened, err := New(isolatedServerOptions(t, Options{HomeDir: home, Version: "test", PiCommand: "node"}))
 	if err != nil {
 		t.Fatal(err)
 	}

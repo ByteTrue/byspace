@@ -794,70 +794,107 @@ function replaceLiveAssistantWithProjectedText(params: {
   return next;
 }
 
+function timelineUnitCoversSeq(
+  unit: TimelineUnit,
+  epoch: string,
+  position: { epoch: string; seq: number } | undefined,
+): boolean {
+  if (!position || position.epoch !== epoch) return false;
+  if (position.seq >= unit.seq && position.seq <= unit.seqEnd) return true;
+  return unit.sourceSeqRanges.some(
+    (range) => position.seq >= range.startSeq && position.seq <= range.endSeq,
+  );
+}
+
+function timelineUnitOverlapsLoadedRange(
+  unit: TimelineUnit,
+  currentEndSeq: number | undefined,
+): boolean {
+  if (currentEndSeq === undefined) return false;
+  return unit.sourceSeqRanges.some(
+    (range) => range.startSeq <= currentEndSeq && range.endSeq > currentEndSeq,
+  );
+}
+
 function reconcileOverlappingProjectedAssistant(params: {
   tail: StreamItem[];
   head: StreamItem[];
   unit: TimelineUnit;
   epoch: string;
-  currentEndSeq: number;
+  currentEndSeq: number | undefined;
 }): { tail: StreamItem[]; head: StreamItem[]; reconciled: boolean } {
-  const { unit } = params;
-  if (
-    unit.event.type !== "timeline" ||
-    unit.event.item.type !== "assistant_message" ||
-    !unit.sourceSeqRanges.some(
-      (range) => range.startSeq <= params.currentEndSeq && range.endSeq > params.currentEndSeq,
-    )
-  ) {
+  const { unit, epoch, currentEndSeq } = params;
+  if (unit.event.type !== "timeline" || unit.event.item.type !== "assistant_message") {
     return { tail: params.tail, head: params.head, reconciled: false };
   }
 
   const projectedText = unit.event.item.text;
   const projectedMessageId = unit.event.item.messageId;
+  const overlapsLoaded = timelineUnitOverlapsLoadedRange(unit, currentEndSeq);
+  const newerThanCursor = currentEndSeq === undefined || unit.seqEnd > currentEndSeq;
   const matches = (item: StreamItem) => {
     if (item.kind !== "assistant_message") return false;
-    if (projectedMessageId && item.messageId) return item.messageId === projectedMessageId;
-    return projectedText.startsWith(item.text);
+    if (
+      (overlapsLoaded || newerThanCursor) &&
+      timelineUnitCoversSeq(unit, epoch, item.timelineCursor)
+    ) {
+      return true;
+    }
+    if (overlapsLoaded) {
+      if (projectedMessageId && item.messageId) return item.messageId === projectedMessageId;
+      return projectedText.startsWith(item.text);
+    }
+    if (!newerThanCursor) return false;
+    if (projectedMessageId && item.messageId) {
+      if (!item.timelineCursor) return item.messageId === projectedMessageId;
+      return (
+        item.timelineCursor.epoch === epoch &&
+        item.timelineCursor.seq >= unit.seq &&
+        projectedText.startsWith(item.text) &&
+        item.messageId === projectedMessageId
+      );
+    }
+    if (!item.timelineCursor) {
+      return projectedText.startsWith(item.text);
+    }
+    return false;
   };
-  const findMatch = (items: StreamItem[]) => {
-    const index = items.findLastIndex(matches);
-    const current = items[index];
-    return current?.kind === "assistant_message" ? { current, index } : null;
-  };
-
-  const headMatch = findMatch(params.head);
-  const tailMatch = headMatch ? null : findMatch(params.tail);
-  const match = headMatch ?? tailMatch;
-  if (!match) {
+  const findMatchedIndexes = (items: StreamItem[]) =>
+    items.flatMap((item, index) => (matches(item) ? [index] : []));
+  const headIndexes = findMatchedIndexes(params.head);
+  const tailIndexes = findMatchedIndexes(params.tail);
+  if (headIndexes.length === 0 && tailIndexes.length === 0) {
     return { tail: params.tail, head: params.head, reconciled: false };
   }
 
-  const blockGroupId = match.current.blockGroupId;
-  const messageId = projectedMessageId ?? match.current.messageId;
+  const matchedIndexes = headIndexes.length > 0 ? headIndexes : tailIndexes;
+  const matchedLane = headIndexes.length > 0 ? params.head : params.tail;
+  const matchedItem = matchedLane[matchedIndexes.at(-1)!];
+  if (!matchedItem || matchedItem.kind !== "assistant_message") {
+    return { tail: params.tail, head: params.head, reconciled: false };
+  }
+  const blockGroupId = matchedItem.blockGroupId;
+  const messageId = projectedMessageId ?? matchedItem.messageId;
   const replacement: AssistantMessageItem = {
     kind: "assistant_message",
-    id: blockGroupId ?? match.current.id,
+    id: blockGroupId ?? matchedItem.id,
     ...(messageId !== undefined ? { messageId } : {}),
     text: projectedText,
     timestamp: unit.timestamp,
-    timelineCursor: { epoch: params.epoch, seq: unit.seqEnd },
+    timelineCursor: { epoch, seq: unit.seqEnd },
   };
-  const belongsToBlockGroup = (item: StreamItem) =>
-    blockGroupId !== undefined &&
-    item.kind === "assistant_message" &&
-    item.blockGroupId === blockGroupId;
-  const removeBlockGroup = (items: StreamItem[]) =>
-    blockGroupId !== undefined ? items.filter((item) => !belongsToBlockGroup(item)) : items;
-  const replaceMatch = (items: StreamItem[], index: number) => {
-    if (!blockGroupId) {
-      const next = [...items];
-      next[index] = replacement;
-      return next;
-    }
+  const belongsToReplacedRow = (item: StreamItem) => {
+    if (item.kind !== "assistant_message") return false;
+    if (item.id === matchedItem.id) return true;
+    if (blockGroupId !== undefined && item.blockGroupId === blockGroupId) return true;
+    if (timelineUnitCoversSeq(unit, epoch, item.timelineCursor)) return true;
+    return messageId !== undefined && item.messageId === messageId;
+  };
+  const replaceMatchedRows = (items: StreamItem[]) => {
     const next: StreamItem[] = [];
     let inserted = false;
     for (const item of items) {
-      if (!belongsToBlockGroup(item)) {
+      if (!belongsToReplacedRow(item)) {
         next.push(item);
       } else if (!inserted) {
         next.push(replacement);
@@ -867,16 +904,16 @@ function reconcileOverlappingProjectedAssistant(params: {
     return next;
   };
 
-  if (headMatch) {
+  if (headIndexes.length > 0) {
     return {
-      tail: removeBlockGroup(params.tail),
-      head: replaceMatch(params.head, headMatch.index),
+      tail: params.tail.filter((item) => !belongsToReplacedRow(item)),
+      head: replaceMatchedRows(params.head),
       reconciled: true,
     };
   }
   return {
-    tail: replaceMatch(params.tail, match.index),
-    head: removeBlockGroup(params.head),
+    tail: replaceMatchedRows(params.tail),
+    head: params.head.filter((item) => !belongsToReplacedRow(item)),
     reconciled: true,
   };
 }
@@ -886,44 +923,81 @@ function reconcileOverlappingProjectedReasoning(params: {
   head: StreamItem[];
   unit: TimelineUnit;
   epoch: string;
-  currentEndSeq: number;
+  currentEndSeq: number | undefined;
 }): { tail: StreamItem[]; head: StreamItem[]; reconciled: boolean } {
-  const { unit } = params;
-  if (
-    unit.event.type !== "timeline" ||
-    unit.event.item.type !== "reasoning" ||
-    !unit.sourceSeqRanges.some(
-      (range) => range.startSeq <= params.currentEndSeq && range.endSeq > params.currentEndSeq,
-    )
-  ) {
+  const { unit, epoch, currentEndSeq } = params;
+  if (unit.event.type !== "timeline" || unit.event.item.type !== "reasoning") {
     return { tail: params.tail, head: params.head, reconciled: false };
   }
 
   const { text: projectedText, durationMs } = unit.event.item;
-  const replaceIn = (items: StreamItem[]): StreamItem[] | null => {
-    const index = items.findLastIndex(
-      (item) => item.kind === "thought" && projectedText.startsWith(item.text),
-    );
-    const current = items[index];
-    if (!current || current.kind !== "thought") return null;
-    const next = [...items];
-    next[index] = {
-      ...current,
-      text: projectedText,
-      timestamp: unit.timestamp,
-      timelineCursor: { epoch: params.epoch, seq: unit.seqEnd },
-      durationMs: durationMs ?? current.durationMs,
-      status: "loading",
-    };
+  const overlapsLoaded = timelineUnitOverlapsLoadedRange(unit, currentEndSeq);
+  const newerThanCursor = currentEndSeq === undefined || unit.seqEnd > currentEndSeq;
+  const matches = (item: StreamItem) => {
+    if (item.kind !== "thought") return false;
+    if (
+      (overlapsLoaded || newerThanCursor) &&
+      timelineUnitCoversSeq(unit, epoch, item.timelineCursor)
+    ) {
+      return true;
+    }
+    if (overlapsLoaded || (newerThanCursor && !item.timelineCursor)) {
+      return projectedText.startsWith(item.text);
+    }
+    return false;
+  };
+  const findMatchedIndexes = (items: StreamItem[]) =>
+    items.flatMap((item, index) => (matches(item) ? [index] : []));
+  const headIndexes = findMatchedIndexes(params.head);
+  const tailIndexes = findMatchedIndexes(params.tail);
+  if (headIndexes.length === 0 && tailIndexes.length === 0) {
+    return { tail: params.tail, head: params.head, reconciled: false };
+  }
+  const matchedIndexes = headIndexes.length > 0 ? headIndexes : tailIndexes;
+  const matchedLane = headIndexes.length > 0 ? params.head : params.tail;
+  const matchedItem = matchedLane[matchedIndexes.at(-1)!];
+  if (!matchedItem || matchedItem.kind !== "thought") {
+    return { tail: params.tail, head: params.head, reconciled: false };
+  }
+  const replacement: StreamItem = {
+    ...matchedItem,
+    text: projectedText,
+    timestamp: unit.timestamp,
+    timelineCursor: { epoch, seq: unit.seqEnd },
+    durationMs: durationMs ?? matchedItem.durationMs,
+    status: "loading",
+  };
+  const belongsToReplacedRow = (item: StreamItem) => {
+    if (item.kind !== "thought") return false;
+    if (item.id === matchedItem.id) return true;
+    return timelineUnitCoversSeq(unit, epoch, item.timelineCursor);
+  };
+  const replaceMatchedRows = (items: StreamItem[]) => {
+    const next: StreamItem[] = [];
+    let inserted = false;
+    for (const item of items) {
+      if (!belongsToReplacedRow(item)) {
+        next.push(item);
+      } else if (!inserted) {
+        next.push(replacement);
+        inserted = true;
+      }
+    }
     return next;
   };
 
-  const nextHead = replaceIn(params.head);
-  if (nextHead) return { tail: params.tail, head: nextHead, reconciled: true };
-  const nextTail = replaceIn(params.tail);
-  return nextTail
-    ? { tail: nextTail, head: params.head, reconciled: true }
-    : { tail: params.tail, head: params.head, reconciled: false };
+  if (headIndexes.length > 0) {
+    return {
+      tail: params.tail.filter((item) => !belongsToReplacedRow(item)),
+      head: replaceMatchedRows(params.head),
+      reconciled: true,
+    };
+  }
+  return {
+    tail: replaceMatchedRows(params.tail),
+    head: params.head.filter((item) => !belongsToReplacedRow(item)),
+    reconciled: true,
+  };
 }
 
 function reconcileOverlappingProjectedStreamItems(params: {
@@ -932,11 +1006,14 @@ function reconcileOverlappingProjectedStreamItems(params: {
   units: TimelineUnit[];
   epoch: string;
   currentEndSeq: number | undefined;
-}): { tail: StreamItem[]; head: StreamItem[]; reconciledUnits: Set<TimelineUnit> } {
+}): {
+  tail: StreamItem[];
+  head: StreamItem[];
+  reconciledUnits: Set<TimelineUnit>;
+} {
   let tail = params.tail;
   let head = params.head;
   const reconciledUnits = new Set<TimelineUnit>();
-  if (params.currentEndSeq === undefined) return { tail, head, reconciledUnits };
 
   for (const unit of params.units) {
     let reconciled = reconcileOverlappingProjectedAssistant({
@@ -1664,6 +1741,26 @@ export function processAgentStreamEvent(
         timelineCursor,
         unmatchedUserMessageInsert: "head",
       });
+    } else if (
+      event.type === "timeline" &&
+      (event.item.type === "assistant_message" || event.item.type === "reasoning")
+    ) {
+      // Streamable rows must reduce over the live head itself so consecutive chunks coalesce
+      // into one row with a stable id before canonical history arrives.
+      const overlay = applyStreamEvent({
+        tail: [],
+        head: currentHead,
+        event,
+        timestamp,
+        source: "live",
+        timelineCursor,
+      });
+      streamResult = {
+        tail: currentTail,
+        head: [...overlay.tail, ...overlay.head],
+        changedTail: false,
+        changedHead: overlay.changedTail || overlay.changedHead,
+      };
     } else {
       const overlay = applyStreamEvent({
         tail: currentHead,

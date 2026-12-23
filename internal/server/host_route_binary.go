@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	hostRouteOpcode         = 0x30
+	hostRouteOpcode         = 0x40
 	maxHostRouteIDBytes     = 256
 	maxHostRouteHeaderBytes = 3 + maxHostRouteIDBytes
 	maxWebSocketMessageSize = 32 * 1024 * 1024

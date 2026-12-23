@@ -180,7 +180,7 @@ func TestRelayRuntimeReportsErrorAndLastErrorAndRecovers(t *testing.T) {
 }
 
 func TestHealthReportsPerEndpointLiveState(t *testing.T) {
-	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test"})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestHealthReportsPerEndpointLiveState(t *testing.T) {
 }
 
 func TestRelayMissingPasswordWarningIsLoggedOnce(t *testing.T) {
-	srv, err := New(Options{HomeDir: t.TempDir(), Version: "test"})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}

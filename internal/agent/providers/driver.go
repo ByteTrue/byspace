@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/ByteTrue/byspace/internal/execres"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -50,36 +51,90 @@ type ManagedSession interface {
 }
 
 // ModeDefinition describes a selectable provider mode (e.g. plan, default, auto, build).
-type ModeDefinition struct {
-	ID           string `json:"id"`
-	Label        string `json:"label"`
-	Description  string `json:"description,omitempty"`
-	Icon         string `json:"icon,omitempty"`
-	ColorTier    string `json:"colorTier,omitempty"`
-	IsUnattended bool   `json:"isUnattended,omitempty"`
+type ModeDefinition = sdk.ModeDefinition
+
+// HasDynamicModes reports whether selectable modes come from a workspace session.
+func HasDynamicModes(spec ProviderSpec) bool {
+	return spec.Protocol == "acp" || spec.Protocol == "opencode-http"
+}
+
+// DecorateModes preserves the runtime inventory and inherits metadata only for matching IDs.
+func DecorateModes(modes, definitions []ModeDefinition) []ModeDefinition {
+	decorated := append([]ModeDefinition{}, modes...)
+	for i := range decorated {
+		mode := &decorated[i]
+		for _, definition := range definitions {
+			if mode.ID != definition.ID {
+				continue
+			}
+			if mode.Icon == "" {
+				mode.Icon = definition.Icon
+			}
+			if mode.ColorTier == "" {
+				mode.ColorTier = definition.ColorTier
+			}
+			if mode.PermissionTier == "" {
+				mode.PermissionTier = definition.PermissionTier
+			}
+			if !mode.UnattendedExplicit && !mode.IsUnattended {
+				mode.IsUnattended = definition.IsUnattended
+			}
+			break
+		}
+	}
+	return decorated
 }
 
 // FeatureDefinition describes a provider toggle/select feature.
 type FeatureDefinition struct {
-	ID           string `json:"id"`
-	Label        string `json:"label"`
-	Description  string `json:"description,omitempty"`
-	Kind         string `json:"type"` // "toggle" | "select"
-	DefaultValue any    `json:"value"`
+	ID           string               `json:"id"`
+	Label        string               `json:"label"`
+	Description  string               `json:"description,omitempty"`
+	Kind         string               `json:"type"` // "toggle" | "select"
+	DefaultValue any                  `json:"value"`
+	Options      []sdk.ThinkingOption `json:"options,omitempty"`
 }
+
+type CatalogRefreshMode string
+
+const (
+	CatalogRefreshBackground CatalogRefreshMode = "background"
+	CatalogRefreshOnDemand   CatalogRefreshMode = "on_demand"
+)
 
 // ProviderSpec defines a built-in or custom agent provider.
 type ProviderSpec struct {
-	ID            string
-	Label         string
-	Description   string
-	Binary        string
-	DefaultArgs   []string
-	Protocol      string // "pi-rpc" | "claude-stream" | "codex-rpc" | "acp" | "opencode-http"
-	DefaultModeID any
-	Modes         []ModeDefinition
-	Features      []FeatureDefinition
-	Models        []sdk.CatalogModel
+	ID             string
+	Label          string
+	Description    string
+	Binary         string
+	DefaultArgs    []string
+	Protocol       string             // "pi-rpc" | "claude-stream" | "codex-rpc" | "acp" | "opencode-http"
+	CatalogRefresh CatalogRefreshMode // Empty means background.
+	DefaultModeID  any
+	Modes          []ModeDefinition
+	Features       []FeatureDefinition
+	Models         []sdk.CatalogModel
+	// genericACP marks the placeholder spec used until a real ACP adapter is resolved.
+	genericACP bool
+}
+
+// CatalogIsGlobal reports whether discovery is independent of the workspace.
+// ACP mode inventories are negotiated per workspace, even for the same configured adapter.
+func (spec ProviderSpec) CatalogIsGlobal() bool {
+	switch spec.Protocol {
+	case "claude-stream", "codex-rpc", "msp":
+		return true
+	default:
+		return false
+	}
+}
+
+func (spec ProviderSpec) CatalogRefreshPolicy() CatalogRefreshMode {
+	if spec.CatalogRefresh == "" {
+		return CatalogRefreshBackground
+	}
+	return spec.CatalogRefresh
 }
 
 var builtinThinkingOptions = []sdk.ThinkingOption{
@@ -131,9 +186,6 @@ var BuiltinProviders = []ProviderSpec{
 			{ID: "full-access", Label: "Full Access", Description: "Edit files, run commands, and access the network without additional prompts.", Icon: "ShieldOff", ColorTier: "dangerous", IsUnattended: true},
 		},
 		Features: []FeatureDefinition{
-			// The id is `fast_mode` to match the node daemon (and Codex's own feature name). Go had
-			// shipped `fast`, which the provider sheet would send back as an unknown toggle.
-			{ID: "fast_mode", Label: "Fast", Description: "Priority inference at increased usage", Kind: "toggle", DefaultValue: false},
 			{ID: "plan_mode", Label: "Plan", Description: "Switch Codex into planning-only collaboration mode", Kind: "toggle", DefaultValue: false},
 		},
 		Models: []sdk.CatalogModel{
@@ -149,14 +201,9 @@ var BuiltinProviders = []ProviderSpec{
 		DefaultArgs:   []string{"serve"},
 		Protocol:      "opencode-http",
 		DefaultModeID: nil,
-		Modes: []ModeDefinition{
-			{ID: "build", Label: "Build", Description: "Default mode with full tool access for building and editing", Icon: "Shield", ColorTier: "moderate"},
-			{ID: "plan", Label: "Plan", Description: "Read-only planning mode that avoids file edits", Icon: "ShieldEllipsis", ColorTier: "planning"},
-		},
-		Features: []FeatureDefinition{},
-		Models: []sdk.CatalogModel{
-			{ID: "anthropic/claude-sonnet-4-5", Label: "Claude Sonnet 4.5", Provider: "opencode", IsDefault: true, IsSelectable: true, ThinkingOptions: builtinThinkingOptions, DefaultThinkingOptionID: "medium"},
-		},
+		Modes:         []ModeDefinition{},
+		Features:      []FeatureDefinition{},
+		Models:        []sdk.CatalogModel{},
 	},
 	{
 		ID:          "pi",
@@ -188,70 +235,72 @@ func GetProviderSpec(providerID string) ProviderSpec {
 			return spec
 		}
 	}
+	if id == "omp" {
+		return OMPProviderSpec()
+	}
+	if id == "muse" {
+		return MuseProviderSpec()
+	}
+	if isAntigravity(id) {
+		return agyProviderSpec(id)
+	}
+	return genericACPProviderSpec(id)
+}
+
+func genericACPProviderSpec(id string) ProviderSpec {
+	// These integrations negotiate their modes with the native process. The generic
+	// placeholder must not reject a mode already offered by their runtime catalog.
+	modes := []ModeDefinition{{ID: "agent", Label: "Agent"}}
+	switch id {
+	case "fx", "hermes", "hoplite", "mistral-vibe":
+		modes = []ModeDefinition{}
+	}
 	return ProviderSpec{
-		ID:          id,
-		Label:       id,
-		Description: "Custom ACP agent provider",
-		Binary:      id,
-		DefaultArgs: []string{"--acp"},
-		Protocol:    "acp",
-		Modes:       []ModeDefinition{{ID: "agent", Label: "Agent"}},
-		Features:    []FeatureDefinition{},
+		ID:             id,
+		Label:          id,
+		Description:    "Custom ACP agent provider",
+		Binary:         id,
+		DefaultArgs:    []string{"--acp"},
+		Protocol:       "acp",
+		CatalogRefresh: CatalogRefreshOnDemand,
+		Modes:          modes,
+		Features:       []FeatureDefinition{},
 		Models: []sdk.CatalogModel{
 			{ID: "default", Label: id + " Default", Provider: id, IsDefault: true, IsSelectable: true},
 		},
+		genericACP: true,
 	}
 }
 
-// IsBinaryAvailable checks whether a provider binary exists in PATH or via an override env var.
-func IsBinaryAvailable(spec ProviderSpec, piCommandOverride string) bool {
-	if spec.ID == "pi" && piCommandOverride != "" {
-		return true
+// isProviderLaunchAvailable checks presence without executing a launcher before discovery.
+func isProviderLaunchAvailable(cfg LaunchConfig) bool {
+	spec, command, _, err := ProviderCommandForLaunch(cfg)
+	if err != nil {
+		return false
 	}
-	envKey := strings.ToUpper(strings.ReplaceAll(spec.ID, "-", "_")) + "_COMMAND"
-	if v := strings.TrimSpace(os.Getenv(envKey)); v != "" {
-		return true
+	if spec.Protocol == "opencode-http" {
+		if strings.HasPrefix(command, "http://") || strings.HasPrefix(command, "https://") {
+			return true
+		}
+		command = strings.TrimSuffix(command, " acp")
 	}
-	// LookPath alone returns the first match on PATH, which is not the same as a binary that
-	// runs: a stale install earlier in PATH shadows a good one later and the providers page then
-	// reports "not installed" for a machine where it plainly is.
-	return execres.IsCommandAvailable(context.Background(), spec.Binary)
+	resolved := execres.LookupEnv(command, launchEnvironment(cfg))
+	if resolved == "" {
+		return false
+	}
+	info, err := os.Stat(resolved)
+	return err == nil && !info.IsDir()
 }
 
 // ResolveProviderCommand gives process launches the same executable as availability checks.
 // An explicit path remains literal; a bare command also searches the standard install locations
 // that a desktop app's OS-provided PATH omits.
 func ResolveProviderCommand(ctx context.Context, command string) string {
-	if resolved := execres.Find(ctx, command); resolved != "" {
+	if resolved := execres.Lookup(command); resolved != "" {
 		return resolved
 	}
 	// Preserve the launch error for a missing command instead of turning it into "empty command".
 	return command
-}
-
-// customProviderBinary is the executable a custom provider will actually launch.
-//
-// `command` is where the config says so — it may be an array (`[path, args...]`) or a string — and it is what the test
-// fixtures rely on: a provider pointed at `provider-node` in a temp directory is unavailable exactly when that file is
-// gone. Falling back to the spec's default binary would probe a name the config never mentioned.
-func customProviderBinary(cfg map[string]any, spec ProviderSpec) string {
-	switch command := cfg["command"].(type) {
-	case []any:
-		if len(command) > 0 {
-			if text, ok := command[0].(string); ok && strings.TrimSpace(text) != "" {
-				return strings.TrimSpace(text)
-			}
-		}
-	case []string:
-		if len(command) > 0 && strings.TrimSpace(command[0]) != "" {
-			return strings.TrimSpace(command[0])
-		}
-	case string:
-		if trimmed := strings.TrimSpace(command); trimmed != "" {
-			return trimmed
-		}
-	}
-	return spec.Binary
 }
 
 // ServedProviderIDs returns the provider ids this daemon answers for, including the scripted ones
@@ -277,13 +326,64 @@ func ServedProviderIDs() map[string]bool {
 // discoverCatalog is called only for an enabled provider whose binary resolved, and may be nil.
 // Runtime metadata wins over the static spec list; a failed or empty probe keeps the configured fallback.
 func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalog, piCommandOverride string, customProviders map[string]any) []map[string]any {
+	return buildSnapshotEntries(discoverCatalog, piCommandOverride, customProviders, nil, isProviderLaunchAvailable, ClaudeModelsWithSettings)
+}
+
+// BuildSnapshotEntriesFor probes only the requested providers, leaving unrelated entries to the caller's cache.
+func BuildSnapshotEntriesFor(discoverCatalog func(providerID string) ProviderCatalog, piCommandOverride string, customProviders map[string]any, only []string) []map[string]any {
+	return buildSnapshotEntries(discoverCatalog, piCommandOverride, customProviders, only, isProviderLaunchAvailable, ClaudeModelsWithSettings)
+}
+
+// BuildSnapshotMetadata uses executable presence and local settings without executing provider commands.
+// It supplies a preliminary catalog while runtime discovery runs independently.
+func BuildSnapshotMetadata(piCommandOverride string, customProviders map[string]any) []map[string]any {
+	claudeModels := func(cfg map[string]any) []sdk.CatalogModel {
+		return ClaudeModelsWithSettingsVersion(cfg, "", map[string]struct{}{})
+	}
+	effective := EffectiveProviderConfigs(customProviders)
+	entries := buildSnapshotEntries(nil, piCommandOverride, effective, nil, isProviderLaunchAvailable, claudeModels)
+	for _, entry := range entries {
+		id, _ := entry["provider"].(string)
+		config, _ := effective[id].(map[string]any)
+		spec := ResolveProviderSpecWithConfig(id, config)
+		if !HasDynamicModes(spec) {
+			continue
+		}
+		// Only explicit ACP overrides of the core built-ins have an accepted placeholder
+		// metadata shape. Other dynamic providers stay unknown until their workspace session
+		// advertises models and modes; explicit empty runtime inventories remain explicit.
+		if spec.genericACP && configStringField(config, "extends") == "acp" && isCoreBuiltinProvider(id) {
+			continue
+		}
+		delete(entry, "models")
+		delete(entry, "modes")
+	}
+	return entries
+}
+
+func isCoreBuiltinProvider(id string) bool {
+	for _, spec := range BuiltinProviders {
+		if spec.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalog, piCommandOverride string, customProviders map[string]any, only []string, available func(LaunchConfig) bool, claudeModels func(map[string]any) []sdk.CatalogModel) []map[string]any {
+	customProviders = EffectiveProviderConfigs(customProviders)
+	selected := func(id string) bool { return len(only) == 0 || slices.Contains(only, id) }
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	entries := make([]map[string]any, 0, len(BuiltinProviders)+len(customProviders))
 	builtinSet := make(map[string]bool, len(BuiltinProviders))
 
 	for _, spec := range BuiltinProviders {
 		builtinSet[spec.ID] = true
-		avail := IsBinaryAvailable(spec, piCommandOverride)
+		if !selected(spec.ID) {
+			continue
+		}
+		override, _ := customProviders[spec.ID].(map[string]any)
+		spec = ResolveProviderSpecWithConfig(spec.ID, override)
 		// `enabled` is the user's switch, not a verdict on the CLI: the app filters its provider
 		// lists by it, so deriving it from availability hid every provider whose binary was not on
 		// PATH — the import sheet asked only the survivors and read the silence as "no history".
@@ -295,30 +395,75 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			}
 		}
 		status := "unavailable"
+		providerErr := ""
 		models := spec.Models
-		if enabled && avail {
+		modes := spec.Modes
+		placeholderModes := spec.genericACP && len(spec.Modes) > 0
+		modesKnown := !placeholderModes || discoverCatalog == nil
+		defaultModeID := spec.DefaultModeID
+		launch := LaunchConfig{Provider: spec.ID, ProviderConfig: override}
+		if spec.Protocol == "pi-rpc" && spec.ID == "pi" {
+			launch.CommandOverride = piCommandOverride
+		}
+		configuredCatalog := hasConfiguredCatalog(spec, override)
+		_, _, _, commandErr := ProviderCommandForLaunch(launch)
+		if commandErr != nil {
+			status = "error"
+			providerErr = commandErr.Error()
+		} else if enabled && available(launch) {
 			status = "ready"
-			if spec.ID == "claude" {
-				// Settings are local: even the initial snapshot must not select an unavailable default.
+			if !configuredCatalog && spec.Protocol == "claude-stream" {
+				// Local settings are available before runtime discovery. Once probing is requested,
+				// keep its curated fallback catalog and expose probe errors through the normal contract.
 				override, _ := customProviders[spec.ID].(map[string]any)
-				models = MergeProviderModels(spec.ID, override, ClaudeModelsWithSettings(override))
-			} else if discoverCatalog != nil {
-				if discovered := discoverCatalog(spec.ID); len(discovered.Models) > 0 {
+				if discoverCatalog != nil {
+					discovered := discoverCatalog(spec.ID)
+					providerErr = discovered.Error
+					if discovered.ModelsProvided || len(discovered.Models) > 0 {
+						models = discovered.Models
+					}
+					if providerErr != "" {
+						status = "error"
+					}
+				} else {
+					models = claudeModels(override)
+				}
+			} else if !configuredCatalog && discoverCatalog != nil {
+				discovered := discoverCatalog(spec.ID)
+				providerErr = discovered.Error
+				if discovered.ModelsProvided || len(discovered.Models) > 0 {
 					models = discovered.Models
+				}
+				if discovered.DefaultModeID != "" {
+					defaultModeID = discovered.DefaultModeID
+				}
+				if discovered.ModesProvided || len(discovered.Modes) > 0 {
+					modes = discovered.Modes
+					modesKnown = true
+				}
+				if providerErr != "" {
+					status = "error"
 				}
 			}
 		}
-		override, _ := customProviders[spec.ID].(map[string]any)
-		entries = append(entries, withShownModels(withCatalog(map[string]any{
+		entry := map[string]any{
 			"provider":      spec.ID,
 			"label":         spec.Label,
 			"status":        status,
 			"enabled":       enabled,
 			"source":        "builtin",
 			"fetchedAt":     now,
-			"defaultModeId": spec.DefaultModeID,
+			"defaultModeId": defaultModeID,
 			"description":   spec.Description,
-		}, models, spec.Modes), override))
+		}
+		if providerErr != "" {
+			entry["error"] = providerErr
+		}
+		entry = withShownModels(withCatalog(entry, MergeProviderModels(spec.ID, override, models), DecorateModes(modes, spec.Modes)), override)
+		if !modesKnown {
+			delete(entry, "modes")
+		}
+		entries = append(entries, entry)
 	}
 
 	// The scripted providers follow the built-ins, matching node's registry which lists every registered
@@ -329,6 +474,9 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 	// for `mock` — the toggle wrote the config, the entry ignored it, and the switch snapped back.
 	for _, spec := range registeredTestProviders() {
 		builtinSet[spec.ID] = true
+		if !selected(spec.ID) {
+			continue
+		}
 		enabled := true
 		if override, ok := customProviders[spec.ID].(map[string]any); ok {
 			if en, hasEn := override["enabled"].(bool); hasEn {
@@ -340,7 +488,7 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			status = "ready"
 		}
 		override, _ := customProviders[spec.ID].(map[string]any)
-		entries = append(entries, withShownModels(withCatalog(map[string]any{
+		entry := map[string]any{
 			"provider":    spec.ID,
 			"label":       spec.Label,
 			"status":      status,
@@ -348,12 +496,17 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			"source":      "builtin",
 			"fetchedAt":   now,
 			"description": spec.Description,
-		}, spec.Models, spec.Modes), override))
+		}
+		if _, _, _, err := ProviderCommandForLaunch(LaunchConfig{Provider: spec.ID, ProviderConfig: override}); err != nil {
+			entry["status"] = "error"
+			entry["error"] = err.Error()
+		}
+		entries = append(entries, withShownModels(withCatalog(entry, spec.Models, spec.Modes), override))
 	}
 
 	// Append user-added custom/plugin providers (e.g. Cursor, Kimi, Kiro, Trae, Z.AI, etc.)
 	for id, rawCfg := range customProviders {
-		if builtinSet[id] {
+		if builtinSet[id] || !selected(id) {
 			continue
 		}
 		cfgMap, ok := rawCfg.(map[string]any)
@@ -366,11 +519,8 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		// config named. A pi-derived provider merges onto pi's probed catalog rather than the placeholder spec.
 		runtimeModels := spec.Models
 		runtimeModes := spec.Modes
-		if spec.Protocol == "pi-rpc" && discoverCatalog != nil {
-			if discovered := discoverCatalog("pi"); len(discovered.Models) > 0 {
-				runtimeModels = discovered.Models
-			}
-		}
+		placeholderModes := spec.genericACP && len(spec.Modes) > 0
+		runtimeModesKnown := !placeholderModes || discoverCatalog == nil
 		label, _ := cfgMap["label"].(string)
 		if label == "" {
 			label = spec.Label
@@ -387,24 +537,35 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		// only `enabled` made a provider whose CLI had been removed look usable until the first message failed —
 		// and the picker offered it as a choice.
 		status := "ready"
-		if !enabled {
+		providerErr := ""
+		_, _, _, commandErr := ProviderCommandForLaunch(LaunchConfig{Provider: id, ProviderConfig: cfgMap})
+		if commandErr != nil {
+			status = "error"
+			providerErr = commandErr.Error()
+		} else if !enabled {
 			status = "unavailable"
-		} else if binary := customProviderBinary(cfgMap, spec); binary != "" && !execres.IsCommandAvailable(context.Background(), binary) {
+		} else if !available(LaunchConfig{Provider: id, ProviderConfig: cfgMap}) {
 			status = "unavailable"
 		}
-		if status == "ready" && spec.Protocol == "claude-stream" {
-			runtimeModels = ClaudeModelsWithSettings(cfgMap)
+		configuredCatalog := hasConfiguredCatalog(spec, cfgMap)
+		if status == "ready" && !configuredCatalog && spec.Protocol == "claude-stream" {
+			runtimeModels = claudeModels(cfgMap)
 		}
-		if status == "ready" && spec.Protocol == "acp" && discoverCatalog != nil {
+		if status == "ready" && !configuredCatalog && discoverCatalog != nil {
 			discovered := discoverCatalog(id)
-			if len(discovered.Models) > 0 {
+			providerErr = discovered.Error
+			if discovered.ModelsProvided || len(discovered.Models) > 0 {
 				runtimeModels = discovered.Models
 			}
-			if len(discovered.Modes) > 0 {
+			if discovered.ModesProvided || len(discovered.Modes) > 0 {
 				runtimeModes = discovered.Modes
+				runtimeModesKnown = true
+			}
+			if providerErr != "" {
+				status = "error"
 			}
 		}
-		entries = append(entries, withShownModels(withCatalog(map[string]any{
+		entry := map[string]any{
 			"provider":    id,
 			"label":       label,
 			"status":      status,
@@ -412,18 +573,33 @@ func BuildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			"source":      "custom",
 			"fetchedAt":   now,
 			"description": desc,
-		}, MergeProviderModels(id, cfgMap, runtimeModels), runtimeModes), cfgMap))
+		}
+		if providerErr != "" {
+			entry["error"] = providerErr
+		}
+		entry = withShownModels(withCatalog(entry, MergeProviderModels(id, cfgMap, runtimeModels), DecorateModes(runtimeModes, spec.Modes)), cfgMap)
+		if !runtimeModesKnown {
+			delete(entry, "modes")
+		}
+		entries = append(entries, entry)
 	}
 	return entries
 }
 
-// withCatalog adds a provider's models and modes when it is ready.
-//
-// Node publishes an unavailable provider (switched off, or its CLI not installed) without a
-// catalog: only a ready provider has fetched one. Listing the static models of a provider that
-// cannot run made the model picker offer them, and picking one silently did nothing.
+// Only native runtimes with static modes can supply a complete configured catalog.
+// OpenCode agents and explicit ACP overrides still negotiate their modes at runtime.
+func hasConfiguredCatalog(spec ProviderSpec, cfg map[string]any) bool {
+	if HasDynamicModes(spec) || configStringField(cfg, "extends") == "acp" {
+		return false
+	}
+	return len(spec.Modes) > 0 && len(catalogModelsFromConfig(cfg["models"], spec.ID)) > 0
+}
+
+// withCatalog adds models and modes for providers whose CLI is ready. A provider with a catalog
+// error keeps its fallback catalog while reporting the failure; disabled and unavailable providers
+// still publish no catalog because the app cannot launch them.
 func withCatalog(entry map[string]any, models []sdk.CatalogModel, modes []ModeDefinition) map[string]any {
-	if entry["status"] == "ready" {
+	if entry["status"] == "ready" || (entry["status"] == "error" && entry["provider"] == "claude") {
 		entry["models"] = models
 		entry["modes"] = modes
 	}
@@ -473,20 +649,6 @@ func shownModelsFromConfig(cfg map[string]any) []string {
 	return out
 }
 
-// BuildAvailableProviders builds the `providers` array for `list_available_providers_response`.
-func BuildAvailableProviders(piCommandOverride string) []map[string]any {
-	out := make([]map[string]any, 0, len(BuiltinProviders))
-	for _, spec := range BuiltinProviders {
-		avail := IsBinaryAvailable(spec, piCommandOverride)
-		out = append(out, map[string]any{
-			"provider":  spec.ID,
-			"available": avail,
-			"error":     nil,
-		})
-	}
-	return out
-}
-
 // LaunchConfig holds the parameters needed to start any provider session.
 type LaunchConfig struct {
 	// NoSession starts a provider session without writing or resuming native conversation history.
@@ -499,7 +661,11 @@ type LaunchConfig struct {
 	ModeID           string
 	ThinkingOptionID string
 	SessionHandle    string
-	Env              []string
+	// ApplyResumeOverrides marks selections as explicitly requested for this
+	// resume, rather than saved observations. ACP otherwise preserves native state.
+	ApplyResumeOverrides bool
+	// Env is authoritative when non-nil, including an empty slice. Nil resolves provider inheritance.
+	Env []string
 	// ProviderOptions is structured provider configuration the user set in the provider sheet
 	// (codex's sandbox_mode / approval_policy, opencode's model provider). Passed through to the
 	// adapter; it is not environment variables.
@@ -507,6 +673,10 @@ type LaunchConfig struct {
 	// FeatureValues are the provider's own feature toggles, set by the client at create time. They
 	// are a separate protocol field from ProviderOptions, not a key inside it.
 	FeatureValues map[string]any
+	// HandoffContext is a pending private attachment, used only to validate
+	// transport support at launch. Its text is sent through the first explicit
+	// Prompt context, never through system/developer instructions or startup.
+	HandoffContext string
 	// SystemPrompt is the daemon-side prompt appended to the provider's own.
 	SystemPrompt string
 	MCPServers   map[string]sdk.MCPServerConfig
@@ -543,15 +713,45 @@ func piExtensionOptionsFor(cfg LaunchConfig) pi.ExtensionOptions {
 	}
 }
 
-func resolveProviderLaunch(cfg LaunchConfig) (ProviderSpec, string, []string) {
-	spec, argv := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig)
+// ProviderCommandForLaunch selects the configured command without starting a process.
+// Cache identity uses this too, including while holding the catalog lock.
+func ProviderCommandForLaunch(cfg LaunchConfig) (ProviderSpec, string, []string, error) {
+	spec, argv, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig)
+	if err == nil {
+		_, err = EffectiveProviderOptions(cfg.Provider, cfg.ProviderConfig, cfg.ProviderOptions)
+	}
+	if err != nil {
+		return spec, "", nil, err
+	}
 	cmd := strings.TrimSpace(cfg.CommandOverride)
 	if cmd == "" {
 		envKey := strings.ToUpper(strings.ReplaceAll(spec.ID, "-", "_")) + "_COMMAND"
-		cmd = strings.TrimSpace(os.Getenv(envKey))
+		cmd = strings.TrimSpace(providerEnvironmentValue(launchEnvironment(cfg), envKey))
 	}
 	if cmd == "" && len(argv) > 0 {
 		cmd = argv[0]
+	}
+	if cmd == "" && spec.Protocol == "pi-rpc" {
+		cmd = strings.TrimSpace(providerEnvironmentValue(launchEnvironment(cfg), "PI_COMMAND"))
+		if cmd == "" {
+			cmd = strings.TrimSpace(providerEnvironmentValue(launchEnvironment(cfg), "PI_ACP_PI_COMMAND"))
+		}
+	}
+	if cmd == "" {
+		cmd = spec.Binary
+	}
+	return spec, cmd, argv, nil
+}
+
+// ResolveProviderLaunch applies the same executable resolution as session launch.
+func ResolveProviderLaunch(cfg LaunchConfig) (ProviderSpec, string, []string, error) {
+	return resolveProviderLaunch(cfg)
+}
+
+func resolveProviderLaunch(cfg LaunchConfig) (ProviderSpec, string, []string, error) {
+	spec, cmd, argv, err := ProviderCommandForLaunch(cfg)
+	if err != nil {
+		return spec, "", nil, err
 	}
 	if cmd != "" {
 		resolveCommand := cmd
@@ -559,39 +759,85 @@ func resolveProviderLaunch(cfg LaunchConfig) (ProviderSpec, string, []string) {
 			resolveCommand = strings.TrimSuffix(cmd, " acp")
 		}
 		if !strings.HasPrefix(resolveCommand, "http://") && !strings.HasPrefix(resolveCommand, "https://") {
-			resolved := ResolveProviderCommand(context.Background(), resolveCommand)
+			resolved := execres.LookupEnv(resolveCommand, launchEnvironment(cfg))
+			if resolved == "" {
+				resolved = resolveCommand
+			}
 			if resolveCommand != cmd {
 				resolved += " acp"
 			}
 			cmd = resolved
 		}
 	}
-	return spec, cmd, argv
+	return spec, cmd, argv, nil
 }
 
 // PiCatalogLaunch uses the same interpreter, script and flags as a normal Pi session.
-func PiCatalogLaunch(cfg LaunchConfig) pi.LaunchOptions {
-	_, command, argv := resolveProviderLaunch(cfg)
-	return pi.LaunchOptions{Command: command, Args: argv[min(1, len(argv)):], Cwd: cfg.Cwd}
+func PiCatalogLaunch(cfg LaunchConfig) (pi.LaunchOptions, error) {
+	_, command, argv, err := resolveProviderLaunch(cfg)
+	if err != nil {
+		return pi.LaunchOptions{}, err
+	}
+	options, err := EffectiveProviderOptions(cfg.Provider, cfg.ProviderConfig, cfg.ProviderOptions)
+	if err != nil {
+		return pi.LaunchOptions{}, err
+	}
+	runtimeOptions, err := resolvePiRuntimeOptions(cfg.Provider, options)
+	if err != nil {
+		return pi.LaunchOptions{}, err
+	}
+	return pi.LaunchOptions{
+		Command: command, Args: argv[min(1, len(argv)):], Cwd: cfg.Cwd, Env: cfg.Env,
+		RPCTimeout: runtimeOptions.rpcTimeout, ExtensionTimeout: runtimeOptions.extensionTimeout,
+	}, nil
+}
+
+func MuseProviderSpec() ProviderSpec {
+	return ProviderSpec{ID: "muse", Label: "Muse Code", Description: "Meta Muse Code native MSP agent", Binary: "muse", Protocol: "msp", DefaultModeID: "onRequest", Modes: []ModeDefinition{{ID: "onRequest", Label: "Default", ColorTier: "safe"}, {ID: "promptUnmatched", Label: "Ask", ColorTier: "moderate"}, {ID: "denyUnmatched", Label: "Strict", ColorTier: "safe"}, {ID: "allowAll", Label: "Full Access", ColorTier: "dangerous", IsUnattended: true}}, Features: []FeatureDefinition{}, Models: []sdk.CatalogModel{{ID: "default", Label: "Muse Default", Provider: "muse", IsDefault: true, IsSelectable: true}}}
+}
+
+func OMPProviderSpec() ProviderSpec {
+	return ProviderSpec{
+		ID: "omp", Label: "Oh My Pi", Description: "Native JSONL RPC coding agent",
+		Binary: "omp", DefaultArgs: []string{"--mode", "rpc-ui"}, Protocol: "omp-rpc",
+		DefaultModeID: "full",
+		Modes: []ModeDefinition{
+			{ID: "full", Label: "Full Access", Description: "Launches OMP with yolo approval mode so tools run without prompts.", IsUnattended: true},
+			{ID: "write", Label: "Write Approval", Description: "Launches OMP with write approval mode — reads are free, writes require approval."},
+			{ID: "ask", Label: "Always Ask", Description: "Launches OMP with always-ask approval mode for write and exec tools."},
+		},
+		Features: []FeatureDefinition{{ID: "fast_mode", Label: "Fast Mode", Kind: "toggle", DefaultValue: false}},
+		Models:   []sdk.CatalogModel{{ID: "default", Label: "OMP Default", Provider: "omp", IsDefault: true, IsSelectable: true}},
+	}
 }
 
 // StartProviderSession launches the appropriate host session for any built-in or custom provider.
 func StartProviderSession(cfg LaunchConfig) (ManagedSession, error) {
+	cfg, err := effectiveLaunchConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Env = launchEnvironment(cfg)
+	spec, cmd, argv, err := ProviderCommandForLaunch(cfg)
+	if err != nil {
+		return nil, err
+	}
 	// Fail closed before anything is resolved or spawned: a session that must not touch the
 	// workspace cannot run on a protocol with no way to enforce that.
 	if cfg.DisableTools {
-		spec, _ := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig)
 		if spec.Protocol != "pi-rpc" {
 			return nil, fmt.Errorf("provider %q cannot start a session with every tool disabled: only pi can enforce it", spec.ID)
 		}
 	}
 	if cfg.ToolPolicy != nil {
-		spec, _ := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig)
 		if spec.Protocol != "pi-rpc" {
 			return nil, fmt.Errorf("provider %q cannot start a session under a tool policy: only pi can enforce it", spec.ID)
 		}
 	}
-	spec, cmd, argv := resolveProviderLaunch(cfg)
+	spec, cmd, argv, err = resolveProviderLaunch(cfg)
+	if err != nil {
+		return nil, err
+	}
 	// A profile's command may name an interpreter plus the script to run. Dropping the tail started
 	// the interpreter with the provider's flags instead of the program the user configured.
 	var providerArgs []string
@@ -617,6 +863,11 @@ func StartProviderSession(cfg LaunchConfig) (ManagedSession, error) {
 		if cfg.ModelProvider != "" && cfg.Model != "" {
 			launchModel = cfg.ModelProvider + "/" + cfg.Model
 		}
+		runtimeOptions, optionsErr := resolvePiRuntimeOptions(cfg.Provider, cfg.ProviderOptions)
+		if optionsErr != nil {
+			extCleanup()
+			return nil, optionsErr
+		}
 		sess, err := pi.StartSession(pi.LaunchOptions{
 			Command:          cmd,
 			Args:             providerArgs,
@@ -629,6 +880,8 @@ func StartProviderSession(cfg LaunchConfig) (ManagedSession, error) {
 			HomeDir:          cfg.HomeDir,
 			NoSession:        cfg.NoSession,
 			RequireStop:      cfg.NoSession,
+			RPCTimeout:       runtimeOptions.rpcTimeout,
+			ExtensionTimeout: runtimeOptions.extensionTimeout,
 		})
 		if err != nil {
 			extCleanup()
@@ -636,6 +889,8 @@ func StartProviderSession(cfg LaunchConfig) (ManagedSession, error) {
 		}
 		sess.SetCleanup(extCleanup)
 		return sess, nil
+	case "opencode-http":
+		return startOpenCodeSessionWithArgs(cfg, cmd, providerArgs)
 	case "claude-stream":
 		return StartClaudeSession(cfg, cmd)
 	case "codex-rpc":
@@ -651,8 +906,10 @@ func StartProviderSession(cfg LaunchConfig) (ManagedSession, error) {
 			SessionID:     cfg.SessionHandle,
 			FeatureValues: cfg.FeatureValues,
 		}), nil
-	case "opencode-http":
-		return startOpenCodeSessionWithArgs(cfg, cmd, providerArgs)
+	case "omp-rpc":
+		return StartOMPSession(cfg, cmd, providerArgs)
+	case "msp":
+		return StartMuseSession(cfg, cmd, providerArgs)
 	default:
 		return StartACPSession(cfg, spec, cmd)
 	}
@@ -779,6 +1036,9 @@ func BuildCompactSnapshot(entries []map[string]any) map[string]any {
 				}
 				if model.Description != "" {
 					m["description"] = model.Description
+				}
+				if model.ContextWindowMaxTokens > 0 {
+					m["contextWindowMaxTokens"] = model.ContextWindowMaxTokens
 				}
 				if len(model.Metadata) > 0 {
 					m["metadata"] = model.Metadata

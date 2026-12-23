@@ -9,7 +9,7 @@ import (
 
 func TestDaemonDiagnosticsReportIncludesContextAndRedactsSecrets(t *testing.T) {
 	homeDir := t.TempDir()
-	srv, err := New(Options{HomeDir: homeDir, Version: "1.2.3", PiCommand: writeFaithfulFakePi(t)})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: homeDir, Version: "1.2.3", PiCommand: writeFaithfulFakePi(t)}))
 	if err != nil {
 		t.Fatal(err)
 	}

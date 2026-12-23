@@ -167,6 +167,7 @@ type Model struct {
 	Provider         string             `json:"provider"`
 	ID               string             `json:"id"`
 	Name             string             `json:"name,omitempty"`
+	Metadata         map[string]any     `json:"-"`
 	Input            []string           `json:"input,omitempty"`
 	Reasoning        bool               `json:"reasoning,omitempty"`
 	ThinkingLevelMap map[string]*string `json:"thinkingLevelMap,omitempty"`
@@ -187,6 +188,8 @@ type SessionState struct {
 	SessionFile           string `json:"sessionFile,omitempty"`
 	SessionID             string `json:"sessionId"`
 	SessionName           string `json:"sessionName,omitempty"`
+	LastActivityAt        string `json:"lastActivityAt,omitempty"`
+	ModeID                string `json:"modeId,omitempty"`
 	MessageCount          int    `json:"messageCount"`
 	PendingMessageCount   int    `json:"pendingMessageCount"`
 }
@@ -250,25 +253,27 @@ type SlashCommand struct {
 // CatalogModel is a BySpace-formatted model definition shown in the model picker.
 // Mirrors AgentModelDefinition in web/src/protocol.
 type CatalogModel struct {
-	ID                      string            `json:"id"`
-	Label                   string            `json:"label"`
-	Aliases                 []string          `json:"aliases,omitempty"`
-	Description             string            `json:"description,omitempty"`
-	Provider                string            `json:"provider"`
-	Metadata                map[string]string `json:"metadata,omitempty"`
-	IsDefault               bool              `json:"isDefault,omitempty"`
-	IsSelectable            bool              `json:"isSelectable,omitempty"`
-	Legacy                  bool              `json:"legacy,omitempty"`
-	ThinkingOptions         []ThinkingOption  `json:"thinkingOptions,omitempty"`
-	DefaultThinkingOptionID string            `json:"defaultThinkingOptionId,omitempty"`
+	ID                      string           `json:"id"`
+	Label                   string           `json:"label"`
+	Aliases                 []string         `json:"aliases,omitempty"`
+	Description             string           `json:"description,omitempty"`
+	Provider                string           `json:"provider"`
+	Metadata                map[string]any   `json:"metadata,omitempty"`
+	ContextWindowMaxTokens  int              `json:"contextWindowMaxTokens,omitempty"`
+	IsDefault               bool             `json:"isDefault,omitempty"`
+	IsSelectable            bool             `json:"isSelectable,omitempty"`
+	Legacy                  bool             `json:"legacy,omitempty"`
+	ThinkingOptions         []ThinkingOption `json:"thinkingOptions,omitempty"`
+	DefaultThinkingOptionID string           `json:"defaultThinkingOptionId,omitempty"`
 }
 
 // ThinkingOption is one selectable reasoning level for a model.
 type ThinkingOption struct {
-	ID          string `json:"id"`
-	Label       string `json:"label"`
-	Description string `json:"description,omitempty"`
-	IsDefault   bool   `json:"isDefault,omitempty"`
+	ID          string         `json:"id"`
+	Label       string         `json:"label"`
+	Description string         `json:"description,omitempty"`
+	IsDefault   bool           `json:"isDefault,omitempty"`
+	Metadata    map[string]any `json:"metadata,omitempty"`
 }
 
 // SubagentDescriptor mirrors ProviderSubagentDescriptorPayloadSchema in web/src/protocol.
@@ -310,7 +315,7 @@ type BackgroundTask struct {
 	Kind            string  `json:"kind,omitempty"`
 	Status          string  `json:"status"`
 	StartedAt       *string `json:"startedAt,omitempty"`
-	CanStop         bool    `json:"canStop,omitempty"`
+	CanStop         bool    `json:"canStop"`
 	NativeSessionID string  `json:"nativeSessionId,omitempty"`
 }
 

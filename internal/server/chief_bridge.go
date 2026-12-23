@@ -426,7 +426,7 @@ func (b *chiefBridge) resolveMainAgent() (*store.AgentRecord, bool, error) {
 
 func (b *chiefBridge) resolveChiefProvider(provider string) string {
 	provider = chief.NormalizeProvider(provider)
-	spec, _ := providers.ProviderSpecForLaunch(provider, b.srv.providerConfigFor(provider))
+	spec := providers.ResolveProviderSpecWithConfig(provider, b.srv.providerConfigFor(provider))
 	if spec.Protocol == "pi-rpc" || spec.Protocol == "opencode-http" {
 		return provider
 	}
@@ -435,7 +435,7 @@ func (b *chiefBridge) resolveChiefProvider(provider string) string {
 
 func (b *chiefBridge) chiefModeForProvider(provider, modeID string) string {
 	modeID = strings.TrimSpace(modeID)
-	spec, _ := providers.ProviderSpecForLaunch(provider, b.srv.providerConfigFor(provider))
+	spec := providers.ResolveProviderSpecWithConfig(provider, b.srv.providerConfigFor(provider))
 	if spec.Protocol != "opencode-http" {
 		return modeID
 	}
@@ -1365,7 +1365,7 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 			return true
 		}
 		prompt := "/" + skillName
-		if rec.Provider == "pi" {
+		if b.srv.recordIsPiBacked(*rec) {
 			prompt = "/skill:" + skillName
 		}
 		if rest != "" {
@@ -1617,7 +1617,7 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 				return false
 			}
 			prompt := fmt.Sprintf("Use the %q skill.", skillName)
-			if rec.Provider == "pi" {
+			if b.srv.recordIsPiBacked(*rec) {
 				prompt = "/skill:" + skillName
 			}
 			if rawArgs != "" {
@@ -1872,7 +1872,7 @@ func (b *chiefBridge) archiveAgentInBackground(rec store.AgentRecord) {
 		}
 		// A collected session has no process to ask for its transcript, so archive what its session
 		// file still holds rather than waking the provider to read it.
-		rows, ok := historyOnDisk(*collected)
+		rows, ok := b.srv.historyOnDisk(*collected)
 		if !ok {
 			slog.Warn("chief: background archive skipped", "agent", rec.ID, "err", "no readable history on disk")
 			return

@@ -85,7 +85,7 @@ export async function startPackagedWebDaemon(input: {
         const { stdout } = await execFileAsync(
           binary,
           ["pair", "--home", byspaceHome, "--addr", addr, "--no-qr"],
-          { env, timeout: 10_000 },
+          { env: { ...env, BYSPACE_PASSWORD: password }, timeout: 10_000 },
         );
         return stdout.trim();
       },

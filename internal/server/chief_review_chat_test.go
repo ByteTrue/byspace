@@ -53,7 +53,9 @@ func (s *reviewChatSession) Prompt(ctx context.Context, text string, images []sd
 
 func startChatReview(t *testing.T, terminal string) (*Server, *reviewChatSession, string, <-chan string) {
 	t.Helper()
-	srv := newTestServer(t, t.TempDir())
+	home := t.TempDir()
+	configureStubFactoryProvider(t, home, "pi", "")
+	srv := newTestServer(t, home)
 	main, err := srv.chief.EnsureMainAgent()
 	if err != nil {
 		t.Fatal(err)
@@ -200,7 +202,9 @@ func TestChiefReviewSurvivesTelegramCompactRequest(t *testing.T) {
 func TestChiefReviewWaitsForTelegramCompaction(t *testing.T) {
 	for _, reject := range []bool{false, true} {
 		t.Run(fmt.Sprintf("rejected=%t", reject), func(t *testing.T) {
-			srv := newTestServer(t, t.TempDir())
+			home := t.TempDir()
+			configureStubFactoryProvider(t, home, "pi", "")
+			srv := newTestServer(t, home)
 			main, err := srv.chief.EnsureMainAgent()
 			if err != nil {
 				t.Fatal(err)

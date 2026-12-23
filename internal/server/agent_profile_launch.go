@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ByteTrue/byspace/internal/agent/mode"
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
@@ -78,10 +77,11 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 		return fmt.Errorf("provider %q is disabled", provider)
 	}
 	spec := providers.ResolveProviderSpecWithConfig(provider, override)
-	if cfg.ModeID != nil && !slices.ContainsFunc(spec.Modes, func(m providers.ModeDefinition) bool { return m.ID == *cfg.ModeID }) {
-		return fmt.Errorf("unsupported mode %q for provider %q", *cfg.ModeID, provider)
+	resolveMode := s.resolveAgentMode
+	if target != "" {
+		resolveMode = s.resolveProfileAgentMode
 	}
-	if _, err := agentmode.Resolve(s.agentModeInput(provider, cfg.ModeID, profileValue(caller))); err != nil {
+	if _, err := resolveMode(ctx, provider, cwd, cfg.ModeID, profileValue(caller), false); err != nil {
 		return err
 	}
 	if cfg.Model == nil && cfg.ThinkingOptionID == nil && len(cfg.FeatureValues) == 0 {
@@ -89,6 +89,11 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 	}
 	models := s.providerModels(ctx, provider, cwd, override)
 	modelID := derefOr(cfg.Model, "")
+	modelIDs := make([]string, 0, len(models))
+	for _, model := range models {
+		modelIDs = append(modelIDs, model.ID)
+	}
+	modelID, legacyThinking := providers.ResolveACPModelSelection(provider, modelID, modelIDs)
 	var chosen *sdk.CatalogModel
 	for i, m := range models {
 		if (modelID == "" && m.IsDefault) || (modelID != "" && (m.ID == modelID || slices.Contains(m.Aliases, modelID))) {
@@ -104,21 +109,52 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 	if cfg.Model != nil {
 		cfg.Model = &chosen.ID
 	}
+	if cfg.ThinkingOptionID == nil && legacyThinking != "" && slices.ContainsFunc(chosen.ThinkingOptions, func(o sdk.ThinkingOption) bool { return o.ID == legacyThinking }) {
+		cfg.ThinkingOptionID = &legacyThinking
+	}
 	if cfg.ThinkingOptionID != nil && !slices.ContainsFunc(chosen.ThinkingOptions, func(o sdk.ThinkingOption) bool { return o.ID == *cfg.ThinkingOptionID }) {
 		return fmt.Errorf("unsupported thinking option %q for %s/%s", *cfg.ThinkingOptionID, provider, chosen.ID)
 	}
-	features := providers.ProviderFeaturesForSpec(spec, provider, chosen.ID)
+	if spec.Protocol == "codex-rpc" {
+		values, err := providers.NormalizeCodexFeatureValues(cfg.FeatureValues, *chosen)
+		if err != nil {
+			return err
+		}
+		cfg.FeatureValues = values
+	}
+	features := providers.ProviderFeaturesForModel(spec, provider, *chosen)
+	if provider == "copilot" || provider == "cursor" {
+		features = append(features, s.discoveredProviderCatalog(ctx, provider, cwd).Features...)
+	}
 	for key, value := range cfg.FeatureValues {
+		if spec.Protocol == "codex-rpc" && key == "service_tier" && value == "default" {
+			continue
+		}
 		if spec.Protocol == "mock-native" && key == "mockAssistantResponse" {
 			if _, ok := value.(string); ok {
 				continue
 			}
 		}
-		if !slices.ContainsFunc(features, func(f providers.FeatureDefinition) bool { return f.ID == key }) {
+		var feature *providers.FeatureDefinition
+		for i := range features {
+			if features[i].ID == key {
+				feature = &features[i]
+				break
+			}
+		}
+		if feature == nil {
 			return fmt.Errorf("unsupported feature %q for %s/%s", key, provider, chosen.ID)
 		}
-		if _, ok := value.(bool); !ok {
-			return fmt.Errorf("feature %q requires a boolean", key)
+		switch feature.Kind {
+		case "select":
+			selected, ok := value.(string)
+			if !ok || !slices.ContainsFunc(feature.Options, func(option sdk.ThinkingOption) bool { return option.ID == selected }) {
+				return fmt.Errorf("unsupported value for feature %q on %s/%s", key, provider, chosen.ID)
+			}
+		default:
+			if _, ok := value.(bool); !ok {
+				return fmt.Errorf("feature %q requires a boolean", key)
+			}
 		}
 	}
 	return nil
@@ -128,6 +164,9 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 func (s *Server) providerModels(ctx context.Context, prov, cwd string, providerCfg map[string]any) []sdk.CatalogModel {
 	spec := providers.ResolveProviderSpecWithConfig(prov, providerCfg)
 	models := s.discoveredModels(ctx, prov, cwd)
+	if spec.Protocol == "acp" {
+		models = s.discoveredProviderCatalog(ctx, prov, cwd).Models
+	}
 	if spec.Protocol == "claude-stream" {
 		// Only saved provider settings may select a directory on the host.
 		models = providers.ClaudeModelsWithSettings(s.providerConfigFor(prov))

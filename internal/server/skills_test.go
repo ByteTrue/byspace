@@ -12,7 +12,7 @@ func waitForProviderCatalogIdle(srv *Server) {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		srv.providerCatalogMu.Lock()
-		busy := len(srv.providerCatalogBuilding) > 0
+		busy := len(srv.providerCatalogRefreshing) > 0
 		srv.providerCatalogMu.Unlock()
 		if !busy {
 			return
@@ -47,7 +47,7 @@ func sandboxUserHome(t *testing.T) string {
 // AutoUpdateInstalledSkills explicitly; this pins both halves and the empty default.
 func TestSkillInstallRequiresAnExplicitSelection(t *testing.T) {
 	userHome := sandboxUserHome(t)
-	srv, err := New(Options{HomeDir: filepath.Join(t.TempDir(), "home"), Version: "test"})
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(t.TempDir(), "home"), Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}

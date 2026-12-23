@@ -34,8 +34,10 @@ type HistoryOptions struct {
 	// Since (RFC3339) drops sessions whose last activity predates it.
 	Since      string
 	SessionDir string
-	Cwd        string
-	Limit      int
+	// AgentDir scopes native child-session sidecars to the same configured client.
+	AgentDir string
+	Cwd      string
+	Limit    int
 }
 
 // ResolveSessionsDir returns the Pi sessions directory (~/.pi/agent/sessions by default).
@@ -58,13 +60,13 @@ func ResolveSessionsDir(explicit string) string {
 	// is checked first and outranks the global one: a repository that pins its own session directory
 	// did so on purpose. Without this the daemon listed the default directory and showed no sessions
 	// to a user who had moved them.
-	if agentDir != "" {
-		if configured := readConfiguredSessionDir(filepath.Join(agentDir, "settings.json")); configured != "" {
+	if cwd, err := os.Getwd(); err == nil {
+		if configured := readConfiguredSessionDir(filepath.Join(cwd, ".pi", "settings.json")); configured != "" {
 			return configured
 		}
 	}
-	if cwd, err := os.Getwd(); err == nil {
-		if configured := readConfiguredSessionDir(filepath.Join(cwd, ".pi", "settings.json")); configured != "" {
+	if agentDir != "" {
+		if configured := readConfiguredSessionDir(filepath.Join(agentDir, "settings.json")); configured != "" {
 			return configured
 		}
 	}
@@ -100,8 +102,15 @@ func ListImportableSessions(opts HistoryOptions) ([]ImportableSession, error) {
 	if root == "" {
 		return []ImportableSession{}, nil
 	}
-	if _, err := os.Stat(root); os.IsNotExist(err) {
+	info, err := os.Stat(root)
+	if os.IsNotExist(err) {
 		return []ImportableSession{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("Pi session directory is not a directory: %s", root)
 	}
 
 	type fileWithMtime struct {
@@ -109,9 +118,9 @@ func ListImportableSessions(opts HistoryOptions) ([]ImportableSession, error) {
 		mtime time.Time
 	}
 	var candidates []fileWithMtime
-	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil
+			return err
 		}
 		if d.IsDir() {
 			if d.Name() == "subagents" || d.Name() == "subagent-artifacts" {
@@ -127,6 +136,9 @@ func ListImportableSessions(opts HistoryOptions) ([]ImportableSession, error) {
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
 
 	sort.Slice(candidates, func(i, j int) bool {
 		return candidates[i].mtime.After(candidates[j].mtime)
@@ -140,7 +152,7 @@ func ListImportableSessions(opts HistoryOptions) ([]ImportableSession, error) {
 	if strings.TrimSpace(opts.Cwd) != "" {
 		matchesCwd = pathutil.EquivalenceMatcher(opts.Cwd)
 	}
-	ownedSubagentIDs := loadOwnedSubagentIDs(root, opts.SessionDir)
+	ownedSubagentIDs := loadOwnedSubagentIDs(root, opts.SessionDir, opts.AgentDir)
 
 	var sinceTime time.Time
 	if strings.TrimSpace(opts.Since) != "" {
@@ -185,18 +197,18 @@ func resolveAgentDir() string {
 // loadOwnedSubagentIDs reads <agentDir>/subagent-sessions/*.json sidecars written by Pi's
 // subagent extension so child transcripts stay out of the import picker even when their session
 // IDs do not start with `sub_`.
-func loadOwnedSubagentIDs(sessionsRoot, explicitSessionDir string) map[string]bool {
+func loadOwnedSubagentIDs(sessionsRoot, explicitSessionDir, configuredAgentDir string) map[string]bool {
 	out := map[string]bool{}
 	dirs := []string{}
 	if sessionsRoot != "" {
 		dirs = append(dirs, filepath.Join(filepath.Dir(sessionsRoot), "subagent-sessions"))
 	}
-	if strings.TrimSpace(explicitSessionDir) == "" {
+	if configuredAgentDir != "" {
+		dirs = append(dirs, filepath.Join(configuredAgentDir, "subagent-sessions"))
+	} else if strings.TrimSpace(explicitSessionDir) == "" {
 		if agentDir := resolveAgentDir(); agentDir != "" {
 			dirs = append(dirs, filepath.Join(agentDir, "subagent-sessions"))
 		}
-	} else if envAgentDir := strings.TrimSpace(os.Getenv("PI_CODING_AGENT_DIR")); envAgentDir != "" {
-		dirs = append(dirs, filepath.Join(envAgentDir, "subagent-sessions"))
 	}
 	for _, dir := range dirs {
 		entries, err := os.ReadDir(dir)
@@ -228,6 +240,7 @@ func hasSubagentPathSegment(filePath string) bool {
 
 // ParseSessionFile inspects a single Pi .jsonl file and extracts its ImportableSession metadata.
 func ParseSessionFile(filePath string, fallbackMtime time.Time) (*ImportableSession, error) {
+	activeEntries := activePiTranscriptEntryIDs(filePath)
 	f, err := os.Open(filePath)
 	if err != nil {
 		return nil, err
@@ -287,6 +300,10 @@ func ParseSessionFile(filePath string, fallbackMtime time.Time) (*ImportableSess
 			continue
 		}
 		lineIdx++
+		rowID, _ := rec["id"].(string)
+		if activeEntries != nil && !activeEntries[rowID] && recType != "session_info" {
+			continue
+		}
 
 		if ts, _ := rec["timestamp"].(string); ts != "" {
 			lastTS = ts
@@ -371,6 +388,7 @@ func ParseSessionFile(filePath string, fallbackMtime time.Time) (*ImportableSess
 
 // LoadTimelineFromJSONL reads a Pi .jsonl file and converts its persisted messages into TimelineEntries.
 func LoadTimelineFromJSONL(filePath string) ([]TimelineEntry, error) {
+	activeEntries := activePiTranscriptEntryIDs(filePath)
 	f, err := os.Open(filePath)
 	if err != nil {
 		return nil, err
@@ -410,6 +428,9 @@ func LoadTimelineFromJSONL(filePath string) ([]TimelineEntry, error) {
 			continue
 		}
 		rowID, _ := rec["id"].(string)
+		if activeEntries != nil && !activeEntries[rowID] {
+			continue
+		}
 		ts, _ := rec["timestamp"].(string)
 		if rec["type"] == "custom_message" && rec["customType"] == "byspace-notification" {
 			appendEntry(ts, notificationItem(rec, rowID))
@@ -550,9 +571,71 @@ func LoadTimelineFromJSONL(filePath string) ([]TimelineEntry, error) {
 	return entries, nil
 }
 
+// activePiTranscriptEntryIDs selects the persisted ancestry Pi currently displays. Legacy or
+// incomplete transcripts fall back to linear replay so older session files remain readable.
+func activePiTranscriptEntryIDs(filePath string) map[string]bool {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	type treeEntry struct {
+		parent string
+		index  int
+	}
+	byID := make(map[string]treeEntry)
+	var leafID string
+	hasTree := false
+	valid := true
+	index := 0
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	for scanner.Scan() {
+		var rec map[string]any
+		if json.Unmarshal(scanner.Bytes(), &rec) != nil {
+			continue
+		}
+		if rec["type"] == "session" {
+			continue
+		}
+		id, _ := rec["id"].(string)
+		if id == "" {
+			continue
+		}
+		parentRaw, hasParent := rec["parentId"]
+		if !hasParent {
+			valid = false
+			continue
+		}
+		hasTree = true
+		parent, _ := parentRaw.(string)
+		if _, duplicate := byID[id]; duplicate {
+			valid = false
+		}
+		byID[id] = treeEntry{parent: parent, index: index}
+		leafID = id
+		index++
+	}
+	if scanner.Err() != nil || !hasTree || !valid || leafID == "" {
+		return nil
+	}
+	branch := make(map[string]bool, len(byID))
+	limit := len(byID)
+	for leafID != "" {
+		entry, ok := byID[leafID]
+		if !ok || entry.index >= limit {
+			return nil
+		}
+		branch[leafID] = true
+		leafID = entry.parent
+		limit = entry.index
+	}
+	return branch
+}
+
 func extractUserContentText(content any) string {
 	if s, ok := content.(string); ok {
-		return strings.TrimSpace(s)
+		return strings.TrimSpace(sdk.StripChatHistory(s))
 	}
 	arr, ok := content.([]any)
 	if !ok {
@@ -566,7 +649,7 @@ func extractUserContentText(content any) string {
 			}
 		}
 	}
-	return strings.Join(parts, "\n\n")
+	return sdk.StripChatHistory(strings.Join(parts, "\n\n"))
 }
 
 func truncatePreview(s string) string {

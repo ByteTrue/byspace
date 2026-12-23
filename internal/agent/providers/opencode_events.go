@@ -143,17 +143,33 @@ func (s *OpenCodeSession) startEventStream() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s.eventCancel = cancel
+	s.streamGeneration++
+	generation := s.streamGeneration
 	s.mu.Unlock()
-	go s.consumeOpenCodeEvents(ctx)
+	go s.consumeOpenCodeEvents(ctx, generation)
 }
 
-func (s *OpenCodeSession) consumeOpenCodeEvents(ctx context.Context) {
+func (s *OpenCodeSession) consumeOpenCodeEvents(ctx context.Context, generation int) {
+	go s.maintainOpenCodeContext(ctx)
 	client := s.streamHTTPClient
 	if client == nil {
 		client = s.httpClient
 	}
 	backoff := 100 * time.Millisecond
 	for ctx.Err() == nil {
+		if s.version == 2 {
+			if bindErr := s.bindOpenCodeContext(ctx); bindErr != nil {
+				s.mu.Lock()
+				s.lastError = bindErr.Error()
+				s.mu.Unlock()
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(time.Second):
+					continue
+				}
+			}
+		}
 		path := "/global/event"
 		if s.version == 2 {
 			path = "/api/event"
@@ -164,9 +180,17 @@ func (s *OpenCodeSession) consumeOpenCodeEvents(ctx context.Context) {
 			resp, err = client.Do(req)
 			if err == nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
 				if s.version == 2 {
+					s.requestOpenCodeContextRecovery()
 					s.recoverOpenCodeApprovals(ctx)
 				}
-				records, streamErr := readOpenCodeStream(ctx, resp.Body, 5*time.Second, 30*time.Second, s.handleOpenCodeEvent)
+				records, streamErr := readOpenCodeStream(ctx, resp.Body, 5*time.Second, 30*time.Second, func(event map[string]any) {
+					s.mu.Lock()
+					current := !s.closed && s.streamGeneration == generation
+					s.mu.Unlock()
+					if current {
+						s.handleOpenCodeEventContext(ctx, event)
+					}
+				})
 				_ = resp.Body.Close()
 				if streamErr == nil && records > 0 {
 					backoff = 100 * time.Millisecond
@@ -200,7 +224,7 @@ func openCodeString(value any) string {
 }
 
 func openCodeModelParts(provider, model string) (string, string) {
-	if provider == "" {
+	if provider == "" || provider == "opencode" {
 		if prefix, id, ok := strings.Cut(model, "/"); ok {
 			provider, model = prefix, id
 		}
@@ -212,6 +236,10 @@ func openCodeModelParts(provider, model string) (string, string) {
 }
 
 func (s *OpenCodeSession) handleOpenCodeEvent(envelope map[string]any) {
+	s.handleOpenCodeEventContext(context.Background(), envelope)
+}
+
+func (s *OpenCodeSession) handleOpenCodeEventContext(eventCtx context.Context, envelope map[string]any) {
 	event := envelope
 	if payload, ok := envelope["payload"].(map[string]any); ok {
 		event = payload
@@ -225,6 +253,18 @@ func (s *OpenCodeSession) handleOpenCodeEvent(envelope map[string]any) {
 	}
 	typeName := openCodeString(event["type"])
 	if s.version == 2 {
+		if typeName == "session.created" {
+			ctx, cancel := context.WithTimeout(eventCtx, 2*time.Second)
+			err := s.adoptOpenCodeContext(ctx, openCodeString(properties["sessionID"]), openCodeString(properties["parentID"]))
+			cancel()
+			if err != nil {
+				s.requestOpenCodeContextRecovery()
+				s.mu.Lock()
+				s.lastError = err.Error()
+				s.mu.Unlock()
+			}
+			return
+		}
 		switch typeName {
 		case "permission.asked", "permission.replied", "form.created", "form.replied", "form.cancelled":
 			s.handleV2Approval(typeName, properties)
@@ -378,6 +418,7 @@ func (s *OpenCodeSession) handleOpenCodeEvent(envelope map[string]any) {
 		for _, fn := range subs {
 			fn(map[string]any{"type": "permission_requested", "request": request})
 		}
+		s.autoAcceptOpenCodePermission(openCodeString(properties["id"]))
 		return
 	case "session.idle":
 		s.partTypes = make(map[string]string)
@@ -647,23 +688,8 @@ func (s *OpenCodeSession) dispatchOpenCodePrompt(ctx context.Context, message st
 		}
 		endpoint = s.baseURL + "/session/" + url.PathEscape(sid) + "/prompt_async"
 	}
-	if s.version == 2 {
-		if model != "" {
-			provider, model = openCodeModelParts(provider, model)
-			modelRef := map[string]any{"id": model, "providerID": provider}
-			if variant != "" && variant != "default" {
-				modelRef["variant"] = variant
-			}
-			if err := s.postOpenCodeV2(ctx, "/api/session/"+url.PathEscape(sid)+"/model", map[string]any{"model": modelRef}); err != nil {
-				return err
-			}
-		}
-		if agent != "" {
-			if err := s.postOpenCodeV2(ctx, "/api/session/"+url.PathEscape(sid)+"/agent", map[string]any{"agent": agent}); err != nil {
-				return err
-			}
-		}
-	} else {
+	// v1 carries selections on each prompt; a legacy/unset version behaves as v1.
+	if s.version != 2 {
 		if model != "" {
 			provider, model = openCodeModelParts(provider, model)
 			body["model"] = map[string]any{"providerID": provider, "modelID": model}
@@ -676,7 +702,7 @@ func (s *OpenCodeSession) dispatchOpenCodePrompt(ctx context.Context, message st
 		}
 	}
 	payload, _ := json.Marshal(body)
-	endpoint += "?directory=" + url.QueryEscape(cwd)
+	endpoint += openCodeSessionQuery(s.version, cwd)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return err
@@ -806,7 +832,7 @@ func (s *OpenCodeSession) replayOpenCodeHistory(ctx context.Context, sessionID s
 		endpoint = s.baseURL + "/api/session/" + url.PathEscape(sessionID) + "/message"
 	}
 	s.mu.Unlock()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"?directory="+url.QueryEscape(cwd), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+openCodeSessionQuery(s.version, cwd), nil)
 	if err != nil {
 		return false, err
 	}
@@ -905,6 +931,12 @@ func openCodeHistoryCreated(raw any) float64 {
 }
 
 func (s *OpenCodeSession) configureV2(ctx context.Context) error {
+	if len(s.mcpServers) != 0 && !s.ownsMCP {
+		return fmt.Errorf("OpenCode session MCP requires an owned server")
+	}
+	if err := s.bindOpenCodeContext(ctx); err != nil {
+		return err
+	}
 	names := make([]string, 0, len(s.mcpServers))
 	for name := range s.mcpServers {
 		names = append(names, name)
@@ -923,12 +955,12 @@ func (s *OpenCodeSession) configureV2(ctx context.Context) error {
 			config["headers"] = server.Headers
 			config["oauth"] = false
 		}
-		if err := s.putOpenCodeV2(ctx, "/api/experimental/mcp/"+url.PathEscape(name), map[string]any{"config": config}); err != nil {
+		if err := s.putOpenCodeV2(ctx, "/api/experimental/mcp/"+url.PathEscape(name)+openCodeV2LocationQuery(s.cwd), map[string]any{"config": config}); err != nil {
 			return err
 		}
 	}
 	if strings.TrimSpace(s.systemPrompt) != "" {
-		return s.putOpenCodeV2(ctx, "/api/session/"+url.PathEscape(s.sessionID)+"/instructions/byspace", map[string]any{"value": s.systemPrompt})
+		return s.putOpenCodeV2(ctx, "/api/experimental/session/"+url.PathEscape(s.sessionID)+"/instructions/entries/byspace", map[string]any{"value": s.systemPrompt})
 	}
 	return nil
 }
@@ -1030,6 +1062,10 @@ func (s *OpenCodeSession) addOpenCodePermissionLocked(properties map[string]any)
 }
 
 func (s *OpenCodeSession) respondToOpenCodePermission(requestID string, response map[string]any) error {
+	return s.respondToOpenCodePermissionContext(context.Background(), requestID, response)
+}
+
+func (s *OpenCodeSession) respondToOpenCodePermissionContext(ctx context.Context, requestID string, response map[string]any) error {
 	s.mu.Lock()
 	pending := s.pendingPermissions[requestID]
 	if pending == nil || s.closed || pending.replying {
@@ -1111,8 +1147,8 @@ func (s *OpenCodeSession) respondToOpenCodePermission(requestID string, response
 	if body != nil {
 		payload, _ = json.Marshal(body)
 	}
-	endpoint := s.baseURL + prefix + url.PathEscape(sid) + "/" + operation + "?directory=" + url.QueryEscape(cwd)
-	req, err := http.NewRequest(method, endpoint, bytes.NewReader(payload))
+	endpoint := s.baseURL + prefix + url.PathEscape(sid) + "/" + operation + openCodeSessionQuery(s.version, cwd)
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}

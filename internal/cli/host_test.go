@@ -15,7 +15,7 @@ func TestHostCLIManagesConnectedHostsOverOwnerIPC(t *testing.T) {
 	t.Setenv("BYSPACE_HOME", home)
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	t.Setenv("BYSPACE_PASSWORD", "")
-	srv, err := server.New(server.Options{HomeDir: home, Version: "test"})
+	srv, err := server.New(isolatedCLIServerOptions(t, server.Options{HomeDir: home, Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}

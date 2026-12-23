@@ -9,7 +9,7 @@ import {
   type FormPreferences,
   type ProviderPreferences,
 } from "@/hooks/use-form-preferences";
-import { findModelByReference } from "./model-catalog";
+import { findModelByReference, resolveLegacyAntigravitySelection } from "./model-catalog";
 
 export interface FormInitialValues {
   provider?: AgentProvider;
@@ -108,6 +108,8 @@ export type AgentFormAction =
       systemPrompt: string;
       providerDef: AgentProviderDefinition | undefined;
       providerModels: AgentModelDefinition[] | null;
+      /** null means the provider's mode inventory is unknown, not explicitly empty. */
+      availableModeIds?: string[] | null;
       providerPrefs?: ProviderPrefs | undefined;
     }
   | { type: "SET_MODE_FROM_USER"; modeId: string }
@@ -342,8 +344,14 @@ function resolveThinkingOption(input: {
   } = input;
   if (!provider) return "";
   if (userModified) return currentThinkingOptionId;
+  const initialModelId = normalizeSelectedModelId(initialValues?.model);
+  const canonicalInitialModelId =
+    resolveCanonicalModelId(availableModels, initialModelId) || initialModelId;
+  const canonicalModelId =
+    resolveCanonicalModelId(availableModels, modelId) || normalizeSelectedModelId(modelId);
+  const matchesInitialModel = !initialModelId || canonicalInitialModelId === canonicalModelId;
   const initialThinkingOptionId =
-    typeof initialValues?.thinkingOptionId === "string"
+    matchesInitialModel && typeof initialValues?.thinkingOptionId === "string"
       ? initialValues.thinkingOptionId.trim()
       : "";
   const preferredThinking = resolvePreferredThinkingOptionId({
@@ -540,20 +548,36 @@ function completeResolution(
 }
 
 function applyProfile(state: AgentFormReducerState, action: ApplyProfileAction) {
-  const preferredModelId = action.modelId || action.providerPrefs?.model || "";
-  const normalizedModelId = resolveCanonicalModelId(action.providerModels, preferredModelId);
+  const preferred = resolveLegacyAntigravitySelection({
+    provider: action.provider,
+    models: action.providerModels,
+    modelId: action.modelId || action.providerPrefs?.model || "",
+    thinkingOptionId: action.thinkingOptionId,
+  });
+  const normalizedModelId = resolveCanonicalModelId(action.providerModels, preferred.modelId);
   const nextModelId = normalizedModelId || resolveDefaultModelId(action.providerModels);
-  const availableModeIds = new Set(action.providerDef?.modes.map((mode) => mode.id) ?? []);
+  let availableModeIds: Set<string> | null;
+  if (action.availableModeIds === undefined) {
+    availableModeIds = new Set(action.providerDef?.modes.map((mode) => mode.id) ?? []);
+  } else if (action.availableModeIds === null) {
+    availableModeIds = null;
+  } else {
+    availableModeIds = new Set(action.availableModeIds);
+  }
   const preferredModeId = action.modeId || action.providerPrefs?.mode || "";
   const defaultModeId = action.providerDef?.defaultModeId ?? "";
   let nextModeId = "";
-  if (availableModeIds.has(preferredModeId)) {
+  if (availableModeIds === null) {
+    // Unknown inventory: carry the profile's explicit mode through for launch validation
+    // instead of dropping it against a placeholder or empty static list.
+    nextModeId = action.modeId;
+  } else if (availableModeIds.has(preferredModeId)) {
     nextModeId = preferredModeId;
   } else if (availableModeIds.has(defaultModeId)) {
     nextModeId = defaultModeId;
   }
   const nextThinkingOptionId =
-    action.thinkingOptionId ||
+    preferred.thinkingOptionId ||
     pickNextThinkingOptionForProvider({
       providerModels: action.providerModels,
       providerPrefs: action.providerPrefs,

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   AgentFeatureSchema,
   AgentSnapshotPayloadSchema,
+  SessionOutboundMessageSchema,
   SetAgentFeatureRequestMessageSchema,
   SetAgentFeatureResponseMessageSchema,
 } from "./messages.js";
@@ -145,6 +146,89 @@ describe("agent feature schemas", () => {
 
     expect(parsed.features).toHaveLength(1);
     expect(parsed.features?.[0]?.id).toBe("fast_mode");
+  });
+
+  it("accepts featureless and explicit-empty snapshots while rejecting null features", () => {
+    const base = {
+      id: "agent-pi-features",
+      provider: "pi",
+      cwd: "/tmp/project",
+      model: null,
+      thinkingOptionId: null,
+      effectiveThinkingOptionId: null,
+      createdAt: "2026-04-03T12:00:00.000Z",
+      updatedAt: "2026-04-03T12:00:00.000Z",
+      lastUserMessageAt: null,
+      status: "idle",
+      capabilities: {
+        supportsStreaming: true,
+        supportsSessionPersistence: true,
+        supportsDynamicModes: false,
+        supportsMcpServers: true,
+        supportsReasoningStream: true,
+        supportsToolInvocations: true,
+        supportsRewindConversation: false,
+        supportsRewindFiles: false,
+        supportsRewindBoth: false,
+      },
+      currentModeId: null,
+      availableModes: [],
+      pendingPermissions: [],
+      persistence: null,
+      title: null,
+      labels: {},
+    };
+    const omitted = AgentSnapshotPayloadSchema.parse(base);
+    expect(omitted.features).toBeUndefined();
+    expect(AgentSnapshotPayloadSchema.parse({ ...base, features: [] }).features).toEqual([]);
+    expect(AgentSnapshotPayloadSchema.safeParse({ ...base, features: null }).success).toBe(false);
+
+    const wire = SessionOutboundMessageSchema.parse({
+      type: "agent_update",
+      payload: { kind: "upsert", agent: base, project: null },
+    });
+    expect(wire.type).toBe("agent_update");
+    if (wire.type === "agent_update" && wire.payload.kind === "upsert") {
+      expect(wire.payload.agent.features).toBeUndefined();
+    }
+  });
+
+  it("accepts featureless provider responses and preserves explicit errors while rejecting null", () => {
+    const payload = {
+      requestId: "features-pi",
+      provider: "pi",
+      error: null,
+      fetchedAt: "2026-04-03T12:00:00.000Z",
+    };
+    const omitted = SessionOutboundMessageSchema.parse({
+      type: "list_provider_features_response",
+      payload,
+    });
+    if (omitted.type !== "list_provider_features_response") throw new Error("wrong response type");
+    expect(omitted.payload.features).toBeUndefined();
+    expect(omitted.payload.error).toBeNull();
+
+    const empty = SessionOutboundMessageSchema.parse({
+      type: "list_provider_features_response",
+      payload: { ...payload, features: [] },
+    });
+    if (empty.type !== "list_provider_features_response") throw new Error("wrong response type");
+    expect(empty.payload.features).toEqual([]);
+
+    const rejected = SessionOutboundMessageSchema.parse({
+      type: "list_provider_features_response",
+      payload: { ...payload, error: 'provider "pi" option "command" is owned by the host' },
+    });
+    if (rejected.type !== "list_provider_features_response") throw new Error("wrong response type");
+    expect(rejected.payload.error).toBe('provider "pi" option "command" is owned by the host');
+    expect(rejected.payload.features).toBeUndefined();
+
+    expect(
+      SessionOutboundMessageSchema.safeParse({
+        type: "list_provider_features_response",
+        payload: { ...payload, features: null },
+      }).success,
+    ).toBe(false);
   });
 
   it("accepts optional active turn identity without requiring it from old daemons", () => {

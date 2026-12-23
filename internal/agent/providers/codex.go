@@ -9,6 +9,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/execres"
 	"github.com/ByteTrue/byspace/internal/proc"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"slices"
@@ -32,22 +33,30 @@ type CodexSession struct {
 
 	// lastUsage is the token accounting from the most recent turn, for the context ring.
 	lastUsage *sdk.AgentUsage
+	// Quota snapshots belong to this native process, never to a provider-global cache.
+	lastAccountUsage    *AccountUsage
+	accountUsageBuckets map[string]AccountUsage
+	accountUsageInvalid bool
 	// lastError is the provider's own text for the most recent failure.
 	lastError   string
 	terminalErr error
 
-	mu              sync.Mutex
-	pending         map[int64]chan map[string]any
-	status          string
-	threadID        string
-	cwd             string
-	model           string
-	modelProvider   string
-	thinking        string
-	modeID          string
-	featureValues   map[string]any
-	providerOptions map[string]any
-	systemPrompt    string
+	mu                       sync.Mutex
+	pending                  map[int64]chan map[string]any
+	status                   string
+	threadID                 string
+	cwd                      string
+	model                    string
+	modelProvider            string
+	thinking                 string
+	modeID                   string
+	featurePreferenceUpdates map[string]any
+	featureValues            map[string]any
+	providerOptions          map[string]any
+	controlModels            []sdk.CatalogModel
+	supportsUnadvertisedFlex bool
+	autoReviewEnabled        bool
+	systemPrompt             string
 	// collaborationModes are Codex's answer to collaborationMode/list. Plan mode and the daemon's
 	// system prompt both travel inside a collaboration mode's settings, so without this list there
 	// is no way to send either.
@@ -61,6 +70,7 @@ type CodexSession struct {
 	nextOutputSchema map[string]any
 	nextInputPrefix  []map[string]any
 	innerConfig      map[string]any
+	instance         *codexInstance
 	latestPlanText   string
 	goalsEnabled     bool
 	skills           map[string]codexSkill
@@ -74,6 +84,7 @@ type CodexSession struct {
 	// nativeTurnID is Codex's own turn id, which `turn/steer` requires. activeTurnID is ours and
 	// means nothing to the provider.
 	nativeTurnID        string
+	nativeTurnReady     chan struct{}
 	activeTextIdx       int
 	activeThinkIdx      int
 	streamSeq           int
@@ -87,6 +98,12 @@ type CodexSession struct {
 	subagentTimelines   map[string][]sdk.TimelineEntry
 	subagentOutputIdx   map[string]int
 	finishWaiters       []chan error
+	backgroundMu        sync.Mutex
+	terminalProcesses   map[string]map[string]bool
+	interruptedTurns    map[string]bool
+	terminalTurnOrder   []string
+	terminalCleanup     chan struct{}
+	terminalCleanupN    int
 	eventSubscribers    map[int]func(map[string]any)
 	nextSubID           int
 	process             *proc.OwnedProcess
@@ -104,6 +121,22 @@ func StartCodexSession(cfg LaunchConfig, cmdOverride string) (*CodexSession, err
 }
 
 func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs []string) (*CodexSession, error) {
+	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
+		return nil, err
+	}
+	if err := validateCodexMode(strings.TrimSpace(cfg.ModeID)); err != nil {
+		return nil, err
+	}
+	cfg.Env = launchEnvironment(cfg)
+	instance, err := resolveCodexInstance(cfg)
+	if err != nil {
+		return nil, err
+	}
+	inner := codexInnerConfig(cfg)
+	if instance != nil {
+		cfg.ModelProvider = instance.key
+		instance.apply(inner, instance.key)
+	}
 	bin := strings.TrimSpace(cmdOverride)
 	if bin == "" {
 		bin = "codex"
@@ -142,10 +175,11 @@ func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs
 		modelProvider:      cfg.ModelProvider,
 		thinking:           cfg.ThinkingOptionID,
 		modeID:             cfg.ModeID,
-		featureValues:      cfg.FeatureValues,
-		providerOptions:    cfg.ProviderOptions,
+		featureValues:      maps.Clone(cfg.FeatureValues),
+		providerOptions:    maps.Clone(cfg.ProviderOptions),
 		systemPrompt:       cfg.SystemPrompt,
-		innerConfig:        codexInnerConfig(cfg),
+		innerConfig:        inner,
+		instance:           instance,
 		goalsEnabled:       goalsEnabled,
 		activeTextIdx:      -1,
 		activeThinkIdx:     -1,
@@ -165,7 +199,7 @@ func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs
 	failStart := func(err error) (*CodexSession, error) {
 		return nil, errors.Join(err, s.CloseAndWait())
 	}
-	if _, err := s.rpcCall(ctx, "initialize", map[string]any{
+	initialized, err := s.rpcCall(ctx, "initialize", map[string]any{
 		"clientInfo": map[string]any{
 			"name":    "byspace",
 			"version": "0.20.2",
@@ -173,33 +207,89 @@ func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs
 		"capabilities": map[string]any{
 			"experimentalApi": true, "mcpServerOpenaiFormElicitation": true,
 		},
-	}); err != nil {
+	})
+	if err != nil {
 		return failStart(fmt.Errorf("codex initialize: %w", err))
 	}
+	s.supportsUnadvertisedFlex = codexUnadvertisedFlexSupported(initialized)
+	s.autoReviewEnabled = codexVersionAtLeast(stringField(initialized, "userAgent"), 0, 115, 0)
+	if cfg.ModeID == "auto-review" && !s.autoReviewEnabled {
+		return failStart(fmt.Errorf("Codex Auto-review requires version 0.115.0 or newer"))
+	}
+	models, err := s.GetAvailableModels(ctx)
+	if err != nil {
+		return failStart(fmt.Errorf("codex model/list: %w", err))
+	}
+	s.controlModels = models
+	if s.featureValues == nil {
+		s.featureValues = map[string]any{}
+	}
+	// Lower-level adapter callers still use legacy featureValues. Normalize resets before
+	// native type validation, after the common boundary has resolved option precedence.
+	s.featureValues = resetCodexControls(s.featureValues)
+	if value, present := s.featureValues["plan_mode"]; present {
+		if _, ok := value.(bool); !ok {
+			return failStart(fmt.Errorf("Codex plan_mode must be a boolean"))
+		}
+	}
+	if value, present := s.featureValues["service_tier"]; present {
+		if _, ok := value.(string); !ok {
+			return failStart(fmt.Errorf("Codex service_tier must be a string"))
+		}
+	}
+	s.normalizeTierLocked()
 	if cfg.SessionHandle != "" {
-		if _, err := s.rpcCall(ctx, "thread/resume", map[string]any{
-			"threadId": cfg.SessionHandle,
-		}); err != nil {
+		metadata, err := s.rpcCall(ctx, "thread/read", map[string]any{"threadId": cfg.SessionHandle, "includeTurns": false})
+		if err != nil {
+			return failStart(fmt.Errorf("codex thread identity: %w", err))
+		}
+		thread, _ := metadata["thread"].(map[string]any)
+		if !codexThreadOwned(instance, thread) {
+			return failStart(fmt.Errorf("codex thread belongs to a different provider instance"))
+		}
+		if instance != nil {
+			cfg.ModelProvider, _ = thread["modelProvider"].(string)
+			s.modelProvider = cfg.ModelProvider
+			instance.apply(inner, cfg.ModelProvider)
+		}
+		params := codexThreadParams(cfg, map[string]any{"threadId": cfg.SessionHandle})
+		if cfg.Model != "" {
+			params["model"] = cfg.Model
+		}
+		if len(inner) > 0 {
+			params["config"] = inner
+		}
+		if cfg.ModelProvider != "" {
+			params["modelProvider"] = cfg.ModelProvider
+		}
+		res, err := s.rpcCall(ctx, "thread/resume", params)
+		if err != nil {
 			return failStart(fmt.Errorf("codex thread/resume: %w", err))
+		}
+		if err := instance.verify(res, cfg.ModelProvider); err != nil {
+			return failStart(err)
 		}
 		s.threadID = cfg.SessionHandle
 	} else {
-		startParams := map[string]any{
+		startParams := codexThreadParams(cfg, map[string]any{
 			"cwd":   cfg.Cwd,
 			"model": cfg.Model,
-		}
+		})
 		if cfg.ModelProvider != "" {
 			startParams["modelProvider"] = cfg.ModelProvider
 		}
 		// Codex takes its provider settings and MCP servers as an inner `config` object. Without it a
 		// user's sandbox_mode / approval_policy never reached the process, and the BySpace MCP bridge
 		// was never registered — so the 37 orchestration tools did not exist for a Codex agent.
-		if inner := codexInnerConfig(cfg); len(inner) > 0 {
+		if len(inner) > 0 {
 			startParams["config"] = inner
 		}
 		res, err := s.rpcCall(ctx, "thread/start", startParams)
 		if err != nil {
 			return failStart(fmt.Errorf("codex thread/start: %w", err))
+		}
+		if err := instance.verify(res, cfg.ModelProvider); err != nil {
+			return failStart(err)
 		}
 		th, _ := res["thread"].(map[string]any)
 		tid, _ := th["id"].(string)
@@ -320,6 +410,7 @@ func (s *CodexSession) readLoop(stdout io.Reader) {
 	s.status = "closed"
 	s.activeTurnID = ""
 	s.nativeTurnID = ""
+	s.signalNativeTurnReadyLocked()
 	if !alreadyClosed {
 		s.lastError = exitErr.Error()
 		s.terminalErr = exitErr
@@ -351,6 +442,7 @@ func (s *CodexSession) handleNotificationOrRequest(method string, rpcID any, msg
 		}
 	}
 	var extraEvents []map[string]any
+	var lateTerminalProcess string
 
 	s.emitMu.Lock()
 	defer s.emitMu.Unlock()
@@ -365,6 +457,13 @@ func (s *CodexSession) handleNotificationOrRequest(method string, rpcID any, msg
 		return
 	}
 	switch method {
+	case "account/rateLimits/updated":
+		s.observeCodexAccountUsageLocked(params["rateLimits"])
+	case "account/updated":
+		// Even an identical plan is not proof that the account is unchanged.
+		s.lastAccountUsage = nil
+		s.accountUsageBuckets = nil
+		s.accountUsageInvalid = false
 	case "turn/started":
 		id := codexNativeTurnID(params)
 		// A delayed start must not rebind a newer local turn, even while it awaits its own ID.
@@ -378,6 +477,7 @@ func (s *CodexSession) handleNotificationOrRequest(method string, rpcID any, msg
 		if id != "" {
 			s.nativeTurnID = id
 			s.recordTurnIDLocked(id)
+			s.signalNativeTurnReadyLocked()
 		}
 		if s.activeTurnID == "" {
 			s.turnCounter++
@@ -438,13 +538,14 @@ func (s *CodexSession) handleNotificationOrRequest(method string, rpcID any, msg
 	case "item/agentMessage/delta", "codex/event/agent_message_delta":
 		delta, _ := params["delta"].(string)
 		if delta != "" {
-			if s.activeTextIdx < 0 || s.activeTextIdx >= len(s.timeline) {
-				s.activeTextIdx = s.appendItemLocked(sdk.TimelineItem{
-					Type: "assistant_message",
-				})
+			itemID, _ := params["itemId"].(string)
+			if itemID == "" {
+				itemID, _ = params["id"].(string)
 			}
-			s.timeline[s.activeTextIdx].Item.Text += delta
-			if s.frames.AddText(s.activeTextIdx, sdk.TimelineItem{Type: "assistant_message", Text: delta}, s.activeTurnID) {
+			rowIndex := s.codexOutputIndexLocked("assistant_message", itemID, &s.activeTextIdx)
+			entry := &s.timeline[rowIndex]
+			entry.Item.Text += delta
+			if s.frames.AddText(rowIndex, sdk.TimelineItem{Type: "assistant_message", MessageID: entry.Item.MessageID, Text: delta}, s.activeTurnID) {
 				extraEvents = append(extraEvents, s.flushFramesLocked()...)
 			}
 		}
@@ -452,18 +553,20 @@ func (s *CodexSession) handleNotificationOrRequest(method string, rpcID any, msg
 	case "item/reasoning/summaryTextDelta", "codex/event/reasoning_delta":
 		delta, _ := params["delta"].(string)
 		if delta != "" {
-			if s.activeThinkIdx < 0 || s.activeThinkIdx >= len(s.timeline) {
-				s.activeThinkIdx = s.appendItemLocked(sdk.TimelineItem{
-					Type: "reasoning",
-				})
+			itemID, _ := params["itemId"].(string)
+			if itemID == "" {
+				itemID, _ = params["id"].(string)
 			}
-			s.timeline[s.activeThinkIdx].Item.Text += delta
-			if s.frames.AddText(s.activeThinkIdx, sdk.TimelineItem{Type: "reasoning", Text: delta}, s.activeTurnID) {
+			rowIndex := s.codexOutputIndexLocked("reasoning", itemID, &s.activeThinkIdx)
+			entry := &s.timeline[rowIndex]
+			entry.Item.Text += delta
+			if s.frames.AddText(rowIndex, sdk.TimelineItem{Type: "reasoning", MessageID: entry.Item.MessageID, Text: delta}, s.activeTurnID) {
 				extraEvents = append(extraEvents, s.flushFramesLocked()...)
 			}
 		}
 
 	case "item/started":
+		lateTerminalProcess = s.trackCodexTerminalProcessLocked(method, params)
 		if item, ok := params["item"].(map[string]any); ok {
 			extraEvents = append(extraEvents, s.startCodexItemLocked(item)...)
 			if itemType, _ := item["type"].(string); itemType == "contextCompaction" {
@@ -472,6 +575,7 @@ func (s *CodexSession) handleNotificationOrRequest(method string, rpcID any, msg
 		}
 
 	case "item/completed":
+		lateTerminalProcess = s.trackCodexTerminalProcessLocked(method, params)
 		if item, ok := params["item"].(map[string]any); ok {
 			extraEvents = append(extraEvents, s.completeCodexItemLocked(item)...)
 			if itemType, _ := item["type"].(string); itemType == "contextCompaction" {
@@ -608,6 +712,9 @@ func (s *CodexSession) handleNotificationOrRequest(method string, rpcID any, msg
 		if id == "" && s.nativeTurnID != "" {
 			break
 		}
+		if codexNativeTurnStatus(params) != "interrupted" {
+			delete(s.terminalProcesses, id)
+		}
 		if s.activeTextIdx >= 0 {
 			extraEvents = append(extraEvents, map[string]any{"type": "message_end"})
 		}
@@ -623,6 +730,7 @@ func (s *CodexSession) handleNotificationOrRequest(method string, rpcID any, msg
 			s.status = "idle"
 			s.activeTurnID = ""
 			s.nativeTurnID = ""
+			s.signalNativeTurnReadyLocked()
 			s.activeTextIdx = -1
 			s.activeThinkIdx = -1
 			s.notifyFinishLocked(errors.New(failure))
@@ -637,6 +745,7 @@ func (s *CodexSession) handleNotificationOrRequest(method string, rpcID any, msg
 		s.status = "idle"
 		s.activeTurnID = ""
 		s.nativeTurnID = ""
+		s.signalNativeTurnReadyLocked()
 		s.activeTextIdx = -1
 		s.activeThinkIdx = -1
 		s.notifyFinishLocked(nil)
@@ -654,6 +763,9 @@ func (s *CodexSession) handleNotificationOrRequest(method string, rpcID any, msg
 	}
 	s.delivering++
 	s.mu.Unlock()
+	if lateTerminalProcess != "" {
+		go s.terminateCodexTerminal(lateTerminalProcess)
+	}
 	if s.beforeEventDelivery != nil {
 		s.beforeEventDelivery()
 	}
@@ -840,11 +952,14 @@ func (s *CodexSession) Prompt(ctx context.Context, message string, images []sdk.
 }
 
 func (s *CodexSession) prompt(ctx context.Context, message string, images []sdk.ImageContent, allowSlash bool) error {
-	if allowSlash {
+	if allowSlash && sdk.ChatHistoryText(ctx) == "" {
 		handled, err := s.tryHandleCodexSlash(ctx, message)
 		if handled {
 			return err
 		}
+	}
+	if err := s.waitForTerminalCleanup(ctx); err != nil {
+		return err
 	}
 	s.dismissCodexPlanApprovals("The user answered with a message instead of approving. Their message follows.")
 	s.mu.Lock()
@@ -853,6 +968,7 @@ func (s *CodexSession) prompt(ctx context.Context, message string, images []sdk.
 	s.activeTurnID = fmt.Sprintf("turn_%d", s.turnCounter)
 	turnID := s.activeTurnID
 	s.nativeTurnID = ""
+	s.nativeTurnReady = make(chan struct{})
 	s.status = "running"
 	s.activeTextIdx = -1
 	s.activeThinkIdx = -1
@@ -870,7 +986,11 @@ func (s *CodexSession) prompt(ctx context.Context, message string, images []sdk.
 	s.nextInputPrefix = nil
 	s.mu.Unlock()
 
-	input := append([]map[string]any{}, inputPrefix...)
+	input := []map[string]any{}
+	if history := sdk.ChatHistoryText(ctx); history != "" {
+		input = append(input, map[string]any{"type": "text", "text": history})
+	}
+	input = append(input, inputPrefix...)
 	input = append(input, map[string]any{"type": "text", "text": message})
 	input = append(input, imageBlocksForCodex(images)...)
 	s.ensureCollaborationModes(ctx)
@@ -905,6 +1025,7 @@ func (s *CodexSession) prompt(ctx context.Context, message string, images []sdk.
 			s.pendingUserLocal = false
 			s.pendingUserIndex = -1
 			s.pendingUserText = ""
+			s.signalNativeTurnReadyLocked()
 			s.notifyFinishLocked(err)
 		}
 		s.mu.Unlock()
@@ -916,6 +1037,7 @@ func (s *CodexSession) prompt(ctx context.Context, message string, images []sdk.
 		if s.activeTurnID == turnID && s.nativeTurnID == "" {
 			s.nativeTurnID = id
 			s.recordTurnIDLocked(id)
+			s.signalNativeTurnReadyLocked()
 		}
 		s.mu.Unlock()
 	}
@@ -978,12 +1100,147 @@ func (s *CodexSession) Steer(ctx context.Context, message string, images []sdk.I
 	return nil
 }
 
-func (s *CodexSession) Abort(ctx context.Context) error {
+func (s *CodexSession) signalNativeTurnReadyLocked() {
+	if s.nativeTurnReady != nil {
+		close(s.nativeTurnReady)
+		s.nativeTurnReady = nil
+	}
+}
+
+const codexTerminalCleanupLimit = 2 * time.Second
+
+func (s *CodexSession) trackCodexTerminalProcessLocked(method string, params map[string]any) string {
+	threadID, _ := params["threadId"].(string)
+	turnID := codexNativeTurnID(params)
+	item, _ := params["item"].(map[string]any)
+	processID, _ := item["processId"].(string)
+	if threadID != s.threadID || turnID == "" || processID == "" || normalizeCodexItemType(stringFromCodexItem(item["type"])) != "commandExecution" {
+		return ""
+	}
+	if method == "item/completed" {
+		if item["status"] == "completed" {
+			delete(s.terminalProcesses[turnID], processID)
+		}
+		return ""
+	}
+	if s.terminalProcesses == nil {
+		s.terminalProcesses = make(map[string]map[string]bool)
+	}
+	if s.terminalProcesses[turnID] == nil {
+		s.terminalProcesses[turnID] = make(map[string]bool)
+	}
+	if _, exists := s.terminalProcesses[turnID][processID]; exists {
+		return ""
+	}
+	s.terminalProcesses[turnID][processID] = false
+	if !s.interruptedTurns[turnID] {
+		return ""
+	}
+	s.terminalProcesses[turnID][processID] = true
+	return processID
+}
+
+func stringFromCodexItem(value any) string {
+	text, _ := value.(string)
+	return text
+}
+
+func (s *CodexSession) beginTerminalCleanup() chan struct{} {
 	s.mu.Lock()
-	tid := s.threadID
-	turnID := s.nativeTurnID
-	localID := s.activeTurnID
+	defer s.mu.Unlock()
+	if s.terminalCleanupN == 0 {
+		s.terminalCleanup = make(chan struct{})
+	}
+	s.terminalCleanupN++
+	return s.terminalCleanup
+}
+
+func (s *CodexSession) finishTerminalCleanup() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.terminalCleanupN--
+	if s.terminalCleanupN == 0 && s.terminalCleanup != nil {
+		close(s.terminalCleanup)
+		s.terminalCleanup = nil
+	}
+}
+
+func (s *CodexSession) terminateCodexTerminals(threadID string, processIDs []string) {
+	if len(processIDs) == 0 {
+		return
+	}
+	done := s.beginTerminalCleanup()
+	for _, processID := range processIDs {
+		go func(processID string) {
+			defer s.finishTerminalCleanup()
+			ctx, cancel := context.WithTimeout(context.Background(), codexTerminalCleanupLimit)
+			defer cancel()
+			_, _ = s.rpcCall(ctx, "thread/backgroundTerminals/terminate", map[string]any{
+				"threadId": threadID, "processId": processID,
+			})
+		}(processID)
+	}
+	timer := time.NewTimer(codexTerminalCleanupLimit)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	}
+}
+
+func (s *CodexSession) terminateCodexTerminal(processID string) {
+	s.mu.Lock()
+	threadID := s.threadID
 	s.mu.Unlock()
+	s.terminateCodexTerminals(threadID, []string{processID})
+}
+
+func (s *CodexSession) waitForTerminalCleanup(ctx context.Context) error {
+	s.mu.Lock()
+	done := s.terminalCleanup
+	s.mu.Unlock()
+	if done == nil {
+		return nil
+	}
+	timer := time.NewTimer(codexTerminalCleanupLimit)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return nil
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *CodexSession) Abort(ctx context.Context) error {
+	var tid, turnID, localID string
+	for {
+		s.mu.Lock()
+		if localID == "" {
+			localID, tid = s.activeTurnID, s.threadID
+		}
+		if localID == "" || s.activeTurnID != localID || s.threadID != tid {
+			s.mu.Unlock()
+			return nil
+		}
+		turnID = s.nativeTurnID
+		if turnID != "" {
+			s.mu.Unlock()
+			break
+		}
+		ready := s.nativeTurnReady
+		s.mu.Unlock()
+		if ready == nil {
+			return errors.New("codex interrupt requires an active native turn")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ready:
+		}
+	}
 	if localID == "" {
 		return nil
 	}
@@ -994,6 +1251,29 @@ func (s *CodexSession) Abort(ctx context.Context) error {
 	if rpcErr != nil {
 		return rpcErr
 	}
+	s.mu.Lock()
+	if s.interruptedTurns == nil {
+		s.interruptedTurns = make(map[string]bool)
+	}
+	if !s.interruptedTurns[turnID] {
+		s.terminalTurnOrder = append(s.terminalTurnOrder, turnID)
+	}
+	s.interruptedTurns[turnID] = true
+	for len(s.terminalTurnOrder) > 128 {
+		oldest := s.terminalTurnOrder[0]
+		s.terminalTurnOrder = s.terminalTurnOrder[1:]
+		delete(s.interruptedTurns, oldest)
+		delete(s.terminalProcesses, oldest)
+	}
+	processes := make([]string, 0, len(s.terminalProcesses[turnID]))
+	for processID := range s.terminalProcesses[turnID] {
+		if !s.terminalProcesses[turnID][processID] {
+			s.terminalProcesses[turnID][processID] = true
+			processes = append(processes, processID)
+		}
+	}
+	s.mu.Unlock()
+	s.terminateCodexTerminals(tid, processes)
 
 	s.emitMu.Lock()
 	defer s.emitMu.Unlock()
@@ -1042,6 +1322,7 @@ func (s *CodexSession) finishCancellationLocked(reason string) []map[string]any 
 	s.status = "idle"
 	s.activeTurnID = ""
 	s.nativeTurnID = ""
+	s.signalNativeTurnReadyLocked()
 	s.activeTextIdx = -1
 	s.activeThinkIdx = -1
 	s.notifyFinishLocked(nil)
@@ -1089,15 +1370,25 @@ func (s *CodexSession) GetState(_ context.Context) (*sdk.SessionState, error) {
 func (s *CodexSession) SetModel(_ context.Context, provider, modelID string) (*sdk.Model, error) {
 	s.mu.Lock()
 	s.model = modelID
-	s.modelProvider = provider
+	if s.instance == nil {
+		s.modelProvider = provider
+	}
+	s.normalizeTierLocked()
 	s.mu.Unlock()
 	return &sdk.Model{Provider: provider, ID: modelID, Name: modelID}, nil
 }
 
 func (s *CodexSession) SetMode(_ context.Context, modeID string) error {
+	modeID = strings.TrimSpace(modeID)
+	if err := validateCodexMode(modeID); err != nil {
+		return err
+	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if modeID == "auto-review" && !s.autoReviewEnabled {
+		return fmt.Errorf("Codex Auto-review requires version 0.115.0 or newer")
+	}
 	s.modeID = modeID
-	s.mu.Unlock()
 	return nil
 }
 
@@ -1136,18 +1427,14 @@ func (s *CodexSession) ensureCollaborationModes(ctx context.Context) {
 	s.loadCollaborationModes(listCtx)
 }
 
-// SetFeatureValues lets the app switch Fast or Plan on a running agent. Codex reads both per turn,
-// so the change lands on the next one.
-func (s *CodexSession) SetFeatureValues(values map[string]any) {
-	s.mu.Lock()
-	s.featureValues = values
-	s.mu.Unlock()
-}
-
 func (s *CodexSession) SetThinkingLevel(_ context.Context, level string) error {
+	level = strings.TrimSpace(level)
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.validateThinkingLocked(level); err != nil {
+		return err
+	}
 	s.thinking = level
-	s.mu.Unlock()
 	return nil
 }
 
@@ -1442,7 +1729,16 @@ func (s *CodexSession) flushFramesLocked() []map[string]any {
 		entry.SeqEnd = s.streamSeq
 		item := frame.Item
 		turnID := frame.TurnID
-		if frame.Kind == "tool_call" {
+		if frame.Kind == "text" {
+			// The stored row owns the canonical provider message id. Frames flush after the
+			// row may already have learned that id from item/completed; never broadcast an
+			// anonymous frame for a row whose history row carries a message id.
+			if entry.Item.MessageID != "" {
+				item.MessageID = entry.Item.MessageID
+			} else if item.MessageID != "" {
+				entry.Item.MessageID = item.MessageID
+			}
+		} else if frame.Kind == "tool_call" {
 			item = entry.Item
 			// A tool can resolve after its native turn has ended or while the next turn is
 			// active. Keep the original turn identity so the client updates the existing row.
@@ -1618,12 +1914,43 @@ func codexAgentUsage(params map[string]any) *sdk.AgentUsage {
 	return usage
 }
 
-// codexInnerConfig assembles the `config` object Codex's thread/start and thread/resume accept:
-// the user's provider options.
+// codexThreadParams shares native configuration and mode policy across start and resume.
+func codexThreadParams(cfg LaunchConfig, params map[string]any) map[string]any {
+	if inner := codexInnerConfig(cfg); len(inner) > 0 {
+		params["config"] = inner
+	}
+	modeID := strings.TrimSpace(cfg.ModeID)
+	preset, ok := codexModePresets[modeID]
+	if !ok {
+		return params
+	}
+	_, pinnedApproval := cfg.ProviderOptions["approval_policy"]
+	if !pinnedApproval && preset.approvalPolicy != "" {
+		params["approvalPolicy"] = preset.approvalPolicy
+	}
+	if _, pinned := cfg.ProviderOptions["approvals_reviewer"]; !pinned && preset.approvalsReviewer != "" {
+		params["approvalsReviewer"] = preset.approvalsReviewer
+	}
+	if cfg.ProviderOptions != nil {
+		if sandbox, pinned := cfg.ProviderOptions["sandbox_mode"].(string); pinned && sandbox != "" {
+			params["sandbox"] = sandbox
+			return params
+		}
+	}
+	if preset.sandbox != "" {
+		params["sandbox"] = preset.sandbox
+	}
+	return params
+}
+
 func codexInnerConfig(cfg LaunchConfig) map[string]any {
 	inner := make(map[string]any, len(cfg.ProviderOptions))
 	for key, value := range cfg.ProviderOptions {
-		inner[key] = value
+		// Identity selectors are consumed by ResolveModelIdentity, not copied into the native
+		// namespace. Configured Codex instances may own model_provider/model_providers there.
+		if key != "service_tier" && key != "plan_mode" && key != "fast_mode" && key != "modelProvider" && key != "model_provider" && key != "providerID" {
+			inner[key] = value
+		}
 	}
 	if len(cfg.MCPServers) > 0 {
 		servers := make(map[string]any, len(cfg.MCPServers))
@@ -1722,10 +2049,11 @@ func (s *CodexSession) RewindConversation(ctx context.Context, messageID string)
 	if targetTurn >= 0 && targetTurn < len(turns) {
 		targetTurnID = turns[targetTurn]
 	}
-	forkParams := map[string]any{
+	selectedProvider := s.modelProvider
+	forkParams := codexThreadParams(LaunchConfig{ModeID: s.modeID, ProviderOptions: s.providerOptions}, map[string]any{
 		"threadId": threadID, "cwd": s.cwd, "model": s.model,
 		"excludeTurns": true, "persistExtendedHistory": true,
-	}
+	})
 	if s.modelProvider != "" {
 		forkParams["modelProvider"] = s.modelProvider
 	}
@@ -1756,6 +2084,9 @@ func (s *CodexSession) RewindConversation(ctx context.Context, messageID string)
 		if err != nil {
 			return err
 		}
+		if err := s.instance.verify(response, selectedProvider); err != nil {
+			return err
+		}
 		forkedID := codexForkedThreadID(response)
 		if forkedID == "" {
 			return errors.New("codex fork response has no thread id")
@@ -1764,6 +2095,9 @@ func (s *CodexSession) RewindConversation(ctx context.Context, messageID string)
 		if err != nil {
 			return err
 		}
+	}
+	if err := s.instance.verify(response, selectedProvider); err != nil {
+		return err
 	}
 	forkedID := codexForkedThreadID(response)
 	if forkedID == "" {
