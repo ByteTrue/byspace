@@ -41,6 +41,7 @@
     "format:files": "oxfmt",
     "icons:generate": "node scripts/generate-icons.mjs",
     "lint": "oxlint",
+    "merge:ticket": "node ./scripts/merge-ticket-worktree.mjs",
     "lint:fix": "oxlint --fix",
     "prepare": "lefthook install --force",
     "release:beta:major": "npm run release:check && npm run version:all:beta:major && npm run release:push",
@@ -69,9 +70,11 @@
     "version:all:patch": "node scripts/set-release-version.mjs --mode patch",
     "version:all:promote": "node scripts/set-release-version.mjs --mode promote",
     "version:sync-internal": "node scripts/sync-workspace-versions.mjs",
+    "verify:parity": "node ./scripts/verify-parity.mjs",
     "watch:validators": "node scripts/watch-validation-aot.mjs",
     "deploy:relay-go": "npm run deploy --workspace=byspace-relay-go",
-    "deploy:relay-go:beta": "npm run deploy:beta --workspace=byspace-relay-go"
+    "deploy:relay-go:beta": "npm run deploy:beta --workspace=byspace-relay-go",
+    "worktree:prepare": "node ./scripts/prepare-agent-worktree.mjs"
   },
   "devDependencies": {
     "@types/ws": "^8.5.14",

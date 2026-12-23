@@ -22,6 +22,25 @@ scripts and version hooks. It does not change your global Node, npm, or shell PA
 CI uses the same launcher to add these shims to subsequent steps. Existing bare `npm` commands
 below are also valid inside that environment; outside it, use the launcher prefix.
 
+## Agent worktrees and ticket merges
+
+When a coding subagent runs in an isolated worktree, link the source checkout's installed dependencies before it starts work:
+
+```bash
+node scripts/prepare-agent-worktree.mjs <worktree-path>
+# or: BYSPACE_SOURCE_CHECKOUT_PATH=<source-checkout> npm run worktree:prepare -- <worktree-path>
+```
+
+The script symlinks the source checkout's `node_modules` and workspace `node_modules` directories in milliseconds; it does not run `npm ci` or touch tracked files. Seed the worktree before running checks and never commit with `--no-verify` — the pre-commit hooks need those links to run lint, typecheck, format, parity and guards.
+
+Merge a ticket branch into the current integration checkout with:
+
+```bash
+npm run merge:ticket -- <branch-or-unambiguous-substring> --message "Merge ticket ..."
+```
+
+It creates a `--no-ff` merge commit, reports conflicted files without cleaning up when a merge conflicts, and otherwise removes the branch's clean worktree and deletes the merged local branch. Keep shared overview docs (for example `docs/pairing-parity.md`) owned by the final cleanup ticket while tickets run in parallel, so concurrent branches do not fight over the same summary file.
+
 ## Running the dev server
 
 ```bash
@@ -370,7 +389,9 @@ npm run typecheck
 
 ## Pairing and authorization verification
 
-Pairing/access/host/tunnel/Tailscale/MCP Server/connection UX behavior is covered by focused Go and web tests rather than the full slow suite during iteration:
+Pairing/access/host/tunnel/Tailscale/MCP Server/connection UX behavior is covered by focused Go and web tests during iteration. After code-review fixes, run the final parity gate (`npm run verify:parity`, with `--list` / `--only <pattern>` available while debugging): it runs builds, typecheck, lint, formatting, both audits, repo guards, targeted Go suites, web unit/browser tests, and all five pairing browser E2E specs, then prints one pass/fail summary.
+
+The focused checks are:
 
 - Go: `go test ./internal/server -run 'TestAccess|TestAdmission|TestDeviceAuth|TestSessionScope|TestHostLink|TestConnectedHosts|TestNetworkTunnel|TestTunnelExposure|TestBuiltinTunnel|TestWorkspaceScriptTunnel|TestDaemonTailscale|TestMCP|TestAgentMCP|TestDiagnostics'`, `go test ./internal/daemon -run 'TestInspectTailscale|TestDescribeListenStatus|TestPlanTailscale|TestDaemonListeners'`, `go test ./internal/cli -run 'TestHostCLI|TestCLIDials'`, and `go test ./internal/proc` for the Windows exec and test-OS-skip hygiene guards. The full targeted sweep is `go test ./internal/server ./internal/cli ./internal/daemon ./internal/store ./internal/terminal ./internal/e2ee ./internal/authz ./internal/proc`.
 - Web: `cd web && npx vitest run src/mcp-server src/devices src/hosts src/runtime src/protocol src/types/host-connection.test.ts src/diagnostics`, plus browser component specs under `src/{devices,hosts,mcp-server,settings}/`. `npm run test:web:unit` runs all unit tests; use `npx vitest run --project browser <file>` for focused browser tests.
