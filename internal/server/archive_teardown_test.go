@@ -74,7 +74,7 @@ type blockedArchiveSession struct{ successfulNativeArchiveSession }
 
 func (s blockedArchiveSession) Close() error {
 	_ = s.ManagedSession.Close()
-	return errors.New("provider tree still alive")
+	return errors.New("provider tree still alive: private-provider-diagnostic")
 }
 
 // While delivering an event ACP and Codex can acknowledge Close before the
@@ -364,6 +364,9 @@ func TestArchivePreservesDirectoryWhenProviderShutdownFails(t *testing.T) {
 	reason, _ := left["reason"].(string)
 	if result["error"] != nil || result["archivedAt"] == nil || left["path"] != dir || !strings.Contains(reason, "provider tree still alive") {
 		t.Fatalf("expected final shutdown diagnostic: %+v", result)
+	}
+	if strings.Contains(reason, "private-provider-diagnostic") {
+		t.Fatalf("provider details reached the archive response: %q", reason)
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 		t.Fatal(err)

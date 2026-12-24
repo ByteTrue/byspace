@@ -17,6 +17,8 @@ import (
 	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
+const workspaceCleanupIncomplete = "Workspace cleanup did not complete"
+
 var errArchiveNeedsConfirmation = errors.New("worktree contains uncommitted changes; confirm removal or use --force")
 
 // Inspect the managed root, not a possibly nested workspace cwd. A sibling that
@@ -69,6 +71,9 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 	if len(ids) > 0 && !force {
 		if rec, ok := s.workspaceRecord(ids[0]); ok && rec.ArchivedAt == nil {
 			if err := s.checkArchiveChanges(ctx, rec.Cwd, ids); err != nil {
+				if ctx.Err() != nil {
+					return workspaceOperationResult{err: ctx.Err()}
+				}
 				return workspaceOperationResult{err: err}
 			}
 		}
@@ -76,9 +81,6 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 	if err := ctx.Err(); err != nil {
 		return workspaceOperationResult{err: err}
 	}
-	// Native and local archive must agree. Once native archival starts, finish
-	// recording its exact stamp so an Undo can restore just those sessions.
-	commitCtx := context.WithoutCancel(ctx)
 	records, err := s.store.ListWorkspaces()
 	if err != nil {
 		return workspaceOperationResult{err: err}
@@ -98,7 +100,7 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 		// Remember the backing checkout even for nested workspace directories.
 		owned := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), rec.Cwd)
 		if owned.Owned && workspace.IsWorktreeCheckoutPresent(owned.Path) {
-			if repo := workspace.WorktreeMainRepoRoot(commitCtx, owned.Path); repo != "" {
+			if repo := workspace.WorktreeMainRepoRoot(ctx, owned.Path); repo != "" {
 				rec.WorktreeRoot, rec.MainRepoRoot = &owned.Path, &repo
 				rec.Kind, rec.IsBySpaceOwnedWorktree = "worktree", true
 			}
@@ -107,7 +109,11 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 	}
 	if len(targets) == 0 {
 		if len(ids) == 1 {
-			return workspaceOperationResult{archivedAt: byID[ids[0]].ArchivedAt}
+			rec, found := byID[ids[0]]
+			if !found && op.kind == archiveOperation {
+				return workspaceOperationResult{err: errors.New("Workspace not found: " + ids[0])}
+			}
+			return workspaceOperationResult{archivedAt: rec.ArchivedAt}
 		}
 		return workspaceOperationResult{}
 	}
@@ -115,7 +121,7 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 	if err != nil {
 		return workspaceOperationResult{err: err}
 	}
-	saved, err := s.commitArchive(commitCtx, plan, now)
+	saved, err := s.commitArchive(ctx, plan, now)
 	if err != nil {
 		return workspaceOperationResult{err: err}
 	}
@@ -135,7 +141,7 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 		if prj, ok := s.projectForWorkspace(rec.ProjectID); ok {
 			s.broadcastWorkspaceUpsert(rec, prj)
 		}
-		if err := s.releaseArchivedWorkspaceObservation(commitCtx, rec.WorkspaceID); err != nil {
+		if err := s.releaseArchivedWorkspaceObservation(context.WithoutCancel(ctx), rec.WorkspaceID); err != nil {
 			slog.Warn("workspace archived with an active checkout observer", "workspaceId", rec.WorkspaceID, "error", err)
 			result.shutdownErr = errors.Join(result.shutdownErr, err)
 		}
@@ -144,14 +150,15 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 			target = rec
 		}
 	}
-	if err := ctx.Err(); err != nil {
-		result.shutdownErr = errors.Join(result.shutdownErr, err)
-	}
-	if result.shutdownErr != nil {
+	if result.shutdownErr != nil || ctx.Err() != nil {
+		reason := workspaceCleanupIncomplete
+		if errors.Is(result.shutdownErr, errArchivedProviderShutdown) {
+			reason = "Workspace retained: provider tree still alive or exit not confirmed"
+		}
 		if owned := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), target.Cwd); owned.Owned {
-			result.left = &directoryLeftBehind{Path: owned.Path, Reason: result.shutdownErr.Error()}
+			result.left = &directoryLeftBehind{Path: owned.Path, Reason: reason}
 		} else if target.IsBySpaceOwnedDirectory {
-			result.left = &directoryLeftBehind{Path: target.Cwd, Reason: "Workspace cleanup did not complete"}
+			result.left = &directoryLeftBehind{Path: target.Cwd, Reason: reason}
 		}
 		return result
 	}
@@ -159,7 +166,10 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 	if target.IsBySpaceOwnedWorktree {
 		_, statErr := os.Stat(target.Cwd)
 		result.removedDirectory = os.IsNotExist(statErr)
-	} else if result.left == nil && op.directoryToRemove != "" && target.IsBySpaceOwnedDirectory && target.Cwd == op.directoryToRemove {
+		return result
+	}
+	requestedRemoval := op.directoryToRemove != "" && target.Cwd == op.directoryToRemove
+	if requestedRemoval && target.IsBySpaceOwnedDirectory && result.left == nil {
 		if err := s.removeArchivedDirectory(ctx, target, force); err != nil {
 			result.left = &directoryLeftBehind{Path: target.Cwd, Reason: err.Error()}
 		} else {
@@ -176,12 +186,14 @@ func (s *Server) removeArchivedDirectory(ctx context.Context, target store.Works
 	return s.withWorktreeLifecycle(target.Cwd, func() error {
 		records, err := s.store.ListWorkspaces()
 		if err != nil {
+			slog.Warn("cannot read workspace registry before directory removal", "workspaceId", target.WorkspaceID, "error", err)
 			return errors.New("cannot verify workspace ownership")
 		}
 		owned := slices.ContainsFunc(records, func(rec store.WorkspaceRecord) bool {
-			return rec.WorkspaceID == target.WorkspaceID && rec.Cwd == target.Cwd && rec.IsBySpaceOwnedDirectory &&
-				!rec.IsBySpaceOwnedWorktree && rec.ArchivedAt != nil && *rec.ArchivedAt == *target.ArchivedAt &&
-				rec.ArchiveRequestID == target.ArchiveRequestID
+			sameDirectory := rec.WorkspaceID == target.WorkspaceID && rec.Cwd == target.Cwd
+			managed := rec.IsBySpaceOwnedDirectory && !rec.IsBySpaceOwnedWorktree
+			sameArchive := rec.ArchivedAt != nil && *rec.ArchivedAt == *target.ArchivedAt && rec.ArchiveRequestID == target.ArchiveRequestID
+			return sameDirectory && managed && sameArchive
 		})
 		if !owned || worktreeStillReferenced(records, target.Cwd) {
 			return errors.New("workspace directory is no longer available for removal")
@@ -189,15 +201,19 @@ func (s *Server) removeArchivedDirectory(ctx context.Context, target store.Works
 		if err := s.checkDirectoryWriters(target.Cwd); err != nil {
 			return err
 		}
-		if err := ctx.Err(); err != nil {
-			return err
+		if ctx.Err() != nil {
+			return errors.New(workspaceCleanupIncomplete)
 		}
 		info, err := os.Lstat(target.Cwd)
 		if os.IsNotExist(err) {
 			return nil
 		}
-		if err != nil || !info.IsDir() {
+		if err != nil {
+			slog.Warn("cannot inspect archived directory", "workspaceId", target.WorkspaceID, "error", err)
 			return errors.New("cannot verify workspace directory")
+		}
+		if !info.IsDir() {
+			return errors.New("workspace path is no longer a directory")
 		}
 		// The preflight emptiness check may predate a new file. Only an
 		// explicitly forced request is allowed to remove contents.

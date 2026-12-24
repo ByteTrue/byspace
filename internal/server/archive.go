@@ -10,6 +10,8 @@ import (
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
+var errArchivedProviderShutdown = errors.New("archived provider shutdown incomplete")
+
 type archiveOwner struct {
 	runtime *managedPi
 	session providers.ManagedSession
@@ -100,6 +102,9 @@ func (s *Server) commitArchive(ctx context.Context, plan store.ArchivePlan, stam
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		return archiveCommit{}, err
+	}
 	for _, id := range plan.ArchivedIDs {
 		if err := s.retryArchiveClose(id); err != nil {
 			return archiveCommit{}, err
@@ -126,6 +131,15 @@ func (s *Server) commitArchive(ctx context.Context, plan store.ArchivePlan, stam
 		// Keep the original durable handoff journal. Only the session handle
 		// can be newly established by this sync, not a different segment.
 		plan.Agents[i].Persistence = mp.recordSnapshot().Persistence
+	}
+	if err := ctx.Err(); err != nil {
+		return archiveCommit{}, err
+	}
+	// A workspace archive can still stop while waiting for an admitted load.
+	// Once native archival starts, finish recording its exact stamp so Undo
+	// can recover that batch, even if the initiating client disconnects.
+	if len(plan.Workspaces) > 0 && plan.Project == nil {
+		ctx = context.WithoutCancel(ctx)
 	}
 	batch := nativeArchiveBatch{s: s}
 	nativeCtx, cancel := context.WithTimeout(ctx, nativeArchiveTimeout)
@@ -213,7 +227,7 @@ func (s *Server) retireArchivedAgents(saved store.ArchivePlan, owners map[string
 				s.broadcastTurnCanceled(mp.recordSnapshot(), id, "agent archived")
 			}
 			if err := mp.closeForArchive(); err != nil {
-				shutdownErr = errors.Join(shutdownErr, err)
+				shutdownErr = errors.Join(shutdownErr, errArchivedProviderShutdown, err)
 			} else {
 				s.finishArchiveClose(rec.ID, mp)
 			}

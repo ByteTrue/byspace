@@ -168,6 +168,105 @@ func TestArchiveWaiterKeepsCommitAfterFirstClientDisconnects(t *testing.T) {
 	}
 }
 
+func TestArchiveWaiterHonorsMatchingUndoAfterCallerDisconnects(t *testing.T) {
+	srv := newAgentCreateTestServer(t)
+	_, ws, err := srv.ensureWorkspaceForCwd(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, disconnect := context.WithCancel(t.Context())
+	defer disconnect()
+	var undo <-chan map[string]any
+	onWorkspaceRemoval(t, srv, ws.WorkspaceID, func() {
+		disconnect()
+		undo = sendWorkspaceOperation(t, srv, undoOperation, ws.WorkspaceID, "first")
+	})
+	raw, err := json.Marshal(map[string]any{"workspaceId": ws.WorkspaceID, "requestId": "first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := srv.handleWorkspaceMutation(ctx, &recordingSink{}, archiveOperation, raw)
+	second := sendArchiveOperation(t, srv, archiveOperation, ws.WorkspaceID)
+	run()
+	if undo == nil || !errors.Is(ctx.Err(), context.Canceled) {
+		t.Fatal("first client did not disconnect and request Undo at the committed removal")
+	}
+	if restored := archiveResponse(t, undo); restored["accepted"] != true || restored["error"] != nil {
+		t.Fatalf("matching Undo was rejected: %+v", restored)
+	}
+	if current, ok := srv.workspaceRecord(ws.WorkspaceID); !ok || current.ArchivedAt != nil {
+		t.Fatalf("workspace was not restored: %+v", current)
+	}
+	ack := archiveResponse(t, second)
+	if ack["canceled"] != true || ack["error"] != nil || ack["archivedAt"] != nil {
+		t.Fatalf("disconnect hid a matching Undo from the other caller: %+v", ack)
+	}
+}
+
+func TestArchiveWaiterKeepsCommitWhenMatchingUndoFails(t *testing.T) {
+	srv := newAgentCreateTestServer(t)
+	_, ws, err := srv.ensureWorkspaceForCwd(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A plain directory, unlike a worktree, cannot be recreated from a branch.
+	var undo <-chan map[string]any
+	onWorkspaceRemoval(t, srv, ws.WorkspaceID, func() {
+		if err := os.Remove(ws.Cwd); err != nil {
+			t.Fatal(err)
+		}
+		undo = sendWorkspaceOperation(t, srv, undoOperation, ws.WorkspaceID, "first")
+	})
+	run := srv.reserveWorkspaceOperation(t.Context(), archiveOperation, []string{ws.WorkspaceID}, false, "", "first")
+	second := sendArchiveOperation(t, srv, archiveOperation, ws.WorkspaceID)
+	result := run()
+	if undo == nil {
+		t.Fatal("no committed workspace removal")
+	}
+	if restored := archiveResponse(t, undo); restored["accepted"] != false || restored["error"] == nil {
+		t.Fatalf("Undo of a missing directory should fail: %+v", restored)
+	}
+	current, ok := srv.workspaceRecord(ws.WorkspaceID)
+	if !ok || current.ArchivedAt == nil || current.ArchiveRequestID != "first" {
+		t.Fatalf("failed Undo lost the archive: %+v", current)
+	}
+	ack := archiveResponse(t, second)
+	if result.canceled || result.err != nil || result.archivedAt == nil || *result.archivedAt != *current.ArchivedAt {
+		t.Errorf("failed Undo told first client to roll back the archive: %+v", result)
+	}
+	if ack["canceled"] != false || ack["error"] != nil || ack["archivedAt"] != *current.ArchivedAt {
+		t.Errorf("failed Undo told second client to roll back the archive: %+v", ack)
+	}
+}
+
+func TestUndoTargetsLatestArchiveAfterQueuedRestore(t *testing.T) {
+	srv := newAgentCreateTestServer(t)
+	_, ws, err := srv.ensureWorkspaceForCwd(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{ws.WorkspaceID}
+	first := srv.reserveWorkspaceOperation(t.Context(), archiveOperation, ids, false, "", "first")
+	restore := srv.reserveWorkspaceOperation(t.Context(), restoreOperation, ids, false, "", "restore")
+	second := srv.reserveWorkspaceOperation(t.Context(), archiveOperation, ids, false, "", "second")
+	undo := sendWorkspaceOperation(t, srv, undoOperation, ws.WorkspaceID, "second")
+	if result := first(); result.err != nil || result.canceled || result.archivedAt == nil {
+		t.Fatalf("first archive should commit: %+v", result)
+	}
+	if result := restore(); result.err != nil {
+		t.Fatalf("restore failed: %+v", result)
+	}
+	if result := second(); result.err != nil || !result.canceled || result.archivedAt != nil {
+		t.Fatalf("second archive should be canceled: %+v", result)
+	}
+	if ack := archiveResponse(t, undo); ack["accepted"] != true || ack["error"] != nil {
+		t.Fatalf("earlier archive caused rejection of the latest Undo: %+v", ack)
+	}
+	if current, ok := srv.workspaceRecord(ws.WorkspaceID); !ok || current.ArchivedAt != nil {
+		t.Fatalf("workspace was re-archived: %+v", current)
+	}
+}
+
 func TestMCPArchiveYieldsToMatchingUndoAfterQueuedRestore(t *testing.T) {
 	srv := newAgentCreateTestServer(t)
 	_, ws, err := srv.ensureWorkspaceForCwd(t.TempDir())

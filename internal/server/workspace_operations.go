@@ -23,7 +23,6 @@ type workspaceOperations struct {
 type workspaceOperationKind string
 
 var errStaleArchiveUndo = errors.New("this Undo does not match the current archive")
-var errArchiveUndoRequested = errors.New("Undo requested for this archive")
 
 type workspaceOperation struct {
 	archiveID string
@@ -35,7 +34,8 @@ type workspaceOperation struct {
 	directoryToRemove string
 	// An ordinary restore waiting on an archive can still be promoted to Undo.
 	pendingArchive *workspaceOperation
-	cancel         context.CancelCauseFunc
+	undo           *workspaceOperation // guarded by workspaceOperations.mu until done closes
+	cancel         context.CancelFunc
 	done           chan struct{}
 	result         workspaceOperationResult
 }
@@ -60,6 +60,14 @@ const (
 
 func (op *workspaceOperation) wait() workspaceOperationResult {
 	<-op.done
+	// Release the archive reservation before waiting for recovery: Undo
+	// itself needs that reservation. Its rejection leaves the commit intact.
+	if op.result.archivedAt != nil && op.undo != nil {
+		<-op.undo.done
+		if op.undo.result.err == nil {
+			return workspaceOperationResult{canceled: true}
+		}
+	}
 	return op.result
 }
 
@@ -90,9 +98,21 @@ func (s *Server) newWorkspaceOperation(kind workspaceOperationKind, ids []string
 	return op
 }
 
+// The caller may already have disconnected. A context only records its first
+// cancellation, but a matching Undo still owns the archive's outcome.
+func (op *workspaceOperation) requestUndoLocked(undo *workspaceOperation) {
+	if op.cancel != nil {
+		op.undo = undo
+		op.cancel()
+	}
+}
+
 func (ops *workspaceOperations) finish(op *workspaceOperation) {
 	ops.mu.Lock()
 	defer ops.mu.Unlock()
+	// A queued Restore can still become Undo, but it cannot change an
+	// archive reply once we have published it.
+	op.cancel = nil
 	ops.active = slices.DeleteFunc(ops.active, func(p *workspaceOperation) bool { return p == op })
 	close(op.done)
 }
@@ -128,6 +148,7 @@ func (s *Server) queueWorkspaceOperation(ctx context.Context, op *workspaceOpera
 	ops.mu.Lock()
 	defer ops.mu.Unlock()
 	var waiting []<-chan struct{}
+	var latestArchive *workspaceOperation
 	for i := len(ops.active) - 1; i >= 0; i-- {
 		previous := ops.active[i]
 		if !op.overlaps(previous) {
@@ -139,7 +160,7 @@ func (s *Server) queueWorkspaceOperation(ctx context.Context, op *workspaceOpera
 				if previous.pendingArchive.archiveID != archiveID {
 					return stale
 				}
-				previous.pendingArchive.cancel(errArchiveUndoRequested)
+				previous.pendingArchive.requestUndoLocked(previous)
 				previous.kind = undoOperation
 				previous.archiveID = archiveID
 			}
@@ -156,23 +177,29 @@ func (s *Server) queueWorkspaceOperation(ctx context.Context, op *workspaceOpera
 			}
 			return previous.wait
 		}
-		if previous.kind == archiveOperation && sameTarget {
-			if kind == undoOperation {
-				if previous.archiveID != archiveID {
-					return stale
-				}
-				previous.cancel(errArchiveUndoRequested)
-			} else if kind == restoreOperation && op.pendingArchive == nil {
-				op.pendingArchive = previous
-			}
+		if previous.kind == archiveOperation && sameTarget && latestArchive == nil {
+			latestArchive = previous
 		}
 		waiting = append(waiting, previous.done)
 	}
-	ctx, op.cancel = context.WithCancelCause(ctx)
+	// Validate the newest action before canceling anything. An earlier
+	// archive can still be queued on the other side of a Restore.
+	if latestArchive != nil {
+		switch kind {
+		case undoOperation:
+			if latestArchive.archiveID != archiveID {
+				return stale
+			}
+			latestArchive.requestUndoLocked(op)
+		case restoreOperation:
+			op.pendingArchive = latestArchive
+		}
+	}
+	ctx, op.cancel = context.WithCancel(ctx)
 	ops.active = append(ops.active, op)
-	return func() workspaceOperationResult {
+	run := func() {
 		defer ops.finish(op)
-		defer op.cancel(nil)
+		defer op.cancel()
 		for _, done := range waiting {
 			<-done
 		}
@@ -190,18 +217,15 @@ func (s *Server) queueWorkspaceOperation(ctx context.Context, op *workspaceOpera
 				stamp = time.Now().UTC().Format(time.RFC3339Nano)
 			}
 			op.result = s.archiveWithConfirmation(ctx, op, stamp)
-			if kind == archiveOperation && len(ids) == 1 {
-				if op.result.archivedAt == nil && op.result.err == nil {
-					op.result.err = errors.New("Workspace not found: " + ids[0])
-				}
-				// Only an explicit Undo restores the workspace after commit. A
-				// disconnected caller can stop cleanup but cannot undo the stamp.
-				undoRequested := errors.Is(context.Cause(ctx), errArchiveUndoRequested)
-				if errors.Is(op.result.err, context.Canceled) || (undoRequested && op.result.err == nil) {
-					op.result = workspaceOperationResult{canceled: true}
-				}
+			// Only a direct stop at a caller-context checkpoint is cancellation.
+			// Native and rollback errors can also wrap context.Canceled.
+			if kind == archiveOperation && len(ids) == 1 && op.result.err == context.Canceled && ctx.Err() == context.Canceled {
+				op.result = workspaceOperationResult{canceled: true}
 			}
 		}
-		return op.result
+	}
+	return func() workspaceOperationResult {
+		run()
+		return op.wait()
 	}
 }

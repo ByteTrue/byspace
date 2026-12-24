@@ -70,28 +70,71 @@ func TestEnsureAgentLoadedDeduplicatesConcurrentLoads(t *testing.T) {
 	}
 }
 
+func holdArchiveColdLoad(t *testing.T, srv *Server, id string, peer providers.ManagedSession) (chan<- struct{}, <-chan error) {
+	t.Helper()
+	preparing := make(chan struct{})
+	release := make(chan struct{})
+	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) {
+		close(preparing)
+		<-release
+		return peer, nil
+	}
+	loaded := make(chan error, 1)
+	go func() {
+		_, err := srv.ensureAgentLoaded(id)
+		loaded <- err
+	}()
+	select {
+	case <-preparing:
+	case err := <-loaded:
+		t.Fatalf("load did not reach provider: %v", err)
+	}
+	return release, loaded
+}
+
+func TestWorkspaceArchiveCancellationWhileWaitingForColdLoad(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		srv := newStubFactoryTestServer(t, "pi", "")
+		_, ws, err := srv.ensureWorkspaceForCwd(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "cold-workspace", Cwd: ws.Cwd, WorkspaceID: ws.WorkspaceID, Provider: "pi"})
+		peer := newRecordingNativeSession()
+		release, loaded := holdArchiveColdLoad(t, srv, rec.ID, peer)
+		ctx, disconnect := context.WithCancel(t.Context())
+		run := srv.reserveWorkspaceOperation(ctx, archiveOperation, []string{ws.WorkspaceID}, false, "", "first")
+		archived := make(chan workspaceOperationResult, 1)
+		go func() { archived <- run() }()
+		synctest.Wait()
+		disconnect()
+		synctest.Wait()
+		if len(archived) != 1 {
+			t.Error("canceled archive is still waiting for the unrelated provider launch")
+		}
+		close(release)
+		if err := <-loaded; err != nil {
+			t.Fatalf("admitted load failed: %v", err)
+		}
+		if result := <-archived; !result.canceled || result.archivedAt != nil || result.err != nil {
+			t.Errorf("archive continued after pre-native cancellation: %+v", result)
+		}
+		if current, ok := srv.workspaceRecord(ws.WorkspaceID); !ok || current.ArchivedAt != nil {
+			t.Errorf("workspace did not stay active: %+v", current)
+		}
+		if saved, err := srv.store.GetAgent(rec.ID); err != nil || saved == nil || saved.ArchivedAt != nil || peer.closes() != 0 {
+			t.Errorf("archive retired an admitted launch: %+v %v closes=%d", saved, err, peer.closes())
+		}
+		nativeCalls(t, peer, nil)
+	})
+}
+
 func TestArchiveWaitsForColdLoadBeforeChoosingNativeOwner(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		srv := newStubFactoryTestServer(t, "pi", "")
 		rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "cold", Cwd: t.TempDir(), Provider: "pi"})
 		peer := newRecordingNativeSession()
-		preparing := make(chan struct{})
-		release := make(chan struct{})
-		srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) {
-			close(preparing)
-			<-release
-			return peer, nil
-		}
-		loaded := make(chan error, 1)
-		go func() {
-			_, err := srv.ensureAgentLoaded(rec.ID)
-			loaded <- err
-		}()
-		select {
-		case <-preparing:
-		case err := <-loaded:
-			t.Fatalf("load did not reach provider: %v", err)
-		}
+		release, loaded := holdArchiveColdLoad(t, srv, rec.ID, peer)
 		archived := make(chan error, 1)
 		go func() { archived <- srv.archiveAgentByID(t.Context(), rec.ID, "archive") }()
 		synctest.Wait()
@@ -135,22 +178,7 @@ func TestArchiveAcceptsFirstHandleFromAdmittedColdLoad(t *testing.T) {
 		srv := newStubFactoryTestServer(t, "pi", "")
 		rec := coldAgent(t, srv, "pending-handle", "pi")
 		peer := &firstHandleArchiveSession{newRecordingNativeSession(), filepath.Join(rec.Cwd, "first.jsonl"), make(chan struct{})}
-		preparing, launch := make(chan struct{}), make(chan struct{})
-		srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) {
-			close(preparing)
-			<-launch
-			return peer, nil
-		}
-		loaded := make(chan error, 1)
-		go func() {
-			_, err := srv.ensureAgentLoaded(rec.ID)
-			loaded <- err
-		}()
-		select {
-		case <-preparing:
-		case err := <-loaded:
-			t.Fatalf("load did not reach provider: %v", err)
-		}
+		launch, loaded := holdArchiveColdLoad(t, srv, rec.ID, peer)
 		// Archive has planned an agent without a handle and is waiting for
 		// the admitted load. Let the initial GetState finish before OnEvent.
 		archived := make(chan error, 1)

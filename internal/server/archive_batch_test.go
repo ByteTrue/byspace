@@ -45,6 +45,60 @@ func TestWorkspaceArchiveRetainsCheckoutIfServiceTunnelFailsToClose(t *testing.T
 	}
 }
 
+func TestWorkspaceArchiveReportsNativeCancellationToConnectedCaller(t *testing.T) {
+	srv := newAgentCreateTestServer(t)
+	_, ws, err := srv.ensureWorkspaceForCwd(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "interrupted-native", WorkspaceID: ws.WorkspaceID, Cwd: ws.Cwd})
+	peer := newRecordingNativeSession()
+	peer.failArchive(func(bool) error { return context.Canceled })
+	attachRecordingSession(t, srv, rec, peer)
+	ack := archiveResponse(t, sendArchiveOperation(t, srv, archiveOperation, ws.WorkspaceID))
+	nativeCalls(t, peer, []bool{true})
+	if ack["error"] == nil || ack["canceled"] != false || ack["archivedAt"] != nil {
+		t.Errorf("provider cancellation was treated as caller cancellation: %+v", ack)
+	}
+	if current, ok := srv.workspaceRecord(ws.WorkspaceID); !ok || current.ArchivedAt != nil || peer.closes() != 0 {
+		t.Errorf("native failure retired the workspace: %+v closes=%d", current, peer.closes())
+	}
+}
+
+func TestWorkspaceArchiveDisconnectDuringNativeKeepsCommitAndReportsRetainedCheckout(t *testing.T) {
+	srv := newWorktreeArchiveTestServer(t)
+	dir := createTestWorktree(t, srv)
+	_, ws, err := srv.ensureWorkspaceForCwd(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "during-native", WorkspaceID: ws.WorkspaceID, Cwd: dir})
+	ctx, disconnect := context.WithCancel(t.Context())
+	defer disconnect()
+	peer := newRecordingNativeSession()
+	peer.onArchive(func(nativeCtx context.Context, _ bool) error {
+		disconnect()
+		return nativeCtx.Err()
+	})
+	attachRecordingSession(t, srv, rec, peer)
+	run := srv.reserveWorkspaceOperation(ctx, archiveOperation, []string{ws.WorkspaceID}, false, "", "first")
+	second := sendArchiveOperation(t, srv, archiveOperation, ws.WorkspaceID)
+	result := run()
+	ack := archiveResponse(t, second)
+	nativeCalls(t, peer, []bool{true})
+	saved, err := srv.store.GetAgent(rec.ID)
+	if err != nil || saved == nil || saved.ArchivedAt == nil || ack["archivedAt"] != *saved.ArchivedAt || peer.closes() != 1 {
+		t.Fatalf("disconnect interrupted native commit: %+v err=%v closes=%d", ack, err, peer.closes())
+	}
+	left, _ := ack["directoryLeftBehind"].(map[string]any)
+	if ack["canceled"] != false || ack["error"] != nil || left["path"] != dir || !isDirectory(dir) {
+		t.Fatalf("checkout not retained after disconnect: %+v", ack)
+	}
+	if left["reason"] != "Workspace cleanup did not complete" || result.shutdownErr != nil {
+		t.Fatalf("ordinary disconnect was reported as a shutdown failure: %+v err=%v", left, result.shutdownErr)
+	}
+}
+
 func TestWorkspaceArchiveRetiresServiceTunnelOnlyAfterCommit(t *testing.T) {
 	srv := newAgentCreateTestServer(t)
 	_, ws, err := srv.ensureWorkspaceForCwd(t.TempDir())
