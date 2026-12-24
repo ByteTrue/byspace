@@ -112,10 +112,12 @@ func (pr giteaPullAPI) listItem() giteaPRListItem {
 }
 
 type giteaCommitStatus struct {
-	ID        int64   `json:"id"`
-	Status    string  `json:"status"`
-	TargetURL *string `json:"target_url"`
-	Context   string  `json:"context"`
+	ID          int64   `json:"id"`
+	Status      string  `json:"status"`
+	TargetURL   *string `json:"target_url"`
+	URL         *string `json:"url"`
+	Description *string `json:"description"`
+	Context     string  `json:"context"`
 }
 
 type giteaCombinedStatus struct {
@@ -480,9 +482,17 @@ func (r giteaRepo) actionPages(ctx context.Context, endpoint, query string) ([]j
 
 // actionTasks is the latest execution of each workflow's tasks for the commit.
 func (r giteaRepo) actionTasks(ctx context.Context, sha string) []giteaActionTask {
-	raw, err := r.actionPages(ctx, "tasks", "")
+	tasks, err := r.actionTasksForCommit(ctx, sha)
 	if err != nil {
 		return nil
+	}
+	return tasks
+}
+
+func (r giteaRepo) actionTasksForCommit(ctx context.Context, sha string) ([]giteaActionTask, error) {
+	raw, err := r.actionPages(ctx, "tasks", "")
+	if err != nil {
+		return nil, err
 	}
 	var tasks []giteaActionTask
 	for _, item := range raw {
@@ -496,7 +506,7 @@ func (r giteaRepo) actionTasks(ctx context.Context, sha string) []giteaActionTas
 		}
 	}
 	tasks = latestGiteaTasksByWorkflow(tasks)
-	return r.markTasksAwaitingApproval(ctx, sha, tasks)
+	return r.markTasksAwaitingApproval(ctx, sha, tasks), nil
 }
 
 // markTasksAwaitingApproval marks blocked tasks whose run needs approval.
@@ -842,4 +852,163 @@ func compareGiteaTaskRecency(left, right giteaActionTask) int64 {
 		return leftTime - rightTime
 	}
 	return left.ID - right.ID
+}
+
+// giteaCheckDetails serves the checkout panel's check-details RPC for the Gitea family.
+//
+// Commit statuses are addressed by checkRunId; Actions tasks carry no check-run id, so the pane
+// sends workflowRunId alone. Both lookups resolve against the PR head commit: by
+// changeRequestNumber when the request names the pull request (so a terminal PR or a checkout on
+// another branch still reads the right head), otherwise through the current branch's PR.
+func giteaCheckDetails(ctx context.Context, cwd string, opts CheckDetailsOptions) (map[string]any, error) {
+	if opts.CheckRunID <= 0 && opts.WorkflowRunID <= 0 {
+		return nil, fmt.Errorf("Gitea getCheckDetails requires a checkRunId or workflowRunId")
+	}
+	if opts.CheckRunID > 0 && opts.WorkflowRunID > 0 && opts.CheckRunID != opts.WorkflowRunID {
+		return nil, fmt.Errorf("Gitea checkRunId %d does not match workflowRunId %d", opts.CheckRunID, opts.WorkflowRunID)
+	}
+	owner := strings.TrimSpace(opts.RepoOwner)
+	name := strings.TrimSpace(opts.RepoName)
+	if owner == "" || name == "" {
+		if repo := remoteRepositoryIdentity(OriginRemoteURL(ctx, cwd)); repo != "" {
+			derivedOwner, derivedName, ok := strings.Cut(repo, "/")
+			if ok {
+				if owner == "" {
+					owner = derivedOwner
+				}
+				if name == "" {
+					name = derivedName
+				}
+			}
+		}
+	}
+	if owner == "" || name == "" {
+		return nil, fmt.Errorf("Gitea getCheckDetails requires repoOwner and repoName")
+	}
+	if !forgeCLIInstalled("tea") {
+		return nil, fmt.Errorf("tea is not installed")
+	}
+
+	sha, err := resolveGiteaCheckDetailsHeadSha(ctx, cwd, opts.ChangeRequestNumber)
+	if err != nil {
+		return nil, err
+	}
+	repo := giteaRepo{cwd: cwd, owner: owner, name: name}
+	combined := repo.combinedStatus(ctx, sha)
+	if opts.CheckRunID > 0 {
+		for _, status := range combined.Statuses {
+			if status.ID == int64(opts.CheckRunID) {
+				return giteaCommitStatusDetails(status), nil
+			}
+		}
+	}
+	tasks, err := repo.actionTasksForCommit(ctx, sha)
+	if err != nil {
+		return nil, fmt.Errorf("could not load Gitea Actions tasks for head %s: %s", sha, forgeCommandFailure("", err))
+	}
+	workflowRunID := opts.WorkflowRunID
+	if workflowRunID <= 0 {
+		workflowRunID = opts.CheckRunID
+	}
+	for _, task := range tasks {
+		if task.ID == int64(workflowRunID) {
+			return giteaActionTaskDetails(task), nil
+		}
+	}
+	return nil, fmt.Errorf("Gitea check %d was not found for head %s", workflowRunID, sha)
+}
+
+func resolveGiteaCheckDetailsHeadSha(ctx context.Context, cwd string, changeRequestNumber int) (string, error) {
+	if changeRequestNumber > 0 {
+		return giteaPullRequestHeadSha(ctx, cwd, changeRequestNumber)
+	}
+	target := ResolvePRLookupTarget(ctx, cwd)
+	if target == nil || strings.TrimSpace(target.HeadRef) == "" {
+		return "", fmt.Errorf("Gitea check details require a current branch")
+	}
+	match, err := findGiteaPullRequest(ctx, cwd, *target)
+	if err != nil {
+		return "", err
+	}
+	number := 0
+	if match != nil {
+		if parsed, parseErr := strconv.Atoi(strings.TrimSpace(string(match.Index))); parseErr == nil {
+			number = parsed
+		}
+	}
+	if number <= 0 {
+		return "", fmt.Errorf("Gitea pull request for branch %s was not found", target.HeadRef)
+	}
+	return giteaPullRequestHeadSha(ctx, cwd, number)
+}
+
+func giteaPullRequestHeadSha(ctx context.Context, cwd string, number int) (string, error) {
+	out, err := runTea(ctx, cwd, "pr", strconv.Itoa(number), "-o", "json")
+	if err != nil {
+		return "", fmt.Errorf("Gitea pull request #%d could not be read: %s", number, forgeCommandFailure("", err))
+	}
+	var view struct {
+		HeadSha string `json:"headSha"`
+	}
+	if json.Unmarshal([]byte(out), &view) != nil {
+		return "", fmt.Errorf("Gitea pull request #%d could not be read", number)
+	}
+	if strings.TrimSpace(view.HeadSha) == "" {
+		return "", fmt.Errorf("Gitea pull request #%d did not include a head SHA", number)
+	}
+	return view.HeadSha, nil
+}
+
+func giteaCommitStatusDetails(status giteaCommitStatus) map[string]any {
+	name := status.Context
+	if name == "" {
+		name = fmt.Sprintf("status-%d", status.ID)
+	}
+	var output any
+	if status.Description != nil {
+		output = map[string]any{
+			"title":   nullableString(status.Context),
+			"summary": nullableString(*status.Description),
+			"text":    nil,
+		}
+	}
+	return map[string]any{
+		"checkRunId":  status.ID,
+		"name":        name,
+		"status":      nullableString(status.Status),
+		"conclusion":  nullableString(giteaCommitState(status.Status)),
+		"url":         nullableString(stringValue(status.TargetURL)),
+		"detailsUrl":  nullableString(stringValue(status.URL)),
+		"output":      output,
+		"annotations": []map[string]any{},
+		"failedJobs":  []map[string]any{},
+		"truncated":   false,
+	}
+}
+
+func giteaActionTaskDetails(task giteaActionTask) map[string]any {
+	title := stringValue(task.DisplayTitle)
+	if title == "" {
+		title = stringValue(task.Name)
+	}
+	if title == "" {
+		title = stringValue(task.WorkflowID)
+	}
+	return map[string]any{
+		"checkRunId":    task.ID,
+		"workflowRunId": task.ID,
+		"name":          giteaTaskName(task),
+		"status":        nullableString(task.Status),
+		"conclusion":    nullableString(giteaTaskState(task.Status)),
+		"url":           nullableString(stringValue(task.URL)),
+		"detailsUrl":    nullableString(stringValue(task.URL)),
+		"output": map[string]any{
+			"title":   nullableString(title),
+			"summary": nullableString(stringValue(task.WorkflowID)),
+			"text":    nil,
+		},
+		"annotations": []map[string]any{},
+		"failedJobs":  []map[string]any{},
+		"truncated":   false,
+	}
 }

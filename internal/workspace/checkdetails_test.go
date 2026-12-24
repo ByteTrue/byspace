@@ -51,11 +51,11 @@ esac
 	}
 }
 
-// A non-GitHub forge has no check runs; saying so beats returning an empty object the UI shows
+// An unknown forge has no check adapter; saying so beats returning an empty object the UI shows
 // as "no details".
-func TestCheckDetailsRejectsOtherForges(t *testing.T) {
-	if _, err := CheckDetails(t.Context(), "gitlab", "/tmp", 1); err == nil {
-		t.Fatal("expected an error for a non-GitHub forge")
+func TestCheckDetailsRejectsUnknownForgeAndMissingID(t *testing.T) {
+	if _, err := CheckDetails(t.Context(), "bitbucket", "/tmp", 1); err == nil {
+		t.Fatal("expected an error for an unsupported forge")
 	}
 	if _, err := CheckDetails(t.Context(), "github", "/tmp", 0); err == nil {
 		t.Fatal("expected an error for a missing check run id")

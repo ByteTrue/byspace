@@ -701,14 +701,26 @@ func (s *Server) handleForgeParityOps(ctx context.Context, sink frameSink, msgTy
 	case "checkout.forge.get_check_details.request":
 		respType := strings.TrimSuffix(msgType, ".request") + ".response"
 		var checkReq struct {
-			CheckRunID int `json:"checkRunId"`
+			RepoOwner           string `json:"repoOwner"`
+			RepoName            string `json:"repoName"`
+			CheckRunID          int    `json:"checkRunId"`
+			WorkflowRunID       int    `json:"workflowRunId"`
+			ChangeRequestNumber int    `json:"changeRequestNumber"`
 		}
 		_ = json.Unmarshal(raw, &checkReq)
 
 		// Without this the only thing visible on a failing check is "it failed", which does
-		// not say what broke.
-		details, checkErr := workspace.CheckDetails(
-			ctx, workspace.DetectForge(ctx, base.Cwd), base.Cwd, checkReq.CheckRunID)
+		// not say what broke. Gitea Actions runs are addressed by workflowRunId alone and
+		// resolve their head through changeRequestNumber; GitLab resolves the pipeline through
+		// the merge request number when it is supplied.
+		details, checkErr := workspace.GetCheckDetails(
+			ctx, workspace.DetectForge(ctx, base.Cwd), base.Cwd, workspace.CheckDetailsOptions{
+				RepoOwner:           checkReq.RepoOwner,
+				RepoName:            checkReq.RepoName,
+				CheckRunID:          checkReq.CheckRunID,
+				WorkflowRunID:       checkReq.WorkflowRunID,
+				ChangeRequestNumber: checkReq.ChangeRequestNumber,
+			})
 		var checkErrObj any
 		success := checkErr == nil
 		if checkErr != nil {
