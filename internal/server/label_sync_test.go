@@ -78,6 +78,19 @@ func labelListRequest(requestID string, sync map[string]any) map[string]any {
 	return message
 }
 
+// labelCursorReplay opens a fresh connection with a persisted cursor, matching a client that
+// reconnects after being offline. A connection that already owns a live stream gets a snapshot,
+// because its replica may have advanced through updates while the request was in flight.
+func labelCursorReplay(t *testing.T, ctx context.Context, srv *Server, clientID, requestID string, sync map[string]any) map[string]any {
+	t.Helper()
+	conn := openLabelSyncClient(t, ctx, srv, clientID)
+	payload := sendLabelRequestAwait(t, ctx, conn, labelListRequest(requestID, sync), "workspace.label.list.response")
+	if err := conn.Close(websocket.StatusNormalClosure, "caught up"); err != nil {
+		t.Fatal(err)
+	}
+	return payload
+}
+
 func TestLabelListCursorReturnsChangesAndCompactsRemovals(t *testing.T) {
 	srv := newLabelSyncTestServer(t, t.TempDir())
 	_, workspace, err := srv.Store().CreateWorkspaceForDirectory(t.TempDir(), "")
@@ -106,10 +119,10 @@ func TestLabelListCursorReturnsChangesAndCompactsRemovals(t *testing.T) {
 		"assigned":    true,
 	}, "workspace.label.assignment.set.response")
 
-	caughtUp := sendLabelRequestAwait(t, ctx, conn, labelListRequest("list1", map[string]any{
+	caughtUp := labelCursorReplay(t, ctx, srv, "label-sync-cursor-list1", "list1", map[string]any{
 		"generation": generation,
 		"afterSeq":   0,
-	}), "workspace.label.list.response")
+	})
 	labels, sync = labelListSyncPayload(t, caughtUp)
 	if sync["mode"] != "changes" || sync["headSeq"] != float64(1) || len(sync["removals"].([]any)) != 0 {
 		t.Fatalf("catch-up list = %+v", caughtUp)
@@ -118,10 +131,10 @@ func TestLabelListCursorReturnsChangesAndCompactsRemovals(t *testing.T) {
 		t.Fatalf("catch-up labels = %+v", labels)
 	}
 
-	current := sendLabelRequestAwait(t, ctx, conn, labelListRequest("list2", map[string]any{
+	current := labelCursorReplay(t, ctx, srv, "label-sync-cursor-list2", "list2", map[string]any{
 		"generation": generation,
 		"afterSeq":   1,
-	}), "workspace.label.list.response")
+	})
 	labels, sync = labelListSyncPayload(t, current)
 	if sync["mode"] != "changes" || sync["headSeq"] != float64(1) || len(labels) != 0 || len(sync["removals"].([]any)) != 0 {
 		t.Fatalf("current-cursor list = %+v", current)
@@ -134,10 +147,10 @@ func TestLabelListCursorReturnsChangesAndCompactsRemovals(t *testing.T) {
 	_ = sendLabelRequestAwait(t, ctx, conn, map[string]any{
 		"type": "workspace.label.update.request", "requestId": "rename-ba", "name": "B", "newName": "A",
 	}, "workspace.label.update.response")
-	cycle := sendLabelRequestAwait(t, ctx, conn, labelListRequest("list3", map[string]any{
+	cycle := labelCursorReplay(t, ctx, srv, "label-sync-cursor-list3", "list3", map[string]any{
 		"generation": generation,
 		"afterSeq":   1,
-	}), "workspace.label.list.response")
+	})
 	labels, sync = labelListSyncPayload(t, cycle)
 	if sync["mode"] != "changes" || sync["headSeq"] != float64(3) || len(labels) != 1 || labels[0]["name"] != "A" || len(sync["removals"].([]any)) != 0 {
 		t.Fatalf("rename cycle list = %+v", cycle)
@@ -153,10 +166,10 @@ func TestLabelListCursorReturnsChangesAndCompactsRemovals(t *testing.T) {
 	_ = sendLabelRequestAwait(t, ctx, conn, map[string]any{
 		"type": "workspace.label.delete.request", "requestId": "delete-c", "name": "C",
 	}, "workspace.label.delete.response")
-	deleted := sendLabelRequestAwait(t, ctx, conn, labelListRequest("list4", map[string]any{
+	deleted := labelCursorReplay(t, ctx, srv, "label-sync-cursor-list4", "list4", map[string]any{
 		"generation": generation,
 		"afterSeq":   3,
-	}), "workspace.label.list.response")
+	})
 	labels, sync = labelListSyncPayload(t, deleted)
 	if sync["mode"] != "changes" || sync["headSeq"] != float64(6) || len(labels) != 0 {
 		t.Fatalf("delete catch-up list = %+v", deleted)
@@ -263,10 +276,10 @@ func TestLabelListCursorAtPersistedHeadIsEmptyChanges(t *testing.T) {
 		"label":       map[string]any{"name": "Next", "color": "red"},
 		"assigned":    true,
 	}, "workspace.label.assignment.set.response")
-	next := sendLabelRequestAwait(t, ctx, conn, labelListRequest("list-next", map[string]any{
+	next := labelCursorReplay(t, ctx, srv, "label-sync-persisted-next", "list-next", map[string]any{
 		"generation": "persisted",
 		"afterSeq":   7,
-	}), "workspace.label.list.response")
+	})
 	labels, sync = labelListSyncPayload(t, next)
 	if sync["mode"] != "changes" || sync["headSeq"] != float64(8) || len(labels) != 1 || labels[0]["name"] != "Next" {
 		t.Fatalf("persisted head next change = %+v", next)
@@ -305,19 +318,19 @@ func TestLabelListExpiresCursorBeyondRetainedJournal(t *testing.T) {
 	}
 	headSeq := float64(workspaceLabelJournalLimit + 2)
 
-	expired := sendLabelRequestAwait(t, ctx, conn, labelListRequest("list-expired", map[string]any{
+	expired := labelCursorReplay(t, ctx, srv, "label-sync-journal-expired", "list-expired", map[string]any{
 		"generation": generation,
 		"afterSeq":   1,
-	}), "workspace.label.list.response")
+	})
 	expiredLabels, expiredSync := labelListSyncPayload(t, expired)
 	if expiredSync["mode"] != "snapshot" || expiredSync["headSeq"] != headSeq || len(expiredLabels) != 1 || expiredLabels[0]["color"] != "sky" {
 		t.Fatalf("expired journal list = %+v", expired)
 	}
 
-	caughtUp := sendLabelRequestAwait(t, ctx, conn, labelListRequest("list-caught-up", map[string]any{
+	caughtUp := labelCursorReplay(t, ctx, srv, "label-sync-journal-caught-up", "list-caught-up", map[string]any{
 		"generation": generation,
 		"afterSeq":   2,
-	}), "workspace.label.list.response")
+	})
 	caughtUpLabels, caughtUpSync := labelListSyncPayload(t, caughtUp)
 	if caughtUpSync["mode"] != "changes" || caughtUpSync["headSeq"] != headSeq || len(caughtUpLabels) != 1 || caughtUpLabels[0]["color"] != "sky" {
 		t.Fatalf("oldest valid journal list = %+v", caughtUp)
@@ -589,10 +602,10 @@ func TestLabelSubscriptionReconnectsWithSavedCursor(t *testing.T) {
 		"label":       map[string]any{"name": "A", "color": "red"},
 		"assigned":    true,
 	}, "workspace.label.assignment.set.response")
-	caughtUp := sendLabelRequestAwait(t, ctx, first, labelListRequest("list1", map[string]any{
+	caughtUp := labelCursorReplay(t, ctx, srv, "label-reconnect-replay", "list1", map[string]any{
 		"generation": generation,
 		"afterSeq":   0,
-	}), "workspace.label.list.response")
+	})
 	labels, sync := labelListSyncPayload(t, caughtUp)
 	if sync["mode"] != "changes" || sync["headSeq"] != float64(1) || len(labels) != 1 || labels[0]["name"] != "A" {
 		t.Fatalf("pre-disconnect catch-up = %+v", caughtUp)

@@ -755,11 +755,22 @@ func (s *Server) handleWorkspaceLabels(ctx context.Context, sink frameSink, msgT
 
 		labels := &s.workspaceLabels
 		labels.ops.Lock()
+		// A connection that already owns a label stream may have received updates, an older list
+		// response, or both before this request is answered. Those frames can advance its replica
+		// past the cursor sent with this request, so a compressed delta computed from that older
+		// cursor cannot be layered on top safely. Reset it with a snapshot instead. A fresh
+		// connection has received no label traffic yet and can still replay its persisted cursor
+		// incrementally from the journal.
+		hadStream := s.hasLabelSubscriber(sink) || labels.hasSink(sink)
 		if subscribed {
 			// A new list request supersedes the previous live stream for this session before the
-			// catalog read, so a failed read cannot leave stale updates flowing.
+			// catalog read, so a failed read cannot leave stale updates flowing. The snapshot below
+			// carries the net effect of queued updates that are dropped here.
 			s.removeLabelSubscriber(sink)
 			labels.clearSinkUpdates(sink)
+		}
+		if hadStream {
+			cursor = nil
 		}
 		catalog, err := s.store.LoadLabelCatalog()
 		if err != nil {
@@ -1767,6 +1778,16 @@ func (l *workspaceLabelService) clearSinkUpdates(sink frameSink) {
 	}
 }
 
+// hasSink reports whether a sink has ever owned a delivery writer on this connection.
+func (l *workspaceLabelService) hasSink(sink frameSink) bool {
+	if sink == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.sinks[sink] != nil
+}
+
 // forgetSink clears every queued frame and cancels a sink's delivery state. Assumes ops is held.
 func (l *workspaceLabelService) forgetSink(sink frameSink) {
 	l.mu.Lock()
@@ -2002,6 +2023,16 @@ func (s *Server) addLabelSubscriber(sink frameSink) {
 		s.labelSubscribers[sink] = true
 	}
 	s.mu.Unlock()
+}
+
+// hasLabelSubscriber reports whether sink currently owns a live label stream.
+func (s *Server) hasLabelSubscriber(sink frameSink) bool {
+	if sink == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.labelSubscribers[sink]
 }
 
 // removeLabelSubscriber drops a sink when its connection ends.
