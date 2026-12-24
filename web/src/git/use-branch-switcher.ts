@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useMemo } from "react";
-import { useQuery, type Query, type QueryClient } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { ComboboxOption } from "@/widgets/combobox";
 import type { ToastApi } from "@/widgets/toast-host";
@@ -23,61 +23,30 @@ type BranchSuggestionsPayload = Awaited<
   ReturnType<BranchSwitcherConnection["getBranchSuggestions"]>
 >;
 
-type BranchSwitcherOperations = ReturnType<typeof createBranchSwitcherOperations>;
-
-// The query cache is keyed only by (serverId, cwd); requestScope separates the
-// connection that produced a payload from a newer one without encoding that
-// identity into cached data or errors. A transport reconnect keeps the same
-// DaemonConnection object, so connectionEpoch is a reconnect notification: the
-// host runtime can invalidate before the replacement connection renders, and a
-// returning host can still have a fresh payload cached under the previous epoch.
-interface BranchSuggestionsRequestScope {
-  serverId: string;
-  cwd: string;
-  connectionEpoch: number;
+// The cache key is only (serverId, cwd). connectionEpoch is a reconnect
+// notification that refreshes the directory's query; it never enters the key,
+// payload, or error.
+interface BranchSwitcherConnectionScope {
   connection: BranchSwitcherConnection | null;
-  operations: BranchSwitcherOperations | null;
+  epoch: number;
+  connected: boolean;
 }
 
-interface BranchSuggestionsRequestAttempt {
-  scope: BranchSuggestionsRequestScope;
-  cancel: () => void;
-}
-
-interface BranchSuggestionsRequestState {
-  latestScope: BranchSuggestionsRequestScope | null;
-  latestEnabled: boolean;
-  activeAttempt: BranchSuggestionsRequestAttempt | null;
-  settledScope: BranchSuggestionsRequestScope | null;
-}
-
-const requestStates = new WeakMap<Query, BranchSuggestionsRequestState>();
-
-function getRequestState(query: Query): BranchSuggestionsRequestState {
-  let state = requestStates.get(query);
-  if (!state) {
-    state = {
-      latestScope: null,
-      latestEnabled: false,
-      activeAttempt: null,
-      settledScope: null,
-    };
-    requestStates.set(query, state);
-  }
-  return state;
-}
-
-function isSameRequestScope(
-  left: BranchSuggestionsRequestScope | null | undefined,
-  right: BranchSuggestionsRequestScope,
+function sameConnectionScope(
+  left: BranchSwitcherConnectionScope,
+  right: BranchSwitcherConnectionScope,
 ): boolean {
   return (
-    left != null &&
-    left.serverId === right.serverId &&
-    left.cwd === right.cwd &&
-    left.connectionEpoch === right.connectionEpoch &&
-    left.connection === right.connection
+    left.connection === right.connection &&
+    left.epoch === right.epoch &&
+    left.connected === right.connected
   );
+}
+
+function abortedBranchSuggestionsError(): Error {
+  const error = new Error("Branch suggestions request aborted");
+  error.name = "AbortError";
+  return error;
 }
 
 export type BranchSuggestionScope = "local" | "remote" | "local-and-remote";
@@ -154,14 +123,6 @@ interface UseBranchSwitcherResult {
   invalidateStashAndCheckout: () => Promise<void>;
 }
 
-function createRequestCancelSignal(): { promise: Promise<"cancelled">; cancel: () => void } {
-  let cancel!: () => void;
-  const promise = new Promise<"cancelled">((resolve) => {
-    cancel = () => resolve("cancelled");
-  });
-  return { promise, cancel };
-}
-
 export function useBranchSwitcher({
   connection,
   normalizedServerId,
@@ -185,159 +146,79 @@ export function useBranchSwitcher({
         : null,
     [connection, workspaceDirectory],
   );
-  const requestScope = useMemo<BranchSuggestionsRequestScope>(
-    () => ({
-      serverId: normalizedServerId,
-      cwd: workspaceDirectory ?? "",
-      connectionEpoch,
-      connection,
-      operations,
-    }),
-    [connection, connectionEpoch, normalizedServerId, operations, workspaceDirectory],
-  );
-
   const branchSuggestionsQueryKey = useMemo(
     () => checkoutBranchSuggestionsQueryKey(normalizedServerId, workspaceDirectory ?? ""),
     [normalizedServerId, workspaceDirectory],
   );
+  const connectionScope = useMemo<BranchSwitcherConnectionScope>(
+    () => ({ connection, epoch: connectionEpoch, connected: isConnected }),
+    [connection, connectionEpoch, isConnected],
+  );
+  const [appliedConnectionScopes, setAppliedConnectionScopes] = useState<
+    ReadonlyMap<string, BranchSwitcherConnectionScope>
+  >(() => new Map([[normalizedServerId, connectionScope]]));
+  const appliedConnectionScope = appliedConnectionScopes.get(normalizedServerId);
+  const connectionNeedsRefresh =
+    appliedConnectionScope !== undefined &&
+    !sameConnectionScope(appliedConnectionScope, connectionScope);
+
   const branchSuggestionsQueryEnabled =
-    isOpen && isGitCheckout && Boolean(operations) && isConnected;
+    isOpen && isGitCheckout && Boolean(operations) && isConnected && !connectionNeedsRefresh;
 
   const branchSuggestionsQuery = useQuery<BranchSuggestionsPayload>({
     queryKey: branchSuggestionsQueryKey,
-    queryFn: async ({ client, queryKey, signal }): Promise<BranchSuggestionsPayload> => {
-      const query = client.getQueryCache().find({ queryKey, exact: true });
-      if (!query) {
+    queryFn: async ({ signal }): Promise<BranchSuggestionsPayload> => {
+      if (signal.aborted) throw abortedBranchSuggestionsError();
+      if (!operations) {
         throw new Error(t("common.errors.daemonConnectionUnavailable"));
       }
-      const state = getRequestState(query);
-      state.latestScope = requestScope;
-      let scope = requestScope;
-      let currentAttempt: BranchSuggestionsRequestAttempt | null = null;
-      let removeAbortListener: () => void = () => undefined;
-      const aborted = new Promise<"aborted">((resolve) => {
-        if (signal.aborted) {
-          resolve("aborted");
-          return;
-        }
-        const onAbort = () => resolve("aborted");
-        signal.addEventListener("abort", onAbort, { once: true });
-        removeAbortListener = () => signal.removeEventListener("abort", onAbort);
-      });
-
-      try {
-        while (true) {
-          if (signal.aborted) {
-            throw new Error("Branch suggestions request aborted");
-          }
-          if (!scope.operations) {
-            state.settledScope = scope;
-            throw new Error(t("common.errors.daemonConnectionUnavailable"));
-          }
-          const cancelSignal = createRequestCancelSignal();
-          currentAttempt = { scope, cancel: cancelSignal.cancel };
-          state.activeAttempt = currentAttempt;
-
-          let request: Promise<BranchSuggestionsPayload>;
-          try {
-            request = scope.operations.getBranchSuggestions(200);
-          } catch (error) {
-            request = Promise.reject(error);
-          }
-
-          const outcome = await Promise.race([
-            request.then(
-              (payload) => ({ kind: "payload" as const, payload }),
-              (error: unknown) => ({ kind: "error" as const, error }),
-            ),
-            cancelSignal.promise.then(() => ({ kind: "cancelled" as const })),
-            aborted.then(() => ({ kind: "aborted" as const })),
-          ]);
-
-          if (state.activeAttempt === currentAttempt) {
-            state.activeAttempt = null;
-          }
-          currentAttempt = null;
-
-          if (outcome.kind === "aborted") {
-            throw new Error("Branch suggestions request aborted");
-          }
-
-          const latestScope = state.latestScope;
-          const scopeChanged = latestScope !== null && !isSameRequestScope(scope, latestScope);
-          if (outcome.kind === "cancelled" || (scopeChanged && state.latestEnabled)) {
-            if (latestScope && state.latestEnabled) {
-              scope = latestScope;
-              continue;
-            }
-            if (outcome.kind === "cancelled") {
-              state.settledScope = scope;
-              throw new Error("Branch suggestions request superseded");
-            }
-          }
-
-          if (outcome.kind === "error") {
-            state.settledScope = scope;
-            throw outcome.error instanceof Error ? outcome.error : new Error(String(outcome.error));
-          }
-
-          const payload = outcome.payload;
-          if (payload.error) {
-            state.settledScope = scope;
-            throw new Error(payload.error);
-          }
-
-          state.settledScope = scope;
-          return payload;
-        }
-      } finally {
-        removeAbortListener();
-        if (currentAttempt && state.activeAttempt === currentAttempt) {
-          state.activeAttempt = null;
-        }
+      const payload = await operations.getBranchSuggestions(200);
+      if (signal.aborted) throw abortedBranchSuggestionsError();
+      if (payload.error) {
+        throw new Error(payload.error);
       }
+      return payload;
     },
     enabled: branchSuggestionsQueryEnabled,
     retry: false,
     staleTime: 15_000,
   });
 
-  // Connection/scope changes are handled at the request boundary: update the
-  // latest scope, cancel a stale active attempt so its query function restarts
-  // with the new connection, and refresh a settled payload/error from an older
-  // scope when no attempt is active. Observers share one request state per query.
+  // A connection replacement or reconnect advances this observer's applied
+  // scope: cancel the old in-flight request (aborting its signal) and mark the
+  // directory's cache stale once. The disabled refresh render defers the single
+  // fetch until this effect advances the scope.
   useEffect(() => {
-    const query = queryClient
-      .getQueryCache()
-      .find({ queryKey: branchSuggestionsQueryKey, exact: true });
-    if (!query) return;
-    const state = getRequestState(query);
-    state.latestScope = requestScope;
-    state.latestEnabled = branchSuggestionsQueryEnabled;
-    if (
-      branchSuggestionsQueryEnabled &&
-      state.activeAttempt &&
-      !isSameRequestScope(state.activeAttempt.scope, requestScope)
-    ) {
-      state.activeAttempt.cancel();
+    const appliedScope = appliedConnectionScopes.get(normalizedServerId);
+    if (appliedScope === undefined) {
+      setAppliedConnectionScopes((previous) =>
+        new Map(previous).set(normalizedServerId, connectionScope),
+      );
+      return;
     }
-    if (!branchSuggestionsQueryEnabled) return;
-    if (state.activeAttempt) return;
-    const hasSettledResult = query.state.data !== undefined || query.state.error !== null;
-    if (!hasSettledResult) return;
-    if (isSameRequestScope(state.settledScope, requestScope)) return;
-    void queryClient.invalidateQueries({ queryKey: branchSuggestionsQueryKey, exact: true });
-  }, [branchSuggestionsQueryEnabled, branchSuggestionsQueryKey, queryClient, requestScope]);
+    if (sameConnectionScope(appliedScope, connectionScope)) return;
+    void queryClient.cancelQueries({ queryKey: branchSuggestionsQueryKey, exact: true });
+    void queryClient.invalidateQueries({
+      queryKey: branchSuggestionsQueryKey,
+      exact: true,
+      refetchType: "none",
+    });
+    setAppliedConnectionScopes((previous) =>
+      new Map(previous).set(normalizedServerId, connectionScope),
+    );
+  }, [
+    appliedConnectionScopes,
+    branchSuggestionsQueryKey,
+    connectionScope,
+    normalizedServerId,
+    queryClient,
+  ]);
 
-  const requestQuery = queryClient
-    .getQueryCache()
-    .find({ queryKey: branchSuggestionsQueryKey, exact: true });
-  const requestState = requestQuery ? requestStates.get(requestQuery) : undefined;
-  const settledScope = requestState ? requestState.settledScope : undefined;
-  const branchSuggestions =
-    settledScope && isSameRequestScope(settledScope, requestScope)
-      ? branchSuggestionsQuery.data
-      : undefined;
+  const canShowBranchSuggestions =
+    !connectionNeedsRefresh &&
+    !branchSuggestionsQuery.isFetching &&
+    !branchSuggestionsQuery.isError;
+  const branchSuggestions = canShowBranchSuggestions ? branchSuggestionsQuery.data : undefined;
 
   const branchOptions = useMemo<BranchSwitcherOption[]>(() => {
     const labels: BranchSuggestionLabels = {

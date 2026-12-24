@@ -675,6 +675,153 @@ it("keeps the refreshed epoch when a superseded initial request rejects late", a
   await vi.waitFor(() => expect(optionIds(view.current)).toEqual(["main", "epoch-2"]));
 });
 
+it("hides old cached branches when a same-epoch replacement fails while an old success is still in flight", async () => {
+  const cwd = "/repo-a";
+  const oldResponse = trackedRequest<BranchPayload>();
+  const oldFixture = createBranchSwitcherFixture({
+    getBranchSuggestions: (_request, { call }) =>
+      call === 1 ? Promise.resolve(branchPayload(["main", "cached-old"])) : oldResponse.promise,
+  });
+  const freshResponse = trackedRequest<BranchPayload>();
+  const freshFixture = createBranchSwitcherFixture({
+    getBranchSuggestions: () => freshResponse.promise,
+  });
+  const view = renderSwitcher({
+    ...baseInput,
+    connection: oldFixture.connection,
+    workspaceDirectory: cwd,
+  });
+  flushSync(() => view.current.setIsOpen(true));
+  await vi.waitFor(() => expect(optionIds(view.current)).toEqual(["main", "cached-old"]));
+
+  void invalidateCheckoutGitQueriesForServer(queryClient, baseInput.normalizedServerId);
+  await vi.waitFor(() => expect(oldFixture.suggestionCalls).toEqual([cwd, cwd]));
+
+  view.render({
+    ...baseInput,
+    connection: freshFixture.connection,
+    workspaceDirectory: cwd,
+  });
+  await vi.waitFor(() => expect(freshFixture.suggestionCalls).toEqual([cwd]));
+  expect(view.current.branchOptions).toEqual([]);
+
+  oldResponse.resolve(branchPayload(["main", "stale-old-success"]));
+  await oldResponse.settled;
+  await settleRequestContinuations();
+  expect(view.current.branchOptions).toEqual([]);
+
+  freshResponse.reject(new Error("fresh connection failed"));
+  await freshResponse.settled;
+  await vi.waitFor(() =>
+    expect(
+      queryState(checkoutBranchSuggestionsQueryKey(baseInput.normalizedServerId, cwd)).error,
+    ).not.toBeNull(),
+  );
+  await settleRequestContinuations();
+  view.render({
+    ...baseInput,
+    connection: freshFixture.connection,
+    workspaceDirectory: cwd,
+  });
+  expect(view.current.branchOptions).toEqual([]);
+  expect(freshFixture.suggestionCalls).toEqual([cwd]);
+});
+
+it("ignores a late old-connection failure while a same-epoch replacement is pending", async () => {
+  const cwd = "/repo-a";
+  const oldResponse = trackedRequest<BranchPayload>();
+  const oldFixture = createBranchSwitcherFixture({
+    getBranchSuggestions: () => oldResponse.promise,
+  });
+  const freshResponse = trackedRequest<BranchPayload>();
+  const freshFixture = createBranchSwitcherFixture({
+    getBranchSuggestions: () => freshResponse.promise,
+  });
+  const view = renderSwitcher({
+    ...baseInput,
+    connection: oldFixture.connection,
+    workspaceDirectory: cwd,
+  });
+  flushSync(() => view.current.setIsOpen(true));
+  await vi.waitFor(() => expect(oldFixture.suggestionCalls).toEqual([cwd]));
+
+  view.render({
+    ...baseInput,
+    connection: freshFixture.connection,
+    workspaceDirectory: cwd,
+  });
+  await vi.waitFor(() => expect(freshFixture.suggestionCalls).toEqual([cwd]));
+
+  oldResponse.reject(new Error("old connection closed"));
+  await oldResponse.settled;
+  await settleRequestContinuations();
+  expect(view.current.branchOptions).toEqual([]);
+  expect(
+    queryState(checkoutBranchSuggestionsQueryKey(baseInput.normalizedServerId, cwd)).error,
+  ).toBeNull();
+  expect(freshFixture.suggestionCalls).toEqual([cwd]);
+
+  freshResponse.resolve(branchPayload(["main", "fresh-same-epoch"]));
+  await vi.waitFor(() => expect(optionIds(view.current)).toEqual(["main", "fresh-same-epoch"]));
+});
+
+it("does not show old cached branches when a reconnected connection fails its first request", async () => {
+  const cwd = "/repo-a";
+  const oldFixture = createBranchSwitcherFixture({
+    branches: () => ["main", "cached-old"],
+  });
+  const freshResponse = trackedRequest<BranchPayload>();
+  const recoveredResponse = trackedRequest<BranchPayload>();
+  const freshFixture = createBranchSwitcherFixture({
+    getBranchSuggestions: (_request, { call }) =>
+      call === 1 ? freshResponse.promise : recoveredResponse.promise,
+  });
+  const view = renderSwitcher({
+    ...baseInput,
+    connection: oldFixture.connection,
+    workspaceDirectory: cwd,
+  });
+  flushSync(() => view.current.setIsOpen(true));
+  await vi.waitFor(() => expect(optionIds(view.current)).toEqual(["main", "cached-old"]));
+
+  view.render({
+    ...baseInput,
+    connection: freshFixture.connection,
+    connectionEpoch: 2,
+    workspaceDirectory: cwd,
+  });
+  await vi.waitFor(() => expect(freshFixture.suggestionCalls).toEqual([cwd]));
+  expect(view.current.branchOptions).toEqual([]);
+
+  freshResponse.reject(new Error("fresh connection unavailable"));
+  await freshResponse.settled;
+  await vi.waitFor(() =>
+    expect(
+      queryState(checkoutBranchSuggestionsQueryKey(baseInput.normalizedServerId, cwd)).status,
+    ).toBe("error"),
+  );
+  await settleRequestContinuations();
+  view.render({
+    ...baseInput,
+    connection: freshFixture.connection,
+    connectionEpoch: 2,
+    workspaceDirectory: cwd,
+  });
+  expect(view.current.branchOptions).toEqual([]);
+  expect(freshFixture.suggestionCalls).toEqual([cwd]);
+
+  view.render({
+    ...baseInput,
+    connection: freshFixture.connection,
+    connectionEpoch: 3,
+    workspaceDirectory: cwd,
+  });
+  await vi.waitFor(() => expect(freshFixture.suggestionCalls).toEqual([cwd, cwd]));
+  expect(view.current.branchOptions).toEqual([]);
+  recoveredResponse.resolve(branchPayload(["main", "recovered"]));
+  await vi.waitFor(() => expect(optionIds(view.current)).toEqual(["main", "recovered"]));
+});
+
 it("does not loop retries after the current connection request fails", async () => {
   let calls = 0;
   const fixture = createBranchSwitcherFixture({
@@ -797,6 +944,52 @@ it("dedupes shared suggestions and refreshes once for multiple observers", async
   pair.render({ first: freshInput, second: freshInput });
   await vi.waitFor(() => expect(optionIds(pair.first())).toEqual(["main", "refreshed"]));
   await vi.waitFor(() => expect(optionIds(pair.second())).toEqual(["main", "refreshed"]));
+  expect(freshFixture.suggestionCalls).toEqual([cwd]);
+});
+
+it("keeps an open observer refreshing when another observer is disabled during the same connection refresh", async () => {
+  const cwd = "/repo-a";
+  const oldResponse = trackedRequest<BranchPayload>();
+  const oldFixture = createBranchSwitcherFixture({
+    getBranchSuggestions: () => oldResponse.promise,
+  });
+  const freshResponse = trackedRequest<BranchPayload>();
+  const freshFixture = createBranchSwitcherFixture({
+    getBranchSuggestions: () => freshResponse.promise,
+  });
+  const oldInput = {
+    ...baseInput,
+    connection: oldFixture.connection,
+    workspaceDirectory: cwd,
+  };
+  const pair = renderSwitcherPair(oldInput, oldInput);
+  flushSync(() => {
+    pair.first().setIsOpen(true);
+    pair.second().setIsOpen(true);
+  });
+  await vi.waitFor(() => expect(oldFixture.suggestionCalls).toEqual([cwd]));
+
+  const freshInput = {
+    ...baseInput,
+    connection: freshFixture.connection,
+    connectionEpoch: 2,
+    workspaceDirectory: cwd,
+  };
+  pair.render({
+    first: freshInput,
+    second: { ...freshInput, isGitCheckout: false },
+  });
+  await vi.waitFor(() => expect(freshFixture.suggestionCalls).toEqual([cwd]));
+  expect(pair.first().branchOptions).toEqual([]);
+
+  oldResponse.resolve(branchPayload(["main", "stale-old"]));
+  await oldResponse.settled;
+  await settleRequestContinuations();
+  expect(pair.first().branchOptions).toEqual([]);
+  expect(freshFixture.suggestionCalls).toEqual([cwd]);
+
+  freshResponse.resolve(branchPayload(["main", "fresh-shared"]));
+  await vi.waitFor(() => expect(optionIds(pair.first())).toEqual(["main", "fresh-shared"]));
   expect(freshFixture.suggestionCalls).toEqual([cwd]);
 });
 
