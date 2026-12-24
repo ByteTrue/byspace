@@ -464,8 +464,10 @@ func (s *Server) archiveAgentLifecycle(ctx context.Context, agentID, requestID s
 	s.mu.Lock()
 	mp := s.agents[agentID]
 	s.mu.Unlock()
-	if mp != nil && mp.session != nil {
-		s.syncPiPersistence(mp)
+	if rec.ArchivedAt == nil {
+		if err := s.syncPiPersistenceChecked(mp); err != nil {
+			return nil, wrapAgentArchivePersistenceError(err)
+		}
 	}
 	native := s.newNativeArchiveBatch()
 	if err := native.archiveTree(ctx, agentID); err != nil {
@@ -474,14 +476,21 @@ func (s *Server) archiveAgentLifecycle(ctx context.Context, agentID, requestID s
 	// Persist the archive before unregistering or closing anything: a failed key write
 	// must leave the runtime, its durable record and every subscriber untouched.
 	archived, persisted, err := s.store.UpdateAgent(agentID, func(rec *store.AgentRecord) bool {
+		// Workspace Undo joins sessions on the original archive timestamp.
+		if rec.ArchivedAt != nil {
+			return false
+		}
 		*rec = store.BuildArchivedAgentRecord(*rec, now)
 		return true
 	})
 	if err != nil {
 		return nil, errors.Join(wrapAgentArchivePersistenceError(fmt.Errorf("save archived agent: %w", err)), native.restoreAll(ctx))
 	}
-	if !persisted || archived == nil {
+	if archived == nil || archived.ArchivedAt == nil {
 		return nil, errors.Join(errArchiveNotFound, native.restoreAll(ctx))
+	}
+	if !persisted {
+		now = *archived.ArchivedAt
 	}
 	s.mu.Lock()
 	delete(s.agents, agentID)

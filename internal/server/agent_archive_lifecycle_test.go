@@ -175,6 +175,32 @@ func nativeCalls(t *testing.T, session *recordingNativeSession, want []bool) {
 	}
 }
 
+type unreadableArchiveSession struct{ *recordingNativeSession }
+
+func (*unreadableArchiveSession) GetState(context.Context) (*sdk.SessionState, error) {
+	return nil, context.DeadlineExceeded
+}
+
+func TestArchiveRequiresCurrentSessionBeforeNativeMutation(t *testing.T) {
+	srv := newAgentCreateTestServerAt(t, t.TempDir())
+	rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "rotated", Cwd: t.TempDir(), Provider: "pi"})
+	peer := &unreadableArchiveSession{newRecordingNativeSession()}
+	if _, err := srv.registerAgentSession(rec, peer); err != nil {
+		t.Fatal(err)
+	}
+	observer := attachRecordingSink(srv)
+	if err := srv.archiveAgentByID(t.Context(), rec.ID, "archive"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("GetState failure must stop archive, got %v", err)
+	}
+	if saved, err := srv.store.GetAgent(rec.ID); err != nil || saved == nil || saved.ArchivedAt != nil {
+		t.Errorf("archived despite missing current session: %+v %v", saved, err)
+	}
+	if peer.closes() != 0 || len(decodeRecordedMessages(t, observer)) != 0 {
+		t.Error("closed or announced a session whose state was unavailable")
+	}
+	nativeCalls(t, peer.recordingNativeSession, nil)
+}
+
 func TestArchiveCompensatesNativeWhenLocalWriteFails(t *testing.T) {
 	home := t.TempDir()
 	srv := newAgentCreateTestServerAt(t, home)
@@ -605,8 +631,8 @@ func requireProjectRemoveRejected(t *testing.T, response map[string]any, observe
 	if !ok || len(removed) != 0 {
 		t.Fatalf("rejected project removal returned removedWorkspaceIds = %v", response["removedWorkspaceIds"])
 	}
-	if response["error"] == nil {
-		t.Fatalf("rejected project removal returned no error: %v", response)
+	if response["error"] != "Could not remove project" {
+		t.Fatalf("rejected project removal must return only a safe explanation: %v", response)
 	}
 	if frames := projectRemovalBroadcastFrames(t, observer, projectID); len(frames) != 0 {
 		t.Fatalf("rejected project removal broadcast %d removal frames: %v", len(frames), frames)
@@ -1286,6 +1312,15 @@ func TestArchiveRetryDoesNotResurrectPreviouslyArchivedParent(t *testing.T) {
 			Provider: "native", SessionID: "thread-parent", NativeHandle: "thread-parent",
 		},
 	})
+	// A historical archive can have active descendants. Replaying it must not
+	// touch the original native session or change its workspace Undo identity.
+	if err := srv.archiveAgentByID(t.Context(), parent.ID, "original"); err != nil {
+		t.Fatal(err)
+	}
+	original, err := srv.store.GetAgent(parent.ID)
+	if err != nil || original == nil || original.ArchivedAt == nil {
+		t.Fatalf("missing original archive: %+v %v", original, err)
+	}
 	child := seedArchiveAgent(t, srv, store.AgentRecord{
 		ID: "child", Cwd: t.TempDir(), WorkspaceID: "ws1", Provider: "mock",
 		Labels: map[string]string{ParentAgentIDLabel: parent.ID},
@@ -1306,11 +1341,9 @@ func TestArchiveRetryDoesNotResurrectPreviouslyArchivedParent(t *testing.T) {
 	if err != nil || storedChild == nil || storedChild.ArchivedAt != nil {
 		t.Fatalf("child was archived despite write failure: %+v %v", storedChild, err)
 	}
-	restoreChild()
-
 	restoreParent := relocateAgentRecordForFailedWrite(t, home, parent.ID, parent.Cwd)
 	if err := srv.archiveAgentByID(context.Background(), parent.ID, "second"); err == nil {
-		t.Fatal("retry archive did not report parent write failure")
+		t.Fatal("retry archive did not report the still-blocked child write")
 	}
 	nativeCalls(t, childSession, []bool{true, false, true, false})
 	assertStrings(t,
@@ -1326,10 +1359,14 @@ func TestArchiveRetryDoesNotResurrectPreviouslyArchivedParent(t *testing.T) {
 	if err != nil || storedChild == nil || storedChild.ArchivedAt != nil {
 		t.Fatalf("child was archived despite second write failure: %+v %v", storedChild, err)
 	}
-	restoreParent()
+	restoreChild()
 
 	if err := srv.archiveAgentByID(context.Background(), parent.ID, "third"); err != nil {
 		t.Fatalf("archive retry after repair failed: %v", err)
+	}
+	restoreParent()
+	if saved, err := srv.store.GetAgent(parent.ID); err != nil || saved == nil || saved.ArchivedAt == nil || *saved.ArchivedAt != *original.ArchivedAt {
+		t.Fatalf("historical archive stamp changed: %+v %v", saved, err)
 	}
 	nativeCalls(t, childSession, []bool{true, false, true, false, true})
 	assertStrings(t,

@@ -13,6 +13,24 @@ import (
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
+func TestRepeatedAgentArchivePreservesWorkspaceUndoStamp(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	stamp := "2026-01-02T03:04:05Z"
+	rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "undo-agent", Cwd: t.TempDir(), WorkspaceID: "ws", ArchivedAt: &stamp})
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	ws := dialOpenSession(t, ctx, directHelloGateURL(t, srv), "repeat-archive")
+	sendSessionFrame(t, ctx, ws, map[string]any{"type": "archive_agent_request", "agentId": rec.ID, "requestId": "repeat"})
+	kind, response := readSessionResponseForTestRequest(t, ctx, ws, "repeat")
+	if kind != "agent_archived" || response["agentId"] != rec.ID || response["archivedAt"] != stamp {
+		t.Errorf("repeat changed archive identity: %s %+v", kind, response)
+	}
+	saved, err := srv.store.GetAgent(rec.ID)
+	if err != nil || saved == nil || saved.ArchivedAt == nil || *saved.ArchivedAt != stamp {
+		t.Fatalf("workspace undo can no longer find its archived agent: %+v %v", saved, err)
+	}
+}
+
 func TestAgentRemovalReportsCorrelatedRPCFailure(t *testing.T) {
 	home := t.TempDir()
 	srv := newIsolatedTestServer(t, home)

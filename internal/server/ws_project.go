@@ -356,12 +356,13 @@ func (s *Server) handleProjectRemove(ctx context.Context, sink frameSink, raw js
 }
 
 func (s *Server) rejectProjectRemove(ctx context.Context, sink frameSink, requestID, projectID string, err error) {
+	log.Printf("project remove: could not remove project %s: %v", projectID, err)
 	_ = s.sendSessionMsg(ctx, sink, "project.remove.response", map[string]any{
 		"requestId":           requestID,
 		"projectId":           projectID,
 		"accepted":            false,
 		"removedWorkspaceIds": []string{},
-		"error":               err.Error(),
+		"error":               "Could not remove project",
 	})
 }
 
