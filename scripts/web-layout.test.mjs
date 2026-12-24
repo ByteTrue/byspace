@@ -572,6 +572,113 @@ test("wire schemas may split under protocol/ while client persistence schemas ke
   );
 });
 
+test("schema ownership only counts runtime schema exports across declaration, clause, alias, default, and re-export forms", () => {
+  const analysis = syntheticSources({
+    "protocol/wire.ts": "export const WireSchema = z.object({});",
+    "protocol/function.ts": "export function ProtocolFunctionSchema() { return z.object({}); }",
+    "features/const.ts": "export const ConstSchema = z.object({});",
+    "features/let.ts": "export let LetSchema = z.object({});",
+    "features/function.ts": "export function FunctionSchema() { return z.object({}); }",
+    "features/class.ts": "export class ClassSchema { static schema = z.object({}); }",
+    "features/clause.ts": "const ClauseSchema = z.object({});\nexport { ClauseSchema };",
+    "features/alias.ts": "const AliasBase = z.object({});\nexport { AliasBase as AliasSchema };",
+    "features/local-alias.ts":
+      "const LocalAliasSchema = z.object({});\nexport { LocalAliasSchema as localAlias };",
+    "features/default.ts": "const DefaultSchema = z.object({});\nexport default DefaultSchema;",
+    "features/default-function.ts":
+      "export default function DefaultFunctionSchema() { return z.object({}); }",
+    "features/default-anonymous.ts": "export default z.object({});",
+    "features/default-value.ts": "const value = 1;\nexport default value;",
+    "features/default-component.tsx": "export default function App() { return null; }",
+    "features/reexport.ts": 'export { WireSchema } from "@/protocol/wire";',
+    "features/reexport-alias.ts":
+      'export { WireSchema as ReexportedSchema } from "@/protocol/wire";',
+    "features/forwarded.ts":
+      'import { WireSchema } from "@/protocol/wire";\nexport { WireSchema };',
+    "features/forwarded-alias.ts":
+      'import { WireSchema as ImportedSchema } from "@/protocol/wire";\nexport { ImportedSchema as ForwardedSchema };',
+    "features/forwarded-default.ts":
+      'import { WireSchema } from "@/protocol/wire";\nexport default WireSchema;',
+    "features/type-alias.ts": "export type TypeSchema = z.infer<typeof WireSchema>;",
+    "features/interface.ts": "export interface InterfaceSchema { value: string }",
+    "features/type-clause.ts":
+      "type ClauseTypeSchema = z.infer<typeof WireSchema>;\nexport { ClauseTypeSchema };",
+    "features/type-import.ts":
+      'import type { WireSchema } from "@/protocol/wire";\nexport { WireSchema };',
+    "features/type-reexport.ts": 'export type { WireSchema } from "@/protocol/wire";',
+    "features/type-element.ts": 'export { type WireSchema } from "@/protocol/wire";',
+    "features/declared.ts": "export declare const DeclaredSchema: z.ZodType;",
+  });
+
+  assert.deepEqual(
+    [...analysis.schemaExports.entries()],
+    [
+      ["web/src/features/alias.ts", ["AliasSchema"]],
+      ["web/src/features/class.ts", ["ClassSchema"]],
+      ["web/src/features/clause.ts", ["ClauseSchema"]],
+      ["web/src/features/const.ts", ["ConstSchema"]],
+      ["web/src/features/default-anonymous.ts", ["default"]],
+      ["web/src/features/default-function.ts", ["DefaultFunctionSchema"]],
+      ["web/src/features/default.ts", ["DefaultSchema"]],
+      ["web/src/features/function.ts", ["FunctionSchema"]],
+      ["web/src/features/let.ts", ["LetSchema"]],
+      ["web/src/features/local-alias.ts", ["LocalAliasSchema"]],
+      ["web/src/features/reexport-alias.ts", ["ReexportedSchema"]],
+      ["web/src/features/reexport.ts", ["WireSchema"]],
+      ["web/src/protocol/function.ts", ["ProtocolFunctionSchema"]],
+      ["web/src/protocol/wire.ts", ["WireSchema"]],
+    ],
+  );
+
+  assert.deepEqual(schemaOwnershipViolations(analysis, {}), [
+    "web/src/features/alias.ts: AliasSchema",
+    "web/src/features/class.ts: ClassSchema",
+    "web/src/features/clause.ts: ClauseSchema",
+    "web/src/features/const.ts: ConstSchema",
+    "web/src/features/default-anonymous.ts: default",
+    "web/src/features/default-function.ts: DefaultFunctionSchema",
+    "web/src/features/default.ts: DefaultSchema",
+    "web/src/features/function.ts: FunctionSchema",
+    "web/src/features/let.ts: LetSchema",
+    "web/src/features/local-alias.ts: LocalAliasSchema",
+    "web/src/features/reexport-alias.ts: ReexportedSchema",
+    "web/src/features/reexport.ts: WireSchema",
+  ]);
+});
+
+test("schema baselines recognize runtime export forms and mark type or forwarded remnants stale", () => {
+  const analysis = syntheticSources({
+    "protocol/wire.ts": "export const WireSchema = z.object({});",
+    "schedules/function.ts": "export function FunctionSchema() {}",
+    "schedules/class.ts": "export class ClassSchema {}",
+    "schedules/clause.ts": "const ClauseSchema = z.object({});\nexport { ClauseSchema };",
+    "schedules/alias.ts": "const BaseSchema = z.object({});\nexport { BaseSchema as AliasSchema };",
+    "schedules/default.ts": "const DefaultSchema = z.object({});\nexport default DefaultSchema;",
+    "schedules/reexport.ts": 'export { WireSchema } from "@/protocol/wire";',
+    "schedules/became-type.ts":
+      "type TypeSchema = z.infer<typeof WireSchema>;\nexport { TypeSchema };",
+    "schedules/became-forwarded.ts":
+      'import { WireSchema } from "@/protocol/wire";\nexport { WireSchema };',
+  });
+
+  const legacy = {
+    "web/src/schedules/function.ts": ["FunctionSchema"],
+    "web/src/schedules/class.ts": ["ClassSchema"],
+    "web/src/schedules/clause.ts": ["ClauseSchema"],
+    "web/src/schedules/alias.ts": ["AliasSchema"],
+    "web/src/schedules/default.ts": ["DefaultSchema"],
+    "web/src/schedules/reexport.ts": ["WireSchema"],
+    "web/src/schedules/became-type.ts": ["TypeSchema"],
+    "web/src/schedules/became-forwarded.ts": ["WireSchema"],
+  };
+
+  assert.deepEqual(schemaOwnershipViolations(analysis, legacy), []);
+  assert.deepEqual(staleSchemaBaselineEntries(analysis, legacy), [
+    "web/src/schedules/became-forwarded.ts: WireSchema",
+    "web/src/schedules/became-type.ts: TypeSchema",
+  ]);
+});
+
 test("count and membership baselines reject regressions and stale entries", () => {
   assert.deepEqual(baselineCountViolations({ a: 2, b: 1 }, { a: 1, b: 2, c: 1 }), {
     regressions: ["a: 2 exceeds baseline 1"],
