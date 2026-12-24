@@ -10,7 +10,7 @@
  *   inbound  —— 客户端发来的 request schema 有哪些字段，Go handler 的 struct 有没有接住并真正使用。
  *   outbound —— 守护进程发出的 payload schema 有哪些字段，Go 有没有真的填。
  *
- * 入站 struct 里解析了但从未被引用的字段和缺失字段一样阻断：值被 `json.Unmarshal` 接住后
+ * 入站 struct 里解析了但从未被读取消费的字段和缺失字段一样阻断：值被 `json.Unmarshal` 接住后
  * 就地丢弃，功能仍然静默退化。
  *
  * 用法：node scripts/go-parity-audit.mjs [--json] [--root <dir>]
@@ -26,6 +26,12 @@ import {
   parseProtocolSchemaListFromSource,
   unionMemberNamesFromSource,
 } from "./protocol-source.mjs";
+import {
+  createGoProjectFromSource,
+  createInboundAnalyzer,
+  goHandledMessageTypesFromSource,
+  loadGoProject,
+} from "./go-inbound-analysis.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -58,31 +64,9 @@ function readGoSource(root = ROOT) {
   return parts.join("\n");
 }
 
-function readGoTypeSource(root = ROOT) {
-  const parts = [];
-  const walk = (dir) => {
-    if (!fs.existsSync(dir)) return;
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (entry.name === "node_modules" || entry.name === "testdata") continue;
-        walk(full);
-      } else if (entry.name.endsWith(".go") && !entry.name.endsWith("_test.go")) {
-        parts.push(fs.readFileSync(full, "utf8"));
-      }
-    }
-  };
-  walk(path.join(root, "internal"));
-  return parts.join("\n");
-}
-
 /** Go switch 里 `case "a", "b":` 收集的入站消息名。 */
 export function goHandledMessageTypes(goSource) {
-  const handled = new Set();
-  for (const m of goSource.matchAll(/case\s+((?:"[^"]+"\s*,?\s*)+):/g)) {
-    for (const s of m[1].matchAll(/"([^"]+)"/g)) handled.add(s[1]);
-  }
-  return handled;
+  return goHandledMessageTypesFromSource(goSource);
 }
 
 /** Go 里出现过的 json tag、字面 map key，以及 `fields["name"]` 这种下标读取的 key。 */
@@ -94,142 +78,30 @@ function goKnownKeys(goSource) {
   return keys;
 }
 
-/** 从 Go 源码里收集所有 struct 类型定义的 json tag。 */
-function goStructTypeTags(goSource) {
-  const types = new Map();
-  const headRe = /type\s+(\w+)\s+struct\s*\{/g;
-  let match;
-  while ((match = headRe.exec(goSource))) {
-    let depth = 0;
-    let pos = goSource.indexOf("{", match.index);
-    const start = pos;
-    for (; pos < goSource.length; pos++) {
-      if (goSource[pos] === "{") depth++;
-      else if (goSource[pos] === "}") {
-        depth--;
-        if (depth === 0) break;
-      }
-    }
-    const body = goSource.slice(start, pos + 1);
-    const tags = new Set();
-    for (const tag of body.matchAll(/json:"([^",]+)(?:,[^"]*)?"/g)) tags.add(tag[1]);
-    types.set(match[1], tags);
-  }
-  return types;
-}
-
-function structTagsForScope(scope, typeTags) {
-  const keys = new Set();
-  for (const match of scope.matchAll(/\b([A-Z]\w+)\b/g)) {
-    const tags = typeTags.get(match[1]);
-    if (tags) for (const tag of tags) keys.add(tag);
-  }
-  return keys;
-}
-
 const IGNORED_FIELDS = new Set(["type", "requestId", "status"]);
 
 /**
- * 找出 `case "<msg>":` 到下一个 `case ` 之间的源码切片。
- *
- * 这一步是必需的：早先的实现只检查「字段名在整份 Go 源码里出现过」。`parentPath` 恰好
- * 出现在 `internal/workspace/files.go` 的一个函数签名里，于是
- * `project.create_directory.request` 被判为已覆盖——而真正处理它的 handler 读的是
- * `parentDirectory`。真实后果是「新建项目目录」永远建在 daemon 的 cwd 下。
+ * 找出消息真实 handler 分支（含共享前缀和跨函数委托）的源码。
  */
 export function handlerScopeFor(goSource, messageType) {
-  const needle = `"${messageType}"`;
-  const blocks = [];
-  const seenFunctions = new Set();
-  const addFunctionBody = (fnName, receiver) => {
-    if (seenFunctions.has(fnName)) return;
-    const header = receiver === "server" ? `func (s *Server) ${fnName}(` : `func ${fnName}(`;
-    const fnStart = goSource.indexOf(header);
-    if (fnStart === -1) return;
-    const fnEnd = goSource.indexOf("\nfunc ", fnStart + 1);
-    seenFunctions.add(fnName);
-    blocks.push(goSource.slice(fnStart, fnEnd === -1 ? goSource.length : fnEnd));
-  };
-  const followCalls = (source) => {
-    // Method handlers on *Server.
-    for (const call of source.matchAll(/\bs\.(handle[A-Z]\w*)\(/g)) {
-      addFunctionBody(call[1], "server");
-    }
-    // Package-level parse helpers that take the raw request (e.g. parseScheduleUpdate).
-    for (const call of source.matchAll(/(?<![\w.])([a-z]\w*)\(/g)) {
-      const fnName = call[1];
-      if (seenFunctions.has(fnName)) continue;
-      const fnStart = goSource.indexOf(`func ${fnName}(`);
-      if (fnStart === -1) continue;
-      const fnEnd = goSource.indexOf("\nfunc ", fnStart + 1);
-      const body = goSource.slice(fnStart, fnEnd === -1 ? goSource.length : fnEnd);
-      const signature = body.slice(0, Math.max(0, body.indexOf("{")));
-      if (
-        !signature.includes("json.RawMessage") &&
-        !body.includes("json.Unmarshal") &&
-        !body.includes('fields["')
-      ) {
-        continue;
-      }
-      seenFunctions.add(fnName);
-      blocks.push(body);
-    }
-  };
-  let idx = goSource.indexOf(needle);
-  while (idx !== -1) {
-    const lineStart = goSource.lastIndexOf("\n", idx) + 1;
-    const lineEnd = goSource.indexOf("\n", idx);
-    const line = goSource.slice(lineStart, lineEnd === -1 ? goSource.length : lineEnd);
-    const isCaseHead = /^\s*case\s/.test(line);
-    const isCaseContinuation = /^\s*"[^"]+"(:|,\s*$)/.test(line);
-    if (isCaseHead || isCaseContinuation) {
-      const fnStart = goSource.lastIndexOf("\nfunc ", idx);
-      const groupStart = isCaseHead
-        ? lineStart
-        : Math.max(fnStart, goSource.lastIndexOf("\n\tcase ", idx)) + 1 || lineStart;
-      const nextFuncMatch = /\n+func /.exec(goSource.slice(idx));
-      const nextFunc = nextFuncMatch === null ? -1 : idx + nextFuncMatch.index;
-      const nextCase = goSource.indexOf("\n\tcase ", lineEnd);
-      const limit = nextFunc === -1 ? goSource.length : nextFunc;
-      const scopeEnd = nextCase === -1 || nextCase > limit ? limit : nextCase;
-      blocks.push(goSource.slice(groupStart, scopeEnd));
-    }
-    idx = goSource.indexOf(needle, idx + needle.length);
-  }
-
-  // Follow calls transitively: a handler can delegate to another handler/helper.
-  for (let i = 0; i < blocks.length; i++) {
-    followCalls(blocks[i]);
-  }
-  return blocks.join("\n");
+  const project = createGoProjectFromSource(goSource);
+  const analyzer = createInboundAnalyzer(project);
+  return analyzer.handlerScopeText(messageType);
 }
+
 export function auditInbound(schemas, goSource, inboundMembers, options = {}) {
-  const handled = goHandledMessageTypes(goSource);
-  const typeTags = options.typeTags ?? goStructTypeTags(goSource);
+  const project = options.project ?? createGoProjectFromSource(goSource);
+  const analyzer = options.analyzer ?? createInboundAnalyzer(project);
+  const handled = options.handled ?? analyzer.handledLabels;
   const rows = [];
   for (const s of schemas) {
     if (s.kind !== "type") continue;
     if (!inboundMembers.has(s.schemaName)) continue;
     if (!handled.has(s.key)) continue; // 未路由的消息单独由路由覆盖率负责
 
-    const scope = handlerScopeFor(goSource, s.key);
-    const scopeKeys = goKnownKeys(scope);
-    for (const key of structTagsForScope(scope, typeTags)) scopeKeys.add(key);
-    const missing = s.fields.filter((f) => !IGNORED_FIELDS.has(f) && !scopeKeys.has(f));
-    for (const enumField of s.enumFields ?? []) {
-      const structMatch = scope.match(
-        new RegExp(`(\\w+)\\s+string\\s+\`json:"${enumField.field}(?:,[^"]*)?"\``),
-      );
-      if (!structMatch) continue;
-      const goField = structMatch[1];
-      const hasSwitch = new RegExp(`switch\\b[^\\n]*\\.${goField}\\b`).test(scope);
-      if (!hasSwitch) continue;
-      for (const val of enumField.values) {
-        if (!scope.includes(`"${val}"`)) {
-          missing.push(`${enumField.field}=${val}`);
-        }
-      }
-    }
+    const { parsedFields, enumMissing } = analyzer.auditInboundSchema(s);
+    const missing = s.fields.filter((f) => !IGNORED_FIELDS.has(f) && !parsedFields.has(f));
+    missing.push(...enumMissing);
     if (missing.length) rows.push({ key: s.key, schemaName: s.schemaName, missing });
   }
   return rows.sort((a, b) => b.missing.length - a.missing.length);
@@ -246,13 +118,6 @@ export function auditRouting(schemas, goSource, inboundMembers) {
   return missing.sort();
 }
 
-/**
- * 第二层：字段接住了但没被用。
- *
- * 第一层只要求字段名在 Go 里出现过——一个 `Foo string `json:"foo"`` 就能骗过它，
- * 然后这个值被解析进 struct 就地丢弃。这里按 json tag 反查 Go 标识符，要求它在
- * 声明之外还被引用过（赋值 / 传给下游 / 出现在响应里）。
- */
 /** 所有入站 request schema 的字段并集。 */
 export function inboundFieldUniverse(inboundMembers, schemas) {
   const fields = new Set();
@@ -263,32 +128,18 @@ export function inboundFieldUniverse(inboundMembers, schemas) {
   return fields;
 }
 
-export function auditParsedButIgnored(goSource, fieldUniverse) {
-  const byTag = new Map();
-  for (const m of goSource.matchAll(/(\w+)\s+[\w[\]*. }]+?\s*`json:"([^",]+)(?:,[^"]*)?"`/g)) {
-    const [, ident, tag] = m;
-    if (!byTag.has(tag)) byTag.set(tag, new Set());
-    byTag.get(tag).add(ident);
-  }
-  const rows = [];
-  // A selector in a comment, quoted string or direct blank assignment is not a read.
-  // This is a lexical lower bound, not a claim about downstream business behavior.
-  const code = goSource
-    .replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|`[^`]*`|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, " ")
-    .replace(/^[ \t]*_[ \t]*=[ \t]*\w+(?:\.\w+)+[ \t]*;?[ \t]*$/gm, "");
-  const reads = new Set(Array.from(code.matchAll(/\.(\w+)\b/g), (match) => match[1]));
-  for (const [tag, idents] of byTag) {
-    // 只查入站请求字段；pi.Model / CatalogModel 这类纯数据载体是直接序列化回去的，
-    // 永远不会有 `.Field` 取值，查了也是噪音。
-    if (fieldUniverse && !fieldUniverse.has(tag)) continue;
-    for (const ident of idents) {
-      if (!reads.has(ident)) {
-        rows.push({ field: tag, ident });
-        break;
-      }
-    }
-  }
-  return rows.sort((a, b) => a.field.localeCompare(b.field));
+/**
+ * 第二层：字段接住了但没被用。
+ *
+ * 第一层只确认请求 struct 声明了字段并能被解码到目标，不检查之后有没有读取；
+ * 值被解析进 struct 就地丢弃仍会漏过。这里按 json tag 反查 Go 标识符，只认真正读到
+ * 解析值的位置：传给下游 / 出现在响应里 / 先读后写；`_ = req.Field` 和读之前的覆盖
+ * 都不算，局部同名变量按作用域遮蔽，别名按声明追踪。
+ */
+export function auditParsedButIgnored(goSource, fieldUniverse, options = {}) {
+  const project = options.project ?? createGoProjectFromSource(goSource);
+  const analyzer = options.analyzer ?? createInboundAnalyzer(project);
+  return analyzer.auditIgnored(fieldUniverse, options.messageKeys);
 }
 
 export function auditOutbound(schemas, goSource) {
@@ -342,15 +193,27 @@ export function runAudit(root = ROOT) {
     });
   }
   const goSource = readGoSource(root);
-  const typeTags = goStructTypeTags(readGoTypeSource(root));
+  const project = loadGoProject(root, { fs, path });
+  const analyzer = createInboundAnalyzer(project);
+  const handledInboundFields = new Map();
+  for (const schema of schemas) {
+    if (schema.kind !== "type" || !inboundMembers.has(schema.schemaName)) continue;
+    if (!analyzer.handledLabels.has(schema.key)) continue;
+    if (!handledInboundFields.has(schema.key)) handledInboundFields.set(schema.key, new Set());
+    for (const field of schema.fields) handledInboundFields.get(schema.key).add(field);
+  }
   return {
     schemas: schemas.length,
     inboundSchemas: inboundMembers.size,
     unparsedInbound,
-    inbound: auditInbound(schemas, goSource, inboundMembers, { typeTags }),
+    inbound: auditInbound(schemas, goSource, inboundMembers, { project, analyzer }),
     outbound: auditOutbound(outboundSchemas, goSource),
     unrouted: auditRouting(schemas, goSource, inboundMembers),
-    ignored: auditParsedButIgnored(goSource, inboundFieldUniverse(inboundMembers, schemas)),
+    ignored: auditParsedButIgnored(goSource, inboundFieldUniverse(inboundMembers, schemas), {
+      project,
+      analyzer,
+      messageKeys: handledInboundFields,
+    }),
   };
 }
 
