@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -24,17 +23,39 @@ func TestProcessIdentityRejectsLiveReplacement(t *testing.T) {
 	}
 }
 
+func cleanupOwnedProcessTreeForTest(pid int, identity string) {
+	if pid <= 0 || identity == "" {
+		return
+	}
+	if processTreeAlivePlatform(pid, true, identity) {
+		signalOwnedProcessTree(pid, true, identity)
+	}
+}
+
 func TestShutdownProcessTreeKillsDescendantAfterRootExits(t *testing.T) {
 	pidPath := filepath.Join(t.TempDir(), "child.pid")
-	cmd := exec.Command("/bin/sh", "-c", fmt.Sprintf("trap '' TERM; sleep 300 </dev/null >/dev/null 2>&1 & echo $! > %q; exit 0", pidPath))
+	stdinReader, stdinWriter, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/bin/sh", "-c", fmt.Sprintf("cat >/dev/null; trap '' TERM; sleep 300 </dev/null >/dev/null 2>&1 & echo $! > %q; exit 0", pidPath))
+	cmd.Stdin = stdinReader
 	cmd.SysProcAttr = OwnProcessGroup(cmd.SysProcAttr)
 	if err := cmd.Start(); err != nil {
+		_ = stdinReader.Close()
+		_ = stdinWriter.Close()
 		t.Skipf("cannot spawn shell: %v", err)
 	}
+	_ = stdinReader.Close()
 	identity := CaptureProcessIdentity(cmd.Process.Pid)
 	if identity == "" {
+		_ = stdinWriter.Close()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 		t.Fatal("could not capture root process identity")
 	}
+	t.Cleanup(func() { cleanupOwnedProcessTreeForTest(cmd.Process.Pid, identity) })
+	_ = stdinWriter.Close()
 	if err := cmd.Wait(); err != nil {
 		t.Fatal(err)
 	}
@@ -53,13 +74,16 @@ func TestShutdownProcessTreeKillsDescendantAfterRootExits(t *testing.T) {
 	if pid <= 0 {
 		t.Fatal("descendant PID was not written")
 	}
-	defer func() { _ = syscall.Kill(pid, syscall.SIGKILL) }()
+	descendantIdentity := CaptureProcessIdentity(pid)
+	if descendantIdentity == "" {
+		t.Fatal("could not capture descendant process identity")
+	}
 	done := make(chan struct{})
 	close(done)
 	ShutdownProcessTree(cmd.Process.Pid, done, identity)
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if err := syscall.Kill(pid, 0); err != nil {
+		if !ProcessStillMatches(pid, descendantIdentity) {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -84,8 +108,7 @@ func TestShutdownProcessTreeReapsLiveRootAndDescendant(t *testing.T) {
 	done := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(done) }()
 	t.Cleanup(func() {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		_ = cmd.Process.Kill()
+		cleanupOwnedProcessTreeForTest(cmd.Process.Pid, identity)
 		select {
 		case <-done:
 		case <-time.After(3 * time.Second):
@@ -106,7 +129,10 @@ func TestShutdownProcessTreeReapsLiveRootAndDescendant(t *testing.T) {
 	if childPID <= 0 {
 		t.Fatal("descendant PID was not written")
 	}
-	t.Cleanup(func() { _ = syscall.Kill(childPID, syscall.SIGKILL) })
+	childIdentity := CaptureProcessIdentity(childPID)
+	if childIdentity == "" {
+		t.Fatal("could not capture descendant process identity")
+	}
 
 	ops := processTreeOps{
 		phase:  500 * time.Millisecond,
@@ -123,8 +149,8 @@ func TestShutdownProcessTreeReapsLiveRootAndDescendant(t *testing.T) {
 	}
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		rootGone := syscall.Kill(cmd.Process.Pid, 0) != nil
-		childGone := syscall.Kill(childPID, 0) != nil
+		rootGone := !ProcessStillMatches(cmd.Process.Pid, identity)
+		childGone := !ProcessStillMatches(childPID, childIdentity)
 		if rootGone && childGone {
 			return
 		}
