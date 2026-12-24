@@ -2,7 +2,6 @@ package server
 
 import (
 	"errors"
-	"log/slog"
 	"strings"
 	"time"
 
@@ -40,41 +39,57 @@ func shouldDetachFromArchivedParent(parent, child store.AgentRecord) bool {
 	return crossWorkspace || hasOpenAgentTab(child.Labels)
 }
 
-// detachedLabelPatch drops the parent link and every open-tab marker.
-func detachedLabelPatch(labels map[string]string) map[string]string {
-	patch := map[string]string{ParentAgentIDLabel: ""}
-	for label := range labels {
-		if isOpenAgentTabLabel(label) {
-			patch[label] = ""
-		}
+// agentArchivePersistenceError distinguishes a durable local write failure from a provider
+// shutdown failure when workspace archive decides whether the workspace itself may be archived.
+type agentArchivePersistenceError struct {
+	err error
+}
+
+func (e *agentArchivePersistenceError) Error() string { return e.err.Error() }
+
+func (e *agentArchivePersistenceError) Unwrap() error { return e.err }
+
+func wrapAgentArchivePersistenceError(err error) error {
+	if err == nil {
+		return nil
 	}
-	return patch
+	var existing *agentArchivePersistenceError
+	if errors.As(err, &existing) {
+		return err
+	}
+	return &agentArchivePersistenceError{err: err}
+}
+
+func isAgentArchivePersistenceError(err error) bool {
+	var target *agentArchivePersistenceError
+	return errors.As(err, &target)
 }
 
 // cascadeArchiveChildren archives the delegated agents of an archived parent.
 //
 // Without this, archiving a conversation leaves every subagent it spawned running: they keep
 // consuming tokens and hold their provider processes for a conversation the user removed.
-func (s *Server) cascadeArchiveChildren(parentID string) {
-	if err := s.archiveChildren(parentID, time.Now().UTC().Format(time.RFC3339Nano), ""); err != nil {
-		slog.Warn("could not archive all child agents", "parentAgentId", parentID, "error", err)
-	}
+func (s *Server) cascadeArchiveChildren(parentID string) error {
+	return s.archiveChildren(parentID, time.Now().UTC().Format(time.RFC3339Nano), "")
 }
 
 func (s *Server) archiveChildren(parentID, now, archivingWorkspace string) error {
 	parent, err := s.store.GetAgent(parentID)
-	if err != nil || parent == nil {
-		return err
+	if err != nil {
+		return wrapAgentArchivePersistenceError(err)
+	}
+	if parent == nil {
+		return nil
 	}
 	records, err := s.store.ListAgents()
 	if err != nil {
-		return err
+		return wrapAgentArchivePersistenceError(err)
 	}
 	var shutdownErr error
 
 	for i := range records {
 		child := &records[i]
-		if child.ArchivedAt != nil || parentAgentIDFromLabels(child.Labels) != parentID {
+		if parentAgentIDFromLabels(child.Labels) != parentID {
 			continue
 		}
 		// The workspace loop owns every same-workspace session, including
@@ -82,35 +97,40 @@ func (s *Server) archiveChildren(parentID, now, archivingWorkspace string) error
 		if archivingWorkspace != "" && child.WorkspaceID == archivingWorkspace {
 			continue
 		}
+		if child.ArchivedAt != nil {
+			// A previous cascade can leave an archived child with active
+			// descendants; finish them on retry without re-archiving the child.
+			if archivingWorkspace == "" {
+				shutdownErr = errors.Join(shutdownErr, s.archiveChildren(child.ID, now, archivingWorkspace))
+			}
+			continue
+		}
 		if shouldDetachFromArchivedParent(*parent, *child) {
 			// Keep it: drop the parent link so it stops appearing under a deleted conversation.
-			patch := detachedLabelPatch(child.Labels)
 			updated, persisted, updateErr := s.store.UpdateAgent(child.ID, func(rec *store.AgentRecord) bool {
 				if rec.ArchivedAt != nil || parentAgentIDFromLabels(rec.Labels) != parentID {
 					return false
 				}
-				for label, value := range patch {
-					if value == "" {
-						delete(rec.Labels, label)
-					} else {
-						if rec.Labels == nil {
-							rec.Labels = make(map[string]string)
-						}
-						rec.Labels[label] = value
-					}
-				}
+				rec.Detach()
 				rec.UpdatedAt = now
 				return true
 			})
 			if updateErr != nil {
-				shutdownErr = errors.Join(shutdownErr, updateErr)
+				shutdownErr = errors.Join(shutdownErr, wrapAgentArchivePersistenceError(updateErr))
 				continue
 			}
 			if !persisted || updated == nil {
 				continue
 			}
-			*child = *updated
-			s.broadcastAgentUpdate(*updated)
+			broadcast := *updated
+			if mp := s.runtimeForRead(child.ID); mp != nil {
+				broadcast = mp.mutateRecord(func(rec *store.AgentRecord) {
+					rec.Detach()
+					rec.UpdatedAt = updated.UpdatedAt
+				})
+			}
+			*child = broadcast
+			s.broadcastAgentUpdate(broadcast)
 			continue
 		}
 
@@ -126,7 +146,7 @@ func (s *Server) archiveChildren(parentID, now, archivingWorkspace string) error
 		})
 		if updateErr != nil {
 			release()
-			shutdownErr = errors.Join(shutdownErr, updateErr)
+			shutdownErr = errors.Join(shutdownErr, wrapAgentArchivePersistenceError(updateErr))
 			continue
 		}
 		if !persisted || archivedChild == nil {

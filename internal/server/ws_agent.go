@@ -495,8 +495,15 @@ func (s *Server) handleArchiveAgent(ctx context.Context, sink frameSink, raw jso
 }
 
 func (s *Server) archiveAgentByID(ctx context.Context, agentID, requestID string) error {
+	_, err := s.archiveAgentLifecycle(ctx, agentID, requestID)
+	return err
+}
+
+// archiveAgentLifecycle owns the shared archive transition for a root agent: native archive,
+// durable local archive, runtime retirement, child cascade and the broadcast that confirms it.
+func (s *Server) archiveAgentLifecycle(ctx context.Context, agentID, requestID string) (*store.AgentRecord, error) {
 	if rec, _ := s.store.GetAgent(agentID); rec != nil && agentlabels.IsChiefMainSession(rec.Labels) {
-		return fmt.Errorf("Chief main session cannot be archived")
+		return nil, fmt.Errorf("Chief main session cannot be archived")
 	}
 
 	// An archive replaces the runtime: wait for a collection that is already closing it, and veto a
@@ -509,8 +516,9 @@ func (s *Server) archiveAgentByID(ctx context.Context, agentID, requestID string
 	if mp != nil && mp.session != nil {
 		s.syncPiPersistence(mp)
 	}
-	if err := s.archiveAgentTreeNative(ctx, agentID); err != nil {
-		return err
+	native := s.newNativeArchiveBatch()
+	if err := native.archiveTree(ctx, agentID); err != nil {
+		return nil, errors.Join(err, native.restoreAll(ctx))
 	}
 	// Persist the archive before unregistering or closing anything: a failed key write
 	// must leave the runtime, its durable record and every subscriber untouched.
@@ -519,10 +527,10 @@ func (s *Server) archiveAgentByID(ctx context.Context, agentID, requestID string
 		return true
 	})
 	if err != nil {
-		return fmt.Errorf("save archived agent: %w", err)
+		return nil, errors.Join(fmt.Errorf("save archived agent: %w", err), native.restoreAll(ctx))
 	}
 	if !persisted || archived == nil {
-		return fmt.Errorf("agent not found: %s", agentID)
+		return nil, errors.Join(fmt.Errorf("agent not found: %s", agentID), native.restoreAll(ctx))
 	}
 	s.mu.Lock()
 	delete(s.agents, agentID)
@@ -544,7 +552,11 @@ func (s *Server) archiveAgentByID(ctx context.Context, agentID, requestID string
 	s.broadcastAgentUpdate(*archived)
 	// Archiving a conversation must not leave its subagents running: they would keep spending
 	// tokens and holding provider processes for a conversation the user removed.
-	s.cascadeArchiveChildren(agentID)
+	cascadeErr := s.cascadeArchiveChildren(agentID)
+	compensateErr := native.restoreActive(ctx)
+	if cascadeErr != nil || compensateErr != nil {
+		return archived, errors.Join(cascadeErr, compensateErr)
+	}
 
 	// Broadcast rather than reply: the client that asked waits for `agent_archived` with its own
 	// requestId, and every other socket needs the same fact to prune the tab.
@@ -553,7 +565,7 @@ func (s *Server) archiveAgentByID(ctx context.Context, agentID, requestID string
 		"archivedAt": now,
 		"requestId":  requestID,
 	})
-	return nil
+	return archived, nil
 }
 
 // mergeLabelPatch applies a label write on top of the agent's current labels.
