@@ -5,6 +5,7 @@ import { useFetchQuery } from "@/data/query";
 import {
   inspectQueryConnectionScope,
   refreshQueryAfterConnectionScopeChange,
+  trackQueryConnectionScope,
   type QueryConnectionScope,
 } from "@/data/query-connection-scope";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
@@ -55,29 +56,33 @@ function abortedFileSearchError(): Error {
 }
 
 function fileSearchQuery(
+  connectionScope: QueryConnectionScope,
   connection: WorkspaceFileSearchConnection | null,
   request: FileSearchRequest,
 ) {
   const { serverId, cwd, query } = request;
   if (!connection || !cwd) return skipToken;
-  return async function searchFiles({
-    signal,
-  }: {
-    signal: AbortSignal;
-  }): Promise<WorkspaceFileSearchResult | null> {
-    if (signal.aborted) throw abortedFileSearchError();
-    const payload = await connection.getDirectorySuggestions({
-      cwd,
-      query,
-      includeFiles: true,
-      includeDirectories: false,
-      limit: FILE_SEARCH_LIMIT,
-    });
-    if (signal.aborted) throw abortedFileSearchError();
-    if (payload.error) return null;
-    const entries = payload.entries.map(({ path }) => describeWorkspaceFilePath(path));
-    return { serverId, cwd, entries };
-  };
+  return trackQueryConnectionScope(
+    connectionScope,
+    async function searchFiles({
+      signal,
+    }: {
+      signal: AbortSignal;
+    }): Promise<WorkspaceFileSearchResult | null> {
+      if (signal.aborted) throw abortedFileSearchError();
+      const payload = await connection.getDirectorySuggestions({
+        cwd,
+        query,
+        includeFiles: true,
+        includeDirectories: false,
+        limit: FILE_SEARCH_LIMIT,
+      });
+      if (signal.aborted) throw abortedFileSearchError();
+      if (payload.error) return null;
+      const entries = payload.entries.map(({ path }) => describeWorkspaceFilePath(path));
+      return { serverId, cwd, entries };
+    },
+  );
 }
 
 export function useWorkspaceFileSearchQuery(input: {
@@ -109,7 +114,15 @@ export function useWorkspaceFileSearchQuery(input: {
   const requestEnabled = active && online && !debouncing;
   const refreshingScope = scopeStatus.refreshPending && active && online;
 
-  const queryFn = fileSearchQuery(connection, { serverId, cwd: cwd ?? "", query });
+  const queryFn = useMemo(
+    () =>
+      fileSearchQuery(connectionScope, connection, {
+        serverId,
+        cwd: cwd ?? "",
+        query,
+      }),
+    [connection, connectionScope, cwd, query, serverId],
+  );
   const search = useFetchQuery({
     queryKey,
     enabled: requestEnabled,
@@ -117,7 +130,6 @@ export function useWorkspaceFileSearchQuery(input: {
     staleTimeMs: 0,
     gcTime: 0,
     retry: false,
-    meta: { connectionScope },
     queryFn,
   });
 
@@ -127,21 +139,12 @@ export function useWorkspaceFileSearchQuery(input: {
       queryClient,
       queryKey,
       connectionScope,
-      observedUpdateCount: scopeStatus.observedUpdateCount,
-      wasFetching: scopeStatus.wasFetching,
       requestEnabled,
       invalidateQueryKey: queryKey,
       invalidateExact: true,
+      queryFn,
     });
-  }, [
-    connectionScope,
-    connectionScopeChanged,
-    queryClient,
-    queryKey,
-    requestEnabled,
-    scopeStatus.observedUpdateCount,
-    scopeStatus.wasFetching,
-  ]);
+  }, [connectionScope, connectionScopeChanged, queryClient, queryFn, queryKey, requestEnabled]);
 
   const pending = debouncing || refreshingScope || search.isFetching || search.isPending;
   const loading = active && online && pending;

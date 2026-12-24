@@ -262,6 +262,7 @@ function renderSwitcher(input: SwitcherInput, toastOverride: ToastApi = toast) {
 
 function renderSwitcherPair(firstInput: SwitcherInput, secondInput: SwitcherInput) {
   const results: BranchSwitcherResult[] = [];
+  const renderHistory: BranchSwitcherResult[][] = [[], []];
   const container = document.createElement("div");
   document.body.append(container);
   root ??= createRoot(container);
@@ -275,6 +276,7 @@ function renderSwitcherPair(firstInput: SwitcherInput, secondInput: SwitcherInpu
               input={{ ...next.first, toast, queryClient }}
               capture={(nextResult) => {
                 results[0] = nextResult;
+                renderHistory[0]!.push(nextResult);
               }}
             />
             {next.second ? (
@@ -282,6 +284,7 @@ function renderSwitcherPair(firstInput: SwitcherInput, secondInput: SwitcherInpu
                 input={{ ...next.second, toast, queryClient }}
                 capture={(nextResult) => {
                   results[1] = nextResult;
+                  renderHistory[1]!.push(nextResult);
                 }}
               />
             ) : null}
@@ -294,6 +297,8 @@ function renderSwitcherPair(firstInput: SwitcherInput, secondInput: SwitcherInpu
   return {
     first: () => results[0]!,
     second: () => results[1]!,
+    firstRenders: () => renderHistory[0]!,
+    secondRenders: () => renderHistory[1]!,
     render,
   };
 }
@@ -1260,4 +1265,134 @@ it("never offers stashes from another directory or server", async () => {
   );
   expect(getPendingConfirmDialog()).toBeNull();
   expect(second.calls.some(({ op }) => op === "stashPop")).toBe(false);
+});
+
+it.each([
+  ["a reconnect", { epoch: baseInput.connectionEpoch + 1, replaceConnection: false }],
+  [
+    "a same-epoch connection replacement",
+    { epoch: baseInput.connectionEpoch, replaceConnection: true },
+  ],
+] as const)(
+  "never exposes the previous connection's suggestions to either observer when two observers remount together after %s",
+  async (_label, change) => {
+    const cwd = "/repo-a";
+    const freshResponse = trackedRequest<BranchPayload>();
+    const oldFixture = createBranchSwitcherFixture({
+      getBranchSuggestions: (_request, { call }) =>
+        call === 1 ? Promise.resolve(branchPayload(["main", "old-branch"])) : freshResponse.promise,
+    });
+    const oldInput = {
+      ...baseInput,
+      connection: oldFixture.connection,
+      workspaceDirectory: cwd,
+    };
+    const oldView = renderSwitcherPair(oldInput, oldInput);
+    flushSync(() => {
+      oldView.first().setIsOpen(true);
+      oldView.second().setIsOpen(true);
+    });
+    await vi.waitFor(() => {
+      expect(optionIds(oldView.first())).toEqual(["main", "old-branch"]);
+      expect(optionIds(oldView.second())).toEqual(["main", "old-branch"]);
+    });
+    unmountSwitcher();
+
+    const freshFixture = createBranchSwitcherFixture({
+      getBranchSuggestions: () => freshResponse.promise,
+    });
+    const remountedInput = {
+      ...baseInput,
+      connection: change.replaceConnection ? freshFixture.connection : oldFixture.connection,
+      connectionEpoch: change.epoch,
+      workspaceDirectory: cwd,
+    };
+    const remounted = renderSwitcherPair(remountedInput, remountedInput);
+    for (const snapshot of [...remounted.firstRenders(), ...remounted.secondRenders()]) {
+      expect(optionIds(snapshot)).toEqual([]);
+    }
+    flushSync(() => {
+      remounted.first().setIsOpen(true);
+      remounted.second().setIsOpen(true);
+    });
+    for (const snapshot of [...remounted.firstRenders(), ...remounted.secondRenders()]) {
+      expect(optionIds(snapshot)).toEqual([]);
+    }
+
+    if (change.replaceConnection) {
+      await vi.waitFor(() => expect(freshFixture.suggestionCalls).toEqual([cwd]));
+      expect(oldFixture.suggestionCalls).toEqual([cwd]);
+    } else {
+      await vi.waitFor(() => expect(oldFixture.suggestionCalls).toEqual([cwd, cwd]));
+      expect(freshFixture.suggestionCalls).toEqual([]);
+    }
+
+    freshResponse.resolve(branchPayload(["main", "fresh-branch"]));
+    await vi.waitFor(() => {
+      expect(optionIds(remounted.first())).toEqual(["main", "fresh-branch"]);
+      expect(optionIds(remounted.second())).toEqual(["main", "fresh-branch"]);
+    });
+    if (change.replaceConnection) {
+      expect(freshFixture.suggestionCalls).toEqual([cwd]);
+      expect(oldFixture.suggestionCalls).toEqual([cwd]);
+    } else {
+      expect(oldFixture.suggestionCalls).toEqual([cwd, cwd]);
+      expect(freshFixture.suggestionCalls).toEqual([]);
+    }
+  },
+);
+
+it("hides old cached suggestions from both observers when the replacement connection fails", async () => {
+  const cwd = "/repo-a";
+  const oldFixture = createBranchSwitcherFixture({
+    branches: () => ["main", "old-branch"],
+  });
+  const oldInput = {
+    ...baseInput,
+    connection: oldFixture.connection,
+    workspaceDirectory: cwd,
+  };
+  const oldView = renderSwitcherPair(oldInput, oldInput);
+  flushSync(() => {
+    oldView.first().setIsOpen(true);
+    oldView.second().setIsOpen(true);
+  });
+  await vi.waitFor(() => {
+    expect(optionIds(oldView.first())).toEqual(["main", "old-branch"]);
+    expect(optionIds(oldView.second())).toEqual(["main", "old-branch"]);
+  });
+  unmountSwitcher();
+
+  const freshResponse = trackedRequest<BranchPayload>();
+  const freshFixture = createBranchSwitcherFixture({
+    getBranchSuggestions: () => freshResponse.promise,
+  });
+  const remountedInput = {
+    ...baseInput,
+    connection: freshFixture.connection,
+    workspaceDirectory: cwd,
+  };
+  const remounted = renderSwitcherPair(remountedInput, remountedInput);
+  flushSync(() => {
+    remounted.first().setIsOpen(true);
+    remounted.second().setIsOpen(true);
+  });
+  await vi.waitFor(() => expect(freshFixture.suggestionCalls).toEqual([cwd]));
+  await act(async () => {
+    freshResponse.reject(new Error("replacement unavailable"));
+  });
+  await vi.waitFor(() =>
+    expect(
+      queryState(checkoutBranchSuggestionsQueryKey(baseInput.normalizedServerId, cwd)).status,
+    ).toBe("error"),
+  );
+  expect(optionIds(remounted.first())).toEqual([]);
+  expect(optionIds(remounted.second())).toEqual([]);
+  for (const snapshot of [...remounted.firstRenders(), ...remounted.secondRenders()]) {
+    expect(optionIds(snapshot)).toEqual([]);
+  }
+  remounted.render({ first: remountedInput, second: remountedInput });
+  expect(optionIds(remounted.first())).toEqual([]);
+  expect(optionIds(remounted.second())).toEqual([]);
+  expect(freshFixture.suggestionCalls).toEqual([cwd]);
 });

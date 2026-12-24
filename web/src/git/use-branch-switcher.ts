@@ -6,6 +6,7 @@ import type { ToastApi } from "@/widgets/toast-host";
 import {
   inspectQueryConnectionScope,
   refreshQueryAfterConnectionScopeChange,
+  trackQueryConnectionScope,
   type QueryConnectionScope,
 } from "@/data/query-connection-scope";
 import {
@@ -153,24 +154,31 @@ export function useBranchSwitcher({
   const connectionScopeChanged = scopeStatus.scopeChanged;
   const requestEnabled = isOpen && isGitCheckout && Boolean(operations) && isConnected;
 
+  const branchSuggestionsQueryFn = useMemo(
+    () =>
+      trackQueryConnectionScope(
+        connectionScope,
+        async ({ signal }): Promise<BranchSuggestionsPayload> => {
+          if (signal.aborted) throw abortedBranchSuggestionsError();
+          if (!operations) {
+            throw new Error(t("common.errors.daemonConnectionUnavailable"));
+          }
+          const payload = await operations.getBranchSuggestions(200);
+          if (signal.aborted) throw abortedBranchSuggestionsError();
+          if (payload.error) {
+            throw new Error(payload.error);
+          }
+          return payload;
+        },
+      ),
+    [connectionScope, operations, t],
+  );
   const branchSuggestionsQuery = useQuery<BranchSuggestionsPayload>({
     queryKey: branchSuggestionsQueryKey,
-    queryFn: async ({ signal }): Promise<BranchSuggestionsPayload> => {
-      if (signal.aborted) throw abortedBranchSuggestionsError();
-      if (!operations) {
-        throw new Error(t("common.errors.daemonConnectionUnavailable"));
-      }
-      const payload = await operations.getBranchSuggestions(200);
-      if (signal.aborted) throw abortedBranchSuggestionsError();
-      if (payload.error) {
-        throw new Error(payload.error);
-      }
-      return payload;
-    },
+    queryFn: branchSuggestionsQueryFn,
     enabled: requestEnabled,
     retry: false,
     staleTime: 15_000,
-    meta: { connectionScope },
   });
 
   // Stale-scope results are hidden during the render that detects them. Once
@@ -183,21 +191,19 @@ export function useBranchSwitcher({
       queryClient,
       queryKey: branchSuggestionsQueryKey,
       connectionScope,
-      observedUpdateCount: scopeStatus.observedUpdateCount,
-      wasFetching: scopeStatus.wasFetching,
       requestEnabled,
       invalidateQueryKey: branchSuggestionsForServer(normalizedServerId),
       invalidateExact: false,
+      queryFn: branchSuggestionsQueryFn,
     });
   }, [
+    branchSuggestionsQueryFn,
     branchSuggestionsQueryKey,
     connectionScope,
     connectionScopeChanged,
     normalizedServerId,
     queryClient,
     requestEnabled,
-    scopeStatus.observedUpdateCount,
-    scopeStatus.wasFetching,
   ]);
 
   const canShowBranchSuggestions =

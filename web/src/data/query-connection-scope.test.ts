@@ -5,17 +5,26 @@ import {
   queryConnectionScope,
   queryNeedsConnectionRefresh,
   sameQueryConnectionScope,
+  trackQueryConnectionScope,
   type QueryConnectionScope,
 } from "./query-connection-scope";
 
-function buildQuery(scope?: QueryConnectionScope) {
+function buildQuery(
+  scope?: QueryConnectionScope,
+  queryFn: () => Promise<string> = async () => "value",
+) {
   const queryClient = new QueryClient();
   const queryKey: QueryKey = ["directory", "server-1", "/repo"];
   const query = queryClient.getQueryCache().build(queryClient, {
     queryKey,
-    queryFn: async () => "value",
-    ...(scope ? { meta: { connectionScope: scope } } : {}),
+    queryFn: scope ? trackQueryConnectionScope(scope, queryFn) : queryFn,
   });
+  return query;
+}
+
+async function buildFetchedQuery(scope: QueryConnectionScope) {
+  const query = buildQuery(scope);
+  await query.fetch();
   return query;
 }
 
@@ -28,11 +37,18 @@ describe("query connection scope metadata", () => {
     connected: true,
   };
 
-  it("reads the stored connection scope and rejects malformed metadata", () => {
-    expect(queryConnectionScope(buildQuery(scope))).toEqual(scope);
+  it("reads fetch-bound scope ownership and ignores mutable observer metadata", async () => {
+    const fetched = await buildFetchedQuery(scope);
+    expect(queryConnectionScope(fetched)).toEqual(scope);
+
+    fetched.setOptions({ meta: { connectionScope: { ...scope, epoch: 2 } } });
+    expect(queryConnectionScope(fetched)).toEqual(scope);
+
     expect(queryConnectionScope(buildQuery())).toBeNull();
     const malformed = buildQuery();
     malformed.setOptions({ meta: { connectionScope: { serverId: 1 } } });
+    expect(queryConnectionScope(malformed)).toBeNull();
+    malformed.setOptions({ meta: { connectionScope: scope } });
     expect(queryConnectionScope(malformed)).toBeNull();
   });
 
@@ -44,16 +60,56 @@ describe("query connection scope metadata", () => {
     expect(sameQueryConnectionScope(scope, { ...scope, connected: false })).toBe(false);
   });
 
-  it("requests refresh when a materialized query was produced by another scope", () => {
-    expect(queryNeedsConnectionRefresh(buildQuery(scope), scope)).toBe(false);
-    expect(queryNeedsConnectionRefresh(buildQuery(scope), { ...scope, epoch: 2 })).toBe(true);
-    expect(queryNeedsConnectionRefresh(buildQuery(scope), { ...scope, connection: {} })).toBe(true);
+  it("requests refresh when a materialized query was produced by another scope", async () => {
+    const query = await buildFetchedQuery(scope);
+    expect(queryNeedsConnectionRefresh(query, scope)).toBe(false);
+    expect(queryNeedsConnectionRefresh(query, { ...scope, epoch: 2 })).toBe(true);
+    expect(queryNeedsConnectionRefresh(query, { ...scope, connection: {} })).toBe(true);
     expect(queryNeedsConnectionRefresh(buildQuery(), scope)).toBe(false);
     expect(queryNeedsConnectionRefresh(undefined, scope)).toBe(false);
   });
 
-  it("keeps invalidated success data hidden until it settles or fails", () => {
-    const query = buildQuery(scope);
+  it("attributes an in-flight fetch to its own scope before any result exists", async () => {
+    const pending = Promise.withResolvers<string>();
+    const query = buildQuery(scope, () => pending.promise);
+    const fetchPromise = query.fetch();
+    expect(queryConnectionScope(query)).toBeNull();
+    expect(queryNeedsConnectionRefresh(query, scope)).toBe(false);
+    expect(queryNeedsConnectionRefresh(query, { ...scope, epoch: 2 })).toBe(true);
+    pending.resolve("value");
+    await fetchPromise;
+    expect(queryConnectionScope(query)).toEqual(scope);
+  });
+
+  it("does not attribute a cancelled fetch's late completion to the query", async () => {
+    const late = Promise.withResolvers<string>();
+    const query = buildQuery(scope, () => late.promise);
+    const fetchPromise = query.fetch().catch(() => undefined);
+    void query.cancel({ revert: true });
+    late.resolve("late");
+    await fetchPromise;
+    expect(queryConnectionScope(query)).toBeNull();
+  });
+
+  it("ignores a late completion from a superseded fetch after a newer scope settled", async () => {
+    const late = Promise.withResolvers<string>();
+    const query = buildQuery(scope, () => late.promise);
+    const firstFetch = query.fetch().catch(() => undefined);
+    void query.cancel({ revert: true });
+    const replacementScope = { ...scope, epoch: 2 };
+    query.setOptions({
+      queryFn: trackQueryConnectionScope(replacementScope, async () => "fresh"),
+    });
+    await query.fetch();
+    expect(queryConnectionScope(query)).toEqual(replacementScope);
+
+    late.resolve("late");
+    await firstFetch;
+    expect(queryConnectionScope(query)).toEqual(replacementScope);
+  });
+
+  it("keeps invalidated success data hidden until it settles or fails", async () => {
+    const query = await buildFetchedQuery(scope);
     expect(isQueryConnectionRefreshPending(query, scope)).toBe(false);
 
     query.setState({
