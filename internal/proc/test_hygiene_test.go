@@ -557,22 +557,67 @@ func TestProductionFunctionVarsHonorsToolchainToolTags(t *testing.T) {
 	}
 }
 
-func TestProductionFunctionVarsReloadsDependencyTypesWhenToolEnvChanges(t *testing.T) {
-	root := t.TempDir()
-	write := func(rel, source string) {
+func writeGuardSource(t *testing.T, root, name, source string) {
+	t.Helper()
+	path := filepath.Join(root, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProductionFunctionVarsIsolatesModuleRoots(t *testing.T) {
+	const vars = "package fixture\nimport \"example.test/fixture/dep\"\nvar hook dep.Callback\n"
+	check := func(callback string, want ...string) {
 		t.Helper()
-		path := filepath.Join(root, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		root := t.TempDir()
+		writeGuardSource(t, root, "go.mod", "module example.test/fixture\n\ngo 1.27\n")
+		writeGuardSource(t, root, "vars.go", vars)
+		writeGuardSource(t, root, "dep/callback.go", "package dep\ntype Callback "+callback+"\n")
+		got, err := productionFunctionVars(root)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
-			t.Fatal(err)
+		if !slices.Equal(got, want) {
+			t.Fatalf("new module with Callback %s: found %v, want %v", callback, got, want)
 		}
 	}
-	write("go.mod", "module example.com/fixture\n\ngo 1.27\n")
-	write("dep/callback_v1.go", "//go:build !amd64.v2\n\npackage dep\ntype Callback int\nfunc Make() Callback { return 0 }\n")
-	write("dep/callback_v2.go", "//go:build amd64.v2\n\npackage dep\ntype Callback func()\nfunc Make() Callback { return nil }\n")
-	write("vars.go", "package fixture\nimport \"example.com/fixture/dep\"\nvar maker = dep.Make\nvar fromDep = dep.Make()\nvar ordinary dep.Callback\n")
+	check("int")
+	check("func()", "hook")
+	check("int")
+}
+
+func TestProductionFunctionVarsIsolatesModuleCaches(t *testing.T) {
+	root := t.TempDir()
+	writeGuardSource(t, root, "go.mod", "module example.test/root\n\ngo 1.27\n\nrequire example.test/dep v1.0.0\n")
+	writeGuardSource(t, root, "vars.go", "package fixture\nimport \"example.test/dep\"\nvar hook dep.Callback\n")
+	check := func(callback string, want ...string) {
+		t.Helper()
+		cache := t.TempDir()
+		t.Setenv("GOMODCACHE", cache)
+		writeGuardSource(t, cache, "example.test/dep@v1.0.0/go.mod", "module example.test/dep\n\ngo 1.27\n")
+		writeGuardSource(t, cache, "example.test/dep@v1.0.0/callback.go", "package dep\ntype Callback "+callback+"\n")
+		got, err := productionFunctionVars(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("new module cache with Callback %s: found %v, want %v", callback, got, want)
+		}
+	}
+	check("int")
+	check("func()", "hook")
+	check("int")
+}
+
+func TestProductionFunctionVarsReloadsDependencyTypesWhenToolEnvChanges(t *testing.T) {
+	root := t.TempDir()
+	writeGuardSource(t, root, "go.mod", "module example.com/fixture\n\ngo 1.27\n")
+	writeGuardSource(t, root, "dep/callback_v1.go", "//go:build !amd64.v2\n\npackage dep\ntype Callback int\nfunc Make() Callback { return 0 }\n")
+	writeGuardSource(t, root, "dep/callback_v2.go", "//go:build amd64.v2\n\npackage dep\ntype Callback func()\nfunc Make() Callback { return nil }\n")
+	writeGuardSource(t, root, "vars.go", "package fixture\nimport \"example.com/fixture/dep\"\nvar maker = dep.Make\nvar fromDep = dep.Make()\nvar ordinary dep.Callback\n")
 	t.Setenv("GOMODCACHE", t.TempDir())
 	t.Setenv("GOPROXY", "off")
 	t.Setenv("GOSUMDB", "off")
@@ -601,22 +646,12 @@ func TestProductionFunctionVarsReloadsDependencyTypesWhenToolEnvChanges(t *testi
 func TestProductionFunctionVarsResolvesTransitiveExternalModuleImports(t *testing.T) {
 	root := t.TempDir()
 	cache := t.TempDir()
-	write := func(base, rel, source string) {
-		t.Helper()
-		path := filepath.Join(base, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write(cache, "example.com/leafdep@v0.4.0/go.mod", "module example.com/leafdep\n\ngo 1.27\n")
-	write(cache, "example.com/leafdep@v0.4.0/callback.go", "package leafdep\ntype Callback func()\n")
-	write(cache, "example.com/middledep@v1.2.3/go.mod", "module example.com/middledep\n\ngo 1.27\n\nrequire example.com/leafdep v0.4.0\n")
-	write(cache, "example.com/middledep@v1.2.3/middle.go", "package middledep\nimport \"example.com/leafdep\"\nfunc Make() leafdep.Callback { return nil }\n")
-	write(root, "go.mod", "module example.com/fixture\n\ngo 1.27\n\nrequire example.com/middledep v1.2.3\n")
-	write(root, "vars.go", "package fixture\nimport \"example.com/middledep\"\nvar hook = middledep.Make()\n")
+	writeGuardSource(t, cache, "example.com/leafdep@v0.4.0/go.mod", "module example.com/leafdep\n\ngo 1.27\n")
+	writeGuardSource(t, cache, "example.com/leafdep@v0.4.0/callback.go", "package leafdep\ntype Callback func()\n")
+	writeGuardSource(t, cache, "example.com/middledep@v1.2.3/go.mod", "module example.com/middledep\n\ngo 1.27\n\nrequire example.com/leafdep v0.4.0\n")
+	writeGuardSource(t, cache, "example.com/middledep@v1.2.3/middle.go", "package middledep\nimport \"example.com/leafdep\"\nfunc Make() leafdep.Callback { return nil }\n")
+	writeGuardSource(t, root, "go.mod", "module example.com/fixture\n\ngo 1.27\n\nrequire example.com/middledep v1.2.3\n")
+	writeGuardSource(t, root, "vars.go", "package fixture\nimport \"example.com/middledep\"\nvar hook = middledep.Make()\n")
 	t.Setenv("GOMODCACHE", cache)
 	t.Setenv("GOPROXY", "off")
 	t.Setenv("GOSUMDB", "off")
@@ -646,19 +681,9 @@ func TestProductionFunctionVarsDoesNotPairCgoWithUnsupportedTargets(t *testing.T
 func TestProductionFunctionVarsResolvesExternalModuleCacheImports(t *testing.T) {
 	root := t.TempDir()
 	cache := t.TempDir()
-	write := func(base, rel, source string) {
-		t.Helper()
-		path := filepath.Join(base, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write(cache, "example.com/external@v1.2.3/external.go", "package external\nfunc Make() {}\ntype Runner struct{}\nfunc (Runner) Run() {}\n")
-	write(root, "go.mod", "module example.com/fixture\n\ngo 1.27\n\nrequire example.com/external v1.2.3\n")
-	write(root, "vars.go", "package fixture\nimport \"example.com/external\"\nvar makeHook = external.Make\nvar runner external.Runner\nvar methodHook = runner.Run\nvar notHook = 3\n")
+	writeGuardSource(t, cache, "example.com/external@v1.2.3/external.go", "package external\nfunc Make() {}\ntype Runner struct{}\nfunc (Runner) Run() {}\n")
+	writeGuardSource(t, root, "go.mod", "module example.com/fixture\n\ngo 1.27\n\nrequire example.com/external v1.2.3\n")
+	writeGuardSource(t, root, "vars.go", "package fixture\nimport \"example.com/external\"\nvar makeHook = external.Make\nvar runner external.Runner\nvar methodHook = runner.Run\nvar notHook = 3\n")
 	t.Setenv("GOMODCACHE", cache)
 	t.Setenv("GOPROXY", "off")
 	t.Setenv("GOSUMDB", "off")
@@ -1250,8 +1275,8 @@ func (a *goPackageAnalyzer) importer(platform guardPlatform) (*guardImporter, er
 }
 
 // guardImporter resolves and type-checks the exact target-platform package source with
-// go/types. It reads GOROOT and the local module cache/go.mod directly instead of invoking the go
-// tool, so the guard never executes a subprocess or reaches the network.
+// go/types. Import resolution only uses local sources; querying the Go toolchain for
+// supported targets and build tags is separate and cannot fetch dependencies.
 type guardImporter struct {
 	fset         *token.FileSet
 	ctx          build.Context
@@ -1271,18 +1296,20 @@ func (imp *guardImporter) ImportFrom(importPath, srcDir string, mode types.Impor
 	if importPath == "unsafe" {
 		return types.Unsafe, nil
 	}
-	if pkg := imp.pkgs[importPath]; pkg != nil {
-		return pkg, nil
-	}
-	if imp.loading[importPath] {
-		return nil, fmt.Errorf("import cycle through %q", importPath)
-	}
-	imp.loading[importPath] = true
-	defer delete(imp.loading, importPath)
+	// The same import path can refer to another checkout, module cache or
+	// GOROOT vendor directory. Resolve it before reusing a package identity.
 	dir, pkgInfo, err := imp.packageInfo(importPath, srcDir)
 	if err != nil {
 		return nil, err
 	}
+	if pkg := imp.pkgs[dir]; pkg != nil {
+		return pkg, nil
+	}
+	if imp.loading[dir] {
+		return nil, fmt.Errorf("import cycle through %q", importPath)
+	}
+	imp.loading[dir] = true
+	defer delete(imp.loading, dir)
 	var files []*ast.File
 	for _, base := range append(append([]string(nil), pkgInfo.GoFiles...), pkgInfo.CgoFiles...) {
 		file, parseErr := parser.ParseFile(imp.fset, filepath.Join(dir, base), nil, 0)
@@ -1312,7 +1339,7 @@ func (imp *guardImporter) ImportFrom(importPath, srcDir string, mode types.Impor
 	if len(typeErrs) > 0 {
 		return nil, fmt.Errorf("type-check imported package %s: %s", importPath, strings.Join(typeErrs, "; "))
 	}
-	imp.pkgs[importPath] = pkg
+	imp.pkgs[dir] = pkg
 	return pkg, nil
 }
 
