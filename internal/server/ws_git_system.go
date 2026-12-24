@@ -193,7 +193,7 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			SubscriptionID string `json:"subscriptionId"`
 		}
 		_ = json.Unmarshal(raw, &req)
-		s.UnregisterDiffSubscription(req.SubscriptionID)
+		s.UnregisterDiffSubscriptionForSink(sink, req.SubscriptionID)
 		return
 
 	case "checkout.refresh.request":

@@ -949,6 +949,9 @@ func (s *Server) handleBySpaceWorktreeList(ctx context.Context, sink frameSink, 
 }
 
 func (s *Server) handleSubscribeCheckoutDiff(ctx context.Context, sink frameSink, raw json.RawMessage) {
+	if ctx.Err() != nil {
+		return
+	}
 	var req struct {
 		RequestID      string         `json:"requestId"`
 		SubscriptionID string         `json:"subscriptionId"`
@@ -961,7 +964,13 @@ func (s *Server) handleSubscribeCheckoutDiff(ctx context.Context, sink frameSink
 		cmp = map[string]any{"mode": "uncommitted"}
 	}
 	files := s.checkoutDiffFiles(ctx, req.Cwd, cmp)
-	s.RegisterDiffSubscription(req.SubscriptionID, sink, req.Cwd, cmp)
+	if ctx.Err() != nil {
+		return
+	}
+	s.registerDiffSubscription(ctx, req.SubscriptionID, sink, req.Cwd, cmp)
+	if ctx.Err() != nil {
+		return
+	}
 	_ = s.sendSessionMsg(ctx, sink, "subscribe_checkout_diff_response", map[string]any{
 		"subscriptionId": req.SubscriptionID,
 		"cwd":            req.Cwd,
