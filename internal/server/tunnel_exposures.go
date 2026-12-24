@@ -49,6 +49,7 @@ type tunnelExposureCloseJob struct {
 type tunnelExposureRecord struct {
 	ID          string
 	ProviderID  string
+	Owner       string
 	Target      map[string]any
 	State       string
 	URL         *string
@@ -207,10 +208,21 @@ func (m *tunnelExposureManager) openAndWait(ctx context.Context, input struct {
 	label      string
 	slug       string
 }, timeout time.Duration) (map[string]any, *hostError) {
+	return m.openAndWaitOwned(ctx, input, "", timeout)
+}
+
+func (m *tunnelExposureManager) openAndWaitOwned(ctx context.Context, input struct {
+	providerID string
+	host       string
+	port       int
+	id         string
+	label      string
+	slug       string
+}, owner string, timeout time.Duration) (map[string]any, *hostError) {
 	if timeout <= 0 {
 		timeout = 30 * time.Second
 	}
-	exposure, err := m.open(ctx, input)
+	exposure, err := m.openExposure(ctx, input, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -420,6 +432,17 @@ func (m *tunnelExposureManager) open(ctx context.Context, input struct {
 	label      string
 	slug       string
 }) (map[string]any, *hostError) {
+	return m.openExposure(ctx, input, "")
+}
+
+func (m *tunnelExposureManager) openExposure(ctx context.Context, input struct {
+	providerID string
+	host       string
+	port       int
+	id         string
+	label      string
+	slug       string
+}, owner string) (map[string]any, *hostError) {
 	host := strings.TrimSpace(input.host)
 	if !isValidTunnelTargetHost(host) || input.port < 1 || input.port > 65535 {
 		return nil, newHostError("invalid_target", "Invalid tunnel target host or port")
@@ -458,7 +481,7 @@ func (m *tunnelExposureManager) open(ctx context.Context, input struct {
 		target["slug"] = strings.TrimSpace(input.slug)
 	}
 	record := &tunnelExposureRecord{
-		ID: exposureID, ProviderID: provider.ID(), Target: target,
+		ID: exposureID, ProviderID: provider.ID(), Owner: owner, Target: target,
 		State: "connecting", CreatedAt: now, UpdatedAt: now,
 	}
 	openDone := make(chan struct{})
@@ -626,13 +649,21 @@ func (m *tunnelExposureManager) snapshotExposure(exposureID string) map[string]a
 }
 
 func (m *tunnelExposureManager) closeExposure(ctx context.Context, exposureID string) (bool, error) {
+	return m.closeExposureOwnedIf(ctx, exposureID, "", false)
+}
+
+func (m *tunnelExposureManager) closeExposureOwned(ctx context.Context, exposureID, owner string) (bool, error) {
+	return m.closeExposureOwnedIf(ctx, exposureID, owner, true)
+}
+
+func (m *tunnelExposureManager) closeExposureOwnedIf(ctx context.Context, exposureID, owner string, requireOwner bool) (bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	m.transitionMu.Lock()
 	m.mu.Lock()
 	record := m.exposures[exposureID]
-	if record == nil {
+	if record == nil || (requireOwner && record.Owner != owner) {
 		m.mu.Unlock()
 		m.transitionMu.Unlock()
 		return false, nil

@@ -134,24 +134,33 @@ type tunnelCLIProcessHandle struct {
 
 	readerCloseOnce    sync.Once
 	mu                 sync.Mutex
+	stateCond          *sync.Cond
 	ready              bool
 	closing            bool
 	closed             bool
+	cleanupSucceeded   bool
+	lastShutdownErr    error
 	naturalShutdownErr error
 	terminalSent       bool
+	activeCloseCalls   int
 
 	shutdownProcessTree func(pid int, done <-chan struct{}, identity string) error
 	shutdownMu          sync.Mutex
 	shutdownComplete    bool
+	onShutdownSuccess   func()
 }
 
 // startTunnelCLIProcess owns the tunnel CLI's process group and identity so shutdown can target
 // the whole tree without relying on a PID that may already have exited or been recycled.
 func startTunnelCLIProcess(cmd *exec.Cmd, ctx context.Context, events tunnelExposureProviderEvents, onLine func(*tunnelCLIProcessHandle, string) bool) (*tunnelCLIProcessHandle, error) {
-	return startTunnelCLIProcessWithShutdown(cmd, ctx, events, onLine, proc.ShutdownProcessTree)
+	return startTunnelCLIProcessWithShutdownHook(cmd, ctx, events, onLine, proc.ShutdownProcessTree, nil)
 }
 
 func startTunnelCLIProcessWithShutdown(cmd *exec.Cmd, ctx context.Context, events tunnelExposureProviderEvents, onLine func(*tunnelCLIProcessHandle, string) bool, shutdown func(pid int, done <-chan struct{}, identity string) error) (*tunnelCLIProcessHandle, error) {
+	return startTunnelCLIProcessWithShutdownHook(cmd, ctx, events, onLine, shutdown, nil)
+}
+
+func startTunnelCLIProcessWithShutdownHook(cmd *exec.Cmd, ctx context.Context, events tunnelExposureProviderEvents, onLine func(*tunnelCLIProcessHandle, string) bool, shutdown func(pid int, done <-chan struct{}, identity string) error, onShutdownSuccess func()) (*tunnelCLIProcessHandle, error) {
 	handle := &tunnelCLIProcessHandle{
 		cmd:                 cmd,
 		context:             ctx,
@@ -162,6 +171,7 @@ func startTunnelCLIProcessWithShutdown(cmd *exec.Cmd, ctx context.Context, event
 		waitDone:            make(chan struct{}),
 		watchDone:           make(chan struct{}),
 		shutdownProcessTree: shutdown,
+		onShutdownSuccess:   onShutdownSuccess,
 	}
 	handle.onLine = func(line string) bool {
 		if onLine == nil {
@@ -238,10 +248,40 @@ func (h *tunnelCLIProcessHandle) watchContext(ctx context.Context) {
 	select {
 	case <-ctx.Done():
 		if err := h.close(); err != nil {
-			h.emitTerminal(true, fmt.Sprintf("Tunnel context ended but its process tree could not be shut down: %v", err))
+			h.reportCloseFailure(err)
 		}
 	case <-h.done:
 	}
+}
+
+func (h *tunnelCLIProcessHandle) broadcastLocked() {
+	if h.stateCond != nil {
+		h.stateCond.Broadcast()
+	}
+}
+
+func (h *tunnelCLIProcessHandle) stateCondLocked() *sync.Cond {
+	if h.stateCond == nil {
+		h.stateCond = sync.NewCond(&h.mu)
+	}
+	return h.stateCond
+}
+
+func (h *tunnelCLIProcessHandle) reportCloseFailure(err error) {
+	h.mu.Lock()
+	for h.activeCloseCalls > 0 && !h.cleanupSucceeded {
+		h.stateCondLocked().Wait()
+	}
+	cleanupSucceeded := h.cleanupSucceeded
+	lastErr := h.lastShutdownErr
+	h.mu.Unlock()
+	if cleanupSucceeded {
+		return
+	}
+	if lastErr == nil {
+		lastErr = err
+	}
+	h.emitTerminal(true, fmt.Sprintf("Tunnel context ended but its process tree could not be shut down: %v", lastErr))
 }
 
 // waitProcess keeps Wait independent of the output pipe so a descendant holding stdout open
@@ -254,11 +294,15 @@ func (h *tunnelCLIProcessHandle) waitProcess() {
 	if h.waitDone != nil {
 		defer close(h.waitDone)
 	}
-	h.waitErr = h.cmd.Wait()
+	waitErr := h.cmd.Wait()
+	h.mu.Lock()
+	h.waitErr = waitErr
+	h.mu.Unlock()
 	close(h.processDone)
 	shutdownErr := h.shutdownTree()
 	h.mu.Lock()
 	h.naturalShutdownErr = shutdownErr
+	h.broadcastLocked()
 	h.mu.Unlock()
 	if h.settled != nil {
 		close(h.settled)
@@ -280,6 +324,18 @@ func (h *tunnelCLIProcessHandle) closeReader() {
 	})
 }
 
+func (h *tunnelCLIProcessHandle) recordShutdownOutcome(err error) {
+	h.mu.Lock()
+	if err == nil {
+		h.cleanupSucceeded = true
+		h.lastShutdownErr = nil
+	} else {
+		h.lastShutdownErr = err
+	}
+	h.broadcastLocked()
+	h.mu.Unlock()
+}
+
 func (h *tunnelCLIProcessHandle) shutdownTree() error {
 	h.shutdownMu.Lock()
 	defer h.shutdownMu.Unlock()
@@ -288,6 +344,10 @@ func (h *tunnelCLIProcessHandle) shutdownTree() error {
 	}
 	if h.cmd == nil || h.cmd.Process == nil {
 		h.shutdownComplete = true
+		h.recordShutdownOutcome(nil)
+		if h.onShutdownSuccess != nil {
+			h.onShutdownSuccess()
+		}
 		return nil
 	}
 	shutdown := h.shutdownProcessTree
@@ -295,9 +355,14 @@ func (h *tunnelCLIProcessHandle) shutdownTree() error {
 		shutdown = proc.ShutdownProcessTree
 	}
 	if err := shutdown(h.cmd.Process.Pid, h.processDone, h.identity); err != nil {
+		h.recordShutdownOutcome(err)
 		return err
 	}
 	h.shutdownComplete = true
+	h.recordShutdownOutcome(nil)
+	if h.onShutdownSuccess != nil {
+		h.onShutdownSuccess()
+	}
 	return nil
 }
 
@@ -329,31 +394,75 @@ func (h *tunnelCLIProcessHandle) runScanner(reader io.Reader) {
 	if h.settled != nil {
 		<-h.settled
 	}
-	h.mu.Lock()
-	closed := h.closed
-	closing := h.closing
-	ready := h.ready
-	shutdownErr := h.naturalShutdownErr
-	h.mu.Unlock()
-	if closed {
-		h.emitTerminal(false, "")
-		return
+	// The terminal outcome belongs to the final shutdown result. Wait for any
+	// in-flight close attempt (including a context-watcher retry) and, when a
+	// canceled context owns cleanup, for its watcher to finish reporting before
+	// choosing the one-shot terminal callback.
+	waitedWatcher := false
+	var (
+		closed             bool
+		cleanupSucceeded   bool
+		closing            bool
+		ready              bool
+		waitErr            error
+		shutdownErr        error
+		naturalShutdownErr error
+	)
+	for {
+		h.mu.Lock()
+		if !waitedWatcher && h.context != nil && h.context.Err() != nil && h.watchDone != nil {
+			watchDone := h.watchDone
+			h.mu.Unlock()
+			<-watchDone
+			waitedWatcher = true
+			continue
+		}
+		for h.activeCloseCalls > 0 {
+			h.stateCondLocked().Wait()
+		}
+		if !waitedWatcher && h.context != nil && h.context.Err() != nil && h.watchDone != nil {
+			watchDone := h.watchDone
+			h.mu.Unlock()
+			<-watchDone
+			waitedWatcher = true
+			continue
+		}
+		closed = h.closed
+		cleanupSucceeded = h.cleanupSucceeded
+		closing = h.closing
+		ready = h.ready
+		waitErr = h.waitErr
+		shutdownErr = h.lastShutdownErr
+		naturalShutdownErr = h.naturalShutdownErr
+		h.mu.Unlock()
+		break
+	}
+	if closed || cleanupSucceeded {
+		if closing || closed {
+			h.emitTerminal(false, "")
+			return
+		}
+	}
+	if shutdownErr == nil {
+		shutdownErr = naturalShutdownErr
 	}
 	if closing {
 		if shutdownErr != nil {
-			h.emitTerminal(true, tunnelNaturalCleanupFailure(shutdownErr, h.waitErr))
+			h.emitTerminal(true, tunnelNaturalCleanupFailure(shutdownErr, waitErr))
 			return
 		}
 		h.emitTerminal(false, "")
 		return
 	}
-	if shutdownErr != nil {
-		h.emitTerminal(true, tunnelNaturalCleanupFailure(shutdownErr, h.waitErr))
-		return
+	if !cleanupSucceeded {
+		if shutdownErr != nil {
+			h.emitTerminal(true, tunnelNaturalCleanupFailure(shutdownErr, waitErr))
+			return
+		}
 	}
 	message := ""
-	if h.waitErr != nil {
-		message = h.waitErr.Error()
+	if waitErr != nil {
+		message = waitErr.Error()
 	}
 	if !ready {
 		if message == "" {
@@ -373,13 +482,20 @@ func (h *tunnelCLIProcessHandle) runScanner(reader io.Reader) {
 func (h *tunnelCLIProcessHandle) close() error {
 	h.mu.Lock()
 	h.closing = true
+	h.activeCloseCalls++
+	h.broadcastLocked()
 	h.mu.Unlock()
-	if err := h.shutdownTree(); err != nil {
+	err := h.shutdownTree()
+	h.mu.Lock()
+	if err == nil {
+		h.closed = true
+	}
+	h.activeCloseCalls--
+	h.broadcastLocked()
+	h.mu.Unlock()
+	if err != nil {
 		return err
 	}
-	h.mu.Lock()
-	h.closed = true
-	h.mu.Unlock()
 	h.closeReader()
 	return nil
 }
@@ -628,21 +744,19 @@ func (p *tailscaleFunnelProvider) Open(ctx context.Context, exposureID string, t
 	if port != 443 {
 		url = fmt.Sprintf("%s:%d", url, port)
 	}
-	handle, err := startTunnelCLIProcess(cmd, ctx, events, func(handle *tunnelCLIProcessHandle, line string) bool {
+	handle, err := startTunnelCLIProcessWithShutdownHook(cmd, ctx, events, func(handle *tunnelCLIProcessHandle, line string) bool {
 		if !strings.Contains(strings.ToLower(line), "available on the internet") {
 			return false
 		}
 		handle.reportReady(url, "stable", "")
 		return true
+	}, proc.ShutdownProcessTree, func() {
+		releaseTailscaleFunnelPort(port, exposureID)
 	})
 	if err != nil {
 		releaseTailscaleFunnelPort(port, exposureID)
 		return nil, fmt.Errorf("could not start Tailscale Funnel: %w", err)
 	}
-	go func() {
-		<-handle.done
-		releaseTailscaleFunnelPort(port, exposureID)
-	}()
 	return handle, nil
 }
 

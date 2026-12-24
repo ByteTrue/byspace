@@ -572,7 +572,7 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 			}
 		}
 		s.mu.Unlock()
-		s.closeWorkspaceScriptTunnel(workspaceID, name)
+		s.closeWorkspaceScriptTunnelForTerminal(workspaceID, name, termID)
 		s.broadcastScriptStatus(workspaceID)
 	}()
 
@@ -592,6 +592,7 @@ func (s *Server) stopWorkspaceScript(workspaceID, name string) {
 		return
 	}
 	sess := entry.sess
+	terminalID := entry.terminalID
 	wasRunning := entry.Status == "running"
 	if wasRunning {
 		entry.Status = "stopped"
@@ -604,7 +605,7 @@ func (s *Server) stopWorkspaceScript(workspaceID, name string) {
 	if sess != nil && wasRunning {
 		sess.Terminate()
 	}
-	s.closeWorkspaceScriptTunnel(workspaceID, name)
+	s.closeWorkspaceScriptTunnelForTerminal(workspaceID, name, terminalID)
 }
 
 // workspaceScriptSnapshot renders one script in the shape WorkspaceScriptPayloadSchema

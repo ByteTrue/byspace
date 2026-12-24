@@ -153,6 +153,8 @@ func runFakeTunnelCLI() int {
 		return 0
 	case "tunnel-sentinel":
 		time.Sleep(30 * time.Second)
+	case "script-hold":
+		time.Sleep(30 * time.Second)
 	case "tailscale-detached":
 		if len(args) > 0 && args[0] == "status" {
 			fmt.Println("{\"BackendState\":\"Running\",\"Self\":{\"DNSName\":\"devbox.tailnet.ts.net.\",\"Capabilities\":[\"funnel\"]}}")
@@ -1803,5 +1805,364 @@ func TestBuiltinTunnelCloseAndWaitJoinsBlockedEventCallback(t *testing.T) {
 		default:
 			t.Fatal("CloseAndWait returned before the event callback finished")
 		}
+	})
+}
+
+func TestBuiltinTunnelContextWatcherRetrySuccessNotMaskedByStaleNaturalCleanupFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		binary := writeFakeCLI(t, "cloudflared-exit-tail")
+		naturalErr := errors.New("natural process-tree cleanup failed")
+		attemptOneEntered := make(chan struct{})
+		releaseAttemptOne := make(chan struct{})
+		attemptTwoEntered := make(chan struct{})
+		releaseAttemptTwo := make(chan struct{})
+		var releaseOneOnce, releaseTwoOnce sync.Once
+		releaseOne := func() { releaseOneOnce.Do(func() { close(releaseAttemptOne) }) }
+		releaseTwo := func() { releaseTwoOnce.Do(func() { close(releaseAttemptTwo) }) }
+		defer releaseOne()
+		defer releaseTwo()
+		var calls atomic.Int32
+		shutdown := func(int, <-chan struct{}, string) error {
+			switch calls.Add(1) {
+			case 1:
+				close(attemptOneEntered)
+				<-releaseAttemptOne
+				return naturalErr
+			case 2:
+				close(attemptTwoEntered)
+				<-releaseAttemptTwo
+				return nil
+			default:
+				return nil
+			}
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		ready := make(chan string, 1)
+		closed := make(chan string, 1)
+		closeFailed := make(chan string, 1)
+		handle, err := startTunnelCLIProcessWithShutdown(proc.Command(binary), ctx, tunnelExposureProviderEvents{
+			OnEvent: func(state, url, _, _, _ string) {
+				if state == "ready" {
+					ready <- url
+				}
+			},
+			OnClosed:      func(message string) { closed <- message },
+			OnCloseFailed: func(message string) { closeFailed <- message },
+		}, func(handle *tunnelCLIProcessHandle, line string) bool {
+			match := cloudflaredURLPattern.FindString(line)
+			if match == "" {
+				return false
+			}
+			handle.reportReady(match, "ephemeral", "")
+			return true
+		}, shutdown)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			releaseOne()
+			releaseTwo()
+			if handle.cmd != nil && handle.cmd.Process != nil {
+				_ = handle.cmd.Process.Kill()
+			}
+			_ = closeTunnelHandleAndWait(handle)
+		})
+		select {
+		case <-ready:
+		case <-time.After(5 * time.Second):
+			t.Fatal("tunnel CLI did not report ready")
+		}
+		select {
+		case <-attemptOneEntered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("natural exit cleanup never started")
+		}
+		cancel()
+		releaseOne()
+		select {
+		case <-attemptTwoEntered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("context watcher did not retry process-tree cleanup")
+		}
+		synctest.Wait()
+		select {
+		case message := <-closeFailed:
+			t.Fatalf("stale natural cleanup failure emitted while watcher cleanup was still running: %q", message)
+		default:
+		}
+		releaseTwo()
+		synctest.Wait()
+		select {
+		case message := <-closed:
+			if message != "" {
+				t.Fatalf("successful watcher retry closed with error message %q", message)
+			}
+		case message := <-closeFailed:
+			t.Fatalf("successful watcher retry still reported cleanup failure: %q", message)
+		default:
+			t.Fatal("successful watcher retry did not emit the terminal close acknowledgement")
+		}
+		if err := handle.CloseAndWait(); err != nil {
+			t.Fatalf("CloseAndWait error = %v, want nil", err)
+		}
+		select {
+		case <-handle.watchDone:
+		default:
+			t.Fatal("CloseAndWait returned before the context watcher exited")
+		}
+		select {
+		case message := <-closed:
+			t.Fatalf("duplicate terminal close callback: %q", message)
+		default:
+		}
+	})
+}
+
+func TestBuiltinTunnelCloseAndWaitJoinsRunningContextWatcher(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		closeErr := errors.New("context watcher cleanup failed")
+		var calls atomic.Int32
+		callbackEntered := make(chan struct{})
+		releaseCallback := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releaseCallback) }) }
+		defer release()
+		callbackDone := make(chan string, 1)
+		processorDone := make(chan struct{})
+		defer close(processorDone)
+		waitDone := make(chan struct{})
+		close(waitDone)
+		done := make(chan struct{})
+		watchDone := make(chan struct{})
+		cmd := proc.Command("fake-tunnel-cli")
+		cmd.Process = &os.Process{Pid: os.Getpid()}
+		handle := &tunnelCLIProcessHandle{
+			cmd:         cmd,
+			context:     ctx,
+			processDone: processorDone,
+			done:        done,
+			waitDone:    waitDone,
+			watchDone:   watchDone,
+			events: tunnelExposureProviderEvents{
+				OnCloseFailed: func(message string) {
+					close(callbackEntered)
+					<-releaseCallback
+					callbackDone <- message
+				},
+			},
+			shutdownProcessTree: func(int, <-chan struct{}, string) error {
+				if calls.Add(1) == 1 {
+					return closeErr
+				}
+				return nil
+			},
+		}
+		go handle.watchContext(ctx)
+		select {
+		case <-callbackEntered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("context watcher cleanup failure did not enter its terminal callback")
+		}
+		close(done)
+		closeDone := make(chan error, 1)
+		go func() { closeDone <- handle.CloseAndWait() }()
+		synctest.Wait()
+		select {
+		case err := <-closeDone:
+			t.Fatalf("CloseAndWait returned while the context watcher was still delivering its callback: %v", err)
+		default:
+		}
+		release()
+		select {
+		case err := <-closeDone:
+			if err != nil {
+				t.Fatalf("CloseAndWait error = %v, want nil", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("CloseAndWait did not return after the context watcher callback exited")
+		}
+		select {
+		case <-watchDone:
+		default:
+			t.Fatal("CloseAndWait returned before the context watcher exited")
+		}
+		select {
+		case message := <-callbackDone:
+			if !strings.Contains(message, closeErr.Error()) {
+				t.Fatalf("close-failed message = %q, want %q", message, closeErr.Error())
+			}
+		default:
+			t.Fatal("context watcher failure callback did not complete")
+		}
+	})
+}
+
+func TestBuiltinTailscaleFunnelFailedCleanupRetainsPortUntilRetrySucceeds(t *testing.T) {
+	binary := writeFakeCLI(t, "tailscale-running")
+	t.Setenv("BYSPACE_TAILSCALE_PATH", binary)
+	tailscalePortMu.Lock()
+	tailscaleReservedPorts = map[int]string{}
+	tailscalePortMu.Unlock()
+	t.Cleanup(func() {
+		tailscalePortMu.Lock()
+		tailscaleReservedPorts = map[int]string{}
+		tailscalePortMu.Unlock()
+	})
+	provider := newTailscaleFunnelProvider()
+	ready := make(chan string, 1)
+	handle, err := provider.Open(context.Background(), "exp_tailscale_retry", map[string]any{"host": "127.0.0.1", "port": 3000}, tunnelExposureProviderEvents{
+		OnEvent: func(state, url, _, _, _ string) {
+			if state == "ready" {
+				ready <- url
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli, ok := handle.(*tunnelCLIProcessHandle)
+	if !ok {
+		t.Fatal("tailscale provider did not return a CLI process handle")
+	}
+	t.Cleanup(func() {
+		if cli.cmd != nil && cli.cmd.Process != nil {
+			_ = cli.cmd.Process.Kill()
+		}
+		for range 3 {
+			_ = closeTunnelHandleAndWait(cli)
+		}
+	})
+	select {
+	case url := <-ready:
+		if url != "https://devbox.tailnet.ts.net" {
+			t.Fatalf("ready url = %q", url)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Tailscale Funnel did not become ready")
+	}
+	shutdownErr := errors.New("process tree still alive after forced shutdown")
+	var calls atomic.Int32
+	cli.shutdownProcessTree = func(int, <-chan struct{}, string) error {
+		if calls.Add(1) == 1 {
+			return shutdownErr
+		}
+		return nil
+	}
+	if err := handle.Close(); !errors.Is(err, shutdownErr) {
+		t.Fatalf("failed Close error = %v, want %v", err, shutdownErr)
+	}
+	tailscalePortMu.Lock()
+	_, reservedAfterFailure := tailscaleReservedPorts[443]
+	tailscalePortMu.Unlock()
+	if !reservedAfterFailure {
+		t.Fatal("failed cleanup released Tailscale Funnel port 443")
+	}
+	otherPort, err := allocateTailscaleFunnelPort(map[int]bool{}, "exp_other")
+	if err != nil || otherPort != 8443 {
+		t.Fatalf("allocation during failed retry = %d, %v; want 8443 because 443 is still owned", otherPort, err)
+	}
+	releaseTailscaleFunnelPort(otherPort, "exp_other")
+	if err := handle.Close(); err != nil {
+		t.Fatalf("successful retry Close error = %v, want nil", err)
+	}
+	tailscalePortMu.Lock()
+	_, reservedAfterRetry := tailscaleReservedPorts[443]
+	tailscalePortMu.Unlock()
+	if reservedAfterRetry {
+		t.Fatal("successful cleanup retry did not release Tailscale Funnel port 443")
+	}
+	reused, err := allocateTailscaleFunnelPort(map[int]bool{}, "exp_next")
+	if err != nil || reused != 443 {
+		t.Fatalf("port after successful cleanup = %d, %v; want 443", reused, err)
+	}
+	releaseTailscaleFunnelPort(reused, "exp_next")
+}
+
+func TestBuiltinTailscaleFunnelNaturalCleanupFailureKeepsPortReservedUntilRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		binary := writeFakeCLI(t, "tailscale-running")
+		t.Setenv("BYSPACE_TAILSCALE_PATH", binary)
+		tailscalePortMu.Lock()
+		tailscaleReservedPorts = map[int]string{}
+		tailscalePortMu.Unlock()
+		t.Cleanup(func() {
+			tailscalePortMu.Lock()
+			tailscaleReservedPorts = map[int]string{}
+			tailscalePortMu.Unlock()
+		})
+		provider := newTailscaleFunnelProvider()
+		ready := make(chan string, 1)
+		closeFailed := make(chan string, 1)
+		handle, err := provider.Open(context.Background(), "exp_ts_natural", map[string]any{"host": "127.0.0.1", "port": 3000}, tunnelExposureProviderEvents{
+			OnEvent: func(state, url, _, _, _ string) {
+				if state == "ready" {
+					ready <- url
+				}
+			},
+			OnCloseFailed: func(message string) { closeFailed <- message },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cli := handle.(*tunnelCLIProcessHandle)
+		t.Cleanup(func() {
+			if cli.cmd != nil && cli.cmd.Process != nil {
+				_ = cli.cmd.Process.Kill()
+			}
+			_ = closeTunnelHandleAndWait(cli)
+		})
+		select {
+		case url := <-ready:
+			if url != "https://devbox.tailnet.ts.net" {
+				t.Fatalf("ready url = %q", url)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("Tailscale Funnel did not become ready")
+		}
+		shutdownErr := errors.New("natural process-tree cleanup failed")
+		cli.shutdownMu.Lock()
+		cli.shutdownProcessTree = func(int, <-chan struct{}, string) error { return shutdownErr }
+		_ = cli.cmd.Process.Kill()
+		cli.shutdownMu.Unlock()
+		select {
+		case message := <-closeFailed:
+			if !strings.Contains(message, shutdownErr.Error()) {
+				t.Fatalf("natural cleanup failure message = %q, want %q", message, shutdownErr.Error())
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("natural exit cleanup failure was not reported")
+		}
+		synctest.Wait()
+		tailscalePortMu.Lock()
+		owner, reserved := tailscaleReservedPorts[443]
+		tailscalePortMu.Unlock()
+		if !reserved || owner != "exp_ts_natural" {
+			t.Fatalf("port 443 after failed natural cleanup: reserved=%v owner=%q, want retained by exp_ts_natural", reserved, owner)
+		}
+		otherPort, err := allocateTailscaleFunnelPort(map[int]bool{}, "exp_other")
+		if err != nil || otherPort != 8443 {
+			t.Fatalf("allocation during failed natural retry = %d, %v; want 8443 because 443 is still owned", otherPort, err)
+		}
+		releaseTailscaleFunnelPort(otherPort, "exp_other")
+		cli.shutdownMu.Lock()
+		cli.shutdownProcessTree = func(int, <-chan struct{}, string) error { return nil }
+		cli.shutdownMu.Unlock()
+		if err := handle.Close(); err != nil {
+			t.Fatalf("retry Close error = %v, want nil", err)
+		}
+		tailscalePortMu.Lock()
+		_, stillReserved := tailscaleReservedPorts[443]
+		tailscalePortMu.Unlock()
+		if stillReserved {
+			t.Fatal("successful retry did not release port 443")
+		}
+		reused, err := allocateTailscaleFunnelPort(map[int]bool{}, "exp_next")
+		if err != nil || reused != 443 {
+			t.Fatalf("port after retry = %d, %v; want 443", reused, err)
+		}
+		releaseTailscaleFunnelPort(reused, "exp_next")
 	})
 }
