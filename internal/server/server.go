@@ -108,13 +108,13 @@ type Options struct {
 type managedPi struct {
 	// recordMu guards record. Read it through recordSnapshot and write it through mutateRecord or
 	// replaceRecord; nothing else touches the field.
-	recordMu         sync.Mutex
-	attentionWriteMu sync.Mutex // orders attention commits and projection, never session calls or sends
-	chiefDispatchMu  sync.Mutex // orders daemon prompts and checkpoint delivery for this Chief session
-	permissionMu     sync.Mutex // Serialize the pending check and response across clients.
-	record           store.AgentRecord
-	session          providers.ManagedSession
-	transition       atomic.Pointer[turnTransition]
+	recordMu        sync.Mutex
+	turnWriteMu     sync.Mutex // orders turn and attention writes; no provider calls or sends
+	chiefDispatchMu sync.Mutex // orders daemon prompts and checkpoint delivery for this Chief session
+	permissionMu    sync.Mutex // Serialize the pending check and response across clients.
+	record          store.AgentRecord
+	session         providers.ManagedSession
+	transition      atomic.Pointer[turnTransition]
 	// usageMu protects both the current sampler and all workers still
 	// returning from provider calls after cancellation.
 	usageWorkers    int
@@ -4368,7 +4368,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 
 		switch evType {
 		case "byspace_turn_completed", "byspace_turn_canceled", "byspace_turn_failed", "agent_end":
-			if !mp.acceptsTurnEnd(ev) {
+			if !s.acceptsTurnEnd(mp, ev) {
 				return
 			}
 		}
@@ -4379,62 +4379,31 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 		s.observeHandoffAdmission(mp, sess, evType, ev)
 
 		switch evType {
-		case "byspace_turn_started":
-			turnID, _ := ev["turnId"].(string)
-			mp.turns.record(turnID, turnRunning, "")
-			// Poll while the turn runs so the context ring fills as tokens accumulate,
-			// the same cadence as PiUsagePoller (every 3s).
-			s.mu.Lock()
-			mp.turnSeq++
-			mp.startUsagePolling(s, sess)
-			recStartCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
-				rec.LastStatus = "running"
-				rec.UpdatedAt = nowStr
-				// LastActivityAt is "when did this agent last do work", which is not the same as
-				// when the record changed (a rename touches UpdatedAt). The client sorts and
-				// groups by activity, so it has to be maintained separately.
-				rec.LastActivityAt = nowStr
-			})
-			s.mu.Unlock()
+		case "byspace_turn_started", "turn_start":
+			if evType == "turn_start" && isPi {
+				return
+			}
+			turnID := eventString(ev, "turnId")
+			if evType == "turn_start" && turnID == "" {
+				turnID, _ = sess.ActiveTurn()
+			}
+			started, ok := s.commitTurnStart(mp, rec.ID, eventTurnSeq, turnID, nowStr, evType == "byspace_turn_started")
+			if !ok {
+				return
+			}
+			event := map[string]any{"type": "turn_started", "provider": rec.Provider}
+			if evType == "byspace_turn_started" {
+				event["turnId"] = turnID
+			}
 			s.broadcastSessionMsg("agent_stream", map[string]any{
-				"agentId":   rec.ID,
-				"provider":  rec.Provider,
-				"timestamp": nowStr,
-				"event": map[string]any{
-					"type":     "turn_started",
-					"provider": rec.Provider,
-					"turnId":   turnID,
-				},
+				"agentId": rec.ID, "provider": rec.Provider, "timestamp": nowStr, "event": event,
 			})
-			s.chief.receiveInbox(recStartCopy, inboxEvent{Kind: "started", TurnID: s.inboxTurnID(mp, turnID), At: nowStr})
-			s.broadcastAgentUpdate(recStartCopy)
-
-		case "turn_start":
-			if !isPi {
-				turnID, _ := ev["turnId"].(string)
-				if turnID == "" {
-					turnID, _ = sess.ActiveTurn()
-				}
-				mp.turns.record(turnID, turnRunning, "")
-				s.mu.Lock()
-				mp.turnSeq++
-				recStartCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
-					rec.LastStatus = "running"
-					rec.UpdatedAt = nowStr
-					rec.LastActivityAt = nowStr
-				})
-				s.mu.Unlock()
-				s.broadcastSessionMsg("agent_stream", map[string]any{
-					"agentId":   rec.ID,
-					"provider":  rec.Provider,
-					"timestamp": nowStr,
-					"event": map[string]any{
-						"type":     "turn_started",
-						"provider": rec.Provider,
-					},
-				})
-				s.chief.receiveInbox(recStartCopy, inboxEvent{Kind: "started", TurnID: s.inboxTurnID(mp, turnID), At: nowStr})
-				s.broadcastAgentUpdate(recStartCopy)
+			if !s.ownsTurn(mp, rec.ID, eventTurnSeq+1) {
+				return
+			}
+			s.chief.receiveInbox(started, inboxEvent{Kind: "started", TurnID: s.inboxTurnID(mp, turnID), At: nowStr})
+			if current, ok := s.currentTurnRecord(mp, rec.ID, eventTurnSeq+1); ok {
+				s.broadcastAgentUpdate(current)
 			}
 
 		case "byspace_stream_timeline":
@@ -4717,10 +4686,13 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 		case "byspace_turn_canceled":
 			turnID, _ := ev["turnId"].(string)
 			settled, ok, _ := s.settleTurn(mp, rec.ID, turnEnd{seq: eventTurnSeq, id: turnID, token: eventString(ev, "turnToken"), at: nowStr, outcome: turnCanceled})
-			if !ok {
+			if !ok || !s.ownsTurn(mp, rec.ID, eventTurnSeq) {
 				return
 			}
 			s.chief.receiveInbox(settled.snapshot, inboxEvent{Kind: "canceled", TurnID: s.inboxTurnID(mp, turnID), At: nowStr})
+			if !s.ownsTurn(mp, rec.ID, eventTurnSeq) {
+				return
+			}
 			s.broadcastSessionMsg("agent_stream", map[string]any{
 				"agentId":   rec.ID,
 				"provider":  rec.Provider,
@@ -4754,13 +4726,16 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			if err != nil {
 				s.reportUncertainHandoffRejection(mp, ev, nowStr, settled.timelineEndSeq)
 			}
-			if !ok {
+			if !ok || !s.ownsTurn(mp, rec.ID, eventTurnSeq) {
 				return
 			}
 			recFailedCopy := settled.snapshot
 			s.chief.receiveInbox(recFailedCopy, inboxEvent{Kind: "failed", TurnID: s.inboxTurnID(mp, turnID), At: nowStr})
-			if settled.notify {
+			if settled.notify && s.ownsTurn(mp, rec.ID, eventTurnSeq) {
 				s.broadcastAgentAttention(recFailedCopy, AttentionReasonError, nowStr)
+			}
+			if !s.ownsTurn(mp, rec.ID, eventTurnSeq) {
+				return
 			}
 			// The first prompt can both establish a native session and fail. Startup
 			// persistence may have seen no handle, and no completion follows a failure.
@@ -4773,6 +4748,9 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 				return
 			}
 			s.appendSystemErrorRow(rec, mp.session, ev)
+			if !s.ownsTurn(mp, rec.ID, eventTurnSeq) {
+				return
+			}
 			s.broadcastAgentUpdate(recFailedCopy)
 			if s.chief != nil {
 				errMsg := ""
@@ -4994,7 +4972,7 @@ func (s *Server) handleTurnCompleted(mp *managedPi, rec store.AgentRecord, end t
 	end.outcome = turnCompleted
 	turnSeq, turnID, nowStr := end.seq, end.id, end.at
 	settled, ok, _ := s.settleTurn(mp, rec.ID, end)
-	if !ok {
+	if !ok || !s.ownsTurn(mp, rec.ID, turnSeq) {
 		return
 	}
 	recCopy := settled.snapshot
@@ -5004,9 +4982,15 @@ func (s *Server) handleTurnCompleted(mp *managedPi, rec store.AgentRecord, end t
 		turnKey = fmt.Sprintf("%s:seq:%d", mp.runtimeID, turnSeq)
 	}
 	s.chief.receiveInbox(recCopy, inboxEvent{Kind: "completed", TurnID: turnKey, At: nowStr})
+	if !s.ownsTurn(mp, rec.ID, turnSeq) {
+		return
+	}
 	s.startFinishNotification(recCopy, turnKey, finishReasonFinished)
 	if settled.notify {
 		s.broadcastAgentAttention(recCopy, AttentionReasonFinished, nowStr)
+		if !s.ownsTurn(mp, rec.ID, turnSeq) {
+			return
+		}
 	}
 	s.startAgentPersistenceSync(mp)
 	s.markPiSessionBaseline(mp)
@@ -5018,6 +5002,9 @@ func (s *Server) handleTurnCompleted(mp *managedPi, rec store.AgentRecord, end t
 	}
 	if turnID != "" || s.recordIsPiBacked(rec) {
 		event["turnId"] = turnID
+	}
+	if !s.ownsTurn(mp, rec.ID, turnSeq) {
+		return
 	}
 	s.broadcastSessionMsg("agent_stream", map[string]any{
 		"agentId":   rec.ID,

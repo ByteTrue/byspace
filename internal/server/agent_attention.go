@@ -111,8 +111,8 @@ func (s *Server) commitAgentAttention(agentID string, change func(*store.AgentRe
 	s.mu.Unlock()
 	var provider string
 	if mp != nil {
-		mp.attentionWriteMu.Lock()
-		defer mp.attentionWriteMu.Unlock()
+		mp.turnWriteMu.Lock()
+		defer mp.turnWriteMu.Unlock()
 		s.mu.Lock()
 		current := s.agents[agentID] == mp && !mp.closing.Load()
 		s.mu.Unlock()

@@ -1,10 +1,12 @@
 package server
 
 import (
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -46,6 +48,43 @@ func newTerminalEventSession(t *testing.T, readSequence func()) (*Server, *termi
 	return srv, wire, rec
 }
 
+func TestTurnStartOrdersDurableStatusAfterOverlappingCompletion(t *testing.T) {
+	for _, start := range []string{"byspace_turn_started", "turn_start"} {
+		t.Run(start, func(t *testing.T) {
+			srv := newIsolatedTestServer(t, t.TempDir())
+			rec := store.AgentRecord{ID: "turn-order", Cwd: t.TempDir(), Provider: "mock", LastStatus: "idle",
+				Persistence:     &store.AgentPersistenceHandle{Provider: "mock", SessionID: "native", NativeHandle: "native"},
+				ProviderHistory: &store.ProviderHistory{},
+			}
+			if err := srv.store.UpsertAgent(rec); err != nil {
+				t.Fatal(err)
+			}
+			peer := &idleStubSession{}
+			if _, err := srv.registerAgentSession(rec, peer); err != nil {
+				t.Fatal(err)
+			}
+			peer.emit(map[string]any{"type": start, "turnId": "first"})
+			gate := &turnCompletedRecordGate{entered: make(chan struct{}), release: make(chan struct{})}
+			unblock := sync.OnceFunc(func() { close(gate.release) })
+			defer unblock()
+			peer.SeedTimeline([]sdk.TimelineEntry{{Seq: 1, Item: sdk.TimelineItem{Type: "custom_message", CustomType: "gate", Content: "first", Display: true, Details: gate}}})
+			var events sync.WaitGroup
+			events.Go(func() { peer.emit(map[string]any{"type": "byspace_turn_completed", "turnId": "first"}) })
+			awaitShutdownSignal(t, gate.entered, "first outcome write")
+			events.Go(func() { peer.emit(map[string]any{"type": start, "turnId": "second"}) })
+			unblock()
+			events.Wait()
+			saved, err := srv.store.GetAgent(rec.ID)
+			if err != nil || saved == nil || saved.LastStatus != "running" || saved.LastActivityAt == "" {
+				t.Fatalf("second turn inherited stale status: %+v err=%v", saved, err)
+			}
+			if got := srv.currentTurn(rec.ID); got.state != turnRunning || !strings.HasSuffix(got.id, ":second") {
+				t.Fatalf("second turn did not own the runtime: %+v", got)
+			}
+		})
+	}
+}
+
 func TestStaleTerminalEventDoesNotSettleNewTurn(t *testing.T) {
 	for _, kind := range []string{"byspace_turn_completed", "byspace_turn_canceled", "byspace_turn_failed"} {
 		for _, stale := range []struct{ name, id, token string }{
@@ -84,6 +123,25 @@ func TestStaleFailureCannotOverwriteAlreadyCompletedTurn(t *testing.T) {
 	}
 }
 
+func TestUnannouncedFailureCannotReplaceSettledTurn(t *testing.T) {
+	srv, wire, rec := newTerminalEventSession(t, nil)
+	wire.deliver(map[string]any{"type": "byspace_turn_completed", "turnId": "current"})
+	// Let the completed turn's legitimate final usage update reach the wire
+	// before observing the delayed event.
+	if err := srv.runtimeForRead(rec.ID).waitForUsage(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	observer := attachRecordingSink(srv)
+	wire.deliver(map[string]any{"type": "byspace_turn_failed", "turnId": "not-an-admitted-turn", "error": "out of order"})
+	saved, err := srv.store.GetAgent(rec.ID)
+	if err != nil || saved == nil || saved.LastStatus != "idle" || saved.LastError != nil {
+		t.Fatalf("unannounced failure replaced completed turn: %+v err=%v", saved, err)
+	}
+	if frames := decodeRecordedMessages(t, observer); len(frames) != 0 {
+		t.Fatalf("unannounced failure published %d frames: %+v", len(frames), frames)
+	}
+}
+
 func TestTerminalEventCannotSettleReplacement(t *testing.T) {
 	for _, kind := range []string{"byspace_turn_completed", "byspace_turn_canceled", "byspace_turn_failed"} {
 		for _, replacement := range []string{"session", "turn", "token"} {
@@ -118,6 +176,43 @@ func TestTerminalEventCannotSettleReplacement(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The attention frame follows the durable commit, but socket delivery can
+// yield to removal before the same callback sends its timeline frame.
+func TestDeletedAgentDoesNotPublishAfterTerminalAttention(t *testing.T) {
+	for _, kind := range []string{"byspace_turn_completed", "byspace_turn_failed"} {
+		t.Run(kind, func(t *testing.T) {
+			srv := newIsolatedTestServer(t, t.TempDir())
+			rec := storedAgent(t, srv, "remove-after-commit", "mock", "owned-session")
+			peer := &idleStubSession{}
+			if _, err := srv.registerAgentSession(rec, peer); err != nil {
+				t.Fatal(err)
+			}
+			peer.emit(map[string]any{"type": "byspace_turn_started", "turnId": "current"})
+			sink := &recordingSink{}
+			inbound := srv.openInboundSession(t.Context(), sink)
+			defer inbound.cancelSession()
+			inbound.handleTextFrame(helloFrame(t))
+			inbound.handleTextFrame(subscribeFrame(t, "view", []string{rec.ID}))
+			sink.reset()
+			sink.mu.Lock()
+			sink.onText = func(text string) {
+				if strings.Contains(text, `"agent_attention_required"`) {
+					srv.handleDeleteAgent(t.Context(), sink, request(t, map[string]any{"agentId": rec.ID, "requestId": "delete"}))
+				}
+			}
+			sink.mu.Unlock()
+			peer.emit(map[string]any{"type": kind, "turnId": "current", "error": "failed"})
+			frames := sessionTypes(sink)
+			if len(frames) != 2 || frames[0] != "agent_attention_required" || frames[1] != "agent_deleted" {
+				t.Fatalf("expected attention then deletion with no further agent frames, got %v", frames)
+			}
+			if saved, err := srv.store.GetAgent(rec.ID); err != nil || saved != nil {
+				t.Fatalf("deleted record reappeared: %+v err=%v", saved, err)
+			}
+		})
 	}
 }
 

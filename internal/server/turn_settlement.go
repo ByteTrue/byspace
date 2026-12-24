@@ -9,14 +9,14 @@ import (
 
 // Pi and OMP supply a prompt token. Other providers can deliver a keyed
 // terminal event after the next turn has already been announced.
-func (mp *managedPi) acceptsTurnEnd(event map[string]any) bool {
+func (s *Server) acceptsTurnEnd(mp *managedPi, event map[string]any) bool {
 	if token := eventString(event, "turnToken"); token != "" && token != mp.session.TurnToken() {
 		return false
 	}
-	return mp.acceptsTurnID(eventString(event, "turnId"))
+	return s.acceptsTurnID(mp, eventString(event, "turnId"))
 }
 
-func (mp *managedPi) acceptsTurnID(id string) bool {
+func (s *Server) acceptsTurnID(mp *managedPi, id string) bool {
 	if id == "" {
 		return true
 	}
@@ -24,16 +24,33 @@ func (mp *managedPi) acceptsTurnID(id string) bool {
 	if latest.state == turnRunning {
 		return latest.id == id
 	}
-	// Some native providers deliver an end without a start. Accept a new
-	// identity, but never let a known terminal turn settle a second time.
 	known, _ := mp.turns.lookup(id)
-	return known.state == turnUnknown
+	if known.state != turnUnknown {
+		return false
+	}
+	// Some providers omit the start. An unfamiliar ID after a completed
+	// turn needs independent evidence of admission (e.g. Chief holds its
+	// reservation through the reply); an evicted ID alone is not enough.
+	if latest.state == turnUnknown {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return mp.admittedPrompts > 0
 }
 
 // A callback admitted before shutdown may finish persisting while Close drains
 // the provider. A deliberate runtime replacement never inherits that exception.
 func (s *Server) ownsTurnLocked(mp *managedPi, id string, seq int64) bool {
 	return s.agents[id] == mp && (!mp.closing.Load() || s.closing) && mp.turnSeq == seq
+}
+
+// Inbox, attention and timeline delivery can call out to other owners. Do
+// not resume publishing an outcome if those calls retired the runtime.
+func (s *Server) ownsTurn(mp *managedPi, id string, seq int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ownsTurnLocked(mp, id, seq)
 }
 
 func (s *Server) currentTurnRecord(mp *managedPi, id string, seq int64) (store.AgentRecord, bool) {
@@ -44,6 +61,58 @@ func (s *Server) currentTurnRecord(mp *managedPi, id string, seq int64) (store.A
 	}
 	rec := mp.recordSnapshot()
 	return rec, rec.ArchivedAt == nil
+}
+
+func sameTurnOwner(current *store.AgentRecord, owner store.AgentRecord) bool {
+	if current.ProviderHistory != nil || owner.ProviderHistory != nil {
+		return sameHandoffTarget(current, owner)
+	}
+	// Initial handle sync may have committed just before the first turn.
+	return current.ArchivedAt == nil && current.Provider == owner.Provider &&
+		(owner.Persistence == nil || samePersistenceIdentity(current.Persistence, owner.Persistence))
+}
+
+// A terminal write can already be inside the store when the provider announces
+// its next turn. Order the two commits so a cold read cannot inherit the old
+// outcome while the live session has already advanced to running.
+func (s *Server) commitTurnStart(mp *managedPi, id string, seq int64, turnID, at string, poll bool) (store.AgentRecord, bool) {
+	mp.turnWriteMu.Lock()
+	defer mp.turnWriteMu.Unlock()
+	owner, ok := s.currentTurnRecord(mp, id, seq)
+	if !ok {
+		return store.AgentRecord{}, false
+	}
+	project := func(record *store.AgentRecord) {
+		record.LastStatus = "running"
+		record.UpdatedAt = laterRFC3339(record.UpdatedAt, at)
+		record.LastActivityAt = laterRFC3339(record.LastActivityAt, at)
+	}
+	_, updated, err := s.store.UpdateAgent(id, func(current *store.AgentRecord) bool {
+		if !sameTurnOwner(current, owner) {
+			return false
+		}
+		project(current)
+		return true
+	})
+	if err != nil {
+		slog.Warn("could not save turn start", "agentId", id, "error", err)
+	}
+	if !updated {
+		return store.AgentRecord{}, false
+	}
+	s.mu.Lock()
+	if !s.ownsTurnLocked(mp, id, seq) {
+		s.mu.Unlock()
+		return store.AgentRecord{}, false
+	}
+	mp.turnSeq++
+	started := mp.mutateRecord(project)
+	s.mu.Unlock()
+	mp.turns.record(turnID, turnRunning, "")
+	if poll {
+		mp.startUsagePolling(s, mp.session)
+	}
+	return started, true
 }
 
 type turnEnd struct {
@@ -87,18 +156,16 @@ func (s *Server) settleTurn(mp *managedPi, id string, end turnEnd) (turnSettleme
 		return settled, false, nil
 	}
 
-	// Commit the outcome and badge together. Order their projection with manual
-	// attention changes, without holding any state lock across storage.
-	mp.attentionWriteMu.Lock()
-	defer mp.attentionWriteMu.Unlock()
+	// Serialize the operation with new starts and manual badge changes.
+	// Server.mu and the runtime record lock stay free during the write.
+	mp.turnWriteMu.Lock()
+	defer mp.turnWriteMu.Unlock()
 	owner, ok := s.currentTurnRecord(mp, id, end.seq)
-	if !ok || !mp.acceptsTurnID(end.id) {
+	if !ok || !s.acceptsTurnID(mp, end.id) {
 		return settled, false, nil
 	}
 	saved, updated, err := s.store.UpdateAgent(id, func(rec *store.AgentRecord) bool {
-		if rec.ArchivedAt != nil || rec.Provider != owner.Provider ||
-			(owner.Persistence != nil && !samePersistenceIdentity(rec.Persistence, owner.Persistence)) ||
-			(owner.ProviderHistory != nil && !sameHandoffTarget(rec, owner)) {
+		if !sameTurnOwner(rec, owner) {
 			return false
 		}
 		end.project(rec, rows)
@@ -114,17 +181,19 @@ func (s *Server) settleTurn(mp *managedPi, id string, end turnEnd) (turnSettleme
 	})
 	if err != nil {
 		slog.Warn("could not save agent turn", "agentId", id, "outcome", end.outcome, "error", err)
-		return settled, false, err
-	}
-	if !updated {
-		return settled, false, nil
 	}
 	s.mu.Lock()
 	if !s.ownsTurnLocked(mp, id, end.seq) {
 		s.mu.Unlock()
 		return settled, false, nil
 	}
+	// The provider has finished even if its outcome could not be saved.
+	// Stop only this turn's sampler, without publishing a refused transition.
 	mp.stopUsagePolling()
+	if err != nil || !updated {
+		s.mu.Unlock()
+		return settled, false, err
+	}
 	mp.inboxWakePending = true
 	settled.snapshot = mp.mutateRecord(func(rec *store.AgentRecord) {
 		end.project(rec, rows)

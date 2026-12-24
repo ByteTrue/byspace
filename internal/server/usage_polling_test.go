@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -101,6 +102,122 @@ func TestServerCloseDrainsAgentUsageBeforeClosingProvider(t *testing.T) {
 	}
 }
 
+// A provider can return from WaitForFinish while its final usage projection
+// is still writing to the last client. That is not a competing prompt.
+func TestProviderSwitchJoinsFinalUsageDelivery(t *testing.T) {
+	srv := newAgentCreateTestServer(t)
+	cfg := srv.store.LoadDaemonConfig()
+	cfg["providers"] = map[string]any{"other": map[string]any{"extends": "mock", "enabled": true}}
+	if _, err := srv.store.SaveDaemonConfigChecked(cfg); err != nil {
+		t.Fatal(err)
+	}
+	rec := storedAgent(t, srv, "switch-final-usage", "mock", "source-session")
+	peer := &gatedUsageSession{
+		entered: make(chan context.Context, 1), release: make(chan struct{}),
+		exited: make(chan struct{}), closed: make(chan struct{}),
+	}
+	unblock := sync.OnceFunc(func() { close(peer.release) })
+	defer unblock()
+	if _, err := srv.registerAgentSession(rec, peer); err != nil {
+		t.Fatal(err)
+	}
+	peer.emit(map[string]any{"type": "byspace_turn_started", "turnId": "first"})
+	peer.emit(map[string]any{"type": "byspace_turn_completed", "turnId": "first"})
+	var usage context.Context
+	select {
+	case usage = <-peer.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("final usage did not reach provider")
+	}
+	sending, resume := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(resume) })
+	defer release()
+	observer := addTestClient(srv)
+	hold := sync.OnceFunc(func() { close(sending); <-resume })
+	observer.mu.Lock()
+	observer.onText = func(text string) {
+		if strings.Contains(text, `"lastUsage"`) {
+			hold()
+		}
+	}
+	observer.mu.Unlock()
+	unblock()
+	awaitShutdownSignal(t, sending, "final usage delivery")
+	caller := &recordingSink{}
+	raw := request(t, map[string]any{"agentId": rec.ID, "text": "second", "messageId": "message-2", "providerSwitch": map[string]any{"provider": "other"}})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		srv.handleSendAgentMessage(t.Context(), caller, raw)
+	}()
+	defer func() { release(); awaitShutdownSignal(t, done, "switch after delivery") }()
+	select {
+	case <-done:
+		t.Fatalf("switch returned before final usage settled: %v", responsePayload(t, caller))
+	case <-usage.Done():
+		if usage.Err() != context.Canceled {
+			t.Fatalf("final usage expired instead of being canceled: %v", usage.Err())
+		}
+	}
+	release()
+	awaitShutdownSignal(t, done, "switch after delivery")
+	if p := responsePayload(t, caller); p["accepted"] != true {
+		t.Fatalf("provider switch refused after delivery: %v", p)
+	}
+	if saved, err := srv.store.GetAgent(rec.ID); err != nil || saved == nil || saved.Provider != "other" {
+		t.Fatalf("replacement not persisted: %+v err=%v", saved, err)
+	}
+}
+
+// A failed status write leaves the outcome pending, not the provider running.
+// Observe the in-flight request itself: no later turn or shutdown should have
+// to cancel it, and the eventual answer must not publish usage.
+func TestTerminalWriteFailureCancelsProviderUsage(t *testing.T) {
+	for _, kind := range []string{"byspace_turn_completed", "byspace_turn_canceled", "byspace_turn_failed"} {
+		t.Run(kind, func(t *testing.T) {
+			srv := newIsolatedTestServer(t, t.TempDir())
+			peer := &gatedUsageSession{
+				entered: make(chan context.Context, 1), release: make(chan struct{}),
+				exited: make(chan struct{}), closed: make(chan struct{}),
+			}
+			release := sync.OnceFunc(func() { close(peer.release) })
+			defer release()
+			rec := store.AgentRecord{ID: "failed-settlement", Cwd: t.TempDir(), Provider: "mock", LastStatus: "running",
+				Persistence: &store.AgentPersistenceHandle{Provider: "mock", SessionID: "metered", NativeHandle: "metered"},
+			}
+			if err := srv.store.UpsertAgent(rec); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := srv.registerAgentSession(rec, peer); err != nil {
+				t.Fatal(err)
+			}
+			peer.emit(map[string]any{"type": "byspace_turn_started", "turnId": "turn"})
+			var request context.Context
+			select {
+			case request = <-peer.entered:
+			case <-time.After(10 * time.Second):
+				t.Fatal("provider did not receive a usage request")
+			}
+			restore := relocateAgentRecordForFailedWrite(t, srv.homeDir, rec.ID, rec.Cwd)
+			sink := addTestClient(srv)
+			peer.emit(map[string]any{"type": kind, "turnId": "turn", "error": "provider failed"})
+			if request.Err() != context.Canceled {
+				t.Fatalf("terminal write failure left the usage request running: %v", request.Err())
+			}
+			release()
+			awaitShutdownSignal(t, peer.exited, "canceled provider usage")
+			restore()
+			saved, err := srv.store.GetAgent(rec.ID)
+			if err != nil || saved == nil || saved.LastStatus != "running" || saved.RequiresAttention || saved.Usage != nil {
+				t.Fatalf("failed terminal write changed the record: %+v err=%v", saved, err)
+			}
+			if got := sessionTypes(sink); len(got) != 0 {
+				t.Fatalf("published an uncommitted outcome: %v", got)
+			}
+		})
+	}
+}
+
 type archiveUsageSession struct{ *gatedUsageSession }
 
 func (p *archiveUsageSession) CloseAndWait() error { return p.Close() }
@@ -142,6 +259,38 @@ func TestRuntimeCloseDrainsUsageBeforeClosingProvider(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestSwitchWaitsForOnlyTheCapturedFinalLookup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		peer := &gatedUsageSession{
+			entered: make(chan context.Context, 1), release: make(chan struct{}), exited: make(chan struct{}),
+		}
+		srv := &Server{}
+		mp := &managedPi{session: peer}
+		mp.startUsageSample(srv, peer, true)
+		request := <-peer.entered
+		result := make(chan error, 1)
+		go func() { result <- mp.drainFinalUsage(t.Context()) }()
+		<-request.Done()
+		if request.Err() != context.Canceled {
+			t.Fatalf("switch did not cancel the provider lookup: %v", request.Err())
+		}
+		// A new provider turn can arrive before the canceled request unwinds.
+		// Its periodic sampler must not extend the switch's wait indefinitely.
+		mp.startUsagePolling(srv, peer)
+		defer mp.stopAndDrainUsage()
+		close(peer.release)
+		synctest.Wait()
+		select {
+		case err := <-result:
+			if err != nil {
+				t.Fatal(err)
+			}
+		default:
+			t.Fatal("switch joined the next turn's periodic sampler")
+		}
+	})
 }
 
 func TestRuntimeCloseWaitsForSupersededFinalUsage(t *testing.T) {

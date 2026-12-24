@@ -14,6 +14,7 @@ import (
 type usageSample struct {
 	cancel context.CancelFunc
 	final  bool
+	done   chan struct{} // this worker only; usageDrained joins the entire runtime
 }
 
 func (mp *managedPi) startUsagePolling(s *Server, sess providers.ManagedSession) {
@@ -40,7 +41,7 @@ func (mp *managedPi) startUsageSample(s *Server, sess providers.ManagedSession, 
 		return
 	}
 	ctx, cancel := context.WithCancel(s.backgroundContext())
-	sample := &usageSample{cancel: cancel, final: final}
+	sample := &usageSample{cancel: cancel, final: final, done: make(chan struct{})}
 	mp.usage = sample
 	if mp.usageWorkers == 0 {
 		mp.usageDrained = make(chan struct{})
@@ -52,6 +53,7 @@ func (mp *managedPi) startUsageSample(s *Server, sess providers.ManagedSession, 
 	}
 	go func() {
 		defer s.bgWg.Done()
+		defer close(sample.done)
 		defer mp.endUsageSample(sample)
 		if final {
 			s.captureFinalUsage(ctx, mp, sess)
@@ -110,8 +112,26 @@ func (mp *managedPi) usageDrain() <-chan struct{} {
 	return mp.usageDrained
 }
 
+// A switch may follow WaitForFinish while the final lookup is delivering
+// its last frame. Cancel that lookup and join the delivery before testing
+// the source's settlement reservations. Never interrupt a running sampler.
+func (mp *managedPi) drainFinalUsage(ctx context.Context) error {
+	mp.usageMu.Lock()
+	current := mp.usage
+	mp.usageMu.Unlock()
+	if current == nil || !current.final {
+		return nil
+	}
+	current.cancel()
+	return waitUsageDrain(ctx, current.done)
+}
+
 func (mp *managedPi) waitForUsage(ctx context.Context) error {
-	if done := mp.usageDrain(); done != nil {
+	return waitUsageDrain(ctx, mp.usageDrain())
+}
+
+func waitUsageDrain(ctx context.Context, done <-chan struct{}) error {
+	if done != nil {
 		select {
 		case <-done:
 		case <-ctx.Done():

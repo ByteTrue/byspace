@@ -31,6 +31,9 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 	}
 	release := s.beginLifecycleMutation(id)
 	fail := func(err error) (*managedPi, func(), error) { release(); return nil, nil, err }
+	if err := old.drainFinalUsage(ctx); err != nil {
+		return fail(err)
+	}
 	s.mu.Lock()
 	current := s.agents[id] == old && !old.closing.Load() && old.admittedPrompts == 0 && old.settlingTurns == 0
 	s.mu.Unlock()
