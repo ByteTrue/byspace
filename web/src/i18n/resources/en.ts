@@ -714,6 +714,9 @@ export const en = {
         reloadedAgent: "Reloaded agent",
         failedToReloadAgent: "Failed to reload agent",
         failedToCloseAgent: "Failed to close agent",
+        bulkArchiveFailedTitle: "Couldn't close {{count}} agent tab(s)",
+        bulkArchiveFailed:
+          "The host couldn't archive these agents. Their tabs are still open. Check the host and try again.",
       },
       confirmations: {
         close: "Close",
