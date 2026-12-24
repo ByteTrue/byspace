@@ -83,7 +83,10 @@ func (s *Server) probeProviderCatalog(ctx context.Context, cfg map[string]any, c
 	configs := providersFromConfig(cfg)
 	config, _ := configs[id].(map[string]any)
 	launch := providerCatalogLaunch(id, config, s.piCommand)
-	identityParts := []any{id, config, providerLaunchIdentity(launch), gooseCatalogFingerprint(configs)}
+	identityParts := []any{id, config, providerLaunchIdentity(launch)}
+	if id == "goose" {
+		identityParts = append(identityParts, gooseCatalogFingerprint(configs))
+	}
 	identity, _ := json.Marshal(identityParts)
 	key := string(identity)
 	s.providerCatalogMu.Lock()
