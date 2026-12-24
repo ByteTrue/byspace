@@ -21,6 +21,10 @@ const PAIRING_E2E_SPECS = [
 const TARGETED_SERVER_TESTS =
   "TestMCP|TestAgentMCP|TestNetworkTunnel|TestTunnelExposure|TestWorkspaceScript|TestBuiltin|TestSessionScope|TestConnected|TestHostTarget|TestOwnerIPC|TestDaemonTailscale|TestAccess";
 
+// A verification step whose root exits is complete; lingering Windows descendants
+// get a short bounded drain before the helper closes its kill-on-close job.
+const WINDOWS_LINGER_GRACE_MS = 1_000;
+
 export function createVerificationSteps(repoRoot = ROOT) {
   const guardTests = readdirSync(join(repoRoot, "scripts"))
     .filter((name) => name.endsWith(".test.mjs"))
@@ -329,6 +333,7 @@ export function runVerificationCommand(step, options = {}) {
       platform,
       windowsHide: platform === "win32",
       windowsVerbatimArguments: invocation.options.windowsVerbatimArguments === true,
+      windowsDrainMs: WINDOWS_LINGER_GRACE_MS,
       detached: platform !== "win32",
     });
   } catch (error) {
@@ -344,8 +349,13 @@ export function runVerificationCommand(step, options = {}) {
     }
   });
   child.once("close", (code, exitSignal) => {
+    const launchError = child.launchError ?? null;
+    if (launchError && !aborted) {
+      finish(failedResult(launchError));
+      return;
+    }
     finish({
-      ok: !spawnError && !aborted && code === 0,
+      ok: !spawnError && !launchError && !aborted && code === 0,
       status: code,
       signal: exitSignal,
       error: spawnError,

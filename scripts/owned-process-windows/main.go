@@ -9,12 +9,22 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
+
+type options struct {
+	verbatim   bool
+	hide       bool
+	statusPath string
+	drainMs    int64
+	command    string
+	args       []string
+}
 
 // Node's child_process cannot create a Job Object atomically at process creation. This
 // helper owns a private kill-on-close job and creates the requested command directly inside
@@ -23,39 +33,67 @@ import (
 // last job handle and the kernel terminates the whole tree, including descendants whose
 // intermediate parents already exited or that still hold the node runner's stdio pipes.
 func main() {
-	verbatim, hide, command, args, err := parseArgs(os.Args[1:])
+	opts, err := parseArgs(os.Args[1:])
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		reportFailure(opts.statusPath, err)
 		os.Exit(2)
 	}
-	code, err := run(command, args, verbatim, hide)
+	code, err := run(opts)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		reportFailure(opts.statusPath, err)
 		os.Exit(1)
 	}
 	os.Exit(int(code))
 }
 
-func parseArgs(argv []string) (bool, bool, string, []string, error) {
-	verbatim, hide := false, false
+func reportFailure(statusPath string, err error) {
+	if statusPath != "" {
+		writeErr := os.WriteFile(statusPath, []byte(err.Error()), 0o600)
+		if writeErr == nil {
+			return
+		}
+		fmt.Fprintf(os.Stderr, "owned-process: write status: %v\n", writeErr)
+	}
+	fmt.Fprintln(os.Stderr, err)
+}
+
+func parseArgs(argv []string) (options, error) {
+	opts := options{drainMs: -1}
 	for len(argv) > 0 {
 		switch argv[0] {
 		case "--":
 			argv = argv[1:]
 			if len(argv) == 0 || argv[0] == "" {
-				return false, false, "", nil, errors.New("owned-process: missing command")
+				return opts, errors.New("owned-process: missing command")
 			}
-			return verbatim, hide, argv[0], argv[1:], nil
+			opts.command, opts.args = argv[0], argv[1:]
+			return opts, nil
 		case "--verbatim":
-			verbatim = true
+			opts.verbatim = true
 		case "--hide":
-			hide = true
+			opts.hide = true
+		case "--status":
+			if len(argv) < 2 || argv[1] == "" {
+				return opts, errors.New("owned-process: --status requires a path")
+			}
+			opts.statusPath = argv[1]
+			argv = argv[1:]
+		case "--drain-ms":
+			if len(argv) < 2 {
+				return opts, errors.New("owned-process: --drain-ms requires milliseconds")
+			}
+			value, err := strconv.ParseInt(argv[1], 10, 64)
+			if err != nil || value < 0 {
+				return opts, fmt.Errorf("owned-process: invalid --drain-ms value %q", argv[1])
+			}
+			opts.drainMs = value
+			argv = argv[1:]
 		default:
-			return false, false, "", nil, fmt.Errorf("owned-process: unknown option %q", argv[0])
+			return opts, fmt.Errorf("owned-process: unknown option %q", argv[0])
 		}
 		argv = argv[1:]
 	}
-	return false, false, "", nil, errors.New("owned-process: missing -- command")
+	return opts, errors.New("owned-process: missing -- command")
 }
 
 func resolveCommand(command string) (string, error) {
@@ -120,7 +158,8 @@ func commandLine(command string, args []string, verbatim bool) string {
 	return windows.ComposeCommandLine(append([]string{command}, args...))
 }
 
-func run(command string, args []string, verbatim, hide bool) (uint32, error) {
+func run(opts options) (uint32, error) {
+	command, args := opts.command, opts.args
 	executable, err := resolveCommand(command)
 	if err != nil {
 		return 1, err
@@ -129,7 +168,7 @@ func run(command string, args []string, verbatim, hide bool) (uint32, error) {
 	if err != nil {
 		return 1, err
 	}
-	line, err := windows.UTF16PtrFromString(commandLine(command, args, verbatim))
+	line, err := windows.UTF16PtrFromString(commandLine(command, args, opts.verbatim))
 	if err != nil {
 		return 1, err
 	}
@@ -192,7 +231,7 @@ func run(command string, args []string, verbatim, hide bool) (uint32, error) {
 	startup.Flags = windows.STARTF_USESTDHANDLES
 	startup.StdInput, startup.StdOutput, startup.StdErr = handles[0], handles[1], handles[2]
 	flags := uint32(windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_UNICODE_ENVIRONMENT)
-	if hide {
+	if opts.hide {
 		flags |= windows.CREATE_NO_WINDOW
 	}
 	var created windows.ProcessInformation
@@ -223,7 +262,7 @@ func run(command string, args []string, verbatim, hide bool) (uint32, error) {
 	if err = windows.GetExitCodeProcess(created.Process, &exitCode); err != nil {
 		return 1, fmt.Errorf("owned-process: exit code: %w", err)
 	}
-	if err = waitJobEmpty(job); err != nil {
+	if err = waitJobEmpty(job, opts.drainMs); err != nil {
 		return 1, err
 	}
 	return exitCode, nil
@@ -240,7 +279,13 @@ type jobAccounting struct {
 	TotalTerminatedProcesses  uint32
 }
 
-func waitJobEmpty(job windows.Handle) error {
+func waitJobEmpty(job windows.Handle, drainMs int64) error {
+	var drainDeadline time.Time
+	if drainMs >= 0 {
+		drainDeadline = time.Now().Add(time.Duration(drainMs) * time.Millisecond)
+	}
+	terminating := false
+	var terminateDeadline time.Time
 	for {
 		var accounting jobAccounting
 		var returned uint32
@@ -255,6 +300,18 @@ func waitJobEmpty(job windows.Handle) error {
 		}
 		if accounting.ActiveProcesses == 0 {
 			return nil
+		}
+		now := time.Now()
+		if !terminating && drainMs >= 0 && !now.Before(drainDeadline) {
+			if err := windows.TerminateJobObject(job, 1); err != nil {
+				return fmt.Errorf("owned-process: terminate lingering descendants: %w", err)
+			}
+			terminating = true
+			terminateDeadline = now.Add(2 * time.Second)
+			continue
+		}
+		if terminating && !now.Before(terminateDeadline) {
+			return errors.New("owned-process: lingering descendants did not exit after terminate")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

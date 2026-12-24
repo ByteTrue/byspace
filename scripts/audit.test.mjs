@@ -1,11 +1,21 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
-import { terminateProcessTree } from "./child-process-tree.mjs";
+import { spawnProcess, terminateProcessTree } from "./child-process-tree.mjs";
 import {
   DEFAULT_PACKAGE_TIMEOUT_MS,
   runCommandAsync,
@@ -349,6 +359,91 @@ test("audited commands report success, failure status, timeout and cancellation 
 
   assert.ok(DEFAULT_PACKAGE_TIMEOUT_MS > 0);
 });
+
+test("audited commands distinguish launch failures from a target that exits 1", async () => {
+  const genuine = await runCommandAsync(
+    process.execPath,
+    [
+      "-e",
+      `process.stdout.write("app-out\\n"); process.stderr.write("owned-process: launch fake\\n"); process.exit(1);`,
+    ],
+    { timeoutMs: 10_000, label: "genuine-exit-one" },
+  );
+  assert.equal(genuine.ok, false);
+  assert.equal(genuine.status, 1);
+  assert.equal(genuine.timedOut, false);
+  assert.equal(genuine.cancelled, false);
+  assert.equal(genuine.error, undefined);
+  assert.notEqual(genuine.launchFailed, true);
+  assert.match(genuine.out, /app-out/);
+  assert.match(genuine.out, /owned-process: launch fake/);
+  assert.doesNotMatch(genuine.out, /无法启动/);
+
+  const missingCommand = `byspace-missing-command-${process.pid}-${Date.now()}`;
+  const missing = await runCommandAsync(missingCommand, [], {
+    timeoutMs: 10_000,
+    label: "missing-command",
+  });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.timedOut, false);
+  assert.equal(missing.cancelled, false);
+  assert.equal(missing.launchFailed, true);
+  assert.ok(missing.error instanceof Error);
+  assert.notEqual(missing.status, 1);
+  assert.match(missing.out, /\[audit\] 无法启动：missing-command：/);
+});
+
+test(
+  "audit reports a synchronous Windows helper build failure as a launch failure",
+  { skip: process.platform !== "win32", timeout: 30_000 },
+  async () => {
+    const dir = tempDir("byspace-audit-build-error-");
+    try {
+      const out = join(dir, "result.json");
+      const driver = join(dir, "driver.mjs");
+      const moduleUrl = new URL("./audit-runner.mjs", import.meta.url).href;
+      writeFileSync(
+        driver,
+        `import { writeFileSync } from "node:fs";
+import { runCommandAsync } from ${JSON.stringify(moduleUrl)};
+const result = await runCommandAsync(process.execPath, ["-e", "process.exit(0)"], {
+  timeoutMs: 10_000,
+  label: "build-error",
+});
+writeFileSync(process.env.AUDIT_BUILD_ERROR_OUT, JSON.stringify({
+  ok: result.ok,
+  status: result.status,
+  launchFailed: result.launchFailed,
+  error: result.error instanceof Error ? result.error.message : String(result.error),
+  out: result.out,
+}));
+`,
+      );
+      const child = spawnSync(process.execPath, [driver], {
+        cwd: dir,
+        env: {
+          ...process.env,
+          GOFLAGS: "-not-a-valid-flag",
+          AUDIT_BUILD_ERROR_OUT: out,
+        },
+        encoding: "utf8",
+        timeout: 20_000,
+        windowsHide: true,
+      });
+      assert.equal(child.status, 0, child.stdout + child.stderr);
+      const result = JSON.parse(readFileSync(out, "utf8"));
+      assert.equal(result.ok, false);
+      assert.equal(result.launchFailed, true);
+      assert.notEqual(result.status, 1);
+      assert.match(
+        result.out,
+        /\[audit\] 无法启动：build-error：.*Could not build the Windows owned-process helper/,
+      );
+    } finally {
+      cleanup(dir);
+    }
+  },
+);
 
 test("a POSIX worker exiting before its stubborn descendant does not end group cleanup", async () => {
   const child = { pid: 1234, exitCode: null, signalCode: null };
@@ -1040,3 +1135,264 @@ test("audit CLI options parse shard and timeout overrides and reject invalid val
     assert.throws(() => parseAuditArgs([arg]));
   }
 });
+
+const CHILD_PROCESS_TREE_MODULE_URL = new URL("./child-process-tree.mjs", import.meta.url).href;
+const WINDOWS_HELPER_SOURCE = fileURLToPath(
+  new URL("./owned-process-windows/main.go", import.meta.url),
+);
+
+function nodeGoArch(arch) {
+  return { x64: "amd64", arm64: "arm64", ia32: "386", arm: "arm" }[arch] ?? arch;
+}
+
+function goBuildEnv() {
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (/^(?:GOOS|GOARCH|CGO_ENABLED)$/i.test(key)) delete env[key];
+  }
+  return {
+    ...env,
+    GOOS: "windows",
+    GOARCH: nodeGoArch(process.arch),
+    CGO_ENABLED: "0",
+  };
+}
+
+function waitForSpawnExit(child) {
+  return new Promise((resolveExit, reject) => {
+    child.once("error", reject);
+    child.once("close", (code, signal) => resolveExit({ code, signal }));
+  });
+}
+
+function captureSpawnChild(child) {
+  let stdout = "";
+  let stderr = "";
+  child.stdout?.setEncoding("utf8");
+  child.stderr?.setEncoding("utf8");
+  child.stdout?.on("data", (chunk) => {
+    stdout += chunk;
+  });
+  child.stderr?.on("data", (chunk) => {
+    stderr += chunk;
+  });
+  return {
+    result: waitForSpawnExit(child).then((exit) => ({ ...exit, stdout, stderr })),
+  };
+}
+
+test("spawnProcess preserves target arguments, cwd, environment, stdio and exit code", async () => {
+  const dir = tempDir("byspace-spawn-preserve-");
+  try {
+    const script = join(dir, "target.cjs");
+    const capture = join(dir, "capture.json");
+    writeFileSync(
+      script,
+      `const fs = require("node:fs");
+fs.writeFileSync(process.env.SPAWN_PRESERVE_OUT, JSON.stringify({
+  args: process.argv.slice(2),
+  cwd: process.cwd(),
+  env: process.env.SPAWN_PRESERVE_VALUE,
+}));
+process.stdout.write("target stdout\\n");
+process.stderr.write("target stderr\\n");
+process.exitCode = 7;
+`,
+    );
+    const targetArgs = [
+      "--status",
+      "target-value",
+      "--drain-ms",
+      "123",
+      "--verbatim",
+      "--hide",
+      "--",
+      "two words",
+      "a&b",
+    ];
+    const child = spawnProcess(process.execPath, [script, ...targetArgs], {
+      cwd: dir,
+      env: { ...process.env, SPAWN_PRESERVE_OUT: capture, SPAWN_PRESERVE_VALUE: "fixture" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const { result } = captureSpawnChild(child);
+    const exit = await settleWithin(result, 15_000, "spawned target never exited");
+    assert.equal(exit.code, 7);
+    assert.equal(exit.signal, null);
+    assert.equal(exit.stdout, "target stdout\n");
+    assert.equal(exit.stderr, "target stderr\n");
+    assert.deepEqual(JSON.parse(readFileSync(capture, "utf8")), {
+      args: targetArgs,
+      cwd: dir,
+      env: "fixture",
+    });
+  } finally {
+    cleanup(dir);
+  }
+});
+
+test(
+  "Windows helper ignores a pre-seeded executable in a predictable shared temp cache",
+  { skip: process.platform !== "win32", timeout: 60_000 },
+  async () => {
+    const root = tempDir("byspace-helper-preseed-");
+    try {
+      const digest = createHash("sha256")
+        .update(readFileSync(WINDOWS_HELPER_SOURCE))
+        .digest("hex")
+        .slice(0, 16);
+      const sharedCache = join(root, `byspace-owned-process-${digest}-${process.arch}`);
+      mkdirSync(sharedCache, { recursive: true });
+      const seededExecutable = join(sharedCache, "owned-process.exe");
+      const sentinelSource = join(root, "sentinel");
+      mkdirSync(sentinelSource, { recursive: true });
+      const sentinelGo = join(sentinelSource, "main.go");
+      writeFileSync(
+        sentinelGo,
+        `package main
+import "os"
+func main() {
+  _ = os.WriteFile(os.Getenv("SPAWN_SENTINEL_MARKER"), []byte("executed"), 0o600)
+}
+`,
+      );
+      const built = spawnSync("go", ["build", "-o", seededExecutable, sentinelGo], {
+        cwd: sentinelSource,
+        env: goBuildEnv(),
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      assert.equal(built.status, 0, built.error?.message ?? built.stderr);
+      assert.ok(existsSync(seededExecutable));
+
+      const marker = join(root, "sentinel.txt");
+      const targetFile = join(root, "target.txt");
+      const driver = join(root, "driver.mjs");
+      writeFileSync(
+        driver,
+        `import { spawnProcess } from ${JSON.stringify(CHILD_PROCESS_TREE_MODULE_URL)};
+const child = spawnProcess(
+  process.env.ComSpec || "cmd.exe",
+  ["/d", "/c", "echo ran> target.txt"],
+  {
+    cwd: process.env.SPAWN_TARGET_CWD,
+    env: { ...process.env, SPAWN_SENTINEL_MARKER: process.env.SPAWN_SENTINEL_MARKER },
+    stdio: "ignore",
+  },
+);
+child.once("error", (error) => { console.error(error); process.exit(90); });
+child.once("close", (code) => process.exit(code ?? 91));
+`,
+      );
+      const driverEnv = {
+        ...process.env,
+        TEMP: root,
+        TMP: root,
+        TMPDIR: root,
+        SPAWN_TARGET_CWD: root,
+        SPAWN_SENTINEL_MARKER: marker,
+      };
+      const child = spawn(process.execPath, [driver], {
+        cwd: root,
+        env: driverEnv,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      const { result } = captureSpawnChild(child);
+      const exit = await settleWithin(result, 45_000, "pre-seed driver never exited");
+      assert.equal(exit.code, 0, exit.stderr);
+      assert.ok(existsSync(targetFile), "target command did not run");
+      assert.equal(
+        existsSync(marker),
+        false,
+        "pre-seeded executable from the predictable shared temp cache was executed",
+      );
+    } finally {
+      cleanup(root);
+    }
+  },
+);
+
+test(
+  "Windows helper builds in a private per-process directory, reuses it and cleans up after concurrent startup",
+  { skip: process.platform !== "win32", timeout: 90_000 },
+  async () => {
+    const root = tempDir("byspace-helper-concurrent-");
+    const drivers = [];
+    try {
+      const driver = join(root, "driver.mjs");
+      writeFileSync(
+        driver,
+        `import { spawnProcess } from ${JSON.stringify(CHILD_PROCESS_TREE_MODULE_URL)};
+function runTarget() {
+  return new Promise((resolveRun, reject) => {
+    const child = spawnProcess(process.execPath, ["-e", "process.stdout.write('ok')"], {
+      cwd: process.env.SPAWN_TARGET_CWD,
+      env: process.env,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    let out = "";
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => { out += chunk; });
+    child.once("error", reject);
+    child.once("close", (code) => resolveRun({ code, out, helper: child.spawnfile }));
+  });
+}
+const first = await runTarget();
+const second = await runTarget();
+await import("node:fs").then((fs) =>
+  fs.writeFileSync(
+    process.env.SPAWN_DRIVER_OUT,
+    JSON.stringify({ results: [first, second] }),
+  ),
+);
+`,
+      );
+      const driverResults = join(root, "results");
+      mkdirSync(driverResults, { recursive: true });
+      const env = { ...process.env, TEMP: root, TMP: root, TMPDIR: root, SPAWN_TARGET_CWD: root };
+      for (let index = 0; index < 3; index += 1) {
+        const outFile = join(driverResults, `${index}.json`);
+        const child = spawn(process.execPath, [driver], {
+          cwd: root,
+          env: { ...env, SPAWN_DRIVER_OUT: outFile },
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        const { result } = captureSpawnChild(child);
+        drivers.push({ child, outFile, result });
+      }
+      const exits = await settleWithin(
+        Promise.all(drivers.map((driverRun) => driverRun.result)),
+        75_000,
+        "concurrent helper startup never settled",
+      );
+      for (const exit of exits) assert.equal(exit.code, 0, exit.stderr);
+      const allHelpers = [];
+      for (const driverRun of drivers) {
+        const { results } = JSON.parse(readFileSync(driverRun.outFile, "utf8"));
+        assert.deepEqual(
+          results.map(({ code, out }) => ({ code, out })),
+          [
+            { code: 0, out: "ok" },
+            { code: 0, out: "ok" },
+          ],
+        );
+        assert.equal(results[0].helper, results[1].helper, "helper was rebuilt within one process");
+        assert.notEqual(results[0].helper, process.execPath);
+        assert.equal(existsSync(dirname(results[0].helper)), false);
+        allHelpers.push(results[0].helper);
+      }
+      assert.equal(new Set(allHelpers).size, allHelpers.length, "processes shared a helper path");
+      const leftover = readdirSync(root).filter((name) =>
+        name.startsWith("byspace-owned-process-"),
+      );
+      assert.deepEqual(leftover, []);
+    } finally {
+      for (const driverRun of drivers) {
+        if (driverRun.child.exitCode === null && driverRun.child.signalCode === null) {
+          driverRun.child.kill();
+        }
+      }
+      cleanup(root);
+    }
+  },
+);

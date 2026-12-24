@@ -1,52 +1,60 @@
 import { spawn, spawnSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-const WINDOWS_HELPER_SOURCE = join(
+const WINDOWS_HELPER_SOURCE_DIR = join(
   dirname(fileURLToPath(import.meta.url)),
   "owned-process-windows",
-  "main.go",
 );
-let windowsHelperPath;
+let windowsHelper;
+
+function nodeGoArch(arch) {
+  return { x64: "amd64", arm64: "arm64", ia32: "386", arm: "arm" }[arch] ?? arch;
+}
+
+function windowsHelperBuildEnv() {
+  const env = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (/^(?:GOOS|GOARCH|CGO_ENABLED)$/i.test(key)) continue;
+    env[key] = value;
+  }
+  env.GOOS = "windows";
+  env.GOARCH = nodeGoArch(process.arch);
+  env.CGO_ENABLED = "0";
+  return env;
+}
 
 function windowsOwnedHelper() {
-  if (windowsHelperPath) return windowsHelperPath;
-  const source = readFileSync(WINDOWS_HELPER_SOURCE);
-  const digest = createHash("sha256").update(source).digest("hex").slice(0, 16);
-  const cacheDir = join(tmpdir(), `byspace-owned-process-${digest}-${process.arch}`);
-  const executable = join(cacheDir, "owned-process.exe");
-  if (existsSync(executable)) {
-    windowsHelperPath = executable;
-    return executable;
-  }
-  mkdirSync(cacheDir, { recursive: true });
-  const temporary = join(cacheDir, `owned-process-${process.pid}-${randomUUID()}.exe`);
-  const built = spawnSync("go", ["build", "-o", temporary, "."], {
-    cwd: dirname(WINDOWS_HELPER_SOURCE),
-    env: process.env,
+  if (windowsHelper) return windowsHelper;
+  const directory = mkdtempSync(join(tmpdir(), "byspace-owned-process-"));
+  const executable = join(directory, "owned-process.exe");
+  const built = spawnSync("go", ["build", "-o", executable, "."], {
+    cwd: WINDOWS_HELPER_SOURCE_DIR,
+    env: windowsHelperBuildEnv(),
     stdio: ["ignore", "pipe", "pipe"],
     encoding: "utf8",
     windowsHide: true,
   });
   if (built.error || built.status !== 0) {
-    rmSync(temporary, { force: true });
+    rmSync(directory, { recursive: true, force: true });
     const detail = built.error
       ? String(built.error)
       : (built.stderr || built.stdout || `exit ${built.status}`).trim();
     throw new Error(`Could not build the Windows owned-process helper: ${detail}`);
   }
-  try {
-    renameSync(temporary, executable);
-  } catch (error) {
-    rmSync(temporary, { force: true });
-    if (!existsSync(executable)) throw error;
-  }
-  windowsHelperPath = executable;
-  return executable;
+  windowsHelper = { directory, executable };
+  process.once("exit", () => {
+    try {
+      rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+      // Best effort: the process is exiting and a still-running helper may hold its image open.
+    }
+  });
+  return windowsHelper;
 }
 
 // Spawn on Windows through a helper that creates the target inside a private kill-on-close Job
@@ -62,21 +70,53 @@ export function spawnProcess(command, args, options = {}) {
     platform = process.platform,
     windowsHide = platform === "win32",
     windowsVerbatimArguments = false,
+    windowsDrainMs,
     detached = platform !== "win32",
   } = options;
   if (platform === "win32" && process.platform === "win32") {
-    const helper = windowsOwnedHelper();
-    const helperArgs = [];
+    const { directory, executable: helper } = windowsOwnedHelper();
+    const statusPath = join(directory, `status-${process.pid}-${randomUUID()}.txt`);
+    const helperArgs = ["--status", statusPath];
+    if (Number.isFinite(windowsDrainMs) && windowsDrainMs >= 0) {
+      helperArgs.push("--drain-ms", String(Math.floor(windowsDrainMs)));
+    }
     if (windowsVerbatimArguments) helperArgs.push("--verbatim");
     if (windowsHide) helperArgs.push("--hide");
     helperArgs.push("--", command, ...args);
-    return spawn(helper, helperArgs, {
-      cwd,
-      env,
-      stdio,
-      windowsHide: true,
-      detached: false,
+    let child;
+    try {
+      child = spawn(helper, helperArgs, {
+        cwd,
+        env,
+        stdio,
+        windowsHide: true,
+        detached: false,
+      });
+    } catch (error) {
+      rmSync(statusPath, { force: true });
+      throw error;
+    }
+    let statusFinalized = false;
+    const finalizeStatus = () => {
+      if (statusFinalized) return;
+      statusFinalized = true;
+      try {
+        if (existsSync(statusPath)) {
+          const message = readFileSync(statusPath, "utf8").trim();
+          if (message) child.launchError = new Error(message);
+        }
+      } catch (error) {
+        child.launchError = new Error(`Could not read owned-process status: ${error.message}`);
+      } finally {
+        rmSync(statusPath, { force: true });
+      }
+    };
+    child.once("exit", finalizeStatus);
+    child.once("close", finalizeStatus);
+    child.once("error", () => {
+      if (child.pid === undefined) finalizeStatus();
     });
+    return child;
   }
   return spawn(command, args, { cwd, env, stdio, windowsHide, detached });
 }
