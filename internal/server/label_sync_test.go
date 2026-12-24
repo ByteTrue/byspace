@@ -537,18 +537,30 @@ func TestLabelSubscriptionFirstFramePrecedesQueuedUpdates(t *testing.T) {
 	<-listDone
 	<-assignDone
 
+	var labelFrames []string
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		types := subscriber.frameTypes(t)
+		labelFrames = labelFrames[:0]
+		for _, msgType := range types {
+			if strings.HasPrefix(msgType, "workspace.label.") {
+				labelFrames = append(labelFrames, msgType)
+			}
+		}
+		if len(labelFrames) >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("subscriber label frames = %v, want the list response followed by the queued update", labelFrames)
+		}
+		time.Sleep(time.Millisecond)
+	}
+
 	subscriber.mu.Lock()
 	concurrent := subscriber.concurrent
 	subscriber.mu.Unlock()
 	if concurrent {
 		t.Fatal("label update overlapped the subscription response write")
-	}
-	types := subscriber.frameTypes(t)
-	labelFrames := make([]string, 0, len(types))
-	for _, msgType := range types {
-		if strings.HasPrefix(msgType, "workspace.label.") {
-			labelFrames = append(labelFrames, msgType)
-		}
 	}
 	if len(labelFrames) != 2 || labelFrames[0] != "workspace.label.list.response" || labelFrames[1] != "workspace.label.update" {
 		t.Fatalf("subscriber label frame order = %v, want [workspace.label.list.response workspace.label.update]", labelFrames)

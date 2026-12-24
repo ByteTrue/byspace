@@ -860,6 +860,7 @@ func (s *Server) Close() error {
 	s.checkoutTracker.stop()
 	s.skillsQueue.stop()
 	s.inboundHandlers.Wait()
+	s.workspaceLabels.close()
 	s.closeProviderAvailability()
 	if s.installations != nil {
 		s.installations.Close()
