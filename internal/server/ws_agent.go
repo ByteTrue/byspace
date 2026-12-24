@@ -99,6 +99,7 @@ func (s *Server) handleSetAgentModel(ctx context.Context, sink frameSink, raw js
 		return
 	}
 
+	owner := mp.recordSnapshot()
 	selectedModel, modelApplied, applyErr := s.applyModelControl(ctx, mp, req.ModelID)
 
 	var selectedState *sdk.SessionState
@@ -115,55 +116,25 @@ func (s *Server) handleSetAgentModel(ctx context.Context, sink frameSink, raw js
 		return
 	}
 
-	candidate := mp.recordSnapshot()
-	if candidate.Config == nil {
-		candidate.Config = &store.AgentConfig{}
+	projection := agentControlProjection{
+		UpdatedAt:    time.Now().UTC().Format(time.RFC3339Nano),
+		Model:        selectedModel,
+		ModelApplied: true,
+		ResetModel:   normalizedControl(req.ModelID) == nil,
+		State:        selectedState,
 	}
-	candidate.Config.Model = selectedModel
-	applyACPSelection(&candidate, selectedState)
-	if normalizedControl(req.ModelID) == nil {
-		candidate.Config.Model = nil
-	}
-	applyEffectiveFeatures(&candidate, mp.session)
-	candidate.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	saved, persisted, saveErr := s.store.UpdateAgent(req.AgentID, func(rec *store.AgentRecord) bool {
-		if rec.Provider != candidate.Provider || rec.ArchivedAt != nil {
-			return false
-		}
-		rec.Config = candidate.Config
-		rec.RuntimeInfo = candidate.RuntimeInfo
-		rec.UpdatedAt = candidate.UpdatedAt
-		return true
-	})
-	if saveErr != nil || !persisted || saved == nil {
-		if saveErr == nil {
-			saveErr = errors.New("agent changed before saving model")
-		}
+	projection.EffectiveFeatures, projection.FeatureUpdates, projection.SyncFeatures = effectiveFeatureSnapshot(mp.session)
+	recCopy, _, saveErr := s.persistAgentControlProjection(mp, owner, projection, false)
+	if saveErr != nil {
 		_ = s.sendSessionMsg(ctx, sink, "set_agent_model_response", map[string]any{
 			"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": saveErr.Error(),
 		})
 		return
 	}
-	savedCopy := saved.Clone()
-	s.mu.Lock()
-	if s.agents[req.AgentID] != mp || mp.closing.Load() {
-		s.mu.Unlock()
-		_ = s.sendSessionMsg(ctx, sink, "set_agent_model_response", map[string]any{
-			"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": "agent session changed while applying settings",
-		})
-		return
-	}
-	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
-		rec.Config = savedCopy.Config
-		rec.RuntimeInfo = savedCopy.RuntimeInfo
-		rec.UpdatedAt = savedCopy.UpdatedAt
-	})
-	s.mu.Unlock()
 	// The response only reaches the caller. Every other client — including this one's replicas on
 	// other devices — keeps the old model until an agent_update says otherwise, which is what the
 	// composer renders from.
 	s.broadcastAgentUpdate(recCopy)
-
 	_ = s.sendSessionMsg(ctx, sink, "set_agent_model_response", map[string]any{
 		"requestId": req.RequestID,
 		"agentId":   req.AgentID,
@@ -201,18 +172,21 @@ func (s *Server) handleSetAgentThinking(ctx context.Context, sink frameSink, raw
 		return
 	}
 
+	owner := mp.recordSnapshot()
 	selectedThinking := normalizedControl(req.ThinkingOptionID)
 	level := ""
 	if selectedThinking != nil {
 		level = *selectedThinking
 	}
 	applyErr := mp.session.SetThinkingLevel(ctx, level)
+	thinkingApplied := applyErr == nil
 
 	var selectedState *sdk.SessionState
 	if applyErr == nil {
 		selectedState, applyErr = s.agentControlState(ctx, mp)
 	}
-	if applyErr != nil {
+	if applyErr != nil && !thinkingApplied {
+		s.syncACPSelection(ctx, mp)
 		_ = s.sendSessionMsg(ctx, sink, "set_agent_thinking_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": applyErr.Error()})
 		return
 	}
@@ -221,49 +195,22 @@ func (s *Server) handleSetAgentThinking(ctx context.Context, sink frameSink, raw
 		return
 	}
 
-	candidate := mp.recordSnapshot()
-	if candidate.Config == nil {
-		candidate.Config = &store.AgentConfig{}
+	projection := agentControlProjection{
+		UpdatedAt:        time.Now().UTC().Format(time.RFC3339Nano),
+		ThinkingOptionID: selectedThinking,
+		ThinkingApplied:  true,
+		State:            selectedState,
 	}
-	candidate.Config.ThinkingOptionID = selectedThinking
-	applyACPSelection(&candidate, selectedState)
-	candidate.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	saved, persisted, saveErr := s.store.UpdateAgent(req.AgentID, func(rec *store.AgentRecord) bool {
-		if rec.Provider != candidate.Provider || rec.ArchivedAt != nil {
-			return false
-		}
-		rec.Config = candidate.Config
-		rec.RuntimeInfo = candidate.RuntimeInfo
-		rec.UpdatedAt = candidate.UpdatedAt
-		return true
-	})
-	if saveErr != nil || !persisted || saved == nil {
-		if saveErr == nil {
-			saveErr = errors.New("agent changed before saving thinking level")
-		}
+	recCopy, _, saveErr := s.persistAgentControlProjection(mp, owner, projection, false)
+	if saveErr != nil {
 		_ = s.sendSessionMsg(ctx, sink, "set_agent_thinking_response", map[string]any{
 			"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": saveErr.Error(),
 		})
 		return
 	}
-	savedCopy := saved.Clone()
-	s.mu.Lock()
-	if s.agents[req.AgentID] != mp || mp.closing.Load() {
-		s.mu.Unlock()
-		_ = s.sendSessionMsg(ctx, sink, "set_agent_thinking_response", map[string]any{
-			"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": "agent session changed while applying settings",
-		})
-		return
-	}
-	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
-		rec.Config = savedCopy.Config
-		rec.RuntimeInfo = savedCopy.RuntimeInfo
-		rec.UpdatedAt = savedCopy.UpdatedAt
-	})
 	// A provider keeps the running turn on its original level and applies the new one next turn.
 	// Without telling the user, changing the level mid-turn looks like it did nothing.
 	midTurn := recCopy.LastStatus == "running"
-	s.mu.Unlock()
 
 	s.broadcastAgentUpdate(recCopy)
 
@@ -303,6 +250,7 @@ func (s *Server) handleSetAgentMode(ctx context.Context, sink frameSink, raw jso
 		return
 	}
 
+	owner := mp.recordSnapshot()
 	// Tell the provider when it can take a mode mid-session. Recording it and telling the user
 	// "applies next turn" was true for none of the providers: nothing ever read the new value.
 	setter, canSetMode := mp.session.(providers.ModeSetter)
@@ -313,13 +261,15 @@ func (s *Server) handleSetAgentMode(ctx context.Context, sink frameSink, raw jso
 		// Launch-only settings require an explicit restart, never replacement of active work.
 		applyErr = fmt.Errorf("%w: %s reads its mode at launch", providers.ErrSettingNeedsRestart, mp.recordSnapshot().Provider)
 	}
+	modeApplied := applyErr == nil
 
 	var selectedState *sdk.SessionState
 	if applyErr == nil {
 		selectedState, applyErr = s.agentControlState(ctx, mp)
 	}
 	spec := providers.ResolveProviderSpecWithConfig(mp.recordSnapshot().Provider, s.providerConfigFor(mp.recordSnapshot().Provider))
-	if applyErr != nil {
+	if applyErr != nil && !modeApplied {
+		s.syncACPSelection(ctx, mp)
 		_ = s.sendSessionMsg(ctx, sink, "set_agent_mode_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": applyErr.Error()})
 		return
 	}
@@ -332,52 +282,22 @@ func (s *Server) handleSetAgentMode(ctx context.Context, sink frameSink, raw jso
 	if selectedState != nil && selectedState.ModeID != "" {
 		modeCopy = selectedState.ModeID
 	}
-	candidate := mp.recordSnapshot()
-	if candidate.Config == nil {
-		candidate.Config = &store.AgentConfig{}
+	projection := agentControlProjection{
+		UpdatedAt:   time.Now().UTC().Format(time.RFC3339Nano),
+		ModeID:      &modeCopy,
+		ModeApplied: true,
+		State:       selectedState,
 	}
-	candidate.Config.ModeID = &modeCopy
-	candidate.LastModeID = &modeCopy
-	applyACPSelection(&candidate, selectedState)
-	candidate.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	saved, persisted, saveErr := s.store.UpdateAgent(req.AgentID, func(rec *store.AgentRecord) bool {
-		if rec.Provider != candidate.Provider || rec.ArchivedAt != nil {
-			return false
-		}
-		rec.Config = candidate.Config
-		rec.RuntimeInfo = candidate.RuntimeInfo
-		rec.LastModeID = candidate.LastModeID
-		rec.UpdatedAt = candidate.UpdatedAt
-		return true
-	})
-	if saveErr != nil || !persisted || saved == nil {
-		if saveErr == nil {
-			saveErr = errors.New("agent changed before saving mode")
-		}
+	recCopy, _, saveErr := s.persistAgentControlProjection(mp, owner, projection, false)
+	if saveErr != nil {
 		_ = s.sendSessionMsg(ctx, sink, "set_agent_mode_response", map[string]any{
 			"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": saveErr.Error(),
 		})
 		return
 	}
-	savedCopy := saved.Clone()
-	s.mu.Lock()
-	if s.agents[req.AgentID] != mp || mp.closing.Load() {
-		s.mu.Unlock()
-		_ = s.sendSessionMsg(ctx, sink, "set_agent_mode_response", map[string]any{
-			"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": "agent session changed while applying settings",
-		})
-		return
-	}
-	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
-		rec.Config = savedCopy.Config
-		rec.RuntimeInfo = savedCopy.RuntimeInfo
-		rec.LastModeID = savedCopy.LastModeID
-		rec.UpdatedAt = savedCopy.UpdatedAt
-	})
 	// Same as the thinking level: the running turn keeps its mode, and the user needs to know the
 	// change is not in effect yet.
 	midTurn := recCopy.LastStatus == "running"
-	s.mu.Unlock()
 
 	s.broadcastAgentUpdate(recCopy)
 
