@@ -217,14 +217,17 @@ beforeEach(async () => {
 afterEach(() => {
   const pendingDialog = getPendingConfirmDialog();
   if (pendingDialog) pendingDialog.settle(false);
-  if (root) {
-    const mountedRoot = root;
-    root = undefined;
-    flushSync(() => mountedRoot.unmount());
-  }
+  unmountSwitcher();
   queryClient.clear();
   document.body.replaceChildren();
 });
+
+function unmountSwitcher() {
+  if (!root) return;
+  const mountedRoot = root;
+  root = undefined;
+  flushSync(() => mountedRoot.unmount());
+}
 
 function renderSwitcher(input: SwitcherInput, toastOverride: ToastApi = toast) {
   let result!: BranchSwitcherResult;
@@ -501,6 +504,107 @@ it("refreshes a previously visited directory after a same-epoch connection repla
   expect(optionIds(view.current)).toEqual([]);
   await vi.waitFor(() => expect(optionIds(view.current)).toEqual(["new-repo-a"]));
   expect(replacement.suggestionCalls).toEqual(["/repo-b", "/repo-a"]);
+});
+
+it.each([
+  ["a reconnect", { epoch: baseInput.connectionEpoch + 1, replaceConnection: false }],
+  [
+    "a same-epoch connection replacement",
+    { epoch: baseInput.connectionEpoch, replaceConnection: true },
+  ],
+] as const)(
+  "requests fresh suggestions when a directory remounts after %s",
+  async (_label, change) => {
+    const cwd = "/repo-a";
+    queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, refetchOnMount: false } },
+    });
+    const freshResponse = trackedRequest<BranchPayload>();
+    const initial = createBranchSwitcherFixture({
+      getBranchSuggestions: (_request, { call }) =>
+        call === 1 ? Promise.resolve(branchPayload(["main", "cached-old"])) : freshResponse.promise,
+    });
+    const view = renderSwitcher({
+      ...baseInput,
+      connection: initial.connection,
+      workspaceDirectory: cwd,
+    });
+    flushSync(() => view.current.setIsOpen(true));
+    await vi.waitFor(() => expect(optionIds(view.current)).toEqual(["main", "cached-old"]));
+    expect(initial.suggestionCalls).toEqual([cwd]);
+    unmountSwitcher();
+
+    const freshFixture = createBranchSwitcherFixture({
+      getBranchSuggestions: () => freshResponse.promise,
+    });
+    const remounted = renderSwitcher({
+      ...baseInput,
+      connection: change.replaceConnection ? freshFixture.connection : initial.connection,
+      connectionEpoch: change.epoch,
+      workspaceDirectory: cwd,
+    });
+    flushSync(() => remounted.current.setIsOpen(true));
+    expect(remounted.current.branchOptions).toEqual([]);
+
+    if (change.replaceConnection) {
+      await vi.waitFor(() => expect(freshFixture.suggestionCalls).toEqual([cwd]));
+      expect(initial.suggestionCalls).toEqual([cwd]);
+    } else {
+      await vi.waitFor(() => expect(initial.suggestionCalls).toEqual([cwd, cwd]));
+    }
+    freshResponse.resolve(branchPayload(["main", "fresh"]));
+    await vi.waitFor(() => expect(optionIds(remounted.current)).toEqual(["main", "fresh"]));
+  },
+);
+
+it("requests a remounted directory once when the fresh connection answers immediately", async () => {
+  const cwd = "/repo-a";
+  queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, refetchOnMount: false } },
+  });
+  const initial = createBranchSwitcherFixture({ branches: () => ["main", "cached-old"] });
+  const view = renderSwitcher({
+    ...baseInput,
+    connection: initial.connection,
+    workspaceDirectory: cwd,
+  });
+  flushSync(() => view.current.setIsOpen(true));
+  await vi.waitFor(() => expect(optionIds(view.current)).toEqual(["main", "cached-old"]));
+  unmountSwitcher();
+
+  const freshFixture = createBranchSwitcherFixture({ branches: () => ["main", "fresh"] });
+  const remounted = renderSwitcher({
+    ...baseInput,
+    connection: freshFixture.connection,
+    connectionEpoch: baseInput.connectionEpoch + 1,
+    workspaceDirectory: cwd,
+  });
+  flushSync(() => remounted.current.setIsOpen(true));
+  await vi.waitFor(() => expect(optionIds(remounted.current)).toEqual(["main", "fresh"]));
+  expect(freshFixture.suggestionCalls).toEqual([cwd]);
+  expect(initial.suggestionCalls).toEqual([cwd]);
+});
+
+it("reuses cached suggestions when a new observer mounts on the same live connection", async () => {
+  const cwd = "/repo-a";
+  queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, refetchOnMount: false } },
+  });
+  const fixture = createBranchSwitcherFixture({ branches: () => ["main", "shared"] });
+  const input = {
+    ...baseInput,
+    connection: fixture.connection,
+    workspaceDirectory: cwd,
+  };
+  const view = renderSwitcher(input);
+  flushSync(() => view.current.setIsOpen(true));
+  await vi.waitFor(() => expect(optionIds(view.current)).toEqual(["main", "shared"]));
+  unmountSwitcher();
+
+  const remounted = renderSwitcher(input);
+  flushSync(() => remounted.current.setIsOpen(true));
+  expect(optionIds(remounted.current)).toEqual(["main", "shared"]);
+  expect(fixture.suggestionCalls).toEqual([cwd]);
 });
 
 it("refreshes cached suggestions when the connection is replaced at the same epoch", async () => {
