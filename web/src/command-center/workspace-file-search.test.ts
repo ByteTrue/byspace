@@ -40,7 +40,7 @@ describe("workspace file search identity", () => {
     describeWorkspaceFilePath("docs/needle-guide.md"),
     describeWorkspaceFilePath("src/other.ts"),
   ];
-  const result: WorkspaceFileSearchResult = { serverId, cwd, epoch: 4, entries };
+  const result: WorkspaceFileSearchResult = { serverId, cwd, entries };
 
   it("keys file searches by server and directory without workspace or connection epoch", () => {
     expect(workspaceFileSearchQueryKey(serverId, cwd, "needle")).toEqual([
@@ -60,7 +60,7 @@ describe("workspace file search identity", () => {
     );
   });
 
-  it("returns matching entries for the current server, directory and connection epoch", () => {
+  it("returns matching entries for the current server and directory", () => {
     expect(
       selectWorkspaceFileSearchEntries({
         active: true,
@@ -68,27 +68,24 @@ describe("workspace file search identity", () => {
         loading: false,
         serverId,
         cwd,
-        epoch: 4,
         query: "needle",
         data: result,
       }),
     ).toEqual(entries);
   });
 
-  it("drops results from another server, directory or connection epoch", () => {
+  it("drops results from another server or directory", () => {
     const base = {
       active: true,
       failed: false,
       loading: false,
       serverId,
       cwd,
-      epoch: 4,
       query: "needle",
       data: result,
     };
     expect(selectWorkspaceFileSearchEntries({ ...base, serverId: "server-2" })).toEqual([]);
     expect(selectWorkspaceFileSearchEntries({ ...base, cwd: "/tmp/other" })).toEqual([]);
-    expect(selectWorkspaceFileSearchEntries({ ...base, epoch: 5 })).toEqual([]);
     expect(selectWorkspaceFileSearchEntries({ ...base, cwd: null })).toEqual([]);
     expect(selectWorkspaceFileSearchEntries({ ...base, data: null })).toEqual([]);
   });
@@ -100,7 +97,6 @@ describe("workspace file search identity", () => {
       loading: false,
       serverId,
       cwd,
-      epoch: 4,
       query: "needle",
       data: result,
     };

@@ -9,7 +9,6 @@ export interface WorkspaceFileSearchEntry {
 export interface WorkspaceFileSearchResult {
   serverId: string;
   cwd: string;
-  epoch: number;
   entries: readonly WorkspaceFileSearchEntry[];
 }
 
@@ -23,13 +22,12 @@ export function selectWorkspaceFileSearchEntries(input: {
   loading: boolean;
   serverId: string;
   cwd: string | null;
-  epoch: number;
   query: string;
   data: WorkspaceFileSearchResult | null | undefined;
 }): readonly WorkspaceFileSearchEntry[] {
-  const { active, failed, loading, serverId, cwd, epoch, query, data } = input;
+  const { active, failed, loading, serverId, cwd, query, data } = input;
   if (!active || failed || !cwd || !data) return [];
-  if (data.serverId !== serverId || data.cwd !== cwd || data.epoch !== epoch) return [];
+  if (data.serverId !== serverId || data.cwd !== cwd) return [];
   if (!loading) return data.entries;
   return data.entries.filter((entry) => scorePathMatch(query.trim(), entry.path));
 }
