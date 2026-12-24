@@ -476,11 +476,11 @@ func runChiefHeartbeatCmd(args []string, stdout io.Writer) error {
 		}
 		return nil
 	case "run", "trigger":
-		return doChiefTriggerCLI(*addr, "heartbeat", true, *asJSON, stdout)
+		return doChiefTriggerCLI(*addr, "heartbeat", *asJSON, stdout)
 	case "pause":
-		return doChiefTriggerCLI(*addr, "heartbeat_pause", false, *asJSON, stdout)
+		return doChiefTriggerCLI(*addr, "heartbeat_pause", *asJSON, stdout)
 	case "resume":
-		return doChiefTriggerCLI(*addr, "heartbeat_resume", false, *asJSON, stdout)
+		return doChiefTriggerCLI(*addr, "heartbeat_resume", *asJSON, stdout)
 	default:
 		return fmt.Errorf("unknown chief heartbeat subcommand %q (expected status|run|pause|resume)", sub)
 	}
@@ -514,7 +514,7 @@ func runChiefDreamCmd(args []string, stdout io.Writer) error {
 		fmt.Fprintln(stdout, ds.StatusText())
 		return nil
 	case "run", "force":
-		return doChiefTriggerRequestCLI(*addr, "dream", true, true, 6*time.Minute, *asJSON, stdout)
+		return doChiefTriggerRequestCLI(*addr, "dream", true, 6*time.Minute, *asJSON, stdout)
 	case "log":
 		return runChiefDreamLogCmd(resolveChiefWorkspaceDir(*homeFlag), fs.Args(), *asJSON, stdout)
 	case "restore":
@@ -563,16 +563,15 @@ func runChiefMemoryCmd(args []string, stdout io.Writer) error {
 	}
 }
 
-func doChiefTriggerCLI(addr, action string, force, asJSON bool, stdout io.Writer) error {
-	return doChiefTriggerRequestCLI(addr, action, force, false, chiefWriteTimeout, asJSON, stdout)
+func doChiefTriggerCLI(addr, action string, asJSON bool, stdout io.Writer) error {
+	return doChiefTriggerRequestCLI(addr, action, false, chiefWriteTimeout, asJSON, stdout)
 }
 
-func doChiefTriggerRequestCLI(addr, action string, force, wait bool, timeout time.Duration, asJSON bool, stdout io.Writer) error {
+func doChiefTriggerRequestCLI(addr, action string, wait bool, timeout time.Duration, asJSON bool, stdout io.Writer) error {
 	req := map[string]any{
 		"type":      "chief.trigger.request",
 		"requestId": "cli_chief_trigger_" + action,
 		"action":    action,
-		"force":     force,
 	}
 	if wait {
 		req["wait"] = true

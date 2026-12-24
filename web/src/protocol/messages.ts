@@ -3765,7 +3765,6 @@ export const ChiefTriggerRequestSchema = z.object({
   type: z.literal("chief.trigger.request"),
   requestId: z.string(),
   action: ChiefTriggerActionSchema,
-  force: z.boolean().optional(),
   wait: z.boolean().optional(),
 });
 

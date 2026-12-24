@@ -2417,7 +2417,6 @@ func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw jso
 	var req struct {
 		RequestID string `json:"requestId"`
 		Action    string `json:"action"`
-		Force     bool   `json:"force"`
 		Wait      bool   `json:"wait"`
 	}
 	_ = json.Unmarshal(raw, &req)

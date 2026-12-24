@@ -46,7 +46,7 @@ func runChiefReloadCmd(args []string, stdout io.Writer) error {
 	if err := parseInterspersedChiefFlags(fs, args); err != nil {
 		return err
 	}
-	return doChiefTriggerCLI(*addr, "reload", false, *asJSON, stdout)
+	return doChiefTriggerCLI(*addr, "reload", *asJSON, stdout)
 }
 
 func runChiefInboxCmd(args []string, stdout io.Writer) error {
