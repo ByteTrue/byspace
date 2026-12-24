@@ -225,6 +225,8 @@ func TestNativeArchiveFailureArchiveTeardown(t *testing.T) {
 		srv.handleProjectRemove(context.Background(), sink, []byte(`{"requestId":"request-1","projectId":"project-1"}`))
 		// Removal is best-effort on the native side: a provider that cannot archive must not keep
 		// the project in the sidebar, because the agent's own thread is what failed.
+		response := decodeLastSessionPayload(t, sink, "project.remove.response")
+		requireProjectRemoveAccepted(t, response, "ws_1", "ws_2")
 		for _, id := range []string{"ws_1", "ws_2"} {
 			workspace, found := srv.workspaceRecord(id)
 			if !found || workspace.ArchivedAt == nil {

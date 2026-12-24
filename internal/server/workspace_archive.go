@@ -82,13 +82,14 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, ids []string, now 
 	commitCtx := context.WithoutCancel(ctx)
 	// Native archival is the fallible remote phase. Finish it for every workspace before
 	// mutating any local records, so a later failure cannot leave a half-archived batch.
+	native := s.newNativeArchiveBatch()
 	for _, id := range ids {
 		rec, ok := s.workspaceRecord(id)
 		if !ok || rec.ArchivedAt != nil {
 			continue
 		}
-		if err := s.prepareArchivedWorkspaceNative(commitCtx, id); err != nil {
-			return nil, err
+		if err := s.archiveWorkspaceAgentsNative(commitCtx, id, native); err != nil {
+			return nil, errors.Join(err, native.restoreAll(commitCtx))
 		}
 	}
 	var shutdownErr error
@@ -98,7 +99,11 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, ids []string, now 
 		if !ok || rec.ArchivedAt != nil {
 			continue
 		}
-		shutdownErr = errors.Join(shutdownErr, s.teardownArchivedWorkspaceLocal(id, now))
+		localErr := s.teardownArchivedWorkspaceLocal(id, now)
+		if isAgentArchivePersistenceError(localErr) {
+			return nil, errors.Join(localErr, native.restoreActive(commitCtx))
+		}
+		shutdownErr = errors.Join(shutdownErr, localErr)
 		// A workspace opened directly at a nested cwd may have the cwd
 		// itself recorded as the main repo. Capture the actual backing before
 		// removing it, including for siblings in a worktree-scoped archive.
@@ -109,7 +114,7 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, ids []string, now 
 		}
 		saved, err := s.store.ArchiveWorkspaceForRequest(id, now, requestID, root, repo)
 		if err != nil {
-			return nil, err
+			return nil, errors.Join(err, native.restoreActive(commitCtx))
 		}
 		if saved == nil {
 			continue
@@ -119,7 +124,7 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, ids []string, now 
 			s.broadcastWorkspaceUpsert(rec, prj)
 		}
 		if err := s.releaseArchivedWorkspaceObservation(commitCtx, id); err != nil {
-			return nil, err
+			return nil, errors.Join(err, native.restoreActive(commitCtx))
 		}
 		archived = append(archived, rec)
 	}
@@ -139,10 +144,14 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, ids []string, now 
 		}
 	}
 	if shutdownErr != nil {
+		shutdownErr = errors.Join(shutdownErr, native.restoreActive(commitCtx))
 		if owned := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), target.Cwd); owned.Owned {
 			return &directoryLeftBehind{Path: owned.Path, Reason: shutdownErr.Error()}, nil
 		}
-		return nil, nil
+		return nil, shutdownErr
+	}
+	if err := native.restoreActive(commitCtx); err != nil {
+		return nil, err
 	}
 	left := s.removeArchivedWorktree(ctx, target, force)
 	if ctx.Err() != nil {

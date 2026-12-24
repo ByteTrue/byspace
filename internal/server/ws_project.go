@@ -227,50 +227,112 @@ func (s *Server) handleProjectRemove(ctx context.Context, sink frameSink, raw js
 	}
 	_ = json.Unmarshal(raw, &req)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	workspaces, _ := s.store.ListWorkspaces()
-	removedWS := make([]string, 0)
-	for _, w := range workspaces {
-		if w.ProjectID == req.ProjectID && w.ArchivedAt == nil {
-			removedWS = append(removedWS, w.WorkspaceID)
+
+	// Read both registries before touching native or local state so a corrupt store is
+	// reported without partially tearing down the project.
+	projects, err := s.store.ListProjects()
+	if err != nil {
+		s.rejectProjectRemove(ctx, sink, req.RequestID, req.ProjectID, fmt.Errorf("list projects: %w", err))
+		return
+	}
+	var project store.ProjectRecord
+	found := false
+	for _, p := range projects {
+		if p.ProjectID == req.ProjectID {
+			project = p
+			found = true
+			break
 		}
 	}
+	if !found {
+		s.rejectProjectRemove(ctx, sink, req.RequestID, req.ProjectID, store.ErrProjectNotFound)
+		return
+	}
+	workspaces, err := s.store.ListWorkspaces()
+	if err != nil {
+		s.rejectProjectRemove(ctx, sink, req.RequestID, req.ProjectID, fmt.Errorf("list workspaces: %w", err))
+		return
+	}
+	removed := make([]store.WorkspaceRecord, 0)
+	for _, w := range workspaces {
+		if w.ProjectID == req.ProjectID && w.ArchivedAt == nil {
+			removed = append(removed, w)
+		}
+	}
+
 	// The native archive is best-effort on removal. A provider that cannot archive natively
 	// (CLI missing, older version, offline) used to abort the whole removal, which left the
 	// project active with no way to retry: the agent's thread is what failed. Removing the
 	// project locally is what the user asked for, so the teardown always runs and the native
 	// failure is logged instead.
-	for _, workspaceID := range removedWS {
-		if err := s.prepareArchivedWorkspaceNative(ctx, workspaceID); err != nil {
-			log.Printf("project remove: native archive failed for workspace %s: %v", workspaceID, err)
+	native := s.newNativeArchiveBatch()
+	var localErr error
+	for _, workspace := range removed {
+		if err := s.archiveWorkspaceAgentsNative(ctx, workspace.WorkspaceID, native); err != nil {
+			log.Printf("project remove: native archive failed for workspace %s: %v", workspace.WorkspaceID, err)
 		}
-		s.teardownArchivedWorkspaceLocal(workspaceID, now)
-	}
-	projects, _ := s.store.ListProjects()
-	var found bool
-	for _, p := range projects {
-		if p.ProjectID == req.ProjectID {
-			p.ArchivedAt = &now
-			p.UpdatedAt = now
-			_ = s.store.UpsertProject(p)
-			found = true
+		if err := s.teardownArchivedWorkspaceLocal(workspace.WorkspaceID, now); err != nil {
+			log.Printf("project remove: local teardown failed for workspace %s: %v", workspace.WorkspaceID, err)
+			localErr = errors.Join(localErr, err)
+		}
+		if err := native.restoreActive(ctx); err != nil {
+			log.Printf("project remove: native restore failed for workspace %s: %v", workspace.WorkspaceID, err)
+			localErr = errors.Join(localErr, err)
+		}
+		if localErr != nil {
 			break
 		}
 	}
+	if localErr != nil {
+		s.rejectProjectRemove(ctx, sink, req.RequestID, req.ProjectID, localErr)
+		return
+	}
+
+	// Archive the local records only after every local teardown succeeded. Persist the
+	// workspaces before the project and roll them back if the project write fails, so a
+	// partial write never hides an active project or workspace.
+	archivedWS := make([]string, 0, len(removed))
+	rollbackRecords := make([]store.WorkspaceRecord, 0, len(removed))
+	rollback := func() error {
+		var rollbackErr error
+		for _, original := range rollbackRecords {
+			if err := s.store.UpsertWorkspace(original); err != nil {
+				rollbackErr = errors.Join(rollbackErr, err)
+			}
+		}
+		return rollbackErr
+	}
+	for _, workspace := range removed {
+		saved, err := s.store.ArchiveWorkspace(workspace.WorkspaceID, now)
+		if err != nil {
+			s.rejectProjectRemove(ctx, sink, req.RequestID, req.ProjectID, errors.Join(err, rollback()))
+			return
+		}
+		if saved == nil {
+			continue
+		}
+		archivedWS = append(archivedWS, saved.WorkspaceID)
+		rollbackRecords = append(rollbackRecords, workspace)
+	}
+	project.ArchivedAt = &now
+	project.UpdatedAt = now
+	if err := s.store.UpsertProject(project); err != nil {
+		s.rejectProjectRemove(ctx, sink, req.RequestID, req.ProjectID, errors.Join(err, rollback()))
+		return
+	}
 	// Node deletes the removed project's custom icon with it.
-	if found {
-		_ = s.store.RemoveProjectCustomIcon(req.ProjectID)
-		s.projectIcons.Delete(req.ProjectID)
+	if err := s.store.RemoveProjectCustomIcon(req.ProjectID); err != nil {
+		log.Printf("project remove: remove custom icon failed for project %s: %v", req.ProjectID, err)
 	}
-	for _, workspaceID := range removedWS {
-		_, _ = s.store.ArchiveWorkspace(workspaceID, now)
-	}
+	s.projectIcons.Delete(req.ProjectID)
+
 	// The response alone is not enough: a removal the client is not told about leaves the sidebar showing a project the
 	// daemon has archived, which reads as the click doing nothing.
 	// No `projectId` here: the client dispatches a workspace update on `"projectId" in delta`, and
 	// a payload carrying it is read as a project removal, which then skips the per-workspace cleanup
 	// the remove branch does (see internal/server/ws_archive_updates.go). `removedProjectId` is the
 	// field the protocol declares for "the project went with it".
-	for _, wsID := range removedWS {
+	for _, wsID := range archivedWS {
 		wsID := wsID
 		s.broadcastDirectoryUpdate("workspace_update", func(includeSequence bool) map[string]any {
 			return s.directory.SequenceWorkspaceUpdate(map[string]any{
@@ -280,16 +342,26 @@ func (s *Server) handleProjectRemove(ctx context.Context, sink frameSink, raw js
 			}, nil, wsID, includeSequence)
 		})
 	}
-	if len(removedWS) == 0 {
+	if len(archivedWS) == 0 {
 		s.broadcastProjectRemoved(req.ProjectID, nil)
 	}
 
 	_ = s.sendSessionMsg(ctx, sink, "project.remove.response", map[string]any{
 		"requestId":           req.RequestID,
 		"projectId":           req.ProjectID,
-		"accepted":            found,
-		"removedWorkspaceIds": removedWS,
+		"accepted":            true,
+		"removedWorkspaceIds": archivedWS,
 		"error":               nil,
+	})
+}
+
+func (s *Server) rejectProjectRemove(ctx context.Context, sink frameSink, requestID, projectID string, err error) {
+	_ = s.sendSessionMsg(ctx, sink, "project.remove.response", map[string]any{
+		"requestId":           requestID,
+		"projectId":           projectID,
+		"accepted":            false,
+		"removedWorkspaceIds": []string{},
+		"error":               err.Error(),
 	})
 }
 
@@ -2184,27 +2256,31 @@ func worktreeMatches(record store.WorkspaceRecord, worktreePath, resolvedID, rep
 // Order matters: agents first (they can spawn terminals and setup), then terminals, then the setup
 // run's own commands.
 func (s *Server) prepareArchivedWorkspaceNative(ctx context.Context, workspaceID string) error {
-	agents, err := s.store.ListByWorkspace(workspaceID)
-	if err != nil {
-		return err
+	batch := s.newNativeArchiveBatch()
+	if err := s.archiveWorkspaceAgentsNative(ctx, workspaceID, batch); err != nil {
+		return errors.Join(err, batch.restoreAll(ctx))
 	}
-	// Even once cancellation would split local and native state, a stalled
-	// provider must not indefinitely block Undo or the next checkout operation.
-	nativeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	return s.archiveAgentRecordsNative(nativeCtx, agents)
+	return nil
 }
 
 func (s *Server) teardownArchivedWorkspace(ctx context.Context, workspaceID, archivedAt string) error {
-	if err := s.prepareArchivedWorkspaceNative(ctx, workspaceID); err != nil {
-		return err
+	batch := s.newNativeArchiveBatch()
+	if err := s.archiveWorkspaceAgentsNative(ctx, workspaceID, batch); err != nil {
+		return errors.Join(err, batch.restoreAll(ctx))
 	}
-	return s.teardownArchivedWorkspaceLocal(workspaceID, archivedAt)
+	localErr := s.teardownArchivedWorkspaceLocal(workspaceID, archivedAt)
+	if localErr != nil {
+		return errors.Join(localErr, batch.restoreActive(ctx))
+	}
+	return nil
 }
 
 func (s *Server) teardownArchivedWorkspaceLocal(workspaceID, archivedAt string) error {
 	var shutdownErr error
 	agents, err := s.store.ListByWorkspace(workspaceID)
+	if err != nil {
+		err = wrapAgentArchivePersistenceError(err)
+	}
 	if err == nil {
 		for _, agent := range agents {
 			if agent.ArchivedAt != nil {
@@ -2223,7 +2299,7 @@ func (s *Server) teardownArchivedWorkspaceLocal(workspaceID, archivedAt string) 
 			})
 			if persistErr != nil {
 				release()
-				shutdownErr = errors.Join(shutdownErr, persistErr)
+				shutdownErr = errors.Join(shutdownErr, wrapAgentArchivePersistenceError(persistErr))
 				continue
 			}
 			if !persisted || archived == nil {
