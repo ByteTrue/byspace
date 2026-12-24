@@ -148,11 +148,7 @@ func (s *Server) resolveHandoff(req handoffResolutionRequest) error {
 	}
 	s.mu.Unlock()
 	if mp != nil && appliedLive {
-		defer func() {
-			s.mu.Lock()
-			mp.settlingTurns--
-			s.mu.Unlock()
-		}()
+		defer s.releaseAgentSettlement(mp)
 	}
 	s.broadcastAgentUpdate(result)
 	return nil

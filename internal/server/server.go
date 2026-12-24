@@ -126,9 +126,10 @@ type managedPi struct {
 	turns           recentTurns
 	// admittedPrompts counts prompts the daemon has admitted and not yet handed off to the
 	// provider. While it is non-zero the runtime is not idle and must not be collected.
-	admittedPrompts int
-	settlingTurns   int          // guarded by Server.mu until Chief has consumed the terminal event
-	review          *chiefReview // guarded by Server.mu from inbox admission through delivery
+	admittedPrompts  int
+	settlingTurns    int          // guarded by Server.mu until Chief has consumed the terminal event
+	inboxWakePending bool         // release the inbox when the last overlapping event settles
+	review           *chiefReview // guarded by Server.mu from inbox admission through delivery
 	// closing marks a session the daemon is closing on purpose. A provider reports process_exit from
 	// cmd.Wait even when the daemon is the one that killed it, so without this flag every deliberate
 	// close (restart, unload, archive, harness switch, shutdown) is indistinguishable from a crash.
@@ -4342,18 +4343,22 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			s.mu.Unlock()
 			return
 		}
+		eventTurnSeq := mp.turnSeq
 		// Reuse the settlement reservation: replacement cannot retire this
 		// runtime after the ownership check while its callback is still writing.
 		mp.settlingTurns++
 		s.mu.Unlock()
-		defer func() {
-			s.mu.Lock()
-			mp.settlingTurns--
-			s.mu.Unlock()
-		}()
+		defer s.releaseAgentSettlement(mp)
 
 		// Custom Pi providers also emit raw agent_end before the settled BySpace event.
 		_, isPi := sess.(*pi.Session)
+
+		switch evType {
+		case "byspace_turn_completed", "byspace_turn_canceled", "byspace_turn_failed", "agent_end":
+			if !mp.acceptsTurnEnd(ev) {
+				return
+			}
+		}
 
 		// Provider-local prompt admission events update the UI, but do not prove that a model
 		// request started. Checkpoint delivery waits for each provider's execution signal instead.
@@ -4366,9 +4371,9 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			mp.turns.record(turnID, turnRunning, "")
 			// Poll while the turn runs so the context ring fills as tokens accumulate,
 			// the same cadence as PiUsagePoller (every 3s).
-			mp.startUsagePolling(s, sess)
 			s.mu.Lock()
 			mp.turnSeq++
+			mp.startUsagePolling(s, sess)
 			recStartCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
 				rec.LastStatus = "running"
 				rec.UpdatedAt = nowStr
@@ -4697,36 +4702,12 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			s.broadcastSessionMsg("agent_stream", map[string]any{"agentId": rec.ID, "provider": rec.Provider, "timestamp": nowStr, "event": event})
 
 		case "byspace_turn_canceled":
-			defer s.beginChiefSettlement(mp, rec)()
-			provider := mp.recordSnapshot().Provider
-			_, canceledUpdated, cancelPersistErr := s.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
-				if current.Provider != provider || current.ArchivedAt != nil {
-					return false
-				}
-				current.LastStatus = "idle"
-				current.UpdatedAt = nowStr
-				return true
-			})
-			if cancelPersistErr != nil {
-				slog.Warn("could not save canceled agent turn", "agentId", rec.ID, "error", cancelPersistErr)
-				break
-			}
-			if !canceledUpdated {
-				break
-			}
 			turnID, _ := ev["turnId"].(string)
-			mp.turns.record(turnID, turnCanceled, "")
-			s.chief.receiveInbox(mp.recordSnapshot(), inboxEvent{Kind: "canceled", TurnID: s.inboxTurnID(mp, turnID), At: nowStr})
-			// The client ends its "running" affordance on this, so a cancelled turn that never reports it leaves the
-			// row spinning. The daemon also broadcasts turn_canceled on archive and close; this is the provider's own
-			// interruption.
-			mp.stopUsagePolling()
-			s.mu.Lock()
-			recCanceledCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
-				rec.LastStatus = "idle"
-				rec.UpdatedAt = nowStr
-			})
-			s.mu.Unlock()
+			settled, ok, _ := s.settleTurn(mp, rec.ID, turnEnd{seq: eventTurnSeq, id: turnID, token: eventString(ev, "turnToken"), at: nowStr, outcome: turnCanceled})
+			if !ok {
+				return
+			}
+			s.chief.receiveInbox(settled.snapshot, inboxEvent{Kind: "canceled", TurnID: s.inboxTurnID(mp, turnID), At: nowStr})
 			s.broadcastSessionMsg("agent_stream", map[string]any{
 				"agentId":   rec.ID,
 				"provider":  rec.Provider,
@@ -4734,78 +4715,50 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 				"epoch":     s.epoch,
 				"event": map[string]any{
 					"type":           "turn_canceled",
-					"timelineEndSeq": sess.StreamSeq(),
+					"timelineEndSeq": settled.timelineEndSeq,
 					"provider":       rec.Provider,
 					"turnId":         ev["turnId"],
 					"reason":         ev["reason"],
 				},
 			})
-			s.broadcastAgentUpdate(recCanceledCopy)
-			if s.chief != nil {
-				s.chief.OnAgentTurnCanceled(recCanceledCopy)
+			if current, ok := s.currentTurnRecord(mp, rec.ID, eventTurnSeq); ok {
+				s.broadcastAgentUpdate(current)
+				if s.chief != nil {
+					s.chief.OnAgentTurnCanceled(current)
+				}
 			}
 
 		case "byspace_turn_failed":
-			// Same stale-event rule as a completion: a failure that arrives after the next turn has
-			// started must not paint that turn red or inject a `[System Error]` row into it.
-			if token, _ := ev["turnToken"].(string); token != "" && token != sess.TurnToken() {
-				break
-			}
 			// A provider-reported failure ends the turn the same way a completion does, minus the success:
 			// the client needs the status to leave running or the row spins forever. But it leaves running
 			// into "error", not "idle" — a failed turn is not a finished one, and the sidebar, the hover
 			// card and wait_for_finish all read that difference.
-			defer s.beginChiefSettlement(mp, rec)()
-			mp.stopUsagePolling()
-			owner := mp.recordSnapshot()
-			var errorMessage string
-			if message, ok := ev["error"].(string); ok {
-				errorMessage = message
-			}
-			_, persisted, persistErr := s.store.UpdateAgent(rec.ID, func(rec *store.AgentRecord) bool {
-				if rec.Provider != owner.Provider || rec.ArchivedAt != nil ||
-					(owner.ProviderHistory != nil && !sameHandoffTarget(rec, owner)) {
-					return false
-				}
-				rec.LastStatus = "error"
-				if errorMessage != "" {
-					rec.LastError = &errorMessage
-				}
-				rec.UpdatedAt = nowStr
-				return true
+			turnID := eventString(ev, "turnId")
+			settled, ok, err := s.settleTurn(mp, rec.ID, turnEnd{
+				seq: eventTurnSeq, id: turnID, token: eventString(ev, "turnToken"), at: nowStr,
+				outcome: turnFailed, problem: eventString(ev, "error"),
 			})
-			if persistErr != nil {
-				slog.Warn("could not save failed agent turn", "agentId", rec.ID, "error", persistErr)
-				s.reportUncertainHandoffRejection(mp, ev, nowStr)
-				break
+			if err != nil {
+				s.reportUncertainHandoffRejection(mp, ev, nowStr, settled.timelineEndSeq)
 			}
-			if !persisted {
-				break
+			if !ok {
+				return
 			}
-			s.mu.Lock()
-			if s.agents[rec.ID] != mp {
-				s.mu.Unlock()
-				break
-			}
-			recFailedCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
-				rec.LastStatus = "error"
-				if errorMessage != "" {
-					rec.LastError = &errorMessage
-				}
-				rec.UpdatedAt = nowStr
-			})
-			s.mu.Unlock()
-			turnID, _ := ev["turnId"].(string)
-			mp.turns.record(turnID, turnFailed, derefOr(recFailedCopy.LastError, "Agent failed"))
+			recFailedCopy := settled.snapshot
 			s.chief.receiveInbox(recFailedCopy, inboxEvent{Kind: "failed", TurnID: s.inboxTurnID(mp, turnID), At: nowStr})
-			s.markAgentAttention(recFailedCopy.ID, AttentionReasonError, nowStr)
-			recFailedCopy = mp.recordSnapshot()
+			if settled.notify {
+				s.broadcastAgentAttention(recFailedCopy, AttentionReasonError, nowStr)
+			}
 			// The first prompt can both establish a native session and fail. Startup
 			// persistence may have seen no handle, and no completion follows a failure.
 			if nativeSessionHandle(recFailedCopy) == "" {
 				s.startAgentPersistenceSync(mp)
 			}
-			s.broadcastTurnFailure(recFailedCopy, sess, turnID, nowStr, derefOr(recFailedCopy.LastError, "Agent failed"))
+			s.broadcastTurnFailure(recFailedCopy, settled.timelineEndSeq, turnID, nowStr, derefOr(recFailedCopy.LastError, "Agent failed"))
+			recFailedCopy, ok = s.currentTurnRecord(mp, rec.ID, eventTurnSeq)
+			if !ok {
+				return
+			}
 			s.appendSystemErrorRow(rec, mp.session, ev)
 			s.broadcastAgentUpdate(recFailedCopy)
 			if s.chief != nil {
@@ -4864,13 +4817,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 
 		case "byspace_turn_completed":
 			turnID, _ := ev["turnId"].(string)
-			// Drop a completion from an older turn. Pi emits one completion per turn, but a
-			// second prompt can start before the first turn's event is fully processed; acting
-			// on the stale one would stop showing the newer turn as running.
-			if token, _ := ev["turnToken"].(string); token != "" && token != sess.TurnToken() {
-				break
-			}
-			s.handleTurnCompleted(mp, sess, rec, turnID, nowStr)
+			s.handleTurnCompleted(mp, rec, turnEnd{seq: eventTurnSeq, id: turnID, token: eventString(ev, "turnToken"), at: nowStr})
 
 		case "agent_end":
 			if !isPi {
@@ -4884,10 +4831,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 					}
 					turnID = latest.id
 				}
-				if token, _ := ev["turnToken"].(string); token != "" && token != sess.TurnToken() {
-					break
-				}
-				s.handleTurnCompleted(mp, sess, rec, turnID, nowStr)
+				s.handleTurnCompleted(mp, rec, turnEnd{seq: eventTurnSeq, id: turnID, token: eventString(ev, "turnToken"), at: nowStr})
 			}
 
 		case "agent_settled":
@@ -5033,70 +4977,30 @@ func (s *Server) currentRecordSnapshot(fallback store.AgentRecord) store.AgentRe
 	return fallback
 }
 
-func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSession, rec store.AgentRecord, turnID, nowStr string) {
-	defer s.beginChiefSettlement(mp, rec)()
-	mp.stopUsagePolling()
-
-	var timelineSnapshot []sdk.TimelineEntry
-	if mp.recordSnapshot().ProviderHistory != nil {
-		timelineSnapshot = dedupeSubmittedPrompts(visibleTimelineEntries(sess.Timeline()))
-	}
-	s.mu.Lock()
-	if s.agents[rec.ID] != mp {
-		s.mu.Unlock()
+func (s *Server) handleTurnCompleted(mp *managedPi, rec store.AgentRecord, end turnEnd) {
+	end.outcome = turnCompleted
+	turnSeq, turnID, nowStr := end.seq, end.id, end.at
+	settled, ok, _ := s.settleTurn(mp, rec.ID, end)
+	if !ok {
 		return
 	}
-	turnSeq := mp.turnSeq
-	baseline := mp.recordSnapshot()
-	s.mu.Unlock()
-	provider := baseline.Provider
-	_, updated, persistErr := s.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
-		if current.Provider != provider || current.ArchivedAt != nil {
-			return false
-		}
-		current.LastStatus = "idle"
-		current.UpdatedAt = nowStr
-		if current.ProviderHistory != nil {
-			current.ProviderHistory.Snapshot = timelineSnapshot
-		}
-		return true
-	})
-	if persistErr != nil {
-		slog.Warn("could not save completed agent turn", "agentId", rec.ID, "error", persistErr)
-		return
-	}
-	if !updated {
-		return
-	}
-	mp.turns.record(turnID, turnCompleted, "")
-	s.mu.Lock()
-	recCopy := mp.recordSnapshot()
-	if s.agents[rec.ID] == mp && reflect.DeepEqual(recCopy, baseline) {
-		recCopy = mp.mutateRecord(func(rec *store.AgentRecord) {
-			rec.LastStatus = "idle"
-			rec.UpdatedAt = nowStr
-			if rec.ProviderHistory != nil {
-				rec.ProviderHistory.Snapshot = timelineSnapshot
-			}
-		})
-	}
-	s.mu.Unlock()
-
-	s.startFinalUsage(mp, sess, turnSeq)
+	recCopy := settled.snapshot
+	s.startFinalUsage(mp, mp.session, turnSeq)
 	turnKey := strings.TrimSpace(turnID)
 	if turnKey == "" {
 		turnKey = fmt.Sprintf("%s:seq:%d", mp.runtimeID, turnSeq)
 	}
 	s.chief.receiveInbox(recCopy, inboxEvent{Kind: "completed", TurnID: turnKey, At: nowStr})
 	s.startFinishNotification(recCopy, turnKey, finishReasonFinished)
-	s.markAgentAttention(rec.ID, AttentionReasonFinished, nowStr)
-	recCopy = mp.recordSnapshot()
+	if settled.notify {
+		s.broadcastAgentAttention(recCopy, AttentionReasonFinished, nowStr)
+	}
 	s.startAgentPersistenceSync(mp)
 	s.markPiSessionBaseline(mp)
 
 	event := map[string]any{
 		"type":           "turn_completed",
-		"timelineEndSeq": sess.StreamSeq(),
+		"timelineEndSeq": settled.timelineEndSeq,
 		"provider":       rec.Provider,
 	}
 	if turnID != "" || s.recordIsPiBacked(rec) {
@@ -5109,13 +5013,13 @@ func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSessio
 		"epoch":     s.epoch,
 		"event":     event,
 	})
+	recCopy, ok = s.currentTurnRecord(mp, rec.ID, turnSeq)
+	if !ok {
+		return
+	}
 	s.broadcastAgentUpdate(recCopy)
 	if s.chief != nil {
-		finalText := ""
-		if sess != nil {
-			finalText = sess.LastAssistantText()
-		}
-		s.chief.OnAgentTurnCompleted(recCopy, finalText)
+		s.chief.OnAgentTurnCompleted(recCopy, mp.session.LastAssistantText())
 	}
 }
 

@@ -699,7 +699,7 @@ func TestTurnCompletionWriteFailureDoesNotAdvanceOrBroadcast(t *testing.T) {
 	srv.mu.Unlock()
 	restore := relocateAgentRecordForFailedWrite(t, home, id, cwd)
 
-	srv.handleTurnCompleted(mp, session, rec, "turn-fail", "2026-01-01T00:00:01Z")
+	srv.handleTurnCompleted(mp, rec, turnEnd{id: "turn-fail", at: "2026-01-01T00:00:01Z"})
 	got := mp.recordSnapshot()
 	if got.LastStatus != "running" || got.RequiresAttention {
 		t.Fatalf("completion write failure advanced live record: %+v", got)
@@ -713,7 +713,7 @@ func TestTurnCompletionWriteFailureDoesNotAdvanceOrBroadcast(t *testing.T) {
 	}
 
 	restore()
-	srv.handleTurnCompleted(mp, session, rec, "turn-fail", "2026-01-01T00:00:02Z")
+	srv.handleTurnCompleted(mp, rec, turnEnd{id: "turn-fail", at: "2026-01-01T00:00:02Z"})
 	got = mp.recordSnapshot()
 	if got.LastStatus != "idle" || !got.RequiresAttention {
 		t.Fatalf("repaired completion did not advance live record: %+v", got)

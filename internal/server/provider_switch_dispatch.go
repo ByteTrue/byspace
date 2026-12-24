@@ -131,7 +131,7 @@ func (s *Server) observeHandoffAdmission(mp *managedPi, session providers.Manage
 // A native rejection is observable even when storage fails. Re-announce only
 // the already-journaled attempt, never a new error state, attention or retry.
 // A refused update (deleted or retired owner) is not a storage failure.
-func (s *Server) reportUncertainHandoffRejection(mp *managedPi, event map[string]any, timestamp string) {
+func (s *Server) reportUncertainHandoffRejection(mp *managedPi, event map[string]any, timestamp string, timelineEndSeq int) {
 	if event["admissionRejected"] != true {
 		return
 	}
@@ -145,7 +145,7 @@ func (s *Server) reportUncertainHandoffRejection(mp *managedPi, event map[string
 	if !current {
 		return
 	}
-	s.broadcastTurnFailure(rec, mp.session, turnID, timestamp, formatTurnFailedMessage(event))
+	s.broadcastTurnFailure(rec, timelineEndSeq, turnID, timestamp, formatTurnFailedMessage(event))
 	s.broadcastAgentUpdate(rec)
 }
 

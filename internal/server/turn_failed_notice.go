@@ -70,7 +70,7 @@ func storeSystemErrorRow(session providers.ManagedSession, text string) (sdk.Tim
 	return session.AppendTimelineItem(sdk.TimelineItem{Type: "assistant_message", Text: text}), true
 }
 
-func (s *Server) broadcastTurnFailure(rec store.AgentRecord, session providers.ManagedSession, turnID, timestamp, message string) {
+func (s *Server) broadcastTurnFailure(rec store.AgentRecord, timelineEndSeq int, turnID, timestamp, message string) {
 	s.broadcastSessionMsg("agent_stream", map[string]any{
 		"agentId":   rec.ID,
 		"provider":  rec.Provider,
@@ -78,7 +78,7 @@ func (s *Server) broadcastTurnFailure(rec store.AgentRecord, session providers.M
 		"epoch":     s.epoch,
 		"event": map[string]any{
 			"type":           "turn_failed",
-			"timelineEndSeq": session.StreamSeq(),
+			"timelineEndSeq": timelineEndSeq,
 			"provider":       rec.Provider,
 			"error":          message,
 			"turnId":         turnID,

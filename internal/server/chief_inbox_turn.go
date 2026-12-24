@@ -8,7 +8,6 @@ import (
 	"time"
 
 	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
-	"github.com/ByteTrue/byspace/internal/store"
 )
 
 // Startup also sees turns whose provider may already have acted when the
@@ -68,19 +67,20 @@ func (b *chiefBridge) wakeInbox(id string) {
 	}()
 }
 
-// A provider becomes idle before the previous reply has left the bridge. An
-// inbox turn admitted in that interval would claim the previous reply as its own.
-func (s *Server) beginChiefSettlement(mp *managedPi, rec store.AgentRecord) func() {
-	if s.chief == nil || !agentlabels.IsChiefSession(rec.Labels) || agentlabels.IsEphemeralSession(rec.Labels) {
-		return func() {}
-	}
+// An inbox wake while a provider callback or its usage broadcast still owns
+// the runtime would be rejected as busy. The last reservation delivers it.
+func (s *Server) releaseAgentSettlement(mp *managedPi) {
 	s.mu.Lock()
-	mp.settlingTurns++
-	s.mu.Unlock()
-	return func() {
-		s.mu.Lock()
-		mp.settlingTurns--
+	mp.settlingTurns--
+	if mp.settlingTurns != 0 || !mp.inboxWakePending {
 		s.mu.Unlock()
+		return
+	}
+	mp.inboxWakePending = false
+	rec := mp.recordSnapshot()
+	current := s.agents[rec.ID] == mp && !mp.closing.Load() && !s.closing
+	s.mu.Unlock()
+	if current && s.chief != nil && agentlabels.IsChiefSession(rec.Labels) && !agentlabels.IsEphemeralSession(rec.Labels) {
 		s.chief.wakeInbox(rec.ID)
 	}
 }

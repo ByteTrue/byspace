@@ -80,7 +80,7 @@ func TestWaitForFinishRecordRaceWithTurnCompleted(t *testing.T) {
 	completedDone := make(chan struct{})
 	go func() {
 		defer close(completedDone)
-		srv.handleTurnCompleted(mp, session, rec, "turn-wait-record-race", "2026-01-01T00:00:01Z")
+		srv.handleTurnCompleted(mp, rec, turnEnd{id: "turn-wait-record-race", at: "2026-01-01T00:00:01Z"})
 	}()
 	close(session.release)
 	<-waitDone

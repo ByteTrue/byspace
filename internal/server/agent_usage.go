@@ -117,11 +117,7 @@ func (s *Server) publishAgentUsage(ctx context.Context, mp *managedPi, usage *sd
 	mp.settlingTurns++
 	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) { rec.Usage = usage })
 	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		mp.settlingTurns--
-		s.mu.Unlock()
-	}()
+	defer s.releaseAgentSettlement(mp)
 	// Turn cancellation must not cancel a write on a shared socket. Only
 	// server shutdown owns the transport lifetime of this broadcast.
 	s.broadcastAgentUpdateContext(s.backgroundContext(), recCopy)

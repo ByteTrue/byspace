@@ -179,7 +179,7 @@ func TestServerCloseDrainsBlockedCompletionBeforePersistenceWait(t *testing.T) {
 	go func() {
 		close(deliveryStarted)
 		<-releaseDelivery
-		srv.handleTurnCompleted(mp, session, rec, "turn-blocked-by-shutdown", time.Now().UTC().Format(time.RFC3339Nano))
+		srv.handleTurnCompleted(mp, rec, turnEnd{id: "turn-blocked-by-shutdown", at: time.Now().UTC().Format(time.RFC3339Nano)})
 		close(deliveryDone)
 	}()
 	awaitShutdownSignal(t, deliveryStarted, "blocked agent_end delivery")
