@@ -1,6 +1,7 @@
 import type { NotificationPreferences } from "@/protocol/notification-preferences";
 import type { SupportedLocale } from "@/i18n/locales";
 import { DeliveryUnconfirmedError } from "@/daemon/delivery-error";
+import { DaemonRpcError } from "@/daemon-rpc-error";
 import { ProviderSnapshotUpdates } from "./provider-snapshots/index.js";
 import { ConnectionSubscriptions, type TimelineSubscription } from "./connection/index.js";
 import type { z } from "zod";
@@ -187,6 +188,8 @@ import {
 } from "./compat/normalize-provider-models.js";
 import { DiffFrameAssembler } from "./diff-frame-assembler.js";
 import { TerminalStreamRouter, type TerminalStreamEvent } from "./terminal-stream-router.js";
+
+export { DaemonRpcError };
 
 export interface Logger {
   debug(obj: object, msg?: string): void;
@@ -1010,25 +1013,6 @@ type CorrelatedResponsePayload<TType extends CorrelatedResponseType> = Extract<
   CorrelatedResponseMessage,
   { type: TType }
 >["payload"];
-export class DaemonRpcError extends Error {
-  readonly detail: string;
-  readonly requestId: string;
-  readonly requestType?: string;
-  readonly code?: string;
-
-  constructor(params: { requestId: string; error: string; requestType?: string; code?: string }) {
-    const parts = [params.error];
-    if (params.requestType) parts.push(`requestType=${params.requestType}`);
-    if (params.code) parts.push(`code=${params.code}`);
-    super(parts.join(" "));
-    this.name = "DaemonRpcError";
-    this.detail = params.error;
-    this.requestId = params.requestId;
-    this.requestType = params.requestType;
-    this.code = params.code;
-  }
-}
-
 class DaemonProtocolError extends Error {
   readonly requestId: string;
   readonly responseType?: string;

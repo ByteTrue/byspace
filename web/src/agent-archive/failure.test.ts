@@ -52,6 +52,17 @@ describe("classifyArchiveAgentFailure", () => {
     expect(classifyArchiveAgentFailure(error)).toBe("unknown");
   });
 
+  it("uses unknown when an Error impersonates DaemonRpcError by name and code", () => {
+    const error = Object.assign(new Error("save archived agent: denied"), {
+      name: "DaemonRpcError",
+      code: "agent_archive_storage",
+      detail: "save archived agent: denied",
+      requestId: "req-1",
+      requestType: "archive_agent_request",
+    });
+    expect(classifyArchiveAgentFailure(error)).toBe("unknown");
+  });
+
   it("uses unknown for an unrecognized code without exposing a raw path", () => {
     expect(
       classifyArchiveAgentFailure(
