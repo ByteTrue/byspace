@@ -88,3 +88,17 @@ export function validateDraftSubmission(input: {
   });
   return readiness.ok ? null : (readiness.reason ?? null);
 }
+
+export function filterChiefProviders<T extends { id: string; supportsChief?: boolean }>(
+  items: readonly T[],
+  isChiefHomeWorkspace: boolean,
+): T[] {
+  if (!isChiefHomeWorkspace) {
+    return items as T[];
+  }
+  return items.filter(
+    (item) =>
+      item.supportsChief === true ||
+      (item.supportsChief === undefined && (item.id === "pi" || item.id === "opencode")),
+  );
+}

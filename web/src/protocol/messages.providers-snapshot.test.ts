@@ -38,6 +38,17 @@ describe("provider snapshot message schemas", () => {
     expect(parsed.enabled).toBe(true);
   });
 
+  test("preserves provider snapshot entry Chief capability", () => {
+    const parsed = ProviderSnapshotEntrySchema.parse({
+      provider: "chief-opencode",
+      status: "ready",
+      enabled: true,
+      supportsChief: true,
+      label: "Chief OpenCode",
+    });
+    expect(parsed.supportsChief).toBe(true);
+  });
+
   test("preserves provider snapshot entry source", () => {
     const parsed = ProviderSnapshotEntrySchema.parse({
       provider: "gemini",

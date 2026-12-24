@@ -428,16 +428,16 @@ func TestChiefBuildsSessionsFromDerivedProviderProfiles(t *testing.T) {
 		t.Run(tt.provider+"/"+tt.mode, func(t *testing.T) {
 			srv.store.SaveDaemonConfig(map[string]any{"chief": map[string]any{"provider": tt.provider, "modeId": tt.mode}})
 			rec := srv.chief.buildChiefAgentRecord(ws, "profile test", nil)
-			wantProvider := tt.provider
-			if tt.provider == "chief-acp" {
-				wantProvider = "pi"
-			}
-			if rec.Provider != wantProvider {
-				t.Fatalf("provider = %q, want %q", rec.Provider, wantProvider)
+			if rec.Provider != tt.provider {
+				t.Fatalf("provider = %q, want %q", rec.Provider, tt.provider)
 			}
 			if rec.Config == nil || rec.Config.ModeID == nil || *rec.Config.ModeID != tt.wantMode {
 				t.Fatalf("mode = %#v, want %q", rec.Config, tt.wantMode)
 			}
 		})
+	}
+	srv.store.SaveDaemonConfig(map[string]any{"chief": map[string]any{"provider": "chief-acp"}})
+	if _, err := srv.chief.createSideAgent("telegram:1", "unsupported"); err == nil {
+		t.Fatal("unsupported ACP Chief provider was accepted")
 	}
 }

@@ -1,7 +1,10 @@
 package server
 
 import (
+	"fmt"
+
 	"github.com/ByteTrue/byspace/internal/agent/providers"
+	"github.com/ByteTrue/byspace/internal/chief"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -22,10 +25,40 @@ func (s *Server) providerIsPiBacked(provider string) bool {
 // resolveConfiguredProvider resolves one provider against the raw configured provider map.
 // It never launches or probes a provider.
 func (s *Server) resolveConfiguredProvider(provider string) (providers.ProviderSpec, map[string]any, error) {
-	rawProviders, _ := s.store.LoadDaemonConfig()["providers"].(map[string]any)
+	return s.resolveConfiguredProviderIn(provider, s.store.LoadDaemonConfig())
+}
+
+func (s *Server) resolveConfiguredProviderIn(provider string, daemonConfig map[string]any) (providers.ProviderSpec, map[string]any, error) {
+	rawProviders, _ := daemonConfig["providers"].(map[string]any)
 	effective := providers.EffectiveProviderConfigs(rawProviders)
 	cfg, _ := effective[provider].(map[string]any)
 	entry, _ := rawProviders[provider].(map[string]any)
 	spec, err := providers.ResolveConfiguredProviderSpec(provider, entry, rawProviders)
 	return spec, cfg, err
+}
+
+func (s *Server) validateChiefProvider(provider string) (string, error) {
+	return s.validateChiefProviderIn(provider, s.store.LoadDaemonConfig())
+}
+
+func (s *Server) validateChiefProviderIn(provider string, daemonConfig map[string]any) (string, error) {
+	provider = chief.NormalizeProvider(provider)
+	spec, _, err := s.resolveConfiguredProviderIn(provider, daemonConfig)
+	if err != nil {
+		return "", fmt.Errorf("Chief provider %q is unavailable: %w", provider, err)
+	}
+	if !spec.SupportsChief() {
+		return "", fmt.Errorf("Chief provider %q is not supported: it must resolve to pi-rpc or opencode-http", provider)
+	}
+	return provider, nil
+}
+
+func (s *Server) validateEffectiveChiefConfig(existing, patch map[string]any) error {
+	effective := store.EffectiveDaemonConfig(existing, patch)
+	chiefConfig, _ := effective["chief"].(map[string]any)
+	provider, _ := chiefConfig["provider"].(string)
+	if _, err := s.validateChiefProviderIn(provider, effective); err != nil {
+		return fmt.Errorf("chief.provider: %w", err)
+	}
+	return nil
 }

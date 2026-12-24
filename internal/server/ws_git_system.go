@@ -1530,6 +1530,10 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, validationErr.Error())
 			return
 		}
+		if chiefErr := s.validateEffectiveChiefConfig(s.store.LoadDaemonConfig(), req.Config); chiefErr != nil {
+			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, chiefErr.Error())
+			return
+		}
 		// The machine follows the configuration: a start-at-login preference this patch carries is
 		// applied before it is stored, so a registration that could not be written leaves the
 		// setting where it was instead of storing a preference the machine does not honour.

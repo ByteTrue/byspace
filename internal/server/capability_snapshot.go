@@ -117,7 +117,7 @@ func (s *Server) capabilitySnapshot(rec store.AgentRecord, config map[string]any
 			rewind = providers.RewindCapabilitiesFor("codex")
 		case "omp-rpc":
 			rewind = providers.RewindCapabilitiesFor("omp")
-		case "mock":
+		case "mock-native":
 			rewind = providers.RewindCapabilitiesFor("mock")
 			// OpenCode's version is unknown before negotiation. No rewind mode is promised.
 		}

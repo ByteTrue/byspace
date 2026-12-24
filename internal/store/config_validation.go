@@ -140,6 +140,11 @@ func validateDaemonConfigMap(cfg map[string]any, served map[string]bool) error {
 	return nil
 }
 
+// EffectiveDaemonConfig returns the merged configuration that ValidateEffectiveDaemonConfig checks.
+func EffectiveDaemonConfig(existing, patch map[string]any) map[string]any {
+	return mergeEffectiveDaemonConfig(existing, patch)
+}
+
 func mergeEffectiveDaemonConfig(existing, patch map[string]any) map[string]any {
 	base := cloneConfigMap(existing)
 	if base == nil {

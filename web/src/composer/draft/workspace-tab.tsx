@@ -31,6 +31,7 @@ import type { WorkspaceFileOpenRequest } from "@/workspace/file-open";
 import { shouldAutoFocusWorkspaceDraftComposer } from "@/screens/workspace/workspace-draft-pane-focus";
 import {
   buildDraftInitialValues,
+  filterChiefProviders,
   shouldAllowEmptyDraftText,
   validateDraftSubmission,
 } from "@/composer/draft/workspace-tab-core";
@@ -328,16 +329,6 @@ function DraftSuggestionChip({
       {prompt}
     </Button>
   );
-}
-
-function filterChiefProviders<T extends { id: string }>(
-  items: readonly T[],
-  isChiefHomeWorkspace: boolean,
-): T[] {
-  if (!isChiefHomeWorkspace) {
-    return items as T[];
-  }
-  return items.filter((item) => item.id === "pi" || item.id === "opencode");
 }
 
 function buildChiefDraftDefaults(
