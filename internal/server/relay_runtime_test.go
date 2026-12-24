@@ -355,6 +355,11 @@ func TestRelayRuntimeStopDrainsAllEndpointsAndRejectsNewApplies(t *testing.T) {
 	}
 	mu.Unlock()
 
+	for _, state := range rt.State() {
+		if !state.Enabled || state.Status != RelayStatusDisabled || state.ConnectedSince != nil || state.LastError != nil {
+			t.Fatalf("Stop must preserve configuration but clear the live state: %+v", state)
+		}
+	}
 	rt.Apply(context.Background(), []store.RelayEndpoint{endpointForRuntime("relay_after_stop", "127.0.0.1:1004", true)}, connect)
 	select {
 	case id := <-connectorStarted:

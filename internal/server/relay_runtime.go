@@ -375,6 +375,9 @@ func (r *relayRuntime) Stop() {
 			entry.cancel = nil
 		}
 		entry.running = false
+		entry.status = RelayStatusDisabled
+		entry.connectedSince = nil
+		entry.lastError = nil
 	}
 	r.mu.Unlock()
 	r.wg.Wait()
