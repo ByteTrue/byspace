@@ -493,7 +493,7 @@ func (s *Server) bundledSkillsLease() *bundledSkillsLease {
 		return nil
 	}
 	if s.embeddedSkills == nil {
-		s.embeddedSkills = defaultBundledSkills.acquire()
+		s.embeddedSkills = s.bundledSkills.acquire()
 	}
 	return s.embeddedSkills
 }

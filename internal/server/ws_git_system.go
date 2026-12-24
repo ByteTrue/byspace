@@ -1456,156 +1456,14 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 	_ = json.Unmarshal(raw, &base)
 
 	switch msgType {
-	case "agent.skills.get_status.request", "agent.skills.reconcile.request", "agent.skills.uninstall.request":
-		cfg := s.store.LoadDaemonConfig()
-		sel, ok := cfg["skillsSelection"].(map[string]any)
-		if !ok || sel == nil {
-			sel = defaultSkillSelection()
-		}
-		targets := []string{"agents", "claude"}
-		if rawT, hasT := cfg["skillTargets"].([]any); hasT && len(rawT) > 0 {
-			targets = nil
-			for _, it := range rawT {
-				if s, ok := it.(string); ok {
-					targets = append(targets, s)
-				}
-			}
-		}
-		sourceDir, sourceErr := s.resolveSkillsSourceDir()
-		if sourceErr != nil {
-			s.sendSkillsFailure(ctx, sink, base.RequestID, msgType, "skills_unavailable", sourceErr)
-			return
-		}
-		userHome, homeErr := os.UserHomeDir()
-		if homeErr != nil {
-			s.sendSkillsFailure(ctx, sink, base.RequestID, msgType, "skills_unavailable", fmt.Errorf("cannot resolve the user home for skills: %w; set HOME and retry", homeErr))
-			return
-		}
-		var status skillsStatus
-		var applyErr any
-		switch msgType {
-		case "agent.skills.uninstall.request":
-			var err error
-			status, err = uninstallSkills(sourceDir, userHome, sel, targets)
-			if err != nil {
-				applyErr = err.Error()
-			} else {
-				// Uninstall is the user saying "not on this host". Recording it is what makes that stick:
-				// a stored selection that still says "all" gets the bundle repaired back on the next
-				// startup where anything drifts, so the skills reappear after the user removed them.
-				sel = defaultSkillSelection()
-				if err := s.store.SaveDaemonConfig(map[string]any{"skillsSelection": sel}); err != nil {
-					s.sendSkillsSaveFailure(ctx, sink, base.RequestID, msgType, err)
-					return
-				}
-				ok = true
-				status = getSkillsStatus(sourceDir, userHome, sel, targets)
-			}
-		case "agent.skills.reconcile.request":
-			status = getSkillsStatus(sourceDir, userHome, sel, targets)
-			if err := repairSkills(sourceDir, userHome, status); err != nil {
-				applyErr = err.Error()
-			}
-			status = getSkillsStatus(sourceDir, userHome, sel, targets)
-		default:
-			status = getSkillsStatus(sourceDir, userHome, sel, targets)
-		}
-		response := map[string]any{
-			"requestId":      base.RequestID,
-			"state":          status.State,
-			"ops":            status.Ops,
-			"available":      status.Available,
-			"installed":      status.Installed,
-			"selection":      sel,
-			"targets":        status.Targets,
-			"selectionSaved": ok,
-			"error":          applyErr,
-		}
-		switch msgType {
-		case "agent.skills.get_status.request":
-			_ = s.sendSessionMsg(ctx, sink, "agent.skills.get_status.response", response)
-		case "agent.skills.reconcile.request":
-			_ = s.sendSessionMsg(ctx, sink, "agent.skills.reconcile.response", response)
-		case "agent.skills.uninstall.request":
-			_ = s.sendSessionMsg(ctx, sink, "agent.skills.uninstall.response", response)
-		}
-
+	case "agent.skills.get_status.request":
+		s.handleSkillsGetStatus(ctx, sink, raw)
+	case "agent.skills.reconcile.request":
+		s.handleSkillsReconcile(ctx, sink, raw)
+	case "agent.skills.uninstall.request":
+		s.handleSkillsUninstall(ctx, sink, raw)
 	case "agent.skills.save_selection.request":
-		var req struct {
-			RequestID string         `json:"requestId"`
-			Selection map[string]any `json:"selection"`
-			Targets   []string       `json:"targets"`
-			// ConfirmedRemovals is what the user agreed to delete. A save that would remove managed
-			// directories the request did not name is refused with the list, so the question and the
-			// deletion cannot drift apart.
-			ConfirmedRemovals []string `json:"confirmedRemovals"`
-		}
-		_ = json.Unmarshal(raw, &req)
-		sel := req.Selection
-		if sel == nil {
-			sel = defaultSkillSelection()
-		}
-		targets := req.Targets
-		sourceDir, sourceErr := s.resolveSkillsSourceDir()
-		if sourceErr != nil {
-			s.sendSkillsSaveFailure(ctx, sink, req.RequestID, msgType, sourceErr)
-			return
-		}
-		userHome, homeErr := os.UserHomeDir()
-		if homeErr != nil {
-			s.sendSkillsSaveFailure(ctx, sink, req.RequestID, msgType, fmt.Errorf("cannot resolve the user home for skills: %w; set HOME and retry", homeErr))
-			return
-		}
-
-		// Narrowing the install targets deletes the copies in the dropped homes. Ask first: the directories can
-		// contain files the user put there, and the client can only show the question if the daemon names the
-		// skills. Answering with a plan means nothing is deleted yet.
-		pending := getSkillsStatus(sourceDir, userHome, sel, targets)
-		if removals := unconfirmedRemovals(pending.Ops, req.ConfirmedRemovals); len(removals) > 0 {
-			_ = s.sendSessionMsg(ctx, sink, "agent.skills.save_selection.response", map[string]any{
-				"requestId":            req.RequestID,
-				"state":                pending.State,
-				"ops":                  pending.Ops,
-				"available":            pending.Available,
-				"installed":            pending.Installed,
-				"selection":            sel,
-				"targets":              pending.Targets,
-				"selectionSaved":       true,
-				"confirmationRequired": map[string]any{"removals": removals},
-				"error":                nil,
-			})
-			return
-		}
-
-		// Copy first, record second. A failure after the record was written would leave the daemon advertising a
-		// selection it never installed — and the client renders that record back as the current choice.
-		if err := applySkillsStatus(sourceDir, userHome, pending); err != nil {
-			// The save failed, so the request failed. A response carrying an `error` field would look like
-			// success to the client — it resolves on the response type and never reads the field, so the
-			// failure would surface as a silently unchanged selection. `rpc_error` is what makes the caller's
-			// promise reject, which is how node's HTTP failure reaches the UI.
-			s.sendSkillsSaveFailure(ctx, sink, req.RequestID, msgType, err)
-			return
-		}
-		if err := s.store.SaveDaemonConfig(map[string]any{
-			"skillsSelection": sel,
-			"skillTargets":    targets,
-		}); err != nil {
-			s.sendSkillsSaveFailure(ctx, sink, req.RequestID, msgType, err)
-			return
-		}
-		status := getSkillsStatus(sourceDir, userHome, sel, targets)
-		_ = s.sendSessionMsg(ctx, sink, "agent.skills.save_selection.response", map[string]any{
-			"requestId":            req.RequestID,
-			"state":                status.State,
-			"ops":                  status.Ops,
-			"available":            status.Available,
-			"installed":            status.Installed,
-			"selection":            sel,
-			"targets":              status.Targets,
-			"selectionSaved":       true,
-			"confirmationRequired": nil,
-		})
+		s.handleSkillsSaveSelection(ctx, sink, raw)
 
 	case "provider_diagnostic_request":
 		prov := strings.TrimSpace(base.Provider)
@@ -2184,17 +2042,6 @@ func (s *Server) loadDaemonConfigView() (map[string]any, error) {
 	cfg := withLifecycleSettingsView(s.store.LoadDaemonConfig())
 	cfg = withDaemonNetworkView(cfg, s.listenIntent(s.store.PersistedListenAddr()))
 	return withDaemonRelayConfigView(cfg)
-}
-
-func (s *Server) sendSkillsFailure(ctx context.Context, sink frameSink, requestID, requestType, code string, err error) {
-	_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
-		"requestId": requestID, "requestType": requestType,
-		"error": err.Error(), "code": code,
-	})
-}
-
-func (s *Server) sendSkillsSaveFailure(ctx context.Context, sink frameSink, requestID, requestType string, err error) {
-	s.sendSkillsFailure(ctx, sink, requestID, requestType, "skills_save_failed", err)
 }
 
 // sendSetDaemonConfigFailure answers a rejected config write with the unchanged view. If that

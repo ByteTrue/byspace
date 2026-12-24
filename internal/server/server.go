@@ -97,6 +97,9 @@ type Options struct {
 	UsageTransport http.RoundTripper
 	// SkipProviderCatalogWarmup disables background provider catalog warmup.
 	SkipProviderCatalogWarmup bool
+	// BundledSkillsStore overrides the embedded skills extraction store for this server. Nil
+	// shares the process-wide store so servers lease one extraction until the last lease closes.
+	BundledSkillsStore *bundledSkillsStore
 	// GetTailscaleNetwork overrides Tailscale interface inspection in tests and embedded servers.
 	GetTailscaleNetwork func() daemon.TailscaleNetwork
 }
@@ -384,6 +387,9 @@ type Server struct {
 	// whichever goroutine reached the lock first decide which selection survives. Node chains every
 	// command onto one promise queue for the same reason.
 	skillsQueue *serialQueue
+	// bundledSkills supplies the embedded skills extraction this server leases from. New defaults
+	// it to the process-wide store so servers share one extraction until the last lease closes.
+	bundledSkills *bundledSkillsStore
 	// embeddedSkills leases the extracted copy of the embedded skills bundle once a skills
 	// command needs it. Close releases it only after the skills queue has drained accepted commands.
 	embeddedSkillsMu     sync.Mutex
@@ -696,6 +702,10 @@ func New(opts Options) (*Server, error) {
 		}
 		_ = st.EnsureHomeWorkspaceAt(serverID, homeCwd)
 	}
+	bundledSkills := opts.BundledSkillsStore
+	if bundledSkills == nil {
+		bundledSkills = defaultBundledSkills
+	}
 	srv := &Server{
 		providerCatalogs:            make(map[string]*providerCatalog),
 		controlRequests:             make(chan ControlRequest, 1),
@@ -771,6 +781,7 @@ func New(opts Options) (*Server, error) {
 		directorySyncSinks:          make(map[frameSink]bool),
 		pollStop:                    make(chan struct{}),
 		skillsQueue:                 newSerialQueue(),
+		bundledSkills:               bundledSkills,
 		startProviderSession:        providers.StartProviderSession,
 		skipProviderCatalogWarmup:   opts.SkipProviderCatalogWarmup,
 		externalUsageReports:        make(map[string]*accountUsageState),
