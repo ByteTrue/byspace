@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"strings"
 	"time"
 
@@ -189,7 +190,7 @@ func (s *Server) refreshWorkspaceStatusBuckets() map[string]string {
 	return changed
 }
 
-func (s *Server) publishWorkspaceStatusChanges() {
+func (s *Server) publishWorkspaceStatusChanges(ctx context.Context) {
 	changed := s.refreshWorkspaceStatusBuckets()
 	if len(changed) == 0 {
 		return
@@ -207,7 +208,7 @@ func (s *Server) publishWorkspaceStatusChanges() {
 		if _, ok := changed[ws.WorkspaceID]; !ok {
 			continue
 		}
-		s.broadcastWorkspaceUpsert(ws, projectsByID[ws.ProjectID])
+		s.broadcastWorkspaceUpsertContext(ctx, ws, projectsByID[ws.ProjectID], "")
 	}
 }
 

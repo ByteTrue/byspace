@@ -4,11 +4,29 @@ import (
 	"context"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/store"
 )
+
+// newShutdownTestServer builds an isolated server and returns an idempotent Close wrapper so a test can
+// assert on the Close barrier and still let cleanup run safely.
+func newShutdownTestServer(t *testing.T) (*Server, func() error) {
+	t.Helper()
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	srv, err := New(isolatedServerOptions(t, Options{
+		HomeDir: filepath.Join(t.TempDir(), "home"),
+		Version: "test", SkipProviderCatalogWarmup: true,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeFn := sync.OnceValue(srv.Close)
+	t.Cleanup(func() { _ = closeFn() })
+	return srv, closeFn
+}
 
 func newCleanTestServer(t *testing.T) *Server {
 	t.Helper()

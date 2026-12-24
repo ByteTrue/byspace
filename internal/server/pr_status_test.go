@@ -165,7 +165,7 @@ func TestSyncPRStatusTargetCancellationKeepsNewerEntry(t *testing.T) {
 func checkPRTargetCancellation(t *testing.T, replaceDuringRelease bool) {
 	t.Helper()
 	installGitLabMRFixture(t)
-	srv, closeServer := newTrackerServer(t)
+	srv, closeServer := newShutdownTestServer(t)
 	defer closeServer()
 	gate := &gatedPRPoller{prStatusPoller: srv.prStatus.poller, released: make(chan struct{}), resume: make(chan struct{})}
 	srv.prStatus.poller = gate

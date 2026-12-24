@@ -354,7 +354,7 @@ func TestCheckoutTrackerCloseCancelsReplayWithLiveRegistrationContext(t *testing
 	gitIn(t, dir, "commit", "-qm", "one")
 	writeRepoFile(t, dir, "a.txt", "one\ntwo\n")
 
-	srv, closeServer := newTrackerServer(t)
+	srv, closeServer := newShutdownTestServer(t)
 	compare := map[string]any{"mode": "uncommitted"}
 	anchor := addTestClient(srv)
 	anchorEnds := watchDiffEnds(anchor)

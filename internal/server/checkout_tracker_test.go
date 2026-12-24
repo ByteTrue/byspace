@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"crypto/sha256"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,28 +13,6 @@ import (
 	"github.com/ByteTrue/byspace/internal/gitdiff"
 	"github.com/ByteTrue/byspace/internal/workspace"
 )
-
-// newTrackerServer builds an isolated server and returns an idempotent Close wrapper so a test can
-// assert on the Close barrier and still let cleanup run safely.
-func newTrackerServer(t *testing.T) (*Server, func() error) {
-	t.Helper()
-	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
-	srv, err := New(isolatedServerOptions(t, Options{
-		HomeDir: filepath.Join(t.TempDir(), "home"),
-		Version: "test",
-	}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var once sync.Once
-	var closeErr error
-	closeFn := func() error {
-		once.Do(func() { closeErr = srv.Close() })
-		return closeErr
-	}
-	t.Cleanup(func() { _ = closeFn() })
-	return srv, closeFn
-}
 
 func addConnectedSink(srv *Server, sink frameSink) {
 	srv.mu.Lock()
@@ -68,7 +45,7 @@ func TestCloseCancelsDiffReplayBeforeWaitingForRegistration(t *testing.T) {
 	gitIn(t, repo, "add", ".")
 	gitIn(t, repo, "commit", "-qm", "one")
 	writeRepoFile(t, repo, "a.txt", "two\n")
-	srv, closeServer := newTrackerServer(t)
+	srv, closeServer := newShutdownTestServer(t)
 	first := addTestClient(srv)
 	srv.RegisterDiffSubscription("first", first, repo, map[string]any{"mode": "uncommitted"})
 	waitForDiffUpdate(t, first, func(map[string]any) bool { return true })
@@ -199,7 +176,7 @@ func TestCheckoutTrackerCloseWaitsForBlockedDiffSend(t *testing.T) {
 	gitIn(t, repo, "commit", "-qm", "one")
 	writeRepoFile(t, repo, "a.txt", "one\ntwo\n")
 
-	srv, closeServer := newTrackerServer(t)
+	srv, closeServer := newShutdownTestServer(t)
 	sink := &checkoutShutdownSink{probe: newCheckoutShutdownProbe(t)}
 	addConnectedSink(srv, sink)
 	srv.RegisterDiffSubscription("diff_close", sink, repo, map[string]any{"mode": "uncommitted"})
@@ -222,7 +199,7 @@ func TestCheckoutTrackerCloseWaitsForRefreshBroadcast(t *testing.T) {
 			writeRepoFile(t, repo, "a.txt", "one\n")
 			gitIn(t, repo, "add", ".")
 			gitIn(t, repo, "commit", "-qm", "one")
-			srv, closeServer := newTrackerServer(t)
+			srv, closeServer := newShutdownTestServer(t)
 			if _, _, err := srv.store.EnsureWorkspaceForCwd(repo); err != nil {
 				t.Fatal(err)
 			}
@@ -244,7 +221,7 @@ func TestCheckoutTrackerCloseWaitsForRefreshBroadcast(t *testing.T) {
 }
 
 func TestCheckoutTrackerCloseCancelsAndWaitsForPRRefresh(t *testing.T) {
-	srv, closeServer := newTrackerServer(t)
+	srv, closeServer := newShutdownTestServer(t)
 	sink := &recordingSink{}
 	addConnectedSink(srv, sink)
 	repo := t.TempDir()
@@ -292,7 +269,7 @@ func TestCheckoutTrackerSlowSubscriptionDoesNotBlockUnrelatedSubscription(t *tes
 		t.Fatal("could not construct a colliding subscription id")
 	}
 
-	srv, _ := newTrackerServer(t)
+	srv, _ := newShutdownTestServer(t)
 	sinkA := &recordingSink{}
 	sinkB := &recordingSink{}
 	addConnectedSink(srv, sinkA)
@@ -362,7 +339,7 @@ func TestCheckoutTrackerWithoutObservationDegradesCleanly(t *testing.T) {
 	gitIn(t, repo, "add", ".")
 	gitIn(t, repo, "commit", "-qm", "one")
 
-	srv, closeServer := newTrackerServer(t)
+	srv, closeServer := newShutdownTestServer(t)
 	if _, _, err := srv.store.EnsureWorkspaceForCwd(repo); err != nil {
 		t.Fatal(err)
 	}

@@ -918,9 +918,8 @@ func TestPromptDuringCollectionWaitsForReleaseAndResumesOnce(t *testing.T) {
 func TestIdleSweepKeepsARuntimeWhileUsageSamplingRuns(t *testing.T) {
 	f := newIdleFixture(t)
 	mp, sess := f.piRuntime(t, "agent_sampling", 2*time.Hour)
-	f.srv.mu.Lock()
-	mp.usageStop = make(chan struct{})
-	f.srv.mu.Unlock()
+	mp.startUsagePolling(f.srv, sess)
+	defer mp.stopUsagePolling()
 
 	f.srv.idleCleanup.Sweep()
 

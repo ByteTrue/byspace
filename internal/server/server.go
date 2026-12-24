@@ -115,14 +115,9 @@ type managedPi struct {
 	record           store.AgentRecord
 	session          providers.ManagedSession
 	transition       atomic.Pointer[turnTransition]
-	// usageMu guards usageStop. A turn can end from several goroutines at once — the provider's
-	// event stream reports process_exit while the prompt call returns its own error — and each of
-	// them stops the sampler, so an unguarded hand-off panics with "close of closed channel".
-	// Start it through startUsagePolling and read it through usagePollingActive; only
-	// stopUsagePolling closes it. A test seeds the field directly to pin a running sampler.
-	usageMu sync.Mutex
-	// usageStop closes the in-flight usage sampler for this turn.
-	usageStop       chan struct{}
+	// usageMu guards the current turn's periodic sampler or final lookup.
+	usageMu         sync.Mutex
+	usage           *usageSample
 	turnSeq         int64
 	chiefPending    *chiefTurnConfirmation // guarded by Server.mu; one per serialized dispatch
 	handoffPending  *chiefTurnConfirmation // guarded by Server.mu; native admission for the pending handoff
@@ -236,6 +231,7 @@ func (mp *managedPi) closeSession() error {
 		return nil
 	}
 	mp.closing.Store(true)
+	mp.stopUsagePolling()
 	mp.turns.endRuntime(turnUnknown, "")
 	return mp.session.Close()
 }
@@ -5072,7 +5068,6 @@ func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSessio
 	if !updated {
 		return
 	}
-	go s.captureFinalUsage(mp, sess)
 	mp.turns.record(turnID, turnCompleted, "")
 	s.mu.Lock()
 	recCopy := mp.recordSnapshot()
@@ -5087,6 +5082,7 @@ func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSessio
 	}
 	s.mu.Unlock()
 
+	s.startFinalUsage(mp, sess, turnSeq)
 	turnKey := strings.TrimSpace(turnID)
 	if turnKey == "" {
 		turnKey = fmt.Sprintf("%s:seq:%d", mp.runtimeID, turnSeq)
@@ -5391,6 +5387,10 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 }
 
 func (s *Server) broadcastAgentUpdate(rec store.AgentRecord) {
+	s.broadcastAgentUpdateContext(context.Background(), rec)
+}
+
+func (s *Server) broadcastAgentUpdateContext(ctx context.Context, rec store.AgentRecord) {
 	if isClientHiddenAgent(rec) {
 		return
 	}
@@ -5409,11 +5409,11 @@ func (s *Server) broadcastAgentUpdate(rec store.AgentRecord) {
 		"agent":   s.buildAgentSnapshotPayload(rec),
 		"project": s.buildProjectPlacementForRecord(rec),
 	}
-	s.broadcastDirectoryUpdate("agent_update", func(includeSequence bool) map[string]any {
+	s.broadcastDirectoryUpdateContext(ctx, "agent_update", func(includeSequence bool) map[string]any {
 		payload := map[string]any{"kind": "upsert", "agent": entry["agent"], "project": entry["project"]}
 		return s.directory.SequenceAgentUpdate(payload, entry, rec.ID, includeSequence)
 	})
-	s.publishWorkspaceStatusChanges()
+	s.publishWorkspaceStatusChanges(ctx)
 }
 
 func (s *Server) broadcastSessionMsg(msgType string, payload any) {
@@ -6213,114 +6213,6 @@ func projectIdentityKey(prj store.ProjectRecord) string {
 		return *prj.ProjectKey
 	}
 	return prj.ProjectID
-}
-
-// startUsagePolling samples the provider's token/cost accounting while a turn is in flight.
-//
-// The composer's context ring and session cost come from `agent.lastUsage`, which only exists
-// if the daemon keeps asking. Node runs PiUsagePoller on a 3s timer; doing it only at turn end
-// means the ring sits at 0% for the whole run and the hover tooltip has no data to show.
-func (mp *managedPi) startUsagePolling(s *Server, sess providers.ManagedSession) {
-	// pi emits one turn_started per model step (a tool-using turn has several), so this must
-	// be idempotent: restarting the ticker on every step means it never reaches its first tick
-	// when steps are short.
-	stop, started := mp.beginUsagePolling()
-	if !started {
-		return
-	}
-	go func() {
-		ticker := time.NewTicker(3 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-stop:
-				return
-			case <-ticker.C:
-				uctx, ucancel := context.WithTimeout(context.Background(), 5*time.Second)
-				usage := sess.Usage(uctx)
-				ucancel()
-				if usage == nil {
-					continue
-				}
-				s.publishAgentUsage(mp, usage)
-			}
-		}
-	}()
-}
-
-// beginUsagePolling hands out a fresh stop channel unless a sampler is already running. The check
-// and the assignment have to be one step: two turn_started events racing would otherwise both see
-// no sampler, and the second would drop the first one's channel on a goroutine nobody can stop.
-func (mp *managedPi) beginUsagePolling() (chan struct{}, bool) {
-	mp.usageMu.Lock()
-	defer mp.usageMu.Unlock()
-	if mp.usageStop != nil {
-		return nil, false
-	}
-	stop := make(chan struct{})
-	mp.usageStop = stop
-	return stop, true
-}
-
-// stopUsagePolling ends the in-flight usage sampler; safe to call when none is running, and from
-// several goroutines at once — only the first caller closes the channel.
-func (mp *managedPi) stopUsagePolling() {
-	mp.usageMu.Lock()
-	defer mp.usageMu.Unlock()
-	if mp.usageStop != nil {
-		close(mp.usageStop)
-		mp.usageStop = nil
-	}
-}
-
-// usagePollingActive reports whether a usage sampler is running for this turn.
-func (mp *managedPi) usagePollingActive() bool {
-	mp.usageMu.Lock()
-	defer mp.usageMu.Unlock()
-	return mp.usageStop != nil
-}
-
-// captureFinalUsage samples token/cost accounting once the provider has gone idle.
-//
-// pi rejects get_session_stats while it is still streaming, so this must run after agent_end
-// rather than at turn end. Mirrors PiUsagePoller.completeTurn in the node daemon.
-func (s *Server) captureFinalUsage(mp *managedPi, sess providers.ManagedSession) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	// Give the provider a moment to settle before asking; a retry covers a slow flush.
-	var usage *sdk.AgentUsage
-	for attempt := 0; attempt < 3; attempt++ {
-		usage = sess.Usage(ctx)
-		if usage != nil {
-			break
-		}
-		select {
-		case <-time.After(500 * time.Millisecond):
-		case <-ctx.Done():
-			return
-		}
-	}
-	if usage == nil {
-		return
-	}
-	s.publishAgentUsage(mp, usage)
-}
-
-func (s *Server) publishAgentUsage(mp *managedPi, usage *sdk.AgentUsage) {
-	s.mu.Lock()
-	if s.agents[mp.recordSnapshot().ID] != mp || mp.closing.Load() {
-		s.mu.Unlock()
-		return
-	}
-	mp.settlingTurns++
-	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) { rec.Usage = usage })
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		mp.settlingTurns--
-		s.mu.Unlock()
-	}()
-	s.broadcastAgentUpdate(recCopy)
 }
 
 // syncFromMetadata renders a directory read's `sync` block for the wire.
