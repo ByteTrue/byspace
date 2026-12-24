@@ -515,6 +515,10 @@ jobs:
           files="$(node scripts/playwright-shard.mjs)"
           npm run test:e2e --workspace=@bytetrue/web -- "$files" --reporter=list,../scripts/playwright-shard.mjs
 
+      - name: Test compact navigation, messaging and reconnect
+        if: matrix.shard == 2
+        run: npm run test:e2e:compact --workspace=@bytetrue/web
+
       - name: Test relay deployment reconnect
         if: matrix.shard == 1
         run: npm exec --workspace=@bytetrue/web -- playwright test --project=relay-deployment

@@ -68,6 +68,11 @@ test("all browser jobs verify the shared inventory and only one runs relay deplo
   assert.doesNotMatch(ci, /--shard=/);
   assert.match(ci, /if: matrix.shard == 1\s+run: .* --project=relay-deployment/);
   assert.equal(ci.match(/--project=relay-deployment/g).length, 1);
+  assert.match(
+    ci,
+    /if: matrix.shard == 2\s+run: npm run test:e2e:compact --workspace=@bytetrue\/web/,
+  );
+  assert.equal(ci.match(/npm run test:e2e:compact/g).length, 1);
 });
 
 test("Linux keeps non-server tests and runs each server partition without race instrumentation", () => {
