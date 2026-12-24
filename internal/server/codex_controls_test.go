@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -442,6 +444,95 @@ func TestCodexTierControlsPersistEffectiveModelSwitch(t *testing.T) {
 			if len(resumes) != 1 || resumes[0]["threadId"] != "controlled-thread" || len(turns) != 2 || turns[1]["serviceTier"] != "default" || turns[1]["model"] != "vendor/model-a" {
 				t.Fatalf("cold restore resumes=%v turns=%v", resumes, turns)
 			}
+		})
+	}
+}
+
+// Opening a saved configuration canonicalizes explicit feature preferences in the
+// durable record without replacing unrelated fields or another record owner.
+func TestCodexPreparedEffectiveFeaturesRespectNewerDurableState(t *testing.T) {
+	binary := buildCodexControlPeer(t)
+	for _, tc := range []struct {
+		name   string
+		mutate func(*store.AgentRecord)
+		verify func(t *testing.T, saved *store.AgentRecord)
+	}{
+		{
+			name: "newer durable title",
+			mutate: func(rec *store.AgentRecord) {
+				title := "newer durable title"
+				rec.Title = &title
+			},
+			verify: func(t *testing.T, saved *store.AgentRecord) {
+				if saved.Title == nil || *saved.Title != "newer durable title" {
+					t.Fatalf("title = %v, want newer durable title", saved.Title)
+				}
+				if saved.Config.FeatureValues["service_tier"] != "priority" || saved.Config.FeatureValues["plan_mode"] != true {
+					t.Fatalf("effective features = %v, want priority with Plan", saved.Config.FeatureValues)
+				}
+				if saved.Config.ProviderOptions["approval_policy"] != "untrusted" {
+					t.Fatalf("provider options lost: %v", saved.Config.ProviderOptions)
+				}
+			},
+		},
+		{
+			name: "different owner",
+			mutate: func(rec *store.AgentRecord) {
+				rec.Provider = "other-owner"
+				rec.Config.FeatureValues = map[string]any{"service_tier": "default", "plan_mode": false}
+			},
+			verify: func(t *testing.T, saved *store.AgentRecord) {
+				if saved.Provider != "other-owner" || saved.Config.FeatureValues["service_tier"] != "default" || saved.Config.FeatureValues["plan_mode"] != false {
+					t.Fatalf("stale prepare overwrote another owner: provider=%s config=%+v", saved.Provider, saved.Config)
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, mp, _ := codexControlServer(t, binary, "codex", map[string]any{"service_tier": "fast", "plan_mode": true}, "0.155.0")
+			id := mp.recordSnapshot().ID
+			home := srv.homeDir
+			if err := srv.Close(); err != nil {
+				t.Fatal(err)
+			}
+			_, updated, err := store.New(home).UpdateAgent(id, func(rec *store.AgentRecord) bool {
+				title := "original durable title"
+				rec.Title = &title
+				rec.Config.FeatureValues = map[string]any{"service_tier": "fast", "plan_mode": true}
+				return true
+			})
+			if err != nil || !updated {
+				t.Fatalf("reset durable record: updated=%t err=%v", updated, err)
+			}
+			restored := newIsolatedTestServer(t, home)
+			mutated := false
+			restored.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+				sess, err := providers.StartProviderSession(cfg)
+				if err != nil {
+					return nil, err
+				}
+				_, updated, err := restored.store.UpdateAgent(id, func(rec *store.AgentRecord) bool {
+					tc.mutate(rec)
+					return true
+				})
+				if err != nil || !updated {
+					_ = sess.Close()
+					return nil, errors.Join(errors.New("mutate durable record during preparation"), err)
+				}
+				mutated = true
+				return sess, nil
+			}
+			if _, err := restored.ensureAgentLoaded(id); err != nil {
+				t.Fatal(err)
+			}
+			if !mutated {
+				t.Fatal("provider preparation did not run")
+			}
+			saved, err := store.New(home).GetAgent(id)
+			if err != nil || saved == nil {
+				t.Fatalf("reload durable record: saved=%+v err=%v", saved, err)
+			}
+			tc.verify(t, saved)
 		})
 	}
 }

@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/ByteTrue/byspace/internal/store"
+	"reflect"
 	"strings"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
 // Settings share the replacement lane so a native acknowledgement cannot race
@@ -184,6 +185,62 @@ func applyEffectiveFeatures(rec *store.AgentRecord, session providers.ManagedSes
 	if len(options) > 0 {
 		rec.Config.ProviderOptions = options
 	}
+}
+
+// A prepared session can canonicalize explicit feature preferences against the
+// running provider. Persist only those fields, and only while the durable record
+// still matches what preparation started from, so newer titles and other owners win.
+func (s *Server) persistPreparedFeaturePreferences(before, prepared store.AgentRecord) (store.AgentRecord, error) {
+	var beforeValues, beforeOptions, preparedValues, preparedOptions map[string]any
+	if before.Config != nil {
+		beforeValues = before.Config.FeatureValues
+		beforeOptions = before.Config.ProviderOptions
+	}
+	if prepared.Config != nil {
+		preparedValues = prepared.Config.FeatureValues
+		preparedOptions = prepared.Config.ProviderOptions
+	}
+	if reflect.DeepEqual(beforeValues, preparedValues) && reflect.DeepEqual(beforeOptions, preparedOptions) {
+		return prepared, nil
+	}
+	provider := prepared.Provider
+	saved, updated, err := s.store.UpdateAgent(prepared.ID, func(rec *store.AgentRecord) bool {
+		if rec.Provider != provider || rec.ArchivedAt != nil {
+			return false
+		}
+		var currentValues, currentOptions map[string]any
+		if rec.Config != nil {
+			currentValues = rec.Config.FeatureValues
+			currentOptions = rec.Config.ProviderOptions
+		}
+		if !reflect.DeepEqual(currentValues, beforeValues) || !reflect.DeepEqual(currentOptions, beforeOptions) {
+			return false
+		}
+		if rec.Config == nil {
+			rec.Config = &store.AgentConfig{}
+		}
+		candidate := prepared.Clone()
+		if candidate.Config != nil {
+			rec.Config.FeatureValues = candidate.Config.FeatureValues
+			rec.Config.ProviderOptions = candidate.Config.ProviderOptions
+		}
+		return true
+	})
+	if err != nil {
+		return prepared, err
+	}
+	if !updated || saved == nil {
+		return prepared, nil
+	}
+	savedCopy := saved.Clone()
+	if savedCopy.Config != nil {
+		if prepared.Config == nil {
+			prepared.Config = &store.AgentConfig{}
+		}
+		prepared.Config.FeatureValues = savedCopy.Config.FeatureValues
+		prepared.Config.ProviderOptions = savedCopy.Config.ProviderOptions
+	}
+	return prepared, nil
 }
 
 type agentControlConfig struct {
