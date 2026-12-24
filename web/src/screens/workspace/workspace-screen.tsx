@@ -114,7 +114,7 @@ import {
 } from "@/stores/workspace-layout-store";
 import type { CheckoutStatusPayload } from "@/git/use-status-query";
 import { confirmDialog } from "@/utils/confirm-dialog";
-import { useArchiveAgent } from "@/hooks/use-archive-agent";
+import { applyArchivedAgentCloseResults, useArchiveAgent } from "@/hooks/use-archive-agent";
 import { useStableEvent } from "@/lib/use-stable-event";
 import { buildProviderCommand } from "@/screens/workspace/provider-command-templates";
 import { generateDraftId } from "@/stores/draft-keys";
@@ -183,9 +183,15 @@ import type { TerminalTabDestination } from "@/screens/workspace/terminals/use-w
 import {
   buildBulkCloseConfirmationMessage,
   type BulkCloseConfirmationLabels,
+  type BulkCloseWorkspaceTabsResult,
+  type BulkClosableTabGroups,
   classifyBulkClosableTabs,
   closeBulkWorkspaceTabs,
 } from "@/screens/workspace/workspace-bulk-close";
+import {
+  bulkCloseArchiveFailureToastId,
+  showBulkCloseFailureToast,
+} from "@/screens/workspace/workspace-bulk-close-failure-toast";
 import { resolveCloseAgentTabPolicy } from "@/subagents";
 import {
   getPanelInstanceAttributes,
@@ -2616,50 +2622,107 @@ function WorkspaceScreenContent({
         return false;
       }
 
-      await closeBulkWorkspaceTabs({
-        connection,
-        groups,
-        closeTab,
-        closeLayoutOnlyAgent: async (agentId) => {
-          if (!connection) {
-            throw new Error(t("common.errors.daemonConnectionUnavailable"));
-          }
-          const connectionId = await getOrCreateConnectionId();
-          await connection.updateAgent(agentId, {
-            labels: { [getOpenAgentTabLabel(connectionId)]: "false" },
-          });
-          const latestAgent =
-            useSessionStore.getState().sessions[normalizedServerId]?.agents?.get(agentId) ?? null;
-          if (resolveCloseAgentTabPolicy(latestAgent).kind === "archive-on-close") {
-            await archiveAgent({ serverId: normalizedServerId, agentId });
-          }
-        },
-        closeWorkspaceTabWithCleanup: (cleanupInput) => {
-          if (!persistenceKey) {
-            return;
-          }
-          closeWorkspaceTabWithCleanup(cleanupInput);
-        },
-        logLabel,
-        warn: (message, payload) => {
-          console.warn(message, payload);
-        },
-      });
+      const failureTarget = {
+        serverId: normalizedServerId,
+        workspaceId: normalizedWorkspaceId,
+      };
+      const failureToastId = bulkCloseArchiveFailureToastId(failureTarget);
 
-      const closedKeys = new Set(tabsToClose.map((tab) => tab.key));
-      setHoveredCloseTabKey((current) => (current && closedKeys.has(current) ? null : current));
-      return true;
+      async function runAttempt(
+        attemptGroups: BulkClosableTabGroups,
+        attemptLogLabel: string,
+      ): Promise<BulkCloseWorkspaceTabsResult> {
+        const attemptConnection = getHostRuntimeStore().getDaemonConnection(normalizedServerId);
+        const result = await closeBulkWorkspaceTabs({
+          connection: attemptConnection,
+          groups: attemptGroups,
+          closeTab,
+          closeLayoutOnlyAgent: async (agentId) => {
+            if (!attemptConnection) {
+              throw new Error(t("common.errors.daemonConnectionUnavailable"));
+            }
+            const connectionId = await getOrCreateConnectionId();
+            await attemptConnection.updateAgent(agentId, {
+              labels: { [getOpenAgentTabLabel(connectionId)]: "false" },
+            });
+            const latestAgent =
+              useSessionStore.getState().sessions[normalizedServerId]?.agents?.get(agentId) ?? null;
+            if (resolveCloseAgentTabPolicy(latestAgent).kind === "archive-on-close") {
+              await archiveAgent({ serverId: normalizedServerId, agentId });
+            }
+          },
+          closeWorkspaceTabWithCleanup: (cleanupInput) => {
+            if (!persistenceKey) {
+              return;
+            }
+            closeWorkspaceTabWithCleanup(cleanupInput);
+          },
+          logLabel: attemptLogLabel,
+          warn: (message, payload) => {
+            console.warn(message, payload);
+          },
+        });
+
+        if (result.archivedAgents.length > 0) {
+          applyArchivedAgentCloseResults({
+            queryClient,
+            serverId: normalizedServerId,
+            results: result.archivedAgents,
+          });
+        }
+
+        if (result.failedArchiveAgentTabs.length > 0 && result.archiveFailure) {
+          const failedTabs = result.failedArchiveAgentTabs;
+          const failure = result.archiveFailure;
+          showBulkCloseFailureToast({
+            toast,
+            target: failureTarget,
+            failureCount: failedTabs.length,
+            failure,
+            onRetry: () => {
+              toast.dismiss(failureToastId);
+              void runAttempt(
+                {
+                  archiveAgentTabs: failedTabs,
+                  layoutOnlyAgentTabs: [],
+                  terminalTabs: [],
+                  otherTabs: [],
+                },
+                `${attemptLogLabel} retry`,
+              );
+            },
+          });
+        } else {
+          toast.dismiss(failureToastId);
+        }
+
+        const failedTabIds = new Set(result.failedArchiveAgentTabs.map((tab) => tab.tabId));
+        const closedKeys = new Set(
+          [
+            ...attemptGroups.layoutOnlyAgentTabs,
+            ...attemptGroups.terminalTabs,
+            ...attemptGroups.otherTabs,
+            ...attemptGroups.archiveAgentTabs.filter((tab) => !failedTabIds.has(tab.tabId)),
+          ].map((tab) => tab.tabId),
+        );
+        setHoveredCloseTabKey((current) => (current && closedKeys.has(current) ? null : current));
+        return result;
+      }
+
+      const result = await runAttempt(groups, logLabel);
+      return result.failedArchiveAgentTabs.length === 0;
     },
     [
       archiveAgent,
       bulkCloseConfirmationLabels,
-      connection,
       closeTab,
       closeWorkspaceTabWithCleanup,
       normalizedServerId,
       normalizedWorkspaceId,
       persistenceKey,
+      queryClient,
       t,
+      toast,
     ],
   );
 
