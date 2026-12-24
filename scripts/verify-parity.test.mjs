@@ -208,6 +208,104 @@ test("the command adapter preserves arguments and exit status through a real sub
   });
 });
 
+test("runVerificationCommand distinguishes launch failures from a target that exits 1", async () => {
+  await withTempDir("b5 launch failure ", async (dir) => {
+    const missingCommand = `byspace-missing-command-${process.pid}-${Date.now()}`;
+    const missing = await runVerificationCommand(
+      { command: missingCommand, args: [] },
+      { cwd: dir, env: process.env, stdio: "ignore" },
+    );
+    assert.equal(missing.ok, false);
+    assert.equal(missing.status, null);
+    assert.equal(missing.aborted, false);
+    assert.equal(missing.interruption, null);
+    assert.ok(missing.error instanceof Error);
+    assert.ok(missing.error.message.includes(missingCommand), missing.error.message);
+
+    const genuine = await runVerificationCommand(
+      {
+        command: process.execPath,
+        args: ["-e", `process.stderr.write("owned-process: launch fake\\n"); process.exit(1);`],
+      },
+      { cwd: dir, env: process.env, stdio: "ignore" },
+    );
+    assert.equal(genuine.ok, false);
+    assert.equal(genuine.status, 1);
+    assert.equal(genuine.error, null);
+    assert.equal(genuine.signal, null);
+    assert.equal(genuine.aborted, false);
+    assert.equal(genuine.interruption, null);
+
+    const errors = [];
+    const outcome = await runVerificationSteps(
+      [
+        { name: "missing", command: missingCommand, args: [] },
+        { name: "fake", command: process.execPath, args: ["-e", "process.exit(1)"] },
+      ],
+      {
+        keepGoing: true,
+        cwd: dir,
+        env: process.env,
+        stdio: "ignore",
+        log: () => {},
+        errorLog: (line) => errors.push(line),
+      },
+    );
+    assert.equal(outcome.exitCode, 1);
+    assert.match(errors.join("\n"), /✗ missing failed \(could not start: .+\)/);
+    assert.match(errors.join("\n"), /✗ fake failed \(exit 1\)/);
+  });
+});
+
+test(
+  "parity reports a synchronous Windows helper build failure as could not start",
+  { skip: process.platform !== "win32", timeout: 30_000 },
+  async () => {
+    await withTempDir("b5 build failure ", async (dir) => {
+      const out = join(dir, "result.json");
+      const driver = join(dir, "driver.mjs");
+      const moduleUrl = new URL("./verify-parity.mjs", import.meta.url).href;
+      writeFileSync(
+        driver,
+        `import { writeFileSync } from "node:fs";
+import { runVerificationSteps } from ${JSON.stringify(moduleUrl)};
+const errors = [];
+const outcome = await runVerificationSteps(
+  [{ name: "build-error", command: process.execPath, args: ["-e", "process.exit(0)"] }],
+  {
+    cwd: process.env.B5_DRIVER_DIR,
+    env: process.env,
+    stdio: "ignore",
+    log: () => {},
+    errorLog: (line) => errors.push(line),
+  },
+);
+writeFileSync(process.env.B5_BUILD_ERROR_OUT, JSON.stringify({ exitCode: outcome.exitCode, errors }));
+`,
+      );
+      const child = spawnSync(process.execPath, [driver], {
+        cwd: dir,
+        env: {
+          ...process.env,
+          GOFLAGS: "-not-a-valid-flag",
+          B5_BUILD_ERROR_OUT: out,
+          B5_DRIVER_DIR: dir,
+        },
+        encoding: "utf8",
+        timeout: 20_000,
+        windowsHide: true,
+      });
+      assert.equal(child.status, 0, child.stdout + child.stderr);
+      const result = JSON.parse(readFileSync(out, "utf8"));
+      assert.equal(result.exitCode, 1);
+      assert.match(
+        result.errors.join("\n"),
+        /✗ build-error failed \(could not start: Could not build the Windows owned-process helper/,
+      );
+    });
+  },
+);
+
 test(
   "Win32 batch adapter reflects arguments, exit status and cwd through cmd.exe",
   { skip: process.platform !== "win32" },
@@ -437,6 +535,20 @@ async function waitForProcessExit(pid, timeoutMs = 8000) {
   }
 }
 
+async function settleWithin(promise, timeoutMs, message) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 test(
   "runVerificationSteps aborts the active process tree and skips remaining steps",
   { timeout: 15000 },
@@ -477,6 +589,68 @@ test(
       assert.equal(existsSync(later), false);
       await waitForProcessExit(started.pid);
       await waitForProcessExit(started.childPid);
+    });
+  },
+);
+
+test(
+  "runVerificationCommand bounds cleanup of lingering Windows descendants after the root exits",
+  { skip: process.platform !== "win32", timeout: 20_000 },
+  async () => {
+    await withTempDir("b5 linger ", async (dir) => {
+      const startedFile = join(dir, "descendant.started.json");
+      const descendant = join(dir, "descendant.cjs");
+      writeFileSync(
+        descendant,
+        `const fs = require("node:fs");
+fs.writeFileSync(${JSON.stringify(startedFile)}, JSON.stringify({ pid: process.pid }));
+setInterval(() => {}, 1000);
+`,
+      );
+      const rootScript = join(dir, "root.cjs");
+      writeFileSync(
+        rootScript,
+        `const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+spawn(process.execPath, [${JSON.stringify(descendant)}], { stdio: "ignore", detached: true });
+const startedFile = ${JSON.stringify(startedFile)};
+const deadline = Date.now() + 5000;
+const timer = setInterval(() => {
+  if (fs.existsSync(startedFile)) {
+    clearInterval(timer);
+    process.exit(0);
+  }
+  if (Date.now() > deadline) {
+    clearInterval(timer);
+    process.exit(3);
+  }
+}, 10);
+`,
+      );
+      const running = runVerificationCommand(
+        { command: process.execPath, args: [rootScript] },
+        { cwd: dir, env: process.env, stdio: "ignore" },
+      );
+      const started = await waitForJsonFile(startedFile);
+      try {
+        const result = await settleWithin(
+          running,
+          8000,
+          "verification command with a lingering Windows descendant never settled",
+        );
+        assert.equal(result.ok, true);
+        assert.equal(result.status, 0);
+        assert.equal(result.error, null);
+        assert.equal(result.aborted, false);
+        await waitForProcessExit(started.pid);
+      } finally {
+        if (processExists(started.pid)) {
+          spawnSync("taskkill", ["/PID", String(started.pid), "/T", "/F"], {
+            stdio: "ignore",
+            windowsHide: true,
+          });
+        }
+      }
     });
   },
 );
