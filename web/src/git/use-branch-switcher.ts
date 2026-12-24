@@ -23,23 +23,30 @@ type BranchSuggestionsPayload = Awaited<
   ReturnType<BranchSwitcherConnection["getBranchSuggestions"]>
 >;
 
-interface BranchSuggestionsSnapshot {
-  serverId: string;
-  cwd: string;
-  connectionEpoch: number;
-  payload: BranchSuggestionsPayload;
+// The cache key is only (serverId, cwd). connectionEpoch is a reconnect
+// notification that refreshes the directory's query; it never enters the key,
+// payload, or error.
+interface BranchSwitcherConnectionScope {
+  connection: BranchSwitcherConnection | null;
+  epoch: number;
+  connected: boolean;
 }
 
-class BranchSuggestionsRequestError extends Error {
-  constructor(
-    message: string,
-    readonly serverId: string,
-    readonly cwd: string,
-    readonly connectionEpoch: number,
-  ) {
-    super(message);
-    this.name = "BranchSuggestionsRequestError";
-  }
+function sameConnectionScope(
+  left: BranchSwitcherConnectionScope,
+  right: BranchSwitcherConnectionScope,
+): boolean {
+  return (
+    left.connection === right.connection &&
+    left.epoch === right.epoch &&
+    left.connected === right.connected
+  );
+}
+
+function abortedBranchSuggestionsError(): Error {
+  const error = new Error("Branch suggestions request aborted");
+  error.name = "AbortError";
+  return error;
 }
 
 export type BranchSuggestionScope = "local" | "remote" | "local-and-remote";
@@ -139,101 +146,79 @@ export function useBranchSwitcher({
         : null,
     [connection, workspaceDirectory],
   );
-
   const branchSuggestionsQueryKey = useMemo(
     () => checkoutBranchSuggestionsQueryKey(normalizedServerId, workspaceDirectory ?? ""),
     [normalizedServerId, workspaceDirectory],
   );
+  const connectionScope = useMemo<BranchSwitcherConnectionScope>(
+    () => ({ connection, epoch: connectionEpoch, connected: isConnected }),
+    [connection, connectionEpoch, isConnected],
+  );
+  const [appliedConnectionScopes, setAppliedConnectionScopes] = useState<
+    ReadonlyMap<string, BranchSwitcherConnectionScope>
+  >(() => new Map([[normalizedServerId, connectionScope]]));
+  const appliedConnectionScope = appliedConnectionScopes.get(normalizedServerId);
+  const connectionNeedsRefresh =
+    appliedConnectionScope !== undefined &&
+    !sameConnectionScope(appliedConnectionScope, connectionScope);
+
   const branchSuggestionsQueryEnabled =
-    isOpen && isGitCheckout && Boolean(operations) && isConnected;
-  const branchSuggestionsQuery = useQuery({
+    isOpen && isGitCheckout && Boolean(operations) && isConnected && !connectionNeedsRefresh;
+
+  const branchSuggestionsQuery = useQuery<BranchSuggestionsPayload>({
     queryKey: branchSuggestionsQueryKey,
-    queryFn: async (): Promise<BranchSuggestionsSnapshot> => {
-      const requestServerId = normalizedServerId;
-      const requestCwd = workspaceDirectory ?? "";
-      const requestEpoch = connectionEpoch;
-      if (!operations || !workspaceDirectory) {
-        throw new BranchSuggestionsRequestError(
-          t("common.errors.daemonConnectionUnavailable"),
-          requestServerId,
-          requestCwd,
-          requestEpoch,
-        );
+    queryFn: async ({ signal }): Promise<BranchSuggestionsPayload> => {
+      if (signal.aborted) throw abortedBranchSuggestionsError();
+      if (!operations) {
+        throw new Error(t("common.errors.daemonConnectionUnavailable"));
       }
-      try {
-        const payload = await operations.getBranchSuggestions(200);
-        if (payload.error) {
-          throw new Error(payload.error);
-        }
-        return {
-          serverId: requestServerId,
-          cwd: requestCwd,
-          connectionEpoch: requestEpoch,
-          payload,
-        };
-      } catch (error) {
-        throw new BranchSuggestionsRequestError(
-          error instanceof Error ? error.message : String(error),
-          requestServerId,
-          requestCwd,
-          requestEpoch,
-        );
+      const payload = await operations.getBranchSuggestions(200);
+      if (signal.aborted) throw abortedBranchSuggestionsError();
+      if (payload.error) {
+        throw new Error(payload.error);
       }
+      return payload;
     },
     enabled: branchSuggestionsQueryEnabled,
     retry: false,
     staleTime: 15_000,
   });
-  const dataMatchesCurrentIdentity =
-    branchSuggestionsQuery.data !== undefined &&
-    branchSuggestionsQuery.data.serverId === normalizedServerId &&
-    branchSuggestionsQuery.data.cwd === workspaceDirectory &&
-    branchSuggestionsQuery.data.connectionEpoch === connectionEpoch;
-  const errorMatchesCurrentIdentity =
-    branchSuggestionsQuery.error instanceof BranchSuggestionsRequestError &&
-    branchSuggestionsQuery.error.serverId === normalizedServerId &&
-    branchSuggestionsQuery.error.cwd === (workspaceDirectory ?? "") &&
-    branchSuggestionsQuery.error.connectionEpoch === connectionEpoch;
-  const branchSuggestions = dataMatchesCurrentIdentity
-    ? branchSuggestionsQuery.data?.payload
-    : undefined;
 
-  // Switching connection identity must not leave a same-key request in flight:
-  // TanStack dedupes a new fetch onto an unfinished fetch when there is no data.
-  // Cancel the old request on identity change so the effect below can start the
-  // current identity's request immediately.
+  // A connection replacement or reconnect advances this observer's applied
+  // scope: cancel the old in-flight request (aborting its signal) and mark the
+  // directory's cache stale once. The disabled refresh render defers the single
+  // fetch until this effect advances the scope.
   useEffect(() => {
-    return () => {
-      const query = queryClient
-        .getQueryCache()
-        .find({ queryKey: branchSuggestionsQueryKey, exact: true });
-      if (query && query.getObserversCount() <= 1) {
-        void queryClient.cancelQueries({ queryKey: branchSuggestionsQueryKey, exact: true });
-      }
-    };
-  }, [branchSuggestionsQueryKey, connectionEpoch, queryClient]);
-
-  // Let TanStack own invalidation and refetching. Current-identity failures are
-  // terminal until the user reopens the switcher or the query is invalidated;
-  // only stale-identity data/errors trigger an automatic refresh.
-  useEffect(() => {
-    if (!branchSuggestionsQueryEnabled || dataMatchesCurrentIdentity) return;
-    if (errorMatchesCurrentIdentity) return;
-    const queryState = queryClient.getQueryState(branchSuggestionsQueryKey);
-    if (queryState?.fetchStatus === "fetching" || queryState?.fetchStatus === "paused") {
+    const appliedScope = appliedConnectionScopes.get(normalizedServerId);
+    if (appliedScope === undefined) {
+      setAppliedConnectionScopes((previous) =>
+        new Map(previous).set(normalizedServerId, connectionScope),
+      );
       return;
     }
-    void queryClient.invalidateQueries({ queryKey: branchSuggestionsQueryKey, exact: true });
+    if (sameConnectionScope(appliedScope, connectionScope)) return;
+    void queryClient.cancelQueries({ queryKey: branchSuggestionsQueryKey, exact: true });
+    void queryClient.invalidateQueries({
+      queryKey: branchSuggestionsQueryKey,
+      exact: true,
+      refetchType: "none",
+    });
+    setAppliedConnectionScopes((previous) =>
+      new Map(previous).set(normalizedServerId, connectionScope),
+    );
   }, [
-    branchSuggestionsQuery.data,
-    branchSuggestionsQuery.error,
-    branchSuggestionsQueryEnabled,
+    appliedConnectionScopes,
     branchSuggestionsQueryKey,
-    connectionEpoch,
-    dataMatchesCurrentIdentity,
-    errorMatchesCurrentIdentity,
+    connectionScope,
+    normalizedServerId,
     queryClient,
   ]);
+
+  const canShowBranchSuggestions =
+    !connectionNeedsRefresh &&
+    !branchSuggestionsQuery.isFetching &&
+    !branchSuggestionsQuery.isError;
+  const branchSuggestions = canShowBranchSuggestions ? branchSuggestionsQuery.data : undefined;
 
   const branchOptions = useMemo<BranchSwitcherOption[]>(() => {
     const labels: BranchSuggestionLabels = {
