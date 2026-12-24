@@ -41,6 +41,7 @@ type workspaceOperation struct {
 
 type workspaceOperationResult struct {
 	archivedAt       *string
+	archivedAgentIDs []string
 	removedDirectory bool
 	left             *directoryLeftBehind
 	canceled         bool

@@ -121,7 +121,15 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 	}
 	// Return the committed stamp even if the registry becomes unreadable during
 	// cleanup. Clients interpret a rejection as permission to undo their UI change.
-	result := workspaceOperationResult{archivedAt: saved.Workspaces[0].ArchivedAt, shutdownErr: saved.shutdownErr}
+	result := workspaceOperationResult{
+		archivedAt:       saved.Workspaces[0].ArchivedAt,
+		archivedAgentIDs: make([]string, 0, len(saved.Agents)),
+		shutdownErr:      saved.shutdownErr,
+	}
+	for _, rec := range saved.Agents {
+		result.archivedAgentIDs = append(result.archivedAgentIDs, rec.ID)
+	}
+	slices.Sort(result.archivedAgentIDs)
 	target := saved.Workspaces[0]
 	for _, rec := range saved.Workspaces {
 		if prj, ok := s.projectForWorkspace(rec.ProjectID); ok {

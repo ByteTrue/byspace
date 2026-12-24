@@ -14,6 +14,11 @@ import (
 
 func sendArchiveOperation(t *testing.T, srv *Server, operation, id string) <-chan map[string]any {
 	t.Helper()
+	return sendWorkspaceOperation(t, srv, operation, id, archiveOperation)
+}
+
+func sendWorkspaceOperation(t *testing.T, srv *Server, operation, id, archiveID string) <-chan map[string]any {
+	t.Helper()
 	result := make(chan map[string]any, 1)
 	sink := &recordingSink{onText: func(raw string) {
 		var envelope struct {
@@ -25,7 +30,7 @@ func sendArchiveOperation(t *testing.T, srv *Server, operation, id string) <-cha
 			result <- envelope.Message.Payload
 		}
 	}}
-	raw, err := json.Marshal(map[string]any{"type": operation, "workspaceId": id, "requestId": operation, "archiveRequestId": archiveOperation})
+	raw, err := json.Marshal(map[string]any{"type": operation, "workspaceId": id, "requestId": operation, "archiveRequestId": archiveID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,6 +106,86 @@ func TestUndoNestedWorkingDirectory(t *testing.T) {
 	}
 	if result := archiveResponse(t, sendArchiveOperation(t, srv, undoOperation, ws.WorkspaceID)); result["accepted"] != true || !isDirectory(dir) {
 		t.Fatalf("Undo: %+v", result)
+	}
+}
+
+func TestMCPArchiveRejectsUndoOfEarlierActionDuringCleanup(t *testing.T) {
+	srv := newAgentCreateTestServer(t)
+	_, ws, err := srv.ensureWorkspaceForCwd(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := &mcpServerRuntime{s: srv}
+	input := map[string]any{"workspaceId": ws.WorkspaceID, "force": true}
+	if blocked, _, err := runtime.mcpArchiveWorkspace(t.Context(), input); blocked != nil || err != nil {
+		t.Fatalf("first archive: blocked=%v err=%v", blocked, err)
+	}
+	first, ok := srv.workspaceRecord(ws.WorkspaceID)
+	if !ok || first.ArchivedAt == nil || first.ArchiveRequestID == "" {
+		t.Fatalf("missing original archive: %+v", first)
+	}
+	if restored := archiveResponse(t, sendArchiveOperation(t, srv, restoreOperation, ws.WorkspaceID)); restored["accepted"] != true {
+		t.Fatalf("restore: %v", restored)
+	}
+	// Queue an Undo for the first action as the next archive is being
+	// broadcast. The old action must not cancel or reverse this commit.
+	gate := addTestClient(srv)
+	defer removeTestClient(srv, gate)
+	undo := make(chan (<-chan map[string]any), 1)
+	send := sync.OnceFunc(func() {
+		undo <- sendWorkspaceOperation(t, srv, undoOperation, ws.WorkspaceID, first.ArchiveRequestID)
+	})
+	gate.mu.Lock()
+	gate.onText = func(raw string) {
+		if strings.Contains(raw, `"kind":"remove"`) && strings.Contains(raw, `"type":"workspace_update"`) {
+			send()
+		}
+	}
+	gate.mu.Unlock()
+	if blocked, _, err := runtime.mcpArchiveWorkspace(t.Context(), input); blocked != nil || err != nil {
+		t.Fatalf("second archive: blocked=%v err=%v", blocked, err)
+	}
+	select {
+	case response := <-undo:
+		if result := archiveResponse(t, response); result["accepted"] != false {
+			t.Errorf("stale Undo canceled another MCP archive: %+v", result)
+		}
+	default:
+		t.Fatal("no second workspace removal was broadcast")
+	}
+	if current, ok := srv.workspaceRecord(ws.WorkspaceID); !ok || current.ArchivedAt == nil || current.ArchiveRequestID == first.ArchiveRequestID {
+		t.Errorf("new archive did not survive stale Undo: %+v", current)
+	}
+}
+
+func TestMCPArchiveReportsCommittedAgentsAfterStoreBecomesUnavailable(t *testing.T) {
+	home := t.TempDir()
+	srv := newAgentCreateTestServerAt(t, home)
+	_, ws, err := srv.ensureWorkspaceForCwd(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := seedArchiveAgent(t, srv, store.AgentRecord{ID: "active", Cwd: ws.Cwd, WorkspaceID: ws.WorkspaceID})
+	older := "2024-02-01T00:00:00Z"
+	seedArchiveAgent(t, srv, store.AgentRecord{ID: "history", Cwd: ws.Cwd, WorkspaceID: ws.WorkspaceID, ArchivedAt: &older})
+	peer := newRecordingNativeSession()
+	attachRecordingSession(t, srv, live, peer)
+	block, restore := blockAgentStoreReads(t, home)
+	peer.onClose(block)
+	runtime := &mcpServerRuntime{s: srv}
+	blocked, result, err := runtime.mcpArchiveWorkspace(t.Context(), map[string]any{"workspaceId": ws.WorkspaceID})
+	if blocked != nil || err != nil || peer.closes() != 1 || peer.closeHookFailure() != nil {
+		t.Fatalf("archive: blocked=%v err=%v closes=%d hook=%v", blocked, err, peer.closes(), peer.closeHookFailure())
+	}
+	restore()
+	current, ok := srv.workspaceRecord(ws.WorkspaceID)
+	agent, err := srv.store.GetAgent(live.ID)
+	if !ok || current.ArchivedAt == nil || err != nil || agent == nil || agent.ArchivedAt == nil || *agent.ArchivedAt != *current.ArchivedAt {
+		t.Fatalf("archive not committed: workspace=%+v agent=%+v err=%v", current, agent, err)
+	}
+	ids, ok := result["archivedAgentIds"].([]any)
+	if !ok || len(ids) != 1 || ids[0] != live.ID {
+		t.Fatalf("MCP lost committed agents: %+v", result)
 	}
 }
 

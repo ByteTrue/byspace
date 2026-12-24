@@ -849,33 +849,6 @@ func (r *mcpServerRuntime) mcpCheckWorkspaceServerID(input map[string]any) error
 	return r.mcpCheckHostServerID(input)
 }
 
-func (s *Server) mcpWorkspaceAgentIDs(workspaceID string) []string {
-	seen := map[string]struct{}{}
-	agents, _ := s.store.ListAgents()
-	for _, rec := range agents {
-		if rec.WorkspaceID == workspaceID && rec.ArchivedAt == nil {
-			seen[rec.ID] = struct{}{}
-		}
-	}
-	s.mu.Lock()
-	for id, mp := range s.agents {
-		if mp == nil {
-			continue
-		}
-		rec := mp.recordSnapshot()
-		if rec.WorkspaceID == workspaceID && rec.ArchivedAt == nil {
-			seen[id] = struct{}{}
-		}
-	}
-	s.mu.Unlock()
-	ids := make([]string, 0, len(seen))
-	for id := range seen {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return ids
-}
-
 func mcpDirectoryIsEmpty(path string) bool {
 	entries, err := os.ReadDir(path)
 	if err != nil {
@@ -899,9 +872,9 @@ func (r *mcpServerRuntime) mcpArchiveWorkspace(ctx context.Context, input map[st
 		message := "Workspace directory is not empty."
 		return mcpBlockedArchiveResult(workspaceID, "directory.not_empty", message), nil, nil
 	}
-	archivedAgentIDs := s.mcpWorkspaceAgentIDs(workspaceID)
 	op := s.newWorkspaceOperation(archiveOperation, []string{workspaceID}, force)
-	op.archiveID = "mcp:" + workspaceID
+	// Undo identifies one archive action, not every archive of this workspace.
+	op.archiveID = "mcp_" + randomHex(8)
 	if ws.IsBySpaceOwnedDirectory {
 		op.directoryToRemove = ws.Cwd
 	}
@@ -912,12 +885,9 @@ func (r *mcpServerRuntime) mcpArchiveWorkspace(ctx context.Context, input map[st
 		}
 		return nil, nil, result.err
 	}
-	archivedIDs := make([]any, 0, len(archivedAgentIDs))
-	for _, id := range archivedAgentIDs {
-		rec, getErr := s.store.GetAgent(id)
-		if getErr == nil && rec != nil && (rec.ArchivedAt != nil || rec.WorkspaceID == workspaceID) {
-			archivedIDs = append(archivedIDs, id)
-		}
+	archivedIDs := make([]any, len(result.archivedAgentIDs))
+	for i, id := range result.archivedAgentIDs {
+		archivedIDs[i] = id
 	}
 	out := map[string]any{
 		"workspaceId":      workspaceID,
