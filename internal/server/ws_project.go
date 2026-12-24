@@ -2259,36 +2259,31 @@ func worktreeMatches(record store.WorkspaceRecord, worktreePath, resolvedID, rep
 	return false
 }
 
-// Unlike Close from inside a provider callback, workspace archive must wait
-// for in-flight event delivery before considering the process tree released.
-func (mp *managedPi) closeForWorkspaceArchive() error {
-	if session, ok := mp.session.(interface{ CloseAndWait() error }); ok {
-		mp.closing.Store(true)
-		return waitForWorkspaceShutdown(func() error {
-			mp.stopAndDrainUsage()
-			mp.turns.endRuntime(turnUnknown, "")
-			return session.CloseAndWait()
-		})
-	}
-	return waitForWorkspaceShutdown(mp.closeSession)
+// A blocked subscriber or PTY reader must not stall archive indefinitely.
+// On timeout the directory is retained. A later attempt joins the same close
+// instead of dispatching a second one while the first is still running.
+type workspaceShutdown struct {
+	done chan error
 }
 
-// A blocked subscriber or PTY reader must not stall archive indefinitely.
-// On timeout the directory is retained, even if shutdown finishes later.
-func waitForWorkspaceShutdown(closeRuntime func() error) error {
-	done := make(chan error, 1)
-	go func() {
-		defer func() {
-			if failure := recover(); failure != nil {
-				done <- fmt.Errorf("workspace process shutdown failed: %v", failure)
-			}
+func (shutdown *workspaceShutdown) wait(closeRuntime func() error) error {
+	if shutdown.done == nil {
+		done := make(chan error, 1)
+		shutdown.done = done
+		go func() {
+			defer func() {
+				if failure := recover(); failure != nil {
+					done <- fmt.Errorf("workspace process shutdown failed: %v", failure)
+				}
+			}()
+			done <- closeRuntime()
 		}()
-		done <- closeRuntime()
-	}()
+	}
 	timer := time.NewTimer(20 * time.Second)
 	defer timer.Stop()
 	select {
-	case err := <-done:
+	case err := <-shutdown.done:
+		shutdown.done = nil
 		return err
 	case <-timer.C:
 		return errors.New("timed out waiting for workspace process shutdown")
@@ -2315,7 +2310,8 @@ func (s *Server) stopWorkspaceTerminals(workspaceID string) error {
 
 	var shutdownErr error
 	for _, session := range terminals {
-		shutdownErr = errors.Join(shutdownErr, waitForWorkspaceShutdown(session.Close))
+		var shutdown workspaceShutdown
+		shutdownErr = errors.Join(shutdownErr, shutdown.wait(session.Close))
 	}
 	if len(terminals) > 0 {
 		s.broadcastTerminalsChanged(termCwd, workspaceID)

@@ -103,13 +103,16 @@ func (s *Server) prepareImportedSession(ctx context.Context, rec store.AgentReco
 
 func (s *Server) rejectImportedSession(id string, sess providers.ManagedSession, err error) error {
 	s.revokeAgentMCPTokenQuietly(id)
-	return errors.Join(err, closeUnregisteredSession(sess))
+	return errors.Join(err, closeProviderAndWait(sess))
 }
 
 // Keep the local owner archived throughout native restore and override negotiation.
 // Reopening is an update, never a license to recreate an owner that disappeared.
 func (s *Server) reopenArchivedImport(ctx context.Context, original store.AgentRecord, overrides map[string]any) (_ *store.AgentRecord, err error) {
 	defer s.beginLifecycleMutation(original.ID)()
+	if err := s.retryArchiveClose(original.ID); err != nil {
+		return nil, err
+	}
 	current, err := s.store.GetAgent(original.ID)
 	if err != nil {
 		return nil, err

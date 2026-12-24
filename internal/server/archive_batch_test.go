@@ -127,6 +127,144 @@ func TestArchiveRetryFinishesFailedCloseWithoutRepeatingNativeArchive(t *testing
 	}
 }
 
+func TestArchiveRPCDoesNotRejectCommittedAgentOnFailedClose(t *testing.T) {
+	srv := newAgentCreateTestServerAt(t, t.TempDir())
+	rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "rpc-close", Cwd: t.TempDir()})
+	peer := &retryArchiveCloseSession{recordingNativeSession: newRecordingNativeSession()}
+	if _, err := srv.registerAgentSession(rec, peer); err != nil {
+		t.Fatal(err)
+	}
+	observer := attachRecordingSink(srv)
+	srv.handleArchiveAgent(t.Context(), observer, request(t, map[string]any{"requestId": "archive", "agentId": rec.ID}))
+	saved, err := srv.store.GetAgent(rec.ID)
+	if err != nil || saved == nil || saved.ArchivedAt == nil || peer.attempts != 1 {
+		t.Fatalf("did not reach committed cleanup: %+v %v attempts=%d", saved, err, peer.attempts)
+	}
+	for _, frame := range decodeRecordedMessages(t, observer) {
+		message, _ := frame["message"].(map[string]any)
+		if message["type"] == "rpc_error" {
+			t.Errorf("committed archive triggered client rollback: %+v", message)
+		}
+	}
+	ack := decodeLastSessionPayload(t, observer, "agent_archived")
+	if ack["requestId"] != "archive" || ack["agentId"] != rec.ID || ack["archivedAt"] != *saved.ArchivedAt {
+		t.Fatalf("wrong archive acknowledgment: %+v", ack)
+	}
+}
+
+func TestCloseItemsIncludesCommittedAgentOnFailedClose(t *testing.T) {
+	srv := newAgentCreateTestServerAt(t, t.TempDir())
+	rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "bulk-close", Cwd: t.TempDir()})
+	peer := &retryArchiveCloseSession{recordingNativeSession: newRecordingNativeSession()}
+	if _, err := srv.registerAgentSession(rec, peer); err != nil {
+		t.Fatal(err)
+	}
+	sink := &recordingSink{}
+	raw := request(t, map[string]any{"requestId": "close", "agentIds": []string{rec.ID}})
+	srv.handleAgentParityOps(t.Context(), sink, "close_items_request", raw)
+	saved, err := srv.store.GetAgent(rec.ID)
+	if err != nil || saved == nil || saved.ArchivedAt == nil || peer.attempts != 1 {
+		t.Fatalf("did not reach committed cleanup: %+v %v attempts=%d", saved, err, peer.attempts)
+	}
+	ack := decodeLastSessionPayload(t, sink, "close_items_response")
+	agents, _ := ack["agents"].([]any)
+	if len(agents) != 1 {
+		t.Fatalf("committed agent missing from bulk reply: %+v", ack)
+	}
+	entry, _ := agents[0].(map[string]any)
+	if entry["agentId"] != rec.ID || entry["archivedAt"] != *saved.ArchivedAt {
+		t.Fatalf("wrong agent in bulk reply: %+v", entry)
+	}
+}
+
+func TestImportJoinsFailedArchiveCloseBeforeRestoringAgent(t *testing.T) {
+	srv := newAgentCreateTestServerAt(t, t.TempDir())
+	rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "import-close", Cwd: t.TempDir()})
+	peer := &retryArchiveCloseSession{recordingNativeSession: newRecordingNativeSession()}
+	if _, err := srv.registerAgentSession(rec, peer); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.archiveAgentByID(t.Context(), rec.ID, "archive"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("close failure not reported: %v", err)
+	}
+	archived, err := srv.store.GetAgent(rec.ID)
+	if err != nil || archived == nil || archived.ArchivedAt == nil {
+		t.Fatalf("archive missing before import: %+v %v", archived, err)
+	}
+	restored, err := srv.reopenArchivedImport(t.Context(), *archived, nil)
+	if err != nil || restored == nil || restored.ArchivedAt != nil || restored.ID != rec.ID {
+		t.Fatalf("could not import archived session: %+v %v", restored, err)
+	}
+	if peer.attempts != 2 || peer.closes() != 1 {
+		t.Fatalf("import bypassed failed cleanup: attempts=%d closes=%d", peer.attempts, peer.closes())
+	}
+}
+
+type retryWorkspaceCloseSession struct {
+	*recordingNativeSession
+	attempts int
+}
+
+func (s *retryWorkspaceCloseSession) CloseAndWait() error {
+	s.attempts++
+	if s.attempts == 1 {
+		return context.DeadlineExceeded
+	}
+	return s.recordingNativeSession.Close()
+}
+
+func TestWorkspaceArchiveDrainsFailedCloseBeforeUnarchive(t *testing.T) {
+	srv := newAgentCreateTestServerAt(t, t.TempDir())
+	_, ws, err := srv.ensureWorkspaceForCwd(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "workspace-close", WorkspaceID: ws.WorkspaceID, Cwd: ws.Cwd})
+	peer := &retryWorkspaceCloseSession{recordingNativeSession: newRecordingNativeSession()}
+	if _, err := srv.registerAgentSession(rec, peer); err != nil {
+		t.Fatal(err)
+	}
+	const stamp = "2026-04-10T10:10:10Z"
+	if _, err := srv.archiveWorkspaces(t.Context(), []string{ws.WorkspaceID}, stamp); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("workspace shutdown failure not reported: %v", err)
+	}
+	if saved, err := srv.store.GetAgent(rec.ID); err != nil || saved == nil || saved.ArchivedAt == nil || *saved.ArchivedAt != stamp {
+		t.Fatalf("lost committed archive: %+v, %v", saved, err)
+	}
+	reopened, err := srv.unarchiveAgent(t.Context(), rec.ID)
+	if err != nil || reopened == nil || reopened.ArchivedAt != nil {
+		t.Fatalf("could not restore after cleanup: %+v, %v", reopened, err)
+	}
+	if peer.attempts != 2 || peer.closes() != 1 {
+		t.Fatalf("reopened before joining old workspace runtime: attempts=%d closes=%d", peer.attempts, peer.closes())
+	}
+	nativeCalls(t, peer.recordingNativeSession, []bool{true})
+}
+
+func TestProjectRemovePublishesCommitDespiteFailedProviderClose(t *testing.T) {
+	srv := newAgentCreateTestServerAt(t, t.TempDir())
+	project, ws, err := srv.ensureWorkspaceForCwd(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "remove-close", WorkspaceID: ws.WorkspaceID, Cwd: ws.Cwd})
+	peer := &retryWorkspaceCloseSession{recordingNativeSession: newRecordingNativeSession()}
+	if _, err := srv.registerAgentSession(rec, peer); err != nil {
+		t.Fatal(err)
+	}
+	observer := attachRecordingSink(srv)
+	sink := &recordingSink{}
+	srv.handleProjectRemove(t.Context(), sink, request(t, map[string]any{"requestId": "remove", "projectId": project.ProjectID}))
+	projects, err := srv.store.ListProjects()
+	if err != nil || len(projects) != 1 || projects[0].ArchivedAt == nil || peer.attempts != 1 {
+		t.Fatalf("project removal did not reach post-commit shutdown: %+v %v attempts=%d", projects, err, peer.attempts)
+	}
+	requireProjectRemoveAccepted(t, decodeLastSessionPayload(t, sink, "project.remove.response"), ws.WorkspaceID)
+	if frames := projectRemovalBroadcastFrames(t, observer, project.ProjectID); len(frames) != 1 {
+		t.Fatalf("committed removal produced %d removal frames, want 1", len(frames))
+	}
+}
+
 func TestArchiveRefusesSupersededNativeOwnerBeforeCallingProvider(t *testing.T) {
 	srv := newAgentCreateTestServerAt(t, t.TempDir())
 	rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "switched", Cwd: t.TempDir()})

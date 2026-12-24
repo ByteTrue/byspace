@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
@@ -73,6 +74,42 @@ type blockedArchiveSession struct{ successfulNativeArchiveSession }
 func (s blockedArchiveSession) Close() error {
 	_ = s.ManagedSession.Close()
 	return errors.New("provider tree still alive")
+}
+
+type delayedArchiveClose struct {
+	providers.ManagedSession
+	started chan struct{}
+	release chan struct{}
+}
+
+func (s *delayedArchiveClose) CloseAndWait() error {
+	s.started <- struct{}{}
+	<-s.release
+	return nil
+}
+
+func TestWorkspaceArchiveRetryJoinsTimedOutClose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		peer := &delayedArchiveClose{started: make(chan struct{}, 2), release: make(chan struct{})}
+		mp := &managedPi{session: peer}
+		// The virtual clock advances to the shutdown deadline while the peer is blocked.
+		if err := mp.closeForWorkspaceArchive(); err == nil || !strings.Contains(err.Error(), "timed out") {
+			t.Fatalf("did not report the shutdown deadline: %v", err)
+		}
+		<-peer.started
+		retry := make(chan error, 1)
+		go func() { retry <- mp.closeForWorkspaceArchive() }()
+		synctest.Wait()
+		select {
+		case <-peer.started:
+			t.Error("started a second close while the first was still running")
+		default:
+		}
+		close(peer.release)
+		if err := <-retry; err != nil {
+			t.Fatalf("could not join the first shutdown: %v", err)
+		}
+	})
 }
 
 type deadlineArchiveSession struct{ providers.ManagedSession }

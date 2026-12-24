@@ -19,6 +19,17 @@ func (owner archiveOwner) matches(mp *managedPi) bool {
 	return mp == owner.runtime && (mp == nil || sameNativeSession(mp.session, owner.session))
 }
 
+// Workspace deletion and reactivation both require the provider to finish
+// delivering callbacks, not just acknowledge a close request.
+func (mp *managedPi) closeForWorkspaceArchive() error {
+	mp.closing.Store(true)
+	return mp.archiveShutdown.wait(func() error {
+		mp.stopAndDrainUsage()
+		mp.turns.endRuntime(turnUnknown, "")
+		return closeProviderAndWait(mp.session)
+	})
+}
+
 // The caller holds this Agent's lifecycle reservation. A failed provider
 // close is not permission to load a second writer for the archived session.
 func (s *Server) retryArchiveClose(id string) error {
@@ -28,7 +39,11 @@ func (s *Server) retryArchiveClose(id string) error {
 	if mp == nil {
 		return nil
 	}
-	if err := mp.closeSession(); err != nil {
+	if !s.registerBackgroundGoroutine() {
+		return errors.New("server is closing")
+	}
+	defer s.bgWg.Done()
+	if err := mp.closeForWorkspaceArchive(); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -37,9 +52,22 @@ func (s *Server) retryArchiveClose(id string) error {
 	return nil
 }
 
+// A cleanup error after commit must not tell clients to roll back a durable
+// change. Callers that remove a checkout must still retain it on that error.
+type archiveCommit struct {
+	store.ArchivePlan
+	shutdownErr error
+}
+
 // Reserve in one order even when two operations start on opposite ends of
 // a cyclic parent chain. These are lifecycle reservations, not state locks.
-func (s *Server) commitArchive(ctx context.Context, plan store.ArchivePlan, stamp string) (store.ArchivePlan, error) {
+func (s *Server) commitArchive(ctx context.Context, plan store.ArchivePlan, stamp string) (archiveCommit, error) {
+	// Server.Close must not snapshot the active/failed-close maps until
+	// this operation has transferred ownership of every retired runtime.
+	if !s.registerBackgroundGoroutine() {
+		return archiveCommit{}, errors.New("server is closing")
+	}
+	defer s.bgWg.Done()
 	ids := make([]string, 0, len(plan.Agents)+len(plan.Detached)+1)
 	ids = append(ids, plan.ArchivedIDs...)
 	for _, rec := range plan.Agents {
@@ -55,7 +83,7 @@ func (s *Server) commitArchive(ctx context.Context, plan store.ArchivePlan, stam
 
 	for _, id := range plan.ArchivedIDs {
 		if err := s.retryArchiveClose(id); err != nil {
-			return store.ArchivePlan{}, err
+			return archiveCommit{}, err
 		}
 	}
 	owners := make(map[string]archiveOwner, len(plan.Agents))
@@ -65,13 +93,13 @@ func (s *Server) commitArchive(ctx context.Context, plan store.ArchivePlan, stam
 			continue
 		}
 		if !sameRestoreOwner(&rec, mp.recordSnapshot()) {
-			return store.ArchivePlan{}, store.ErrArchiveChanged
+			return archiveCommit{}, store.ErrArchiveChanged
 		}
 		owners[rec.ID] = archiveOwner{mp, mp.session}
 		// A newly reported session file must be durable before losing the
 		// only runtime that knows it. Never project other live fields here.
 		if err := s.syncPiPersistenceChecked(mp); err != nil {
-			return store.ArchivePlan{}, wrapAgentArchivePersistenceError(err)
+			return archiveCommit{}, wrapAgentArchivePersistenceError(err)
 		}
 		// Keep the original durable handoff journal. Only the session handle
 		// can be newly established by this sync, not a different segment.
@@ -89,22 +117,26 @@ func (s *Server) commitArchive(ctx context.Context, plan store.ArchivePlan, stam
 			continue
 		}
 		if err != nil {
-			return store.ArchivePlan{}, errors.Join(err, batch.restoreActive(ctx))
+			return archiveCommit{}, errors.Join(err, batch.restoreActive(ctx))
 		}
 		if entry != nil {
 			batch.archived = append(batch.archived, *entry)
 		}
 	}
 	if !s.ownsArchive(plan.Agents, owners) {
-		return store.ArchivePlan{}, errors.Join(store.ErrArchiveChanged, batch.restoreActive(ctx))
+		return archiveCommit{}, errors.Join(store.ErrArchiveChanged, batch.restoreActive(ctx))
 	}
 	saved, err := s.store.CommitArchive(plan, stamp)
 	if err != nil {
 		// Classify only on failure. A concurrent archive or a failed rollback
 		// may have left some sessions archived; never reopen those sessions.
-		return store.ArchivePlan{}, wrapAgentArchivePersistenceError(errors.Join(err, batch.restoreActive(ctx)))
+		return archiveCommit{}, wrapAgentArchivePersistenceError(errors.Join(err, batch.restoreActive(ctx)))
 	}
-	return saved, s.retireArchivedAgents(saved, owners)
+	shutdownErr := s.retireArchivedAgents(saved, owners)
+	if shutdownErr != nil {
+		slog.Warn("archive committed with incomplete shutdown", "archivedAt", stamp, "error", shutdownErr)
+	}
+	return archiveCommit{ArchivePlan: saved, shutdownErr: shutdownErr}, nil
 }
 
 func (s *Server) ownsArchive(records []store.AgentRecord, owners map[string]archiveOwner) bool {
@@ -137,9 +169,11 @@ func (s *Server) retireArchivedAgents(saved store.ArchivePlan, owners map[string
 			if id, _ := mp.session.ActiveTurn(); id != "" {
 				s.broadcastTurnCanceled(mp.recordSnapshot(), id, "agent archived")
 			}
+			closeRuntime := mp.closeSession
 			if saved.Root == nil {
-				shutdownErr = errors.Join(shutdownErr, mp.closeForWorkspaceArchive())
-			} else if err := mp.closeSession(); err != nil {
+				closeRuntime = mp.closeForWorkspaceArchive
+			}
+			if err := closeRuntime(); err != nil {
 				s.mu.Lock()
 				if s.pendingArchiveCloses == nil {
 					s.pendingArchiveCloses = make(map[string]*managedPi)

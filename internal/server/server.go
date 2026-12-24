@@ -137,6 +137,9 @@ type managedPi struct {
 	// cmd.Wait even when the daemon is the one that killed it, so without this flag every deliberate
 	// close (restart, unload, archive, harness switch, shutdown) is indistinguishable from a crash.
 	closing atomic.Bool
+	// Only the lifecycle reservation owner may wait on an archive close.
+	// Shutdown takes ownership after draining those operations.
+	archiveShutdown workspaceShutdown
 	// sessionBaseline remembers the Pi session file the runtime last loaded or finished writing.
 	// A different size/mtime while the runtime is idle means another Pi process (a terminal)
 	// appended to the same session; the runtime must reload from disk before it is used again.
@@ -993,11 +996,13 @@ func (s *Server) Close() error {
 		a.closing.Store(true)
 		// ACP and Codex Close is deliberately nonblocking inside an event callback. Drain that
 		// callback before closing the launch gate so its valid completion persistence is counted.
-		if session, ok := a.session.(interface{ CloseAndWait() error }); ok {
-			if err := session.CloseAndWait(); err != nil {
-				closeErrors = append(closeErrors, err)
+		if pending := a.archiveShutdown.done; pending != nil {
+			// A timeout retained the provider close. Join it before retrying.
+			if err := <-pending; err == nil {
+				continue
 			}
-		} else if err := a.session.Close(); err != nil {
+		}
+		if err := closeProviderAndWait(a.session); err != nil {
 			closeErrors = append(closeErrors, err)
 		}
 	}
@@ -4280,7 +4285,7 @@ func (s *Server) startNewAgent(rec store.AgentRecord) (*managedPi, error) {
 func (s *Server) commitNewAgent(rec store.AgentRecord, sess providers.ManagedSession) (*managedPi, error) {
 	if err := s.store.UpsertAgent(rec); err != nil {
 		s.revokeAgentMCPTokenQuietly(rec.ID)
-		return nil, errors.Join(err, closeUnregisteredSession(sess))
+		return nil, errors.Join(err, closeProviderAndWait(sess))
 	}
 	mp, err := s.registerAgentSession(rec, sess)
 	if err != nil {
@@ -4289,7 +4294,7 @@ func (s *Server) commitNewAgent(rec store.AgentRecord, sess providers.ManagedSes
 	return mp, nil
 }
 
-func closeUnregisteredSession(sess providers.ManagedSession) error {
+func closeProviderAndWait(sess providers.ManagedSession) error {
 	if session, ok := sess.(interface{ CloseAndWait() error }); ok {
 		return session.CloseAndWait()
 	}
@@ -4320,7 +4325,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	rec, err = s.commitPreparedRestore(before, rec)
 	if err != nil {
 		s.revokeAgentMCPTokenQuietly(rec.ID)
-		return nil, errors.Join(err, closeUnregisteredSession(sess))
+		return nil, errors.Join(err, closeProviderAndWait(sess))
 	}
 	return s.registerAgentSession(rec, sess)
 }
@@ -4338,7 +4343,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 	if s.closing {
 		s.mu.Unlock()
 		s.revokeAgentMCPTokenQuietly(rec.ID)
-		return nil, errors.Join(errors.New("server is closing"), closeUnregisteredSession(sess))
+		return nil, errors.Join(errors.New("server is closing"), closeProviderAndWait(sess))
 	}
 	persistInitially := rec.Persistence == nil && s.registerAgentPersistence()
 	s.agents[rec.ID] = mp

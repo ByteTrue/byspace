@@ -1175,17 +1175,14 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 		_ = json.Unmarshal(raw, &req)
 		agentResults := make([]map[string]any, 0, len(req.AgentIDs))
 		for _, id := range req.AgentIDs {
-			archived, archiveErr := s.archiveAgentLifecycle(ctx, id, req.RequestID)
+			committed, archiveErr := s.archiveAgentLifecycle(ctx, id, req.RequestID)
 			if archiveErr != nil {
 				slog.Warn("could not archive closed agent tab", "agentId", id, "error", archiveErr)
 				continue
 			}
-			if archived == nil || archived.ArchivedAt == nil {
-				continue
-			}
 			agentResults = append(agentResults, map[string]any{
 				"agentId":    id,
-				"archivedAt": *archived.ArchivedAt,
+				"archivedAt": *committed.Root.ArchivedAt,
 			})
 		}
 		termResults := make([]map[string]any, 0, len(req.TerminalIDs))

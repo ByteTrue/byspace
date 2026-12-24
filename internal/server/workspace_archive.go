@@ -113,11 +113,12 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, ids []string, now 
 	if err != nil {
 		return nil, err
 	}
-	saved, shutdownErr := s.commitArchive(commitCtx, plan, now)
-	archived := saved.Workspaces
-	if len(archived) == 0 {
-		return nil, shutdownErr
+	saved, err := s.commitArchive(commitCtx, plan, now)
+	if err != nil {
+		return nil, err
 	}
+	archived := saved.Workspaces
+	shutdownErr := saved.shutdownErr
 	for _, rec := range archived {
 		if prj, ok := s.projectForWorkspace(rec.ProjectID); ok {
 			s.broadcastWorkspaceUpsert(rec, prj)

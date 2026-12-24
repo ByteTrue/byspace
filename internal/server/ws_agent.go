@@ -432,7 +432,7 @@ func (s *Server) handleArchiveAgent(ctx context.Context, sink frameSink, raw jso
 		AgentID   string `json:"agentId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	if err := s.archiveAgentByID(ctx, req.AgentID, req.RequestID); err != nil {
+	if _, err := s.archiveAgentLifecycle(ctx, req.AgentID, req.RequestID); err != nil {
 		code, message := archiveRPCFailure(err)
 		slog.Warn("could not archive agent", "agentId", req.AgentID, "code", code, "error", err)
 		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
@@ -442,24 +442,27 @@ func (s *Server) handleArchiveAgent(ctx context.Context, sink frameSink, raw jso
 }
 
 func (s *Server) archiveAgentByID(ctx context.Context, agentID, requestID string) error {
-	_, err := s.archiveAgentLifecycle(ctx, agentID, requestID)
-	return err
+	committed, err := s.archiveAgentLifecycle(ctx, agentID, requestID)
+	if err != nil {
+		return err
+	}
+	return committed.shutdownErr
 }
 
-func (s *Server) archiveAgentLifecycle(ctx context.Context, agentID, requestID string) (*store.AgentRecord, error) {
+func (s *Server) archiveAgentLifecycle(ctx context.Context, agentID, requestID string) (archiveCommit, error) {
 	plan, err := s.store.PlanAgentArchive(agentID)
 	if err != nil {
-		return nil, wrapAgentArchivePersistenceError(err)
+		return archiveCommit{}, wrapAgentArchivePersistenceError(err)
 	}
 	if plan.Root == nil {
-		return nil, errArchiveNotFound
+		return archiveCommit{}, errArchiveNotFound
 	}
 	if agentlabels.IsChiefMainSession(plan.Root.Labels) {
-		return nil, errArchiveChiefMain
+		return archiveCommit{}, errArchiveChiefMain
 	}
 	committed, err := s.commitArchive(ctx, plan, time.Now().UTC().Format(time.RFC3339Nano))
 	if err != nil {
-		return committed.Root, err
+		return committed, err
 	}
 	// Duplicate requests acknowledge the existing stamp, even when no new
 	// changes were necessary. Workspace Undo depends on that exact identity.
@@ -468,7 +471,7 @@ func (s *Server) archiveAgentLifecycle(ctx context.Context, agentID, requestID s
 		"archivedAt": *committed.Root.ArchivedAt,
 		"requestId":  requestID,
 	})
-	return committed.Root, nil
+	return committed, nil
 }
 
 // mergeLabelPatch applies a label write on top of the agent's current labels.
