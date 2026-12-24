@@ -127,6 +127,7 @@ export function useWorkspaceFileSearchQuery(input: {
     queryKey,
     enabled: requestEnabled,
     dataShape: "list",
+    connectionScope,
     staleTimeMs: 0,
     gcTime: 0,
     retry: false,

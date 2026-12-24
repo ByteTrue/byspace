@@ -1,7 +1,7 @@
 import { QueryClient, type QueryKey } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import {
-  isQueryConnectionRefreshPending,
+  inspectQueryConnectionScope,
   queryConnectionScope,
   queryNeedsConnectionRefresh,
   sameQueryConnectionScope,
@@ -110,7 +110,7 @@ describe("query connection scope metadata", () => {
 
   it("keeps invalidated success data hidden until it settles or fails", async () => {
     const query = await buildFetchedQuery(scope);
-    expect(isQueryConnectionRefreshPending(query, scope)).toBe(false);
+    expect(inspectQueryConnectionScope(query, scope).refreshPending).toBe(false);
 
     query.setState({
       data: "value",
@@ -118,14 +118,14 @@ describe("query connection scope metadata", () => {
       isInvalidated: true,
       fetchStatus: "idle",
     });
-    expect(isQueryConnectionRefreshPending(query, scope)).toBe(true);
+    expect(inspectQueryConnectionScope(query, scope).refreshPending).toBe(true);
 
     query.setState({ status: "error", error: new Error("failed"), fetchStatus: "idle" });
-    expect(isQueryConnectionRefreshPending(query, scope)).toBe(false);
+    expect(inspectQueryConnectionScope(query, scope).refreshPending).toBe(false);
 
     query.setState({ fetchStatus: "fetching" });
-    expect(isQueryConnectionRefreshPending(query, scope)).toBe(true);
-    expect(isQueryConnectionRefreshPending(query, { ...scope, epoch: 2 })).toBe(true);
+    expect(inspectQueryConnectionScope(query, scope).refreshPending).toBe(true);
+    expect(inspectQueryConnectionScope(query, { ...scope, epoch: 2 }).refreshPending).toBe(true);
   });
 
   it("keeps stale data's producing scope when a newer scope fails and refetches", async () => {
@@ -147,13 +147,13 @@ describe("query connection scope metadata", () => {
     const refetch = query.fetch().catch(() => undefined);
     expect(queryConnectionScope(query)).toEqual(scope);
     expect(queryNeedsConnectionRefresh(query, newerScope)).toBe(false);
-    expect(isQueryConnectionRefreshPending(query, newerScope)).toBe(true);
+    expect(inspectQueryConnectionScope(query, newerScope).refreshPending).toBe(true);
     await query.cancel({ revert: true });
     await refetch;
     expect(query.state.data).toBe("value");
     expect(queryConnectionScope(query)).toEqual(scope);
     expect(queryNeedsConnectionRefresh(query, newerScope)).toBe(false);
-    expect(isQueryConnectionRefreshPending(query, newerScope)).toBe(false);
+    expect(inspectQueryConnectionScope(query, newerScope).refreshPending).toBe(false);
 
     refreshed.resolve("fresh");
     await query.fetch();

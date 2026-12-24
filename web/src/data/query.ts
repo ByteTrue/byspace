@@ -8,6 +8,7 @@ import {
   type UseQueryOptions,
   type UseQueryResult,
 } from "@tanstack/react-query";
+import { keepPreviousConnectionData, type QueryConnectionScope } from "./query-connection-scope";
 
 type QueryFnOption<TQueryFnData, TError, TData, TQueryKey extends QueryKey> = NonNullable<
   UseQueryOptions<TQueryFnData, TError, TData, TQueryKey>["queryFn"]
@@ -29,9 +30,12 @@ type FetchQueryInput<TQueryFnData, TError, TData, TQueryKey extends QueryKey> = 
   UseQueryOptions<TQueryFnData, TError, TData, TQueryKey>,
   "initialData" | "placeholderData" | "queryFn" | "refetchOnMount" | "staleTime"
 > & {
-  dataShape: "list" | "value";
   queryFn: QueryFnOption<TQueryFnData, TError, TData, TQueryKey>;
 } & (
+    | { dataShape: "list"; connectionScope?: QueryConnectionScope }
+    | { dataShape: "value"; connectionScope?: never }
+  ) &
+  (
     | { staleTimeMs: number; immutableWhen?: never }
     | { staleTimeMs?: never; immutableWhen: (data: TQueryFnData) => boolean }
   );
@@ -102,10 +106,13 @@ export function fetchQueryOptions<
     throw new Error("Fetch queries must declare a finite staleTimeMs.");
   }
 
-  const { dataShape, meta, staleTimeMs, immutableWhen, ...options } = input;
+  const { dataShape, connectionScope, meta, staleTimeMs, immutableWhen, ...options } = input;
+  const placeholderData = connectionScope
+    ? keepPreviousConnectionData(connectionScope)
+    : keepPreviousData;
   return {
     ...options,
-    ...(dataShape === "list" ? { placeholderData: keepPreviousData } : {}),
+    ...(dataShape === "list" ? { placeholderData } : {}),
     meta: {
       ...meta,
       serverDataPolicy: {

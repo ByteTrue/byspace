@@ -4,6 +4,7 @@ import {
   type QueryClient,
   type QueryFunction,
   type QueryKey,
+  type QueryState,
 } from "@tanstack/react-query";
 
 // Directory-backed caches stay keyed by (serverId, cwd[, query]). The connection
@@ -17,7 +18,6 @@ export interface QueryConnectionScope {
 }
 
 interface QueryConnectionFetch {
-  token: symbol;
   scope: QueryConnectionScope;
 }
 
@@ -27,60 +27,35 @@ interface QueryConnectionOwnership {
   activeFetch: QueryConnectionFetch | null;
 }
 
+const ownershipKey = Symbol("byspace.queryConnectionOwnership");
+const subscribed = Symbol("byspace.queryConnectionCacheSubscription");
+
 interface ConnectionScopedQuery {
-  readonly state: {
-    readonly fetchStatus: "idle" | "fetching" | "paused";
-    readonly isInvalidated: boolean;
-    readonly status: "pending" | "error" | "success";
-  };
-}
-
-const queryConnectionOwnershipKey: unique symbol = Symbol("byspace.queryConnectionOwnership");
-const queryCacheSubscriptionKey: unique symbol = Symbol("byspace.queryConnectionCacheSubscription");
-
-interface OwnedQuery extends ConnectionScopedQuery {
-  readonly [queryConnectionOwnershipKey]: QueryConnectionOwnership;
-}
-
-interface SubscribedQueryCache extends QueryCache {
-  readonly [queryCacheSubscriptionKey]: true;
-}
-
-function isOwnedQuery(query: ConnectionScopedQuery): query is OwnedQuery {
-  return queryConnectionOwnershipKey in query;
-}
-
-function isSubscribedQueryCache(cache: QueryCache): cache is SubscribedQueryCache {
-  return queryCacheSubscriptionKey in cache;
-}
-
-function readQueryConnectionOwnership(
-  query: ConnectionScopedQuery | undefined,
-): QueryConnectionOwnership | null {
-  if (!query || !isOwnedQuery(query)) return null;
-  return query[queryConnectionOwnershipKey];
+  readonly state: Pick<QueryState, "fetchStatus" | "isInvalidated" | "status">;
+  readonly [ownershipKey]?: QueryConnectionOwnership;
 }
 
 function queryConnectionOwnership(query: ConnectionScopedQuery): QueryConnectionOwnership {
-  if (isOwnedQuery(query)) return query[queryConnectionOwnershipKey];
+  if (query[ownershipKey]) return query[ownershipKey];
   const created: QueryConnectionOwnership = {
     resultScope: null,
     settledScope: null,
     activeFetch: null,
   };
-  Object.defineProperty(query, queryConnectionOwnershipKey, { value: created });
+  Object.defineProperty(query, ownershipKey, { value: created });
   return created;
 }
 
 function subscribeToQueryCache(cache: QueryCache): void {
-  if (isSubscribedQueryCache(cache)) return;
+  if (subscribed in cache) return;
   cache.subscribe((event) => {
     if (event.type !== "updated") return;
     const { action, query } = event;
     if (action.type !== "success" && action.type !== "error") return;
     if (action.type === "success" && action.manual) return;
-    const ownership = readQueryConnectionOwnership(query);
-    if (!ownership || !ownership.activeFetch) return;
+    const scoped: ConnectionScopedQuery = query;
+    const ownership = scoped[ownershipKey];
+    if (!ownership?.activeFetch) return;
     const { scope } = ownership.activeFetch;
     ownership.activeFetch = null;
     ownership.settledScope = scope;
@@ -88,25 +63,31 @@ function subscribeToQueryCache(cache: QueryCache): void {
       ownership.resultScope = scope;
     }
   });
-  Object.defineProperty(cache, queryCacheSubscriptionKey, { value: true });
+  Object.defineProperty(cache, subscribed, { value: true });
 }
 
-function activeFetchScope(
-  query: ConnectionScopedQuery,
-  ownership: QueryConnectionOwnership | null,
-): QueryConnectionScope | null {
+function activeFetchScope(query: ConnectionScopedQuery): QueryConnectionScope | null {
   if (query.state.fetchStatus === "idle") return null;
-  if (!ownership || !ownership.activeFetch) return null;
-  return ownership.activeFetch.scope;
+  return query[ownershipKey]?.activeFetch?.scope ?? null;
 }
 
 export function queryConnectionScope(
   query: ConnectionScopedQuery | undefined,
 ): QueryConnectionScope | null {
-  if (!query) return null;
-  const ownership = readQueryConnectionOwnership(query);
-  if (!ownership) return null;
-  return ownership.resultScope;
+  return query?.[ownershipKey]?.resultScope ?? null;
+}
+
+// TanStack can retain a different key's last successful data while this key is
+// pending. Its producing query, not the new request, owns those rows.
+export function keepPreviousConnectionData(scope: QueryConnectionScope) {
+  return function previousData<T>(
+    data: T | undefined,
+    previous: ConnectionScopedQuery | undefined,
+  ) {
+    const source = queryConnectionScope(previous);
+    if (!source || !sameQueryConnectionScope(source, scope)) return undefined;
+    return data;
+  };
 }
 
 export function sameQueryConnectionScope(
@@ -126,23 +107,10 @@ export function queryNeedsConnectionRefresh(
   scope: QueryConnectionScope,
 ): boolean {
   if (!query) return false;
-  const ownership = readQueryConnectionOwnership(query);
-  if (!ownership) return false;
-  if (ownership.settledScope !== null && !sameQueryConnectionScope(ownership.settledScope, scope)) {
-    return true;
-  }
-  const active = activeFetchScope(query, ownership);
+  const settled = query[ownershipKey]?.settledScope;
+  if (settled && !sameQueryConnectionScope(settled, scope)) return true;
+  const active = activeFetchScope(query);
   return active !== null && !sameQueryConnectionScope(active, scope);
-}
-
-export function isQueryConnectionRefreshPending(
-  query: ConnectionScopedQuery | undefined,
-  scope: QueryConnectionScope,
-): boolean {
-  if (queryNeedsConnectionRefresh(query, scope)) return true;
-  const state = query?.state;
-  if (state?.isInvalidated !== true) return false;
-  return state.fetchStatus !== "idle" || state.status !== "error";
 }
 
 export interface QueryConnectionScopeStatus {
@@ -154,27 +122,29 @@ export function inspectQueryConnectionScope(
   query: ConnectionScopedQuery | undefined,
   scope: QueryConnectionScope,
 ): QueryConnectionScopeStatus {
-  return {
-    scopeChanged: queryNeedsConnectionRefresh(query, scope),
-    refreshPending: isQueryConnectionRefreshPending(query, scope),
-  };
+  const scopeChanged = queryNeedsConnectionRefresh(query, scope);
+  const state = query?.state;
+  const invalidated =
+    state?.isInvalidated === true && (state.fetchStatus !== "idle" || state.status !== "error");
+  const refreshPending = scopeChanged || invalidated;
+  return { scopeChanged, refreshPending };
 }
 
-function beginConnectionFetch(
-  query: ConnectionScopedQuery,
-  scope: QueryConnectionScope,
-  signal: AbortSignal,
-): void {
+interface ConnectionFetchInput extends QueryConnectionFetch {
+  query: ConnectionScopedQuery;
+  signal: AbortSignal;
+}
+
+function beginConnectionFetch(input: ConnectionFetchInput): void {
+  const { query, scope, signal } = input;
   if (signal.aborted) return;
   const ownership = queryConnectionOwnership(query);
-  const token = Symbol("queryConnectionFetch");
-  ownership.activeFetch = { token, scope };
+  const fetch = { scope };
+  ownership.activeFetch = fetch;
   signal.addEventListener(
     "abort",
     () => {
-      const current = readQueryConnectionOwnership(query);
-      if (!current || !current.activeFetch || current.activeFetch.token !== token) return;
-      current.activeFetch = null;
+      if (ownership.activeFetch === fetch) ownership.activeFetch = null;
     },
     { once: true },
   );
@@ -188,7 +158,7 @@ export function trackQueryConnectionScope<TQueryFnData, TQueryKey extends QueryK
     const cache = context.client.getQueryCache();
     subscribeToQueryCache(cache);
     const query = cache.find({ queryKey: context.queryKey, exact: true });
-    if (query) beginConnectionFetch(query, scope, context.signal);
+    if (query) beginConnectionFetch({ query, scope, signal: context.signal });
     return queryFn(context);
   };
 }
@@ -208,18 +178,17 @@ export function refreshQueryAfterConnectionScopeChange(
 ): () => void {
   let cancelled = false;
   queueMicrotask(() => {
-    if (cancelled) return;
+    if (cancelled || !input.requestEnabled || typeof input.queryFn !== "function") return;
     const query = input.queryClient.getQueryCache().find({
       queryKey: input.queryKey,
       exact: true,
     });
-    if (!query || !query.isActive()) return;
-    const ownership = readQueryConnectionOwnership(query);
-    const active = activeFetchScope(query, ownership);
-    const hasForeignActiveFetch =
-      active !== null && !sameQueryConnectionScope(active, input.connectionScope);
-    const needsRefresh = queryNeedsConnectionRefresh(query, input.connectionScope);
-    if (hasForeignActiveFetch) {
+    if (!query || !query.isActive() || !queryNeedsConnectionRefresh(query, input.connectionScope)) {
+      return;
+    }
+    const active = activeFetchScope(query);
+    if (active && sameQueryConnectionScope(active, input.connectionScope)) return;
+    if (query.state.fetchStatus !== "idle") {
       void input.queryClient.cancelQueries({ queryKey: input.queryKey, exact: true });
     }
     void input.queryClient.invalidateQueries({
@@ -228,15 +197,7 @@ export function refreshQueryAfterConnectionScopeChange(
       refetchType: "none",
       predicate: (candidate) => queryNeedsConnectionRefresh(candidate, input.connectionScope),
     });
-    if (!input.requestEnabled || typeof input.queryFn !== "function") return;
-    if (!needsRefresh) return;
-    const currentActive = activeFetchScope(query, readQueryConnectionOwnership(query));
-    if (currentActive !== null && sameQueryConnectionScope(currentActive, input.connectionScope)) {
-      return;
-    }
-    if (query.state.fetchStatus !== "idle") {
-      void input.queryClient.cancelQueries({ queryKey: input.queryKey, exact: true });
-    }
+    // The observer owns the error state; don't surface a second unhandled rejection.
     const options = { ...query.options, queryFn: input.queryFn };
     void query.fetch(options, { cancelRefetch: false }).catch(() => undefined);
   });

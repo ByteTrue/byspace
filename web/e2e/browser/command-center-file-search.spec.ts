@@ -150,7 +150,12 @@ test("Files refreshes an in-flight query on an immediate reconnect", async ({ pa
       join(workspace.repoPath, "meteor-new.ts"),
     );
     await gate.drop();
+    gate.holdNextConnectionRequest("directory_suggestions_request");
     gate.restore();
+    await gate.waitForHeldConnectionRequest();
+    await expect(panel.getByTestId("command-center-file-search-loading")).toBeVisible();
+    await expect(commandCenterRows(panel)).toHaveCount(0);
+    gate.releaseHeldConnectionRequest();
     await expect(selected).toHaveText("meteor-new.ts");
     await input.press("Enter");
     await expectFileTabOpen(page, "meteor-new.ts");

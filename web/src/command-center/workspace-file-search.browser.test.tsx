@@ -335,6 +335,39 @@ it("cuts over to a replacement connection in the same epoch and hides results fr
   expect(view.current.failed).toBe(false);
 });
 
+it("retains matches while typing but never reuses another connection's placeholder", async () => {
+  const initial = createSearchConnection();
+  const pending = deferred<SearchPayload>();
+  initial.respondWith(async (_options, call) =>
+    call === 1 ? payload(["meteor-old.ts"]) : pending.promise,
+  );
+  const scope = { ...baseScope, connection: initial.connection };
+  const view = renderSearch({ enabled: true, query: "meteor-old", scope });
+  await vi.waitFor(() => expect(entriesOf(view.current)).toEqual(["meteor-old.ts"]));
+  view.render({ enabled: true, query: "meteor", scope });
+  await vi.waitFor(() => expect(initial.requests).toHaveLength(2));
+  expect(view.current.loading).toBe(true);
+  expect(entriesOf(view.current)).toEqual(["meteor-old.ts"]);
+
+  const replacement = createSearchConnection();
+  const fresh = deferred<SearchPayload>();
+  replacement.respondWith(async () => fresh.promise);
+  view.render({
+    enabled: true,
+    query: "meteor",
+    scope: { ...scope, connection: replacement.connection },
+  });
+  await vi.waitFor(() =>
+    expect(replacement.requests).toEqual([{ cwd: scope.cwd, query: "meteor" }]),
+  );
+  expect(view.current.loading).toBe(true);
+  expect(entriesOf(view.current)).toEqual([]);
+  pending.resolve(payload(["meteor-old.ts"]));
+  fresh.resolve(payload(["meteor-new.ts"]));
+  await vi.waitFor(() => expect(entriesOf(view.current)).toEqual(["meteor-new.ts"]));
+  expect(view.current.loading).toBe(false);
+});
+
 it("keeps existing results without refetching when the same connection and epoch are rendered again", async () => {
   const search = createSearchConnection();
   search.respondWith(async () => payload(["same-needle.ts"]));
@@ -975,9 +1008,7 @@ it.each([
 
     for (const observer of ["left", "right"]) {
       const firstRender = remounted.renders(observer)[0];
-      expect(firstRender).toBeDefined();
-      expect(firstRender?.loading).toBe(true);
-      expect(entriesOf(firstRender!)).toEqual([]);
+      expect(firstRender).toEqual({ loading: true, failed: false, entries: [] });
     }
 
     const expectedFreshRequestCount = change.replaceConnection ? 1 : 2;
@@ -1055,9 +1086,10 @@ it("does not refresh after every observer is disabled before the deferred refres
   await vi.waitFor(() => expect(entriesOf(view.current)).toEqual(["old-needle.ts"]));
 
   const reconnectedScope = { ...baseScope, connection: search.connection, epoch: 2 };
-  view.render({ enabled: true, query: "needle", scope: reconnectedScope });
-  view.render({ enabled: false, query: "needle", scope: reconnectedScope });
-  await Promise.resolve();
+  await act(async () => {
+    view.render({ enabled: true, query: "needle", scope: reconnectedScope });
+    view.render({ enabled: false, query: "needle", scope: reconnectedScope });
+  });
   expect(search.requests).toHaveLength(1);
   expect(entriesOf(view.current)).toEqual([]);
   expect(view.current.loading).toBe(false);

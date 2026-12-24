@@ -551,12 +551,12 @@ it.each([
     flushSync(() => remounted.current.setIsOpen(true));
     expect(remounted.current.branchOptions).toEqual([]);
 
-    if (change.replaceConnection) {
-      await vi.waitFor(() => expect(freshFixture.suggestionCalls).toEqual([cwd]));
-      expect(initial.suggestionCalls).toEqual([cwd]);
-    } else {
-      await vi.waitFor(() => expect(initial.suggestionCalls).toEqual([cwd, cwd]));
-    }
+    const initialCalls = change.replaceConnection ? [cwd] : [cwd, cwd];
+    const replacementCalls = change.replaceConnection ? [cwd] : [];
+    await vi.waitFor(() => {
+      expect(initial.suggestionCalls).toEqual(initialCalls);
+      expect(freshFixture.suggestionCalls).toEqual(replacementCalls);
+    });
     freshResponse.resolve(branchPayload(["main", "fresh"]));
     await vi.waitFor(() => expect(optionIds(remounted.current)).toEqual(["main", "fresh"]));
   },
@@ -1028,6 +1028,24 @@ it("dedupes shared suggestions and refreshes once for multiple observers", async
   expect(freshFixture.suggestionCalls).toEqual([cwd]);
 });
 
+it("does not let an offline observer cancel a live observer's pending suggestions", async () => {
+  const cwd = "/repo-a";
+  const response = trackedRequest<BranchPayload>();
+  const fixture = createBranchSwitcherFixture({ getBranchSuggestions: () => response.promise });
+  const live = { ...baseInput, connection: fixture.connection, workspaceDirectory: cwd };
+  const pair = renderSwitcherPair(live, live);
+  flushSync(() => pair.first().setIsOpen(true));
+  await vi.waitFor(() => expect(fixture.suggestionCalls).toEqual([cwd]));
+
+  await act(async () => {
+    pair.render({ first: live, second: { ...live, connection: null, isConnected: false } });
+  });
+  response.resolve(branchPayload(["main", "live-branch"]));
+  await vi.waitFor(() => expect(optionIds(pair.first())).toEqual(["main", "live-branch"]));
+  expect(optionIds(pair.second())).toEqual([]);
+  expect(fixture.suggestionCalls).toEqual([cwd]);
+});
+
 it("keeps an open observer refreshing when another observer is disabled during the same connection refresh", async () => {
   const cwd = "/repo-a";
   const oldResponse = trackedRequest<BranchPayload>();
@@ -1319,26 +1337,20 @@ it.each([
       expect(optionIds(snapshot)).toEqual([]);
     }
 
-    if (change.replaceConnection) {
-      await vi.waitFor(() => expect(freshFixture.suggestionCalls).toEqual([cwd]));
-      expect(oldFixture.suggestionCalls).toEqual([cwd]);
-    } else {
-      await vi.waitFor(() => expect(oldFixture.suggestionCalls).toEqual([cwd, cwd]));
-      expect(freshFixture.suggestionCalls).toEqual([]);
-    }
+    const initialCalls = change.replaceConnection ? [cwd] : [cwd, cwd];
+    const replacementCalls = change.replaceConnection ? [cwd] : [];
+    await vi.waitFor(() => {
+      expect(oldFixture.suggestionCalls).toEqual(initialCalls);
+      expect(freshFixture.suggestionCalls).toEqual(replacementCalls);
+    });
 
     freshResponse.resolve(branchPayload(["main", "fresh-branch"]));
     await vi.waitFor(() => {
       expect(optionIds(remounted.first())).toEqual(["main", "fresh-branch"]);
       expect(optionIds(remounted.second())).toEqual(["main", "fresh-branch"]);
     });
-    if (change.replaceConnection) {
-      expect(freshFixture.suggestionCalls).toEqual([cwd]);
-      expect(oldFixture.suggestionCalls).toEqual([cwd]);
-    } else {
-      expect(oldFixture.suggestionCalls).toEqual([cwd, cwd]);
-      expect(freshFixture.suggestionCalls).toEqual([]);
-    }
+    expect(oldFixture.suggestionCalls).toEqual(initialCalls);
+    expect(freshFixture.suggestionCalls).toEqual(replacementCalls);
   },
 );
 
