@@ -121,42 +121,24 @@ esac
 	waitFor("polling to stop", func() bool { rt, _ := srv.prStatusRuntime(repo); return rt == nil })
 }
 
-// errCheckCancelContext cancels at a chosen context.Err call, optionally pausing there, so a test
-// can place cancellation after syncPRStatusTarget has swapped the checkout's entry.
-type errCheckCancelContext struct {
-	context.Context
-	cancel      context.CancelFunc
-	cancelAt    int
-	mu          sync.Mutex
-	calls       int
-	reached     chan struct{}
-	resume      chan struct{}
-	reachedOnce sync.Once
+// Pause the actual release of the prior poll rather than counting ctx.Err calls.
+// The new target is already selected, but it has not acquired its listener yet.
+type gatedPRPoller struct {
+	prStatusPoller
+	released chan struct{}
+	resume   chan struct{}
 }
 
-func newErrCheckCancelContext(cancelAt int, block bool) (*errCheckCancelContext, context.Context) {
-	parent, cancel := context.WithCancel(context.Background())
-	c := &errCheckCancelContext{Context: parent, cancel: cancel, cancelAt: cancelAt, reached: make(chan struct{})}
-	if block {
-		c.resume = make(chan struct{})
+func (p *gatedPRPoller) Retain(target workspace.PRPollTarget, listener workspace.PRStatusListener) func() {
+	release := p.prStatusPoller.Retain(target, listener)
+	if target.Lookup.HeadRef != "old" {
+		return release
 	}
-	return c, c
-}
-
-func (c *errCheckCancelContext) Err() error {
-	c.mu.Lock()
-	c.calls++
-	call := c.calls
-	c.mu.Unlock()
-	if call == c.cancelAt {
-		c.cancel()
-		c.reachedOnce.Do(func() { close(c.reached) })
-		if c.resume != nil {
-			<-c.resume
-		}
-		return context.Canceled
-	}
-	return c.Context.Err()
+	return sync.OnceFunc(func() {
+		release()
+		close(p.released)
+		<-p.resume
+	})
 }
 
 func installGitLabMRFixture(t *testing.T) {
@@ -172,116 +154,79 @@ func installGitLabMRFixture(t *testing.T) {
 	})
 }
 
-func awaitSignal(t *testing.T, ch <-chan struct{}, what string) {
-	t.Helper()
-	select {
-	case <-ch:
-	case <-time.After(15 * time.Second):
-		t.Fatalf("timed out waiting for %s", what)
-	}
-}
-
-// Cancellation after a target swap removed the old poll and must not leave a release-less
-// placeholder: the next sync for the same key has to retain and poll the new target.
 func TestSyncPRStatusTargetCancellationAfterSwapAllowsNextSync(t *testing.T) {
-	installGitLabMRFixture(t)
-	srv, closeServer := newTrackerServer(t)
-	defer func() { _ = closeServer() }()
-	repo := t.TempDir()
-	if _, _, err := srv.store.EnsureWorkspaceForCwd(repo); err != nil {
-		t.Fatal(err)
-	}
-
-	oldPolled := make(chan struct{}, 1)
-	newPolled := make(chan struct{}, 1)
-	sink := &recordingSink{onText: func(text string) {
-		switch {
-		case strings.Contains(text, "/merge_requests/1"):
-			select {
-			case oldPolled <- struct{}{}:
-			default:
-			}
-		case strings.Contains(text, "/merge_requests/2"):
-			select {
-			case newPolled <- struct{}{}:
-			default:
-			}
-		}
-	}}
-	addConnectedSink(srv, sink)
-
-	var targetMu sync.Mutex
-	target := &workspace.PRPollTarget{Cwd: repo, Forge: "gitlab", Lookup: workspace.PRLookupTarget{HeadRef: "old"}}
-	srv.checkoutTracker.resolvePRTarget = func(context.Context, string) *workspace.PRPollTarget {
-		targetMu.Lock()
-		defer targetMu.Unlock()
-		copy := *target
-		return &copy
-	}
-
-	srv.syncPRStatusTarget(t.Context(), repo)
-	awaitSignal(t, oldPolled, "the old target's PR status")
-
-	targetMu.Lock()
-	target = &workspace.PRPollTarget{Cwd: repo, Forge: "gitlab", Lookup: workspace.PRLookupTarget{HeadRef: "new"}}
-	targetMu.Unlock()
-
-	_, cancelCtx := newErrCheckCancelContext(3, false)
-	srv.syncPRStatusTarget(cancelCtx, repo)
-
-	srv.syncPRStatusTarget(t.Context(), repo)
-	awaitSignal(t, newPolled, "the next sync for the same target to poll its PR")
+	checkPRTargetCancellation(t, false)
 }
 
-// A canceled swap's cleanup must not delete an entry another sync installed while it was unwinding.
 func TestSyncPRStatusTargetCancellationKeepsNewerEntry(t *testing.T) {
+	checkPRTargetCancellation(t, true)
+}
+
+func checkPRTargetCancellation(t *testing.T, replaceDuringRelease bool) {
+	t.Helper()
 	installGitLabMRFixture(t)
 	srv, closeServer := newTrackerServer(t)
-	defer func() { _ = closeServer() }()
+	defer closeServer()
+	gate := &gatedPRPoller{prStatusPoller: srv.prStatus.poller, released: make(chan struct{}), resume: make(chan struct{})}
+	srv.prStatus.poller = gate
+	resume := sync.OnceFunc(func() { close(gate.resume) })
+	defer resume()
 	repo := t.TempDir()
 	prj, ws, err := srv.store.EnsureWorkspaceForCwd(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	polled := make(chan struct{}, 1)
-	sink := &recordingSink{onText: func(text string) {
-		if strings.Contains(text, "/merge_requests/2") {
-			select {
-			case polled <- struct{}{}:
-			default:
-			}
-		}
-	}}
-	addConnectedSink(srv, sink)
-
-	var targetMu sync.Mutex
-	target := &workspace.PRPollTarget{Cwd: repo, Forge: "gitlab", Lookup: workspace.PRLookupTarget{HeadRef: "old"}}
-	srv.checkoutTracker.resolvePRTarget = func(context.Context, string) *workspace.PRPollTarget {
-		targetMu.Lock()
-		defer targetMu.Unlock()
-		copy := *target
-		return &copy
+	var mu sync.Mutex
+	branch := "old"
+	srv.resolvePRTarget = func(context.Context, string) *workspace.PRPollTarget {
+		mu.Lock()
+		defer mu.Unlock()
+		return &workspace.PRPollTarget{Cwd: repo, Forge: "gitlab", Lookup: workspace.PRLookupTarget{HeadRef: branch}}
 	}
-
-	gate, cancelCtx := newErrCheckCancelContext(3, true)
-	defer close(gate.resume)
-	canceledDone := make(chan struct{})
-	go func() {
-		defer close(canceledDone)
-		srv.syncPRStatusTarget(cancelCtx, repo)
-	}()
-	awaitSignal(t, gate.reached, "the first sync to reach its cancellation check")
-
-	targetMu.Lock()
-	target = &workspace.PRPollTarget{Cwd: repo, Forge: "gitlab", Lookup: workspace.PRLookupTarget{HeadRef: "new"}}
-	targetMu.Unlock()
+	selectBranch := func(name string) {
+		mu.Lock()
+		branch = name
+		mu.Unlock()
+	}
+	oldPolled, newPolled := make(chan struct{}), make(chan struct{})
+	noteOld := sync.OnceFunc(func() { close(oldPolled) })
+	noteNew := sync.OnceFunc(func() { close(newPolled) })
+	addConnectedSink(srv, &recordingSink{onText: func(text string) {
+		switch {
+		case strings.Contains(text, "/merge_requests/1"):
+			noteOld()
+		case strings.Contains(text, "/merge_requests/2"):
+			noteNew()
+		}
+	}})
 	srv.syncPRStatusTarget(t.Context(), repo)
-	awaitSignal(t, polled, "the newer target's PR status")
+	awaitTransportSignal(t, oldPolled, 1, "the old target's PR status")
 
-	gate.resume <- struct{}{}
-	awaitSignal(t, canceledDone, "the canceled sync to finish")
+	selectBranch("new")
+	if replaceDuringRelease {
+		selectBranch("intermediate")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		srv.syncPRStatusTarget(ctx, repo)
+	}()
+	defer func() { cancel(); resume(); <-finished }()
+	awaitTransportSignal(t, gate.released, 1, "release of the old PR target")
+	cancel()
+	if !replaceDuringRelease {
+		// The next sync for exactly the same key must still acquire a listener.
+		resume()
+		awaitTransportSignal(t, finished, 1, "the canceled sync to finish")
+	}
+	selectBranch("new")
+	srv.syncPRStatusTarget(t.Context(), repo)
+	awaitTransportSignal(t, newPolled, 1, "the new target's PR status")
+	resume()
+	awaitTransportSignal(t, finished, 1, "the canceled swap to release its target")
 
+	// The canceled swap must not remove the newer target on its way out.
 	descriptor := srv.workspaceDescriptor(ws, prj)
 	githubRuntime, _ := descriptor["githubRuntime"].(map[string]any)
 	pr, _ := githubRuntime["pullRequest"].(map[string]any)

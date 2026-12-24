@@ -31,9 +31,15 @@ type prStatusEntry struct {
 	succeeded bool
 }
 
+type prStatusPoller interface {
+	Retain(workspace.PRPollTarget, workspace.PRStatusListener) func()
+	PollNow(cwd string)
+	Close()
+}
+
 type prStatusState struct {
 	mu      sync.Mutex
-	poller  *workspace.PRStatusPoller
+	poller  prStatusPoller
 	entries map[string]*prStatusEntry // by cwd
 	// observing is whether a client was connected at the last sync.
 	observing bool
