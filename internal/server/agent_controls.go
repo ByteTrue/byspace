@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/ByteTrue/byspace/internal/store"
+	"reflect"
 	"strings"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
 // Settings share the replacement lane so a native acknowledgement cannot race
@@ -184,6 +185,92 @@ func applyEffectiveFeatures(rec *store.AgentRecord, session providers.ManagedSes
 	if len(options) > 0 {
 		rec.Config.ProviderOptions = options
 	}
+}
+
+// A restored session can canonicalize explicit feature preferences against the
+// running provider. Persist only those fields, only after the native identity
+// check, and only while the durable record still names the same provider,
+// native session, and feature fields preparation started from. New agents and
+// provider switches/imports commit their prepared record at their own boundary.
+func (s *Server) persistPreparedFeaturePreferences(before, prepared store.AgentRecord) (store.AgentRecord, error) {
+	var beforeValues, beforeOptions, preparedValues, preparedOptions map[string]any
+	if before.Config != nil {
+		beforeValues = before.Config.FeatureValues
+		beforeOptions = before.Config.ProviderOptions
+	}
+	if prepared.Config != nil {
+		preparedValues = prepared.Config.FeatureValues
+		preparedOptions = prepared.Config.ProviderOptions
+	}
+	if reflect.DeepEqual(beforeValues, preparedValues) && reflect.DeepEqual(beforeOptions, preparedOptions) {
+		return prepared, nil
+	}
+	provider := prepared.Provider
+	saved, updated, err := s.store.UpdateAgent(prepared.ID, func(rec *store.AgentRecord) bool {
+		if rec.Provider != provider || rec.ArchivedAt != nil || !samePersistenceIdentity(rec.Persistence, before.Persistence) {
+			return false
+		}
+		var currentValues, currentOptions map[string]any
+		if rec.Config != nil {
+			currentValues = rec.Config.FeatureValues
+			currentOptions = rec.Config.ProviderOptions
+		}
+		if !reflect.DeepEqual(currentValues, beforeValues) || !reflect.DeepEqual(currentOptions, beforeOptions) {
+			return false
+		}
+		candidate := prepared.Clone()
+		if candidate.Config != nil && rec.Config == nil {
+			rec.Config = &store.AgentConfig{}
+		}
+		if rec.Config != nil {
+			if candidate.Config != nil {
+				rec.Config.FeatureValues = candidate.Config.FeatureValues
+				rec.Config.ProviderOptions = candidate.Config.ProviderOptions
+			} else {
+				rec.Config.FeatureValues = nil
+				rec.Config.ProviderOptions = nil
+			}
+		}
+		return true
+	})
+	if err != nil {
+		return prepared, err
+	}
+	if saved == nil {
+		return prepared, errors.New("agent no longer exists")
+	}
+	if !updated {
+		return prepared, errors.New("agent changed before saving prepared feature preferences")
+	}
+	live := saved.Clone()
+	if prepared.Config != nil {
+		if live.Config == nil {
+			live.Config = &store.AgentConfig{}
+		}
+		if before.Config == nil || !reflect.DeepEqual(before.Config.Model, prepared.Config.Model) {
+			live.Config.Model = prepared.Config.Model
+		}
+		if before.Config == nil || !reflect.DeepEqual(before.Config.ModeID, prepared.Config.ModeID) {
+			live.Config.ModeID = prepared.Config.ModeID
+		}
+		if before.Config == nil || !reflect.DeepEqual(before.Config.ThinkingOptionID, prepared.Config.ThinkingOptionID) {
+			live.Config.ThinkingOptionID = prepared.Config.ThinkingOptionID
+		}
+	}
+	if !reflect.DeepEqual(before.RuntimeInfo, prepared.RuntimeInfo) {
+		live.RuntimeInfo = prepared.RuntimeInfo
+	}
+	if !reflect.DeepEqual(before.Title, prepared.Title) {
+		live.Title = prepared.Title
+	}
+	if before.LastActivityAt != prepared.LastActivityAt {
+		live.LastActivityAt = prepared.LastActivityAt
+	}
+	if !reflect.DeepEqual(before.ProviderHistory, prepared.ProviderHistory) {
+		live.ProviderHistory = prepared.ProviderHistory
+	}
+	live.CapabilitySnapshot = prepared.CapabilitySnapshot
+	return live, nil
 }
 
 type agentControlConfig struct {

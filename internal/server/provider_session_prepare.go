@@ -136,11 +136,11 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 		return nil, rec, stateErr
 	}
 	applyACPSelection(&rec, state)
-	applyEffectiveFeatures(&rec, sess)
 	if rec.Persistence != nil && hasNativePersistenceIdentity(sess) && !nativePersistenceMatches(sess, rec) {
 		_ = sess.Close()
 		return nil, rec, errors.New("restored native session does not match persisted identity")
 	}
+	applyEffectiveFeatures(&rec, sess)
 
 	if rec.ProviderHistory != nil {
 		restored := restoreProviderSwitchTimeline(rec.ProviderHistory, sess.Timeline())

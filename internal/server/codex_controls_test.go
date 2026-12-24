@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -442,6 +444,200 @@ func TestCodexTierControlsPersistEffectiveModelSwitch(t *testing.T) {
 			if len(resumes) != 1 || resumes[0]["threadId"] != "controlled-thread" || len(turns) != 2 || turns[1]["serviceTier"] != "default" || turns[1]["model"] != "vendor/model-a" {
 				t.Fatalf("cold restore resumes=%v turns=%v", resumes, turns)
 			}
+		})
+	}
+}
+
+// Opening a saved configuration canonicalizes explicit feature preferences in the
+// durable record without replacing unrelated fields or another record owner.
+func TestCodexPreparedEffectiveFeaturesRespectNewerDurableState(t *testing.T) {
+	binary := buildCodexControlPeer(t)
+	update := func(fn func(*store.AgentRecord)) func(*Server, string) error {
+		return func(srv *Server, id string) error {
+			_, updated, err := srv.store.UpdateAgent(id, func(rec *store.AgentRecord) bool {
+				fn(rec)
+				return true
+			})
+			if err != nil {
+				return err
+			}
+			if !updated {
+				return errors.New("durable update did not apply")
+			}
+			return nil
+		}
+	}
+	for _, tc := range []struct {
+		name     string
+		mutate   func(*Server, string) error
+		wantLoad bool
+		verify   func(t *testing.T, saved, live *store.AgentRecord)
+	}{
+		{
+			name: "newer durable title",
+			mutate: update(func(rec *store.AgentRecord) {
+				title := "newer durable title"
+				rec.Title = &title
+			}),
+			wantLoad: true,
+			verify: func(t *testing.T, saved, live *store.AgentRecord) {
+				if saved.Title == nil || *saved.Title != "newer durable title" {
+					t.Fatalf("durable title = %v, want newer durable title", saved.Title)
+				}
+				if live.Title == nil || *live.Title != "newer durable title" {
+					t.Fatalf("live title = %v, want newer durable title", live.Title)
+				}
+				if saved.Config.FeatureValues["service_tier"] != "priority" || saved.Config.FeatureValues["plan_mode"] != true {
+					t.Fatalf("effective features = %v, want priority with Plan", saved.Config.FeatureValues)
+				}
+				if live.Config.FeatureValues["service_tier"] != "priority" || live.Config.FeatureValues["plan_mode"] != true {
+					t.Fatalf("live effective features = %v, want priority with Plan", live.Config.FeatureValues)
+				}
+				if saved.Config.ProviderOptions["approval_policy"] != "untrusted" || live.Config.ProviderOptions["approval_policy"] != "untrusted" {
+					t.Fatalf("provider options lost: durable=%v live=%v", saved.Config.ProviderOptions, live.Config.ProviderOptions)
+				}
+			},
+		},
+		{
+			name: "different owner",
+			mutate: update(func(rec *store.AgentRecord) {
+				rec.Provider = "other-owner"
+				rec.Config.FeatureValues = map[string]any{"service_tier": "default", "plan_mode": false}
+			}),
+			verify: func(t *testing.T, saved, _ *store.AgentRecord) {
+				if saved.Provider != "other-owner" || saved.Config.FeatureValues["service_tier"] != "default" || saved.Config.FeatureValues["plan_mode"] != false {
+					t.Fatalf("stale prepare overwrote another owner: provider=%s config=%+v", saved.Provider, saved.Config)
+				}
+			},
+		},
+		{
+			name: "same provider different native session",
+			mutate: update(func(rec *store.AgentRecord) {
+				rec.Persistence = &store.AgentPersistenceHandle{Provider: rec.Provider, SessionID: "other-thread", NativeHandle: "other-thread"}
+			}),
+			verify: func(t *testing.T, saved, _ *store.AgentRecord) {
+				if saved.Persistence == nil || saved.Persistence.SessionID != "other-thread" || saved.Persistence.NativeHandle != "other-thread" {
+					t.Fatalf("stale prepare replaced native session: %+v", saved.Persistence)
+				}
+				if saved.Config.FeatureValues["service_tier"] != "fast" || saved.Config.FeatureValues["plan_mode"] != true {
+					t.Fatalf("stale prepare rewrote another native session's features: %+v", saved.Config.FeatureValues)
+				}
+			},
+		},
+		{
+			name: "archived",
+			mutate: update(func(rec *store.AgentRecord) {
+				archived := "2026-01-02T00:00:00Z"
+				rec.ArchivedAt = &archived
+			}),
+			verify: func(t *testing.T, saved, _ *store.AgentRecord) {
+				if saved.ArchivedAt == nil || saved.Config.FeatureValues["service_tier"] != "fast" || saved.Config.FeatureValues["plan_mode"] != true {
+					t.Fatalf("stale prepare changed archived record: archived=%v config=%+v", saved.ArchivedAt, saved.Config)
+				}
+			},
+		},
+		{
+			name: "deleted",
+			mutate: func(srv *Server, id string) error {
+				return srv.store.DeleteAgent(id)
+			},
+			verify: func(t *testing.T, saved, _ *store.AgentRecord) {
+				if saved != nil {
+					t.Fatalf("stale prepare recreated deleted record: %+v", saved)
+				}
+			},
+		},
+		{
+			name: "controlled feature values changed",
+			mutate: update(func(rec *store.AgentRecord) {
+				rec.Config.FeatureValues = map[string]any{"service_tier": "default", "plan_mode": false}
+			}),
+			verify: func(t *testing.T, saved, _ *store.AgentRecord) {
+				if saved.Config.FeatureValues["service_tier"] != "default" || saved.Config.FeatureValues["plan_mode"] != false {
+					t.Fatalf("stale prepare overwrote changed features: %+v", saved.Config.FeatureValues)
+				}
+			},
+		},
+		{
+			name: "controlled provider options changed",
+			mutate: update(func(rec *store.AgentRecord) {
+				rec.Config.ProviderOptions["approval_policy"] = "on-request"
+			}),
+			verify: func(t *testing.T, saved, _ *store.AgentRecord) {
+				if saved.Config.ProviderOptions["approval_policy"] != "on-request" || saved.Provider != "codex" {
+					t.Fatalf("stale prepare overwrote changed options: provider=%s options=%+v", saved.Provider, saved.Config.ProviderOptions)
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, mp, _ := codexControlServer(t, binary, "codex", map[string]any{"service_tier": "fast", "plan_mode": true}, "0.155.0")
+			id := mp.recordSnapshot().ID
+			home := srv.homeDir
+			if err := srv.Close(); err != nil {
+				t.Fatal(err)
+			}
+			_, updated, err := store.New(home).UpdateAgent(id, func(rec *store.AgentRecord) bool {
+				title := "original durable title"
+				rec.Title = &title
+				rec.Config.FeatureValues = map[string]any{"service_tier": "fast", "plan_mode": true}
+				return true
+			})
+			if err != nil || !updated {
+				t.Fatalf("reset durable record: updated=%t err=%v", updated, err)
+			}
+			restored := newIsolatedTestServer(t, home)
+			mutated := false
+			var prepared providers.ManagedSession
+			restored.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+				sess, err := providers.StartProviderSession(cfg)
+				if err != nil {
+					return nil, err
+				}
+				prepared = sess
+				if err := tc.mutate(restored, id); err != nil {
+					_ = sess.Close()
+					return nil, errors.Join(errors.New("mutate durable record during preparation"), err)
+				}
+				mutated = true
+				return sess, nil
+			}
+			loaded, loadErr := restored.ensureAgentLoaded(id)
+			if !mutated {
+				t.Fatal("provider preparation did not run")
+			}
+			if tc.wantLoad {
+				if loadErr != nil {
+					t.Fatal(loadErr)
+				}
+				if loaded == nil {
+					t.Fatal("restored agent is nil")
+				}
+				live := loaded.recordSnapshot()
+				saved, err := store.New(home).GetAgent(id)
+				if err != nil || saved == nil {
+					t.Fatalf("reload durable record: saved=%+v err=%v", saved, err)
+				}
+				tc.verify(t, saved, &live)
+				return
+			}
+			if loadErr == nil || loaded != nil {
+				t.Fatalf("stale prepared session loaded: mp=%v err=%v", loaded, loadErr)
+			}
+			restored.mu.Lock()
+			registered := restored.agents[id]
+			restored.mu.Unlock()
+			if registered != nil {
+				t.Fatal("stale prepared session was published as the current owner")
+			}
+			if prepared == nil || prepared.Status() != "closed" {
+				t.Fatalf("rejected prepared session was not closed: %v", prepared)
+			}
+			saved, err := store.New(home).GetAgent(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.verify(t, saved, nil)
 		})
 	}
 }
