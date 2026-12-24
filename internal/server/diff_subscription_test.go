@@ -324,9 +324,11 @@ func TestDiffSubscriptionSerializesUnregisterAndReregister(t *testing.T) {
 	srv.markWorkingTreeChange(dir)
 	awaitSignal(t, firstBegin, "blocked revision 2 Begin")
 
+	// Establish the release before allowing Begin to return. Starting a goroutine
+	// alone does not prove it ran before the old sender continued with Bodies.
+	srv.UnregisterDiffSubscription("diff_lifecycle")
 	replaced := make(chan struct{})
 	go func() {
-		srv.UnregisterDiffSubscription("diff_lifecycle")
 		srv.RegisterDiffSubscription("diff_lifecycle", sink, dir, compare)
 		close(replaced)
 	}()

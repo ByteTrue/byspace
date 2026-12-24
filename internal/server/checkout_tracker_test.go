@@ -79,11 +79,17 @@ func TestCloseCancelsDiffReplayBeforeWaitingForRegistration(t *testing.T) {
 		"type": "subscribe_checkout_diff_request", "requestId": "replay",
 		"subscriptionId": "second", "cwd": repo, "compare": map[string]any{"mode": "uncommitted"},
 	}})
+	// Keep the peer connected until Close completes. Returning EOF immediately
+	// would now cancel the async registration before it reached replay.
+	peerGone := make(chan struct{})
+	disconnect := sync.OnceFunc(func() { close(peerGone) })
+	defer disconnect()
 	served := make(chan struct{})
 	go func() {
 		defer close(served)
 		srv.serveSessionOnSinkGreeted(t.Context(), sink, func(context.Context) (e2ee.Frame, error) {
 			if frame == nil {
+				<-peerGone
 				return e2ee.Frame{}, context.Canceled
 			}
 			next := frame
@@ -102,6 +108,7 @@ func TestCloseCancelsDiffReplayBeforeWaitingForRegistration(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Close waited for diff registration before canceling the blocked replay")
 	}
+	disconnect()
 	awaitTransportSignal(t, served, 1, "second client finishes disconnecting")
 	waitForSinkReleased(t, srv, sink)
 }

@@ -5,8 +5,12 @@ import (
 	"encoding/json"
 	"log/slog"
 	"runtime/debug"
+	"slices"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 // Ordinary RPCs, ordered registrations and Skills share each connection's
@@ -16,6 +20,46 @@ const (
 	inboundPendingLimit       = 32
 	inboundPendingByteLimit   = 8 << 20
 )
+
+type inboundKind uint8
+
+const (
+	inboundConcurrent inboundKind = iota
+	inboundInline
+	inboundSkills
+	inboundDiff
+)
+
+type inboundRequest struct {
+	raw    json.RawMessage
+	kind   inboundKind
+	diffID string
+}
+
+func classifyInbound(raw json.RawMessage) inboundRequest {
+	var head struct {
+		Type           string `json:"type"`
+		SubscriptionID string `json:"subscriptionId"`
+	}
+	_ = json.Unmarshal(raw, &head)
+	req := inboundRequest{raw: raw}
+	switch head.Type {
+	case "subscribe_checkout_diff_request", "unsubscribe_checkout_diff_request":
+		// Only a later change to the same pane depends on the initial Git read.
+		req.kind, req.diffID = inboundDiff, head.SubscriptionID
+	case "register_push_token", "push.unregister.request",
+		"archive_workspace_request", "byspace_worktree_archive_request", "workspace.archive.undo.request", "workspace.recovery.restore.request",
+		"file.upload.request", "create_terminal_request", "subscribe_terminal_request", "subscribe_terminals_request",
+		"fs.file.subscribe.request", "agent.timeline.set_subscription.request":
+		// The following frame can depend on the registration (e.g. upload bytes).
+		req.kind = inboundInline
+	default:
+		if strings.HasPrefix(head.Type, "agent.skills.") {
+			req.kind = inboundSkills
+		}
+	}
+	return req
+}
 
 type inboundSession struct {
 	server *Server
@@ -31,7 +75,8 @@ type inboundSession struct {
 	mu            sync.Mutex
 	closed        bool
 	slots         chan struct{}
-	queue         []json.RawMessage
+	queue         []inboundRequest
+	activeDiff    map[string]bool // only active handlers, never one worker per pane
 	pendingSkills int
 	queuedBytes   int
 	active        int // Includes ordered calls and the current Skills job.
@@ -117,35 +162,32 @@ func (session *inboundSession) wait() {
 }
 
 func (session *inboundSession) dispatch(raw json.RawMessage) {
-	ordered := sessionMessageNeedsOrder(raw)
-	serial := sessionMessageSerializes(raw)
+	req := classifyInbound(raw)
 	session.mu.Lock()
 	if session.closed || session.rpcCtx.Err() != nil {
 		session.mu.Unlock()
 		return
 	}
-	// Never queue a registration behind its own first binary chunk. Admit
-	// it inline or reject it explicitly before reading the next frame.
-	if !serial && session.trySlotLocked() {
-		if !ordered {
-			session.startHandlerLocked(raw)
+	if req.kind != inboundSkills && session.canStartLocked(req) && session.trySlotLocked() {
+		if req.kind != inboundInline {
+			session.startHandlerLocked(req)
 			session.mu.Unlock()
 			return
 		}
 		session.mu.Unlock()
 		defer session.server.inboundHandlers.Done()
-		defer session.handlerFinished()
+		defer session.handlerFinished(req)
 		session.handle(session.rpcCtx, raw)
 		return
 	}
-	if ordered || len(session.queue)+session.pendingSkills >= inboundPendingLimit || session.queuedBytes+len(raw) > inboundPendingByteLimit {
+	if req.kind == inboundInline || len(session.queue)+session.pendingSkills >= inboundPendingLimit || session.queuedBytes+len(raw) > inboundPendingByteLimit {
 		session.mu.Unlock()
 		session.rejectOverflow(raw)
 		return
 	}
 	session.queuedBytes += len(raw)
-	if !serial {
-		session.queue = append(session.queue, raw)
+	if req.kind != inboundSkills {
+		session.queue = append(session.queue, req)
 		session.mu.Unlock()
 		return
 	}
@@ -153,7 +195,7 @@ func (session *inboundSession) dispatch(raw json.RawMessage) {
 	session.mu.Unlock()
 
 	// Enqueue on the read loop to preserve arrival order across Skills mutations.
-	if !session.server.skillsQueue.enqueueFor(session.connectionCtx, func() { session.runSkills(raw) }) {
+	if !session.server.skillsQueue.enqueueFor(session.connectionCtx, func() { session.runSkills(req) }) {
 		session.mu.Lock()
 		if !session.closed {
 			session.pendingSkills--
@@ -166,7 +208,7 @@ func (session *inboundSession) dispatch(raw json.RawMessage) {
 	}
 }
 
-func (session *inboundSession) runSkills(raw json.RawMessage) {
+func (session *inboundSession) runSkills(req inboundRequest) {
 	// Wait only on the FIFO worker, never the read loop. On shutdown, the
 	// ordinary RPCs are canceled first so accepted Skills can take their slots.
 	select {
@@ -181,11 +223,11 @@ func (session *inboundSession) runSkills(raw json.RawMessage) {
 		return
 	}
 	session.pendingSkills--
-	session.queuedBytes -= len(raw)
+	session.queuedBytes -= len(req.raw)
 	session.active++
 	session.mu.Unlock()
-	defer session.handlerFinished()
-	session.handle(session.connectionCtx, raw)
+	defer session.handlerFinished(req)
+	session.handle(session.connectionCtx, req.raw)
 }
 
 func (session *inboundSession) trySlotLocked() bool {
@@ -202,11 +244,21 @@ func (session *inboundSession) trySlotLocked() bool {
 	return true
 }
 
-func (session *inboundSession) startHandlerLocked(raw json.RawMessage) {
+func (session *inboundSession) canStartLocked(req inboundRequest) bool {
+	return req.kind != inboundDiff || !session.activeDiff[req.diffID]
+}
+
+func (session *inboundSession) startHandlerLocked(req inboundRequest) {
+	if req.kind == inboundDiff {
+		if session.activeDiff == nil {
+			session.activeDiff = make(map[string]bool)
+		}
+		session.activeDiff[req.diffID] = true
+	}
 	go func() {
 		defer session.server.inboundHandlers.Done()
-		defer session.handlerFinished()
-		session.handle(session.rpcCtx, raw)
+		defer session.handlerFinished(req)
+		session.handle(session.rpcCtx, req.raw)
 	}()
 }
 
@@ -221,16 +273,23 @@ func (session *inboundSession) handle(ctx context.Context, raw json.RawMessage) 
 	}
 }
 
-func (session *inboundSession) handlerFinished() {
+func (session *inboundSession) handlerFinished(finished inboundRequest) {
 	session.mu.Lock()
+	if finished.kind == inboundDiff {
+		delete(session.activeDiff, finished.diffID)
+	}
 	session.active--
 	<-session.slots
-	if !session.closed && session.rpcCtx.Err() == nil && len(session.queue) > 0 && session.trySlotLocked() {
-		raw := session.queue[0]
-		session.queue[0] = nil
-		session.queue = session.queue[1:]
-		session.queuedBytes -= len(raw)
-		session.startHandlerLocked(raw)
+	if !session.closed && session.rpcCtx.Err() == nil {
+		// Changes queued behind a busy pane must not hold a second slot.
+		// The first runnable item preserves FIFO within each pane.
+		i := slices.IndexFunc(session.queue, session.canStartLocked)
+		if i >= 0 && session.trySlotLocked() {
+			req := session.queue[i]
+			session.queue = slices.Delete(session.queue, i, i+1)
+			session.queuedBytes -= len(req.raw)
+			session.startHandlerLocked(req)
+		}
 	}
 	var cleanup func()
 	if session.active == 0 {
@@ -247,7 +306,15 @@ func (session *inboundSession) rejectOverflow(raw json.RawMessage) {
 		Type      string `json:"type"`
 		RequestID string `json:"requestId"`
 	}
-	if json.Unmarshal(raw, &base) != nil || base.RequestID == "" {
+	if json.Unmarshal(raw, &base) != nil {
+		return
+	}
+	if base.RequestID == "" {
+		if base.Type == "unsubscribe_checkout_diff_request" {
+			// There is no correlated error for this one-way frame. Disconnect
+			// to release the subscription rather than silently keeping it live.
+			_ = session.sink.Close(websocket.StatusTryAgainLater, "Too many pending subscription changes")
+		}
 		return
 	}
 	ctx, cancel := context.WithTimeout(session.rpcCtx, 2*time.Second)

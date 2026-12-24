@@ -1653,44 +1653,6 @@ func (inbound *inboundSession) handleTextFrame(raw []byte) {
 	}
 }
 
-// sessionMessageSerializes lists the messages that must be applied in arrival order but may block.
-// The skills commands plan from a snapshot of the skills on disk and then copy and delete to match
-// it, so two of them interleaved apply plans computed from each other's half-finished state — and
-// a plain mutex would let whichever goroutine wins the race decide which selection survives.
-func sessionMessageSerializes(raw json.RawMessage) bool {
-	var head struct {
-		Type string `json:"type"`
-	}
-	_ = json.Unmarshal(raw, &head)
-	return strings.HasPrefix(head.Type, "agent.skills.")
-}
-
-// sessionMessageNeedsOrder lists the messages that register socket-scoped state a following
-// binary frame or subscription event depends on. They run inline; everything else is dispatched
-// concurrently.
-func sessionMessageNeedsOrder(raw json.RawMessage) bool {
-	var head struct {
-		Type string `json:"type"`
-	}
-	_ = json.Unmarshal(raw, &head)
-	switch head.Type {
-	case
-		// A preference change or revocation must not overtake registration.
-		"register_push_token", "push.unregister.request",
-		// Reserve workspace operations before reading the following Undo frame.
-		"archive_workspace_request", "byspace_worktree_archive_request", "workspace.archive.undo.request", "workspace.recovery.restore.request",
-		"file.upload.request",
-		"create_terminal_request",
-		"subscribe_terminal_request",
-		"subscribe_terminals_request",
-		"fs.file.subscribe.request",
-		"subscribe_checkout_diff_request",
-		"agent.timeline.set_subscription.request":
-		return true
-	}
-	return false
-}
-
 func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var base struct {
 		Type      string `json:"type"`

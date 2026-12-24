@@ -39,6 +39,8 @@ type checkoutTracker struct {
 	// diffEngine computes each checkout comparison once and hands every revision to the panes
 	// that asked for it.
 	diffEngine *gitdiff.Engine
+	// initialDiff reads the Git snapshot returned by a subscription request.
+	initialDiff func(context.Context, string, map[string]any) []workspace.ParsedDiffFile
 	// diffRefreshed names the last revision whose derived facts (dirty push, diff stat) were
 	// refreshed, so several panes on one comparison refresh them once.
 	diffRefreshed map[gitdiff.Key]uint64
@@ -107,6 +109,7 @@ func newCheckoutTracker(srv *Server) *checkoutTracker {
 		diffSubs:                   map[string]diffSubscription{},
 		diffSent:                   map[string]map[string]uint64{},
 		diffEngine:                 gitdiff.New(),
+		initialDiff:                checkoutDiffFiles,
 		diffRefreshed:              map[gitdiff.Key]uint64{},
 		checkoutStatusFingerprints: map[string]string{},
 		checkoutDiffStats:          map[string]*workspace.CheckoutDiffStat{},

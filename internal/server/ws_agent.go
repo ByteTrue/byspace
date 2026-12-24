@@ -963,7 +963,7 @@ func (s *Server) handleSubscribeCheckoutDiff(ctx context.Context, sink frameSink
 	if cmp == nil {
 		cmp = map[string]any{"mode": "uncommitted"}
 	}
-	files := s.checkoutDiffFiles(ctx, req.Cwd, cmp)
+	files := s.initialDiff(ctx, req.Cwd, cmp)
 	if ctx.Err() != nil {
 		return
 	}
@@ -985,7 +985,7 @@ func (s *Server) handleSubscribeCheckoutDiff(ctx context.Context, sink frameSink
 // The mode is the whole point of the picker: "Uncommitted" answers what is not committed yet, "Committed" answers what
 // the branch carries over its base. Go ignored the field and always returned the working diff, so a clean checkout showed
 // an empty Changes pane no matter which mode was selected — and a branch full of commits looked like it had no changes.
-func (s *Server) checkoutDiffFiles(ctx context.Context, cwd string, compare map[string]any) []workspace.ParsedDiffFile {
+func checkoutDiffFiles(ctx context.Context, cwd string, compare map[string]any) []workspace.ParsedDiffFile {
 	mode, _ := compare["mode"].(string)
 	ignoreWhitespace, _ := compare["ignoreWhitespace"].(bool)
 	if strings.TrimSpace(mode) == "base" {
