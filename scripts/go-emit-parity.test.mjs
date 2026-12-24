@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { auditFromSources, parseSchemas } from "./go-emit-parity.mjs";
+import {
+  auditFromSources,
+  hasBlockingGaps,
+  parseSchemas,
+  runEmitAudit,
+} from "./go-emit-parity.mjs";
 
 // The audit is only useful if its parser agrees with the protocol file. A silently empty
 // schema would report "0 problems" for a broken daemon, which is worse than no check.
@@ -86,4 +91,64 @@ test("default human output is compact while --verbose keeps unverified details",
     cwd: root,
   });
   assert.match(verbose, /== UNVERIFIED（payload 是变量，需人工核对）\d+ ==/);
+});
+
+test("unwraps a referenced payload schema and flags a missing field", () => {
+  const protocolSource = `
+const SharedPayloadSchema = z.object({
+  requestId: z.string(),
+  value: z.string(),
+});
+export const ThingResponseSchema = z.object({
+  type: z.literal("thing_response"),
+  payload: SharedPayloadSchema,
+});
+`;
+  const { missing } = runAuditWith(
+    protocolSource,
+    `
+      _ = sendSessionMsg(ctx, sink, "thing_response", map[string]any{
+          "requestId": req.RequestID,
+      })
+  `,
+  );
+  assert.deepEqual(missing, [{ type: "thing_response", fields: ["value"] }]);
+});
+
+test("lists dynamic payload send sites instead of calling them missing", () => {
+  const protocolSource = `
+export const StatusSchema = z.object({
+  type: z.literal("status"),
+  payload: z.object({ status: z.string() }),
+});
+`;
+  const report = runAuditWith(
+    protocolSource,
+    `
+      _ = sendSessionMsg(ctx, sink, "status", payload)
+  `,
+  );
+  assert.deepEqual(report.missing, []);
+  assert.ok(report.dynamicPayloads.includes("status"));
+  assert.deepEqual(report.dynamicPayloads, [...report.dynamicPayloads].sort());
+});
+
+test("repository exemptions are all live and the dynamic outbound list is populated", () => {
+  const { report, staleExemptions } = runEmitAudit();
+  assert.deepEqual(staleExemptions, []);
+  assert.ok(Array.isArray(report.dynamicPayloads));
+  assert.ok(report.dynamicPayloads.length > 0);
+  assert.ok(report.dynamicPayloads.includes("workspace_update"));
+  assert.deepEqual(report.dynamicPayloads, [...report.dynamicPayloads].sort());
+});
+
+test("newly nulled optional fields block the emit audit", () => {
+  const report = {
+    missing: [],
+    optionalGaps: [],
+    nulledOptional: [{ type: "demo_response", field: "note" }],
+    neverSent: [],
+  };
+  assert.equal(hasBlockingGaps(report), true);
+  assert.equal(hasBlockingGaps({ ...report, nulledOptional: [] }), false);
 });

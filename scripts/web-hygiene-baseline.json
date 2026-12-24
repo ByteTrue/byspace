@@ -194,7 +194,6 @@
     "web/src/git/pull-request-panel/index.ts",
     "web/src/highlight/index.ts",
     "web/src/lib/utils.ts",
-    "web/src/protocol/binary-frames/index.ts",
     "web/src/provider-settings/index.ts",
     "web/src/provider-settings/internal/discovered-models.ts",
     "web/src/review/index.ts",

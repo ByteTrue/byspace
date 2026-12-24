@@ -25,7 +25,7 @@ checkout.forge.set_auto_merge.request;
 // -> checkout.forge.set_auto_merge.response
 ```
 
-Most new RPCs should follow this shape. If a request does not have a one-to-one response, call that out in the code near the schema.
+Most new RPCs should follow this shape. If a request does not have a one-to-one response, call that out in the code near the schema. The only dotted requests without a paired `.response` are the one-way control frames `hosts.route.frame`, `hosts.route.close`, and `hosts.link.ack`; `scripts/go-parity-audit.test.mjs` keeps that list from growing.
 
 ## Message Shape
 

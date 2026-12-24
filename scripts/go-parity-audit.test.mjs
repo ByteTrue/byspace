@@ -1,17 +1,28 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import {
+  DEFERRED_INBOUND_FIELDS,
   auditInbound,
   handlerScopeFor,
   parseProtocolSchemas,
   runAudit,
 } from "./go-parity-audit.mjs";
+import {
+  analyzeProtocol,
+  createProtocolProgram,
+  parseProtocolSchemaListFromSource,
+  parseSchemaMapFromSource,
+  unionMemberNamesFromSource,
+} from "./protocol-source.mjs";
 
-// The remaining inbound gaps are all in subsystems this build does not implement (hub.*,
-// plugin.*, and a few optional fields). They are tracked by a baseline that is only allowed to
-// shrink, so a run cannot hide a new gap by moving the number.
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+// Inbound gaps are tracked by a baseline that is only allowed to shrink, so a run cannot hide a
+// new gap by moving the number. The current ceiling is zero.
 const baseline = JSON.parse(
   readFileSync(new URL("./audit-baseline.json", import.meta.url), "utf8"),
 );
@@ -21,7 +32,9 @@ const baseline = JSON.parse(
 // 轮次状态不更新）。所以把「协议字段 ⇄ Go 解析」做成可执行断言，而不是靠人工逐条比对。
 
 test("handles every inbound session message the protocol declares", () => {
-  assert.deepEqual(runAudit().unrouted, []);
+  const report = runAudit();
+  assert.deepEqual(report.unrouted, []);
+  assert.deepEqual(report.unparsedInbound, []);
 });
 
 test("parses every documented field of handled inbound messages", () => {
@@ -38,14 +51,27 @@ test("fills every field of the outbound payloads it emits", () => {
   assert.deepEqual(rows, []);
 });
 
-test("parsed-but-ignored backlog does not grow silently", () => {
-  // 这批字段属于 hub.*/plugin.*/worktree 等尚未实现的子系统，暂列 advisory；
-  // 但数量只允许下降——涨了说明又加了 struct 却没接线。
+test("parsed-but-ignored backlog stays at zero", () => {
   const { ignored } = runAudit();
-  assert.ok(
-    ignored.length <= 28,
-    `parsed-but-ignored grew to ${ignored.length}: ${ignored.map((r) => r.field).join(", ")}`,
+  assert.deepEqual(
+    ignored,
+    [],
+    `inbound struct fields parsed but never used: ${ignored.map((r) => r.field).join(", ")}`,
   );
+});
+
+test("inbound field exemptions are live and never hide a field Go has since parsed", () => {
+  const raw = runAudit(undefined, { ignoreDeferred: true });
+  const rows = new Map(raw.inbound.map((row) => [row.key, new Set(row.missing)]));
+  for (const [key, fields] of DEFERRED_INBOUND_FIELDS) {
+    const missing = rows.get(key);
+    assert.ok(missing, `deferred fields for ${key} are stale: nothing is missing anymore`);
+    assert.deepEqual(
+      [...missing].sort(),
+      [...fields].sort(),
+      `deferred fields for ${key} no longer match the schema/Go gap`,
+    );
+  }
 });
 
 // 一个消息可能出现在多行 case 列表的**续行**上（`"a",\n"b":`）。早先只认 `case "..."` 开头行，
@@ -139,4 +165,218 @@ func (s *Server) handleDemoTrigger(ctx context.Context, sink frameSink, raw json
       missing: ["action=resume"],
     },
   ]);
+});
+
+test("resolves imports, re-exports, non-exported declarations, factories and schemaRef payloads", () => {
+  const program = createProtocolProgram([
+    [
+      "web/src/protocol/base.ts",
+      `export const BaseSchema = z.object({
+  id: z.string(),
+  note: z.string().nullable().optional(),
+});
+export const PayloadSchema = z.object({
+  requestId: z.string(),
+  detail: BaseSchema,
+});`,
+    ],
+    [
+      "web/src/protocol/domain/reexport.ts",
+      `export { PayloadSchema as RenamedPayload } from "../base.js";
+export * from "../base.js";`,
+    ],
+    [
+      "web/src/protocol/messages.ts",
+      `import { RenamedPayload } from "./domain/reexport.js";
+function factory<const T extends string>(type: T) {
+  return z.object({ type: z.literal(type), payload: RenamedPayload });
+}
+export const ImportedSchema = z.object({
+  type: z.literal("imported"),
+  payload: RenamedPayload,
+});
+const HiddenSchema = factory("hidden");
+export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
+  ImportedSchema,
+  HiddenSchema,
+]);`,
+    ],
+  ]);
+  const schemas = program.unionSchemaMap("SessionOutboundMessageSchema");
+  assert.deepEqual([...schemas.keys()].sort(), ["HiddenSchema", "ImportedSchema"]);
+  for (const [name, key] of [
+    ["ImportedSchema", "imported"],
+    ["HiddenSchema", "hidden"],
+  ]) {
+    const schema = schemas.get(name);
+    assert.equal(schema.key, key, `${name} key`);
+    assert.deepEqual(schema.fields, ["requestId", "detail"]);
+    assert.equal(schema.refs.get("detail"), "BaseSchema");
+    assert.equal(schema.optional.has("detail"), false);
+  }
+});
+
+test("unwraps spreads, omit/extend, and wrapper optionality independent of order", () => {
+  const source = `
+const identity = { requestId: z.string() };
+const BaseSchema = z.object({
+  ...identity,
+  keep: z.string(),
+  drop: z.number().optional(),
+});
+export const ExtendedSchema = BaseSchema.omit({ drop: true }).extend({
+  extra: z.boolean().nullable().optional(),
+});
+`;
+  const schema = parseSchemaMapFromSource(source).get("ExtendedSchema");
+  assert.ok(schema);
+  assert.deepEqual(schema.fields, ["requestId", "keep", "extra"]);
+  assert.deepEqual([...schema.optional], ["extra"]);
+  assert.deepEqual([...schema.nullable], ["extra"]);
+});
+
+test("parses inbound union members regardless of export or factory spelling", () => {
+  const source = `
+const HiddenRequestSchema = z.object({
+  type: z.literal("hidden.request"),
+  requestId: z.string(),
+});
+export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
+  HiddenRequestSchema,
+]);
+`;
+  assert.deepEqual(
+    [...unionMemberNamesFromSource(source, "SessionInboundMessageSchema")],
+    ["HiddenRequestSchema"],
+  );
+  const schemas = parseProtocolSchemaListFromSource(source);
+  assert.deepEqual(
+    schemas.map((s) => ({ name: s.schemaName, key: s.key, fields: s.fields })),
+    [
+      {
+        name: "HiddenRequestSchema",
+        key: "hidden.request",
+        fields: ["type", "requestId"],
+      },
+    ],
+  );
+});
+
+const root = repoRoot;
+
+function stronglyConnectedComponents(files, edges) {
+  let index = 0;
+  const stack = [];
+  const onStack = new Set();
+  const indices = new Map();
+  const lowLinks = new Map();
+  const components = [];
+  const connect = (file) => {
+    indices.set(file, index);
+    lowLinks.set(file, index);
+    index++;
+    stack.push(file);
+    onStack.add(file);
+    const targets = [...(edges.get(file) ?? [])].sort();
+    for (const target of targets) {
+      if (!indices.has(target)) {
+        connect(target);
+        lowLinks.set(file, Math.min(lowLinks.get(file), lowLinks.get(target)));
+      } else if (onStack.has(target)) {
+        lowLinks.set(file, Math.min(lowLinks.get(file), indices.get(target)));
+      }
+    }
+    if (lowLinks.get(file) !== indices.get(file)) return;
+    const component = [];
+    while (stack.length > 0) {
+      const member = stack.pop();
+      onStack.delete(member);
+      component.push(member);
+      if (member === file) break;
+    }
+    if (component.length > 1) components.push(component.sort());
+  };
+  for (const file of [...files].sort()) {
+    if (!indices.has(file)) connect(file);
+  }
+  return components;
+}
+
+test("protocol modules have no import cycle, including type-only imports", () => {
+  const program = analyzeProtocol(root);
+  const files = new Set(program.files);
+  const edges = new Map();
+  for (const file of files) edges.set(file, new Set());
+  for (const mod of program.modules.values()) {
+    for (const specifier of mod.specifiers) {
+      const target = program.resolveSpecifier(mod.file, specifier);
+      if (target && files.has(target)) edges.get(mod.file).add(target);
+    }
+  }
+  const cycles = stronglyConnectedComponents(files, edges);
+  assert.deepEqual(
+    cycles,
+    [],
+    `protocol import cycles:\n${cycles.map((c) => c.join(" -> ")).join("\n")}`,
+  );
+});
+
+test("protocol modules do not add export-star barrels", () => {
+  const program = analyzeProtocol(root);
+  const offenders = [];
+  for (const file of program.files) {
+    const source = readFileSync(join(root, file), "utf8");
+    if (/^\s*export\s+\*\s+from\s+/m.test(source)) offenders.push(file);
+  }
+  assert.deepEqual(
+    offenders,
+    [],
+    `use explicit named exports instead of export *:\n${offenders.join("\n")}`,
+  );
+});
+
+test("protocol relative imports name the emitted .js file", () => {
+  const program = analyzeProtocol(root);
+  const offenders = [];
+  for (const mod of program.modules.values()) {
+    for (const specifier of mod.specifiers) {
+      if (!specifier.startsWith("./") && !specifier.startsWith("../")) continue;
+      if (!/\.(?:js|mjs|cjs)$/.test(specifier)) offenders.push(`${mod.file}: ${specifier}`);
+    }
+  }
+  assert.deepEqual(
+    offenders,
+    [],
+    `relative protocol imports must use the emitted .js extension:\n${offenders.join("\n")}`,
+  );
+});
+
+test("every outbound .response schema carries requestId through schemaRef resolution", () => {
+  const program = analyzeProtocol(root);
+  const outbound = [...program.unionSchemaMap("SessionOutboundMessageSchema").values()];
+  const missing = outbound
+    .filter((schema) => schema.key?.endsWith(".response") && !schema.fields.includes("requestId"))
+    .map((schema) => schema.key)
+    .sort();
+  assert.deepEqual(
+    missing,
+    [],
+    `outbound .response schemas missing requestId: ${missing.join(", ")}`,
+  );
+});
+
+test("dotted requests without responses stay limited to the one-way control frames", () => {
+  const program = analyzeProtocol(root);
+  const inbound = [...program.unionSchemaMap("SessionInboundMessageSchema").values()];
+  const outboundKeys = new Set(
+    [...program.unionSchemaMap("SessionOutboundMessageSchema").values()].map(
+      (schema) => schema.key,
+    ),
+  );
+  const oneWay = inbound
+    .filter((schema) => schema.key?.endsWith(".request"))
+    .filter((schema) => !outboundKeys.has(`${schema.key.slice(0, -".request".length)}.response`))
+    .map((schema) => schema.key.slice(0, -".request".length))
+    .sort();
+  assert.deepEqual(oneWay, ["hosts.link.ack", "hosts.route.close", "hosts.route.frame"]);
 });
