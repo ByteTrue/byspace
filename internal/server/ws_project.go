@@ -1526,7 +1526,7 @@ func (s *Server) handleWorkspaceCreateFromWorktree(
 	projectRoot string,
 	projectID string,
 	intentInput workspace.WorktreeIntentInput,
-	firstAgentContext any,
+	firstAgentContext *workspaceFirstAgent,
 	title *string,
 	initialMetadata map[string]any,
 	background bool,
@@ -1614,7 +1614,7 @@ func (s *Server) createWorktreeWorkspace(
 	ctx context.Context,
 	projectRoot string,
 	intentInput workspace.WorktreeIntentInput,
-	firstAgentContext any,
+	firstAgentContext *workspaceFirstAgent,
 ) (store.WorkspaceRecord, store.ProjectRecord, error) {
 	return s.createWorktreeWorkspaceWithProject(ctx, projectRoot, "", intentInput, firstAgentContext, true)
 }
@@ -1623,7 +1623,7 @@ func (s *Server) createWorktreeWorkspaceWithSetup(
 	ctx context.Context,
 	projectRoot string,
 	intentInput workspace.WorktreeIntentInput,
-	firstAgentContext any,
+	firstAgentContext *workspaceFirstAgent,
 	startSetup bool,
 ) (store.WorkspaceRecord, store.ProjectRecord, error) {
 	return s.createWorktreeWorkspaceWithProject(ctx, projectRoot, "", intentInput, firstAgentContext, startSetup)
@@ -1634,7 +1634,7 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 	projectRoot string,
 	projectID string,
 	intentInput workspace.WorktreeIntentInput,
-	firstAgentContext any,
+	firstAgentContext *workspaceFirstAgent,
 	startSetup bool,
 ) (store.WorkspaceRecord, store.ProjectRecord, error) {
 	prj, err := s.ensureProjectForWorktreeSource(projectRoot, projectID)
@@ -1765,10 +1765,8 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 	s.writeCreatedWorktreeMetadata(wtPath, intent, branch)
 	s.broadcastCheckoutStatusUpdate(ctx, wsRec.Cwd)
 	s.broadcastWorkspaceUpsertStatus(wsRec, prj, statusOverride)
-	if wsRec.BranchAutoNameEligible {
-		if seed := firstAgentContextSeedAny(firstAgentContext); seed != "" {
-			s.scheduleWorktreeBranchAutoName(wsRec, seed)
-		}
+	if firstAgentContext != nil {
+		s.scheduleWorktreeBranchAutoName(wsRec, *firstAgentContext)
 	}
 
 	// Setup must not block the caller: a worktree whose setup is slow is still openable, and the

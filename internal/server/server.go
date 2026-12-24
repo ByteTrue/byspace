@@ -2666,8 +2666,8 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 		// Cwd is what the CLI sends; Source.Path is what the web client sends. Both name the directory to
 		// open, and reading only one of them silently opened the daemon's own working directory instead —
 		// the workspace appeared, just in the wrong place, with the requested path dropped.
-		Cwd               string `json:"cwd"`
-		FirstAgentContext any    `json:"firstAgentContext"`
+		Cwd               string          `json:"cwd"`
+		FirstAgentContext json.RawMessage `json:"firstAgentContext"`
 		Source            struct {
 			Kind string `json:"kind"`
 			Path string `json:"path"`
@@ -2694,7 +2694,21 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 		Metadata   map[string]any `json:"metadata"`
 		Background *bool          `json:"background"`
 	}
-	_ = json.Unmarshal(raw, &req)
+	if err := json.Unmarshal(raw, &req); err != nil {
+		_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
+			"requestId": req.RequestID, "workspace": nil, "setupTerminalId": nil,
+			"errorCode": "invalid_request", "error": "Invalid workspace create request",
+		})
+		return
+	}
+	firstAgent, parseErr := parseWorkspaceFirstAgent(req.FirstAgentContext)
+	if parseErr != nil {
+		_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
+			"requestId": req.RequestID, "workspace": nil, "setupTerminalId": nil,
+			"errorCode": "invalid_request", "error": parseErr.Error(),
+		})
+		return
+	}
 	var title *string
 	if req.Title != nil {
 		trimmed := strings.TrimSpace(*req.Title)
@@ -2740,7 +2754,7 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 		}
 		s.handleWorkspaceCreateFromWorktree(ctx, sink, req.RequestID, projectRoot, req.Source.ProjectID, worktreeSourceIntentInput(req.Source.Action, req.Source.RefName,
 			req.Source.BaseBranch, req.Source.BranchName, req.Source.WorktreeSlug,
-			req.Source.CheckoutSource), req.FirstAgentContext, title, initialMetadata, background)
+			req.Source.CheckoutSource), firstAgent, title, initialMetadata, background)
 		return
 	}
 
@@ -2800,7 +2814,7 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 		setupSkippedReason = "local directory: setup runs only for BySpace-created worktrees"
 	}
 
-	if req.FirstAgentContext != nil {
+	if firstAgent != nil {
 		s.markPendingInitialAgent(ws.WorkspaceID)
 	}
 	respPayload := map[string]any{
@@ -2816,11 +2830,8 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 	// The workspace row is only renderable once its project is known, and this request may have
 	// just created that project.
 	s.announceProject(prj)
-	s.broadcastWorkspaceUpsertStatus(ws, prj, createdWorkspaceStatusOverride(req.FirstAgentContext))
+	s.broadcastWorkspaceUpsertStatus(ws, prj, createdWorkspaceStatusOverride(firstAgent))
 	s.broadcastCheckoutStatusUpdate(ctx, ws.Cwd)
-	if req.FirstAgentContext != nil {
-		respPayload["firstAgentContext"] = req.FirstAgentContext
-	}
 	_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", respPayload)
 }
 
@@ -3353,7 +3364,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		if !createdSnapshot.ManualTitleSet {
 			s.scheduleAgentAutoName(createdSnapshot, *req.InitialPrompt)
 		} else if ws := s.findWorkspaceRecord(createdSnapshot.WorkspaceID); ws != nil && ws.BranchAutoNameEligible {
-			s.scheduleWorktreeBranchAutoName(*ws, *req.InitialPrompt)
+			s.scheduleWorktreeBranchAutoName(*ws, workspaceFirstAgent{Prompt: *req.InitialPrompt})
 		}
 	}
 }
@@ -6279,7 +6290,7 @@ func (s *Server) broadcastDirectoryUpdateContext(ctx context.Context, msgType st
 // only the workspace exists when the update goes out. Announcing `done` there is what made the
 // sidebar group a brand-new, still-initialising workspace under Done. Empty means "use the stored
 // status".
-func createdWorkspaceStatusOverride(firstAgentContext any) string {
+func createdWorkspaceStatusOverride(firstAgentContext *workspaceFirstAgent) string {
 	if firstAgentContext == nil {
 		return ""
 	}

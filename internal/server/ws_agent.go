@@ -750,13 +750,10 @@ func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink
 		// worktree from a project row, and without the id the new worktree was registered under
 		// whatever directory happened to be current.
 		ProjectID string `json:"projectId"`
-		// Attachments are composer files the user queued for the first agent. Dropping them
-		// silently loses the images the user dragged in before the worktree even existed.
-		Attachments []any `json:"attachments"`
 		// NameContext is an optional string on the wire. Decode it raw so a wrong type fails
 		// the request explicitly instead of being accepted as a map or silently dropped.
 		NameContext       json.RawMessage `json:"nameContext"`
-		FirstAgentContext map[string]any  `json:"firstAgentContext"`
+		FirstAgentContext json.RawMessage `json:"firstAgentContext"`
 	}
 	if err := json.Unmarshal(raw, &req); err != nil {
 		s.sendCreateBySpaceWorktreeFailure(ctx, sink, req.RequestID, "invalid_request", "Invalid worktree create request: "+err.Error())
@@ -766,6 +763,12 @@ func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink
 	// the explicit slug and branch still determine the worktree name.
 	if len(req.NameContext) != 0 && req.NameContext[0] != '"' {
 		s.sendCreateBySpaceWorktreeFailure(ctx, sink, req.RequestID, "invalid_request", "nameContext must be a string")
+		return
+	}
+
+	firstAgent, err := parseWorkspaceFirstAgent(req.FirstAgentContext)
+	if err != nil {
+		s.sendCreateBySpaceWorktreeFailure(ctx, sink, req.RequestID, "invalid_request", err.Error())
 		return
 	}
 
@@ -790,7 +793,7 @@ func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink
 		}
 	}
 
-	wsRec, prj, err := s.createWorktreeWorkspaceWithProject(ctx, req.Cwd, req.ProjectID, intentInput, req.FirstAgentContext, true)
+	wsRec, prj, err := s.createWorktreeWorkspaceWithProject(ctx, req.Cwd, req.ProjectID, intentInput, firstAgent, true)
 	if err != nil {
 		errMsg := err.Error()
 		errCode := "worktree_create_failed"
@@ -1808,19 +1811,6 @@ func (s *Server) broadcastTurnCanceled(rec store.AgentRecord, turnID, reason str
 			"reason":   reason,
 		},
 	})
-}
-
-// firstAgentContextSeed extracts the prompt text the naming model should read.
-func firstAgentContextSeed(ctx map[string]any) string {
-	if ctx == nil {
-		return ""
-	}
-	for _, key := range []string{"prompt", "text", "message", "initialPrompt"} {
-		if value, ok := ctx[key].(string); ok && strings.TrimSpace(value) != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 // namingModel returns the configured metadata-generation model, or "" for pi's default.

@@ -114,8 +114,8 @@ func TestCreateBySpaceWorktreeRejectsNonStringNameContext(t *testing.T) {
 			if payload["requestId"] != requestID {
 				t.Fatalf("requestId = %v, want %q", payload["requestId"], requestID)
 			}
-			if errText, _ := payload["error"].(string); errText == "" {
-				t.Fatalf("error = %v, want a request failure", payload["error"])
+			if payload["errorCode"] != "invalid_request" || payload["error"] != "nameContext must be a string" {
+				t.Fatalf("expected invalid_request naming the invalid field, got %+v", payload)
 			}
 			if payload["workspace"] != nil {
 				t.Fatalf("workspace = %+v, want nil on invalid nameContext", payload["workspace"])
