@@ -210,6 +210,9 @@ func (t *checkoutTracker) syncPRStatusTarget(ctx context.Context, cwd string) {
 		existing.release()
 	}
 	if t.isClosed() || ctx.Err() != nil {
+		// Cancellation after the swap must not leave an entry with no release behind: the
+		// same key would match it forever and never retain a poller listener.
+		t.dropPRStatusEntryIfCurrent(cwd, entry)
 		return
 	}
 
@@ -237,11 +240,18 @@ func prStatusTargetKey(target workspace.PRPollTarget) string {
 	return strings.Join([]string{target.Forge, target.Lookup.HeadRef, target.Lookup.HeadSha, target.Lookup.HeadRepositoryOwner}, "\x00")
 }
 
-func (t *checkoutTracker) dropPRStatusTarget(cwd string) {
-	if t == nil {
+// dropPRStatusEntryIfCurrent removes the checkout's entry only when it is still this exact
+// placeholder, so a canceled or superseded sync cannot delete a newer target's entry.
+func (t *checkoutTracker) dropPRStatusEntryIfCurrent(cwd string, entry *prStatusEntry) {
+	if t == nil || t.prStatus == nil {
 		return
 	}
-	t.dropPRStatusTargetContext(t.ctx, cwd)
+	s := t.srv
+	s.prStatus.mu.Lock()
+	if s.prStatus.entries[cwd] == entry {
+		delete(s.prStatus.entries, cwd)
+	}
+	s.prStatus.mu.Unlock()
 }
 
 func (t *checkoutTracker) dropPRStatusTargetContext(ctx context.Context, cwd string) {

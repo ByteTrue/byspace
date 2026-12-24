@@ -53,6 +53,13 @@ type PRStatusListener struct {
 	OnError  func(err error)
 }
 
+// listenerDelivery pairs a registered listener with its id so fanout can recheck membership after
+// a callback releases a sibling or Close stops admission.
+type listenerDelivery struct {
+	id       int
+	listener PRStatusListener
+}
+
 type prPollTarget struct {
 	PRPollTarget
 	retainCount int
@@ -465,6 +472,19 @@ func (p *PRStatusPoller) pollDirect(ctx context.Context, t *prPollTarget) {
 	p.afterSuccess(t, status)
 }
 
+// listenerActive reports whether fanout may still admit this listener's callback, without
+// holding the lock while the callback runs. Close marks closed before canceling p.ctx, so a
+// callback must respect closed even while cancellation is still pending.
+func (p *PRStatusPoller) listenerActive(t *prPollTarget, id int) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed || p.ctx.Err() != nil {
+		return false
+	}
+	_, retained := t.listeners[id]
+	return retained
+}
+
 func (p *PRStatusPoller) afterSuccess(t *prPollTarget, status map[string]any) {
 	p.mu.Lock()
 	if p.closed || t.retainCount <= 0 {
@@ -473,18 +493,18 @@ func (p *PRStatusPoller) afterSuccess(t *prPollTarget, status map[string]any) {
 	}
 	t.latestStatus = status
 	t.consecutiveErrors = 0
-	listeners := make([]PRStatusListener, 0, len(t.listeners))
-	for _, listener := range t.listeners {
-		listeners = append(listeners, listener)
+	listeners := make([]listenerDelivery, 0, len(t.listeners))
+	for id, listener := range t.listeners {
+		listeners = append(listeners, listenerDelivery{id: id, listener: listener})
 	}
 	p.scheduleAfterLocked(t, prPollInterval(t.latestStatus, t.consecutiveErrors))
 	p.mu.Unlock()
-	for _, listener := range listeners {
-		if p.ctx.Err() != nil {
-			return
+	for _, delivery := range listeners {
+		if !p.listenerActive(t, delivery.id) {
+			continue
 		}
-		if listener.OnStatus != nil {
-			listener.OnStatus(status)
+		if delivery.listener.OnStatus != nil {
+			delivery.listener.OnStatus(status)
 		}
 	}
 }
@@ -496,18 +516,18 @@ func (p *PRStatusPoller) afterError(t *prPollTarget, err error) {
 		return
 	}
 	t.consecutiveErrors++
-	listeners := make([]PRStatusListener, 0, len(t.listeners))
-	for _, listener := range t.listeners {
-		listeners = append(listeners, listener)
+	listeners := make([]listenerDelivery, 0, len(t.listeners))
+	for id, listener := range t.listeners {
+		listeners = append(listeners, listenerDelivery{id: id, listener: listener})
 	}
 	p.scheduleAfterLocked(t, prPollInterval(t.latestStatus, t.consecutiveErrors))
 	p.mu.Unlock()
-	for _, listener := range listeners {
-		if p.ctx.Err() != nil {
-			return
+	for _, delivery := range listeners {
+		if !p.listenerActive(t, delivery.id) {
+			continue
 		}
-		if listener.OnError != nil {
-			listener.OnError(err)
+		if delivery.listener.OnError != nil {
+			delivery.listener.OnError(err)
 		}
 	}
 }
