@@ -61,12 +61,34 @@ function requireTestHome(): string {
   return home;
 }
 
+type SeedConnection = Awaited<ReturnType<typeof seedMockAgentWorkspace>>["connection"];
+
 async function fetchArchivedAt(
-  connection: Awaited<ReturnType<typeof seedMockAgentWorkspace>>["connection"],
+  connection: SeedConnection,
   agentId: string,
 ): Promise<string | null> {
   const result = await connection.fetchAgent({ agentId });
   return result?.agent.archivedAt ?? null;
+}
+
+async function expectArchivedAtOrAfter(
+  connection: SeedConnection,
+  agentId: string,
+  earliest: number,
+): Promise<void> {
+  let archivedAtMs = Number.NaN;
+  await expect
+    .poll(
+      async () => {
+        const archivedAt = await fetchArchivedAt(connection, agentId);
+        archivedAtMs = archivedAt === null ? Number.NaN : Date.parse(archivedAt);
+        return archivedAtMs;
+      },
+      { timeout: 30_000 },
+    )
+    .toBeGreaterThanOrEqual(earliest);
+  expect(Number.isNaN(archivedAtMs)).toBe(false);
+  expect(archivedAtMs).toBeLessThanOrEqual(Date.now());
 }
 
 async function expectArchiveFailureToast(page: Page) {
@@ -129,11 +151,10 @@ test.describe("Single agent archive failure visibility", () => {
       await expect(toast).toBeVisible();
 
       await brokenWrite.repair();
+      const retryStartedAt = Date.now();
       await toast.getByRole("button", { name: "Retry" }).click();
       await expect(toast).toHaveCount(0, { timeout: 30_000 });
-      await expect
-        .poll(() => fetchArchivedAt(session.connection, session.agentId), { timeout: 30_000 })
-        .toEqual(expect.any(String));
+      await expectArchivedAtOrAfter(session.connection, session.agentId, retryStartedAt);
       await expectSessionRowArchived(page, "History archive failure");
     } finally {
       await brokenWrite?.repair();
@@ -176,11 +197,10 @@ test.describe("Single agent archive failure visibility", () => {
       await expect(toast).toBeVisible();
 
       await brokenWrite.repair();
+      const retryStartedAt = Date.now();
       await toast.getByRole("button", { name: "Retry" }).click();
       await expect(toast).toHaveCount(0, { timeout: 30_000 });
-      await expect
-        .poll(() => fetchArchivedAt(session.connection, session.agentId), { timeout: 30_000 })
-        .toEqual(expect.any(String));
+      await expectArchivedAtOrAfter(session.connection, session.agentId, retryStartedAt);
       await expectSessionRowArchived(page, "Slash archive failure");
     } finally {
       await brokenWrite?.repair();
@@ -220,11 +240,10 @@ test.describe("Single agent archive failure visibility", () => {
       await expect(toast).toBeVisible();
 
       await brokenWrite.repair();
+      const retryStartedAt = Date.now();
       await toast.getByRole("button", { name: "Retry" }).click();
       await expect(toast).toHaveCount(0, { timeout: 30_000 });
-      await expect
-        .poll(() => fetchArchivedAt(session.connection, session.agentId), { timeout: 30_000 })
-        .toEqual(expect.any(String));
+      await expectArchivedAtOrAfter(session.connection, session.agentId, retryStartedAt);
       await expectSessionRowArchived(page, "Tab archive failure");
     } finally {
       await brokenWrite?.repair();

@@ -10,8 +10,8 @@ import {
 import { useToast } from "@/contexts/toast-context";
 import { useSessionStore } from "@/stores/session-store";
 import { agentHistoryQueryKey, allAgentHistoryQueryRootKey } from "./agent-history-query-key";
+import { ArchiveAgentConnectionUnavailableError } from "@/agent-archive/failure";
 import {
-  ArchiveAgentConnectionUnavailableError,
   archiveAgentFailureToastId,
   showArchiveAgentFailureToast,
 } from "@/widgets/archive-agent-failure-toast";
