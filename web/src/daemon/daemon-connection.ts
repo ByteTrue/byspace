@@ -42,10 +42,10 @@ import type { TunnelExposure, TunnelProviderInfo } from "@/protocol/tunnels";
 import { validateWSOutboundMessage } from "@/protocol/validation/ws-outbound";
 import { signDeviceAuthChallenge, type DeviceKeypair, type DeviceKeyStore } from "./device-auth";
 import { detectBrowserClientInfo } from "./client-info";
+import type { ProjectPlacementPayload } from "@/protocol/project-placement";
 import type {
   AgentStreamEventPayload,
   AgentSnapshotPayload,
-  ProjectPlacementPayload,
   CreateAgentRequestMessage,
   CreateBySpaceWorktreeRequest,
   FileDownloadTokenResponse,

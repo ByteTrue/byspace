@@ -3001,13 +3001,9 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 		projKey := rec.Cwd
 		projName := filepath.Base(rec.Cwd)
 		wsName := projName
-		var branch any
 		ws, hasWorkspace := wsByID[rec.WorkspaceID]
+		prj, hasPrj := prjByID[ws.ProjectID]
 		if hasWorkspace {
-			if ws.Branch != nil {
-				branch = *ws.Branch
-			}
-			prj, hasPrj := prjByID[ws.ProjectID]
 			if hasPrj {
 				projKey = prj.RootPath
 				projName = prj.DisplayName
@@ -3026,7 +3022,7 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 		if reqType == "fetch_agent_history_request" && hasWorkspace {
 			// Node deletes the project record on removal, so a missing or archived project is what
 			// takes the row out of history.
-			if prj, ok := prjByID[ws.ProjectID]; !ok || prj.ArchivedAt != nil {
+			if !hasPrj || prj.ArchivedAt != nil {
 				continue
 			}
 		}
@@ -3036,14 +3032,7 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 				"projectKey":    projKey,
 				"projectName":   projName,
 				"workspaceName": wsName,
-				"checkout": map[string]any{
-					"cwd":                    rec.Cwd,
-					"isGit":                  true,
-					"currentBranch":          branch,
-					"remoteUrl":              nil,
-					"isBySpaceOwnedWorktree": false,
-					"mainRepoRoot":           nil,
-				},
+				"checkout":      agentCheckoutPayload(rec.Cwd, ws, prj.Kind),
 			},
 		}
 		// searchScore / searchMatches let the client highlight the matched span; syncSeq is the
@@ -5488,16 +5477,10 @@ func (s *Server) buildProjectPlacementForRecord(rec store.AgentRecord) map[strin
 	projKey := rec.Cwd
 	projName := filepath.Base(rec.Cwd)
 	wsName := projName
-	var branch any
-	if ws, ok := wsByID[rec.WorkspaceID]; ok {
-		if ws.Branch != nil {
-			branch = *ws.Branch
-		}
-		var matchedPrj store.ProjectRecord
-		hasPrj := false
-		if prj, ok := prjByID[ws.ProjectID]; ok {
-			matchedPrj = prj
-			hasPrj = true
+	ws, hasWorkspace := wsByID[rec.WorkspaceID]
+	prj, hasProject := prjByID[ws.ProjectID]
+	if hasWorkspace {
+		if hasProject {
 			// The agent placement carries the project id, not the cross-host grouping key. The two
 			// are different things under the same wire name: the sidebar joins on projectKey from
 			// the workspace descriptor, while the fork flow reads this field back as a project id
@@ -5507,28 +5490,18 @@ func (s *Server) buildProjectPlacementForRecord(rec store.AgentRecord) map[strin
 			if prj.CustomName != nil && strings.TrimSpace(*prj.CustomName) != "" {
 				projName = strings.TrimSpace(*prj.CustomName)
 			}
-		}
-		if hasPrj {
-			wsName = deriveWorkspaceDescriptorName(ws, projName, matchedPrj.Kind, ws.Kind)
-		} else if b, ok := branch.(string); ok && strings.TrimSpace(b) != "" && !strings.EqualFold(strings.TrimSpace(b), "HEAD") {
-			wsName = strings.TrimSpace(b)
+			wsName = deriveWorkspaceDescriptorName(ws, projName, prj.Kind, ws.Kind)
+		} else if branch := strings.TrimSpace(derefOr(ws.Branch, "")); branch != "" && !strings.EqualFold(branch, "HEAD") {
+			wsName = branch
 		} else {
 			wsName = ws.DisplayName
 		}
-	}
-	isGit := false
-	isBySpaceOwned := false
-	var mainRepoRoot *string
-	if ws, ok := wsByID[rec.WorkspaceID]; ok {
-		isGit = !isHomeWorkspaceRecord(ws)
-		isBySpaceOwned = ws.IsBySpaceOwnedWorktree
-		mainRepoRoot = ws.MainRepoRoot
 	}
 	return map[string]any{
 		"projectKey":    projKey,
 		"projectName":   projName,
 		"workspaceName": wsName,
-		"checkout":      buildProjectCheckoutPayload(rec.Cwd, isGit, branchPtr(branch), isBySpaceOwned, mainRepoRoot),
+		"checkout":      agentCheckoutPayload(rec.Cwd, ws, prj.Kind),
 	}
 }
 
@@ -5691,13 +5664,7 @@ func buildWorkspaceDescriptorWithMissing(ws store.WorkspaceRecord, prj store.Pro
 			"projectKey":    projectIdentityKey(prj),
 			"projectName":   projectDisplayName,
 			"workspaceName": name,
-			"checkout": buildProjectCheckoutPayload(
-				ws.Cwd,
-				projectKind == "git" && workspaceKind != "directory",
-				ws.Branch,
-				ws.IsBySpaceOwnedWorktree,
-				ws.MainRepoRoot,
-			),
+			"checkout":      buildProjectCheckoutPayload(ws.Cwd, ws, projectKind == "git" && workspaceKind != "directory"),
 		},
 	}
 	if len(labels) > 0 {
@@ -5861,14 +5828,6 @@ func sendJSON(ctx context.Context, sink frameSink, v any) error {
 	return sink.SendText(ctx, string(b))
 }
 
-// branchPtr narrows an `any` branch value back to a *string for the checkout payload builder.
-func branchPtr(v any) *string {
-	if str, ok := v.(string); ok {
-		return &str
-	}
-	return nil
-}
-
 // isHomeWorkspaceRecord reports whether the workspace carries the daemon-owned home label.
 func isHomeWorkspaceRecord(ws store.WorkspaceRecord) bool {
 	for _, lbl := range ws.Labels {
@@ -5879,42 +5838,42 @@ func isHomeWorkspaceRecord(ws store.WorkspaceRecord) bool {
 	return false
 }
 
-// buildProjectCheckoutPayload renders the `project.checkout` discriminated union exactly as
-// ProjectCheckoutLitePayloadSchema demands: the non-git variant forbids a branch name, and the
-// byspace-worktree variant requires mainRepoRoot as a string. Emitting one shape for all three
-// cases makes the whole fetch_workspaces_response fail validation client-side.
-func buildProjectCheckoutPayload(cwd string, isGit bool, branch *string, isBySpaceOwned bool, mainRepoRoot *string) map[string]any {
+func agentCheckoutPayload(cwd string, ws store.WorkspaceRecord, projectKind string) map[string]any {
+	isGit := ws.WorkspaceID != "" && ws.Kind != "directory" && !isHomeWorkspaceRecord(ws) &&
+		(projectKind == "git" || projectKind == "")
+	return buildProjectCheckoutPayload(cwd, ws, isGit)
+}
+
+// The agent's working directory can be a subdirectory of the workspace. Send
+// the checkout root explicitly instead of asking each client to infer it.
+func buildProjectCheckoutPayload(cwd string, ws store.WorkspaceRecord, isGit bool) map[string]any {
 	if !isGit {
 		return map[string]any{
 			"cwd":                    cwd,
 			"isGit":                  false,
 			"currentBranch":          nil,
 			"remoteUrl":              nil,
+			"worktreeRoot":           nil,
 			"isBySpaceOwnedWorktree": false,
 			"mainRepoRoot":           nil,
 		}
 	}
-	if isBySpaceOwned {
-		root := cwd
-		if mainRepoRoot != nil && strings.TrimSpace(*mainRepoRoot) != "" {
-			root = *mainRepoRoot
-		}
-		return map[string]any{
-			"cwd":                    cwd,
-			"isGit":                  true,
-			"currentBranch":          branch,
-			"remoteUrl":              nil,
-			"isBySpaceOwnedWorktree": true,
-			"mainRepoRoot":           root,
-		}
+	root := derefOr(ws.WorktreeRoot, "")
+	if strings.TrimSpace(root) == "" {
+		root = ws.Cwd
+	}
+	mainRoot := ws.MainRepoRoot
+	if ws.IsBySpaceOwnedWorktree && strings.TrimSpace(derefOr(mainRoot, "")) == "" {
+		mainRoot = &root
 	}
 	return map[string]any{
 		"cwd":                    cwd,
 		"isGit":                  true,
-		"currentBranch":          branch,
+		"currentBranch":          nullableStringValue(ws.Branch),
 		"remoteUrl":              nil,
-		"isBySpaceOwnedWorktree": false,
-		"mainRepoRoot":           mainRepoRoot,
+		"worktreeRoot":           root,
+		"isBySpaceOwnedWorktree": ws.IsBySpaceOwnedWorktree,
+		"mainRepoRoot":           nullableStringValue(mainRoot),
 	}
 }
 

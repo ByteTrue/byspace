@@ -35,8 +35,8 @@ import type {
   AgentHandoffRecovery,
 } from "@/protocol/agent-types";
 import type { ServerInfoStatusPayload } from "@/protocol/server-info";
+import type { ProjectPlacementPayload } from "@/protocol/project-placement";
 import type {
-  ProjectPlacementPayload,
   WorkspaceDescriptorPayload,
   WorkspaceProjectDescriptorPayload,
 } from "@/protocol/messages";

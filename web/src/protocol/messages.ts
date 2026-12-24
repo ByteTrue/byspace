@@ -55,6 +55,7 @@ import {
 } from "./tunnels.js";
 
 import { NotificationPreferencesSchema } from "./notification-preferences.js";
+import { ProjectPlacementPayloadSchema } from "./project-placement.js";
 import { TerminalActivitySchema } from "./terminal-activity.js";
 import { AGENT_LIFECYCLE_STATUSES } from "./agent-lifecycle.js";
 import { MAX_EXPLICIT_AGENT_TITLE_CHARS } from "./agent-title-limits.js";
@@ -4133,64 +4134,6 @@ export const KnownStatusPayloadSchema = z.discriminatedUnion("status", [
 
 export type KnownStatusPayload = z.infer<typeof KnownStatusPayloadSchema>;
 
-export const ProjectCheckoutLiteNotGitPayloadSchema = z
-  .object({
-    cwd: z.string(),
-    isGit: z.literal(false),
-    currentBranch: z.null(),
-    remoteUrl: z.null(),
-    worktreeRoot: z.null().optional(),
-    isBySpaceOwnedWorktree: z.literal(false),
-    mainRepoRoot: z.null(),
-  })
-  .transform((value) => ({
-    ...value,
-    worktreeRoot: null,
-  }));
-
-export const ProjectCheckoutLiteGitNonBySpacePayloadSchema = z
-  .object({
-    cwd: z.string(),
-    isGit: z.literal(true),
-    currentBranch: z.string().nullable(),
-    remoteUrl: z.string().nullable(),
-    worktreeRoot: z.string().optional(),
-    isBySpaceOwnedWorktree: z.literal(false),
-    mainRepoRoot: z.string().nullable().optional().default(null),
-  })
-  .transform((value) => ({
-    ...value,
-    worktreeRoot: value.worktreeRoot ?? value.cwd,
-  }));
-
-export const ProjectCheckoutLiteGitBySpacePayloadSchema = z
-  .object({
-    cwd: z.string(),
-    isGit: z.literal(true),
-    currentBranch: z.string().nullable(),
-    remoteUrl: z.string().nullable(),
-    worktreeRoot: z.string().optional(),
-    isBySpaceOwnedWorktree: z.literal(true),
-    mainRepoRoot: z.string(),
-  })
-  .transform((value) => ({
-    ...value,
-    worktreeRoot: value.worktreeRoot ?? value.cwd,
-  }));
-
-export const ProjectCheckoutLitePayloadSchema = z.union([
-  ProjectCheckoutLiteNotGitPayloadSchema,
-  ProjectCheckoutLiteGitNonBySpacePayloadSchema,
-  ProjectCheckoutLiteGitBySpacePayloadSchema,
-]);
-
-export const ProjectPlacementPayloadSchema = z.object({
-  projectKey: z.string(),
-  projectName: z.string(),
-  workspaceName: z.string().nullable().optional(),
-  checkout: ProjectCheckoutLitePayloadSchema,
-});
-
 export const WorkspaceScriptLifecycleSchema = z.enum(["running", "stopped"]);
 export const WorkspaceScriptHealthSchema = z.enum(["healthy", "unhealthy"]);
 
@@ -7023,8 +6966,6 @@ export type WorkspaceSetupRunResponseMessage = z.infer<
   typeof WorkspaceSetupRunResponseMessageSchema
 >;
 export type AgentStreamMessage = z.infer<typeof AgentStreamMessageSchema>;
-export type ProjectCheckoutLitePayload = z.infer<typeof ProjectCheckoutLitePayloadSchema>;
-export type ProjectPlacementPayload = z.infer<typeof ProjectPlacementPayloadSchema>;
 export type WorkspaceStateBucket = z.infer<typeof WorkspaceStateBucketSchema>;
 export type WorkspaceDescriptorPayload = z.infer<typeof WorkspaceDescriptorPayloadSchema>;
 export type WorkspaceProjectDescriptorPayload = z.infer<
