@@ -1564,8 +1564,12 @@ func (s *Server) handleBinaryFrame(ctx context.Context, sink frameSink, raw []by
 		if err != nil {
 			return
 		}
-		if response := s.receiveUploadFrame(sink, fileFrame); response != nil {
-			_ = s.sendSessionMsg(ctx, sink, "file.upload.response", response)
+		if reply := s.receiveUploadFrameReply(sink, fileFrame); reply != nil {
+			if err := s.sendSessionMsg(ctx, sink, "file.upload.response", reply.response); err != nil {
+				s.abandonUpload(reply.upload)
+			} else {
+				s.completeUpload(reply.upload)
+			}
 		}
 		return
 	}
