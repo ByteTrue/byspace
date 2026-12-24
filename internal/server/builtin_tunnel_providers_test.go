@@ -181,6 +181,28 @@ func runFakeTunnelCLI() int {
 		fmt.Println("INF starting tunnel")
 		fmt.Println("INF |  https://demo-test.trycloudflare.com  |")
 		time.Sleep(30 * time.Second)
+	case "cloudflared-gated-ready":
+		if len(args) > 0 && args[0] == "--version" {
+			fmt.Println("cloudflared version 2026.1.0")
+			return 0
+		}
+		gate := os.Getenv("BYSPACE_TUNNEL_GATE_FILE")
+		marker := os.Getenv("BYSPACE_TUNNEL_MARKER_FILE")
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			if _, err := os.Stat(gate); err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				return 2
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		fmt.Println("INF |  https://gated-test.trycloudflare.com  |")
+		if marker != "" {
+			_ = os.WriteFile(marker, []byte("printed\n"), 0o600)
+		}
+		return 1
 	case "cloudflared-ipv6":
 		if len(args) > 0 && args[0] == "--version" {
 			fmt.Println("cloudflared version 2026.1.0")
@@ -819,6 +841,306 @@ func startTunnelSentinel(t *testing.T) int {
 		t.Fatal("sentinel process did not start")
 	}
 	return cmd.Process.Pid
+}
+
+func TestTunnelCLIProcessNaturalExitCleanupFailureSurfacesAndRetriesClose(t *testing.T) {
+	binary := writeFakeCLI(t, "cloudflared-exit-tail")
+	shutdownErr := errors.New("process tree still alive after forced shutdown")
+	type shutdownAttempt struct {
+		pid        int
+		identity   string
+		doneClosed bool
+	}
+	var attemptsMu sync.Mutex
+	var attempts []shutdownAttempt
+	shutdown := func(pid int, done <-chan struct{}, identity string) error {
+		processWaited := false
+		select {
+		case <-done:
+			processWaited = true
+		default:
+		}
+		attemptsMu.Lock()
+		attempts = append(attempts, shutdownAttempt{pid: pid, identity: identity, doneClosed: processWaited})
+		attempt := len(attempts)
+		attemptsMu.Unlock()
+		if attempt == 1 {
+			return shutdownErr
+		}
+		return nil
+	}
+	ready := make(chan string, 1)
+	closed := make(chan string, 1)
+	closeFailed := make(chan string, 1)
+	handle, err := startTunnelCLIProcessWithShutdown(proc.Command(binary), context.Background(), tunnelExposureProviderEvents{
+		OnEvent: func(state, url, _, _, _ string) {
+			if state == "ready" {
+				ready <- url
+			}
+		},
+		OnClosed:      func(message string) { closed <- message },
+		OnCloseFailed: func(message string) { closeFailed <- message },
+	}, func(handle *tunnelCLIProcessHandle, line string) bool {
+		match := cloudflaredURLPattern.FindString(line)
+		if match == "" {
+			return false
+		}
+		handle.reportReady(match, "ephemeral", "")
+		return true
+	}, shutdown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case url := <-ready:
+		if url != "https://tail-test.trycloudflare.com" {
+			t.Fatalf("ready url = %q", url)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("tunnel CLI did not report ready")
+	}
+	select {
+	case message := <-closeFailed:
+		if !strings.Contains(message, shutdownErr.Error()) {
+			t.Fatalf("close-failed message = %q, want %q", message, shutdownErr.Error())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("natural exit cleanup failure did not surface visibly")
+	}
+	if err := handle.Close(); err != nil {
+		t.Fatalf("retry Close error = %v, want nil", err)
+	}
+	select {
+	case message := <-closed:
+		t.Fatalf("cleanup failure also reported ordinary OnClosed: %q", message)
+	default:
+	}
+	attemptsMu.Lock()
+	got := append([]shutdownAttempt(nil), attempts...)
+	attemptsMu.Unlock()
+	if len(got) != 2 {
+		t.Fatalf("shutdown attempts = %+v, want natural attempt and Close retry", got)
+	}
+	if got[0].pid <= 0 || got[0].identity == "" || !got[0].doneClosed {
+		t.Fatalf("natural shutdown attempt = %+v, want process wait complete with pid and tree identity", got[0])
+	}
+	if got[1].pid != got[0].pid || got[1].identity != got[0].identity || !got[1].doneClosed {
+		t.Fatalf("retry shutdown attempt = %+v, want same process tree ownership as %+v", got[1], got[0])
+	}
+}
+
+func waitForTunnelFile(t *testing.T, path string, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("file %s was not written before timeout", path)
+}
+
+func TestBuiltinTunnelCloseSuppressesCallbacksWhileShutdownInProgress(t *testing.T) {
+	gateFile := filepath.Join(t.TempDir(), "gate")
+	markerFile := filepath.Join(t.TempDir(), "printed")
+	t.Setenv("BYSPACE_TUNNEL_GATE_FILE", gateFile)
+	t.Setenv("BYSPACE_TUNNEL_MARKER_FILE", markerFile)
+	binary := writeFakeCLI(t, "cloudflared-gated-ready")
+	shutdownErr := errors.New("transient shutdown failure")
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var callsMu sync.Mutex
+	calls := 0
+	shutdown := func(_ int, _ <-chan struct{}, _ string) error {
+		callsMu.Lock()
+		calls++
+		call := calls
+		callsMu.Unlock()
+		if call == 1 {
+			close(entered)
+			<-release
+			return shutdownErr
+		}
+		return nil
+	}
+	ready := make(chan string, 1)
+	closed := make(chan string, 2)
+	closeFailed := make(chan string, 2)
+	handle, err := startTunnelCLIProcessWithShutdown(proc.Command(binary), context.Background(), tunnelExposureProviderEvents{
+		OnEvent: func(state, url, _, _, _ string) {
+			if state == "ready" {
+				ready <- url
+			}
+		},
+		OnClosed:      func(message string) { closed <- message },
+		OnCloseFailed: func(message string) { closeFailed <- message },
+	}, func(handle *tunnelCLIProcessHandle, line string) bool {
+		match := cloudflaredURLPattern.FindString(line)
+		if match == "" {
+			return false
+		}
+		handle.reportReady(match, "ephemeral", "")
+		return true
+	}, shutdown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- handle.Close() }()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close never entered process tree shutdown")
+	}
+	if err := os.WriteFile(gateFile, []byte("go\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitForTunnelFile(t, markerFile, 5*time.Second)
+	close(release)
+	select {
+	case err := <-closeDone:
+		if !errors.Is(err, shutdownErr) {
+			t.Fatalf("failed Close error = %v, want %v", err, shutdownErr)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not return its shutdown failure")
+	}
+	if err := handle.Close(); err != nil {
+		t.Fatalf("retry Close error = %v, want nil", err)
+	}
+	select {
+	case url := <-ready:
+		t.Fatalf("ready callback leaked while closing: %q", url)
+	default:
+	}
+	select {
+	case message := <-closeFailed:
+		t.Fatalf("cleanup failure callback leaked while closing: %q", message)
+	default:
+	}
+	for {
+		select {
+		case message := <-closed:
+			if message != "" {
+				t.Fatalf("natural exit callback leaked while closing: %q", message)
+			}
+		default:
+			return
+		}
+	}
+}
+
+func TestBuiltinTunnelContextWatcherAndReentrantCallbackCloseJoinWithoutDeadlock(t *testing.T) {
+	binary := writeFakeCLI(t, "cloudflared-ready")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ready := make(chan string, 1)
+	closeResult := make(chan error, 1)
+	var handle *tunnelCLIProcessHandle
+	handle, err := startTunnelCLIProcess(proc.Command(binary), ctx, tunnelExposureProviderEvents{
+		OnEvent: func(state, url, _, _, _ string) {
+			if state == "ready" {
+				ready <- url
+			}
+		},
+		OnClosed: func(string) { closeResult <- handle.Close() },
+	}, func(handle *tunnelCLIProcessHandle, line string) bool {
+		match := cloudflaredURLPattern.FindString(line)
+		if match == "" {
+			return false
+		}
+		handle.reportReady(match, "ephemeral", "")
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("tunnel CLI did not report ready")
+	}
+	cancel()
+	select {
+	case err := <-closeResult:
+		if err != nil {
+			t.Fatalf("reentrant callback Close error = %v, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("context watcher and reentrant callback Close deadlocked")
+	}
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- handle.Close() }()
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			t.Fatalf("joined Close error = %v, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not join the context watcher after cancellation")
+	}
+}
+
+func TestBuiltinTunnelNaturalExitCleanupFailureRetainsHandleThroughManager(t *testing.T) {
+	binary := writeFakeCLI(t, "cloudflared-exit-tail")
+	shutdownErr := errors.New("process tree still alive after forced shutdown")
+	var callsMu sync.Mutex
+	calls := 0
+	shutdown := func(_ int, _ <-chan struct{}, _ string) error {
+		callsMu.Lock()
+		calls++
+		call := calls
+		callsMu.Unlock()
+		if call == 1 {
+			return shutdownErr
+		}
+		return nil
+	}
+	manager := newTunnelExposureManager()
+	t.Cleanup(func() { _ = manager.close() })
+	provider := &orderedTestProvider{
+		id: "builtin-natural-failure",
+		open: func(ctx context.Context, _ string, _ map[string]any, events tunnelExposureProviderEvents) (tunnelExposureHandle, error) {
+			return startTunnelCLIProcessWithShutdown(proc.Command(binary), ctx, events, func(handle *tunnelCLIProcessHandle, line string) bool {
+				match := cloudflaredURLPattern.FindString(line)
+				if match == "" {
+					return false
+				}
+				handle.reportReady(match, "ephemeral", "")
+				return true
+			}, shutdown)
+		},
+	}
+	if err := manager.registerProvider(provider); err != nil {
+		t.Fatal(err)
+	}
+	events := make(chan tunnelManagerEvent, 16)
+	manager.subscribe(func(event tunnelManagerEvent) {
+		if event.Kind == "exposure.changed" && event.Exposure != nil {
+			events <- event
+		}
+	})
+	openTestTunnelExposure(t, manager, "builtin-natural-failure", "builtin-natural")
+	failed := waitForTunnelExposureState(t, events, "error")
+	if message, _ := failed.Exposure["error"].(string); !strings.Contains(message, shutdownErr.Error()) {
+		t.Fatalf("visible error = %q, want process tree failure %q", message, shutdownErr.Error())
+	}
+	if current := manager.getExposure("builtin-natural"); current == nil || current["state"] != "error" {
+		t.Fatalf("exposure after natural cleanup failure = %+v, want retained retryable record", current)
+	}
+	if _, err := manager.closeExposure(context.Background(), "builtin-natural"); err != nil {
+		t.Fatalf("retry close after natural failure = %v, want nil", err)
+	}
+	callsMu.Lock()
+	gotCalls := calls
+	callsMu.Unlock()
+	if gotCalls != 2 {
+		t.Fatalf("shutdown calls = %d, want natural attempt plus Close retry", gotCalls)
+	}
+	if manager.getExposure("builtin-natural") != nil {
+		t.Fatal("successful retry left the exposure listed")
+	}
 }
 
 func TestBuiltinCloudflaredCloseReapsTreeAfterRootNaturalExit(t *testing.T) {
