@@ -388,6 +388,11 @@ type Server struct {
 	// whichever goroutine reached the lock first decide which selection survives. Node chains every
 	// command onto one promise queue for the same reason.
 	skillsQueue *serialQueue
+	// embeddedSkills leases the extracted copy of the embedded skills bundle once a skills
+	// command needs it. Close releases it only after the skills queue has drained accepted commands.
+	embeddedSkillsMu     sync.Mutex
+	embeddedSkills       *bundledSkillsLease
+	embeddedSkillsClosed bool
 	// workspaceStatusBuckets caches each workspace's aggregated state bucket. The descriptor
 	// carries it, and a listing builds one descriptor per row, so aggregating every agent per
 	// row would turn one response into N record scans. Refreshed wherever an agent or a
@@ -1005,6 +1010,9 @@ func (s *Server) Close() error {
 	providers.ShutdownOpenCodePool()
 	for _, t := range terms {
 		_ = t.Close()
+	}
+	if err := s.closeEmbeddedSkills(); err != nil {
+		closeErrors = append(closeErrors, fmt.Errorf("release embedded skills: %w", err))
 	}
 	return errors.Join(closeErrors...)
 }

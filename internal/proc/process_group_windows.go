@@ -21,12 +21,16 @@ func OwnProcessGroup(attr *syscall.SysProcAttr) *syscall.SysProcAttr {
 }
 
 func processTreeAlivePlatform(pid int, rootComplete bool, identity string) bool {
+	return defaultWindowsProcOps().processTreeAlive(pid, rootComplete, identity)
+}
+
+func (ops windowsProcOps) processTreeAlive(pid int, rootComplete bool, identity string) bool {
 	rootStart, anchored := rootStartFromIdentity(identity)
 	if pid <= 0 || !anchored {
 		// Without an anchor nothing under this PID can be proven to be ours.
 		return false
 	}
-	current, exists, err := queryProcessIdentity(pid)
+	current, exists, err := ops.queryIdentity(pid)
 	if err != nil {
 		// An unreadable root is not evidence of exit; retain the bounded verification failure.
 		return true
@@ -37,7 +41,7 @@ func processTreeAlivePlatform(pid int, rootComplete bool, identity string) bool 
 	}
 	// The root may be gone, or its PID may already belong to somebody else. The tree is still
 	// anchored on the root's start time, so its descendants are found either way.
-	descendants, err := listDescendants(uint32(pid), rootStart)
+	descendants, err := ops.listTree(uint32(pid), rootStart)
 	if err != nil {
 		// A failed snapshot is not evidence that the tree exited; the force phase must still run.
 		return true
@@ -50,30 +54,11 @@ func processTreeAlivePlatform(pid int, rootComplete bool, identity string) bool 
 	return false
 }
 
-func forceKillDescendants(pid int, rootStart int64, timeout time.Duration) {
-	deadline := time.Now().Add(timeout)
-	for {
-		pids, err := listDescendants(uint32(pid), rootStart)
-		if err == nil {
-			live := make([]uint32, 0, len(pids))
-			for _, descendant := range pids {
-				if ProcessAlive(int(descendant)) {
-					live = append(live, descendant)
-				}
-			}
-			if len(live) == 0 {
-				return
-			}
-			terminateProcesses(live)
-		}
-		if time.Now().After(deadline) {
-			return
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
+func signalOwnedProcessTree(pid int, force bool, identity string) {
+	defaultWindowsProcOps().signalOwnedProcessTree(pid, force, identity)
 }
 
-func signalOwnedProcessTree(pid int, force bool, identity string) {
+func (ops windowsProcOps) signalOwnedProcessTree(pid int, force bool, identity string) {
 	rootStart, anchored := rootStartFromIdentity(identity)
 	if !anchored {
 		// Without an anchor nothing under this PID can be proven to be ours.
@@ -81,11 +66,19 @@ func signalOwnedProcessTree(pid int, force bool, identity string) {
 	}
 	// Only the process the caller spawned may be signalled. A recycled PID belongs to somebody
 	// else and is left alone, while the descendants of the original root are still cleaned up.
-	ours, err := rootStillOurs(pid, identity)
+	ours, err := ops.rootStillOurs(pid, identity)
 	if err != nil {
 		return
 	}
-	signalTree(pid, force, ours, rootStart)
+	ops.signalTree(pid, force, ours, rootStart)
+}
+
+func (ops windowsProcOps) shutdownOps() processTreeOps {
+	return processTreeOps{
+		phase:  ops.phaseDuration(),
+		alive:  ops.processTreeAlive,
+		signal: ops.signalOwnedProcessTree,
+	}
 }
 
 // rootStillOurs reports whether pid is still held by the process identity was captured from.
@@ -93,10 +86,18 @@ func signalOwnedProcessTree(pid int, force bool, identity string) {
 // descendants of a PID that no longer exists, and a PID that is free now may belong to somebody
 // else by the time the signal lands.
 func rootStillOurs(pid int, identity string) (bool, error) {
+	return rootStillOursWith(queryProcessIdentityPlatform, pid, identity)
+}
+
+func (ops windowsProcOps) rootStillOurs(pid int, identity string) (bool, error) {
+	return rootStillOursWith(ops.queryIdentity, pid, identity)
+}
+
+func rootStillOursWith(query processIdentityQuery, pid int, identity string) (bool, error) {
 	if identity == "" {
 		return false, nil
 	}
-	current, exists, err := queryProcessIdentity(pid)
+	current, exists, err := query(pid)
 	if err != nil {
 		return false, err
 	}
@@ -109,22 +110,22 @@ func SignalProcessTree(pid int, force bool) {
 	if pid <= 0 {
 		return
 	}
-	signalTree(pid, force, true, 0)
+	defaultWindowsProcOps().signalTree(pid, force, true, 0)
 }
 
 // signalTree signals the root when the caller still owns it, then force-kills the descendants
 // anchored on rootStart (0 when the caller has no anchor).
-func signalTree(pid int, force bool, signalTheRoot bool, rootStart int64) {
+func (ops windowsProcOps) signalTree(pid int, force bool, signalTheRoot bool, rootStart int64) {
 	if signalTheRoot {
 		if force && rootStart > 0 {
 			terminateOwnedRoot(uint32(pid), rootStart)
 		} else {
-			signalRoot(pid, force)
+			signalRoot(pid, force, ops.phaseDuration())
 		}
 	}
 	if force {
 		// An exited root cannot anchor taskkill /T. Keep retrying snapshots through the bounded force phase.
-		forceKillDescendants(pid, rootStart, processTreeShutdownPhase)
+		ops.forceKillDescendants(pid, rootStart, ops.phaseDuration())
 	}
 }
 
@@ -141,12 +142,12 @@ func terminateOwnedRoot(pid uint32, rootStart int64) {
 	}
 }
 
-func signalRoot(pid int, force bool) {
+func signalRoot(pid int, force bool, timeout time.Duration) {
 	args := []string{"/PID", strconv.Itoa(pid), "/T"}
 	if force {
 		args = append(args, "/F")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), processTreeShutdownPhase)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := CommandContext(ctx, "taskkill", args...)
 	cmd.SysProcAttr = OwnProcessGroup(cmd.SysProcAttr)

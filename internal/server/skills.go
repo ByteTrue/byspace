@@ -425,8 +425,8 @@ func applySkillOps(sourceDir, userHome string, ops []skillOp, report func(error)
 	return nil
 }
 
-// resolveSkillsSourceDir finds the bundled `skills/` directory shipped with this daemon.
-func resolveSkillsSourceDir() string {
+// localSkillsSourceDir finds an on-disk `skills/` directory that does not need extraction.
+func localSkillsSourceDir() string {
 	if env := strings.TrimSpace(os.Getenv("BYSPACE_SKILLS_DIR")); env != "" {
 		return env
 	}
@@ -442,7 +442,67 @@ func resolveSkillsSourceDir() string {
 			return candidate
 		}
 	}
-	return extractBundledSkills()
+	return ""
+}
+
+// resolveSkillsSourceDir finds the bundled `skills/` directory shipped with this daemon.
+func resolveSkillsSourceDir() string {
+	if dir := localSkillsSourceDir(); dir != "" {
+		return dir
+	}
+	dir, err := defaultBundledSkills.directory()
+	if err != nil {
+		return ""
+	}
+	return dir
+}
+
+// resolveSkillsSourceDir is the server-owned form: embedded skills stay leased until Close
+// releases them after accepted skills commands have drained.
+func (s *Server) resolveSkillsSourceDir() string {
+	if dir := localSkillsSourceDir(); dir != "" {
+		return dir
+	}
+	if s == nil {
+		return ""
+	}
+	lease := s.bundledSkillsLease()
+	if lease == nil {
+		return ""
+	}
+	dir, err := lease.dir()
+	if err != nil {
+		return ""
+	}
+	return dir
+}
+
+func (s *Server) bundledSkillsLease() *bundledSkillsLease {
+	s.embeddedSkillsMu.Lock()
+	defer s.embeddedSkillsMu.Unlock()
+	if s.embeddedSkillsClosed {
+		return nil
+	}
+	if s.embeddedSkills == nil {
+		s.embeddedSkills = defaultBundledSkills.acquire()
+	}
+	return s.embeddedSkills
+}
+
+func (s *Server) closeEmbeddedSkills() error {
+	s.embeddedSkillsMu.Lock()
+	if s.embeddedSkillsClosed {
+		s.embeddedSkillsMu.Unlock()
+		return nil
+	}
+	s.embeddedSkillsClosed = true
+	lease := s.embeddedSkills
+	s.embeddedSkills = nil
+	s.embeddedSkillsMu.Unlock()
+	if lease == nil {
+		return nil
+	}
+	return lease.close()
 }
 
 // Check from the skill root down, before inspecting a referenced file.
@@ -525,7 +585,7 @@ func repairSkillFiles(source, dir string, write skillWriter, targets map[string]
 // Removal is deliberately excluded: a managed directory can contain files the user put there,
 // so deleting is an interactive operation that requires them to confirm a plan. Repairing is not.
 func (s *Server) AutoUpdateInstalledSkills() {
-	sourceDir := resolveSkillsSourceDir()
+	sourceDir := s.resolveSkillsSourceDir()
 	if sourceDir == "" {
 		return
 	}

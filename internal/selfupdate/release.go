@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -868,7 +867,7 @@ func StageApp(ctx context.Context, rel *Release, bundle string) (string, error) 
 		return "", err
 	}
 	outDir := filepath.Join(dir, "app")
-	if b, err := exec.CommandContext(ctx, "ditto", "-x", "-k", zipPath, outDir).CombinedOutput(); err != nil {
+	if b, err := unpackAppArchive(ctx, zipPath, outDir); err != nil {
 		_ = os.RemoveAll(dir)
 		return "", fmt.Errorf("unzip %s: %v: %s", AppAsset(), err, strings.TrimSpace(string(b)))
 	}
