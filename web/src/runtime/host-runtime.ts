@@ -2248,7 +2248,10 @@ export class HostRuntimeStore {
   private deps: HostRuntimeControllerDeps;
   private lastConnectionStatusByServer = new Map<string, HostRuntimeConnectionStatus>();
   private connectionStatusStartedAtByServer = new Map<string, number>();
-  private queuedAgentDrainInFlight = new Set<string>();
+  private readonly queueHolds = new Map<
+    string,
+    { count: number; closedOn: DaemonConnection | null }
+  >();
   private directorySyncByServer = new Map<string, DirectorySync>();
   private nextCancellationRequestId = 0;
   private timelineReplicaByServer = new Map<string, TimelineReplica>();
@@ -3278,19 +3281,40 @@ export class HostRuntimeStore {
     }
   }
 
+  // A fast turn can close before its send is acknowledged, while the directory
+  // still says running. Preserve that edge only for the connection that saw it.
+  // Manual switches and automatic sends must share this barrier.
+  holdQueuedAgentMessages(serverId: string, agentId: string): (resume: boolean) => void {
+    const key = JSON.stringify([serverId, agentId]);
+    const hold = this.queueHolds.get(key) ?? { count: 0, closedOn: null };
+    hold.count++;
+    this.queueHolds.set(key, hold);
+    return (resume) => {
+      if (--hold.count > 0) return;
+      this.queueHolds.delete(key);
+      if (!resume) return;
+      const connection = useSessionStore.getState().sessions[serverId]?.connection;
+      const closed = hold.closedOn && hold.closedOn === connection;
+      this.drainQueuedAgentMessage(serverId, agentId, closed ? "turn-closed" : "snapshot");
+    };
+  }
+
   drainQueuedAgentMessage(
     serverId: string,
     agentId: string,
     source: "snapshot" | "turn-closed" = "snapshot",
   ): void {
-    const drainKey = `${serverId}:${agentId}`;
-    if (this.queuedAgentDrainInFlight.has(drainKey) || providerSwitchBlocksQueue(serverId, agentId))
-      return;
-    const store = useSessionStore.getState();
-    const session = store.sessions[serverId];
-    const queue = session?.queuedMessages.get(agentId);
+    const session = useSessionStore.getState().sessions[serverId];
     const connection = session?.connection;
-    if (!connection || !queue?.length || session.initializingAgents.get(agentId) === true) {
+    if (!connection) return;
+    const hold = this.queueHolds.get(JSON.stringify([serverId, agentId]));
+    if (hold) {
+      if (source === "turn-closed") hold.closedOn = connection;
+      return;
+    }
+    if (providerSwitchBlocksQueue(serverId, agentId)) return;
+    const queue = session.queuedMessages.get(agentId);
+    if (!queue?.length || session.initializingAgents.get(agentId) === true) {
       return;
     }
     // A timeline can finish loading before the directory publishes the live turn.
@@ -3303,12 +3327,9 @@ export class HostRuntimeStore {
         agent.pendingPermissions.length)
     )
       return;
-    this.queuedAgentDrainInFlight.add(drainKey);
     const next = queue[0];
-    if (next.held) {
-      this.queuedAgentDrainInFlight.delete(drainKey);
-      return;
-    }
+    if (next.held) return;
+    const release = this.holdQueuedAgentMessages(serverId, agentId);
     let submitted = false;
     void sendQueuedComposerMessageNow({
       agentId,
@@ -3351,10 +3372,7 @@ export class HostRuntimeStore {
         }
         return result;
       })
-      .finally(() => {
-        this.queuedAgentDrainInFlight.delete(drainKey);
-        if (submitted) this.drainQueuedAgentMessage(serverId, agentId);
-      });
+      .finally(() => release(submitted));
   }
 
   applyAgentTurnLiveness(

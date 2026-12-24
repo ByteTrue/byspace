@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { bindHostRuntimeAppState } from "@/navigation/host-runtime-bootstrap";
-import type {
+import {
   DaemonConnection,
-  ConnectionState,
-  FetchAgentsEntry,
-  FetchAgentsOptions,
+  type ConnectionState,
+  type FetchAgentsEntry,
+  type FetchAgentsOptions,
 } from "@/daemon/daemon-connection";
 import { DaemonConnectionTestError } from "@/utils/test-daemon-connection";
 import type { ConnectionOffer } from "@/protocol/connection-offer";
@@ -216,6 +216,16 @@ class FakeDaemonConnection {
     for (const listener of this.listeners) {
       listener(next);
     }
+  }
+}
+
+class QueueConnection extends DaemonConnection {
+  constructor(private readonly peer: FakeDaemonConnection) {
+    super({ url: "ws://127.0.0.1:1", connectionId: "queue-test" });
+  }
+
+  override sendAgentMessage(...args: Parameters<DaemonConnection["sendAgentMessage"]>) {
+    return this.peer.sendAgentMessage(...args);
   }
 }
 
@@ -3952,6 +3962,91 @@ describe("HostRuntimeStore", () => {
     });
 
     useSessionStore.getState().clearSession(host.serverId);
+  });
+
+  it("remembers a turn close that arrives before the queued send acknowledgement", async () => {
+    const serverId = "srv_fast_queued_turn";
+    const connection = new FakeDaemonConnection();
+    const send = new Deferred<void>();
+    connection.sendAgentMessageResponses.push(send.promise);
+    const runtime = new HostRuntimeStore();
+    const session = useSessionStore.getState();
+    session.initializeSession(serverId, new QueueConnection(connection), 1);
+    try {
+      session.setQueuedMessages(
+        serverId,
+        new Map([
+          [
+            "agent",
+            [
+              { id: "first", text: "switch target", attachments: [] },
+              { id: "second", text: "follow-up", attachments: [] },
+            ],
+          ],
+        ]),
+      );
+      runtime.drainQueuedAgentMessage(serverId, "agent");
+      await connection.waitForSentMessages(1);
+      // The stream has closed but the directory still reports running. The
+      // acknowledgement can arrive between these two notifications.
+      const { agent } = makeFetchAgentsEntry({
+        id: "agent",
+        cwd: "/repo",
+        updatedAt: "2026-07-12T10:00:00.000Z",
+      });
+      session.setAgents(
+        serverId,
+        new Map([
+          ["agent", replicaAgent({ ...agent, status: "running", activeTurn: null }, serverId)],
+        ]),
+      );
+      runtime.drainQueuedAgentMessage(serverId, "agent", "turn-closed");
+      runtime.drainQueuedAgentMessage(serverId, "agent");
+      expect(connection.sentAgentMessages).toHaveLength(1);
+      send.resolve();
+      await vi.waitFor(() => expect(connection.sentAgentMessages).toHaveLength(2));
+      expect(connection.sentAgentMessages.map(([, text]) => text)).toEqual([
+        "switch target",
+        "follow-up",
+      ]);
+    } finally {
+      session.clearSession(serverId);
+    }
+  });
+
+  it("does not carry an observed close into a replacement connection", () => {
+    const serverId = "srv_reconnected_queued_turn";
+    const session = useSessionStore.getState();
+    const oldPeer = new FakeDaemonConnection();
+    const newPeer = new FakeDaemonConnection();
+    const runtime = new HostRuntimeStore();
+    session.initializeSession(serverId, new QueueConnection(oldPeer), 1);
+    try {
+      const release = runtime.holdQueuedAgentMessages(serverId, "agent");
+      runtime.drainQueuedAgentMessage(serverId, "agent", "turn-closed");
+      session.clearSession(serverId);
+      session.initializeSession(serverId, new QueueConnection(newPeer), 2);
+      const { agent } = makeFetchAgentsEntry({
+        id: "agent",
+        cwd: "/repo",
+        updatedAt: "2026-07-12T10:00:00.000Z",
+      });
+      session.setAgents(
+        serverId,
+        new Map([
+          ["agent", replicaAgent({ ...agent, status: "running", activeTurn: null }, serverId)],
+        ]),
+      );
+      const next = { id: "next", text: "wait for this peer", attachments: [] };
+      session.setQueuedMessages(serverId, new Map([["agent", [next]]]));
+      release(true);
+      expect(useSessionStore.getState().sessions[serverId]?.queuedMessages.get("agent")).toEqual([
+        next,
+      ]);
+      expect(newPeer.sentAgentMessages).toHaveLength(0);
+    } finally {
+      session.clearSession(serverId);
+    }
   });
 
   it("serializes queued-message drains for the same agent", async () => {

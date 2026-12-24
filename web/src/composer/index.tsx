@@ -4,9 +4,7 @@
 // Converted from the Expo file by archive/expo-app:web/scripts/port/composer.py; edit it directly.
 import type { ProviderSwitch } from "@/protocol/messages";
 import {
-  beginProviderSwitch,
   failProviderSwitch,
-  endProviderSwitch,
   settleCommittedProviderSwitch,
   captureProviderSwitch,
   settleProviderSwitch,
@@ -1394,7 +1392,9 @@ function ComposerContentImpl({
       if (!connection) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
-      if (providerSwitch) beginProviderSwitch(serverId, targetAgentId);
+      const releaseQueue = providerSwitch
+        ? getHostRuntimeStore().holdQueuedAgentMessages(serverId, targetAgentId)
+        : undefined;
       try {
         await dispatchComposerAgentMessage({
           connection,
@@ -1427,10 +1427,7 @@ function ComposerContentImpl({
         if (providerSwitch) failProviderSwitch(serverId, targetAgentId, error);
         throw error;
       } finally {
-        if (providerSwitch) {
-          endProviderSwitch(serverId, targetAgentId);
-          getHostRuntimeStore().drainQueuedAgentMessage(serverId, targetAgentId);
-        }
+        releaseQueue?.(true);
       }
       onAttentionPromptSend?.();
     };
