@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -116,13 +117,7 @@ func runAgentArchive(args []string, stdout io.Writer) error {
 		_, _ = waitSessionResp(ctx, ws, "cancel_agent_response", "")
 	}
 
-	_ = sendSessionReq(ctx, ws, map[string]any{
-		"type":      "archive_agent_request",
-		"requestId": "cli_arch_1",
-		"agentId":   agentID,
-	})
-	_, err = waitSessionResp(ctx, ws, "agent_archived", "")
-	if err != nil {
+	if err := removeAgent(ctx, ws, agentID, "archive_agent_request", "agent_archived"); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "archived %s\n", agentID)
@@ -147,17 +142,31 @@ func runAgentDelete(args []string, stdout io.Writer) error {
 	}
 	defer ws.CloseNow()
 
-	_ = sendSessionReq(ctx, ws, map[string]any{
-		"type":      "delete_agent_request",
-		"requestId": "cli_del_1",
-		"agentId":   agentID,
-	})
-	_, err = waitSessionResp(ctx, ws, "status", "agent_deleted")
-	if err != nil {
+	if err := removeAgent(ctx, ws, agentID, "delete_agent_request", "agent_deleted"); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "deleted %s\n", agentID)
 	return nil
+}
+
+// agent_archived is broadcast to every client. Another socket's successful
+// archive must not acknowledge this request while its own result is pending.
+func removeAgent(ctx context.Context, ws cliWS, agentID, requestType, responseType string) error {
+	requestID := rand.Text()
+	if err := sendSessionReq(ctx, ws, map[string]any{
+		"type": requestType, "requestId": requestID, "agentId": agentID,
+	}); err != nil {
+		return err
+	}
+	for {
+		payload, err := waitSessionResp(ctx, ws, responseType, "")
+		if err != nil {
+			return err
+		}
+		if payload["requestId"] == requestID && payload["agentId"] == agentID {
+			return nil
+		}
+	}
 }
 
 func runAgentUpdate(args []string, stdout io.Writer) error {

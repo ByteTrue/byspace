@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/coder/websocket"
 	"golang.org/x/crypto/bcrypt"
 
+	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/server"
 	"github.com/ByteTrue/byspace/internal/store"
 )
@@ -77,6 +79,44 @@ func (c agentCLI) json(t *testing.T, want int, cmd string, args ...string) map[s
 		t.Fatalf("%s %v: %v, stdout %q", cmd, args, err, out)
 	}
 	return result
+}
+
+func TestAgentCLIRemovalReportsDaemonRejection(t *testing.T) {
+	c := agentCLIDaemon(t, nil)
+	rec := store.AgentRecord{ID: "cli-chief", Provider: "mock", Cwd: t.TempDir(), LastStatus: "idle",
+		Labels: map[string]string{agentlabels.ChiefMainSessionLabel: "true"}}
+	if err := store.New(os.Getenv("BYSPACE_HOME")).UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	for cmd, reason := range map[string]string{"archive": "cannot be archived", "rm": "cannot be deleted"} {
+		var stdout, stderr bytes.Buffer
+		code := Main("test", []string{cmd, "--addr", c.addr, rec.ID}, &stdout, &stderr)
+		if code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "Chief main session "+reason) {
+			t.Fatalf("%s: exit %d, stdout %q, stderr %q", cmd, code, &stdout, &stderr)
+		}
+	}
+}
+
+func TestAgentCLIDeleteAcknowledgesRemovedAgent(t *testing.T) {
+	c := agentCLIDaemon(t, nil)
+	c.id = "cli-remove"
+	db := store.New(os.Getenv("BYSPACE_HOME"))
+	if err := db.UpsertAgent(store.AgentRecord{ID: c.id, Provider: "mock", Cwd: t.TempDir(), LastStatus: "idle"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.run(t, 0, "archive", c.id); got != "archived "+c.id+"\n" {
+		t.Fatalf("archive acknowledgement: %q", got)
+	}
+	if saved, err := db.GetAgent(c.id); err != nil || saved == nil || saved.ArchivedAt == nil {
+		t.Fatalf("archive not persisted: %+v err=%v", saved, err)
+	}
+	if got := c.run(t, 0, "rm", c.id); got != "deleted "+c.id+"\n" {
+		t.Fatalf("delete acknowledgement: %q", got)
+	}
+	if saved, err := db.GetAgent(c.id); err != nil || saved != nil {
+		t.Fatalf("delete not persisted: %+v err=%v", saved, err)
+	}
+	c.run(t, 1, "inspect", c.id)
 }
 
 func TestAgentCLIRetry(t *testing.T) {

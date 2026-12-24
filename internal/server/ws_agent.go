@@ -440,7 +440,9 @@ func (s *Server) handleDeleteAgent(ctx context.Context, sink frameSink, raw json
 	}
 	_ = json.Unmarshal(raw, &req)
 	if rec, _ := s.store.GetAgent(req.AgentID); rec != nil && agentlabels.IsChiefMainSession(rec.Labels) {
-		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{"status": "agent_delete_failed", "requestId": req.RequestID, "agentId": req.AgentID, "error": "Chief main session cannot be deleted"})
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId": req.RequestID, "requestType": "delete_agent_request", "error": "Chief main session cannot be deleted",
+		})
 		return
 	}
 
@@ -448,11 +450,8 @@ func (s *Server) handleDeleteAgent(ctx context.Context, sink frameSink, raw json
 	// sweep that starts while this one is in flight.
 	defer s.beginLifecycleMutation(req.AgentID)()
 	if err := s.store.DeleteAgent(req.AgentID); err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
-			"status":    "agent_delete_failed",
-			"requestId": req.RequestID,
-			"agentId":   req.AgentID,
-			"error":     err.Error(),
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId": req.RequestID, "requestType": "delete_agent_request", "error": err.Error(),
 		})
 		return
 	}
@@ -489,11 +488,8 @@ func (s *Server) handleArchiveAgent(ctx context.Context, sink frameSink, raw jso
 	}
 	_ = json.Unmarshal(raw, &req)
 	if err := s.archiveAgentByID(ctx, req.AgentID, req.RequestID); err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
-			"status":    "agent_archive_failed",
-			"requestId": req.RequestID,
-			"agentId":   req.AgentID,
-			"error":     err.Error(),
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId": req.RequestID, "requestType": "archive_agent_request", "error": err.Error(),
 		})
 	}
 }
