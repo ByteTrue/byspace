@@ -1438,12 +1438,6 @@ type CheckDetailsOptions struct {
 	ChangeRequestNumber int
 }
 
-// CheckDetails fetches details for a check addressed by checkRunId alone. Kept as the narrow
-// entry point for callers that only have a check-run id; the RPC handler uses GetCheckDetails.
-func CheckDetails(ctx context.Context, forge, cwd string, checkRunID int) (map[string]any, error) {
-	return GetCheckDetails(ctx, forge, cwd, CheckDetailsOptions{CheckRunID: checkRunID})
-}
-
 // GetCheckDetails fetches a check's details, annotations, failed jobs, or pipeline breakdown.
 //
 // Ported from the forge services' getCheckDetails. The checkout panel shows it when the user
@@ -1489,7 +1483,7 @@ func gitHubCheckDetailsRepoPath(opts CheckDetailsOptions) (string, error) {
 	owner := strings.TrimSpace(opts.RepoOwner)
 	name := strings.TrimSpace(opts.RepoName)
 	if owner == "" && name == "" {
-		// Legacy callers relied on gh's own {owner}/{repo} resolution from cwd.
+		// Let gh resolve the repository from cwd when no explicit pair was supplied.
 		return "repos/{owner}/{repo}", nil
 	}
 	if owner == "" || name == "" || strings.ContainsAny(owner+name, "/\\") || owner == "." || owner == ".." || name == "." || name == ".." {
@@ -1573,7 +1567,7 @@ func gitHubCheckDetails(ctx context.Context, cwd string, opts CheckDetailsOption
 	}
 
 	// Annotations explain *why* the check failed; the check run alone only says that it did.
-	annotationsRaw, annotationsErr := runGH(ctx, cwd, "api",
+	annotationsRaw, annotationsErr := runGH(ctx, cwd, "api", "--method", "GET",
 		fmt.Sprintf("%s/check-runs/%d/annotations", repoPath, opts.CheckRunID),
 		"-f", fmt.Sprintf("per_page=%d", checkAnnotationPageMax))
 	if annotationsErr == nil {
@@ -1613,7 +1607,7 @@ const (
 // Returns the jobs (bounded by failedCheckJobLimit) and whether anything was left out, which the
 // panel shows as "truncated" — silently dropping the sixth failing job reads as "only five broke".
 func fetchFailedCheckJobs(ctx context.Context, cwd, repoPath string, workflowRunID int64) ([]map[string]any, bool) {
-	raw, err := runGH(ctx, cwd, "api",
+	raw, err := runGH(ctx, cwd, "api", "--method", "GET",
 		fmt.Sprintf("%s/actions/runs/%d/jobs", repoPath, workflowRunID),
 		"-f", fmt.Sprintf("per_page=%d", actionsJobPageMax))
 	if err != nil {

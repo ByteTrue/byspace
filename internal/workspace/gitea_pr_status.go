@@ -397,7 +397,7 @@ func withGiteaChecks(ctx context.Context, cwd string, item giteaPRListItem, stat
 		return status
 	}
 	repo := giteaRepo{cwd: cwd, owner: owner, name: name}
-	combined := repo.combinedStatus(ctx, view.HeadSha)
+	combined, _ := repo.combinedStatus(ctx, view.HeadSha)
 	tasks := repo.actionTasks(ctx, view.HeadSha)
 	actionRequired := repo.actionRequiredRunIDs(ctx, view.HeadSha, combined, tasks)
 	checks := giteaChecks(combined.Statuses, tasks, actionRequired)
@@ -438,13 +438,13 @@ func (r giteaRepo) apiPath(rest string) string {
 	return "repos/" + url.PathEscape(r.owner) + "/" + url.PathEscape(r.name) + "/" + rest
 }
 
-func (r giteaRepo) combinedStatus(ctx context.Context, sha string) giteaCombinedStatus {
+func (r giteaRepo) combinedStatus(ctx context.Context, sha string) (giteaCombinedStatus, error) {
 	var combined giteaCombinedStatus
 	out, err := runTea(ctx, r.cwd, "api", r.apiPath("commits/"+url.PathEscape(sha)+"/status"))
 	if err == nil {
-		_ = json.Unmarshal([]byte(out), &combined)
+		err = json.Unmarshal([]byte(out), &combined)
 	}
-	return combined
+	return combined, err
 }
 
 // actionPages pages an Actions list until it is exhausted: the tasks endpoint pages at a small
@@ -864,7 +864,8 @@ func giteaCheckDetails(ctx context.Context, cwd string, opts CheckDetailsOptions
 	if opts.CheckRunID <= 0 && opts.WorkflowRunID <= 0 {
 		return nil, fmt.Errorf("Gitea getCheckDetails requires a checkRunId or workflowRunId")
 	}
-	if opts.CheckRunID > 0 && opts.WorkflowRunID > 0 && opts.CheckRunID != opts.WorkflowRunID {
+	// A commit status and an Actions task use separate ID spaces.
+	if opts.CheckRunID > 0 && opts.WorkflowRunID > 0 {
 		return nil, fmt.Errorf("Gitea checkRunId %d does not match workflowRunId %d", opts.CheckRunID, opts.WorkflowRunID)
 	}
 	owner := strings.TrimSpace(opts.RepoOwner)
@@ -894,28 +895,28 @@ func giteaCheckDetails(ctx context.Context, cwd string, opts CheckDetailsOptions
 		return nil, err
 	}
 	repo := giteaRepo{cwd: cwd, owner: owner, name: name}
-	combined := repo.combinedStatus(ctx, sha)
 	if opts.CheckRunID > 0 {
+		combined, err := repo.combinedStatus(ctx, sha)
+		if err != nil {
+			return nil, fmt.Errorf("could not load Gitea commit status for head %s: %w", sha, err)
+		}
 		for _, status := range combined.Statuses {
 			if status.ID == int64(opts.CheckRunID) {
 				return giteaCommitStatusDetails(status), nil
 			}
 		}
+		return nil, fmt.Errorf("Gitea commit status %d was not found for head %s", opts.CheckRunID, sha)
 	}
 	tasks, err := repo.actionTasksForCommit(ctx, sha)
 	if err != nil {
 		return nil, fmt.Errorf("could not load Gitea Actions tasks for head %s: %s", sha, forgeCommandFailure("", err))
 	}
-	workflowRunID := opts.WorkflowRunID
-	if workflowRunID <= 0 {
-		workflowRunID = opts.CheckRunID
-	}
 	for _, task := range tasks {
-		if task.ID == int64(workflowRunID) {
+		if task.ID == int64(opts.WorkflowRunID) {
 			return giteaActionTaskDetails(task), nil
 		}
 	}
-	return nil, fmt.Errorf("Gitea check %d was not found for head %s", workflowRunID, sha)
+	return nil, fmt.Errorf("Gitea workflow %d was not found for head %s", opts.WorkflowRunID, sha)
 }
 
 func resolveGiteaCheckDetailsHeadSha(ctx context.Context, cwd string, changeRequestNumber int) (string, error) {

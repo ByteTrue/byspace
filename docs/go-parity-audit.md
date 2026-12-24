@@ -79,11 +79,7 @@ Go 的发送点有些 payload 是变量、循环合并或回调构造（例如 `
 曾经过期地留在 `DEFERRED_TYPES` 里，现在已删除，由发送点正常校验。测试和 `--json` 的 `staleExemptions`
 会拒绝指向不存在字段或 Go 已经开始发送的过期条目。
 
-入站对账里的 `DEFERRED_INBOUND_FIELDS` 同理，目前只有 `checkout.forge.get_check_details.request` 的
-`workflowRunId` / `changeRequestNumber`：Go daemon 的 check details 只实现 GitHub check-run 查询，尚未
-使用这两个为 GitLab/Gitea 保留的可选路由字段；测试要求条目仍然对应真实字段且 Go 确实还没解析，接住后必须删除条目。
-
-不要用 `_ = req.Field` 让审计变绿——它既掩盖漏解析，也会把解析后从未使用的字段伪装成已使用。修掉解析或真正把字段接到行为上。
+入站字段没有豁免。不要用 `_ = req.Field` 让审计变绿——它既掩盖漏解析，也会把解析后从未使用的字段伪装成已使用。修掉解析或真正把字段接到行为上。
 
 ## 操作序列检查
 

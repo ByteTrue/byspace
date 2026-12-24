@@ -1,31 +1,22 @@
 package workspace
 
 import (
-	"os"
-	"path/filepath"
-	"runtime"
 	"testing"
+
+	"github.com/ByteTrue/byspace/internal/testutil/forgefixture"
 )
 
 // The check run alone says "this failed"; the annotations say what broke, which is the only
 // thing the user can act on.
 func TestCheckDetailsIncludesAnnotations(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("stub uses a shell script")
-	}
 	dir := t.TempDir()
-	script := `#!/bin/sh
-case "$*" in
-  *annotations*) echo '[{"path":"src/a.ts","start_line":3,"end_line":3,"annotation_level":"failure","message":"expected 2 got 3","title":"assert"}]' ;;
-  *) echo '{"id":42,"name":"build","status":"completed","conclusion":"failure","html_url":"https://gh/1","details_url":"https://gh/2","output":{"title":"Build failed","summary":"see annotation"},"check_suite":{"workflow_run_id":77}}' ;;
-esac
-`
-	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	forgefixture.Install(t, "gh", []forgefixture.Rule{
+		{Args: "api repos/{owner}/{repo}/check-runs/42", Stdout: `{"id":42,"name":"build","status":"completed","conclusion":"failure","html_url":"https://gh/1","details_url":"https://gh/2","output":{"title":"Build failed","summary":"see annotation"},"check_suite":{"workflow_run_id":77}}`},
+		{Args: "api --method GET repos/{owner}/{repo}/check-runs/42/annotations -f per_page=20", Stdout: `[{"path":"src/a.ts","start_line":3,"end_line":3,"annotation_level":"failure","message":"expected 2 got 3","title":"assert"}]`},
+		{Args: "api --method GET repos/{owner}/{repo}/actions/runs/77/jobs -f per_page=100", Stdout: `{"jobs":[]}`},
+	})
 
-	details, err := CheckDetails(t.Context(), "github", dir, 42)
+	details, err := GetCheckDetails(t.Context(), "github", dir, CheckDetailsOptions{CheckRunID: 42})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,10 +45,10 @@ esac
 // An unknown forge has no check adapter; saying so beats returning an empty object the UI shows
 // as "no details".
 func TestCheckDetailsRejectsUnknownForgeAndMissingID(t *testing.T) {
-	if _, err := CheckDetails(t.Context(), "bitbucket", "/tmp", 1); err == nil {
+	if _, err := GetCheckDetails(t.Context(), "bitbucket", t.TempDir(), CheckDetailsOptions{CheckRunID: 1}); err == nil {
 		t.Fatal("expected an error for an unsupported forge")
 	}
-	if _, err := CheckDetails(t.Context(), "github", "/tmp", 0); err == nil {
+	if _, err := GetCheckDetails(t.Context(), "github", t.TempDir(), CheckDetailsOptions{}); err == nil {
 		t.Fatal("expected an error for a missing check run id")
 	}
 }

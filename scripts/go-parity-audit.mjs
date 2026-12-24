@@ -130,14 +130,6 @@ function structTagsForScope(scope, typeTags) {
 const IGNORED_FIELDS = new Set(["type", "requestId", "status"]);
 
 /**
- * 协议里有、Go 还没用到的已知入站字段。每条都要写清楚为什么存在；测试要求条目仍然
- * 对应真实的 schema 字段且 Go 确实没解析，Go 接住后条目必须删掉（否则测试会报陈旧）。
- */
-export const DEFERRED_INBOUND_FIELDS = new Map([
-  ["checkout.forge.get_check_details.request", new Set(["workflowRunId", "changeRequestNumber"])],
-]);
-
-/**
  * 找出 `case "<msg>":` 到下一个 `case ` 之间的源码切片。
  *
  * 这一步是必需的：早先的实现只检查「字段名在整份 Go 源码里出现过」。`parentPath` 恰好
@@ -223,12 +215,7 @@ export function auditInbound(schemas, goSource, inboundMembers, options = {}) {
     const scope = handlerScopeFor(goSource, s.key);
     const scopeKeys = goKnownKeys(scope);
     for (const key of structTagsForScope(scope, typeTags)) scopeKeys.add(key);
-    const deferred = options.ignoreDeferred
-      ? new Set()
-      : (DEFERRED_INBOUND_FIELDS.get(s.key) ?? new Set());
-    const missing = s.fields.filter(
-      (f) => !IGNORED_FIELDS.has(f) && !deferred.has(f) && !scopeKeys.has(f),
-    );
+    const missing = s.fields.filter((f) => !IGNORED_FIELDS.has(f) && !scopeKeys.has(f));
     for (const enumField of s.enumFields ?? []) {
       const structMatch = scope.match(
         new RegExp(`(\\w+)\\s+string\\s+\`json:"${enumField.field}(?:,[^"]*)?"\``),
@@ -284,13 +271,18 @@ export function auditParsedButIgnored(goSource, fieldUniverse) {
     byTag.get(tag).add(ident);
   }
   const rows = [];
+  // A selector in a comment, quoted string or direct blank assignment is not a read.
+  // This is a lexical lower bound, not a claim about downstream business behavior.
+  const code = goSource
+    .replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|`[^`]*`|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, " ")
+    .replace(/^[ \t]*_[ \t]*=[ \t]*\w+(?:\.\w+)+[ \t]*;?[ \t]*$/gm, "");
+  const reads = new Set(Array.from(code.matchAll(/\.(\w+)\b/g), (match) => match[1]));
   for (const [tag, idents] of byTag) {
     // 只查入站请求字段；pi.Model / CatalogModel 这类纯数据载体是直接序列化回去的，
     // 永远不会有 `.Field` 取值，查了也是噪音。
     if (fieldUniverse && !fieldUniverse.has(tag)) continue;
     for (const ident of idents) {
-      const uses = (goSource.match(new RegExp(`\\.${ident}\\b`, "g")) ?? []).length;
-      if (uses === 0) {
+      if (!reads.has(ident)) {
         rows.push({ field: tag, ident });
         break;
       }
@@ -313,7 +305,7 @@ export function auditOutbound(schemas, goSource) {
   return rows.sort((a, b) => b.missing.length - a.missing.length);
 }
 
-export function runAudit(root = ROOT, options = {}) {
+export function runAudit(root = ROOT) {
   const program = analyzeProtocol(root);
   const schemas = program.schemaListRaw();
   const byName = new Map(schemas.map((schema) => [schema.schemaName, schema]));
@@ -355,7 +347,7 @@ export function runAudit(root = ROOT, options = {}) {
     schemas: schemas.length,
     inboundSchemas: inboundMembers.size,
     unparsedInbound,
-    inbound: auditInbound(schemas, goSource, inboundMembers, { ...options, typeTags }),
+    inbound: auditInbound(schemas, goSource, inboundMembers, { typeTags }),
     outbound: auditOutbound(outboundSchemas, goSource),
     unrouted: auditRouting(schemas, goSource, inboundMembers),
     ignored: auditParsedButIgnored(goSource, inboundFieldUniverse(inboundMembers, schemas)),

@@ -747,6 +747,26 @@ test("a zero inbound count cannot pardon routing failures or an incomplete audit
   }
 });
 
+test("an inbound baseline never pardons ignored or unresolved fields", async () => {
+  for (const reason of ["解析了但从未使用 (1)", "未解析入站 schema (1)\n解析了但从未使用 (0)"]) {
+    const output = `入站字段缺口 (1 条消息)\n出站字段缺口 (0 条消息)\n未路由入站消息 (0)\n${reason}`;
+    const step = {
+      name: "入站字段对账",
+      baseline: "inboundGaps",
+      run: [
+        process.execPath,
+        ["-e", `console.log(${JSON.stringify(output)}); process.exitCode = 1`],
+      ],
+    };
+    const results = await executeSteps([step], {
+      baseline: { inboundGaps: 1 },
+      signal: new AbortController().signal,
+    });
+    assert.equal(evaluateAuditResults(results).exitCode, 1, reason);
+    assert.match(results[0].summary, /未使用 1|未解析 1/);
+  }
+});
+
 test("audit summaries and exit codes distinguish failures, timeouts and advisory baselines", () => {
   assert.match(
     summarizeGoTest(

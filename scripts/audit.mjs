@@ -544,14 +544,17 @@ function summarize(step, out, ok, verbose) {
   if (step.name === "入站字段对账") {
     const m = out.match(/入站字段缺口 \((\d+) 条消息\)/);
     const u = out.match(/未路由入站消息 \((\d+)\)/);
-    if (m || u) return `字段缺口 ${m?.[1] ?? "?"} 条 · 未路由 ${u?.[1] ?? "?"} 条`;
+    const ignored = out.match(/解析了但从未使用 \((\d+)\)/);
+    const unresolved = out.match(/未解析入站 schema \((\d+)\)/);
+    if (m || u) {
+      return `字段缺口 ${m?.[1] ?? "?"} 条 · 未路由 ${u?.[1] ?? "?"} · 未使用 ${ignored?.[1] ?? "?"} · 未解析 ${unresolved?.[1] ?? "0"}`;
+    }
   }
   if (step.name === "出站字段对账") {
-    const miss = out.match(/MISSING（[^）]*）(\d+)/);
-    const opt = out.match(/OPTIONAL_GAP（[^）]*）(\d+)/);
-    const never = out.match(/NEVER_SENT（[^）]*）(\d+)/);
-    if (miss)
-      return `MISSING ${miss[1]} · OPTIONAL ${opt?.[1] ?? "?"} · NEVER_SENT ${never?.[1] ?? "?"}`;
+    const summary = out.match(/^出站字段对账: (.+)$/m);
+    if (summary) return summary[1];
+    const counts = [...out.matchAll(/^== ([A-Z_]+)（[^）]*）(\d+) ==/gm)];
+    return counts.map(([, name, count]) => `${name} ${count}`).join(" · ");
   }
   if (step.name === "浏览器验证") {
     const m = out.match(/(\d+)\/(\d+) checks passed/);
@@ -597,7 +600,9 @@ function checkBaseline(step, result, baseline) {
   if (
     current === 0 ||
     !out.includes("出站字段缺口 (0 条消息)") ||
-    !out.includes("未路由入站消息 (0)")
+    !out.includes("未路由入站消息 (0)") ||
+    !out.includes("解析了但从未使用 (0)") ||
+    out.includes("未解析入站 schema (")
   ) {
     return { ok: false };
   }

@@ -7,7 +7,6 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import {
-  DEFERRED_INBOUND_FIELDS,
   auditExitCode,
   auditInbound,
   handlerScopeFor,
@@ -106,7 +105,9 @@ export const DemoRequestSchema = z.object({
 export const SessionInboundMessageSchema = z.discriminatedUnion("type", [DemoRequestSchema]);
 `,
   );
-  const parsedOnlyUse = useParsedOnly ? "\n\tmessage := req.ParsedOnly\n\t_ = message" : "";
+  const parsedOnlyUse = useParsedOnly
+    ? "\n\trespond(req.ParsedOnly)"
+    : "\n\t_ = req.ParsedOnly // discarded, not consumed";
   writeFileSync(
     join(root, "internal/server/demo.go"),
     `package server
@@ -125,25 +126,36 @@ func (s *Server) handleDemo(ctx context.Context, sink frameSink, raw json.RawMes
 		Used       string \`json:"used"\`
 	}
 	_ = json.Unmarshal(raw, &req)
-	_ = req.RequestID
-	_ = req.Used${parsedOnlyUse}
+	respond(req.RequestID, req.Used)${parsedOnlyUse}
 }
 `,
   );
 }
 
-test("inbound field exemptions are live and never hide a field Go has since parsed", () => {
-  const raw = runAudit(undefined, { ignoreDeferred: true });
-  const rows = new Map(raw.inbound.map((row) => [row.key, new Set(row.missing)]));
-  for (const [key, fields] of DEFERRED_INBOUND_FIELDS) {
-    const missing = rows.get(key);
-    assert.ok(missing, `deferred fields for ${key} are stale: nothing is missing anymore`);
-    assert.deepEqual(
-      [...missing].sort(),
-      [...fields].sort(),
-      `deferred fields for ${key} no longer match the schema/Go gap`,
-    );
+test("a check-run-only handler cannot satisfy the forge routing contract", () => {
+  const program = analyzeProtocol(repoRoot);
+  const schema = program
+    .schemaListRaw()
+    .find((s) => s.key === "checkout.forge.get_check_details.request");
+  assert.ok(schema);
+  const source = `
+func (s *Server) dispatch(kind string) {
+  switch kind {
+  case "checkout.forge.get_check_details.request":
+    var req struct {
+      Cwd string \`json:"cwd"\`
+      RepoOwner string \`json:"repoOwner"\`
+      RepoName string \`json:"repoName"\`
+      CheckRunID int \`json:"checkRunId"\`
+    }
+    consume(req.CheckRunID)
   }
+}`;
+  const rows = auditInbound([schema], source, new Set([schema.schemaName]));
+  assert.deepEqual(
+    rows.map((row) => row.missing.sort()),
+    [["changeRequestNumber", "workflowRunId"]],
+  );
 });
 
 // 一个消息可能出现在多行 case 列表的**续行**上（`"a",\n"b":`）。早先只认 `case "..."` 开头行，

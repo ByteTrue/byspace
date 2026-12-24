@@ -3,6 +3,8 @@ package workspace
 import (
 	"strings"
 	"testing"
+
+	"github.com/ByteTrue/byspace/internal/testutil/forgefixture"
 )
 
 const gitLabPipelineFixture = `{
@@ -23,8 +25,8 @@ const gitLabPipelineFixture = `{
 // carries the pipeline id it knew; a job-addressed check through the same MR routes to that MR's
 // pipeline; without an MR number the pipeline id addresses it directly.
 func TestGitLabCheckDetailsRoutesByMergeRequestAndPipelineID(t *testing.T) {
-	repo := checkDetailsGitRepo(t, "https://gitlab.com/example-group/example-project.git", "feature")
-	stubForgeCLI(t, "glab", []forgeStubRule{
+	repo := forgefixture.Repo(t, "https://gitlab.com/example-group/example-project.git", "feature")
+	forgefixture.Install(t, "glab", []forgefixture.Rule{
 		{Args: "ci get --merge-request 14 --with-job-details -F json", Stdout: gitLabPipelineFixture},
 		{Args: "ci get --pipeline-id 306 --with-job-details -F json", Stdout: gitLabPipelineFixture},
 	})
@@ -104,7 +106,7 @@ func TestGitLabCheckDetailsRoutesByMergeRequestAndPipelineID(t *testing.T) {
 }
 
 func TestGitLabCheckDetailsRejectsInvalidReferences(t *testing.T) {
-	repo := checkDetailsGitRepo(t, "https://gitlab.com/example-group/example-project.git", "feature")
+	repo := forgefixture.Repo(t, "https://gitlab.com/example-group/example-project.git", "feature")
 
 	t.Run("missing address", func(t *testing.T) {
 		_, err := GetCheckDetails(t.Context(), "gitlab", repo, CheckDetailsOptions{})
@@ -118,7 +120,7 @@ func TestGitLabCheckDetailsRejectsInvalidReferences(t *testing.T) {
 	})
 
 	t.Run("contradictory pipeline", func(t *testing.T) {
-		stubForgeCLI(t, "glab", []forgeStubRule{
+		forgefixture.Install(t, "glab", []forgefixture.Rule{
 			{Args: "ci get --merge-request 14 --with-job-details -F json", Stdout: `{"id":307,"status":"failed","jobs":[]}`},
 			{Args: "ci get --pipeline-id 306 --with-job-details -F json", Stdout: `{"id":307,"status":"failed","jobs":[]}`},
 		})
@@ -133,7 +135,7 @@ func TestGitLabCheckDetailsRejectsInvalidReferences(t *testing.T) {
 	})
 
 	t.Run("merge request command failure keeps the reason", func(t *testing.T) {
-		stubForgeCLI(t, "glab", []forgeStubRule{
+		forgefixture.Install(t, "glab", []forgefixture.Rule{
 			{Args: "ci get --merge-request 999 --with-job-details -F json", Stderr: "404 Merge Request Not Found", Exit: 1},
 		})
 		_, err := GetCheckDetails(t.Context(), "gitlab", repo, CheckDetailsOptions{CheckRunID: 306, ChangeRequestNumber: 999})
@@ -143,7 +145,7 @@ func TestGitLabCheckDetailsRejectsInvalidReferences(t *testing.T) {
 	})
 
 	t.Run("pipeline without status", func(t *testing.T) {
-		stubForgeCLI(t, "glab", []forgeStubRule{
+		forgefixture.Install(t, "glab", []forgefixture.Rule{
 			{Args: "ci get --merge-request 77 --with-job-details -F json", Stdout: `{"id":306,"jobs":[]}`},
 		})
 		_, err := GetCheckDetails(t.Context(), "gitlab", repo, CheckDetailsOptions{CheckRunID: 306, ChangeRequestNumber: 77})
