@@ -742,23 +742,14 @@ func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink
 		FirstAgentContext map[string]any  `json:"firstAgentContext"`
 	}
 	if err := json.Unmarshal(raw, &req); err != nil {
-		var base struct {
-			RequestID string `json:"requestId"`
-		}
-		_ = json.Unmarshal(raw, &base)
-		s.sendCreateBySpaceWorktreeFailure(ctx, sink, base.RequestID, "invalid_request", "Invalid worktree create request: "+err.Error())
+		s.sendCreateBySpaceWorktreeFailure(ctx, sink, req.RequestID, "invalid_request", "Invalid worktree create request: "+err.Error())
 		return
 	}
-	if len(req.NameContext) > 0 {
-		if rawJSONIsNull(req.NameContext) {
-			s.sendCreateBySpaceWorktreeFailure(ctx, sink, req.RequestID, "invalid_request", "nameContext must be a string")
-			return
-		}
-		var nameContext string
-		if err := json.Unmarshal(req.NameContext, &nameContext); err != nil {
-			s.sendCreateBySpaceWorktreeFailure(ctx, sink, req.RequestID, "invalid_request", "nameContext must be a string")
-			return
-		}
+	// Unmarshal already validated the JSON. The field is optional, not nullable;
+	// the explicit slug and branch still determine the worktree name.
+	if len(req.NameContext) != 0 && req.NameContext[0] != '"' {
+		s.sendCreateBySpaceWorktreeFailure(ctx, sink, req.RequestID, "invalid_request", "nameContext must be a string")
+		return
 	}
 
 	// Normalize a supplied slug with the same rules the client uses, so a name that passed in

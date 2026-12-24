@@ -142,6 +142,7 @@ func List(homeDir string) []string {
 
 // Restore unpacks archivePath back into homeDir, writing only the allowed core
 // data paths at their real relative locations. Other archive entries are ignored.
+// Each replacement is atomic; a later error does not undo earlier replacements.
 func Restore(homeDir, archivePath string) error {
 	if homeDir == "" {
 		return fmt.Errorf("restore: empty home directory")
