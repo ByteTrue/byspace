@@ -629,8 +629,6 @@ func (b *chiefBridge) activeAgentForSessionKey(sessionKey string) (*store.AgentR
 // A late provider event persists the loaded record again. Move the binding there too,
 // otherwise the old parent can reclaim the next Telegram prompt after /new or /switch.
 func (b *chiefBridge) assignChiefSessionKey(rec *store.AgentRecord, key string) error {
-	b.srv.mu.Lock()
-	defer b.srv.mu.Unlock()
 	if key == "" && agentlabels.IsChiefMainSession(rec.Labels) {
 		key = chief.MainSessionKey
 	}
@@ -644,11 +642,13 @@ func (b *chiefBridge) assignChiefSessionKey(rec *store.AgentRecord, key string) 
 		}
 		r.Labels[agentlabels.ChiefSessionKeyLabel] = key
 	}
+	b.srv.mu.Lock()
 	if mp := b.srv.agents[rec.ID]; mp != nil {
 		*rec = mp.mutateRecord(set)
 	} else {
 		set(rec)
 	}
+	b.srv.mu.Unlock()
 	return b.srv.store.UpsertAgent(*rec)
 }
 

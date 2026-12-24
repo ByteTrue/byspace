@@ -119,8 +119,11 @@ func TestProviderCatalogCacheDoesNotWriteAfterServerClose(t *testing.T) {
 	}
 	srv.closeProviderCatalogCache()
 	srv.providerCatalogMu.Lock()
-	srv.persistProviderCatalogCacheLocked()
+	_, writable := srv.providerCatalogCacheDataLocked("test")
 	srv.providerCatalogMu.Unlock()
+	if writable {
+		t.Fatal("late catalog snapshot was produced after Close")
+	}
 	if _, err := os.Stat(providerCatalogCachePath(homeDir)); !os.IsNotExist(err) {
 		t.Fatalf("late catalog write created %s after Close", providerCatalogCachePath(homeDir))
 	}

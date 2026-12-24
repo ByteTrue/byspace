@@ -1027,17 +1027,21 @@ func (s *Server) handleTerminalParityOps(ctx context.Context, sink frameSink, ms
 		found := false
 		cwd, workspaceID := "", ""
 		if name != "" {
+			var session *terminal.Session
 			s.mu.Lock()
 			if slot, ok := s.terminalSlotsByID[renameReq.TerminalID]; ok {
-				if session := s.terminals[slot]; session != nil {
-					// The title, not the name: `name` is the shell the terminal runs, and the
-					// picker still needs it after a rename.
-					session.SetTitle(name)
-					found = true
+				session = s.terminals[slot]
+				if session != nil {
 					cwd, workspaceID = session.Cwd, session.WorkspaceID
 				}
 			}
 			s.mu.Unlock()
+			if session != nil {
+				// The title, not the name: `name` is the shell the terminal runs, and the
+				// picker still needs it after a rename.
+				session.SetTitle(name)
+				found = true
+			}
 		}
 		status := map[string]any{
 			"requestId": base.RequestID,

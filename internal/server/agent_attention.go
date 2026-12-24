@@ -133,12 +133,11 @@ func (s *Server) canMarkUnread(rec store.AgentRecord) bool {
 	// A pending permission request is "waiting for you", not "finished".
 	s.mu.Lock()
 	mp := s.agents[rec.ID]
-	hasPending := false
-	if mp != nil && mp.session != nil {
-		hasPending = len(mp.session.PendingPermissions()) > 0
-	}
 	s.mu.Unlock()
-	return !hasPending
+	if mp == nil || mp.session == nil {
+		return true
+	}
+	return len(mp.session.PendingPermissions()) == 0
 }
 
 // workspaceAttentionCandidates lists the agents a workspace-level operation applies to.
