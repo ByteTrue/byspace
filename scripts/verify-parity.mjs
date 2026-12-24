@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-import { spawn } from "node:child_process";
-import { terminateProcessTree } from "./child-process-tree.mjs";
+import { spawnProcess, terminateProcessTree } from "./child-process-tree.mjs";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -323,12 +322,13 @@ export function runVerificationCommand(step, options = {}) {
     cleanup = terminateProcessTree(child, { platform, env }).catch((error) => error);
   };
   try {
-    child = spawn(invocation.command, invocation.args, {
+    child = spawnProcess(invocation.command, invocation.args, {
       cwd,
       env: invocation.env,
       stdio,
+      platform,
       windowsHide: platform === "win32",
-      ...invocation.options,
+      windowsVerbatimArguments: invocation.options.windowsVerbatimArguments === true,
       detached: platform !== "win32",
     });
   } catch (error) {
