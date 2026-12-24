@@ -147,7 +147,7 @@ func (s *Server) refreshWorkspacePlacementAtCwd(ctx context.Context, cwd string)
 			return
 		}
 		if prj, ok := s.projectForWorkspace(next.ProjectID); ok {
-			s.broadcastWorkspaceUpsert(next, prj)
+			s.broadcastWorkspaceUpsertContext(s.trackerLifecycleContext(), next, prj, "")
 		}
 	}
 }
@@ -205,7 +205,7 @@ func (s *Server) reconcileAllWorkspacePlacements(ctx context.Context) int {
 			return updated
 		}
 		if prj, ok := prjByID[next.ProjectID]; ok {
-			s.broadcastWorkspaceUpsert(next, prj)
+			s.broadcastWorkspaceUpsertContext(s.trackerLifecycleContext(), next, prj, "")
 		}
 	}
 	return updated

@@ -639,7 +639,7 @@ func (t *checkoutTracker) broadcastCheckoutStatusIfChanged(ctx context.Context, 
 		return
 	}
 	t.whileOpen(func() {
-		s.broadcastSessionMsg("checkout_status_update", st)
+		s.broadcastSessionMsgContext(t.ctx, "checkout_status_update", st)
 	})
 }
 

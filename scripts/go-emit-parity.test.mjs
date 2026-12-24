@@ -59,6 +59,25 @@ export const GreetResponseSchema = z.object({
   );
 });
 
+test("context-bound broadcasts keep literal gaps and dynamic callbacks distinct", () => {
+  const schema = `export const UpdateSchema = z.object({
+    type: z.literal("checkout_update"),
+    payload: z.object({ cwd: z.string(), revision: z.number() }),
+  });`;
+  const literal = runAuditWith(
+    schema,
+    's.broadcastSessionMsgContext(ctx, "checkout_update", map[string]any{"cwd": cwd})',
+  );
+  assert.deepEqual(literal.neverSent, []);
+  assert.deepEqual(literal.missing, [{ type: "checkout_update", fields: ["revision"] }]);
+  const callback = runAuditWith(
+    schema,
+    's.broadcastDirectoryUpdateContext(ctx, "checkout_update", func(seq bool) map[string]any { return build(seq) })',
+  );
+  assert.deepEqual(callback.neverSent, []);
+  assert.deepEqual(callback.dynamicPayloads, ["checkout_update"]);
+});
+
 // The real repository must stay clean on this check.
 test("the repository sends no null for optional-not-nullable fields", async () => {
   const { execFileSync } = await import("node:child_process");

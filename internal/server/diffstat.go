@@ -97,7 +97,7 @@ func (t *checkoutTracker) broadcastWorkspaceForCwd(cwd string) {
 				continue
 			}
 			if project, ok := projectByID[ws.ProjectID]; ok {
-				s.broadcastWorkspaceUpsert(ws, project)
+				s.broadcastWorkspaceUpsertContext(t.ctx, ws, project, "")
 			}
 		}
 	})

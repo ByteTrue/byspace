@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -105,8 +106,84 @@ func TestCloseCancelsDiffReplayBeforeWaitingForRegistration(t *testing.T) {
 	waitForSinkReleased(t, srv, sink)
 }
 
-// Close cancels a blocked subscription send and waits for the real send attempt to return. No
-// frame may reach the sink after Close returns.
+// A real send or lookup can still be unwinding after its context is canceled.
+// Observe completion at the return from Close, not after a scheduling delay.
+type checkoutShutdownProbe struct {
+	entered chan context.Context
+	release chan struct{}
+	exited  chan struct{}
+	once    sync.Once
+}
+
+func newCheckoutShutdownProbe(t *testing.T) *checkoutShutdownProbe {
+	t.Helper()
+	p := &checkoutShutdownProbe{entered: make(chan context.Context, 1), release: make(chan struct{}), exited: make(chan struct{})}
+	t.Cleanup(p.unblock)
+	return p
+}
+
+func (p *checkoutShutdownProbe) unblock() { p.once.Do(func() { close(p.release) }) }
+
+func (p *checkoutShutdownProbe) block(ctx context.Context) {
+	p.entered <- ctx
+	defer close(p.exited)
+	<-p.release
+}
+
+func (p *checkoutShutdownProbe) checkClose(t *testing.T, closeServer func() error) {
+	t.Helper()
+	var ctx context.Context
+	select {
+	case ctx = <-p.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("checkout operation did not start")
+	}
+	if ctx.Done() == nil {
+		t.Fatal("checkout operation received a non-cancelable context")
+	}
+	done := make(chan error, 1)
+	go func() {
+		err := closeServer()
+		select {
+		case <-p.exited:
+		default:
+			t.Error("Close returned before the checkout operation exited")
+		}
+		done <- err
+	}()
+	awaitTransportSignal(t, ctx.Done(), 1, "checkout operation canceled by Close")
+	p.unblock()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close did not return after the checkout operation exited")
+	}
+}
+
+type checkoutShutdownSink struct {
+	recordingSink
+	probe   *checkoutShutdownProbe
+	message string
+	first   sync.Once
+}
+
+func (s *checkoutShutdownSink) SendBinary(ctx context.Context, data []byte) error {
+	if s.message == "" && len(data) > 0 && data[0] == gitdiff.OpcodeBegin {
+		s.first.Do(func() { s.probe.block(ctx) })
+	}
+	return s.recordingSink.SendBinary(ctx, data)
+}
+
+func (s *checkoutShutdownSink) SendText(ctx context.Context, text string) error {
+	if s.message != "" && strings.Contains(text, s.message) {
+		s.first.Do(func() { s.probe.block(ctx) })
+	}
+	return s.recordingSink.SendText(ctx, text)
+}
+
 func TestCheckoutTrackerCloseWaitsForBlockedDiffSend(t *testing.T) {
 	repo := t.TempDir()
 	gitInit(t, repo)
@@ -116,165 +193,63 @@ func TestCheckoutTrackerCloseWaitsForBlockedDiffSend(t *testing.T) {
 	writeRepoFile(t, repo, "a.txt", "one\ntwo\n")
 
 	srv, closeServer := newTrackerServer(t)
-	sink := &recordingSink{}
+	sink := &checkoutShutdownSink{probe: newCheckoutShutdownProbe(t)}
 	addConnectedSink(srv, sink)
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	var block sync.Once
-	sink.onBinary = func(frame []byte) {
-		if len(frame) == 0 || frame[0] != gitdiff.OpcodeBegin {
-			return
-		}
-		block.Do(func() {
-			close(entered)
-			<-release
-		})
-	}
 	srv.RegisterDiffSubscription("diff_close", sink, repo, map[string]any{"mode": "uncommitted"})
-	select {
-	case <-entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("initial diff delivery never reached the sink")
+	sink.probe.checkClose(t, closeServer)
+	if frames := sink.binarySnapshot(); len(frames) != 1 || frames[0][0] != gitdiff.OpcodeBegin {
+		t.Fatalf("frames = %d after Close, want only the in-flight Begin", len(frames))
 	}
-
-	closeDone := make(chan error, 1)
-	go func() { closeDone <- closeServer() }()
-	select {
-	case err := <-closeDone:
-		close(release)
-		t.Fatalf("Close returned before the in-flight send completed: %v", err)
-	case <-time.After(150 * time.Millisecond):
-	}
-	close(release)
-	select {
-	case err := <-closeDone:
-		if err != nil {
-			t.Fatalf("Close: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("Close did not return after the send was released")
-	}
-	afterClose := len(sink.binarySnapshot())
-	if afterClose != 1 {
-		t.Fatalf("frames = %d after Close, want only the in-flight first frame", afterClose)
-	}
-	writeRepoFile(t, repo, "a.txt", "one\ntwo\nthree\n")
 	srv.markWorkingTreeChange(repo)
-	time.Sleep(300 * time.Millisecond)
-	if got := len(sink.binarySnapshot()); got != afterClose {
-		t.Fatalf("late frames after Close = %d, want %d", got, afterClose)
+	srv.flushGitInvalidations(t.Context())
+	if got := len(sink.binarySnapshot()); got != 1 {
+		t.Fatalf("late frames after Close = %d, want 1", got)
 	}
 }
 
-// Close waits for a refresh task already executing its network broadcast, and cancellation stops
-// git invalidation from publishing anything afterwards.
 func TestCheckoutTrackerCloseWaitsForRefreshBroadcast(t *testing.T) {
-	repo := t.TempDir()
-	gitInit(t, repo)
-	writeRepoFile(t, repo, "a.txt", "one\n")
-	gitIn(t, repo, "add", ".")
-	gitIn(t, repo, "commit", "-qm", "one")
-
-	srv, closeServer := newTrackerServer(t)
-	sink := &recordingSink{}
-	addConnectedSink(srv, sink)
-	srv.broadcastCheckoutStatusIfChanged(context.Background(), repo)
-
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	var block sync.Once
-	sink.mu.Lock()
-	sink.onText = func(text string) {
-		if !strings.Contains(text, "checkout_status_update") {
-			return
-		}
-		block.Do(func() {
-			close(entered)
-			<-release
+	for _, message := range []string{"checkout_status_update", "workspace_update"} {
+		t.Run(message, func(t *testing.T) {
+			repo := t.TempDir()
+			gitInit(t, repo)
+			writeRepoFile(t, repo, "a.txt", "one\n")
+			gitIn(t, repo, "add", ".")
+			gitIn(t, repo, "commit", "-qm", "one")
+			srv, closeServer := newTrackerServer(t)
+			if _, _, err := srv.store.EnsureWorkspaceForCwd(repo); err != nil {
+				t.Fatal(err)
+			}
+			srv.broadcastCheckoutStatusIfChanged(t.Context(), repo)
+			sink := &checkoutShutdownSink{probe: newCheckoutShutdownProbe(t), message: message}
+			addConnectedSink(srv, sink)
+			writeRepoFile(t, repo, "a.txt", "one\ntwo\n")
+			srv.markWorkingTreeChange(repo)
+			sink.probe.checkClose(t, closeServer)
+			after := sink.count()
+			writeRepoFile(t, repo, "a.txt", "one\n")
+			srv.broadcastCheckoutStatusIfChanged(t.Context(), repo)
+			srv.broadcastWorkspaceForCwd(repo)
+			if got := sink.count(); got != after {
+				t.Fatalf("sends after Close = %d, want %d", got, after)
+			}
 		})
 	}
-	sink.mu.Unlock()
-
-	writeRepoFile(t, repo, "a.txt", "one\ntwo\n")
-	srv.markWorkingTreeChange(repo)
-	select {
-	case <-entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("refresh never reached the broadcast")
-	}
-	closeDone := make(chan error, 1)
-	go func() { closeDone <- closeServer() }()
-	select {
-	case err := <-closeDone:
-		close(release)
-		t.Fatalf("Close returned before the refresh broadcast completed: %v", err)
-	case <-time.After(150 * time.Millisecond):
-	}
-	close(release)
-	select {
-	case err := <-closeDone:
-		if err != nil {
-			t.Fatalf("Close: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("Close did not return after the refresh broadcast was released")
-	}
-	after := sink.count()
-	writeRepoFile(t, repo, "a.txt", "one\ntwo\nthree\n")
-	srv.markWorkingTreeChange(repo)
-	time.Sleep(400 * time.Millisecond)
-	if got := sink.count(); got != after {
-		t.Fatalf("sends after Close = %d, want %d", got, after)
-	}
 }
 
-// Close cancels and waits for a blocking PR target refresh task before returning.
 func TestCheckoutTrackerCloseCancelsAndWaitsForPRRefresh(t *testing.T) {
 	srv, closeServer := newTrackerServer(t)
 	sink := &recordingSink{}
 	addConnectedSink(srv, sink)
 	repo := t.TempDir()
-	entered := make(chan struct{})
-	canceled := make(chan struct{})
-	release := make(chan struct{})
+	probe := newCheckoutShutdownProbe(t)
 	srv.checkoutTracker.resolvePRTarget = func(ctx context.Context, cwd string) *workspace.PRPollTarget {
-		close(entered)
-		<-ctx.Done()
-		close(canceled)
-		<-release
+		probe.block(ctx)
 		return nil
 	}
 	srv.notePRStatusCheckoutChanged(repo)
-	select {
-	case <-entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("PR refresh task never started")
-	}
-	closeDone := make(chan error, 1)
-	go func() { closeDone <- closeServer() }()
-	select {
-	case <-canceled:
-	case <-time.After(2 * time.Second):
-		close(release)
-		t.Fatal("Close did not cancel the PR refresh context")
-	}
-	select {
-	case err := <-closeDone:
-		close(release)
-		t.Fatalf("Close returned before the PR refresh task finished: %v", err)
-	case <-time.After(150 * time.Millisecond):
-	}
-	close(release)
-	select {
-	case err := <-closeDone:
-		if err != nil {
-			t.Fatalf("Close: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("Close did not return after the PR refresh task was released")
-	}
+	probe.checkClose(t, closeServer)
 	after := sink.count()
-	time.Sleep(200 * time.Millisecond)
+	srv.syncPRStatusTarget(t.Context(), repo)
 	if got := sink.count(); got != after {
 		t.Fatalf("sends after Close = %d, want %d", got, after)
 	}
@@ -300,7 +275,7 @@ func TestCheckoutTrackerSlowSubscriptionDoesNotBlockUnrelatedSubscription(t *tes
 	subA := "diff_slow_a"
 	subB := subA
 	for i := 0; i < 100000; i++ {
-		candidate := "diff_other_" + strings.Repeat("x", i%7) + string(rune('a'+i%26)) + itoaForTest(i)
+		candidate := "diff_other_" + strings.Repeat("x", i%7) + string(rune('a'+i%26)) + strconv.Itoa(i)
 		if sha256.Sum256([]byte(candidate))[0] == sha256.Sum256([]byte(subA))[0] {
 			subB = candidate
 			break
@@ -323,11 +298,15 @@ func TestCheckoutTrackerSlowSubscriptionDoesNotBlockUnrelatedSubscription(t *tes
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	var once sync.Once
-	released := false
-	releaseSlow := func() {
-		if !released {
-			released = true
-			close(release)
+	releaseSlow := sync.OnceFunc(func() { close(release) })
+	defer releaseSlow()
+	completedA := make(chan struct{})
+	completedB := make(chan struct{})
+	finishA := sync.OnceFunc(func() { close(completedA) })
+	finishB := sync.OnceFunc(func() { close(completedB) })
+	sinkB.onBinary = func(frame []byte) {
+		if len(frame) > 0 && frame[0] == gitdiff.OpcodeEnd {
+			finishB()
 		}
 	}
 	sinkA.mu.Lock()
@@ -338,65 +317,32 @@ func TestCheckoutTrackerSlowSubscriptionDoesNotBlockUnrelatedSubscription(t *tes
 				<-release
 			})
 		}
+		if len(frame) > 0 && frame[0] == gitdiff.OpcodeEnd {
+			finishA()
+		}
 	}
 	sinkA.mu.Unlock()
 
 	writeRepoFile(t, repoA, "a.txt", "one\ntwo\nthree\n")
 	srv.markWorkingTreeChange(repoA)
-	select {
-	case <-entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("slow pane never started its second revision")
-	}
+	awaitTransportSignal(t, entered, 1, "slow pane starts its second revision")
 
 	registered := make(chan struct{})
 	go func() {
 		srv.RegisterDiffSubscription(subB, sinkB, repoB, compare)
 		close(registered)
 	}()
-	select {
-	case <-registered:
-	case <-time.After(2 * time.Second):
-		releaseSlow()
-		t.Fatal("registration of an unrelated pane blocked behind a slow send")
-	}
-	updateDeadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(updateDeadline) {
-		if len(diffUpdatePayloads(t, sinkB)) > 0 {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if got := diffUpdatePayloads(t, sinkB); len(got) == 0 {
-		releaseSlow()
-		t.Fatal("unrelated pane never received its update while the slow pane was blocked")
+	awaitTransportSignal(t, registered, 1, "unrelated subscription registration")
+	awaitTransportSignal(t, completedB, 1, "unrelated pane receives a complete revision")
+	if got := diffUpdatePayloads(t, sinkB); len(got) != 1 || addedLines(got[0], "b.txt") != 1 {
+		t.Fatalf("unrelated pane did not receive its change while the slow pane was blocked: %v", got)
 	}
 	releaseSlow()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if len(sinkA.binarySnapshot()) >= baselineA+3 {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	awaitTransportSignal(t, completedA, 1, "slow pane finishes its second revision")
 	frames := sinkA.binarySnapshot()[baselineA:]
 	if len(frames) != 3 || frames[0][0] != gitdiff.OpcodeBegin || frames[1][0] != gitdiff.OpcodeBodies || frames[2][0] != gitdiff.OpcodeEnd {
 		t.Fatalf("slow pane delivered %d frames, want one ordered Begin/Bodies/End group", len(frames))
 	}
-}
-
-func itoaForTest(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var digits [24]byte
-	i := len(digits)
-	for n > 0 {
-		i--
-		digits[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(digits[i:])
 }
 
 // Turning observation off must degrade to no watches without breaking the rest of the tracker
@@ -413,17 +359,16 @@ func TestCheckoutTrackerWithoutObservationDegradesCleanly(t *testing.T) {
 	if _, _, err := srv.store.EnsureWorkspaceForCwd(repo); err != nil {
 		t.Fatal(err)
 	}
-	if srv.observation != nil {
-		t.Fatal("observation should be off with BYSPACE_DISABLE_FILE_OBSERVATION=1")
+	if release, err := srv.watchCheckoutChanges(repo); err == nil {
+		release()
+		t.Fatal("a disabled watcher accepted a native subscription")
 	}
-	addConnectedSink(srv, &recordingSink{})
-	observer := newCheckoutObserver(srv)
-	observer.reconcile()
-	if len(observer.watches) != 0 {
-		t.Fatalf("watches = %d without observation", len(observer.watches))
-	}
-	observer.pollDegraded()
+	sink := addTestClient(srv)
+	srv.RegisterDiffSubscription("manual", sink, repo, map[string]any{"mode": "uncommitted"})
+	waitForDiffUpdate(t, sink, func(map[string]any) bool { return true })
+	writeRepoFile(t, repo, "a.txt", "one\ntwo\n")
 	srv.markWorkingTreeChange(repo)
+	waitForDiffUpdate(t, sink, func(payload map[string]any) bool { return addedLines(payload, "a.txt") == 1 })
 	if err := closeServer(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}

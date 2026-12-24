@@ -214,7 +214,7 @@ function collectEmitSites(sources) {
   const dynamic = new Set();
   const perSite = [];
   for (const text of allTexts) {
-    const re = /\b(sendSessionMsg|broadcastSessionMsg|broadcastDirectoryUpdate)\(/g;
+    const re = /\b(?:sendSessionMsg|broadcast(?:SessionMsg|DirectoryUpdate)(?:Context)?)\(/g;
     let m;
     while ((m = re.exec(text))) {
       const args = splitGoArgs(text.slice(m.index + m[0].length));

@@ -5122,6 +5122,10 @@ func (s *Server) broadcastAgentUpdate(rec store.AgentRecord) {
 }
 
 func (s *Server) broadcastSessionMsg(msgType string, payload any) {
+	s.broadcastSessionMsgContext(context.Background(), msgType, payload)
+}
+
+func (s *Server) broadcastSessionMsgContext(ctx context.Context, msgType string, payload any) {
 	// agent_stream is the only per-agent firehose: every turn's tokens, tool rows and status
 	// transitions for every agent. Each socket receives streams only for the timelines in its
 	// explicit subscription set. Other message types stay unconditional.
@@ -5155,7 +5159,6 @@ func (s *Server) broadcastSessionMsg(msgType string, payload any) {
 	}
 	s.mu.Unlock()
 
-	ctx := context.Background()
 	for _, sink := range sinks {
 		_ = s.sendSessionMsg(ctx, sink, msgType, payload)
 	}
@@ -6104,6 +6107,10 @@ func (s *Server) broadcastWorkspaceUpsert(ws store.WorkspaceRecord, prj store.Pr
 // and the sidebar would flash the new workspace in the Done group and then move it to Running.
 // Node emits the create update with `status: "running"` for the same reason.
 func (s *Server) broadcastWorkspaceUpsertStatus(ws store.WorkspaceRecord, prj store.ProjectRecord, status string) {
+	s.broadcastWorkspaceUpsertContext(context.Background(), ws, prj, status)
+}
+
+func (s *Server) broadcastWorkspaceUpsertContext(ctx context.Context, ws store.WorkspaceRecord, prj store.ProjectRecord, status string) {
 	// A workspace created, archived or moved changes which checkouts have a PR to poll.
 	defer s.notePRStatusWorkspaceTouched(ws.Cwd, ws.ArchivedAt != nil)
 	if ws.ArchivedAt != nil {
@@ -6117,7 +6124,7 @@ func (s *Server) broadcastWorkspaceUpsertStatus(ws store.WorkspaceRecord, prj st
 	if status != "" {
 		descriptor["status"] = status
 	}
-	s.broadcastDirectoryUpdate("workspace_update", func(includeSequence bool) map[string]any {
+	s.broadcastDirectoryUpdateContext(ctx, "workspace_update", func(includeSequence bool) map[string]any {
 		return s.directory.SequenceWorkspaceUpdate(
 			map[string]any{"kind": "upsert", "workspace": descriptor},
 			descriptor,
@@ -6168,6 +6175,10 @@ func (s *Server) broadcastProjectRemoval(projectID string) {
 // about the same row. The payload is therefore rebuilt for each audience — at most two, so the cost
 // is one extra map.
 func (s *Server) broadcastDirectoryUpdate(msgType string, build func(includeSequence bool) map[string]any) {
+	s.broadcastDirectoryUpdateContext(context.Background(), msgType, build)
+}
+
+func (s *Server) broadcastDirectoryUpdateContext(ctx context.Context, msgType string, build func(includeSequence bool) map[string]any) {
 	var sequenced, plain []frameSink
 	s.mu.Lock()
 	for sink, handshaked := range s.connections {
@@ -6187,7 +6198,6 @@ func (s *Server) broadcastDirectoryUpdate(msgType string, build func(includeSequ
 	}
 	s.mu.Unlock()
 
-	ctx := context.Background()
 	if len(sequenced) > 0 {
 		payload := build(true)
 		for _, sink := range sequenced {
