@@ -359,19 +359,24 @@ func (s *Server) handleDeleteAgent(ctx context.Context, sink frameSink, raw json
 		AgentID   string `json:"agentId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	if rec, _ := s.store.GetAgent(req.AgentID); rec != nil && agentlabels.IsChiefMainSession(rec.Labels) {
+	// Check the protected session under the same reservation as the delete.
+	defer s.beginLifecycleMutation(req.AgentID)()
+	rec, err := s.store.GetAgent(req.AgentID)
+	if err == nil && rec != nil && agentlabels.IsChiefMainSession(rec.Labels) {
 		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
-			"requestId": req.RequestID, "requestType": "delete_agent_request", "error": "Chief main session cannot be deleted",
+			"requestId": req.RequestID, "requestType": "delete_agent_request",
+			"code": "chief_main_session", "error": "Chief main session cannot be deleted",
 		})
 		return
 	}
-
-	// A delete replaces the runtime: wait for a collection that is already closing it, and veto a
-	// sweep that starts while this one is in flight.
-	defer s.beginLifecycleMutation(req.AgentID)()
-	if err := s.store.DeleteAgent(req.AgentID); err != nil {
+	if err == nil {
+		err = s.store.DeleteAgent(req.AgentID)
+	}
+	if err != nil {
+		slog.Warn("could not delete agent", "agentId", req.AgentID, "error", err)
 		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
-			"requestId": req.RequestID, "requestType": "delete_agent_request", "error": err.Error(),
+			"requestId": req.RequestID, "requestType": "delete_agent_request",
+			"code": "agent_delete_storage", "error": "Could not delete agent",
 		})
 		return
 	}
@@ -401,6 +406,26 @@ func (s *Server) handleDeleteAgent(ctx context.Context, sink frameSink, raw json
 	})
 }
 
+var (
+	errArchiveChiefMain = errors.New("Chief main session cannot be archived")
+	errArchiveNotFound  = errors.New("agent not found")
+)
+
+// Only stable categories and safe explanations cross the wire. Provider
+// failures and filesystem errors can contain private paths or command output.
+func archiveRPCFailure(err error) (code, message string) {
+	switch {
+	case errors.Is(err, errArchiveChiefMain):
+		return "chief_main_session", errArchiveChiefMain.Error()
+	case errors.Is(err, errArchiveNotFound):
+		return "agent_not_found", "Agent not found"
+	case isAgentArchivePersistenceError(err):
+		return "agent_archive_storage", "Could not save archived agent"
+	default:
+		return "agent_archive_failed", "Could not archive agent"
+	}
+}
+
 func (s *Server) handleArchiveAgent(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
 		RequestID string `json:"requestId"`
@@ -408,8 +433,10 @@ func (s *Server) handleArchiveAgent(ctx context.Context, sink frameSink, raw jso
 	}
 	_ = json.Unmarshal(raw, &req)
 	if err := s.archiveAgentByID(ctx, req.AgentID, req.RequestID); err != nil {
+		code, message := archiveRPCFailure(err)
+		slog.Warn("could not archive agent", "agentId", req.AgentID, "code", code, "error", err)
 		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
-			"requestId": req.RequestID, "requestType": "archive_agent_request", "error": err.Error(),
+			"requestId": req.RequestID, "requestType": "archive_agent_request", "code": code, "error": message,
 		})
 	}
 }
@@ -422,13 +449,17 @@ func (s *Server) archiveAgentByID(ctx context.Context, agentID, requestID string
 // archiveAgentLifecycle owns the shared archive transition for a root agent: native archive,
 // durable local archive, runtime retirement, child cascade and the broadcast that confirms it.
 func (s *Server) archiveAgentLifecycle(ctx context.Context, agentID, requestID string) (*store.AgentRecord, error) {
-	if rec, _ := s.store.GetAgent(agentID); rec != nil && agentlabels.IsChiefMainSession(rec.Labels) {
-		return nil, fmt.Errorf("Chief main session cannot be archived")
-	}
-
-	// An archive replaces the runtime: wait for a collection that is already closing it, and veto a
-	// sweep that starts while this one is in flight.
 	defer s.beginLifecycleMutation(agentID)()
+	rec, err := s.store.GetAgent(agentID)
+	if err != nil {
+		return nil, wrapAgentArchivePersistenceError(err)
+	}
+	if rec == nil {
+		return nil, errArchiveNotFound
+	}
+	if agentlabels.IsChiefMainSession(rec.Labels) {
+		return nil, errArchiveChiefMain
+	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	s.mu.Lock()
 	mp := s.agents[agentID]
@@ -447,10 +478,10 @@ func (s *Server) archiveAgentLifecycle(ctx context.Context, agentID, requestID s
 		return true
 	})
 	if err != nil {
-		return nil, errors.Join(fmt.Errorf("save archived agent: %w", err), native.restoreAll(ctx))
+		return nil, errors.Join(wrapAgentArchivePersistenceError(fmt.Errorf("save archived agent: %w", err)), native.restoreAll(ctx))
 	}
 	if !persisted || archived == nil {
-		return nil, errors.Join(fmt.Errorf("agent not found: %s", agentID), native.restoreAll(ctx))
+		return nil, errors.Join(errArchiveNotFound, native.restoreAll(ctx))
 	}
 	s.mu.Lock()
 	delete(s.agents, agentID)

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,23 +20,30 @@ func TestAgentRemovalReportsCorrelatedRPCFailure(t *testing.T) {
 	defer cancel()
 	ws := dialOpenSession(t, ctx, directHelloGateURL(t, srv), "removal-errors")
 	for _, tc := range []struct {
-		name, requestType, wantError string
-		chief                        bool
+		name, requestType, code, wantError string
 	}{
-		{"chief-archive", "archive_agent_request", "Chief main session cannot be archived", true},
-		{"chief-delete", "delete_agent_request", "Chief main session cannot be deleted", true},
-		{"archive-write", "archive_agent_request", "save archived agent", false},
-		{"delete-write", "delete_agent_request", "agent-inputs", false},
+		{"chief-archive", "archive_agent_request", "chief_main_session", "Chief main session cannot be archived"},
+		{"chief-delete", "delete_agent_request", "chief_main_session", "Chief main session cannot be deleted"},
+		{"archive-write", "archive_agent_request", "agent_archive_storage", "Could not save archived agent"},
+		{"delete-write", "delete_agent_request", "agent_delete_storage", "Could not delete agent"},
+		{"archive-missing", "archive_agent_request", "agent_not_found", "Agent not found"},
+		{"archive-provider", "archive_agent_request", "agent_archive_failed", "Could not archive agent"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := store.AgentRecord{ID: tc.name, Provider: "mock", Cwd: t.TempDir(), LastStatus: "idle"}
-			if tc.chief {
+			if tc.code == "chief_main_session" {
 				rec.Labels = map[string]string{agentlabels.ChiefMainSessionLabel: "true"}
 			}
-			if err := srv.store.UpsertAgent(rec); err != nil {
-				t.Fatal(err)
+			if tc.name != "archive-missing" {
+				if err := srv.store.UpsertAgent(rec); err != nil {
+					t.Fatal(err)
+				}
 			}
 			switch tc.name {
+			case "archive-provider":
+				peer := newRecordingNativeSession()
+				peer.archiveErr = func(bool) error { return errors.New("agent not found: " + rec.Cwd) }
+				attachRecordingSession(t, srv, rec, peer)
 			case "archive-write":
 				relocateAgentRecordForFailedWrite(t, home, rec.ID, rec.Cwd)
 			case "delete-write":
@@ -57,10 +65,20 @@ func TestAgentRemovalReportsCorrelatedRPCFailure(t *testing.T) {
 			sendSessionFrame(t, ctx, ws, map[string]any{"type": tc.requestType, "requestId": requestID, "agentId": rec.ID})
 			kind, payload := readSessionResponseForTestRequest(t, ctx, ws, requestID)
 			message, _ := payload["error"].(string)
-			if kind != "rpc_error" || payload["requestType"] != tc.requestType || !strings.Contains(message, tc.wantError) {
-				t.Fatalf("removal response = %s %+v, want correlated rpc_error containing %q", kind, payload, tc.wantError)
+			if kind != "rpc_error" || payload["requestId"] != requestID || payload["requestType"] != tc.requestType || payload["code"] != tc.code || message != tc.wantError {
+				t.Errorf("removal response = %s %+v, want correlated rpc_error %s: %q", kind, payload, tc.code, tc.wantError)
 			}
-			if saved, err := srv.store.GetAgent(rec.ID); err != nil || saved == nil || saved.ArchivedAt != nil {
+			if strings.Contains(message, home) || strings.Contains(message, rec.Cwd) {
+				t.Error("removal response exposed a local path")
+			}
+			saved, err := srv.store.GetAgent(rec.ID)
+			if tc.name == "archive-missing" {
+				if err != nil || saved != nil {
+					t.Fatalf("archive created a missing agent: %+v, err = %v", saved, err)
+				}
+				return
+			}
+			if err != nil || saved == nil || saved.ArchivedAt != nil {
 				t.Fatalf("failed removal changed agent: %+v, err = %v", saved, err)
 			}
 		})

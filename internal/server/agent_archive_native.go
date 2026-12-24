@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"errors"
-	"fmt"
 	"reflect"
 	"time"
 
@@ -110,14 +109,14 @@ func (s *Server) newNativeArchiveBatch() *nativeArchiveBatch {
 func (b *nativeArchiveBatch) archiveTree(ctx context.Context, parentID string) error {
 	parent, err := b.s.store.GetAgent(parentID)
 	if err != nil {
-		return err
+		return wrapAgentArchivePersistenceError(err)
 	}
 	if parent == nil {
-		return fmt.Errorf("agent not found: %s", parentID)
+		return errArchiveNotFound
 	}
 	records, err := b.s.store.ListAgents()
 	if err != nil {
-		return err
+		return wrapAgentArchivePersistenceError(err)
 	}
 	var archiveTree func(store.AgentRecord) error
 	archiveTree = func(current store.AgentRecord) error {
@@ -192,7 +191,7 @@ func (b *nativeArchiveBatch) restoreActive(ctx context.Context) error {
 	}
 	agents, err := b.s.store.ListAgents()
 	if err != nil {
-		return err
+		return wrapAgentArchivePersistenceError(err)
 	}
 	active := make(map[string]bool, len(entries))
 	byID := make(map[string]store.AgentRecord, len(agents))
