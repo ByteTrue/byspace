@@ -187,9 +187,11 @@ func applyEffectiveFeatures(rec *store.AgentRecord, session providers.ManagedSes
 	}
 }
 
-// A prepared session can canonicalize explicit feature preferences against the
-// running provider. Persist only those fields, and only while the durable record
-// still matches what preparation started from, so newer titles and other owners win.
+// A restored session can canonicalize explicit feature preferences against the
+// running provider. Persist only those fields, only after the native identity
+// check, and only while the durable record still names the same provider,
+// native session, and feature fields preparation started from. New agents and
+// provider switches/imports commit their prepared record at their own boundary.
 func (s *Server) persistPreparedFeaturePreferences(before, prepared store.AgentRecord) (store.AgentRecord, error) {
 	var beforeValues, beforeOptions, preparedValues, preparedOptions map[string]any
 	if before.Config != nil {
@@ -205,7 +207,7 @@ func (s *Server) persistPreparedFeaturePreferences(before, prepared store.AgentR
 	}
 	provider := prepared.Provider
 	saved, updated, err := s.store.UpdateAgent(prepared.ID, func(rec *store.AgentRecord) bool {
-		if rec.Provider != provider || rec.ArchivedAt != nil {
+		if rec.Provider != provider || rec.ArchivedAt != nil || !samePersistenceIdentity(rec.Persistence, before.Persistence) {
 			return false
 		}
 		var currentValues, currentOptions map[string]any
@@ -216,31 +218,59 @@ func (s *Server) persistPreparedFeaturePreferences(before, prepared store.AgentR
 		if !reflect.DeepEqual(currentValues, beforeValues) || !reflect.DeepEqual(currentOptions, beforeOptions) {
 			return false
 		}
-		if rec.Config == nil {
+		candidate := prepared.Clone()
+		if candidate.Config != nil && rec.Config == nil {
 			rec.Config = &store.AgentConfig{}
 		}
-		candidate := prepared.Clone()
-		if candidate.Config != nil {
-			rec.Config.FeatureValues = candidate.Config.FeatureValues
-			rec.Config.ProviderOptions = candidate.Config.ProviderOptions
+		if rec.Config != nil {
+			if candidate.Config != nil {
+				rec.Config.FeatureValues = candidate.Config.FeatureValues
+				rec.Config.ProviderOptions = candidate.Config.ProviderOptions
+			} else {
+				rec.Config.FeatureValues = nil
+				rec.Config.ProviderOptions = nil
+			}
 		}
 		return true
 	})
 	if err != nil {
 		return prepared, err
 	}
-	if !updated || saved == nil {
-		return prepared, nil
+	if saved == nil {
+		return prepared, errors.New("agent no longer exists")
 	}
-	savedCopy := saved.Clone()
-	if savedCopy.Config != nil {
-		if prepared.Config == nil {
-			prepared.Config = &store.AgentConfig{}
+	if !updated {
+		return prepared, errors.New("agent changed before saving prepared feature preferences")
+	}
+	live := saved.Clone()
+	if prepared.Config != nil {
+		if live.Config == nil {
+			live.Config = &store.AgentConfig{}
 		}
-		prepared.Config.FeatureValues = savedCopy.Config.FeatureValues
-		prepared.Config.ProviderOptions = savedCopy.Config.ProviderOptions
+		if before.Config == nil || !reflect.DeepEqual(before.Config.Model, prepared.Config.Model) {
+			live.Config.Model = prepared.Config.Model
+		}
+		if before.Config == nil || !reflect.DeepEqual(before.Config.ModeID, prepared.Config.ModeID) {
+			live.Config.ModeID = prepared.Config.ModeID
+		}
+		if before.Config == nil || !reflect.DeepEqual(before.Config.ThinkingOptionID, prepared.Config.ThinkingOptionID) {
+			live.Config.ThinkingOptionID = prepared.Config.ThinkingOptionID
+		}
 	}
-	return prepared, nil
+	if !reflect.DeepEqual(before.RuntimeInfo, prepared.RuntimeInfo) {
+		live.RuntimeInfo = prepared.RuntimeInfo
+	}
+	if !reflect.DeepEqual(before.Title, prepared.Title) {
+		live.Title = prepared.Title
+	}
+	if before.LastActivityAt != prepared.LastActivityAt {
+		live.LastActivityAt = prepared.LastActivityAt
+	}
+	if !reflect.DeepEqual(before.ProviderHistory, prepared.ProviderHistory) {
+		live.ProviderHistory = prepared.ProviderHistory
+	}
+	live.CapabilitySnapshot = prepared.CapabilitySnapshot
+	return live, nil
 }
 
 type agentControlConfig struct {

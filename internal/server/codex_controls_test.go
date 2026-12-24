@@ -452,38 +452,120 @@ func TestCodexTierControlsPersistEffectiveModelSwitch(t *testing.T) {
 // durable record without replacing unrelated fields or another record owner.
 func TestCodexPreparedEffectiveFeaturesRespectNewerDurableState(t *testing.T) {
 	binary := buildCodexControlPeer(t)
+	update := func(fn func(*store.AgentRecord)) func(*Server, string) error {
+		return func(srv *Server, id string) error {
+			_, updated, err := srv.store.UpdateAgent(id, func(rec *store.AgentRecord) bool {
+				fn(rec)
+				return true
+			})
+			if err != nil {
+				return err
+			}
+			if !updated {
+				return errors.New("durable update did not apply")
+			}
+			return nil
+		}
+	}
 	for _, tc := range []struct {
-		name   string
-		mutate func(*store.AgentRecord)
-		verify func(t *testing.T, saved *store.AgentRecord)
+		name     string
+		mutate   func(*Server, string) error
+		wantLoad bool
+		verify   func(t *testing.T, saved, live *store.AgentRecord)
 	}{
 		{
 			name: "newer durable title",
-			mutate: func(rec *store.AgentRecord) {
+			mutate: update(func(rec *store.AgentRecord) {
 				title := "newer durable title"
 				rec.Title = &title
-			},
-			verify: func(t *testing.T, saved *store.AgentRecord) {
+			}),
+			wantLoad: true,
+			verify: func(t *testing.T, saved, live *store.AgentRecord) {
 				if saved.Title == nil || *saved.Title != "newer durable title" {
-					t.Fatalf("title = %v, want newer durable title", saved.Title)
+					t.Fatalf("durable title = %v, want newer durable title", saved.Title)
+				}
+				if live.Title == nil || *live.Title != "newer durable title" {
+					t.Fatalf("live title = %v, want newer durable title", live.Title)
 				}
 				if saved.Config.FeatureValues["service_tier"] != "priority" || saved.Config.FeatureValues["plan_mode"] != true {
 					t.Fatalf("effective features = %v, want priority with Plan", saved.Config.FeatureValues)
 				}
-				if saved.Config.ProviderOptions["approval_policy"] != "untrusted" {
-					t.Fatalf("provider options lost: %v", saved.Config.ProviderOptions)
+				if live.Config.FeatureValues["service_tier"] != "priority" || live.Config.FeatureValues["plan_mode"] != true {
+					t.Fatalf("live effective features = %v, want priority with Plan", live.Config.FeatureValues)
+				}
+				if saved.Config.ProviderOptions["approval_policy"] != "untrusted" || live.Config.ProviderOptions["approval_policy"] != "untrusted" {
+					t.Fatalf("provider options lost: durable=%v live=%v", saved.Config.ProviderOptions, live.Config.ProviderOptions)
 				}
 			},
 		},
 		{
 			name: "different owner",
-			mutate: func(rec *store.AgentRecord) {
+			mutate: update(func(rec *store.AgentRecord) {
 				rec.Provider = "other-owner"
 				rec.Config.FeatureValues = map[string]any{"service_tier": "default", "plan_mode": false}
-			},
-			verify: func(t *testing.T, saved *store.AgentRecord) {
+			}),
+			verify: func(t *testing.T, saved, _ *store.AgentRecord) {
 				if saved.Provider != "other-owner" || saved.Config.FeatureValues["service_tier"] != "default" || saved.Config.FeatureValues["plan_mode"] != false {
 					t.Fatalf("stale prepare overwrote another owner: provider=%s config=%+v", saved.Provider, saved.Config)
+				}
+			},
+		},
+		{
+			name: "same provider different native session",
+			mutate: update(func(rec *store.AgentRecord) {
+				rec.Persistence = &store.AgentPersistenceHandle{Provider: rec.Provider, SessionID: "other-thread", NativeHandle: "other-thread"}
+			}),
+			verify: func(t *testing.T, saved, _ *store.AgentRecord) {
+				if saved.Persistence == nil || saved.Persistence.SessionID != "other-thread" || saved.Persistence.NativeHandle != "other-thread" {
+					t.Fatalf("stale prepare replaced native session: %+v", saved.Persistence)
+				}
+				if saved.Config.FeatureValues["service_tier"] != "fast" || saved.Config.FeatureValues["plan_mode"] != true {
+					t.Fatalf("stale prepare rewrote another native session's features: %+v", saved.Config.FeatureValues)
+				}
+			},
+		},
+		{
+			name: "archived",
+			mutate: update(func(rec *store.AgentRecord) {
+				archived := "2026-01-02T00:00:00Z"
+				rec.ArchivedAt = &archived
+			}),
+			verify: func(t *testing.T, saved, _ *store.AgentRecord) {
+				if saved.ArchivedAt == nil || saved.Config.FeatureValues["service_tier"] != "fast" || saved.Config.FeatureValues["plan_mode"] != true {
+					t.Fatalf("stale prepare changed archived record: archived=%v config=%+v", saved.ArchivedAt, saved.Config)
+				}
+			},
+		},
+		{
+			name: "deleted",
+			mutate: func(srv *Server, id string) error {
+				return srv.store.DeleteAgent(id)
+			},
+			verify: func(t *testing.T, saved, _ *store.AgentRecord) {
+				if saved != nil {
+					t.Fatalf("stale prepare recreated deleted record: %+v", saved)
+				}
+			},
+		},
+		{
+			name: "controlled feature values changed",
+			mutate: update(func(rec *store.AgentRecord) {
+				rec.Config.FeatureValues = map[string]any{"service_tier": "default", "plan_mode": false}
+			}),
+			verify: func(t *testing.T, saved, _ *store.AgentRecord) {
+				if saved.Config.FeatureValues["service_tier"] != "default" || saved.Config.FeatureValues["plan_mode"] != false {
+					t.Fatalf("stale prepare overwrote changed features: %+v", saved.Config.FeatureValues)
+				}
+			},
+		},
+		{
+			name: "controlled provider options changed",
+			mutate: update(func(rec *store.AgentRecord) {
+				rec.Config.ProviderOptions["approval_policy"] = "on-request"
+			}),
+			verify: func(t *testing.T, saved, _ *store.AgentRecord) {
+				if saved.Config.ProviderOptions["approval_policy"] != "on-request" || saved.Provider != "codex" {
+					t.Fatalf("stale prepare overwrote changed options: provider=%s options=%+v", saved.Provider, saved.Config.ProviderOptions)
 				}
 			},
 		},
@@ -506,33 +588,56 @@ func TestCodexPreparedEffectiveFeaturesRespectNewerDurableState(t *testing.T) {
 			}
 			restored := newIsolatedTestServer(t, home)
 			mutated := false
+			var prepared providers.ManagedSession
 			restored.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
 				sess, err := providers.StartProviderSession(cfg)
 				if err != nil {
 					return nil, err
 				}
-				_, updated, err := restored.store.UpdateAgent(id, func(rec *store.AgentRecord) bool {
-					tc.mutate(rec)
-					return true
-				})
-				if err != nil || !updated {
+				prepared = sess
+				if err := tc.mutate(restored, id); err != nil {
 					_ = sess.Close()
 					return nil, errors.Join(errors.New("mutate durable record during preparation"), err)
 				}
 				mutated = true
 				return sess, nil
 			}
-			if _, err := restored.ensureAgentLoaded(id); err != nil {
-				t.Fatal(err)
-			}
+			loaded, loadErr := restored.ensureAgentLoaded(id)
 			if !mutated {
 				t.Fatal("provider preparation did not run")
 			}
-			saved, err := store.New(home).GetAgent(id)
-			if err != nil || saved == nil {
-				t.Fatalf("reload durable record: saved=%+v err=%v", saved, err)
+			if tc.wantLoad {
+				if loadErr != nil {
+					t.Fatal(loadErr)
+				}
+				if loaded == nil {
+					t.Fatal("restored agent is nil")
+				}
+				live := loaded.recordSnapshot()
+				saved, err := store.New(home).GetAgent(id)
+				if err != nil || saved == nil {
+					t.Fatalf("reload durable record: saved=%+v err=%v", saved, err)
+				}
+				tc.verify(t, saved, &live)
+				return
 			}
-			tc.verify(t, saved)
+			if loadErr == nil || loaded != nil {
+				t.Fatalf("stale prepared session loaded: mp=%v err=%v", loaded, loadErr)
+			}
+			restored.mu.Lock()
+			registered := restored.agents[id]
+			restored.mu.Unlock()
+			if registered != nil {
+				t.Fatal("stale prepared session was published as the current owner")
+			}
+			if prepared == nil || prepared.Status() != "closed" {
+				t.Fatalf("rejected prepared session was not closed: %v", prepared)
+			}
+			saved, err := store.New(home).GetAgent(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.verify(t, saved, nil)
 		})
 	}
 }

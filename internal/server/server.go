@@ -4300,10 +4300,16 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	}
 	s.mu.Unlock()
 
+	before := rec.Clone()
 	sess, rec, err := s.prepareAgentSession(rec)
 	if err != nil {
 		s.revokeAgentMCPTokenQuietly(rec.ID)
 		return nil, err
+	}
+	rec, err = s.persistPreparedFeaturePreferences(before, rec)
+	if err != nil {
+		s.revokeAgentMCPTokenQuietly(rec.ID)
+		return nil, errors.Join(err, closeUnregisteredSession(sess))
 	}
 	return s.registerAgentSession(rec, sess)
 }
