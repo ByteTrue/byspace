@@ -228,6 +228,7 @@ test("straight-line overwrites, local shadows and var aliases follow the decoded
       { field: "blank", ident: "Blank" },
       { field: "blockedPass", ident: "BlockedPass" },
       { field: "overwritten", ident: "Overwritten" },
+      { field: "passed", ident: "Passed" },
       { field: "shadowed", ident: "Shadowed" },
       { field: "varShadowed", ident: "VarShadowed" },
     ]);
@@ -754,6 +755,190 @@ func (s *Server) handleDemoTrigger(ctx context.Context, sink frameSink, raw json
     },
   ]);
 });
+
+test("flags missing z.enum values for every switched enum field", () => {
+  const protocol = `
+import { z } from "zod";
+export const ActionSchema = z.enum(["run", "pause", "resume"]);
+export const ModeSchema = z.enum(["fast", "slow", "auto"]);
+export const MultiEnumRequestSchema = z.object({
+  type: z.literal("demo.multi.request"),
+  requestId: z.string(),
+  action: ActionSchema,
+  mode: ModeSchema,
+});
+`;
+  const goSource = `
+package server
+
+import (
+  "context"
+  "encoding/json"
+)
+
+type frameSink struct{}
+type Server struct{}
+
+func respond(values ...any) {}
+
+func (s *Server) dispatch(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) {
+  switch msgType {
+  case "demo.multi.request":
+    s.handleMulti(ctx, sink, raw)
+  }
+}
+
+func (s *Server) handleMulti(ctx context.Context, sink frameSink, raw json.RawMessage) {
+  var req struct {
+    RequestID string \`json:"requestId"\`
+    Action    string \`json:"action"\`
+    Mode      string \`json:"mode"\`
+  }
+  _ = json.Unmarshal(raw, &req)
+  switch req.Action {
+  case "run", "pause", "resume":
+  }
+  switch req.Mode {
+  case "fast":
+  }
+  respond(req.RequestID)
+}
+`;
+  const schemas = parseProtocolSchemas(protocol);
+  const gaps = auditInbound(schemas, goSource, new Set(["MultiEnumRequestSchema"]));
+  assert.deepEqual(gaps, [
+    {
+      key: "demo.multi.request",
+      schemaName: "MultiEnumRequestSchema",
+      missing: ["mode=slow", "mode=auto"],
+    },
+  ]);
+});
+
+test("unresolved whole-struct calls do not hide unconsumed fields", () => {
+  const fixtureRoot = mkdtempSync(join(tmpdir(), "byspace-parity-audit-"));
+  try {
+    writeUnresolvedWholePassFixture(fixtureRoot);
+    const report = runAudit(fixtureRoot);
+    assert.deepEqual(report.inbound, []);
+    assert.deepEqual(report.ignored, [
+      { field: "aliasFmtPassed", ident: "AliasFmtPassed" },
+      { field: "blank", ident: "Blank" },
+      { field: "fmtPassed", ident: "FmtPassed" },
+      { field: "helperSlogPassed", ident: "HelperSlogPassed" },
+      { field: "helperUnread", ident: "HelperUnread" },
+      { field: "overwriteThenFmt", ident: "OverwriteThenFmt" },
+      { field: "overwriteThenHelper", ident: "OverwriteThenHelper" },
+      { field: "ptrFmtPassed", ident: "PtrFmtPassed" },
+      { field: "slogPassed", ident: "SlogPassed" },
+    ]);
+    assert.equal(auditExitCode(report), 1);
+  } finally {
+    rmSync(fixtureRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+function writeUnresolvedWholePassFixture(root) {
+  mkdirSync(join(root, "web/src/protocol"), { recursive: true });
+  mkdirSync(join(root, "internal/server"), { recursive: true });
+  mkdirSync(join(root, "internal/agent/pi"), { recursive: true });
+  writeFileSync(
+    join(root, "web/src/protocol/messages.ts"),
+    `import { z } from "zod";
+export const DemoRequestSchema = z.object({
+  type: z.literal("demo.consume.request"),
+  requestId: z.string(),
+  selectorUsed: z.string().optional(),
+  helperUsed: z.string().optional(),
+  helperUnread: z.string().optional(),
+  ptrHelperUsed: z.string().optional(),
+  fmtPassed: z.string().optional(),
+  ptrFmtPassed: z.string().optional(),
+  slogPassed: z.string().optional(),
+  helperSlogPassed: z.string().optional(),
+  aliasFmtPassed: z.string().optional(),
+  overwriteThenHelper: z.string().optional(),
+  overwriteThenFmt: z.string().optional(),
+  blank: z.string().optional(),
+});
+export const SessionInboundMessageSchema = z.discriminatedUnion("type", [DemoRequestSchema]);
+`,
+  );
+  writeFileSync(
+    join(root, "internal/server/demo.go"),
+    `package server
+
+import (
+  "context"
+  "encoding/json"
+  "fmt"
+  "log/slog"
+)
+
+type frameSink struct{}
+type Server struct{}
+
+func respond(values ...any) {}
+
+func (s *Server) dispatch(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) {
+  switch msgType {
+  case "demo.consume.request":
+    s.handleDemo(ctx, sink, raw)
+  }
+}
+
+type demoRequest struct {
+  RequestID           string \`json:"requestId"\`
+  SelectorUsed        string \`json:"selectorUsed"\`
+  HelperUsed          string \`json:"helperUsed"\`
+  HelperUnread        string \`json:"helperUnread"\`
+  PtrHelperUsed       string \`json:"ptrHelperUsed"\`
+  FmtPassed           string \`json:"fmtPassed"\`
+  PtrFmtPassed        string \`json:"ptrFmtPassed"\`
+  SlogPassed          string \`json:"slogPassed"\`
+  HelperSlogPassed    string \`json:"helperSlogPassed"\`
+  AliasFmtPassed      string \`json:"aliasFmtPassed"\`
+  OverwriteThenHelper string \`json:"overwriteThenHelper"\`
+  OverwriteThenFmt    string \`json:"overwriteThenFmt"\`
+  Blank               string \`json:"blank"\`
+}
+
+func (s *Server) handleDemo(ctx context.Context, sink frameSink, raw json.RawMessage) {
+  var req demoRequest
+  _ = json.Unmarshal(raw, &req)
+  respond(req.RequestID, req.SelectorUsed)
+  s.consume(req)
+  s.consumePtr(&req)
+  req.OverwriteThenHelper = "new"
+  s.consumeAfterOverwrite(req)
+  req.OverwriteThenFmt = "new"
+  _ = fmt.Sprint(req)
+  _ = fmt.Sprint(&req)
+  slog.Info("request", "payload", req)
+  s.logRequest(req)
+  alias := req
+  _ = fmt.Sprint(alias)
+  _ = req.Blank
+}
+
+func (s *Server) consume(req demoRequest) {
+  respond(req.HelperUsed)
+}
+
+func (s *Server) consumePtr(req *demoRequest) {
+  respond(req.PtrHelperUsed)
+}
+
+func (s *Server) consumeAfterOverwrite(req demoRequest) {
+  respond(req.OverwriteThenHelper)
+}
+
+func (s *Server) logRequest(req demoRequest) {
+  slog.Info("request", "payload", req)
+}
+`,
+  );
+}
 
 test("resolves imports, re-exports, non-exported declarations, factories and schemaRef payloads", () => {
   const program = createProtocolProgram([
