@@ -51,7 +51,7 @@ jobs:
         run: |
           set -euo pipefail
           sha="$(git rev-parse HEAD)"
-          version="$(node -p 'require("./package.json").version')"
+          version="$(jq -er '.version' package.json)"
           if [ "$SHOULD_PUBLISH" = true ]; then
             test "$SOURCE_REF" = "v$version"
             test "$(git rev-parse "refs/tags/$SOURCE_REF^{commit}")" = "$sha"

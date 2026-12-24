@@ -24,6 +24,8 @@ format:
 
 quality:
   - "**/*.{cjs,js,json,jsx,mjs,ts,tsx}"
+  # The TS-based protocol checks and go vet also cover changes on the daemon side.
+  - "internal/**/*.go"
 
 go:
   - "main.go"

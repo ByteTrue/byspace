@@ -36,6 +36,40 @@ test("every workflow installs Node from the single pinned version file", () => {
   assert.doesNotMatch(providerCompatibility, /node-version:\s*["']?24/);
 });
 
+test("jobs select the pinned Node before invoking node, npm or npx", () => {
+  const violations = [];
+  for (const { name, source } of allWorkflows()) {
+    const jobs = source.split(/^jobs:\s*$/m)[1] ?? "";
+    for (const job of jobs.split(/(?=^  [\w-]+:\s*$)/m)) {
+      const beforeSetup = job.split("uses: actions/setup-node@")[0];
+      for (const step of beforeSetup.matchAll(/^ +(?:- )?run:([^\n]*\n(?:(?: {10,}.*)?\n)*)/gm)) {
+        const script = step[1].replace(/^\s*#.*$/gm, "");
+        if (/(?:^|[\s($;&|])(?:node|npm|npx)\s/m.test(script)) {
+          violations.push(`${name}: ${job.trimStart().split(":")[0]}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(violations, []);
+});
+
+test("Go and Web changes both run protocol checks with the installed TypeScript compiler", () => {
+  const ci = workflow("ci.yml");
+  const typecheck = ci.split("\n  typecheck:\n")[1].split("\n  go-tests:\n")[0];
+  const install = typecheck.indexOf("node scripts/npm-retry.mjs ci");
+  assert.ok(install >= 0);
+  for (const name of ["go-parity-audit", "go-emit-parity", "web-layout"]) {
+    const file = `scripts/${name}.test.mjs`;
+    assert.ok(typecheck.indexOf(file) > install, `${file} must run after npm ci`);
+    assert.ok(!ci.slice(0, ci.indexOf("\n  format:\n")).includes(file), `${file} needs npm ci`);
+  }
+  const paths = readFileSync(path.join(root, ".github/ci-paths.yml"), "utf8").replaceAll("\r", "");
+  const quality = paths.split("\nquality:\n")[1].split("\n\n")[0];
+  assert.match(quality, /"internal\/\*\*\/\*\.go"/);
+  assert.match(quality, /\bts\b/);
+  assert.match(typecheck, /needs\.changes\.outputs\.quality/);
+});
+
 test("every workflow installs Go from go.mod", () => {
   for (const { name, source } of allWorkflows()) {
     const setupGo = [...source.matchAll(/uses: actions\/setup-go@[^\n]+\n(?: {8,}.*\n)*/g)];

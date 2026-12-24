@@ -62,8 +62,6 @@ jobs:
           scripts/go-server-shard.test.mjs
           scripts/ci-shards.test.mjs
           scripts/sync-release-notes-from-changelog.test.mjs
-          scripts/go-parity-audit.test.mjs
-          scripts/go-emit-parity.test.mjs
           scripts/seed-worktree-dev-state.test.mjs
           scripts/cli-surface.test.mjs
           scripts/parity-surface.test.mjs
@@ -175,9 +173,9 @@ jobs:
       - name: Install dependencies
         run: node scripts/npm-retry.mjs ci
 
-      # The layout checks parse imports with the installed TypeScript compiler.
-      - name: Check Web layout
-        run: node --test scripts/web-layout.test.mjs
+      # These guards use the project's TypeScript compiler, unavailable in `changes`.
+      - name: Check Web layout and Go protocol parity
+        run: node --test scripts/web-layout.test.mjs scripts/go-parity-audit.test.mjs scripts/go-emit-parity.test.mjs
 
       - name: Typecheck all packages
         run: npm run typecheck
@@ -341,6 +339,9 @@ jobs:
       - name: Test native tray
         run: CGO_ENABLED=1 go test ./internal/tray
 
+      - name: Test process identity and daemon handoff
+        run: go test ./internal/proc ./internal/daemon -count=1
+
       - name: Test file observation
         run: go test ./internal/filewatch -count=1
 
@@ -375,7 +376,7 @@ jobs:
         shell: pwsh
         run: |
           $count = ${{ strategy.job-total }} - 1
-          node scripts/go-server-shard.mjs ${{ matrix.shard }} $count
+          node scripts/go-server-shard.mjs ${{ matrix.shard }} $count --verbose
 
       - name: Run Go tests (rest shard)
         if: ${{ matrix.shard == 'rest' }}
