@@ -472,33 +472,7 @@ func (s *Server) closeHostLinkChannelsForSink(parent frameSink) {
 }
 
 func (s *Server) cleanupVirtualHostSink(sink frameSink) {
-	if sink == nil {
-		return
-	}
-	s.mu.Lock()
-	s.detachClientSinkLocked(sink)
-	s.dropSinkStateLocked(sink)
-	delete(s.hostsSubscriptions, sink)
-	delete(s.sinkProducers, sink)
-	delete(s.sinkSourceIDs, sink)
-	delete(s.sinkPermissionCeilings, sink)
-	tunnelSession := s.tunnelSessions[sink]
-	delete(s.tunnelSessions, sink)
-	routes := []*serverHostRoute{}
-	for id, route := range s.hostRoutes {
-		if route.sink == sink {
-			delete(s.hostRoutes, id)
-			routes = append(routes, route)
-		}
-	}
-	s.mu.Unlock()
-	if tunnelSession != nil {
-		tunnelSession.teardown()
-	}
-	for _, route := range routes {
-		route.close()
-	}
-	s.notifyConnectedClientsChanged()
+	s.cleanupConnection(sink)
 }
 
 func (s *Server) handleHostsLinkAck(ctx context.Context, sink frameSink, raw json.RawMessage) {

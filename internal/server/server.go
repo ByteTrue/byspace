@@ -1474,61 +1474,7 @@ func (s *Server) serveSessionOnSinkGreeted(
 	s.connections[sink] = greeted
 	s.mu.Unlock()
 	s.notePRStatusConnectionsChanged()
-	defer func() {
-		s.mu.Lock()
-		delete(s.connections, sink)
-		delete(s.timelineViews, sink)
-		delete(s.connectionPresence, sink)
-		delete(s.terminalDelivered, sink)
-		// Permissions outlive nothing: a socket that proved the password and then dropped must not
-		// leave its grant behind for a future sink pointer to inherit.
-		delete(s.sinkPermissions, sink)
-		delete(s.sinkAgentIDs, sink)
-		delete(s.sinkAuthMethods, sink)
-		s.detachClientSinkLocked(sink)
-		delete(s.clientSubscriptions, sink)
-		delete(s.sinkTransports, sink)
-		delete(s.sinkRemoteIPs, sink)
-		delete(s.sinkLocalEndpoints, sink)
-		delete(s.sinkUserAgents, sink)
-		delete(s.sinkProducers, sink)
-		delete(s.sinkSourceIDs, sink)
-		delete(s.sinkPermissionCeilings, sink)
-		delete(s.ownerSinks, sink)
-		delete(s.accessSubscriptions, sink)
-		delete(s.sinkScopes, sink)
-		delete(s.sinkAccountIDs, sink)
-		delete(s.sinkCredentialIDs, sink)
-		delete(s.sinkProvenDevices, sink)
-		delete(s.pendingChallenges, sink)
-		delete(s.hostsSubscriptions, sink)
-		delete(s.sinkRouted, sink)
-		delete(s.sinkServesHostLink, sink)
-		delete(s.tunnelExposureSubscriptions, sink)
-		tunnelSession := s.tunnelSessions[sink]
-		delete(s.tunnelSessions, sink)
-		routes := make([]*serverHostRoute, 0)
-		for id, route := range s.hostRoutes {
-			if route.sink == sink {
-				delete(s.hostRoutes, id)
-				routes = append(routes, route)
-			}
-		}
-		s.mu.Unlock()
-		for _, route := range routes {
-			route.close()
-		}
-		if tunnelSession != nil {
-			tunnelSession.teardown()
-		}
-		s.closeHostLinkChannelsForSink(sink)
-		s.relayAuthForget(sink)
-		s.cleanupMCPServerSubscriptions(sink)
-		s.notifyConnectedClientsChanged()
-		s.notePRStatusConnectionsChanged()
-		// A closed socket must stop receiving terminal output; the terminal outlives it.
-		s.releaseTerminalSubscriptions(sink, "")
-	}()
+	defer s.cleanupConnection(sink)
 
 	// A socket that never sends `hello` holds a connection slot and a goroutine forever.
 	// Node closes it after 15s with 4001; without the same deadline a half-open client (a
@@ -1659,7 +1605,9 @@ func (s *Server) ensureTerminalSlot(slot uint8, sink frameSink) *terminal.Sessio
 	})
 	// This helper only knows the slot; the id map is the canonical key and may not have an
 	// entry yet, so key the subscription by the session's own id.
-	s.registerTerminalSubscription(sink, created.ID, unsubscribe)
+	if !s.registerTerminalSubscription(sink, created.ID, unsubscribe) {
+		unsubscribe()
+	}
 	return created
 }
 
@@ -1865,7 +1813,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			view[id] = true
 		}
 		s.mu.Lock()
-		s.timelineViews[sink] = view
+		if _, connected := s.connections[sink]; connected {
+			s.timelineViews[sink] = view
+		}
 		s.mu.Unlock()
 		_ = s.sendSessionMsg(ctx, sink, "agent.timeline.set_subscription.response", map[string]any{
 			"requestId": base.RequestID,
@@ -6170,7 +6120,9 @@ func syncFromMetadata(meta directorysync.Metadata) map[string]any {
 func (s *Server) markDirectorySyncSink(sink frameSink) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.directorySyncSinks[sink] = true
+	if _, connected := s.connections[sink]; connected {
+		s.directorySyncSinks[sink] = true
+	}
 }
 
 // directorySyncEnabledFor reports whether this socket asked for directory sequencing.
