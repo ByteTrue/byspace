@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useMemo, useRef } from "react";
+import { useState, useCallback, useEffect, useMemo } from "react";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { ComboboxOption } from "@/widgets/combobox";
@@ -28,6 +28,18 @@ interface BranchSuggestionsSnapshot {
   cwd: string;
   connectionEpoch: number;
   payload: BranchSuggestionsPayload;
+}
+
+class BranchSuggestionsRequestError extends Error {
+  constructor(
+    message: string,
+    readonly serverId: string,
+    readonly cwd: string,
+    readonly connectionEpoch: number,
+  ) {
+    super(message);
+    this.name = "BranchSuggestionsRequestError";
+  }
 }
 
 export type BranchSuggestionScope = "local" | "remote" | "local-and-remote";
@@ -134,25 +146,39 @@ export function useBranchSwitcher({
   );
   const branchSuggestionsQueryEnabled =
     isOpen && isGitCheckout && Boolean(operations) && isConnected;
-  const requestEpochRef = useRef<number | null>(null);
   const branchSuggestionsQuery = useQuery({
     queryKey: branchSuggestionsQueryKey,
     queryFn: async (): Promise<BranchSuggestionsSnapshot> => {
-      if (!operations || !workspaceDirectory) {
-        throw new Error(t("common.errors.daemonConnectionUnavailable"));
-      }
+      const requestServerId = normalizedServerId;
+      const requestCwd = workspaceDirectory ?? "";
       const requestEpoch = connectionEpoch;
-      requestEpochRef.current = requestEpoch;
-      const payload = await operations.getBranchSuggestions(200);
-      if (payload.error) {
-        throw new Error(payload.error);
+      if (!operations || !workspaceDirectory) {
+        throw new BranchSuggestionsRequestError(
+          t("common.errors.daemonConnectionUnavailable"),
+          requestServerId,
+          requestCwd,
+          requestEpoch,
+        );
       }
-      return {
-        serverId: normalizedServerId,
-        cwd: workspaceDirectory,
-        connectionEpoch: requestEpoch,
-        payload,
-      };
+      try {
+        const payload = await operations.getBranchSuggestions(200);
+        if (payload.error) {
+          throw new Error(payload.error);
+        }
+        return {
+          serverId: requestServerId,
+          cwd: requestCwd,
+          connectionEpoch: requestEpoch,
+          payload,
+        };
+      } catch (error) {
+        throw new BranchSuggestionsRequestError(
+          error instanceof Error ? error.message : String(error),
+          requestServerId,
+          requestCwd,
+          requestEpoch,
+        );
+      }
     },
     enabled: branchSuggestionsQueryEnabled,
     retry: false,
@@ -163,25 +189,50 @@ export function useBranchSwitcher({
     branchSuggestionsQuery.data.serverId === normalizedServerId &&
     branchSuggestionsQuery.data.cwd === workspaceDirectory &&
     branchSuggestionsQuery.data.connectionEpoch === connectionEpoch;
+  const errorMatchesCurrentIdentity =
+    branchSuggestionsQuery.error instanceof BranchSuggestionsRequestError &&
+    branchSuggestionsQuery.error.serverId === normalizedServerId &&
+    branchSuggestionsQuery.error.cwd === (workspaceDirectory ?? "") &&
+    branchSuggestionsQuery.error.connectionEpoch === connectionEpoch;
   const branchSuggestions = dataMatchesCurrentIdentity
     ? branchSuggestionsQuery.data?.payload
     : undefined;
-  const refetchBranchSuggestions = branchSuggestionsQuery.refetch;
-  const previousEpochRef = useRef(connectionEpoch);
+
+  // Switching connection identity must not leave a same-key request in flight:
+  // TanStack dedupes a new fetch onto an unfinished fetch when there is no data.
+  // Cancel the old request on identity change so the effect below can start the
+  // current identity's request immediately.
   useEffect(() => {
-    const previousEpoch = previousEpochRef.current;
-    previousEpochRef.current = connectionEpoch;
+    return () => {
+      const query = queryClient
+        .getQueryCache()
+        .find({ queryKey: branchSuggestionsQueryKey, exact: true });
+      if (query && query.getObserversCount() <= 1) {
+        void queryClient.cancelQueries({ queryKey: branchSuggestionsQueryKey, exact: true });
+      }
+    };
+  }, [branchSuggestionsQueryKey, connectionEpoch, queryClient]);
+
+  // Let TanStack own invalidation and refetching. Current-identity failures are
+  // terminal until the user reopens the switcher or the query is invalidated;
+  // only stale-identity data/errors trigger an automatic refresh.
+  useEffect(() => {
     if (!branchSuggestionsQueryEnabled || dataMatchesCurrentIdentity) return;
-    if (requestEpochRef.current === connectionEpoch) return;
-    const hasStaleData = branchSuggestionsQuery.data !== undefined;
-    if (!hasStaleData && previousEpoch === connectionEpoch) return;
-    void refetchBranchSuggestions();
+    if (errorMatchesCurrentIdentity) return;
+    const queryState = queryClient.getQueryState(branchSuggestionsQueryKey);
+    if (queryState?.fetchStatus === "fetching" || queryState?.fetchStatus === "paused") {
+      return;
+    }
+    void queryClient.invalidateQueries({ queryKey: branchSuggestionsQueryKey, exact: true });
   }, [
     branchSuggestionsQuery.data,
+    branchSuggestionsQuery.error,
     branchSuggestionsQueryEnabled,
+    branchSuggestionsQueryKey,
     connectionEpoch,
     dataMatchesCurrentIdentity,
-    refetchBranchSuggestions,
+    errorMatchesCurrentIdentity,
+    queryClient,
   ]);
 
   const branchOptions = useMemo<BranchSwitcherOption[]>(() => {

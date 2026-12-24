@@ -63,6 +63,24 @@ function createBranchConnection(
   };
 }
 
+function connectionWithSuggestions(
+  getBranchSuggestions: BranchSwitcherConnection["getBranchSuggestions"],
+): BranchSwitcherConnection {
+  return {
+    getBranchSuggestions,
+    stashList: async (cwd) => ({ cwd, entries: [], error: null, requestId: "stash-list" }),
+    stashSave: async (cwd) => ({ cwd, success: true, error: null, requestId: "stash-save" }),
+    stashPop: async (cwd) => ({ cwd, success: true, error: null, requestId: "stash-pop" }),
+    checkoutSwitchBranch: async (cwd, branch) => ({
+      cwd,
+      success: true,
+      branch,
+      error: null,
+      requestId: "branch-switch",
+    }),
+  };
+}
+
 const toast: ToastApi = {
   show: () => undefined,
   copied: () => undefined,
@@ -397,6 +415,159 @@ it("hides old-epoch branch suggestions on same-path reconnect and accepts only t
       .getAll()
       .map((query) => query.queryKey),
   ).toEqual([checkoutBranchSuggestionsQueryKey(serverId, cwd)]);
+});
+
+it("refreshes a returning host when another host requested the same connection epoch number", async () => {
+  const cwd = "/repo-a";
+  const serverA = "server-a";
+  const serverB = "server-b";
+  const connectionA = createBranchConnection((_cwd, call) =>
+    call === 1 ? ["main", "a-epoch-1"] : ["main", "a-epoch-2"],
+  );
+  const connectionB = createBranchConnection(() => ["main", "b-epoch-2"]);
+  const view = renderSwitcher({
+    ...baseInput,
+    connection: connectionA,
+    normalizedServerId: serverA,
+    workspaceDirectory: cwd,
+    connectionEpoch: 1,
+  });
+  flushSync(() => view.current.setIsOpen(true));
+  await vi.waitFor(() => expect(connectionA.calls).toEqual([cwd]));
+  await vi.waitFor(() =>
+    expect(view.current.branchOptions.map((option) => option.id)).toEqual(["main", "a-epoch-1"]),
+  );
+
+  // The other host's request at epoch 2 must not suppress host A's refresh when
+  // host A returns at the same epoch number with its older epoch-1 cache still fresh.
+  view.render({
+    ...baseInput,
+    connection: connectionB,
+    normalizedServerId: serverB,
+    workspaceDirectory: cwd,
+    connectionEpoch: 2,
+  });
+  await vi.waitFor(() => expect(connectionB.calls).toEqual([cwd]));
+  await vi.waitFor(() =>
+    expect(view.current.branchOptions.map((option) => option.id)).toEqual(["main", "b-epoch-2"]),
+  );
+
+  view.render({
+    ...baseInput,
+    connection: connectionA,
+    normalizedServerId: serverA,
+    workspaceDirectory: cwd,
+    connectionEpoch: 2,
+  });
+  await vi.waitFor(() => expect(connectionA.calls).toEqual([cwd, cwd]));
+  await vi.waitFor(() =>
+    expect(view.current.branchOptions.map((option) => option.id)).toEqual(["main", "a-epoch-2"]),
+  );
+});
+
+it("replaces an in-flight initial fetch when the connection epoch changes", async () => {
+  const cwd = "/repo-a";
+  const oldCalls: string[] = [];
+  const oldResponse = deferred<BranchPayload>();
+  const oldConnection = connectionWithSuggestions(({ cwd: requestedCwd }) => {
+    oldCalls.push(requestedCwd);
+    return oldResponse.promise;
+  });
+  const freshCalls: string[] = [];
+  const freshResponse = deferred<BranchPayload>();
+  const freshConnection = connectionWithSuggestions(({ cwd: requestedCwd }) => {
+    freshCalls.push(requestedCwd);
+    return freshResponse.promise;
+  });
+  const view = renderSwitcher({
+    ...baseInput,
+    connection: oldConnection,
+    workspaceDirectory: cwd,
+  });
+  flushSync(() => view.current.setIsOpen(true));
+  await vi.waitFor(() => expect(oldCalls).toEqual([cwd]));
+
+  // With no cached data TanStack dedupes a same-key fetch onto the old promise.
+  // The epoch change must cancel that request and issue the new-epoch request now.
+  view.render({
+    ...baseInput,
+    connection: freshConnection,
+    connectionEpoch: 2,
+    workspaceDirectory: cwd,
+  });
+  await vi.waitFor(() => expect(freshCalls).toEqual([cwd]));
+
+  oldResponse.resolve(branchPayload(["main", "stale-epoch-1"]));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(view.current.branchOptions).toEqual([]);
+
+  freshResponse.resolve(branchPayload(["main", "epoch-2"]));
+  await vi.waitFor(() =>
+    expect(view.current.branchOptions.map((option) => option.id)).toEqual(["main", "epoch-2"]),
+  );
+});
+
+it("keeps the refreshed epoch when a superseded initial request rejects late", async () => {
+  const cwd = "/repo-a";
+  const oldCalls: string[] = [];
+  const oldResponse = deferred<BranchPayload>();
+  const oldConnection = connectionWithSuggestions(({ cwd: requestedCwd }) => {
+    oldCalls.push(requestedCwd);
+    return oldResponse.promise;
+  });
+  const freshCalls: string[] = [];
+  const freshResponse = deferred<BranchPayload>();
+  const freshConnection = connectionWithSuggestions(({ cwd: requestedCwd }) => {
+    freshCalls.push(requestedCwd);
+    return freshResponse.promise;
+  });
+  const view = renderSwitcher({
+    ...baseInput,
+    connection: oldConnection,
+    workspaceDirectory: cwd,
+  });
+  flushSync(() => view.current.setIsOpen(true));
+  await vi.waitFor(() => expect(oldCalls).toEqual([cwd]));
+
+  view.render({
+    ...baseInput,
+    connection: freshConnection,
+    connectionEpoch: 2,
+    workspaceDirectory: cwd,
+  });
+  await vi.waitFor(() => expect(freshCalls).toEqual([cwd]));
+
+  oldResponse.reject(new Error("old connection closed"));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(view.current.branchOptions).toEqual([]);
+  expect(freshCalls).toEqual([cwd]);
+
+  freshResponse.resolve(branchPayload(["main", "epoch-2"]));
+  await vi.waitFor(() =>
+    expect(view.current.branchOptions.map((option) => option.id)).toEqual(["main", "epoch-2"]),
+  );
+});
+
+it("does not loop retries after the current connection request fails", async () => {
+  let calls = 0;
+  const connection = connectionWithSuggestions(async ({ cwd }) => {
+    calls += 1;
+    return { ...branchPayload([]), cwd, error: "suggestions unavailable" };
+  });
+  const view = renderSwitcher({
+    ...baseInput,
+    connection,
+    workspaceDirectory: "/repo-a",
+  });
+  flushSync(() => view.current.setIsOpen(true));
+  await vi.waitFor(() => expect(calls).toBe(1));
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  expect(calls).toBe(1);
+  expect(view.current.branchOptions).toEqual([]);
+
+  flushSync(() => view.current.setIsOpen(false));
+  flushSync(() => view.current.setIsOpen(true));
+  await vi.waitFor(() => expect(calls).toBe(2));
 });
 
 it("writes a stash with the active directory and restores it on the next switch to its branch", async () => {
