@@ -23,6 +23,40 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const exists = (relative) => existsSync(join(repoRoot, relative));
 
+// ADR filenames are permanent identifiers: docs and issues link to them by number, and a duplicate
+// makes ADR-0011 ambiguous. The two historical 0004 files stay as named exceptions; every other
+// number is unique, and a third 0004 is a duplicate like any other.
+const HISTORICAL_ADR_DUPLICATES = new Set([
+  "0004-chief-context-region-in-agents-md.md",
+  "0004-mcp-hub-over-stdio.md",
+]);
+
+function adrNumberViolations(files) {
+  const byNumber = new Map();
+  for (const file of files) {
+    const match = /^(\d{4})-.+\.md$/.exec(file);
+    if (!match) continue;
+    const number = match[1];
+    if (!byNumber.has(number)) byNumber.set(number, []);
+    byNumber.get(number).push(file);
+  }
+
+  const violations = [];
+  for (const [number, names] of byNumber) {
+    if (number === "0004") {
+      const unexpected = names.filter((name) => !HISTORICAL_ADR_DUPLICATES.has(name)).sort();
+      if (unexpected.length > 0) {
+        violations.push(`0004: unexpected file(s) ${unexpected.join(", ")}`);
+      }
+      continue;
+    }
+    if (names.length > 1) {
+      violations.push(`${number}: ${names.sort().join(", ")}`);
+    }
+  }
+  return violations;
+}
+
 // .oxlintrc.json is JSONC (comments inside the overrides), and the repo has no JSONC parser on the
 // Node side — the same constraint scripts/relay-worker.test.mjs:26 works around. ignorePatterns is a
 // top-level array of quoted strings, which a targeted regex reads without one.
@@ -519,4 +553,45 @@ test("unified release matrix removes nogui/byspace-cli splits and retired platfo
     const body = readFileSync(join(repoRoot, installer), "utf8");
     assert.doesNotMatch(body, /Wails/, `${installer} should not carry stale Wails comments`);
   }
+});
+
+// ADR filenames are permanent identifiers: docs and issues link to them by number, and a duplicate
+// makes ADR-0011 ambiguous. The two historical 0004 files stay as named exceptions; every other
+// number is unique, and a third 0004 is a duplicate like any other.
+test("ADR numbers are unique except the two historical 0004 files", () => {
+  const adrFiles = readdirSync(join(repoRoot, "docs", "adr")).filter((name) =>
+    name.endsWith(".md"),
+  );
+  assert.deepEqual(
+    adrNumberViolations(adrFiles),
+    [],
+    "docs/adr contains duplicate ADR numbers outside the historical 0004 pair",
+  );
+  assert.deepEqual(
+    adrFiles.filter((name) => name.startsWith("0004-")).sort(),
+    ["0004-chief-context-region-in-agents-md.md", "0004-mcp-hub-over-stdio.md"],
+    "the two historical 0004 ADRs must stay in place",
+  );
+  assert.ok(
+    adrFiles.some((name) => name.startsWith("0011-")),
+    "mainline ADR-0011 must stay numbered 0011",
+  );
+});
+
+test("ADR numbering guard rejects a future duplicate and a third 0004", () => {
+  const historical = [
+    "0004-chief-context-region-in-agents-md.md",
+    "0004-mcp-hub-over-stdio.md",
+    "0011-multiple-relay-endpoints-and-route-priority.md",
+  ];
+  assert.deepEqual(adrNumberViolations(historical), []);
+
+  const duplicate = adrNumberViolations([...historical, "0012-first.md", "0012-second.md"]);
+  assert.match(duplicate.join("\n"), /0012/);
+
+  const third0004 = adrNumberViolations([...historical, "0004-third.md"]);
+  assert.match(third0004.join("\n"), /0004/);
+
+  const duplicateMainline = adrNumberViolations([...historical, "0011-second.md"]);
+  assert.match(duplicateMainline.join("\n"), /0011/);
 });
