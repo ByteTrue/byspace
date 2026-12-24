@@ -3,11 +3,11 @@ package server
 import (
 	"encoding/json"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/gitdiff"
-	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
 // diffUpdatePayloads returns the payload of every checkout_diff_update sent to sink.
@@ -152,69 +152,76 @@ func waitForDiffUpdate(t *testing.T, sink *recordingSink, match func(map[string]
 func TestDiffSubscriptionSerializesConcurrentRevisions(t *testing.T) {
 	dir := t.TempDir()
 	gitInit(t, dir)
-	srv := newTestServer(t, t.TempDir())
-	sink := addTestClient(srv)
-	defer removeTestClient(srv, sink)
+	writeRepoFile(t, dir, "a.txt", "one\n")
+	gitIn(t, dir, "add", ".")
+	gitIn(t, dir, "commit", "-qm", "one")
+	writeRepoFile(t, dir, "a.txt", "one\ntwo\n")
 
-	const subID = "diff_concurrent"
-	srv.mu.Lock()
-	srv.diffSubs[subID] = diffSubscription{id: subID, sink: sink, cwd: dir, generation: 1}
-	if srv.diffSent == nil {
-		srv.diffSent = make(map[string]map[string]uint64)
-	}
-	srv.diffSent[subID] = map[string]uint64{}
-	srv.mu.Unlock()
+	srv := newTestServer(t, t.TempDir())
+	compare := map[string]any{"mode": "uncommitted"}
+	anchor := addTestClient(srv)
+	anchorEnds := watchDiffEnds(anchor)
+	srv.RegisterDiffSubscription("diff_anchor", anchor, dir, compare)
+	awaitDiffPayload(t, anchorEnds, anchor, func(payload map[string]any) bool {
+		return addedLines(payload, "a.txt") == 1
+	}, "anchor initial revision")
+
+	sink := addTestClient(srv)
+	sinkEnds := watchDiffEnds(sink)
+	srv.RegisterDiffSubscription("diff_concurrent", sink, dir, compare)
+	awaitDiffPayload(t, sinkEnds, sink, func(payload map[string]any) bool {
+		return addedLines(payload, "a.txt") == 1
+	}, "initial revision")
+	baseline := len(sink.binarySnapshot())
 
 	firstBegin := make(chan struct{})
-	secondBegin := make(chan struct{})
 	releaseFirst := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseFirst) }) }
+	t.Cleanup(release)
+	sink.mu.Lock()
 	sink.onBinary = func(frame []byte) {
-		if len(frame) < 2 || frame[0] != gitdiff.OpcodeBegin {
+		if len(frame) == 0 {
+			return
+		}
+		if frame[0] == gitdiff.OpcodeEnd {
+			sinkEnds <- struct{}{}
+			return
+		}
+		if frame[0] != gitdiff.OpcodeBegin || len(frame) < 2 {
 			return
 		}
 		var header gitdiff.BeginHeader
-		if json.Unmarshal(frame[2+int(frame[1]):], &header) != nil {
+		if json.Unmarshal(frame[2+int(frame[1]):], &header) != nil || header.Revision != 2 {
 			return
 		}
-		switch header.Revision {
-		case 1:
+		select {
+		case <-firstBegin:
+		default:
 			close(firstBegin)
 			<-releaseFirst
-		case 2:
-			close(secondBegin)
 		}
 	}
+	sink.mu.Unlock()
 
-	result := func(revision uint64, path string) gitdiff.Result {
-		return gitdiff.Result{
-			Revision: revision,
-			Files:    []workspace.ParsedDiffFile{{Path: path, Additions: int(revision)}},
-			Changed:  []string{path},
-		}
-	}
-	key := gitdiff.Key{Cwd: dir}
-	firstDone := make(chan struct{})
-	go func() {
-		srv.deliverDiffUpdate(subID, sink, dir, map[string]any{"mode": "uncommitted"}, key, 1, result(1, "one.txt"))
-		close(firstDone)
-	}()
-	<-firstBegin
-	secondDone := make(chan struct{})
-	go func() {
-		srv.deliverDiffUpdate(subID, sink, dir, map[string]any{"mode": "uncommitted"}, key, 1, result(2, "two.txt"))
-		close(secondDone)
-	}()
-	select {
-	case <-secondBegin:
-	case <-time.After(100 * time.Millisecond):
-	}
-	close(releaseFirst)
-	<-firstDone
-	<-secondDone
+	writeRepoFile(t, dir, "a.txt", "one\ntwo\nthree\n")
+	srv.markWorkingTreeChange(dir)
+	awaitSignal(t, firstBegin, "first concurrent revision Begin")
+	writeRepoFile(t, dir, "a.txt", "one\ntwo\nthree\nfour\n")
+	srv.markWorkingTreeChange(dir)
+	awaitDiffPayload(t, anchorEnds, anchor, func(payload map[string]any) bool {
+		return addedLines(payload, "a.txt") == 3
+	}, "second concurrent revision")
+	release()
 
-	frames := sink.binarySnapshot()
+	awaitSignal(t, sinkEnds, "first concurrent revision End")
+	awaitSignal(t, sinkEnds, "second concurrent revision End")
+	srv.UnregisterDiffSubscription("diff_concurrent")
+	srv.UnregisterDiffSubscription("diff_anchor")
+
+	frames := sink.binarySnapshot()[baseline:]
 	if len(frames) != 6 {
-		t.Fatalf("frame count = %d, want two complete revision groups", len(frames))
+		t.Fatalf("frame count = %d, want two complete revision groups; opcodes=%v", len(frames), frameOpcodes(frames))
 	}
 	wantOpcodes := []byte{gitdiff.OpcodeBegin, gitdiff.OpcodeBodies, gitdiff.OpcodeEnd, gitdiff.OpcodeBegin, gitdiff.OpcodeBodies, gitdiff.OpcodeEnd}
 	for i, want := range wantOpcodes {
@@ -222,8 +229,8 @@ func TestDiffSubscriptionSerializesConcurrentRevisions(t *testing.T) {
 			t.Fatalf("frame %d opcode = %d, want %d; concurrent revisions interleaved", i, frames[i][0], want)
 		}
 	}
-	if payloads := diffPayloadsFromFrames(t, frames); len(payloads) != 2 {
-		t.Fatalf("client assembled %d revisions, want 2", len(payloads))
+	if payloads := diffPayloadsFromFrames(t, frames); len(payloads) != 2 || addedLines(payloads[1], "a.txt") != 3 {
+		t.Fatalf("client assembled %v, want two revisions ending at three added lines", payloads)
 	}
 }
 
@@ -268,26 +275,34 @@ func TestDiffSubscriptionSerializesUnregisterAndReregister(t *testing.T) {
 	gitInit(t, dir)
 	writeRepoFile(t, dir, "a.txt", "one\n")
 	gitIn(t, dir, "add", ".")
-	gitIn(t, dir, "commit", "-m", "one")
+	gitIn(t, dir, "commit", "-qm", "one")
 	writeRepoFile(t, dir, "a.txt", "one\ntwo\n")
 
 	srv := newTestServer(t, t.TempDir())
 	compare := map[string]any{"mode": "uncommitted"}
 	anchor := addTestClient(srv)
-	defer removeTestClient(srv, anchor)
+	anchorEnds := watchDiffEnds(anchor)
 	srv.RegisterDiffSubscription("diff_anchor", anchor, dir, compare)
+	awaitDiffPayload(t, anchorEnds, anchor, func(payload map[string]any) bool {
+		return addedLines(payload, "a.txt") == 1
+	}, "anchor initial revision")
 	defer srv.UnregisterDiffSubscription("diff_anchor")
-	waitForDiffUpdate(t, anchor, func(map[string]any) bool { return true })
+
 	sink := addTestClient(srv)
-	defer removeTestClient(srv, sink)
+	sinkEnds := watchDiffEnds(sink)
 	srv.RegisterDiffSubscription("diff_lifecycle", sink, dir, compare)
+	awaitDiffPayload(t, sinkEnds, sink, func(payload map[string]any) bool {
+		return addedLines(payload, "a.txt") == 1
+	}, "initial revision")
 	defer srv.UnregisterDiffSubscription("diff_lifecycle")
-	waitForDiffUpdate(t, sink, func(map[string]any) bool { return true })
 	baseline := len(sink.binarySnapshot())
 
-	blockDelivery := make(chan struct{})
 	firstBegin := make(chan struct{})
 	releaseFirst := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseFirst) }) }
+	t.Cleanup(release)
+	sink.mu.Lock()
 	sink.onBinary = func(frame []byte) {
 		if len(frame) < 2 || frame[0] != gitdiff.OpcodeBegin {
 			return
@@ -297,51 +312,40 @@ func TestDiffSubscriptionSerializesUnregisterAndReregister(t *testing.T) {
 			return
 		}
 		select {
-		case <-blockDelivery:
+		case <-firstBegin:
 		default:
-			return
+			close(firstBegin)
+			<-releaseFirst
 		}
-		close(firstBegin)
-		<-releaseFirst
 	}
-	close(blockDelivery)
-	firstDone := make(chan struct{})
-	key := diffKey(dir, compare)
-	srv.mu.Lock()
-	generation := srv.diffSubs["diff_lifecycle"].generation
-	srv.mu.Unlock()
-	go func() {
-		srv.deliverDiffUpdate("diff_lifecycle", sink, dir, compare, key, generation, gitdiff.Result{
-			Revision: 2,
-			Files:    []workspace.ParsedDiffFile{{Path: "two.txt", Additions: 2}},
-			Changed:  []string{"two.txt"},
-		})
-		close(firstDone)
-	}()
-	<-firstBegin
+	sink.mu.Unlock()
+
+	writeRepoFile(t, dir, "a.txt", "one\ntwo\nthree\n")
+	srv.markWorkingTreeChange(dir)
+	awaitSignal(t, firstBegin, "blocked revision 2 Begin")
+
 	replaced := make(chan struct{})
 	go func() {
 		srv.UnregisterDiffSubscription("diff_lifecycle")
 		srv.RegisterDiffSubscription("diff_lifecycle", sink, dir, compare)
 		close(replaced)
 	}()
-	select {
-	case <-replaced:
-	case <-time.After(100 * time.Millisecond):
-	}
-	close(releaseFirst)
-	<-firstDone
-	<-replaced
+	release()
+	awaitSignal(t, replaced, "replacement registration")
 
 	frames := sink.binarySnapshot()[baseline:]
-	if len(frames) != 6 {
-		t.Fatalf("frame count = %d, want the in-flight revision and the replacement replay", len(frames))
+	if len(frames) != 4 {
+		t.Fatalf("frame count = %d, want the truncated old Begin and one complete replacement group; opcodes=%v", len(frames), frameOpcodes(frames))
 	}
-	wantOpcodes := []byte{gitdiff.OpcodeBegin, gitdiff.OpcodeBodies, gitdiff.OpcodeEnd, gitdiff.OpcodeBegin, gitdiff.OpcodeBodies, gitdiff.OpcodeEnd}
+	wantOpcodes := []byte{gitdiff.OpcodeBegin, gitdiff.OpcodeBegin, gitdiff.OpcodeBodies, gitdiff.OpcodeEnd}
 	for i, want := range wantOpcodes {
 		if frames[i][0] != want {
 			t.Fatalf("frame %d opcode = %d, want %d; lifecycle replacement interleaved deliveries", i, frames[i][0], want)
 		}
+	}
+	payloads := diffPayloadsFromFrames(t, frames)
+	if len(payloads) != 1 || addedLines(payloads[0], "a.txt") != 2 {
+		t.Fatalf("replacement payloads = %v, want the committed revision with two added lines", payloads)
 	}
 }
 
@@ -352,20 +356,35 @@ func TestUnregisteredDiffSubscriptionStopsDelivery(t *testing.T) {
 	gitInit(t, dir)
 	writeRepoFile(t, dir, "a.txt", "one\n")
 	gitIn(t, dir, "add", ".")
-	gitIn(t, dir, "commit", "-m", "one")
+	gitIn(t, dir, "commit", "-qm", "one")
+	writeRepoFile(t, dir, "a.txt", "one\ntwo\n")
 
 	srv := newTestServer(t, t.TempDir())
+	compare := map[string]any{"mode": "uncommitted"}
+	anchor := addTestClient(srv)
+	anchorEnds := watchDiffEnds(anchor)
+	srv.RegisterDiffSubscription("diff_anchor", anchor, dir, compare)
+	awaitDiffPayload(t, anchorEnds, anchor, func(payload map[string]any) bool {
+		return addedLines(payload, "a.txt") == 1
+	}, "anchor initial revision")
+	defer srv.UnregisterDiffSubscription("diff_anchor")
+
 	sink := addTestClient(srv)
-	srv.RegisterDiffSubscription("diff_1", sink, dir, map[string]any{"mode": "uncommitted"})
-	waitForDiffUpdate(t, sink, func(map[string]any) bool { return true })
+	sinkEnds := watchDiffEnds(sink)
+	srv.RegisterDiffSubscription("diff_1", sink, dir, compare)
+	awaitDiffPayload(t, sinkEnds, sink, func(payload map[string]any) bool {
+		return addedLines(payload, "a.txt") == 1
+	}, "initial revision")
 	srv.UnregisterDiffSubscription("diff_1")
 
-	writeRepoFile(t, dir, "a.txt", "one\ntwo\n")
+	writeRepoFile(t, dir, "a.txt", "one\ntwo\nthree\n")
 	srv.markWorkingTreeChange(dir)
-	time.Sleep(600 * time.Millisecond)
+	awaitDiffPayload(t, anchorEnds, anchor, func(payload map[string]any) bool {
+		return addedLines(payload, "a.txt") == 2
+	}, "later revision observed by the anchor")
 
-	if updates := diffUpdatePayloads(t, sink); len(updates) != 1 {
-		t.Fatalf("a released subscription still received updates: %d", len(updates))
+	if frames := sink.binarySnapshot(); len(frames) != 3 {
+		t.Fatalf("a released subscription received %d frames (%v), want only its initial revision", len(frames), frameOpcodes(frames))
 	}
 }
 
