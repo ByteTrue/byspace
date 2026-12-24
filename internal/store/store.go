@@ -171,9 +171,9 @@ type Store struct {
 	inboxRevision uint64
 	// A delayed provider write can carry the parent it read before Detach.
 	// Only snapshots held by this daemon can predate that durable update.
-	detached              map[string]chiefAdoption
-	writeCatalog          func(string, []byte, os.FileMode) error
-	labelStorageUncertain bool
+	detached             map[string]chiefAdoption
+	writeLabelFile       func(string, []byte, os.FileMode) error
+	pendingLabelRollback *labelRollback
 }
 
 type chiefAdoption struct {
@@ -200,7 +200,7 @@ func hasWorkspaceLabel(ws WorkspaceRecord, target string) bool {
 
 // New creates a Store rooted at homeDir.
 func New(homeDir string) *Store {
-	return &Store{homeDir: homeDir, writeCatalog: home.WriteAtomic}
+	return &Store{homeDir: homeDir, writeLabelFile: home.WriteAtomic}
 }
 
 // EnsureHomeWorkspace ensures the daemon-owned Chief home workspace ($BYSPACE_HOME/chief)
@@ -1299,8 +1299,8 @@ type LabelDefinition struct {
 
 // ListLabels returns all persisted workspace label definitions.
 func (s *Store) ListLabels() ([]LabelDefinition, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	catalog, err := s.loadLabelCatalogLocked()
 	return catalog.Labels, err
 }
@@ -1325,6 +1325,15 @@ func NormalizeLabelName(name string) string {
 // labels, and a rename or delete miss the assignments spelled the other way.
 func LabelKey(name string) string {
 	return strings.ToLower(NormalizeLabelName(name))
+}
+
+// Mirrors WORKSPACE_LABEL_COLORS in web/src/protocol/workspace-labels.ts.
+func validLabelColor(color string) bool {
+	switch color {
+	case "violet", "sky", "emerald", "orange", "pink", "indigo", "teal", "red", "amber", "blue":
+		return true
+	}
+	return false
 }
 
 func requireLabelName(raw string) (string, error) {
@@ -1356,6 +1365,11 @@ func (s *Store) SetWorkspaceLabelAssignment(workspaceID string, lbl LabelDefinit
 	if err != nil {
 		return LabelAssignmentResult{}, err
 	}
+	// A pending rollback must finish before we read any assignments.
+	catalog, err := s.loadLabelCatalogLocked()
+	if err != nil {
+		return LabelAssignmentResult{}, err
+	}
 	workspaces, err := readJSONArray[WorkspaceRecord](s.workspacesPath())
 	if err != nil {
 		return LabelAssignmentResult{}, err
@@ -1371,13 +1385,6 @@ func (s *Store) SetWorkspaceLabelAssignment(workspaceID string, lbl LabelDefinit
 		return LabelAssignmentResult{}, &LabelError{Code: "workspace_not_found", Message: "Workspace not found"}
 	}
 
-	// The catalog file and the catalog object share a path, so every writer has to use the catalog
-	// shape. Reading it as a bare array returned nothing once anything else had written the
-	// generation, and the rewrite that followed dropped every label the array had not carried.
-	catalog, err := s.loadLabelCatalogLocked()
-	if err != nil {
-		return LabelAssignmentResult{}, err
-	}
 	key := LabelKey(name)
 	definition := LabelDefinition{Name: name, Color: lbl.Color}
 	existing := false
@@ -1395,6 +1402,9 @@ func (s *Store) SetWorkspaceLabelAssignment(workspaceID string, lbl LabelDefinit
 	}
 	var changedCatalog *LabelCatalog
 	if !existing && assigned {
+		if !validLabelColor(definition.Color) {
+			return LabelAssignmentResult{}, &LabelError{Code: "invalid_request", Message: "Invalid label color"}
+		}
 		catalog.Labels = append(catalog.Labels, definition)
 		changedCatalog = &catalog
 		result.CatalogChanged = true
@@ -1530,6 +1540,9 @@ func (s *Store) UpdateLabel(name string, newName, color *string) (LabelUpdateRes
 		}
 	}
 	nameChanged := target != nil && *target != existing.Name
+	if color != nil && !validLabelColor(*color) {
+		return LabelUpdateResult{}, &LabelError{Code: "invalid_request", Message: "Invalid label color"}
+	}
 	colorChanged := color != nil && *color != existing.Color
 	if !nameChanged && !colorChanged {
 		return LabelUpdateResult{Label: existing}, nil
@@ -1566,10 +1579,13 @@ func (s *Store) UpdateLabel(name string, newName, color *string) (LabelUpdateRes
 
 // InspectLabelUsage counts the workspaces that carry the label, for the delete confirmation.
 func (s *Store) InspectLabelUsage(name string) (int, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	normalized, err := requireLabelName(name)
 	if err != nil {
+		return 0, err
+	}
+	if _, err := s.loadLabelCatalogLocked(); err != nil {
 		return 0, err
 	}
 	key := LabelKey(normalized)
@@ -2196,9 +2212,39 @@ func (s *Store) labelCatalogPath() string {
 
 // LoadLabelCatalog returns the catalog, bootstrapping a generation on first read.
 func (s *Store) LoadLabelCatalog() (LabelCatalog, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.loadLabelCatalogLocked()
+}
+
+// Keep only a failed synchronous rollback in memory. A later label operation
+// can retry it, but must never overwrite intervening workspace edits.
+type labelRollback struct{ before, after []byte }
+
+func (s *Store) retryLabelRollbackLocked() error {
+	pending := s.pendingLabelRollback
+	if pending == nil {
+		return nil
+	}
+	path := s.workspacesPath()
+	current, err := os.ReadFile(path)
+	if err != nil {
+		return labelRollbackError()
+	}
+	if !bytes.Equal(current, pending.before) {
+		if !bytes.Equal(current, pending.after) {
+			return labelRollbackError()
+		}
+		if err := s.writeLabelFile(path, pending.before, 0600); err != nil {
+			return labelRollbackError()
+		}
+	}
+	s.pendingLabelRollback = nil
+	return nil
+}
+
+func labelRollbackError() error {
+	return &LabelError{Code: "workspace_label_storage_uncertain", Message: "Label rollback failed. Check the workspace and label files before retrying."}
 }
 
 func labelStorageError() error {
@@ -2206,8 +2252,8 @@ func labelStorageError() error {
 }
 
 func (s *Store) loadLabelCatalogLocked() (LabelCatalog, error) {
-	if s.labelStorageUncertain {
-		return LabelCatalog{}, labelStorageError()
+	if err := s.retryLabelRollbackLocked(); err != nil {
+		return LabelCatalog{}, err
 	}
 	b, err := os.ReadFile(s.labelCatalogPath())
 	if os.IsNotExist(err) {
@@ -2216,18 +2262,23 @@ func (s *Store) loadLabelCatalogLocked() (LabelCatalog, error) {
 	if err != nil {
 		return LabelCatalog{}, labelStorageError()
 	}
+	// A missing sequence must not decode to the legitimate initial zero.
 	var disk struct {
 		Generation string            `json:"generation"`
 		HeadSeq    *int              `json:"headSeq"`
 		Labels     []LabelDefinition `json:"labels"`
 	}
-	if err := json.Unmarshal(b, &disk); err != nil || strings.TrimSpace(disk.Generation) == "" || disk.HeadSeq == nil || *disk.HeadSeq < 0 || disk.Labels == nil {
+	if err := json.Unmarshal(b, &disk); err != nil {
+		return LabelCatalog{}, labelStorageError()
+	}
+	invalidRevision := strings.TrimSpace(disk.Generation) == "" || disk.HeadSeq == nil || *disk.HeadSeq < 0
+	if invalidRevision || disk.Labels == nil {
 		return LabelCatalog{}, labelStorageError()
 	}
 	seen := make(map[string]bool, len(disk.Labels))
 	for _, label := range disk.Labels {
 		key := LabelKey(label.Name)
-		if key == "" || seen[key] {
+		if key == "" || seen[key] || !validLabelColor(label.Color) {
 			return LabelCatalog{}, labelStorageError()
 		}
 		seen[key] = true
@@ -2241,12 +2292,12 @@ type LabelRevision struct {
 	Seq        int
 }
 
-// Serialize the content and its sequence together. If the second atomic write
+// Nil inputs leave the corresponding file untouched. If the second atomic write
 // fails, undo any assignment changes while still holding the store lock. This
 // covers synchronous failures, not a process crash between the two files.
 func (s *Store) commitLabelsLocked(catalog *LabelCatalog, workspaces []WorkspaceRecord) (LabelRevision, error) {
 	var revision LabelRevision
-	var data, previous []byte
+	var data, previous, assignments []byte
 	var err error
 	if catalog != nil {
 		catalog.HeadSeq++
@@ -2266,16 +2317,21 @@ func (s *Store) commitLabelsLocked(catalog *LabelCatalog, workspaces []Workspace
 				return LabelRevision{}, err
 			}
 		}
-		if err := writeJSONArray(s.workspacesPath(), workspaces); err != nil {
+		assignments, err = json.MarshalIndent(workspaces, "", "  ")
+		if err != nil {
+			return LabelRevision{}, err
+		}
+		assignments = append(assignments, '\n')
+		if err := home.WriteAtomic(s.workspacesPath(), assignments, 0600); err != nil {
 			return LabelRevision{}, err
 		}
 	}
 	if catalog != nil {
-		if err := s.writeCatalog(s.labelCatalogPath(), append(data, '\n'), 0o600); err != nil {
+		if err := s.writeLabelFile(s.labelCatalogPath(), append(data, '\n'), 0o600); err != nil {
 			if previous != nil {
-				if restoreErr := home.WriteAtomic(s.workspacesPath(), previous, 0o600); restoreErr != nil {
-					s.labelStorageUncertain = true
-					return LabelRevision{}, labelStorageError()
+				if restoreErr := s.writeLabelFile(s.workspacesPath(), previous, 0o600); restoreErr != nil {
+					s.pendingLabelRollback = &labelRollback{before: previous, after: assignments}
+					return LabelRevision{}, labelRollbackError()
 				}
 			}
 			return LabelRevision{}, fmt.Errorf("save label catalog: %w", err)

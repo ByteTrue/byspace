@@ -74,8 +74,7 @@ $BYSPACE_HOME/
 ├── projects/
 │   ├── projects.json                    # Project registry
 │   ├── workspaces.json                  # Workspace registry
-│   ├── workspace-labels.json            # Shared host-local label catalog
-│   ├── workspace-labels.transaction.json # Recoverable catalog/assignment compound commit
+│   ├── labels.json                      # Shared host-local label catalog
 │   └── icons/                           # Host-local custom project icon images
 ├── runtime/
 │   └── managed-processes/
@@ -462,7 +461,7 @@ Array of workspace records. A workspace is a specific working directory within a
 
 ### Workspace label catalog
 
-**Path:** `$BYSPACE_HOME/projects/workspace-labels.json`
+**Path:** `$BYSPACE_HOME/projects/labels.json`
 
 The catalog is shared by every workspace on one host. A definition contains a display name and one
 of the ten identity colour names (`WORKSPACE_LABEL_COLORS` in
@@ -471,18 +470,15 @@ unique within that file. Definitions have no portable ID or principal owner and 
 last assignment. Editing a label takes a new name, a new colour, or both in one commit, so the two
 fields cannot land half-applied. Workspaces store label names, so a rename and a delete rewrite
 workspace assignments through one serialized compound commit while a recolour is catalog-only; a
-rename onto a name the host already has is refused rather than merged. A prepared
-`workspace-labels.transaction.json` contains both before and after images. The daemon writes the
-catalog and workspace files, then atomically changes the transaction to committed; that phase
-change is the durable commit point. Recovery rolls prepared transactions back before either
-directory is served. A committed marker proves both data files were already written, so recovery
-only loads the current catalog and retries marker cleanup; it never reapplies stale workspace
-after-images over later registry mutations. A request rejected before the commit point therefore
-cannot take effect after restart. If the live daemon cannot determine or restore the durable state,
-the workspace registry freezes every write and later label mutations fail with
-`workspace_label_storage_uncertain` until daemon restart performs recovery. Reads remain available,
-but may reflect the last acknowledged cache until restart. Workspace directory and catalog updates
-publish only after the commit point; publication failure does not roll durable state back.
+rename onto a name the host already has is refused rather than merged.
+
+Only a missing catalog starts a new sequence. Repair an unreadable or malformed catalog before
+retrying. Each catalog revision and its definitions share one atomic write. Clients receive updates
+only after both the assignments and the catalog have been saved. If the catalog write fails, the
+store restores the previous assignments. If that restore also fails, the next label operation retries
+it after storage is repaired. It refuses to overwrite intervening workspace edits. In that case,
+check both files against a known-good backup before restarting. There is no crash journal: a process
+exit between the two writes can leave the two files out of sync.
 
 `projectId` is still a real FK: workspace records should have a matching project record. Read-only
 history surfaces tolerate transient orphaned workspaces by omitting those rows so one bad FK cannot

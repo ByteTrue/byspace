@@ -19,8 +19,13 @@ func TestLabelCatalogWriteFailurePreservesAssignments(t *testing.T) {
 	st, ids := newLabelStore(t, 1)
 	assign(t, st, ids[0], "A", "red", true)
 	before := mustLoadLabelCatalog(t, st)
-	writer := st.writeCatalog
-	st.writeCatalog = func(string, []byte, os.FileMode) error { return os.ErrPermission }
+	writer := st.writeLabelFile
+	st.writeLabelFile = func(path string, data []byte, mode os.FileMode) error {
+		if filepath.Base(path) == "labels.json" {
+			return os.ErrPermission
+		}
+		return writer(path, data, mode)
+	}
 	if _, err := st.SetWorkspaceLabelAssignment(ids[0], LabelDefinition{Name: "B", Color: "sky"}, true); err == nil {
 		t.Error("acknowledged failed create")
 	}
@@ -37,12 +42,51 @@ func TestLabelCatalogWriteFailurePreservesAssignments(t *testing.T) {
 	if after := mustLoadLabelCatalog(t, st); after.HeadSeq != before.HeadSeq || len(after.Labels) != 1 || after.Labels[0].Name != "A" {
 		t.Fatalf("catalog changed: %+v", after)
 	}
-	st.writeCatalog = writer
+	st.writeLabelFile = writer
 	if _, err := st.UpdateLabel("A", &name, nil); err != nil {
 		t.Fatal(err)
 	}
 	if after := mustLoadLabelCatalog(t, st); after.HeadSeq != before.HeadSeq+1 || after.Labels[0].Name != name {
 		t.Fatalf("retry: %+v", after)
+	}
+}
+
+func TestLabelRollbackFailureAllowsRetryAfterRepair(t *testing.T) {
+	st, ids := newLabelStore(t, 1)
+	writer := st.writeLabelFile
+	st.writeLabelFile = func(string, []byte, os.FileMode) error { return os.ErrPermission }
+	_, err := st.SetWorkspaceLabelAssignment(ids[0], LabelDefinition{Name: "B", Color: "sky"}, true)
+	if labelErrorCode(err) != "workspace_label_storage_uncertain" {
+		t.Fatalf("rollback failure: %v", err)
+	}
+	if _, err := st.DeleteLabel("B"); labelErrorCode(err) != "workspace_label_storage_uncertain" {
+		t.Fatalf("mutation after failed rollback: %v", err)
+	}
+	st.writeLabelFile = writer
+	if _, err := st.SetWorkspaceLabelAssignment(ids[0], LabelDefinition{Name: "C", Color: "red"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if labels := labelsOf(t, st, ids[0]); len(labels) != 1 || labels[0] != "C" {
+		t.Fatalf("retry kept rejected assignments: %v", labels)
+	}
+}
+
+func TestLabelRetryPreservesInterveningWorkspaceEdits(t *testing.T) {
+	st, ids := newLabelStore(t, 1)
+	writer := st.writeLabelFile
+	st.writeLabelFile = func(string, []byte, os.FileMode) error { return os.ErrPermission }
+	if _, err := st.SetWorkspaceLabelAssignment(ids[0], LabelDefinition{Name: "B", Color: "sky"}, true); err == nil {
+		t.Fatal("expected double failure")
+	}
+	st.writeLabelFile = writer
+	if _, _, err := st.CreateWorkspaceForDirectory(t.TempDir(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.LoadLabelCatalog(); labelErrorCode(err) != "workspace_label_storage_uncertain" {
+		t.Fatalf("read after conflicting write: %v", err)
+	}
+	if workspaces, err := st.ListWorkspaces(); err != nil || len(workspaces) != 2 {
+		t.Fatalf("lost workspace: %v (%v)", workspaces, err)
 	}
 }
 
@@ -54,12 +98,15 @@ func TestLabelCatalogRejectsDamage(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(home, "projects", "labels.json")
-	for _, damaged := range []string{"{", "null", `{"generation":"g","labels":[]}`, `{"generation":"g","headSeq":-1,"labels":[]}`, `{"generation":"g","headSeq":24,"labels":null}`} {
+	for _, damaged := range []string{"{", "null", `{"generation":"g","labels":[]}`, `{"generation":"g","headSeq":-1,"labels":[]}`, `{"generation":"g","headSeq":24,"labels":null}`, `{"generation":"g","headSeq":24,"labels":[{"name":"A","color":"invalid"}]}`} {
 		if err := os.WriteFile(path, []byte(damaged), 0600); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := st.ListLabels(); labelErrorCode(err) != "workspace_label_storage_uncertain" {
 			t.Errorf("list on %q: %v", damaged, err)
+		}
+		if _, err := st.InspectLabelUsage("New"); labelErrorCode(err) != "workspace_label_storage_uncertain" {
+			t.Errorf("inspect on %q: %v", damaged, err)
 		}
 		if _, err := st.SetWorkspaceLabelAssignment(ws.WorkspaceID, LabelDefinition{Name: "New", Color: "red"}, true); labelErrorCode(err) != "workspace_label_storage_uncertain" {
 			t.Errorf("assign on %q: %v", damaged, err)
