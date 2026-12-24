@@ -95,6 +95,18 @@ const usageText = `byspace — single-binary AI coding agent host, desktop & mob
   byspace version                 print version
 `
 
+func runDaemonRoot(version string, args []string, stdout, stderr io.Writer) int {
+	heartbeat := time.NewTicker(daemonHeartbeatInterval)
+	defer heartbeat.Stop()
+	if err := runDaemonProcess(version, args, stdout, heartbeat.C); err != nil {
+		if !errors.Is(err, errRestartUnderSupervisor) {
+			fmt.Fprintln(stderr, "byspace:", err)
+		}
+		return 1
+	}
+	return 0
+}
+
 // Main dispatches command-line arguments and returns the process exit code.
 func Main(version string, args []string, stdout, stderr io.Writer) int {
 	// What has to happen before this process does anything else: a successor waits for the
@@ -104,13 +116,7 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 	}
 
 	if len(args) == 0 {
-		if err := runDaemonProcess(version, nil, stdout, time.Tick(daemonHeartbeatInterval)); err != nil {
-			if !errors.Is(err, errRestartUnderSupervisor) {
-				fmt.Fprintln(stderr, "byspace:", err)
-			}
-			return 1
-		}
-		return 0
+		return runDaemonRoot(version, nil, stdout, stderr)
 	}
 
 	if len(args) >= 3 && args[0] == "--host" {
@@ -144,13 +150,7 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 
 	// Running the executable is the daemon, so the root command takes the daemon's own flags.
 	if strings.HasPrefix(cmd, "-") {
-		if err := runDaemonProcess(version, args, stdout, time.Tick(daemonHeartbeatInterval)); err != nil {
-			if !errors.Is(err, errRestartUnderSupervisor) {
-				fmt.Fprintln(stderr, "byspace:", err)
-			}
-			return 1
-		}
-		return 0
+		return runDaemonRoot(version, args, stdout, stderr)
 	}
 
 	// A bare path opens that project, the way `code .` does. Checked before the switch so the

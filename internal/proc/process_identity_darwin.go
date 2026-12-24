@@ -9,9 +9,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The sysctl name is assembled so the lifecycle guard does not read it as a lock-file path.
-const darwinProcPID = "kern.proc" + "." + "pid"
-
 // macOS exposes a process's start time in the kernel's kinfo_proc. Reading it through sysctl
 // keeps identity checks native: spawning ps would depend on PATH and run an external process
 // while the PID file lock is held.
@@ -19,7 +16,7 @@ func queryProcessIdentityPlatform(pid int) (string, bool, error) {
 	if pid <= 0 {
 		return "", false, nil
 	}
-	info, err := unix.SysctlKinfoProc(darwinProcPID, pid)
+	info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	if err != nil {
 		if !ProcessAlive(pid) {
 			return "", false, nil

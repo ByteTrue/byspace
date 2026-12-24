@@ -249,6 +249,22 @@ test("the scanners cover scripts, workers and build too", () => {
   }
 });
 
+test("a kernel process query is not a pid file, even when the same string is used as a path", () => {
+  const sources = [
+    {
+      file: "internal/proc/lookup_darwin.go",
+      source: `package proc
+func lookup() { unix.SysctlKinfoProc("kern.proc.pid", pid) }
+func write() { os.WriteFile("kern.proc.pid", nil, 0600) }`,
+    },
+  ];
+  const hits = implementationOffenders(["pid-lock"], { sources });
+  assert.deepEqual(
+    hits.map((hit) => hit.symbol),
+    ["write"],
+  );
+});
+
 test("a pid write outside the owner fails in scripts, workers and build", () => {
   // The fork: a launcher, worker or build script claims the daemon's home with its own pid file.
   const stray = [

@@ -441,9 +441,9 @@ export const IMPLEMENTATION = [
     id: "pid-lock",
     what: "writing the home's pid lock",
     // Reusing the path constant or spelling the lock filename directly is the same second lock
-    // as calling the daemon writer.
+    // as calling the daemon writer. SysctlKinfoProc's first argument is a kernel MIB, not a path.
     pattern:
-      /\b(?:daemon\.(?:WritePID|WritePIDLock|AcquirePIDLock|UpdatePIDLock|RemovePID|TouchPIDLock|PIDPath)|home\.PIDFilename)\b|["'`][^"'`\n]*\.pid["'`]|["'`][^"'`\n]*(?:byspace|daemon|tray|gui|app|instance|single)[a-z0-9_-]*\.lock["'`]/,
+      /\b(?:daemon\.(?:WritePID|WritePIDLock|AcquirePIDLock|UpdatePIDLock|RemovePID|TouchPIDLock|PIDPath)|home\.PIDFilename)\b|(?<!\bunix\.SysctlKinfoProc\(\s*)["'`][^"'`\n]*\.pid["'`]|["'`][^"'`\n]*(?:byspace|daemon|tray|gui|app|instance|single)[a-z0-9_-]*\.lock["'`]/,
     allowed: (where) =>
       where.startsWith("internal/daemon/") ||
       where === "internal/cli/daemon_process.go#runDaemonProcess" ||

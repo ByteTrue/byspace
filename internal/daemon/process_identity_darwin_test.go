@@ -2,9 +2,7 @@
 
 package daemon
 
-import (
-	"testing"
-)
+import "testing"
 
 // Stop verifies the recorded start identity while holding the PID file lock. That path must not
 // depend on an external ps found on PATH.

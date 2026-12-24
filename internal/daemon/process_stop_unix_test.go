@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -66,8 +67,8 @@ func TestStopRunningKeepsLockWhenForcedProcessHasNotExited(t *testing.T) {
 		t.Fatal(err)
 	}
 	pid, stopped, err := StopRunningWithTimeout(home, 100*time.Millisecond)
-	if err == nil {
-		t.Fatal("stop reported success while the forced process was still present")
+	if err == nil || !strings.Contains(err.Error(), "did not exit after forced stop") {
+		t.Fatalf("want a timeout after forced stop, got %v", err)
 	}
 	if stopped {
 		t.Fatalf("stop reported stopped=%v pid=%d with error %v", stopped, pid, err)
@@ -85,26 +86,31 @@ func TestStopRunningRemovesLockAfterForcedProcessExits(t *testing.T) {
 	cmd, exeName := startIgnoringTermChild(t)
 	reaped := make(chan struct{})
 	go func() {
-		time.Sleep(250 * time.Millisecond)
 		_ = cmd.Wait()
 		close(reaped)
 	}()
 	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
-		<-reaped
+		select {
+		case <-reaped:
+		default:
+			_ = cmd.Process.Kill()
+			<-reaped
+		}
 	})
 	home := t.TempDir()
 	if err := WritePIDLock(home, PIDLockInfo{PID: cmd.Process.Pid, ExeName: exeName}); err != nil {
 		t.Fatal(err)
 	}
-	// Start reaping shortly after the grace period so the force phase lands while the process is
-	// still a zombie for a moment, then disappears before the force wait gives up.
 	pid, stopped, err := StopRunningWithTimeout(home, 200*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !stopped || pid != cmd.Process.Pid {
 		t.Fatalf("stop = (%d, %v), want process %d stopped", pid, stopped, cmd.Process.Pid)
+	}
+	<-reaped
+	if status := cmd.ProcessState.Sys().(syscall.WaitStatus); status.Signal() != syscall.SIGKILL {
+		t.Fatalf("expected forced termination, got %v", cmd.ProcessState)
 	}
 	if _, ok := ReadPIDLock(home); ok {
 		t.Fatal("lock was not removed after the process exited")
