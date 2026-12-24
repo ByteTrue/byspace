@@ -43,10 +43,6 @@ export function checkoutBranchSuggestionsQueryKey(serverId: string, cwd: string)
   return ["branchSuggestions", serverId, cwd] as const;
 }
 
-export function checkoutStashListQueryKey(serverId: string, cwd: string) {
-  return ["stashList", serverId, cwd] as const;
-}
-
 export function checkoutCommitFileDiffQueryKey(
   serverId: string,
   cwd: string,
@@ -77,9 +73,6 @@ export async function invalidateCheckoutGitQueriesForConnection(
       queryKey: checkoutBranchSuggestionsQueryKey(identity.serverId, identity.cwd),
     }),
     queryClient.invalidateQueries({
-      queryKey: checkoutStashListQueryKey(identity.serverId, identity.cwd),
-    }),
-    queryClient.invalidateQueries({
       predicate: checkoutQueryPredicate(prPaneTimelineQueryKind, identity),
     }),
     queryClient.invalidateQueries({
@@ -100,7 +93,6 @@ export async function invalidateCheckoutGitQueriesForServer(
     "checkoutPrStatus",
     "checkoutCommits",
     "branchSuggestions",
-    "stashList",
     prPaneTimelineQueryKind,
     prPanePipelineQueryKind,
   ];

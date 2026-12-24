@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from "react";
+import { useState, useCallback, useEffect, useMemo } from "react";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { ComboboxOption } from "@/widgets/combobox";
@@ -17,6 +17,29 @@ interface BranchSuggestionOption {
   name: string;
   hasLocal?: boolean;
   hasRemote?: boolean;
+}
+
+type BranchSuggestionsPayload = Awaited<
+  ReturnType<BranchSwitcherConnection["getBranchSuggestions"]>
+>;
+
+interface BranchSuggestionsSnapshot {
+  serverId: string;
+  cwd: string;
+  connectionEpoch: number;
+  payload: BranchSuggestionsPayload;
+}
+
+class BranchSuggestionsRequestError extends Error {
+  constructor(
+    message: string,
+    readonly serverId: string,
+    readonly cwd: string,
+    readonly connectionEpoch: number,
+  ) {
+    super(message);
+    this.name = "BranchSuggestionsRequestError";
+  }
 }
 
 export type BranchSuggestionScope = "local" | "remote" | "local-and-remote";
@@ -76,11 +99,11 @@ export function buildBranchSwitcherOptions(input: {
 interface UseBranchSwitcherInput {
   connection: BranchSwitcherConnection | null;
   normalizedServerId: string;
-  normalizedWorkspaceId?: string;
   workspaceDirectory: string | null;
   currentBranchName: string | null;
   isGitCheckout: boolean;
   isConnected: boolean;
+  connectionEpoch: number;
   toast: ToastApi;
   queryClient: QueryClient;
 }
@@ -100,14 +123,15 @@ export function useBranchSwitcher({
   currentBranchName,
   isGitCheckout,
   isConnected,
+  connectionEpoch,
   toast,
   queryClient,
 }: UseBranchSwitcherInput): UseBranchSwitcherResult {
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
 
-  // Git operations and their directory-backed caches are bound to the workspace
-  // directory, never to the opaque workspace id.
+  // Git operations and their directory-backed caches are bound to the server and
+  // workspace directory; the opaque workspace id never participates.
   const operations = useMemo(
     () =>
       connection && workspaceDirectory
@@ -120,23 +144,96 @@ export function useBranchSwitcher({
     () => checkoutBranchSuggestionsQueryKey(normalizedServerId, workspaceDirectory ?? ""),
     [normalizedServerId, workspaceDirectory],
   );
-
+  const branchSuggestionsQueryEnabled =
+    isOpen && isGitCheckout && Boolean(operations) && isConnected;
   const branchSuggestionsQuery = useQuery({
     queryKey: branchSuggestionsQueryKey,
-    queryFn: async () => {
-      if (!operations) {
-        throw new Error(t("common.errors.daemonConnectionUnavailable"));
+    queryFn: async (): Promise<BranchSuggestionsSnapshot> => {
+      const requestServerId = normalizedServerId;
+      const requestCwd = workspaceDirectory ?? "";
+      const requestEpoch = connectionEpoch;
+      if (!operations || !workspaceDirectory) {
+        throw new BranchSuggestionsRequestError(
+          t("common.errors.daemonConnectionUnavailable"),
+          requestServerId,
+          requestCwd,
+          requestEpoch,
+        );
       }
-      const payload = await operations.getBranchSuggestions(200);
-      if (payload.error) {
-        throw new Error(payload.error);
+      try {
+        const payload = await operations.getBranchSuggestions(200);
+        if (payload.error) {
+          throw new Error(payload.error);
+        }
+        return {
+          serverId: requestServerId,
+          cwd: requestCwd,
+          connectionEpoch: requestEpoch,
+          payload,
+        };
+      } catch (error) {
+        throw new BranchSuggestionsRequestError(
+          error instanceof Error ? error.message : String(error),
+          requestServerId,
+          requestCwd,
+          requestEpoch,
+        );
       }
-      return payload;
     },
-    enabled: isOpen && isGitCheckout && Boolean(operations) && isConnected,
+    enabled: branchSuggestionsQueryEnabled,
     retry: false,
     staleTime: 15_000,
   });
+  const dataMatchesCurrentIdentity =
+    branchSuggestionsQuery.data !== undefined &&
+    branchSuggestionsQuery.data.serverId === normalizedServerId &&
+    branchSuggestionsQuery.data.cwd === workspaceDirectory &&
+    branchSuggestionsQuery.data.connectionEpoch === connectionEpoch;
+  const errorMatchesCurrentIdentity =
+    branchSuggestionsQuery.error instanceof BranchSuggestionsRequestError &&
+    branchSuggestionsQuery.error.serverId === normalizedServerId &&
+    branchSuggestionsQuery.error.cwd === (workspaceDirectory ?? "") &&
+    branchSuggestionsQuery.error.connectionEpoch === connectionEpoch;
+  const branchSuggestions = dataMatchesCurrentIdentity
+    ? branchSuggestionsQuery.data?.payload
+    : undefined;
+
+  // Switching connection identity must not leave a same-key request in flight:
+  // TanStack dedupes a new fetch onto an unfinished fetch when there is no data.
+  // Cancel the old request on identity change so the effect below can start the
+  // current identity's request immediately.
+  useEffect(() => {
+    return () => {
+      const query = queryClient
+        .getQueryCache()
+        .find({ queryKey: branchSuggestionsQueryKey, exact: true });
+      if (query && query.getObserversCount() <= 1) {
+        void queryClient.cancelQueries({ queryKey: branchSuggestionsQueryKey, exact: true });
+      }
+    };
+  }, [branchSuggestionsQueryKey, connectionEpoch, queryClient]);
+
+  // Let TanStack own invalidation and refetching. Current-identity failures are
+  // terminal until the user reopens the switcher or the query is invalidated;
+  // only stale-identity data/errors trigger an automatic refresh.
+  useEffect(() => {
+    if (!branchSuggestionsQueryEnabled || dataMatchesCurrentIdentity) return;
+    if (errorMatchesCurrentIdentity) return;
+    const queryState = queryClient.getQueryState(branchSuggestionsQueryKey);
+    if (queryState?.fetchStatus === "fetching" || queryState?.fetchStatus === "paused") {
+      return;
+    }
+    void queryClient.invalidateQueries({ queryKey: branchSuggestionsQueryKey, exact: true });
+  }, [
+    branchSuggestionsQuery.data,
+    branchSuggestionsQuery.error,
+    branchSuggestionsQueryEnabled,
+    branchSuggestionsQueryKey,
+    connectionEpoch,
+    dataMatchesCurrentIdentity,
+    errorMatchesCurrentIdentity,
+    queryClient,
+  ]);
 
   const branchOptions = useMemo<BranchSwitcherOption[]>(() => {
     const labels: BranchSuggestionLabels = {
@@ -144,13 +241,13 @@ export function useBranchSwitcher({
       remote: t("branchSwitcher.remoteBranch"),
     };
     return buildBranchSwitcherOptions({
-      branchDetails: branchSuggestionsQuery.data?.branchDetails,
-      branches: branchSuggestionsQuery.data?.branches,
-      occupiedBranches: branchSuggestionsQuery.data?.occupiedBranches,
+      branchDetails: branchSuggestions?.branchDetails,
+      branches: branchSuggestions?.branches,
+      occupiedBranches: branchSuggestions?.occupiedBranches,
       currentBranchName,
       labels,
     });
-  }, [branchSuggestionsQuery.data, currentBranchName, t]);
+  }, [branchSuggestions, currentBranchName, t]);
 
   const invalidateStashAndCheckout = useCallback(async () => {
     if (!workspaceDirectory) return;
