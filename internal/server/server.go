@@ -866,6 +866,11 @@ func (s *Server) Store() *store.Store  { return s.store }
 
 // Close shuts down any live Pi agent subprocesses and PTY sessions.
 func (s *Server) Close() error {
+	// Reject new skills commands immediately and drain the accepted ones in FIFO order while the
+	// rest of the server is still available for them to finish.
+	if s.skillsQueue != nil {
+		s.skillsQueue.stop()
+	}
 	s.closeProviderAvailability()
 	if s.installations != nil {
 		s.installations.Close()
@@ -1253,9 +1258,13 @@ func (s *Server) connectRelay(ctx context.Context, relayWSURL string, onConnecte
 	// successful pong as the liveness signal is what makes this a watchdog rather than a timer
 	// that disconnects a healthy relay. Cloudflare answers ping at the edge without waking the
 	// hibernated Durable Object, so this does not bill DO CPU.
+	// Keep the ping loop and every forwarded data session in the supervisor's drain: when Stop
+	// cancels this connection they must exit before the endpoint is reported stopped.
+	var relayWork sync.WaitGroup
 	pingCtx, stopPing := context.WithCancel(ctx)
-	defer stopPing()
+	relayWork.Add(1)
 	go func() {
+		defer relayWork.Done()
 		ticker := time.NewTicker(relayPingInterval)
 		defer ticker.Stop()
 		for {
@@ -1277,11 +1286,13 @@ func (s *Server) connectRelay(ctx context.Context, relayWSURL string, onConnecte
 	activeData := make(map[string]context.CancelFunc)
 	var dataMu sync.Mutex
 	defer func() {
+		stopPing()
 		dataMu.Lock()
 		for _, cancel := range activeData {
 			cancel()
 		}
 		dataMu.Unlock()
+		relayWork.Wait()
 	}()
 
 	spawnData := func(cid string) {
@@ -1294,9 +1305,11 @@ func (s *Server) connectRelay(ctx context.Context, relayWSURL string, onConnecte
 		}
 		dctx, cancel := context.WithCancel(ctx)
 		activeData[cid] = cancel
+		relayWork.Add(1)
 		dataMu.Unlock()
 
 		go func() {
+			defer relayWork.Done()
 			defer func() {
 				dataMu.Lock()
 				delete(activeData, cid)
