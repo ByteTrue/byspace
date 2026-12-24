@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -77,10 +79,42 @@ func TestRelayControlLossDrainsReplacementDataSocket(t *testing.T) {
 	await(closed, "replacement socket to close")
 }
 
-// The real multi-endpoint supervisor path, not a fake connector, must drain every relay control
-// socket and both the replaced and replacement data sockets before Server.Close returns.
+// Count the daemon's actual TCP descriptors, not the peer's HTTP handlers.
+// The latter can still be scheduled to consume FIN after our Close returns.
+type trackedRelayConn struct {
+	net.Conn
+	once   sync.Once
+	closed *atomic.Int32
+}
+
+func (c *trackedRelayConn) Close() error {
+	err := c.Conn.Close()
+	if err == nil {
+		c.once.Do(func() { c.closed.Add(1) })
+	}
+	return err
+}
+
 func TestServerCloseDrainsRealMultiEndpointRelayReplacementSockets(t *testing.T) {
-	srv := newIsolatedTestServer(t, t.TempDir())
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	var opened, closed atomic.Int32
+	var dialer net.Dialer
+	transport := &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := dialer.DialContext(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		opened.Add(1)
+		return &trackedRelayConn{Conn: conn, closed: &closed}, nil
+	}}
+	t.Cleanup(transport.CloseIdleConnections)
+	srv, err := New(isolatedServerOptions(t, Options{
+		HomeDir: t.TempDir(), Version: "test", RelayHTTPClient: &http.Client{Transport: transport},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
 	setDaemonPasswordHashForTest(t, srv, mustHashPassword(t, relayTestPassword))
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -161,6 +195,9 @@ func TestServerCloseDrainsRealMultiEndpointRelayReplacementSockets(t *testing.T)
 		}
 	}
 
+	if opened.Load() != 6 || closed.Load() != 2 {
+		t.Fatalf("before shutdown: opened %d, closed %d; want 6 sockets and 2 replaced", opened.Load(), closed.Load())
+	}
 	closeDone := make(chan error, 1)
 	go func() { closeDone <- srv.Close() }()
 	select {
@@ -172,6 +209,9 @@ func TestServerCloseDrainsRealMultiEndpointRelayReplacementSockets(t *testing.T)
 		t.Fatal("Server.Close did not drain the real relay supervisors")
 	}
 
+	if opened.Load() != 6 || closed.Load() != 6 {
+		t.Fatalf("at Server.Close return: opened %d, closed %d; want all 6 sockets closed", opened.Load(), closed.Load())
+	}
 	assertNoConnectionResources(t, srv)
 	for _, sink := range sinks {
 		if held := servedSinkResources(srv, sink); len(held) != 0 {
@@ -179,8 +219,12 @@ func TestServerCloseDrainsRealMultiEndpointRelayReplacementSockets(t *testing.T)
 		}
 	}
 	for _, observation := range observations {
-		if got := observation.observed.activeSocketCount(); got != 0 {
-			t.Fatalf("%s still has %d active relay sockets after Server.Close returned", observation.id, got)
+		for observation.observed.activeSocketCount() != 0 {
+			select {
+			case <-observation.observed.changed:
+			case <-ctx.Done():
+				t.Fatalf("%s peer did not observe all sockets closing: %d remain", observation.id, observation.observed.activeSocketCount())
+			}
 		}
 	}
 	for _, state := range srv.relay.State() {

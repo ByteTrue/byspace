@@ -78,6 +78,9 @@ type Options struct {
 	// RelayOverride is a --relay launch override: one endpoint that replaces the persisted
 	// endpoint set for this launch without rewriting config.json.
 	RelayOverride string
+	// RelayHTTPClient supplies the transport for both control and data upgrades.
+	// Nil lets websocket.Dial use its default HTTP client.
+	RelayHTTPClient *http.Client
 	// ChiefIdleSweepInterval overrides how often the server looks for Chief sessions that have gone
 	// idle. Zero keeps the one-minute default the chief bridge carries.
 	ChiefIdleSweepInterval time.Duration
@@ -483,7 +486,8 @@ type Server struct {
 	listenAddr        string
 	// relay owns the relay connection's lifecycle so settings changes take effect without a
 	// restart.
-	relay *relayRuntime
+	relay            *relayRuntime
+	relayDialOptions websocket.DialOptions
 	// relayOverride is a --relay flag that outranks the stored config.
 	relayOverride string
 	// relayUseTLS mirrors --relay-use-tls, which the stored config cannot express for a
@@ -736,6 +740,7 @@ func New(opts Options) (*Server, error) {
 		homeDir:                     homeDir,
 		listenAddr:                  opts.ListenAddr,
 		relay:                       newRelayRuntime(),
+		relayDialOptions:            websocket.DialOptions{HTTPClient: opts.RelayHTTPClient},
 		relayOverride:               strings.TrimSpace(opts.RelayOverride),
 		relayUseTLS:                 opts.RelayUseTLS,
 		serverID:                    serverID,
@@ -1262,7 +1267,7 @@ func (s *Server) connectRelay(ctx context.Context, relayWSURL string, onConnecte
 	q.Set("v", "2")
 	u.RawQuery = q.Encode()
 
-	ctrlWS, _, err := websocket.Dial(ctx, u.String(), nil)
+	ctrlWS, _, err := websocket.Dial(ctx, u.String(), &s.relayDialOptions)
 	if err != nil {
 		return err
 	}
@@ -1419,7 +1424,7 @@ func (s *Server) serveRelayDataConn(ctx context.Context, relayWSURL, cid string)
 	q.Set("connectionId", cid)
 	u.RawQuery = q.Encode()
 
-	ws, _, err := websocket.Dial(ctx, u.String(), nil)
+	ws, _, err := websocket.Dial(ctx, u.String(), &s.relayDialOptions)
 	if err != nil {
 		return err
 	}
