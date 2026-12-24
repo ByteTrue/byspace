@@ -106,6 +106,12 @@ func TestACPControlPersistencePeer(t *testing.T) {
 			params, _ := req["params"].(map[string]any)
 			value, _ := params["value"].(string)
 			hold(value)
+			if titleUpdate := os.Getenv("BYSPACE_ACP_CONTROL_RENAME_ON_SETTING"); titleUpdate != "" {
+				title = titleUpdate
+				if sendSessionInfo() != nil {
+					os.Exit(3)
+				}
+			}
 			if value == "reject" {
 				if send(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32602, "message": "native selection rejected"}}) != nil {
 					os.Exit(3)
@@ -255,6 +261,32 @@ func agentUpdateFrames(t *testing.T, observer *recordingSink) []map[string]any {
 		}
 	}
 	return updates
+}
+
+func TestACPSessionInfoRejectsReplacedHandoff(t *testing.T) {
+	const observedTitle = "Late title from previous segment"
+	srv := newACPControlPersistenceServer(t, map[string]string{"BYSPACE_ACP_CONTROL_RENAME_ON_SETTING": observedTitle})
+	mp, rec := registeredACPControlAgent(t, srv, func(rec *store.AgentRecord) {
+		rec.ProviderHistory = &store.ProviderHistory{ContextPending: true, Context: "source", ContextAttemptID: "first"}
+	})
+	replaceHandoffAttempt(t, srv, rec.ID)
+	observer := attachRecordingSink(srv)
+	// Drive the native adapter directly. The peer emits session/update before
+	// acknowledging this setting, without a Server control RPC to reject it.
+	if _, err := mp.session.SetModel(t.Context(), rec.Provider, "beta"); err != nil {
+		t.Fatal(err)
+	}
+	state, err := mp.session.GetState(t.Context())
+	if err != nil || state == nil || state.SessionName != observedTitle {
+		t.Fatalf("peer did not deliver the session update: %+v %v", state, err)
+	}
+	saved, err := srv.store.GetAgent(rec.ID)
+	if err != nil || saved == nil || saved.Title == nil || *saved.Title != *rec.Title || saved.LastActivityAt != rec.LastActivityAt {
+		t.Errorf("late ACP session info replaced the current title or activity: %+v %v", saved, err)
+	}
+	if updates := agentUpdateFrames(t, observer); len(updates) != 0 {
+		t.Errorf("late ACP session info published %d agent updates", len(updates))
+	}
 }
 
 func TestACPControlPersistenceProjectsModelSessionInfo(t *testing.T) {

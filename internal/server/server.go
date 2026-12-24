@@ -3561,12 +3561,8 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	// Stamped before the prompt: the provider's turn_started event can fire while Prompt is still
 	// blocked, and the agent_update it triggers must already carry the new message time. Persist
 	// before advancing memory or dispatching: a failed key write must not start a turn.
-	stampedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	ownerID := req.AgentID
-	_, stampErr := s.projectPromptUpdate(mp, func(rec *store.AgentRecord) {
-		rec.UpdatedAt = laterRFC3339(rec.UpdatedAt, stampedAt)
-		rec.LastUserMessageAt = &stampedAt
-	})
+	stamped, stampErr := s.stampAgentPrompt(mp)
 	if stampErr != nil {
 		mp.transition.CompareAndSwap(change, nil)
 		slog.Warn("could not save agent message timestamp", "agentId", ownerID, "error", stampErr)
@@ -3638,7 +3634,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	s.appendSubmittedPromptRow(mp.recordSnapshot(), mp.session, optimisticMessageID, text)
 	s.persistProviderSwitchTimeline(mp)
 	if actor, _ := s.verifiedChiefActor(sink, "", false); actor == "" {
-		input := store.AgentInput{Timestamp: stampedAt, Kind: "message", MessageID: optimisticMessageID, MessageDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(text)))}
+		input := store.AgentInput{Timestamp: *stamped.LastUserMessageAt, Kind: "message", MessageID: optimisticMessageID, MessageDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(text)))}
 		if err := s.store.RecordAgentInput(req.AgentID, input); err != nil {
 			slog.Warn("could not record direct message reference", "agentId", req.AgentID, "error", err)
 		}
@@ -3659,9 +3655,10 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		}
 	}
 
-	before := mp.recordSnapshot().LastStatus
+	owner := mp.recordSnapshot()
+	before := owner.LastStatus
 	status := resolveAgentStatus(before, mp.session.Status())
-	sent, sentErr := s.projectPromptUpdate(mp, func(rec *store.AgentRecord) {
+	sent, sentErr := s.projectSessionUpdate(mp, owner, func(rec *store.AgentRecord) {
 		// A terminal callback may have settled while Status was reading.
 		if rec.LastStatus == before {
 			rec.LastStatus = status
@@ -4542,34 +4539,18 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			}
 
 		case "session_info_updated":
+			owner := mp.recordSnapshot()
 			state, err := acpSelectionState(context.Background(), sess)
 			if err != nil || state == nil {
 				break
 			}
-			provider := mp.recordSnapshot().Provider
-			_, persisted, persistErr := s.store.UpdateAgent(rec.ID, func(record *store.AgentRecord) bool {
-				if record.Provider != provider || record.ArchivedAt != nil {
-					return false
-				}
-				applyACPSessionInfo(record, state)
-				return true
-			})
-			if persistErr != nil {
-				slog.Warn("could not save session info", "agentId", rec.ID, "error", persistErr)
-				break
-			}
-			if !persisted {
-				break
-			}
-			s.mu.Lock()
-			if s.agents[rec.ID] != mp {
-				s.mu.Unlock()
-				break
-			}
-			updated := mp.mutateRecord(func(record *store.AgentRecord) {
+			updated, err := s.projectSessionUpdate(mp, owner, func(record *store.AgentRecord) {
 				applyACPSessionInfo(record, state)
 			})
-			s.mu.Unlock()
+			if err != nil {
+				slog.Warn("could not save session info", "agentId", rec.ID, "error", err)
+				break
+			}
 			s.broadcastAgentUpdate(updated)
 
 		case "feature_values_changed":
@@ -4580,46 +4561,14 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			if len(values) == 0 {
 				break
 			}
-			s.mu.Lock()
-			if s.agents[rec.ID] != mp || mp.closing.Load() || mp.recordSnapshot().ArchivedAt != nil {
-				s.mu.Unlock()
-				return
-			}
-			expectedProvider := mp.recordSnapshot().Provider
-			s.mu.Unlock()
-			setFeatures := func(record *store.AgentRecord) {
-				if record.Config == nil {
-					record.Config = &store.AgentConfig{}
-				}
-				if record.Config.FeatureValues == nil {
-					record.Config.FeatureValues = map[string]any{}
-				}
-				for key, value := range values {
-					record.Config.FeatureValues[key] = value
-				}
-				record.UpdatedAt = nowStr
-			}
-			_, changed, err := s.store.UpdateAgent(rec.ID, func(record *store.AgentRecord) bool {
-				if record.ArchivedAt != nil || record.Provider != expectedProvider {
-					return false
-				}
-				setFeatures(record)
-				return true
+			projection := agentControlProjection{FeaturesApplied: true, FeatureValues: values, UpdatedAt: nowStr}
+			updated, err := s.projectSessionUpdate(mp, mp.recordSnapshot(), func(record *store.AgentRecord) {
+				applyAgentControlProjection(record, projection)
 			})
 			if err != nil {
-				slog.Error("persist observed agent features", "agentId", rec.ID, "error", err)
+				slog.Warn("could not save observed agent features", "agentId", rec.ID, "error", err)
 				return
 			}
-			if !changed {
-				return
-			}
-			s.mu.Lock()
-			if s.agents[rec.ID] != mp || mp.closing.Load() || mp.recordSnapshot().ArchivedAt != nil {
-				s.mu.Unlock()
-				return
-			}
-			updated := mp.mutateRecord(setFeatures)
-			s.mu.Unlock()
 			s.broadcastAgentUpdate(updated)
 
 		case "usage_updated", "mode_changed", "model_changed", "thinking_option_changed":
@@ -4633,46 +4582,17 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 				// Claude can leave plan mode inside the native session, without an RPC.
 				// Keep the next launch and the displayed controls on that observed mode.
 				mode, _ := ev["currentModeId"].(string)
+				owner := mp.recordSnapshot()
 				spec := providers.ResolveProviderSpecWithConfig(rec.Provider, s.providerConfigFor(rec.Provider))
 				if spec.Protocol == "claude-stream" && mode != "" {
-					// A callback can outlive its runtime. Serialize the ownership check and
-					// persistence with replacement, and never recreate a removed/archived agent.
-					s.mu.Lock()
-					if s.agents[rec.ID] != mp || mp.closing.Load() || mp.recordSnapshot().ArchivedAt != nil {
-						s.mu.Unlock()
-						return
-					}
-					expectedProvider := mp.recordSnapshot().Provider
-					s.mu.Unlock()
-					setMode := func(record *store.AgentRecord) {
-						if record.Config == nil {
-							record.Config = &store.AgentConfig{}
-						}
-						record.Config.ModeID = &mode
-						record.LastModeID = &mode
-						record.UpdatedAt = nowStr
-					}
-					_, changed, err := s.store.UpdateAgent(rec.ID, func(record *store.AgentRecord) bool {
-						if record.ArchivedAt != nil || record.Provider != expectedProvider {
-							return false
-						}
-						setMode(record)
-						return true
+					projection := agentControlProjection{ModeApplied: true, ModeID: &mode, UpdatedAt: nowStr}
+					updated, err := s.projectSessionUpdate(mp, owner, func(record *store.AgentRecord) {
+						applyAgentControlProjection(record, projection)
 					})
 					if err != nil {
-						slog.Error("persist observed Claude mode", "agentId", rec.ID, "error", err)
+						slog.Warn("could not save observed Claude mode", "agentId", rec.ID, "error", err)
 						return
 					}
-					if !changed {
-						return
-					}
-					s.mu.Lock()
-					if s.agents[rec.ID] != mp || mp.closing.Load() || mp.recordSnapshot().ArchivedAt != nil {
-						s.mu.Unlock()
-						return
-					}
-					updated := mp.mutateRecord(setMode)
-					s.mu.Unlock()
 					s.broadcastAgentUpdate(updated)
 				}
 				event["availableModes"] = ev["availableModes"]
@@ -4829,38 +4749,20 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			}
 
 		case "agent_settled":
-			if !isPi {
-				status := sess.Status()
-				provider := mp.recordSnapshot().Provider
-				_, updated, persistErr := s.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
-					if current.Provider != provider || current.ArchivedAt != nil {
-						return false
-					}
-					current.LastStatus = status
-					current.UpdatedAt = nowStr
-					return true
-				})
-				if persistErr != nil {
-					slog.Warn("could not save settled agent state", "agentId", rec.ID, "error", persistErr)
-					break
-				}
-				if !updated {
-					break
-				}
-				s.mu.Lock()
-				if s.agents[rec.ID] != mp {
-					s.mu.Unlock()
-					break
-				}
-				recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
-					rec.LastStatus = status
-					rec.UpdatedAt = nowStr
-				})
-				s.mu.Unlock()
-				s.broadcastAgentUpdate(recCopy)
+			if isPi {
+				break
 			}
+			owner := mp.recordSnapshot()
+			status := sess.Status()
+			updated, err := s.projectSettledStatus(mp, owner, eventTurnSeq, status, nowStr)
+			if err != nil {
+				slog.Warn("could not save settled agent state", "agentId", rec.ID, "error", err)
+				break
+			}
+			s.broadcastAgentUpdate(updated)
 
 		case "process_exit":
+			owner := mp.recordSnapshot()
 			mp.stopUsagePolling()
 			reason := "provider process exited"
 			if mp.session != nil {
@@ -4890,42 +4792,24 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 				return
 			}
 			turnSeq := mp.turnSeq
-			provider := mp.recordSnapshot().Provider
 			s.mu.Unlock()
-			_, updatedExit, persistErr := s.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
-				if current.Provider != provider || current.ArchivedAt != nil {
-					return false
-				}
+			recCopy, persistErr := s.projectSessionUpdate(mp, owner, func(current *store.AgentRecord) {
 				current.LastStatus = "error"
 				current.LastError = &reason
 				current.UpdatedAt = nowStr
-				return true
 			})
-			if persistErr != nil || !updatedExit {
-				if persistErr != nil {
-					slog.Warn("could not save unexpected process exit", "agentId", rec.ID, "error", persistErr)
-				}
-				s.mu.Lock()
-				if s.agents[rec.ID] == mp {
-					delete(s.agents, rec.ID)
-				}
-				s.mu.Unlock()
-				s.revokeAgentMCPTokenQuietly(rec.ID)
-				return
-			}
 			s.mu.Lock()
 			if s.agents[rec.ID] != mp {
 				s.mu.Unlock()
 				return
 			}
-			recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
-				rec.LastStatus = "error"
-				rec.LastError = &reason
-				rec.UpdatedAt = nowStr
-			})
 			delete(s.agents, rec.ID)
 			s.mu.Unlock()
 			s.revokeAgentMCPTokenQuietly(rec.ID)
+			if persistErr != nil {
+				slog.Warn("could not save unexpected process exit", "agentId", rec.ID, "error", persistErr)
+				return
+			}
 			mp.turns.endRuntime(turnFailed, reason)
 			turnKey := fmt.Sprintf("%s:seq:%d", mp.runtimeID, turnSeq)
 			s.chief.receiveInbox(recCopy, inboxEvent{Kind: "interrupted", TurnID: turnKey, At: nowStr})

@@ -1061,20 +1061,8 @@ func (b *chiefBridge) handleTelegramText(p chiefCommandPlatform, msg *chief.Tele
 	}
 	b.mu.Unlock()
 
-	stampedAt := time.Now().UTC().Format(time.RFC3339Nano)
-	stampRecord := mp.recordSnapshot()
-	_, updatedStamp, stampErr := b.srv.store.UpdateAgent(stampRecord.ID, func(rec *store.AgentRecord) bool {
-		if rec.Provider != stampRecord.Provider || rec.ArchivedAt != nil {
-			return false
-		}
-		rec.UpdatedAt = stampedAt
-		rec.LastUserMessageAt = &stampedAt
-		return true
-	})
-	if stampErr != nil || !updatedStamp {
-		if stampErr == nil {
-			stampErr = errors.New("Chief agent record changed before send")
-		}
+	stamped, stampErr := b.srv.stampAgentPrompt(mp)
+	if stampErr != nil {
 		b.mu.Lock()
 		delete(b.streams, rec.ID)
 		b.mu.Unlock()
@@ -1082,12 +1070,6 @@ func (b *chiefBridge) handleTelegramText(p chiefCommandPlatform, msg *chief.Tele
 		_ = p.Reply(ctx, msg.ReplyCtx, "❌ Prompt failed: "+stampErr.Error())
 		return
 	}
-	b.srv.mu.Lock()
-	stamped := mp.mutateRecord(func(rec *store.AgentRecord) {
-		rec.UpdatedAt = stampedAt
-		rec.LastUserMessageAt = &stampedAt
-	})
-	b.srv.mu.Unlock()
 
 	optimisticMessageID := newMessageID()
 	mp.session.SetNextOptimisticMessageID(optimisticMessageID)

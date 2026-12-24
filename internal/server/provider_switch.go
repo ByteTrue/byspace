@@ -209,7 +209,7 @@ func (s *Server) persistProviderSwitchTimeline(mp *managedPi) {
 	if live.ProviderHistory == nil || !reflect.DeepEqual(rec.ProviderHistory.Snapshot, live.ProviderHistory.Snapshot) {
 		return
 	}
-	_, err := s.projectPromptUpdateLocked(mp, live, func(current *store.AgentRecord) {
+	_, err := s.projectSessionUpdateLocked(mp, live, func(current *store.AgentRecord) {
 		current.ProviderHistory.Snapshot = rows
 	})
 	if err != nil {

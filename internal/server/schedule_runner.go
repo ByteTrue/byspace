@@ -309,28 +309,10 @@ func (s *Server) runScheduledTurn(ctx context.Context, mp *managedPi, text strin
 	})
 	defer unsubscribe()
 
-	stampedAt := time.Now().UTC().Format(time.RFC3339Nano)
-	record := mp.recordSnapshot()
-	_, updated, persistErr := s.store.UpdateAgent(record.ID, func(rec *store.AgentRecord) bool {
-		if rec.Provider != record.Provider || rec.ArchivedAt != nil {
-			return false
-		}
-		rec.UpdatedAt = stampedAt
-		rec.LastUserMessageAt = &stampedAt
-		return true
-	})
-	if persistErr != nil || !updated {
-		if persistErr == nil {
-			persistErr = errors.New("scheduled agent record changed before send")
-		}
+	record, persistErr := s.stampAgentPrompt(mp)
+	if persistErr != nil {
 		return false, persistErr
 	}
-	s.mu.Lock()
-	record = mp.mutateRecord(func(rec *store.AgentRecord) {
-		rec.UpdatedAt = stampedAt
-		rec.LastUserMessageAt = &stampedAt
-	})
-	s.mu.Unlock()
 
 	optimisticMessageID := newMessageID()
 	mp.session.SetNextOptimisticMessageID(optimisticMessageID)
@@ -349,26 +331,17 @@ func (s *Server) runScheduledTurn(ctx context.Context, mp *managedPi, text strin
 	if runStartErr != nil {
 		return false, runStartErr
 	}
-	status := mp.session.Status()
+	owner := mp.recordSnapshot()
+	status := resolveAgentStatus(owner.LastStatus, mp.session.Status())
 	scheduledNow := time.Now().UTC().Format(time.RFC3339Nano)
-	scheduledStatus := resolveAgentStatus(mp.recordSnapshot().LastStatus, status)
-	_, updatedStatus, statusErr := s.store.UpdateAgent(record.ID, func(rec *store.AgentRecord) bool {
-		if rec.Provider != record.Provider || rec.ArchivedAt != nil {
-			return false
+	_, statusErr := s.projectSessionUpdate(mp, owner, func(rec *store.AgentRecord) {
+		if rec.LastStatus == owner.LastStatus {
+			rec.LastStatus = status
+			rec.UpdatedAt = laterRFC3339(rec.UpdatedAt, scheduledNow)
 		}
-		rec.LastStatus = scheduledStatus
-		rec.UpdatedAt = scheduledNow
-		return true
 	})
 	if statusErr != nil {
 		slog.Warn("could not save scheduled agent status", "agentId", record.ID, "error", statusErr)
-	} else if updatedStatus {
-		s.mu.Lock()
-		record = mp.mutateRecord(func(rec *store.AgentRecord) {
-			rec.LastStatus = scheduledStatus
-			rec.UpdatedAt = scheduledNow
-		})
-		s.mu.Unlock()
 	}
 
 	if err := mp.session.WaitForFinish(ctx); err != nil {

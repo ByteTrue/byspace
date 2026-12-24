@@ -1396,11 +1396,12 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 			featureErr = fmt.Errorf("featureId is required")
 		}
 		if featureErr == nil {
+			owner := mp.recordSnapshot()
 			values := map[string]any{featReq.FeatureID: featReq.Value}
 			_, nativeFeatures := mp.session.(providers.FeatureValueApplier)
 			_, nativeOptions := mp.session.(agentOptionApplier)
 			if !nativeFeatures && !nativeOptions {
-				for key, value := range featureValuesOf(mp.recordSnapshot()) {
+				for key, value := range featureValuesOf(owner) {
 					if key != featReq.FeatureID {
 						values[key] = value
 					}
@@ -1411,43 +1412,15 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 				featureErr = s.checkAgentControl(mp)
 			}
 			if featureErr == nil {
-				candidate := mp.recordSnapshot()
-				if candidate.Config == nil {
-					candidate.Config = &store.AgentConfig{}
+				projection := agentControlProjection{
+					FeaturesApplied: true, FeatureValues: map[string]any{featReq.FeatureID: featReq.Value},
+					UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano),
 				}
-				if candidate.Config.FeatureValues == nil {
-					candidate.Config.FeatureValues = map[string]any{}
-				}
-				candidate.Config.FeatureValues[featReq.FeatureID] = featReq.Value
-				applyEffectiveFeatures(&candidate, mp.session)
-				candidate.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-				saved, persisted, saveErr := s.store.UpdateAgent(featReq.AgentID, func(rec *store.AgentRecord) bool {
-					if rec.Provider != candidate.Provider || rec.ArchivedAt != nil {
-						return false
-					}
-					rec.Config = candidate.Config
-					rec.UpdatedAt = candidate.UpdatedAt
-					return true
-				})
-				if saveErr != nil || !persisted || saved == nil {
-					if saveErr == nil {
-						saveErr = errors.New("agent changed before saving feature values")
-					}
-					featureErr = saveErr
-				} else {
-					savedCopy := saved.Clone()
-					s.mu.Lock()
-					if s.agents[featReq.AgentID] != mp || mp.closing.Load() {
-						s.mu.Unlock()
-						featureErr = errors.New("agent session changed while applying settings")
-					} else {
-						rec := mp.mutateRecord(func(rec *store.AgentRecord) {
-							rec.Config = savedCopy.Config
-							rec.UpdatedAt = savedCopy.UpdatedAt
-						})
-						s.mu.Unlock()
-						s.broadcastAgentUpdate(rec)
-					}
+				projection.EffectiveFeatures, projection.FeatureUpdates, projection.SyncFeatures = effectiveFeatureSnapshot(mp.session)
+				updated, _, saveErr := s.persistAgentControlProjection(mp, owner, projection, false)
+				featureErr = saveErr
+				if saveErr == nil {
+					s.broadcastAgentUpdate(updated)
 				}
 			}
 		}

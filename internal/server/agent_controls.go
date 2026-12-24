@@ -266,7 +266,7 @@ func applyAgentControlProjection(rec *store.AgentRecord, projection agentControl
 		applyEffectiveFeatureValues(rec, projection.EffectiveFeatures, projection.FeatureUpdates)
 	}
 	if projection.UpdatedAt != "" {
-		rec.UpdatedAt = projection.UpdatedAt
+		rec.UpdatedAt = laterRFC3339(rec.UpdatedAt, projection.UpdatedAt)
 	}
 }
 
@@ -284,13 +284,16 @@ func agentControlOwnsRecord(rec *store.AgentRecord, owner store.AgentRecord, sta
 func (s *Server) persistAgentControlProjection(mp *managedPi, owner store.AgentRecord, projection agentControlProjection, onlyIfChanged bool) (store.AgentRecord, bool, error) {
 	mp.projectionMu.Lock()
 	defer mp.projectionMu.Unlock()
-	// Only adopt the first handle already committed by this very runtime,
-	// never a handle found solely in the durable record.
-	if owner.Persistence == nil {
-		live := mp.recordSnapshot()
-		if sameActiveSegment(&live, owner) {
-			owner.Persistence = live.Persistence
-		}
+	live := mp.recordSnapshot()
+	if !sameRuntimeProjection(live, owner) {
+		return store.AgentRecord{}, false, errSessionChanged
+	}
+	owner.Persistence = live.Persistence
+	s.mu.Lock()
+	active := s.agents[owner.ID] == mp && !mp.closing.Load()
+	s.mu.Unlock()
+	if !active {
+		return store.AgentRecord{}, false, errSessionChanged
 	}
 	var owned, unchanged bool
 	saved, persisted, err := s.store.UpdateAgent(owner.ID, func(rec *store.AgentRecord) bool {
@@ -313,7 +316,7 @@ func (s *Server) persistAgentControlProjection(mp *managedPi, owner store.AgentR
 				return false
 			}
 			if updatedAt != "" {
-				rec.UpdatedAt = updatedAt
+				rec.UpdatedAt = laterRFC3339(rec.UpdatedAt, updatedAt)
 			}
 			return true
 		}

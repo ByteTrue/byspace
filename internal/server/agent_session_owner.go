@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"reflect"
+	"time"
 
 	"github.com/ByteTrue/byspace/internal/store"
 )
@@ -29,22 +30,49 @@ func samePersistenceIdentity(a, b *store.AgentPersistenceHandle) bool {
 	return reflect.DeepEqual(a.NativeHandle, b.NativeHandle)
 }
 
-// projectPromptUpdate applies the same field-level change to disk, then to
-// the admitted runtime. Read provider state before entering this serializer;
-// neither callback may call the provider or send a frame.
-func (s *Server) projectPromptUpdate(mp *managedPi, apply func(*store.AgentRecord)) (store.AgentRecord, error) {
+var errSessionChanged = errors.New("agent session changed before saving the update")
+
+// Stamp the same owner for interactive, scheduled and Telegram prompts.
+// A rejected write must stop dispatch, not leave an optimistic live stamp.
+func (s *Server) stampAgentPrompt(mp *managedPi) (store.AgentRecord, error) {
+	at := time.Now().UTC().Format(time.RFC3339Nano)
+	return s.projectSessionUpdate(mp, mp.recordSnapshot(), func(rec *store.AgentRecord) {
+		rec.UpdatedAt = laterRFC3339(rec.UpdatedAt, at)
+		rec.LastUserMessageAt = &at
+	})
+}
+
+// Both snapshots must come from the same registered runtime. Its initial
+// sync can establish a handle between observations; an unrelated durable
+// record must still pass the strict sameSessionOwner check before writing.
+func sameRuntimeProjection(live, owner store.AgentRecord) bool {
+	if owner.Persistence == nil {
+		owner.Persistence = live.Persistence
+	}
+	return sameSessionOwner(&live, owner)
+}
+
+// Snapshot the owner before calling the provider. Its response may arrive
+// after a handoff, even one that reuses the same native session ID.
+func (s *Server) projectSessionUpdate(mp *managedPi, owner store.AgentRecord, apply func(*store.AgentRecord)) (store.AgentRecord, error) {
 	mp.projectionMu.Lock()
 	defer mp.projectionMu.Unlock()
-	return s.projectPromptUpdateLocked(mp, mp.recordSnapshot(), apply)
+	live := mp.recordSnapshot()
+	if !sameRuntimeProjection(live, owner) {
+		return store.AgentRecord{}, errSessionChanged
+	}
+	return s.projectSessionUpdateLocked(mp, live, apply)
 }
 
 // Caller holds mp.projectionMu and passes the live snapshot taken under it.
-func (s *Server) projectPromptUpdateLocked(mp *managedPi, owner store.AgentRecord, apply func(*store.AgentRecord)) (store.AgentRecord, error) {
+// Apply the same field-level change to disk, then to the admitted runtime.
+// The callback must never call the provider or send a frame.
+func (s *Server) projectSessionUpdateLocked(mp *managedPi, owner store.AgentRecord, apply func(*store.AgentRecord)) (store.AgentRecord, error) {
 	s.mu.Lock()
 	active := s.agents[owner.ID] == mp && !mp.closing.Load()
 	s.mu.Unlock()
 	if !active {
-		return store.AgentRecord{}, errors.New("agent session changed during send")
+		return store.AgentRecord{}, errSessionChanged
 	}
 	_, updated, err := s.store.UpdateAgent(owner.ID, func(current *store.AgentRecord) bool {
 		if !sameSessionOwner(current, owner) {
@@ -59,9 +87,24 @@ func (s *Server) projectPromptUpdateLocked(mp *managedPi, owner store.AgentRecor
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !updated || s.agents[owner.ID] != mp || mp.closing.Load() {
-		return store.AgentRecord{}, errors.New("agent record changed during send")
+		return store.AgentRecord{}, errSessionChanged
 	}
 	return mp.mutateRecord(apply), nil
+}
+
+// Status can block while the next turn starts. Compare the admission
+// sequence inside the serializer shared with commitTurnStart.
+func (s *Server) projectSettledStatus(mp *managedPi, owner store.AgentRecord, seq int64, status, at string) (store.AgentRecord, error) {
+	mp.projectionMu.Lock()
+	defer mp.projectionMu.Unlock()
+	live, current := s.currentTurnRecord(mp, owner.ID, seq)
+	if !current || !sameRuntimeProjection(live, owner) {
+		return store.AgentRecord{}, errSessionChanged
+	}
+	return s.projectSessionUpdateLocked(mp, live, func(rec *store.AgentRecord) {
+		rec.LastStatus = status
+		rec.UpdatedAt = laterRFC3339(rec.UpdatedAt, at)
+	})
 }
 
 // Only a persistence sync may establish a native handle. Two overlapping
