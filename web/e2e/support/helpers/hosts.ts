@@ -160,9 +160,9 @@ export async function openHostAppearanceSettings(page: Page, serverId: string): 
   await expect(page.getByTestId("host-appearance-preview")).toBeVisible({ timeout: 15_000 });
 }
 
-export async function chooseHostIcon(page: Page, iconLabel: string): Promise<void> {
-  await page.getByTestId("host-appearance-icon-trigger").click();
-  await page.getByRole("button", { name: iconLabel, exact: true }).click();
+export async function chooseHostIcon(page: Page, iconLabel: string | RegExp): Promise<void> {
+  await page.getByTestId("host-appearance-icon").click();
+  await page.getByRole("menuitemcheckbox", { name: iconLabel, exact: true }).click();
 }
 
 // Settings replaces the workspace sidebar, so badge assertions need the app shell back. Going
