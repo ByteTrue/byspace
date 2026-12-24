@@ -17,7 +17,8 @@ import (
 //
 // `file.upload.request` carries only metadata: name, mime, size, modifiedAt. The bytes arrive as
 // binary FileBegin/FileChunk/FileEnd frames on the same socket, because a base64 blob inside a
-// JSON message would be a third larger and would have to be assembled in memory first.
+// JSON message would be a third larger and would have to be assembled in memory first. A supplied
+// modifiedAt sets the completed file's mtime; an absent/empty value keeps the filesystem default.
 //
 // A half-finished upload is abandoned on a timer: a client that closes the tab mid-transfer must
 // not leave a growing directory behind forever.
@@ -27,22 +28,62 @@ const StaleUploadTimeout = 10 * time.Minute
 
 // pendingUpload is one in-flight transfer.
 type pendingUpload struct {
-	requestID string
-	id        string
-	fileName  string
-	mimeType  string
-	declared  int64
-	path      string
-	received  int64
-	file      *os.File
-	timer     *time.Timer
-	mu        sync.Mutex
+	requestID  string
+	id         string
+	fileName   string
+	mimeType   string
+	declared   int64
+	modifiedAt *time.Time
+	path       string
+	received   int64
+	file       *os.File
+	timer      *time.Timer
+	mu         sync.Mutex
+}
+
+// os.Chtimes converts file times through UnixNano, which is only defined for
+// this range; outside it the timestamp wraps and lands on a different date.
+var (
+	minUploadModifiedAt = time.Unix(0, -1<<63).UTC()
+	maxUploadModifiedAt = time.Unix(0, 1<<63-1).UTC()
+)
+
+func parseUploadModifiedAt(raw string) (*time.Time, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return nil, fmt.Errorf("invalid modifiedAt %q: %w", raw, err)
+	}
+	if parsed.Before(minUploadModifiedAt) || parsed.After(maxUploadModifiedAt) {
+		return nil, fmt.Errorf("modifiedAt %q is out of range", raw)
+	}
+	return &parsed, nil
+}
+
+// cancelPendingUpload removes and discards a previous attempt for the same request id.
+func (s *Server) cancelPendingUpload(requestID string) {
+	if requestID == "" {
+		return
+	}
+	s.mu.Lock()
+	previous := s.pendingUploads[requestID]
+	s.mu.Unlock()
+	if previous != nil {
+		s.abandonUpload(requestID, previous)
+	}
 }
 
 // beginUpload registers a transfer and creates its staging file.
-func (s *Server) beginUpload(requestID, fileName, mimeType string, size int64) (*pendingUpload, error) {
+func (s *Server) beginUpload(requestID, fileName, mimeType string, size int64, modifiedAt string) (*pendingUpload, error) {
 	if strings.TrimSpace(requestID) == "" {
 		return nil, fmt.Errorf("upload request id is required")
+	}
+	parsedModifiedAt, err := parseUploadModifiedAt(modifiedAt)
+	if err != nil {
+		s.cancelPendingUpload(requestID)
+		return nil, err
 	}
 	safeName := sanitizeUploadFileName(fileName)
 	if safeName == "" {
@@ -54,17 +95,20 @@ func (s *Server) beginUpload(requestID, fileName, mimeType string, size int64) (
 
 	dir := filepath.Join(s.homeDir, "uploads", uploadID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
+		s.cancelPendingUpload(requestID)
 		return nil, err
 	}
 	path := filepath.Join(dir, safeName)
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
+		_ = os.RemoveAll(dir)
+		s.cancelPendingUpload(requestID)
 		return nil, err
 	}
 
 	upload := &pendingUpload{
 		requestID: requestID, id: uploadID, fileName: safeName,
-		mimeType: mimeType, declared: size, path: path, file: file,
+		mimeType: mimeType, declared: size, modifiedAt: parsedModifiedAt, path: path, file: file,
 	}
 	upload.timer = time.AfterFunc(StaleUploadTimeout, func() {
 		s.abandonUpload(requestID, upload)
@@ -149,9 +193,14 @@ func (s *Server) receiveUploadFrame(frame *terminal.FileFrame) map[string]any {
 
 // finishUpload closes the staging file and reports the uploaded file.
 func (s *Server) finishUpload(requestID string, upload *pendingUpload) map[string]any {
+	var finalizeErr error
 	if upload.file != nil {
-		_ = upload.file.Sync()
-		_ = upload.file.Close()
+		if err := upload.file.Sync(); err != nil {
+			finalizeErr = fmt.Errorf("sync uploaded file: %w", err)
+		}
+		if err := upload.file.Close(); err != nil && finalizeErr == nil {
+			finalizeErr = fmt.Errorf("close uploaded file: %w", err)
+		}
 		upload.file = nil
 	}
 	s.mu.Lock()
@@ -165,6 +214,11 @@ func (s *Server) finishUpload(requestID string, upload *pendingUpload) map[strin
 		upload.timer.Stop()
 	}
 
+	if finalizeErr != nil {
+		_ = os.RemoveAll(filepath.Dir(upload.path))
+		return map[string]any{"requestId": requestID, "file": nil, "error": finalizeErr.Error()}
+	}
+
 	// A short write relative to the declared size means the client died mid-transfer; reporting
 	// success would hand the user a truncated file with no indication.
 	if upload.declared > 0 && upload.received != upload.declared {
@@ -173,6 +227,17 @@ func (s *Server) finishUpload(requestID string, upload *pendingUpload) map[strin
 			"requestId": requestID,
 			"file":      nil,
 			"error":     fmt.Sprintf("upload incomplete: received %d of %d bytes", upload.received, upload.declared),
+		}
+	}
+
+	if upload.modifiedAt != nil {
+		if err := os.Chtimes(upload.path, *upload.modifiedAt, *upload.modifiedAt); err != nil {
+			_ = os.RemoveAll(filepath.Dir(upload.path))
+			return map[string]any{
+				"requestId": requestID,
+				"file":      nil,
+				"error":     fmt.Sprintf("could not set upload modified time: %v", err),
+			}
 		}
 	}
 

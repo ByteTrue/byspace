@@ -3,6 +3,7 @@ package server
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/terminal"
@@ -23,7 +24,7 @@ func uploadServer(t *testing.T) *Server {
 // schema does not have) produced an empty file every time.
 func TestChunkedUploadWritesFile(t *testing.T) {
 	srv := uploadServer(t)
-	upload, err := srv.beginUpload("req-1", "note.txt", "text/plain", 11)
+	upload, err := srv.beginUpload("req-1", "note.txt", "text/plain", 11, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +70,8 @@ func TestChunkedUploadWritesFile(t *testing.T) {
 // success would hand the user a truncated file with no indication.
 func TestUploadReportsIncompleteTransfer(t *testing.T) {
 	srv := uploadServer(t)
-	if _, err := srv.beginUpload("req-2", "big.bin", "application/octet-stream", 100); err != nil {
+	upload, err := srv.beginUpload("req-2", "big.bin", "application/octet-stream", 100, "")
+	if err != nil {
 		t.Fatal(err)
 	}
 	if resp := srv.receiveUploadFrame(&terminal.FileFrame{
@@ -84,6 +86,56 @@ func TestUploadReportsIncompleteTransfer(t *testing.T) {
 	file, _ := resp["file"].(map[string]any)
 	if file != nil {
 		t.Fatalf("no file should be reported: %+v", file)
+	}
+	if _, statErr := os.Stat(filepath.Dir(upload.path)); !os.IsNotExist(statErr) {
+		t.Fatalf("incomplete upload left staging directory behind (err=%v)", statErr)
+	}
+}
+
+// A filesystem failure while applying the request's modifiedAt must not report a
+// successful upload or leave its staging directory behind.
+func TestUploadModifiedTimeFailureCleansUpStaging(t *testing.T) {
+	srv := uploadServer(t)
+	upload, err := srv.beginUpload("req-set-fail", "note.txt", "text/plain", 5, "2026-05-02T00:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp := srv.receiveUploadFrame(&terminal.FileFrame{
+		Opcode: terminal.OpcodeFileChunk, RequestID: "req-set-fail", Payload: []byte("hello"),
+	}); resp != nil {
+		t.Fatalf("chunk should not respond: %+v", resp)
+	}
+	upload.mu.Lock()
+	if upload.file != nil {
+		if closeErr := upload.file.Close(); closeErr != nil {
+			upload.mu.Unlock()
+			t.Fatal(closeErr)
+		}
+		upload.file = nil
+	}
+	upload.mu.Unlock()
+	if err := os.Remove(upload.path); err != nil {
+		t.Fatal(err)
+	}
+
+	resp := srv.receiveUploadFrame(&terminal.FileFrame{Opcode: terminal.OpcodeFileEnd, RequestID: "req-set-fail"})
+	if resp == nil || resp["error"] == nil {
+		t.Fatalf("failed modifiedAt application must be reported: %+v", resp)
+	}
+	if file, _ := resp["file"].(map[string]any); file != nil {
+		t.Fatalf("failed modifiedAt application reported a file: %+v", file)
+	}
+	if !strings.Contains(resp["error"].(string), "modified time") {
+		t.Fatalf("unexpected error: %v", resp["error"])
+	}
+	if _, statErr := os.Stat(filepath.Dir(upload.path)); !os.IsNotExist(statErr) {
+		t.Fatalf("failed modifiedAt application left staging directory behind (err=%v)", statErr)
+	}
+	srv.mu.Lock()
+	pending := len(srv.pendingUploads)
+	srv.mu.Unlock()
+	if pending != 0 {
+		t.Fatalf("failed upload left %d pending uploads", pending)
 	}
 }
 
@@ -117,11 +169,11 @@ func TestSanitizeUploadFileName(t *testing.T) {
 
 func TestUploadCompletionDoesNotPublishReplacedFile(t *testing.T) {
 	s := uploadServer(t)
-	old, err := s.beginUpload("again", "old.txt", "text/plain", 0)
+	old, err := s.beginUpload("again", "old.txt", "text/plain", 0, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	current, err := s.beginUpload("again", "new.txt", "text/plain", 0)
+	current, err := s.beginUpload("again", "new.txt", "text/plain", 0, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,13 +194,13 @@ func TestUploadCompletionDoesNotPublishReplacedFile(t *testing.T) {
 // A client that retries the same request id must not leave an orphan directory behind.
 func TestUploadReplacesPreviousAttempt(t *testing.T) {
 	srv := uploadServer(t)
-	first, err := srv.beginUpload("req-3", "a.txt", "text/plain", 1)
+	first, err := srv.beginUpload("req-3", "a.txt", "text/plain", 1, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	firstDir := filepath.Dir(first.path)
 
-	second, err := srv.beginUpload("req-3", "a.txt", "text/plain", 1)
+	second, err := srv.beginUpload("req-3", "a.txt", "text/plain", 1, "")
 	if err != nil {
 		t.Fatal(err)
 	}
