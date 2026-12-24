@@ -542,16 +542,33 @@ func (s *Server) buildAndCommitProviderCatalogTicket(ctx context.Context, cfg ma
 		return s.cachedProviderCatalog(cwd), false
 	}
 	key := providerCatalogKey(cwd)
+	configHash := providerCatalogConfigHash(cfg, s.piCommand)
+	s.catalogCacheWriteMu.Lock()
+	defer s.catalogCacheWriteMu.Unlock()
 	s.providerCatalogMu.Lock()
-	defer s.providerCatalogMu.Unlock()
 	if ctx.Err() != nil || s.providerCatalogCacheClosed || ticket <= s.providerCatalogFloor {
-		return s.providerCatalogs[key], false
+		current := s.providerCatalogs[key]
+		s.providerCatalogMu.Unlock()
+		return current, false
 	}
 	prior := s.providerCatalogs[key]
-	if len(only) > 0 {
-		if prior == nil {
-			prior = s.buildCatalog(cfg, nil)
+	if len(only) > 0 && prior == nil {
+		// Building the metadata fallback reads provider metadata files; do it
+		// without holding the catalog state lock, then re-check ownership.
+		s.providerCatalogMu.Unlock()
+		metadata := s.buildCatalog(cfg, nil)
+		s.providerCatalogMu.Lock()
+		if ctx.Err() != nil || s.providerCatalogCacheClosed || ticket <= s.providerCatalogFloor {
+			current := s.providerCatalogs[key]
+			s.providerCatalogMu.Unlock()
+			return current, false
 		}
+		prior = s.providerCatalogs[key]
+		if prior == nil {
+			prior = metadata
+		}
+	}
+	if len(only) > 0 {
 		if reason == catalogRefreshBackground {
 			catalog = preserveBackgroundProviderCatalog(prior, catalog)
 		}
@@ -560,7 +577,12 @@ func (s *Server) buildAndCommitProviderCatalogTicket(ctx context.Context, cfg ma
 		catalog = preserveFailedProviderCatalogEntries(prior, catalog)
 	}
 	catalog.gooseFingerprint = gooseFingerprint
-	return catalog, s.commitProviderCatalogLocked(key, ticket, catalog, len(only) > 0)
+	changed, data := s.commitProviderCatalogLocked(key, ticket, catalog, len(only) > 0, configHash)
+	s.providerCatalogMu.Unlock()
+	if data != nil {
+		s.writeProviderCatalogCache(data)
+	}
+	return catalog, changed
 }
 
 func providerCatalogEntriesByProvider(entries []map[string]any) map[string]map[string]any {
@@ -711,21 +733,30 @@ func (s *Server) beginProviderCatalogBuild() uint64 {
 // commitProviderCatalog caches the catalog a build produced if the build is still the newest for
 // its scope and started after the last providers edit.
 func (s *Server) commitProviderCatalog(cwd string, ticket uint64, catalog *providerCatalog) bool {
-	fingerprint := gooseCatalogFingerprint(providersFromConfig(s.store.LoadDaemonConfig()))
+	cfg := s.store.LoadDaemonConfig()
+	fingerprint := gooseCatalogFingerprint(providersFromConfig(cfg))
 	if catalog.gooseFingerprint != "" && catalog.gooseFingerprint != fingerprint {
 		return false
 	}
 	catalog.gooseFingerprint = fingerprint
+	configHash := providerCatalogConfigHash(cfg, s.piCommand)
 	key := providerCatalogKey(cwd)
+	s.catalogCacheWriteMu.Lock()
+	defer s.catalogCacheWriteMu.Unlock()
 	s.providerCatalogMu.Lock()
-	defer s.providerCatalogMu.Unlock()
-	return s.commitProviderCatalogLocked(key, ticket, catalog, false)
+	changed, data := s.commitProviderCatalogLocked(key, ticket, catalog, false, configHash)
+	s.providerCatalogMu.Unlock()
+	if changed && data != nil {
+		s.writeProviderCatalogCache(data)
+	}
+	return changed
 }
 
 // Targeted commits merge under the same lock; a newer unrelated result is not a reason to drop one.
-func (s *Server) commitProviderCatalogLocked(key string, ticket uint64, catalog *providerCatalog, targeted bool) bool {
+// The cache bytes are encoded here but written by the caller after providerCatalogMu is released.
+func (s *Server) commitProviderCatalogLocked(key string, ticket uint64, catalog *providerCatalog, targeted bool, configHash string) (bool, []byte) {
 	if s.providerCatalogCacheClosed || ticket <= s.providerCatalogFloor || (!targeted && ticket <= s.providerCatalogPublished[key]) {
-		return false
+		return false, nil
 	}
 	if s.providerCatalogPublished == nil {
 		s.providerCatalogPublished = make(map[string]uint64)
@@ -739,8 +770,11 @@ func (s *Server) commitProviderCatalogLocked(key string, ticket uint64, catalog 
 	}
 	s.providerCatalogDiscovered[key] = true
 	s.providerCatalogCacheLoaded = true
-	s.persistProviderCatalogCacheLocked()
-	return true
+	data, ok := s.providerCatalogCacheDataLocked(configHash)
+	if !ok {
+		data = nil
+	}
+	return true, data
 }
 
 // invalidateProviderCatalogs drops every scope, and makes every build already running stale.
@@ -751,11 +785,13 @@ func (s *Server) commitProviderCatalogLocked(key string, ticket uint64, catalog 
 // already read the scoped catalog kept seeing a provider the user had just disabled.
 func (s *Server) invalidateProviderCatalogs() {
 	s.invalidateProviderAvailability(nil)
+	s.catalogCacheWriteMu.Lock()
+	defer s.catalogCacheWriteMu.Unlock()
 	s.providerCatalogPublishMu.Lock()
-	defer s.providerCatalogPublishMu.Unlock()
 	s.providerCatalogMu.Lock()
-	defer s.providerCatalogMu.Unlock()
 	if s.providerCatalogCacheClosed {
+		s.providerCatalogMu.Unlock()
+		s.providerCatalogPublishMu.Unlock()
 		return
 	}
 	s.providerCatalogs = make(map[string]*providerCatalog)
@@ -769,6 +805,8 @@ func (s *Server) invalidateProviderCatalogs() {
 	s.providerCatalogProviderRefreshing = make(map[string]map[string]*providerCatalogProviderFlight)
 	s.providerCatalogProbes.shared = nil
 	s.providerCatalogCacheLoaded = true
+	s.providerCatalogMu.Unlock()
+	s.providerCatalogPublishMu.Unlock()
 	s.clearProviderCatalogCache()
 }
 

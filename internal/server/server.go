@@ -610,8 +610,11 @@ type Server struct {
 	// providerCatalogMu guards providerCatalogValue, which is the provider snapshot served to
 	// clients. It has its own lock: building one shells out to every provider CLI, and holding s.mu
 	// for that would stall every other request.
-	providerCatalogMu          sync.Mutex
-	providerCatalogPublishMu   sync.Mutex
+	providerCatalogMu        sync.Mutex
+	providerCatalogPublishMu sync.Mutex
+	// catalogCacheWriteMu orders cache snapshots and file writes without holding
+	// providerCatalogMu across disk I/O. Write paths take it before providerCatalogMu.
+	catalogCacheWriteMu        sync.Mutex
 	providerCatalogs           map[string]*providerCatalog
 	providerCatalogCacheLoaded bool
 	providerCatalogCacheClosed bool
@@ -4839,9 +4842,10 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 
 		case "agent_settled":
 			if !isPi {
+				status := sess.Status()
 				s.mu.Lock()
 				recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
-					rec.LastStatus = sess.Status()
+					rec.LastStatus = status
 					rec.UpdatedAt = nowStr
 				})
 				s.mu.Unlock()
@@ -4851,6 +4855,12 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 
 		case "process_exit":
 			mp.stopUsagePolling()
+			reason := "provider process exited"
+			if mp.session != nil {
+				if detail := mp.session.LastError(); detail != "" {
+					reason = detail
+				}
+			}
 			// A provider reports this from cmd.Wait even when the daemon is the one that killed it,
 			// and a session that has already been replaced reports it late. Neither is a failed turn:
 			// nothing was lost, so the record, the timeline and the attention state stay as they are.
@@ -4871,12 +4881,6 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 					s.revokeAgentMCPTokenQuietly(rec.ID)
 				}
 				return
-			}
-			reason := "provider process exited"
-			if mp.session != nil {
-				if detail := mp.session.LastError(); detail != "" {
-					reason = detail
-				}
 			}
 			turnSeq := mp.turnSeq
 			recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
@@ -4958,13 +4962,17 @@ func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSessio
 	mp.stopUsagePolling()
 	go s.captureFinalUsage(mp, sess)
 
+	var timelineSnapshot []sdk.TimelineEntry
+	if mp.recordSnapshot().ProviderHistory != nil {
+		timelineSnapshot = dedupeSubmittedPrompts(visibleTimelineEntries(sess.Timeline()))
+	}
 	s.mu.Lock()
 	turnSeq := mp.turnSeq
 	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
 		rec.LastStatus = "idle"
 		rec.UpdatedAt = nowStr
 		if rec.ProviderHistory != nil {
-			rec.ProviderHistory.Snapshot = dedupeSubmittedPrompts(visibleTimelineEntries(sess.Timeline()))
+			rec.ProviderHistory.Snapshot = timelineSnapshot
 		}
 	})
 	s.mu.Unlock()
@@ -5384,11 +5392,14 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 	s.mu.Lock()
 	if mp, ok := s.agents[rec.ID]; ok && mp.session != nil {
 		session = mp.session
-		status = resolveAgentStatus(rec.LastStatus, mp.session.Status())
-		if pending := mp.session.PendingPermissions(); pending != nil {
+	}
+	s.mu.Unlock()
+	if session != nil {
+		status = resolveAgentStatus(rec.LastStatus, session.Status())
+		if pending := session.PendingPermissions(); pending != nil {
 			pendingPerms = pending
 		}
-		if tid, startedAt := mp.session.ActiveTurn(); tid != "" && status == "running" {
+		if tid, startedAt := session.ActiveTurn(); tid != "" && status == "running" {
 			var sa any
 			if startedAt != "" {
 				sa = startedAt
@@ -5399,7 +5410,6 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 			}
 		}
 	}
-	s.mu.Unlock()
 	if status == "" {
 		status = "closed"
 	}
@@ -5958,11 +5968,8 @@ func buildProjectCheckoutPayload(cwd string, isGit bool, branch *string, isBySpa
 // transport cannot spawn two agents for one user action.
 func (s *Server) lookupIdempotentAgent(key string) (store.AgentRecord, bool) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.idempotentAgents == nil {
-		return store.AgentRecord{}, false
-	}
 	agentID, ok := s.idempotentAgents[key]
+	s.mu.Unlock()
 	if !ok {
 		return store.AgentRecord{}, false
 	}
