@@ -524,7 +524,7 @@ func TestCascadeDetachFailureIsReportedAndRetryable(t *testing.T) {
 	childMP := attachRecordingSession(t, srv, child, childSession)
 	restore := relocateAgentRecordForFailedWrite(t, home, child.ID, child.Cwd)
 
-	if err := srv.cascadeArchiveChildren(parent.ID); err == nil {
+	if err := srv.archiveAgentByID(t.Context(), parent.ID, "detach"); err == nil {
 		t.Fatal("cascade detach persistence failure reported success")
 	}
 	stored, err := srv.store.GetAgent(child.ID)
@@ -536,7 +536,7 @@ func TestCascadeDetachFailureIsReportedAndRetryable(t *testing.T) {
 	}
 
 	restore()
-	if err := srv.cascadeArchiveChildren(parent.ID); err != nil {
+	if err := srv.archiveAgentByID(t.Context(), parent.ID, "retry-detach"); err != nil {
 		t.Fatalf("detach retry failed: %v", err)
 	}
 	stored, err = srv.store.GetAgent(child.ID)
@@ -688,7 +688,7 @@ func requireProjectWorkspaceActive(t *testing.T, srv *Server, projectID, workspa
 	return *project
 }
 
-func corruptFileOnSessionClose(t *testing.T, path string, session *recordingNativeSession) func() {
+func corruptFileDuringNativeArchive(t *testing.T, path string, session *recordingNativeSession) func() {
 	t.Helper()
 	original, err := os.ReadFile(path)
 	if err != nil {
@@ -705,12 +705,11 @@ func corruptFileOnSessionClose(t *testing.T, path string, session *recordingNati
 		}
 	}
 	t.Cleanup(restore)
-	session.onClose(func() error {
-		if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
-			return err
+	session.onArchive(func(_ context.Context, archived bool) error {
+		if !archived || restored {
+			return nil
 		}
-		restored = false
-		return nil
+		return os.WriteFile(path, []byte("{"), 0o600)
 	})
 	return restore
 }
@@ -865,7 +864,7 @@ func TestProjectRemovePersistenceFailuresKeepRecordsVisibleAndRetryable(t *testi
 			srv, project, workspace, rec, session, _ := seedProjectRemoveFixture(t, home)
 			iconRevision := installTestProjectIcon(t, srv, home, project.ProjectID)
 			observer := attachRecordingSink(srv)
-			restore := corruptFileOnSessionClose(t, filepath.Join(home, tc.path), session)
+			restore := corruptFileDuringNativeArchive(t, filepath.Join(home, tc.path), session)
 
 			sink := &recordingSink{}
 			srv.handleProjectRemove(context.Background(), sink, request(t, map[string]any{
@@ -873,17 +872,17 @@ func TestProjectRemovePersistenceFailuresKeepRecordsVisibleAndRetryable(t *testi
 			}))
 			response := decodeLastSessionPayload(t, sink, "project.remove.response")
 			requireProjectRemoveRejected(t, response, observer, project.ProjectID)
-			if hookErr := session.closeHookFailure(); hookErr != nil {
-				t.Fatalf("corrupt store fixture: %v", hookErr)
+			if got := session.closes(); got != 0 {
+				t.Errorf("persistence failure closed the runtime %d times", got)
 			}
-			nativeCalls(t, session, []bool{true})
-			if got := session.closes(); got != 1 {
-				t.Fatalf("persistence failure closed the runtime %d times, want 1", got)
+			if frames := decodeRecordedMessages(t, observer); len(frames) != 0 {
+				t.Errorf("failed project removal published %d frames", len(frames))
 			}
 			stored, err := srv.store.GetAgent(rec.ID)
-			if err != nil || stored == nil || stored.ArchivedAt == nil {
-				t.Fatalf("completed local teardown did not archive the agent: %+v %v", stored, err)
+			if err != nil || stored == nil || stored.ArchivedAt != nil {
+				t.Fatalf("persistence failure archived the agent: %+v %v", stored, err)
 			}
+			nativeCalls(t, session, []bool{true, false})
 
 			restore()
 			visibleProject := requireProjectWorkspaceActive(t, srv, project.ProjectID, workspace.WorkspaceID)
@@ -901,7 +900,7 @@ func TestProjectRemovePersistenceFailuresKeepRecordsVisibleAndRetryable(t *testi
 			}))
 			retryResponse := decodeLastSessionPayload(t, retrySink, "project.remove.response")
 			requireProjectRemoveAccepted(t, retryResponse, workspace.WorkspaceID)
-			nativeCalls(t, session, []bool{true})
+			nativeCalls(t, session, []bool{true, false, true})
 			if got := session.closes(); got != 1 {
 				t.Fatalf("retry after persistence repair closed the runtime %d times, want 1", got)
 			}
@@ -999,15 +998,16 @@ func TestArchiveCompensatesNativeWhenChildWriteFails(t *testing.T) {
 		sessions[records[i].ID] = newRecordingNativeSession()
 		attached[records[i].ID] = attachRecordingSession(t, srv, records[i], sessions[records[i].ID])
 	}
+	observer := attachRecordingSink(srv)
 	restore := relocateAgentRecordForFailedWrite(t, home, "child", records[1].Cwd)
 
 	if err := srv.archiveAgentByID(context.Background(), "parent", "archive-child-failed"); err == nil {
 		t.Fatal("cascade archive failure reported success")
 	}
-	if rec, err := srv.store.GetAgent("parent"); err != nil || rec == nil || rec.ArchivedAt == nil {
-		t.Fatalf("parent archive was not persisted: %+v %v", rec, err)
+	if frames := decodeRecordedMessages(t, observer); len(frames) != 0 {
+		t.Errorf("uncommitted cascade published %d frames", len(frames))
 	}
-	for _, id := range []string{"child", "grandchild"} {
+	for _, id := range []string{"parent", "child", "grandchild"} {
 		rec, err := srv.store.GetAgent(id)
 		if err != nil || rec == nil || rec.ArchivedAt != nil {
 			t.Fatalf("%s should remain active after failed cascade: %+v %v", id, rec, err)
@@ -1021,7 +1021,12 @@ func TestArchiveCompensatesNativeWhenChildWriteFails(t *testing.T) {
 	}
 	nativeCalls(t, sessions["grandchild"], []bool{true, false})
 	nativeCalls(t, sessions["child"], []bool{true, false})
-	nativeCalls(t, sessions["parent"], []bool{true})
+	nativeCalls(t, sessions["parent"], []bool{true, false})
+	for id, peer := range sessions {
+		if got := peer.closes(); got != 0 {
+			t.Fatalf("%s closed %d times before commit", id, got)
+		}
+	}
 
 	restore()
 	if err := srv.archiveAgentByID(context.Background(), "parent", "archive-child-retry"); err != nil {
@@ -1033,6 +1038,7 @@ func TestArchiveCompensatesNativeWhenChildWriteFails(t *testing.T) {
 			t.Fatalf("%s not archived on retry: %+v %v", id, rec, err)
 		}
 	}
+	nativeCalls(t, sessions["parent"], []bool{true, false, true})
 	nativeCalls(t, sessions["grandchild"], []bool{true, false, true})
 	nativeCalls(t, sessions["child"], []bool{true, false, true})
 	if got := sessions["child"].closes(); got != 1 {
@@ -1157,7 +1163,7 @@ func blockAgentStoreReads(t *testing.T, home string) (func() error, func()) {
 	return sabotage, restore
 }
 
-func TestWorkspaceArchiveDoesNotUnarchivePersistedAgentsWhenRestoreCannotReadStore(t *testing.T) {
+func TestWorkspaceArchiveDoesNotReclassifyCommittedAgentsOnClose(t *testing.T) {
 	home := t.TempDir()
 	logPath := configureControlledCodexNativeProvider(t, home)
 	srv := newAgentCreateTestServerAt(t, home)
@@ -1190,8 +1196,11 @@ func TestWorkspaceArchiveDoesNotUnarchivePersistedAgentsWhenRestoreCannotReadSto
 	if hookErr := liveSession.closeHookFailure(); hookErr != nil {
 		t.Fatalf("block agent store reads: %v", hookErr)
 	}
-	if archiveErr == nil {
-		t.Fatalf("workspace archive hid the agent store read failure; calls=%v closes=%d", liveSession.archiveCalls(), liveSession.closes())
+	if archiveErr != nil {
+		t.Fatalf("committed workspace re-read the agent store for compensation: %v", archiveErr)
+	}
+	if ws, ok := srv.workspaceRecord("ws"); !ok || ws.ArchivedAt == nil || *ws.ArchivedAt != "2026-02-01T00:00:00Z" {
+		t.Fatalf("missing committed workspace: %+v", ws)
 	}
 	nativeCalls(t, liveSession, []bool{true})
 	restore()
@@ -1447,15 +1456,22 @@ func TestArchiveRetryCompletesDescendantsOfArchivedChild(t *testing.T) {
 		ID: "child", Cwd: t.TempDir(), WorkspaceID: "ws1", Provider: "mock",
 		Labels: map[string]string{ParentAgentIDLabel: parent.ID},
 	})
+	sessions := map[string]*recordingNativeSession{}
+	for _, rec := range []store.AgentRecord{parent, child} {
+		sessions[rec.ID] = newRecordingNativeSession()
+		attachRecordingSession(t, srv, rec, sessions[rec.ID])
+	}
+	if err := srv.archiveAgentByID(t.Context(), parent.ID, "original"); err != nil {
+		t.Fatal(err)
+	}
+	// Seed a live descendant of a historical archive rather than relying on a
+	// failed modern commit to leave a partially archived tree.
 	grandchild := seedArchiveAgent(t, srv, store.AgentRecord{
 		ID: "grandchild", Cwd: t.TempDir(), WorkspaceID: "ws1", Provider: "mock",
 		Labels: map[string]string{ParentAgentIDLabel: child.ID},
 	})
-	sessions := map[string]*recordingNativeSession{}
-	for _, rec := range []store.AgentRecord{parent, child, grandchild} {
-		sessions[rec.ID] = newRecordingNativeSession()
-		attachRecordingSession(t, srv, rec, sessions[rec.ID])
-	}
+	sessions[grandchild.ID] = newRecordingNativeSession()
+	attachRecordingSession(t, srv, grandchild, sessions[grandchild.ID])
 	restoreGrandchild := relocateAgentRecordForFailedWrite(t, home, grandchild.ID, grandchild.Cwd)
 
 	if err := srv.archiveAgentByID(context.Background(), parent.ID, "first"); err == nil {
@@ -1467,7 +1483,7 @@ func TestArchiveRetryCompletesDescendantsOfArchivedChild(t *testing.T) {
 	for _, id := range []string{parent.ID, child.ID} {
 		stored, err := srv.store.GetAgent(id)
 		if err != nil || stored == nil || stored.ArchivedAt == nil {
-			t.Fatalf("%s was not archived by the partial cascade: %+v %v", id, stored, err)
+			t.Fatalf("%s lost its historical archive: %+v %v", id, stored, err)
 		}
 	}
 	storedGrandchild, err := srv.store.GetAgent(grandchild.ID)

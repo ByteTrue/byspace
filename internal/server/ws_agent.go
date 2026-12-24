@@ -446,86 +446,29 @@ func (s *Server) archiveAgentByID(ctx context.Context, agentID, requestID string
 	return err
 }
 
-// archiveAgentLifecycle owns the shared archive transition for a root agent: native archive,
-// durable local archive, runtime retirement, child cascade and the broadcast that confirms it.
 func (s *Server) archiveAgentLifecycle(ctx context.Context, agentID, requestID string) (*store.AgentRecord, error) {
-	defer s.beginLifecycleMutation(agentID)()
-	rec, err := s.store.GetAgent(agentID)
+	plan, err := s.store.PlanAgentArchive(agentID)
 	if err != nil {
 		return nil, wrapAgentArchivePersistenceError(err)
 	}
-	if rec == nil {
+	if plan.Root == nil {
 		return nil, errArchiveNotFound
 	}
-	if agentlabels.IsChiefMainSession(rec.Labels) {
+	if agentlabels.IsChiefMainSession(plan.Root.Labels) {
 		return nil, errArchiveChiefMain
 	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	s.mu.Lock()
-	mp := s.agents[agentID]
-	s.mu.Unlock()
-	if rec.ArchivedAt == nil {
-		if err := s.syncPiPersistenceChecked(mp); err != nil {
-			return nil, wrapAgentArchivePersistenceError(err)
-		}
-	}
-	native := s.newNativeArchiveBatch()
-	if err := native.archiveTree(ctx, agentID); err != nil {
-		return nil, errors.Join(err, native.restoreAll(ctx))
-	}
-	// Persist the archive before unregistering or closing anything: a failed key write
-	// must leave the runtime, its durable record and every subscriber untouched.
-	archived, persisted, err := s.store.UpdateAgent(agentID, func(rec *store.AgentRecord) bool {
-		// Workspace Undo joins sessions on the original archive timestamp.
-		if rec.ArchivedAt != nil {
-			return false
-		}
-		*rec = store.BuildArchivedAgentRecord(*rec, now)
-		return true
-	})
+	committed, err := s.commitArchive(ctx, plan, time.Now().UTC().Format(time.RFC3339Nano))
 	if err != nil {
-		return nil, errors.Join(wrapAgentArchivePersistenceError(fmt.Errorf("save archived agent: %w", err)), native.restoreAll(ctx))
+		return committed.Root, err
 	}
-	if archived == nil || archived.ArchivedAt == nil {
-		return nil, errors.Join(errArchiveNotFound, native.restoreAll(ctx))
-	}
-	if !persisted {
-		now = *archived.ArchivedAt
-	}
-	s.mu.Lock()
-	delete(s.agents, agentID)
-	s.mu.Unlock()
-
-	if mp != nil && mp.session != nil {
-		// Clients waiting on this turn (a `wait_for_finish`, a blocking CLI) need a terminal
-		// event; otherwise they sit until their own timeout on an agent that no longer exists.
-		if turnID, _ := mp.session.ActiveTurn(); turnID != "" {
-			s.broadcastTurnCanceled(mp.recordSnapshot(), turnID, "agent archived")
-		}
-		_ = mp.closeSession()
-	}
-	s.revokeAgentMCPTokenQuietly(agentID)
-	s.noteAgentArchived(archived.ID)
-	// The archive has to reach every socket, not just the caller: the directory store on each
-	// client decides which workspace tabs to keep from the archived flag, so a silent write
-	// leaves the archived conversation open everywhere else.
-	s.broadcastAgentUpdate(*archived)
-	// Archiving a conversation must not leave its subagents running: they would keep spending
-	// tokens and holding provider processes for a conversation the user removed.
-	cascadeErr := s.cascadeArchiveChildren(agentID)
-	compensateErr := native.restoreActive(ctx)
-	if cascadeErr != nil || compensateErr != nil {
-		return archived, errors.Join(cascadeErr, compensateErr)
-	}
-
-	// Broadcast rather than reply: the client that asked waits for `agent_archived` with its own
-	// requestId, and every other socket needs the same fact to prune the tab.
+	// Duplicate requests acknowledge the existing stamp, even when no new
+	// changes were necessary. Workspace Undo depends on that exact identity.
 	s.broadcastSessionMsg("agent_archived", map[string]any{
 		"agentId":    agentID,
-		"archivedAt": now,
+		"archivedAt": *committed.Root.ArchivedAt,
 		"requestId":  requestID,
 	})
-	return archived, nil
+	return committed.Root, nil
 }
 
 // mergeLabelPatch applies a label write on top of the agent's current labels.

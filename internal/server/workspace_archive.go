@@ -80,59 +80,52 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, ids []string, now 
 	// Native and local archive must agree. Once native archival starts, finish
 	// recording its exact stamp so an Undo can restore just those sessions.
 	commitCtx := context.WithoutCancel(ctx)
-	// Native archival is the fallible remote phase. Finish it for every workspace before
-	// mutating any local records, so a later failure cannot leave a half-archived batch.
-	native := s.newNativeArchiveBatch()
-	for _, id := range ids {
-		rec, ok := s.workspaceRecord(id)
-		if !ok || rec.ArchivedAt != nil {
-			continue
-		}
-		if err := s.archiveWorkspaceAgentsNative(commitCtx, id, native); err != nil {
-			return nil, errors.Join(err, native.restoreAll(commitCtx))
-		}
+	records, err := s.store.ListWorkspaces()
+	if err != nil {
+		return nil, err
 	}
-	var shutdownErr error
-	archived := make([]store.WorkspaceRecord, 0, len(ids))
+	byID := make(map[string]store.WorkspaceRecord, len(records))
+	for _, rec := range records {
+		byID[rec.WorkspaceID] = rec
+	}
+	targets := make([]store.WorkspaceRecord, 0, len(ids))
 	for _, id := range ids {
-		rec, ok := s.workspaceRecord(id)
+		rec, ok := byID[id]
 		if !ok || rec.ArchivedAt != nil {
 			continue
 		}
-		localErr := s.teardownArchivedWorkspaceLocal(id, now)
-		if isAgentArchivePersistenceError(localErr) {
-			return nil, errors.Join(localErr, native.restoreActive(commitCtx))
+		delete(byID, id)
+		rec.ArchiveRequestID = requestID
+		// Remember the backing checkout even for nested workspace directories.
+		owned := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), rec.Cwd)
+		if owned.Owned && workspace.IsWorktreeCheckoutPresent(owned.Path) {
+			if repo := workspace.WorktreeMainRepoRoot(commitCtx, owned.Path); repo != "" {
+				rec.WorktreeRoot, rec.MainRepoRoot = &owned.Path, &repo
+				rec.Kind, rec.IsBySpaceOwnedWorktree = "worktree", true
+			}
 		}
-		shutdownErr = errors.Join(shutdownErr, localErr)
-		// A workspace opened directly at a nested cwd may have the cwd
-		// itself recorded as the main repo. Capture the actual backing before
-		// removing it, including for siblings in a worktree-scoped archive.
-		var root, repo string
-		if owned := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), rec.Cwd); owned.Owned && workspace.IsWorktreeCheckoutPresent(owned.Path) {
-			root = owned.Path
-			repo = workspace.WorktreeMainRepoRoot(commitCtx, root)
-		}
-		saved, err := s.store.ArchiveWorkspaceForRequest(id, now, requestID, root, repo)
-		if err != nil {
-			return nil, errors.Join(err, native.restoreActive(commitCtx))
-		}
-		if saved == nil {
-			continue
-		}
-		rec = *saved
+		targets = append(targets, rec)
+	}
+	if len(targets) == 0 {
+		return nil, nil
+	}
+	plan, err := s.store.PlanWorkspaceArchive(targets, nil)
+	if err != nil {
+		return nil, err
+	}
+	saved, shutdownErr := s.commitArchive(commitCtx, plan, now)
+	archived := saved.Workspaces
+	if len(archived) == 0 {
+		return nil, shutdownErr
+	}
+	for _, rec := range archived {
 		if prj, ok := s.projectForWorkspace(rec.ProjectID); ok {
 			s.broadcastWorkspaceUpsert(rec, prj)
 		}
-		if err := s.releaseArchivedWorkspaceObservation(commitCtx, id); err != nil {
-			return nil, errors.Join(err, native.restoreActive(commitCtx))
-		}
-		archived = append(archived, rec)
+		shutdownErr = errors.Join(shutdownErr, s.releaseArchivedWorkspaceObservation(commitCtx, rec.WorkspaceID))
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
-	}
-	if len(archived) == 0 {
-		return nil, nil
 	}
 	// Trust belongs to the checkout: a second workspace must not authorize a
 	// blocked change request's teardown, even when the user confirmed deletion.
@@ -144,14 +137,10 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, ids []string, now 
 		}
 	}
 	if shutdownErr != nil {
-		shutdownErr = errors.Join(shutdownErr, native.restoreActive(commitCtx))
 		if owned := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), target.Cwd); owned.Owned {
 			return &directoryLeftBehind{Path: owned.Path, Reason: shutdownErr.Error()}, nil
 		}
 		return nil, shutdownErr
-	}
-	if err := native.restoreActive(commitCtx); err != nil {
-		return nil, err
 	}
 	left := s.removeArchivedWorktree(ctx, target, force)
 	if ctx.Err() != nil {

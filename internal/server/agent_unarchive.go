@@ -27,6 +27,10 @@ func nativeSessionHandle(rec store.AgentRecord) string {
 // unarchiveAgent restores the native thread before exposing the local record as
 // runnable. A failed native unarchive therefore leaves both sides archived.
 func (s *Server) unarchiveAgent(ctx context.Context, agentID string) (*store.AgentRecord, error) {
+	defer s.beginLifecycleMutation(agentID)()
+	if err := s.retryArchiveClose(agentID); err != nil {
+		return nil, err
+	}
 	rec, err := s.store.GetAgent(agentID)
 	if err != nil {
 		return nil, err

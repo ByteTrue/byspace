@@ -16,7 +16,7 @@ import (
 // Archiving used to write ArchivedAt and nothing else, leaving agents spending tokens and terminals
 // holding a pty for a workspace the user just archived.
 func TestTeardownArchivedWorkspaceArchivesAgents(t *testing.T) {
-	srv := newCleanTestServer(t)
+	srv := newAgentCreateTestServerAt(t, t.TempDir())
 	dir := t.TempDir()
 
 	ws := store.WorkspaceRecord{
@@ -26,13 +26,19 @@ func TestTeardownArchivedWorkspaceArchivesAgents(t *testing.T) {
 	if err := srv.store.UpsertWorkspace(ws); err != nil {
 		t.Fatal(err)
 	}
+	// Only this workspace's agents: another one must be untouched.
+	if err := srv.store.UpsertAgent(store.AgentRecord{
+		ID: "agt_other", Provider: "pi", Cwd: filepath.Join(dir, "x"), WorkspaceID: "ws_2", LastStatus: "idle",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := srv.store.UpsertAgent(store.AgentRecord{
 		ID: "agt_1", Provider: "pi", Cwd: dir, WorkspaceID: "ws_1", LastStatus: "idle",
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := srv.teardownArchivedWorkspace(context.Background(), "ws_1", "2026-02-01T00:00:00Z"); err != nil {
+	if _, err := srv.archiveWorkspaces(t.Context(), []string{"ws_1"}, "2026-02-01T00:00:00Z"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -42,15 +48,6 @@ func TestTeardownArchivedWorkspaceArchivesAgents(t *testing.T) {
 	}
 	if record.ArchivedAt == nil {
 		t.Fatal("the agent was left running in an archived workspace")
-	}
-	// Only this workspace's agents: another one must be untouched.
-	if err := srv.store.UpsertAgent(store.AgentRecord{
-		ID: "agt_other", Provider: "pi", Cwd: filepath.Join(dir, "x"), WorkspaceID: "ws_2", LastStatus: "idle",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := srv.teardownArchivedWorkspace(context.Background(), "ws_1", "2026-02-01T00:00:00Z"); err != nil {
-		t.Fatal(err)
 	}
 	other, err := srv.store.GetAgent("agt_other")
 	if err != nil {
@@ -147,7 +144,10 @@ func TestWorkspaceArchiveDoesNotMutateLocalRecordsAfterNativeFailure(t *testing.
 		record:  store.AgentRecord{ID: "agt_native", Provider: "mock", Cwd: dir, WorkspaceID: "ws_1"},
 		session: failingNativeArchiveSession{ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: dir})},
 	}
-	err := srv.teardownArchivedWorkspace(context.Background(), "ws_1", "2026-02-01T00:00:00Z")
+	if err := srv.store.UpsertWorkspace(store.WorkspaceRecord{WorkspaceID: "ws_1", Cwd: dir}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := srv.archiveWorkspaces(t.Context(), []string{"ws_1"}, "2026-02-01T00:00:00Z")
 	if err == nil {
 		t.Fatal("expected native archive failure")
 	}
@@ -157,9 +157,6 @@ func TestWorkspaceArchiveDoesNotMutateLocalRecordsAfterNativeFailure(t *testing.
 	}
 	if rec.ArchivedAt != nil {
 		t.Fatal("local record was archived despite the native failure")
-	}
-	if err := srv.store.UpsertWorkspace(store.WorkspaceRecord{WorkspaceID: "ws_1", Cwd: dir}); err != nil {
-		t.Fatal(err)
 	}
 	if _, err := srv.archiveWorkspaces(context.Background(), []string{"ws_1"}, "2026-02-01T00:00:00Z"); err == nil {
 		t.Fatal("workspace archive hid the native failure")

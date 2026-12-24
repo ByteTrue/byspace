@@ -371,12 +371,15 @@ type Server struct {
 	accountUsageReports      map[string]*accountUsageState
 	fetchAccountUsageReports func(context.Context, providers.LaunchConfig) ([]providers.AccountUsage, error)
 
-	mu                sync.Mutex
-	agents            map[string]*managedPi
-	terminals         map[uint8]*terminal.Session
-	terminalSlotsByID map[string]uint8
-	downloadTokens    map[string]downloadTokenEntry
-	fileSubs          map[string]fileSubscription
+	mu     sync.Mutex
+	agents map[string]*managedPi
+	// A committed archive cannot put a failed close back into the active
+	// directory. Retain the runtime for retry, unarchive or daemon shutdown.
+	pendingArchiveCloses map[string]*managedPi
+	terminals            map[uint8]*terminal.Session
+	terminalSlotsByID    map[string]uint8
+	downloadTokens       map[string]downloadTokenEntry
+	fileSubs             map[string]fileSubscription
 	// submittedPromptSeqs remembers which timeline row this daemon wrote for each submitted prompt,
 	// keyed by agent then the optimistic message identity. The provider echoes the prompt as a second
 	// row carrying the same identity, and some providers reuse it as their own message id, so the seq
@@ -959,6 +962,10 @@ func (s *Server) Close() error {
 	for _, a := range s.agents {
 		agents = append(agents, a)
 	}
+	for _, a := range s.pendingArchiveCloses {
+		agents = append(agents, a)
+	}
+	s.pendingArchiveCloses = nil
 	terms := make([]*terminal.Session, 0, len(s.terminals))
 	for _, t := range s.terminals {
 		terms = append(terms, t)

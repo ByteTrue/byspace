@@ -973,12 +973,17 @@ func (s *Store) ListAgents() ([]AgentRecord, error) {
 }
 
 func (s *Store) listAgentsLocked() ([]AgentRecord, error) {
-	return s.scanAgentsLocked("")
+	return s.scanAgentsLocked(agentScan{})
 }
 
-// A listing can skip broken records. An update must surface a read failure at
-// its own record, not report the same result as a missing (retired) owner.
-func (s *Store) scanAgentsLocked(targetFile string) ([]AgentRecord, error) {
+// A listing can skip broken records. Targeted writes must surface a read failure
+// at their own record. A cascade also needs to know it found every child.
+type agentScan struct {
+	targetFile string
+	strict     bool
+}
+
+func (s *Store) scanAgentsLocked(scan agentScan) ([]AgentRecord, error) {
 	base := s.agentsBaseDir()
 	entries, err := os.ReadDir(base)
 	if err != nil {
@@ -998,10 +1003,13 @@ func (s *Store) scanAgentsLocked(targetFile string) ([]AgentRecord, error) {
 		if entry.IsDir() {
 			subEntries, err := os.ReadDir(full)
 			if err != nil {
+				if scan.strict {
+					return nil, err
+				}
 				continue
 			}
 			for _, sub := range subEntries {
-				if sub.Name() == targetFile || (!sub.IsDir() && strings.HasSuffix(sub.Name(), ".json")) {
+				if sub.Name() == scan.targetFile || (!sub.IsDir() && strings.HasSuffix(sub.Name(), ".json")) {
 					files = append(files, filepath.Join(full, sub.Name()))
 				}
 			}
@@ -1012,14 +1020,14 @@ func (s *Store) scanAgentsLocked(targetFile string) ([]AgentRecord, error) {
 	for _, f := range files {
 		raw, err := os.ReadFile(f)
 		if err != nil {
-			if filepath.Base(f) == targetFile {
+			if scan.strict || filepath.Base(f) == scan.targetFile {
 				return nil, err
 			}
 			continue
 		}
 		var rec AgentRecord
 		if err := json.Unmarshal(raw, &rec); err != nil || rec.ID == "" {
-			if filepath.Base(f) == targetFile {
+			if scan.strict || filepath.Base(f) == scan.targetFile {
 				if err == nil {
 					return nil, fmt.Errorf("decode agent record %s: missing agent ID", f)
 				}
@@ -1097,7 +1105,7 @@ func (s *Store) upsertAgentLocked(record AgentRecord) error {
 func (s *Store) UpdateAgent(agentID string, mutate func(rec *AgentRecord) bool) (*AgentRecord, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	list, err := s.scanAgentsLocked(agentID + ".json")
+	list, err := s.scanAgentsLocked(agentScan{targetFile: agentID + ".json"})
 	if err != nil {
 		return nil, false, err
 	}

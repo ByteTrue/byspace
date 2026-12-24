@@ -1,0 +1,173 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"slices"
+
+	"github.com/ByteTrue/byspace/internal/agent/providers"
+	"github.com/ByteTrue/byspace/internal/store"
+)
+
+type archiveOwner struct {
+	runtime *managedPi
+	session providers.ManagedSession
+}
+
+func (owner archiveOwner) matches(mp *managedPi) bool {
+	return mp == owner.runtime && (mp == nil || sameNativeSession(mp.session, owner.session))
+}
+
+// The caller holds this Agent's lifecycle reservation. A failed provider
+// close is not permission to load a second writer for the archived session.
+func (s *Server) retryArchiveClose(id string) error {
+	s.mu.Lock()
+	mp := s.pendingArchiveCloses[id]
+	s.mu.Unlock()
+	if mp == nil {
+		return nil
+	}
+	if err := mp.closeSession(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	delete(s.pendingArchiveCloses, id)
+	s.mu.Unlock()
+	return nil
+}
+
+// Reserve in one order even when two operations start on opposite ends of
+// a cyclic parent chain. These are lifecycle reservations, not state locks.
+func (s *Server) commitArchive(ctx context.Context, plan store.ArchivePlan, stamp string) (store.ArchivePlan, error) {
+	ids := make([]string, 0, len(plan.Agents)+len(plan.Detached)+1)
+	ids = append(ids, plan.ArchivedIDs...)
+	for _, rec := range plan.Agents {
+		ids = append(ids, rec.ID)
+	}
+	for _, rec := range plan.Detached {
+		ids = append(ids, rec.ID)
+	}
+	slices.Sort(ids)
+	for _, id := range slices.Compact(ids) {
+		defer s.beginLifecycleMutation(id)()
+	}
+
+	for _, id := range plan.ArchivedIDs {
+		if err := s.retryArchiveClose(id); err != nil {
+			return store.ArchivePlan{}, err
+		}
+	}
+	owners := make(map[string]archiveOwner, len(plan.Agents))
+	for i, rec := range plan.Agents {
+		mp := s.runtimeForRead(rec.ID)
+		if mp == nil || mp.session == nil {
+			continue
+		}
+		if !sameRestoreOwner(&rec, mp.recordSnapshot()) {
+			return store.ArchivePlan{}, store.ErrArchiveChanged
+		}
+		owners[rec.ID] = archiveOwner{mp, mp.session}
+		// A newly reported session file must be durable before losing the
+		// only runtime that knows it. Never project other live fields here.
+		if err := s.syncPiPersistenceChecked(mp); err != nil {
+			return store.ArchivePlan{}, wrapAgentArchivePersistenceError(err)
+		}
+		live := mp.recordSnapshot()
+		plan.Agents[i].Persistence = live.Persistence
+		plan.Agents[i].ProviderHistory = live.ProviderHistory
+	}
+	batch := nativeArchiveBatch{s: s}
+	nativeCtx, cancel := context.WithTimeout(ctx, nativeArchiveTimeout)
+	defer cancel()
+	for _, rec := range plan.Agents {
+		entry, err := s.archiveNativeRecord(nativeCtx, rec, owners[rec.ID])
+		// A project can be removed locally when a provider is offline.
+		// Persistence and session-state errors are never best-effort.
+		if err != nil && plan.Project != nil {
+			slog.Warn("project removal: native archive failed", "agentId", rec.ID, "error", err)
+			continue
+		}
+		if err != nil {
+			return store.ArchivePlan{}, errors.Join(err, batch.restoreActive(ctx))
+		}
+		if entry != nil {
+			batch.archived = append(batch.archived, *entry)
+		}
+	}
+	if !s.ownsArchive(plan.Agents, owners) {
+		return store.ArchivePlan{}, errors.Join(store.ErrArchiveChanged, batch.restoreActive(ctx))
+	}
+	saved, err := s.store.CommitArchive(plan, stamp)
+	if err != nil {
+		// Classify only on failure. A concurrent archive or a failed rollback
+		// may have left some sessions archived; never reopen those sessions.
+		return store.ArchivePlan{}, wrapAgentArchivePersistenceError(errors.Join(err, batch.restoreActive(ctx)))
+	}
+	return saved, s.retireArchivedAgents(saved, owners)
+}
+
+func (s *Server) ownsArchive(records []store.AgentRecord, owners map[string]archiveOwner) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, rec := range records {
+		mp := s.agents[rec.ID]
+		if !owners[rec.ID].matches(mp) {
+			return false
+		}
+	}
+	return true
+}
+
+// Every record is durable before the first close, revocation or notification.
+func (s *Server) retireArchivedAgents(saved store.ArchivePlan, owners map[string]archiveOwner) error {
+	var shutdownErr error
+	for _, rec := range saved.Agents {
+		owner := owners[rec.ID]
+		s.mu.Lock()
+		mp := s.agents[rec.ID]
+		if !owner.matches(mp) {
+			s.mu.Unlock()
+			shutdownErr = errors.Join(shutdownErr, store.ErrArchiveChanged)
+			continue
+		}
+		delete(s.agents, rec.ID)
+		s.mu.Unlock()
+		if mp != nil && mp.session != nil {
+			if id, _ := mp.session.ActiveTurn(); id != "" {
+				s.broadcastTurnCanceled(mp.recordSnapshot(), id, "agent archived")
+			}
+			if saved.Root == nil {
+				shutdownErr = errors.Join(shutdownErr, mp.closeForWorkspaceArchive())
+			} else if err := mp.closeSession(); err != nil {
+				s.mu.Lock()
+				if s.pendingArchiveCloses == nil {
+					s.pendingArchiveCloses = make(map[string]*managedPi)
+				}
+				s.pendingArchiveCloses[rec.ID] = mp
+				s.mu.Unlock()
+				shutdownErr = errors.Join(shutdownErr, err)
+			}
+		}
+		s.revokeAgentMCPTokenQuietly(rec.ID)
+		s.noteAgentArchived(rec.ID)
+		s.broadcastAgentUpdate(rec)
+		if saved.Root != nil && rec.ID != saved.Root.ID {
+			s.broadcastSessionMsg("agent_archived", map[string]any{"agentId": rec.ID, "archivedAt": *rec.ArchivedAt})
+		}
+	}
+	for _, rec := range saved.Detached {
+		if mp := s.runtimeForRead(rec.ID); mp != nil {
+			rec = mp.mutateRecord(func(live *store.AgentRecord) {
+				live.Detach()
+				live.UpdatedAt = rec.UpdatedAt
+			})
+		}
+		s.broadcastAgentUpdate(rec)
+	}
+	// Agents can spawn terminals and setup, so always stop those last.
+	for _, ws := range saved.Workspaces {
+		shutdownErr = errors.Join(shutdownErr, s.stopWorkspaceTerminals(ws.WorkspaceID), s.stopWorkspaceSetup(ws.WorkspaceID))
+	}
+	return shutdownErr
+}

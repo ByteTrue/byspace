@@ -1136,7 +1136,9 @@ func TestCascadeArchiveWaitsForAnInFlightIdleCollection(t *testing.T) {
 
 	cascadeDone := make(chan struct{})
 	go func() {
-		srv.cascadeArchiveChildren(parent.ID)
+		if err := srv.archiveAgentByID(t.Context(), parent.ID, "archive"); err != nil {
+			t.Errorf("archive: %v", err)
+		}
 		close(cascadeDone)
 	}()
 	select {
@@ -1245,7 +1247,9 @@ func TestWorkspaceTeardownWaitsForAnInFlightIdleCollection(t *testing.T) {
 
 	teardownDone := make(chan struct{})
 	go func() {
-		srv.teardownArchivedWorkspaceLocal(f.ws.WorkspaceID, f.clock.Now().Format(time.RFC3339Nano))
+		if _, err := srv.archiveWorkspaces(t.Context(), []string{f.ws.WorkspaceID}, f.clock.Now().Format(time.RFC3339Nano)); err != nil {
+			t.Errorf("archive: %v", err)
+		}
 		close(teardownDone)
 	}()
 	select {

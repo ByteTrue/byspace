@@ -105,12 +105,7 @@ func TestAutoArchiveSkipsStaleOwnedWorktree(t *testing.T) {
 }
 
 func TestAutoArchiveDisabledByDefault(t *testing.T) {
-	tmp := t.TempDir()
-	srv, err := New(isolatedServerOptions(t, Options{HomeDir: tmp, Version: "test", PiCommand: writeFaithfulFakePi(t)}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = srv.Close() }()
+	srv := newAgentCreateTestServerAt(t, t.TempDir())
 	if srv.autoArchiveEnabled() {
 		t.Fatal("auto-archive must be opt-in")
 	}
