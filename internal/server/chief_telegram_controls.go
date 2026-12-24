@@ -120,32 +120,33 @@ func (b *chiefBridge) handleTelegramModel(p chiefCommandPlatform, msg *chief.Tel
 }
 
 func (b *chiefBridge) setChiefTelegramModel(rec *store.AgentRecord, modelID string) error {
-	for _, mp := range b.loadedChiefSessions() {
-		current := mp.recordSnapshot()
-		providerID, id, err := b.srv.resolveAgentModel(current, modelID)
-		if err != nil {
+	return b.applyChiefPreference("model", modelID, func() error {
+		for _, mp := range b.loadedChiefSessions() {
+			current := mp.recordSnapshot()
+			providerID, id, err := b.srv.resolveAgentModel(current, modelID)
+			if err != nil {
+				return err
+			}
+			if _, err := mp.session.SetModel(context.Background(), providerID, id); err != nil {
+				return err
+			}
+		}
+		if rec.Config == nil {
+			rec.Config = &store.AgentConfig{}
+		}
+		rec.Config.Model = &modelID
+		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		if err := b.srv.store.UpsertAgent(*rec); err != nil {
 			return err
 		}
-		if _, err := mp.session.SetModel(context.Background(), providerID, id); err != nil {
-			return err
+		b.srv.mu.Lock()
+		if mp := b.srv.agents[rec.ID]; mp != nil {
+			mp.replaceRecord(*rec)
 		}
-	}
-	b.updateChiefConfigField("model", modelID)
-	if rec.Config == nil {
-		rec.Config = &store.AgentConfig{}
-	}
-	rec.Config.Model = &modelID
-	rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	if err := b.srv.store.UpsertAgent(*rec); err != nil {
-		return err
-	}
-	b.srv.mu.Lock()
-	if mp := b.srv.agents[rec.ID]; mp != nil {
-		mp.replaceRecord(*rec)
-	}
-	b.srv.mu.Unlock()
-	b.srv.broadcastAgentUpdate(*rec)
-	return nil
+		b.srv.mu.Unlock()
+		b.srv.broadcastAgentUpdate(*rec)
+		return nil
+	})
 }
 
 func (b *chiefBridge) loadedChiefSessions() []*managedPi {
@@ -215,25 +216,26 @@ func (b *chiefBridge) handleTelegramReasoning(p chiefCommandPlatform, msg *chief
 }
 
 func (b *chiefBridge) setChiefTelegramThinking(rec *store.AgentRecord, level string) error {
-	for _, mp := range b.loadedChiefSessions() {
-		if err := mp.session.SetThinkingLevel(context.Background(), level); err != nil {
+	return b.applyChiefPreference("thinking", level, func() error {
+		for _, mp := range b.loadedChiefSessions() {
+			if err := mp.session.SetThinkingLevel(context.Background(), level); err != nil {
+				return err
+			}
+		}
+		if rec.Config == nil {
+			rec.Config = &store.AgentConfig{}
+		}
+		rec.Config.ThinkingOptionID = &level
+		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		if err := b.srv.store.UpsertAgent(*rec); err != nil {
 			return err
 		}
-	}
-	b.updateChiefConfigField("thinking", level)
-	if rec.Config == nil {
-		rec.Config = &store.AgentConfig{}
-	}
-	rec.Config.ThinkingOptionID = &level
-	rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	if err := b.srv.store.UpsertAgent(*rec); err != nil {
-		return err
-	}
-	b.srv.mu.Lock()
-	if mp := b.srv.agents[rec.ID]; mp != nil {
-		mp.replaceRecord(*rec)
-	}
-	b.srv.mu.Unlock()
-	b.srv.broadcastAgentUpdate(*rec)
-	return nil
+		b.srv.mu.Lock()
+		if mp := b.srv.agents[rec.ID]; mp != nil {
+			mp.replaceRecord(*rec)
+		}
+		b.srv.mu.Unlock()
+		b.srv.broadcastAgentUpdate(*rec)
+		return nil
+	})
 }

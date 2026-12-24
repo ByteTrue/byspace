@@ -87,7 +87,9 @@ func TestChiefNativeSessionRPC(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	bridge.updateChiefConfigField("telegram.defaultSessionKey", "telegram:1")
+	if err := bridge.applyChiefPreference("telegram.defaultSessionKey", "telegram:1", func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
 
 	raw, _ := json.Marshal(map[string]any{"type": "chief.session.list.request", "requestId": "sessions-1", "sessionKey": "telegram:1"})
 	sink := &recordingSink{}

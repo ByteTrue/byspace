@@ -355,7 +355,9 @@ func TestChiefReloadUsesMovedWorkspaceForLoadedSessions(t *testing.T) {
 	}
 	oldCwd := loaded.recordSnapshot().Cwd
 	custom := filepath.Join(tmp, "next-chief")
-	srv.chief.updateChiefConfigField("workspace", custom)
+	if err := srv.chief.applyChiefPreference("workspace", custom, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := srv.chief.homeWorkspace(); err != nil {
 		t.Fatal(err)
 	}

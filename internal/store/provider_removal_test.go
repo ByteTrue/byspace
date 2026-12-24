@@ -51,7 +51,10 @@ func TestSaveDaemonConfigPersistsProviderRemoval(t *testing.T) {
 		t.Fatal("setup: junie was not saved")
 	}
 
-	returned := st.SaveDaemonConfig(map[string]any{"removeProviders": []any{"junie"}})
+	returned, err := st.SaveDaemonConfigChecked(map[string]any{"removeProviders": []any{"junie"}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if providers, _ := returned["providers"].(map[string]any); providers["junie"] != nil {
 		t.Fatal("the save returned a config that still has junie")
 	}

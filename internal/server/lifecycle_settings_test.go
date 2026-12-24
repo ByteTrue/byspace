@@ -38,6 +38,55 @@ func readDaemonConfig(t *testing.T, ctx context.Context, ws *websocket.Conn) map
 	return config
 }
 
+func blockConfigWrites(t *testing.T, srv *Server) {
+	t.Helper()
+	path := filepath.Join(srv.HomeDir(), "config.lock")
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDaemonConfigPersistenceFailure(t *testing.T) {
+	sandboxUserHome(t)
+	srv := newIsolatedTestServer(t, t.TempDir())
+	ctx, ws := dialUpdateSession(t, srv)
+	blockConfigWrites(t, srv)
+	applied := make(chan bool, 2)
+	srv.SetStartAtLoginApplier(func(v bool) error { applied <- v; return nil })
+	sendSessionFrame(t, ctx, ws, map[string]any{"type": "set_daemon_config_request", "requestId": "settings", "config": map[string]any{"startAtLogin": false}})
+	kind, resp := readSessionResponseForTestRequest(t, ctx, ws, "settings")
+	if kind != "set_daemon_config_response" || resp["error"] == nil || resp["config"].(map[string]any)["startAtLogin"] != true {
+		t.Errorf("configuration error missing: %s %v", kind, resp["error"])
+	}
+	if len(applied) != 2 || <-applied || !<-applied {
+		t.Error("start at login registration was not restored")
+	}
+	// A following request is a barrier for changes broadcast by the settings handler.
+	sendSessionFrame(t, ctx, ws, map[string]any{"type": "ping", "requestId": "barrier"})
+	for {
+		_, data, err := ws.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := matchSessionFrame(data, "status", "daemon_config_changed"); ok {
+			t.Error("broadcast uncommitted settings")
+		}
+		if _, ok := matchSessionFrame(data, "pong", ""); ok {
+			break
+		}
+	}
+	for _, op := range []string{"agent.skills.save_selection.request", "agent.skills.uninstall.request"} {
+		sendSessionFrame(t, ctx, ws, map[string]any{"type": op, "requestId": op, "selection": map[string]any{"mode": "custom", "skills": []any{}}, "targets": []string{"agents"}})
+		kind, resp := readSessionResponseForTestRequest(t, ctx, ws, op)
+		if kind != "rpc_error" || resp["code"] != "skills_save_failed" {
+			t.Errorf("%s: %s %v", op, kind, resp["error"])
+		}
+	}
+}
+
 // Writing the lifecycle settings through the configuration channel stores them, and the daemon
 // applies the start-at-login preference to the machine through the executor it was given.
 func TestDaemonConfigWritesLifecycleSettingsAndAppliesStartAtLogin(t *testing.T) {

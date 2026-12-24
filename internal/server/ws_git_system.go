@@ -1473,7 +1473,10 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 				// a stored selection that still says "all" gets the bundle repaired back on the next
 				// startup where anything drifts, so the skills reappear after the user removed them.
 				sel = defaultSkillSelection()
-				_ = s.store.SaveDaemonConfig(map[string]any{"skillsSelection": sel})
+				if err := s.store.SaveDaemonConfig(map[string]any{"skillsSelection": sel}); err != nil {
+					s.sendSkillsSaveFailure(ctx, sink, base.RequestID, msgType, err)
+					return
+				}
 				ok = true
 				status = getSkillsStatus(sourceDir, userHome, sel, targets)
 			}
@@ -1545,18 +1548,16 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			// success to the client — it resolves on the response type and never reads the field, so the
 			// failure would surface as a silently unchanged selection. `rpc_error` is what makes the caller's
 			// promise reject, which is how node's HTTP failure reaches the UI.
-			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
-				"requestId":   req.RequestID,
-				"requestType": "agent.skills.save_selection.request",
-				"error":       err.Error(),
-				"code":        "skills_save_failed",
-			})
+			s.sendSkillsSaveFailure(ctx, sink, req.RequestID, msgType, err)
 			return
 		}
-		_ = s.store.SaveDaemonConfig(map[string]any{
+		if err := s.store.SaveDaemonConfig(map[string]any{
 			"skillsSelection": sel,
 			"skillTargets":    targets,
-		})
+		}); err != nil {
+			s.sendSkillsSaveFailure(ctx, sink, req.RequestID, msgType, err)
+			return
+		}
 		status := getSkillsStatus(sourceDir, userHome, sel, targets)
 		_ = s.sendSessionMsg(ctx, sink, "agent.skills.save_selection.response", map[string]any{
 			"requestId":            req.RequestID,
@@ -1659,7 +1660,15 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		// Hook switches are files on disk, not a live setting: snapshot the previous switches so
 		// only the providers the user just toggled are written.
 		previousConfig := s.store.LoadDaemonConfig()
-		s.store.SaveDaemonConfig(req.Config)
+		if err := s.store.SaveDaemonConfig(req.Config); err != nil {
+			if _, applied := req.Config["startAtLogin"].(bool); applied {
+				if restoreErr := s.ApplyStartAtLogin(); restoreErr != nil {
+					err = fmt.Errorf("%w; restore start at login: %v", err, restoreErr)
+				}
+			}
+			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, err.Error())
+			return
+		}
 		// Re-read instead of trusting the merge: the view has to carry the port this daemon
 		// actually bound, and the saved password shows up as `passwordSet` only on a fresh load.
 		updated, updatedErr := s.loadDaemonConfigView()
@@ -2139,6 +2148,13 @@ func (s *Server) loadDaemonConfigView() (map[string]any, error) {
 	cfg := withLifecycleSettingsView(s.store.LoadDaemonConfig())
 	cfg = withDaemonNetworkView(cfg, s.listenIntent(s.store.PersistedListenAddr()))
 	return withDaemonRelayConfigView(cfg)
+}
+
+func (s *Server) sendSkillsSaveFailure(ctx context.Context, sink frameSink, requestID, requestType string, err error) {
+	_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+		"requestId": requestID, "requestType": requestType,
+		"error": err.Error(), "code": "skills_save_failed",
+	})
 }
 
 // sendSetDaemonConfigFailure answers a rejected config write with the unchanged view. If that

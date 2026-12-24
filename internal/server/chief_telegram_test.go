@@ -328,6 +328,20 @@ func TestChiefTelegramStatusIncludesOriginalQuickControls(t *testing.T) {
 	}
 }
 
+func TestChiefTelegramConfigFailure(t *testing.T) {
+	bridge, session, msg, platform := newChiefCommandFixture(t)
+	blockConfigWrites(t, bridge.srv)
+	for _, command := range []string{"/agent pi", "/reasoning high"} {
+		if !bridge.handleTelegramCommand(platform, msg, command) || !strings.Contains(platform.lastReply(), "failed") {
+			t.Errorf("%s: %s", command, platform.lastReply())
+		}
+	}
+	state, err := session.GetState(t.Context())
+	if err != nil || state.ThinkingLevel != "" {
+		t.Fatalf("unsaved reasoning applied: %+v, %v", state, err)
+	}
+}
+
 func TestChiefTelegramModelPaginationAndReasoning(t *testing.T) {
 	bridge, session, msg, platform := newChiefCommandFixture(t)
 	rec, err := bridge.activeAgentForSessionKey(msg.SessionKey)

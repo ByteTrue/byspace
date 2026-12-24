@@ -1855,15 +1855,13 @@ func daemonConfigDefaults() map[string]any {
 	}
 }
 
-// SaveDaemonConfig merges patch into the `daemon` section of $BYSPACE_HOME/config.json
-// and returns the resulting flattened config.
-func (s *Store) SaveDaemonConfig(patch map[string]any) map[string]any {
-	cur, _ := s.SaveDaemonConfigChecked(patch)
-	return cur
+// SaveDaemonConfig applies a patch when the caller needs no merged view.
+func (s *Store) SaveDaemonConfig(patch map[string]any) error {
+	_, err := s.SaveDaemonConfigChecked(patch)
+	return err
 }
 
-// SaveDaemonConfigChecked is SaveDaemonConfig with persistence failures surfaced to callers
-// that must not report success before the configuration is durable.
+// SaveDaemonConfigChecked returns the flattened configuration only after persistence.
 func (s *Store) SaveDaemonConfigChecked(patch map[string]any) (map[string]any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -2001,9 +1999,12 @@ func (s *Store) SaveDaemonConfigChecked(patch map[string]any) (map[string]any, e
 		disk["agents"] = agents
 	}
 
-	b, _ := json.MarshalIndent(disk, "", "  ")
+	b, err := json.MarshalIndent(disk, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("encode daemon config: %w", err)
+	}
 	if err := home.WriteAtomic(cfgPath, append(b, '\n'), 0o600); err != nil {
-		return cur, err
+		return nil, err
 	}
 	return cur, nil
 }
