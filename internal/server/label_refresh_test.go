@@ -3,20 +3,24 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
 // labelRefreshGateSink lets a test hold one correlated list response in flight while later
-// catalog mutations and another list request are processed on the same connection.
+// catalog mutations and list requests are processed on the same connection.
 type labelRefreshGateSink struct {
 	mu              sync.Mutex
 	frames          []string
-	notify          chan struct{}
 	gateRequestID   string
 	responseStarted chan struct{}
 	releaseResponse chan struct{}
@@ -26,7 +30,6 @@ type labelRefreshGateSink struct {
 
 func newLabelRefreshGateSink() *labelRefreshGateSink {
 	return &labelRefreshGateSink{
-		notify:          make(chan struct{}, 1),
 		responseStarted: make(chan struct{}),
 		releaseResponse: make(chan struct{}),
 	}
@@ -38,7 +41,7 @@ func (s *labelRefreshGateSink) gateResponse(requestID string) {
 	s.mu.Unlock()
 }
 
-func (s *labelRefreshGateSink) SendText(_ context.Context, text string) error {
+func (s *labelRefreshGateSink) SendText(ctx context.Context, text string) error {
 	var envelope struct {
 		Message struct {
 			Type    string `json:"type"`
@@ -54,15 +57,15 @@ func (s *labelRefreshGateSink) SendText(_ context.Context, text string) error {
 	if envelope.Message.Type == "workspace.label.list.response" &&
 		envelope.Message.Payload.RequestID == gate && gate != "" {
 		s.gateOnce.Do(func() { close(s.responseStarted) })
-		<-s.releaseResponse
+		select {
+		case <-s.releaseResponse:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 	s.mu.Lock()
 	s.frames = append(s.frames, text)
 	s.mu.Unlock()
-	select {
-	case s.notify <- struct{}{}:
-	default:
-	}
 	return nil
 }
 
@@ -102,61 +105,14 @@ func parseLabelWireFrame(t *testing.T, text string) labelWireFrame {
 	return labelWireFrame{Type: envelope.Message.Type, Payload: envelope.Message.Payload}
 }
 
-func waitForLabelFrame(t *testing.T, sink *labelRefreshGateSink, match func(labelWireFrame) bool) labelWireFrame {
+func labelFrameSummary(t *testing.T, text string) string {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		for _, text := range sink.snapshotFrames() {
-			frame := parseLabelWireFrame(t, text)
-			if match(frame) {
-				return frame
-			}
-		}
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			t.Fatal("timed out waiting for label frame")
-		}
-		select {
-		case <-sink.notify:
-		case <-time.After(remaining):
-			t.Fatal("timed out waiting for label frame")
-		}
+	frame := parseLabelWireFrame(t, text)
+	requestID, _ := frame.Payload["requestId"].(string)
+	if requestID != "" {
+		return frame.Type + "(" + requestID + ")"
 	}
-}
-
-func waitForQueuedLabelResponse(t *testing.T, srv *Server, sink frameSink) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		labels := &srv.workspaceLabels
-		labels.mu.Lock()
-		queued := false
-		if state := labels.sinks[sink]; state != nil {
-			for _, item := range state.queue {
-				if item.response {
-					queued = true
-					break
-				}
-			}
-		}
-		labels.mu.Unlock()
-		if queued {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("list response was not queued while the earlier response was in flight")
-		}
-		time.Sleep(time.Millisecond)
-	}
-}
-
-func waitForLabelDone(t *testing.T, done <-chan struct{}, what string) {
-	t.Helper()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatalf("timed out waiting for %s", what)
-	}
+	return frame.Type
 }
 
 func applyLabelUpdateFrameForTest(t *testing.T, replica *testLabelReplica, payload map[string]any) {
@@ -212,6 +168,32 @@ func assertLabelReplicaMatchesCatalog(t *testing.T, srv *Server, replica *testLa
 	}
 }
 
+func seedUnassignedLabel(t *testing.T, srv *Server, workspaceID, name, color string) {
+	t.Helper()
+	label := store.LabelDefinition{Name: name, Color: color}
+	if _, err := srv.Store().SetWorkspaceLabelAssignment(workspaceID, label, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.Store().SetWorkspaceLabelAssignment(workspaceID, label, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newSynctestLabelServer(t *testing.T, home string) (*Server, func()) {
+	t.Helper()
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: home, Version: "test"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var closeOnce sync.Once
+	closeServer := func() {
+		closeOnce.Do(func() { _ = srv.Close() })
+	}
+	t.Cleanup(closeServer)
+	return srv, closeServer
+}
+
 func labelRefreshMutations() []struct {
 	name         string
 	mutate       map[string]any
@@ -243,102 +225,269 @@ func labelRefreshMutations() []struct {
 func TestLabelRefreshWithOverlappingResponsesDoesNotLeaveGhostLabel(t *testing.T) {
 	for _, tc := range labelRefreshMutations() {
 		t.Run(tc.name, func(t *testing.T) {
-			srv := newLabelSyncTestServer(t, t.TempDir())
+			srv, closeServer := newSynctestLabelServer(t, t.TempDir())
 			_, workspace, err := srv.Store().CreateWorkspaceForDirectory(t.TempDir(), "")
 			if err != nil {
 				t.Fatal(err)
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-			defer cancel()
-			sink := newLabelRefreshGateSink()
-			writer := &recordingSink{}
-			registerLabelTestConnection(srv, sink)
-			registerLabelTestConnection(srv, writer)
-			defer sink.release()
+			seedUnassignedLabel(t, srv, workspace.WorkspaceID, "A", "red")
+			seedUnassignedLabel(t, srv, workspace.WorkspaceID, "B", "sky")
+			synctest.Test(t, func(t *testing.T) {
+				defer closeServer()
+				ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+				defer cancel()
+				sink := newLabelRefreshGateSink()
+				writer := &recordingSink{}
+				registerLabelTestConnection(srv, sink)
+				registerLabelTestConnection(srv, writer)
+				defer srv.workspaceLabels.detachSink(sink)
+				defer sink.release()
 
-			// Seed A at seq 1 and subscribe at that cursor.
-			srv.handleSessionMessage(ctx, writer, mustLabelSessionRaw(t, map[string]any{
-				"type":        "workspace.label.assignment.set.request",
-				"requestId":   "seed-a",
-				"workspaceId": workspace.WorkspaceID,
-				"label":       map[string]any{"name": "A", "color": "red"},
-				"assigned":    true,
-			}))
-			srv.handleSessionMessage(ctx, sink, mustLabelSessionRaw(t, labelListRequest("subscribe", nil)))
-			subscribed := waitForLabelFrame(t, sink, func(frame labelWireFrame) bool {
-				return frame.Type == "workspace.label.list.response" && frame.Payload["requestId"] == "subscribe"
-			})
-			replica := newTestLabelReplica()
-			applyLabelWireFrameForTest(t, replica, subscribed)
-			generation := replica.generation
-
-			// Create temporary B at seq 2 and let the existing subscription apply it.
-			srv.handleSessionMessage(ctx, writer, mustLabelSessionRaw(t, map[string]any{
-				"type":        "workspace.label.assignment.set.request",
-				"requestId":   "create-b",
-				"workspaceId": workspace.WorkspaceID,
-				"label":       map[string]any{"name": "B", "color": "sky"},
-				"assigned":    true,
-			}))
-			created := waitForLabelFrame(t, sink, func(frame labelWireFrame) bool {
-				return frame.Type == "workspace.label.update" && frame.Payload["seq"] == float64(2)
-			})
-			applyLabelWireFrameForTest(t, replica, created)
-
-			// Refresh at the seq 1 cursor, but hold its response in the writer.
-			sink.gateResponse("refresh-0")
-			refresh0Done := make(chan struct{})
-			go func() {
-				defer close(refresh0Done)
-				srv.handleSessionMessage(ctx, sink, mustLabelSessionRawNoT(labelListRequest("refresh-0", map[string]any{
-					"generation": generation,
-					"afterSeq":   1,
-				})))
-			}()
-			waitForLabelDone(t, sink.responseStarted, "first refresh response")
-
-			// Rename or delete B at seq 3. Its update queues behind the blocked response.
-			srv.handleSessionMessage(ctx, writer, mustLabelSessionRaw(t, tc.mutate))
-			waitForLabelUpdateQueued(t, srv, sink)
-
-			// A second overlapping refresh with the same base cursor arrives before the first
-			// response is written. The candidate drops the queued seq 3 update and computes a
-			// compressed delta relative to seq 1.
-			refresh1Done := make(chan struct{})
-			go func() {
-				defer close(refresh1Done)
-				srv.handleSessionMessage(ctx, sink, mustLabelSessionRawNoT(labelListRequest("refresh-1", map[string]any{
-					"generation": generation,
-					"afterSeq":   1,
-				})))
-			}()
-			waitForQueuedLabelResponse(t, srv, sink)
-			beforeRelease := len(sink.snapshotFrames())
-			sink.release()
-			waitForLabelDone(t, refresh0Done, "first refresh handler")
-			waitForLabelDone(t, refresh1Done, "second refresh handler")
-
-			frames := sink.snapshotFrames()
-			if len(frames) <= beforeRelease {
-				t.Fatalf("no responses were written after releasing the gate: %v", frames)
-			}
-			seenRefresh := map[string]bool{}
-			for _, text := range frames[beforeRelease:] {
-				frame := parseLabelWireFrame(t, text)
-				if frame.Type == "workspace.label.list.response" {
-					requestID, _ := frame.Payload["requestId"].(string)
-					if requestID == "refresh-0" || requestID == "refresh-1" {
-						seenRefresh[requestID] = true
-					}
+				srv.handleSessionMessage(ctx, sink, mustLabelSessionRaw(t, labelListRequest("subscribe", nil)))
+				frames := sink.snapshotFrames()
+				if len(frames) != 1 {
+					t.Fatalf("initial subscription frames = %v, want one", frames)
 				}
-				applyLabelWireFrameForTest(t, replica, frame)
-			}
-			if !seenRefresh["refresh-0"] || !seenRefresh["refresh-1"] {
-				t.Fatalf("refresh responses = %v, want both refresh-0 and refresh-1", seenRefresh)
-			}
-			assertLabelReplicaMatchesCatalog(t, srv, replica)
+				replica := newTestLabelReplica()
+				applyLabelWireFrameForTest(t, replica, parseLabelWireFrame(t, frames[0]))
+				generation := replica.generation
+
+				// Refresh at the seq 1 cursor, but hold its response in the writer.
+				sink.gateResponse("refresh-0")
+				refresh0Done := make(chan struct{})
+				go func() {
+					defer close(refresh0Done)
+					srv.handleSessionMessage(ctx, sink, mustLabelSessionRawNoT(labelListRequest("refresh-0", map[string]any{
+						"generation": generation,
+						"afterSeq":   1,
+					})))
+				}()
+				<-sink.responseStarted
+
+				// Rename or delete B at seq 3. Its update queues behind the blocked response.
+				srv.handleSessionMessage(ctx, writer, mustLabelSessionRaw(t, tc.mutate))
+
+				// A second overlapping refresh with the same base cursor arrives before the first
+				// response is written. It queues behind the first response and waits for the writer.
+				refresh1Done := make(chan struct{})
+				go func() {
+					defer close(refresh1Done)
+					srv.handleSessionMessage(ctx, sink, mustLabelSessionRawNoT(labelListRequest("refresh-1", map[string]any{
+						"generation": generation,
+						"afterSeq":   1,
+					})))
+				}()
+				synctest.Wait()
+
+				sink.release()
+				<-refresh0Done
+				<-refresh1Done
+				synctest.Wait()
+
+				seenRefresh := map[string]bool{}
+				for _, text := range sink.snapshotFrames()[1:] {
+					frame := parseLabelWireFrame(t, text)
+					if frame.Type == "workspace.label.list.response" {
+						requestID, _ := frame.Payload["requestId"].(string)
+						if requestID == "refresh-0" || requestID == "refresh-1" {
+							seenRefresh[requestID] = true
+						}
+					}
+					applyLabelWireFrameForTest(t, replica, frame)
+				}
+				if !seenRefresh["refresh-0"] || !seenRefresh["refresh-1"] {
+					t.Fatalf("refresh responses = %v, want both refresh-0 and refresh-1", seenRefresh)
+				}
+				assertLabelReplicaMatchesCatalog(t, srv, replica)
+			})
 		})
 	}
+}
+
+func TestLabelSnapshotOnlyListOnSubscribedSinkQueuesBehindWriter(t *testing.T) {
+	srv, closeServer := newSynctestLabelServer(t, t.TempDir())
+	_, workspace, err := srv.Store().CreateWorkspaceForDirectory(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedUnassignedLabel(t, srv, workspace.WorkspaceID, "A", "red")
+	seedUnassignedLabel(t, srv, workspace.WorkspaceID, "B", "sky")
+	synctest.Test(t, func(t *testing.T) {
+		defer closeServer()
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		sink := newLabelRefreshGateSink()
+		writer := &recordingSink{}
+		registerLabelTestConnection(srv, sink)
+		registerLabelTestConnection(srv, writer)
+		defer srv.workspaceLabels.detachSink(sink)
+		defer sink.release()
+
+		srv.handleSessionMessage(ctx, sink, mustLabelSessionRaw(t, labelListRequest("subscribe", nil)))
+		if got := len(sink.snapshotFrames()); got != 1 {
+			t.Fatalf("initial frames = %d, want subscription response", got)
+		}
+
+		sink.gateResponse("hold")
+		holdDone := make(chan struct{})
+		go func() {
+			defer close(holdDone)
+			srv.handleSessionMessage(ctx, sink, mustLabelSessionRawNoT(labelListRequest("hold", nil)))
+		}()
+		<-sink.responseStarted
+
+		srv.handleSessionMessage(ctx, writer, mustLabelSessionRaw(t, map[string]any{
+			"type": "workspace.label.update.request", "requestId": "rename-b",
+			"name": "B", "newName": "C",
+		}))
+
+		snapshotDone := make(chan struct{})
+		go func() {
+			defer close(snapshotDone)
+			srv.handleSessionMessage(ctx, sink, mustLabelSessionRawNoT(map[string]any{
+				"type": "workspace.label.list.request", "requestId": "snapshot-only",
+			}))
+		}()
+		synctest.Wait()
+		select {
+		case <-snapshotDone:
+			t.Fatalf("snapshot-only response bypassed the active label writer: frames=%v", sink.snapshotFrames())
+		default:
+		}
+
+		sink.release()
+		<-holdDone
+		<-snapshotDone
+		synctest.Wait()
+
+		frames := sink.snapshotFrames()
+		summaries := make([]string, len(frames))
+		for i, text := range frames {
+			summaries[i] = labelFrameSummary(t, text)
+		}
+		want := []string{
+			"workspace.label.list.response(subscribe)",
+			"workspace.label.list.response(hold)",
+			"workspace.label.update",
+			"workspace.label.list.response(snapshot-only)",
+		}
+		if !reflect.DeepEqual(summaries, want) {
+			t.Fatalf("label frame order = %v, want %v", summaries, want)
+		}
+		replica := newTestLabelReplica()
+		for _, text := range frames {
+			applyLabelWireFrameForTest(t, replica, parseLabelWireFrame(t, text))
+		}
+		assertLabelReplicaMatchesCatalog(t, srv, replica)
+
+		// The snapshot-only request must not detach the existing subscription.
+		srv.handleSessionMessage(ctx, writer, mustLabelSessionRaw(t, map[string]any{
+			"type": "workspace.label.update.request", "requestId": "rename-c",
+			"name": "C", "newName": "D",
+		}))
+		synctest.Wait()
+		frames = sink.snapshotFrames()
+		if got := labelFrameSummary(t, frames[len(frames)-1]); got != "workspace.label.update" {
+			t.Fatalf("last frame after follow-up mutation = %s, want workspace.label.update", got)
+		}
+		applyLabelWireFrameForTest(t, replica, parseLabelWireFrame(t, frames[len(frames)-1]))
+		assertLabelReplicaMatchesCatalog(t, srv, replica)
+	})
+}
+
+func TestFailedLabelListKeepsQueuedResponsesAndSubscription(t *testing.T) {
+	srv, closeServer := newSynctestLabelServer(t, t.TempDir())
+	_, workspace, err := srv.Store().CreateWorkspaceForDirectory(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedUnassignedLabel(t, srv, workspace.WorkspaceID, "A", "red")
+	labelsPath := filepath.Join(srv.HomeDir(), "projects", "labels.json")
+	synctest.Test(t, func(t *testing.T) {
+		defer closeServer()
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		sink := newLabelRefreshGateSink()
+		writer := &recordingSink{}
+		registerLabelTestConnection(srv, sink)
+		registerLabelTestConnection(srv, writer)
+		defer srv.workspaceLabels.detachSink(sink)
+		defer sink.release()
+
+		srv.handleSessionMessage(ctx, sink, mustLabelSessionRaw(t, labelListRequest("subscribe", nil)))
+		validCatalog, err := os.ReadFile(labelsPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		sink.gateResponse("hold")
+		holdDone := make(chan struct{})
+		go func() {
+			defer close(holdDone)
+			srv.handleSessionMessage(ctx, sink, mustLabelSessionRawNoT(labelListRequest("hold", nil)))
+		}()
+		<-sink.responseStarted
+
+		r1Done := make(chan struct{})
+		go func() {
+			defer close(r1Done)
+			srv.handleSessionMessage(ctx, sink, mustLabelSessionRawNoT(labelListRequest("r1", nil)))
+		}()
+		synctest.Wait()
+
+		if err := os.WriteFile(labelsPath, []byte("{"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		r2Done := make(chan struct{})
+		go func() {
+			defer close(r2Done)
+			srv.handleSessionMessage(ctx, sink, mustLabelSessionRawNoT(labelListRequest("r2", nil)))
+		}()
+		synctest.Wait()
+
+		sink.release()
+		<-holdDone
+		<-r1Done
+		<-r2Done
+		synctest.Wait()
+
+		frames := sink.snapshotFrames()
+		summaries := make([]string, len(frames))
+		for i, text := range frames {
+			summaries[i] = labelFrameSummary(t, text)
+		}
+		want := []string{
+			"workspace.label.list.response(subscribe)",
+			"workspace.label.list.response(hold)",
+			"workspace.label.list.response(r1)",
+			"rpc_error(r2)",
+		}
+		if !reflect.DeepEqual(summaries, want) {
+			t.Fatalf("label frame order = %v, want %v", summaries, want)
+		}
+		rpcError := parseLabelWireFrame(t, frames[3])
+		if code, _ := rpcError.Payload["code"].(string); code != "workspace_label_storage_uncertain" {
+			t.Fatalf("failed list error code = %q, want workspace_label_storage_uncertain: %+v", code, rpcError.Payload)
+		}
+
+		if err := os.WriteFile(labelsPath, validCatalog, 0600); err != nil {
+			t.Fatal(err)
+		}
+		srv.handleSessionMessage(ctx, sink, mustLabelSessionRaw(t, labelListRequest("retry", nil)))
+		frames = sink.snapshotFrames()
+		if got := labelFrameSummary(t, frames[len(frames)-1]); got != "workspace.label.list.response(retry)" {
+			t.Fatalf("retry frame = %s, want workspace.label.list.response(retry)", got)
+		}
+		srv.handleSessionMessage(ctx, writer, mustLabelSessionRaw(t, map[string]any{
+			"type": "workspace.label.update.request", "requestId": "recolor-a",
+			"name": "A", "color": "sky",
+		}))
+		synctest.Wait()
+		frames = sink.snapshotFrames()
+		if got := labelFrameSummary(t, frames[len(frames)-1]); got != "workspace.label.update" {
+			t.Fatalf("frame after retry mutation = %s, want workspace.label.update", got)
+		}
+	})
 }
 
 func readLabelRefreshResponse(
