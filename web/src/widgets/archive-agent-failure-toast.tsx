@@ -1,22 +1,7 @@
 import { useTranslation } from "react-i18next";
-import { DaemonRpcError } from "@/daemon/daemon-connection";
+import { classifyArchiveAgentFailure, type ArchiveAgentFailureKind } from "@/agent-archive/failure";
 import type { ToastApi } from "@/widgets/toast-host";
 import { Button } from "@/ui/button";
-
-export type ArchiveAgentFailureKind =
-  | "connection"
-  | "chiefSession"
-  | "notFound"
-  | "permission"
-  | "storage"
-  | "unknown";
-
-export class ArchiveAgentConnectionUnavailableError extends Error {
-  constructor() {
-    super("Archive agent connection unavailable");
-    this.name = "ArchiveAgentConnectionUnavailableError";
-  }
-}
 
 export interface ArchiveAgentTarget {
   serverId: string;
@@ -25,39 +10,6 @@ export interface ArchiveAgentTarget {
 
 export function archiveAgentFailureToastId(target: ArchiveAgentTarget): string {
   return `archive-agent-failure:${target.serverId}:${target.agentId}`;
-}
-
-const STORAGE_FAILURE_PATTERN =
-  /save archived agent|not a directory|permission denied|read-only file system|no space left|ENOTDIR|EACCES|EPERM|EROFS|ENOSPC/i;
-const CONNECTION_FAILURE_PATTERN =
-  /connection lost|disconnected|daemon connection unavailable|timed out/i;
-
-export function classifyArchiveAgentFailure(error: unknown): ArchiveAgentFailureKind {
-  if (error instanceof ArchiveAgentConnectionUnavailableError) {
-    return "connection";
-  }
-  if (error instanceof DaemonRpcError) {
-    if (/chief main session cannot be archived/i.test(error.detail)) {
-      return "chiefSession";
-    }
-    if (/agent not found/i.test(error.detail)) {
-      return "notFound";
-    }
-    if (error.code === "access_denied" || error.code === "permission_denied") {
-      return "permission";
-    }
-    if (STORAGE_FAILURE_PATTERN.test(error.detail)) {
-      return "storage";
-    }
-    if (CONNECTION_FAILURE_PATTERN.test(error.detail)) {
-      return "connection";
-    }
-    return "unknown";
-  }
-  if (error instanceof Error && CONNECTION_FAILURE_PATTERN.test(error.message)) {
-    return "connection";
-  }
-  return "unknown";
 }
 
 export function ArchiveAgentFailureToastContent({
