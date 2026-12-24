@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -97,33 +96,24 @@ func (s *Server) syncACPSelection(ctx context.Context, mp *managedPi) {
 		slog.Error("persist confirmed ACP selection", "agentId", mp.recordSnapshot().ID, "error", err)
 		return
 	}
+	if rec.ID == "" {
+		return
+	}
 	s.broadcastAgentUpdate(rec)
 }
 
 func (s *Server) persistACPSelection(mp *managedPi, state *sdk.SessionState) (store.AgentRecord, error) {
 	owner := mp.recordSnapshot()
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	apply := func(rec *store.AgentRecord) {
-		applyACPSelection(rec, state)
-		rec.UpdatedAt = now
+	projection := agentControlProjection{
+		UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		State:     state,
 	}
-	_, updated, err := s.store.UpdateAgent(owner.ID, func(rec *store.AgentRecord) bool {
-		if rec.Provider != owner.Provider || rec.ArchivedAt != nil || !samePersistenceIdentity(rec.Persistence, owner.Persistence) {
-			return false
-		}
-		apply(rec)
-		return true
-	})
+	rec, changed, err := s.persistAgentControlProjection(mp, owner, projection, true)
 	if err != nil {
 		return store.AgentRecord{}, err
 	}
-	if !updated {
-		return store.AgentRecord{}, errors.New("agent changed before saving selection")
+	if !changed {
+		return store.AgentRecord{}, nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.agents[owner.ID] != mp || mp.closing.Load() {
-		return store.AgentRecord{}, errors.New("agent session changed while saving selection")
-	}
-	return mp.mutateRecord(apply), nil
+	return rec, nil
 }
