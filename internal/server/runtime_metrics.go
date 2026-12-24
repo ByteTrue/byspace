@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"log"
 	"log/slog"
+	"maps"
 	"runtime"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -383,17 +385,30 @@ func (s *Server) runtimeCounts() (map[string]any, map[string]any) {
 		}
 	}
 	agents := len(s.agents)
-	terminals := len(s.terminals)
+	terminals := slices.Collect(maps.Values(s.terminals))
 	fileSubs := len(s.fileSubs)
 	diffSubs := len(s.diffSubs)
 	s.mu.Unlock()
 
+	// Sample owners independently of the connection tables: a detached socket
+	// with a lingering listener must still show up in the next metrics window.
+	terminalListeners := 0
+	for _, session := range terminals {
+		terminalListeners += session.OutputListenerCount()
+	}
+	diffTargets, diffListeners := s.diffEngine.SubscriptionCounts()
+	statusListeners, accessListeners := s.mcpServer.listenerCounts()
 	return map[string]any{
-		"activeConnections": active,
-		"loadedAgents":      agents,
-		"terminals":         terminals,
-		"fileSubscriptions": fileSubs,
-		"diffSubscriptions": diffSubs,
+		"activeConnections":       active,
+		"loadedAgents":            agents,
+		"terminals":               len(terminals),
+		"terminalOutputListeners": terminalListeners,
+		"diffTargets":             diffTargets,
+		"diffListeners":           diffListeners,
+		"mcpStatusListeners":      statusListeners,
+		"mcpAccessListeners":      accessListeners,
+		"fileSubscriptions":       fileSubs,
+		"diffSubscriptions":       diffSubs,
 	}, map[string]any{
 		"activeSockets": active,
 		"relaySockets":  relayActive,

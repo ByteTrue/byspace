@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -350,48 +349,6 @@ func assertNoConnectionResources(t *testing.T, srv *Server) {
 	}
 }
 
-// diffEngineTargetCount returns how many git comparisons the engine still owns. Reading the
-// unexported target map through reflection lets the disconnect tests prove the commit's
-// sub.Unsubscribe callback actually removed the last listener rather than only deleting the
-// server-side bookkeeping entry.
-func diffEngineTargetCount(srv *Server) int {
-	engine := reflect.ValueOf(srv.diffEngine)
-	if engine.Kind() == reflect.Ptr {
-		engine = engine.Elem()
-	}
-	return engine.FieldByName("targets").Len()
-}
-
-// terminalSessionSubscriberCount returns how many live output callbacks the terminal session holds.
-func terminalSessionSubscriberCount(srv *Server, terminalID string) int {
-	srv.mu.Lock()
-	slot, ok := srv.terminalSlotsByID[terminalID]
-	var sess any
-	if ok {
-		if t := srv.terminals[slot]; t != nil {
-			sess = t
-		}
-	}
-	srv.mu.Unlock()
-	if sess == nil {
-		return 0
-	}
-	v := reflect.ValueOf(sess)
-	if v.Kind() == reflect.Ptr {
-		v = v.Elem()
-	}
-	return v.FieldByName("subscribers").Len()
-}
-
-func mcpSubscriberCounts(srv *Server) (status, access int) {
-	if srv.mcpServer == nil {
-		return 0, 0
-	}
-	srv.mcpServer.mu.Lock()
-	defer srv.mcpServer.mu.Unlock()
-	return len(srv.mcpServer.statusSubs), len(srv.mcpServer.accessSubs)
-}
-
 // writeBarrierConn is a controlled local socket that blocks one selected server write until the
 // peer closes, modelling a full TCP send buffer while keeping the reservation deterministic.
 type writeBarrierConn struct {
@@ -559,6 +516,32 @@ var connectionCleanupRequiredResources = []string{
 	"sinkPermissions",
 }
 
+// A sink can be absent from every table before its out-of-lock callbacks run.
+// Wait for the unsubscribe itself and keep counting duplicate invocations.
+func registerCleanupProbe(t *testing.T, ctx context.Context, srv *Server, sink frameSink, id string) func() {
+	t.Helper()
+	var calls atomic.Int32
+	done := make(chan struct{})
+	if !srv.registerTerminalSubscription(sink, id, func() {
+		if calls.Add(1) == 1 {
+			close(done)
+		}
+	}) {
+		t.Fatalf("terminal cleanup probe %s was not registered", id)
+	}
+	return func() {
+		t.Helper()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			t.Fatalf("terminal cleanup probe %s did not run: %v", id, ctx.Err())
+		}
+		if got := calls.Load(); got != 1 {
+			t.Fatalf("terminal cleanup probe %s ran %d times, want 1", id, got)
+		}
+	}
+}
+
 // Repeated real client connect/subscribe/disconnect must release every table and callback the
 // connection owns, including when a handler starts after the socket is already gone.
 func TestRealClientDisconnectReleasesConnectionResources(t *testing.T) {
@@ -596,10 +579,7 @@ func TestRealClientDisconnectReleasesConnectionResources(t *testing.T) {
 	termID := createTerminal(t, ctx, first, repo, shell, shellArgs)
 	subscribeConnectionResources(t, ctx, first, "0", termID, repo, watched)
 	waitForSinkResources(t, srv, firstSink, connectionCleanupRequiredResources...)
-	var firstProbe atomic.Int32
-	if !srv.registerTerminalSubscription(firstSink, "real_probe_0", func() { firstProbe.Add(1) }) {
-		t.Fatal("real connection terminal callback was not registered")
-	}
+	checkFirst := registerCleanupProbe(t, ctx, srv, firstSink, "real_probe_0")
 	srv.mu.Lock()
 	if len(srv.diffSent) != 1 {
 		srv.mu.Unlock()
@@ -611,9 +591,7 @@ func TestRealClientDisconnectReleasesConnectionResources(t *testing.T) {
 		t.Fatalf("close first client: %v", err)
 	}
 	waitForSinkReleased(t, srv, firstSink)
-	if got := firstProbe.Load(); got != 1 {
-		t.Fatalf("real terminal unsubscribe callback called %d times, want 1", got)
-	}
+	checkFirst()
 	waitForNoConnectionResources(t, srv)
 
 	// A handler that starts after the socket was torn down must not re-register a stale sink.
@@ -647,17 +625,12 @@ func TestRealClientDisconnectReleasesConnectionResources(t *testing.T) {
 		sink := soleConnectionSink(t, srv)
 		subscribeConnectionResources(t, ctx, conn, suffix, termID, repo, watched)
 		waitForSinkResources(t, srv, sink, connectionCleanupRequiredResources...)
-		var probe atomic.Int32
-		if !srv.registerTerminalSubscription(sink, "real_probe_"+suffix, func() { probe.Add(1) }) {
-			t.Fatalf("round %d terminal callback was not registered", round)
-		}
+		checkRound := registerCleanupProbe(t, ctx, srv, sink, "real_probe_"+suffix)
 		if err := conn.Close(websocket.StatusNormalClosure, "done"); err != nil {
 			t.Fatalf("close round %d: %v", round, err)
 		}
 		waitForSinkReleased(t, srv, sink)
-		if got := probe.Load(); got != 1 {
-			t.Fatalf("round %d terminal unsubscribe callback called %d times, want 1", round, got)
-		}
+		checkRound()
 		waitForNoConnectionResources(t, srv)
 	}
 }
@@ -802,8 +775,7 @@ func TestVirtualHostConnectionDisconnectReleasesConnectionResources(t *testing.T
 	routeID, virtualSink, channel := openVirtual("one")
 	subscribeVirtualConnectionResources(t, ctx, owner, routeID, "1", termID, repo, watched)
 	waitForSinkResources(t, srv, virtualSink, append(append([]string{}, connectionCleanupRequiredResources...), "sinkRouted")...)
-	var probe atomic.Int32
-	srv.registerTerminalSubscription(virtualSink, "virtual_probe", func() { probe.Add(1) })
+	checkVirtual := registerCleanupProbe(t, ctx, srv, virtualSink, "virtual_probe")
 	srv.mu.Lock()
 	if len(srv.diffSent) != 1 {
 		srv.mu.Unlock()
@@ -817,9 +789,7 @@ func TestVirtualHostConnectionDisconnectReleasesConnectionResources(t *testing.T
 		t.Fatalf("hosts.route.closed = %+v, want route %s", closed, routeID)
 	}
 	waitForSinkReleased(t, srv, virtualSink)
-	if got := probe.Load(); got != 1 {
-		t.Fatalf("virtual terminal unsubscribe callback called %d times, want 1", got)
-	}
+	checkVirtual()
 	srv.mu.Lock()
 	if len(srv.diffSent) != 0 {
 		srv.mu.Unlock()
@@ -833,9 +803,7 @@ func TestVirtualHostConnectionDisconnectReleasesConnectionResources(t *testing.T
 	srv.closeHostChannel(channel, websocket.StatusNormalClosure, "duplicate")
 	srv.cleanupConnection(virtualSink)
 	srv.cleanupConnection(virtualSink)
-	if got := probe.Load(); got != 1 {
-		t.Fatalf("duplicate close re-ran cleanup callback: %d", got)
-	}
+	checkVirtual()
 	if held := servedSinkResources(srv, virtualSink); len(held) != 0 {
 		t.Fatalf("duplicate close resurrected virtual resources: %v", held)
 	}
@@ -845,16 +813,13 @@ func TestVirtualHostConnectionDisconnectReleasesConnectionResources(t *testing.T
 	routeID2, virtualSink2, _ := openVirtual("two")
 	subscribeVirtualConnectionResources(t, ctx, owner, routeID2, "2", termID, repo, watched)
 	waitForSinkResources(t, srv, virtualSink2, connectionCleanupRequiredResources...)
-	var probe2 atomic.Int32
-	srv.registerTerminalSubscription(virtualSink2, "virtual_probe_two", func() { probe2.Add(1) })
+	checkChild := registerCleanupProbe(t, ctx, srv, virtualSink2, "virtual_probe_two")
 	if err := owner.Close(websocket.StatusNormalClosure, "parent done"); err != nil {
 		t.Fatalf("close owner: %v", err)
 	}
 	waitForSinkReleased(t, srv, virtualSink2)
 	waitForNoConnectionResources(t, srv)
-	if got := probe2.Load(); got != 1 {
-		t.Fatalf("parent disconnect terminal unsubscribe callback called %d times, want 1", got)
-	}
+	checkChild()
 }
 
 // An in-flight flow-controlled host channel and a blocked parent output write both hold quota.
@@ -1022,8 +987,19 @@ func TestRelayConnectionDisconnectReleasesConnectionResources(t *testing.T) {
 
 	srv, observed, relayURL, ctx, cancel := startObservedDaemon(t, Options{})
 	defer cancel()
-	baselineDiffTargets := diffEngineTargetCount(srv)
-	baselineMCPStatus, baselineMCPAccess := mcpSubscriberCounts(srv)
+	// Check the resources the services actually own, not just the connection
+	// bookkeeping. A dropped unsubscribe leaves the corresponding metric high.
+	baseline, _ := srv.runtimeCounts()
+	checkListeners := func(delta int) {
+		t.Helper()
+		sessions, _ := srv.runtimeCounts()
+		for _, name := range []string{"terminalOutputListeners", "diffTargets", "diffListeners", "mcpStatusListeners", "mcpAccessListeners"} {
+			base, ok := baseline[name].(int)
+			if !ok || sessions[name] != base+delta {
+				t.Fatalf("%s = %v, baseline %v, want delta %d", name, sessions[name], baseline[name], delta)
+			}
+		}
+	}
 	for round := 0; round < 3; round++ {
 		cid := "cleanup-relay-" + string(rune('a'+round))
 		client := newRelayTestClient(t, ctx, relayURL, srv, cid)
@@ -1089,10 +1065,7 @@ func TestRelayConnectionDisconnectReleasesConnectionResources(t *testing.T) {
 		if routeID == "" {
 			t.Fatalf("relay hosts.link.open response missing routeId: %+v", opened)
 		}
-		var probe atomic.Int32
-		if !srv.registerTerminalSubscription(sink, "relay_probe_"+cid, func() { probe.Add(1) }) {
-			t.Fatal("relay terminal probe callback was not registered")
-		}
+		checkRelay := registerCleanupProbe(t, ctx, srv, sink, "relay_probe_"+cid)
 
 		waitForSinkResources(t, srv, sink,
 			"labelSubscribers", "directorySyncSinks",
@@ -1101,26 +1074,7 @@ func TestRelayConnectionDisconnectReleasesConnectionResources(t *testing.T) {
 			"mcpStatusSubscriptions", "mcpAccessSubscriptions",
 			"hostLinkChannels:"+routeID,
 		)
-		if got := terminalSessionSubscriberCount(srv, terminalID); got != 1 {
-			t.Fatalf("relay terminal subscribers before disconnect = %d, want 1", got)
-		}
-		if got := diffEngineTargetCount(srv); got != baselineDiffTargets+1 {
-			t.Fatalf("diff engine targets before disconnect = %d, want %d", got, baselineDiffTargets+1)
-		}
-		if status, access := mcpSubscriberCounts(srv); status != baselineMCPStatus+1 || access != baselineMCPAccess+1 {
-			t.Fatalf("MCP subscribers before disconnect = status %d access %d, want %d/%d",
-				status, access, baselineMCPStatus+1, baselineMCPAccess+1)
-		}
-		srv.mu.Lock()
-		diffSub := srv.diffSubs[diffSubID]
-		channel := srv.hostLinkChannels[routeID]
-		srv.mu.Unlock()
-		if diffSub.sub == nil {
-			t.Fatal("relay diff subscription has no underlying engine listener")
-		}
-		if channel == nil || channel.parentSink != sink {
-			t.Fatalf("relay host link channel = %+v, want parent %#v", channel, sink)
-		}
+		checkListeners(1)
 
 		client.close(t, ctx)
 		if err := observed.waitDataSocketClosed(ctx, cid); err != nil {
@@ -1129,19 +1083,8 @@ func TestRelayConnectionDisconnectReleasesConnectionResources(t *testing.T) {
 		// hostLinkChannels closes only after every cleanup callback returns, so observing it gone
 		// also proves the terminal, MCP and diff callbacks finished before the checks below.
 		waitForSinkReleased(t, srv, sink)
-		if got := probe.Load(); got != 1 {
-			t.Fatalf("relay terminal callback called %d times, want 1", got)
-		}
-		if got := terminalSessionSubscriberCount(srv, terminalID); got != 0 {
-			t.Fatalf("relay terminal subscribers after disconnect = %d, want 0", got)
-		}
-		if got := diffEngineTargetCount(srv); got != baselineDiffTargets {
-			t.Fatalf("diff engine targets after disconnect = %d, want %d", got, baselineDiffTargets)
-		}
-		if status, access := mcpSubscriberCounts(srv); status != baselineMCPStatus || access != baselineMCPAccess {
-			t.Fatalf("MCP subscribers after disconnect = status %d access %d, want %d/%d",
-				status, access, baselineMCPStatus, baselineMCPAccess)
-		}
+		checkRelay()
+		checkListeners(0)
 		waitForNoConnectionResources(t, srv)
 	}
 }

@@ -112,6 +112,16 @@ func (e *Engine) Close() {
 	e.targets = map[Key]*target{}
 }
 
+// SubscriptionCounts distinguishes shared comparisons from the panes listening to them.
+func (e *Engine) SubscriptionCounts() (targets, listeners int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, target := range e.targets {
+		listeners += len(target.subs)
+	}
+	return len(e.targets), listeners
+}
+
 // Subscription is one listener on one comparison.
 type Subscription struct {
 	engine   *Engine

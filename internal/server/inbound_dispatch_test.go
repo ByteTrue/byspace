@@ -390,7 +390,9 @@ func blockSkillsQueue(t *testing.T, srv *Server) func() {
 
 func TestSkillsShareConnectionPendingLimitAndDoNotReplyAfterDisconnect(t *testing.T) {
 	sandboxUserHome(t)
-	srv := newIsolatedTestServer(t, t.TempDir())
+	// Count every frame, including any late write after disconnect. Skip the
+	// unrelated catalog warmup, which broadcasts providers_snapshot_update to all sinks.
+	srv := newFactoryTestServer(t, t.TempDir())
 	release := blockSkillsQueue(t, srv)
 	sink := &recordingSink{}
 	index := 0
@@ -403,7 +405,7 @@ func TestSkillsShareConnectionPendingLimitAndDoNotReplyAfterDisconnect(t *testin
 		return e2ee.Frame{Data: []byte(frame)}, nil
 	}, true)
 	if got := sink.count(); got != 1 {
-		t.Fatalf("received %d replies behind a blocked skills queue, want exactly one overflow error", got)
+		t.Fatalf("received %d replies behind a blocked skills queue, want exactly one overflow error: %v", got, sessionTypes(sink))
 	}
 	rejected := lastSessionPayload[map[string]any](t, sink, "rpc_error")
 	if rejected["code"] != "resource_limit" || rejected["requestId"] != fmt.Sprintf("skills-%d", inboundPendingLimit) {
@@ -412,7 +414,7 @@ func TestSkillsShareConnectionPendingLimitAndDoNotReplyAfterDisconnect(t *testin
 	release()
 	srv.skillsQueue.stop()
 	if got := sink.count(); got != 1 {
-		t.Fatalf("queued requests were dispatched to a disconnected client: %d replies", got)
+		t.Fatalf("queued requests were dispatched to a disconnected client: %d replies: %v", got, sessionTypes(sink))
 	}
 }
 
