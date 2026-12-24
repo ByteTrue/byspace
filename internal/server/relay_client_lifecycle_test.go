@@ -77,21 +77,139 @@ func TestRelayControlLossDrainsReplacementDataSocket(t *testing.T) {
 	await(closed, "replacement socket to close")
 }
 
+// The real multi-endpoint supervisor path, not a fake connector, must drain every relay control
+// socket and both the replaced and replacement data sockets before Server.Close returns.
+func TestServerCloseDrainsRealMultiEndpointRelayReplacementSockets(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	setDaemonPasswordHashForTest(t, srv, mustHashPassword(t, relayTestPassword))
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	type relayEndpointObservation struct {
+		id       string
+		observed *observedRelay
+	}
+	observations := make([]relayEndpointObservation, 0, 2)
+	endpointConfigs := make([]any, 0, 2)
+	for _, id := range []string{"relay_a", "relay_b"} {
+		observed, relayURL := newObservedRelay(t)
+		address := strings.TrimSuffix(strings.TrimPrefix(relayURL, "ws://"), "/ws")
+		endpointConfigs = append(endpointConfigs, map[string]any{
+			"id": id, "label": id, "address": address, "useTls": false, "enabled": true,
+		})
+		observations = append(observations, relayEndpointObservation{id: id, observed: observed})
+	}
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"relayEndpoints": endpointConfigs}); err != nil {
+		t.Fatal(err)
+	}
+	srv.ApplyRelayConfig(ctx)
+	for _, observation := range observations {
+		if err := observation.observed.waitControlConnected(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitForRuntimeState(t, "both real relay endpoints to connect", func() bool {
+		states := srv.relay.State()
+		if len(states) != 2 {
+			return false
+		}
+		for _, observation := range observations {
+			state := stateFor(states, observation.id)
+			if state.Status != RelayStatusConnected || state.ConnectedSince == nil {
+				return false
+			}
+		}
+		return true
+	})
+
+	for _, observation := range observations {
+		cid := "replace-" + observation.id
+		control, err := observation.observed.waitControlSocket(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		connected, err := json.Marshal(map[string]any{"type": "connected", "connectionId": cid})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := control.Write(ctx, websocket.MessageText, connected); err != nil {
+			t.Fatal(err)
+		}
+		if err := observation.observed.waitDataSocketOpened(ctx, cid, 1); err != nil {
+			t.Fatal(err)
+		}
+		if err := control.Write(ctx, websocket.MessageText, connected); err != nil {
+			t.Fatal(err)
+		}
+		if err := observation.observed.waitDataSocketReplaced(ctx, cid); err != nil {
+			t.Fatal(err)
+		}
+		if starts := observation.observed.dataSocketStarts(cid); starts != 2 {
+			t.Fatalf("%s data socket started %d times, want original and replacement", observation.id, starts)
+		}
+	}
+	waitForRuntimeState(t, "both replacement data sockets to register", func() bool {
+		return len(activeConnectionSinks(srv)) == 2
+	})
+	sinks := activeConnectionSinks(srv)
+	if len(sinks) != 2 {
+		t.Fatalf("registered relay data connections = %d, want 2", len(sinks))
+	}
+	for _, observation := range observations {
+		if got := observation.observed.activeSocketCount(); got != 2 {
+			t.Fatalf("%s active relay sockets before Close = %d, want control plus replacement data", observation.id, got)
+		}
+	}
+
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- srv.Close() }()
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			t.Fatalf("Server.Close: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("Server.Close did not drain the real relay supervisors")
+	}
+
+	assertNoConnectionResources(t, srv)
+	for _, sink := range sinks {
+		if held := servedSinkResources(srv, sink); len(held) != 0 {
+			t.Fatalf("relay connection still holds resources after Server.Close returned: %v", held)
+		}
+	}
+	for _, observation := range observations {
+		if got := observation.observed.activeSocketCount(); got != 0 {
+			t.Fatalf("%s still has %d active relay sockets after Server.Close returned", observation.id, got)
+		}
+	}
+	for _, state := range srv.relay.State() {
+		if !state.Enabled || state.Status != RelayStatusDisabled || state.ConnectedSince != nil || state.LastError != nil {
+			t.Fatalf("relay state after Close = %+v, want disabled configuration with live state cleared", state)
+		}
+	}
+}
+
 // observedRelay wraps the real relay and observes its physical server-data sockets. It counts
 // encrypted frames at the same boundary at which the hosted relay would bill a Durable Object
 // invocation; a daemon-side session cleanup assertion alone would not prove that uploads stopped.
 type observedRelay struct {
 	*relay.Server
 
-	mu              sync.Mutex
-	frames          map[string]int
-	active          map[string]int
-	changed         chan struct{}
-	control         chan struct{}
-	controlErr      error
-	once            sync.Once
-	serverSockets   map[string]*websocket.Conn
-	dataConnections map[string]string
+	mu               sync.Mutex
+	frames           map[string]int
+	active           map[string]int
+	started          map[string]int
+	controlActive    int
+	changed          chan struct{}
+	control          chan struct{}
+	controlErr       error
+	once             sync.Once
+	controlReady     chan struct{}
+	controlReadyOnce sync.Once
+	controlWS        *websocket.Conn
+	serverSockets    map[string]*websocket.Conn
+	dataConnections  map[string]string
 }
 
 func newObservedRelay(t *testing.T) (*observedRelay, string) {
@@ -99,8 +217,10 @@ func newObservedRelay(t *testing.T) (*observedRelay, string) {
 	observed := &observedRelay{
 		frames:          make(map[string]int),
 		active:          make(map[string]int),
+		started:         make(map[string]int),
 		changed:         make(chan struct{}, 1),
 		control:         make(chan struct{}),
+		controlReady:    make(chan struct{}),
 		serverSockets:   make(map[string]*websocket.Conn),
 		dataConnections: make(map[string]string),
 	}
@@ -109,7 +229,14 @@ func newObservedRelay(t *testing.T) (*observedRelay, string) {
 			observed.countFrame(conn.ConnectionID())
 		}
 	}, ObserveSocket: func(conn relay.Connection, ws *websocket.Conn) {
-		if conn.Role() != "server" || conn.ConnectionID() == "" {
+		if conn.Role() != "server" {
+			return
+		}
+		if conn.ConnectionID() == "" {
+			observed.mu.Lock()
+			observed.controlWS = ws
+			observed.mu.Unlock()
+			observed.controlReadyOnce.Do(func() { close(observed.controlReady) })
 			return
 		}
 		observed.mu.Lock()
@@ -119,11 +246,16 @@ func newObservedRelay(t *testing.T) (*observedRelay, string) {
 	}})
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
-		if query.Get("role") == "server" && query.Get("connectionId") == "" {
-			observed.once.Do(func() { close(observed.control) })
-		}
+		isServer := query.Get("role") == "server"
 		cid := query.Get("connectionId")
-		if r.URL.Path != "/ws" || query.Get("role") != "server" || cid == "" {
+		if isServer && cid == "" {
+			observed.once.Do(func() { close(observed.control) })
+			observed.trackControl(1)
+			defer observed.trackControl(-1)
+			observed.Server.ServeHTTP(w, r)
+			return
+		}
+		if r.URL.Path != "/ws" || !isServer || cid == "" {
 			observed.Server.ServeHTTP(w, r)
 			return
 		}
@@ -135,14 +267,28 @@ func newObservedRelay(t *testing.T) (*observedRelay, string) {
 	return observed, "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
 }
 
-func (r *observedRelay) track(cid string, delta int) {
-	r.mu.Lock()
-	r.active[cid] += delta
-	r.mu.Unlock()
+func (r *observedRelay) signalChanged() {
 	select {
 	case r.changed <- struct{}{}:
 	default:
 	}
+}
+
+func (r *observedRelay) track(cid string, delta int) {
+	r.mu.Lock()
+	if delta > 0 {
+		r.started[cid]++
+	}
+	r.active[cid] += delta
+	r.mu.Unlock()
+	r.signalChanged()
+}
+
+func (r *observedRelay) trackControl(delta int) {
+	r.mu.Lock()
+	r.controlActive += delta
+	r.mu.Unlock()
+	r.signalChanged()
 }
 
 func (r *observedRelay) countFrame(cid string) {
@@ -189,6 +335,71 @@ func (r *observedRelay) waitDataSocketClosed(ctx context.Context, cid string) er
 		case <-r.changed:
 		}
 	}
+}
+
+func (r *observedRelay) waitControlSocket(ctx context.Context) (*websocket.Conn, error) {
+	select {
+	case <-r.controlReady:
+		r.mu.Lock()
+		ws := r.controlWS
+		r.mu.Unlock()
+		if ws == nil {
+			return nil, fmt.Errorf("relay control socket was not observed")
+		}
+		return ws, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("relay control socket was not observed: %w", ctx.Err())
+	}
+}
+
+func (r *observedRelay) waitDataSocketOpened(ctx context.Context, cid string, want int) error {
+	for {
+		r.mu.Lock()
+		started := r.started[cid]
+		active := r.active[cid]
+		r.mu.Unlock()
+		if started >= want && active >= want {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("relay data socket %s did not open %d times: %w", cid, want, ctx.Err())
+		case <-r.changed:
+		}
+	}
+}
+
+func (r *observedRelay) waitDataSocketReplaced(ctx context.Context, cid string) error {
+	for {
+		r.mu.Lock()
+		started := r.started[cid]
+		active := r.active[cid]
+		r.mu.Unlock()
+		if started >= 2 && active == 1 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("relay data socket %s was not replaced (started=%d active=%d): %w", cid, started, active, ctx.Err())
+		case <-r.changed:
+		}
+	}
+}
+
+func (r *observedRelay) activeSocketCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	total := r.controlActive
+	for _, active := range r.active {
+		total += active
+	}
+	return total
+}
+
+func (r *observedRelay) dataSocketStarts(cid string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.started[cid]
 }
 
 // relayTestClient is a real encrypted v2 client. Tunnel clients use the same transport without
@@ -364,6 +575,33 @@ func (c *relayTestClient) request(t *testing.T, ctx context.Context, typeName st
 			t.Fatal(err)
 		}
 		if message.payload["requestId"] == payload["requestId"] {
+			return message.payload
+		}
+	}
+}
+
+// requestResponse sends one session request whose response name may use either the legacy
+// _request/_response suffix or the dotted .request/.response convention.
+func (c *relayTestClient) requestResponse(t *testing.T, ctx context.Context, typeName string, payload map[string]any) map[string]any {
+	t.Helper()
+	if err := c.send(ctx, map[string]any{"type": "session", "message": payloadWithType(typeName, payload)}, false); err != nil {
+		t.Fatal(err)
+	}
+	var wantType string
+	switch {
+	case strings.HasSuffix(typeName, "_request"):
+		wantType = strings.TrimSuffix(typeName, "_request") + "_response"
+	case strings.HasSuffix(typeName, ".request"):
+		wantType = strings.TrimSuffix(typeName, ".request") + ".response"
+	default:
+		t.Fatalf("cannot derive response type for %s", typeName)
+	}
+	for {
+		message, err := c.nextSession(ctx, wantType)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if requestID, _ := payload["requestId"].(string); requestID == "" || message.payload["requestId"] == requestID {
 			return message.payload
 		}
 	}

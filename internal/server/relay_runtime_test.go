@@ -441,7 +441,9 @@ func TestRelayRuntimeStopWaitsForReplacedEndpointSupervisor(t *testing.T) {
 
 // Server.Close already calls Stop for the multi-endpoint runtime from #355; prove that this single
 // path cancels every endpoint and waits for each supervisor to finish instead of starting another
-// shutdown path or recreating supervisors.
+// shutdown path or recreating supervisors. This fake connector isolates the runtime WaitGroup;
+// the real supervisors, replacement data sockets and socket drain are covered by
+// TestServerCloseDrainsRealMultiEndpointRelayReplacementSockets.
 func TestServerCloseDrainsAllRelayEndpoints(t *testing.T) {
 	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test"}))
 	if err != nil {
