@@ -237,7 +237,7 @@ func lockIODirectHazards(call *ast.CallExpr) map[string]bool {
 		(strings.HasPrefix(name, "SavePersisted") || strings.HasPrefix(name, "LoadPersisted")) {
 		out["disk"] = true
 	}
-	if name == "SendText" || name == "SendBinary" || name == "sendSessionMsg" {
+	if name == "SendText" || name == "SendBinary" || name == "sendSessionMsg" || name == "sendLabelFrame" {
 		out["network send"] = true
 	}
 	if strings.HasPrefix(name, "broadcast") || strings.HasPrefix(name, "publish") {
@@ -394,21 +394,40 @@ func findLockedIOCalls(t *testing.T, sources map[string]string) []lockIOCall {
 	var violations []lockIOCall
 	for _, info := range funcs {
 		aliases := map[string]bool{}
+		labelOps := map[string]bool{}
+		trackLabelLocks := func(receiver string) {
+			aliases[receiver+".mu"] = true
+			labelOps[receiver+".ops"] = true
+		}
+		if info.recvType == "workspaceLabelService" {
+			trackLabelLocks(info.recvName)
+		}
+		if info.recvType == "Server" {
+			trackLabelLocks(info.recvName + ".workspaceLabels")
+		}
 		ast.Inspect(info.fn.Body, func(node ast.Node) bool {
 			assign, ok := node.(*ast.AssignStmt)
 			if !ok {
 				return true
 			}
 			for i, rhs := range assign.Rhs {
+				if i >= len(assign.Lhs) {
+					continue
+				}
+				id, ok := assign.Lhs[i].(*ast.Ident)
+				if !ok {
+					continue
+				}
+				if ref, ok := rhs.(*ast.UnaryExpr); ok && ref.Op == token.AND && strings.HasSuffix(lockIOExprPath(ref.X), ".workspaceLabels") {
+					trackLabelLocks(id.Name)
+				}
 				call, ok := rhs.(*ast.CallExpr)
-				if !ok || i >= len(assign.Lhs) {
+				if !ok {
 					continue
 				}
 				sel, ok := call.Fun.(*ast.SelectorExpr)
 				if ok && sel.Sel.Name == "diffDeliveryLock" {
-					if id, ok := assign.Lhs[i].(*ast.Ident); ok {
-						aliases[id.Name] = true
-					}
+					aliases[id.Name] = true
 				}
 			}
 			return true
@@ -416,7 +435,7 @@ func findLockedIOCalls(t *testing.T, sources map[string]string) []lockIOCall {
 
 		lockCall := func(call *ast.CallExpr) (string, string) {
 			path, op := lockIOCallPath(call)
-			if path == "" || !lockIOIsTargetLock(path, info.recvType, info.pkg, aliases) {
+			if path == "" || (!labelOps[path] && !lockIOIsTargetLock(path, info.recvType, info.pkg, aliases)) {
 				return "", ""
 			}
 			return path, op
@@ -445,6 +464,11 @@ func findLockedIOCalls(t *testing.T, sources map[string]string) []lockIOCall {
 						categories[category] = true
 					}
 				}
+			}
+			// Only the operation serializer spans catalog I/O. A nested queue
+			// or Server lock must still reject it, and neither may send frames.
+			if labelOps[state.active()] {
+				delete(categories, "store")
 			}
 			if len(categories) == 0 {
 				return
@@ -838,6 +862,57 @@ func (m *tunnelExposureManager) bad(sink frameSink) {
 	}
 	if !foundSession {
 		t.Fatalf("missing direct provider-session violation in s.mu; got %#v", violations)
+	}
+}
+
+func TestLockedIOGuardDistinguishesLabelQueueAndOperationLocks(t *testing.T) {
+	sources := map[string]string{
+		"labels.go": `package server
+type workspaceLabelService struct { mu, ops sync.Mutex }
+type Server struct { workspaceLabels workspaceLabelService; store store }
+func (s *Server) queueRead() {
+	s.workspaceLabels.mu.Lock()
+	defer s.workspaceLabels.mu.Unlock()
+	s.store.LoadLabelCatalog()
+}
+func (queue *workspaceLabelService) queueSend(item workspaceLabelOutbound) {
+	queue.mu.Lock()
+	defer queue.mu.Unlock()
+	item.sendLabelFrame(ctx, sink)
+}
+func (s *Server) aliasedQueueWrite() {
+	stream := &s.workspaceLabels
+	stream.ops.Lock()
+	stream.mu.Lock()
+	s.store.UpdateLabel()
+	stream.mu.Unlock()
+	stream.ops.Unlock()
+}
+func (s *Server) sendBeforeCommitRelease() {
+	stream := &s.workspaceLabels
+	stream.ops.Lock()
+	defer stream.ops.Unlock()
+	s.sendSessionMsg(ctx, sink, "workspace.label.update", payload)
+}
+func (s *Server) serializeThenDeliver() {
+	stream := &s.workspaceLabels
+	stream.ops.Lock()
+	s.store.LoadLabelCatalog()
+	stream.mu.Lock()
+	stream.queue = nil
+	stream.mu.Unlock()
+	stream.ops.Unlock()
+	s.sendSessionMsg(ctx, sink, "workspace.label.update", payload)
+}`,
+	}
+	var got []string
+	for _, violation := range findLockedIOCalls(t, sources) {
+		got = append(got, violation.Function+":"+violation.Categories)
+	}
+	sort.Strings(got)
+	const want = "aliasedQueueWrite:store,queueRead:store,queueSend:network send,sendBeforeCommitRelease:network send"
+	if strings.Join(got, ",") != want {
+		t.Fatalf("label lock violations = %v, want %s", got, want)
 	}
 }
 

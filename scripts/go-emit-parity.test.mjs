@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -347,6 +348,37 @@ test("repository exemptions are all live and the dynamic outbound list is popula
   assert.ok(report.dynamicPayloads.length > 0);
   assert.ok(report.dynamicPayloads.includes("workspace_update"));
   assert.deepEqual(report.dynamicPayloads, [...report.dynamicPayloads].sort());
+});
+
+test("missing required fields in real queued label replies block the audit", () => {
+  // The writer used to send item.payload for every type. That made even a
+  // missing top-level key look like an unverified dynamic send.
+  const server = new URL("../internal/server/", import.meta.url);
+  const source = readdirSync(server)
+    .filter((name) => name.endsWith(".go") && !name.endsWith("_test.go"))
+    .map((name) => readFileSync(new URL(name, server), "utf8"))
+    .filter((text) => text.includes('"workspace.label.'))
+    .join("\n");
+  const protocol = readFileSync(
+    new URL("../web/src/protocol/messages.ts", import.meta.url),
+    "utf8",
+  );
+  const broken = source.replace(
+    /"(?:workspaceLabels|sync|affectedWorkspaceCount)"(?=\s*:)/g,
+    '"omitted"',
+  );
+  const { missing } = runAuditWith(protocol, broken);
+  const replies = missing
+    .filter(({ type }) => type.startsWith("workspace.label."))
+    .flatMap(({ type, fields }) => fields.map((field) => `${type}:${field}`))
+    .sort();
+  assert.deepEqual(replies, [
+    "workspace.label.assignment.set.response:workspaceLabels",
+    "workspace.label.delete.inspect.response:affectedWorkspaceCount",
+    "workspace.label.delete.response:affectedWorkspaceCount",
+    "workspace.label.list.response:sync",
+    "workspace.label.update.response:affectedWorkspaceCount",
+  ]);
 });
 
 test("newly nulled optional fields block the emit audit", () => {
