@@ -133,37 +133,18 @@ func (s *Server) handleHTTPTerminalActivity(w http.ResponseWriter, r *http.Reque
 
 func (s *Server) broadcastTerminalsChanged(cwd, workspaceID string) {
 	nowMs := time.Now().UnixMilli()
-	type terminalEntry struct {
-		session                    *terminal.Session
-		id, name, cwd, workspaceID string
-		title                      string
-	}
 	s.mu.Lock()
-	terminals := make([]terminalEntry, 0, len(s.terminals))
+	terminals := make([]*terminal.Session, 0, len(s.terminals))
 	for _, t := range s.terminals {
 		if workspaceID != "" && t.WorkspaceID != "" && t.WorkspaceID != workspaceID {
 			continue
 		}
-		terminals = append(terminals, terminalEntry{
-			session: t, id: t.ID, name: t.Name, cwd: t.Cwd, workspaceID: t.WorkspaceID, title: t.Title,
-		})
+		terminals = append(terminals, t)
 	}
 	s.mu.Unlock()
 	list := make([]map[string]any, 0, len(terminals))
 	for _, t := range terminals {
-		entry := map[string]any{
-			"id":          t.id,
-			"name":        t.name,
-			"cwd":         t.cwd,
-			"workspaceId": t.workspaceID,
-			// attentionReason distinguishes "just finished" from "idle all along", which is what
-			// the sidebar's rollup shows. Nullable: absent means nothing to show.
-			"activity": terminalActivityPayload(t.session, nowMs),
-		}
-		if t.title != "" {
-			entry["title"] = t.title
-		}
-		list = append(list, entry)
+		list = append(list, terminalInfoPayload(t, nowMs))
 	}
 
 	payload := map[string]any{

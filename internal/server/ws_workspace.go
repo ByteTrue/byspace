@@ -878,18 +878,27 @@ func (s *Server) handleCreateTerminal(ctx context.Context, sink frameSink, raw j
 	// Persist the tab list so a restart can recreate it, and let other clients see the new tab.
 	s.broadcastTerminalsChanged(sess.Cwd, sess.WorkspaceID)
 
-	nowMs := time.Now().UnixMilli()
 	_ = s.sendSessionMsg(ctx, sink, "create_terminal_response", map[string]any{
-		"terminal": map[string]any{
-			"id":          sess.ID,
-			"name":        sess.Name,
-			"cwd":         sess.Cwd,
-			"workspaceId": sess.WorkspaceID,
-			"activity":    terminalActivityPayload(sess, nowMs),
-		},
+		"terminal":  terminalInfoPayload(sess, time.Now().UnixMilli()),
 		"error":     nil,
 		"requestId": req.RequestID,
 	})
+}
+
+// Name identifies the shell. Title is a user rename, including one made by
+// another tab between the first announcement and the create response.
+func terminalInfoPayload(sess *terminal.Session, nowMs int64) map[string]any {
+	entry := map[string]any{
+		"id":          sess.ID,
+		"name":        sess.Name,
+		"cwd":         sess.Cwd,
+		"workspaceId": sess.WorkspaceID,
+		"activity":    terminalActivityPayload(sess, nowMs),
+	}
+	if title := sess.TitleValue(); title != "" {
+		entry["title"] = title
+	}
+	return entry
 }
 
 func (s *Server) handleListTerminals(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -918,19 +927,7 @@ func (s *Server) handleListTerminals(ctx context.Context, sink frameSink, raw js
 		if checker != nil && !checker.allowsTerminalFields(t.ID, t.WorkspaceID, t.Cwd) {
 			continue
 		}
-		entry := map[string]any{
-			"id":          t.ID,
-			"name":        t.Name,
-			"cwd":         t.Cwd,
-			"workspaceId": t.WorkspaceID,
-			"activity":    terminalActivityPayload(t, nowMs),
-		}
-		// `title` is the rename the user typed; `name` stays the shell. The tab label reads the
-		// title, so omitting it left a renamed terminal looking unrenamed after a reload.
-		if title := t.TitleValue(); title != "" {
-			entry["title"] = title
-		}
-		list = append(list, entry)
+		list = append(list, terminalInfoPayload(t, nowMs))
 	}
 
 	payload := map[string]any{

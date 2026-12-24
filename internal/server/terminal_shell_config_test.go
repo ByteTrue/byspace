@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/terminal"
@@ -64,6 +65,49 @@ func TestTerminalShellDetectReportsAutoResolvedDefaultWhenConfigured(t *testing.
 	}
 	if resp.Payload.ResolvedDefault != autoDefault {
 		t.Fatalf("resolvedDefault = %q, want auto default %q", resp.Payload.ResolvedDefault, autoDefault)
+	}
+}
+
+// A second tab can rename a terminal as soon as terminals_changed announces it,
+// before the original tab receives create_terminal_response.
+func TestCreateTerminalIncludesTitleSetDuringAnnouncement(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	creator := addTestClient(srv)
+	observer := addTestClient(srv)
+	var renamed atomic.Bool
+	observer.mu.Lock()
+	observer.onText = func(text string) {
+		var frame struct {
+			Message struct {
+				Type    string `json:"type"`
+				Payload struct {
+					Terminals []struct{ ID string } `json:"terminals"`
+				} `json:"payload"`
+			} `json:"message"`
+		}
+		if json.Unmarshal([]byte(text), &frame) != nil || frame.Message.Type != "terminals_changed" || len(frame.Message.Payload.Terminals) != 1 {
+			return
+		}
+		if renamed.CompareAndSwap(false, true) {
+			srv.handleSessionMessage(t.Context(), observer, request(t, map[string]any{
+				"type": "terminal.rename.request", "requestId": "rename", "title": "Build tab",
+				"terminalId": frame.Message.Payload.Terminals[0].ID,
+			}))
+		}
+	}
+	observer.mu.Unlock()
+	cmd, args := tokenWritingShell(t)
+	srv.handleSessionMessage(t.Context(), creator, request(t, map[string]any{
+		"type": "create_terminal_request", "requestId": "create", "cwd": t.TempDir(),
+		"command": cmd, "args": args, "name": "Shell",
+	}))
+	if reply := lastSessionPayload[map[string]any](t, observer, "terminal.rename.response"); reply["success"] != true {
+		t.Fatalf("rename failed: %+v", reply)
+	}
+	created := lastSessionPayload[map[string]any](t, creator, "create_terminal_response")
+	info, ok := created["terminal"].(map[string]any)
+	if !ok || info["title"] != "Build tab" || info["name"] != "Shell" {
+		t.Fatalf("create did not preserve both the rename and shell name: %+v", created)
 	}
 }
 
