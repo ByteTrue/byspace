@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const workflowsDir = path.join(root, ".github", "workflows");
+const workflowFiles = readdirSync(workflowsDir)
+  .filter((name) => name.endsWith(".yml"))
+  .sort();
+
+function workflow(name) {
+  return readFileSync(path.join(workflowsDir, name), "utf8").replaceAll("\r", "");
+}
+
+function allWorkflows() {
+  return workflowFiles.map((name) => ({ name, source: workflow(name) }));
+}
+
+test("every workflow installs Node from the single pinned version file", () => {
+  const versionFile = readFileSync(path.join(root, ".node-version"), "utf8").trim();
+  assert.match(versionFile, /^\d+\.\d+\.\d+$/);
+
+  for (const { name, source } of allWorkflows()) {
+    const setupNodes = [...source.matchAll(/uses: actions\/setup-node@[^\n]+\n(?: {8,}.*\n)*/g)];
+    for (const block of setupNodes) {
+      assert.match(block[0], /node-version-file: \.node-version/, `${name} setup-node drift`);
+      assert.doesNotMatch(block[0], /\bnode-version:/, `${name} hardcodes a Node version`);
+    }
+    assert.doesNotMatch(source, /\bnode-version:\s*["']?(?:22|24|26)\b/, `${name} hardcodes Node`);
+  }
+
+  const providerCompatibility = workflow("provider-compatibility.yml");
+  assert.match(providerCompatibility, /node-version-file: \.node-version/);
+  assert.doesNotMatch(providerCompatibility, /node-version:\s*["']?24/);
+});
+
+test("every workflow installs Go from go.mod", () => {
+  for (const { name, source } of allWorkflows()) {
+    const setupGo = [...source.matchAll(/uses: actions\/setup-go@[^\n]+\n(?: {8,}.*\n)*/g)];
+    for (const block of setupGo) {
+      assert.match(block[0], /go-version-file: go\.mod/, `${name} setup-go drift`);
+      assert.doesNotMatch(block[0], /\bgo-version:/, `${name} hardcodes a Go version`);
+    }
+    assert.doesNotMatch(source, /\bGO_VERSION\b/, `${name} still defines GO_VERSION`);
+  }
+});
+
+test("the Windows Go job uses the pinned Node toolchain before running shard scripts", () => {
+  const ci = workflow("ci.yml");
+  const jobStart = ci.indexOf("  go-tests-windows:\n");
+  assert.ok(jobStart >= 0);
+  const nextJob = ci.indexOf("\n  app-tests:\n", jobStart);
+  const windowsJob = ci.slice(jobStart, nextJob < 0 ? undefined : nextJob);
+
+  const setupNode = windowsJob.indexOf("uses: actions/setup-node@");
+  const setupGo = windowsJob.indexOf("uses: actions/setup-go@");
+  const projectNpm = windowsJob.indexOf("node scripts/project-npm.mjs --setup-ci");
+  const runShard = windowsJob.indexOf("node scripts/go-server-shard.mjs");
+  assert.ok(setupNode >= 0, "go-tests-windows is missing actions/setup-node");
+  assert.ok(setupNode < runShard, "setup-node must run before the shard script");
+  assert.match(windowsJob.slice(setupNode, setupGo), /node-version-file: \.node-version/);
+  assert.ok(projectNpm > setupNode && projectNpm < runShard, "project npm must be selected");
+  assert.ok(setupGo >= 0 && runShard > setupGo);
+  assert.match(windowsJob, /go-version-file: go\.mod/);
+});
+
+test("CI test steps do not inject provider credentials", () => {
+  const ci = workflow("ci.yml");
+  for (const secret of ["CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "OPENROUTER_API_KEY"]) {
+    assert.doesNotMatch(
+      ci,
+      new RegExp(`\\b${secret}\\b`),
+      `ci.yml test steps should not inject ${secret}`,
+    );
+  }
+  for (const { name, source } of allWorkflows()) {
+    assert.doesNotMatch(
+      source,
+      /secrets\.(?:CLAUDE_CODE_OAUTH_TOKEN|OPENAI_API_KEY|OPENROUTER_API_KEY)/,
+      `${name} injects a provider credential`,
+    );
+  }
+});

@@ -15,6 +15,7 @@ workspace:
   - "scripts/playwright-shard.mjs"
   - "scripts/shard-timings.json"
   - "scripts/is-main-module.mjs"
+  - ".node-version"
 
 format:
   - ".agents/**/*.{cjs,css,html,js,json,jsonc,jsx,md,mjs,ts,tsx,yaml,yml}"

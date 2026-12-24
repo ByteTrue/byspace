@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 
-// Relative weights in ms, never a test inventory. The Go baseline is a Windows
-// v0.36.1 audit (top-level PASS times >= 2s); short tests averaged 0.39s.
-// Browser means per timed case: CI runs 49352968916, 49357684318, 49360775049,
-// 49364775497 and 49380381115. Unseen specs use the overall case mean.
+// Relative weights in ms, never a test inventory. The Go entries retain the
+// Windows v0.36.1 audit baseline (top-level PASS times >= 2s) for the tests that
+// still exist in v0.37.1; removed tests were pruned and unseen tests use 0.39s.
+// Browser means per timed case are refreshed from successful CI run 51369352232
+// (2026-12-23); specs skipped in that run use the overall case mean.
 // Refresh from go test -v ./internal/server and the Playwright list reporter.
 export const timings = JSON.parse(
   readFileSync(new URL("./shard-timings.json", import.meta.url), "utf8"),
