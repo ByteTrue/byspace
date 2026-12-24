@@ -2,15 +2,19 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -518,32 +522,185 @@ func TestCascadeDetachFailureIsReportedAndRetryable(t *testing.T) {
 	}
 }
 
-func TestProjectRemoveCompensatesNativeOnAgentWriteFailure(t *testing.T) {
-	home := t.TempDir()
+func seedProjectRemoveFixture(t *testing.T, home string) (*Server, store.ProjectRecord, store.WorkspaceRecord, store.AgentRecord, *recordingNativeSession, *managedPi) {
+	t.Helper()
 	srv := newAgentCreateTestServerAt(t, home)
 	dir := t.TempDir()
-	if err := srv.store.UpsertProject(store.ProjectRecord{ProjectID: "project-1", RootPath: dir, DisplayName: "project"}); err != nil {
+	project := store.ProjectRecord{ProjectID: "project-1", RootPath: dir, DisplayName: "project"}
+	if err := srv.store.UpsertProject(project); err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.store.UpsertWorkspace(store.WorkspaceRecord{
-		WorkspaceID: "ws", ProjectID: "project-1", Cwd: dir, DisplayName: "ws", Kind: "directory", CreatedAt: "2026-01-01T00:00:00Z",
-	}); err != nil {
+	workspace := store.WorkspaceRecord{
+		WorkspaceID: "ws", ProjectID: project.ProjectID, Cwd: dir, DisplayName: "ws", Kind: "directory", CreatedAt: "2026-01-01T00:00:00Z",
+	}
+	if err := srv.store.UpsertWorkspace(workspace); err != nil {
 		t.Fatal(err)
 	}
 	rec := seedArchiveAgent(t, srv, store.AgentRecord{
-		ID: "agent", Cwd: dir, WorkspaceID: "ws", Provider: "mock", Labels: map[string]string{},
+		ID: "agent", Cwd: dir, WorkspaceID: workspace.WorkspaceID, Provider: "mock", Labels: map[string]string{},
 	})
 	session := newRecordingNativeSession()
 	mp := attachRecordingSession(t, srv, rec, session)
+	return srv, project, workspace, rec, session, mp
+}
+
+func installTestProjectIcon(t *testing.T, srv *Server, home, projectID string) string {
+	t.Helper()
+	png := make([]byte, 64)
+	copy(png, []byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a})
+	binary.BigEndian.PutUint32(png[16:], 32)
+	binary.BigEndian.PutUint32(png[20:], 32)
+	updated, err := srv.store.SetProjectCustomIcon(projectID, false, base64.StdEncoding.EncodeToString(png))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.CustomIconRevision == nil || *updated.CustomIconRevision == "" {
+		t.Fatalf("custom icon revision missing: %+v", updated)
+	}
+	return *updated.CustomIconRevision
+}
+
+func projectIconFileCount(t *testing.T, home string) int {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(home, "projects", "icons"))
+	if os.IsNotExist(err) {
+		return 0
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(entries)
+}
+
+func projectRemovalBroadcastFrames(t *testing.T, sink *recordingSink, projectID string) []map[string]any {
+	t.Helper()
+	var frames []map[string]any
+	for _, frame := range decodeRecordedMessages(t, sink) {
+		if frame["type"] != "session" {
+			continue
+		}
+		message, _ := frame["message"].(map[string]any)
+		msgType, _ := message["type"].(string)
+		payload, _ := message["payload"].(map[string]any)
+		switch msgType {
+		case "workspace_update":
+			if payload["kind"] == "remove" && (payload["removedProjectId"] == projectID || payload["id"] == projectID) {
+				frames = append(frames, frame)
+			}
+		case "project.update":
+			if payload["kind"] == "remove" && payload["projectId"] == projectID {
+				frames = append(frames, frame)
+			}
+		}
+	}
+	return frames
+}
+
+func requireProjectRemoveRejected(t *testing.T, response map[string]any, observer *recordingSink, projectID string) {
+	t.Helper()
+	if response["accepted"] != false {
+		t.Fatalf("project removal reported accepted on failure: %v", response)
+	}
+	removed, ok := response["removedWorkspaceIds"].([]any)
+	if !ok || len(removed) != 0 {
+		t.Fatalf("rejected project removal returned removedWorkspaceIds = %v", response["removedWorkspaceIds"])
+	}
+	if response["error"] == nil {
+		t.Fatalf("rejected project removal returned no error: %v", response)
+	}
+	if frames := projectRemovalBroadcastFrames(t, observer, projectID); len(frames) != 0 {
+		t.Fatalf("rejected project removal broadcast %d removal frames: %v", len(frames), frames)
+	}
+}
+
+func requireProjectRemoveAccepted(t *testing.T, response map[string]any, wantWorkspaceIDs ...string) {
+	t.Helper()
+	if response["accepted"] != true || response["error"] != nil {
+		t.Fatalf("project removal was not accepted cleanly: %v", response)
+	}
+	removed, ok := response["removedWorkspaceIds"].([]any)
+	if !ok || len(removed) != len(wantWorkspaceIDs) {
+		t.Fatalf("removedWorkspaceIds = %v, want %v", response["removedWorkspaceIds"], wantWorkspaceIDs)
+	}
+	for i, want := range wantWorkspaceIDs {
+		if removed[i] != want {
+			t.Fatalf("removedWorkspaceIds = %v, want %v", response["removedWorkspaceIds"], wantWorkspaceIDs)
+		}
+	}
+}
+
+func requireProjectWorkspaceActive(t *testing.T, srv *Server, projectID, workspaceID string) store.ProjectRecord {
+	t.Helper()
+	projects, err := srv.store.ListProjects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var project *store.ProjectRecord
+	for i := range projects {
+		if projects[i].ProjectID == projectID {
+			project = &projects[i]
+			break
+		}
+	}
+	if project == nil || project.ArchivedAt != nil {
+		t.Fatalf("project %q is not visible after rejected removal: %+v", projectID, project)
+	}
+	workspaces, err := srv.store.ListWorkspaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workspace *store.WorkspaceRecord
+	for i := range workspaces {
+		if workspaces[i].WorkspaceID == workspaceID {
+			workspace = &workspaces[i]
+			break
+		}
+	}
+	if workspace == nil || workspace.ArchivedAt != nil {
+		t.Fatalf("workspace %q is not visible after rejected removal: %+v", workspaceID, workspace)
+	}
+	return *project
+}
+
+func corruptFileOnSessionClose(t *testing.T, path string, session *recordingNativeSession) func() {
+	t.Helper()
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := false
+	restore := func() {
+		if restored {
+			return
+		}
+		restored = true
+		if err := os.WriteFile(path, original, 0o600); err != nil {
+			t.Fatalf("restore %s: %v", path, err)
+		}
+	}
+	t.Cleanup(restore)
+	session.onClose(func() error {
+		if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+			return err
+		}
+		restored = false
+		return nil
+	})
+	return restore
+}
+
+func TestProjectRemoveCompensatesNativeOnAgentWriteFailure(t *testing.T) {
+	home := t.TempDir()
+	srv, project, workspace, rec, session, mp := seedProjectRemoveFixture(t, home)
+	iconRevision := installTestProjectIcon(t, srv, home, project.ProjectID)
+	observer := attachRecordingSink(srv)
 	restore := relocateAgentRecordForFailedWrite(t, home, rec.ID, rec.Cwd)
 
 	sink := &recordingSink{}
-	raw := request(t, map[string]any{"requestId": "remove", "projectId": "project-1"})
+	raw := request(t, map[string]any{"requestId": "remove", "projectId": project.ProjectID})
 	srv.handleProjectRemove(context.Background(), sink, raw)
 	response := decodeLastSessionPayload(t, sink, "project.remove.response")
-	if response["error"] == nil {
-		t.Fatalf("project removal hid the agent persistence failure: %v", response)
-	}
+	requireProjectRemoveRejected(t, response, observer, project.ProjectID)
 	nativeCalls(t, session, []bool{true, false})
 	stored, err := srv.store.GetAgent(rec.ID)
 	if err != nil || stored == nil || stored.ArchivedAt != nil {
@@ -555,7 +712,193 @@ func TestProjectRemoveCompensatesNativeOnAgentWriteFailure(t *testing.T) {
 	if live != mp || mp.closing.Load() || session.closes() != 0 {
 		t.Fatal("failed agent write closed or unregistered the runtime")
 	}
+	visibleProject := requireProjectWorkspaceActive(t, srv, project.ProjectID, workspace.WorkspaceID)
+	if visibleProject.CustomIconRevision == nil || *visibleProject.CustomIconRevision != iconRevision {
+		t.Fatalf("failed removal changed the project icon revision: %+v", visibleProject.CustomIconRevision)
+	}
+	if got := projectIconFileCount(t, home); got != 1 {
+		t.Fatalf("failed removal deleted the stored icon: %d files", got)
+	}
 	restore()
+
+	observer.reset()
+	retrySink := &recordingSink{}
+	retryRaw := request(t, map[string]any{"requestId": "remove-retry", "projectId": project.ProjectID})
+	srv.handleProjectRemove(context.Background(), retrySink, retryRaw)
+	retryResponse := decodeLastSessionPayload(t, retrySink, "project.remove.response")
+	requireProjectRemoveAccepted(t, retryResponse, workspace.WorkspaceID)
+	nativeCalls(t, session, []bool{true, false, true})
+	stored, err = srv.store.GetAgent(rec.ID)
+	if err != nil || stored == nil || stored.ArchivedAt == nil {
+		t.Fatalf("retried project removal did not archive the agent: %+v %v", stored, err)
+	}
+	if got := session.closes(); got != 1 {
+		t.Fatalf("retried project removal closed the runtime %d times, want 1", got)
+	}
+	projects, err := srv.store.ListProjects()
+	if err != nil || len(projects) != 1 || projects[0].ArchivedAt == nil || projects[0].CustomIconRevision != nil {
+		t.Fatalf("retried project removal left the project active: %+v %v", projects, err)
+	}
+	workspaces, err := srv.store.ListWorkspaces()
+	if err != nil || len(workspaces) != 1 || workspaces[0].ArchivedAt == nil {
+		t.Fatalf("retried project removal left the workspace active: %+v %v", workspaces, err)
+	}
+	if got := projectIconFileCount(t, home); got != 0 {
+		t.Fatalf("retried project removal kept the stored icon: %d files", got)
+	}
+	if frames := projectRemovalBroadcastFrames(t, observer, project.ProjectID); len(frames) != 1 {
+		t.Fatalf("retried project removal broadcast %d removal frames, want 1", len(frames))
+	}
+}
+
+func TestProjectRemoveReadErrorsLeaveProjectVisibleAndRetryable(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		path string
+	}{
+		{"workspaces", filepath.Join("projects", "workspaces.json")},
+		{"projects", filepath.Join("projects", "projects.json")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			srv, project, workspace, rec, session, _ := seedProjectRemoveFixture(t, home)
+			observer := attachRecordingSink(srv)
+			path := filepath.Join(home, tc.path)
+			original, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			restored := false
+			restore := func() {
+				if restored {
+					return
+				}
+				restored = true
+				if err := os.WriteFile(path, original, 0o600); err != nil {
+					t.Fatalf("restore %s: %v", path, err)
+				}
+			}
+			t.Cleanup(restore)
+			if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			sink := &recordingSink{}
+			srv.handleProjectRemove(context.Background(), sink, request(t, map[string]any{
+				"requestId": "remove", "projectId": project.ProjectID,
+			}))
+			response := decodeLastSessionPayload(t, sink, "project.remove.response")
+			requireProjectRemoveRejected(t, response, observer, project.ProjectID)
+			nativeCalls(t, session, nil)
+			if got := session.closes(); got != 0 {
+				t.Fatalf("read failure closed the runtime %d times", got)
+			}
+			stored, err := srv.store.GetAgent(rec.ID)
+			if err != nil || stored == nil || stored.ArchivedAt != nil {
+				t.Fatalf("read failure archived the agent: %+v %v", stored, err)
+			}
+
+			restore()
+			requireProjectWorkspaceActive(t, srv, project.ProjectID, workspace.WorkspaceID)
+			retrySink := &recordingSink{}
+			srv.handleProjectRemove(context.Background(), retrySink, request(t, map[string]any{
+				"requestId": "remove-retry", "projectId": project.ProjectID,
+			}))
+			retryResponse := decodeLastSessionPayload(t, retrySink, "project.remove.response")
+			requireProjectRemoveAccepted(t, retryResponse, workspace.WorkspaceID)
+			nativeCalls(t, session, []bool{true})
+			if got := session.closes(); got != 1 {
+				t.Fatalf("retry after read repair closed the runtime %d times, want 1", got)
+			}
+			stored, err = srv.store.GetAgent(rec.ID)
+			if err != nil || stored == nil || stored.ArchivedAt == nil {
+				t.Fatalf("retry after read repair did not archive the agent: %+v %v", stored, err)
+			}
+			projects, err := srv.store.ListProjects()
+			if err != nil || len(projects) != 1 || projects[0].ArchivedAt == nil {
+				t.Fatalf("retry after read repair did not archive the project: %+v %v", projects, err)
+			}
+			workspaces, err := srv.store.ListWorkspaces()
+			if err != nil || len(workspaces) != 1 || workspaces[0].ArchivedAt == nil {
+				t.Fatalf("retry after read repair did not archive the workspace: %+v %v", workspaces, err)
+			}
+		})
+	}
+}
+
+func TestProjectRemovePersistenceFailuresKeepRecordsVisibleAndRetryable(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		path string
+	}{
+		{"project write", filepath.Join("projects", "projects.json")},
+		{"workspace write", filepath.Join("projects", "workspaces.json")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			srv, project, workspace, rec, session, _ := seedProjectRemoveFixture(t, home)
+			iconRevision := installTestProjectIcon(t, srv, home, project.ProjectID)
+			observer := attachRecordingSink(srv)
+			restore := corruptFileOnSessionClose(t, filepath.Join(home, tc.path), session)
+
+			sink := &recordingSink{}
+			srv.handleProjectRemove(context.Background(), sink, request(t, map[string]any{
+				"requestId": "remove", "projectId": project.ProjectID,
+			}))
+			response := decodeLastSessionPayload(t, sink, "project.remove.response")
+			requireProjectRemoveRejected(t, response, observer, project.ProjectID)
+			if hookErr := session.closeHookFailure(); hookErr != nil {
+				t.Fatalf("corrupt store fixture: %v", hookErr)
+			}
+			nativeCalls(t, session, []bool{true})
+			if got := session.closes(); got != 1 {
+				t.Fatalf("persistence failure closed the runtime %d times, want 1", got)
+			}
+			stored, err := srv.store.GetAgent(rec.ID)
+			if err != nil || stored == nil || stored.ArchivedAt == nil {
+				t.Fatalf("completed local teardown did not archive the agent: %+v %v", stored, err)
+			}
+
+			restore()
+			visibleProject := requireProjectWorkspaceActive(t, srv, project.ProjectID, workspace.WorkspaceID)
+			if visibleProject.CustomIconRevision == nil || *visibleProject.CustomIconRevision != iconRevision {
+				t.Fatalf("persistence failure changed the project icon revision: %+v", visibleProject.CustomIconRevision)
+			}
+			if got := projectIconFileCount(t, home); got != 1 {
+				t.Fatalf("persistence failure deleted the stored icon: %d files", got)
+			}
+
+			observer.reset()
+			retrySink := &recordingSink{}
+			srv.handleProjectRemove(context.Background(), retrySink, request(t, map[string]any{
+				"requestId": "remove-retry", "projectId": project.ProjectID,
+			}))
+			retryResponse := decodeLastSessionPayload(t, retrySink, "project.remove.response")
+			requireProjectRemoveAccepted(t, retryResponse, workspace.WorkspaceID)
+			nativeCalls(t, session, []bool{true})
+			if got := session.closes(); got != 1 {
+				t.Fatalf("retry after persistence repair closed the runtime %d times, want 1", got)
+			}
+			stored, err = srv.store.GetAgent(rec.ID)
+			if err != nil || stored == nil || stored.ArchivedAt == nil {
+				t.Fatalf("retry after persistence repair left the agent active: %+v %v", stored, err)
+			}
+			projects, err := srv.store.ListProjects()
+			if err != nil || len(projects) != 1 || projects[0].ArchivedAt == nil || projects[0].CustomIconRevision != nil {
+				t.Fatalf("retry after persistence repair left the project active: %+v %v", projects, err)
+			}
+			workspaces, err := srv.store.ListWorkspaces()
+			if err != nil || len(workspaces) != 1 || workspaces[0].ArchivedAt == nil {
+				t.Fatalf("retry after persistence repair left the workspace active: %+v %v", workspaces, err)
+			}
+			if got := projectIconFileCount(t, home); got != 0 {
+				t.Fatalf("retry after persistence repair kept the stored icon: %d files", got)
+			}
+			if frames := projectRemovalBroadcastFrames(t, observer, project.ProjectID); len(frames) != 1 {
+				t.Fatalf("retry after persistence repair broadcast %d removal frames, want 1", len(frames))
+			}
+		})
+	}
 }
 
 func TestArchiveNativeFailureRestoresEarlierTreeNodesAndLeavesLocalUntouched(t *testing.T) {
@@ -1002,6 +1345,58 @@ func TestArchiveRetryDoesNotResurrectPreviouslyArchivedParent(t *testing.T) {
 		if err != nil || stored == nil || stored.ArchivedAt == nil {
 			t.Fatalf("%s was not archived after retry: %+v %v", id, stored, err)
 		}
+	}
+}
+
+func TestArchiveCascadeTerminatesOnParentCycle(t *testing.T) {
+	if os.Getenv("BYSPACE_ARCHIVE_CYCLE_HELPER") == "1" {
+		debug.SetMaxStack(1 << 20)
+		srv := newAgentCreateTestServerAt(t, t.TempDir())
+		self := seedArchiveAgent(t, srv, store.AgentRecord{
+			ID: "self-cycle", Cwd: t.TempDir(), WorkspaceID: "ws1", Provider: "mock",
+			Labels: map[string]string{ParentAgentIDLabel: "self-cycle"},
+		})
+		attachRecordingSession(t, srv, self, newRecordingNativeSession())
+		if err := srv.archiveAgentByID(context.Background(), self.ID, "archive-self-cycle"); err != nil {
+			t.Fatalf("self-cycle archive failed: %v", err)
+		}
+		storedSelf, err := srv.store.GetAgent(self.ID)
+		if err != nil || storedSelf == nil || storedSelf.ArchivedAt == nil {
+			t.Fatalf("self-cycle root was not archived: %+v %v", storedSelf, err)
+		}
+
+		a := seedArchiveAgent(t, srv, store.AgentRecord{
+			ID: "cycle-a", Cwd: t.TempDir(), WorkspaceID: "ws1", Provider: "mock",
+			Labels: map[string]string{ParentAgentIDLabel: "cycle-b"},
+		})
+		b := seedArchiveAgent(t, srv, store.AgentRecord{
+			ID: "cycle-b", Cwd: t.TempDir(), WorkspaceID: "ws1", Provider: "mock",
+			Labels: map[string]string{ParentAgentIDLabel: "cycle-a"},
+		})
+		attachRecordingSession(t, srv, a, newRecordingNativeSession())
+		attachRecordingSession(t, srv, b, newRecordingNativeSession())
+		if err := srv.archiveAgentByID(context.Background(), a.ID, "archive-two-node-cycle"); err != nil {
+			t.Fatalf("two-node cycle archive failed: %v", err)
+		}
+		for _, id := range []string{a.ID, b.ID} {
+			stored, err := srv.store.GetAgent(id)
+			if err != nil || stored == nil || stored.ArchivedAt == nil {
+				t.Fatalf("%s was not archived in the two-node cycle: %+v %v", id, stored, err)
+			}
+		}
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestArchiveCascadeTerminatesOnParentCycle$")
+	cmd.Env = append(os.Environ(), "BYSPACE_ARCHIVE_CYCLE_HELPER=1")
+	output, err := cmd.CombinedOutput()
+	if ctx.Err() == context.DeadlineExceeded {
+		t.Fatalf("archive cycle helper timed out:\n%s", output)
+	}
+	if err != nil {
+		t.Fatalf("archive cycle helper failed: %v\n%s", err, output)
 	}
 }
 

@@ -74,6 +74,14 @@ func (s *Server) cascadeArchiveChildren(parentID string) error {
 }
 
 func (s *Server) archiveChildren(parentID, now, archivingWorkspace string) error {
+	return s.archiveChildrenVisited(parentID, now, archivingWorkspace, make(map[string]bool))
+}
+
+func (s *Server) archiveChildrenVisited(parentID, now, archivingWorkspace string, visited map[string]bool) error {
+	if visited[parentID] {
+		return nil
+	}
+	visited[parentID] = true
 	parent, err := s.store.GetAgent(parentID)
 	if err != nil {
 		return wrapAgentArchivePersistenceError(err)
@@ -101,7 +109,7 @@ func (s *Server) archiveChildren(parentID, now, archivingWorkspace string) error
 			// A previous cascade can leave an archived child with active
 			// descendants; finish them on retry without re-archiving the child.
 			if archivingWorkspace == "" {
-				shutdownErr = errors.Join(shutdownErr, s.archiveChildren(child.ID, now, archivingWorkspace))
+				shutdownErr = errors.Join(shutdownErr, s.archiveChildrenVisited(child.ID, now, archivingWorkspace, visited))
 			}
 			continue
 		}
@@ -174,7 +182,7 @@ func (s *Server) archiveChildren(parentID, now, archivingWorkspace string) error
 			"archivedAt": now,
 		})
 		// A grandchild may exist: recurse so the whole subtree is handled.
-		shutdownErr = errors.Join(shutdownErr, s.archiveChildren(child.ID, now, archivingWorkspace))
+		shutdownErr = errors.Join(shutdownErr, s.archiveChildrenVisited(child.ID, now, archivingWorkspace, visited))
 	}
 	return shutdownErr
 }
