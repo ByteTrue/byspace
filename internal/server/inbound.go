@@ -68,7 +68,7 @@ func (s *Server) beginInboundHandler() bool {
 	return true
 }
 
-func (s *Server) shutdownInboundHandlers() {
+func (s *Server) cancelInboundHandlers() {
 	s.inboundMu.Lock()
 	s.inboundClosing = true
 	sessions := s.inboundSessions
@@ -78,8 +78,6 @@ func (s *Server) shutdownInboundHandlers() {
 	for session := range sessions {
 		session.cancelRPCs()
 	}
-	s.skillsQueue.stop()
-	s.inboundHandlers.Wait()
 }
 
 func (session *inboundSession) cancelSession() {

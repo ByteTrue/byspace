@@ -41,9 +41,6 @@ var lockedIOAllowlist = map[string]string{
 	"provider_switch_dispatch.go:promptSession:s.finishHandoffAttemptLocked":              "handoff journal commit before dispatch; agentRuntime ownership is D1",
 	"provider_switch_dispatch.go:observeHandoffAdmission:s.finishHandoffAttemptLocked":    "handoff outcome journal commit; agentRuntime ownership is D1",
 	"provider_switch_resolution.go:resolveHandoff:s.store.UpdateAgent":                    "handoff resolution compare-and-write; agentRuntime ownership is D1",
-	"runtime_services.go:deliverDiffUpdate:s.scopeCheckerForSink":                         "delivery stripe lock currently serializes frame order, including scope/store reads; sender queue is a separate refactor",
-	"runtime_services.go:deliverDiffUpdate:sink.SendBinary":                               "delivery stripe lock currently serializes Begin/Bodies/End frame groups until a sender queue replaces it",
-	"runtime_services.go:deliverDiffUpdate:s.refreshDiffCheckoutFacts":                    "delivery stripe lock currently covers post-delivery facts; retained with the frame serializer",
 	"runtime_services.go:broadcastProviderSnapshot:s.broadcastSessionMsg":                 "provider publication ordering lock currently serializes announcement with invalidation",
 	"server.go:registerAgentSession:s.store.UpdateAgent":                                  "observed provider feature/mode persistence under runtime ownership; agentRuntime ownership is D1",
 	"server.go:syncPiPersistenceChecked:s.store.UpdateAgent":                              "native persistence compare-and-write under liveness check; agentRuntime ownership is D1",
@@ -214,6 +211,9 @@ func lockIOIsTargetLock(path, recvType, pkg string, aliases map[string]bool) boo
 				return true
 			}
 		}
+	}
+	if recvType == "checkoutTracker" && (path == "t.mu" || path == "tracker.mu") {
+		return true
 	}
 	if pkg == "directorysync" && recvType == "Service" && path == "s.mu" {
 		return true
@@ -785,6 +785,12 @@ func (s *Server) badStripeMu(sink frameSink) {
 	defer mu.Unlock()
 	_ = sink.SendText()
 }
+type checkoutTracker struct { mu sync.Mutex }
+func (t *checkoutTracker) badTrackerMu(sink frameSink) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	_ = sink.SendText()
+}
 type chiefBridge struct { srv *Server }
 func (b *chiefBridge) badChief() {
 	b.srv.mu.Lock()
@@ -825,6 +831,7 @@ func (m *tunnelExposureManager) bad(sink frameSink) {
 		"badLabelMu:s.sessionCall":                    {"session"},
 		"badTunnelMu:sink.SendText":                   {"network send"},
 		"badStripeMu:sink.SendText":                   {"network send"},
+		"badTrackerMu:sink.SendText":                  {"network send"},
 		"badChief:b.srv.store.UpsertAgent":            {"store"},
 		"bad:os.Remove":                               {"disk"},
 		"bad:sink.SendText":                           {"network send"},
@@ -988,5 +995,25 @@ func TestNoBlockingCallsUnderStateLocks(t *testing.T) {
 	if len(stale) > 0 {
 		sort.Strings(stale)
 		t.Fatalf("stale lock I/O allowlist entries (remove them):\n  %s", strings.Join(stale, "\n  "))
+	}
+}
+
+// The checkout tracker must not reintroduce a shared subscription stripe: each subscription owns
+// its sender queue so a slow pane cannot block unrelated panes.
+func TestCheckoutTrackerHasNoSharedDeliveryStripe(t *testing.T) {
+	for path, source := range readGoSourcesForLockGuard(t, ".") {
+		if strings.Contains(source, "diffDeliveryLock") {
+			t.Fatalf("%s still has a shared delivery stripe lock", path)
+		}
+	}
+}
+
+// The three C4 exceptions that covered delivery under the stripe lock are fixed by the sender
+// queue; they must not be restored in the allowlist.
+func TestDeliverDiffUpdateHasNoBlockingIOExceptions(t *testing.T) {
+	for key := range lockedIOAllowlist {
+		if strings.Contains(key, "deliverDiffUpdate") {
+			t.Fatalf("deliverDiffUpdate still has a blocking I/O exception: %s", key)
+		}
 	}
 }

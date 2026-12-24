@@ -205,49 +205,71 @@ func (s *Server) UnregisterFileSubscription(subID string) {
 // RegisterDiffSubscription registers a live git comparison subscription for checkout_diff_update
 // notifications. The pane's first answer travels in the subscription response; the engine delivers
 // every later revision of that comparison.
-func (s *Server) RegisterDiffSubscription(subID string, sink frameSink, cwd string, compare map[string]any) {
-	if subID == "" {
+func (t *checkoutTracker) RegisterDiffSubscription(subID string, sink frameSink, cwd string, compare map[string]any) {
+	if t == nil || subID == "" || t.isClosed() {
 		return
 	}
+	s := t.srv
 	key := diffKey(cwd, compare)
 	// The entry is installed before subscribing: a shared comparison replays its committed result
-	// from inside Subscribe, and a delivery that found no entry would be dropped.
-	deliveryMu := s.diffDeliveryLock(subID)
-	deliveryMu.Lock()
+	// from inside Subscribe, and the callback needs the entry to enqueue its delivery.
 	s.mu.Lock()
 	if _, connected := s.connections[sink]; !connected {
 		s.mu.Unlock()
-		deliveryMu.Unlock()
 		return
 	}
-	if s.diffSubs == nil {
-		s.diffSubs = make(map[string]diffSubscription)
-	}
-	previous := s.diffSubs[subID]
-	s.diffGeneration++
-	generation := s.diffGeneration
-	s.diffSubs[subID] = diffSubscription{id: subID, sink: sink, cwd: cwd, compare: compare, generation: generation}
-	if s.diffSent == nil {
-		s.diffSent = make(map[string]map[string]uint64)
-	}
-	s.diffSent[subID] = make(map[string]uint64)
+	previous := t.diffSubs[subID]
+	t.diffGeneration++
+	generation := t.diffGeneration
+	t.diffSubs[subID] = diffSubscription{id: subID, sink: sink, cwd: cwd, compare: compare, generation: generation}
+	t.diffSent[subID] = map[string]uint64{}
 	s.mu.Unlock()
-	deliveryMu.Unlock()
 
-	sub := s.diffEngine.Subscribe(key, func(res gitdiff.Result) {
-		s.deliverDiffUpdate(subID, sink, cwd, compare, key, generation, res)
+	// A shared comparison replays its committed result synchronously inside Subscribe. Wait for
+	// that replay before returning so Subscription registration is a complete transition; timer
+	// callbacks after Subscribe return enqueue asynchronously and never block the engine.
+	var replayMu sync.Mutex
+	subscribing := true
+	var replayDone []chan struct{}
+	sub := t.diffEngine.Subscribe(key, func(res gitdiff.Result) {
+		job := diffDeliveryJob{
+			subID:      subID,
+			sink:       sink,
+			cwd:        cwd,
+			compare:    compare,
+			key:        key,
+			generation: generation,
+			res:        res,
+		}
+		replayMu.Lock()
+		if subscribing {
+			done := make(chan struct{})
+			job.done = done
+			replayDone = append(replayDone, done)
+		}
+		replayMu.Unlock()
+		if !t.enqueueDiffDelivery(job) && job.done != nil {
+			closeDiffJob(job)
+		}
 	})
+	replayMu.Lock()
+	subscribing = false
+	pendingReplay := replayDone
+	replayMu.Unlock()
+	for _, done := range pendingReplay {
+		<-done
+	}
 
 	s.mu.Lock()
 	installed := false
-	if cur, ok := s.diffSubs[subID]; ok && cur.sink == sink && cur.generation == generation {
+	if cur, ok := t.diffSubs[subID]; ok && cur.sink == sink && cur.generation == generation {
 		cur.sub = sub
-		s.diffSubs[subID] = cur
+		t.diffSubs[subID] = cur
 		installed = true
 	}
 	s.mu.Unlock()
-	if !installed {
-		// Unregistered while the subscription was being created.
+	if !installed || t.isClosed() {
+		// Unregistered or closed while the subscription was being created.
 		sub.Unsubscribe()
 	}
 	if previous.sub != nil {
@@ -256,15 +278,16 @@ func (s *Server) RegisterDiffSubscription(subID string, sink frameSink, cwd stri
 }
 
 // UnregisterDiffSubscription removes a git diff subscription.
-func (s *Server) UnregisterDiffSubscription(subID string) {
-	deliveryMu := s.diffDeliveryLock(subID)
-	deliveryMu.Lock()
+func (t *checkoutTracker) UnregisterDiffSubscription(subID string) {
+	if t == nil || subID == "" {
+		return
+	}
+	s := t.srv
 	s.mu.Lock()
-	ds, ok := s.diffSubs[subID]
-	delete(s.diffSubs, subID)
-	delete(s.diffSent, subID)
+	ds, ok := t.diffSubs[subID]
+	delete(t.diffSubs, subID)
+	delete(t.diffSent, subID)
 	s.mu.Unlock()
-	deliveryMu.Unlock()
 	// Released outside the lock: releasing the last subscriber closes the comparison, and the
 	// engine delivers nothing to a pane that is gone.
 	if ok && ds.sub != nil {
@@ -272,32 +295,84 @@ func (s *Server) UnregisterDiffSubscription(subID string) {
 	}
 }
 
+// releaseSinkSubscriptions drops every diff pane owned by one disconnected sink. An in-flight
+// frame group is canceled so no further frame reaches the dead socket; the sender task remains
+// tracked for the lifecycle Close barrier.
+func (t *checkoutTracker) releaseSinkSubscriptions(sink frameSink) []func() {
+	if t == nil || sink == nil {
+		return nil
+	}
+	s := t.srv
+	var callbacks []func()
+	var senders []string
+	s.mu.Lock()
+	for id, sub := range t.diffSubs {
+		if sub.sink != sink {
+			continue
+		}
+		delete(t.diffSubs, id)
+		delete(t.diffSent, id)
+		if sub.sub != nil {
+			callbacks = append(callbacks, sub.sub.Unsubscribe)
+		}
+		senders = append(senders, id)
+	}
+	s.mu.Unlock()
+	t.cancelDiffSenders(senders)
+	return callbacks
+}
+
 // deliverDiffUpdate pushes one revision of a comparison to one pane. Every revision travels as
 // binary Begin/Bodies/End frames whose Bodies carry only the files this pane has not seen at the
 // current revision; the client keeps the rest of the previous revision.
-func (s *Server) diffDeliveryLock(subID string) *sync.Mutex {
-	sum := sha256.Sum256([]byte(subID))
-	return &s.diffDeliveryLocks[sum[0]]
+//
+// The work runs on the subscription's sender task, which serializes frames and revisions for that
+// subscription alone. This wrapper waits for the enqueued job so direct callers observe completion;
+// engine callbacks enqueue without waiting so one slow sink never blocks another pane.
+func (t *checkoutTracker) deliverDiffUpdate(subID string, sink frameSink, cwd string, compare map[string]any, key gitdiff.Key, generation uint64, res gitdiff.Result) {
+	done := make(chan struct{})
+	job := diffDeliveryJob{
+		subID:      subID,
+		sink:       sink,
+		cwd:        cwd,
+		compare:    compare,
+		key:        key,
+		generation: generation,
+		res:        res,
+		done:       done,
+	}
+	if !t.enqueueDiffDelivery(job) {
+		return
+	}
+	<-done
 }
 
-func (s *Server) deliverDiffUpdate(subID string, sink frameSink, cwd string, compare map[string]any, key gitdiff.Key, generation uint64, res gitdiff.Result) {
-	deliveryMu := s.diffDeliveryLock(subID)
-	deliveryMu.Lock()
-	defer deliveryMu.Unlock()
+func (t *checkoutTracker) processDiffJob(ctx context.Context, job diffDeliveryJob) {
+	if t == nil || ctx.Err() != nil {
+		return
+	}
+	s := t.srv
 	s.mu.Lock()
-	ds, ok := s.diffSubs[subID]
-	if !ok || ds.sink != sink || ds.generation != generation || ds.delivered >= res.Revision {
+	ds, ok := t.diffSubs[job.subID]
+	if !ok || ds.sink != job.sink || ds.generation != job.generation || ds.delivered >= job.res.Revision {
 		s.mu.Unlock()
 		return
 	}
-	ds.delivered = res.Revision
-	s.diffSubs[subID] = ds
-	sent := s.diffSent[subID]
+	ds.delivered = job.res.Revision
+	t.diffSubs[job.subID] = ds
+	sent := make(map[string]uint64, len(t.diffSent[job.subID]))
+	for path, revision := range t.diffSent[job.subID] {
+		sent[path] = revision
+	}
 	s.mu.Unlock()
-	if checker := s.scopeCheckerForSink(sink); checker != nil && !checker.allowsPath(cwd) {
+	if ctx.Err() != nil || t.isClosed() {
+		return
+	}
+	if checker := s.scopeCheckerForSink(job.sink); checker != nil && !checker.allowsPath(job.cwd) {
 		return
 	}
 
+	res := job.res
 	var diffErr *gitdiff.Error
 	if res.Err != nil {
 		diffErr = &gitdiff.Error{Code: "UNKNOWN", Message: res.Err.Error()}
@@ -319,10 +394,10 @@ func (s *Server) deliverDiffUpdate(subID string, sink frameSink, cwd string, com
 			changed = append(changed, file)
 		}
 	}
-	begin, err := gitdiff.EncodeBegin(subID, gitdiff.BeginHeader{
+	begin, err := gitdiff.EncodeBegin(job.subID, gitdiff.BeginHeader{
 		Revision: res.Revision,
-		Cwd:      cwd,
-		Compare:  compare,
+		Cwd:      job.cwd,
+		Compare:  job.compare,
 		Resolved: res.Resolved,
 		Entries:  entries,
 		Error:    diffErr,
@@ -330,11 +405,11 @@ func (s *Server) deliverDiffUpdate(subID string, sink frameSink, cwd string, com
 	if err != nil {
 		return
 	}
-	bodies, err := gitdiff.EncodeBodies(subID, changed)
+	bodies, err := gitdiff.EncodeBodies(job.subID, changed)
 	if err != nil {
 		return
 	}
-	end, err := gitdiff.EncodeEnd(subID, gitdiff.EndTrailer{
+	end, err := gitdiff.EncodeEnd(job.subID, gitdiff.EndTrailer{
 		Revision:     res.Revision,
 		Omitted:      res.Omitted,
 		DiffTooLarge: res.DiffTooLarge,
@@ -343,54 +418,80 @@ func (s *Server) deliverDiffUpdate(subID string, sink frameSink, cwd string, com
 	if err != nil {
 		return
 	}
-	ctx := context.Background()
 	for _, frame := range [][]byte{begin, bodies, end} {
-		if err := sink.SendBinary(ctx, frame); err != nil {
+		if ctx.Err() != nil || t.isClosed() {
+			return
+		}
+		if err := job.sink.SendBinary(ctx, frame); err != nil {
 			return
 		}
 	}
 	s.mu.Lock()
-	if current := s.diffSent[subID]; current != nil {
-		for path := range current {
-			if !present[path] {
-				delete(current, path)
+	if cur, ok := t.diffSubs[job.subID]; ok && cur.sink == job.sink && cur.generation == job.generation {
+		if current := t.diffSent[job.subID]; current != nil {
+			for path := range current {
+				if !present[path] {
+					delete(current, path)
+				}
 			}
-		}
-		for _, file := range changed {
-			current[file.Path] = res.Revision
+			for _, file := range changed {
+				current[file.Path] = res.Revision
+			}
 		}
 	}
 	s.mu.Unlock()
-	s.refreshDiffCheckoutFacts(key, res.Revision)
+	if ctx.Err() == nil && !t.isClosed() {
+		t.refreshDiffCheckoutFactsContext(ctx, job.key, res.Revision)
+	}
 }
 
 // refreshDiffCheckoutFacts keeps the facts derived from the same comparison honest when it moves:
 // the checkout's dirty/branch push and the composer's diff stat. One revision is refreshed once,
 // however many panes share it.
-func (s *Server) refreshDiffCheckoutFacts(key gitdiff.Key, revision uint64) {
-	s.mu.Lock()
-	if s.diffRefreshed == nil {
-		s.diffRefreshed = make(map[gitdiff.Key]uint64)
+func (t *checkoutTracker) refreshDiffCheckoutFacts(key gitdiff.Key, revision uint64) {
+	if t == nil {
+		return
 	}
-	if s.diffRefreshed[key] >= revision {
+	t.refreshDiffCheckoutFactsContext(t.ctx, key, revision)
+}
+
+func (t *checkoutTracker) refreshDiffCheckoutFactsContext(ctx context.Context, key gitdiff.Key, revision uint64) {
+	if t == nil || ctx.Err() != nil || t.isClosed() {
+		return
+	}
+	s := t.srv
+	s.mu.Lock()
+	if t.diffRefreshed == nil {
+		t.diffRefreshed = make(map[gitdiff.Key]uint64)
+	}
+	if t.diffRefreshed[key] >= revision {
 		s.mu.Unlock()
 		return
 	}
-	s.diffRefreshed[key] = revision
+	t.diffRefreshed[key] = revision
 	s.mu.Unlock()
-	ctx := context.Background()
-	s.broadcastCheckoutStatusIfChanged(ctx, key.Cwd)
+	if ctx.Err() != nil || t.isClosed() {
+		return
+	}
+	t.broadcastCheckoutStatusIfChanged(ctx, key.Cwd)
+	if ctx.Err() != nil || t.isClosed() {
+		return
+	}
 	// The composer's diff pill reads the workspace descriptor, and the descriptor is only pushed
 	// when something re-sends the workspace. Watching the checkout is exactly the moment the user
 	// is editing files, so it is where the stat has to be kept honest.
-	s.refreshCheckoutDiffStat(ctx, key.Cwd)
+	t.refreshCheckoutDiffStat(ctx, key.Cwd)
 }
 
 // PollSubscriptionsOnce checks active file subscriptions and drops the ones whose pane is gone.
 //
 // Git comparisons are not polled here: the diff engine recomputes one on invalidation and delivers
 // every revision, so a pane's cost is one git read per actual change instead of one per second.
-func (s *Server) PollSubscriptionsOnce(ctx context.Context) {
+func (t *checkoutTracker) PollSubscriptionsOnce(ctx context.Context) {
+	if t == nil {
+		return
+	}
+	s := t.srv
 	s.mu.Lock()
 	fSubs := make([]fileSubscription, 0, len(s.fileSubs))
 	for _, fs := range s.fileSubs {
@@ -401,14 +502,17 @@ func (s *Server) PollSubscriptionsOnce(ctx context.Context) {
 		}
 	}
 	var deadDiff []diffSubscription
-	for _, ds := range s.diffSubs {
+	var deadIDs []string
+	for _, ds := range t.diffSubs {
 		if !s.connections[ds.sink] {
-			delete(s.diffSubs, ds.id)
-			delete(s.diffSent, ds.id)
+			delete(t.diffSubs, ds.id)
+			delete(t.diffSent, ds.id)
 			deadDiff = append(deadDiff, ds)
+			deadIDs = append(deadIDs, ds.id)
 		}
 	}
 	s.mu.Unlock()
+	t.cancelDiffSenders(deadIDs)
 	for _, ds := range deadDiff {
 		if ds.sub != nil {
 			ds.sub.Unsubscribe()
@@ -504,8 +608,15 @@ func (s *Server) PollSubscriptionsOnce(ctx context.Context) {
 // Called from the file-subscription poller and from the diff engine's delivery, so it only runs
 // for checkouts some pane is watching. Pushing for every live workspace on a timer costs one
 // `git status` per workspace per tick.
-func (s *Server) broadcastCheckoutStatusIfChanged(ctx context.Context, cwd string) {
+func (t *checkoutTracker) broadcastCheckoutStatusIfChanged(ctx context.Context, cwd string) {
+	if t == nil || ctx.Err() != nil || t.isClosed() {
+		return
+	}
+	s := t.srv
 	st := workspace.GetCheckoutStatus(ctx, cwd, "")
+	if ctx.Err() != nil || t.isClosed() {
+		return
+	}
 	dirty := st.IsDirty != nil && *st.IsDirty
 	branch := ""
 	if st.CurrentBranch != nil {
@@ -515,19 +626,21 @@ func (s *Server) broadcastCheckoutStatusIfChanged(ctx context.Context, cwd strin
 	fingerprint := branch + "|" + fmt.Sprint(dirty) + "|" + fmt.Sprint(st.IsGit)
 
 	s.mu.Lock()
-	if s.checkoutStatusFingerprints == nil {
-		s.checkoutStatusFingerprints = make(map[string]string)
+	if t.checkoutStatusFingerprints == nil {
+		t.checkoutStatusFingerprints = make(map[string]string)
 	}
-	previous, seen := s.checkoutStatusFingerprints[cwd]
-	s.checkoutStatusFingerprints[cwd] = fingerprint
+	previous, seen := t.checkoutStatusFingerprints[cwd]
+	t.checkoutStatusFingerprints[cwd] = fingerprint
 	s.mu.Unlock()
 	// The workspace descriptor carries the same facts, and the app reads the command center's branch
 	// from it. Refreshing the cache here keeps one git read feeding both pushes.
-	s.storeCheckoutGitRuntimeFromStatus(cwd, st)
+	t.storeCheckoutGitRuntimeFromStatusContext(ctx, cwd, st)
 	if seen && previous == fingerprint {
 		return
 	}
-	s.broadcastSessionMsg("checkout_status_update", st)
+	t.whileOpen(func() {
+		s.broadcastSessionMsg("checkout_status_update", st)
+	})
 }
 
 // RenderASCIIQRCode renders a scannable QR code as UTF-8 half blocks, mirroring
@@ -889,7 +1002,7 @@ func (s *Server) runPollTick() {
 			fmt.Fprintf(os.Stderr, "subscription poll panicked: %v\n%s\n", recovered, debug.Stack())
 		}
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(s.trackerLifecycleContext(), 10*time.Second)
 	defer cancel()
 	s.PollSubscriptionsOnce(ctx)
 }
@@ -906,20 +1019,21 @@ func (s *Server) runPlacementTick() {
 		}
 	}()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	base := s.trackerLifecycleContext()
+	ctx, cancel := context.WithTimeout(base, 60*time.Second)
 	s.reconcileAllWorkspacePlacements(ctx)
 	cancel()
 
 	// A branch switched or committed to from a terminal moves the checkout's PR lookup; this is
 	// where the daemon notices it for checkouts no diff pane is watching.
-	sctx, scancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	sctx, scancel := context.WithTimeout(base, 2*time.Minute)
 	s.syncPRStatusTargets(sctx)
 	scancel()
 
 	// Checking for merged PRs rides the same slow tick: a forge call per workspace per minute would be
 	// abusive, and the user does not need archiving to happen faster than the sidebar refresh.
 	if s.autoArchiveEnabled() {
-		actx, acancel := context.WithTimeout(context.Background(), 120*time.Second)
+		actx, acancel := context.WithTimeout(base, 120*time.Second)
 		s.runAutoArchivePass(actx)
 		acancel()
 	}

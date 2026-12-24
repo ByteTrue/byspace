@@ -35,7 +35,6 @@ import (
 	"github.com/ByteTrue/byspace/internal/chief"
 	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/e2ee"
-	"github.com/ByteTrue/byspace/internal/gitdiff"
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/naming"
 	"github.com/ByteTrue/byspace/internal/providerinstallation"
@@ -349,9 +348,10 @@ type Server struct {
 	store     *store.Store
 	schedules *schedule.Service
 	chief     *chiefBridge
-	// prStatus keeps the PR status of every live checkout fresh while a client is connected.
-	prStatus *prStatusState
-	webUI    *webui.Handler
+	// checkoutTracker owns checkout observation, git invalidation, checkout facts, diff
+	// subscriptions and PR status.
+	*checkoutTracker
+	webUI *webui.Handler
 	// startAtLoginApplier registers BySpace to start at login. The preference lives in the daemon
 	// configuration; the registration is applied through this executor, which the process that
 	// serves the daemon installs (see SetStartAtLoginApplier).
@@ -372,21 +372,6 @@ type Server struct {
 	terminalSlotsByID map[string]uint8
 	downloadTokens    map[string]downloadTokenEntry
 	fileSubs          map[string]fileSubscription
-	diffSubs          map[string]diffSubscription
-	diffGeneration    uint64
-	// Fixed stripes keep a subscription ID on one delivery lock across unregister/re-register.
-	diffDeliveryLocks [256]sync.Mutex
-	// checkoutStatusFingerprints remembers the last pushed dirty/branch state per checkout so the
-	// poller does not re-broadcast an unchanged status every second.
-	checkoutStatusFingerprints map[string]string
-	// checkoutDiffStats caches each checkout's additions/deletions summary. The workspace
-	// descriptor carries it for the composer's diff pill, and a descriptor is built on every
-	// listing, so recomputing git there would be several processes per response.
-	checkoutDiffStats map[string]*workspace.CheckoutDiffStat
-	// checkoutGitRuntimes caches each checkout's branch, dirtiness and remote for the descriptor's
-	// gitRuntime field. Built from the same checkout status the poller already reads, so a listing
-	// never runs git per row and a branch switch still reaches the client.
-	checkoutGitRuntimes map[string]map[string]any
 	// submittedPromptSeqs remembers which timeline row this daemon wrote for each submitted prompt,
 	// keyed by agent then the optimistic message identity. The provider echoes the prompt as a second
 	// row carrying the same identity, and some providers reuse it as their own message id, so the seq
@@ -413,7 +398,6 @@ type Server struct {
 	// activity timestamps per workspace so live sidebar buckets and Done rows sort by recency.
 	workspaceStatusEnteredAt map[string]string
 	workspaceActivityAt      map[string]string
-	checkoutShortHeadSHAs    map[string]string
 	// pendingInitialAgentDeadlines keeps newly created workspaces paired with an initial
 	// agent request in the Running bucket until the agent record lands or the grace window expires.
 	pendingInitialAgentDeadlines map[string]time.Time
@@ -430,26 +414,7 @@ type Server struct {
 	// sent one does not, and stamping it anyway would claim a cursor position it does not hold.
 	directorySyncSinks map[frameSink]bool
 	pollStop           chan struct{}
-	// checkoutSetWake asks the checkout observer to re-read which checkouts it follows. It is
-	// buffered to one so a burst of new workspaces costs one pass.
-	checkoutSetWake  chan struct{}
-	checkoutObserver *checkoutObserver
-	// observation watches working trees and git metadata. Nil on a platform with no backend.
-	observation *observationService
-	// gitInvalidations coalesces classified git metadata changes into refreshes.
-	gitInvalidations *gitInvalidationQueue
-	// gitRefs answers whether a rewritten ref names a different commit.
-	gitRefs *gitRefProbe
-	// diffEngine computes each checkout comparison once and hands every revision to the panes
-	// that asked for it.
-	diffEngine *gitdiff.Engine
-	// diffRefreshed names the last revision whose derived facts (dirty push, diff stat) were
-	// refreshed, so several panes on one comparison refresh them once.
-	diffRefreshed map[gitdiff.Key]uint64
-	// diffSent names the revision at which each pane last received each path's body. Files whose
-	// identity did not move are absent from the next Bodies frame.
-	diffSent         map[string]map[string]uint64
-	allowedHostnames []string
+	allowedHostnames   []string
 	// agentLoads deduplicates concurrent cold-start attempts for one agent.
 	agentLoads map[string]*agentLoad
 	// startProviderSession is the launch seam every agent session goes through. New sets it to
@@ -771,7 +736,6 @@ func New(opts Options) (*Server, error) {
 		terminalDelivered:           make(map[frameSink]map[string]int64),
 		idempotentAgents:            make(map[string]string),
 		fileSubs:                    make(map[string]fileSubscription),
-		diffSubs:                    make(map[string]diffSubscription),
 		connections:                 make(map[frameSink]bool),
 		sinkClients:                 make(map[frameSink]*connectedClientSession),
 		clientSessions:              make(map[string]*connectedClientSession),
@@ -806,9 +770,6 @@ func New(opts Options) (*Server, error) {
 		connectionPresence:          make(map[frameSink]attention.ConnectionPresence),
 		directorySyncSinks:          make(map[frameSink]bool),
 		pollStop:                    make(chan struct{}),
-		gitInvalidations:            newGitInvalidationQueue(),
-		gitRefs:                     newGitRefProbe(),
-		diffEngine:                  gitdiff.New(),
 		skillsQueue:                 newSerialQueue(),
 		startProviderSession:        providers.StartProviderSession,
 		skipProviderCatalogWarmup:   opts.SkipProviderCatalogWarmup,
@@ -816,6 +777,7 @@ func New(opts Options) (*Server, error) {
 		externalUsageReader:         providers.NewExternalUsageReader(opts.UsageTransport),
 		accountUsageReports:         make(map[string]*accountUsageState),
 	}
+	srv.checkoutTracker = newCheckoutTracker(srv)
 	srv.fetchAccountUsageReports = srv.fetchNativeAccountUsageReports
 	srv.installations = providerinstallation.New(providerinstallation.Options{Resolve: srv.installationLaunch, OnUpdated: func(string) { srv.invalidateProviderCatalogs() }})
 	srv.update = NewUpdateCore(ver, srv.updateExecutablePath)
@@ -834,7 +796,6 @@ func New(opts Options) (*Server, error) {
 	srv.skillsQueue.start()
 	srv.lastConfigSnapshot = srv.daemonConfigSnapshot()
 	srv.schedules = schedule.NewService(homeDir, srv.scheduleHooks())
-	srv.prStatus = newPRStatusState()
 	srv.bgCtx, srv.bgCancel = context.WithCancel(context.Background())
 	// Build the catalog before anyone asks for it. Proving which providers are installed and
 	// discovering their models runs each CLI, and a client that asks first must not wait for that
@@ -888,9 +849,12 @@ func (s *Server) Store() *store.Store  { return s.store }
 // Close shuts down any live Pi agent subprocesses and PTY sessions.
 func (s *Server) Close() error {
 	var closeErrors []error
-	// Reject new work, cancel ordinary RPCs and drain accepted Skills commands
-	// before tearing down the state their handlers use.
-	s.shutdownInboundHandlers()
+	// A diff registration may be waiting for a replay from the tracker.
+	// Cancel both owners before waiting for either to drain.
+	s.cancelInboundHandlers()
+	s.checkoutTracker.stop()
+	s.skillsQueue.stop()
+	s.inboundHandlers.Wait()
 	s.closeProviderAvailability()
 	if s.installations != nil {
 		s.installations.Close()
@@ -928,6 +892,7 @@ func (s *Server) Close() error {
 	if s.providerCatalogSchedule != nil {
 		s.providerCatalogSchedule.wait()
 	}
+	s.checkoutTracker.Close()
 	// Provider catalog discovery can start an OpenCode server after shutdown begins. Closing the
 	// cache and cancelling background work prevents new discovery commits and stops scheduled probes.
 	// Wait for started builds after agent persistence drains, before shutting down shared OpenCode pools.
@@ -938,7 +903,6 @@ func (s *Server) Close() error {
 	if s.schedules != nil {
 		s.schedules.Stop()
 	}
-	s.closePRStatus()
 
 	// Tunnels hold local listeners and a reconnect loop per peer. Closing the server has to stop
 	// both, or the daemon leaves ports bound and keeps dialling the relay after shutdown — and every
@@ -956,9 +920,6 @@ func (s *Server) Close() error {
 	default:
 		close(s.pollStop)
 	}
-	if s.observation != nil {
-		s.observation.close()
-	}
 	s.mu.Lock()
 	idleCleanup := s.idleCleanup
 	s.mu.Unlock()
@@ -971,7 +932,6 @@ func (s *Server) Close() error {
 	s.bgSpawnClosing = true
 	s.bgSpawnMu.Unlock()
 	s.bgWg.Wait()
-	s.diffEngine.Close()
 	s.mu.Lock()
 	s.closing = true
 	for id, timer := range s.clientDisconnectTimers {
