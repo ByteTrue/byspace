@@ -11,14 +11,16 @@ import "sync"
 // selection could end up on disk. Node gets both by chaining every command onto one promise queue,
 // which is what this reproduces without blocking the socket's read loop.
 type serialQueue struct {
-	mu      sync.Mutex
-	cond    *sync.Cond
-	pending []func()
-	started bool
+	mu       sync.Mutex
+	cond     *sync.Cond
+	pending  []func()
+	started  bool
+	stopping bool
+	done     chan struct{}
 }
 
 func newSerialQueue() *serialQueue {
-	queue := &serialQueue{}
+	queue := &serialQueue{done: make(chan struct{})}
 	queue.cond = sync.NewCond(&queue.mu)
 	return queue
 }
@@ -26,7 +28,7 @@ func newSerialQueue() *serialQueue {
 // start launches the worker. Call it once.
 func (q *serialQueue) start() {
 	q.mu.Lock()
-	if q.started {
+	if q.started || q.stopping {
 		q.mu.Unlock()
 		return
 	}
@@ -35,22 +37,49 @@ func (q *serialQueue) start() {
 	go q.run()
 }
 
-func (q *serialQueue) enqueue(job func()) {
+// enqueue accepts a job unless shutdown has begun, and reports whether it was accepted.
+func (q *serialQueue) enqueue(job func()) bool {
 	if q == nil {
 		job()
-		return
+		return true
 	}
 	q.mu.Lock()
+	if q.stopping {
+		q.mu.Unlock()
+		return false
+	}
 	q.pending = append(q.pending, job)
 	q.mu.Unlock()
 	q.cond.Signal()
+	return true
+}
+
+// stop rejects new jobs, drains the ones already accepted in arrival order, and waits for the
+// worker to exit. It is safe to call repeatedly or concurrently.
+func (q *serialQueue) stop() {
+	if q == nil {
+		return
+	}
+	q.mu.Lock()
+	q.stopping = true
+	q.cond.Broadcast()
+	started := q.started
+	q.mu.Unlock()
+	if started {
+		<-q.done
+	}
 }
 
 func (q *serialQueue) run() {
+	defer close(q.done)
 	for {
 		q.mu.Lock()
-		for len(q.pending) == 0 {
+		for len(q.pending) == 0 && !q.stopping {
 			q.cond.Wait()
+		}
+		if len(q.pending) == 0 {
+			q.mu.Unlock()
+			return
 		}
 		job := q.pending[0]
 		q.pending = q.pending[1:]
