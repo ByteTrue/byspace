@@ -1874,7 +1874,13 @@ function ActiveAgentComposer({
         closeWorkspaceTab(workspaceKey, tabId);
       }
 
-      await archiveAgent({ serverId, agentId });
+      try {
+        await archiveAgent({ serverId, agentId });
+      } catch {
+        // The archive mutation reports the failure with a retry action. The tab was closed or
+        // replaced before the request, so an inline composer error would be lost or duplicate it.
+        return;
+      }
     },
     [
       agentId,

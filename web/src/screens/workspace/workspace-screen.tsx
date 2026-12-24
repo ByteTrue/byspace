@@ -2332,7 +2332,7 @@ function WorkspaceScreenContent({
           return;
         }
 
-        // Errors (e.g. timeout) are handled by the mutation's onSettled callback
+        // The archive mutation restores the agent and shows a persistent retryable error toast.
         void archiveAgent({ serverId: normalizedServerId, agentId }).catch(() => {});
       });
     },

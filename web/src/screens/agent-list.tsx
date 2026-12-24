@@ -505,6 +505,7 @@ export function AgentList({
         setActionAgent(agent);
         return;
       }
+      // Failures stay visible through the archive mutation's retryable error toast.
       void archiveAgent({ serverId: agent.serverId, agentId: agent.id }).catch(() => {});
     },
     [archiveAgent],
@@ -518,7 +519,7 @@ export function AgentList({
     if (!actionAgent || !actionConnection) {
       return;
     }
-    // Timeout errors are swallowed — the daemon will still process the archive
+    // Failures stay visible through the archive mutation's retryable error toast.
     void archiveAgent({ serverId: actionAgent.serverId, agentId: actionAgent.id }).catch(() => {});
     setActionAgent(null);
   }, [actionAgent, actionConnection, archiveAgent]);
