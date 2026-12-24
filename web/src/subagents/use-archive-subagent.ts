@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import { ArchiveAgentFailureReportedError } from "@/agent-archive/failure";
 import { useToast } from "@/contexts/toast-context";
 import { useArchiveAgent } from "@/hooks/use-archive-agent";
 import { i18n } from "@/i18n/i18next";
@@ -34,9 +35,13 @@ export function useArchiveSubagent(input: UseArchiveSubagentInput): (subagentId:
           archiveAgent: async (archiveInput) => {
             try {
               await archiveAgent(archiveInput);
-            } catch {
-              // The archive mutation already rolled back its optimistic update and showed the
-              // persistent failure toast with Retry.
+            } catch (error) {
+              // Only a failure that already reached the mutation's retryable toast is handled.
+              // Anything else stays unhandled so the operation-level fallback reports it.
+              if (error instanceof ArchiveAgentFailureReportedError) {
+                return;
+              }
+              throw error;
             }
           },
         },

@@ -10,7 +10,11 @@ import {
 import { useToast } from "@/contexts/toast-context";
 import { useSessionStore } from "@/stores/session-store";
 import { agentHistoryQueryKey, allAgentHistoryQueryRootKey } from "./agent-history-query-key";
-import { ArchiveAgentConnectionUnavailableError } from "@/agent-archive/failure";
+import {
+  ArchiveAgentConnectionUnavailableError,
+  ArchiveAgentFailureReportedError,
+} from "@/agent-archive/failure";
+import { i18n } from "@/i18n/i18next";
 import {
   archiveAgentFailureToastId,
   showArchiveAgentFailureToast,
@@ -30,7 +34,6 @@ export interface ArchiveAgentOptions {
 
 interface ArchiveAgentMutationVariables {
   input: ArchiveAgentInput;
-  reportError: boolean;
 }
 
 export type ArchiveAgentPendingState = Record<string, true>;
@@ -439,7 +442,7 @@ export function useArchiveAgent() {
       });
       toast.dismiss(archiveAgentFailureToastId(input));
     },
-    onError: (error, { input, reportError }, context) => {
+    onError: (_error, { input }, context) => {
       if (context) {
         restoreAgentSnapshot({
           serverId: input.serverId,
@@ -448,19 +451,6 @@ export function useArchiveAgent() {
         });
         restoreArchivedAgentListCacheSnapshot(queryClient, input.serverId, context.lists);
       }
-      if (!reportError) {
-        return;
-      }
-      const id = archiveAgentFailureToastId(input);
-      showArchiveAgentFailureToast({
-        toast,
-        target: input,
-        error,
-        onRetry: () => {
-          toast.dismiss(id);
-          archiveMutation.mutate({ input, reportError: true });
-        },
-      });
     },
     onSettled: (_result, _error, { input }) => {
       clearArchiveAgentPending({
@@ -485,12 +475,40 @@ export function useArchiveAgent() {
 
   const archiveMutateAsync = archiveMutation.mutateAsync;
 
-  const archiveAgent = useCallback(
-    async (input: ArchiveAgentInput, options?: ArchiveAgentOptions): Promise<void> => {
-      await archiveMutateAsync({ input, reportError: options?.reportError ?? true });
-    },
-    [archiveMutateAsync],
-  );
+  const archiveAgent: (input: ArchiveAgentInput, options?: ArchiveAgentOptions) => Promise<void> =
+    useCallback(
+      async (input, options) => {
+        const reportError = options?.reportError ?? true;
+        try {
+          await archiveMutateAsync({ input });
+        } catch (error) {
+          if (!reportError) {
+            throw error;
+          }
+          const id = archiveAgentFailureToastId(input);
+          showArchiveAgentFailureToast({
+            toast,
+            target: input,
+            error,
+            onRetry: () => {
+              toast.dismiss(id);
+              void archiveAgent(input).catch((retryError) => {
+                if (retryError instanceof ArchiveAgentFailureReportedError) {
+                  return;
+                }
+                toast.show(i18n.t("common.errors.unexpected"), {
+                  id,
+                  variant: "error",
+                  durationMs: null,
+                });
+              });
+            },
+          });
+          throw new ArchiveAgentFailureReportedError(error);
+        }
+      },
+      [archiveMutateAsync, toast],
+    );
 
   const isArchivingAgent = useCallback(
     (input: ArchiveAgentInput): boolean => {
