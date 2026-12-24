@@ -23,6 +23,15 @@ func uploadServer(t *testing.T) (*Server, frameSink) {
 	return s, sink
 }
 
+func endUpload(t *testing.T, srv *Server, sink frameSink, requestID string) map[string]any {
+	t.Helper()
+	reply := srv.receiveUploadFrame(sink, &terminal.FileFrame{Opcode: terminal.OpcodeFileEnd, RequestID: requestID})
+	if reply == nil {
+		t.Fatal("missing FileEnd reply")
+	}
+	return reply.response
+}
+
 // The bytes arrive as binary frames, not as a JSON data field. Reading a `data` field (which the
 // schema does not have) produced an empty file every time.
 func TestChunkedUploadWritesFile(t *testing.T) {
@@ -48,7 +57,7 @@ func TestChunkedUploadWritesFile(t *testing.T) {
 		}
 	}
 
-	resp := srv.receiveUploadFrame(sink, &terminal.FileFrame{Opcode: terminal.OpcodeFileEnd, RequestID: "req-1"})
+	resp := endUpload(t, srv, sink, "req-1")
 	if resp == nil {
 		t.Fatal("end should produce a response")
 	}
@@ -82,7 +91,7 @@ func TestUploadReportsIncompleteTransfer(t *testing.T) {
 	}); resp != nil {
 		t.Fatalf("chunk should not respond: %+v", resp)
 	}
-	resp := srv.receiveUploadFrame(sink, &terminal.FileFrame{Opcode: terminal.OpcodeFileEnd, RequestID: "req-2"})
+	resp := endUpload(t, srv, sink, "req-2")
 	if resp == nil || resp["error"] == nil {
 		t.Fatalf("incomplete upload must be reported: %+v", resp)
 	}
@@ -121,7 +130,7 @@ func TestUploadModifiedTimeFailureCleansUpStaging(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resp := srv.receiveUploadFrame(sink, &terminal.FileFrame{Opcode: terminal.OpcodeFileEnd, RequestID: "req-set-fail"})
+	resp := endUpload(t, srv, sink, "req-set-fail")
 	if resp == nil || resp["error"] == nil {
 		t.Fatalf("failed modifiedAt application must be reported: %+v", resp)
 	}
@@ -185,7 +194,7 @@ func TestUploadCompletionDoesNotPublishReplacedFile(t *testing.T) {
 		t.Fatalf("replaced upload replied on the new request: %v", stale)
 	}
 	s.abandonUpload(old)
-	result := s.receiveUploadFrame(sink, &terminal.FileFrame{Opcode: terminal.OpcodeFileEnd, RequestID: "again"})
+	result := endUpload(t, s, sink, "again")
 	if result == nil || result["error"] != nil || result["file"].(map[string]any)["path"] != current.path {
 		t.Fatalf("current upload lost: %v", result)
 	}

@@ -187,17 +187,6 @@ func (s *Server) expireUpload(upload *pendingUpload) {
 	discardUpload(upload)
 }
 
-// completeUpload detaches a ready upload after its final response was delivered and keeps its file.
-func (s *Server) completeUpload(upload *pendingUpload) {
-	upload.mu.Lock()
-	defer upload.mu.Unlock()
-	s.mu.Lock()
-	if s.pendingUploads[upload.key] == upload {
-		delete(s.pendingUploads, upload.key)
-	}
-	s.mu.Unlock()
-}
-
 // uploadFrameReply pairs a final response with the upload whose staging directory it describes.
 type uploadFrameReply struct {
 	upload   *pendingUpload
@@ -217,42 +206,24 @@ func discardUpload(upload *pendingUpload) {
 	_ = os.RemoveAll(filepath.Dir(upload.path))
 }
 
-// receiveUploadFrame applies one frame and returns a response message when the transfer
-// completes.
-func (s *Server) receiveUploadFrame(sink frameSink, frame *terminal.FileFrame) map[string]any {
-	reply := s.receiveUploadFrameReply(sink, frame)
-	if reply == nil {
+// receiveUploadFrame holds the file lock only while processing bytes, never
+// during delivery. A second frame may have arrived before FileEnd finished.
+func (s *Server) receiveUploadFrame(sink frameSink, frame *terminal.FileFrame) *uploadFrameReply {
+	s.mu.Lock()
+	upload := s.pendingUploads[uploadKey{sink, frame.RequestID}]
+	s.mu.Unlock()
+	if upload == nil {
 		return nil
 	}
-	if reply.response["file"] != nil {
-		s.completeUpload(reply.upload)
-	} else {
-		s.abandonUpload(reply.upload)
-	}
-	return reply.response
-}
-
-// receiveUploadFrameReply applies one frame and returns the response together with the upload
-// awaiting final response delivery.
-func (s *Server) receiveUploadFrameReply(sink frameSink, frame *terminal.FileFrame) *uploadFrameReply {
+	upload.mu.Lock()
+	defer upload.mu.Unlock()
 	s.mu.Lock()
-	upload, exists := s.pendingUploads[uploadKey{sink, frame.RequestID}]
-	if exists && upload.ready {
+	if s.pendingUploads[upload.key] != upload || upload.ready {
 		s.mu.Unlock()
 		return nil
 	}
-	if exists && upload.timer != nil {
-		upload.timer.Reset(StaleUploadTimeout)
-	}
+	upload.timer.Reset(StaleUploadTimeout)
 	s.mu.Unlock()
-	if !exists {
-		// A frame for an unknown request arrives after the client gave up; dropping it keeps a
-		// stale socket from resurrecting an abandoned upload.
-		return nil
-	}
-
-	upload.mu.Lock()
-	defer upload.mu.Unlock()
 
 	switch frame.Opcode {
 	case terminal.OpcodeFileBegin:
@@ -260,32 +231,25 @@ func (s *Server) receiveUploadFrameReply(sink frameSink, frame *terminal.FileFra
 		return nil
 	case terminal.OpcodeFileChunk:
 		if upload.file == nil {
-			return newUploadFrameReply(upload, s.failUpload(upload, "upload was already closed"))
+			return s.failUpload(upload, "upload was already closed")
 		}
 		if total := upload.received + int64(len(frame.Payload)); total > upload.declared {
-			return newUploadFrameReply(upload, s.failUpload(upload, fmt.Sprintf("upload incomplete: received %d of %d bytes", total, upload.declared)))
+			return s.failUpload(upload, fmt.Sprintf("upload incomplete: received %d of %d bytes", total, upload.declared))
 		}
 		n, err := upload.file.Write(frame.Payload)
 		if err != nil {
 			slog.Warn("write upload staging file", "error", err)
-			return newUploadFrameReply(upload, s.failUpload(upload, "could not write upload staging file"))
+			return s.failUpload(upload, "could not write upload staging file")
 		}
 		upload.received += int64(n)
 		return nil
 	default:
-		return newUploadFrameReply(upload, s.finishUpload(upload))
+		return s.finishUpload(upload)
 	}
-}
-
-func newUploadFrameReply(upload *pendingUpload, response map[string]any) *uploadFrameReply {
-	if response == nil {
-		return nil
-	}
-	return &uploadFrameReply{upload: upload, response: response}
 }
 
 // finishUpload closes the staging file and reports the uploaded file.
-func (s *Server) finishUpload(upload *pendingUpload) map[string]any {
+func (s *Server) finishUpload(upload *pendingUpload) *uploadFrameReply {
 	requestID := upload.key.requestID
 	var finalizeErr error
 	if upload.file != nil {
@@ -319,11 +283,9 @@ func (s *Server) finishUpload(upload *pendingUpload) map[string]any {
 		return nil
 	}
 	upload.ready = true
-	if upload.timer != nil {
-		upload.timer.Stop()
-	}
+	upload.timer.Stop()
 	s.mu.Unlock()
-	return map[string]any{
+	return &uploadFrameReply{upload: upload, response: map[string]any{
 		"requestId": requestID,
 		"file": map[string]any{
 			"type":     "uploaded_file",
@@ -334,11 +296,11 @@ func (s *Server) finishUpload(upload *pendingUpload) map[string]any {
 			"path":     upload.path,
 		},
 		"error": nil,
-	}
+	}}
 }
 
 // failUpload reports a write failure and cleans up.
-func (s *Server) failUpload(upload *pendingUpload, message string) map[string]any {
+func (s *Server) failUpload(upload *pendingUpload, message string) *uploadFrameReply {
 	if upload.file != nil {
 		_ = upload.file.Close()
 		upload.file = nil
@@ -348,7 +310,7 @@ func (s *Server) failUpload(upload *pendingUpload, message string) map[string]an
 	}
 	upload.timer.Stop()
 	_ = os.RemoveAll(filepath.Dir(upload.path))
-	return map[string]any{"requestId": upload.key.requestID, "file": nil, "error": message}
+	return &uploadFrameReply{upload: upload, response: map[string]any{"requestId": upload.key.requestID, "file": nil, "error": message}}
 }
 
 // sanitizeUploadFileName strips anything that would escape the staging directory.
