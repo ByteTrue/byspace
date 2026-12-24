@@ -563,6 +563,29 @@ describe("shared messages attachments", () => {
     ]);
   });
 
+  it("keeps worktree attachments only in the structured first-agent context", () => {
+    const base = {
+      type: "create_byspace_worktree_request",
+      requestId: "req-worktree-context",
+      cwd: "/tmp/repo",
+      nameContext: "Investigate flaky test",
+      firstAgentContext: {
+        attachments: [{ type: "text", mimeType: "text/plain", text: "first-agent context" }],
+      },
+    };
+    expect(
+      CreateBySpaceWorktreeRequestSchema.parse({
+        ...base,
+        attachments: [{ type: "text", mimeType: "text/plain", text: "unrelated field" }],
+      }),
+    ).toEqual(base);
+    for (const nameContext of [null, false, 0, [], {}]) {
+      expect(CreateBySpaceWorktreeRequestSchema.safeParse({ ...base, nameContext }).success).toBe(
+        false,
+      );
+    }
+  });
+
   it("parses worktree-create payloads without a firstAgentContext", () => {
     const parsed = CreateBySpaceWorktreeRequestSchema.parse({
       type: "create_byspace_worktree_request",

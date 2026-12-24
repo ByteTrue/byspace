@@ -27,15 +27,6 @@ type autoNameFlight struct {
 // closing. Waiters treat it like any other failure: nothing is named.
 var errBackgroundSpawnRefused = errors.New("server is closing")
 
-// firstAgentContextSeedAny extracts the prompt text from an untyped firstAgentContext payload.
-func firstAgentContextSeedAny(ctx any) string {
-	m, ok := ctx.(map[string]any)
-	if !ok {
-		return ""
-	}
-	return firstAgentContextSeed(m)
-}
-
 // namingSeed wraps a user prompt in `<user-prompt>` tags so models do not treat it as an instruction.
 func namingSeed(prompt string) string {
 	return "<user-prompt>\n" + strings.TrimSpace(prompt) + "\n</user-prompt>"
@@ -251,9 +242,12 @@ func (s *Server) spawnAutoName(fn func()) bool {
 // getOrStartWorkspaceNamingFlight returns an active or newly started naming flight for (workspaceID, prompt).
 // Sharing one flight keeps workspace creation with `firstAgentContext` and the immediately following
 // `create_agent` call on a single model invocation instead of racing two parallel calls.
-func (s *Server) getOrStartWorkspaceNamingFlight(workspaceID, cwd, prompt string, claimBranch bool) (*autoNameFlight, bool) {
-	trimmed := strings.TrimSpace(prompt)
-	if strings.TrimSpace(workspaceID) == "" || trimmed == "" {
+func (s *Server) getOrStartWorkspaceNamingFlight(workspaceID, cwd string, first workspaceFirstAgent, claimBranch bool) (*autoNameFlight, bool) {
+	// The later create_agent names the same turn by its original prompt, not
+	// by the extra attachment text sent only to the naming model.
+	trimmed := strings.TrimSpace(first.Prompt)
+	seed := first.namingSeed()
+	if strings.TrimSpace(workspaceID) == "" || seed == "" {
 		return nil, false
 	}
 	s.autoNameMu.Lock()
@@ -281,7 +275,7 @@ func (s *Server) getOrStartWorkspaceNamingFlight(workspaceID, cwd, prompt string
 		ctx, cancel := context.WithTimeout(s.backgroundContext(), 60*time.Second)
 		defer cancel()
 
-		flight.result, flight.err = s.namingGeneratorForCwd(cwd).Generate(ctx, namingSeed(trimmed))
+		flight.result, flight.err = s.namingGeneratorForCwd(cwd).Generate(ctx, seed)
 		close(flight.done)
 		time.AfterFunc(15*time.Second, func() {
 			s.autoNameMu.Lock()
@@ -308,12 +302,12 @@ func (s *Server) getOrStartWorkspaceNamingFlight(workspaceID, cwd, prompt string
 }
 
 // scheduleWorktreeBranchAutoName asynchronously names an unpublished branch-off worktree from its first prompt.
-func (s *Server) scheduleWorktreeBranchAutoName(ws store.WorkspaceRecord, prompt string) {
+func (s *Server) scheduleWorktreeBranchAutoName(ws store.WorkspaceRecord, first workspaceFirstAgent) {
 	if !ws.BranchAutoNameEligible || isHomeWorkspaceRecord(ws) || ws.Kind != "worktree" {
 		return
 	}
 	initialBranch := strings.TrimSpace(derefOr(ws.InitialAutoBranch, derefOr(ws.Branch, "")))
-	flight, runBranch := s.getOrStartWorkspaceNamingFlight(ws.WorkspaceID, ws.Cwd, prompt, true)
+	flight, runBranch := s.getOrStartWorkspaceNamingFlight(ws.WorkspaceID, ws.Cwd, first, true)
 	if flight == nil || !runBranch {
 		return
 	}
@@ -357,7 +351,7 @@ func (s *Server) scheduleAgentAutoName(agent store.AgentRecord, prompt string) {
 	var flight *autoNameFlight
 	var runBranch bool
 	if agent.WorkspaceID != "" {
-		flight, runBranch = s.getOrStartWorkspaceNamingFlight(agent.WorkspaceID, agent.Cwd, trimmed, claimBranch)
+		flight, runBranch = s.getOrStartWorkspaceNamingFlight(agent.WorkspaceID, agent.Cwd, workspaceFirstAgent{Prompt: trimmed}, claimBranch)
 	}
 	if flight == nil {
 		// Unattached or isolated agent without a workspace id runs its own naming turn directly.
@@ -529,7 +523,7 @@ func (s *Server) maybeScheduleAgentAutoNameOnFirstMessage(agentID, prompt string
 	}
 	if updated.ManualTitleSet || updated.AutoTitleApplied {
 		if ws := s.findWorkspaceRecord(updated.WorkspaceID); ws != nil && ws.BranchAutoNameEligible {
-			s.scheduleWorktreeBranchAutoName(*ws, trimmed)
+			s.scheduleWorktreeBranchAutoName(*ws, workspaceFirstAgent{Prompt: trimmed})
 		}
 		return
 	}

@@ -189,7 +189,7 @@ func assertScheduleCwdDirectory(cwd string) error {
 // createScheduleRunWorkspace resolves or creates the workspace one run works in, reporting
 // whether this run created a fresh workspace (true) or reused an existing active one (false).
 func (s *Server) createScheduleRunWorkspace(ctx context.Context, config schedule.TargetConfig, prompt string) (store.WorkspaceRecord, bool, error) {
-	firstAgentContext := map[string]any{"prompt": prompt}
+	firstAgentContext := &workspaceFirstAgent{Prompt: prompt}
 	if config.Isolation == "worktree" {
 		ws, _, err := s.createWorktreeWorkspace(ctx, config.Cwd, workspace.WorktreeIntentInput{}, firstAgentContext)
 		if err != nil {
