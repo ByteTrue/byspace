@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { ToastProvider } from "@/contexts/toast-context";
-import { DaemonRpcError } from "@/daemon/daemon-connection";
+import { DaemonRpcError } from "@/rpc/error";
 import { i18n } from "@/i18n/i18next";
 import { useToastApi, type ToastApi } from "@/widgets/toast-host";
 import { showArchiveAgentFailureToast } from "./archive-agent-failure-toast";

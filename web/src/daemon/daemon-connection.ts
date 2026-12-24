@@ -1,7 +1,7 @@
 import type { NotificationPreferences } from "@/protocol/notification-preferences";
 import type { SupportedLocale } from "@/i18n/locales";
 import { DeliveryUnconfirmedError } from "@/daemon/delivery-error";
-import { DaemonRpcError } from "@/daemon-rpc-error";
+import { DaemonRpcError } from "@/rpc/error";
 import { ProviderSnapshotUpdates } from "./provider-snapshots/index.js";
 import { ConnectionSubscriptions, type TimelineSubscription } from "./connection/index.js";
 import type { z } from "zod";
@@ -188,8 +188,6 @@ import {
 } from "./compat/normalize-provider-models.js";
 import { DiffFrameAssembler } from "./diff-frame-assembler.js";
 import { TerminalStreamRouter, type TerminalStreamEvent } from "./terminal-stream-router.js";
-
-export { DaemonRpcError };
 
 export interface Logger {
   debug(obj: object, msg?: string): void;

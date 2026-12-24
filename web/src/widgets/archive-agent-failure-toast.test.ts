@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DaemonRpcError } from "@/daemon/daemon-connection";
+import { DaemonRpcError } from "@/rpc/error";
 import type { ToastShowOptions } from "@/widgets/toast-host";
 import { showArchiveAgentFailureToast } from "./archive-agent-failure-toast";
 

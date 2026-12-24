@@ -389,6 +389,12 @@ export function usePendingArchiveAgentIds(serverId: string): ReadonlySet<string>
   );
 }
 
+function requireArchiveConnection(serverId: string) {
+  const connection = useSessionStore.getState().sessions[serverId]?.connection;
+  if (!connection) throw new ArchiveAgentConnectionUnavailableError();
+  return connection;
+}
+
 export function useArchiveAgent() {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -399,13 +405,12 @@ export function useArchiveAgent() {
     mutationFn: async ({
       input,
     }: ArchiveAgentMutationVariables): Promise<{ archivedAt: string }> => {
-      const connection = useSessionStore.getState().sessions[input.serverId]?.connection ?? null;
-      if (!connection) {
-        throw new ArchiveAgentConnectionUnavailableError();
-      }
-      return await connection.archiveAgent(input.agentId);
+      return await requireArchiveConnection(input.serverId).archiveAgent(input.agentId);
     },
     onMutate: ({ input }) => {
+      // Confirmation may outlive the host. Do not touch an absent directory or
+      // optimistically remove cached rows before checking the connection.
+      requireArchiveConnection(input.serverId);
       const context: ArchiveAgentMutationContext = {
         agent: getStoredAgentSnapshot(input),
         lists: getArchivedAgentListCacheSnapshot(queryClient, input.serverId),

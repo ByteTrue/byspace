@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DaemonRpcError } from "@/daemon/daemon-connection";
+import { DaemonRpcError } from "@/rpc/error";
 import { ArchiveAgentConnectionUnavailableError, classifyArchiveAgentFailure } from "./failure";
 
 function rpcError(detail: string, code?: string): DaemonRpcError {

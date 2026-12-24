@@ -1,4 +1,4 @@
-import { DaemonRpcError } from "@/daemon-rpc-error";
+import { DaemonRpcError } from "@/rpc/error";
 
 export type ArchiveAgentFailureKind =
   | "connection"

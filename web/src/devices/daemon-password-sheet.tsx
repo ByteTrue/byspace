@@ -17,7 +17,7 @@ import { Field, FieldError, FieldLabel } from "@/ui/field";
 import { Input } from "@/ui/input";
 import { Spinner } from "@/ui/spinner";
 import { useToast } from "@/contexts/toast-context";
-import { DaemonRpcError } from "@/daemon/daemon-connection";
+import { DaemonRpcError } from "@/rpc/error";
 import { useHostMutations, useHostRuntimeConnection, useHosts } from "@/runtime/host-runtime";
 import { useSessionStore, type DaemonServerInfo } from "@/stores/session-store";
 import { confirmDialog } from "@/utils/confirm-dialog";
