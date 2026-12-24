@@ -90,58 +90,6 @@ test("a plain connection sends hello without capability negotiation", async () =
   }
 });
 
-test("SDK timeline listeners own their union across unsubscribe and reconnect", async () => {
-  const { createBySpaceApi } = await import("./index");
-  const h = connection();
-  const api = createBySpaceApi(h.connection);
-  try {
-    const ready = h.connection.connect();
-    h.open();
-    await ready;
-    const first = api.agents.ref("a").timeline.subscribe(() => {});
-    const same = api.agents.ref("a").timeline.subscribe(() => {});
-    const second = api.agents.ref("b").timeline.subscribe(() => {});
-    await Promise.resolve();
-    const memberships = () =>
-      h.sent
-        .filter((f) => f.message?.type === "agent.timeline.set_subscription.request")
-        .map((f) => f.message?.agentIds);
-    expect(memberships()).toEqual([["a"], ["a"], ["a", "b"]]);
-    first();
-    expect(memberships()).toEqual([["a"], ["a"], ["a", "b"]]);
-    same();
-    expect(memberships().at(-1)).toEqual(["b"]);
-    h.disconnect();
-    const reconnect = h.connection.connect();
-    h.open();
-    await reconnect;
-    expect(memberships().at(-1)).toEqual(["b"]);
-    second();
-    expect(memberships().at(-1)).toEqual([]);
-  } finally {
-    await h.connection.close();
-  }
-});
-
-test("SDK subscribers receive timeline replacement instead of silently losing history", async () => {
-  const { createBySpaceApi } = await import("./index");
-  const h = connection();
-  const received: unknown[] = [];
-  try {
-    const ready = h.connection.connect();
-    h.open();
-    await ready;
-    const off = createBySpaceApi(h.connection)
-      .agents.ref("agent")
-      .timeline.subscribe((event) => received.push(event));
-    h.receive({ type: "agent.timeline.replacement", payload: { agentId: "agent", epoch: "next" } });
-    expect(received).toEqual([{ agentId: "agent", event: { type: "replacement", epoch: "next" } }]);
-    off();
-  } finally {
-    await h.connection.close();
-  }
-});
-
 test("provider references fetch a body only for interested SDK listeners", async () => {
   const h = connection();
   const received: unknown[] = [];

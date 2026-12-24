@@ -1,15 +1,22 @@
-import type { ReplicaHostRows, ReplicaRow, ReplicaRowChanges, ReplicaRowStore } from "./row-store";
+import { DatabaseSync } from "node:sqlite";
+import { ReplicaCache } from "@/runtime/replica-cache";
+import type {
+  ReplicaHostRows,
+  ReplicaRow,
+  ReplicaRowChanges,
+  ReplicaRowStore,
+} from "@/runtime/replica-cache/row-store";
 
-export type SqliteValue = string | number | null;
+type SqliteValue = string | number | null;
 
-export interface ReplicaSqliteConnection {
+interface ReplicaSqliteConnection {
   exec(sql: string): Promise<void>;
   run(sql: string, params?: readonly SqliteValue[]): Promise<void>;
   all<Row>(sql: string, params?: readonly SqliteValue[]): Promise<Row[]>;
   transaction(operation: (connection: ReplicaSqliteConnection) => Promise<void>): Promise<void>;
 }
 
-export interface ReplicaSqliteDriver {
+interface ReplicaSqliteDriver {
   open(): Promise<ReplicaSqliteConnection>;
 }
 
@@ -41,7 +48,7 @@ interface StoredRow {
   payload: string;
 }
 
-export function createSqliteReplicaRowStore(
+function createTestSqliteRowStore(
   driver: ReplicaSqliteDriver,
   schemaVersion: number,
 ): ReplicaRowStore {
@@ -170,4 +177,42 @@ export function createSqliteReplicaRowStore(
   }
 
   return { open, read, readAll, apply, deleteHost, renameHost, clear };
+}
+
+/** Real SQLite row-store adapter for tests that need deterministic read interleaving. */
+export function createSqliteReplicaCacheFixture() {
+  const database = new DatabaseSync(":memory:");
+  let beforeRead = async () => {};
+  const connection: ReplicaSqliteConnection = {
+    async exec(sql) {
+      database.exec(sql);
+    },
+    async run(sql, params = []) {
+      database.prepare(sql).run(...params);
+    },
+    async all<Row>(sql: string, params: readonly SqliteValue[] = []) {
+      const rows = database.prepare(sql).all(...params) as Row[];
+      if (sql.includes("FROM rows") && sql.includes("WHERE")) await beforeRead();
+      return rows;
+    },
+    async transaction(operation) {
+      database.exec("BEGIN IMMEDIATE");
+      try {
+        await operation(connection);
+        database.exec("COMMIT");
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+  const storage = createTestSqliteRowStore({ open: async () => connection }, 1);
+  const cache = new ReplicaCache(storage);
+  return {
+    cache,
+    database,
+    holdRead: (operation: () => Promise<void>) => {
+      beforeRead = operation;
+    },
+  };
 }

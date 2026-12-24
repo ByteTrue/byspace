@@ -84,7 +84,7 @@ import { encodeImages } from "@/attachments/encode-images";
 import { DirectorySync, type RefreshAgentDirectoryResult } from "@/runtime/directory-sync";
 import { ReplicaCache } from "@/runtime/replica-cache";
 import type { ReplicaRowStore } from "@/runtime/replica-cache/row-store";
-import { createReplicaRowStore } from "@/runtime/replica-cache/row-store-factory";
+import { createReplicaRowStore } from "@/runtime/replica-cache/row-store";
 import {
   createTimelineReplica,
   createViewedTimelineOwner,

@@ -1,9 +1,9 @@
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import { refreshAccountUsage, type UsageConnection } from "./account-usage-refresh";
-import type { BySpaceProviderUsageResult } from "@/daemon";
+import type { ProviderUsageListPayload } from "@/daemon/daemon-connection";
 
-function usage(sourceId: string, accountId: string): BySpaceProviderUsageResult {
+function usage(sourceId: string, accountId: string): ProviderUsageListPayload {
   return {
     requestId: "usage-test",
     fetchedAt: "2030-01-01T00:00:00Z",
@@ -25,8 +25,8 @@ function usage(sourceId: string, accountId: string): BySpaceProviderUsageResult 
 }
 
 function pendingConnection() {
-  let resolve!: (value: BySpaceProviderUsageResult) => void;
-  const promise = new Promise<BySpaceProviderUsageResult>((done) => {
+  let resolve!: (value: ProviderUsageListPayload) => void;
+  const promise = new Promise<ProviderUsageListPayload>((done) => {
     resolve = done;
   });
   let started!: () => void;

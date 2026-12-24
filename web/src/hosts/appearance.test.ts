@@ -35,6 +35,12 @@ describe("normalizeStoredHostAppearance", () => {
     );
   });
 
+  it("rejects a null icon instead of carrying nullable storage into the appearance", () => {
+    expect(
+      normalizeStoredHostAppearance({ color: "teal", badgeDisplay: "icon", icon: null }),
+    ).toEqual(defaultHostAppearance());
+  });
+
   it("round-trips a value the user actually chose", () => {
     expect(
       normalizeStoredHostAppearance({ color: "teal", badgeDisplay: "icon", icon: "laptop" }),

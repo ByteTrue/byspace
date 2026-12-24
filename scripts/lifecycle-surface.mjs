@@ -865,15 +865,6 @@ export const DOORS = [
   {
     verb: "restart",
     door: "web",
-    entry: "session restart",
-    file: "web/src/contexts/session-context.tsx",
-    symbol: "_restartServer",
-    via: ["restartServer"],
-    asks: ["restart_server_request"],
-  },
-  {
-    verb: "restart",
-    door: "web",
     entry: "settings restart helper",
     file: "web/src/settings/daemon-restart.ts",
     symbol: "restartDaemonFromSettings",

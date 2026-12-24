@@ -409,6 +409,6 @@ test("the manifest is honest about what it lists", () => {
       `the manifest lists no ${surface} door`,
     );
   }
-  // 24 since the keep-awake executor moved to the daemon side and stopped being a door.
-  assert.ok(DOORS.length >= 24, `only ${DOORS.length} doors are listed; the manifest has shrunk`);
+  // 23 since the dead session restart callback was removed along with its door.
+  assert.ok(DOORS.length >= 23, `only ${DOORS.length} doors are listed; the manifest has shrunk`);
 });

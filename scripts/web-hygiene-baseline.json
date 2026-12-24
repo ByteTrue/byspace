@@ -28,7 +28,6 @@
     "web/src/git/branch-switcher-operations.test.ts": 1,
     "web/src/git/diff-document/paint.test.ts": 5,
     "web/src/git/forge-icon.test.ts": 2,
-    "web/src/hosts/appearance.ts": 1,
     "web/src/keyboard/focus-scope.test.ts": 1,
     "web/src/keyboard/keyboard-shortcuts.test.ts": 2,
     "web/src/panels/panel-manifest.ts": 2,

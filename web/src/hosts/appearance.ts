@@ -38,8 +38,8 @@ export interface HostAppearance {
 export const HostAppearanceSchema: z.ZodType<HostAppearance> = z.strictObject({
   color: z.enum(["none", ...IDENTITY_COLOR_NAMES]),
   badgeDisplay: z.enum(["auto", "name", "icon", "hidden"]),
-  icon: z.string().nullable().optional(),
-}) as unknown as z.ZodType<HostAppearance>;
+  icon: z.string().optional(),
+});
 
 export const DEFAULT_HOST_APPEARANCE: HostAppearance = {
   color: "none",
@@ -56,7 +56,7 @@ export function normalizeDetectedHostIcon(value: string | null | undefined): Hos
 }
 
 export function resolveHostIcon(input: {
-  appearance?: { icon?: string | null } | null;
+  appearance?: { icon?: string } | null;
   detectedMachineKind?: string | null;
 }): HostIcon {
   return (
