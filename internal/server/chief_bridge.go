@@ -19,7 +19,6 @@ import (
 	"encoding/hex"
 	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/agent/pi"
-	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/chief"
 	"github.com/ByteTrue/byspace/internal/store"
@@ -265,7 +264,11 @@ func (b *chiefBridge) ApplyConfig() {
 
 func (b *chiefBridge) syncMainAgentConfig(rec store.AgentRecord, cfg chief.Config) {
 	changed := false
-	provider := b.resolveChiefProvider(cfg.Provider)
+	provider, err := b.srv.validateChiefProvider(cfg.Provider)
+	if err != nil {
+		slog.Warn("chief: configured provider is not supported", "provider", cfg.Provider, "err", err)
+		return
+	}
 	if provider != "" && rec.Provider != provider {
 		release := b.srv.beginLifecycleMutation(rec.ID)
 		defer release()
@@ -414,6 +417,9 @@ func (b *chiefBridge) resolveMainAgent() (*store.AgentRecord, bool, error) {
 			return a, false, nil
 		}
 	}
+	if _, err := b.srv.validateChiefProvider(b.loadConfig().Provider); err != nil {
+		return nil, false, err
+	}
 	rec := b.buildChiefAgentRecord(ws, "Chief", map[string]string{
 		agentlabels.ChiefMainSessionLabel: "true",
 		agentlabels.ChiefSessionKeyLabel:  chief.MainSessionKey,
@@ -425,18 +431,13 @@ func (b *chiefBridge) resolveMainAgent() (*store.AgentRecord, bool, error) {
 }
 
 func (b *chiefBridge) resolveChiefProvider(provider string) string {
-	provider = chief.NormalizeProvider(provider)
-	spec := providers.ResolveProviderSpecWithConfig(provider, b.srv.providerConfigFor(provider))
-	if spec.Protocol == "pi-rpc" || spec.Protocol == "opencode-http" {
-		return provider
-	}
-	return "pi"
+	return chief.NormalizeProvider(provider)
 }
 
 func (b *chiefBridge) chiefModeForProvider(provider, modeID string) string {
 	modeID = strings.TrimSpace(modeID)
-	spec := providers.ResolveProviderSpecWithConfig(provider, b.srv.providerConfigFor(provider))
-	if spec.Protocol != "opencode-http" {
+	spec, _, err := b.srv.resolveConfiguredProvider(provider)
+	if err != nil || spec.Protocol != "opencode-http" {
 		return modeID
 	}
 	switch strings.ToLower(modeID) {
@@ -666,6 +667,9 @@ func (b *chiefBridge) detachSessionKey(agents []store.AgentRecord, sessionKey, e
 }
 
 func (b *chiefBridge) createSideAgent(sessionKey, title string) (*store.AgentRecord, error) {
+	if _, err := b.srv.validateChiefProvider(b.loadConfig().Provider); err != nil {
+		return nil, err
+	}
 	ws, err := b.homeWorkspace()
 	if err != nil || ws == nil {
 		return nil, fmt.Errorf("home workspace unavailable")
@@ -1289,9 +1293,9 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 			_ = p.SendWithButtons(ctx, msg.ReplyCtx, fmt.Sprintf("Current default harness: `%s`. Choose one:", b.loadConfig().Provider), buttons)
 			return true
 		}
-		pName := strings.ToLower(strings.TrimSpace(args[0]))
-		if pName != "pi" && pName != "opencode" {
-			_ = p.Reply(ctx, msg.ReplyCtx, "Supported harnesses: `pi`, `opencode`")
+		pName, err := b.srv.validateChiefProvider(args[0])
+		if err != nil {
+			_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ Unsupported Chief harness: "+err.Error())
 			return true
 		}
 		if err := b.applyChiefPreference("provider", pName, func() error {
@@ -1939,6 +1943,9 @@ func (b *chiefBridge) runEphemeralChiefTurn(ctx context.Context, prompt string, 
 // runChiefTurnWithRecord runs one throwaway Chief turn on a record the caller built, so a turn
 // that needs its own session shape (a Dream run, with its write policy) does not get the default.
 func (b *chiefBridge) runChiefTurnWithRecord(ctx context.Context, prompt string, muteTelegram bool, newRecord func(*store.WorkspaceRecord) store.AgentRecord) (string, error) {
+	if _, err := b.srv.validateChiefProvider(b.loadConfig().Provider); err != nil {
+		return "", err
+	}
 	ws, err := b.homeWorkspace()
 	if err != nil {
 		return "", err

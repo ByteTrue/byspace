@@ -386,6 +386,19 @@ describe("buildProviderDefinitions", () => {
   });
 });
 
+describe("buildProviderDefinitions", () => {
+  it("preserves provider Chief capability metadata", () => {
+    const definitions = buildProviderDefinitions([
+      { provider: "chief-alias", status: "ready", enabled: true, supportsChief: true },
+      { provider: "claude", status: "ready", enabled: true, supportsChief: false },
+    ]);
+    expect(definitions.map((definition) => [definition.id, definition.supportsChief])).toEqual([
+      ["chief-alias", true],
+      ["claude", false],
+    ]);
+  });
+});
+
 describe("resolveFormState", () => {
   it("keeps provider, mode, and model unset on first open without preferences or explicit values", () => {
     const resolved = resolveFormState(

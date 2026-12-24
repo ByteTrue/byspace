@@ -42,6 +42,7 @@ export interface ProviderSelectorProvider {
   modelSelection: ProviderModelSelection;
   /** User-picked model IDs, in display order. Absent means the user picked none. */
   shownModels?: readonly string[];
+  supportsChief?: boolean;
 }
 
 export interface ProviderSelectionState {
@@ -145,6 +146,7 @@ export function buildProviderSelectorProviders(input: {
         ? (input.modelsByProvider.get(definition.id) ?? [])
         : null,
     ),
+    ...(definition.supportsChief !== undefined ? { supportsChief: definition.supportsChief } : {}),
   }));
 }
 
@@ -159,6 +161,7 @@ export function buildSelectorProvider(
     label,
     modelSelection: buildEntryModelSelection(entry, label, isConnected),
     ...(entry.shownModels ? { shownModels: entry.shownModels } : {}),
+    ...(entry.supportsChief !== undefined ? { supportsChief: entry.supportsChief } : {}),
   };
 }
 

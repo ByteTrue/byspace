@@ -3238,9 +3238,11 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	if provider == "" {
 		provider = "pi"
 	}
-	if isHomeWs && provider != "pi" && provider != "opencode" {
-		fail(fmt.Errorf("chief workspace only supports pi or opencode providers (got %q)", provider))
-		return
+	if isHomeWs {
+		if _, err := s.validateChiefProvider(provider); err != nil {
+			fail(err)
+			return
+		}
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	agentID := newAgentID()

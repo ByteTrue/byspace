@@ -946,6 +946,7 @@ export const ProviderSnapshotEntrySchema = z.object({
   iconSvg: z.string().optional(),
   defaultModeId: z.string().nullable().optional(),
   shownModels: z.array(z.string()).optional(),
+  supportsChief: z.boolean().optional(),
 });
 
 export const CompactProviderSnapshotModelSchema = AgentModelDefinitionSchema.omit({

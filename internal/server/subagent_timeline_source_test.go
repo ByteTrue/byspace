@@ -1,0 +1,83 @@
+package server
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/store"
+)
+
+type subagentTimelineStubSession struct {
+	*idleStubSession
+	nativeText string
+}
+
+func (s *subagentTimelineStubSession) SubagentTimeline(string, string) ([]sdk.TimelineEntry, error) {
+	return []sdk.TimelineEntry{{Item: sdk.TimelineItem{Type: "assistant_message", Text: s.nativeText}}}, nil
+}
+
+func TestProviderSubagentTimelineUsesResolvedParentProtocol(t *testing.T) {
+	piFile := filepath.Join(t.TempDir(), "pi-child.jsonl")
+	row := `{"type":"message","id":"m1","timestamp":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":[{"type":"text","text":"from pi file"}]}}` + "\n"
+	if err := os.WriteFile(piFile, []byte(row), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name         string
+		provider     string
+		subProvider  string
+		wantText     string
+		providersCfg map[string]any
+	}{
+		{
+			name:         "derived pi alias",
+			provider:     "work-pi",
+			subProvider:  "work-pi",
+			wantText:     "from pi file",
+			providersCfg: map[string]any{"work-pi": map[string]any{"extends": "pi", "label": "Work Pi"}},
+		},
+		{
+			name:         "acp parent overrides descriptor provider",
+			provider:     "acp-pi",
+			subProvider:  "pi",
+			wantText:     "from native",
+			providersCfg: map[string]any{"acp-pi": map[string]any{"extends": "acp", "label": "ACP Pi", "command": []any{"x", "acp"}}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newIsolatedTestServer(t, t.TempDir())
+			if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": tc.providersCfg}); err != nil {
+				t.Fatal(err)
+			}
+			rec := store.AgentRecord{
+				ID: "agent_subagent_source", Provider: tc.provider, Cwd: t.TempDir(),
+				CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z",
+				LastActivityAt: "2026-01-01T00:00:00Z", LastStatus: "idle", Labels: map[string]string{},
+			}
+			sess := &subagentTimelineStubSession{idleStubSession: &idleStubSession{}, nativeText: "from native"}
+			sess.subagents = []sdk.SubagentDescriptor{{
+				ID: "sub_1", Provider: tc.subProvider, SessionFile: piFile,
+				Status: "completed", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z",
+			}}
+			idleTestRegister(t, srv, rec, sess)
+
+			sink := &recordingSink{}
+			srv.handleProviderSubagentTimeline(context.Background(), sink, request(t, map[string]any{
+				"requestId": "read", "parentAgentId": rec.ID, "subagentId": "sub_1",
+			}))
+			payload := responsePayload(t, sink)
+			if payload["error"] != nil {
+				t.Fatalf("error = %v", payload["error"])
+			}
+			encoded := strings.TrimSpace(string(mustJSON(t, payload["rows"])))
+			if !strings.Contains(encoded, tc.wantText) {
+				t.Fatalf("rows = %s, want %q", encoded, tc.wantText)
+			}
+		})
+	}
+}

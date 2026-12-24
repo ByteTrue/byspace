@@ -119,6 +119,11 @@ type ProviderSpec struct {
 	genericACP bool
 }
 
+// SupportsChief reports whether this provider speaks a protocol Chief can drive.
+func (spec ProviderSpec) SupportsChief() bool {
+	return spec.Protocol == "pi-rpc" || spec.Protocol == "opencode-http"
+}
+
 // CatalogIsGlobal reports whether discovery is independent of the workspace.
 // ACP mode inventories are negotiated per workspace, even for the same configured adapter.
 func (spec ProviderSpec) CatalogIsGlobal() bool {
@@ -455,6 +460,7 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			"fetchedAt":     now,
 			"defaultModeId": defaultModeID,
 			"description":   spec.Description,
+			"supportsChief": spec.SupportsChief(),
 		}
 		if providerErr != "" {
 			entry["error"] = providerErr
@@ -489,13 +495,14 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		}
 		override, _ := customProviders[spec.ID].(map[string]any)
 		entry := map[string]any{
-			"provider":    spec.ID,
-			"label":       spec.Label,
-			"status":      status,
-			"enabled":     enabled,
-			"source":      "builtin",
-			"fetchedAt":   now,
-			"description": spec.Description,
+			"provider":      spec.ID,
+			"label":         spec.Label,
+			"status":        status,
+			"enabled":       enabled,
+			"source":        "builtin",
+			"fetchedAt":     now,
+			"description":   spec.Description,
+			"supportsChief": spec.SupportsChief(),
 		}
 		if _, _, _, err := ProviderCommandForLaunch(LaunchConfig{Provider: spec.ID, ProviderConfig: override}); err != nil {
 			entry["status"] = "error"
@@ -566,13 +573,14 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 			}
 		}
 		entry := map[string]any{
-			"provider":    id,
-			"label":       label,
-			"status":      status,
-			"enabled":     enabled,
-			"source":      "custom",
-			"fetchedAt":   now,
-			"description": desc,
+			"provider":      id,
+			"label":         label,
+			"status":        status,
+			"enabled":       enabled,
+			"source":        "custom",
+			"fetchedAt":     now,
+			"description":   desc,
+			"supportsChief": spec.SupportsChief(),
 		}
 		if providerErr != "" {
 			entry["error"] = providerErr
