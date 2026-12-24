@@ -45,29 +45,32 @@ func newCheckoutObserver(srv *Server) *checkoutObserver {
 }
 
 // startCheckoutObservation follows every live checkout until the server closes.
-func (s *Server) startCheckoutObservation() {
-	s.checkoutSetWake = make(chan struct{}, 1)
-	observer := newCheckoutObserver(s)
-	s.checkoutObserver = observer
-	s.bgWg.Add(1)
-	go func() {
-		defer s.bgWg.Done()
+func (t *checkoutTracker) startCheckoutObservation() {
+	if t == nil {
+		return
+	}
+	t.checkoutSetWake = make(chan struct{}, 1)
+	observer := newCheckoutObserver(t.srv)
+	t.checkoutObserver = observer
+	t.goTask(func(context.Context) {
 		observer.run()
-	}()
+	})
 }
 
 // releaseArchivedWorkspaceObservation waits until the observer has dropped this checkout's native
 // watches. Archiving the records first prevents the next reconciliation from adding them back.
-func (s *Server) releaseArchivedWorkspaceObservation(ctx context.Context, workspaceID string) error {
-	if s.checkoutObserver == nil {
+func (t *checkoutTracker) releaseArchivedWorkspaceObservation(ctx context.Context, workspaceID string) error {
+	if t == nil || t.checkoutObserver == nil {
 		return nil
 	}
 	request := checkoutReleaseRequest{workspaceID: workspaceID, done: make(chan struct{})}
 	select {
-	case s.checkoutObserver.releases <- request:
+	case t.checkoutObserver.releases <- request:
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-s.pollStop:
+	case <-t.srv.pollStop:
+		return context.Canceled
+	case <-t.ctx.Done():
 		return context.Canceled
 	}
 	select {
@@ -75,7 +78,9 @@ func (s *Server) releaseArchivedWorkspaceObservation(ctx context.Context, worksp
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-s.pollStop:
+	case <-t.srv.pollStop:
+		return context.Canceled
+	case <-t.ctx.Done():
 		return context.Canceled
 	}
 }
@@ -83,12 +88,12 @@ func (s *Server) releaseArchivedWorkspaceObservation(ctx context.Context, worksp
 // noteCheckoutSetChanged asks the observer to re-read the checkouts it follows instead of waiting
 // for the next pass. A checkout the daemon just started serving must be watched immediately: its
 // first edit is exactly when the user expects the sidebar to move.
-func (s *Server) noteCheckoutSetChanged() {
-	if s.checkoutSetWake == nil {
+func (t *checkoutTracker) noteCheckoutSetChanged() {
+	if t == nil || t.isClosed() || t.checkoutSetWake == nil {
 		return
 	}
 	select {
-	case s.checkoutSetWake <- struct{}{}:
+	case t.checkoutSetWake <- struct{}{}:
 	default:
 	}
 }
@@ -96,10 +101,17 @@ func (s *Server) noteCheckoutSetChanged() {
 func (o *checkoutObserver) run() {
 	ticker := time.NewTicker(checkoutObservationInterval)
 	defer ticker.Stop()
+	var trackerDone <-chan struct{}
+	if tracker := o.srv.checkoutTracker; tracker != nil {
+		trackerDone = tracker.ctx.Done()
+	}
 	for {
 		o.reconcile()
 		select {
 		case <-o.srv.pollStop:
+			o.releaseAll()
+			return
+		case <-trackerDone:
 			o.releaseAll()
 			return
 		case <-ticker.C:
@@ -203,21 +215,27 @@ func (o *checkoutObserver) releaseAll() {
 }
 
 // watchCheckoutChanges subscribes to one checkout's working tree and git directories.
-func (s *Server) watchCheckoutChanges(cwd string) (func(), error) {
+func (t *checkoutTracker) watchCheckoutChanges(cwd string) (func(), error) {
+	if t == nil {
+		return nil, fmt.Errorf("checkout observation: no watcher backend")
+	}
+	if t.isClosed() {
+		return nil, errObservationClosed
+	}
 	// The watcher reports the checkout in the OS's spelling; every later comparison with the
 	// client's path goes through this one form.
 	cwd = workspace.CanonicalCwd(cwd)
-	if s.observation == nil {
+	if t.observation == nil {
 		return nil, fmt.Errorf("checkout observation: no watcher backend")
 	}
-	releaseTree, err := s.observation.watchWorkingTree(cwd, func(filewatch.Event) {
-		s.markWorkingTreeChange(cwd)
+	releaseTree, err := t.observation.watchWorkingTree(cwd, func(filewatch.Event) {
+		t.markWorkingTreeChange(cwd)
 	})
 	if err != nil {
 		return nil, err
 	}
-	releaseGit, err := s.observation.watchGit(cwd, func(effect gitmeta.Effect, event filewatch.Event) {
-		s.handleGitChange(cwd, effect, event)
+	releaseGit, err := t.observation.watchGit(cwd, func(effect gitmeta.Effect, event filewatch.Event) {
+		t.handleGitChange(cwd, effect, event)
 	})
 	if err != nil {
 		releaseTree()
@@ -231,9 +249,9 @@ func (s *Server) watchCheckoutChanges(cwd string) (func(), error) {
 
 // markWorkingTreeChange records that a checkout's files changed. The watcher cannot say whether
 // that was an edit, a stage or a commit, so the invalidation pass re-reads the facts and compares.
-func (s *Server) markWorkingTreeChange(cwd string) {
-	if s.gitInvalidations == nil {
+func (t *checkoutTracker) markWorkingTreeChange(cwd string) {
+	if t == nil || t.isClosed() || t.gitInvalidations == nil {
 		return
 	}
-	s.gitInvalidations.mark(cwd, []gitInvalidation{invalidateWorking}, nil, false)
+	t.gitInvalidations.mark(cwd, []gitInvalidation{invalidateWorking}, nil, false)
 }

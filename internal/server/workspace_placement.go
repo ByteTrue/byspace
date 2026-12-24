@@ -122,7 +122,7 @@ func linkedWorktreeRoot(ctx context.Context, cwd string) (string, bool) {
 // waiting for the five-minute rescan is wrong: the user just watched the branch change, and the
 // workspace name is derived from that branch, so the header would keep showing the old one.
 func (s *Server) refreshWorkspacePlacementAtCwd(ctx context.Context, cwd string) {
-	if strings.TrimSpace(cwd) == "" {
+	if strings.TrimSpace(cwd) == "" || ctx.Err() != nil || s.trackerClosed() {
 		return
 	}
 	records, err := s.store.ListWorkspaces()
@@ -130,6 +130,9 @@ func (s *Server) refreshWorkspacePlacementAtCwd(ctx context.Context, cwd string)
 		return
 	}
 	for _, rec := range records {
+		if ctx.Err() != nil || s.trackerClosed() {
+			return
+		}
 		if rec.ArchivedAt != nil || !pathutil.AreEquivalent(rec.Cwd, cwd) {
 			continue
 		}
@@ -139,6 +142,9 @@ func (s *Server) refreshWorkspacePlacementAtCwd(ctx context.Context, cwd string)
 		}
 		if err := s.store.UpsertWorkspace(next); err != nil {
 			continue
+		}
+		if ctx.Err() != nil || s.trackerClosed() {
+			return
 		}
 		if prj, ok := s.projectForWorkspace(next.ProjectID); ok {
 			s.broadcastWorkspaceUpsert(next, prj)
@@ -158,6 +164,9 @@ func ptrEqual(a, b *string) bool {
 // This is the rescan the node daemon runs on a timer (`DEFAULT_RESCAN_INTERVAL_MS`). Without it
 // the only path to updated git facts is a full page reload.
 func (s *Server) reconcileAllWorkspacePlacements(ctx context.Context) int {
+	if ctx.Err() != nil || s.trackerClosed() {
+		return 0
+	}
 	records, err := s.store.ListWorkspaces()
 	if err != nil {
 		return 0
@@ -170,6 +179,9 @@ func (s *Server) reconcileAllWorkspacePlacements(ctx context.Context) int {
 
 	updated := 0
 	for _, rec := range records {
+		if ctx.Err() != nil || s.trackerClosed() {
+			return updated
+		}
 		if rec.ArchivedAt != nil || strings.TrimSpace(rec.Cwd) == "" {
 			continue
 		}
@@ -189,6 +201,9 @@ func (s *Server) reconcileAllWorkspacePlacements(ctx context.Context) int {
 			continue
 		}
 		updated++
+		if ctx.Err() != nil || s.trackerClosed() {
+			return updated
+		}
 		if prj, ok := prjByID[next.ProjectID]; ok {
 			s.broadcastWorkspaceUpsert(next, prj)
 		}

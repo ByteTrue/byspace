@@ -831,15 +831,6 @@ func (s *Server) cleanupConnection(sink frameSink) {
 			delete(s.fileSubs, id)
 		}
 	}
-	for id, sub := range s.diffSubs {
-		if sub.sink == sink {
-			delete(s.diffSubs, id)
-			delete(s.diffSent, id)
-			if sub.sub != nil {
-				callbacks = append(callbacks, sub.sub.Unsubscribe)
-			}
-		}
-	}
 	tunnelSession := s.tunnelSessions[sink]
 	delete(s.tunnelSessions, sink)
 	var routes []*serverHostRoute
@@ -850,6 +841,9 @@ func (s *Server) cleanupConnection(sink frameSink) {
 		}
 	}
 	s.mu.Unlock()
+	if s.checkoutTracker != nil {
+		callbacks = append(callbacks, s.checkoutTracker.releaseSinkSubscriptions(sink)...)
+	}
 
 	for _, callback := range callbacks {
 		callback()

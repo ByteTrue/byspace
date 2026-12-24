@@ -52,27 +52,31 @@ func newPRStatusState() *prStatusState {
 	}
 }
 
-func (s *Server) closePRStatus() {
-	if s.prStatus == nil {
-		return
-	}
-	s.prStatus.poller.Close()
-}
-
 func (s *Server) hasConnections() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.connections) > 0
 }
 
+func (t *checkoutTracker) defaultPRTarget(ctx context.Context, cwd string) *workspace.PRPollTarget {
+	if workspace.OriginRemoteURL(ctx, cwd) == "" {
+		return nil
+	}
+	lookup := workspace.ResolvePRLookupTarget(ctx, cwd)
+	if lookup == nil {
+		return nil
+	}
+	return &workspace.PRPollTarget{Cwd: cwd, Forge: workspace.DetectForge(ctx, cwd), Lookup: *lookup}
+}
+
 // prStatusRuntime is a checkout's githubRuntime and forge for its workspace descriptors.
-func (s *Server) prStatusRuntime(cwd string) (map[string]any, string) {
-	if s.prStatus == nil {
+func (t *checkoutTracker) prStatusRuntime(cwd string) (map[string]any, string) {
+	if t == nil || t.prStatus == nil {
 		return nil, ""
 	}
-	s.prStatus.mu.Lock()
-	defer s.prStatus.mu.Unlock()
-	entry := s.prStatus.entries[strings.TrimSpace(cwd)]
+	t.prStatus.mu.Lock()
+	defer t.prStatus.mu.Unlock()
+	entry := t.prStatus.entries[strings.TrimSpace(cwd)]
 	if entry == nil || entry.runtime == nil {
 		return nil, ""
 	}
@@ -80,16 +84,22 @@ func (s *Server) prStatusRuntime(cwd string) (map[string]any, string) {
 }
 
 // syncPRStatusTargets polls every live checkout while a client is connected, and nothing otherwise.
-func (s *Server) syncPRStatusTargets(ctx context.Context) {
-	if s.prStatus == nil {
+func (t *checkoutTracker) syncPRStatusTargets(ctx context.Context) {
+	if t == nil || t.isClosed() || t.prStatus == nil {
 		return
 	}
+	syncCtx, cancel := t.mergeContext(ctx)
+	defer cancel()
+	s := t.srv
 	s.prStatus.syncMu.Lock()
 	defer s.prStatus.syncMu.Unlock()
+	if t.isClosed() || syncCtx.Err() != nil {
+		return
+	}
 
 	wanted := map[string]bool{}
 	if s.hasConnections() {
-		for _, cwd := range s.prStatusCheckouts() {
+		for _, cwd := range t.prStatusCheckouts() {
 			wanted[cwd] = true
 		}
 	}
@@ -102,7 +112,7 @@ func (s *Server) syncPRStatusTargets(ctx context.Context) {
 	}
 	s.prStatus.mu.Unlock()
 	for _, cwd := range stale {
-		s.dropPRStatusTarget(cwd)
+		t.dropPRStatusTargetContext(syncCtx, cwd)
 	}
 
 	// A few checkouts at a time: each lookup reads git config and HEAD.
@@ -110,19 +120,28 @@ func (s *Server) syncPRStatusTargets(ctx context.Context) {
 	var wg sync.WaitGroup
 	for cwd := range wanted {
 		wg.Add(1)
-		go func(cwd string) {
+		if !t.goTask(func(context.Context) {
 			defer wg.Done()
-			slots <- struct{}{}
+			select {
+			case slots <- struct{}{}:
+			case <-syncCtx.Done():
+				return
+			}
 			defer func() { <-slots }()
-			s.syncPRStatusTarget(ctx, cwd)
-		}(cwd)
+			t.syncPRStatusTarget(syncCtx, cwd)
+		}) {
+			wg.Done()
+		}
 	}
 	wg.Wait()
 }
 
 // prStatusCheckouts lists the directories of live git workspaces.
-func (s *Server) prStatusCheckouts() []string {
-	workspaces, err := s.store.ListWorkspaces()
+func (t *checkoutTracker) prStatusCheckouts() []string {
+	if t == nil {
+		return nil
+	}
+	workspaces, err := t.srv.store.ListWorkspaces()
 	if err != nil {
 		return nil
 	}
@@ -155,18 +174,25 @@ func isHomeWorkspace(ws store.WorkspaceRecord) bool {
 }
 
 // syncPRStatusTarget points a checkout's poll at its current branch and commit.
-func (s *Server) syncPRStatusTarget(ctx context.Context, cwd string) {
+func (t *checkoutTracker) syncPRStatusTarget(ctx context.Context, cwd string) {
+	if t == nil || t.isClosed() || ctx.Err() != nil || t.prStatus == nil {
+		return
+	}
 	var target *workspace.PRPollTarget
-	if workspace.OriginRemoteURL(ctx, cwd) != "" {
-		if lookup := workspace.ResolvePRLookupTarget(ctx, cwd); lookup != nil {
-			target = &workspace.PRPollTarget{Cwd: cwd, Forge: workspace.DetectForge(ctx, cwd), Lookup: *lookup}
-		}
+	if t.resolvePRTarget != nil {
+		target = t.resolvePRTarget(ctx, cwd)
+	} else {
+		target = t.defaultPRTarget(ctx, cwd)
+	}
+	if ctx.Err() != nil || t.isClosed() {
+		return
 	}
 	if target == nil {
-		s.dropPRStatusTarget(cwd)
+		t.dropPRStatusTargetContext(ctx, cwd)
 		return
 	}
 	key := prStatusTargetKey(*target)
+	s := t.srv
 	s.prStatus.mu.Lock()
 	existing := s.prStatus.entries[cwd]
 	if existing != nil && existing.key == key {
@@ -183,13 +209,22 @@ func (s *Server) syncPRStatusTarget(ctx context.Context, cwd string) {
 	if existing != nil && existing.release != nil {
 		existing.release()
 	}
+	if t.isClosed() || ctx.Err() != nil {
+		return
+	}
 
 	release := s.prStatus.poller.Retain(*target, workspace.PRStatusListener{
-		OnStatus: func(status map[string]any) { s.notePRStatus(cwd, entry, status, nil) },
-		OnError:  func(err error) { s.notePRStatus(cwd, entry, nil, err) },
+		OnStatus: func(status map[string]any) { t.notePRStatus(cwd, entry, status, nil) },
+		OnError:  func(err error) { t.notePRStatus(cwd, entry, nil, err) },
 	})
 	s.prStatus.mu.Lock()
 	if s.prStatus.entries[cwd] == entry {
+		if t.isClosed() || ctx.Err() != nil {
+			delete(s.prStatus.entries, cwd)
+			s.prStatus.mu.Unlock()
+			release()
+			return
+		}
 		entry.release = release
 		s.prStatus.mu.Unlock()
 		return
@@ -202,7 +237,18 @@ func prStatusTargetKey(target workspace.PRPollTarget) string {
 	return strings.Join([]string{target.Forge, target.Lookup.HeadRef, target.Lookup.HeadSha, target.Lookup.HeadRepositoryOwner}, "\x00")
 }
 
-func (s *Server) dropPRStatusTarget(cwd string) {
+func (t *checkoutTracker) dropPRStatusTarget(cwd string) {
+	if t == nil {
+		return
+	}
+	t.dropPRStatusTargetContext(t.ctx, cwd)
+}
+
+func (t *checkoutTracker) dropPRStatusTargetContext(ctx context.Context, cwd string) {
+	if t == nil || t.prStatus == nil {
+		return
+	}
+	s := t.srv
 	s.prStatus.mu.Lock()
 	entry := s.prStatus.entries[cwd]
 	delete(s.prStatus.entries, cwd)
@@ -213,8 +259,8 @@ func (s *Server) dropPRStatusTarget(cwd string) {
 	if entry.release != nil {
 		entry.release()
 	}
-	if entry.runtime != nil {
-		s.broadcastWorkspaceForCwd(cwd)
+	if entry.runtime != nil && (ctx == nil || ctx.Err() == nil) && !t.isClosed() {
+		t.broadcastWorkspaceForCwd(cwd)
 	}
 }
 
@@ -222,7 +268,17 @@ func (s *Server) dropPRStatusTarget(cwd string) {
 //
 // A failed poll keeps the last good answer, as Node's poll does; before any success the failure is
 // what the descriptor reports.
-func (s *Server) notePRStatus(cwd string, entry *prStatusEntry, status map[string]any, pollErr error) {
+func (t *checkoutTracker) notePRStatus(cwd string, entry *prStatusEntry, status map[string]any, pollErr error) {
+	if t == nil || t.isClosed() || t.prStatus == nil {
+		return
+	}
+	t.whileOpen(func() {
+		t.notePRStatusOpen(cwd, entry, status, pollErr)
+	})
+}
+
+func (t *checkoutTracker) notePRStatusOpen(cwd string, entry *prStatusEntry, status map[string]any, pollErr error) {
+	s := t.srv
 	s.prStatus.mu.Lock()
 	if s.prStatus.entries[cwd] != entry {
 		s.prStatus.mu.Unlock()
@@ -247,7 +303,7 @@ func (s *Server) notePRStatus(cwd string, entry *prStatusEntry, status map[strin
 	entry.runtime = next
 	s.prStatus.mu.Unlock()
 	if changed {
-		s.broadcastWorkspaceForCwd(cwd)
+		t.broadcastWorkspaceForCwd(cwd)
 	}
 }
 
@@ -278,38 +334,53 @@ func sameJSON(left, right any) bool {
 
 // notePRStatusCheckoutChanged follows a checkout the app just changed (a commit, a push, a branch
 // switch, a PR created or merged): re-read its branch and commit, and poll its PR now.
-func (s *Server) notePRStatusCheckoutChanged(cwd string) {
-	cwd = strings.TrimSpace(cwd)
-	if s.prStatus == nil || cwd == "" || !s.hasConnections() {
+func (t *checkoutTracker) notePRStatusCheckoutChanged(cwd string) {
+	if t == nil {
 		return
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	cwd = strings.TrimSpace(cwd)
+	if t.prStatus == nil || cwd == "" || t.isClosed() || !t.srv.hasConnections() {
+		return
+	}
+	t.goTask(func(ctx context.Context) {
+		taskCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		s.prStatus.syncMu.Lock()
-		s.syncPRStatusTarget(ctx, cwd)
-		s.prStatus.syncMu.Unlock()
-		s.prStatus.poller.PollNow(cwd)
-	}()
+		pr := t.prStatus
+		pr.syncMu.Lock()
+		if !t.isClosed() && taskCtx.Err() == nil {
+			t.syncPRStatusTarget(taskCtx, cwd)
+		}
+		pr.syncMu.Unlock()
+		if taskCtx.Err() == nil && !t.isClosed() && pr.poller != nil {
+			pr.poller.PollNow(cwd)
+		}
+	})
 }
 
 // notePRStatusWorkspaceTouched re-reads a checkout's lookup target after its workspace changed,
 // at most once per debounce window: workspace updates arrive on every agent status change.
-func (s *Server) notePRStatusWorkspaceTouched(cwd string, archived bool) {
+func (t *checkoutTracker) notePRStatusWorkspaceTouched(cwd string, archived bool) {
+	if t == nil {
+		return
+	}
 	cwd = strings.TrimSpace(cwd)
-	if s.prStatus == nil || cwd == "" || !s.hasConnections() {
+	if t.prStatus == nil || cwd == "" || t.isClosed() || !t.srv.hasConnections() {
 		return
 	}
 	// An archived workspace that was the checkout's last: stop at once rather than after the
 	// debounce.
 	if archived {
-		go func() {
-			if !s.isLivePRStatusCheckout(cwd) {
-				s.dropPRStatusTarget(cwd)
+		t.goTask(func(ctx context.Context) {
+			if t.isClosed() {
+				return
 			}
-		}()
+			if !t.isLivePRStatusCheckout(cwd) {
+				t.dropPRStatusTargetContext(ctx, cwd)
+			}
+		})
 		return
 	}
+	s := t.srv
 	s.prStatus.mu.Lock()
 	last := s.prStatus.debounce[cwd]
 	now := time.Now()
@@ -319,19 +390,20 @@ func (s *Server) notePRStatusWorkspaceTouched(cwd string, archived bool) {
 	}
 	s.prStatus.debounce[cwd] = now
 	s.prStatus.mu.Unlock()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	t.goTask(func(ctx context.Context) {
+		taskCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		s.prStatus.syncMu.Lock()
-		defer s.prStatus.syncMu.Unlock()
-		if s.isLivePRStatusCheckout(cwd) {
-			s.syncPRStatusTarget(ctx, cwd)
+		pr := t.prStatus
+		pr.syncMu.Lock()
+		defer pr.syncMu.Unlock()
+		if taskCtx.Err() == nil && !t.isClosed() && t.isLivePRStatusCheckout(cwd) {
+			t.syncPRStatusTarget(taskCtx, cwd)
 		}
-	}()
+	})
 }
 
-func (s *Server) isLivePRStatusCheckout(cwd string) bool {
-	for _, candidate := range s.prStatusCheckouts() {
+func (t *checkoutTracker) isLivePRStatusCheckout(cwd string) bool {
+	for _, candidate := range t.prStatusCheckouts() {
 		if candidate == cwd {
 			return true
 		}
@@ -341,21 +413,21 @@ func (s *Server) isLivePRStatusCheckout(cwd string) bool {
 
 // notePRStatusConnectionsChanged starts polling when the first connection connects and stops when the last
 // one leaves.
-func (s *Server) notePRStatusConnectionsChanged() {
-	if s.prStatus == nil {
+func (t *checkoutTracker) notePRStatusConnectionsChanged() {
+	if t == nil || t.prStatus == nil {
 		return
 	}
-	observing := s.hasConnections()
-	s.prStatus.mu.Lock()
-	changed := s.prStatus.observing != observing
-	s.prStatus.observing = observing
-	s.prStatus.mu.Unlock()
-	if !changed {
+	observing := t.srv.hasConnections()
+	t.prStatus.mu.Lock()
+	changed := t.prStatus.observing != observing
+	t.prStatus.observing = observing
+	t.prStatus.mu.Unlock()
+	if !changed || t.isClosed() {
 		return
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	t.goTask(func(ctx context.Context) {
+		taskCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
-		s.syncPRStatusTargets(ctx)
-	}()
+		t.syncPRStatusTargets(taskCtx)
+	})
 }
