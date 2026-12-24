@@ -1097,7 +1097,7 @@ func (b *chiefBridge) handleTelegramText(p chiefCommandPlatform, msg *chief.Tele
 		_ = mp.session.WaitForFinish(waitCtx)
 		waitCancel()
 	}
-	if err := b.srv.promptSession(ctx, mp, promptText, images); err != nil {
+	if err := b.srv.promptSession(ctx, mp, promptText, images, ""); err != nil {
 		b.mu.Lock()
 		delete(b.streams, rec.ID)
 		b.mu.Unlock()
@@ -2176,7 +2176,7 @@ func (b *chiefBridge) runAutomaticTurn(ctx context.Context, mp *managedPi, promp
 		b.mu.Unlock()
 	}
 	mp.session.SetNextOptimisticMessageID(optimisticMessageID)
-	if err := b.srv.promptSession(ctx, mp, prompt, nil); err != nil {
+	if err := b.srv.promptSession(ctx, mp, prompt, nil, ""); err != nil {
 		cleanup()
 		return "", err
 	}

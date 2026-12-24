@@ -3305,7 +3305,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		// freshly created runtime alone.
 		promptErr := errIdleRestartCommitted
 		if s.holdPromptAdmission(mp) {
-			promptErr = s.promptSession(ctx, mp, createdText, createdImages)
+			promptErr = s.promptSession(ctx, mp, createdText, createdImages, initialOptimisticMessageID)
 			s.releasePromptAdmission(mp)
 		}
 		if promptErr != nil {
@@ -3313,7 +3313,6 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 			fail(promptErr)
 			return
 		}
-		mp.bindPrompt("", initialOptimisticMessageID)
 		s.appendSubmittedPromptRow(mp.recordSnapshot(), mp.session, initialOptimisticMessageID, createdText)
 		createdRec := mp.recordSnapshot()
 		createdStatus := resolveAgentStatus(createdRec.LastStatus, mp.session.Status())
@@ -3602,11 +3601,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		promptErr = errors.New("another turn is active")
 	default:
 		change.prompting.Store(true)
-		previous, _ := mp.turns.lookup("")
-		promptErr = s.promptSession(ctx, mp, text, images)
-		if promptErr == nil {
-			mp.bindPrompt(previous.id, optimisticMessageID)
-		}
+		promptErr = s.promptSession(ctx, mp, text, images, optimisticMessageID)
 	}
 	mp.transition.CompareAndSwap(change, nil)
 	if promptErr != nil {

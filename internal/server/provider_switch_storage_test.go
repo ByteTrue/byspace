@@ -42,7 +42,7 @@ func TestHandoffRejectionReportsFailureWithoutConsumingUncertainAttempt(t *testi
 	session := srv.openInboundSession(t.Context(), sink)
 	defer session.cancelSession()
 	session.handleTextFrame(subscribeFrame(t, "watch", []string{rec.ID}))
-	if err := srv.promptSession(t.Context(), mp, "first", nil); err != nil {
+	if err := srv.promptSession(t.Context(), mp, "first", nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	peer.emit(map[string]any{"type": "turn_start", "turnId": "first"})
@@ -60,7 +60,7 @@ func TestHandoffRejectionReportsFailureWithoutConsumingUncertainAttempt(t *testi
 	if got, err := srv.store.GetAgent(rec.ID); err != nil || !reflect.DeepEqual(got, before) || !reflect.DeepEqual(mp.recordSnapshot(), live) {
 		t.Fatalf("failure advanced the journal or live state: %+v %v", got, err)
 	}
-	if err := srv.promptSession(t.Context(), mp, "duplicate", nil); !errors.Is(err, errHandoffUncertain) || len(peer.promptedTexts()) != 1 {
+	if err := srv.promptSession(t.Context(), mp, "duplicate", nil, ""); !errors.Is(err, errHandoffUncertain) || len(peer.promptedTexts()) != 1 {
 		t.Fatalf("unresolved rejection allowed retransmission: %v, prompts=%v", err, peer.promptedTexts())
 	}
 	if got := sessionTypes(sink); len(got) < 2 || got[0] != "agent_stream" || got[1] != "agent_update" {
@@ -89,7 +89,7 @@ func TestHandoffRejectionCannotChangeRetiredOwner(t *testing.T) {
 	for _, retirement := range []string{"delete", "archive", "replace-session"} {
 		t.Run(retirement, func(t *testing.T) {
 			srv, mp, peer, rec := newPendingHandoff(t, t.TempDir())
-			if err := srv.promptSession(t.Context(), mp, "first", nil); err != nil {
+			if err := srv.promptSession(t.Context(), mp, "first", nil, ""); err != nil {
 				t.Fatal(err)
 			}
 			peer.emit(map[string]any{"type": "turn_start", "turnId": "first"})
@@ -129,7 +129,7 @@ func TestHandoffAttemptRequiresOriginalNativeSession(t *testing.T) {
 	if err := srv.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.promptSession(t.Context(), mp, "stale", nil); err == nil || len(peer.promptedTexts()) != 0 {
+	if err := srv.promptSession(t.Context(), mp, "stale", nil, ""); err == nil || len(peer.promptedTexts()) != 0 {
 		t.Fatalf("stale session dispatched a handoff: %v, prompts=%v", err, peer.promptedTexts())
 	}
 	if got, err := srv.store.GetAgent(rec.ID); err != nil || got == nil || handoffRecordUncertain(*got) || handoffPersistenceID(*got) != "new" {
@@ -262,7 +262,7 @@ func TestProviderSwitchAttemptWriteFailureSendsNothingAndRetries(t *testing.T) {
 	}
 	// The RPC now persists its timestamp first. Exercise the journal boundary
 	// independently so the earlier failure cannot mask a lost attempt check.
-	if err := f.server.promptSession(t.Context(), mp, "must not dispatch", nil); err == nil || !strings.Contains(err.Error(), "save handoff attempt before dispatch") {
+	if err := f.server.promptSession(t.Context(), mp, "must not dispatch", nil, ""); err == nil || !strings.Contains(err.Error(), "save handoff attempt before dispatch") {
 		t.Fatalf("journal failure=%v", err)
 	}
 	after, _ := os.ReadFile(log)

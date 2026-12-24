@@ -339,7 +339,7 @@ func (s *Server) runScheduledTurn(ctx context.Context, mp *managedPi, text strin
 	if !s.holdPromptAdmission(mp) {
 		return false, errIdleRestartCommitted
 	}
-	if err := s.promptSession(ctx, mp, text, nil); err != nil {
+	if err := s.promptSession(ctx, mp, text, nil, ""); err != nil {
 		s.releasePromptAdmission(mp)
 		return false, err
 	}

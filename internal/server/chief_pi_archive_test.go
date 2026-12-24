@@ -389,7 +389,7 @@ func TestChiefPiCheckpointDoesNotRewriteExtensionCommand(t *testing.T) {
 	if err != nil || !piPromptIsProviderCommand(prompt, commands) {
 		t.Fatalf("Pi command lookup: %v, %v", commands, err)
 	}
-	if err := b.srv.promptSession(t.Context(), mp, prompt, nil); err != nil {
+	if err := b.srv.promptSession(t.Context(), mp, prompt, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	waitCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
