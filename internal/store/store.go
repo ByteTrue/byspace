@@ -365,11 +365,11 @@ func (s *Store) moveHomeAgentsLocked(workspaceID, homeCwd, now string) error {
 }
 
 func (s *Store) projectsPath() string {
-	return filepath.Join(s.homeDir, "projects", "projects.json")
+	return filepath.Join(s.homeDir, home.ProjectsFile)
 }
 
 func (s *Store) workspacesPath() string {
-	return filepath.Join(s.homeDir, "projects", "workspaces.json")
+	return filepath.Join(s.homeDir, home.WorkspacesFile)
 }
 
 func (s *Store) agentsBaseDir() string {
@@ -1719,7 +1719,7 @@ func (s *Store) loadDaemonConfigRaw() map[string]any {
 // readDaemonConfigDisk distinguishes an absent config from a damaged one. Read-only callers can
 // keep their historical defaults fallback, but a write must never replace malformed JSON with them.
 func readDaemonConfigDisk(homeDir string) (map[string]any, error) {
-	b, err := os.ReadFile(filepath.Join(homeDir, "config.json"))
+	b, err := os.ReadFile(filepath.Join(homeDir, home.ConfigFilename))
 	if os.IsNotExist(err) {
 		return map[string]any{}, nil
 	}
@@ -1921,7 +1921,7 @@ func (s *Store) SaveDaemonConfigChecked(patch map[string]any) (map[string]any, e
 		cur["app"] = map[string]any{"baseUrl": appBaseURL}
 	}
 
-	cfgPath := filepath.Join(s.homeDir, "config.json")
+	cfgPath := filepath.Join(s.homeDir, home.ConfigFilename)
 	if _, ok := disk["version"]; !ok {
 		disk["version"] = 1
 	}
@@ -2081,7 +2081,7 @@ func (s *Store) editChiefConfig(edit func(map[string]any)) error {
 	if _, ok := disk["version"]; !ok {
 		disk["version"] = 1
 	}
-	return writeDaemonConfigDisk(filepath.Join(s.homeDir, "config.json"), disk)
+	return writeDaemonConfigDisk(filepath.Join(s.homeDir, home.ConfigFilename), disk)
 }
 
 func normalizeAppBaseURL(raw string) string {
@@ -2266,7 +2266,7 @@ type LabelCatalog struct {
 }
 
 func (s *Store) labelCatalogPath() string {
-	return filepath.Join(s.homeDir, "projects", "labels.json")
+	return filepath.Join(s.homeDir, home.LabelCatalogFile)
 }
 
 // LoadLabelCatalog returns the catalog, bootstrapping a generation on first read.

@@ -93,7 +93,7 @@ func (s *Store) SetDaemonPasswordHash(hash string) error {
 	if err != nil {
 		return err
 	}
-	return home.WriteAtomic(filepath.Join(s.homeDir, "config.json"), append(b, '\n'), 0o600)
+	return home.WriteAtomic(filepath.Join(s.homeDir, home.ConfigFilename), append(b, '\n'), 0o600)
 }
 
 // DaemonAuthFingerprint returns a digest of the stored hash, or "" when no password is set.

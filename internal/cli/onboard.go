@@ -201,7 +201,7 @@ func runOnboard(args []string, stdout io.Writer) error {
 	}
 
 	fmt.Fprintf(stdout, "bySpace home: %s\n", resolvedHome)
-	fmt.Fprintf(stdout, "config:       %s\n", filepath.Join(resolvedHome, "config.json"))
+	fmt.Fprintf(stdout, "config:       %s\n", filepath.Join(resolvedHome, home.ConfigFilename))
 	if address, ok := patch["bindAddress"].(string); ok {
 		fmt.Fprintf(stdout, "listen:       %s\n", address)
 	}

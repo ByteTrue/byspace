@@ -26,18 +26,7 @@ const (
 	MaxBackups     = 10
 	BackupInterval = 6 * time.Hour
 	hashStampFile  = ".last-sha256"
-	schedulesDir   = "schedules"
 )
-
-// CoreFiles lists the exact root-relative core data files covered by snapshots
-// and restores. Schedule records are individual JSON files under schedules/ and
-// are handled alongside these files.
-var CoreFiles = []string{
-	"config.json",
-	"projects/projects.json",
-	"projects/workspaces.json",
-	"projects/labels.json",
-}
 
 type coreEntry struct {
 	name string
@@ -52,7 +41,7 @@ func Snapshot(homeDir string) (archivePath string, created bool, err error) {
 		return "", false, nil
 	}
 	var entries []coreEntry
-	for _, name := range CoreFiles {
+	for _, name := range home.CoreFiles() {
 		data, ok, readErr := readCoreFile(homeDir, name)
 		if readErr != nil {
 			return "", false, readErr
@@ -259,7 +248,7 @@ func readCoreFile(homeDir, rel string) ([]byte, bool, error) {
 }
 
 func collectScheduleEntries(homeDir string) ([]coreEntry, error) {
-	dirPath := filepath.Join(homeDir, schedulesDir)
+	dirPath := filepath.Join(homeDir, home.SchedulesDir)
 	info, err := os.Lstat(dirPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -283,7 +272,7 @@ func collectScheduleEntries(homeDir string) ([]coreEntry, error) {
 		if !isScheduleFileName(name) {
 			continue
 		}
-		rel := schedulesDir + "/" + name
+		rel := home.SchedulesDir + "/" + name
 		data, ok, readErr := readCoreFile(homeDir, rel)
 		if readErr != nil {
 			return nil, readErr
@@ -318,12 +307,10 @@ func canonicalCorePath(name string) (string, bool) {
 	if path.Clean(name) != name || name == "." || name == ".." || strings.HasPrefix(name, "../") {
 		return "", false
 	}
-	for _, f := range CoreFiles {
-		if name == f {
-			return name, true
-		}
+	if slices.Contains(home.CoreFiles(), name) {
+		return name, true
 	}
-	if rest, ok := strings.CutPrefix(name, schedulesDir+"/"); ok && isScheduleFileName(rest) {
+	if rest, ok := strings.CutPrefix(name, home.SchedulesDir+"/"); ok && isScheduleFileName(rest) {
 		return name, true
 	}
 	return "", false
