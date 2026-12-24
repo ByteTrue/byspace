@@ -98,6 +98,22 @@ func (s *Server) resolveHandoff(req handoffResolutionRequest) error {
 	if mp != nil && (mp.session.Status() == "running" || len(mp.session.PendingPermissions()) > 0) {
 		return errors.New("wait for native work and permissions to settle before acknowledging the handoff")
 	}
+	result, appliedLive, err := s.commitHandoffResolution(mp, req)
+	if err != nil {
+		return err
+	}
+	if appliedLive {
+		defer s.releaseAgentSettlement(mp)
+	}
+	s.broadcastAgentUpdate(result)
+	return nil
+}
+
+func (s *Server) commitHandoffResolution(mp *managedPi, req handoffResolutionRequest) (store.AgentRecord, bool, error) {
+	if mp != nil {
+		mp.projectionMu.Lock()
+		defer mp.projectionMu.Unlock()
+	}
 	s.mu.Lock()
 	var runtimeRecord store.AgentRecord
 	if mp != nil {
@@ -108,13 +124,16 @@ func (s *Server) resolveHandoff(req handoffResolutionRequest) error {
 			mp.transition.Load() != nil || mp.handoffInFlight || !handoffIdentityMatches(runtimeRecord, req) ||
 			(mp.handoffPending != nil && mp.handoffPending.token != req.ExpectedAttemptID))) {
 		s.mu.Unlock()
-		return errors.New("handoff changed; review it again before confirming")
+		return store.AgentRecord{}, false, errors.New("handoff changed; review it again before confirming")
 	}
 	s.mu.Unlock()
 	var result store.AgentRecord
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	saved, updated, err := s.store.UpdateAgent(req.AgentID, func(rec *store.AgentRecord) bool {
-		if !handoffRecordMatchesResolution(*rec, req) {
+		if rec.ArchivedAt != nil || !handoffRecordMatchesResolution(*rec, req) {
+			return false
+		}
+		if mp != nil && !sameSessionOwner(rec, runtimeRecord) {
 			return false
 		}
 		rec.ProviderHistory.ContextPending = false
@@ -126,7 +145,7 @@ func (s *Server) resolveHandoff(req handoffResolutionRequest) error {
 		err = errors.New("handoff changed; review it again before confirming")
 	}
 	if err != nil {
-		return err
+		return store.AgentRecord{}, false, err
 	}
 	appliedLive := false
 	s.mu.Lock()
@@ -147,9 +166,5 @@ func (s *Server) resolveHandoff(req handoffResolutionRequest) error {
 		result = *saved
 	}
 	s.mu.Unlock()
-	if mp != nil && appliedLive {
-		defer s.releaseAgentSettlement(mp)
-	}
-	s.broadcastAgentUpdate(result)
-	return nil
+	return result, appliedLive, nil
 }

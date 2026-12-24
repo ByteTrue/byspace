@@ -526,6 +526,37 @@ func TestACPControlPersistencePreservesConcurrentOptions(t *testing.T) {
 	}
 }
 
+func TestACPControlPersistenceRejectsReplacedHandoffBeforeApplyingNativeSettings(t *testing.T) {
+	srv := newACPControlPersistenceServer(t, nil)
+	mp, rec := registeredACPControlAgent(t, srv, func(rec *store.AgentRecord) {
+		rec.ProviderHistory = &store.ProviderHistory{Context: "source", ContextPending: true}
+	})
+	replacement := rec.Clone()
+	replacement.ProviderHistory.ContextAttemptID = "replacement-attempt"
+	if err := srv.store.UpsertAgent(replacement); err != nil {
+		t.Fatal(err)
+	}
+	observer := attachTestBroadcastClient(t, srv)
+	sink := &recordingSink{}
+	srv.handleSetAgentModel(t.Context(), sink, request(t, map[string]any{
+		"agentId": rec.ID, "requestId": "segment", "modelId": "beta",
+	}))
+	if payload := responsePayload(t, sink); payload["accepted"] != false {
+		t.Errorf("accepted stale control: %+v", payload)
+	}
+	state, err := mp.session.GetState(t.Context())
+	if err != nil || state == nil || state.Model == nil || state.Model.ID != "alpha" {
+		t.Errorf("stale control reached the provider: %+v, %v", state, err)
+	}
+	saved, err := srv.store.GetAgent(rec.ID)
+	if err != nil || saved == nil || !saved.ProviderHistory.SameSegment(replacement.ProviderHistory) || saved.Config.Model == nil || *saved.Config.Model != "alpha" {
+		t.Fatalf("stale control changed replacement: %+v, %v", saved, err)
+	}
+	if updates := agentUpdateFrames(t, observer); len(updates) != 0 {
+		t.Fatalf("stale control published %d updates", len(updates))
+	}
+}
+
 func TestACPControlPersistenceDoesNotOverwriteNewNativeOwner(t *testing.T) {
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "hold")

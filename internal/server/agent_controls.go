@@ -33,7 +33,10 @@ func (s *Server) beginAgentControl(agentID, expectedProvider string) (*managedPi
 }
 
 func (s *Server) checkAgentControl(mp *managedPi) error {
-	id := mp.recordSnapshot().ID
+	mp.projectionMu.Lock()
+	defer mp.projectionMu.Unlock()
+	owner := mp.recordSnapshot()
+	id := owner.ID
 	s.mu.Lock()
 	current := !s.closing && s.agents[id] == mp && !mp.closing.Load()
 	s.mu.Unlock()
@@ -46,6 +49,9 @@ func (s *Server) checkAgentControl(mp *managedPi) error {
 	}
 	if rec == nil || rec.ArchivedAt != nil {
 		return fmt.Errorf("agent is no longer active: %s", id)
+	}
+	if !sameSessionOwner(rec, owner) {
+		return errors.New("agent changed before saving settings")
 	}
 	return nil
 }
@@ -264,50 +270,28 @@ func applyAgentControlProjection(rec *store.AgentRecord, projection agentControl
 	}
 }
 
-// Same-provider replacements carry a new native Persistence handle. Allow only the
-// first handle sync of the live session while a control is in flight.
 func agentControlOwnsRecord(rec *store.AgentRecord, owner store.AgentRecord, state *sdk.SessionState) bool {
-	if rec.Provider != owner.Provider || rec.ArchivedAt != nil {
+	if !sameSessionOwner(rec, owner) {
 		return false
 	}
-	if !samePersistenceIdentity(rec.Persistence, owner.Persistence) {
-		switch {
-		case owner.Persistence == nil:
-			if rec.Persistence == nil || rec.Persistence.Provider != owner.Provider {
-				return false
-			}
-			expectedSession := ""
-			if state != nil {
-				expectedSession = state.SessionID
-			}
-			if expectedSession == "" && owner.RuntimeInfo != nil && owner.RuntimeInfo.SessionID != nil {
-				expectedSession = *owner.RuntimeInfo.SessionID
-			}
-			if expectedSession != "" {
-				expected := &store.AgentPersistenceHandle{Provider: owner.Provider, SessionID: expectedSession, NativeHandle: expectedSession}
-				if !samePersistenceIdentity(rec.Persistence, expected) {
-					return false
-				}
-			}
-		case rec.Persistence == nil || rec.Persistence.Provider != owner.Provider:
-			return false
-		case owner.Persistence.Provider != "" && owner.Persistence.Provider != owner.Provider:
-			return false
-		case rec.Persistence.SessionID != owner.Persistence.SessionID:
-			return false
-		case !reflect.DeepEqual(rec.Persistence.NativeHandle, owner.Persistence.NativeHandle):
-			return false
-		}
+	if state == nil || state.SessionID == "" || rec.RuntimeInfo == nil || rec.RuntimeInfo.SessionID == nil {
+		return true
 	}
-	if state != nil && state.SessionID != "" && rec.RuntimeInfo != nil && rec.RuntimeInfo.SessionID != nil {
-		if recorded := strings.TrimSpace(*rec.RuntimeInfo.SessionID); recorded != "" && recorded != state.SessionID {
-			return false
-		}
-	}
-	return true
+	recorded := strings.TrimSpace(*rec.RuntimeInfo.SessionID)
+	return recorded == "" || recorded == state.SessionID
 }
 
 func (s *Server) persistAgentControlProjection(mp *managedPi, owner store.AgentRecord, projection agentControlProjection, onlyIfChanged bool) (store.AgentRecord, bool, error) {
+	mp.projectionMu.Lock()
+	defer mp.projectionMu.Unlock()
+	// Only adopt the first handle already committed by this very runtime,
+	// never a handle found solely in the durable record.
+	if owner.Persistence == nil {
+		live := mp.recordSnapshot()
+		if sameActiveSegment(&live, owner) {
+			owner.Persistence = live.Persistence
+		}
+	}
 	var owned, unchanged bool
 	saved, persisted, err := s.store.UpdateAgent(owner.ID, func(rec *store.AgentRecord) bool {
 		if !agentControlOwnsRecord(rec, owner, projection.State) {

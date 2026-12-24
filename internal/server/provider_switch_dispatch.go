@@ -13,17 +13,6 @@ import (
 
 var errHandoffUncertain = errors.New("previous provider handoff delivery is uncertain; review the native conversation before continuing")
 
-// A provider name alone cannot identify the recipient: the same provider can
-// have a different native session before a late prompt or callback arrives.
-func sameHandoffTarget(current *store.AgentRecord, owner store.AgentRecord) bool {
-	return current.ArchivedAt == nil && current.Provider == owner.Provider &&
-		samePersistenceIdentity(current.Persistence, owner.Persistence) &&
-		current.ProviderHistory != nil && owner.ProviderHistory != nil &&
-		current.ProviderHistory.Context == owner.ProviderHistory.Context &&
-		current.ProviderHistory.ContextPending == owner.ProviderHistory.ContextPending &&
-		current.ProviderHistory.ContextAttemptID == owner.ProviderHistory.ContextAttemptID
-}
-
 // Journal the attempt before transmission. Native user rows are not admission
 // receipts: some adapters record them before rejecting a prompt. If the outcome
 // cannot be saved, restoration must refuse rather than guess and re-inject.
@@ -61,7 +50,6 @@ func (s *Server) promptSession(ctx context.Context, mp *managedPi, prompt string
 	// Reserve dispatch admission before releasing the lock; the durable attempt
 	// marker is written outside Server.mu and rolled back on failure.
 	mp.handoffInFlight = true
-	ownerID := rec.ID
 	contextHistory := rec.ProviderHistory.Context
 	s.mu.Unlock()
 	defer func() {
@@ -69,8 +57,23 @@ func (s *Server) promptSession(ctx context.Context, mp *managedPi, prompt string
 		mp.handoffInFlight = false
 		s.mu.Unlock()
 	}()
+	if err := s.commitHandoffAttempt(mp, rec, pending); err != nil {
+		return err
+	}
+	err = s.promptSessionWithChief(sdk.WithChatHistory(ctx, contextHistory), mp, prompt, images)
+	if providers.IsNativePromptRejection(err) {
+		saveErr := s.finishHandoffAttempt(mp, pending, false)
+		return errors.Join(err, saveErr)
+	}
+	return err
+}
+
+func (s *Server) commitHandoffAttempt(mp *managedPi, rec store.AgentRecord, pending *chiefTurnConfirmation) error {
+	mp.projectionMu.Lock()
+	defer mp.projectionMu.Unlock()
+	ownerID := rec.ID
 	_, updated, err := s.store.UpdateAgent(ownerID, func(current *store.AgentRecord) bool {
-		if !sameHandoffTarget(current, rec) {
+		if !sameSessionOwner(current, rec) {
 			return false
 		}
 		current.ProviderHistory.ContextAttemptID = pending.token
@@ -88,7 +91,7 @@ func (s *Server) promptSession(ctx context.Context, mp *managedPi, prompt string
 		return errors.New("agent runtime changed before handoff")
 	}
 	live := mp.recordSnapshot()
-	if !sameHandoffTarget(&live, rec) {
+	if !sameSessionOwner(&live, rec) {
 		s.mu.Unlock()
 		return errHandoffUncertain
 	}
@@ -97,12 +100,7 @@ func (s *Server) promptSession(ctx context.Context, mp *managedPi, prompt string
 	})
 	mp.handoffPending = pending
 	s.mu.Unlock()
-	err = s.promptSessionWithChief(sdk.WithChatHistory(ctx, contextHistory), mp, prompt, images)
-	if providers.IsNativePromptRejection(err) {
-		saveErr := s.finishHandoffAttempt(mp, pending, false)
-		return errors.Join(err, saveErr)
-	}
-	return err
+	return nil
 }
 
 func (s *Server) observeHandoffAdmission(mp *managedPi, session providers.ManagedSession, eventType string, event map[string]any) {
@@ -160,6 +158,8 @@ func (s *Server) reportUncertainHandoffRejection(mp *managedPi, event map[string
 // Persist the handoff outcome before advancing the live runtime. A failed write
 // leaves the attempt pending so the caller can retry or resolve it explicitly.
 func (s *Server) finishHandoffAttempt(mp *managedPi, pending *chiefTurnConfirmation, admitted bool) error {
+	mp.projectionMu.Lock()
+	defer mp.projectionMu.Unlock()
 	s.mu.Lock()
 	rec := mp.recordSnapshot()
 	eligible := s.agents[rec.ID] == mp && !mp.closing.Load() && mp.handoffPending == pending &&
@@ -171,7 +171,7 @@ func (s *Server) finishHandoffAttempt(mp *managedPi, pending *chiefTurnConfirmat
 		return nil
 	}
 	_, updated, err := s.store.UpdateAgent(ownerID, func(current *store.AgentRecord) bool {
-		if !sameHandoffTarget(current, rec) {
+		if !sameSessionOwner(current, rec) {
 			return false
 		}
 		if admitted {

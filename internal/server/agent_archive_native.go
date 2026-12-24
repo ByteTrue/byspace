@@ -120,7 +120,7 @@ func (b *nativeArchiveBatch) restoreActive(ctx context.Context) error {
 	var restoreErr error
 	for i := len(entries) - 1; i >= 0; i-- {
 		rec, exists := byID[entries[i].snapshot.ID]
-		if !exists || !sameRestoreOwner(&rec, entries[i].snapshot) {
+		if !exists || !sameSessionOwner(&rec, entries[i].snapshot) {
 			continue
 		}
 		if err := b.s.restoreNativeRecord(restoreCtx, entries[i]); err != nil {

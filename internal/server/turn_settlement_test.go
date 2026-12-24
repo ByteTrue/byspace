@@ -142,6 +142,38 @@ func TestUnannouncedFailureCannotReplaceSettledTurn(t *testing.T) {
 	}
 }
 
+func TestTurnCannotClaimAnotherSessionsFirstPersistenceHandle(t *testing.T) {
+	srv := newFactoryTestServer(t, t.TempDir())
+	rec := store.AgentRecord{ID: "first-handle", Cwd: t.TempDir(), Provider: "mock", LastStatus: "idle"}
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	peer := &idleStubSession{}
+	if _, err := srv.registerAgentSession(rec, peer); err != nil {
+		t.Fatal(err)
+	}
+	// The registered peer has no handle to report. A persisted native handle
+	// is not evidence of ownership merely because the provider is the same.
+	rec.Persistence = &store.AgentPersistenceHandle{Provider: rec.Provider, SessionID: "replacement", NativeHandle: "replacement"}
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	observer := attachRecordingSink(srv)
+	inbound := srv.openInboundSession(t.Context(), observer)
+	defer inbound.cancelSession()
+	inbound.handleTextFrame(subscribeFrame(t, "watch", []string{rec.ID}))
+	observer.reset()
+	peer.emit(map[string]any{"type": "byspace_turn_started", "turnId": "stale"})
+	peer.emit(map[string]any{"type": "byspace_turn_failed", "turnId": "stale", "error": "prior runtime"})
+	saved, err := srv.store.GetAgent(rec.ID)
+	if err != nil || saved == nil || saved.LastStatus != "idle" || saved.LastError != nil || saved.RequiresAttention {
+		t.Errorf("stale turn changed replacement: %+v %v", saved, err)
+	}
+	if got := observer.count(); got != 0 {
+		t.Fatalf("stale turn published %d frames: %v", got, sessionTypes(observer))
+	}
+}
+
 func TestTerminalEventCannotSettleReplacement(t *testing.T) {
 	for _, kind := range []string{"byspace_turn_completed", "byspace_turn_canceled", "byspace_turn_failed"} {
 		for _, replacement := range []string{"session", "turn", "token"} {

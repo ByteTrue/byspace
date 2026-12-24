@@ -155,14 +155,6 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 	return sess, rec, nil
 }
 
-func sameRestoreOwner(current *store.AgentRecord, before store.AgentRecord) bool {
-	if current.ProviderHistory != nil || before.ProviderHistory != nil {
-		return sameHandoffTarget(current, before)
-	}
-	return current.ArchivedAt == nil && current.Provider == before.Provider &&
-		samePersistenceIdentity(current.Persistence, before.Persistence)
-}
-
 // Every restore must still own the durable launch inputs after native loading,
 // including when the provider has no preferences to canonicalize. UpdateAgent
 // returns the current record even when the callback requests no write.
@@ -171,7 +163,7 @@ func (s *Server) commitPreparedRestore(before, prepared store.AgentRecord) (stor
 		!reflect.DeepEqual(providerOptionsOf(before), providerOptionsOf(prepared))
 	var matched bool
 	saved, updated, err := s.store.UpdateAgent(before.ID, func(current *store.AgentRecord) bool {
-		if !sameRestoreOwner(current, before) || !reflect.DeepEqual(current.Config, before.Config) {
+		if !sameSessionOwner(current, before) || !reflect.DeepEqual(current.Config, before.Config) {
 			return false
 		}
 		matched = true

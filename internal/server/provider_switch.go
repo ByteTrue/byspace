@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -194,38 +195,26 @@ func (s *Server) persistProviderSwitchTimeline(mp *managedPi) {
 		return
 	}
 	s.mu.Lock()
-	owned := s.agents[rec.ID] == mp
+	owned := s.agents[rec.ID] == mp && !mp.closing.Load()
 	s.mu.Unlock()
 	if !owned {
 		return
 	}
 	rows := dedupeSubmittedPrompts(visibleTimelineEntries(mp.session.Timeline()))
-	historyPersisted := false
-	_, updated, err := s.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
-		if current.Provider != rec.Provider || current.ArchivedAt != nil ||
-			!current.ProviderHistory.SameSegment(rec.ProviderHistory) {
-			return false
-		}
+	mp.projectionMu.Lock()
+	defer mp.projectionMu.Unlock()
+	// Timeline may have returned an earlier view while completion committed
+	// the final answer. Never replace a snapshot that advanced during the read.
+	live := mp.recordSnapshot()
+	if live.ProviderHistory == nil || !reflect.DeepEqual(rec.ProviderHistory.Snapshot, live.ProviderHistory.Snapshot) {
+		return
+	}
+	_, err := s.projectPromptUpdateLocked(mp, live, func(current *store.AgentRecord) {
 		current.ProviderHistory.Snapshot = rows
-		historyPersisted = true
-		return true
 	})
 	if err != nil {
 		slog.Warn("could not save provider switch timeline", "agentId", rec.ID, "error", err)
-		return
 	}
-	if !updated || !historyPersisted {
-		return
-	}
-	s.mu.Lock()
-	if s.agents[rec.ID] == mp {
-		mp.mutateRecord(func(live *store.AgentRecord) {
-			if live.ProviderHistory.SameSegment(rec.ProviderHistory) {
-				live.ProviderHistory.Snapshot = rows
-			}
-		})
-	}
-	s.mu.Unlock()
 }
 
 // Native history recovers a turn written before a hard daemon exit. Prefix

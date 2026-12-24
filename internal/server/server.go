@@ -109,7 +109,7 @@ type managedPi struct {
 	// recordMu guards record. Read it through recordSnapshot and write it through mutateRecord or
 	// replaceRecord; nothing else touches the field.
 	recordMu        sync.Mutex
-	turnWriteMu     sync.Mutex // orders turn and attention writes; no provider calls or sends
+	projectionMu    sync.Mutex // orders durable-to-live projections; no provider calls or sends
 	chiefDispatchMu sync.Mutex // orders daemon prompts and checkpoint delivery for this Chief session
 	permissionMu    sync.Mutex // Serialize the pending check and response across clients.
 	record          store.AgentRecord
@@ -3545,21 +3545,13 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	// blocked, and the agent_update it triggers must already carry the new message time. Persist
 	// before advancing memory or dispatching: a failed key write must not start a turn.
 	stampedAt := time.Now().UTC().Format(time.RFC3339Nano)
-	ownerID := mp.recordSnapshot().ID
-	provider := mp.recordSnapshot().Provider
-	_, updatedStamp, stampErr := s.store.UpdateAgent(ownerID, func(rec *store.AgentRecord) bool {
-		if rec.Provider != provider || rec.ArchivedAt != nil {
-			return false
-		}
-		rec.UpdatedAt = stampedAt
+	ownerID := req.AgentID
+	_, stampErr := s.projectPromptUpdate(mp, func(rec *store.AgentRecord) {
+		rec.UpdatedAt = laterRFC3339(rec.UpdatedAt, stampedAt)
 		rec.LastUserMessageAt = &stampedAt
-		return true
 	})
-	if stampErr != nil || !updatedStamp {
+	if stampErr != nil {
 		mp.transition.CompareAndSwap(change, nil)
-		if stampErr == nil {
-			stampErr = errors.New("agent record changed before send")
-		}
 		slog.Warn("could not save agent message timestamp", "agentId", ownerID, "error", stampErr)
 		_ = s.sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
 			"requestId": req.RequestID,
@@ -3569,10 +3561,6 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		})
 		return
 	}
-	mp.mutateRecord(func(rec *store.AgentRecord) {
-		rec.UpdatedAt = stampedAt
-		rec.LastUserMessageAt = &stampedAt
-	})
 
 	// The row goes in after the prompt is accepted but before the turn can be observed: the provider
 	// may echo it late or not at all, and the client that just sent it must be able to see it (and
@@ -3654,31 +3642,21 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		}
 	}
 
-	status := resolveAgentStatus(mp.recordSnapshot().LastStatus, mp.session.Status())
-	_, updatedSent, sentErr := s.store.UpdateAgent(ownerID, func(rec *store.AgentRecord) bool {
-		if rec.Provider != provider || rec.ArchivedAt != nil {
-			return false
-		}
-		rec.LastStatus = status
-		return true
-	})
-	sent := mp.recordSnapshot()
-	sentOK := false
-	if sentErr == nil && updatedSent {
-		sent = mp.mutateRecord(func(rec *store.AgentRecord) {
+	before := mp.recordSnapshot().LastStatus
+	status := resolveAgentStatus(before, mp.session.Status())
+	sent, sentErr := s.projectPromptUpdate(mp, func(rec *store.AgentRecord) {
+		// A terminal callback may have settled while Status was reading.
+		if rec.LastStatus == before {
 			rec.LastStatus = status
-		})
-		sentOK = true
-	} else {
-		if sentErr == nil {
-			sentErr = errors.New("agent record changed before status save")
 		}
+	})
+	if sentErr != nil {
 		slog.Warn("could not save agent send status", "agentId", ownerID, "error", sentErr)
 	}
 
 	// A steer into a running turn produces no provider turn event, so nothing else would tell the
 	// clients that this agent has a new message time.
-	if joinRunningTurn && sentOK {
+	if joinRunningTurn && sentErr == nil {
 		s.broadcastAgentUpdate(sent)
 	}
 
@@ -5106,16 +5084,6 @@ func (s *Server) syncPiPersistence(mp *managedPi) {
 	}
 }
 
-func samePersistenceIdentity(a, b *store.AgentPersistenceHandle) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	if a.Provider != b.Provider || a.SessionID != b.SessionID {
-		return false
-	}
-	return reflect.DeepEqual(a.NativeHandle, b.NativeHandle)
-}
-
 func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 	if mp == nil || mp.session == nil {
 		return nil
@@ -5168,16 +5136,10 @@ func (s *Server) persistSessionState(mp *managedPi, st *sdk.SessionState) error 
 			return errors.New("native persistence does not match the owned runtime")
 		}
 		newHandle := &store.AgentPersistenceHandle{Provider: rec.Provider, SessionID: sid, NativeHandle: handle}
+		mp.projectionMu.Lock()
+		defer mp.projectionMu.Unlock()
 		saved, updated, err := s.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
-			if current.Provider != rec.Provider || current.ArchivedAt != nil {
-				return false
-			}
-			if rec.Persistence != nil && current.Persistence == nil {
-				return false
-			}
-			if current.Persistence != nil &&
-				!samePersistenceIdentity(current.Persistence, rec.Persistence) &&
-				!samePersistenceIdentity(current.Persistence, newHandle) {
+			if !canPersistHandle(current, rec, newHandle) {
 				return false
 			}
 			metadata := map[string]any(nil)
@@ -5247,17 +5209,13 @@ func (s *Server) persistSessionState(mp *managedPi, st *sdk.SessionState) error 
 	if rec.ProviderHistory != nil {
 		timelineRows = dedupeSubmittedPrompts(visibleTimelineEntries(mp.session.Timeline()))
 	}
+	// The provider reads above may block. Serialize only the store commit and
+	// live projection so a turn never observes half of a first-handle sync.
+	mp.projectionMu.Lock()
+	defer mp.projectionMu.Unlock()
 	historyPersisted := false
 	saved, updated, err := s.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
-		if current.Provider != rec.Provider || current.ArchivedAt != nil {
-			return false
-		}
-		if rec.Persistence != nil && current.Persistence == nil {
-			return false
-		}
-		if current.Persistence != nil &&
-			!samePersistenceIdentity(current.Persistence, rec.Persistence) &&
-			!samePersistenceIdentity(current.Persistence, newPersistence) {
+		if !canPersistHandle(current, rec, newPersistence) {
 			return false
 		}
 		current.CapabilitySnapshot = &observedCapabilities
@@ -6934,7 +6892,7 @@ func (s *Server) restartAgentSession(ctx context.Context, mp *managedPi) (*manag
 	if stored.ArchivedAt != nil {
 		return nil, fmt.Errorf("agent is archived: %s", rec.ID)
 	}
-	if !sameRestoreOwner(stored, mp.recordSnapshot()) {
+	if !sameSessionOwner(stored, mp.recordSnapshot()) {
 		return nil, errors.New("agent changed before restart")
 	}
 	previous := mp.session.Timeline()

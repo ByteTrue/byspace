@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -121,6 +122,139 @@ func TestHandoffRejectionCannotChangeRetiredOwner(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHandoffAttemptRequiresOriginalProviderSegment(t *testing.T) {
+	srv, mp, peer, rec := newPendingHandoff(t, t.TempDir())
+	replacement := rec.Clone()
+	replacement.ProviderHistory.Previous = []store.PreviousProviderSession{{Provider: "another-source", SwitchedAt: "2026-01-02T00:00:00Z"}}
+	if err := srv.store.UpsertAgent(replacement); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.promptSession(t.Context(), mp, "stale", nil, ""); err == nil || len(peer.promptedTexts()) != 0 {
+		t.Errorf("stale segment dispatched a handoff: %v, prompts=%v", err, peer.promptedTexts())
+	}
+	saved, err := srv.store.GetAgent(rec.ID)
+	if err != nil || saved == nil || !saved.ProviderHistory.SameSegment(replacement.ProviderHistory) {
+		t.Fatalf("stale attempt mutated replacement journal: %+v %v", saved, err)
+	}
+}
+
+func TestSendAgentMessageRejectsReplacedSessionBeforeStamp(t *testing.T) {
+	srv, _, peer, rec := newPendingHandoff(t, t.TempDir())
+	rec.Persistence = &store.AgentPersistenceHandle{Provider: rec.Provider, SessionID: "other", NativeHandle: "other"}
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	sink := &recordingSink{}
+	srv.handleSendAgentMessage(t.Context(), sink, request(t, map[string]any{"agentId": rec.ID, "text": "do not send", "requestId": "stale"}))
+	reply := lastSessionPayload[struct {
+		Accepted bool
+		Error    string
+	}](t, sink, "send_agent_message_response")
+	if reply.Accepted || reply.Error == "" || len(peer.promptedTexts()) != 0 {
+		t.Fatalf("stale send: %+v, prompts=%v", reply, peer.promptedTexts())
+	}
+	saved, err := srv.store.GetAgent(rec.ID)
+	if err != nil || saved == nil || saved.LastUserMessageAt != nil || saved.UpdatedAt != rec.UpdatedAt {
+		t.Fatalf("stale send stamped replacement: %+v %v", saved, err)
+	}
+}
+
+func TestSendAgentMessageCannotProjectAcceptedPromptIntoReplacedSession(t *testing.T) {
+	srv, _, peer, rec := newPendingHandoff(t, t.TempDir())
+	peer.SeedTimeline([]sdk.TimelineEntry{{Seq: 1, Item: sdk.TimelineItem{Type: "user_message", Text: "old session"}}})
+	peer.promptHook = func() {
+		_, updated, err := srv.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
+			current.Persistence = &store.AgentPersistenceHandle{Provider: rec.Provider, SessionID: "other", NativeHandle: "other"}
+			current.LastStatus = "closed"
+			return true
+		})
+		if err != nil || !updated {
+			t.Fatalf("failed to replace session: %v", err)
+		}
+	}
+	sink := &recordingSink{}
+	srv.handleSendAgentMessage(t.Context(), sink, request(t, map[string]any{"agentId": rec.ID, "text": "accepted", "requestId": "accepted"}))
+	reply := lastSessionPayload[struct{ Accepted bool }](t, sink, "send_agent_message_response")
+	if !reply.Accepted || len(peer.promptedTexts()) != 1 {
+		t.Fatalf("lost the accepted prompt: %+v, prompts=%v", reply, peer.promptedTexts())
+	}
+	saved, err := srv.store.GetAgent(rec.ID)
+	if err != nil || saved == nil || handoffPersistenceID(*saved) != "other" || saved.ProviderHistory == nil {
+		t.Fatalf("lost replacement: %+v %v", saved, err)
+	}
+	if saved.LastStatus != "closed" || len(saved.ProviderHistory.Snapshot) != 0 {
+		t.Fatalf("accepted send overwrote replacement: status=%s, rows=%v", saved.LastStatus, saved.ProviderHistory.Snapshot)
+	}
+}
+
+type overlappingPromptTimeline struct {
+	idleStubSession
+	afterRead func()
+}
+
+func (p *overlappingPromptTimeline) Timeline() []sdk.TimelineEntry {
+	rows := p.idleStubSession.Timeline()
+	if finish := p.afterRead; finish != nil {
+		p.afterRead = nil
+		finish()
+	}
+	return rows
+}
+
+func TestPersistProviderSwitchTimelineCannotUndoOverlappingCompletion(t *testing.T) {
+	srv := newFactoryTestServer(t, t.TempDir())
+	rec := store.AgentRecord{ID: "switched", Cwd: t.TempDir(), Provider: "mock", LastStatus: "idle",
+		Persistence:     &store.AgentPersistenceHandle{Provider: "mock", SessionID: "target", NativeHandle: "target"},
+		ProviderHistory: &store.ProviderHistory{},
+	}
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	peer := &overlappingPromptTimeline{}
+	mp, err := srv.registerAgentSession(rec, peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer.emit(map[string]any{"type": "turn_start", "turnId": "fast"})
+	peer.SeedTimeline([]sdk.TimelineEntry{{Seq: 1, Item: sdk.TimelineItem{Type: "user_message", Text: "question"}}})
+	peer.afterRead = func() {
+		peer.SeedTimeline([]sdk.TimelineEntry{{Seq: 2, Item: sdk.TimelineItem{Type: "assistant_message", Text: "answer"}}})
+		peer.emit(map[string]any{"type": "byspace_turn_completed", "turnId": "fast"})
+	}
+	srv.persistProviderSwitchTimeline(mp)
+	saved, err := srv.store.GetAgent(rec.ID)
+	if err != nil || saved == nil || saved.LastStatus != "idle" || !saved.RequiresAttention {
+		t.Fatalf("turn did not settle: %+v %v", saved, err)
+	}
+	want := peer.Timeline()
+	live := mp.recordSnapshot()
+	if !reflect.DeepEqual(saved.ProviderHistory.Snapshot, want) || !reflect.DeepEqual(live.ProviderHistory.Snapshot, want) {
+		t.Fatalf("accepted prompt lost the answer: disk=%v live=%v", saved.ProviderHistory.Snapshot, live.ProviderHistory.Snapshot)
+	}
+}
+
+func TestHandoffResolutionRefusesReplacedFrozenHistory(t *testing.T) {
+	srv, mp, _, rec := newPendingHandoff(t, t.TempDir())
+	if err := srv.promptSession(t.Context(), mp, "uncertain", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	before, err := srv.store.GetAgent(rec.ID)
+	if err != nil || before == nil || !handoffRecordUncertain(*before) {
+		t.Fatalf("missing durable attempt: %+v %v", before, err)
+	}
+	replacement := before.Clone()
+	replacement.ProviderHistory.Previous = []store.PreviousProviderSession{{Provider: "other", SwitchedAt: "2026-01-03T00:00:00Z"}}
+	if err := srv.store.UpsertAgent(replacement); err != nil {
+		t.Fatal(err)
+	}
+	observer := attachRecordingSink(srv)
+	accepted, problem := resolveHandoffMessage(t, srv, &recordingSink{}, handoffResolutionMessage(*before))
+	if accepted || problem == "" || observer.count() != 0 {
+		t.Errorf("resolved the wrong handoff: accepted=%v error=%q frames=%v", accepted, problem, sessionTypes(observer))
+	}
+	assertStillUncertain(t, srv, rec.ID, before.ProviderHistory.ContextAttemptID)
 }
 
 func TestHandoffAttemptRequiresOriginalNativeSession(t *testing.T) {

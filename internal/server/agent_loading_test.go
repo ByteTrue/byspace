@@ -115,16 +115,8 @@ func TestArchiveWaitsForColdLoadBeforeChoosingNativeOwner(t *testing.T) {
 // An archived agent is history. Resuming it would resurrect a conversation the user removed
 // and start spending tokens on it again.
 func TestEnsureAgentLoadedRejectsArchived(t *testing.T) {
-	tmp := t.TempDir()
-	workDir := filepath.Join(tmp, "project")
-	if err := os.MkdirAll(workDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer srv.Close()
+	workDir := t.TempDir()
+	srv := newStubFactoryTestServer(t, "pi", "")
 
 	archived := "2026-01-01T00:00:00Z"
 	rec := store.AgentRecord{
@@ -135,8 +127,8 @@ func TestEnsureAgentLoadedRejectsArchived(t *testing.T) {
 	if err := srv.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
 	}
-	if _, loadErr := srv.ensureAgentLoaded("agt_arch"); loadErr == nil {
-		t.Fatal("loading an archived agent must fail")
+	if _, loadErr := srv.ensureAgentLoaded("agt_arch"); loadErr == nil || !strings.Contains(loadErr.Error(), "archived") {
+		t.Fatalf("expected rejection for archived agent, got %v", loadErr)
 	}
 	srv.mu.Lock()
 	count := len(srv.agents)
@@ -149,16 +141,8 @@ func TestEnsureAgentLoadedRejectsArchived(t *testing.T) {
 // A record naming a provider this build does not register must fail with that reason rather
 // than an opaque exec error.
 func TestEnsureAgentLoadedRejectsUnknownProvider(t *testing.T) {
-	tmp := t.TempDir()
-	workDir := filepath.Join(tmp, "project")
-	if err := os.MkdirAll(workDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer srv.Close()
+	workDir := t.TempDir()
+	srv := newStubFactoryTestServer(t, "pi", "")
 
 	rec := store.AgentRecord{
 		ID: "agt_unknown", Cwd: workDir, Provider: "not-a-provider",

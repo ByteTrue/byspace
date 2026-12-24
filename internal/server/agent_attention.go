@@ -109,20 +109,20 @@ func (s *Server) commitAgentAttention(agentID string, change func(*store.AgentRe
 	s.mu.Lock()
 	mp := s.agents[agentID]
 	s.mu.Unlock()
-	var provider string
+	var owner store.AgentRecord
 	if mp != nil {
-		mp.turnWriteMu.Lock()
-		defer mp.turnWriteMu.Unlock()
+		mp.projectionMu.Lock()
+		defer mp.projectionMu.Unlock()
 		s.mu.Lock()
 		current := s.agents[agentID] == mp && !mp.closing.Load()
 		s.mu.Unlock()
 		if !current {
 			return nil, false
 		}
-		provider = mp.recordSnapshot().Provider
+		owner = mp.recordSnapshot()
 	}
 	saved, updated, err := s.store.UpdateAgent(agentID, func(rec *store.AgentRecord) bool {
-		if rec.ArchivedAt != nil || (mp != nil && rec.Provider != provider) {
+		if rec.ArchivedAt != nil || (mp != nil && !sameSessionOwner(rec, owner)) {
 			return false
 		}
 		return change(rec, mp != nil)

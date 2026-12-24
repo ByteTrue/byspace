@@ -1,8 +1,6 @@
 package server
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/store"
@@ -10,17 +8,23 @@ import (
 
 func attentionServer(t *testing.T) *Server {
 	t.Helper()
-	tmp := t.TempDir()
-	work := filepath.Join(tmp, "w")
-	if err := os.MkdirAll(work, 0o755); err != nil {
+	return newFactoryTestServer(t, t.TempDir())
+}
+
+func TestMarkAttentionRefusesReplacedSession(t *testing.T) {
+	srv, _, _, rec := newPendingHandoff(t, t.TempDir())
+	rec.Persistence = &store.AgentPersistenceHandle{Provider: rec.Provider, SessionID: "new", NativeHandle: "new"}
+	if err := srv.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)}))
-	if err != nil {
-		t.Fatal(err)
+	observer := attachRecordingSink(srv)
+	if srv.markAgentAttention(rec.ID, AttentionReasonFinished, "2026-01-02T00:00:00Z") {
+		t.Error("stale owner marked the replacement finished")
 	}
-	t.Cleanup(func() { _ = srv.Close() })
-	return srv
+	saved, err := srv.store.GetAgent(rec.ID)
+	if err != nil || saved == nil || saved.RequiresAttention || saved.AttentionTimestamp != nil || observer.count() != 0 {
+		t.Fatalf("replacement received a stale badge: %+v %v, frames=%v", saved, err, sessionTypes(observer))
+	}
 }
 
 func putAgent(t *testing.T, srv *Server, id, workspaceID, status string, extra func(*store.AgentRecord)) {

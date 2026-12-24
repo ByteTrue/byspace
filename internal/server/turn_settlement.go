@@ -63,21 +63,12 @@ func (s *Server) currentTurnRecord(mp *managedPi, id string, seq int64) (store.A
 	return rec, rec.ArchivedAt == nil
 }
 
-func sameTurnOwner(current *store.AgentRecord, owner store.AgentRecord) bool {
-	if current.ProviderHistory != nil || owner.ProviderHistory != nil {
-		return sameHandoffTarget(current, owner)
-	}
-	// Initial handle sync may have committed just before the first turn.
-	return current.ArchivedAt == nil && current.Provider == owner.Provider &&
-		(owner.Persistence == nil || samePersistenceIdentity(current.Persistence, owner.Persistence))
-}
-
 // A terminal write can already be inside the store when the provider announces
 // its next turn. Order the two commits so a cold read cannot inherit the old
 // outcome while the live session has already advanced to running.
 func (s *Server) commitTurnStart(mp *managedPi, id string, seq int64, turnID, at string, poll bool) (store.AgentRecord, bool) {
-	mp.turnWriteMu.Lock()
-	defer mp.turnWriteMu.Unlock()
+	mp.projectionMu.Lock()
+	defer mp.projectionMu.Unlock()
 	owner, ok := s.currentTurnRecord(mp, id, seq)
 	if !ok {
 		return store.AgentRecord{}, false
@@ -88,7 +79,7 @@ func (s *Server) commitTurnStart(mp *managedPi, id string, seq int64, turnID, at
 		record.LastActivityAt = laterRFC3339(record.LastActivityAt, at)
 	}
 	_, updated, err := s.store.UpdateAgent(id, func(current *store.AgentRecord) bool {
-		if !sameTurnOwner(current, owner) {
+		if !sameSessionOwner(current, owner) {
 			return false
 		}
 		project(current)
@@ -158,14 +149,14 @@ func (s *Server) settleTurn(mp *managedPi, id string, end turnEnd) (turnSettleme
 
 	// Serialize the operation with new starts and manual badge changes.
 	// Server.mu and the runtime record lock stay free during the write.
-	mp.turnWriteMu.Lock()
-	defer mp.turnWriteMu.Unlock()
+	mp.projectionMu.Lock()
+	defer mp.projectionMu.Unlock()
 	owner, ok := s.currentTurnRecord(mp, id, end.seq)
 	if !ok || !s.acceptsTurnID(mp, end.id) {
 		return settled, false, nil
 	}
 	saved, updated, err := s.store.UpdateAgent(id, func(rec *store.AgentRecord) bool {
-		if !sameTurnOwner(rec, owner) {
+		if !sameSessionOwner(rec, owner) {
 			return false
 		}
 		end.project(rec, rows)
