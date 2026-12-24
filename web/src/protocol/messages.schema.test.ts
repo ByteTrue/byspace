@@ -64,12 +64,14 @@ describe("wire schema compatibility", () => {
       serverId: "srv_1",
       hostname: "  linux  ",
       version: "  ",
+      machineKind: "  laptop  ",
     };
     expect(ServerInfoStatusPayloadSchema.parse(input)).toEqual(input);
     expect(parseServerInfoStatusPayload(input)).toEqual({
       ...input,
       hostname: "linux",
       version: null,
+      machineKind: "laptop",
     });
     expect(parseServerInfoStatusPayload({ ...input, serverId: "  " })).toBeNull();
     expect(parseServerInfoStatusPayload({ ...input, permissions: ["unrecognised"] })).toBeNull();
@@ -81,13 +83,16 @@ describe("wire schema compatibility", () => {
       serverId: "srv_1",
       hostname: 42,
       version: false,
+      machineKind: { unexpected: true },
       permissions: [],
       features: { webPush: true },
     };
+    expect(ServerInfoStatusPayloadSchema.parse(input)).toEqual(input);
     expect(parseServerInfoStatusPayload(input)).toEqual({
       ...input,
       hostname: null,
       version: null,
+      machineKind: null,
     });
     expect(parseServerInfoStatusPayload({ ...input, permissions: ["unrecognised"] })).toBeNull();
     expect(parseServerInfoStatusPayload({ ...input, serverId: false })).toBeNull();

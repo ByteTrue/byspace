@@ -10,7 +10,7 @@ export const ServerInfoStatusPayloadSchema = z
     version: z.unknown().optional(),
     // Best-effort machine kind detected by the daemon (e.g. "laptop", "mini", "cloud").
     // The UI maps unknown machine kinds to its generic icon.
-    machineKind: z.string().nullable().optional(),
+    machineKind: z.unknown().optional(),
     // VAPID application server public key (base64url, uncompressed P-256 point).
     // Only meaningful when features.webPush is true.
     webPushPublicKey: z.string().regex(/\S/).optional(),
@@ -59,12 +59,13 @@ function displayString(value: unknown): string | null {
 export function parseServerInfoStatusPayload(payload: unknown) {
   const parsed = ServerInfoStatusPayloadSchema.safeParse(payload);
   if (!parsed.success) return null;
-  const { serverId, hostname, version, webPushPublicKey } = parsed.data;
+  const { serverId, hostname, version, machineKind, webPushPublicKey, ...rest } = parsed.data;
   return {
-    ...parsed.data,
+    ...rest,
     serverId: serverId.trim(),
     hostname: displayString(hostname),
     version: displayString(version),
+    ...(machineKind !== undefined ? { machineKind: displayString(machineKind) } : {}),
     ...(webPushPublicKey !== undefined ? { webPushPublicKey: webPushPublicKey.trim() } : {}),
   };
 }
