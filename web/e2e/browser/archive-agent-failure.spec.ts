@@ -1,5 +1,3 @@
-import { mkdir, rename, rm, rmdir, writeFile } from "node:fs/promises";
-import path from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { test } from "../support/fixtures";
 import {
@@ -11,85 +9,16 @@ import {
   openSessions,
   resetSeededPageState,
 } from "../support/helpers/archive-tab";
+import {
+  breakAgentRecordWrite,
+  expectArchivedAtOrAfter,
+  fetchArchivedAt,
+  requireTestHome,
+  type BrokenAgentRecordWrite,
+} from "../support/helpers/archive-failure";
 import { composerLocator } from "../support/helpers/composer";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { getServerId } from "../support/helpers/server-id";
-
-function projectDirNameFromCwd(cwd: string): string {
-  const trimmed = cwd.replace(/[\\/]+$/u, "");
-  if (!trimmed) {
-    return "root";
-  }
-  const parts = trimmed.split(/[/\\:]+/u).filter(Boolean);
-  return parts.length === 0 ? "root" : parts.join("-");
-}
-
-interface BrokenAgentRecordWrite {
-  repair(): Promise<void>;
-}
-
-async function breakAgentRecordWrite(input: {
-  home: string;
-  cwd: string;
-  agentId: string;
-}): Promise<BrokenAgentRecordWrite> {
-  const projectDir = path.join(input.home, "agents", projectDirNameFromCwd(input.cwd));
-  const recordPath = path.join(projectDir, `${input.agentId}.json`);
-  const relocatedRecordPath = path.join(input.home, "agents", `${input.agentId}.json`);
-  await rename(recordPath, relocatedRecordPath);
-  await rmdir(projectDir);
-  await writeFile(projectDir, "blocked", "utf8");
-  let repaired = false;
-  return {
-    async repair() {
-      if (repaired) {
-        return;
-      }
-      repaired = true;
-      await rm(projectDir, { force: true });
-      await mkdir(projectDir, { recursive: true });
-      await rename(relocatedRecordPath, recordPath);
-    },
-  };
-}
-
-function requireTestHome(): string {
-  const home = process.env.E2E_BYSPACE_HOME;
-  if (!home) {
-    throw new Error("E2E_BYSPACE_HOME is not set - expected from the Playwright worker fixture.");
-  }
-  return home;
-}
-
-type SeedConnection = Awaited<ReturnType<typeof seedMockAgentWorkspace>>["connection"];
-
-async function fetchArchivedAt(
-  connection: SeedConnection,
-  agentId: string,
-): Promise<string | null> {
-  const result = await connection.fetchAgent({ agentId });
-  return result?.agent.archivedAt ?? null;
-}
-
-async function expectArchivedAtOrAfter(
-  connection: SeedConnection,
-  agentId: string,
-  earliest: number,
-): Promise<void> {
-  let archivedAtMs = Number.NaN;
-  await expect
-    .poll(
-      async () => {
-        const archivedAt = await fetchArchivedAt(connection, agentId);
-        archivedAtMs = archivedAt === null ? Number.NaN : Date.parse(archivedAt);
-        return archivedAtMs;
-      },
-      { timeout: 30_000 },
-    )
-    .toBeGreaterThanOrEqual(earliest);
-  expect(Number.isNaN(archivedAtMs)).toBe(false);
-  expect(archivedAtMs).toBeLessThanOrEqual(Date.now());
-}
 
 async function expectArchiveFailureToast(page: Page) {
   const toast = page.getByTestId("archive-agent-failure-toast");

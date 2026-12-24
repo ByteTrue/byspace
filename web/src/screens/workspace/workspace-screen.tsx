@@ -184,8 +184,8 @@ import {
   buildBulkCloseConfirmationMessage,
   type BulkCloseConfirmationLabels,
   classifyBulkClosableTabs,
-  closeBulkWorkspaceTabs,
 } from "@/screens/workspace/workspace-bulk-close";
+import { useWorkspaceBulkClose } from "@/screens/workspace/use-workspace-bulk-close";
 import { resolveCloseAgentTabPolicy } from "@/subagents";
 import {
   getPanelInstanceAttributes,
@@ -2148,6 +2148,20 @@ function WorkspaceScreenContent({
     }),
     [t],
   );
+  const bulkCloseController = useWorkspaceBulkClose({
+    serverId: normalizedServerId,
+    workspaceId: normalizedWorkspaceId,
+    persistenceKey,
+    isRouteFocused,
+    closeTab,
+    closeWorkspaceTabWithCleanup,
+    archiveAgent,
+    queryClient,
+    toast,
+    onClosedTabIds: (tabIds) => {
+      setHoveredCloseTabKey((current) => (current && tabIds.has(current) ? null : current));
+    },
+  });
   const explorerSidebarToggleLabel = isExplorerSidebarShowing
     ? t("workspace.tabs.explorerSidebar.close")
     : t("workspace.tabs.explorerSidebar.open");
@@ -2570,6 +2584,9 @@ function WorkspaceScreenContent({
       logLabel: string;
     }): Promise<boolean> => {
       const { tabsToClose, title, logLabel } = input;
+      if (bulkCloseController.isPending()) {
+        return false;
+      }
       if (tabsToClose.length === 0) {
         return true;
       }
@@ -2616,49 +2633,13 @@ function WorkspaceScreenContent({
         return false;
       }
 
-      await closeBulkWorkspaceTabs({
-        connection,
-        groups,
-        closeTab,
-        closeLayoutOnlyAgent: async (agentId) => {
-          if (!connection) {
-            throw new Error(t("common.errors.daemonConnectionUnavailable"));
-          }
-          const connectionId = await getOrCreateConnectionId();
-          await connection.updateAgent(agentId, {
-            labels: { [getOpenAgentTabLabel(connectionId)]: "false" },
-          });
-          const latestAgent =
-            useSessionStore.getState().sessions[normalizedServerId]?.agents?.get(agentId) ?? null;
-          if (resolveCloseAgentTabPolicy(latestAgent).kind === "archive-on-close") {
-            await archiveAgent({ serverId: normalizedServerId, agentId });
-          }
-        },
-        closeWorkspaceTabWithCleanup: (cleanupInput) => {
-          if (!persistenceKey) {
-            return;
-          }
-          closeWorkspaceTabWithCleanup(cleanupInput);
-        },
-        logLabel,
-        warn: (message, payload) => {
-          console.warn(message, payload);
-        },
-      });
-
-      const closedKeys = new Set(tabsToClose.map((tab) => tab.key));
-      setHoveredCloseTabKey((current) => (current && closedKeys.has(current) ? null : current));
-      return true;
+      return bulkCloseController.closeTabs({ groups, logLabel });
     },
     [
-      archiveAgent,
       bulkCloseConfirmationLabels,
-      connection,
-      closeTab,
-      closeWorkspaceTabWithCleanup,
+      bulkCloseController,
       normalizedServerId,
       normalizedWorkspaceId,
-      persistenceKey,
       t,
     ],
   );
