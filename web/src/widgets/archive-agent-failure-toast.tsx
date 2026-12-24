@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { i18n } from "@/i18n/i18next";
 import { classifyArchiveAgentFailure, type ArchiveAgentFailureKind } from "@/agent-archive/failure";
 import type { ToastApi } from "@/widgets/toast-host";
 import { Button } from "@/ui/button";
@@ -31,6 +32,17 @@ export function ArchiveAgentFailureToastContent({
       </Button>
     </div>
   );
+}
+
+export function showUnexpectedArchiveError(
+  toast: Pick<ToastApi, "show">,
+  target: ArchiveAgentTarget,
+): void {
+  toast.show(i18n.t("common.errors.unexpected"), {
+    id: archiveAgentFailureToastId(target),
+    variant: "error",
+    durationMs: null,
+  });
 }
 
 export function showArchiveAgentFailureToast(input: {

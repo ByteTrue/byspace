@@ -27,19 +27,18 @@ export function useArchiveFinishedSubagents({
   parentAgentId,
   rows,
 }: UseArchiveFinishedSubagentsInput): ArchiveFinishedSubagentsCapability {
-  const { archiveAgent } = useArchiveAgent();
+  const { archiveAgentOrThrow } = useArchiveAgent();
   const archiveFinished = useMemo<ArchiveFinishedSubagents>(
     () =>
       createArchiveFinishedSubagents([], {
         parentAgentId,
         getManagedSubagent: (id) => useSessionStore.getState().sessions[serverId]?.agents.get(id),
-        archiveManagedSubagent: (id) =>
-          archiveAgent({ serverId, agentId: id }, { reportError: false }),
+        archiveManagedSubagent: (id) => archiveAgentOrThrow({ serverId, agentId: id }),
         dismissProviderSubagents: (ids) => {
           useProviderSubagentStore.getState().hideFromTrack(serverId, parentAgentId, ids);
         },
       }),
-    [archiveAgent, parentAgentId, serverId],
+    [archiveAgentOrThrow, parentAgentId, serverId],
   );
   const state = useSyncExternalStore(
     archiveFinished.subscribe,

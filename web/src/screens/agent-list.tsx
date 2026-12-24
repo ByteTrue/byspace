@@ -505,8 +505,7 @@ export function AgentList({
         setActionAgent(agent);
         return;
       }
-      // Failures stay visible through the archive mutation's retryable error toast.
-      void archiveAgent({ serverId: agent.serverId, agentId: agent.id }).catch(() => {});
+      void archiveAgent({ serverId: agent.serverId, agentId: agent.id });
     },
     [archiveAgent],
   );
@@ -519,8 +518,7 @@ export function AgentList({
     if (!actionAgent || !actionConnection) {
       return;
     }
-    // Failures stay visible through the archive mutation's retryable error toast.
-    void archiveAgent({ serverId: actionAgent.serverId, agentId: actionAgent.id }).catch(() => {});
+    void archiveAgent({ serverId: actionAgent.serverId, agentId: actionAgent.id });
     setActionAgent(null);
   }, [actionAgent, actionConnection, archiveAgent]);
 

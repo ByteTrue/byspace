@@ -1514,7 +1514,7 @@ function WorkspaceScreenContent({
     onScriptTerminalStarted: handleScriptTerminalStarted,
     onViewTerminal: handleViewScriptTerminal,
   });
-  const { archiveAgent } = useArchiveAgent();
+  const { archiveAgent, archiveAgentOrThrow } = useArchiveAgent();
 
   const { checkoutQuery, isCheckoutStatusLoading } = useWorkspaceCheckoutStatus({
     connection,
@@ -2157,7 +2157,7 @@ function WorkspaceScreenContent({
     isTabClosing,
     closeTab,
     closeWorkspaceTabWithCleanup,
-    archiveAgent,
+    archiveAgent: archiveAgentOrThrow,
     queryClient,
     toast,
     onClosedTabIds: (tabIds) => {
@@ -2348,8 +2348,7 @@ function WorkspaceScreenContent({
           return;
         }
 
-        // The archive mutation restores the agent and shows a persistent retryable error toast.
-        void archiveAgent({ serverId: normalizedServerId, agentId }).catch(() => {});
+        void archiveAgent({ serverId: normalizedServerId, agentId });
       });
     },
     [
