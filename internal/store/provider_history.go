@@ -1,7 +1,10 @@
 package store
 
 import (
+	"bytes"
+	"encoding/json"
 	"reflect"
+	"slices"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
@@ -33,8 +36,23 @@ func (a *ProviderHistory) SameSegment(b *ProviderHistory) bool {
 	return a.Context == b.Context &&
 		a.ContextPending == b.ContextPending &&
 		a.ContextAttemptID == b.ContextAttemptID &&
-		reflect.DeepEqual(a.Prefix, b.Prefix) &&
-		reflect.DeepEqual(a.Previous, b.Previous)
+		slices.EqualFunc(a.Prefix, b.Prefix, sameFrozenValue[sdk.TimelineEntry]) &&
+		slices.EqualFunc(a.Previous, b.Previous, sameFrozenValue[PreviousProviderSession])
+}
+
+// The live provider may supply typed arrays or integer fields inside a tool
+// result. Store reloads them as []any and float64. Compare their persisted
+// representation only for the rows that differ, never the growing snapshot.
+func sameFrozenValue[T any](a, b T) bool {
+	if reflect.DeepEqual(a, b) {
+		return true
+	}
+	left, err := json.Marshal(a)
+	if err != nil {
+		return false
+	}
+	right, err := json.Marshal(b)
+	return err == nil && bytes.Equal(left, right)
 }
 
 func (h *ProviderHistory) clone() *ProviderHistory {
@@ -54,6 +72,12 @@ func (h *ProviderHistory) clone() *ProviderHistory {
 func cloneHistory(rows []sdk.TimelineEntry) []sdk.TimelineEntry {
 	out := append([]sdk.TimelineEntry(nil), rows...)
 	for i := range out {
+		if duration := out[i].Item.DurationMs; duration != nil {
+			ms := *duration
+			out[i].Item.DurationMs = &ms
+		}
+		out[i].Item.Items = slices.Clone(out[i].Item.Items)
+		out[i].Item.Error = cloneAny(out[i].Item.Error)
 		out[i].Item.Metadata = cloneAnyMap(out[i].Item.Metadata)
 		out[i].Item.Detail = cloneAny(out[i].Item.Detail)
 		out[i].Item.Details = cloneAny(out[i].Item.Details)

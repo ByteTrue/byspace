@@ -34,18 +34,20 @@ type TimelineItem struct {
 	Message string `json:"message,omitempty"`
 	// Metadata is a tool_call's side channel: nested codemode rows read parentToolCallId and
 	// nestedSummary out of it to fold their calls under the parent.
-	Metadata map[string]any `json:"-"`
+	// MarshalJSON selects the fields for each variant. These tags make those
+	// same fields readable when Store reloads a frozen provider segment.
+	Metadata map[string]any `json:"metadata,omitempty"`
 	// The custom_message item's fields. Display is required even when false, so MarshalJSON
 	// emits it unconditionally rather than relying on a struct tag.
 	CustomType string `json:"customType,omitempty"`
-	Display    bool   `json:"-"`
+	Display    bool   `json:"display"`
 	Content    string `json:"content,omitempty"`
-	Details    any    `json:"-"`
+	Details    any    `json:"details,omitempty"`
 	// Items is the todo item's task list.
-	Items []TaskItem `json:"-"`
+	Items []TaskItem `json:"items,omitempty"`
 	// Trigger distinguishes manual and automatic compaction rows.
-	Trigger   string `json:"-"`
-	PreTokens int    `json:"-"`
+	Trigger   string `json:"trigger,omitempty"`
+	PreTokens int    `json:"preTokens,omitempty"`
 	// CompactionReason is why the provider compacted: "manual", "threshold" or "overflow". It is
 	// a daemon-side signal for the Chief archiver and stays off the wire.
 	CompactionReason string `json:"-"`
