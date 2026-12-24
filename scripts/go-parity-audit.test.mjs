@@ -89,6 +89,362 @@ test("parsed-but-unused inbound fields fail the audit command", () => {
   }
 });
 
+test("inbound fields require a real decoded request target, not a mentioned type or bare tag", () => {
+  const protocol = `
+export const DemoRequestSchema = z.object({
+  type: z.literal("demo.request"),
+  requestId: z.string(),
+  used: z.string().optional(),
+  hidden: z.string().optional(),
+});
+`;
+  const goSource = `
+package server
+
+type DemoRequest struct {
+  RequestID string \`json:"requestId"\`
+  Used      string \`json:"used"\`
+  Hidden    string \`json:"hidden"\`
+}
+
+func (s *Server) dispatch(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) {
+  switch msgType {
+  case "demo.request":
+    // DemoRequest is only mentioned here: json:"hidden" in a comment and a string.
+    _ = "DemoRequest"
+    var ghost struct {
+      Hidden string \`json:"hidden"\`
+    }
+    var req struct {
+      RequestID string \`json:"requestId"\`
+      Used      string \`json:"used"\`
+    }
+    _ = json.Unmarshal(raw, &req)
+    respond(req.Used, ghost, map[string]any{"hidden": "response field"})
+  }
+}
+`;
+  const schemas = parseProtocolSchemas(protocol);
+  const gaps = auditInbound(schemas, goSource, new Set(["DemoRequestSchema"]));
+  assert.deepEqual(gaps, [
+    {
+      key: "demo.request",
+      schemaName: "DemoRequestSchema",
+      missing: ["hidden"],
+    },
+  ]);
+});
+
+test("parsed-but-unused field is not masked by another handler or same-named field", () => {
+  const fixtureRoot = mkdtempSync(join(tmpdir(), "byspace-parity-audit-"));
+  try {
+    writeUnusedFieldMaskFixture(fixtureRoot);
+    const report = runAudit(fixtureRoot);
+    assert.deepEqual(report.ignored, [{ field: "parsedOnly", ident: "ParsedOnly" }]);
+    const blocked = spawnSync(
+      process.execPath,
+      [join(repoRoot, "scripts/go-parity-audit.mjs"), "--root", fixtureRoot],
+      { cwd: repoRoot, encoding: "utf8" },
+    );
+    assert.equal(blocked.status, 1);
+    assert.match(blocked.stdout, /parsedOnly \(ParsedOnly\)/);
+  } finally {
+    rmSync(fixtureRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+function writeUnusedFieldMaskFixture(root) {
+  mkdirSync(join(root, "web/src/protocol"), { recursive: true });
+  mkdirSync(join(root, "internal/server"), { recursive: true });
+  mkdirSync(join(root, "internal/agent/pi"), { recursive: true });
+  writeFileSync(
+    join(root, "web/src/protocol/messages.ts"),
+    `import { z } from "zod";
+export const DemoRequestSchema = z.object({
+  type: z.literal("demo.request"),
+  requestId: z.string(),
+  parsedOnly: z.string().optional(),
+  used: z.string().optional(),
+});
+export const SessionInboundMessageSchema = z.discriminatedUnion("type", [DemoRequestSchema]);
+`,
+  );
+  writeFileSync(
+    join(root, "internal/server/demo.go"),
+    `package server
+
+func (s *Server) dispatch(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) {
+  switch msgType {
+  case "demo.request":
+    s.handleDemo(ctx, sink, raw)
+  case "other.request":
+    s.handleOther(ctx, sink, raw)
+  }
+}
+
+func (s *Server) handleDemo(ctx context.Context, sink frameSink, raw json.RawMessage) {
+  var req struct {
+    RequestID  string \`json:"requestId"\`
+    ParsedOnly string \`json:"parsedOnly"\`
+    Used       string \`json:"used"\`
+  }
+  _ = json.Unmarshal(raw, &req)
+  // req.ParsedOnly in a comment and "req.ParsedOnly" in a string are not reads.
+  _ = "req.ParsedOnly"
+  if true { _ = req.ParsedOnly }
+  _ = []any{req.ParsedOnly}
+  sameName := struct {
+    ParsedOnly string \`json:"parsedOnly"\`
+  }{ParsedOnly: "local value"}
+  req.ParsedOnly = "overwritten"
+  respond(req.RequestID, req.Used, sameName.ParsedOnly)
+}
+
+func (s *Server) handleOther(ctx context.Context, sink frameSink, raw json.RawMessage) {
+  var other struct {
+    ParsedOnly string \`json:"parsedOnly"\`
+  }
+  _ = json.Unmarshal(raw, &other)
+  respond(other.ParsedOnly)
+}
+
+func unrelatedValue() string {
+  var other string
+  _ = other
+  return other
+}
+`,
+  );
+}
+
+test("named and cross-package request structs are resolved in their own package", () => {
+  const fixtureRoot = mkdtempSync(join(tmpdir(), "byspace-parity-audit-"));
+  try {
+    writeNamedPackageFixture(fixtureRoot, { localLacksHidden: false });
+    let report = runAudit(fixtureRoot);
+    assert.deepEqual(report.inbound, []);
+    assert.deepEqual(report.ignored, []);
+
+    writeNamedPackageFixture(fixtureRoot, { localLacksHidden: true });
+    report = runAudit(fixtureRoot);
+    assert.deepEqual(report.inbound, [
+      {
+        key: "demo.request",
+        schemaName: "DemoRequestSchema",
+        missing: ["hidden"],
+      },
+    ]);
+    assert.deepEqual(report.ignored, []);
+  } finally {
+    rmSync(fixtureRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+function writeNamedPackageFixture(root, { localLacksHidden }) {
+  mkdirSync(join(root, "web/src/protocol"), { recursive: true });
+  mkdirSync(join(root, "internal/server"), { recursive: true });
+  mkdirSync(join(root, "internal/shared"), { recursive: true });
+  mkdirSync(join(root, "internal/agent/pi"), { recursive: true });
+  writeFileSync(
+    join(root, "web/src/protocol/messages.ts"),
+    `import { z } from "zod";
+export const DemoRequestSchema = z.object({
+  type: z.literal("demo.request"),
+  requestId: z.string(),
+  used: z.string().optional(),
+  hidden: z.string().optional(),
+});
+export const SessionInboundMessageSchema = z.discriminatedUnion("type", [DemoRequestSchema]);
+`,
+  );
+  writeFileSync(
+    join(root, "internal/shared/request.go"),
+    `package shared
+
+type Request struct {
+  RequestID string \`json:"requestId"\`
+  Used      string \`json:"used"\`
+  Hidden    string \`json:"hidden"\`
+}
+`,
+  );
+  const handler = localLacksHidden
+    ? `package server
+
+import "example.com/fixture/internal/shared"
+
+type Request struct {
+  RequestID string \`json:"requestId"\`
+  Used      string \`json:"used"\`
+}
+
+func (s *Server) dispatch(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) {
+  switch msgType {
+  case "demo.request":
+    // shared.Request is only mentioned here, not decoded.
+    _ = "shared.Request"
+    _ = shared.Request{}
+    var req Request
+    _ = json.Unmarshal(raw, &req)
+    respond(req.RequestID, req.Used)
+  }
+}
+`
+    : `package server
+
+import "example.com/fixture/internal/shared"
+
+func (s *Server) dispatch(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) {
+  switch msgType {
+  case "demo.request":
+    var req shared.Request
+    _ = json.Unmarshal(raw, &req)
+    respond(req.RequestID, req.Used, req.Hidden)
+  }
+}
+`;
+  writeFileSync(join(root, "internal/server/demo.go"), handler);
+}
+
+test("cross-function request decoding and consumption follow the parsed value", () => {
+  const fixtureRoot = mkdtempSync(join(tmpdir(), "byspace-parity-audit-"));
+  try {
+    writeDelegationFixture(fixtureRoot, { readAll: true });
+    let report = runAudit(fixtureRoot);
+    assert.deepEqual(report.inbound, []);
+    assert.deepEqual(report.ignored, []);
+
+    writeDelegationFixture(fixtureRoot, { readAll: false });
+    report = runAudit(fixtureRoot);
+    assert.deepEqual(report.inbound, []);
+    assert.deepEqual(report.ignored, [{ field: "parsedOnly", ident: "ParsedOnly" }]);
+  } finally {
+    rmSync(fixtureRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+function writeDelegationFixture(root, { readAll }) {
+  mkdirSync(join(root, "web/src/protocol"), { recursive: true });
+  mkdirSync(join(root, "internal/server"), { recursive: true });
+  mkdirSync(join(root, "internal/agent/pi"), { recursive: true });
+  writeFileSync(
+    join(root, "web/src/protocol/messages.ts"),
+    `import { z } from "zod";
+export const DemoRequestSchema = z.object({
+  type: z.literal("demo.request"),
+  requestId: z.string(),
+  parsedOnly: z.string().optional(),
+  used: z.string().optional(),
+});
+export const SessionInboundMessageSchema = z.discriminatedUnion("type", [DemoRequestSchema]);
+`,
+  );
+  const consumeBody = readAll
+    ? "respond(req.RequestID, req.Used, req.ParsedOnly)"
+    : "respond(req.RequestID, req.Used)";
+  writeFileSync(
+    join(root, "internal/server/demo.go"),
+    `package server
+
+type DemoRequest struct {
+  RequestID  string \`json:"requestId"\`
+  ParsedOnly string \`json:"parsedOnly"\`
+  Used       string \`json:"used"\`
+}
+
+func (s *Server) dispatch(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) {
+  switch msgType {
+  case "demo.request":
+    s.handleDemo(ctx, sink, raw)
+  }
+}
+
+func (s *Server) handleDemo(ctx context.Context, sink frameSink, raw json.RawMessage) {
+  req := decodeDemo(raw)
+  s.consumeDemo(ctx, sink, req)
+}
+
+func decodeDemo(raw json.RawMessage) DemoRequest {
+  var req DemoRequest
+  _ = json.Unmarshal(raw, &req)
+  return req
+}
+
+func (s *Server) consumeDemo(ctx context.Context, sink frameSink, req DemoRequest) {
+  ${consumeBody}
+}
+`,
+  );
+}
+
+test("map-decoded request fields are limited to keys the handler reads", () => {
+  const protocol = `
+export const DemoRequestSchema = z.object({
+  type: z.literal("demo.request"),
+  requestId: z.string(),
+  foo: z.string().optional(),
+  bar: z.string().optional(),
+});
+`;
+  const schemas = parseProtocolSchemas(protocol);
+  const goSource = `
+package server
+
+func (s *Server) dispatch(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) {
+  switch msgType {
+  case "demo.request":
+    var fields map[string]json.RawMessage
+    _ = json.Unmarshal(raw, &fields)
+    respond(string(fields["foo"]))
+  }
+}
+`;
+  const gaps = auditInbound(schemas, goSource, new Set(["DemoRequestSchema"]));
+  assert.deepEqual(gaps, [
+    {
+      key: "demo.request",
+      schemaName: "DemoRequestSchema",
+      missing: ["bar"],
+    },
+  ]);
+});
+
+test("a decode helper filling a pointer parameter resolves the caller's target", () => {
+  const protocol = `
+export const DemoRequestSchema = z.object({
+  type: z.literal("demo.request"),
+  requestId: z.string(),
+  used: z.string().optional(),
+  hidden: z.string().optional(),
+});
+`;
+  const goSource = `
+package server
+
+type DemoRequest struct {
+  RequestID string \`json:"requestId"\`
+  Used      string \`json:"used"\`
+  Hidden    string \`json:"hidden"\`
+}
+
+func (s *Server) dispatch(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) {
+  switch msgType {
+  case "demo.request":
+    var req DemoRequest
+    decodeDemo(raw, &req)
+    respond(req.RequestID, req.Used)
+  }
+}
+
+func decodeDemo(raw json.RawMessage, out *DemoRequest) {
+  _ = json.Unmarshal(raw, out)
+}
+`;
+  const schemas = parseProtocolSchemas(protocol);
+  const gaps = auditInbound(schemas, goSource, new Set(["DemoRequestSchema"]));
+  assert.deepEqual(gaps, []);
+});
+
 function writeParityFixture(root, { useParsedOnly }) {
   mkdirSync(join(root, "web/src/protocol"), { recursive: true });
   mkdirSync(join(root, "internal/server"), { recursive: true });
@@ -139,7 +495,7 @@ test("a check-run-only handler cannot satisfy the forge routing contract", () =>
     .find((s) => s.key === "checkout.forge.get_check_details.request");
   assert.ok(schema);
   const source = `
-func (s *Server) dispatch(kind string) {
+func (s *Server) dispatch(kind string, raw json.RawMessage) {
   switch kind {
   case "checkout.forge.get_check_details.request":
     var req struct {
@@ -148,6 +504,7 @@ func (s *Server) dispatch(kind string) {
       RepoName string \`json:"repoName"\`
       CheckRunID int \`json:"checkRunId"\`
     }
+    _ = json.Unmarshal(raw, &req)
     consume(req.CheckRunID)
   }
 }`;
