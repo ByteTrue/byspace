@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 
-// Relative weights in ms, never a test inventory. The Go entries retain the
-// Windows v0.36.1 audit baseline (top-level PASS times >= 2s) for the tests that
-// still exist in v0.37.1; removed tests were pruned and unseen tests use 0.39s.
+// Relative weights in ms, never a test inventory. Windows CI run 51556099961
+// recorded 1,230 distinct top-level tests across all four server shards. Keep
+// PASS times >= 2s and use the shorter passes' mean for the rest. Exclude skips.
 // Browser means per timed case are refreshed from successful CI run 51369352232
 // (2026-12-23); specs skipped in that run use the overall case mean.
 // Refresh from go test -v ./internal/server and the Playwright list reporter.

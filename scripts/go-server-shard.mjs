@@ -10,7 +10,9 @@ export function serverShard(output, index, count) {
     new Set(names).size !== names.length
   )
     throw Error("Unexpected Go test name");
-  const weights = new Map(names.map((name) => [name, timings.server[name] ?? 390]));
+  const weights = new Map(
+    names.map((name) => [name, timings.server[name] ?? timings.serverDefault]),
+  );
   const selected = new Set(partition(weights, count)[index - 1].names);
   return "^(" + names.filter((name) => selected.has(name)).join("|") + ")$";
 }

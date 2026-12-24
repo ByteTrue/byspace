@@ -53,6 +53,7 @@ test("bad shard inputs cannot turn into empty or full-suite runs", () => {
     ...Object.values(timings.browser),
     timings.browserDefault,
     ...Object.values(timings.server),
+    timings.serverDefault,
   ]) {
     assert.ok(Number.isSafeInteger(ms) && ms > 0);
   }
