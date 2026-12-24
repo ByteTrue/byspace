@@ -527,6 +527,45 @@ function processExists(pid) {
   }
 }
 
+function processCommandLine(pid) {
+  if (process.platform === "win32") {
+    const script = `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${Math.trunc(pid)}"; if ($p -and $p.CommandLine) { [Console]::Out.Write($p.CommandLine) }`;
+    const result = spawnSync("powershell", ["-NoProfile", "-Command", script], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
+    });
+    return result.status === 0 ? result.stdout : "";
+  }
+  const result = spawnSync("ps", ["-p", String(pid), "-o", "command="], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  return result.status === 0 ? result.stdout : "";
+}
+
+function killOwnedProcess(pid, marker) {
+  if (!processExists(pid)) return;
+  if (!processCommandLine(pid).includes(marker)) return;
+  if (process.platform === "win32") {
+    spawnSync(
+      "powershell",
+      [
+        "-NoProfile",
+        "-Command",
+        "Stop-Process -Id ${Math.trunc(pid)} -Force -ErrorAction SilentlyContinue",
+      ],
+      { stdio: "ignore", windowsHide: true },
+    );
+  } else {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // already gone
+    }
+  }
+}
+
 async function waitForProcessExit(pid, timeoutMs = 8000) {
   const deadline = Date.now() + timeoutMs;
   while (processExists(pid)) {
@@ -644,13 +683,58 @@ const timer = setInterval(() => {
         assert.equal(result.aborted, false);
         await waitForProcessExit(started.pid);
       } finally {
-        if (processExists(started.pid)) {
-          spawnSync("taskkill", ["/PID", String(started.pid), "/T", "/F"], {
-            stdio: "ignore",
-            windowsHide: true,
-          });
-        }
+        killOwnedProcess(started.pid, descendant);
       }
+    });
+  },
+);
+
+test(
+  "parity reports Windows helper cleanup failures as cleanup failures, not launch failures",
+  { skip: process.platform !== "win32", timeout: 30_000 },
+  async () => {
+    await withTempDir("b5 cleanup error ", async (dir) => {
+      const rootScript = join(dir, "root.cjs");
+      writeFileSync(
+        rootScript,
+        `const { execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+const ps = '$p = Get-CimInstance Win32_Process -Filter "ProcessId=' + process.ppid + '"; [Console]::Out.Write($p.CommandLine)';
+const commandLine = execFileSync("powershell", ["-NoProfile", "-Command", ps], { encoding: "utf8" });
+const marker = "--root-status ";
+const start = commandLine.indexOf(marker);
+if (start < 0) process.exit(4);
+const rest = commandLine.slice(start + marker.length);
+const match = rest.match(/^"([^"]+)"|^(\\S+)/);
+const rootStatusPath = match[1] || match[2];
+fs.mkdirSync(rootStatusPath, { recursive: true });
+process.exit(0);
+`,
+      );
+      const result = await runVerificationCommand(
+        { command: process.execPath, args: [rootScript] },
+        { cwd: dir, env: process.env, stdio: "ignore" },
+      );
+      assert.equal(result.ok, false);
+      assert.equal(result.status, null);
+      assert.equal(result.error, null);
+      assert.equal(result.aborted, false);
+      assert.ok(result.cleanupError instanceof Error);
+      assert.match(result.cleanupError.message, /publish root status|write root status/);
+      const errors = [];
+      const outcome = await runVerificationSteps(
+        [{ name: "cleanup-error", command: process.execPath, args: [rootScript] }],
+        {
+          cwd: dir,
+          env: process.env,
+          stdio: "ignore",
+          log: () => {},
+          errorLog: (line) => errors.push(line),
+        },
+      );
+      assert.equal(outcome.exitCode, 1);
+      assert.match(errors.join("\n"), /✗ cleanup-error failed \(cleanup failed: .*root status/);
+      assert.doesNotMatch(errors.join("\n"), /could not start/);
     });
   },
 );

@@ -257,11 +257,27 @@ export function createCommandInvocation(command, args, options = {}) {
 }
 
 function failedResult(error) {
-  return { ok: false, status: null, signal: null, error, aborted: false, interruption: null };
+  return {
+    ok: false,
+    status: null,
+    signal: null,
+    error,
+    cleanupError: null,
+    aborted: false,
+    interruption: null,
+  };
 }
 
 function cancelledResult(interruption) {
-  return { ok: false, status: null, signal: null, error: null, aborted: true, interruption };
+  return {
+    ok: false,
+    status: null,
+    signal: null,
+    error: null,
+    cleanupError: null,
+    aborted: true,
+    interruption,
+  };
 }
 
 function interruptionLabel(reason) {
@@ -317,7 +333,9 @@ export function runVerificationCommand(step, options = {}) {
     if (settled) return;
     settled = true;
     signal?.removeEventListener("abort", onAbort);
-    resolvePromise(cleanup.then((error) => (error ? { ...result, ok: false, error } : result)));
+    resolvePromise(
+      cleanup.then((error) => (error ? { ...result, ok: false, cleanupError: error } : result)),
+    );
   };
   const onAbort = () => {
     if (aborted) return;
@@ -350,15 +368,17 @@ export function runVerificationCommand(step, options = {}) {
   });
   child.once("close", (code, exitSignal) => {
     const launchError = child.launchError ?? null;
+    const helperError = child.helperError ?? null;
     if (launchError && !aborted) {
       finish(failedResult(launchError));
       return;
     }
     finish({
-      ok: !spawnError && !launchError && !aborted && code === 0,
-      status: code,
+      ok: !spawnError && !launchError && !helperError && !aborted && code === 0,
+      status: helperError ? null : code,
       signal: exitSignal,
       error: spawnError,
+      cleanupError: helperError,
       aborted,
       interruption: aborted ? interruption : null,
     });
@@ -368,6 +388,7 @@ export function runVerificationCommand(step, options = {}) {
 
 function describeCommandFailure(result) {
   if (result.error) return `could not start: ${result.error.message}`;
+  if (result.cleanupError) return `cleanup failed: ${result.cleanupError.message}`;
   if (result.status !== null && result.status !== undefined) return `exit ${result.status}`;
   if (result.signal) return `signal ${result.signal}`;
   return "error";

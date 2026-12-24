@@ -133,13 +133,36 @@ function processAlive(pid) {
   }
 }
 
-function forceKill(pid) {
-  if (!processAlive(pid)) return;
+function processCommandLine(pid) {
   if (process.platform === "win32") {
-    spawnSync("taskkill", ["/PID", String(pid), "/F"], {
-      stdio: "ignore",
+    const script = `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${Math.trunc(pid)}"; if ($p -and $p.CommandLine) { [Console]::Out.Write($p.CommandLine) }`;
+    const result = spawnSync("powershell", ["-NoProfile", "-Command", script], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
       windowsHide: true,
     });
+    return result.status === 0 ? result.stdout : "";
+  }
+  const result = spawnSync("ps", ["-p", String(pid), "-o", "command="], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  return result.status === 0 ? result.stdout : "";
+}
+
+function forceKill(pid, marker) {
+  if (!processAlive(pid)) return;
+  if (!processCommandLine(pid).includes(marker)) return;
+  if (process.platform === "win32") {
+    spawnSync(
+      "powershell",
+      [
+        "-NoProfile",
+        "-Command",
+        "Stop-Process -Id ${Math.trunc(pid)} -Force -ErrorAction SilentlyContinue",
+      ],
+      { stdio: "ignore", windowsHide: true },
+    );
   } else {
     try {
       process.kill(pid, "SIGKILL");
@@ -509,8 +532,9 @@ test("real Go fixture aborts cleanly when its test binary exits before a pipe-ho
     assert.match(result.out, /\[audit\] 已取消/);
     await waitUntil(() => !processAlive(childPid), 5000);
   } finally {
-    for (const pid of pids) forceKill(pid);
     controller.abort();
+    await settleWithin(running, 10_000, "cancelled Go audit never settled").catch(() => {});
+    for (const pid of pids) forceKill(pid, FIXTURE_ROOT);
   }
 });
 
@@ -584,7 +608,8 @@ test("real Go fixture aborts a pipe holder after an intermediate parent exits ea
     assert.match(result.out, /\[audit\] 已取消/);
     await waitUntil(() => !processAlive(leafPid), 5000);
   } finally {
-    for (const pid of pids) forceKill(pid);
     controller.abort();
+    await settleWithin(running, 10_000, "cancelled Go audit never settled").catch(() => {});
+    for (const pid of pids) forceKill(pid, FIXTURE_ROOT);
   }
 });

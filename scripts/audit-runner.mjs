@@ -152,8 +152,10 @@ export function runCommandAsync(cmd, cmdArgs, options = {}) {
       });
       return;
     }
+    const helperError = child.helperError;
+    if (helperError) out += `\n[audit] 进程树清理失败：${helperError.message}\n`;
     finish({
-      ok: !timedOut && !cancelled && code === 0,
+      ok: !timedOut && !cancelled && !helperError && code === 0,
       out,
       status: timedOut ? 124 : (code ?? 1),
       signal: exitSignal,

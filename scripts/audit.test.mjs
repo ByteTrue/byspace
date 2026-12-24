@@ -75,22 +75,41 @@ function processAlive(pid) {
   }
 }
 
-function forceKill(pid) {
-  if (!processAlive(pid)) return;
+function processCommandLine(pid) {
   if (process.platform === "win32") {
-    spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
-      stdio: "ignore",
+    const script = `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${Math.trunc(pid)}"; if ($p -and $p.CommandLine) { [Console]::Out.Write($p.CommandLine) }`;
+    const result = spawnSync("powershell", ["-NoProfile", "-Command", script], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
       windowsHide: true,
     });
+    return result.status === 0 ? result.stdout : "";
+  }
+  const result = spawnSync("ps", ["-p", String(pid), "-o", "command="], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  return result.status === 0 ? result.stdout : "";
+}
+
+function forceKill(pid, marker) {
+  if (!processAlive(pid)) return;
+  if (!processCommandLine(pid).includes(marker)) return;
+  if (process.platform === "win32") {
+    spawnSync(
+      "powershell",
+      [
+        "-NoProfile",
+        "-Command",
+        "Stop-Process -Id ${Math.trunc(pid)} -Force -ErrorAction SilentlyContinue",
+      ],
+      { stdio: "ignore", windowsHide: true },
+    );
   } else {
     try {
-      process.kill(-pid, "SIGKILL");
+      process.kill(pid, "SIGKILL");
     } catch {
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch {
-        // already gone
-      }
+      // already gone
     }
   }
 }
@@ -492,7 +511,7 @@ test("a timed-out command settles and reclaims a pipe-holding descendant after i
     assert.match(result.out, /\[audit\] 超时：orphan-pipe-timeout/);
     await waitUntil(() => !processAlive(childPid), 5000);
   } finally {
-    for (const pid of readFixturePids(fixture.files)) forceKill(pid);
+    for (const pid of readFixturePids(fixture.files)) forceKill(pid, dir);
     cleanup(dir);
   }
 });
@@ -529,7 +548,7 @@ test("a cancelled command settles and reclaims a pipe-holding descendant after i
     assert.match(result.out, /\[audit\] 已取消：orphan-pipe-abort/);
     await waitUntil(() => !processAlive(childPid), 5000);
   } finally {
-    for (const pid of readFixturePids(fixture.files)) forceKill(pid);
+    for (const pid of readFixturePids(fixture.files)) forceKill(pid, dir);
     cleanup(dir);
   }
 });
@@ -566,10 +585,81 @@ test("an early-exiting intermediate parent does not hide a pipe-holding descenda
     assert.match(result.out, /\[audit\] 超时：intermediate-exit-timeout/);
     await waitUntil(() => !processAlive(leafPid), 5000);
   } finally {
-    for (const pid of readFixturePids(fixture.files)) forceKill(pid);
+    for (const pid of readFixturePids(fixture.files)) forceKill(pid, dir);
     cleanup(dir);
   }
 });
+
+test(
+  "a Windows root exit with a detached no-stdio descendant keeps the root exit code",
+  { skip: process.platform !== "win32", timeout: 30_000 },
+  async () => {
+    const dir = tempDir("byspace-audit-lingering-detached-");
+    try {
+      for (const exitCode of [0, 7]) {
+        const descendant = join(dir, `descendant-${exitCode}.cjs`);
+        const marker = join(dir, `descendant-${exitCode}.pid`);
+        writeFileSync(
+          descendant,
+          `const fs = require("node:fs");\n` +
+            `fs.writeFileSync(${JSON.stringify(marker)}, String(process.pid));\n` +
+            `setInterval(() => {}, 1000);\n`,
+        );
+        const root = join(dir, `root-${exitCode}.cjs`);
+        writeFileSync(
+          root,
+          `const { spawn } = require("node:child_process");\n` +
+            `const fs = require("node:fs");\n` +
+            `spawn(process.execPath, [${JSON.stringify(descendant)}], { stdio: "ignore", detached: true });\n` +
+            `const deadline = Date.now() + 5000;\n` +
+            `const timer = setInterval(() => {\n` +
+            `  if (fs.existsSync(${JSON.stringify(marker)})) {\n` +
+            `    clearInterval(timer);\n` +
+            `    process.exit(${exitCode});\n` +
+            `  }\n` +
+            `  if (Date.now() > deadline) {\n` +
+            `    clearInterval(timer);\n` +
+            `    process.exit(3);\n` +
+            `  }\n` +
+            `}, 10);\n`,
+        );
+        const controller = new AbortController();
+        const running = runCommandAsync(process.execPath, [root], {
+          timeoutMs: 15_000,
+          label: `lingering-detached-${exitCode}`,
+          signal: controller.signal,
+        });
+        try {
+          const result = await settleWithin(
+            running,
+            5000,
+            "root exit with a detached no-stdio descendant waited for the timeout",
+          );
+          assert.equal(result.timedOut, false, result.out);
+          assert.equal(result.cancelled, false, result.out);
+          assert.equal(result.ok, exitCode === 0, result.out);
+          assert.equal(result.status, exitCode, result.out);
+          const descendantPid = Number(readFileSync(marker, "utf8").trim());
+          assert.equal(
+            processAlive(descendantPid),
+            false,
+            "detached descendant survived the root exit",
+          );
+        } finally {
+          controller.abort();
+          await settleWithin(running, 10_000, "lingering root fixture never settled").catch(
+            () => {},
+          );
+          if (existsSync(marker)) {
+            forceKill(Number(readFileSync(marker, "utf8").trim()), dir);
+          }
+        }
+      }
+    } finally {
+      cleanup(dir);
+    }
+  },
+);
 
 test("a timed-out package terminates its own process tree and reports the timeout", async () => {
   const dir = tempDir("byspace-audit-timeout-");
@@ -591,7 +681,7 @@ test("a timed-out package terminates its own process tree and reports the timeou
     assert.match(result.out, /\[audit\] 超时：tree-timeout-fixture/);
     await waitUntil(() => pids.every((pid) => !processAlive(pid)), 5000);
   } finally {
-    for (const pid of readPids(fixture)) forceKill(pid);
+    for (const pid of readPids(fixture)) forceKill(pid, dir);
     cleanup(dir);
   }
 });
@@ -600,8 +690,9 @@ test("cancelling a running command terminates its process tree", async () => {
   const dir = tempDir("byspace-audit-cancel-");
   const fixture = writeTreeFixture(dir, { ignoreTerm: true });
   const controller = new AbortController();
+  let promise;
   try {
-    const promise = runCommandAsync(process.execPath, [fixture.parentScript], {
+    promise = runCommandAsync(process.execPath, [fixture.parentScript], {
       timeoutMs: 30_000,
       label: "tree-cancel-fixture",
       signal: controller.signal,
@@ -618,7 +709,9 @@ test("cancelling a running command terminates its process tree", async () => {
     assert.equal(result.cancelled, true);
     await waitUntil(() => pids.every((pid) => !processAlive(pid)), 5000);
   } finally {
-    for (const pid of readPids(fixture)) forceKill(pid);
+    controller.abort();
+    await settleWithin(promise, 10_000, "cancelled command never settled").catch(() => {});
+    for (const pid of readPids(fixture)) forceKill(pid, dir);
     cleanup(dir);
   }
 });
@@ -666,8 +759,8 @@ test("the worker pool fails fast, cancels running siblings and skips queued work
     await waitUntil(() => !processAlive(longPid), 5000);
     assert.equal(results[2], undefined);
   } finally {
-    if (longPid) forceKill(longPid);
-    for (const pid of readPids(fixture)) forceKill(pid);
+    if (longPid) forceKill(longPid, dir);
+    for (const pid of readPids(fixture)) forceKill(pid, dir);
     cleanup(dir);
   }
 });
@@ -1393,6 +1486,213 @@ await import("node:fs").then((fs) =>
         }
       }
       cleanup(root);
+    }
+  },
+);
+
+test(
+  "Windows owned-process helper exits and closes its job when its parent disappears",
+  { skip: process.platform !== "win32", timeout: 30_000 },
+  async () => {
+    const dir = tempDir("byspace-helper-parent-death-");
+    let helperChild;
+    let dummyParent;
+    let targetPid;
+    try {
+      const helper = join(dir, "owned-process.exe");
+      const built = spawnSync("go", ["build", "-o", helper, "."], {
+        cwd: dirname(WINDOWS_HELPER_SOURCE),
+        env: goBuildEnv(),
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      });
+      assert.equal(built.status, 0, built.stderr || built.stdout);
+      const targetScript = join(dir, "target.cjs");
+      const targetPidFile = join(dir, "target.pid");
+      writeFileSync(
+        targetScript,
+        `const fs = require("node:fs");\n` +
+          `fs.writeFileSync(${JSON.stringify(targetPidFile)}, String(process.pid));\n` +
+          `setInterval(() => {}, 1000);\n`,
+      );
+      dummyParent = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+        stdio: "ignore",
+        windowsHide: true,
+      });
+      await waitUntil(() => processAlive(dummyParent.pid), 5000);
+      helperChild = spawn(
+        helper,
+        [
+          "--status",
+          join(dir, "status.txt"),
+          "--parent-pid",
+          String(dummyParent.pid),
+          "--hide",
+          "--",
+          process.execPath,
+          targetScript,
+        ],
+        { stdio: "ignore", windowsHide: true },
+      );
+      await waitUntil(() => existsSync(targetPidFile), 8000);
+      targetPid = Number(readFileSync(targetPidFile, "utf8").trim());
+      assert.ok(processAlive(targetPid));
+      dummyParent.kill("SIGKILL");
+      await waitUntil(() => helperChild.exitCode !== null || helperChild.signalCode !== null, 5000);
+      assert.equal(processAlive(targetPid), false, "target survived helper parent death");
+    } finally {
+      if (dummyParent && processAlive(dummyParent.pid)) dummyParent.kill("SIGKILL");
+      if (helperChild && processAlive(helperChild.pid)) helperChild.kill("SIGKILL");
+      if (targetPid) forceKill(targetPid, dir);
+      cleanup(dir);
+    }
+  },
+);
+
+test(
+  "Windows helper cleanup failures are reported as cleanup errors, not launch failures",
+  { skip: process.platform !== "win32", timeout: 30_000 },
+  async () => {
+    const dir = tempDir("byspace-helper-cleanup-error-");
+    try {
+      const readyFile = join(dir, "exit.ready");
+      const rootScript = join(dir, "root.cjs");
+      writeFileSync(
+        rootScript,
+        `const fs = require("node:fs");\n` +
+          `const timer = setInterval(() => {\n` +
+          `  if (!fs.existsSync(${JSON.stringify(readyFile)})) return;\n` +
+          `  clearInterval(timer);\n` +
+          `  process.exit(0);\n` +
+          `}, 10);\n`,
+      );
+      const child = spawnProcess(process.execPath, [rootScript], {
+        cwd: dir,
+        env: process.env,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      const rootStatusIndex = child.spawnargs.indexOf("--root-status");
+      assert.ok(rootStatusIndex > 0);
+      const rootStatusPath = child.spawnargs[rootStatusIndex + 1];
+      mkdirSync(rootStatusPath, { recursive: true });
+      const exitPromise = waitForSpawnExit(child);
+      writeFileSync(readyFile, "1");
+      const exit = await settleWithin(exitPromise, 10_000, "cleanup fixture never exited");
+      assert.equal(exit.code, 1);
+      assert.equal(child.launchError, undefined);
+      assert.ok(child.helperError instanceof Error);
+      assert.match(child.helperError.message, /publish root status|write root status/);
+    } finally {
+      cleanup(dir);
+    }
+  },
+);
+
+test(
+  "audit cleanup failure surfaces as a cleanup failure instead of a launch failure",
+  { skip: process.platform !== "win32", timeout: 30_000 },
+  async () => {
+    const dir = tempDir("byspace-audit-cleanup-error-");
+    try {
+      const rootScript = join(dir, "root.cjs");
+      writeFileSync(
+        rootScript,
+        `const { execFileSync } = require("node:child_process");\n` +
+          `const fs = require("node:fs");\n` +
+          `const ps = '$p = Get-CimInstance Win32_Process -Filter "ProcessId=' + process.ppid + '"; [Console]::Out.Write($p.CommandLine)';\n` +
+          `const commandLine = execFileSync("powershell", ["-NoProfile", "-Command", ps], { encoding: "utf8" });\n` +
+          `const marker = "--root-status ";\n` +
+          `const start = commandLine.indexOf(marker);\n` +
+          `if (start < 0) process.exit(4);\n` +
+          `const rest = commandLine.slice(start + marker.length);\n` +
+          `const match = rest.match(/^"([^"]+)"|^(\\S+)/);\n` +
+          `const rootStatusPath = match[1] || match[2];\n` +
+          `fs.mkdirSync(rootStatusPath, { recursive: true });\n` +
+          `process.exit(0);\n`,
+      );
+      const result = await runCommandAsync(process.execPath, [rootScript], {
+        cwd: dir,
+        timeoutMs: 20_000,
+        label: "cleanup-error",
+      });
+      assert.equal(result.ok, false, result.out);
+      assert.equal(result.timedOut, false);
+      assert.equal(result.launchFailed, undefined);
+      assert.equal(result.status, 1);
+      assert.match(result.out, /\[audit\] 进程树清理失败：/);
+      assert.doesNotMatch(result.out, /无法启动/);
+    } finally {
+      cleanup(dir);
+    }
+  },
+);
+
+test(
+  "Windows helper build has a bounded timeout",
+  { skip: process.platform !== "win32", timeout: 30_000 },
+  async () => {
+    const dir = tempDir("byspace-helper-build-timeout-");
+    try {
+      const fakeGoSource = join(dir, "fake-go.go");
+      const fakeGo = join(dir, "go.exe");
+      writeFileSync(
+        fakeGoSource,
+        `package main\nimport "time"\nfunc main() { time.Sleep(time.Minute) }\n`,
+      );
+      const built = spawnSync("go", ["build", "-o", fakeGo, fakeGoSource], {
+        cwd: dir,
+        env: goBuildEnv(),
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      });
+      assert.equal(built.status, 0, built.stderr || built.stdout);
+      const out = join(dir, "result.json");
+      const driver = join(dir, "driver.mjs");
+      writeFileSync(
+        driver,
+        `import { writeFileSync } from "node:fs";
+import { spawnProcess } from ${JSON.stringify(CHILD_PROCESS_TREE_MODULE_URL)};
+const started = Date.now();
+try {
+  spawnProcess(process.execPath, ["-e", "process.exit(0)"], {
+    windowsHelperBuildTimeoutMs: 800,
+    stdio: "ignore",
+  });
+  writeFileSync(process.env.BUILD_TIMEOUT_OUT, JSON.stringify({ error: null, elapsed: Date.now() - started }));
+} catch (error) {
+  writeFileSync(process.env.BUILD_TIMEOUT_OUT, JSON.stringify({ error: error.message, elapsed: Date.now() - started }));
+}
+`,
+      );
+      const env = { ...process.env, BUILD_TIMEOUT_OUT: out };
+      const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path") ?? "PATH";
+      env[pathKey] = `${dir};${env[pathKey]}`;
+      env.TEMP = dir;
+      env.TMP = dir;
+      env.TMPDIR = dir;
+      const child = spawnSync(process.execPath, [driver], {
+        cwd: dir,
+        env,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 15_000,
+        windowsHide: true,
+      });
+      assert.equal(child.status, 0, child.stdout + child.stderr);
+      const result = JSON.parse(readFileSync(out, "utf8"));
+      assert.match(
+        result.error,
+        /Could not build the Windows owned-process helper: timed out after 800ms/,
+      );
+      assert.ok(result.elapsed < 8000, `helper build timeout took ${result.elapsed}ms`);
+      assert.deepEqual(
+        readdirSync(dir).filter((name) => name.startsWith("byspace-owned-process-")),
+        [],
+      );
+    } finally {
+      cleanup(dir);
     }
   },
 );
