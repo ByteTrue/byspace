@@ -12,4 +12,4 @@ Moving handlers between files leaves the same coordination problem when every ca
 
 WebSocket and MCP adapters use the same command or query and return results to the requester. A broadcast is a notification, not an RPC result. Chief and Schedules ask for the operations they need through narrow host interfaces. Shared Skills and tray contracts must not import the entire Server.
 
-Bound work per connection without blocking cancellation. Every background task belongs to an owner that cancels and drains it. Follow the [lock rules](../coding-standards.md#go-state-and-lifetimes). Confirm a lifecycle or configuration change only after persistence succeeds. High-frequency telemetry such as usage and last activity may coalesce writes, with observable failures.
+Bound work per connection without blocking cancellation. Follow the [lock and task lifetime rules](../coding-standards.md#go-state-and-lifetimes). Confirm a lifecycle or configuration change only after persistence succeeds. High-frequency telemetry such as usage and last activity may coalesce writes, with observable failures.

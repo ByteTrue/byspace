@@ -555,9 +555,6 @@ test("unified release matrix removes nogui/byspace-cli splits and retired platfo
   }
 });
 
-// ADR filenames are permanent identifiers: docs and issues link to them by number, and a duplicate
-// makes ADR-0011 ambiguous. The two historical 0004 files stay as named exceptions; every other
-// number is unique, and a third 0004 is a duplicate like any other.
 test("ADR numbers are unique except the two historical 0004 files", () => {
   const adrFiles = readdirSync(join(repoRoot, "docs", "adr")).filter((name) =>
     name.endsWith(".md"),
@@ -573,7 +570,7 @@ test("ADR numbers are unique except the two historical 0004 files", () => {
     "the two historical 0004 ADRs must stay in place",
   );
   assert.ok(
-    adrFiles.some((name) => name.startsWith("0011-")),
+    adrFiles.includes("0011-multiple-relay-endpoints-and-route-priority.md"),
     "mainline ADR-0011 must stay numbered 0011",
   );
 });
