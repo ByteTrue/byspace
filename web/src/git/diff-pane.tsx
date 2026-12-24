@@ -569,7 +569,6 @@ function ChangesRepositoryToolbar({
         <BranchSwitcher
           currentBranchName={model.branchName}
           serverId={model.serverId}
-          workspaceId={model.workspaceId ?? model.cwd}
           workspaceDirectory={model.cwd}
           isGitCheckout
           testID="changes-branch-switcher"

@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { ComboboxOption } from "@/widgets/combobox";
@@ -17,6 +17,17 @@ interface BranchSuggestionOption {
   name: string;
   hasLocal?: boolean;
   hasRemote?: boolean;
+}
+
+type BranchSuggestionsPayload = Awaited<
+  ReturnType<BranchSwitcherConnection["getBranchSuggestions"]>
+>;
+
+interface BranchSuggestionsSnapshot {
+  serverId: string;
+  cwd: string;
+  connectionEpoch: number;
+  payload: BranchSuggestionsPayload;
 }
 
 export type BranchSuggestionScope = "local" | "remote" | "local-and-remote";
@@ -76,11 +87,11 @@ export function buildBranchSwitcherOptions(input: {
 interface UseBranchSwitcherInput {
   connection: BranchSwitcherConnection | null;
   normalizedServerId: string;
-  normalizedWorkspaceId?: string;
   workspaceDirectory: string | null;
   currentBranchName: string | null;
   isGitCheckout: boolean;
   isConnected: boolean;
+  connectionEpoch: number;
   toast: ToastApi;
   queryClient: QueryClient;
 }
@@ -100,14 +111,15 @@ export function useBranchSwitcher({
   currentBranchName,
   isGitCheckout,
   isConnected,
+  connectionEpoch,
   toast,
   queryClient,
 }: UseBranchSwitcherInput): UseBranchSwitcherResult {
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
 
-  // Git operations and their directory-backed caches are bound to the workspace
-  // directory, never to the opaque workspace id.
+  // Git operations and their directory-backed caches are bound to the server and
+  // workspace directory; the opaque workspace id never participates.
   const operations = useMemo(
     () =>
       connection && workspaceDirectory
@@ -120,23 +132,57 @@ export function useBranchSwitcher({
     () => checkoutBranchSuggestionsQueryKey(normalizedServerId, workspaceDirectory ?? ""),
     [normalizedServerId, workspaceDirectory],
   );
-
+  const branchSuggestionsQueryEnabled =
+    isOpen && isGitCheckout && Boolean(operations) && isConnected;
+  const requestEpochRef = useRef<number | null>(null);
   const branchSuggestionsQuery = useQuery({
     queryKey: branchSuggestionsQueryKey,
-    queryFn: async () => {
-      if (!operations) {
+    queryFn: async (): Promise<BranchSuggestionsSnapshot> => {
+      if (!operations || !workspaceDirectory) {
         throw new Error(t("common.errors.daemonConnectionUnavailable"));
       }
+      const requestEpoch = connectionEpoch;
+      requestEpochRef.current = requestEpoch;
       const payload = await operations.getBranchSuggestions(200);
       if (payload.error) {
         throw new Error(payload.error);
       }
-      return payload;
+      return {
+        serverId: normalizedServerId,
+        cwd: workspaceDirectory,
+        connectionEpoch: requestEpoch,
+        payload,
+      };
     },
-    enabled: isOpen && isGitCheckout && Boolean(operations) && isConnected,
+    enabled: branchSuggestionsQueryEnabled,
     retry: false,
     staleTime: 15_000,
   });
+  const dataMatchesCurrentIdentity =
+    branchSuggestionsQuery.data !== undefined &&
+    branchSuggestionsQuery.data.serverId === normalizedServerId &&
+    branchSuggestionsQuery.data.cwd === workspaceDirectory &&
+    branchSuggestionsQuery.data.connectionEpoch === connectionEpoch;
+  const branchSuggestions = dataMatchesCurrentIdentity
+    ? branchSuggestionsQuery.data?.payload
+    : undefined;
+  const refetchBranchSuggestions = branchSuggestionsQuery.refetch;
+  const previousEpochRef = useRef(connectionEpoch);
+  useEffect(() => {
+    const previousEpoch = previousEpochRef.current;
+    previousEpochRef.current = connectionEpoch;
+    if (!branchSuggestionsQueryEnabled || dataMatchesCurrentIdentity) return;
+    if (requestEpochRef.current === connectionEpoch) return;
+    const hasStaleData = branchSuggestionsQuery.data !== undefined;
+    if (!hasStaleData && previousEpoch === connectionEpoch) return;
+    void refetchBranchSuggestions();
+  }, [
+    branchSuggestionsQuery.data,
+    branchSuggestionsQueryEnabled,
+    connectionEpoch,
+    dataMatchesCurrentIdentity,
+    refetchBranchSuggestions,
+  ]);
 
   const branchOptions = useMemo<BranchSwitcherOption[]>(() => {
     const labels: BranchSuggestionLabels = {
@@ -144,13 +190,13 @@ export function useBranchSwitcher({
       remote: t("branchSwitcher.remoteBranch"),
     };
     return buildBranchSwitcherOptions({
-      branchDetails: branchSuggestionsQuery.data?.branchDetails,
-      branches: branchSuggestionsQuery.data?.branches,
-      occupiedBranches: branchSuggestionsQuery.data?.occupiedBranches,
+      branchDetails: branchSuggestions?.branchDetails,
+      branches: branchSuggestions?.branches,
+      occupiedBranches: branchSuggestions?.occupiedBranches,
       currentBranchName,
       labels,
     });
-  }, [branchSuggestionsQuery.data, currentBranchName, t]);
+  }, [branchSuggestions, currentBranchName, t]);
 
   const invalidateStashAndCheckout = useCallback(async () => {
     if (!workspaceDirectory) return;
