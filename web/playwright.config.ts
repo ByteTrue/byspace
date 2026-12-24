@@ -54,6 +54,7 @@ export default defineConfig({
       name: "compact",
       testDir: "./e2e/compact",
       testMatch: ["**/*.spec.ts"],
+      testIgnore: ["**/*.real.spec.ts"],
       use: { ...devices["Pixel 7"], ...(localChannel ? { channel: localChannel } : {}) },
     },
     {

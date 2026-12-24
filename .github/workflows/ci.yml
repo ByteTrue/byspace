@@ -453,8 +453,8 @@ jobs:
           npm run build:daemon-web-ui
           make build
 
-      - name: Discover browser tests for all shards
-        run: npm exec --workspace=@bytetrue/web -- playwright test --project=browser --list --reporter=../scripts/playwright-shard.mjs
+      - name: Verify desktop and compact discovery and build the desktop shard plan
+        run: npm exec --workspace=@bytetrue/web -- playwright test --project=browser --project=compact --list --reporter=../scripts/playwright-shard.mjs
 
       - name: Upload prebuilt E2E bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

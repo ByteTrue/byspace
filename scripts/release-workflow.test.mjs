@@ -59,7 +59,10 @@ test("race partitions only server, and runs the other packages exactly once", ()
 });
 
 test("all browser jobs verify the shared inventory and only one runs relay deployment", () => {
-  assert.match(ci, /--project=browser --list --reporter=\.\.\/scripts\/playwright-shard.mjs/);
+  assert.match(
+    ci,
+    /--project=browser --project=compact --list --reporter=\.\.\/scripts\/playwright-shard.mjs/,
+  );
   assert.match(ci, /path: \|[^:]+\.dev\/browser-tests.json/);
   assert.match(
     ci,
