@@ -841,6 +841,7 @@ func (s *Server) cleanupConnection(sink frameSink) {
 		}
 	}
 	s.mu.Unlock()
+	s.discardSinkUploads(sink)
 	s.workspaceLabels.detachSink(sink)
 	if s.checkoutTracker != nil {
 		callbacks = append(callbacks, s.checkoutTracker.releaseSinkSubscriptions(sink)...)
@@ -889,6 +890,7 @@ func (s *Server) evictClientSessionsMatching(
 	}
 	s.mu.Unlock()
 	for _, sink := range targets {
+		s.discardSinkUploads(sink)
 		s.workspaceLabels.detachSink(sink)
 	}
 	for _, sink := range targets {

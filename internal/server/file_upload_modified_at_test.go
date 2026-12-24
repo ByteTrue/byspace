@@ -36,17 +36,15 @@ func newUploadWireClient(t *testing.T) (*uploadWireClient, string) {
 	}, home
 }
 
-func (c *uploadWireClient) sendUploadRequest(requestID, fileName, mimeType string, size int, modifiedAt any, includeModifiedAt bool) {
+func (c *uploadWireClient) sendUploadRequest(requestID, fileName, mimeType string, size int, modifiedAt any) {
 	c.t.Helper()
 	message := map[string]any{
-		"type":      "file.upload.request",
-		"requestId": requestID,
-		"fileName":  fileName,
-		"mimeType":  mimeType,
-		"size":      size,
-	}
-	if includeModifiedAt {
-		message["modifiedAt"] = modifiedAt
+		"type":       "file.upload.request",
+		"requestId":  requestID,
+		"fileName":   fileName,
+		"mimeType":   mimeType,
+		"size":       size,
+		"modifiedAt": modifiedAt,
 	}
 	sendSessionFrame(c.t, c.ctx, c.ws, message)
 }
@@ -97,6 +95,15 @@ func (c *uploadWireClient) sendChunk(requestID, body string) {
 	}
 }
 
+func (c *uploadWireClient) waitForChunks() {
+	c.t.Helper()
+	// The reader handles FileChunk inline before dispatching the next ping.
+	sendSessionFrame(c.t, c.ctx, c.ws, map[string]any{"type": "ping", "requestId": "chunk-written", "connectionSentAt": 1})
+	if kind, _ := readSessionResponseForTestRequest(c.t, c.ctx, c.ws, "chunk-written"); kind != "pong" {
+		c.t.Fatalf("chunk barrier returned %s", kind)
+	}
+}
+
 func (c *uploadWireClient) sendEnd(requestID string) {
 	c.t.Helper()
 	frame, err := terminal.EncodeFileEnd(requestID)
@@ -130,7 +137,7 @@ func TestUploadRequestModifiedAtSetsFileModTime(t *testing.T) {
 	const modifiedAt = "2026-05-02T00:00:00.000Z"
 	const body = "hello upload"
 
-	client.sendUploadRequest(requestID, "notes.txt", "text/plain", len(body), modifiedAt, true)
+	client.sendUploadRequest(requestID, "notes.txt", "text/plain", len(body), modifiedAt)
 	client.readAccepted(requestID)
 	client.sendBegin(requestID, "notes.txt", "text/plain", modifiedAt, len(body))
 	client.sendChunk(requestID, body)
@@ -165,21 +172,6 @@ func uploadsRoot(home string) string {
 	return filepath.Join(home, "uploads")
 }
 
-func waitForFileContent(t *testing.T, path, want string) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		content, err := os.ReadFile(path)
-		if err == nil && string(content) == want {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("uploaded file %s content = %q (err=%v), want %q", path, content, err, want)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
-
 func assertUploadDirEmpty(t *testing.T, home string) {
 	t.Helper()
 	entries, err := os.ReadDir(uploadsRoot(home))
@@ -210,7 +202,7 @@ func TestUploadRequestModifiedAtInvalidValuesRejected(t *testing.T) {
 			client, home := newUploadWireClient(t)
 			const requestID = "req-invalid"
 			const body = "hello invalid"
-			client.sendUploadRequest(requestID, "note.txt", "text/plain", len(body), tc.modifiedAt, true)
+			client.sendUploadRequest(requestID, "note.txt", "text/plain", len(body), tc.modifiedAt)
 			client.sendBegin(requestID, "note.txt", "text/plain", "2026-05-02T00:00:00Z", len(body))
 			client.sendChunk(requestID, body)
 			client.sendEnd(requestID)
@@ -228,12 +220,51 @@ func TestUploadRequestModifiedAtInvalidValuesRejected(t *testing.T) {
 	}
 }
 
-func TestUploadRequestMissingModifiedAtKeepsFileModTime(t *testing.T) {
+func TestUploadRequiresDeclaredMetadataBeforeAcceptingBytes(t *testing.T) {
+	for _, tc := range []struct {
+		field string
+		value any
+	}{
+		{"modifiedAt", nil}, {"fileName", ""}, {"mimeType", ""}, {"size", -1}, {"size", 1.5}, {"size", nil},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			client, home := newUploadWireClient(t)
+			request := map[string]any{"type": "file.upload.request", "requestId": "invalid", "size": 0,
+				"fileName": "note.txt", "mimeType": "text/plain", "modifiedAt": "2026-05-02T00:00:00Z"}
+			if tc.value == nil {
+				delete(request, tc.field)
+			} else {
+				request[tc.field] = tc.value
+			}
+			sendSessionFrame(t, client.ctx, client.ws, request)
+			kind, response := readSessionResponseForTestRequest(t, client.ctx, client.ws, "invalid")
+			message, _ := response["error"].(string)
+			if kind != "file.upload.response" || response["file"] != nil || !strings.Contains(message, tc.field) {
+				t.Fatalf("invalid %s received %s %+v", tc.field, kind, response)
+			}
+			assertUploadDirEmpty(t, home)
+		})
+	}
+}
+
+func TestUploadStagingFailureDoesNotExposeHome(t *testing.T) {
+	client, home := newUploadWireClient(t)
+	if err := os.WriteFile(uploadsRoot(home), []byte("occupied"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	client.sendUploadRequest("blocked", "note.txt", "text/plain", 0, "")
+	kind, response := readSessionResponseForTestRequest(t, client.ctx, client.ws, "blocked")
+	if kind != "file.upload.response" || response["file"] != nil || response["error"] != "could not create upload staging file" {
+		t.Fatalf("unexpected staging failure: %s %+v", kind, response)
+	}
+}
+
+func TestUploadRequestEmptyModifiedAtKeepsFileModTime(t *testing.T) {
 	client, home := newUploadWireClient(t)
 	const requestID = "req-default-mtime"
 	const body = "hello default"
 
-	client.sendUploadRequest(requestID, "note.txt", "text/plain", len(body), nil, false)
+	client.sendUploadRequest(requestID, "note.txt", "text/plain", len(body), "")
 	accepted := client.readAccepted(requestID)
 	uploadID, _ := accepted["uploadId"].(string)
 	if uploadID == "" {
@@ -242,7 +273,10 @@ func TestUploadRequestMissingModifiedAtKeepsFileModTime(t *testing.T) {
 	path := filepath.Join(uploadsRoot(home), uploadID, "note.txt")
 	client.sendBegin(requestID, "note.txt", "text/plain", "", len(body))
 	client.sendChunk(requestID, body)
-	waitForFileContent(t, path, body)
+	client.waitForChunks()
+	if content, err := os.ReadFile(path); err != nil || string(content) != body {
+		t.Fatalf("staged content = %q, err=%v, want %q", content, err, body)
+	}
 
 	sentinel := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
 	if err := os.Chtimes(path, sentinel, sentinel); err != nil {
@@ -260,8 +294,86 @@ func TestUploadRequestMissingModifiedAtKeepsFileModTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !info.ModTime().UTC().Equal(sentinel) {
-		t.Fatalf("missing modifiedAt changed file mtime to %s, want default %s", info.ModTime().UTC().Format(time.RFC3339Nano), sentinel.Format(time.RFC3339Nano))
+		t.Fatalf("empty modifiedAt changed file mtime to %s, want default %s", info.ModTime().UTC().Format(time.RFC3339Nano), sentinel.Format(time.RFC3339Nano))
 	}
+}
+
+// Partial files are leases of a client, not of the whole daemon. Two
+// independent clients may both start their local request counters at one.
+func TestUploadClientsOwnPendingTransfersUntilDisconnect(t *testing.T) {
+	home := t.TempDir()
+	srv := newIsolatedTestServer(t, home)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	url := directHelloGateURL(t, srv)
+	open := func(id string) *uploadWireClient {
+		return &uploadWireClient{t: t, ctx: ctx, ws: dialOpenSession(t, ctx, url, id)}
+	}
+	first := open("uploader-one")
+	waitForDisconnect := registerCleanupProbe(t, ctx, srv, soleConnectionSink(t, srv), "upload-disconnect")
+	second := open("uploader-two")
+	const id = "upload-1"
+	begin := func(client *uploadWireClient) string {
+		t.Helper()
+		client.sendUploadRequest(id, "note.txt", "text/plain", 3, "")
+		uploadID, _ := client.readAccepted(id)["uploadId"].(string)
+		if uploadID == "" {
+			t.Fatal("missing upload id")
+		}
+		return filepath.Join(uploadsRoot(home), uploadID, "note.txt")
+	}
+	firstPath := begin(first)
+	first.sendChunk(id, "a")
+	first.waitForChunks()
+	secondPath := begin(second)
+	second.sendChunk(id, "b")
+	if _, err := os.Stat(firstPath); err != nil {
+		t.Errorf("second client replaced the first upload: %v", err)
+	}
+	if err := first.ws.Close(websocket.StatusNormalClosure, "offline"); err != nil {
+		t.Fatal(err)
+	}
+	waitForDisconnect()
+	if _, err := os.Stat(filepath.Dir(firstPath)); !os.IsNotExist(err) {
+		t.Errorf("disconnected client's staging directory remains: %v", err)
+	}
+	second.sendChunk(id, "cd")
+	second.sendEnd(id)
+	path, _ := uploadFilePayload(t, second.readUploadResponse(id))
+	if data, err := os.ReadFile(path); err != nil || path != secondPath || string(data) != "bcd" {
+		t.Fatalf("remaining client upload = %q at %s, err=%v", data, path, err)
+	}
+}
+
+func TestUploadZeroLengthIsNotAnUnspecifiedSize(t *testing.T) {
+	client, home := newUploadWireClient(t)
+	client.sendUploadRequest("zero", "empty.txt", "text/plain", 0, "")
+	client.readAccepted("zero")
+	client.sendChunk("zero", "x")
+	client.sendEnd("zero")
+	response := client.readUploadResponse("zero")
+	if response["file"] != nil || response["error"] != "upload incomplete: received 1 of 0 bytes" {
+		t.Fatalf("unexpected size mismatch response: %+v", response)
+	}
+	assertUploadDirEmpty(t, home)
+}
+
+func TestIncompleteUploadIsReleasedOnDisconnect(t *testing.T) {
+	home := t.TempDir()
+	srv := newIsolatedTestServer(t, home)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	ws := dialOpenSession(t, ctx, directHelloGateURL(t, srv), "one-upload")
+	client := &uploadWireClient{t: t, ctx: ctx, ws: ws}
+	waitForDisconnect := registerCleanupProbe(t, ctx, srv, soleConnectionSink(t, srv), "upload-disconnect")
+	client.sendUploadRequest("partial", "note.txt", "text/plain", 10, "")
+	client.readAccepted("partial")
+	client.sendChunk("partial", "held")
+	if err := ws.Close(websocket.StatusNormalClosure, "offline"); err != nil {
+		t.Fatal(err)
+	}
+	waitForDisconnect()
+	assertUploadDirEmpty(t, home)
 }
 
 func TestUploadReplacementCancelsPreviousAndAppliesNewModifiedAt(t *testing.T) {
@@ -271,7 +383,7 @@ func TestUploadReplacementCancelsPreviousAndAppliesNewModifiedAt(t *testing.T) {
 	const newModifiedAt = "2026-07-03T00:00:00Z"
 	const body = "replacement bytes"
 
-	client.sendUploadRequest(requestID, "note.txt", "text/plain", len(body), oldModifiedAt, true)
+	client.sendUploadRequest(requestID, "note.txt", "text/plain", len(body), oldModifiedAt)
 	oldAccepted := client.readAccepted(requestID)
 	oldUploadID, _ := oldAccepted["uploadId"].(string)
 	if oldUploadID == "" {
@@ -280,7 +392,7 @@ func TestUploadReplacementCancelsPreviousAndAppliesNewModifiedAt(t *testing.T) {
 	client.sendBegin(requestID, "note.txt", "text/plain", oldModifiedAt, len(body))
 	client.sendChunk(requestID, "partial")
 
-	client.sendUploadRequest(requestID, "note.txt", "text/plain", len(body), newModifiedAt, true)
+	client.sendUploadRequest(requestID, "note.txt", "text/plain", len(body), newModifiedAt)
 	newAccepted := client.readAccepted(requestID)
 	newUploadID, _ := newAccepted["uploadId"].(string)
 	if newUploadID == "" || newUploadID == oldUploadID {
@@ -328,13 +440,13 @@ func TestUploadReplacementCancelsPreviousAndAppliesNewModifiedAt(t *testing.T) {
 func TestUploadInvalidReplacementCleansCancelledAttempt(t *testing.T) {
 	client, home := newUploadWireClient(t)
 	const requestID = "req-cancelled-by-invalid"
-	client.sendUploadRequest(requestID, "note.txt", "text/plain", 4, "2026-05-02T00:00:00Z", true)
+	client.sendUploadRequest(requestID, "note.txt", "text/plain", 4, "2026-05-02T00:00:00Z")
 	accepted := client.readAccepted(requestID)
 	uploadID, _ := accepted["uploadId"].(string)
 	if uploadID == "" {
 		t.Fatalf("accepted upload has no uploadId: %+v", accepted)
 	}
-	client.sendUploadRequest(requestID, "note.txt", "text/plain", 4, "not-a-timestamp", true)
+	client.sendUploadRequest(requestID, "note.txt", "text/plain", 4, "not-a-timestamp")
 	response := client.readUploadResponse(requestID)
 	if response["file"] != nil {
 		t.Fatalf("invalid replacement reported a file: %+v", response)

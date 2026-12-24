@@ -542,8 +542,8 @@ type Server struct {
 	// TLS push service without a trusted certificate.
 	pushHTTPClient *http.Client
 	pushRegistry   pushRegistry
-	// pendingUploads holds in-flight chunked uploads, keyed by request id.
-	pendingUploads map[string]*pendingUpload
+	// Request IDs are local to a connection, including virtual host channels.
+	pendingUploads map[uploadKey]*pendingUpload
 	// lastConfigSnapshot is the config as of the previous reload, so the next reload can say
 	// which paths changed.
 	lastConfigSnapshot map[string]any
@@ -973,6 +973,7 @@ func (s *Server) Close() error {
 	// app shows "host shut down" instead of a silent disconnect it retries forever.
 	// Fire and forget: Close writes a frame and blocks if the peer is not reading.
 	for _, sink := range sinks {
+		s.discardSinkUploads(sink)
 		go func(sk frameSink) { _ = sk.Close(wsCloseServerShutdown, "Server shutting down") }(sink)
 	}
 
@@ -1551,7 +1552,7 @@ func (s *Server) handleBinaryFrame(ctx context.Context, sink frameSink, raw []by
 		if err != nil {
 			return
 		}
-		if response := s.receiveUploadFrame(fileFrame); response != nil {
+		if response := s.receiveUploadFrame(sink, fileFrame); response != nil {
 			_ = s.sendSessionMsg(ctx, sink, "file.upload.response", response)
 		}
 		return
