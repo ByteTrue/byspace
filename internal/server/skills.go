@@ -426,43 +426,64 @@ func applySkillOps(sourceDir, userHome string, ops []skillOp, report func(error)
 }
 
 // localSkillsSourceDir finds an on-disk `skills/` directory that does not need extraction.
-func localSkillsSourceDir() string {
+func localSkillsSourceDir() (string, error) {
 	if env := strings.TrimSpace(os.Getenv("BYSPACE_SKILLS_DIR")); env != "" {
-		return env
+		info, err := os.Stat(env)
+		if err != nil {
+			return "", fmt.Errorf("BYSPACE_SKILLS_DIR %s is unavailable: %w", env, err)
+		}
+		if !info.IsDir() {
+			return "", fmt.Errorf("BYSPACE_SKILLS_DIR %s is not a directory", env)
+		}
+		return env, nil
 	}
 	if wd, err := os.Getwd(); err == nil {
 		candidate := filepath.Join(wd, "skills")
 		if info, statErr := os.Stat(candidate); statErr == nil && info.IsDir() {
-			return candidate
+			return candidate, nil
 		}
 	}
 	if exe, err := os.Executable(); err == nil {
 		candidate := filepath.Join(filepath.Dir(exe), "skills")
 		if info, statErr := os.Stat(candidate); statErr == nil && info.IsDir() {
-			return candidate
+			return candidate, nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // Embedded skills stay leased until Close releases them after the accepted
 // skills commands have drained.
-func (s *Server) resolveSkillsSourceDir() string {
-	if dir := localSkillsSourceDir(); dir != "" {
-		return dir
+func (s *Server) resolveSkillsSourceDir() (string, error) {
+	dir, err := localSkillsSourceDir()
+	if err != nil {
+		return "", fmt.Errorf("skills are unavailable: %w; fix the skills source and retry", err)
+	}
+	if dir != "" {
+		return validateSkillsSourceDir(dir)
 	}
 	if s == nil {
-		return ""
+		return "", errors.New("skills are unavailable: server is not initialized; retry after it starts")
 	}
 	lease := s.bundledSkillsLease()
 	if lease == nil {
-		return ""
+		return "", errors.New("skills are unavailable while the server is shutting down; retry after it starts")
 	}
-	dir, err := lease.dir()
+	dir, err = lease.dir()
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("bundled skills are unavailable: %w; check temporary directory access and retry", err)
 	}
-	return dir
+	return validateSkillsSourceDir(dir)
+}
+
+func validateSkillsSourceDir(dir string) (string, error) {
+	if _, err := os.ReadDir(dir); err != nil {
+		return "", fmt.Errorf("cannot read skills directory %s: %w; check permissions and retry", dir, err)
+	}
+	if len(listBundledSkills(dir)) == 0 {
+		return "", fmt.Errorf("skills directory %s contains no bundled skills; restore the skills bundle and retry", dir)
+	}
+	return dir, nil
 }
 
 func (s *Server) bundledSkillsLease() *bundledSkillsLease {
@@ -573,8 +594,9 @@ func repairSkillFiles(source, dir string, write skillWriter, targets map[string]
 // Removal is deliberately excluded: a managed directory can contain files the user put there,
 // so deleting is an interactive operation that requires them to confirm a plan. Repairing is not.
 func (s *Server) AutoUpdateInstalledSkills() {
-	sourceDir := s.resolveSkillsSourceDir()
-	if sourceDir == "" {
+	sourceDir, err := s.resolveSkillsSourceDir()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "skills auto-update unavailable: %v\n", err)
 		return
 	}
 	userHome, err := os.UserHomeDir()
