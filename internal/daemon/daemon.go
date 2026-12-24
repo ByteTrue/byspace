@@ -317,11 +317,25 @@ func StopRunning(homeDir string) (int, bool, error) {
 	return StopRunningWithTimeout(homeDir, 5*time.Second)
 }
 
+// stopSignals is the explicit signaling adapter for stopping a verified lock owner.
+type stopSignals struct {
+	terminate func(pid int) error
+	kill      func(pid int) error
+}
+
+func defaultStopSignals() stopSignals {
+	return stopSignals{terminate: proc.Terminate, kill: proc.Kill}
+}
+
 // StopRunningWithTimeout stops the daemon, waiting up to `grace` for SIGTERM to take effect.
 //
 // The grace period is a parameter because a daemon finishing a large write needs longer than a
 // paused one, and a fixed wait reports "still running" for a process that is already dying.
 func StopRunningWithTimeout(homeDir string, grace time.Duration) (int, bool, error) {
+	return stopRunningWithTimeout(homeDir, grace, defaultStopSignals())
+}
+
+func stopRunningWithTimeout(homeDir string, grace time.Duration, signals stopSignals) (int, bool, error) {
 	lock, ok := ReadPIDLock(homeDir)
 	if !ok {
 		removeStalePIDFile(homeDir)
@@ -342,7 +356,7 @@ func StopRunningWithTimeout(homeDir string, grace time.Duration) (int, bool, err
 		return pid, false, fmt.Errorf("cannot verify daemon listener for pid %d: %w", pid, err)
 	}
 	stillRunning := func() bool { return proc.ProcessStillMatches(pid, lock.ProcessIdentity) }
-	if err := signalPIDLockOwner(homeDir, lock, proc.Terminate); err != nil {
+	if err := signalPIDLockOwner(homeDir, lock, signals.terminate); err != nil {
 		return pid, false, err
 	}
 	if grace <= 0 {
@@ -363,7 +377,7 @@ func StopRunningWithTimeout(homeDir string, grace time.Duration) (int, bool, err
 		RemovePID(homeDir, lock)
 		return pid, true, nil
 	}
-	killErr := signalPIDLockOwner(homeDir, lock, proc.Kill)
+	killErr := signalPIDLockOwner(homeDir, lock, signals.kill)
 	forceDeadline := time.Now().Add(grace)
 	for {
 		if !stillRunning() {
