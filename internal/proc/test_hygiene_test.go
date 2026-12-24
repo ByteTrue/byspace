@@ -821,7 +821,7 @@ func guardGoCommand(args ...string) *exec.Cmd {
 			goBinary = candidate
 		}
 	}
-	return exec.Command(goBinary, args...)
+	return Command(goBinary, args...)
 }
 
 func guardGoEnv(goos, goarch string) []string {
