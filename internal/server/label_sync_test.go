@@ -561,7 +561,7 @@ func TestLabelSubscriptionReconnectsWithSavedCursor(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	first := openLabelSyncClient(t, ctx, srv, "label-reconnect-first")
-	firstSink := soleConnectionSink(t, srv)
+	waitForDisconnect := registerCleanupProbe(t, ctx, srv, soleConnectionSink(t, srv), "label-reconnect")
 	mutator := openLabelSyncClient(t, ctx, srv, "label-reconnect-mutator")
 
 	initial := sendLabelRequestAwait(t, ctx, first, labelListRequest("list0", nil), "workspace.label.list.response")
@@ -587,7 +587,7 @@ func TestLabelSubscriptionReconnectsWithSavedCursor(t *testing.T) {
 	if err := first.Close(websocket.StatusNormalClosure, "offline"); err != nil {
 		t.Fatal(err)
 	}
-	srv.cleanupConnection(firstSink)
+	waitForDisconnect()
 	if got := srv.labelSubscriberCount(); got != 0 {
 		t.Fatalf("label subscribers after disconnect = %d, want 0", got)
 	}

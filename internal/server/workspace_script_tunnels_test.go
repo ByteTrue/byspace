@@ -8,29 +8,24 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
-
-func workspaceScriptHelperCommand(exe string) string {
-	if runtime.GOOS == "windows" {
-		return "& '" + strings.ReplaceAll(exe, "'", "''") + "'"
-	}
-	return "'" + strings.ReplaceAll(exe, "'", `'\''`) + "'"
-}
 
 func TestWorkspaceScriptTunnelOldExitDoesNotCloseRestartedGeneration(t *testing.T) {
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The test executable has a shell-safe name. Find it just as the workspace
+	// shell would find a CLI, even when the build directory contains spaces.
+	t.Setenv("PATH", filepath.Dir(exe)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("BYSPACE_TUNNEL_CLI_HELPER", "script-hold")
 	dir := t.TempDir()
 	raw, err := json.Marshal(map[string]any{
 		"scripts": map[string]any{
-			"web": map[string]any{"command": workspaceScriptHelperCommand(exe), "type": "service"},
+			"web": map[string]any{"command": filepath.Base(exe), "type": "service"},
 		},
 	})
 	if err != nil {
