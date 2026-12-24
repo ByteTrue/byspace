@@ -547,6 +547,9 @@ type Server struct {
 	workspaceScripts   map[string]*workspaceScript
 	// labelSubscribers are sinks that asked for incremental label updates.
 	labelSubscribers map[frameSink]bool
+	// workspaceLabels owns the label catalog's in-memory journal and per-sink delivery so a
+	// cursor can be caught up incrementally without blocking the connection lock.
+	workspaceLabels workspaceLabelService
 
 	// projectIcons holds the icon snapshot behind the last projectIconRevision sent for each project
 	// (projectID -> store.ProjectIconSnapshot), so project.icon.get serves the bytes that revision
