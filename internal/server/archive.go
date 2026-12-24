@@ -79,6 +79,19 @@ func (s *Server) commitArchive(ctx context.Context, plan store.ArchivePlan, stam
 	slices.Sort(ids)
 	for _, id := range slices.Compact(ids) {
 		defer s.beginLifecycleMutation(id)()
+		// The reservation prevents new loads but one may already have passed
+		// admission. Let it register or discard its session before selecting
+		// the native archive handle, never during or after the commit.
+		s.mu.Lock()
+		pending := s.agentLoads[id]
+		s.mu.Unlock()
+		if pending != nil {
+			select {
+			case <-pending.done:
+			case <-ctx.Done():
+				return archiveCommit{}, ctx.Err()
+			}
+		}
 	}
 
 	for _, id := range plan.ArchivedIDs {

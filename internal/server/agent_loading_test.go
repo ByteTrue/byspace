@@ -6,7 +6,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 
+	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -63,6 +65,51 @@ func TestEnsureAgentLoadedDeduplicatesConcurrentLoads(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("agents map holds %d sessions, want 1", count)
 	}
+}
+
+func TestArchiveWaitsForColdLoadBeforeChoosingNativeOwner(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		srv := newStubFactoryTestServer(t, "pi", "")
+		rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "cold", Cwd: t.TempDir(), Provider: "pi"})
+		peer := newRecordingNativeSession()
+		preparing := make(chan struct{})
+		release := make(chan struct{})
+		srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) {
+			close(preparing)
+			<-release
+			return peer, nil
+		}
+		loaded := make(chan error, 1)
+		go func() {
+			_, err := srv.ensureAgentLoaded(rec.ID)
+			loaded <- err
+		}()
+		select {
+		case <-preparing:
+		case err := <-loaded:
+			t.Fatalf("load did not reach provider: %v", err)
+		}
+		archived := make(chan error, 1)
+		go func() { archived <- srv.archiveAgentByID(t.Context(), rec.ID, "archive") }()
+		synctest.Wait()
+		if saved, err := srv.store.GetAgent(rec.ID); err != nil || saved == nil || saved.ArchivedAt != nil {
+			t.Errorf("archive committed during provider preparation: %+v %v", saved, err)
+		}
+		close(release)
+		if err := <-loaded; err != nil {
+			t.Errorf("original load did not finish: %v", err)
+		}
+		if err := <-archived; err != nil {
+			t.Fatal(err)
+		}
+		nativeCalls(t, peer, []bool{true})
+		if peer.closes() != 1 {
+			t.Fatalf("closed the newly loaded provider %d times, want once", peer.closes())
+		}
+		if _, err := srv.ensureAgentLoaded(rec.ID); err == nil {
+			t.Fatal("archived session became runnable")
+		}
+	})
 }
 
 // An archived agent is history. Resuming it would resurrect a conversation the user removed
