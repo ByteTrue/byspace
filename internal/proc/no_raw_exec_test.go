@@ -72,18 +72,28 @@ func rawExecViolationsInTree(root string, allowlist map[string]bool) ([]string, 
 // Windows targets and both cgo settings. A *_unix.go name is not an automatic GOOS suffix, so an
 // untagged file with that name still compiles on Windows.
 func compilesOnWindows(dir, base string) (bool, error) {
-	for _, platform := range []guardPlatform{
-		{goos: "windows", goarch: "amd64"},
-		{goos: "windows", goarch: "arm64"},
-		{goos: "windows", goarch: "386"},
-		{goos: "windows", goarch: "amd64", cgo: true},
-		{goos: "windows", goarch: "arm64", cgo: true},
-		{goos: "windows", goarch: "386", cgo: true},
-	} {
-		ctx := newGuardBuildContext(platform)
-		match, err := ctx.MatchFile(dir, base)
-		if err != nil || match {
-			return match, err
+	targets, err := guardDefaultToolchain.supportedTargets()
+	if err != nil {
+		return false, err
+	}
+	for _, target := range targets {
+		if target.goos != "windows" {
+			continue
+		}
+		cgoSettings := []bool{false}
+		if target.cgoSupported {
+			cgoSettings = append(cgoSettings, true)
+		}
+		for _, cgoEnabled := range cgoSettings {
+			platform := guardPlatform{goos: target.goos, goarch: target.goarch, cgo: cgoEnabled}
+			ctx, err := guardDefaultToolchain.newBuildContext(platform, true)
+			if err != nil {
+				return false, err
+			}
+			match, err := ctx.MatchFile(dir, base)
+			if err != nil || match {
+				return match, err
+			}
 		}
 	}
 	return false, nil
@@ -136,6 +146,10 @@ func TestRawExecGuardDetectsBypassForms(t *testing.T) {
 		{
 			name:   "dot import",
 			source: "package p\nimport . \"os/exec\"\nfunc f() { _ = Command(\"x\") }\n",
+		},
+		{
+			name:   "dot import command as map literal key",
+			source: "package p\nimport . \"os/exec\"\nfunc f() { _ = map[any]int{Command: 1} }\n",
 		},
 		{
 			name:   "comment between selector",
@@ -386,6 +400,19 @@ func (v *rawExecVisitor) Visit(node ast.Node) ast.Visitor {
 			ast.Walk(v, n.Type)
 		}
 		return nil
+	case *ast.CompositeLit:
+		if _, ok := unparenExpr(n.Type).(*ast.MapType); ok {
+			ast.Walk(v, n.Type)
+			for _, elt := range n.Elts {
+				if kv, ok := elt.(*ast.KeyValueExpr); ok {
+					ast.Walk(v, kv.Key)
+					ast.Walk(v, kv.Value)
+					continue
+				}
+				ast.Walk(v, elt)
+			}
+			return nil
+		}
 	case *ast.KeyValueExpr:
 		if _, ok := n.Key.(*ast.Ident); !ok {
 			ast.Walk(v, n.Key)
