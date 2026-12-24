@@ -15,15 +15,20 @@ import (
 // own temporary extraction so the real Server.Close returns a cleanup error.
 func TestDaemonReportsServerCloseFailure(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		supervised string
-		restart    bool
-		wantExit   int
+		name             string
+		supervised       string
+		restart          bool
+		blockReplacement bool
+		wantExit         int
 	}{
 		{name: "stop", wantExit: 1},
 		// Service managers interpret any non-zero exit as a request to restart.
 		{name: "supervised stop", supervised: "1", wantExit: 0},
-		{name: "supervised restart", supervised: "1", restart: true, wantExit: 1},
+		// A failed close must not ask the service manager for a replacement either.
+		{name: "supervised restart", supervised: "1", restart: true, wantExit: 0},
+		// Make the spawn path fail before starting a child, so the test observes an
+		// attempted handoff without launching a real replacement process.
+		{name: "restart", restart: true, blockReplacement: true, wantExit: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := isolatedDaemonHome(t)
@@ -43,6 +48,11 @@ func TestDaemonReportsServerCloseFailure(t *testing.T) {
 					awaitExit(t, exited, &errOut)
 				}
 			}()
+			if tc.blockReplacement {
+				if err := os.Mkdir(daemon.LogPath(home), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
 			dirs, err := filepath.Glob(filepath.Join(root, "byspace-bundled-skills-*"))
 			if err != nil || len(dirs) != 1 {
 				t.Fatalf("expected one temporary skills extraction, got %v (%v)", dirs, err)
@@ -61,8 +71,17 @@ func TestDaemonReportsServerCloseFailure(t *testing.T) {
 				if _, err := os.Stat(held.Name()); err != nil {
 					t.Fatalf("expected the locked file to survive cleanup: %v", err)
 				}
-				if code != tc.wantExit || !strings.Contains(errOut.String(), "release embedded skills") || !strings.Contains(errOut.String(), "busy-skill") {
+				if code != tc.wantExit || !strings.Contains(errOut.String(), "close daemon server") || !strings.Contains(errOut.String(), "release embedded skills") || !strings.Contains(errOut.String(), "busy-skill") {
 					t.Fatalf("daemon lost its server shutdown failure: exit %d, stderr %q", code, errOut.String())
+				}
+				if strings.Contains(errOut.String(), "daemon restart") {
+					t.Fatalf("a failed server close still started a replacement: %q", errOut.String())
+				}
+				if strings.Contains(errOut.String(), errRestartUnderSupervisor.Error()) {
+					t.Fatalf("a failed server close still asked the service manager to restart: %q", errOut.String())
+				}
+				if _, alive := daemon.ReadPID(home); alive {
+					t.Fatal("a failed restart left the daemon lock behind")
 				}
 			case <-time.After(20 * time.Second):
 				t.Fatal("daemon did not finish shutdown")
