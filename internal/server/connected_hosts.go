@@ -760,7 +760,7 @@ func (r *connectedHosts) handleServerInfo(registrationID string, generation uint
 	}
 	if !info.Features["connectedHosts"] || !info.Features["hostMultiplexing"] {
 		message := "Update the destination daemon to use connected hosts; retrying automatically."
-		row.Error = &hostErrorSummary{Code: "unsupported_capability", Message: message}
+		// runLink publishes the error together with the offline status and retry deadline.
 		r.mu.Unlock()
 		return &hostLinkAttemptError{code: "unsupported_capability", message: message, unsupported: true}
 	}
@@ -824,6 +824,7 @@ func (r *connectedHosts) setStatusConnecting(registrationID string, generation u
 	}
 	row.Status = "connecting"
 	row.NextRetryAt = nil
+	row.Error = nil
 	r.mu.Unlock()
 }
 
