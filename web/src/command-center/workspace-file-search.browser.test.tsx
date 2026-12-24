@@ -7,10 +7,7 @@ import {
   type WorkspaceFileSearchConnection,
   type WorkspaceFileSearchQueryScope,
 } from "./workspace-file-search";
-import {
-  workspaceFileSearchQueryKey,
-  type WorkspaceFileSearchEntry,
-} from "./workspace-file-search-model";
+import type { WorkspaceFileSearchEntry } from "./workspace-file-search-model";
 
 type SearchPayload = Awaited<ReturnType<WorkspaceFileSearchConnection["getDirectorySuggestions"]>>;
 
@@ -77,7 +74,7 @@ function Harness({
   return null;
 }
 
-let root: Root | undefined;
+let roots: Root[] = [];
 let queryClient: QueryClient;
 
 beforeEach(() => {
@@ -85,26 +82,28 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  if (root) {
-    flushSync(() => root!.unmount());
-    root = undefined;
+  for (const mountedRoot of roots.splice(0)) {
+    flushSync(() => mountedRoot.unmount());
   }
   queryClient.clear();
   document.body.replaceChildren();
 });
 
-function renderSearch(input: {
+interface SearchInput {
   enabled: boolean;
   query: string;
   scope: WorkspaceFileSearchQueryScope;
-}) {
+}
+
+function renderSearch(input: SearchInput) {
   let result!: ReturnType<typeof useWorkspaceFileSearchQuery>;
   const container = document.createElement("div");
   document.body.append(container);
-  root ??= createRoot(container);
-  const render = (next: typeof input) => {
+  const searchRoot = createRoot(container);
+  roots.push(searchRoot);
+  const render = (next: SearchInput) => {
     flushSync(() => {
-      root!.render(
+      searchRoot.render(
         <QueryClientProvider client={queryClient}>
           <Harness
             enabled={next.enabled}
@@ -124,6 +123,46 @@ function renderSearch(input: {
       return result;
     },
     render,
+  };
+}
+
+interface ObserverInput extends SearchInput {
+  id: string;
+}
+
+function renderSearchObservers(initial: ObserverInput[]) {
+  const results = new Map<string, ReturnType<typeof useWorkspaceFileSearchQuery>>();
+  const container = document.createElement("div");
+  document.body.append(container);
+  const searchRoot = createRoot(container);
+  roots.push(searchRoot);
+  const render = (next: ObserverInput[]) => {
+    flushSync(() => {
+      searchRoot.render(
+        <QueryClientProvider client={queryClient}>
+          {next.map((observer) => (
+            <Harness
+              key={observer.id}
+              enabled={observer.enabled}
+              query={observer.query}
+              scope={observer.scope}
+              capture={(nextResult) => {
+                results.set(observer.id, nextResult);
+              }}
+            />
+          ))}
+        </QueryClientProvider>,
+      );
+    });
+  };
+  render(initial);
+  return {
+    render,
+    result(id: string) {
+      const result = results.get(id);
+      if (!result) throw new Error(`Missing search observer ${id}`);
+      return result;
+    },
   };
 }
 
@@ -205,12 +244,7 @@ it("keeps the same query key across reconnect, hides the old epoch while loading
     scope: { ...baseScope, connection: search.connection, epoch: 2 },
   });
   await vi.waitFor(() => expect(search.requests).toHaveLength(2));
-  expect(
-    queryClient
-      .getQueryCache()
-      .getAll()
-      .map((query) => query.queryKey),
-  ).toEqual([workspaceFileSearchQueryKey("server-1", "/repo-a", "needle")]);
+  expect(search.requests.map((request) => request.cwd)).toEqual(["/repo-a", "/repo-a"]);
   expect(view.current.loading).toBe(true);
   expect(view.current.failed).toBe(false);
   expect(entriesOf(view.current)).toEqual([]);
@@ -219,6 +253,7 @@ it("keeps the same query key across reconnect, hides the old epoch while loading
   await vi.waitFor(() => expect(entriesOf(view.current)).toEqual(["new-needle.ts"]));
   expect(view.current.loading).toBe(false);
   expect(view.current.failed).toBe(false);
+  expect(search.requests).toHaveLength(2);
 });
 
 it("refetches when a rapid reconnect advances the epoch without rendering disconnected", async () => {
@@ -244,12 +279,7 @@ it("refetches when a rapid reconnect advances the epoch without rendering discon
   expect(entriesOf(view.current)).toEqual([]);
 
   await vi.waitFor(() => expect(search.requests).toHaveLength(2));
-  expect(
-    queryClient
-      .getQueryCache()
-      .getAll()
-      .map((query) => query.queryKey),
-  ).toEqual([workspaceFileSearchQueryKey("server-1", "/repo-a", "needle")]);
+  expect(search.requests.map((request) => request.cwd)).toEqual(["/repo-a", "/repo-a"]);
   expect(view.current.loading).toBe(true);
   expect(view.current.failed).toBe(false);
   expect(entriesOf(view.current)).toEqual([]);
@@ -258,6 +288,7 @@ it("refetches when a rapid reconnect advances the epoch without rendering discon
   await vi.waitFor(() => expect(entriesOf(view.current)).toEqual(["new-needle.ts"]));
   expect(view.current.loading).toBe(false);
   expect(view.current.failed).toBe(false);
+  expect(search.requests).toHaveLength(2);
 });
 
 it("cuts over to a replacement connection in the same epoch and hides results from the old connection", async () => {
@@ -563,4 +594,264 @@ it("ignores a late server reply after returning to the first server", async () =
   await vi.waitFor(() => expect(entriesOf(view.current)).toEqual(["fresh-server-a.ts"]));
   expect(view.current.loading).toBe(false);
   expect(view.current.failed).toBe(false);
+});
+
+it("deduplicates one in-flight search shared by two observers with the same key", async () => {
+  const search = createSearchConnection();
+  const pending = deferred<SearchPayload>();
+  search.respondWith(async () => pending.promise);
+  const scope = { ...baseScope, connection: search.connection };
+  const view = renderSearchObservers([
+    { id: "left", enabled: true, query: "needle", scope },
+    { id: "right", enabled: true, query: "needle", scope },
+  ]);
+
+  await vi.waitFor(() => expect(search.requests).toHaveLength(1));
+  expect(view.result("left").loading).toBe(true);
+  expect(view.result("right").loading).toBe(true);
+  expect(entriesOf(view.result("left"))).toEqual([]);
+  expect(entriesOf(view.result("right"))).toEqual([]);
+
+  pending.resolve(payload(["needle.ts"]));
+  await vi.waitFor(() => {
+    expect(entriesOf(view.result("left"))).toEqual(["needle.ts"]);
+    expect(entriesOf(view.result("right"))).toEqual(["needle.ts"]);
+  });
+  expect(view.result("left").loading).toBe(false);
+  expect(view.result("right").loading).toBe(false);
+  expect(search.requests).toHaveLength(1);
+});
+
+it("delivers the shared search to the remaining observer after one observer unmounts", async () => {
+  const search = createSearchConnection();
+  const pending = deferred<SearchPayload>();
+  search.respondWith(async () => pending.promise);
+  const scope = { ...baseScope, connection: search.connection };
+  const survivor = { id: "right", enabled: true, query: "needle", scope };
+  const view = renderSearchObservers([
+    { id: "left", enabled: true, query: "needle", scope },
+    survivor,
+  ]);
+
+  await vi.waitFor(() => expect(search.requests).toHaveLength(1));
+  view.render([survivor]);
+  await flushMicrotasks();
+  expect(search.requests).toHaveLength(1);
+
+  pending.resolve(payload(["survivor.ts"]));
+  await vi.waitFor(() => expect(entriesOf(view.result("right"))).toEqual(["survivor.ts"]));
+  expect(view.result("right").loading).toBe(false);
+  expect(view.result("right").failed).toBe(false);
+  expect(search.requests).toHaveLength(1);
+});
+
+it("keeps another directory's in-flight search running when one observer changes key", async () => {
+  const firstA = deferred<SearchPayload>();
+  const inB = deferred<SearchPayload>();
+  const freshC = deferred<SearchPayload>();
+  const search = createSearchConnection();
+  search.respondWith(async (options) => {
+    if (options.cwd === "/repo-a") return firstA.promise;
+    if (options.cwd === "/repo-b") return inB.promise;
+    return freshC.promise;
+  });
+  const scopeA = { ...baseScope, cwd: "/repo-a", connection: search.connection };
+  const scopeB = { ...baseScope, cwd: "/repo-b", connection: search.connection };
+  const scopeC = { ...baseScope, cwd: "/repo-c", connection: search.connection };
+  const view = renderSearchObservers([
+    { id: "left", enabled: true, query: "needle", scope: scopeA },
+    { id: "right", enabled: true, query: "needle", scope: scopeB },
+  ]);
+
+  await vi.waitFor(() => expect(search.requests).toHaveLength(2));
+  view.render([
+    { id: "left", enabled: true, query: "needle", scope: scopeC },
+    { id: "right", enabled: true, query: "needle", scope: scopeB },
+  ]);
+  await vi.waitFor(() => expect(search.requests).toHaveLength(3));
+  expect(view.result("left").loading).toBe(true);
+  expect(entriesOf(view.result("left"))).toEqual([]);
+
+  inB.resolve(payload(["needle-b.ts"]));
+  await vi.waitFor(() => expect(entriesOf(view.result("right"))).toEqual(["needle-b.ts"]));
+  expect(view.result("right").loading).toBe(false);
+
+  firstA.resolve(payload(["stale-a.ts"]));
+  await flushMicrotasks();
+  expect(entriesOf(view.result("left"))).toEqual([]);
+  expect(view.result("left").loading).toBe(true);
+
+  freshC.resolve(payload(["needle-c.ts"]));
+  await vi.waitFor(() => expect(entriesOf(view.result("left"))).toEqual(["needle-c.ts"]));
+  expect(view.result("left").loading).toBe(false);
+  expect(search.requests.map((request) => request.cwd)).toEqual(["/repo-a", "/repo-b", "/repo-c"]);
+});
+
+it("refreshes one directory without resetting another directory on the same server", async () => {
+  const firstA = deferred<SearchPayload>();
+  const inB = deferred<SearchPayload>();
+  const freshA = deferred<SearchPayload>();
+  const search = createSearchConnection();
+  const countByCwd = new Map<string, number>();
+  search.respondWith(async (options) => {
+    const count = (countByCwd.get(options.cwd ?? "") ?? 0) + 1;
+    countByCwd.set(options.cwd ?? "", count);
+    if (options.cwd === "/repo-a") return count === 1 ? firstA.promise : freshA.promise;
+    return inB.promise;
+  });
+  const scopeA = { ...baseScope, cwd: "/repo-a", connection: search.connection };
+  const scopeB = { ...baseScope, cwd: "/repo-b", connection: search.connection };
+  const right = { id: "right", enabled: true, query: "needle", scope: scopeB };
+  const view = renderSearchObservers([
+    { id: "left", enabled: true, query: "needle", scope: scopeA },
+    right,
+  ]);
+
+  await vi.waitFor(() => expect(search.requests).toHaveLength(2));
+  view.render([
+    { id: "left", enabled: true, query: "needle", scope: { ...scopeA, epoch: 2 } },
+    right,
+  ]);
+  expect(view.result("left").loading).toBe(true);
+  expect(entriesOf(view.result("left"))).toEqual([]);
+  await vi.waitFor(() => expect(search.requests).toHaveLength(3));
+
+  inB.resolve(payload(["needle-b.ts"]));
+  await vi.waitFor(() => expect(entriesOf(view.result("right"))).toEqual(["needle-b.ts"]));
+  expect(view.result("right").loading).toBe(false);
+
+  firstA.resolve(payload(["stale-a.ts"]));
+  await flushMicrotasks();
+  expect(entriesOf(view.result("left"))).toEqual([]);
+  expect(view.result("left").loading).toBe(true);
+
+  freshA.resolve(payload(["fresh-a.ts"]));
+  await vi.waitFor(() => expect(entriesOf(view.result("left"))).toEqual(["fresh-a.ts"]));
+  expect(view.result("left").loading).toBe(false);
+});
+
+it("refreshes once for two observers when the connection and epoch change together", async () => {
+  const oldSearch = createSearchConnection();
+  oldSearch.respondWith(async () => payload(["old-needle.ts"]));
+  const newSearch = createSearchConnection();
+  const fresh = deferred<SearchPayload>();
+  newSearch.respondWith(async () => fresh.promise);
+  const oldScope = { ...baseScope, connection: oldSearch.connection };
+  const view = renderSearchObservers([
+    { id: "left", enabled: true, query: "needle", scope: oldScope },
+    { id: "right", enabled: true, query: "needle", scope: oldScope },
+  ]);
+  await vi.waitFor(() => {
+    expect(entriesOf(view.result("left"))).toEqual(["old-needle.ts"]);
+    expect(entriesOf(view.result("right"))).toEqual(["old-needle.ts"]);
+  });
+
+  const newScope = {
+    ...baseScope,
+    connection: newSearch.connection,
+    epoch: baseScope.epoch + 1,
+  };
+  view.render([
+    { id: "left", enabled: true, query: "needle", scope: newScope },
+    { id: "right", enabled: true, query: "needle", scope: newScope },
+  ]);
+  for (const observer of ["left", "right"]) {
+    expect(view.result(observer).loading).toBe(true);
+    expect(view.result(observer).failed).toBe(false);
+    expect(entriesOf(view.result(observer))).toEqual([]);
+  }
+
+  await vi.waitFor(() => expect(newSearch.requests).toHaveLength(1));
+  await flushMicrotasks();
+  expect(newSearch.requests).toHaveLength(1);
+  expect(oldSearch.requests).toHaveLength(1);
+
+  fresh.resolve(payload(["fresh-needle.ts"]));
+  await vi.waitFor(() => {
+    expect(entriesOf(view.result("left"))).toEqual(["fresh-needle.ts"]);
+    expect(entriesOf(view.result("right"))).toEqual(["fresh-needle.ts"]);
+  });
+  for (const observer of ["left", "right"]) {
+    expect(view.result(observer).loading).toBe(false);
+    expect(view.result(observer).failed).toBe(false);
+  }
+});
+
+it("abandons an in-flight search when its last observer unmounts and ignores the late result on remount", async () => {
+  const abandoned = deferred<SearchPayload>();
+  const fresh = deferred<SearchPayload>();
+  const search = createSearchConnection();
+  search.respondWith(async (_options, call) => (call === 1 ? abandoned.promise : fresh.promise));
+  const scope = { ...baseScope, connection: search.connection };
+  const view = renderSearchObservers([{ id: "first", enabled: true, query: "needle", scope }]);
+  await vi.waitFor(() => expect(search.requests).toHaveLength(1));
+  expect(view.result("first").loading).toBe(true);
+
+  view.render([]);
+  await flushMicrotasks();
+
+  const remount = renderSearchObservers([{ id: "second", enabled: true, query: "needle", scope }]);
+  await vi.waitFor(() => expect(search.requests).toHaveLength(2));
+  abandoned.resolve(payload(["stale-abandoned.ts"]));
+  await flushMicrotasks();
+  expect(entriesOf(remount.result("second"))).toEqual([]);
+  expect(remount.result("second").loading).toBe(true);
+
+  fresh.resolve(payload(["fresh-remount.ts"]));
+  await vi.waitFor(() => expect(entriesOf(remount.result("second"))).toEqual(["fresh-remount.ts"]));
+  expect(remount.result("second").loading).toBe(false);
+  expect(remount.result("second").failed).toBe(false);
+});
+
+it("shares a failure between observers and retries once when the epoch advances", async () => {
+  const recovered = deferred<SearchPayload>();
+  const search = createSearchConnection();
+  search.respondWith(async (_options, call) => {
+    if (call === 1) throw new Error("directory search unavailable");
+    return recovered.promise;
+  });
+  const scope = { ...baseScope, connection: search.connection };
+  const left = { id: "left", enabled: true, query: "needle", scope };
+  const right = { id: "right", enabled: true, query: "needle", scope };
+  const view = renderSearchObservers([left, right]);
+
+  await vi.waitFor(() => {
+    expect(view.result("left").failed).toBe(true);
+    expect(view.result("right").failed).toBe(true);
+  });
+  expect(view.result("left").loading).toBe(false);
+  expect(view.result("right").loading).toBe(false);
+  expect(entriesOf(view.result("left"))).toEqual([]);
+  expect(entriesOf(view.result("right"))).toEqual([]);
+  expect(search.requests).toHaveLength(1);
+
+  view.render([left, right]);
+  await flushMicrotasks();
+  expect(search.requests).toHaveLength(1);
+  expect(view.result("left").failed).toBe(true);
+  expect(view.result("right").failed).toBe(true);
+
+  const retryScope = { ...scope, epoch: 2 };
+  view.render([
+    { ...left, scope: retryScope },
+    { ...right, scope: retryScope },
+  ]);
+  for (const observer of ["left", "right"]) {
+    expect(view.result(observer).loading).toBe(true);
+    expect(view.result(observer).failed).toBe(false);
+    expect(entriesOf(view.result(observer))).toEqual([]);
+  }
+  await vi.waitFor(() => expect(search.requests).toHaveLength(2));
+  await flushMicrotasks();
+  expect(search.requests).toHaveLength(2);
+
+  recovered.resolve(payload(["recovered-needle.ts"]));
+  await vi.waitFor(() => {
+    expect(entriesOf(view.result("left"))).toEqual(["recovered-needle.ts"]);
+    expect(entriesOf(view.result("right"))).toEqual(["recovered-needle.ts"]);
+  });
+  for (const observer of ["left", "right"]) {
+    expect(view.result(observer).loading).toBe(false);
+    expect(view.result(observer).failed).toBe(false);
+  }
 });

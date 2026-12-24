@@ -62,19 +62,25 @@ function connectionScopeChange(previous: AppliedConnectionScope, current: Applie
   };
 }
 
-function resetServerFileSearchQueries(queryClient: QueryClient, serverId: string): void {
-  const serverQueryKey = ["command-center-files", serverId] as const;
-  void queryClient.cancelQueries({ queryKey: serverQueryKey });
-  for (const queryInCache of queryClient.getQueryCache().findAll({ queryKey: serverQueryKey })) {
-    queryInCache.reset();
-  }
+function clearQueryForConnectionRefresh(queryClient: QueryClient, queryKey: QueryKey): void {
+  // Reset only this directory's query, once. Observers stay disabled during the
+  // refresh render, so the fetch for the new connection starts when the applied
+  // scope advances; the predicate stops resetQueries from refetching early, and
+  // after the first reset it matches nothing so shared observers do not reset twice.
+  void queryClient.resetQueries({
+    queryKey,
+    exact: true,
+    predicate: (query) =>
+      query.state.data !== undefined ||
+      query.state.error !== null ||
+      query.state.fetchStatus !== "idle",
+  });
 }
 
-function cancelUnsharedFileSearchQuery(queryClient: QueryClient, queryKey: QueryKey): void {
-  const queryInCache = queryClient.getQueryCache().find({ queryKey, exact: true });
-  if (queryInCache && queryInCache.getObserversCount() <= 1) {
-    void queryClient.cancelQueries({ queryKey, exact: true });
-  }
+function abortedFileSearchError(): Error {
+  const error = new Error("Workspace file search aborted");
+  error.name = "AbortError";
+  return error;
 }
 
 function fileSearchQuery(
@@ -83,7 +89,12 @@ function fileSearchQuery(
 ) {
   const { serverId, cwd, query } = request;
   if (!connection || !cwd) return skipToken;
-  return async function searchFiles(): Promise<WorkspaceFileSearchResult | null> {
+  return async function searchFiles({
+    signal,
+  }: {
+    signal: AbortSignal;
+  }): Promise<WorkspaceFileSearchResult | null> {
+    if (signal.aborted) throw abortedFileSearchError();
     const payload = await connection.getDirectorySuggestions({
       cwd,
       query,
@@ -91,6 +102,7 @@ function fileSearchQuery(
       includeDirectories: false,
       limit: FILE_SEARCH_LIMIT,
     });
+    if (signal.aborted) throw abortedFileSearchError();
     if (payload.error) return null;
     const entries = payload.entries.map(({ path }) => describeWorkspaceFilePath(path));
     return { serverId, cwd, entries };
@@ -150,16 +162,18 @@ export function useWorkspaceFileSearchQuery(input: {
 
   useEffect(() => {
     if (!serverChanged && !connectionNeedsRefresh) return;
-    if (connectionNeedsRefresh) resetServerFileSearchQueries(queryClient, serverId);
+    if (connectionNeedsRefresh) clearQueryForConnectionRefresh(queryClient, queryKey);
     setAppliedConnectionScope({ serverId, connection, epoch, connected });
-  }, [connection, connectionNeedsRefresh, connected, epoch, queryClient, serverChanged, serverId]);
-
-  // A key change or unmount must not leave an old directory request in flight to be
-  // picked up by a later visit to the same directory.
-  useEffect(
-    () => () => cancelUnsharedFileSearchQuery(queryClient, queryKey),
-    [queryClient, queryKey],
-  );
+  }, [
+    connection,
+    connectionNeedsRefresh,
+    connected,
+    epoch,
+    queryClient,
+    queryKey,
+    serverChanged,
+    serverId,
+  ]);
 
   const pending = debouncing || refreshingScope || search.isFetching || search.isPending;
   const loading = active && online && pending;
