@@ -596,3 +596,103 @@ func TestLabelRefreshOnSubscribedSocketSnapshotsWhileFreshSocketReplays(t *testi
 		})
 	}
 }
+
+func TestLabelRepliesUseExistingWriterInSubmissionOrder(t *testing.T) {
+	srv, closeServer := newSynctestLabelServer(t, t.TempDir())
+	_, workspace, err := srv.Store().CreateWorkspaceForDirectory(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedUnassignedLabel(t, srv, workspace.WorkspaceID, "A", "red")
+	seedUnassignedLabel(t, srv, workspace.WorkspaceID, "B", "red")
+	synctest.Test(t, func(t *testing.T) {
+		defer closeServer()
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		sink := newLabelRefreshGateSink()
+		registerLabelTestConnection(srv, sink)
+		defer srv.workspaceLabels.detachSink(sink)
+		defer sink.release()
+
+		srv.handleSessionMessage(ctx, sink, mustLabelSessionRaw(t, labelListRequest("subscribe", nil)))
+		if frames := sink.snapshotFrames(); len(frames) != 1 {
+			t.Fatalf("initial subscription frames = %d, want 1", len(frames))
+		}
+
+		// Hold a snapshot-only list response in the sink's writer. Every later label reply on
+		// this sink must queue behind it in submission order instead of writing directly.
+		sink.gateResponse("hold")
+		holdDone := make(chan struct{})
+		go func() {
+			defer close(holdDone)
+			srv.handleSessionMessage(ctx, sink, mustLabelSessionRawNoT(map[string]any{
+				"type": "workspace.label.list.request", "requestId": "hold",
+			}))
+		}()
+		<-sink.responseStarted
+
+		submit := func(message map[string]any) <-chan struct{} {
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				srv.handleSessionMessage(ctx, sink, mustLabelSessionRawNoT(message))
+			}()
+			synctest.Wait()
+			return done
+		}
+		assigned := submit(map[string]any{
+			"type": "workspace.label.assignment.set.request", "requestId": "assign-a",
+			"workspaceId": workspace.WorkspaceID, "assigned": false,
+			"label": map[string]any{"name": "A", "color": "red"},
+		})
+		recolored := submit(map[string]any{
+			"type": "workspace.label.update.request", "requestId": "recolor-b",
+			"name": "B", "color": "sky",
+		})
+		deleted := submit(map[string]any{
+			"type": "workspace.label.delete.request", "requestId": "delete-b", "name": "B",
+		})
+		inspected := submit(map[string]any{
+			"type": "workspace.label.delete.inspect.request", "requestId": "inspect-a", "name": "A",
+		})
+		refused := submit(map[string]any{
+			"type": "workspace.label.update.request", "requestId": "update-missing",
+			"name": "Missing", "newName": "Other",
+		})
+
+		sink.release()
+		for _, done := range []<-chan struct{}{holdDone, assigned, recolored, deleted, inspected, refused} {
+			<-done
+		}
+		synctest.Wait()
+
+		summaries := make([]string, 0)
+		for _, text := range sink.snapshotFrames() {
+			frame := parseLabelWireFrame(t, text)
+			if frame.Type == "workspace_update" {
+				continue
+			}
+			if frame.Type == "rpc_error" {
+				requestID, _ := frame.Payload["requestId"].(string)
+				if requestID != "update-missing" {
+					continue
+				}
+			}
+			summaries = append(summaries, labelFrameSummary(t, text))
+		}
+		want := []string{
+			"workspace.label.list.response(subscribe)",
+			"workspace.label.list.response(hold)",
+			"workspace.label.assignment.set.response(assign-a)",
+			"workspace.label.update",
+			"workspace.label.update.response(recolor-b)",
+			"workspace.label.update",
+			"workspace.label.delete.response(delete-b)",
+			"workspace.label.delete.inspect.response(inspect-a)",
+			"rpc_error(update-missing)",
+		}
+		if !reflect.DeepEqual(summaries, want) {
+			t.Fatalf("label frame order = %v, want %v", summaries, want)
+		}
+	})
+}
