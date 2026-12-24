@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { killOwnedProcess, settleWithin, waitForProcessExit } from "./process-fixture.mjs";
 import {
   createCommandInvocation,
   createVerificationSteps,
@@ -515,77 +516,6 @@ async function waitForJsonFile(file, timeoutMs = 8000) {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   return JSON.parse(readFileSync(file, "utf8"));
-}
-
-function processExists(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if (error.code === "ESRCH") return false;
-    throw error;
-  }
-}
-
-function processCommandLine(pid) {
-  if (process.platform === "win32") {
-    const script = `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${Math.trunc(pid)}"; if ($p -and $p.CommandLine) { [Console]::Out.Write($p.CommandLine) }`;
-    const result = spawnSync("powershell", ["-NoProfile", "-Command", script], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      windowsHide: true,
-    });
-    return result.status === 0 ? result.stdout : "";
-  }
-  const result = spawnSync("ps", ["-p", String(pid), "-o", "command="], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
-  });
-  return result.status === 0 ? result.stdout : "";
-}
-
-function killOwnedProcess(pid, marker) {
-  if (!processExists(pid)) return;
-  if (!processCommandLine(pid).includes(marker)) return;
-  if (process.platform === "win32") {
-    spawnSync(
-      "powershell",
-      [
-        "-NoProfile",
-        "-Command",
-        "Stop-Process -Id ${Math.trunc(pid)} -Force -ErrorAction SilentlyContinue",
-      ],
-      { stdio: "ignore", windowsHide: true },
-    );
-  } else {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      // already gone
-    }
-  }
-}
-
-async function waitForProcessExit(pid, timeoutMs = 8000) {
-  const deadline = Date.now() + timeoutMs;
-  while (processExists(pid)) {
-    if (Date.now() > deadline) assert.fail(`process ${pid} survived interruption`);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
-
-async function settleWithin(promise, timeoutMs, message) {
-  let timer;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 test(

@@ -44,7 +44,7 @@ function windowsOwnedHelper(buildTimeoutMs = DEFAULT_WINDOWS_HELPER_BUILD_TIMEOU
     killSignal: "SIGKILL",
   });
   if (built.error || built.status !== 0) {
-    rmSync(directory, { recursive: true, force: true });
+    removeOwnedPaths([directory]);
     let detail;
     if (built.error) {
       detail =

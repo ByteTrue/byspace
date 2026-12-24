@@ -16,6 +16,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { spawnProcess, terminateProcessTree } from "./child-process-tree.mjs";
+import { killOwnedProcess, processAlive, settleWithin, waitUntil } from "./process-fixture.mjs";
 import {
   DEFAULT_PACKAGE_TIMEOUT_MS,
   runCommandAsync,
@@ -62,79 +63,6 @@ function tempDir(prefix) {
 
 function cleanup(dir) {
   rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
-}
-
-function processAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if (error.code === "ESRCH") return false;
-    if (error.code === "EPERM") return true;
-    throw error;
-  }
-}
-
-function processCommandLine(pid) {
-  if (process.platform === "win32") {
-    const script = `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${Math.trunc(pid)}"; if ($p -and $p.CommandLine) { [Console]::Out.Write($p.CommandLine) }`;
-    const result = spawnSync("powershell", ["-NoProfile", "-Command", script], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      windowsHide: true,
-    });
-    return result.status === 0 ? result.stdout : "";
-  }
-  const result = spawnSync("ps", ["-p", String(pid), "-o", "command="], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
-  });
-  return result.status === 0 ? result.stdout : "";
-}
-
-function forceKill(pid, marker) {
-  if (!processAlive(pid)) return;
-  if (!processCommandLine(pid).includes(marker)) return;
-  if (process.platform === "win32") {
-    spawnSync(
-      "powershell",
-      [
-        "-NoProfile",
-        "-Command",
-        "Stop-Process -Id ${Math.trunc(pid)} -Force -ErrorAction SilentlyContinue",
-      ],
-      { stdio: "ignore", windowsHide: true },
-    );
-  } else {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      // already gone
-    }
-  }
-}
-
-async function waitUntil(predicate, timeoutMs = 5000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  assert.fail("condition not met before timeout");
-}
-
-async function settleWithin(promise, timeoutMs, message) {
-  let timer;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 function readFixturePids(files) {
@@ -511,7 +439,7 @@ test("a timed-out command settles and reclaims a pipe-holding descendant after i
     assert.match(result.out, /\[audit\] 超时：orphan-pipe-timeout/);
     await waitUntil(() => !processAlive(childPid), 5000);
   } finally {
-    for (const pid of readFixturePids(fixture.files)) forceKill(pid, dir);
+    for (const pid of readFixturePids(fixture.files)) killOwnedProcess(pid, dir);
     cleanup(dir);
   }
 });
@@ -548,7 +476,7 @@ test("a cancelled command settles and reclaims a pipe-holding descendant after i
     assert.match(result.out, /\[audit\] 已取消：orphan-pipe-abort/);
     await waitUntil(() => !processAlive(childPid), 5000);
   } finally {
-    for (const pid of readFixturePids(fixture.files)) forceKill(pid, dir);
+    for (const pid of readFixturePids(fixture.files)) killOwnedProcess(pid, dir);
     cleanup(dir);
   }
 });
@@ -585,7 +513,7 @@ test("an early-exiting intermediate parent does not hide a pipe-holding descenda
     assert.match(result.out, /\[audit\] 超时：intermediate-exit-timeout/);
     await waitUntil(() => !processAlive(leafPid), 5000);
   } finally {
-    for (const pid of readFixturePids(fixture.files)) forceKill(pid, dir);
+    for (const pid of readFixturePids(fixture.files)) killOwnedProcess(pid, dir);
     cleanup(dir);
   }
 });
@@ -651,7 +579,7 @@ test(
             () => {},
           );
           if (existsSync(marker)) {
-            forceKill(Number(readFileSync(marker, "utf8").trim()), dir);
+            killOwnedProcess(Number(readFileSync(marker, "utf8").trim()), dir);
           }
         }
       }
@@ -681,7 +609,7 @@ test("a timed-out package terminates its own process tree and reports the timeou
     assert.match(result.out, /\[audit\] 超时：tree-timeout-fixture/);
     await waitUntil(() => pids.every((pid) => !processAlive(pid)), 5000);
   } finally {
-    for (const pid of readPids(fixture)) forceKill(pid, dir);
+    for (const pid of readPids(fixture)) killOwnedProcess(pid, dir);
     cleanup(dir);
   }
 });
@@ -711,7 +639,7 @@ test("cancelling a running command terminates its process tree", async () => {
   } finally {
     controller.abort();
     await settleWithin(promise, 10_000, "cancelled command never settled").catch(() => {});
-    for (const pid of readPids(fixture)) forceKill(pid, dir);
+    for (const pid of readPids(fixture)) killOwnedProcess(pid, dir);
     cleanup(dir);
   }
 });
@@ -759,8 +687,8 @@ test("the worker pool fails fast, cancels running siblings and skips queued work
     await waitUntil(() => !processAlive(longPid), 5000);
     assert.equal(results[2], undefined);
   } finally {
-    if (longPid) forceKill(longPid, dir);
-    for (const pid of readPids(fixture)) forceKill(pid, dir);
+    if (longPid) killOwnedProcess(longPid, dir);
+    for (const pid of readPids(fixture)) killOwnedProcess(pid, dir);
     cleanup(dir);
   }
 });
@@ -1544,7 +1472,7 @@ test(
     } finally {
       if (dummyParent && processAlive(dummyParent.pid)) dummyParent.kill("SIGKILL");
       if (helperChild && processAlive(helperChild.pid)) helperChild.kill("SIGKILL");
-      if (targetPid) forceKill(targetPid, dir);
+      if (targetPid) killOwnedProcess(targetPid, dir);
       cleanup(dir);
     }
   },
@@ -1657,7 +1585,7 @@ import { spawnProcess } from ${JSON.stringify(CHILD_PROCESS_TREE_MODULE_URL)};
 const started = Date.now();
 try {
   spawnProcess(process.execPath, ["-e", "process.exit(0)"], {
-    windowsHelperBuildTimeoutMs: 800,
+    windowsHelperBuildTimeoutMs: Number(process.env.BUILD_TIMEOUT_MS ?? 800),
     stdio: "ignore",
   });
   writeFileSync(process.env.BUILD_TIMEOUT_OUT, JSON.stringify({ error: null, elapsed: Date.now() - started }));
@@ -1691,6 +1619,84 @@ try {
         readdirSync(dir).filter((name) => name.startsWith("byspace-owned-process-")),
         [],
       );
+
+      const lockRoot = join(dir, "lock");
+      mkdirSync(lockRoot, { recursive: true });
+      const holderReadyFile = join(dir, "lock-holder.ready");
+      const holderScript = join(dir, "lock-holder.cjs");
+      writeFileSync(
+        holderScript,
+        `const fs = require("node:fs");\n` +
+          `const path = require("node:path");\n` +
+          `const root = process.argv[2];\n` +
+          `const readyFile = process.argv[3];\n` +
+          `const deadline = Date.now() + 5000;\n` +
+          `const timer = setInterval(() => {\n` +
+          `  const entry = fs.readdirSync(root).find((name) => name.startsWith("byspace-owned-process-"));\n` +
+          `  if (!entry) {\n` +
+          `    if (Date.now() > deadline) process.exit(3);\n` +
+          `    return;\n` +
+          `  }\n` +
+          `  clearInterval(timer);\n` +
+          `  process.chdir(path.join(root, entry));\n` +
+          `  fs.writeFileSync(readyFile, String(process.pid));\n` +
+          `  setInterval(() => {}, 1000);\n` +
+          `}, 10);\n`,
+      );
+      const lockHolder = spawn(process.execPath, [holderScript, lockRoot, holderReadyFile], {
+        stdio: "ignore",
+        windowsHide: true,
+      });
+      const lockOut = join(dir, "locked-result.json");
+      const lockEnv = {
+        ...env,
+        BUILD_TIMEOUT_OUT: lockOut,
+        BUILD_TIMEOUT_MS: "2000",
+        TEMP: lockRoot,
+        TMP: lockRoot,
+        TMPDIR: lockRoot,
+      };
+      try {
+        assert.ok(
+          Number.isInteger(lockHolder.pid) && lockHolder.pid > 0,
+          "locked build holder did not start",
+        );
+        const lockChild = spawnSync(process.execPath, [driver], {
+          cwd: dir,
+          env: lockEnv,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+          timeout: 15_000,
+          windowsHide: true,
+        });
+        assert.equal(lockChild.status, 0, lockChild.stdout + lockChild.stderr);
+        const lockResult = JSON.parse(readFileSync(lockOut, "utf8"));
+        await waitUntil(() => existsSync(holderReadyFile), 5000);
+        assert.ok(processAlive(lockHolder.pid), "locked build holder exited before cleanup check");
+        assert.match(
+          lockResult.error,
+          /Could not build the Windows owned-process helper: timed out after 2000ms/,
+        );
+        assert.ok(lockResult.elapsed < 10_000, `locked helper build took ${lockResult.elapsed}ms`);
+        assert.equal(
+          readdirSync(lockRoot).filter((name) => name.startsWith("byspace-owned-process-")).length,
+          1,
+          "the locked build directory was unexpectedly removed",
+        );
+      } finally {
+        if (
+          lockHolder.pid !== undefined &&
+          lockHolder.exitCode === null &&
+          lockHolder.signalCode === null
+        ) {
+          lockHolder.kill("SIGKILL");
+          await settleWithin(
+            new Promise((resolve) => lockHolder.once("close", resolve)),
+            5000,
+            "locked build holder did not exit",
+          ).catch(() => {});
+        }
+      }
     } finally {
       cleanup(dir);
     }

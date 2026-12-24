@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { after, test } from "node:test";
 import {
   existsSync,
@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 
 import { sanitizeEnv } from "./audit-runner.mjs";
 import { SERVER_IMPORT_PATH, runGoTestsUnchecked, summarizeGoTest } from "./audit.mjs";
+import { killOwnedProcess, processAlive, settleWithin, waitUntil } from "./process-fixture.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const GO_DIRECTIVE =
@@ -120,79 +121,6 @@ function runsDir(name) {
   const dir = join(FIXTURE_ROOT, name);
   mkdirSync(dir, { recursive: true });
   return dir;
-}
-
-function processAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if (error.code === "ESRCH") return false;
-    if (error.code === "EPERM") return true;
-    throw error;
-  }
-}
-
-function processCommandLine(pid) {
-  if (process.platform === "win32") {
-    const script = `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${Math.trunc(pid)}"; if ($p -and $p.CommandLine) { [Console]::Out.Write($p.CommandLine) }`;
-    const result = spawnSync("powershell", ["-NoProfile", "-Command", script], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      windowsHide: true,
-    });
-    return result.status === 0 ? result.stdout : "";
-  }
-  const result = spawnSync("ps", ["-p", String(pid), "-o", "command="], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
-  });
-  return result.status === 0 ? result.stdout : "";
-}
-
-function forceKill(pid, marker) {
-  if (!processAlive(pid)) return;
-  if (!processCommandLine(pid).includes(marker)) return;
-  if (process.platform === "win32") {
-    spawnSync(
-      "powershell",
-      [
-        "-NoProfile",
-        "-Command",
-        "Stop-Process -Id ${Math.trunc(pid)} -Force -ErrorAction SilentlyContinue",
-      ],
-      { stdio: "ignore", windowsHide: true },
-    );
-  } else {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      // already gone
-    }
-  }
-}
-
-async function waitUntil(predicate, timeoutMs = 5000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  assert.fail("condition not met before timeout");
-}
-
-async function settleWithin(promise, timeoutMs, message) {
-  let timer;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(message)), timeoutMs);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 function orphanTestSource(intermediate) {
@@ -534,7 +462,70 @@ test("real Go fixture aborts cleanly when its test binary exits before a pipe-ho
   } finally {
     controller.abort();
     await settleWithin(running, 10_000, "cancelled Go audit never settled").catch(() => {});
-    for (const pid of pids) forceKill(pid, FIXTURE_ROOT);
+    for (const pid of pids) killOwnedProcess(pid, FIXTURE_ROOT);
+  }
+});
+
+function writeOwnedFixtureProcess(dir, name, marker) {
+  const readyFile = join(dir, `${name}.ready`);
+  const script = join(dir, `${name}.cjs`);
+  writeFileSync(
+    script,
+    `const fs = require("node:fs");\n` +
+      `fs.writeFileSync(${JSON.stringify(readyFile)}, String(process.pid));\n` +
+      `setInterval(() => {}, 1000);\n`,
+  );
+  const child = spawn(process.execPath, [script, marker], {
+    stdio: "ignore",
+    windowsHide: true,
+  });
+  return { child, readyFile };
+}
+
+async function stopFixtureHandle(child) {
+  if (child.pid === undefined) return;
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  child.kill("SIGKILL");
+  await settleWithin(
+    new Promise((resolve) => child.once("close", resolve)),
+    5000,
+    "fixture child handle did not exit",
+  ).catch(() => {});
+}
+
+test("fixture cleanup terminates the owned process whose marker matches", async () => {
+  const dir = mkdtempSync(join(FIXTURE_ROOT, "owned-cleanup-"));
+  const marker = `${dir}-owned-marker`;
+  const { child, readyFile } = writeOwnedFixtureProcess(dir, "owned", marker);
+  try {
+    assert.ok(Number.isInteger(child.pid) && child.pid > 0, "fixture child did not start");
+    await waitUntil(() => existsSync(readyFile) && processAlive(child.pid), 5000);
+    killOwnedProcess(child.pid, marker);
+    await waitUntil(() => !processAlive(child.pid), 5000, "owned fixture child survived cleanup");
+  } finally {
+    await stopFixtureHandle(child);
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
+});
+
+test("fixture cleanup leaves a live process untouched when its marker does not match", async () => {
+  const dir = mkdtempSync(join(FIXTURE_ROOT, "owned-mismatch-"));
+  const marker = `${dir}-owned-marker`;
+  const { child, readyFile } = writeOwnedFixtureProcess(dir, "sentinel", marker);
+  try {
+    assert.ok(Number.isInteger(child.pid) && child.pid > 0, "fixture child did not start");
+    await waitUntil(() => existsSync(readyFile) && processAlive(child.pid), 5000);
+    killOwnedProcess(child.pid, `${marker}-different`);
+    assert.equal(
+      processAlive(child.pid),
+      true,
+      "cleanup killed a process with a mismatched marker",
+    );
+    killOwnedProcess(child.pid, "");
+    assert.equal(processAlive(child.pid), true, "cleanup killed a process for an empty marker");
+  } finally {
+    await stopFixtureHandle(child);
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
 
@@ -610,6 +601,6 @@ test("real Go fixture aborts a pipe holder after an intermediate parent exits ea
   } finally {
     controller.abort();
     await settleWithin(running, 10_000, "cancelled Go audit never settled").catch(() => {});
-    for (const pid of pids) forceKill(pid, FIXTURE_ROOT);
+    for (const pid of pids) killOwnedProcess(pid, FIXTURE_ROOT);
   }
 });
