@@ -159,9 +159,10 @@ removal can proceed when a native provider is offline. If a local write fails, t
 to restore earlier writes and the daemon undoes native archives only for sessions it can still
 identify as active. This compensates for reported failures; a crash can interrupt recovery.
 
-A failed commit leaves runtimes and service tunnels running. After commit, a shutdown failure
-must not make clients restore an archived item. Keep the checkout if cleanup fails, and finish
-closing the previous session before opening another writer.
+A failed commit leaves runtimes and service tunnels running. Once the archive commits, a
+shutdown failure or a disconnected caller must not make other clients restore the item.
+Report the committed sessions even if their records become unreadable during cleanup. Keep
+the checkout if cleanup fails, and finish closing the previous session before opening another writer.
 
 `create_agent_request` can opt an agent into `autoArchive`. The daemon archives it after the first
 terminal turn event (`turn_completed`, `turn_failed`, or `turn_canceled`). If the agent owns an
@@ -173,10 +174,12 @@ the route changes the archived workspace only on explicit Unarchive or Restore.
 
 **Undo archive** applies to the workspace and the sessions archived with it. They share an exact
 archive timestamp so the daemon can distinguish them from sessions the user archived earlier.
-An Undo names the original archive request, so an old offer cannot undo a later archive.
+An Undo names one archive request, even when MCP archives the same workspace twice.
 It can arrive before the archive response, even from another connection. Let the archive
 reach a safe stopping point before recovery: recreating a checkout while deletion still runs
-can destroy the restored files. See [worktree archive cleanup](development.md#worktree-archive-cleanup).
+can destroy the restored files. Opening a managed directory directly can also reactivate it.
+Keep that directory even if the earlier archive requested forced removal. See
+[worktree archive cleanup](development.md#worktree-archive-cleanup).
 
 History navigation preserves the selected agent as an explicit recovery target. If both that agent
 and its workspace are archived, the workspace recovery action restores the workspace and unarchives

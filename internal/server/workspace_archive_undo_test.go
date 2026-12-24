@@ -1,10 +1,11 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -46,6 +47,32 @@ func archiveResponse(t *testing.T, response <-chan map[string]any) map[string]an
 	case <-time.After(10 * time.Second):
 		t.Fatal("no workspace operation response")
 		return nil
+	}
+}
+
+// Archive publishes the removal after committing the records and before
+// deleting the directory. Submit competing operations at that boundary.
+func onWorkspaceRemoval(t *testing.T, srv *Server, id string, action func()) {
+	t.Helper()
+	gate := addTestClient(srv)
+	t.Cleanup(func() { removeTestClient(srv, gate) })
+	onRemove := sync.OnceFunc(action)
+	gate.mu.Lock()
+	defer gate.mu.Unlock()
+	gate.onText = func(raw string) {
+		var envelope struct {
+			Message struct {
+				Type    string
+				Payload struct{ Kind, ID string }
+			}
+		}
+		if json.Unmarshal([]byte(raw), &envelope) != nil {
+			return
+		}
+		msg := envelope.Message
+		if msg.Type == "workspace_update" && msg.Payload.Kind == "remove" && msg.Payload.ID == id {
+			onRemove()
+		}
 	}
 }
 
@@ -109,6 +136,81 @@ func TestUndoNestedWorkingDirectory(t *testing.T) {
 	}
 }
 
+func TestArchiveWaiterKeepsCommitAfterFirstClientDisconnects(t *testing.T) {
+	srv := newAgentCreateTestServer(t)
+	_, ws, err := srv.ensureWorkspaceForCwd(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "during-close", WorkspaceID: ws.WorkspaceID, Cwd: ws.Cwd})
+	peer := newRecordingNativeSession()
+	peer.onClose(func() error {
+		cancel()
+		return nil
+	})
+	attachRecordingSession(t, srv, rec, peer)
+	raw, err := json.Marshal(map[string]any{"workspaceId": ws.WorkspaceID, "requestId": "first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := srv.handleWorkspaceMutation(ctx, &recordingSink{}, archiveOperation, raw)
+	second := sendArchiveOperation(t, srv, archiveOperation, ws.WorkspaceID)
+	run()
+	ack := archiveResponse(t, second)
+	current, ok := srv.workspaceRecord(ws.WorkspaceID)
+	if !ok || current.ArchivedAt == nil || !errors.Is(ctx.Err(), context.Canceled) || peer.closes() != 1 {
+		t.Fatalf("first client did not disconnect after commit: %+v closes=%d ctx=%v", current, peer.closes(), ctx.Err())
+	}
+	if ack["canceled"] != false || ack["error"] != nil || ack["archivedAt"] != *current.ArchivedAt {
+		t.Fatalf("second client was told to roll back a committed archive: %+v", ack)
+	}
+}
+
+func TestMCPArchiveYieldsToMatchingUndoAfterQueuedRestore(t *testing.T) {
+	srv := newAgentCreateTestServer(t)
+	_, ws, err := srv.ensureWorkspaceForCwd(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws.IsBySpaceOwnedDirectory = true
+	if err := srv.store.UpsertWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(ws.Cwd, "retained.txt")
+	if err := os.WriteFile(file, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	responses := make(chan (<-chan map[string]any), 2)
+	onWorkspaceRemoval(t, srv, ws.WorkspaceID, func() {
+		committed, _ := srv.workspaceRecord(ws.WorkspaceID)
+		responses <- sendArchiveOperation(t, srv, restoreOperation, ws.WorkspaceID)
+		responses <- sendWorkspaceOperation(t, srv, undoOperation, ws.WorkspaceID, committed.ArchiveRequestID)
+	})
+	runtime := &mcpServerRuntime{s: srv}
+	blocked, result, err := runtime.mcpArchiveWorkspace(t.Context(), map[string]any{"workspaceId": ws.WorkspaceID, "force": true})
+	if !errors.Is(err, context.Canceled) || blocked != nil || result != nil {
+		t.Errorf("MCP reported a canceled archive as committed: blocked=%v result=%+v err=%v", blocked, result, err)
+	}
+	for range 2 {
+		select {
+		case response := <-responses:
+			if ack := archiveResponse(t, response); ack["accepted"] != true || ack["error"] != nil {
+				t.Fatalf("restore or Undo failed: %+v", ack)
+			}
+		default:
+			t.Fatal("missing queued recovery request")
+		}
+	}
+	if current, ok := srv.workspaceRecord(ws.WorkspaceID); !ok || current.ArchivedAt != nil {
+		t.Fatalf("Undo did not reactivate the workspace: %+v", current)
+	}
+	if body, err := os.ReadFile(file); err != nil || string(body) != "keep" {
+		t.Fatalf("archive deleted a restored directory: body=%q err=%v", body, err)
+	}
+}
+
 func TestMCPArchiveRejectsUndoOfEarlierActionDuringCleanup(t *testing.T) {
 	srv := newAgentCreateTestServer(t)
 	_, ws, err := srv.ensureWorkspaceForCwd(t.TempDir())
@@ -129,19 +231,10 @@ func TestMCPArchiveRejectsUndoOfEarlierActionDuringCleanup(t *testing.T) {
 	}
 	// Queue an Undo for the first action as the next archive is being
 	// broadcast. The old action must not cancel or reverse this commit.
-	gate := addTestClient(srv)
-	defer removeTestClient(srv, gate)
 	undo := make(chan (<-chan map[string]any), 1)
-	send := sync.OnceFunc(func() {
+	onWorkspaceRemoval(t, srv, ws.WorkspaceID, func() {
 		undo <- sendWorkspaceOperation(t, srv, undoOperation, ws.WorkspaceID, first.ArchiveRequestID)
 	})
-	gate.mu.Lock()
-	gate.onText = func(raw string) {
-		if strings.Contains(raw, `"kind":"remove"`) && strings.Contains(raw, `"type":"workspace_update"`) {
-			send()
-		}
-	}
-	gate.mu.Unlock()
 	if blocked, _, err := runtime.mcpArchiveWorkspace(t.Context(), input); blocked != nil || err != nil {
 		t.Fatalf("second archive: blocked=%v err=%v", blocked, err)
 	}
@@ -210,10 +303,8 @@ func TestMCPArchiveRechecksDirectoryBeforeRemoval(t *testing.T) {
 			// The remove broadcast follows commit but precedes physical deletion.
 			// Opening the directory directly reactivates its existing workspace.
 			file := filepath.Join(ws.Cwd, "new.txt")
-			gate := addTestClient(srv)
-			defer removeTestClient(srv, gate)
 			written := make(chan error, 1)
-			write := sync.OnceFunc(func() {
+			onWorkspaceRemoval(t, srv, ws.WorkspaceID, func() {
 				if tc.reopen {
 					if _, _, err := srv.ensureWorkspaceForCwd(ws.Cwd); err != nil {
 						written <- err
@@ -222,13 +313,6 @@ func TestMCPArchiveRechecksDirectoryBeforeRemoval(t *testing.T) {
 				}
 				written <- os.WriteFile(file, []byte("new work"), 0o600)
 			})
-			gate.mu.Lock()
-			gate.onText = func(raw string) {
-				if strings.Contains(raw, `"kind":"remove"`) && strings.Contains(raw, `"type":"workspace_update"`) {
-					write()
-				}
-			}
-			gate.mu.Unlock()
 			runtime := &mcpServerRuntime{s: srv}
 			blocked, result, err := runtime.mcpArchiveWorkspace(t.Context(), map[string]any{"workspaceId": ws.WorkspaceID, "force": tc.force})
 			if blocked != nil || err != nil {
@@ -263,16 +347,10 @@ func TestUndoDuringWorkspaceRemovalPreservesCheckout(t *testing.T) {
 	}
 	// Stop at the remove broadcast: local records are archived but physical
 	// deletion has not begun. A second connection immediately asks for Undo.
-	gate := addTestClient(srv)
-	defer removeTestClient(srv, gate)
 	undo := make(chan (<-chan map[string]any), 1)
-	gate.mu.Lock()
-	gate.onText = func(raw string) {
-		if strings.Contains(raw, `"kind":"remove"`) && strings.Contains(raw, `"type":"workspace_update"`) {
-			undo <- sendArchiveOperation(t, srv, "workspace.archive.undo.request", ws.WorkspaceID)
-		}
-	}
-	gate.mu.Unlock()
+	onWorkspaceRemoval(t, srv, ws.WorkspaceID, func() {
+		undo <- sendArchiveOperation(t, srv, undoOperation, ws.WorkspaceID)
+	})
 	result := archiveResponse(t, sendArchiveOperation(t, srv, "archive_workspace_request", ws.WorkspaceID))
 	if result["canceled"] != true || result["error"] != nil {
 		t.Fatalf("archive not canceled: %+v", result)
@@ -298,20 +376,11 @@ func TestUndoSupersedesRestoreQueuedBehindArchive(t *testing.T) {
 	if err := srv.store.UpsertAgent(store.AgentRecord{ID: "active", Provider: "pi", WorkspaceID: ws.WorkspaceID, Cwd: dir, LastStatus: "idle"}); err != nil {
 		t.Fatal(err)
 	}
-	gate := addTestClient(srv)
-	defer removeTestClient(srv, gate)
-	var onRemove sync.Once
 	responses := make(chan (<-chan map[string]any), 2)
-	gate.mu.Lock()
-	gate.onText = func(raw string) {
-		if strings.Contains(raw, `"kind":"remove"`) && strings.Contains(raw, `"type":"workspace_update"`) {
-			onRemove.Do(func() {
-				responses <- sendArchiveOperation(t, srv, "workspace.recovery.restore.request", ws.WorkspaceID)
-				responses <- sendArchiveOperation(t, srv, "workspace.archive.undo.request", ws.WorkspaceID)
-			})
-		}
-	}
-	gate.mu.Unlock()
+	onWorkspaceRemoval(t, srv, ws.WorkspaceID, func() {
+		responses <- sendArchiveOperation(t, srv, restoreOperation, ws.WorkspaceID)
+		responses <- sendArchiveOperation(t, srv, undoOperation, ws.WorkspaceID)
+	})
 	result := archiveResponse(t, sendArchiveOperation(t, srv, "archive_workspace_request", ws.WorkspaceID))
 	if result["canceled"] != true {
 		t.Fatalf("not canceled: %+v", result)

@@ -145,14 +145,13 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		result.err = err
-		return result
+		result.shutdownErr = errors.Join(result.shutdownErr, err)
 	}
 	if result.shutdownErr != nil {
 		if owned := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), target.Cwd); owned.Owned {
 			result.left = &directoryLeftBehind{Path: owned.Path, Reason: result.shutdownErr.Error()}
 		} else if target.IsBySpaceOwnedDirectory {
-			result.left = &directoryLeftBehind{Path: target.Cwd, Reason: "Workspace processes did not stop"}
+			result.left = &directoryLeftBehind{Path: target.Cwd, Reason: "Workspace cleanup did not complete"}
 		}
 		return result
 	}
@@ -167,7 +166,6 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 			result.removedDirectory = true
 		}
 	}
-	result.err = ctx.Err()
 	return result
 }
 

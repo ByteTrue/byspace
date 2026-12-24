@@ -23,6 +23,7 @@ type workspaceOperations struct {
 type workspaceOperationKind string
 
 var errStaleArchiveUndo = errors.New("this Undo does not match the current archive")
+var errArchiveUndoRequested = errors.New("Undo requested for this archive")
 
 type workspaceOperation struct {
 	archiveID string
@@ -34,7 +35,7 @@ type workspaceOperation struct {
 	directoryToRemove string
 	// An ordinary restore waiting on an archive can still be promoted to Undo.
 	pendingArchive *workspaceOperation
-	cancel         context.CancelFunc
+	cancel         context.CancelCauseFunc
 	done           chan struct{}
 	result         workspaceOperationResult
 }
@@ -138,7 +139,7 @@ func (s *Server) queueWorkspaceOperation(ctx context.Context, op *workspaceOpera
 				if previous.pendingArchive.archiveID != archiveID {
 					return stale
 				}
-				previous.pendingArchive.cancel()
+				previous.pendingArchive.cancel(errArchiveUndoRequested)
 				previous.kind = undoOperation
 				previous.archiveID = archiveID
 			}
@@ -160,18 +161,18 @@ func (s *Server) queueWorkspaceOperation(ctx context.Context, op *workspaceOpera
 				if previous.archiveID != archiveID {
 					return stale
 				}
-				previous.cancel()
+				previous.cancel(errArchiveUndoRequested)
 			} else if kind == restoreOperation && op.pendingArchive == nil {
 				op.pendingArchive = previous
 			}
 		}
 		waiting = append(waiting, previous.done)
 	}
-	ctx, op.cancel = context.WithCancel(ctx)
+	ctx, op.cancel = context.WithCancelCause(ctx)
 	ops.active = append(ops.active, op)
 	return func() workspaceOperationResult {
 		defer ops.finish(op)
-		defer op.cancel()
+		defer op.cancel(nil)
 		for _, done := range waiting {
 			<-done
 		}
@@ -193,7 +194,10 @@ func (s *Server) queueWorkspaceOperation(ctx context.Context, op *workspaceOpera
 				if op.result.archivedAt == nil && op.result.err == nil {
 					op.result.err = errors.New("Workspace not found: " + ids[0])
 				}
-				if errors.Is(op.result.err, context.Canceled) {
+				// Only an explicit Undo restores the workspace after commit. A
+				// disconnected caller can stop cleanup but cannot undo the stamp.
+				undoRequested := errors.Is(context.Cause(ctx), errArchiveUndoRequested)
+				if errors.Is(op.result.err, context.Canceled) || (undoRequested && op.result.err == nil) {
 					op.result = workspaceOperationResult{canceled: true}
 				}
 			}

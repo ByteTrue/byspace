@@ -331,6 +331,55 @@ func TestWorkspaceArchiveRPCUsesCommitStampAfterRegistryBecomesUnavailable(t *te
 	}
 }
 
+func TestMCPArchiveRejectsCancellationBeforeCommit(t *testing.T) {
+	srv := newAgentCreateTestServer(t)
+	_, ws, err := srv.ensureWorkspaceForCwd(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	runtime := &mcpServerRuntime{s: srv}
+	blocked, result, err := runtime.mcpArchiveWorkspace(ctx, map[string]any{"workspaceId": ws.WorkspaceID})
+	if !errors.Is(err, context.Canceled) || result != nil || blocked != nil {
+		t.Fatalf("canceled archive returned a success: blocked=%v result=%+v error=%v", blocked, result, err)
+	}
+	if saved, ok := srv.workspaceRecord(ws.WorkspaceID); !ok || saved.ArchivedAt != nil {
+		t.Fatalf("canceled workspace archive changed the workspace: %+v", saved)
+	}
+}
+
+func TestMCPArchiveCancellationDuringCloseKeepsCommitAndDirectory(t *testing.T) {
+	srv := newAgentCreateTestServer(t)
+	_, ws, err := srv.ensureWorkspaceForCwd(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws.IsBySpaceOwnedDirectory = true
+	if err := srv.store.UpsertWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "committed", WorkspaceID: ws.WorkspaceID, Cwd: ws.Cwd})
+	peer := newRecordingNativeSession()
+	peer.onClose(func() error {
+		cancel()
+		return nil
+	})
+	attachRecordingSession(t, srv, rec, peer)
+	runtime := &mcpServerRuntime{s: srv}
+	blocked, result, err := runtime.mcpArchiveWorkspace(ctx, map[string]any{"workspaceId": ws.WorkspaceID, "force": true})
+	if saved, ok := srv.workspaceRecord(ws.WorkspaceID); !ok || saved.ArchivedAt == nil || peer.closes() != 1 || !errors.Is(ctx.Err(), context.Canceled) {
+		t.Fatalf("did not cancel after commit: %+v closes=%d ctx=%v", saved, peer.closes(), ctx.Err())
+	}
+	ids, _ := result["archivedAgentIds"].([]any)
+	left, _ := result["directoryLeftBehind"].(map[string]any)
+	if err != nil || blocked != nil || len(ids) != 1 || ids[0] != rec.ID || result["removedDirectory"] != false || left["path"] != ws.Cwd || !isDirectory(ws.Cwd) {
+		t.Fatalf("cancellation lost the commit or the retained directory: blocked=%v result=%+v error=%v", blocked, result, err)
+	}
+}
+
 func TestMCPWorkspaceArchiveRetainsManagedDirectoryOnFailedClose(t *testing.T) {
 	srv := newAgentCreateTestServer(t)
 	_, ws, err := srv.ensureWorkspaceForCwd(t.TempDir())

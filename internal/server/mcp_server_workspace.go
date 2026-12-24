@@ -879,6 +879,9 @@ func (r *mcpServerRuntime) mcpArchiveWorkspace(ctx context.Context, input map[st
 		op.directoryToRemove = ws.Cwd
 	}
 	result := s.queueWorkspaceOperation(ctx, op, "")()
+	if result.canceled {
+		return nil, nil, context.Canceled
+	}
 	if result.err != nil {
 		if errors.Is(result.err, errArchiveNeedsConfirmation) {
 			return mcpBlockedArchiveResult(workspaceID, "worktree.uncommitted_changes", result.err.Error()), nil, nil
