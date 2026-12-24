@@ -85,10 +85,13 @@ func TestOutputCoalescingPreservesAllBytes(t *testing.T) {
 		return got.String()
 	}
 
-	// Wait for the helper to start before measuring output delivery: ConPTY startup can take
-	// seconds on its own, and that latency is not what this test is asserting.
+	// READY may already be in the backlog when Subscribe returns. Use that history
+	// only for readiness; count all 200 payload bytes through live callbacks.
 	readyBy := time.Now().Add(30 * time.Second)
-	for !strings.Contains(readOutput(), "READY") {
+	for {
+		if replay := sess.ResumeSince(0); replay != nil && strings.Contains(replay.Data, "READY") {
+			break
+		}
 		if time.Now().After(readyBy) {
 			t.Fatalf("helper did not start; got %q", readOutput())
 		}
