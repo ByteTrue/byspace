@@ -702,6 +702,16 @@ func featureValuesOfDraft(draft map[string]any) map[string]any {
 	return values
 }
 
+func (s *Server) sendCreateBySpaceWorktreeFailure(ctx context.Context, sink frameSink, requestID, errorCode, errorMessage string) {
+	_ = s.sendSessionMsg(ctx, sink, "create_byspace_worktree_response", map[string]any{
+		"workspace":       nil,
+		"error":           errorMessage,
+		"errorCode":       errorCode,
+		"setupTerminalId": nil,
+		"requestId":       requestID,
+	})
+}
+
 func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
 		RequestID    string `json:"requestId"`
@@ -725,11 +735,31 @@ func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink
 		ProjectID string `json:"projectId"`
 		// Attachments are composer files the user queued for the first agent. Dropping them
 		// silently loses the images the user dragged in before the worktree even existed.
-		Attachments       []any          `json:"attachments"`
-		NameContext       map[string]any `json:"nameContext"`
-		FirstAgentContext map[string]any `json:"firstAgentContext"`
+		Attachments []any `json:"attachments"`
+		// NameContext is an optional string on the wire. Decode it raw so a wrong type fails
+		// the request explicitly instead of being accepted as a map or silently dropped.
+		NameContext       json.RawMessage `json:"nameContext"`
+		FirstAgentContext map[string]any  `json:"firstAgentContext"`
 	}
-	_ = json.Unmarshal(raw, &req)
+	if err := json.Unmarshal(raw, &req); err != nil {
+		var base struct {
+			RequestID string `json:"requestId"`
+		}
+		_ = json.Unmarshal(raw, &base)
+		s.sendCreateBySpaceWorktreeFailure(ctx, sink, base.RequestID, "invalid_request", "Invalid worktree create request: "+err.Error())
+		return
+	}
+	if len(req.NameContext) > 0 {
+		if rawJSONIsNull(req.NameContext) {
+			s.sendCreateBySpaceWorktreeFailure(ctx, sink, req.RequestID, "invalid_request", "nameContext must be a string")
+			return
+		}
+		var nameContext string
+		if err := json.Unmarshal(req.NameContext, &nameContext); err != nil {
+			s.sendCreateBySpaceWorktreeFailure(ctx, sink, req.RequestID, "invalid_request", "nameContext must be a string")
+			return
+		}
+	}
 
 	// Normalize a supplied slug with the same rules the client uses, so a name that passed in
 	// the UI is not rejected here and a third-party client's name is held to the same standard.
@@ -764,13 +794,7 @@ func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink
 			errCode = code
 			errMsg = msg
 		}
-		_ = s.sendSessionMsg(ctx, sink, "create_byspace_worktree_response", map[string]any{
-			"workspace":       nil,
-			"error":           errMsg,
-			"errorCode":       errCode,
-			"setupTerminalId": nil,
-			"requestId":       req.RequestID,
-		})
+		s.sendCreateBySpaceWorktreeFailure(ctx, sink, req.RequestID, errCode, errMsg)
 		return
 	}
 
