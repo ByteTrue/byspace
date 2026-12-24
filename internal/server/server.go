@@ -279,23 +279,25 @@ func sinkBuffered(sink frameSink) (int64, bool) {
 }
 
 func (w *wsSink) SendText(ctx context.Context, text string) error {
-	w.writeMu.Lock()
-	defer w.writeMu.Unlock()
-	wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	w.pending.Add(int64(len(text)))
-	defer w.pending.Add(-int64(len(text)))
-	return w.ws.Write(wctx, websocket.MessageText, []byte(text))
+	return w.write(ctx, websocket.MessageText, []byte(text))
 }
 
 func (w *wsSink) SendBinary(ctx context.Context, data []byte) error {
+	return w.write(ctx, websocket.MessageBinary, data)
+}
+
+func (w *wsSink) write(ctx context.Context, kind websocket.MessageType, data []byte) error {
 	w.writeMu.Lock()
 	defer w.writeMu.Unlock()
+	// The request may have been canceled while another frame was flushing.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	w.pending.Add(int64(len(data)))
 	defer w.pending.Add(-int64(len(data)))
-	return w.ws.Write(wctx, websocket.MessageBinary, data)
+	return w.ws.Write(wctx, kind, data)
 }
 
 func (w *wsSink) Close(code websocket.StatusCode, reason string) error {
@@ -880,14 +882,9 @@ func (s *Server) Store() *store.Store  { return s.store }
 
 // Close shuts down any live Pi agent subprocesses and PTY sessions.
 func (s *Server) Close() error {
-	// Stop accepting inbound session work, cancel handlers owned by live connections, discard
-	// their queued messages and wait for running handlers before tearing down the state they use.
+	// Reject new work, cancel ordinary RPCs and drain accepted Skills commands
+	// before tearing down the state their handlers use.
 	s.shutdownInboundHandlers()
-	// Reject new skills commands immediately and drain the accepted ones in FIFO order while the
-	// rest of the server is still available for them to finish.
-	if s.skillsQueue != nil {
-		s.skillsQueue.stop()
-	}
 	s.closeProviderAvailability()
 	if s.installations != nil {
 		s.installations.Close()
@@ -1489,13 +1486,16 @@ func (s *Server) serveSessionOnSinkGreeted(
 	readNext func(context.Context) (e2ee.Frame, error),
 	greeted bool,
 ) {
+	// Publish the sink under the same lock Close uses to snapshot live sockets.
+	// A rejected upgrade already owns transport metadata, but no subscriptions.
+	s.mu.Lock()
 	inbound := s.openInboundSession(ctx, sink)
 	if inbound == nil {
+		s.dropSinkStateLocked(sink)
+		s.mu.Unlock()
 		_ = sink.Close(wsCloseServerShutdown, "Server shutting down")
 		return
 	}
-
-	s.mu.Lock()
 	s.connections[sink] = greeted
 	s.mu.Unlock()
 	s.notePRStatusConnectionsChanged()
@@ -1516,12 +1516,10 @@ func (s *Server) serveSessionOnSinkGreeted(
 	if !greeted {
 		helloDeadline = time.AfterFunc(wsHelloTimeout, func() {
 			s.mu.Lock()
-			accepted := s.connections[sink]
+			accepted, connected := s.connections[sink]
+			tunneled := s.tunnelSessions[sink] != nil
 			s.mu.Unlock()
-			if accepted {
-				return
-			}
-			if s.tunnelSessions[sink] != nil {
+			if !connected || accepted || tunneled {
 				return
 			}
 			_ = sink.Close(wsCloseHelloTimeout, "Timed out waiting for hello")
@@ -1546,7 +1544,7 @@ func (s *Server) serveSessionOnSinkGreeted(
 			s.handleBinaryFrame(ctx, sink, frame.Data)
 			continue
 		}
-		s.handleTextFrameFor(inbound.ctx, sink, frame.Data, inbound)
+		inbound.handleTextFrame(frame.Data)
 	}
 }
 
@@ -1640,15 +1638,8 @@ func (s *Server) ensureTerminalSlot(slot uint8, sink frameSink) *terminal.Sessio
 	return created
 }
 
-func (s *Server) handleTextFrame(ctx context.Context, sink frameSink, raw []byte) {
-	s.handleTextFrameFor(ctx, sink, raw, nil)
-}
-
-// handleTextFrameFor dispatches one text frame. ordered messages still run inline and skills
-// commands still enqueue on the FIFO serial queue; ordinary session messages go through the
-// connection's bounded inbound session when one is present. Direct callers without a session
-// (focused tests) keep the legacy concurrent dispatch.
-func (s *Server) handleTextFrameFor(ctx context.Context, sink frameSink, raw []byte, inbound *inboundSession) {
+func (inbound *inboundSession) handleTextFrame(raw []byte) {
+	s, ctx, sink := inbound.server, inbound.ctx, inbound.sink
 	var envelope struct {
 		Type            string          `json:"type"`
 		ConnectionID    string          `json:"connectionId"`
@@ -1678,58 +1669,7 @@ func (s *Server) handleTextFrameFor(ctx context.Context, sink frameSink, raw []b
 			}
 			return
 		}
-		// Node dispatches a session message without awaiting the handler (`void
-		// this.dispatchSessionMessage(...)`), so one slow read never delays the frames queued
-		// behind it. Handling them inline here made a send_agent_message wait ~950ms behind an
-		// unrelated checkout_pr_status plus two provider snapshots, and the composer spends
-		// that whole window with submit disabled.
-		handlerCtx := ctx
-		if inbound != nil {
-			handlerCtx = inbound.ctx
-		}
-		if sessionMessageNeedsOrder(envelope.Message) {
-			// Node still registers these before the next frame is read (its handler runs
-			// synchronously up to the first await). Binary transfer frames depend on it: an
-			// upload's metadata frame must land before its first chunk.
-			if inbound != nil {
-				if !s.beginInboundHandler() {
-					return
-				}
-				func() {
-					defer s.inboundHandlers.Done()
-					s.handleSessionMessage(handlerCtx, sink, envelope.Message)
-				}()
-				return
-			}
-			s.handleSessionMessage(handlerCtx, sink, envelope.Message)
-			return
-		}
-		if sessionMessageSerializes(envelope.Message) {
-			// Enqueued inline so the queue sees the frames in arrival order, but run by the
-			// queue's worker so a slow skills command still does not block the read loop.
-			message := envelope.Message
-			if !s.skillsQueue.enqueue(func() {
-				s.handleSessionMessage(context.WithoutCancel(handlerCtx), sink, message)
-			}) {
-				// The serial queue only rejects once shutdown starts. Use the daemon's existing
-				// shutdown close frame so the client can tell the request failed instead of
-				// waiting for a response that will never arrive.
-				_ = sink.Close(wsCloseServerShutdown, "Server shutting down")
-			}
-			return
-		}
-		if inbound != nil {
-			inbound.submit(envelope.Message)
-			return
-		}
-		go func(ctx context.Context, raw json.RawMessage) {
-			defer func() {
-				if recovered := recover(); recovered != nil {
-					fmt.Fprintf(os.Stderr, "session handler panicked: %v\n%s\n", recovered, debug.Stack())
-				}
-			}()
-			s.handleSessionMessage(context.WithoutCancel(ctx), sink, raw)
-		}(ctx, envelope.Message)
+		inbound.dispatch(envelope.Message)
 	}
 }
 
@@ -5874,6 +5814,11 @@ func writeSessionMsg(ctx context.Context, sink frameSink, msgType string, payloa
 func sendJSON(ctx context.Context, sink frameSink, v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
+		return err
+	}
+	// A canceled write can close the whole WebSocket, including unrelated
+	// responses still draining on it. Drop late replies before entering the sink.
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	return sink.SendText(ctx, string(b))

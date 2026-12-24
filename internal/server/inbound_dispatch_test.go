@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/e2ee"
 	"github.com/coder/websocket"
 )
 
@@ -215,9 +216,9 @@ func TestServerCloseCancelsAndWaitsForInboundHandlers(t *testing.T) {
 	hold := make(chan struct{})
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(hold) }) }
-	t.Cleanup(release)
 	transport := newBlockingUsageTransport(hold)
 	srv, wsURL := newInboundTestServer(t, transport)
+	t.Cleanup(release)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	t.Cleanup(cancel)
 	ws := dialOpenSession(t, ctx, wsURL, "close-waits")
@@ -241,6 +242,135 @@ func TestServerCloseCancelsAndWaitsForInboundHandlers(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("Close did not return after the inbound handler stopped")
+	}
+}
+
+func TestConnectionRejectedDuringShutdownReleasesTransportMetadata(t *testing.T) {
+	srv, wsURL := newInboundTestServer(t, nil)
+	// The HTTP listener can still finish an upgrade after the admission gate closes.
+	if err := srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ws, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	if _, _, err := ws.Read(ctx); websocket.CloseStatus(err) != wsCloseServerShutdown {
+		t.Fatalf("expected the shutdown close frame, got %v", err)
+	}
+	waitForNoConnectionResources(t, srv)
+}
+
+func TestCanceledSessionRPCDoesNotWriteToTheSharedTransport(t *testing.T) {
+	transport := newBlockingUsageTransport(nil)
+	srv, _ := newInboundTestServer(t, transport)
+	sink := &recordingSink{}
+	frame := request(t, map[string]any{"type": "session", "message": slowUsageRequest("canceled")})
+	first := true
+	srv.serveSessionOnSinkGreeted(t.Context(), sink, func(context.Context) (e2ee.Frame, error) {
+		if first {
+			first = false
+			return e2ee.Frame{Data: frame}, nil
+		}
+		awaitTransportSignal(t, transport.started, 1, "request started")
+		return e2ee.Frame{}, context.Canceled
+	}, true)
+	if got := sessionTypes(sink); len(got) != 0 {
+		t.Fatalf("canceled RPC wrote to the transport: %v", got)
+	}
+}
+
+func blockSkillsQueue(t *testing.T, srv *Server) func() {
+	t.Helper()
+	hold := make(chan struct{})
+	release := sync.OnceFunc(func() { close(hold) })
+	t.Cleanup(release)
+	if !srv.skillsQueue.enqueue(func() { <-hold }) {
+		t.Fatal("queue rejected the first job")
+	}
+	return release
+}
+
+func TestSkillsShareConnectionPendingLimitAndDoNotReplyAfterDisconnect(t *testing.T) {
+	sandboxUserHome(t)
+	srv := newIsolatedTestServer(t, t.TempDir())
+	release := blockSkillsQueue(t, srv)
+	sink := &recordingSink{}
+	index := 0
+	srv.serveSessionOnSinkGreeted(t.Context(), sink, func(context.Context) (e2ee.Frame, error) {
+		if index > testInboundQueue {
+			return e2ee.Frame{}, context.Canceled
+		}
+		frame := fmt.Sprintf(`{"type":"session","message":{"type":"agent.skills.get_status.request","requestId":"skills-%d"}}`, index)
+		index++
+		return e2ee.Frame{Data: []byte(frame)}, nil
+	}, true)
+	if got := sink.count(); got != 1 {
+		t.Fatalf("received %d replies behind a blocked skills queue, want exactly one overflow error", got)
+	}
+	rejected := lastSessionPayload[map[string]any](t, sink, "rpc_error")
+	if rejected["code"] != "resource_limit" || rejected["requestId"] != fmt.Sprintf("skills-%d", testInboundQueue) {
+		t.Fatalf("unexpected rejection: %+v", rejected)
+	}
+	release()
+	srv.skillsQueue.stop()
+	if got := sink.count(); got != 1 {
+		t.Fatalf("queued requests were dispatched to a disconnected client: %d replies", got)
+	}
+}
+
+// Unlike a disconnect, server shutdown must drain the Skills commands of a
+// connected client, even when that client's ordinary RPCs are being canceled.
+func TestServerCloseDrainsSkillsInOrderWithFullConnectionQueue(t *testing.T) {
+	sandboxUserHome(t)
+	transport := newBlockingUsageTransport(nil)
+	srv, wsURL := newInboundTestServer(t, transport)
+	release := blockSkillsQueue(t, srv)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	ws := dialOpenSession(t, ctx, wsURL, "mixed-queue")
+	for i := range testInboundConcurrency {
+		sendSessionFrame(t, ctx, ws, slowUsageRequest(fmt.Sprintf("active-%d", i)))
+	}
+	awaitTransportSignal(t, transport.started, testInboundConcurrency, "ordinary RPCs started")
+	for i := range testInboundQueue - 2 {
+		sendSessionFrame(t, ctx, ws, slowUsageRequest(fmt.Sprintf("pending-%d", i)))
+	}
+	ids := []string{"first", "second"}
+	for _, id := range ids {
+		sendSessionFrame(t, ctx, ws, map[string]any{"type": "agent.skills.get_status.request", "requestId": id})
+	}
+	sendSessionFrame(t, ctx, ws, slowUsageRequest("overflow"))
+	rejected := readSessionPayloadUntil(t, ctx, ws, "rpc_error", nil)
+	if rejected["requestId"] != "overflow" || rejected["code"] != "resource_limit" {
+		t.Fatalf("Skills and ordinary RPCs did not share the pending limit: %+v", rejected)
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- srv.Close() }()
+	defer func() {
+		release()
+		select {
+		case err := <-closed:
+			if err != nil {
+				t.Errorf("Close: %v", err)
+			}
+		case <-ctx.Done():
+			t.Error("server did not drain the Skills queue")
+		}
+	}()
+	awaitTransportSignal(t, transport.canceled, testInboundConcurrency, "shutdown canceled ordinary RPCs")
+	release()
+	for _, id := range ids {
+		payload := readSessionPayloadUntil(t, ctx, ws, "agent.skills.get_status.response", nil)
+		if payload["requestId"] != id || payload["error"] != nil {
+			t.Fatalf("expected successful Skills response %q, got %+v", id, payload)
+		}
+	}
+	if got := transport.calls.Load(); got != testInboundConcurrency {
+		t.Fatalf("queued ordinary RPCs ran during shutdown: %d calls", got)
 	}
 }
 

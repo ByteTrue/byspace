@@ -1,6 +1,15 @@
 package server
 
-import "sync"
+import (
+	"context"
+	"slices"
+	"sync"
+)
+
+type serialJob struct {
+	ctx context.Context
+	run func()
+}
 
 // serialQueue runs jobs one at a time in the order they were enqueued.
 //
@@ -13,7 +22,7 @@ import "sync"
 type serialQueue struct {
 	mu       sync.Mutex
 	cond     *sync.Cond
-	pending  []func()
+	pending  []serialJob
 	started  bool
 	stopping bool
 	done     chan struct{}
@@ -39,19 +48,37 @@ func (q *serialQueue) start() {
 
 // enqueue accepts a job only while the worker can drain it.
 func (q *serialQueue) enqueue(job func()) bool {
+	return q.enqueueFor(context.Background(), job)
+}
+
+func (q *serialQueue) enqueueFor(ctx context.Context, job func()) bool {
 	if q == nil {
+		if ctx.Err() != nil {
+			return false
+		}
 		job()
 		return true
 	}
 	q.mu.Lock()
-	if !q.started || q.stopping {
+	if !q.started || q.stopping || ctx.Err() != nil {
 		q.mu.Unlock()
 		return false
 	}
-	q.pending = append(q.pending, job)
+	q.pending = append(q.pending, serialJob{ctx, job})
 	q.mu.Unlock()
 	q.cond.Signal()
 	return true
+}
+
+// Drop captured frames on disconnect even when an earlier job is blocked. The
+// context check in enqueueFor covers an arrival racing this sweep.
+func (q *serialQueue) discardCanceled() {
+	if q == nil {
+		return
+	}
+	q.mu.Lock()
+	q.pending = slices.DeleteFunc(q.pending, func(job serialJob) bool { return job.ctx.Err() != nil })
+	q.mu.Unlock()
 }
 
 // stop rejects new jobs, drains the ones already accepted in arrival order, and waits for the
@@ -82,9 +109,11 @@ func (q *serialQueue) run() {
 			return
 		}
 		job := q.pending[0]
-		q.pending[0] = nil
+		q.pending[0] = serialJob{}
 		q.pending = q.pending[1:]
 		q.mu.Unlock()
-		job()
+		if job.ctx.Err() == nil {
+			job.run()
+		}
 	}
 }

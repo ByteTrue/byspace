@@ -205,7 +205,7 @@ func (channel *hostLinkChannel) handleFrame(ctx context.Context, data string) {
 		if inbound == nil {
 			return
 		}
-		server.handleTextFrameFor(inbound.ctx, channel.virtualSink, []byte(data), inbound)
+		inbound.handleTextFrame([]byte(data))
 		return
 	}
 	var probe struct {
