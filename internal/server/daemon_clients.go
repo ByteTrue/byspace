@@ -841,6 +841,7 @@ func (s *Server) cleanupConnection(sink frameSink) {
 		}
 	}
 	s.mu.Unlock()
+	s.workspaceLabels.detachSink(sink)
 	if s.checkoutTracker != nil {
 		callbacks = append(callbacks, s.checkoutTracker.releaseSinkSubscriptions(sink)...)
 	}
@@ -887,6 +888,9 @@ func (s *Server) evictClientSessionsMatching(
 		s.deleteClientSessionLocked(session)
 	}
 	s.mu.Unlock()
+	for _, sink := range targets {
+		s.workspaceLabels.detachSink(sink)
+	}
 	for _, sink := range targets {
 		s.revokeHostRoutesForSink(sink, "permission_denied", callerAuthorityChangedMessage)
 		s.revokeHostLinkChannelsForSink(sink, "Physical link authority or connection changed")

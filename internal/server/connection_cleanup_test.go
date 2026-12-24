@@ -466,7 +466,8 @@ func subscribeConnectionResources(t *testing.T, ctx context.Context, conn *webso
 		"sync": map[string]any{},
 	}, "project.list.response")
 	_ = sendSessionAwait(t, ctx, conn, map[string]any{
-		"type": "workspace.label.list.request", "requestId": "label_" + suffix, "subscribe": true,
+		"type": "workspace.label.list.request", "requestId": "label_" + suffix,
+		"subscribe": map[string]any{"subscriptionId": "label_sub_" + suffix},
 	}, "workspace.label.list.response")
 	_ = sendSessionAwait(t, ctx, conn, map[string]any{
 		"type": "fs.file.subscribe.request", "requestId": "file_" + suffix,
@@ -598,7 +599,7 @@ func TestRealClientDisconnectReleasesConnectionResources(t *testing.T) {
 	lateSink := &recordingSink{}
 	lateCtx, lateCancel := context.WithTimeout(context.Background(), 3*time.Second)
 	lateMessages := []map[string]any{
-		{"type": "workspace.label.list.request", "requestId": "late_label", "subscribe": true},
+		{"type": "workspace.label.list.request", "requestId": "late_label", "subscribe": map[string]any{"subscriptionId": "late_label_sub"}},
 		{"type": "project.list.request", "requestId": "late_project", "sync": map[string]any{}},
 		{"type": "mcp_server.get_status.request", "requestId": "late_mcp", "observe": true},
 		{"type": "agent.timeline.set_subscription.request", "requestId": "late_timeline", "agentIds": []string{"agent_late"}},
@@ -687,7 +688,8 @@ func subscribeVirtualConnectionResources(t *testing.T, ctx context.Context, conn
 		"type": "project.list.request", "requestId": "vproject_" + suffix, "sync": map[string]any{},
 	}, "project.list.response")
 	_ = sendRouteAwait(t, ctx, conn, routeID, map[string]any{
-		"type": "workspace.label.list.request", "requestId": "vlabel_" + suffix, "subscribe": true,
+		"type": "workspace.label.list.request", "requestId": "vlabel_" + suffix,
+		"subscribe": map[string]any{"subscriptionId": "vlabel_sub_" + suffix},
 	}, "workspace.label.list.response")
 	_ = sendRouteAwait(t, ctx, conn, routeID, map[string]any{
 		"type": "fs.file.subscribe.request", "requestId": "vfile_" + suffix,
@@ -1009,7 +1011,8 @@ func TestRelayConnectionDisconnectReleasesConnectionResources(t *testing.T) {
 		if err := client.send(ctx, map[string]any{
 			"type": "session",
 			"message": map[string]any{
-				"type": "workspace.label.list.request", "requestId": "relay_label_" + cid, "subscribe": true,
+				"type": "workspace.label.list.request", "requestId": "relay_label_" + cid,
+				"subscribe": map[string]any{"subscriptionId": "relay_label_sub_" + cid},
 			},
 		}, false); err != nil {
 			t.Fatal(err)
