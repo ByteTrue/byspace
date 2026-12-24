@@ -28,6 +28,7 @@ const (
 	inboundInline
 	inboundSkills
 	inboundDiff
+	inboundTimeline
 )
 
 type inboundRequest struct {
@@ -44,13 +45,17 @@ func classifyInbound(raw json.RawMessage) inboundRequest {
 	_ = json.Unmarshal(raw, &head)
 	req := inboundRequest{raw: raw}
 	switch head.Type {
+	case "agent.timeline.set_subscription.request":
+		// Each update replaces the socket's entire view. Serialize them even
+		// when a burst makes the first one wait for a handler slot.
+		req.kind = inboundTimeline
 	case "subscribe_checkout_diff_request", "unsubscribe_checkout_diff_request":
 		// Only a later change to the same pane depends on the initial Git read.
 		req.kind, req.diffID = inboundDiff, head.SubscriptionID
 	case "register_push_token", "push.unregister.request",
 		"archive_workspace_request", "byspace_worktree_archive_request", "workspace.archive.undo.request", "workspace.recovery.restore.request",
 		"file.upload.request", "create_terminal_request", "subscribe_terminal_request", "subscribe_terminals_request",
-		"fs.file.subscribe.request", "agent.timeline.set_subscription.request":
+		"fs.file.subscribe.request":
 		// The following frame can depend on the registration (e.g. upload bytes).
 		req.kind = inboundInline
 	default:
@@ -72,15 +77,16 @@ type inboundSession struct {
 	rpcCtx        context.Context
 	cancelRPCs    context.CancelFunc
 
-	mu            sync.Mutex
-	closed        bool
-	slots         chan struct{}
-	queue         []inboundRequest
-	activeDiff    map[string]bool // only active handlers, never one worker per pane
-	pendingSkills int
-	queuedBytes   int
-	active        int // Includes ordered calls and the current Skills job.
-	onDrained     func()
+	mu             sync.Mutex
+	closed         bool
+	slots          chan struct{}
+	queue          []inboundRequest
+	activeTimeline bool
+	activeDiff     map[string]bool // only active handlers, never one worker per pane
+	pendingSkills  int
+	queuedBytes    int
+	active         int // Includes ordered calls and the current Skills job.
+	onDrained      func()
 }
 
 func (s *Server) openInboundSession(parent context.Context, sink frameSink) *inboundSession {
@@ -169,10 +175,15 @@ func (session *inboundSession) dispatch(raw json.RawMessage) {
 		return
 	}
 	if req.kind != inboundSkills && session.canStartLocked(req) && session.trySlotLocked() {
-		if req.kind != inboundInline {
+		// Preserve immediate registration when a slot is free. Only timeline
+		// views can queue: no subsequent binary frame depends on them.
+		if req.kind != inboundInline && req.kind != inboundTimeline {
 			session.startHandlerLocked(req)
 			session.mu.Unlock()
 			return
+		}
+		if req.kind == inboundTimeline {
+			session.activeTimeline = true
 		}
 		session.mu.Unlock()
 		defer session.server.inboundHandlers.Done()
@@ -245,10 +256,16 @@ func (session *inboundSession) trySlotLocked() bool {
 }
 
 func (session *inboundSession) canStartLocked(req inboundRequest) bool {
+	if req.kind == inboundTimeline {
+		return !session.activeTimeline
+	}
 	return req.kind != inboundDiff || !session.activeDiff[req.diffID]
 }
 
 func (session *inboundSession) startHandlerLocked(req inboundRequest) {
+	if req.kind == inboundTimeline {
+		session.activeTimeline = true
+	}
 	if req.kind == inboundDiff {
 		if session.activeDiff == nil {
 			session.activeDiff = make(map[string]bool)
@@ -275,6 +292,9 @@ func (session *inboundSession) handle(ctx context.Context, raw json.RawMessage) 
 
 func (session *inboundSession) handlerFinished(finished inboundRequest) {
 	session.mu.Lock()
+	if finished.kind == inboundTimeline {
+		session.activeTimeline = false
+	}
 	if finished.kind == inboundDiff {
 		delete(session.activeDiff, finished.diffID)
 	}

@@ -17,7 +17,9 @@ func TestSessionMessageNeedsOrderCoversStateRegistrations(t *testing.T) {
 		"subscribe_terminal_request",
 		"subscribe_terminals_request",
 		"fs.file.subscribe.request",
-		"agent.timeline.set_subscription.request",
+	}
+	if classifyInbound(json.RawMessage(`{"type":"agent.timeline.set_subscription.request"}`)).kind != inboundTimeline {
+		t.Error("timeline view replacements must queue in order when all slots are active")
 	}
 	for _, msgType := range ordered {
 		raw, _ := json.Marshal(map[string]any{"type": msgType, "requestId": "r1"})

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/e2ee"
@@ -449,7 +450,7 @@ func TestSkillsAndOrderedMessagesShareActiveInboundSlots(t *testing.T) {
 			awaitTransportSignal(t, transport.started, inboundHandlerConcurrency-1, "remaining active slots filled")
 			msg = slowUsageRequest("queued")
 		case inboundHandlerConcurrency + 1:
-			msg = map[string]any{"type": "agent.timeline.set_subscription.request", "requestId": "ordered"}
+			msg = map[string]any{"type": "file.upload.request", "requestId": "ordered"}
 		case inboundHandlerConcurrency + 2:
 			release()
 			awaitTransportSignal(t, transport.started, 1, "queued RPC starts after Skills finishes")
@@ -467,6 +468,66 @@ func TestSkillsAndOrderedMessagesShareActiveInboundSlots(t *testing.T) {
 	if rejected["requestId"] != "ordered" || rejected["code"] != "resource_limit" {
 		t.Fatalf("expected explicit rejection of the extra registration: %v", rejected)
 	}
+}
+
+// The initial sync on reload can arrive behind eight active RPCs. It must
+// wait for a slot, then drain in order even when two slots become available.
+func TestTimelineSubscriptionQueuesBehindActiveInboundSlots(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		srv := newTimelineTestServer()
+		pongs, firstView := make(chan struct{}), make(chan struct{})
+		sink := &recordingSink{onText: func(text string) {
+			switch {
+			case strings.Contains(text, `"type":"pong"`):
+				<-pongs
+			case strings.Contains(text, `"agent.timeline.set_subscription.response"`) && strings.Contains(text, `"requestId":"first"`):
+				<-firstView
+			}
+		}}
+		conn := srv.openInboundSession(t.Context(), sink)
+		defer conn.wait()
+		defer conn.cancelSession()
+		defer close(pongs)
+		release := sync.OnceFunc(func() { close(firstView) })
+		defer release()
+		conn.handleTextFrame(helloFrame(t))
+		sink.reset()
+		for range inboundHandlerConcurrency {
+			conn.handleTextFrame([]byte(`{"type":"session","message":{"type":"ping","requestId":"loading"}}`))
+		}
+		synctest.Wait()
+		if got := sessionTypes(sink); len(got) != inboundHandlerConcurrency {
+			t.Fatalf("initial replies = %v, want all slots held", got)
+		}
+		sink.reset()
+		conn.handleTextFrame(subscribeFrame(t, "first", []string{"a"}))
+		conn.handleTextFrame(subscribeFrame(t, "second", []string{"b"}))
+		synctest.Wait()
+		if got := sessionTypes(sink); len(got) != 0 {
+			t.Fatalf("subscription rejected or exceeded active limit: %v", got)
+		}
+		pongs <- struct{}{}
+		pongs <- struct{}{}
+		synctest.Wait()
+		if got := sessionTypes(sink); len(got) != 1 || got[0] != "agent.timeline.set_subscription.response" {
+			t.Fatalf("subscription overtook first response: %v", got)
+		}
+		srv.broadcastSessionMsg("agent_stream", map[string]any{"agentId": "a"})
+		if got := sessionTypes(sink); len(got) != 2 || got[1] != "agent_stream" {
+			t.Fatalf("first subscription not active: %v", got)
+		}
+		release()
+		synctest.Wait()
+		if got := sessionTypes(sink); len(got) != 3 || got[2] != "agent.timeline.set_subscription.response" {
+			t.Fatalf("second subscription not acknowledged: %v", got)
+		}
+		sink.reset()
+		srv.broadcastSessionMsg("agent_stream", map[string]any{"agentId": "a"})
+		srv.broadcastSessionMsg("agent_stream", map[string]any{"agentId": "b"})
+		if got := sessionTypes(sink); len(got) != 1 || decodeLastSessionPayload(t, sink, "agent_stream")["agentId"] != "b" {
+			t.Fatalf("expected only the latest view: %v", got)
+		}
+	})
 }
 
 // Unlike a disconnect, server shutdown must drain the Skills commands of a
