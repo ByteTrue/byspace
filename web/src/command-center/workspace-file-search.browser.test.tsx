@@ -119,6 +119,10 @@ function renderSearch(input: SearchInput) {
       return result;
     },
     render,
+    unmount() {
+      flushSync(() => searchRoot.unmount());
+      roots = roots.filter((mountedRoot) => mountedRoot !== searchRoot);
+    },
   };
 }
 
@@ -128,6 +132,7 @@ interface ObserverInput extends SearchInput {
 
 function renderSearchObservers(initial: ObserverInput[]) {
   const results = new Map<string, ReturnType<typeof useWorkspaceFileSearchQuery>>();
+  const renderHistory = new Map<string, ReturnType<typeof useWorkspaceFileSearchQuery>[]>();
   const container = document.createElement("div");
   document.body.append(container);
   const searchRoot = createRoot(container);
@@ -144,6 +149,9 @@ function renderSearchObservers(initial: ObserverInput[]) {
               scope={observer.scope}
               capture={(nextResult) => {
                 results.set(observer.id, nextResult);
+                const history = renderHistory.get(observer.id) ?? [];
+                history.push(nextResult);
+                renderHistory.set(observer.id, history);
               }}
             />
           ))}
@@ -158,6 +166,13 @@ function renderSearchObservers(initial: ObserverInput[]) {
       const result = results.get(id);
       if (!result) throw new Error(`Missing search observer ${id}`);
       return result;
+    },
+    renders(id: string) {
+      return renderHistory.get(id) ?? [];
+    },
+    unmount() {
+      flushSync(() => searchRoot.unmount());
+      roots = roots.filter((mountedRoot) => mountedRoot !== searchRoot);
     },
   };
 }
@@ -596,6 +611,75 @@ it("ignores a late server reply after returning to the first server", async () =
   expect(view.current.failed).toBe(false);
 });
 
+it.each([
+  ["a reconnect", { epoch: baseScope.epoch + 1, replaceConnection: false }],
+  ["a same-epoch connection replacement", { epoch: baseScope.epoch, replaceConnection: true }],
+] as const)(
+  "requests a fresh search when a directory remounts after %s",
+  async (_label, change) => {
+    const oldSearch = createSearchConnection();
+    oldSearch.respondWith(async () => payload(["old-needle.ts"]));
+    const view = renderSearch({
+      enabled: true,
+      query: "needle",
+      scope: { ...baseScope, connection: oldSearch.connection },
+    });
+    await vi.waitFor(() => expect(entriesOf(view.current)).toEqual(["old-needle.ts"]));
+    view.unmount();
+
+    const fresh = deferred<SearchPayload>();
+    if (!change.replaceConnection) oldSearch.respondWith(async () => fresh.promise);
+    const newSearch = createSearchConnection();
+    newSearch.respondWith(async () => fresh.promise);
+    const remounted = renderSearch({
+      enabled: true,
+      query: "needle",
+      scope: {
+        ...baseScope,
+        connection: change.replaceConnection ? newSearch.connection : oldSearch.connection,
+        epoch: change.epoch,
+      },
+    });
+    expect(remounted.current.loading).toBe(true);
+    expect(entriesOf(remounted.current)).toEqual([]);
+
+    const freshSearch = change.replaceConnection ? newSearch : oldSearch;
+    const expectedFreshRequestCount = change.replaceConnection ? 1 : 2;
+    await vi.waitFor(() => expect(freshSearch.requests).toHaveLength(expectedFreshRequestCount));
+    fresh.resolve(payload(["new-needle.ts"]));
+    await vi.waitFor(() => expect(entriesOf(remounted.current)).toEqual(["new-needle.ts"]));
+    expect(remounted.current.loading).toBe(false);
+    expect(freshSearch.requests).toHaveLength(expectedFreshRequestCount);
+  },
+);
+
+it("requests a remounted directory once when the fresh connection answers immediately", async () => {
+  const oldSearch = createSearchConnection();
+  oldSearch.respondWith(async () => payload(["old-needle.ts"]));
+  const view = renderSearch({
+    enabled: true,
+    query: "needle",
+    scope: { ...baseScope, connection: oldSearch.connection },
+  });
+  await vi.waitFor(() => expect(entriesOf(view.current)).toEqual(["old-needle.ts"]));
+  view.unmount();
+
+  const freshSearch = createSearchConnection();
+  freshSearch.respondWith(async () => payload(["new-needle.ts"]));
+  const remounted = renderSearch({
+    enabled: true,
+    query: "needle",
+    scope: {
+      ...baseScope,
+      connection: freshSearch.connection,
+      epoch: baseScope.epoch + 1,
+    },
+  });
+  await vi.waitFor(() => expect(entriesOf(remounted.current)).toEqual(["new-needle.ts"]));
+  expect(freshSearch.requests).toHaveLength(1);
+  expect(oldSearch.requests).toHaveLength(1);
+});
+
 it("deduplicates one in-flight search shared by two observers with the same key", async () => {
   const search = createSearchConnection();
   const pending = deferred<SearchPayload>();
@@ -852,4 +936,163 @@ it("shares a failure between observers and retries once when the epoch advances"
     expect(view.result(observer).loading).toBe(false);
     expect(view.result(observer).failed).toBe(false);
   }
+});
+
+it.each([
+  ["a reconnect", { epoch: baseScope.epoch + 1, replaceConnection: false }],
+  ["a same-epoch connection replacement", { epoch: baseScope.epoch, replaceConnection: true }],
+] as const)(
+  "never exposes the previous connection's result to either observer when two observers remount together after %s",
+  async (_label, change) => {
+    const oldSearch = createSearchConnection();
+    oldSearch.respondWith(async () => payload(["old-needle.ts"]));
+    const oldScope = { ...baseScope, connection: oldSearch.connection };
+    const oldView = renderSearchObservers([
+      { id: "left", enabled: true, query: "needle", scope: oldScope },
+      { id: "right", enabled: true, query: "needle", scope: oldScope },
+    ]);
+    await vi.waitFor(() => {
+      expect(entriesOf(oldView.result("left"))).toEqual(["old-needle.ts"]);
+      expect(entriesOf(oldView.result("right"))).toEqual(["old-needle.ts"]);
+    });
+    oldView.unmount();
+
+    const fresh = deferred<SearchPayload>();
+    oldSearch.respondWith(async (_options, call) =>
+      call === 1 ? payload(["old-needle.ts"]) : fresh.promise,
+    );
+    const newSearch = createSearchConnection();
+    newSearch.respondWith(async () => fresh.promise);
+    const freshSearch = change.replaceConnection ? newSearch : oldSearch;
+    const scope = { ...baseScope, connection: freshSearch.connection, epoch: change.epoch };
+    const remounted = renderSearchObservers([
+      { id: "left", enabled: true, query: "needle", scope },
+      { id: "right", enabled: true, query: "needle", scope },
+    ]);
+
+    for (const observer of ["left", "right"]) {
+      const firstRender = remounted.renders(observer)[0];
+      expect(firstRender).toBeDefined();
+      expect(firstRender?.loading).toBe(true);
+      expect(entriesOf(firstRender!)).toEqual([]);
+    }
+
+    const expectedFreshRequestCount = change.replaceConnection ? 1 : 2;
+    await vi.waitFor(() => expect(freshSearch.requests).toHaveLength(expectedFreshRequestCount));
+    expect(oldSearch.requests).toHaveLength(change.replaceConnection ? 1 : 2);
+    for (const observer of ["left", "right"]) {
+      for (const snapshot of remounted.renders(observer)) {
+        expect(entriesOf(snapshot)).toEqual([]);
+      }
+    }
+
+    fresh.resolve(payload(["new-needle.ts"]));
+    await vi.waitFor(() => {
+      expect(entriesOf(remounted.result("left"))).toEqual(["new-needle.ts"]);
+      expect(entriesOf(remounted.result("right"))).toEqual(["new-needle.ts"]);
+    });
+    for (const observer of ["left", "right"]) {
+      expect(remounted.result(observer).loading).toBe(false);
+      expect(remounted.result(observer).failed).toBe(false);
+    }
+  },
+);
+
+it("hides the old directory result from both observers when the replacement connection fails", async () => {
+  const oldSearch = createSearchConnection();
+  oldSearch.respondWith(async () => payload(["old-needle.ts"]));
+  const oldScope = { ...baseScope, connection: oldSearch.connection };
+  const oldView = renderSearchObservers([
+    { id: "left", enabled: true, query: "needle", scope: oldScope },
+    { id: "right", enabled: true, query: "needle", scope: oldScope },
+  ]);
+  await vi.waitFor(() => {
+    expect(entriesOf(oldView.result("left"))).toEqual(["old-needle.ts"]);
+    expect(entriesOf(oldView.result("right"))).toEqual(["old-needle.ts"]);
+  });
+  oldView.unmount();
+
+  const fresh = deferred<SearchPayload>();
+  const newSearch = createSearchConnection();
+  newSearch.respondWith(async () => fresh.promise);
+  const scope = { ...baseScope, connection: newSearch.connection };
+  const remounted = renderSearchObservers([
+    { id: "left", enabled: true, query: "needle", scope },
+    { id: "right", enabled: true, query: "needle", scope },
+  ]);
+  await vi.waitFor(() => expect(newSearch.requests).toHaveLength(1));
+
+  await act(async () => {
+    fresh.reject(new Error("replacement unavailable"));
+  });
+  await vi.waitFor(() => {
+    expect(remounted.result("left").failed).toBe(true);
+    expect(remounted.result("right").failed).toBe(true);
+  });
+  for (const observer of ["left", "right"]) {
+    expect(remounted.result(observer).loading).toBe(false);
+    expect(entriesOf(remounted.result(observer))).toEqual([]);
+    for (const snapshot of remounted.renders(observer)) {
+      expect(entriesOf(snapshot)).toEqual([]);
+    }
+  }
+  expect(newSearch.requests).toHaveLength(1);
+});
+
+it("does not refresh after every observer is disabled before the deferred refresh runs", async () => {
+  const search = createSearchConnection();
+  search.respondWith(async (_options, call) =>
+    call === 1 ? payload(["old-needle.ts"]) : payload(["fresh-needle.ts"]),
+  );
+  const view = renderSearch({
+    enabled: true,
+    query: "needle",
+    scope: { ...baseScope, connection: search.connection },
+  });
+  await vi.waitFor(() => expect(entriesOf(view.current)).toEqual(["old-needle.ts"]));
+
+  const reconnectedScope = { ...baseScope, connection: search.connection, epoch: 2 };
+  view.render({ enabled: true, query: "needle", scope: reconnectedScope });
+  view.render({ enabled: false, query: "needle", scope: reconnectedScope });
+  await Promise.resolve();
+  expect(search.requests).toHaveLength(1);
+  expect(entriesOf(view.current)).toEqual([]);
+  expect(view.current.loading).toBe(false);
+
+  view.render({ enabled: true, query: "needle", scope: reconnectedScope });
+  await vi.waitFor(() => expect(search.requests).toHaveLength(2));
+  await vi.waitFor(() => expect(entriesOf(view.current)).toEqual(["fresh-needle.ts"]));
+  expect(view.current.loading).toBe(false);
+  expect(view.current.failed).toBe(false);
+});
+
+it("replaces a failed connection's cached error with the replacement result", async () => {
+  const oldSearch = createSearchConnection();
+  oldSearch.respondWith(async () => {
+    throw new Error("old connection failed");
+  });
+  const oldView = renderSearch({
+    enabled: true,
+    query: "needle",
+    scope: { ...baseScope, connection: oldSearch.connection },
+  });
+  await vi.waitFor(() => expect(oldView.current.failed).toBe(true));
+  oldView.unmount();
+
+  const fresh = deferred<SearchPayload>();
+  const newSearch = createSearchConnection();
+  newSearch.respondWith(async () => fresh.promise);
+  const remounted = renderSearch({
+    enabled: true,
+    query: "needle",
+    scope: { ...baseScope, connection: newSearch.connection, epoch: baseScope.epoch + 1 },
+  });
+  expect(remounted.current.loading).toBe(true);
+  expect(remounted.current.failed).toBe(false);
+  expect(entriesOf(remounted.current)).toEqual([]);
+  await vi.waitFor(() => expect(newSearch.requests).toHaveLength(1));
+  fresh.resolve(payload(["fresh-needle.ts"]));
+  await vi.waitFor(() => expect(entriesOf(remounted.current)).toEqual(["fresh-needle.ts"]));
+  expect(remounted.current.loading).toBe(false);
+  expect(remounted.current.failed).toBe(false);
 });
