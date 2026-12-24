@@ -217,14 +217,17 @@ beforeEach(async () => {
 afterEach(() => {
   const pendingDialog = getPendingConfirmDialog();
   if (pendingDialog) pendingDialog.settle(false);
-  if (root) {
-    const mountedRoot = root;
-    root = undefined;
-    flushSync(() => mountedRoot.unmount());
-  }
+  unmountSwitcher();
   queryClient.clear();
   document.body.replaceChildren();
 });
+
+function unmountSwitcher() {
+  if (!root) return;
+  const mountedRoot = root;
+  root = undefined;
+  flushSync(() => mountedRoot.unmount());
+}
 
 function renderSwitcher(input: SwitcherInput, toastOverride: ToastApi = toast) {
   let result!: BranchSwitcherResult;
@@ -259,6 +262,7 @@ function renderSwitcher(input: SwitcherInput, toastOverride: ToastApi = toast) {
 
 function renderSwitcherPair(firstInput: SwitcherInput, secondInput: SwitcherInput) {
   const results: BranchSwitcherResult[] = [];
+  const renderHistory: BranchSwitcherResult[][] = [[], []];
   const container = document.createElement("div");
   document.body.append(container);
   root ??= createRoot(container);
@@ -272,6 +276,7 @@ function renderSwitcherPair(firstInput: SwitcherInput, secondInput: SwitcherInpu
               input={{ ...next.first, toast, queryClient }}
               capture={(nextResult) => {
                 results[0] = nextResult;
+                renderHistory[0]!.push(nextResult);
               }}
             />
             {next.second ? (
@@ -279,6 +284,7 @@ function renderSwitcherPair(firstInput: SwitcherInput, secondInput: SwitcherInpu
                 input={{ ...next.second, toast, queryClient }}
                 capture={(nextResult) => {
                   results[1] = nextResult;
+                  renderHistory[1]!.push(nextResult);
                 }}
               />
             ) : null}
@@ -291,6 +297,8 @@ function renderSwitcherPair(firstInput: SwitcherInput, secondInput: SwitcherInpu
   return {
     first: () => results[0]!,
     second: () => results[1]!,
+    firstRenders: () => renderHistory[0]!,
+    secondRenders: () => renderHistory[1]!,
     render,
   };
 }
@@ -501,6 +509,107 @@ it("refreshes a previously visited directory after a same-epoch connection repla
   expect(optionIds(view.current)).toEqual([]);
   await vi.waitFor(() => expect(optionIds(view.current)).toEqual(["new-repo-a"]));
   expect(replacement.suggestionCalls).toEqual(["/repo-b", "/repo-a"]);
+});
+
+it.each([
+  ["a reconnect", { epoch: baseInput.connectionEpoch + 1, replaceConnection: false }],
+  [
+    "a same-epoch connection replacement",
+    { epoch: baseInput.connectionEpoch, replaceConnection: true },
+  ],
+] as const)(
+  "requests fresh suggestions when a directory remounts after %s",
+  async (_label, change) => {
+    const cwd = "/repo-a";
+    queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, refetchOnMount: false } },
+    });
+    const freshResponse = trackedRequest<BranchPayload>();
+    const initial = createBranchSwitcherFixture({
+      getBranchSuggestions: (_request, { call }) =>
+        call === 1 ? Promise.resolve(branchPayload(["main", "cached-old"])) : freshResponse.promise,
+    });
+    const view = renderSwitcher({
+      ...baseInput,
+      connection: initial.connection,
+      workspaceDirectory: cwd,
+    });
+    flushSync(() => view.current.setIsOpen(true));
+    await vi.waitFor(() => expect(optionIds(view.current)).toEqual(["main", "cached-old"]));
+    expect(initial.suggestionCalls).toEqual([cwd]);
+    unmountSwitcher();
+
+    const freshFixture = createBranchSwitcherFixture({
+      getBranchSuggestions: () => freshResponse.promise,
+    });
+    const remounted = renderSwitcher({
+      ...baseInput,
+      connection: change.replaceConnection ? freshFixture.connection : initial.connection,
+      connectionEpoch: change.epoch,
+      workspaceDirectory: cwd,
+    });
+    flushSync(() => remounted.current.setIsOpen(true));
+    expect(remounted.current.branchOptions).toEqual([]);
+
+    if (change.replaceConnection) {
+      await vi.waitFor(() => expect(freshFixture.suggestionCalls).toEqual([cwd]));
+      expect(initial.suggestionCalls).toEqual([cwd]);
+    } else {
+      await vi.waitFor(() => expect(initial.suggestionCalls).toEqual([cwd, cwd]));
+    }
+    freshResponse.resolve(branchPayload(["main", "fresh"]));
+    await vi.waitFor(() => expect(optionIds(remounted.current)).toEqual(["main", "fresh"]));
+  },
+);
+
+it("requests a remounted directory once when the fresh connection answers immediately", async () => {
+  const cwd = "/repo-a";
+  queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, refetchOnMount: false } },
+  });
+  const initial = createBranchSwitcherFixture({ branches: () => ["main", "cached-old"] });
+  const view = renderSwitcher({
+    ...baseInput,
+    connection: initial.connection,
+    workspaceDirectory: cwd,
+  });
+  flushSync(() => view.current.setIsOpen(true));
+  await vi.waitFor(() => expect(optionIds(view.current)).toEqual(["main", "cached-old"]));
+  unmountSwitcher();
+
+  const freshFixture = createBranchSwitcherFixture({ branches: () => ["main", "fresh"] });
+  const remounted = renderSwitcher({
+    ...baseInput,
+    connection: freshFixture.connection,
+    connectionEpoch: baseInput.connectionEpoch + 1,
+    workspaceDirectory: cwd,
+  });
+  flushSync(() => remounted.current.setIsOpen(true));
+  await vi.waitFor(() => expect(optionIds(remounted.current)).toEqual(["main", "fresh"]));
+  expect(freshFixture.suggestionCalls).toEqual([cwd]);
+  expect(initial.suggestionCalls).toEqual([cwd]);
+});
+
+it("reuses cached suggestions when a new observer mounts on the same live connection", async () => {
+  const cwd = "/repo-a";
+  queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, refetchOnMount: false } },
+  });
+  const fixture = createBranchSwitcherFixture({ branches: () => ["main", "shared"] });
+  const input = {
+    ...baseInput,
+    connection: fixture.connection,
+    workspaceDirectory: cwd,
+  };
+  const view = renderSwitcher(input);
+  flushSync(() => view.current.setIsOpen(true));
+  await vi.waitFor(() => expect(optionIds(view.current)).toEqual(["main", "shared"]));
+  unmountSwitcher();
+
+  const remounted = renderSwitcher(input);
+  flushSync(() => remounted.current.setIsOpen(true));
+  expect(optionIds(remounted.current)).toEqual(["main", "shared"]);
+  expect(fixture.suggestionCalls).toEqual([cwd]);
 });
 
 it("refreshes cached suggestions when the connection is replaced at the same epoch", async () => {
@@ -1156,4 +1265,242 @@ it("never offers stashes from another directory or server", async () => {
   );
   expect(getPendingConfirmDialog()).toBeNull();
   expect(second.calls.some(({ op }) => op === "stashPop")).toBe(false);
+});
+
+it.each([
+  ["a reconnect", { epoch: baseInput.connectionEpoch + 1, replaceConnection: false }],
+  [
+    "a same-epoch connection replacement",
+    { epoch: baseInput.connectionEpoch, replaceConnection: true },
+  ],
+] as const)(
+  "never exposes the previous connection's suggestions to either observer when two observers remount together after %s",
+  async (_label, change) => {
+    const cwd = "/repo-a";
+    const freshResponse = trackedRequest<BranchPayload>();
+    const oldFixture = createBranchSwitcherFixture({
+      getBranchSuggestions: (_request, { call }) =>
+        call === 1 ? Promise.resolve(branchPayload(["main", "old-branch"])) : freshResponse.promise,
+    });
+    const oldInput = {
+      ...baseInput,
+      connection: oldFixture.connection,
+      workspaceDirectory: cwd,
+    };
+    const oldView = renderSwitcherPair(oldInput, oldInput);
+    flushSync(() => {
+      oldView.first().setIsOpen(true);
+      oldView.second().setIsOpen(true);
+    });
+    await vi.waitFor(() => {
+      expect(optionIds(oldView.first())).toEqual(["main", "old-branch"]);
+      expect(optionIds(oldView.second())).toEqual(["main", "old-branch"]);
+    });
+    unmountSwitcher();
+
+    const freshFixture = createBranchSwitcherFixture({
+      getBranchSuggestions: () => freshResponse.promise,
+    });
+    const remountedInput = {
+      ...baseInput,
+      connection: change.replaceConnection ? freshFixture.connection : oldFixture.connection,
+      connectionEpoch: change.epoch,
+      workspaceDirectory: cwd,
+    };
+    const remounted = renderSwitcherPair(remountedInput, remountedInput);
+    for (const snapshot of [...remounted.firstRenders(), ...remounted.secondRenders()]) {
+      expect(optionIds(snapshot)).toEqual([]);
+    }
+    flushSync(() => {
+      remounted.first().setIsOpen(true);
+      remounted.second().setIsOpen(true);
+    });
+    for (const snapshot of [...remounted.firstRenders(), ...remounted.secondRenders()]) {
+      expect(optionIds(snapshot)).toEqual([]);
+    }
+
+    if (change.replaceConnection) {
+      await vi.waitFor(() => expect(freshFixture.suggestionCalls).toEqual([cwd]));
+      expect(oldFixture.suggestionCalls).toEqual([cwd]);
+    } else {
+      await vi.waitFor(() => expect(oldFixture.suggestionCalls).toEqual([cwd, cwd]));
+      expect(freshFixture.suggestionCalls).toEqual([]);
+    }
+
+    freshResponse.resolve(branchPayload(["main", "fresh-branch"]));
+    await vi.waitFor(() => {
+      expect(optionIds(remounted.first())).toEqual(["main", "fresh-branch"]);
+      expect(optionIds(remounted.second())).toEqual(["main", "fresh-branch"]);
+    });
+    if (change.replaceConnection) {
+      expect(freshFixture.suggestionCalls).toEqual([cwd]);
+      expect(oldFixture.suggestionCalls).toEqual([cwd]);
+    } else {
+      expect(oldFixture.suggestionCalls).toEqual([cwd, cwd]);
+      expect(freshFixture.suggestionCalls).toEqual([]);
+    }
+  },
+);
+
+it("hides old cached suggestions from both observers when the replacement connection fails", async () => {
+  const cwd = "/repo-a";
+  const oldFixture = createBranchSwitcherFixture({
+    branches: () => ["main", "old-branch"],
+  });
+  const oldInput = {
+    ...baseInput,
+    connection: oldFixture.connection,
+    workspaceDirectory: cwd,
+  };
+  const oldView = renderSwitcherPair(oldInput, oldInput);
+  flushSync(() => {
+    oldView.first().setIsOpen(true);
+    oldView.second().setIsOpen(true);
+  });
+  await vi.waitFor(() => {
+    expect(optionIds(oldView.first())).toEqual(["main", "old-branch"]);
+    expect(optionIds(oldView.second())).toEqual(["main", "old-branch"]);
+  });
+  unmountSwitcher();
+
+  const freshResponse = trackedRequest<BranchPayload>();
+  const freshFixture = createBranchSwitcherFixture({
+    getBranchSuggestions: () => freshResponse.promise,
+  });
+  const remountedInput = {
+    ...baseInput,
+    connection: freshFixture.connection,
+    workspaceDirectory: cwd,
+  };
+  const remounted = renderSwitcherPair(remountedInput, remountedInput);
+  flushSync(() => {
+    remounted.first().setIsOpen(true);
+    remounted.second().setIsOpen(true);
+  });
+  await vi.waitFor(() => expect(freshFixture.suggestionCalls).toEqual([cwd]));
+  await act(async () => {
+    freshResponse.reject(new Error("replacement unavailable"));
+  });
+  await vi.waitFor(() =>
+    expect(
+      queryState(checkoutBranchSuggestionsQueryKey(baseInput.normalizedServerId, cwd)).status,
+    ).toBe("error"),
+  );
+  expect(optionIds(remounted.first())).toEqual([]);
+  expect(optionIds(remounted.second())).toEqual([]);
+  for (const snapshot of [...remounted.firstRenders(), ...remounted.secondRenders()]) {
+    expect(optionIds(snapshot)).toEqual([]);
+  }
+  remounted.render({ first: remountedInput, second: remountedInput });
+  expect(optionIds(remounted.first())).toEqual([]);
+  expect(optionIds(remounted.second())).toEqual([]);
+  expect(freshFixture.suggestionCalls).toEqual([cwd]);
+});
+
+it("refreshes a different connection after a cancelled same-key refetch instead of showing the previous connection's fresh cache", async () => {
+  const cwd = "/repo-a";
+  const refetched = trackedRequest<BranchPayload>();
+  const oldFixture = createBranchSwitcherFixture({
+    getBranchSuggestions: (_request, { call }) =>
+      call === 1 ? Promise.resolve(branchPayload(["main", "old-branch"])) : refetched.promise,
+  });
+  const freshResponse = trackedRequest<BranchPayload>();
+  const freshFixture = createBranchSwitcherFixture({
+    getBranchSuggestions: () => freshResponse.promise,
+  });
+  const view = renderSwitcher({
+    ...baseInput,
+    connection: oldFixture.connection,
+    workspaceDirectory: cwd,
+  });
+  flushSync(() => view.current.setIsOpen(true));
+  await vi.waitFor(() => expect(optionIds(view.current)).toEqual(["main", "old-branch"]));
+  const queryKey = checkoutBranchSuggestionsQueryKey(baseInput.normalizedServerId, cwd);
+  const refetchPromise = queryClient.refetchQueries({ queryKey, exact: true });
+  await vi.waitFor(() => expect(oldFixture.suggestionCalls).toEqual([cwd, cwd]));
+  await act(async () => {
+    await queryClient.cancelQueries({ queryKey, exact: true });
+    await refetchPromise;
+  });
+
+  flushSync(() => view.current.setIsOpen(false));
+  view.render({
+    ...baseInput,
+    connection: freshFixture.connection,
+    connectionEpoch: 2,
+    workspaceDirectory: cwd,
+  });
+  flushSync(() => view.current.setIsOpen(true));
+  expect(view.current.branchOptions).toEqual([]);
+  await vi.waitFor(() => expect(freshFixture.suggestionCalls).toEqual([cwd]));
+  freshResponse.resolve(branchPayload(["main", "fresh-branch"]));
+  await vi.waitFor(() => expect(optionIds(view.current)).toEqual(["main", "fresh-branch"]));
+});
+
+it("does not start a superseded connection refresh when scopes change synchronously before the refresh runs", async () => {
+  const cwd = "/repo-a";
+  const first = createBranchSwitcherFixture({ branches: () => ["main", "first-branch"] });
+  const secondResponse = trackedRequest<BranchPayload>();
+  const second = createBranchSwitcherFixture({
+    getBranchSuggestions: () => secondResponse.promise,
+  });
+  const thirdResponse = trackedRequest<BranchPayload>();
+  const third = createBranchSwitcherFixture({
+    getBranchSuggestions: () => thirdResponse.promise,
+  });
+  const view = renderSwitcher({
+    ...baseInput,
+    connection: first.connection,
+    workspaceDirectory: cwd,
+  });
+  flushSync(() => view.current.setIsOpen(true));
+  await vi.waitFor(() => expect(optionIds(view.current)).toEqual(["main", "first-branch"]));
+
+  view.render({
+    ...baseInput,
+    connection: second.connection,
+    connectionEpoch: 2,
+    workspaceDirectory: cwd,
+  });
+  view.render({
+    ...baseInput,
+    connection: third.connection,
+    connectionEpoch: 3,
+    workspaceDirectory: cwd,
+  });
+  await vi.waitFor(() => expect(third.suggestionCalls).toEqual([cwd]));
+  expect(second.suggestionCalls).toEqual([]);
+  expect(view.current.branchOptions).toEqual([]);
+  thirdResponse.resolve(branchPayload(["main", "third-branch"]));
+  await vi.waitFor(() => expect(optionIds(view.current)).toEqual(["main", "third-branch"]));
+  expect(second.suggestionCalls).toEqual([]);
+});
+
+it("does not start a superseded connection refresh when scopes return synchronously to the current scope", async () => {
+  const cwd = "/repo-a";
+  const first = createBranchSwitcherFixture({
+    branches: (_cwd, call) => (call === 1 ? ["main", "first-branch"] : ["main", "first-refreshed"]),
+  });
+  const firstInput = { ...baseInput, connection: first.connection, workspaceDirectory: cwd };
+  const view = renderSwitcher(firstInput);
+  flushSync(() => view.current.setIsOpen(true));
+  await vi.waitFor(() => expect(optionIds(view.current)).toEqual(["main", "first-branch"]));
+
+  const secondResponse = trackedRequest<BranchPayload>();
+  const second = createBranchSwitcherFixture({
+    getBranchSuggestions: () => secondResponse.promise,
+  });
+  view.render({
+    ...baseInput,
+    connection: second.connection,
+    connectionEpoch: 2,
+    workspaceDirectory: cwd,
+  });
+  view.render(firstInput);
+  expect(optionIds(view.current)).toEqual(["main", "first-branch"]);
+
+  const queryKey = checkoutBranchSuggestionsQueryKey(baseInput.normalizedServerId, cwd);
+  await queryClient.refetchQueries({ queryKey, exact: true });
+  expect(second.suggestionCalls).toEqual([]);
+  await vi.waitFor(() => expect(optionIds(view.current)).toEqual(["main", "first-refreshed"]));
 });

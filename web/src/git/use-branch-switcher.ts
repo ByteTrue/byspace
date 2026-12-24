@@ -4,6 +4,12 @@ import { useTranslation } from "react-i18next";
 import type { ComboboxOption } from "@/widgets/combobox";
 import type { ToastApi } from "@/widgets/toast-host";
 import {
+  inspectQueryConnectionScope,
+  refreshQueryAfterConnectionScopeChange,
+  trackQueryConnectionScope,
+  type QueryConnectionScope,
+} from "@/data/query-connection-scope";
+import {
   branchSuggestionsForServer,
   checkoutBranchSuggestionsQueryKey,
   invalidateCheckoutGitQueriesForConnection,
@@ -23,26 +29,6 @@ interface BranchSuggestionOption {
 type BranchSuggestionsPayload = Awaited<
   ReturnType<BranchSwitcherConnection["getBranchSuggestions"]>
 >;
-
-// The cache key is only (serverId, cwd). connectionEpoch is a reconnect
-// notification that refreshes the directory's query; it never enters the key,
-// payload, or error.
-interface BranchSwitcherConnectionScope {
-  connection: BranchSwitcherConnection | null;
-  epoch: number;
-  connected: boolean;
-}
-
-function sameConnectionScope(
-  left: BranchSwitcherConnectionScope,
-  right: BranchSwitcherConnectionScope,
-): boolean {
-  return (
-    left.connection === right.connection &&
-    left.epoch === right.epoch &&
-    left.connected === right.connected
-  );
-}
 
 function abortedBranchSuggestionsError(): Error {
   const error = new Error("Branch suggestions request aborted");
@@ -151,71 +137,77 @@ export function useBranchSwitcher({
     () => checkoutBranchSuggestionsQueryKey(normalizedServerId, workspaceDirectory ?? ""),
     [normalizedServerId, workspaceDirectory],
   );
-  const connectionScope = useMemo<BranchSwitcherConnectionScope>(
-    () => ({ connection, epoch: connectionEpoch, connected: isConnected }),
-    [connection, connectionEpoch, isConnected],
+  const connectionScope = useMemo<QueryConnectionScope>(
+    () => ({
+      serverId: normalizedServerId,
+      connection,
+      epoch: connectionEpoch,
+      connected: isConnected,
+    }),
+    [normalizedServerId, connection, connectionEpoch, isConnected],
   );
-  const [appliedConnectionScopes, setAppliedConnectionScopes] = useState<
-    ReadonlyMap<string, BranchSwitcherConnectionScope>
-  >(() => new Map([[normalizedServerId, connectionScope]]));
-  const appliedConnectionScope = appliedConnectionScopes.get(normalizedServerId);
-  const connectionNeedsRefresh =
-    appliedConnectionScope !== undefined &&
-    !sameConnectionScope(appliedConnectionScope, connectionScope);
+  const cachedQuery = queryClient.getQueryCache().find({
+    queryKey: branchSuggestionsQueryKey,
+    exact: true,
+  });
+  const scopeStatus = inspectQueryConnectionScope(cachedQuery, connectionScope);
+  const connectionScopeChanged = scopeStatus.scopeChanged;
+  const requestEnabled = isOpen && isGitCheckout && Boolean(operations) && isConnected;
 
-  const branchSuggestionsQueryEnabled =
-    isOpen && isGitCheckout && Boolean(operations) && isConnected && !connectionNeedsRefresh;
-
+  const branchSuggestionsQueryFn = useMemo(
+    () =>
+      trackQueryConnectionScope(
+        connectionScope,
+        async ({ signal }): Promise<BranchSuggestionsPayload> => {
+          if (signal.aborted) throw abortedBranchSuggestionsError();
+          if (!operations) {
+            throw new Error(t("common.errors.daemonConnectionUnavailable"));
+          }
+          const payload = await operations.getBranchSuggestions(200);
+          if (signal.aborted) throw abortedBranchSuggestionsError();
+          if (payload.error) {
+            throw new Error(payload.error);
+          }
+          return payload;
+        },
+      ),
+    [connectionScope, operations, t],
+  );
   const branchSuggestionsQuery = useQuery<BranchSuggestionsPayload>({
     queryKey: branchSuggestionsQueryKey,
-    queryFn: async ({ signal }): Promise<BranchSuggestionsPayload> => {
-      if (signal.aborted) throw abortedBranchSuggestionsError();
-      if (!operations) {
-        throw new Error(t("common.errors.daemonConnectionUnavailable"));
-      }
-      const payload = await operations.getBranchSuggestions(200);
-      if (signal.aborted) throw abortedBranchSuggestionsError();
-      if (payload.error) {
-        throw new Error(payload.error);
-      }
-      return payload;
-    },
-    enabled: branchSuggestionsQueryEnabled,
+    queryFn: branchSuggestionsQueryFn,
+    enabled: requestEnabled,
     retry: false,
     staleTime: 15_000,
   });
 
-  // A connection replacement or reconnect advances this observer's applied
-  // scope. Cancel this directory's old request and mark all directories of
-  // the same host stale: an inactive directory may still have a fresh cache
-  // from the replaced connection when we return. Only enabled views refetch.
+  // Stale-scope results are hidden during the render that detects them. Once
+  // React Query has applied the new connection options, cancel this directory's
+  // replaced request and refresh active views once; other directories of the
+  // same host stay stale until they are opened.
   useEffect(() => {
-    const appliedScope = appliedConnectionScopes.get(normalizedServerId);
-    if (appliedScope === undefined) {
-      setAppliedConnectionScopes((previous) =>
-        new Map(previous).set(normalizedServerId, connectionScope),
-      );
-      return;
-    }
-    if (sameConnectionScope(appliedScope, connectionScope)) return;
-    void queryClient.cancelQueries({ queryKey: branchSuggestionsQueryKey, exact: true });
-    void queryClient.invalidateQueries({
-      queryKey: branchSuggestionsForServer(normalizedServerId),
-      refetchType: "none",
+    if (!connectionScopeChanged) return;
+    return refreshQueryAfterConnectionScopeChange({
+      queryClient,
+      queryKey: branchSuggestionsQueryKey,
+      connectionScope,
+      requestEnabled,
+      invalidateQueryKey: branchSuggestionsForServer(normalizedServerId),
+      invalidateExact: false,
+      queryFn: branchSuggestionsQueryFn,
     });
-    setAppliedConnectionScopes((previous) =>
-      new Map(previous).set(normalizedServerId, connectionScope),
-    );
   }, [
-    appliedConnectionScopes,
+    branchSuggestionsQueryFn,
     branchSuggestionsQueryKey,
     connectionScope,
+    connectionScopeChanged,
     normalizedServerId,
     queryClient,
+    requestEnabled,
   ]);
 
   const canShowBranchSuggestions =
-    !connectionNeedsRefresh &&
+    !scopeStatus.refreshPending &&
     !branchSuggestionsQuery.isFetching &&
     !branchSuggestionsQuery.isError;
   const branchSuggestions = canShowBranchSuggestions ? branchSuggestionsQuery.data : undefined;
