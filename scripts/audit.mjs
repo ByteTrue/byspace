@@ -220,42 +220,130 @@ async function listServerTests(serverItem, { env, timeoutMs, signal }) {
   return { ok: listed.ok, out: listed.out, status: listed.status ?? 1 };
 }
 
-async function runTestTasks(
-  tasks,
-  { concurrency, env, verbose, signal, hadGitRoot, gitRootMarker },
-) {
-  const { failure, results } = await runPool(
-    tasks,
-    concurrency,
-    async (task, _index, taskSignal) => {
-      const res = await runCommandAsync(task.testBin, task.args, {
-        cwd: task.cwd,
-        env,
-        timeoutMs: task.timeoutMs,
-        signal: taskSignal,
-        label: task.label,
-      });
-      if (verbose) {
-        process.stdout.write(`\n▸ ${task.label}\n`);
-        if (res.out) process.stdout.write(res.out);
-      }
-      if (hadGitRoot && !fs.existsSync(gitRootMarker)) {
-        const msg = `\nFATAL: ${task.label} deleted ${gitRootMarker} during execution.\n`;
-        process.stderr.write(msg);
-        return { ...res, ok: false, out: res.out + msg, status: 1 };
-      }
-      return res;
-    },
-    { signal },
+const NO_TESTS_WARNING = /^testing: warning: no tests to run\s*$/m;
+
+function formatTaskOutput(task, res) {
+  const body = res.out ?? "";
+  let block = `\n[audit] 任务：${task.label}\n`;
+  if (body) {
+    block += body;
+    if (!body.endsWith("\n")) block += "\n";
+  }
+  if (!res.ok && !res.cancelled) {
+    block += `[audit] 失败任务：${task.label}（退出码 ${res.status ?? 1}）\n`;
+  }
+  return block;
+}
+
+function markEmptyTestSelection(task, res) {
+  if (!res.ok || !NO_TESTS_WARNING.test(res.out ?? "")) return res;
+  const out = res.out ?? "";
+  return {
+    ...res,
+    ok: false,
+    status: 1,
+    out: `${out}${out && !out.endsWith("\n") ? "\n" : ""}[audit] 没有运行任何测试：${task.label}\n`,
+  };
+}
+
+function finishTaskResult(task, res, { verbose, hadGitRoot, gitRootMarker }) {
+  if (verbose) {
+    process.stdout.write(`\n▸ ${task.label}\n`);
+    if (res.out) process.stdout.write(res.out);
+  }
+  if (!hadGitRoot || fs.existsSync(gitRootMarker)) return res;
+  const msg = `\nFATAL: ${task.label} deleted ${gitRootMarker} during execution.\n`;
+  process.stderr.write(msg);
+  return { ...res, ok: false, out: (res.out ?? "") + msg, status: 1 };
+}
+
+async function executeTestTask(task, options, taskSignal) {
+  const result = await options.runCommand(task.testBin, task.args, {
+    cwd: task.cwd,
+    env: options.env,
+    timeoutMs: task.timeoutMs,
+    signal: taskSignal,
+    label: task.label,
+  });
+  return finishTaskResult(task, markEmptyTestSelection(task, result), options);
+}
+
+function selectTaskFailure(firstFailure, lanes, signal) {
+  const poolFailures = lanes.map((lane) => lane.failure).filter(Boolean);
+  return (
+    firstFailure ??
+    poolFailures.find((res) => !res.cancelled) ??
+    poolFailures[0] ??
+    (signal?.aborted ? { ok: false, out: "", status: 1, cancelled: true } : null)
   );
+}
+
+export async function runTestTasks(
+  tasks,
+  { concurrency, env, verbose, signal, hadGitRoot, gitRootMarker, runCommand = runCommandAsync },
+) {
+  const results = Array.from({ length: tasks.length });
+  let firstFailure = null;
+  const noteFailure = (res) => {
+    if (!res.ok && !res.cancelled && !firstFailure) firstFailure = res;
+    return res;
+  };
+  const taskOptions = { env, verbose, hadGitRoot, gitRootMarker, runCommand };
+  const workerFor = (onResult) => async (entry, _index, taskSignal) => {
+    let res;
+    try {
+      res = await executeTestTask(entry.task, taskOptions, taskSignal);
+    } catch (error) {
+      res = { ok: false, out: String(error?.stack ?? error), status: 1 };
+    }
+    noteFailure(res);
+    results[entry.index] = res;
+    onResult?.(res);
+    return res;
+  };
+  const runLane = (laneEntries, limit, laneSignal, onResult) =>
+    runPool(laneEntries, limit, workerFor(onResult), { signal: laneSignal });
+
+  const entries = tasks.map((task, index) => ({ task, index }));
+  const serverEntries = entries.filter((entry) => entry.task.kind === "server-shard");
+  const otherEntries = entries.filter((entry) => entry.task.kind !== "server-shard");
+  let failure;
+  if (
+    serverEntries.length > 0 &&
+    otherEntries.length > 0 &&
+    Number.isFinite(concurrency) &&
+    concurrency > 1
+  ) {
+    // internal/server tests share host resources; keep server shards in one
+    // serial lane while the remaining pool slots run other packages in parallel.
+    const laneController = new AbortController();
+    const combinedSignal = signal
+      ? AbortSignal.any([signal, laneController.signal])
+      : laneController.signal;
+    const onResult = (res) => {
+      if (!res.ok && !res.cancelled) laneController.abort();
+    };
+    const lanes = await Promise.all([
+      runLane(serverEntries, 1, combinedSignal, onResult),
+      runLane(otherEntries, Math.max(1, Math.floor(concurrency) - 1), combinedSignal, onResult),
+    ]);
+    failure = selectTaskFailure(firstFailure, lanes, combinedSignal);
+  } else {
+    const serverOnly = serverEntries.length > 0 && otherEntries.length === 0;
+    const lane = await runLane(
+      serverOnly ? serverEntries : entries,
+      serverOnly ? 1 : concurrency,
+      signal,
+    );
+    failure = selectTaskFailure(firstFailure, [lane], signal);
+  }
+
   let out = "";
-  for (const res of results) {
-    if (res) out += res.out;
+  for (let index = 0; index < tasks.length; index += 1) {
+    const res = results[index];
+    if (res) out += formatTaskOutput(tasks[index], res);
   }
-  if (failure) {
-    return { ok: false, out, status: failure.status ?? 1 };
-  }
-  return { ok: true, out, status: 0 };
+  return failure ? { ok: false, out, status: failure.status ?? 1 } : { ok: true, out, status: 0 };
 }
 
 export async function runGoTestsUnchecked(options = {}) {
@@ -417,11 +505,64 @@ function markFor(result, guard) {
   return guard.ok ? "!" : "✘";
 }
 
+function collectGoFailures(out) {
+  const lines = out.split(/\r?\n/);
+  let currentLabel = "";
+  let blockLines = [];
+  const testFailures = [];
+  const failedTasks = [];
+  const failedTaskLabels = new Set();
+  for (const line of lines) {
+    const header = line.match(/^\[audit\] 任务：(.*)$/);
+    if (header) {
+      currentLabel = header[1];
+      blockLines = [];
+      continue;
+    }
+    const failedTask = line.match(/^\[audit\] 失败任务：(.*?)（退出码 (\d+)）$/);
+    if (failedTask) {
+      const label = failedTask[1];
+      if (!failedTaskLabels.has(label)) {
+        failedTaskLabels.add(label);
+        failedTasks.push({
+          label,
+          status: Number(failedTask[2]),
+          block: blockLines.join("\n"),
+        });
+      }
+      continue;
+    }
+    const testFail = line.match(/^--- FAIL: (\S+)/);
+    if (testFail) testFailures.push({ label: currentLabel, name: testFail[1] });
+    blockLines.push(line);
+  }
+
+  const descriptors = [];
+  const coveredLabels = new Set();
+  for (const failure of testFailures) {
+    const descriptor = failure.label ? `${failure.label}: ${failure.name}` : failure.name;
+    if (!descriptors.includes(descriptor)) descriptors.push(descriptor);
+    if (failure.label) coveredLabels.add(failure.label);
+  }
+  for (const task of failedTasks) {
+    if (coveredLabels.has(task.label)) continue;
+    const noTests =
+      task.block.includes("testing: warning: no tests to run") ||
+      out.includes(`[audit] 没有运行任何测试：${task.label}`);
+    const panic = /^panic:/m.test(task.block);
+    let suffix = "";
+    if (noTests) suffix = "（没有运行任何测试）";
+    else if (panic) suffix = "（panic）";
+    descriptors.push(`${task.label}${suffix}`);
+  }
+  return descriptors;
+}
+
 export function summarizeGoTest(out, ok, verbose = false) {
   if (out.includes("本次 Go 测试结果无效")) return "工作树在审计期间变化，结果无效";
   const timedOut = [...out.matchAll(/^\[audit\] 超时：([^（\r\n]+)/gm)].map((x) => x[1]);
   if (timedOut.length) return `超时 ${timedOut.length} 个: ${timedOut.slice(0, 3).join(", ")}`;
-  const failed = [...out.matchAll(/^--- FAIL: (\S+)/gm)].map((x) => x[1]);
+  const failed = collectGoFailures(out);
   if (failed.length) return `失败 ${failed.length} 个: ${failed.slice(0, 3).join(", ")}`;
   if (ok) return "全部通过";
   return verbose ? "存在失败（见上方日志）" : "存在失败（详见 --verbose）";
