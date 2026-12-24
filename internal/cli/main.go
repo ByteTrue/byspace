@@ -98,8 +98,9 @@ const usageText = `byspace — single-binary AI coding agent host, desktop & mob
 func runDaemonRoot(version string, args []string, stdout, stderr io.Writer) int {
 	heartbeat := time.NewTicker(daemonHeartbeatInterval)
 	defer heartbeat.Stop()
-	if err := runDaemonProcess(version, args, stdout, heartbeat.C); err != nil {
-		if !errors.Is(err, errRestartUnderSupervisor) {
+	if err := runDaemonProcess(version, args, stdout, stderr, heartbeat.C); err != nil {
+		// A supervised restart is silent only when it is the entire result.
+		if err != errRestartUnderSupervisor {
 			fmt.Fprintln(stderr, "byspace:", err)
 		}
 		return 1

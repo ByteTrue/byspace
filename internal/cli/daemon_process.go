@@ -38,7 +38,7 @@ const daemonHeartbeatInterval = 30 * time.Second
 //
 // It never opens the interface. Opening is a tray action and a command, never a side effect of
 // starting.
-func runDaemonProcess(version string, args []string, stdout io.Writer, heartbeat <-chan time.Time) error {
+func runDaemonProcess(version string, args []string, stdout, stderr io.Writer, heartbeat <-chan time.Time) (result error) {
 	fs := flag.NewFlagSet("byspace", flag.ContinueOnError)
 	addr := fs.String("addr", "", "listen address (default "+defaultListenAddr()+")")
 	homeDir := fs.String("home", "", "byspace home directory")
@@ -105,9 +105,21 @@ func runDaemonProcess(version string, args []string, stdout io.Writer, heartbeat
 	if err != nil {
 		return err
 	}
-	var closeOnce sync.Once
-	closeServer := func() { closeOnce.Do(func() { _ = srv.Close() }) }
-	defer closeServer()
+	// Restart must close before spawning; startup failures and stops close on return.
+	// Keep the first outcome so the common exit path reports it exactly once.
+	closeServer := sync.OnceValue(srv.Close)
+	defer func() {
+		if err := closeServer(); err != nil {
+			closeErr := fmt.Errorf("close daemon server: %w", err)
+			if result == nil && daemon.Supervised() {
+				// A service manager treats a non-zero exit as a restart. Report
+				// the cleanup failure without undoing an intentional stop.
+				fmt.Fprintln(stderr, "byspace:", closeErr)
+				return
+			}
+			result = errors.Join(result, closeErr)
+		}
+	}()
 
 	// The daemon owns the start-at-login preference and applies it as it starts: the machine
 	// follows the resolved preference from the moment the daemon runs, so a home that never wrote
@@ -221,9 +233,9 @@ func runDaemonProcess(version string, args []string, stdout io.Writer, heartbeat
 		}
 		// The pid lock and owner socket have to go before the replacement starts, or it fails the
 		// second-instance check or finds the owner socket still in use.
+		closeServer()
 		removePID()
 		_ = ownerLn.Close()
-		closeServer()
 		if daemon.Supervised() {
 			handoffErr = errRestartUnderSupervisor
 			return
@@ -237,7 +249,7 @@ func runDaemonProcess(version string, args []string, stdout io.Writer, heartbeat
 			restartArgs = withoutFlag(args, "addr")
 		}
 		if _, spawnErr := daemon.StartBackgroundReplacement(startupExe, srv.HomeDir(), restartArgs, myPID); spawnErr != nil {
-			fmt.Fprintf(os.Stderr, "daemon restart: %v\n", spawnErr)
+			handoffErr = fmt.Errorf("daemon restart: %w", spawnErr)
 		}
 	}()
 

@@ -134,7 +134,7 @@ func TestDaemonStopsWhenItsPIDLockIsReplaced(t *testing.T) {
 	ticks := make(chan time.Time, 1)
 	exited := make(chan error, 1)
 	go func() {
-		exited <- runDaemonProcess("test", []string{"--home", homeDir, "--addr", addr}, io.Discard, ticks)
+		exited <- runDaemonProcess("test", []string{"--home", homeDir, "--addr", addr}, io.Discard, io.Discard, ticks)
 	}()
 	waitForHealth(t, addr)
 	owner, ok := daemon.ReadPIDLock(homeDir)
