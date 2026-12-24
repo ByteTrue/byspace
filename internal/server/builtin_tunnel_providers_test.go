@@ -1,9 +1,11 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http/httptest"
 	"os"
@@ -13,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/proc"
@@ -181,6 +184,16 @@ func runFakeTunnelCLI() int {
 		fmt.Println("INF starting tunnel")
 		fmt.Println("INF |  https://demo-test.trycloudflare.com  |")
 		time.Sleep(30 * time.Second)
+	case "cloudflared-stdin-gated-ready":
+		if len(args) > 0 && args[0] == "--version" {
+			fmt.Println("cloudflared version 2026.1.0")
+			return 0
+		}
+		if _, err := bufio.NewReader(os.Stdin).ReadString('\n'); err != nil {
+			return 2
+		}
+		fmt.Println("INF |  https://stdin-gated-test.trycloudflare.com  |")
+		return 1
 	case "cloudflared-ipv6":
 		if len(args) > 0 && args[0] == "--version" {
 			fmt.Println("cloudflared version 2026.1.0")
@@ -821,6 +834,351 @@ func startTunnelSentinel(t *testing.T) int {
 	return cmd.Process.Pid
 }
 
+func TestTunnelCLIProcessNaturalExitCleanupFailureSurfacesAndRetriesClose(t *testing.T) {
+	binary := writeFakeCLI(t, "cloudflared-exit-tail")
+	shutdownErr := errors.New("process tree still alive after forced shutdown")
+	type shutdownAttempt struct {
+		pid        int
+		identity   string
+		doneClosed bool
+	}
+	var attemptsMu sync.Mutex
+	var attempts []shutdownAttempt
+	shutdown := func(pid int, done <-chan struct{}, identity string) error {
+		processWaited := false
+		select {
+		case <-done:
+			processWaited = true
+		default:
+		}
+		attemptsMu.Lock()
+		attempts = append(attempts, shutdownAttempt{pid: pid, identity: identity, doneClosed: processWaited})
+		attempt := len(attempts)
+		attemptsMu.Unlock()
+		if attempt == 1 {
+			return shutdownErr
+		}
+		return nil
+	}
+	ready := make(chan string, 1)
+	closed := make(chan string, 1)
+	closeFailed := make(chan string, 1)
+	handle, err := startTunnelCLIProcessWithShutdown(proc.Command(binary), context.Background(), tunnelExposureProviderEvents{
+		OnEvent: func(state, url, _, _, _ string) {
+			if state == "ready" {
+				ready <- url
+			}
+		},
+		OnClosed:      func(message string) { closed <- message },
+		OnCloseFailed: func(message string) { closeFailed <- message },
+	}, func(handle *tunnelCLIProcessHandle, line string) bool {
+		match := cloudflaredURLPattern.FindString(line)
+		if match == "" {
+			return false
+		}
+		handle.reportReady(match, "ephemeral", "")
+		return true
+	}, shutdown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if handle.cmd != nil && handle.cmd.Process != nil {
+			_ = handle.cmd.Process.Kill()
+		}
+		for range 3 {
+			_ = closeTunnelHandleAndWait(handle)
+		}
+	})
+	select {
+	case url := <-ready:
+		if url != "https://tail-test.trycloudflare.com" {
+			t.Fatalf("ready url = %q", url)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("tunnel CLI did not report ready")
+	}
+	select {
+	case message := <-closeFailed:
+		if !strings.Contains(message, shutdownErr.Error()) {
+			t.Fatalf("close-failed message = %q, want %q", message, shutdownErr.Error())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("natural exit cleanup failure did not surface visibly")
+	}
+	if err := closeTunnelHandleAndWait(handle); err != nil {
+		t.Fatalf("retry Close error = %v, want nil", err)
+	}
+	select {
+	case message := <-closed:
+		t.Fatalf("cleanup failure also reported ordinary OnClosed: %q", message)
+	default:
+	}
+	attemptsMu.Lock()
+	got := append([]shutdownAttempt(nil), attempts...)
+	attemptsMu.Unlock()
+	if len(got) != 2 {
+		t.Fatalf("shutdown attempts = %+v, want natural attempt and Close retry", got)
+	}
+	if got[0].pid <= 0 || got[0].identity == "" || !got[0].doneClosed {
+		t.Fatalf("natural shutdown attempt = %+v, want process wait complete with pid and tree identity", got[0])
+	}
+	if got[1].pid != got[0].pid || got[1].identity != got[0].identity || !got[1].doneClosed {
+		t.Fatalf("retry shutdown attempt = %+v, want same process tree ownership as %+v", got[1], got[0])
+	}
+}
+
+func TestBuiltinTunnelCloseSuppressesCallbacksWhileShutdownInProgress(t *testing.T) {
+	binary := writeFakeCLI(t, "cloudflared-stdin-gated-ready")
+	stdinReader, stdinWriter, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := proc.Command(binary)
+	cmd.Stdin = stdinReader
+	shutdownErr := errors.New("transient shutdown failure")
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseShutdown := func() { releaseOnce.Do(func() { close(release) }) }
+	var writerOnce sync.Once
+	closeWriter := func() { writerOnce.Do(func() { _ = stdinWriter.Close() }) }
+	defer closeWriter()
+	defer releaseShutdown()
+	var calls atomic.Int32
+	shutdown := func(pid int, done <-chan struct{}, identity string) error {
+		call := calls.Add(1)
+		if call == 1 {
+			close(entered)
+			<-release
+			return shutdownErr
+		}
+		if call == 2 {
+			return nil
+		}
+		return proc.ShutdownProcessTree(pid, done, identity)
+	}
+	ready := make(chan string, 1)
+	closed := make(chan string, 2)
+	closeFailed := make(chan string, 2)
+	handle, err := startTunnelCLIProcessWithShutdown(cmd, context.Background(), tunnelExposureProviderEvents{
+		OnEvent: func(state, url, _, _, _ string) {
+			if state == "ready" {
+				ready <- url
+			}
+		},
+		OnClosed:      func(message string) { closed <- message },
+		OnCloseFailed: func(message string) { closeFailed <- message },
+	}, func(handle *tunnelCLIProcessHandle, line string) bool {
+		match := cloudflaredURLPattern.FindString(line)
+		if match == "" {
+			return false
+		}
+		handle.reportReady(match, "ephemeral", "")
+		return true
+	}, shutdown)
+	if err != nil {
+		closeWriter()
+		_ = stdinReader.Close()
+		t.Fatal(err)
+	}
+	_ = stdinReader.Close()
+	t.Cleanup(func() {
+		releaseShutdown()
+		closeWriter()
+		if handle.cmd != nil && handle.cmd.Process != nil {
+			_ = handle.cmd.Process.Kill()
+		}
+		for range 3 {
+			_ = closeTunnelHandleAndWait(handle)
+		}
+		if handle.done != nil {
+			select {
+			case <-handle.done:
+			case <-time.After(5 * time.Second):
+			}
+		}
+	})
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- handle.Close() }()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close never entered process tree shutdown")
+	}
+	if _, err := stdinWriter.WriteString("go\n"); err != nil {
+		t.Fatal(err)
+	}
+	closeWriter()
+	releaseShutdown()
+	select {
+	case err := <-closeDone:
+		if !errors.Is(err, shutdownErr) {
+			t.Fatalf("failed Close error = %v, want %v", err, shutdownErr)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not return its shutdown failure")
+	}
+	select {
+	case message := <-closed:
+		if message != "" {
+			t.Fatalf("natural close callback leaked unexpected error: %q", message)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("close race dropped the terminal acknowledgement")
+	}
+	if err := closeTunnelHandleAndWait(handle); err != nil {
+		t.Fatalf("retry Close error = %v, want nil", err)
+	}
+	select {
+	case url := <-ready:
+		t.Fatalf("ready callback leaked while closing: %q", url)
+	default:
+	}
+	select {
+	case message := <-closeFailed:
+		t.Fatalf("cleanup failure callback leaked while closing: %q", message)
+	default:
+	}
+	select {
+	case message := <-closed:
+		t.Fatalf("duplicate close callback after retry: %q", message)
+	default:
+	}
+}
+
+func TestBuiltinTunnelContextWatcherAndReentrantCallbackCloseJoinWithoutDeadlock(t *testing.T) {
+	binary := writeFakeCLI(t, "cloudflared-ready")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ready := make(chan string, 1)
+	closeResult := make(chan error, 1)
+	var handle *tunnelCLIProcessHandle
+	handle, err := startTunnelCLIProcess(proc.Command(binary), ctx, tunnelExposureProviderEvents{
+		OnEvent: func(state, url, _, _, _ string) {
+			if state == "ready" {
+				ready <- url
+			}
+		},
+		OnClosed: func(string) { closeResult <- handle.Close() },
+	}, func(handle *tunnelCLIProcessHandle, line string) bool {
+		match := cloudflaredURLPattern.FindString(line)
+		if match == "" {
+			return false
+		}
+		handle.reportReady(match, "ephemeral", "")
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		if handle.cmd != nil && handle.cmd.Process != nil {
+			_ = handle.cmd.Process.Kill()
+		}
+		for range 3 {
+			_ = closeTunnelHandleAndWait(handle)
+		}
+		if handle.done != nil {
+			select {
+			case <-handle.done:
+			case <-time.After(5 * time.Second):
+			}
+		}
+	})
+	select {
+	case <-ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("tunnel CLI did not report ready")
+	}
+	cancel()
+	select {
+	case err := <-closeResult:
+		if err != nil {
+			t.Fatalf("reentrant callback Close error = %v, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("context watcher and reentrant callback Close deadlocked")
+	}
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- closeTunnelHandleAndWait(handle) }()
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			t.Fatalf("joined Close error = %v, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not join the context watcher after cancellation")
+	}
+	select {
+	case <-handle.watchDone:
+	default:
+		t.Fatal("CloseAndWait returned before the context watcher exited")
+	}
+}
+
+func TestBuiltinTunnelNaturalExitCleanupFailureRetainsHandleThroughManager(t *testing.T) {
+	binary := writeFakeCLI(t, "cloudflared-exit-tail")
+	shutdownErr := errors.New("process tree still alive after forced shutdown")
+	var callsMu sync.Mutex
+	calls := 0
+	shutdown := func(_ int, _ <-chan struct{}, _ string) error {
+		callsMu.Lock()
+		calls++
+		call := calls
+		callsMu.Unlock()
+		if call == 1 {
+			return shutdownErr
+		}
+		return nil
+	}
+	manager := newTunnelExposureManager()
+	t.Cleanup(func() { _ = manager.close() })
+	provider := &orderedTestProvider{
+		id: "builtin-natural-failure",
+		open: func(ctx context.Context, _ string, _ map[string]any, events tunnelExposureProviderEvents) (tunnelExposureHandle, error) {
+			return startTunnelCLIProcessWithShutdown(proc.Command(binary), ctx, events, func(handle *tunnelCLIProcessHandle, line string) bool {
+				match := cloudflaredURLPattern.FindString(line)
+				if match == "" {
+					return false
+				}
+				handle.reportReady(match, "ephemeral", "")
+				return true
+			}, shutdown)
+		},
+	}
+	if err := manager.registerProvider(provider); err != nil {
+		t.Fatal(err)
+	}
+	events := make(chan tunnelManagerEvent, 16)
+	manager.subscribe(func(event tunnelManagerEvent) {
+		if event.Kind == "exposure.changed" && event.Exposure != nil {
+			events <- event
+		}
+	})
+	openTestTunnelExposure(t, manager, "builtin-natural-failure", "builtin-natural")
+	failed := waitForTunnelExposureState(t, events, "error")
+	if message, _ := failed.Exposure["error"].(string); !strings.Contains(message, shutdownErr.Error()) {
+		t.Fatalf("visible error = %q, want process tree failure %q", message, shutdownErr.Error())
+	}
+	if current := manager.getExposure("builtin-natural"); current == nil || current["state"] != "error" {
+		t.Fatalf("exposure after natural cleanup failure = %+v, want retained retryable record", current)
+	}
+	if _, err := manager.closeExposure(context.Background(), "builtin-natural"); err != nil {
+		t.Fatalf("retry close after natural failure = %v, want nil", err)
+	}
+	callsMu.Lock()
+	gotCalls := calls
+	callsMu.Unlock()
+	if gotCalls != 2 {
+		t.Fatalf("shutdown calls = %d, want natural attempt plus Close retry", gotCalls)
+	}
+	if manager.getExposure("builtin-natural") != nil {
+		t.Fatal("successful retry left the exposure listed")
+	}
+}
+
 func TestBuiltinCloudflaredCloseReapsTreeAfterRootNaturalExit(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "leaf.pid")
 	t.Setenv("BYSPACE_TUNNEL_LEAF_PID_FILE", pidFile)
@@ -1128,4 +1486,322 @@ func TestBuiltinCloudflaredCancelBeforeReadyStopsProcess(t *testing.T) {
 			t.Fatal("cancelled tunnel process did not exit")
 		}
 	}
+}
+
+func closeTunnelHandleAndWait(handle *tunnelCLIProcessHandle) error {
+	if waiter, ok := any(handle).(interface{ CloseAndWait() error }); ok {
+		return waiter.CloseAndWait()
+	}
+	err := handle.Close()
+	if err == nil && handle.done != nil {
+		<-handle.done
+	}
+	return err
+}
+
+func TestBuiltinTunnelContextWatcherSurfacesCleanupFailureAndRetriesClose(t *testing.T) {
+	binary := writeFakeCLI(t, "cloudflared-ready")
+	ctx, cancel := context.WithCancel(context.Background())
+	shutdownErr := errors.New("context watcher cleanup failed")
+	var calls atomic.Int32
+	shutdown := func(pid int, done <-chan struct{}, identity string) error {
+		if calls.Add(1) == 1 {
+			return shutdownErr
+		}
+		return proc.ShutdownProcessTree(pid, done, identity)
+	}
+	ready := make(chan string, 1)
+	closed := make(chan string, 1)
+	closeFailed := make(chan string, 1)
+	handle, err := startTunnelCLIProcessWithShutdown(proc.Command(binary), ctx, tunnelExposureProviderEvents{
+		OnEvent: func(state, url, _, _, _ string) {
+			if state == "ready" {
+				ready <- url
+			}
+		},
+		OnClosed:      func(message string) { closed <- message },
+		OnCloseFailed: func(message string) { closeFailed <- message },
+	}, func(handle *tunnelCLIProcessHandle, line string) bool {
+		match := cloudflaredURLPattern.FindString(line)
+		if match == "" {
+			return false
+		}
+		handle.reportReady(match, "ephemeral", "")
+		return true
+	}, shutdown)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		if handle.cmd != nil && handle.cmd.Process != nil {
+			_ = handle.cmd.Process.Kill()
+		}
+		for range 3 {
+			_ = closeTunnelHandleAndWait(handle)
+		}
+		if handle.done != nil {
+			select {
+			case <-handle.done:
+			case <-time.After(5 * time.Second):
+			}
+		}
+	})
+	select {
+	case <-ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("tunnel CLI did not report ready")
+	}
+	cancel()
+	var message string
+	select {
+	case message = <-closeFailed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("context watcher cleanup failure was not surfaced")
+	}
+	if !strings.Contains(message, shutdownErr.Error()) {
+		t.Fatalf("cleanup failure message = %q, want %q", message, shutdownErr.Error())
+	}
+	select {
+	case ordinary := <-closed:
+		t.Fatalf("cleanup failure also emitted ordinary OnClosed: %q", ordinary)
+	default:
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("shutdown calls before retry = %d, want 1", got)
+	}
+	if err := closeTunnelHandleAndWait(handle); err != nil {
+		t.Fatalf("retry Close error = %v, want nil", err)
+	}
+	if got := calls.Load(); got < 2 {
+		t.Fatalf("shutdown calls after retry = %d, want retry attempt", got)
+	}
+	select {
+	case ordinary := <-closed:
+		t.Fatalf("retried close after cleanup failure emitted ordinary OnClosed: %q", ordinary)
+	default:
+	}
+	select {
+	case <-handle.watchDone:
+	default:
+		t.Fatal("retried Close did not join the context watcher")
+	}
+}
+
+func TestBuiltinTunnelCloseRacePreservesTerminalOutcome(t *testing.T) {
+	tests := []struct {
+		name       string
+		secondErr  error
+		wantClosed bool
+	}{
+		{name: "successful natural cleanup emits closed", wantClosed: true},
+		{name: "failed natural cleanup emits close failed", secondErr: errors.New("natural cleanup also failed")},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			binary := writeFakeCLI(t, "cloudflared-stdin-gated-ready")
+			stdinReader, stdinWriter, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := proc.Command(binary)
+			cmd.Stdin = stdinReader
+			shutdownErr := errors.New("explicit close failed")
+			var calls atomic.Int32
+			shutdownEntered := make(chan struct{})
+			releaseShutdown := make(chan struct{})
+			var releaseOnce sync.Once
+			release := func() { releaseOnce.Do(func() { close(releaseShutdown) }) }
+			var writerOnce sync.Once
+			closeWriter := func() { writerOnce.Do(func() { _ = stdinWriter.Close() }) }
+			defer closeWriter()
+			defer release()
+			shutdown := func(_ int, _ <-chan struct{}, _ string) error {
+				switch calls.Add(1) {
+				case 1:
+					close(shutdownEntered)
+					<-releaseShutdown
+					return shutdownErr
+				case 2:
+					return tc.secondErr
+				default:
+					return nil
+				}
+			}
+			ready := make(chan string, 1)
+			closed := make(chan string, 1)
+			closeFailed := make(chan string, 1)
+			handle, err := startTunnelCLIProcessWithShutdown(cmd, context.Background(), tunnelExposureProviderEvents{
+				OnEvent: func(state, url, _, _, _ string) {
+					if state == "ready" {
+						ready <- url
+					}
+				},
+				OnClosed:      func(message string) { closed <- message },
+				OnCloseFailed: func(message string) { closeFailed <- message },
+			}, func(handle *tunnelCLIProcessHandle, line string) bool {
+				match := cloudflaredURLPattern.FindString(line)
+				if match == "" {
+					return false
+				}
+				handle.reportReady(match, "ephemeral", "")
+				return true
+			}, shutdown)
+			if err != nil {
+				closeWriter()
+				_ = stdinReader.Close()
+				t.Fatal(err)
+			}
+			_ = stdinReader.Close()
+			t.Cleanup(func() {
+				release()
+				closeWriter()
+				if handle.cmd != nil && handle.cmd.Process != nil {
+					_ = handle.cmd.Process.Kill()
+				}
+				for range 3 {
+					_ = closeTunnelHandleAndWait(handle)
+				}
+				if handle.done != nil {
+					select {
+					case <-handle.done:
+					case <-time.After(5 * time.Second):
+					}
+				}
+			})
+			closeResult := make(chan error, 1)
+			go func() { closeResult <- handle.Close() }()
+			select {
+			case <-shutdownEntered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("explicit Close never entered process tree shutdown")
+			}
+			if _, err := stdinWriter.WriteString("go\n"); err != nil {
+				t.Fatal(err)
+			}
+			closeWriter()
+			release()
+			select {
+			case err := <-closeResult:
+				if !errors.Is(err, shutdownErr) {
+					t.Fatalf("explicit Close error = %v, want %v", err, shutdownErr)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("explicit Close did not return its shutdown error")
+			}
+			if tc.wantClosed {
+				select {
+				case message := <-closed:
+					if message != "" {
+						t.Fatalf("OnClosed message = %q, want empty close acknowledgement", message)
+					}
+				case <-time.After(3 * time.Second):
+					t.Fatal("close race silently dropped the terminal OnClosed callback")
+				}
+				select {
+				case message := <-closeFailed:
+					t.Fatalf("successful natural cleanup also emitted OnCloseFailed: %q", message)
+				default:
+				}
+			} else {
+				var message string
+				select {
+				case message = <-closeFailed:
+				case <-time.After(3 * time.Second):
+					t.Fatal("close race silently dropped the terminal OnCloseFailed callback")
+				}
+				if !strings.Contains(message, tc.secondErr.Error()) {
+					t.Fatalf("close failure message = %q, want %q", message, tc.secondErr.Error())
+				}
+				select {
+				case ordinary := <-closed:
+					t.Fatalf("failed natural cleanup also emitted OnClosed: %q", ordinary)
+				default:
+				}
+			}
+			if err := closeTunnelHandleAndWait(handle); err != nil {
+				t.Fatalf("retry Close error = %v, want nil", err)
+			}
+			select {
+			case <-handle.done:
+			default:
+				t.Fatal("CloseAndWait did not join the scanner")
+			}
+			select {
+			case <-handle.watchDone:
+			default:
+				t.Fatal("CloseAndWait did not join the context watcher")
+			}
+		})
+	}
+}
+
+func TestBuiltinTunnelCloseAndWaitJoinsBlockedEventCallback(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reader, writer := io.Pipe()
+		defer writer.Close()
+		callbackEntered := make(chan struct{})
+		releaseCallback := make(chan struct{})
+		var releaseCallbackOnce sync.Once
+		releaseCallbackFn := func() { releaseCallbackOnce.Do(func() { close(releaseCallback) }) }
+		defer releaseCallbackFn()
+		callbackExited := make(chan struct{})
+		reentrantResult := make(chan error, 1)
+		var handle *tunnelCLIProcessHandle
+		handle = &tunnelCLIProcessHandle{
+			reader:      reader,
+			processDone: make(chan struct{}),
+			done:        make(chan struct{}),
+			waitDone:    make(chan struct{}),
+			watchDone:   make(chan struct{}),
+			events: tunnelExposureProviderEvents{
+				OnEvent: func(state, _, _, _, _ string) {
+					if state != "ready" {
+						return
+					}
+					close(callbackEntered)
+					reentrantResult <- handle.Close()
+					<-releaseCallback
+					close(callbackExited)
+				},
+			},
+		}
+		handle.onLine = func(line string) bool {
+			match := cloudflaredURLPattern.FindString(line)
+			if match == "" {
+				return false
+			}
+			handle.reportReady(match, "ephemeral", "")
+			return true
+		}
+		close(handle.processDone)
+		close(handle.waitDone)
+		close(handle.watchDone)
+		go handle.runScanner(reader)
+		go func() {
+			_, _ = io.WriteString(writer, "INF |  https://callback-barrier.trycloudflare.com  |\n")
+		}()
+		<-callbackEntered
+		if err := <-reentrantResult; err != nil {
+			t.Fatalf("reentrant Close error = %v, want nil", err)
+		}
+		closeDone := make(chan error, 1)
+		go func() { closeDone <- handle.CloseAndWait() }()
+		synctest.Wait()
+		select {
+		case err := <-closeDone:
+			t.Fatalf("CloseAndWait returned while the event callback was still blocked: %v", err)
+		default:
+		}
+		releaseCallbackFn()
+		if err := <-closeDone; err != nil {
+			t.Fatalf("CloseAndWait error = %v, want nil", err)
+		}
+		select {
+		case <-callbackExited:
+		default:
+			t.Fatal("CloseAndWait returned before the event callback finished")
+		}
+	})
 }
