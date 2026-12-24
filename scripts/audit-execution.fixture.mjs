@@ -1,12 +1,22 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { after, test } from "node:test";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path, { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { sanitizeEnv } from "./audit-runner.mjs";
 import { SERVER_IMPORT_PATH, runGoTestsUnchecked, summarizeGoTest } from "./audit.mjs";
+import { killOwnedProcess, processAlive, settleWithin, waitUntil } from "./process-fixture.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const GO_DIRECTIVE =
@@ -111,6 +121,82 @@ function runsDir(name) {
   const dir = join(FIXTURE_ROOT, name);
   mkdirSync(dir, { recursive: true });
   return dir;
+}
+
+function orphanTestSource(intermediate) {
+  if (!intermediate) {
+    const detachedImport = process.platform === "win32" ? '\n\t"syscall"' : "";
+    const detachedAttr =
+      process.platform === "win32"
+        ? "\n\tcmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x00000008}"
+        : "";
+    return `package orphan
+
+import (
+	"os"
+	"os/exec"
+	"strconv"${detachedImport}
+	"testing"
+	"time"
+)
+
+func TestSpawnPipeHolderAndExit(t *testing.T) {
+	if err := os.WriteFile(os.Getenv("AUDIT_FIXTURE_ROOT_PID"), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Getenv("AUDIT_FIXTURE_NODE"), os.Getenv("AUDIT_FIXTURE_CHILD_SCRIPT"))
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	cmd.Env = os.Environ()${detachedAttr}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(os.Getenv("AUDIT_FIXTURE_CHILD_PID"), []byte(strconv.Itoa(cmd.Process.Pid)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(os.Getenv("AUDIT_FIXTURE_CHILD_READY")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("descendant did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	os.Exit(0)
+}
+`;
+  }
+  return `package orphan
+
+import (
+	"os"
+	"os/exec"
+	"strconv"
+	"testing"
+)
+
+func TestSpawnIntermediateAndExit(t *testing.T) {
+	if err := os.WriteFile(os.Getenv("AUDIT_FIXTURE_ROOT_PID"), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Getenv("AUDIT_FIXTURE_NODE"), os.Getenv("AUDIT_FIXTURE_MIDDLE_SCRIPT"))
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	cmd.Env = os.Environ()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(os.Getenv("AUDIT_FIXTURE_MIDDLE_PID"), []byte(strconv.Itoa(cmd.Process.Pid)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	os.Exit(0)
+}
+`;
 }
 
 test("real Go fixture executes every server shard and non-server package once", async () => {
@@ -321,4 +407,200 @@ func TestBExplicitProviderOptIn(t *testing.T) {
   assert.deepEqual(readdirSync(runs).sort(), ["TestAPlatformSkip", "TestBExplicitProviderOptIn"]);
   assert.match(result.out, /--- SKIP: TestAPlatformSkip/);
   assert.equal(summarizeGoTest(result.out, result.ok, false), "顶层测试：通过 1，跳过 1");
+});
+
+test("real Go fixture aborts cleanly when its test binary exits before a pipe-holding descendant", async () => {
+  const childScript = join(FIXTURE_ROOT, "orphan-pipe-child.cjs");
+  const readyFile = join(FIXTURE_ROOT, "orphan-pipe-child.ready");
+  const rootIdFile = join(FIXTURE_ROOT, "orphan-pipe-root.txt");
+  const childIdFile = join(FIXTURE_ROOT, "orphan-pipe-child.txt");
+  writeFileSync(
+    childScript,
+    `const fs = require("node:fs");\n` +
+      `fs.writeFileSync(${JSON.stringify(readyFile)}, String(process.pid));\n` +
+      `setInterval(() => {}, 1000);\n`,
+  );
+  const root = createFixture("orphan-root", {
+    "internal/orphan/orphan_test.go": orphanTestSource(false),
+  });
+  const controller = new AbortController();
+  const pids = [];
+  const running = runGoTestsUnchecked({
+    root,
+    goTargets: ["./..."],
+    concurrency: 1,
+    env: {
+      ...GO_ENV,
+      AUDIT_FIXTURE_NODE: process.execPath,
+      AUDIT_FIXTURE_CHILD_SCRIPT: childScript,
+      AUDIT_FIXTURE_CHILD_READY: readyFile,
+      AUDIT_FIXTURE_ROOT_PID: rootIdFile,
+      AUDIT_FIXTURE_CHILD_PID: childIdFile,
+    },
+    timeoutMs: 120_000,
+    signal: controller.signal,
+  });
+  try {
+    await waitUntil(
+      () => existsSync(readyFile) && existsSync(rootIdFile) && existsSync(childIdFile),
+      60_000,
+    );
+    const rootPid = Number(readFileSync(rootIdFile, "utf8").trim());
+    const childPid = Number(readFileSync(childIdFile, "utf8").trim());
+    pids.push(rootPid, childPid);
+    await waitUntil(() => !processAlive(rootPid), 10_000);
+    assert.ok(processAlive(childPid), "descendant exited before cancellation");
+    controller.abort();
+    const result = await settleWithin(
+      running,
+      20_000,
+      "cancelled Go audit never settled after the test binary exited",
+    );
+    assert.equal(result.ok, false, result.out);
+    assert.match(result.out, /\[audit\] 已取消/);
+    await waitUntil(() => !processAlive(childPid), 5000);
+  } finally {
+    controller.abort();
+    await settleWithin(running, 10_000, "cancelled Go audit never settled").catch(() => {});
+    for (const pid of pids) killOwnedProcess(pid, FIXTURE_ROOT);
+  }
+});
+
+function writeOwnedFixtureProcess(dir, name, marker) {
+  const readyFile = join(dir, `${name}.ready`);
+  const script = join(dir, `${name}.cjs`);
+  writeFileSync(
+    script,
+    `const fs = require("node:fs");\n` +
+      `fs.writeFileSync(${JSON.stringify(readyFile)}, String(process.pid));\n` +
+      `setInterval(() => {}, 1000);\n`,
+  );
+  const child = spawn(process.execPath, [script, marker], {
+    stdio: "ignore",
+    windowsHide: true,
+  });
+  return { child, readyFile };
+}
+
+async function stopFixtureHandle(child) {
+  if (child.pid === undefined) return;
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  child.kill("SIGKILL");
+  await settleWithin(
+    new Promise((resolve) => child.once("close", resolve)),
+    5000,
+    "fixture child handle did not exit",
+  ).catch(() => {});
+}
+
+test("fixture cleanup terminates the owned process whose marker matches", async () => {
+  const dir = mkdtempSync(join(FIXTURE_ROOT, "owned-cleanup-"));
+  const marker = `${dir}-owned-marker`;
+  const { child, readyFile } = writeOwnedFixtureProcess(dir, "owned", marker);
+  try {
+    assert.ok(Number.isInteger(child.pid) && child.pid > 0, "fixture child did not start");
+    await waitUntil(() => existsSync(readyFile) && processAlive(child.pid), 5000);
+    killOwnedProcess(child.pid, marker);
+    await waitUntil(() => !processAlive(child.pid), 5000, "owned fixture child survived cleanup");
+  } finally {
+    await stopFixtureHandle(child);
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
+});
+
+test("fixture cleanup leaves a live process untouched when its marker does not match", async () => {
+  const dir = mkdtempSync(join(FIXTURE_ROOT, "owned-mismatch-"));
+  const marker = `${dir}-owned-marker`;
+  const { child, readyFile } = writeOwnedFixtureProcess(dir, "sentinel", marker);
+  try {
+    assert.ok(Number.isInteger(child.pid) && child.pid > 0, "fixture child did not start");
+    await waitUntil(() => existsSync(readyFile) && processAlive(child.pid), 5000);
+    killOwnedProcess(child.pid, `${marker}-different`);
+    assert.equal(
+      processAlive(child.pid),
+      true,
+      "cleanup killed a process with a mismatched marker",
+    );
+    killOwnedProcess(child.pid, "");
+    assert.equal(processAlive(child.pid), true, "cleanup killed a process for an empty marker");
+  } finally {
+    await stopFixtureHandle(child);
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
+});
+
+test("real Go fixture aborts a pipe holder after an intermediate parent exits early", async () => {
+  const leafScript = join(FIXTURE_ROOT, "orphan-leaf.cjs");
+  const leafReadyFile = join(FIXTURE_ROOT, "orphan-leaf.ready");
+  const leafIdFile = join(FIXTURE_ROOT, "orphan-leaf.txt");
+  const middleScript = join(FIXTURE_ROOT, "orphan-middle.cjs");
+  const rootIdFile = join(FIXTURE_ROOT, "orphan-middle-root.txt");
+  const middleIdFile = join(FIXTURE_ROOT, "orphan-middle.txt");
+  writeFileSync(
+    leafScript,
+    `const fs = require("node:fs");\n` +
+      `fs.writeFileSync(${JSON.stringify(leafIdFile)}, String(process.pid));\n` +
+      `fs.writeFileSync(${JSON.stringify(leafReadyFile)}, "1");\n` +
+      `setInterval(() => {}, 1000);\n`,
+  );
+  writeFileSync(
+    middleScript,
+    `const { spawn } = require("node:child_process");\n` +
+      `const fs = require("node:fs");\n` +
+      `spawn(process.execPath, [${JSON.stringify(leafScript)}], { stdio: "inherit", detached: process.platform === "win32" });\n` +
+      `const ready = setInterval(() => {\n` +
+      `  if (!fs.existsSync(${JSON.stringify(leafReadyFile)})) return;\n` +
+      `  clearInterval(ready);\n` +
+      `  process.exit(0);\n` +
+      `}, 10);\n`,
+  );
+  const root = createFixture("orphan-intermediate", {
+    "internal/orphan/orphan_test.go": orphanTestSource(true),
+  });
+  const controller = new AbortController();
+  const pids = [];
+  const running = runGoTestsUnchecked({
+    root,
+    goTargets: ["./..."],
+    concurrency: 1,
+    env: {
+      ...GO_ENV,
+      AUDIT_FIXTURE_NODE: process.execPath,
+      AUDIT_FIXTURE_MIDDLE_SCRIPT: middleScript,
+      AUDIT_FIXTURE_LEAF_READY: leafReadyFile,
+      AUDIT_FIXTURE_ROOT_PID: rootIdFile,
+      AUDIT_FIXTURE_MIDDLE_PID: middleIdFile,
+    },
+    timeoutMs: 120_000,
+    signal: controller.signal,
+  });
+  try {
+    await waitUntil(
+      () =>
+        existsSync(leafReadyFile) &&
+        existsSync(leafIdFile) &&
+        existsSync(rootIdFile) &&
+        existsSync(middleIdFile),
+      60_000,
+    );
+    const rootPid = Number(readFileSync(rootIdFile, "utf8").trim());
+    const middlePid = Number(readFileSync(middleIdFile, "utf8").trim());
+    const leafPid = Number(readFileSync(leafIdFile, "utf8").trim());
+    pids.push(rootPid, middlePid, leafPid);
+    await waitUntil(() => !processAlive(rootPid) && !processAlive(middlePid), 10_000);
+    assert.ok(processAlive(leafPid), "leaf exited before cancellation");
+    controller.abort();
+    const result = await settleWithin(
+      running,
+      20_000,
+      "cancelled Go audit never settled after the intermediate parent exited",
+    );
+    assert.equal(result.ok, false, result.out);
+    assert.match(result.out, /\[audit\] 已取消/);
+    await waitUntil(() => !processAlive(leafPid), 5000);
+  } finally {
+    controller.abort();
+    await settleWithin(running, 10_000, "cancelled Go audit never settled").catch(() => {});
+    for (const pid of pids) killOwnedProcess(pid, FIXTURE_ROOT);
+  }
 });

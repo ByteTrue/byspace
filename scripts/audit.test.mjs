@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { terminateProcessTree } from "./child-process-tree.mjs";
+import { spawnProcess, terminateProcessTree } from "./child-process-tree.mjs";
+import { killOwnedProcess, processAlive, settleWithin, waitUntil } from "./process-fixture.mjs";
 import {
   DEFAULT_PACKAGE_TIMEOUT_MS,
   runCommandAsync,
@@ -54,44 +55,93 @@ function cleanup(dir) {
   rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 }
 
-function processAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if (error.code === "ESRCH") return false;
-    if (error.code === "EPERM") return true;
-    throw error;
+function readFixturePids(files) {
+  const pids = [];
+  for (const file of files) {
+    if (!existsSync(file)) continue;
+    const value = Number(readFileSync(file, "utf8").trim());
+    if (Number.isInteger(value) && value > 0) pids.push(value);
   }
+  return pids;
 }
 
-function forceKill(pid) {
-  if (!processAlive(pid)) return;
-  if (process.platform === "win32") {
-    spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
-      stdio: "ignore",
-      windowsHide: true,
-    });
-  } else {
-    try {
-      process.kill(-pid, "SIGKILL");
-    } catch {
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch {
-        // already gone
-      }
-    }
-  }
+function writeOrphanPipeFixture(dir) {
+  const rootPidFile = join(dir, "root.pid");
+  const childPidFile = join(dir, "orphan.pid");
+  const startedFile = join(dir, "orphan.started");
+  const childScript = join(dir, "orphan-child.cjs");
+  writeFileSync(
+    childScript,
+    `const fs = require("node:fs");\n` +
+      `fs.writeFileSync(${JSON.stringify(childPidFile)}, String(process.pid));\n` +
+      `fs.writeFileSync(${JSON.stringify(startedFile)}, "1");\n` +
+      `setInterval(() => {}, 1000);\n`,
+  );
+  const rootScript = join(dir, "orphan-root.cjs");
+  writeFileSync(
+    rootScript,
+    `const { spawn } = require("node:child_process");\n` +
+      `const fs = require("node:fs");\n` +
+      `spawn(process.execPath, [${JSON.stringify(childScript)}], { stdio: "inherit", detached: process.platform === "win32" });\n` +
+      `fs.writeFileSync(${JSON.stringify(rootPidFile)}, String(process.pid));\n` +
+      `const ready = setInterval(() => {\n` +
+      `  if (!fs.existsSync(${JSON.stringify(startedFile)})) return;\n` +
+      `  clearInterval(ready);\n` +
+      `  process.exit(0);\n` +
+      `}, 10);\n`,
+  );
+  return {
+    files: [rootPidFile, childPidFile],
+    rootPidFile,
+    childPidFile,
+    startedFile,
+    rootScript,
+  };
 }
 
-async function waitUntil(predicate, timeoutMs = 5000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  assert.fail("condition not met before timeout");
+function writeIntermediateExitFixture(dir) {
+  const rootPidFile = join(dir, "root.pid");
+  const middlePidFile = join(dir, "middle.pid");
+  const leafPidFile = join(dir, "leaf.pid");
+  const leafStartedFile = join(dir, "leaf.started");
+  const leafScript = join(dir, "leaf.cjs");
+  writeFileSync(
+    leafScript,
+    `const fs = require("node:fs");\n` +
+      `fs.writeFileSync(${JSON.stringify(leafPidFile)}, String(process.pid));\n` +
+      `fs.writeFileSync(${JSON.stringify(leafStartedFile)}, "1");\n` +
+      `setInterval(() => {}, 1000);\n`,
+  );
+  const middleScript = join(dir, "middle.cjs");
+  writeFileSync(
+    middleScript,
+    `const { spawn } = require("node:child_process");\n` +
+      `const fs = require("node:fs");\n` +
+      `spawn(process.execPath, [${JSON.stringify(leafScript)}], { stdio: "inherit", detached: process.platform === "win32" });\n` +
+      `fs.writeFileSync(${JSON.stringify(middlePidFile)}, String(process.pid));\n` +
+      `const ready = setInterval(() => {\n` +
+      `  if (!fs.existsSync(${JSON.stringify(leafStartedFile)})) return;\n` +
+      `  clearInterval(ready);\n` +
+      `  process.exit(0);\n` +
+      `}, 10);\n`,
+  );
+  const rootScript = join(dir, "root.cjs");
+  writeFileSync(
+    rootScript,
+    `const { spawn } = require("node:child_process");\n` +
+      `const fs = require("node:fs");\n` +
+      `const middle = spawn(process.execPath, [${JSON.stringify(middleScript)}], { stdio: "inherit" });\n` +
+      `fs.writeFileSync(${JSON.stringify(rootPidFile)}, String(process.pid));\n` +
+      `middle.on("exit", () => process.exit(0));\n`,
+  );
+  return {
+    files: [rootPidFile, middlePidFile, leafPidFile],
+    rootPidFile,
+    middlePidFile,
+    leafPidFile,
+    leafStartedFile,
+    rootScript,
+  };
 }
 
 function writeTreeFixture(dir, { ignoreTerm = false } = {}) {
@@ -247,6 +297,39 @@ test("audited commands report success, failure status, timeout and cancellation 
   assert.ok(DEFAULT_PACKAGE_TIMEOUT_MS > 0);
 });
 
+test("audited commands distinguish launch failures from a target that exits 1", async () => {
+  const genuine = await runCommandAsync(
+    process.execPath,
+    [
+      "-e",
+      `process.stdout.write("app-out\\n"); process.stderr.write("owned-process: launch fake\\n"); process.exit(1);`,
+    ],
+    { timeoutMs: 10_000, label: "genuine-exit-one" },
+  );
+  assert.equal(genuine.ok, false);
+  assert.equal(genuine.status, 1);
+  assert.equal(genuine.timedOut, false);
+  assert.equal(genuine.cancelled, false);
+  assert.equal(genuine.error, undefined);
+  assert.notEqual(genuine.launchFailed, true);
+  assert.match(genuine.out, /app-out/);
+  assert.match(genuine.out, /owned-process: launch fake/);
+  assert.doesNotMatch(genuine.out, /无法启动/);
+
+  const missingCommand = `byspace-missing-command-${process.pid}-${Date.now()}`;
+  const missing = await runCommandAsync(missingCommand, [], {
+    timeoutMs: 10_000,
+    label: "missing-command",
+  });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.timedOut, false);
+  assert.equal(missing.cancelled, false);
+  assert.equal(missing.launchFailed, true);
+  assert.ok(missing.error instanceof Error);
+  assert.notEqual(missing.status, 1);
+  assert.match(missing.out, /\[audit\] 无法启动：missing-command：/);
+});
+
 test("a POSIX worker exiting before its stubborn descendant does not end group cleanup", async () => {
   const child = { pid: 1234, exitCode: null, signalCode: null };
   let descendantRunning = true;
@@ -262,6 +345,115 @@ test("a POSIX worker exiting before its stubborn descendant does not end group c
   });
   assert.equal(child.signalCode, "SIGTERM");
   assert.equal(descendantRunning, false, "cleanup reported completion with a live descendant");
+});
+
+test("a timed-out command settles and reclaims a pipe-holding descendant after its root exits", async () => {
+  const dir = tempDir("byspace-audit-orphan-pipe-");
+  const fixture = writeOrphanPipeFixture(dir);
+  try {
+    const promise = runCommandAsync(process.execPath, [fixture.rootScript], {
+      timeoutMs: 3000,
+      label: "orphan-pipe-timeout",
+    });
+    await waitUntil(
+      () =>
+        existsSync(fixture.startedFile) &&
+        existsSync(fixture.rootPidFile) &&
+        existsSync(fixture.childPidFile),
+      8000,
+    );
+    const rootPid = Number(readFileSync(fixture.rootPidFile, "utf8").trim());
+    const childPid = Number(readFileSync(fixture.childPidFile, "utf8").trim());
+    await waitUntil(() => !processAlive(rootPid), 5000);
+    assert.ok(processAlive(childPid), "descendant exited before the timeout");
+    const result = await settleWithin(
+      promise,
+      10_000,
+      "timed-out command never settled after its root exited",
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.timedOut, true);
+    assert.equal(result.status, 124);
+    assert.match(result.out, /\[audit\] 超时：orphan-pipe-timeout/);
+    await waitUntil(() => !processAlive(childPid), 5000);
+  } finally {
+    for (const pid of readFixturePids(fixture.files)) killOwnedProcess(pid, dir);
+    cleanup(dir);
+  }
+});
+
+test("a cancelled command settles and reclaims a pipe-holding descendant after its root exits", async () => {
+  const dir = tempDir("byspace-audit-orphan-abort-");
+  const fixture = writeOrphanPipeFixture(dir);
+  const controller = new AbortController();
+  try {
+    const promise = runCommandAsync(process.execPath, [fixture.rootScript], {
+      timeoutMs: 30_000,
+      label: "orphan-pipe-abort",
+      signal: controller.signal,
+    });
+    await waitUntil(
+      () =>
+        existsSync(fixture.startedFile) &&
+        existsSync(fixture.rootPidFile) &&
+        existsSync(fixture.childPidFile),
+      8000,
+    );
+    const rootPid = Number(readFileSync(fixture.rootPidFile, "utf8").trim());
+    const childPid = Number(readFileSync(fixture.childPidFile, "utf8").trim());
+    await waitUntil(() => !processAlive(rootPid), 5000);
+    assert.ok(processAlive(childPid), "descendant exited before the cancellation");
+    controller.abort();
+    const result = await settleWithin(
+      promise,
+      10_000,
+      "cancelled command never settled after its root exited",
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.cancelled, true);
+    assert.match(result.out, /\[audit\] 已取消：orphan-pipe-abort/);
+    await waitUntil(() => !processAlive(childPid), 5000);
+  } finally {
+    for (const pid of readFixturePids(fixture.files)) killOwnedProcess(pid, dir);
+    cleanup(dir);
+  }
+});
+
+test("an early-exiting intermediate parent does not hide a pipe-holding descendant from timeout cleanup", async () => {
+  const dir = tempDir("byspace-audit-intermediate-exit-");
+  const fixture = writeIntermediateExitFixture(dir);
+  try {
+    const promise = runCommandAsync(process.execPath, [fixture.rootScript], {
+      timeoutMs: 3000,
+      label: "intermediate-exit-timeout",
+    });
+    await waitUntil(
+      () =>
+        existsSync(fixture.leafStartedFile) &&
+        existsSync(fixture.rootPidFile) &&
+        existsSync(fixture.middlePidFile) &&
+        existsSync(fixture.leafPidFile),
+      8000,
+    );
+    const rootPid = Number(readFileSync(fixture.rootPidFile, "utf8").trim());
+    const middlePid = Number(readFileSync(fixture.middlePidFile, "utf8").trim());
+    const leafPid = Number(readFileSync(fixture.leafPidFile, "utf8").trim());
+    await waitUntil(() => !processAlive(rootPid) && !processAlive(middlePid), 5000);
+    assert.ok(processAlive(leafPid), "leaf exited before the timeout");
+    const result = await settleWithin(
+      promise,
+      10_000,
+      "timed-out command never settled after its intermediate parent exited",
+    );
+    assert.equal(result.ok, false);
+    assert.equal(result.timedOut, true);
+    assert.equal(result.status, 124);
+    assert.match(result.out, /\[audit\] 超时：intermediate-exit-timeout/);
+    await waitUntil(() => !processAlive(leafPid), 5000);
+  } finally {
+    for (const pid of readFixturePids(fixture.files)) killOwnedProcess(pid, dir);
+    cleanup(dir);
+  }
 });
 
 test("a timed-out package terminates its own process tree and reports the timeout", async () => {
@@ -284,7 +476,7 @@ test("a timed-out package terminates its own process tree and reports the timeou
     assert.match(result.out, /\[audit\] 超时：tree-timeout-fixture/);
     await waitUntil(() => pids.every((pid) => !processAlive(pid)), 5000);
   } finally {
-    for (const pid of readPids(fixture)) forceKill(pid);
+    for (const pid of readPids(fixture)) killOwnedProcess(pid, dir);
     cleanup(dir);
   }
 });
@@ -293,8 +485,9 @@ test("cancelling a running command terminates its process tree", async () => {
   const dir = tempDir("byspace-audit-cancel-");
   const fixture = writeTreeFixture(dir, { ignoreTerm: true });
   const controller = new AbortController();
+  let promise;
   try {
-    const promise = runCommandAsync(process.execPath, [fixture.parentScript], {
+    promise = runCommandAsync(process.execPath, [fixture.parentScript], {
       timeoutMs: 30_000,
       label: "tree-cancel-fixture",
       signal: controller.signal,
@@ -311,7 +504,9 @@ test("cancelling a running command terminates its process tree", async () => {
     assert.equal(result.cancelled, true);
     await waitUntil(() => pids.every((pid) => !processAlive(pid)), 5000);
   } finally {
-    for (const pid of readPids(fixture)) forceKill(pid);
+    controller.abort();
+    await settleWithin(promise, 10_000, "cancelled command never settled").catch(() => {});
+    for (const pid of readPids(fixture)) killOwnedProcess(pid, dir);
     cleanup(dir);
   }
 });
@@ -359,8 +554,8 @@ test("the worker pool fails fast, cancels running siblings and skips queued work
     await waitUntil(() => !processAlive(longPid), 5000);
     assert.equal(results[2], undefined);
   } finally {
-    if (longPid) forceKill(longPid);
-    for (const pid of readPids(fixture)) forceKill(pid);
+    if (longPid) killOwnedProcess(longPid, dir);
+    for (const pid of readPids(fixture)) killOwnedProcess(pid, dir);
     cleanup(dir);
   }
 });
@@ -826,5 +1021,78 @@ test("audit CLI options parse shard and timeout overrides and reject invalid val
   );
   for (const arg of ["--server-shards=0", "--server-shards=x", "--package-timeout-ms=0"]) {
     assert.throws(() => parseAuditArgs([arg]));
+  }
+});
+
+function waitForSpawnExit(child) {
+  return new Promise((resolveExit, reject) => {
+    child.once("error", reject);
+    child.once("close", (code, signal) => resolveExit({ code, signal }));
+  });
+}
+
+function captureSpawnChild(child) {
+  let stdout = "";
+  let stderr = "";
+  child.stdout?.setEncoding("utf8");
+  child.stderr?.setEncoding("utf8");
+  child.stdout?.on("data", (chunk) => {
+    stdout += chunk;
+  });
+  child.stderr?.on("data", (chunk) => {
+    stderr += chunk;
+  });
+  return {
+    result: waitForSpawnExit(child).then((exit) => ({ ...exit, stdout, stderr })),
+  };
+}
+
+test("spawnProcess preserves target arguments, cwd, environment, stdio and exit code", async () => {
+  const dir = tempDir("byspace-spawn-preserve-");
+  try {
+    const script = join(dir, "target.cjs");
+    const capture = join(dir, "capture.json");
+    writeFileSync(
+      script,
+      `const fs = require("node:fs");
+fs.writeFileSync(process.env.SPAWN_PRESERVE_OUT, JSON.stringify({
+  args: process.argv.slice(2),
+  cwd: process.cwd(),
+  env: process.env.SPAWN_PRESERVE_VALUE,
+}));
+process.stdout.write("target stdout\\n");
+process.stderr.write("target stderr\\n");
+process.exitCode = 7;
+`,
+    );
+    const targetArgs = [
+      "--status",
+      "target-value",
+      "--drain-ms",
+      "123",
+      "--verbatim",
+      "--hide",
+      "--",
+      "two words",
+      "a&b",
+    ];
+    const child = spawnProcess(process.execPath, [script, ...targetArgs], {
+      cwd: dir,
+      env: { ...process.env, SPAWN_PRESERVE_OUT: capture, SPAWN_PRESERVE_VALUE: "fixture" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const { result } = captureSpawnChild(child);
+    const exit = await settleWithin(result, 15_000, "spawned target never exited");
+    assert.equal(exit.code, 7);
+    assert.equal(exit.signal, null);
+    assert.equal(exit.stdout, "target stdout\n");
+    assert.equal(exit.stderr, "target stderr\n");
+    assert.deepEqual(JSON.parse(readFileSync(capture, "utf8")), {
+      args: targetArgs,
+      cwd: dir,
+      env: "fixture",
+    });
+  } finally {
+    cleanup(dir);
   }
 });

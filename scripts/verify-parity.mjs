@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-import { spawn } from "node:child_process";
-import { terminateProcessTree } from "./child-process-tree.mjs";
+import { spawnProcess, terminateProcessTree } from "./child-process-tree.mjs";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "./is-main-module.mjs";
+import { fixturesForPlatform } from "./platform-fixtures.mjs";
 
 // One final gate for parity work: build both halves, run static checks/audits/guards, targeted Go
 // suites, web unit/browser tests, and the five pairing browser E2E specs. Review fixes must rerun
@@ -22,11 +22,24 @@ const PAIRING_E2E_SPECS = [
 const TARGETED_SERVER_TESTS =
   "TestMCP|TestAgentMCP|TestNetworkTunnel|TestTunnelExposure|TestWorkspaceScript|TestBuiltin|TestSessionScope|TestConnected|TestHostTarget|TestOwnerIPC|TestDaemonTailscale|TestAccess";
 
-export function createVerificationSteps(repoRoot = ROOT) {
+// A verification step whose root exits is complete; lingering Windows descendants
+// get a short bounded drain before the helper closes its kill-on-close job.
+const WINDOWS_LINGER_GRACE_MS = 1_000;
+
+export function createVerificationSteps(repoRoot = ROOT, platform = process.platform) {
   const guardTests = readdirSync(join(repoRoot, "scripts"))
     .filter((name) => name.endsWith(".test.mjs"))
     .sort()
     .map((name) => join("scripts", name));
+  const platformFixtureSteps = [];
+  const platformFixtures = fixturesForPlatform(platform);
+  if (platformFixtures.length > 0) {
+    platformFixtureSteps.push({
+      name: "Platform process fixtures",
+      command: "node",
+      args: ["--test", ...platformFixtures],
+    });
+  }
   return [
     { name: "Go build", command: "go", args: ["build", "./..."] },
     {
@@ -41,6 +54,7 @@ export function createVerificationSteps(repoRoot = ROOT) {
     { name: "Go protocol parity audit", command: "npm", args: ["run", "audit:go-parity"] },
     { name: "Go outbound emit audit", command: "npm", args: ["run", "audit:emit"] },
     { name: "Repo guards", command: "node", args: ["--test", ...guardTests] },
+    ...platformFixtureSteps,
     {
       name: "Targeted Go server suite",
       command: "go",
@@ -254,11 +268,27 @@ export function createCommandInvocation(command, args, options = {}) {
 }
 
 function failedResult(error) {
-  return { ok: false, status: null, signal: null, error, aborted: false, interruption: null };
+  return {
+    ok: false,
+    status: null,
+    signal: null,
+    error,
+    cleanupError: null,
+    aborted: false,
+    interruption: null,
+  };
 }
 
 function cancelledResult(interruption) {
-  return { ok: false, status: null, signal: null, error: null, aborted: true, interruption };
+  return {
+    ok: false,
+    status: null,
+    signal: null,
+    error: null,
+    cleanupError: null,
+    aborted: true,
+    interruption,
+  };
 }
 
 function interruptionLabel(reason) {
@@ -314,7 +344,9 @@ export function runVerificationCommand(step, options = {}) {
     if (settled) return;
     settled = true;
     signal?.removeEventListener("abort", onAbort);
-    resolvePromise(cleanup.then((error) => (error ? { ...result, ok: false, error } : result)));
+    resolvePromise(
+      cleanup.then((error) => (error ? { ...result, ok: false, cleanupError: error } : result)),
+    );
   };
   const onAbort = () => {
     if (aborted) return;
@@ -323,12 +355,14 @@ export function runVerificationCommand(step, options = {}) {
     cleanup = terminateProcessTree(child, { platform, env }).catch((error) => error);
   };
   try {
-    child = spawn(invocation.command, invocation.args, {
+    child = spawnProcess(invocation.command, invocation.args, {
       cwd,
       env: invocation.env,
       stdio,
+      platform,
       windowsHide: platform === "win32",
-      ...invocation.options,
+      windowsVerbatimArguments: invocation.options.windowsVerbatimArguments === true,
+      windowsDrainMs: WINDOWS_LINGER_GRACE_MS,
       detached: platform !== "win32",
     });
   } catch (error) {
@@ -344,11 +378,18 @@ export function runVerificationCommand(step, options = {}) {
     }
   });
   child.once("close", (code, exitSignal) => {
+    const launchError = child.launchError ?? null;
+    const helperError = child.helperError ?? null;
+    if (launchError && !aborted) {
+      finish(failedResult(launchError));
+      return;
+    }
     finish({
-      ok: !spawnError && !aborted && code === 0,
-      status: code,
+      ok: !spawnError && !launchError && !helperError && !aborted && code === 0,
+      status: helperError ? null : code,
       signal: exitSignal,
       error: spawnError,
+      cleanupError: helperError,
       aborted,
       interruption: aborted ? interruption : null,
     });
@@ -358,6 +399,7 @@ export function runVerificationCommand(step, options = {}) {
 
 function describeCommandFailure(result) {
   if (result.error) return `could not start: ${result.error.message}`;
+  if (result.cleanupError) return `cleanup failed: ${result.cleanupError.message}`;
   if (result.status !== null && result.status !== undefined) return `exit ${result.status}`;
   if (result.signal) return `signal ${result.signal}`;
   return "error";

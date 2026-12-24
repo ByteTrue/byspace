@@ -1,5 +1,4 @@
-import { spawn } from "node:child_process";
-import { terminateProcessTree } from "./child-process-tree.mjs";
+import { spawnProcess, terminateProcessTree } from "./child-process-tree.mjs";
 import { captureCheckoutState, checkoutChanged } from "./audit-checkout.mjs";
 
 export const DEFAULT_PACKAGE_TIMEOUT_MS = 300_000;
@@ -34,6 +33,14 @@ export function sanitizeEnv(source = process.env, overrides = {}) {
 
 function timeoutNotice(label, timeoutMs) {
   return `\n[audit] 超时：${label}（${timeoutMs}ms）。\n`;
+}
+
+function asError(error) {
+  return error instanceof Error ? error : new Error(String(error));
+}
+
+function launchFailureNotice(label, error) {
+  return `\n[audit] 无法启动：${label}：${error.message}\n`;
 }
 
 export function runCommandAsync(cmd, cmdArgs, options = {}) {
@@ -78,20 +85,25 @@ export function runCommandAsync(cmd, cmdArgs, options = {}) {
     );
   };
   try {
-    child = spawn(cmd, cmdArgs, {
+    child = spawnProcess(cmd, cmdArgs, {
       cwd,
       env,
       stdio: ["ignore", "pipe", "pipe"],
+      platform,
       windowsHide: platform === "win32",
       detached: platform !== "win32",
     });
   } catch (error) {
+    const launchError = asError(error);
     finish({
       ok: false,
-      out: String(error),
-      status: 1,
+      out: launchFailureNotice(label, launchError),
+      status: null,
+      signal: null,
       timedOut: false,
       cancelled: false,
+      launchFailed: true,
+      error: launchError,
     });
     return promise;
   }
@@ -105,16 +117,45 @@ export function runCommandAsync(cmd, cmdArgs, options = {}) {
     out += chunk;
   });
   child.on("error", (error) => {
-    out += String(error);
     if (child.pid === undefined) {
-      finish({ ok: false, out, status: 1, timedOut, cancelled });
+      const launchError = asError(error);
+      out += launchFailureNotice(label, launchError);
+      finish({
+        ok: false,
+        out,
+        status: null,
+        signal: null,
+        timedOut,
+        cancelled,
+        launchFailed: true,
+        error: launchError,
+      });
+    } else {
+      out += String(error);
     }
   });
   child.on("close", (code, exitSignal) => {
     if (timedOut) out += timeoutNotice(label, timeoutMs);
     if (cancelled) out += `\n[audit] 已取消：${label}。\n`;
+    if (!timedOut && !cancelled && child.launchError) {
+      const launchError = asError(child.launchError);
+      out += launchFailureNotice(label, launchError);
+      finish({
+        ok: false,
+        out,
+        status: null,
+        signal: exitSignal,
+        timedOut: false,
+        cancelled: false,
+        launchFailed: true,
+        error: launchError,
+      });
+      return;
+    }
+    const helperError = child.helperError;
+    if (helperError) out += `\n[audit] 进程树清理失败：${helperError.message}\n`;
     finish({
-      ok: !timedOut && !cancelled && code === 0,
+      ok: !timedOut && !cancelled && !helperError && code === 0,
       out,
       status: timedOut ? 124 : (code ?? 1),
       signal: exitSignal,

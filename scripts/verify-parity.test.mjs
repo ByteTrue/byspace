@@ -6,6 +6,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { fixturesForPlatform } from "./platform-fixtures.mjs";
+import { waitForProcessExit } from "./process-fixture.mjs";
 import {
   createCommandInvocation,
   createVerificationSteps,
@@ -57,6 +59,23 @@ test("verification gate includes every static, guard, targeted and pairing E2E s
   ]) {
     assert.ok(e2e.args.includes(spec), `missing pairing E2E spec: ${spec}`);
     assert.ok(existsSync(join(repoRoot, "web", spec)), `spec file missing: ${spec}`);
+  }
+});
+
+test("platform fixtures run once on their platform and stay out of shared repo guards", () => {
+  const windowsFixtures = fixturesForPlatform("win32");
+  assert.ok(windowsFixtures.length > 0);
+  const occurrences = (steps) =>
+    steps.flatMap((step) => step.args.filter((arg) => windowsFixtures.includes(arg)));
+  const windowsSteps = createVerificationSteps(repoRoot, "win32");
+  const linuxSteps = createVerificationSteps(repoRoot, "linux");
+  assert.deepEqual(occurrences(windowsSteps).sort(), [...windowsFixtures].sort());
+  assert.deepEqual(occurrences(linuxSteps), []);
+  const sharedGuards = linuxSteps.find((step) => step.name === "Repo guards");
+  assert.ok(sharedGuards);
+  assert.ok(sharedGuards.args.every((arg) => !windowsFixtures.includes(arg)));
+  for (const fixture of windowsFixtures) {
+    assert.ok(existsSync(join(repoRoot, fixture)), `fixture file missing: ${fixture}`);
   }
 });
 
@@ -116,14 +135,6 @@ process.exit(Number(process.env.B5_EXIT ?? 0));
 `,
   );
   return script;
-}
-
-function writeBatchReflect(dir) {
-  const script = writeReflectScript(dir);
-  const scriptName = script.slice(script.lastIndexOf("\\") + 1);
-  const batch = join(dir, "reflect.cmd");
-  writeFileSync(batch, `@echo off\r\n"${process.execPath}" "%~dp0${scriptName}" %*\r\n`);
-  return batch;
 }
 
 test("Win32 npm resolves to a quoted batch invocation without concatenating argument text", () => {
@@ -208,33 +219,54 @@ test("the command adapter preserves arguments and exit status through a real sub
   });
 });
 
-test(
-  "Win32 batch adapter reflects arguments, exit status and cwd through cmd.exe",
-  { skip: process.platform !== "win32" },
-  async () => {
-    await withTempDir("b5 batch & cmd ", async (dir) => {
-      const batch = writeBatchReflect(dir);
-      const out = join(dir, "reflect.json");
-      const result = await runVerificationCommand(
-        { command: batch, args: TRICKY_ARGS },
-        { cwd: dir, env: { ...process.env, B5_REFLECT_OUT: out }, stdio: "ignore" },
-      );
-      assert.equal(result.ok, true);
-      assert.equal(result.status, 0);
-      assert.equal(result.signal, null);
-      assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), TRICKY_ARGS);
-      assert.equal(existsSync(join(dir, "injected.txt")), false);
+test("runVerificationCommand distinguishes launch failures from a target that exits 1", async () => {
+  await withTempDir("b5 launch failure ", async (dir) => {
+    const missingCommand = `byspace-missing-command-${process.pid}-${Date.now()}`;
+    const missing = await runVerificationCommand(
+      { command: missingCommand, args: [] },
+      { cwd: dir, env: process.env, stdio: "ignore" },
+    );
+    assert.equal(missing.ok, false);
+    assert.equal(missing.status, null);
+    assert.equal(missing.aborted, false);
+    assert.equal(missing.interruption, null);
+    assert.ok(missing.error instanceof Error);
+    assert.ok(missing.error.message.includes(missingCommand), missing.error.message);
 
-      const failed = await runVerificationCommand(
-        { command: batch, args: ["fail"] },
-        { cwd: dir, env: { ...process.env, B5_REFLECT_OUT: out, B5_EXIT: "7" }, stdio: "ignore" },
-      );
-      // The fixture exits with the requested status when B5_EXIT is set.
-      assert.equal(failed.status, 7);
-      assert.equal(failed.ok, false);
-    });
-  },
-);
+    const genuine = await runVerificationCommand(
+      {
+        command: process.execPath,
+        args: ["-e", `process.stderr.write("owned-process: launch fake\\n"); process.exit(1);`],
+      },
+      { cwd: dir, env: process.env, stdio: "ignore" },
+    );
+    assert.equal(genuine.ok, false);
+    assert.equal(genuine.status, 1);
+    assert.equal(genuine.error, null);
+    assert.equal(genuine.signal, null);
+    assert.equal(genuine.aborted, false);
+    assert.equal(genuine.interruption, null);
+
+    const errors = [];
+    const outcome = await runVerificationSteps(
+      [
+        { name: "missing", command: missingCommand, args: [] },
+        { name: "fake", command: process.execPath, args: ["-e", "process.exit(1)"] },
+      ],
+      {
+        keepGoing: true,
+        cwd: dir,
+        env: process.env,
+        stdio: "ignore",
+        log: () => {},
+        errorLog: (line) => errors.push(line),
+      },
+    );
+    assert.equal(outcome.exitCode, 1);
+    assert.match(errors.join("\n"), /✗ missing failed \(could not start: .+\)/);
+    assert.match(errors.join("\n"), /✗ fake failed \(exit 1\)/);
+  });
+});
 
 test("runs npm script arguments and exit status through the platform command adapter (npm.cmd on Windows)", async () => {
   await withTempDir("b5 verify npm ", async (dir) => {
@@ -419,24 +451,6 @@ async function waitForJsonFile(file, timeoutMs = 8000) {
   return JSON.parse(readFileSync(file, "utf8"));
 }
 
-function processExists(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if (error.code === "ESRCH") return false;
-    throw error;
-  }
-}
-
-async function waitForProcessExit(pid, timeoutMs = 8000) {
-  const deadline = Date.now() + timeoutMs;
-  while (processExists(pid)) {
-    if (Date.now() > deadline) assert.fail(`process ${pid} survived interruption`);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
-
 test(
   "runVerificationSteps aborts the active process tree and skips remaining steps",
   { timeout: 15000 },
@@ -475,34 +489,6 @@ test(
       );
       assert.match(errors.join("\n"), /✗ sleep interrupted \(SIGINT\)/);
       assert.equal(existsSync(later), false);
-      await waitForProcessExit(started.pid);
-      await waitForProcessExit(started.childPid);
-    });
-  },
-);
-
-test(
-  "Win32 batch interruption kills cmd.exe and its descendant process tree",
-  { skip: process.platform !== "win32", timeout: 15000 },
-  async () => {
-    await withTempDir("b5 abort batch ", async (dir) => {
-      const { batch, marker } = writeSleeperFixtures(dir);
-      const controller = new AbortController();
-      const run = runVerificationCommand(
-        { command: batch, args: [] },
-        {
-          signal: controller.signal,
-          cwd: dir,
-          env: { ...process.env, B5_MARKER: marker },
-          stdio: "ignore",
-        },
-      );
-      const started = await waitForJsonFile(marker);
-      controller.abort("SIGTERM");
-      const result = await run;
-      assert.equal(result.ok, false);
-      assert.equal(result.aborted, true);
-      assert.equal(result.interruption, "SIGTERM");
       await waitForProcessExit(started.pid);
       await waitForProcessExit(started.childPid);
     });
