@@ -1,9 +1,14 @@
 import type { DaemonConnection } from "@/daemon/daemon-connection";
 
+export type BranchSwitcherConnection = Pick<
+  DaemonConnection,
+  "getBranchSuggestions" | "stashList" | "stashSave" | "stashPop" | "checkoutSwitchBranch"
+>;
+
 // Binds the branch switcher's git operations to a single workspace directory, so a
 // workspace id can never be passed where a cwd is expected. `cwd` is set once here;
 // callers choose the operation, never the directory.
-export function createBranchSwitcherOperations(connection: DaemonConnection, cwd: string) {
+export function createBranchSwitcherOperations(connection: BranchSwitcherConnection, cwd: string) {
   return {
     getBranchSuggestions: (limit: number) => connection.getBranchSuggestions({ cwd, limit }),
     listBySpaceStashes: () => connection.stashList(cwd, { byspaceOnly: true }),

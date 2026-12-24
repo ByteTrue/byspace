@@ -1022,6 +1022,8 @@ export function FileExplorerPane({
     ]);
     return null;
   }, [expandedPaths, hasWorkspaceScope, refreshFilterResults, requestDirectoryListing]);
+  // Refresh is a manual workspace-owned action indicator, not directory content: keying it by
+  // the workspace state keeps same-directory workspaces from spinning each other's button.
   const { refetch: refetchExplorer, isFetching: isRefreshFetching } = useQuery({
     queryKey: ["fileExplorerRefresh", serverId, workspaceStateKey],
     queryFn: refreshExplorer,

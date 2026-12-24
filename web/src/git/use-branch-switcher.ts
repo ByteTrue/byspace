@@ -1,11 +1,16 @@
 import { useState, useCallback, useMemo } from "react";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { ComboboxOption } from "@/widgets/combobox";
 import type { ToastApi } from "@/widgets/toast-host";
-import { invalidateCheckoutGitQueriesForConnection } from "@/git/query-keys";
-import { createBranchSwitcherOperations } from "@/git/branch-switcher-operations";
+import {
+  checkoutBranchSuggestionsQueryKey,
+  invalidateCheckoutGitQueriesForConnection,
+} from "@/git/query-keys";
+import {
+  createBranchSwitcherOperations,
+  type BranchSwitcherConnection,
+} from "@/git/branch-switcher-operations";
 import { confirmDialog } from "@/utils/confirm-dialog";
 
 interface BranchSuggestionOption {
@@ -69,9 +74,9 @@ export function buildBranchSwitcherOptions(input: {
 }
 
 interface UseBranchSwitcherInput {
-  connection: DaemonConnection | null;
+  connection: BranchSwitcherConnection | null;
   normalizedServerId: string;
-  normalizedWorkspaceId: string;
+  normalizedWorkspaceId?: string;
   workspaceDirectory: string | null;
   currentBranchName: string | null;
   isGitCheckout: boolean;
@@ -91,7 +96,6 @@ interface UseBranchSwitcherResult {
 export function useBranchSwitcher({
   connection,
   normalizedServerId,
-  normalizedWorkspaceId,
   workspaceDirectory,
   currentBranchName,
   isGitCheckout,
@@ -102,8 +106,8 @@ export function useBranchSwitcher({
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
 
-  // Git operations are bound to the workspace directory; the opaque workspace id is
-  // used only for query cache identity below, never as a cwd.
+  // Git operations and their directory-backed caches are bound to the workspace
+  // directory, never to the opaque workspace id.
   const operations = useMemo(
     () =>
       connection && workspaceDirectory
@@ -112,8 +116,13 @@ export function useBranchSwitcher({
     [connection, workspaceDirectory],
   );
 
+  const branchSuggestionsQueryKey = useMemo(
+    () => checkoutBranchSuggestionsQueryKey(normalizedServerId, workspaceDirectory ?? ""),
+    [normalizedServerId, workspaceDirectory],
+  );
+
   const branchSuggestionsQuery = useQuery({
-    queryKey: ["branchSuggestions", normalizedServerId, normalizedWorkspaceId],
+    queryKey: branchSuggestionsQueryKey,
     queryFn: async () => {
       if (!operations) {
         throw new Error(t("common.errors.daemonConnectionUnavailable"));
@@ -143,21 +152,13 @@ export function useBranchSwitcher({
     });
   }, [branchSuggestionsQuery.data, currentBranchName, t]);
 
-  const stashListQueryKey = useMemo(
-    () => ["stashList", normalizedServerId, normalizedWorkspaceId] as const,
-    [normalizedServerId, normalizedWorkspaceId],
-  );
-
   const invalidateStashAndCheckout = useCallback(async () => {
     if (!workspaceDirectory) return;
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: stashListQueryKey }),
-      invalidateCheckoutGitQueriesForConnection(queryClient, {
-        serverId: normalizedServerId,
-        cwd: workspaceDirectory,
-      }),
-    ]);
-  }, [queryClient, stashListQueryKey, normalizedServerId, workspaceDirectory]);
+    await invalidateCheckoutGitQueriesForConnection(queryClient, {
+      serverId: normalizedServerId,
+      cwd: workspaceDirectory,
+    });
+  }, [queryClient, normalizedServerId, workspaceDirectory]);
 
   const maybeRestoreStashForBranch = useCallback(
     async (branchId: string) => {

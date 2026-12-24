@@ -1,10 +1,12 @@
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import {
+  checkoutBranchSuggestionsQueryKey,
   checkoutDiffQueryKey,
   checkoutCommitsQueryKey,
   checkoutPrStatusQueryKey,
   checkoutStatusQueryKey,
+  checkoutStashListQueryKey,
   invalidateCheckoutGitQueriesForConnection,
   invalidateCheckoutGitQueriesForServer,
 } from "@/git/query-keys";
@@ -19,6 +21,7 @@ describe("checkout query keys", () => {
 
   it("invalidates every query for a checkout without touching other checkouts", async () => {
     const queryClient = new QueryClient();
+    const otherServerId = "server-2";
 
     queryClient.setQueryData(checkoutStatusQueryKey(serverId, cwd), { isGit: true });
     queryClient.setQueryData(checkoutDiffQueryKey(serverId, cwd, "base", "main", true), {
@@ -27,6 +30,16 @@ describe("checkout query keys", () => {
     queryClient.setQueryData(checkoutPrStatusQueryKey(serverId, cwd), { status: { number: 12 } });
     queryClient.setQueryData(checkoutCommitsQueryKey(serverId, cwd), { commits: [] });
     queryClient.setQueryData(checkoutCommitsQueryKey(serverId, "/tmp/other"), { commits: [] });
+    queryClient.setQueryData(checkoutBranchSuggestionsQueryKey(serverId, cwd), { branches: [] });
+    queryClient.setQueryData(checkoutBranchSuggestionsQueryKey(serverId, "/tmp/other"), {
+      branches: [],
+    });
+    queryClient.setQueryData(checkoutBranchSuggestionsQueryKey(otherServerId, cwd), {
+      branches: [],
+    });
+    queryClient.setQueryData(checkoutStashListQueryKey(serverId, cwd), { entries: [] });
+    queryClient.setQueryData(checkoutStashListQueryKey(serverId, "/tmp/other"), { entries: [] });
+    queryClient.setQueryData(checkoutStashListQueryKey(otherServerId, cwd), { entries: [] });
     queryClient.setQueryData(prPaneTimelineQueryKey({ serverId, cwd, prNumber: 12 }), {
       items: [],
     });
@@ -72,6 +85,26 @@ describe("checkout query keys", () => {
       queryClient.getQueryState(checkoutCommitsQueryKey(serverId, "/tmp/other"))?.isInvalidated,
     ).toBe(false);
     expect(
+      queryClient.getQueryState(checkoutBranchSuggestionsQueryKey(serverId, cwd))?.isInvalidated,
+    ).toBe(true);
+    expect(
+      queryClient.getQueryState(checkoutBranchSuggestionsQueryKey(serverId, "/tmp/other"))
+        ?.isInvalidated,
+    ).toBe(false);
+    expect(
+      queryClient.getQueryState(checkoutBranchSuggestionsQueryKey(otherServerId, cwd))
+        ?.isInvalidated,
+    ).toBe(false);
+    expect(queryClient.getQueryState(checkoutStashListQueryKey(serverId, cwd))?.isInvalidated).toBe(
+      true,
+    );
+    expect(
+      queryClient.getQueryState(checkoutStashListQueryKey(serverId, "/tmp/other"))?.isInvalidated,
+    ).toBe(false);
+    expect(
+      queryClient.getQueryState(checkoutStashListQueryKey(otherServerId, cwd))?.isInvalidated,
+    ).toBe(false);
+    expect(
       queryClient.getQueryState(prPaneTimelineQueryKey({ serverId, cwd, prNumber: 12 }))
         ?.isInvalidated,
     ).toBe(true);
@@ -113,6 +146,16 @@ describe("checkout query keys", () => {
     queryClient.setQueryData(checkoutPrStatusQueryKey(serverId, cwd), { status: { number: 12 } });
     queryClient.setQueryData(checkoutCommitsQueryKey(serverId, cwd), { commits: [] });
     queryClient.setQueryData(checkoutCommitsQueryKey(otherServerId, cwd), { commits: [] });
+    queryClient.setQueryData(checkoutBranchSuggestionsQueryKey(serverId, cwd), { branches: [] });
+    queryClient.setQueryData(checkoutBranchSuggestionsQueryKey(serverId, otherCwd), {
+      branches: [],
+    });
+    queryClient.setQueryData(checkoutBranchSuggestionsQueryKey(otherServerId, cwd), {
+      branches: [],
+    });
+    queryClient.setQueryData(checkoutStashListQueryKey(serverId, cwd), { entries: [] });
+    queryClient.setQueryData(checkoutStashListQueryKey(serverId, otherCwd), { entries: [] });
+    queryClient.setQueryData(checkoutStashListQueryKey(otherServerId, cwd), { entries: [] });
     queryClient.setQueryData(prPaneTimelineQueryKey({ serverId, cwd, prNumber: 12 }), {
       items: [],
     });
@@ -146,6 +189,26 @@ describe("checkout query keys", () => {
       queryClient.getQueryState(checkoutCommitsQueryKey(otherServerId, cwd))?.isInvalidated,
     ).toBe(false);
     expect(
+      queryClient.getQueryState(checkoutBranchSuggestionsQueryKey(serverId, cwd))?.isInvalidated,
+    ).toBe(true);
+    expect(
+      queryClient.getQueryState(checkoutBranchSuggestionsQueryKey(serverId, otherCwd))
+        ?.isInvalidated,
+    ).toBe(true);
+    expect(
+      queryClient.getQueryState(checkoutBranchSuggestionsQueryKey(otherServerId, cwd))
+        ?.isInvalidated,
+    ).toBe(false);
+    expect(queryClient.getQueryState(checkoutStashListQueryKey(serverId, cwd))?.isInvalidated).toBe(
+      true,
+    );
+    expect(
+      queryClient.getQueryState(checkoutStashListQueryKey(serverId, otherCwd))?.isInvalidated,
+    ).toBe(true);
+    expect(
+      queryClient.getQueryState(checkoutStashListQueryKey(otherServerId, cwd))?.isInvalidated,
+    ).toBe(false);
+    expect(
       queryClient.getQueryState(prPaneTimelineQueryKey({ serverId, cwd, prNumber: 12 }))
         ?.isInvalidated,
     ).toBe(true);
@@ -163,5 +226,20 @@ describe("checkout query keys", () => {
     ).toBe(false);
 
     queryClient.clear();
+  });
+
+  it("keys branch suggestions and stash lists by server and directory", () => {
+    expect(checkoutBranchSuggestionsQueryKey(serverId, cwd)).toEqual([
+      "branchSuggestions",
+      serverId,
+      cwd,
+    ]);
+    expect(checkoutStashListQueryKey(serverId, cwd)).toEqual(["stashList", serverId, cwd]);
+    expect(checkoutBranchSuggestionsQueryKey(serverId, "/tmp/other")).not.toEqual(
+      checkoutBranchSuggestionsQueryKey(serverId, cwd),
+    );
+    expect(checkoutStashListQueryKey("server-2", cwd)).not.toEqual(
+      checkoutStashListQueryKey(serverId, cwd),
+    );
   });
 });
