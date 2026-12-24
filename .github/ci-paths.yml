@@ -30,6 +30,11 @@ quality:
 go:
   - "scripts/audit*.mjs"
   - "scripts/child-process-tree.mjs"
+  - "scripts/owned-process-windows/**"
+  - "scripts/platform-fixtures.mjs"
+  - "scripts/process-fixture.mjs"
+  - "scripts/verify-parity*.mjs"
+  - "scripts/windows-process.fixture.mjs"
   - "main.go"
   - "internal/**"
   - "third_party/**"

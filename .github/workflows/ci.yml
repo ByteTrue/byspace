@@ -385,6 +385,10 @@ jobs:
         if: matrix.shard == 'rest'
         run: node --test scripts/audit-execution.fixture.mjs
 
+      - name: Exercise Windows process fixtures
+        if: matrix.shard == 'rest'
+        run: node --test scripts/windows-process.fixture.mjs
+
       - name: Run Go tests (rest shard)
         if: ${{ matrix.shard == 'rest' }}
         shell: pwsh

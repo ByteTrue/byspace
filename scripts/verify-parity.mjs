@@ -4,6 +4,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "./is-main-module.mjs";
+import { fixturesForPlatform } from "./platform-fixtures.mjs";
 
 // One final gate for parity work: build both halves, run static checks/audits/guards, targeted Go
 // suites, web unit/browser tests, and the five pairing browser E2E specs. Review fixes must rerun
@@ -25,11 +26,20 @@ const TARGETED_SERVER_TESTS =
 // get a short bounded drain before the helper closes its kill-on-close job.
 const WINDOWS_LINGER_GRACE_MS = 1_000;
 
-export function createVerificationSteps(repoRoot = ROOT) {
+export function createVerificationSteps(repoRoot = ROOT, platform = process.platform) {
   const guardTests = readdirSync(join(repoRoot, "scripts"))
     .filter((name) => name.endsWith(".test.mjs"))
     .sort()
     .map((name) => join("scripts", name));
+  const platformFixtureSteps = [];
+  const platformFixtures = fixturesForPlatform(platform);
+  if (platformFixtures.length > 0) {
+    platformFixtureSteps.push({
+      name: "Platform process fixtures",
+      command: "node",
+      args: ["--test", ...platformFixtures],
+    });
+  }
   return [
     { name: "Go build", command: "go", args: ["build", "./..."] },
     {
@@ -44,6 +54,7 @@ export function createVerificationSteps(repoRoot = ROOT) {
     { name: "Go protocol parity audit", command: "npm", args: ["run", "audit:go-parity"] },
     { name: "Go outbound emit audit", command: "npm", args: ["run", "audit:emit"] },
     { name: "Repo guards", command: "node", args: ["--test", ...guardTests] },
+    ...platformFixtureSteps,
     {
       name: "Targeted Go server suite",
       command: "go",

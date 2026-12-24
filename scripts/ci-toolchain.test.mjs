@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+
+import { fixturesForPlatform } from "./platform-fixtures.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const workflowsDir = path.join(root, ".github", "workflows");
@@ -115,6 +117,64 @@ test("the audit runner is exercised with real Go binaries on Linux and Windows",
   const go = paths.split("\ngo:\n")[1].split("\n\n")[0];
   assert.match(go, /"scripts\/audit\*\.mjs"/);
   assert.match(go, /"scripts\/child-process-tree\.mjs"/);
+});
+
+test("Windows-only process fixtures are routed once through the Windows rest shard", () => {
+  const fixtures = fixturesForPlatform("win32");
+  assert.ok(fixtures.length > 0, "no Windows-only process fixtures are registered");
+  const ci = workflow("ci.yml");
+  const windowsStart = ci.indexOf("  go-tests-windows:\n");
+  assert.ok(windowsStart >= 0, "ci.yml is missing go-tests-windows");
+  const nextJob = ci.indexOf("\n  app-tests:\n", windowsStart);
+  const windowsJob = ci.slice(windowsStart, nextJob < 0 ? undefined : nextJob);
+  const ubuntuStart = ci.indexOf("  go-tests:\n");
+  const ubuntuJob = ci.slice(ubuntuStart, ci.indexOf("\n  go-tests-linux-server:\n", ubuntuStart));
+  const setupGo = windowsJob.indexOf("uses: actions/setup-go@");
+  assert.ok(setupGo >= 0, "go-tests-windows is missing actions/setup-go");
+
+  for (const fixture of fixtures) {
+    const escaped = fixture.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const routes = [
+      ...windowsJob.matchAll(new RegExp(`node --test [^\\n]*\\b${escaped}\\b[^\\n]*`, "g")),
+    ];
+    assert.equal(
+      routes.length,
+      1,
+      `${fixture} must be explicitly routed once by go-tests-windows, not skipped in shared tests`,
+    );
+    const run = routes[0].index;
+    assert.ok(run > setupGo, `${fixture} must run after setup-go`);
+    assert.match(
+      windowsJob.slice(0, run).split("- name:").at(-1),
+      /matrix\.shard == 'rest'/,
+      `${fixture} must run in the Windows rest shard`,
+    );
+    assert.doesNotMatch(ubuntuJob, new RegExp(escaped), `${fixture} must not run on Ubuntu`);
+    assert.ok(existsSync(path.join(root, fixture)), `${fixture} fixture file is missing`);
+  }
+
+  const paths = readFileSync(path.join(root, ".github/ci-paths.yml"), "utf8").replaceAll("\r", "");
+  const go = paths.split("\ngo:\n")[1].split("\n\n")[0];
+  for (const fixture of fixtures) {
+    assert.ok(go.includes(`"${fixture}"`), `${fixture} must trigger the Windows Go route`);
+  }
+  for (const related of [
+    "scripts/owned-process-windows/**",
+    "scripts/platform-fixtures.mjs",
+    "scripts/process-fixture.mjs",
+    "scripts/verify-parity*.mjs",
+  ]) {
+    assert.ok(go.includes(`"${related}"`), `${related} must trigger the Windows Go route`);
+  }
+
+  for (const shared of ["scripts/audit.test.mjs", "scripts/verify-parity.test.mjs"]) {
+    const source = readFileSync(path.join(root, shared), "utf8").replaceAll("\r", "");
+    assert.doesNotMatch(
+      source,
+      /skip:\s*process\.platform\s*!==\s*["']win32["']/,
+      `${shared} must not hide Windows regressions behind a skip`,
+    );
+  }
 });
 
 test("CI test steps do not inject provider credentials", () => {

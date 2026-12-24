@@ -6,7 +6,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { killOwnedProcess, settleWithin, waitForProcessExit } from "./process-fixture.mjs";
+import { fixturesForPlatform } from "./platform-fixtures.mjs";
+import { waitForProcessExit } from "./process-fixture.mjs";
 import {
   createCommandInvocation,
   createVerificationSteps,
@@ -58,6 +59,23 @@ test("verification gate includes every static, guard, targeted and pairing E2E s
   ]) {
     assert.ok(e2e.args.includes(spec), `missing pairing E2E spec: ${spec}`);
     assert.ok(existsSync(join(repoRoot, "web", spec)), `spec file missing: ${spec}`);
+  }
+});
+
+test("platform fixtures run once on their platform and stay out of shared repo guards", () => {
+  const windowsFixtures = fixturesForPlatform("win32");
+  assert.ok(windowsFixtures.length > 0);
+  const occurrences = (steps) =>
+    steps.flatMap((step) => step.args.filter((arg) => windowsFixtures.includes(arg)));
+  const windowsSteps = createVerificationSteps(repoRoot, "win32");
+  const linuxSteps = createVerificationSteps(repoRoot, "linux");
+  assert.deepEqual(occurrences(windowsSteps).sort(), [...windowsFixtures].sort());
+  assert.deepEqual(occurrences(linuxSteps), []);
+  const sharedGuards = linuxSteps.find((step) => step.name === "Repo guards");
+  assert.ok(sharedGuards);
+  assert.ok(sharedGuards.args.every((arg) => !windowsFixtures.includes(arg)));
+  for (const fixture of windowsFixtures) {
+    assert.ok(existsSync(join(repoRoot, fixture)), `fixture file missing: ${fixture}`);
   }
 });
 
@@ -117,14 +135,6 @@ process.exit(Number(process.env.B5_EXIT ?? 0));
 `,
   );
   return script;
-}
-
-function writeBatchReflect(dir) {
-  const script = writeReflectScript(dir);
-  const scriptName = script.slice(script.lastIndexOf("\\") + 1);
-  const batch = join(dir, "reflect.cmd");
-  writeFileSync(batch, `@echo off\r\n"${process.execPath}" "%~dp0${scriptName}" %*\r\n`);
-  return batch;
 }
 
 test("Win32 npm resolves to a quoted batch invocation without concatenating argument text", () => {
@@ -257,83 +267,6 @@ test("runVerificationCommand distinguishes launch failures from a target that ex
     assert.match(errors.join("\n"), /✗ fake failed \(exit 1\)/);
   });
 });
-
-test(
-  "parity reports a synchronous Windows helper build failure as could not start",
-  { skip: process.platform !== "win32", timeout: 30_000 },
-  async () => {
-    await withTempDir("b5 build failure ", async (dir) => {
-      const out = join(dir, "result.json");
-      const driver = join(dir, "driver.mjs");
-      const moduleUrl = new URL("./verify-parity.mjs", import.meta.url).href;
-      writeFileSync(
-        driver,
-        `import { writeFileSync } from "node:fs";
-import { runVerificationSteps } from ${JSON.stringify(moduleUrl)};
-const errors = [];
-const outcome = await runVerificationSteps(
-  [{ name: "build-error", command: process.execPath, args: ["-e", "process.exit(0)"] }],
-  {
-    cwd: process.env.B5_DRIVER_DIR,
-    env: process.env,
-    stdio: "ignore",
-    log: () => {},
-    errorLog: (line) => errors.push(line),
-  },
-);
-writeFileSync(process.env.B5_BUILD_ERROR_OUT, JSON.stringify({ exitCode: outcome.exitCode, errors }));
-`,
-      );
-      const child = spawnSync(process.execPath, [driver], {
-        cwd: dir,
-        env: {
-          ...process.env,
-          GOFLAGS: "-not-a-valid-flag",
-          B5_BUILD_ERROR_OUT: out,
-          B5_DRIVER_DIR: dir,
-        },
-        encoding: "utf8",
-        timeout: 20_000,
-        windowsHide: true,
-      });
-      assert.equal(child.status, 0, child.stdout + child.stderr);
-      const result = JSON.parse(readFileSync(out, "utf8"));
-      assert.equal(result.exitCode, 1);
-      assert.match(
-        result.errors.join("\n"),
-        /✗ build-error failed \(could not start: Could not build the Windows owned-process helper/,
-      );
-    });
-  },
-);
-
-test(
-  "Win32 batch adapter reflects arguments, exit status and cwd through cmd.exe",
-  { skip: process.platform !== "win32" },
-  async () => {
-    await withTempDir("b5 batch & cmd ", async (dir) => {
-      const batch = writeBatchReflect(dir);
-      const out = join(dir, "reflect.json");
-      const result = await runVerificationCommand(
-        { command: batch, args: TRICKY_ARGS },
-        { cwd: dir, env: { ...process.env, B5_REFLECT_OUT: out }, stdio: "ignore" },
-      );
-      assert.equal(result.ok, true);
-      assert.equal(result.status, 0);
-      assert.equal(result.signal, null);
-      assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), TRICKY_ARGS);
-      assert.equal(existsSync(join(dir, "injected.txt")), false);
-
-      const failed = await runVerificationCommand(
-        { command: batch, args: ["fail"] },
-        { cwd: dir, env: { ...process.env, B5_REFLECT_OUT: out, B5_EXIT: "7" }, stdio: "ignore" },
-      );
-      // The fixture exits with the requested status when B5_EXIT is set.
-      assert.equal(failed.status, 7);
-      assert.equal(failed.ok, false);
-    });
-  },
-);
 
 test("runs npm script arguments and exit status through the platform command adapter (npm.cmd on Windows)", async () => {
   await withTempDir("b5 verify npm ", async (dir) => {
@@ -556,141 +489,6 @@ test(
       );
       assert.match(errors.join("\n"), /✗ sleep interrupted \(SIGINT\)/);
       assert.equal(existsSync(later), false);
-      await waitForProcessExit(started.pid);
-      await waitForProcessExit(started.childPid);
-    });
-  },
-);
-
-test(
-  "runVerificationCommand bounds cleanup of lingering Windows descendants after the root exits",
-  { skip: process.platform !== "win32", timeout: 20_000 },
-  async () => {
-    await withTempDir("b5 linger ", async (dir) => {
-      const startedFile = join(dir, "descendant.started.json");
-      const descendant = join(dir, "descendant.cjs");
-      writeFileSync(
-        descendant,
-        `const fs = require("node:fs");
-fs.writeFileSync(${JSON.stringify(startedFile)}, JSON.stringify({ pid: process.pid }));
-setInterval(() => {}, 1000);
-`,
-      );
-      const rootScript = join(dir, "root.cjs");
-      writeFileSync(
-        rootScript,
-        `const { spawn } = require("node:child_process");
-const fs = require("node:fs");
-spawn(process.execPath, [${JSON.stringify(descendant)}], { stdio: "ignore", detached: true });
-const startedFile = ${JSON.stringify(startedFile)};
-const deadline = Date.now() + 5000;
-const timer = setInterval(() => {
-  if (fs.existsSync(startedFile)) {
-    clearInterval(timer);
-    process.exit(0);
-  }
-  if (Date.now() > deadline) {
-    clearInterval(timer);
-    process.exit(3);
-  }
-}, 10);
-`,
-      );
-      const running = runVerificationCommand(
-        { command: process.execPath, args: [rootScript] },
-        { cwd: dir, env: process.env, stdio: "ignore" },
-      );
-      const started = await waitForJsonFile(startedFile);
-      try {
-        const result = await settleWithin(
-          running,
-          8000,
-          "verification command with a lingering Windows descendant never settled",
-        );
-        assert.equal(result.ok, true);
-        assert.equal(result.status, 0);
-        assert.equal(result.error, null);
-        assert.equal(result.aborted, false);
-        await waitForProcessExit(started.pid);
-      } finally {
-        killOwnedProcess(started.pid, descendant);
-      }
-    });
-  },
-);
-
-test(
-  "parity reports Windows helper cleanup failures as cleanup failures, not launch failures",
-  { skip: process.platform !== "win32", timeout: 30_000 },
-  async () => {
-    await withTempDir("b5 cleanup error ", async (dir) => {
-      const rootScript = join(dir, "root.cjs");
-      writeFileSync(
-        rootScript,
-        `const { execFileSync } = require("node:child_process");
-const fs = require("node:fs");
-const ps = '$p = Get-CimInstance Win32_Process -Filter "ProcessId=' + process.ppid + '"; [Console]::Out.Write($p.CommandLine)';
-const commandLine = execFileSync("powershell", ["-NoProfile", "-Command", ps], { encoding: "utf8" });
-const marker = "--root-status ";
-const start = commandLine.indexOf(marker);
-if (start < 0) process.exit(4);
-const rest = commandLine.slice(start + marker.length);
-const match = rest.match(/^"([^"]+)"|^(\\S+)/);
-const rootStatusPath = match[1] || match[2];
-fs.mkdirSync(rootStatusPath, { recursive: true });
-process.exit(0);
-`,
-      );
-      const result = await runVerificationCommand(
-        { command: process.execPath, args: [rootScript] },
-        { cwd: dir, env: process.env, stdio: "ignore" },
-      );
-      assert.equal(result.ok, false);
-      assert.equal(result.status, null);
-      assert.equal(result.error, null);
-      assert.equal(result.aborted, false);
-      assert.ok(result.cleanupError instanceof Error);
-      assert.match(result.cleanupError.message, /publish root status|write root status/);
-      const errors = [];
-      const outcome = await runVerificationSteps(
-        [{ name: "cleanup-error", command: process.execPath, args: [rootScript] }],
-        {
-          cwd: dir,
-          env: process.env,
-          stdio: "ignore",
-          log: () => {},
-          errorLog: (line) => errors.push(line),
-        },
-      );
-      assert.equal(outcome.exitCode, 1);
-      assert.match(errors.join("\n"), /✗ cleanup-error failed \(cleanup failed: .*root status/);
-      assert.doesNotMatch(errors.join("\n"), /could not start/);
-    });
-  },
-);
-
-test(
-  "Win32 batch interruption kills cmd.exe and its descendant process tree",
-  { skip: process.platform !== "win32", timeout: 15000 },
-  async () => {
-    await withTempDir("b5 abort batch ", async (dir) => {
-      const { batch, marker } = writeSleeperFixtures(dir);
-      const controller = new AbortController();
-      const run = runVerificationCommand(
-        { command: batch, args: [] },
-        {
-          signal: controller.signal,
-          cwd: dir,
-          env: { ...process.env, B5_MARKER: marker },
-          stdio: "ignore",
-        },
-      );
-      const started = await waitForJsonFile(marker);
-      controller.abort("SIGTERM");
-      const result = await run;
-      assert.equal(result.ok, false);
-      assert.equal(result.aborted, true);
-      assert.equal(result.interruption, "SIGTERM");
       await waitForProcessExit(started.pid);
       await waitForProcessExit(started.childPid);
     });
