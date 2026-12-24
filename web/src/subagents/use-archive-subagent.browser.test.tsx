@@ -1,13 +1,15 @@
 import "../index.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useMemo, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { ConfirmDialogHost } from "@/app/confirm-dialog-host";
-import { ToastProvider } from "@/contexts/toast-context";
+import { ToastApiProvider, ToastProvider, useToast } from "@/contexts/toast-context";
 import { i18n } from "@/i18n/i18next";
 import { getPendingConfirmDialog, subscribeConfirmDialog } from "@/utils/confirm-dialog";
+import type { ToastApi } from "@/widgets/toast-host";
 import { useArchiveSubagent } from "./use-archive-subagent";
 
 function ArchiveSubagentButton() {
@@ -17,6 +19,25 @@ function ArchiveSubagentButton() {
       Archive child
     </button>
   );
+}
+
+let failArchiveFailureToast = false;
+
+function ArchiveSubagentWithFaultyFailureToast({ children }: { children: ReactNode }) {
+  const toast = useToast();
+  const api = useMemo<ToastApi>(
+    () => ({
+      ...toast,
+      show(content, options) {
+        if (failArchiveFailureToast && options?.testID === "archive-agent-failure-toast") {
+          throw new Error("archive failure toast could not be shown");
+        }
+        toast.show(content, options);
+      },
+    }),
+    [toast],
+  );
+  return <ToastApiProvider api={api}>{children}</ToastApiProvider>;
 }
 
 let root: Root;
@@ -35,7 +56,9 @@ beforeEach(async () => {
     root.render(
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
-          <ArchiveSubagentButton />
+          <ArchiveSubagentWithFaultyFailureToast>
+            <ArchiveSubagentButton />
+          </ArchiveSubagentWithFaultyFailureToast>
           <ConfirmDialogHost />
         </ToastProvider>
       </QueryClientProvider>,
@@ -44,6 +67,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  failArchiveFailureToast = false;
   unsubscribeConfirmListener?.();
   unsubscribeConfirmListener = null;
   getPendingConfirmDialog()?.settle(false);
@@ -63,6 +87,7 @@ it("surfaces a confirmation failure instead of swallowing it", async () => {
   const notice = page.getByTestId("app-toast-message");
   await expect.element(notice).toHaveTextContent("An unexpected error occurred.");
   await expect.element(notice).toBeVisible();
+  expect(notice.element().textContent).not.toContain("confirmation dialog failed");
   await expect.element(page.getByTestId("confirm-dialog")).not.toBeInTheDocument();
   await page.getByRole("button", { name: "Archive child", exact: true }).click();
   await expect.element(page.getByTestId("confirm-dialog")).toBeVisible();
@@ -77,6 +102,32 @@ it("shows one retryable archive error when confirmation succeeds but the host is
   await expect.element(notice).toHaveTextContent("The host connection is unavailable.");
   await expect.element(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
   await expect.element(page.getByTestId("app-toast-message")).not.toBeInTheDocument();
+});
+
+it("keeps a single retryable archive error when retrying while the host stays offline", async () => {
+  await page.getByRole("button", { name: "Archive child", exact: true }).click();
+  await page.getByTestId("confirm-dialog-confirm").click();
+  const notice = page.getByTestId("archive-agent-failure-toast");
+  await expect.element(notice).toHaveTextContent("The host connection is unavailable.");
+
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+
+  await expect.element(notice).toHaveTextContent("The host connection is unavailable.");
+  await expect.element(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+  await expect.element(page.getByTestId("app-toast-message")).not.toBeInTheDocument();
+});
+
+it("shows safe fallback feedback when the archive failure toast could not be shown", async () => {
+  failArchiveFailureToast = true;
+
+  await page.getByRole("button", { name: "Archive child", exact: true }).click();
+  await page.getByTestId("confirm-dialog-confirm").click();
+
+  const notice = page.getByTestId("app-toast-message");
+  await expect.element(notice).toHaveTextContent("An unexpected error occurred.");
+  await expect.element(notice).toBeVisible();
+  expect(notice.element().textContent).not.toContain("Archive agent connection unavailable");
+  await expect.element(page.getByTestId("archive-agent-failure-toast")).not.toBeInTheDocument();
 });
 
 it("does not report an error when the user cancels confirmation", async () => {

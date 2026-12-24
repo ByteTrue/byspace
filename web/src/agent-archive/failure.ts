@@ -15,6 +15,13 @@ export class ArchiveAgentConnectionUnavailableError extends Error {
   }
 }
 
+export class ArchiveAgentFailureReportedError extends Error {
+  constructor(cause: unknown) {
+    super("Archive agent failure already reported to the user", { cause });
+    this.name = "ArchiveAgentFailureReportedError";
+  }
+}
+
 export function classifyArchiveAgentFailure(error: unknown): ArchiveAgentFailureKind {
   if (error instanceof ArchiveAgentConnectionUnavailableError) {
     return "connection";
