@@ -113,7 +113,8 @@ func runDaemonProcess(version string, args []string, stdout, stderr io.Writer, h
 			closeErr := fmt.Errorf("close daemon server: %w", err)
 			if result == nil && daemon.Supervised() {
 				// A service manager treats a non-zero exit as a restart. Report
-				// the cleanup failure without undoing an intentional stop.
+				// the cleanup failure without undoing an intentional stop or
+				// asking the manager to start a failed restart's replacement.
 				fmt.Fprintln(stderr, "byspace:", closeErr)
 				return
 			}
@@ -231,9 +232,15 @@ func runDaemonProcess(version string, args []string, stdout, stderr io.Writer, h
 		if !control.Restart {
 			return
 		}
+		// A failed close leaves resources a successor would collide with, so do not hand off.
+		// Leave the pid lock and owner socket to the deferred cleanup and let the common exit
+		// path report the failure (under a service manager it keeps the exit clean so the
+		// manager does not start a replacement either).
+		if err := closeServer(); err != nil {
+			return
+		}
 		// The pid lock and owner socket have to go before the replacement starts, or it fails the
 		// second-instance check or finds the owner socket still in use.
-		closeServer()
 		removePID()
 		_ = ownerLn.Close()
 		if daemon.Supervised() {
