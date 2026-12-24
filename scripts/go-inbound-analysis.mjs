@@ -2216,27 +2216,13 @@ function deadFieldsAtCall(binding, call) {
   return dead;
 }
 
-function markWholePassConsumed(binding, call) {
-  const { target } = binding;
-  if (target.kind === "struct" && target.fields) {
-    for (const field of target.fields.values()) {
-      if (!field.jsonName) continue;
-      if (!isFieldDeadAt(binding, field.jsonName, call.openParen)) {
-        target.usedJsonFields.add(field.jsonName);
-      }
-    }
-    return;
-  }
-  target.wholePassed = true;
-}
-
 function followWholePass(project, messageKey, worklist, binding, call) {
   if (isDecodeCall(binding.file, call)) return;
   const passedIndices = passedWholeArgIndices(call, binding);
   if (!passedIndices.length) return;
   const callee = resolveMethodOrFunc(project, binding.file, binding.func, call);
   if (!callee) {
-    markWholePassConsumed(binding, call);
+    if (binding.target.kind === "map") binding.target.wholePassed = true;
     return;
   }
   const deadFields = deadFieldsAtCall(binding, call);
@@ -2475,7 +2461,6 @@ function enumMissingForSchema(schema, analysis) {
     for (const value of enumField.values) {
       if (!values.has(value)) missing.push(`${enumField.field}=${value}`);
     }
-    break;
   }
   return missing;
 }
