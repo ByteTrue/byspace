@@ -61,7 +61,8 @@ func (s *Server) archiveWorkspaces(ctx context.Context, ids []string, now string
 //   - Only BySpace-owned worktrees are deleted. A checkout the user made by hand is not ours.
 //   - The teardown commands run before the delete and a failure keeps the directory. Deleting on a
 //     failed teardown removes the evidence needed to fix it.
-func (s *Server) archiveWithConfirmation(ctx context.Context, ids []string, now string, force bool, requestID string) workspaceOperationResult {
+func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOperation, now string) workspaceOperationResult {
+	ids, force, requestID := op.ids, op.force, op.archiveID
 	if err := ctx.Err(); err != nil {
 		return workspaceOperationResult{err: err}
 	}
@@ -148,8 +149,62 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, ids []string, now 
 		return result
 	}
 	result.left = s.removeArchivedWorktree(ctx, target, force)
+	if target.IsBySpaceOwnedWorktree {
+		_, statErr := os.Stat(target.Cwd)
+		result.removedDirectory = os.IsNotExist(statErr)
+	} else if result.left == nil && op.directoryToRemove != "" && target.IsBySpaceOwnedDirectory && target.Cwd == op.directoryToRemove {
+		if err := s.removeArchivedDirectory(ctx, target, force); err != nil {
+			result.left = &directoryLeftBehind{Path: target.Cwd, Reason: err.Error()}
+		} else {
+			result.removedDirectory = true
+		}
+	}
 	result.err = ctx.Err()
 	return result
+}
+
+// Run inside the archive operation so a queued restore cannot pass deletion.
+// Opening a directory directly also activates its workspace, but uses only the
+// checkout lock. Verify the committed archive again under that same lock.
+func (s *Server) removeArchivedDirectory(ctx context.Context, target store.WorkspaceRecord, force bool) error {
+	return s.withWorktreeLifecycle(target.Cwd, func() error {
+		records, err := s.store.ListWorkspaces()
+		if err != nil {
+			return errors.New("cannot verify workspace ownership")
+		}
+		owned := slices.ContainsFunc(records, func(rec store.WorkspaceRecord) bool {
+			return rec.WorkspaceID == target.WorkspaceID && rec.Cwd == target.Cwd && rec.IsBySpaceOwnedDirectory &&
+				!rec.IsBySpaceOwnedWorktree && rec.ArchivedAt != nil && *rec.ArchivedAt == *target.ArchivedAt &&
+				rec.ArchiveRequestID == target.ArchiveRequestID
+		})
+		if !owned || worktreeStillReferenced(records, target.Cwd) {
+			return errors.New("workspace directory is no longer available for removal")
+		}
+		if err := s.checkDirectoryWriters(target.Cwd); err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		info, err := os.Lstat(target.Cwd)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil || !info.IsDir() {
+			return errors.New("cannot verify workspace directory")
+		}
+		// The preflight emptiness check may predate a new file. Only an
+		// explicitly forced request is allowed to remove contents.
+		remove := os.Remove
+		if force {
+			remove = os.RemoveAll
+		}
+		if err := remove(target.Cwd); err != nil && !os.IsNotExist(err) {
+			slog.Warn("could not remove archived directory", "workspaceId", target.WorkspaceID, "error", err)
+			return errors.New("could not remove workspace directory")
+		}
+		return nil
+	})
 }
 
 // adoptWorktreePlacement gives a workspace created on a BySpace worktree directory the worktree

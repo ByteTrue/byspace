@@ -900,26 +900,17 @@ func (r *mcpServerRuntime) mcpArchiveWorkspace(ctx context.Context, input map[st
 		return mcpBlockedArchiveResult(workspaceID, "directory.not_empty", message), nil, nil
 	}
 	archivedAgentIDs := s.mcpWorkspaceAgentIDs(workspaceID)
-	run := s.reserveWorkspaceOperation(ctx, archiveOperation, []string{workspaceID}, force, "", "mcp:"+workspaceID)
-	result := run()
+	op := s.newWorkspaceOperation(archiveOperation, []string{workspaceID}, force)
+	op.archiveID = "mcp:" + workspaceID
+	if ws.IsBySpaceOwnedDirectory {
+		op.directoryToRemove = ws.Cwd
+	}
+	result := s.queueWorkspaceOperation(ctx, op, "")()
 	if result.err != nil {
 		if errors.Is(result.err, errArchiveNeedsConfirmation) {
 			return mcpBlockedArchiveResult(workspaceID, "worktree.uncommitted_changes", result.err.Error()), nil, nil
 		}
 		return nil, nil, result.err
-	}
-	removedDirectory := false
-	if ws.IsBySpaceOwnedWorktree {
-		if _, statErr := os.Stat(ws.Cwd); os.IsNotExist(statErr) {
-			removedDirectory = true
-		}
-	}
-	if ws.IsBySpaceOwnedDirectory && !result.canceled && result.shutdownErr == nil && result.left == nil {
-		if err := s.checkDirectoryWriters(ws.Cwd); err != nil {
-			result.left = &directoryLeftBehind{Path: ws.Cwd, Reason: err.Error()}
-		} else if err := os.RemoveAll(ws.Cwd); err == nil {
-			removedDirectory = true
-		}
 	}
 	archivedIDs := make([]any, 0, len(archivedAgentIDs))
 	for _, id := range archivedAgentIDs {
@@ -931,7 +922,7 @@ func (r *mcpServerRuntime) mcpArchiveWorkspace(ctx context.Context, input map[st
 	out := map[string]any{
 		"workspaceId":      workspaceID,
 		"archivedAgentIds": archivedIDs,
-		"removedDirectory": removedDirectory,
+		"removedDirectory": result.removedDirectory,
 	}
 	if result.left != nil {
 		out["directoryLeftBehind"] = map[string]any{

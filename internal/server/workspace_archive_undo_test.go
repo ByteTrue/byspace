@@ -104,6 +104,71 @@ func TestUndoNestedWorkingDirectory(t *testing.T) {
 	}
 }
 
+func TestMCPArchiveRechecksDirectoryBeforeRemoval(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		force, reopen bool
+	}{
+		{"reopened directory", true, true},
+		{"new file after confirmation check", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newAgentCreateTestServer(t)
+			_, ws, err := srv.ensureWorkspaceForCwd(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			ws.IsBySpaceOwnedDirectory = true
+			if err := srv.store.UpsertWorkspace(ws); err != nil {
+				t.Fatal(err)
+			}
+			// The remove broadcast follows commit but precedes physical deletion.
+			// Opening the directory directly reactivates its existing workspace.
+			file := filepath.Join(ws.Cwd, "new.txt")
+			gate := addTestClient(srv)
+			defer removeTestClient(srv, gate)
+			written := make(chan error, 1)
+			write := sync.OnceFunc(func() {
+				if tc.reopen {
+					if _, _, err := srv.ensureWorkspaceForCwd(ws.Cwd); err != nil {
+						written <- err
+						return
+					}
+				}
+				written <- os.WriteFile(file, []byte("new work"), 0o600)
+			})
+			gate.mu.Lock()
+			gate.onText = func(raw string) {
+				if strings.Contains(raw, `"kind":"remove"`) && strings.Contains(raw, `"type":"workspace_update"`) {
+					write()
+				}
+			}
+			gate.mu.Unlock()
+			runtime := &mcpServerRuntime{s: srv}
+			blocked, result, err := runtime.mcpArchiveWorkspace(t.Context(), map[string]any{"workspaceId": ws.WorkspaceID, "force": tc.force})
+			if blocked != nil || err != nil {
+				t.Fatalf("archive: blocked=%v err=%v", blocked, err)
+			}
+			select {
+			case err := <-written:
+				if err != nil {
+					t.Fatal(err)
+				}
+			default:
+				t.Fatal("no workspace removal was broadcast")
+			}
+			if current, ok := srv.workspaceRecord(ws.WorkspaceID); !ok || (current.ArchivedAt == nil) != tc.reopen {
+				t.Fatalf("unexpected workspace state after archive: %+v", current)
+			}
+			body, readErr := os.ReadFile(file)
+			left, _ := result["directoryLeftBehind"].(map[string]any)
+			if result["removedDirectory"] != false || left["path"] != ws.Cwd || readErr != nil || string(body) != "new work" {
+				t.Fatalf("MCP did not retain new work: result=%v body=%q error=%v", result, body, readErr)
+			}
+		})
+	}
+}
+
 func TestUndoDuringWorkspaceRemovalPreservesCheckout(t *testing.T) {
 	srv := newWorktreeArchiveTestServer(t)
 	path := createTestWorktree(t, srv)

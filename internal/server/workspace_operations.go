@@ -30,6 +30,8 @@ type workspaceOperation struct {
 	path      string
 	kind      workspaceOperationKind
 	force     bool
+	// Only MCP archive requests deletion of an ordinary managed directory.
+	directoryToRemove string
 	// An ordinary restore waiting on an archive can still be promoted to Undo.
 	pendingArchive *workspaceOperation
 	cancel         context.CancelFunc
@@ -38,9 +40,10 @@ type workspaceOperation struct {
 }
 
 type workspaceOperationResult struct {
-	archivedAt *string
-	left       *directoryLeftBehind
-	canceled   bool
+	archivedAt       *string
+	removedDirectory bool
+	left             *directoryLeftBehind
+	canceled         bool
 	// Only err rejects the operation. shutdownErr prevents directory removal
 	// after a successful commit and stays visible to local cleanup callers.
 	shutdownErr error
@@ -108,12 +111,17 @@ func (s *Server) tryReserveMergeArchive(id string) (release func(), ok bool) {
 // All ids in a worktree-scoped archive share a checkout. Each operation only
 // waits on older overlapping operations, so the wait graph cannot cycle.
 func (s *Server) reserveWorkspaceOperation(ctx context.Context, kind workspaceOperationKind, ids []string, force bool, stamp, archiveID string) func() workspaceOperationResult {
+	op := s.newWorkspaceOperation(kind, ids, force)
+	op.archiveID = archiveID
+	return s.queueWorkspaceOperation(ctx, op, stamp)
+}
+
+func (s *Server) queueWorkspaceOperation(ctx context.Context, op *workspaceOperation, stamp string) func() workspaceOperationResult {
+	kind, ids, archiveID := op.kind, op.ids, op.archiveID
 	stale := func() workspaceOperationResult { return workspaceOperationResult{err: errStaleArchiveUndo} }
 	if kind == undoOperation && archiveID == "" {
 		return stale
 	}
-	op := s.newWorkspaceOperation(kind, ids, force)
-	op.archiveID = archiveID
 	ops := &s.workspaceOperations
 	ops.mu.Lock()
 	defer ops.mu.Unlock()
@@ -139,7 +147,7 @@ func (s *Server) reserveWorkspaceOperation(ctx context.Context, kind workspaceOp
 			if kind == undoOperation && previous.archiveID != archiveID {
 				return stale
 			}
-			if previous.force != force {
+			if previous.force != op.force || previous.directoryToRemove != op.directoryToRemove {
 				return func() workspaceOperationResult {
 					return workspaceOperationResult{err: errors.New("archive with different confirmation settings already in progress")}
 				}
@@ -179,7 +187,7 @@ func (s *Server) reserveWorkspaceOperation(ctx context.Context, kind workspaceOp
 			if stamp == "" {
 				stamp = time.Now().UTC().Format(time.RFC3339Nano)
 			}
-			op.result = s.archiveWithConfirmation(ctx, ids, stamp, force, archiveID)
+			op.result = s.archiveWithConfirmation(ctx, op, stamp)
 			if kind == archiveOperation && len(ids) == 1 {
 				if op.result.archivedAt == nil && op.result.err == nil {
 					op.result.err = errors.New("Workspace not found: " + ids[0])
