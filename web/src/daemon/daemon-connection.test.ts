@@ -12,7 +12,7 @@ import {
   decodeFileTransferFrame,
   encodeFileTransferFrame,
   FileTransferOpcode,
-} from "@/protocol/binary-frames/index";
+} from "@/protocol/binary-frames/file-transfer";
 import {
   asUint8Array,
   decodeTerminalResizePayload,

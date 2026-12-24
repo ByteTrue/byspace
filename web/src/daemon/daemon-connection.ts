@@ -24,8 +24,6 @@ import {
   type HelloRejectedAction,
   type ActiveTurnBehavior,
   type AccessInvitationSummary,
-  type TunnelExposure,
-  type TunnelProviderInfo,
   type HostAdd,
   type HostDirectory,
   type HostSummary,
@@ -41,6 +39,7 @@ import {
   type WSHelloChallengeMessage,
 } from "@/protocol/messages";
 import { parseHelloRejectedAction } from "@/protocol/hello-rejected-action";
+import type { TunnelExposure, TunnelProviderInfo } from "@/protocol/tunnels";
 import { validateWSOutboundMessage } from "@/protocol/validation/ws-outbound";
 import { signDeviceAuthChallenge, type DeviceKeypair, type DeviceKeyStore } from "./device-auth";
 import { detectBrowserClientInfo } from "./client-info";
@@ -152,17 +151,18 @@ import type {
 } from "@/protocol/messages";
 import { isRelayClientWebSocketUrl } from "@/protocol/daemon-endpoints";
 import { terminalSubscriptionKey } from "@/protocol/terminal-subscription-key";
+import { decodeDiffFrame, type DiffFrame } from "@/protocol/binary-frames/diff";
 import {
-  asUint8Array,
-  decodeDiffFrame,
   decodeFileTransferFrame,
   encodeFileTransferFrame,
-  decodeTerminalStreamFrame,
   FileTransferOpcode,
-  TerminalStreamOpcode,
-  type DiffFrame,
   type FileTransferFrame,
-} from "@/protocol/binary-frames/index";
+} from "@/protocol/binary-frames/file-transfer";
+import {
+  asUint8Array,
+  decodeTerminalStreamFrame,
+  TerminalStreamOpcode,
+} from "@/protocol/binary-frames/terminal";
 import {
   decodeHostRouteFrame,
   encodeHostRouteFrame,

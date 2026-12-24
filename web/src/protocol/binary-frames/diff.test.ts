@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { decodeBinaryFrame, decodeDiffFrame, DiffOpcode, encodeDiffFrame } from "./index.js";
+import { decodeBinaryFrame } from "./demux.js";
+import { decodeDiffFrame, DiffOpcode, encodeDiffFrame } from "./diff.js";
 
 const header = {
   revision: 3,
