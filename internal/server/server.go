@@ -6623,13 +6623,14 @@ func featureValuesOf(rec store.AgentRecord) map[string]any {
 //
 // The switch mirrors renderPromptAttachmentAsText.
 func renderAttachment(att promptAttachment, fallbackName string) string {
+	applyPromptAttachmentPolicy(&att)
 	switch att.Type {
-	case "forge_change_request":
+	case attachmentKindForgeChangeRequest:
 		return attachment.ChangeRequest(att.Forge, att.Number, att.Title, att.URL, att.Body,
 			att.ProjectPath, att.BaseRefName, att.HeadRefName)
-	case "forge_issue":
+	case attachmentKindForgeIssue:
 		return attachment.Issue(att.Forge, att.Number, att.Title, att.URL, att.Body, att.ProjectPath)
-	case "review":
+	case attachmentKindReview:
 		comments := make([]attachment.ReviewComment, 0, len(att.Comments))
 		for _, comment := range att.Comments {
 			lines := make([]attachment.ReviewLine, 0, len(comment.Context.Lines))
@@ -6657,9 +6658,9 @@ func renderAttachment(att promptAttachment, fallbackName string) string {
 			})
 		}
 		return attachment.Review(att.ReviewMode, att.Cwd, att.BaseRef, comments)
-	case "text":
+	case attachmentKindText:
 		return attachment.Text(att.Text, att.Path, fallbackName, att.MimeType)
-	case "uploaded_file":
+	case attachmentKindUploadedFile:
 		if strings.TrimSpace(att.Path) != "" {
 			// A materialised file is more useful with its path than with a size: the model can read
 			// it, and the size is what it learns from reading.
