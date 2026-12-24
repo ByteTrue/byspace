@@ -279,6 +279,34 @@ func (s *Server) checkWorktreeCleanupTarget(target worktreeCleanupTarget) error 
 	if worktreeStillReferenced(records, target.path) {
 		return errWorktreeStillReferenced
 	}
+	return s.checkDirectoryWriters(target.path)
+}
+
+// Archived records no longer count as workspace references. A runtime may
+// still hold the checkout during an earlier Agent or sibling workspace close.
+// Do not wait here: this can run from the close callback itself.
+func (s *Server) checkDirectoryWriters(path string) error {
+	s.mu.Lock()
+	if s.closing {
+		s.mu.Unlock()
+		return errors.New("server is shutting down")
+	}
+	paths := make([]string, 0, len(s.agents)+len(s.pendingArchiveCloses))
+	for _, mp := range s.agents {
+		if mp != nil && mp.session != nil {
+			paths = append(paths, mp.recordCwd())
+		}
+	}
+	for _, mp := range s.pendingArchiveCloses {
+		paths = append(paths, mp.recordCwd())
+	}
+	s.mu.Unlock()
+	root := worktreeLifecycleKey(path)
+	for _, cwd := range paths {
+		if cwd != "" && (pathutil.IsWithin(path, cwd) || pathutil.IsWithin(root, worktreeLifecycleKey(cwd))) {
+			return errors.New("an agent is still using this directory")
+		}
+	}
 	return nil
 }
 

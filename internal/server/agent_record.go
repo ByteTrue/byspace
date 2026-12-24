@@ -11,6 +11,13 @@ func (mp *managedPi) recordSnapshot() store.AgentRecord {
 	return mp.record.Clone()
 }
 
+// A checkout guard only needs the path, not a copy of every conversation.
+func (mp *managedPi) recordCwd() string {
+	mp.recordMu.Lock()
+	defer mp.recordMu.Unlock()
+	return mp.record.Cwd
+}
+
 // mutateRecord applies fn to the agent's record and returns a deep copy of the result. fn must
 // only read and write rec and the agent's own session; it must not keep rec.
 func (mp *managedPi) mutateRecord(fn func(rec *store.AgentRecord)) store.AgentRecord {

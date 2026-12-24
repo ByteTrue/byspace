@@ -139,6 +139,100 @@ func TestWorkspaceArchiveBoundsNativeCommits(t *testing.T) {
 	}
 }
 
+func TestWorkspaceArchiveCannotDeleteCheckoutHeldByAnEarlierFailedClose(t *testing.T) {
+	srv := newWorktreeArchiveTestServer(t)
+	dir := createTestWorktree(t, srv)
+	_, ws, err := srv.ensureWorkspaceForCwd(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "earlier-archive", WorkspaceID: ws.WorkspaceID, Cwd: dir})
+	peer := &retryArchiveCloseSession{recordingNativeSession: newRecordingNativeSession()}
+	if _, err := srv.registerAgentSession(rec, peer); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.archiveAgentByID(t.Context(), rec.ID, "single"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected the first shutdown to fail: %v", err)
+	}
+	ack := archiveResponse(t, sendArchiveOperation(t, srv, archiveOperation, ws.WorkspaceID))
+	left, _ := ack["directoryLeftBehind"].(map[string]any)
+	if ack["error"] != nil || ack["archivedAt"] == nil || left["path"] != dir || !isDirectory(dir) {
+		t.Fatalf("lost checkout still held by an archived agent: %+v exists=%v", ack, isDirectory(dir))
+	}
+	if err := srv.archiveAgentByID(t.Context(), rec.ID, "finish-cleanup"); err != nil {
+		t.Fatal(err)
+	}
+	if peer.attempts != 2 || peer.closes() != 1 {
+		t.Fatalf("cleanup owner was lost: attempts=%d closes=%d", peer.attempts, peer.closes())
+	}
+	nativeCalls(t, peer.recordingNativeSession, []bool{true})
+	if err := srv.restoreWorkspace(t.Context(), ws.WorkspaceID); err != nil {
+		t.Fatal(err)
+	}
+	ack = archiveResponse(t, sendArchiveOperation(t, srv, archiveOperation, ws.WorkspaceID))
+	if ack["error"] != nil || ack["archivedAt"] == nil || ack["directoryLeftBehind"] != nil || isDirectory(dir) {
+		t.Fatalf("checkout remained blocked after a successful cleanup: %+v exists=%v", ack, isDirectory(dir))
+	}
+}
+
+func TestWorkspaceArchiveCannotDeleteCheckoutDuringSingleAgentClose(t *testing.T) {
+	srv := newWorktreeArchiveTestServer(t)
+	dir := createTestWorktree(t, srv)
+	_, ws, err := srv.ensureWorkspaceForCwd(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "closing", WorkspaceID: ws.WorkspaceID, Cwd: dir})
+	peer := newRecordingNativeSession()
+	attachRecordingSession(t, srv, rec, peer)
+	// A provider can synchronously deliver callbacks from Close. Teardown of
+	// the checkout cannot depend on the callback returning first.
+	var result workspaceOperationResult
+	peer.onClose(func() error {
+		result = srv.reserveWorkspaceOperation(t.Context(), archiveOperation, []string{ws.WorkspaceID}, false, "", "workspace")()
+		return nil
+	})
+	if err := srv.archiveAgentByID(t.Context(), rec.ID, "single"); err != nil {
+		t.Fatal(err)
+	}
+	if result.err != nil || result.archivedAt == nil || result.left == nil || result.left.Path != dir || !isDirectory(dir) {
+		t.Fatalf("checkout removed inside an unfinished close: %+v exists=%v", result, isDirectory(dir))
+	}
+	if peer.closes() != 1 {
+		t.Fatalf("provider closed %d times", peer.closes())
+	}
+}
+
+func TestMCPWorkspaceArchiveCannotRemoveDirectoryWhileArchivedAgentIsClosing(t *testing.T) {
+	srv := newAgentCreateTestServer(t)
+	_, ws, err := srv.ensureWorkspaceForCwd(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws.IsBySpaceOwnedDirectory = true
+	if err := srv.store.UpsertWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	child := filepath.Join(ws.Cwd, "child")
+	if err := os.Mkdir(child, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "pending-close", WorkspaceID: ws.WorkspaceID, Cwd: child})
+	peer := &retryArchiveCloseSession{recordingNativeSession: newRecordingNativeSession()}
+	if _, err := srv.registerAgentSession(rec, peer); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.archiveAgentByID(t.Context(), rec.ID, "single"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected the first shutdown to fail: %v", err)
+	}
+	runtime := &mcpServerRuntime{s: srv}
+	blocked, result, err := runtime.mcpArchiveWorkspace(t.Context(), map[string]any{"workspaceId": ws.WorkspaceID, "force": true})
+	left, _ := result["directoryLeftBehind"].(map[string]any)
+	if err != nil || blocked != nil || result["removedDirectory"] != false || left["path"] != ws.Cwd || !isDirectory(child) {
+		t.Fatalf("managed directory removed despite earlier failed close: %+v blocked=%v err=%v exists=%v", result, blocked, err, isDirectory(child))
+	}
+}
+
 func TestArchivePreservesDirectoryWhenProviderShutdownFails(t *testing.T) {
 	srv := newWorktreeArchiveTestServer(t)
 	dir := createTestWorktree(t, srv)

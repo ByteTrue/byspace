@@ -46,10 +46,16 @@ func (s *Server) retryArchiveClose(id string) error {
 	if err := mp.closeForWorkspaceArchive(); err != nil {
 		return err
 	}
-	s.mu.Lock()
-	delete(s.pendingArchiveCloses, id)
-	s.mu.Unlock()
+	s.finishArchiveClose(id, mp)
 	return nil
+}
+
+func (s *Server) finishArchiveClose(id string, mp *managedPi) {
+	s.mu.Lock()
+	if s.pendingArchiveCloses[id] == mp {
+		delete(s.pendingArchiveCloses, id)
+	}
+	s.mu.Unlock()
 }
 
 // A cleanup error after commit must not tell clients to roll back a durable
@@ -176,6 +182,14 @@ func (s *Server) retireArchivedAgents(saved store.ArchivePlan, owners map[string
 			shutdownErr = errors.Join(shutdownErr, store.ErrArchiveChanged)
 			continue
 		}
+		// A concurrent checkout removal must see the writer even inside a
+		// synchronous Close callback, before we know whether shutdown failed.
+		if mp != nil && mp.session != nil {
+			if s.pendingArchiveCloses == nil {
+				s.pendingArchiveCloses = make(map[string]*managedPi)
+			}
+			s.pendingArchiveCloses[rec.ID] = mp
+		}
 		delete(s.agents, rec.ID)
 		s.mu.Unlock()
 		if mp != nil && mp.session != nil {
@@ -187,13 +201,9 @@ func (s *Server) retireArchivedAgents(saved store.ArchivePlan, owners map[string
 				closeRuntime = mp.closeForWorkspaceArchive
 			}
 			if err := closeRuntime(); err != nil {
-				s.mu.Lock()
-				if s.pendingArchiveCloses == nil {
-					s.pendingArchiveCloses = make(map[string]*managedPi)
-				}
-				s.pendingArchiveCloses[rec.ID] = mp
-				s.mu.Unlock()
 				shutdownErr = errors.Join(shutdownErr, err)
+			} else {
+				s.finishArchiveClose(rec.ID, mp)
 			}
 		}
 		s.revokeAgentMCPTokenQuietly(rec.ID)
