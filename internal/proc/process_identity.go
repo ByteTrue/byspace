@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-var queryProcessIdentity = queryProcessIdentityPlatform
+type processIdentityQuery func(pid int) (string, bool, error)
 
 // rootStartFromIdentity reads the root's start time back out of the identity a capture recorded,
 // so the tree stays anchored on the process the caller spawned even after its PID is recycled.
@@ -25,7 +25,11 @@ func rootStartFromIdentity(identity string) (int64, bool) {
 // CaptureProcessIdentity records the root's start identity. An empty value is not trusted by
 // shutdown: it means the process exited before capture or the platform query failed.
 func CaptureProcessIdentity(pid int) string {
-	identity, _, err := queryProcessIdentity(pid)
+	return captureProcessIdentity(queryProcessIdentityPlatform, pid)
+}
+
+func captureProcessIdentity(query processIdentityQuery, pid int) string {
+	identity, _, err := query(pid)
 	if err != nil {
 		return ""
 	}
@@ -36,13 +40,17 @@ func CaptureProcessIdentity(pid int) string {
 // was captured. A missing identity falls back to plain liveness. An identity query failure is
 // treated as still running so an unverifiable process is never dropped early.
 func ProcessStillMatches(pid int, identity string) bool {
+	return processStillMatches(queryProcessIdentityPlatform, pid, identity)
+}
+
+func processStillMatches(query processIdentityQuery, pid int, identity string) bool {
 	if pid <= 0 || !ProcessAlive(pid) {
 		return false
 	}
 	if identity == "" {
 		return true
 	}
-	current, exists, err := queryProcessIdentity(pid)
+	current, exists, err := query(pid)
 	if err != nil {
 		return true
 	}
@@ -53,10 +61,14 @@ func ProcessStillMatches(pid int, identity string) bool {
 }
 
 func processIdentityMatches(pid int, identity string) bool {
+	return processIdentityMatchesWith(queryProcessIdentityPlatform, pid, identity)
+}
+
+func processIdentityMatchesWith(query processIdentityQuery, pid int, identity string) bool {
 	if identity == "" {
 		return false
 	}
-	current, exists, err := queryProcessIdentity(pid)
+	current, exists, err := query(pid)
 	if err != nil {
 		return false
 	}

@@ -5,30 +5,51 @@ import (
 	"time"
 )
 
-var processTreeShutdownPhase = 2 * time.Second
+const defaultProcessTreeShutdownPhase = 2 * time.Second
 
-var signalProcessTree = signalOwnedProcessTree
-var processTreeAlive = processTreeAlivePlatform
+// processTreeOps carries the bounded shutdown policy for one tree. Each call owns its copy, so
+// normal exit and timeout paths running in parallel never share mutable phase or signal state.
+type processTreeOps struct {
+	phase  time.Duration
+	alive  func(pid int, rootComplete bool, identity string) bool
+	signal func(pid int, force bool, identity string)
+}
+
+func defaultProcessTreeOps() processTreeOps {
+	return processTreeOps{
+		phase:  defaultProcessTreeShutdownPhase,
+		alive:  processTreeAlivePlatform,
+		signal: signalOwnedProcessTree,
+	}
+}
 
 // ShutdownProcessTree gives the whole tree a bounded graceful phase, then force-kills whatever
 // remains. The caller retains ownership of exec.Cmd.Wait; done reports process/PTY completion.
 func ShutdownProcessTree(pid int, done <-chan struct{}, identity string) error {
+	return shutdownProcessTree(defaultProcessTreeOps(), pid, done, identity)
+}
+
+func shutdownProcessTree(ops processTreeOps, pid int, done <-chan struct{}, identity string) error {
 	if pid <= 0 {
 		return nil
 	}
 	if identity == "" {
 		return fmt.Errorf("cannot verify process tree ownership (pid %d)", pid)
 	}
+	phase := ops.phase
+	if phase <= 0 {
+		phase = defaultProcessTreeShutdownPhase
+	}
 	rootComplete := channelClosed(done)
-	if !processTreeAlive(pid, rootComplete, identity) {
+	if !ops.alive(pid, rootComplete, identity) {
 		return nil
 	}
-	signalProcessTree(pid, false, identity)
-	if waitForProcessTreeExit(pid, done, rootComplete, identity, processTreeShutdownPhase) {
+	ops.signal(pid, false, identity)
+	if waitForProcessTreeExit(ops.alive, pid, done, rootComplete, identity, phase) {
 		return nil
 	}
-	signalProcessTree(pid, true, identity)
-	if !waitForProcessTreeExit(pid, done, rootComplete, identity, processTreeShutdownPhase) {
+	ops.signal(pid, true, identity)
+	if !waitForProcessTreeExit(ops.alive, pid, done, rootComplete, identity, phase) {
 		return fmt.Errorf("process tree still alive after forced shutdown (pid %d)", pid)
 	}
 	return nil
@@ -46,13 +67,13 @@ func channelClosed(done <-chan struct{}) bool {
 	}
 }
 
-func waitForProcessTreeExit(pid int, done <-chan struct{}, rootComplete bool, identity string, timeout time.Duration) bool {
+func waitForProcessTreeExit(alive func(pid int, rootComplete bool, identity string) bool, pid int, done <-chan struct{}, rootComplete bool, identity string, timeout time.Duration) bool {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if !processTreeAlive(pid, rootComplete, identity) {
+		if !alive(pid, rootComplete, identity) {
 			return true
 		}
 		select {

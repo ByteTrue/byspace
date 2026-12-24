@@ -110,13 +110,14 @@ func TestNoNewConditionalOSSkipsInGoTests(t *testing.T) {
 }
 
 // TestNoGlobalHookOverridesInDesktopTests guards against monkey-patching package-level func vars
-// in internal/selfupdate and internal/tray tests; inject port/adapter structs instead (docs/testing.md).
+// in internal/selfupdate, internal/tray and internal/proc tests; inject port/adapter structs
+// instead (docs/testing.md).
 func TestNoGlobalHookOverridesInDesktopTests(t *testing.T) {
 	root := filepath.Clean("../..")
 	fset := token.NewFileSet()
 	var violations []string
 
-	for _, pkgDir := range []string{"internal/selfupdate", "internal/tray"} {
+	for _, pkgDir := range []string{"internal/selfupdate", "internal/tray", "internal/proc"} {
 		absDir := filepath.Join(root, pkgDir)
 		entries, err := os.ReadDir(absDir)
 		if err != nil {
@@ -137,22 +138,8 @@ func TestNoGlobalHookOverridesInDesktopTests(t *testing.T) {
 			if parseErr != nil {
 				t.Fatalf("%s: %v", path, parseErr)
 			}
-			for _, decl := range file.Decls {
-				gd, ok := decl.(*ast.GenDecl)
-				if !ok || gd.Tok != token.VAR {
-					continue
-				}
-				for _, spec := range gd.Specs {
-					vs, ok := spec.(*ast.ValueSpec)
-					if !ok {
-						continue
-					}
-					if _, isFunc := vs.Type.(*ast.FuncType); isFunc {
-						for _, name := range vs.Names {
-							funcVars[name.Name] = true
-						}
-					}
-				}
+			for _, name := range packageFunctionVars(file) {
+				funcVars[name] = true
 			}
 		}
 		for _, path := range testFiles {
@@ -180,6 +167,65 @@ func TestNoGlobalHookOverridesInDesktopTests(t *testing.T) {
 	if len(violations) > 0 {
 		t.Fatalf("monkey-patching package-level func vars violates docs/testing.md:\n%s", strings.Join(violations, "\n"))
 	}
+}
+
+func TestProcHasNoPackageLevelFunctionVars(t *testing.T) {
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
+		file, parseErr := parser.ParseFile(fset, filepath.Join(".", entry.Name()), nil, 0)
+		if parseErr != nil {
+			t.Fatal(parseErr)
+		}
+		if vars := packageFunctionVars(file); len(vars) > 0 {
+			t.Errorf("%s declares package-level function vars %v; use an explicit adapter struct", entry.Name(), vars)
+		}
+	}
+}
+
+func packageFunctionVars(file *ast.File) []string {
+	var names []string
+	for _, decl := range file.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok || !isFunctionVarSpec(vs) {
+				continue
+			}
+			for _, name := range vs.Names {
+				names = append(names, name.Name)
+			}
+		}
+	}
+	return names
+}
+
+func isFunctionVarSpec(vs *ast.ValueSpec) bool {
+	if _, isFunc := vs.Type.(*ast.FuncType); isFunc {
+		return true
+	}
+	for _, value := range vs.Values {
+		switch v := value.(type) {
+		case *ast.FuncLit, *ast.SelectorExpr:
+			return true
+		case *ast.Ident:
+			switch v.Name {
+			case "true", "false", "nil", "iota":
+			default:
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func mentionsRuntimeGOOS(expr ast.Expr) bool {

@@ -1455,7 +1455,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 				}
 			}
 		}
-		sourceDir := resolveSkillsSourceDir()
+		sourceDir := s.resolveSkillsSourceDir()
 		userHome, homeErr := os.UserHomeDir()
 		if homeErr != nil {
 			userHome = ""
@@ -1518,7 +1518,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			sel = defaultSkillSelection()
 		}
 		targets := req.Targets
-		sourceDir := resolveSkillsSourceDir()
+		sourceDir := s.resolveSkillsSourceDir()
 		userHome, _ := os.UserHomeDir()
 
 		// Narrowing the install targets deletes the copies in the dropped homes. Ask first: the directories can
