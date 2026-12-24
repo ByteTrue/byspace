@@ -1474,13 +1474,15 @@ func (s *Server) clearTerminalAttention(terminalID string) {
 	s.mu.Lock()
 	slot, ok := s.terminalSlotsByID[terminalID]
 	session := s.terminals[slot]
+	cwd, workspaceID := "", ""
+	if ok && session != nil {
+		cwd, workspaceID = session.Cwd, session.WorkspaceID
+	}
+	s.mu.Unlock()
 	if !ok || session == nil || session.AttentionReason() == "" {
-		s.mu.Unlock()
 		return
 	}
 	session.ClearAttention()
-	cwd, workspaceID := session.Cwd, session.WorkspaceID
-	s.mu.Unlock()
 	s.broadcastTerminalsChanged(cwd, workspaceID)
 }
 

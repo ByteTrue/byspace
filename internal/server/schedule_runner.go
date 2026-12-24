@@ -337,9 +337,10 @@ func (s *Server) runScheduledTurn(ctx context.Context, mp *managedPi, text strin
 	if runStartErr != nil {
 		return false, runStartErr
 	}
+	status := mp.session.Status()
 	s.mu.Lock()
 	record = mp.mutateRecord(func(rec *store.AgentRecord) {
-		rec.LastStatus = resolveAgentStatus(rec.LastStatus, mp.session.Status())
+		rec.LastStatus = resolveAgentStatus(rec.LastStatus, status)
 	})
 	s.mu.Unlock()
 	_ = s.store.UpsertAgent(record)
@@ -356,9 +357,10 @@ func (s *Server) runScheduledTurn(ctx context.Context, mp *managedPi, text strin
 // scheduledTurnError is the failure a finished scheduled turn reports: parked on a permission, or
 // ended in error.
 func (s *Server) scheduledTurnError(mp *managedPi) error {
+	sessionStatus := mp.session.Status()
 	s.mu.Lock()
 	record := mp.mutateRecord(func(rec *store.AgentRecord) {
-		rec.LastStatus = resolveAgentStatus(rec.LastStatus, mp.session.Status())
+		rec.LastStatus = resolveAgentStatus(rec.LastStatus, sessionStatus)
 	})
 	s.mu.Unlock()
 	status := record.LastStatus

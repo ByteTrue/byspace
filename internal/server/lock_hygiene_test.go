@@ -21,13 +21,19 @@ var selfLockingMethods = map[string]bool{
 	"broadcastAgentAttention":  true,
 	"presenceSnapshot":         true,
 	"recordConnectionPresence": true,
-	"markAgentUnread":          true,
-	"setAgentAttention":        true,
-	"clearAgentAttention":      true,
-	"canMarkUnread":            true,
-	"firstMarkableAgent":       true,
-	"broadcastAgentUpdate":     true,
-	"broadcastSessionMsg":      true,
+	// Subscription tables live under Server.mu as well.
+	"addLabelSubscriber":      true,
+	"removeLabelSubscriber":   true,
+	"labelSubscriberCount":    true,
+	"markDirectorySyncSink":   true,
+	"directorySyncEnabledFor": true,
+	"markAgentUnread":         true,
+	"setAgentAttention":       true,
+	"clearAgentAttention":     true,
+	"canMarkUnread":           true,
+	"firstMarkableAgent":      true,
+	"broadcastAgentUpdate":    true,
+	"broadcastSessionMsg":     true,
 	// broadcastDirectoryUpdate locks to classify its sinks by cursor capability.
 	"broadcastDirectoryUpdate": true,
 	// appendSystemErrorRow broadcasts, so it self-locks through broadcastSessionMsg.
@@ -148,11 +154,14 @@ func isServerMutex(sel *ast.SelectorExpr) bool {
 	if !ok || mu.Sel.Name != "mu" {
 		return false
 	}
-	id, ok := mu.X.(*ast.Ident)
-	if !ok {
-		return false
+	if id, ok := mu.X.(*ast.Ident); ok {
+		return id.Name == "s" || id.Name == "server"
 	}
-	return id.Name == "s" || id.Name == "server"
+	// chiefBridge and other adapters reach the same Server mutex through .srv.
+	if srv, ok := mu.X.(*ast.SelectorExpr); ok {
+		return srv.Sel.Name == "srv"
+	}
+	return false
 }
 
 // TestNoReentrantStoreCallbackLocks guards against calling store-locking methods (directly or
