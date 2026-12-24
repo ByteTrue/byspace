@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
+import { terminateProcessTree } from "./child-process-tree.mjs";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -272,50 +273,6 @@ function interruptionExitCode(interruption) {
   return 1;
 }
 
-function isChildRunning(child) {
-  return child.exitCode === null && child.signalCode === null;
-}
-
-// A Windows signal reaches only cmd.exe, so kill the whole tree; on POSIX the detached child
-// leads its own process group and an interrupted group is force-killed if it does not exit.
-function terminateChildTree(child, { platform, env }) {
-  if (!isChildRunning(child) || child.pid === undefined) return undefined;
-  if (platform === "win32") {
-    const result = spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
-      env,
-      stdio: "ignore",
-      windowsHide: true,
-    });
-    if (result.error || result.status !== 0) {
-      try {
-        child.kill();
-      } catch (error) {
-        if (error.code !== "ESRCH") throw error;
-      }
-    }
-    return undefined;
-  }
-  const pid = child.pid;
-  const signalGroup = (signal) => {
-    try {
-      process.kill(-pid, signal);
-    } catch (error) {
-      if (error.code === "ESRCH") return;
-      try {
-        child.kill(signal);
-      } catch (killError) {
-        if (killError.code !== "ESRCH") throw killError;
-      }
-    }
-  };
-  signalGroup("SIGTERM");
-  const timer = setTimeout(() => {
-    if (isChildRunning(child)) signalGroup("SIGKILL");
-  }, 2000);
-  timer.unref?.();
-  return timer;
-}
-
 // keepGoing must not swallow Ctrl+C: each signal cancels the active step and its descendants.
 function installSignalHandlers(controller) {
   const onSigint = () => controller.abort("SIGINT");
@@ -351,22 +308,19 @@ export function runVerificationCommand(step, options = {}) {
   let spawnError = null;
   let aborted = false;
   let interruption = null;
-  let killTimer;
+  let cleanup = Promise.resolve();
   let child;
   const finish = (result) => {
     if (settled) return;
     settled = true;
     signal?.removeEventListener("abort", onAbort);
-    if (killTimer !== undefined) clearTimeout(killTimer);
-    const complete = resolvePromise;
-    resolvePromise = () => {};
-    complete(result);
+    resolvePromise(cleanup.then((error) => (error ? { ...result, ok: false, error } : result)));
   };
   const onAbort = () => {
     if (aborted) return;
     aborted = true;
     interruption = interruptionLabel(signal.reason);
-    killTimer = terminateChildTree(child, { platform, env });
+    cleanup = terminateProcessTree(child, { platform, env }).catch((error) => error);
   };
   try {
     child = spawn(invocation.command, invocation.args, {

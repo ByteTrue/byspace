@@ -23,7 +23,6 @@
  * Go 测试期间若 HEAD 或工作树发生变化，该步结果无效，避免把不同源码与二进制混在一起。
  */
 
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -90,25 +89,6 @@ export function parseAuditArgs(argv) {
         .filter(Boolean)
     : ["./..."];
   return { skipBrowser, verbose, packagesArg, goTargets, serverShards, timeoutMs };
-}
-
-function runCommand(cmd, cmdArgs, options = {}) {
-  const { quiet = false, cwd = ROOT, verbose = false } = options;
-  try {
-    const out = execFileSync(cmd, cmdArgs, {
-      cwd,
-      encoding: "utf8",
-      stdio: !quiet && verbose ? "inherit" : "pipe",
-      env: sanitizeEnv(process.env, { FORCE_COLOR: "0" }),
-    });
-    return { ok: true, out: out ?? "", status: 0 };
-  } catch (error) {
-    return {
-      ok: false,
-      out: `${error.stdout ?? ""}${error.stderr ?? ""}`,
-      status: error.status ?? 1,
-    };
-  }
 }
 
 export function planServerShardTasks(pkg, serverTestList, shardCount, options = {}) {
@@ -410,7 +390,13 @@ function createSteps(options) {
 async function runStep(step, context) {
   if (step.exec) return await step.exec(context);
   const [cmd, cmdArgs] = step.run;
-  return runCommand(cmd, cmdArgs, { verbose: context.verbose });
+  const result = await runCommandAsync(cmd, cmdArgs, {
+    cwd: ROOT,
+    label: step.name,
+    signal: context.signal,
+  });
+  if (context.verbose && result.out) process.stdout.write(result.out);
+  return result;
 }
 
 /** 失败时提示对应的单跑命令，避免把长输出塞进汇总。 */
@@ -476,7 +462,10 @@ function readBaseline() {
  * 只有登记了基线的一步才能以提醒放行；其余各步失败就是失败。原来没有基线的一步返回 ok，
  * 于是 Go 单测挂了、浏览器检查挂了都只算「提醒」，audit 照样「全部通过」。
  */
-function checkBaseline(step, out, baseline) {
+function checkBaseline(step, result, baseline) {
+  const { out } = result;
+  if (result.status !== 1 || result.cancelled || result.timedOut || result.signal)
+    return { ok: false };
   const key = step.baseline;
   if (!key) return { ok: false };
   const limit = baseline[key];
@@ -489,6 +478,15 @@ function checkBaseline(step, out, baseline) {
       ok: false,
       reason: `${step.name} 从 ${limit} 涨到 ${current}：新增的 handler 又漏字段了。修掉，或更新 scripts/audit-baseline.json 并说明原因。`,
     };
+  }
+  // Only the measured inbound gap can be advisory. Zero gaps with a nonzero
+  // exit mean a different check failed, or the audit never finished.
+  if (
+    current === 0 ||
+    !out.includes("出站字段缺口 (0 条消息)") ||
+    !out.includes("未路由入站消息 (0)")
+  ) {
+    return { ok: false };
   }
   if (current < limit) {
     return {
@@ -518,7 +516,7 @@ export function evaluateAuditResults(results) {
   return { failures, advisoryHits, skipped, exitCode: failures.length > 0 ? 1 : 0 };
 }
 
-async function executeSteps(steps, { baseline, verbose, signal }) {
+export async function executeSteps(steps, { baseline, verbose, signal }) {
   const results = [];
   for (const step of steps) {
     if (signal.aborted) break;
@@ -531,7 +529,7 @@ async function executeSteps(steps, { baseline, verbose, signal }) {
     const result = await runStep(step, { signal, verbose });
     const elapsed = ((Date.now() - started) / 1000).toFixed(1);
     const summary = summarize(step, result.out, result.ok, verbose);
-    const guard = result.ok ? { ok: true } : checkBaseline(step, result.out, baseline);
+    const guard = result.ok ? { ok: true } : checkBaseline(step, result, baseline);
     results.push({ step, result, summary, elapsed, guard });
     const mark = markFor(result, guard);
     process.stdout.write(`${mark} ${summary}  (${elapsed}s)\n`);

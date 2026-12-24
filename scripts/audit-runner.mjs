@@ -1,8 +1,8 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
+import { terminateProcessTree } from "./child-process-tree.mjs";
 import { captureCheckoutState, checkoutChanged } from "./audit-checkout.mjs";
 
 export const DEFAULT_PACKAGE_TIMEOUT_MS = 300_000;
-export const KILL_GRACE_MS = 2_000;
 
 const ISOLATED_ENV_KEY = /^(?:BYSPACE_|PI_)/i;
 
@@ -27,54 +27,8 @@ export function sanitizeEnv(source = process.env, overrides = {}) {
   return env;
 }
 
-function isChildRunning(child) {
-  return child.exitCode === null && child.signalCode === null;
-}
-
-// A Windows signal reaches only the direct child; taskkill /T owns the tree.
-// On POSIX the child is spawned as its own process group leader, so a group
-// signal reaches all descendants. Returns a disposer that clears the escalation
-// timer once the caller observes the child close.
-function terminateProcessTree(child, { platform, env, graceMs = KILL_GRACE_MS }) {
-  if (!child || !isChildRunning(child) || child.pid === undefined) return () => {};
-  const pid = child.pid;
-  if (platform === "win32") {
-    const result = spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
-      env,
-      stdio: "ignore",
-      windowsHide: true,
-    });
-    if (result.error || result.status !== 0) {
-      try {
-        child.kill();
-      } catch (error) {
-        if (error.code !== "ESRCH") throw error;
-      }
-    }
-    return () => {};
-  }
-  const signalGroup = (signal) => {
-    try {
-      process.kill(-pid, signal);
-    } catch (error) {
-      if (error.code === "ESRCH") return;
-      try {
-        child.kill(signal);
-      } catch (killError) {
-        if (killError.code !== "ESRCH") throw killError;
-      }
-    }
-  };
-  signalGroup("SIGTERM");
-  const timer = setTimeout(() => {
-    if (isChildRunning(child)) signalGroup("SIGKILL");
-  }, graceMs);
-  timer.unref?.();
-  return () => clearTimeout(timer);
-}
-
 function timeoutNotice(label, timeoutMs) {
-  return `\n[audit] 超时：${label}（${timeoutMs}ms），已终止进程树。\n`;
+  return `\n[audit] 超时：${label}（${timeoutMs}ms）。\n`;
 }
 
 export function runCommandAsync(cmd, cmdArgs, options = {}) {
@@ -96,15 +50,27 @@ export function runCommandAsync(cmd, cmdArgs, options = {}) {
   let timedOut = false;
   let cancelled = false;
   let timeoutTimer;
-  let disposeTree = () => {};
+  let cleanup = Promise.resolve();
+  const stop = (reason) => {
+    if (timedOut || cancelled || settled) return;
+    if (reason === "timeout") timedOut = true;
+    else cancelled = true;
+    cleanup = terminateProcessTree(child, { platform, env }).catch((error) => error);
+  };
+  const onAbort = () => stop("abort");
 
   const finish = (result) => {
     if (settled) return;
     settled = true;
     clearTimeout(timeoutTimer);
-    disposeTree();
     signal?.removeEventListener("abort", onAbort);
-    resolve(result);
+    resolve(
+      cleanup.then((error) =>
+        error
+          ? { ...result, ok: false, out: result.out + "\n[audit] 进程树清理失败：" + error.message }
+          : result,
+      ),
+    );
   };
   try {
     child = spawn(cmd, cmdArgs, {
@@ -125,14 +91,6 @@ export function runCommandAsync(cmd, cmdArgs, options = {}) {
     return promise;
   }
 
-  const stop = (reason) => {
-    if (timedOut || cancelled) return;
-    if (reason === "timeout") timedOut = true;
-    else cancelled = true;
-    disposeTree = terminateProcessTree(child, { platform, env });
-  };
-
-  const onAbort = () => stop("abort");
   child.stdout?.setEncoding("utf8");
   child.stderr?.setEncoding("utf8");
   child.stdout?.on("data", (chunk) => {
@@ -149,7 +107,7 @@ export function runCommandAsync(cmd, cmdArgs, options = {}) {
   });
   child.on("close", (code, exitSignal) => {
     if (timedOut) out += timeoutNotice(label, timeoutMs);
-    if (cancelled) out += `\n[audit] 已取消：${label}（已终止进程树）。\n`;
+    if (cancelled) out += `\n[audit] 已取消：${label}。\n`;
     finish({
       ok: !timedOut && !cancelled && code === 0,
       out,

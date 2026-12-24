@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { terminateProcessTree } from "./child-process-tree.mjs";
 import {
   DEFAULT_PACKAGE_TIMEOUT_MS,
   runCommandAsync,
@@ -16,6 +17,7 @@ import {
   SERVER_IMPORT_PATH,
   createTestTasks,
   evaluateAuditResults,
+  executeSteps,
   parseAuditArgs,
   planServerShardTasks,
   summarizeGoTest,
@@ -91,7 +93,7 @@ async function waitUntil(predicate, timeoutMs = 5000) {
   assert.fail("condition not met before timeout");
 }
 
-function writeTreeFixture(dir) {
+function writeTreeFixture(dir, { ignoreTerm = false } = {}) {
   const parentPidFile = join(dir, "parent.pid");
   const childPidFile = join(dir, "child.pid");
   const startedFile = join(dir, "started.flag");
@@ -99,6 +101,7 @@ function writeTreeFixture(dir) {
   writeFileSync(
     childScript,
     `const fs = require("node:fs");\n` +
+      (ignoreTerm ? `process.on("SIGTERM", () => {});\n` : "") +
       `fs.writeFileSync(${JSON.stringify(childPidFile)}, String(process.pid));\n` +
       `setInterval(() => {}, 1000);\n`,
   );
@@ -190,6 +193,23 @@ test("audited commands report success, failure status, timeout and cancellation 
   assert.ok(DEFAULT_PACKAGE_TIMEOUT_MS > 0);
 });
 
+test("a POSIX worker exiting before its stubborn descendant does not end group cleanup", async () => {
+  const child = { pid: 1234, exitCode: null, signalCode: null };
+  let descendantRunning = true;
+  await terminateProcessTree(child, {
+    platform: "linux",
+    graceMs: 1,
+    signalProcess(pid, signal) {
+      assert.equal(pid, -child.pid);
+      if (signal === "SIGTERM") child.signalCode = signal;
+      if (signal === "SIGKILL") descendantRunning = false;
+      return true;
+    },
+  });
+  assert.equal(child.signalCode, "SIGTERM");
+  assert.equal(descendantRunning, false, "cleanup reported completion with a live descendant");
+});
+
 test("a timed-out package terminates its own process tree and reports the timeout", async () => {
   const dir = tempDir("byspace-audit-timeout-");
   const fixture = writeTreeFixture(dir);
@@ -217,7 +237,7 @@ test("a timed-out package terminates its own process tree and reports the timeou
 
 test("cancelling a running command terminates its process tree", async () => {
   const dir = tempDir("byspace-audit-cancel-");
-  const fixture = writeTreeFixture(dir);
+  const fixture = writeTreeFixture(dir, { ignoreTerm: true });
   const controller = new AbortController();
   try {
     const promise = runCommandAsync(process.execPath, [fixture.parentScript], {
@@ -385,6 +405,41 @@ test("a checkout change during audited work invalidates an otherwise passing res
     assert.match(changed.out, /本次 Go 测试结果无效/);
   } finally {
     cleanup(dir);
+  }
+});
+
+test("an interruption reaches non-Go audit steps before the next command starts", async () => {
+  const controller = new AbortController();
+  const step = {
+    name: "audit fixture",
+    run: [process.execPath, ["-e", "setTimeout(() => {}, 1000)"]],
+  };
+  const running = executeSteps([step, step], { baseline: {}, signal: controller.signal });
+  controller.abort();
+  const results = await running;
+  assert.equal(results.length, 1);
+  assert.equal(results[0].result.cancelled, true);
+  assert.equal(evaluateAuditResults(results).exitCode, 1);
+});
+
+test("a zero inbound count cannot pardon routing failures or an incomplete audit", async () => {
+  for (const reason of ["未路由入站消息 (1)", "unexpected command failure"]) {
+    const output = "入站字段缺口 (0 条消息)\n" + reason;
+    const steps = [
+      {
+        name: "入站字段对账",
+        baseline: "inboundGaps",
+        run: [
+          process.execPath,
+          ["-e", "console.log(" + JSON.stringify(output) + "); process.exitCode = 1;"],
+        ],
+      },
+    ];
+    const results = await executeSteps(steps, {
+      baseline: { inboundGaps: 0 },
+      signal: new AbortController().signal,
+    });
+    assert.equal(evaluateAuditResults(results).exitCode, 1, reason);
   }
 });
 
