@@ -19,10 +19,10 @@ func TestDaemonStopIgnoringTermStandIn(t *testing.T) {
 	if os.Getenv(stopIgnoringTermEnv) != "1" {
 		t.Skip("runs only as the stop stand-in child")
 	}
+	signal.Ignore(syscall.SIGTERM)
 	if err := os.WriteFile(os.Getenv(standInReadyEnv), []byte("ready"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	signal.Ignore(syscall.SIGTERM)
 	time.Sleep(time.Minute)
 }
 

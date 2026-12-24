@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -154,6 +156,62 @@ func TestStopRunningSignalsADaemonWhoseExecutableWasMovedAside(t *testing.T) {
 	}
 
 	requireStopped(t, home, cmd)
+}
+
+func TestStopRunningCanRecoverAnUnresponsiveOwner(t *testing.T) {
+	for _, phase := range []string{"starting", "listener closed", "health stalled"} {
+		t.Run(phase, func(t *testing.T) {
+			name := standInFileName("byspace")
+			_, cmd := startDaemonStandIn(t, name)
+			home := t.TempDir()
+			server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				<-r.Context().Done()
+			}))
+			t.Cleanup(server.Close)
+			addr := server.Listener.Addr().String()
+			lock := PIDLockInfo{PID: cmd.Process.Pid, ExeName: name, Listen: &addr}
+			if phase != "starting" {
+				lock.ServerID = "srv_owner"
+			}
+			if phase != "health stalled" {
+				server.Close()
+			}
+			if err := WritePIDLock(home, lock); err != nil {
+				t.Fatal(err)
+			}
+			requireStopped(t, home, cmd)
+		})
+	}
+}
+
+func TestStopRunningRechecksOwnershipAfterHealthProbe(t *testing.T) {
+	name := standInFileName("byspace")
+	_, cmd := startDaemonStandIn(t, name)
+	home := t.TempDir()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		owner, ok := ReadPIDLock(home)
+		if !ok {
+			t.Error("missing initial lock")
+			return
+		}
+		RemovePID(home, owner)
+		if err := WritePIDLock(home, PIDLockInfo{PID: os.Getpid()}); err != nil {
+			t.Error(err)
+			return
+		}
+		_, _ = w.Write([]byte(`{"serverId":"srv_owner"}`))
+	}))
+	t.Cleanup(server.Close)
+	addr := server.Listener.Addr().String()
+	if err := WritePIDLock(home, PIDLockInfo{PID: cmd.Process.Pid, ExeName: name, Listen: &addr, ServerID: "srv_owner"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, stopped, err := StopRunningWithTimeout(home, time.Second); stopped || err == nil {
+		t.Errorf("ownership changed during probe: stopped=%v err=%v", stopped, err)
+	}
+	if successor, ok := ReadPIDLock(home); !ok || successor.PID != os.Getpid() || !ProcessAlive(cmd.Process.Pid) {
+		t.Fatal("stop did not leave the former process and new owner alone")
+	}
 }
 
 // A different installation can have the very same binary name and recycle a crashed

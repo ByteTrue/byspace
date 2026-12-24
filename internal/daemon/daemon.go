@@ -194,6 +194,9 @@ func AcquirePIDLock(homeDir string, info PIDLockInfo) (PIDLockInfo, error) {
 			info = existing
 			return lockHeldError(existing)
 		}
+		if info.ProcessIdentity == "" && proc.ProcessAlive(info.PID) {
+			return fmt.Errorf("cannot establish the start identity of daemon pid %d", info.PID)
+		}
 		return writePIDLockFile(f, info)
 	})
 	return info, err
@@ -338,13 +341,8 @@ func StopRunningWithTimeout(homeDir string, grace time.Duration) (int, bool, err
 	if err := verifyPublishedListener(lock); err != nil {
 		return pid, false, fmt.Errorf("cannot verify daemon listener for pid %d: %w", pid, err)
 	}
-	// Waiting may conservatively treat an unavailable start time as still running.
-	// Sending a signal, on the other hand, requires positive proof of the instance.
 	stillRunning := func() bool { return proc.ProcessStillMatches(pid, lock.ProcessIdentity) }
-	if lock.ProcessIdentity == "" || proc.CaptureProcessIdentity(pid) != lock.ProcessIdentity {
-		return pid, false, fmt.Errorf("cannot verify daemon pid %d before stopping", pid)
-	}
-	if err := proc.Terminate(pid); err != nil {
+	if err := signalPIDLockOwner(homeDir, lock, proc.Terminate); err != nil {
 		return pid, false, err
 	}
 	if grace <= 0 {
@@ -365,10 +363,7 @@ func StopRunningWithTimeout(homeDir string, grace time.Duration) (int, bool, err
 		RemovePID(homeDir, lock)
 		return pid, true, nil
 	}
-	if proc.CaptureProcessIdentity(pid) != lock.ProcessIdentity {
-		return pid, false, fmt.Errorf("cannot verify daemon pid %d before forced stop", pid)
-	}
-	killErr := proc.Kill(pid)
+	killErr := signalPIDLockOwner(homeDir, lock, proc.Kill)
 	forceDeadline := time.Now().Add(grace)
 	for {
 		if !stillRunning() {
@@ -456,14 +451,29 @@ func WaitForShutdown(homeDir, addr string, timeout time.Duration) {
 	}
 }
 
-// A process-only lock has no listener. Once a daemon advertises one, a different
-// server answering on the same address must never be taken as proof of ownership.
+// A probe or a grace period may outlive the lock it started with. Serialize the
+// final check and signal with handoff, never the network probe or exit wait.
+func signalPIDLockOwner(homeDir string, owner PIDLockInfo, signal func(int) error) error {
+	return withLockedPIDFile(homeDir, false, func(_ *os.File, current PIDLockInfo, valid bool) error {
+		if !valid || !current.sameOwner(owner) {
+			return fmt.Errorf("daemon lock changed before signalling pid %d", owner.PID)
+		}
+		if current.ProcessIdentity == "" || !processRunsDaemonExecutable(current.PID, current) ||
+			proc.CaptureProcessIdentity(current.PID) != current.ProcessIdentity {
+			return fmt.Errorf("cannot verify daemon pid %d before signalling", current.PID)
+		}
+		return signal(current.PID)
+	})
+}
+
+// Before publication or when health cannot be reached, stop must still work
+// against the verified lock owner. An answering, conflicting service vetoes it.
 func verifyPublishedListener(lock PIDLockInfo) error {
-	if lock.Listen == nil && lock.ServerID == "" {
+	if lock.ServerID == "" {
 		return nil
 	}
-	if lock.Listen == nil || lock.ServerID == "" {
-		return errors.New("the daemon has not published its server ID and listener yet")
+	if lock.Listen == nil {
+		return errors.New("the daemon published no listener")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -477,6 +487,10 @@ func verifyPublishedListener(lock PIDLockInfo) error {
 	}}
 	resp, err := transport.RoundTrip(req)
 	if err != nil {
+		var op *net.OpError
+		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &op) && op.Op == "dial") {
+			return nil
+		}
 		return err
 	}
 	defer resp.Body.Close()

@@ -2,11 +2,14 @@
 
 package daemon
 
-import "testing"
+import (
+	"os"
+	"testing"
+)
 
 func TestWritePIDLockRecordsWindowsUIDAsZero(t *testing.T) {
 	home := t.TempDir()
-	if err := WritePIDLock(home, PIDLockInfo{PID: 50123}); err != nil {
+	if err := WritePIDLock(home, PIDLockInfo{PID: os.Getpid()}); err != nil {
 		t.Fatal(err)
 	}
 	info, ok := ReadPIDLock(home)
