@@ -1,11 +1,18 @@
 package server
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/terminal"
+	"github.com/coder/websocket"
 )
 
 func uploadServer(t *testing.T) (*Server, frameSink) {
@@ -202,5 +209,332 @@ func TestUploadReplacesPreviousAttempt(t *testing.T) {
 	}
 	if _, statErr := os.Stat(firstDir); statErr == nil {
 		t.Fatal("the previous attempt's directory was left behind")
+	}
+}
+
+type uploadReplySink struct {
+	mu     sync.Mutex
+	texts  []string
+	onSend func(ctx context.Context, text string) error
+}
+
+func (s *uploadReplySink) SendText(ctx context.Context, text string) error {
+	s.mu.Lock()
+	s.texts = append(s.texts, text)
+	onSend := s.onSend
+	s.mu.Unlock()
+	if onSend != nil {
+		return onSend(ctx, text)
+	}
+	return nil
+}
+
+func (s *uploadReplySink) SendBinary(context.Context, []byte) error { return nil }
+
+func (s *uploadReplySink) Close(websocket.StatusCode, string) error { return nil }
+
+func (s *uploadReplySink) snapshotTexts() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.texts...)
+}
+
+func newUploadReplyServer(t *testing.T, sink frameSink) (*Server, string) {
+	t.Helper()
+	home := t.TempDir()
+	srv := &Server{homeDir: home, connections: map[frameSink]bool{sink: true}}
+	t.Cleanup(func() { srv.discardSinkUploads(sink) })
+	return srv, home
+}
+
+func uploadReplyPayload(t *testing.T, sink *uploadReplySink, msgType, requestID string) map[string]any {
+	t.Helper()
+	texts := sink.snapshotTexts()
+	for i := len(texts) - 1; i >= 0; i-- {
+		var envelope struct {
+			Type    string `json:"type"`
+			Message struct {
+				Type    string         `json:"type"`
+				Payload map[string]any `json:"payload"`
+			} `json:"message"`
+		}
+		if json.Unmarshal([]byte(texts[i]), &envelope) != nil || envelope.Type != "session" {
+			continue
+		}
+		if envelope.Message.Type != msgType {
+			continue
+		}
+		if requestID != "" && envelope.Message.Payload["requestId"] != requestID {
+			continue
+		}
+		return envelope.Message.Payload
+	}
+	t.Fatalf("no %s payload for request %q", msgType, requestID)
+	return nil
+}
+
+func startUploadRequest(t *testing.T, srv *Server, sink *uploadReplySink, requestID, fileName string, body string) string {
+	t.Helper()
+	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{
+		"type":       "file.upload.request",
+		"requestId":  requestID,
+		"fileName":   fileName,
+		"mimeType":   "text/plain",
+		"size":       len(body),
+		"modifiedAt": "",
+	}))
+	accepted := uploadReplyPayload(t, sink, "file.upload.accepted", requestID)
+	uploadID, _ := accepted["uploadId"].(string)
+	if uploadID == "" {
+		t.Fatalf("accepted upload has no uploadId: %+v", accepted)
+	}
+	return uploadID
+}
+
+func uploadFrameBytes(t *testing.T, requestID, fileName, body string) ([]byte, []byte, []byte) {
+	t.Helper()
+	begin, err := terminal.EncodeFileBegin(requestID, terminal.FileBeginMetadata{
+		Mime: "text/plain", Size: int64(len(body)), Encoding: "binary", ModifiedAt: "", FileName: fileName,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk, err := terminal.EncodeFileChunk(requestID, []byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	end, err := terminal.EncodeFileEnd(requestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return begin, chunk, end
+}
+
+func finishUploadOverWire(t *testing.T, srv *Server, sink frameSink, requestID, fileName, body string) {
+	t.Helper()
+	begin, chunk, end := uploadFrameBytes(t, requestID, fileName, body)
+	srv.handleBinaryFrame(t.Context(), sink, begin)
+	srv.handleBinaryFrame(t.Context(), sink, chunk)
+	srv.handleBinaryFrame(t.Context(), sink, end)
+}
+
+func TestUploadFinalResponseFailureDiscardsReadyFile(t *testing.T) {
+	sink := &uploadReplySink{onSend: func(_ context.Context, text string) error {
+		if strings.Contains(text, `"type":"file.upload.response"`) {
+			return errors.New("sink write failed")
+		}
+		return nil
+	}}
+	srv, home := newUploadReplyServer(t, sink)
+	const requestID = "final-response-fails"
+	const fileName = "note.txt"
+	const body = "uploaded bytes"
+	uploadID := startUploadRequest(t, srv, sink, requestID, fileName, body)
+	path := filepath.Join(home, "uploads", uploadID, fileName)
+
+	finishUploadOverWire(t, srv, sink, requestID, fileName, body)
+
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("failed final response left uploaded file behind: %v", err)
+	}
+	assertUploadDirEmpty(t, home)
+}
+
+func TestUploadFinalResponseSuccessKeepsReadyFile(t *testing.T) {
+	sink := &uploadReplySink{}
+	srv, home := newUploadReplyServer(t, sink)
+	const requestID = "final-response-succeeds"
+	const fileName = "note.txt"
+	const body = "uploaded bytes"
+	uploadID := startUploadRequest(t, srv, sink, requestID, fileName, body)
+	path := filepath.Join(home, "uploads", uploadID, fileName)
+
+	finishUploadOverWire(t, srv, sink, requestID, fileName, body)
+
+	response := uploadReplyPayload(t, sink, "file.upload.response", requestID)
+	if response["error"] != nil {
+		t.Fatalf("upload response error = %v", response["error"])
+	}
+	file, _ := response["file"].(map[string]any)
+	if file["path"] != path {
+		t.Fatalf("upload response path = %v, want %q", file["path"], path)
+	}
+	srv.cleanupConnection(sink)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != body {
+		t.Fatalf("uploaded content = %q, want %q", data, body)
+	}
+}
+
+func TestUploadDisconnectDuringFinalResponseDiscardsReadyFile(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseSend := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseSend)
+
+	sink := &uploadReplySink{onSend: func(_ context.Context, text string) error {
+		if strings.Contains(text, `"type":"file.upload.response"`) {
+			close(started)
+			<-release
+			return errors.New("connection closed")
+		}
+		return nil
+	}}
+	srv, home := newUploadReplyServer(t, sink)
+	const requestID = "disconnect-during-response"
+	const fileName = "note.txt"
+	const body = "uploaded bytes"
+	uploadID := startUploadRequest(t, srv, sink, requestID, fileName, body)
+	path := filepath.Join(home, "uploads", uploadID, fileName)
+
+	begin, chunk, end := uploadFrameBytes(t, requestID, fileName, body)
+	srv.handleBinaryFrame(t.Context(), sink, begin)
+	srv.handleBinaryFrame(t.Context(), sink, chunk)
+
+	handlerDone := make(chan struct{})
+	go func() {
+		defer close(handlerDone)
+		srv.handleBinaryFrame(t.Context(), sink, end)
+	}()
+	awaitSignal(t, started, "file.upload.response send starts")
+
+	cleanupDone := make(chan struct{})
+	go func() {
+		defer close(cleanupDone)
+		srv.cleanupConnection(sink)
+	}()
+	awaitSignal(t, cleanupDone, "disconnect cleanup finishes while response send is blocked")
+
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("disconnect during response send left uploaded file behind: %v", err)
+	}
+	assertUploadDirEmpty(t, home)
+
+	releaseSend()
+	awaitSignal(t, handlerDone, "FileEnd handler finishes after disconnect")
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("late response completion resurrected uploaded file: %v", err)
+	}
+}
+
+func TestUploadResponseFailureKeepsSameNameSibling(t *testing.T) {
+	var responseCalls atomic.Int32
+	sink := &uploadReplySink{onSend: func(_ context.Context, text string) error {
+		if strings.Contains(text, `"type":"file.upload.response"`) && responseCalls.Add(1) == 2 {
+			return errors.New("second response failed")
+		}
+		return nil
+	}}
+	srv, home := newUploadReplyServer(t, sink)
+	const fileName = "shared.txt"
+	const keptBody = "keep this upload"
+	const failedBody = "drop this upload"
+
+	keptID := startUploadRequest(t, srv, sink, "keep", fileName, keptBody)
+	keptPath := filepath.Join(home, "uploads", keptID, fileName)
+	finishUploadOverWire(t, srv, sink, "keep", fileName, keptBody)
+
+	failedID := startUploadRequest(t, srv, sink, "fail", fileName, failedBody)
+	failedPath := filepath.Join(home, "uploads", failedID, fileName)
+	finishUploadOverWire(t, srv, sink, "fail", fileName, failedBody)
+
+	data, err := os.ReadFile(keptPath)
+	if err != nil {
+		t.Fatalf("failed sibling response removed kept upload: %v", err)
+	}
+	if string(data) != keptBody {
+		t.Fatalf("kept upload content = %q, want %q", data, keptBody)
+	}
+	if _, err := os.Stat(failedPath); !os.IsNotExist(err) {
+		t.Fatalf("failed response left its upload behind: %v", err)
+	}
+	entries, err := os.ReadDir(filepath.Join(home, "uploads"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != keptID {
+		t.Fatalf("remaining uploads = %v, want only %q", entries, keptID)
+	}
+}
+
+func TestUploadResponseFailureDoesNotDeleteSameRequestIDReplacement(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseSend := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseSend)
+	var responseCalls atomic.Int32
+	sink := &uploadReplySink{onSend: func(_ context.Context, text string) error {
+		if strings.Contains(text, `"type":"file.upload.response"`) && responseCalls.Add(1) == 1 {
+			close(started)
+			<-release
+			return errors.New("old response failed")
+		}
+		return nil
+	}}
+	srv, home := newUploadReplyServer(t, sink)
+	const requestID = "replace-me"
+	const fileName = "shared.txt"
+	const oldBody = "old upload"
+	const newBody = "new upload"
+
+	oldID := startUploadRequest(t, srv, sink, requestID, fileName, oldBody)
+	oldPath := filepath.Join(home, "uploads", oldID, fileName)
+	oldBegin, oldChunk, oldEnd := uploadFrameBytes(t, requestID, fileName, oldBody)
+	srv.handleBinaryFrame(t.Context(), sink, oldBegin)
+	srv.handleBinaryFrame(t.Context(), sink, oldChunk)
+
+	oldDone := make(chan struct{})
+	go func() {
+		defer close(oldDone)
+		srv.handleBinaryFrame(t.Context(), sink, oldEnd)
+	}()
+	awaitSignal(t, started, "old file.upload.response send starts")
+
+	replaceRequest := request(t, map[string]any{
+		"type":       "file.upload.request",
+		"requestId":  requestID,
+		"fileName":   fileName,
+		"mimeType":   "text/plain",
+		"size":       len(newBody),
+		"modifiedAt": "",
+	})
+	replaceDone := make(chan struct{})
+	go func() {
+		defer close(replaceDone)
+		srv.handleSessionMessage(t.Context(), sink, replaceRequest)
+	}()
+	awaitSignal(t, replaceDone, "replacement upload starts while old response is blocked")
+
+	releaseSend()
+	awaitSignal(t, oldDone, "old FileEnd handler finishes")
+
+	newID := uploadReplyPayload(t, sink, "file.upload.accepted", requestID)["uploadId"].(string)
+	if newID == oldID {
+		t.Fatalf("replacement reused upload id %q", newID)
+	}
+	newPath := filepath.Join(home, "uploads", newID, fileName)
+	finishUploadOverWire(t, srv, sink, requestID, fileName, newBody)
+
+	if _, err := os.Stat(oldPath); !os.IsNotExist(err) {
+		t.Fatalf("old upload survived replacement: %v", err)
+	}
+	data, err := os.ReadFile(newPath)
+	if err != nil {
+		t.Fatalf("old response failure removed replacement upload: %v", err)
+	}
+	if string(data) != newBody {
+		t.Fatalf("replacement content = %q, want %q", data, newBody)
+	}
+	entries, err := os.ReadDir(filepath.Join(home, "uploads"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != newID {
+		t.Fatalf("remaining uploads = %v, want only %q", entries, newID)
 	}
 }
