@@ -3,10 +3,76 @@ package server
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/store"
 )
+
+func openArchiveServiceTunnel(t *testing.T, srv *Server, workspaceID string, handle *scriptedCloseTunnelHandle) {
+	t.Helper()
+	provider := &orderedTestProvider{id: "archive-test", open: func(_ context.Context, _ string, _ map[string]any, events tunnelExposureProviderEvents) (tunnelExposureHandle, error) {
+		events.OnEvent("ready", "https://archive.example.test", "ephemeral", "", "")
+		return handle, nil
+	}}
+	if err := srv.tunnelManager.registerProvider(provider); err != nil {
+		t.Fatal(err)
+	}
+	openTestTunnelExposure(t, srv.tunnelManager, provider.ID(), scriptTunnelExposureID(workspaceID, "web"))
+}
+
+func TestWorkspaceArchiveRetainsCheckoutIfServiceTunnelFailsToClose(t *testing.T) {
+	srv := newWorktreeArchiveTestServer(t)
+	dir := createTestWorktree(t, srv)
+	_, ws, err := srv.ensureWorkspaceForCwd(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle := &scriptedCloseTunnelHandle{failCalls: 1, failErr: errors.New("tunnel still running")}
+	openArchiveServiceTunnel(t, srv, ws.WorkspaceID, handle)
+	result := archiveResponse(t, sendArchiveOperation(t, srv, archiveOperation, ws.WorkspaceID))
+	left, _ := result["directoryLeftBehind"].(map[string]any)
+	if result["error"] != nil || result["archivedAt"] == nil || left["path"] != dir || !isDirectory(dir) {
+		t.Fatalf("failed tunnel cleanup should retain the checkout after commit: %+v, exists=%v", result, isDirectory(dir))
+	}
+	if calls, closed := handle.snapshot(); calls != 1 || closed || srv.scriptTunnelSnapshot(ws.WorkspaceID, "web")["state"] != "error" {
+		t.Fatalf("lost tunnel cleanup owner: calls=%d closed=%v", calls, closed)
+	}
+	srv.closeWorkspaceScriptTunnel(ws.WorkspaceID, "web")
+	if calls, closed := handle.snapshot(); calls != 2 || !closed {
+		t.Fatalf("cleanup retry: calls=%d closed=%v", calls, closed)
+	}
+}
+
+func TestWorkspaceArchiveRetiresServiceTunnelOnlyAfterCommit(t *testing.T) {
+	srv := newAgentCreateTestServer(t)
+	_, ws, err := srv.ensureWorkspaceForCwd(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "service-owner", WorkspaceID: ws.WorkspaceID, Cwd: ws.Cwd})
+	peer := newRecordingNativeSession()
+	peer.failArchive(func(bool) error { return errors.New("native refused") })
+	if _, err := srv.registerAgentSession(rec, peer); err != nil {
+		t.Fatal(err)
+	}
+	handle := &scriptedCloseTunnelHandle{}
+	openArchiveServiceTunnel(t, srv, ws.WorkspaceID, handle)
+	if rejected := archiveResponse(t, sendArchiveOperation(t, srv, archiveOperation, ws.WorkspaceID)); rejected["error"] == nil || rejected["archivedAt"] != nil {
+		t.Fatalf("expected archive rejection: %+v", rejected)
+	}
+	if calls, closed := handle.snapshot(); calls != 0 || closed || srv.scriptTunnelSnapshot(ws.WorkspaceID, "web")["state"] != "ready" {
+		t.Fatalf("failed archive stopped a live service tunnel: calls=%d closed=%v", calls, closed)
+	}
+	peer.failArchive(nil)
+	if accepted := archiveResponse(t, sendArchiveOperation(t, srv, archiveOperation, ws.WorkspaceID)); accepted["error"] != nil || accepted["archivedAt"] == nil {
+		t.Fatalf("expected archive retry to commit: %+v", accepted)
+	}
+	if calls, closed := handle.snapshot(); calls != 1 || !closed || srv.scriptTunnelSnapshot(ws.WorkspaceID, "web") != nil {
+		t.Fatalf("committed archive failed to retire the tunnel once: calls=%d closed=%v", calls, closed)
+	}
+}
 
 func TestWorkspaceBatchFailureLeavesEverySessionRunning(t *testing.T) {
 	home := t.TempDir()
@@ -211,6 +277,84 @@ func (s *retryWorkspaceCloseSession) CloseAndWait() error {
 		return context.DeadlineExceeded
 	}
 	return s.recordingNativeSession.Close()
+}
+
+func TestWorkspaceArchiveRPCDoesNotRejectCommittedDirectoryOnFailedClose(t *testing.T) {
+	srv := newAgentCreateTestServer(t)
+	_, ws, err := srv.ensureWorkspaceForCwd(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "directory-close", WorkspaceID: ws.WorkspaceID, Cwd: ws.Cwd})
+	peer := &retryWorkspaceCloseSession{recordingNativeSession: newRecordingNativeSession()}
+	if _, err := srv.registerAgentSession(rec, peer); err != nil {
+		t.Fatal(err)
+	}
+	ack := archiveResponse(t, sendArchiveOperation(t, srv, archiveOperation, ws.WorkspaceID))
+	saved, ok := srv.workspaceRecord(ws.WorkspaceID)
+	if !ok || saved.ArchivedAt == nil || peer.attempts != 1 {
+		t.Fatalf("did not reach cleanup after commit: %+v attempts=%d", saved, peer.attempts)
+	}
+	if ack["archivedAt"] != *saved.ArchivedAt || ack["error"] != nil || ack["canceled"] != false || ack["requiresConfirmation"] != false || ack["directoryLeftBehind"] != nil {
+		t.Fatalf("committed directory archive triggered client rollback: %+v", ack)
+	}
+	undo := archiveResponse(t, sendArchiveOperation(t, srv, undoOperation, ws.WorkspaceID))
+	if undo["accepted"] != true || peer.attempts != 2 || peer.closes() != 1 {
+		t.Fatalf("Undo did not join the old writer: %+v attempts=%d closes=%d", undo, peer.attempts, peer.closes())
+	}
+}
+
+func TestWorkspaceArchiveRPCUsesCommitStampAfterRegistryBecomesUnavailable(t *testing.T) {
+	home := t.TempDir()
+	srv := newAgentCreateTestServerAt(t, home)
+	_, ws, err := srv.ensureWorkspaceForCwd(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "after-commit", WorkspaceID: ws.WorkspaceID, Cwd: ws.Cwd})
+	peer := newRecordingNativeSession()
+	registry := filepath.Join(home, "projects", "workspaces.json")
+	peer.onClose(func() error { return os.Rename(registry, registry+".saved") })
+	if _, err := srv.registerAgentSession(rec, peer); err != nil {
+		t.Fatal(err)
+	}
+	ack := archiveResponse(t, sendArchiveOperation(t, srv, archiveOperation, ws.WorkspaceID))
+	if err := peer.closeHookFailure(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(registry+".saved", registry); err != nil {
+		t.Fatal(err)
+	}
+	saved, ok := srv.workspaceRecord(ws.WorkspaceID)
+	if !ok || saved.ArchivedAt == nil || ack["archivedAt"] != *saved.ArchivedAt || ack["error"] != nil || ack["canceled"] != false {
+		t.Fatalf("lost durable archive stamp during cleanup: %+v, saved=%+v", ack, saved.ArchivedAt)
+	}
+}
+
+func TestMCPWorkspaceArchiveRetainsManagedDirectoryOnFailedClose(t *testing.T) {
+	srv := newAgentCreateTestServer(t)
+	_, ws, err := srv.ensureWorkspaceForCwd(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws.IsBySpaceOwnedDirectory = true
+	if err := srv.store.UpsertWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "managed-close", WorkspaceID: ws.WorkspaceID, Cwd: ws.Cwd})
+	peer := &retryWorkspaceCloseSession{recordingNativeSession: newRecordingNativeSession()}
+	if _, err := srv.registerAgentSession(rec, peer); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &mcpServerRuntime{s: srv}
+	blocked, result, err := runtime.mcpArchiveWorkspace(t.Context(), map[string]any{"workspaceId": ws.WorkspaceID, "force": true})
+	left, _ := result["directoryLeftBehind"].(map[string]any)
+	if err != nil || blocked != nil || result["removedDirectory"] != false || left["path"] != ws.Cwd || !isDirectory(ws.Cwd) {
+		t.Fatalf("expected committed archive with retained directory, got %+v blocked=%v err=%v exists=%v", result, blocked, err, isDirectory(ws.Cwd))
+	}
+	if saved, ok := srv.workspaceRecord(ws.WorkspaceID); !ok || saved.ArchivedAt == nil || peer.attempts != 1 {
+		t.Fatalf("did not commit before cleanup: %+v attempts=%d", saved, peer.attempts)
+	}
 }
 
 func TestWorkspaceArchiveDrainsFailedCloseBeforeUnarchive(t *testing.T) {

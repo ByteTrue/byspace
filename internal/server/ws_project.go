@@ -568,9 +568,6 @@ func (s *Server) handleWorkspaceMutation(ctx context.Context, sink frameSink, ms
 		BranchName       string `json:"branchName"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	if msgType == "archive_workspace_request" && req.WorkspaceID != "" {
-		s.closeWorkspaceServiceTunnels(req.WorkspaceID)
-	}
 	ids := make([]string, 1)
 	ids[0] = req.WorkspaceID
 	if msgType == "byspace_worktree_archive_request" {

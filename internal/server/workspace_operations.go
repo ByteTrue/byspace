@@ -41,7 +41,10 @@ type workspaceOperationResult struct {
 	archivedAt *string
 	left       *directoryLeftBehind
 	canceled   bool
-	err        error
+	// Only err rejects the operation. shutdownErr prevents directory removal
+	// after a successful commit and stays visible to local cleanup callers.
+	shutdownErr error
+	err         error
 }
 
 const (
@@ -176,13 +179,11 @@ func (s *Server) reserveWorkspaceOperation(ctx context.Context, kind workspaceOp
 			if stamp == "" {
 				stamp = time.Now().UTC().Format(time.RFC3339Nano)
 			}
-			op.result.left, op.result.err = s.archiveWithConfirmation(ctx, ids, stamp, force, archiveID)
+			op.result = s.archiveWithConfirmation(ctx, ids, stamp, force, archiveID)
 			if kind == archiveOperation && len(ids) == 1 {
-				rec, found := s.workspaceRecord(ids[0])
-				if !found && op.result.err == nil {
+				if op.result.archivedAt == nil && op.result.err == nil {
 					op.result.err = errors.New("Workspace not found: " + ids[0])
 				}
-				op.result.archivedAt = rec.ArchivedAt
 				if errors.Is(op.result.err, context.Canceled) {
 					op.result = workspaceOperationResult{canceled: true}
 				}

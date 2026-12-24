@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -65,17 +66,24 @@ func (s *Server) closeWorkspaceScriptTunnelForTerminal(workspaceID, scriptName, 
 	s.tunnelManager.closeExposureOwned(context.Background(), scriptTunnelExposureID(workspaceID, scriptName), terminalID)
 }
 
-func (s *Server) closeWorkspaceServiceTunnels(workspaceID string) {
+func (s *Server) closeWorkspaceServiceTunnels(workspaceID string) error {
 	if s.tunnelManager == nil {
-		return
+		return nil
 	}
+	// A timeout leaves the close job with the manager. Keep the checkout
+	// until every service in this workspace has actually stopped.
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	var shutdownErr error
 	prefix := "service:" + workspaceID + ":"
 	for _, exposure := range s.tunnelManager.listExposures() {
 		id, _ := exposure["id"].(string)
 		if strings.HasPrefix(id, prefix) {
-			s.tunnelManager.closeExposure(context.Background(), id)
+			_, err := s.tunnelManager.closeExposure(ctx, id)
+			shutdownErr = errors.Join(shutdownErr, err)
 		}
 	}
+	return shutdownErr
 }
 
 func (s *Server) openWorkspaceScriptTunnel(ctx context.Context, workspaceID, scriptName, providerID string) (map[string]any, error) {

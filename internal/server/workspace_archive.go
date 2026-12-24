@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -45,7 +46,7 @@ func (s *Server) checkArchiveChanges(ctx context.Context, path string, ids []str
 
 func (s *Server) archiveWorkspaces(ctx context.Context, ids []string, now string) (*directoryLeftBehind, error) {
 	result := s.reserveWorkspaceOperation(ctx, archiveOperation, ids, false, now, "")()
-	return result.left, result.err
+	return result.left, errors.Join(result.err, result.shutdownErr)
 }
 
 // archiveWithConfirmation archives workspace records and then deletes the BySpace-owned worktree behind
@@ -60,29 +61,26 @@ func (s *Server) archiveWorkspaces(ctx context.Context, ids []string, now string
 //   - Only BySpace-owned worktrees are deleted. A checkout the user made by hand is not ours.
 //   - The teardown commands run before the delete and a failure keeps the directory. Deleting on a
 //     failed teardown removes the evidence needed to fix it.
-//
-// Returns a message describing why the directory is still on disk, or nil when it is gone (or was
-// never ours to remove).
-func (s *Server) archiveWithConfirmation(ctx context.Context, ids []string, now string, force bool, requestID string) (*directoryLeftBehind, error) {
+func (s *Server) archiveWithConfirmation(ctx context.Context, ids []string, now string, force bool, requestID string) workspaceOperationResult {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return workspaceOperationResult{err: err}
 	}
 	if len(ids) > 0 && !force {
 		if rec, ok := s.workspaceRecord(ids[0]); ok && rec.ArchivedAt == nil {
 			if err := s.checkArchiveChanges(ctx, rec.Cwd, ids); err != nil {
-				return nil, err
+				return workspaceOperationResult{err: err}
 			}
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return workspaceOperationResult{err: err}
 	}
 	// Native and local archive must agree. Once native archival starts, finish
 	// recording its exact stamp so an Undo can restore just those sessions.
 	commitCtx := context.WithoutCancel(ctx)
 	records, err := s.store.ListWorkspaces()
 	if err != nil {
-		return nil, err
+		return workspaceOperationResult{err: err}
 	}
 	byID := make(map[string]store.WorkspaceRecord, len(records))
 	for _, rec := range records {
@@ -107,47 +105,51 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, ids []string, now 
 		targets = append(targets, rec)
 	}
 	if len(targets) == 0 {
-		return nil, nil
+		if len(ids) == 1 {
+			return workspaceOperationResult{archivedAt: byID[ids[0]].ArchivedAt}
+		}
+		return workspaceOperationResult{}
 	}
 	plan, err := s.store.PlanWorkspaceArchive(targets, nil)
 	if err != nil {
-		return nil, err
+		return workspaceOperationResult{err: err}
 	}
 	saved, err := s.commitArchive(commitCtx, plan, now)
 	if err != nil {
-		return nil, err
+		return workspaceOperationResult{err: err}
 	}
-	archived := saved.Workspaces
-	shutdownErr := saved.shutdownErr
-	for _, rec := range archived {
+	// Return the committed stamp even if the registry becomes unreadable during
+	// cleanup. Clients interpret a rejection as permission to undo their UI change.
+	result := workspaceOperationResult{archivedAt: saved.Workspaces[0].ArchivedAt, shutdownErr: saved.shutdownErr}
+	target := saved.Workspaces[0]
+	for _, rec := range saved.Workspaces {
 		if prj, ok := s.projectForWorkspace(rec.ProjectID); ok {
 			s.broadcastWorkspaceUpsert(rec, prj)
 		}
-		shutdownErr = errors.Join(shutdownErr, s.releaseArchivedWorkspaceObservation(commitCtx, rec.WorkspaceID))
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	// Trust belongs to the checkout: a second workspace must not authorize a
-	// blocked change request's teardown, even when the user confirmed deletion.
-	target := archived[0]
-	for _, rec := range archived {
+		if err := s.releaseArchivedWorkspaceObservation(commitCtx, rec.WorkspaceID); err != nil {
+			slog.Warn("workspace archived with an active checkout observer", "workspaceId", rec.WorkspaceID, "error", err)
+			result.shutdownErr = errors.Join(result.shutdownErr, err)
+		}
+		// Trust belongs to the checkout. An unblocked sibling cannot authorize teardown.
 		if rec.UntrustedSource.IsBlocked() {
 			target = rec
-			break
 		}
 	}
-	if shutdownErr != nil {
+	if err := ctx.Err(); err != nil {
+		result.err = err
+		return result
+	}
+	if result.shutdownErr != nil {
 		if owned := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), target.Cwd); owned.Owned {
-			return &directoryLeftBehind{Path: owned.Path, Reason: shutdownErr.Error()}, nil
+			result.left = &directoryLeftBehind{Path: owned.Path, Reason: result.shutdownErr.Error()}
+		} else if target.IsBySpaceOwnedDirectory {
+			result.left = &directoryLeftBehind{Path: target.Cwd, Reason: "Workspace processes did not stop"}
 		}
-		return nil, shutdownErr
+		return result
 	}
-	left := s.removeArchivedWorktree(ctx, target, force)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	return left, nil
+	result.left = s.removeArchivedWorktree(ctx, target, force)
+	result.err = ctx.Err()
+	return result
 }
 
 // adoptWorktreePlacement gives a workspace created on a BySpace worktree directory the worktree

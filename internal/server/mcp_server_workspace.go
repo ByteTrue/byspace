@@ -914,7 +914,7 @@ func (r *mcpServerRuntime) mcpArchiveWorkspace(ctx context.Context, input map[st
 			removedDirectory = true
 		}
 	}
-	if ws.IsBySpaceOwnedDirectory {
+	if ws.IsBySpaceOwnedDirectory && !result.canceled && result.shutdownErr == nil && result.left == nil {
 		if err := os.RemoveAll(ws.Cwd); err == nil {
 			removedDirectory = true
 		}

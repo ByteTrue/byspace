@@ -214,7 +214,10 @@ func (s *Server) retireArchivedAgents(saved store.ArchivePlan, owners map[string
 	}
 	// Agents can spawn terminals and setup, so always stop those last.
 	for _, ws := range saved.Workspaces {
-		shutdownErr = errors.Join(shutdownErr, s.stopWorkspaceTerminals(ws.WorkspaceID), s.stopWorkspaceSetup(ws.WorkspaceID))
+		shutdownErr = errors.Join(shutdownErr,
+			s.closeWorkspaceServiceTunnels(ws.WorkspaceID),
+			s.stopWorkspaceTerminals(ws.WorkspaceID),
+			s.stopWorkspaceSetup(ws.WorkspaceID))
 	}
 	return shutdownErr
 }
