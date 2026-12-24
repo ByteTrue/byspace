@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -116,7 +117,7 @@ func hostOfURL(raw string) string {
 
 type tunnelCLIProcessHandle struct {
 	cmd     *exec.Cmd
-	reader  *os.File
+	reader  io.ReadCloser
 	events  tunnelExposureProviderEvents
 	context context.Context
 	onLine  func(string) bool
@@ -129,11 +130,7 @@ type tunnelCLIProcessHandle struct {
 	watchDone   chan struct{}
 	waitErr     error
 
-	eventMu     sync.Mutex
-	eventQueue  []func()
-	eventWake   chan struct{}
-	eventClosed bool
-	eventDone   chan struct{}
+	callbackMu sync.Mutex
 
 	readerCloseOnce    sync.Once
 	mu                 sync.Mutex
@@ -141,7 +138,7 @@ type tunnelCLIProcessHandle struct {
 	closing            bool
 	closed             bool
 	naturalShutdownErr error
-	inEventCallback    bool
+	terminalSent       bool
 
 	shutdownProcessTree func(pid int, done <-chan struct{}, identity string) error
 	shutdownMu          sync.Mutex
@@ -164,8 +161,6 @@ func startTunnelCLIProcessWithShutdown(cmd *exec.Cmd, ctx context.Context, event
 		done:                make(chan struct{}),
 		waitDone:            make(chan struct{}),
 		watchDone:           make(chan struct{}),
-		eventWake:           make(chan struct{}, 1),
-		eventDone:           make(chan struct{}),
 		shutdownProcessTree: shutdown,
 	}
 	handle.onLine = func(line string) bool {
@@ -189,81 +184,47 @@ func startTunnelCLIProcessWithShutdown(cmd *exec.Cmd, ctx context.Context, event
 	_ = writer.Close()
 	handle.reader = reader
 	handle.identity = proc.CaptureProcessIdentity(cmd.Process.Pid)
-	go handle.runEvents()
 	go handle.waitProcess()
 	go handle.runScanner(reader)
 	go handle.watchContext(ctx)
 	return handle, nil
 }
 
-func (h *tunnelCLIProcessHandle) emitEvent(deliver func()) {
-	if h.eventWake == nil {
-		deliver()
-		return
-	}
-	h.eventMu.Lock()
-	if h.eventClosed {
-		h.eventMu.Unlock()
-		return
-	}
-	h.eventQueue = append(h.eventQueue, deliver)
-	h.eventMu.Unlock()
-	select {
-	case h.eventWake <- struct{}{}:
-	default:
-	}
-}
-
-func (h *tunnelCLIProcessHandle) closeEvents() {
-	if h.eventWake == nil {
-		return
-	}
-	h.eventMu.Lock()
-	h.eventClosed = true
-	h.eventMu.Unlock()
-	select {
-	case h.eventWake <- struct{}{}:
-	default:
-	}
-}
-
-func (h *tunnelCLIProcessHandle) runEvents() {
-	defer close(h.eventDone)
-	for {
-		h.eventMu.Lock()
-		if len(h.eventQueue) == 0 {
-			if h.eventClosed {
-				h.eventMu.Unlock()
-				return
-			}
-			h.eventMu.Unlock()
-			<-h.eventWake
-			continue
-		}
-		deliver := h.eventQueue[0]
-		h.eventQueue[0] = nil
-		h.eventQueue = h.eventQueue[1:]
-		h.eventMu.Unlock()
-		h.mu.Lock()
-		h.inEventCallback = true
-		h.mu.Unlock()
-		deliver()
-		h.mu.Lock()
-		h.inEventCallback = false
-		h.mu.Unlock()
-	}
-}
-
 func (h *tunnelCLIProcessHandle) reportReady(url, stability, detail string) {
+	h.callbackMu.Lock()
+	defer h.callbackMu.Unlock()
 	h.mu.Lock()
-	if h.ready || h.closing || h.closed {
+	if h.ready || h.closing || h.closed || h.terminalSent {
 		h.mu.Unlock()
 		return
 	}
 	h.ready = true
 	h.mu.Unlock()
 	if h.events.OnEvent != nil {
-		h.emitEvent(func() { h.events.OnEvent("ready", url, stability, detail, "") })
+		h.events.OnEvent("ready", url, stability, detail, "")
+	}
+}
+
+func (h *tunnelCLIProcessHandle) emitTerminal(closeFailed bool, message string) {
+	h.callbackMu.Lock()
+	defer h.callbackMu.Unlock()
+	h.mu.Lock()
+	if h.terminalSent {
+		h.mu.Unlock()
+		return
+	}
+	h.terminalSent = true
+	h.mu.Unlock()
+	if closeFailed {
+		if h.events.OnCloseFailed != nil {
+			h.events.OnCloseFailed(message)
+		} else if h.events.OnClosed != nil {
+			h.events.OnClosed(message)
+		}
+		return
+	}
+	if h.events.OnClosed != nil {
+		h.events.OnClosed(message)
 	}
 }
 
@@ -276,7 +237,9 @@ func (h *tunnelCLIProcessHandle) watchContext(ctx context.Context) {
 	}
 	select {
 	case <-ctx.Done():
-		_ = h.close(false, false)
+		if err := h.close(); err != nil {
+			h.emitTerminal(true, fmt.Sprintf("Tunnel context ended but its process tree could not be shut down: %v", err))
+		}
 	case <-h.done:
 	}
 }
@@ -338,15 +301,22 @@ func (h *tunnelCLIProcessHandle) shutdownTree() error {
 	return nil
 }
 
-func (h *tunnelCLIProcessHandle) runScanner(reader *os.File) {
+func tunnelNaturalCleanupFailure(shutdownErr, waitErr error) string {
+	message := fmt.Sprintf("Tunnel process exited but its process tree could not be shut down: %v", shutdownErr)
+	if waitErr != nil {
+		message = fmt.Sprintf("%s; tunnel process: %v", message, waitErr)
+	}
+	return message
+}
+
+func (h *tunnelCLIProcessHandle) runScanner(reader io.Reader) {
 	defer close(h.done)
 	defer h.closeReader()
-	defer h.closeEvents()
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for scanner.Scan() {
 		h.mu.Lock()
-		suppressed := h.closing || h.closed
+		suppressed := h.closing || h.closed || h.terminalSent
 		h.mu.Unlock()
 		if suppressed {
 			continue
@@ -366,24 +336,19 @@ func (h *tunnelCLIProcessHandle) runScanner(reader *os.File) {
 	shutdownErr := h.naturalShutdownErr
 	h.mu.Unlock()
 	if closed {
-		if h.events.OnClosed != nil {
-			h.emitEvent(func() { h.events.OnClosed("") })
-		}
+		h.emitTerminal(false, "")
 		return
 	}
 	if closing {
+		if shutdownErr != nil {
+			h.emitTerminal(true, tunnelNaturalCleanupFailure(shutdownErr, h.waitErr))
+			return
+		}
+		h.emitTerminal(false, "")
 		return
 	}
 	if shutdownErr != nil {
-		message := fmt.Sprintf("Tunnel process exited but its process tree could not be shut down: %v", shutdownErr)
-		if h.waitErr != nil {
-			message = fmt.Sprintf("%s; tunnel process: %v", message, h.waitErr)
-		}
-		if h.events.OnCloseFailed != nil {
-			h.emitEvent(func() { h.events.OnCloseFailed(message) })
-		} else if h.events.OnClosed != nil {
-			h.emitEvent(func() { h.events.OnClosed(message) })
-		}
+		h.emitTerminal(true, tunnelNaturalCleanupFailure(shutdownErr, h.waitErr))
 		return
 	}
 	message := ""
@@ -394,49 +359,18 @@ func (h *tunnelCLIProcessHandle) runScanner(reader *os.File) {
 		if message == "" {
 			message = "Tunnel process exited before reporting a URL"
 		}
-		if h.events.OnClosed != nil {
-			h.emitEvent(func() { h.events.OnClosed(message) })
-		}
+		h.emitTerminal(false, message)
 		return
 	}
 	if message == "" {
 		message = "Tunnel process exited"
 	}
-	if h.events.OnClosed != nil {
-		h.emitEvent(func() { h.events.OnClosed(message) })
-	}
+	h.emitTerminal(false, message)
 }
 
-func (h *tunnelCLIProcessHandle) joinWorkers(waitWatcher, waitEvents bool) {
-	if h.done != nil {
-		<-h.done
-	}
-	if h.waitDone != nil {
-		<-h.waitDone
-	}
-	if waitWatcher && h.watchDone != nil {
-		<-h.watchDone
-	}
-	if !waitEvents {
-		return
-	}
-	h.mu.Lock()
-	inCallback := h.inEventCallback
-	h.mu.Unlock()
-	if inCallback {
-		// Reentrant Close from an event callback cannot wait for its own worker.
-		return
-	}
-	if h.eventDone != nil {
-		<-h.eventDone
-	}
-}
-
-// close serializes cleanup through shutdownTree, marks the close intent before attempting
-// shutdown so no ready or natural-exit callback can leak during the attempt, and joins the
-// lifecycle workers after a successful shutdown. The context watcher and reentrant callback
-// Close skip only the workers they cannot wait on without self-waiting.
-func (h *tunnelCLIProcessHandle) close(waitWatcher, waitEvents bool) error {
+// Close marks close intent and cleans up the process tree. It is safe to call
+// reentrantly from an event callback because it does not wait on workers.
+func (h *tunnelCLIProcessHandle) close() error {
 	h.mu.Lock()
 	h.closing = true
 	h.mu.Unlock()
@@ -447,12 +381,30 @@ func (h *tunnelCLIProcessHandle) close(waitWatcher, waitEvents bool) error {
 	h.closed = true
 	h.mu.Unlock()
 	h.closeReader()
-	h.joinWorkers(waitWatcher, waitEvents)
 	return nil
 }
 
 func (h *tunnelCLIProcessHandle) Close() error {
-	return h.close(true, true)
+	return h.close()
+}
+
+// CloseAndWait is the manager shutdown barrier: after a successful process-tree
+// cleanup it joins the scanner, process waiter and context watcher, including any
+// event callback they are delivering.
+func (h *tunnelCLIProcessHandle) CloseAndWait() error {
+	if err := h.close(); err != nil {
+		return err
+	}
+	if h.done != nil {
+		<-h.done
+	}
+	if h.waitDone != nil {
+		<-h.waitDone
+	}
+	if h.watchDone != nil {
+		<-h.watchDone
+	}
+	return nil
 }
 
 // Tailscale Funnel
