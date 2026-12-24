@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import test from "node:test";
 import { partition, timings } from "./ci-shards.mjs";
 import { browserShard, fileFilter } from "./playwright-shard.mjs";
@@ -54,5 +55,14 @@ test("bad shard inputs cannot turn into empty or full-suite runs", () => {
     ...Object.values(timings.server),
   ]) {
     assert.ok(Number.isSafeInteger(ms) && ms > 0);
+  }
+});
+
+test("recorded browser timings name current spec files", () => {
+  for (const name of Object.keys(timings.browser)) {
+    assert.ok(
+      existsSync(new URL("../web/e2e/browser/" + name, import.meta.url)),
+      "stale browser timing: " + name,
+    );
   }
 });

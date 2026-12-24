@@ -199,7 +199,6 @@
     "web/src/provider-settings/internal/discovered-models.ts",
     "web/src/review/index.ts",
     "web/src/runtime/activity/index.ts",
-    "web/src/runtime/replica-cache/row-store-factory.ts",
     "web/src/sidebar-selection/index.ts",
     "web/src/subagents/index.ts",
     "web/src/subagents/policies.ts",
