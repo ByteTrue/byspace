@@ -223,7 +223,7 @@ func daemonSocketPath(addr string) (string, bool) {
 	if trimmed == "" || strings.Contains(trimmed, "://") {
 		return "", false
 	}
-	if filepath.IsAbs(trimmed) || strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, `\\.\pipe\`) {
+	if filepath.IsAbs(trimmed) || strings.HasPrefix(trimmed, "/") || strings.HasPrefix(strings.ToLower(trimmed), `\\.\pipe\`) {
 		return trimmed, true
 	}
 	// A relative path with a separator is a socket too; a bare "host:port" is not.
@@ -233,13 +233,37 @@ func daemonSocketPath(addr string) (string, bool) {
 	return "", false
 }
 
+// HelloRejectedError is the structured refusal a daemon sends before closing the socket.
+type HelloRejectedError struct {
+	Reason  string
+	Accepts []string
+	Message string
+}
+
+func (e *HelloRejectedError) Error() string {
+	reason := strings.TrimSpace(e.Reason)
+	if reason == "" {
+		reason = "connection refused"
+	}
+	text := "daemon rejected hello: " + reason
+	if len(e.Accepts) > 0 {
+		text += " (accepts: " + strings.Join(e.Accepts, ", ") + ")"
+	}
+	if message := strings.TrimSpace(e.Message); message != "" {
+		text += ": " + message
+	}
+	return text
+}
+
 // sessionFrame is one message the daemon sent inside a session envelope.
 type sessionFrame struct {
 	Type    string
 	Payload json.RawMessage
 }
 
-// readSessionFrame reads until the next session frame and returns it.
+// readSessionFrame reads until the next session frame and returns it. A structured
+// hello.rejected refusal is returned as an error instead of being skipped until the socket
+// closes with a bare EOF.
 func readSessionFrame(ctx context.Context, ws *websocket.Conn) (sessionFrame, error) {
 	for {
 		_, data, err := ws.Read(ctx)
@@ -247,16 +271,34 @@ func readSessionFrame(ctx context.Context, ws *websocket.Conn) (sessionFrame, er
 			return sessionFrame{}, err
 		}
 		var envelope struct {
-			Type    string `json:"type"`
-			Message struct {
-				Type    string          `json:"type"`
-				Payload json.RawMessage `json:"payload"`
-			} `json:"message"`
+			Type    string          `json:"type"`
+			Reason  string          `json:"reason"`
+			Accepts []string        `json:"accepts"`
+			Message json.RawMessage `json:"message"`
 		}
-		if json.Unmarshal(data, &envelope) != nil || envelope.Type != "session" {
+		if json.Unmarshal(data, &envelope) != nil {
 			continue
 		}
-		return sessionFrame{Type: envelope.Message.Type, Payload: envelope.Message.Payload}, nil
+		if envelope.Type == "hello.rejected" {
+			var message string
+			_ = json.Unmarshal(envelope.Message, &message)
+			return sessionFrame{}, &HelloRejectedError{
+				Reason:  strings.TrimSpace(envelope.Reason),
+				Accepts: envelope.Accepts,
+				Message: strings.TrimSpace(message),
+			}
+		}
+		if envelope.Type != "session" {
+			continue
+		}
+		var body struct {
+			Type    string          `json:"type"`
+			Payload json.RawMessage `json:"payload"`
+		}
+		if json.Unmarshal(envelope.Message, &body) != nil || body.Type == "" {
+			continue
+		}
+		return sessionFrame{Type: body.Type, Payload: body.Payload}, nil
 	}
 }
 

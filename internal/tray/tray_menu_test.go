@@ -3,6 +3,7 @@ package tray
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -362,4 +363,51 @@ func isolatedServerOptions(t *testing.T, opts server.Options) server.Options {
 	t.Helper()
 	opts.PiCommand = providerfixture.Configure(t, opts.HomeDir, opts.PiCommand)
 	return opts
+}
+
+func TestTraySurfacesStructuredHelloRejection(t *testing.T) {
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	t.Setenv("BYSPACE_PASSWORD", "tray-owner-refusal")
+	homeDir := t.TempDir()
+	srv, err := server.New(isolatedServerOptions(t, server.Options{HomeDir: homeDir, Version: "0.33.2"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+
+	connection := &daemonConnection{addr: func() string { return strings.TrimPrefix(ts.URL, "http://") }}
+	_, err = connection.UpdateState(context.Background())
+	if err == nil {
+		t.Fatal("tray connected to a password-protected daemon without a credential")
+	}
+	var rejection *HelloRejectedError
+	if !errors.As(err, &rejection) {
+		t.Fatalf("tray error = %T %v, want *HelloRejectedError", err, err)
+	}
+	if rejection.Reason != "password_required" {
+		t.Fatalf("rejection reason = %q, want password_required", rejection.Reason)
+	}
+	if !slices.Contains(rejection.Accepts, "password") {
+		t.Fatalf("rejection accepts = %v, want password", rejection.Accepts)
+	}
+	if rejection.Message == "" {
+		t.Fatal("rejection message is empty")
+	}
+	if strings.Contains(err.Error(), "EOF") {
+		t.Fatalf("tray lost the structured refusal to a socket EOF: %v", err)
+	}
+	if !strings.Contains(err.Error(), "password_required") || !strings.Contains(err.Error(), "password") {
+		t.Fatalf("tray error text = %q, want reason and accepted methods", err.Error())
+	}
+
+	var labels []string
+	menu := trayMenuActions(trayWordsForLocale("en"), connection, func(string) error { return nil }, func() {}, func(label string) {
+		labels = append(labels, label)
+	})
+	menu.onCheck()
+	if len(labels) == 0 || !strings.Contains(labels[len(labels)-1], "password_required") {
+		t.Fatalf("tray rendered %v, want the structured refusal reason", labels)
+	}
 }
