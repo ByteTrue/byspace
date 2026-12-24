@@ -217,6 +217,153 @@ func unrelatedValue() string {
   );
 }
 
+test("straight-line overwrites, local shadows and var aliases follow the decoded value", () => {
+  const fixtureRoot = mkdtempSync(join(tmpdir(), "byspace-parity-audit-"));
+  try {
+    writeStraightLineFixture(fixtureRoot);
+    const report = runAudit(fixtureRoot);
+    assert.deepEqual(report.inbound, []);
+    assert.deepEqual(report.ignored, [
+      { field: "aliasShadowed", ident: "AliasShadowed" },
+      { field: "blank", ident: "Blank" },
+      { field: "blockedPass", ident: "BlockedPass" },
+      { field: "overwritten", ident: "Overwritten" },
+      { field: "shadowed", ident: "Shadowed" },
+      { field: "varShadowed", ident: "VarShadowed" },
+    ]);
+    assert.equal(auditExitCode(report), 1);
+  } finally {
+    rmSync(fixtureRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+function writeStraightLineFixture(root) {
+  mkdirSync(join(root, "web/src/protocol"), { recursive: true });
+  mkdirSync(join(root, "internal/server"), { recursive: true });
+  mkdirSync(join(root, "internal/agent/pi"), { recursive: true });
+  writeFileSync(
+    join(root, "web/src/protocol/messages.ts"),
+    `import { z } from "zod";
+export const DemoRequestSchema = z.object({
+  type: z.literal("demo.request"),
+  requestId: z.string(),
+  shadowed: z.string().optional(),
+  overwritten: z.string().optional(),
+  blank: z.string().optional(),
+  afterScope: z.string().optional(),
+  readBeforeWrite: z.string().optional(),
+  selfRead: z.string().optional(),
+  aliased: z.string().optional(),
+  shortAliased: z.string().optional(),
+  ptrAliased: z.string().optional(),
+  varPtrAliased: z.string().optional(),
+  typedAliased: z.string().optional(),
+  aliasShadowed: z.string().optional(),
+  varShadowed: z.string().optional(),
+  passed: z.string().optional(),
+  blockedPass: z.string().optional(),
+});
+export const SessionInboundMessageSchema = z.discriminatedUnion("type", [DemoRequestSchema]);
+`,
+  );
+  writeFileSync(
+    join(root, "internal/server/demo.go"),
+    `package server
+
+import (
+  "context"
+  "encoding/json"
+  "fmt"
+)
+
+type frameSink struct{}
+
+type Server struct{}
+
+type namedRequest struct {
+  TypedAliased string \`json:"typedAliased"\`
+}
+
+type otherRequest struct {
+  Shadowed      string
+  AliasShadowed string
+  VarShadowed   string
+}
+
+func unrelated() otherRequest {
+  return otherRequest{}
+}
+
+func respond(values ...any) {}
+
+func (s *Server) dispatch(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) {
+  switch msgType {
+  case "demo.request":
+    var req struct {
+      RequestID       string \`json:"requestId"\`
+      Shadowed        string \`json:"shadowed"\`
+      Overwritten     string \`json:"overwritten"\`
+      Blank           string \`json:"blank"\`
+      AfterScope      string \`json:"afterScope"\`
+      ReadBeforeWrite string \`json:"readBeforeWrite"\`
+      SelfRead        string \`json:"selfRead"\`
+      Aliased         string \`json:"aliased"\`
+      ShortAliased    string \`json:"shortAliased"\`
+      PtrAliased      string \`json:"ptrAliased"\`
+      VarPtrAliased   string \`json:"varPtrAliased"\`
+      AliasShadowed   string \`json:"aliasShadowed"\`
+      VarShadowed     string \`json:"varShadowed"\`
+    }
+    _ = json.Unmarshal(raw, &req)
+    respond(req.RequestID)
+    if true {
+      req := unrelated()
+      respond(req.Shadowed)
+    }
+    req.Overwritten = "new"
+    respond(req.Overwritten)
+    _ = req.Blank
+    respond(req.AfterScope)
+    respond(req.ReadBeforeWrite)
+    req.ReadBeforeWrite = "new"
+    req.SelfRead = req.SelfRead + "x"
+    var alias = req
+    respond(alias.Aliased)
+    shortAlias := req
+    respond(shortAlias.ShortAliased)
+    ptrAlias := &req
+    respond(ptrAlias.PtrAliased)
+    var varPtr = &req
+    respond(varPtr.VarPtrAliased)
+    var named namedRequest
+    _ = json.Unmarshal(raw, &named)
+    var typedAlias *namedRequest = &named
+    respond(typedAlias.TypedAliased)
+    if true {
+      alias := unrelated()
+      respond(alias.AliasShadowed)
+    }
+    if true {
+      var req = unrelated()
+      respond(req.VarShadowed)
+    }
+    var passed struct {
+      Passed string \`json:"passed"\`
+    }
+    _ = json.Unmarshal(raw, &passed)
+    _ = fmt.Sprint(passed)
+    var blocked struct {
+      BlockedPass string \`json:"blockedPass"\`
+    }
+    _ = json.Unmarshal(raw, &blocked)
+    blocked.BlockedPass = "new"
+    _ = fmt.Sprint(blocked)
+  }
+}
+`,
+  );
+}
+
 test("named and cross-package request structs are resolved in their own package", () => {
   const fixtureRoot = mkdtempSync(join(tmpdir(), "byspace-parity-audit-"));
   try {

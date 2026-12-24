@@ -10,7 +10,7 @@
  *   inbound  —— 客户端发来的 request schema 有哪些字段，Go handler 的 struct 有没有接住并真正使用。
  *   outbound —— 守护进程发出的 payload schema 有哪些字段，Go 有没有真的填。
  *
- * 入站 struct 里解析了但从未被引用的字段和缺失字段一样阻断：值被 `json.Unmarshal` 接住后
+ * 入站 struct 里解析了但从未被读取消费的字段和缺失字段一样阻断：值被 `json.Unmarshal` 接住后
  * 就地丢弃，功能仍然静默退化。
  *
  * 用法：node scripts/go-parity-audit.mjs [--json] [--root <dir>]
@@ -118,13 +118,6 @@ export function auditRouting(schemas, goSource, inboundMembers) {
   return missing.sort();
 }
 
-/**
- * 第二层：字段接住了但没被用。
- *
- * 第一层只要求字段名在 Go 里出现过——一个 `Foo string `json:"foo"`` 就能骗过它，
- * 然后这个值被解析进 struct 就地丢弃。这里按 json tag 反查 Go 标识符，要求它在
- * 声明之外还被引用过（赋值 / 传给下游 / 出现在响应里）。
- */
 /** 所有入站 request schema 的字段并集。 */
 export function inboundFieldUniverse(inboundMembers, schemas) {
   const fields = new Set();
@@ -135,6 +128,14 @@ export function inboundFieldUniverse(inboundMembers, schemas) {
   return fields;
 }
 
+/**
+ * 第二层：字段接住了但没被用。
+ *
+ * 第一层只确认请求 struct 声明了字段并能被解码到目标，不检查之后有没有读取；
+ * 值被解析进 struct 就地丢弃仍会漏过。这里按 json tag 反查 Go 标识符，只认真正读到
+ * 解析值的位置：传给下游 / 出现在响应里 / 先读后写；`_ = req.Field` 和读之前的覆盖
+ * 都不算，局部同名变量按作用域遮蔽，别名按声明追踪。
+ */
 export function auditParsedButIgnored(goSource, fieldUniverse, options = {}) {
   const project = options.project ?? createGoProjectFromSource(goSource);
   const analyzer = options.analyzer ?? createInboundAnalyzer(project);

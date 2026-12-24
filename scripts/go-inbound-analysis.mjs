@@ -1767,6 +1767,7 @@ function analyzeInboundContext(project, state, options) {
   };
   state.contexts.push(context);
   const declarations = collectDeclarations(fn.file, fn, ranges);
+  context.declarations = declarations;
   const calls = findCallsInRanges(fn.file, ranges);
   const assignments = collectTaintAssignments(fn.file, ranges);
   for (const call of calls) {
@@ -1951,7 +1952,9 @@ function usageBinding(target, context, varName, extra = {}) {
 function usageBindingKey(binding) {
   const names = [...binding.varNames].sort().join(",");
   const ranges = binding.ranges.map((range) => `${range.start}-${range.end}`).join(",");
-  return `${binding.target.id}|${binding.func.id}|${names}|${ranges}`;
+  const dead = [...(binding.initialDeadFields ?? [])].sort().join(",");
+  const decls = [...(binding.initialDeclKeys ?? [])].sort().join(",");
+  return `${binding.target.id}|${binding.func.id}|${names}|${ranges}|${dead}|${decls}`;
 }
 
 function targetFieldByGoName(target) {
@@ -1963,19 +1966,92 @@ function targetFieldByGoName(target) {
   return map;
 }
 
-function aliasFromDeclaration(tokens, index, varNames) {
-  const lhs = tokens[index - 1];
-  if (!lhs || lhs.kind !== "ident" || lhs.value === "_") return;
-  const rhs = tokens[index + 1];
-  const rhsNext = tokens[index + 2];
-  if (rhs?.kind === "ident" && varNames.has(rhs.value)) {
-    if (!rhsNext || rhsNext.value === ";" || rhsNext.line > rhs.endLine || rhsNext.value === "}") {
-      varNames.add(lhs.value);
-    }
-    return;
+function declarationKey(decl) {
+  return `${decl.file.path}:${decl.declToken}:${decl.name}`;
+}
+
+function prepareBindingState(binding) {
+  if (binding.analysisState) return binding.analysisState;
+  const targetDeclKeys = new Set(binding.initialDeclKeys ?? []);
+  if (binding.target.decl) targetDeclKeys.add(declarationKey(binding.target.decl));
+  binding.analysisState = {
+    declarations: collectDeclarations(binding.file, binding.func, binding.ranges),
+    initialNames: new Set(binding.varNames),
+    targetDeclKeys,
+    aliasDeclKeys: new Set(),
+    initialDeadFields: new Set(binding.initialDeadFields ?? []),
+    firstWrites: new Map(),
+    deadKeys: new Set(),
+  };
+  return binding.analysisState;
+}
+
+function nameResolvesToTarget(binding, name, tokenIndex) {
+  const state = prepareBindingState(binding);
+  const decl = chooseDeclaration(state.declarations, name, tokenIndex);
+  if (decl) {
+    const key = declarationKey(decl);
+    return state.targetDeclKeys.has(key) || state.aliasDeclKeys.has(key);
   }
-  if (rhs?.value === "&" && rhsNext?.kind === "ident" && varNames.has(rhsNext.value)) {
-    varNames.add(lhs.value);
+  return state.initialNames.has(name);
+}
+
+function rhsIsTargetAlias(binding, rhsTokens, lookupToken) {
+  let nameToken = null;
+  if (rhsTokens.length === 1 && rhsTokens[0].kind === "ident") nameToken = rhsTokens[0];
+  else if (rhsTokens.length === 2 && rhsTokens[0].value === "&" && rhsTokens[1].kind === "ident") {
+    nameToken = rhsTokens[1];
+  }
+  if (!nameToken) return false;
+  return nameResolvesToTarget(binding, nameToken.value, lookupToken);
+}
+
+function recordAliasDeclaration(binding, name, declToken, rhsTokens, lookupToken) {
+  if (name === "_" || !rhsIsTargetAlias(binding, rhsTokens, lookupToken)) return;
+  const state = prepareBindingState(binding);
+  const decl = state.declarations.find(
+    (entry) => entry.name === name && entry.declToken === declToken,
+  );
+  if (decl) state.aliasDeclKeys.add(declarationKey(decl));
+}
+
+function trimmedRhsTokens(binding, rhsStart, rangeEnd) {
+  const tokens = binding.file.tokens;
+  const end = expressionEnd(tokens, binding.file.pairs, rhsStart, rangeEnd, true);
+  let stop = end;
+  while (stop > rhsStart && tokens[stop - 1].value === "}") stop--;
+  return tokens.slice(rhsStart, stop);
+}
+
+function shortAliasAt(binding, index, rangeEnd) {
+  const tokens = binding.file.tokens;
+  const lhs = tokens[index - 1];
+  if (!lhs || lhs.kind !== "ident" || lhs.value === "_" || tokens[index - 2]?.value === ".") return;
+  const rhsTokens = trimmedRhsTokens(binding, index + 1, rangeEnd);
+  recordAliasDeclaration(binding, lhs.value, index, rhsTokens, index);
+}
+
+function varAliasAt(binding, index, rangeEnd) {
+  const tokens = binding.file.tokens;
+  const nameToken = tokens[index + 1];
+  if (!nameToken || nameToken.kind !== "ident" || nameToken.value === "_") return;
+  if (tokens[index + 2]?.value === ",") return;
+  for (let pos = index + 2; pos < rangeEnd; pos++) {
+    const token = tokens[pos];
+    if (token.value === "=") {
+      const rhsTokens = trimmedRhsTokens(binding, pos + 1, rangeEnd);
+      recordAliasDeclaration(binding, nameToken.value, index, rhsTokens, index);
+      return;
+    }
+    if (token.value === ";" || token.value === "{" || token.value === "}") return;
+    if (token.line > tokens[pos - 1].endLine) return;
+    if (
+      token.kind === "punct" &&
+      (token.value === "(" || token.value === "[") &&
+      binding.file.pairs.has(pos)
+    ) {
+      pos = binding.file.pairs.get(pos);
+    }
   }
 }
 
@@ -1992,13 +2068,21 @@ function enqueueMethodUsage(project, messageKey, worklist, target, methodName) {
   });
 }
 
-function selectorBaseName(tokens, fieldIndex, varNames) {
+function selectorBaseName(binding, tokens, fieldIndex) {
   const dot = fieldIndex - 1;
   if (tokens[dot]?.value !== ".") return null;
   const base = tokens[dot - 1];
-  if (base?.kind !== "ident" || !varNames.has(base.value)) return null;
+  if (base?.kind !== "ident") return null;
   if (tokens[dot - 2]?.value === ".") return null;
+  if (!nameResolvesToTarget(binding, base.value, dot - 1)) return null;
   return { dot, name: base.value };
+}
+
+function mapKeyTokens(binding, tokens, index, closeBracket) {
+  const keyTokens = tokens.slice(index + 2, closeBracket);
+  if (keyTokens.length === 1 && keyTokens[0].kind === "string") return [keyTokens[0].value];
+  if (keyTokens.length !== 1 || keyTokens[0].kind !== "ident") return [];
+  return [...(binding.paramStringValues?.get(keyTokens[0].value) ?? [])];
 }
 
 function processMapKeyRead(binding, tokens, pairs, index, target) {
@@ -2006,16 +2090,28 @@ function processMapKeyRead(binding, tokens, pairs, index, target) {
   const closeBracket = pairs.get(index + 1);
   if (closeBracket === undefined) return;
   const state = selectorUsageState(binding.file, index, closeBracket);
-  if (state === "blank" || state === "overwrite") return;
-  const keyTokens = tokens.slice(index + 2, closeBracket);
-  if (keyTokens.length === 1 && keyTokens[0].kind === "string") {
-    target.usedKeys.add(keyTokens[0].value);
+  if (state === "blank") return;
+  const keys = mapKeyTokens(binding, tokens, index, closeBracket);
+  if (state === "overwrite") {
+    for (const key of keys) binding.analysisState.deadKeys.add(key);
     return;
   }
-  if (keyTokens.length !== 1 || keyTokens[0].kind !== "ident") return;
-  const values = binding.paramStringValues?.get(keyTokens[0].value);
-  if (!values) return;
-  for (const value of values) target.usedKeys.add(value);
+  for (const key of keys) {
+    if (!binding.analysisState.deadKeys.has(key)) target.usedKeys.add(key);
+  }
+}
+
+function isFieldDeadAt(binding, jsonName, tokenIndex) {
+  const state = prepareBindingState(binding);
+  if (state.initialDeadFields.has(jsonName)) return true;
+  const writePos = state.firstWrites.get(jsonName);
+  return writePos !== undefined && writePos < tokenIndex;
+}
+
+function fieldWriteEnd(binding, fieldIndex) {
+  const tokens = binding.file.tokens;
+  if (tokens[fieldIndex + 1]?.value !== "=") return fieldIndex;
+  return expressionEnd(tokens, binding.file.pairs, fieldIndex + 2, tokens.length, false);
 }
 
 function processStructSelector(
@@ -2026,26 +2122,44 @@ function processStructSelector(
   index,
   target,
   fieldByGoName,
-  varNames,
 ) {
   const tokens = binding.file.tokens;
   const name = tokens[index].value;
-  const base = selectorBaseName(tokens, index, varNames);
+  const base = selectorBaseName(binding, tokens, index);
   if (!base) return;
   if (fieldByGoName.has(name)) {
-    if (selectorUsageState(binding.file, base.dot, index) === "read") {
-      target.usedJsonFields.add(fieldByGoName.get(name));
+    const jsonName = fieldByGoName.get(name);
+    const state = selectorUsageState(binding.file, base.dot, index);
+    if (state === "read") {
+      if (!isFieldDeadAt(binding, jsonName, index)) target.usedJsonFields.add(jsonName);
+    } else if (state === "overwrite") {
+      const analysis = prepareBindingState(binding);
+      if (!analysis.firstWrites.has(jsonName)) {
+        analysis.firstWrites.set(jsonName, fieldWriteEnd(binding, index));
+      }
     }
     return;
   }
   if (target.typeName) enqueueMethodUsage(project, messageKey, worklist, target, name);
 }
 
-function processBindingToken(project, messageKey, worklist, binding, index, fieldByGoName) {
+function processBindingToken(
+  project,
+  messageKey,
+  worklist,
+  binding,
+  index,
+  fieldByGoName,
+  rangeEnd,
+) {
   const tokens = binding.file.tokens;
   const token = tokens[index];
   if (token.kind === "punct" && token.value === ":=") {
-    aliasFromDeclaration(tokens, index, binding.varNames);
+    shortAliasAt(binding, index, rangeEnd);
+    return;
+  }
+  if (token.kind === "ident" && token.value === "var") {
+    varAliasAt(binding, index, rangeEnd);
     return;
   }
   if (token.kind !== "ident") return;
@@ -2058,24 +2172,28 @@ function processBindingToken(project, messageKey, worklist, binding, index, fiel
       index,
       binding.target,
       fieldByGoName,
-      binding.varNames,
     );
     return;
   }
-  if (binding.target.kind === "map" && binding.varNames.has(token.value)) {
+  if (binding.target.kind === "map" && nameResolvesToTarget(binding, token.value, index)) {
     processMapKeyRead(binding, tokens, binding.file.pairs, index, binding.target);
   }
 }
 
-function passedWholeArgIndices(call, varNames) {
+function passedWholeArgIndices(call, binding) {
   const indices = [];
   for (let argIndex = 0; argIndex < call.args.length; argIndex++) {
-    let argTokens = call.args[argIndex].tokens;
-    if (argTokens[0]?.value === "&") argTokens = argTokens.slice(1);
+    const arg = call.args[argIndex];
+    let argTokens = arg.tokens;
+    let offset = 0;
+    if (argTokens[0]?.value === "&") {
+      argTokens = argTokens.slice(1);
+      offset = 1;
+    }
     if (
       argTokens.length === 1 &&
       argTokens[0].kind === "ident" &&
-      varNames.has(argTokens[0].value)
+      nameResolvesToTarget(binding, argTokens[0].value, arg.start + offset)
     ) {
       indices.push(argIndex);
     }
@@ -2088,15 +2206,40 @@ function isDecodeCall(file, call) {
   return call.name === "Decode";
 }
 
+function deadFieldsAtCall(binding, call) {
+  const dead = new Set();
+  for (const field of binding.target.fields?.values() ?? []) {
+    if (field.jsonName && isFieldDeadAt(binding, field.jsonName, call.openParen)) {
+      dead.add(field.jsonName);
+    }
+  }
+  return dead;
+}
+
+function markWholePassConsumed(binding, call) {
+  const { target } = binding;
+  if (target.kind === "struct" && target.fields) {
+    for (const field of target.fields.values()) {
+      if (!field.jsonName) continue;
+      if (!isFieldDeadAt(binding, field.jsonName, call.openParen)) {
+        target.usedJsonFields.add(field.jsonName);
+      }
+    }
+    return;
+  }
+  target.wholePassed = true;
+}
+
 function followWholePass(project, messageKey, worklist, binding, call) {
   if (isDecodeCall(binding.file, call)) return;
-  const passedIndices = passedWholeArgIndices(call, binding.varNames);
+  const passedIndices = passedWholeArgIndices(call, binding);
   if (!passedIndices.length) return;
   const callee = resolveMethodOrFunc(project, binding.file, binding.func, call);
   if (!callee) {
-    binding.target.wholePassed = true;
+    markWholePassConsumed(binding, call);
     return;
   }
+  const deadFields = deadFieldsAtCall(binding, call);
   for (const argIndex of passedIndices) {
     const param = callee.params[argIndex];
     if (!param?.name) continue;
@@ -2107,6 +2250,7 @@ function followWholePass(project, messageKey, worklist, binding, call) {
       ranges: restrictRangesForFunction(project, callee, messageKey),
       varNames: new Set([param.name]),
       paramStringValues: new Map(),
+      initialDeadFields: deadFields,
     });
   }
 }
@@ -2124,8 +2268,8 @@ function markReturnedBinding(binding, target) {
       ) {
         if (
           tokens[j].kind === "ident" &&
-          binding.varNames.has(tokens[j].value) &&
-          tokens[j - 1]?.value !== "."
+          tokens[j - 1]?.value !== "." &&
+          nameResolvesToTarget(binding, tokens[j].value, j)
         ) {
           target.returned = true;
         }
@@ -2137,12 +2281,13 @@ function markReturnedBinding(binding, target) {
 
 function processBinding(project, messageKey, worklist, binding) {
   const { target, file, ranges } = binding;
+  prepareBindingState(binding);
   const fieldByGoName = targetFieldByGoName(target);
   target.usedJsonFields = target.usedJsonFields ?? new Set();
   target.usedKeys = target.usedKeys ?? new Set();
   for (const range of ranges) {
     for (let i = range.start; i < range.end; i++) {
-      processBindingToken(project, messageKey, worklist, binding, i, fieldByGoName);
+      processBindingToken(project, messageKey, worklist, binding, i, fieldByGoName, range.end);
     }
   }
   for (const call of findCallsInRanges(file, ranges))
@@ -2162,7 +2307,9 @@ function returnedAssignmentBinding(target, context, call) {
     else break;
   }
   if (!leftmost || leftmost === "_") return null;
-  return usageBinding(target, context, leftmost);
+  const decl = chooseDeclaration(context.declarations ?? [], leftmost, call.startToken);
+  const extra = decl ? { initialDeclKeys: [declarationKey(decl)] } : {};
+  return usageBinding(target, context, leftmost, extra);
 }
 
 function markDirectReturnedField(target, context, call) {
@@ -2234,7 +2381,7 @@ function fieldUsageEntries(analysis, allowedFields) {
         entries.get(field.jsonName).push({
           target,
           field,
-          used: Boolean(target.wholePassed || target.usedJsonFields?.has(field.jsonName)),
+          used: Boolean(target.usedJsonFields?.has(field.jsonName)),
         });
       }
     } else if (target.kind === "map") {
