@@ -1,3 +1,5 @@
+import { DaemonRpcError } from "@/daemon-rpc-error";
+
 export type ArchiveAgentFailureKind =
   | "connection"
   | "chiefSession"
@@ -13,17 +15,14 @@ export class ArchiveAgentConnectionUnavailableError extends Error {
   }
 }
 
-// Read the stable RPC code structurally so archive failure policy does not depend on the
-// daemon connection module.
-function readArchiveAgentRpcCode(error: unknown): string | undefined {
-  if (!(error instanceof Error) || error.name !== "DaemonRpcError" || !("code" in error)) {
-    return undefined;
+export function classifyArchiveAgentFailure(error: unknown): ArchiveAgentFailureKind {
+  if (error instanceof ArchiveAgentConnectionUnavailableError) {
+    return "connection";
   }
-  return typeof error.code === "string" ? error.code : undefined;
-}
-
-function classifyArchiveAgentRpcCode(code: string | undefined): ArchiveAgentFailureKind {
-  switch (code) {
+  if (!(error instanceof DaemonRpcError)) {
+    return "unknown";
+  }
+  switch (error.code) {
     case "agent_archive_storage":
       return "storage";
     case "chief_main_session":
@@ -36,11 +35,4 @@ function classifyArchiveAgentRpcCode(code: string | undefined): ArchiveAgentFail
     default:
       return "unknown";
   }
-}
-
-export function classifyArchiveAgentFailure(error: unknown): ArchiveAgentFailureKind {
-  if (error instanceof ArchiveAgentConnectionUnavailableError) {
-    return "connection";
-  }
-  return classifyArchiveAgentRpcCode(readArchiveAgentRpcCode(error));
 }
