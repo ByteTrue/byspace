@@ -265,6 +265,18 @@ export const en = {
       unknownError: "Unknown error",
     },
   },
+  agentArchive: {
+    failure: {
+      title: "Couldn't archive agent",
+      connection: "The host connection is unavailable. Check the connection and try again.",
+      chiefSession: "The Chief main session can't be archived.",
+      notFound: "This agent no longer exists. It may have already been archived or deleted.",
+      permission: "This session doesn't have permission to archive the agent.",
+      storage:
+        "The host couldn't save the archive. Check that its BySpace home is writable, then retry.",
+      unknown: "Something went wrong while archiving on the host. Check the host and try again.",
+    },
+  },
   agentPanel: {
     states: {
       notFound: "Agent not found",

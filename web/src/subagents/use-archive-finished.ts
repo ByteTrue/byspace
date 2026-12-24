@@ -33,7 +33,8 @@ export function useArchiveFinishedSubagents({
       createArchiveFinishedSubagents([], {
         parentAgentId,
         getManagedSubagent: (id) => useSessionStore.getState().sessions[serverId]?.agents.get(id),
-        archiveManagedSubagent: (id) => archiveAgent({ serverId, agentId: id }),
+        archiveManagedSubagent: (id) =>
+          archiveAgent({ serverId, agentId: id }, { reportError: false }),
         dismissProviderSubagents: (ids) => {
           useProviderSubagentStore.getState().hideFromTrack(serverId, parentAgentId, ids);
         },

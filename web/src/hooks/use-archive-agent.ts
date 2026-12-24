@@ -7,9 +7,14 @@ import {
   type QueryClient,
   type QueryKey,
 } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
+import { useToast } from "@/contexts/toast-context";
 import { useSessionStore } from "@/stores/session-store";
 import { agentHistoryQueryKey, allAgentHistoryQueryRootKey } from "./agent-history-query-key";
+import {
+  ArchiveAgentConnectionUnavailableError,
+  archiveAgentFailureToastId,
+  showArchiveAgentFailureToast,
+} from "@/widgets/archive-agent-failure-toast";
 
 export const ARCHIVE_AGENT_PENDING_QUERY_KEY = ["archive-agent-pending"] as const;
 const EMPTY_PENDING_ARCHIVE_AGENT_IDS = new Set<string>();
@@ -17,6 +22,15 @@ const EMPTY_PENDING_ARCHIVE_AGENT_IDS = new Set<string>();
 export interface ArchiveAgentInput {
   serverId: string;
   agentId: string;
+}
+
+export interface ArchiveAgentOptions {
+  reportError?: boolean;
+}
+
+interface ArchiveAgentMutationVariables {
+  input: ArchiveAgentInput;
+  reportError: boolean;
 }
 
 export type ArchiveAgentPendingState = Record<string, true>;
@@ -377,19 +391,21 @@ export function usePendingArchiveAgentIds(serverId: string): ReadonlySet<string>
 
 export function useArchiveAgent() {
   const queryClient = useQueryClient();
-  const { t } = useTranslation();
+  const toast = useToast();
 
   const pendingQuery = useArchiveAgentPendingQuery();
 
   const archiveMutation = useMutation({
-    mutationFn: async (input: ArchiveAgentInput): Promise<{ archivedAt: string }> => {
+    mutationFn: async ({
+      input,
+    }: ArchiveAgentMutationVariables): Promise<{ archivedAt: string }> => {
       const connection = useSessionStore.getState().sessions[input.serverId]?.connection ?? null;
       if (!connection) {
-        throw new Error(t("common.errors.daemonConnectionUnavailable"));
+        throw new ArchiveAgentConnectionUnavailableError();
       }
       return await connection.archiveAgent(input.agentId);
     },
-    onMutate: (input) => {
+    onMutate: ({ input }) => {
       const context: ArchiveAgentMutationContext = {
         agent: getStoredAgentSnapshot(input),
         lists: getArchivedAgentListCacheSnapshot(queryClient, input.serverId),
@@ -410,25 +426,38 @@ export function useArchiveAgent() {
       });
       return context;
     },
-    onSuccess: (result, input) => {
+    onSuccess: (result, { input }) => {
       markAgentArchivedInStore({
         serverId: input.serverId,
         agentId: input.agentId,
         archivedAt: result.archivedAt,
       });
+      toast.dismiss(archiveAgentFailureToastId(input));
     },
-    onError: (_error, input, context) => {
-      if (!context) {
+    onError: (error, { input, reportError }, context) => {
+      if (context) {
+        restoreAgentSnapshot({
+          serverId: input.serverId,
+          agentId: input.agentId,
+          agent: context.agent,
+        });
+        restoreArchivedAgentListCacheSnapshot(queryClient, input.serverId, context.lists);
+      }
+      if (!reportError) {
         return;
       }
-      restoreAgentSnapshot({
-        serverId: input.serverId,
-        agentId: input.agentId,
-        agent: context.agent,
+      const id = archiveAgentFailureToastId(input);
+      showArchiveAgentFailureToast({
+        toast,
+        target: input,
+        error,
+        onRetry: () => {
+          toast.dismiss(id);
+          archiveMutation.mutate({ input, reportError: true });
+        },
       });
-      restoreArchivedAgentListCacheSnapshot(queryClient, input.serverId, context.lists);
     },
-    onSettled: (_result, _error, input) => {
+    onSettled: (_result, _error, { input }) => {
       clearArchiveAgentPending({
         queryClient,
         serverId: input.serverId,
@@ -452,8 +481,8 @@ export function useArchiveAgent() {
   const archiveMutateAsync = archiveMutation.mutateAsync;
 
   const archiveAgent = useCallback(
-    async (input: ArchiveAgentInput): Promise<void> => {
-      await archiveMutateAsync(input);
+    async (input: ArchiveAgentInput, options?: ArchiveAgentOptions): Promise<void> => {
+      await archiveMutateAsync({ input, reportError: options?.reportError ?? true });
     },
     [archiveMutateAsync],
   );

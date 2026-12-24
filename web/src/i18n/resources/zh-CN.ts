@@ -267,6 +267,17 @@ export const zhCN: TranslationResources = {
       unknownError: "未知错误",
     },
   },
+  agentArchive: {
+    failure: {
+      title: "无法归档 Agent",
+      connection: "主机连接不可用。请检查连接后重试。",
+      chiefSession: "Chief 主会话无法归档。",
+      notFound: "此 Agent 已不存在，可能已被归档或删除。",
+      permission: "当前会话没有归档此 Agent 的权限。",
+      storage: "主机无法保存归档。请确认其 BySpace 目录可写，然后重试。",
+      unknown: "主机在归档时出错。请检查主机后重试。",
+    },
+  },
   agentPanel: {
     states: {
       notFound: "未找到 Agent",
