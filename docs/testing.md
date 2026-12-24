@@ -249,7 +249,7 @@ PR checks are routed by the behavior each suite proves, using `.github/ci-paths.
 
 Required matrix legs are declared as statically named jobs. Job-level `if` conditions let GitHub skip an unaffected leg without allocating a runner or losing the required-check name. When verifying a CI run for a change, confirm that the relevant job (`go-tests`, `app-tests`, `playwright`) actually executed rather than being skipped by path filters or cancelled by a later push (`cancel-in-progress`).
 
-Small structural contract tests (`scripts/*.test.mjs`) run unconditionally in the routing job without installing dependencies.
+Most small structural contract tests (`scripts/*.test.mjs`) run in the routing job without installing dependencies. The parity audit tests (`scripts/go-parity-audit.test.mjs`, `scripts/go-emit-parity.test.mjs`) use the TypeScript compiler from the root `devDependencies`, so they need `npm ci` (or a prepared agent worktree) before they run.
 
 ## Agent authentication in tests
 

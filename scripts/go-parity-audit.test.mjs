@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import {
   DEFERRED_INBOUND_FIELDS,
+  auditExitCode,
   auditInbound,
   handlerScopeFor,
   parseProtocolSchemas,
@@ -59,6 +62,75 @@ test("parsed-but-ignored backlog stays at zero", () => {
     `inbound struct fields parsed but never used: ${ignored.map((r) => r.field).join(", ")}`,
   );
 });
+
+test("parsed-but-unused inbound fields fail the audit command", () => {
+  const fixtureRoot = mkdtempSync(join(tmpdir(), "byspace-parity-audit-"));
+  try {
+    writeParityFixture(fixtureRoot, { useParsedOnly: false });
+    const blocked = spawnSync(
+      process.execPath,
+      [join(repoRoot, "scripts/go-parity-audit.mjs"), "--root", fixtureRoot],
+      { cwd: repoRoot, encoding: "utf8" },
+    );
+    assert.equal(blocked.status, 1);
+    assert.match(blocked.stdout, /== 解析了但从未使用 \(1\) — 阻断 ==/);
+    assert.match(blocked.stdout, /parsedOnly \(ParsedOnly\)/);
+    assert.equal(auditExitCode(runAudit(fixtureRoot)), 1);
+
+    writeParityFixture(fixtureRoot, { useParsedOnly: true });
+    const allowed = spawnSync(
+      process.execPath,
+      [join(repoRoot, "scripts/go-parity-audit.mjs"), "--root", fixtureRoot],
+      { cwd: repoRoot, encoding: "utf8" },
+    );
+    assert.equal(allowed.status, 0);
+    assert.equal(auditExitCode(runAudit(fixtureRoot)), 0);
+  } finally {
+    rmSync(fixtureRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+function writeParityFixture(root, { useParsedOnly }) {
+  mkdirSync(join(root, "web/src/protocol"), { recursive: true });
+  mkdirSync(join(root, "internal/server"), { recursive: true });
+  mkdirSync(join(root, "internal/agent/pi"), { recursive: true });
+  writeFileSync(
+    join(root, "web/src/protocol/messages.ts"),
+    `import { z } from "zod";
+export const DemoRequestSchema = z.object({
+  type: z.literal("demo.request"),
+  requestId: z.string(),
+  parsedOnly: z.string().optional(),
+  used: z.string().optional(),
+});
+export const SessionInboundMessageSchema = z.discriminatedUnion("type", [DemoRequestSchema]);
+`,
+  );
+  const parsedOnlyUse = useParsedOnly ? "\n\tmessage := req.ParsedOnly\n\t_ = message" : "";
+  writeFileSync(
+    join(root, "internal/server/demo.go"),
+    `package server
+
+func (s *Server) dispatch(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) {
+	switch msgType {
+	case "demo.request":
+		s.handleDemo(ctx, sink, raw)
+	}
+}
+
+func (s *Server) handleDemo(ctx context.Context, sink frameSink, raw json.RawMessage) {
+	var req struct {
+		RequestID  string \`json:"requestId"\`
+		ParsedOnly string \`json:"parsedOnly"\`
+		Used       string \`json:"used"\`
+	}
+	_ = json.Unmarshal(raw, &req)
+	_ = req.RequestID
+	_ = req.Used${parsedOnlyUse}
+}
+`,
+  );
+}
 
 test("inbound field exemptions are live and never hide a field Go has since parsed", () => {
   const raw = runAudit(undefined, { ignoreDeferred: true });
@@ -233,6 +305,70 @@ export const ExtendedSchema = BaseSchema.omit({ drop: true }).extend({
   assert.deepEqual(schema.fields, ["requestId", "keep", "extra"]);
   assert.deepEqual([...schema.optional], ["extra"]);
   assert.deepEqual([...schema.nullable], ["extra"]);
+});
+
+test("resolves .shape extensions and .options element chains", () => {
+  const source = `
+const BaseSchema = z.object({ id: z.string().optional() });
+export const ExtendedSchema = z.object({ kind: z.literal("x") }).extend(BaseSchema.shape);
+const VariantsSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("a"), a: z.string() }),
+  z.object({ kind: z.literal("b"), config: z.object({ timeout: z.number() }) }),
+]);
+const SelectedSchema = VariantsSchema.options[1].shape.config;
+export const ChosenSchema = z.object({ type: z.literal("chosen"), payload: SelectedSchema });
+`;
+  const schemas = parseSchemaMapFromSource(source);
+  assert.deepEqual(schemas.get("ExtendedSchema").fields, ["kind", "id"]);
+  assert.deepEqual([...schemas.get("ExtendedSchema").optional], ["id"]);
+  assert.deepEqual(schemas.get("SelectedSchema").fields, ["timeout"]);
+  assert.deepEqual(schemas.get("ChosenSchema").fields, ["timeout"]);
+});
+
+test("follows alias chains and terminates schema reference cycles", () => {
+  const source = `
+const LeafSchema = z.object({ leaf: z.string() });
+const AliasSchema = LeafSchema;
+const ANodeSchema = z.object({ type: z.literal("a_node"), b: BNodeSchema });
+const BNodeSchema = z.object({ type: z.literal("b_node"), a: ANodeSchema });
+export const WrappedSchema = z.object({ type: z.literal("wrapped"), payload: AliasSchema });
+`;
+  const schemas = parseSchemaMapFromSource(source);
+  assert.deepEqual(schemas.get("WrappedSchema").fields, ["leaf"]);
+  assert.equal(schemas.get("ANodeSchema").key, "a_node");
+  assert.equal(schemas.get("BNodeSchema").key, "b_node");
+  assert.equal(schemas.get("ANodeSchema").refs.get("b"), "BNodeSchema");
+  assert.equal(schemas.get("BNodeSchema").refs.get("a"), "ANodeSchema");
+});
+
+test("arrow factories and schema-shaped text outside code stay honest", () => {
+  const source = `
+// export const CommentFakeSchema = z.object({ commentFake: z.string() });
+const doc = "export const StringFakeSchema = z.object({ stringFake: z.string() });";
+const pattern = /z[.]object[(][{] regexFake:/;
+const label = \`z.object({ templateFake: z.string() })\`;
+const arrowFactory = (kind: string) => z.object({ type: z.literal(kind), flag: z.boolean() });
+export const ArrowMessageSchema = arrowFactory("arrow_message");
+export const RealSchema = z.object({ type: z.literal("real"), payload: z.object({ real: z.string() }) });
+`;
+  const schemas = parseSchemaMapFromSource(source);
+  assert.deepEqual([...schemas.keys()].sort(), ["ArrowMessageSchema", "RealSchema"]);
+  assert.equal(schemas.get("ArrowMessageSchema").key, "arrow_message");
+  assert.deepEqual(schemas.get("ArrowMessageSchema").fields, ["flag"]);
+  assert.deepEqual(schemas.get("RealSchema").fields, ["real"]);
+});
+
+test("every session union member resolves to a keyed schema", () => {
+  const program = analyzeProtocol(repoRoot);
+  for (const unionName of ["SessionInboundMessageSchema", "SessionOutboundMessageSchema"]) {
+    const members = [...program.unionSchemaMap(unionName)];
+    assert.ok(members.length > 0, `${unionName} should have members`);
+    const broken = members
+      .filter(([, schema]) => !schema || !schema.key)
+      .map(([name]) => name)
+      .sort();
+    assert.deepEqual(broken, [], `${unionName} members without a resolved message key`);
+  }
 });
 
 test("parses inbound union members regardless of export or factory spelling", () => {

@@ -1,14 +1,11 @@
-/* eslint-disable complexity, max-depth -- Pure-Node TypeScript/schema parser; its branches mirror the source grammar. */
-// Pure-Node TypeScript schema discovery for the protocol parity audits.
-//
-// `go-parity-audit.mjs` and `go-emit-parity.mjs` used to read only
-// `web/src/protocol/messages.ts` and match one exact `z.object({` spelling. That silently
-// skipped imported, re-exported, non-exported, chained, and factory-built schemas. This module
-// keeps the audits dependency-free (the parity CI jobs run without `npm ci`) while resolving
-// protocol submodules, imports/re-exports, object spreads, and `schemaRef` payloads.
+/* eslint-disable complexity, max-depth -- TypeScript AST schema evaluator mirrors schema constructors and chain methods. */
+// Protocol schema discovery for the protocol parity audits, built on the TypeScript compiler AST.
+// The audits resolve imports, re-exports, object spreads, factories, chained schema calls, and
+// schemaRef payloads across every non-test module under `web/src/protocol`.
 
 import fs from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 
 const SOURCE_EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"];
 const EMITTED_TO_SOURCE = {
@@ -52,858 +49,193 @@ export function listProtocolFiles(root) {
   return out.sort();
 }
 
-// ---------------------------------------------------------------------------------------------
-// Tokenizer and tiny expression parser
-// ---------------------------------------------------------------------------------------------
-
-function decodeString(raw) {
-  let out = "";
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw[i];
-    if (ch !== "\\") {
-      out += ch;
-      continue;
-    }
-    const next = raw[++i];
-    if (next === undefined) break;
-    if (next === "n") out += "\n";
-    else if (next === "r") out += "\r";
-    else if (next === "t") out += "\t";
-    else if (next === "b") out += "\b";
-    else if (next === "f") out += "\f";
-    else if (next === "v") out += "\v";
-    else if (next === "0") out += "\0";
-    else if (next === "\n") continue;
-    else out += next;
-  }
-  return out;
+function scriptKindFor(file) {
+  if (file.endsWith(".tsx") || file.endsWith(".jsx")) return ts.ScriptKind.TSX;
+  if (file.endsWith(".js") || file.endsWith(".mjs") || file.endsWith(".cjs"))
+    return ts.ScriptKind.JSX;
+  return ts.ScriptKind.TS;
 }
 
-const REGEX_PREFIX_PUNCT = new Set([
-  "(",
-  "[",
-  "{",
-  ",",
-  ":",
-  ";",
-  "=",
-  "=>",
-  "!",
-  "?",
-  "&&",
-  "||",
-  "??",
-  "+",
-  "-",
-  "*",
-  "/",
-  "%",
-]);
-const REGEX_PREFIX_WORDS = new Set([
-  "return",
-  "case",
-  "throw",
-  "typeof",
-  "void",
-  "delete",
-  "in",
-  "of",
-  "yield",
-  "await",
-]);
-
-function tokenize(source) {
-  const tokens = [];
-  let i = 0;
-  const n = source.length;
-  const regexAllowed = () => {
-    const prev = tokens[tokens.length - 1];
-    if (!prev) return true;
-    if (prev.type === "punct") return REGEX_PREFIX_PUNCT.has(prev.value);
-    if (prev.type === "id") return REGEX_PREFIX_WORDS.has(prev.value);
-    return false;
-  };
-  while (i < n) {
-    const ch = source[i];
-    if (/\s/.test(ch)) {
-      i++;
-      continue;
-    }
-    if (ch === "/" && source[i + 1] === "/") {
-      while (i < n && source[i] !== "\n") i++;
-      continue;
-    }
-    if (ch === "/" && source[i + 1] === "*") {
-      i += 2;
-      while (i < n && !(source[i] === "*" && source[i + 1] === "/")) i++;
-      i += 2;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      const quote = ch;
-      i++;
-      const start = i;
-      while (i < n && source[i] !== quote) {
-        if (source[i] === "\\") i += 2;
-        else i++;
-      }
-      tokens.push({ type: "string", value: decodeString(source.slice(start, i)) });
-      i++;
-      continue;
-    }
-    if (ch === "`") {
-      // Template literals are rare in protocol module declarations; keep the raw body as a string.
-      i++;
-      const start = i;
-      let depth = 0;
-      while (i < n) {
-        if (source[i] === "\\") {
-          i += 2;
-          continue;
-        }
-        if (source[i] === "$" && source[i + 1] === "{") {
-          depth++;
-          i += 2;
-          continue;
-        }
-        if (source[i] === "}" && depth > 0) {
-          depth--;
-          i++;
-          continue;
-        }
-        if (source[i] === "`" && depth === 0) break;
-        i++;
-      }
-      tokens.push({ type: "string", value: decodeString(source.slice(start, i)) });
-      i++;
-      continue;
-    }
-    if (ch === "/" && regexAllowed()) {
-      i++;
-      const start = i;
-      let inClass = false;
-      while (i < n) {
-        const c = source[i];
-        if (c === "\\") {
-          i += 2;
-          continue;
-        }
-        if (c === "[") inClass = true;
-        else if (c === "]") inClass = false;
-        else if (c === "/" && !inClass) break;
-        i++;
-      }
-      tokens.push({ type: "regex", value: source.slice(start, i) });
-      i++;
-      while (i < n && /[a-z]/i.test(source[i])) i++;
-      continue;
-    }
-    if (/[A-Za-z_$]/.test(ch)) {
-      const start = i;
-      i++;
-      while (i < n && /[A-Za-z0-9_$]/.test(source[i])) i++;
-      tokens.push({ type: "id", value: source.slice(start, i) });
-      continue;
-    }
-    if (/[0-9]/.test(ch)) {
-      const start = i;
-      i++;
-      while (i < n && /[0-9a-fA-FxXoObB._]/.test(source[i])) i++;
-      tokens.push({ type: "number", value: source.slice(start, i) });
-      continue;
-    }
-    const three = source.slice(i, i + 3);
-    if (["...", "===", "!==", ">>>"].includes(three)) {
-      tokens.push({ type: "punct", value: three });
-      i += 3;
-      continue;
-    }
-    const two = source.slice(i, i + 2);
-    if (["=>", "?.", "??", "&&", "||", "==", "!=", "<=", ">=", "++", "--"].includes(two)) {
-      tokens.push({ type: "punct", value: two });
-      i += 2;
-      continue;
-    }
-    tokens.push({ type: "punct", value: ch });
-    i++;
-  }
-  return tokens;
-}
-
-function isPunct(token, value) {
-  return token && token.type === "punct" && token.value === value;
-}
-
-function isId(token, value) {
-  return token && token.type === "id" && (value === undefined || token.value === value);
-}
-
-function matchBalanced(tokens, index, open, close) {
-  let depth = 0;
-  for (let i = index; i < tokens.length; i++) {
-    const tok = tokens[i];
-    if (isPunct(tok, open)) depth++;
-    else if (isPunct(tok, close)) {
-      depth--;
-      if (depth === 0) return i + 1;
-    }
-  }
-  return tokens.length;
-}
-
-function skipToBoundary(tokens, index) {
-  let depth = 0;
-  let i = index;
-  while (i < tokens.length) {
-    const tok = tokens[i];
-    if (tok.type === "punct") {
-      if (["(", "[", "{"].includes(tok.value)) depth++;
-      else if ([")", "]", "}"].includes(tok.value)) {
-        if (depth === 0) break;
-        depth--;
-      } else if (depth === 0 && [",", ";"].includes(tok.value)) break;
-    }
-    i++;
-  }
-  return i;
-}
-
-function skipTypeExpression(tokens, index) {
-  let paren = 0;
-  let bracket = 0;
-  let brace = 0;
-  let angle = 0;
-  let i = index;
-  while (i < tokens.length) {
-    const tok = tokens[i];
-    if (tok.type === "punct") {
-      const v = tok.value;
-      if (v === "(") paren++;
-      else if (v === ")") {
-        if (paren === 0 && bracket === 0 && brace === 0 && angle === 0) break;
-        paren = Math.max(0, paren - 1);
-      } else if (v === "[") bracket++;
-      else if (v === "]") {
-        if (paren === 0 && bracket === 0 && brace === 0 && angle === 0) break;
-        bracket = Math.max(0, bracket - 1);
-      } else if (v === "{") brace++;
-      else if (v === "}") {
-        if (paren === 0 && bracket === 0 && brace === 0 && angle === 0) break;
-        brace = Math.max(0, brace - 1);
-      } else if (v === "<") angle++;
-      else if (v === ">") angle = Math.max(0, angle - 1);
-      else if (
-        [",", ";"].includes(v) &&
-        paren === 0 &&
-        bracket === 0 &&
-        brace === 0 &&
-        angle === 0
-      ) {
-        break;
-      }
-    }
-    i++;
-  }
-  return i;
-}
-
-function parseExpression(tokens, start) {
-  const { node, next } = parseUnaryPostfix(tokens, start);
-  if (next < tokens.length) {
-    const tok = tokens[next];
+function unwrapExpression(node) {
+  let current = node;
+  while (current) {
     if (
-      (tok.type === "punct" &&
-        [
-          "?",
-          ":",
-          "+",
-          "-",
-          "*",
-          "/",
-          "%",
-          "&&",
-          "||",
-          "??",
-          "==",
-          "!=",
-          "===",
-          "!==",
-          "<=",
-          ">=",
-          "=",
-          "+=",
-          "-=",
-        ].includes(tok.value)) ||
-      (tok.type === "punct" && tok.value === "<") ||
-      (tok.type === "punct" && tok.value === ">")
+      ts.isParenthesizedExpression(current) ||
+      ts.isAsExpression(current) ||
+      ts.isSatisfiesExpression(current) ||
+      ts.isNonNullExpression(current) ||
+      ts.isTypeAssertionExpression(current)
     ) {
-      return { node: { kind: "unknown" }, next: skipToBoundary(tokens, next) };
-    }
-  }
-  return { node, next };
-}
-
-function parseUnaryPostfix(tokens, start) {
-  let i = start;
-  while (
-    isPunct(tokens[i], "!") ||
-    isPunct(tokens[i], "-") ||
-    isPunct(tokens[i], "+") ||
-    isPunct(tokens[i], "~") ||
-    isId(tokens[i], "typeof") ||
-    isId(tokens[i], "void") ||
-    isId(tokens[i], "await")
-  ) {
-    i++;
-  }
-  if (isId(tokens[i], "new")) {
-    // `new Set(...)` etc is not a schema declaration; consume the constructor chain.
-    i++;
-    const r = parseUnaryPostfix(tokens, i);
-    return { node: { kind: "unknown" }, next: skipToBoundary(tokens, r.next) };
-  }
-  let { node, next } = parsePrimary(tokens, i);
-  while (next < tokens.length) {
-    const tok = tokens[next];
-    if ((isPunct(tok, ".") || isPunct(tok, "?.")) && isId(tokens[next + 1])) {
-      node = { kind: "member", object: node, property: tokens[next + 1].value };
-      next += 2;
-      continue;
-    }
-    if (isPunct(tok, "[")) {
-      const close = matchBalanced(tokens, next, "[", "]");
-      let inner = { kind: "unknown" };
-      if (next + 1 < close - 1) inner = parseExpression(tokens, next + 1).node;
-      node = { kind: "index", object: node, index: inner };
-      next = close;
-      continue;
-    }
-    if (isPunct(tok, "(")) {
-      const close = matchBalanced(tokens, next, "(", ")");
-      const args = [];
-      let j = next + 1;
-      while (j < close - 1) {
-        if (isPunct(tokens[j], ",")) {
-          j++;
-          continue;
-        }
-        const arg = parseExpression(tokens, j);
-        args.push(arg.node);
-        if (arg.next <= j) j++;
-        else j = arg.next;
-        while (j < close - 1 && !isPunct(tokens[j], ",")) j++;
-      }
-      node = { kind: "call", callee: node, args };
-      next = close;
-      continue;
-    }
-    if (isId(tok, "as") || isId(tok, "satisfies")) {
-      next = skipTypeExpression(tokens, next + 1);
-      continue;
-    }
-    if (isPunct(tok, "!")) {
-      next++;
+      current = current.expression;
       continue;
     }
     break;
   }
-  return { node, next };
+  return current;
 }
 
-function parsePrimary(tokens, start) {
-  const tok = tokens[start];
-  if (!tok) return { node: { kind: "unknown" }, next: start };
-  if (tok.type === "string")
-    return { node: { kind: "literal", value: tok.value }, next: start + 1 };
-  if (tok.type === "number") {
-    return { node: { kind: "literal", value: Number(tok.value) }, next: start + 1 };
-  }
-  if (tok.type === "regex") return { node: { kind: "unknown" }, next: start + 1 };
-  if (tok.type === "id") {
-    if (tok.value === "true") return { node: { kind: "literal", value: true }, next: start + 1 };
-    if (tok.value === "false") return { node: { kind: "literal", value: false }, next: start + 1 };
-    if (tok.value === "null") return { node: { kind: "literal", value: null }, next: start + 1 };
-    if (tok.value === "undefined") {
-      return { node: { kind: "literal", value: undefined }, next: start + 1 };
-    }
-    if (tok.value === "function") {
-      return { node: { kind: "unknown" }, next: skipFunctionExpression(tokens, start) };
-    }
-    return { node: { kind: "id", name: tok.value }, next: start + 1 };
-  }
-  if (isPunct(tok, "(")) {
-    const close = matchBalanced(tokens, start, "(", ")");
-    const after = tokens[close];
-    if (isPunct(after, "=>")) {
-      const bodyStart = close + 1;
-      if (isPunct(tokens[bodyStart], "{")) {
-        return {
-          node: { kind: "arrow", body: { kind: "skip" } },
-          next: matchBalanced(tokens, bodyStart, "{", "}"),
-        };
-      }
-      // Only parse simple arrow bodies (`() => SomeSchema`); skip complex expressions in callbacks.
-      const bodyEnd = skipToBoundary(tokens, bodyStart);
-      const complex = tokens
-        .slice(bodyStart, bodyEnd)
-        .some(
-          (t) =>
-            (t.type === "punct" && ["?", "===", "!==", "&&", "||", "??"].includes(t.value)) ||
-            (t.type === "id" && ["if", "return", "function"].includes(t.value)),
-        );
-      if (complex) {
-        return { node: { kind: "arrow", body: { kind: "skip" } }, next: bodyEnd };
-      }
-      const body = parseExpression(tokens, bodyStart);
-      return { node: { kind: "arrow", body: body.node }, next: Math.min(body.next, bodyEnd) };
-    }
-    const inner = parseExpression(tokens, start + 1);
-    return { node: inner.node, next: close };
-  }
-  if (isPunct(tok, "[")) {
-    const close = matchBalanced(tokens, start, "[", "]");
-    const items = [];
-    let j = start + 1;
-    while (j < close - 1) {
-      if (isPunct(tokens[j], ",")) {
-        j++;
-        continue;
-      }
-      if (isPunct(tokens[j], "...")) {
-        const spread = parseExpression(tokens, j + 1);
-        items.push({ kind: "spread", value: spread.node });
-        j = Math.max(spread.next, j + 1);
-      } else {
-        const item = parseExpression(tokens, j);
-        items.push(item.node);
-        j = Math.max(item.next, j + 1);
-      }
-      while (j < close - 1 && !isPunct(tokens[j], ",")) j++;
-    }
-    return { node: { kind: "array", items }, next: close };
-  }
-  if (isPunct(tok, "{")) {
-    const close = matchBalanced(tokens, start, "{", "}");
-    return { node: parseObjectLiteral(tokens, start, close), next: close };
-  }
-  return { node: { kind: "unknown" }, next: start + 1 };
+function hasModifier(node, kind) {
+  return node.modifiers?.some((modifier) => modifier.kind === kind) ?? false;
 }
 
-function skipFunctionExpression(tokens, start) {
-  let i = start + 1;
-  if (isPunct(tokens[i], "*")) i++;
-  if (isId(tokens[i])) i++;
-  if (isPunct(tokens[i], "<")) i = matchBalanced(tokens, i, "<", ">");
-  if (isPunct(tokens[i], "(")) i = matchBalanced(tokens, i, "(", ")");
-  if (isPunct(tokens[i], ":")) i = skipTypeExpression(tokens, i + 1);
-  if (isPunct(tokens[i], "{")) i = matchBalanced(tokens, i, "{", "}");
-  return i;
-}
-
-function parseObjectLiteral(tokens, open, close) {
-  const props = [];
-  let i = open + 1;
-  while (i < close - 1) {
-    if (isPunct(tokens[i], ",")) {
-      i++;
-      continue;
-    }
-    if (isPunct(tokens[i], "...")) {
-      const spread = parseExpression(tokens, i + 1);
-      props.push({ spread: true, value: spread.node });
-      i = Math.max(spread.next, i + 1);
-      while (i < close - 1 && !isPunct(tokens[i], ",")) i++;
-      continue;
-    }
-    let key = null;
-    if (
-      tokens[i] &&
-      (tokens[i].type === "id" || tokens[i].type === "string" || tokens[i].type === "number")
-    ) {
-      key = tokens[i].value;
-      i++;
-    } else {
-      // Computed or malformed property: skip to the next comma.
-      while (i < close - 1 && !isPunct(tokens[i], ",")) i++;
-      continue;
-    }
-    if (isPunct(tokens[i], ":")) {
-      i++;
-      const value = parseExpression(tokens, i);
-      props.push({ key: String(key), value: value.node });
-      i = Math.max(value.next, i + 1);
-      while (i < close - 1 && !isPunct(tokens[i], ",")) i++;
-    } else if (isPunct(tokens[i], "(")) {
-      // Method shorthand in an object constant: skip its body.
-      i = matchBalanced(tokens, i, "(", ")");
-      if (isPunct(tokens[i], ":")) i = skipTypeExpression(tokens, i + 1);
-      if (isPunct(tokens[i], "{")) i = matchBalanced(tokens, i, "{", "}");
-      while (i < close - 1 && !isPunct(tokens[i], ",")) i++;
-    } else {
-      props.push({ key: String(key), value: { kind: "id", name: String(key) } });
-      while (i < close - 1 && !isPunct(tokens[i], ",")) i++;
-    }
-  }
-  return { kind: "object", props };
+function parameterNames(parameters) {
+  return parameters.map((param) => (ts.isIdentifier(param.name) ? param.name.text : null));
 }
 
 // ---------------------------------------------------------------------------------------------
 // Module discovery: imports, re-exports, declarations, factory functions
 // ---------------------------------------------------------------------------------------------
 
-function skipStatement(tokens, start) {
-  let i = start;
-  let paren = 0;
-  let bracket = 0;
-  let brace = 0;
-  while (i < tokens.length) {
-    const tok = tokens[i];
-    if (tok.type === "punct") {
-      if (tok.value === "(") paren++;
-      else if (tok.value === ")" && paren > 0) paren--;
-      else if (tok.value === "[") bracket++;
-      else if (tok.value === "]" && bracket > 0) bracket--;
-      else if (tok.value === "{") brace++;
-      else if (tok.value === "}" && brace > 0) brace--;
-      else if (tok.value === ";" && paren === 0 && bracket === 0 && brace === 0) {
-        return i + 1;
-      }
-    }
-    if (brace === 0 && paren === 0 && bracket === 0 && tok.type === "id" && i > start) {
-      if (
-        [
-          "const",
-          "let",
-          "var",
-          "function",
-          "class",
-          "interface",
-          "type",
-          "export",
-          "import",
-        ].includes(tok.value)
-      ) {
-        return i;
-      }
-    }
-    i++;
+function propertyNameText(name, mod, env, seen) {
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) {
+    return name.text;
   }
-  return i;
+  if (ts.isComputedPropertyName(name)) {
+    const value = literalValue(evalExpression(mod, name.expression, env, seen), mod, env, seen);
+    if (typeof value === "string" || typeof value === "number") return String(value);
+  }
+  return null;
 }
 
-function parseImportStatement(tokens, start, mod) {
-  let i = start + 1;
-  const typeOnly = isId(tokens[i], "type");
-  if (typeOnly) i++;
-  if (isPunct(tokens[i], "{")) {
-    const close = matchBalanced(tokens, i, "{", "}");
-    const specs = [];
-    let j = i + 1;
-    while (j < close - 1) {
-      if (isPunct(tokens[j], ",")) {
-        j++;
-        continue;
-      }
-      let specTypeOnly = typeOnly;
-      if (isId(tokens[j], "type")) {
-        specTypeOnly = true;
-        j++;
-      }
-      if (!isId(tokens[j])) {
-        while (j < close - 1 && !isPunct(tokens[j], ",")) j++;
-        continue;
-      }
-      const importedName = tokens[j].value;
-      j++;
-      let localName = importedName;
-      if (isId(tokens[j], "as") && isId(tokens[j + 1])) {
-        localName = tokens[j + 1].value;
-        j += 2;
-      }
-      specs.push({ importedName, localName, typeOnly: specTypeOnly });
-      while (j < close - 1 && !isPunct(tokens[j], ",")) j++;
-    }
-    i = close;
-    if (isId(tokens[i], "from")) {
-      const specTok = tokens[i + 1];
-      if (specTok && specTok.type === "string") {
-        mod.specifiers.push(specTok.value);
-        for (const spec of specs) {
-          if (spec.typeOnly) continue;
-          mod.imports.set(spec.localName, {
-            specifier: specTok.value,
-            importedName: spec.importedName,
-          });
-        }
-        i += 2;
-      }
-    }
-  } else if (tokens[i] && tokens[i].type === "string") {
-    mod.specifiers.push(tokens[i].value);
-    i++;
-  } else {
-    // Default / namespace import: keep the edge for the graph, skip the binding.
-    let end = i;
-    while (end < tokens.length && !isPunct(tokens[end], ";")) {
-      if (isId(tokens[end], "from") && tokens[end + 1]?.type === "string") {
-        mod.specifiers.push(tokens[end + 1].value);
-        end += 2;
-        break;
-      }
-      end++;
-    }
-    i = end;
+function parseImportDeclaration(statement, mod) {
+  const specifier = ts.isStringLiteral(statement.moduleSpecifier)
+    ? statement.moduleSpecifier.text
+    : null;
+  if (specifier) addSpecifier(mod, specifier);
+  const clause = statement.importClause;
+  if (!clause || !specifier || clause.isTypeOnly) return;
+  if (clause.name) {
+    mod.imports.set(clause.name.text, { specifier, importedName: "default" });
   }
-  while (i < tokens.length && !isPunct(tokens[i], ";")) i++;
-  return isPunct(tokens[i], ";") ? i + 1 : i;
+  const bindings = clause.namedBindings;
+  if (!bindings) return;
+  if (ts.isNamedImports(bindings)) {
+    for (const element of bindings.elements) {
+      if (element.isTypeOnly) continue;
+      const importedName = element.propertyName?.text ?? element.name.text;
+      mod.imports.set(element.name.text, { specifier, importedName });
+    }
+    return;
+  }
+  if (ts.isNamespaceImport(bindings)) {
+    mod.namespaceImports.set(bindings.name.text, { specifier });
+  }
 }
 
-function splitSpecifierList(tokens, open, close) {
-  const entries = [];
-  let start = open + 1;
-  let depth = 0;
-  for (let i = open + 1; i < close - 1; i++) {
-    const tok = tokens[i];
-    if (tok && tok.type === "punct" && ["(", "[", "{"].includes(tok.value)) depth++;
-    else if (tok && tok.type === "punct" && [")", "]", "}"].includes(tok.value)) depth--;
-    if (isPunct(tok, ",") && depth === 0) {
-      if (i > start) entries.push(tokens.slice(start, i));
-      start = i + 1;
-    }
-  }
-  if (start < close - 1) entries.push(tokens.slice(start, close - 1));
-  return entries;
+function addSpecifier(mod, specifier) {
+  if (!mod.specifiers.includes(specifier)) mod.specifiers.push(specifier);
 }
 
-function parseExportStatement(tokens, start, mod) {
-  let i = start + 1;
-  if (isId(tokens[i], "type")) {
-    // Type-only exports carry no schema value, but keep `from` edges for the module graph.
-    let j = i + 1;
-    while (j < tokens.length && !isPunct(tokens[j], ";")) {
-      if (isId(tokens[j], "from") && tokens[j + 1]?.type === "string") {
-        mod.specifiers.push(tokens[j + 1].value);
-      }
-      j++;
-    }
-    return j < tokens.length ? j + 1 : j;
+function parseExportDeclaration(statement, mod) {
+  const moduleSpecifier = statement.moduleSpecifier;
+  const specifier =
+    moduleSpecifier && ts.isStringLiteral(moduleSpecifier) ? moduleSpecifier.text : null;
+  if (specifier) addSpecifier(mod, specifier);
+  if (statement.isTypeOnly) return;
+  const clause = statement.exportClause;
+  if (!clause) {
+    if (specifier) mod.wildcardExports.push(specifier);
+    return;
   }
-  if (isPunct(tokens[i], "*")) {
-    let j = i + 1;
-    while (j < tokens.length && !isId(tokens[j], "from") && !isPunct(tokens[j], ";")) j++;
-    if (isId(tokens[j], "from") && tokens[j + 1]?.type === "string") {
-      mod.wildcardExports.push(tokens[j + 1].value);
-      mod.specifiers.push(tokens[j + 1].value);
-      j += 2;
-    }
-    while (j < tokens.length && !isPunct(tokens[j], ";")) j++;
-    return isPunct(tokens[j], ";") ? j + 1 : j;
-  }
-  if (isPunct(tokens[i], "{")) {
-    const close = matchBalanced(tokens, i, "{", "}");
-    const entries = splitSpecifierList(tokens, i, close);
-    let j = close;
-    let fromSpec = null;
-    if (isId(tokens[j], "from") && tokens[j + 1]?.type === "string") {
-      fromSpec = tokens[j + 1].value;
-      mod.specifiers.push(fromSpec);
-      j += 2;
-    }
-    for (const entry of entries) {
-      let k = 0;
-      if (isId(entry[k], "type")) continue;
-      if (!isId(entry[k])) continue;
-      const importedName = entry[k].value;
-      let exportedName = importedName;
-      if (isId(entry[k + 1], "as") && isId(entry[k + 2])) exportedName = entry[k + 2].value;
-      if (fromSpec) {
-        mod.reExports.push({ exportedName, importedName, specifier: fromSpec });
+  if (ts.isNamedExports(clause)) {
+    for (const element of clause.elements) {
+      if (element.isTypeOnly) continue;
+      const importedName = element.propertyName?.text ?? element.name.text;
+      const exportedName = element.name.text;
+      if (specifier) {
+        mod.reExports.push({ exportedName, importedName, specifier });
       } else {
         mod.localExports.set(exportedName, importedName);
       }
     }
-    while (j < tokens.length && !isPunct(tokens[j], ";")) j++;
-    return isPunct(tokens[j], ";") ? j + 1 : j;
+    return;
   }
-  if (isId(tokens[i], "const") || isId(tokens[i], "let") || isId(tokens[i], "var")) {
-    return parseVariableStatement(tokens, i, mod, true);
+  if (ts.isNamespaceExport(clause) && specifier) {
+    mod.namespaceExports.set(clause.name.text, specifier);
   }
-  if (isId(tokens[i], "async") && isId(tokens[i + 1], "function")) i++;
-  if (isId(tokens[i], "function")) {
-    return parseFunctionDeclaration(tokens, i, mod, true);
-  }
-  return skipStatement(tokens, start);
 }
 
-function findAssignment(tokens, start) {
-  let paren = 0;
-  let bracket = 0;
-  let brace = 0;
-  let angle = 0;
-  for (let i = start; i < tokens.length; i++) {
-    const tok = tokens[i];
-    if (tok.type !== "punct") continue;
-    const v = tok.value;
-    if (v === "(") paren++;
-    else if (v === ")") paren = Math.max(0, paren - 1);
-    else if (v === "[") bracket++;
-    else if (v === "]") bracket = Math.max(0, bracket - 1);
-    else if (v === "{") brace++;
-    else if (v === "}") brace = Math.max(0, brace - 1);
-    else if (v === "<") angle++;
-    else if (v === ">") angle = Math.max(0, angle - 1);
-    else if (v === "=" && paren === 0 && bracket === 0 && brace === 0 && angle === 0) return i;
-    else if (v === ";" && paren === 0 && bracket === 0 && brace === 0 && angle === 0) return -1;
-  }
-  return -1;
+function functionDeclarationOf(node, mod) {
+  return {
+    kind: "function",
+    params: parameterNames(node.parameters),
+    body: node.body,
+    mod,
+  };
 }
 
-function parseVariableStatement(tokens, start, mod, exported) {
-  let i = start + 1;
-  while (i < tokens.length) {
-    if (!isId(tokens[i])) break;
-    const name = tokens[i].value;
-    i++;
-    if (isPunct(tokens[i], "!")) i++;
-    const assign = findAssignment(tokens, i);
-    if (assign === -1) break;
-    const exprStart = assign + 1;
-    const expr = parseExpression(tokens, exprStart);
-    mod.declarations.set(name, { kind: "const", init: expr.node });
-    if (exported) mod.localExports.set(name, name);
-    i = expr.next;
-    while (i < tokens.length && !isPunct(tokens[i], ",") && !isPunct(tokens[i], ";")) {
-      // Resynchronize after an expression that stopped on a token our parser skipped.
-      if (isPunct(tokens[i], ",") || isPunct(tokens[i], ";")) break;
-      i = skipToBoundary(tokens, i);
-      if (i <= expr.next) i = expr.next + 1;
-    }
-    if (isPunct(tokens[i], ",")) {
-      i++;
-      continue;
-    }
-    if (isPunct(tokens[i], ";")) i++;
-    break;
-  }
-  return i;
-}
-
-function parseFunctionDeclaration(tokens, start, mod, exported) {
-  let i = start + 1;
-  if (isPunct(tokens[i], "*")) i++;
-  if (!isId(tokens[i])) return skipStatement(tokens, start);
-  const name = tokens[i].value;
-  i++;
-  if (isPunct(tokens[i], "<")) i = matchBalanced(tokens, i, "<", ">");
-  const params = [];
-  if (isPunct(tokens[i], "(")) {
-    const close = matchBalanced(tokens, i, "(", ")");
-    for (const entry of splitSpecifierList(tokens, i, close)) {
-      let k = 0;
-      if (isPunct(entry[k], "...")) k++;
-      if (isId(entry[k])) params.push(entry[k].value);
-    }
-    i = close;
-  }
-  if (isPunct(tokens[i], ":")) {
-    if (isPunct(tokens[i + 1], "{")) {
-      const typeEnd = matchBalanced(tokens, i + 1, "{", "}");
-      if (isPunct(tokens[typeEnd], "{")) i = typeEnd;
-      else i = typeEnd;
+function parseVariableStatement(statement, mod, exported) {
+  for (const declaration of statement.declarationList.declarations) {
+    if (!ts.isIdentifier(declaration.name) || !declaration.initializer) continue;
+    const name = declaration.name.text;
+    const init = unwrapExpression(declaration.initializer);
+    if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) {
+      mod.declarations.set(name, functionDeclarationOf(init, mod));
     } else {
-      let paren = 0;
-      let bracket = 0;
-      let angle = 0;
-      i++;
-      while (i < tokens.length) {
-        const tok = tokens[i];
-        if (tok.type === "punct") {
-          if (tok.value === "(") paren++;
-          else if (tok.value === ")") paren = Math.max(0, paren - 1);
-          else if (tok.value === "[") bracket++;
-          else if (tok.value === "]") bracket = Math.max(0, bracket - 1);
-          else if (tok.value === "<") angle++;
-          else if (tok.value === ">") angle = Math.max(0, angle - 1);
-          else if (tok.value === "{" && paren === 0 && bracket === 0 && angle === 0) break;
-        }
-        i++;
-      }
+      mod.declarations.set(name, { kind: "const", init, mod });
     }
-  }
-  if (!isPunct(tokens[i], "{")) {
-    mod.declarations.set(name, { kind: "function", params, returnNode: { kind: "unknown" } });
     if (exported) mod.localExports.set(name, name);
-    return skipStatement(tokens, start);
   }
-  const bodyStart = i;
-  const bodyEnd = matchBalanced(tokens, bodyStart, "{", "}");
-  let returnNode = { kind: "unknown" };
-  let depth = 0;
-  for (let j = bodyStart + 1; j < bodyEnd - 1; j++) {
-    const tok = tokens[j];
-    if (tok.type === "punct") {
-      if (["(", "[", "{"].includes(tok.value)) depth++;
-      else if ([")", "]", "}"].includes(tok.value)) depth = Math.max(0, depth - 1);
-    }
-    if (depth === 0 && isId(tok, "return")) {
-      if (isPunct(tokens[j + 1], ";") || j + 1 >= bodyEnd - 1) {
-        returnNode = { kind: "literal", value: undefined };
-      } else {
-        returnNode = parseExpression(tokens, j + 1).node;
-      }
-      break;
-    }
-  }
-  mod.declarations.set(name, { kind: "function", params, returnNode });
-  if (exported) mod.localExports.set(name, name);
-  return bodyEnd;
 }
 
-function parseModule(source) {
-  const tokens = tokenize(source);
+function parseFunctionDeclaration(statement, mod, exported) {
+  if (!statement.name || !statement.body) return;
+  const name = statement.name.text;
+  const declaration = functionDeclarationOf(statement, mod);
+  mod.declarations.set(name, declaration);
+  if (exported) mod.localExports.set(name, name);
+  if (hasModifier(statement, ts.SyntaxKind.DefaultKeyword)) {
+    mod.declarations.set("default", declaration);
+    mod.localExports.set("default", "default");
+  }
+}
+
+function parseModule(file, source) {
+  const sourceFile = ts.createSourceFile(
+    file,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    scriptKindFor(file),
+  );
   const mod = {
+    file,
     imports: new Map(),
+    namespaceImports: new Map(),
+    namespaceExports: new Map(),
     reExports: [],
     wildcardExports: [],
     localExports: new Map(),
     declarations: new Map(),
     specifiers: [],
   };
-  let i = 0;
-  while (i < tokens.length) {
-    const tok = tokens[i];
-    if (isId(tok, "import")) {
-      i = parseImportStatement(tokens, i, mod);
+  for (const statement of sourceFile.statements) {
+    if (ts.isImportDeclaration(statement)) {
+      parseImportDeclaration(statement, mod);
       continue;
     }
-    if (isId(tok, "export")) {
-      i = parseExportStatement(tokens, i, mod);
+    if (ts.isExportDeclaration(statement)) {
+      parseExportDeclaration(statement, mod);
       continue;
     }
-    if (isId(tok, "const") || isId(tok, "let") || isId(tok, "var")) {
-      i = parseVariableStatement(tokens, i, mod, false);
+    if (ts.isExportAssignment(statement) && !statement.isExportEquals) {
+      const init = unwrapExpression(statement.expression);
+      mod.declarations.set("default", { kind: "const", init, mod });
+      mod.localExports.set("default", "default");
       continue;
     }
-    if (isId(tok, "async") && isId(tokens[i + 1], "function")) {
-      i = parseFunctionDeclaration(tokens, i + 1, mod, false);
+    const exported =
+      hasModifier(statement, ts.SyntaxKind.ExportKeyword) &&
+      !hasModifier(statement, ts.SyntaxKind.DeclareKeyword);
+    if (ts.isVariableStatement(statement)) {
+      if (!hasModifier(statement, ts.SyntaxKind.DeclareKeyword)) {
+        parseVariableStatement(statement, mod, exported);
+      }
       continue;
     }
-    if (isId(tok, "function")) {
-      i = parseFunctionDeclaration(tokens, i, mod, false);
-      continue;
+    if (ts.isFunctionDeclaration(statement)) {
+      parseFunctionDeclaration(statement, mod, exported);
     }
-    if (
-      isId(tok, "type") ||
-      isId(tok, "interface") ||
-      isId(tok, "declare") ||
-      isId(tok, "enum") ||
-      isId(tok, "namespace") ||
-      isId(tok, "class")
-    ) {
-      i = skipStatement(tokens, i);
-      continue;
-    }
-    i++;
   }
   return mod;
 }
@@ -936,6 +268,42 @@ function resolveSpecifier(fromFile, specifier, fileSet) {
   return attempts.find((candidate) => fileSet.has(candidate)) ?? null;
 }
 
+function cloneNode(node, patch = {}) {
+  return {
+    ...node,
+    ...patch,
+    optional: patch.optional !== undefined ? patch.optional : node.optional,
+    nullable: patch.nullable !== undefined ? patch.nullable : node.nullable,
+    hasDefault: patch.hasDefault !== undefined ? patch.hasDefault : node.hasDefault,
+  };
+}
+
+function mergeFields(baseFields, extraFields, overwrite = true) {
+  const out = [];
+  const indexByName = new Map();
+  for (const field of baseFields) {
+    indexByName.set(field.name, out.length);
+    out.push(field);
+  }
+  for (const field of extraFields) {
+    if (overwrite && indexByName.has(field.name)) {
+      out[indexByName.get(field.name)] = field;
+    } else if (!indexByName.has(field.name)) {
+      indexByName.set(field.name, out.length);
+      out.push(field);
+    }
+  }
+  return out;
+}
+
+function envKey(env) {
+  if (!env.size) return "";
+  return [...env.entries()]
+    .map(([key, value]) => `${key}:${value.kind}:${String(value.value ?? value.name ?? "")}`)
+    .sort()
+    .join(",");
+}
+
 export function createProtocolProgram(fileSources) {
   const sources = new Map();
   for (const [file, source] of fileSources) sources.set(normalizeFile(file), source);
@@ -943,7 +311,8 @@ export function createProtocolProgram(fileSources) {
   const fileSet = new Set(files);
   const modules = new Map();
   for (const file of files) {
-    modules.set(file, { file, ...parseModule(sources.get(file)) });
+    const mod = parseModule(file, sources.get(file));
+    modules.set(file, mod);
   }
   for (const mod of modules.values()) {
     mod.importTargets = new Map();
@@ -951,8 +320,16 @@ export function createProtocolProgram(fileSources) {
       const target = resolveSpecifier(mod.file, binding.specifier, fileSet);
       if (target) mod.importTargets.set(localName, { ...binding, file: target });
     }
-  }
-  for (const mod of modules.values()) {
+    mod.namespaceImportTargets = new Map();
+    for (const [localName, binding] of mod.namespaceImports) {
+      const target = resolveSpecifier(mod.file, binding.specifier, fileSet);
+      if (target) mod.namespaceImportTargets.set(localName, target);
+    }
+    mod.namespaceExportTargets = new Map();
+    for (const [exportName, specifier] of mod.namespaceExports) {
+      const target = resolveSpecifier(mod.file, specifier, fileSet);
+      if (target) mod.namespaceExportTargets.set(exportName, target);
+    }
     mod.reExportTargets = mod.reExports
       .map((entry) => ({
         ...entry,
@@ -965,6 +342,10 @@ export function createProtocolProgram(fileSources) {
   }
 
   const declarationCache = new Map();
+
+  function getDeclaration(mod, name) {
+    return mod?.declarations.get(name) ?? null;
+  }
 
   function lookupExport(mod, name, visited = new Set()) {
     if (!mod) return null;
@@ -980,14 +361,16 @@ export function createProtocolProgram(fileSources) {
     }
     for (const entry of mod.reExportTargets) {
       if (entry.exportedName === name) {
-        const target = modules.get(entry.file);
-        const resolved = lookupExport(target, entry.importedName, visited);
+        const resolved = lookupExport(modules.get(entry.file), entry.importedName, visited);
         if (resolved) return resolved;
       }
     }
     for (const targetFile of mod.wildcardTargets) {
       const resolved = lookupExport(modules.get(targetFile), name, visited);
       if (resolved) return resolved;
+    }
+    if (mod.namespaceExportTargets.has(name)) {
+      return { mod, name, namespaceTarget: mod.namespaceExportTargets.get(name) };
     }
     return null;
   }
@@ -1012,80 +395,46 @@ export function createProtocolProgram(fileSources) {
     return null;
   }
 
-  function resolveRef(mod, name, seen = new Set()) {
-    const binding = resolveBinding(mod, name, new Set());
-    if (!binding) return null;
-    // Follow aliases (const X = Y) until a non-alias declaration is found.
-    const key = `${binding.mod.file}#${binding.name}`;
-    if (seen.has(key)) return null;
-    seen.add(key);
-    const decl = binding.mod.declarations.get(binding.name);
-    if (!decl) return null;
-    return { mod: binding.mod, name: binding.name, decl };
-  }
-
   function evalDeclaration(mod, name, env = new Map(), seen = new Set()) {
     const key = `${mod.file}#${name}#${envKey(env)}`;
     if (!env.size && declarationCache.has(key)) return declarationCache.get(key);
     if (seen.has(key)) return { kind: "unknown" };
+    const decl = getDeclaration(mod, name);
+    if (!decl) return { kind: "unknown" };
+    if (decl.kind === "function") return { kind: "functionRef", decl, mod };
     const nextSeen = new Set(seen);
     nextSeen.add(key);
-    const decl = mod.declarations.get(name);
-    if (!decl) return { kind: "unknown" };
-    let result;
-    if (decl.kind === "const") {
-      result = evalNode(mod, decl.init, env, nextSeen);
-    } else {
-      result = { kind: "functionRef", decl, mod };
-    }
+    const result = evalExpression(mod, decl.init, env, nextSeen);
     if (!env.size) declarationCache.set(key, result);
     return result;
   }
 
-  function envKey(env) {
-    if (!env.size) return "";
-    return [...env.entries()]
-      .map(([key, value]) => `${key}:${value.kind}:${String(value.value ?? value.name ?? "")}`)
-      .sort()
-      .join(",");
-  }
-
-  function cloneNode(node, patch = {}) {
-    return {
-      ...node,
-      ...patch,
-      optional: patch.optional ?? node.optional,
-      nullable: patch.nullable ?? node.nullable,
-    };
-  }
-
   function resolveNode(node, seen = new Set()) {
     if (!node) return { kind: "unknown" };
-    if (node.kind === "ref") {
-      const key = `${node.mod.file}#${node.name}`;
-      if (seen.has(key)) return cloneNode({ kind: "unknown" }, node);
-      const binding = resolveRef(node.mod, node.name, new Set());
-      if (!binding) return cloneNode({ kind: "unknown" }, node);
-      const nextSeen = new Set(seen);
-      nextSeen.add(key);
-      const resolved = evalDeclaration(binding.mod, binding.name, new Map(), nextSeen);
-      return cloneNode(resolved, {
-        kind: resolved.kind,
-        optional: node.optional || resolved.optional,
-        nullable: node.nullable || resolved.nullable,
-        hasDefault: node.hasDefault || resolved.hasDefault,
-      });
-    }
-    return node;
+    if (node.kind !== "ref") return node;
+    const key = `${node.mod.file}#${node.name}`;
+    if (seen.has(key)) return cloneNode({ kind: "unknown" }, node);
+    const nextSeen = new Set(seen);
+    nextSeen.add(key);
+    const decl = getDeclaration(node.mod, node.name);
+    if (!decl) return cloneNode({ kind: "unknown" }, node);
+    const evaluated =
+      decl.kind === "function"
+        ? { kind: "functionRef", decl, mod: node.mod }
+        : evalDeclaration(node.mod, node.name, new Map(), nextSeen);
+    const resolved = resolveNode(evaluated, nextSeen);
+    return cloneNode(resolved, {
+      optional: Boolean(node.optional || resolved.optional),
+      nullable: Boolean(node.nullable || resolved.nullable),
+      hasDefault: Boolean(node.hasDefault || resolved.hasDefault),
+    });
   }
 
   function literalValue(node, mod, env, seen = new Set()) {
-    const resolved = node.kind === "ref" ? resolveNode(node, seen) : node;
+    const resolved = node?.kind === "ref" ? resolveNode(node, seen) : node;
     if (!resolved) return undefined;
     if (resolved.kind === "literal") return resolved.value;
-    if (resolved.kind === "enumValue") return resolved.values;
     if (resolved.kind === "array") return arrayValues(resolved, mod, env, seen);
-    if (resolved.kind === "object") return resolved;
     return undefined;
   }
 
@@ -1107,140 +456,193 @@ export function createProtocolProgram(fileSources) {
     return values;
   }
 
-  function evalObjectLiteral(node, mod, env, seen) {
+  function evalIdentifier(mod, node, env) {
+    const name = node.text;
+    if (env.has(name)) return env.get(name);
+    if (name === "undefined") return { kind: "literal", value: undefined };
+    const binding = resolveBinding(mod, name);
+    if (!binding) return { kind: "external", name };
+    const decl = getDeclaration(binding.mod, binding.name);
+    if (!decl) return { kind: "external", name };
+    if (decl.kind === "function") return { kind: "functionRef", decl, mod: binding.mod };
+    return { kind: "ref", mod: binding.mod, name: binding.name };
+  }
+
+  function evalArrayLiteral(mod, node, env, seen) {
+    const items = [];
+    for (const element of node.elements) {
+      if (ts.isOmittedExpression(element)) continue;
+      if (ts.isSpreadElement(element)) {
+        items.push({
+          kind: "spread",
+          value: evalExpression(mod, element.expression, env, seen),
+        });
+      } else {
+        items.push(evalExpression(mod, element, env, seen));
+      }
+    }
+    return { kind: "array", items };
+  }
+
+  function evalObjectLiteral(mod, node, env, seen) {
     const fields = [];
-    for (const prop of node.props) {
-      if (prop.spread) {
-        const resolved = resolveNode(evalNode(mod, prop.value, env, seen), seen);
+    for (const property of node.properties) {
+      if (ts.isSpreadAssignment(property)) {
+        const resolved = resolveNode(evalExpression(mod, property.expression, env, seen), seen);
         if (resolved.kind === "object") {
           for (const field of resolved.fields) fields.push(field);
         }
         continue;
       }
-      const value = evalNode(mod, prop.value, env, seen);
-      fields.push({ name: prop.key, schema: value });
+      if (ts.isPropertyAssignment(property)) {
+        const key = propertyNameText(property.name, mod, env, seen);
+        if (key === null) continue;
+        fields.push({
+          name: key,
+          schema: evalExpression(mod, property.initializer, env, seen),
+        });
+        continue;
+      }
+      if (ts.isShorthandPropertyAssignment(property)) {
+        fields.push({
+          name: property.name.text,
+          schema: evalIdentifier(mod, property.name, env),
+        });
+      }
     }
     return { kind: "object", fields };
   }
 
-  function evalZodCall(property, args, mod, env, seen) {
-    const evalArg = (index) => (args[index] ? evalNode(mod, args[index], env, seen) : null);
+  function evalFunctionReturn(mod, decl, env, seen) {
+    if (!decl.body) return { kind: "unknown" };
+    if (!ts.isBlock(decl.body)) return evalExpression(mod, decl.body, env, seen);
+    for (const statement of decl.body.statements) {
+      if (!ts.isReturnStatement(statement)) continue;
+      if (!statement.expression) return { kind: "literal", value: undefined };
+      return evalExpression(mod, statement.expression, env, seen);
+    }
+    return { kind: "unknown" };
+  }
+
+  function callFunction(fn, rawArgs, callerMod, callerEnv, seen) {
+    const callEnv = new Map();
+    fn.decl.params.forEach((param, index) => {
+      if (!param) return;
+      const arg = rawArgs[index];
+      if (!arg) return;
+      callEnv.set(param, evalExpression(callerMod, arg, callerEnv, seen));
+    });
+    return resolveNode(evalFunctionReturn(fn.mod, fn.decl, callEnv, seen), seen);
+  }
+
+  function evalZodCall(property, rawArgs, mod, env, seen) {
+    const evalArg = (index) =>
+      rawArgs[index] ? evalExpression(mod, rawArgs[index], env, seen) : null;
     if (property === "object") {
-      const arg = args[0];
-      if (arg && arg.kind === "object") return evalObjectLiteral(arg, mod, env, seen);
+      if (!rawArgs[0]) return { kind: "object", fields: [] };
+      const arg = resolveNode(evalArg(0), seen);
+      if (arg.kind === "object") return arg;
       return { kind: "object", fields: [] };
     }
     if (property === "discriminatedUnion" || property === "union") {
-      const arrayArg = property === "discriminatedUnion" ? args[1] : args[0];
+      const arrayNode = property === "discriminatedUnion" ? rawArgs[1] : rawArgs[0];
       const variants = [];
-      if (arrayArg && arrayArg.kind === "array") {
-        for (const item of arrayArg.items) {
-          const resolved = resolveNode(evalNode(mod, item, env, seen), seen);
-          if (resolved.kind !== "unknown") variants.push(resolved);
+      if (arrayNode) {
+        const arrayValue = resolveNode(evalExpression(mod, arrayNode, env, seen), seen);
+        if (arrayValue.kind === "array") {
+          for (const item of arrayValue.items) {
+            if (item.kind === "spread") continue;
+            const resolved = resolveNode(item, seen);
+            if (resolved.kind !== "unknown") variants.push(resolved);
+          }
         }
       }
       return { kind: "union", variants };
     }
     if (property === "intersection") {
-      const left = evalArg(0);
-      const right = evalArg(1);
-      return { kind: "intersection", left, right };
+      return { kind: "intersection", left: evalArg(0), right: evalArg(1) };
     }
-    if (property === "array") {
-      return { kind: "array", item: evalArg(0) };
-    }
+    if (property === "array") return { kind: "array", item: evalArg(0) };
     if (property === "enum") {
-      const arg = args[0];
-      const resolved = arg ? resolveNode(evalNode(mod, arg, env, seen), seen) : null;
+      const resolved = rawArgs[0] ? resolveNode(evalArg(0), seen) : null;
       let values = [];
-      if (resolved && resolved.kind === "array") values = arrayValues(resolved, mod, env, seen);
-      else if (resolved && resolved.kind === "enum") values = resolved.values;
-      return { kind: "enum", values: values.filter((v) => typeof v === "string") };
+      if (resolved?.kind === "array") values = arrayValues(resolved, mod, env, seen);
+      else if (resolved?.kind === "enum") values = resolved.values;
+      return { kind: "enum", values: values.filter((value) => typeof value === "string") };
     }
     if (property === "literal") {
-      const arg = args[0];
-      const value = arg ? literalValue(evalNode(mod, arg, env, seen), mod, env, seen) : undefined;
+      const value = rawArgs[0] ? literalValue(evalArg(0), mod, env, seen) : undefined;
       return { kind: "literal", value };
     }
-    if (property === "preprocess") {
-      return evalArg(1) ?? { kind: "unknown" };
-    }
+    if (property === "preprocess") return evalArg(1) ?? { kind: "unknown" };
     if (property === "lazy") {
-      const arg = args[0];
-      if (arg && arg.kind === "arrow") return evalNode(mod, arg.body, env, seen);
+      const arg = rawArgs[0] ? unwrapExpression(rawArgs[0]) : null;
+      if (arg && (ts.isArrowFunction(arg) || ts.isFunctionExpression(arg))) {
+        return evalFunctionReturn(
+          mod,
+          { params: parameterNames(arg.parameters), body: arg.body },
+          env,
+          seen,
+        );
+      }
       return { kind: "unknown" };
     }
     if (property === "record") return { kind: "unknown" };
-    if (
-      ["string", "number", "boolean", "null", "any", "unknown", "json", "never"].includes(property)
-    ) {
-      return { kind: property };
-    }
     return { kind: property };
   }
 
-  function mergeFields(baseFields, extraFields, overwrite = true) {
-    const out = [];
-    const indexByName = new Map();
-    for (const field of baseFields) {
-      indexByName.set(field.name, out.length);
-      out.push(field);
-    }
-    for (const field of extraFields) {
-      if (overwrite && indexByName.has(field.name)) {
-        out[indexByName.get(field.name)] = field;
-      } else if (!indexByName.has(field.name)) {
-        indexByName.set(field.name, out.length);
-        out.push(field);
-      }
-    }
-    return out;
+  function objectKeysFromArg(argNode, mod, env, seen) {
+    if (!argNode) return [];
+    const arg = resolveNode(evalExpression(mod, argNode, env, seen), seen);
+    if (arg.kind !== "object") return [];
+    return arg.fields.map((field) => field.name);
   }
 
-  function objectKeysFromArg(arg, mod, env, seen) {
-    if (!arg || arg.kind !== "object") return [];
-    return evalObjectLiteral(arg, mod, env, seen).fields.map((field) => field.name);
-  }
-
-  function applyMethod(receiver, method, args, mod, env, seen) {
+  function applyMethod(rawReceiver, method, rawArgs, mod, env, seen) {
     const resolveForShape = ["extend", "merge", "and", "omit", "pick", "partial"];
-    const resolved = resolveForShape.includes(method) ? resolveNode(receiver, seen) : receiver;
-    const argNode = args[0];
+    const resolved = resolveForShape.includes(method)
+      ? resolveNode(rawReceiver, seen)
+      : rawReceiver;
+    const argNode = rawArgs[0];
     if (method === "extend") {
-      if (resolved.kind === "object" && argNode && argNode.kind === "object") {
-        const extra = evalObjectLiteral(argNode, mod, env, seen);
-        return cloneNode(resolved, { fields: mergeFields(resolved.fields, extra.fields) });
+      if (resolved.kind === "object" && argNode) {
+        const extra = resolveNode(evalExpression(mod, argNode, env, seen), seen);
+        if (extra.kind === "object") {
+          return cloneNode(resolved, { fields: mergeFields(resolved.fields, extra.fields) });
+        }
       }
       return resolved;
     }
     if (method === "merge" || method === "and") {
-      const other = argNode ? resolveNode(evalNode(mod, argNode, env, seen), seen) : null;
+      const other = argNode ? resolveNode(evalExpression(mod, argNode, env, seen), seen) : null;
       if (resolved.kind === "object" && other?.kind === "object") {
         return cloneNode(resolved, { fields: mergeFields(resolved.fields, other.fields) });
       }
       if (resolved.kind === "union" && other?.kind === "object") {
-        return cloneNode(resolved, { extraFields: other.fields });
+        return cloneNode(resolved, {
+          extraFields: mergeFields(resolved.extraFields ?? [], other.fields),
+        });
       }
       if (resolved.kind === "object" && other?.kind === "union") {
         return cloneNode(other, { extraFields: resolved.fields });
       }
       return resolved;
     }
-    if (method === "omit") {
+    if (method === "omit" || method === "pick") {
       if (resolved.kind !== "object") return resolved;
       const keys = new Set(objectKeysFromArg(argNode, mod, env, seen));
-      return cloneNode(resolved, { fields: resolved.fields.filter((f) => !keys.has(f.name)) });
-    }
-    if (method === "pick") {
-      if (resolved.kind !== "object") return resolved;
-      const keys = new Set(objectKeysFromArg(argNode, mod, env, seen));
-      return cloneNode(resolved, { fields: resolved.fields.filter((f) => keys.has(f.name)) });
+      const fields =
+        method === "omit"
+          ? resolved.fields.filter((field) => !keys.has(field.name))
+          : resolved.fields.filter((field) => keys.has(field.name));
+      return cloneNode(resolved, { fields });
     }
     if (method === "partial") {
-      const keys =
-        argNode && argNode.kind === "object"
-          ? new Set(objectKeysFromArg(argNode, mod, env, seen))
-          : null;
+      let keys = null;
+      if (argNode) {
+        const arg = resolveNode(evalExpression(mod, argNode, env, seen), seen);
+        if (arg.kind === "object") keys = new Set(arg.fields.map((field) => field.name));
+      }
       if (resolved.kind !== "object") return cloneNode(resolved, { optional: true });
       return cloneNode(resolved, {
         fields: resolved.fields.map((field) =>
@@ -1256,12 +658,9 @@ export function createProtocolProgram(fileSources) {
     if (method === "default" || method === "prefault") {
       return cloneNode(resolved, { hasDefault: true });
     }
-    if (method === "transform") {
-      // TextAttachmentSchema etc keep their structural fields; callback is skipped.
-      return resolved;
-    }
     if (
       [
+        "transform",
         "strict",
         "passthrough",
         "strip",
@@ -1297,92 +696,120 @@ export function createProtocolProgram(fileSources) {
     return resolved;
   }
 
-  function evalCall(node, mod, env, seen) {
-    const callee = node.callee;
-    if (callee.kind === "member" && callee.object.kind === "id" && callee.object.name === "z") {
-      return evalZodCall(callee.property, node.args, mod, env, seen);
-    }
-    if (callee.kind === "member") {
-      const receiver = evalNode(mod, callee.object, env, seen);
-      return applyMethod(receiver, callee.property, node.args, mod, env, seen);
-    }
-    if (callee.kind === "id") {
-      if (env.has(callee.name)) {
-        const value = env.get(callee.name);
-        if (value.kind === "functionRef") return callFunction(value, node.args, mod, env, seen);
-        return value;
+  function evalCall(mod, node, env, seen) {
+    const callee = unwrapExpression(node.expression);
+    if (ts.isPropertyAccessExpression(callee)) {
+      if (ts.isIdentifier(callee.expression) && callee.expression.text === "z") {
+        return evalZodCall(callee.name.text, node.arguments, mod, env, seen);
       }
-      const binding = resolveBinding(mod, callee.name);
-      if (binding) {
-        const decl = binding.mod.declarations.get(binding.name);
-        if (decl?.kind === "function") {
-          return callFunction({ decl, mod: binding.mod }, node.args, mod, env, seen);
-        }
-        const value = evalDeclaration(binding.mod, binding.name, new Map(), seen);
-        if (value.kind === "functionRef") return callFunction(value, node.args, mod, env, seen);
-        return resolveNode(value, seen);
+      const receiver = evalExpression(mod, callee.expression, env, seen);
+      return applyMethod(receiver, callee.name.text, node.arguments, mod, env, seen);
+    }
+    if (!ts.isIdentifier(callee)) return { kind: "unknown" };
+    if (env.has(callee.text)) {
+      const value = env.get(callee.text);
+      if (value.kind === "functionRef") {
+        return callFunction(value, node.arguments, mod, env, seen);
+      }
+      return resolveNode(value, seen);
+    }
+    const binding = resolveBinding(mod, callee.text);
+    if (!binding) return { kind: "unknown" };
+    const decl = getDeclaration(binding.mod, binding.name);
+    if (decl?.kind === "function") {
+      return callFunction({ decl, mod: binding.mod }, node.arguments, mod, env, seen);
+    }
+    const value = resolveNode({ kind: "ref", mod: binding.mod, name: binding.name }, seen);
+    if (value.kind === "functionRef") {
+      return callFunction(value, node.arguments, mod, env, seen);
+    }
+    return value;
+  }
+
+  function evalPropertyAccess(mod, node, env, seen) {
+    if (ts.isIdentifier(node.expression)) {
+      const namespaceTarget = mod.namespaceImportTargets?.get(node.expression.text);
+      if (namespaceTarget) {
+        const binding = lookupExport(modules.get(namespaceTarget), node.name.text);
+        if (!binding) return { kind: "unknown" };
+        return evalBindingReference(binding);
+      }
+    }
+    if (node.name.text === "shape") {
+      const receiver = resolveNode(evalExpression(mod, node.expression, env, seen), seen);
+      if (receiver.kind === "object") return { kind: "object", fields: receiver.fields };
+      return { kind: "unknown" };
+    }
+    if (node.name.text === "options") {
+      const receiver = resolveNode(evalExpression(mod, node.expression, env, seen), seen);
+      if (receiver.kind === "union") return { kind: "array", items: receiver.variants };
+      if (receiver.kind === "enum") {
+        return {
+          kind: "array",
+          items: receiver.values.map((value) => ({ kind: "literal", value })),
+        };
       }
       return { kind: "unknown" };
     }
-    if (callee.kind === "call" || callee.kind === "id") {
-      return { kind: "unknown" };
+    const receiver = resolveNode(evalExpression(mod, node.expression, env, seen), seen);
+    if (receiver.kind === "object") {
+      const field = receiver.fields.find((entry) => entry.name === node.name.text);
+      if (field) return field.schema;
     }
     return { kind: "unknown" };
   }
 
-  function callFunction(fn, args, callerMod, callerEnv, seen) {
-    const callEnv = new Map();
-    fn.decl.params.forEach((param, index) => {
-      const arg = args[index];
-      if (!arg) return;
-      callEnv.set(param, evalNode(callerMod, arg, callerEnv, seen));
-    });
-    return resolveNode(evalNode(fn.mod, fn.decl.returnNode, callEnv, seen), seen);
+  function evalBindingReference(binding) {
+    if (!binding || binding.namespaceTarget) return { kind: "unknown" };
+    const decl = getDeclaration(binding.mod, binding.name);
+    if (!decl) return { kind: "external", name: binding.name };
+    if (decl.kind === "function") return { kind: "functionRef", decl, mod: binding.mod };
+    return { kind: "ref", mod: binding.mod, name: binding.name };
   }
 
-  function evalNode(mod, node, env = new Map(), seen = new Set()) {
-    if (!node) return { kind: "unknown" };
-    switch (node.kind) {
-      case "literal":
-        return { kind: "literal", value: node.value };
-      case "id": {
-        if (env.has(node.name)) return env.get(node.name);
-        if (node.name === "true") return { kind: "literal", value: true };
-        if (node.name === "false") return { kind: "literal", value: false };
-        if (node.name === "null") return { kind: "literal", value: null };
-        if (node.name === "undefined") return { kind: "literal", value: undefined };
-        const binding = resolveBinding(mod, node.name);
-        if (!binding) return { kind: "external", name: node.name };
-        const decl = binding.mod.declarations.get(binding.name);
-        if (decl?.kind === "function") return { kind: "functionRef", decl, mod: binding.mod };
-        const key = `${binding.mod.file}#${binding.name}`;
-        if (seen.has(key)) return { kind: "unknown" };
-        return { kind: "ref", mod: binding.mod, name: binding.name };
-      }
-      case "object":
-        return evalObjectLiteral(node, mod, env, seen);
-      case "array": {
-        const items = node.items.map((item) =>
-          item.kind === "spread"
-            ? { kind: "spread", value: evalNode(mod, item.value, env, seen) }
-            : evalNode(mod, item, env, seen),
-        );
-        return { kind: "array", items };
-      }
-      case "call":
-        return evalCall(node, mod, env, seen);
-      case "member": {
-        // `Schema.options[1].shape.config` is not a schema reference we need to expand.
-        if (node.property === "shape" && node.object.kind === "member") return { kind: "unknown" };
-        return { kind: "unknown" };
-      }
-      case "index":
-        return { kind: "unknown" };
-      case "arrow":
-        return { kind: "arrow", body: node.body };
-      default:
-        return { kind: "unknown" };
+  function evalElementAccess(mod, node, env, seen) {
+    const base = resolveNode(evalExpression(mod, node.expression, env, seen), seen);
+    const argument = node.argumentExpression
+      ? literalValue(evalExpression(mod, node.argumentExpression, env, seen), mod, env, seen)
+      : undefined;
+    if (base.kind === "array" && typeof argument === "number") {
+      return base.items[argument] ?? { kind: "unknown" };
     }
+    if (base.kind === "object" && argument !== undefined) {
+      const field = base.fields.find((entry) => entry.name === String(argument));
+      if (field) return field.schema;
+    }
+    return { kind: "unknown" };
+  }
+
+  function evalExpression(mod, rawNode, env = new Map(), seen = new Set()) {
+    const node = unwrapExpression(rawNode);
+    if (!node) return { kind: "unknown" };
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+      return { kind: "literal", value: node.text };
+    }
+    if (ts.isNumericLiteral(node)) return { kind: "literal", value: Number(node.text) };
+    if (ts.isPrefixUnaryExpression(node)) {
+      const value = literalValue(evalExpression(mod, node.operand, env, seen), mod, env, seen);
+      if (typeof value !== "number") return { kind: "unknown" };
+      const operator = node.operator;
+      if (operator === ts.SyntaxKind.MinusToken) return { kind: "literal", value: -value };
+      if (operator === ts.SyntaxKind.PlusToken) return { kind: "literal", value: value };
+      return { kind: "unknown" };
+    }
+    if (node.kind === ts.SyntaxKind.TrueKeyword) return { kind: "literal", value: true };
+    if (node.kind === ts.SyntaxKind.FalseKeyword) return { kind: "literal", value: false };
+    if (node.kind === ts.SyntaxKind.NullKeyword) return { kind: "literal", value: null };
+    if (ts.isIdentifier(node)) return evalIdentifier(mod, node, env);
+    if (ts.isArrayLiteralExpression(node)) return evalArrayLiteral(mod, node, env, seen);
+    if (ts.isObjectLiteralExpression(node)) return evalObjectLiteral(mod, node, env, seen);
+    if (ts.isCallExpression(node)) return evalCall(mod, node, env, seen);
+    if (ts.isPropertyAccessExpression(node)) return evalPropertyAccess(mod, node, env, seen);
+    if (ts.isElementAccessExpression(node)) return evalElementAccess(mod, node, env, seen);
+    if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
+      return { kind: "arrow", node, mod };
+    }
+    return { kind: "unknown" };
   }
 
   function referenceTarget(module, name, seen = new Set()) {
@@ -1395,14 +822,11 @@ export function createProtocolProgram(fileSources) {
     const raw = field.schema;
     let refName = null;
     let refTarget = null;
-    if (raw.kind === "ref") {
-      const target = referenceTarget(raw.mod ?? module, raw.name);
-      if (target) {
-        refName = target.name;
-        refTarget = target;
-      }
-    } else if (raw.kind === "array" && raw.item?.kind === "ref") {
-      const target = referenceTarget(raw.item.mod ?? module, raw.item.name);
+    let refSource = null;
+    if (raw.kind === "ref") refSource = raw;
+    else if (raw.kind === "array" && raw.item?.kind === "ref") refSource = raw.item;
+    if (refSource) {
+      const target = referenceTarget(refSource.mod ?? module, refSource.name);
       if (target) {
         refName = target.name;
         refTarget = target;
@@ -1414,15 +838,10 @@ export function createProtocolProgram(fileSources) {
     const isArray = raw.kind === "array" || resolved.kind === "array";
     let enumValues = null;
     if (resolved.kind === "enum") enumValues = resolved.values;
-    else if (resolved.kind === "literal" && typeof resolved.value === "string") {
-      enumValues = null;
-    }
     return { refName, refTarget, optional, nullable, resolved, enumValues, isArray };
   }
 
   function collectObjectSchema(node, module, seen = new Set()) {
-    const cached = node.__schemaInfo;
-    if (cached) return cached;
     const fields = [];
     const refs = new Map();
     const refTargets = new Map();
@@ -1457,7 +876,7 @@ export function createProtocolProgram(fileSources) {
       if (variants.length) {
         const allNames = [];
         const perVariant = variants.map((variant) => {
-          const names = new Set(variant.fields.map((f) => f.name));
+          const names = new Set(variant.fields.map((field) => field.name));
           for (const name of names) if (!allNames.includes(name)) allNames.push(name);
           return { variant, names };
         });
@@ -1471,7 +890,7 @@ export function createProtocolProgram(fileSources) {
               presentInAll = false;
               continue;
             }
-            const field = variant.fields.find((f) => f.name === name);
+            const field = variant.fields.find((entry) => entry.name === name);
             const info = fieldInfo(field, module, seen);
             if (info.optional) anyOptional = true;
             if (!info.nullable) allNullable = false;
@@ -1501,7 +920,7 @@ export function createProtocolProgram(fileSources) {
         }
       }
     }
-    const info = {
+    return {
       kind: node.kind,
       fields,
       refs,
@@ -1513,12 +932,6 @@ export function createProtocolProgram(fileSources) {
       enumFields,
       opaque: false,
     };
-    try {
-      Object.defineProperty(node, "__schemaInfo", { value: info, configurable: true });
-    } catch {
-      // Frozen/primitive nodes do not need caching.
-    }
-    return info;
   }
 
   function payloadNodeFor(node, module, seen = new Set()) {
@@ -1528,40 +941,7 @@ export function createProtocolProgram(fileSources) {
     return resolveNode(payloadField.schema, seen);
   }
 
-  function messageFieldsView(node, module, seen = new Set()) {
-    const base = collectObjectSchema(node, module, seen);
-    if (node.kind !== "object" || !node.fields.some((f) => f.name === "payload")) {
-      return { ...base, fields: base.fields.filter((f) => f !== "type" && f !== "payload") };
-    }
-    const payload = payloadNodeFor(node, module, seen);
-    if (!payload) {
-      return {
-        ...base,
-        fields: [],
-        refs: new Map(),
-        refTargets: new Map(),
-        refArrays: new Set(),
-        optional: new Set(),
-        nullable: new Set(),
-        variantOnly: new Set(),
-        enumFields: [],
-        opaque: true,
-      };
-    }
-    let payloadResolved = payload;
-    if (payloadResolved.kind === "ref") payloadResolved = resolveNode(payloadResolved, seen);
-    if (
-      payloadResolved.kind === "object" ||
-      payloadResolved.kind === "union" ||
-      payloadResolved.kind === "intersection"
-    ) {
-      const info = collectObjectSchema(payloadResolved, module, seen);
-      return {
-        ...info,
-        fields: info.fields.filter((f) => f !== "type" && f !== "payload"),
-        opaque: false,
-      };
-    }
+  function opaqueFieldsView(base) {
     return {
       ...base,
       fields: [],
@@ -1574,6 +954,32 @@ export function createProtocolProgram(fileSources) {
       enumFields: [],
       opaque: true,
     };
+  }
+
+  function messageFieldsView(node, module, seen = new Set()) {
+    const base = collectObjectSchema(node, module, seen);
+    if (node.kind !== "object" || !node.fields.some((field) => field.name === "payload")) {
+      return {
+        ...base,
+        fields: base.fields.filter((field) => field !== "type" && field !== "payload"),
+      };
+    }
+    const payload = payloadNodeFor(node, module, seen);
+    if (!payload) return opaqueFieldsView(base);
+    const payloadResolved = payload.kind === "ref" ? resolveNode(payload, seen) : payload;
+    if (
+      payloadResolved.kind === "object" ||
+      payloadResolved.kind === "union" ||
+      payloadResolved.kind === "intersection"
+    ) {
+      const info = collectObjectSchema(payloadResolved, module, seen);
+      return {
+        ...info,
+        fields: info.fields.filter((field) => field !== "type" && field !== "payload"),
+        opaque: false,
+      };
+    }
+    return opaqueFieldsView(base);
   }
 
   function keyOf(node, module, seen = new Set()) {
@@ -1609,7 +1015,7 @@ export function createProtocolProgram(fileSources) {
     return out;
   }
 
-  function schemaMap({ all = true } = {}) {
+  function schemaMap() {
     const map = new Map();
     for (const { mod, name } of declarationNodes()) {
       const node = evalDeclaration(mod, name);
@@ -1620,7 +1026,7 @@ export function createProtocolProgram(fileSources) {
       if (!["object", "union", "intersection"].includes(resolved.kind)) continue;
       const view = messageFieldsView(resolved, mod);
       const { key, kind } = keyOf(resolved, mod);
-      const item = {
+      map.set(name, {
         schemaName: name,
         file: mod.file,
         key,
@@ -1634,11 +1040,61 @@ export function createProtocolProgram(fileSources) {
         variantOnly: view.variantOnly,
         enumFields: view.enumFields,
         opaque: view.opaque,
-      };
-      map.set(name, item);
-      void all;
+      });
     }
     return map;
+  }
+
+  function arrayElementsOf(mod, expressionNode, visited = new Set()) {
+    const node = unwrapExpression(expressionNode);
+    if (!node) return null;
+    if (ts.isArrayLiteralExpression(node)) return { mod, elements: node.elements };
+    if (!ts.isIdentifier(node)) return null;
+    const binding = resolveBinding(mod, node.text);
+    if (!binding) return null;
+    const key = `${binding.mod.file}#${binding.name}`;
+    if (visited.has(key)) return null;
+    const decl = getDeclaration(binding.mod, binding.name);
+    if (!decl || decl.kind !== "const") return null;
+    const nextVisited = new Set(visited);
+    nextVisited.add(key);
+    return arrayElementsOf(binding.mod, decl.init, nextVisited);
+  }
+
+  function unionArrayOf(mod, initNode) {
+    const node = unwrapExpression(initNode);
+    if (!node) return null;
+    if (ts.isIdentifier(node)) {
+      const binding = resolveBinding(mod, node.text);
+      if (!binding) return null;
+      const decl = getDeclaration(binding.mod, binding.name);
+      if (!decl || decl.kind !== "const") return null;
+      return unionArrayOf(binding.mod, decl.init);
+    }
+    if (!ts.isCallExpression(node)) return null;
+    const callee = unwrapExpression(node.expression);
+    if (!ts.isPropertyAccessExpression(callee)) return null;
+    const method = callee.name.text;
+    if (method === "discriminatedUnion") return node.arguments[1] ?? null;
+    if (method === "union") return node.arguments[0] ?? null;
+    return null;
+  }
+
+  function collectUnionMembers(unionMod, arrayNode, members, visited = new Set()) {
+    const resolvedArray = arrayElementsOf(unionMod, arrayNode, visited);
+    if (!resolvedArray) return;
+    for (const element of resolvedArray.elements) {
+      if (ts.isSpreadElement(element)) {
+        collectUnionMembers(resolvedArray.mod, element.expression, members, visited);
+        continue;
+      }
+      if (!ts.isIdentifier(element)) continue;
+      const binding = resolveBinding(resolvedArray.mod, element.text);
+      members.push({
+        schemaName: element.text,
+        target: binding ? { mod: binding.mod, name: binding.name } : null,
+      });
+    }
   }
 
   function unionMemberEntries(unionName = "SessionInboundMessageSchema") {
@@ -1652,35 +1108,44 @@ export function createProtocolProgram(fileSources) {
     const node = evalDeclaration(unionDecl.mod, unionDecl.name);
     const resolved = resolveNode(node);
     if (resolved.kind !== "union") return [];
-    // Re-read the array literal to keep the local member names (import aliases included).
     const decl = unionDecl.mod.declarations.get(unionDecl.name);
-    const raw = decl?.init;
-    const arrayArg =
-      raw?.kind === "call" &&
-      raw.callee?.kind === "member" &&
-      raw.callee.property === "discriminatedUnion"
-        ? raw.args[1]
-        : null;
+    const rawArray = decl ? unionArrayOf(unionDecl.mod, decl.init) : null;
     const members = [];
-    if (arrayArg?.kind === "array") {
-      for (const item of arrayArg.items) {
-        if (item.kind !== "id") continue;
-        const binding = resolveBinding(unionDecl.mod, item.name, new Set());
-        members.push({
-          schemaName: item.name,
-          target: binding ? { mod: binding.mod, name: binding.name } : null,
-        });
-      }
-    } else {
-      for (const variant of resolved.variants ?? []) {
-        if (variant.kind !== "ref") continue;
-        members.push({
-          schemaName: variant.name,
-          target: { mod: variant.mod, name: variant.name },
-        });
-      }
+    if (rawArray) {
+      collectUnionMembers(unionDecl.mod, rawArray, members);
+      return members;
+    }
+    for (const variant of resolved.variants ?? []) {
+      if (variant.kind !== "ref") continue;
+      members.push({
+        schemaName: variant.name,
+        target: { mod: variant.mod, name: variant.name },
+      });
     }
     return members;
+  }
+
+  function schemaInfoForTarget(target, schemaName, viewBuilder) {
+    const node = evalDeclaration(target.mod, target.name);
+    const resolved = resolveNode(node);
+    const view = viewBuilder(resolved, target.mod);
+    const { key, kind } = keyOf(resolved, target.mod);
+    return {
+      schemaName,
+      declarationName: target.name,
+      file: target.mod.file,
+      key,
+      kind,
+      fields: view.fields,
+      refs: view.refs,
+      refTargets: view.refTargets,
+      refArrays: view.refArrays,
+      optional: view.optional,
+      nullable: view.nullable,
+      variantOnly: view.variantOnly,
+      enumFields: view.enumFields,
+      opaque: view.opaque,
+    };
   }
 
   function unionSchemaMap(unionName) {
@@ -1690,26 +1155,12 @@ export function createProtocolProgram(fileSources) {
         map.set(member.schemaName, null);
         continue;
       }
-      const node = evalDeclaration(member.target.mod, member.target.name);
-      const resolved = resolveNode(node);
-      const view = messageFieldsView(resolved, member.target.mod);
-      const { key, kind } = keyOf(resolved, member.target.mod);
-      map.set(member.schemaName, {
-        schemaName: member.schemaName,
-        declarationName: member.target.name,
-        file: member.target.mod.file,
-        key,
-        kind,
-        fields: view.fields,
-        refs: view.refs,
-        refTargets: view.refTargets,
-        refArrays: view.refArrays,
-        optional: view.optional,
-        nullable: view.nullable,
-        variantOnly: view.variantOnly,
-        enumFields: view.enumFields,
-        opaque: view.opaque,
-      });
+      map.set(
+        member.schemaName,
+        schemaInfoForTarget(member.target, member.schemaName, (resolved, mod) =>
+          messageFieldsView(resolved, mod),
+        ),
+      );
     }
     return map;
   }
@@ -1721,26 +1172,12 @@ export function createProtocolProgram(fileSources) {
         map.set(member.schemaName, null);
         continue;
       }
-      const node = evalDeclaration(member.target.mod, member.target.name);
-      const resolved = resolveNode(node);
-      const rawView = collectObjectSchema(resolved, member.target.mod);
-      const { key, kind } = keyOf(resolved, member.target.mod);
-      map.set(member.schemaName, {
-        schemaName: member.schemaName,
-        declarationName: member.target.name,
-        file: member.target.mod.file,
-        key,
-        kind,
-        fields: rawView.fields,
-        refs: rawView.refs,
-        refTargets: rawView.refTargets,
-        refArrays: rawView.refArrays,
-        optional: rawView.optional,
-        nullable: rawView.nullable,
-        variantOnly: rawView.variantOnly,
-        enumFields: rawView.enumFields,
-        opaque: false,
-      });
+      map.set(
+        member.schemaName,
+        schemaInfoForTarget(member.target, member.schemaName, (resolved, mod) =>
+          collectObjectSchema(resolved, mod),
+        ),
+      );
     }
     return map;
   }

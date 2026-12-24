@@ -7,11 +7,14 @@
  * workspace labels 缺失导致 Chief 不置顶）。人工逐条比对会漏，所以把它写成可重复运行的检查。
  *
  * 两个方向：
- *   inbound  —— 客户端发来的 request schema 有哪些字段，Go handler 的 struct 有没有接住。
+ *   inbound  —— 客户端发来的 request schema 有哪些字段，Go handler 的 struct 有没有接住并真正使用。
  *   outbound —— 守护进程发出的 payload schema 有哪些字段，Go 有没有真的填。
  *
- * 用法：node scripts/go-parity-audit.mjs [--json]
- * 退出码：0 无差异；1 有差异（用于 CI 或本地收尾自检）。
+ * 入站 struct 里解析了但从未被引用的字段和缺失字段一样阻断：值被 `json.Unmarshal` 接住后
+ * 就地丢弃，功能仍然静默退化。
+ *
+ * 用法：node scripts/go-parity-audit.mjs [--json] [--root <dir>]
+ * 退出码：0 无差异；1 有缺口、未路由、未解析或「解析了但从未使用」（用于 CI 或本地收尾自检）。
  */
 
 import fs from "node:fs";
@@ -359,10 +362,29 @@ export function runAudit(root = ROOT, options = {}) {
   };
 }
 
+export function auditExitCode(report) {
+  const gaps =
+    report.inbound.length +
+    report.outbound.length +
+    report.unrouted.length +
+    report.unparsedInbound.length +
+    report.ignored.length;
+  return gaps > 0 ? 1 : 0;
+}
+
+function argumentValue(argv, flag) {
+  const index = argv.indexOf(flag);
+  if (index === -1) return null;
+  const value = argv[index + 1];
+  if (!value) throw new Error(`${flag} requires a value`);
+  return value;
+}
+
 const isMain =
   process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 if (isMain) {
-  const report = runAudit();
+  const rootArg = argumentValue(process.argv, "--root");
+  const report = runAudit(rootArg ? path.resolve(rootArg) : ROOT);
   if (process.argv.includes("--json")) {
     console.log(JSON.stringify(report, null, 2));
   } else {
@@ -379,16 +401,8 @@ if (isMain) {
       console.log(`  [${r.kind}] ${r.key} (${r.missing.length}) -> ${r.missing.join(", ")}`);
     console.log(`\n== 未路由入站消息 (${report.unrouted.length}) ==`);
     for (const k of report.unrouted) console.log(`  ${k}`);
-    console.log(`\n== 解析了但从未使用 (${report.ignored.length}) — advisory，不阻断 ==`);
+    console.log(`\n== 解析了但从未使用 (${report.ignored.length}) — 阻断 ==`);
     for (const r of report.ignored) console.log(`  ${r.field} (${r.ident})`);
   }
-  // 「解析了但从未使用」是提醒，不计入失败：它和上面三类一样打印出来，但 audit 的基线只管
-  // 入站缺口，算进退出码会让每次 audit 都以「有缺口」退出，真正的缺口反而被当成提醒放过。
-  const failed =
-    report.inbound.length +
-      report.outbound.length +
-      report.unrouted.length +
-      report.unparsedInbound.length >
-    0;
-  process.exit(failed ? 1 : 0);
+  process.exit(auditExitCode(report));
 }
