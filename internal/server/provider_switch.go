@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -204,7 +203,7 @@ func (s *Server) persistProviderSwitchTimeline(mp *managedPi) {
 	historyPersisted := false
 	_, updated, err := s.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
 		if current.Provider != rec.Provider || current.ArchivedAt != nil ||
-			!sameProviderSwitchHistory(current.ProviderHistory, rec.ProviderHistory) {
+			!current.ProviderHistory.SameSegment(rec.ProviderHistory) {
 			return false
 		}
 		current.ProviderHistory.Snapshot = rows
@@ -221,23 +220,12 @@ func (s *Server) persistProviderSwitchTimeline(mp *managedPi) {
 	s.mu.Lock()
 	if s.agents[rec.ID] == mp {
 		mp.mutateRecord(func(live *store.AgentRecord) {
-			if sameProviderSwitchHistory(live.ProviderHistory, rec.ProviderHistory) {
+			if live.ProviderHistory.SameSegment(rec.ProviderHistory) {
 				live.ProviderHistory.Snapshot = rows
 			}
 		})
 	}
 	s.mu.Unlock()
-}
-
-func sameProviderSwitchHistory(a, b *store.ProviderHistory) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	return a.Context == b.Context &&
-		a.ContextPending == b.ContextPending &&
-		a.ContextAttemptID == b.ContextAttemptID &&
-		reflect.DeepEqual(a.Prefix, b.Prefix) &&
-		reflect.DeepEqual(a.Previous, b.Previous)
 }
 
 // Native history recovers a turn written before a hard daemon exit. Prefix

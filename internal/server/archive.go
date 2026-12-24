@@ -73,9 +73,9 @@ func (s *Server) commitArchive(ctx context.Context, plan store.ArchivePlan, stam
 		if err := s.syncPiPersistenceChecked(mp); err != nil {
 			return store.ArchivePlan{}, wrapAgentArchivePersistenceError(err)
 		}
-		live := mp.recordSnapshot()
-		plan.Agents[i].Persistence = live.Persistence
-		plan.Agents[i].ProviderHistory = live.ProviderHistory
+		// Keep the original durable handoff journal. Only the session handle
+		// can be newly established by this sync, not a different segment.
+		plan.Agents[i].Persistence = mp.recordSnapshot().Persistence
 	}
 	batch := nativeArchiveBatch{s: s}
 	nativeCtx, cancel := context.WithTimeout(ctx, nativeArchiveTimeout)

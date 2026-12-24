@@ -1,6 +1,10 @@
 package store
 
-import "github.com/ByteTrue/byspace/internal/agent/sdk"
+import (
+	"reflect"
+
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
+)
 
 // ProviderHistory belongs to the BySpace chat, not to any native provider session.
 // Private context never enters the public snapshot or a user timeline row.
@@ -18,6 +22,19 @@ type PreviousProviderSession struct {
 	Provider    string                  `json:"provider"`
 	Persistence *AgentPersistenceHandle `json:"persistence,omitempty"`
 	SwitchedAt  string                  `json:"switchedAt"`
+}
+
+// SameSegment compares the frozen prefix, prior owners and handoff journal.
+// Snapshot grows as the current session produces rows; it is not its identity.
+func (a *ProviderHistory) SameSegment(b *ProviderHistory) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Context == b.Context &&
+		a.ContextPending == b.ContextPending &&
+		a.ContextAttemptID == b.ContextAttemptID &&
+		reflect.DeepEqual(a.Prefix, b.Prefix) &&
+		reflect.DeepEqual(a.Previous, b.Previous)
 }
 
 func (h *ProviderHistory) clone() *ProviderHistory {

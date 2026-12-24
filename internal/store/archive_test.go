@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
 func TestArchiveRejectsNewWorkspaceAndRollsBackAgentAndDetach(t *testing.T) {
@@ -60,6 +62,53 @@ func TestArchiveRejectsNewWorkspaceAndRollsBackAgentAndDetach(t *testing.T) {
 	}
 	if got, err := s.ListWorkspaces(); err != nil || !reflect.DeepEqual(got, []WorkspaceRecord{ws, added}) {
 		t.Fatalf("workspaces changed: %+v, %v", got, err)
+	}
+}
+
+func TestArchiveRejectsAReplacedHandoffJournal(t *testing.T) {
+	s := New(t.TempDir())
+	rec := AgentRecord{ID: "switched", Cwd: t.TempDir(), Provider: "target", ProviderHistory: &ProviderHistory{Context: "handoff", ContextPending: true}}
+	if err := s.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := s.PlanAgentArchive(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.ProviderHistory.ContextAttemptID = "new-attempt"
+	if err := s.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CommitArchive(plan, "2026-01-01T00:00:00Z"); !errors.Is(err, ErrArchiveChanged) {
+		t.Fatalf("archive crossed a handoff: %v", err)
+	}
+	saved, err := s.GetAgent(rec.ID)
+	if err != nil || saved == nil || saved.ArchivedAt != nil || !reflect.DeepEqual(saved.ProviderHistory, rec.ProviderHistory) {
+		t.Fatalf("lost the newer attempt: %+v, %v", saved, err)
+	}
+}
+
+func TestArchiveKeepsNewerTimelineFromSameProviderSegment(t *testing.T) {
+	s := New(t.TempDir())
+	rec := AgentRecord{ID: "switched", Cwd: t.TempDir(), Provider: "target", ProviderHistory: &ProviderHistory{Context: "handoff"}}
+	if err := s.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := s.PlanAgentArchive(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.ProviderHistory.Snapshot = []sdk.TimelineEntry{{Seq: 1, Item: sdk.TimelineItem{Type: "assistant_message", Text: "last answer"}}}
+	if err := s.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	const stamp = "2026-01-01T00:00:00Z"
+	if _, err := s.CommitArchive(plan, stamp); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := s.GetAgent(rec.ID)
+	if err != nil || saved == nil || saved.ArchivedAt == nil || *saved.ArchivedAt != stamp || !reflect.DeepEqual(saved.ProviderHistory, rec.ProviderHistory) {
+		t.Fatalf("lost the latest timeline: %+v, %v", saved, err)
 	}
 }
 

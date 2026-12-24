@@ -121,7 +121,7 @@ func sameArchiveTargets(before, current []AgentRecord) bool {
 		if !ok || old.Cwd != rec.Cwd || old.WorkspaceID != rec.WorkspaceID || old.Provider != rec.Provider ||
 			old.Labels[ParentAgentIDLabel] != rec.Labels[ParentAgentIDLabel] || old.ChiefAdoptionID != rec.ChiefAdoptionID ||
 			agentlabels.IsChiefMainSession(old.Labels) != agentlabels.IsChiefMainSession(rec.Labels) ||
-			!reflect.DeepEqual(old.Persistence, rec.Persistence) || !reflect.DeepEqual(old.ProviderHistory, rec.ProviderHistory) {
+			!reflect.DeepEqual(old.Persistence, rec.Persistence) || !old.ProviderHistory.SameSegment(rec.ProviderHistory) {
 			return false
 		}
 		delete(byID, rec.ID)
