@@ -175,14 +175,15 @@ func TestServerCloseDrainsAcceptedSkillsCommandsBeforeReleasingEmbeddedSkills(t 
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	ws := dialOpenSession(t, ctx, wsURL, "skills-close")
-	sendSessionFrame(t, ctx, ws, slowUsageRequest("ordinary"))
-	awaitTransportSignal(t, transport.started, 1, "ordinary RPC started")
-
 	for _, id := range []string{"first", "second"} {
 		sendSessionFrame(t, ctx, ws, map[string]any{
 			"type": "agent.skills.get_status.request", "requestId": id,
 		})
 	}
+	// The first extraction can start before the reader sees the second frame.
+	// Dispatch of a later RPC proves both Skills requests have been admitted.
+	sendSessionFrame(t, ctx, ws, slowUsageRequest("ordinary"))
+	awaitTransportSignal(t, transport.started, 1, "ordinary RPC after both Skills requests")
 	select {
 	case <-started:
 	case <-ctx.Done():
