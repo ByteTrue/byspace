@@ -12,6 +12,9 @@ func TestLabelSubscribeIsRecorded(t *testing.T) {
 		t.Fatalf("count = %d", got)
 	}
 	sink := &recordingSink{}
+	srv.mu.Lock()
+	srv.connections[sink] = true
+	srv.mu.Unlock()
 	srv.addLabelSubscriber(sink)
 	if got := srv.labelSubscriberCount(); got != 1 {
 		t.Fatalf("count = %d", got)

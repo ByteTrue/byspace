@@ -1353,10 +1353,12 @@ func (s *Server) addLabelSubscriber(sink frameSink) {
 		return
 	}
 	s.mu.Lock()
-	if s.labelSubscribers == nil {
-		s.labelSubscribers = make(map[frameSink]bool)
+	if _, connected := s.connections[sink]; connected {
+		if s.labelSubscribers == nil {
+			s.labelSubscribers = make(map[frameSink]bool)
+		}
+		s.labelSubscribers[sink] = true
 	}
-	s.labelSubscribers[sink] = true
 	s.mu.Unlock()
 }
 

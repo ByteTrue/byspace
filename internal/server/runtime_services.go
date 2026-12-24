@@ -186,16 +186,18 @@ func (s *Server) RegisterFileSubscription(subID string, sink frameSink, cwd, rel
 		return
 	}
 	s.mu.Lock()
-	if s.fileSubs == nil {
-		s.fileSubs = make(map[string]fileSubscription)
-	}
-	s.fileSubs[subID] = fileSubscription{
-		id:          subID,
-		sink:        sink,
-		cwd:         cwd,
-		path:        relPath,
-		lastVersion: initialVersion,
-		stamp:       fileStamp(cwd, relPath),
+	if _, connected := s.connections[sink]; connected {
+		if s.fileSubs == nil {
+			s.fileSubs = make(map[string]fileSubscription)
+		}
+		s.fileSubs[subID] = fileSubscription{
+			id:          subID,
+			sink:        sink,
+			cwd:         cwd,
+			path:        relPath,
+			lastVersion: initialVersion,
+			stamp:       fileStamp(cwd, relPath),
+		}
 	}
 	s.mu.Unlock()
 }
@@ -220,6 +222,11 @@ func (s *Server) RegisterDiffSubscription(subID string, sink frameSink, cwd stri
 	deliveryMu := s.diffDeliveryLock(subID)
 	deliveryMu.Lock()
 	s.mu.Lock()
+	if _, connected := s.connections[sink]; !connected {
+		s.mu.Unlock()
+		deliveryMu.Unlock()
+		return
+	}
 	if s.diffSubs == nil {
 		s.diffSubs = make(map[string]diffSubscription)
 	}
@@ -404,6 +411,7 @@ func (s *Server) PollSubscriptionsOnce(ctx context.Context) {
 	for _, ds := range s.diffSubs {
 		if !s.connections[ds.sink] {
 			delete(s.diffSubs, ds.id)
+			delete(s.diffSent, ds.id)
 			deadDiff = append(deadDiff, ds)
 		}
 	}

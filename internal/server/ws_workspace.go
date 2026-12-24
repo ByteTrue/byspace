@@ -1131,21 +1131,28 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 			}
 		}
 	}()
-	s.registerTerminalSubscription(sink, req.TerminalID, func() {
+	cleanupSubscription := func() {
 		unsubscribe()
 		buffer.close()
-	})
+	}
+	if !s.registerTerminalSubscription(sink, req.TerminalID, cleanupSubscription) {
+		cleanupSubscription()
+	}
 }
 
 // registerTerminalSubscription records how to detach a sink from a terminal's output.
 //
 // Keyed by sink and terminal id: the same socket may subscribe to the same terminal twice (a
 // reconnect before the old one is torn down), and both callbacks must be removable.
-func (s *Server) registerTerminalSubscription(sink frameSink, terminalID string, unsubscribe func()) {
+func (s *Server) registerTerminalSubscription(sink frameSink, terminalID string, unsubscribe func()) bool {
 	if unsubscribe == nil {
-		return
+		return false
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, connected := s.connections[sink]; !connected {
+		return false
+	}
 	if s.terminalUnsubscribers == nil {
 		s.terminalUnsubscribers = make(map[frameSink]map[string][]func())
 	}
@@ -1155,7 +1162,7 @@ func (s *Server) registerTerminalSubscription(sink frameSink, terminalID string,
 		s.terminalUnsubscribers[sink] = byTerminal
 	}
 	byTerminal[terminalID] = append(byTerminal[terminalID], unsubscribe)
-	s.mu.Unlock()
+	return true
 }
 
 // releaseTerminalSubscriptions detaches a sink from one terminal, or from all when terminalID
@@ -1207,6 +1214,10 @@ func (s *Server) terminalDeliveredRevision(sink frameSink, terminalID string) (i
 // client keeps its grid across a workspace switch, and a snapshot would clear it.
 func (s *Server) markTerminalDelivered(sink frameSink, terminalID string, revision int64) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, connected := s.connections[sink]; !connected {
+		return
+	}
 	if s.terminalDelivered == nil {
 		s.terminalDelivered = make(map[frameSink]map[string]int64)
 	}
@@ -1216,7 +1227,6 @@ func (s *Server) markTerminalDelivered(sink frameSink, terminalID string, revisi
 		s.terminalDelivered[sink] = byTerminal
 	}
 	byTerminal[terminalID] = revision
-	s.mu.Unlock()
 }
 
 // Terminal output backpressure limits, ported from terminal-restore.ts.
