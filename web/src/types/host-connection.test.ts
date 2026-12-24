@@ -184,6 +184,16 @@ describe("normalizeStoredHostProfile", () => {
     expect(profile).toBeNull();
   });
 
+  it("rejects a stored profile with a nullable appearance icon", () => {
+    const profile = normalizeStoredHostProfile({
+      serverId: "srv_legacy_icon",
+      appearance: { color: "teal", badgeDisplay: "icon", icon: null },
+      connections: [{ id: "direct:localhost:6777", type: "directTcp", endpoint: "localhost:6777" }],
+    });
+
+    expect(profile).toBeNull();
+  });
+
   it("loads a stored appearance the user chose", () => {
     const profile = normalizeStoredHostProfile({
       serverId: "srv_new",

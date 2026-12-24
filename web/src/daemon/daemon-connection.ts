@@ -562,7 +562,7 @@ type ListAvailableProvidersPayload = ListAvailableProvidersResponse["payload"];
 type GetProvidersSnapshotPayload = GetProvidersSnapshotResponseMessage["payload"];
 type RefreshProvidersSnapshotPayload = RefreshProvidersSnapshotResponseMessage["payload"];
 type ProviderDiagnosticPayload = ProviderDiagnosticResponseMessage["payload"];
-type ProviderUsageListPayload = Extract<
+export type ProviderUsageListPayload = Extract<
   SessionOutboundMessage,
   { type: "provider.usage.list.response" }
 >["payload"];

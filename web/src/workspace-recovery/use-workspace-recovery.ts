@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from "react";
-import { WorkspaceRecoveryConflictError } from "@/daemon";
+import { WorkspaceRecoveryConflictError } from "@/daemon/daemon-connection";
 import { useMutation } from "@tanstack/react-query";
 import { useFetchQuery } from "@/data/query";
 import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";

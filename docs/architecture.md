@@ -124,12 +124,8 @@ and web client.
 
 ### `web/src/daemon` — Daemon connection layer and E2EE transport
 
-Owns the low-level daemon WebSocket driver (`web/src/daemon/daemon-connection.ts`), the E2EE relay channel primitives (`web/src/daemon/e2ee/`),
-and the higher-level `BySpaceConnection` facade (`web/src/daemon/index.ts`).
-
-`BySpaceApi` is the capability-only boundary over workspaces, agents, terminals, providers, and config.
-`BySpaceConnection` adds connection lifecycle. App plugin surfaces borrow an API over their selected
-host's connection; plugin subprocesses use the same facade over a host-owned IPC transport. Protocol capability ownership and subscription lifetimes follow
+Owns the low-level daemon WebSocket driver (`web/src/daemon/daemon-connection.ts`) and the E2EE relay channel primitives (`web/src/daemon/e2ee/`).
+Features reach a daemon through that connection layer; there is no separate SDK facade. Protocol capability ownership and subscription lifetimes follow
 [the client contract](protocol-compatibility.md#client-capability-ownership).
 
 ### `web` — Web app
