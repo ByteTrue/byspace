@@ -8,7 +8,6 @@ import (
 	"go/token"
 	"go/types"
 	"os"
-	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -17,6 +16,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	// The guard reads production files for every target OS, so require golang.org/x/sys even on
+	// hosts whose own build tags do not import it.
+	_ "golang.org/x/sys/cpu"
 )
 
 // legacyOSSkipFiles holds existing non-platform *_test.go files that guard individual assertions
@@ -303,16 +306,6 @@ func TestPackageFunctionVarsUsesGoSemantics(t *testing.T) {
 			want:   []string{"cancel"},
 		},
 		{
-			name:   "external module function value",
-			source: "package p\nimport \"github.com/robfig/cron/v3\"\nvar hook = cron.ParseStandard\n",
-			want:   []string{"hook"},
-		},
-		{
-			name:   "external module method value",
-			source: "package p\nimport \"github.com/robfig/cron/v3\"\nvar c *cron.Cron\nvar hook = c.AddFunc\n",
-			want:   []string{"hook"},
-		},
-		{
 			name:   "embedded method value",
 			source: "package p\ntype inner struct{}\nfunc (inner) Run() {}\ntype outer struct{ inner }\nvar o outer\nvar hook = o.Run\n",
 			want:   []string{"hook"},
@@ -356,6 +349,11 @@ func TestPackageFunctionVarsUsesGoSemantics(t *testing.T) {
 		{
 			name:   "function returning struct with func field is not a func",
 			source: "package p\ntype config struct { hook func() }\nfunc makeConfig() config { return config{} }\nvar c = makeConfig()\n",
+		},
+		{
+			name:   "unrelated method import is not resolved",
+			source: "package p\nimport missing \"example.invalid/unused\"\ntype unused struct{}\nfunc (unused) Run() missing.Value\nvar hook = func() {}\n",
+			want:   []string{"hook"},
 		},
 	}
 	for _, tc := range tests {
@@ -406,6 +404,22 @@ func TestPackageFunctionVarsAcrossFiles(t *testing.T) {
 	}
 }
 
+func TestPackageFunctionVarsKeepsMethodsForInterfaceSatisfaction(t *testing.T) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "interface.go", "package p\ntype Runner interface { Run() }\ntype impl struct{}\nfunc (impl) Run() {}\ntype outer struct{ impl }\nvar _ Runner = impl{}\nvar _ Runner = outer{}\nvar hook = func() {}\n", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := packageFunctionVarsInFiles(fset, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"hook"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("packageFunctionVarsInFiles = %v, want %v", got, want)
+	}
+}
+
 func TestProductionFunctionVarsCoversPlatformsAndCrossFileDeclarations(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, source string) {
@@ -431,6 +445,96 @@ func TestProductionFunctionVarsCoversPlatformsAndCrossFileDeclarations(t *testin
 	}
 }
 
+func TestProductionFunctionVarsCoversNonHostArchitectures(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, source string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("vars.go", "package demo\nvar common = 3\n")
+	write("host_windows_amd64.go", "package demo\nvar windowsAMD64Hook func()\n")
+	write("host_windows_arm64.go", "package demo\nvar windowsARM64Hook func()\n")
+	write("host_windows_386.go", "package demo\nvar windows386Hook func()\n")
+	write("host_darwin_arm64.go", "package demo\nvar darwinARM64Hook func()\n")
+	write("host_cgo_darwin_arm64.go", "//go:build darwin && arm64 && cgo\n\npackage demo\nvar darwinARM64CgoHook func()\n")
+	write("host_linux_arm64.go", "package demo\nvar linuxARM64Hook func()\n")
+	write("host_linux_386.go", "package demo\nvar linux386Hook func()\n")
+	write("host_js_wasm.go", "package demo\nvar jsWasmHook func()\n")
+	write("host_windows_amd64_cgo.go", "//go:build windows && amd64 && cgo\n\npackage demo\nvar windowsAMD64CgoHook func()\n")
+
+	got, err := productionFunctionVars(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"darwinARM64CgoHook",
+		"darwinARM64Hook",
+		"jsWasmHook",
+		"linux386Hook",
+		"linuxARM64Hook",
+		"windows386Hook",
+		"windowsAMD64CgoHook",
+		"windowsAMD64Hook",
+		"windowsARM64Hook",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("productionFunctionVars = %v, want %v", got, want)
+	}
+}
+
+func TestProductionFunctionVarsResolvesImportNamesFromDeclaredPackage(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, source string) {
+		t.Helper()
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module example.com/fixture\n\ngo 1.27\n")
+	write("client-go/client.go", "package client\ntype Runner struct{}\nfunc (Runner) Add() {}\nfunc Make() {}\n")
+	write("vars.go", "package fixture\nimport \"example.com/fixture/client-go\"\nvar makeHook = client.Make\nvar r client.Runner\nvar methodHook = r.Add\nvar notHook = 3\n")
+	t.Setenv("GOMODCACHE", filepath.Join(root, "empty-modcache"))
+
+	got, err := productionFunctionVars(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"makeHook", "methodHook"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("productionFunctionVars = %v, want %v", got, want)
+	}
+}
+
+func TestGuardImporterResolvesStdlibVendoredPackageWithoutModuleCache(t *testing.T) {
+	t.Setenv("GOMODCACHE", t.TempDir())
+	imp := newGoPackageAnalyzer().importer(guardPlatform{goos: "windows", goarch: "386"})
+	srcDir := filepath.Join(build.Default.GOROOT, "src", "net")
+	pkg, err := imp.ImportFrom("golang.org/x/net/dns/dnsmessage", srcDir, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pkg.Name() != "dnsmessage" {
+		t.Fatalf("imported package name = %q, want dnsmessage", pkg.Name())
+	}
+}
+
+func TestProductionFunctionVarsFailsOnUnresolvedImportUsedByVar(t *testing.T) {
+	dir := t.TempDir()
+	source := "package demo\nimport \"example.invalid/missing\"\nvar hook = missing.Make\n"
+	if err := os.WriteFile(filepath.Join(dir, "vars.go"), []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := productionFunctionVars(dir); err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("productionFunctionVars error = %v, want unresolved import use to fail", err)
+	}
+}
+
 func TestProductionFunctionVarsRejectsUncoveredPlatformFile(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "vars.go"), []byte("package demo\nvar common = 3\n"), 0o644); err != nil {
@@ -445,33 +549,133 @@ func TestProductionFunctionVarsRejectsUncoveredPlatformFile(t *testing.T) {
 }
 
 // guardPlatform selects one production Go build variant. productionFunctionVars always checks
-// the core desktop variants (Windows, macOS with and without cgo, Linux and the other-Unix
-// fallback) and adds any other GOOS/cgo variant that covers a production file the core set missed.
+// the release desktop variants and adds any other Go target that covers a production file the
+// core set missed.
 type guardPlatform struct {
 	goos   string
 	goarch string
 	cgo    bool
 }
 
-var guardGOOS = []string{
-	"windows", "darwin", "linux", "freebsd", "openbsd", "netbsd", "dragonfly",
-	"solaris", "illumos", "aix", "android", "ios", "plan9", "js", "wasip1",
+// guardTargets lists Go's supported GOOS/GOARCH pairs, with the platforms this app ships on
+// first. Every target is paired with cgo disabled and enabled below so filename and build-tag
+// selection are independent of the host machine.
+var guardTargets = []guardPlatform{
+	{goos: "windows", goarch: "amd64"},
+	{goos: "windows", goarch: "arm64"},
+	{goos: "windows", goarch: "386"},
+	{goos: "darwin", goarch: "arm64"},
+	{goos: "darwin", goarch: "amd64"},
+	{goos: "linux", goarch: "amd64"},
+	{goos: "linux", goarch: "arm64"},
+	{goos: "linux", goarch: "386"},
+	{goos: "freebsd", goarch: "amd64"},
+	{goos: "aix", goarch: "ppc64"},
+	{goos: "android", goarch: "386"},
+	{goos: "android", goarch: "amd64"},
+	{goos: "android", goarch: "arm"},
+	{goos: "android", goarch: "arm64"},
+	{goos: "dragonfly", goarch: "amd64"},
+	{goos: "freebsd", goarch: "386"},
+	{goos: "freebsd", goarch: "arm"},
+	{goos: "freebsd", goarch: "arm64"},
+	{goos: "illumos", goarch: "amd64"},
+	{goos: "ios", goarch: "amd64"},
+	{goos: "ios", goarch: "arm64"},
+	{goos: "js", goarch: "wasm"},
+	{goos: "linux", goarch: "arm"},
+	{goos: "linux", goarch: "loong64"},
+	{goos: "linux", goarch: "mips"},
+	{goos: "linux", goarch: "mips64"},
+	{goos: "linux", goarch: "mips64le"},
+	{goos: "linux", goarch: "mipsle"},
+	{goos: "linux", goarch: "ppc64"},
+	{goos: "linux", goarch: "ppc64le"},
+	{goos: "linux", goarch: "riscv64"},
+	{goos: "linux", goarch: "s390x"},
+	{goos: "netbsd", goarch: "386"},
+	{goos: "netbsd", goarch: "amd64"},
+	{goos: "netbsd", goarch: "arm"},
+	{goos: "netbsd", goarch: "arm64"},
+	{goos: "openbsd", goarch: "386"},
+	{goos: "openbsd", goarch: "amd64"},
+	{goos: "openbsd", goarch: "arm"},
+	{goos: "openbsd", goarch: "arm64"},
+	{goos: "openbsd", goarch: "ppc64"},
+	{goos: "openbsd", goarch: "riscv64"},
+	{goos: "plan9", goarch: "386"},
+	{goos: "plan9", goarch: "amd64"},
+	{goos: "plan9", goarch: "arm"},
+	{goos: "solaris", goarch: "amd64"},
+	{goos: "wasip1", goarch: "wasm"},
+}
+
+func newGuardBuildContext(platform guardPlatform) build.Context {
+	ctx := build.Default
+	ctx.GOOS = platform.goos
+	ctx.GOARCH = platform.goarch
+	ctx.CgoEnabled = platform.cgo
+	ctx.ToolTags = guardToolTags(platform)
+	return ctx
+}
+
+func guardToolTags(platform guardPlatform) []string {
+	var tags []string
+	switch platform.goarch {
+	case "amd64", "arm64", "loong64", "ppc64", "ppc64le", "riscv64", "s390x":
+		tags = append(tags, "goexperiment.regabiwrappers", "goexperiment.regabiargs")
+	}
+	if platform.goos != "darwin" && platform.goos != "ios" && platform.goos != "aix" {
+		tags = append(tags, "goexperiment.dwarf5")
+	}
+	tags = append(tags,
+		"goexperiment.randomizedheapbase64",
+		"goexperiment.greenteagc",
+		"goexperiment.jsonv2",
+		"goexperiment.sizespecializedmalloc",
+	)
+	switch platform.goarch {
+	case "386":
+		tags = append(tags, "386.sse2")
+	case "amd64":
+		tags = append(tags, "amd64.v1")
+	case "arm":
+		tags = append(tags, "arm.5", "arm.6", "arm.7")
+	case "arm64":
+		tags = append(tags, "arm64.v8.0")
+	case "mips", "mipsle", "mips64", "mips64le":
+		tags = append(tags, platform.goarch+".hardfloat")
+	case "ppc64", "ppc64le":
+		tags = append(tags, platform.goarch+".power8")
+	case "riscv64":
+		tags = append(tags, "riscv64.rva20u64")
+	case "wasm":
+		tags = append(tags, "wasm.satconv", "wasm.signext")
+	}
+	return tags
+}
+
+func isGuardCorePlatform(platform guardPlatform) bool {
+	switch platform {
+	case guardPlatform{goos: "windows", goarch: "amd64"},
+		guardPlatform{goos: "windows", goarch: "arm64"},
+		guardPlatform{goos: "darwin", goarch: "amd64"},
+		guardPlatform{goos: "darwin", goarch: "arm64"},
+		guardPlatform{goos: "darwin", goarch: "arm64", cgo: true},
+		guardPlatform{goos: "linux", goarch: "amd64"},
+		guardPlatform{goos: "freebsd", goarch: "amd64"}:
+		return true
+	}
+	return false
 }
 
 // guardPlatformCandidates enumerates the target platforms in coverage-preference order.
 func guardPlatformCandidates() []guardPlatform {
-	archFor := func(goos string) string {
-		if goos == "js" || goos == "wasip1" {
-			return "wasm"
-		}
-		return runtime.GOARCH
-	}
-	candidates := make([]guardPlatform, 0, 2*len(guardGOOS))
-	for _, goos := range guardGOOS {
-		candidates = append(candidates, guardPlatform{goos: goos, goarch: archFor(goos)})
-	}
-	for _, goos := range guardGOOS {
-		candidates = append(candidates, guardPlatform{goos: goos, goarch: archFor(goos), cgo: true})
+	candidates := make([]guardPlatform, 0, 2*len(guardTargets))
+	candidates = append(candidates, guardTargets...)
+	for _, platform := range guardTargets {
+		platform.cgo = true
+		candidates = append(candidates, platform)
 	}
 	return candidates
 }
@@ -507,10 +711,7 @@ func productionFunctionVars(dir string) ([]string, error) {
 	covered := make(map[string]bool, len(productionFiles))
 	names := make(map[string]bool)
 	for _, platform := range guardPlatformCandidates() {
-		ctx := build.Default
-		ctx.GOOS = platform.goos
-		ctx.GOARCH = platform.goarch
-		ctx.CgoEnabled = platform.cgo
+		ctx := newGuardBuildContext(platform)
 		var selected []string
 		addsCoverage := false
 		for _, base := range productionFiles {
@@ -525,9 +726,7 @@ func productionFunctionVars(dir string) ([]string, error) {
 				}
 			}
 		}
-		core := platform.cgo && platform.goos == "darwin" ||
-			!platform.cgo && (platform.goos == "windows" || platform.goos == "darwin" || platform.goos == "linux" || platform.goos == "freebsd")
-		if len(selected) == 0 || (!addsCoverage && !core) {
+		if len(selected) == 0 || (!addsCoverage && !isGuardCorePlatform(platform)) {
 			continue
 		}
 		for _, base := range selected {
@@ -601,17 +800,19 @@ func packageFunctionVarsInFiles(fset *token.FileSet, files ...*ast.File) ([]stri
 }
 
 type goPackageAnalyzer struct {
-	mu        sync.Mutex
-	fset      *token.FileSet
-	importers map[guardPlatform]*guardImporter
+	mu           sync.Mutex
+	fset         *token.FileSet
+	importers    map[guardPlatform]*guardImporter
+	packageNames map[string]string
 }
 
 var hygieneGoAnalyzer = newGoPackageAnalyzer()
 
 func newGoPackageAnalyzer() *goPackageAnalyzer {
 	return &goPackageAnalyzer{
-		fset:      token.NewFileSet(),
-		importers: make(map[guardPlatform]*guardImporter),
+		fset:         token.NewFileSet(),
+		importers:    make(map[guardPlatform]*guardImporter),
+		packageNames: make(map[string]string),
 	}
 }
 
@@ -619,16 +820,15 @@ func (a *goPackageAnalyzer) importer(platform guardPlatform) *guardImporter {
 	if imp := a.importers[platform]; imp != nil {
 		return imp
 	}
-	ctx := build.Default
-	ctx.GOOS = platform.goos
-	ctx.GOARCH = platform.goarch
-	ctx.CgoEnabled = platform.cgo
+	ctx := newGuardBuildContext(platform)
 	imp := &guardImporter{
-		fset:    a.fset,
-		ctx:     ctx,
-		pkgs:    make(map[string]*types.Package),
-		loading: make(map[string]bool),
-		modules: make(map[string]*goModule),
+		fset:         a.fset,
+		ctx:          ctx,
+		pkgs:         make(map[string]*types.Package),
+		loading:      make(map[string]bool),
+		modules:      make(map[string]*goModule),
+		packageInfos: make(map[string]*build.Package),
+		packageNames: a.packageNames,
 	}
 	a.importers[platform] = imp
 	return imp
@@ -638,12 +838,14 @@ func (a *goPackageAnalyzer) importer(platform guardPlatform) *guardImporter {
 // go/types. It reads GOROOT and the local module cache/go.mod directly instead of invoking the go
 // tool, so the guard never executes a subprocess or reaches the network.
 type guardImporter struct {
-	fset       *token.FileSet
-	ctx        build.Context
-	pkgs       map[string]*types.Package
-	loading    map[string]bool
-	modules    map[string]*goModule
-	rootModule *goModule
+	fset         *token.FileSet
+	ctx          build.Context
+	pkgs         map[string]*types.Package
+	loading      map[string]bool
+	modules      map[string]*goModule
+	packageInfos map[string]*build.Package
+	packageNames map[string]string
+	rootModule   *goModule
 }
 
 func (imp *guardImporter) Import(importPath string) (*types.Package, error) {
@@ -662,13 +864,9 @@ func (imp *guardImporter) ImportFrom(importPath, srcDir string, mode types.Impor
 	}
 	imp.loading[importPath] = true
 	defer delete(imp.loading, importPath)
-	dir, err := imp.resolveImportDir(importPath, srcDir)
+	dir, pkgInfo, err := imp.packageInfo(importPath, srcDir)
 	if err != nil {
 		return nil, err
-	}
-	pkgInfo, err := imp.ctx.ImportDir(dir, 0)
-	if err != nil {
-		return nil, fmt.Errorf("import %q: %w", importPath, err)
 	}
 	var files []*ast.File
 	for _, base := range append(append([]string(nil), pkgInfo.GoFiles...), pkgInfo.CgoFiles...) {
@@ -733,6 +931,46 @@ func (imp *guardImporter) moduleFor(dir string) *goModule {
 	return mod
 }
 
+func (imp *guardImporter) packageInfoAt(dir, importPath string) (*build.Package, error) {
+	if info := imp.packageInfos[dir]; info != nil {
+		return info, nil
+	}
+	info, err := imp.ctx.ImportDir(dir, 0)
+	if err != nil {
+		return nil, fmt.Errorf("import %q: %w", importPath, err)
+	}
+	imp.packageInfos[dir] = info
+	return info, nil
+}
+
+func (imp *guardImporter) packageInfo(importPath, srcDir string) (string, *build.Package, error) {
+	dir, err := imp.resolveImportDir(importPath, srcDir)
+	if err != nil {
+		return "", nil, err
+	}
+	info, err := imp.packageInfoAt(dir, importPath)
+	if err != nil {
+		return "", nil, err
+	}
+	return dir, info, nil
+}
+
+func (imp *guardImporter) packageName(importPath, srcDir string) (string, error) {
+	dir, err := imp.resolveImportDir(importPath, srcDir)
+	if err != nil {
+		return "", err
+	}
+	if name, ok := imp.packageNames[dir]; ok {
+		return name, nil
+	}
+	info, err := imp.packageInfoAt(dir, importPath)
+	if err != nil {
+		return "", err
+	}
+	imp.packageNames[dir] = info.Name
+	return info.Name, nil
+}
+
 func (imp *guardImporter) resolveImportDir(importPath, srcDir string) (string, error) {
 	goroot := imp.ctx.GOROOT
 	if goroot == "" {
@@ -741,6 +979,9 @@ func (imp *guardImporter) resolveImportDir(importPath, srcDir string) (string, e
 	stdDir := filepath.Join(goroot, "src", filepath.FromSlash(importPath))
 	if isDir(stdDir) {
 		return stdDir, nil
+	}
+	if vendor := gorootVendorDir(goroot, srcDir, importPath); vendor != "" {
+		return vendor, nil
 	}
 	if srcDir == "" {
 		srcDir = "."
@@ -758,6 +999,39 @@ func (imp *guardImporter) resolveImportDir(importPath, srcDir string) (string, e
 		}
 	}
 	return "", fmt.Errorf("cannot resolve import %q from %q without the go command", importPath, srcDir)
+}
+
+// gorootVendorDir applies Go's vendor search for packages imported by the standard library.
+func gorootVendorDir(goroot, srcDir, importPath string) string {
+	if srcDir == "" {
+		return ""
+	}
+	gorootSrc, err := filepath.Abs(filepath.Join(goroot, "src"))
+	if err != nil {
+		return ""
+	}
+	dir, err := filepath.Abs(srcDir)
+	if err != nil {
+		return ""
+	}
+	rel, err := filepath.Rel(gorootSrc, dir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return ""
+	}
+	for {
+		vendor := filepath.Join(dir, "vendor", filepath.FromSlash(importPath))
+		if isDir(vendor) {
+			return vendor
+		}
+		if dir == gorootSrc {
+			return ""
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
 }
 
 type replaceRule struct {
@@ -960,39 +1234,28 @@ func isDir(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-func importLocalName(imp *ast.ImportSpec) string {
-	if imp.Name != nil {
-		return imp.Name.Name
+func importLocalName(imp *guardImporter, spec *ast.ImportSpec, srcDir string) (string, error) {
+	if spec.Name != nil {
+		return spec.Name.Name, nil
 	}
-	if imp.Path == nil {
-		return ""
+	if spec.Path == nil {
+		return "", fmt.Errorf("import spec without path")
 	}
-	importPath, err := strconv.Unquote(imp.Path.Value)
+	importPath, err := strconv.Unquote(spec.Path.Value)
 	if err != nil {
-		return ""
+		return "", err
 	}
-	base := path.Base(importPath)
-	if len(base) > 1 && base[0] == 'v' {
-		allDigits := true
-		for _, r := range base[1:] {
-			if r < '0' || r > '9' {
-				allDigits = false
-				break
-			}
-		}
-		if allDigits {
-			base = path.Base(path.Dir(importPath))
-		}
-	}
-	return base
+	return imp.packageName(importPath, srcDir)
 }
 
-// prunePackageFiles keeps every var, const and type declaration, plus only the funcs and methods
-// named by a package-level var, and drops imports those declarations do not reference. go/types
-// then resolves the real function types (including cross-file declarations, generics, imported
-// types, method values/expressions and promoted methods) without compiling unrelated functions'
-// dependencies such as the desktop server graph.
-func prunePackageFiles(files []*ast.File) []*ast.File {
+// prunePackageFiles keeps every var, const and type declaration, plus only the funcs and (unless
+// keepAllMethods is set) methods named by a package-level var, and drops imports those
+// declarations do not reference. go/types then resolves the real function types (including
+// cross-file declarations, generics, imported types, method values/expressions and promoted
+// methods) without compiling unrelated functions' dependencies such as the desktop server graph.
+// When a declaration needs the complete method set for interface satisfaction, the caller retries
+// with keepAllMethods set.
+func prunePackageFiles(imp *guardImporter, fset *token.FileSet, files []*ast.File, keepAllMethods bool) ([]*ast.File, error) {
 	neededFuncs := make(map[string]bool)
 	for _, file := range files {
 		for _, decl := range file.Decls {
@@ -1016,6 +1279,7 @@ func prunePackageFiles(files []*ast.File) []*ast.File {
 	}
 	pruned := make([]*ast.File, 0, len(files))
 	for _, file := range files {
+		srcDir := filepath.Dir(fset.PositionFor(file.Package, false).Filename)
 		var kept []ast.Decl
 		usedSelectors := make(map[string]bool)
 		scanSelectors := func(node ast.Node) {
@@ -1040,7 +1304,7 @@ func prunePackageFiles(files []*ast.File) []*ast.File {
 				kept = append(kept, decl)
 				scanSelectors(decl)
 			case *ast.FuncDecl:
-				if !neededFuncs[d.Name.Name] {
+				if !neededFuncs[d.Name.Name] && !(keepAllMethods && d.Recv != nil) {
 					continue
 				}
 				kept = append(kept, d)
@@ -1063,19 +1327,25 @@ func prunePackageFiles(files []*ast.File) []*ast.File {
 			}
 			var specs []ast.Spec
 			for _, spec := range gd.Specs {
-				imp, ok := spec.(*ast.ImportSpec)
+				importSpec, ok := spec.(*ast.ImportSpec)
 				if !ok {
 					continue
 				}
-				name := importLocalName(imp)
+				name, resolveErr := importLocalName(imp, importSpec, srcDir)
+				if resolveErr != nil {
+					// An unused import may come from a module whose source is not in the
+					// local cache. Dropping it is fail-closed: if a kept declaration still
+					// references the package, go/types reports the undefined identifier.
+					continue
+				}
 				if name == "_" {
 					continue
 				}
 				if name != "." && !usedSelectors[name] {
 					continue
 				}
-				specs = append(specs, imp)
-				keptImports = append(keptImports, imp)
+				specs = append(specs, importSpec)
+				keptImports = append(keptImports, importSpec)
 			}
 			if len(specs) > 0 {
 				copied := *gd
@@ -1088,12 +1358,29 @@ func prunePackageFiles(files []*ast.File) []*ast.File {
 		filtered.Imports = keptImports
 		pruned = append(pruned, &filtered)
 	}
-	return pruned
+	return pruned, nil
 }
 
 func (a *goPackageAnalyzer) functionVarsLocked(checkFset *token.FileSet, files []*ast.File, platform guardPlatform, pkgPath string) ([]string, error) {
-	pruned := prunePackageFiles(files)
-	return a.checkFilesLocked(checkFset, files, pruned, platform, pkgPath)
+	imp := a.importer(platform)
+	imp.setRootModule(checkFset, files)
+	pruned, err := prunePackageFiles(imp, checkFset, files, false)
+	if err != nil {
+		return nil, err
+	}
+	names, checkErr := a.checkFilesLocked(checkFset, files, pruned, platform, pkgPath)
+	if checkErr == nil {
+		return names, nil
+	}
+	allMethods, pruneErr := prunePackageFiles(imp, checkFset, files, true)
+	if pruneErr != nil {
+		return nil, checkErr
+	}
+	retryNames, retryErr := a.checkFilesLocked(checkFset, files, allMethods, platform, pkgPath)
+	if retryErr == nil {
+		return retryNames, nil
+	}
+	return nil, checkErr
 }
 
 func (a *goPackageAnalyzer) checkFilesLocked(checkFset *token.FileSet, original, pruned []*ast.File, platform guardPlatform, pkgPath string) ([]string, error) {

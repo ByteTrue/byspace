@@ -3,7 +3,6 @@ package proc
 import (
 	"fmt"
 	"go/ast"
-	"go/build"
 	"go/parser"
 	"go/token"
 	"os"
@@ -69,14 +68,25 @@ func rawExecViolationsInTree(root string, allowlist map[string]bool) ([]string, 
 	return violations, err
 }
 
-// compilesOnWindows applies Go's filename and build-constraint rules. A *_unix.go name is not
-// an automatic GOOS suffix, so an untagged file with that name still compiles on Windows.
+// compilesOnWindows applies Go's filename and build-constraint rules across Go's supported
+// Windows targets and both cgo settings. A *_unix.go name is not an automatic GOOS suffix, so an
+// untagged file with that name still compiles on Windows.
 func compilesOnWindows(dir, base string) (bool, error) {
-	ctx := build.Default
-	ctx.GOOS = "windows"
-	ctx.GOARCH = "amd64"
-	ctx.CgoEnabled = false
-	return ctx.MatchFile(dir, base)
+	for _, platform := range []guardPlatform{
+		{goos: "windows", goarch: "amd64"},
+		{goos: "windows", goarch: "arm64"},
+		{goos: "windows", goarch: "386"},
+		{goos: "windows", goarch: "amd64", cgo: true},
+		{goos: "windows", goarch: "arm64", cgo: true},
+		{goos: "windows", goarch: "386", cgo: true},
+	} {
+		ctx := newGuardBuildContext(platform)
+		match, err := ctx.MatchFile(dir, base)
+		if err != nil || match {
+			return match, err
+		}
+	}
+	return false, nil
 }
 
 func TestRawExecAllowlistOnlyNamesNecessaryExceptions(t *testing.T) {
@@ -155,6 +165,10 @@ func TestRawExecGuardDetectsBypassForms(t *testing.T) {
 			name:   "dot import use after local shadow",
 			source: "package p\nimport . \"os/exec\"\nfunc f() {\n\t{\n\t\tCommand := func(string) {}\n\t\tCommand(\"x\")\n\t}\n\tCommand(\"y\")\n}\n",
 		},
+		{
+			name:   "dot import call inside method declaration",
+			source: "package p\nimport . \"os/exec\"\ntype runner struct{}\nfunc (runner) Command() { _ = Command(\"x\") }\n",
+		},
 	}
 	for _, tc := range bypasses {
 		t.Run(tc.name, func(t *testing.T) {
@@ -201,6 +215,22 @@ func TestRawExecGuardDetectsBypassForms(t *testing.T) {
 			name:   "dot import selector field",
 			source: "package p\nimport . \"os/exec\"\nfunc f(x struct{ Command func(string) }) { x.Command(\"x\") }\n",
 		},
+		{
+			name:   "dot import method declaration",
+			source: "package p\nimport . \"os/exec\"\ntype runner struct{}\nfunc (runner) Command() {}\n",
+		},
+		{
+			name:   "dot import interface method declaration",
+			source: "package p\nimport . \"os/exec\"\ntype runner interface { Command() }\n",
+		},
+		{
+			name:   "dot import struct literal field key",
+			source: "package p\nimport . \"os/exec\"\ntype config struct{ Command func(string) }\nfunc f() { _ = config{Command: nil} }\n",
+		},
+		{
+			name:   "dot import opaque struct literal field key",
+			source: "package p\nimport . \"os/exec\"\nfunc f() { _ = external{Command: nil} }\n",
+		},
 	}
 	for _, tc := range safe {
 		t.Run("safe "+tc.name, func(t *testing.T) {
@@ -231,6 +261,13 @@ func TestRawExecGuardUsesActualWindowsBuildConstraints(t *testing.T) {
 		{name: "plain_darwin.go", want: false},
 		{name: "plain_linux.go", want: false},
 		{name: "plain_windows.go", want: true},
+		{name: "plain_windows_arm64.go", want: true},
+		{name: "plain_windows_386.go", want: true},
+		{name: "plain_386.go", want: true},
+		{name: "tagged_arm64.go", prefix: "//go:build windows && arm64\n\n", want: true},
+		{name: "tagged_cgo.go", prefix: "//go:build windows && cgo\n\n", want: true},
+		{name: "tagged_not_cgo.go", prefix: "//go:build windows && !cgo\n\n", want: true},
+		{name: "tagged_excluded.go", prefix: "//go:build windows && plan9\n\n", want: false},
 		{name: "plain_other.go", want: true},
 	}
 	for _, tc := range tests {
@@ -271,8 +308,50 @@ func TestRawExecGuardChecksUntaggedUnixFiles(t *testing.T) {
 	}
 }
 
+func TestRawExecGuardChecksAllWindowsBuildVariants(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "internal", "demo")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, source string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("launcher_windows_arm64.go", "package demo\nimport \"os/exec\"\nfunc launchARM64() { _ = exec.Command(\"x\") }\n")
+	write("launcher_windows_386.go", "package demo\nimport \"os/exec\"\nfunc launch386() { _ = exec.Command(\"x\") }\n")
+	write("launcher_cgo.go", "//go:build windows && cgo\n\npackage demo\nimport \"os/exec\"\nfunc launchCgo() { _ = exec.Command(\"x\") }\n")
+	violations, err := rawExecViolationsInTree(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefixes := map[string]bool{
+		"internal/demo/launcher_windows_arm64.go:": true,
+		"internal/demo/launcher_windows_386.go:":   true,
+		"internal/demo/launcher_cgo.go:":           true,
+	}
+	if len(violations) != len(prefixes) {
+		t.Fatalf("violations = %v, want %d Windows variants", violations, len(prefixes))
+	}
+	for _, violation := range violations {
+		matched := false
+		for prefix := range prefixes {
+			if strings.HasPrefix(violation, prefix) {
+				matched = true
+				delete(prefixes, prefix)
+				break
+			}
+		}
+		if !matched {
+			t.Fatalf("unexpected violation %q", violation)
+		}
+	}
+}
+
 // rawExecVisitor uses the parser's identifier resolution to ignore calls through a local value
-// that shadows the imported package name or a dot-imported symbol.
+// that shadows the imported package name or a dot-imported symbol. Declaration names, selector
+// fields and struct-literal field keys are not references to the imported function.
 type rawExecVisitor struct {
 	add       func(ast.Node, string)
 	aliases   map[string]bool
@@ -281,6 +360,41 @@ type rawExecVisitor struct {
 
 func (v *rawExecVisitor) Visit(node ast.Node) ast.Visitor {
 	switch n := node.(type) {
+	case *ast.File:
+		for _, decl := range n.Decls {
+			ast.Walk(v, decl)
+		}
+		return nil
+	case *ast.GenDecl:
+		if n.Tok == token.IMPORT {
+			return nil
+		}
+		return v
+	case *ast.FuncDecl:
+		if n.Recv != nil {
+			ast.Walk(v, n.Recv)
+		}
+		if n.Type != nil {
+			ast.Walk(v, n.Type)
+		}
+		if n.Body != nil {
+			ast.Walk(v, n.Body)
+		}
+		return nil
+	case *ast.Field:
+		if n.Type != nil {
+			ast.Walk(v, n.Type)
+		}
+		return nil
+	case *ast.KeyValueExpr:
+		if _, ok := n.Key.(*ast.Ident); !ok {
+			ast.Walk(v, n.Key)
+		}
+		ast.Walk(v, n.Value)
+		return nil
+	case *ast.LabeledStmt:
+		ast.Walk(v, n.Stmt)
+		return nil
 	case *ast.SelectorExpr:
 		if id, ok := unparenExpr(n.X).(*ast.Ident); ok && v.aliases[id.Name] && id.Obj == nil {
 			if n.Sel.Name == "Command" || n.Sel.Name == "CommandContext" {
