@@ -1,7 +1,12 @@
-import { skipToken, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { skipToken, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo } from "react";
 import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { useFetchQuery } from "@/data/query";
+import {
+  inspectQueryConnectionScope,
+  refreshQueryAfterConnectionScopeChange,
+  type QueryConnectionScope,
+} from "@/data/query-connection-scope";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import {
   useHostRuntimeConnection,
@@ -41,40 +46,6 @@ interface FileSearchRequest {
   serverId: string;
   cwd: string;
   query: string;
-}
-
-interface AppliedConnectionScope {
-  serverId: string;
-  connection: WorkspaceFileSearchConnection | null;
-  epoch: number;
-  connected: boolean;
-}
-
-function connectionScopeChange(previous: AppliedConnectionScope, current: AppliedConnectionScope) {
-  const serverChanged = previous.serverId !== current.serverId;
-  const connectionReplaced = previous.connection !== current.connection;
-  const epochAdvanced = previous.epoch !== current.epoch;
-  const connectivityChanged = previous.connected !== current.connected;
-  return {
-    serverChanged,
-    connectionNeedsRefresh:
-      !serverChanged && (connectionReplaced || epochAdvanced || connectivityChanged),
-  };
-}
-
-function clearQueryForConnectionRefresh(queryClient: QueryClient, queryKey: QueryKey): void {
-  // Reset only this directory's query, once. Observers stay disabled during the
-  // refresh render, so the fetch for the new connection starts when the applied
-  // scope advances; the predicate stops resetQueries from refetching early, and
-  // after the first reset it matches nothing so shared observers do not reset twice.
-  void queryClient.resetQueries({
-    queryKey,
-    exact: true,
-    predicate: (query) =>
-      query.state.data !== undefined ||
-      query.state.error !== null ||
-      query.state.fetchStatus !== "idle",
-  });
 }
 
 function abortedFileSearchError(): Error {
@@ -128,51 +99,48 @@ export function useWorkspaceFileSearchQuery(input: {
     () => workspaceFileSearchQueryKey(serverId, cwd, query),
     [serverId, cwd, query],
   );
-
-  // Directory identity is (serverId, cwd, query). The connection epoch counts online
-  // transitions on one DaemonConnection, so connection replacement and same-client
-  // reconnects are refresh notifications here rather than query key or result fields.
-  const [appliedConnectionScope, setAppliedConnectionScope] = useState<AppliedConnectionScope>(
-    () => ({
-      serverId,
-      connection,
-      epoch,
-      connected,
-    }),
+  const connectionScope = useMemo<QueryConnectionScope>(
+    () => ({ serverId, connection, epoch, connected }),
+    [serverId, connection, epoch, connected],
   );
-  const { serverChanged, connectionNeedsRefresh } = connectionScopeChange(appliedConnectionScope, {
-    serverId,
-    connection,
-    epoch,
-    connected,
-  });
-  const refreshingScope = connectionNeedsRefresh && active && online;
+  const cachedQuery = queryClient.getQueryCache().find({ queryKey, exact: true });
+  const scopeStatus = inspectQueryConnectionScope(cachedQuery, connectionScope);
+  const connectionScopeChanged = scopeStatus.scopeChanged;
+  const requestEnabled = active && online && !debouncing;
+  const refreshingScope = scopeStatus.refreshPending && active && online;
 
-  const enabled = active && online && !debouncing && !connectionNeedsRefresh;
   const queryFn = fileSearchQuery(connection, { serverId, cwd: cwd ?? "", query });
   const search = useFetchQuery({
     queryKey,
-    enabled,
+    enabled: requestEnabled,
     dataShape: "list",
     staleTimeMs: 0,
     gcTime: 0,
     retry: false,
+    meta: { connectionScope },
     queryFn,
   });
 
   useEffect(() => {
-    if (!serverChanged && !connectionNeedsRefresh) return;
-    if (connectionNeedsRefresh) clearQueryForConnectionRefresh(queryClient, queryKey);
-    setAppliedConnectionScope({ serverId, connection, epoch, connected });
+    if (!connectionScopeChanged) return;
+    refreshQueryAfterConnectionScopeChange({
+      queryClient,
+      queryKey,
+      connectionScope,
+      observedUpdateCount: scopeStatus.observedUpdateCount,
+      wasFetching: scopeStatus.wasFetching,
+      requestEnabled,
+      invalidateQueryKey: queryKey,
+      invalidateExact: true,
+    });
   }, [
-    connection,
-    connectionNeedsRefresh,
-    connected,
-    epoch,
+    connectionScope,
+    connectionScopeChanged,
     queryClient,
     queryKey,
-    serverChanged,
-    serverId,
+    requestEnabled,
+    scopeStatus.observedUpdateCount,
+    scopeStatus.wasFetching,
   ]);
 
   const pending = debouncing || refreshingScope || search.isFetching || search.isPending;
