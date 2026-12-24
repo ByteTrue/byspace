@@ -81,7 +81,7 @@ type PRStatusPoller struct {
 	mu                sync.Mutex
 	ctx               context.Context
 	cancel            context.CancelFunc
-	flushes           sync.WaitGroup
+	work              sync.WaitGroup // scheduled flushes and cached listener replays
 	targets           map[string]*prPollTarget
 	nextListenerID    int
 	timer             *time.Timer
@@ -155,9 +155,18 @@ func (p *PRStatusPoller) Retain(target PRPollTarget, listener PRStatusListener) 
 	if newlyRetained {
 		p.scheduleAfterLocked(t, 0)
 	} else if t.latestStatus != nil && listener.OnStatus != nil {
-		// A second listener on a running target starts from what is known.
+		// Register the replay under the same gate as scheduled work. Recheck
+		// membership after unlocking: Close or release may have won the race.
 		status := t.latestStatus
-		go listener.OnStatus(status)
+		p.work.Go(func() {
+			p.mu.Lock()
+			_, retained := t.listeners[id]
+			deliver := retained && !p.closed
+			p.mu.Unlock()
+			if deliver {
+				listener.OnStatus(status)
+			}
+		})
 	}
 
 	var once sync.Once
@@ -192,7 +201,8 @@ func (p *PRStatusPoller) PollNow(cwd string) {
 	}
 }
 
-// Close stops polling, cancels in-flight queries, and waits for running flushes to finish.
+// Close cancels queries and joins scheduled flushes and cached listener replays.
+// Listeners can release targets but must not wait for their own completion via Close.
 func (p *PRStatusPoller) Close() {
 	p.mu.Lock()
 	p.closed = true
@@ -203,7 +213,7 @@ func (p *PRStatusPoller) Close() {
 	p.targets = map[string]*prPollTarget{}
 	p.mu.Unlock()
 	p.cancel()
-	p.flushes.Wait()
+	p.work.Wait()
 }
 
 // prPollInterval is Node's computeGithubNextInterval / computeGenericForgeNextInterval.
@@ -322,10 +332,10 @@ func (p *PRStatusPoller) runScheduledFlush() {
 		p.mu.Unlock()
 		return
 	}
-	p.flushes.Add(1)
+	p.work.Add(1)
 	ctx := p.ctx
 	p.mu.Unlock()
-	defer p.flushes.Done()
+	defer p.work.Done()
 	p.flush(ctx)
 }
 
@@ -470,6 +480,9 @@ func (p *PRStatusPoller) afterSuccess(t *prPollTarget, status map[string]any) {
 	p.scheduleAfterLocked(t, prPollInterval(t.latestStatus, t.consecutiveErrors))
 	p.mu.Unlock()
 	for _, listener := range listeners {
+		if p.ctx.Err() != nil {
+			return
+		}
 		if listener.OnStatus != nil {
 			listener.OnStatus(status)
 		}
@@ -490,6 +503,9 @@ func (p *PRStatusPoller) afterError(t *prPollTarget, err error) {
 	p.scheduleAfterLocked(t, prPollInterval(t.latestStatus, t.consecutiveErrors))
 	p.mu.Unlock()
 	for _, listener := range listeners {
+		if p.ctx.Err() != nil {
+			return
+		}
 		if listener.OnError != nil {
 			listener.OnError(err)
 		}

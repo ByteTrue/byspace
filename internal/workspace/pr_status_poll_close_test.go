@@ -146,6 +146,84 @@ func TestPRStatusPollerCloseWaitsForListenerCallbackWithoutHoldingLock(t *testin
 	})
 }
 
+func TestPRStatusPollerCloseWaitsForCachedStatusReplay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newTestPoller(&pollClock{now: time.Now()})
+		armed, after := controlledPollTimer()
+		p.afterFunc = after
+		p.fetchStatus = func(context.Context, PRPollTarget) (map[string]any, error) {
+			return map[string]any{"number": 7}, nil
+		}
+		target := PRPollTarget{Cwd: "/repo", Forge: "gitlab", Lookup: PRLookupTarget{HeadRef: "feature"}}
+		release := p.Retain(target, PRStatusListener{})
+		defer release()
+		(<-armed)()
+
+		replayed := make(chan any, 1)
+		finish := make(chan struct{})
+		unblock := sync.OnceFunc(func() { close(finish) })
+		defer unblock()
+		releaseSecond := p.Retain(target, PRStatusListener{OnStatus: func(status map[string]any) {
+			replayed <- status["number"]
+			<-finish
+			release()
+		}})
+		defer releaseSecond()
+		if number := <-replayed; number != 7 {
+			t.Fatalf("cached PR number = %v, want 7", number)
+		}
+		closed := make(chan struct{})
+		go func() { p.Close(); close(closed) }()
+		synctest.Wait()
+		select {
+		case <-closed:
+			t.Fatal("Close returned while the second listener was replaying cached status")
+		default:
+		}
+		unblock()
+		<-closed
+	})
+}
+
+func TestPRStatusPollerCloseStopsListenerFanout(t *testing.T) {
+	for _, result := range []string{"success", "error"} {
+		t.Run(result, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := newTestPoller(&pollClock{now: time.Now()})
+				armed, after := controlledPollTimer()
+				p.afterFunc = after
+				p.fetchStatus = func(context.Context, PRPollTarget) (map[string]any, error) {
+					if result == "error" {
+						return nil, context.DeadlineExceeded
+					}
+					return map[string]any{"number": 7}, nil
+				}
+				// Either listener can run first. Hold it while Close stops the poller.
+				started := make(chan struct{}, 2)
+				finish := make(chan struct{})
+				block := func() { started <- struct{}{}; <-finish }
+				listener := PRStatusListener{
+					OnStatus: func(map[string]any) { block() },
+					OnError:  func(error) { block() },
+				}
+				target := PRPollTarget{Cwd: "/repo", Forge: "gitlab", Lookup: PRLookupTarget{HeadRef: "feature"}}
+				defer p.Retain(target, listener)()
+				defer p.Retain(target, listener)()
+				go (<-armed)()
+				<-started
+				closed := make(chan struct{})
+				go func() { p.Close(); close(closed) }()
+				synctest.Wait()
+				close(finish)
+				<-closed
+				if len(started) != 0 {
+					t.Fatal("another listener was invoked after shutdown started")
+				}
+			})
+		})
+	}
+}
+
 func TestPRStatusPollerCloseStopsFurtherDispatch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		clock := &pollClock{now: time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)}
