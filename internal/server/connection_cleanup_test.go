@@ -396,20 +396,22 @@ func mcpSubscriberCounts(srv *Server) (status, access int) {
 // peer closes, modelling a full TCP send buffer while keeping the reservation deterministic.
 type writeBarrierConn struct {
 	net.Conn
-	mu             sync.Mutex
-	armed          bool
-	marker         []byte
-	attempted      chan struct{}
-	attemptedOnce  sync.Once
-	readFailed     chan struct{}
-	readFailedOnce sync.Once
+	mu               sync.Mutex
+	armed            bool
+	marker           []byte
+	attempted        chan struct{}
+	attemptedOnce    sync.Once
+	readFailed       chan struct{}
+	readFailedOnce   sync.Once
+	finishRouteClose chan struct{}
 }
 
 func newWriteBarrierConn(conn net.Conn) *writeBarrierConn {
 	return &writeBarrierConn{
-		Conn:       conn,
-		attempted:  make(chan struct{}),
-		readFailed: make(chan struct{}),
+		Conn:             conn,
+		attempted:        make(chan struct{}),
+		readFailed:       make(chan struct{}),
+		finishRouteClose: make(chan struct{}),
 	}
 }
 
@@ -441,7 +443,15 @@ func (c *writeBarrierConn) Write(p []byte) (int, error) {
 		<-c.readFailed
 		return 0, io.ErrClosedPipe
 	}
-	return c.Conn.Write(p)
+	n, err := c.Conn.Write(p)
+	if err == nil && bytes.Contains(p, []byte("hosts.route.closed")) {
+		// The peer can read this frame before Write returns to the WebSocket.
+		select {
+		case <-c.finishRouteClose:
+		case <-c.readFailed:
+		}
+	}
+	return n, err
 }
 
 func (c *writeBarrierConn) Close() error {
@@ -908,7 +918,9 @@ func TestHostLinkInFlightFlowAndOutputQuotaReleasedOnDisconnect(t *testing.T) {
 		t.Helper()
 		release, ok := srv.reserveHostLinkOutput(ownerSink, hostLinkParentOutputLimitBytes)
 		if !ok {
-			t.Fatal("host-link output quota was not released")
+			buffered, _ := sinkBuffered(ownerSink)
+			flow, output := hostLinkAccountingForSink(srv, ownerSink)
+			t.Fatalf("host-link output quota was not released: flow=%d output=%d buffered=%d", flow, output, buffered)
 		}
 		release()
 	}
@@ -934,6 +946,18 @@ func TestHostLinkInFlightFlowAndOutputQuotaReleasedOnDisconnect(t *testing.T) {
 		t.Fatalf("virtual sink still holds resources after channel close: %v", held)
 	}
 	releaseSharedQuota()
+	// The reservations are gone, but the close notification is still buffered.
+	// Backpressure must reject the entire budget until that write returns.
+	if release, ok := srv.reserveHostLinkOutput(ownerSink, hostLinkParentOutputLimitBytes); ok {
+		release()
+		t.Fatal("reserved the full output budget during a buffered close notification")
+	}
+	close(barrierConn.finishRouteClose)
+	// A synchronous write on the same transport joins the preceding write. A
+	// second observation on the peer alone would have the same race as above.
+	if err := ownerSink.SendText(ctx, `{"type":"pong"}`); err != nil {
+		t.Fatalf("flush parent transport: %v", err)
+	}
 	releaseOutputQuota()
 
 	// A parent disconnect while both an unacknowledged flow entry and a blocked output write are
