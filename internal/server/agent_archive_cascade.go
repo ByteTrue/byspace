@@ -89,12 +89,20 @@ func (s *Server) archiveChildren(parentID, now, archivingWorkspace string) error
 
 	for i := range records {
 		child := &records[i]
-		if child.ArchivedAt != nil || parentAgentIDFromLabels(child.Labels) != parentID {
+		if parentAgentIDFromLabels(child.Labels) != parentID {
 			continue
 		}
 		// The workspace loop owns every same-workspace session, including
 		// children in open tabs. Do not close it twice or lose its close error.
 		if archivingWorkspace != "" && child.WorkspaceID == archivingWorkspace {
+			continue
+		}
+		if child.ArchivedAt != nil {
+			// A previous cascade can leave an archived child with active
+			// descendants; finish them on retry without re-archiving the child.
+			if archivingWorkspace == "" {
+				shutdownErr = errors.Join(shutdownErr, s.archiveChildren(child.ID, now, archivingWorkspace))
+			}
 			continue
 		}
 		if shouldDetachFromArchivedParent(*parent, *child) {

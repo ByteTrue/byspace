@@ -2,7 +2,13 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"testing"
 
@@ -15,11 +21,14 @@ import (
 // archive transitions requested by the server and can deliver callbacks after a close.
 type recordingNativeSession struct {
 	providers.ManagedSession
-	mu          sync.Mutex
-	archiveCall []bool
-	closeCount  int
-	archiveErr  func(bool) error
-	callback    func(map[string]any)
+	mu           sync.Mutex
+	archiveCall  []bool
+	closeCount   int
+	archiveErr   func(bool) error
+	archiveHook  func(context.Context, bool) error
+	closeHook    func() error
+	closeHookErr error
+	callback     func(map[string]any)
 }
 
 func newRecordingNativeSession() *recordingNativeSession {
@@ -42,15 +51,39 @@ func (s *recordingNativeSession) Emit(ev map[string]any) {
 	}
 }
 
-func (s *recordingNativeSession) ArchiveNative(_ context.Context, archived bool) error {
+func (s *recordingNativeSession) ArchiveNative(ctx context.Context, archived bool) error {
 	s.mu.Lock()
 	s.archiveCall = append(s.archiveCall, archived)
 	fail := s.archiveErr
+	hook := s.archiveHook
 	s.mu.Unlock()
+	if hook != nil {
+		if err := hook(ctx, archived); err != nil {
+			return err
+		}
+	}
 	if fail != nil {
 		return fail(archived)
 	}
 	return nil
+}
+
+func (s *recordingNativeSession) onArchive(hook func(context.Context, bool) error) {
+	s.mu.Lock()
+	s.archiveHook = hook
+	s.mu.Unlock()
+}
+
+func (s *recordingNativeSession) onClose(hook func() error) {
+	s.mu.Lock()
+	s.closeHook = hook
+	s.mu.Unlock()
+}
+
+func (s *recordingNativeSession) closeHookFailure() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closeHookErr
 }
 
 func (s *recordingNativeSession) failArchive(fail func(bool) error) {
@@ -66,8 +99,19 @@ func (s *recordingNativeSession) GetState(context.Context) (*sdk.SessionState, e
 func (s *recordingNativeSession) Close() error {
 	s.mu.Lock()
 	s.closeCount++
+	hook := s.closeHook
 	s.mu.Unlock()
-	return s.ManagedSession.Close()
+	err := s.ManagedSession.Close()
+	if hook != nil {
+		if hookErr := hook(); hookErr != nil {
+			s.mu.Lock()
+			if s.closeHookErr == nil {
+				s.closeHookErr = hookErr
+			}
+			s.mu.Unlock()
+		}
+	}
+	return err
 }
 
 func (s *recordingNativeSession) archiveCalls() []bool {
@@ -627,5 +671,393 @@ func TestArchiveCompensatesNativeWhenChildWriteFails(t *testing.T) {
 	}
 	if got := sessions["grandchild"].closes(); got != 1 {
 		t.Fatalf("grandchild close calls = %d, want 1", got)
+	}
+}
+
+// configureControlledCodexNativeProvider installs a custom Codex-protocol provider backed by the
+// existing local fixture script. Every JSON-RPC request the daemon sends to the provider is logged,
+// including thread/archive and thread/unarchive, so fallback native compensation stays observable.
+func configureControlledCodexNativeProvider(t *testing.T, home string) string {
+	t.Helper()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := filepath.Abs(filepath.Join("testdata", "provider-switch-codex.mjs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "native.log")
+	statePath := filepath.Join(dir, "native.json")
+	gatePath := filepath.Join(dir, "native.gate")
+	config := map[string]any{
+		"providers": map[string]any{
+			"native": map[string]any{
+				"extends": "codex",
+				"command": []any{node, script, logPath, statePath, gatePath},
+			},
+		},
+	}
+	if _, err := store.New(home).SaveDaemonConfigChecked(config); err != nil {
+		t.Fatal(err)
+	}
+	return logPath
+}
+
+func controlledCodexNativeCalls(t *testing.T, logPath string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(logPath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if line == "" {
+			continue
+		}
+		var request struct {
+			Method string         `json:"method"`
+			Params map[string]any `json:"params"`
+		}
+		if err := json.Unmarshal([]byte(line), &request); err != nil {
+			t.Fatal(err)
+		}
+		if request.Method != "thread/archive" && request.Method != "thread/unarchive" {
+			continue
+		}
+		calls = append(calls, request.Method+" "+request.Params["threadId"].(string))
+	}
+	return calls
+}
+
+func assertStrings(t *testing.T, got, want []string, label string) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%s = %v, want %v", label, got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("%s = %v, want %v", label, got, want)
+		}
+	}
+}
+
+// blockAgentStoreReads turns the agents directory into a regular file so ListAgents fails, and
+// restores it after the operation under test.
+func blockAgentStoreReads(t *testing.T, home string) (func() error, func()) {
+	t.Helper()
+	agentsDir := filepath.Join(home, "agents")
+	backup := filepath.Join(home, "agents.unreadable")
+	restored := false
+	restore := func() {
+		if restored {
+			return
+		}
+		restored = true
+		_ = os.Remove(agentsDir)
+		if _, err := os.Stat(backup); err == nil {
+			if err := os.Rename(backup, agentsDir); err != nil {
+				t.Fatalf("restore agents directory: %v", err)
+			}
+		}
+	}
+	t.Cleanup(restore)
+	sabotage := func() error {
+		if err := os.Rename(agentsDir, backup); err != nil {
+			return err
+		}
+		var linkErr error
+		if runtime.GOOS == "windows" {
+			out, err := exec.Command("cmd", "/c", "mklink", "/J", agentsDir, agentsDir).CombinedOutput()
+			if err != nil {
+				linkErr = errors.New(strings.TrimSpace(string(out)) + ": " + err.Error())
+			}
+		} else {
+			linkErr = os.Symlink(agentsDir, agentsDir)
+		}
+		if linkErr != nil {
+			_ = os.Rename(backup, agentsDir)
+			return linkErr
+		}
+		return nil
+	}
+	return sabotage, restore
+}
+
+func TestWorkspaceArchiveDoesNotUnarchivePersistedAgentsWhenRestoreCannotReadStore(t *testing.T) {
+	home := t.TempDir()
+	logPath := configureControlledCodexNativeProvider(t, home)
+	srv := newAgentCreateTestServerAt(t, home)
+	dir := t.TempDir()
+	if err := srv.store.UpsertWorkspace(store.WorkspaceRecord{
+		WorkspaceID: "ws", Cwd: dir, DisplayName: "ws", Kind: "directory", CreatedAt: "2026-01-01T00:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	seedArchiveAgent(t, srv, store.AgentRecord{
+		ID: "persisted", Cwd: dir, WorkspaceID: "ws", Provider: "native",
+		UpdatedAt: "2026-01-02T00:00:00Z",
+		Persistence: &store.AgentPersistenceHandle{
+			Provider: "native", SessionID: "thread-persisted", NativeHandle: "thread-persisted",
+		},
+	})
+	live := seedArchiveAgent(t, srv, store.AgentRecord{
+		ID: "live", Cwd: dir, WorkspaceID: "ws", Provider: "native",
+		UpdatedAt: "2026-01-01T00:00:00Z",
+		Persistence: &store.AgentPersistenceHandle{
+			Provider: "native", SessionID: "thread-live", NativeHandle: "thread-live",
+		},
+	})
+	liveSession := newRecordingNativeSession()
+	attachRecordingSession(t, srv, live, liveSession)
+	sabotage, restore := blockAgentStoreReads(t, home)
+	liveSession.onClose(sabotage)
+
+	_, archiveErr := srv.archiveWorkspaces(context.Background(), []string{"ws"}, "2026-02-01T00:00:00Z")
+	if hookErr := liveSession.closeHookFailure(); hookErr != nil {
+		t.Fatalf("block agent store reads: %v", hookErr)
+	}
+	if archiveErr == nil {
+		t.Fatalf("workspace archive hid the agent store read failure; calls=%v closes=%d", liveSession.archiveCalls(), liveSession.closes())
+	}
+	nativeCalls(t, liveSession, []bool{true})
+	restore()
+	assertStrings(t,
+		controlledCodexNativeCalls(t, logPath),
+		[]string{"thread/archive thread-persisted"},
+		"controlled Codex native calls",
+	)
+}
+
+func TestRestoreNativeRecordDoesNotUndoReusedAgentIDRuntimeOrSession(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		replaceSession bool
+	}{
+		{"new runtime", false},
+		{"new session", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			srv := newAgentCreateTestServerAt(t, home)
+			oldRec := seedArchiveAgent(t, srv, store.AgentRecord{
+				ID: "reused", Cwd: t.TempDir(), WorkspaceID: "ws1", Provider: "mock", Labels: map[string]string{},
+			})
+			oldSession := newRecordingNativeSession()
+			oldMP := attachRecordingSession(t, srv, oldRec, oldSession)
+			newSession := newRecordingNativeSession()
+			newRec := oldRec
+			newRec.Persistence = &store.AgentPersistenceHandle{
+				Provider: "mock", SessionID: "new-session", NativeHandle: "new-native",
+			}
+			t.Cleanup(func() {
+				_ = oldSession.ManagedSession.Close()
+				_ = newSession.ManagedSession.Close()
+			})
+			var registerErr error
+			oldSession.onArchive(func(_ context.Context, archived bool) error {
+				if !archived {
+					return nil
+				}
+				if tc.replaceSession {
+					srv.mu.Lock()
+					oldMP.session = newSession
+					srv.mu.Unlock()
+					return nil
+				}
+				_, registerErr = srv.registerAgentSession(newRec, newSession)
+				return registerErr
+			})
+			restore := relocateAgentRecordForFailedWrite(t, home, oldRec.ID, oldRec.Cwd)
+
+			if err := srv.archiveAgentByID(context.Background(), oldRec.ID, "archive-reused"); err == nil {
+				t.Fatal("failed local archive reported success")
+			}
+			if registerErr != nil {
+				t.Fatal(registerErr)
+			}
+			if calls := oldSession.archiveCalls(); len(calls) == 0 || !calls[0] {
+				t.Fatalf("original runtime was not natively archived: %v", calls)
+			}
+			nativeCalls(t, newSession, nil)
+			srv.mu.Lock()
+			current := srv.agents[oldRec.ID]
+			srv.mu.Unlock()
+			if current == nil {
+				t.Fatal("new runtime was unregistered during compensation")
+			}
+			restore()
+		})
+	}
+}
+
+func TestRestoreCompensationUsesBoundedContext(t *testing.T) {
+	srv := newAgentCreateTestServerAt(t, t.TempDir())
+	parent := seedArchiveAgent(t, srv, store.AgentRecord{
+		ID: "parent", Cwd: t.TempDir(), WorkspaceID: "ws1", Provider: "mock", Labels: map[string]string{},
+	})
+	child := seedArchiveAgent(t, srv, store.AgentRecord{
+		ID: "child", Cwd: t.TempDir(), WorkspaceID: "ws1", Provider: "mock",
+		Labels: map[string]string{ParentAgentIDLabel: parent.ID},
+	})
+	parentSession := newRecordingNativeSession()
+	childSession := newRecordingNativeSession()
+	attachRecordingSession(t, srv, parent, parentSession)
+	attachRecordingSession(t, srv, child, childSession)
+	parentSession.onArchive(func(context.Context, bool) error {
+		return errors.New("native archive unavailable")
+	})
+	childSession.onArchive(func(ctx context.Context, archived bool) error {
+		if archived {
+			return nil
+		}
+		if _, ok := ctx.Deadline(); !ok {
+			return errors.New("unbounded restore context")
+		}
+		return nil
+	})
+
+	err := srv.archiveAgentByID(context.Background(), parent.ID, "archive-bounded-restore")
+	if err == nil || !strings.Contains(err.Error(), "native archive unavailable") {
+		t.Fatalf("archive error = %v, want native archive failure", err)
+	}
+	if strings.Contains(err.Error(), "unbounded restore context") {
+		t.Fatalf("restore compensation used an unbounded context: %v", err)
+	}
+	nativeCalls(t, parentSession, []bool{true})
+	nativeCalls(t, childSession, []bool{true, false})
+}
+
+func TestArchiveRetryDoesNotResurrectPreviouslyArchivedParent(t *testing.T) {
+	home := t.TempDir()
+	logPath := configureControlledCodexNativeProvider(t, home)
+	srv := newAgentCreateTestServerAt(t, home)
+	parent := seedArchiveAgent(t, srv, store.AgentRecord{
+		ID: "parent", Cwd: t.TempDir(), WorkspaceID: "ws1", Provider: "native",
+		Labels: map[string]string{},
+		Persistence: &store.AgentPersistenceHandle{
+			Provider: "native", SessionID: "thread-parent", NativeHandle: "thread-parent",
+		},
+	})
+	child := seedArchiveAgent(t, srv, store.AgentRecord{
+		ID: "child", Cwd: t.TempDir(), WorkspaceID: "ws1", Provider: "mock",
+		Labels: map[string]string{ParentAgentIDLabel: parent.ID},
+	})
+	childSession := newRecordingNativeSession()
+	attachRecordingSession(t, srv, child, childSession)
+	restoreChild := relocateAgentRecordForFailedWrite(t, home, child.ID, child.Cwd)
+
+	if err := srv.archiveAgentByID(context.Background(), parent.ID, "first"); err == nil {
+		t.Fatal("first archive did not report child write failure")
+	}
+	nativeCalls(t, childSession, []bool{true, false})
+	storedParent, err := srv.store.GetAgent(parent.ID)
+	if err != nil || storedParent == nil || storedParent.ArchivedAt == nil {
+		t.Fatalf("parent was not archived on first attempt: %+v %v", storedParent, err)
+	}
+	storedChild, err := srv.store.GetAgent(child.ID)
+	if err != nil || storedChild == nil || storedChild.ArchivedAt != nil {
+		t.Fatalf("child was archived despite write failure: %+v %v", storedChild, err)
+	}
+	restoreChild()
+
+	restoreParent := relocateAgentRecordForFailedWrite(t, home, parent.ID, parent.Cwd)
+	if err := srv.archiveAgentByID(context.Background(), parent.ID, "second"); err == nil {
+		t.Fatal("retry archive did not report parent write failure")
+	}
+	nativeCalls(t, childSession, []bool{true, false, true, false})
+	assertStrings(t,
+		controlledCodexNativeCalls(t, logPath),
+		[]string{"thread/archive thread-parent"},
+		"controlled Codex native calls after failed retry",
+	)
+	storedParent, err = srv.store.GetAgent(parent.ID)
+	if err != nil || storedParent == nil || storedParent.ArchivedAt == nil {
+		t.Fatalf("failed retry resurrected parent locally: %+v %v", storedParent, err)
+	}
+	storedChild, err = srv.store.GetAgent(child.ID)
+	if err != nil || storedChild == nil || storedChild.ArchivedAt != nil {
+		t.Fatalf("child was archived despite second write failure: %+v %v", storedChild, err)
+	}
+	restoreParent()
+
+	if err := srv.archiveAgentByID(context.Background(), parent.ID, "third"); err != nil {
+		t.Fatalf("archive retry after repair failed: %v", err)
+	}
+	nativeCalls(t, childSession, []bool{true, false, true, false, true})
+	assertStrings(t,
+		controlledCodexNativeCalls(t, logPath),
+		[]string{"thread/archive thread-parent"},
+		"controlled Codex native calls after retry succeeded",
+	)
+	if childSession.closes() != 1 {
+		t.Fatalf("child close calls = %d, want 1", childSession.closes())
+	}
+	for _, id := range []string{parent.ID, child.ID} {
+		stored, err := srv.store.GetAgent(id)
+		if err != nil || stored == nil || stored.ArchivedAt == nil {
+			t.Fatalf("%s was not archived after retry: %+v %v", id, stored, err)
+		}
+	}
+}
+
+func TestArchiveRetryCompletesDescendantsOfArchivedChild(t *testing.T) {
+	home := t.TempDir()
+	srv := newAgentCreateTestServerAt(t, home)
+	parent := seedArchiveAgent(t, srv, store.AgentRecord{
+		ID: "parent", Cwd: t.TempDir(), WorkspaceID: "ws1", Provider: "mock", Labels: map[string]string{},
+	})
+	child := seedArchiveAgent(t, srv, store.AgentRecord{
+		ID: "child", Cwd: t.TempDir(), WorkspaceID: "ws1", Provider: "mock",
+		Labels: map[string]string{ParentAgentIDLabel: parent.ID},
+	})
+	grandchild := seedArchiveAgent(t, srv, store.AgentRecord{
+		ID: "grandchild", Cwd: t.TempDir(), WorkspaceID: "ws1", Provider: "mock",
+		Labels: map[string]string{ParentAgentIDLabel: child.ID},
+	})
+	sessions := map[string]*recordingNativeSession{}
+	for _, rec := range []store.AgentRecord{parent, child, grandchild} {
+		sessions[rec.ID] = newRecordingNativeSession()
+		attachRecordingSession(t, srv, rec, sessions[rec.ID])
+	}
+	restoreGrandchild := relocateAgentRecordForFailedWrite(t, home, grandchild.ID, grandchild.Cwd)
+
+	if err := srv.archiveAgentByID(context.Background(), parent.ID, "first"); err == nil {
+		t.Fatal("first archive did not report grandchild write failure")
+	}
+	nativeCalls(t, sessions[parent.ID], []bool{true})
+	nativeCalls(t, sessions[child.ID], []bool{true})
+	nativeCalls(t, sessions[grandchild.ID], []bool{true, false})
+	for _, id := range []string{parent.ID, child.ID} {
+		stored, err := srv.store.GetAgent(id)
+		if err != nil || stored == nil || stored.ArchivedAt == nil {
+			t.Fatalf("%s was not archived by the partial cascade: %+v %v", id, stored, err)
+		}
+	}
+	storedGrandchild, err := srv.store.GetAgent(grandchild.ID)
+	if err != nil || storedGrandchild == nil || storedGrandchild.ArchivedAt != nil {
+		t.Fatalf("grandchild was archived despite write failure: %+v %v", storedGrandchild, err)
+	}
+	restoreGrandchild()
+
+	if err := srv.archiveAgentByID(context.Background(), parent.ID, "retry"); err != nil {
+		t.Fatalf("archive retry failed: %v", err)
+	}
+	nativeCalls(t, sessions[parent.ID], []bool{true})
+	nativeCalls(t, sessions[child.ID], []bool{true})
+	nativeCalls(t, sessions[grandchild.ID], []bool{true, false, true})
+	for _, id := range []string{parent.ID, child.ID, grandchild.ID} {
+		stored, err := srv.store.GetAgent(id)
+		if err != nil || stored == nil || stored.ArchivedAt == nil {
+			t.Fatalf("%s was not archived after retry: %+v %v", id, stored, err)
+		}
+	}
+	if sessions[parent.ID].closes() != 1 || sessions[child.ID].closes() != 1 || sessions[grandchild.ID].closes() != 1 {
+		t.Fatalf("close counts after retry: parent=%d child=%d grandchild=%d",
+			sessions[parent.ID].closes(), sessions[child.ID].closes(), sessions[grandchild.ID].closes())
 	}
 }

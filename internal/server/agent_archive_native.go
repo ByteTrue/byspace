@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/store"
 )
+
+const nativeArchiveTimeout = 20 * time.Second
 
 func (s *Server) nativeArchiveLaunchConfig(rec store.AgentRecord) providers.LaunchConfig {
 	return providers.LaunchConfig{
@@ -18,49 +21,90 @@ func (s *Server) nativeArchiveLaunchConfig(rec store.AgentRecord) providers.Laun
 	}
 }
 
+// nativeArchiveEntry records which runtime/native session received the archive.
+// Compensation must target that exact runtime and session; an agent ID may have
+// been reused by a newer runtime or native session by the time it runs.
+type nativeArchiveEntry struct {
+	record  store.AgentRecord
+	runtime *managedPi
+	session providers.ManagedSession
+}
+
 // archiveNativeRecord reports whether a provider-native archive was actually
-// requested. Protocols without native archive support return false.
-func (s *Server) archiveNativeRecord(ctx context.Context, rec store.AgentRecord) (bool, error) {
+// requested. Protocols without native archive support return a nil entry.
+func (s *Server) archiveNativeRecord(ctx context.Context, rec store.AgentRecord) (*nativeArchiveEntry, error) {
 	s.mu.Lock()
 	mp := s.agents[rec.ID]
+	var mpSession providers.ManagedSession
+	if mp != nil {
+		mpSession = mp.session
+	}
 	s.mu.Unlock()
-	if mp != nil && mp.session != nil {
-		if native, ok := mp.session.(interface {
+	if mp != nil && mpSession != nil {
+		if native, ok := mpSession.(interface {
 			ArchiveNative(context.Context, bool) error
 		}); ok {
 			if err := native.ArchiveNative(ctx, true); err != nil {
-				return false, err
+				return nil, err
 			}
-			return true, nil
+			return &nativeArchiveEntry{record: rec, runtime: mp, session: mpSession}, nil
 		}
 	}
-	return providers.ArchiveNativeSession(ctx, s.nativeArchiveLaunchConfig(rec))
+	applied, err := providers.ArchiveNativeSession(ctx, s.nativeArchiveLaunchConfig(rec))
+	if err != nil {
+		return nil, err
+	}
+	if !applied {
+		return nil, nil
+	}
+	return &nativeArchiveEntry{record: rec}, nil
 }
 
-func (s *Server) restoreNativeRecord(ctx context.Context, rec store.AgentRecord) error {
-	s.mu.Lock()
-	mp := s.agents[rec.ID]
-	s.mu.Unlock()
-	if mp != nil && mp.session != nil {
-		if native, ok := mp.session.(interface {
-			ArchiveNative(context.Context, bool) error
-		}); ok {
-			return native.ArchiveNative(ctx, false)
+func sameNativeSession(left, right providers.ManagedSession) bool {
+	if left == nil || right == nil {
+		return left == nil && right == nil
+	}
+	leftType := reflect.TypeOf(left)
+	if leftType != reflect.TypeOf(right) || !leftType.Comparable() {
+		return false
+	}
+	return left == right
+}
+
+func (s *Server) restoreNativeRecord(ctx context.Context, entry nativeArchiveEntry) error {
+	if entry.runtime != nil && entry.session != nil {
+		s.mu.Lock()
+		mp := s.agents[entry.record.ID]
+		var current providers.ManagedSession
+		if mp != nil {
+			current = mp.session
+		}
+		s.mu.Unlock()
+		if mp == entry.runtime && sameNativeSession(current, entry.session) {
+			if native, ok := current.(interface {
+				ArchiveNative(context.Context, bool) error
+			}); ok {
+				return native.ArchiveNative(ctx, false)
+			}
 		}
 	}
-	_, err := providers.UnarchiveNativeSession(ctx, s.nativeArchiveLaunchConfig(rec))
+	// The original runtime is gone or replaced. Restore only the persisted handle
+	// captured at archive time; never dispatch an unarchive to a new runtime merely
+	// because it now owns the same agent ID.
+	_, err := providers.UnarchiveNativeSession(ctx, s.nativeArchiveLaunchConfig(entry.record))
 	return err
 }
 
 // nativeArchiveBatch tracks completed native archives so a later local failure
-// can restore providers that are still active locally.
+// can restore only the native sessions whose local records stayed active.
 type nativeArchiveBatch struct {
 	s        *Server
-	archived []store.AgentRecord
+	archived []nativeArchiveEntry
+	visited  map[string]bool
 }
 
 func (s *Server) newNativeArchiveBatch() *nativeArchiveBatch {
-	return &nativeArchiveBatch{s: s}
+	return &nativeArchiveBatch{s: s, visited: make(map[string]bool)}
 }
 
 func (b *nativeArchiveBatch) archiveTree(ctx context.Context, parentID string) error {
@@ -77,21 +121,32 @@ func (b *nativeArchiveBatch) archiveTree(ctx context.Context, parentID string) e
 	}
 	var archiveTree func(store.AgentRecord) error
 	archiveTree = func(current store.AgentRecord) error {
+		if b.visited[current.ID] {
+			return nil
+		}
+		b.visited[current.ID] = true
 		for _, child := range records {
-			if child.ArchivedAt != nil || parentAgentIDFromLabels(child.Labels) != current.ID ||
-				shouldDetachFromArchivedParent(current, child) {
+			if parentAgentIDFromLabels(child.Labels) != current.ID {
+				continue
+			}
+			// An archived child can still have active descendants after a partial
+			// cascade; traverse them without treating archived nodes as new work.
+			if child.ArchivedAt == nil && shouldDetachFromArchivedParent(current, child) {
 				continue
 			}
 			if err := archiveTree(child); err != nil {
 				return err
 			}
 		}
-		applied, err := b.s.archiveNativeRecord(ctx, current)
+		if current.ArchivedAt != nil {
+			return nil
+		}
+		entry, err := b.s.archiveNativeRecord(ctx, current)
 		if err != nil {
 			return err
 		}
-		if applied {
-			b.archived = append(b.archived, current)
+		if entry != nil {
+			b.archived = append(b.archived, *entry)
 		}
 		return nil
 	}
@@ -126,7 +181,9 @@ func (b *nativeArchiveBatch) restoreAll(ctx context.Context) error {
 }
 
 // restoreActive unarchives native sessions whose local records stayed active.
-// Local archives that succeeded keep their native archive.
+// Local archives that succeeded keep their native archive. If the store cannot
+// be read, no entry can be classified as active: leave native state untouched
+// and surface the error instead of unarchiving archived records blindly.
 func (b *nativeArchiveBatch) restoreActive(ctx context.Context) error {
 	entries := b.archived
 	b.archived = nil
@@ -135,7 +192,7 @@ func (b *nativeArchiveBatch) restoreActive(ctx context.Context) error {
 	}
 	agents, err := b.s.store.ListAgents()
 	if err != nil {
-		return errors.Join(err, b.restoreEntries(ctx, entries))
+		return err
 	}
 	active := make(map[string]bool, len(entries))
 	byID := make(map[string]store.AgentRecord, len(agents))
@@ -145,20 +202,23 @@ func (b *nativeArchiveBatch) restoreActive(ctx context.Context) error {
 			active[rec.ID] = true
 		}
 	}
-	toRestore := make([]store.AgentRecord, 0, len(entries))
-	for _, rec := range entries {
-		if _, exists := byID[rec.ID]; exists && active[rec.ID] {
-			toRestore = append(toRestore, rec)
+	toRestore := make([]nativeArchiveEntry, 0, len(entries))
+	for _, entry := range entries {
+		if _, exists := byID[entry.record.ID]; exists && active[entry.record.ID] {
+			toRestore = append(toRestore, entry)
 		}
 	}
 	return b.restoreEntries(ctx, toRestore)
 }
 
-func (b *nativeArchiveBatch) restoreEntries(ctx context.Context, entries []store.AgentRecord) error {
+func (b *nativeArchiveBatch) restoreEntries(ctx context.Context, entries []nativeArchiveEntry) error {
 	if len(entries) == 0 {
 		return nil
 	}
-	restoreCtx := context.WithoutCancel(ctx)
+	// Compensation must finish after caller cancellation, but a stalled provider
+	// must not hold Undo or archive retries open forever.
+	restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeArchiveTimeout)
+	defer cancel()
 	var restoreErr error
 	for i := len(entries) - 1; i >= 0; i-- {
 		if err := b.s.restoreNativeRecord(restoreCtx, entries[i]); err != nil {
@@ -183,7 +243,7 @@ func (s *Server) archiveWorkspaceAgentsNative(ctx context.Context, workspaceID s
 	}
 	// Even once cancellation would split local and native state, a stalled
 	// provider must not indefinitely block Undo or the next checkout operation.
-	nativeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	nativeCtx, cancel := context.WithTimeout(ctx, nativeArchiveTimeout)
 	defer cancel()
 	return batch.archiveRecords(nativeCtx, agents)
 }
