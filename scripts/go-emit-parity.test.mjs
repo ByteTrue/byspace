@@ -115,6 +115,194 @@ export const ThingResponseSchema = z.object({
   assert.deepEqual(missing, [{ type: "thing_response", fields: ["value"] }]);
 });
 
+const nestedProtocol = `
+  const DetailSchema = z.object({
+    leaf: z.string(),
+    note: z.string().optional(),
+    hint: z.string().optional().nullable(),
+  });
+  const EntrySchema = z.object({ detail: DetailSchema });
+  const OuterSchema = z.object({
+    type: z.literal("outer_response"),
+    payload: z.object({ entries: z.array(EntrySchema), leaf: z.string() }),
+  });
+`;
+
+function auditEntries(entries) {
+  return runAuditWith(
+    nestedProtocol,
+    `
+    _ = sendSessionMsg(ctx, sink, "outer_response", map[string]any{
+      "entries": ${entries}, "leaf": "a sibling is not evidence for a nested key",
+    })
+  `,
+  );
+}
+
+test("nested array fields cannot be satisfied by siblings, strings or comments", () => {
+  const report = auditEntries(`[]map[string]any{{
+    "detail": map[string]any{
+      // "leaf": removed,
+      "hint": "commas, braces } and https://example.org",
+    },
+    "note": "wrong level",
+  }}`);
+  assert.deepEqual(report.missing, [{ type: "outer_response", fields: ["entries[].detail.leaf"] }]);
+  assert.deepEqual(report.optionalGaps, [
+    { type: "outer_response", fields: ["entries[].detail.note"] },
+  ]);
+  assert.equal(hasBlockingGaps(report), true);
+});
+
+test("nested optional fields distinguish null from omission at the correct path", () => {
+  const report = auditEntries(`[]any{map[string]any{
+    "detail": map[string]any{"leaf": "ok", "note": nil, "hint": nil},
+  }}`);
+  assert.deepEqual(report.nulledOptional, [
+    { type: "outer_response", field: "entries[].detail.note" },
+  ]);
+  assert.deepEqual(report.missing, []);
+  assert.deepEqual(report.optionalGaps, []);
+  assert.equal(hasBlockingGaps(report), true);
+});
+
+test("dynamic nested fields remain unverified rather than becoming static passes", () => {
+  const report = auditEntries(`[]map[string]any{{"detail": buildDetail(rec)}}`);
+  assert.deepEqual(report.unverified, [
+    {
+      type: "outer_response",
+      fields: ["entries[].detail.leaf", "entries[].detail.note", "entries[].detail.hint"],
+    },
+  ]);
+  assert.equal(hasBlockingGaps(report), false);
+});
+
+test("nested literal schemas and conditional map builders retain field ownership", () => {
+  const contract = `
+    const ReplySchema = z.object({type: z.literal("built_response"), payload: z.object({
+      terminal: z.object({id: z.string(), title: z.string().optional()}),
+    })});
+  `;
+  const source = `
+func terminalPayload(sess *Session) map[string]any {
+  entry := map[string]any{"id": sess.ID}
+  if title := sess.TitleValue(); title != "" { entry["title"] = title }
+  return entry
+}
+func send() {
+  _ = sendSessionMsg(ctx, sink, "built_response", map[string]any{"terminal": terminalPayload(sess)})
+}`;
+  const valid = runAuditWith(contract, source);
+  assert.equal(hasBlockingGaps(valid), false);
+  assert.deepEqual(valid.unverified, []);
+  const broken = runAuditWith(contract, source.replace('entry["title"]', 'other["title"]'));
+  assert.deepEqual(broken.optionalGaps, [{ type: "built_response", fields: ["terminal.title"] }]);
+  assert.equal(hasBlockingGaps(broken), true);
+});
+
+test("a variable's own nested assignments count but a sibling and a later write do not", () => {
+  const report = runAuditWith(
+    nestedProtocol,
+    `
+func send() {
+  payload := map[string]any{"leaf": "outer"}
+  payload["entries"] = []map[string]any{{"detail": map[string]any{
+    "hint": nil, "note": nil,
+  }}}
+  other := map[string]any{"leaf": "outer", "entries": correct}
+  _ = sendSessionMsg(ctx, sink, "outer_response", payload)
+  payload["entries"] = correct
+}`,
+  );
+  assert.deepEqual(report.missing, [{ type: "outer_response", fields: ["entries[].detail.leaf"] }]);
+  assert.deepEqual(report.nulledOptional, [
+    { type: "outer_response", field: "entries[].detail.note" },
+  ]);
+});
+
+test("literal gaps survive mixed dynamic elements and union-only omissions stay legal", () => {
+  const contract = `
+    const Result = z.union([z.object({ label: z.string(), value: z.string() }), z.object({ label: z.string(), error: z.string() })]);
+    const MixedSchema = z.object({type: z.literal("mixed_response"), payload: z.object({ results: z.array(Result) })});
+  `;
+  const report = runAuditWith(
+    contract,
+    `
+    _ = sendSessionMsg(ctx, sink, "mixed_response", map[string]any{
+      "results": []any{map[string]any{"error": "missing label"}, other(rec), map[string]any{"label": "ok", "value": val}},
+    })
+  `,
+  );
+  assert.deepEqual(report.missing, [{ type: "mixed_response", fields: ["results[].label"] }]);
+  assert.deepEqual(report.optionalGaps, []);
+});
+
+test("nested nil cannot satisfy or null an unrelated top-level key", () => {
+  const contract = `
+    const NilSchema = z.object({type: z.literal("nil_response"), payload: z.object({
+      note: z.string().optional(), inner: z.object({ note: z.string().nullable() }),
+    })});
+  `;
+  const report = runAuditWith(
+    contract,
+    `
+    _ = sendSessionMsg(ctx, sink, "nil_response", map[string]any{"inner": map[string]any{"note": nil}})
+  `,
+  );
+  assert.deepEqual(report.optionalGaps, [{ type: "nil_response", fields: ["note"] }]);
+  assert.deepEqual(report.nulledOptional, []);
+});
+
+test("send examples inside Go strings and comments are not emit sites", () => {
+  const call = 'sendSessionMsg(ctx, sink, "outer_response", map[string]any{"entries": entries})';
+  const report = runAuditWith(
+    nestedProtocol,
+    `// ${call}\nconst example = \`${call}\`\n/* ${call} */`,
+  );
+  assert.deepEqual(report.neverSent, [{ type: "outer_response", fields: ["entries", "leaf"] }]);
+});
+
+test("a union's nested arrays are checked against the common element contract", () => {
+  const contract = `
+    const ItemSchema = z.object({detail: z.string(), name: z.string()});
+    const ReplySchema = z.object({type: z.literal("union_response"), payload: z.union([
+      z.object({ errors: z.array(z.string()), items: z.array(ItemSchema) }),
+      z.object({ success: z.boolean(), items: z.array(ItemSchema) }),
+    ])});
+  `;
+  const report = runAuditWith(
+    contract,
+    `
+    _ = sendSessionMsg(ctx, sink, "union_response", map[string]any{
+      "success": true, "items": []map[string]any{{"name": "only name"}},
+    })
+  `,
+  );
+  assert.deepEqual(report.missing, [{ type: "union_response", fields: ["items[].detail"] }]);
+  assert.deepEqual(report.optionalGaps, []);
+});
+
+test("recursive builders terminate without skipping the first inspectable object", () => {
+  const contract = `
+    const NodeSchema = z.object({ id: z.string(), child: z.lazy(() => NodeSchema).optional() });
+    const TreeSchema = z.object({type: z.literal("tree_response"), payload: z.object({ root: NodeSchema })});
+  `;
+  const report = runAuditWith(
+    contract,
+    `
+func tree(n *Node) map[string]any {
+  return map[string]any{"child": tree(n.Child)}
+}
+func send() {
+  _ = sendSessionMsg(ctx, sink, "tree_response", map[string]any{"root": tree(n)})
+}`,
+  );
+  assert.deepEqual(report.missing, [{ type: "tree_response", fields: ["root.id"] }]);
+  assert.deepEqual(report.unverified, [
+    { type: "tree_response", fields: ["root.child.id", "root.child.child"] },
+  ]);
+});
+
 test("lists dynamic payload send sites instead of calling them missing", () => {
   const protocolSource = `
 export const StatusSchema = z.object({

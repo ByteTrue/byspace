@@ -82,10 +82,6 @@ function parameterNames(parameters) {
   return parameters.map((param) => (ts.isIdentifier(param.name) ? param.name.text : null));
 }
 
-// ---------------------------------------------------------------------------------------------
-// Module discovery: imports, re-exports, declarations, factory functions
-// ---------------------------------------------------------------------------------------------
-
 function propertyNameText(name, mod, env, seen) {
   if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) {
     return name.text;
@@ -239,10 +235,6 @@ function parseModule(file, source) {
   }
   return mod;
 }
-
-// ---------------------------------------------------------------------------------------------
-// Program: module resolution + schema evaluation
-// ---------------------------------------------------------------------------------------------
 
 function resolveSpecifier(fromFile, specifier, fileSet) {
   if (typeof specifier !== "string") return null;
@@ -844,6 +836,7 @@ export function createProtocolProgram(fileSources) {
   function collectObjectSchema(node, module, seen = new Set()) {
     const fields = [];
     const refs = new Map();
+    const children = new Map();
     const refTargets = new Map();
     const refArrays = new Set();
     const optional = new Set();
@@ -851,6 +844,17 @@ export function createProtocolProgram(fileSources) {
     const variantOnly = new Set();
     const enumFields = [];
     const seenField = new Set();
+    // Carry the actual declaring module's schema, not just a bare type name.
+    // Delay descent until an emit site has a value (schemas may be recursive).
+    const rememberChild = (name, infos) => {
+      const array = infos.every((info) => info.isArray);
+      if (array) refArrays.add(name);
+      else if (infos.some((info) => info.isArray)) return;
+      const nodes = infos.map((info) => (array ? resolveNode(info.resolved.item) : info.resolved));
+      if (!nodes.every((child) => ["object", "union", "intersection"].includes(child.kind))) return;
+      const shape = nodes.length === 1 ? nodes[0] : { kind: "union", variants: nodes };
+      children.set(name, () => collectObjectSchema(shape, module));
+    };
     const pushField = (field) => {
       if (seenField.has(field.name)) return;
       seenField.add(field.name);
@@ -860,7 +864,7 @@ export function createProtocolProgram(fileSources) {
         refs.set(field.name, info.refName);
         if (info.refTarget) refTargets.set(field.name, info.refTarget);
       }
-      if (info.isArray) refArrays.add(field.name);
+      rememberChild(field.name, [info]);
       if (info.optional) optional.add(field.name);
       if (info.nullable) nullable.add(field.name);
       if (info.enumValues) enumFields.push({ field: field.name, values: info.enumValues });
@@ -884,7 +888,7 @@ export function createProtocolProgram(fileSources) {
           let presentInAll = true;
           let anyOptional = false;
           let allNullable = true;
-          let anyPresent = false;
+          const infos = [];
           for (const { variant, names } of perVariant) {
             if (!names.has(name)) {
               presentInAll = false;
@@ -894,13 +898,14 @@ export function createProtocolProgram(fileSources) {
             const info = fieldInfo(field, module, seen);
             if (info.optional) anyOptional = true;
             if (!info.nullable) allNullable = false;
-            anyPresent = true;
+            infos.push(info);
             if (info.refName && !refs.has(name)) {
               refs.set(name, info.refName);
               if (info.refTarget) refTargets.set(name, info.refTarget);
             }
           }
-          if (!fields.includes(name) && anyPresent) {
+          if (!fields.includes(name) && infos.length) {
+            rememberChild(name, infos);
             fields.push(name);
             if (!presentInAll || anyOptional) optional.add(name);
             if (allNullable) nullable.add(name);
@@ -924,6 +929,7 @@ export function createProtocolProgram(fileSources) {
       kind: node.kind,
       fields,
       refs,
+      children,
       refTargets,
       refArrays,
       optional,
@@ -945,6 +951,7 @@ export function createProtocolProgram(fileSources) {
     return {
       ...base,
       fields: [],
+      children: new Map(),
       refs: new Map(),
       refTargets: new Map(),
       refArrays: new Set(),
@@ -1033,6 +1040,7 @@ export function createProtocolProgram(fileSources) {
         kind,
         fields: view.fields,
         refs: view.refs,
+        children: view.children,
         refTargets: view.refTargets,
         refArrays: view.refArrays,
         optional: view.optional,
@@ -1138,6 +1146,7 @@ export function createProtocolProgram(fileSources) {
       kind,
       fields: view.fields,
       refs: view.refs,
+      children: view.children,
       refTargets: view.refTargets,
       refArrays: view.refArrays,
       optional: view.optional,
@@ -1228,10 +1237,6 @@ export function analyzeProtocol(root) {
   const entries = files.map((file) => [file, fs.readFileSync(path.join(root, file), "utf8")]);
   return createProtocolProgram(entries);
 }
-
-// ---------------------------------------------------------------------------------------------
-// Public helpers used by parity scripts and tests
-// ---------------------------------------------------------------------------------------------
 
 /** Parse schemas from a single source string (kept for the parity unit tests). */
 export function parseSchemaMapFromSource(source) {
