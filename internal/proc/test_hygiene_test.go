@@ -557,6 +557,80 @@ func TestProductionFunctionVarsHonorsToolchainToolTags(t *testing.T) {
 	}
 }
 
+func TestProductionFunctionVarsReloadsDependencyTypesWhenToolEnvChanges(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, source string) {
+		t.Helper()
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module example.com/fixture\n\ngo 1.27\n")
+	write("dep/callback_v1.go", "//go:build !amd64.v2\n\npackage dep\ntype Callback int\nfunc Make() Callback { return 0 }\n")
+	write("dep/callback_v2.go", "//go:build amd64.v2\n\npackage dep\ntype Callback func()\nfunc Make() Callback { return nil }\n")
+	write("vars.go", "package fixture\nimport \"example.com/fixture/dep\"\nvar maker = dep.Make\nvar fromDep = dep.Make()\nvar ordinary dep.Callback\n")
+	t.Setenv("GOMODCACHE", t.TempDir())
+	t.Setenv("GOPROXY", "off")
+	t.Setenv("GOSUMDB", "off")
+	t.Setenv("GOTOOLCHAIN", "local")
+
+	checks := []struct {
+		goamd64 string
+		want    []string
+	}{
+		{goamd64: "v1", want: []string{"maker"}},
+		{goamd64: "v2", want: []string{"fromDep", "maker", "ordinary"}},
+		{goamd64: "v1", want: []string{"maker"}},
+	}
+	for _, check := range checks {
+		t.Setenv("GOAMD64", check.goamd64)
+		got, err := productionFunctionVars(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, check.want) {
+			t.Fatalf("productionFunctionVars with GOAMD64=%s = %v, want %v", check.goamd64, got, check.want)
+		}
+	}
+}
+
+func TestProductionFunctionVarsResolvesTransitiveExternalModuleImports(t *testing.T) {
+	root := t.TempDir()
+	cache := t.TempDir()
+	write := func(base, rel, source string) {
+		t.Helper()
+		path := filepath.Join(base, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(cache, "example.com/leafdep@v0.4.0/go.mod", "module example.com/leafdep\n\ngo 1.27\n")
+	write(cache, "example.com/leafdep@v0.4.0/callback.go", "package leafdep\ntype Callback func()\n")
+	write(cache, "example.com/middledep@v1.2.3/go.mod", "module example.com/middledep\n\ngo 1.27\n\nrequire example.com/leafdep v0.4.0\n")
+	write(cache, "example.com/middledep@v1.2.3/middle.go", "package middledep\nimport \"example.com/leafdep\"\nfunc Make() leafdep.Callback { return nil }\n")
+	write(root, "go.mod", "module example.com/fixture\n\ngo 1.27\n\nrequire example.com/middledep v1.2.3\n")
+	write(root, "vars.go", "package fixture\nimport \"example.com/middledep\"\nvar hook = middledep.Make()\n")
+	t.Setenv("GOMODCACHE", cache)
+	t.Setenv("GOPROXY", "off")
+	t.Setenv("GOSUMDB", "off")
+
+	got, err := productionFunctionVars(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"hook"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("productionFunctionVars = %v, want %v", got, want)
+	}
+}
+
 func TestProductionFunctionVarsDoesNotPairCgoWithUnsupportedTargets(t *testing.T) {
 	dir := t.TempDir()
 	source := "//go:build js && wasm && cgo\n\npackage demo\nvar jsCgoHook func()\n"
@@ -695,8 +769,6 @@ type guardToolchain struct {
 var guardToolEnvVars = []string{"GOEXPERIMENT", "GOAMD64", "GOARM", "GOARM64", "GO386", "GOMIPS", "GOMIPS64", "GOPPC64", "GORISCV64", "GOWASM"}
 
 var guardProcessToolEnv = guardToolEnvKey()
-
-var guardDefaultToolchain = newGuardToolchain()
 
 func newGuardToolchain() *guardToolchain {
 	return &guardToolchain{tagCache: make(map[string]guardToolTagsResult)}
@@ -847,22 +919,6 @@ func (tc *guardToolchain) newBuildContext(platform guardPlatform, withToolTags b
 	return ctx, nil
 }
 
-func newGuardBuildContext(platform guardPlatform) build.Context {
-	ctx, err := guardDefaultToolchain.newBuildContext(platform, true)
-	if err != nil {
-		panic(err)
-	}
-	return ctx
-}
-
-func guardToolTags(platform guardPlatform) []string {
-	tags, err := guardDefaultToolchain.toolTags(platform)
-	if err != nil {
-		panic(err)
-	}
-	return tags
-}
-
 func isGuardCorePlatform(platform guardPlatform) bool {
 	switch platform {
 	case guardPlatform{goos: "windows", goarch: "amd64"},
@@ -888,15 +944,6 @@ func guardPlatformCandidatesFor(targets []guardToolTarget) []guardPlatform {
 		}
 	}
 	return candidates
-}
-
-// guardPlatformCandidates enumerates the target platforms in coverage-preference order.
-func guardPlatformCandidates() []guardPlatform {
-	targets, err := guardDefaultToolchain.supportedTargets()
-	if err != nil {
-		panic(err)
-	}
-	return guardPlatformCandidatesFor(targets)
 }
 
 func matchGuardFiles(ctx build.Context, dir string, files []string) ([]string, error) {
@@ -1158,27 +1205,31 @@ func packageFunctionVarsInFiles(fset *token.FileSet, files ...*ast.File) ([]stri
 	return nil, firstErr
 }
 
+type guardImporterKey struct {
+	platform guardPlatform
+	envKey   string
+}
+
 type goPackageAnalyzer struct {
-	mu           sync.Mutex
-	fset         *token.FileSet
-	toolchain    *guardToolchain
-	importers    map[guardPlatform]*guardImporter
-	packageNames map[string]string
+	mu        sync.Mutex
+	fset      *token.FileSet
+	toolchain *guardToolchain
+	importers map[guardImporterKey]*guardImporter
 }
 
 var hygieneGoAnalyzer = newGoPackageAnalyzer()
 
 func newGoPackageAnalyzer() *goPackageAnalyzer {
 	return &goPackageAnalyzer{
-		fset:         token.NewFileSet(),
-		toolchain:    newGuardToolchain(),
-		importers:    make(map[guardPlatform]*guardImporter),
-		packageNames: make(map[string]string),
+		fset:      token.NewFileSet(),
+		toolchain: newGuardToolchain(),
+		importers: make(map[guardImporterKey]*guardImporter),
 	}
 }
 
 func (a *goPackageAnalyzer) importer(platform guardPlatform) (*guardImporter, error) {
-	if imp := a.importers[platform]; imp != nil {
+	key := guardImporterKey{platform: platform, envKey: guardToolEnvKey()}
+	if imp := a.importers[key]; imp != nil {
 		return imp, nil
 	}
 	ctx, err := a.toolchain.newBuildContext(platform, true)
@@ -1192,9 +1243,9 @@ func (a *goPackageAnalyzer) importer(platform guardPlatform) (*guardImporter, er
 		loading:      make(map[string]bool),
 		modules:      make(map[string]*goModule),
 		packageInfos: make(map[string]*build.Package),
-		packageNames: a.packageNames,
+		packageNames: make(map[string]string),
 	}
-	a.importers[platform] = imp
+	a.importers[key] = imp
 	return imp, nil
 }
 
