@@ -300,10 +300,8 @@ func TestHandoffResolutionGuardsBusyReplacementAndLateEvents(t *testing.T) {
 	lateRejection := map[string]any{"type": "byspace_turn_failed", "turnId": "late-turn", "admissionRejected": true}
 	f.server.observeHandoffAdmission(mp, mp.session, "byspace_turn_started", lateAdmission)
 	f.server.observeHandoffAdmission(mp, mp.session, "byspace_turn_failed", lateRejection)
-	f.server.mu.Lock()
-	f.server.finishHandoffAttemptLocked(mp, latePending, false)
-	f.server.finishHandoffAttemptLocked(mp, latePending, true)
-	f.server.mu.Unlock()
+	f.server.finishHandoffAttempt(mp, latePending, false)
+	f.server.finishHandoffAttempt(mp, latePending, true)
 	afterLate, err := f.server.store.GetAgent(f.id)
 	if err != nil || afterLate.ProviderHistory.ContextPending || afterLate.ProviderHistory.ContextAttemptID != "" {
 		t.Fatal("late event resurrected the resolved handoff", err)

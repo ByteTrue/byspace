@@ -18,16 +18,11 @@ import (
 // call that holds them.
 //
 // The allowlist below records the violations that still exist on this branch.
-// They are the lifecycle and persistence sites that belong to the agentRuntime
-// and store-ownership tickets, plus the two ordering locks whose current
-// contract is to serialize publication/delivery while they send. New
+// They cover remaining runtime and restart checks, and the provider
+// publication lock that still serializes announcements with invalidation. New
 // violations outside this list fail the test; removing a fix without updating
 // the allowlist also fails because stale entries are reported.
 var lockedIOAllowlist = map[string]string{
-	"agent_attention.go:setAgentAttention:s.store.GetAgent":                               "attention read while holding s.mu; attention write ordering belongs to C6",
-	"agent_attention.go:setAgentAttention:s.store.UpsertAgent":                            "attention read/write while holding s.mu; attention write ordering belongs to C6",
-	"agent_attention.go:clearAgentAttention:s.store.GetAgent":                             "attention read while holding s.mu; attention write ordering belongs to C6",
-	"agent_attention.go:clearAgentAttention:s.store.UpsertAgent":                          "attention write while holding s.mu; attention write ordering belongs to C6",
 	"finish_notification.go:waitForNotificationTurn:mp.session.Status":                    "session admission check is serialized by the notification/runtime gate; agentRuntime ownership is D1",
 	"finish_notification.go:waitForNotificationTurn:notificationParentIdle":               "session admission check is serialized by the notification/runtime gate; agentRuntime ownership is D1",
 	"finish_notification.go:notificationStillAttached:notificationParentIdle":             "session idle check during finish notification; agentRuntime ownership is D1",
@@ -35,18 +30,7 @@ var lockedIOAllowlist = map[string]string{
 	"idle_runtime_cleanup.go:idleRuntimeEligible:s.idleRuntimeEligibleLocked":             "idle collection session check; agentRuntime ownership is D1",
 	"idle_runtime_cleanup.go:collectIdleRuntime:s.idleRuntimeEligibleLocked":              "idle collection session check; agentRuntime ownership is D1",
 	"idle_runtime_cleanup.go:collectIdleRuntime:s.idleRuntimePersistenceMatchesLocked":    "idle collection persistence proof; agentRuntime ownership is D1",
-	"provider_switch.go:switchProviderForTurn:s.store.UpsertAgent":                        "provider-switch durable commit under lifecycle gate; agentRuntime ownership is D1",
-	"provider_switch.go:persistProviderSwitchTimeline:s.store.UpsertAgent":                "provider-switch timeline commit under ownership gate; agentRuntime ownership is D1",
-	"provider_switch_dispatch.go:promptSession:s.store.UpsertAgent":                       "handoff journal commit before dispatch; agentRuntime ownership is D1",
-	"provider_switch_dispatch.go:promptSession:s.finishHandoffAttemptLocked":              "handoff journal commit before dispatch; agentRuntime ownership is D1",
-	"provider_switch_dispatch.go:observeHandoffAdmission:s.finishHandoffAttemptLocked":    "handoff outcome journal commit; agentRuntime ownership is D1",
-	"provider_switch_resolution.go:resolveHandoff:s.store.UpdateAgent":                    "handoff resolution compare-and-write; agentRuntime ownership is D1",
 	"runtime_services.go:broadcastProviderSnapshot:s.broadcastSessionMsg":                 "provider publication ordering lock currently serializes announcement with invalidation",
-	"server.go:registerAgentSession:s.store.UpdateAgent":                                  "observed provider feature/mode persistence under runtime ownership; agentRuntime ownership is D1",
-	"server.go:syncPiPersistenceChecked:s.store.UpdateAgent":                              "native persistence compare-and-write under liveness check; agentRuntime ownership is D1",
-	"server.go:syncPiPersistenceChecked:s.recordIsPiBacked":                               "record/provider resolution reads daemon config while persisting; agentRuntime ownership is D1",
-	"server.go:syncPiPersistenceChecked:mp.session.Timeline":                              "provider timeline snapshot while persisting; agentRuntime ownership is D1",
-	"server.go:syncPiPersistenceChecked:s.store.UpsertAgent":                              "durable agent write under liveness check; agentRuntime ownership is D1",
 	"update_watcher.go:commitIdleRestart:s.workInProgressLocked":                          "idle-restart admission check scans agent work under s.mu; agentRuntime ownership is D1",
 	"update_watcher.go:commitIdleRestart:s.terminalProducedOutputWithinLocked":            "idle-restart admission check reads terminal output under s.mu; terminal ownership is a separate ticket",
 }

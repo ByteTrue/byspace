@@ -39,25 +39,50 @@ func (s *Server) promptSession(ctx context.Context, mp *managedPi, prompt string
 		return errHandoffUncertain
 	}
 	pending := &chiefTurnConfirmation{token: newMessageID()}
-	rec.ProviderHistory.ContextAttemptID = pending.token
-	if err := s.store.UpsertAgent(rec); err != nil {
-		s.mu.Unlock()
-		return fmt.Errorf("save handoff attempt before dispatch: %w", err)
-	}
-	mp.replaceRecord(rec)
-	mp.handoffPending = pending
+	// Reserve dispatch admission before releasing the lock; the durable attempt
+	// marker is written outside Server.mu and rolled back on failure.
 	mp.handoffInFlight = true
+	ownerID, provider := rec.ID, rec.Provider
+	contextHistory := rec.ProviderHistory.Context
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
 		mp.handoffInFlight = false
 		s.mu.Unlock()
 	}()
-	err := s.promptSessionWithChief(sdk.WithChatHistory(ctx, rec.ProviderHistory.Context), mp, prompt, images)
-	if providers.IsNativePromptRejection(err) {
-		s.mu.Lock()
-		saveErr := s.finishHandoffAttemptLocked(mp, pending, false)
+	_, updated, err := s.store.UpdateAgent(ownerID, func(current *store.AgentRecord) bool {
+		if current.Provider != provider || current.ArchivedAt != nil || current.ProviderHistory == nil ||
+			!current.ProviderHistory.ContextPending || current.ProviderHistory.ContextAttemptID != "" {
+			return false
+		}
+		current.ProviderHistory.ContextAttemptID = pending.token
+		return true
+	})
+	if err != nil {
+		return fmt.Errorf("save handoff attempt before dispatch: %w", err)
+	}
+	if !updated {
+		return errors.New("save handoff attempt before dispatch: handoff record changed or is no longer live")
+	}
+	s.mu.Lock()
+	if s.agents[ownerID] != mp || mp.closing.Load() {
 		s.mu.Unlock()
+		return errors.New("agent runtime changed before handoff")
+	}
+	rec = mp.recordSnapshot()
+	if rec.ProviderHistory == nil || !rec.ProviderHistory.ContextPending ||
+		(rec.ProviderHistory.ContextAttemptID != "" && rec.ProviderHistory.ContextAttemptID != pending.token) {
+		s.mu.Unlock()
+		return errHandoffUncertain
+	}
+	mp.mutateRecord(func(rec *store.AgentRecord) {
+		rec.ProviderHistory.ContextAttemptID = pending.token
+	})
+	mp.handoffPending = pending
+	s.mu.Unlock()
+	err = s.promptSessionWithChief(sdk.WithChatHistory(ctx, contextHistory), mp, prompt, images)
+	if providers.IsNativePromptRejection(err) {
+		saveErr := s.finishHandoffAttempt(mp, pending, false)
 		return errors.Join(err, saveErr)
 	}
 	return err
@@ -67,46 +92,77 @@ func (s *Server) observeHandoffAdmission(mp *managedPi, session providers.Manage
 	started := providerConfirmedTurnStart(session, eventType, event)
 	turnID, _ := event["turnId"].(string)
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	pending := mp.handoffPending
 	if pending == nil || s.agents[mp.recordSnapshot().ID] != mp || mp.closing.Load() {
+		s.mu.Unlock()
 		return
 	}
 	if !started && (eventType == "byspace_turn_started" || eventType == "turn_start") {
 		if pending.turnID == "" {
 			pending.turnID = turnID
 		}
+		s.mu.Unlock()
 		return
 	}
 	if pending.turnID != "" && turnID != "" && pending.turnID != turnID {
+		s.mu.Unlock()
 		return
 	}
 	rejected := eventType == "byspace_turn_failed" && event["admissionRejected"] == true
 	if !started && !rejected {
+		s.mu.Unlock()
 		return
 	}
-	if err := s.finishHandoffAttemptLocked(mp, pending, started); err != nil {
+	s.mu.Unlock()
+	if err := s.finishHandoffAttempt(mp, pending, started); err != nil {
 		slog.Warn("save handoff outcome", "agentId", mp.recordSnapshot().ID, "error", err)
 	}
 }
 
-// Called under Server.mu. The source runtime and attempt must still own the
-// result; a late rejection cannot undo an already observed native admission.
-func (s *Server) finishHandoffAttemptLocked(mp *managedPi, pending *chiefTurnConfirmation, admitted bool) error {
+// Persist the handoff outcome before advancing the live runtime. A failed write
+// leaves the attempt pending so the caller can retry or resolve it explicitly.
+func (s *Server) finishHandoffAttempt(mp *managedPi, pending *chiefTurnConfirmation, admitted bool) error {
+	s.mu.Lock()
 	rec := mp.recordSnapshot()
-	if s.agents[rec.ID] != mp || mp.closing.Load() || mp.handoffPending != pending ||
-		rec.ProviderHistory == nil || !rec.ProviderHistory.ContextPending ||
-		rec.ProviderHistory.ContextAttemptID != pending.token {
+	eligible := s.agents[rec.ID] == mp && !mp.closing.Load() && mp.handoffPending == pending &&
+		rec.ProviderHistory != nil && rec.ProviderHistory.ContextPending &&
+		rec.ProviderHistory.ContextAttemptID == pending.token
+	ownerID := rec.ID
+	s.mu.Unlock()
+	if !eligible {
 		return nil
 	}
-	if admitted {
-		rec = mp.mutateRecord(func(rec *store.AgentRecord) { rec.ProviderHistory.ContextPending = false })
-	}
-	rec.ProviderHistory.ContextAttemptID = ""
-	if err := s.store.UpsertAgent(rec); err != nil {
+	savedState := false
+	_, updated, err := s.store.UpdateAgent(ownerID, func(current *store.AgentRecord) bool {
+		if current.ProviderHistory == nil || !current.ProviderHistory.ContextPending ||
+			current.ProviderHistory.ContextAttemptID != pending.token {
+			return false
+		}
+		if admitted {
+			current.ProviderHistory.ContextPending = false
+		}
+		current.ProviderHistory.ContextAttemptID = ""
+		savedState = true
+		return true
+	})
+	if err != nil {
 		return err
 	}
-	mp.mutateRecord(func(rec *store.AgentRecord) { rec.ProviderHistory.ContextAttemptID = "" })
-	mp.handoffPending = nil
+	if !updated || !savedState {
+		return nil
+	}
+	s.mu.Lock()
+	if s.agents[ownerID] == mp && !mp.closing.Load() && mp.handoffPending == pending {
+		mp.mutateRecord(func(rec *store.AgentRecord) {
+			if rec.ProviderHistory != nil && rec.ProviderHistory.ContextAttemptID == pending.token {
+				if admitted {
+					rec.ProviderHistory.ContextPending = false
+				}
+				rec.ProviderHistory.ContextAttemptID = ""
+			}
+		})
+		mp.handoffPending = nil
+	}
+	s.mu.Unlock()
 	return nil
 }

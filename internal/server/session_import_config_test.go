@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -281,16 +282,20 @@ func TestFailedArchivedImportKeepsOwnerArchived(t *testing.T) {
 	srv := acpSelectorServer(t, "fixture-acp", "reject")
 	cwd := t.TempDir()
 	archivedAt := "2026-02-03T04:05:06Z"
-	owner := store.AgentRecord{ID: "agt_archived_import", Provider: "fixture-acp", Cwd: cwd, LastStatus: "closed", ArchivedAt: &archivedAt, Persistence: &store.AgentPersistenceHandle{Provider: "fixture-acp", SessionID: "native-import", NativeHandle: "native-import"}}
+	owner := store.AgentRecord{ID: "agt_archived_import", Provider: "fixture-acp", Cwd: cwd, LastStatus: "closed", ArchivedAt: &archivedAt, Persistence: &store.AgentPersistenceHandle{Provider: "fixture-acp", SessionID: "selector-session", NativeHandle: "selector-session"}}
 	if err := srv.store.UpsertAgent(owner); err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := json.Marshal(map[string]any{"providerId": "fixture-acp", "providerHandleId": "native-import", "cwd": cwd, "overrides": map[string]any{"model": "gemini-4-carbon"}})
+	raw, _ := json.Marshal(map[string]any{"providerId": "fixture-acp", "providerHandleId": "selector-session", "cwd": cwd, "overrides": map[string]any{"model": "gemini-4-carbon"}})
+	observer := attachRecordingSink(srv)
 	sink := &recordingSink{}
 	srv.handleImportAgent(context.Background(), sink, raw)
 	status := decodeSinkStatus(t, sink.texts[len(sink.texts)-1])
-	if status["status"] != "agent_create_failed" {
+	if status["status"] != "agent_create_failed" || !strings.Contains(stringField(status, "error"), "model unavailable") {
 		t.Fatalf("failed override = %#v", status)
+	}
+	if frames := sessionTypes(observer); slices.Contains(frames, "agent_update") {
+		t.Fatalf("failed override published an uncommitted agent transition: %v", frames)
 	}
 	records, err := srv.store.ListAgents()
 	if err != nil || len(records) != 1 || records[0].ID != owner.ID || records[0].ArchivedAt == nil || *records[0].ArchivedAt != archivedAt {

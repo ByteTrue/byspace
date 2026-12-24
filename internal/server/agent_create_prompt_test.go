@@ -323,7 +323,7 @@ func (s *gatedStateSession) GetState(ctx context.Context) (*sdk.SessionState, er
 }
 
 func TestDiscardedAgentCannotBeRecreatedByPersistenceSync(t *testing.T) {
-	srv := newCleanTestServer(t)
+	srv := newAgentCreateTestServer(t)
 	cwd := t.TempDir()
 	session := &gatedStateSession{
 		ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: cwd, Model: "e2e-fast-stream"}),

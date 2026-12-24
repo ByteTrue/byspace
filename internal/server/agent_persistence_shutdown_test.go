@@ -88,7 +88,10 @@ func TestServerCloseWaitsForAgentPersistenceSync(t *testing.T) {
 				t.Fatal(err)
 			}
 			session := newShutdownBlockingSession()
-			rec := store.AgentRecord{ID: "agt_shutdown_sync", Provider: "mock"}
+			rec := store.AgentRecord{ID: "agt_shutdown_sync", Provider: "mock", Cwd: t.TempDir()}
+			if err := srv.store.UpsertAgent(rec); err != nil {
+				t.Fatal(err)
+			}
 			mp := &managedPi{record: rec, session: session}
 			srv.mu.Lock()
 			srv.agents[rec.ID] = mp
@@ -151,7 +154,10 @@ func TestServerCloseDrainsBlockedCompletionBeforePersistenceWait(t *testing.T) {
 	}
 	deliveryDone := make(chan struct{})
 	session := &shutdownDeliverySession{shutdownBlockingSession: newShutdownBlockingSession(), deliveryDone: deliveryDone}
-	rec := store.AgentRecord{ID: "agt_shutdown_delivery", Provider: "codex"}
+	rec := store.AgentRecord{ID: "agt_shutdown_delivery", Provider: "codex", Cwd: t.TempDir(), LastStatus: "running"}
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
 	mp := &managedPi{record: rec, session: session}
 	srv.mu.Lock()
 	srv.agents[rec.ID] = mp
