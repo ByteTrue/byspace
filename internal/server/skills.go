@@ -445,20 +445,8 @@ func localSkillsSourceDir() string {
 	return ""
 }
 
-// resolveSkillsSourceDir finds the bundled `skills/` directory shipped with this daemon.
-func resolveSkillsSourceDir() string {
-	if dir := localSkillsSourceDir(); dir != "" {
-		return dir
-	}
-	dir, err := defaultBundledSkills.directory()
-	if err != nil {
-		return ""
-	}
-	return dir
-}
-
-// resolveSkillsSourceDir is the server-owned form: embedded skills stay leased until Close
-// releases them after accepted skills commands have drained.
+// Embedded skills stay leased until Close releases them after the accepted
+// skills commands have drained.
 func (s *Server) resolveSkillsSourceDir() string {
 	if dir := localSkillsSourceDir(); dir != "" {
 		return dir

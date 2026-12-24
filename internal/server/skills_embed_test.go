@@ -11,6 +11,21 @@ import (
 	"time"
 )
 
+func bundledSkillsForTest(t *testing.T) string {
+	t.Helper()
+	lease := newBundledSkillsStore(bundledSkillsFS, t.TempDir()).acquire()
+	t.Cleanup(func() {
+		if err := lease.close(); err != nil {
+			t.Error(err)
+		}
+	})
+	dir, err := lease.dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestBundledSkillsDirectoryStaysReadableUntilLastLeaseCloses(t *testing.T) {
 	store := newBundledSkillsStore(bundledSkillsFS, t.TempDir())
 	first := store.acquire()
@@ -26,9 +41,6 @@ func TestBundledSkillsDirectoryStaysReadableUntilLastLeaseCloses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first == nil || second == nil {
-		t.Fatal("nil lease")
-	}
 	if dir != otherDir {
 		t.Fatalf("leases point at different directories: %q and %q", dir, otherDir)
 	}
@@ -41,6 +53,9 @@ func TestBundledSkillsDirectoryStaysReadableUntilLastLeaseCloses(t *testing.T) {
 
 	if err := first.close(); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := first.dir(); err == nil {
+		t.Error("closed lease still grants access to another owner's directory")
 	}
 	if data, err := os.ReadFile(filepath.Join(dir, "byspace", "SKILL.md")); err != nil || len(data) == 0 {
 		t.Fatalf("closing one lease affected another: %v", err)
@@ -60,6 +75,9 @@ func TestBundledSkillsDirectoryStaysReadableUntilLastLeaseCloses(t *testing.T) {
 	}
 	if err := second.close(); err != nil {
 		t.Fatal(err)
+	}
+	if recreated, err := second.dir(); err == nil || recreated != "" {
+		t.Fatalf("closed lease recreated an unowned skills directory: %q, %v", recreated, err)
 	}
 }
 

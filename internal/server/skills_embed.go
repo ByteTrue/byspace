@@ -29,7 +29,7 @@ type bundledSkillsStore struct {
 
 type bundledSkillsLease struct {
 	store    *bundledSkillsStore
-	once     sync.Once
+	closed   bool // guarded by store.mu, like the associated reference
 	closeErr error
 }
 
@@ -42,39 +42,19 @@ func newBundledSkillsStore(fsys fs.FS, tempRoot string) *bundledSkillsStore {
 }
 
 func (s *bundledSkillsStore) acquire() *bundledSkillsLease {
-	if s != nil {
-		s.mu.Lock()
-		s.refs++
-		s.mu.Unlock()
-	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refs++
 	return &bundledSkillsLease{store: s}
 }
 
 func (l *bundledSkillsLease) dir() (string, error) {
-	if l == nil || l.store == nil {
-		return "", errors.New("embedded skills lease is not initialized")
-	}
-	return l.store.directory()
-}
-
-func (l *bundledSkillsLease) close() error {
-	if l == nil {
-		return nil
-	}
-	l.once.Do(func() {
-		if l.store != nil {
-			l.closeErr = l.store.release()
-		}
-	})
-	return l.closeErr
-}
-
-func (s *bundledSkillsStore) directory() (string, error) {
-	if s == nil {
-		return "", errors.New("embedded skills store is not initialized")
-	}
+	s := l.store
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if l.closed {
+		return "", errors.New("embedded skills lease is closed")
+	}
 	if s.dir != "" {
 		return s.dir, nil
 	}
@@ -92,12 +72,14 @@ func (s *bundledSkillsStore) directory() (string, error) {
 	return dir, nil
 }
 
-func (s *bundledSkillsStore) release() error {
+func (l *bundledSkillsLease) close() error {
+	s := l.store
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.refs == 0 {
-		return nil
+	if l.closed {
+		return l.closeErr
 	}
+	l.closed = true
 	s.refs--
 	if s.refs > 0 || s.dir == "" {
 		return nil
@@ -105,9 +87,9 @@ func (s *bundledSkillsStore) release() error {
 	dir := s.dir
 	s.dir = ""
 	if err := s.removeAll(dir); err != nil {
-		return fmt.Errorf("remove embedded skills directory %s: %w", dir, err)
+		l.closeErr = fmt.Errorf("remove embedded skills directory %s: %w", dir, err)
 	}
-	return nil
+	return l.closeErr
 }
 
 func extractBundledSkillsInto(fsys fs.FS, dir string) error {
