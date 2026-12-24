@@ -20,7 +20,7 @@ Go 重写把 Node 的每个能力逐条翻译过来，所以「翻译漏了」�
 | 命令                            | 查什么                        | 失败意味着                                 |
 | ------------------------------- | ----------------------------- | ------------------------------------------ |
 | `npm run test:go`               | 单测                          | 代码本身有问题                             |
-| `npm run audit:go-parity`       | 入站字段 Go 有没有接住        | 点了没反应                                 |
+| `npm run audit:go-parity`       | 入站字段 Go 有没有接住并使用  | 点了没反应，或字段被解析后丢弃             |
 | `npm run audit:emit`            | 出站字段 Go 有没有发全        | 界面上那块数据永远空着或显示旧值           |
 | `node scripts/e2e-runnable.mjs` | 哪些 spec 能对 Go daemon 说话 | 拿错清单会造出成片假失败                   |
 | `npm run audit:browser`         | 真实浏览器里能不能用          | 页面报错、菜单缺项、状态不对、操作序列后果 |
@@ -29,19 +29,24 @@ Go 重写把 Node 的每个能力逐条翻译过来，所以「翻译漏了」�
 
 ## 协议模块解析
 
-`scripts/protocol-source.mjs` 是一个不依赖 npm 包的协议解析器，两个对账脚本共用它。它扫描
+`scripts/protocol-source.mjs` 用项目依赖的 TypeScript 编译器 AST 解析协议模块，两个对账脚本共用它。它扫描
 `web/src/protocol/` 下所有非测试模块，解析 imports、re-exports（含 `export *`）、对象 spread、工厂函数、
-非导出声明、`.extend()`/`.omit()`/`.pick()`/`.partial()` 链和 `payload: SomeSchema` 引用。协议按域拆到
+非导出声明、`.extend()`/`.omit()`/`.pick()`/`.partial()` 链、`.shape`/`.options[...]` 访问和 `payload: SomeSchema` 引用。协议按域拆到
 子模块后，只要声明仍落在 `SessionInboundMessageSchema` / `SessionOutboundMessageSchema` 的成员里，
 入站和出站对账都会继续发现它，不需要改脚本或把声明塞回 `messages.ts`。客户端本地持久化 schema
 不属于 wire protocol，仍由 `scripts/web-layout.test.mjs` 拦在 `web/src/protocol/` 之外。
+
+解析器和两个对账测试使用根 `devDependencies` 里的 `typescript`，运行前需要安装依赖（`npm ci`；agent worktree 先跑
+`node scripts/prepare-agent-worktree.mjs <worktree>` 链接 `node_modules`）。`npm run verify:parity` 和 pre-commit 守卫同样
+假定依赖已安装；这两个测试不能放进不安装 npm 依赖的 CI job。
 
 ## 基线守卫
 
 只有入站字段对账有基线：`scripts/audit-baseline.json` 记录已知缺口数的上限（现在是 0），不超过上限时这一步只算提醒，超过就失败并指出降级办法。缺口修少了也要更新这个文件，否则守卫会一直报「已降到 N」。
 
-其余各步没有基线，失败就是失败。入站对账的「解析了但从未使用」测试基线已经收紧到 0。
-`go-emit-parity.mjs` 的 `missing`、`optionalGaps`、`nulledOptional`、`neverSent` 和过期豁免都会让命令失败。
+其余各步没有基线，失败就是失败。入站对账的「解析了但从未使用」和字段缺口一样计入退出码：只要非零，命令就以 1 失败；
+测试要求它保持 0，不能靠提高基线或增加豁免放行。`go-emit-parity.mjs` 的 `missing`、`optionalGaps`、`nulledOptional`、
+`neverSent` 和过期豁免都会让命令失败。
 
 ## 出站审计能看多深
 
@@ -78,7 +83,7 @@ Go 的发送点有些 payload 是变量、循环合并或回调构造（例如 `
 `workflowRunId` / `changeRequestNumber`：Go daemon 的 check details 只实现 GitHub check-run 查询，尚未
 使用这两个为 GitLab/Gitea 保留的可选路由字段；测试要求条目仍然对应真实字段且 Go 确实还没解析，接住后必须删除条目。
 
-不要用 `_ = req.Field` 让审计变绿——那是把缺口藏起来，不是修掉。
+不要用 `_ = req.Field` 让审计变绿——它既掩盖漏解析，也会把解析后从未使用的字段伪装成已使用。修掉解析或真正把字段接到行为上。
 
 ## 操作序列检查
 
