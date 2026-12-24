@@ -92,7 +92,7 @@ export function parseAuditArgs(argv) {
 }
 
 export function planServerShardTasks(pkg, serverTestList, shardCount, options = {}) {
-  const { verbose = false, timeoutMs = DEFAULT_PACKAGE_TIMEOUT_MS } = options;
+  const { timeoutMs = DEFAULT_PACKAGE_TIMEOUT_MS } = options;
   const requested = shardCount ?? defaultServerShards();
   if (!Number.isInteger(requested) || requested < 1) {
     throw Error("Invalid server shard count");
@@ -109,7 +109,7 @@ export function planServerShardTasks(pkg, serverTestList, shardCount, options = 
       label: `${pkg.importPath} [shard ${index}/${count}]`,
       testBin: pkg.testBin,
       cwd: pkg.dir,
-      args: [...(verbose ? ["-test.v"] : []), `-test.run=${pattern}`],
+      args: ["-test.v", `-test.run=${pattern}`],
       timeoutMs,
       shard: `${index}/${count}`,
     });
@@ -121,7 +121,6 @@ export function createTestTasks({
   compilePlan,
   serverTestList,
   serverShards,
-  verbose = false,
   timeoutMs = DEFAULT_PACKAGE_TIMEOUT_MS,
 }) {
   const tasks = [];
@@ -136,7 +135,7 @@ export function createTestTasks({
         },
         serverTestList,
         serverShards ?? defaultServerShards(),
-        { verbose, timeoutMs },
+        { timeoutMs },
       ),
     );
   }
@@ -147,7 +146,7 @@ export function createTestTasks({
       label: item.pkg.importPath,
       testBin: item.testBin,
       cwd: item.pkg.dir,
-      args: verbose ? ["-test.v"] : [],
+      args: ["-test.v"],
       timeoutMs,
     });
   }
@@ -220,7 +219,9 @@ async function listServerTests(serverItem, { env, timeoutMs, signal }) {
   return { ok: listed.ok, out: listed.out, status: listed.status ?? 1 };
 }
 
-const NO_TESTS_WARNING = /^testing: warning: no tests to run\s*$/m;
+// Collect top-level outcomes even in quiet mode. The process exit code alone
+// cannot distinguish a platform skip from TestMain exiting before m.Run().
+const GO_OUTCOME = /^--- (?:PASS|SKIP): \S+/m;
 
 function formatTaskOutput(task, res) {
   const body = res.out ?? "";
@@ -236,7 +237,7 @@ function formatTaskOutput(task, res) {
 }
 
 function markEmptyTestSelection(task, res) {
-  if (!res.ok || !NO_TESTS_WARNING.test(res.out ?? "")) return res;
+  if (!res.ok || GO_OUTCOME.test(res.out ?? "")) return res;
   const out = res.out ?? "";
   return {
     ...res,
@@ -268,75 +269,38 @@ async function executeTestTask(task, options, taskSignal) {
   return finishTaskResult(task, markEmptyTestSelection(task, result), options);
 }
 
-function selectTaskFailure(firstFailure, lanes, signal) {
-  const poolFailures = lanes.map((lane) => lane.failure).filter(Boolean);
-  return (
-    firstFailure ??
-    poolFailures.find((res) => !res.cancelled) ??
-    poolFailures[0] ??
-    (signal?.aborted ? { ok: false, out: "", status: 1, cancelled: true } : null)
-  );
-}
-
 export async function runTestTasks(
   tasks,
   { concurrency, env, verbose, signal, hadGitRoot, gitRootMarker, runCommand = runCommandAsync },
 ) {
   const results = Array.from({ length: tasks.length });
-  let firstFailure = null;
-  const noteFailure = (res) => {
-    if (!res.ok && !res.cancelled && !firstFailure) firstFailure = res;
-    return res;
-  };
   const taskOptions = { env, verbose, hadGitRoot, gitRootMarker, runCommand };
-  const workerFor = (onResult) => async (entry, _index, taskSignal) => {
-    let res;
-    try {
-      res = await executeTestTask(entry.task, taskOptions, taskSignal);
-    } catch (error) {
-      res = { ok: false, out: String(error?.stack ?? error), status: 1 };
-    }
-    noteFailure(res);
-    results[entry.index] = res;
-    onResult?.(res);
-    return res;
-  };
-  const runLane = (laneEntries, limit, laneSignal, onResult) =>
-    runPool(laneEntries, limit, workerFor(onResult), { signal: laneSignal });
-
-  const entries = tasks.map((task, index) => ({ task, index }));
-  const serverEntries = entries.filter((entry) => entry.task.kind === "server-shard");
-  const otherEntries = entries.filter((entry) => entry.task.kind !== "server-shard");
-  let failure;
-  if (
-    serverEntries.length > 0 &&
-    otherEntries.length > 0 &&
-    Number.isFinite(concurrency) &&
-    concurrency > 1
-  ) {
-    // internal/server tests share host resources; keep server shards in one
-    // serial lane while the remaining pool slots run other packages in parallel.
-    const laneController = new AbortController();
-    const combinedSignal = signal
-      ? AbortSignal.any([signal, laneController.signal])
-      : laneController.signal;
-    const onResult = (res) => {
-      if (!res.ok && !res.cancelled) laneController.abort();
-    };
-    const lanes = await Promise.all([
-      runLane(serverEntries, 1, combinedSignal, onResult),
-      runLane(otherEntries, Math.max(1, Math.floor(concurrency) - 1), combinedSignal, onResult),
-    ]);
-    failure = selectTaskFailure(firstFailure, lanes, combinedSignal);
-  } else {
-    const serverOnly = serverEntries.length > 0 && otherEntries.length === 0;
-    const lane = await runLane(
-      serverOnly ? serverEntries : entries,
-      serverOnly ? 1 : concurrency,
-      signal,
-    );
-    failure = selectTaskFailure(firstFailure, [lane], signal);
+  // The server shards share host resources. They occupy a single pool slot
+  // until the last shard finishes, then the next package can use it.
+  const server = [];
+  const jobs = [];
+  for (const [index, task] of tasks.entries()) {
+    if (task.kind === "server-shard") server.push(index);
+    else jobs.push([index]);
   }
+  if (server.length) jobs.unshift(server);
+  const { failure } = await runPool(
+    jobs,
+    concurrency,
+    async (indices, _index, taskSignal) => {
+      for (const index of indices) {
+        if (taskSignal.aborted) break;
+        try {
+          results[index] = await executeTestTask(tasks[index], taskOptions, taskSignal);
+        } catch (error) {
+          results[index] = { ok: false, out: String(error?.stack ?? error), status: 1 };
+        }
+        if (!results[index].ok) return results[index];
+      }
+      return { ok: true };
+    },
+    { signal },
+  );
 
   let out = "";
   for (let index = 0; index < tasks.length; index += 1) {
@@ -371,6 +335,9 @@ export async function runGoTestsUnchecked(options = {}) {
   );
   if (!listResult.ok) return listResult;
   const packages = parseGoListOutput(listResult.out);
+  if (packages.length === 0) {
+    return { ok: false, status: 1, out: `[audit] 没有可执行的测试包：${goTargets.join(", ")}\n` };
+  }
 
   const gitRootMarker = path.join(root, ".git");
   const hadGitRoot = fs.existsSync(gitRootMarker);
@@ -408,7 +375,6 @@ export async function runGoTestsUnchecked(options = {}) {
         compilePlan,
         serverTestList,
         serverShards,
-        verbose,
         timeoutMs,
       });
     } catch (error) {
@@ -559,12 +525,18 @@ function collectGoFailures(out) {
 }
 
 export function summarizeGoTest(out, ok, verbose = false) {
+  const emptySelection = out.match(/^\[audit\] (没有可执行的测试包：.*)$/m);
+  if (emptySelection) return emptySelection[1];
   if (out.includes("本次 Go 测试结果无效")) return "工作树在审计期间变化，结果无效";
   const timedOut = [...out.matchAll(/^\[audit\] 超时：([^（\r\n]+)/gm)].map((x) => x[1]);
   if (timedOut.length) return `超时 ${timedOut.length} 个: ${timedOut.slice(0, 3).join(", ")}`;
   const failed = collectGoFailures(out);
   if (failed.length) return `失败 ${failed.length} 个: ${failed.slice(0, 3).join(", ")}`;
-  if (ok) return "全部通过";
+  if (ok) {
+    const passed = out.match(/^--- PASS: \S+/gm)?.length ?? 0;
+    const skipped = out.match(/^--- SKIP: \S+/gm)?.length ?? 0;
+    return `顶层测试：通过 ${passed}，跳过 ${skipped}`;
+  }
   return verbose ? "存在失败（见上方日志）" : "存在失败（详见 --verbose）";
 }
 

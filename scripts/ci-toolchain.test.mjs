@@ -100,6 +100,23 @@ test("the Windows Go job uses the pinned Node toolchain before running shard scr
   assert.match(windowsJob, /go-version-file: go\.mod/);
 });
 
+test("the audit runner is exercised with real Go binaries on Linux and Windows", () => {
+  const ci = workflow("ci.yml");
+  for (const name of ["go-tests", "go-tests-windows"]) {
+    const job = ci.split(`\n  ${name}:\n`)[1].split(/\n  [\w-]+:\n/)[0];
+    const setup = job.indexOf("uses: actions/setup-go@");
+    const run = job.indexOf("node --test scripts/audit-execution.fixture.mjs");
+    assert.ok(setup >= 0 && run > setup, `${name} must exercise the audit after setup-go`);
+    if (name === "go-tests-windows") {
+      assert.match(job.slice(0, run).split("- name:").at(-1), /matrix\.shard == 'rest'/);
+    }
+  }
+  const paths = readFileSync(path.join(root, ".github/ci-paths.yml"), "utf8").replaceAll("\r", "");
+  const go = paths.split("\ngo:\n")[1].split("\n\n")[0];
+  assert.match(go, /"scripts\/audit\*\.mjs"/);
+  assert.match(go, /"scripts\/child-process-tree\.mjs"/);
+});
+
 test("CI test steps do not inject provider credentials", () => {
   const ci = workflow("ci.yml");
   for (const secret of ["CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "OPENROUTER_API_KEY"]) {

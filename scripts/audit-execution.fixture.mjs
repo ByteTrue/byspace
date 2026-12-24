@@ -150,7 +150,7 @@ test("real Go fixture executes every server shard and non-server package once", 
     result.out.includes("[audit] 任务：github.com/ByteTrue/byspace/internal/other"),
     result.out,
   );
-  assert.equal(summarizeGoTest(result.out, result.ok, false), "全部通过");
+  assert.equal(summarizeGoTest(result.out, result.ok, false), "顶层测试：通过 5，跳过 0");
 });
 
 test("real Go fixture reports ordinary failures with package and shard without verbose output", async () => {
@@ -212,6 +212,14 @@ func TestBOther(t *testing.T) {}
   assert.ok(summary.includes(`${SERVER_IMPORT_PATH} [shard 1/2]`), summary);
   assert.match(summary, /panic/i);
   assert.doesNotMatch(summary, /详见 --verbose/);
+});
+
+test("an empty Go package selection is not a successful audit", async () => {
+  const root = createFixture("no-tests", { "internal/plain/plain.go": "package plain\n" });
+  const result = await runGoTestsUnchecked({ root, goTargets: ["./internal/plain"], env: GO_ENV });
+  assert.equal(result.ok, false, result.out);
+  assert.notEqual(result.status, 0);
+  assert.match(summarizeGoTest(result.out, result.ok), /没有可执行的测试包：\.\/internal\/plain/);
 });
 
 test("real Go fixture fails when a compiled test binary matches no tests", async () => {
@@ -305,12 +313,12 @@ func TestBExplicitProviderOptIn(t *testing.T) {
     goTargets: ["./..."],
     serverShards: 2,
     concurrency: 2,
-    verbose: true,
+    verbose: false,
     env,
     timeoutMs: 120_000,
   });
   assert.equal(result.ok, true, result.out);
   assert.deepEqual(readdirSync(runs).sort(), ["TestAPlatformSkip", "TestBExplicitProviderOptIn"]);
   assert.match(result.out, /--- SKIP: TestAPlatformSkip/);
-  assert.equal(summarizeGoTest(result.out, result.ok, false), "全部通过");
+  assert.equal(summarizeGoTest(result.out, result.ok, false), "顶层测试：通过 1，跳过 1");
 });

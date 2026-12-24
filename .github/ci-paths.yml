@@ -28,6 +28,8 @@ quality:
   - "internal/**/*.go"
 
 go:
+  - "scripts/audit*.mjs"
+  - "scripts/child-process-tree.mjs"
   - "main.go"
   - "internal/**"
   - "third_party/**"

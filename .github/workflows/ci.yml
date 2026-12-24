@@ -217,6 +217,9 @@ jobs:
         # we tested against rather than on whatever upstream published this morning.
         run: node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code opencode-ai@1.19.4
 
+      - name: Exercise local audit sharding with a temporary Go module
+        run: node --test scripts/audit-execution.fixture.mjs
+
       - name: Run Go tests outside the server package
         run: |
           # Only the exact server package is partitioned. Keep subpackages and the root.
@@ -377,6 +380,10 @@ jobs:
         run: |
           $count = ${{ strategy.job-total }} - 1
           node scripts/go-server-shard.mjs ${{ matrix.shard }} $count --verbose
+
+      - name: Exercise local audit sharding with a temporary Go module
+        if: matrix.shard == 'rest'
+        run: node --test scripts/audit-execution.fixture.mjs
 
       - name: Run Go tests (rest shard)
         if: ${{ matrix.shard == 'rest' }}

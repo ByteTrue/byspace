@@ -499,7 +499,7 @@ test("server shards run one at a time while other packages run concurrently", as
       return await new Promise((resolve) => {
         resolvers.set(label, () => {
           active.delete(label);
-          resolve({ ok: true, out: "", status: 0 });
+          resolve({ ok: true, out: "--- PASS: TestPackage (0.00s)\nPASS\n", status: 0 });
         });
       });
     },
@@ -531,6 +531,30 @@ test("server shards run one at a time while other packages run concurrently", as
   assert.equal(peak.total, 3);
 });
 
+test("finishing the last server shard releases its slot to ordinary packages", async () => {
+  const tasks = ["server-shard", "package", "package"].map((kind, index) => ({
+    kind,
+    label: `job ${index}`,
+  }));
+  const release = Promise.withResolvers();
+  const started = [];
+  const running = runTestTasks(tasks, {
+    concurrency: 2,
+    runCommand: async (_cmd, _args, { label }) => {
+      started.push(label);
+      if (label === "job 1") await release.promise;
+      return { ok: true, out: "--- PASS: TestAudit (0.00s)\nPASS\n", status: 0 };
+    },
+  });
+  try {
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(started, ["job 0", "job 1", "job 2"]);
+  } finally {
+    release.resolve();
+    await running;
+  }
+});
+
 test("server shards stay serialized when the audit targets only internal/server", async () => {
   const tasks = [1, 2, 3].map((index) => ({
     kind: "server-shard",
@@ -556,7 +580,7 @@ test("server shards stay serialized when the audit targets only internal/server"
       return await new Promise((resolve) => {
         resolvers.set(options.label, () => {
           active.delete(options.label);
-          resolve({ ok: true, out: "", status: 0 });
+          resolve({ ok: true, out: "--- PASS: TestShard (0.00s)\nPASS\n", status: 0 });
         });
       });
     },
@@ -651,7 +675,7 @@ test("task failures, panics and empty selections stay visible in non-verbose sum
     }),
   });
   assert.equal(skipped.ok, true);
-  assert.equal(summarizeGoTest(skipped.out, skipped.ok, false), "全部通过");
+  assert.equal(summarizeGoTest(skipped.out, skipped.ok, false), "顶层测试：通过 0，跳过 1");
 });
 
 test("a checkout change during audited work invalidates an otherwise passing result", async () => {
@@ -736,7 +760,10 @@ test("audit summaries and exit codes distinguish failures, timeouts and advisory
     summarizeGoTest("本次 Go 测试结果无效：审计期间 HEAD 或工作树发生了变化", false),
     /工作树在审计期间变化/,
   );
-  assert.equal(summarizeGoTest("", true), "全部通过");
+  assert.equal(
+    summarizeGoTest("    --- PASS: TestOne/sub (0.00s)\n--- PASS: TestOne (0.00s)\nPASS\n", true),
+    "顶层测试：通过 1，跳过 0",
+  );
 
   const okStep = {
     step: { name: "入站字段对账" },
