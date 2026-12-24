@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useMemo } from "react";
-import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { useQuery, type Query, type QueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { ComboboxOption } from "@/widgets/combobox";
 import type { ToastApi } from "@/widgets/toast-host";
@@ -23,23 +23,61 @@ type BranchSuggestionsPayload = Awaited<
   ReturnType<BranchSwitcherConnection["getBranchSuggestions"]>
 >;
 
-interface BranchSuggestionsSnapshot {
+type BranchSwitcherOperations = ReturnType<typeof createBranchSwitcherOperations>;
+
+// The query cache is keyed only by (serverId, cwd); requestScope separates the
+// connection that produced a payload from a newer one without encoding that
+// identity into cached data or errors. A transport reconnect keeps the same
+// DaemonConnection object, so connectionEpoch is a reconnect notification: the
+// host runtime can invalidate before the replacement connection renders, and a
+// returning host can still have a fresh payload cached under the previous epoch.
+interface BranchSuggestionsRequestScope {
   serverId: string;
   cwd: string;
   connectionEpoch: number;
-  payload: BranchSuggestionsPayload;
+  connection: BranchSwitcherConnection | null;
+  operations: BranchSwitcherOperations | null;
 }
 
-class BranchSuggestionsRequestError extends Error {
-  constructor(
-    message: string,
-    readonly serverId: string,
-    readonly cwd: string,
-    readonly connectionEpoch: number,
-  ) {
-    super(message);
-    this.name = "BranchSuggestionsRequestError";
+interface BranchSuggestionsRequestAttempt {
+  scope: BranchSuggestionsRequestScope;
+  cancel: () => void;
+}
+
+interface BranchSuggestionsRequestState {
+  latestScope: BranchSuggestionsRequestScope | null;
+  latestEnabled: boolean;
+  activeAttempt: BranchSuggestionsRequestAttempt | null;
+  settledScope: BranchSuggestionsRequestScope | null;
+}
+
+const requestStates = new WeakMap<Query, BranchSuggestionsRequestState>();
+
+function getRequestState(query: Query): BranchSuggestionsRequestState {
+  let state = requestStates.get(query);
+  if (!state) {
+    state = {
+      latestScope: null,
+      latestEnabled: false,
+      activeAttempt: null,
+      settledScope: null,
+    };
+    requestStates.set(query, state);
   }
+  return state;
+}
+
+function isSameRequestScope(
+  left: BranchSuggestionsRequestScope | null | undefined,
+  right: BranchSuggestionsRequestScope,
+): boolean {
+  return (
+    left != null &&
+    left.serverId === right.serverId &&
+    left.cwd === right.cwd &&
+    left.connectionEpoch === right.connectionEpoch &&
+    left.connection === right.connection
+  );
 }
 
 export type BranchSuggestionScope = "local" | "remote" | "local-and-remote";
@@ -116,6 +154,14 @@ interface UseBranchSwitcherResult {
   invalidateStashAndCheckout: () => Promise<void>;
 }
 
+function createRequestCancelSignal(): { promise: Promise<"cancelled">; cancel: () => void } {
+  let cancel!: () => void;
+  const promise = new Promise<"cancelled">((resolve) => {
+    cancel = () => resolve("cancelled");
+  });
+  return { promise, cancel };
+}
+
 export function useBranchSwitcher({
   connection,
   normalizedServerId,
@@ -139,6 +185,16 @@ export function useBranchSwitcher({
         : null,
     [connection, workspaceDirectory],
   );
+  const requestScope = useMemo<BranchSuggestionsRequestScope>(
+    () => ({
+      serverId: normalizedServerId,
+      cwd: workspaceDirectory ?? "",
+      connectionEpoch,
+      connection,
+      operations,
+    }),
+    [connection, connectionEpoch, normalizedServerId, operations, workspaceDirectory],
+  );
 
   const branchSuggestionsQueryKey = useMemo(
     () => checkoutBranchSuggestionsQueryKey(normalizedServerId, workspaceDirectory ?? ""),
@@ -146,94 +202,142 @@ export function useBranchSwitcher({
   );
   const branchSuggestionsQueryEnabled =
     isOpen && isGitCheckout && Boolean(operations) && isConnected;
-  const branchSuggestionsQuery = useQuery({
+
+  const branchSuggestionsQuery = useQuery<BranchSuggestionsPayload>({
     queryKey: branchSuggestionsQueryKey,
-    queryFn: async (): Promise<BranchSuggestionsSnapshot> => {
-      const requestServerId = normalizedServerId;
-      const requestCwd = workspaceDirectory ?? "";
-      const requestEpoch = connectionEpoch;
-      if (!operations || !workspaceDirectory) {
-        throw new BranchSuggestionsRequestError(
-          t("common.errors.daemonConnectionUnavailable"),
-          requestServerId,
-          requestCwd,
-          requestEpoch,
-        );
+    queryFn: async ({ client, queryKey, signal }): Promise<BranchSuggestionsPayload> => {
+      const query = client.getQueryCache().find({ queryKey, exact: true });
+      if (!query) {
+        throw new Error(t("common.errors.daemonConnectionUnavailable"));
       }
-      try {
-        const payload = await operations.getBranchSuggestions(200);
-        if (payload.error) {
-          throw new Error(payload.error);
+      const state = getRequestState(query);
+      state.latestScope = requestScope;
+      let scope = requestScope;
+      let currentAttempt: BranchSuggestionsRequestAttempt | null = null;
+      let removeAbortListener: () => void = () => undefined;
+      const aborted = new Promise<"aborted">((resolve) => {
+        if (signal.aborted) {
+          resolve("aborted");
+          return;
         }
-        return {
-          serverId: requestServerId,
-          cwd: requestCwd,
-          connectionEpoch: requestEpoch,
-          payload,
-        };
-      } catch (error) {
-        throw new BranchSuggestionsRequestError(
-          error instanceof Error ? error.message : String(error),
-          requestServerId,
-          requestCwd,
-          requestEpoch,
-        );
+        const onAbort = () => resolve("aborted");
+        signal.addEventListener("abort", onAbort, { once: true });
+        removeAbortListener = () => signal.removeEventListener("abort", onAbort);
+      });
+
+      try {
+        while (true) {
+          if (signal.aborted) {
+            throw new Error("Branch suggestions request aborted");
+          }
+          if (!scope.operations) {
+            state.settledScope = scope;
+            throw new Error(t("common.errors.daemonConnectionUnavailable"));
+          }
+          const cancelSignal = createRequestCancelSignal();
+          currentAttempt = { scope, cancel: cancelSignal.cancel };
+          state.activeAttempt = currentAttempt;
+
+          let request: Promise<BranchSuggestionsPayload>;
+          try {
+            request = scope.operations.getBranchSuggestions(200);
+          } catch (error) {
+            request = Promise.reject(error);
+          }
+
+          const outcome = await Promise.race([
+            request.then(
+              (payload) => ({ kind: "payload" as const, payload }),
+              (error: unknown) => ({ kind: "error" as const, error }),
+            ),
+            cancelSignal.promise.then(() => ({ kind: "cancelled" as const })),
+            aborted.then(() => ({ kind: "aborted" as const })),
+          ]);
+
+          if (state.activeAttempt === currentAttempt) {
+            state.activeAttempt = null;
+          }
+          currentAttempt = null;
+
+          if (outcome.kind === "aborted") {
+            throw new Error("Branch suggestions request aborted");
+          }
+
+          const latestScope = state.latestScope;
+          const scopeChanged = latestScope !== null && !isSameRequestScope(scope, latestScope);
+          if (outcome.kind === "cancelled" || (scopeChanged && state.latestEnabled)) {
+            if (latestScope && state.latestEnabled) {
+              scope = latestScope;
+              continue;
+            }
+            if (outcome.kind === "cancelled") {
+              state.settledScope = scope;
+              throw new Error("Branch suggestions request superseded");
+            }
+          }
+
+          if (outcome.kind === "error") {
+            state.settledScope = scope;
+            throw outcome.error instanceof Error ? outcome.error : new Error(String(outcome.error));
+          }
+
+          const payload = outcome.payload;
+          if (payload.error) {
+            state.settledScope = scope;
+            throw new Error(payload.error);
+          }
+
+          state.settledScope = scope;
+          return payload;
+        }
+      } finally {
+        removeAbortListener();
+        if (currentAttempt && state.activeAttempt === currentAttempt) {
+          state.activeAttempt = null;
+        }
       }
     },
     enabled: branchSuggestionsQueryEnabled,
     retry: false,
     staleTime: 15_000,
   });
-  const dataMatchesCurrentIdentity =
-    branchSuggestionsQuery.data !== undefined &&
-    branchSuggestionsQuery.data.serverId === normalizedServerId &&
-    branchSuggestionsQuery.data.cwd === workspaceDirectory &&
-    branchSuggestionsQuery.data.connectionEpoch === connectionEpoch;
-  const errorMatchesCurrentIdentity =
-    branchSuggestionsQuery.error instanceof BranchSuggestionsRequestError &&
-    branchSuggestionsQuery.error.serverId === normalizedServerId &&
-    branchSuggestionsQuery.error.cwd === (workspaceDirectory ?? "") &&
-    branchSuggestionsQuery.error.connectionEpoch === connectionEpoch;
-  const branchSuggestions = dataMatchesCurrentIdentity
-    ? branchSuggestionsQuery.data?.payload
-    : undefined;
 
-  // Switching connection identity must not leave a same-key request in flight:
-  // TanStack dedupes a new fetch onto an unfinished fetch when there is no data.
-  // Cancel the old request on identity change so the effect below can start the
-  // current identity's request immediately.
+  // Connection/scope changes are handled at the request boundary: update the
+  // latest scope, cancel a stale active attempt so its query function restarts
+  // with the new connection, and refresh a settled payload/error from an older
+  // scope when no attempt is active. Observers share one request state per query.
   useEffect(() => {
-    return () => {
-      const query = queryClient
-        .getQueryCache()
-        .find({ queryKey: branchSuggestionsQueryKey, exact: true });
-      if (query && query.getObserversCount() <= 1) {
-        void queryClient.cancelQueries({ queryKey: branchSuggestionsQueryKey, exact: true });
-      }
-    };
-  }, [branchSuggestionsQueryKey, connectionEpoch, queryClient]);
-
-  // Let TanStack own invalidation and refetching. Current-identity failures are
-  // terminal until the user reopens the switcher or the query is invalidated;
-  // only stale-identity data/errors trigger an automatic refresh.
-  useEffect(() => {
-    if (!branchSuggestionsQueryEnabled || dataMatchesCurrentIdentity) return;
-    if (errorMatchesCurrentIdentity) return;
-    const queryState = queryClient.getQueryState(branchSuggestionsQueryKey);
-    if (queryState?.fetchStatus === "fetching" || queryState?.fetchStatus === "paused") {
-      return;
+    const query = queryClient
+      .getQueryCache()
+      .find({ queryKey: branchSuggestionsQueryKey, exact: true });
+    if (!query) return;
+    const state = getRequestState(query);
+    state.latestScope = requestScope;
+    state.latestEnabled = branchSuggestionsQueryEnabled;
+    if (
+      branchSuggestionsQueryEnabled &&
+      state.activeAttempt &&
+      !isSameRequestScope(state.activeAttempt.scope, requestScope)
+    ) {
+      state.activeAttempt.cancel();
     }
+    if (!branchSuggestionsQueryEnabled) return;
+    if (state.activeAttempt) return;
+    const hasSettledResult = query.state.data !== undefined || query.state.error !== null;
+    if (!hasSettledResult) return;
+    if (isSameRequestScope(state.settledScope, requestScope)) return;
     void queryClient.invalidateQueries({ queryKey: branchSuggestionsQueryKey, exact: true });
-  }, [
-    branchSuggestionsQuery.data,
-    branchSuggestionsQuery.error,
-    branchSuggestionsQueryEnabled,
-    branchSuggestionsQueryKey,
-    connectionEpoch,
-    dataMatchesCurrentIdentity,
-    errorMatchesCurrentIdentity,
-    queryClient,
-  ]);
+  }, [branchSuggestionsQueryEnabled, branchSuggestionsQueryKey, queryClient, requestScope]);
+
+  const requestQuery = queryClient
+    .getQueryCache()
+    .find({ queryKey: branchSuggestionsQueryKey, exact: true });
+  const requestState = requestQuery ? requestStates.get(requestQuery) : undefined;
+  const settledScope = requestState ? requestState.settledScope : undefined;
+  const branchSuggestions =
+    settledScope && isSameRequestScope(settledScope, requestScope)
+      ? branchSuggestionsQuery.data
+      : undefined;
 
   const branchOptions = useMemo<BranchSwitcherOption[]>(() => {
     const labels: BranchSuggestionLabels = {
