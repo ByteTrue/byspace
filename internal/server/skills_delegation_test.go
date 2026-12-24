@@ -525,7 +525,10 @@ func TestSkillSaveRejectsUnusableEntryOrGuide(t *testing.T) {
 				t.Fatal(err)
 			}
 			selection, targets := savedSkillsState(srv.Store().LoadDaemonConfig())
-			source := srv.resolveSkillsSourceDir()
+			source, sourceErr := srv.resolveSkillsSourceDir()
+			if sourceErr != nil {
+				t.Fatal(sourceErr)
+			}
 			status := getSkillsStatus(source, userHome, selection, targets)
 			err := applySkillsStatus(source, userHome, status)
 			if err == nil || !strings.Contains(err.Error(), blocked) || !strings.Contains(err.Error(), "retry") {
@@ -569,7 +572,10 @@ func TestSkillRepairChecksCustomDependenciesAndOldMetadata(t *testing.T) {
 	userHome, srv := selectedBySpaceSkills(t)
 	srv.AutoUpdateInstalledSkills()
 	base := filepath.Join(userHome, ".agents/skills")
-	source := srv.resolveSkillsSourceDir()
+	source, sourceErr := srv.resolveSkillsSourceDir()
+	if sourceErr != nil {
+		t.Fatal(sourceErr)
+	}
 	dir := filepath.Join(base, "byspace")
 	entry := filepath.Join(dir, "SKILL.md")
 	guide := filepath.Join(dir, "references/delegation.md")
@@ -850,7 +856,10 @@ func TestSkillPartialEntryAndUnwritableGuide(t *testing.T) {
 		t.Fatal(err)
 	}
 	selection, targets := savedSkillsState(srv.Store().LoadDaemonConfig())
-	source := srv.resolveSkillsSourceDir()
+	source, sourceErr := srv.resolveSkillsSourceDir()
+	if sourceErr != nil {
+		t.Fatal(sourceErr)
+	}
 	status := getSkillsStatus(source, userHome, selection, targets)
 	if err := repairSkills(source, userHome, status); err == nil || !strings.Contains(err.Error(), entry) {
 		t.Errorf("truncated entry was accepted: %v", err)

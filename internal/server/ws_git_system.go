@@ -1471,10 +1471,15 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 				}
 			}
 		}
-		sourceDir := s.resolveSkillsSourceDir()
+		sourceDir, sourceErr := s.resolveSkillsSourceDir()
+		if sourceErr != nil {
+			s.sendSkillsFailure(ctx, sink, base.RequestID, msgType, "skills_unavailable", sourceErr)
+			return
+		}
 		userHome, homeErr := os.UserHomeDir()
 		if homeErr != nil {
-			userHome = ""
+			s.sendSkillsFailure(ctx, sink, base.RequestID, msgType, "skills_unavailable", fmt.Errorf("cannot resolve the user home for skills: %w; set HOME and retry", homeErr))
+			return
 		}
 		var status skillsStatus
 		var applyErr any
@@ -1505,8 +1510,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		default:
 			status = getSkillsStatus(sourceDir, userHome, sel, targets)
 		}
-		respType := strings.TrimSuffix(msgType, ".request") + ".response"
-		_ = s.sendSessionMsg(ctx, sink, respType, map[string]any{
+		response := map[string]any{
 			"requestId":      base.RequestID,
 			"state":          status.State,
 			"ops":            status.Ops,
@@ -1516,7 +1520,15 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			"targets":        status.Targets,
 			"selectionSaved": ok,
 			"error":          applyErr,
-		})
+		}
+		switch msgType {
+		case "agent.skills.get_status.request":
+			_ = s.sendSessionMsg(ctx, sink, "agent.skills.get_status.response", response)
+		case "agent.skills.reconcile.request":
+			_ = s.sendSessionMsg(ctx, sink, "agent.skills.reconcile.response", response)
+		case "agent.skills.uninstall.request":
+			_ = s.sendSessionMsg(ctx, sink, "agent.skills.uninstall.response", response)
+		}
 
 	case "agent.skills.save_selection.request":
 		var req struct {
@@ -1534,8 +1546,16 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			sel = defaultSkillSelection()
 		}
 		targets := req.Targets
-		sourceDir := s.resolveSkillsSourceDir()
-		userHome, _ := os.UserHomeDir()
+		sourceDir, sourceErr := s.resolveSkillsSourceDir()
+		if sourceErr != nil {
+			s.sendSkillsSaveFailure(ctx, sink, req.RequestID, msgType, sourceErr)
+			return
+		}
+		userHome, homeErr := os.UserHomeDir()
+		if homeErr != nil {
+			s.sendSkillsSaveFailure(ctx, sink, req.RequestID, msgType, fmt.Errorf("cannot resolve the user home for skills: %w; set HOME and retry", homeErr))
+			return
+		}
 
 		// Narrowing the install targets deletes the copies in the dropped homes. Ask first: the directories can
 		// contain files the user put there, and the client can only show the question if the daemon names the
@@ -2166,11 +2186,15 @@ func (s *Server) loadDaemonConfigView() (map[string]any, error) {
 	return withDaemonRelayConfigView(cfg)
 }
 
-func (s *Server) sendSkillsSaveFailure(ctx context.Context, sink frameSink, requestID, requestType string, err error) {
+func (s *Server) sendSkillsFailure(ctx context.Context, sink frameSink, requestID, requestType, code string, err error) {
 	_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 		"requestId": requestID, "requestType": requestType,
-		"error": err.Error(), "code": "skills_save_failed",
+		"error": err.Error(), "code": code,
 	})
+}
+
+func (s *Server) sendSkillsSaveFailure(ctx context.Context, sink frameSink, requestID, requestType string, err error) {
+	s.sendSkillsFailure(ctx, sink, requestID, requestType, "skills_save_failed", err)
 }
 
 // sendSetDaemonConfigFailure answers a rejected config write with the unchanged view. If that

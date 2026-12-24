@@ -1,10 +1,12 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
@@ -127,63 +129,95 @@ func (f failingSkillsFS) ReadFile(name string) ([]byte, error) {
 	return fs.ReadFile(f.FS, name)
 }
 
+type barrierSkillsFS struct {
+	fs.FS
+	blockPath string
+	once      sync.Once
+	started   chan struct{}
+	release   <-chan struct{}
+}
+
+func (f *barrierSkillsFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	return fs.ReadDir(f.FS, name)
+}
+
+func (f *barrierSkillsFS) ReadFile(name string) ([]byte, error) {
+	if name == f.blockPath {
+		f.once.Do(func() { close(f.started) })
+		<-f.release
+	}
+	return fs.ReadFile(f.FS, name)
+}
+
 func TestServerCloseDrainsAcceptedSkillsCommandsBeforeReleasingEmbeddedSkills(t *testing.T) {
-	store := newBundledSkillsStore(bundledSkillsFS, t.TempDir())
+	sandboxUserHome(t)
+	isolateBundledSkillsSource(t)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseExtraction := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseExtraction()
+	store := newBundledSkillsStore(&barrierSkillsFS{
+		FS:        bundledSkillsFS,
+		blockPath: "skills/byspace/SKILL.md",
+		started:   started,
+		release:   release,
+	}, t.TempDir())
 	removed := make(chan string, 1)
 	store.removeAll = func(path string) error {
 		removed <- path
 		return os.RemoveAll(path)
 	}
-	srv, err := New(isolatedServerOptions(t, Options{
-		HomeDir:                   filepath.Join(t.TempDir(), "home"),
-		Version:                   "test",
-		SkipProviderCatalogWarmup: true,
-	}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	waitForProviderCatalogIdle(srv)
-	srv.embeddedSkillsMu.Lock()
-	srv.embeddedSkills = store.acquire()
-	srv.embeddedSkillsMu.Unlock()
-	dir, err := srv.embeddedSkills.dir()
-	if err != nil {
-		t.Fatal(err)
-	}
+	useDefaultBundledSkillsStore(t, store)
 
-	started := make(chan struct{})
-	release := make(chan struct{})
-	var releaseOnce sync.Once
-	releaseJob := func() { releaseOnce.Do(func() { close(release) }) }
-	defer releaseJob()
-	jobErr := make(chan error, 1)
-	if !srv.skillsQueue.enqueue(func() {
-		close(started)
-		<-release
-		_, err := os.ReadFile(filepath.Join(dir, "byspace", "SKILL.md"))
-		jobErr <- err
-	}) {
-		t.Fatal("skills queue rejected the test command before Close")
+	transport := newBlockingUsageTransport(nil)
+	srv, wsURL := newInboundTestServer(t, transport)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	ws := dialOpenSession(t, ctx, wsURL, "skills-close")
+	sendSessionFrame(t, ctx, ws, slowUsageRequest("ordinary"))
+	awaitTransportSignal(t, transport.started, 1, "ordinary RPC started")
+
+	for _, id := range []string{"first", "second"} {
+		sendSessionFrame(t, ctx, ws, map[string]any{
+			"type": "agent.skills.get_status.request", "requestId": id,
+		})
+	}
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("accepted skills command did not start extraction")
 	}
 
 	closed := make(chan error, 1)
 	go func() { closed <- srv.Close() }()
-	<-started
+	awaitTransportSignal(t, transport.canceled, 1, "shutdown cancels ordinary RPCs")
 	select {
 	case path := <-removed:
-		t.Fatalf("Close removed embedded skills directory %s before draining the accepted skills command", path)
+		t.Fatalf("Close removed embedded skills directory %s before draining accepted skills commands", path)
 	case err := <-closed:
-		t.Fatalf("Close returned before draining the accepted skills command: %v", err)
-	case <-time.After(100 * time.Millisecond):
+		t.Fatalf("Close returned before draining accepted skills commands: %v", err)
+	default:
 	}
-	releaseJob()
-	if err := <-jobErr; err != nil {
-		t.Fatalf("accepted skills command could not read embedded skills while Close waited: %v", err)
+
+	releaseExtraction()
+	for _, id := range []string{"first", "second"} {
+		kind, resp := readSessionResponseForTestRequest(t, ctx, ws, id)
+		if kind != "agent.skills.get_status.response" || resp["error"] != nil {
+			t.Fatalf("accepted skills command %q failed while Close waited: %s %+v", id, kind, resp)
+		}
+		if available, _ := resp["available"].([]any); len(available) == 0 {
+			t.Fatalf("accepted skills command %q saw no bundled skills", id)
+		}
 	}
 	if err := <-closed; err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		t.Fatalf("embedded skills directory %s still exists after Close: %v", dir, err)
+	path := <-removed
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("embedded skills directory %s still exists after Close: %v", path, err)
+	}
+	if _, err := srv.resolveSkillsSourceDir(); err == nil || !strings.Contains(err.Error(), "shutting down") {
+		t.Fatalf("skills source after Close returned an unexpected result: %v", err)
 	}
 }
