@@ -42,6 +42,10 @@ func (mp *managedPi) startUsageSample(s *Server, sess providers.ManagedSession, 
 	ctx, cancel := context.WithCancel(s.backgroundContext())
 	sample := &usageSample{cancel: cancel, final: final}
 	mp.usage = sample
+	if mp.usageWorkers == 0 {
+		mp.usageDrained = make(chan struct{})
+	}
+	mp.usageWorkers++
 	mp.usageMu.Unlock()
 	if previous != nil {
 		previous.cancel()
@@ -81,13 +85,46 @@ func (mp *managedPi) endUsageSample(finished *usageSample) {
 		mp.usage = nil
 		current.cancel()
 	}
+	if finished != nil {
+		mp.usageWorkers--
+		if mp.usageWorkers == 0 {
+			close(mp.usageDrained)
+			mp.usageDrained = nil
+		}
+	}
 	mp.usageMu.Unlock()
+}
+
+// Once closing is set no new sampler can register. Also join canceled workers
+// superseded by a later turn, not just the current lookup.
+func (mp *managedPi) stopAndDrainUsage() {
+	mp.stopUsagePolling()
+	if done := mp.usageDrain(); done != nil {
+		<-done
+	}
+}
+
+func (mp *managedPi) usageDrain() <-chan struct{} {
+	mp.usageMu.Lock()
+	defer mp.usageMu.Unlock()
+	return mp.usageDrained
+}
+
+func (mp *managedPi) waitForUsage(ctx context.Context) error {
+	if done := mp.usageDrain(); done != nil {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
 }
 
 func (mp *managedPi) usagePollingActive() bool {
 	mp.usageMu.Lock()
 	defer mp.usageMu.Unlock()
-	return mp.usage != nil
+	return mp.usage != nil && !mp.usage.final
 }
 
 func (s *Server) captureFinalUsage(parent context.Context, mp *managedPi, sess providers.ManagedSession) {

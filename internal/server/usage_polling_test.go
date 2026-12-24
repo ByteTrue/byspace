@@ -101,6 +101,80 @@ func TestServerCloseDrainsAgentUsageBeforeClosingProvider(t *testing.T) {
 	}
 }
 
+type archiveUsageSession struct{ *gatedUsageSession }
+
+func (p *archiveUsageSession) CloseAndWait() error { return p.Close() }
+
+func TestRuntimeCloseDrainsUsageBeforeClosingProvider(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		closeRuntime func(*managedPi) error
+	}{
+		{"replacement", (*managedPi).closeSession},
+		{"workspace archive", (*managedPi).closeForWorkspaceArchive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				peer := &archiveUsageSession{&gatedUsageSession{
+					entered: make(chan context.Context, 1), release: make(chan struct{}),
+					exited: make(chan struct{}), closed: make(chan struct{}),
+				}}
+				mp := &managedPi{session: peer}
+				mp.startUsageSample(&Server{}, peer, true)
+				request := <-peer.entered
+				result := make(chan error, 1)
+				go func() { result <- tc.closeRuntime(mp) }()
+				synctest.Wait()
+				if request.Err() != context.Canceled {
+					t.Errorf("provider usage was not canceled: %v", request.Err())
+				}
+				select {
+				case <-peer.closed:
+					t.Error("provider closed while final usage was in flight")
+				default:
+				}
+				close(peer.release)
+				if err := <-result; err != nil {
+					t.Fatal(err)
+				}
+				<-peer.closed
+				<-peer.exited
+			})
+		})
+	}
+}
+
+func TestRuntimeCloseWaitsForSupersededFinalUsage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		peer := &gatedUsageSession{
+			entered: make(chan context.Context, 1), release: make(chan struct{}),
+			exited: make(chan struct{}), closed: make(chan struct{}),
+		}
+		srv := &Server{}
+		mp := &managedPi{session: peer}
+		mp.startUsageSample(srv, peer, true)
+		request := <-peer.entered
+		mp.startUsagePolling(srv, peer)
+		if request.Err() != context.Canceled {
+			t.Error("new turn did not cancel the previous final sample")
+		}
+		result := make(chan error, 1)
+		go func() { result <- mp.closeSession() }()
+		synctest.Wait()
+		select {
+		case <-peer.closed:
+			t.Error("provider closed before the superseded worker exited")
+		default:
+		}
+		close(peer.release)
+		if err := <-result; err != nil {
+			t.Fatal(err)
+		}
+		<-peer.closed
+		<-peer.exited
+	})
+}
+
 // Several terminal callbacks can stop the same sampler. The provider call
 // must observe cancellation even if none of its own deadline has elapsed.
 func TestStopUsagePollingStopsTheSamplerOnceAcrossConcurrentTurnEnds(t *testing.T) {

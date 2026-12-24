@@ -115,7 +115,10 @@ type managedPi struct {
 	record           store.AgentRecord
 	session          providers.ManagedSession
 	transition       atomic.Pointer[turnTransition]
-	// usageMu guards the current turn's periodic sampler or final lookup.
+	// usageMu protects both the current sampler and all workers still
+	// returning from provider calls after cancellation.
+	usageWorkers    int
+	usageDrained    chan struct{}
 	usageMu         sync.Mutex
 	usage           *usageSample
 	turnSeq         int64
@@ -232,7 +235,7 @@ func (mp *managedPi) closeSession() error {
 		return nil
 	}
 	mp.closing.Store(true)
-	mp.stopUsagePolling()
+	mp.stopAndDrainUsage()
 	mp.turns.endRuntime(turnUnknown, "")
 	return mp.session.Close()
 }

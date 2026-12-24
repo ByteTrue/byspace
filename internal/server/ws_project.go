@@ -1537,8 +1537,11 @@ func (s *Server) teardownArchivedWorkspaceLocal(workspaceID, archivedAt string) 
 func (mp *managedPi) closeForWorkspaceArchive() error {
 	if session, ok := mp.session.(interface{ CloseAndWait() error }); ok {
 		mp.closing.Store(true)
-		mp.turns.endRuntime(turnUnknown, "")
-		return waitForWorkspaceShutdown(session.CloseAndWait)
+		return waitForWorkspaceShutdown(func() error {
+			mp.stopAndDrainUsage()
+			mp.turns.endRuntime(turnUnknown, "")
+			return session.CloseAndWait()
+		})
 	}
 	return waitForWorkspaceShutdown(mp.closeSession)
 }

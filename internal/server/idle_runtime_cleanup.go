@@ -106,6 +106,12 @@ func (s *Server) idleRuntimeCandidates() []idlecleanup.Candidate {
 		}
 		if prober := s.idleRuntimeStopProber(rec, entry.sess); prober != nil {
 			candidate.CanStopRuntime = func(ctx context.Context) (bool, error) {
+				// Unlike periodic polling, a final lookup ends on its own. Let it
+				// drain within the existing probe deadline before asking the provider
+				// for idle proof, rather than resetting the full idle period.
+				if err := mp.waitForUsage(ctx); err != nil {
+					return false, err
+				}
 				ok, err := prober.CanStopRuntime(ctx)
 				if err != nil || !ok {
 					return false, err
@@ -490,7 +496,7 @@ func (s *Server) collectIdleRuntime(mp *managedPi, revalidate func() bool) bool 
 		return false
 	}
 	s.mu.Lock()
-	if !s.idleRuntimeEligibleLocked(mp) || !s.idleRuntimePersistenceMatchesLocked(mp) {
+	if !s.idleRuntimeEligibleLocked(mp) || mp.usageDrain() != nil || !s.idleRuntimePersistenceMatchesLocked(mp) {
 		s.mu.Unlock()
 		return false
 	}
@@ -516,7 +522,6 @@ func (s *Server) collectIdleRuntime(mp *managedPi, revalidate func() bool) bool 
 		})
 	}
 	mp.clearPublishedSubagents()
-	mp.stopUsagePolling()
 	if err := mp.closeSession(); err != nil && mp.session.Status() != "closed" {
 		// The runtime survived the close attempt, so it stays registered and usable.
 		s.mu.Lock()
