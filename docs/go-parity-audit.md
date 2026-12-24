@@ -7,7 +7,7 @@ Go 重写把 Node 的每个能力逐条翻译过来，所以「翻译漏了」�
 
 ## 为什么协议校验不够
 
-`web/src/protocol` 的功能字段几乎全是 `.optional()`。方向相反的两个漏法都不会触发校验：
+`web/src/protocol` 的字段大量是 `.optional()`。方向相反的两个漏法都不会触发校验：
 
 - **入站漏解析**：客户端发了，Go 的 struct 没这个字段。`json.Unmarshal` 不报错，值静默丢失。
   真实案例：`project.create_directory` 读的是 `parentDirectory`，协议字段是 `parentPath`，
@@ -27,32 +27,58 @@ Go 重写把 Node 的每个能力逐条翻译过来，所以「翻译漏了」�
 
 `audit:browser` 默认用临时 E2E worker 和内嵌页面，不连接已有 daemon。它用仓库里的 Playwright 开无头 Chromium，不动你自己的浏览器；构建、隔离边界和清理验证见 [Disposable browser conformance](ad-hoc-daemon-testing.md#disposable-browser-conformance)。
 
+## 协议模块解析
+
+`scripts/protocol-source.mjs` 是一个不依赖 npm 包的协议解析器，两个对账脚本共用它。它扫描
+`web/src/protocol/` 下所有非测试模块，解析 imports、re-exports（含 `export *`）、对象 spread、工厂函数、
+非导出声明、`.extend()`/`.omit()`/`.pick()`/`.partial()` 链和 `payload: SomeSchema` 引用。协议按域拆到
+子模块后，只要声明仍落在 `SessionInboundMessageSchema` / `SessionOutboundMessageSchema` 的成员里，
+入站和出站对账都会继续发现它，不需要改脚本或把声明塞回 `messages.ts`。客户端本地持久化 schema
+不属于 wire protocol，仍由 `scripts/web-layout.test.mjs` 拦在 `web/src/protocol/` 之外。
+
 ## 基线守卫
 
 只有入站字段对账有基线：`scripts/audit-baseline.json` 记录已知缺口数的上限（现在是 0），不超过上限时这一步只算提醒，超过就失败并指出降级办法。缺口修少了也要更新这个文件，否则守卫会一直报「已降到 N」。
 
-其余各步没有基线，失败就是失败。`go-parity-audit.mjs` 打印的「解析了但从未使用」是提醒，不计入退出码。
+其余各步没有基线，失败就是失败。入站对账的「解析了但从未使用」测试基线已经收紧到 0。
+`go-emit-parity.mjs` 的 `missing`、`optionalGaps`、`nulledOptional`、`neverSent` 和过期豁免都会让命令失败。
 
 ## 出站审计能看多深
 
 `scripts/go-emit-parity.mjs` 会**递归下钻**嵌套对象。这是必需的：`agent.lastUsage` 埋在
-`agent` 里面，顶层字段全对，不下钻根本看不见。
+`agent` 里面，顶层字段全对，不下钻根本看不见。`payload: SomeSchema` 引用会被展开成被引用 schema
+的字段，不再整条当作 opaque。
 
 验证方式是把赋值删掉再跑——它必须报出来。改这个脚本时，先做这个反向测试。
+
+## 动态出站负载清单
+
+Go 的发送点有些 payload 是变量、循环合并或回调构造（例如 `broadcastDirectoryUpdate`），静态拿不到完整字段。
+这些类型不会被当成确定缺口，而是列进报告：`--verbose` 打印 `DYNAMIC_PAYLOAD`，`--json` 的
+`dynamicPayloads` 给出排序后的类型清单；嵌套变量字段仍在 `UNVERIFIED` 里。清单里的每一条都需要人工核对
+或补行为测试，但它不会随着脚本升级悄悄消失。
 
 ## 已知局限
 
 出站审计有假阳性和假阴性，脚本头部注释写了两类：
 
-- **假阳性**：payload 是变量（`respPayload := map[string]any{...}`）、同一类型多个发送分支时按并集判断
-- **假阴性**：字段值来自循环里构造的切片、或经接口传递
+- **假阳性**：同一类型多个发送分支时按并集判断
+- **假阴性**：字段值来自循环里构造的切片、或经接口传递；变量 payload 只做有限回溯，其余归入上面的动态清单
 
 所以它的输出值得人工确认，但不该因为怀疑假阳性就不看。
 
 ## 豁免要有理由
 
-未实现的子系统在脚本里列进 `DEFERRED_TYPES`，**每条写清楚缺的是什么**。不要用 `_ = req.Field`
-让审计变绿——那是把缺口藏起来，不是修掉。
+未实现的子系统在脚本里列进 `DEFERRED_TYPES`、`DEFERRED_FIELDS` 或 `CONDITIONALLY_OMITTED`，**每条写清楚缺的是什么**。
+`CONDITIONALLY_OMITTED` 只能登记 schema 里确实可选、且按条件省略的字段；`terminal_attention_required`
+曾经过期地留在 `DEFERRED_TYPES` 里，现在已删除，由发送点正常校验。测试和 `--json` 的 `staleExemptions`
+会拒绝指向不存在字段或 Go 已经开始发送的过期条目。
+
+入站对账里的 `DEFERRED_INBOUND_FIELDS` 同理，目前只有 `checkout.forge.get_check_details.request` 的
+`workflowRunId` / `changeRequestNumber`：Go daemon 的 check details 只实现 GitHub check-run 查询，尚未
+使用这两个为 GitLab/Gitea 保留的可选路由字段；测试要求条目仍然对应真实字段且 Go 确实还没解析，接住后必须删除条目。
+
+不要用 `_ = req.Field` 让审计变绿——那是把缺口藏起来，不是修掉。
 
 ## 操作序列检查
 
@@ -60,8 +86,8 @@ Go 重写把 Node 的每个能力逐条翻译过来，所以「翻译漏了」�
 与终端、也确实发了 `kind: "remove"`，但没带 `emptyProject`——前端删掉工作区后发现项目下没有子节点，就把整个项目组
 一起删了。归档 workspace 看起来像删了项目。
 
-这类缺陷在静态检查里**结构上不可见**：`workspace_update` 的 payload 是判别联合，字段比对被当作 opaque 跳过，
-而它确实发过，所以连「发没发」都是绿的。
+这类缺陷在静态检查里**结构上不可见**：`workspace_update` 的 payload 是判别联合，分支里的字段不能只靠键名并集
+证明每个操作序列都带齐，而它确实发过，所以连「发没发」都是绿的。
 
 `audit:browser` 里因此有两段序列断言，都对活 daemon 发真实 WebSocket 请求：
 

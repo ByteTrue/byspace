@@ -38,6 +38,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  analyzeProtocol,
+  parseSchemaMapFromSource,
+  unionMemberNamesFromSource,
+} from "./protocol-source.mjs";
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 /**
@@ -57,8 +63,6 @@ const DEFERRED_FIELDS = new Map([]);
 const CONDITIONALLY_OMITTED = new Map([
   ["workspace.create.response", new Set(["errorCode", "setupSkippedReason"])], // 仅失败/skip 时
   ["create_byspace_worktree_response", new Set(["errorCode", "setupSkippedReason"])],
-  ["tunnel.create.response", new Set(["error"])], // 仅失败时
-  ["tunnel.remove.response", new Set(["error"])],
   ["providers_snapshot_update", new Set(["cwd", "compactSnapshot", "entries.iconSvg"])], // cwd：仅请求带 cwd 时；更新公告只带 hash，客户端按需拉取 compact 内容
   // 目录同步的 `sync` 块按读取方式变化：`reason` 只在快照时说明为什么退回全量（no_cursor /
   // generation_changed / cursor_expired），增量响应没有「原因」可言；发一个空字符串等于发了
@@ -68,16 +72,32 @@ const CONDITIONALLY_OMITTED = new Map([
   ["fetch_workspaces_response", new Set(["sync.reason", "emptyProjects.syncSeq"])],
   ["project.list.response", new Set(["sync.reason"])],
   ["fetch_agents_response", new Set(["sync.reason"])],
-  ["fetch_agent_history_response", new Set(["sync.reason"])],
+  // The script operation payload is shared by five responses. A list response carries the
+  // `scripts` array, while a single-script response carries `script`/`scriptName`; the other
+  // shape is not applicable and deliberately absent.
+  ["workspace.script.list.response", new Set(["scriptName", "script"])],
+  ["workspace.script.start.response", new Set(["scripts"])],
+  ["workspace.script.stop.response", new Set(["scripts"])],
+  ["workspace.script.tunnel.open.response", new Set(["scripts"])],
+  ["workspace.script.tunnel.close.response", new Set(["scripts"])],
+  // Go omits startedAt entirely; it is a nullable optional host detail.
+  ["daemon.get_status.response", new Set(["startedAt"])],
+  // AgentActionResponsePayloadSchema shares `notice` across action responses, but only the
+  // mode/thinking paths have a mid-turn notice to report.
+  ["set_agent_model_response", new Set(["notice"])],
+  ["set_agent_feature_response", new Set(["notice"])],
+  ["agent.config.apply.response", new Set(["notice"])],
+  ["agent.handoff.resolve.response", new Set(["notice"])],
+  ["agent.detach.response", new Set(["notice"])],
+  ["update_agent_response", new Set(["notice"])],
+  // Only present when the initial diff response was truncated.
+  ["subscribe_checkout_diff_response", new Set(["diffTooLarge"])],
   // Go 的 ProviderSpec 没有图标字段：内置与脚本 provider 的图标由客户端
   // `web/src/assets/acp-provider-icons.ts` 自带，插件式 provider 注册（唯一会
   // 提供 SVG 的来源）在 Go 分支不存在。因此快照条目不携带 iconSvg，客户端回退到注册图标。
   // 响应与推送用的是同一份 entries，所以两处都要登记。
   ["get_providers_snapshot_response", new Set(["entries.iconSvg"])],
 ]);
-
-/** 这些出站消息由客户端或中继产生，daemon 不发。 */
-const CLIENT_ONLY = new Set(["pong", "terminal_output"]);
 
 /** 这些消息只走二进制帧；客户端组装后再按同名 JSON 消息投递。 */
 const BINARY_ONLY = new Set(["checkout_diff_update"]);
@@ -88,7 +108,6 @@ const BINARY_ONLY = new Set(["checkout_diff_update"]);
  * 不放进 `_ = x` 之类的假实现：它们是功能缺失，不是字段漏发。
  */
 const DEFERRED_TYPES = new Map([
-  ["terminal_attention_required", "终端注意提醒未实现"],
   ["terminal_stream_exit", "PTY 退出走二进制帧 OpcodeExit，未额外发文本消息"],
 ]);
 
@@ -113,89 +132,12 @@ function walk(dir, ext, out = []) {
  * 否则每个消息都只会看到一个叫 `payload` 的字段。
  */
 export function parseSchemas(source) {
-  const lines = source.split("\n");
-  const schemas = new Map();
-  for (let i = 0; i < lines.length; i++) {
-    const head = lines[i].match(/^(?:export )?const (\w+) = z\.object\(\{$/);
-    if (!head) continue;
-
-    let depth = 1; // 已进入最外层对象
-    let typeName = null;
-    let payloadDepth = -1; // payload 对象内部的层级
-    const fields = [];
-    let optional = null;
-    let nullable = null;
-    const refs = new Map();
-
-    for (let j = i + 1; j < lines.length && depth > 0; j++) {
-      const line = lines[j];
-
-      const lit = line.match(/^\s+type:\s*z\.literal\("([^"]+)"\)/);
-      if (lit && !typeName) typeName = lit[1];
-
-      // 进入 payload 层（多行对象）
-      if (payloadDepth === -1 && /^\s+payload:\s*z\.object\(\{$/.test(line)) {
-        payloadDepth = depth + 1;
-      }
-      // 单行 payload：`payload: z.object({ requestId: z.string() })`
-      if (payloadDepth === -1) {
-        const inline = line.match(/^\s+payload:\s*z\.object\(\{(.*)\}\)/);
-        if (inline) {
-          for (const fm of inline[1].matchAll(/(\w+):\s/g)) fields.push(fm[1]);
-          continue;
-        }
-      }
-
-      // 收字段：payload 结构只看 payload 第一层；没有 payload 的纯对象 schema
-      // （AgentDirectoryResponseEntrySchema 这类嵌套载体）看最外层第一层。
-      const target = payloadDepth > 0 ? payloadDepth : 1;
-      if (depth === target) {
-        const field = line.match(/^\s+(\w+):\s/);
-        if (field) {
-          fields.push(field[1]);
-          // `.nullable().optional()` and `.optional().nullable()` both occur; scan the whole
-          // line rather than assuming an order.
-          if (/\.optional\(\)/.test(line)) (optional ??= new Set()).add(field[1]);
-          if (/\.nullable\(\)/.test(line)) (nullable ??= new Set()).add(field[1]);
-          const ref =
-            line.match(/^\s+\w+:\s*(\w+Schema)\.?(?:nullable\(\))?\.?(?:optional\(\))?,?$/) ||
-            line.match(/^\s+\w+:\s*z\.array\((\w+Schema)\)/);
-          if (ref) refs.set(field[1], ref[1]);
-        }
-      }
-
-      for (const ch of line) {
-        if (ch === "{") depth++;
-        else if (ch === "}") depth--;
-      }
-    }
-
-    {
-      // payload 不是平铺对象（union / passthrough / 引用）时只会看到 `payload` 这个 key，
-      // 标为 opaque：无法静态比对，交给人工，不制造假阳性。
-      const opaque = fields.includes("payload");
-      const flat = fields.filter((f) => f !== "type" && f !== "payload");
-      schemas.set(head[1], {
-        key: typeName,
-        fields: opaque ? [] : flat,
-        refs,
-        opaque,
-        optional: optional ?? new Set(),
-        nullable: nullable ?? new Set(),
-      });
-    }
-  }
-  return schemas;
+  return parseSchemaMapFromSource(source);
 }
 
 /** 协议里出站联合体的成员名。 */
 export function outboundMembers(source) {
-  const start = source.indexOf("export const SessionOutboundMessageSchema");
-  if (start < 0) return new Set();
-  const block = source.slice(start, source.indexOf("]);", start));
-  const members = new Set();
-  for (const m of block.matchAll(/^\s+([A-Z]\w+Schema),$/gm)) members.add(m[1]);
-  return members;
+  return unionMemberNamesFromSource(source, "SessionOutboundMessageSchema");
 }
 
 function splitGoArgs(text) {
@@ -242,14 +184,52 @@ export function goFunctionIndex(root = ROOT) {
   return index;
 }
 
+function resolveHelperTypeLiterals(text, at, paramName, allTexts) {
+  const fnStart = text.lastIndexOf("\nfunc ", at);
+  if (fnStart === -1) return [];
+  const header = text.slice(fnStart + 1);
+  const match = header.match(/^func\s*(?:\([^)]*\)\s*)?(\w+)\s*\(([\s\S]*?)\)\s*\{/);
+  if (!match) return [];
+  const fnName = match[1];
+  const params = splitGoArgs(match[2]).map((param) => {
+    const cleaned = param.replace(/^\.\.\./, "").trim();
+    const name = cleaned.split(/[\s,]/)[0];
+    return name;
+  });
+  const paramIndex = params.indexOf(paramName);
+  if (paramIndex < 0) return [];
+  const types = new Set();
+  for (const source of allTexts) {
+    const callRe = new RegExp(`\\b${fnName}\\s*\\(`, "g");
+    let call;
+    while ((call = callRe.exec(source))) {
+      let depth = 1;
+      let i = call.index + call[0].length;
+      const start = i;
+      while (i < source.length && depth > 0) {
+        if (source[i] === "(") depth++;
+        else if (source[i] === ")") depth--;
+        i++;
+      }
+      const args = splitGoArgs(source.slice(start, i - 1));
+      const arg = (args[paramIndex] ?? "").replace(/\s+/g, "");
+      const literal = arg.match(/^"([a-z0-9_./-]+)"$/);
+      if (literal) types.add(literal[1]);
+    }
+  }
+  return [...types];
+}
+
 export function goEmitSites(root = ROOT, fnIndex = goFunctionIndex(root)) {
   const literals = new Map();
   const dynamic = new Set();
   // 每个发送点各自的 key 集合：嵌套对象要在**同一个 payload**里找，
   // 用全局集合会让任何字段都「出现过」，检查形同虚设。
   const perSite = [];
-  for (const file of walk(path.join(root, "internal"), ".go")) {
-    const text = fs.readFileSync(file, "utf8");
+  const allTexts = walk(path.join(root, "internal"), ".go").map((file) =>
+    fs.readFileSync(file, "utf8"),
+  );
+  for (const text of allTexts) {
     const re = /\b(sendSessionMsg|broadcastSessionMsg|broadcastDirectoryUpdate)\(/g;
     let m;
     while ((m = re.exec(text))) {
@@ -265,8 +245,8 @@ export function goEmitSites(root = ROOT, fnIndex = goFunctionIndex(root)) {
       const args = splitGoArgs(text.slice(start, i - 1));
       const typeArg = args.find(
         (a) =>
-          /^"[a-z0-9_.]+"$/.test(a.replace(/\s+/g, "")) ||
-          /^respType$|^msgType$|^respName$/.test(a.trim()),
+          /^"[a-z0-9_./-]+"$/.test(a.replace(/\s+/g, "")) ||
+          /^(?:respType|msgType|respName|responseType|typeName)$/.test(a.trim()),
       );
       if (!typeArg) continue;
       // 字面量参数才剥引号；`respType` 这类标识符剥了会变成 `espTy`。
@@ -282,7 +262,7 @@ export function goEmitSites(root = ROOT, fnIndex = goFunctionIndex(root)) {
           const caseIdx = before.lastIndexOf("\n\tcase ");
           if (caseIdx >= 0) {
             const branch = before.slice(caseIdx);
-            const reqs = [...branch.matchAll(/"([a-z0-9_.]+)\.request"/g)].map(
+            const reqs = [...branch.matchAll(/"([a-z0-9_./-]+)\.request"/g)].map(
               (x) => x[1] + ".response",
             );
             if (reqs.length) {
@@ -302,6 +282,8 @@ export function goEmitSites(root = ROOT, fnIndex = goFunctionIndex(root)) {
                   keys: keys.keys,
                   allKeys: keys.allKeys,
                   payloadText: keys.text,
+                  variable: true,
+                  dynamicKeys: false,
                 });
               }
               continue;
@@ -311,11 +293,21 @@ export function goEmitSites(root = ROOT, fnIndex = goFunctionIndex(root)) {
 
         // `respType := "x"` 这种间接寻址：在同一函数里往上找最近的赋值。
         const head = text.slice(0, m.index);
-        const assign = new RegExp(`${typeArg.trim()}\\s*:?=\\s*"([a-z0-9_.]+)"`, "g");
+        const assign = new RegExp(`${typeArg.trim()}\\s*:?=\\s*"([a-z0-9_./-]+)"`, "g");
         const candidates = [];
         let a;
         while ((a = assign.exec(head))) candidates.push(a[1]);
-        if (candidates.length === 0) continue;
+        if (candidates.length === 0) {
+          for (const helperType of resolveHelperTypeLiterals(
+            text,
+            m.index,
+            typeArg.trim(),
+            allTexts,
+          )) {
+            dynamic.add(helperType);
+          }
+          continue;
+        }
         // 一个变量可能有多个分支赋值（fetch_agents / fetch_agent_history），
         // 取第一个作为主类型，其余记入 aliases，供后续按类型查表时也能命中。
         type = candidates[candidates.length - 1];
@@ -330,6 +322,8 @@ export function goEmitSites(root = ROOT, fnIndex = goFunctionIndex(root)) {
               keys: keys.keys,
               allKeys: keys.allKeys,
               payloadText: keys.text,
+              variable: true,
+              dynamicKeys: false,
             });
           }
         } else {
@@ -364,7 +358,14 @@ export function goEmitSites(root = ROOT, fnIndex = goFunctionIndex(root)) {
             for (const nested of body.matchAll(/(?:\bs\.|\b)([A-Za-z_]\w*)\(/g))
               queue.push(nested[1]);
           }
-          perSite.push({ type, keys: new Set(keys), allKeys: visible, payloadText: payload });
+          perSite.push({
+            type,
+            keys: new Set(keys),
+            allKeys: visible,
+            payloadText: payload,
+            variable: false,
+            dynamicKeys: false,
+          });
         } else {
           dynamic.add(type);
         }
@@ -399,6 +400,10 @@ export function goEmitSites(root = ROOT, fnIndex = goFunctionIndex(root)) {
           const assignRe = new RegExp(`${varName}\\["([A-Za-z][A-Za-z0-9_]*)"\\]\\s*=`, "g");
           let am;
           while ((am = assignRe.exec(text.slice(0, m.index + 2000)))) keys.add(am[1]);
+          const dynamicKeyRe = new RegExp(
+            `${varName}\\[(?!(?:"[A-Za-z][A-Za-z0-9_]*"|\\d+))[A-Za-z_]\\w*\\]\\s*=`,
+          );
+          const dynamicKeys = dynamicKeyRe.test(text.slice(Math.max(0, m.index - 4000), m.index));
           if (keys.size) {
             if (!literals.has(type)) literals.set(type, new Set());
             for (const k of keys) literals.get(type).add(k);
@@ -417,7 +422,14 @@ export function goEmitSites(root = ROOT, fnIndex = goFunctionIndex(root)) {
               for (const km of body.matchAll(BUILDER_KEY)) visible.add(km[1] ?? km[2]);
               for (const nm of body.matchAll(/\b(?:\w+\.)?([A-Za-z_]\w*)\(/g)) queue.push(nm[1]);
             }
-            perSite.push({ type, keys, allKeys: visible, payloadText: payload });
+            perSite.push({
+              type,
+              keys,
+              allKeys: visible,
+              payloadText: payload,
+              variable: true,
+              dynamicKeys,
+            });
           } else {
             dynamic.add(type);
           }
@@ -599,6 +611,86 @@ function fieldPresent(site, field) {
   );
 }
 
+export function hasBlockingGaps(report) {
+  return (
+    report.missing.length +
+      report.optionalGaps.length +
+      report.nulledOptional.length +
+      report.neverSent.length >
+    0
+  );
+}
+
+export function staleEmitExemptions({ schemas, members, emits }) {
+  const stale = [];
+  const byType = new Map();
+  for (const schema of schemas.values()) {
+    if (schema?.key && members.has(schema.schemaName)) byType.set(schema.key, schema);
+  }
+  const outboundTypes = new Set(byType.keys());
+  for (const type of DEFERRED_TYPES.keys()) {
+    if (!outboundTypes.has(type)) stale.push(`DEFERRED_TYPES: unknown message ${type}`);
+    const sent =
+      emits.literals.has(type) ||
+      emits.dynamic.has(type) ||
+      emits.perSite.some((site) => site.type === type);
+    if (sent) stale.push(`DEFERRED_TYPES: ${type} is sent by Go`);
+  }
+  for (const type of BINARY_ONLY) {
+    if (!outboundTypes.has(type)) stale.push(`BINARY_ONLY: unknown message ${type}`);
+  }
+  for (const [type, fields] of DEFERRED_FIELDS) {
+    const schema = byType.get(type);
+    if (!schema) {
+      stale.push(`DEFERRED_FIELDS: unknown message ${type}`);
+      continue;
+    }
+    for (const field of fields) {
+      if (!schema.fields.includes(field)) stale.push(`DEFERRED_FIELDS: ${type}.${field}`);
+    }
+  }
+  for (const [type, fields] of CONDITIONALLY_OMITTED) {
+    const schema = byType.get(type);
+    if (!schema) {
+      stale.push(`CONDITIONALLY_OMITTED: unknown message ${type}`);
+      continue;
+    }
+    for (const field of fields) {
+      if (!schemaHasFieldPath(schemas, schema, field)) {
+        stale.push(`CONDITIONALLY_OMITTED: ${type}.${field} is not a schema field`);
+      } else if (!schemaIsFieldOptional(schemas, schema, field)) {
+        stale.push(`CONDITIONALLY_OMITTED: ${type}.${field} is not optional`);
+      }
+    }
+  }
+  return stale;
+}
+
+function schemaHasFieldPath(schemas, schema, fieldPath) {
+  let current = schema;
+  const parts = fieldPath.split(".");
+  for (let index = 0; index < parts.length; index++) {
+    if (!current || !current.fields.includes(parts[index])) return false;
+    if (index < parts.length - 1) {
+      const ref = current.refs?.get(parts[index]);
+      current = ref ? schemas.get(ref) : null;
+    }
+  }
+  return true;
+}
+
+function schemaIsFieldOptional(schemas, schema, fieldPath) {
+  let current = schema;
+  const parts = fieldPath.split(".");
+  for (let index = 0; index < parts.length; index++) {
+    if (!current) return false;
+    if (index === parts.length - 1) return Boolean(current.optional?.has(parts[index]));
+    const ref = current.refs?.get(parts[index]);
+    current = ref ? schemas.get(ref) : null;
+  }
+  return false;
+}
+
 export function runAudit({ schemas, members, emits, structTags }) {
   const { literals, dynamic } = emits;
   void structTags;
@@ -619,7 +711,7 @@ export function runAudit({ schemas, members, emits, structTags }) {
       : [...schemas.values()].filter((schema) => schema.key);
   for (const schema of schemaIter) {
     const type = schema.key;
-    if (CLIENT_ONLY.has(type) || BINARY_ONLY.has(type)) continue;
+    if (BINARY_ONLY.has(type)) continue;
 
     // payload 是 discriminatedUnion / passthrough 时字段没法静态比，
     // 但**发没发**是一个独立且能确定的问题。跳过字段检查不等于跳过存在性检查。
@@ -635,6 +727,7 @@ export function runAudit({ schemas, members, emits, structTags }) {
       const deferred = DEFERRED_FIELDS.get(type) ?? new Set();
       const sites = emits.perSite.filter((x) => x.type === type);
       const omitted = CONDITIONALLY_OMITTED.get(type) ?? new Set();
+      const variableSite = sites.some((x) => x.variable || x.dynamicKeys);
       const gap = schema.fields.filter(
         (f) =>
           !ALWAYS_PRESENT.has(f) &&
@@ -655,37 +748,43 @@ export function runAudit({ schemas, members, emits, structTags }) {
         }
       }
 
-      const required = gap.filter((f) => !schema.optional.has(f));
-      const optionalGap = gap.filter((f) => schema.optional.has(f));
-      if (required.length) missing.push({ type, fields: required });
-      if (optionalGap.length) optionalGaps.push({ type, fields: optionalGap });
+      const variantOnly = schema.variantOnly ?? new Set();
+      const required = gap.filter((f) => !schema.optional.has(f) && !variantOnly.has(f));
+      const optionalGap = gap.filter((f) => schema.optional.has(f) && !variantOnly.has(f));
+      if (required.length) {
+        (variableSite ? unverified : missing).push({ type, fields: required });
+      }
+      if (optionalGap.length) {
+        if (variableSite) unverified.push({ type, fields: optionalGap });
+        else optionalGaps.push({ type, fields: optionalGap });
+      }
       // 嵌套：payload 里的对象字段（agent/workspace/…）各自还有一层字段。
-      for (const [field, innerFields] of nestedObjectFields(schemas, schema)) {
-        // 同一个类型的响应可能在多处发出：`"entries": []any{}` 的空数组分支和真正构造
-        // 列表的分支并存。空数组里没有元素字段可查，把它当成缺口是假阳性，所以优先挑
-        // 那个真正带内容的分支。全为空数组时退回 UNVERIFIED，不报缺口。
+      for (const [field, innerRefName] of schema.refs ?? []) {
+        const inner = schemas.get(innerRefName);
+        if (!inner || inner.kind === "array") continue;
         const allSites = sites.filter((x) => x.keys.has(field));
         if (allSites.length === 0) continue;
         const emptyArray = new RegExp(`"${field}":\\s*\\[\\]`);
-        const filled = allSites.filter((x) => !emptyArray.test(x.payloadText ?? ""));
-        {
-          const site = filled[0] ?? allSites[0];
-          const sitesWithField = filled.length > 0 ? filled : allSites;
-          const innerGap = innerFields.filter(
-            (f) => !ALWAYS_PRESENT.has(f) && !omitted.has(`${field}.${f}`) && !site.allKeys.has(f),
-          );
-          if (innerGap.length) {
-            // 该字段的值如果是变量（`"agent": agentPayload`），字段内容不在本函数里，
-            // 静态无法判定是否齐全 —— 归为 UNVERIFIED，不制造假阳性。
-            // 数组型嵌套（`"entries": rows`、`append(list, ...)`）必然由循环构造，
-            // 元素字段不在本 payload 文本里，同样归为 UNVERIFIED。
-            const isVariable = new RegExp(`"${field}":\\s*[a-z]`).test(site.payloadText ?? "");
-            const isArray =
-              sitesWithField.every((x) => !x.allKeys.has(innerFields[0])) ||
-              (site.allKeys.has(field) && innerGap.length === innerFields.length);
-            const entry = { type, fields: innerGap.map((f) => `${field}.${f}`) };
-            (isVariable || isArray ? unverified : missing).push(entry);
-          }
+        const site = allSites.find((x) => !emptyArray.test(x.payloadText ?? "")) ?? allSites[0];
+        const innerOptional = inner.optional ?? new Set();
+        const innerVariantOnly = inner.variantOnly ?? new Set();
+        const innerGap = inner.fields.filter(
+          (f) =>
+            !ALWAYS_PRESENT.has(f) &&
+            !omitted.has(`${field}.${f}`) &&
+            !innerOptional.has(f) &&
+            !innerVariantOnly.has(f) &&
+            !site.allKeys.has(f),
+        );
+        if (innerGap.length) {
+          const isArray = Boolean(schema.refArrays?.has(field));
+          const inlineField = new RegExp(`"${field}":\\s*(?:map\\[string\\]any\\{|\\[)`);
+          const isVariable =
+            site.variable ||
+            !inlineField.test(site.payloadText ?? "") ||
+            new RegExp(`"${field}":\\s*[a-z]`).test(site.payloadText ?? "");
+          const entry = { type, fields: innerGap.map((f) => `${field}.${f}`) };
+          (isArray || isVariable ? unverified : missing).push(entry);
         }
       }
       continue;
@@ -698,7 +797,13 @@ export function runAudit({ schemas, members, emits, structTags }) {
     if (DEFERRED_TYPES.has(type)) continue;
     neverSent.push({ type, fields: schema.fields.filter((f) => !ALWAYS_PRESENT.has(f)) });
   }
-  return { missing, unverified, neverSent, optionalGaps, nulledOptional };
+  const dynamicPayloads = [
+    ...new Set([
+      ...emits.dynamic,
+      ...emits.perSite.filter((site) => site.variable || site.dynamicKeys).map((site) => site.type),
+    ]),
+  ].sort();
+  return { missing, unverified, neverSent, optionalGaps, nulledOptional, dynamicPayloads };
 }
 
 /** Convenience entry used by tests: parse the protocol file and scan one Go source string. */
@@ -725,7 +830,7 @@ export function goEmitSitesFromText(text) {
   // agent_update，payload 由回调构造（每个受众各一份），静态看不到字段，因此必然会落进
   // dynamic —— 这比把它排除在外更好，排除会让这三条被报成「从未发送」。
   const re =
-    /(sendSessionMsg|broadcastSessionMsg|broadcastDirectoryUpdate)\(([^;]*?)"([a-z0-9_.]+)"\s*,\s*([^;]*)/g;
+    /(sendSessionMsg|broadcastSessionMsg|broadcastDirectoryUpdate)\(([^;]*?)"([a-z0-9_./-]+)"\s*,\s*([^;]*)/g;
   let m;
   while ((m = re.exec(text))) {
     const type = m[3];
@@ -756,21 +861,40 @@ export function goEmitSitesFromText(text) {
         }
       }
     }
-    perSite.push({ type, keys, allKeys: keys, payloadText: text.slice(start, end) });
+    perSite.push({
+      type,
+      keys,
+      allKeys: keys,
+      payloadText: text.slice(start, end),
+      variable: false,
+      dynamicKeys: false,
+    });
   }
   return { literals, dynamic, perSite };
 }
 
 const isMain =
   process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
-if (isMain) {
-  const protocolPath = path.join(ROOT, "web/src/protocol/messages.ts");
-  const source = fs.readFileSync(protocolPath, "utf8");
-  const schemas = parseSchemas(source);
-  const members = outboundMembers(source);
-  const emits = goEmitSites();
-  const structTags = goStructTags();
+export function runEmitAudit(root = ROOT) {
+  const program = analyzeProtocol(root);
+  const schemas = program.schemaMap();
+  const outbound = program.unionSchemaMap("SessionOutboundMessageSchema");
+  for (const [name, info] of outbound) {
+    if (info) schemas.set(name, info);
+  }
+  const members = new Set(outbound.keys());
+  const emits = goEmitSites(root);
+  const structTags = goStructTags(root);
   const report = runAudit({ schemas, members, emits, structTags });
+  const staleExemptions = staleEmitExemptions({ schemas, members, emits });
+  return { schemas, members, emits, structTags, report, staleExemptions };
+}
+
+if (isMain) {
+  const { members, emits, report, staleExemptions } = runEmitAudit(ROOT);
+  if (staleExemptions.length) {
+    report.staleExemptions = staleExemptions;
+  }
 
   if (process.argv.includes("--json")) {
     console.log(JSON.stringify(report, null, 2));
@@ -779,15 +903,10 @@ if (isMain) {
     console.log(
       `协议出站类型: ${members.size}   Go 字面量: ${emits.literals.size}   Go 变量型: ${emits.dynamic.size}`,
     );
-    const hasGaps =
-      report.missing.length +
-        report.optionalGaps.length +
-        report.nulledOptional.length +
-        report.neverSent.length >
-      0;
+    const hasGaps = hasBlockingGaps(report);
     if (!hasGaps) {
       console.log(
-        `出站字段对账: OK (MISSING 0, OPTIONAL_GAP 0, NULLED_OPTIONAL 0, NEVER_SENT 0; UNVERIFIED ${report.unverified.length})`,
+        `出站字段对账: OK (MISSING 0, OPTIONAL_GAP 0, NULLED_OPTIONAL 0, NEVER_SENT 0; UNVERIFIED ${report.unverified.length}; DYNAMIC ${report.dynamicPayloads.length})`,
       );
     }
     if (verbose || report.missing.length > 0) {
@@ -817,6 +936,10 @@ if (isMain) {
       for (const row of report.neverSent) console.log(`  ${row.type}`);
     }
     if (verbose) {
+      console.log(
+        `\n== DYNAMIC_PAYLOAD（Go 发送点 payload 是变量或动态 key）${report.dynamicPayloads.length} ==`,
+      );
+      for (const type of report.dynamicPayloads) console.log(`  ${type}`);
       console.log(`\n== UNVERIFIED（payload 是变量，需人工核对）${report.unverified.length} ==`);
       for (const row of report.unverified.slice(0, 20)) {
         console.log(
@@ -828,6 +951,10 @@ if (isMain) {
         `UNVERIFIED（payload 是变量，需人工核对）: ${report.unverified.length} 条 — 用 --verbose 查看明细`,
       );
     }
+    if (staleExemptions.length > 0) {
+      console.log(`\n== STALE_EXEMPTIONS（请删除过期豁免）${staleExemptions.length} ==`);
+      for (const row of staleExemptions) console.log(`  ${row}`);
+    }
   }
-  process.exit(report.missing.length + report.neverSent.length > 0 ? 1 : 0);
+  process.exit(hasBlockingGaps(report) || staleExemptions.length > 0 ? 1 : 0);
 }

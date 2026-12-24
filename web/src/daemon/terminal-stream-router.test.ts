@@ -1,4 +1,4 @@
-import { TerminalStreamOpcode } from "@/protocol/binary-frames/index";
+import { TerminalStreamOpcode } from "@/protocol/binary-frames/terminal";
 import { describe, expect, test } from "vitest";
 
 import { TerminalStreamRouter, type TerminalStreamEvent } from "./terminal-stream-router.js";

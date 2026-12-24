@@ -1,7 +1,7 @@
 import type { CheckoutDiffUpdate, ParsedDiffFile } from "@/protocol/messages";
 
 type CheckoutError = CheckoutDiffUpdate["payload"]["error"];
-import { DiffOpcode, type DiffFrame } from "@/protocol/binary-frames/index";
+import { DiffOpcode, type DiffFrame } from "@/protocol/binary-frames/diff";
 
 // One comparison revision is delivered as Begin, Bodies, End. Files the daemon did not send kept
 // their identity, so the cache retains their previous bodies instead of re-parsing or clearing

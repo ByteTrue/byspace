@@ -8,7 +8,7 @@ import {
   encodeTerminalResizePayload,
   encodeTerminalSnapshotPayload,
   encodeTerminalStreamFrame,
-} from "./index.js";
+} from "./terminal.js";
 
 describe("terminal binary frames", () => {
   it("encodes output frames as opcode plus slot plus payload", () => {

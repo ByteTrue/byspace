@@ -1,4 +1,4 @@
-import { RELAY_ROUTE_ID_PATTERN, type ConnectionOffer } from "./connection-offer";
+import { RELAY_ROUTE_ID_PATTERN, type ConnectionOffer } from "./connection-offer.js";
 
 export interface HostPortParts {
   host: string;
