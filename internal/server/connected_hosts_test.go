@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -557,6 +558,33 @@ func TestConnectedHostsPublishCapabilityErrorWithRetryState(t *testing.T) {
 	}
 	hosts.setStatusConnecting(id, 1)
 	checkConnecting()
+}
+
+func TestConnectedHostsNotifyObserversWhenRetryBegins(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const id = "peer"
+		hosts := &connectedHosts{rows: []*storedConnectedHost{{
+			RegistrationID: id, Enabled: true, Status: "connecting", generation: 2,
+		}}}
+		next := formatHostTime(time.Now().Add(time.Minute))
+		hosts.setOfflineState(id, 2, "host_offline", "Connection interrupted", &next)
+		updates := make(chan map[string]any, 3)
+		hosts.onChanged = func() { updates <- hosts.list()["hosts"].([]map[string]any)[0] }
+		hosts.setStatusConnecting(id, 1)
+		synctest.Wait()
+		if len(updates) != 0 {
+			t.Fatal("a replaced link published a retry")
+		}
+		hosts.setStatusConnecting(id, 2)
+		hosts.setStatusConnecting(id, 2)
+		synctest.Wait()
+		if len(updates) != 1 {
+			t.Fatalf("retry notifications = %d, want one for the transition", len(updates))
+		}
+		if row := <-updates; row["status"] != "connecting" || row["error"] != nil || row["nextRetryAt"] != nil {
+			t.Fatalf("retry still shows stale failure: %+v", row)
+		}
+	})
 }
 
 func TestConnectedHostsUnsupportedCapabilityRetriesUntilUpgraded(t *testing.T) {

@@ -822,10 +822,14 @@ func (r *connectedHosts) setStatusConnecting(registrationID string, generation u
 		r.mu.Unlock()
 		return
 	}
+	changed := row.Status != "connecting" || row.NextRetryAt != nil || row.Error != nil
 	row.Status = "connecting"
 	row.NextRetryAt = nil
 	row.Error = nil
 	r.mu.Unlock()
+	if changed {
+		r.notifyChanged()
+	}
 }
 
 // sortedHostKeys is used by tests for deterministic ordering helpers.
