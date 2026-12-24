@@ -490,8 +490,27 @@ function labelSnapshot(
   };
 }
 
-async function flushPromises(): Promise<void> {
-  for (let i = 0; i < 4; i += 1) await Promise.resolve();
+function sameLabelDefinitions(
+  actual: LabelListResult["labels"] | undefined,
+  expected: LabelListResult["labels"],
+): boolean {
+  if (!actual || actual.length !== expected.length) return false;
+  return expected.every(
+    (label, index) => actual[index]?.name === label.name && actual[index]?.color === label.color,
+  );
+}
+
+function waitForHostLabels(serverId: string, expected: LabelListResult["labels"]): Promise<void> {
+  if (sameLabelDefinitions(useWorkspaceLabels.getState().hosts[serverId]?.labels, expected)) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const unsubscribe = useWorkspaceLabels.subscribe((state) => {
+      if (!sameLabelDefinitions(state.hosts[serverId]?.labels, expected)) return;
+      unsubscribe();
+      resolve();
+    });
+  });
 }
 
 describe("workspace label connection sync", () => {
@@ -529,16 +548,40 @@ describe("workspace label connection sync", () => {
       fake.receiveListResponse(
         labelSnapshot(requests[2].requestId, "gen-1", 3, [{ name: "C", color: "sky" }]),
       );
-      await flushPromises();
+      await waitForHostLabels(serverId, [{ name: "C", color: "sky" }]);
       expect(useWorkspaceLabels.getState().hosts[serverId]?.labels).toEqual([
         { name: "C", color: "sky" },
       ]);
 
-      // The older response resolves last with an older snapshot and must not replace C.
+      // The older response resolves last with an older snapshot and must not replace C. A
+      // follow-up refresh publishes an observable completion after the older continuation runs.
+      const observed: LabelListResult["labels"][] = [];
+      const nextPublish = new Promise<void>((resolve) => {
+        const unsubscribe = useWorkspaceLabels.subscribe((state) => {
+          const labels = state.hosts[serverId]?.labels;
+          if (!labels) return;
+          observed.push(labels);
+          unsubscribe();
+          resolve();
+        });
+      });
       fake.receiveListResponse(
         labelSnapshot(requests[1].requestId, "gen-1", 2, [{ name: "B", color: "sky" }]),
       );
-      await flushPromises();
+      fake.receiveUpdate({
+        kind: "upsert",
+        label: { name: "D", color: "amber" },
+        generation: "gen-1",
+        seq: 10,
+      });
+      const followUpRequests = fake.listRequests();
+      expect(followUpRequests).toHaveLength(4);
+      expect(followUpRequests[3].sync).toEqual({ generation: "gen-1", afterSeq: 3 });
+      fake.receiveListResponse(
+        labelSnapshot(followUpRequests[3].requestId, "gen-1", 3, [{ name: "C", color: "sky" }]),
+      );
+      await nextPublish;
+      expect(observed).toEqual([[{ name: "C", color: "sky" }]]);
       expect(useWorkspaceLabels.getState().hosts[serverId]?.labels).toEqual([
         { name: "C", color: "sky" },
       ]);

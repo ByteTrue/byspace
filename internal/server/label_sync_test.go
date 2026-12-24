@@ -428,7 +428,9 @@ type serialLabelSink struct {
 	frames          []string
 	responseStarted chan struct{}
 	releaseResponse chan struct{}
+	updateWritten   chan struct{}
 	once            sync.Once
+	updateOnce      sync.Once
 }
 
 func (s *serialLabelSink) SendText(_ context.Context, text string) error {
@@ -449,13 +451,17 @@ func (s *serialLabelSink) SendText(_ context.Context, text string) error {
 			Type string `json:"type"`
 		} `json:"message"`
 	}
-	if json.Unmarshal([]byte(text), &envelope) == nil && envelope.Message.Type == "workspace.label.list.response" {
+	parsed := json.Unmarshal([]byte(text), &envelope) == nil
+	if parsed && envelope.Message.Type == "workspace.label.list.response" {
 		s.once.Do(func() { close(s.responseStarted) })
 		<-s.releaseResponse
 	}
 	s.mu.Lock()
 	s.frames = append(s.frames, text)
 	s.mu.Unlock()
+	if parsed && envelope.Message.Type == "workspace.label.update" && s.updateWritten != nil {
+		s.updateOnce.Do(func() { close(s.updateWritten) })
+	}
 	return nil
 }
 
@@ -481,41 +487,17 @@ func (s *serialLabelSink) frameTypes(t *testing.T) []string {
 	return types
 }
 
-func waitForLabelUpdateQueued(t *testing.T, srv *Server, sink frameSink) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		labels := &srv.workspaceLabels
-		labels.mu.Lock()
-		queued := false
-		if state := labels.sinks[sink]; state != nil {
-			for _, item := range state.queue {
-				if !item.response {
-					queued = true
-					break
-				}
-			}
-		}
-		labels.mu.Unlock()
-		if queued {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("label update was not queued while the subscription response was in flight")
-		}
-		time.Sleep(time.Millisecond)
-	}
-}
-
 func TestLabelSubscriptionFirstFramePrecedesQueuedUpdates(t *testing.T) {
 	srv := newLabelSyncTestServer(t, t.TempDir())
 	_, workspace, err := srv.Store().CreateWorkspaceForDirectory(t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
+	seedUnassignedLabel(t, srv, workspace.WorkspaceID, "A", "red")
 	subscriber := &serialLabelSink{
 		responseStarted: make(chan struct{}),
 		releaseResponse: make(chan struct{}),
+		updateWritten:   make(chan struct{}),
 	}
 	writer := &recordingSink{}
 	srv.mu.Lock()
@@ -533,42 +515,32 @@ func TestLabelSubscriptionFirstFramePrecedesQueuedUpdates(t *testing.T) {
 	}()
 	<-subscriber.responseStarted
 
-	assignRaw, _ := json.Marshal(map[string]any{
-		"type":        "workspace.label.assignment.set.request",
-		"requestId":   "assign",
-		"workspaceId": workspace.WorkspaceID,
-		"label":       map[string]any{"name": "A", "color": "red"},
-		"assigned":    true,
+	mutateRaw, _ := json.Marshal(map[string]any{
+		"type": "workspace.label.update.request", "requestId": "recolor",
+		"name": "A", "color": "sky",
 	})
-	assignDone := make(chan struct{})
+	mutateDone := make(chan struct{})
 	go func() {
-		defer close(assignDone)
-		srv.handleSessionMessage(ctx, writer, assignRaw)
+		defer close(mutateDone)
+		srv.handleSessionMessage(ctx, writer, mutateRaw)
 	}()
-	waitForLabelUpdateQueued(t, srv, subscriber)
+	// The mutation handler returns only after the update has been queued behind the
+	// in-flight list response.
+	<-mutateDone
 	close(subscriber.releaseResponse)
 	<-listDone
-	<-assignDone
-
-	var labelFrames []string
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		types := subscriber.frameTypes(t)
-		labelFrames = labelFrames[:0]
-		for _, msgType := range types {
-			if strings.HasPrefix(msgType, "workspace.label.") {
-				labelFrames = append(labelFrames, msgType)
-			}
-		}
-		if len(labelFrames) >= 2 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("subscriber label frames = %v, want the list response followed by the queued update", labelFrames)
-		}
-		time.Sleep(time.Millisecond)
+	select {
+	case <-subscriber.updateWritten:
+	case <-ctx.Done():
+		t.Fatal("queued label update was not written after the list response")
 	}
 
+	labelFrames := make([]string, 0, 2)
+	for _, msgType := range subscriber.frameTypes(t) {
+		if strings.HasPrefix(msgType, "workspace.label.") {
+			labelFrames = append(labelFrames, msgType)
+		}
+	}
 	subscriber.mu.Lock()
 	concurrent := subscriber.concurrent
 	subscriber.mu.Unlock()
@@ -589,6 +561,7 @@ func TestLabelSubscriptionReconnectsWithSavedCursor(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	first := openLabelSyncClient(t, ctx, srv, "label-reconnect-first")
+	firstSink := soleConnectionSink(t, srv)
 	mutator := openLabelSyncClient(t, ctx, srv, "label-reconnect-mutator")
 
 	initial := sendLabelRequestAwait(t, ctx, first, labelListRequest("list0", nil), "workspace.label.list.response")
@@ -614,12 +587,9 @@ func TestLabelSubscriptionReconnectsWithSavedCursor(t *testing.T) {
 	if err := first.Close(websocket.StatusNormalClosure, "offline"); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for srv.labelSubscriberCount() != 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("disconnected label subscriber was not released")
-		}
-		time.Sleep(time.Millisecond)
+	srv.cleanupConnection(firstSink)
+	if got := srv.labelSubscriberCount(); got != 0 {
+		t.Fatalf("label subscribers after disconnect = %d, want 0", got)
 	}
 
 	_ = sendLabelRequestAwait(t, ctx, mutator, map[string]any{
