@@ -251,8 +251,8 @@ snapshot so a mixed edit can apply its live subset and still name the paths that
     skills?: {
       selection?: { mode: "all" } | { mode: "custom", skills: string[] }
     },
-    // ProviderOverrideSchema. Custom provider IDs must declare `extends` (one of the
-    // built-ins or `"acp"`) and `label`. See `provider-config.ts`.
+    // ProviderOverrideSchema. Custom provider IDs must declare `extends` (a built-in, an
+    // opt-in native provider, another configured provider, or `"acp"`) and `label`. See `provider-config.ts`.
     providers: Record<providerId, ProviderOverride>,
     metadataGeneration: {
       providers: [{ provider, model?, thinkingOptionId? }],

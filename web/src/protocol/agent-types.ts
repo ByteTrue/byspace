@@ -106,6 +106,8 @@ export interface ProviderSnapshotEntry {
   defaultModeId?: string | null;
   /** User-picked model IDs, in display order. Pickers show these first and fold the rest. */
   shownModels?: string[];
+  /** Whether this provider resolves to a Chief-capable protocol (Pi RPC or OpenCode HTTP). */
+  supportsChief?: boolean;
 }
 
 export interface AgentFeatureToggle {
