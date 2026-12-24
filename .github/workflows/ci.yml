@@ -79,7 +79,6 @@ jobs:
           scripts/server-record-lock.test.mjs
           scripts/config-schema.test.mjs
           scripts/terminal-hook-providers.test.mjs
-          scripts/web-layout.test.mjs
           scripts/merge-ticket-worktree.test.mjs
           scripts/prepare-agent-worktree.test.mjs
           scripts/verify-parity.test.mjs
@@ -178,6 +177,10 @@ jobs:
 
       - name: Install dependencies
         run: node scripts/npm-retry.mjs ci
+
+      # The layout checks parse imports with the installed TypeScript compiler.
+      - name: Check Web layout
+        run: node --test scripts/web-layout.test.mjs
 
       - name: Typecheck all packages
         run: npm run typecheck
