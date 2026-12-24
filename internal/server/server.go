@@ -1508,8 +1508,8 @@ func (s *Server) serveSessionOnSinkGreeted(
 	s.notePRStatusConnectionsChanged()
 	defer func() {
 		inbound.cancelSession()
-		s.cleanupConnection(sink)
 		inbound.wait()
+		s.cleanupConnection(sink)
 	}()
 
 	// A socket that never sends `hello` holds a connection slot and a goroutine forever.
@@ -1646,7 +1646,7 @@ func (s *Server) ensureTerminalSlot(slot uint8, sink frameSink) *terminal.Sessio
 }
 
 func (inbound *inboundSession) handleTextFrame(raw []byte) {
-	s, ctx, sink := inbound.server, inbound.ctx, inbound.sink
+	s, ctx, sink := inbound.server, inbound.rpcCtx, inbound.sink
 	var envelope struct {
 		Type            string          `json:"type"`
 		ConnectionID    string          `json:"connectionId"`

@@ -14,12 +14,14 @@ func TestServerCloseCancelsAndWaitsForProviderRefreshProbe(t *testing.T) {
 	clock := &catalogScheduleClock{now: time.Unix(0, 0)}
 	started := make(chan struct{})
 	canceled := make(chan struct{})
+	exited := make(chan struct{})
 	release := make(chan struct{})
 	var startOnce, cancelOnce, releaseOnce sync.Once
 	releaseProbe := func() { releaseOnce.Do(func() { close(release) }) }
 	t.Cleanup(releaseProbe)
 
 	refresh := func(ctx context.Context, _ string) {
+		defer close(exited)
 		startOnce.Do(func() { close(started) })
 		<-ctx.Done()
 		cancelOnce.Do(func() { close(canceled) })
@@ -32,13 +34,16 @@ func TestServerCloseCancelsAndWaitsForProviderRefreshProbe(t *testing.T) {
 	awaitCatalogSignal(t, started)
 
 	closeDone := make(chan error, 1)
-	go func() { closeDone <- srv.Close() }()
+	go func() {
+		err := srv.Close()
+		select {
+		case <-exited:
+		default:
+			t.Error("Close returned before the canceled provider probe exited")
+		}
+		closeDone <- err
+	}()
 	awaitCatalogSignal(t, canceled)
-	select {
-	case err := <-closeDone:
-		t.Fatalf("Close returned while a canceled provider refresh probe was still running: %v", err)
-	case <-time.After(200 * time.Millisecond):
-	}
 	releaseProbe()
 	select {
 	case err := <-closeDone:

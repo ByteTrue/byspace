@@ -9,8 +9,8 @@ import (
 	"time"
 )
 
-// Each physical or virtual connection has a fixed number of async RPC slots.
-// Ordinary RPCs and the global Skills FIFO share its pending count and byte budget.
+// Ordinary RPCs, ordered registrations and Skills share each connection's
+// active slots. Queued RPCs and Skills also share a count and byte budget.
 const (
 	inboundHandlerConcurrency = 8
 	inboundPendingLimit       = 32
@@ -23,18 +23,19 @@ type inboundSession struct {
 
 	// Shutdown cancels RPCs but drains Skills commands from still-connected clients.
 	// Disconnect cancels both, including commands waiting behind another client.
-	connection context.Context
-	disconnect context.CancelFunc
-	ctx        context.Context
-	cancel     context.CancelFunc
+	connectionCtx context.Context
+	disconnect    context.CancelFunc
+	rpcCtx        context.Context
+	cancelRPCs    context.CancelFunc
 
 	mu            sync.Mutex
 	closed        bool
-	running       int
+	slots         chan struct{}
 	queue         []json.RawMessage
 	pendingSkills int
 	queuedBytes   int
-	wg            sync.WaitGroup
+	active        int // Includes ordered calls and the current Skills job.
+	onDrained     func()
 }
 
 func (s *Server) openInboundSession(parent context.Context, sink frameSink) *inboundSession {
@@ -46,7 +47,8 @@ func (s *Server) openInboundSession(parent context.Context, sink frameSink) *inb
 	connection, disconnect := context.WithCancel(parent)
 	ctx, cancel := context.WithCancel(connection)
 	session := &inboundSession{
-		server: s, sink: sink, connection: connection, disconnect: disconnect, ctx: ctx, cancel: cancel,
+		server: s, sink: sink, slots: make(chan struct{}, inboundHandlerConcurrency),
+		connectionCtx: connection, disconnect: disconnect, rpcCtx: ctx, cancelRPCs: cancel,
 	}
 	if s.inboundSessions == nil {
 		s.inboundSessions = make(map[*inboundSession]struct{})
@@ -74,7 +76,7 @@ func (s *Server) shutdownInboundHandlers() {
 	s.inboundMu.Unlock()
 
 	for session := range sessions {
-		session.cancel()
+		session.cancelRPCs()
 	}
 	s.skillsQueue.stop()
 	s.inboundHandlers.Wait()
@@ -85,6 +87,8 @@ func (session *inboundSession) cancelSession() {
 	session.closed = true
 	session.queue = nil
 	hasSkills := session.pendingSkills > 0
+	session.pendingSkills = 0
+	session.queuedBytes = 0
 	session.mu.Unlock()
 	session.disconnect()
 	if hasSkills {
@@ -95,31 +99,48 @@ func (session *inboundSession) cancelSession() {
 	session.server.inboundMu.Unlock()
 }
 
+// Called once after cancellation. A virtual handler can close its own sink,
+// so it must hand off cleanup to the last handler instead of waiting for itself.
+func (session *inboundSession) afterDrain(cleanup func()) {
+	session.mu.Lock()
+	if session.active != 0 {
+		session.onDrained = cleanup
+		session.mu.Unlock()
+		return
+	}
+	session.mu.Unlock()
+	cleanup()
+}
+
 func (session *inboundSession) wait() {
-	session.wg.Wait()
+	done := make(chan struct{})
+	session.afterDrain(func() { close(done) })
+	<-done
 }
 
 func (session *inboundSession) dispatch(raw json.RawMessage) {
-	// Registration must finish before the next frame (e.g. the first upload chunk).
-	if sessionMessageNeedsOrder(raw) {
-		if session.ctx.Err() == nil && session.server.beginInboundHandler() {
-			defer session.server.inboundHandlers.Done()
-			session.handle(session.ctx, raw)
-		}
-		return
-	}
+	ordered := sessionMessageNeedsOrder(raw)
 	serial := sessionMessageSerializes(raw)
 	session.mu.Lock()
-	if session.closed || session.ctx.Err() != nil {
+	if session.closed || session.rpcCtx.Err() != nil {
 		session.mu.Unlock()
 		return
 	}
-	if !serial && session.running < inboundHandlerConcurrency {
-		session.startHandlerLocked(raw)
+	// Never queue a registration behind its own first binary chunk. Admit
+	// it inline or reject it explicitly before reading the next frame.
+	if !serial && session.trySlotLocked() {
+		if !ordered {
+			session.startHandlerLocked(raw)
+			session.mu.Unlock()
+			return
+		}
 		session.mu.Unlock()
+		defer session.server.inboundHandlers.Done()
+		defer session.handlerFinished()
+		session.handle(session.rpcCtx, raw)
 		return
 	}
-	if len(session.queue)+session.pendingSkills >= inboundPendingLimit || session.queuedBytes+len(raw) > inboundPendingByteLimit {
+	if ordered || len(session.queue)+session.pendingSkills >= inboundPendingLimit || session.queuedBytes+len(raw) > inboundPendingByteLimit {
 		session.mu.Unlock()
 		session.rejectOverflow(raw)
 		return
@@ -134,42 +155,60 @@ func (session *inboundSession) dispatch(raw json.RawMessage) {
 	session.mu.Unlock()
 
 	// Enqueue on the read loop to preserve arrival order across Skills mutations.
-	if !session.server.skillsQueue.enqueueFor(session.connection, func() { session.runSkills(raw) }) {
+	if !session.server.skillsQueue.enqueueFor(session.connectionCtx, func() { session.runSkills(raw) }) {
 		session.mu.Lock()
-		session.pendingSkills--
-		session.queuedBytes -= len(raw)
+		if !session.closed {
+			session.pendingSkills--
+			session.queuedBytes -= len(raw)
+		}
 		session.mu.Unlock()
-		if session.connection.Err() == nil {
+		if session.connectionCtx.Err() == nil {
 			_ = session.sink.Close(wsCloseServerShutdown, "Server shutting down")
 		}
 	}
 }
 
 func (session *inboundSession) runSkills(raw json.RawMessage) {
+	// Wait only on the FIFO worker, never the read loop. On shutdown, the
+	// ordinary RPCs are canceled first so accepted Skills can take their slots.
+	select {
+	case session.slots <- struct{}{}:
+	case <-session.connectionCtx.Done():
+		return
+	}
 	session.mu.Lock()
-	session.pendingSkills--
-	session.queuedBytes -= len(raw)
-	if session.closed || session.connection.Err() != nil {
+	if session.closed || session.connectionCtx.Err() != nil {
+		<-session.slots
 		session.mu.Unlock()
 		return
 	}
-	session.wg.Add(1)
+	session.pendingSkills--
+	session.queuedBytes -= len(raw)
+	session.active++
 	session.mu.Unlock()
-	defer session.wg.Done()
-	session.handle(session.connection, raw)
+	defer session.handlerFinished()
+	session.handle(session.connectionCtx, raw)
+}
+
+func (session *inboundSession) trySlotLocked() bool {
+	select {
+	case session.slots <- struct{}{}:
+	default:
+		return false
+	}
+	if !session.server.beginInboundHandler() {
+		<-session.slots
+		return false
+	}
+	session.active++
+	return true
 }
 
 func (session *inboundSession) startHandlerLocked(raw json.RawMessage) {
-	if !session.server.beginInboundHandler() {
-		return
-	}
-	session.running++
-	session.wg.Add(1)
 	go func() {
 		defer session.server.inboundHandlers.Done()
-		defer session.wg.Done()
 		defer session.handlerFinished()
-		session.handle(session.ctx, raw)
+		session.handle(session.rpcCtx, raw)
 	}()
 }
 
@@ -186,16 +225,23 @@ func (session *inboundSession) handle(ctx context.Context, raw json.RawMessage) 
 
 func (session *inboundSession) handlerFinished() {
 	session.mu.Lock()
-	defer session.mu.Unlock()
-	session.running--
-	if session.closed || session.ctx.Err() != nil || len(session.queue) == 0 {
-		return
+	session.active--
+	<-session.slots
+	if !session.closed && session.rpcCtx.Err() == nil && len(session.queue) > 0 && session.trySlotLocked() {
+		raw := session.queue[0]
+		session.queue[0] = nil
+		session.queue = session.queue[1:]
+		session.queuedBytes -= len(raw)
+		session.startHandlerLocked(raw)
 	}
-	raw := session.queue[0]
-	session.queue[0] = nil
-	session.queue = session.queue[1:]
-	session.queuedBytes -= len(raw)
-	session.startHandlerLocked(raw)
+	var cleanup func()
+	if session.active == 0 {
+		cleanup, session.onDrained = session.onDrained, nil
+	}
+	session.mu.Unlock()
+	if cleanup != nil {
+		cleanup()
+	}
 }
 
 func (session *inboundSession) rejectOverflow(raw json.RawMessage) {
@@ -206,7 +252,7 @@ func (session *inboundSession) rejectOverflow(raw json.RawMessage) {
 	if json.Unmarshal(raw, &base) != nil || base.RequestID == "" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(session.ctx, 2*time.Second)
+	ctx, cancel := context.WithTimeout(session.rpcCtx, 2*time.Second)
 	defer cancel()
 	_ = session.server.sendSessionMsg(ctx, session.sink, "rpc_error", map[string]any{
 		"requestId":   base.RequestID,

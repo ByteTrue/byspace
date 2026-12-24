@@ -17,12 +17,6 @@ import (
 	"github.com/coder/websocket"
 )
 
-// These match the bounded per-connection admission configured by the server.
-const (
-	testInboundConcurrency = 8
-	testInboundQueue       = 32
-)
-
 type blockingUsageTransport struct {
 	started   chan struct{}
 	canceled  chan struct{}
@@ -45,6 +39,7 @@ func newBlockingUsageTransport(afterHold <-chan struct{}) *blockingUsageTranspor
 func (b *blockingUsageTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	b.calls.Add(1)
 	active := b.active.Add(1)
+	defer b.active.Add(-1)
 	for {
 		previous := b.maxActive.Load()
 		if active <= previous || b.maxActive.CompareAndSwap(previous, active) {
@@ -53,7 +48,6 @@ func (b *blockingUsageTransport) RoundTrip(r *http.Request) (*http.Response, err
 	}
 	b.started <- struct{}{}
 	<-r.Context().Done()
-	b.active.Add(-1)
 	b.canceledCalls.Add(1)
 	b.canceled <- struct{}{}
 	if b.afterHold != nil {
@@ -169,15 +163,15 @@ func TestConnectionInboundConcurrencyQueueAndDisconnectCancellation(t *testing.T
 	t.Cleanup(cancel)
 	ws := dialOpenSession(t, ctx, wsURL, "bounded-connection")
 
-	for index := 0; index < testInboundConcurrency; index++ {
+	for index := 0; index < inboundHandlerConcurrency; index++ {
 		sendSessionFrame(t, ctx, ws, slowUsageRequest(fmt.Sprintf("running-%d", index)))
 	}
-	awaitTransportSignal(t, transport.started, testInboundConcurrency, "running handlers start")
-	if got := transport.maxActive.Load(); got != testInboundConcurrency {
-		t.Fatalf("max concurrent handlers = %d, want %d", got, testInboundConcurrency)
+	awaitTransportSignal(t, transport.started, inboundHandlerConcurrency, "running handlers start")
+	if got := transport.maxActive.Load(); got != inboundHandlerConcurrency {
+		t.Fatalf("max concurrent handlers = %d, want %d", got, inboundHandlerConcurrency)
 	}
 
-	for index := 0; index < testInboundQueue; index++ {
+	for index := 0; index < inboundPendingLimit; index++ {
 		sendSessionFrame(t, ctx, ws, slowUsageRequest(fmt.Sprintf("queued-%d", index)))
 	}
 	sendSessionFrame(t, ctx, ws, slowUsageRequest("overflow"))
@@ -191,22 +185,121 @@ func TestConnectionInboundConcurrencyQueueAndDisconnectCancellation(t *testing.T
 	if rejected["code"] != "resource_limit" {
 		t.Fatalf("overflow error = %+v", rejected)
 	}
-	if got := transport.calls.Load(); got != testInboundConcurrency {
-		t.Fatalf("started %d handlers, want %d", got, testInboundConcurrency)
+	if got := transport.calls.Load(); got != inboundHandlerConcurrency {
+		t.Fatalf("started %d handlers, want %d", got, inboundHandlerConcurrency)
 	}
 
 	if err := ws.CloseNow(); err != nil {
 		t.Fatal(err)
 	}
-	awaitTransportSignal(t, transport.canceled, testInboundConcurrency, "disconnect cancels running handlers")
+	awaitTransportSignal(t, transport.canceled, inboundHandlerConcurrency, "disconnect cancels running handlers")
 	if err := srv.Close(); err != nil {
 		t.Fatalf("Close after disconnect: %v", err)
 	}
-	if got := transport.calls.Load(); got != testInboundConcurrency {
-		t.Fatalf("queued handlers started after disconnect: calls = %d, want %d", got, testInboundConcurrency)
+	if got := transport.calls.Load(); got != inboundHandlerConcurrency {
+		t.Fatalf("queued handlers started after disconnect: calls = %d, want %d", got, inboundHandlerConcurrency)
 	}
-	if got := transport.maxActive.Load(); got != testInboundConcurrency {
-		t.Fatalf("max concurrent handlers = %d, want %d", got, testInboundConcurrency)
+	if got := transport.maxActive.Load(); got != inboundHandlerConcurrency {
+		t.Fatalf("max concurrent handlers = %d, want %d", got, inboundHandlerConcurrency)
+	}
+}
+
+// Disconnect cancels the request immediately. Its resources must survive until
+// the in-flight transport has returned, including cancellation cleanup.
+func TestDirectInboundDrainsBeforeReleasingSubscriptions(t *testing.T) {
+	hold := make(chan struct{})
+	release := sync.OnceFunc(func() { close(hold) })
+	transport := newBlockingUsageTransport(hold)
+	srv, wsURL := newInboundTestServer(t, transport)
+	t.Cleanup(release)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ws := dialOpenSession(t, ctx, wsURL, "inbound-drain")
+	sendSessionFrame(t, ctx, ws, slowUsageRequest("drain"))
+	awaitTransportSignal(t, transport.started, 1, "usage handler started")
+	sinks := activeConnectionSinks(srv)
+	unsubscribed := make(chan int64, 1)
+	if len(sinks) != 1 || !srv.registerTerminalSubscription(sinks[0], "probe", func() { unsubscribed <- transport.active.Load() }) {
+		t.Fatal("direct subscription missing")
+	}
+	if err := ws.CloseNow(); err != nil {
+		t.Fatal(err)
+	}
+	awaitTransportSignal(t, transport.canceled, 1, "disconnect cancels the RPC")
+	release()
+	select {
+	case running := <-unsubscribed:
+		if running != 0 {
+			t.Fatalf("direct sink released subscriptions with %d active RPCs", running)
+		}
+	case <-ctx.Done():
+		t.Fatal("direct handler failed to release its subscriptions")
+	}
+	waitForSinkReleased(t, srv, sinks[0])
+}
+
+// The RPC itself may close the routed sink (e.g. a failed host-link write).
+// Closing must cancel the RPC without freeing its state underneath it or
+// waiting synchronously for the current goroutine to return.
+type selfClosingUsageTransport struct {
+	started   chan struct{}
+	closeSink chan frameSink
+	returned  atomic.Bool
+}
+
+func (p *selfClosingUsageTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	close(p.started)
+	defer p.returned.Store(true)
+	select {
+	case sink := <-p.closeSink:
+		_ = sink.Close(websocket.StatusGoingAway, "route failed")
+	case <-r.Context().Done():
+	}
+	<-r.Context().Done()
+	return nil, r.Context().Err()
+}
+
+func TestVirtualInboundSelfCloseDrainsBeforeReleasingSubscriptions(t *testing.T) {
+	transport := &selfClosingUsageTransport{started: make(chan struct{}), closeSink: make(chan frameSink, 1)}
+	srv, wsURL := newInboundTestServer(t, transport)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	owner := dialOpenSession(t, ctx, wsURL, "inbound-owner")
+	opened := hostRPCRequest(t, ctx, owner, map[string]any{
+		"type": "hosts.link.open.request", "requestId": "open", "channelId": "channel",
+	}, "hosts.link.open.response")
+	routeID := opened["routeId"].(string)
+	sendSessionFrame(t, ctx, owner, map[string]any{
+		"type": "hosts.route.frame.request", "routeId": routeID, "binary": false,
+		"data": `{"type":"hello","clientId":"routed-usage","clientType":"browser","protocolVersion":1}`,
+	})
+	readHostRouteDataUntil(t, ctx, owner, routeID, isHostRouteServerInfo)
+	sendRouteSessionFrame(t, ctx, owner, routeID, slowUsageRequest("self-close"))
+	awaitTransportSignal(t, transport.started, 1, "routed usage handler started")
+	srv.mu.Lock()
+	sink := srv.hostLinkChannels[routeID].virtualSink
+	srv.mu.Unlock()
+	unsubscribed := make(chan bool, 1)
+	if !srv.registerTerminalSubscription(sink, "probe", func() { unsubscribed <- transport.returned.Load() }) {
+		t.Fatal("routed subscription missing")
+	}
+	transport.closeSink <- sink
+	closed := readUntilSessionType(t, ctx, owner, "hosts.route.closed", "")
+	if closed["subscriptionId"] != routeID {
+		t.Fatalf("wrong route closed: %v", closed)
+	}
+	select {
+	case drained := <-unsubscribed:
+		if !drained {
+			t.Fatal("routed sink released its subscriptions inside the RPC that closed it")
+		}
+	case <-ctx.Done():
+		t.Fatal("routed handler failed to release its subscriptions")
+	}
+	waitForSinkReleased(t, srv, sink)
+	pong := sendSessionAwait(t, ctx, owner, map[string]any{"type": "ping", "requestId": "parent-alive", "connectionSentAt": 1}, "pong")
+	if pong["requestId"] != "parent-alive" {
+		t.Fatalf("routed failure broke parent transport: %v", pong)
 	}
 }
 
@@ -227,13 +320,14 @@ func TestServerCloseCancelsAndWaitsForInboundHandlers(t *testing.T) {
 	awaitTransportSignal(t, transport.started, 1, "slow handler starts")
 
 	closeDone := make(chan error, 1)
-	go func() { closeDone <- srv.Close() }()
+	go func() {
+		err := srv.Close()
+		if active := transport.active.Load(); active != 0 {
+			t.Errorf("Close returned with %d canceled transports still unwinding", active)
+		}
+		closeDone <- err
+	}()
 	awaitTransportSignal(t, transport.canceled, 1, "server Close cancels the handler")
-	select {
-	case err := <-closeDone:
-		t.Fatalf("Close returned while a canceled inbound handler was still unwinding: %v", err)
-	case <-time.After(200 * time.Millisecond):
-	}
 	release()
 	select {
 	case err := <-closeDone:
@@ -301,7 +395,7 @@ func TestSkillsShareConnectionPendingLimitAndDoNotReplyAfterDisconnect(t *testin
 	sink := &recordingSink{}
 	index := 0
 	srv.serveSessionOnSinkGreeted(t.Context(), sink, func(context.Context) (e2ee.Frame, error) {
-		if index > testInboundQueue {
+		if index > inboundPendingLimit {
 			return e2ee.Frame{}, context.Canceled
 		}
 		frame := fmt.Sprintf(`{"type":"session","message":{"type":"agent.skills.get_status.request","requestId":"skills-%d"}}`, index)
@@ -312,13 +406,64 @@ func TestSkillsShareConnectionPendingLimitAndDoNotReplyAfterDisconnect(t *testin
 		t.Fatalf("received %d replies behind a blocked skills queue, want exactly one overflow error", got)
 	}
 	rejected := lastSessionPayload[map[string]any](t, sink, "rpc_error")
-	if rejected["code"] != "resource_limit" || rejected["requestId"] != fmt.Sprintf("skills-%d", testInboundQueue) {
+	if rejected["code"] != "resource_limit" || rejected["requestId"] != fmt.Sprintf("skills-%d", inboundPendingLimit) {
 		t.Fatalf("unexpected rejection: %+v", rejected)
 	}
 	release()
 	srv.skillsQueue.stop()
 	if got := sink.count(); got != 1 {
 		t.Fatalf("queued requests were dispatched to a disconnected client: %d replies", got)
+	}
+}
+
+// Hold one Skills response inside the sink. With the other slots occupied,
+// another ordinary RPC must queue and an inline registration must not overtake
+// its own admission by running as an extra handler.
+func TestSkillsAndOrderedMessagesShareActiveInboundSlots(t *testing.T) {
+	sandboxUserHome(t)
+	transport := newBlockingUsageTransport(nil)
+	srv, _ := newInboundTestServer(t, transport)
+	started, hold := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(hold) })
+	t.Cleanup(release)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	sink := &recordingSink{onText: func(text string) {
+		if strings.Contains(text, `"agent.skills.get_status.response"`) {
+			close(started)
+			select {
+			case <-hold:
+			case <-ctx.Done():
+			}
+		}
+	}}
+	index := 0
+	srv.serveSessionOnSinkGreeted(ctx, sink, func(context.Context) (e2ee.Frame, error) {
+		var msg map[string]any
+		switch index {
+		case 0:
+			msg = map[string]any{"type": "agent.skills.get_status.request", "requestId": "skills"}
+		case inboundHandlerConcurrency:
+			awaitTransportSignal(t, transport.started, inboundHandlerConcurrency-1, "remaining active slots filled")
+			msg = slowUsageRequest("queued")
+		case inboundHandlerConcurrency + 1:
+			msg = map[string]any{"type": "agent.timeline.set_subscription.request", "requestId": "ordered"}
+		case inboundHandlerConcurrency + 2:
+			release()
+			awaitTransportSignal(t, transport.started, 1, "queued RPC starts after Skills finishes")
+			return e2ee.Frame{}, context.Canceled
+		default:
+			if index == 1 {
+				awaitTransportSignal(t, started, 1, "Skills response reached sink")
+			}
+			msg = slowUsageRequest(fmt.Sprintf("active-%d", index))
+		}
+		index++
+		return e2ee.Frame{Data: request(t, map[string]any{"type": "session", "message": msg})}, nil
+	}, true)
+	rejected := lastSessionPayload[map[string]any](t, sink, "rpc_error")
+	if rejected["requestId"] != "ordered" || rejected["code"] != "resource_limit" {
+		t.Fatalf("expected explicit rejection of the extra registration: %v", rejected)
 	}
 }
 
@@ -332,11 +477,11 @@ func TestServerCloseDrainsSkillsInOrderWithFullConnectionQueue(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	ws := dialOpenSession(t, ctx, wsURL, "mixed-queue")
-	for i := range testInboundConcurrency {
+	for i := range inboundHandlerConcurrency {
 		sendSessionFrame(t, ctx, ws, slowUsageRequest(fmt.Sprintf("active-%d", i)))
 	}
-	awaitTransportSignal(t, transport.started, testInboundConcurrency, "ordinary RPCs started")
-	for i := range testInboundQueue - 2 {
+	awaitTransportSignal(t, transport.started, inboundHandlerConcurrency, "ordinary RPCs started")
+	for i := range inboundPendingLimit - 2 {
 		sendSessionFrame(t, ctx, ws, slowUsageRequest(fmt.Sprintf("pending-%d", i)))
 	}
 	ids := []string{"first", "second"}
@@ -361,7 +506,7 @@ func TestServerCloseDrainsSkillsInOrderWithFullConnectionQueue(t *testing.T) {
 			t.Error("server did not drain the Skills queue")
 		}
 	}()
-	awaitTransportSignal(t, transport.canceled, testInboundConcurrency, "shutdown canceled ordinary RPCs")
+	awaitTransportSignal(t, transport.canceled, inboundHandlerConcurrency, "shutdown canceled ordinary RPCs")
 	release()
 	for _, id := range ids {
 		payload := readSessionPayloadUntil(t, ctx, ws, "agent.skills.get_status.response", nil)
@@ -369,7 +514,7 @@ func TestServerCloseDrainsSkillsInOrderWithFullConnectionQueue(t *testing.T) {
 			t.Fatalf("expected successful Skills response %q, got %+v", id, payload)
 		}
 	}
-	if got := transport.calls.Load(); got != testInboundConcurrency {
+	if got := transport.calls.Load(); got != inboundHandlerConcurrency {
 		t.Fatalf("queued ordinary RPCs ran during shutdown: %d calls", got)
 	}
 }

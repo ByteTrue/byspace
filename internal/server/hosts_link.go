@@ -457,18 +457,25 @@ func (s *Server) closeHostChannelWithNotify(channel *hostLinkChannel, statusCode
 		if reason == "" {
 			reason = "Host channel closed"
 		}
-		s.cleanupVirtualHostSink(channel.virtualSink)
-		s.mu.Lock()
-		if s.hostLinkChannels[channel.routeID] == channel {
-			delete(s.hostLinkChannels, channel.routeID)
+		finish := func() {
+			s.cleanupConnection(channel.virtualSink)
+			s.mu.Lock()
+			if s.hostLinkChannels[channel.routeID] == channel {
+				delete(s.hostLinkChannels, channel.routeID)
+			}
+			s.mu.Unlock()
+			if notifyParent && channel.parentSink != nil {
+				sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				_ = s.sendSessionMsg(sendCtx, channel.parentSink, "hosts.route.closed", map[string]any{
+					"subscriptionId": channel.routeID, "code": code, "message": reason,
+				})
+			}
 		}
-		s.mu.Unlock()
-		if notifyParent && channel.parentSink != nil {
-			sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			_ = s.sendSessionMsg(sendCtx, channel.parentSink, "hosts.route.closed", map[string]any{
-				"subscriptionId": channel.routeID, "code": code, "message": reason,
-			})
+		if inbound != nil {
+			inbound.afterDrain(finish)
+		} else {
+			finish()
 		}
 	})
 }
@@ -488,10 +495,6 @@ func (s *Server) closeHostLinkChannelsForSink(parent frameSink) {
 	for _, channel := range channels {
 		s.closeHostChannelWithNotify(channel, websocket.StatusNormalClosure, "Host link closed", false)
 	}
-}
-
-func (s *Server) cleanupVirtualHostSink(sink frameSink) {
-	s.cleanupConnection(sink)
 }
 
 func (s *Server) handleHostsLinkAck(ctx context.Context, sink frameSink, raw json.RawMessage) {
