@@ -18,11 +18,52 @@ function nodeGoArch(arch) {
   return { x64: "amd64", arm64: "arm64", ia32: "386", arm: "arm" }[arch] ?? arch;
 }
 
-function windowsHelperBuildEnv() {
+function findEnvEntry(env, name) {
+  const key = Object.keys(env).find((candidate) => candidate.toLowerCase() === name.toLowerCase());
+  if (key === undefined) return null;
+  return { key, value: env[key] };
+}
+
+const WINDOWS_HELPER_HOST_ENV = [
+  "PATH",
+  "PATHEXT",
+  "SystemRoot",
+  "SystemDrive",
+  "ComSpec",
+  "WINDIR",
+  "OS",
+  "PROCESSOR_ARCHITECTURE",
+  "NUMBER_OF_PROCESSORS",
+  "GOROOT",
+  "GOCACHE",
+  "GOMODCACHE",
+  "GOPATH",
+  "GOTOOLDIR",
+  "GOBIN",
+  "USERPROFILE",
+  "HOME",
+  "HOMEDRIVE",
+  "HOMEPATH",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "XDG_CACHE_HOME",
+  "XDG_CONFIG_HOME",
+];
+const WINDOWS_HELPER_HOST_ENV_NAMES = new Set(
+  WINDOWS_HELPER_HOST_ENV.map((name) => name.toLowerCase()),
+);
+
+function windowsHelperBuildEnv(callerEnv) {
   const env = {};
-  for (const [key, value] of Object.entries(process.env)) {
+  for (const [key, value] of Object.entries(callerEnv)) {
+    if (value === undefined) continue;
     if (/^(?:GOOS|GOARCH|CGO_ENABLED)$/i.test(key)) continue;
+    if (WINDOWS_HELPER_HOST_ENV_NAMES.has(key.toLowerCase())) continue;
     env[key] = value;
+  }
+  for (const name of WINDOWS_HELPER_HOST_ENV) {
+    const hostEntry = findEnvEntry(process.env, name);
+    if (hostEntry !== null && hostEntry.value !== undefined) env[hostEntry.key] = hostEntry.value;
   }
   env.GOOS = "windows";
   env.GOARCH = nodeGoArch(process.arch);
@@ -30,13 +71,16 @@ function windowsHelperBuildEnv() {
   return env;
 }
 
-function windowsOwnedHelper(buildTimeoutMs = DEFAULT_WINDOWS_HELPER_BUILD_TIMEOUT_MS) {
+function windowsOwnedHelper(
+  buildTimeoutMs = DEFAULT_WINDOWS_HELPER_BUILD_TIMEOUT_MS,
+  callerEnv = process.env,
+) {
   if (windowsHelper) return windowsHelper;
   const directory = mkdtempSync(join(tmpdir(), "byspace-owned-process-"));
   const executable = join(directory, "owned-process.exe");
   const built = spawnSync("go", ["build", "-o", executable, "."], {
     cwd: WINDOWS_HELPER_SOURCE_DIR,
-    env: windowsHelperBuildEnv(),
+    env: windowsHelperBuildEnv(callerEnv),
     stdio: ["ignore", "pipe", "pipe"],
     encoding: "utf8",
     windowsHide: true,
@@ -90,19 +134,19 @@ function watchWindowsRootExit(child, { rootStatusPath, requestStop }) {
   let rootExited = false;
   const pipeStates = [];
   const detachStreams = [];
-  const maybeStop = () => {
+  function maybeStop() {
     if (rootExited && pipeStates.every((state) => state.closed)) requestStop();
-  };
+  }
   // Only pipe streams can keep a descendant's output open; non-pipe stdio is already
   // complete when the root exits.
   for (const stream of [child.stdout, child.stderr]) {
     if (!stream) continue;
     const state = { closed: false };
-    const markClosed = () => {
+    function markClosed() {
       if (state.closed) return;
       state.closed = true;
       maybeStop();
-    };
+    }
     stream.once("end", markClosed);
     stream.once("close", markClosed);
     pipeStates.push(state);
@@ -111,7 +155,7 @@ function watchWindowsRootExit(child, { rootStatusPath, requestStop }) {
       stream.off("close", markClosed);
     });
   }
-  const pollRootStatus = () => {
+  function pollRootStatus() {
     if (rootExited) return;
     try {
       if (!existsSync(rootStatusPath)) return;
@@ -122,10 +166,10 @@ function watchWindowsRootExit(child, { rootStatusPath, requestStop }) {
     } catch {
       // The status file may disappear while the child is exiting.
     }
-  };
+  }
   const timer = setInterval(pollRootStatus, 20);
   timer.unref?.();
-  return () => {
+  return function stopRootExitWatch() {
     clearInterval(timer);
     for (const detach of detachStreams) detach();
   };
@@ -141,7 +185,7 @@ function startOwnedWindowsChild(command, args, options) {
     windowsDrainMs,
     windowsHelperBuildTimeoutMs,
   } = options;
-  const { directory, executable: helper } = windowsOwnedHelper(windowsHelperBuildTimeoutMs);
+  const { directory, executable: helper } = windowsOwnedHelper(windowsHelperBuildTimeoutMs, env);
   const suffix = `${process.pid}-${randomUUID()}`;
   const statusPath = join(directory, `status-${suffix}.txt`);
   const rootStatusPath = join(directory, `root-${suffix}.txt`);
@@ -176,7 +220,7 @@ function startOwnedWindowsChild(command, args, options) {
   }
   ownedWindowsChildren.set(child, { controlPath });
   let stopRequested = false;
-  const requestStop = () => {
+  function requestStop() {
     if (stopRequested) return;
     stopRequested = true;
     try {
@@ -184,15 +228,16 @@ function startOwnedWindowsChild(command, args, options) {
     } catch {
       child.kill();
     }
-  };
-  const stopWatching = boundedDrain
-    ? () => {}
-    : watchWindowsRootExit(child, { rootStatusPath, requestStop });
+  }
+  let stopWatching = null;
+  if (!boundedDrain) {
+    stopWatching = watchWindowsRootExit(child, { rootStatusPath, requestStop });
+  }
   let statusFinalized = false;
-  const finalizeStatus = () => {
+  function finalizeStatus() {
     if (statusFinalized) return;
     statusFinalized = true;
-    stopWatching();
+    if (stopWatching) stopWatching();
     try {
       const status = readOwnedStatus(statusPath);
       if (status) {
@@ -204,7 +249,7 @@ function startOwnedWindowsChild(command, args, options) {
     } finally {
       removeOwnedPaths([statusPath, rootStatusPath, controlPath]);
     }
-  };
+  }
   child.once("exit", finalizeStatus);
   child.once("close", finalizeStatus);
   child.once("error", () => {
@@ -246,19 +291,21 @@ export function spawnProcess(command, args, options = {}) {
 
 async function waitForChildExit(child, timeoutMs) {
   if (child.exitCode !== null || child.signalCode !== null) return true;
-  let timer;
-  let onExit;
+  let resolveWait;
+  const waited = new Promise((resolve) => {
+    resolveWait = resolve;
+  });
+  function onExit() {
+    resolveWait(true);
+  }
+  function onTimeout() {
+    resolveWait(false);
+  }
+  child.once("exit", onExit);
+  const timer = setTimeout(onTimeout, timeoutMs);
+  timer.unref?.();
   try {
-    return await Promise.race([
-      new Promise((resolveExit) => {
-        onExit = () => resolveExit(true);
-        child.once("exit", onExit);
-      }),
-      new Promise((resolveTimeout) => {
-        timer = setTimeout(() => resolveTimeout(false), timeoutMs);
-        timer.unref?.();
-      }),
-    ]);
+    return await waited;
   } finally {
     clearTimeout(timer);
     child.off?.("exit", onExit);
@@ -304,7 +351,9 @@ export async function terminateProcessTree(
       return;
     }
     await new Promise((resolve) => {
-      const onExit = () => resolve();
+      function onExit() {
+        resolve();
+      }
       child.once("exit", onExit);
       let killed;
       try {
