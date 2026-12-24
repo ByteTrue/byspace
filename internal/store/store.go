@@ -973,6 +973,12 @@ func (s *Store) ListAgents() ([]AgentRecord, error) {
 }
 
 func (s *Store) listAgentsLocked() ([]AgentRecord, error) {
+	return s.scanAgentsLocked("")
+}
+
+// A listing can skip broken records. An update must surface a read failure at
+// its own record, not report the same result as a missing (retired) owner.
+func (s *Store) scanAgentsLocked(targetFile string) ([]AgentRecord, error) {
 	base := s.agentsBaseDir()
 	entries, err := os.ReadDir(base)
 	if err != nil {
@@ -995,7 +1001,7 @@ func (s *Store) listAgentsLocked() ([]AgentRecord, error) {
 				continue
 			}
 			for _, sub := range subEntries {
-				if !sub.IsDir() && strings.HasSuffix(sub.Name(), ".json") {
+				if sub.Name() == targetFile || (!sub.IsDir() && strings.HasSuffix(sub.Name(), ".json")) {
 					files = append(files, filepath.Join(full, sub.Name()))
 				}
 			}
@@ -1006,10 +1012,19 @@ func (s *Store) listAgentsLocked() ([]AgentRecord, error) {
 	for _, f := range files {
 		raw, err := os.ReadFile(f)
 		if err != nil {
+			if filepath.Base(f) == targetFile {
+				return nil, err
+			}
 			continue
 		}
 		var rec AgentRecord
 		if err := json.Unmarshal(raw, &rec); err != nil || rec.ID == "" {
+			if filepath.Base(f) == targetFile {
+				if err == nil {
+					return nil, fmt.Errorf("decode agent record %s: missing agent ID", f)
+				}
+				return nil, fmt.Errorf("decode agent record %s: %w", f, err)
+			}
 			continue
 		}
 		if rec.Labels == nil {
@@ -1082,7 +1097,7 @@ func (s *Store) upsertAgentLocked(record AgentRecord) error {
 func (s *Store) UpdateAgent(agentID string, mutate func(rec *AgentRecord) bool) (*AgentRecord, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	list, err := s.listAgentsLocked()
+	list, err := s.scanAgentsLocked(agentID + ".json")
 	if err != nil {
 		return nil, false, err
 	}

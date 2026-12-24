@@ -6,6 +6,51 @@ import (
 	"testing"
 )
 
+// The UI may omit a broken record from a listing. A writer must still
+// distinguish the target being unreadable from the owner having been deleted.
+func TestUpdateAgentDistinguishesUnreadableTargetFromDeletion(t *testing.T) {
+	for _, fault := range []string{"directory", "invalid-json"} {
+		t.Run(fault, func(t *testing.T) {
+			home := t.TempDir()
+			st := New(home)
+			owner := AgentRecord{ID: "owner", Provider: "mock", Cwd: t.TempDir()}
+			other := AgentRecord{ID: "other", Provider: "mock", Cwd: owner.Cwd}
+			for _, rec := range []AgentRecord{owner, other} {
+				if err := st.UpsertAgent(rec); err != nil {
+					t.Fatal(err)
+				}
+			}
+			path := filepath.Join(home, "agents", ProjectDirNameFromCwd(owner.Cwd), owner.ID+".json")
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			unreachable := func(*AgentRecord) bool {
+				t.Fatal("mutation admitted without a readable owner")
+				return true
+			}
+			if rec, updated, err := st.UpdateAgent(owner.ID, unreachable); err != nil || updated || rec != nil {
+				t.Fatalf("deleted owner: record=%+v updated=%v err=%v", rec, updated, err)
+			}
+			if fault == "directory" {
+				if err := os.Mkdir(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if rec, updated, err := st.UpdateAgent(owner.ID, unreachable); err == nil || updated || rec != nil {
+				t.Fatalf("unreadable owner: record=%+v updated=%v err=%v", rec, updated, err)
+			}
+			if _, updated, err := st.UpdateAgent(other.ID, func(*AgentRecord) bool { return true }); err != nil || !updated {
+				t.Fatalf("unrelated update: updated=%v err=%v", updated, err)
+			}
+			if list, err := st.ListAgents(); err != nil || len(list) != 1 || list[0].ID != other.ID {
+				t.Fatalf("unrelated listing: %+v err=%v", list, err)
+			}
+		})
+	}
+}
+
 func TestStoreProjectWorkspaceAndAgentRoundTrip(t *testing.T) {
 	tmp := t.TempDir()
 	st := New(tmp)

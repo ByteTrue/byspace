@@ -13,6 +13,17 @@ import (
 
 var errHandoffUncertain = errors.New("previous provider handoff delivery is uncertain; review the native conversation before continuing")
 
+// A provider name alone cannot identify the recipient: the same provider can
+// have a different native session before a late prompt or callback arrives.
+func sameHandoffTarget(current *store.AgentRecord, owner store.AgentRecord) bool {
+	return current.ArchivedAt == nil && current.Provider == owner.Provider &&
+		samePersistenceIdentity(current.Persistence, owner.Persistence) &&
+		current.ProviderHistory != nil && owner.ProviderHistory != nil &&
+		current.ProviderHistory.Context == owner.ProviderHistory.Context &&
+		current.ProviderHistory.ContextPending == owner.ProviderHistory.ContextPending &&
+		current.ProviderHistory.ContextAttemptID == owner.ProviderHistory.ContextAttemptID
+}
+
 // Journal the attempt before transmission. Native user rows are not admission
 // receipts: some adapters record them before rejecting a prompt. If the outcome
 // cannot be saved, restoration must refuse rather than guess and re-inject.
@@ -42,7 +53,7 @@ func (s *Server) promptSession(ctx context.Context, mp *managedPi, prompt string
 	// Reserve dispatch admission before releasing the lock; the durable attempt
 	// marker is written outside Server.mu and rolled back on failure.
 	mp.handoffInFlight = true
-	ownerID, provider := rec.ID, rec.Provider
+	ownerID := rec.ID
 	contextHistory := rec.ProviderHistory.Context
 	s.mu.Unlock()
 	defer func() {
@@ -51,8 +62,7 @@ func (s *Server) promptSession(ctx context.Context, mp *managedPi, prompt string
 		s.mu.Unlock()
 	}()
 	_, updated, err := s.store.UpdateAgent(ownerID, func(current *store.AgentRecord) bool {
-		if current.Provider != provider || current.ArchivedAt != nil || current.ProviderHistory == nil ||
-			!current.ProviderHistory.ContextPending || current.ProviderHistory.ContextAttemptID != "" {
+		if !sameHandoffTarget(current, rec) {
 			return false
 		}
 		current.ProviderHistory.ContextAttemptID = pending.token
@@ -69,9 +79,8 @@ func (s *Server) promptSession(ctx context.Context, mp *managedPi, prompt string
 		s.mu.Unlock()
 		return errors.New("agent runtime changed before handoff")
 	}
-	rec = mp.recordSnapshot()
-	if rec.ProviderHistory == nil || !rec.ProviderHistory.ContextPending ||
-		(rec.ProviderHistory.ContextAttemptID != "" && rec.ProviderHistory.ContextAttemptID != pending.token) {
+	live := mp.recordSnapshot()
+	if !sameHandoffTarget(&live, rec) {
 		s.mu.Unlock()
 		return errHandoffUncertain
 	}
@@ -119,6 +128,27 @@ func (s *Server) observeHandoffAdmission(mp *managedPi, session providers.Manage
 	}
 }
 
+// A native rejection is observable even when storage fails. Re-announce only
+// the already-journaled attempt, never a new error state, attention or retry.
+// A refused update (deleted or retired owner) is not a storage failure.
+func (s *Server) reportUncertainHandoffRejection(mp *managedPi, event map[string]any, timestamp string) {
+	if event["admissionRejected"] != true {
+		return
+	}
+	turnID := eventString(event, "turnId")
+	s.mu.Lock()
+	rec, pending := mp.recordSnapshot(), mp.handoffPending
+	current := s.agents[rec.ID] == mp && !mp.closing.Load() && pending != nil &&
+		(pending.turnID == "" || pending.turnID == turnID) && handoffRecordUncertain(rec) &&
+		rec.ProviderHistory.ContextAttemptID == pending.token
+	s.mu.Unlock()
+	if !current {
+		return
+	}
+	s.broadcastTurnFailure(rec, mp.session, turnID, timestamp, formatTurnFailedMessage(event))
+	s.broadcastAgentUpdate(rec)
+}
+
 // Persist the handoff outcome before advancing the live runtime. A failed write
 // leaves the attempt pending so the caller can retry or resolve it explicitly.
 func (s *Server) finishHandoffAttempt(mp *managedPi, pending *chiefTurnConfirmation, admitted bool) error {
@@ -132,24 +162,18 @@ func (s *Server) finishHandoffAttempt(mp *managedPi, pending *chiefTurnConfirmat
 	if !eligible {
 		return nil
 	}
-	savedState := false
 	_, updated, err := s.store.UpdateAgent(ownerID, func(current *store.AgentRecord) bool {
-		if current.ProviderHistory == nil || !current.ProviderHistory.ContextPending ||
-			current.ProviderHistory.ContextAttemptID != pending.token {
+		if !sameHandoffTarget(current, rec) {
 			return false
 		}
 		if admitted {
 			current.ProviderHistory.ContextPending = false
 		}
 		current.ProviderHistory.ContextAttemptID = ""
-		savedState = true
 		return true
 	})
-	if err != nil {
+	if err != nil || !updated {
 		return err
-	}
-	if !updated || !savedState {
-		return nil
 	}
 	s.mu.Lock()
 	if s.agents[ownerID] == mp && !mp.closing.Load() && mp.handoffPending == pending {

@@ -4761,13 +4761,14 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			// card and wait_for_finish all read that difference.
 			defer s.beginChiefSettlement(mp, rec)()
 			mp.stopUsagePolling()
-			provider := mp.recordSnapshot().Provider
+			owner := mp.recordSnapshot()
 			var errorMessage string
 			if message, ok := ev["error"].(string); ok {
 				errorMessage = message
 			}
 			_, persisted, persistErr := s.store.UpdateAgent(rec.ID, func(rec *store.AgentRecord) bool {
-				if rec.Provider != provider || rec.ArchivedAt != nil {
+				if rec.Provider != owner.Provider || rec.ArchivedAt != nil ||
+					(owner.ProviderHistory != nil && !sameHandoffTarget(rec, owner)) {
 					return false
 				}
 				rec.LastStatus = "error"
@@ -4779,6 +4780,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			})
 			if persistErr != nil {
 				slog.Warn("could not save failed agent turn", "agentId", rec.ID, "error", persistErr)
+				s.reportUncertainHandoffRejection(mp, ev, nowStr)
 				break
 			}
 			if !persisted {
@@ -4807,19 +4809,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			if nativeSessionHandle(recFailedCopy) == "" {
 				s.startAgentPersistenceSync(mp)
 			}
-			s.broadcastSessionMsg("agent_stream", map[string]any{
-				"agentId":   rec.ID,
-				"provider":  rec.Provider,
-				"timestamp": nowStr,
-				"epoch":     s.epoch,
-				"event": map[string]any{
-					"type":           "turn_failed",
-					"timelineEndSeq": sess.StreamSeq(),
-					"provider":       rec.Provider,
-					"error":          recFailedCopy.LastError,
-					"turnId":         ev["turnId"],
-				},
-			})
+			s.broadcastTurnFailure(recFailedCopy, sess, turnID, nowStr, derefOr(recFailedCopy.LastError, "Agent failed"))
 			s.appendSystemErrorRow(rec, mp.session, ev)
 			s.broadcastAgentUpdate(recFailedCopy)
 			if s.chief != nil {
