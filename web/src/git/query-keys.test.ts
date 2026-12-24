@@ -6,7 +6,6 @@ import {
   checkoutCommitsQueryKey,
   checkoutPrStatusQueryKey,
   checkoutStatusQueryKey,
-  checkoutStashListQueryKey,
   invalidateCheckoutGitQueriesForConnection,
   invalidateCheckoutGitQueriesForServer,
 } from "@/git/query-keys";
@@ -37,9 +36,6 @@ describe("checkout query keys", () => {
     queryClient.setQueryData(checkoutBranchSuggestionsQueryKey(otherServerId, cwd), {
       branches: [],
     });
-    queryClient.setQueryData(checkoutStashListQueryKey(serverId, cwd), { entries: [] });
-    queryClient.setQueryData(checkoutStashListQueryKey(serverId, "/tmp/other"), { entries: [] });
-    queryClient.setQueryData(checkoutStashListQueryKey(otherServerId, cwd), { entries: [] });
     queryClient.setQueryData(prPaneTimelineQueryKey({ serverId, cwd, prNumber: 12 }), {
       items: [],
     });
@@ -95,15 +91,6 @@ describe("checkout query keys", () => {
       queryClient.getQueryState(checkoutBranchSuggestionsQueryKey(otherServerId, cwd))
         ?.isInvalidated,
     ).toBe(false);
-    expect(queryClient.getQueryState(checkoutStashListQueryKey(serverId, cwd))?.isInvalidated).toBe(
-      true,
-    );
-    expect(
-      queryClient.getQueryState(checkoutStashListQueryKey(serverId, "/tmp/other"))?.isInvalidated,
-    ).toBe(false);
-    expect(
-      queryClient.getQueryState(checkoutStashListQueryKey(otherServerId, cwd))?.isInvalidated,
-    ).toBe(false);
     expect(
       queryClient.getQueryState(prPaneTimelineQueryKey({ serverId, cwd, prNumber: 12 }))
         ?.isInvalidated,
@@ -153,9 +140,6 @@ describe("checkout query keys", () => {
     queryClient.setQueryData(checkoutBranchSuggestionsQueryKey(otherServerId, cwd), {
       branches: [],
     });
-    queryClient.setQueryData(checkoutStashListQueryKey(serverId, cwd), { entries: [] });
-    queryClient.setQueryData(checkoutStashListQueryKey(serverId, otherCwd), { entries: [] });
-    queryClient.setQueryData(checkoutStashListQueryKey(otherServerId, cwd), { entries: [] });
     queryClient.setQueryData(prPaneTimelineQueryKey({ serverId, cwd, prNumber: 12 }), {
       items: [],
     });
@@ -199,15 +183,6 @@ describe("checkout query keys", () => {
       queryClient.getQueryState(checkoutBranchSuggestionsQueryKey(otherServerId, cwd))
         ?.isInvalidated,
     ).toBe(false);
-    expect(queryClient.getQueryState(checkoutStashListQueryKey(serverId, cwd))?.isInvalidated).toBe(
-      true,
-    );
-    expect(
-      queryClient.getQueryState(checkoutStashListQueryKey(serverId, otherCwd))?.isInvalidated,
-    ).toBe(true);
-    expect(
-      queryClient.getQueryState(checkoutStashListQueryKey(otherServerId, cwd))?.isInvalidated,
-    ).toBe(false);
     expect(
       queryClient.getQueryState(prPaneTimelineQueryKey({ serverId, cwd, prNumber: 12 }))
         ?.isInvalidated,
@@ -228,18 +203,17 @@ describe("checkout query keys", () => {
     queryClient.clear();
   });
 
-  it("keys branch suggestions and stash lists by server and directory", () => {
+  it("keys branch suggestions by server and directory", () => {
     expect(checkoutBranchSuggestionsQueryKey(serverId, cwd)).toEqual([
       "branchSuggestions",
       serverId,
       cwd,
     ]);
-    expect(checkoutStashListQueryKey(serverId, cwd)).toEqual(["stashList", serverId, cwd]);
     expect(checkoutBranchSuggestionsQueryKey(serverId, "/tmp/other")).not.toEqual(
       checkoutBranchSuggestionsQueryKey(serverId, cwd),
     );
-    expect(checkoutStashListQueryKey("server-2", cwd)).not.toEqual(
-      checkoutStashListQueryKey(serverId, cwd),
+    expect(checkoutBranchSuggestionsQueryKey("server-2", cwd)).not.toEqual(
+      checkoutBranchSuggestionsQueryKey(serverId, cwd),
     );
   });
 });
