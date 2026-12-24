@@ -27,10 +27,18 @@ func sameHandoffTarget(current *store.AgentRecord, owner store.AgentRecord) bool
 // Journal the attempt before transmission. Native user rows are not admission
 // receipts: some adapters record them before rejecting a prompt. If the outcome
 // cannot be saved, restoration must refuse rather than guess and re-inject.
-func (s *Server) promptSession(ctx context.Context, mp *managedPi, prompt string, images []sdk.ImageContent) error {
+func (s *Server) promptSession(ctx context.Context, mp *managedPi, prompt string, images []sdk.ImageContent) (err error) {
 	if mp == nil || mp.session == nil {
 		return errors.New("agent session is unavailable")
 	}
+	previous, _ := mp.turns.lookup("")
+	defer func() {
+		if err == nil {
+			// Own the accepted turn before the caller releases prompt admission;
+			// the provider can fail before its turn_started event arrives.
+			mp.bindPrompt(previous.id, "")
+		}
+	}()
 	rec := mp.recordSnapshot()
 	if rec.ProviderHistory == nil || !rec.ProviderHistory.ContextPending {
 		return s.promptSessionWithChief(ctx, mp, prompt, images)
