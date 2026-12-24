@@ -282,3 +282,123 @@ func TestPRStatusPollerCloseStopsFurtherDispatch(t *testing.T) {
 		}
 	})
 }
+
+func TestPRStatusPollerCloseStopsFanoutBeforeCancel(t *testing.T) {
+	for _, result := range []string{"success", "error"} {
+		t.Run(result, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := newTestPoller(&pollClock{now: time.Now()})
+				armed, after := controlledPollTimer()
+				p.afterFunc = after
+				p.fetchStatus = func(context.Context, PRPollTarget) (map[string]any, error) {
+					if result == "error" {
+						return nil, context.DeadlineExceeded
+					}
+					return map[string]any{"number": 7}, nil
+				}
+
+				// Hold Close between marking the poller closed and canceling its context, so
+				// dispatch must consult the closed state rather than ctx.Err alone.
+				cancelReached := make(chan struct{})
+				releaseCancel := make(chan struct{})
+				var releaseCancelOnce sync.Once
+				unblockCancel := func() { releaseCancelOnce.Do(func() { close(releaseCancel) }) }
+				defer unblockCancel()
+				originalCancel := p.cancel
+				p.cancel = func() {
+					close(cancelReached)
+					<-releaseCancel
+					originalCancel()
+				}
+
+				started := make(chan struct{}, 2)
+				finish := make(chan struct{})
+				block := func() {
+					started <- struct{}{}
+					<-finish
+				}
+				listener := PRStatusListener{
+					OnStatus: func(map[string]any) { block() },
+					OnError:  func(error) { block() },
+				}
+				target := PRPollTarget{Cwd: "/repo", Forge: "gitlab", Lookup: PRLookupTarget{HeadRef: "feature"}}
+				defer p.Retain(target, listener)()
+				defer p.Retain(target, listener)()
+				go (<-armed)()
+				<-started
+
+				closed := make(chan struct{})
+				go func() { p.Close(); close(closed) }()
+				<-cancelReached
+				close(finish)
+				synctest.Wait()
+				if len(started) != 0 {
+					t.Fatalf("listener callbacks after Close marked closed = %d, want none", len(started))
+				}
+				unblockCancel()
+				<-closed
+			})
+		})
+	}
+}
+
+func TestPRStatusPollerRetainAfterCloseDoesNotAdmitListener(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newTestPoller(&pollClock{now: time.Now()})
+		armed, after := controlledPollTimer()
+		p.afterFunc = after
+		p.fetchStatus = func(context.Context, PRPollTarget) (map[string]any, error) {
+			return map[string]any{"number": 7}, nil
+		}
+		target := PRPollTarget{Cwd: "/repo", Forge: "gitlab", Lookup: PRLookupTarget{HeadRef: "feature"}}
+		release := p.Retain(target, PRStatusListener{})
+		(<-armed)()
+		release()
+		p.Close()
+
+		called := make(chan struct{}, 1)
+		releaseLate := p.Retain(target, PRStatusListener{
+			OnStatus: func(map[string]any) { called <- struct{}{} },
+		})
+		releaseLate()
+		releaseLate()
+		synctest.Wait()
+		select {
+		case <-called:
+			t.Fatal("a listener admitted after Close was notified")
+		default:
+		}
+	})
+}
+
+func TestPRStatusPollerFanoutStopsForReleasedListeners(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newTestPoller(&pollClock{now: time.Now()})
+		armed, after := controlledPollTimer()
+		p.afterFunc = after
+		p.fetchStatus = func(context.Context, PRPollTarget) (map[string]any, error) {
+			return map[string]any{"number": 7}, nil
+		}
+		started := make(chan struct{}, 2)
+		finish := make(chan struct{})
+		listener := PRStatusListener{OnStatus: func(map[string]any) {
+			started <- struct{}{}
+			<-finish
+		}}
+		target := PRPollTarget{Cwd: "/repo", Forge: "gitlab", Lookup: PRLookupTarget{HeadRef: "feature"}}
+		releaseFirst := p.Retain(target, listener)
+		releaseSecond := p.Retain(target, listener)
+		defer releaseFirst()
+		defer releaseSecond()
+		go (<-armed)()
+		<-started
+
+		releaseFirst()
+		releaseSecond()
+		close(finish)
+		synctest.Wait()
+		if len(started) != 0 {
+			t.Fatalf("released listeners still invoked = %d, want none", len(started))
+		}
+	})
+}
