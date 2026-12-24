@@ -9,6 +9,8 @@ Public runtime defaults are `$BYSPACE_HOME=~/.byspace`, daemon ports `127.0.0.1:
 Internal package, protocol, RPC, schema,
 type, storage, and git metadata names retain their upstream `BySpace` spelling.
 
+For proposed changes and their verification criteria, see the [architecture audit](architecture-audit.md).
+
 ## System overview
 
 ```

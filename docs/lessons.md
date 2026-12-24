@@ -1,0 +1,13 @@
+# Regression checks
+
+When investigating a recurring failure, start with the observable behaviour. The checks below cover specific cases; the [audit](architecture-audit.md) tracks work to extend them.
+
+| Symptom                                | First check                                                                                                                      | What to vary                                                                                 |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| An entry point disagrees with another  | [Access and pairing tests](testing.md#pairing-and-authorization-tests)                                                           | Use the same actor and resource through both entry points. Change the grant while connected. |
+| A restored home lacks a record         | [Backup round trips](../internal/home/backup/backup_test.go)                                                                     | Write real records, change only a schedule, then restore into another temporary home.        |
+| A rejected edit appears saved          | [Label catalog tests](../internal/store/label_catalog_test.go) and [broadcast tests](../internal/server/label_broadcast_test.go) | Reopen after a failed write. Check the previous value, event sequence and retry.             |
+| Shutdown stalls                        | [Lock checks](../internal/server/lock_hygiene_test.go) and [process shutdown tests](../internal/proc/shutdown_test.go)           | Hold an external operation open while closing its owner.                                     |
+| A fixture depends on the machine       | [Provider fixture tests](../internal/testutil/providerfixture/config_test.go)                                                    | Contrast inherited settings with explicit fixture settings.                                  |
+| A contract change escapes checks       | [Parity audit](go-parity-audit.md) and [Web layout checks](../scripts/web-layout.test.mjs)                                       | Move a declaration between modules, then introduce a known mismatch.                         |
+| A decision reference becomes ambiguous | [Repository configuration checks](../scripts/repo-config.test.mjs) and [link checks](../scripts/docs-links.test.mjs)             | Test a duplicate number as well as a missing link.                                           |

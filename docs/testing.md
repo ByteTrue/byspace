@@ -65,6 +65,10 @@ it("returns timeout error when provider times out", async () => {
 
 Never remove a test because it's flaky. Find the variance source (time, randomness, race condition, shared state, non-deterministic output, environment drift) and fix it.
 
+A regression test should fail on the original behaviour, not on a build error, a skipped setup or an unrelated timeout. Stop and join fixture workers before cleanup restores environment variables or removes temporary directories. Pass a clock or time zone to the code under test rather than mutating Go's process-wide local time.
+
+Use the [regression check index](lessons.md) to find related cases.
+
 ## Real dependencies over mocks
 
 Mocks are not the default. They require an explicit decision.

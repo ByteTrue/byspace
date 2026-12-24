@@ -23,6 +23,8 @@ Evidence is something someone else can look at:
 
 Redact what you need to, keep the technical details. If an agent did the work, submit its raw output. A summary drops the details someone else needs to check it.
 
+Identify the tested revision. Show the triggering action, the result before and after the change, and what happened on failure. For a change spanning clients, check the persisted result and what other connected clients saw. Distinguish jobs that ran from skipped, cancelled and pending jobs. Cross-compiling a Go binary does not exercise platform-specific test files.
+
 Keep hand-made screenshots and recordings under `.dev/`, not in a new root directory — [development.md](development.md#build-outputs) has the layout.
 
 ## Does it work well
