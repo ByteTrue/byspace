@@ -1173,30 +1173,19 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 			TerminalIDs []string `json:"terminalIds"`
 		}
 		_ = json.Unmarshal(raw, &req)
-		now := time.Now().UTC().Format(time.RFC3339Nano)
 		agentResults := make([]map[string]any, 0, len(req.AgentIDs))
 		for _, id := range req.AgentIDs {
-			archived, persisted, persistErr := s.store.UpdateAgent(id, func(rec *store.AgentRecord) bool {
-				if rec.ArchivedAt != nil {
-					return false
-				}
-				*rec = store.BuildArchivedAgentRecord(*rec, now)
-				return true
-			})
-			if persistErr != nil {
-				slog.Warn("could not archive closed agent tab", "agentId", id, "error", persistErr)
+			archived, archiveErr := s.archiveAgentLifecycle(ctx, id, req.RequestID)
+			if archiveErr != nil {
+				slog.Warn("could not archive closed agent tab", "agentId", id, "error", archiveErr)
 				continue
 			}
-			if !persisted || archived == nil {
+			if archived == nil || archived.ArchivedAt == nil {
 				continue
 			}
-			s.noteAgentArchived(archived.ID)
-			// Closing a tab is an archive: other clients prune the same tab from this update, and a
-			// silent store write left the conversation open on every socket but the one that asked.
-			s.broadcastAgentUpdate(*archived)
 			agentResults = append(agentResults, map[string]any{
 				"agentId":    id,
-				"archivedAt": now,
+				"archivedAt": *archived.ArchivedAt,
 			})
 		}
 		termResults := make([]map[string]any, 0, len(req.TerminalIDs))
