@@ -796,9 +796,10 @@ func (s *Server) handleWorkspaceLabels(ctx context.Context, sink frameSink, msgT
 		catalog, err := s.store.LoadLabelCatalog()
 		if err != nil {
 			// A failed read leaves the existing stream and any already-queued frames untouched;
-			// this request only answers with its own error.
+			// this request only answers with its own error, queued at its position under ops.
+			reply := s.queueLabelError(sink, base.RequestID, msgType, err)
 			labels.ops.Unlock()
-			s.sendLabelError(ctx, sink, base.RequestID, msgType, err)
+			s.deliverLabelReply(ctx, sink, reply)
 			return
 		}
 		if subscribed {
@@ -820,54 +821,27 @@ func (s *Server) handleWorkspaceLabels(ctx context.Context, sink frameSink, msgT
 				"removals":   removals,
 			},
 		}
+		var reply workspaceLabelReply
 		if !subscribed {
-			done, queued, overflowed := labels.queueResponse(sink, "workspace.label.list.response", response)
-			labels.ops.Unlock()
-			if !queued {
-				_ = s.sendSessionMsg(ctx, sink, "workspace.label.list.response", response)
-				return
+			reply = labels.queueLabelReply(sink, "workspace.label.list.response", response)
+		} else {
+			s.addLabelSubscriber(sink)
+			active := s.activeLabelSubscribers()
+			activeSet := make(map[frameSink]bool, len(active))
+			for _, activeSink := range active {
+				activeSet[activeSink] = true
 			}
-			if overflowed {
-				s.removeLabelSubscriber(sink)
-			}
-			select {
-			case <-done:
-			case <-ctx.Done():
-			}
-			return
-		}
-		s.addLabelSubscriber(sink)
-		active := s.activeLabelSubscribers()
-		activeSet := make(map[frameSink]bool, len(active))
-		for _, activeSink := range active {
-			activeSet[activeSink] = true
-		}
-		labels.mu.Lock()
-		labels.retainSinksLocked(activeSet)
-		state := labels.ensureSinkLocked(s, sink, ctx)
-		if state == nil {
+			labels.mu.Lock()
+			labels.retainSinksLocked(activeSet)
+			labels.ensureSinkLocked(s, sink, ctx)
+			reply = labels.enqueueReplyLocked(sink, "workspace.label.list.response", response)
 			labels.mu.Unlock()
-			labels.ops.Unlock()
-			s.removeLabelSubscriber(sink)
-			_ = s.sendSessionMsg(ctx, sink, "workspace.label.list.response", response)
-			return
 		}
-		done := make(chan struct{})
-		_, overflowed := labels.enqueueLocked(state, workspaceLabelOutbound{
-			payload:  response,
-			msgType:  "workspace.label.list.response",
-			response: true,
-			done:     done,
-		})
-		labels.mu.Unlock()
 		labels.ops.Unlock()
-		if overflowed {
+		if subscribed && !reply.queued {
 			s.removeLabelSubscriber(sink)
 		}
-		select {
-		case <-done:
-		case <-ctx.Done():
-		}
+		s.deliverLabelReply(ctx, sink, reply)
 	case "workspace.label.assignment.set.request":
 		var req struct {
 			RequestID   string                `json:"requestId"`
@@ -880,15 +854,17 @@ func (s *Server) handleWorkspaceLabels(ctx context.Context, sink frameSink, msgT
 		labels.ops.Lock()
 		catalog, err := s.store.LoadLabelCatalog()
 		if err != nil {
+			reply := s.queueLabelError(sink, req.RequestID, msgType, err)
 			labels.ops.Unlock()
-			s.sendLabelError(ctx, sink, req.RequestID, msgType, err)
+			s.deliverLabelReply(ctx, sink, reply)
 			return
 		}
 		labels.reconcileLocked(catalog)
 		result, err := s.store.SetWorkspaceLabelAssignment(req.WorkspaceID, req.Label, req.Assigned)
 		if err != nil {
+			reply := s.queueLabelError(sink, req.RequestID, msgType, err)
 			labels.ops.Unlock()
-			s.sendLabelError(ctx, sink, req.RequestID, msgType, err)
+			s.deliverLabelReply(ctx, sink, reply)
 			return
 		}
 		// Assigning an unknown label creates it, which is how the picker's "create" page
@@ -897,6 +873,11 @@ func (s *Server) handleWorkspaceLabels(ctx context.Context, sink frameSink, msgT
 		if result.CatalogChanged {
 			deliveries = s.pushLabelUpdate(result.Revision, "", result.Label, "upsert")
 		}
+		reply := s.queueLabelMutationReply(sink, "workspace.label.assignment.set.response", map[string]any{
+			"requestId":       req.RequestID,
+			"label":           result.Label,
+			"workspaceLabels": result.WorkspaceLabels,
+		}, deliveries)
 		labels.ops.Unlock()
 		s.flushWorkspaceLabelDeliveries(deliveries)
 		// The workspace now carries a different label set. Emitting the workspace is what makes the picker's
@@ -905,11 +886,7 @@ func (s *Server) handleWorkspaceLabels(ctx context.Context, sink frameSink, msgT
 		if result.Workspace != nil {
 			s.broadcastWorkspaceRecords([]store.WorkspaceRecord{*result.Workspace})
 		}
-		_ = s.sendSessionMsg(ctx, sink, "workspace.label.assignment.set.response", map[string]any{
-			"requestId":       req.RequestID,
-			"label":           result.Label,
-			"workspaceLabels": result.WorkspaceLabels,
-		})
+		s.deliverLabelReply(ctx, sink, reply)
 	case "workspace.label.update.request":
 		// Both fields are optional and an omitted one is left alone, so they are pointers: an empty
 		// string is a name the daemon must refuse, not "unchanged".
@@ -924,31 +901,34 @@ func (s *Server) handleWorkspaceLabels(ctx context.Context, sink frameSink, msgT
 		labels.ops.Lock()
 		catalog, err := s.store.LoadLabelCatalog()
 		if err != nil {
+			reply := s.queueLabelError(sink, req.RequestID, msgType, err)
 			labels.ops.Unlock()
-			s.sendLabelError(ctx, sink, req.RequestID, msgType, err)
+			s.deliverLabelReply(ctx, sink, reply)
 			return
 		}
 		labels.reconcileLocked(catalog)
 		result, err := s.store.UpdateLabel(req.Name, req.NewName, req.Color)
 		if err != nil {
+			reply := s.queueLabelError(sink, req.RequestID, msgType, err)
 			labels.ops.Unlock()
-			s.sendLabelError(ctx, sink, req.RequestID, msgType, err)
+			s.deliverLabelReply(ctx, sink, reply)
 			return
 		}
 		var deliveries []workspaceLabelDelivery
 		if result.Changed {
 			deliveries = s.pushLabelUpdate(result.Revision, result.PreviousName, result.Label, "upsert")
 		}
+		reply := s.queueLabelMutationReply(sink, "workspace.label.update.response", map[string]any{
+			"requestId":              req.RequestID,
+			"label":                  result.Label,
+			"affectedWorkspaceCount": len(result.Workspaces),
+		}, deliveries)
 		labels.ops.Unlock()
 		s.flushWorkspaceLabelDeliveries(deliveries)
 		// A rename rewrote the assignments; without the workspace frames every client kept showing
 		// the old chip (and then none, once the catalog frame removed the old name) until a reload.
 		s.broadcastWorkspaceRecords(result.Workspaces)
-		_ = s.sendSessionMsg(ctx, sink, "workspace.label.update.response", map[string]any{
-			"requestId":              req.RequestID,
-			"label":                  result.Label,
-			"affectedWorkspaceCount": len(result.Workspaces),
-		})
+		s.deliverLabelReply(ctx, sink, reply)
 	case "workspace.label.delete.request":
 		var req struct {
 			RequestID string `json:"requestId"`
@@ -959,43 +939,52 @@ func (s *Server) handleWorkspaceLabels(ctx context.Context, sink frameSink, msgT
 		labels.ops.Lock()
 		catalog, err := s.store.LoadLabelCatalog()
 		if err != nil {
+			reply := s.queueLabelError(sink, req.RequestID, msgType, err)
 			labels.ops.Unlock()
-			s.sendLabelError(ctx, sink, req.RequestID, msgType, err)
+			s.deliverLabelReply(ctx, sink, reply)
 			return
 		}
 		labels.reconcileLocked(catalog)
 		result, err := s.store.DeleteLabel(req.Name)
 		if err != nil {
+			reply := s.queueLabelError(sink, req.RequestID, msgType, err)
 			labels.ops.Unlock()
-			s.sendLabelError(ctx, sink, req.RequestID, msgType, err)
+			s.deliverLabelReply(ctx, sink, reply)
 			return
 		}
 		var deliveries []workspaceLabelDelivery
 		if result.DeletedName != "" {
 			deliveries = s.pushLabelUpdate(result.Revision, result.DeletedName, store.LabelDefinition{}, "remove")
 		}
+		reply := s.queueLabelMutationReply(sink, "workspace.label.delete.response", map[string]any{
+			"requestId":              req.RequestID,
+			"affectedWorkspaceCount": len(result.Workspaces),
+		}, deliveries)
 		labels.ops.Unlock()
 		s.flushWorkspaceLabelDeliveries(deliveries)
 		s.broadcastWorkspaceRecords(result.Workspaces)
-		_ = s.sendSessionMsg(ctx, sink, "workspace.label.delete.response", map[string]any{
-			"requestId":              req.RequestID,
-			"affectedWorkspaceCount": len(result.Workspaces),
-		})
+		s.deliverLabelReply(ctx, sink, reply)
 	case "workspace.label.delete.inspect.request":
 		var req struct {
 			RequestID string `json:"requestId"`
 			Name      string `json:"name"`
 		}
 		_ = json.Unmarshal(raw, &req)
+		labels := &s.workspaceLabels
+		labels.ops.Lock()
 		affected, err := s.store.InspectLabelUsage(req.Name)
 		if err != nil {
-			s.sendLabelError(ctx, sink, req.RequestID, msgType, err)
+			reply := s.queueLabelError(sink, req.RequestID, msgType, err)
+			labels.ops.Unlock()
+			s.deliverLabelReply(ctx, sink, reply)
 			return
 		}
-		_ = s.sendSessionMsg(ctx, sink, "workspace.label.delete.inspect.response", map[string]any{
+		reply := labels.queueLabelReply(sink, "workspace.label.delete.inspect.response", map[string]any{
 			"requestId":              req.RequestID,
 			"affectedWorkspaceCount": affected,
 		})
+		labels.ops.Unlock()
+		s.deliverLabelReply(ctx, sink, reply)
 	}
 }
 
@@ -1484,6 +1473,14 @@ type workspaceLabelOutbound struct {
 	done     chan struct{}
 }
 
+type workspaceLabelReply struct {
+	msgType    string
+	payload    map[string]any
+	done       chan struct{}
+	queued     bool
+	overflowed bool
+}
+
 type workspaceLabelSink struct {
 	sink   frameSink
 	ctx    context.Context
@@ -1504,11 +1501,11 @@ type workspaceLabelSink struct {
 // A cursor older than the retained journal, from another generation, or ahead of the head gets a
 // snapshot: a delta cannot repair a replica whose removals it no longer remembers.
 type workspaceLabelService struct {
-	// ops serializes label catalog reads/mutations with journal updates so a list response's
-	// cursor and the update frames that follow it stay on one sequence.
+	// ops serializes every label operation: catalog reads/mutations, journal recording and the
+	// replies they enqueue. Holding it across those steps keeps updates, lists, responses and
+	// errors in commit order on each sink's single writer.
 	ops sync.Mutex
-	// mu guards queue manipulation and subscription lifecycle only and is never held
-	// across a network write.
+	// mu guards queue state and sink lifecycle only; it is never held across store or network I/O.
 	mu          sync.Mutex
 	initialized bool
 	generation  string
@@ -1937,10 +1934,21 @@ func (s *Server) runWorkspaceLabelWriter(state *workspaceLabelSink) {
 		switch item.msgType {
 		case "workspace.label.list.response":
 			err = s.sendSessionMsg(state.ctx, state.sink, "workspace.label.list.response", item.payload)
+		case "workspace.label.assignment.set.response":
+			err = s.sendSessionMsg(state.ctx, state.sink, "workspace.label.assignment.set.response", item.payload)
+		case "workspace.label.update.response":
+			err = s.sendSessionMsg(state.ctx, state.sink, "workspace.label.update.response", item.payload)
+		case "workspace.label.delete.response":
+			err = s.sendSessionMsg(state.ctx, state.sink, "workspace.label.delete.response", item.payload)
+		case "workspace.label.delete.inspect.response":
+			err = s.sendSessionMsg(state.ctx, state.sink, "workspace.label.delete.inspect.response", item.payload)
+		case "workspace.label.update":
+			err = s.sendSessionMsg(state.ctx, state.sink, "workspace.label.update", item.payload)
 		case "rpc_error":
 			err = s.sendSessionMsg(state.ctx, state.sink, "rpc_error", item.payload)
 		default:
-			err = s.sendSessionMsg(state.ctx, state.sink, "workspace.label.update", item.payload)
+			err = fmt.Errorf("workspace label writer: unknown message type %q", item.msgType)
+			log.Printf("%v", err)
 		}
 		closeWorkspaceLabelOutbound(item)
 		if err != nil {
@@ -2023,54 +2031,77 @@ func (s *Server) broadcastWorkspaceRecords(records []store.WorkspaceRecord) {
 	}
 }
 
-// queueResponse appends a correlated reply to a sink's existing label writer. A sink without
-// a live writer is reported as not queued so the caller can use the direct path.
-func (l *workspaceLabelService) queueResponse(sink frameSink, msgType string, payload map[string]any) (done chan struct{}, queued, overflowed bool) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+// enqueueReplyLocked appends a correlated reply to sink's live label writer or reports it
+// unqueued so the caller can write directly. Assumes l.mu is held.
+func (l *workspaceLabelService) enqueueReplyLocked(sink frameSink, msgType string, payload map[string]any) workspaceLabelReply {
+	reply := workspaceLabelReply{msgType: msgType, payload: payload}
 	state := l.sinks[sink]
 	if state == nil || state.closed || l.closed || state.ctx.Err() != nil {
-		return nil, false, false
+		return reply
 	}
-	done = make(chan struct{})
-	_, overflowed = l.enqueueLocked(state, workspaceLabelOutbound{
+	done := make(chan struct{})
+	_, overflowed := l.enqueueLocked(state, workspaceLabelOutbound{
 		payload:  payload,
 		msgType:  msgType,
 		response: true,
 		done:     done,
 	})
-	return done, true, overflowed
+	reply.done = done
+	reply.queued = true
+	reply.overflowed = overflowed
+	return reply
 }
 
-// sendLabelResponse queues a correlated reply behind a sink's existing label writer so it
-// cannot overtake frames already queued for that sink. A sink without a writer writes directly.
-func (s *Server) sendLabelResponse(ctx context.Context, sink frameSink, msgType string, payload map[string]any) {
-	labels := &s.workspaceLabels
-	labels.ops.Lock()
-	done, queued, overflowed := labels.queueResponse(sink, msgType, payload)
-	labels.ops.Unlock()
-	if !queued {
-		_ = s.sendSessionMsg(ctx, sink, msgType, payload)
+// queueLabelReply appends a correlated reply to sink's live writer in operation order. The caller
+// holds l.ops.
+func (l *workspaceLabelService) queueLabelReply(sink frameSink, msgType string, payload map[string]any) workspaceLabelReply {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.enqueueReplyLocked(sink, msgType, payload)
+}
+
+// deliverLabelReply writes directly when the sink has no live label writer, otherwise waits for
+// that sink's single writer to drain the queued frame. The caller must have released l.ops.
+func (s *Server) deliverLabelReply(ctx context.Context, sink frameSink, reply workspaceLabelReply) {
+	if !reply.queued {
+		_ = s.sendSessionMsg(ctx, sink, reply.msgType, reply.payload)
 		return
 	}
-	if overflowed {
+	if reply.overflowed {
 		s.removeLabelSubscriber(sink)
 	}
 	select {
-	case <-done:
+	case <-reply.done:
 	case <-ctx.Done():
 	}
 }
 
-// sendLabelError answers a label request the store refused, as Node's emitWorkspaceLabelError:
-// an rpc_error whose code the client turns into a message ("A label with that name already exists").
-func (s *Server) sendLabelError(ctx context.Context, sink frameSink, requestID, requestType string, err error) {
+func suppressedWorkspaceLabelReply() workspaceLabelReply {
+	done := make(chan struct{})
+	close(done)
+	return workspaceLabelReply{done: done, queued: true}
+}
+
+// queueLabelMutationReply queues a mutation's reply after its live updates, unless those updates
+// already overflowed the requesting sink. The caller holds l.ops.
+func (s *Server) queueLabelMutationReply(sink frameSink, msgType string, payload map[string]any, deliveries []workspaceLabelDelivery) workspaceLabelReply {
+	for _, delivery := range deliveries {
+		if delivery.overflow && delivery.sink == sink {
+			return suppressedWorkspaceLabelReply()
+		}
+	}
+	return s.workspaceLabels.queueLabelReply(sink, msgType, payload)
+}
+
+// queueLabelError builds the rpc_error a refused label request returns, queued at the operation's
+// position. The caller holds l.ops.
+func (s *Server) queueLabelError(sink frameSink, requestID, requestType string, err error) workspaceLabelReply {
 	code := "workspace_label_failed"
 	var labelErr *store.LabelError
 	if errors.As(err, &labelErr) {
 		code = labelErr.Code
 	}
-	s.sendLabelResponse(ctx, sink, "rpc_error", map[string]any{
+	return s.workspaceLabels.queueLabelReply(sink, "rpc_error", map[string]any{
 		"requestId":   requestID,
 		"requestType": requestType,
 		"code":        code,
