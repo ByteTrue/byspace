@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -209,7 +210,11 @@ func TestASecondInstanceReportsTheRunningDaemon(t *testing.T) {
 	homeDir := isolatedDaemonHome(t)
 	running := liveOtherProcess(t)
 	recorded := "127.0.0.1:65533"
-	if err := daemon.WritePIDLock(homeDir, daemon.PIDLockInfo{PID: running, Listen: &recorded}); err != nil {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.WritePIDLock(homeDir, daemon.PIDLockInfo{PID: running, ExeName: filepath.Base(exe), Listen: &recorded}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -240,7 +245,11 @@ func TestASeparateHomeStartsItsOwnDaemon(t *testing.T) {
 	other := isolatedDaemonHome(t)
 	running := liveOtherProcess(t)
 	recorded := "127.0.0.1:65532"
-	if err := daemon.WritePIDLock(other, daemon.PIDLockInfo{PID: running, Listen: &recorded}); err != nil {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.WritePIDLock(other, daemon.PIDLockInfo{PID: running, ExeName: filepath.Base(exe), Listen: &recorded}); err != nil {
 		t.Fatal(err)
 	}
 

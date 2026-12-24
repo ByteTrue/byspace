@@ -45,7 +45,7 @@ func TestPIDLockStaleWhenProcessGone(t *testing.T) {
 // A live pid with an old heartbeat is a recycled pid, not our daemon.
 func TestPIDLockStaleWhenHeartbeatOld(t *testing.T) {
 	dir := t.TempDir()
-	if err := WritePIDLock(dir, PIDLockInfo{PID: os.Getpid()}); err != nil {
+	if err := WritePIDLock(dir, PIDLockInfo{PID: os.Getpid(), ExeName: testExecutableName(t)}); err != nil {
 		t.Fatal(err)
 	}
 	old := time.Now().Add(-2 * PidLockStaleAfter)

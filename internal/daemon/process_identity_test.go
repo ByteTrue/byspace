@@ -4,7 +4,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 )
@@ -30,14 +29,6 @@ func TestDaemonProcessStandIn(t *testing.T) {
 		}
 	}
 	time.Sleep(time.Minute)
-}
-
-// standInFileName is what an executable called name is called on this platform.
-func standInFileName(name string) string {
-	if runtime.GOOS == "windows" {
-		return name + ".exe"
-	}
-	return name
 }
 
 // startDaemonStandIn runs a copy of this test binary named fileName with args, the way a daemon

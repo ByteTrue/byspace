@@ -32,6 +32,26 @@ func CaptureProcessIdentity(pid int) string {
 	return identity
 }
 
+// ProcessStillMatches reports whether pid is alive and still the process whose start identity
+// was captured. A missing identity falls back to plain liveness. An identity query failure is
+// treated as still running so an unverifiable process is never dropped early.
+func ProcessStillMatches(pid int, identity string) bool {
+	if pid <= 0 || !ProcessAlive(pid) {
+		return false
+	}
+	if identity == "" {
+		return true
+	}
+	current, exists, err := queryProcessIdentity(pid)
+	if err != nil {
+		return true
+	}
+	if !exists {
+		return false
+	}
+	return current != "" && current == identity
+}
+
 func processIdentityMatches(pid int, identity string) bool {
 	if identity == "" {
 		return false

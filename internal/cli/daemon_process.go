@@ -64,6 +64,11 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "already running  pid=%d  addr=%s\n", existing.PID, listen)
 		return nil
 	}
+	if existing, ok := daemon.ReadPIDLock(resolvedHome); ok && existing.PID == myPID {
+		// A leftover lock carrying a recycled pid equal to ours cannot be acquired by
+		// WritePIDLock; this process is the only owner that pid names now.
+		daemon.RemovePID(resolvedHome, myPID)
+	}
 
 	// The settings page saves daemon.listen; honouring it here is what makes the LAN toggle take
 	// effect after a restart. An explicit --addr or BYSPACE_LISTEN still outranks it.
@@ -74,6 +79,40 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 	}
 	listenOverridden := flagWasSet(fs, "addr") || strings.TrimSpace(os.Getenv("BYSPACE_LISTEN")) != ""
 	mainListenAddr := listenParts[0]
+
+	startupExe, _ := selfupdate.Executable()
+	exeName := ""
+	if startupExe != "" {
+		exeName = filepath.Base(startupExe)
+	} else if exe, exeErr := os.Executable(); exeErr == nil {
+		exeName = filepath.Base(exe)
+	}
+	// Acquire the home's lock before binding or applying any startup side effects. Two launches
+	// racing for one home elect exactly one owner here; the loser reports the owner and exits.
+	if err := daemon.WritePIDLock(resolvedHome, daemon.PIDLockInfo{
+		PID:     myPID,
+		Listen:  &listenAddr,
+		ExeName: exeName,
+	}); err != nil {
+		if errors.Is(err, daemon.ErrPIDLockHeld) {
+			existing, _ := daemon.ReadPIDLock(resolvedHome)
+			listen := ""
+			if existing.Listen != nil {
+				listen = *existing.Listen
+			}
+			fmt.Fprintf(stdout, "already running  pid=%d  addr=%s\n", existing.PID, listen)
+			return nil
+		}
+		return fmt.Errorf("record daemon pid lock: %w", err)
+	}
+	lock, ok := daemon.ReadPIDLock(resolvedHome)
+	if !ok || lock.PID != myPID {
+		daemon.RemovePID(resolvedHome, myPID)
+		return errors.New("daemon pid lock changed during startup")
+	}
+	var removeOnce sync.Once
+	removePID := func() { removeOnce.Do(func() { daemon.RemovePID(resolvedHome, myPID) }) }
+	defer removePID()
 
 	srv, err := server.New(server.Options{
 		HomeDir: resolvedHome,
@@ -135,23 +174,12 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 	}
 	defer func() { _ = ownerLn.Close() }()
 	boundAddr := listenTarget.Address()
-	startupExe, _ := selfupdate.Executable()
-	exeName := ""
-	if startupExe != "" {
-		exeName = filepath.Base(startupExe)
-	} else if exe, exeErr := os.Executable(); exeErr == nil {
-		exeName = filepath.Base(exe)
+	lock.Listen = &boundAddr
+	lock.OwnerEndpoint = ownerLn.Endpoint()
+	lock.ServerID = srv.ServerID()
+	if err := daemon.UpdatePIDLock(srv.HomeDir(), lock, lock); err != nil {
+		return fmt.Errorf("record daemon pid lock: %w", err)
 	}
-	_ = daemon.WritePIDLock(srv.HomeDir(), daemon.PIDLockInfo{
-		PID:           myPID,
-		Listen:        &boundAddr,
-		OwnerEndpoint: ownerLn.Endpoint(),
-		ServerID:      srv.ServerID(),
-		ExeName:       exeName,
-	})
-	var removeOnce sync.Once
-	removePID := func() { removeOnce.Do(func() { daemon.RemovePID(srv.HomeDir(), myPID) }) }
-	defer removePID()
 
 	heartbeatStop := make(chan struct{})
 	defer close(heartbeatStop)
@@ -163,7 +191,7 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 			case <-heartbeatStop:
 				return
 			case <-ticker.C:
-				daemon.TouchPIDLock(srv.HomeDir())
+				daemon.TouchPIDLockOwned(srv.HomeDir(), myPID)
 			}
 		}
 	}()

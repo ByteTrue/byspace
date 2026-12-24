@@ -23,6 +23,9 @@ import (
 // works. When the executable cannot be read the answer is "no": refusing to kill is recoverable,
 // killing the wrong process is not.
 func processRunsDaemonExecutable(pid int, lock PIDLockInfo) bool {
+	if !lockHostMatches(lock) {
+		return false
+	}
 	image, err := proc.Executable(pid)
 	if err != nil || strings.TrimSpace(image) == "" {
 		return false
