@@ -156,6 +156,38 @@ func TestStopRunningSignalsADaemonWhoseExecutableWasMovedAside(t *testing.T) {
 	requireStopped(t, home, cmd)
 }
 
+// A different installation can have the very same binary name and recycle a crashed
+// daemon's pid. The start identity recorded at acquisition must still match at stop.
+func TestStopRunningLeavesSameNameRecycledPIDAlone(t *testing.T) {
+	name := standInFileName("byspace")
+	_, child := startDaemonStandIn(t, name)
+	home := t.TempDir()
+	if err := WritePIDLock(home, PIDLockInfo{PID: child.Process.Pid, ExeName: name}); err != nil {
+		t.Fatal(err)
+	}
+	record, ok := ReadPIDLock(home)
+	if !ok || record.ProcessIdentity == "" {
+		t.Fatal("the lock did not record the process start identity")
+	}
+	record.ProcessIdentity = "previous-process"
+	data, err := record.bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(PIDPath(home), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, stopped, err := StopRunningWithTimeout(home, time.Second); err != nil || stopped {
+		t.Fatalf("stale lock: stopped=%v err=%v", stopped, err)
+	}
+	if !ProcessAlive(child.Process.Pid) {
+		t.Fatal("stop signalled a different instance of the same executable")
+	}
+	if _, ok := ReadPIDLock(home); ok {
+		t.Fatal("the stale lock was not reclaimed")
+	}
+}
+
 // A pid that is alive but runs something else has been recycled, and must not be signalled: stop
 // reclaims the lock and leaves the process alone.
 func TestStopRunningLeavesARecycledPidAlone(t *testing.T) {

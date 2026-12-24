@@ -123,11 +123,9 @@ func removeStalePIDFile(homeDir string) {
 	})
 }
 
-func removePIDFileOwned(homeDir string, owner PIDLockInfo) {
+// RemovePID releases only the lock acquired by owner, even if its pid was reused.
+func RemovePID(homeDir string, owner PIDLockInfo) {
 	removePIDFileIf(homeDir, func(info PIDLockInfo, valid bool) bool {
-		if !valid || info.PID != owner.PID {
-			return false
-		}
-		return owner.StartedAt == "" || info.StartedAt == owner.StartedAt
+		return valid && info.sameOwner(owner)
 	})
 }

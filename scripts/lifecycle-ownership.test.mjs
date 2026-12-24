@@ -253,6 +253,14 @@ test("a pid write outside the owner fails in scripts, workers and build", () => 
   // The fork: a launcher, worker or build script claims the daemon's home with its own pid file.
   const stray = [
     {
+      file: "internal/tray/stray_lock.go",
+      source: "package tray\nfunc claim() { daemon.AcquirePIDLock(home, lock) }",
+    },
+    {
+      file: "internal/tray/stray_update.go",
+      source: "package tray\nfunc publish() { daemon.UpdatePIDLock(home, lock, lock) }",
+    },
+    {
       file: "scripts/stray-pid.mjs",
       source: 'writeFileSync(join(home, "byspace.pid"), String(process.pid));',
     },

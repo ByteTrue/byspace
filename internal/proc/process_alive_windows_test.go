@@ -76,6 +76,15 @@ func TestProcessAliveWindowsUsesWaitForSingleObjectNotExitCode(t *testing.T) {
 	}
 }
 
+func TestProcessAliveWindowsAccessDeniedIsNotProofOfExit(t *testing.T) {
+	denied := func(uint32, bool, uint32) (windows.Handle, error) {
+		return 0, windows.ERROR_ACCESS_DENIED
+	}
+	if !processAliveWindows(os.Getpid(), denied, windows.WaitForSingleObject) {
+		t.Fatal("could not open a process handle, but reported the process exited")
+	}
+}
+
 func TestProcessAliveWindowsReportsRunningProcess(t *testing.T) {
 	cmd := startProcessAliveStandIn(t, "TestProcessAliveSleepStandIn")
 	exited := make(chan struct{})

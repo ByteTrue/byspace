@@ -170,6 +170,17 @@ func TestUpdatePIDLockRequiresTheSameOwnerInstance(t *testing.T) {
 	if err := UpdatePIDLock(home, wrongPID, updated); !errors.Is(err, ErrPIDLockHeld) {
 		t.Fatalf("update by another pid = %v, want ErrPIDLockHeld", err)
 	}
+	for _, change := range []func(*PIDLockInfo){
+		func(next *PIDLockInfo) { next.PID++ },
+		func(next *PIDLockInfo) { next.StartedAt += "-other" },
+		func(next *PIDLockInfo) { next.Hostname += "-other" },
+	} {
+		next := updated
+		change(&next)
+		if err := UpdatePIDLock(home, owner, next); !errors.Is(err, ErrPIDLockHeld) {
+			t.Fatalf("metadata update reassigned the owner to %+v: %v", next, err)
+		}
+	}
 	if err := UpdatePIDLock(home, owner, updated); err != nil {
 		t.Fatalf("owner update: %v", err)
 	}
@@ -183,16 +194,46 @@ func TestUpdatePIDLockRequiresTheSameOwnerInstance(t *testing.T) {
 	}
 }
 
-func TestTouchPIDLockOwnedOnlyTouchesOwnLock(t *testing.T) {
+func TestTouchPIDLockOnlyTouchesOwnLock(t *testing.T) {
 	home := t.TempDir()
-	if err := WritePIDLock(home, PIDLockInfo{PID: os.Getpid(), ExeName: testExecutableName(t)}); err != nil {
+	owner, err := AcquirePIDLock(home, PIDLockInfo{PID: os.Getpid()})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if TouchPIDLockOwned(home, os.Getpid()+1) {
-		t.Fatal("a different pid touched the lock")
+	other := owner
+	other.PID++
+	if err := TouchPIDLock(home, other); !errors.Is(err, ErrPIDLockHeld) {
+		t.Fatalf("a different pid touched the lock: %v", err)
 	}
-	if !TouchPIDLockOwned(home, os.Getpid()) {
-		t.Fatal("the lock owner could not refresh its heartbeat")
+	if err := TouchPIDLock(home, owner); err != nil {
+		t.Fatalf("the lock owner could not refresh its heartbeat: %v", err)
+	}
+}
+
+func TestPIDLockPreviousInstanceCannotRefreshOrRemoveSuccessor(t *testing.T) {
+	home := t.TempDir()
+	owner, err := AcquirePIDLock(home, PIDLockInfo{PID: os.Getpid()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	contender, err := AcquirePIDLock(home, PIDLockInfo{PID: os.Getpid(), StartedAt: "contender"})
+	if !errors.Is(err, ErrPIDLockHeld) || contender.StartedAt != owner.StartedAt || contender.PID != owner.PID {
+		t.Fatalf("contender saw %+v, %v, want the elected owner", contender, err)
+	}
+	old := time.Now().Add(-2 * PidLockStaleAfter)
+	if err := os.Chtimes(PIDPath(home), old, old); err != nil {
+		t.Fatal(err)
+	}
+	next, err := AcquirePIDLock(home, PIDLockInfo{PID: owner.PID, StartedAt: "successor"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := TouchPIDLock(home, owner); !errors.Is(err, ErrPIDLockHeld) {
+		t.Error("the old instance refreshed the successor's heartbeat")
+	}
+	RemovePID(home, owner)
+	if got, ok := ReadPIDLock(home); !ok || got.StartedAt != next.StartedAt {
+		t.Fatalf("the successor lost its lock: %+v", got)
 	}
 }
 

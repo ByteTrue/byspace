@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/daemon"
+	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/server"
 	"github.com/ByteTrue/byspace/internal/store"
 )
@@ -175,6 +176,59 @@ func unsetEnv(t *testing.T, name string) {
 	}
 }
 
+// An unrelated PID must not be reported as the owner just because it is alive.
+func TestDaemonCommandsDoNotTrustAForeignPID(t *testing.T) {
+	d := startLifecycleDaemon(t, "test")
+	if err := daemon.WritePIDLock(d.home, daemon.PIDLockInfo{PID: os.Getpid(), Hostname: "other-host", Listen: &d.addr}); err != nil {
+		t.Fatal(err)
+	}
+	if daemonBelongsToHome(d.home) {
+		t.Error("a lock from a different host was reported as a local process")
+	}
+	if addr, pid := runningDaemonAddr(d.addr, d.home); addr != d.addr || pid != 0 {
+		t.Errorf("health matched but the process did not: got %s pid=%d", addr, pid)
+	}
+	var out, errOut bytes.Buffer
+	if code := Main("test", []string{"daemon", "start", "--home", d.home, "--addr", d.addr}, &out, &errOut); code != 0 {
+		t.Fatalf("daemon start failed (%d): %s", code, errOut.String())
+	}
+	if strings.Contains(out.String(), fmt.Sprintf("pid=%d ", os.Getpid())) {
+		t.Fatalf("start attributed a foreign lock to a local process: %s", out.String())
+	}
+}
+
+// A matching executable is not enough when the recorded address serves a different home.
+func TestStopRunningChecksThePublishedListener(t *testing.T) {
+	d := startLifecycleDaemon(t, "test")
+	id, err := home.GetOrCreateServerID(d.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := liveOtherProcess(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock := daemon.PIDLockInfo{PID: pid, ExeName: filepath.Base(exe), Listen: &d.addr, ServerID: id + "-other"}
+	if err := daemon.WritePIDLock(d.home, lock); err != nil {
+		t.Fatal(err)
+	}
+	if _, stopped, err := daemon.StopRunningWithTimeout(d.home, time.Second); err == nil || stopped {
+		t.Fatalf("stopped=%v err=%v, want refusal for a different server", stopped, err)
+	}
+	owner, ok := daemon.ReadPIDLock(d.home)
+	if !ok || owner.PID != pid || !daemon.ProcessAlive(pid) {
+		t.Fatal("a mismatched listener must leave both the process and its lock alone")
+	}
+	owner.ServerID = id
+	if err := daemon.UpdatePIDLock(d.home, owner, owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, stopped, err := daemon.StopRunningWithTimeout(d.home, time.Second); err != nil || !stopped {
+		t.Fatalf("matching listener: stopped=%v err=%v", stopped, err)
+	}
+}
+
 // `byspace restart` is a trigger. It asks the running daemon to restart, the daemon hands the ask
 // to the process that owns it, and the command reports the successor that answers afterwards.
 func TestRestartAsksTheDaemonAndReportsItsSuccessor(t *testing.T) {
@@ -192,7 +246,12 @@ func TestRestartAsksTheDaemonAndReportsItsSuccessor(t *testing.T) {
 			return
 		}
 		d.serving.Store(http.HandlerFunc(successor.ServeHTTP))
-		daemon.RemovePID(d.home, 0)
+		owner, ok := daemon.ReadPIDLock(d.home)
+		if !ok {
+			t.Error("lock disappeared before handoff")
+			return
+		}
+		daemon.RemovePID(d.home, owner)
 		if err := d.record(os.Getpid()); err != nil {
 			t.Errorf("record the successor: %v", err)
 		}

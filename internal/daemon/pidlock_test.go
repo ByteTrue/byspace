@@ -57,7 +57,9 @@ func TestPIDLockStaleWhenHeartbeatOld(t *testing.T) {
 		t.Fatal("an expired heartbeat must be stale even when the pid is alive")
 	}
 
-	TouchPIDLock(dir)
+	if err := TouchPIDLock(dir, info); err != nil {
+		t.Fatal(err)
+	}
 	info, _ = ReadPIDLock(dir)
 	if IsStale(dir, info) {
 		t.Fatal("a fresh heartbeat must not be stale")

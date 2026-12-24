@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -121,6 +122,46 @@ func awaitExit(t *testing.T, exited <-chan int, errOut *bytes.Buffer) {
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("the daemon never stopped after the control request")
+	}
+}
+
+// When a successor reclaims the home, the former daemon must stop serving and
+// its deferred cleanup must not delete the successor's lock.
+func TestDaemonStopsWhenItsPIDLockIsReplaced(t *testing.T) {
+	homeDir := isolatedDaemonHome(t)
+	t.Setenv("PI_COMMAND", providerfixture.Configure(t, homeDir, ""))
+	addr := freeLoopbackAddr(t)
+	ticks := make(chan time.Time, 1)
+	exited := make(chan error, 1)
+	go func() {
+		exited <- runDaemonProcess("test", []string{"--home", homeDir, "--addr", addr}, io.Discard, ticks)
+	}()
+	waitForHealth(t, addr)
+	owner, ok := daemon.ReadPIDLock(homeDir)
+	if !ok {
+		t.Fatal("missing lock after startup")
+	}
+	daemon.RemovePID(homeDir, owner)
+	next, err := daemon.AcquirePIDLock(homeDir, daemon.PIDLockInfo{PID: os.Getpid(), StartedAt: "next"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticks <- time.Now()
+	select {
+	case err := <-exited:
+		if !errors.Is(err, daemon.ErrPIDLockHeld) {
+			t.Fatalf("unexpected exit: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		askTheDaemonToStop(t, addr)
+		<-exited
+		t.Fatal("the former owner continued serving after losing the lock")
+	}
+	if got, ok := daemon.ReadPIDLock(homeDir); !ok || got.StartedAt != next.StartedAt {
+		t.Fatalf("former owner removed the next lock: %+v", got)
+	}
+	if _, err := probeHealth(addr); err == nil {
+		t.Fatal("the former owner still answers on the listener")
 	}
 }
 

@@ -4,11 +4,13 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -134,19 +136,17 @@ func LogPath(homeDir string) string {
 	return filepath.Join(homeDir, "daemon.log")
 }
 
-// PIDLockInfo is the lock file's payload, matching pidLockInfoSchema in pid-lock.ts.
-//
-// The metadata is what makes a stale lock recoverable: a bare pid cannot distinguish "the
-// daemon is running" from "the daemon crashed and this pid was recycled by an unrelated
-// process". startedAt plus hostname plus a heartbeat mtime are enough to decide.
+// PIDLockInfo records both the OS process (ProcessIdentity) and this acquisition of
+// the home's lock (StartedAt). A pid alone can be recycled even by the same binary.
 type PIDLockInfo struct {
-	PID           int     `json:"pid"`
-	StartedAt     string  `json:"startedAt"`
-	Hostname      string  `json:"hostname"`
-	UID           int     `json:"uid"`
-	Listen        *string `json:"listen"`
-	OwnerEndpoint string  `json:"ownerEndpoint,omitempty"`
-	ServerID      string  `json:"serverId,omitempty"`
+	PID             int     `json:"pid"`
+	ProcessIdentity string  `json:"processIdentity"`
+	StartedAt       string  `json:"startedAt"`
+	Hostname        string  `json:"hostname"`
+	UID             int     `json:"uid"`
+	Listen          *string `json:"listen"`
+	OwnerEndpoint   string  `json:"ownerEndpoint,omitempty"`
+	ServerID        string  `json:"serverId,omitempty"`
 	// ExeName is the base name of the binary that was launched. Recorded so `daemon stop` can
 	// verify the pid belongs to this daemon even when the binary was renamed or symlinked — the
 	// alternative is a literal "byspace" check that silently declines to stop it.
@@ -164,10 +164,15 @@ func WritePID(homeDir string, pid int) error {
 	return WritePIDLock(homeDir, PIDLockInfo{PID: pid})
 }
 
-// WritePIDLock atomically records a lock with metadata. Acquisition is exclusive: a live lock
-// belonging to another owner is refused with ErrPIDLockHeld, while a stale lock is reclaimed
-// in place under the lock file's OS lock.
+// WritePIDLock records a process for callers that do not manage its heartbeat.
 func WritePIDLock(homeDir string, info PIDLockInfo) error {
+	_, err := AcquirePIDLock(homeDir, info)
+	return err
+}
+
+// AcquirePIDLock returns the elected owner from the locked operation, including on
+// ErrPIDLockHeld. A contender never needs a second, racy read to learn who won.
+func AcquirePIDLock(homeDir string, info PIDLockInfo) (PIDLockInfo, error) {
 	if info.StartedAt == "" {
 		info.StartedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	}
@@ -182,13 +187,21 @@ func WritePIDLock(homeDir string, info PIDLockInfo) error {
 			info.ExeName = filepath.Base(exe)
 		}
 	}
+	info.ProcessIdentity = proc.CaptureProcessIdentity(info.PID)
 	info.Heartbeat = true
-	return withLockedPIDFile(homeDir, true, func(f *os.File, existing PIDLockInfo, valid bool) error {
+	err := withLockedPIDFile(homeDir, true, func(f *os.File, existing PIDLockInfo, valid bool) error {
 		if valid && !IsStale(homeDir, existing) {
+			info = existing
 			return lockHeldError(existing)
 		}
 		return writePIDLockFile(f, info)
 	})
+	return info, err
+}
+
+func (info PIDLockInfo) sameOwner(other PIDLockInfo) bool {
+	return info.PID == other.PID && info.StartedAt != "" && info.StartedAt == other.StartedAt &&
+		info.ProcessIdentity == other.ProcessIdentity && info.Hostname == other.Hostname
 }
 
 // UpdatePIDLock replaces metadata only while owner still owns the lock instance. The lock's
@@ -196,24 +209,13 @@ func WritePIDLock(homeDir string, info PIDLockInfo) error {
 // acquired after it exited or restarted.
 func UpdatePIDLock(homeDir string, owner PIDLockInfo, updated PIDLockInfo) error {
 	err := withLockedPIDFile(homeDir, false, func(f *os.File, current PIDLockInfo, valid bool) error {
-		if !valid || current.PID != owner.PID ||
-			(owner.StartedAt != "" && current.StartedAt != owner.StartedAt) {
-			return fmt.Errorf("%w (pid %d)", ErrPIDLockHeld, current.PID)
+		if !valid || !current.sameOwner(owner) || !current.sameOwner(updated) {
+			return lockHeldError(current)
 		}
-		if updated.StartedAt == "" {
-			updated.StartedAt = current.StartedAt
-		}
-		if updated.Hostname == "" {
-			updated.Hostname = current.Hostname
-		}
-		if updated.UID == 0 {
-			updated.UID = current.UID
-		}
-		if updated.ExeName == "" {
-			updated.ExeName = current.ExeName
-		}
-		updated.Heartbeat = true
-		return writePIDLockFile(f, updated)
+		current.Listen = updated.Listen
+		current.OwnerEndpoint = updated.OwnerEndpoint
+		current.ServerID = updated.ServerID
+		return writePIDLockFile(f, current)
 	})
 	if errors.Is(err, errPIDFileMissing) {
 		return fmt.Errorf("%w (missing lock)", ErrPIDLockHeld)
@@ -270,7 +272,7 @@ func lockHostMatches(info PIDLockInfo) bool {
 }
 
 func lockOwnsLocalProcess(info PIDLockInfo) bool {
-	return lockHostMatches(info) && proc.ProcessAlive(info.PID) && processRunsDaemonExecutable(info.PID, info)
+	return lockHostMatches(info) && proc.ProcessStillMatches(info.PID, info.ProcessIdentity) && processRunsDaemonExecutable(info.PID, info)
 }
 
 // IsStale reports whether a lock may be reclaimed.
@@ -280,42 +282,18 @@ func lockOwnsLocalProcess(info PIDLockInfo) bool {
 // window. An old heartbeat on an otherwise live daemon is also stale, because a reused pid may
 // run the same executable from another home.
 func IsStale(homeDir string, info PIDLockInfo) bool {
-	if !lockHostMatches(info) {
-		return true
-	}
-	if !proc.ProcessAlive(info.PID) {
-		return true
-	}
-	if !processRunsDaemonExecutable(info.PID, info) {
-		return true
-	}
-	return pidLockHeartbeatExpired(homeDir)
+	return !lockOwnsLocalProcess(info) || pidLockHeartbeatExpired(homeDir)
 }
 
-// TouchPIDLock refreshes the lock's heartbeat mtime so a running daemon is never reclaimed.
-func TouchPIDLock(homeDir string) {
-	now := time.Now()
-	_ = os.Chtimes(PIDPath(homeDir), now, now)
-}
-
-// TouchPIDLockOwned refreshes the heartbeat only while pid still owns the lock. It reports
-// whether the lock belonged to pid and was touched.
-func TouchPIDLockOwned(homeDir string, pid int) bool {
-	info, ok := ReadPIDLock(homeDir)
-	if !ok || info.PID != pid || !lockHostMatches(info) {
-		return false
-	}
-	TouchPIDLock(homeDir)
-	return true
-}
-
-// RemovePID deletes $BYSPACE_HOME/byspace.pid if it matches the given pid (or if pid <= 0).
-func RemovePID(homeDir string, expectedPID int) {
-	_ = withLockedPIDFile(homeDir, false, func(f *os.File, info PIDLockInfo, valid bool) error {
-		if expectedPID > 0 && valid && lockHostMatches(info) && info.PID != expectedPID && lockOwnsLocalProcess(info) {
-			return nil
+// TouchPIDLock refreshes only this acquisition. A stale owner must stop serving
+// instead of keeping the next owner's lock alive.
+func TouchPIDLock(homeDir string, owner PIDLockInfo) error {
+	return withLockedPIDFile(homeDir, false, func(_ *os.File, current PIDLockInfo, valid bool) error {
+		if !valid || !current.sameOwner(owner) {
+			return lockHeldError(current)
 		}
-		return os.Remove(PIDPath(homeDir))
+		now := time.Now()
+		return os.Chtimes(PIDPath(homeDir), now, now)
 	})
 }
 
@@ -325,8 +303,8 @@ func ReadPID(homeDir string) (int, bool) {
 	if !ok {
 		return 0, false
 	}
-	if !lockOwnsLocalProcess(info) {
-		return info.PID, false
+	if IsStale(homeDir, info) {
+		return 0, false
 	}
 	return info.PID, true
 }
@@ -351,18 +329,20 @@ func StopRunningWithTimeout(homeDir string, grace time.Duration) (int, bool, err
 		removeStalePIDFile(homeDir)
 		return 0, false, nil
 	}
-	if !processRunsDaemonExecutable(pid, lock) {
+	if !lockOwnsLocalProcess(lock) {
 		// Alive but not ours: the pid was recycled after a crash, or the lock was recorded on
 		// another host. Reclaim the lock instead of signalling whatever now owns that number.
 		removeStalePIDFile(homeDir)
 		return pid, false, nil
 	}
-	identity := proc.CaptureProcessIdentity(pid)
-	stillRunning := func() bool {
-		if identity == "" {
-			return proc.ProcessAlive(pid) && processRunsDaemonExecutable(pid, lock)
-		}
-		return proc.ProcessStillMatches(pid, identity)
+	if err := verifyPublishedListener(lock); err != nil {
+		return pid, false, fmt.Errorf("cannot verify daemon listener for pid %d: %w", pid, err)
+	}
+	// Waiting may conservatively treat an unavailable start time as still running.
+	// Sending a signal, on the other hand, requires positive proof of the instance.
+	stillRunning := func() bool { return proc.ProcessStillMatches(pid, lock.ProcessIdentity) }
+	if lock.ProcessIdentity == "" || proc.CaptureProcessIdentity(pid) != lock.ProcessIdentity {
+		return pid, false, fmt.Errorf("cannot verify daemon pid %d before stopping", pid)
 	}
 	if err := proc.Terminate(pid); err != nil {
 		return pid, false, err
@@ -373,7 +353,7 @@ func StopRunningWithTimeout(homeDir string, grace time.Duration) (int, bool, err
 	deadline := time.Now().Add(grace)
 	for {
 		if !stillRunning() {
-			removePIDFileOwned(homeDir, lock)
+			RemovePID(homeDir, lock)
 			return pid, true, nil
 		}
 		if !time.Now().Before(deadline) {
@@ -382,14 +362,17 @@ func StopRunningWithTimeout(homeDir string, grace time.Duration) (int, bool, err
 		time.Sleep(25 * time.Millisecond)
 	}
 	if !stillRunning() {
-		removePIDFileOwned(homeDir, lock)
+		RemovePID(homeDir, lock)
 		return pid, true, nil
+	}
+	if proc.CaptureProcessIdentity(pid) != lock.ProcessIdentity {
+		return pid, false, fmt.Errorf("cannot verify daemon pid %d before forced stop", pid)
 	}
 	killErr := proc.Kill(pid)
 	forceDeadline := time.Now().Add(grace)
 	for {
 		if !stillRunning() {
-			removePIDFileOwned(homeDir, lock)
+			RemovePID(homeDir, lock)
 			return pid, true, nil
 		}
 		if !time.Now().Before(forceDeadline) {
@@ -473,23 +456,59 @@ func WaitForShutdown(homeDir, addr string, timeout time.Duration) {
 	}
 }
 
-func listenerAccepting(addr string) bool {
-	trimmed := strings.TrimSpace(addr)
-	if trimmed == "" {
-		return false
+// A process-only lock has no listener. Once a daemon advertises one, a different
+// server answering on the same address must never be taken as proof of ownership.
+func verifyPublishedListener(lock PIDLockInfo) error {
+	if lock.Listen == nil && lock.ServerID == "" {
+		return nil
 	}
-	if parts, err := SplitListen(trimmed); err == nil && len(parts) > 0 {
-		trimmed = strings.TrimSpace(parts[0])
+	if lock.Listen == nil || lock.ServerID == "" {
+		return errors.New("the daemon has not published its server ID and listener yet")
 	}
-	target, err := ParseListenTarget(trimmed)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost/health", nil)
 	if err != nil {
-		return false
+		return err
 	}
-	network, dialAddr := "tcp", DialAddress(trimmed)
-	if target.Kind != "tcp" {
-		network, dialAddr = "unix", target.Path
+	// RoundTrip checks exactly the recorded target without a proxy or redirects.
+	transport := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return dialListener(ctx, *lock.Listen)
+	}}
+	resp, err := transport.RoundTrip(req)
+	if err != nil {
+		return err
 	}
-	conn, err := net.DialTimeout(network, dialAddr, 100*time.Millisecond)
+	defer resp.Body.Close()
+	var health struct {
+		ServerID string `json:"serverId"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&health) != nil || health.ServerID != lock.ServerID {
+		return errors.New("the recorded address did not answer for this server ID")
+	}
+	return nil
+}
+
+func dialListener(ctx context.Context, addr string) (net.Conn, error) {
+	parts, err := SplitListen(addr)
+	if err != nil {
+		return nil, err
+	}
+	target, err := ParseListenTarget(parts[0])
+	if err != nil {
+		return nil, err
+	}
+	var dialer net.Dialer
+	if target.Kind == "tcp" {
+		return dialer.DialContext(ctx, "tcp", DialAddress(parts[0]))
+	}
+	return dialer.DialContext(ctx, "unix", target.Path)
+}
+
+func listenerAccepting(addr string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	conn, err := dialListener(ctx, addr)
 	if err != nil {
 		return false
 	}

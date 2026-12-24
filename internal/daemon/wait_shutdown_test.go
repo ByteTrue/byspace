@@ -61,7 +61,11 @@ func TestWaitForShutdownWaitsForLockOwnerAndListener(t *testing.T) {
 		t.Fatal("WaitForShutdown returned while the live lock owner remained")
 	case <-time.After(250 * time.Millisecond):
 	}
-	RemovePID(home, 0)
+	owner, ok := ReadPIDLock(home)
+	if !ok {
+		t.Fatal("lock disappeared before release")
+	}
+	RemovePID(home, owner)
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):

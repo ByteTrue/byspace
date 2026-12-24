@@ -123,10 +123,8 @@ func runningDaemonAddr(explicit, homeDir string) (string, int) {
 	if err != nil || srvID == "" || st.ServerID != srvID {
 		return "", 0
 	}
-	if lock, ok := daemon.ReadPIDLock(homeDir); ok && daemon.ProcessAlive(lock.PID) {
-		return st.addr, lock.PID
-	}
-	return st.addr, 0
+	pid, _ := daemon.ReadPID(homeDir)
+	return st.addr, pid
 }
 
 // awaitDaemonStop waits until addr stops answering /health.
