@@ -1,11 +1,20 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { createVerificationSteps, parseArgs, selectSteps } from "./verify-parity.mjs";
+import {
+  createCommandInvocation,
+  createVerificationSteps,
+  parseArgs,
+  resolveExecutable,
+  runVerificationCommand,
+  runVerificationSteps,
+  selectSteps,
+} from "./verify-parity.mjs";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 
@@ -67,3 +76,492 @@ test("--only filters steps and --list prints the selected commands", () => {
   assert.match(result.stdout, /Go protocol parity audit: npm run audit:go-parity/);
   assert.match(result.stdout, /Go outbound emit audit: npm run audit:emit/);
 });
+
+const TRICKY_ARGS = [
+  "two words",
+  "a&b",
+  "c|d",
+  "e>f",
+  "g<f",
+  "h^i",
+  "j%PATH%k",
+  'l"m',
+  "trail\\",
+  "end\\\\",
+  "",
+  "~!@#$%^&*()",
+  "中文 参数",
+  "a'b",
+  "--workspace=@bytetrue/web",
+  "e2e/browser/pair-or-invite.spec.ts",
+  "x & echo injected > injected.txt",
+];
+
+async function withTempDir(prefix, run) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  try {
+    return await run(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+  }
+}
+
+function writeReflectScript(dir) {
+  const script = join(dir, "reflect.cjs");
+  writeFileSync(
+    script,
+    `const fs = require("node:fs");
+fs.writeFileSync(process.env.B5_REFLECT_OUT, JSON.stringify(process.argv.slice(2)));
+process.exit(Number(process.env.B5_EXIT ?? 0));
+`,
+  );
+  return script;
+}
+
+function writeBatchReflect(dir) {
+  const script = writeReflectScript(dir);
+  const scriptName = script.slice(script.lastIndexOf("\\") + 1);
+  const batch = join(dir, "reflect.cmd");
+  writeFileSync(batch, `@echo off\r\n"${process.execPath}" "%~dp0${scriptName}" %*\r\n`);
+  return batch;
+}
+
+test("Win32 npm resolves to a quoted batch invocation without concatenating argument text", () => {
+  assert.equal(resolveExecutable("npm", "win32"), "npm.cmd");
+  assert.equal(resolveExecutable("npm", "linux"), "npm");
+  assert.equal(resolveExecutable("node", "win32"), process.execPath);
+
+  const invocation = createCommandInvocation(
+    "C:\\tools\\npm.cmd",
+    ["run", "two words", "a&b", "%PATH%"],
+    {
+      platform: "win32",
+      cwd: "C:\\work",
+      env: {
+        ComSpec: "C:\\Windows\\System32\\cmd.exe",
+        SystemRoot: "C:\\Windows",
+      },
+    },
+  );
+  assert.equal(invocation.command, "C:\\Windows\\System32\\cmd.exe");
+  assert.deepEqual(invocation.args.slice(0, 5), ["/d", "/e:ON", "/v:OFF", "/s", "/c"]);
+  assert.equal(
+    invocation.args[5],
+    '""%BYSPACE_VERIFY_COMMAND%" %BYSPACE_VERIFY_ARG_0% %BYSPACE_VERIFY_ARG_1% %BYSPACE_VERIFY_ARG_2% %BYSPACE_VERIFY_ARG_3%"',
+  );
+  assert.ok(
+    !invocation.args[5].includes("a&b"),
+    "argument text must not be spliced into the shell line",
+  );
+  assert.ok(
+    !invocation.args[5].includes("%PATH%"),
+    "argument variables must not be expanded by cmd",
+  );
+  assert.equal(invocation.env.BYSPACE_VERIFY_COMMAND, "C:\\tools\\npm.cmd");
+  assert.equal(invocation.env.BYSPACE_VERIFY_ARG_0, '"run"');
+  assert.equal(invocation.env.BYSPACE_VERIFY_ARG_1, '"two words"');
+  assert.equal(invocation.env.BYSPACE_VERIFY_ARG_2, '"a&b"');
+  assert.equal(invocation.env.BYSPACE_VERIFY_ARG_3, '"%PATH%"');
+  assert.equal(invocation.options.windowsVerbatimArguments, true);
+
+  assert.throws(
+    () =>
+      createCommandInvocation("C:\\tools\\npm.cmd", ["bad\narg"], {
+        platform: "win32",
+        cwd: "C:\\work",
+        env: { ComSpec: "C:\\Windows\\System32\\cmd.exe" },
+      }),
+    /newline|NUL/i,
+  );
+  assert.throws(
+    () =>
+      createCommandInvocation('C:\\tools\\bad"path.cmd', ["ok"], {
+        platform: "win32",
+        cwd: "C:\\work",
+        env: { ComSpec: "C:\\Windows\\System32\\cmd.exe" },
+      }),
+    /quote|unsafe/i,
+  );
+});
+
+test("the command adapter preserves arguments and exit status through a real subprocess", async () => {
+  await withTempDir("b5 generic adapter ", async (dir) => {
+    const reflect = writeReflectScript(dir);
+    const out = join(dir, "reflect.json");
+    const result = await runVerificationCommand(
+      { command: process.execPath, args: [reflect, ...TRICKY_ARGS] },
+      { cwd: dir, env: { ...process.env, B5_REFLECT_OUT: out }, stdio: "ignore" },
+    );
+    assert.equal(result.ok, true);
+    assert.equal(result.status, 0);
+    assert.equal(result.signal, null);
+    assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), TRICKY_ARGS);
+    assert.equal(existsSync(join(dir, "injected.txt")), false);
+
+    const failed = await runVerificationCommand(
+      { command: process.execPath, args: ["-e", "process.exit(7)"] },
+      { cwd: dir, env: process.env, stdio: "ignore" },
+    );
+    assert.equal(failed.ok, false);
+    assert.equal(failed.status, 7);
+    assert.equal(failed.signal, null);
+  });
+});
+
+test(
+  "Win32 batch adapter reflects arguments, exit status and cwd through cmd.exe",
+  { skip: process.platform !== "win32" },
+  async () => {
+    await withTempDir("b5 batch & cmd ", async (dir) => {
+      const batch = writeBatchReflect(dir);
+      const out = join(dir, "reflect.json");
+      const result = await runVerificationCommand(
+        { command: batch, args: TRICKY_ARGS },
+        { cwd: dir, env: { ...process.env, B5_REFLECT_OUT: out }, stdio: "ignore" },
+      );
+      assert.equal(result.ok, true);
+      assert.equal(result.status, 0);
+      assert.equal(result.signal, null);
+      assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), TRICKY_ARGS);
+      assert.equal(existsSync(join(dir, "injected.txt")), false);
+
+      const failed = await runVerificationCommand(
+        { command: batch, args: ["fail"] },
+        { cwd: dir, env: { ...process.env, B5_REFLECT_OUT: out, B5_EXIT: "7" }, stdio: "ignore" },
+      );
+      // The fixture exits with the requested status when B5_EXIT is set.
+      assert.equal(failed.status, 7);
+      assert.equal(failed.ok, false);
+    });
+  },
+);
+
+test("runs npm script arguments and exit status through the platform command adapter (npm.cmd on Windows)", async () => {
+  await withTempDir("b5 verify npm ", async (dir) => {
+    const rootManifest = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({
+        name: "byspace-verify-probe",
+        version: "1.0.0",
+        private: true,
+        packageManager: rootManifest.packageManager,
+        scripts: {
+          reflect: "node reflect.cjs",
+          fail: "node fail.cjs",
+        },
+      }),
+    );
+    writeFileSync(
+      join(dir, "reflect.cjs"),
+      `const fs = require("node:fs");\nfs.writeFileSync(process.env.B5_REFLECT_OUT, JSON.stringify(process.argv.slice(2)));\n`,
+    );
+    writeFileSync(join(dir, "fail.cjs"), "process.exit(7);\n");
+    const userConfig = join(dir, ".npmrc");
+    writeFileSync(userConfig, "");
+    const out = join(dir, "npm-reflect.json");
+    const env = {
+      ...process.env,
+      B5_REFLECT_OUT: out,
+      NO_UPDATE_NOTIFIER: "1",
+      npm_config_audit: "false",
+      npm_config_cache: join(dir, ".npm-cache"),
+      npm_config_fund: "false",
+      npm_config_update_notifier: "false",
+      npm_config_userconfig: userConfig,
+    };
+
+    const result = await runVerificationCommand(
+      { command: "npm", args: ["run", "--silent", "reflect", "--", ...TRICKY_ARGS] },
+      { cwd: dir, env, stdio: "ignore" },
+    );
+    assert.equal(result.ok, true);
+    assert.equal(result.status, 0);
+    assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), TRICKY_ARGS);
+    assert.equal(existsSync(join(dir, "injected.txt")), false);
+
+    const failed = await runVerificationCommand(
+      { command: "npm", args: ["run", "--silent", "fail"] },
+      { cwd: dir, env, stdio: "ignore" },
+    );
+    assert.equal(failed.ok, false);
+    assert.equal(failed.status, 7);
+  });
+});
+
+test("runVerificationSteps reports exit status and stops at the first failed step", async () => {
+  await withTempDir("b5 steps fail ", async (dir) => {
+    const later = join(dir, "later.txt");
+    const logs = [];
+    const errors = [];
+    const outcome = await runVerificationSteps(
+      [
+        { name: "ok", command: process.execPath, args: ["-e", "process.exit(0)"] },
+        { name: "fail", command: process.execPath, args: ["-e", "process.exit(7)"] },
+        {
+          name: "later",
+          command: process.execPath,
+          args: ["-e", `require("node:fs").writeFileSync(${JSON.stringify(later)}, "ran")`],
+        },
+      ],
+      {
+        cwd: dir,
+        env: process.env,
+        stdio: "ignore",
+        log: (line) => logs.push(line),
+        errorLog: (line) => errors.push(line),
+      },
+    );
+    assert.equal(outcome.exitCode, 1);
+    assert.deepEqual(
+      outcome.results.map((result) => ({ name: result.name, ok: result.ok })),
+      [
+        { name: "ok", ok: true },
+        { name: "fail", ok: false },
+      ],
+    );
+    assert.equal(existsSync(later), false);
+    assert.match(errors.join("\n"), /✗ fail failed \(exit 7\)/);
+    assert.match(logs.join("\n"), /\(1 step\(s\) skipped after failure\)/);
+  });
+});
+
+test("runVerificationSteps with keepGoing runs remaining steps and still exits non-zero", async () => {
+  await withTempDir("b5 steps keep-going ", async (dir) => {
+    const later = join(dir, "later.txt");
+    const logs = [];
+    const errors = [];
+    const outcome = await runVerificationSteps(
+      [
+        { name: "fail", command: process.execPath, args: ["-e", "process.exit(5)"] },
+        {
+          name: "later",
+          command: process.execPath,
+          args: ["-e", `require("node:fs").writeFileSync(${JSON.stringify(later)}, "ran")`],
+        },
+      ],
+      {
+        keepGoing: true,
+        cwd: dir,
+        env: process.env,
+        stdio: "ignore",
+        log: (line) => logs.push(line),
+        errorLog: (line) => errors.push(line),
+      },
+    );
+    assert.equal(outcome.exitCode, 1);
+    assert.deepEqual(
+      outcome.results.map((result) => ({ name: result.name, ok: result.ok })),
+      [
+        { name: "fail", ok: false },
+        { name: "later", ok: true },
+      ],
+    );
+    assert.equal(readFileSync(later, "utf8"), "ran");
+    assert.match(errors.join("\n"), /✗ fail failed \(exit 5\)/);
+    assert.match(logs.join("\n"), /✓ later/);
+  });
+});
+
+test("runVerificationSteps returns zero after every step succeeds", async () => {
+  await withTempDir("b5 steps pass ", async (dir) => {
+    const logs = [];
+    const outcome = await runVerificationSteps(
+      [{ name: "ok", command: process.execPath, args: ["-e", "process.exit(0)"] }],
+      {
+        cwd: dir,
+        env: process.env,
+        stdio: "ignore",
+        log: (line) => logs.push(line),
+        errorLog: () => {},
+      },
+    );
+    assert.equal(outcome.exitCode, 0);
+    assert.equal(outcome.interrupted, null);
+    assert.deepEqual(
+      outcome.results.map((result) => ({ name: result.name, ok: result.ok })),
+      [{ name: "ok", ok: true }],
+    );
+    assert.match(logs.join("\n"), /✓ ok/);
+  });
+});
+
+function writeSleeperFixtures(dir) {
+  const grandchild = join(dir, "grandchild.cjs");
+  writeFileSync(
+    grandchild,
+    `setInterval(() => {}, 1000);\nsetTimeout(() => process.exit(0), 6000);\n`,
+  );
+  const sleeper = join(dir, "sleeper.cjs");
+  writeFileSync(
+    sleeper,
+    `const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+const child = spawn(process.execPath, [path.join(__dirname, "grandchild.cjs")], { stdio: "ignore" });
+fs.writeFileSync(process.env.B5_MARKER, JSON.stringify({ pid: process.pid, childPid: child.pid }));
+setInterval(() => {}, 1000);
+setTimeout(() => process.exit(0), 6000);
+`,
+  );
+  const marker = join(dir, "started.json");
+  const batch = join(dir, "sleeper.cmd");
+  writeFileSync(batch, `@echo off\r\n"${process.execPath}" "%~dp0sleeper.cjs" %*\r\n`);
+  return { sleeper, batch, marker };
+}
+
+async function waitForJsonFile(file, timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!existsSync(file)) {
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${file}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return JSON.parse(readFileSync(file, "utf8"));
+}
+
+function processExists(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error.code === "ESRCH") return false;
+    throw error;
+  }
+}
+
+async function waitForProcessExit(pid, timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs;
+  while (processExists(pid)) {
+    if (Date.now() > deadline) assert.fail(`process ${pid} survived interruption`);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+test(
+  "runVerificationSteps aborts the active process tree and skips remaining steps",
+  { timeout: 15000 },
+  async () => {
+    await withTempDir("b5 abort steps ", async (dir) => {
+      const { sleeper, marker } = writeSleeperFixtures(dir);
+      const later = join(dir, "later.txt");
+      const controller = new AbortController();
+      const errors = [];
+      const run = runVerificationSteps(
+        [
+          { name: "sleep", command: process.execPath, args: [sleeper] },
+          {
+            name: "later",
+            command: process.execPath,
+            args: ["-e", `require("node:fs").writeFileSync(${JSON.stringify(later)}, "ran")`],
+          },
+        ],
+        {
+          signal: controller.signal,
+          cwd: dir,
+          env: { ...process.env, B5_MARKER: marker },
+          stdio: "ignore",
+          log: () => {},
+          errorLog: (line) => errors.push(line),
+        },
+      );
+      const started = await waitForJsonFile(marker);
+      controller.abort("SIGINT");
+      const outcome = await run;
+      assert.equal(outcome.exitCode, 130);
+      assert.equal(outcome.interrupted, "SIGINT");
+      assert.deepEqual(
+        outcome.results.map((result) => ({ name: result.name, ok: result.ok })),
+        [{ name: "sleep", ok: false }],
+      );
+      assert.match(errors.join("\n"), /✗ sleep interrupted \(SIGINT\)/);
+      assert.equal(existsSync(later), false);
+      await waitForProcessExit(started.pid);
+      await waitForProcessExit(started.childPid);
+    });
+  },
+);
+
+test(
+  "Win32 batch interruption kills cmd.exe and its descendant process tree",
+  { skip: process.platform !== "win32", timeout: 15000 },
+  async () => {
+    await withTempDir("b5 abort batch ", async (dir) => {
+      const { batch, marker } = writeSleeperFixtures(dir);
+      const controller = new AbortController();
+      const run = runVerificationCommand(
+        { command: batch, args: [] },
+        {
+          signal: controller.signal,
+          cwd: dir,
+          env: { ...process.env, B5_MARKER: marker },
+          stdio: "ignore",
+        },
+      );
+      const started = await waitForJsonFile(marker);
+      controller.abort("SIGTERM");
+      const result = await run;
+      assert.equal(result.ok, false);
+      assert.equal(result.aborted, true);
+      assert.equal(result.interruption, "SIGTERM");
+      await waitForProcessExit(started.pid);
+      await waitForProcessExit(started.childPid);
+    });
+  },
+);
+
+test(
+  "runCli handles SIGINT during a real subprocess step and returns the interruption code",
+  { timeout: 20000 },
+  async () => {
+    await withTempDir("b5 abort cli ", async (dir) => {
+      const { sleeper, marker } = writeSleeperFixtures(dir);
+      const later = join(dir, "later.txt");
+      const driver = join(dir, "driver.mjs");
+      const moduleUrl = new URL("./verify-parity.mjs", import.meta.url).href;
+      writeFileSync(
+        driver,
+        `import { existsSync } from "node:fs";
+import { runCli } from ${JSON.stringify(moduleUrl)};
+const marker = process.env.B5_MARKER;
+const watchdog = setTimeout(() => process.exit(99), 12000);
+const poll = setInterval(() => {
+  if (!existsSync(marker)) return;
+  clearInterval(poll);
+  process.emit("SIGINT");
+}, 20);
+process.exitCode = await runCli({
+  argv: [],
+  steps: [
+    { name: "sleep", command: process.execPath, args: [process.env.B5_SLEEPER] },
+    { name: "later", command: process.execPath, args: ["-e", "require('node:fs').writeFileSync(process.env.B5_LATER, 'ran')"] },
+  ],
+  cwd: process.env.B5_DIR,
+  env: process.env,
+  stdio: "ignore",
+  log: () => {},
+  errorLog: () => {},
+});
+clearInterval(poll);
+clearTimeout(watchdog);
+`,
+      );
+      const child = spawnSync(process.execPath, [driver], {
+        cwd: dir,
+        env: {
+          ...process.env,
+          B5_DIR: dir,
+          B5_MARKER: marker,
+          B5_LATER: later,
+          B5_SLEEPER: sleeper,
+        },
+        encoding: "utf8",
+        timeout: 15000,
+      });
+      assert.equal(child.status, 130, child.stdout + child.stderr);
+      assert.equal(existsSync(later), false);
+      const started = await waitForJsonFile(marker);
+      await waitForProcessExit(started.pid);
+      await waitForProcessExit(started.childPid);
+    });
+  },
+);
