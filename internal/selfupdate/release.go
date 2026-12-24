@@ -22,6 +22,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/proc"
 )
 
 // Repo is the GitHub repository where BySpace releases are published.
@@ -966,7 +968,7 @@ func AwaitPredecessor() {
 		return
 	}
 	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); {
-		if !processAlive(pid) {
+		if !proc.ProcessAlive(pid) {
 			break
 		}
 		time.Sleep(100 * time.Millisecond)

@@ -107,7 +107,11 @@ func startLifecycleDaemon(t *testing.T, version string) *lifecycleDaemon {
 
 // record writes the pid lock the CLI reads to find this daemon.
 func (d *lifecycleDaemon) record(pid int) error {
-	return daemon.WritePIDLock(d.home, daemon.PIDLockInfo{PID: pid, Listen: &d.addr})
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return daemon.WritePIDLock(d.home, daemon.PIDLockInfo{PID: pid, ExeName: filepath.Base(exe), Listen: &d.addr})
 }
 
 // playOwner runs act when the daemon hands its next control ask over, the way the process that
@@ -188,6 +192,7 @@ func TestRestartAsksTheDaemonAndReportsItsSuccessor(t *testing.T) {
 			return
 		}
 		d.serving.Store(http.HandlerFunc(successor.ServeHTTP))
+		daemon.RemovePID(d.home, 0)
 		if err := d.record(os.Getpid()); err != nil {
 			t.Errorf("record the successor: %v", err)
 		}

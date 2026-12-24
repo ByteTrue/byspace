@@ -30,7 +30,6 @@ var legacyOSSkipFiles = map[string]bool{
 	"internal/cli/agent_credential_test.go":                   true,
 	"internal/cli/cli_test.go":                                true,
 	"internal/daemon/listen_test.go":                          true,
-	"internal/daemon/process_identity_test.go":                true,
 	"internal/execres/find_test.go":                           true,
 	"internal/gitdiff/gitdiff_test.go":                        true,
 	"internal/naming/generator_test.go":                       true,

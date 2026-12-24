@@ -43,13 +43,13 @@ func TestShutdownOwnedRootWithoutTaskkill(t *testing.T) {
 	// but the same PID with an unrelated creation time must never be signalled.
 	t.Setenv("PATH", t.TempDir())
 	terminateOwnedRoot(uint32(pid), 1)
-	if !processAlive(pid) {
+	if !ProcessAlive(pid) {
 		t.Fatal("terminated a foreign root")
 	}
 	if err := ShutdownProcessTree(pid, done, identity); err != nil {
 		t.Fatal(err)
 	}
-	if processAlive(pid) {
+	if ProcessAlive(pid) {
 		t.Fatal("owned root survived force shutdown")
 	}
 }
@@ -211,7 +211,7 @@ func spawnRootWithSurvivingDescendant(t *testing.T) (rootPID int, identity strin
 		t.Fatal("descendant PID was not written")
 	}
 	t.Cleanup(func() {
-		if processAlive(descendantPID) {
+		if ProcessAlive(descendantPID) {
 			killAll([]uint32{uint32(descendantPID)})
 		}
 	})
@@ -229,7 +229,7 @@ func shutdownExitedRoot(rootPID int, identity string) {
 func waitForProcessExit(pid int, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if !processAlive(pid) {
+		if !ProcessAlive(pid) {
 			return true
 		}
 		time.Sleep(20 * time.Millisecond)

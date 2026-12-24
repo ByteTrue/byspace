@@ -32,7 +32,7 @@ func processTreeAlivePlatform(pid int, rootComplete bool, identity string) bool 
 		return true
 	}
 	rootIsOurs := exists && current == identity
-	if !rootComplete && rootIsOurs && processAlive(pid) {
+	if !rootComplete && rootIsOurs && ProcessAlive(pid) {
 		return true
 	}
 	// The root may be gone, or its PID may already belong to somebody else. The tree is still
@@ -43,27 +43,11 @@ func processTreeAlivePlatform(pid int, rootComplete bool, identity string) bool 
 		return true
 	}
 	for _, descendant := range descendants {
-		if processAlive(int(descendant)) {
+		if ProcessAlive(int(descendant)) {
 			return true
 		}
 	}
 	return false
-}
-
-func processAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	handle, err := syscall.OpenProcess(0x1000, false, uint32(pid)) // PROCESS_QUERY_LIMITED_INFORMATION
-	if err != nil {
-		return false
-	}
-	defer func() { _ = syscall.CloseHandle(handle) }()
-	var code uint32
-	if err := syscall.GetExitCodeProcess(handle, &code); err != nil {
-		return false
-	}
-	return code == 259 // STILL_ACTIVE
 }
 
 func forceKillDescendants(pid int, rootStart int64, timeout time.Duration) {
@@ -73,7 +57,7 @@ func forceKillDescendants(pid int, rootStart int64, timeout time.Duration) {
 		if err == nil {
 			live := make([]uint32, 0, len(pids))
 			for _, descendant := range pids {
-				if processAlive(int(descendant)) {
+				if ProcessAlive(int(descendant)) {
 					live = append(live, descendant)
 				}
 			}
