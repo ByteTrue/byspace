@@ -39,8 +39,12 @@ export function checkoutCommitsQueryKey(serverId: string, cwd: string) {
   return ["checkoutCommits", serverId, cwd] as const;
 }
 
+export function branchSuggestionsForServer(serverId: string) {
+  return ["branchSuggestions", serverId] as const;
+}
+
 export function checkoutBranchSuggestionsQueryKey(serverId: string, cwd: string) {
-  return ["branchSuggestions", serverId, cwd] as const;
+  return [...branchSuggestionsForServer(serverId), cwd] as const;
 }
 
 export function checkoutCommitFileDiffQueryKey(

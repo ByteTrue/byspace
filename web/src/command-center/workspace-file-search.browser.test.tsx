@@ -1,3 +1,4 @@
+import { act } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -51,11 +52,6 @@ function createSearchConnection() {
       respond = next;
     },
   };
-}
-
-async function flushMicrotasks(): Promise<void> {
-  await Promise.resolve();
-  await Promise.resolve();
 }
 
 function Harness({
@@ -336,7 +332,6 @@ it("keeps existing results without refetching when the same connection and epoch
     query: "needle",
     scope: { ...baseScope, connection: search.connection },
   });
-  await flushMicrotasks();
   expect(search.requests).toHaveLength(1);
   expect(entriesOf(view.current)).toEqual(["same-needle.ts"]);
   expect(view.current.loading).toBe(false);
@@ -380,13 +375,15 @@ it("cancels the superseded directory request and ignores its late reply when ret
   expect(view.current.loading).toBe(true);
   expect(entriesOf(view.current)).toEqual([]);
 
-  firstA.resolve(payload(["stale-a.ts"]));
-  await flushMicrotasks();
+  await act(async () => {
+    firstA.resolve(payload(["stale-a.ts"]));
+  });
   expect(entriesOf(view.current)).toEqual([]);
   expect(view.current.loading).toBe(true);
 
-  inB.resolve(payload(["stale-b.ts"]));
-  await flushMicrotasks();
+  await act(async () => {
+    inB.resolve(payload(["stale-b.ts"]));
+  });
   expect(entriesOf(view.current)).toEqual([]);
   expect(view.current.loading).toBe(true);
 
@@ -423,8 +420,9 @@ it("ignores a late failure from the superseded connection when the replacement r
   await vi.waitFor(() => expect(newSearch.requests).toHaveLength(1));
   expect(oldSearch.requests).toHaveLength(1);
 
-  oldRequest.reject(new Error("old connection closed"));
-  await flushMicrotasks();
+  await act(async () => {
+    oldRequest.reject(new Error("old connection closed"));
+  });
   expect(view.current.loading).toBe(true);
   expect(view.current.failed).toBe(false);
   expect(entriesOf(view.current)).toEqual([]);
@@ -457,7 +455,6 @@ it("fails without retrying in a loop and retries after the connection epoch adva
     query: "needle",
     scope: { ...baseScope, connection: search.connection },
   });
-  await flushMicrotasks();
   expect(search.requests).toHaveLength(1);
   expect(view.current.failed).toBe(true);
   expect(view.current.loading).toBe(false);
@@ -531,8 +528,9 @@ it("ignores a late reply from the superseded connection while the replacement re
   expect(view.current.loading).toBe(true);
   expect(entriesOf(view.current)).toEqual([]);
 
-  oldRequest.resolve(payload(["stale-old-needle.ts"]));
-  await flushMicrotasks();
+  await act(async () => {
+    oldRequest.resolve(payload(["stale-old-needle.ts"]));
+  });
   expect(view.current.loading).toBe(true);
   expect(view.current.failed).toBe(false);
   expect(entriesOf(view.current)).toEqual([]);
@@ -580,13 +578,15 @@ it("ignores a late server reply after returning to the first server", async () =
   expect(view.current.loading).toBe(true);
   expect(entriesOf(view.current)).toEqual([]);
 
-  firstA.resolve(payload(["stale-server-a.ts"]));
-  await flushMicrotasks();
+  await act(async () => {
+    firstA.resolve(payload(["stale-server-a.ts"]));
+  });
   expect(entriesOf(view.current)).toEqual([]);
   expect(view.current.loading).toBe(true);
 
-  inB.resolve(payload(["stale-server-b.ts"]));
-  await flushMicrotasks();
+  await act(async () => {
+    inB.resolve(payload(["stale-server-b.ts"]));
+  });
   expect(entriesOf(view.current)).toEqual([]);
   expect(view.current.loading).toBe(true);
 
@@ -635,7 +635,6 @@ it("delivers the shared search to the remaining observer after one observer unmo
 
   await vi.waitFor(() => expect(search.requests).toHaveLength(1));
   view.render([survivor]);
-  await flushMicrotasks();
   expect(search.requests).toHaveLength(1);
 
   pending.resolve(payload(["survivor.ts"]));
@@ -676,8 +675,9 @@ it("keeps another directory's in-flight search running when one observer changes
   await vi.waitFor(() => expect(entriesOf(view.result("right"))).toEqual(["needle-b.ts"]));
   expect(view.result("right").loading).toBe(false);
 
-  firstA.resolve(payload(["stale-a.ts"]));
-  await flushMicrotasks();
+  await act(async () => {
+    firstA.resolve(payload(["stale-a.ts"]));
+  });
   expect(entriesOf(view.result("left"))).toEqual([]);
   expect(view.result("left").loading).toBe(true);
 
@@ -720,8 +720,9 @@ it("refreshes one directory without resetting another directory on the same serv
   await vi.waitFor(() => expect(entriesOf(view.result("right"))).toEqual(["needle-b.ts"]));
   expect(view.result("right").loading).toBe(false);
 
-  firstA.resolve(payload(["stale-a.ts"]));
-  await flushMicrotasks();
+  await act(async () => {
+    firstA.resolve(payload(["stale-a.ts"]));
+  });
   expect(entriesOf(view.result("left"))).toEqual([]);
   expect(view.result("left").loading).toBe(true);
 
@@ -762,7 +763,6 @@ it("refreshes once for two observers when the connection and epoch change togeth
   }
 
   await vi.waitFor(() => expect(newSearch.requests).toHaveLength(1));
-  await flushMicrotasks();
   expect(newSearch.requests).toHaveLength(1);
   expect(oldSearch.requests).toHaveLength(1);
 
@@ -788,12 +788,12 @@ it("abandons an in-flight search when its last observer unmounts and ignores the
   expect(view.result("first").loading).toBe(true);
 
   view.render([]);
-  await flushMicrotasks();
 
   const remount = renderSearchObservers([{ id: "second", enabled: true, query: "needle", scope }]);
   await vi.waitFor(() => expect(search.requests).toHaveLength(2));
-  abandoned.resolve(payload(["stale-abandoned.ts"]));
-  await flushMicrotasks();
+  await act(async () => {
+    abandoned.resolve(payload(["stale-abandoned.ts"]));
+  });
   expect(entriesOf(remount.result("second"))).toEqual([]);
   expect(remount.result("second").loading).toBe(true);
 
@@ -826,7 +826,6 @@ it("shares a failure between observers and retries once when the epoch advances"
   expect(search.requests).toHaveLength(1);
 
   view.render([left, right]);
-  await flushMicrotasks();
   expect(search.requests).toHaveLength(1);
   expect(view.result("left").failed).toBe(true);
   expect(view.result("right").failed).toBe(true);
@@ -842,7 +841,6 @@ it("shares a failure between observers and retries once when the epoch advances"
     expect(entriesOf(view.result(observer))).toEqual([]);
   }
   await vi.waitFor(() => expect(search.requests).toHaveLength(2));
-  await flushMicrotasks();
   expect(search.requests).toHaveLength(2);
 
   recovered.resolve(payload(["recovered-needle.ts"]));

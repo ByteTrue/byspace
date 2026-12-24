@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { ComboboxOption } from "@/widgets/combobox";
 import type { ToastApi } from "@/widgets/toast-host";
 import {
+  branchSuggestionsForServer,
   checkoutBranchSuggestionsQueryKey,
   invalidateCheckoutGitQueriesForConnection,
 } from "@/git/query-keys";
@@ -185,9 +186,9 @@ export function useBranchSwitcher({
   });
 
   // A connection replacement or reconnect advances this observer's applied
-  // scope: cancel the old in-flight request (aborting its signal) and mark the
-  // directory's cache stale once. The disabled refresh render defers the single
-  // fetch until this effect advances the scope.
+  // scope. Cancel this directory's old request and mark all directories of
+  // the same host stale: an inactive directory may still have a fresh cache
+  // from the replaced connection when we return. Only enabled views refetch.
   useEffect(() => {
     const appliedScope = appliedConnectionScopes.get(normalizedServerId);
     if (appliedScope === undefined) {
@@ -199,8 +200,7 @@ export function useBranchSwitcher({
     if (sameConnectionScope(appliedScope, connectionScope)) return;
     void queryClient.cancelQueries({ queryKey: branchSuggestionsQueryKey, exact: true });
     void queryClient.invalidateQueries({
-      queryKey: branchSuggestionsQueryKey,
-      exact: true,
+      queryKey: branchSuggestionsForServer(normalizedServerId),
       refetchType: "none",
     });
     setAppliedConnectionScopes((previous) =>

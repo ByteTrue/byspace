@@ -1,3 +1,4 @@
+import { act } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
@@ -32,54 +33,8 @@ function branchPayload(names: string[]): BranchPayload {
   };
 }
 
-interface Deferred<T> {
-  promise: Promise<T>;
-  resolve: (value: T) => void;
-  reject: (reason?: unknown) => void;
-}
-
-function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
-interface TrackedRequest<T> {
-  promise: Promise<T>;
-  settled: Promise<void>;
-  resolve: (value: T) => void;
-  reject: (reason?: unknown) => void;
-}
-
-function trackedRequest<T>(): TrackedRequest<T> {
-  const response = deferred<T>();
-  let markSettled!: () => void;
-  const settled = new Promise<void>((resolve) => {
-    markSettled = resolve;
-  });
-  const promise = response.promise.then(
-    (value) => {
-      markSettled();
-      return value;
-    },
-    (error: unknown) => {
-      markSettled();
-      throw error;
-    },
-  );
-  return { promise, settled, resolve: response.resolve, reject: response.reject };
-}
-
-// Requests are controlled by deferreds; a drained microtask queue lets an
-// ignored or superseded handler finish without timer-based negative assertions.
-async function settleRequestContinuations(): Promise<void> {
-  for (let turn = 0; turn < 8; turn += 1) {
-    await Promise.resolve();
-  }
+function trackedRequest<T>() {
+  return Promise.withResolvers<T>();
 }
 
 type BranchSwitcherOperation =
@@ -383,7 +338,6 @@ it("shares branch suggestions for the same directory across workspaces and separ
     connection: fixture.connection,
     workspaceDirectory: "/repo-a",
   });
-  await settleRequestContinuations();
   expect(fixture.suggestionCalls).toEqual(["/repo-a"]);
   expect(
     queryState(checkoutBranchSuggestionsQueryKey(baseInput.normalizedServerId, "/repo-a"))
@@ -465,9 +419,9 @@ it("hides stale suggestions on same-path reconnect and accepts only the refreshe
   expect(view.current.branchOptions).toEqual([]);
 
   // A late reply from the old connection epoch must not repopulate options or cache.
-  oldResponse.resolve(branchPayload(["main", "stale-epoch-1"]));
-  await oldResponse.settled;
-  await settleRequestContinuations();
+  await act(async () => {
+    oldResponse.resolve(branchPayload(["main", "stale-epoch-1"]));
+  });
   expect(view.current.branchOptions).toEqual([]);
   expect(queryClient.getQueryData(checkoutBranchSuggestionsQueryKey(serverId, cwd))).toEqual(
     branchPayload(["main", "epoch-1"]),
@@ -530,6 +484,25 @@ it("refreshes a returning host when another host requested the same connection e
   await vi.waitFor(() => expect(optionIds(view.current)).toEqual(["main", "a-epoch-2"]));
 });
 
+it("refreshes a previously visited directory after a same-epoch connection replacement", async () => {
+  const original = createBranchSwitcherFixture({ branches: () => ["original"] });
+  const replacement = createBranchSwitcherFixture({ branches: (cwd) => [`new-${cwd.slice(1)}`] });
+  const view = renderSwitcher({
+    ...baseInput,
+    connection: original.connection,
+    workspaceDirectory: "/repo-a",
+  });
+  flushSync(() => view.current.setIsOpen(true));
+  await vi.waitFor(() => expect(optionIds(view.current)).toEqual(["original"]));
+
+  view.render({ ...baseInput, connection: replacement.connection, workspaceDirectory: "/repo-b" });
+  await vi.waitFor(() => expect(optionIds(view.current)).toEqual(["new-repo-b"]));
+  view.render({ ...baseInput, connection: replacement.connection, workspaceDirectory: "/repo-a" });
+  expect(optionIds(view.current)).toEqual([]);
+  await vi.waitFor(() => expect(optionIds(view.current)).toEqual(["new-repo-a"]));
+  expect(replacement.suggestionCalls).toEqual(["/repo-b", "/repo-a"]);
+});
+
 it("refreshes cached suggestions when the connection is replaced at the same epoch", async () => {
   const cwd = "/repo-a";
   const oldFixture = createBranchSwitcherFixture({
@@ -584,9 +557,9 @@ it("replaces an in-flight initial fetch when the connection is replaced at the s
   });
   await vi.waitFor(() => expect(freshFixture.suggestionCalls).toEqual([cwd]));
 
-  oldResponse.resolve(branchPayload(["main", "stale-same-epoch"]));
-  await oldResponse.settled;
-  await settleRequestContinuations();
+  await act(async () => {
+    oldResponse.resolve(branchPayload(["main", "stale-same-epoch"]));
+  });
   expect(view.current.branchOptions).toEqual([]);
   expect(
     queryClient.getQueryData(checkoutBranchSuggestionsQueryKey(baseInput.normalizedServerId, cwd)),
@@ -624,9 +597,9 @@ it("replaces an in-flight initial fetch when the connection epoch changes", asyn
   });
   await vi.waitFor(() => expect(freshFixture.suggestionCalls).toEqual([cwd]));
 
-  oldResponse.resolve(branchPayload(["main", "stale-epoch-1"]));
-  await oldResponse.settled;
-  await settleRequestContinuations();
+  await act(async () => {
+    oldResponse.resolve(branchPayload(["main", "stale-epoch-1"]));
+  });
   expect(view.current.branchOptions).toEqual([]);
   expect(
     queryClient.getQueryData(checkoutBranchSuggestionsQueryKey(baseInput.normalizedServerId, cwd)),
@@ -662,9 +635,9 @@ it("keeps the refreshed epoch when a superseded initial request rejects late", a
   });
   await vi.waitFor(() => expect(freshFixture.suggestionCalls).toEqual([cwd]));
 
-  oldResponse.reject(new Error("old connection closed"));
-  await oldResponse.settled;
-  await settleRequestContinuations();
+  await act(async () => {
+    oldResponse.reject(new Error("old connection closed"));
+  });
   expect(view.current.branchOptions).toEqual([]);
   expect(
     queryState(checkoutBranchSuggestionsQueryKey(baseInput.normalizedServerId, cwd)).error,
@@ -705,19 +678,19 @@ it("hides old cached branches when a same-epoch replacement fails while an old s
   await vi.waitFor(() => expect(freshFixture.suggestionCalls).toEqual([cwd]));
   expect(view.current.branchOptions).toEqual([]);
 
-  oldResponse.resolve(branchPayload(["main", "stale-old-success"]));
-  await oldResponse.settled;
-  await settleRequestContinuations();
+  await act(async () => {
+    oldResponse.resolve(branchPayload(["main", "stale-old-success"]));
+  });
   expect(view.current.branchOptions).toEqual([]);
 
-  freshResponse.reject(new Error("fresh connection failed"));
-  await freshResponse.settled;
+  await act(async () => {
+    freshResponse.reject(new Error("fresh connection failed"));
+  });
   await vi.waitFor(() =>
     expect(
       queryState(checkoutBranchSuggestionsQueryKey(baseInput.normalizedServerId, cwd)).error,
     ).not.toBeNull(),
   );
-  await settleRequestContinuations();
   view.render({
     ...baseInput,
     connection: freshFixture.connection,
@@ -752,9 +725,9 @@ it("ignores a late old-connection failure while a same-epoch replacement is pend
   });
   await vi.waitFor(() => expect(freshFixture.suggestionCalls).toEqual([cwd]));
 
-  oldResponse.reject(new Error("old connection closed"));
-  await oldResponse.settled;
-  await settleRequestContinuations();
+  await act(async () => {
+    oldResponse.reject(new Error("old connection closed"));
+  });
   expect(view.current.branchOptions).toEqual([]);
   expect(
     queryState(checkoutBranchSuggestionsQueryKey(baseInput.normalizedServerId, cwd)).error,
@@ -793,14 +766,14 @@ it("does not show old cached branches when a reconnected connection fails its fi
   await vi.waitFor(() => expect(freshFixture.suggestionCalls).toEqual([cwd]));
   expect(view.current.branchOptions).toEqual([]);
 
-  freshResponse.reject(new Error("fresh connection unavailable"));
-  await freshResponse.settled;
+  await act(async () => {
+    freshResponse.reject(new Error("fresh connection unavailable"));
+  });
   await vi.waitFor(() =>
     expect(
       queryState(checkoutBranchSuggestionsQueryKey(baseInput.normalizedServerId, cwd)).status,
     ).toBe("error"),
   );
-  await settleRequestContinuations();
   view.render({
     ...baseInput,
     connection: freshFixture.connection,
@@ -843,7 +816,6 @@ it("does not loop retries after the current connection request fails", async () 
       queryState(checkoutBranchSuggestionsQueryKey(baseInput.normalizedServerId, cwd)).status,
     ).toBe("error"),
   );
-  await settleRequestContinuations();
   expect(calls).toBe(1);
   expect(view.current.branchOptions).toEqual([]);
 
@@ -899,9 +871,9 @@ it("ignores an earlier host's old request after A to B to A navigation", async (
   await vi.waitFor(() => expect(secondA.suggestionCalls).toEqual([cwd]));
   expect(view.current.branchOptions).toEqual([]);
 
-  firstAResponse.resolve(branchPayload(["main", "stale-a-epoch-1"]));
-  await firstAResponse.settled;
-  await settleRequestContinuations();
+  await act(async () => {
+    firstAResponse.resolve(branchPayload(["main", "stale-a-epoch-1"]));
+  });
   expect(view.current.branchOptions).toEqual([]);
   expect(secondA.suggestionCalls).toEqual([cwd]);
 
@@ -982,9 +954,9 @@ it("keeps an open observer refreshing when another observer is disabled during t
   await vi.waitFor(() => expect(freshFixture.suggestionCalls).toEqual([cwd]));
   expect(pair.first().branchOptions).toEqual([]);
 
-  oldResponse.resolve(branchPayload(["main", "stale-old"]));
-  await oldResponse.settled;
-  await settleRequestContinuations();
+  await act(async () => {
+    oldResponse.resolve(branchPayload(["main", "stale-old"]));
+  });
   expect(pair.first().branchOptions).toEqual([]);
   expect(freshFixture.suggestionCalls).toEqual([cwd]);
 
@@ -1139,14 +1111,15 @@ it("never offers stashes from another directory or server", async () => {
     workspaceDirectory: unstashedCwd,
   });
 
-  view.current.handleBranchSelect("feature");
+  await act(async () => {
+    view.current.handleBranchSelect("feature");
+  });
   await vi.waitFor(() =>
     expect(first.calls.map(({ op, cwd }) => ({ op, cwd }))).toEqual([
       { op: "switchBranch", cwd: unstashedCwd },
       { op: "stashList", cwd: unstashedCwd },
     ]),
   );
-  await settleRequestContinuations();
   expect(getPendingConfirmDialog()).toBeNull();
   expect(first.calls.some(({ op }) => op === "stashPop")).toBe(false);
 
@@ -1172,14 +1145,15 @@ it("never offers stashes from another directory or server", async () => {
     normalizedServerId: serverTwo,
     workspaceDirectory: stashedCwd,
   });
-  view.current.handleBranchSelect("feature");
+  await act(async () => {
+    view.current.handleBranchSelect("feature");
+  });
   await vi.waitFor(() =>
     expect(second.calls.map(({ op, cwd }) => ({ op, cwd }))).toEqual([
       { op: "switchBranch", cwd: stashedCwd },
       { op: "stashList", cwd: stashedCwd },
     ]),
   );
-  await settleRequestContinuations();
   expect(getPendingConfirmDialog()).toBeNull();
   expect(second.calls.some(({ op }) => op === "stashPop")).toBe(false);
 });
