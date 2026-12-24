@@ -1427,28 +1427,93 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// CheckDetails fetches a check run's details, annotations and failed jobs.
+// CheckDetailsOptions carries every routing field of the check-details request. Optional fields
+// are zero when absent; callers pass at least one check address, and some forges further route by
+// change request number.
+type CheckDetailsOptions struct {
+	RepoOwner           string
+	RepoName            string
+	CheckRunID          int
+	WorkflowRunID       int
+	ChangeRequestNumber int
+}
+
+// CheckDetails fetches details for a check addressed by checkRunId alone. Kept as the narrow
+// entry point for callers that only have a check-run id; the RPC handler uses GetCheckDetails.
+func CheckDetails(ctx context.Context, forge, cwd string, checkRunID int) (map[string]any, error) {
+	return GetCheckDetails(ctx, forge, cwd, CheckDetailsOptions{CheckRunID: checkRunID})
+}
+
+// GetCheckDetails fetches a check's details, annotations, failed jobs, or pipeline breakdown.
 //
 // Ported from the forge services' getCheckDetails. The checkout panel shows it when the user
 // clicks a failing check: without it the only thing visible is "this check failed", which does
-// not say what broke.
-//
-// `failedJobs` is GitHub-specific (a workflow run's failing jobs); the other forges report
-// annotations only and leave it empty rather than inventing an equivalent.
-func CheckDetails(ctx context.Context, forge, cwd string, checkRunID int) (map[string]any, error) {
-	if checkRunID <= 0 {
+// not say what broke. Each forge consumes the routing fields it actually has:
+//   - GitHub addresses a check run by checkRunId (and optional workflowRunId for its jobs).
+//   - GitLab addresses a pipeline by changeRequestNumber or checkRunId.
+//   - Gitea addresses a commit status by checkRunId or an Actions task by workflowRunId, resolving
+//     the head commit through changeRequestNumber when supplied.
+func GetCheckDetails(ctx context.Context, forge, cwd string, opts CheckDetailsOptions) (map[string]any, error) {
+	if opts.CheckRunID < 0 {
 		return nil, fmt.Errorf("check run id must be positive")
 	}
-	if forge != "" && forge != "github" {
+	if opts.WorkflowRunID < 0 {
+		return nil, fmt.Errorf("workflow run id must be positive")
+	}
+	if opts.ChangeRequestNumber < 0 {
+		return nil, fmt.Errorf("change request number must be positive")
+	}
+	switch strings.ToLower(strings.TrimSpace(forge)) {
+	case "", "github":
+		return gitHubCheckDetails(ctx, cwd, opts)
+	case "gitlab":
+		return gitlabCheckDetails(ctx, cwd, opts)
+	case "gitea", "forgejo", "codeberg":
+		return giteaCheckDetails(ctx, cwd, opts)
+	default:
 		return nil, fmt.Errorf("check details are not available for %s", forge)
+	}
+}
+
+func forgeCommandFailure(stderr string, err error) string {
+	if message := strings.TrimSpace(stderr); message != "" {
+		return message
+	}
+	if err != nil {
+		return err.Error()
+	}
+	return "command failed"
+}
+
+func gitHubCheckDetailsRepoPath(opts CheckDetailsOptions) (string, error) {
+	owner := strings.TrimSpace(opts.RepoOwner)
+	name := strings.TrimSpace(opts.RepoName)
+	if owner == "" && name == "" {
+		// Legacy callers relied on gh's own {owner}/{repo} resolution from cwd.
+		return "repos/{owner}/{repo}", nil
+	}
+	if owner == "" || name == "" || strings.ContainsAny(owner+name, "/\\") || owner == "." || owner == ".." || name == "." || name == ".." {
+		return "", fmt.Errorf("GitHub getCheckDetails requires repoOwner and repoName")
+	}
+	return "repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name), nil
+}
+
+func gitHubCheckDetails(ctx context.Context, cwd string, opts CheckDetailsOptions) (map[string]any, error) {
+	if opts.CheckRunID <= 0 {
+		return nil, fmt.Errorf("check run id must be positive")
 	}
 	if _, err := exec.LookPath("gh"); err != nil {
 		return nil, fmt.Errorf("gh is not installed")
 	}
-
-	raw, err := runGH(ctx, cwd, "api", fmt.Sprintf("repos/{owner}/{repo}/check-runs/%d", checkRunID))
+	repoPath, err := gitHubCheckDetailsRepoPath(opts)
 	if err != nil {
 		return nil, err
+	}
+
+	raw, stderr, err := runForgeCLIWithStderr(ctx, forgeCommandTimeout, "gh", cwd,
+		"api", fmt.Sprintf("%s/check-runs/%d", repoPath, opts.CheckRunID))
+	if err != nil {
+		return nil, fmt.Errorf("could not read check run %d: %s", opts.CheckRunID, forgeCommandFailure(stderr, err))
 	}
 	var run struct {
 		ID         int64  `json:"id"`
@@ -1464,10 +1529,25 @@ func CheckDetails(ctx context.Context, forge, cwd string, checkRunID int) (map[s
 		} `json:"output"`
 		CheckSuite struct {
 			WorkflowRunID int64 `json:"workflow_run_id"`
+			WorkflowRun   *struct {
+				ID int64 `json:"id"`
+			} `json:"workflow_run"`
 		} `json:"check_suite"`
 	}
 	if json.Unmarshal([]byte(raw), &run) != nil {
-		return nil, fmt.Errorf("could not read check run %d", checkRunID)
+		return nil, fmt.Errorf("could not read check run %d", opts.CheckRunID)
+	}
+
+	workflowRunID := run.CheckSuite.WorkflowRunID
+	if workflowRunID == 0 && run.CheckSuite.WorkflowRun != nil {
+		workflowRunID = run.CheckSuite.WorkflowRun.ID
+	}
+	requestedWorkflowRunID := int64(opts.WorkflowRunID)
+	if requestedWorkflowRunID > 0 {
+		if workflowRunID > 0 && workflowRunID != requestedWorkflowRunID {
+			return nil, fmt.Errorf("workflow run %d does not match check run %d (workflow run %d)", requestedWorkflowRunID, opts.CheckRunID, workflowRunID)
+		}
+		workflowRunID = requestedWorkflowRunID
 	}
 
 	details := map[string]any{
@@ -1481,8 +1561,8 @@ func CheckDetails(ctx context.Context, forge, cwd string, checkRunID int) (map[s
 		"failedJobs":  []map[string]any{},
 		"truncated":   false,
 	}
-	if run.CheckSuite.WorkflowRunID != 0 {
-		details["workflowRunId"] = run.CheckSuite.WorkflowRunID
+	if workflowRunID != 0 {
+		details["workflowRunId"] = workflowRunID
 	}
 	if run.Output.Title != "" || run.Output.Summary != "" || run.Output.Text != "" {
 		details["output"] = map[string]any{
@@ -1494,7 +1574,7 @@ func CheckDetails(ctx context.Context, forge, cwd string, checkRunID int) (map[s
 
 	// Annotations explain *why* the check failed; the check run alone only says that it did.
 	annotationsRaw, annotationsErr := runGH(ctx, cwd, "api",
-		fmt.Sprintf("repos/{owner}/{repo}/check-runs/%d/annotations", checkRunID),
+		fmt.Sprintf("%s/check-runs/%d/annotations", repoPath, opts.CheckRunID),
 		"-f", fmt.Sprintf("per_page=%d", checkAnnotationPageMax))
 	if annotationsErr == nil {
 		annotations := decodeCheckAnnotations(annotationsRaw)
@@ -1506,8 +1586,8 @@ func CheckDetails(ctx context.Context, forge, cwd string, checkRunID int) (map[s
 
 	// Failing jobs carry the actual output. Without them the panel can only say "this check
 	// failed", which is the difference between a report and an error message.
-	if run.CheckSuite.WorkflowRunID != 0 {
-		failedJobs, truncated := fetchFailedCheckJobs(ctx, cwd, run.CheckSuite.WorkflowRunID)
+	if workflowRunID != 0 {
+		failedJobs, truncated := fetchFailedCheckJobs(ctx, cwd, repoPath, workflowRunID)
 		if len(failedJobs) > 0 {
 			details["failedJobs"] = failedJobs
 		}
@@ -1532,9 +1612,9 @@ const (
 //
 // Returns the jobs (bounded by failedCheckJobLimit) and whether anything was left out, which the
 // panel shows as "truncated" — silently dropping the sixth failing job reads as "only five broke".
-func fetchFailedCheckJobs(ctx context.Context, cwd string, workflowRunID int64) ([]map[string]any, bool) {
+func fetchFailedCheckJobs(ctx context.Context, cwd, repoPath string, workflowRunID int64) ([]map[string]any, bool) {
 	raw, err := runGH(ctx, cwd, "api",
-		fmt.Sprintf("repos/{owner}/{repo}/actions/runs/%d/jobs", workflowRunID),
+		fmt.Sprintf("%s/actions/runs/%d/jobs", repoPath, workflowRunID),
 		"-f", fmt.Sprintf("per_page=%d", actionsJobPageMax))
 	if err != nil {
 		return nil, false
@@ -1573,7 +1653,7 @@ func fetchFailedCheckJobs(ctx context.Context, cwd string, workflowRunID int64) 
 
 	out := make([]map[string]any, 0, len(failed))
 	for _, job := range failed {
-		logTail, logTruncated := checkLogTail(ctx, cwd, job.ID)
+		logTail, logTruncated := checkLogTail(ctx, cwd, repoPath, job.ID)
 		if logTruncated {
 			truncated = true
 		}
@@ -1591,8 +1671,8 @@ func fetchFailedCheckJobs(ctx context.Context, cwd string, workflowRunID int64) 
 }
 
 // checkLogTail returns the last lines of a job's log, capped by line count and byte size.
-func checkLogTail(ctx context.Context, cwd string, jobID int64) (string, bool) {
-	raw, err := runGH(ctx, cwd, "api", fmt.Sprintf("repos/{owner}/{repo}/actions/jobs/%d/logs", jobID))
+func checkLogTail(ctx context.Context, cwd, repoPath string, jobID int64) (string, bool) {
+	raw, err := runGH(ctx, cwd, "api", fmt.Sprintf("%s/actions/jobs/%d/logs", repoPath, jobID))
 	if err != nil {
 		return "", false
 	}
