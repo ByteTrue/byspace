@@ -41,13 +41,14 @@ func TestHandleTurnCompletedRecordUpdateRace(t *testing.T) {
 		ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: cwd}),
 	}
 	rec := store.AgentRecord{
-		ID:         "agent-completion-record-race",
-		Provider:   "mock",
-		Cwd:        cwd,
-		CreatedAt:  "2026-01-01T00:00:00Z",
-		UpdatedAt:  "2026-01-01T00:00:00Z",
-		LastStatus: "running",
-		Config:     &store.AgentConfig{},
+		ID:              "agent-completion-record-race",
+		Provider:        "mock",
+		Cwd:             cwd,
+		CreatedAt:       "2026-01-01T00:00:00Z",
+		UpdatedAt:       "2026-01-01T00:00:00Z",
+		LastStatus:      "running",
+		Config:          &store.AgentConfig{},
+		ProviderHistory: &store.ProviderHistory{},
 	}
 	if err := srv.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
@@ -56,7 +57,7 @@ func TestHandleTurnCompletedRecordUpdateRace(t *testing.T) {
 		entered: make(chan struct{}),
 		release: make(chan struct{}),
 	}
-	rec.Config.FeatureValues = map[string]any{"completionGate": gate}
+	session.AppendTimelineItem(sdk.TimelineItem{Type: "custom_message", CustomType: "gate", Content: "gated completion", Display: true, Details: gate})
 	mp := &managedPi{record: rec, session: session}
 	sink := &recordingSink{}
 	srv.mu.Lock()

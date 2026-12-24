@@ -1,6 +1,7 @@
 package server
 
 import (
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"time"
@@ -43,32 +44,41 @@ func (s *Server) markAgentUnread(agentID string) bool {
 }
 
 func (s *Server) setAgentAttention(agentID, reason, timestamp string, notify bool) bool {
+	// Attention is a durable lifecycle fact: serialize it with archive/delete/load and
+	// keep the store write outside Server.mu, then advance memory only after the
+	// durable record accepted the transition.
+	release := s.beginLifecycleMutation(agentID)
+	defer release()
+
 	s.mu.Lock()
-	mp, live := s.agents[agentID]
+	mp := s.agents[agentID]
 	var rec store.AgentRecord
-	if live && mp != nil {
+	if mp != nil {
 		rec = mp.recordSnapshot()
+	}
+	s.mu.Unlock()
+	live := mp != nil
+	if live {
+		if rec.RequiresAttention {
+			existingPermission := rec.AttentionReason != nil && *rec.AttentionReason == AttentionReasonPermission
+			if existingPermission || reason != AttentionReasonPermission {
+				return false
+			}
+		}
 	} else {
 		stored, err := s.store.GetAgent(agentID)
 		if err != nil || stored == nil || stored.ArchivedAt != nil {
-			s.mu.Unlock()
 			return false
 		}
-		live = false
+		if reason == AttentionReasonFinished && stored.LastStatus != "idle" && stored.LastStatus != "closed" {
+			return false
+		}
 		rec = *stored
-		if reason == AttentionReasonFinished && rec.LastStatus != "idle" && rec.LastStatus != "closed" {
-			s.mu.Unlock()
-			return false
-		}
-	}
-	if rec.RequiresAttention {
-		existingPermission := rec.AttentionReason != nil && *rec.AttentionReason == AttentionReasonPermission
-		if existingPermission || reason != AttentionReasonPermission {
-			if live && existingPermission {
-				_ = s.store.UpsertAgent(rec)
+		if rec.RequiresAttention {
+			existingPermission := rec.AttentionReason != nil && *rec.AttentionReason == AttentionReasonPermission
+			if existingPermission || reason != AttentionReasonPermission {
+				return false
 			}
-			s.mu.Unlock()
-			return false
 		}
 	}
 	ts := timestamp
@@ -76,49 +86,122 @@ func (s *Server) setAgentAttention(agentID, reason, timestamp string, notify boo
 		ts = time.Now().UTC().Format(time.RFC3339Nano)
 	}
 	r := reason
-	rec.RequiresAttention = true
-	rec.AttentionReason = &r
-	rec.AttentionTimestamp = &ts
-	if live {
-		mp.replaceRecord(rec)
-	} else {
-		rec.UpdatedAt = ts
+	transitioned := false
+	saved, updated, err := s.store.UpdateAgent(agentID, func(current *store.AgentRecord) bool {
+		if current.ArchivedAt != nil {
+			return false
+		}
+		if !live && reason == AttentionReasonFinished && current.LastStatus != "idle" && current.LastStatus != "closed" {
+			return false
+		}
+		if current.RequiresAttention {
+			existingPermission := current.AttentionReason != nil && *current.AttentionReason == AttentionReasonPermission
+			if existingPermission || reason != AttentionReasonPermission {
+				return false
+			}
+		}
+		current.RequiresAttention = true
+		current.AttentionReason = &r
+		current.AttentionTimestamp = &ts
+		if !live {
+			current.UpdatedAt = ts
+		}
+		transitioned = true
+		return true
+	})
+	if err != nil {
+		slog.Warn("could not save agent attention", "agentId", agentID, "reason", reason, "error", err)
+		return false
 	}
-	_ = s.store.UpsertAgent(rec)
-	s.mu.Unlock()
-
-	s.broadcastAgentUpdate(rec)
+	if !updated || !transitioned {
+		return false
+	}
+	broadcastRec := *saved
+	if live {
+		applied := false
+		s.mu.Lock()
+		if current := s.agents[agentID]; current == mp {
+			broadcastRec = mp.mutateRecord(func(liveRec *store.AgentRecord) {
+				if liveRec.ArchivedAt != nil {
+					return
+				}
+				if liveRec.RequiresAttention {
+					existingPermission := liveRec.AttentionReason != nil && *liveRec.AttentionReason == AttentionReasonPermission
+					if existingPermission || reason != AttentionReasonPermission {
+						return
+					}
+				}
+				liveRec.RequiresAttention = true
+				liveRec.AttentionReason = &r
+				liveRec.AttentionTimestamp = &ts
+				applied = true
+			})
+		}
+		s.mu.Unlock()
+		if !applied {
+			broadcastRec = *saved
+		}
+	}
+	s.broadcastAgentUpdate(broadcastRec)
 	if notify && live {
-		s.broadcastAgentAttention(rec, reason, ts)
+		s.broadcastAgentAttention(broadcastRec, reason, ts)
 	}
 	return true
 }
 
 // clearAgentAttention removes the flag and reports whether anything changed.
 func (s *Server) clearAgentAttention(agentID string) bool {
+	release := s.beginLifecycleMutation(agentID)
+	defer release()
+
 	s.mu.Lock()
-	mp, live := s.agents[agentID]
-	var rec store.AgentRecord
-	if live && mp != nil && mp.recordSnapshot().RequiresAttention {
-		rec = mp.mutateRecord(func(rec *store.AgentRecord) {
-			rec.RequiresAttention = false
-			rec.AttentionReason = nil
-			rec.AttentionTimestamp = nil
-		})
-	} else {
+	mp := s.agents[agentID]
+	var liveRec store.AgentRecord
+	if mp != nil {
+		liveRec = mp.recordSnapshot()
+	}
+	s.mu.Unlock()
+	live := mp != nil && liveRec.RequiresAttention
+	if !live {
 		stored, err := s.store.GetAgent(agentID)
 		if err != nil || stored == nil || !stored.RequiresAttention {
-			s.mu.Unlock()
 			return false
 		}
-		rec = *stored
+	}
+	cleared := false
+	saved, updated, err := s.store.UpdateAgent(agentID, func(rec *store.AgentRecord) bool {
+		if !rec.RequiresAttention {
+			return false
+		}
 		rec.RequiresAttention = false
 		rec.AttentionReason = nil
 		rec.AttentionTimestamp = nil
+		cleared = true
+		return true
+	})
+	if err != nil {
+		slog.Warn("could not save cleared agent attention", "agentId", agentID, "error", err)
+		return false
 	}
-	_ = s.store.UpsertAgent(rec)
-	s.mu.Unlock()
-	s.broadcastAgentUpdate(rec)
+	if !updated || !cleared {
+		return false
+	}
+	broadcastRec := *saved
+	if live {
+		s.mu.Lock()
+		if current := s.agents[agentID]; current == mp {
+			broadcastRec = mp.mutateRecord(func(rec *store.AgentRecord) {
+				if !rec.RequiresAttention {
+					return
+				}
+				rec.RequiresAttention = false
+				rec.AttentionReason = nil
+				rec.AttentionTimestamp = nil
+			})
+		}
+		s.mu.Unlock()
+	}
+	s.broadcastAgentUpdate(broadcastRec)
 	return true
 }
 

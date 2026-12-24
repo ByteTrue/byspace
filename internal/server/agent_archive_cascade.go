@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -55,7 +56,9 @@ func detachedLabelPatch(labels map[string]string) map[string]string {
 // Without this, archiving a conversation leaves every subagent it spawned running: they keep
 // consuming tokens and hold their provider processes for a conversation the user removed.
 func (s *Server) cascadeArchiveChildren(parentID string) {
-	_ = s.archiveChildren(parentID, time.Now().UTC().Format(time.RFC3339Nano), "")
+	if err := s.archiveChildren(parentID, time.Now().UTC().Format(time.RFC3339Nano), ""); err != nil {
+		slog.Warn("could not archive all child agents", "parentAgentId", parentID, "error", err)
+	}
 }
 
 func (s *Server) archiveChildren(parentID, now, archivingWorkspace string) error {
@@ -81,24 +84,56 @@ func (s *Server) archiveChildren(parentID, now, archivingWorkspace string) error
 		}
 		if shouldDetachFromArchivedParent(*parent, *child) {
 			// Keep it: drop the parent link so it stops appearing under a deleted conversation.
-			for label, value := range detachedLabelPatch(child.Labels) {
-				if value == "" {
-					delete(child.Labels, label)
-				} else {
-					child.Labels[label] = value
+			patch := detachedLabelPatch(child.Labels)
+			updated, persisted, updateErr := s.store.UpdateAgent(child.ID, func(rec *store.AgentRecord) bool {
+				if rec.ArchivedAt != nil || parentAgentIDFromLabels(rec.Labels) != parentID {
+					return false
 				}
+				for label, value := range patch {
+					if value == "" {
+						delete(rec.Labels, label)
+					} else {
+						if rec.Labels == nil {
+							rec.Labels = make(map[string]string)
+						}
+						rec.Labels[label] = value
+					}
+				}
+				rec.UpdatedAt = now
+				return true
+			})
+			if updateErr != nil {
+				shutdownErr = errors.Join(shutdownErr, updateErr)
+				continue
 			}
-			child.UpdatedAt = now
-			_ = s.store.UpsertAgent(*child)
-			s.broadcastAgentUpdate(*child)
+			if !persisted || updated == nil {
+				continue
+			}
+			*child = *updated
+			s.broadcastAgentUpdate(*updated)
 			continue
 		}
 
-		// Stop the provider before archiving: an archived record with a live process keeps
-		// spending tokens. The lifecycle gate waits for an idle collection that is already closing
-		// this runtime and keeps a new one away: a sweep that interleaved would close the session
-		// twice and write its own record over the archived one.
+		// Stop the provider only after the archive record is durable: a failed key write
+		// must leave the runtime, its record and every subscriber untouched.
 		release := s.beginLifecycleMutation(child.ID)
+		archivedChild, persisted, updateErr := s.store.UpdateAgent(child.ID, func(rec *store.AgentRecord) bool {
+			if rec.ArchivedAt != nil {
+				return false
+			}
+			*rec = store.BuildArchivedAgentRecord(*rec, now)
+			return true
+		})
+		if updateErr != nil {
+			release()
+			shutdownErr = errors.Join(shutdownErr, updateErr)
+			continue
+		}
+		if !persisted || archivedChild == nil {
+			release()
+			continue
+		}
+		*child = *archivedChild
 		s.mu.Lock()
 		mp := s.agents[child.ID]
 		delete(s.agents, child.ID)
@@ -111,13 +146,9 @@ func (s *Server) archiveChildren(parentID, now, archivingWorkspace string) error
 			}
 		}
 		s.revokeAgentMCPTokenQuietly(child.ID)
-
-		archivedChild := store.BuildArchivedAgentRecord(*child, now)
-		*child = archivedChild
-		_ = s.store.UpsertAgent(archivedChild)
 		release()
 		s.noteAgentArchived(archivedChild.ID)
-		s.broadcastAgentUpdate(archivedChild)
+		s.broadcastAgentUpdate(*archivedChild)
 		s.broadcastSessionMsg("agent_archived", map[string]any{
 			"agentId":    child.ID,
 			"archivedAt": now,

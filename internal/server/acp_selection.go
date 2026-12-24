@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -85,8 +86,48 @@ func (s *Server) applyACPResumeOverrides(ctx context.Context, mp *managedPi, ove
 	if err != nil {
 		return err
 	}
-	rec := mp.mutateRecord(func(rec *store.AgentRecord) { applyACPSelection(rec, state) })
-	return s.store.UpsertAgent(rec)
+	candidate := mp.recordSnapshot()
+	applyACPSelection(&candidate, state)
+	provider := candidate.Provider
+	saved, persisted, saveErr := s.store.UpdateAgent(candidate.ID, func(rec *store.AgentRecord) bool {
+		if rec.Provider != provider || rec.ArchivedAt != nil {
+			return false
+		}
+		rec.Config = candidate.Config
+		rec.RuntimeInfo = candidate.RuntimeInfo
+		rec.UpdatedAt = candidate.UpdatedAt
+		return true
+	})
+	if saveErr != nil {
+		return saveErr
+	}
+	if !persisted || saved == nil {
+		// A newly imported runtime is registered before its first record is written.
+		s.mu.Lock()
+		stillLive := s.agents[candidate.ID] == mp && !mp.closing.Load()
+		s.mu.Unlock()
+		if !stillLive {
+			return errors.New("agent changed before saving selection")
+		}
+		candidateCopy := candidate.Clone()
+		if err := s.store.UpsertAgent(candidateCopy); err != nil {
+			return err
+		}
+		saved = &candidateCopy
+	}
+	savedCopy := saved.Clone()
+	s.mu.Lock()
+	if s.agents[candidate.ID] != mp || mp.closing.Load() {
+		s.mu.Unlock()
+		return errors.New("agent session changed while saving selection")
+	}
+	mp.mutateRecord(func(rec *store.AgentRecord) {
+		rec.Config = savedCopy.Config
+		rec.RuntimeInfo = savedCopy.RuntimeInfo
+		rec.UpdatedAt = savedCopy.UpdatedAt
+	})
+	s.mu.Unlock()
+	return nil
 }
 
 // A failed multi-step selection can still change native state. Keep that confirmed
@@ -99,14 +140,37 @@ func (s *Server) syncACPSelection(ctx context.Context, mp *managedPi) {
 	if err := s.checkAgentControl(mp); err != nil {
 		return
 	}
+	candidate := mp.recordSnapshot()
+	applyACPSelection(&candidate, state)
+	candidate.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	provider := candidate.Provider
+	saved, persisted, saveErr := s.store.UpdateAgent(candidate.ID, func(rec *store.AgentRecord) bool {
+		if rec.Provider != provider || rec.ArchivedAt != nil {
+			return false
+		}
+		rec.Config = candidate.Config
+		rec.RuntimeInfo = candidate.RuntimeInfo
+		rec.UpdatedAt = candidate.UpdatedAt
+		return true
+	})
+	if saveErr != nil {
+		slog.Error("persist confirmed ACP selection", "agentId", candidate.ID, "error", saveErr)
+		return
+	}
+	if !persisted || saved == nil {
+		return
+	}
+	savedCopy := saved.Clone()
 	s.mu.Lock()
+	if s.agents[candidate.ID] != mp || mp.closing.Load() {
+		s.mu.Unlock()
+		return
+	}
 	rec := mp.mutateRecord(func(rec *store.AgentRecord) {
-		applyACPSelection(rec, state)
-		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		rec.Config = savedCopy.Config
+		rec.RuntimeInfo = savedCopy.RuntimeInfo
+		rec.UpdatedAt = savedCopy.UpdatedAt
 	})
 	s.mu.Unlock()
-	if err := s.store.UpsertAgent(rec); err != nil {
-		slog.Error("persist confirmed ACP selection", "agentId", rec.ID, "error", err)
-	}
 	s.broadcastAgentUpdate(rec)
 }

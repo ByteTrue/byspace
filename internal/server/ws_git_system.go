@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1163,19 +1164,28 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 		now := time.Now().UTC().Format(time.RFC3339Nano)
 		agentResults := make([]map[string]any, 0, len(req.AgentIDs))
 		for _, id := range req.AgentIDs {
-			rec, _ := s.store.GetAgent(id)
-			if rec != nil {
-				archived := store.BuildArchivedAgentRecord(*rec, now)
-				_ = s.store.UpsertAgent(archived)
-				s.noteAgentArchived(archived.ID)
-				// Closing a tab is an archive: other clients prune the same tab from this update, and a
-				// silent store write left the conversation open on every socket but the one that asked.
-				s.broadcastAgentUpdate(archived)
-				agentResults = append(agentResults, map[string]any{
-					"agentId":    id,
-					"archivedAt": now,
-				})
+			archived, persisted, persistErr := s.store.UpdateAgent(id, func(rec *store.AgentRecord) bool {
+				if rec.ArchivedAt != nil {
+					return false
+				}
+				*rec = store.BuildArchivedAgentRecord(*rec, now)
+				return true
+			})
+			if persistErr != nil {
+				slog.Warn("could not archive closed agent tab", "agentId", id, "error", persistErr)
+				continue
 			}
+			if !persisted || archived == nil {
+				continue
+			}
+			s.noteAgentArchived(archived.ID)
+			// Closing a tab is an archive: other clients prune the same tab from this update, and a
+			// silent store write left the conversation open on every socket but the one that asked.
+			s.broadcastAgentUpdate(*archived)
+			agentResults = append(agentResults, map[string]any{
+				"agentId":    id,
+				"archivedAt": now,
+			})
 		}
 		termResults := make([]map[string]any, 0, len(req.TerminalIDs))
 		for _, tid := range req.TerminalIDs {
@@ -1403,20 +1413,43 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 				featureErr = s.checkAgentControl(mp)
 			}
 			if featureErr == nil {
-				rec := mp.mutateRecord(func(rec *store.AgentRecord) {
-					if rec.Config == nil {
-						rec.Config = &store.AgentConfig{}
+				candidate := mp.recordSnapshot()
+				if candidate.Config == nil {
+					candidate.Config = &store.AgentConfig{}
+				}
+				if candidate.Config.FeatureValues == nil {
+					candidate.Config.FeatureValues = map[string]any{}
+				}
+				candidate.Config.FeatureValues[featReq.FeatureID] = featReq.Value
+				applyEffectiveFeatures(&candidate, mp.session)
+				candidate.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+				saved, persisted, saveErr := s.store.UpdateAgent(featReq.AgentID, func(rec *store.AgentRecord) bool {
+					if rec.Provider != candidate.Provider || rec.ArchivedAt != nil {
+						return false
 					}
-					if rec.Config.FeatureValues == nil {
-						rec.Config.FeatureValues = map[string]any{}
-					}
-					rec.Config.FeatureValues[featReq.FeatureID] = featReq.Value
-					applyEffectiveFeatures(rec, mp.session)
-					rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+					rec.Config = candidate.Config
+					rec.UpdatedAt = candidate.UpdatedAt
+					return true
 				})
-				featureErr = s.store.UpsertAgent(rec)
-				if featureErr == nil {
-					s.broadcastAgentUpdate(rec)
+				if saveErr != nil || !persisted || saved == nil {
+					if saveErr == nil {
+						saveErr = errors.New("agent changed before saving feature values")
+					}
+					featureErr = saveErr
+				} else {
+					savedCopy := saved.Clone()
+					s.mu.Lock()
+					if s.agents[featReq.AgentID] != mp || mp.closing.Load() {
+						s.mu.Unlock()
+						featureErr = errors.New("agent session changed while applying settings")
+					} else {
+						rec := mp.mutateRecord(func(rec *store.AgentRecord) {
+							rec.Config = savedCopy.Config
+							rec.UpdatedAt = savedCopy.UpdatedAt
+						})
+						s.mu.Unlock()
+						s.broadcastAgentUpdate(rec)
+					}
 				}
 			}
 		}

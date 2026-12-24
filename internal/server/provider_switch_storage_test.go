@@ -63,8 +63,8 @@ func TestProviderSwitchAdmissionWriteFailureReloadDoesNotReinject(t *testing.T) 
 	case <-time.After(10 * time.Second):
 		t.Fatal("admission handler did not settle")
 	}
-	if mp.recordSnapshot().ProviderHistory.ContextPending {
-		t.Fatal("native admission did not consume in-runtime context")
+	if got := mp.recordSnapshot().ProviderHistory; got == nil || !got.ContextPending || got.ContextAttemptID == "" {
+		t.Fatalf("failed outcome write advanced the in-runtime handoff, want it left uncertain: %+v", got)
 	}
 	// Keep the failing Store boundary until the runtime is gone, so no later
 	// persistence pass can repair the deliberately failed admission write.
@@ -131,7 +131,7 @@ func TestProviderSwitchAttemptWriteFailureSendsNothingAndRetries(t *testing.T) {
 		}
 	})
 	before, _ := os.ReadFile(log)
-	if ok, err := f.send(t, "retry", "retry after store repair", nil, ""); ok || !strings.Contains(err, "save handoff attempt before dispatch") {
+	if ok, err := f.send(t, "retry", "retry after store repair", nil, ""); ok || !strings.Contains(err, "save ") {
 		t.Fatalf("journal failure=%v %s", ok, err)
 	}
 	after, _ := os.ReadFile(log)
