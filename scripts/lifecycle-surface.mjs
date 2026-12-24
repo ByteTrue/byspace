@@ -24,34 +24,47 @@ export function readSource(relative) {
 }
 
 const isTestSource = (file) =>
-  file.endsWith("_test.go") ||
-  file.endsWith(".test.ts") ||
-  file.endsWith(".test.tsx") ||
-  file.endsWith(".spec.ts") ||
-  file.endsWith(".spec.tsx");
+  file.endsWith("_test.go") || /\.(?:test|spec)\.(?:ts|tsx|js|jsx|mjs|cjs)$/.test(file);
 
-// Every product source the guards read: the Go tree and the web app. Generated validators and
-// tests are not product code; the e2e helpers drive the daemon for the suite, they are not doors.
+// The guard's own manifest names every pattern and ask, so it is not a product source.
+const GUARD_DEFINITION = "scripts/lifecycle-surface.mjs";
+const BINARY_EXTENSION =
+  /\.(?:png|jpe?g|gif|webp|ico|icns|woff2?|ttf|otf|eot|wasm|pdf|zip|gz|dmg|exe|bin|node)$/i;
+
+// Every product source the guards read: the Go tree, the web app, and the scripts, Workers and
+// build metadata that ship or drive the executable. Generated validators and tests are not
+// product code; the e2e helpers drive the daemon for the suite, they are not doors.
 let cachedSources = null;
 
 export function productSources() {
   if (cachedSources) return cachedSources;
   const files = ["main.go"];
   const walk = (dir) => {
-    for (const entry of readdirSync(join(repoRoot, dir))) {
+    for (const entry of readdirSync(join(repoRoot, dir)).sort()) {
       const relative = `${dir}/${entry}`;
       if (statSync(join(repoRoot, relative)).isDirectory()) {
         if (relative === "web/src/protocol/generated") continue;
         walk(relative);
         continue;
       }
-      if (/\.(go|ts|tsx)$/.test(entry)) files.push(relative);
+      if (
+        dir.startsWith("internal/") ||
+        dir === "internal" ||
+        dir.startsWith("web/src/") ||
+        dir === "web/src"
+      ) {
+        if (/\.(go|ts|tsx)$/.test(entry)) files.push(relative);
+        continue;
+      }
+      // scripts/, workers/ and build/ are scanned by content, not by one extension: a build
+      // script, worker config or plist can smuggle a lifecycle fork just as a source file can.
+      if (BINARY_EXTENSION.test(entry)) continue;
+      files.push(relative);
     }
   };
-  walk("internal");
-  walk("web/src");
+  for (const tree of ["internal", "web/src", "scripts", "workers", "build"]) walk(tree);
   cachedSources = files
-    .filter((file) => !isTestSource(file))
+    .filter((file) => file !== GUARD_DEFINITION && !isTestSource(file))
     .map((file) => ({ file, source: readSource(file) }));
   return cachedSources;
 }
@@ -277,7 +290,7 @@ const unitCache = new Map();
 
 function codeUnits(file, source) {
   const cached = unitCache.get(file);
-  if (cached) return cached;
+  if (cached && cached.source === source) return cached.units;
   const raw = file.endsWith(".go")
     ? goUnits(file, source)
     : [{ file, symbol: null, line: 1, body: source, lineAt: (offset) => lineOf(source, offset) }];
@@ -289,13 +302,13 @@ function codeUnits(file, source) {
     lineAt: unit.lineAt,
     code: stripComments(unit.body),
   }));
-  unitCache.set(file, units);
+  unitCache.set(file, { source, units });
   return units;
 }
 
-export function matches(pattern, { files = null } = {}) {
+export function matches(pattern, { files = null, sources = null } = {}) {
   const found = [];
-  for (const { file, source } of productSources()) {
+  for (const { file, source } of sources ?? productSources()) {
     if (files && !files(file)) continue;
     const units = codeUnits(file, source);
     for (const unit of units) {
@@ -361,8 +374,35 @@ export const IMPLEMENTATION = [
   {
     id: "release-feed",
     what: "reaching the release feed or its checksums",
-    pattern: /releases\/download|SHA256SUMS|api\.github\.com\/repos\/ByteTrue/,
-    allowed: inPackages("internal/selfupdate/"),
+    // A BySpace release URL need not contain `/download`: `/releases/latest`, `/releases/tag`,
+    // the bare API collection and a bare `repos/ByteTrue/byspace/releases` path reach the feed too.
+    pattern:
+      /\breleases\/(?:download|latest|tag)\b|\bgithub\.com\/ByteTrue\/byspace\/releases(?!\/(?:download|latest|tag)\b)|\bapi\.github\.com\/repos\/ByteTrue\/byspace\/releases(?!\/(?:download|latest|tag)\b)|\brepos\/ByteTrue\/byspace\/releases(?!\/(?:download|latest|tag)\b)|\bSHA256SUMS\b/,
+    allowed: (where, hit) => {
+      if (where.startsWith("internal/selfupdate/")) return true;
+      // The release verifier reads published assets as CI tooling; it cannot install or restart.
+      if (where === "scripts/verify-release.mjs") return true;
+      // Provider installation checks the upstream CLI's release feed, not BySpace's executable.
+      if (
+        where === "internal/providerinstallation/check.go#readRelease" ||
+        where === "internal/providerinstallation/check.go#codexReleaseTag"
+      ) {
+        return true;
+      }
+      // Two user-facing links open the release page; they do not fetch or install a build. Only
+      // the bare page URL is allowed there, not a deeper feed path.
+      if (
+        where === "web/src/changelog/internal/changelog-sheet.tsx" ||
+        where === "web/src/devices/tailscale-row.tsx"
+      ) {
+        return hit.text === "github.com/ByteTrue/byspace/releases";
+      }
+      // The generated Mermaid runtime embeds its own third-party release-notes URL.
+      if (where === "web/src/markdown/fence/mermaid/runtime/html.gen.ts") {
+        return hit.text === "releases/tag";
+      }
+      return false;
+    },
   },
   {
     id: "update-core",
@@ -400,10 +440,14 @@ export const IMPLEMENTATION = [
   {
     id: "pid-lock",
     what: "writing the home's pid lock",
-    pattern: /\bdaemon\.(?:WritePID|WritePIDLock|RemovePID|TouchPIDLock)\b/,
+    // Reusing the path constant or spelling the lock filename directly is the same second lock
+    // as calling the daemon writer.
+    pattern:
+      /\b(?:daemon\.(?:WritePID|WritePIDLock|RemovePID|TouchPIDLock|PIDPath)|home\.PIDFilename)\b|["'`][^"'`\n]*\.pid["'`]|["'`][^"'`\n]*(?:byspace|daemon|tray|gui|app|instance|single)[a-z0-9_-]*\.lock["'`]/,
     allowed: (where) =>
       where.startsWith("internal/daemon/") ||
-      where === "internal/cli/daemon_process.go#runDaemonProcess",
+      where === "internal/cli/daemon_process.go#runDaemonProcess" ||
+      where === "internal/home/home.go",
   },
   {
     id: "control-queue",
@@ -419,6 +463,18 @@ export const IMPLEMENTATION = [
     pattern: /\bRequestRestart\(/,
     // Only the idle watcher hands a pending restart over: an install never restarts on its own.
     allowed: inFiles("internal/server/server.go", "internal/server/update_watcher.go"),
+  },
+  {
+    id: "control-channel",
+    what: "handing an ask straight to the process owner's control channel",
+    pattern: /\b(?:requestControl|requestControlAfterAck)\s*\(|\bcontrolRequests\s*<-/,
+    // The queue lives in server.go and the wire handler in ws_git_system.go is its one ingress.
+    allowed: (where) =>
+      where === "internal/server/server.go#requestControl" ||
+      where === "internal/server/server.go#requestControlAfterAck" ||
+      where === "internal/server/server.go#RequestRestart" ||
+      where === "internal/server/server.go#deliverControlRequests" ||
+      where === "internal/server/ws_git_system.go#handleSystemParityOps",
   },
   {
     id: "login-registration",
@@ -442,12 +498,12 @@ export const IMPLEMENTATION = [
 export const implementationById = (id) => IMPLEMENTATION.find((entry) => entry.id === id);
 
 // Every use of an implementation symbol that is not where it belongs.
-export function implementationOffenders(ids) {
+export function implementationOffenders(ids, options = {}) {
   const offenders = [];
   for (const entry of IMPLEMENTATION) {
     if (ids && !ids.includes(entry.id)) continue;
-    for (const hit of matches(entry.pattern)) {
-      if (entry.allowed(hit.where)) continue;
+    for (const hit of matches(entry.pattern, options)) {
+      if (entry.allowed(hit.where, hit)) continue;
       offenders.push({
         id: entry.id,
         what: entry.what,
@@ -457,6 +513,15 @@ export function implementationOffenders(ids) {
   }
   return offenders;
 }
+
+// The daemon's lifecycle dispatch itself: the wire dispatcher, its lifecycle switch, and the
+// permission table. Exact functions, not the whole server package, so a new server helper or MCP
+// file cannot inherit an exemption by living under internal/server/.
+export const DAEMON_LIFECYCLE_UNITS = new Set([
+  "internal/server/server.go#handleSessionMessage",
+  "internal/server/ws_git_system.go#handleSystemParityOps",
+  "internal/authz/table.go",
+]);
 
 // ---------------------------------------------------------------------------
 // The wire
@@ -858,3 +923,49 @@ export const FORBIDDEN = {
   preferences:
     /\b(?:autoCheck|autoDownload|idleAutoRestart|checkIntervalMinutes|keepAwake|startAtLogin)\b/,
 };
+
+// Every lifecycle ask outside the web that is neither a declared door/trigger nor the daemon's own
+// dispatch. Scripts, Workers and build metadata are product sources too, so asking a daemon to
+// update, restart, stop or reload from there is caught on arrival.
+export function lifecycleAskOffenders(sources = null) {
+  const declared = new Set([
+    ...DOORS.map((door) => door.file),
+    ...Object.values(TRIGGERS).map((trigger) => trigger.file),
+  ]);
+  const options = sources ? { sources } : {};
+  return matches(lifecycleAskPattern(), {
+    ...options,
+    files: (file) =>
+      !file.startsWith("web/src/") &&
+      (file.endsWith(".go") ||
+        file.startsWith("scripts/") ||
+        file.startsWith("workers/") ||
+        file.startsWith("build/")),
+  }).filter((hit) => !DAEMON_LIFECYCLE_UNITS.has(hit.where) && !declared.has(hit.file));
+}
+
+// MCP is a client-facing tool surface, not another lifecycle door: none of its files may expose
+// a lifecycle ask, implement a lifecycle verb, or name the daemon's lifecycle preferences.
+export function mcpLifecycleOffenders(sources = null) {
+  const options = sources ? { sources } : {};
+  const isMcp = (file) =>
+    file.startsWith("internal/server/mcp_server") || file.startsWith("internal/server/agent_mcp");
+  const offenders = [];
+  for (const hit of matches(lifecycleAskPattern(), { ...options, files: isMcp })) {
+    offenders.push({ id: "lifecycle-ask", what: "putting a lifecycle ask on the wire", ...hit });
+  }
+  for (const entry of IMPLEMENTATION) {
+    for (const hit of matches(entry.pattern, { ...options, files: isMcp })) {
+      offenders.push({ id: entry.id, what: entry.what, ...hit });
+    }
+  }
+  const preferences = new RegExp(`\\b(?:${PREFERENCE_KEYS.join("|")})\\b`);
+  for (const hit of matches(preferences, { ...options, files: isMcp })) {
+    offenders.push({
+      id: "lifecycle-preferences",
+      what: "naming the daemon's lifecycle preferences",
+      ...hit,
+    });
+  }
+  return offenders;
+}
