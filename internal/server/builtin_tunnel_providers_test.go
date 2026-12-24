@@ -2,14 +2,20 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/proc"
 )
 
 func writeFakeCLI(t *testing.T, mode string) string {
@@ -28,12 +34,87 @@ func fakeTailscaleOutputCLI(t *testing.T, payload string) string {
 	return writeFakeCLI(t, "tailscale-output")
 }
 
+func tunnelTestEnv(mode string, extra ...string) []string {
+	env := make([]string, 0, len(os.Environ())+1+len(extra))
+	for _, entry := range os.Environ() {
+		name := entry
+		if idx := strings.IndexByte(entry, '='); idx >= 0 {
+			name = entry[:idx]
+		}
+		if strings.EqualFold(name, "BYSPACE_TUNNEL_CLI_HELPER") {
+			continue
+		}
+		env = append(env, entry)
+	}
+	env = append(env, "BYSPACE_TUNNEL_CLI_HELPER="+mode)
+	return append(env, extra...)
+}
+
+func writeTunnelPIDFileAtomically(path string, pid int) {
+	if path == "" {
+		return
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(strconv.Itoa(pid)), 0o600); err != nil {
+		return
+	}
+	_ = os.Rename(tmp, path)
+}
+
+func waitForTunnelPIDFileInHelper(path string, timeout time.Duration) bool {
+	if path == "" {
+		return false
+	}
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		raw, err := os.ReadFile(path)
+		if err == nil {
+			if pid, parseErr := strconv.Atoi(strings.TrimSpace(string(raw))); parseErr == nil && pid > 0 {
+				return true
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return false
+}
+
 // runFakeTunnelCLI is the child-process side of the builtin tunnel provider tests.
 // It keeps the fixture cross-platform: the test binary itself stands in for the native CLI.
 func runFakeTunnelCLI() int {
 	mode := os.Getenv("BYSPACE_TUNNEL_CLI_HELPER")
 	args := os.Args[1:]
 	switch mode {
+	case "cloudflared-tree":
+		if len(args) > 0 && args[0] == "--version" {
+			fmt.Println("cloudflared version 2026.1.0")
+			return 0
+		}
+		fmt.Println("INF |  https://tree-test.trycloudflare.com  |")
+		exe, err := os.Executable()
+		if err != nil {
+			return 2
+		}
+		child := proc.Command(exe)
+		child.Env = tunnelTestEnv("cloudflared-leaf")
+		child.Stdout = os.Stdout
+		child.Stderr = os.Stderr
+		if err := child.Start(); err != nil {
+			return 2
+		}
+		if !waitForTunnelPIDFileInHelper(os.Getenv("BYSPACE_TUNNEL_LEAF_PID_FILE"), 5*time.Second) {
+			return 2
+		}
+		if os.Getenv("BYSPACE_TUNNEL_ROOT_STAY") == "1" {
+			time.Sleep(30 * time.Second)
+		}
+		// Natural exit while the descendant keeps running and holds the output pipe open.
+		return 0
+	case "cloudflared-leaf":
+		ignoreTunnelGracefulTermination()
+		writeTunnelPIDFileAtomically(os.Getenv("BYSPACE_TUNNEL_LEAF_PID_FILE"), os.Getpid())
+		time.Sleep(30 * time.Second)
+	case "tunnel-sentinel":
+		time.Sleep(30 * time.Second)
 	case "cloudflared-ready":
 		if len(args) > 0 && args[0] == "--version" {
 			fmt.Println("cloudflared version 2026.1.0")
@@ -533,6 +614,235 @@ func TestWorkspaceScriptTunnelEventsPushScriptStatus(t *testing.T) {
 	}
 	(*provider.events).OnClosed("process exited")
 	waitTunnelState("closed", "")
+}
+
+func waitForTunnelPIDFile(t *testing.T, path string) int {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		raw, err := os.ReadFile(path)
+		if err == nil {
+			if pid, parseErr := strconv.Atoi(strings.TrimSpace(string(raw))); parseErr == nil && pid > 0 {
+				return pid
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("descendant PID file %s was not written", path)
+	return 0
+}
+
+func waitForTunnelProcessExit(t *testing.T, pid int, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if !proc.ProcessAlive(pid) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("process %d was still alive after %s", pid, timeout)
+}
+
+func killTunnelTestProcess(t *testing.T, pid int) {
+	t.Helper()
+	t.Cleanup(func() {
+		if pid <= 0 || !proc.ProcessAlive(pid) {
+			return
+		}
+		process, err := os.FindProcess(pid)
+		if err == nil {
+			_ = process.Kill()
+		}
+	})
+}
+
+func startTunnelSentinel(t *testing.T) int {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := proc.Command(exe)
+	cmd.Env = tunnelTestEnv("tunnel-sentinel")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+	})
+	if !proc.ProcessAlive(cmd.Process.Pid) {
+		t.Fatal("sentinel process did not start")
+	}
+	return cmd.Process.Pid
+}
+
+func TestBuiltinCloudflaredCloseReapsTreeAfterRootNaturalExit(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "leaf.pid")
+	t.Setenv("BYSPACE_TUNNEL_LEAF_PID_FILE", pidFile)
+	t.Setenv("BYSPACE_CLOUDFLARED_PATH", writeFakeCLI(t, "cloudflared-tree"))
+	provider := newCloudflaredTunnelProvider()
+	ready := make(chan string, 1)
+	handle, err := provider.Open(context.Background(), "tree-natural", map[string]any{"host": "127.0.0.1", "port": 3000}, tunnelExposureProviderEvents{
+		OnEvent: func(state, url, _, _, _ string) {
+			if state == "ready" {
+				ready <- url
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli, ok := handle.(*tunnelCLIProcessHandle)
+	if !ok || cli.cmd == nil || cli.cmd.Process == nil {
+		t.Fatal("builtin tunnel did not expose its CLI process handle")
+	}
+	rootPID := cli.cmd.Process.Pid
+	killTunnelTestProcess(t, rootPID)
+	select {
+	case url := <-ready:
+		if url != "https://tree-test.trycloudflare.com" {
+			t.Fatalf("ready url = %q", url)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("tree provider did not become ready")
+	}
+	leafPID := waitForTunnelPIDFile(t, pidFile)
+	killTunnelTestProcess(t, leafPID)
+	waitForTunnelProcessExit(t, rootPID, 5*time.Second)
+	sentinelPID := startTunnelSentinel(t)
+
+	var wg sync.WaitGroup
+	closeErrs := make(chan error, 3)
+	for range 3 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			closeErrs <- handle.Close()
+		}()
+	}
+	closed := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(12 * time.Second):
+		t.Fatal("repeated tunnel Close exceeded the shutdown budget")
+	}
+	close(closeErrs)
+	for closeErr := range closeErrs {
+		if closeErr != nil {
+			t.Fatalf("Close error: %v", closeErr)
+		}
+	}
+	waitForTunnelProcessExit(t, leafPID, 5*time.Second)
+	if !proc.ProcessAlive(sentinelPID) {
+		t.Fatal("tunnel Close killed an unrelated process")
+	}
+	if err := handle.Close(); err != nil {
+		t.Fatalf("repeated Close after shutdown: %v", err)
+	}
+	if !proc.ProcessAlive(sentinelPID) {
+		t.Fatal("repeated Close killed an unrelated process")
+	}
+	select {
+	case <-cli.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("tunnel scanner did not finish after tree shutdown")
+	}
+}
+
+func TestBuiltinCloudflaredCloseKillsLiveTreeAndDescendant(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "leaf.pid")
+	t.Setenv("BYSPACE_TUNNEL_LEAF_PID_FILE", pidFile)
+	t.Setenv("BYSPACE_TUNNEL_ROOT_STAY", "1")
+	t.Setenv("BYSPACE_CLOUDFLARED_PATH", writeFakeCLI(t, "cloudflared-tree"))
+	provider := newCloudflaredTunnelProvider()
+	ready := make(chan string, 1)
+	handle, err := provider.Open(context.Background(), "tree-live", map[string]any{"host": "127.0.0.1", "port": 3000}, tunnelExposureProviderEvents{
+		OnEvent: func(state, url, _, _, _ string) {
+			if state == "ready" {
+				ready <- url
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli, ok := handle.(*tunnelCLIProcessHandle)
+	if !ok || cli.cmd == nil || cli.cmd.Process == nil {
+		t.Fatal("builtin tunnel did not expose its CLI process handle")
+	}
+	rootPID := cli.cmd.Process.Pid
+	killTunnelTestProcess(t, rootPID)
+	select {
+	case <-ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("tree provider did not become ready")
+	}
+	leafPID := waitForTunnelPIDFile(t, pidFile)
+	killTunnelTestProcess(t, leafPID)
+	sentinelPID := startTunnelSentinel(t)
+
+	if err := handle.Close(); err != nil {
+		t.Fatalf("Close error: %v", err)
+	}
+	waitForTunnelProcessExit(t, rootPID, 5*time.Second)
+	waitForTunnelProcessExit(t, leafPID, 5*time.Second)
+	if !proc.ProcessAlive(sentinelPID) {
+		t.Fatal("tunnel Close killed an unrelated process")
+	}
+	select {
+	case <-cli.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("tunnel scanner did not finish after tree shutdown")
+	}
+}
+
+func TestBuiltinCloudflaredClosePropagatesShutdownTimeoutOnce(t *testing.T) {
+	t.Setenv("BYSPACE_CLOUDFLARED_PATH", writeFakeCLI(t, "cloudflared-hang"))
+	provider := newCloudflaredTunnelProvider()
+	handle, err := provider.Open(context.Background(), "tree-timeout", map[string]any{"host": "127.0.0.1", "port": 3000}, tunnelExposureProviderEvents{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli, ok := handle.(*tunnelCLIProcessHandle)
+	if !ok || cli.cmd == nil || cli.cmd.Process == nil {
+		t.Fatal("builtin tunnel did not expose its CLI process handle")
+	}
+	rootPID := cli.cmd.Process.Pid
+	t.Cleanup(func() {
+		if proc.ProcessAlive(rootPID) {
+			_ = cli.cmd.Process.Kill()
+		}
+		select {
+		case <-cli.done:
+		case <-time.After(5 * time.Second):
+		}
+	})
+	timeoutErr := errors.New("process tree still alive after forced shutdown")
+	var calls atomic.Int32
+	cli.shutdownProcessTree = func(pid int, done <-chan struct{}, identity string) error {
+		calls.Add(1)
+		if pid != rootPID || identity == "" {
+			return fmt.Errorf("unexpected shutdown ownership pid=%d identity=%q", pid, identity)
+		}
+		return timeoutErr
+	}
+	for range 3 {
+		if err := handle.Close(); !errors.Is(err, timeoutErr) {
+			t.Fatalf("Close error = %v, want %v", err, timeoutErr)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("shutdown calls = %d, want 1", calls.Load())
+	}
+	if !proc.ProcessAlive(rootPID) {
+		t.Fatal("failed shutdown unexpectedly killed the tunnel process")
+	}
 }
 
 func TestBuiltinCloudflaredCancelBeforeReadyStopsProcess(t *testing.T) {
