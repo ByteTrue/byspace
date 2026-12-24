@@ -19,13 +19,6 @@ func isolateBundledSkillsSource(t *testing.T) {
 	t.Chdir(t.TempDir())
 }
 
-func useDefaultBundledSkillsStore(t *testing.T, store *bundledSkillsStore) {
-	t.Helper()
-	previous := defaultBundledSkills
-	defaultBundledSkills = store
-	t.Cleanup(func() { defaultBundledSkills = previous })
-}
-
 type switchableSkillsFS struct {
 	fs.FS
 	failPath string
@@ -49,16 +42,17 @@ func newSwitchableBundledSkillsStore(t *testing.T, failPath string) (*bundledSki
 	fsys.fail.Store(true)
 	tempRoot := t.TempDir()
 	store := newBundledSkillsStore(fsys, tempRoot)
-	useDefaultBundledSkillsStore(t, store)
 	return store, fsys, tempRoot
 }
 
-func newSkillsServer(t *testing.T) *Server {
+func newSkillsServer(t *testing.T, store *bundledSkillsStore) *Server {
 	t.Helper()
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	srv, err := New(isolatedServerOptions(t, Options{
 		HomeDir:                   filepath.Join(t.TempDir(), "home"),
 		Version:                   "test",
 		SkipProviderCatalogWarmup: true,
+		BundledSkillsStore:        store,
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -67,9 +61,9 @@ func newSkillsServer(t *testing.T) *Server {
 	return srv
 }
 
-func newSkillsRPCServer(t *testing.T) (*Server, context.Context, *websocket.Conn) {
+func newSkillsRPCServer(t *testing.T, store *bundledSkillsStore) (*Server, context.Context, *websocket.Conn) {
 	t.Helper()
-	srv := newSkillsServer(t)
+	srv := newSkillsServer(t, store)
 	ctx, ws := dialNamedConnection(t, srv, "skills-source")
 	return srv, ctx, ws
 }
@@ -77,8 +71,8 @@ func newSkillsRPCServer(t *testing.T) (*Server, context.Context, *websocket.Conn
 func TestSkillsGetStatusReportsExtractionFailureAndRecovers(t *testing.T) {
 	sandboxUserHome(t)
 	isolateBundledSkillsSource(t)
-	_, fsys, tempRoot := newSwitchableBundledSkillsStore(t, "skills/byspace/SKILL.md")
-	_, ctx, ws := newSkillsRPCServer(t)
+	store, fsys, tempRoot := newSwitchableBundledSkillsStore(t, "skills/byspace/SKILL.md")
+	_, ctx, ws := newSkillsRPCServer(t, store)
 
 	sendSessionFrame(t, ctx, ws, map[string]any{
 		"type": "agent.skills.get_status.request", "requestId": "status-failed",
@@ -117,8 +111,7 @@ func TestSkillsGetStatusReportsTemporaryDirectoryFailureAndRecovers(t *testing.T
 	sandboxUserHome(t)
 	isolateBundledSkillsSource(t)
 	store := newBundledSkillsStore(bundledSkillsFS, "")
-	useDefaultBundledSkillsStore(t, store)
-	_, ctx, ws := newSkillsRPCServer(t)
+	_, ctx, ws := newSkillsRPCServer(t, store)
 
 	blocker := filepath.Join(t.TempDir(), "not-a-directory")
 	if err := os.WriteFile(blocker, []byte("blocker"), 0o600); err != nil {
@@ -167,8 +160,8 @@ func TestSkillsGetStatusReportsTemporaryDirectoryFailureAndRecovers(t *testing.T
 func TestAutoUpdateInstalledSkillsStopsOnExtractionFailureAndRecovers(t *testing.T) {
 	userHome := sandboxUserHome(t)
 	isolateBundledSkillsSource(t)
-	_, fsys, _ := newSwitchableBundledSkillsStore(t, "skills/byspace/SKILL.md")
-	srv := newSkillsServer(t)
+	store, fsys, _ := newSwitchableBundledSkillsStore(t, "skills/byspace/SKILL.md")
+	srv := newSkillsServer(t, store)
 	if _, err := srv.Store().SaveDaemonConfigChecked(map[string]any{
 		"skillsSelection": map[string]any{"mode": "all"},
 	}); err != nil {
@@ -194,8 +187,8 @@ func TestAutoUpdateInstalledSkillsStopsOnExtractionFailureAndRecovers(t *testing
 func TestSkillsSaveSelectionStopsOnExtractionFailureAndRecovers(t *testing.T) {
 	userHome := sandboxUserHome(t)
 	isolateBundledSkillsSource(t)
-	_, fsys, _ := newSwitchableBundledSkillsStore(t, "skills/byspace/SKILL.md")
-	srv, ctx, ws := newSkillsRPCServer(t)
+	store, fsys, _ := newSwitchableBundledSkillsStore(t, "skills/byspace/SKILL.md")
+	srv, ctx, ws := newSkillsRPCServer(t, store)
 
 	if _, err := srv.Store().SaveDaemonConfigChecked(map[string]any{
 		"skillsSelection": map[string]any{"mode": "custom", "skills": []any{}},
@@ -251,8 +244,8 @@ func TestSkillsSaveSelectionStopsOnExtractionFailureAndRecovers(t *testing.T) {
 func TestSkillsReconcileStopsOnExtractionFailureAndRecovers(t *testing.T) {
 	userHome := sandboxUserHome(t)
 	isolateBundledSkillsSource(t)
-	_, fsys, _ := newSwitchableBundledSkillsStore(t, "skills/byspace/SKILL.md")
-	srv, ctx, ws := newSkillsRPCServer(t)
+	store, fsys, _ := newSwitchableBundledSkillsStore(t, "skills/byspace/SKILL.md")
+	srv, ctx, ws := newSkillsRPCServer(t, store)
 	if _, err := srv.Store().SaveDaemonConfigChecked(map[string]any{
 		"skillsSelection": map[string]any{"mode": "custom", "skills": []any{"byspace"}},
 	}); err != nil {
@@ -302,8 +295,8 @@ func TestSkillsUninstallStopsOnExtractionFailureAndRecovers(t *testing.T) {
 	if err := applySkillsStatus(source, userHome, getSkillsStatus(source, userHome, map[string]any{"mode": "all"}, SkillTargetIDs)); err != nil {
 		t.Fatal(err)
 	}
-	_, fsys, _ := newSwitchableBundledSkillsStore(t, "skills/byspace/SKILL.md")
-	srv, ctx, ws := newSkillsRPCServer(t)
+	store, fsys, _ := newSwitchableBundledSkillsStore(t, "skills/byspace/SKILL.md")
+	srv, ctx, ws := newSkillsRPCServer(t, store)
 	if _, err := srv.Store().SaveDaemonConfigChecked(map[string]any{
 		"skillsSelection": map[string]any{"mode": "all"},
 	}); err != nil {

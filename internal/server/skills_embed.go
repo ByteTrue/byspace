@@ -13,6 +13,8 @@ import (
 //go:embed all:skills/byspace*
 var bundledSkillsFS embed.FS
 
+// defaultBundledSkills is the process-wide store New uses unless Options supplies one, so
+// servers in one process share an extraction until the last server lease closes.
 var defaultBundledSkills = newBundledSkillsStore(bundledSkillsFS, "")
 
 // bundledSkillsStore owns the shared temporary extraction of the embedded skills bundle.

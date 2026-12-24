@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +13,8 @@ import (
 	"testing"
 	"testing/fstest"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 func bundledSkillsForTest(t *testing.T) string {
@@ -168,10 +172,9 @@ func TestServerCloseDrainsAcceptedSkillsCommandsBeforeReleasingEmbeddedSkills(t 
 		removed <- path
 		return os.RemoveAll(path)
 	}
-	useDefaultBundledSkillsStore(t, store)
 
 	transport := newBlockingUsageTransport(nil)
-	srv, wsURL := newInboundTestServer(t, transport)
+	srv, wsURL := newSkillsInboundServer(t, store, transport)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	ws := dialOpenSession(t, ctx, wsURL, "skills-close")
@@ -220,5 +223,170 @@ func TestServerCloseDrainsAcceptedSkillsCommandsBeforeReleasingEmbeddedSkills(t 
 	}
 	if _, err := srv.resolveSkillsSourceDir(); err == nil || !strings.Contains(err.Error(), "shutting down") {
 		t.Fatalf("skills source after Close returned an unexpected result: %v", err)
+	}
+}
+
+func newSkillsInboundServer(t *testing.T, store *bundledSkillsStore, transport http.RoundTripper) (*Server, string) {
+	t.Helper()
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	srv, err := New(isolatedServerOptions(t, Options{
+		HomeDir:                   t.TempDir(),
+		Version:                   "test",
+		SkipProviderCatalogWarmup: true,
+		UsageTransport:            transport,
+		BundledSkillsStore:        store,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	config := map[string]any{"usageIntegrations": map[string]any{"work-key": externalUsageEntry(t, "key")}}
+	if _, err := srv.store.SaveDaemonConfigChecked(config); err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	return srv, "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
+}
+
+func TestSkillsServersIsolateBundledExtractionFailureRecoveryAndRelease(t *testing.T) {
+	sandboxUserHome(t)
+	isolateBundledSkillsSource(t)
+
+	failingStore, failingFS, failingTemp := newSwitchableBundledSkillsStore(t, "skills/byspace/SKILL.md")
+	failingSrv, failingCtx, failingWS := newSkillsRPCServer(t, failingStore)
+
+	healthyFS := &switchableSkillsFS{FS: bundledSkillsFS, failPath: "skills/byspace/SKILL.md"}
+	healthyTemp := t.TempDir()
+	healthyStore := newBundledSkillsStore(healthyFS, healthyTemp)
+	healthySrv, healthyCtx, healthyWS := newSkillsRPCServer(t, healthyStore)
+
+	expectStatusSuccess := func(ctx context.Context, ws *websocket.Conn, requestID string) {
+		t.Helper()
+		sendSessionFrame(t, ctx, ws, map[string]any{
+			"type": "agent.skills.get_status.request", "requestId": requestID,
+		})
+		kind, resp := readSessionResponseForTestRequest(t, ctx, ws, requestID)
+		if kind != "agent.skills.get_status.response" || resp["error"] != nil {
+			t.Fatalf("get_status %q = %s %+v", requestID, kind, resp)
+		}
+		if available, _ := resp["available"].([]any); len(available) == 0 {
+			t.Fatalf("get_status %q returned no bundled skills", requestID)
+		}
+	}
+	expectStatusFailure := func(ctx context.Context, ws *websocket.Conn, requestID string) {
+		t.Helper()
+		sendSessionFrame(t, ctx, ws, map[string]any{
+			"type": "agent.skills.get_status.request", "requestId": requestID,
+		})
+		kind, resp := readSessionResponseForTestRequest(t, ctx, ws, requestID)
+		if kind != "rpc_error" || resp["code"] != "skills_unavailable" || resp["requestType"] != "agent.skills.get_status.request" {
+			t.Fatalf("get_status %q = %s %+v, want a skills_unavailable rpc_error", requestID, kind, resp)
+		}
+		message, _ := resp["error"].(string)
+		if !strings.Contains(message, errInjectedSkillsRead.Error()) || !strings.Contains(message, "retry") {
+			t.Fatalf("get_status %q error = %q, want the injected failure and retry advice", requestID, message)
+		}
+	}
+
+	expectStatusSuccess(healthyCtx, healthyWS, "healthy-first")
+	healthyEntries, err := os.ReadDir(healthyTemp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(healthyEntries) != 1 {
+		t.Fatalf("healthy extraction entries = %v, want one", healthyEntries)
+	}
+	healthyDir := filepath.Join(healthyTemp, healthyEntries[0].Name())
+
+	expectStatusFailure(failingCtx, failingWS, "failing-first")
+	failingEntries, err := os.ReadDir(failingTemp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(failingEntries) != 0 {
+		t.Fatalf("failed extraction left temporary entries behind: %v", failingEntries)
+	}
+	if data, err := os.ReadFile(filepath.Join(healthyDir, "byspace", "SKILL.md")); err != nil || len(data) == 0 {
+		t.Fatalf("failing server disturbed the healthy extraction: %v", err)
+	}
+	expectStatusSuccess(healthyCtx, healthyWS, "healthy-while-failing")
+
+	failingFS.fail.Store(false)
+	expectStatusSuccess(failingCtx, failingWS, "failing-recovered")
+	failingEntries, err = os.ReadDir(failingTemp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(failingEntries) != 1 {
+		t.Fatalf("recovered extraction entries = %v, want one", failingEntries)
+	}
+	failingDir := filepath.Join(failingTemp, failingEntries[0].Name())
+	if failingDir == healthyDir {
+		t.Fatalf("isolated servers shared extraction directory %s", healthyDir)
+	}
+	if data, err := os.ReadFile(filepath.Join(failingDir, "byspace", "SKILL.md")); err != nil || len(data) == 0 {
+		t.Fatalf("recovered extraction is unreadable: %v", err)
+	}
+	expectStatusSuccess(healthyCtx, healthyWS, "healthy-after-recovery")
+
+	if err := failingSrv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(failingDir); !os.IsNotExist(err) {
+		t.Fatalf("closing the failing server left its extraction directory: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(healthyDir, "byspace", "SKILL.md")); err != nil || len(data) == 0 {
+		t.Fatalf("closing the failing server released the healthy extraction: %v", err)
+	}
+	expectStatusSuccess(healthyCtx, healthyWS, "healthy-after-failing-close")
+
+	if err := healthySrv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(healthyDir); !os.IsNotExist(err) {
+		t.Fatalf("closing the healthy server left its extraction directory: %v", err)
+	}
+}
+
+func TestDefaultSkillsServersShareExtractionUntilLastClose(t *testing.T) {
+	sandboxUserHome(t)
+	isolateBundledSkillsSource(t)
+	tempRoot := t.TempDir()
+	t.Setenv("TMPDIR", tempRoot)
+	t.Setenv("TMP", tempRoot)
+	t.Setenv("TEMP", tempRoot)
+
+	first := newSkillsServer(t, nil)
+	second := newSkillsServer(t, nil)
+	firstDir, err := first.resolveSkillsSourceDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondDir, err := second.resolveSkillsSourceDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if firstDir != secondDir {
+		t.Fatalf("default servers leased different bundled skills directories: %q and %q", firstDir, secondDir)
+	}
+	if data, err := os.ReadFile(filepath.Join(secondDir, "byspace", "SKILL.md")); err != nil || len(data) == 0 {
+		t.Fatalf("shared bundled skills are unreadable: %v", err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(secondDir, "byspace", "SKILL.md")); err != nil || len(data) == 0 {
+		t.Fatalf("closing the first default server released the shared extraction: %v", err)
+	}
+	afterClose, err := second.resolveSkillsSourceDir()
+	if err != nil || afterClose != secondDir {
+		t.Fatalf("second default server after first close = %q, %v; want %q", afterClose, err, secondDir)
+	}
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(firstDir); !os.IsNotExist(err) {
+		t.Fatalf("last default server close left shared extraction behind: %v", err)
 	}
 }
