@@ -29,10 +29,14 @@ func (s *Server) switchAgentHarness(rec *store.AgentRecord, provider string) err
 	if err := s.resetChiefArchivePosition(*rec); err != nil {
 		return fmt.Errorf("reset Chief archive position before provider switch: %w", err)
 	}
-	rec.Provider = provider
-	rec.Persistence = nil
-	rec.RuntimeInfo = nil
-	_ = s.store.UpsertAgent(*rec)
+	next := rec.Clone()
+	next.Provider = provider
+	next.Persistence = nil
+	next.RuntimeInfo = nil
+	if err := s.store.UpsertAgent(next); err != nil {
+		return fmt.Errorf("save provider switch: %w", err)
+	}
+	*rec = next
 	s.mu.Lock()
 	delete(s.agents, rec.ID)
 	s.mu.Unlock()

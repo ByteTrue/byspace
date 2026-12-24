@@ -42,6 +42,55 @@ func TestSaveDaemonConfigKeepsSiblingProviderEntries(t *testing.T) {
 	}
 }
 
+func TestChiefPreferenceUndoKeepsOtherSettings(t *testing.T) {
+	st := New(t.TempDir())
+	if _, err := st.SaveChiefPreference("model", "first"); err != nil {
+		t.Fatal(err)
+	}
+	undo, err := st.SaveChiefPreference("model", "second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SaveChiefPreference("thinking", "high"); err != nil {
+		t.Fatal(err)
+	}
+	if err := undo(); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := st.LoadDaemonConfig()["chief"].(map[string]any)
+	if cfg["model"] != "first" || cfg["thinking"] != "high" {
+		t.Fatalf("undo changed unrelated settings: %v", cfg)
+	}
+	undo, err = st.SaveChiefPreference("model", "second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SaveChiefPreference("model", "third"); err != nil {
+		t.Fatal(err)
+	}
+	if err := undo(); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ = st.LoadDaemonConfig()["chief"].(map[string]any)
+	if cfg["model"] != "third" {
+		t.Fatalf("undo lost newer model: %v", cfg)
+	}
+}
+
+func TestSaveDaemonConfigCheckedRejectsUnencodablePatch(t *testing.T) {
+	home := t.TempDir()
+	st := New(home)
+	if _, err := st.SaveDaemonConfigChecked(map[string]any{"keepAwake": "off"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.SaveDaemonConfigChecked(map[string]any{"invalid": make(chan int)}); err == nil || got != nil {
+		t.Errorf("unencodable patch returned %v, %v", got, err)
+	}
+	if got := New(home).LoadDaemonConfig()["keepAwake"]; got != "off" {
+		t.Fatalf("prior config lost: %v", got)
+	}
+}
+
 func TestSaveDaemonConfigCheckedRefusesMalformedConfig(t *testing.T) {
 	homeDir := t.TempDir()
 	path := filepath.Join(homeDir, "config.json")
@@ -174,7 +223,10 @@ func TestSaveDaemonConfigDoesNotAliasThePatch(t *testing.T) {
 	s.SaveDaemonConfig(map[string]any{"providers": map[string]any{"codex": map[string]any{"enabled": true}}})
 
 	patch := map[string]any{"providers": map[string]any{"codex": map[string]any{"enabled": false}}}
-	saved := s.SaveDaemonConfig(patch)
+	saved, err := s.SaveDaemonConfigChecked(patch)
+	if err != nil {
+		t.Fatal(err)
+	}
 	patch["providers"].(map[string]any)["codex"].(map[string]any)["enabled"] = "mutated"
 
 	codex, _ := saved["providers"].(map[string]any)["codex"].(map[string]any)

@@ -709,11 +709,10 @@ func (b *chiefBridge) switchSessionKeyToAgent(sessionKey, targetAgentID string) 
 	return target, nil
 }
 
-func (b *chiefBridge) handleTelegramPaired(userID string, chatID int64, sessionKey string, userName string) {
-	slog.Info("chief: telegram paired", "user_id", userID, "chat_id", chatID, "session_key", sessionKey)
+func (b *chiefBridge) handleTelegramPaired(userID string, chatID int64, sessionKey string, userName string) error {
 	cfg := b.loadConfig()
 	newAllow := chief.MergeAllowedUser(cfg.Telegram.AllowFrom, userID)
-	_ = b.srv.store.SaveDaemonConfig(map[string]any{
+	if err := b.srv.store.SaveDaemonConfig(map[string]any{
 		"chief": map[string]any{
 			"telegram": map[string]any{
 				"allowFrom":         newAllow,
@@ -721,13 +720,16 @@ func (b *chiefBridge) handleTelegramPaired(userID string, chatID int64, sessionK
 				"defaultSessionKey": sessionKey,
 			},
 		},
-	})
+	}); err != nil {
+		return err
+	}
 	b.mu.Lock()
 	b.cfg.Telegram.AllowFrom = newAllow
 	b.cfg.Telegram.DefaultChatID = chatID
 	b.cfg.Telegram.DefaultSessionKey = sessionKey
 	b.mu.Unlock()
 	b.broadcastStatusUpdate()
+	return nil
 }
 
 func (b *chiefBridge) OnAgentStreamItem(rec store.AgentRecord, item sdk.TimelineItem) {
@@ -1292,13 +1294,19 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 			_ = p.Reply(ctx, msg.ReplyCtx, "Supported harnesses: `pi`, `opencode`")
 			return true
 		}
-		if rec, _ := b.activeAgentForSessionKey(msg.SessionKey); rec != nil && rec.Provider != pName {
-			if err := b.srv.switchAgentHarness(rec, pName); err != nil {
-				_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ Provider switch failed: "+err.Error())
-				return true
+		if err := b.applyChiefPreference("provider", pName, func() error {
+			rec, err := b.activeAgentForSessionKey(msg.SessionKey)
+			if err != nil {
+				return err
 			}
+			if rec != nil && rec.Provider != pName {
+				return b.srv.switchAgentHarness(rec, pName)
+			}
+			return nil
+		}); err != nil {
+			_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ Provider switch failed: "+err.Error())
+			return true
 		}
-		b.updateChiefConfigField("provider", pName)
 		_ = p.Reply(ctx, msg.ReplyCtx, fmt.Sprintf("✅ Default Chief harness set to `%s`.", pName))
 		return true
 
@@ -1630,16 +1638,22 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 	return false
 }
 
-func (b *chiefBridge) updateChiefConfigField(key string, value any) {
-	_ = b.srv.store.SaveDaemonConfig(map[string]any{
-		"chief": map[string]any{
-			key: value,
-		},
-	})
+// Persist before changing a live session. If the provider refuses the change,
+// restore the saved default and do not announce a successful update.
+func (b *chiefBridge) applyChiefPreference(key, value string, apply func() error) error {
+	undo, err := b.srv.store.SaveChiefPreference(key, value)
+	if err != nil {
+		return err
+	}
+	if err := apply(); err != nil {
+		return errors.Join(err, undo())
+	}
+	cfg := b.loadConfig()
 	b.mu.Lock()
-	b.cfg = b.loadConfig()
+	b.cfg = cfg
 	b.mu.Unlock()
 	b.broadcastStatusUpdate()
+	return nil
 }
 
 func (b *chiefBridge) runCronJob(job *chief.CronJob) error {

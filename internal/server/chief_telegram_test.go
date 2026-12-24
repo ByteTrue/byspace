@@ -328,6 +328,65 @@ func TestChiefTelegramStatusIncludesOriginalQuickControls(t *testing.T) {
 	}
 }
 
+func TestChiefHarnessSwitchWriteFailure(t *testing.T) {
+	bridge, _, msg, _ := newChiefCommandFixture(t)
+	rec, err := bridge.activeAgentForSessionKey(msg.SessionKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := rec.Provider
+	rec.Usage = make(chan int)
+	if err := bridge.srv.switchAgentHarness(rec, "other"); err == nil || rec.Provider != before {
+		t.Fatalf("failed switch: provider=%s error=%v", rec.Provider, err)
+	}
+}
+
+func TestChiefTelegramFailedAgentWriteRestoresDefaults(t *testing.T) {
+	bridge, session, msg, _ := newChiefCommandFixture(t)
+	rec, err := bridge.activeAgentForSessionKey(msg.SessionKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	side, err := bridge.createSideAgent("telegram:2", "Other Chief session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := &fakeChiefCommandSession{ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: side.Cwd}), thinking: "low"}
+	bridge.srv.mu.Lock()
+	bridge.srv.agents[side.ID] = &managedPi{record: *side, session: other}
+	bridge.srv.mu.Unlock()
+	before := rec.UpdatedAt
+	rec.RuntimeInfo = &store.AgentRuntimeInfo{Extra: map[string]any{"unencodable": make(chan int)}}
+	if err := bridge.setChiefTelegramThinking(rec, "high"); err == nil {
+		t.Fatal("expected invalid agent record to fail")
+	}
+	state, err := session.GetState(t.Context())
+	if err != nil || state.ThinkingLevel != "" {
+		t.Errorf("live setting not restored: %+v, %v", state, err)
+	}
+	if other.thinking != "low" || rec.UpdatedAt != before {
+		t.Errorf("partial update: other=%q record=%s", other.thinking, rec.UpdatedAt)
+	}
+	cfg, _ := bridge.srv.store.LoadDaemonConfig()["chief"].(map[string]any)
+	if _, exists := cfg["thinking"]; exists {
+		t.Errorf("failed update added a default: %+v", cfg)
+	}
+}
+
+func TestChiefTelegramConfigFailure(t *testing.T) {
+	bridge, session, msg, platform := newChiefCommandFixture(t)
+	blockConfigWrites(t, bridge.srv)
+	for _, command := range []string{"/agent pi", "/reasoning high"} {
+		if !bridge.handleTelegramCommand(platform, msg, command) || !strings.Contains(platform.lastReply(), "failed") {
+			t.Errorf("%s: %s", command, platform.lastReply())
+		}
+	}
+	state, err := session.GetState(t.Context())
+	if err != nil || state.ThinkingLevel != "" {
+		t.Fatalf("unsaved reasoning applied: %+v, %v", state, err)
+	}
+}
+
 func TestChiefTelegramModelPaginationAndReasoning(t *testing.T) {
 	bridge, session, msg, platform := newChiefCommandFixture(t)
 	rec, err := bridge.activeAgentForSessionKey(msg.SessionKey)

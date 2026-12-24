@@ -77,7 +77,7 @@ type TelegramPreviewMessage struct {
 }
 
 type TelegramMessageHandler func(p *TelegramPlatform, msg *TelegramMessage)
-type TelegramPairHandler func(userID string, chatID int64, sessionKey string, userName string)
+type TelegramPairHandler func(userID string, chatID int64, sessionKey string, userName string) error
 
 type TelegramStatus struct {
 	Enabled      bool   `json:"enabled"`
@@ -318,7 +318,25 @@ func (p *TelegramPlatform) onMessage(ctx context.Context, msg *models.Message) {
 		tokenArg := strings.TrimSpace(strings.TrimPrefix(text, "/start "))
 		if tokenArg == pairToken {
 			p.mu.Lock()
+			if p.pairToken != pairToken {
+				p.mu.Unlock()
+				return
+			}
 			p.pairToken = ""
+			p.mu.Unlock()
+			if p.onPaired != nil {
+				if err := p.onPaired(userID, chatID, sessionKey, userName); err != nil {
+					p.mu.Lock()
+					if p.pairToken == "" {
+						p.pairToken = pairToken
+					}
+					p.mu.Unlock()
+					slog.Warn("chief: cannot save Telegram pairing", "err", err)
+					_ = p.Reply(ctx, rctx, "Pairing could not be saved. Check the host configuration and retry.")
+					return
+				}
+			}
+			p.mu.Lock()
 			p.cfg.AllowFrom = MergeAllowedUser(p.cfg.AllowFrom, userID)
 			if p.cfg.DefaultChatID == 0 {
 				p.cfg.DefaultChatID = chatID
@@ -327,9 +345,6 @@ func (p *TelegramPlatform) onMessage(ctx context.Context, msg *models.Message) {
 				p.cfg.DefaultSessionKey = sessionKey
 			}
 			p.mu.Unlock()
-			if p.onPaired != nil {
-				p.onPaired(userID, chatID, sessionKey, userName)
-			}
 			_ = p.Reply(ctx, rctx, fmt.Sprintf("✅ **Paired successfully!**\nWelcome %s (`%s`). Your Chief workspace is ready at `%s`.\nSend any message or `/help` to begin.", userName, userID, workspace))
 			return
 		}
