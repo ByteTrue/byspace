@@ -75,10 +75,10 @@ func providerCatalogConfigHash(cfg map[string]any, piCommandOverride string) str
 	}
 	runtimeIdentity := make(map[string]string, len(providers.BuiltinProviders)+len(entries))
 	for _, spec := range providers.BuiltinProviders {
-		config, _ := entries[spec.ID].(map[string]any)
-		if config["enabled"] != false {
-			runtimeIdentity[spec.ID] = providerLaunchIdentity(providerCatalogLaunch(spec.ID, config, piCommandOverride))
+		if _, configured := entries[spec.ID]; configured {
+			continue
 		}
+		runtimeIdentity[spec.ID] = providerLaunchIdentity(providerCatalogLaunch(spec.ID, nil, piCommandOverride))
 	}
 	for id, raw := range entries {
 		config, _ := raw.(map[string]any)
@@ -205,21 +205,11 @@ func (s *Server) loadProviderCatalogCache() {
 			return
 		}
 		if entry.GooseFingerprint != gooseFingerprint {
-			filtered := make([]map[string]any, 0, len(entries))
-			removedGoose := false
-			for _, item := range entries {
-				if item["provider"] == "goose" {
-					removedGoose = true
-					continue
-				}
-				filtered = append(filtered, item)
-			}
+			filtered, metadata, removedGoose := providerCatalogEntriesWithout(entries, entry.MetadataModeProviders, "goose")
 			if removedGoose {
 				if len(filtered) == 0 {
 					continue
 				}
-				metadata := cloneMetadataModeProviders(entry.MetadataModeProviders)
-				delete(metadata, "goose")
 				refreshed := providerCatalogFromEntries(filtered, entry.GeneratedAt, metadata)
 				entry.Hash = refreshed.hash
 				entry.FetchedAt = refreshed.fetchedAt
@@ -227,9 +217,9 @@ func (s *Server) loadProviderCatalogCache() {
 				entry.MetadataModeProviders = refreshed.metadataModeProviders
 				entries = filtered
 			}
+			entry.GooseFingerprint = ""
 		}
 		entry.Entries = entries
-		entry.GooseFingerprint = gooseFingerprint
 		loaded[key] = entry
 	}
 
@@ -247,7 +237,7 @@ func (s *Server) loadProviderCatalogCache() {
 		}
 		s.providerCatalogs[key] = &providerCatalog{
 			entries: entry.Entries, hash: entry.Hash, fetchedAt: entry.FetchedAt,
-			generatedAt: entry.GeneratedAt, compact: entry.Compact, gooseFingerprint: gooseFingerprint,
+			generatedAt: entry.GeneratedAt, compact: entry.Compact, gooseFingerprint: entry.GooseFingerprint,
 			baseConfigIdentity:    configHash,
 			metadataModeProviders: cloneMetadataModeProviders(entry.MetadataModeProviders),
 		}
