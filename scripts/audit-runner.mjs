@@ -1,5 +1,4 @@
-import { spawn } from "node:child_process";
-import { terminateProcessTree } from "./child-process-tree.mjs";
+import { spawnProcess, terminateProcessTree } from "./child-process-tree.mjs";
 import { captureCheckoutState, checkoutChanged } from "./audit-checkout.mjs";
 
 export const DEFAULT_PACKAGE_TIMEOUT_MS = 300_000;
@@ -78,10 +77,11 @@ export function runCommandAsync(cmd, cmdArgs, options = {}) {
     );
   };
   try {
-    child = spawn(cmd, cmdArgs, {
+    child = spawnProcess(cmd, cmdArgs, {
       cwd,
       env,
       stdio: ["ignore", "pipe", "pipe"],
+      platform,
       windowsHide: platform === "win32",
       detached: platform !== "win32",
     });
