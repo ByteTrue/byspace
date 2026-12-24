@@ -703,7 +703,7 @@ func TestServerFileExplorerPiSessionImportAndTerminalRPC(t *testing.T) {
 			"type":        "workspace.label.assignment.set.request",
 			"requestId":   "req_lbl_1",
 			"workspaceId": labelledWorkspace.WorkspaceID,
-			"label":       map[string]any{"name": "core", "color": "green"},
+			"label":       map[string]any{"name": "core", "color": "emerald"},
 			"assigned":    true,
 		},
 	})
@@ -723,6 +723,10 @@ func TestServerFileExplorerPiSessionImportAndTerminalRPC(t *testing.T) {
 	lbls, _ := lblListResp["labels"].([]any)
 	if len(lbls) != 1 {
 		t.Fatalf("expected 1 persisted label, got %+v", lblListResp)
+	}
+	label, _ := lbls[0].(map[string]any)
+	if label["name"] != "core" || label["color"] != "emerald" {
+		t.Fatalf("unexpected persisted label: %+v", label)
 	}
 
 	// 9. File subscription + live PollSubscriptionsOnce -> fs.file.update
