@@ -739,10 +739,14 @@ func (s *Server) handleWorkspaceLabels(ctx context.Context, sink frameSink, msgT
 			Subscribe bool `json:"subscribe"`
 		}
 		_ = json.Unmarshal(raw, &listReq)
+		catalog, err := s.store.LoadLabelCatalog()
+		if err != nil {
+			s.sendLabelError(ctx, sink, base.RequestID, msgType, err)
+			return
+		}
 		if listReq.Subscribe {
 			s.addLabelSubscriber(sink)
 		}
-		catalog := s.store.LoadLabelCatalog()
 		_ = s.sendSessionMsg(ctx, sink, "workspace.label.list.response", map[string]any{
 			"requestId": base.RequestID,
 			"labels":    catalog.Labels,
@@ -769,7 +773,7 @@ func (s *Server) handleWorkspaceLabels(ctx context.Context, sink frameSink, msgT
 		// Assigning an unknown label creates it, which is how the picker's "create" page
 		// commits (one RPC, not two). The catalog must advance so other clients see the row.
 		if result.CatalogChanged {
-			s.pushLabelUpdate("", result.Label, "upsert")
+			s.pushLabelUpdate(result.Revision, "", result.Label, "upsert")
 		}
 		// The workspace now carries a different label set. Emitting the workspace is what makes the picker's
 		// checkbox and the sidebar's label chips change: the response only answers this caller, and the picker
@@ -798,7 +802,7 @@ func (s *Server) handleWorkspaceLabels(ctx context.Context, sink frameSink, msgT
 			return
 		}
 		if result.Changed {
-			s.pushLabelUpdate(result.PreviousName, result.Label, "upsert")
+			s.pushLabelUpdate(result.Revision, result.PreviousName, result.Label, "upsert")
 		}
 		// A rename rewrote the assignments; without the workspace frames every client kept showing
 		// the old chip (and then none, once the catalog frame removed the old name) until a reload.
@@ -820,7 +824,7 @@ func (s *Server) handleWorkspaceLabels(ctx context.Context, sink frameSink, msgT
 			return
 		}
 		if result.DeletedName != "" {
-			s.pushLabelUpdate(result.DeletedName, store.LabelDefinition{}, "remove")
+			s.pushLabelUpdate(result.Revision, result.DeletedName, store.LabelDefinition{}, "remove")
 		}
 		s.broadcastWorkspaceRecords(result.Workspaces)
 		_ = s.sendSessionMsg(ctx, sink, "workspace.label.delete.response", map[string]any{
@@ -1265,48 +1269,18 @@ func (s *Server) handleHTTPFileDownload(w http.ResponseWriter, r *http.Request) 
 	_, _ = w.Write(data)
 }
 
-// pushLabelUpdate advances the label catalog sequence and broadcasts the incremental frame.
-//
-// The app's host-replica only applies `workspace.label.update` when
-// `update.seq === cursor.afterSeq + 1` inside the same generation, so the catalog's headSeq
-// must be the authority for both the snapshot and every subsequent frame. Emitting a fixed
-// generation/seq — or skipping the update entirely — leaves every other connected client
-// showing stale labels until a full reload.
-func (s *Server) pushLabelUpdate(previousName string, label store.LabelDefinition, kind string) {
-	catalog, update := s.store.MutateLabelCatalog(func(c *store.LabelCatalog) (map[string]any, bool) {
-		switch kind {
-		case "remove":
-			next := make([]store.LabelDefinition, 0, len(c.Labels))
-			for _, l := range c.Labels {
-				if l.Name != previousName {
-					next = append(next, l)
-				}
-			}
-			c.Labels = next
-			return map[string]any{"kind": "remove", "name": previousName}, true
-		default:
-			replaced := false
-			for i := range c.Labels {
-				if c.Labels[i].Name == previousName || c.Labels[i].Name == label.Name {
-					c.Labels[i] = label
-					replaced = true
-					break
-				}
-			}
-			if !replaced {
-				c.Labels = append(c.Labels, label)
-			}
-			frame := map[string]any{"kind": "upsert", "label": label}
-			if previousName != "" && previousName != label.Name {
-				frame["previousName"] = previousName
-			}
-			return frame, true
+// Publish exactly the revision committed with the label, without rewriting the catalog.
+func (s *Server) pushLabelUpdate(revision store.LabelRevision, previousName string, label store.LabelDefinition, kind string) {
+	update := map[string]any{"kind": kind, "generation": revision.Generation, "seq": revision.Seq}
+	if kind == "remove" {
+		update["name"] = previousName
+	} else {
+		update["label"] = label
+		if previousName != "" && previousName != label.Name {
+			update["previousName"] = previousName
 		}
-	})
-	_ = catalog
-	if update != nil {
-		s.broadcastSessionMsg("workspace.label.update", update)
 	}
+	s.broadcastSessionMsg("workspace.label.update", update)
 }
 
 // broadcastWorkspaceRecords emits a workspace upsert for each record a label change rewrote, as

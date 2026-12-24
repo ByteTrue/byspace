@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,6 +13,44 @@ import (
 
 	"github.com/coder/websocket"
 )
+
+func TestLabelSubscriptionRejectsDamagedCatalog(t *testing.T) {
+	home := t.TempDir()
+	srv := newIsolatedTestServer(t, home)
+	_, ws, err := srv.Store().CreateWorkspaceForDirectory(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	conn := dialOpenSession(t, ctx, directHelloGateURL(t, srv), "label-reader")
+	path := filepath.Join(home, "projects", "labels.json")
+	if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	list := map[string]any{"type": "workspace.label.list.request", "requestId": "list", "subscribe": true}
+	assign := map[string]any{"type": "workspace.label.assignment.set.request", "requestId": "assign", "workspaceId": ws.WorkspaceID, "assigned": true, "label": map[string]any{"name": "A", "color": "red"}}
+	for _, req := range []map[string]any{list, assign} {
+		sendSessionFrame(t, ctx, conn, req)
+		kind, payload := readSessionResponseForTestRequest(t, ctx, conn, req["requestId"].(string))
+		if kind != "rpc_error" || payload["code"] != "workspace_label_storage_uncertain" {
+			t.Fatalf("%s: %+v", kind, payload)
+		}
+	}
+	if err := os.WriteFile(path, []byte(`{"generation":"g","headSeq":23,"labels":[]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sendSessionFrame(t, ctx, conn, list)
+	snapshot := readUntilSessionType(t, ctx, conn, "workspace.label.list.response", "")
+	if snapshot["sync"].(map[string]any)["headSeq"] != float64(23) {
+		t.Fatal(snapshot)
+	}
+	sendSessionFrame(t, ctx, conn, assign)
+	frame := readUntilSessionType(t, ctx, conn, "workspace.label.update", "")
+	if frame["generation"] != "g" || frame["seq"] != float64(24) {
+		t.Fatal(frame)
+	}
+}
 
 // A label rename or delete rewrites the label on every workspace that carries it. Node published
 // each rewritten workspace; the Go port only advanced the catalog, so every client kept the stale

@@ -47,9 +47,9 @@ func labelsOf(t *testing.T, st *Store, workspaceID string) []string {
 	return nil
 }
 
-func catalogNames(st *Store) map[string]string {
+func catalogNames(t *testing.T, st *Store) map[string]string {
 	names := map[string]string{}
-	for _, label := range st.LoadLabelCatalog().Labels {
+	for _, label := range mustLoadLabelCatalog(t, st).Labels {
 		names[label.Name] = label.Color
 	}
 	return names
@@ -82,7 +82,7 @@ func TestAssignmentMatchesALabelByKeyAndKeepsItsCatalogEntry(t *testing.T) {
 	if again.Workspace != nil || again.CatalogChanged {
 		t.Fatalf("assigning a label the workspace has changes nothing: %+v", again)
 	}
-	if names := catalogNames(st); len(names) != 1 || names["Urgent"] != "red" {
+	if names := catalogNames(t, st); len(names) != 1 || names["Urgent"] != "red" {
 		t.Fatalf("catalog should hold one red Urgent, got %v", names)
 	}
 }
@@ -93,7 +93,7 @@ func TestUnassigningAnUnknownLabelCreatesNothing(t *testing.T) {
 	if result.CatalogChanged || result.Workspace != nil {
 		t.Fatalf("unassigning an unknown label changed something: %+v", result)
 	}
-	if names := catalogNames(st); len(names) != 0 {
+	if names := catalogNames(t, st); len(names) != 0 {
 		t.Fatalf("unassign created a catalog entry: %v", names)
 	}
 }
@@ -106,7 +106,7 @@ func TestAssignmentRefusesAMissingWorkspaceAndAnEmptyName(t *testing.T) {
 	if _, err := st.SetWorkspaceLabelAssignment(ids[0], LabelDefinition{Name: "   ", Color: "red"}, true); labelErrorCode(err) != "label_name_empty" {
 		t.Fatalf("expected label_name_empty, got %v", err)
 	}
-	if names := catalogNames(st); len(names) != 0 {
+	if names := catalogNames(t, st); len(names) != 0 {
 		t.Fatalf("a refused assignment wrote the catalog: %v", names)
 	}
 }
@@ -142,7 +142,7 @@ func TestRenameRewritesEveryAssignmentAndReportsTheWorkspaces(t *testing.T) {
 	if got := labelsOf(t, st, ids[2]); !slices.Equal(got, before) {
 		t.Fatalf("an unlabelled workspace changed: %v", got)
 	}
-	if names := catalogNames(st); names["Blocked"] != "red" || len(names) != 2 {
+	if names := catalogNames(t, st); names["Blocked"] != "red" || len(names) != 2 {
 		t.Fatalf("catalog after rename: %v", names)
 	}
 }
@@ -179,7 +179,7 @@ func TestUpdateRefusesAnUnknownLabelInsteadOfCreatingIt(t *testing.T) {
 	if _, err := st.UpdateLabel("Ghost", &empty, nil); labelErrorCode(err) != "label_name_empty" {
 		t.Fatalf("expected label_name_empty for a blank new name, got %v", err)
 	}
-	if names := catalogNames(st); len(names) != 0 {
+	if names := catalogNames(t, st); len(names) != 0 {
 		t.Fatalf("update created a label: %v", names)
 	}
 }
@@ -228,7 +228,7 @@ func TestDeleteRemovesTheLabelEverywhereByKey(t *testing.T) {
 	if got := labelsOf(t, st, ids[1]); len(got) != 0 {
 		t.Fatalf("last label should leave no labels: %v", got)
 	}
-	if names := catalogNames(st); len(names) != 1 || names["Frontend"] != "sky" {
+	if names := catalogNames(t, st); len(names) != 1 || names["Frontend"] != "sky" {
 		t.Fatalf("catalog after delete: %v", names)
 	}
 

@@ -171,7 +171,9 @@ type Store struct {
 	inboxRevision uint64
 	// A delayed provider write can carry the parent it read before Detach.
 	// Only snapshots held by this daemon can predate that durable update.
-	detached map[string]chiefAdoption
+	detached              map[string]chiefAdoption
+	writeCatalog          func(string, []byte, os.FileMode) error
+	labelStorageUncertain bool
 }
 
 type chiefAdoption struct {
@@ -198,7 +200,7 @@ func hasWorkspaceLabel(ws WorkspaceRecord, target string) bool {
 
 // New creates a Store rooted at homeDir.
 func New(homeDir string) *Store {
-	return &Store{homeDir: homeDir}
+	return &Store{homeDir: homeDir, writeCatalog: home.WriteAtomic}
 }
 
 // EnsureHomeWorkspace ensures the daemon-owned Chief home workspace ($BYSPACE_HOME/chief)
@@ -1295,15 +1297,12 @@ type LabelDefinition struct {
 	Color string `json:"color"`
 }
 
-func (s *Store) labelsPath() string {
-	return filepath.Join(s.homeDir, "projects", "labels.json")
-}
-
 // ListLabels returns all persisted workspace label definitions.
 func (s *Store) ListLabels() ([]LabelDefinition, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.loadLabelCatalogLocked().Labels, nil
+	catalog, err := s.loadLabelCatalogLocked()
+	return catalog.Labels, err
 }
 
 // LabelError is a label request the daemon refuses: Code is what the client shows a message for
@@ -1339,6 +1338,7 @@ func requireLabelName(raw string) (string, error) {
 // LabelAssignmentResult is what one assignment changed. Workspace is the rewritten record, nil
 // when the workspace already had that assignment.
 type LabelAssignmentResult struct {
+	Revision        LabelRevision
 	Label           LabelDefinition
 	WorkspaceLabels []string
 	CatalogChanged  bool
@@ -1374,7 +1374,10 @@ func (s *Store) SetWorkspaceLabelAssignment(workspaceID string, lbl LabelDefinit
 	// The catalog file and the catalog object share a path, so every writer has to use the catalog
 	// shape. Reading it as a bare array returned nothing once anything else had written the
 	// generation, and the rewrite that followed dropped every label the array had not carried.
-	catalog := s.loadLabelCatalogLocked()
+	catalog, err := s.loadLabelCatalogLocked()
+	if err != nil {
+		return LabelAssignmentResult{}, err
+	}
 	key := LabelKey(name)
 	definition := LabelDefinition{Name: name, Color: lbl.Color}
 	existing := false
@@ -1390,9 +1393,10 @@ func (s *Store) SetWorkspaceLabelAssignment(workspaceID string, lbl LabelDefinit
 	if result.WorkspaceLabels == nil {
 		result.WorkspaceLabels = []string{}
 	}
+	var changedCatalog *LabelCatalog
 	if !existing && assigned {
 		catalog.Labels = append(catalog.Labels, definition)
-		s.saveLabelCatalogLocked(catalog)
+		changedCatalog = &catalog
 		result.CatalogChanged = true
 	}
 	if workspaceChanged {
@@ -1401,11 +1405,13 @@ func (s *Store) SetWorkspaceLabelAssignment(workspaceID string, lbl LabelDefinit
 		}
 		workspaces[index].Labels = next
 		workspaces[index].UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-		if err := writeJSONArray(s.workspacesPath(), workspaces); err != nil {
-			return LabelAssignmentResult{}, err
-		}
-		record := workspaces[index]
-		result.Workspace = &record
+		result.Workspace = &workspaces[index]
+	} else {
+		workspaces = nil
+	}
+	result.Revision, err = s.commitLabelsLocked(changedCatalog, workspaces)
+	if err != nil {
+		return LabelAssignmentResult{}, err
 	}
 	return result, nil
 }
@@ -1472,6 +1478,7 @@ func rewriteLabelAssignments(workspaces []WorkspaceRecord, fromKey, to string) [
 // LabelUpdateResult is what an edit changed. PreviousName is set when the name changed; Workspaces
 // are the records whose assignments the rename rewrote.
 type LabelUpdateResult struct {
+	Revision     LabelRevision
 	Label        LabelDefinition
 	PreviousName string
 	Changed      bool
@@ -1499,7 +1506,10 @@ func (s *Store) UpdateLabel(name string, newName, color *string) (LabelUpdateRes
 		target = &normalized
 	}
 
-	catalog := s.loadLabelCatalogLocked()
+	catalog, err := s.loadLabelCatalogLocked()
+	if err != nil {
+		return LabelUpdateResult{}, err
+	}
 	index := -1
 	for i := range catalog.Labels {
 		if LabelKey(catalog.Labels[i].Name) == fromKey {
@@ -1534,21 +1544,23 @@ func (s *Store) UpdateLabel(name string, newName, color *string) (LabelUpdateRes
 
 	result := LabelUpdateResult{Label: label, Changed: true}
 	// Workspaces store names, so only a rename rewrites assignments; a recolour is catalog-only.
+	var workspaces []WorkspaceRecord
 	if nameChanged {
 		result.PreviousName = existing.Name
-		workspaces, err := readJSONArray[WorkspaceRecord](s.workspacesPath())
+		workspaces, err = readJSONArray[WorkspaceRecord](s.workspacesPath())
 		if err != nil {
 			return LabelUpdateResult{}, err
 		}
 		result.Workspaces = rewriteLabelAssignments(workspaces, fromKey, label.Name)
-		if len(result.Workspaces) > 0 {
-			if err := writeJSONArray(s.workspacesPath(), workspaces); err != nil {
-				return LabelUpdateResult{}, err
-			}
+		if len(result.Workspaces) == 0 {
+			workspaces = nil
 		}
 	}
 	catalog.Labels[index] = label
-	s.saveLabelCatalogLocked(catalog)
+	result.Revision, err = s.commitLabelsLocked(&catalog, workspaces)
+	if err != nil {
+		return LabelUpdateResult{}, err
+	}
 	return result, nil
 }
 
@@ -1561,7 +1573,10 @@ func (s *Store) InspectLabelUsage(name string) (int, error) {
 		return 0, err
 	}
 	key := LabelKey(normalized)
-	workspaces, _ := readJSONArray[WorkspaceRecord](s.workspacesPath())
+	workspaces, err := readJSONArray[WorkspaceRecord](s.workspacesPath())
+	if err != nil {
+		return 0, err
+	}
 	count := 0
 	for _, w := range workspaces {
 		for _, label := range w.Labels {
@@ -1577,6 +1592,7 @@ func (s *Store) InspectLabelUsage(name string) (int, error) {
 // LabelDeleteResult is what a delete changed: DeletedName is the catalog's name for the label ("" when
 // there was none to delete), Workspaces the records it was removed from.
 type LabelDeleteResult struct {
+	Revision    LabelRevision
 	DeletedName string
 	Workspaces  []WorkspaceRecord
 }
@@ -1591,7 +1607,10 @@ func (s *Store) DeleteLabel(name string) (LabelDeleteResult, error) {
 		return LabelDeleteResult{}, err
 	}
 	key := LabelKey(normalized)
-	catalog := s.loadLabelCatalogLocked()
+	catalog, err := s.loadLabelCatalogLocked()
+	if err != nil {
+		return LabelDeleteResult{}, err
+	}
 	index := -1
 	for i := range catalog.Labels {
 		if LabelKey(catalog.Labels[i].Name) == key {
@@ -1608,13 +1627,14 @@ func (s *Store) DeleteLabel(name string) (LabelDeleteResult, error) {
 		return LabelDeleteResult{}, err
 	}
 	result.Workspaces = rewriteLabelAssignments(workspaces, key, "")
-	if len(result.Workspaces) > 0 {
-		if err := writeJSONArray(s.workspacesPath(), workspaces); err != nil {
-			return LabelDeleteResult{}, err
-		}
+	if len(result.Workspaces) == 0 {
+		workspaces = nil
 	}
 	catalog.Labels = append(catalog.Labels[:index:index], catalog.Labels[index+1:]...)
-	s.saveLabelCatalogLocked(catalog)
+	result.Revision, err = s.commitLabelsLocked(&catalog, workspaces)
+	if err != nil {
+		return LabelDeleteResult{}, err
+	}
 	return result, nil
 }
 
@@ -2174,49 +2194,93 @@ func (s *Store) labelCatalogPath() string {
 }
 
 // LoadLabelCatalog returns the catalog, bootstrapping a generation on first read.
-func (s *Store) LoadLabelCatalog() LabelCatalog {
+func (s *Store) LoadLabelCatalog() (LabelCatalog, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.loadLabelCatalogLocked()
 }
 
-func (s *Store) loadLabelCatalogLocked() LabelCatalog {
+func labelStorageError() error {
+	return &LabelError{Code: "workspace_label_storage_uncertain", Message: "Cannot read or save workspace labels. Check the label catalog and retry."}
+}
+
+func (s *Store) loadLabelCatalogLocked() (LabelCatalog, error) {
+	if s.labelStorageUncertain {
+		return LabelCatalog{}, labelStorageError()
+	}
 	b, err := os.ReadFile(s.labelCatalogPath())
+	if os.IsNotExist(err) {
+		return LabelCatalog{Generation: "gen_1", Labels: []LabelDefinition{}}, nil
+	}
 	if err != nil {
-		return LabelCatalog{Generation: "gen_1", HeadSeq: 0, Labels: []LabelDefinition{}}
+		return LabelCatalog{}, labelStorageError()
 	}
-	var catalog LabelCatalog
-	if json.Unmarshal(b, &catalog) == nil && catalog.Generation != "" {
-		if catalog.Labels == nil {
-			catalog.Labels = []LabelDefinition{}
+	var disk struct {
+		Generation string            `json:"generation"`
+		HeadSeq    *int              `json:"headSeq"`
+		Labels     []LabelDefinition `json:"labels"`
+	}
+	if err := json.Unmarshal(b, &disk); err != nil || strings.TrimSpace(disk.Generation) == "" || disk.HeadSeq == nil || *disk.HeadSeq < 0 || disk.Labels == nil {
+		return LabelCatalog{}, labelStorageError()
+	}
+	seen := make(map[string]bool, len(disk.Labels))
+	for _, label := range disk.Labels {
+		key := LabelKey(label.Name)
+		if key == "" || seen[key] {
+			return LabelCatalog{}, labelStorageError()
 		}
-		return catalog
+		seen[key] = true
 	}
-	return LabelCatalog{Generation: "gen_1", HeadSeq: 0, Labels: []LabelDefinition{}}
+	return LabelCatalog{Generation: disk.Generation, HeadSeq: *disk.HeadSeq, Labels: disk.Labels}, nil
 }
 
-func (s *Store) saveLabelCatalogLocked(catalog LabelCatalog) {
-	b, _ := json.MarshalIndent(catalog, "", "  ")
-	_ = home.WriteAtomic(s.labelCatalogPath(), append(b, '\n'), 0o600)
+// LabelRevision identifies a committed update, not a second mutation at broadcast time.
+type LabelRevision struct {
+	Generation string
+	Seq        int
 }
 
-// MutateLabelCatalog applies a mutation and returns the catalog plus the update frame the
-// client replica should receive. The caller broadcasts the frame.
-func (s *Store) MutateLabelCatalog(mutate func(*LabelCatalog) (map[string]any, bool)) (LabelCatalog, map[string]any) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	catalog := s.loadLabelCatalogLocked()
-	update, changed := mutate(&catalog)
-	if !changed {
-		return catalog, nil
+// Serialize the content and its sequence together. If the second atomic write
+// fails, undo any assignment changes while still holding the store lock. This
+// covers synchronous failures, not a process crash between the two files.
+func (s *Store) commitLabelsLocked(catalog *LabelCatalog, workspaces []WorkspaceRecord) (LabelRevision, error) {
+	var revision LabelRevision
+	var data, previous []byte
+	var err error
+	if catalog != nil {
+		catalog.HeadSeq++
+		if catalog.HeadSeq <= 0 {
+			return LabelRevision{}, labelStorageError()
+		}
+		data, err = json.MarshalIndent(catalog, "", "  ")
+		if err != nil {
+			return LabelRevision{}, err
+		}
+		revision = LabelRevision{Generation: catalog.Generation, Seq: catalog.HeadSeq}
 	}
-	catalog.HeadSeq++
-	if update != nil {
-		update["generation"] = catalog.Generation
-		update["seq"] = catalog.HeadSeq
+	if workspaces != nil {
+		if catalog != nil {
+			previous, err = os.ReadFile(s.workspacesPath())
+			if err != nil {
+				return LabelRevision{}, err
+			}
+		}
+		if err := writeJSONArray(s.workspacesPath(), workspaces); err != nil {
+			return LabelRevision{}, err
+		}
 	}
-	s.saveLabelCatalogLocked(catalog)
-	return catalog, update
+	if catalog != nil {
+		if err := s.writeCatalog(s.labelCatalogPath(), append(data, '\n'), 0o600); err != nil {
+			if previous != nil {
+				if restoreErr := home.WriteAtomic(s.workspacesPath(), previous, 0o600); restoreErr != nil {
+					s.labelStorageUncertain = true
+					return LabelRevision{}, labelStorageError()
+				}
+			}
+			return LabelRevision{}, fmt.Errorf("save label catalog: %w", err)
+		}
+	}
+	return revision, nil
 }
 
 // gitRemoteURL reads origin's URL for the repository at repoPath, or "" when there is none.
