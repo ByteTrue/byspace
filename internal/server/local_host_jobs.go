@@ -15,37 +15,70 @@ import (
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
+type keepAwakeFunc func(context.Context, func() awake.Level, func() awake.State)
+type periodicBackupFunc func(context.Context, string)
+
 // StartLocalHostJobs runs the background jobs a local host owns and returns the function that
 // stops them: holding sleep off while agents work, at the level the daemon's configuration names,
 // and the periodic configuration backup.
 //
 // The executor reads the daemon's configuration, the one channel the web settings and the CLI
-// write; nothing here keeps a setting of its own.
+// write; nothing here keeps a setting of its own. The returned stop function cancels both owned
+// workers and waits for them to exit, so the daemon does not leave sleep or backup work behind.
 func StartLocalHostJobs(homeDir string, hasActiveWork func() bool) func() {
+	startBackup := periodicBackupFunc(backup.StartPeriodic)
+	if os.Getenv("BYSPACE_E2E") == "1" {
+		startBackup = nil
+	}
+	return startLocalHostJobs(homeDir, hasActiveWork, awake.Keep, startBackup)
+}
+
+func startLocalHostJobs(
+	homeDir string,
+	hasActiveWork func() bool,
+	keepAwake keepAwakeFunc,
+	startBackup periodicBackupFunc,
+) func() {
 	bgCtx, cancelBg := context.WithCancel(context.Background())
+	var jobs sync.WaitGroup
 
 	var busyMu sync.Mutex
 	var lastBusy time.Time
-	go awake.Keep(bgCtx, func() awake.Level {
-		return awake.NormalizeLevel(ResolveKeepAwake(store.New(homeDir).LoadDaemonConfig()["keepAwake"]))
-	}, func() awake.State {
-		if hasActiveWork != nil && hasActiveWork() {
-			now := time.Now()
+	jobs.Add(1)
+	go func() {
+		defer jobs.Done()
+		keepAwake(bgCtx, func() awake.Level {
+			return awake.NormalizeLevel(ResolveKeepAwake(store.New(homeDir).LoadDaemonConfig()["keepAwake"]))
+		}, func() awake.State {
+			if hasActiveWork != nil && hasActiveWork() {
+				now := time.Now()
+				busyMu.Lock()
+				lastBusy = now
+				busyMu.Unlock()
+				return awake.State{Busy: true, Last: now}
+			}
 			busyMu.Lock()
-			lastBusy = now
+			last := lastBusy
 			busyMu.Unlock()
-			return awake.State{Busy: true, Last: now}
-		}
-		busyMu.Lock()
-		last := lastBusy
-		busyMu.Unlock()
-		return awake.State{Last: last}
-	})
+			return awake.State{Last: last}
+		})
+	}()
 
-	if os.Getenv("BYSPACE_E2E") != "1" {
-		go backup.StartPeriodic(bgCtx, homeDir)
+	if startBackup != nil {
+		jobs.Add(1)
+		go func() {
+			defer jobs.Done()
+			startBackup(bgCtx, homeDir)
+		}()
 	}
-	return cancelBg
+
+	var stopOnce sync.Once
+	return func() {
+		stopOnce.Do(func() {
+			cancelBg()
+			jobs.Wait()
+		})
+	}
 }
 
 // SetupDaemonLogFile sends the daemon's log lines to $BYSPACE_HOME/daemon.log and returns the

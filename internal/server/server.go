@@ -328,6 +328,12 @@ type Server struct {
 	// not run concurrently with a Wait. bgSpawnClosing is set once, right before that Wait.
 	bgSpawnMu      sync.Mutex
 	bgSpawnClosing bool
+	// inboundMu owns the per-connection inbound sessions and the handler WaitGroup. Close sets
+	// inboundClosing before waiting so a handler Add can never race the shutdown Wait.
+	inboundMu       sync.Mutex
+	inboundClosing  bool
+	inboundSessions map[*inboundSession]struct{}
+	inboundHandlers sync.WaitGroup
 	// directory orders the app's directory replica: projects, workspaces and agents each get a
 	// sequence, and a deletion is remembered as a tombstone so a polling client can be told the row
 	// is gone. See internal/workspace/directorysync.
@@ -874,6 +880,9 @@ func (s *Server) Store() *store.Store  { return s.store }
 
 // Close shuts down any live Pi agent subprocesses and PTY sessions.
 func (s *Server) Close() error {
+	// Stop accepting inbound session work, cancel handlers owned by live connections, discard
+	// their queued messages and wait for running handlers before tearing down the state they use.
+	s.shutdownInboundHandlers()
 	// Reject new skills commands immediately and drain the accepted ones in FIFO order while the
 	// rest of the server is still available for them to finish.
 	if s.skillsQueue != nil {
@@ -910,6 +919,9 @@ func (s *Server) Close() error {
 	}
 	if s.bgCancel != nil {
 		s.bgCancel()
+	}
+	if s.providerCatalogSchedule != nil {
+		s.providerCatalogSchedule.wait()
 	}
 	// Provider catalog discovery can start an OpenCode server after shutdown begins. Closing the
 	// cache and cancelling background work prevents new discovery commits and stops scheduled probes.
@@ -1477,11 +1489,21 @@ func (s *Server) serveSessionOnSinkGreeted(
 	readNext func(context.Context) (e2ee.Frame, error),
 	greeted bool,
 ) {
+	inbound := s.openInboundSession(ctx, sink)
+	if inbound == nil {
+		_ = sink.Close(wsCloseServerShutdown, "Server shutting down")
+		return
+	}
+
 	s.mu.Lock()
 	s.connections[sink] = greeted
 	s.mu.Unlock()
 	s.notePRStatusConnectionsChanged()
-	defer s.cleanupConnection(sink)
+	defer func() {
+		inbound.cancelSession()
+		s.cleanupConnection(sink)
+		inbound.wait()
+	}()
 
 	// A socket that never sends `hello` holds a connection slot and a goroutine forever.
 	// Node closes it after 15s with 4001; without the same deadline a half-open client (a
@@ -1524,7 +1546,7 @@ func (s *Server) serveSessionOnSinkGreeted(
 			s.handleBinaryFrame(ctx, sink, frame.Data)
 			continue
 		}
-		s.handleTextFrame(ctx, sink, frame.Data)
+		s.handleTextFrameFor(inbound.ctx, sink, frame.Data, inbound)
 	}
 }
 
@@ -1619,6 +1641,14 @@ func (s *Server) ensureTerminalSlot(slot uint8, sink frameSink) *terminal.Sessio
 }
 
 func (s *Server) handleTextFrame(ctx context.Context, sink frameSink, raw []byte) {
+	s.handleTextFrameFor(ctx, sink, raw, nil)
+}
+
+// handleTextFrameFor dispatches one text frame. ordered messages still run inline and skills
+// commands still enqueue on the FIFO serial queue; ordinary session messages go through the
+// connection's bounded inbound session when one is present. Direct callers without a session
+// (focused tests) keep the legacy concurrent dispatch.
+func (s *Server) handleTextFrameFor(ctx context.Context, sink frameSink, raw []byte, inbound *inboundSession) {
 	var envelope struct {
 		Type            string          `json:"type"`
 		ConnectionID    string          `json:"connectionId"`
@@ -1653,20 +1683,43 @@ func (s *Server) handleTextFrame(ctx context.Context, sink frameSink, raw []byte
 		// behind it. Handling them inline here made a send_agent_message wait ~950ms behind an
 		// unrelated checkout_pr_status plus two provider snapshots, and the composer spends
 		// that whole window with submit disabled.
+		handlerCtx := ctx
+		if inbound != nil {
+			handlerCtx = inbound.ctx
+		}
 		if sessionMessageNeedsOrder(envelope.Message) {
 			// Node still registers these before the next frame is read (its handler runs
 			// synchronously up to the first await). Binary transfer frames depend on it: an
 			// upload's metadata frame must land before its first chunk.
-			s.handleSessionMessage(ctx, sink, envelope.Message)
+			if inbound != nil {
+				if !s.beginInboundHandler() {
+					return
+				}
+				func() {
+					defer s.inboundHandlers.Done()
+					s.handleSessionMessage(handlerCtx, sink, envelope.Message)
+				}()
+				return
+			}
+			s.handleSessionMessage(handlerCtx, sink, envelope.Message)
 			return
 		}
 		if sessionMessageSerializes(envelope.Message) {
 			// Enqueued inline so the queue sees the frames in arrival order, but run by the
 			// queue's worker so a slow skills command still does not block the read loop.
 			message := envelope.Message
-			s.skillsQueue.enqueue(func() {
-				s.handleSessionMessage(context.WithoutCancel(ctx), sink, message)
-			})
+			if !s.skillsQueue.enqueue(func() {
+				s.handleSessionMessage(context.WithoutCancel(handlerCtx), sink, message)
+			}) {
+				// The serial queue only rejects once shutdown starts. Use the daemon's existing
+				// shutdown close frame so the client can tell the request failed instead of
+				// waiting for a response that will never arrive.
+				_ = sink.Close(wsCloseServerShutdown, "Server shutting down")
+			}
+			return
+		}
+		if inbound != nil {
+			inbound.submit(envelope.Message)
 			return
 		}
 		go func(ctx context.Context, raw json.RawMessage) {
@@ -1675,8 +1728,6 @@ func (s *Server) handleTextFrame(ctx context.Context, sink frameSink, raw []byte
 					fmt.Fprintf(os.Stderr, "session handler panicked: %v\n%s\n", recovered, debug.Stack())
 				}
 			}()
-			// A disconnect must not abort a handler the client already committed to; Node keeps
-			// running them too.
 			s.handleSessionMessage(context.WithoutCancel(ctx), sink, raw)
 		}(ctx, envelope.Message)
 	}

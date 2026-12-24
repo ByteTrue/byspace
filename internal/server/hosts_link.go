@@ -27,6 +27,8 @@ type hostLinkChannel struct {
 	virtualSink        *hostChannelSink
 	flowControl        bool
 	flow               *hostLinkChannelFlow
+	// inbound owns this routed channel's session handlers for its lifetime.
+	inbound *inboundSession
 
 	mu        sync.Mutex
 	admitted  bool
@@ -192,6 +194,7 @@ func (channel *hostLinkChannel) handleFrame(ctx context.Context, data string) {
 		return
 	}
 	admitted := channel.admitted
+	inbound := channel.inbound
 	channel.mu.Unlock()
 	server := channel.virtualSink.server
 	if tunnel := server.tunnelSessionForSink(channel.virtualSink); tunnel != nil {
@@ -199,7 +202,10 @@ func (channel *hostLinkChannel) handleFrame(ctx context.Context, data string) {
 		return
 	}
 	if admitted {
-		server.handleTextFrame(ctx, channel.virtualSink, []byte(data))
+		if inbound == nil {
+			return
+		}
+		server.handleTextFrameFor(inbound.ctx, channel.virtualSink, []byte(data), inbound)
 		return
 	}
 	var probe struct {
@@ -246,7 +252,15 @@ func (channel *hostLinkChannel) handleFrame(ctx context.Context, data string) {
 		server.mu.Unlock()
 		return
 	}
+	inbound = server.openInboundSession(server.backgroundContext(), sink)
+	if inbound == nil {
+		channel.mu.Unlock()
+		server.mu.Unlock()
+		_ = sink.Close(wsCloseServerShutdown, "Server shutting down")
+		return
+	}
 	channel.admitted = true
+	channel.inbound = inbound
 	server.connections[sink] = true
 	if server.sinkPermissions == nil {
 		server.sinkPermissions = make(map[frameSink][]string)
@@ -420,9 +434,14 @@ func (s *Server) closeHostChannelWithNotify(channel *hostLinkChannel, statusCode
 		channel.mu.Lock()
 		alreadyClosed := channel.closed
 		channel.closed = true
+		inbound := channel.inbound
+		channel.inbound = nil
 		channel.mu.Unlock()
 		if alreadyClosed {
 			return
+		}
+		if inbound != nil {
+			inbound.cancelSession()
 		}
 		close(channel.done)
 		if channel.flow != nil {
