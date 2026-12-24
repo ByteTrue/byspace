@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/workspace"
@@ -149,74 +150,34 @@ func TestBurstOfChangesComputesOnce(t *testing.T) {
 }
 
 func TestChangeDuringComputationDiscardsTheStaleResult(t *testing.T) {
-	engine := New()
-	defer engine.Close()
-	engine.coalesce = time.Millisecond
-
-	started := make(chan string, 2)
-	release := make(chan struct{})
-	var mu sync.Mutex
-	computations := 0
-	engine.compute = func(_ context.Context, _ Key, _ map[string]cachedFile) (Result, map[string]cachedFile) {
-		mu.Lock()
-		computations++
-		current := computations
-		mu.Unlock()
-		label := "first"
-		if current > 1 {
-			label = "second"
-		}
-		started <- label
-		if label == "first" {
-			<-release
-		}
-		return Result{Changed: []string{label}}, map[string]cachedFile{}
-	}
-
-	delivered := make(chan Result, 8)
-	sub := engine.Subscribe(Key{Cwd: "one"}, func(result Result) { delivered <- result })
-	defer sub.Unsubscribe()
-
-	engine.Invalidate(Key{Cwd: "one"})
-	select {
-	case label := <-started:
-		if label != "first" {
-			t.Fatalf("first computation ran as %q", label)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the first computation never started")
-	}
-
-	// A change lands while the computation is in flight: its result describes a checkout that no
-	// longer exists, so it must never reach a subscriber.
-	engine.Invalidate(Key{Cwd: "one"})
-	close(release)
-
-	var revisions []Result
-	deadline := time.After(5 * time.Second)
-	for len(revisions) < 2 {
-		select {
-		case result := <-delivered:
-			revisions = append(revisions, result)
-		case <-deadline:
-			if len(revisions) == 0 {
-				t.Fatal("the second computation never delivered")
+	synctest.Test(t, func(t *testing.T) {
+		engine := New()
+		started := make(chan struct{})
+		release := make(chan struct{})
+		computations := 0
+		engine.compute = func(context.Context, Key, map[string]cachedFile) (Result, map[string]cachedFile) {
+			computations++
+			if computations == 1 {
+				close(started)
+				<-release
+				return Result{Changed: []string{"first"}}, nil
 			}
-			goto assert
+			return Result{Changed: []string{"second"}}, nil
 		}
-	}
-assert:
-	if len(revisions) == 0 {
-		t.Fatal("no deliveries")
-	}
-	for _, result := range revisions {
-		if reflect.DeepEqual(result.Changed, []string{"first"}) {
-			t.Fatalf("the stale computation was delivered: %+v", result)
+		key := Key{Cwd: "one"}
+		delivered := make(chan Result, 2)
+		engine.Subscribe(key, func(result Result) { delivered <- result })
+		<-started
+		// A change while computing makes the first result obsolete. The second
+		// computation should deliver revision one, with no later duplicates.
+		engine.Invalidate(key)
+		close(release)
+		result := <-delivered
+		engine.Close()
+		if result.Revision != 1 || !reflect.DeepEqual(result.Changed, []string{"second"}) || len(delivered) != 0 || computations != 2 {
+			t.Fatalf("got %+v, %d extra deliveries and %d computations, want only the second computation", result, len(delivered), computations)
 		}
-	}
-	if len(revisions) != 1 || revisions[0].Changed[0] != "second" {
-		t.Fatalf("deliveries = %+v, want exactly the second computation", revisions)
-	}
+	})
 }
 
 func TestLateSubscriberIsReplayedTheCommittedResult(t *testing.T) {

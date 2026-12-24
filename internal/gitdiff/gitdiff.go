@@ -81,7 +81,8 @@ type Result struct {
 // Engine holds the live comparisons. One engine serves the whole daemon.
 type Engine struct {
 	mu       sync.Mutex
-	targets  map[Key]*target
+	targets  map[Key]*target // nil after Close seals admission
+	work     sync.WaitGroup  // timer callbacks and synchronous replays; Add under mu
 	coalesce time.Duration
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -98,18 +99,17 @@ func New() *Engine {
 	return e
 }
 
-// Close stops every target. A computation still running discards its result.
+// Close cancels computations and joins scheduled work and admitted deliveries.
+// A listener may unsubscribe, but must not call Close and wait for itself.
 func (e *Engine) Close() {
-	e.cancel()
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	for _, t := range e.targets {
-		if t.timer != nil {
-			t.timer.Stop()
-			t.timer = nil
-		}
+		t.stopTimerLocked()
 	}
-	e.targets = map[Key]*target{}
+	e.targets = nil
+	e.mu.Unlock()
+	e.cancel()
+	e.work.Wait()
 }
 
 // SubscriptionCounts distinguishes shared comparisons from the panes listening to them.
@@ -135,6 +135,10 @@ type Subscription struct {
 func (e *Engine) Subscribe(key Key, deliver func(Result)) *Subscription {
 	sub := &Subscription{engine: e, key: key, deliver: deliver}
 	e.mu.Lock()
+	if e.targets == nil {
+		e.mu.Unlock()
+		return sub
+	}
 	t := e.targets[key]
 	if t == nil {
 		t = &target{engine: e, key: key, subs: map[*Subscription]struct{}{}, cache: map[string]cachedFile{}}
@@ -142,12 +146,15 @@ func (e *Engine) Subscribe(key Key, deliver func(Result)) *Subscription {
 	}
 	t.subs[sub] = struct{}{}
 	committed := t.committed
-	if committed == nil && !t.running && t.timer == nil {
+	if committed != nil {
+		e.work.Add(1)
+	} else if !t.running && t.timer == nil {
 		// Nobody has computed this comparison yet: the first subscriber is the reason to.
-		t.timer = time.AfterFunc(e.coalesce, t.flush)
+		t.scheduleLocked()
 	}
 	e.mu.Unlock()
 	if committed != nil {
+		defer e.work.Done()
 		deliver(*committed)
 	}
 	return sub
@@ -170,10 +177,7 @@ func (s *Subscription) Unsubscribe() {
 	if len(t.subs) > 0 {
 		return
 	}
-	if t.timer != nil {
-		t.timer.Stop()
-		t.timer = nil
-	}
+	t.stopTimerLocked()
 	delete(e.targets, s.key)
 }
 
@@ -182,7 +186,7 @@ func (e *Engine) Invalidate(key Key) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if t := e.targets[key]; t != nil {
-		t.invalidateLocked(e.coalesce)
+		t.invalidateLocked()
 	}
 }
 
@@ -193,7 +197,7 @@ func (e *Engine) InvalidateCwd(cwd string) {
 	canonical := workspace.CanonicalCwd(cwd)
 	for key, t := range e.targets {
 		if key.Cwd == canonical {
-			t.invalidateLocked(e.coalesce)
+			t.invalidateLocked()
 		}
 	}
 }
@@ -223,22 +227,37 @@ type target struct {
 	timer      *time.Timer
 }
 
-func (t *target) invalidateLocked(window time.Duration) {
+// Register before arming: a fired timer may still be waiting to enter flush
+// when Close takes the lock. Exactly one of Stop or flush releases the count.
+func (t *target) scheduleLocked() {
+	t.engine.work.Add(1)
+	t.timer = time.AfterFunc(t.engine.coalesce, t.flush)
+}
+
+func (t *target) stopTimerLocked() {
+	if t.timer != nil && t.timer.Stop() {
+		t.engine.work.Done()
+	}
+	t.timer = nil
+}
+
+func (t *target) invalidateLocked() {
 	t.generation++
 	if t.running || t.timer != nil {
 		// A running computation sees the moved generation and reschedules; a pending timer picks
 		// the new generation up when it fires.
 		return
 	}
-	t.timer = time.AfterFunc(window, t.flush)
+	t.scheduleLocked()
 }
 
 // flush recomputes and delivers, unless a newer generation has made the work pointless.
 func (t *target) flush() {
 	e := t.engine
+	defer e.work.Done()
 	e.mu.Lock()
 	t.timer = nil
-	if t.running {
+	if e.targets[t.key] != t {
 		e.mu.Unlock()
 		return
 	}
@@ -251,10 +270,12 @@ func (t *target) flush() {
 
 	e.mu.Lock()
 	t.running = false
+	if e.targets[t.key] != t {
+		e.mu.Unlock()
+		return
+	}
 	if generation != t.generation {
-		if t.timer == nil {
-			t.timer = time.AfterFunc(e.coalesce, t.flush)
-		}
+		t.scheduleLocked()
 		e.mu.Unlock()
 		return
 	}
@@ -268,7 +289,12 @@ func (t *target) flush() {
 	}
 	e.mu.Unlock()
 	for _, sub := range subs {
-		sub.deliver(result)
+		e.mu.Lock()
+		active := e.targets[t.key] == t && !sub.released
+		e.mu.Unlock()
+		if active {
+			sub.deliver(result)
+		}
 	}
 }
 
