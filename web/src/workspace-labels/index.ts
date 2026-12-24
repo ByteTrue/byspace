@@ -133,6 +133,8 @@ interface HostConnection {
   connection: DaemonConnection;
   replica: HostWorkspaceLabelReplica;
   unsubscribe: () => void;
+  nextRefreshId: number;
+  appliedRefreshId: number;
 }
 
 class WorkspaceLabelsController {
@@ -153,7 +155,13 @@ class WorkspaceLabelsController {
       }
       this.publish(input.serverId, replica, "online", null);
     });
-    connection = { connection: input.connection, replica, unsubscribe };
+    connection = {
+      connection: input.connection,
+      replica,
+      unsubscribe,
+      nextRefreshId: 0,
+      appliedRefreshId: 0,
+    };
     this.connections.set(input.serverId, connection);
     await this.refresh(input.serverId);
   }
@@ -196,16 +204,20 @@ class WorkspaceLabelsController {
   private async refresh(serverId: string): Promise<void> {
     const connection = this.connections.get(serverId);
     if (!connection) return;
+    const requestId = ++connection.nextRefreshId;
     try {
       const payload = await connection.connection.listWorkspaceLabels({
         subscriptionId: `workspace-labels:${serverId}`,
         sync: connection.replica.snapshot().cursor,
       });
       if (this.connections.get(serverId) !== connection) return;
-      connection.replica.applyList(payload);
+      if (requestId < connection.appliedRefreshId) return;
+      connection.appliedRefreshId = requestId;
+      if (!connection.replica.applyList(payload)) return;
       this.publish(serverId, connection.replica, "online", null);
     } catch (error) {
       if (this.connections.get(serverId) !== connection) throw error;
+      if (requestId < connection.appliedRefreshId) return;
       this.publish(
         serverId,
         connection.replica,

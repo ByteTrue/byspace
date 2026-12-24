@@ -4,8 +4,7 @@ import (
 	"testing"
 )
 
-// `subscribe: true` records that this client's cursor is current, so a future per-client cursor
-// does not have to re-derive it.
+// A subscribed session is recorded so live label updates reach only clients that asked for them.
 func TestLabelSubscribeIsRecorded(t *testing.T) {
 	srv := newCleanTestServer(t)
 	if got := srv.labelSubscriberCount(); got != 0 {
