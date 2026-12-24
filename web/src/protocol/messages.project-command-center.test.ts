@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  parseServerInfoStatusPayload,
-  SessionInboundMessageSchema,
-  SessionOutboundMessageSchema,
-} from "./messages.js";
+import { parseServerInfoStatusPayload } from "./server-info.js";
+import { SessionInboundMessageSchema, SessionOutboundMessageSchema } from "./messages.js";
 
 describe("project command-center protocol", () => {
   it("parses the dotted GitHub repository search request and normalized success response", () => {

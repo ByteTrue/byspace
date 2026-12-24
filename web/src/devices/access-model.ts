@@ -1,9 +1,6 @@
 import type { AccessAccountEntry, AccessStatusPayload } from "@/daemon/daemon-connection";
-import type {
-  AccessInvitationSummary,
-  DaemonPermission,
-  DaemonSessionSummary,
-} from "@/protocol/messages";
+import type { DaemonPermission } from "@/protocol/daemon-permissions";
+import type { AccessInvitationSummary, DaemonSessionSummary } from "@/protocol/messages";
 import { describeInviteExpiry, type InviteExpiry } from "./invite-form-model";
 
 export type AccountRole = "owner" | "collaborator";

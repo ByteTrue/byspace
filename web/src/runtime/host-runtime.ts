@@ -20,7 +20,7 @@ import {
   type HostConnection,
   type HostProfile,
 } from "@/types/host-connection";
-import { parseServerInfoStatusPayload } from "@/protocol/messages";
+import { parseServerInfoStatusPayload } from "@/protocol/server-info";
 import { forgetHostKey, guardHostKey, memoryKeyStore } from "@/runtime/host-keys";
 import { getAppDeviceKeyStore } from "@/devices/device-key-store";
 import { HostConfirmations, type HostConfirmationRequest } from "@/runtime/host-confirmation";

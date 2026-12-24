@@ -1,7 +1,8 @@
 import type { Browser, Page } from "@playwright/test";
 import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { encodeConnectionOffer, parseConnectionOfferFromUrl } from "@/protocol/connection-offer";
-import type { DaemonPermission, RelayEndpoint } from "@/protocol/messages";
+import type { DaemonPermission } from "@/protocol/daemon-permissions";
+import type { RelayEndpoint } from "@/protocol/messages";
 import { expect, test } from "../support/fixtures";
 import { openSettings } from "../support/helpers/app";
 import { connectToDaemon } from "../support/helpers/daemon-connection-loader";

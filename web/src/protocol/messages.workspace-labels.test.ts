@@ -1,9 +1,6 @@
 import { describe, expect, test } from "vitest";
-import {
-  ServerInfoStatusPayloadSchema,
-  SessionInboundMessageSchema,
-  SessionOutboundMessageSchema,
-} from "./messages.js";
+import { ServerInfoStatusPayloadSchema } from "./server-info.js";
+import { SessionInboundMessageSchema, SessionOutboundMessageSchema } from "./messages.js";
 
 describe("workspace label wire schemas", () => {
   test("keeps the capability optional for old daemons", () => {

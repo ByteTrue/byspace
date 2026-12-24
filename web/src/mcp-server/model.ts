@@ -1,5 +1,5 @@
+import type { DaemonPermission } from "@/protocol/daemon-permissions";
 import type {
-  DaemonPermission,
   McpServerApproval,
   McpServerConfigureAuthPatch,
   McpServerCredential,

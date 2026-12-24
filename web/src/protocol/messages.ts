@@ -1,5 +1,10 @@
 import { z } from "zod";
 import {
+  DAEMON_PERMISSIONS,
+  DaemonPermissionSchema,
+  type DaemonPermission,
+} from "./daemon-permissions.js";
+import {
   AgentAttachmentSchema,
   AgentModeSchema,
   AgentPermissionResponseSchema,
@@ -115,19 +120,6 @@ export {
 // ---------------------------------------------------------------------------
 // Mutable daemon config schemas (shared between server store and client)
 // ---------------------------------------------------------------------------
-
-export const DAEMON_PERMISSIONS = [
-  "daemon.read",
-  "daemon.manage",
-  "tunnel.manage",
-  "access.manage",
-  "workspace.read",
-  "workspace.write",
-  "workspace.manage",
-  "automation.manage",
-] as const;
-export const DaemonPermissionSchema = z.enum(DAEMON_PERMISSIONS);
-export type DaemonPermission = z.infer<typeof DaemonPermissionSchema>;
 
 export const McpServerTunnelStatusSchema = z.object({
   providerId: z.string(),
@@ -4044,76 +4036,6 @@ export type SessionInboundMessage = z.infer<typeof SessionInboundMessageSchema>;
 // Session Outbound Messages (Session emits these)
 // ============================================================================
 
-const ServerInfoHostnameSchema = z.unknown().transform((value): string | null => {
-  if (typeof value !== "string") {
-    return null;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-});
-
-const ServerInfoVersionSchema = z.unknown().transform((value): string | null => {
-  if (typeof value !== "string") {
-    return null;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-});
-
-export const ServerInfoStatusPayloadSchema = z
-  .object({
-    status: z.literal("server_info"),
-    serverId: z.string().trim().min(1),
-    hostname: ServerInfoHostnameSchema.optional(),
-    version: ServerInfoVersionSchema.optional(),
-    // Best-effort machine kind detected by the daemon (e.g. "laptop", "mini", "cloud").
-    // Loose string so unknown future kinds stay parseable across versions.
-    machineKind: z.string().nullable().optional(),
-    // VAPID application server public key (base64url, uncompressed P-256 point).
-    // Only meaningful when features.webPush is true.
-    webPushPublicKey: z.string().trim().min(1).optional(),
-    protocolVersion: z.number().int().optional(),
-    permissions: z.array(DaemonPermissionSchema).optional(),
-    passwordConfigured: z.boolean().optional(),
-    passwordManagedByEnv: z.boolean().optional(),
-    localCredentialAuth: z.boolean().optional(),
-    currentAccount: z
-      .object({
-        id: z.string(),
-        label: z.string(),
-        avatarRevision: z.string().nullable(),
-      })
-      .optional(),
-    // Runtime-state gates only — not version gates. App and daemon
-    // ship together, so every always-on capability is unconditional.
-    features: z
-      .object({
-        // Gates browser push: clients only subscribe when this is true and
-        // webPushPublicKey is present. False when the daemon has no VAPID keys.
-        webPush: z.boolean().optional(),
-        connectedClients: z.boolean().optional(),
-        daemonPasswordManagement: z.boolean().optional(),
-        daemonAccounts: z.boolean().optional(),
-        connectedHosts: z.boolean().optional(),
-        hostMultiplexing: z.boolean().optional(),
-        networkTunnel: z.boolean().optional(),
-        routedNetworkTunnel: z.boolean().optional(),
-        tailscale: z.boolean().optional(),
-        mcpServer: z.boolean().optional(),
-        mcpServerOAuth: z.boolean().optional(),
-        workspaceScriptTunnels: z.boolean().optional(),
-        tunnelProviders: z.boolean().optional(),
-        daemonDiagnostics: z.boolean().optional(),
-      })
-      .optional(),
-  })
-  .passthrough()
-  .transform((payload) => ({
-    ...payload,
-    hostname: payload.hostname ?? null,
-    version: payload.version ?? null,
-  }));
-
 export const StatusMessageSchema = z.object({
   type: z.literal("status"),
   payload: z
@@ -7090,7 +7012,6 @@ export type SessionOutboundMessage = z.infer<typeof SessionOutboundMessageSchema
 
 // Type exports for individual message types
 export type StatusMessage = z.infer<typeof StatusMessageSchema>;
-export type ServerInfoStatusPayload = z.infer<typeof ServerInfoStatusPayloadSchema>;
 export type RpcErrorMessage = z.infer<typeof RpcErrorMessageSchema>;
 export type AgentUpdateMessage = z.infer<typeof AgentUpdateMessageSchema>;
 export type WorkspaceSetupProgressMessage = z.infer<typeof WorkspaceSetupProgressMessageSchema>;
@@ -7685,12 +7606,4 @@ export function wrapSessionMessage(sessionMsg: SessionOutboundMessage): WSOutbou
     type: "session",
     message: sessionMsg,
   };
-}
-
-export function parseServerInfoStatusPayload(payload: unknown): ServerInfoStatusPayload | null {
-  const parsed = ServerInfoStatusPayloadSchema.safeParse(payload);
-  if (!parsed.success) {
-    return null;
-  }
-  return parsed.data;
 }

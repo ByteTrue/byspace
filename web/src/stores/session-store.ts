@@ -34,8 +34,8 @@ import type {
   AgentPersistenceHandle,
   AgentHandoffRecovery,
 } from "@/protocol/agent-types";
+import type { ServerInfoStatusPayload } from "@/protocol/server-info";
 import type {
-  ServerInfoStatusPayload,
   ProjectPlacementPayload,
   WorkspaceDescriptorPayload,
   WorkspaceProjectDescriptorPayload,

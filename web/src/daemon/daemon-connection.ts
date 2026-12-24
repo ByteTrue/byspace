@@ -6,13 +6,13 @@ import { ConnectionSubscriptions, type TimelineSubscription } from "./connection
 import type { z } from "zod";
 import type { AgentAttentionNotificationPayload } from "@/protocol/agent-attention-notification";
 import type { McpHubConfigSetRequest } from "@/protocol/mcp-hub/rpc-schemas";
+import { parseServerInfoStatusPayload, type ServerInfoStatusPayload } from "@/protocol/server-info";
 import {
   AgentCreateFailedStatusPayloadSchema,
   AgentCreatedStatusPayloadSchema,
   AgentRefreshedStatusPayloadSchema,
   AgentResumedStatusPayloadSchema,
   CheckoutRenameBranchResponseSchema,
-  parseServerInfoStatusPayload,
   RenameTerminalResponseSchema,
   TerminalShellDetectResponseSchema,
   RestartRequestedStatusPayloadSchema,
@@ -29,7 +29,6 @@ import {
   type HostSummary,
   type HostUpdate,
   type HelloClientInfo,
-  type ServerInfoStatusPayload,
   type SessionScope,
   type McpServerStatus,
   type McpServerCredential,
