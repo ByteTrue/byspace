@@ -1406,16 +1406,44 @@ func (s *Server) handleFileExtraOps(ctx context.Context, sink frameSink, msgType
 		// The protocol sends only metadata here; the bytes follow as binary
 		// FileBegin/FileChunk/FileEnd frames on the same socket. Reading a `data` field (which
 		// the schema does not have) produced an empty file every time.
-		var req struct {
-			RequestID  string  `json:"requestId"`
-			FileName   string  `json:"fileName"`
-			MimeType   string  `json:"mimeType"`
-			Size       float64 `json:"size"`
-			ModifiedAt string  `json:"modifiedAt"`
+		var base struct {
+			RequestID string `json:"requestId"`
 		}
-		_ = json.Unmarshal(raw, &req)
+		_ = json.Unmarshal(raw, &base)
+		var req struct {
+			RequestID  string          `json:"requestId"`
+			FileName   string          `json:"fileName"`
+			MimeType   string          `json:"mimeType"`
+			Size       float64         `json:"size"`
+			ModifiedAt json.RawMessage `json:"modifiedAt"`
+		}
+		if err := json.Unmarshal(raw, &req); err != nil {
+			s.cancelPendingUpload(base.RequestID)
+			_ = s.sendSessionMsg(ctx, sink, "file.upload.response", map[string]any{
+				"requestId": base.RequestID,
+				"file":      nil,
+				"error":     "invalid file upload request: " + err.Error(),
+			})
+			return
+		}
+		modifiedAt := ""
+		if len(req.ModifiedAt) > 0 {
+			validModifiedAt := false
+			if strings.TrimSpace(string(req.ModifiedAt)) != "null" {
+				validModifiedAt = json.Unmarshal(req.ModifiedAt, &modifiedAt) == nil
+			}
+			if !validModifiedAt {
+				s.cancelPendingUpload(req.RequestID)
+				_ = s.sendSessionMsg(ctx, sink, "file.upload.response", map[string]any{
+					"requestId": req.RequestID,
+					"file":      nil,
+					"error":     "invalid modifiedAt: expected a string",
+				})
+				return
+			}
+		}
 
-		upload, uploadErr := s.beginUpload(req.RequestID, req.FileName, req.MimeType, int64(req.Size))
+		upload, uploadErr := s.beginUpload(req.RequestID, req.FileName, req.MimeType, int64(req.Size), modifiedAt)
 		if uploadErr != nil {
 			_ = s.sendSessionMsg(ctx, sink, "file.upload.response", map[string]any{
 				"requestId": req.RequestID,
