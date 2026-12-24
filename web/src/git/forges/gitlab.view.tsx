@@ -19,12 +19,12 @@ import {
   countGitlabPipelineJobs,
   deriveGitlabApprovals,
   deriveGitlabPipelineSummary,
-  GitlabMergeFactsSchema,
   isPipelineActiveStatus,
   type GitlabApprovals,
   type GitlabMergeFacts,
   type GitlabPipelineSummary,
 } from "@/git/forges/gitlab";
+import { GitlabMergeFactsSchema } from "@/protocol/gitlab-merge-facts";
 import {
   CheckPresentationSummaryPill,
   Section,

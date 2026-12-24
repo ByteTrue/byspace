@@ -107,25 +107,191 @@ function moduleSpecifiers(sf) {
   return specifiers;
 }
 
-function exportedSchemaNames(sf) {
-  const names = [];
-  for (const statement of sf.statements) {
-    if (!ts.isVariableStatement(statement)) continue;
-    const isExported = statement.modifiers?.some(
-      (modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword,
-    );
-    if (!isExported) continue;
+function hasModifier(node, kind) {
+  return node.modifiers?.some((modifier) => modifier.kind === kind) ?? false;
+}
+
+function isAmbientStatement(statement) {
+  return hasModifier(statement, ts.SyntaxKind.DeclareKeyword);
+}
+
+function isSchemaName(name) {
+  return name.length > "Schema".length && name.endsWith("Schema");
+}
+
+function addBindingNames(name, target) {
+  if (ts.isIdentifier(name)) {
+    target.add(name.text);
+  } else if (ts.isObjectBindingPattern(name) || ts.isArrayBindingPattern(name)) {
+    for (const element of name.elements) {
+      if (ts.isBindingElement(element)) addBindingNames(element.name, target);
+    }
+  }
+}
+
+function recordDeclarationBindings(statement, values, types) {
+  if (ts.isVariableStatement(statement)) {
+    const target = isAmbientStatement(statement) ? types : values;
     for (const declaration of statement.declarationList.declarations) {
-      if (
-        ts.isIdentifier(declaration.name) &&
-        declaration.name.text.length > "Schema".length &&
-        declaration.name.text.endsWith("Schema")
-      ) {
-        names.push(declaration.name.text);
+      addBindingNames(declaration.name, target);
+    }
+    return true;
+  }
+  if (ts.isTypeAliasDeclaration(statement) || ts.isInterfaceDeclaration(statement)) {
+    types.add(statement.name.text);
+    return true;
+  }
+  if (
+    (ts.isFunctionDeclaration(statement) ||
+      ts.isClassDeclaration(statement) ||
+      ts.isEnumDeclaration(statement)) &&
+    statement.name
+  ) {
+    const target = isAmbientStatement(statement) ? types : values;
+    target.add(statement.name.text);
+    return true;
+  }
+  return false;
+}
+
+function recordImportBindings(statement, types, imports) {
+  if (ts.isImportEqualsDeclaration(statement)) {
+    (statement.isTypeOnly ? types : imports).add(statement.name.text);
+    return;
+  }
+  if (!ts.isImportDeclaration(statement) || !statement.importClause) return;
+  const clause = statement.importClause;
+  const addImport = (name, typeOnly) => {
+    (typeOnly ? types : imports).add(name);
+  };
+  if (clause.name) addImport(clause.name.text, clause.isTypeOnly);
+  const namedBindings = clause.namedBindings;
+  if (namedBindings && ts.isNamedImports(namedBindings)) {
+    for (const element of namedBindings.elements) {
+      addImport(element.name.text, clause.isTypeOnly || element.isTypeOnly);
+    }
+  } else if (namedBindings && ts.isNamespaceImport(namedBindings)) {
+    addImport(namedBindings.name.text, clause.isTypeOnly);
+  }
+}
+
+function topLevelBindings(sf) {
+  const values = new Set();
+  const types = new Set();
+  const imports = new Set();
+  for (const statement of sf.statements) {
+    if (recordDeclarationBindings(statement, values, types)) continue;
+    recordImportBindings(statement, types, imports);
+  }
+  return { values, types, imports };
+}
+
+function addAliasedSchemaName(names, localName, exportedName) {
+  if (isSchemaName(exportedName)) names.add(exportedName);
+  else if (isSchemaName(localName)) names.add(localName);
+}
+
+function unwrapExpression(expression) {
+  let current = expression;
+  while (
+    ts.isParenthesizedExpression(current) ||
+    ts.isAsExpression(current) ||
+    ts.isSatisfiesExpression(current) ||
+    ts.isNonNullExpression(current) ||
+    ts.isTypeAssertionExpression(current)
+  ) {
+    current = current.expression;
+  }
+  return current;
+}
+
+function isZodSchemaExpression(expression) {
+  let current = unwrapExpression(expression);
+  while (true) {
+    if (ts.isCallExpression(current)) {
+      current = unwrapExpression(current.expression);
+      continue;
+    }
+    if (ts.isPropertyAccessExpression(current)) {
+      if (ts.isIdentifier(current.expression) && current.expression.text === "z") return true;
+      current = unwrapExpression(current.expression);
+      continue;
+    }
+    return ts.isIdentifier(current) && current.text === "z";
+  }
+}
+
+function defaultSchemaName(expression, bindings) {
+  const current = unwrapExpression(expression);
+  if (ts.isIdentifier(current)) {
+    const name = current.text;
+    if (bindings.imports.has(name)) return null;
+    if (bindings.types.has(name) && !bindings.values.has(name)) return null;
+    return isSchemaName(name) ? name : null;
+  }
+  if ((ts.isFunctionExpression(current) || ts.isClassExpression(current)) && current.name) {
+    return isSchemaName(current.name.text) ? current.name.text : null;
+  }
+  return isZodSchemaExpression(current) ? "default" : null;
+}
+
+function exportedDeclarationSchemaNames(statement) {
+  if (isAmbientStatement(statement) || !hasModifier(statement, ts.SyntaxKind.ExportKeyword)) {
+    return [];
+  }
+  if (ts.isVariableStatement(statement)) {
+    const names = new Set();
+    for (const declaration of statement.declarationList.declarations) {
+      addBindingNames(declaration.name, names);
+    }
+    return [...names];
+  }
+  if (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) {
+    return statement.name ? [statement.name.text] : [];
+  }
+  if (ts.isEnumDeclaration(statement)) return [statement.name.text];
+  return [];
+}
+
+function exportedClauseSchemaNames(statement, bindings) {
+  if (statement.isTypeOnly || !statement.exportClause) return [];
+  if (ts.isNamespaceExport(statement.exportClause)) {
+    const name = statement.exportClause.name.text;
+    return isSchemaName(name) ? [name] : [];
+  }
+  if (!ts.isNamedExports(statement.exportClause)) return [];
+  const fromModule = statement.moduleSpecifier !== undefined;
+  const isForwardedImport = (name) =>
+    !fromModule &&
+    (bindings.imports.has(name) || (bindings.types.has(name) && !bindings.values.has(name)));
+  const names = new Set();
+  for (const element of statement.exportClause.elements) {
+    if (element.isTypeOnly) continue;
+    const exportedName = element.name.text;
+    const localName = element.propertyName?.text ?? exportedName;
+    if (isForwardedImport(localName)) continue;
+    addAliasedSchemaName(names, localName, exportedName);
+  }
+  return [...names];
+}
+
+function exportedSchemaNames(sf) {
+  const bindings = topLevelBindings(sf);
+  const names = new Set();
+  for (const statement of sf.statements) {
+    if (ts.isExportDeclaration(statement)) {
+      for (const name of exportedClauseSchemaNames(statement, bindings)) names.add(name);
+    } else if (ts.isExportAssignment(statement)) {
+      if (statement.isExportEquals) continue;
+      const name = defaultSchemaName(statement.expression, bindings);
+      if (name) names.add(name);
+    } else {
+      for (const name of exportedDeclarationSchemaNames(statement)) {
+        if (isSchemaName(name)) names.add(name);
       }
     }
   }
-  return names.sort();
+  return [...names].sort();
 }
 
 function isPureReExport(sf) {
