@@ -10,7 +10,7 @@ The reason is mobile performance. A captured 353 KB provider snapshot cost about
 
 Generated validators preserve unknown keys where Zod object parsing strips them. The client dispatch path uses known `type` and payload fields, so this passthrough behavior is accepted for inbound messages. The wire format is unchanged.
 
-Provider model normalization is a parser-side compatibility shim in the client consumers that need it. Newer daemons normalize at the provider registry source.
+Keep normalization at the consumer boundary. For example, an unusable display hostname or version becomes null without discarding the daemon identity. Attachment validation preserves the wire context kind; the composer and daemon client decide which kinds to keep.
 
 ## Codegen Ownership
 
@@ -29,6 +29,7 @@ Generation runs automatically before `web`'s `dev`, `build`, `typecheck`, and `p
 zod-aot is exact-pinned and young enough that compiler patches are treated as part of the protocol tree. `web/src/protocol/validation/ws-outbound.test.ts` keeps small regression tests for the patched cases:
 
 - discriminated-union branch output must propagate `.default()` fields
+- nested checkout variants must accept boolean tags, reject string lookalikes and require both roots for a BySpace worktree. The pinned compiler builds a string-keyed switch for direct literal tags and drops nested branches. The generator uses sequential validation for non-string or nested discriminators.
 - current sequential item routing must accept `tool_call`-like status branches
 - generated runtime imports must keep `.js` extensions for packaged Node ESM
 - the generated WebSocket envelope accepts a minimal valid message and rejects a corrupted one

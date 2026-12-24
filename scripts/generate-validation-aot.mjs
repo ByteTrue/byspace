@@ -68,7 +68,26 @@ async function ensureZodAotDiscriminatedUnionOutputPatch() {
   await writeFile(discriminatedUnionPath, discriminatedUnionEmitter);
 }
 
+// The switch emitter stringifies discriminator values and skips nested unions.
+// Keep its fast path for direct string tags only. Other branches still compile
+// through zod-aot's sequential union path, including their literal checks.
+async function ensureZodAotDiscriminatorMappingPatch() {
+  const path = resolve(zodAotRoot, "dist/core/extract/extractors/union.js");
+  const extractor = await readFile(path, "utf8");
+  const before = "if (def.discriminator) {";
+  const after = `if (def.discriminator && def.options.every((option) => {
+        const field = option._zod.def.shape?.[def.discriminator]?._zod.def;
+        return field?.type === "literal" && field.values.every((value) => typeof value === "string");
+    })) {`;
+  if (extractor.includes(after)) return;
+  if (!extractor.includes(before)) {
+    throw new Error("zod-aot union extractor changed; update the discriminator mapping patch");
+  }
+  await writeFile(path, extractor.replace(before, after));
+}
+
 await Promise.all([
+  ensureZodAotDiscriminatorMappingPatch(),
   ensureZodAotRuntimeImportExtensionPatch(),
   ensureZodAotDiscriminatedUnionOutputPatch(),
 ]);

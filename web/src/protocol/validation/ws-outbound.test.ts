@@ -119,6 +119,41 @@ describe("WS outbound zod-aot validation", () => {
     }
   });
 
+  it("routes nested checkout variants by boolean tags without accepting string tags", async () => {
+    const schema = await compileInlineSchema(`
+const Git = z.discriminatedUnion("isBySpaceOwnedWorktree", [
+  z.object({ isGit: z.literal(true), isBySpaceOwnedWorktree: z.literal(false), worktreeRoot: z.string(), mainRepoRoot: z.string().nullable() }),
+  z.object({ isGit: z.literal(true), isBySpaceOwnedWorktree: z.literal(true), worktreeRoot: z.string(), mainRepoRoot: z.string() }),
+]);
+const SourceSchema = z.object({
+  checkout: z.discriminatedUnion("isGit", [
+    z.object({ isGit: z.literal(false), isBySpaceOwnedWorktree: z.literal(false), worktreeRoot: z.null(), mainRepoRoot: z.null() }),
+    Git,
+  ]),
+});
+`);
+    const directory = {
+      isGit: false,
+      isBySpaceOwnedWorktree: false,
+      worktreeRoot: null,
+      mainRepoRoot: null,
+    };
+    const git = { ...directory, isGit: true, worktreeRoot: "/repo" };
+    const owned = { ...git, isBySpaceOwnedWorktree: true, mainRepoRoot: "/main" };
+    for (const checkout of [directory, git, owned]) {
+      expect(schema.safeParse({ checkout })).toEqual({ success: true, data: { checkout } });
+    }
+    for (const checkout of [
+      { ...directory, isGit: "false" },
+      { ...git, isGit: "true" },
+      { ...git, isBySpaceOwnedWorktree: "false" },
+      { ...owned, mainRepoRoot: null },
+      { ...owned, worktreeRoot: null },
+    ]) {
+      expect(schema.safeParse({ checkout }).success).toBe(false);
+    }
+  });
+
   it("applies defaults inside discriminated-union branches", async () => {
     const schema = await compileInlineSchema(`
 const SourceSchema = z.discriminatedUnion("type", [

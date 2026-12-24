@@ -5,8 +5,9 @@ export const ServerInfoStatusPayloadSchema = z
   .object({
     status: z.literal("server_info"),
     serverId: z.string().regex(/\S/),
-    hostname: z.string().nullish(),
-    version: z.string().nullish(),
+    // Display metadata is best effort; it must not decide handshake admission.
+    hostname: z.unknown().optional(),
+    version: z.unknown().optional(),
     // Best-effort machine kind detected by the daemon (e.g. "laptop", "mini", "cloud").
     // The UI maps unknown machine kinds to its generic icon.
     machineKind: z.string().nullable().optional(),
@@ -50,6 +51,11 @@ export const ServerInfoStatusPayloadSchema = z
   })
   .passthrough();
 
+function displayString(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  return value.trim() || null;
+}
+
 export function parseServerInfoStatusPayload(payload: unknown) {
   const parsed = ServerInfoStatusPayloadSchema.safeParse(payload);
   if (!parsed.success) return null;
@@ -57,8 +63,8 @@ export function parseServerInfoStatusPayload(payload: unknown) {
   return {
     ...parsed.data,
     serverId: serverId.trim(),
-    hostname: hostname?.trim() || null,
-    version: version?.trim() || null,
+    hostname: displayString(hostname),
+    version: displayString(version),
     ...(webPushPublicKey !== undefined ? { webPushPublicKey: webPushPublicKey.trim() } : {}),
   };
 }

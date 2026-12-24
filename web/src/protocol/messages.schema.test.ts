@@ -75,6 +75,24 @@ describe("wire schema compatibility", () => {
     expect(parseServerInfoStatusPayload({ ...input, permissions: ["unrecognised"] })).toBeNull();
   });
 
+  test("invalid display metadata does not discard server identity or permissions", () => {
+    const input = {
+      status: "server_info",
+      serverId: "srv_1",
+      hostname: 42,
+      version: false,
+      permissions: [],
+      features: { webPush: true },
+    };
+    expect(parseServerInfoStatusPayload(input)).toEqual({
+      ...input,
+      hostname: null,
+      version: null,
+    });
+    expect(parseServerInfoStatusPayload({ ...input, permissions: ["unrecognised"] })).toBeNull();
+    expect(parseServerInfoStatusPayload({ ...input, serverId: false })).toBeNull();
+  });
+
   test("server info strips unknown feature keys", () => {
     const parsed = parseServerInfoStatusPayload({
       status: "server_info",

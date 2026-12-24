@@ -18,10 +18,7 @@ const gitCheckoutFields = {
   worktreeRoot: z.string(),
 };
 
-// Neither boolean distinguishes all three variants. A nested discriminated
-// union also makes zod-aot compare isGit to the string "false" and omit Git.
-const CheckoutSchema = z.union([
-  DirectoryCheckoutSchema,
+const GitCheckoutSchema = z.discriminatedUnion("isBySpaceOwnedWorktree", [
   z.object({
     ...gitCheckoutFields,
     isBySpaceOwnedWorktree: z.literal(false),
@@ -38,7 +35,7 @@ export const ProjectPlacementPayloadSchema = z.object({
   projectKey: z.string(),
   projectName: z.string(),
   workspaceName: z.string().nullable().optional(),
-  checkout: CheckoutSchema,
+  checkout: z.discriminatedUnion("isGit", [DirectoryCheckoutSchema, GitCheckoutSchema]),
 });
 
 export type ProjectPlacementPayload = z.infer<typeof ProjectPlacementPayloadSchema>;
