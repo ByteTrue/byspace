@@ -1,4 +1,5 @@
-import type { AgentAttachment, ForgeSearchItem } from "@/protocol/messages";
+import type { AgentAttachment } from "@/protocol/agent-attachments";
+import type { ForgeSearchItem } from "@/protocol/messages";
 
 export function buildForgeAttachmentFromSearchItem(
   item: ForgeSearchItem | null,

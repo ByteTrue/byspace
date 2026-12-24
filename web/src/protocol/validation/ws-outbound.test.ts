@@ -188,6 +188,41 @@ const SourceSchema = z.object({
     });
   });
 
+  it("matches runtime Zod for raw fork-context text attachments in both validators", () => {
+    const envelope = (attachment: Record<string, unknown>) => ({
+      type: "session",
+      message: {
+        type: "agent.fork_context.response",
+        payload: {
+          requestId: "fork-context",
+          agentId: "agent-1",
+          attachment,
+          itemCount: 1,
+          boundaryMessageId: null,
+          error: null,
+        },
+      },
+    });
+    const chatHistory = {
+      type: "text",
+      mimeType: "text/plain",
+      contextKind: "chat_history",
+      title: "Chat history",
+      text: "Earlier context",
+    };
+    const futureContext = { ...chatHistory, contextKind: "future_context" };
+    for (const schema of [WSOutboundMessageSchema, GeneratedWSOutboundMessageSchema]) {
+      for (const attachment of [chatHistory, futureContext]) {
+        expect(schema.safeParse(envelope(attachment))).toEqual({
+          success: true,
+          data: envelope(attachment),
+        });
+      }
+      expect(schema.safeParse(envelope({ ...chatHistory, contextKind: 7 })).success).toBe(false);
+      expect(schema.safeParse(envelope({ ...chatHistory, text: undefined })).success).toBe(false);
+    }
+  });
+
   it("accepts a minimal valid envelope and rejects a corrupted envelope", () => {
     expect(GeneratedWSOutboundMessageSchema.safeParse({ type: "pong" }).success).toBe(true);
     expect(GeneratedWSOutboundMessageSchema.safeParse({ type: "not_a_message" }).success).toBe(

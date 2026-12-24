@@ -7,6 +7,7 @@ import type { z } from "zod";
 import type { AgentAttentionNotificationPayload } from "@/protocol/agent-attention-notification";
 import type { McpHubConfigSetRequest } from "@/protocol/mcp-hub/rpc-schemas";
 import { parseServerInfoStatusPayload, type ServerInfoStatusPayload } from "@/protocol/server-info";
+import { normalizeAgentAttachments, normalizeTextAttachment } from "@/protocol/agent-attachments";
 import {
   AgentCreateFailedStatusPayloadSchema,
   AgentCreatedStatusPayloadSchema,
@@ -689,6 +690,15 @@ export interface AgentForkContextOptions {
   boundaryCursor?: FetchAgentTimelineCursor;
   boundaryMessageId?: string;
   requestId?: string;
+}
+
+function normalizeFirstAgentContext(
+  context: CreateBySpaceWorktreeRequest["firstAgentContext"],
+): CreateBySpaceWorktreeRequest["firstAgentContext"] {
+  if (!context) return context;
+  const { attachments, ...rest } = context;
+  if (attachments === undefined) return rest;
+  return { ...rest, attachments: normalizeAgentAttachments(attachments) };
 }
 
 type AgentRefreshedStatusPayload = z.infer<typeof AgentRefreshedStatusPayloadSchema>;
@@ -3467,7 +3477,7 @@ export class DaemonConnection {
       ...(options.outputSchema ? { outputSchema: options.outputSchema } : {}),
       ...(options.images && options.images.length > 0 ? { images: options.images } : {}),
       ...(options.attachments && options.attachments.length > 0
-        ? { attachments: options.attachments }
+        ? { attachments: normalizeAgentAttachments(options.attachments) }
         : {}),
       ...(options.worktree ? { worktree: options.worktree } : {}),
       ...(options.autoArchive !== undefined ? { autoArchive: options.autoArchive } : {}),
@@ -4110,7 +4120,10 @@ export class DaemonConnection {
       throw new Error(payload.error);
     }
 
-    return payload;
+    return {
+      ...payload,
+      attachment: payload.attachment ? normalizeTextAttachment(payload.attachment) : null,
+    };
   }
 
   // ============================================================================
@@ -4148,7 +4161,9 @@ export class DaemonConnection {
       ...(options?.activeTurnBehavior ? { activeTurnBehavior: options.activeTurnBehavior } : {}),
       ...(options?.providerSwitch ? { providerSwitch: options.providerSwitch } : {}),
       ...(options?.images ? { images: options.images } : {}),
-      ...(options?.attachments ? { attachments: options.attachments } : {}),
+      ...(options?.attachments
+        ? { attachments: normalizeAgentAttachments(options.attachments) }
+        : {}),
     });
     const payload = await this.sendRequest({
       requestId,
@@ -5044,7 +5059,7 @@ export class DaemonConnection {
         ...(input.projectId !== undefined ? { projectId: input.projectId } : {}),
         worktreeSlug: input.worktreeSlug,
         ...(input.firstAgentContext !== undefined
-          ? { firstAgentContext: input.firstAgentContext }
+          ? { firstAgentContext: normalizeFirstAgentContext(input.firstAgentContext) }
           : {}),
         ...(input.refName !== undefined ? { refName: input.refName } : {}),
         ...(input.action !== undefined ? { action: input.action } : {}),
@@ -5067,7 +5082,7 @@ export class DaemonConnection {
         type: "workspace.create.request",
         source: input.source,
         ...(input.firstAgentContext !== undefined
-          ? { firstAgentContext: input.firstAgentContext }
+          ? { firstAgentContext: normalizeFirstAgentContext(input.firstAgentContext) }
           : {}),
       },
       responseType: "workspace.create.response",

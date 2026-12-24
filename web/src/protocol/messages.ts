@@ -5,25 +5,24 @@ import {
   type DaemonPermission,
 } from "./daemon-permissions.js";
 import {
-  AgentAttachmentSchema,
+  AgentAttachmentsSchema,
+  TextAttachmentSchema,
+  UploadedFileAttachmentSchema,
+} from "./agent-attachments.js";
+import {
   AgentModeSchema,
   AgentPermissionResponseSchema,
   AgentPermissionUpdateSchema,
-  ExternalResourceAttachmentMetadataSchema,
-  ForgeChangeRequestAttachmentSchema,
-  ForgeIssueAttachmentSchema,
-  ReviewAttachmentCommentSchema,
-  ReviewAttachmentContextLineSchema,
-  ReviewAttachmentSchema,
-  TextAttachmentSchema,
-  UploadedFileAttachmentSchema,
-  type AgentAttachment,
+} from "./agent-schemas.js";
+export {
+  AgentModeSchema,
+  AgentPermissionResponseSchema,
+  AgentPermissionUpdateSchema,
+  type AgentMode,
 } from "./agent-schemas.js";
 export {
   AgentAttachmentSchema,
-  AgentModeSchema,
-  AgentPermissionResponseSchema,
-  AgentPermissionUpdateSchema,
+  AgentAttachmentsSchema,
   ExternalResourceAttachmentMetadataSchema,
   ForgeChangeRequestAttachmentSchema,
   ForgeIssueAttachmentSchema,
@@ -33,12 +32,15 @@ export {
   TextAttachmentSchema,
   UploadedFileAttachmentSchema,
   type AgentAttachment,
-  type AgentMode,
+  type ExternalResourceAttachmentMetadata,
   type ForgeChangeRequestAttachment,
   type ForgeIssueAttachment,
   type ReviewAttachment,
+  type ReviewAttachmentComment,
+  type ReviewAttachmentContextLine,
+  type TextAttachment,
   type UploadedFileAttachment,
-} from "./agent-schemas.js";
+} from "./agent-attachments.js";
 import {
   WorkspaceScriptTunnelSchema,
   TunnelExposureStateSchema,
@@ -1559,22 +1561,6 @@ export const WorkspaceRecoveryRestoreRequestSchema = z.object({
   requestId: z.string(),
 });
 
-function normalizeAgentAttachments(input: unknown): AgentAttachment[] {
-  if (!Array.isArray(input)) {
-    return [];
-  }
-  const normalized: AgentAttachment[] = [];
-  for (const item of input) {
-    const parsed = AgentAttachmentSchema.safeParse(item);
-    if (parsed.success) {
-      normalized.push(parsed.data);
-    }
-  }
-  return normalized;
-}
-
-const AgentAttachmentsSchema = z.unknown().transform(normalizeAgentAttachments).optional();
-
 export const ChangeRequestCheckoutSourceSchema = z.object({
   kind: z.literal("change_request"),
   forge: z.string().optional(),
@@ -1597,7 +1583,7 @@ export const SendAgentMessageSchema = z.object({
   messageId: z.string().optional(), // Client-provided ID for deduplication
   activeTurnBehavior: ActiveTurnBehaviorSchema.optional(),
   images: z.array(ImageAttachmentSchema).optional(),
-  attachments: AgentAttachmentsSchema,
+  attachments: AgentAttachmentsSchema.optional(),
 });
 
 // ============================================================================
@@ -1768,7 +1754,7 @@ export const SendAgentMessageRequestSchema = z.object({
   providerSwitch: ProviderSwitchSchema.optional(),
   activeTurnBehavior: ActiveTurnBehaviorSchema.optional(),
   images: z.array(ImageAttachmentSchema).optional(),
-  attachments: AgentAttachmentsSchema,
+  attachments: AgentAttachmentsSchema.optional(),
 });
 
 export const WaitForFinishRequestSchema = z.object({
@@ -2365,7 +2351,7 @@ export const CreateAgentRequestMessageSchema = z.object({
   messageId: z.string().optional(),
   outputSchema: z.record(z.string(), z.unknown()).optional(),
   images: z.array(ImageAttachmentSchema).optional(),
-  attachments: AgentAttachmentsSchema,
+  attachments: AgentAttachmentsSchema.optional(),
   worktree: CreateAgentWorktreeTargetSchema.optional(),
   autoArchive: z.boolean().optional(),
   labels: z.record(z.string(), z.string()).default({}),
@@ -3140,7 +3126,7 @@ export const BySpaceWorktreeArchiveRequestSchema = z.object({
 
 export const FirstAgentContextSchema = z.object({
   prompt: z.string().optional(),
-  attachments: AgentAttachmentsSchema,
+  attachments: AgentAttachmentsSchema.optional(),
 });
 
 export const CreateBySpaceWorktreeRequestSchema = z.object({

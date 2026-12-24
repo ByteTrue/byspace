@@ -98,7 +98,8 @@ import { requestWorkspaceDraftAgent } from "@/composer/draft/create-agent-reques
 import { buildWorkspaceDraftAgentConfig } from "@/screens/workspace/workspace-draft-agent-config";
 import type { MessagePayload } from "@/composer/types";
 import type { UserComposerAttachment } from "@/attachments/types";
-import type { AgentAttachment, CheckoutWorktree, ForgeSearchItem } from "@/protocol/messages";
+import type { AgentAttachment } from "@/protocol/agent-attachments";
+import type { CheckoutWorktree, ForgeSearchItem } from "@/protocol/messages";
 import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { AgentProvider } from "@/protocol/agent-types";
 import type { WorkspaceDraftTabSetup, WorkspaceTabTarget } from "@/workspace-tabs/model";

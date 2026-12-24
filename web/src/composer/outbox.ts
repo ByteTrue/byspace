@@ -3,14 +3,17 @@ import type { ComposerAttachment } from "@/attachments/types";
 import type { QueuedComposerMessage } from "@/composer/actions";
 import { ReviewDraftCommentSchema } from "@/review/state";
 import {
-  ProviderSwitchSchema,
   ReviewAttachmentSchema,
   TextAttachmentSchema,
-} from "@/protocol/messages";
+  normalizeTextAttachment,
+} from "@/protocol/agent-attachments";
+import { ProviderSwitchSchema } from "@/protocol/messages";
 import { AttachmentMetadataSchema, UserComposerAttachmentSchema } from "@/stores/draft-store/state";
 
 // Keep attachment references, never image bytes. A partially valid entry cannot
 // be sent safely: dropping a review or a selection would change the instruction.
+const StoredTextAttachmentSchema = TextAttachmentSchema.transform(normalizeTextAttachment);
+
 const Attachment: z.ZodType<ComposerAttachment> = z.union([
   UserComposerAttachmentSchema,
   z.strictObject({
@@ -68,7 +71,7 @@ const Attachment: z.ZodType<ComposerAttachment> = z.union([
   z.strictObject({
     kind: z.literal("chat_history"),
     id: z.string(),
-    attachment: TextAttachmentSchema,
+    attachment: StoredTextAttachmentSchema,
     source: z.object({
       serverId: z.string(),
       agentId: z.string(),

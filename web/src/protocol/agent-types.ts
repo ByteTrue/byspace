@@ -1,4 +1,5 @@
-import type { AgentAttachment, AgentMode, AgentPermissionResponse } from "./agent-schemas.js";
+import type { AgentAttachment } from "./agent-attachments.js";
+import type { AgentMode, AgentPermissionResponse } from "./agent-schemas.js";
 
 export type { AgentMode, AgentPermissionResponse } from "./agent-schemas.js";
 
