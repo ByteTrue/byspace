@@ -12,6 +12,7 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/store"
+	"github.com/ByteTrue/byspace/internal/testutil"
 )
 
 func TestMain(m *testing.M) {
@@ -30,10 +31,12 @@ func TestMain(m *testing.M) {
 	if os.Getenv("BYSPACE_PROVIDER_HELPER") == "acp-conformance" {
 		os.Exit(runCLIACPConformanceHelper())
 	}
+	restoreEnv := testutil.IsolateProcessEnv()
 	code := m.Run()
 	if builtBySpaceDir != "" {
 		_ = os.RemoveAll(builtBySpaceDir)
 	}
+	restoreEnv()
 	os.Exit(code)
 }
 
