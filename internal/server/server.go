@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -965,10 +966,7 @@ func (s *Server) Close() error {
 	for _, a := range s.agents {
 		agents = append(agents, a)
 	}
-	for _, a := range s.pendingArchiveCloses {
-		agents = append(agents, a)
-	}
-	s.pendingArchiveCloses = nil
+	archived := maps.Clone(s.pendingArchiveCloses)
 	terms := make([]*terminal.Session, 0, len(s.terminals))
 	for _, t := range s.terminals {
 		terms = append(terms, t)
@@ -987,6 +985,16 @@ func (s *Server) Close() error {
 		go func(sk frameSink) { _ = sk.Close(wsCloseServerShutdown, "Server shutting down") }(sink)
 	}
 
+	// A timed-out archive still owns the provider close. Join that attempt
+	// with the same deadline; report a timeout instead of starting a second
+	// close or telling the restart path that it is safe to replace us.
+	for id, a := range archived {
+		if err := a.closeForArchive(); err != nil {
+			closeErrors = append(closeErrors, fmt.Errorf("close archived agent %s: %w", id, err))
+			continue
+		}
+		s.finishArchiveClose(id, a)
+	}
 	for _, a := range agents {
 		if a.session == nil {
 			continue
@@ -996,12 +1004,6 @@ func (s *Server) Close() error {
 		a.closing.Store(true)
 		// ACP and Codex Close is deliberately nonblocking inside an event callback. Drain that
 		// callback before closing the launch gate so its valid completion persistence is counted.
-		if pending := a.archiveShutdown.done; pending != nil {
-			// A timeout retained the provider close. Join it before retrying.
-			if err := <-pending; err == nil {
-				continue
-			}
-		}
 		if err := closeProviderAndWait(a.session); err != nil {
 			closeErrors = append(closeErrors, err)
 		}

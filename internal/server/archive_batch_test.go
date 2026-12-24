@@ -409,6 +409,53 @@ func TestProjectRemovePublishesCommitDespiteFailedProviderClose(t *testing.T) {
 	}
 }
 
+// The entire tree is durable by the time the first child closes. A later
+// child's process can exit in that window and unregister its own runtime.
+func TestArchivePublishesCommittedChildThatExitedDuringCascade(t *testing.T) {
+	srv := newAgentCreateTestServer(t)
+	root := seedArchiveAgent(t, srv, store.AgentRecord{ID: "root", Cwd: t.TempDir()})
+	child := seedArchiveAgent(t, srv, store.AgentRecord{ID: "child", Cwd: root.Cwd, Labels: map[string]string{ParentAgentIDLabel: root.ID}})
+	leaf := seedArchiveAgent(t, srv, store.AgentRecord{ID: "leaf", Cwd: root.Cwd, Labels: map[string]string{ParentAgentIDLabel: child.ID}})
+	childPeer, leafPeer := newRecordingNativeSession(), newRecordingNativeSession()
+	attachRecordingSession(t, srv, child, childPeer)
+	attachRecordingSession(t, srv, leaf, leafPeer)
+	leafPeer.onClose(func() error {
+		childPeer.Emit(map[string]any{"type": "process_exit"})
+		return nil
+	})
+	observer := attachRecordingSink(srv)
+	committed, err := srv.archiveAgentLifecycle(t.Context(), root.ID, "cascade")
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := srv.store.GetAgent(child.ID)
+	if err != nil || saved == nil || saved.ArchivedAt == nil || *saved.ArchivedAt != *committed.Root.ArchivedAt {
+		t.Fatalf("child was not archived with its parent: %+v %v", saved, err)
+	}
+	var updates, notices int
+	for _, frame := range decodeRecordedMessages(t, observer) {
+		message, _ := frame["message"].(map[string]any)
+		payload, _ := message["payload"].(map[string]any)
+		switch message["type"] {
+		case "agent_update":
+			agent, _ := payload["agent"].(map[string]any)
+			if agent["id"] == child.ID && agent["archivedAt"] == *saved.ArchivedAt {
+				updates++
+			}
+		case "agent_archived":
+			if payload["agentId"] == child.ID && payload["archivedAt"] == *saved.ArchivedAt {
+				notices++
+			}
+		}
+	}
+	if updates != 1 || notices != 1 {
+		t.Errorf("committed child lost its archive notification: updates=%d notices=%d", updates, notices)
+	}
+	if committed.shutdownErr != nil || childPeer.closes() != 1 {
+		t.Errorf("did not drain the exited child: closes=%d error=%v", childPeer.closes(), committed.shutdownErr)
+	}
+}
+
 func TestArchiveRefusesSupersededNativeOwnerBeforeCallingProvider(t *testing.T) {
 	srv := newAgentCreateTestServerAt(t, t.TempDir())
 	rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "switched", Cwd: t.TempDir()})

@@ -21,7 +21,7 @@ func (owner archiveOwner) matches(mp *managedPi) bool {
 
 // Workspace deletion and reactivation both require the provider to finish
 // delivering callbacks, not just acknowledge a close request.
-func (mp *managedPi) closeForWorkspaceArchive() error {
+func (mp *managedPi) closeForArchive() error {
 	mp.closing.Store(true)
 	return mp.archiveShutdown.wait(func() error {
 		mp.stopAndDrainUsage()
@@ -43,7 +43,7 @@ func (s *Server) retryArchiveClose(id string) error {
 		return errors.New("server is closing")
 	}
 	defer s.bgWg.Done()
-	if err := mp.closeForWorkspaceArchive(); err != nil {
+	if err := mp.closeForArchive(); err != nil {
 		return err
 	}
 	s.finishArchiveClose(id, mp)
@@ -170,20 +170,23 @@ func (s *Server) ownsArchive(records []store.AgentRecord, owners map[string]arch
 	return true
 }
 
-// Every record is durable before the first close, revocation or notification.
-func (s *Server) retireArchivedAgents(saved store.ArchivePlan, owners map[string]archiveOwner) error {
-	var shutdownErr error
-	for _, rec := range saved.Agents {
+// Move the whole batch out of the active registry before any Close can
+// deliver a process_exit for another member. An exit during the Store commit
+// can already have unregistered the captured session; it still needs draining.
+// A missing key in the result means a different runtime owns that ID now.
+func (s *Server) claimArchiveRuntimes(records []store.AgentRecord, owners map[string]archiveOwner) map[string]*managedPi {
+	retired := make(map[string]*managedPi, len(records))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, rec := range records {
 		owner := owners[rec.ID]
-		s.mu.Lock()
 		mp := s.agents[rec.ID]
+		if mp == nil {
+			mp = owner.runtime
+		}
 		if !owner.matches(mp) {
-			s.mu.Unlock()
-			shutdownErr = errors.Join(shutdownErr, store.ErrArchiveChanged)
 			continue
 		}
-		// A concurrent checkout removal must see the writer even inside a
-		// synchronous Close callback, before we know whether shutdown failed.
 		if mp != nil && mp.session != nil {
 			if s.pendingArchiveCloses == nil {
 				s.pendingArchiveCloses = make(map[string]*managedPi)
@@ -191,22 +194,34 @@ func (s *Server) retireArchivedAgents(saved store.ArchivePlan, owners map[string
 			s.pendingArchiveCloses[rec.ID] = mp
 		}
 		delete(s.agents, rec.ID)
-		s.mu.Unlock()
+		retired[rec.ID] = mp
+	}
+	return retired
+}
+
+// Every record is durable before the first close, revocation or notification.
+func (s *Server) retireArchivedAgents(saved store.ArchivePlan, owners map[string]archiveOwner) error {
+	retired := s.claimArchiveRuntimes(saved.Agents, owners)
+	var shutdownErr error
+	for _, rec := range saved.Agents {
+		mp, claimed := retired[rec.ID]
 		if mp != nil && mp.session != nil {
 			if id, _ := mp.session.ActiveTurn(); id != "" {
 				s.broadcastTurnCanceled(mp.recordSnapshot(), id, "agent archived")
 			}
-			closeRuntime := mp.closeSession
-			if saved.Root == nil {
-				closeRuntime = mp.closeForWorkspaceArchive
-			}
-			if err := closeRuntime(); err != nil {
+			if err := mp.closeForArchive(); err != nil {
 				shutdownErr = errors.Join(shutdownErr, err)
 			} else {
 				s.finishArchiveClose(rec.ID, mp)
 			}
 		}
-		s.revokeAgentMCPTokenQuietly(rec.ID)
+		if claimed {
+			s.revokeAgentMCPTokenQuietly(rec.ID)
+		} else {
+			// Don't close or revoke a replacement. The committed archive
+			// still invalidates every client's active list.
+			shutdownErr = errors.Join(shutdownErr, store.ErrArchiveChanged)
+		}
 		s.noteAgentArchived(rec.ID)
 		s.broadcastAgentUpdate(rec)
 		if saved.Root != nil && rec.ID != saved.Root.ID {

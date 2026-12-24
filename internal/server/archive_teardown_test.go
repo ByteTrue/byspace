@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -76,6 +77,66 @@ func (s blockedArchiveSession) Close() error {
 	return errors.New("provider tree still alive")
 }
 
+// While delivering an event ACP and Codex can acknowledge Close before the
+// subscriber has returned. Only CloseAndWait signals the end of delivery.
+type deliveringArchiveSession struct {
+	*recordingNativeSession
+	deliveryDone chan struct{}
+}
+
+func (s *deliveringArchiveSession) Close() error { return nil }
+
+func (s *deliveringArchiveSession) CloseAndWait() error {
+	<-s.deliveryDone
+	return s.recordingNativeSession.Close()
+}
+
+func TestAgentArchiveWaitsForProviderDeliveryBeforeReopening(t *testing.T) {
+	for _, target := range []string{"root", "child"} {
+		t.Run(target, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				srv := newAgentCreateTestServer(t)
+				root := seedArchiveAgent(t, srv, store.AgentRecord{ID: "root", Cwd: t.TempDir()})
+				child := seedArchiveAgent(t, srv, store.AgentRecord{ID: "child", Cwd: root.Cwd, Labels: map[string]string{ParentAgentIDLabel: root.ID}})
+				rec := map[string]store.AgentRecord{root.ID: root, child.ID: child}[target]
+				peer := &deliveringArchiveSession{newRecordingNativeSession(), make(chan struct{})}
+				if _, err := srv.registerAgentSession(rec, peer); err != nil {
+					t.Fatal(err)
+				}
+				archived := make(chan error, 1)
+				go func() { archived <- srv.archiveAgentByID(t.Context(), root.ID, "archive") }()
+				synctest.Wait()
+				if saved, err := srv.store.GetAgent(target); err != nil || saved == nil || saved.ArchivedAt == nil {
+					t.Errorf("expected a committed archive before provider drain: %+v %v", saved, err)
+				}
+				reopened := make(chan error, 1)
+				go func() {
+					_, err := srv.unarchiveAgent(t.Context(), target)
+					reopened <- err
+				}()
+				synctest.Wait()
+				if saved, err := srv.store.GetAgent(target); err != nil || saved == nil || saved.ArchivedAt == nil {
+					t.Errorf("reopened while the old session was still delivering: %+v %v", saved, err)
+				}
+				if err := srv.checkDirectoryWriters(root.Cwd); err == nil {
+					t.Error("checkout released while a provider callback was still running")
+				}
+				close(peer.deliveryDone)
+				if err := <-archived; err != nil {
+					t.Fatal(err)
+				}
+				if err := <-reopened; err != nil {
+					t.Fatal(err)
+				}
+				if saved, err := srv.store.GetAgent(target); err != nil || saved == nil || saved.ArchivedAt != nil || peer.closes() != 1 {
+					t.Fatalf("reopen after provider drain: %+v %v closes=%d", saved, err, peer.closes())
+				}
+				nativeCalls(t, peer.recordingNativeSession, []bool{true})
+			})
+		})
+	}
+}
+
 type delayedArchiveClose struct {
 	providers.ManagedSession
 	started chan struct{}
@@ -88,17 +149,63 @@ func (s *delayedArchiveClose) CloseAndWait() error {
 	return nil
 }
 
+func TestServerCloseBoundsPendingArchiveShutdown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+		t.Setenv("BYSPACE_NODE_ENV", "development")
+		srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test", SkipProviderCatalogWarmup: true}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		peer := &delayedArchiveClose{
+			ManagedSession: newRecordingNativeSession(),
+			started:        make(chan struct{}, 2), release: make(chan struct{}),
+		}
+		release := sync.OnceFunc(func() { close(peer.release) })
+		shutdown := sync.OnceValue(srv.Close)
+		defer func() {
+			release()
+			_ = shutdown()
+		}()
+		rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "shutdown", Cwd: t.TempDir()})
+		if _, err := srv.registerAgentSession(rec, peer); err != nil {
+			t.Fatal(err)
+		}
+		if err := srv.archiveAgentByID(t.Context(), rec.ID, "archive"); err == nil || !strings.Contains(err.Error(), "timed out") {
+			t.Fatalf("expected committed archive with pending provider close: %v", err)
+		}
+		<-peer.started
+		done := make(chan error, 1)
+		go func() { done <- shutdown() }()
+		select {
+		case err := <-done:
+			if err == nil || !strings.Contains(err.Error(), "timed out") {
+				t.Errorf("shutdown did not report a still-running provider: %v", err)
+			}
+		case <-time.After(time.Minute):
+			t.Error("server shutdown did not bound the pending archive close")
+			release()
+			<-done
+		}
+		select {
+		case <-peer.started:
+			t.Error("server started another close while the first was still blocked")
+		default:
+		}
+	})
+}
+
 func TestWorkspaceArchiveRetryJoinsTimedOutClose(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		peer := &delayedArchiveClose{started: make(chan struct{}, 2), release: make(chan struct{})}
 		mp := &managedPi{session: peer}
 		// The virtual clock advances to the shutdown deadline while the peer is blocked.
-		if err := mp.closeForWorkspaceArchive(); err == nil || !strings.Contains(err.Error(), "timed out") {
+		if err := mp.closeForArchive(); err == nil || !strings.Contains(err.Error(), "timed out") {
 			t.Fatalf("did not report the shutdown deadline: %v", err)
 		}
 		<-peer.started
 		retry := make(chan error, 1)
-		go func() { retry <- mp.closeForWorkspaceArchive() }()
+		go func() { retry <- mp.closeForArchive() }()
 		synctest.Wait()
 		select {
 		case <-peer.started:

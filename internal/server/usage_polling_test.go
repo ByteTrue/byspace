@@ -228,7 +228,7 @@ func TestRuntimeCloseDrainsUsageBeforeClosingProvider(t *testing.T) {
 		closeRuntime func(*managedPi) error
 	}{
 		{"replacement", (*managedPi).closeSession},
-		{"workspace archive", (*managedPi).closeForWorkspaceArchive},
+		{"workspace archive", (*managedPi).closeForArchive},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
