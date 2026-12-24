@@ -20,6 +20,7 @@ import {
   executeSteps,
   parseAuditArgs,
   planServerShardTasks,
+  runTestTasks,
   summarizeGoTest,
 } from "./audit.mjs";
 
@@ -129,21 +130,67 @@ function readPids(fixture) {
   return pids;
 }
 
-test("audit environment strips ambient BySpace and Pi variables from child processes", async () => {
-  const sanitized = sanitizeEnv(
-    {
-      PATH: process.env.PATH,
-      KEEP_ME: "yes",
-      BYSPACE_HOME: "/real/home",
-      byspace_host: "secret",
-      PI_CODING_AGENT_DIR: "/real/pi",
-      pi_command: "pi",
-    },
-    { FORCE_COLOR: "0" },
-  );
+test("audit environment isolates provider credentials and keeps Go toolchain settings", async () => {
+  const source = {
+    PATH: process.env.PATH,
+    PATHEXT: ".EXE;.CMD",
+    GOCACHE: "/fixture/go-cache",
+    GOMODCACHE: "/fixture/go-mod",
+    GOPATH: "/fixture/go-path",
+    GOROOT: "/fixture/go-root",
+    GOFLAGS: "-p=2",
+    GOTOOLCHAIN: "local",
+    KEEP_ME: "yes",
+    BYSPACE_HOME: "/real/home",
+    byspace_host: "secret",
+    PI_CODING_AGENT_DIR: "/real/pi",
+    pi_command: "pi",
+    CLAUDE_CONFIG_DIR: "/real/claude",
+    CLAUDE_CODE_OAUTH_TOKEN: "fixture-claude-token",
+    ANTHROPIC_API_KEY: "fixture-anthropic-key",
+    ANTHROPIC_BASE_URL: "https://fixture.invalid",
+    CODEX_HOME: "/real/codex",
+    OPENAI_API_KEY: "fixture-openai-key",
+    OPENAI_BASE_URL: "https://fixture.invalid",
+    OPENCODE_SERVER_PASSWORD: "fixture-opencode-value",
+    OPENCODE_CONFIG_DIR: "/real/opencode",
+    GEMINI_API_KEY: "fixture-gemini-key",
+    GH_TOKEN: "fixture-gh-token",
+    GITHUB_TOKEN: "fixture-github-token",
+  };
+  const sanitized = sanitizeEnv(source, { FORCE_COLOR: "0" });
   assert.equal(sanitized.KEEP_ME, "yes");
   assert.equal(sanitized.FORCE_COLOR, "0");
-  for (const key of ["BYSPACE_HOME", "byspace_host", "PI_CODING_AGENT_DIR", "pi_command"]) {
+  for (const key of [
+    "PATH",
+    "PATHEXT",
+    "GOCACHE",
+    "GOMODCACHE",
+    "GOPATH",
+    "GOROOT",
+    "GOFLAGS",
+    "GOTOOLCHAIN",
+  ]) {
+    assert.equal(sanitized[key], source[key], key);
+  }
+  for (const key of [
+    "BYSPACE_HOME",
+    "byspace_host",
+    "PI_CODING_AGENT_DIR",
+    "pi_command",
+    "CLAUDE_CONFIG_DIR",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_BASE_URL",
+    "CODEX_HOME",
+    "OPENAI_API_KEY",
+    "OPENAI_BASE_URL",
+    "OPENCODE_SERVER_PASSWORD",
+    "OPENCODE_CONFIG_DIR",
+    "GEMINI_API_KEY",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+  ]) {
     assert.equal(Object.hasOwn(sanitized, key), false, key);
   }
 
@@ -151,15 +198,14 @@ test("audit environment strips ambient BySpace and Pi variables from child proce
     process.execPath,
     [
       "-e",
-      `console.log(JSON.stringify({ keep: process.env.KEEP_ME, byspace: process.env.BYSPACE_HOME, pi: process.env.PI_CODING_AGENT_DIR, color: process.env.FORCE_COLOR }));`,
+      `console.log(JSON.stringify({ keep: process.env.KEEP_ME, byspace: process.env.BYSPACE_HOME, pi: process.env.PI_CODING_AGENT_DIR, key: process.env.ANTHROPIC_API_KEY, cache: process.env.GOCACHE, color: process.env.FORCE_COLOR }));`,
     ],
     {
       env: sanitizeEnv(
         {
-          ...process.env,
+          ...source,
           KEEP_ME: "yes",
-          BYSPACE_HOME: "/real/home",
-          PI_CODING_AGENT_DIR: "/real/pi",
+          ANTHROPIC_API_KEY: "fixture-anthropic-key",
         },
         { FORCE_COLOR: "0" },
       ),
@@ -170,8 +216,16 @@ test("audit environment strips ambient BySpace and Pi variables from child proce
   assert.equal(result.ok, true, result.out);
   assert.deepEqual(JSON.parse(result.out.trim()), {
     keep: "yes",
+    cache: "/fixture/go-cache",
     color: "0",
   });
+
+  const explicit = sanitizeEnv(
+    { ANTHROPIC_API_KEY: "ambient", GOCACHE: "/fixture/go-cache" },
+    { ANTHROPIC_API_KEY: "fixture-explicit" },
+  );
+  assert.equal(explicit.ANTHROPIC_API_KEY, "fixture-explicit");
+  assert.equal(explicit.GOCACHE, "/fixture/go-cache");
 });
 
 test("audited commands report success, failure status, timeout and cancellation traps", async () => {
@@ -372,6 +426,232 @@ test("server shard planning covers every Go test exactly once and propagates tim
     "github.com/ByteTrue/byspace/internal/cli",
   );
   assert.ok(all.every((task) => task.timeoutMs === 999));
+});
+
+test("server shards run one at a time while other packages run concurrently", async () => {
+  const tasks = [
+    {
+      kind: "server-shard",
+      label: `${SERVER_IMPORT_PATH} [shard 1/2]`,
+      testBin: "fixture",
+      cwd: "/fixture",
+      args: [],
+      timeoutMs: 50_000,
+      shard: "1/2",
+    },
+    {
+      kind: "server-shard",
+      label: `${SERVER_IMPORT_PATH} [shard 2/2]`,
+      testBin: "fixture",
+      cwd: "/fixture",
+      args: [],
+      timeoutMs: 50_000,
+      shard: "2/2",
+    },
+    {
+      kind: "package",
+      label: "example.test/internal/a",
+      testBin: "fixture",
+      cwd: "/fixture",
+      args: [],
+      timeoutMs: 50_000,
+    },
+    {
+      kind: "package",
+      label: "example.test/internal/b",
+      testBin: "fixture",
+      cwd: "/fixture",
+      args: [],
+      timeoutMs: 50_000,
+    },
+    {
+      kind: "package",
+      label: "example.test/internal/c",
+      testBin: "fixture",
+      cwd: "/fixture",
+      args: [],
+      timeoutMs: 50_000,
+    },
+  ];
+  const server1 = tasks[0].label;
+  const server2 = tasks[1].label;
+  const pkgA = tasks[2].label;
+  const pkgB = tasks[3].label;
+  const pkgC = tasks[4].label;
+  const kindByLabel = new Map(tasks.map((task) => [task.label, task.kind]));
+  const active = new Map();
+  const resolvers = new Map();
+  const peak = { server: 0, package: 0, total: 0 };
+
+  const running = runTestTasks(tasks, {
+    concurrency: 3,
+    env: {},
+    verbose: false,
+    hadGitRoot: false,
+    gitRootMarker: "",
+    runCommand: async (_cmd, _args, options) => {
+      const label = options.label;
+      active.set(label, kindByLabel.get(label));
+      const kinds = [...active.values()];
+      peak.server = Math.max(peak.server, kinds.filter((kind) => kind === "server-shard").length);
+      peak.package = Math.max(peak.package, kinds.filter((kind) => kind === "package").length);
+      peak.total = Math.max(peak.total, active.size);
+      return await new Promise((resolve) => {
+        resolvers.set(label, () => {
+          active.delete(label);
+          resolve({ ok: true, out: "", status: 0 });
+        });
+      });
+    },
+  });
+
+  await waitUntil(() => active.has(server1) && active.has(pkgA) && active.has(pkgB), 5000);
+  assert.equal(active.has(server2), false, "second server shard started concurrently");
+  assert.equal(peak.server, 1);
+  assert.equal(peak.package, 2);
+  assert.equal(peak.total, 3);
+
+  resolvers.get(server1)();
+  await waitUntil(() => active.has(server2), 5000);
+  assert.equal(active.has(server1), false);
+  assert.equal(peak.server, 1);
+
+  resolvers.get(pkgA)();
+  await waitUntil(() => active.has(pkgC), 5000);
+  assert.equal(active.has(pkgB), true);
+  assert.equal(active.has(pkgC), true);
+
+  resolvers.get(pkgB)();
+  resolvers.get(pkgC)();
+  resolvers.get(server2)();
+  const result = await running;
+  assert.equal(result.ok, true);
+  assert.equal(peak.server, 1);
+  assert.equal(peak.package, 2);
+  assert.equal(peak.total, 3);
+});
+
+test("server shards stay serialized when the audit targets only internal/server", async () => {
+  const tasks = [1, 2, 3].map((index) => ({
+    kind: "server-shard",
+    label: `${SERVER_IMPORT_PATH} [shard ${index}/3]`,
+    testBin: "fixture",
+    cwd: "/fixture",
+    args: [],
+    timeoutMs: 50_000,
+    shard: `${index}/3`,
+  }));
+  const active = new Set();
+  const resolvers = new Map();
+  let peak = 0;
+  const running = runTestTasks(tasks, {
+    concurrency: 3,
+    env: {},
+    verbose: false,
+    hadGitRoot: false,
+    gitRootMarker: "",
+    runCommand: async (_cmd, _args, options) => {
+      active.add(options.label);
+      peak = Math.max(peak, active.size);
+      return await new Promise((resolve) => {
+        resolvers.set(options.label, () => {
+          active.delete(options.label);
+          resolve({ ok: true, out: "", status: 0 });
+        });
+      });
+    },
+  });
+  for (const task of tasks) {
+    await waitUntil(() => active.has(task.label), 5000);
+    assert.equal(active.size, 1);
+    assert.equal(peak, 1);
+    resolvers.get(task.label)();
+  }
+  assert.equal((await running).ok, true);
+  assert.equal(peak, 1);
+});
+
+test("task failures, panics and empty selections stay visible in non-verbose summaries", async () => {
+  const serverTask = {
+    kind: "server-shard",
+    label: `${SERVER_IMPORT_PATH} [shard 1/2]`,
+    testBin: "fixture",
+    cwd: "/fixture",
+    args: [],
+    timeoutMs: 50_000,
+    shard: "1/2",
+  };
+  const packageTask = {
+    kind: "package",
+    label: "example.test/internal/helper",
+    testBin: "fixture",
+    cwd: "/fixture",
+    args: [],
+    timeoutMs: 50_000,
+  };
+  const baseOptions = {
+    concurrency: 2,
+    env: {},
+    verbose: false,
+    hadGitRoot: false,
+    gitRootMarker: "",
+  };
+
+  const failed = await runTestTasks([serverTask], {
+    ...baseOptions,
+    runCommand: async () => ({
+      ok: false,
+      out: "--- FAIL: TestBroken (0.00s)\nFAIL\n",
+      status: 1,
+    }),
+  });
+  assert.equal(failed.ok, false);
+  const failedSummary = summarizeGoTest(failed.out, failed.ok, false);
+  assert.match(failedSummary, /失败 1 个:/);
+  assert.ok(failedSummary.includes(`${SERVER_IMPORT_PATH} [shard 1/2]`), failedSummary);
+  assert.match(failedSummary, /TestBroken/);
+
+  const panicked = await runTestTasks([serverTask], {
+    ...baseOptions,
+    runCommand: async () => ({
+      ok: false,
+      out: "panic: goroutine boom\n\ngoroutine 1 [running]:\n",
+      status: 2,
+    }),
+  });
+  assert.equal(panicked.ok, false);
+  const panicSummary = summarizeGoTest(panicked.out, panicked.ok, false);
+  assert.ok(panicSummary.includes(`${SERVER_IMPORT_PATH} [shard 1/2]`), panicSummary);
+  assert.match(panicSummary, /panic/i);
+  assert.doesNotMatch(panicSummary, /详见 --verbose/);
+
+  const noMatch = await runTestTasks([packageTask], {
+    ...baseOptions,
+    runCommand: async () => ({
+      ok: true,
+      out: "testing: warning: no tests to run\nPASS\n",
+      status: 0,
+    }),
+  });
+  assert.equal(noMatch.ok, false);
+  assert.notEqual(noMatch.status, 0);
+  assert.match(noMatch.out, /testing: warning: no tests to run/);
+  assert.ok(noMatch.out.includes(packageTask.label), noMatch.out);
+  const noMatchSummary = summarizeGoTest(noMatch.out, noMatch.ok, false);
+  assert.ok(noMatchSummary.includes(packageTask.label), noMatchSummary);
+  assert.match(noMatchSummary, /没有运行任何测试/);
+  assert.doesNotMatch(noMatchSummary, /全部通过/);
+
+  const skipped = await runTestTasks([packageTask], {
+    ...baseOptions,
+    runCommand: async () => ({
+      ok: true,
+      out: "--- SKIP: TestPlatform (0.00s)\nPASS\n",
+      status: 0,
+    }),
+  });
+  assert.equal(skipped.ok, true);
+  assert.equal(summarizeGoTest(skipped.out, skipped.ok, false), "全部通过");
 });
 
 test("a checkout change during audited work invalidates an otherwise passing result", async () => {

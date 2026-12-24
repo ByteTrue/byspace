@@ -4,13 +4,18 @@ import { captureCheckoutState, checkoutChanged } from "./audit-checkout.mjs";
 
 export const DEFAULT_PACKAGE_TIMEOUT_MS = 300_000;
 
-const ISOLATED_ENV_KEY = /^(?:BYSPACE_|PI_)/i;
+// Provider CLIs read config and credentials from ambient variables. Keep Go
+// toolchain variables (PATH, GOCACHE, GOPATH, GOROOT, GOFLAGS, GOTOOLCHAIN,
+// etc.) intact; only strip application and provider-specific families.
+const ISOLATED_ENV_KEY =
+  /^(?:BYSPACE_|PI_|ANTHROPIC_|CLAUDE_|CODEX_|OPENAI_|OPENROUTER_|OPENCODE_|GEMINI_|COPILOT_|ZAI_|DASHSCOPE_|DEEPSEEK_|GROQ_|MISTRAL_|OLLAMA_|XAI_|GH_|AZURE_OPENAI_|GOOGLE_(?:API_KEY|APPLICATION_CREDENTIALS)|GITHUB_(?:TOKEN|ENTERPRISE_TOKEN)$)/i;
 
 // Audit child processes must never inherit the daemon connection or provider
 // configuration of the shell that launched the audit. The Go test entrypoints
 // also clear these internally, but Python/Node helpers and spawned test binaries
 // still receive whatever the parent environment carries unless the launcher
-// strips it first.
+// strips it first. Callers can still opt a fixture into an explicit env via the
+// `env` option to the Go test runner.
 export function sanitizeEnv(source = process.env, overrides = {}) {
   const env = {};
   for (const [key, value] of Object.entries(source)) {
