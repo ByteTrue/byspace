@@ -1295,7 +1295,11 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 			return true
 		}
 		if err := b.applyChiefPreference("provider", pName, func() error {
-			if rec, _ := b.activeAgentForSessionKey(msg.SessionKey); rec != nil && rec.Provider != pName {
+			rec, err := b.activeAgentForSessionKey(msg.SessionKey)
+			if err != nil {
+				return err
+			}
+			if rec != nil && rec.Provider != pName {
 				return b.srv.switchAgentHarness(rec, pName)
 			}
 			return nil
@@ -1636,16 +1640,13 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 
 // Persist before changing a live session. If the provider refuses the change,
 // restore the saved default and do not announce a successful update.
-func (b *chiefBridge) applyChiefPreference(key string, value any, apply func() error) error {
-	previous, _ := b.srv.store.LoadDaemonConfig()["chief"].(map[string]any)
-	save := func(v any) error {
-		return b.srv.store.SaveDaemonConfig(map[string]any{"chief": map[string]any{key: v}})
-	}
-	if err := save(value); err != nil {
+func (b *chiefBridge) applyChiefPreference(key, value string, apply func() error) error {
+	undo, err := b.srv.store.SaveChiefPreference(key, value)
+	if err != nil {
 		return err
 	}
 	if err := apply(); err != nil {
-		return errors.Join(err, save(previous[key]))
+		return errors.Join(err, undo())
 	}
 	cfg := b.loadConfig()
 	b.mu.Lock()

@@ -2015,14 +2015,73 @@ func (s *Store) SaveDaemonConfigChecked(patch map[string]any) (map[string]any, e
 		disk["agents"] = agents
 	}
 
-	b, err := json.MarshalIndent(disk, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("encode daemon config: %w", err)
-	}
-	if err := home.WriteAtomic(cfgPath, append(b, '\n'), 0o600); err != nil {
+	if err := writeDaemonConfigDisk(cfgPath, disk); err != nil {
 		return nil, err
 	}
 	return cur, nil
+}
+
+func writeDaemonConfigDisk(path string, disk map[string]any) error {
+	b, err := json.MarshalIndent(disk, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode daemon config: %w", err)
+	}
+	return home.WriteAtomic(path, append(b, '\n'), 0o600)
+}
+
+// SaveChiefPreference returns a compensating write for a rejected live change.
+// An absent key must remain absent, and a newer preference must win.
+func (s *Store) SaveChiefPreference(key, value string) (undo func() error, err error) {
+	var prior any
+	var present bool
+	err = s.editChiefConfig(func(cfg map[string]any) {
+		prior, present = cfg[key]
+		cfg[key] = value
+	})
+	if err != nil {
+		return nil, err
+	}
+	return func() error {
+		return s.editChiefConfig(func(cfg map[string]any) {
+			if cfg[key] != value {
+				return
+			}
+			if present {
+				cfg[key] = prior
+			} else {
+				delete(cfg, key)
+			}
+		})
+	}, nil
+}
+
+func (s *Store) editChiefConfig(edit func(map[string]any)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	unlock, err := lockDaemonConfig(s.homeDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	disk, err := readDaemonConfigDisk(s.homeDir)
+	if err != nil {
+		return err
+	}
+	daemon, _ := disk["daemon"].(map[string]any)
+	if daemon == nil {
+		daemon = map[string]any{}
+		disk["daemon"] = daemon
+	}
+	cfg, _ := daemon["chief"].(map[string]any)
+	if cfg == nil {
+		cfg = map[string]any{}
+		daemon["chief"] = cfg
+	}
+	edit(cfg)
+	if _, ok := disk["version"]; !ok {
+		disk["version"] = 1
+	}
+	return writeDaemonConfigDisk(filepath.Join(s.homeDir, "config.json"), disk)
 }
 
 func normalizeAppBaseURL(raw string) string {
