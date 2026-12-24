@@ -672,12 +672,6 @@ func TestLabelRepliesUseExistingWriterInSubmissionOrder(t *testing.T) {
 			if frame.Type == "workspace_update" {
 				continue
 			}
-			if frame.Type == "rpc_error" {
-				requestID, _ := frame.Payload["requestId"].(string)
-				if requestID != "update-missing" {
-					continue
-				}
-			}
 			summaries = append(summaries, labelFrameSummary(t, text))
 		}
 		want := []string{
