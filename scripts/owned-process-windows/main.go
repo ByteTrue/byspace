@@ -8,12 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
 	"unsafe"
 
+	"github.com/ByteTrue/byspace/internal/proc"
 	"golang.org/x/sys/windows"
 )
 
@@ -30,8 +30,7 @@ type options struct {
 }
 
 // Node's child_process cannot create a Job Object atomically at process creation. This
-// helper owns a private kill-on-close job and creates the requested command directly inside
-// it through PROC_THREAD_ATTRIBUTE_JOB_LIST, matching internal/proc/owned_windows.go.
+// helper launches through internal/proc's atomic kill-on-close job mechanism.
 // The helper stays alive until every process in the job exits, reporting the root exit code
 // and allowing the parent to stop the job after a root exit. It also exits if its Node parent
 // disappears so the job handle closes and the kernel terminates the whole tree.
@@ -255,40 +254,6 @@ func run(opts options) (uint32, bool, error) {
 	if err != nil {
 		return 0, false, err
 	}
-	application, err := windows.UTF16PtrFromString(executable)
-	if err != nil {
-		return 0, false, err
-	}
-	line, err := windows.UTF16PtrFromString(commandLine(command, args, opts.verbatim))
-	if err != nil {
-		return 0, false, err
-	}
-
-	job, err := windows.CreateJobObject(nil, nil)
-	if err != nil {
-		return 0, false, fmt.Errorf("owned-process: create job: %w", err)
-	}
-	defer windows.CloseHandle(job)
-	limits := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
-	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	if _, err = windows.SetInformationJobObject(
-		job,
-		windows.JobObjectExtendedLimitInformation,
-		uintptr(unsafe.Pointer(&limits)),
-		uint32(unsafe.Sizeof(limits)),
-	); err != nil {
-		return 0, false, fmt.Errorf("owned-process: configure job: %w", err)
-	}
-
-	attributes, err := windows.NewProcThreadAttributeList(2)
-	if err != nil {
-		return 0, false, fmt.Errorf("owned-process: attribute list: %w", err)
-	}
-	defer attributes.Delete()
-	const procThreadAttributeJobList = 0x0002000d
-	if err = attributes.Update(procThreadAttributeJobList, unsafe.Pointer(&job), unsafe.Sizeof(job)); err != nil {
-		return 0, false, fmt.Errorf("owned-process: job attribute: %w", err)
-	}
 
 	stdio := make([]preparedHandle, 3)
 	closeStdio := func() {
@@ -308,46 +273,26 @@ func run(opts options) (uint32, bool, error) {
 		}
 		stdio[index] = prepared
 	}
-	handles := []windows.Handle{stdio[0].handle, stdio[1].handle, stdio[2].handle}
-	if err = attributes.Update(
-		windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-		unsafe.Pointer(&handles[0]),
-		uintptr(len(handles))*unsafe.Sizeof(handles[0]),
-	); err != nil {
-		return 0, false, fmt.Errorf("owned-process: handle list: %w", err)
-	}
-
-	startup := windows.StartupInfoEx{ProcThreadAttributeList: attributes.List()}
-	startup.Cb = uint32(unsafe.Sizeof(startup))
-	startup.Flags = windows.STARTF_USESTDHANDLES
-	startup.StdInput, startup.StdOutput, startup.StdErr = handles[0], handles[1], handles[2]
-	flags := uint32(windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_UNICODE_ENVIRONMENT)
+	flags := uint32(0)
 	if opts.hide {
 		flags |= windows.CREATE_NO_WINDOW
 	}
-	var created windows.ProcessInformation
-	if err = windows.CreateProcess(
-		application,
-		line,
-		nil,
-		nil,
-		true,
-		flags,
-		nil,
-		nil,
-		&startup.StartupInfo,
-		&created,
-	); err != nil {
+	created, err := proc.LaunchOwnedJob(proc.OwnedJobLaunch{
+		Application:   executable,
+		CommandLine:   commandLine(command, args, opts.verbatim),
+		Stdio:         proc.OwnedJobStdio{Stdin: stdio[0].handle, Stdout: stdio[1].handle, Stderr: stdio[2].handle},
+		CreationFlags: flags,
+	})
+	if err != nil {
 		return 0, false, fmt.Errorf("owned-process: launch %s: %w", command, err)
 	}
-	runtime.KeepAlive(job)
-	runtime.KeepAlive(handles)
+	job := created.JobHandle
+	defer windows.CloseHandle(job)
+	defer windows.CloseHandle(created.ProcessHandle)
 	closeStdio()
 	closeOwnStdio()
-	_ = windows.CloseHandle(created.Thread)
-	defer windows.CloseHandle(created.Process)
 
-	stopped, err := waitForRoot(created.Process, opts, parent)
+	stopped, err := waitForRoot(created.ProcessHandle, opts, parent)
 	if err != nil {
 		return 0, true, err
 	}
@@ -358,7 +303,7 @@ func run(opts options) (uint32, bool, error) {
 		return 1, true, nil
 	}
 	var exitCode uint32
-	if err = windows.GetExitCodeProcess(created.Process, &exitCode); err != nil {
+	if err = windows.GetExitCodeProcess(created.ProcessHandle, &exitCode); err != nil {
 		return 0, true, fmt.Errorf("owned-process: exit code: %w", err)
 	}
 	if opts.rootStatusPath != "" {
