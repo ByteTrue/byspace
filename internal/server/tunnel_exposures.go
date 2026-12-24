@@ -18,8 +18,9 @@ type tunnelExposureHandle interface {
 }
 
 type tunnelExposureProviderEvents struct {
-	OnEvent  func(state, url, stability, detail, errText string)
-	OnClosed func(errText string)
+	OnEvent       func(state, url, stability, detail, errText string)
+	OnClosed      func(errText string)
+	OnCloseFailed func(errText string)
 }
 
 type tunnelExposureProvider interface {
@@ -30,6 +31,12 @@ type tunnelExposureProvider interface {
 	DocsURL() string
 	Status(ctx context.Context) map[string]any
 	Open(ctx context.Context, exposureID string, target map[string]any, events tunnelExposureProviderEvents) (tunnelExposureHandle, error)
+}
+
+type tunnelExposureCloseJob struct {
+	done   chan struct{}
+	closed bool
+	err    error
 }
 
 type tunnelExposureRecord struct {
@@ -59,6 +66,7 @@ type tunnelExposureManager struct {
 	mu             sync.Mutex
 	providers      map[string]tunnelExposureProvider
 	exposures      map[string]*tunnelExposureRecord
+	closeJobs      map[string]*tunnelExposureCloseJob
 	listeners      []func()
 	eventListeners map[int]func(tunnelManagerEvent)
 	nextEventSubID int
@@ -79,6 +87,7 @@ func newTunnelExposureManager() *tunnelExposureManager {
 	m := &tunnelExposureManager{
 		providers:      make(map[string]tunnelExposureProvider),
 		exposures:      make(map[string]*tunnelExposureRecord),
+		closeJobs:      make(map[string]*tunnelExposureCloseJob),
 		eventListeners: map[int]func(tunnelManagerEvent){},
 		eventWake:      make(chan struct{}, 1),
 		notifyWake:     make(chan struct{}, 1),
@@ -494,6 +503,29 @@ func (m *tunnelExposureManager) open(ctx context.Context, input struct {
 			m.enqueueListeners(listeners)
 			m.emitEvent(tunnelManagerEvent{Kind: "exposure.changed", ExposureID: exposureID, Error: errText, Exposure: finalSnapshot})
 		},
+		OnCloseFailed: func(errText string) {
+			m.transitionMu.Lock()
+			defer m.transitionMu.Unlock()
+			m.mu.Lock()
+			current, ok := m.exposures[exposureID]
+			if !ok || current == nil || current.closing || current.closeFailed {
+				m.mu.Unlock()
+				return
+			}
+			message := errText
+			if message == "" {
+				message = "The tunnel provider could not clean up its process tree"
+			}
+			current.State = "error"
+			current.Error = &message
+			current.closeFailed = true
+			current.UpdatedAt = formatHostTime(time.Now())
+			snapshot := m.snapshotLocked(current)
+			listeners := append([]func(){}, m.listeners...)
+			m.mu.Unlock()
+			m.enqueueListeners(listeners)
+			m.emitEvent(tunnelManagerEvent{Kind: "exposure.changed", ExposureID: exposureID, Error: message, Exposure: snapshot})
+		},
 	}
 	handle, err := provider.Open(ctx, exposureID, target, events)
 	if err != nil {
@@ -553,25 +585,47 @@ func (m *tunnelExposureManager) snapshotExposure(exposureID string) map[string]a
 }
 
 func (m *tunnelExposureManager) closeExposure(ctx context.Context, exposureID string) (bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	m.transitionMu.Lock()
 	m.mu.Lock()
 	record, ok := m.exposures[exposureID]
-	if !ok || record == nil {
-		m.mu.Unlock()
-		m.transitionMu.Unlock()
-		return false, nil
+	job := m.closeJobs[exposureID]
+	start := false
+	var handle tunnelExposureHandle
+	if (ok && record != nil) && job == nil {
+		handle = record.Handle
+		job = &tunnelExposureCloseJob{done: make(chan struct{})}
+		record.closing = true
+		m.closeJobs[exposureID] = job
+		start = true
 	}
-	if record.closing {
-		m.mu.Unlock()
-		m.transitionMu.Unlock()
-		return false, newHostError("handler_error", "Tunnel exposure is already closing")
-	}
-	handle := record.Handle
-	record.closing = true
 	m.mu.Unlock()
 	m.transitionMu.Unlock()
-	_ = ctx
+	if job == nil {
+		return false, nil
+	}
+	if start {
+		go m.runExposureClose(exposureID, handle, job)
+	}
+	select {
+	case <-job.done:
+		return job.closed, job.err
+	case <-ctx.Done():
+		select {
+		case <-job.done:
+			return job.closed, job.err
+		default:
+			return false, ctx.Err()
+		}
+	}
+}
 
+// runExposureClose owns one cleanup attempt. The manager tracks the job so a caller whose
+// request context cancels can stop waiting without detaching the cleanup, and shutdown can join
+// the same attempt instead of closing the handle twice.
+func (m *tunnelExposureManager) runExposureClose(exposureID string, handle tunnelExposureHandle, job *tunnelExposureCloseJob) {
 	var closeErr error
 	if handle != nil {
 		closeErr = handle.Close()
@@ -579,41 +633,67 @@ func (m *tunnelExposureManager) closeExposure(ctx context.Context, exposureID st
 
 	m.transitionMu.Lock()
 	m.mu.Lock()
-	record, ok = m.exposures[exposureID]
-	if !ok || record == nil {
+	current, ok := m.exposures[exposureID]
+	if !ok || current == nil {
 		m.mu.Unlock()
 		m.transitionMu.Unlock()
-		return false, closeErr
-	}
-	if closeErr != nil {
-		record.closing = false
-		record.closeFailed = true
+		job.closed = false
+		job.err = nil
+	} else if closeErr != nil {
+		current.closing = false
+		current.closeFailed = true
 		message := fmt.Sprintf("Could not close tunnel: %v", closeErr)
-		record.State = "error"
-		record.Error = &message
-		record.UpdatedAt = formatHostTime(time.Now())
-		snapshot := m.snapshotLocked(record)
+		current.State = "error"
+		current.Error = &message
+		current.UpdatedAt = formatHostTime(time.Now())
+		snapshot := m.snapshotLocked(current)
 		listeners := append([]func(){}, m.listeners...)
 		m.mu.Unlock()
 		m.enqueueListeners(listeners)
 		m.emitEvent(tunnelManagerEvent{Kind: "exposure.changed", ExposureID: exposureID, Error: message, Exposure: snapshot})
 		m.transitionMu.Unlock()
-		return false, fmt.Errorf("could not close tunnel: %w", closeErr)
+		job.closed = false
+		job.err = fmt.Errorf("could not close tunnel: %w", closeErr)
+	} else {
+		current.Handle = nil
+		current.closing = false
+		current.closeFailed = false
+		current.State = "closed"
+		current.Error = nil
+		current.UpdatedAt = formatHostTime(time.Now())
+		finalSnapshot := m.snapshotLocked(current)
+		delete(m.exposures, exposureID)
+		listeners := append([]func(){}, m.listeners...)
+		m.mu.Unlock()
+		m.enqueueListeners(listeners)
+		m.emitEvent(tunnelManagerEvent{Kind: "exposure.changed", ExposureID: exposureID, Exposure: finalSnapshot})
+		m.transitionMu.Unlock()
+		job.closed = true
+		job.err = nil
 	}
-	record.Handle = nil
-	record.closing = false
-	record.closeFailed = false
-	record.State = "closed"
-	record.Error = nil
-	record.UpdatedAt = formatHostTime(time.Now())
-	finalSnapshot := m.snapshotLocked(record)
-	delete(m.exposures, exposureID)
-	listeners := append([]func(){}, m.listeners...)
+	m.mu.Lock()
+	if m.closeJobs[exposureID] == job {
+		delete(m.closeJobs, exposureID)
+	}
 	m.mu.Unlock()
-	m.enqueueListeners(listeners)
-	m.emitEvent(tunnelManagerEvent{Kind: "exposure.changed", ExposureID: exposureID, Exposure: finalSnapshot})
-	m.transitionMu.Unlock()
-	return true, nil
+	close(job.done)
+}
+
+func (m *tunnelExposureManager) joinActiveCloseJobs() {
+	for {
+		m.mu.Lock()
+		jobs := make([]*tunnelExposureCloseJob, 0, len(m.closeJobs))
+		for _, job := range m.closeJobs {
+			jobs = append(jobs, job)
+		}
+		m.mu.Unlock()
+		if len(jobs) == 0 {
+			return
+		}
+		for _, job := range jobs {
+			<-job.done
+		}
+	}
 }
 
 func (m *tunnelExposureManager) close() error {
@@ -631,6 +711,7 @@ func (m *tunnelExposureManager) close() error {
 			closeErrors = append(closeErrors, err)
 		}
 	}
+	m.joinActiveCloseJobs()
 	return errors.Join(closeErrors...)
 }
 

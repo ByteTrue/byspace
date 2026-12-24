@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -185,6 +187,297 @@ func TestTunnelExposureEventsAreSerializedInOrder(t *testing.T) {
 		if states[i] != wantStates[i] {
 			t.Fatalf("states = %v, want %v", states, wantStates)
 		}
+	}
+}
+
+type blockingCloseTunnelHandle struct {
+	entered     chan struct{}
+	enteredOnce sync.Once
+	release     chan struct{}
+	releaseOnce sync.Once
+	closeErr    error
+
+	mu        sync.Mutex
+	calls     int
+	active    int
+	maxActive int
+}
+
+func newBlockingCloseTunnelHandle(closeErr error) *blockingCloseTunnelHandle {
+	return &blockingCloseTunnelHandle{
+		entered:  make(chan struct{}),
+		release:  make(chan struct{}),
+		closeErr: closeErr,
+	}
+}
+
+func (h *blockingCloseTunnelHandle) Close() error {
+	h.mu.Lock()
+	h.calls++
+	h.active++
+	if h.active > h.maxActive {
+		h.maxActive = h.active
+	}
+	release := h.release
+	h.mu.Unlock()
+	h.enteredOnce.Do(func() { close(h.entered) })
+	<-release
+	h.mu.Lock()
+	h.active--
+	h.mu.Unlock()
+	return h.closeErr
+}
+
+func (h *blockingCloseTunnelHandle) unblock() {
+	h.releaseOnce.Do(func() { close(h.release) })
+}
+
+func (h *blockingCloseTunnelHandle) snapshot() (calls, maxActive int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.calls, h.maxActive
+}
+
+type tunnelCloseOutcome struct {
+	closed bool
+	err    error
+}
+
+func TestTunnelExposureCloseCancellationLeavesCleanupOwnedByManager(t *testing.T) {
+	manager := newTunnelExposureManager()
+	t.Cleanup(func() { _ = manager.close() })
+	handle := newBlockingCloseTunnelHandle(nil)
+	t.Cleanup(handle.unblock)
+	provider := &orderedTestProvider{
+		id: "cancel-close",
+		open: func(_ context.Context, _ string, _ map[string]any, _ tunnelExposureProviderEvents) (tunnelExposureHandle, error) {
+			return handle, nil
+		},
+	}
+	if err := manager.registerProvider(provider); err != nil {
+		t.Fatal(err)
+	}
+	openTestTunnelExposure(t, manager, "cancel-close", "cancel-exposure")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	firstDone := make(chan tunnelCloseOutcome, 1)
+	go func() {
+		closed, err := manager.closeExposure(ctx, "cancel-exposure")
+		firstDone <- tunnelCloseOutcome{closed: closed, err: err}
+	}()
+	select {
+	case <-handle.entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("closeExposure never started handle Close")
+	}
+	cancel()
+	select {
+	case outcome := <-firstDone:
+		if outcome.closed || !errors.Is(outcome.err, context.Canceled) {
+			t.Fatalf("canceled closeExposure = %+v, want context.Canceled without claiming closed", outcome)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("canceled closeExposure kept waiting on the blocked handle Close")
+	}
+	if len(manager.listExposures()) != 1 {
+		t.Fatal("canceling the caller removed the exposure while its cleanup was still running")
+	}
+
+	shutdownStarted := make(chan struct{})
+	shutdownDone := make(chan error, 1)
+	go func() {
+		close(shutdownStarted)
+		shutdownDone <- manager.close()
+	}()
+	<-shutdownStarted
+	runtime.Gosched()
+	select {
+	case err := <-shutdownDone:
+		t.Fatalf("manager close returned while the owned cleanup was still blocked: %v", err)
+	default:
+	}
+
+	handle.unblock()
+	select {
+	case err := <-shutdownDone:
+		if err != nil {
+			t.Fatalf("manager close error = %v, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("manager close did not finish after the owned cleanup completed")
+	}
+	calls, maxActive := handle.snapshot()
+	if calls != 1 || maxActive != 1 {
+		t.Fatalf("handle Close calls=%d maxConcurrent=%d, want one serialized cleanup", calls, maxActive)
+	}
+	if len(manager.listExposures()) != 0 {
+		t.Fatalf("exposures after completed cleanup = %+v, want none", manager.listExposures())
+	}
+}
+
+func TestTunnelExposureShutdownJoinsOwnedCleanupWithCanceledWaiter(t *testing.T) {
+	manager := newTunnelExposureManager()
+	t.Cleanup(func() { _ = manager.close() })
+	closeErr := errors.New("owned cleanup failed")
+	handle := newBlockingCloseTunnelHandle(closeErr)
+	t.Cleanup(handle.unblock)
+	provider := &orderedTestProvider{
+		id: "join-close",
+		open: func(_ context.Context, _ string, _ map[string]any, _ tunnelExposureProviderEvents) (tunnelExposureHandle, error) {
+			return handle, nil
+		},
+	}
+	if err := manager.registerProvider(provider); err != nil {
+		t.Fatal(err)
+	}
+	openTestTunnelExposure(t, manager, "join-close", "join-exposure")
+
+	shutdownDone := make(chan error, 1)
+	go func() { shutdownDone <- manager.close() }()
+	select {
+	case <-handle.entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("shutdown never entered handle Close")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	waiterDone := make(chan error, 1)
+	go func() {
+		_, err := manager.closeExposure(ctx, "join-exposure")
+		waiterDone <- err
+	}()
+	runtime.Gosched()
+	cancel()
+	select {
+	case err := <-waiterDone:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled waiter error = %v, want context.Canceled", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("canceled waiter kept waiting on the owned cleanup")
+	}
+	runtime.Gosched()
+	select {
+	case err := <-shutdownDone:
+		t.Fatalf("manager close bypassed the owned cleanup: %v", err)
+	default:
+	}
+
+	handle.unblock()
+	select {
+	case err := <-shutdownDone:
+		if !errors.Is(err, closeErr) {
+			t.Fatalf("manager close error = %v, want %v", err, closeErr)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("manager close did not finish after owned cleanup release")
+	}
+	calls, maxActive := handle.snapshot()
+	if calls != 1 || maxActive != 1 {
+		t.Fatalf("handle Close calls=%d maxConcurrent=%d, want the single owned cleanup", calls, maxActive)
+	}
+}
+
+func TestTunnelExposureCloseRPCHandlerReturnsOnCancellation(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	handle := newBlockingCloseTunnelHandle(nil)
+	t.Cleanup(handle.unblock)
+	provider := &orderedTestProvider{
+		id: "rpc-cancel-close",
+		open: func(_ context.Context, _ string, _ map[string]any, _ tunnelExposureProviderEvents) (tunnelExposureHandle, error) {
+			return handle, nil
+		},
+	}
+	if err := srv.tunnelManager.registerProvider(provider); err != nil {
+		t.Fatal(err)
+	}
+	openTestTunnelExposure(t, srv.tunnelManager, "rpc-cancel-close", "rpc-cancel")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sink := &recordingSink{}
+	raw := json.RawMessage(`{"requestId":"req-close","exposureId":"rpc-cancel"}`)
+	handlerDone := make(chan struct{})
+	go func() {
+		srv.handleTunnelExposureClose(ctx, sink, raw)
+		close(handlerDone)
+	}()
+	select {
+	case <-handle.entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("RPC close never entered handle Close")
+	}
+	cancel()
+	select {
+	case <-handlerDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("RPC close handler kept waiting after request cancellation")
+	}
+	if sink.count() != 0 {
+		t.Fatalf("canceled RPC close wrote %d frames, want none", sink.count())
+	}
+	handle.unblock()
+	if err := srv.tunnelManager.close(); err != nil {
+		t.Fatalf("manager close error = %v, want nil", err)
+	}
+	calls, maxActive := handle.snapshot()
+	if calls != 1 || maxActive != 1 {
+		t.Fatalf("handle Close calls=%d maxConcurrent=%d, want one cleanup", calls, maxActive)
+	}
+}
+
+func TestTunnelExposureNaturalCloseFailureStaysRetryableAndIgnoresLateCallbacks(t *testing.T) {
+	manager := newTunnelExposureManager()
+	t.Cleanup(func() { _ = manager.close() })
+	handle := &scriptedCloseTunnelHandle{}
+	var providerEvents tunnelExposureProviderEvents
+	provider := &orderedTestProvider{
+		id: "natural-cleanup-failed",
+		open: func(_ context.Context, _ string, _ map[string]any, events tunnelExposureProviderEvents) (tunnelExposureHandle, error) {
+			providerEvents = events
+			return handle, nil
+		},
+	}
+	if err := manager.registerProvider(provider); err != nil {
+		t.Fatal(err)
+	}
+	events := make(chan tunnelManagerEvent, 16)
+	manager.subscribe(func(event tunnelManagerEvent) {
+		if event.Kind == "exposure.changed" && event.Exposure != nil {
+			events <- event
+		}
+	})
+	openTestTunnelExposure(t, manager, "natural-cleanup-failed", "natural-failure")
+	<-events
+
+	providerEvents.OnEvent("ready", "https://natural.example.test", "ephemeral", "", "")
+	waitForTunnelExposureState(t, events, "ready")
+	failure := "Tunnel process exited but its process tree could not be shut down: process tree still alive after forced shutdown"
+	providerEvents.OnCloseFailed(failure)
+	failedEvent := waitForTunnelExposureState(t, events, "error")
+	if message, _ := failedEvent.Exposure["error"].(string); message != failure {
+		t.Fatalf("close-failed error = %q, want %q", message, failure)
+	}
+	if current := manager.getExposure("natural-failure"); current == nil || current["state"] != "error" || current["error"] != failure {
+		t.Fatalf("exposure after cleanup failure = %+v, want visible retryable error", current)
+	}
+
+	providerEvents.OnEvent("ready", "https://late.example.test", "ephemeral", "", "")
+	providerEvents.OnClosed("late process exit")
+	if current := manager.getExposure("natural-failure"); current == nil || current["state"] != "error" || current["error"] != failure {
+		t.Fatalf("late provider callbacks replaced cleanup failure: %+v", current)
+	}
+
+	closed, err := manager.closeExposure(context.Background(), "natural-failure")
+	if !closed || err != nil {
+		t.Fatalf("retry close after cleanup failure = (closed=%v, err=%v), want success", closed, err)
+	}
+	if calls, handleClosed := handle.snapshot(); calls != 1 || !handleClosed {
+		t.Fatalf("handle after retry calls=%d closed=%v, want one successful close", calls, handleClosed)
+	}
+	if manager.getExposure("natural-failure") != nil {
+		t.Fatal("successful retry left the exposure listed")
 	}
 }
 
