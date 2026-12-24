@@ -15,6 +15,7 @@ import (
 func TestSerialQueueAppliesJobsInArrivalOrder(t *testing.T) {
 	queue := newSerialQueue()
 	queue.start()
+	t.Cleanup(queue.stop)
 
 	var mu sync.Mutex
 	var order []int
@@ -184,6 +185,9 @@ func TestSerialQueueStopReleasesWorker(t *testing.T) {
 // Stopping before start leaves no worker behind and still rejects later work.
 func TestSerialQueueStopBeforeStartRejectsWork(t *testing.T) {
 	queue := newSerialQueue()
+	if queue.enqueue(func() { t.Error("a job ran before start") }) {
+		t.Fatal("the queue promised to drain a job without a worker")
+	}
 	queue.stop()
 	queue.start()
 	ran := false

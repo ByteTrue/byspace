@@ -37,14 +37,14 @@ func (q *serialQueue) start() {
 	go q.run()
 }
 
-// enqueue accepts a job unless shutdown has begun, and reports whether it was accepted.
+// enqueue accepts a job only while the worker can drain it.
 func (q *serialQueue) enqueue(job func()) bool {
 	if q == nil {
 		job()
 		return true
 	}
 	q.mu.Lock()
-	if q.stopping {
+	if !q.started || q.stopping {
 		q.mu.Unlock()
 		return false
 	}
@@ -82,6 +82,7 @@ func (q *serialQueue) run() {
 			return
 		}
 		job := q.pending[0]
+		q.pending[0] = nil
 		q.pending = q.pending[1:]
 		q.mu.Unlock()
 		job()

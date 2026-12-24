@@ -21,6 +21,62 @@ import (
 	"github.com/ByteTrue/byspace/internal/terminal"
 )
 
+// A repeated connection ID replaces a data socket. When the first session exits
+// it must not detach the replacement from control-channel cancellation.
+func TestRelayControlLossDrainsReplacementDataSocket(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	control := make(chan *websocket.Conn, 1)
+	data := make(chan struct{}, 2)
+	closed := make(chan struct{}, 2)
+	r := relay.NewServer(relay.Options{ObserveSocket: func(c relay.Connection, ws *websocket.Conn) {
+		if c.ConnectionID() == "" {
+			control <- ws
+		} else {
+			data <- struct{}{}
+		}
+	}})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		r.ServeHTTP(w, req)
+		if req.URL.Query().Get("connectionId") != "" {
+			closed <- struct{}{}
+		}
+	}))
+	defer ts.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = srv.ConnectRelay(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws")
+	}()
+	defer func() { cancel(); <-done }()
+	var ctrl *websocket.Conn
+	select {
+	case ctrl = <-control:
+	case <-ctx.Done():
+		t.Fatal("no relay control connection")
+	}
+	await := func(ch <-chan struct{}, what string) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("timed out waiting for %s", what)
+		}
+	}
+	for range 2 {
+		if err := ctrl.Write(ctx, websocket.MessageText, []byte(`{"type":"connected","connectionId":"repeat"}`)); err != nil {
+			t.Fatal(err)
+		}
+		await(data, "data socket")
+	}
+	await(closed, "replaced socket to close")
+	if err := ctrl.CloseNow(); err != nil {
+		t.Fatal(err)
+	}
+	await(done, "control disconnect to drain the replacement without stopping the supervisor")
+	await(closed, "replacement socket to close")
+}
+
 // observedRelay wraps the real relay and observes its physical server-data sockets. It counts
 // encrypted frames at the same boundary at which the hosted relay would bill a Durable Object
 // invocation; a daemon-side session cleanup assertion alone would not prove that uploads stopped.

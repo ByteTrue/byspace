@@ -1261,62 +1261,58 @@ func (s *Server) connectRelay(ctx context.Context, relayWSURL string, onConnecte
 	// Keep the ping loop and every forwarded data session in the supervisor's drain: when Stop
 	// cancels this connection they must exit before the endpoint is reported stopped.
 	var relayWork sync.WaitGroup
-	pingCtx, stopPing := context.WithCancel(ctx)
-	relayWork.Add(1)
-	go func() {
-		defer relayWork.Done()
+	controlCtx, stopControl := context.WithCancel(ctx)
+	defer func() {
+		stopControl()
+		relayWork.Wait()
+	}()
+	relayWork.Go(func() {
 		ticker := time.NewTicker(relayPingInterval)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-pingCtx.Done():
+			case <-controlCtx.Done():
 				return
 			case <-ticker.C:
-				pctx, cancel := context.WithTimeout(pingCtx, relayPingTimeout)
+				pctx, cancel := context.WithTimeout(controlCtx, relayPingTimeout)
 				err := ctrlWS.Ping(pctx)
 				cancel()
-				if err != nil && pingCtx.Err() == nil {
+				if err != nil && controlCtx.Err() == nil {
 					ctrlWS.CloseNow()
 					return
 				}
 			}
 		}
-	}()
+	})
 
-	activeData := make(map[string]context.CancelFunc)
+	// A connection ID may be reused before its previous data socket finishes
+	// closing. Only the current session can remove that ID from the control map.
+	type dataSession struct{ cancel context.CancelFunc }
+	activeData := make(map[string]*dataSession)
 	var dataMu sync.Mutex
-	defer func() {
-		stopPing()
-		dataMu.Lock()
-		for _, cancel := range activeData {
-			cancel()
-		}
-		dataMu.Unlock()
-		relayWork.Wait()
-	}()
 
 	spawnData := func(cid string) {
 		if cid == "" {
 			return
 		}
+		dctx, cancel := context.WithCancel(controlCtx)
+		session := &dataSession{cancel: cancel}
 		dataMu.Lock()
-		if prev, ok := activeData[cid]; ok {
-			prev()
+		if prev := activeData[cid]; prev != nil {
+			prev.cancel()
 		}
-		dctx, cancel := context.WithCancel(ctx)
-		activeData[cid] = cancel
-		relayWork.Add(1)
+		activeData[cid] = session
 		dataMu.Unlock()
 
-		go func() {
-			defer relayWork.Done()
-			defer func() {
-				dataMu.Lock()
-				delete(activeData, cid)
-				dataMu.Unlock()
-			}()
+		relayWork.Go(func() {
+			defer cancel()
 			_ = s.serveRelayDataConn(dctx, relayWSURL, cid)
-		}()
+			dataMu.Lock()
+			if activeData[cid] == session {
+				delete(activeData, cid)
+			}
+			dataMu.Unlock()
+		})
 	}
 
 	for {
@@ -1341,8 +1337,8 @@ func (s *Server) connectRelay(ctx context.Context, relayWSURL string, onConnecte
 			spawnData(evt.ConnectionID)
 		case "disconnected":
 			dataMu.Lock()
-			if cancel, ok := activeData[evt.ConnectionID]; ok {
-				cancel()
+			if session := activeData[evt.ConnectionID]; session != nil {
+				session.cancel()
 				delete(activeData, evt.ConnectionID)
 			}
 			dataMu.Unlock()
