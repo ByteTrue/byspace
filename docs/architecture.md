@@ -233,7 +233,7 @@ See [SECURITY.md](../SECURITY.md) for the full threat model.
 
 ## WebSocket protocol
 
-Every door — the app, the CLI, the tray — speaks the same WebSocket protocol over a single connection that mixes JSON text frames and a small binary framing for terminal streams. Schemas live in `web/src/protocol/messages.ts`.
+Every door — the app, the CLI, the tray — speaks the same WebSocket protocol over a single connection that mixes JSON text frames and a small binary framing for terminal streams. Wire schemas live under `web/src/protocol/` (`messages.ts` plus domain modules); client persistence schemas live with their state.
 
 **Handshake:**
 

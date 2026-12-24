@@ -12,7 +12,7 @@ For testing rules, see [testing.md](testing.md).
 - **Functional and declarative** over object-oriented.
 - **`function` declarations** over arrow function assignments.
 - **`interface`** over `type` when both work.
-- **No `index.ts` barrel files** that only re-export — they create indirection and circular-dep risk. Import from the source.
+- **No pure re-export modules** (including `index.ts` barrels) — they create indirection and circular-dep risk. Import from the source.
 
 ## Shell scripts
 
