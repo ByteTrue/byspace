@@ -8,7 +8,10 @@ import {
   type WorkspaceFileSearchConnection,
   type WorkspaceFileSearchQueryScope,
 } from "./workspace-file-search";
-import type { WorkspaceFileSearchEntry } from "./workspace-file-search-model";
+import {
+  workspaceFileSearchQueryKey,
+  type WorkspaceFileSearchEntry,
+} from "./workspace-file-search-model";
 
 type SearchPayload = Awaited<ReturnType<WorkspaceFileSearchConnection["getDirectorySuggestions"]>>;
 
@@ -1095,4 +1098,151 @@ it("replaces a failed connection's cached error with the replacement result", as
   await vi.waitFor(() => expect(entriesOf(remounted.current)).toEqual(["fresh-needle.ts"]));
   expect(remounted.current.loading).toBe(false);
   expect(remounted.current.failed).toBe(false);
+});
+
+it("refreshes a different connection after a cancelled same-key refetch instead of showing the previous connection's results", async () => {
+  const oldSearch = createSearchConnection();
+  const refetched = deferred<SearchPayload>();
+  oldSearch.respondWith(async (_options, call) =>
+    call === 1 ? payload(["old-needle.ts"]) : refetched.promise,
+  );
+  const view = renderSearch({
+    enabled: true,
+    query: "needle",
+    scope: { ...baseScope, connection: oldSearch.connection },
+  });
+  await vi.waitFor(() => expect(entriesOf(view.current)).toEqual(["old-needle.ts"]));
+  const queryKey = workspaceFileSearchQueryKey(baseScope.serverId, baseScope.cwd, "needle");
+  const refetchPromise = queryClient.refetchQueries({ queryKey, exact: true });
+  await vi.waitFor(() => expect(oldSearch.requests).toHaveLength(2));
+  await act(async () => {
+    await queryClient.cancelQueries({ queryKey, exact: true });
+    await refetchPromise;
+  });
+
+  const fresh = deferred<SearchPayload>();
+  const newSearch = createSearchConnection();
+  newSearch.respondWith(async () => fresh.promise);
+  const nextScope = { ...baseScope, connection: newSearch.connection, epoch: 2 };
+  view.render({ enabled: false, query: "needle", scope: nextScope });
+  view.render({ enabled: true, query: "needle", scope: nextScope });
+  expect(view.current.loading).toBe(true);
+  expect(view.current.failed).toBe(false);
+  expect(entriesOf(view.current)).toEqual([]);
+  await vi.waitFor(() => expect(newSearch.requests).toHaveLength(1));
+  fresh.resolve(payload(["new-needle.ts"]));
+  await vi.waitFor(() => expect(entriesOf(view.current)).toEqual(["new-needle.ts"]));
+  expect(view.current.loading).toBe(false);
+  expect(view.current.failed).toBe(false);
+});
+
+it("does not start a superseded connection refresh when scopes change synchronously before the refresh runs", async () => {
+  const firstSearch = createSearchConnection();
+  firstSearch.respondWith(async () => payload(["first-needle.ts"]));
+  const view = renderSearch({
+    enabled: true,
+    query: "needle",
+    scope: { ...baseScope, connection: firstSearch.connection },
+  });
+  await vi.waitFor(() => expect(entriesOf(view.current)).toEqual(["first-needle.ts"]));
+
+  const secondPending = deferred<SearchPayload>();
+  const secondSearch = createSearchConnection();
+  secondSearch.respondWith(async () => secondPending.promise);
+  const thirdPending = deferred<SearchPayload>();
+  const thirdSearch = createSearchConnection();
+  thirdSearch.respondWith(async () => thirdPending.promise);
+  view.render({
+    enabled: true,
+    query: "needle",
+    scope: { ...baseScope, connection: secondSearch.connection, epoch: 2 },
+  });
+  view.render({
+    enabled: true,
+    query: "needle",
+    scope: { ...baseScope, connection: thirdSearch.connection, epoch: 3 },
+  });
+  await vi.waitFor(() => expect(thirdSearch.requests).toHaveLength(1));
+  expect(secondSearch.requests).toEqual([]);
+  expect(view.current.loading).toBe(true);
+  expect(entriesOf(view.current)).toEqual([]);
+  thirdPending.resolve(payload(["third-needle.ts"]));
+  await vi.waitFor(() => expect(entriesOf(view.current)).toEqual(["third-needle.ts"]));
+  expect(secondSearch.requests).toEqual([]);
+});
+
+it("does not start a superseded connection refresh when scopes return synchronously to the current scope", async () => {
+  const firstSearch = createSearchConnection();
+  firstSearch.respondWith(async (_options, call) =>
+    call === 1 ? payload(["first-needle.ts"]) : payload(["refreshed-first.ts"]),
+  );
+  const firstScope = { ...baseScope, connection: firstSearch.connection };
+  const view = renderSearch({ enabled: true, query: "needle", scope: firstScope });
+  await vi.waitFor(() => expect(entriesOf(view.current)).toEqual(["first-needle.ts"]));
+
+  const secondPending = deferred<SearchPayload>();
+  const secondSearch = createSearchConnection();
+  secondSearch.respondWith(async () => secondPending.promise);
+  view.render({
+    enabled: true,
+    query: "needle",
+    scope: { ...baseScope, connection: secondSearch.connection, epoch: 2 },
+  });
+  view.render({ enabled: true, query: "needle", scope: firstScope });
+  expect(entriesOf(view.current)).toEqual(["first-needle.ts"]);
+
+  const queryKey = workspaceFileSearchQueryKey(baseScope.serverId, baseScope.cwd, "needle");
+  await queryClient.refetchQueries({ queryKey, exact: true });
+  expect(secondSearch.requests).toEqual([]);
+  await vi.waitFor(() => expect(entriesOf(view.current)).toEqual(["refreshed-first.ts"]));
+});
+
+it("keeps a failed scope's outcome when a manual refetch is cancelled so returning to the older scope refreshes", async () => {
+  const oldSearch = createSearchConnection();
+  oldSearch.respondWith(async (_options, call) =>
+    call === 1 ? payload(["old-needle.ts"]) : payload(["recovered-old-needle.ts"]),
+  );
+  const oldScope = { ...baseScope, connection: oldSearch.connection };
+  const view = renderSearch({ enabled: true, query: "needle", scope: oldScope });
+  await vi.waitFor(() => expect(entriesOf(view.current)).toEqual(["old-needle.ts"]));
+
+  const newSearch = createSearchConnection();
+  const failed = deferred<SearchPayload>();
+  newSearch.respondWith(async () => failed.promise);
+  const nextScope = { ...baseScope, connection: newSearch.connection, epoch: 2 };
+  view.render({ enabled: true, query: "needle", scope: nextScope });
+  expect(entriesOf(view.current)).toEqual([]);
+  await vi.waitFor(() => expect(newSearch.requests).toHaveLength(1));
+  await act(async () => {
+    failed.reject(new Error("replacement unavailable"));
+  });
+  await vi.waitFor(() => expect(view.current.failed).toBe(true));
+  expect(view.current.loading).toBe(false);
+  expect(entriesOf(view.current)).toEqual([]);
+
+  const refetchPending = deferred<SearchPayload>();
+  newSearch.respondWith(async () => refetchPending.promise);
+  const queryKey = workspaceFileSearchQueryKey(baseScope.serverId, baseScope.cwd, "needle");
+  const refetchPromise = queryClient.refetchQueries({ queryKey, exact: true });
+  await vi.waitFor(() => expect(newSearch.requests).toHaveLength(2));
+  await vi.waitFor(() => expect(view.current.loading).toBe(true));
+  expect(view.current.failed).toBe(false);
+  expect(entriesOf(view.current)).toEqual([]);
+  await act(async () => {
+    await queryClient.cancelQueries({ queryKey, exact: true });
+    await refetchPromise;
+  });
+  expect(view.current.loading).toBe(false);
+  expect(view.current.failed).toBe(true);
+  expect(entriesOf(view.current)).toEqual([]);
+  expect(newSearch.requests).toHaveLength(2);
+
+  view.render({ enabled: true, query: "needle", scope: oldScope });
+  expect(view.current.loading).toBe(true);
+  expect(view.current.failed).toBe(false);
+  expect(entriesOf(view.current)).toEqual([]);
+  await vi.waitFor(() => expect(oldSearch.requests).toHaveLength(2));
+  await vi.waitFor(() => expect(entriesOf(view.current)).toEqual(["recovered-old-needle.ts"]));
+  expect(view.current.loading).toBe(false);
+  expect(view.current.failed).toBe(false);
 });

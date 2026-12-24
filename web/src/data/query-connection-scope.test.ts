@@ -127,4 +127,37 @@ describe("query connection scope metadata", () => {
     expect(isQueryConnectionRefreshPending(query, scope)).toBe(true);
     expect(isQueryConnectionRefreshPending(query, { ...scope, epoch: 2 })).toBe(true);
   });
+
+  it("keeps stale data's producing scope when a newer scope fails and refetches", async () => {
+    const query = await buildFetchedQuery(scope);
+    const newerScope = { ...scope, epoch: 2 };
+    let complete: () => Promise<string> = async () => {
+      throw new Error("newer scope failed");
+    };
+    query.setOptions({
+      queryFn: trackQueryConnectionScope(newerScope, async () => complete()),
+    });
+    await query.fetch().catch(() => undefined);
+    expect(query.state.data).toBe("value");
+    expect(queryConnectionScope(query)).toEqual(scope);
+    expect(queryNeedsConnectionRefresh(query, newerScope)).toBe(false);
+
+    const refreshed = Promise.withResolvers<string>();
+    complete = () => refreshed.promise;
+    const refetch = query.fetch().catch(() => undefined);
+    expect(queryConnectionScope(query)).toEqual(scope);
+    expect(queryNeedsConnectionRefresh(query, newerScope)).toBe(false);
+    expect(isQueryConnectionRefreshPending(query, newerScope)).toBe(true);
+    await query.cancel({ revert: true });
+    await refetch;
+    expect(query.state.data).toBe("value");
+    expect(queryConnectionScope(query)).toEqual(scope);
+    expect(queryNeedsConnectionRefresh(query, newerScope)).toBe(false);
+    expect(isQueryConnectionRefreshPending(query, newerScope)).toBe(false);
+
+    refreshed.resolve("fresh");
+    await query.fetch();
+    expect(query.state.data).toBe("fresh");
+    expect(queryConnectionScope(query)).toEqual(newerScope);
+  });
 });

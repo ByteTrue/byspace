@@ -187,7 +187,7 @@ export function useBranchSwitcher({
   // same host stay stale until they are opened.
   useEffect(() => {
     if (!connectionScopeChanged) return;
-    refreshQueryAfterConnectionScopeChange({
+    return refreshQueryAfterConnectionScopeChange({
       queryClient,
       queryKey: branchSuggestionsQueryKey,
       connectionScope,

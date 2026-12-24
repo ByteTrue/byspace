@@ -135,7 +135,7 @@ export function useWorkspaceFileSearchQuery(input: {
 
   useEffect(() => {
     if (!connectionScopeChanged) return;
-    refreshQueryAfterConnectionScopeChange({
+    return refreshQueryAfterConnectionScopeChange({
       queryClient,
       queryKey,
       connectionScope,
