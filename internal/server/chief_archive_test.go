@@ -198,7 +198,7 @@ func TestChiefArchiverLaunchesToollessPiInEmptyDirectory(t *testing.T) {
 		t.Fatalf("archiver record carries MCP servers or a system prompt: %#v", rec.Config)
 	}
 
-	mp, err := bridge.srv.startOrGetPiAgent(rec)
+	mp, err := bridge.srv.startNewAgent(rec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -390,7 +390,7 @@ func TestChiefSessionLaunchProtectsTheJournalFiles(t *testing.T) {
 	other := *side
 	other.ID = "agent-other"
 	other.WorkspaceID = "ws-other"
-	otherMp, err := bridge.srv.startOrGetPiAgent(other)
+	otherMp, err := bridge.srv.startNewAgent(other)
 	if err != nil {
 		t.Fatal(err)
 	}

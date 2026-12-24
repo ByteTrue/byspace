@@ -82,6 +82,9 @@ func TestClaudeGatewayModelRoundTrip(t *testing.T) {
 			rec := coldAgent(t, srv, "agent_gateway", provider)
 			model := "deepseek/deepseek-flash[1m]"
 			rec.Config = &store.AgentConfig{Model: &model}
+			if err := srv.store.UpsertAgent(rec); err != nil {
+				t.Fatal(err)
+			}
 			sess := &gatewayModelSession{idleStubSession: &idleStubSession{}}
 			srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
 				if cfg.Model != model {

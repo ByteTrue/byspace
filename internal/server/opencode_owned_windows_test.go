@@ -139,7 +139,7 @@ func TestOpenCodeDaemonOwnerHelper(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := srv.startOrGetPiAgent(store.AgentRecord{ID: id, Provider: "opencode", Cwd: dir})
+			_, err := srv.startNewAgent(store.AgentRecord{ID: id, Provider: "opencode", Cwd: dir})
 			failures <- err
 		}()
 	}

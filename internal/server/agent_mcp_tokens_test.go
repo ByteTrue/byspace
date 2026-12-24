@@ -562,7 +562,7 @@ func TestAgentMCPLaunchSkipsToolLessAndDisabledInjection(t *testing.T) {
 		ID: "agt_toolless", Provider: "mock", Cwd: t.TempDir(),
 		Labels: map[string]string{agentlabels.ChiefNoToolsLabel: "true", agentlabels.ChiefEphemeralSessionLabel: "true"},
 	}
-	if _, err := srv.startOrGetPiAgent(toolless); err != nil {
+	if _, err := srv.startNewAgent(toolless); err != nil {
 		t.Fatal(err)
 	}
 	launchesMu.Lock()

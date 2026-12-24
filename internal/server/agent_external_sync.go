@@ -172,7 +172,16 @@ func (s *Server) reloadPiRuntimeFromDisk(ctx context.Context, mp *managedPi) (*m
 		}
 		// The runtime's own GetState is authoritative: a newly created session may report its
 		// file before the asynchronous persistence sync has written the handle to the store.
-		rec = recordWithPiSessionState(rec, state)
+		reported := recordWithPiSessionState(rec.Clone(), state)
+		if !samePersistenceIdentity(rec.Persistence, reported.Persistence) {
+			// Commit a newly reported file before detaching. A failed write
+			// must not leave the only runtime that knows the file closed.
+			if err := s.persistSessionState(mp, state); err != nil {
+				release()
+				return nil, err
+			}
+			rec = mp.recordSnapshot()
+		}
 		previous := mp.session.Timeline()
 		if err := s.detachAndCloseRuntime(rec.ID, mp); err != nil {
 			release()

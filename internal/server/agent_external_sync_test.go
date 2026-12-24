@@ -340,6 +340,34 @@ func TestPiRuntimeReloadBroadcastsReplacementForDivergedTimeline(t *testing.T) {
 	}
 }
 
+func TestRefreshPiSessionPersistsNewlyReportedFileBeforeRelaunch(t *testing.T) {
+	srv := newStubFactoryTestServer(t, "pi", "")
+	rec := coldAgent(t, srv, "pi-fresh-file", "pi")
+	peer := &syncStateSession{ManagedSession: &idleStubSession{}}
+	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) { return peer, nil }
+	if _, err := srv.ensureAgentLoaded(rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	srv.agentPersistence.Wait()
+	file := filepath.Join(rec.Cwd, "session.jsonl")
+	writePiSessionRows(t, file, rec.Cwd, []string{"before refresh"})
+	peer.state = &sdk.SessionState{SessionID: "sess-ext", SessionFile: file}
+	var resumed string
+	srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+		resumed = cfg.SessionHandle
+		return &idleStubSession{}, nil
+	}
+	sink := &recordingSink{}
+	srv.handleAgentParityOps(t.Context(), sink, "refresh_agent_request", request(t, map[string]any{"agentId": rec.ID, "requestId": "refresh-file"}))
+	if p := responsePayload(t, sink); p["status"] != "agent_refreshed" || resumed != file {
+		t.Fatalf("refresh lost the first session file: handle=%q response=%v", resumed, p)
+	}
+	saved, err := srv.store.GetAgent(rec.ID)
+	if err != nil || saved == nil || saved.Persistence == nil || saved.Persistence.SessionID != "sess-ext" || nativeSessionHandle(*saved) != file {
+		t.Fatalf("session file not durable after refresh: %+v err=%v", saved, err)
+	}
+}
+
 func TestRecordWithPiSessionStateFillsMissingPersistence(t *testing.T) {
 	rec := store.AgentRecord{ID: "agt-ext", Provider: "pi"}
 	updated := recordWithPiSessionState(rec, &sdk.SessionState{SessionID: "sess-1", SessionFile: "/tmp/session.jsonl"})

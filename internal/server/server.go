@@ -4314,7 +4314,7 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 		s.revokeAgentMCPTokenQuietly(rec.ID)
 		return nil, err
 	}
-	rec, err = s.persistPreparedFeaturePreferences(before, rec)
+	rec, err = s.commitPreparedRestore(before, rec)
 	if err != nil {
 		s.revokeAgentMCPTokenQuietly(rec.ID)
 		return nil, errors.Join(err, closeUnregisteredSession(sess))
@@ -5131,6 +5131,10 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 	if err != nil {
 		return err
 	}
+	return s.persistSessionState(mp, st)
+}
+
+func (s *Server) persistSessionState(mp *managedPi, st *sdk.SessionState) error {
 	if st == nil || (st.SessionID == "" && st.SessionFile == "") {
 		return nil
 	}
@@ -6923,27 +6927,29 @@ func (s *Server) restartAgentSession(ctx context.Context, mp *managedPi) (*manag
 			return nil, errors.New("stop the running turn before changing this setting")
 		}
 	}
+	// ACP may negotiate different selections on load. Restart from the durable
+	// settings of this same session, not those runtime-only observations.
+	stored, err := s.store.GetAgent(rec.ID)
+	if err != nil {
+		return nil, err
+	}
+	if stored == nil {
+		return nil, fmt.Errorf("agent no longer exists: %s", rec.ID)
+	}
+	if stored.ArchivedAt != nil {
+		return nil, fmt.Errorf("agent is archived: %s", rec.ID)
+	}
+	if !sameRestoreOwner(stored, mp.recordSnapshot()) {
+		return nil, errors.New("agent changed before restart")
+	}
 	previous := mp.session.Timeline()
 	if registered {
-		s.mu.Lock()
-		if s.agents[rec.ID] == mp {
-			delete(s.agents, rec.ID)
-		}
-		s.mu.Unlock()
-		_ = mp.closeSession()
-		s.revokeAgentMCPTokenQuietly(rec.ID)
-	} else {
-		// The runtime was collected while this call waited, or an archive took it out of the map.
-		// Closing it again would close a session the sweep already closed, and relaunching an
-		// archived or deleted conversation would bring back something the user removed.
-		if stored, err := s.store.GetAgent(rec.ID); err != nil || stored == nil {
-			return nil, fmt.Errorf("agent no longer exists: %s", rec.ID)
-		} else if stored.ArchivedAt != nil {
-			return nil, fmt.Errorf("agent is archived: %s", rec.ID)
+		if err := s.detachAndCloseRuntime(rec.ID, mp); err != nil {
+			return nil, err
 		}
 	}
 
-	restarted, err := s.startOrGetPiAgent(rec)
+	restarted, err := s.startOrGetPiAgent(*stored)
 	if err != nil {
 		return nil, err
 	}

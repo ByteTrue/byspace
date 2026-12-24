@@ -90,6 +90,23 @@ func TestACPRecoveryDaemonRestoresNativeStateWithoutSavedDefaults(t *testing.T) 
 			if restored.Title == nil || *restored.Title != wantTitle || restored.LastActivityAt != "2025-02-03T04:05:06Z" {
 				t.Fatalf("restored metadata=%+v", restored)
 			}
+			// A refresh must use the durable launch inputs, not mistake the
+			// provider's negotiated observations for a conflicting user edit.
+			sink := &recordingSink{}
+			srv.handleAgentParityOps(t.Context(), sink, "refresh_agent_request", request(t, map[string]any{
+				"agentId": rec.ID, "requestId": "refresh-native",
+			}))
+			if p := responsePayload(t, sink); p["status"] != "agent_refreshed" || p["requestId"] != "refresh-native" {
+				t.Fatalf("refresh of negotiated session failed: %+v", p)
+			}
+			next, err := srv.ensureAgentLoaded(rec.ID)
+			if err != nil || next == runtime {
+				t.Fatalf("refresh did not replace the loaded session: %v", err)
+			}
+			current := next.recordSnapshot()
+			if current.Config.Model == nil || *current.Config.Model != "native-model" || current.Title == nil || *current.Title != wantTitle {
+				t.Fatalf("refresh lost native selection or title: %+v", current)
+			}
 		})
 	}
 }

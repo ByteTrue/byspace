@@ -452,6 +452,15 @@ func TestCodexTierControlsPersistEffectiveModelSwitch(t *testing.T) {
 // durable record without replacing unrelated fields or another record owner.
 func TestCodexPreparedEffectiveFeaturesRespectNewerDurableState(t *testing.T) {
 	binary := buildCodexControlPeer(t)
+	// Both a launch that canonicalizes a tier and one that needs no write
+	// must still own the session when preparation finishes.
+	for _, tier := range []string{"fast", "priority"} {
+		t.Run(tier, func(t *testing.T) { checkPreparedCodexOwner(t, binary, tier) })
+	}
+}
+
+func checkPreparedCodexOwner(t *testing.T, binary, tier string) {
+	t.Helper()
 	update := func(fn func(*store.AgentRecord)) func(*Server, string) error {
 		return func(srv *Server, id string) error {
 			_, updated, err := srv.store.UpdateAgent(id, func(rec *store.AgentRecord) bool {
@@ -519,7 +528,7 @@ func TestCodexPreparedEffectiveFeaturesRespectNewerDurableState(t *testing.T) {
 				if saved.Persistence == nil || saved.Persistence.SessionID != "other-thread" || saved.Persistence.NativeHandle != "other-thread" {
 					t.Fatalf("stale prepare replaced native session: %+v", saved.Persistence)
 				}
-				if saved.Config.FeatureValues["service_tier"] != "fast" || saved.Config.FeatureValues["plan_mode"] != true {
+				if saved.Config.FeatureValues["service_tier"] != tier || saved.Config.FeatureValues["plan_mode"] != true {
 					t.Fatalf("stale prepare rewrote another native session's features: %+v", saved.Config.FeatureValues)
 				}
 			},
@@ -531,7 +540,7 @@ func TestCodexPreparedEffectiveFeaturesRespectNewerDurableState(t *testing.T) {
 				rec.ArchivedAt = &archived
 			}),
 			verify: func(t *testing.T, saved, _ *store.AgentRecord) {
-				if saved.ArchivedAt == nil || saved.Config.FeatureValues["service_tier"] != "fast" || saved.Config.FeatureValues["plan_mode"] != true {
+				if saved.ArchivedAt == nil || saved.Config.FeatureValues["service_tier"] != tier || saved.Config.FeatureValues["plan_mode"] != true {
 					t.Fatalf("stale prepare changed archived record: archived=%v config=%+v", saved.ArchivedAt, saved.Config)
 				}
 			},
@@ -559,6 +568,18 @@ func TestCodexPreparedEffectiveFeaturesRespectNewerDurableState(t *testing.T) {
 			},
 		},
 		{
+			name: "model changed during native load",
+			mutate: update(func(rec *store.AgentRecord) {
+				model := "vendor/model-b"
+				rec.Config.Model = &model
+			}),
+			verify: func(t *testing.T, saved, _ *store.AgentRecord) {
+				if saved.Config.Model == nil || *saved.Config.Model != "vendor/model-b" || saved.Config.FeatureValues["service_tier"] != tier {
+					t.Fatalf("stale preparation changed launch settings: %+v", saved.Config)
+				}
+			},
+		},
+		{
 			name: "controlled provider options changed",
 			mutate: update(func(rec *store.AgentRecord) {
 				rec.Config.ProviderOptions["approval_policy"] = "on-request"
@@ -580,7 +601,7 @@ func TestCodexPreparedEffectiveFeaturesRespectNewerDurableState(t *testing.T) {
 			_, updated, err := store.New(home).UpdateAgent(id, func(rec *store.AgentRecord) bool {
 				title := "original durable title"
 				rec.Title = &title
-				rec.Config.FeatureValues = map[string]any{"service_tier": "fast", "plan_mode": true}
+				rec.Config.FeatureValues = map[string]any{"service_tier": tier, "plan_mode": true}
 				return true
 			})
 			if err != nil || !updated {

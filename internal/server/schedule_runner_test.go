@@ -251,11 +251,8 @@ func TestHeartbeatPromptsItsAgent(t *testing.T) {
 		ID: newAgentID(), Provider: "mock", Cwd: project, WorkspaceID: main.WorkspaceID,
 		CreatedAt: now, UpdatedAt: now, LastStatus: "idle", Config: &store.AgentConfig{Model: &model},
 	}
-	mp, err := srv.startOrGetPiAgent(rec)
+	mp, err := srv.startNewAgent(rec)
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := srv.store.UpsertAgent(mp.recordSnapshot()); err != nil {
 		t.Fatal(err)
 	}
 	name := "standup"
