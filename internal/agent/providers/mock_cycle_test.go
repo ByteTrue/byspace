@@ -155,6 +155,18 @@ func TestMockCycleNestsItsCodemodeCalls(t *testing.T) {
 	}
 }
 
+func TestMockDoesNotStartAlreadyCanceledPrompt(t *testing.T) {
+	session, _ := newTestMockSession(t, "ten-second-stream")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := session.Prompt(ctx, "Withhold synthetic user message until interrupted.", nil); err != context.Canceled {
+		t.Fatalf("prompt canceled before admission: got %v, want context.Canceled", err)
+	}
+	if session.Status() != "idle" || len(session.Timeline()) != 0 {
+		t.Fatalf("canceled prompt reached provider: %s, %v", session.Status(), timelineTypes(session))
+	}
+}
+
 // A withheld prompt lands its user message — carrying the optimistic identity, which is what retires
 // the optimistic bubble's pending state — but never runs a turn body. The turn stays open until
 // something cancels it, and the cancellation still has to reach the client as turn_canceled.

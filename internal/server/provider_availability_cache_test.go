@@ -203,8 +203,15 @@ func TestPublicProviderAvailabilityJoinsAndCancelsWaiter(t *testing.T) {
 	go func() { owner <- availabilityRPC(t, srv, t.Context(), "list_available_providers_request", nil) }()
 	waitAvailabilityLaunch(t, log)
 	ctx, cancel := context.WithCancel(t.Context())
-	waiter := make(chan map[string]any, 1)
-	go func() { waiter <- availabilityRPC(t, srv, ctx, "list_available_providers_request", nil) }()
+	// A disconnected waiter has no transport for a reply. Check both that the
+	// handler returns and that it never attempts a write on that transport.
+	sink := &recordingSink{}
+	raw := request(t, map[string]any{"type": "list_available_providers_request", "requestId": "waiter"})
+	waiter := make(chan struct{})
+	go func() {
+		defer close(waiter)
+		srv.handleSessionMessage(ctx, sink, raw)
+	}()
 	select {
 	case <-joined:
 	case <-time.After(5 * time.Second):
@@ -214,6 +221,9 @@ func TestPublicProviderAvailabilityJoinsAndCancelsWaiter(t *testing.T) {
 	cancel()
 	select {
 	case <-waiter:
+		if messages := decodeRecordedMessages(t, sink); len(messages) != 0 {
+			t.Fatalf("canceled waiter wrote a response: %v", messages)
+		}
 	case <-time.After(time.Second):
 		t.Fatal("canceled waiter blocked")
 	}

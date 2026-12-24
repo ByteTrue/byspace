@@ -288,6 +288,9 @@ func (s *MockSession) SetNextOptimisticMessageID(id string) {
 // The phases mirror node: the user message lands first (so the client can render the optimistic bubble
 // merge), then reasoning and text stream on the model's cadence, then the turn completes.
 func (s *MockSession) Prompt(ctx context.Context, message string, images []sdk.ImageContent) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	if s.activeTurnID != "" {
 		s.mu.Unlock()
@@ -332,7 +335,7 @@ func (s *MockSession) Prompt(ctx context.Context, message string, images []sdk.I
 		return nil
 	}
 
-	return s.startTurn(ctx, message)
+	return s.startTurn(message)
 }
 
 // Steer appends to the running turn.
@@ -666,7 +669,7 @@ func toTimelineItem(item map[string]any) sdk.TimelineItem {
 // Order matters and mirrors node: user message, then turn_started, then reasoning and text deltas, then
 // completion. The client merges its optimistic bubble on the user message's optimisticMessageId, and treats
 // turn_started as the moment the run is legitimately in progress.
-func (s *MockSession) startTurn(ctx context.Context, message string) error {
+func (s *MockSession) startTurn(message string) error {
 	profile := ResolveMockModel(s.modelID)
 
 	s.mu.Lock()
@@ -683,7 +686,10 @@ func (s *MockSession) startTurn(ctx context.Context, message string) error {
 	s.turnStarted = false
 	finished := make(chan struct{})
 	s.finished = finished
-	turnCtx, cancel := context.WithCancel(ctx)
+	// The prompt RPC owns admission, not the accepted turn. Closing a CLI
+	// connection or reloading a tab must not bypass Abort's turn_canceled
+	// event. Abort and Close can still interrupt the session's work.
+	turnCtx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	optimisticMessageID := s.nextOptimisticMessageID
 	s.nextOptimisticMessageID = ""
