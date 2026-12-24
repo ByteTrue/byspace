@@ -83,7 +83,7 @@ export interface CloseBulkWorkspaceTabsInput {
   closeTab: (tabId: string, action: () => Promise<void>) => Promise<void>;
   closeWorkspaceTabWithCleanup: (input: CloseWorkspaceTabWithCleanupInput) => void;
   closeLayoutOnlyAgent: (agentId: string, isCurrent: () => boolean) => Promise<void>;
-  isCurrent?: () => boolean;
+  isCurrent: () => boolean;
   logLabel: string;
   warn?: (message: string, payload: object) => void;
 }
@@ -194,16 +194,10 @@ export function buildBulkCloseConfirmationMessage(
 export async function closeBulkWorkspaceTabs(
   input: CloseBulkWorkspaceTabsInput,
 ): Promise<BulkCloseWorkspaceTabsResult> {
-  const {
-    connection,
-    groups,
-    closeTab,
-    closeWorkspaceTabWithCleanup,
-    closeLayoutOnlyAgent,
-    logLabel,
-    isCurrent = () => true,
-    warn,
-  } = input;
+  const { connection, groups, closeTab, closeLayoutOnlyAgent, logLabel, isCurrent, warn } = input;
+  function closeWorkspaceTabWithCleanup(tab: CloseWorkspaceTabWithCleanupInput) {
+    if (isCurrent()) input.closeWorkspaceTabWithCleanup(tab);
+  }
   const failedAgentTabs: BulkCloseAgentTab[] = [];
   for (const tab of groups.layoutOnlyAgentTabs) {
     if (!isCurrent()) break;

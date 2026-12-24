@@ -58,6 +58,30 @@ it("pauses the host FIFO when a dismissal callback or queued action displays a t
   expect(events).toEqual(["queued", "idle"]);
 });
 
+it("cancels an obsolete reconnect notice while a retry action owns the host", () => {
+  const store = createToastHostStore();
+  store.show("Retry", { id: "retry", durationMs: null, variant: "error" });
+  const reconnect = new AbortController();
+  const shown: string[] = [];
+  store.whenIdle(() => shown.push("stale"), reconnect.signal);
+  store.whenIdle(() => shown.push("next"));
+  reconnect.abort();
+  store.whenIdle(() => shown.push("already canceled"), reconnect.signal);
+  expect(store.getSnapshot()?.content).toBe("Retry");
+  store.dismissId("retry");
+  expect(shown).toEqual(["next"]);
+});
+
+it("shows a still-current status after the user dismisses an action", () => {
+  const store = createToastHostStore();
+  const reconnect = new AbortController();
+  store.show("Retry", { id: "retry", durationMs: null });
+  store.whenIdle(() => store.show("Reconnecting"), reconnect.signal);
+  expect(store.getSnapshot()?.content).toBe("Retry");
+  store.dismissId("retry");
+  expect(store.getSnapshot()?.content).toBe("Reconnecting");
+});
+
 it("drops stale actions and notices on unmount without affecting another host", () => {
   const store = createToastHostStore();
   const other = createToastHostStore();

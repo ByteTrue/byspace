@@ -927,21 +927,29 @@ function ChatAgentContent({
     }
 
     const showReconnectToast = () => {
-      reconnectToastState.presented = true;
-      toastApi.show(t("agentPanel.states.reconnecting"), {
-        compact: true,
-        durationMs: null,
-        icon: (
-          <WifiOff
-            aria-hidden="true"
-            data-testid="agent-reconnecting-icon"
-            className="size-4 text-status-warning"
-          />
-        ),
-        testID: "agent-reconnecting-toast",
-        id: RECONNECT_TOAST_ID,
-      });
-      return retainReconnectToast(() => toastApi.dismiss(RECONNECT_TOAST_ID));
+      const pending = new AbortController();
+      const leave = retainReconnectToast(() => toastApi.dismiss(RECONNECT_TOAST_ID));
+      // A status update must not replace the user's pending Retry or Undo action.
+      toastApi.whenIdle(() => {
+        reconnectToastState.presented = true;
+        toastApi.show(t("agentPanel.states.reconnecting"), {
+          compact: true,
+          durationMs: null,
+          icon: (
+            <WifiOff
+              aria-hidden="true"
+              data-testid="agent-reconnecting-icon"
+              className="size-4 text-status-warning"
+            />
+          ),
+          testID: "agent-reconnecting-toast",
+          id: RECONNECT_TOAST_ID,
+        });
+      }, pending.signal);
+      return () => {
+        pending.abort();
+        leave();
+      };
     };
     if (reconnectToastState.presented) return showReconnectToast();
 

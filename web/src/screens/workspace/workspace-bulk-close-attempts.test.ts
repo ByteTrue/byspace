@@ -2,11 +2,11 @@ import type { CloseItemsResponse } from "@/protocol/messages";
 import { describe, expect, it } from "vitest";
 import type { DaemonConnection } from "@/daemon/daemon-connection";
 import {
-  createWorkspaceBulkCloseController,
-  type WorkspaceBulkCloseController,
-  type WorkspaceBulkCloseControllerPort,
+  createBulkCloseAttempts,
+  type BulkCloseAttempts,
+  type BulkClosePorts,
   type BulkCloseFailureNotice,
-} from "@/screens/workspace/workspace-bulk-close-controller";
+} from "@/screens/workspace/workspace-bulk-close-attempts";
 import type {
   BulkCloseAgentTabPolicy,
   BulkCloseArchivedAgent,
@@ -67,7 +67,7 @@ function fixture() {
     },
   };
 
-  const port: WorkspaceBulkCloseControllerPort = {
+  const port: BulkClosePorts = {
     getConnection: () => (connectionAvailable ? connection : null),
     getConnectionEpoch: () => epoch,
     isTabClosing: (tabId: string) => busy.has(tabId),
@@ -102,7 +102,7 @@ function fixture() {
   };
 
   return {
-    controller: createWorkspaceBulkCloseController(port),
+    controller: createBulkCloseAttempts(port),
     tabs,
     policies,
     closeItemsCalls,
@@ -170,11 +170,11 @@ function archivedResponse(
   };
 }
 
-function failAgent(controller: WorkspaceBulkCloseController, agentIds: string[]) {
+function failAgent(controller: BulkCloseAttempts, agentIds: string[]) {
   return controller.closeTabs({ groups: archiveGroups(agentIds), logLabel: "others" });
 }
 
-describe("workspace bulk close controller", () => {
+describe("workspace bulk close attempts", () => {
   it("ignores a confirmation that returns after navigation", async () => {
     const f = fixture();
     f.openAgentTab("a");
@@ -194,7 +194,7 @@ describe("workspace bulk close controller", () => {
     f.setCloseItemsHandler(() => reply.promise);
     const closing = f.controller.closeTabs({ groups: archiveGroups(["a"]), logLabel: "pane" });
     expect(f.closeItemsCalls).toHaveLength(1);
-    f.controller.dispose();
+    f.controller.setActive(false);
     reply.resolve(archivedResponse(f.closeItemsCalls[0]));
     expect({
       closePane: await closing,
@@ -216,7 +216,7 @@ describe("workspace bulk close controller", () => {
     reply.resolve(omittedResponse(f.closeItemsCalls[0]));
     expect(await closing).toBe(false);
     expect(f.toastVisible()).toBe(false);
-    await f.controller.retry();
+    expect(f.controller.isPending()).toBe(false);
     expect(f.closeItemsCalls).toHaveLength(1);
   });
 
@@ -325,7 +325,7 @@ describe("workspace bulk close controller", () => {
     f.replaceConnection();
     f.setConnectionAvailable(true);
     f.setCloseItemsHandler(async (call) => archivedResponse(call));
-    await f.controller.retry();
+    await f.lastToastContent().onRetry();
     expect(f.appliedAgents.map((agent) => agent.agentId)).toEqual(["a"]);
     expect(f.toastVisible()).toBe(false);
   });
@@ -338,12 +338,12 @@ describe("workspace bulk close controller", () => {
     const first = f.lastToastContent();
     first.onDismiss();
     expect(await failAgent(f.controller, ["b"])).toBe(false);
-    first.onRetry();
+    await first.onRetry();
     first.onDismiss();
     expect(f.lastToastContent().failureCount).toBe(1);
     expect(f.closeItemsCalls.map((call) => call.agentIds)).toEqual([["a"], ["b"]]);
     f.setCloseItemsHandler(async (call) => archivedResponse(call));
-    await f.controller.retry();
+    await f.lastToastContent().onRetry();
     expect(f.appliedAgents.map((agent) => agent.agentId)).toEqual(["b"]);
   });
 
@@ -368,7 +368,7 @@ describe("workspace bulk close controller", () => {
     expect(f.lastToastContent().failureCount).toBe(1);
 
     f.setCloseItemsHandler(async (call) => archivedResponse(call));
-    await f.controller.retry();
+    await f.lastToastContent().onRetry();
     expect(f.toastVisible()).toBe(false);
     expect(f.closeItemsCalls.map((call) => call.agentIds)).toEqual([["a"], ["b"], ["a"]]);
     expect(f.cleanupCalls.map((call) => call.tabId)).toContain("agent_a");
@@ -424,12 +424,12 @@ describe("workspace bulk close controller", () => {
 
     const retryReply = Promise.withResolvers<CloseItemsTestResponse>();
     f.setCloseItemsHandler(async () => await retryReply.promise);
-    const retryAttempt = f.controller.retry();
+    const retryAttempt = f.lastToastContent().onRetry();
     expect(f.controller.isPending()).toBe(true);
     expect(f.toastVisible()).toBe(true);
     expect(f.lastToastContent().isRetrying).toBe(true);
     expect(f.lastToastContent().failureCount).toBe(1);
-    await f.controller.retry();
+    await f.lastToastContent().onRetry();
     expect(f.closeItemsCalls).toHaveLength(2);
 
     retryReply.resolve({
@@ -451,7 +451,7 @@ describe("workspace bulk close controller", () => {
     expect(f.toastVisible()).toBe(true);
     f.closeAgentTab("a");
 
-    await f.controller.retry();
+    await f.lastToastContent().onRetry();
     expect(f.closeItemsCalls).toHaveLength(1);
     expect(f.layoutOnlyCalls).toEqual([]);
     expect(f.cleanupCalls).toEqual([]);
@@ -473,7 +473,7 @@ describe("workspace bulk close controller", () => {
     });
     expect(f.closedTabBatches).toEqual([new Set()]);
     f.setLayoutError(null);
-    await f.controller.retry();
+    await f.lastToastContent().onRetry();
     expect(f.layoutOnlyCalls).toEqual(["child", "child"]);
     expect(f.closeItemsCalls).toEqual([]);
     expect(f.cleanupCalls).toEqual([
@@ -490,7 +490,7 @@ describe("workspace bulk close controller", () => {
     expect(await failAgent(f.controller, ["a"])).toBe(false);
     f.policies.set("a", "layout-only");
 
-    await f.controller.retry();
+    await f.lastToastContent().onRetry();
     expect(f.closeItemsCalls).toHaveLength(1);
     expect(f.layoutOnlyCalls).toEqual(["a"]);
     expect(f.cleanupCalls).toEqual([{ tabId: "agent_a", target: { kind: "agent", agentId: "a" } }]);
@@ -507,7 +507,7 @@ describe("workspace bulk close controller", () => {
       expect(await failAgent(f.controller, ["a"])).toBe(false);
       f.policies.set("a", policy);
 
-      await f.controller.retry();
+      await f.lastToastContent().onRetry();
       expect(f.closeItemsCalls).toHaveLength(1);
       expect(f.layoutOnlyCalls).toEqual([]);
       expect(f.cleanupCalls).toEqual([]);
@@ -531,14 +531,14 @@ describe("workspace bulk close controller", () => {
     f.policies.set("d", "non-closable");
     f.setCloseItemsHandler(async (call) => omittedResponse(call, "req-retry-failed"));
 
-    await f.controller.retry();
+    await f.lastToastContent().onRetry();
     expect(f.closeItemsCalls.map((call) => call.agentIds)).toEqual([["a", "b", "c", "d"], ["a"]]);
     expect(f.layoutOnlyCalls).toEqual(["c"]);
     expect(f.toastVisible()).toBe(true);
     expect(f.lastToastContent().failureCount).toBe(1);
 
     f.setCloseItemsHandler(async (call) => archivedResponse(call, "req-retry-success"));
-    await f.controller.retry();
+    await f.lastToastContent().onRetry();
     expect(f.toastVisible()).toBe(false);
     expect(f.closeItemsCalls.map((call) => call.agentIds)).toEqual([
       ["a", "b", "c", "d"],
@@ -547,30 +547,32 @@ describe("workspace bulk close controller", () => {
     ]);
   });
 
-  it("clears the failure toast and ignores retry when the workspace becomes inactive or disposed", async () => {
+  it("clears the failure toast and ignores retry when the workspace loses focus or unmounts", async () => {
     const f = fixture();
     f.openAgentTab("a");
     f.setCloseItemsHandler(async (call) => omittedResponse(call));
 
     expect(await failAgent(f.controller, ["a"])).toBe(false);
     expect(f.toastVisible()).toBe(true);
+    const beforeLeaving = f.lastToastContent();
     f.controller.setActive(false);
     expect(f.toastVisible()).toBe(false);
 
     f.setCloseItemsHandler(async (call) => archivedResponse(call));
-    await f.controller.retry();
+    await beforeLeaving.onRetry();
     expect(f.closeItemsCalls).toHaveLength(1);
 
     f.controller.setActive(true);
     f.setCloseItemsHandler(async (call) => omittedResponse(call));
     expect(await failAgent(f.controller, ["a"])).toBe(false);
     expect(f.toastVisible()).toBe(true);
-    f.controller.dispose();
+    const beforeUnmount = f.lastToastContent();
+    f.controller.setActive(false);
     expect(f.toastVisible()).toBe(false);
-    await f.controller.retry();
+    await beforeUnmount.onRetry();
     expect(f.closeItemsCalls).toHaveLength(2);
     expect(
-      await f.controller.closeTabs({ groups: archiveGroups(["a"]), logLabel: "after dispose" }),
+      await f.controller.closeTabs({ groups: archiveGroups(["a"]), logLabel: "after unmount" }),
     ).toBe(false);
     expect(f.closeItemsCalls).toHaveLength(2);
   });

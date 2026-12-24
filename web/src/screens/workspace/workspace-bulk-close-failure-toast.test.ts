@@ -21,7 +21,7 @@ describe("bulk close failure toast", () => {
       failureCount: 2,
       failure: { kind: "omitted" },
       isRetrying: false,
-      onRetry: () => undefined,
+      onRetry: async () => {},
       onDismiss() {
         dismissed++;
       },

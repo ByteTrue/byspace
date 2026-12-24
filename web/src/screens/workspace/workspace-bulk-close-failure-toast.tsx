@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import { classifyArchiveAgentFailure } from "@/agent-archive/failure";
 import type { BulkCloseArchiveFailure } from "@/screens/workspace/workspace-bulk-close";
 import type { ToastApi } from "@/widgets/toast-host";
-import type { BulkCloseFailureNotice } from "@/screens/workspace/workspace-bulk-close-controller";
+import type { BulkCloseFailureNotice } from "@/screens/workspace/workspace-bulk-close-attempts";
 import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
 

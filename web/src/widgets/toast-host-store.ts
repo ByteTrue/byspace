@@ -26,7 +26,7 @@ export interface ToastApi {
   error: (message: string) => void;
   dismiss: (id: string) => void;
   /** Runs when this host has no toast. FIFO callbacks stop if an earlier callback shows one. */
-  whenIdle: (callback: () => void) => void;
+  whenIdle: (callback: () => void, signal?: AbortSignal) => void;
 }
 
 export interface ToastState {
@@ -37,6 +37,11 @@ export interface ToastState {
   durationMs: number | null;
 }
 
+interface IdleAction {
+  callback: () => void;
+  cancel: () => void;
+}
+
 const DEFAULT_DURATION_MS = 2200;
 
 /** One synchronous owner per host, including reentrant dismissal and idle callbacks. */
@@ -45,7 +50,7 @@ export function createToastHostStore() {
   let nextToken = 0;
   let active = true;
   let flushingIdle = false;
-  const idleCallbacks: Array<() => void> = [];
+  const idleActions = new Set<IdleAction>();
   const listeners = new Set<() => void>();
 
   function publish(next: ToastState | null) {
@@ -57,9 +62,10 @@ export function createToastHostStore() {
     if (flushingIdle) return;
     flushingIdle = true;
     try {
-      while (idleCallbacks.length > 0) {
+      for (const action of idleActions) {
         if (!active || toast !== null) break;
-        idleCallbacks.shift()!();
+        action.cancel();
+        action.callback();
       }
     } finally {
       flushingIdle = false;
@@ -88,15 +94,23 @@ export function createToastHostStore() {
     unmount() {
       active = false;
       toast = null;
-      idleCallbacks.length = 0;
+      for (const action of idleActions) action.cancel();
     },
     dismiss,
     dismissId(id: string) {
       if (toast?.id === id) dismiss(toast.token);
     },
-    whenIdle(callback: () => void) {
-      if (!active) return;
-      idleCallbacks.push(callback);
+    whenIdle(callback: () => void, signal?: AbortSignal) {
+      if (!active || signal?.aborted) return;
+      const action: IdleAction = {
+        callback,
+        cancel() {
+          idleActions.delete(action);
+          signal?.removeEventListener("abort", action.cancel);
+        },
+      };
+      idleActions.add(action);
+      signal?.addEventListener("abort", action.cancel);
       flushIdle();
     },
     show(content: ReactNode, options: ToastShowOptions = {}) {

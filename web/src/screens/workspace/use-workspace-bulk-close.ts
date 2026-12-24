@@ -15,9 +15,9 @@ import {
 } from "@/screens/workspace/workspace-bulk-close-failure-toast";
 import type { CloseWorkspaceTabWithCleanupInput } from "@/screens/workspace/workspace-bulk-close";
 import {
-  createWorkspaceBulkCloseController,
-  type WorkspaceBulkCloseController,
-} from "@/screens/workspace/workspace-bulk-close-controller";
+  createBulkCloseAttempts,
+  type BulkCloseAttempts,
+} from "@/screens/workspace/workspace-bulk-close-attempts";
 
 export interface UseWorkspaceBulkCloseInput {
   serverId: string;
@@ -35,15 +35,15 @@ export interface UseWorkspaceBulkCloseInput {
 
 export function useWorkspaceBulkClose(
   input: UseWorkspaceBulkCloseInput,
-): Pick<WorkspaceBulkCloseController, "isPending" | "closeTabs"> {
+): Pick<BulkCloseAttempts, "isPending" | "closeTabs"> {
   const inputRef = useRef(input);
   useLayoutEffect(() => {
     inputRef.current = input;
   });
   const { serverId, workspaceId, persistenceKey, isRouteFocused } = input;
-  const controller = useMemo(
+  const attempts = useMemo(
     () =>
-      createWorkspaceBulkCloseController({
+      createBulkCloseAttempts({
         getConnection: () => {
           const connection = getHostRuntimeStore().getDaemonConnection(serverId);
           return connection?.isConnected ? connection : null;
@@ -116,9 +116,9 @@ export function useWorkspaceBulkClose(
   );
 
   useLayoutEffect(() => {
-    controller.setActive(isRouteFocused);
-    return () => controller.setActive(false);
-  }, [controller, isRouteFocused]);
+    attempts.setActive(isRouteFocused);
+    return () => attempts.setActive(false);
+  }, [attempts, isRouteFocused]);
 
-  return controller;
+  return attempts;
 }

@@ -29,11 +29,11 @@ export interface BulkCloseFailureNotice {
   failureCount: number;
   failure: BulkCloseArchiveFailure;
   isRetrying: boolean;
-  onRetry: () => void;
+  onRetry: () => Promise<void>;
   onDismiss: () => void;
 }
 
-export interface WorkspaceBulkCloseControllerPort extends Pick<
+export interface BulkClosePorts extends Pick<
   CloseBulkWorkspaceTabsInput,
   "closeTab" | "closeWorkspaceTabWithCleanup" | "closeLayoutOnlyAgent" | "warn"
 > {
@@ -48,20 +48,15 @@ export interface WorkspaceBulkCloseControllerPort extends Pick<
   dismissFailure: () => void;
 }
 
-export interface WorkspaceBulkCloseController {
+export interface BulkCloseAttempts {
   isPending: (tabId?: string) => boolean;
   setActive: (active: boolean) => void;
-  dispose: () => void;
   closeTabs: (input: CloseBulkTabsInput) => Promise<boolean>;
-  retry: () => Promise<void>;
 }
 
-export function createWorkspaceBulkCloseController(
-  port: WorkspaceBulkCloseControllerPort,
-): WorkspaceBulkCloseController {
+export function createBulkCloseAttempts(port: BulkClosePorts): BulkCloseAttempts {
   let pending: Set<string> | null = null;
   let active = true;
-  let disposed = false;
   let failure: FailedBatch | null = null;
 
   function clearFailure() {
@@ -76,8 +71,8 @@ export function createWorkspaceBulkCloseController(
       failureCount: batch.tabs.length,
       failure: batch.failure,
       isRetrying,
-      onRetry: () => {
-        if (failure === batch) void retry();
+      onRetry: async () => {
+        if (failure === batch) await retry();
       },
       onDismiss: () => {
         if (failure === batch) failure = null;
@@ -189,7 +184,6 @@ export function createWorkspaceBulkCloseController(
         closeTab: port.closeTab,
         closeLayoutOnlyAgent: port.closeLayoutOnlyAgent,
         closeWorkspaceTabWithCleanup: (tab) => {
-          if (!isCurrent()) return;
           port.closeWorkspaceTabWithCleanup(tab);
           closed.add(tab.tabId);
         },
@@ -222,7 +216,7 @@ export function createWorkspaceBulkCloseController(
   }
 
   function setActive(next: boolean) {
-    if (disposed || active === next) return;
+    if (active === next) return;
     active = next;
     if (!active) {
       pending = null;
@@ -233,11 +227,6 @@ export function createWorkspaceBulkCloseController(
   return {
     isPending: (tabId) => pending !== null && (tabId === undefined || pending.has(tabId)),
     setActive,
-    dispose() {
-      setActive(false);
-      disposed = true;
-    },
     closeTabs: (input) => attempt(input, null),
-    retry,
   };
 }

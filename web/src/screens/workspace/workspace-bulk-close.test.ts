@@ -112,6 +112,7 @@ describe("workspace bulk close helpers", () => {
 
     const pending = closeBulkWorkspaceTabs({
       groups,
+      isCurrent: () => true,
       connection: { closeItems },
       closeTab: async (tabId, action) => {
         closedTabIds.push(tabId);
@@ -170,6 +171,46 @@ describe("workspace bulk close helpers", () => {
     });
   });
 
+  it.each(["archive", "layout-only"] as const)(
+    "does not remove the tab after losing ownership during %s",
+    async (policy) => {
+      const groups = classifyBulkClosableTabs([makeAgentTab("a1")], () => policy);
+      const operation = Promise.withResolvers<void>();
+      const started = Promise.withResolvers<void>();
+      const closed: string[] = [];
+      let active = true;
+      const waitForRelease = async () => {
+        started.resolve();
+        await operation.promise;
+      };
+      const pending = closeBulkWorkspaceTabs({
+        groups,
+        isCurrent: () => active,
+        connection: {
+          async closeItems() {
+            await waitForRelease();
+            return {
+              agents: [{ agentId: "a1", archivedAt: "2026-04-01T04:00:00.000Z" }],
+              terminals: [],
+              requestId: "req-1",
+            };
+          },
+        },
+        closeTab: async (_tabId, action) => action(),
+        closeLayoutOnlyAgent: waitForRelease,
+        closeWorkspaceTabWithCleanup: ({ tabId }) => {
+          closed.push(tabId);
+        },
+        logLabel: "others",
+      });
+      await started.promise;
+      active = false;
+      operation.resolve();
+      await pending;
+      expect(closed).toEqual([]);
+    },
+  );
+
   it("keeps archive tabs omitted from close_items_response open and reports them", async () => {
     const groups = classifyBulkClosableTabs([
       makeAgentTab("a1"),
@@ -190,6 +231,7 @@ describe("workspace bulk close helpers", () => {
 
     const result = await closeBulkWorkspaceTabs({
       groups,
+      isCurrent: () => true,
       connection: { closeItems },
       closeTab: async (tabId, action) => {
         closedTabIds.push(tabId);
@@ -240,6 +282,7 @@ describe("workspace bulk close helpers", () => {
 
     const result = await closeBulkWorkspaceTabs({
       groups,
+      isCurrent: () => true,
       connection: {
         closeItems: async () => {
           throw rpcError;
@@ -284,6 +327,7 @@ describe("workspace bulk close helpers", () => {
 
     const result = await closeBulkWorkspaceTabs({
       groups,
+      isCurrent: () => true,
       connection: null,
       closeTab: async (tabId, action) => {
         closedTabIds.push(tabId);
@@ -321,6 +365,7 @@ describe("workspace bulk close helpers", () => {
 
     const result = await closeBulkWorkspaceTabs({
       groups,
+      isCurrent: () => true,
       connection: { closeItems },
       closeTab: async (tabId, action) => {
         closedTabIds.push(tabId);
@@ -360,6 +405,7 @@ describe("workspace bulk close helpers", () => {
 
     const result = await closeBulkWorkspaceTabs({
       groups,
+      isCurrent: () => true,
       connection: { closeItems },
       closeTab: async (_tabId, action) => action(),
       closeLayoutOnlyAgent: async (agentId) => {

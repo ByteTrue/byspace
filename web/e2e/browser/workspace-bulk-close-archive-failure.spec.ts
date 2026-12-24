@@ -1,7 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { expect, type Page } from "@playwright/test";
-import { z } from "zod";
 import { test } from "../support/fixtures";
 import {
   closeWorkspaceAgentTab,
@@ -21,7 +20,7 @@ import {
 import { clickNewChat } from "../support/helpers/launcher";
 import { expectSubagentRowVisible, openSubagentsTrack } from "../support/helpers/subagents";
 import { openAgentRoute } from "../support/helpers/mock-agent";
-import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
+import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-connection";
 
 async function openTabs(
@@ -72,98 +71,27 @@ async function expectSafeBulkCloseFailureToast(page: Page, expectedText: string)
   await expect(toast).not.toContainText("save archived agent");
 }
 
-type WebSocketMessage = string | Buffer;
-
-const closeRequest = z.object({
-  type: z.literal("session"),
-  message: z.object({ type: z.literal("close_items_request"), requestId: z.string() }),
-});
-
-function readFrame(message: WebSocketMessage): unknown {
-  return typeof message === "string" ? JSON.parse(message) : null;
-}
-
-interface RejectedCloseItemsRequest {
-  waitForRejection: () => Promise<void>;
-}
-
-async function rejectNextCloseItemsRequest(page: Page): Promise<RejectedCloseItemsRequest> {
-  let rejectNextCloseItems = true;
-  const rejection = Promise.withResolvers<void>();
-
-  await page.routeWebSocket(daemonWsRoutePattern(), (ws) => {
-    const server = ws.connectToServer();
-    ws.onMessage((message: WebSocketMessage) => {
-      const request = closeRequest.safeParse(readFrame(message));
-      if (request.success && rejectNextCloseItems) {
-        rejectNextCloseItems = false;
-        ws.send(
-          JSON.stringify({
-            type: "session",
-            message: {
-              type: "rpc_error",
-              payload: {
-                requestId: request.data.message.requestId,
-                requestType: "close_items_request",
-                error: "Bulk close rejected for test",
-                code: "archive_rejected",
-              },
-            },
-          }),
-        );
-        rejection.resolve();
-        return;
-      }
-      server.send(message);
-    });
-    server.onMessage((message: WebSocketMessage) => ws.send(message));
-  });
-
-  return { waitForRejection: () => rejection.promise };
-}
-
-interface HeldCloseItemsRequest {
-  holdNext: () => void;
-  waitForRequest: () => Promise<void>;
-  release: () => void;
-  requestCount: () => number;
-}
-
-async function holdNextCloseItemsRequest(page: Page): Promise<HeldCloseItemsRequest> {
-  let shouldHold = false;
-  let forward: (() => void) | undefined;
-  const requestSeen = Promise.withResolvers<void>();
-  let requests = 0;
-
-  await page.routeWebSocket(daemonWsRoutePattern(), (ws) => {
-    const server = ws.connectToServer();
-    ws.onMessage((message: WebSocketMessage) => {
-      if (closeRequest.safeParse(readFrame(message)).success) {
-        requests += 1;
-        if (shouldHold) {
-          shouldHold = false;
-          forward = () => server.send(message);
-          requestSeen.resolve();
-          return;
-        }
-      }
-      server.send(message);
-    });
-    server.onMessage((message: WebSocketMessage) => ws.send(message));
-  });
-
+// Delay unmodified frames on the real socket. Only the daemon answers the RPC.
+async function watchBulkClose(page: Page) {
+  const gate = await installDaemonWebSocketGate(page);
+  const request = "close_items_request";
+  let held = false;
   return {
-    holdNext() {
-      shouldHold = true;
+    holdNext: () => gate.holdNextConnectionRequest(request),
+    async waitForRequest() {
+      await gate.waitForHeldConnectionRequest();
+      held = true;
     },
-    waitForRequest: () => requestSeen.promise,
     release() {
-      forward?.();
-      forward = undefined;
+      if (!held) return;
+      held = false;
+      gate.releaseHeldConnectionRequest();
     },
-    requestCount: () => requests,
+    requestCount: () => gate.getConnectionRequestCount(request),
   };
 }
+
+type HeldCloseItemsRequest = Awaited<ReturnType<typeof watchBulkClose>>;
 
 async function seedBulkCloseWorkspace(repoPrefix: string): Promise<{
   workspace: SeededWorkspace;
@@ -268,65 +196,59 @@ test.describe("Workspace bulk close archive failures", () => {
     }
   });
 
-  test("keeps tabs when close_items_request is rejected and retries through the daemon", async ({
+  test("keeps the failed agent tab when the reply is lost and retries after reconnect", async ({
     page,
   }) => {
     test.setTimeout(180_000);
-    const workspace = await seedWorkspace({ repoPrefix: "workspace-bulk-close-rejected-" });
+    const gate = await installDaemonWebSocketGate(page);
+    const { workspace, anchor, failing, failingCwd } = await seedBulkCloseWorkspace(
+      "workspace-bulk-close-disconnected-",
+    );
+    let brokenWrite: BrokenAgentRecordWrite | null = null;
     try {
-      const anchor = await createMockIdleAgent(workspace.connection, {
-        cwd: workspace.repoPath,
-        workspaceId: workspace.workspaceId,
-        title: "Rejected anchor",
-      });
-      const kept = await createMockIdleAgent(workspace.connection, {
-        cwd: workspace.repoPath,
-        workspaceId: workspace.workspaceId,
-        title: "Rejected kept",
-      });
-      const rejection = await rejectNextCloseItemsRequest(page);
-
       await openTabs(page, {
         workspaceId: workspace.workspaceId,
-        agentIds: [anchor.id, kept.id],
+        agentIds: [anchor.id, failing.id],
       });
       await openDraftTab(page);
-      const draftTabs = page
+      const drafts = page
         .locator('[data-testid^="workspace-tab-draft_"]')
         .filter({ visible: true });
-
-      await closeOtherTabsFrom(page, anchor.id, 1);
-      await rejection.waitForRejection();
-
-      await expect(draftTabs).toHaveCount(0, { timeout: 30_000 });
-      await expect(
-        page.getByTestId(`workspace-tab-agent_${kept.id}`).filter({ visible: true }),
-      ).toBeVisible({ timeout: 30_000 });
-      await expectSafeBulkCloseFailureToast(
-        page,
-        "Something went wrong while archiving on the host.",
-      );
-      await expect(page.getByTestId("workspace-bulk-close-failure-toast")).not.toContainText(
-        "Bulk close rejected for test",
-      );
-      expect(await fetchArchivedAt(workspace.connection, kept.id)).toBeNull();
-
-      const retryStartedAt = Date.now();
-      await page
-        .getByTestId("workspace-bulk-close-failure-toast")
-        .getByRole("button", { name: "Retry" })
-        .click();
-      await expect(page.getByTestId("workspace-bulk-close-failure-toast")).toHaveCount(0, {
-        timeout: 30_000,
+      brokenWrite = await breakAgentRecordWrite({
+        home: requireTestHome(),
+        cwd: failingCwd,
+        agentId: failing.id,
       });
-      await expect(
-        page.getByTestId(`workspace-tab-agent_${kept.id}`).filter({ visible: true }),
-      ).toHaveCount(0, { timeout: 30_000 });
-      await expectArchivedAtOrAfter(workspace.connection, kept.id, retryStartedAt);
-      await expect(
-        page.getByTestId(`workspace-tab-agent_${anchor.id}`).filter({ visible: true }),
-      ).toBeVisible();
+      gate.holdNextServerMessage("close_items_response");
+      await closeOtherTabsFrom(page, anchor.id, 1);
+      await gate.waitForHeldServerMessage("close_items_response");
+      await expect(drafts).toHaveCount(0);
+      await gate.drop();
+      await gate.waitForBlockedConnection();
+      await expectWorkspaceTabVisible(page, failing.id);
+      await expectSafeBulkCloseFailureToast(page, "The host connection is unavailable.");
+      expect(await fetchArchivedAt(workspace.connection, failing.id)).toBeNull();
+
+      await brokenWrite.repair();
+      brokenWrite = null;
+      gate.holdNextServerMessage("fetch_agents_response");
+      gate.restore();
+      await gate.waitForHeldServerMessage("fetch_agents_response");
+      gate.releaseHeldServerMessage("fetch_agents_response");
+      await expectWorkspaceTabVisible(page, failing.id);
+      await expectSafeBulkCloseFailureToast(page, "The host connection is unavailable.");
+      expect(gate.getConnectionRequestCount("close_items_request")).toBe(1);
+      const retryStartedAt = Date.now();
+      const toast = page.getByTestId("workspace-bulk-close-failure-toast");
+      await toast.getByRole("button", { name: "Retry" }).click();
+      await expect(toast).toHaveCount(0, { timeout: 30_000 });
+      await expectWorkspaceTabHidden(page, failing.id);
+      await expectArchivedAtOrAfter(workspace.connection, failing.id, retryStartedAt);
+      await expectWorkspaceTabVisible(page, anchor.id);
+      expect(gate.getConnectionRequestCount("close_items_request")).toBe(2);
     } finally {
+      gate.restore();
+      await brokenWrite?.repair();
       await workspace.cleanup();
     }
   });
@@ -392,7 +314,7 @@ test.describe("Workspace bulk close archive failures", () => {
     );
     let held: HeldCloseItemsRequest | null = null;
     try {
-      held = await holdNextCloseItemsRequest(page);
+      held = await watchBulkClose(page);
       await openTabs(page, {
         workspaceId: workspace.workspaceId,
         agentIds: [anchor.id, failing.id],
@@ -438,7 +360,7 @@ test.describe("Workspace bulk close archive failures", () => {
     let brokenWrite: BrokenAgentRecordWrite | null = null;
     let held: HeldCloseItemsRequest | null = null;
     try {
-      held = await holdNextCloseItemsRequest(page);
+      held = await watchBulkClose(page);
       await openTabs(page, {
         workspaceId: workspace.workspaceId,
         agentIds: [anchor.id, failing.id],
@@ -490,7 +412,7 @@ test.describe("Workspace bulk close archive failures", () => {
     let brokenWrite: BrokenAgentRecordWrite | null = null;
     let spy: HeldCloseItemsRequest | null = null;
     try {
-      spy = await holdNextCloseItemsRequest(page);
+      spy = await watchBulkClose(page);
       await openTabs(page, {
         workspaceId: workspace.workspaceId,
         agentIds: [anchor.id, failing.id],
@@ -599,7 +521,7 @@ test.describe("Workspace bulk close archive failures", () => {
     let brokenWrite: BrokenAgentRecordWrite | null = null;
     let gate: HeldCloseItemsRequest | null = null;
     try {
-      gate = await holdNextCloseItemsRequest(page);
+      gate = await watchBulkClose(page);
       await openTabs(page, {
         workspaceId: workspace.workspaceId,
         agentIds: [anchor.id, failing.id],
