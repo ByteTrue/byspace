@@ -8,6 +8,7 @@ import type { ToastShowOptions } from "@/widgets/toast-host";
 describe("bulk close failure toast", () => {
   it("shows a persistent error toast keyed to the workspace", () => {
     const shownOptions: ToastShowOptions[] = [];
+    let dismissed = 0;
     const target = { serverId: "server-a", workspaceId: "workspace-1" };
 
     showBulkCloseFailureToast({
@@ -19,7 +20,11 @@ describe("bulk close failure toast", () => {
       target,
       failureCount: 2,
       failure: { kind: "omitted" },
+      isRetrying: false,
       onRetry: () => undefined,
+      onDismiss() {
+        dismissed++;
+      },
     });
 
     expect(bulkCloseArchiveFailureToastId(target)).toBe(
@@ -30,8 +35,13 @@ describe("bulk close failure toast", () => {
         id: "workspace-bulk-close-failure:server-a:workspace-1",
         variant: "error",
         durationMs: null,
+        onDismiss: expect.any(Function),
         testID: "workspace-bulk-close-failure-toast",
       },
     ]);
+    shownOptions[0].onDismiss?.("replaced");
+    expect(dismissed).toBe(0);
+    shownOptions[0].onDismiss?.("dismissed");
+    expect(dismissed).toBe(1);
   });
 });

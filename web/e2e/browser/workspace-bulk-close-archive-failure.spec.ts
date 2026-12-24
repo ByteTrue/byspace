@@ -1,6 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { expect, type Page } from "@playwright/test";
+import { z } from "zod";
 import { test } from "../support/fixtures";
 import {
   closeWorkspaceAgentTab,
@@ -18,6 +19,7 @@ import {
   type BrokenAgentRecordWrite,
 } from "../support/helpers/archive-failure";
 import { clickNewChat } from "../support/helpers/launcher";
+import { expectSubagentRowVisible, openSubagentsTrack } from "../support/helpers/subagents";
 import { openAgentRoute } from "../support/helpers/mock-agent";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-connection";
@@ -70,31 +72,16 @@ async function expectSafeBulkCloseFailureToast(page: Page, expectedText: string)
   await expect(toast).not.toContainText("save archived agent");
 }
 
-interface CloseItemsRequestIdentity {
-  requestId: string;
-}
-
-function parseCloseItemsRequest(message: string | Buffer): CloseItemsRequestIdentity | null {
-  const raw = typeof message === "string" ? message : message.toString("utf8");
-  try {
-    const envelope = JSON.parse(raw) as {
-      type?: unknown;
-      message?: { type?: unknown; requestId?: unknown };
-    };
-    if (
-      envelope.type === "session" &&
-      envelope.message?.type === "close_items_request" &&
-      typeof envelope.message.requestId === "string"
-    ) {
-      return { requestId: envelope.message.requestId };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
 type WebSocketMessage = string | Buffer;
+
+const closeRequest = z.object({
+  type: z.literal("session"),
+  message: z.object({ type: z.literal("close_items_request"), requestId: z.string() }),
+});
+
+function readFrame(message: WebSocketMessage): unknown {
+  return typeof message === "string" ? JSON.parse(message) : null;
+}
 
 interface RejectedCloseItemsRequest {
   waitForRejection: () => Promise<void>;
@@ -102,16 +89,13 @@ interface RejectedCloseItemsRequest {
 
 async function rejectNextCloseItemsRequest(page: Page): Promise<RejectedCloseItemsRequest> {
   let rejectNextCloseItems = true;
-  let resolveRejection: (() => void) | undefined;
-  const rejection = new Promise<void>((resolve) => {
-    resolveRejection = resolve;
-  });
+  const rejection = Promise.withResolvers<void>();
 
   await page.routeWebSocket(daemonWsRoutePattern(), (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((message: WebSocketMessage) => {
-      const request = parseCloseItemsRequest(message);
-      if (request && rejectNextCloseItems) {
+      const request = closeRequest.safeParse(readFrame(message));
+      if (request.success && rejectNextCloseItems) {
         rejectNextCloseItems = false;
         ws.send(
           JSON.stringify({
@@ -119,7 +103,7 @@ async function rejectNextCloseItemsRequest(page: Page): Promise<RejectedCloseIte
             message: {
               type: "rpc_error",
               payload: {
-                requestId: request.requestId,
+                requestId: request.data.message.requestId,
                 requestType: "close_items_request",
                 error: "Bulk close rejected for test",
                 code: "archive_rejected",
@@ -127,7 +111,7 @@ async function rejectNextCloseItemsRequest(page: Page): Promise<RejectedCloseIte
             },
           }),
         );
-        resolveRejection?.();
+        rejection.resolve();
         return;
       }
       server.send(message);
@@ -135,37 +119,31 @@ async function rejectNextCloseItemsRequest(page: Page): Promise<RejectedCloseIte
     server.onMessage((message: WebSocketMessage) => ws.send(message));
   });
 
-  return { waitForRejection: () => rejection };
+  return { waitForRejection: () => rejection.promise };
 }
 
 interface HeldCloseItemsRequest {
   holdNext: () => void;
-  waitForRequest: () => Promise<CloseItemsRequestIdentity>;
+  waitForRequest: () => Promise<void>;
   release: () => void;
   requestCount: () => number;
 }
 
 async function holdNextCloseItemsRequest(page: Page): Promise<HeldCloseItemsRequest> {
   let shouldHold = false;
-  let heldMessage: WebSocketMessage | undefined;
-  let sendToServer: ((message: WebSocketMessage) => void) | undefined;
-  let resolveRequest: ((request: CloseItemsRequestIdentity) => void) | undefined;
-  const requestSeen = new Promise<CloseItemsRequestIdentity>((resolve) => {
-    resolveRequest = resolve;
-  });
+  let forward: (() => void) | undefined;
+  const requestSeen = Promise.withResolvers<void>();
   let requests = 0;
 
   await page.routeWebSocket(daemonWsRoutePattern(), (ws) => {
     const server = ws.connectToServer();
-    sendToServer = (message) => server.send(message);
     ws.onMessage((message: WebSocketMessage) => {
-      const request = parseCloseItemsRequest(message);
-      if (request) {
+      if (closeRequest.safeParse(readFrame(message)).success) {
         requests += 1;
         if (shouldHold) {
           shouldHold = false;
-          heldMessage = message;
-          resolveRequest?.(request);
+          forward = () => server.send(message);
+          requestSeen.resolve();
           return;
         }
       }
@@ -178,83 +156,13 @@ async function holdNextCloseItemsRequest(page: Page): Promise<HeldCloseItemsRequ
     holdNext() {
       shouldHold = true;
     },
-    waitForRequest: () => requestSeen,
+    waitForRequest: () => requestSeen.promise,
     release() {
-      if (heldMessage === undefined || !sendToServer) {
-        return;
-      }
-      const message = heldMessage;
-      heldMessage = undefined;
-      sendToServer(message);
+      forward?.();
+      forward = undefined;
     },
     requestCount: () => requests,
   };
-}
-
-interface CloseItemsRequestSpy {
-  requestCount: () => number;
-}
-
-async function spyCloseItemsRequests(page: Page): Promise<CloseItemsRequestSpy> {
-  let requests = 0;
-  await page.routeWebSocket(daemonWsRoutePattern(), (ws) => {
-    const server = ws.connectToServer();
-    ws.onMessage((message: WebSocketMessage) => {
-      if (parseCloseItemsRequest(message)) {
-        requests += 1;
-      }
-      server.send(message);
-    });
-    server.onMessage((message: WebSocketMessage) => ws.send(message));
-  });
-  return { requestCount: () => requests };
-}
-
-interface AgentParentUpdateWatcher {
-  waitForParentUpdate: () => Promise<void>;
-}
-
-async function watchAgentParentUpdate(
-  page: Page,
-  input: { agentId: string; parentId: string },
-): Promise<AgentParentUpdateWatcher> {
-  let resolveUpdate: (() => void) | undefined;
-  const seen = new Promise<void>((resolve) => {
-    resolveUpdate = resolve;
-  });
-  await page.routeWebSocket(daemonWsRoutePattern(), (ws) => {
-    const server = ws.connectToServer();
-    ws.onMessage((message: WebSocketMessage) => server.send(message));
-    server.onMessage((message: WebSocketMessage) => {
-      const raw = typeof message === "string" ? message : message.toString("utf8");
-      try {
-        const envelope = JSON.parse(raw) as {
-          type?: unknown;
-          message?: {
-            type?: unknown;
-            payload?: {
-              kind?: unknown;
-              agent?: { id?: unknown; labels?: Record<string, unknown> };
-            };
-          };
-        };
-        const agent = envelope.message?.payload?.agent;
-        if (
-          envelope.type === "session" &&
-          envelope.message?.type === "agent_update" &&
-          envelope.message.payload?.kind === "upsert" &&
-          agent?.id === input.agentId &&
-          agent.labels?.["byspace.parent-agent-id"] === input.parentId
-        ) {
-          resolveUpdate?.();
-        }
-      } catch {
-        // Non-JSON frames are not agent updates.
-      }
-      ws.send(message);
-    });
-  });
-  return { waitForParentUpdate: () => seen };
 }
 
 async function seedBulkCloseWorkspace(repoPrefix: string): Promise<{
@@ -580,9 +488,9 @@ test.describe("Workspace bulk close archive failures", () => {
       "workspace-bulk-close-closed-tab-",
     );
     let brokenWrite: BrokenAgentRecordWrite | null = null;
-    let spy: CloseItemsRequestSpy | null = null;
+    let spy: HeldCloseItemsRequest | null = null;
     try {
-      spy = await spyCloseItemsRequests(page);
+      spy = await holdNextCloseItemsRequest(page);
       await openTabs(page, {
         workspaceId: workspace.workspaceId,
         agentIds: [anchor.id, failing.id],
@@ -603,13 +511,15 @@ test.describe("Workspace bulk close archive failures", () => {
       await closeWorkspaceAgentTab(page, failing.id);
       await expectArchivedAtOrAfter(workspace.connection, failing.id, closeStartedAt);
       await expect(toast).toBeVisible();
+      // A duplicate would stay pending behind the gate, so dismissal is the barrier.
       const requestsBeforeRetry = spy.requestCount();
+      spy.holdNext();
 
       await toast.getByRole("button", { name: "Retry" }).click();
       await expect(toast).toHaveCount(0, { timeout: 30_000 });
-      await page.waitForTimeout(250);
       expect(spy.requestCount()).toBe(requestsBeforeRetry);
     } finally {
+      spy?.release();
       await brokenWrite?.repair();
       await workspace.cleanup();
     }
@@ -622,10 +532,6 @@ test.describe("Workspace bulk close archive failures", () => {
     );
     let brokenWrite: BrokenAgentRecordWrite | null = null;
     try {
-      const parentUpdate = await watchAgentParentUpdate(page, {
-        agentId: failing.id,
-        parentId: anchor.id,
-      });
       await openTabs(page, {
         workspaceId: workspace.workspaceId,
         agentIds: [anchor.id, failing.id],
@@ -646,10 +552,28 @@ test.describe("Workspace bulk close archive failures", () => {
       await workspace.connection.updateAgent(failing.id, {
         labels: { "byspace.parent-agent-id": anchor.id },
       });
-      await parentUpdate.waitForParentUpdate();
-      await expect(
-        page.getByTestId(`workspace-tab-agent_${failing.id}`).filter({ visible: true }),
-      ).toBeVisible();
+      await page
+        .getByTestId(`workspace-tab-agent_${anchor.id}`)
+        .filter({ visible: true })
+        .first()
+        .click();
+      await openSubagentsTrack(page);
+      await expectSubagentRowVisible(page, failing.id);
+      await expectWorkspaceTabVisible(page, failing.id);
+
+      // The retry has switched to a label write. A real write failure must
+      // keep the child in the layout, not just leave its record unarchived.
+      brokenWrite = await breakAgentRecordWrite({
+        home: requireTestHome(),
+        cwd: failingCwd,
+        agentId: failing.id,
+      });
+      await toast.getByRole("button", { name: "Retry" }).click();
+      await expectSafeBulkCloseFailureToast(page, "Failed to close agent");
+      await expectWorkspaceTabVisible(page, failing.id);
+      expect(await fetchArchivedAt(workspace.connection, failing.id)).toBeNull();
+      await brokenWrite.repair();
+      brokenWrite = null;
 
       await toast.getByRole("button", { name: "Retry" }).click();
       await expect(toast).toHaveCount(0, { timeout: 30_000 });
@@ -661,6 +585,53 @@ test.describe("Workspace bulk close archive failures", () => {
       ).toBeVisible();
       expect(await fetchArchivedAt(workspace.connection, failing.id)).toBeNull();
     } finally {
+      await brokenWrite?.repair();
+      await workspace.cleanup();
+    }
+  });
+
+  test("ignores a late failure after History covers the workspace and the user returns", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const { workspace, anchor, failing, failingCwd } =
+      await seedBulkCloseWorkspace("bulk-close-covered-");
+    let brokenWrite: BrokenAgentRecordWrite | null = null;
+    let gate: HeldCloseItemsRequest | null = null;
+    try {
+      gate = await holdNextCloseItemsRequest(page);
+      await openTabs(page, {
+        workspaceId: workspace.workspaceId,
+        agentIds: [anchor.id, failing.id],
+      });
+      brokenWrite = await breakAgentRecordWrite({
+        home: requireTestHome(),
+        cwd: failingCwd,
+        agentId: failing.id,
+      });
+      gate.holdNext();
+      await closeOtherTabsFrom(page, anchor.id, 1);
+      await gate.waitForRequest();
+      await openSessions(page);
+      await page.goBack();
+      await expectWorkspaceTabVisible(page, failing.id);
+      const close = page
+        .getByTestId(`workspace-agent-close-${failing.id}`)
+        .filter({ visible: true })
+        .first();
+      await expect(close).toBeDisabled();
+      gate.release();
+      await expect(close).toBeEnabled();
+      await expect(page.getByTestId("workspace-bulk-close-failure-toast")).toHaveCount(0);
+      expect(await fetchArchivedAt(workspace.connection, failing.id)).toBeNull();
+      await brokenWrite.repair();
+      brokenWrite = null;
+      const startedAt = await closeOtherTabsFrom(page, anchor.id, 1);
+      await expectWorkspaceTabHidden(page, failing.id);
+      await expectArchivedAtOrAfter(workspace.connection, failing.id, startedAt);
+      expect(gate.requestCount()).toBe(2);
+    } finally {
+      gate?.release();
       await brokenWrite?.repair();
       await workspace.cleanup();
     }

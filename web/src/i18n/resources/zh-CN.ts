@@ -713,7 +713,8 @@ export const zhCN: TranslationResources = {
         reloadedAgent: "已重新加载 Agent",
         failedToReloadAgent: "重新加载 Agent 失败",
         failedToCloseAgent: "关闭 Agent 失败",
-        bulkArchiveFailedTitle: "无法关闭 {{count}} 个 Agent 标签页",
+        bulkArchiveFailedTitle_one: "无法关闭 {{count}} 个 Agent 标签页",
+        bulkArchiveFailedTitle_other: "无法关闭 {{count}} 个 Agent 标签页",
         bulkArchiveFailed: "主机无法归档这些 Agent。相关标签页仍保持打开。请检查主机后重试。",
       },
       confirmations: {

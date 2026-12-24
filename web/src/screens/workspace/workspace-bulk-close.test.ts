@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { CloseItemsResponse } from "@/protocol/messages";
 import {
   buildBulkCloseConfirmationMessage,
   classifyBulkClosableTabs,
@@ -7,11 +8,7 @@ import {
 } from "@/screens/workspace/workspace-bulk-close";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 
-interface CloseItemsTestResponse {
-  agents: Array<{ agentId: string; archivedAt: string }>;
-  terminals: Array<{ terminalId: string; success: boolean }>;
-  requestId: string;
-}
+type CloseItemsTestResponse = CloseItemsResponse["payload"];
 
 function makeAgentTab(id: string): WorkspaceTabDescriptor {
   return {
@@ -110,13 +107,8 @@ describe("workspace bulk close helpers", () => {
     ]);
     const closedTabIds: string[] = [];
     const cleanupCalls: Array<{ tabId: string; target?: WorkspaceTabDescriptor["target"] }> = [];
-    let resolveCloseItems: ((response: CloseItemsTestResponse) => void) | undefined;
-    const closeItems = vi.fn(
-      () =>
-        new Promise<CloseItemsTestResponse>((resolve) => {
-          resolveCloseItems = resolve;
-        }),
-    );
+    const response = Promise.withResolvers<CloseItemsTestResponse>();
+    const closeItems = vi.fn(() => response.promise);
 
     const pending = closeBulkWorkspaceTabs({
       groups,
@@ -149,10 +141,7 @@ describe("workspace bulk close helpers", () => {
       { tabId: "file_/repo/README.md", target: { kind: "file", path: "/repo/README.md" } },
     ]);
 
-    if (!resolveCloseItems) {
-      throw new Error("closeItems was not called");
-    }
-    resolveCloseItems({
+    response.resolve({
       agents: [{ agentId: "a1", archivedAt: "2026-04-01T04:00:00.000Z" }],
       terminals: [
         { terminalId: "t1", success: true },
@@ -176,8 +165,8 @@ describe("workspace bulk close helpers", () => {
     ]);
     expect(result).toEqual({
       archivedAgents: [{ agentId: "a1", archivedAt: "2026-04-01T04:00:00.000Z" }],
-      failedArchiveAgentTabs: [],
-      archiveFailure: null,
+      failedAgentTabs: [],
+      failure: null,
     });
   });
 
@@ -226,8 +215,8 @@ describe("workspace bulk close helpers", () => {
     ]);
     expect(result).toEqual({
       archivedAgents: [{ agentId: "a1", archivedAt: "2026-04-01T04:00:00.000Z" }],
-      failedArchiveAgentTabs: [{ tabId: "agent_a2", agentId: "a2" }],
-      archiveFailure: { kind: "omitted" },
+      failedAgentTabs: [{ tabId: "agent_a2", agentId: "a2" }],
+      failure: { kind: "omitted" },
     });
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith(
@@ -279,8 +268,8 @@ describe("workspace bulk close helpers", () => {
     ]);
     expect(result).toEqual({
       archivedAgents: [],
-      failedArchiveAgentTabs: [{ tabId: "agent_a1", agentId: "a1" }],
-      archiveFailure: { kind: "rejected", error: rpcError },
+      failedAgentTabs: [{ tabId: "agent_a1", agentId: "a1" }],
+      failure: { kind: "rejected", error: rpcError },
     });
   });
 
@@ -309,8 +298,8 @@ describe("workspace bulk close helpers", () => {
     expect(closedTabIds).toEqual(["terminal_t1", "file_/repo/README.md"]);
     expect(result).toEqual({
       archivedAgents: [],
-      failedArchiveAgentTabs: [{ tabId: "agent_a1", agentId: "a1" }],
-      archiveFailure: { kind: "connection" },
+      failedAgentTabs: [{ tabId: "agent_a1", agentId: "a1" }],
+      failure: { kind: "connection" },
     });
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledWith("[WorkspaceScreen] Failed to bulk close tabs others", {
@@ -324,7 +313,8 @@ describe("workspace bulk close helpers", () => {
       makeFileTab("/repo/README.md"),
     ]);
     const closedTabIds: string[] = [];
-    const warn = vi.fn();
+    const reported = Promise.withResolvers<void>();
+    const warn = vi.fn(() => reported.resolve());
     const closeItems = vi.fn(async () => {
       throw new Error("terminal rpc failed");
     });
@@ -341,14 +331,14 @@ describe("workspace bulk close helpers", () => {
       warn,
       logLabel: "others",
     });
-    await Promise.resolve();
+    await reported.promise;
 
     expect(closeItems).toHaveBeenCalledWith({ agentIds: [], terminalIds: ["t1"] });
     expect(closedTabIds).toEqual(["terminal_t1", "file_/repo/README.md"]);
     expect(result).toEqual({
       archivedAgents: [],
-      failedArchiveAgentTabs: [],
-      archiveFailure: null,
+      failedAgentTabs: [],
+      failure: null,
     });
     expect(warn).toHaveBeenCalledTimes(1);
   });
@@ -386,8 +376,8 @@ describe("workspace bulk close helpers", () => {
     expect(cleanedTabs).toEqual(["agent_child", "agent_root"]);
     expect(result).toEqual({
       archivedAgents: [{ agentId: "root", archivedAt: "2026-04-01T04:00:00.000Z" }],
-      failedArchiveAgentTabs: [],
-      archiveFailure: null,
+      failedAgentTabs: [],
+      failure: null,
     });
   });
 });

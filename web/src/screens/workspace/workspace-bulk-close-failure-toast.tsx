@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import { classifyArchiveAgentFailure } from "@/agent-archive/failure";
 import type { BulkCloseArchiveFailure } from "@/screens/workspace/workspace-bulk-close";
 import type { ToastApi } from "@/widgets/toast-host";
+import type { BulkCloseFailureNotice } from "@/screens/workspace/workspace-bulk-close-controller";
 import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
 
@@ -15,6 +16,9 @@ export function bulkCloseArchiveFailureToastId(target: BulkCloseFailureTarget): 
 }
 
 function bulkCloseFailureDetailKey(failure: BulkCloseArchiveFailure): string {
+  if (failure.kind === "layout") {
+    return "workspace.tabs.toasts.failedToCloseAgent";
+  }
   if (failure.kind === "omitted") {
     return "workspace.tabs.toasts.bulkArchiveFailed";
   }
@@ -24,19 +28,12 @@ function bulkCloseFailureDetailKey(failure: BulkCloseArchiveFailure): string {
   return `agentArchive.failure.${classifyArchiveAgentFailure(failure.error)}`;
 }
 
-export interface BulkCloseFailureToastContentProps {
-  failureCount: number;
-  failure: BulkCloseArchiveFailure;
-  isRetrying?: boolean;
-  onRetry: () => void;
-}
-
-export function BulkCloseFailureToastContent({
+function BulkCloseFailureToastContent({
   failureCount,
   failure,
-  isRetrying = false,
+  isRetrying,
   onRetry,
-}: BulkCloseFailureToastContentProps) {
+}: Omit<BulkCloseFailureNotice, "onDismiss">) {
   const { t } = useTranslation();
   return (
     <div className="flex max-w-full items-center gap-3" aria-busy={isRetrying || undefined}>
@@ -54,13 +51,9 @@ export function BulkCloseFailureToastContent({
   );
 }
 
-export interface ShowBulkCloseFailureToastInput {
+interface ShowBulkCloseFailureToastInput extends BulkCloseFailureNotice {
   toast: Pick<ToastApi, "show">;
   target: BulkCloseFailureTarget;
-  failureCount: number;
-  failure: BulkCloseArchiveFailure;
-  isRetrying?: boolean;
-  onRetry: () => void;
 }
 
 export function showBulkCloseFailureToast(input: ShowBulkCloseFailureToastInput): void {
@@ -75,6 +68,9 @@ export function showBulkCloseFailureToast(input: ShowBulkCloseFailureToastInput)
       id: bulkCloseArchiveFailureToastId(input.target),
       variant: "error",
       durationMs: null,
+      onDismiss: (reason) => {
+        if (reason === "dismissed") input.onDismiss();
+      },
       testID: "workspace-bulk-close-failure-toast",
     },
   );

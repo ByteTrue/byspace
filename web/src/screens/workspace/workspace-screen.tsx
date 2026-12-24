@@ -685,6 +685,7 @@ export const WorkspaceScreen = memo(function WorkspaceScreen({
 
 interface UseCloseTabsResult {
   closingTabIds: Set<string>;
+  isTabClosing: (tabId: string) => boolean;
   closeTab: (tabId: string, action: () => Promise<void>) => Promise<void>;
 }
 
@@ -707,7 +708,7 @@ function useCloseTabs(): UseCloseTabsResult {
     }
   }, []);
 
-  return { closingTabIds, closeTab };
+  return { closingTabIds, closeTab, isTabClosing: (tabId) => pendingRef.current.has(tabId) };
 }
 
 /**
@@ -1656,7 +1657,7 @@ function WorkspaceScreenContent({
     persistenceKey ? (state.hiddenAgentIdsByWorkspace[persistenceKey] ?? EMPTY_SET) : EMPTY_SET,
   );
   const pendingByDraftId = useCreateFlowStore((state) => state.pendingByDraftId);
-  const { closingTabIds, closeTab } = useCloseTabs();
+  const { closingTabIds, closeTab, isTabClosing } = useCloseTabs();
   const closeWorkspaceTabWithCleanup = useCallback(
     function closeWorkspaceTabWithCleanup(input: {
       tabId: string;
@@ -2153,6 +2154,7 @@ function WorkspaceScreenContent({
     workspaceId: normalizedWorkspaceId,
     persistenceKey,
     isRouteFocused,
+    isTabClosing,
     closeTab,
     closeWorkspaceTabWithCleanup,
     archiveAgent,
@@ -2406,7 +2408,7 @@ function WorkspaceScreenContent({
       if (!tab) {
         return;
       }
-      if (!(await confirmDiscardModifiedTab(tab))) {
+      if (!(await confirmDiscardModifiedTab(tab)) || bulkCloseController.isPending(tabId)) {
         return;
       }
       if (tab.target.kind === "terminal") {
@@ -2421,6 +2423,7 @@ function WorkspaceScreenContent({
     },
     [
       allTabDescriptorsById,
+      bulkCloseController,
       confirmDiscardModifiedTab,
       handleCloseAgentTab,
       handleClosePassiveTab,
@@ -2622,18 +2625,18 @@ function WorkspaceScreenContent({
       if (otherCount > 0) {
         messages.push(t("workspace.tabs.confirmations.bulkUnsaved", { count: otherCount }));
       }
-      const confirmed = await confirmDialog({
-        title,
-        message: messages.join("\n\n"),
-        confirmLabel: t("workspace.tabs.confirmations.close"),
-        cancelLabel: t("workspace.tabs.confirmations.cancel"),
-        destructive: true,
+      return bulkCloseController.closeTabs({
+        groups,
+        logLabel,
+        confirm: () =>
+          confirmDialog({
+            title,
+            message: messages.join("\n\n"),
+            confirmLabel: t("workspace.tabs.confirmations.close"),
+            cancelLabel: t("workspace.tabs.confirmations.cancel"),
+            destructive: true,
+          }),
       });
-      if (!confirmed) {
-        return false;
-      }
-
-      return bulkCloseController.closeTabs({ groups, logLabel });
     },
     [
       bulkCloseConfirmationLabels,
@@ -2731,7 +2734,12 @@ function WorkspaceScreenContent({
       if (!closed) {
         return;
       }
-      closeWorkspacePane(persistenceKey, paneId);
+      // A pinned tab or a tab opened while the RPC was pending was never
+      // part of the confirmed close. Never discard it with the pane.
+      const current = useWorkspaceLayoutStore.getState().layoutByWorkspace[persistenceKey];
+      if (current && findPaneById(current.root, paneId)?.tabIds.length === 0) {
+        closeWorkspacePane(persistenceKey, paneId);
+      }
     },
     [
       allTabDescriptorsById,
