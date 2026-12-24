@@ -3,6 +3,7 @@ package proc
 import (
 	"fmt"
 	"go/ast"
+	"go/build"
 	"go/parser"
 	"go/token"
 	"os"
@@ -25,20 +26,35 @@ var rawExecAllowlist = map[string]bool{
 // exec.CommandContext calls in packages compiled on Windows: in the -H windowsgui desktop binary,
 // any child started without proc.Command (CREATE_NO_WINDOW) flashes a black console window.
 func TestNoRawExecCommandInWindowsCompiledPackages(t *testing.T) {
-	root := filepath.Clean("../..")
+	violations, err := rawExecViolationsInTree(filepath.Clean("../.."), rawExecAllowlist)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, violation := range violations {
+		t.Error(violation)
+	}
+}
+
+func rawExecViolationsInTree(root string, allowlist map[string]bool) ([]string, error) {
 	fset := token.NewFileSet()
+	var violations []string
 	err := filepath.WalkDir(filepath.Join(root, "internal"), func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return err
 		}
-		base := filepath.Base(path)
-		// Files that only compile on darwin/linux/unix never run on Windows.
-		if strings.HasSuffix(base, "_darwin.go") || strings.HasSuffix(base, "_linux.go") || strings.HasSuffix(base, "_unix.go") {
+		compiled, matchErr := compilesOnWindows(filepath.Dir(path), filepath.Base(path))
+		if matchErr != nil {
+			return matchErr
+		}
+		if !compiled {
 			return nil
 		}
-		rel, _ := filepath.Rel(root, path)
+		rel, relErr := filepath.Rel(root, path)
+		if relErr != nil {
+			return relErr
+		}
 		rel = filepath.ToSlash(rel)
-		if rawExecAllowlist[rel] {
+		if allowlist[rel] {
 			return nil
 		}
 		file, parseErr := parser.ParseFile(fset, path, nil, 0)
@@ -46,13 +62,21 @@ func TestNoRawExecCommandInWindowsCompiledPackages(t *testing.T) {
 			return parseErr
 		}
 		for _, violation := range rawExecViolations(fset, file) {
-			t.Errorf("%s:%s", rel, violation)
+			violations = append(violations, rel+":"+violation)
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	return violations, err
+}
+
+// compilesOnWindows applies Go's filename and build-constraint rules. A *_unix.go name is not
+// an automatic GOOS suffix, so an untagged file with that name still compiles on Windows.
+func compilesOnWindows(dir, base string) (bool, error) {
+	ctx := build.Default
+	ctx.GOOS = "windows"
+	ctx.GOARCH = "amd64"
+	ctx.CgoEnabled = false
+	return ctx.MatchFile(dir, base)
 }
 
 func TestRawExecAllowlistOnlyNamesNecessaryExceptions(t *testing.T) {
@@ -119,6 +143,18 @@ func TestRawExecGuardDetectsBypassForms(t *testing.T) {
 			name:   "dot import function value",
 			source: "package p\nimport . \"os/exec\"\nvar launch = Command\n",
 		},
+		{
+			name:   "use before local shadow",
+			source: "package p\nimport \"os/exec\"\nfunc f() {\n\t_ = exec.Command(\"x\")\n\texec := struct{ Command func(string) }{}\n\t_ = exec\n}\n",
+		},
+		{
+			name:   "use after shadowed block",
+			source: "package p\nimport \"os/exec\"\nfunc f() {\n\t{\n\t\texec := struct{ Command func(string) }{}\n\t\t_ = exec.Command(\"x\")\n\t}\n\t_ = exec.Command(\"y\")\n}\n",
+		},
+		{
+			name:   "dot import use after local shadow",
+			source: "package p\nimport . \"os/exec\"\nfunc f() {\n\t{\n\t\tCommand := func(string) {}\n\t\tCommand(\"x\")\n\t}\n\tCommand(\"y\")\n}\n",
+		},
 	}
 	for _, tc := range bypasses {
 		t.Run(tc.name, func(t *testing.T) {
@@ -147,7 +183,23 @@ func TestRawExecGuardDetectsBypassForms(t *testing.T) {
 		},
 		{
 			name:   "shadowed package name",
-			source: "package p\nfunc f() { exec := struct{ Command func(string) }{Command: nil}; _ = exec.Command(\"x\") }\n",
+			source: "package p\nimport \"os/exec\"\nfunc f() { exec := struct{ Command func(string) }{Command: nil}; _ = exec.Command(\"x\") }\n",
+		},
+		{
+			name:   "shadowed package parameter",
+			source: "package p\nimport \"os/exec\"\nfunc f(exec struct{ Command func(string) }) { _ = exec.Command(\"x\") }\n",
+		},
+		{
+			name:   "shadowed package in function literal",
+			source: "package p\nimport \"os/exec\"\nfunc f() { _ = func(exec struct{ Command func(string) }) { _ = exec.Command(\"x\") } }\n",
+		},
+		{
+			name:   "shadowed dot import",
+			source: "package p\nimport . \"os/exec\"\nfunc f() { Command := func(string) {}; Command(\"x\") }\n",
+		},
+		{
+			name:   "dot import selector field",
+			source: "package p\nimport . \"os/exec\"\nfunc f(x struct{ Command func(string) }) { x.Command(\"x\") }\n",
 		},
 	}
 	for _, tc := range safe {
@@ -161,6 +213,97 @@ func TestRawExecGuardDetectsBypassForms(t *testing.T) {
 				t.Fatalf("guard flagged safe source %v:\n%s", violations, tc.source)
 			}
 		})
+	}
+}
+
+func TestRawExecGuardUsesActualWindowsBuildConstraints(t *testing.T) {
+	dir := t.TempDir()
+	tests := []struct {
+		name   string
+		prefix string
+		want   bool
+	}{
+		{name: "plain.go", want: true},
+		{name: "plain_unix.go", want: true},
+		{name: "tagged_unix.go", prefix: "//go:build !windows\n\n", want: false},
+		{name: "tagged.go", prefix: "//go:build windows\n\n", want: true},
+		{name: "excluded.go", prefix: "//go:build !windows\n\n", want: false},
+		{name: "plain_darwin.go", want: false},
+		{name: "plain_linux.go", want: false},
+		{name: "plain_windows.go", want: true},
+		{name: "plain_other.go", want: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(filepath.Join(dir, tc.name), []byte(tc.prefix+"package p\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			got, err := compilesOnWindows(dir, tc.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Fatalf("compilesOnWindows(%s) = %v, want %v", tc.name, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRawExecGuardChecksUntaggedUnixFiles(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "internal", "demo")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, source string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("launcher_unix.go", "package demo\nimport \"os/exec\"\nfunc launch() { _ = exec.Command(\"x\") }\n")
+	write("launcher_windows_unix.go", "//go:build !windows\n\npackage demo\nimport \"os/exec\"\nfunc launchOther() { _ = exec.Command(\"x\") }\n")
+	violations, err := rawExecViolationsInTree(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(violations) != 1 || !strings.HasPrefix(violations[0], "internal/demo/launcher_unix.go:") {
+		t.Fatalf("violations = %v, want only untagged internal/demo/launcher_unix.go", violations)
+	}
+}
+
+// rawExecVisitor uses the parser's identifier resolution to ignore calls through a local value
+// that shadows the imported package name or a dot-imported symbol.
+type rawExecVisitor struct {
+	add       func(ast.Node, string)
+	aliases   map[string]bool
+	dotImport bool
+}
+
+func (v *rawExecVisitor) Visit(node ast.Node) ast.Visitor {
+	switch n := node.(type) {
+	case *ast.SelectorExpr:
+		if id, ok := unparenExpr(n.X).(*ast.Ident); ok && v.aliases[id.Name] && id.Obj == nil {
+			if n.Sel.Name == "Command" || n.Sel.Name == "CommandContext" {
+				v.add(n, id.Name+"."+n.Sel.Name)
+			}
+		}
+		ast.Walk(v, n.X)
+		return nil
+	case *ast.Ident:
+		if v.dotImport && n.Obj == nil && (n.Name == "Command" || n.Name == "CommandContext") {
+			v.add(n, "dot-imported "+n.Name)
+		}
+	}
+	return v
+}
+
+func unparenExpr(expr ast.Expr) ast.Expr {
+	for {
+		paren, ok := expr.(*ast.ParenExpr)
+		if !ok {
+			return expr
+		}
+		expr = paren.X
 	}
 }
 
@@ -191,28 +334,13 @@ func rawExecViolations(fset *token.FileSet, file *ast.File) []string {
 		return nil
 	}
 	var violations []string
-	add := func(node ast.Node, description string) {
-		violations = append(violations, fmt.Sprintf("%d uses %s directly; use proc.Command / proc.CommandContext so Windows GUI builds set CREATE_NO_WINDOW", fset.Position(node.Pos()).Line, description))
+	visitor := &rawExecVisitor{
+		aliases:   aliases,
+		dotImport: dotImport,
+		add: func(node ast.Node, description string) {
+			violations = append(violations, fmt.Sprintf("%d uses %s directly; use proc.Command / proc.CommandContext so Windows GUI builds set CREATE_NO_WINDOW", fset.Position(node.Pos()).Line, description))
+		},
 	}
-	ast.Inspect(file, func(n ast.Node) bool {
-		switch node := n.(type) {
-		case *ast.SelectorExpr:
-			id, ok := node.X.(*ast.Ident)
-			if !ok || !aliases[id.Name] {
-				return true
-			}
-			if node.Sel.Name == "Command" || node.Sel.Name == "CommandContext" {
-				add(node, id.Name+"."+node.Sel.Name)
-			}
-		case *ast.Ident:
-			if !dotImport {
-				return true
-			}
-			if node.Name == "Command" || node.Name == "CommandContext" {
-				add(node, "dot-imported "+node.Name)
-			}
-		}
-		return true
-	})
+	ast.Walk(visitor, file)
 	return violations
 }
