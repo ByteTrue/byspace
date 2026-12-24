@@ -154,12 +154,13 @@ Vitest picks up tests by suffix. The suffix tells the runner which category it b
 | ------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------ |
 | `*.test.ts(x)`      | Unit test — pure, fast, no daemon         | `vitest run <file>` from the package (`cd web` for app tests)                        |
 | `*.browser.test.ts` | App test that needs a real browser (DOM)  | `npm run test:browser` (Vitest browser mode, Playwright provider, headless Chromium) |
-| `*.spec.ts`         | Playwright spec against a real daemon     | `npm run test:e2e` from `web/`                                                       |
+| `browser/*.spec.ts` | Desktop browser against a real daemon     | `npm run test:e2e` from `web/`                                                       |
+| `compact/*.spec.ts` | Phone-sized browser against a real daemon | `npm run test:e2e:compact` from `web/`                                               |
 | `*.real.spec.ts`    | Playwright spec that hits a real provider | `npm run test:e2e:real --workspace=@bytetrue/web`                                    |
 
 Go tests are `*_test.go`, run by `go test ./...`. `scripts/*.test.mjs` are `node --test` contract checks, run by the CI contract step — not by Vitest, which excludes them because importing one executes its assertions. See [Running tests locally](#running-tests-locally).
 
-Browser Playwright specs live in `web/e2e/browser/`. Harness code the specs share lives in `web/e2e/support/`. App Playwright specs that hit real providers use `*.real.spec.ts` and run through `npm run test:e2e:real --workspace=@bytetrue/web`; the default browser project ignores that suffix so CI does not need provider credentials.
+Desktop Playwright specs live in `web/e2e/browser/`; flows that exercise the compact layout live in `web/e2e/compact/`. See [running one browser spec](development.md#running-one-browser-spec-locally) for project selection. Harness code the specs share lives in `web/e2e/support/`. App Playwright specs that hit real providers use `*.real.spec.ts` and run through `npm run test:e2e:real --workspace=@bytetrue/web`; the default browser project ignores that suffix so CI does not need provider credentials.
 
 Live provider smoke tests belong in `*.real.spec.ts`, not `*.spec.ts`, even when guarded by environment variables. Default unit suites must use deterministic provider adapters/fakes so missing credits, auth outages, and upstream model drift do not block normal CI.
 
@@ -249,7 +250,7 @@ PR checks are routed by the behavior each suite proves, using `.github/ci-paths.
 
 Required matrix legs are declared as statically named jobs. Job-level `if` conditions let GitHub skip an unaffected leg without allocating a runner or losing the required-check name. When verifying a CI run for a change, confirm that the relevant job (`go-tests`, `app-tests`, `playwright`) actually executed rather than being skipped by path filters or cancelled by a later push (`cancel-in-progress`).
 
-Most small structural contract tests (`scripts/*.test.mjs`) run in the routing job without installing dependencies. The parity audit tests (`scripts/go-parity-audit.test.mjs`, `scripts/go-emit-parity.test.mjs`) use the TypeScript compiler from the root `devDependencies`, so they need `npm ci` (or a prepared agent worktree) before they run.
+Most small structural contract tests (`scripts/*.test.mjs`) run in the routing job without installing dependencies. Keep the two [protocol parity audit tests](go-parity-audit.md#协议模块解析) in a job that installs their dependencies.
 
 ## Agent authentication in tests
 

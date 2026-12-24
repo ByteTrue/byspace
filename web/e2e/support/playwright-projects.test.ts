@@ -1,30 +1,37 @@
-import { describe, expect, test } from "vitest";
-import playwrightConfig from "../../playwright.config";
+import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { expect, test } from "vitest";
 
-function namedProject(name: string) {
-  const project = playwrightConfig.projects?.find((candidate) => candidate.name === name);
-  if (!project) throw new Error(`Playwright project '${name}' is missing`);
-  return project;
-}
-
-describe("Playwright projects", () => {
-  test("keeps the browser project on the desktop suite and device", () => {
-    expect(playwrightConfig.testDir).toBe("./e2e/browser");
-
-    const browser = namedProject("browser");
-    expect(browser.testDir).toBeUndefined();
-    expect(browser.testIgnore).toEqual(["**/*.real.spec.ts"]);
-    expect(browser.use?.isMobile).toBe(false);
-    expect(browser.use?.hasTouch).toBe(false);
-    expect(browser.use?.viewport?.width).toBeGreaterThanOrEqual(1024);
-  });
-
-  test("runs only dedicated compact specs in the mobile viewport project", () => {
-    const compact = namedProject("compact");
-    expect(compact.testDir).toBe("./e2e/compact");
-    expect(compact.testMatch).toEqual(["**/*.spec.ts"]);
-    expect(compact.use?.isMobile).toBe(true);
-    expect(compact.use?.hasTouch).toBe(true);
-    expect(compact.use?.viewport?.width).toBeLessThan(768);
-  });
+// Ask the runner what the two credential-free projects would actually run.
+// --list collects tests without starting the global setup, a browser or a daemon.
+test("desktop and compact projects collect their own flows and no live provider specs", () => {
+  const cli = createRequire(import.meta.url).resolve("@playwright/test/cli");
+  const output = execFileSync(
+    process.execPath,
+    [
+      cli,
+      "test",
+      "--list",
+      "--reporter=list",
+      "--project=browser",
+      "--project=compact",
+      "sidebar-workspace\\.spec|core-flows\\.spec|\\.real\\.spec",
+    ],
+    {
+      cwd: fileURLToPath(new URL("../..", import.meta.url)),
+      encoding: "utf8",
+      env: { ...process.env, FORCE_COLOR: "0" },
+    },
+  );
+  const projectsFor = (file: string) =>
+    new Set(
+      output
+        .split(/\r?\n/)
+        .filter((line) => line.includes(file))
+        .map((line) => line.match(/\[(browser|compact)\]/)?.[1]),
+    );
+  expect(projectsFor("sidebar-workspace.spec.ts")).toEqual(new Set(["browser"]));
+  expect(projectsFor("core-flows.spec.ts")).toEqual(new Set(["compact"]));
+  expect(output).not.toContain(".real.spec.ts");
 });

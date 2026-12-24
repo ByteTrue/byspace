@@ -71,7 +71,13 @@ test("compact navigation keeps the covered workspace and its draft through Setti
   }
 });
 
-test("compact sidebar switches between workspaces and closes itself", async ({ page }) => {
+test("compact sidebar switches between workspaces and closes itself", async ({
+  page,
+  isMobile,
+}) => {
+  expect(isMobile).toBe(true);
+  expect(page.viewportSize()?.width).toBeLessThan(768);
+  expect(await page.evaluate(() => navigator.maxTouchPoints)).toBeGreaterThan(0);
   const first = await seedWorkspace({ repoPrefix: "compact-switch-" });
   let secondWorkspaceId: string | null = null;
   try {

@@ -216,7 +216,10 @@ test.describe("Sidebar workspace list", () => {
     }
   });
 
-  test("workspace hover card shows host as metadata", async ({ page }) => {
+  test("workspace hover card shows host as metadata", async ({ page, isMobile }) => {
+    expect(isMobile).toBe(false);
+    expect(page.viewportSize()?.width).toBeGreaterThanOrEqual(1024);
+    expect(await page.evaluate(() => navigator.maxTouchPoints)).toBe(0);
     const workspace = await seedWorkspace({ repoPrefix: "sidebar-hover-host-" });
 
     try {

@@ -56,7 +56,7 @@ You aren't expected to own every device. You are expected to say what you covere
 | -------- | ------ | ----- |
 | Web      |        |       |
 
-Run `npm run test:e2e:compact --workspace=@bytetrue/web` to check navigation, workspace switching, sending and reconnecting in the phone-sized Playwright project. Pair it with the affected desktop specs. This is browser coverage, not evidence from a physical phone; see [development.md](development.md).
+Check navigation, workspace switching, sending and reconnecting in the [compact Playwright project](development.md#running-one-browser-spec-locally). Pair it with the affected desktop specs. This covers a phone-sized browser, not a physical phone.
 
 For the rules about which code runs where, read the platform gating section in [CLAUDE.md](../AGENTS.md). The recurring traps have their own docs: [hover.md](hover.md), [menus.md](menus.md), [routing.md](routing.md).
 
