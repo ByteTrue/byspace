@@ -285,7 +285,7 @@ func (s *Server) persistAgentControlProjection(mp *managedPi, owner store.AgentR
 	mp.projectionMu.Lock()
 	defer mp.projectionMu.Unlock()
 	live := mp.recordSnapshot()
-	if !sameRuntimeProjection(live, owner) {
+	if !mp.sameRuntimeProjection(live, owner) {
 		return store.AgentRecord{}, false, errSessionChanged
 	}
 	owner.Persistence = live.Persistence

@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +11,7 @@ import (
 	"testing/synctest"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -110,6 +113,89 @@ func TestArchiveWaitsForColdLoadBeforeChoosingNativeOwner(t *testing.T) {
 			t.Fatal("archived session became runnable")
 		}
 	})
+}
+
+type firstHandleArchiveSession struct {
+	*recordingNativeSession
+	file               string
+	finishRegistration chan struct{}
+}
+
+func (s *firstHandleArchiveSession) GetState(context.Context) (*sdk.SessionState, error) {
+	return &sdk.SessionState{SessionID: "first", SessionFile: s.file}, nil
+}
+
+func (s *firstHandleArchiveSession) OnEvent(fn func(map[string]any)) func() {
+	<-s.finishRegistration
+	return s.recordingNativeSession.OnEvent(fn)
+}
+
+func TestArchiveAcceptsFirstHandleFromAdmittedColdLoad(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		srv := newStubFactoryTestServer(t, "pi", "")
+		rec := coldAgent(t, srv, "pending-handle", "pi")
+		peer := &firstHandleArchiveSession{newRecordingNativeSession(), filepath.Join(rec.Cwd, "first.jsonl"), make(chan struct{})}
+		preparing, launch := make(chan struct{}), make(chan struct{})
+		srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) {
+			close(preparing)
+			<-launch
+			return peer, nil
+		}
+		loaded := make(chan error, 1)
+		go func() {
+			_, err := srv.ensureAgentLoaded(rec.ID)
+			loaded <- err
+		}()
+		select {
+		case <-preparing:
+		case err := <-loaded:
+			t.Fatalf("load did not reach provider: %v", err)
+		}
+		// Archive has planned an agent without a handle and is waiting for
+		// the admitted load. Let the initial GetState finish before OnEvent.
+		archived := make(chan error, 1)
+		go func() { archived <- srv.archiveAgentByID(t.Context(), rec.ID, "archive") }()
+		synctest.Wait()
+		close(launch)
+		synctest.Wait()
+		if active, err := srv.store.GetAgent(rec.ID); err != nil || active == nil || active.ArchivedAt != nil || nativeSessionHandle(*active) != peer.file {
+			t.Errorf("first handle was not committed during registration: %+v %v", active, err)
+		}
+		close(peer.finishRegistration)
+		if err := <-loaded; err != nil {
+			t.Fatal(err)
+		}
+		if err := <-archived; err != nil {
+			t.Errorf("archive rejected its admitted session's first handle: %v", err)
+		}
+		saved, err := srv.store.GetAgent(rec.ID)
+		if err != nil || saved == nil || saved.ArchivedAt == nil || nativeSessionHandle(*saved) != peer.file || peer.closes() != 1 {
+			t.Errorf("archive lost the loaded session: %+v %v closes=%d", saved, err, peer.closes())
+		}
+		nativeCalls(t, peer.recordingNativeSession, []bool{true})
+	})
+}
+
+func TestArchiveWithEmptyHandleCannotClaimAlreadyBoundReplacement(t *testing.T) {
+	srv := newStubFactoryTestServer(t, "pi", "")
+	rec := coldAgent(t, srv, "other-handle", "pi")
+	plan, err := srv.store.PlanAgentArchive(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Persistence = &store.AgentPersistenceHandle{Provider: rec.Provider, SessionID: "other", NativeHandle: "other"}
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	peer := newRecordingNativeSession()
+	attachRecordingSession(t, srv, rec, peer)
+	if _, err := srv.commitArchive(t.Context(), plan, "2026-01-01T00:00:00Z"); !errors.Is(err, store.ErrArchiveChanged) {
+		t.Fatalf("archive took another session's handle: %v", err)
+	}
+	nativeCalls(t, peer, nil)
+	if saved, err := srv.store.GetAgent(rec.ID); err != nil || saved == nil || saved.ArchivedAt != nil || nativeSessionHandle(*saved) != "other" || peer.closes() != 0 {
+		t.Fatalf("replacement was retired: %+v %v closes=%d", saved, err, peer.closes())
+	}
 }
 
 // An archived agent is history. Resuming it would resurrect a conversation the user removed

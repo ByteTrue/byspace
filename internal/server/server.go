@@ -109,13 +109,14 @@ type Options struct {
 type managedPi struct {
 	// recordMu guards record. Read it through recordSnapshot and write it through mutateRecord or
 	// replaceRecord; nothing else touches the field.
-	recordMu        sync.Mutex
-	projectionMu    sync.Mutex // orders durable-to-live projections; no provider calls or sends
-	chiefDispatchMu sync.Mutex // orders daemon prompts and checkpoint delivery for this Chief session
-	permissionMu    sync.Mutex // Serialize the pending check and response across clients.
-	record          store.AgentRecord
-	session         providers.ManagedSession
-	transition      atomic.Pointer[turnTransition]
+	recordMu         sync.Mutex
+	projectionMu     sync.Mutex                    // orders durable-to-live projections; no provider calls or sends
+	firstPersistence *store.AgentPersistenceHandle // established by this runtime under projectionMu
+	chiefDispatchMu  sync.Mutex                    // orders daemon prompts and checkpoint delivery for this Chief session
+	permissionMu     sync.Mutex                    // Serialize the pending check and response across clients.
+	record           store.AgentRecord
+	session          providers.ManagedSession
+	transition       atomic.Pointer[turnTransition]
 	// usageMu protects both the current sampler and all workers still
 	// returning from provider calls after cancellation.
 	usageWorkers    int
@@ -5062,9 +5063,7 @@ func (s *Server) persistSessionState(mp *managedPi, st *sdk.SessionState) error 
 			savedCopy := saved.Clone()
 			mp.mutateRecord(func(live *store.AgentRecord) {
 				live.CapabilitySnapshot = savedCopy.CapabilitySnapshot
-				if samePersistenceIdentity(live.Persistence, rec.Persistence) {
-					live.Persistence = savedCopy.Persistence
-				}
+				mp.applyPersistenceHandle(live, rec.Persistence, savedCopy.Persistence)
 			})
 		}
 		s.mu.Unlock()
@@ -5148,9 +5147,7 @@ func (s *Server) persistSessionState(mp *managedPi, st *sdk.SessionState) error 
 		savedCopy := saved.Clone()
 		mp.mutateRecord(func(live *store.AgentRecord) {
 			live.CapabilitySnapshot = savedCopy.CapabilitySnapshot
-			if samePersistenceIdentity(live.Persistence, rec.Persistence) {
-				live.Persistence = savedCopy.Persistence
-			}
+			mp.applyPersistenceHandle(live, rec.Persistence, savedCopy.Persistence)
 			if historyPersisted && live.ProviderHistory != nil &&
 				rec.ProviderHistory != nil && reflect.DeepEqual(live.ProviderHistory, rec.ProviderHistory) {
 				live.ProviderHistory.Snapshot = timelineRows

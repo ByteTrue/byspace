@@ -42,12 +42,26 @@ func (s *Server) stampAgentPrompt(mp *managedPi) (store.AgentRecord, error) {
 	})
 }
 
-// Both snapshots must come from the same registered runtime. Its initial
-// sync can establish a handle between observations; an unrelated durable
-// record must still pass the strict sameSessionOwner check before writing.
-func sameRuntimeProjection(live, owner store.AgentRecord) bool {
+// Called under projectionMu when a provider state read has committed.
+// Remember only the first identity this runtime established from nil. A
+// loaded record or a replacement subsequently read from disk is not proof.
+func (mp *managedPi) applyPersistenceHandle(live *store.AgentRecord, previous, saved *store.AgentPersistenceHandle) {
+	if !samePersistenceIdentity(live.Persistence, previous) {
+		return
+	}
+	if previous == nil && mp.firstPersistence == nil && saved != nil {
+		first := *saved
+		first.Metadata = nil
+		mp.firstPersistence = &first
+	}
+	live.Persistence = saved
+}
+
+// Caller holds projectionMu. A first-handle sync can complete while a
+// control, a provider read or an archive plan waits for this runtime.
+func (mp *managedPi) sameRuntimeProjection(live, owner store.AgentRecord) bool {
 	if owner.Persistence == nil {
-		owner.Persistence = live.Persistence
+		owner.Persistence = mp.firstPersistence
 	}
 	return sameSessionOwner(&live, owner)
 }
@@ -58,7 +72,7 @@ func (s *Server) projectSessionUpdate(mp *managedPi, owner store.AgentRecord, ap
 	mp.projectionMu.Lock()
 	defer mp.projectionMu.Unlock()
 	live := mp.recordSnapshot()
-	if !sameRuntimeProjection(live, owner) {
+	if !mp.sameRuntimeProjection(live, owner) {
 		return store.AgentRecord{}, errSessionChanged
 	}
 	return s.projectSessionUpdateLocked(mp, live, apply)
@@ -98,7 +112,7 @@ func (s *Server) projectSettledStatus(mp *managedPi, owner store.AgentRecord, se
 	mp.projectionMu.Lock()
 	defer mp.projectionMu.Unlock()
 	live, current := s.currentTurnRecord(mp, owner.ID, seq)
-	if !current || !sameRuntimeProjection(live, owner) {
+	if !current || !mp.sameRuntimeProjection(live, owner) {
 		return store.AgentRecord{}, errSessionChanged
 	}
 	return s.projectSessionUpdateLocked(mp, live, func(rec *store.AgentRecord) {

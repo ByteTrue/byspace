@@ -111,7 +111,10 @@ func (s *Server) commitArchive(ctx context.Context, plan store.ArchivePlan, stam
 		if mp == nil || mp.session == nil {
 			continue
 		}
-		if !sameSessionOwner(&rec, mp.recordSnapshot()) {
+		mp.projectionMu.Lock()
+		owned := mp.sameRuntimeProjection(mp.recordSnapshot(), rec)
+		mp.projectionMu.Unlock()
+		if !owned {
 			return archiveCommit{}, store.ErrArchiveChanged
 		}
 		owners[rec.ID] = archiveOwner{mp, mp.session}
