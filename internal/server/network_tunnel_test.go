@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -478,5 +479,76 @@ func TestTunnelExposureLifecycleAndAuthorization(t *testing.T) {
 	bad := readUntilSessionType(t, ctx, ws, "rpc_error", "")
 	if bad["code"] != "invalid_target" {
 		t.Fatalf("bad target = %+v", bad)
+	}
+}
+
+func TestTunnelExposureCloseFailureReturnsRPCErrorAndRetries(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	closeErr := errors.New("process tree still alive after forced shutdown")
+	handle := &scriptedCloseTunnelHandle{failCalls: 1, failErr: closeErr}
+	provider := &orderedTestProvider{
+		id: "fake-retry-close",
+		open: func(_ context.Context, _ string, _ map[string]any, _ tunnelExposureProviderEvents) (tunnelExposureHandle, error) {
+			return handle, nil
+		},
+	}
+	if err := srv.tunnelManager.registerProvider(provider); err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	t.Cleanup(cancel)
+	ws := dialOpenSession(t, ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", "owner-app")
+
+	sendSessionFrame(t, ctx, ws, map[string]any{
+		"type": "tunnel.exposure.open.request", "requestId": "req-open",
+		"providerId": "fake-retry-close", "host": "example.test", "port": 3000,
+		"id": "exp_retry", "label": "web",
+	})
+	opened := readUntilSessionType(t, ctx, ws, "tunnel.exposure.open.response", "")
+	if exposure := opened["exposure"].(map[string]any); exposure["id"] != "exp_retry" {
+		t.Fatalf("open response = %+v", opened)
+	}
+
+	sendSessionFrame(t, ctx, ws, map[string]any{
+		"type": "tunnel.exposure.close.request", "requestId": "req-close-fail", "exposureId": "exp_retry",
+	})
+	closeFailure := readUntilSessionType(t, ctx, ws, "rpc_error", "")
+	if closeFailure["requestId"] != "req-close-fail" ||
+		closeFailure["requestType"] != "tunnel.exposure.close.request" ||
+		closeFailure["code"] != "handler_error" ||
+		!strings.Contains(closeFailure["error"].(string), closeErr.Error()) {
+		t.Fatalf("close failure rpc_error = %+v", closeFailure)
+	}
+	if calls, closed := handle.snapshot(); calls != 1 || closed {
+		t.Fatalf("handle after failed RPC close calls=%d closed=%v, want calls=1 closed=false", calls, closed)
+	}
+	sendSessionFrame(t, ctx, ws, map[string]any{"type": "tunnel.exposures.list.request", "requestId": "req-list-failed"})
+	listed := readUntilSessionType(t, ctx, ws, "tunnel.exposures.list.response", "")
+	exposures := listed["exposures"].([]any)
+	if len(exposures) != 1 {
+		t.Fatalf("exposures after failed close = %+v, want retryable exposure still listed", listed)
+	}
+	exposure := exposures[0].(map[string]any)
+	if exposure["id"] != "exp_retry" || exposure["state"] != "error" ||
+		!strings.Contains(exposure["error"].(string), closeErr.Error()) {
+		t.Fatalf("failed close exposure = %+v, want visible error state", exposure)
+	}
+
+	sendSessionFrame(t, ctx, ws, map[string]any{
+		"type": "tunnel.exposure.close.request", "requestId": "req-close-retry", "exposureId": "exp_retry",
+	})
+	closed := readUntilSessionType(t, ctx, ws, "tunnel.exposure.close.response", "")
+	if closed["requestId"] != "req-close-retry" || closed["exposureId"] != "exp_retry" || closed["closed"] != true {
+		t.Fatalf("retry close response = %+v", closed)
+	}
+	if calls, handleClosed := handle.snapshot(); calls != 2 || !handleClosed {
+		t.Fatalf("handle after retry RPC close calls=%d closed=%v, want calls=2 closed=true", calls, handleClosed)
+	}
+	sendSessionFrame(t, ctx, ws, map[string]any{"type": "tunnel.exposures.list.request", "requestId": "req-list-done"})
+	after := readUntilSessionType(t, ctx, ws, "tunnel.exposures.list.response", "")
+	if len(after["exposures"].([]any)) != 0 {
+		t.Fatalf("exposures after successful retry = %+v, want none", after)
 	}
 }

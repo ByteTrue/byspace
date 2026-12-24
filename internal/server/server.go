@@ -874,6 +874,7 @@ func (s *Server) Store() *store.Store  { return s.store }
 
 // Close shuts down any live Pi agent subprocesses and PTY sessions.
 func (s *Server) Close() error {
+	var closeErrors []error
 	// Reject new skills commands immediately and drain the accepted ones in FIFO order while the
 	// rest of the server is still available for them to finish.
 	if s.skillsQueue != nil {
@@ -899,7 +900,9 @@ func (s *Server) Close() error {
 		s.networkTunnel.close()
 	}
 	if s.tunnelManager != nil {
-		s.tunnelManager.close()
+		if err := s.tunnelManager.close(); err != nil {
+			closeErrors = append(closeErrors, fmt.Errorf("close tunnel exposures: %w", err))
+		}
 	}
 	if s.connectedHosts != nil {
 		s.connectedHosts.close()
@@ -982,7 +985,6 @@ func (s *Server) Close() error {
 		go func(sk frameSink) { _ = sk.Close(wsCloseServerShutdown, "Server shutting down") }(sink)
 	}
 
-	var closeErrors []error
 	for _, a := range agents {
 		if a.session == nil {
 			continue

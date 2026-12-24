@@ -18,7 +18,10 @@ import (
 	"github.com/ByteTrue/byspace/internal/proc"
 )
 
-const tunnelProbeTimeout = 5 * time.Second
+const (
+	tunnelProbeTimeout       = 5 * time.Second
+	tunnelOutputDrainTimeout = 2 * time.Second
+)
 
 type cloudflaredTunnelProvider struct{}
 
@@ -129,8 +132,8 @@ type tunnelCLIProcessHandle struct {
 	closed          bool
 
 	shutdownProcessTree func(pid int, done <-chan struct{}, identity string) error
-	shutdownOnce        sync.Once
-	shutdownErr         error
+	shutdownMu          sync.Mutex
+	shutdownComplete    bool
 }
 
 // startTunnelCLIProcess owns the tunnel CLI's process group and identity so shutdown can target
@@ -196,11 +199,18 @@ func (h *tunnelCLIProcessHandle) watchContext(ctx context.Context) {
 }
 
 // waitProcess keeps Wait independent of the output pipe so a descendant holding stdout open
-// cannot hide the root's natural exit. Any surviving descendants are then shut down.
+// cannot hide the root's natural exit. Any surviving descendants are then shut down, and output
+// left held open by an unrelated writer is drained for a bounded grace period before the reader
+// is closed so the buffered tail is still delivered.
 func (h *tunnelCLIProcessHandle) waitProcess() {
 	h.waitErr = h.cmd.Wait()
 	close(h.processDone)
-	if err := h.shutdownTree(); err != nil {
+	_ = h.shutdownTree()
+	timer := time.NewTimer(tunnelOutputDrainTimeout)
+	defer timer.Stop()
+	select {
+	case <-h.done:
+	case <-timer.C:
 		h.closeReader()
 	}
 }
@@ -214,17 +224,24 @@ func (h *tunnelCLIProcessHandle) closeReader() {
 }
 
 func (h *tunnelCLIProcessHandle) shutdownTree() error {
-	h.shutdownOnce.Do(func() {
-		if h.cmd == nil || h.cmd.Process == nil {
-			return
-		}
-		shutdown := h.shutdownProcessTree
-		if shutdown == nil {
-			shutdown = proc.ShutdownProcessTree
-		}
-		h.shutdownErr = shutdown(h.cmd.Process.Pid, h.processDone, h.identity)
-	})
-	return h.shutdownErr
+	h.shutdownMu.Lock()
+	defer h.shutdownMu.Unlock()
+	if h.shutdownComplete {
+		return nil
+	}
+	if h.cmd == nil || h.cmd.Process == nil {
+		h.shutdownComplete = true
+		return nil
+	}
+	shutdown := h.shutdownProcessTree
+	if shutdown == nil {
+		shutdown = proc.ShutdownProcessTree
+	}
+	if err := shutdown(h.cmd.Process.Pid, h.processDone, h.identity); err != nil {
+		return err
+	}
+	h.shutdownComplete = true
+	return nil
 }
 
 func (h *tunnelCLIProcessHandle) runScanner(reader *os.File) {
@@ -276,12 +293,14 @@ func (h *tunnelCLIProcessHandle) runScanner(reader *os.File) {
 }
 
 func (h *tunnelCLIProcessHandle) Close() error {
+	if err := h.shutdownTree(); err != nil {
+		return err
+	}
 	h.mu.Lock()
 	h.closed = true
 	h.mu.Unlock()
-	err := h.shutdownTree()
 	h.closeReader()
-	return err
+	return nil
 }
 
 // Tailscale Funnel
