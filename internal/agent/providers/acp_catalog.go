@@ -154,6 +154,13 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 	if isAntigravity(providerID) {
 		catalog.Modes = agyModes(catalog.Modes)
 	}
+	// A successful probe may omit the modes block. Only a preset's declared
+	// inventory (including an explicitly modeless preset) can fill that gap.
+	// Never publish the generic ACP placeholder or replace a negotiated empty list.
+	if !catalog.ModesProvided && len(catalog.Modes) == 0 && (!spec.genericACP || len(spec.Modes) == 0) {
+		catalog.Modes = spec.Modes
+		catalog.ModesProvided = true
+	}
 	if providerID == "goose" {
 		catalog = session.gooseCatalog(ctx, catalog)
 	}

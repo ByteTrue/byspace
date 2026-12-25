@@ -1873,6 +1873,7 @@ func mapOMPUIRequest(event map[string]any) (map[string]any, bool) {
 		allowEmpty := event["allowEmpty"] == true || event["optional"] == true || strings.Contains(placeholder, "optional") || strings.Contains(placeholder, "skip")
 		if allowEmpty {
 			question["allowEmpty"] = true
+			question["submitOnDismiss"] = true
 			question["dismissLabel"] = "Skip"
 		}
 	}

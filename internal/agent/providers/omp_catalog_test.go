@@ -131,6 +131,9 @@ func TestOMPOptionalInputCanResolveWithEmptyNativeValue(t *testing.T) {
 	if !ok || request["kind"] != "question" {
 		t.Fatalf("request = %#v", request)
 	}
+	if q := request["input"].(map[string]any)["questions"].([]any)[0].(map[string]any); q["submitOnDismiss"] != true {
+		t.Fatalf("optional dismissal = %#v", q)
+	}
 	s.pendingPermissions["optional"] = request
 	if err := s.RespondToPermission("optional", map[string]any{"behavior": "allow", "updatedInput": map[string]any{"answers": map[string]any{"Response": ""}}}); err != nil {
 		t.Fatal(err)

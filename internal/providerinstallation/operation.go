@@ -10,13 +10,14 @@ import (
 )
 
 type Operation struct {
-	ID         string `json:"id"`
-	Status     string `json:"status"`
-	Output     string `json:"output"`
-	Truncated  bool   `json:"truncated"`
-	Message    string `json:"message"`
-	StartedAt  string `json:"startedAt"`
-	FinishedAt string `json:"finishedAt"`
+	ID           string `json:"id"`
+	RestartScope string `json:"restartScope"`
+	Status       string `json:"status"`
+	Output       string `json:"output"`
+	Truncated    bool   `json:"truncated"`
+	Message      string `json:"message"`
+	StartedAt    string `json:"startedAt"`
+	FinishedAt   string `json:"finishedAt"`
 }
 type runningUpdate struct {
 	operation Operation
@@ -50,7 +51,17 @@ func (s *Service) Update(id string) (*Operation, error) {
 	}
 	s.sequence++
 	ctx, cancel := context.WithTimeout(s.ctx, 10*time.Minute)
-	current := &runningUpdate{operation: Operation{ID: fmt.Sprintf("%d-%d", s.options.Now().UnixNano(), s.sequence), Status: "running", StartedAt: s.options.Now().UTC().Format(time.RFC3339Nano)}, cancel: cancel, identity: identity}
+	scope := "new_agents"
+	if launch.Kind == "opencode" {
+		scope = "opencode_server"
+	}
+	current := &runningUpdate{
+		operation: Operation{
+			ID:     fmt.Sprintf("%d-%d", s.options.Now().UnixNano(), s.sequence),
+			Status: "running", RestartScope: scope, StartedAt: s.options.Now().UTC().Format(time.RFC3339Nano),
+		},
+		cancel: cancel, identity: identity,
+	}
 	s.updates[id] = current
 	s.wg.Add(1)
 	go s.runUpdate(ctx, id, launch, policy.args, current)

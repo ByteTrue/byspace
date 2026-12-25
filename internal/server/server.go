@@ -1980,7 +1980,12 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			payload["error"] = "provider id is required"
 		} else if base.Type == "list_provider_models_request" {
 			// Only saved settings may select a launcher. Never probe a draft command.
-			payload["models"] = s.providerModels(ctx, prov, expandUserPath(req.Cwd), s.providerConfigFor(prov))
+			resolved, err := selectProvider(prov, s.store.LoadDaemonConfig())
+			if err != nil {
+				payload["error"] = err.Error()
+			} else {
+				payload["models"] = s.providerModels(ctx, expandUserPath(req.Cwd), resolved)
+			}
 		} else if modes, err := s.readyProviderModes(ctx, prov, expandUserPath(req.Cwd)); err != nil {
 			payload["error"] = err.Error()
 		} else {
@@ -2014,7 +2019,11 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		// The saved entry supplies `extends`, which decides which base the features come from; the
 		// draft only names the selection on screen and must not erase it.
 		providerCfg := mergeProviderConfig(s.providerConfigFor(prov), req.DraftConfig)
-		spec := providers.ResolveProviderSpecWithConfig(prov, providerCfg)
+		spec, _, specErr := providers.ProviderSpecForLaunch(prov, providerCfg)
+		if specErr != nil {
+			_ = s.sendSessionMsg(ctx, sink, "list_provider_features_response", map[string]any{"requestId": base.RequestID, "provider": prov, "error": specErr.Error(), "fetchedAt": now})
+			return
+		}
 		modelID := draftModelFromConfig(req.DraftConfig)
 		cwd := expandUserPath(draftString(req.DraftConfig, "cwd"))
 		options, optionsErr := providers.EffectiveProviderOptions(prov, providerCfg, draftMap(req.DraftConfig, "providerOptions"))
@@ -4200,12 +4209,8 @@ func (s *Server) chiefProtectedPaths(rec store.AgentRecord) []string {
 // and blocks every other call, so it is never a prompt instruction. Only pi can carry the guard,
 // so a Dream run on any other protocol gets no policy: it keeps its tools and is verified after
 // the fact instead (see chief.DreamScheduler.Run).
-func (s *Server) chiefDreamToolPolicy(rec store.AgentRecord) *pi.ToolPolicy {
-	if rec.Labels[agentlabels.ChiefDreamSessionLabel] != "true" {
-		return nil
-	}
-	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, s.providerConfigFor(rec.Provider))
-	if spec.Protocol != "pi-rpc" {
+func chiefDreamToolPolicy(rec store.AgentRecord, protocol sdk.Protocol) *pi.ToolPolicy {
+	if rec.Labels[agentlabels.ChiefDreamSessionLabel] != "true" || !providers.CapabilitiesForProtocol(protocol).ToolPolicy {
 		return nil
 	}
 	return &pi.ToolPolicy{
@@ -4545,8 +4550,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 				// Keep the next launch and the displayed controls on that observed mode.
 				mode, _ := ev["currentModeId"].(string)
 				owner := mp.recordSnapshot()
-				spec := providers.ResolveProviderSpecWithConfig(rec.Provider, s.providerConfigFor(rec.Provider))
-				if spec.Protocol == "claude-stream" && mode != "" {
+				if mode != "" && s.recordProtocol(owner) == sdk.ProtocolClaudeStream {
 					projection := agentControlProjection{ModeApplied: true, ModeID: &mode, UpdatedAt: nowStr}
 					updated, err := s.projectSessionUpdate(mp, owner, func(record *store.AgentRecord) {
 						applyAgentControlProjection(record, projection)
@@ -5276,16 +5280,14 @@ func (s *Server) agentModeDefinitions(rec store.AgentRecord, observed []provider
 	if observed != nil {
 		return observed
 	}
-	modes := providers.ResolveProviderSpecWithConfig(rec.Provider, s.providerConfigFor(rec.Provider)).Modes
-	if modes == nil {
+	spec, _, err := s.resolveConfiguredProvider(rec.Provider)
+	if err != nil || spec.Modes == nil {
 		return []providers.ModeDefinition{}
 	}
-	return modes
+	return spec.Modes
 }
 
 func (s *Server) agentFeatureDefinitions(rec store.AgentRecord) []providers.FeatureDefinition {
-	providerConfig := s.providerConfigFor(rec.Provider)
-	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, providerConfig)
 	s.mu.Lock()
 	mp := s.agents[rec.ID]
 	s.mu.Unlock()
@@ -5299,6 +5301,10 @@ func (s *Server) agentFeatureDefinitions(rec store.AgentRecord) []providers.Feat
 			}
 			return features
 		}
+	}
+	spec, providerConfig, err := s.resolveConfiguredProvider(rec.Provider)
+	if err != nil {
+		return nil
 	}
 	features := spec.Features
 	if spec.Protocol == "codex-rpc" {

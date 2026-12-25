@@ -789,6 +789,7 @@ export const ProviderInstallationCheckSchema = z.object({
 });
 export const ProviderInstallationOperationSchema = z.object({
   id: z.string(),
+  restartScope: z.enum(["new_agents", "opencode_server"]),
   status: z.enum(["running", "succeeded", "failed", "cancelled"]),
   output: z.string(),
   truncated: z.boolean(),

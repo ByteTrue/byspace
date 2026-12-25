@@ -1,17 +1,23 @@
 package server
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
 func TestMissingProviderNeverSelectsPi(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
+	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) {
+		t.Error("missing selection reached launch")
+		return nil, errors.New("unexpected launch")
+	}
 	for _, kind := range []string{"list_provider_models_request", "list_provider_modes_request", "list_provider_features_request", "provider_diagnostic_request"} {
 		t.Run(kind, func(t *testing.T) {
 			payload := availabilityRPC(t, srv, t.Context(), kind, map[string]any{"provider": "  "})
@@ -33,6 +39,9 @@ func TestMissingProviderNeverSelectsPi(t *testing.T) {
 				t.Fatalf("missing selection = %+v", status)
 			}
 		})
+	}
+	if records, err := srv.store.ListAgents(); err != nil || len(records) != 0 {
+		t.Fatalf("rejected selection persisted agents: %v, %v", records, err)
 	}
 }
 
@@ -144,6 +153,20 @@ func TestSessionProviderRejectsUnknownDisabledAndInvalidBases(t *testing.T) {
 			if _, err := srv.sessionProvider(tc.id); err == nil || !strings.Contains(err.Error(), tc.wantError) {
 				t.Fatalf("sessionProvider(%s) error = %v, want %q", tc.id, err, tc.wantError)
 			}
+			if _, err := srv.installationLaunch(tc.id); err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Errorf("installationLaunch(%s) error = %v, want %q", tc.id, err, tc.wantError)
+			}
+			for _, direct := range []bool{true, false} {
+				var config createAgentConfig
+				selection := &launchSelection{Provider: &tc.id}
+				if direct {
+					config.Provider = &tc.id
+					selection = nil
+				}
+				if err := srv.prepareAgentLaunch(t.Context(), &config, "", selection, t.TempDir(), "", ""); err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Errorf("prepareAgentLaunch(%s, direct=%t) error = %v, want %q", tc.id, direct, err, tc.wantError)
+				}
+			}
 		})
 	}
 }
@@ -185,6 +208,10 @@ func TestSetDaemonConfigRejectsInvalidProviderResolutionBeforePersisting(t *test
 			wantError: "disabled base",
 		},
 		{
+			name:      "disabled entry with unknown base",
+			providers: map[string]any{"bad": map[string]any{"extends": "ghost", "enabled": false}},
+			wantError: "unknown base",
+		}, {
 			name: "commandless ACP",
 			providers: map[string]any{
 				"copilot": map[string]any{"extends": "acp"},

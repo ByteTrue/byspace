@@ -24,6 +24,24 @@ func (p ResolvedProvider) HasCommand() bool {
 	return len(p.argv) > 0 && strings.TrimSpace(p.argv[0]) != ""
 }
 
+// CheckSelection validates user-selectable entries without probing the launcher.
+func (p ResolvedProvider) CheckSelection() error {
+	id := p.spec.ID
+	if id == "" {
+		return fmt.Errorf("provider id is required")
+	}
+	if p.config["enabled"] == false {
+		return fmt.Errorf("provider %q is disabled", id)
+	}
+	if p.config == nil && !IsKnownProvider(id) {
+		return fmt.Errorf("provider %q is not configured", id)
+	}
+	if p.spec.Protocol == sdk.ProtocolACP && !p.HasCommand() {
+		return fmt.Errorf("provider %q needs a configured command", id)
+	}
+	return nil
+}
+
 // ResolveProvider resolves raw settings without probing executables. An optional
 // adapter can be a base without being a selectable, configured provider itself.
 func ResolveProvider(providerID string, configured map[string]any) (ResolvedProvider, error) {
@@ -111,15 +129,6 @@ func resolveLaunchEntry(id string, config map[string]any) (ResolvedProvider, err
 		return ResolveProvider(id, nil)
 	}
 	return ResolveProvider(id, map[string]any{strings.TrimSpace(id): config})
-}
-
-// ResolveProviderSpecWithConfig projects metadata only. Launch paths must check errors.
-func ResolveProviderSpecWithConfig(id string, config map[string]any) ProviderSpec {
-	resolved, err := resolveLaunchEntry(id, config)
-	if err != nil && resolved.spec.ID == "" {
-		return ProviderSpec{ID: id, Label: id}
-	}
-	return resolved.spec
 }
 
 func ProviderSpecForLaunch(id string, config map[string]any) (ProviderSpec, []string, error) {

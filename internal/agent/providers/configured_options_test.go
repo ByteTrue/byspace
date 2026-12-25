@@ -53,7 +53,7 @@ func TestConfiguredOptionsCodexLegacyResetBeatsBaseTier(t *testing.T) {
 	if options["service_tier"] != "default" {
 		t.Fatalf("legacy reset lost to base tier: %#v", options)
 	}
-	values := EffectiveProviderFeatureValues(ResolveProviderSpecWithConfig("work", entries["work"].(map[string]any)), options, nil, nil)
+	values := EffectiveProviderFeatureValues(requireProviderSpec(t, "work", entries["work"].(map[string]any)), options, nil, nil)
 	params := codexTurnParams(codexTurnState{FeatureValues: values})
 	if params["serviceTier"] != "default" {
 		t.Fatalf("explicit Normal omitted from native request: %#v", params)
@@ -131,7 +131,7 @@ func TestConfiguredOptionsModelAliasesRespectLayersAndReset(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		spec := ResolveProviderSpecWithConfig("work", config)
+		spec := requireProviderSpec(t, "work", config)
 		provider, _, err := spec.ResolveModelIdentity("native", options)
 		if err != nil || provider != "derived" {
 			t.Fatalf("derived alias lost: %q %v %#v", provider, err, options)

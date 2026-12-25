@@ -70,8 +70,7 @@ func (s *Server) agentCapabilities(rec store.AgentRecord, session providers.Mana
 		var err error
 		key, err = s.capabilityAdapterKey(rec, config, s.agentEnvWithCredential(rec, ""))
 		if err != nil {
-			protocol := providers.ResolveProviderSpecWithConfig(rec.Provider, config).Protocol
-			return sdk.CapabilitySnapshot{Protocol: protocol, Modes: []providers.ModeDefinition{}}
+			return sdk.CapabilitySnapshot{Modes: []providers.ModeDefinition{}}
 		}
 	}
 	if session == nil && rec.CapabilitySnapshot != nil && rec.CapabilitySnapshot.AdapterKey == key {
@@ -86,7 +85,10 @@ func (s *Server) agentCapabilities(rec store.AgentRecord, session providers.Mana
 }
 
 func (s *Server) capabilitySnapshot(rec store.AgentRecord, config map[string]any, session providers.ManagedSession, key string) sdk.CapabilitySnapshot {
-	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, config)
+	spec, _, err := providers.ProviderSpecForLaunch(rec.Provider, config)
+	if err != nil && session == nil {
+		return sdk.CapabilitySnapshot{Modes: []providers.ModeDefinition{}}
+	}
 	caps := providers.CapabilitiesForConfig(rec.Provider, config, session)
 	if _, reports := session.(providers.CapabilityReporter); !reports && session != nil &&
 		rec.CapabilitySnapshot != nil && rec.CapabilitySnapshot.AdapterKey == key {

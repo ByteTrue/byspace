@@ -18,23 +18,8 @@ import (
 // sessionProvider selects a configured client without probing or inventing a command.
 // Optional clients exist only after opt-in; a filter is not itself configuration.
 func (s *Server) sessionProvider(id string) (providers.ProviderSpec, error) {
-	rawProviders, _ := s.store.LoadDaemonConfig()["providers"].(map[string]any)
-	resolved, err := providers.ResolveProvider(id, rawProviders)
-	if err != nil {
-		return providers.ProviderSpec{}, err
-	}
-	cfg := resolved.Config()
-	if cfg["enabled"] == false {
-		return providers.ProviderSpec{}, fmt.Errorf("provider %q is disabled", id)
-	}
-	if !providers.IsKnownProvider(id) && cfg == nil {
-		return providers.ProviderSpec{}, fmt.Errorf("provider %q is not configured", id)
-	}
-	spec := resolved.Spec()
-	if spec.Protocol == sdk.ProtocolACP && !resolved.HasCommand() {
-		return providers.ProviderSpec{}, fmt.Errorf("provider %q needs a configured command", id)
-	}
-	return spec, nil
+	resolved, err := selectProvider(id, s.store.LoadDaemonConfig())
+	return resolved.Spec(), err
 }
 
 func (s *Server) sessionProviderIDs() []string {

@@ -8,11 +8,15 @@ import (
 )
 
 func effectiveLaunchConfig(cfg LaunchConfig) (LaunchConfig, error) {
-	options, err := EffectiveProviderOptions(cfg.Provider, cfg.ProviderConfig, cfg.ProviderOptions)
+	p, err := resolveLaunchEntry(cfg.Provider, cfg.ProviderConfig)
 	if err != nil {
 		return cfg, err
 	}
-	cfg.FeatureValues = EffectiveProviderFeatureValues(ResolveProviderSpecWithConfig(cfg.Provider, cfg.ProviderConfig), options, cfg.FeatureValues, cfg.ProviderOptions)
+	options, err := effectiveOptions(p.spec, p.config, cfg.ProviderOptions)
+	if err != nil {
+		return cfg, err
+	}
+	cfg.FeatureValues = EffectiveProviderFeatureValues(p.spec, options, cfg.FeatureValues, cfg.ProviderOptions)
 	cfg.ProviderOptions = options
 	return cfg, nil
 }

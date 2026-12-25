@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/chief"
 )
 
@@ -21,7 +22,7 @@ func TestDreamRunIsNarrowedToTheMemoryItMayWrite(t *testing.T) {
 	if dreamRec.Labels[agentlabels.ChiefEphemeralSessionLabel] != "true" {
 		t.Fatalf("Dream agent labels = %#v, want an ephemeral session", dreamRec.Labels)
 	}
-	policy := srv.chiefDreamToolPolicy(dreamRec)
+	policy := chiefDreamToolPolicy(dreamRec, sdk.ProtocolPiRPC)
 	if policy == nil {
 		t.Fatal("a Dream run started without a write policy")
 	}
@@ -38,7 +39,7 @@ func TestDreamRunIsNarrowedToTheMemoryItMayWrite(t *testing.T) {
 		t.Fatalf("policy writable dirs = %v, want %v", policy.WritableDirs, want)
 	}
 
-	if p := srv.chiefDreamToolPolicy(srv.chief.newEphemeralAgentRecord(ws, "")); p != nil {
+	if p := chiefDreamToolPolicy(srv.chief.newEphemeralAgentRecord(ws, ""), sdk.ProtocolPiRPC); p != nil {
 		t.Fatalf("an ordinary Chief turn carried a write policy: %+v", p)
 	}
 }
@@ -51,7 +52,7 @@ func TestDreamRunOnAnotherProtocolCarriesNoPolicy(t *testing.T) {
 
 	rec := srv.chief.newDreamAgentRecord(ws)
 	rec.Provider = "opencode"
-	if p := srv.chiefDreamToolPolicy(rec); p != nil {
+	if p := chiefDreamToolPolicy(rec, sdk.ProtocolOpenCodeHTTP); p != nil {
 		t.Fatalf("a Dream run on opencode carried a write policy: %+v", p)
 	}
 }

@@ -84,9 +84,9 @@ func (s *Server) applyModelControl(ctx context.Context, mp *managedPi, value *st
 	}
 	if value != nil && selected != nil {
 		effective := selected.ID
-		spec := providers.ResolveProviderSpecWithConfig(rec.Provider, s.providerConfigFor(rec.Provider))
-		if spec.Protocol == "pi-rpc" || spec.Protocol == "omp-rpc" || spec.Protocol == "opencode-http" || spec.Protocol == "msp" ||
-			(spec.Protocol == "codex-rpc" && (selected.Provider == "openai" || selected.Provider == "magpie")) {
+		protocol := s.recordProtocol(rec)
+		if protocol == sdk.ProtocolPiRPC || protocol == sdk.ProtocolOMPRPC || protocol == sdk.ProtocolOpenCodeHTTP || protocol == sdk.ProtocolMSP ||
+			(protocol == sdk.ProtocolCodexRPC && (selected.Provider == "openai" || selected.Provider == "magpie")) {
 			effective = selected.Provider + "/" + selected.ID
 		}
 		value = &effective
@@ -98,8 +98,7 @@ func (s *Server) applyModelControl(ctx context.Context, mp *managedPi, value *st
 // selections. Keep its compound persisted ID while leaving adapter wire IDs native.
 func (s *Server) agentControlState(ctx context.Context, mp *managedPi) (*sdk.SessionState, error) {
 	rec := mp.recordSnapshot()
-	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, s.providerConfigFor(rec.Provider))
-	if spec.Protocol != "opencode-http" {
+	if s.recordProtocol(rec) != sdk.ProtocolOpenCodeHTTP {
 		return acpSelectionState(ctx, mp.session)
 	}
 	state, err := mp.session.GetState(ctx)
@@ -383,8 +382,7 @@ func (s *Server) applyAgentControls(ctx context.Context, mp *managedPi, config a
 			thinkingApplied = true
 		}
 	}
-	spec := providers.ResolveProviderSpecWithConfig(mp.recordSnapshot().Provider, s.providerConfigFor(mp.recordSnapshot().Provider))
-	if applyErr == nil && config.ModeID != nil && (strings.TrimSpace(*config.ModeID) != "" || spec.Protocol == "claude-stream") {
+	if applyErr == nil && config.ModeID != nil && (strings.TrimSpace(*config.ModeID) != "" || s.recordProtocol(mp.recordSnapshot()) == sdk.ProtocolClaudeStream) {
 		if setter, ok := mp.session.(providers.ModeSetter); ok {
 			if err := setter.SetMode(ctx, *config.ModeID); err != nil {
 				applyErr = err

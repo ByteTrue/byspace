@@ -182,8 +182,10 @@ func (s *Server) runMetadataSession(ctx context.Context, cwd, providerID, model,
 	if providerID == "mock" && strings.TrimSpace(model) == "" {
 		model = "e2e-fast-stream"
 	}
-	providerConfig := s.providerConfigFor(providerID)
-	spec := providers.ResolveProviderSpecWithConfig(providerID, providerConfig)
+	spec, providerConfig, err := s.resolveConfiguredProvider(providerID)
+	if err != nil {
+		return "", err
+	}
 	modelProvider, modelID, err := spec.ResolveModelIdentity(model, nil)
 	if err != nil {
 		return "", err

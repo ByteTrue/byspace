@@ -84,7 +84,10 @@ func TestInvalidProviderCommandConsumerBoundaries(t *testing.T) {
 			Provider: "fixture-301", ProviderConfig: map[string]any{"extends": "acp", "command": command},
 			CommandOverride: sentinel, Cwd: t.TempDir(), HomeDir: t.TempDir(), SessionHandle: "synthetic-session-301",
 		}
-		spec := providers.ResolveProviderSpecWithConfig(cfg.Provider, cfg.ProviderConfig)
+		spec, _, specErr := providers.ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig)
+		if specErr == nil {
+			t.Fatal("malformed command resolved successfully")
+		}
 		checks := map[string]func() error{
 			"resolution":      func() error { _, _, _, err := providers.ResolveProviderLaunch(cfg); return err },
 			"availability":    func() error { return providers.CheckLaunchAvailability(ctx, cfg) },

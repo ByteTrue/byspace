@@ -438,13 +438,14 @@ func FetchAccountUsageReports(ctx context.Context, cfg LaunchConfig) ([]AccountU
 
 // FetchAccountUsage obtains account quota through the provider's native usage interface.
 func FetchAccountUsage(ctx context.Context, cfg LaunchConfig) (AccountUsage, error) {
-	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
+	spec, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig)
+	if err != nil {
 		return AccountUsage{}, err
 	}
 	if AccountUsageFamily(cfg.Provider, cfg.ProviderConfig) == "antigravity" {
 		return fetchAntigravityAccountUsage(ctx, cfg)
 	}
-	switch ResolveProviderSpecWithConfig(cfg.Provider, cfg.ProviderConfig).Protocol {
+	switch spec.Protocol {
 	case "omp-rpc":
 		reports, err := fetchOMPAccountUsageReports(ctx, cfg)
 		if err != nil {

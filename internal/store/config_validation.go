@@ -38,12 +38,13 @@ var KeepAwakeLevels = []string{
 	KeepAwakeAlwaysDisplay,
 }
 
-// ValidateDaemonConfig checks the parts the daemon acts on.
+// ValidateDaemonConfig validates standalone settings with no implicit providers.
+// Daemon writes must supply the served IDs so built-ins can be configured without a command.
 func ValidateDaemonConfig(patch map[string]any) error {
 	return ValidateDaemonConfigForProviders(patch, nil)
 }
 
-// ValidateDaemonConfigForProviders is ValidateDaemonConfig with the provider ids this daemon serves.
+// ValidateDaemonConfigForProviders checks a config with the provider IDs served by the daemon.
 func ValidateDaemonConfigForProviders(patch map[string]any, served map[string]bool) error {
 	return validateDaemonConfigMap(patch, served)
 }

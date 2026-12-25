@@ -177,8 +177,8 @@ func BuildSnapshotMetadata(piCommandOverride string, customProviders map[string]
 	for _, entry := range entries {
 		id, _ := entry["provider"].(string)
 		config, _ := effective[id].(map[string]any)
-		spec := ResolveProviderSpecWithConfig(id, config)
-		if !HasDynamicModes(spec) {
+		spec, _, err := ProviderSpecForLaunch(id, config)
+		if err != nil || !HasDynamicModes(spec) {
 			continue
 		}
 		// Only explicit ACP overrides of the core built-ins have an accepted placeholder

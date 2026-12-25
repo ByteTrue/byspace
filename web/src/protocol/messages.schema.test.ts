@@ -31,6 +31,30 @@ test("terminal listings retain optional per-terminal directories", () => {
 });
 
 describe("wire schema compatibility", () => {
+  test("provider update snapshots carry the resolved restart scope", () => {
+    const operation = {
+      id: "1",
+      status: "succeeded",
+      output: "",
+      truncated: false,
+      message: "",
+      startedAt: "",
+      finishedAt: "",
+      restartScope: "opencode_server",
+    };
+    const response = {
+      type: "provider.installation.get_update.response",
+      payload: { requestId: "1", provider: "work", operation, error: null },
+    };
+    expect(SessionOutboundMessageSchema.parse(response)).toEqual(response);
+    expect(
+      SessionOutboundMessageSchema.safeParse({
+        ...response,
+        payload: { ...response.payload, operation: { ...operation, restartScope: "unknown" } },
+      }).success,
+    ).toBe(false);
+  });
+
   test("daemon reload reports structured provider failures", () => {
     const response = {
       type: "daemon.config.reload.response",

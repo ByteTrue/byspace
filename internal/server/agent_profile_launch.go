@@ -37,6 +37,10 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 		return fmt.Errorf("provider id is required")
 	}
 	if target == "" && selection == nil {
+		if cfg.Provider != nil {
+			_, err := selectProvider(*cfg.Provider, s.store.LoadDaemonConfig())
+			return err
+		}
 		return nil
 	}
 	explicit := cfg.Provider != nil || cfg.Model != nil || cfg.ModeID != nil || cfg.ThinkingOptionID != nil || cfg.SystemPrompt != nil || cfg.FeatureValues != nil || cfg.ProviderOptions != nil
@@ -75,14 +79,11 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 	if provider == "" {
 		return fmt.Errorf("provider id is required")
 	}
-	override := s.providerConfigFor(provider)
-	if !providers.IsKnownProvider(provider) && override == nil {
-		return fmt.Errorf("unknown provider %q", provider)
+	resolved, err := selectProvider(provider, s.store.LoadDaemonConfig())
+	if err != nil {
+		return err
 	}
-	if override["enabled"] == false {
-		return fmt.Errorf("provider %q is disabled", provider)
-	}
-	spec := providers.ResolveProviderSpecWithConfig(provider, override)
+	spec := resolved.Spec()
 	resolveMode := s.resolveAgentMode
 	if target != "" {
 		resolveMode = s.resolveProfileAgentMode
@@ -93,7 +94,7 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 	if cfg.Model == nil && cfg.ThinkingOptionID == nil && len(cfg.FeatureValues) == 0 {
 		return nil
 	}
-	models := s.providerModels(ctx, provider, cwd, override)
+	models := s.providerModels(ctx, cwd, resolved)
 	modelID := derefOr(cfg.Model, "")
 	modelIDs := make([]string, 0, len(models))
 	for _, model := range models {
@@ -167,15 +168,16 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 }
 
 // Listing models and validating a launch must agree on project discovery and overrides.
-func (s *Server) providerModels(ctx context.Context, prov, cwd string, providerCfg map[string]any) []sdk.CatalogModel {
-	spec := providers.ResolveProviderSpecWithConfig(prov, providerCfg)
+func (s *Server) providerModels(ctx context.Context, cwd string, resolved providers.ResolvedProvider) []sdk.CatalogModel {
+	spec, providerCfg := resolved.Spec(), resolved.Config()
+	prov := spec.ID
 	models := s.discoveredModels(ctx, prov, cwd)
 	if spec.Protocol == "acp" {
 		models = s.discoveredProviderCatalog(ctx, prov, cwd).Models
 	}
 	if spec.Protocol == "claude-stream" {
 		// Only saved provider settings may select a directory on the host.
-		models = providers.ClaudeModelsWithSettings(s.providerConfigFor(prov))
+		models = providers.ClaudeModelsWithSettings(providerCfg)
 	}
 	if len(models) == 0 && spec.Protocol == "pi-rpc" {
 		models = s.probePiLaunch(ctx, providers.LaunchConfig{Provider: prov, ProviderConfig: providerCfg, Cwd: cwd, PiCommand: s.piCommand})

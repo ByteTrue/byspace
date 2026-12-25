@@ -339,7 +339,10 @@ func (r *mcpServerRuntime) mcpInspectProvider(ctx context.Context, input map[str
 	if settings != nil {
 		featureOverrides, _ = settings["features"].(map[string]any)
 	}
-	spec := providers.ResolveProviderSpecWithConfig(providerID, s.providerConfigFor(providerID))
+	spec, _, err := s.resolveConfiguredProvider(providerID)
+	if err != nil {
+		return nil, err
+	}
 	modelID := ""
 	if selectedModel != nil {
 		modelID, _ = selectedModel.(string)

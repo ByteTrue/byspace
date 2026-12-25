@@ -102,7 +102,7 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 		NoSession:        noSession,
 		DisableTools:     disableTools,
 		ProtectedPaths:   s.chiefProtectedPaths(rec),
-		ToolPolicy:       s.chiefDreamToolPolicy(rec),
+		ToolPolicy:       chiefDreamToolPolicy(rec, spec.Protocol),
 	})
 	if err != nil {
 		return nil, rec, err

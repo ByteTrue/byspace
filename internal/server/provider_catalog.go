@@ -151,7 +151,7 @@ func staticMetadataModeProviders(entries []map[string]any, configs map[string]an
 			continue
 		}
 		config, _ := configs[id].(map[string]any)
-		if providers.HasDynamicModes(providers.ResolveProviderSpecWithConfig(id, config)) {
+		if spec, _, err := providers.ProviderSpecForLaunch(id, config); err == nil && providers.HasDynamicModes(spec) {
 			providersWithPlaceholder[id] = true
 		}
 	}
@@ -195,14 +195,14 @@ func (s *Server) buildProviderCatalog(ctx context.Context, cfg map[string]any, c
 // buildProviderCatalogFor discovers only the requested providers. nil/empty means a full build.
 func (s *Server) buildProviderCatalogFor(ctx context.Context, cfg map[string]any, cwd string, only []string) *providerCatalog {
 	piConfig, _ := providersFromConfig(cfg)["pi"].(map[string]any)
-	piSpec := providers.ResolveProviderSpecWithConfig("pi", piConfig)
+	piSpec, _, piErr := providers.ProviderSpecForLaunch("pi", piConfig)
 	discover := func(providerID string) providers.ProviderCatalog {
 		if ctx.Err() != nil {
 			return providers.ProviderCatalog{}
 		}
 		// The registry calls discovery only after enablement and availability are established.
 		// An explicit ACP Pi entry must also keep its configured transport.
-		if providerID == "pi" && piSpec.Protocol == "pi-rpc" {
+		if providerID == "pi" && piErr == nil && piSpec.Protocol == "pi-rpc" {
 			return providers.ProviderCatalog{Models: s.probePiModelsInCwd(ctx, cwd)}
 		}
 		return s.discoveredProviderCatalog(ctx, providerID, cwd)
@@ -281,7 +281,10 @@ func (s *Server) probeOpenCodeCatalogFor(ctx context.Context, providerID string,
 func (s *Server) discoveredModels(ctx context.Context, providerID, cwd string) []sdk.CatalogModel {
 	config := s.providerConfigFor(providerID)
 	launch := providers.LaunchConfig{Provider: providerID, ProviderConfig: config, Cwd: cwd, Env: s.agentEnv(store.AgentRecord{Provider: providerID})}
-	spec := providers.ResolveProviderSpecWithConfig(providerID, config)
+	spec, _, err := providers.ProviderSpecForLaunch(providerID, config)
+	if err != nil {
+		return nil
+	}
 	switch spec.Protocol {
 	case "pi-rpc":
 		launch.PiCommand = s.piCommand
@@ -337,8 +340,10 @@ func (s *Server) providerConfigFor(providerID string) map[string]any {
 }
 
 func (s *Server) resolveAgentModel(rec store.AgentRecord, model string) (string, string, error) {
-	config := s.providerConfigFor(rec.Provider)
-	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, config)
+	spec, config, err := s.resolveConfiguredProvider(rec.Provider)
+	if err != nil {
+		return "", "", err
+	}
 	options, err := providers.EffectiveProviderOptions(rec.Provider, config, providerOptionsOf(rec))
 	if err != nil {
 		return "", "", err
@@ -1105,8 +1110,8 @@ func (s *Server) backgroundProviderCatalogIDs(catalog *providerCatalog, cfg map[
 			continue
 		}
 		providerConfig, _ := configured[id].(map[string]any)
-		spec := providers.ResolveProviderSpecWithConfig(id, providerConfig)
-		if spec.CatalogRefreshPolicy() == providers.CatalogRefreshOnDemand {
+		spec, _, err := providers.ProviderSpecForLaunch(id, providerConfig)
+		if err != nil || spec.CatalogRefreshPolicy() == providers.CatalogRefreshOnDemand {
 			continue
 		}
 		ids = append(ids, id)

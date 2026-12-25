@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
@@ -15,18 +14,11 @@ import (
 
 func (s *Server) installationLaunch(id string) (providerinstallation.Launch, error) {
 	config := s.store.LoadDaemonConfig()
-	configured, _ := config["providers"].(map[string]any)
-	resolved, err := providers.ResolveProvider(id, configured)
+	resolved, err := selectProvider(id, config)
 	if err != nil {
 		return providerinstallation.Launch{}, err
 	}
 	entry := resolved.Config()
-	if !providers.IsKnownProvider(id) && entry == nil {
-		return providerinstallation.Launch{}, fmt.Errorf("provider %s is not configured", id)
-	}
-	if entry["enabled"] == false {
-		return providerinstallation.Launch{}, fmt.Errorf("provider %s is disabled", id)
-	}
 	launch := providerCatalogLaunch(id, entry, s.piCommand)
 	_, command, argv, err := providers.ProviderCommandForLaunch(launch)
 	if err != nil {
@@ -73,13 +65,14 @@ func providerInstallationOperationPayload(op *providerinstallation.Operation) an
 		return nil
 	}
 	return map[string]any{
-		"id":         op.ID,
-		"status":     op.Status,
-		"output":     op.Output,
-		"truncated":  op.Truncated,
-		"message":    op.Message,
-		"startedAt":  op.StartedAt,
-		"finishedAt": op.FinishedAt,
+		"id":           op.ID,
+		"restartScope": op.RestartScope,
+		"status":       op.Status,
+		"output":       op.Output,
+		"truncated":    op.Truncated,
+		"message":      op.Message,
+		"startedAt":    op.StartedAt,
+		"finishedAt":   op.FinishedAt,
 	}
 }
 

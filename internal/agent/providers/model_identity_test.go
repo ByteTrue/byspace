@@ -24,7 +24,7 @@ func TestResolveModelIdentityPreservesNativeModelNamespace(t *testing.T) {
 			}
 		})
 	}
-	spec := ResolveProviderSpecWithConfig("custom-omp", map[string]any{"extends": "omp"})
+	spec := requireProviderSpec(t, "custom-omp", map[string]any{"extends": "omp"})
 	provider, model, err := spec.ResolveModelIdentity("fixture/vendor/model", nil)
 	if err != nil || provider != "fixture" || model != "vendor/model" {
 		t.Fatalf("custom OMP identity=%q/%q error=%v", provider, model, err)

@@ -93,6 +93,7 @@ func buildQuestionPermission(id, method, question string, options []map[string]a
 	}
 	if allowEmpty {
 		qObj["allowEmpty"] = true
+		qObj["submitOnDismiss"] = true
 	}
 	return map[string]any{
 		"id":       id,

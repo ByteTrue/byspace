@@ -2,6 +2,15 @@ package providers
 
 import "testing"
 
+func requireProviderSpec(t *testing.T, id string, config map[string]any) ProviderSpec {
+	t.Helper()
+	spec, _, err := ProviderSpecForLaunch(id, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return spec
+}
+
 func TestProviderRegistryDoesNotDefaultMissingSelection(t *testing.T) {
 	for _, id := range []string{"", "  "} {
 		if IsKnownProvider(id) || GetProviderSpec(id).Protocol != "" {

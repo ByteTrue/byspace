@@ -19,6 +19,7 @@ export interface QuestionFormQuestion {
   multiSelect: boolean;
   allowOther: boolean;
   allowEmpty: boolean;
+  submitOnDismiss: boolean;
   placeholder?: string;
   dismissLabel?: string;
 }
@@ -115,6 +116,7 @@ export function parseQuestionFormQuestions(input: unknown): QuestionFormQuestion
       multiSelect: externalUrl === undefined && q.multiSelect === true,
       allowOther: externalUrl === undefined && (q.allowOther === true || q.isOther === true),
       allowEmpty: externalUrl === undefined && q.allowEmpty === true,
+      submitOnDismiss: q.submitOnDismiss === true,
       placeholder: readOptionalString(q, "placeholder"),
       dismissLabel: readOptionalString(q, "dismissLabel"),
     });
@@ -231,7 +233,7 @@ export function buildQuestionFormAnswers(
 export function shouldSubmitEmptyOnDismiss(questions: QuestionFormQuestion[]): boolean {
   return (
     questions.length > 0 &&
-    questions.every((question) => question.allowEmpty && question.options.length === 0)
+    questions.every((q) => q.submitOnDismiss && q.allowEmpty && q.options.length === 0)
   );
 }
 

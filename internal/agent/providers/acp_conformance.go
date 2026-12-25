@@ -110,7 +110,12 @@ func RunACPConformance(ctx context.Context, providerID string, providerConfig ma
 	}
 	defer os.RemoveAll(cwd)
 
-	spec := ResolveProviderSpecWithConfig(providerID, providerConfig)
+	spec, _, err := ProviderSpecForLaunch(providerID, providerConfig)
+	if err != nil {
+		report.set("launch", ACPCheckFail, err.Error())
+		report.skipRemaining(allAfter("launch"), "launch did not complete")
+		return *report
+	}
 	launch := func(ctx context.Context, sessionHandle string) (*ACPSession, error) {
 		return startACPSession(ctx, LaunchConfig{
 			Provider: providerID, ProviderConfig: providerConfig, Cwd: cwd,

@@ -10,15 +10,23 @@ import (
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
-// recordIsPiBacked reports whether the record's resolved provider speaks Pi's RPC protocol,
-// including configured derived providers that extend Pi (directly or through a chain).
-func (s *Server) recordIsPiBacked(rec store.AgentRecord) bool {
+// recordProtocol identifies the adapter that owns a session and its transcript.
+// A later alias edit only changes the next launch.
+func (s *Server) recordProtocol(rec store.AgentRecord) sdk.Protocol {
 	// Only an observed protocol overrides the configured provider. A snapshot of
 	// capabilities alone says nothing about the on-disk transcript format.
 	if rec.CapabilitySnapshot != nil && rec.CapabilitySnapshot.Protocol != "" {
-		return sdk.IsPiRPCProtocol(rec.CapabilitySnapshot.Protocol)
+		return rec.CapabilitySnapshot.Protocol
 	}
-	return s.providerIsPiBacked(rec.Provider)
+	spec, _, err := s.resolveConfiguredProvider(rec.Provider)
+	if err != nil {
+		return ""
+	}
+	return spec.Protocol
+}
+
+func (s *Server) recordIsPiBacked(rec store.AgentRecord) bool {
+	return sdk.IsPiRPCProtocol(s.recordProtocol(rec))
 }
 
 func (s *Server) providerIsPiBacked(provider string) bool {
@@ -72,6 +80,19 @@ func (s *Server) resolveConfiguredProviderIn(provider string, daemonConfig map[s
 	return resolved.Spec(), resolved.Config(), err
 }
 
+// A registered adapter may serve as a base without being a selectable provider.
+func selectProvider(id string, config map[string]any) (providers.ResolvedProvider, error) {
+	raw, _ := config["providers"].(map[string]any)
+	resolved, err := providers.ResolveProvider(id, raw)
+	if err != nil {
+		return providers.ResolvedProvider{}, err
+	}
+	if err := resolved.CheckSelection(); err != nil {
+		return providers.ResolvedProvider{}, err
+	}
+	return resolved, nil
+}
+
 func providerValidationDetails(err error) *ProviderValidationFailure {
 	var invalid *store.ProviderConfigError
 	if errors.As(err, &invalid) {
@@ -97,15 +118,12 @@ func validateDaemonSettings(config map[string]any) error {
 	raw, _ := config["providers"].(map[string]any)
 	for id, value := range raw {
 		entry, _ := value.(map[string]any)
-		if entry["enabled"] == false {
-			continue
-		}
 		resolved, err := providers.ResolveProvider(id, raw)
+		if err == nil && entry["enabled"] != false {
+			err = resolved.CheckSelection()
+		}
 		if err != nil {
 			return &ProviderValidationFailure{Code: invalidProviderConfig, Provider: id, Reason: err.Error()}
-		}
-		if sdk.IsACPProtocol(resolved.Spec().Protocol) && !resolved.HasCommand() {
-			return &ProviderValidationFailure{Code: invalidProviderConfig, Provider: id, Reason: "ACP providers need a configured command"}
 		}
 	}
 	return nil

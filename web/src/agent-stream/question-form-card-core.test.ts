@@ -99,6 +99,7 @@ describe("question form card core", () => {
           placeholder: "Optional comment (press Enter to skip)...",
           allowEmpty: true,
           dismissLabel: "Skip",
+          submitOnDismiss: true,
         },
       ],
     });
@@ -108,6 +109,24 @@ describe("question form card core", () => {
     expect(buildQuestionFormAnswers(questions, {}, {})).toEqual({ Response: "" });
     expect(shouldSubmitEmptyOnDismiss(questions)).toBe(true);
     expect(resolveDismissLabel(questions)).toBe("Skip");
+  });
+
+  test("does not interpret optional text as permission to submit on dismiss", () => {
+    const questions = parseQuestionFormQuestions({
+      questions: [
+        { header: "Name", question: "Optional", options: [], allowEmpty: true },
+        {
+          header: "Note",
+          question: "Skippable",
+          options: [],
+          allowEmpty: true,
+          submitOnDismiss: true,
+        },
+      ],
+    });
+    if (!questions) throw new Error("questions did not parse");
+    expect(shouldSubmitEmptyOnDismiss(questions)).toBe(false);
+    expect(shouldSubmitEmptyOnDismiss(questions.slice(1))).toBe(true);
   });
 
   test("requires a selection for option-only questions", () => {

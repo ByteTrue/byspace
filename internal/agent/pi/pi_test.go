@@ -605,6 +605,16 @@ func TestPiExpiredConfirmationRetiresAtSettlement(t *testing.T) {
 	}
 }
 
+func TestPiQuestionDismissal(t *testing.T) {
+	for _, method := range []string{"input", "editor", "confirm"} {
+		request := MapExtensionUIRequestToPermission(map[string]any{"id": "question", "method": method, "title": "Continue?"})
+		q := request["input"].(map[string]any)["questions"].([]map[string]any)[0]
+		if (q["submitOnDismiss"] == true) != (method != "confirm") {
+			t.Fatalf("%s: %#v", method, q)
+		}
+	}
+}
+
 func TestPiQuestionWriteFailure(t *testing.T) {
 	s := probeSession(t, `{}`)
 	s.handleRawEvent(map[string]any{"type": "extension_ui_request", "method": "input", "id": "q"})

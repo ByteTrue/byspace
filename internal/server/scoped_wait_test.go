@@ -14,6 +14,9 @@ import (
 
 type scopedWaitSession struct{ idleStubSession }
 
+func (s *scopedWaitSession) RewindCapabilities() providers.RewindCapabilities {
+	return providers.RewindCapabilities{Conversation: true}
+}
 func (s *scopedWaitSession) TreeEntryForMessage(id string) (string, bool)     { return id, true }
 func (s *scopedWaitSession) RewindConversation(context.Context, string) error { return nil }
 func (s *scopedWaitSession) SeedTimeline(rows []sdk.TimelineEntry) {

@@ -267,7 +267,6 @@ func (s *Server) handleSetAgentMode(ctx context.Context, sink frameSink, raw jso
 	if applyErr == nil {
 		selectedState, applyErr = s.agentControlState(ctx, mp)
 	}
-	spec := providers.ResolveProviderSpecWithConfig(mp.recordSnapshot().Provider, s.providerConfigFor(mp.recordSnapshot().Provider))
 	if applyErr != nil && !modeApplied {
 		s.syncACPSelection(ctx, mp)
 		_ = s.sendSessionMsg(ctx, sink, "set_agent_mode_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": applyErr.Error()})
@@ -302,7 +301,7 @@ func (s *Server) handleSetAgentMode(ctx context.Context, sink frameSink, raw jso
 	s.broadcastAgentUpdate(recCopy)
 
 	var notice *agentnotices.Notice
-	if midTurn && applyErr == nil && spec.Protocol != "claude-stream" {
+	if midTurn && applyErr == nil && s.recordProtocol(recCopy) != sdk.ProtocolClaudeStream {
 		notice = &agentnotices.ModeAppliesNextTurn
 	}
 	_ = s.sendSessionMsg(ctx, sink, "set_agent_mode_response", map[string]any{
@@ -647,7 +646,10 @@ func (s *Server) listDraftCommands(ctx context.Context, draft map[string]any) ([
 	if err != nil {
 		return []sdk.SlashCommand{}, err.Error()
 	}
-	spec := providers.ResolveProviderSpecWithConfig(provider, providerConfig)
+	spec, _, err := providers.ProviderSpecForLaunch(provider, providerConfig)
+	if err != nil {
+		return []sdk.SlashCommand{}, err.Error()
+	}
 	modelProvider, modelID, err := spec.ResolveModelIdentity(model, providerOptions)
 	if err != nil {
 		return []sdk.SlashCommand{}, err.Error()

@@ -22,7 +22,7 @@ func TestProviderInstallationProcess(t *testing.T) {
 	switch strings.Join(args, " ") {
 	case "--version":
 		fmt.Print("1.3.0")
-	case "update --self":
+	case "update --self", "upgrade":
 		fmt.Print("controlled update finished")
 	default:
 		os.Exit(4)
@@ -89,6 +89,25 @@ func TestInstallationLaunchPreservesProviderSpecificArgv(t *testing.T) {
 	}
 }
 
+func TestProviderInstallationRestartScopeFollowsResolvedLaunch(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := map[string]any{"work": map[string]any{"extends": "opencode", "command": []any{executable, "-test.run=^TestProviderInstallationProcess$", "--"}, "env": map[string]any{"BYSPACE_INSTALLATION_FIXTURE": "1"}}}
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": entries}); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"update", "get_update"} {
+		response := installationRPC(t, srv, map[string]any{"type": "provider.installation." + kind + ".request", "provider": "work"}, nil)
+		op, _ := response["operation"].(map[string]any)
+		if op["restartScope"] != "opencode_server" {
+			t.Fatalf("%s = %#v", kind, response)
+		}
+	}
+}
+
 func TestProviderInstallationRPCUsesOnlyConfiguredAuthorizedLaunch(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	executable, err := os.Executable()
@@ -139,7 +158,7 @@ func TestProviderInstallationRPCUsesOnlyConfiguredAuthorizedLaunch(t *testing.T)
 	delete(reconnect, "refresh")
 	snapshot := installationRPC(t, srv, reconnect, []string{"daemon.read"})
 	operation, _ := snapshot["operation"].(map[string]any)
-	if operation["status"] != "succeeded" || operation["output"] != "controlled update finished" {
+	if operation["restartScope"] != "new_agents" || operation["status"] != "succeeded" || operation["output"] != "controlled update finished" {
 		t.Fatalf("snapshot = %#v", snapshot)
 	}
 }

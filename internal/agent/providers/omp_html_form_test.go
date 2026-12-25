@@ -12,7 +12,7 @@ func TestOMPHTMLFormMapsNamedControlsAndNativeValues(t *testing.T) {
 		t.Fatal("form was not mapped")
 	}
 	questions := request["input"].(map[string]any)["questions"].([]any)
-	if len(questions) != 4 {
+	if len(questions) != 4 || questions[0].(map[string]any)["submitOnDismiss"] != true || questions[1].(map[string]any)["submitOnDismiss"] == true {
 		t.Fatalf("questions=%#v", questions)
 	}
 	transport := &ompTestTransport{sends: make(chan map[string]any, 1)}
