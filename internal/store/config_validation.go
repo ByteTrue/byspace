@@ -134,7 +134,7 @@ func validateDaemonConfigMap(cfg map[string]any, served map[string]bool) error {
 	}
 	if raw, ok := cfg["chief"]; ok && raw != nil {
 		if err := validateChiefConfig(raw); err != nil {
-			return err
+			return &ChiefConfigError{err}
 		}
 	}
 	return nil
@@ -308,31 +308,19 @@ func validateProfileTierField(profile map[string]any, prefix string) (string, er
 	return tier, nil
 }
 
-// ChiefProviderID distinguishes an omitted selection from a malformed one before
-// Chief's config parser supplies a default provider.
-func ChiefProviderID(raw any) (string, error) {
-	if raw == nil {
-		return "", nil
-	}
-	chief, ok := raw.(map[string]any)
-	if !ok {
-		return "", fmt.Errorf("chief: must be an object")
-	}
-	if chief["provider"] == nil {
-		return "", nil
-	}
-	provider, ok := chief["provider"].(string)
-	if !ok || strings.TrimSpace(provider) == "" {
-		return "", fmt.Errorf("chief.provider: must be a non-empty provider id")
-	}
-	return provider, nil
-}
+// ChiefConfigError identifies a malformed Chief block independently of provider availability.
+type ChiefConfigError struct{ error }
 
 func validateChiefConfig(raw any) error {
-	if _, err := ChiefProviderID(raw); err != nil {
-		return err
+	chief, ok := raw.(map[string]any)
+	if !ok {
+		return fmt.Errorf("chief: must be an object")
 	}
-	chief, _ := raw.(map[string]any)
+	if value := chief["provider"]; value != nil {
+		if provider, ok := value.(string); !ok || strings.TrimSpace(provider) == "" {
+			return fmt.Errorf("chief.provider: must be a non-empty provider id")
+		}
+	}
 	if rawOptions, ok := chief["providerOptions"]; ok && rawOptions != nil {
 		if _, isObject := rawOptions.(map[string]any); !isObject {
 			return fmt.Errorf("chief.providerOptions: must be an object")

@@ -94,11 +94,15 @@ func pathBelongsTo(path, owner string) bool {
 func (s *Server) reloadConfigReport() map[string]any {
 	config := s.store.LoadDaemonConfig()
 	next := s.daemonConfigSnapshotFor(config)
-	var providerErr, chiefErr *providerValidationFailure
+	var providerErr, chiefErr *ProviderValidationFailure
 	if err := validateDaemonSettings(map[string]any{"providers": config["providers"]}); err != nil {
 		providerErr = providerValidationDetails(err)
-	} else if s.chief != nil {
-		chiefErr = s.chief.applyConfig(config)
+	}
+	if s.chief != nil {
+		chiefErr = s.chief.validateConfig(config)
+		if providerErr == nil && chiefErr == nil {
+			s.chief.applyConfig(config)
+		}
 	}
 
 	s.mu.Lock()
@@ -244,6 +248,15 @@ func (s *Server) daemonConfigSnapshotFor(cfg map[string]any) map[string]any {
 
 	for key, value := range cfg {
 		switch key {
+		case "agents":
+			// The store also exposes these settings flat. Don't report the disk
+			// copy again as restart-only daemon.agents.* paths.
+			nested, _ := value.(map[string]any)
+			for name, setting := range nested {
+				if _, lifted := agents[name]; !lifted {
+					agents[name] = setting
+				}
+			}
 		case "providers", "metadataGeneration", "skills", "skillTargets", "idleRuntimeCleanup":
 			agents[key] = value
 		case "pluginsEnabled":

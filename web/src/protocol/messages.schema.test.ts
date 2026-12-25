@@ -96,6 +96,25 @@ describe("wire schema compatibility", () => {
     expect(SessionOutboundMessageSchema.parse(response)).toEqual(response);
   });
 
+  test("reload reports malformed Chief settings without inventing a provider id", () => {
+    const response = {
+      type: "daemon.config.reload.response",
+      payload: {
+        requestId: "reload-3",
+        appliedPaths: [],
+        restartRequiredPaths: [],
+        overrideControlledPaths: [],
+        chiefProviderError: {
+          provider: "",
+          code: "invalid_chief_config",
+          reason: "chief.workspace: must be a string",
+          mainAgentRetained: false,
+        },
+      },
+    };
+    expect(SessionOutboundMessageSchema.parse(response)).toEqual(response);
+  });
+
   test("a minimal hello parses", () => {
     expect(
       WSHelloMessageSchema.parse({

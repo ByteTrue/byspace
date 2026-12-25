@@ -30,23 +30,34 @@ func (s *Server) providerIsPiBacked(provider string) bool {
 	return err == nil && sdk.IsPiRPCProtocol(spec.Protocol)
 }
 
-type providerValidationFailure struct {
+const (
+	invalidProviderConfig    = "invalid_provider_config"
+	invalidChiefConfig       = "invalid_chief_config"
+	chiefProviderUnavailable = "chief_provider_unavailable"
+	chiefProviderUnsupported = "chief_provider_unsupported"
+)
+
+// ProviderValidationFailure is the rejection returned by daemon config writes and reloads.
+type ProviderValidationFailure struct {
 	Provider          string `json:"provider"`
 	Code              string `json:"code"`
 	Reason            string `json:"reason"`
 	MainAgentRetained *bool  `json:"mainAgentRetained,omitempty"`
 }
 
-func (e *providerValidationFailure) Error() string {
+func (e *ProviderValidationFailure) Error() string {
+	if e.Code == invalidProviderConfig && e.Provider == "" {
+		return "providers: " + e.Reason
+	}
 	if e.Provider == "" {
 		return e.Reason
 	}
 	switch e.Code {
-	case "invalid_provider_config":
+	case invalidProviderConfig:
 		return fmt.Sprintf("providers.%s: %s", e.Provider, e.Reason)
-	case "chief_provider_unavailable":
+	case chiefProviderUnavailable:
 		return fmt.Sprintf("Chief provider %q is unavailable: %s", e.Provider, e.Reason)
-	case "chief_provider_unsupported":
+	case chiefProviderUnsupported:
 		return fmt.Sprintf("Chief provider %q is not supported: %s", e.Provider, e.Reason)
 	default:
 		return e.Reason
@@ -68,12 +79,16 @@ func (s *Server) resolveConfiguredProviderIn(provider string, daemonConfig map[s
 	return spec, cfg, err
 }
 
-func providerValidationDetails(err error) *providerValidationFailure {
+func providerValidationDetails(err error) *ProviderValidationFailure {
 	var invalid *store.ProviderConfigError
 	if errors.As(err, &invalid) {
-		return &providerValidationFailure{Code: "invalid_provider_config", Provider: invalid.Provider, Reason: invalid.Reason}
+		return &ProviderValidationFailure{Code: invalidProviderConfig, Provider: invalid.Provider, Reason: invalid.Reason}
 	}
-	var failure *providerValidationFailure
+	var malformed *store.ChiefConfigError
+	if errors.As(err, &malformed) {
+		return &ProviderValidationFailure{Code: invalidChiefConfig, Reason: malformed.Error()}
+	}
+	var failure *ProviderValidationFailure
 	if errors.As(err, &failure) {
 		return failure
 	}
@@ -95,7 +110,7 @@ func validateDaemonSettings(config map[string]any) error {
 		}
 		spec, err := providers.ResolveConfiguredProviderSpec(id, entry, raw)
 		if err != nil {
-			return &providerValidationFailure{Code: "invalid_provider_config", Provider: id, Reason: err.Error()}
+			return &ProviderValidationFailure{Code: invalidProviderConfig, Provider: id, Reason: err.Error()}
 		}
 		if !sdk.IsACPProtocol(spec.Protocol) {
 			continue
@@ -103,36 +118,40 @@ func validateDaemonSettings(config map[string]any) error {
 		launchConfig, _ := effective[id].(map[string]any)
 		_, argv, err := providers.ProviderSpecForLaunch(id, launchConfig)
 		if err != nil {
-			return &providerValidationFailure{Code: "invalid_provider_config", Provider: id, Reason: err.Error()}
+			return &ProviderValidationFailure{Code: invalidProviderConfig, Provider: id, Reason: err.Error()}
 		}
 		if len(argv) == 0 || strings.TrimSpace(argv[0]) == "" {
-			return &providerValidationFailure{Code: "invalid_provider_config", Provider: id, Reason: "ACP providers need a configured command"}
+			return &ProviderValidationFailure{Code: invalidProviderConfig, Provider: id, Reason: "ACP providers need a configured command"}
 		}
 	}
 	return nil
 }
 
-func (s *Server) validateChiefProvider(provider string) (string, *providerValidationFailure) {
+func (s *Server) validateChiefProvider(provider string) (string, *ProviderValidationFailure) {
 	return s.validateChiefProviderIn(provider, s.store.LoadDaemonConfig())
 }
 
-func (s *Server) validateChiefProviderIn(provider string, daemonConfig map[string]any) (string, *providerValidationFailure) {
+func (s *Server) validateChiefProviderIn(provider string, daemonConfig map[string]any) (string, *ProviderValidationFailure) {
 	provider = chief.NormalizeProvider(provider)
 	spec, _, err := s.resolveConfiguredProviderIn(provider, daemonConfig)
 	if err != nil {
-		return "", &providerValidationFailure{Code: "chief_provider_unavailable", Provider: provider, Reason: err.Error()}
+		return "", &ProviderValidationFailure{Code: chiefProviderUnavailable, Provider: provider, Reason: err.Error()}
 	}
 	if !spec.SupportsChief() {
-		return "", &providerValidationFailure{Code: "chief_provider_unsupported", Provider: provider, Reason: "it must resolve to pi-rpc or opencode-http"}
+		return "", &ProviderValidationFailure{Code: chiefProviderUnsupported, Provider: provider, Reason: "it must resolve to pi-rpc or opencode-http"}
 	}
 	return provider, nil
 }
 
-func (s *Server) validateEffectiveChiefConfig(effective map[string]any) *providerValidationFailure {
-	provider, err := store.ChiefProviderID(effective["chief"])
-	if err != nil {
-		return &providerValidationFailure{Code: "chief_provider_unavailable", Reason: err.Error()}
+func (s *Server) validateEffectiveChiefConfig(effective map[string]any) *ProviderValidationFailure {
+	if err := store.ValidateDaemonConfig(map[string]any{"chief": effective["chief"]}); err != nil {
+		return &ProviderValidationFailure{Code: invalidChiefConfig, Reason: err.Error()}
 	}
-	_, failure := s.validateChiefProviderIn(provider, effective)
+	return s.validateChiefSelection(effective)
+}
+
+func (s *Server) validateChiefSelection(effective map[string]any) *ProviderValidationFailure {
+	cfg := chief.ParseConfigAny(effective["chief"])
+	_, failure := s.validateChiefProviderIn(cfg.Provider, effective)
 	return failure
 }

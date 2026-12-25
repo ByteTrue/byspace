@@ -1531,7 +1531,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, err)
 			return
 		}
-		if failure := s.validateEffectiveChiefConfig(resultingConfig); failure != nil {
+		if failure := s.validateChiefSelection(resultingConfig); failure != nil {
 			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, failure)
 			return
 		}

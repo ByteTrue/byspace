@@ -5244,7 +5244,11 @@ const DaemonProviderConfigErrorSchema = z.object({
 });
 
 const ChiefProviderErrorSchema = DaemonProviderConfigErrorSchema.extend({
-  code: z.enum(["chief_provider_unavailable", "chief_provider_unsupported"]),
+  code: z.enum([
+    "invalid_chief_config",
+    "chief_provider_unavailable",
+    "chief_provider_unsupported",
+  ]),
 });
 
 export const DaemonConfigReloadResponseSchema = z.object({

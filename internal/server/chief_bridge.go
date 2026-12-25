@@ -124,7 +124,11 @@ func (b *chiefBridge) workspaceDir() string {
 	if b.srv == nil || b.srv.homeDir == "" {
 		return ""
 	}
-	if configured := b.loadConfig().Workspace; configured != "" {
+	return b.workspaceDirFor(b.loadConfig())
+}
+
+func (b *chiefBridge) workspaceDirFor(cfg chief.Config) string {
+	if configured := cfg.Workspace; configured != "" {
 		return configured
 	}
 	return filepath.Join(b.srv.homeDir, store.HomeWorkspaceDirName)
@@ -192,29 +196,38 @@ func (b *chiefBridge) Close() {
 	}
 }
 
-func (b *chiefBridge) ApplyConfig() *providerValidationFailure {
+func (b *chiefBridge) ApplyConfig() *ProviderValidationFailure {
 	if b == nil || b.srv == nil || b.srv.store == nil {
 		return nil
 	}
-	return b.applyConfig(b.srv.store.LoadDaemonConfig())
+	config := b.srv.store.LoadDaemonConfig()
+	if failure := b.validateConfig(config); failure != nil {
+		return failure
+	}
+	b.applyConfig(config)
+	return nil
 }
 
-func (b *chiefBridge) applyConfig(daemonConfig map[string]any) *providerValidationFailure {
+func (b *chiefBridge) validateConfig(daemonConfig map[string]any) *ProviderValidationFailure {
 	if failure := b.srv.validateEffectiveChiefConfig(daemonConfig); failure != nil {
 		retained := b.findExistingMainAgent() != nil
 		failure.MainAgentRetained = &retained
 		return failure
 	}
-	cfg := chief.ParseConfigAny(daemonConfig["chief"])
+	return nil
+}
+
+func (b *chiefBridge) applyConfig(daemonConfig map[string]any) {
 	if os.Getenv("BYSPACE_DISABLE_HOME_WORKSPACE") == "1" {
-		return nil
+		return
 	}
-	wsDir := b.workspaceDir()
+	cfg := chief.ParseConfigAny(daemonConfig["chief"])
+	wsDir := b.workspaceDirFor(cfg)
 
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
-		return nil
+		return
 	}
 	oldCron := b.cron
 	oldHB := b.heartbeat
@@ -236,7 +249,9 @@ func (b *chiefBridge) applyConfig(daemonConfig map[string]any) *providerValidati
 		oldTG.Stop()
 	}
 
-	if ws, err := b.homeWorkspace(); err == nil && ws != nil {
+	if ws, err := b.ensureHomeWorkspaceAt(wsDir); err != nil {
+		slog.Warn("chief: could not synchronize Home workspace", "err", err)
+	} else if ws != nil {
 		if mainRec := b.mainAgentIn(ws.WorkspaceID); mainRec != nil {
 			b.syncMainAgentConfig(*mainRec, cfg)
 		}
@@ -273,7 +288,6 @@ func (b *chiefBridge) applyConfig(daemonConfig map[string]any) *providerValidati
 	b.mu.Unlock()
 
 	b.broadcastStatusUpdate()
-	return nil
 }
 
 func (b *chiefBridge) syncMainAgentConfig(rec store.AgentRecord, cfg chief.Config) {
@@ -353,7 +367,10 @@ func (b *chiefBridge) homeWorkspace() (*store.WorkspaceRecord, error) {
 	if os.Getenv("BYSPACE_DISABLE_HOME_WORKSPACE") == "1" {
 		return nil, nil
 	}
-	desiredCwd := b.workspaceDir()
+	return b.ensureHomeWorkspaceAt(b.workspaceDir())
+}
+
+func (b *chiefBridge) ensureHomeWorkspaceAt(desiredCwd string) (*store.WorkspaceRecord, error) {
 	if ws, err := b.findHomeWorkspace(); err != nil {
 		return nil, err
 	} else if ws != nil && filepath.Clean(ws.Cwd) == filepath.Clean(desiredCwd) {

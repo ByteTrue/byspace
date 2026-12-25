@@ -98,24 +98,8 @@ func providerValidationMessage(raw any) string {
 	provider, _ := failure["provider"].(string)
 	code, _ := failure["code"].(string)
 	reason, _ := failure["reason"].(string)
-	var message string
-	switch code {
-	case "invalid_provider_config":
-		if provider == "" {
-			message = fmt.Sprintf("providers: %s", reason)
-		} else {
-			message = fmt.Sprintf("Provider config %q is invalid: %s", provider, reason)
-		}
-	case "chief_provider_unavailable":
-		message = reason
-		if provider != "" {
-			message = fmt.Sprintf("Chief provider %q is unavailable: %s", provider, reason)
-		}
-	case "chief_provider_unsupported":
-		message = fmt.Sprintf("Chief provider %q is not supported: %s", provider, reason)
-	default:
-		message = reason
-	}
+	failureDetails := server.ProviderValidationFailure{Provider: provider, Code: code, Reason: reason}
+	message := failureDetails.Error()
 	if retained, _ := failure["mainAgentRetained"].(bool); retained {
 		message += "; the existing Main Agent remains on its current provider"
 	}

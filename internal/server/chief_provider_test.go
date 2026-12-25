@@ -119,12 +119,61 @@ func TestReloadRejectsMalformedChiefProviderInsteadOfSwitchingToPi(t *testing.T)
 	}
 	response := availabilityRPC(t, srv, t.Context(), "daemon.config.reload.request", map[string]any{})
 	failure, _ := response["chiefProviderError"].(map[string]any)
-	if failure["code"] != "chief_provider_unavailable" || failure["mainAgentRetained"] != true {
+	if failure["code"] != "invalid_chief_config" || failure["mainAgentRetained"] != true {
 		t.Fatalf("expected a rejected Chief provider, got %v", response)
 	}
 	stored, err := srv.store.GetAgent(main.ID)
 	if err != nil || stored == nil || stored.Provider != "opencode" {
 		t.Fatalf("Main Agent = %+v, err = %v; want existing OpenCode provider retained", stored, err)
+	}
+}
+
+func TestReloadRejectsMalformedChiefSettingsAndRetriesAfterRepair(t *testing.T) {
+	srv := newTestServer(t, t.TempDir())
+	chief := map[string]any{"provider": "opencode", "workspace": 42}
+	response := availabilityRPC(t, srv, t.Context(), "set_daemon_config_request", map[string]any{"config": map[string]any{"chief": chief}})
+	failure, _ := response["providerError"].(map[string]any)
+	if failure["code"] != "invalid_chief_config" || failure["mainAgentRetained"] != nil {
+		t.Errorf("expected structured refusal at save: %v (error: %v)", failure, response["error"])
+	}
+	if err := srv.store.SaveDaemonConfig(map[string]any{"chief": chief}); err != nil {
+		t.Fatal(err)
+	}
+	reload := func() map[string]any {
+		return availabilityRPC(t, srv, t.Context(), "daemon.config.reload.request", map[string]any{})
+	}
+	rejected := reload()
+	failure, _ = rejected["chiefProviderError"].(map[string]any)
+	reason, _ := failure["reason"].(string)
+	applied, _ := rejected["appliedPaths"].([]any)
+	if failure["code"] != "invalid_chief_config" || !strings.Contains(reason, "chief.workspace") || slices.Contains(applied, "daemon.chief.provider") || slices.Contains(applied, "daemon.chief.workspace") {
+		t.Fatalf("expected whole Chief block to be rejected: %v", rejected)
+	}
+	if err := srv.store.SaveDaemonConfig(map[string]any{"chief": map[string]any{"workspace": t.TempDir()}}); err != nil {
+		t.Fatal(err)
+	}
+	repaired := reload()
+	applied, _ = repaired["appliedPaths"].([]any)
+	if repaired["chiefProviderError"] != nil || !slices.Contains(applied, "daemon.chief.provider") || !slices.Contains(applied, "daemon.chief.workspace") {
+		t.Fatalf("expected whole Chief block to be applied after repair: %v", repaired)
+	}
+}
+
+func TestReloadReportsBothProviderAndChiefErrors(t *testing.T) {
+	srv := newTestServer(t, t.TempDir())
+	if err := srv.store.SaveDaemonConfig(map[string]any{
+		"providers": map[string]any{"work": map[string]any{"extends": "pi", "enabled": "yes"}},
+		"chief":     map[string]any{"provider": "claude"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	response := availabilityRPC(t, srv, t.Context(), "daemon.config.reload.request", map[string]any{})
+	failure, _ := response["chiefProviderError"].(map[string]any)
+	if restart, _ := response["restartRequiredPaths"].([]any); len(restart) != 0 {
+		t.Errorf("rejected provider settings must not require restart: %v", restart)
+	}
+	if response["providerConfigError"] == nil || failure["code"] != "chief_provider_unsupported" || failure["provider"] != "claude" || failure["mainAgentRetained"] != false {
+		t.Fatalf("expected both validation failures: %v", response)
 	}
 }
 
