@@ -3,6 +3,8 @@ package providers
 import (
 	"fmt"
 	"strings"
+
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
 func effectiveLaunchConfig(cfg LaunchConfig) (LaunchConfig, error) {
@@ -226,9 +228,9 @@ func EffectiveProviderFeatureValues(spec ProviderSpec, options, own, ownOptions 
 }
 
 // Convert each layer before merging so an explicit legacy reset beats a base's current spelling.
-func normalizeNativeOptions(protocol string, options map[string]any) map[string]any {
+func normalizeNativeOptions(protocol sdk.Protocol, options map[string]any) map[string]any {
 	options = normalizeModelSelectors(options)
-	if protocol != "codex-rpc" {
+	if protocol != sdk.ProtocolCodexRPC {
 		return options
 	}
 	legacy, present := options["fast_mode"]

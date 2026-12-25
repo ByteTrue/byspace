@@ -167,6 +167,9 @@ func runChiefConfigSetCmd(args []string, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("could not reach the BySpace daemon to change %s: %w", key, err)
 	}
+	if providerErr := providerValidationMessage(resp["providerError"]); providerErr != "" {
+		return errors.New(providerErr)
+	}
 	if errMsg, _ := resp["error"].(string); strings.TrimSpace(errMsg) != "" {
 		return errors.New(strings.TrimSpace(errMsg))
 	}

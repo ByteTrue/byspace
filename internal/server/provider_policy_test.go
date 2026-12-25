@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -25,7 +26,10 @@ func TestSessionProviderResolvesConfiguredAndKnownNativeBases(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		id, protocol, label, binary string
+		id       string
+		protocol sdk.Protocol
+		label    string
+		binary   string
 	}{
 		{"work-agy", "acp", "Work Antigravity", "agy"},
 		{"team-agy", "acp", "Team Antigravity", "agy"},
@@ -125,6 +129,13 @@ func TestSetDaemonConfigRejectsInvalidProviderResolutionBeforePersisting(t *test
 		wantError string
 	}{
 		{
+			name: "malformed native command",
+			providers: map[string]any{
+				"work-pi": map[string]any{"extends": "pi", "command": 42},
+			},
+			wantError: "command",
+		},
+		{
 			name: "cyclic extends",
 			providers: map[string]any{
 				"provider-a": map[string]any{"extends": "provider-b", "command": []any{"a", "acp"}},
@@ -169,6 +180,12 @@ func TestSetDaemonConfigRejectsInvalidProviderResolutionBeforePersisting(t *test
 			})
 			if got, _ := response["error"].(string); !strings.Contains(got, tc.wantError) {
 				t.Fatalf("config response error = %v, want %q", response["error"], tc.wantError)
+			}
+			failure, _ := response["providerError"].(map[string]any)
+			id, _ := failure["provider"].(string)
+			reason, _ := failure["reason"].(string)
+			if failure["code"] != "invalid_provider_config" || tc.providers[id] == nil || !strings.Contains(reason, tc.wantError) {
+				t.Fatalf("providerError = %v, want the offending provider and %q", failure, tc.wantError)
 			}
 			saved, _ := srv.store.LoadDaemonConfig()["providers"].(map[string]any)
 			for id := range tc.providers {

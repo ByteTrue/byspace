@@ -293,6 +293,49 @@ func TestDaemonReloadReportsHandEditedProviderConfigFailure(t *testing.T) {
 	}
 }
 
+func TestDaemonReloadReportsMalformedHandEditedProviders(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		providers any
+		want      string
+	}{
+		{name: "wrong root type", providers: "broken", want: "providers"},
+		{name: "wrong enabled type", providers: map[string]any{"bad": map[string]any{"extends": "pi", "enabled": "false"}}, want: "enabled"},
+		{name: "invalid native launch config", providers: map[string]any{"work-pi": map[string]any{"extends": "pi", "command": 42}}, want: "command"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := startLifecycleDaemon(t, "0.21.2")
+			if err := d.record(os.Getpid()); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.New(d.home).SaveDaemonConfig(map[string]any{"providers": tc.providers}); err != nil {
+				t.Fatal(err)
+			}
+			var out, errOut bytes.Buffer
+			if code := Main("0.21.2", []string{"daemon", "reload"}, &out, &errOut); code == 0 {
+				t.Fatalf("reload accepted malformed provider config; stdout=%q stderr=%q", out.String(), errOut.String())
+			}
+			if !strings.Contains(errOut.String(), tc.want) {
+				t.Fatalf("reload error = %q, want %q", errOut.String(), tc.want)
+			}
+		})
+	}
+}
+
+func TestDaemonReloadReportsMalformedChiefSelection(t *testing.T) {
+	d := startLifecycleDaemon(t, "0.21.2")
+	if err := d.record(os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.New(d.home).SaveDaemonConfig(map[string]any{"chief": map[string]any{"provider": 42}}); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := Main("0.21.2", []string{"daemon", "reload"}, &out, &errOut); code == 0 || !strings.Contains(errOut.String(), "chief.provider:") || strings.Contains(errOut.String(), `""`) {
+		t.Fatalf("reload malformed Chief selection: code=%d stderr=%q", code, errOut.String())
+	}
+}
+
 func TestDaemonReloadReportsUnsupportedChiefProvider(t *testing.T) {
 	d := startLifecycleDaemon(t, "0.21.2")
 	if err := d.record(os.Getpid()); err != nil {
@@ -311,8 +354,8 @@ func TestDaemonReloadReportsUnsupportedChiefProvider(t *testing.T) {
 	if code := Main("0.21.2", []string{"daemon", "reload"}, &out, &errOut); code == 0 {
 		t.Fatalf("reload succeeded with an unsupported Chief provider; stdout=%q stderr=%q", out.String(), errOut.String())
 	}
-	if !strings.Contains(errOut.String(), "reload-chief-acp") || !strings.Contains(errOut.String(), "existing Main Agent remains") {
-		t.Fatalf("reload error = %q, want the provider and retained Main Agent state", errOut.String())
+	if !strings.Contains(errOut.String(), "reload-chief-acp") || !strings.Contains(errOut.String(), "not supported") || strings.Contains(errOut.String(), "existing Main Agent remains") {
+		t.Fatalf("reload error = %q, want unsupported provider without claiming a nonexistent Main Agent", errOut.String())
 	}
 }
 

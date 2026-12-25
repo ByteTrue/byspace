@@ -59,8 +59,8 @@ func CapabilitiesForConfig(provider string, config map[string]any, session Manag
 	return capabilitiesForProtocol(spec.Protocol)
 }
 
-func capabilitiesForProtocol(protocol string) sdk.AgentCapabilities {
-	if protocol == "acp" {
+func capabilitiesForProtocol(protocol sdk.Protocol) sdk.AgentCapabilities {
+	if protocol == sdk.ProtocolACP {
 		return sdk.AgentCapabilities{
 			SupportsStreaming: true, SupportsMcpServers: true, SupportsReasoningStream: true,
 			SupportsToolInvocations: true, CanCancel: true, SupportsAttachments: true,
@@ -68,30 +68,30 @@ func capabilitiesForProtocol(protocol string) sdk.AgentCapabilities {
 	}
 	caps := defaultAgentCapabilities()
 	switch protocol {
-	case "claude-stream", "codex-rpc", "opencode-http", "msp":
+	case sdk.ProtocolClaudeStream, sdk.ProtocolCodexRPC, sdk.ProtocolOpenCodeHTTP, sdk.ProtocolMSP:
 		caps.SupportsDynamicModes = true
 		caps.SupportsHistoryImport = true
 		caps.SupportsNativeSubagents = true
-	case "pi-rpc", "omp-rpc":
+	case sdk.ProtocolPiRPC, sdk.ProtocolOMPRPC:
 		caps.SupportsHistoryImport = true
 		caps.SupportsNativeSubagents = true
-	case "mock-native":
+	case sdk.ProtocolMockNative:
 	default:
 		return sdk.AgentCapabilities{}
 	}
 	caps.SupportsSessionListing = caps.SupportsHistoryImport
-	caps.SupportsNativeArchive = protocol == "codex-rpc" || protocol == "opencode-http"
+	caps.SupportsNativeArchive = protocol == sdk.ProtocolCodexRPC || protocol == sdk.ProtocolOpenCodeHTTP
 	return caps
 }
 
 func (s *ClaudeSession) Capabilities() sdk.AgentCapabilities {
-	return capabilitiesForProtocol("claude-stream")
+	return capabilitiesForProtocol(sdk.ProtocolClaudeStream)
 }
 
 func (s *OMPManagedSession) Capabilities() sdk.AgentCapabilities {
-	return capabilitiesForProtocol("omp-rpc")
+	return capabilitiesForProtocol(sdk.ProtocolOMPRPC)
 }
 
 func (s *MuseSession) Capabilities() sdk.AgentCapabilities {
-	return capabilitiesForProtocol("msp")
+	return capabilitiesForProtocol(sdk.ProtocolMSP)
 }

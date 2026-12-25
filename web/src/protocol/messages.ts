@@ -5239,7 +5239,12 @@ export const DaemonGetPairingOfferResponseSchema = z.object({
 
 const DaemonProviderConfigErrorSchema = z.object({
   provider: z.string(),
+  code: z.literal("invalid_provider_config"),
   reason: z.string(),
+});
+
+const ChiefProviderErrorSchema = DaemonProviderConfigErrorSchema.extend({
+  code: z.enum(["chief_provider_unavailable", "chief_provider_unsupported"]),
 });
 
 export const DaemonConfigReloadResponseSchema = z.object({
@@ -5251,7 +5256,7 @@ export const DaemonConfigReloadResponseSchema = z.object({
       restartRequiredPaths: z.array(z.string()),
       overrideControlledPaths: z.array(z.string()),
       providerConfigError: DaemonProviderConfigErrorSchema.optional(),
-      chiefProviderError: DaemonProviderConfigErrorSchema.extend({
+      chiefProviderError: ChiefProviderErrorSchema.extend({
         mainAgentRetained: z.boolean(),
       }).optional(),
     })
@@ -5276,6 +5281,9 @@ export const SetDaemonConfigResponseMessageSchema = z.object({
       config: MutableDaemonConfigSchema,
       // Present when the daemon refused the write: the config is the unchanged one it still holds.
       error: z.string().optional(),
+      providerError: z
+        .discriminatedUnion("code", [DaemonProviderConfigErrorSchema, ChiefProviderErrorSchema])
+        .optional(),
     })
     .passthrough(),
 });

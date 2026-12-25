@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/server/idlecleanup"
 	"github.com/ByteTrue/byspace/internal/store"
 )
@@ -226,9 +227,9 @@ func nativePersistenceMatches(sess providers.ManagedSession, rec store.AgentReco
 	}
 }
 
-func providerProtocolHasRuntimeStopProbe(protocol string) bool {
+func providerProtocolHasRuntimeStopProbe(protocol sdk.Protocol) bool {
 	switch protocol {
-	case "claude-stream", "codex-rpc", "opencode-http", "pi-rpc":
+	case sdk.ProtocolClaudeStream, sdk.ProtocolCodexRPC, sdk.ProtocolOpenCodeHTTP, sdk.ProtocolPiRPC:
 		return true
 	default:
 		return false

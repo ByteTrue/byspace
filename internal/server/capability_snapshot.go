@@ -20,14 +20,14 @@ import (
 // its own session, and do not apply them to a different configured adapter after a switch.
 func (s *Server) capabilityAdapterKey(rec store.AgentRecord, config map[string]any, env []string) (string, error) {
 	launch := providers.LaunchConfig{Provider: rec.Provider, ProviderConfig: config, Env: env}
-	if (rec.Provider == "pi" || rec.Provider == "") && providers.ResolveProviderSpecWithConfig(rec.Provider, config).Protocol == "pi-rpc" {
+	if (rec.Provider == "pi" || rec.Provider == "") && providers.ResolveProviderSpecWithConfig(rec.Provider, config).Protocol == sdk.ProtocolPiRPC {
 		launch.CommandOverride = s.piCommand
 	}
 	spec, command, argv, err := providers.ProviderCommandForLaunch(launch)
 	if err != nil {
 		return "", err
 	}
-	if spec.Protocol == "opencode-http" {
+	if spec.Protocol == sdk.ProtocolOpenCodeHTTP {
 		command = strings.TrimSuffix(command, " acp")
 	}
 	env = execres.AppendStandardDirs(env)
@@ -73,7 +73,8 @@ func (s *Server) agentCapabilities(rec store.AgentRecord, session providers.Mana
 		var err error
 		key, err = s.capabilityAdapterKey(rec, config, s.agentEnvWithCredential(rec, ""))
 		if err != nil {
-			return sdk.CapabilitySnapshot{Modes: []providers.ModeDefinition{}}
+			protocol := providers.ResolveProviderSpecWithConfig(rec.Provider, config).Protocol
+			return sdk.CapabilitySnapshot{Protocol: protocol, Modes: []providers.ModeDefinition{}}
 		}
 	}
 	if session == nil && rec.CapabilitySnapshot != nil && rec.CapabilitySnapshot.AdapterKey == key {
@@ -109,15 +110,15 @@ func (s *Server) capabilitySnapshot(rec store.AgentRecord, config map[string]any
 	if session == nil {
 		rewind = providers.RewindCapabilities{}
 		switch spec.Protocol {
-		case "pi-rpc":
+		case sdk.ProtocolPiRPC:
 			rewind = providers.RewindCapabilitiesFor("pi")
-		case "claude-stream":
+		case sdk.ProtocolClaudeStream:
 			rewind = providers.RewindCapabilitiesFor("claude")
-		case "codex-rpc":
+		case sdk.ProtocolCodexRPC:
 			rewind = providers.RewindCapabilitiesFor("codex")
-		case "omp-rpc":
+		case sdk.ProtocolOMPRPC:
 			rewind = providers.RewindCapabilitiesFor("omp")
-		case "mock-native":
+		case sdk.ProtocolMockNative:
 			rewind = providers.RewindCapabilitiesFor("mock")
 			// OpenCode's version is unknown before negotiation. No rewind mode is promised.
 		}

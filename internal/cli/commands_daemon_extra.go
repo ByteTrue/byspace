@@ -73,19 +73,11 @@ func runDaemonReload(args []string, stdout io.Writer) error {
 	}
 	printPathList(stdout, "overridden by the environment", payload["overrideControlledPaths"])
 	var providerErrors []string
-	if providerErr, ok := payload["providerConfigError"].(map[string]any); ok {
-		provider, _ := providerErr["provider"].(string)
-		reason, _ := providerErr["reason"].(string)
-		providerErrors = append(providerErrors, fmt.Sprintf("Provider config %q is invalid: %s", provider, reason))
+	if providerErr := providerValidationMessage(payload["providerConfigError"]); providerErr != "" {
+		providerErrors = append(providerErrors, providerErr)
 	}
-	if providerErr, ok := payload["chiefProviderError"].(map[string]any); ok {
-		provider, _ := providerErr["provider"].(string)
-		reason, _ := providerErr["reason"].(string)
-		message := fmt.Sprintf("Chief provider %q %s", provider, reason)
-		if retained, _ := providerErr["mainAgentRetained"].(bool); retained {
-			message += "; the existing Main Agent remains on its current provider"
-		}
-		providerErrors = append(providerErrors, message)
+	if providerErr := providerValidationMessage(payload["chiefProviderError"]); providerErr != "" {
+		providerErrors = append(providerErrors, providerErr)
 	}
 	if len(providerErrors) > 0 {
 		return errors.New(strings.Join(providerErrors, "\n"))
@@ -96,6 +88,38 @@ func runDaemonReload(args []string, stdout io.Writer) error {
 		fmt.Fprintln(stdout, "no changes")
 	}
 	return nil
+}
+
+func providerValidationMessage(raw any) string {
+	failure, ok := raw.(map[string]any)
+	if !ok {
+		return ""
+	}
+	provider, _ := failure["provider"].(string)
+	code, _ := failure["code"].(string)
+	reason, _ := failure["reason"].(string)
+	var message string
+	switch code {
+	case "invalid_provider_config":
+		if provider == "" {
+			message = fmt.Sprintf("providers: %s", reason)
+		} else {
+			message = fmt.Sprintf("Provider config %q is invalid: %s", provider, reason)
+		}
+	case "chief_provider_unavailable":
+		message = reason
+		if provider != "" {
+			message = fmt.Sprintf("Chief provider %q is unavailable: %s", provider, reason)
+		}
+	case "chief_provider_unsupported":
+		message = fmt.Sprintf("Chief provider %q is not supported: %s", provider, reason)
+	default:
+		message = reason
+	}
+	if retained, _ := failure["mainAgentRetained"].(bool); retained {
+		message += "; the existing Main Agent remains on its current provider"
+	}
+	return message
 }
 
 // daemonControl asks the daemon on addr to restart or stop itself and reports whether it acked.

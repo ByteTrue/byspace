@@ -1490,7 +1490,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		if hasLANPatch {
 			listen, listenErr := s.daemonListenForLAN(*lanAccess)
 			if listenErr != nil {
-				s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, listenErr.Error())
+				s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, listenErr)
 				return
 			}
 			req.Config["listen"] = listen
@@ -1504,39 +1504,35 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			resultingListen = strings.TrimSpace(rawListen)
 		}
 		if lanOpen(mainListenValue(s.listenIntent(resultingListen))) && s.daemonPasswordHash() == "" {
-			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, "set a password before allowing LAN access")
+			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, errors.New("set a password before allowing LAN access"))
 			return
 		}
-		persistedEndpoints, persistedErr := store.RelayEndpointsFromConfig(s.store.LoadDaemonConfig())
+		previousConfig := s.store.LoadDaemonConfig()
+		persistedEndpoints, persistedErr := store.RelayEndpointsFromConfig(previousConfig)
 		if persistedErr != nil {
-			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, persistedErr.Error())
+			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, persistedErr)
 			return
 		}
 		anyRelayEnabled := store.HasEnabledRelayEndpoint(persistedEndpoints)
 		if rawEndpoints, touched := req.Config["relayEndpoints"]; touched {
 			endpoints, parseErr := store.ParseRelayEndpoints(rawEndpoints)
 			if parseErr != nil {
-				s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, parseErr.Error())
+				s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, parseErr)
 				return
 			}
 			anyRelayEnabled = store.HasEnabledRelayEndpoint(endpoints)
 		}
 		if anyRelayEnabled && s.daemonPasswordHash() == "" {
-			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, "set a password before enabling the relay")
+			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, errors.New("set a password before enabling the relay"))
 			return
 		}
-		if validationErr := store.ValidateEffectiveDaemonConfig(s.store.LoadDaemonConfig(), req.Config, providers.ServedProviderIDs()); validationErr != nil {
-			fmt.Fprintf(os.Stderr, "daemon config rejected: %v\n", validationErr)
-			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, validationErr.Error())
+		resultingConfig := store.EffectiveDaemonConfig(previousConfig, req.Config)
+		if err := validateDaemonSettings(resultingConfig); err != nil {
+			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, err)
 			return
 		}
-		resultingConfig := store.EffectiveDaemonConfig(s.store.LoadDaemonConfig(), req.Config)
-		if providerErr := s.validateEffectiveProviderConfigs(resultingConfig); providerErr != nil {
-			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, providerErr.Error())
-			return
-		}
-		if chiefErr := s.validateEffectiveChiefConfig(s.store.LoadDaemonConfig(), req.Config); chiefErr != nil {
-			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, chiefErr.Error())
+		if failure := s.validateEffectiveChiefConfig(resultingConfig); failure != nil {
+			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, failure)
 			return
 		}
 		// The machine follows the configuration: a start-at-login preference this patch carries is
@@ -1547,21 +1543,20 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			// that is not a boolean; a null is not a statement, so the resolved view answers it.
 			if enabled, isBool := raw.(bool); isBool {
 				if err := s.applyStartAtLogin(enabled); err != nil {
-					s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, fmt.Sprintf("start at login: %v", err))
+					s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, fmt.Errorf("start at login: %w", err))
 					return
 				}
 			}
 		}
 		// Hook switches are files on disk, not a live setting: snapshot the previous switches so
 		// only the providers the user just toggled are written.
-		previousConfig := s.store.LoadDaemonConfig()
 		if err := s.store.SaveDaemonConfig(req.Config); err != nil {
 			if _, applied := req.Config["startAtLogin"].(bool); applied {
 				if restoreErr := s.ApplyStartAtLogin(); restoreErr != nil {
 					err = fmt.Errorf("%w; restore start at login: %v", err, restoreErr)
 				}
 			}
-			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, err.Error())
+			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, err)
 			return
 		}
 		// Re-read instead of trusting the merge: the view has to carry the port this daemon
@@ -1603,15 +1598,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		// Report what actually took effect. Three empty lists told the settings page nothing:
 		// it could not distinguish "applied", "needs a restart" and "the environment owns
 		// this setting, your edit is ignored".
-		s.mu.Lock()
-		previousSnapshot := s.lastConfigSnapshot
-		s.mu.Unlock()
-		next := s.daemonConfigSnapshot()
-		changed := diffConfigPaths(previousSnapshot, next)
-		s.mu.Lock()
-		s.lastConfigSnapshot = next
-		s.mu.Unlock()
-		report := configReloadReport(previousSnapshot, next, changed)
+		report := s.reloadConfigReport()
 		if s.passwords != nil {
 			reloaded := s.passwords.reloadFromPersisted(s.store.DaemonPasswordHash())
 			if reloaded.Changed {
@@ -1660,36 +1647,8 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		if err := s.ApplyStartAtLogin(); err != nil {
 			log.Printf("byspace daemon: could not apply start at login: %v", err)
 		}
-		reloadResponse := map[string]any{
-			"requestId":               base.RequestID,
-			"appliedPaths":            report["appliedPaths"],
-			"restartRequiredPaths":    report["restartRequiredPaths"],
-			"overrideControlledPaths": report["overrideControlledPaths"],
-		}
-		if providerErr := s.validateEffectiveProviderConfigs(s.store.LoadDaemonConfig()); providerErr != nil {
-			reloadResponse["providerConfigError"] = providerConfigReloadFailure{
-				Provider: providerErr.Provider,
-				Reason:   providerErr.Reason,
-			}
-		}
-		if s.chief != nil {
-			if chiefErr := s.chief.ApplyConfig(); chiefErr != nil {
-				var invalidChief *chiefProviderValidationError
-				if errors.As(chiefErr, &invalidChief) {
-					reloadResponse["chiefProviderError"] = chiefProviderReloadFailure{
-						Provider:          invalidChief.Provider,
-						Reason:            invalidChief.Reason,
-						MainAgentRetained: true,
-					}
-				} else {
-					reloadResponse["chiefProviderError"] = chiefProviderReloadFailure{
-						Reason:            chiefErr.Error(),
-						MainAgentRetained: true,
-					}
-				}
-			}
-		}
-		_ = s.sendSessionMsg(ctx, sink, "daemon.config.reload.response", reloadResponse)
+		report["requestId"] = base.RequestID
+		_ = s.sendSessionMsg(ctx, sink, "daemon.config.reload.response", report)
 
 	case "daemon.update.get_state.request":
 		s.handleDaemonUpdateGetState(ctx, sink, raw)
@@ -2071,21 +2030,25 @@ func (s *Server) loadDaemonConfigView() (map[string]any, error) {
 // sendSetDaemonConfigFailure answers a rejected config write with the unchanged view. If that
 // view itself cannot be loaded, the write fails explicitly instead of masking the broken config
 // as an empty one.
-func (s *Server) sendSetDaemonConfigFailure(ctx context.Context, sink frameSink, requestID, message string) {
+func (s *Server) sendSetDaemonConfigFailure(ctx context.Context, sink frameSink, requestID string, failure error) {
 	view, err := s.loadDaemonConfigView()
 	if err != nil {
 		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 			"requestId": requestID, "requestType": "set_daemon_config_request",
-			"error": fmt.Sprintf("%s (settings could not be loaded: %v)", message, err),
+			"error": fmt.Sprintf("%s (settings could not be loaded: %v)", failure, err),
 			"code":  "daemon_config_invalid",
 		})
 		return
 	}
-	_ = s.sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
+	payload := map[string]any{
 		"requestId": requestID,
 		"config":    view,
-		"error":     message,
-	})
+		"error":     failure.Error(),
+	}
+	if details := providerValidationDetails(failure); details != nil {
+		payload["providerError"] = details
+	}
+	_ = s.sendSessionMsg(ctx, sink, "set_daemon_config_response", payload)
 }
 
 func withDaemonRelayConfigView(cfg map[string]any) (map[string]any, error) {

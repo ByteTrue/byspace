@@ -308,18 +308,31 @@ func validateProfileTierField(profile map[string]any, prefix string) (string, er
 	return tier, nil
 }
 
-func validateChiefConfig(raw any) error {
-	chief, isObject := raw.(map[string]any)
-	if !isObject {
-		return fmt.Errorf("chief: must be an object")
+// ChiefProviderID distinguishes an omitted selection from a malformed one before
+// Chief's config parser supplies a default provider.
+func ChiefProviderID(raw any) (string, error) {
+	if raw == nil {
+		return "", nil
 	}
+	chief, ok := raw.(map[string]any)
+	if !ok {
+		return "", fmt.Errorf("chief: must be an object")
+	}
+	if chief["provider"] == nil {
+		return "", nil
+	}
+	provider, ok := chief["provider"].(string)
+	if !ok || strings.TrimSpace(provider) == "" {
+		return "", fmt.Errorf("chief.provider: must be a non-empty provider id")
+	}
+	return provider, nil
+}
 
-	if rawProvider, ok := chief["provider"]; ok && rawProvider != nil {
-		provider, isString := rawProvider.(string)
-		if !isString || strings.TrimSpace(provider) == "" {
-			return fmt.Errorf("chief.provider: must be a non-empty provider id")
-		}
+func validateChiefConfig(raw any) error {
+	if _, err := ChiefProviderID(raw); err != nil {
+		return err
 	}
+	chief, _ := raw.(map[string]any)
 	if rawOptions, ok := chief["providerOptions"]; ok && rawOptions != nil {
 		if _, isObject := rawOptions.(map[string]any); !isObject {
 			return fmt.Errorf("chief.providerOptions: must be an object")
@@ -553,39 +566,63 @@ func canLaunchProvider(id string, config map[string]any, served map[string]bool)
 	return strings.TrimSpace(extends) != "" || strings.TrimSpace(baseURL) != ""
 }
 
+// ProviderConfigError keeps the provider ID separate from the diagnostic path.
+// A malformed providers block has no individual provider to identify.
+type ProviderConfigError struct {
+	Provider string
+	Reason   string
+	field    bool
+}
+
+func (e *ProviderConfigError) Error() string {
+	path := "providers"
+	if e.Provider != "" {
+		path += "." + e.Provider
+	}
+	if e.field {
+		return path + "." + e.Reason
+	}
+	return path + ": " + e.Reason
+}
+
 func validateProviders(raw any, served map[string]bool) error {
 	providers, isObject := raw.(map[string]any)
 	if !isObject {
-		return fmt.Errorf("providers: must be an object keyed by provider id")
+		return &ProviderConfigError{Reason: "must be an object keyed by provider id"}
 	}
 	for id, entry := range providers {
 		config, isObject := entry.(map[string]any)
 		if !isObject {
-			return fmt.Errorf("providers.%s: must be an object", id)
+			return &ProviderConfigError{Provider: id, Reason: "must be an object"}
+		}
+		if enabled, present := config["enabled"]; present {
+			if _, ok := enabled.(bool); !ok {
+				return &ProviderConfigError{Provider: id, Reason: "enabled: must be a boolean", field: true}
+			}
 		}
 		if _, err := providercommand.Parse(config["command"]); err != nil {
-			return fmt.Errorf("providers.%s.%w", id, err)
+			return &ProviderConfigError{Provider: id, Reason: err.Error(), field: true}
 		}
 		if !canLaunchProvider(id, config, served) {
-			return fmt.Errorf("providers.%s: needs one of command, extends or baseUrl", id)
+			return &ProviderConfigError{Provider: id, Reason: "needs one of command, extends or baseUrl"}
 		}
 		if rawShown, ok := config["shownModels"]; ok && rawShown != nil {
 			switch list := rawShown.(type) {
 			case []string:
 				for i, item := range list {
 					if strings.TrimSpace(item) == "" {
-						return fmt.Errorf("providers.%s.shownModels[%d]: must be a non-empty string", id, i)
+						return &ProviderConfigError{Provider: id, Reason: fmt.Sprintf("shownModels[%d]: must be a non-empty string", i), field: true}
 					}
 				}
 			case []any:
 				for i, item := range list {
 					str, isString := item.(string)
 					if !isString || strings.TrimSpace(str) == "" {
-						return fmt.Errorf("providers.%s.shownModels[%d]: must be a non-empty string", id, i)
+						return &ProviderConfigError{Provider: id, Reason: fmt.Sprintf("shownModels[%d]: must be a non-empty string", i), field: true}
 					}
 				}
 			default:
-				return fmt.Errorf("providers.%s.shownModels: must be an array of model ids", id)
+				return &ProviderConfigError{Provider: id, Reason: "shownModels: must be an array of model ids", field: true}
 			}
 		}
 	}

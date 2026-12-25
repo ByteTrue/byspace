@@ -41,11 +41,13 @@ describe("wire schema compatibility", () => {
         overrideControlledPaths: [],
         providerConfigError: {
           provider: "broken-acp",
+          code: "invalid_provider_config",
           reason: "ACP providers need a configured command",
         },
         chiefProviderError: {
           provider: "unsupported-chief",
-          reason: "is not supported: it must resolve to pi-rpc or opencode-http",
+          code: "chief_provider_unsupported",
+          reason: "it must resolve to pi-rpc or opencode-http",
           mainAgentRetained: true,
         },
       },
@@ -60,6 +62,38 @@ describe("wire schema compatibility", () => {
         },
       }),
     ).toThrow();
+  });
+
+  test("reload distinguishes provider config errors from Chief retention", () => {
+    const payload = {
+      requestId: "reload-2",
+      appliedPaths: [],
+      restartRequiredPaths: [],
+      overrideControlledPaths: [],
+    };
+    const chief = {
+      provider: "broken-chief",
+      code: "chief_provider_unavailable",
+      reason: "unknown base",
+    };
+    const type = "daemon.config.reload.response";
+    expect(
+      SessionOutboundMessageSchema.safeParse({
+        type,
+        payload: { ...payload, chiefProviderError: chief },
+      }).success,
+    ).toBe(false);
+    expect(
+      SessionOutboundMessageSchema.safeParse({
+        type,
+        payload: { ...payload, providerConfigError: chief },
+      }).success,
+    ).toBe(false);
+    const response = {
+      type,
+      payload: { ...payload, chiefProviderError: { ...chief, mainAgentRetained: false } },
+    };
+    expect(SessionOutboundMessageSchema.parse(response)).toEqual(response);
   });
 
   test("a minimal hello parses", () => {

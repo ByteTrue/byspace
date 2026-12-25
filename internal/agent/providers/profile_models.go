@@ -227,7 +227,7 @@ func ResolveProviderSpecWithConfig(providerID string, cfg map[string]any) Provid
 	spec := GetProviderSpec(providerID)
 	extends := configStringField(cfg, "extends")
 	if extends == "acp" {
-		if spec.Protocol != "acp" {
+		if spec.Protocol != sdk.ProtocolACP {
 			spec = genericACPProviderSpec(spec.ID)
 		}
 		return applySpecOverrides(spec, providerID, cfg)
@@ -263,7 +263,7 @@ func applySpecOverrides(spec ProviderSpec, providerID string, cfg map[string]any
 		// (`hermes acp`, `npx -y pkg --acp`). The generic ACP spec defaults to `--acp`, which is
 		// wrong for any agent whose ACP flag is a subcommand or whose launcher is a package runner.
 		// The configured tail replaces the default; native protocols keep their own launch args.
-		if spec.Protocol == "acp" {
+		if spec.Protocol == sdk.ProtocolACP {
 			spec.DefaultArgs = argv[1:]
 		}
 	}

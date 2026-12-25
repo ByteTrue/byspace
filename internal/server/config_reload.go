@@ -89,6 +89,49 @@ func pathBelongsTo(path, owner string) bool {
 	return path == owner || strings.HasPrefix(path, owner+".")
 }
 
+// A rejected block must not advance the diff baseline: fixing one field can
+// make the rest of that block take effect on the next reload.
+func (s *Server) reloadConfigReport() map[string]any {
+	config := s.store.LoadDaemonConfig()
+	next := s.daemonConfigSnapshotFor(config)
+	var providerErr, chiefErr *providerValidationFailure
+	if err := validateDaemonSettings(map[string]any{"providers": config["providers"]}); err != nil {
+		providerErr = providerValidationDetails(err)
+	} else if s.chief != nil {
+		chiefErr = s.chief.applyConfig(config)
+	}
+
+	s.mu.Lock()
+	previous := s.lastConfigSnapshot
+	if providerErr != nil {
+		retainConfigBlock(previous, next, "agents", "providers")
+	}
+	if providerErr != nil || chiefErr != nil {
+		retainConfigBlock(previous, next, "daemon", "chief")
+	}
+	s.lastConfigSnapshot = next
+	s.mu.Unlock()
+
+	report := configReloadReport(previous, next, diffConfigPaths(previous, next))
+	if providerErr != nil {
+		report["providerConfigError"] = providerErr
+	}
+	if chiefErr != nil {
+		report["chiefProviderError"] = chiefErr
+	}
+	return report
+}
+
+func retainConfigBlock(previous, next map[string]any, section, key string) {
+	old, _ := previous[section].(map[string]any)
+	current := next[section].(map[string]any)
+	if value, ok := old[key]; ok {
+		current[key] = value
+	} else {
+		delete(current, key)
+	}
+}
+
 // configReloadReport splits the settings that differ between two config snapshots into
 // "applied now", "needs restart", and "owned by the environment".
 func configReloadReport(previous, next map[string]any, changedPaths []string) map[string]any {
@@ -191,7 +234,10 @@ func valuesEqual(a, b any) bool {
 // daemon speak dotted paths (`daemon.relayEndpoints`, `agents.providers`). Mapping happens here
 // so the diff compares user-facing paths.
 func (s *Server) daemonConfigSnapshot() map[string]any {
-	cfg := s.store.LoadDaemonConfig()
+	return s.daemonConfigSnapshotFor(s.store.LoadDaemonConfig())
+}
+
+func (s *Server) daemonConfigSnapshotFor(cfg map[string]any) map[string]any {
 	snapshot := map[string]any{"daemon": map[string]any{}, "agents": map[string]any{}}
 	daemon := snapshot["daemon"].(map[string]any)
 	agents := snapshot["agents"].(map[string]any)

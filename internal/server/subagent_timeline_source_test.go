@@ -21,16 +21,37 @@ func (s *subagentTimelineStubSession) SubagentTimeline(string, string) ([]sdk.Ti
 	return []sdk.TimelineEntry{{Item: sdk.TimelineItem{Type: "assistant_message", Text: s.nativeText}}}, nil
 }
 
-func TestRecordIsPiBackedUsesConfiguredProviderWhenSnapshotPredatesProtocol(t *testing.T) {
+func TestPersistedProtocolControlsCollectedHistoryAfterAliasEdit(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
+	forbidProviderLaunch(t, srv)
 	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{
-		"legacy-pi": map[string]any{"extends": "pi"},
+		"work-pi":  map[string]any{"extends": "pi"},
+		"work-acp": map[string]any{"extends": "acp", "command": []any{"agent", "acp"}},
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	rec := store.AgentRecord{Provider: "legacy-pi", CapabilitySnapshot: &sdk.CapabilitySnapshot{AdapterKey: "existing-record"}}
-	if !srv.recordIsPiBacked(rec) {
-		t.Fatal("snapshot without the newly recorded protocol lost the Pi identity available from its configured provider")
+	file := writePersistedPiSession(t)
+	for _, tc := range []struct {
+		name     string
+		provider string
+		protocol sdk.Protocol
+		wantRows int
+	}{
+		{"Pi alias now points to ACP", "work-acp", sdk.ProtocolPiRPC, 2},
+		{"ACP alias now points to Pi", "work-pi", sdk.ProtocolACP, 0},
+		{"snapshot without a protocol", "work-pi", "", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := storedAgent(t, srv, "agent_"+tc.provider+"_"+string(tc.protocol), tc.provider, file)
+			rec.CapabilitySnapshot = &sdk.CapabilitySnapshot{AdapterKey: "observed", Protocol: tc.protocol}
+			if err := srv.store.UpsertAgent(rec); err != nil {
+				t.Fatal(err)
+			}
+			read, err := srv.historyForRead(rec.ID)
+			if err != nil || read.readable != (tc.wantRows > 0) || len(read.rows) != tc.wantRows {
+				t.Fatalf("readable=%t rows=%d err=%v, want %d rows", read.readable, len(read.rows), err, tc.wantRows)
+			}
+		})
 	}
 }
 

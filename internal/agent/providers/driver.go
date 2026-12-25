@@ -109,7 +109,7 @@ type ProviderSpec struct {
 	Description    string
 	Binary         string
 	DefaultArgs    []string
-	Protocol       string             // "pi-rpc" | "claude-stream" | "codex-rpc" | "acp" | "opencode-http"
+	Protocol       sdk.Protocol
 	CatalogRefresh CatalogRefreshMode // Empty means background.
 	DefaultModeID  any
 	Modes          []ModeDefinition
@@ -121,7 +121,7 @@ type ProviderSpec struct {
 
 // SupportsChief reports whether this provider speaks a protocol Chief can drive.
 func (spec ProviderSpec) SupportsChief() bool {
-	return spec.Protocol == "pi-rpc" || spec.Protocol == "opencode-http"
+	return spec.Protocol == sdk.ProtocolPiRPC || spec.Protocol == sdk.ProtocolOpenCodeHTTP
 }
 
 // CatalogIsGlobal reports whether discovery is independent of the workspace.

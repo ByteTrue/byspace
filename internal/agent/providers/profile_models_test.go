@@ -114,7 +114,7 @@ func TestConfiguredOMPAndMuseKeepTheirNativeProtocols(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		id       string
-		protocol string
+		protocol sdk.Protocol
 		command  []string
 		defaults []string
 	}{

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -191,18 +192,20 @@ func (b *chiefBridge) Close() {
 	}
 }
 
-func (b *chiefBridge) ApplyConfig() error {
+func (b *chiefBridge) ApplyConfig() *providerValidationFailure {
 	if b == nil || b.srv == nil || b.srv.store == nil {
 		return nil
 	}
-	daemonConfig := b.srv.store.LoadDaemonConfig()
-	raw, _ := daemonConfig["chief"].(map[string]any)
-	cfg := chief.ParseConfigMap(raw)
-	provider, err := b.srv.validateChiefProviderIn(cfg.Provider, daemonConfig)
-	if err != nil {
-		return err
+	return b.applyConfig(b.srv.store.LoadDaemonConfig())
+}
+
+func (b *chiefBridge) applyConfig(daemonConfig map[string]any) *providerValidationFailure {
+	if failure := b.srv.validateEffectiveChiefConfig(daemonConfig); failure != nil {
+		retained := b.findExistingMainAgent() != nil
+		failure.MainAgentRetained = &retained
+		return failure
 	}
-	cfg.Provider = provider
+	cfg := chief.ParseConfigAny(daemonConfig["chief"])
 	if os.Getenv("BYSPACE_DISABLE_HOME_WORKSPACE") == "1" {
 		return nil
 	}
@@ -233,8 +236,10 @@ func (b *chiefBridge) ApplyConfig() error {
 		oldTG.Stop()
 	}
 
-	if mainRec := b.findExistingMainAgent(); mainRec != nil {
-		b.syncMainAgentConfig(*mainRec, cfg)
+	if ws, err := b.homeWorkspace(); err == nil && ws != nil {
+		if mainRec := b.mainAgentIn(ws.WorkspaceID); mainRec != nil {
+			b.syncMainAgentConfig(*mainRec, cfg)
+		}
 	}
 
 	cronStore, _ := chief.NewCronStore(wsDir)
@@ -348,22 +353,8 @@ func (b *chiefBridge) homeWorkspace() (*store.WorkspaceRecord, error) {
 	if os.Getenv("BYSPACE_DISABLE_HOME_WORKSPACE") == "1" {
 		return nil, nil
 	}
-	findHome := func() (*store.WorkspaceRecord, error) {
-		workspaces, err := b.srv.store.ListWorkspaces()
-		if err != nil {
-			return nil, err
-		}
-		for i := range workspaces {
-			for _, l := range workspaces[i].Labels {
-				if l == store.HomeWorkspaceLabel {
-					return &workspaces[i], nil
-				}
-			}
-		}
-		return nil, nil
-	}
 	desiredCwd := b.workspaceDir()
-	if ws, err := findHome(); err != nil {
+	if ws, err := b.findHomeWorkspace(); err != nil {
 		return nil, err
 	} else if ws != nil && filepath.Clean(ws.Cwd) == filepath.Clean(desiredCwd) {
 		return ws, nil
@@ -371,7 +362,20 @@ func (b *chiefBridge) homeWorkspace() (*store.WorkspaceRecord, error) {
 	if err := b.srv.store.EnsureHomeWorkspaceAt(b.srv.serverID, desiredCwd); err != nil {
 		return nil, err
 	}
-	return findHome()
+	return b.findHomeWorkspace()
+}
+
+func (b *chiefBridge) findHomeWorkspace() (*store.WorkspaceRecord, error) {
+	workspaces, err := b.srv.store.ListWorkspaces()
+	if err != nil {
+		return nil, err
+	}
+	for i := range workspaces {
+		if slices.Contains(workspaces[i].Labels, store.HomeWorkspaceLabel) {
+			return &workspaces[i], nil
+		}
+	}
+	return nil, nil
 }
 
 func (b *chiefBridge) isHomeAgent(rec store.AgentRecord) bool {
@@ -382,18 +386,26 @@ func (b *chiefBridge) isHomeAgent(rec store.AgentRecord) bool {
 	return err == nil && ws != nil && rec.WorkspaceID == ws.WorkspaceID
 }
 
+// Looking up a retained agent must not apply a rejected workspace change.
 func (b *chiefBridge) findExistingMainAgent() *store.AgentRecord {
-	ws, err := b.homeWorkspace()
+	if os.Getenv("BYSPACE_DISABLE_HOME_WORKSPACE") == "1" {
+		return nil
+	}
+	ws, err := b.findHomeWorkspace()
 	if err != nil || ws == nil {
 		return nil
 	}
+	return b.mainAgentIn(ws.WorkspaceID)
+}
+
+func (b *chiefBridge) mainAgentIn(workspaceID string) *store.AgentRecord {
 	agents, err := b.srv.store.ListAgents()
 	if err != nil {
 		return nil
 	}
 	for i := range agents {
 		a := &agents[i]
-		if a.WorkspaceID == ws.WorkspaceID && agentlabels.IsChiefMainSession(a.Labels) && a.ArchivedAt == nil {
+		if a.WorkspaceID == workspaceID && agentlabels.IsChiefMainSession(a.Labels) && a.ArchivedAt == nil {
 			return a
 		}
 	}
@@ -445,7 +457,7 @@ func (b *chiefBridge) resolveMainAgent() (*store.AgentRecord, bool, error) {
 			return a, false, nil
 		}
 	}
-	if _, err := b.srv.validateChiefProvider(b.loadConfig().Provider); err != nil {
+	if err := b.srv.validateEffectiveChiefConfig(b.srv.store.LoadDaemonConfig()); err != nil {
 		return nil, false, err
 	}
 	rec := b.buildChiefAgentRecord(ws, "Chief", map[string]string{
@@ -465,7 +477,7 @@ func (b *chiefBridge) resolveChiefProvider(provider string) string {
 func (b *chiefBridge) chiefModeForProvider(provider, modeID string) string {
 	modeID = strings.TrimSpace(modeID)
 	spec, _, err := b.srv.resolveConfiguredProvider(provider)
-	if err != nil || spec.Protocol != "opencode-http" {
+	if err != nil || spec.Protocol != sdk.ProtocolOpenCodeHTTP {
 		return modeID
 	}
 	switch strings.ToLower(modeID) {
@@ -712,7 +724,7 @@ func (b *chiefBridge) detachSessionKey(agents []store.AgentRecord, sessionKey, e
 }
 
 func (b *chiefBridge) createSideAgent(sessionKey, title string) (*store.AgentRecord, error) {
-	if _, err := b.srv.validateChiefProvider(b.loadConfig().Provider); err != nil {
+	if err := b.srv.validateEffectiveChiefConfig(b.srv.store.LoadDaemonConfig()); err != nil {
 		return nil, err
 	}
 	ws, err := b.homeWorkspace()
@@ -1989,7 +2001,7 @@ func (b *chiefBridge) runEphemeralChiefTurn(ctx context.Context, prompt string, 
 // runChiefTurnWithRecord runs one throwaway Chief turn on a record the caller built, so a turn
 // that needs its own session shape (a Dream run, with its write policy) does not get the default.
 func (b *chiefBridge) runChiefTurnWithRecord(ctx context.Context, prompt string, muteTelegram bool, newRecord func(*store.WorkspaceRecord) store.AgentRecord) (string, error) {
-	if _, err := b.srv.validateChiefProvider(b.loadConfig().Provider); err != nil {
+	if err := b.srv.validateEffectiveChiefConfig(b.srv.store.LoadDaemonConfig()); err != nil {
 		return "", err
 	}
 	ws, err := b.homeWorkspace()

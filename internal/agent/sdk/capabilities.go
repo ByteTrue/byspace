@@ -1,13 +1,27 @@
 package sdk
 
+// Protocol identifies the adapter's wire contract, not its configured provider ID.
+type Protocol string
+
+const (
+	ProtocolPiRPC        Protocol = "pi-rpc"
+	ProtocolClaudeStream Protocol = "claude-stream"
+	ProtocolCodexRPC     Protocol = "codex-rpc"
+	ProtocolACP          Protocol = "acp"
+	ProtocolOpenCodeHTTP Protocol = "opencode-http"
+	ProtocolOMPRPC       Protocol = "omp-rpc"
+	ProtocolMSP          Protocol = "msp"
+	ProtocolMockNative   Protocol = "mock-native"
+)
+
 // IsPiRPCProtocol reports whether a provider protocol is Pi's native RPC wire contract.
-func IsPiRPCProtocol(protocol string) bool {
-	return protocol == "pi-rpc"
+func IsPiRPCProtocol(protocol Protocol) bool {
+	return protocol == ProtocolPiRPC
 }
 
 // IsACPProtocol reports whether a provider protocol is the Agent Client Protocol.
-func IsACPProtocol(protocol string) bool {
-	return protocol == "acp"
+func IsACPProtocol(protocol Protocol) bool {
+	return protocol == ProtocolACP
 }
 
 // AgentCapabilities describes what the selected adapter can actually do. Runtime reporters may
@@ -37,7 +51,7 @@ type ModeDefinition struct {
 type CapabilitySnapshot struct {
 	AdapterKey string `json:"adapterKey"`
 	// Older persisted snapshots predate protocol identity; new observations populate this field.
-	Protocol           string            `json:"protocol,omitempty"`
+	Protocol           Protocol          `json:"protocol,omitempty"`
 	Capabilities       AgentCapabilities `json:"capabilities"`
 	RewindConversation bool              `json:"rewindConversation"`
 	RewindFiles        bool              `json:"rewindFiles"`

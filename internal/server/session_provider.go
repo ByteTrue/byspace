@@ -11,6 +11,7 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/agent/pi"
 	"github.com/ByteTrue/byspace/internal/agent/providers"
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -169,9 +170,9 @@ func (s *Server) claudeHistoryDirectory(provider string) string {
 	return ""
 }
 
-func supportsSessionListing(protocol string) bool {
+func supportsSessionListing(protocol sdk.Protocol) bool {
 	switch protocol {
-	case "pi-rpc", "claude-stream", "codex-rpc", "opencode-http", "msp", "acp", "omp-rpc":
+	case sdk.ProtocolPiRPC, sdk.ProtocolClaudeStream, sdk.ProtocolCodexRPC, sdk.ProtocolOpenCodeHTTP, sdk.ProtocolMSP, sdk.ProtocolACP, sdk.ProtocolOMPRPC:
 		return true
 	default:
 		return false

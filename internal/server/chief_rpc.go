@@ -161,7 +161,7 @@ func (b *chiefBridge) ensureChiefNativeRecord(session chiefNativeSession, sessio
 	if session.Record != nil {
 		return session.Record, nil
 	}
-	if _, err := b.srv.validateChiefProvider(b.loadConfig().Provider); err != nil {
+	if err := b.srv.validateEffectiveChiefConfig(b.srv.store.LoadDaemonConfig()); err != nil {
 		return nil, err
 	}
 	workspace, err := b.homeWorkspace()
