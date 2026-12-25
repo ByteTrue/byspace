@@ -622,3 +622,12 @@ func TestCatalogExplicitUnattendedDenialSurvivesDecoration(t *testing.T) {
 		t.Fatalf("catalog metadata overrode explicit unattended denial: %#v", modes)
 	}
 }
+
+func TestColdMockCapabilitySnapshotAdvertisesConversationRewind(t *testing.T) {
+	t.Setenv("BYSPACE_NODE_ENV", "development")
+	srv := &Server{store: store.New(t.TempDir())}
+	snapshot := srv.agentCapabilities(store.AgentRecord{Provider: "mock", Cwd: t.TempDir()}, nil)
+	if !snapshot.RewindConversation || snapshot.RewindFiles || snapshot.RewindBoth {
+		t.Fatalf("mock rewind capabilities = %+v, want conversation only", snapshot)
+	}
+}

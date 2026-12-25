@@ -32,14 +32,114 @@ export const ProviderOverrideSchema = z.object({
 });
 
 const BUILTIN_PROVIDER_IDS = ["claude", "codex", "opencode", "pi"] as const;
+const OPT_IN_NATIVE_PROVIDER_IDS = ["omp", "muse", "agy", "antigravity"] as const;
+const KNOWN_PROVIDER_IDS = new Set<string>([
+  ...BUILTIN_PROVIDER_IDS,
+  ...OPT_IN_NATIVE_PROVIDER_IDS,
+]);
+const KNOWN_EXTENDS_VALUES = new Set<string>([...KNOWN_PROVIDER_IDS, "acp"]);
 const PROVIDER_ID_PATTERN = /^[a-z][a-z0-9-]*$/;
+
+type ProviderOverrideValue = z.infer<typeof ProviderOverrideSchema>;
+interface ProviderOverrideIssue {
+  field: string;
+  message: string;
+}
+
+const BUILTIN_PROVIDER_ID_SET = new Set<string>(BUILTIN_PROVIDER_IDS);
+
+function providerChainHasCommand(
+  providers: Record<string, ProviderOverrideValue>,
+  startId: string,
+): boolean {
+  const seen = new Set<string>();
+  let id: string | undefined = startId;
+  while (id && !seen.has(id)) {
+    seen.add(id);
+    const entry: ProviderOverrideValue | undefined = providers[id];
+    if (!entry) return false;
+    const command = entry.command;
+    if (command && command.length > 0 && command[0].trim().length > 0) return true;
+    if (!entry.extends || entry.extends === id || entry.extends === "acp") return false;
+    id = entry.extends;
+  }
+  return false;
+}
+
+function resolveExtendsIssue(
+  providers: Record<string, ProviderOverrideValue>,
+  providerId: string,
+  provider: ProviderOverrideValue,
+  extendsId: string,
+): ProviderOverrideIssue | null {
+  if (extendsId === providerId) {
+    return KNOWN_PROVIDER_IDS.has(providerId)
+      ? null
+      : {
+          field: "extends",
+          message: `Provider "${providerId}" extends unknown provider "${extendsId}".`,
+        };
+  }
+  if (
+    !KNOWN_EXTENDS_VALUES.has(extendsId) &&
+    !Object.prototype.hasOwnProperty.call(providers, extendsId)
+  ) {
+    return {
+      field: "extends",
+      message: `Provider "${providerId}" extends unknown provider "${extendsId}".`,
+    };
+  }
+  if (extendsId === "acp" && !provider.command) {
+    return {
+      field: "command",
+      message: `Provider "${providerId}" extending "acp" must declare command.`,
+    };
+  }
+
+  const seen = new Set<string>([providerId]);
+  let nextId: string | undefined = extendsId;
+  while (nextId) {
+    if (nextId === "acp") return null;
+    if (seen.has(nextId)) {
+      return {
+        field: "extends",
+        message: `Provider "${providerId}" has a cyclic extends chain.`,
+      };
+    }
+    seen.add(nextId);
+    if (!Object.prototype.hasOwnProperty.call(providers, nextId)) return null;
+    const base: ProviderOverrideValue = providers[nextId];
+    if (base.enabled === false && !BUILTIN_PROVIDER_ID_SET.has(nextId)) {
+      return {
+        field: "extends",
+        message: `Provider "${providerId}" extends disabled provider "${nextId}".`,
+      };
+    }
+    if (base.extends === "acp" && !providerChainHasCommand(providers, nextId)) {
+      return {
+        field: "extends",
+        message: `Provider "${providerId}" extends commandless ACP provider "${nextId}".`,
+      };
+    }
+    const baseExtends = base.extends;
+    if (!baseExtends || baseExtends === nextId) return null;
+    if (
+      !KNOWN_EXTENDS_VALUES.has(baseExtends) &&
+      !Object.prototype.hasOwnProperty.call(providers, baseExtends)
+    ) {
+      return {
+        field: "extends",
+        message: `Provider "${providerId}" extends unknown provider "${baseExtends}".`,
+      };
+    }
+    nextId = baseExtends;
+  }
+  return null;
+}
 
 export const ProviderOverridesSchema = z
   .record(z.string(), ProviderOverrideSchema)
-  .superRefine((providers, ctx) => {
-    const builtinProviderIdSet = new Set<string>(BUILTIN_PROVIDER_IDS);
-    const validExtendsValues = new Set<string>([...BUILTIN_PROVIDER_IDS, "acp"]);
-
+  .superRefine((providers: Record<string, ProviderOverrideValue>, ctx) => {
     for (const [providerId, provider] of Object.entries(providers)) {
       if (!PROVIDER_ID_PATTERN.test(providerId)) {
         ctx.addIssue({
@@ -49,7 +149,7 @@ export const ProviderOverridesSchema = z
         });
       }
 
-      const isBuiltinProvider = builtinProviderIdSet.has(providerId);
+      const isBuiltinProvider = BUILTIN_PROVIDER_ID_SET.has(providerId);
       if (!isBuiltinProvider && !provider.extends) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
@@ -66,19 +166,13 @@ export const ProviderOverridesSchema = z
         });
       }
 
-      if (provider.extends && !validExtendsValues.has(provider.extends)) {
+      if (!provider.extends) continue;
+      const issue = resolveExtendsIssue(providers, providerId, provider, provider.extends);
+      if (issue) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          path: [providerId, "extends"],
-          message: `Provider "${providerId}" extends unknown provider "${provider.extends}".`,
-        });
-      }
-
-      if (provider.extends === "acp" && !provider.command) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: [providerId, "command"],
-          message: `Provider "${providerId}" extending "acp" must declare command.`,
+          path: [providerId, issue.field],
+          message: issue.message,
         });
       }
     }

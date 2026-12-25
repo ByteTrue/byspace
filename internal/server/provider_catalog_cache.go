@@ -45,6 +45,7 @@ type providerCatalogCacheEntry struct {
 	GeneratedAt           string            `json:"generatedAt"`
 	Compact               map[string]any    `json:"compact,omitempty"`
 	MetadataModeProviders map[string]bool   `json:"metadataModeProviders,omitempty"`
+	GooseFingerprint      string            `json:"gooseFingerprint,omitempty"`
 }
 
 type providerCatalogCacheSnapshot struct {
@@ -74,10 +75,10 @@ func providerCatalogConfigHash(cfg map[string]any, piCommandOverride string) str
 	}
 	runtimeIdentity := make(map[string]string, len(providers.BuiltinProviders)+len(entries))
 	for _, spec := range providers.BuiltinProviders {
-		config, _ := entries[spec.ID].(map[string]any)
-		if config["enabled"] != false {
-			runtimeIdentity[spec.ID] = providerLaunchIdentity(providerCatalogLaunch(spec.ID, config, piCommandOverride))
+		if _, configured := entries[spec.ID]; configured {
+			continue
 		}
+		runtimeIdentity[spec.ID] = providerLaunchIdentity(providerCatalogLaunch(spec.ID, nil, piCommandOverride))
 	}
 	for id, raw := range entries {
 		config, _ := raw.(map[string]any)
@@ -85,7 +86,7 @@ func providerCatalogConfigHash(cfg map[string]any, piCommandOverride string) str
 			runtimeIdentity[id] = providerLaunchIdentity(providerCatalogLaunch(id, config, piCommandOverride))
 		}
 	}
-	encoded, _ := json.Marshal([]any{entries, pickers, runtimeIdentity, gooseCatalogFingerprint(entries)})
+	encoded, _ := json.Marshal([]any{entries, pickers, runtimeIdentity})
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:])
 }
@@ -189,9 +190,12 @@ func (s *Server) loadProviderCatalogCache() {
 	if err != nil || snapshot.Version != providerCatalogCacheVersion {
 		return
 	}
-	if snapshot.ConfigHash != providerCatalogConfigHash(s.store.LoadDaemonConfig(), s.piCommand) {
+	cfg := s.store.LoadDaemonConfig()
+	configHash := providerCatalogConfigHash(cfg, s.piCommand)
+	if snapshot.ConfigHash != configHash {
 		return
 	}
+	gooseFingerprint := gooseCatalogFingerprint(providersFromConfig(cfg))
 	loaded := make(map[string]providerCatalogCacheEntry, len(snapshot.Catalogs))
 	for key, entry := range snapshot.Catalogs {
 		entries, err := decodeProviderCatalogCacheEntries(entry.Entries)
@@ -200,11 +204,25 @@ func (s *Server) loadProviderCatalogCache() {
 			// reload without its explicit unattended decision: fail closed.
 			return
 		}
+		if entry.GooseFingerprint != gooseFingerprint {
+			filtered, metadata, removedGoose := providerCatalogEntriesWithout(entries, entry.MetadataModeProviders, "goose")
+			if removedGoose {
+				if len(filtered) == 0 {
+					continue
+				}
+				refreshed := providerCatalogFromEntries(filtered, entry.GeneratedAt, metadata)
+				entry.Hash = refreshed.hash
+				entry.FetchedAt = refreshed.fetchedAt
+				entry.Compact = refreshed.compact
+				entry.MetadataModeProviders = refreshed.metadataModeProviders
+				entries = filtered
+			}
+			entry.GooseFingerprint = ""
+		}
 		entry.Entries = entries
 		loaded[key] = entry
 	}
 
-	gooseFingerprint := gooseCatalogFingerprint(providersFromConfig(s.store.LoadDaemonConfig()))
 	s.providerCatalogMu.Lock()
 	defer s.providerCatalogMu.Unlock()
 	if floor != s.providerCatalogFloor {
@@ -219,7 +237,8 @@ func (s *Server) loadProviderCatalogCache() {
 		}
 		s.providerCatalogs[key] = &providerCatalog{
 			entries: entry.Entries, hash: entry.Hash, fetchedAt: entry.FetchedAt,
-			generatedAt: entry.GeneratedAt, compact: entry.Compact, gooseFingerprint: gooseFingerprint,
+			generatedAt: entry.GeneratedAt, compact: entry.Compact, gooseFingerprint: entry.GooseFingerprint,
+			baseConfigIdentity:    configHash,
 			metadataModeProviders: cloneMetadataModeProviders(entry.MetadataModeProviders),
 		}
 		if s.providerCatalogDiscovered == nil {
@@ -385,6 +404,7 @@ func (s *Server) providerCatalogCacheDataLocked(configHash string) ([]byte, bool
 			Entries: entries, Hash: catalog.hash, FetchedAt: catalog.fetchedAt,
 			GeneratedAt: catalog.generatedAt, Compact: catalog.compact,
 			MetadataModeProviders: cloneMetadataModeProviders(catalog.metadataModeProviders),
+			GooseFingerprint:      catalog.gooseFingerprint,
 		}
 	}
 	data, err := json.Marshal(snapshot)

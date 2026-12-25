@@ -27,6 +27,7 @@ export interface AgentProviderDefinition {
   enabledByDefault?: boolean;
   defaultModeId: string | null;
   modes: AgentProviderModeDefinition[];
+  supportsChief?: boolean;
 }
 
 const CLAUDE_MODES: AgentProviderModeDefinition[] = [

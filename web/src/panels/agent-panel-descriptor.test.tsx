@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { Bot } from "lucide-react";
 import { i18n } from "@/i18n/i18next";
+import { buildAgentPanelDescriptor } from "@/panels/agent-panel-descriptor";
 import { buildDraftPanelDescriptor } from "@/panels/draft-panel-descriptor";
 
 function TestIcon() {
@@ -64,5 +66,26 @@ describe("buildDraftPanelDescriptor", () => {
       subtitle: "正在创建 Agent",
     });
     await i18n.changeLanguage("en");
+  });
+});
+
+describe("buildAgentPanelDescriptor", () => {
+  it("uses a generic fallback icon and label while the agent is not loaded", () => {
+    const descriptor = buildAgentPanelDescriptor(
+      {
+        provider: null,
+        title: null,
+        status: null,
+        pendingPermissionCount: 0,
+        requiresAttention: false,
+        attentionReason: null,
+        isTurnActive: false,
+        closable: true,
+      },
+      "srv-1",
+    );
+
+    expect(descriptor.subtitle).toBe("Agent");
+    expect(descriptor.icon).toBe(Bot);
   });
 });

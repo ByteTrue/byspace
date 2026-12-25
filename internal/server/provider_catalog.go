@@ -21,12 +21,13 @@ import (
 // whether it is available, and a cold pi probe spawns the CLI. Node keeps the same state in its
 // snapshot manager and answers reads from it.
 type providerCatalog struct {
-	entries          []map[string]any
-	hash             string
-	fetchedAt        map[string]string
-	generatedAt      string
-	compact          map[string]any
-	gooseFingerprint string
+	entries            []map[string]any
+	hash               string
+	fetchedAt          map[string]string
+	generatedAt        string
+	compact            map[string]any
+	gooseFingerprint   string
+	baseConfigIdentity string
 	// metadataModeProviders marks entries whose modes are only static metadata
 	// placeholders, not an observed level-scoped runtime inventory.
 	metadataModeProviders map[string]bool
@@ -347,12 +348,18 @@ func (s *Server) resolveAgentModel(rec store.AgentRecord, model string) (string,
 	return spec.ResolveModelIdentity(model, options)
 }
 
-func (s *Server) cachedProviderCatalog(cwd string) *providerCatalog {
+func (s *Server) cachedProviderCatalogState(cwd string) (*providerCatalog, bool) {
 	s.loadProviderCatalogCache()
-	s.invalidateChangedGooseCatalogs()
+	fingerprint := s.invalidateChangedGooseCatalogs()
 	s.providerCatalogMu.Lock()
 	defer s.providerCatalogMu.Unlock()
-	return s.providerCatalogs[providerCatalogKey(cwd)]
+	catalog := s.providerCatalogs[providerCatalogKey(cwd)]
+	return catalog, catalog != nil && catalog.gooseFingerprint != fingerprint
+}
+
+func (s *Server) cachedProviderCatalog(cwd string) *providerCatalog {
+	catalog, _ := s.cachedProviderCatalogState(cwd)
+	return catalog
 }
 
 // providerModelsFromCatalog returns the newest cached model metadata for a provider.
@@ -459,11 +466,18 @@ func (s *Server) providerCatalogRefreshIdentity(cfg map[string]any, id string) s
 	if cfg == nil && s.store != nil {
 		cfg = s.store.LoadDaemonConfig()
 	}
+	var entries map[string]any
 	var providerConfig map[string]any
 	if cfg != nil {
-		providerConfig, _ = providersFromConfig(cfg)[id].(map[string]any)
+		entries = providersFromConfig(cfg)
+		providerConfig, _ = entries[id].(map[string]any)
 	}
-	return providerLaunchIdentity(providerCatalogLaunch(id, providerConfig, s.piCommand))
+	identity := providerLaunchIdentity(providerCatalogLaunch(id, providerConfig, s.piCommand))
+	if id != "goose" {
+		return identity
+	}
+	encoded, _ := json.Marshal([]any{identity, gooseCatalogFingerprint(entries)})
+	return string(encoded)
 }
 
 func (s *Server) refreshProviderCatalogEntry(ctx context.Context, cfg map[string]any, cwd, id string, reason catalogRefreshReason, invalidated <-chan struct{}) bool {
@@ -536,9 +550,19 @@ func (s *Server) buildAndCommitProviderCatalogTicket(ctx context.Context, cfg ma
 	if stopped {
 		return s.cachedProviderCatalog(cwd), false
 	}
-	gooseFingerprint := gooseCatalogFingerprint(providersFromConfig(cfg))
-	catalog := s.probeProviderCatalog(ctx, cfg, cwd, only[0], ticket, reason)
-	if catalog == nil || gooseFingerprint != gooseCatalogFingerprint(providersFromConfig(cfg)) {
+	updatedID := ""
+	if len(only) > 0 {
+		updatedID = only[0]
+	}
+	var gooseFingerprint string
+	if updatedID == "goose" || len(only) == 0 {
+		gooseFingerprint = gooseCatalogFingerprint(providersFromConfig(cfg))
+	}
+	catalog := s.probeProviderCatalog(ctx, cfg, cwd, updatedID, ticket, reason)
+	if catalog == nil {
+		return s.cachedProviderCatalog(cwd), false
+	}
+	if (updatedID == "goose" || len(only) == 0) && gooseFingerprint != gooseCatalogFingerprint(providersFromConfig(cfg)) {
 		return s.cachedProviderCatalog(cwd), false
 	}
 	key := providerCatalogKey(cwd)
@@ -576,7 +600,12 @@ func (s *Server) buildAndCommitProviderCatalogTicket(ctx context.Context, cfg ma
 	} else if prior != nil {
 		catalog = preserveFailedProviderCatalogEntries(prior, catalog)
 	}
-	catalog.gooseFingerprint = gooseFingerprint
+	if updatedID == "goose" || len(only) == 0 {
+		catalog.gooseFingerprint = gooseFingerprint
+	} else {
+		catalog.gooseFingerprint = prior.gooseFingerprint
+	}
+	catalog.baseConfigIdentity = configHash
 	changed, data := s.commitProviderCatalogLocked(key, ticket, catalog, len(only) > 0, configHash)
 	s.providerCatalogMu.Unlock()
 	if data != nil {
@@ -740,6 +769,7 @@ func (s *Server) commitProviderCatalog(cwd string, ticket uint64, catalog *provi
 	}
 	catalog.gooseFingerprint = fingerprint
 	configHash := providerCatalogConfigHash(cfg, s.piCommand)
+	catalog.baseConfigIdentity = configHash
 	key := providerCatalogKey(cwd)
 	s.catalogCacheWriteMu.Lock()
 	defer s.catalogCacheWriteMu.Unlock()
@@ -775,6 +805,63 @@ func (s *Server) commitProviderCatalogLocked(key string, ticket uint64, catalog 
 		data = nil
 	}
 	return true, data
+}
+
+// Goose metadata files belong to the Goose provider. Drop only stale Goose entries and keep every
+// other provider's cached discovery, including shared global probe results. Any actual provider
+// configuration change still takes the full invalidation path.
+func providerCatalogHasProvider(entries []map[string]any, providerID string) bool {
+	for _, entry := range entries {
+		if entry["provider"] == providerID {
+			return true
+		}
+	}
+	return false
+}
+
+func providerCatalogEntriesWithout(entries []map[string]any, metadata map[string]bool, providerID string) ([]map[string]any, map[string]bool, bool) {
+	filtered := make([]map[string]any, 0, len(entries))
+	removed := false
+	for _, entry := range entries {
+		if entry["provider"] == providerID {
+			removed = true
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	clonedMetadata := cloneMetadataModeProviders(metadata)
+	if removed {
+		delete(clonedMetadata, providerID)
+	}
+	return filtered, clonedMetadata, removed
+}
+
+func (s *Server) dropStaleGooseCatalogEntriesLocked(fingerprint, configIdentity string) {
+	for key, catalog := range s.providerCatalogs {
+		if catalog == nil || catalog.gooseFingerprint == fingerprint {
+			continue
+		}
+		entries, metadata, removed := providerCatalogEntriesWithout(catalog.entries, catalog.metadataModeProviders, "goose")
+		if !removed {
+			if catalog.gooseFingerprint != "" {
+				updated := *catalog
+				updated.gooseFingerprint = ""
+				updated.baseConfigIdentity = configIdentity
+				s.providerCatalogs[key] = &updated
+			}
+			continue
+		}
+		if len(entries) == 0 {
+			delete(s.providerCatalogs, key)
+			delete(s.providerCatalogDiscovered, key)
+			delete(s.providerCatalogPublished, key)
+			continue
+		}
+		updated := providerCatalogFromEntries(entries, catalog.generatedAt, metadata)
+		updated.gooseFingerprint = ""
+		updated.baseConfigIdentity = configIdentity
+		s.providerCatalogs[key] = updated
+	}
 }
 
 // invalidateProviderCatalogs drops every scope, and makes every build already running stale.
@@ -818,15 +905,23 @@ func (s *Server) invalidateProviderCatalogs() {
 // first request synchronously left the app rendering an empty provider list; the model picker then
 // opened before any provider existed and stayed on the provider step.
 func (s *Server) providerCatalogOrBuild(cwd string) *providerCatalog {
-	if catalog := s.cachedProviderCatalog(cwd); catalog != nil {
+	catalog, gooseStale := s.cachedProviderCatalogState(cwd)
+	if catalog != nil {
+		if gooseStale {
+			s.startGooseCatalogRefresh(cwd)
+		}
 		return catalog
 	}
 	// A workspace without its own catalog reads the host one without waiting for a probe. Build its
 	// own snapshot in the background because provider discovery can differ between checkouts.
 	if cwd != "" {
-		if catalog := s.cachedProviderCatalog(""); catalog != nil {
+		host, hostGooseStale := s.cachedProviderCatalogState("")
+		if host != nil {
+			if hostGooseStale {
+				s.startGooseCatalogRefresh("")
+			}
 			s.startProviderCatalogBuild(cwd)
-			return catalog
+			return host
 		}
 	}
 	catalog, stored := s.cacheStaticProviderCatalog(cwd)
@@ -836,13 +931,37 @@ func (s *Server) providerCatalogOrBuild(cwd string) *providerCatalog {
 	return catalog
 }
 
+func (s *Server) startGooseCatalogRefresh(cwd string) {
+	ctx := s.backgroundContext()
+	if ctx.Err() != nil {
+		return
+	}
+	s.providerCatalogMu.Lock()
+	if s.providerCatalogCacheClosed {
+		s.providerCatalogMu.Unlock()
+		return
+	}
+	s.providerCatalogBuildWg.Add(1)
+	s.providerCatalogMu.Unlock()
+	go func() {
+		defer s.providerCatalogBuildWg.Done()
+		if ctx.Err() != nil {
+			return
+		}
+		cfg := s.store.LoadDaemonConfig()
+		_, _ = s.rebuildProviderCatalog(ctx, cfg, cwd, []string{"goose"}, catalogRefreshManual)
+	}()
+}
+
 // cacheStaticProviderCatalog stores the spec-only catalog unless a probing build got there first.
 //
 // Storing it is what keeps a burst of cold requests from each running the availability probes, and
 // what lets `providerCatalogOrBuild` tell "no catalog yet" from "cache is warm". It reports whether
 // this call stored the catalog, which is also when a background build has to start.
 func (s *Server) cacheStaticProviderCatalog(cwd string) (*providerCatalog, bool) {
-	catalog := s.buildCatalog(s.store.LoadDaemonConfig(), nil)
+	cfg := s.store.LoadDaemonConfig()
+	catalog := s.buildCatalog(cfg, nil)
+	catalog.baseConfigIdentity = providerCatalogConfigHash(cfg, s.piCommand)
 	key := providerCatalogKey(cwd)
 	s.providerCatalogMu.Lock()
 	defer s.providerCatalogMu.Unlock()

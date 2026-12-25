@@ -47,20 +47,50 @@ func gooseCatalogFingerprint(entries map[string]any) string {
 }
 
 // invalidateChangedGooseCatalogs also guards the model/mode reads used directly by Agent controls.
-func (s *Server) invalidateChangedGooseCatalogs() {
-	fingerprint := gooseCatalogFingerprint(providersFromConfig(s.store.LoadDaemonConfig()))
+func (s *Server) invalidateChangedGooseCatalogs() string {
+	if s.store == nil {
+		return ""
+	}
+	cfg := s.store.LoadDaemonConfig()
+	fingerprint := gooseCatalogFingerprint(providersFromConfig(cfg))
 	s.providerCatalogMu.Lock()
 	stale := false
+	needsFilter := false
 	for _, catalog := range s.providerCatalogs {
-		if catalog != nil && catalog.gooseFingerprint != fingerprint {
-			stale = true
+		if catalog == nil || catalog.gooseFingerprint == fingerprint {
+			continue
+		}
+		stale = true
+		if providerCatalogHasProvider(catalog.entries, "goose") {
+			needsFilter = true
 			break
 		}
 	}
 	s.providerCatalogMu.Unlock()
-	if stale {
-		s.invalidateProviderCatalogs()
+	if !stale || !needsFilter {
+		return fingerprint
 	}
+	configIdentity := providerCatalogConfigHash(cfg, s.piCommand)
+	s.providerCatalogMu.Lock()
+	if s.providerCatalogCacheClosed {
+		s.providerCatalogMu.Unlock()
+		return fingerprint
+	}
+	selective := true
+	for _, catalog := range s.providerCatalogs {
+		if catalog != nil && catalog.baseConfigIdentity != "" && catalog.baseConfigIdentity != configIdentity {
+			selective = false
+			break
+		}
+	}
+	if !selective {
+		s.providerCatalogMu.Unlock()
+		s.invalidateProviderCatalogs()
+		return fingerprint
+	}
+	s.dropStaleGooseCatalogEntriesLocked(fingerprint, configIdentity)
+	s.providerCatalogMu.Unlock()
+	return fingerprint
 }
 
 func gooseConfigDirectory(getenv func(string) string) string {

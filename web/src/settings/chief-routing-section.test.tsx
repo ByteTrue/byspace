@@ -10,6 +10,7 @@ import {
   buildChiefConfigPatch,
   buildChiefSettingsDraft,
   ChiefRoutingSection,
+  resolveChiefProviderOptions,
   validateChiefSettingsDraft,
 } from "./chief-routing-section";
 
@@ -93,6 +94,7 @@ vi.mock("@/hooks/use-providers-snapshot", () => ({
       {
         provider: "pi",
         status: "ready",
+        supportsChief: true,
         models: [
           {
             id: "claude-sonnet-4-5",
@@ -106,6 +108,7 @@ vi.mock("@/hooks/use-providers-snapshot", () => ({
       {
         provider: "opencode",
         status: "ready",
+        supportsChief: true,
         models: [
           {
             id: "gpt-5",
@@ -114,6 +117,18 @@ vi.mock("@/hooks/use-providers-snapshot", () => ({
           },
         ],
         modes: [{ id: "yolo", label: "YOLO" }],
+      },
+      {
+        provider: "chief-alias",
+        status: "ready",
+        supportsChief: true,
+        models: [],
+      },
+      {
+        provider: "claude",
+        status: "ready",
+        supportsChief: false,
+        models: [],
       },
     ],
   }),
@@ -257,9 +272,33 @@ describe("ChiefRoutingSection component", () => {
     expect(container.querySelector('[data-testid="chief-agent-config-card"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="chief-telegram-card"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="chief-schedulers-card"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="chief-provider-chief-alias"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="chief-provider-claude"]')).toBeNull();
     const pairingInput = container.querySelector(
       '[data-testid="chief-telegram-pairing-link-input"]',
     ) as HTMLInputElement | null;
     expect(pairingInput?.value).toBe("https://t.me/bychief_bot?start=pair_123");
+  });
+});
+
+describe("resolveChiefProviderOptions", () => {
+  it("offers built-in and configured aliases that declare Chief capability", () => {
+    expect(
+      resolveChiefProviderOptions([
+        { provider: "pi", status: "ready", enabled: true, supportsChief: true },
+        { provider: "opencode", status: "ready", enabled: true, supportsChief: true },
+        { provider: "chief-opencode", status: "ready", enabled: true, supportsChief: true },
+        { provider: "claude", status: "ready", enabled: true, supportsChief: false },
+      ]),
+    ).toEqual({ builtin: ["pi", "opencode"], custom: ["chief-opencode"] });
+  });
+
+  it("hides a built-in provider overridden to a non-Chief protocol", () => {
+    expect(
+      resolveChiefProviderOptions([
+        { provider: "pi", status: "ready", enabled: true, supportsChief: true },
+        { provider: "opencode", status: "ready", enabled: true, supportsChief: false },
+      ]),
+    ).toEqual({ builtin: ["pi"], custom: [] });
   });
 });
