@@ -5,6 +5,18 @@ import (
 	"strings"
 )
 
+// ResolveMetadataModel leaves unqualified Pi model IDs to the user's CLI settings.
+func (spec ProviderSpec) ResolveMetadataModel(model string) (string, string, error) {
+	if spec.Protocol == "mock-native" && model == "" {
+		model = "e2e-fast-stream"
+	}
+	provider, id, err := spec.ResolveModelIdentity(model, nil)
+	if spec.Protocol == "pi-rpc" && !strings.Contains(model, "/") {
+		provider = ""
+	}
+	return provider, id, err
+}
+
 // ResolveModelIdentity only splits provider/model for protocols with a separate provider field.
 // Claude and ACP accept native IDs such as deepseek/deepseek-flash[1m] verbatim.
 func (spec ProviderSpec) ResolveModelIdentity(combined string, options map[string]any) (string, string, error) {

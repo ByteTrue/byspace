@@ -1820,22 +1820,6 @@ func (s *Server) broadcastTurnCanceled(rec store.AgentRecord, turnID, reason str
 	})
 }
 
-// namingModel returns the configured metadata-generation model, or "" for pi's default.
-func (s *Server) namingModel() string {
-	cfg := s.store.LoadDaemonConfig()
-	if cfg == nil {
-		return ""
-	}
-	meta, ok := cfg["metadataGeneration"].(map[string]any)
-	if !ok {
-		return ""
-	}
-	if model, ok := meta["model"].(string); ok {
-		return strings.TrimSpace(model)
-	}
-	return ""
-}
-
 func (s *Server) registerAgentWorktreeWorkspace(ctx context.Context, prj store.ProjectRecord, wtPath string) (store.WorkspaceRecord, error) {
 	absWt, err := filepath.Abs(wtPath)
 	if err == nil {

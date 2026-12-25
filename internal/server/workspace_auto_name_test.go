@@ -627,20 +627,24 @@ func TestAutoNameLocalCheckoutKeepsBranchAndAutoTitlesTab(t *testing.T) {
 // The host-wide metadata instructions come from the same daemon config the settings page patches,
 // trimmed and absent when cleared.
 func TestMetadataGenerationInstructionsReadFromDaemonConfig(t *testing.T) {
-	srv := newTestServer(t, t.TempDir())
-	if got := srv.metadataGenerationInstructions(); got != "" {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	instructions := func() string {
+		meta, _ := srv.store.LoadDaemonConfig()["metadataGeneration"].(map[string]any)
+		return metadataGenerationInstructions(meta)
+	}
+	if got := instructions(); got != "" {
 		t.Fatalf("default instructions = %q, want empty", got)
 	}
 	srv.store.SaveDaemonConfig(map[string]any{
 		"metadataGeneration": map[string]any{"instructions": "  Write in Simplified Chinese.  "},
 	})
-	if got := srv.metadataGenerationInstructions(); got != "Write in Simplified Chinese." {
+	if got := instructions(); got != "Write in Simplified Chinese." {
 		t.Fatalf("instructions = %q", got)
 	}
 	srv.store.SaveDaemonConfig(map[string]any{
 		"metadataGeneration": map[string]any{"instructions": ""},
 	})
-	if got := srv.metadataGenerationInstructions(); got != "" {
+	if got := instructions(); got != "" {
 		t.Fatalf("cleared instructions = %q, want empty", got)
 	}
 }

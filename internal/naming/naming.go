@@ -11,8 +11,6 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-
-	"github.com/ByteTrue/byspace/internal/agent/pi"
 )
 
 // Result is a generated title and branch name.
@@ -116,48 +114,6 @@ func Parse(reply string) (Result, error) {
 	return out, nil
 }
 
-// PiGenerator asks a short-lived pi session for a name.
-//
-// A separate `--no-session` process rather than the agent's own: the agent's session is the
-// task, and injecting a naming turn into it would pollute the transcript the user is reading.
-type PiGenerator struct {
-	// Command overrides the pi binary; empty means "pi".
-	Command string
-	// Model overrides the model; empty means pi's default.
-	Model string
-	// Overrides carries the project's own style instructions for each artifact.
-	Overrides ProjectOverrides
-	// HostInstructions is the daemon-wide metadata guidance applied to every prompt.
-	HostInstructions string
-}
-
-// Generate runs one non-interactive turn and parses the reply.
-func (g PiGenerator) Generate(ctx context.Context, seed string) (Result, error) {
-	sess, err := pi.StartSession(pi.LaunchOptions{
-		Command:   g.Command,
-		Model:     g.Model,
-		NoSession: true,
-	})
-	if err != nil {
-		return Result{}, err
-	}
-	defer sess.Close()
-
-	// The seed goes after the instruction's "Material:" marker. Sending the instruction alone named
-	// every workspace and branch from no material at all ("Untitled coding task").
-	if err := sess.Prompt(ctx, g.prompt()+seed, nil); err != nil {
-		return Result{}, err
-	}
-	if err := sess.WaitForFinish(ctx); err != nil {
-		return Result{}, err
-	}
-	reply := sess.LastAssistantText()
-	if strings.TrimSpace(reply) == "" {
-		return Result{}, fmt.Errorf("model returned no text")
-	}
-	return ParsePartial(reply)
-}
-
 // cleanCommitMessage reduces a model reply to a usable git commit subject.
 //
 // Models reliably add a trailing period, wrap the line in quotes or backticks, or answer with a
@@ -195,11 +151,6 @@ func CommitPrompt(overrides ProjectOverrides, hostInstructions string) string {
 // PullRequestPrompt renders the pull-request text instruction with the project's style and host guidance applied.
 func PullRequestPrompt(overrides ProjectOverrides, hostInstructions string) string {
 	return renderPrompt(PRTextPrompt, overrides.Style(ArtifactPullRequest), hostInstructions, skipMarker)
-}
-
-// prompt renders the title/branch instruction with the project's style and host guidance applied.
-func (g PiGenerator) prompt() string {
-	return TitlePrompt(g.Overrides, g.HostInstructions)
 }
 
 // The markers separate each prompt's instruction from the material it is given. Inserting the project's style

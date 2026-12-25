@@ -37,162 +37,77 @@ type daemonNamingGenerator struct {
 	cwd    string
 }
 
-// metadataGenerationInstructions returns the host-wide metadata guidance from the daemon config.
-func (s *Server) metadataGenerationInstructions() string {
-	cfg := s.store.LoadDaemonConfig()
-	meta, _ := cfg["metadataGeneration"].(map[string]any)
-	instructions, _ := meta["instructions"].(string)
-	return strings.TrimSpace(instructions)
-}
-
 func (g daemonNamingGenerator) Generate(ctx context.Context, seed string) (naming.Result, error) {
-	overrides := naming.ReadProjectOverrides(g.cwd)
-	hostInstructions := g.server.metadataGenerationInstructions()
-	return g.server.generateWithMetadataProviders(ctx, g.cwd, func() (naming.Result, error) {
-		return naming.PiGenerator{
-			Command:          g.server.piCommand,
-			Model:            g.server.namingModel(),
-			Overrides:        overrides,
-			HostInstructions: hostInstructions,
-		}.Generate(ctx, seed)
-	}, func(providerID, model string) (naming.Result, error) {
-		if providerID == "pi" {
-			return naming.PiGenerator{
-				Command:          g.server.piCommand,
-				Model:            model,
-				Overrides:        overrides,
-				HostInstructions: hostInstructions,
-			}.Generate(ctx, seed)
-		}
-		reply, err := g.server.runMetadataSession(ctx, g.cwd, providerID, model, naming.TitlePrompt(overrides, hostInstructions)+seed)
-		if err != nil {
-			return naming.Result{}, err
-		}
-		return naming.ParsePartial(reply)
-	})
+	return generateMetadata(ctx, g.server, g.cwd, seed, naming.TitlePrompt, naming.ParsePartial)
 }
 
 func (s *Server) generateCommitMessage(ctx context.Context, cwd, diff string) (string, error) {
-	overrides := naming.ReadProjectOverrides(cwd)
-	hostInstructions := s.metadataGenerationInstructions()
-	return generateTypedWithMetadataProviders(s, func() (string, error) {
-		return naming.PiGenerator{
-			Command:          s.piCommand,
-			Model:            s.namingModel(),
-			Overrides:        overrides,
-			HostInstructions: hostInstructions,
-		}.GenerateCommitMessage(ctx, diff)
-	}, func(providerID, model string) (string, error) {
-		if providerID == "pi" {
-			return naming.PiGenerator{
-				Command:          s.piCommand,
-				Model:            model,
-				Overrides:        overrides,
-				HostInstructions: hostInstructions,
-			}.GenerateCommitMessage(ctx, diff)
-		}
-		reply, err := s.runMetadataSession(ctx, cwd, providerID, model, naming.CommitPrompt(overrides, hostInstructions)+diff)
-		if err != nil {
-			return "", err
-		}
+	return generateMetadata(ctx, s, cwd, diff, naming.CommitPrompt, func(reply string) (string, error) {
 		line := naming.CleanCommitMessage(reply)
 		if line == "" {
-			return "", fmt.Errorf("model returned no commit message")
+			return "", errors.New("model returned no commit message")
 		}
 		return line, nil
 	})
 }
 
 func (s *Server) generatePRText(ctx context.Context, cwd, diff string) (naming.PRText, error) {
-	overrides := naming.ReadProjectOverrides(cwd)
-	hostInstructions := s.metadataGenerationInstructions()
-	return generateTypedWithMetadataProviders(s, func() (naming.PRText, error) {
-		return naming.PiGenerator{
-			Command:          s.piCommand,
-			Model:            s.namingModel(),
-			Overrides:        overrides,
-			HostInstructions: hostInstructions,
-		}.GeneratePRText(ctx, diff)
-	}, func(providerID, model string) (naming.PRText, error) {
-		if providerID == "pi" {
-			return naming.PiGenerator{
-				Command:          s.piCommand,
-				Model:            model,
-				Overrides:        overrides,
-				HostInstructions: hostInstructions,
-			}.GeneratePRText(ctx, diff)
-		}
-		reply, err := s.runMetadataSession(ctx, cwd, providerID, model, naming.PullRequestPrompt(overrides, hostInstructions)+diff)
-		if err != nil {
-			return naming.PRText{}, err
-		}
-		return naming.ParsePRText(reply)
-	})
+	return generateMetadata(ctx, s, cwd, diff, naming.PullRequestPrompt, naming.ParsePRText)
 }
 
-func (s *Server) generateWithMetadataProviders(
-	ctx context.Context,
-	cwd string,
-	fallback func() (naming.Result, error),
-	run func(providerID, model string) (naming.Result, error),
-) (naming.Result, error) {
-	return generateTypedWithMetadataProviders(s, fallback, run)
+func metadataGenerationInstructions(meta map[string]any) string {
+	instructions, _ := meta["instructions"].(string)
+	return strings.TrimSpace(instructions)
 }
 
-func generateTypedWithMetadataProviders[T any](
-	s *Server,
-	fallback func() (T, error),
-	run func(providerID, model string) (T, error),
-) (T, error) {
+// Keep the prompt and all candidate launches on the same configuration snapshot.
+// A failed launch or unusable reply advances to the next configured provider, never an implicit extra one.
+func generateMetadata[T any](ctx context.Context, s *Server, cwd, material string, render func(naming.ProjectOverrides, string) string, parse func(string) (T, error)) (T, error) {
 	var zero T
 	cfg := s.store.LoadDaemonConfig()
-	if cfg != nil {
-		if meta, ok := cfg["metadataGeneration"].(map[string]any); ok {
-			if rawProviders, ok := meta["providers"].([]any); ok && len(rawProviders) > 0 {
-				var lastErr error
-				for _, item := range rawProviders {
-					entry, ok := item.(map[string]any)
-					if !ok {
-						continue
-					}
-					providerID, _ := entry["provider"].(string)
-					providerID = strings.TrimSpace(providerID)
-					if providerID == "" || !providers.IsKnownProvider(providerID) {
-						continue
-					}
-					model, _ := entry["model"].(string)
-					model = strings.TrimSpace(model)
-					res, err := run(providerID, model)
-					if err == nil {
-						return res, nil
-					}
-					lastErr = err
-				}
-				if lastErr != nil {
-					return zero, lastErr
-				}
-				return zero, fmt.Errorf("no usable metadata generation provider configured")
+	meta, _ := cfg["metadataGeneration"].(map[string]any)
+	prompt := render(naming.ReadProjectOverrides(cwd), metadataGenerationInstructions(meta)) + material
+	entries, _ := meta["providers"].([]any)
+	if len(entries) == 0 {
+		entries = []any{map[string]any{"provider": "pi", "model": meta["model"]}}
+	}
+	var lastErr error
+	for _, raw := range entries {
+		if err := ctx.Err(); err != nil {
+			return zero, err
+		}
+		entry, _ := raw.(map[string]any)
+		id, _ := entry["provider"].(string)
+		selected, err := selectProvider(id, cfg)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		model, _ := entry["model"].(string)
+		reply, err := s.runMetadataSession(ctx, cwd, selected, strings.TrimSpace(model), prompt)
+		if err == nil {
+			var result T
+			result, err = parse(reply)
+			if err == nil {
+				return result, nil
 			}
 		}
+		lastErr = err
 	}
-	return fallback()
+	return zero, lastErr
 }
 
-func (s *Server) runMetadataSession(ctx context.Context, cwd, providerID, model, promptText string) (string, error) {
-	if providerID == "mock" && strings.TrimSpace(model) == "" {
-		model = "e2e-fast-stream"
-	}
-	spec, providerConfig, err := s.resolveConfiguredProvider(providerID)
-	if err != nil {
-		return "", err
-	}
-	modelProvider, modelID, err := spec.ResolveModelIdentity(model, nil)
+func (s *Server) runMetadataSession(ctx context.Context, cwd string, selected providers.ResolvedProvider, model, promptText string) (string, error) {
+	spec := selected.Spec()
+	modelProvider, modelID, err := spec.ResolveMetadataModel(model)
 	if err != nil {
 		return "", err
 	}
 	sess, err := providers.StartProviderSession(providers.LaunchConfig{
-		Provider:       providerID,
-		ProviderConfig: providerConfig,
+		Provider:       spec.ID,
+		ProviderConfig: selected.Config(),
+		PiCommand:      s.piCommand,
+		NoSession:      true,
 		Cwd:            cwd,
 		Model:          modelID,
 		ModelProvider:  modelProvider,
