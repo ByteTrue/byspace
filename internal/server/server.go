@@ -1968,68 +1968,29 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			"acknowledged": true,
 		})
 
-	case "list_provider_models_request":
+	case "list_provider_models_request", "list_provider_modes_request":
 		var req struct {
-			RequestID string `json:"requestId"`
-			Provider  string `json:"provider"`
-			// cwd scopes the probe: a project can carry repo-local provider config, so the same
-			// provider exposes different models in different checkouts.
-			Cwd string `json:"cwd"`
+			Provider string `json:"provider"`
+			Cwd      string `json:"cwd"`
 		}
 		_ = json.Unmarshal(raw, &req)
 		prov := strings.TrimSpace(req.Provider)
+		payload := map[string]any{"requestId": base.RequestID, "provider": prov, "fetchedAt": time.Now().UTC().Format(time.RFC3339Nano), "error": nil}
 		if prov == "" {
-			prov = "pi"
+			payload["error"] = "provider id is required"
+		} else if base.Type == "list_provider_models_request" {
+			// Only saved settings may select a launcher. Never probe a draft command.
+			payload["models"] = s.providerModels(ctx, prov, expandUserPath(req.Cwd), s.providerConfigFor(prov))
+		} else if modes, err := s.readyProviderModes(ctx, prov, expandUserPath(req.Cwd)); err != nil {
+			payload["error"] = err.Error()
+		} else {
+			payload["modes"] = providerModePayloads(modes)
 		}
-		now := time.Now().UTC().Format(time.RFC3339Nano)
-		// Only saved provider configuration may choose launches or commands. The wire schema has no
-		// draft field here; accepting one let workspace.read callers spawn arbitrary commands while
-		// probing a draft provider.
-		models := s.providerModels(ctx, prov, expandUserPath(req.Cwd), s.providerConfigFor(prov))
-		_ = s.sendSessionMsg(ctx, sink, "list_provider_models_response", map[string]any{
-			"requestId": base.RequestID,
-			"provider":  prov,
-			"models":    models,
-			"error":     nil,
-			"fetchedAt": now,
-		})
-
-	case "list_provider_modes_request":
-		var req struct {
-			RequestID string `json:"requestId"`
-			Provider  string `json:"provider"`
-			// Same reason as models: modes can depend on the checkout.
-			Cwd string `json:"cwd"`
+		if base.Type == "list_provider_modes_request" {
+			_ = s.sendSessionMsg(ctx, sink, "list_provider_modes_response", payload)
+		} else {
+			_ = s.sendSessionMsg(ctx, sink, "list_provider_models_response", payload)
 		}
-		_ = json.Unmarshal(raw, &req)
-		prov := strings.TrimSpace(req.Provider)
-		if prov == "" {
-			prov = "pi"
-		}
-		now := time.Now().UTC().Format(time.RFC3339Nano)
-		// A configured provider inherits its base's modes: `GetProviderSpec` only knows the six
-		// built-ins, so a profile extending claude would otherwise expose the generic ACP mode set.
-		modes, modeErr := s.readyProviderModes(ctx, prov, expandUserPath(req.Cwd))
-		var modeError any
-		if modeErr != nil {
-			modeError = modeErr.Error()
-		}
-		payload := map[string]any{
-			"requestId": base.RequestID,
-			"provider":  prov,
-			"error":     modeError,
-			"fetchedAt": now,
-		}
-		if modeErr == nil {
-			payload = map[string]any{
-				"requestId": base.RequestID,
-				"provider":  prov,
-				"error":     modeError,
-				"fetchedAt": now,
-				"modes":     providerModePayloads(modes),
-			}
-		}
-		_ = s.sendSessionMsg(ctx, sink, "list_provider_modes_response", payload)
 
 	case "list_provider_features_request":
 		var req struct {
@@ -2045,9 +2006,6 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		prov := strings.TrimSpace(req.Provider)
 		if draftProvider, ok := req.DraftConfig["provider"].(string); ok && strings.TrimSpace(draftProvider) != "" {
 			prov = strings.TrimSpace(draftProvider)
-		}
-		if prov == "" {
-			prov = "pi"
 		}
 		now := time.Now().UTC().Format(time.RFC3339Nano)
 		// A configured provider inherits its base's features, so resolve the spec through the config:
@@ -3094,6 +3052,11 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		}
 	}
 
+	// Creation allows omission (e.g. CLI run without --provider), not an empty selection.
+	const defaultCreateProvider = "pi"
+	if req.LaunchSelection != nil && req.LaunchSelection.Provider == nil {
+		req.LaunchSelection.Provider = new(defaultCreateProvider)
+	}
 	if err := s.prepareAgentLaunch(ctx, &req.Config, req.AgentProfile, req.LaunchSelection, cwd, req.WorkspaceID, req.CallerAgentID); err != nil {
 		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{"status": "agent_create_failed", "requestId": req.RequestID, "error": err.Error()})
 		return
@@ -3169,7 +3132,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 			}
 		}
 	}
-	provider := strings.TrimSpace(req.Config.Provider)
+	provider := strings.TrimSpace(derefOr(req.Config.Provider, ""))
 	if isHomeWs && s.chief != nil {
 		chiefCfg := s.chief.loadConfig()
 		if provider == "" {
@@ -3189,7 +3152,7 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		}
 	}
 	if provider == "" {
-		provider = "pi"
+		provider = defaultCreateProvider
 	}
 	if isHomeWs {
 		if _, err := s.validateChiefProvider(provider); err != nil {
@@ -4256,7 +4219,7 @@ func (s *Server) chiefDreamToolPolicy(rec store.AgentRecord) *pi.ToolPolicy {
 // Record a new session before admitting its callbacks or starting the initial
 // handle sync. Existing sessions must never recreate a record on a failed update.
 func (s *Server) startNewAgent(rec store.AgentRecord) (*managedPi, error) {
-	if _, err := s.sessionProvider(providerOrDefault(rec.Provider)); err != nil {
+	if _, err := s.sessionProvider(rec.Provider); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
@@ -4293,7 +4256,7 @@ func closeProviderAndWait(sess providers.ManagedSession) error {
 }
 
 func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
-	if _, err := s.sessionProvider(providerOrDefault(rec.Provider)); err != nil {
+	if _, err := s.sessionProvider(rec.Provider); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
@@ -5031,6 +4994,9 @@ func (s *Server) persistSessionState(mp *managedPi, st *sdk.SessionState) error 
 	}
 	s.mu.Unlock()
 
+	if strings.TrimSpace(rec.Provider) == "" {
+		return errors.New("provider id is required")
+	}
 	if nativeIdentity {
 		proposed := rec
 		proposed.Persistence = &store.AgentPersistenceHandle{Provider: rec.Provider, SessionID: sid, NativeHandle: handle}
@@ -5076,9 +5042,6 @@ func (s *Server) persistSessionState(mp *managedPi, st *sdk.SessionState) error 
 	sidValue := sid
 	var existingMeta map[string]any
 	if prev := rec.Persistence; prev != nil {
-		if provider == "" {
-			provider = strings.TrimSpace(prev.Provider)
-		}
 		preserveDurablePi := s.recordIsPiBacked(rec) && st.SessionFile == ""
 		if preserveDurablePi {
 			if existingHandle, ok := prev.NativeHandle.(string); ok && existingHandle != "" {
@@ -5096,9 +5059,6 @@ func (s *Server) persistSessionState(mp *managedPi, st *sdk.SessionState) error 
 			}
 		}
 		existingMeta = prev.Metadata
-	}
-	if provider == "" {
-		provider = "pi"
 	}
 	newPersistence := &store.AgentPersistenceHandle{
 		Provider:     provider,

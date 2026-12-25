@@ -34,7 +34,7 @@ func InstallSentinels(t *testing.T) func() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, spec := range providers.BuiltinProviders {
+	for _, spec := range providers.BuiltinProviders() {
 		name := spec.Binary
 		if runtime.GOOS == "windows" {
 			name += ".exe"

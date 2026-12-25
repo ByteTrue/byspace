@@ -66,7 +66,7 @@ func optionalACPRequests(t *testing.T, path string) []map[string]any {
 
 func TestOptionalACPProvidersRemainOptInWithExactLaunchArgv(t *testing.T) {
 	var defaults []string
-	for _, spec := range BuiltinProviders {
+	for _, spec := range BuiltinProviders() {
 		defaults = append(defaults, spec.ID)
 	}
 	if !reflect.DeepEqual(defaults, []string{"claude", "codex", "opencode", "pi"}) {

@@ -18,8 +18,8 @@ import (
 )
 
 func TestBuiltinProvidersCatalog(t *testing.T) {
-	if len(BuiltinProviders) != 4 {
-		t.Fatalf("expected 4 core built-in providers, got %d", len(BuiltinProviders))
+	if len(BuiltinProviders()) != 4 {
+		t.Fatalf("expected 4 core built-in providers, got %d", len(BuiltinProviders()))
 	}
 	snaps := BuildSnapshotEntries(nil, "", isolatedCatalogConfig(t, nil))
 	// The four product providers come first and in order; the scripted providers follow, matching node's

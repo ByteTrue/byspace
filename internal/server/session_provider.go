@@ -19,24 +19,19 @@ import (
 // Optional clients exist only after opt-in; a filter is not itself configuration.
 func (s *Server) sessionProvider(id string) (providers.ProviderSpec, error) {
 	rawProviders, _ := s.store.LoadDaemonConfig()["providers"].(map[string]any)
-	effective := providers.EffectiveProviderConfigs(rawProviders)
-	cfg, _ := effective[id].(map[string]any)
+	resolved, err := providers.ResolveProvider(id, rawProviders)
+	if err != nil {
+		return providers.ProviderSpec{}, err
+	}
+	cfg := resolved.Config()
 	if cfg["enabled"] == false {
 		return providers.ProviderSpec{}, fmt.Errorf("provider %q is disabled", id)
 	}
-	if !providers.ServedProviderIDs()[id] && cfg == nil {
+	if !providers.IsKnownProvider(id) && cfg == nil {
 		return providers.ProviderSpec{}, fmt.Errorf("provider %q is not configured", id)
 	}
-	entry, _ := rawProviders[id].(map[string]any)
-	spec, err := providers.ResolveConfiguredProviderSpec(id, entry, rawProviders)
-	if err != nil {
-		return spec, err
-	}
-	_, argv, err := providers.ProviderSpecForLaunch(id, cfg)
-	if err != nil {
-		return spec, err
-	}
-	if spec.Protocol == "acp" && (len(argv) == 0 || strings.TrimSpace(argv[0]) == "") {
+	spec := resolved.Spec()
+	if spec.Protocol == sdk.ProtocolACP && !resolved.HasCommand() {
 		return providers.ProviderSpec{}, fmt.Errorf("provider %q needs a configured command", id)
 	}
 	return spec, nil

@@ -30,7 +30,7 @@ import (
 // can change the available models even in the same checkout.
 func (s *Server) probePiModelsInCwd(ctx context.Context, cwd string) []pi.CatalogModel {
 	return s.probePiLaunch(ctx, providers.LaunchConfig{
-		Provider: "pi", ProviderConfig: s.providerConfigFor("pi"), CommandOverride: s.piCommand, Cwd: cwd, Env: s.agentEnv(store.AgentRecord{Provider: "pi"}),
+		Provider: "pi", ProviderConfig: s.providerConfigFor("pi"), PiCommand: s.piCommand, Cwd: cwd, Env: s.agentEnv(store.AgentRecord{Provider: "pi"}),
 	})
 }
 
@@ -667,9 +667,7 @@ func (s *Server) listDraftCommands(ctx context.Context, draft map[string]any) ([
 		FeatureValues: featureValuesOfDraft(draft),
 		HomeDir:       s.homeDir,
 	}
-	if provider == "pi" {
-		launch.CommandOverride = s.piCommand
-	}
+	launch.PiCommand = s.piCommand
 
 	sess, err := providers.StartProviderSession(launch)
 	if err != nil {

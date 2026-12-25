@@ -270,7 +270,7 @@ func TestAgyNativeExecutorErrors(t *testing.T) {
 
 func TestAgyOptInDefinition(t *testing.T) {
 	for _, provider := range []string{"agy", "antigravity"} {
-		for _, builtin := range BuiltinProviders {
+		for _, builtin := range BuiltinProviders() {
 			if builtin.ID == provider {
 				t.Fatal("Antigravity was enabled by default")
 			}

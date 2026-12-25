@@ -134,7 +134,7 @@ func TestProviderSwitchRetiredCallbackCannotCrossOwnershipCheck(t *testing.T) {
 	}, "callback passed ownership check")
 	// The callback is already past its initial ownership check and blocked in
 	// turn handling. The existing settlement reservation must block retirement.
-	_, release, switchErr := f.server.switchProviderForTurn(t.Context(), f.id, providerSwitchSelection{launchSelection: launchSelection{Provider: "target"}}, false, "")
+	_, release, switchErr := f.server.switchProviderForTurn(t.Context(), f.id, providerSwitchSelection{launchSelection: launchSelection{Provider: new("target")}}, false, "")
 	if release != nil {
 		release()
 	}

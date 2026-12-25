@@ -1038,6 +1038,10 @@ func (s *Store) scanAgentsLocked(scan agentScan) ([]AgentRecord, error) {
 		if rec.Labels == nil {
 			rec.Labels = map[string]string{}
 		}
+		// Records written before explicit selection used Pi. Normalize only on disk read.
+		if strings.TrimSpace(rec.Provider) == "" {
+			rec.Provider = "pi"
+		}
 		if rec.LastStatus == "" {
 			rec.LastStatus = "closed"
 		}

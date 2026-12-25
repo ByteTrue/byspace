@@ -6,6 +6,25 @@ import (
 	"testing"
 )
 
+func TestPersistedProviderDefaultOnlyAtRead(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "agents", "old.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const original = `{"id":"old"}`
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := New(home).GetAgent("old")
+	if err != nil || rec == nil || rec.Provider != "pi" {
+		t.Fatalf("read = %+v, %v", rec, err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != original {
+		t.Fatalf("read rewrote record: %q, %v", data, err)
+	}
+}
+
 // The UI may omit a broken record from a listing. A writer must still
 // distinguish the target being unreadable from the owner having been deleted.
 func TestUpdateAgentDistinguishesUnreadableTargetFromDeletion(t *testing.T) {

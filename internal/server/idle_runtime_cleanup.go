@@ -179,8 +179,8 @@ func idleRuntimeStopProber(rec store.AgentRecord, sess providers.ManagedSession)
 	case *providers.ACPSession:
 		return native
 	}
-	spec, err := providers.ResolveConfiguredProviderSpec(rec.Provider, nil, nil)
-	if err != nil || !providerProtocolHasRuntimeStopProbe(spec.Protocol) {
+	resolved, err := providers.ResolveProvider(rec.Provider, nil)
+	if err != nil || !providerProtocolHasRuntimeStopProbe(resolved.Spec().Protocol) {
 		return nil
 	}
 	prober, _ := sess.(runtimeStopProber)

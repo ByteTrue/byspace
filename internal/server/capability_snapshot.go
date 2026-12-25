@@ -19,10 +19,7 @@ import (
 // Reading an Agent must never discover or launch a provider. Persist only observations made by
 // its own session, and do not apply them to a different configured adapter after a switch.
 func (s *Server) capabilityAdapterKey(rec store.AgentRecord, config map[string]any, env []string) (string, error) {
-	launch := providers.LaunchConfig{Provider: rec.Provider, ProviderConfig: config, Env: env}
-	if (rec.Provider == "pi" || rec.Provider == "") && providers.ResolveProviderSpecWithConfig(rec.Provider, config).Protocol == sdk.ProtocolPiRPC {
-		launch.CommandOverride = s.piCommand
-	}
+	launch := providers.LaunchConfig{Provider: rec.Provider, ProviderConfig: config, Env: env, PiCommand: s.piCommand}
 	spec, command, argv, err := providers.ProviderCommandForLaunch(launch)
 	if err != nil {
 		return "", err

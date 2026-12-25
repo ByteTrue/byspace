@@ -1,7 +1,6 @@
 package providers
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/providercommand"
@@ -215,74 +214,6 @@ func MergeProviderModels(providerID string, cfg map[string]any, runtimeModels []
 		base = append(base, stamped)
 	}
 	return mergeCatalogModelAdditions(base, append(profileModels, additionalModels...))
-}
-
-// ResolveProviderSpecWithConfig resolves a provider id plus its config override into a spec.
-//
-// `extends` selects the runtime a derived provider inherits — protocol, binary, launch args,
-// modes and feature list all come from the base. Without this a profile pointing at pi ran the
-// generic ACP transport and never spoke pi's RPC, so the provider's models were listed but agents
-// created on it could not start.
-func ResolveProviderSpecWithConfig(providerID string, cfg map[string]any) ProviderSpec {
-	spec := GetProviderSpec(providerID)
-	extends := configStringField(cfg, "extends")
-	if extends == "acp" {
-		if spec.Protocol != sdk.ProtocolACP {
-			spec = genericACPProviderSpec(spec.ID)
-		}
-		return applySpecOverrides(spec, providerID, cfg)
-	}
-	if extends == "" || extends == providerID {
-		return applySpecOverrides(spec, providerID, cfg)
-	}
-	base := GetProviderSpec(extends)
-	// A base that resolved to the generic ACP fallback carries nothing worth inheriting; keep the
-	// provider's own id and let it behave as a plain ACP agent.
-	if base.ID != extends {
-		return applySpecOverrides(spec, providerID, cfg)
-	}
-	derived := base
-	derived.ID = providerID
-	return applySpecOverrides(derived, providerID, cfg)
-}
-
-// applySpecOverrides stamps the cosmetic and launch overrides a config entry carries.
-func applySpecOverrides(spec ProviderSpec, providerID string, cfg map[string]any) ProviderSpec {
-	spec.ID = providerID
-	if label := configStringField(cfg, "label"); label != "" {
-		spec.Label = label
-	} else if spec.Label == "" {
-		spec.Label = providerID
-	}
-	if description := configStringField(cfg, "description"); description != "" {
-		spec.Description = description
-	}
-	if argv, err := configCommandArgv(cfg); err == nil && len(argv) > 0 {
-		spec.Binary = argv[0]
-		// An ACP provider's command names the exact argv that starts its stdio agent
-		// (`hermes acp`, `npx -y pkg --acp`). The generic ACP spec defaults to `--acp`, which is
-		// wrong for any agent whose ACP flag is a subcommand or whose launcher is a package runner.
-		// The configured tail replaces the default; native protocols keep their own launch args.
-		if spec.Protocol == sdk.ProtocolACP {
-			spec.DefaultArgs = argv[1:]
-		}
-	}
-	return spec
-}
-
-// ProviderSpecForLaunch resolves the spec and the argv a config entry asks for.
-//
-// The returned argv is the full launch command including the binary, because a profile's command
-// may be `[interpreter, script]` and the script is not an optional extra — passing only the
-// interpreter made such a provider start the wrong program with pi's flags.
-func ProviderSpecForLaunch(providerID string, cfg map[string]any) (ProviderSpec, []string, error) {
-	spec := ResolveProviderSpecWithConfig(providerID, cfg)
-	argv, err := configCommandArgv(cfg)
-	if err != nil {
-		return spec, nil, fmt.Errorf("providers.%s.%w", providerID, err)
-	}
-	spec.Models = MergeProviderModels(spec.ID, cfg, spec.Models)
-	return spec, argv, nil
 }
 
 // IsConfiguredProvider reports whether the daemon config declares this provider id.

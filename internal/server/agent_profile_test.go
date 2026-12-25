@@ -62,6 +62,8 @@ func TestCreateAgentValidatesLaunchSelectionBeforeWorktree(t *testing.T) {
 func TestCreateAgentRejectsMixedLaunchSources(t *testing.T) {
 	srv := newAgentCreateTestServer(t)
 	for _, tc := range []struct{ request, want string }{
+		{`{"config":{"provider":""}}`, "provider id is required"},
+		{`{"launchSelection":{"provider":""}}`, "provider id is required"},
 		{`{"agentProfile":"Design","launchSelection":{"provider":"mock"}}`, "Agent profile conflicts with explicit launch settings"},
 		{`{"config":{"providerOptions":{"reasoningEffort":"high"}},"launchSelection":{"provider":"mock"}}`, "Launch selection conflicts with explicit launch settings"},
 		{`{"config":{"model":"other"},"launchSelection":{"provider":"mock"}}`, "Launch selection conflicts with explicit launch settings"},

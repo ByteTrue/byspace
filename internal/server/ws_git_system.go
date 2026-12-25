@@ -1459,9 +1459,6 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 
 	case "provider_diagnostic_request":
 		prov := strings.TrimSpace(base.Provider)
-		if prov == "" {
-			prov = "pi"
-		}
 		// Bound the probe: resolving a command runs `--version` for each PATH candidate, and the
 		// response must still arrive when a CLI hangs. The answer is the daemon's own view — a
 		// hardcoded "healthy" is what hid an install the daemon could not see.

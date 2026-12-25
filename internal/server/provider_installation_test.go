@@ -70,6 +70,7 @@ func TestInstallationLaunchPreservesProviderSpecificArgv(t *testing.T) {
 	entries := map[string]any{
 		"copilot":   map[string]any{"enabled": true, "extends": "acp", "command": []any{"controlled-node", "copilot.mjs", "--acp"}},
 		"opencode":  map[string]any{"enabled": true, "command": []any{"controlled-opencode acp"}},
+		"team-pi":   map[string]any{"extends": "custom-pi"},
 		"custom-pi": map[string]any{"extends": "pi", "command": []any{"controlled-node", "pi.mjs", "--config", "local.json"}},
 	}
 	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": entries}); err != nil {
@@ -78,6 +79,7 @@ func TestInstallationLaunchPreservesProviderSpecificArgv(t *testing.T) {
 	for _, tt := range []struct{ id, kind, command, args string }{
 		{"copilot", "copilot", "controlled-node", "copilot.mjs"},
 		{"opencode", "opencode", "controlled-opencode", ""},
+		{"team-pi", "pi", "controlled-node", "pi.mjs|--config|local.json"},
 		{"custom-pi", "pi", "controlled-node", "pi.mjs|--config|local.json"},
 	} {
 		launch, err := srv.installationLaunch(tt.id)

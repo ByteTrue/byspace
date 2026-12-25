@@ -21,7 +21,14 @@ func effectiveLaunchConfig(cfg LaunchConfig) (LaunchConfig, error) {
 // never this result. Config is an entry from EffectiveProviderConfigs; own is raw Agent input.
 // ACP params remain host configuration, not session option defaults.
 func EffectiveProviderOptions(provider string, config, own map[string]any) (map[string]any, error) {
-	spec := ResolveProviderSpecWithConfig(provider, config)
+	p, err := resolveLaunchEntry(provider, config)
+	if err != nil {
+		return nil, err
+	}
+	return effectiveOptions(p.spec, p.config, own)
+}
+
+func effectiveOptions(spec ProviderSpec, config, own map[string]any) (map[string]any, error) {
 	var defaults map[string]any
 	if spec.Protocol != "acp" {
 		raw := configuredOptions(config)
@@ -29,7 +36,7 @@ func EffectiveProviderOptions(provider string, config, own map[string]any) (map[
 			var ok bool
 			defaults, ok = raw.(map[string]any)
 			if !ok {
-				return nil, fmt.Errorf("provider %q options must be an object", provider)
+				return nil, fmt.Errorf("provider %q options must be an object", spec.ID)
 			}
 		}
 	}

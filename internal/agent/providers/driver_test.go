@@ -52,7 +52,7 @@ func TestBuiltinsStartEnabled(t *testing.T) {
 		byID[id] = enabled
 	}
 
-	for _, spec := range BuiltinProviders {
+	for _, spec := range BuiltinProviders() {
 		enabled, present := byID[spec.ID]
 		if !present {
 			t.Fatalf("%s is missing from the catalog", spec.ID)

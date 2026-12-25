@@ -118,7 +118,7 @@ func TestProviderSwitchCapabilityObservationsAreTargetOnlyAndAtomic(t *testing.T
 			err     error
 		}, 1)
 		go func() {
-			mp, unlock, err := f.server.switchProviderForTurn(context.Background(), f.id, providerSwitchSelection{launchSelection: launchSelection{Provider: "target"}}, false, "")
+			mp, unlock, err := f.server.switchProviderForTurn(context.Background(), f.id, providerSwitchSelection{launchSelection: launchSelection{Provider: new("target")}}, false, "")
 			done <- struct {
 				mp      *managedPi
 				release func()
@@ -182,7 +182,7 @@ func TestProviderSwitchCapabilityObservationsAreTargetOnlyAndAtomic(t *testing.T
 		f, old, before := sourceCapabilityFixture(t)
 		target := &switchCapabilitySession{caps: targetCaps, modes: targetModes}
 		controlledTargetLaunch(f, target, errors.New("controlled target launch failure"), nil, nil)
-		_, _, err := f.server.switchProviderForTurn(context.Background(), f.id, providerSwitchSelection{launchSelection: launchSelection{Provider: "target"}}, false, "")
+		_, _, err := f.server.switchProviderForTurn(context.Background(), f.id, providerSwitchSelection{launchSelection: launchSelection{Provider: new("target")}}, false, "")
 		if err == nil {
 			t.Fatal("launch failure accepted")
 		}
@@ -198,7 +198,7 @@ func TestProviderSwitchCapabilityObservationsAreTargetOnlyAndAtomic(t *testing.T
 		old.session.AppendTimelineItem(sdk.TimelineItem{Type: "custom_message", Details: make(chan struct{})})
 		target := &switchCapabilitySession{caps: targetCaps, modes: targetModes}
 		controlledTargetLaunch(f, target, nil, nil, nil)
-		_, _, err := f.server.switchProviderForTurn(context.Background(), f.id, providerSwitchSelection{launchSelection: launchSelection{Provider: "target"}}, false, "")
+		_, _, err := f.server.switchProviderForTurn(context.Background(), f.id, providerSwitchSelection{launchSelection: launchSelection{Provider: new("target")}}, false, "")
 		if err == nil {
 			t.Fatal("commit failure accepted")
 		}
@@ -213,7 +213,7 @@ func TestProviderSwitchCapabilityObservationsAreTargetOnlyAndAtomic(t *testing.T
 		old.session = switchDestructiveClose{old.session}
 		target := &switchCapabilitySession{caps: targetCaps, modes: targetModes}
 		controlledTargetLaunch(f, target, nil, nil, nil)
-		_, _, err := f.server.switchProviderForTurn(context.Background(), f.id, providerSwitchSelection{launchSelection: launchSelection{Provider: "target"}}, false, "")
+		_, _, err := f.server.switchProviderForTurn(context.Background(), f.id, providerSwitchSelection{launchSelection: launchSelection{Provider: new("target")}}, false, "")
 		if err == nil {
 			t.Fatal("destructive close failure accepted")
 		}

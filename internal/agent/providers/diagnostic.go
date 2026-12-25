@@ -18,13 +18,7 @@ import (
 // are printed.
 func BuildProviderDiagnostic(ctx context.Context, providerID, piCommandOverride string, cfg map[string]any) string {
 	id := strings.TrimSpace(providerID)
-	if id == "" {
-		id = "pi"
-	}
-	launch := LaunchConfig{Provider: id, ProviderConfig: cfg, Env: acpConformanceEnvironment(cfg)}
-	if id == "pi" && configStringField(cfg, "extends") != "acp" {
-		launch.CommandOverride = piCommandOverride
-	}
+	launch := LaunchConfig{Provider: id, ProviderConfig: cfg, Env: acpConformanceEnvironment(cfg), PiCommand: piCommandOverride}
 	spec, command, argv, err := ProviderCommandForLaunch(launch)
 	if err != nil {
 		return err.Error()

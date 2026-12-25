@@ -142,141 +142,6 @@ func (spec ProviderSpec) CatalogRefreshPolicy() CatalogRefreshMode {
 	return spec.CatalogRefresh
 }
 
-var builtinThinkingOptions = []sdk.ThinkingOption{
-	{ID: "off", Label: "Off"},
-	{ID: "low", Label: "Low"},
-	{ID: "medium", Label: "Medium"},
-	{ID: "high", Label: "High"},
-}
-
-// BuiltinProviders lists the 4 core built-in agent providers matching AGENT_PROVIDER_DEFINITIONS
-// in @bytetrue/protocol/provider-manifest (Claude, Codex, OpenCode, Pi). Every other agent —
-// Copilot, Oh My Pi, Cursor, Kimi, Kiro, Trae, Z.AI, Qwen, etc. — is opt-in via "+ Add provider"
-// in config.json (extends: "acp" | <builtin>), speaking ACP through the generic host.
-var BuiltinProviders = []ProviderSpec{
-	{
-		ID:            "claude",
-		Label:         "Claude",
-		Description:   "Anthropic's official CLI for Claude models",
-		Binary:        "claude",
-		DefaultArgs:   []string{"-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose"},
-		Protocol:      "claude-stream",
-		DefaultModeID: "default",
-		Modes: []ModeDefinition{
-			{ID: "plan", Label: "Plan Mode", Description: "Analyze the codebase without executing tools or edits", Icon: "ShieldEllipsis", ColorTier: "planning"},
-			{ID: "default", Label: "Always Ask", Description: "Prompts for permission the first time a tool is used", Icon: "Shield", ColorTier: "safe"},
-			{ID: "acceptEdits", Label: "Accept File Edits", Description: "Automatically approves edit-focused tools without prompting", Icon: "ShieldPlus", ColorTier: "moderate"},
-			{ID: "auto", Label: "Auto mode", Description: "Uses a model classifier to review permission prompts automatically", Icon: "ShieldCheck", ColorTier: "moderate"},
-			{ID: "bypassPermissions", Label: "Bypass", Description: "Skip all permission prompts (use with caution)", Icon: "ShieldOff", ColorTier: "dangerous", IsUnattended: true},
-		},
-		Features: []FeatureDefinition{
-			{ID: "fast_mode", Label: "Fast Mode", Kind: "toggle", DefaultValue: false},
-		},
-		// The manifest, not a hand-written list: three models on one side and sixteen plus aliases on
-		// the other meant the picker offered a fraction of what the provider has, missing every
-		// long-context variant.
-		Models: ClaudeManifestModels(),
-	},
-	{
-		ID:            "codex",
-		Label:         "Codex",
-		Description:   "OpenAI's lightweight coding agent that runs in your terminal",
-		Binary:        "codex",
-		DefaultArgs:   []string{"app-server"},
-		Protocol:      "codex-rpc",
-		DefaultModeID: "auto",
-		Modes: []ModeDefinition{
-			{ID: "auto", Label: "Default Permissions", Description: "Edit files and run commands with Codex's default approval flow.", Icon: "Shield", ColorTier: "moderate"},
-			{ID: "auto-review", Label: "Auto-review", Description: "Same workspace-write permissions as Default, routed through auto-reviewer.", Icon: "ShieldCheck", ColorTier: "moderate"},
-			{ID: "full-access", Label: "Full Access", Description: "Edit files, run commands, and access the network without additional prompts.", Icon: "ShieldOff", ColorTier: "dangerous", IsUnattended: true},
-		},
-		Features: []FeatureDefinition{
-			{ID: "plan_mode", Label: "Plan", Description: "Switch Codex into planning-only collaboration mode", Kind: "toggle", DefaultValue: false},
-		},
-		Models: []sdk.CatalogModel{
-			{ID: "gpt-5.3-codex", Label: "GPT-5.3 Codex", Provider: "codex", IsDefault: true, IsSelectable: true, ThinkingOptions: builtinThinkingOptions, DefaultThinkingOptionID: "medium"},
-			{ID: "gpt-5.2", Label: "GPT-5.2", Provider: "codex", IsSelectable: true, ThinkingOptions: builtinThinkingOptions, DefaultThinkingOptionID: "medium"},
-		},
-	},
-	{
-		ID:            "opencode",
-		Label:         "OpenCode",
-		Description:   "Open-source coding assistant with multi-provider model support",
-		Binary:        "opencode",
-		DefaultArgs:   []string{"serve"},
-		Protocol:      "opencode-http",
-		DefaultModeID: nil,
-		Modes:         []ModeDefinition{},
-		Features:      []FeatureDefinition{},
-		Models:        []sdk.CatalogModel{},
-	},
-	{
-		ID:          "pi",
-		Label:       "Pi",
-		Description: "Minimal terminal-based coding agent with multi-provider LLM support",
-		Binary:      "pi",
-		DefaultArgs: []string{"--mode", "rpc", "--approve"},
-		Protocol:    "pi-rpc",
-		Modes:       []ModeDefinition{},
-		Features:    []FeatureDefinition{},
-		Models:      pi.DefaultFallbackModels(),
-	},
-}
-
-// GetProviderSpec returns the ProviderSpec for a given provider ID (built-in or generic ACP fallback).
-func GetProviderSpec(providerID string) ProviderSpec {
-	id := strings.TrimSpace(providerID)
-	if id == "" {
-		id = "pi"
-	}
-	for _, p := range BuiltinProviders {
-		if p.ID == id {
-			return p
-		}
-	}
-	// The scripted providers are addressable by id but are not part of the product's built-in list.
-	for _, spec := range registeredTestProviders() {
-		if spec.ID == id {
-			return spec
-		}
-	}
-	if id == "omp" {
-		return OMPProviderSpec()
-	}
-	if id == "muse" {
-		return MuseProviderSpec()
-	}
-	if isAntigravity(id) {
-		return agyProviderSpec(id)
-	}
-	return genericACPProviderSpec(id)
-}
-
-func genericACPProviderSpec(id string) ProviderSpec {
-	// These integrations negotiate their modes with the native process. The generic
-	// placeholder must not reject a mode already offered by their runtime catalog.
-	modes := []ModeDefinition{{ID: "agent", Label: "Agent"}}
-	switch id {
-	case "fx", "hermes", "hoplite", "mistral-vibe":
-		modes = []ModeDefinition{}
-	}
-	return ProviderSpec{
-		ID:             id,
-		Label:          id,
-		Description:    "Custom ACP agent provider",
-		Binary:         id,
-		DefaultArgs:    []string{"--acp"},
-		Protocol:       "acp",
-		CatalogRefresh: CatalogRefreshOnDemand,
-		Modes:          modes,
-		Features:       []FeatureDefinition{},
-		Models: []sdk.CatalogModel{
-			{ID: "default", Label: id + " Default", Provider: id, IsDefault: true, IsSelectable: true},
-		},
-		genericACP: true,
-	}
-}
-
 // isProviderLaunchAvailable checks presence without executing a launcher before discovery.
 func isProviderLaunchAvailable(cfg LaunchConfig) bool {
 	spec, command, _, err := ProviderCommandForLaunch(cfg)
@@ -306,23 +171,6 @@ func ResolveProviderCommand(ctx context.Context, command string) string {
 	}
 	// Preserve the launch error for a missing command instead of turning it into "empty command".
 	return command
-}
-
-// ServedProviderIDs returns the provider ids this daemon answers for, including the scripted ones
-// a development build registers.
-//
-// The config validator needs this: it has to accept a plain `{enabled: false}` patch for a provider
-// the daemon already serves, scripted ones included, and still require a launch command for any
-// other id the user invents.
-func ServedProviderIDs() map[string]bool {
-	out := make(map[string]bool, len(BuiltinProviders)+1)
-	for _, spec := range BuiltinProviders {
-		out[spec.ID] = true
-	}
-	for _, spec := range registeredTestProviders() {
-		out[spec.ID] = true
-	}
-	return out
 }
 
 // BuildSnapshotEntries builds the `entries` array for `get_providers_snapshot_response`,
@@ -366,23 +214,15 @@ func BuildSnapshotMetadata(piCommandOverride string, customProviders map[string]
 	return entries
 }
 
-func isCoreBuiltinProvider(id string) bool {
-	for _, spec := range BuiltinProviders {
-		if spec.ID == id {
-			return true
-		}
-	}
-	return false
-}
-
 func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalog, piCommandOverride string, customProviders map[string]any, only []string, available func(LaunchConfig) bool, claudeModels func(map[string]any) []sdk.CatalogModel) []map[string]any {
 	customProviders = EffectiveProviderConfigs(customProviders)
 	selected := func(id string) bool { return len(only) == 0 || slices.Contains(only, id) }
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	entries := make([]map[string]any, 0, len(BuiltinProviders)+len(customProviders))
-	builtinSet := make(map[string]bool, len(BuiltinProviders))
+	builtins := BuiltinProviders()
+	entries := make([]map[string]any, 0, len(builtins)+len(customProviders))
+	builtinSet := make(map[string]bool, len(builtins))
 
-	for _, spec := range BuiltinProviders {
+	for _, spec := range builtins {
 		builtinSet[spec.ID] = true
 		if !selected(spec.ID) {
 			continue
@@ -406,10 +246,7 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 		placeholderModes := spec.genericACP && len(spec.Modes) > 0
 		modesKnown := !placeholderModes || discoverCatalog == nil
 		defaultModeID := spec.DefaultModeID
-		launch := LaunchConfig{Provider: spec.ID, ProviderConfig: override}
-		if spec.Protocol == "pi-rpc" && spec.ID == "pi" {
-			launch.CommandOverride = piCommandOverride
-		}
+		launch := LaunchConfig{Provider: spec.ID, ProviderConfig: override, PiCommand: piCommandOverride}
 		configuredCatalog := hasConfiguredCatalog(spec, override)
 		_, _, _, commandErr := ProviderCommandForLaunch(launch)
 		if commandErr != nil {
@@ -660,9 +497,11 @@ func shownModelsFromConfig(cfg map[string]any) []string {
 // LaunchConfig holds the parameters needed to start any provider session.
 type LaunchConfig struct {
 	// NoSession starts a provider session without writing or resuming native conversation history.
-	NoSession        bool
-	Provider         string
-	CommandOverride  string
+	NoSession       bool
+	Provider        string
+	CommandOverride string
+	// PiCommand is the daemon override, scoped to the built-in Pi RPC adapter only.
+	PiCommand        string
 	Cwd              string
 	Model            string
 	ModelProvider    string
@@ -724,31 +563,15 @@ func piExtensionOptionsFor(cfg LaunchConfig) pi.ExtensionOptions {
 // ProviderCommandForLaunch selects the configured command without starting a process.
 // Cache identity uses this too, including while holding the catalog lock.
 func ProviderCommandForLaunch(cfg LaunchConfig) (ProviderSpec, string, []string, error) {
-	spec, argv, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig)
-	if err == nil {
-		_, err = EffectiveProviderOptions(cfg.Provider, cfg.ProviderConfig, cfg.ProviderOptions)
-	}
+	p, err := resolveLaunchEntry(cfg.Provider, cfg.ProviderConfig)
 	if err != nil {
+		return p.spec, "", nil, err
+	}
+	spec, argv := p.launchSpec()
+	if _, err := effectiveOptions(spec, p.config, cfg.ProviderOptions); err != nil {
 		return spec, "", nil, err
 	}
-	cmd := strings.TrimSpace(cfg.CommandOverride)
-	if cmd == "" {
-		envKey := strings.ToUpper(strings.ReplaceAll(spec.ID, "-", "_")) + "_COMMAND"
-		cmd = strings.TrimSpace(providerEnvironmentValue(launchEnvironment(cfg), envKey))
-	}
-	if cmd == "" && len(argv) > 0 {
-		cmd = argv[0]
-	}
-	if cmd == "" && spec.Protocol == "pi-rpc" {
-		cmd = strings.TrimSpace(providerEnvironmentValue(launchEnvironment(cfg), "PI_COMMAND"))
-		if cmd == "" {
-			cmd = strings.TrimSpace(providerEnvironmentValue(launchEnvironment(cfg), "PI_ACP_PI_COMMAND"))
-		}
-	}
-	if cmd == "" {
-		cmd = spec.Binary
-	}
-	return spec, cmd, argv, nil
+	return spec, p.command(cfg), argv, nil
 }
 
 // ResolveProviderLaunch applies the same executable resolution as session launch.
@@ -761,6 +584,10 @@ func resolveProviderLaunch(cfg LaunchConfig) (ProviderSpec, string, []string, er
 	if err != nil {
 		return spec, "", nil, err
 	}
+	return spec, resolveExecutable(spec, cmd, cfg), argv, nil
+}
+
+func resolveExecutable(spec ProviderSpec, cmd string, cfg LaunchConfig) string {
 	if cmd != "" {
 		resolveCommand := cmd
 		if spec.Protocol == "opencode-http" && strings.HasSuffix(cmd, " acp") {
@@ -777,14 +604,17 @@ func resolveProviderLaunch(cfg LaunchConfig) (ProviderSpec, string, []string, er
 			cmd = resolved
 		}
 	}
-	return spec, cmd, argv, nil
+	return cmd
 }
 
 // PiCatalogLaunch uses the same interpreter, script and flags as a normal Pi session.
 func PiCatalogLaunch(cfg LaunchConfig) (pi.LaunchOptions, error) {
-	_, command, argv, err := resolveProviderLaunch(cfg)
+	spec, command, argv, err := resolveProviderLaunch(cfg)
 	if err != nil {
 		return pi.LaunchOptions{}, err
+	}
+	if spec.Protocol != sdk.ProtocolPiRPC {
+		return pi.LaunchOptions{}, fmt.Errorf("provider %q does not speak Pi RPC", spec.ID)
 	}
 	options, err := EffectiveProviderOptions(cfg.Provider, cfg.ProviderConfig, cfg.ProviderOptions)
 	if err != nil {
@@ -798,25 +628,6 @@ func PiCatalogLaunch(cfg LaunchConfig) (pi.LaunchOptions, error) {
 		Command: command, Args: argv[min(1, len(argv)):], Cwd: cfg.Cwd, Env: cfg.Env,
 		RPCTimeout: runtimeOptions.rpcTimeout, ExtensionTimeout: runtimeOptions.extensionTimeout,
 	}, nil
-}
-
-func MuseProviderSpec() ProviderSpec {
-	return ProviderSpec{ID: "muse", Label: "Muse Code", Description: "Meta Muse Code native MSP agent", Binary: "muse", Protocol: "msp", DefaultModeID: "onRequest", Modes: []ModeDefinition{{ID: "onRequest", Label: "Default", ColorTier: "safe"}, {ID: "promptUnmatched", Label: "Ask", ColorTier: "moderate"}, {ID: "denyUnmatched", Label: "Strict", ColorTier: "safe"}, {ID: "allowAll", Label: "Full Access", ColorTier: "dangerous", IsUnattended: true}}, Features: []FeatureDefinition{}, Models: []sdk.CatalogModel{{ID: "default", Label: "Muse Default", Provider: "muse", IsDefault: true, IsSelectable: true}}}
-}
-
-func OMPProviderSpec() ProviderSpec {
-	return ProviderSpec{
-		ID: "omp", Label: "Oh My Pi", Description: "Native JSONL RPC coding agent",
-		Binary: "omp", DefaultArgs: []string{"--mode", "rpc-ui"}, Protocol: "omp-rpc",
-		DefaultModeID: "full",
-		Modes: []ModeDefinition{
-			{ID: "full", Label: "Full Access", Description: "Launches OMP with yolo approval mode so tools run without prompts.", IsUnattended: true},
-			{ID: "write", Label: "Write Approval", Description: "Launches OMP with write approval mode — reads are free, writes require approval."},
-			{ID: "ask", Label: "Always Ask", Description: "Launches OMP with always-ask approval mode for write and exec tools."},
-		},
-		Features: []FeatureDefinition{{ID: "fast_mode", Label: "Fast Mode", Kind: "toggle", DefaultValue: false}},
-		Models:   []sdk.CatalogModel{{ID: "default", Label: "OMP Default", Provider: "omp", IsDefault: true, IsSelectable: true}},
-	}
 }
 
 // StartProviderSession launches the appropriate host session for any built-in or custom provider.
@@ -842,10 +653,7 @@ func StartProviderSession(cfg LaunchConfig) (ManagedSession, error) {
 			return nil, fmt.Errorf("provider %q cannot start a session under a tool policy: only pi can enforce it", spec.ID)
 		}
 	}
-	spec, cmd, argv, err = resolveProviderLaunch(cfg)
-	if err != nil {
-		return nil, err
-	}
+	cmd = resolveExecutable(spec, cmd, cfg)
 	// A profile's command may name an interpreter plus the script to run. Dropping the tail started
 	// the interpreter with the provider's flags instead of the program the user configured.
 	var providerArgs []string
@@ -1083,28 +891,4 @@ func thinkingSetKey(options []pi.ThinkingOption, defaultID string) string {
 		return defaultID
 	}
 	return defaultID + "|" + string(b)
-}
-
-// IsKnownProvider reports whether id matches a built-in provider.
-//
-// Resuming a record whose provider this build does not register cannot work: the command it
-// names may not exist, and the resulting failure is an opaque exec error instead of a clear
-// "this agent uses a provider you do not have".
-func IsKnownProvider(id string) bool {
-	if strings.TrimSpace(id) == "" {
-		// An empty provider means "pi" for records written before providers were explicit.
-		return true
-	}
-	for _, spec := range BuiltinProviders {
-		if spec.ID == id {
-			return true
-		}
-	}
-	// A development build serves `mock`; its agents must resume after a restart like any other.
-	for _, spec := range registeredTestProviders() {
-		if spec.ID == id {
-			return true
-		}
-	}
-	return false
 }

@@ -50,7 +50,7 @@ func TestProviderSwitchRetainsPermissionAndChiefBoundaries(t *testing.T) {
 func TestProviderSwitchLaunchSelectionKeepsExplicitConfigBoundary(t *testing.T) {
 	s := newAgentCreateTestServer(t)
 	cfg := createAgentConfig{ProviderOptions: map[string]any{"sandbox_mode": "read-only"}}
-	err := s.prepareAgentLaunch(context.Background(), &cfg, "", &launchSelection{Provider: "mock"}, t.TempDir(), "", "")
+	err := s.prepareAgentLaunch(context.Background(), &cfg, "", &launchSelection{Provider: new("mock")}, t.TempDir(), "", "")
 	if err == nil || !strings.Contains(err.Error(), "conflicts") {
 		t.Fatalf("mixed caller boundaries accepted: %v", err)
 	}

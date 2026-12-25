@@ -39,7 +39,7 @@ func TestHopliteCatalogNeverProvisionsGlobalSession(t *testing.T) {
 func TestHopliteGlobalSnapshotHasNoPlaceholderCatalog(t *testing.T) {
 	config, capture := optionalACPConfig(t, "hoplite", "")
 	configured := map[string]any{"hoplite": config}
-	for _, spec := range BuiltinProviders {
+	for _, spec := range BuiltinProviders() {
 		configured[spec.ID] = map[string]any{"enabled": false}
 	}
 	entries := BuildSnapshotEntries(func(id string) ProviderCatalog {

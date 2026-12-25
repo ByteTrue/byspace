@@ -51,10 +51,6 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 		return nil, rec, modelErr
 	}
 
-	var cmdOverride string
-	if spec.Protocol == "pi-rpc" && (rec.Provider == "pi" || rec.Provider == "") {
-		cmdOverride = s.piCommand
-	}
 	// providerOptions is structured provider configuration (codex's sandbox_mode, approval_policy,
 	// sandbox_workspace_write), passed through to the adapter — not environment variables. Turning
 	// each string value into `key=value` in the child environment gave the provider nothing it
@@ -89,7 +85,7 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 	sess, err := s.startProviderSession(providers.LaunchConfig{
 		Provider:         rec.Provider,
 		ProviderConfig:   providerConfig,
-		CommandOverride:  cmdOverride,
+		PiCommand:        s.piCommand,
 		Cwd:              rec.Cwd,
 		Model:            modelID,
 		ModelProvider:    modelProvider,

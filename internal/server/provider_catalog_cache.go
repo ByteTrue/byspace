@@ -73,8 +73,8 @@ func providerCatalogConfigHash(cfg map[string]any, piCommandOverride string) str
 			pickers[id] = providers.ClaudeCatalogSettings(entry)
 		}
 	}
-	runtimeIdentity := make(map[string]string, len(providers.BuiltinProviders)+len(entries))
-	for _, spec := range providers.BuiltinProviders {
+	runtimeIdentity := make(map[string]string, len(entries))
+	for _, spec := range providers.BuiltinProviders() {
 		if _, configured := entries[spec.ID]; configured {
 			continue
 		}
@@ -92,11 +92,7 @@ func providerCatalogConfigHash(cfg map[string]any, piCommandOverride string) str
 }
 
 func providerCatalogLaunch(id string, config map[string]any, piCommandOverride string) providers.LaunchConfig {
-	launch := providers.LaunchConfig{Provider: id, ProviderConfig: config, Env: providers.ProviderEnvironment(os.Environ(), config)}
-	if id == "pi" && providers.ResolveProviderSpecWithConfig(id, config).Protocol == "pi-rpc" {
-		launch.CommandOverride = piCommandOverride
-	}
-	return launch
+	return providers.LaunchConfig{Provider: id, ProviderConfig: config, PiCommand: piCommandOverride, Env: providers.ProviderEnvironment(os.Environ(), config)}
 }
 
 func providerCatalogRuntimeCommand(id string, config map[string]any, piCommandOverride string) string {

@@ -284,9 +284,7 @@ func (s *Server) discoveredModels(ctx context.Context, providerID, cwd string) [
 	spec := providers.ResolveProviderSpecWithConfig(providerID, config)
 	switch spec.Protocol {
 	case "pi-rpc":
-		if providerID == "pi" {
-			launch.CommandOverride = s.piCommand
-		}
+		launch.PiCommand = s.piCommand
 		return s.probePiLaunch(ctx, launch)
 	case "codex-rpc":
 		_, command, argv, err := providers.ResolveProviderLaunch(launch)

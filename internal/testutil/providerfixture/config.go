@@ -21,7 +21,7 @@ func Configure(t *testing.T, homeDir, piCommand string) string {
 	if entries == nil {
 		entries = make(map[string]any)
 	}
-	for _, spec := range providers.BuiltinProviders {
+	for _, spec := range providers.BuiltinProviders() {
 		missing := filepath.Join(homeDir, "uninstalled-providers", spec.ID)
 		if raw, explicit := entries[spec.ID]; explicit {
 			entry, _ := raw.(map[string]any)

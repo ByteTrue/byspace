@@ -10,6 +10,32 @@ import (
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
+func TestMissingProviderNeverSelectsPi(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	for _, kind := range []string{"list_provider_models_request", "list_provider_modes_request", "list_provider_features_request", "provider_diagnostic_request"} {
+		t.Run(kind, func(t *testing.T) {
+			payload := availabilityRPC(t, srv, t.Context(), kind, map[string]any{"provider": "  "})
+			message, _ := payload["error"].(string)
+			if kind == "provider_diagnostic_request" {
+				message, _ = payload["diagnostic"].(string)
+			}
+			if payload["provider"] != "" || !strings.Contains(message, "provider id is required") {
+				t.Fatalf("missing selection = %#v", payload)
+			}
+		})
+	}
+	for _, kind := range []string{"import_agent_request", "resume_agent_request", "create_agent_request"} {
+		t.Run(kind, func(t *testing.T) {
+			sink := &recordingSink{}
+			srv.handleSessionMessage(t.Context(), sink, []byte(`{"type":"`+kind+`","requestId":"empty","providerHandleId":"session","config":{"provider":"  "}}`))
+			status := lastSessionPayload[struct{ Status, Error string }](t, sink, "status")
+			if status.Status != "agent_create_failed" || !strings.Contains(status.Error, "provider id is required") {
+				t.Fatalf("missing selection = %+v", status)
+			}
+		})
+	}
+}
+
 func TestSessionProviderResolvesConfiguredAndKnownNativeBases(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	_, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{
@@ -224,7 +250,7 @@ func TestDerivedPiBackedHistoryPolicy(t *testing.T) {
 		provider string
 		want     bool
 	}{
-		{"", true}, {"pi", true}, {"work-pi", true}, {"team-pi", true},
+		{"", false}, {"pi", true}, {"work-pi", true}, {"team-pi", true},
 		{"acp-pi", false}, {"bad-pi", false}, {"claude", false}, {"missing", false},
 	} {
 		if got := srv.providerIsPiBacked(tc.provider); got != tc.want {

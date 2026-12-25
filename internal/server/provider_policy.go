@@ -3,7 +3,6 @@ package server
 import (
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -23,9 +22,6 @@ func (s *Server) recordIsPiBacked(rec store.AgentRecord) bool {
 }
 
 func (s *Server) providerIsPiBacked(provider string) bool {
-	if provider == "" {
-		return true
-	}
 	spec, _, err := s.resolveConfiguredProvider(provider)
 	return err == nil && sdk.IsPiRPCProtocol(spec.Protocol)
 }
@@ -72,11 +68,8 @@ func (s *Server) resolveConfiguredProvider(provider string) (providers.ProviderS
 
 func (s *Server) resolveConfiguredProviderIn(provider string, daemonConfig map[string]any) (providers.ProviderSpec, map[string]any, error) {
 	rawProviders, _ := daemonConfig["providers"].(map[string]any)
-	effective := providers.EffectiveProviderConfigs(rawProviders)
-	cfg, _ := effective[provider].(map[string]any)
-	entry, _ := rawProviders[provider].(map[string]any)
-	spec, err := providers.ResolveConfiguredProviderSpec(provider, entry, rawProviders)
-	return spec, cfg, err
+	resolved, err := providers.ResolveProvider(provider, rawProviders)
+	return resolved.Spec(), resolved.Config(), err
 }
 
 func providerValidationDetails(err error) *ProviderValidationFailure {
@@ -102,25 +95,16 @@ func validateDaemonSettings(config map[string]any) error {
 		return err
 	}
 	raw, _ := config["providers"].(map[string]any)
-	effective := providers.EffectiveProviderConfigs(raw)
 	for id, value := range raw {
 		entry, _ := value.(map[string]any)
 		if entry["enabled"] == false {
 			continue
 		}
-		spec, err := providers.ResolveConfiguredProviderSpec(id, entry, raw)
+		resolved, err := providers.ResolveProvider(id, raw)
 		if err != nil {
 			return &ProviderValidationFailure{Code: invalidProviderConfig, Provider: id, Reason: err.Error()}
 		}
-		if !sdk.IsACPProtocol(spec.Protocol) {
-			continue
-		}
-		launchConfig, _ := effective[id].(map[string]any)
-		_, argv, err := providers.ProviderSpecForLaunch(id, launchConfig)
-		if err != nil {
-			return &ProviderValidationFailure{Code: invalidProviderConfig, Provider: id, Reason: err.Error()}
-		}
-		if len(argv) == 0 || strings.TrimSpace(argv[0]) == "" {
+		if sdk.IsACPProtocol(resolved.Spec().Protocol) && !resolved.HasCommand() {
 			return &ProviderValidationFailure{Code: invalidProviderConfig, Provider: id, Reason: "ACP providers need a configured command"}
 		}
 	}

@@ -270,7 +270,7 @@ func TestCodexLegacyLaunchSelectionUsesNativeFastAlias(t *testing.T) {
 	model := "vendor/model-a"
 	for _, legacy := range []map[string]any{{"fast_mode": true, "plan_mode": true}, {"service_tier": "fast", "plan_mode": true}} {
 		cfg := &createAgentConfig{}
-		selection := &launchSelection{Provider: "derived-codex", Model: &model, FeatureValues: legacy}
+		selection := &launchSelection{Provider: new("derived-codex"), Model: &model, FeatureValues: legacy}
 		if err := srv.prepareAgentLaunch(t.Context(), cfg, "", selection, mp.recordSnapshot().Cwd, "", ""); err != nil {
 			t.Fatal(err)
 		}

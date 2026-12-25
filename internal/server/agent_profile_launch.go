@@ -11,7 +11,7 @@ import (
 )
 
 type launchSelection struct {
-	Provider         string         `json:"provider"`
+	Provider         *string        `json:"provider"`
 	Model            *string        `json:"model"`
 	ThinkingOptionID *string        `json:"thinkingOptionId"`
 	ModeID           *string        `json:"modeId"`
@@ -33,10 +33,13 @@ type createAgentConfig struct {
 // Resolve and validate catalog selections before any workspace or worktree mutation.
 // The composer supplies a complete config that can include provider-native settings.
 func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig, target string, selection *launchSelection, cwd, workspaceID, caller string) error {
+	if cfg.Provider != nil && strings.TrimSpace(*cfg.Provider) == "" {
+		return fmt.Errorf("provider id is required")
+	}
 	if target == "" && selection == nil {
 		return nil
 	}
-	explicit := cfg.Provider != "" || cfg.Model != nil || cfg.ModeID != nil || cfg.ThinkingOptionID != nil || cfg.SystemPrompt != nil || cfg.FeatureValues != nil || cfg.ProviderOptions != nil
+	explicit := cfg.Provider != nil || cfg.Model != nil || cfg.ModeID != nil || cfg.ThinkingOptionID != nil || cfg.SystemPrompt != nil || cfg.FeatureValues != nil || cfg.ProviderOptions != nil
 	if target != "" {
 		if selection != nil || explicit {
 			return fmt.Errorf("Agent profile conflicts with explicit launch settings")
@@ -46,8 +49,8 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 			return err
 		}
 		p := profiles[0]
-		cfg.Provider = strings.TrimSpace(p.Provider)
-		if cfg.Provider == "" {
+		cfg.Provider = new(strings.TrimSpace(p.Provider))
+		if *cfg.Provider == "" {
 			return fmt.Errorf("Agent profile %q has no provider", target)
 		}
 		cfg.Model = profileValue(p.Model)
@@ -68,7 +71,10 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 		}
 		cwd = ws.Cwd
 	}
-	provider := firstNonEmptyTrimmed(cfg.Provider, "pi")
+	provider := strings.TrimSpace(derefOr(cfg.Provider, ""))
+	if provider == "" {
+		return fmt.Errorf("provider id is required")
+	}
 	override := s.providerConfigFor(provider)
 	if !providers.IsKnownProvider(provider) && override == nil {
 		return fmt.Errorf("unknown provider %q", provider)
@@ -172,7 +178,7 @@ func (s *Server) providerModels(ctx context.Context, prov, cwd string, providerC
 		models = providers.ClaudeModelsWithSettings(s.providerConfigFor(prov))
 	}
 	if len(models) == 0 && spec.Protocol == "pi-rpc" {
-		models = s.probePiLaunch(ctx, providers.LaunchConfig{Provider: prov, ProviderConfig: providerCfg, Cwd: cwd})
+		models = s.probePiLaunch(ctx, providers.LaunchConfig{Provider: prov, ProviderConfig: providerCfg, Cwd: cwd, PiCommand: s.piCommand})
 	}
 	if len(models) == 0 {
 		models = spec.Models

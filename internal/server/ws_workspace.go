@@ -546,7 +546,7 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		failImport("invalid resume or import request")
 		return
 	}
-	provider := providerOrDefault(req.Provider)
+	provider := strings.TrimSpace(req.Provider)
 	spec, err := s.sessionProvider(provider)
 	if err != nil {
 		failImport(err.Error())
@@ -1416,13 +1416,6 @@ func normalizedProviderHandle(handle string) string {
 //
 // Ported from IMPORT_SESSION_SEARCH_SCAN_LIMIT.
 const importSessionSearchScanLimit = 500
-
-func providerOrDefault(provider string) string {
-	if trimmed := strings.TrimSpace(provider); trimmed != "" {
-		return trimmed
-	}
-	return "pi"
-}
 
 // clearTerminalAttention drops a terminal's attention marker and tells every client.
 //

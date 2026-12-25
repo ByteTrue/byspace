@@ -25,6 +25,10 @@ type providerSwitchSelection struct {
 // prepared target has no event subscription and cannot publish or own this chat
 // before the durable commit. An error before commit leaves the original record.
 func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice providerSwitchSelection, interrupt bool, caller string) (*managedPi, func(), error) {
+	provider := strings.TrimSpace(derefOr(choice.Provider, ""))
+	if provider == "" {
+		return nil, nil, errors.New("provider is required")
+	}
 	old, err := s.ensureAgentLoaded(id)
 	if err != nil {
 		return nil, nil, err
@@ -43,7 +47,7 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 	if agentlabels.IsChiefSession(old.recordSnapshot().Labels) {
 		return fail(errors.New("Chief sessions cannot switch providers"))
 	}
-	if old.recordSnapshot().Provider == choice.Provider {
+	if old.recordSnapshot().Provider == provider {
 		if err := s.applyQueuedSwitchSettings(ctx, old, choice, caller); err != nil {
 			return fail(err)
 		}
@@ -51,9 +55,6 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 		old.admittedPrompts++
 		s.mu.Unlock()
 		return old, release, nil
-	}
-	if strings.TrimSpace(choice.Provider) == "" {
-		return fail(errors.New("provider is required"))
 	}
 	// Never reinterpret steer as permission to move a running conversation.
 	if (old.session.Status() == "running") && !interrupt {
@@ -75,7 +76,7 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 	// Preserve only shared launch configuration, never a source provider's modes,
 	// feature values, or provider options (including approval settings).
 	target := rec.Clone()
-	target.Provider = choice.Provider
+	target.Provider = provider
 	target.Persistence = nil
 	target.RuntimeInfo = nil
 	target.Usage = nil
@@ -108,7 +109,7 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 	target.ProviderHistory = history
 	sess, target, err := s.prepareAgentSession(target)
 	if err != nil {
-		return fail(fmt.Errorf("start %s: %w", choice.Provider, err))
+		return fail(fmt.Errorf("start %s: %w", provider, err))
 	}
 	keep := false
 	defer func() {

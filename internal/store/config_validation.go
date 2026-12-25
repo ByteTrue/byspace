@@ -538,12 +538,8 @@ func toInt64Value(value any) (int64, bool) {
 	}
 }
 
-var builtinProviderIDs = map[string]bool{
-	"claude": true, "codex": true, "opencode": true, "pi": true,
-}
-
 func canLaunchProvider(id string, config map[string]any, served map[string]bool) bool {
-	if builtinProviderIDs[id] || served[id] {
+	if served[id] {
 		return true
 	}
 	if commandValue(config["command"]) != "" {
@@ -579,6 +575,9 @@ func validateProviders(raw any, served map[string]bool) error {
 		return &ProviderConfigError{Reason: "must be an object keyed by provider id"}
 	}
 	for id, entry := range providers {
+		if strings.TrimSpace(id) == "" {
+			return &ProviderConfigError{Reason: "provider id is required"}
+		}
 		config, isObject := entry.(map[string]any)
 		if !isObject {
 			return &ProviderConfigError{Provider: id, Reason: "must be an object"}

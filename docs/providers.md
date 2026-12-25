@@ -854,7 +854,7 @@ launches them. See [custom-providers.md](custom-providers.md).
 
 A new **built-in** provider needs a native adapter:
 
-1. Add a `ProviderSpec` to `BuiltinProviders` in `internal/agent/providers/driver.go` (id, label, binary,
+1. Register a `ProviderSpec` in `internal/agent/providers/registry.go` (id, label, binary,
    default args, protocol, modes, features, models) and mirror it in
    `web/src/protocol/provider-manifest.ts` (`AGENT_PROVIDER_DEFINITIONS`).
 2. Implement the session. A session satisfies the `ManagedSession` interface

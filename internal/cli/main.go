@@ -1728,7 +1728,7 @@ func reportProviderHealth(stdout io.Writer) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	for _, spec := range providers.BuiltinProviders {
+	for _, spec := range providers.BuiltinProviders() {
 		path := execres.Find(ctx, spec.Binary)
 		if path == "" {
 			fmt.Fprintf(stdout, "  %-16s %s (not found)\n", spec.ID, spec.Binary)
