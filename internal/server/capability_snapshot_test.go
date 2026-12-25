@@ -463,12 +463,16 @@ func TestMalformedPersistedCommandHasNoCapabilityPromises(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := store.AgentRecord{Provider: "claude", CapabilitySnapshot: &sdk.CapabilitySnapshot{
+		Protocol:           sdk.ProtocolACP,
 		Capabilities:       sdk.AgentCapabilities{CanSelectModel: true},
 		RewindConversation: true, Modes: []sdk.ModeDefinition{{ID: "stale", Label: "Stale"}},
 	}}
 	got := srv.agentCapabilities(rec, nil)
 	if got.Capabilities != (sdk.AgentCapabilities{}) || got.RewindConversation || got.RewindFiles || got.RewindBoth || len(got.Modes) != 0 {
 		t.Fatalf("malformed persisted command retained a capability promise: %#v", got)
+	}
+	if got.Protocol != sdk.ProtocolACP {
+		t.Errorf("lost observed protocol: %q", got.Protocol)
 	}
 	if !rec.CapabilitySnapshot.Capabilities.CanSelectModel || len(rec.CapabilitySnapshot.Modes) != 1 {
 		t.Fatal("read mutated the stored observation")

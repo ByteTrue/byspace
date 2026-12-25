@@ -61,6 +61,16 @@ func (s *Server) capabilityAdapterKey(rec store.AgentRecord, config map[string]a
 	return fmt.Sprintf("%x", sha256.Sum256(encoded)), nil
 }
 
+// Invalid settings cannot promise operations, but an observed protocol still
+// identifies the stored transcript even when this launcher is unusable.
+func unavailableCapabilities(rec store.AgentRecord) sdk.CapabilitySnapshot {
+	snapshot := sdk.CapabilitySnapshot{Modes: []providers.ModeDefinition{}}
+	if rec.CapabilitySnapshot != nil {
+		snapshot.Protocol = rec.CapabilitySnapshot.Protocol
+	}
+	return snapshot
+}
+
 func (s *Server) agentCapabilities(rec store.AgentRecord, session providers.ManagedSession) sdk.CapabilitySnapshot {
 	config := s.providerConfigFor(rec.Provider)
 	key := ""
@@ -70,7 +80,7 @@ func (s *Server) agentCapabilities(rec store.AgentRecord, session providers.Mana
 		var err error
 		key, err = s.capabilityAdapterKey(rec, config, s.agentEnvWithCredential(rec, ""))
 		if err != nil {
-			return sdk.CapabilitySnapshot{Modes: []providers.ModeDefinition{}}
+			return unavailableCapabilities(rec)
 		}
 	}
 	if session == nil && rec.CapabilitySnapshot != nil && rec.CapabilitySnapshot.AdapterKey == key {
@@ -87,7 +97,7 @@ func (s *Server) agentCapabilities(rec store.AgentRecord, session providers.Mana
 func (s *Server) capabilitySnapshot(rec store.AgentRecord, config map[string]any, session providers.ManagedSession, key string) sdk.CapabilitySnapshot {
 	spec, _, err := providers.ProviderSpecForLaunch(rec.Provider, config)
 	if err != nil && session == nil {
-		return sdk.CapabilitySnapshot{Modes: []providers.ModeDefinition{}}
+		return unavailableCapabilities(rec)
 	}
 	caps := providers.CapabilitiesForConfig(rec.Provider, config, session)
 	if _, reports := session.(providers.CapabilityReporter); !reports && session != nil &&

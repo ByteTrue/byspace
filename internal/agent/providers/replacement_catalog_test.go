@@ -34,6 +34,15 @@ func TestSnapshotEntriesDistinguishUnknownAndEmptyModes(t *testing.T) {
 	}
 }
 
+func TestSnapshotEntriesKeepDisplayMetadataForInvalidBase(t *testing.T) {
+	cfg := map[string]any{"team": map[string]any{"extends": "missing", "label": "Team", "description": "Team configuration"}}
+	entries := buildSnapshotEntries(nil, "", cfg, []string{"team"}, func(LaunchConfig) bool { t.Fatal("invalid provider reached availability"); return false }, nil)
+	entry := providerSnapshotEntry(t, entries, "team")
+	if entry["status"] != "error" || entry["label"] != "Team" || entry["description"] != "Team configuration" {
+		t.Fatalf("unrecognized invalid entry: %#v", entry)
+	}
+}
+
 func TestReplacementCatalogRejectsMalformedCommandBeforeAvailability(t *testing.T) {
 	for _, id := range []string{"claude", "static-profile-301"} {
 		t.Run(id, func(t *testing.T) {

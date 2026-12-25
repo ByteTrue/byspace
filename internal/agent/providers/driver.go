@@ -229,7 +229,7 @@ func (b snapshotBuilder) entry(id string, cfg map[string]any, source string) map
 	launch := LaunchConfig{Provider: id, ProviderConfig: cfg, PiCommand: b.piCommand}
 	spec, _, _, err := ProviderCommandForLaunch(launch)
 	if spec.ID == "" {
-		spec = ProviderSpec{ID: id, Label: id}
+		spec = applySpecOverrides(ProviderSpec{}, id, cfg, nil)
 	}
 	// Enabled is a user preference, not executable availability: even an uninstalled
 	// provider can have history to import.
