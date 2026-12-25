@@ -54,6 +54,96 @@ function goBuildEnv() {
   };
 }
 
+function setEnvValue(env, name, value) {
+  const key = Object.keys(env).find((candidate) => candidate.toLowerCase() === name.toLowerCase());
+  for (const existing of Object.keys(env)) {
+    if (existing.toLowerCase() === name.toLowerCase() && existing !== key) delete env[existing];
+  }
+  env[key ?? name] = value;
+}
+
+function hostGoExecutable() {
+  const result = spawnSync("where.exe", ["go"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+    windowsHide: true,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const executable = result.stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find(Boolean);
+  assert.ok(executable && existsSync(executable), "could not resolve the host Go executable");
+  return executable;
+}
+
+function buildGoWrapper(root) {
+  const realGo = hostGoExecutable();
+  const sourceDir = join(root, "wrapper-source");
+  const binDir = join(root, "wrapper-bin");
+  mkdirSync(sourceDir, { recursive: true });
+  mkdirSync(binDir, { recursive: true });
+  const source = join(sourceDir, "main.go");
+  const executable = join(binDir, "go.exe");
+  writeFileSync(
+    source,
+    `package main
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+)
+
+type record struct {
+	Marker     string \`json:"marker"\`
+	GOOS       string \`json:"goos"\`
+	GOARCH     string \`json:"goarch"\`
+	CGOEnabled string \`json:"cgoEnabled"\`
+}
+
+func main() {
+	data, err := json.Marshal(record{
+		Marker:     os.Getenv("BYSPACE_FIXTURE_BUILD_MARKER"),
+		GOOS:       os.Getenv("GOOS"),
+		GOARCH:     os.Getenv("GOARCH"),
+		CGOEnabled: os.Getenv("CGO_ENABLED"),
+	})
+	if err != nil {
+		os.Exit(2)
+	}
+	if err := os.WriteFile(os.Getenv("B6_HELPER_RECORD"), data, 0o600); err != nil {
+		os.Exit(2)
+	}
+	command := exec.Command(os.Getenv("B6_HELPER_REAL_GO"), os.Args[1:]...)
+	command.Env = os.Environ()
+	command.Stdout = os.Stdout
+	command.Stderr = os.Stderr
+	command.Stdin = os.Stdin
+	if err := command.Run(); err != nil {
+		var exitError *exec.ExitError
+		if errors.As(err, &exitError) {
+			os.Exit(exitError.ExitCode())
+		}
+		os.Exit(3)
+	}
+}
+`,
+  );
+  const built = spawnSync("go", ["build", "-o", executable, source], {
+    cwd: sourceDir,
+    env: goBuildEnv(),
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 60_000,
+    windowsHide: true,
+  });
+  assert.equal(built.status, 0, built.error?.message ?? built.stderr);
+  assert.equal(existsSync(executable), true);
+  return { wrapperDir: binDir, realGo };
+}
+
 function tempDir(prefix) {
   return mkdtempSync(join(tmpdir(), prefix));
 }
@@ -736,6 +826,170 @@ try {
     cleanup(dir);
   }
 });
+
+test(
+  "audit and verify isolate the Windows helper build from ambient configuration",
+  { timeout: 120_000 },
+  async () => {
+    const root = tempDir("byspace-helper-env-isolation-");
+    try {
+      const { wrapperDir, realGo } = buildGoWrapper(root);
+      const pathKey =
+        Object.keys(process.env).find((key) => key.toLowerCase() === "path") ?? "Path";
+      const hostPath = process.env[pathKey] ?? "";
+      const driver = join(root, "driver.mjs");
+      const auditRunnerUrl = new URL("./audit-runner.mjs", import.meta.url).href;
+      const verifyParityUrl = new URL("./verify-parity.mjs", import.meta.url).href;
+      writeFileSync(
+        driver,
+        `import { writeFileSync } from "node:fs";
+const entry = process.env.B6_HELPER_ENTRY;
+const isolatedEnv = { ...process.env };
+delete isolatedEnv.BYSPACE_FIXTURE_BUILD_MARKER;
+let result;
+if (entry === "audit") {
+  const { runCommandAsync } = await import(${JSON.stringify(auditRunnerUrl)});
+  const audit = await runCommandAsync(process.execPath, ["-e", "process.exit(0)"], {
+    timeoutMs: 45_000,
+    label: "b6-helper-env-audit",
+  });
+  result = {
+    ok: audit.ok,
+    status: audit.status,
+    launchFailed: audit.launchFailed ?? null,
+    out: audit.out,
+  };
+} else {
+  const { runVerificationSteps } = await import(${JSON.stringify(verifyParityUrl)});
+  const errors = [];
+  const outcome = await runVerificationSteps(
+    [{ name: "b6-helper-env-verify", command: process.execPath, args: ["-e", "process.exit(0)"] }],
+    {
+      cwd: process.env.B6_HELPER_CASE_DIR,
+      env: isolatedEnv,
+      stdio: "ignore",
+      log: () => {},
+      errorLog: (line) => errors.push(line),
+    },
+  );
+  result = { ok: outcome.exitCode === 0, exitCode: outcome.exitCode, errors };
+}
+writeFileSync(process.env.B6_HELPER_DRIVER_OUT, JSON.stringify(result));
+`,
+      );
+      for (const entry of ["audit", "verify"]) {
+        const caseDir = join(root, entry);
+        mkdirSync(caseDir, { recursive: true });
+        const recordFile = join(caseDir, "build-record.json");
+        const outFile = join(caseDir, "driver-result.json");
+        const driverEnv = { ...process.env };
+        setEnvValue(driverEnv, "PATH", `${wrapperDir};${hostPath}`);
+        setEnvValue(driverEnv, "TEMP", caseDir);
+        setEnvValue(driverEnv, "TMP", caseDir);
+        setEnvValue(driverEnv, "TMPDIR", caseDir);
+        setEnvValue(driverEnv, "B6_HELPER_ENTRY", entry);
+        setEnvValue(driverEnv, "B6_HELPER_RECORD", recordFile);
+        setEnvValue(driverEnv, "B6_HELPER_DRIVER_OUT", outFile);
+        setEnvValue(driverEnv, "B6_HELPER_CASE_DIR", caseDir);
+        setEnvValue(driverEnv, "B6_HELPER_REAL_GO", realGo);
+        setEnvValue(driverEnv, "BYSPACE_FIXTURE_BUILD_MARKER", "fixture-build-marker");
+        setEnvValue(driverEnv, "GOOS", "linux");
+        setEnvValue(driverEnv, "GOARCH", "arm64");
+        setEnvValue(driverEnv, "CGO_ENABLED", "1");
+        const child = spawn(process.execPath, [driver], {
+          cwd: caseDir,
+          env: driverEnv,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        const { result } = captureSpawnChild(child);
+        const exit = await settleWithin(
+          result,
+          90_000,
+          `${entry} helper isolation driver never exited`,
+        );
+        assert.equal(exit.code, 0, exit.stderr);
+        assert.equal(existsSync(recordFile), true, `${entry} helper build did not run`);
+        assert.deepEqual(JSON.parse(readFileSync(recordFile, "utf8")), {
+          marker: "",
+          goos: "windows",
+          goarch: nodeGoArch(process.arch),
+          cgoEnabled: "0",
+        });
+        const driverResult = JSON.parse(readFileSync(outFile, "utf8"));
+        assert.equal(driverResult.ok, true, JSON.stringify(driverResult));
+        assert.deepEqual(
+          readdirSync(caseDir).filter((name) => name.startsWith("byspace-owned-process-")),
+          [],
+        );
+      }
+    } finally {
+      cleanup(root);
+    }
+  },
+);
+
+test(
+  "Windows helper build ignores a caller PATH that shadows the host Go toolchain",
+  { timeout: 120_000 },
+  async () => {
+    const root = tempDir("byspace-helper-caller-path-");
+    try {
+      const { wrapperDir, realGo } = buildGoWrapper(root);
+      const pathKey =
+        Object.keys(process.env).find((key) => key.toLowerCase() === "path") ?? "Path";
+      const hostPath = process.env[pathKey] ?? "";
+      const recordFile = join(root, "build-record.json");
+      const outFile = join(root, "driver-result.json");
+      const driver = join(root, "driver.mjs");
+      const auditRunnerUrl = new URL("./audit-runner.mjs", import.meta.url).href;
+      writeFileSync(
+        driver,
+        `import { writeFileSync } from "node:fs";
+import { runCommandAsync } from ${JSON.stringify(auditRunnerUrl)};
+const callerEnv = { ...process.env };
+for (const key of Object.keys(callerEnv)) {
+  if (key.toLowerCase() === "path") delete callerEnv[key];
+}
+callerEnv.PATH = process.env.B6_CALLER_PATH;
+callerEnv.BYSPACE_FIXTURE_BUILD_MARKER = "fixture-caller-path-marker";
+const result = await runCommandAsync(process.execPath, ["-e", "process.exit(0)"], {
+  timeoutMs: 45_000,
+  label: "b6-caller-path",
+  env: callerEnv,
+});
+writeFileSync(process.env.B6_HELPER_DRIVER_OUT, JSON.stringify({
+  ok: result.ok,
+  status: result.status,
+  launchFailed: result.launchFailed ?? null,
+  out: result.out,
+}));
+`,
+      );
+      const driverEnv = { ...process.env };
+      setEnvValue(driverEnv, "PATH", hostPath);
+      setEnvValue(driverEnv, "TEMP", root);
+      setEnvValue(driverEnv, "TMP", root);
+      setEnvValue(driverEnv, "TMPDIR", root);
+      setEnvValue(driverEnv, "B6_HELPER_RECORD", recordFile);
+      setEnvValue(driverEnv, "B6_HELPER_DRIVER_OUT", outFile);
+      setEnvValue(driverEnv, "B6_HELPER_REAL_GO", realGo);
+      setEnvValue(driverEnv, "B6_CALLER_PATH", `${wrapperDir};${hostPath}`);
+      const child = spawn(process.execPath, [driver], {
+        cwd: root,
+        env: driverEnv,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      const { result } = captureSpawnChild(child);
+      const exit = await settleWithin(result, 90_000, "caller PATH driver never exited");
+      assert.equal(exit.code, 0, exit.stderr);
+      assert.equal(existsSync(recordFile), false, "caller PATH shadowed the host Go toolchain");
+      const driverResult = JSON.parse(readFileSync(outFile, "utf8"));
+      assert.equal(driverResult.ok, true, JSON.stringify(driverResult));
+    } finally {
+      cleanup(root);
+    }
+  },
+);
 
 test(
   "parity reports a synchronous Windows helper build failure as could not start",
