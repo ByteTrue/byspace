@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ByteTrue/byspace/internal/terminal"
 	"github.com/coder/websocket"
@@ -325,6 +326,117 @@ func finishUploadOverWire(t *testing.T, srv *Server, sink frameSink, requestID, 
 	srv.handleBinaryFrame(t.Context(), sink, begin)
 	srv.handleBinaryFrame(t.Context(), sink, chunk)
 	srv.handleBinaryFrame(t.Context(), sink, end)
+}
+
+func TestFlowControlledHostUploadKeepsParentReadLoopLiveAfterFileEnd(t *testing.T) {
+	_, ts, _ := hostTestServer(t, filepath.Join(t.TempDir(), "home"))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	ws := dialOpenSession(t, ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", "upload-flow-owner")
+	opened := hostRPCRequest(t, ctx, ws, map[string]any{
+		"type": "hosts.link.open.request", "requestId": "upload_flow_open",
+		"channelId": "upload_flow_channel", "flowControl": true,
+	}, "hosts.link.open.response")
+	routeID, _ := opened["routeId"].(string)
+	if routeID == "" || opened["flowControl"] != true {
+		t.Fatalf("flow-controlled host link response = %+v", opened)
+	}
+
+	sendSessionFrame(t, ctx, ws, map[string]any{
+		"type": "hosts.route.frame.request", "routeId": routeID, "binary": false,
+		"data": string(mustJSONForTest(map[string]any{
+			"type": "hello", "clientId": "upload-flow-client", "clientType": "browser", "protocolVersion": 1,
+		})),
+	})
+	if info := readRouteSessionResponse(t, ctx, ws, routeID, "status", ""); info["status"] != "server_info" {
+		t.Fatalf("host channel status = %+v, want server_info", info)
+	}
+	ackHostLinkFrame := func(sequence uint64) {
+		t.Helper()
+		sendSessionFrame(t, ctx, ws, map[string]any{
+			"type": "hosts.link.ack.request", "routeId": routeID, "sequence": sequence,
+		})
+	}
+	ackHostLinkFrame(1)
+
+	const requestID = "upload_flow_request"
+	const body = "host-link upload"
+	sendRouteSessionFrame(t, ctx, ws, routeID, map[string]any{
+		"type": "file.upload.request", "requestId": requestID, "fileName": "note.txt",
+		"mimeType": "text/plain", "size": len(body), "modifiedAt": "",
+	})
+	accepted := readRouteSessionResponse(t, ctx, ws, routeID, "file.upload.accepted", requestID)
+	if accepted["uploadId"] == "" {
+		t.Fatalf("upload accepted response = %+v", accepted)
+	}
+	ackHostLinkFrame(2)
+
+	begin, chunk, end := uploadFrameBytes(t, requestID, "note.txt", body)
+	for _, frame := range [][]byte{begin, chunk, end} {
+		routed, err := encodeHostRouteFrame(routeID, frame)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ws.Write(ctx, websocket.MessageBinary, routed); err != nil {
+			t.Fatalf("write routed file frame: %v", err)
+		}
+	}
+	response := readRouteSessionResponse(t, ctx, ws, routeID, "file.upload.response", requestID)
+	if response["error"] != nil {
+		t.Fatalf("routed upload failed: %+v", response)
+	}
+	file, _ := response["file"].(map[string]any)
+	path, _ := file["path"].(string)
+	if path == "" {
+		t.Fatalf("successful upload response has no path: %+v", response)
+	}
+
+	// The response has been written to the real parent socket but is not ACKed
+	// yet. A malformed retry must not cancel it, and a valid same-key replacement
+	// must not delete the file already named by the successful response.
+	sendRouteSessionFrame(t, ctx, ws, routeID, map[string]any{
+		"type": "file.upload.request", "requestId": requestID, "fileName": "bad-replacement.txt",
+		"mimeType": "text/plain", "size": len(body),
+	})
+	invalidRetry := readRouteSessionResponse(t, ctx, ws, routeID, "file.upload.response", requestID)
+	if invalidRetry["error"] == nil {
+		t.Fatalf("malformed replacement response = %+v, want error", invalidRetry)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("malformed retry removed the successful upload before ACK: %v", err)
+	}
+
+	sendRouteSessionFrame(t, ctx, ws, routeID, map[string]any{
+		"type": "file.upload.request", "requestId": requestID, "fileName": "replacement.txt",
+		"mimeType": "text/plain", "size": len(body), "modifiedAt": "",
+	})
+	validRetry := readRouteSessionResponse(t, ctx, ws, routeID, "file.upload.response", requestID)
+	if validRetry["error"] == nil {
+		t.Fatalf("same-key replacement response = %+v, want error while the prior reply is pending", validRetry)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("same-key replacement removed the successful upload before ACK: %v", err)
+	}
+	ackHostLinkFrame(3)
+	ackHostLinkFrame(4)
+	ackHostLinkFrame(5)
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("successfully delivered upload disappeared after ACK: %v", err)
+	}
+
+	// A real Host Link sends its ACK on this same WebSocket. The next ping is
+	// observable proof that the daemon read and settled that ACK after FileEnd.
+	probeCtx, stopProbe := context.WithTimeout(ctx, time.Second)
+	defer stopProbe()
+	if err := ws.Write(probeCtx, websocket.MessageText, mustJSONForTest(map[string]any{
+		"type": "session", "message": map[string]any{"type": "ping", "requestId": "after_upload_ack"},
+	})); err != nil {
+		t.Fatal(err)
+	}
+	pong := readUntilSessionType(t, probeCtx, ws, "pong", "")
+	if pong["requestId"] != "after_upload_ack" {
+		t.Fatalf("post-upload pong = %+v", pong)
+	}
 }
 
 func TestUploadFinalResponseFailureDiscardsReadyFile(t *testing.T) {

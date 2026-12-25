@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -88,10 +89,19 @@ func (s *Server) discardSinkUploads(sink frameSink) {
 	}
 }
 
+func isFlowControlledHostUpload(sink frameSink) bool {
+	channelSink, ok := sink.(*hostChannelSink)
+	return ok && channelSink.channel.flow != nil
+}
+
 func (s *Server) cancelPendingUpload(key uploadKey) {
 	s.mu.Lock()
 	previous := s.pendingUploads[key]
-	delete(s.pendingUploads, key)
+	if isFlowControlledHostUpload(key.sink) && previous != nil && previous.ready {
+		previous = nil
+	} else {
+		delete(s.pendingUploads, key)
+	}
 	s.mu.Unlock()
 	if previous != nil {
 		discardUpload(previous)
@@ -149,6 +159,11 @@ func (s *Server) beginUpload(sink frameSink, requestID, fileName, mimeType strin
 	upload.timer = time.AfterFunc(StaleUploadTimeout, expire)
 	// Completion takes upload.mu first. Never wait for the file under s.mu.
 	previous := s.pendingUploads[key]
+	if isFlowControlledHostUpload(key.sink) && previous != nil && previous.ready {
+		s.mu.Unlock()
+		discardUpload(upload)
+		return nil, fmt.Errorf("upload request is already completing")
+	}
 	s.pendingUploads[key] = upload
 	s.mu.Unlock()
 	if previous != nil {
@@ -311,6 +326,37 @@ func (s *Server) failUpload(upload *pendingUpload, message string) *uploadFrameR
 	upload.timer.Stop()
 	_ = os.RemoveAll(filepath.Dir(upload.path))
 	return &uploadFrameReply{upload: upload, response: map[string]any{"requestId": upload.key.requestID, "file": nil, "error": message}}
+}
+
+func (s *Server) deliverUploadFrameReply(ctx context.Context, sink frameSink, reply *uploadFrameReply) {
+	deliver := func(deliveryCtx context.Context) {
+		if err := s.sendSessionMsg(deliveryCtx, sink, "file.upload.response", reply.response); err != nil {
+			s.abandonUpload(reply.upload)
+		} else {
+			s.takeUpload(reply.upload) // Delivery transfers ownership to the client.
+		}
+	}
+
+	if !isFlowControlledHostUpload(sink) {
+		deliver(ctx)
+		return
+	}
+	if !s.beginInboundHandler() {
+		s.abandonUpload(reply.upload)
+		return
+	}
+	channelSink, _ := sink.(*hostChannelSink)
+	channel := channelSink.channel
+	channel.mu.Lock()
+	deliveryCtx := ctx
+	if channel.inbound != nil {
+		deliveryCtx = channel.inbound.rpcCtx
+	}
+	channel.mu.Unlock()
+	go func() {
+		defer s.inboundHandlers.Done()
+		deliver(deliveryCtx)
+	}()
 }
 
 // sanitizeUploadFileName strips anything that would escape the staging directory.

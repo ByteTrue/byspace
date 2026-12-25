@@ -1568,11 +1568,7 @@ func (s *Server) handleBinaryFrame(ctx context.Context, sink frameSink, raw []by
 			return
 		}
 		if reply := s.receiveUploadFrame(sink, fileFrame); reply != nil {
-			if err := s.sendSessionMsg(ctx, sink, "file.upload.response", reply.response); err != nil {
-				s.abandonUpload(reply.upload)
-			} else {
-				s.takeUpload(reply.upload) // Delivery transfers ownership to the client.
-			}
+			s.deliverUploadFrameReply(ctx, sink, reply)
 		}
 		return
 	}

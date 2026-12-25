@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 )
 
@@ -101,11 +102,56 @@ func parseFirstAgentJSONInt(raw json.RawMessage, min int) (int, bool) {
 	if len(trimmed) == 0 || isFirstAgentJSONNull(trimmed) {
 		return 0, false
 	}
-	var value int
-	if json.Unmarshal(trimmed, &value) != nil || value < min {
+	var value float64
+	maxInt := float64(int(^uint(0) >> 1))
+	if json.Unmarshal(trimmed, &value) != nil || math.IsInf(value, 0) || math.IsNaN(value) ||
+		math.Trunc(value) != value || value < float64(min) || value > float64(1<<53-1) || value > maxInt {
 		return 0, false
 	}
-	return value, true
+	return int(value), true
+}
+
+func canonicalizeFirstAgentJSONNumbers(raw json.RawMessage) json.RawMessage {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return raw
+	}
+	switch trimmed[0] {
+	case '{':
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(trimmed, &fields) != nil {
+			return trimmed
+		}
+		for key, value := range fields {
+			fields[key] = canonicalizeFirstAgentJSONNumbers(value)
+		}
+		if encoded, err := json.Marshal(fields); err == nil {
+			return encoded
+		}
+	case '[':
+		var values []json.RawMessage
+		if json.Unmarshal(trimmed, &values) != nil {
+			return trimmed
+		}
+		for index, value := range values {
+			values[index] = canonicalizeFirstAgentJSONNumbers(value)
+		}
+		if encoded, err := json.Marshal(values); err == nil {
+			return encoded
+		}
+	default:
+		if trimmed[0] == '-' || (trimmed[0] >= '0' && trimmed[0] <= '9') {
+			var value float64
+			maxInt := float64(int(^uint(0) >> 1))
+			if json.Unmarshal(trimmed, &value) == nil && !math.IsInf(value, 0) && !math.IsNaN(value) &&
+				math.Trunc(value) == value && math.Abs(value) <= float64(1<<53-1) && math.Abs(value) <= maxInt {
+				if encoded, err := json.Marshal(int(value)); err == nil {
+					return encoded
+				}
+			}
+		}
+	}
+	return trimmed
 }
 
 func firstAgentRequiredString(fields firstAgentJSONObject, key string) (string, bool) {
@@ -383,6 +429,9 @@ func parseFirstAgentAttachment(raw json.RawMessage) (promptAttachment, bool) {
 		if value, present := fields[key]; present {
 			filtered[key] = value
 		}
+	}
+	for key, value := range filtered {
+		filtered[key] = canonicalizeFirstAgentJSONNumbers(value)
 	}
 	encoded, err := json.Marshal(filtered)
 	if err != nil {

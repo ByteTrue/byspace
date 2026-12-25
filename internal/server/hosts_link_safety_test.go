@@ -350,6 +350,29 @@ func TestHostRPCValidationRules(t *testing.T) {
 	}, "invalid_message")
 }
 
+func TestHostLinkFlowWaitReleasesReservationsWhenContextEnds(t *testing.T) {
+	reserved := int64(0)
+	flow := newHostLinkChannelFlow(func(bytes int64) (func(), bool) {
+		reserved += bytes
+		return func() { reserved -= bytes }, true
+	})
+	entry, err := flow.reserve(7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reserved != 7 {
+		t.Fatalf("reserved bytes = %d, want 7", reserved)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := flow.wait(entry, make(chan struct{}), ctx); err != context.Canceled {
+		t.Fatalf("flow wait error = %v, want context.Canceled", err)
+	}
+	if reserved != 0 {
+		t.Fatalf("canceled flow wait retained %d bytes", reserved)
+	}
+}
+
 func TestHostLinkFlowControlWindowLimits(t *testing.T) {
 	sharedLeft := int64(hostLinkSharedMaxPendingBytes)
 	releaseShared := func(bytes int64) (func(), bool) {

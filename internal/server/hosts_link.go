@@ -174,7 +174,7 @@ func (channel *hostLinkChannel) sendOutput(ctx context.Context, text string, tex
 		return writeErr
 	}
 	if entry != nil {
-		if err := channel.flow.wait(entry, channel.done); err != nil {
+		if err := channel.flow.wait(entry, channel.done, ctx); err != nil {
 			return err
 		}
 	}

@@ -213,8 +213,8 @@ func invalidFirstAgentCases() []struct {
 		{name: "change request number zero", context: firstAgentAttachmentContext(mutateAttachment(validForgeChangeRequestFixture, setAttachmentField("number", 0)))},
 		{name: "change request number negative", context: firstAgentAttachmentContext(mutateAttachment(validForgeChangeRequestFixture, setAttachmentField("number", -1)))},
 		{name: "change request number fractional", context: firstAgentAttachmentContext(mutateAttachment(validForgeChangeRequestFixture, setAttachmentField("number", 1.5)))},
-		{name: "change request number null", context: firstAgentAttachmentContext(mutateAttachment(validForgeChangeRequestFixture, setAttachmentField("number", nil)))},
-		{name: "change request number string", context: firstAgentAttachmentContext(mutateAttachment(validForgeChangeRequestFixture, setAttachmentField("number", "7")))},
+		{name: "change request number beyond JavaScript safe integer", context: firstAgentAttachmentContext(mutateAttachment(validForgeChangeRequestFixture, setAttachmentField("number", float64(1<<53))))},
+		{name: "change request number null", context: firstAgentAttachmentContext(mutateAttachment(validForgeChangeRequestFixture, setAttachmentField("number", nil)))}, {name: "change request number string", context: firstAgentAttachmentContext(mutateAttachment(validForgeChangeRequestFixture, setAttachmentField("number", "7")))},
 		{name: "change request missing title", context: firstAgentAttachmentContext(mutateAttachment(validForgeChangeRequestFixture, deleteAttachmentField("title")))},
 		{name: "change request title null", context: firstAgentAttachmentContext(mutateAttachment(validForgeChangeRequestFixture, setAttachmentField("title", nil)))},
 		{name: "change request missing url", context: firstAgentAttachmentContext(mutateAttachment(validForgeChangeRequestFixture, deleteAttachmentField("url")))},
@@ -236,7 +236,7 @@ func invalidFirstAgentCases() []struct {
 		{name: "uploaded missing size", context: firstAgentAttachmentContext(mutateAttachment(validUploadedFileAttachmentFixture, deleteAttachmentField("size")))},
 		{name: "uploaded size null", context: firstAgentAttachmentContext(mutateAttachment(validUploadedFileAttachmentFixture, setAttachmentField("size", nil)))},
 		{name: "uploaded size fractional", context: firstAgentAttachmentContext(mutateAttachment(validUploadedFileAttachmentFixture, setAttachmentField("size", 1.5)))},
-		{name: "uploaded size string", context: firstAgentAttachmentContext(mutateAttachment(validUploadedFileAttachmentFixture, setAttachmentField("size", "0")))},
+		{name: "uploaded size beyond JavaScript safe integer", context: firstAgentAttachmentContext(mutateAttachment(validUploadedFileAttachmentFixture, setAttachmentField("size", float64(1<<53))))}, {name: "uploaded size string", context: firstAgentAttachmentContext(mutateAttachment(validUploadedFileAttachmentFixture, setAttachmentField("size", "0")))},
 		{name: "uploaded missing id", context: firstAgentAttachmentContext(mutateAttachment(validUploadedFileAttachmentFixture, deleteAttachmentField("id")))},
 		{name: "uploaded id null", context: firstAgentAttachmentContext(mutateAttachment(validUploadedFileAttachmentFixture, setAttachmentField("id", nil)))},
 		{name: "uploaded missing fileName", context: firstAgentAttachmentContext(mutateAttachment(validUploadedFileAttachmentFixture, deleteAttachmentField("fileName")))},
@@ -345,6 +345,50 @@ func TestFirstAgentContextRejectsInvalidAttachmentsBeforeCreatingResources(t *te
 			}
 			if _, err := os.Stat(filepath.Join(srv.homeDir, "worktrees")); !os.IsNotExist(err) {
 				t.Fatalf("worktrees directory exists after rejected requests: err=%v", err)
+			}
+		})
+	}
+}
+
+func TestFirstAgentContextRejectsUnsafeJSONIntegerBeforeCreatingResources(t *testing.T) {
+	operations := []struct {
+		operation string
+		tag       string
+	}{
+		{operation: firstAgentCreateWorktreeOp, tag: "worktree"},
+		{operation: firstAgentWorkspaceCreateOp, tag: "workspace"},
+	}
+	for _, op := range operations {
+		t.Run(op.tag, func(t *testing.T) {
+			srv := newIsolatedTestServer(t, t.TempDir())
+			generator := &fakeNamingGenerator{fn: func(context.Context, string) (naming.Result, error) {
+				return naming.Result{Branch: "unsafe/number"}, nil
+			}}
+			srv.namingGenerator = generator
+			repo := t.TempDir()
+			gitInit(t, repo)
+			ctx, wsURL := directHelloGate(t, srv)
+			ws := dialOpenSession(t, ctx, wsURL, "unsafe-integer-"+op.tag)
+			payload := sendFirstAgentRequest(t, ctx, ws, op.operation,
+				firstAgentRequestFor(op.operation, repo, "unsafe-integer-"+op.tag, "unsafe_integer", firstAgentAttachmentContext(
+					mutateAttachment(validForgeChangeRequestFixture, setAttachmentField("number", float64(1<<53))),
+				)))
+			if payload["requestId"] != "unsafe_integer" || payload["errorCode"] != "invalid_request" ||
+				payload["error"] != "Invalid firstAgentContext" || payload["workspace"] != nil {
+				t.Fatalf("unsafe attachment number was not rejected before creation: %+v", payload)
+			}
+			srv.autoNameWg.Wait()
+			if calls := generator.callCount(); calls != 0 {
+				t.Fatalf("naming generator calls = %d, want 0", calls)
+			}
+			if projects, err := srv.store.ListProjects(); err != nil || len(projects) != 0 {
+				t.Fatalf("projects after rejection = %+v, err=%v", projects, err)
+			}
+			if workspaces, err := srv.store.ListWorkspaces(); err != nil || len(workspaces) != 0 {
+				t.Fatalf("workspaces after rejection = %+v, err=%v", workspaces, err)
+			}
+			if _, err := os.Stat(filepath.Join(srv.homeDir, "worktrees")); !os.IsNotExist(err) {
+				t.Fatalf("worktrees directory exists after rejection: err=%v", err)
 			}
 		})
 	}
@@ -622,6 +666,18 @@ func TestPromptAttachmentPolicySharedByParseAndRender(t *testing.T) {
 	if first.Attachments[0].Forge != "github" || first.Attachments[1].Forge != "github" {
 		t.Fatalf("default forge = %q/%q, want github/github", first.Attachments[0].Forge, first.Attachments[1].Forge)
 	}
+	for _, numericToken := range []struct {
+		raw  string
+		want int
+	}{{raw: "1.0", want: 1}, {raw: "1e2", want: 100}} {
+		raw := []byte(`{"attachments":[{"type":"forge_change_request","mimeType":"application/byspace-forge-change-request","number":` + numericToken.raw + `,"title":"number","url":"https://example.test/change/number"}]}`)
+		firstWithEquivalentNumber, parseErr := parseWorkspaceFirstAgent(raw)
+		if parseErr != nil || firstWithEquivalentNumber == nil || len(firstWithEquivalentNumber.Attachments) != 1 ||
+			firstWithEquivalentNumber.Attachments[0].Number != numericToken.want {
+			t.Fatalf("JSON number %s parsed as %+v, err=%v; want %d", numericToken.raw, firstWithEquivalentNumber, parseErr, numericToken.want)
+		}
+	}
+
 	if got := renderAttachment(promptAttachment{Type: "forge_change_request", Number: 7, Title: "Fix checkout", URL: "https://example.test/pr/7"}, "fallback"); got != "GitHub PR #7: Fix checkout\nhttps://example.test/pr/7" {
 		t.Fatalf("rendered change request = %q", got)
 	}
