@@ -18,6 +18,7 @@ This is an npm workspace monorepo with a unified Go single binary:
 - `docker/` — Self-hosted web+relay container image; see [docs/docker.md](docs/docker.md)
 - `assets/` — Logo and README mockups
 - `public-docs/` — User-facing docs, rendered into the app's `/docs` routes by `scripts/build-public-docs.mjs`. Internal knowledge lives in `docs/` instead
+- `prototype/` — Isolated design and protocol experiments; each prototype documents its evidence and production boundaries
 - `.agents/skills/` — Release skills for the coding agent working in this repo. Not the skills the daemon ships to agents; those are `internal/server/skills/`
 
 ## Docs

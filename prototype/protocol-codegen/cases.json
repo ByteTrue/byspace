@@ -1,0 +1,1393 @@
+{
+  "contractVersion": 1,
+  "notes": "Hand-authored from the real declarations in web/src/protocol/messages.ts and existing wire fixtures. `kind` is what the current Zod schema does. `structural` is what the pure contract requires. Differences are the experiment's findings, not harness errors.",
+  "messages": {
+    "server_info": {
+      "zodSchema": "ServerInfoStatusPayloadSchema",
+      "goType": "ServerInfoPayload",
+      "cases": [
+        {
+          "id": "server_info-minimal",
+          "kind": "positive",
+          "structural": "accept",
+          "tags": [],
+          "note": "Current schema transforms omitted hostname/version into null; pure structure leaves optional fields omitted.",
+          "input": {
+            "status": "server_info",
+            "serverId": "srv_1"
+          }
+        },
+        {
+          "id": "server_info-real-daemon",
+          "kind": "positive",
+          "structural": "accept",
+          "tags": ["structural", "nested", "passthrough"],
+          "input": {
+            "status": "server_info",
+            "serverId": "srv_owner_local",
+            "hostname": "workstation",
+            "version": "0.37.1",
+            "machineKind": "laptop",
+            "webPushPublicKey": "BOr3exampleVapidPublicKey_0123456789abcdef",
+            "protocolVersion": 1,
+            "permissions": [
+              "daemon.read",
+              "daemon.manage",
+              "tunnel.manage",
+              "access.manage",
+              "workspace.read",
+              "workspace.write",
+              "workspace.manage",
+              "automation.manage"
+            ],
+            "passwordConfigured": true,
+            "passwordManagedByEnv": false,
+            "localCredentialAuth": true,
+            "currentAccount": {
+              "id": "owner",
+              "label": "Owner",
+              "avatarRevision": null
+            },
+            "features": {
+              "webPush": true,
+              "connectedClients": true,
+              "daemonPasswordManagement": true,
+              "daemonAccounts": true,
+              "connectedHosts": true,
+              "hostMultiplexing": true,
+              "networkTunnel": true,
+              "routedNetworkTunnel": true,
+              "tailscale": true,
+              "mcpServer": true,
+              "mcpServerOAuth": true,
+              "workspaceScriptTunnels": true,
+              "tunnelProviders": true,
+              "daemonDiagnostics": true
+            },
+            "sourceId": "src_owner_local"
+          }
+        },
+        {
+          "id": "server_info-nullable-optional",
+          "kind": "positive",
+          "structural": "accept",
+          "tags": ["structural", "nullable", "nested"],
+          "input": {
+            "status": "server_info",
+            "serverId": "srv_2",
+            "hostname": "mini",
+            "version": "0.37.1",
+            "machineKind": null,
+            "currentAccount": {
+              "id": "a1",
+              "label": "Guest",
+              "avatarRevision": "rev_7"
+            },
+            "features": {
+              "daemonAccounts": true
+            }
+          }
+        },
+        {
+          "id": "server_info-unknown-keys-strip-and-passthrough",
+          "kind": "positive",
+          "structural": "accept",
+          "tags": ["structural", "unknown-keys"],
+          "input": {
+            "status": "server_info",
+            "serverId": "srv_3",
+            "hostname": "host",
+            "version": "0.37.1",
+            "futureTopLevel": {
+              "keep": true
+            },
+            "features": {
+              "webPush": true,
+              "futureFeature": true,
+              "connectedClients": false
+            }
+          }
+        },
+        {
+          "id": "server_info-hostname-number-transform",
+          "kind": "positive",
+          "structural": "accept",
+          "tags": ["acceptance"],
+          "note": "Current unknown().transform coerces a number to null and accepts; pure structure rejects string type.",
+          "input": {
+            "status": "server_info",
+            "serverId": "srv_4",
+            "hostname": 12345,
+            "version": "0.37.1"
+          }
+        },
+        {
+          "id": "server_info-version-whitespace-transform",
+          "kind": "positive",
+          "structural": "accept",
+          "tags": [],
+          "note": "Current transform trims version; pure structure preserves the string.",
+          "input": {
+            "status": "server_info",
+            "serverId": "srv_5",
+            "hostname": "host",
+            "version": "  0.37.1  "
+          }
+        },
+        {
+          "id": "server_info-hostname-empty-transform",
+          "kind": "positive",
+          "structural": "accept",
+          "tags": [],
+          "note": "Current transform maps empty/whitespace hostname to null; pure structure preserves empty string.",
+          "input": {
+            "status": "server_info",
+            "serverId": "srv_6",
+            "hostname": "   ",
+            "version": "0.37.1"
+          }
+        },
+        {
+          "id": "server_info-serverId-padded-trim",
+          "kind": "positive",
+          "structural": "accept",
+          "tags": [],
+          "note": "Current .trim().min(1) outputs the trimmed serverId; pure structure keeps surrounding spaces.",
+          "input": {
+            "status": "server_info",
+            "serverId": "  srv_7  "
+          }
+        },
+        {
+          "id": "server_info-serverId-whitespace-only",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["acceptance"],
+          "note": "Current .trim().min(1) rejects whitespace-only; pure minLength:1 counts spaces.",
+          "input": {
+            "status": "server_info",
+            "serverId": "   "
+          }
+        },
+        {
+          "id": "server_info-webPushPublicKey-whitespace-only",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["acceptance"],
+          "input": {
+            "status": "server_info",
+            "serverId": "srv_8",
+            "webPushPublicKey": "   "
+          }
+        },
+        {
+          "id": "server_info-bad-status",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path"],
+          "input": {
+            "status": "other",
+            "serverId": "srv_9"
+          }
+        },
+        {
+          "id": "server_info-missing-serverId",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path"],
+          "input": {
+            "status": "server_info"
+          }
+        },
+        {
+          "id": "server_info-bad-serverId-type",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path"],
+          "input": {
+            "status": "server_info",
+            "serverId": 5
+          }
+        },
+        {
+          "id": "server_info-bad-permissions-item",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path", "nested"],
+          "input": {
+            "status": "server_info",
+            "serverId": "srv_10",
+            "permissions": ["daemon.read", "not.a.permission"]
+          }
+        },
+        {
+          "id": "server_info-bad-feature-type",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path", "nested"],
+          "input": {
+            "status": "server_info",
+            "serverId": "srv_11",
+            "features": {
+              "webPush": "yes"
+            }
+          }
+        },
+        {
+          "id": "server_info-missing-currentAccount-avatarRevision",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path", "nullable"],
+          "input": {
+            "status": "server_info",
+            "serverId": "srv_12",
+            "currentAccount": {
+              "id": "a",
+              "label": "L"
+            }
+          }
+        },
+        {
+          "id": "server_info-protocolVersion-float",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path"],
+          "input": {
+            "status": "server_info",
+            "serverId": "srv_13",
+            "protocolVersion": 1.5
+          }
+        },
+        {
+          "id": "server_info-protocolVersion-string",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path"],
+          "input": {
+            "status": "server_info",
+            "serverId": "srv_14",
+            "protocolVersion": "1"
+          }
+        }
+      ]
+    },
+    "providers_snapshot_update": {
+      "zodSchema": "ProvidersSnapshotUpdateMessageSchema",
+      "goType": "ProvidersSnapshotUpdate",
+      "cases": [
+        {
+          "id": "snapshot-minimal",
+          "kind": "positive",
+          "structural": "accept",
+          "tags": ["structural"],
+          "input": {
+            "type": "providers_snapshot_update",
+            "payload": {
+              "entries": [],
+              "generatedAt": "2026-09-06T13:00:00.000Z"
+            }
+          }
+        },
+        {
+          "id": "snapshot-bodyless-announcement",
+          "kind": "positive",
+          "structural": "accept",
+          "tags": ["structural", "real-fixture"],
+          "input": {
+            "type": "providers_snapshot_update",
+            "payload": {
+              "cwd": "/project",
+              "entries": [],
+              "snapshotHash": "psh_content",
+              "fetchedAt": {
+                "codex": "2026-09-06T12:00:00.000Z"
+              },
+              "generatedAt": "2026-09-06T13:00:00.000Z"
+            }
+          }
+        },
+        {
+          "id": "snapshot-full-nested-and-defaults",
+          "kind": "positive",
+          "structural": "accept",
+          "tags": ["structural", "nested", "nullable", "default", "real-fixture"],
+          "input": {
+            "type": "providers_snapshot_update",
+            "payload": {
+              "cwd": "/repo/subdir",
+              "entries": [
+                {
+                  "provider": "codex",
+                  "status": "ready",
+                  "enabled": true,
+                  "source": "builtin",
+                  "label": "Codex",
+                  "description": "OpenAI Codex",
+                  "iconSvg": "<svg></svg>",
+                  "fetchedAt": "2026-09-06T12:00:00.000Z",
+                  "defaultModeId": null,
+                  "shownModels": ["gpt-5", "gpt-5-mini"],
+                  "models": [
+                    {
+                      "provider": "codex",
+                      "id": "gpt-5",
+                      "aliases": ["gpt5"],
+                      "isSelectable": true,
+                      "label": "GPT-5",
+                      "description": "Flagship model",
+                      "isDefault": true,
+                      "metadata": {
+                        "tier": "flagship",
+                        "nested": {
+                          "a": 1,
+                          "b": [true, null]
+                        }
+                      },
+                      "contextWindowMaxTokens": 400000,
+                      "thinkingOptions": [
+                        {
+                          "id": "low",
+                          "label": "Low",
+                          "description": "fast",
+                          "isDefault": false,
+                          "metadata": {
+                            "budget": 1024
+                          }
+                        },
+                        {
+                          "id": "high",
+                          "label": "High",
+                          "isDefault": true
+                        }
+                      ],
+                      "defaultThinkingOptionId": "high",
+                      "legacy": true
+                    }
+                  ],
+                  "modes": [
+                    {
+                      "id": "auto",
+                      "label": "Default Permissions",
+                      "description": "Edits and commands with approval",
+                      "icon": "Shield",
+                      "colorTier": "moderate",
+                      "permissionTier": "moderate",
+                      "isUnattended": false
+                    },
+                    {
+                      "id": "full-access",
+                      "label": "Full Access",
+                      "permissionTier": "dangerous",
+                      "isUnattended": true
+                    }
+                  ]
+                },
+                {
+                  "provider": "pi",
+                  "status": "unavailable",
+                  "error": "provider binary missing",
+                  "defaultModeId": "auto",
+                  "models": [],
+                  "modes": []
+                }
+              ],
+              "compactSnapshot": {
+                "entries": [
+                  {
+                    "provider": "codex",
+                    "status": "ready",
+                    "source": "builtin",
+                    "label": "Codex",
+                    "models": [
+                      {
+                        "id": "gpt-5",
+                        "aliases": ["gpt5"],
+                        "isSelectable": true,
+                        "label": "GPT-5",
+                        "description": "Flagship model",
+                        "isDefault": true,
+                        "metadata": {
+                          "tier": "flagship"
+                        },
+                        "contextWindowMaxTokens": 400000,
+                        "defaultThinkingOptionId": "high",
+                        "legacy": true,
+                        "thinkingSet": 0
+                      }
+                    ]
+                  },
+                  {
+                    "provider": "pi",
+                    "status": "unavailable",
+                    "enabled": false,
+                    "defaultModeId": "auto"
+                  }
+                ],
+                "thinkingSets": [
+                  {
+                    "options": [
+                      {
+                        "id": "low",
+                        "label": "Low",
+                        "description": "fast",
+                        "isDefault": false,
+                        "metadata": {
+                          "budget": 1024
+                        }
+                      },
+                      {
+                        "id": "high",
+                        "label": "High",
+                        "isDefault": true
+                      }
+                    ],
+                    "defaultOptionId": "high"
+                  }
+                ]
+              },
+              "snapshotHash": "psh_full",
+              "fetchedAt": {
+                "codex": "2026-09-06T12:00:00.000Z",
+                "pi": "2026-09-06T12:05:00.000Z"
+              },
+              "generatedAt": "2026-09-06T13:00:00.000Z"
+            }
+          }
+        },
+        {
+          "id": "snapshot-unknown-keys-stripped-recursively",
+          "kind": "positive",
+          "structural": "accept",
+          "tags": ["structural", "unknown-keys", "nested"],
+          "input": {
+            "type": "providers_snapshot_update",
+            "extraTop": 1,
+            "payload": {
+              "entries": [
+                {
+                  "provider": "codex",
+                  "status": "ready",
+                  "label": "Codex",
+                  "extraEntry": true,
+                  "models": [
+                    {
+                      "provider": "codex",
+                      "id": "m",
+                      "label": "M",
+                      "extraModel": "x",
+                      "metadata": {
+                        "keepMe": {
+                          "nested": true
+                        }
+                      }
+                    }
+                  ],
+                  "modes": [
+                    {
+                      "id": "auto",
+                      "label": "Auto",
+                      "extraMode": "x"
+                    }
+                  ]
+                }
+              ],
+              "compactSnapshot": {
+                "entries": [
+                  {
+                    "provider": "codex",
+                    "status": "ready",
+                    "extraCompactEntry": true,
+                    "models": [
+                      {
+                        "id": "m",
+                        "label": "M",
+                        "provider": "stripped-from-compact-model",
+                        "thinkingOptions": [
+                          {
+                            "id": "ignored",
+                            "label": "Ignored"
+                          }
+                        ],
+                        "thinkingSet": 0
+                      }
+                    ]
+                  }
+                ],
+                "thinkingSets": [
+                  {
+                    "options": [
+                      {
+                        "id": "a",
+                        "label": "A",
+                        "extraOption": 1
+                      }
+                    ],
+                    "defaultOptionId": "a"
+                  }
+                ]
+              },
+              "generatedAt": "2026-09-06T13:00:00.000Z",
+              "extraPayload": true
+            }
+          }
+        },
+        {
+          "id": "snapshot-number-model-float-context-window",
+          "kind": "positive",
+          "structural": "accept",
+          "tags": ["structural", "number"],
+          "input": {
+            "type": "providers_snapshot_update",
+            "payload": {
+              "entries": [
+                {
+                  "provider": "codex",
+                  "status": "ready",
+                  "label": "Codex",
+                  "models": [
+                    {
+                      "provider": "codex",
+                      "id": "m",
+                      "label": "M",
+                      "contextWindowMaxTokens": 1.5
+                    }
+                  ]
+                }
+              ],
+              "generatedAt": "t"
+            }
+          }
+        },
+        {
+          "id": "snapshot-bad-type",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path"],
+          "input": {
+            "type": "other",
+            "payload": {
+              "entries": [],
+              "generatedAt": "t"
+            }
+          }
+        },
+        {
+          "id": "snapshot-bad-payload-type",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path"],
+          "input": {
+            "type": "providers_snapshot_update",
+            "payload": "nope"
+          }
+        },
+        {
+          "id": "snapshot-missing-generatedAt",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path"],
+          "input": {
+            "type": "providers_snapshot_update",
+            "payload": {
+              "entries": []
+            }
+          }
+        },
+        {
+          "id": "snapshot-entries-not-array",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path"],
+          "input": {
+            "type": "providers_snapshot_update",
+            "payload": {
+              "entries": {},
+              "generatedAt": "t"
+            }
+          }
+        },
+        {
+          "id": "snapshot-bad-entry-status",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path", "nested"],
+          "input": {
+            "type": "providers_snapshot_update",
+            "payload": {
+              "entries": [
+                {
+                  "provider": "codex",
+                  "status": "starting"
+                }
+              ],
+              "generatedAt": "t"
+            }
+          }
+        },
+        {
+          "id": "snapshot-bad-entry-source",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path", "nested"],
+          "input": {
+            "type": "providers_snapshot_update",
+            "payload": {
+              "entries": [
+                {
+                  "provider": "codex",
+                  "status": "ready",
+                  "source": "remote"
+                }
+              ],
+              "generatedAt": "t"
+            }
+          }
+        },
+        {
+          "id": "snapshot-bad-entry-enabled",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path", "nested"],
+          "input": {
+            "type": "providers_snapshot_update",
+            "payload": {
+              "entries": [
+                {
+                  "provider": "codex",
+                  "status": "ready",
+                  "enabled": "true"
+                }
+              ],
+              "generatedAt": "t"
+            }
+          }
+        },
+        {
+          "id": "snapshot-bad-entry-defaultModeId",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path", "nullable"],
+          "input": {
+            "type": "providers_snapshot_update",
+            "payload": {
+              "entries": [
+                {
+                  "provider": "codex",
+                  "status": "ready",
+                  "defaultModeId": 5
+                }
+              ],
+              "generatedAt": "t"
+            }
+          }
+        },
+        {
+          "id": "snapshot-bad-model-missing-label",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path", "nested"],
+          "input": {
+            "type": "providers_snapshot_update",
+            "payload": {
+              "entries": [
+                {
+                  "provider": "codex",
+                  "status": "ready",
+                  "models": [
+                    {
+                      "provider": "codex",
+                      "id": "m"
+                    }
+                  ]
+                }
+              ],
+              "generatedAt": "t"
+            }
+          }
+        },
+        {
+          "id": "snapshot-bad-model-metadata",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path", "record"],
+          "input": {
+            "type": "providers_snapshot_update",
+            "payload": {
+              "entries": [
+                {
+                  "provider": "codex",
+                  "status": "ready",
+                  "models": [
+                    {
+                      "provider": "codex",
+                      "id": "m",
+                      "label": "M",
+                      "metadata": ["not", "record"]
+                    }
+                  ]
+                }
+              ],
+              "generatedAt": "t"
+            }
+          }
+        },
+        {
+          "id": "snapshot-bad-mode-permissionTier",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path", "nested"],
+          "input": {
+            "type": "providers_snapshot_update",
+            "payload": {
+              "entries": [
+                {
+                  "provider": "codex",
+                  "status": "ready",
+                  "modes": [
+                    {
+                      "id": "m",
+                      "label": "M",
+                      "permissionTier": "root"
+                    }
+                  ]
+                }
+              ],
+              "generatedAt": "t"
+            }
+          }
+        },
+        {
+          "id": "snapshot-bad-compact-thinkingSet-negative",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path", "nested", "compact"],
+          "input": {
+            "type": "providers_snapshot_update",
+            "payload": {
+              "entries": [],
+              "compactSnapshot": {
+                "entries": [
+                  {
+                    "provider": "codex",
+                    "status": "ready",
+                    "models": [
+                      {
+                        "id": "m",
+                        "label": "M",
+                        "thinkingSet": -1
+                      }
+                    ]
+                  }
+                ],
+                "thinkingSets": []
+              },
+              "generatedAt": "t"
+            }
+          }
+        },
+        {
+          "id": "snapshot-bad-compact-thinkingSet-float",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path", "nested", "compact"],
+          "input": {
+            "type": "providers_snapshot_update",
+            "payload": {
+              "entries": [],
+              "compactSnapshot": {
+                "entries": [
+                  {
+                    "provider": "codex",
+                    "status": "ready",
+                    "models": [
+                      {
+                        "id": "m",
+                        "label": "M",
+                        "thinkingSet": 1.5
+                      }
+                    ]
+                  }
+                ],
+                "thinkingSets": []
+              },
+              "generatedAt": "t"
+            }
+          }
+        },
+        {
+          "id": "snapshot-bad-thinkingSets-options",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path", "nested", "compact"],
+          "input": {
+            "type": "providers_snapshot_update",
+            "payload": {
+              "entries": [],
+              "compactSnapshot": {
+                "entries": [],
+                "thinkingSets": [
+                  {
+                    "options": [
+                      {
+                        "id": "low"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "generatedAt": "t"
+            }
+          }
+        },
+        {
+          "id": "snapshot-bad-fetchedAt-value",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path", "record"],
+          "input": {
+            "type": "providers_snapshot_update",
+            "payload": {
+              "entries": [],
+              "fetchedAt": {
+                "codex": 123
+              },
+              "generatedAt": "t"
+            }
+          }
+        },
+        {
+          "id": "snapshot-bad-shownModels-item",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path", "nested"],
+          "input": {
+            "type": "providers_snapshot_update",
+            "payload": {
+              "entries": [
+                {
+                  "provider": "codex",
+                  "status": "ready",
+                  "shownModels": [1]
+                }
+              ],
+              "generatedAt": "t"
+            }
+          }
+        }
+      ]
+    },
+    "create_byspace_worktree_request": {
+      "zodSchema": "CreateBySpaceWorktreeRequestSchema",
+      "goType": "CreateBySpaceWorktreeRequest",
+      "cases": [
+        {
+          "id": "worktree-minimal",
+          "kind": "positive",
+          "structural": "accept",
+          "tags": ["structural"],
+          "input": {
+            "type": "create_byspace_worktree_request",
+            "cwd": "/tmp/repo",
+            "requestId": "req-min"
+          }
+        },
+        {
+          "id": "worktree-full-intent",
+          "kind": "positive",
+          "structural": "accept",
+          "tags": ["structural", "nested", "unknown-keys"],
+          "input": {
+            "type": "create_byspace_worktree_request",
+            "cwd": "/tmp/repo",
+            "projectId": "prj_1",
+            "worktreeSlug": "fix-tests",
+            "nameContext": "fix flaky tests",
+            "refName": "feature/ref-picker",
+            "action": "checkout",
+            "checkoutSource": {
+              "kind": "change_request",
+              "forge": "github",
+              "number": 42,
+              "projectPath": "bytetrue/byspace"
+            },
+            "requestId": "req-full",
+            "futureField": "ignored"
+          }
+        },
+        {
+          "id": "worktree-branch-off",
+          "kind": "positive",
+          "structural": "accept",
+          "tags": ["structural"],
+          "input": {
+            "type": "create_byspace_worktree_request",
+            "cwd": "/tmp/repo",
+            "action": "branch-off",
+            "refName": "main",
+            "requestId": "req-branch"
+          }
+        },
+        {
+          "id": "worktree-first-agent-context-full",
+          "kind": "positive",
+          "structural": "accept",
+          "tags": ["structural", "nested", "nullable", "default", "discriminated-union"],
+          "input": {
+            "type": "create_byspace_worktree_request",
+            "cwd": "/tmp/repo",
+            "requestId": "req-attach",
+            "firstAgentContext": {
+              "prompt": "Investigate flaky test",
+              "attachments": [
+                {
+                  "type": "forge_change_request",
+                  "mimeType": "application/byspace-forge-change-request",
+                  "number": 99,
+                  "title": "Fork-safe PR checkout",
+                  "url": "https://github.com/bytetrue/byspace/pull/99",
+                  "body": null,
+                  "projectPath": "bytetrue/byspace",
+                  "baseRefName": null,
+                  "headRefName": "feature/x"
+                },
+                {
+                  "type": "forge_issue",
+                  "mimeType": "application/byspace-forge-issue",
+                  "forge": "gitlab",
+                  "number": 55,
+                  "title": "Improve startup errors",
+                  "url": "https://gitlab.example/group/repo/-/issues/55",
+                  "body": "Details"
+                },
+                {
+                  "type": "text",
+                  "mimeType": "text/plain",
+                  "contextKind": "chat_history",
+                  "title": null,
+                  "text": "Line one\nLine two",
+                  "externalResource": {
+                    "provider": "linear",
+                    "providerLabel": "Linear issue",
+                    "resourceType": "issue",
+                    "id": "issue-uuid",
+                    "identifier": "ENG-123",
+                    "title": "Plugin attachments",
+                    "url": "https://linear.app/acme/issue/ENG-123"
+                  }
+                },
+                {
+                  "type": "review",
+                  "mimeType": "application/byspace-review",
+                  "cwd": "/tmp/repo",
+                  "mode": "base",
+                  "baseRef": null,
+                  "comments": [
+                    {
+                      "filePath": "src/index.ts",
+                      "side": "new",
+                      "lineNumber": 42,
+                      "body": "Guard nullable value.",
+                      "context": {
+                        "hunkHeader": "@@ -40,3 +40,4 @@",
+                        "targetLine": {
+                          "oldLineNumber": null,
+                          "newLineNumber": 42,
+                          "type": "add",
+                          "content": "const value = maybeNull.name;"
+                        },
+                        "lines": [
+                          {
+                            "oldLineNumber": 41,
+                            "newLineNumber": 41,
+                            "type": "context",
+                            "content": "const before = true;"
+                          },
+                          {
+                            "oldLineNumber": null,
+                            "newLineNumber": 42,
+                            "type": "add",
+                            "content": "const value = maybeNull.name;"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                },
+                {
+                  "type": "uploaded_file",
+                  "id": "file_1",
+                  "fileName": "screenshot.png",
+                  "mimeType": "image/png",
+                  "size": 0,
+                  "path": "/tmp/repo/screenshot.png"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "worktree-first-agent-context-attachments-missing",
+          "kind": "positive",
+          "structural": "accept",
+          "tags": ["structural", "optional"],
+          "input": {
+            "type": "create_byspace_worktree_request",
+            "cwd": "/tmp/repo",
+            "requestId": "req-prompt-only",
+            "firstAgentContext": {
+              "prompt": "Only a prompt"
+            }
+          }
+        },
+        {
+          "id": "worktree-unknown-keys-strip",
+          "kind": "positive",
+          "structural": "accept",
+          "tags": ["structural", "unknown-keys"],
+          "input": {
+            "type": "create_byspace_worktree_request",
+            "cwd": "/tmp/repo",
+            "requestId": "req-unknown",
+            "firstAgentContext": {
+              "prompt": "x",
+              "futureContext": 1
+            }
+          }
+        },
+        {
+          "id": "worktree-text-contextKind-other-transform",
+          "kind": "positive",
+          "structural": "accept",
+          "tags": [],
+          "note": "Current TextAttachment transform drops contextKind unless it is chat_history; pure structure preserves it.",
+          "input": {
+            "type": "create_byspace_worktree_request",
+            "cwd": "/tmp/repo",
+            "requestId": "req-context",
+            "firstAgentContext": {
+              "attachments": [
+                {
+                  "type": "text",
+                  "mimeType": "text/plain",
+                  "contextKind": "future_context",
+                  "text": "hello"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "worktree-attachments-mixed-malformed-transform",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["acceptance", "error-path"],
+          "errorSchema": "AgentAttachmentSchema",
+          "note": "Current AgentAttachmentsSchema accepts any value, filters to valid items, and drops malformed ones. Pure array rejects.",
+          "input": {
+            "type": "create_byspace_worktree_request",
+            "cwd": "/tmp/repo",
+            "requestId": "req-mixed",
+            "firstAgentContext": {
+              "attachments": [
+                {
+                  "type": "forge_issue",
+                  "mimeType": "application/byspace-forge-issue",
+                  "number": 55,
+                  "title": "Keep me",
+                  "url": "https://example/55"
+                },
+                {
+                  "type": "future_attachment",
+                  "mimeType": "application/future",
+                  "foo": "bar"
+                },
+                {
+                  "type": "review",
+                  "mimeType": "application/byspace-review",
+                  "cwd": "/tmp/repo",
+                  "mode": "uncommitted",
+                  "comments": [
+                    {
+                      "filePath": "a.ts",
+                      "side": "new",
+                      "lineNumber": "42",
+                      "body": "bad"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "worktree-attachments-nonarray-transform",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["acceptance", "error-path"],
+          "note": "Current transform turns a non-array into []; pure array rejects.",
+          "input": {
+            "type": "create_byspace_worktree_request",
+            "cwd": "/tmp/repo",
+            "requestId": "req-nonarray",
+            "firstAgentContext": {
+              "attachments": {
+                "type": "text",
+                "mimeType": "text/plain",
+                "text": "x"
+              }
+            }
+          }
+        },
+        {
+          "id": "worktree-firstAgent-attachments-string-transform",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["acceptance", "error-path"],
+          "input": {
+            "type": "create_byspace_worktree_request",
+            "cwd": "/tmp/repo",
+            "requestId": "req-context-bad",
+            "firstAgentContext": {
+              "prompt": "x",
+              "attachments": "nope"
+            }
+          }
+        },
+        {
+          "id": "worktree-attachment-missing-mimeType",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["acceptance", "error-path", "discriminated-union"],
+          "errorSchema": "AgentAttachmentSchema",
+          "input": {
+            "type": "create_byspace_worktree_request",
+            "cwd": "/tmp/repo",
+            "requestId": "req-missing-mime",
+            "firstAgentContext": {
+              "attachments": [
+                {
+                  "type": "forge_issue",
+                  "number": 1,
+                  "title": "t",
+                  "url": "https://example/1"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "worktree-attachment-bad-number",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["acceptance", "error-path", "discriminated-union"],
+          "errorSchema": "AgentAttachmentSchema",
+          "input": {
+            "type": "create_byspace_worktree_request",
+            "cwd": "/tmp/repo",
+            "requestId": "req-bad-number",
+            "firstAgentContext": {
+              "attachments": [
+                {
+                  "type": "forge_issue",
+                  "mimeType": "application/byspace-forge-issue",
+                  "number": 0,
+                  "title": "t",
+                  "url": "https://example/1"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "worktree-attachment-bad-review-line",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["acceptance", "error-path", "discriminated-union", "nested"],
+          "errorSchema": "AgentAttachmentSchema",
+          "input": {
+            "type": "create_byspace_worktree_request",
+            "cwd": "/tmp/repo",
+            "requestId": "req-bad-review",
+            "firstAgentContext": {
+              "attachments": [
+                {
+                  "type": "review",
+                  "mimeType": "application/byspace-review",
+                  "cwd": "/tmp/repo",
+                  "mode": "uncommitted",
+                  "comments": [
+                    {
+                      "filePath": "src/index.ts",
+                      "side": "new",
+                      "lineNumber": "42",
+                      "body": "bad",
+                      "context": {
+                        "hunkHeader": "@@ -1 +1 @@",
+                        "targetLine": {
+                          "oldLineNumber": null,
+                          "newLineNumber": 1,
+                          "type": "add",
+                          "content": "x"
+                        },
+                        "lines": []
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "worktree-bad-type",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path"],
+          "input": {
+            "type": "other",
+            "cwd": "/tmp/repo",
+            "requestId": "r"
+          }
+        },
+        {
+          "id": "worktree-missing-cwd",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path"],
+          "input": {
+            "type": "create_byspace_worktree_request",
+            "requestId": "r"
+          }
+        },
+        {
+          "id": "worktree-missing-requestId",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path"],
+          "input": {
+            "type": "create_byspace_worktree_request",
+            "cwd": "/tmp/repo"
+          }
+        },
+        {
+          "id": "worktree-bad-cwd-type",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path"],
+          "input": {
+            "type": "create_byspace_worktree_request",
+            "cwd": 12,
+            "requestId": "r"
+          }
+        },
+        {
+          "id": "worktree-bad-action",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path"],
+          "input": {
+            "type": "create_byspace_worktree_request",
+            "cwd": "/tmp/repo",
+            "requestId": "r",
+            "action": "rebase"
+          }
+        },
+        {
+          "id": "worktree-empty-refName",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path"],
+          "input": {
+            "type": "create_byspace_worktree_request",
+            "cwd": "/tmp/repo",
+            "requestId": "r",
+            "refName": ""
+          }
+        },
+        {
+          "id": "worktree-bad-nameContext-type",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path"],
+          "input": {
+            "type": "create_byspace_worktree_request",
+            "cwd": "/tmp/repo",
+            "requestId": "r",
+            "nameContext": 42
+          }
+        },
+        {
+          "id": "worktree-bad-firstAgentContext-type",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path"],
+          "input": {
+            "type": "create_byspace_worktree_request",
+            "cwd": "/tmp/repo",
+            "requestId": "r",
+            "firstAgentContext": "x"
+          }
+        },
+        {
+          "id": "worktree-bad-firstAgentContext-prompt",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path", "nested"],
+          "input": {
+            "type": "create_byspace_worktree_request",
+            "cwd": "/tmp/repo",
+            "requestId": "r",
+            "firstAgentContext": {
+              "prompt": 7
+            }
+          }
+        },
+        {
+          "id": "worktree-checkoutSource-bad-kind",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path", "nested"],
+          "input": {
+            "type": "create_byspace_worktree_request",
+            "cwd": "/tmp/repo",
+            "requestId": "r",
+            "checkoutSource": {
+              "kind": "branch",
+              "number": 1
+            }
+          }
+        },
+        {
+          "id": "worktree-checkoutSource-number-zero",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path", "nested"],
+          "input": {
+            "type": "create_byspace_worktree_request",
+            "cwd": "/tmp/repo",
+            "requestId": "r",
+            "checkoutSource": {
+              "kind": "change_request",
+              "number": 0
+            }
+          }
+        },
+        {
+          "id": "worktree-checkoutSource-number-float",
+          "kind": "negative",
+          "structural": "reject",
+          "tags": ["structural", "error-path", "nested"],
+          "input": {
+            "type": "create_byspace_worktree_request",
+            "cwd": "/tmp/repo",
+            "requestId": "r",
+            "checkoutSource": {
+              "kind": "change_request",
+              "number": 1.5
+            }
+          }
+        }
+      ]
+    }
+  }
+}
