@@ -21,9 +21,14 @@ type scopeChecker struct {
 }
 
 func (s *Server) sinkScope(sink frameSink) *sessionAccessScope {
+	if s.connectionRegistry != nil {
+		if context, ok := s.connectionRegistry.snapshot(sink); ok {
+			return context.Principal().Scope()
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.sinkScopes[sink]
+	return cloneSessionAccessScope(s.sinkScopes[sink])
 }
 
 func (s *Server) newScopeChecker(scope *sessionAccessScope) *scopeChecker {

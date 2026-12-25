@@ -418,6 +418,9 @@ type Server struct {
 	// agent request in the Running bucket until the agent record lands or the grace window expires.
 	pendingInitialAgentDeadlines map[string]time.Time
 	connections                  map[frameSink]bool
+	// connectionRegistry owns connection-lifetime context and idempotent cleanup callbacks.
+	// The legacy per-feature maps remain indexed by sink while ownership converges here.
+	connectionRegistry *connectionRegistry
 	// mcpCaptureSinks are temporary tool-executor sinks that receive broadcasts while a tool call
 	// runs. They are not admitted client sessions and carry no presence/client metadata.
 	mcpCaptureSinks map[frameSink]struct{}
@@ -760,6 +763,7 @@ func New(opts Options) (*Server, error) {
 		idempotentAgents:            make(map[string]string),
 		fileSubs:                    make(map[string]fileSubscription),
 		connections:                 make(map[frameSink]bool),
+		connectionRegistry:          newConnectionRegistry(),
 		sinkClients:                 make(map[frameSink]*connectedClientSession),
 		clientSessions:              make(map[string]*connectedClientSession),
 		clientSessionsByKey:         make(map[clientSessionKey]*connectedClientSession),
@@ -1486,13 +1490,23 @@ func (s *Server) serveSessionOnSinkGreeted(
 	readNext func(context.Context) (e2ee.Frame, error),
 	greeted bool,
 ) {
+	// Register before admission so a pre-hello relay or direct socket has an explicit empty
+	// principal. This prevents the owner fallback from granting authority during the handshake.
+	if s.connectionRegistry == nil {
+		s.connectionRegistry = newConnectionRegistry()
+	}
+	s.connectionRegistry.register(sink, NewSessionContext(Principal{}))
 	// Publish the sink under the same lock Close uses to snapshot live sockets.
 	// A rejected upgrade already owns transport metadata, but no subscriptions.
 	s.mu.Lock()
 	inbound := s.openInboundSession(ctx, sink)
 	if inbound == nil {
+		callbacks := s.connectionRegistry.detach(sink)
 		s.dropSinkStateLocked(sink)
 		s.mu.Unlock()
+		for _, callback := range callbacks {
+			callback()
+		}
 		_ = sink.Close(wsCloseServerShutdown, "Server shutting down")
 		return
 	}

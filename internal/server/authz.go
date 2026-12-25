@@ -14,11 +14,16 @@ import (
 // connection that arrived through the relay will carry its granted permissions instead (that is
 // where a restricted principal comes from), so the seam exists now and defaults to owner.
 func (s *Server) authorizationForSink(sink frameSink) *authz.Authorization {
+	if s.connectionRegistry != nil {
+		if context, ok := s.connectionRegistry.snapshot(sink); ok {
+			return context.Principal().Authorization()
+		}
+	}
 	s.mu.Lock()
 	perms, ok := s.sinkPermissions[sink]
 	s.mu.Unlock()
 	if ok {
-		return authz.New(perms)
+		return authz.New(clonePermissionList(perms))
 	}
 	return authz.NewOwner()
 }
@@ -36,6 +41,11 @@ func (s *Server) bindSinkAgentIdentity(sink frameSink, agentID string) {
 	s.sinkAgentIDs[sink] = agentID
 	s.sinkPermissions[sink] = append([]string(nil), agentCredentialPermissions...)
 	s.mu.Unlock()
+	if s.connectionRegistry != nil {
+		s.connectionRegistry.updatePrincipal(sink, func(principal Principal) Principal {
+			return newPrincipal("agent:"+agentID, "", "", "", "agent_credential", agentCredentialPermissions, principal.Scope())
+		})
+	}
 }
 
 func (s *Server) bindAgentCredential(sink frameSink, credential string) bool {
@@ -69,15 +79,21 @@ func (s *Server) verifiedChiefActor(sink frameSink, claimed string, requireBound
 
 // SetSinkPermissions grants a connection a permission set, replacing the owner default.
 func (s *Server) SetSinkPermissions(sink frameSink, permissions []string) {
+	permissions = clonePermissionList(permissions)
 	s.mu.Lock()
 	if s.sinkPermissions == nil {
 		s.sinkPermissions = make(map[frameSink][]string)
 	}
-	s.sinkPermissions[sink] = permissions
+	s.sinkPermissions[sink] = clonePermissionList(permissions)
 	if session := s.sinkClients[sink]; session != nil {
 		session.Permissions = clonePermissionList(permissions)
 	}
 	s.mu.Unlock()
+	if s.connectionRegistry != nil {
+		s.connectionRegistry.updatePrincipal(sink, func(principal Principal) Principal {
+			return principal.withPermissions(permissions)
+		})
+	}
 }
 
 // relayAuthPending marks a connection that arrived through the relay and has not yet proven a

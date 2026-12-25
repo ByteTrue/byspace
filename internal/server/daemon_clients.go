@@ -808,6 +808,9 @@ func (s *Server) cleanupConnection(sink frameSink) {
 	s.dropSinkStateLocked(sink)
 
 	var callbacks []func()
+	if s.connectionRegistry != nil {
+		callbacks = append(callbacks, s.connectionRegistry.detach(sink)...)
+	}
 	if byTerminal := s.terminalUnsubscribers[sink]; byTerminal != nil {
 		for _, fns := range byTerminal {
 			callbacks = append(callbacks, fns...)
@@ -871,6 +874,7 @@ func (s *Server) evictClientSessionsMatching(
 	s.mu.Lock()
 	var targets []frameSink
 	var revokedSessionIDs []string
+	var callbacks []func()
 	for _, session := range s.clientSessions {
 		if s.clientSessions[session.SessionID] != session {
 			continue
@@ -883,6 +887,9 @@ func (s *Server) evictClientSessionsMatching(
 		}
 		for sink := range session.Sinks {
 			targets = append(targets, sink)
+			if s.connectionRegistry != nil {
+				callbacks = append(callbacks, s.connectionRegistry.detach(sink)...)
+			}
 			s.dropSinkStateLocked(sink)
 		}
 		revokedSessionIDs = append(revokedSessionIDs, session.SessionID)
@@ -892,6 +899,9 @@ func (s *Server) evictClientSessionsMatching(
 	for _, sink := range targets {
 		s.discardSinkUploads(sink)
 		s.workspaceLabels.detachSink(sink)
+	}
+	for _, callback := range callbacks {
+		callback()
 	}
 	for _, sink := range targets {
 		s.revokeHostRoutesForSink(sink, "permission_denied", callerAuthorityChangedMessage)

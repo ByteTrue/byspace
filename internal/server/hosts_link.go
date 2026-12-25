@@ -24,6 +24,7 @@ type hostLinkChannel struct {
 	parentAccountLabel string
 	parentAuthMethod   string
 	parentClientType   string
+	parentScope        *sessionAccessScope
 	virtualSink        *hostChannelSink
 	flowControl        bool
 	flow               *hostLinkChannelFlow
@@ -252,8 +253,13 @@ func (channel *hostLinkChannel) handleFrame(ctx context.Context, data string) {
 		server.mu.Unlock()
 		return
 	}
+	if server.connectionRegistry == nil {
+		server.connectionRegistry = newConnectionRegistry()
+	}
+	server.connectionRegistry.register(sink, NewSessionContext(Principal{}))
 	inbound = server.openInboundSession(server.backgroundContext(), sink)
 	if inbound == nil {
+		server.connectionRegistry.detach(sink)
 		channel.mu.Unlock()
 		server.mu.Unlock()
 		_ = sink.Close(wsCloseServerShutdown, "Server shutting down")
@@ -312,6 +318,12 @@ func (channel *hostLinkChannel) handleFrame(ctx context.Context, data string) {
 	})
 	channel.mu.Unlock()
 	server.mu.Unlock()
+	principal := newPrincipal(principalID, channel.parentAccountID, channel.parentAccountLabel, "", channel.parentAuthMethod, ceiling, channel.parentScope)
+	principal.permissionCeiling = clonePermissionList(ceiling)
+	sessionContext := &SessionContext{principal: principal, admitted: true}
+	if !server.connectionRegistry.update(sink, sessionContext) {
+		server.connectionRegistry.register(sink, sessionContext)
+	}
 	server.notifyConnectedClientsChanged()
 	_ = server.sendSessionMsg(context.Background(), sink, "status", server.buildServerInfoPayloadForSink(sink))
 }
@@ -357,6 +369,7 @@ func (s *Server) handleHostsLinkOpen(ctx context.Context, sink frameSink, raw js
 		return
 	}
 	permissions := s.authorizationForSink(sink).List()
+	parentScope := s.sinkScope(sink)
 	s.mu.Lock()
 	channelCount := 0
 	for _, candidate := range s.hostLinkChannels {
@@ -391,7 +404,7 @@ func (s *Server) handleHostsLinkOpen(ctx context.Context, sink frameSink, raw js
 	channel := &hostLinkChannel{
 		routeID: routeID, scopeID: req.ChannelID, parentSink: sink,
 		parentPermissions: permissions, parentPrincipalID: principalID, parentAccountID: accountID,
-		parentAccountLabel: accountLabel, parentAuthMethod: authMethod,
+		parentAccountLabel: accountLabel, parentAuthMethod: authMethod, parentScope: parentScope,
 		parentClientType: clientType, flowControl: req.FlowControl,
 		done: make(chan struct{}),
 	}

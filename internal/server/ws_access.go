@@ -40,9 +40,22 @@ func (s *Server) callerForSink(sink frameSink) accessCaller {
 		proven = &copied
 	}
 	s.mu.Unlock()
+	permissions := s.authorizationForSink(sink).List()
+	if s.connectionRegistry != nil {
+		if context, ok := s.connectionRegistry.snapshot(sink); ok {
+			principal := context.Principal()
+			if principal.AccountID() != "" {
+				accountID = principal.AccountID()
+			}
+			permissions = principal.Authorization().List()
+			if device := principal.ProvenDevice(); device != nil {
+				proven = device
+			}
+		}
+	}
 	return accessCaller{
 		AccountID:    accountID,
-		Permissions:  s.authorizationForSink(sink).List(),
+		Permissions:  permissions,
 		LocalIPC:     localIPC,
 		Transport:    transport,
 		SessionID:    sessionID,
@@ -642,6 +655,14 @@ func (s *Server) handleAccessSessionSetScope(ctx context.Context, sink frameSink
 			s.sinkScopes[target] = scope
 		}
 		s.mu.Unlock()
+		if s.connectionRegistry != nil {
+			for _, target := range targets {
+				target := target
+				s.connectionRegistry.updatePrincipal(target, func(principal Principal) Principal {
+					return principal.withScope(scope)
+				})
+			}
+		}
 	}
 	var wireScope any
 	if scope != nil {

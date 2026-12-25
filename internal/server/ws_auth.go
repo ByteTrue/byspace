@@ -625,6 +625,24 @@ func (s *Server) finalizeHello(ctx context.Context, sink frameSink, hello helloE
 		UserAgent:          s.sinkUserAgents[sink],
 	})
 	s.mu.Unlock()
+	principal := newPrincipal(effectivePrincipal, accountID, accountLabel, admission.credentialID, admission.method, admission.permissions, nil)
+	if hello.SessionPermissions != nil {
+		principal.permissionCeiling = clonePermissionList(hello.SessionPermissions)
+	}
+	if admission.provenPublicKeyB64 != "" {
+		principal.provenDevice = &provenDeviceIdentity{
+			PublicKeyB64: admission.provenPublicKeyB64,
+			Label:        admission.provenLabel,
+			ClientType:   admission.provenClientType,
+		}
+	}
+	context := &SessionContext{principal: principal, admitted: true}
+	if s.connectionRegistry == nil {
+		s.connectionRegistry = newConnectionRegistry()
+	}
+	if !s.connectionRegistry.update(sink, context) {
+		s.connectionRegistry.register(sink, context)
+	}
 	s.notifyConnectedClientsChanged()
 
 	_ = s.sendSessionMsg(ctx, sink, "status", s.buildServerInfoPayloadForSink(sink))
