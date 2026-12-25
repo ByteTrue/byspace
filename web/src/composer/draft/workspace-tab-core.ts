@@ -96,9 +96,5 @@ export function filterChiefProviders<T extends { id: string; supportsChief?: boo
   if (!isChiefHomeWorkspace) {
     return items as T[];
   }
-  return items.filter(
-    (item) =>
-      item.supportsChief === true ||
-      (item.supportsChief === undefined && (item.id === "pi" || item.id === "opencode")),
-  );
+  return items.filter((item) => item.supportsChief === true);
 }

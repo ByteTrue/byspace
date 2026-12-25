@@ -397,7 +397,6 @@ export function resolveAgentProfileTier(
   return profile?.tier ?? DEFAULT_AGENT_PROFILE_TIER;
 }
 
-export const CHIEF_PROVIDERS = ["pi", "opencode"] as const;
 // Chief accepts derived profiles whose resolved protocol is Pi RPC or OpenCode HTTP.
 export const ChiefProviderSchema = z.string().min(1);
 export type ChiefProvider = z.infer<typeof ChiefProviderSchema>;

@@ -282,6 +282,19 @@ describe("ChiefRoutingSection component", () => {
 });
 
 describe("resolveChiefProviderOptions", () => {
+  it("never infers eligibility before the daemon declares it", () => {
+    const none = { builtin: [], custom: [] };
+    expect(resolveChiefProviderOptions(undefined)).toEqual(none);
+    expect(resolveChiefProviderOptions([])).toEqual(none);
+    expect(
+      resolveChiefProviderOptions([
+        { provider: "pi", status: "ready", enabled: true },
+        { provider: "paused", status: "unavailable", enabled: false, supportsChief: true },
+        { provider: "opencode", status: "ready", enabled: true },
+      ]),
+    ).toEqual(none);
+  });
+
   it("offers built-in and configured aliases that declare Chief capability", () => {
     expect(
       resolveChiefProviderOptions([

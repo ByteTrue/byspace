@@ -1714,11 +1714,8 @@ func scanLocalSkills() ([]string, []string) {
 	return bundled, installed
 }
 
-func rewindCapabilitiesForSession(provider string, session providers.ManagedSession) providers.RewindCapabilities {
-	if session == nil {
-		return providers.RewindCapabilitiesFor(provider)
-	}
-	declared := providers.RewindCapabilitiesFor(provider)
+func rewindCapabilitiesForSession(session providers.ManagedSession) providers.RewindCapabilities {
+	var declared providers.RewindCapabilities
 	if capable, ok := session.(interface {
 		RewindCapabilities() providers.RewindCapabilities
 	}); ok {
@@ -1726,7 +1723,6 @@ func rewindCapabilitiesForSession(provider string, session providers.ManagedSess
 	} else if capable, ok := session.(interface {
 		RewindSupport() (conversation, files, both bool)
 	}); ok {
-		declared = providers.RewindCapabilities{}
 		declared.Conversation, declared.Files, declared.Both = capable.RewindSupport()
 	}
 	_, conversation := session.(interface {
@@ -1776,7 +1772,7 @@ func (s *Server) rewindConversation(ctx context.Context, mp *managedPi, target, 
 	if !ok {
 		return fmt.Errorf("provider %s does not support conversation rewind", agentRecord.Provider)
 	}
-	capabilities := rewindCapabilitiesForSession(agentRecord.Provider, mp.session)
+	capabilities := rewindCapabilitiesForSession(mp.session)
 	if mode == "conversation" && !capabilities.Conversation {
 		return fmt.Errorf("provider %s does not support conversation-only rewind", agentRecord.Provider)
 	}

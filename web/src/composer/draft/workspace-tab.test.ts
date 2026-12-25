@@ -153,6 +153,7 @@ describe("filterChiefProviders", () => {
       { id: "pi", supportsChief: true },
       { id: "chief-opencode", supportsChief: true },
       { id: "claude", supportsChief: false },
+      { id: "opencode" },
       { id: "unknown" },
     ];
     expect(filterChiefProviders(items, true)).toEqual([

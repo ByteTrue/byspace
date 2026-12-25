@@ -14,32 +14,6 @@ type RewindCapabilities struct {
 	Both  bool
 }
 
-// RewindCapabilitiesFor returns a provider's rewind support.
-func RewindCapabilitiesFor(provider string) RewindCapabilities {
-	switch provider {
-	case "pi":
-		// Conversation rewind goes through the integration extension's tree navigation, which is pi's
-		// mechanism; files are not restored.
-		return RewindCapabilities{Conversation: true}
-	case "opencode":
-		// A loaded session narrows this by native API version. Never advertise file-only rewind.
-		return RewindCapabilities{Conversation: true, Both: true}
-	case "omp":
-		return RewindCapabilities{Conversation: true}
-	case "codex":
-		// `thread/rollback` drops turns from the thread; the working tree is untouched.
-		return RewindCapabilities{Conversation: true}
-	case "claude":
-		return RewindCapabilities{Conversation: true, Files: true}
-	case "mock":
-		// The scripted provider truncates its own timeline. It has no native file checkpoints.
-		return RewindCapabilities{Conversation: true}
-	default:
-		// Everything else: no rewind. Claiming it is worse than not offering it.
-		return RewindCapabilities{}
-	}
-}
-
 // SupportsRewindBoth reports the combined mode: it needs both halves, so it is only available when both are.
 func (r RewindCapabilities) SupportsRewindBoth() bool {
 	return r.Both || (r.Conversation && r.Files)

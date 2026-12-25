@@ -53,11 +53,6 @@ type ManagedSession interface {
 // ModeDefinition describes a selectable provider mode (e.g. plan, default, auto, build).
 type ModeDefinition = sdk.ModeDefinition
 
-// HasDynamicModes reports whether selectable modes come from a workspace session.
-func HasDynamicModes(spec ProviderSpec) bool {
-	return spec.Protocol == "acp" || spec.Protocol == "opencode-http"
-}
-
 // DecorateModes preserves the runtime inventory and inherits metadata only for matching IDs.
 func DecorateModes(modes, definitions []ModeDefinition) []ModeDefinition {
 	decorated := append([]ModeDefinition{}, modes...)
@@ -117,22 +112,6 @@ type ProviderSpec struct {
 	Models         []sdk.CatalogModel
 	// genericACP marks the placeholder spec used until a real ACP adapter is resolved.
 	genericACP bool
-}
-
-// SupportsChief reports whether this provider speaks a protocol Chief can drive.
-func (spec ProviderSpec) SupportsChief() bool {
-	return spec.Protocol == sdk.ProtocolPiRPC || spec.Protocol == sdk.ProtocolOpenCodeHTTP
-}
-
-// CatalogIsGlobal reports whether discovery is independent of the workspace.
-// ACP mode inventories are negotiated per workspace, even for the same configured adapter.
-func (spec ProviderSpec) CatalogIsGlobal() bool {
-	switch spec.Protocol {
-	case "claude-stream", "codex-rpc", "msp":
-		return true
-	default:
-		return false
-	}
 }
 
 func (spec ProviderSpec) CatalogRefreshPolicy() CatalogRefreshMode {
@@ -218,217 +197,89 @@ func buildSnapshotEntries(discoverCatalog func(providerID string) ProviderCatalo
 	customProviders = EffectiveProviderConfigs(customProviders)
 	selected := func(id string) bool { return len(only) == 0 || slices.Contains(only, id) }
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	builtins := BuiltinProviders()
+	builtins := append(BuiltinProviders(), registeredTestProviders()...)
 	entries := make([]map[string]any, 0, len(builtins)+len(customProviders))
-	builtinSet := make(map[string]bool, len(builtins))
-
+	catalog := snapshotBuilder{now: now, piCommand: piCommandOverride, discover: discoverCatalog, available: available, claudeModels: claudeModels}
 	for _, spec := range builtins {
-		builtinSet[spec.ID] = true
-		if !selected(spec.ID) {
-			continue
+		if selected(spec.ID) {
+			cfg, _ := customProviders[spec.ID].(map[string]any)
+			entries = append(entries, catalog.entry(spec.ID, cfg, "builtin"))
 		}
-		override, _ := customProviders[spec.ID].(map[string]any)
-		spec = ResolveProviderSpecWithConfig(spec.ID, override)
-		// `enabled` is the user's switch, not a verdict on the CLI: the app filters its provider
-		// lists by it, so deriving it from availability hid every provider whose binary was not on
-		// PATH — the import sheet asked only the survivors and read the silence as "no history".
-		// Availability belongs in `status`, which is what the UI renders as "not installed".
-		enabled := true
-		if override, ok := customProviders[spec.ID].(map[string]any); ok {
-			if en, hasEn := override["enabled"].(bool); hasEn {
-				enabled = en
-			}
-		}
-		status := "unavailable"
-		providerErr := ""
-		models := spec.Models
-		modes := spec.Modes
-		placeholderModes := spec.genericACP && len(spec.Modes) > 0
-		modesKnown := !placeholderModes || discoverCatalog == nil
-		defaultModeID := spec.DefaultModeID
-		launch := LaunchConfig{Provider: spec.ID, ProviderConfig: override, PiCommand: piCommandOverride}
-		configuredCatalog := hasConfiguredCatalog(spec, override)
-		_, _, _, commandErr := ProviderCommandForLaunch(launch)
-		if commandErr != nil {
-			status = "error"
-			providerErr = commandErr.Error()
-		} else if enabled && available(launch) {
-			status = "ready"
-			if !configuredCatalog && spec.Protocol == "claude-stream" {
-				// Local settings are available before runtime discovery. Once probing is requested,
-				// keep its curated fallback catalog and expose probe errors through the normal contract.
-				override, _ := customProviders[spec.ID].(map[string]any)
-				if discoverCatalog != nil {
-					discovered := discoverCatalog(spec.ID)
-					providerErr = discovered.Error
-					if discovered.ModelsProvided || len(discovered.Models) > 0 {
-						models = discovered.Models
-					}
-					if providerErr != "" {
-						status = "error"
-					}
-				} else {
-					models = claudeModels(override)
-				}
-			} else if !configuredCatalog && discoverCatalog != nil {
-				discovered := discoverCatalog(spec.ID)
-				providerErr = discovered.Error
-				if discovered.ModelsProvided || len(discovered.Models) > 0 {
-					models = discovered.Models
-				}
-				if discovered.DefaultModeID != "" {
-					defaultModeID = discovered.DefaultModeID
-				}
-				if discovered.ModesProvided || len(discovered.Modes) > 0 {
-					modes = discovered.Modes
-					modesKnown = true
-				}
-				if providerErr != "" {
-					status = "error"
-				}
-			}
-		}
-		entry := map[string]any{
-			"provider":      spec.ID,
-			"label":         spec.Label,
-			"status":        status,
-			"enabled":       enabled,
-			"source":        "builtin",
-			"fetchedAt":     now,
-			"defaultModeId": defaultModeID,
-			"description":   spec.Description,
-			"supportsChief": spec.SupportsChief(),
-		}
-		if providerErr != "" {
-			entry["error"] = providerErr
-		}
-		entry = withShownModels(withCatalog(entry, MergeProviderModels(spec.ID, override, models), DecorateModes(modes, spec.Modes)), override)
-		if !modesKnown {
-			delete(entry, "modes")
-		}
-		entries = append(entries, entry)
 	}
-
-	// The scripted providers follow the built-ins, matching node's registry which lists every registered
-	// provider. Their models have to be in the catalog for the model picker to offer them.
-	//
-	// They are gated exactly like the built-ins: a scripted provider the user switched off in settings
-	// has to disappear from the picker. Hardcoding enabled=true here made the settings switch a no-op
-	// for `mock` — the toggle wrote the config, the entry ignored it, and the switch snapped back.
-	for _, spec := range registeredTestProviders() {
-		builtinSet[spec.ID] = true
-		if !selected(spec.ID) {
+	for id, raw := range customProviders {
+		if !selected(id) || IsKnownProvider(id) {
 			continue
 		}
-		enabled := true
-		if override, ok := customProviders[spec.ID].(map[string]any); ok {
-			if en, hasEn := override["enabled"].(bool); hasEn {
-				enabled = en
-			}
+		if cfg, ok := raw.(map[string]any); ok {
+			entries = append(entries, catalog.entry(id, cfg, "custom"))
 		}
-		status := "unavailable"
-		if enabled {
-			status = "ready"
-		}
-		override, _ := customProviders[spec.ID].(map[string]any)
-		entry := map[string]any{
-			"provider":      spec.ID,
-			"label":         spec.Label,
-			"status":        status,
-			"enabled":       enabled,
-			"source":        "builtin",
-			"fetchedAt":     now,
-			"description":   spec.Description,
-			"supportsChief": spec.SupportsChief(),
-		}
-		if _, _, _, err := ProviderCommandForLaunch(LaunchConfig{Provider: spec.ID, ProviderConfig: override}); err != nil {
-			entry["status"] = "error"
-			entry["error"] = err.Error()
-		}
-		entries = append(entries, withShownModels(withCatalog(entry, spec.Models, spec.Modes), override))
-	}
-
-	// Append user-added custom/plugin providers (e.g. Cursor, Kimi, Kiro, Trae, Z.AI, etc.)
-	for id, rawCfg := range customProviders {
-		if builtinSet[id] || !selected(id) {
-			continue
-		}
-		cfgMap, ok := rawCfg.(map[string]any)
-		if !ok {
-			continue
-		}
-		spec := ResolveProviderSpecWithConfig(id, cfgMap)
-		// The config's own model list wins: `models` replaces the catalog and `additionalModels` is merged on top.
-		// Ignoring them offered only the generic "<id> Default" row, so the picker could not select the model the
-		// config named. A pi-derived provider merges onto pi's probed catalog rather than the placeholder spec.
-		runtimeModels := spec.Models
-		runtimeModes := spec.Modes
-		placeholderModes := spec.genericACP && len(spec.Modes) > 0
-		runtimeModesKnown := !placeholderModes || discoverCatalog == nil
-		label, _ := cfgMap["label"].(string)
-		if label == "" {
-			label = spec.Label
-		}
-		desc, _ := cfgMap["description"].(string)
-		if desc == "" {
-			desc = spec.Description
-		}
-		enabled := true
-		if en, hasEn := cfgMap["enabled"].(bool); hasEn {
-			enabled = en
-		}
-		// Both conditions matter: a configured provider whose binary is gone is unavailable, not ready. Reporting
-		// only `enabled` made a provider whose CLI had been removed look usable until the first message failed —
-		// and the picker offered it as a choice.
-		status := "ready"
-		providerErr := ""
-		_, _, _, commandErr := ProviderCommandForLaunch(LaunchConfig{Provider: id, ProviderConfig: cfgMap})
-		if commandErr != nil {
-			status = "error"
-			providerErr = commandErr.Error()
-		} else if !enabled {
-			status = "unavailable"
-		} else if !available(LaunchConfig{Provider: id, ProviderConfig: cfgMap}) {
-			status = "unavailable"
-		}
-		configuredCatalog := hasConfiguredCatalog(spec, cfgMap)
-		if status == "ready" && !configuredCatalog && spec.Protocol == "claude-stream" {
-			runtimeModels = claudeModels(cfgMap)
-		}
-		if status == "ready" && !configuredCatalog && discoverCatalog != nil {
-			discovered := discoverCatalog(id)
-			providerErr = discovered.Error
-			if discovered.ModelsProvided || len(discovered.Models) > 0 {
-				runtimeModels = discovered.Models
-			}
-			if discovered.ModesProvided || len(discovered.Modes) > 0 {
-				runtimeModes = discovered.Modes
-				runtimeModesKnown = true
-			}
-			if providerErr != "" {
-				status = "error"
-			}
-		}
-		entry := map[string]any{
-			"provider":      id,
-			"label":         label,
-			"status":        status,
-			"enabled":       enabled,
-			"source":        "custom",
-			"fetchedAt":     now,
-			"description":   desc,
-			"supportsChief": spec.SupportsChief(),
-		}
-		if providerErr != "" {
-			entry["error"] = providerErr
-		}
-		entry = withShownModels(withCatalog(entry, MergeProviderModels(id, cfgMap, runtimeModels), DecorateModes(runtimeModes, spec.Modes)), cfgMap)
-		if !runtimeModesKnown {
-			delete(entry, "modes")
-		}
-		entries = append(entries, entry)
 	}
 	return entries
+}
+
+type snapshotBuilder struct {
+	now          string
+	piCommand    string
+	discover     func(string) ProviderCatalog
+	available    func(LaunchConfig) bool
+	claudeModels func(map[string]any) []sdk.CatalogModel
+}
+
+func (b snapshotBuilder) entry(id string, cfg map[string]any, source string) map[string]any {
+	launch := LaunchConfig{Provider: id, ProviderConfig: cfg, PiCommand: b.piCommand}
+	spec, _, _, err := ProviderCommandForLaunch(launch)
+	if spec.ID == "" {
+		spec = ProviderSpec{ID: id, Label: id}
+	}
+	// Enabled is a user preference, not executable availability: even an uninstalled
+	// provider can have history to import.
+	enabled := cfg["enabled"] != false
+	entry := withShownModels(map[string]any{
+		"provider": id, "label": spec.Label, "description": spec.Description, "source": source,
+		"status": "unavailable", "enabled": enabled, "fetchedAt": b.now,
+		"supportsChief": spec.SupportsChief(), "defaultModeId": spec.DefaultModeID,
+	}, cfg)
+	if err != nil {
+		entry["status"] = "error"
+		entry["error"] = err.Error()
+		return entry
+	}
+	scripted := spec.Protocol == sdk.ProtocolMockNative || (id == MockSlowProviderID && source == "builtin" && !spec.genericACP)
+	if !enabled || (!scripted && !b.available(launch)) {
+		return entry
+	}
+	entry["status"] = "ready"
+	models, modes := spec.Models, spec.Modes
+	modesKnown := !HasDynamicModes(spec) || b.discover == nil
+	if !scripted && !hasConfiguredCatalog(spec, cfg) {
+		var observed ProviderCatalog
+		if b.discover != nil {
+			observed = b.discover(id)
+		} else if spec.Protocol == sdk.ProtocolClaudeStream {
+			observed.Models, observed.ModelsProvided = b.claudeModels(cfg), true
+		}
+		if observed.Error != "" {
+			entry["status"], entry["error"] = "error", observed.Error
+			// Claude discovery returns a curated fallback alongside a probe error.
+			if spec.Protocol != sdk.ProtocolClaudeStream {
+				return entry
+			}
+		}
+		if observed.ModelsProvided || len(observed.Models) > 0 {
+			models = MergeProviderModels(id, cfg, observed.Models)
+		}
+		if observed.ModesProvided || len(observed.Modes) > 0 {
+			modes, modesKnown = observed.Modes, true
+		}
+		if observed.DefaultModeID != "" {
+			entry["defaultModeId"] = observed.DefaultModeID
+		}
+	}
+	entry["models"] = models
+	if modesKnown {
+		entry["modes"] = DecorateModes(modes, spec.Modes)
+	}
+	return entry
 }
 
 // Only native runtimes with static modes can supply a complete configured catalog.
@@ -438,17 +289,6 @@ func hasConfiguredCatalog(spec ProviderSpec, cfg map[string]any) bool {
 		return false
 	}
 	return len(spec.Modes) > 0 && len(catalogModelsFromConfig(cfg["models"], spec.ID)) > 0
-}
-
-// withCatalog adds models and modes for providers whose CLI is ready. A provider with a catalog
-// error keeps its fallback catalog while reporting the failure; disabled and unavailable providers
-// still publish no catalog because the app cannot launch them.
-func withCatalog(entry map[string]any, models []sdk.CatalogModel, modes []ModeDefinition) map[string]any {
-	if entry["status"] == "ready" || (entry["status"] == "error" && entry["provider"] == "claude") {
-		entry["models"] = models
-		entry["modes"] = modes
-	}
-	return entry
 }
 
 func withShownModels(entry map[string]any, cfg map[string]any) map[string]any {
@@ -643,13 +483,11 @@ func StartProviderSession(cfg LaunchConfig) (ManagedSession, error) {
 	}
 	// Fail closed before anything is resolved or spawned: a session that must not touch the
 	// workspace cannot run on a protocol with no way to enforce that.
-	if cfg.DisableTools {
-		if spec.Protocol != "pi-rpc" {
+	if !CapabilitiesForProtocol(spec.Protocol).ToolPolicy {
+		if cfg.DisableTools {
 			return nil, fmt.Errorf("provider %q cannot start a session with every tool disabled: only pi can enforce it", spec.ID)
 		}
-	}
-	if cfg.ToolPolicy != nil {
-		if spec.Protocol != "pi-rpc" {
+		if cfg.ToolPolicy != nil {
 			return nil, fmt.Errorf("provider %q cannot start a session under a tool policy: only pi can enforce it", spec.ID)
 		}
 	}

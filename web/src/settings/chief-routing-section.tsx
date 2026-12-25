@@ -32,27 +32,20 @@ import { Switch } from "@/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/ui/tabs";
 import { SelectField, type SelectFieldOption } from "@/widgets/select-field";
 
-export const CHIEF_PROVIDERS: readonly ChiefProvider[] = ["pi", "opencode"];
+const LOCALIZED_CHIEF_PROVIDERS: readonly ChiefProvider[] = ["pi", "opencode"];
 export const DEFAULT_CHIEF_PROVIDER: ChiefProvider = "pi";
 
 export function resolveChiefProviderOptions(
   entries: readonly ProviderSnapshotEntry[] | undefined,
 ): { builtin: readonly ChiefProvider[]; custom: readonly string[] } {
-  if (!entries || entries.length === 0) {
-    return { builtin: CHIEF_PROVIDERS, custom: [] };
-  }
-  const capableIds = entries
-    .filter(
-      (entry) =>
-        entry.supportsChief === true ||
-        (entry.supportsChief === undefined &&
-          CHIEF_PROVIDERS.includes(String(entry.provider) as ChiefProvider)),
-    )
-    .map((entry) => String(entry.provider));
-  const capable = new Set(capableIds);
+  const capable = new Set(
+    entries
+      ?.filter((entry) => entry.supportsChief === true && entry.enabled !== false)
+      .map((entry) => entry.provider),
+  );
   return {
-    builtin: CHIEF_PROVIDERS.filter((provider) => capable.has(provider)),
-    custom: capableIds.filter((provider) => !CHIEF_PROVIDERS.includes(provider as ChiefProvider)),
+    builtin: LOCALIZED_CHIEF_PROVIDERS.filter((provider) => capable.has(provider)),
+    custom: [...capable].filter((provider) => !LOCALIZED_CHIEF_PROVIDERS.includes(provider)),
   };
 }
 

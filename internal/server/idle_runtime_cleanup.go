@@ -159,28 +159,18 @@ func (s *Server) idleRuntimeStopProber(rec store.AgentRecord, sess providers.Man
 	case *providers.ACPSession:
 		return native
 	}
-	spec, _, err := s.resolveConfiguredProvider(rec.Provider)
-	if err != nil || !providerProtocolHasRuntimeStopProbe(spec.Protocol) {
-		return nil
+	var protocol sdk.Protocol
+	if rec.CapabilitySnapshot != nil {
+		protocol = rec.CapabilitySnapshot.Protocol
 	}
-	prober, _ := sess.(runtimeStopProber)
-	return prober
-}
-
-// idleRuntimeStopProber resolves only built-in protocol identities when no configuration is
-// available. Server candidates use the configured resolver above.
-func idleRuntimeStopProber(rec store.AgentRecord, sess providers.ManagedSession) runtimeStopProber {
-	if sess == nil {
-		return nil
+	if protocol == "" {
+		spec, _, err := s.resolveConfiguredProvider(rec.Provider)
+		if err != nil {
+			return nil
+		}
+		protocol = spec.Protocol
 	}
-	switch native := sess.(type) {
-	case *providers.OMPManagedSession:
-		return native
-	case *providers.ACPSession:
-		return native
-	}
-	resolved, err := providers.ResolveProvider(rec.Provider, nil)
-	if err != nil || !providerProtocolHasRuntimeStopProbe(resolved.Spec().Protocol) {
+	if !providers.CapabilitiesForProtocol(protocol).RuntimeStopProbe {
 		return nil
 	}
 	prober, _ := sess.(runtimeStopProber)
@@ -222,15 +212,6 @@ func nativePersistenceMatches(sess providers.ManagedSession, rec store.AgentReco
 		return native.MatchesPersistence(p.SessionID, handle)
 	case *providers.ACPSession:
 		return native.MatchesPersistence(p.SessionID, handle)
-	default:
-		return false
-	}
-}
-
-func providerProtocolHasRuntimeStopProbe(protocol sdk.Protocol) bool {
-	switch protocol {
-	case sdk.ProtocolClaudeStream, sdk.ProtocolCodexRPC, sdk.ProtocolOpenCodeHTTP, sdk.ProtocolPiRPC:
-		return true
 	default:
 		return false
 	}

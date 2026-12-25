@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -28,6 +29,19 @@ func TestIdleRuntimeStopProberResolvesDerivedNativeProtocols(t *testing.T) {
 	for _, provider := range []string{"claude", "work-claude", "team-claude", "codex", "work-codex", "opencode", "work-opencode", "pi", "work-pi", "team-pi"} {
 		if srv.idleRuntimeStopProber(store.AgentRecord{Provider: provider}, probe) == nil {
 			t.Fatalf("derived/native provider %q did not resolve a safe-to-stop prober", provider)
+		}
+	}
+	for _, tc := range []struct {
+		provider string
+		protocol sdk.Protocol
+		want     bool
+	}{
+		{"work-pi", sdk.ProtocolACP, false},
+		{"custom-acp", sdk.ProtocolPiRPC, true},
+	} {
+		rec := store.AgentRecord{Provider: tc.provider, CapabilitySnapshot: &sdk.CapabilitySnapshot{Protocol: tc.protocol}}
+		if got := srv.idleRuntimeStopProber(rec, probe) != nil; got != tc.want {
+			t.Errorf("running %s (%s) probe = %v, want %v", tc.provider, tc.protocol, got, tc.want)
 		}
 	}
 	for _, provider := range []string{"custom-acp", "custom-base", "unknown-base", "muse", "missing"} {

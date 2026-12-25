@@ -93,7 +93,7 @@ func (s *Server) capabilitySnapshot(rec store.AgentRecord, config map[string]any
 		// A wrapper session may hide negotiated reporters; keep the contract this runtime already observed.
 		caps = rec.CapabilitySnapshot.Capabilities
 	}
-	rewind := rewindCapabilitiesForSession(rec.Provider, session)
+	rewind := rewindCapabilitiesForSession(session)
 	var modes []providers.ModeDefinition
 	if session != nil && rec.CapabilitySnapshot != nil && rec.CapabilitySnapshot.Modes != nil {
 		modes = slices.Clone(rec.CapabilitySnapshot.Modes)
@@ -105,20 +105,7 @@ func (s *Server) capabilitySnapshot(rec store.AgentRecord, config map[string]any
 		modes, _ = s.providerModesForConfig(rec.Provider, rec.Cwd, session, config)
 	}
 	if session == nil {
-		rewind = providers.RewindCapabilities{}
-		switch spec.Protocol {
-		case sdk.ProtocolPiRPC:
-			rewind = providers.RewindCapabilitiesFor("pi")
-		case sdk.ProtocolClaudeStream:
-			rewind = providers.RewindCapabilitiesFor("claude")
-		case sdk.ProtocolCodexRPC:
-			rewind = providers.RewindCapabilitiesFor("codex")
-		case sdk.ProtocolOMPRPC:
-			rewind = providers.RewindCapabilitiesFor("omp")
-		case sdk.ProtocolMockNative:
-			rewind = providers.RewindCapabilitiesFor("mock")
-			// OpenCode's version is unknown before negotiation. No rewind mode is promised.
-		}
+		rewind = providers.CapabilitiesForProtocol(spec.Protocol).Rewind
 	}
 	if modes != nil {
 		if session != nil {

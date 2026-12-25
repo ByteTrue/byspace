@@ -723,9 +723,10 @@ func TestIdleNativeFastRejectionCannotRaceCollection(t *testing.T) {
 }
 
 func TestIdleDoesNotInferTransportPluginProbe(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
 	session := &idleProviderProbeSession{idleStubSession: &idleStubSession{}, probeFn: func(_ context.Context) (bool, error) { return true, nil }}
 	for _, id := range []string{"transport-only-plugin", "muse", "omp", "acp"} {
-		if idleRuntimeStopProber(store.AgentRecord{Provider: id}, session) != nil {
+		if srv.idleRuntimeStopProber(store.AgentRecord{Provider: id}, session) != nil {
 			t.Fatalf("inferred a probe for %s", id)
 		}
 	}

@@ -70,6 +70,20 @@ func (s *rewindOrderSession) GetState(context.Context) (*sdk.SessionState, error
 	return nil, s.stateErr
 }
 
+type undeclaredRewindSession struct{ providers.ManagedSession }
+
+func (*undeclaredRewindSession) RewindConversation(context.Context, string) error { return nil }
+func (*undeclaredRewindSession) TreeEntryForMessage(id string) (string, bool)     { return id, true }
+
+func TestRewindDoesNotInferLiveSupportFromSelectedID(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	rec := store.AgentRecord{Provider: "claude", CapabilitySnapshot: &sdk.CapabilitySnapshot{Protocol: sdk.ProtocolACP}}
+	got := srv.agentCapabilities(rec, &undeclaredRewindSession{})
+	if got.RewindConversation {
+		t.Fatal("an undeclared operation inherited Claude's rewind support")
+	}
+}
+
 type incompleteRewindSession struct {
 	providers.ManagedSession
 	calls int
@@ -89,7 +103,7 @@ func TestRewindRejectsMissingCombinedPrimitiveBeforeConversation(t *testing.T) {
 	mock.AppendTimelineItem(sdk.TimelineItem{Type: "user_message", MessageID: "current"})
 	session := &incompleteRewindSession{ManagedSession: mock}
 	mp := &managedPi{record: store.AgentRecord{Provider: "claude"}, session: session}
-	if caps := rewindCapabilitiesForSession("claude", session); caps.Files || caps.SupportsRewindBoth() {
+	if caps := rewindCapabilitiesForSession(session); caps.Files || caps.SupportsRewindBoth() {
 		t.Fatalf("missing native operation was advertised: %#v", caps)
 	}
 	if err := (&Server{}).rewindConversation(t.Context(), mp, "current", "both"); err == nil {

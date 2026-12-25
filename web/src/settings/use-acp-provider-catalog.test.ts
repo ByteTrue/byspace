@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { ACP_PROVIDER_CATALOG } from "@/settings/acp-provider-catalog";
-import { BUILTIN_PROVIDER_IDS } from "@/protocol/provider-manifest";
 import {
   buildAcpProviderConfigPatch,
   getAcpProviderCatalog,
@@ -125,7 +124,6 @@ describe("buildAcpProviderConfigPatch", () => {
     const patch = buildAcpProviderConfigPatch(findProvider(id));
     expect(Object.keys(patch.providers ?? {})).toEqual([id]);
     expect(patch.providers?.[id]).toMatchObject({ extends: "acp", command, env: {} });
-    expect(BUILTIN_PROVIDER_IDS).toEqual(["claude", "codex", "opencode", "pi"]);
   });
 
   it("keeps the vendored presets and unique IDs in the combined catalog", () => {

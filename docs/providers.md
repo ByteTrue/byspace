@@ -30,15 +30,14 @@ not change the four defaults. There are two ways in:
   minimal entry, and `byspace provider check <id>` verifies the negotiated protocol. Advanced manual
   fields remain available. See [custom-providers.md](custom-providers.md#adding-a-generic-acp-provider).
 
-`GetProviderSpec` (`internal/agent/providers/driver.go`) resolves a provider id: a built-in returns its
+`GetProviderSpec` (`internal/agent/providers/registry.go`) resolves a provider id: a built-in returns its
 `ProviderSpec`; anything else falls through to a generic ACP spec (`Protocol: "acp"`,
 `DefaultArgs: ["--acp"]`). A custom provider's `command` overrides the binary and args. The dev-only
 `mock` provider registers only when `BYSPACE_NODE_ENV=development`, so the end-to-end specs have
 something that streams deterministically without a model; a packaged install never lists it.
 
-The built-in list is mirrored in `web/src/protocol/provider-manifest.ts`
-(`AGENT_PROVIDER_DEFINITIONS`) for UI scaffolding (labels, mode icons, color tiers). The runtime values
-the agent process reports are the source of truth; the manifest is not a capability gate.
+The daemon publishes modes, defaults and Chief eligibility in the Provider snapshot. The Web app
+renders that snapshot; it does not infer capabilities from a Provider ID.
 
 Agent reads never launch a provider to fill missing capabilities. Native aliases use their configured
 adapter; an explicit `extends: "acp"` replaces native support even when the ID is `claude` or `opencode`.
@@ -855,8 +854,7 @@ launches them. See [custom-providers.md](custom-providers.md).
 A new **built-in** provider needs a native adapter:
 
 1. Register a `ProviderSpec` in `internal/agent/providers/registry.go` (id, label, binary,
-   default args, protocol, modes, features, models) and mirror it in
-   `web/src/protocol/provider-manifest.ts` (`AGENT_PROVIDER_DEFINITIONS`).
+   default args, protocol, modes, features, models).
 2. Implement the session. A session satisfies the `ManagedSession` interface
    (`internal/agent/providers/driver.go`): status, timeline, prompt/steer/abort, permissions, model and
    thinking setters, commands, subagents, and the event subscription. Wire it into the `switch spec.Protocol`
@@ -870,13 +868,12 @@ A new **built-in** provider needs a native adapter:
 
 **Mode IDs can be URIs.** ACP providers use full URIs as mode IDs (e.g.,
 `"https://agentclientprotocol.com/protocol/session-modes#agent"`). Never assume mode IDs are simple strings.
-The manifest `defaultModeId` must match exactly.
+The snapshot’s `defaultModeId` must match exactly.
 
 **Models and modes are discovered dynamically.** ACP providers report available models and modes at runtime
-via the protocol. The static definitions in `provider-manifest.ts` are UI scaffolding (icons, color tiers);
-the runtime values from the agent process are the source of truth.
+via the protocol. An omitted mode inventory is unknown; an empty list is an observed absence of modes.
 
-**Provider IDs are strings.** IDs are validated against the manifest at runtime, not at the type level.
+**Provider IDs are strings.** The daemon resolves them against its registry and configured overrides.
 
 **Auth patterns vary.** Some providers need API keys in env vars (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`),
 some use OAuth tokens (`CLAUDE_CODE_OAUTH_TOKEN`), some use auth files (`~/.codex/auth.json`), and some handle
