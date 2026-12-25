@@ -137,7 +137,11 @@ func TestMCPToolPermissionGuardRejectsCounterexamples(t *testing.T) {
 func cloneMCPPermissionRules(source map[string]mcpToolPermissionRule) map[string]mcpToolPermissionRule {
 	out := make(map[string]mcpToolPermissionRule, len(source))
 	for name, rule := range source {
-		out[name] = mcpToolPermissionRule{permission: rule.permission, operations: slices.Clone(rule.operations)}
+		out[name] = mcpToolPermissionRule{
+			permission: rule.permission,
+			operations: slices.Clone(rule.operations),
+			readOnly:   rule.readOnly,
+		}
 	}
 	return out
 }
