@@ -57,6 +57,7 @@ func TestPresetAvailabilityAndDiagnosticsUseOfficialVersionArgv(t *testing.T) {
 		{"omp-derived-profile", "derived-omp", "omp", []string{"--profile", "acp", "--mode=rpc-ui"}, []string{"--profile", "acp", "--version"}},
 		{"copilot-preset", "copilot", "acp", []string{"--acp"}, []string{"--version"}},
 		{"copilot-derived", "derived-copilot", "copilot", []string{"--acp"}, []string{"--version"}},
+		{"hoplite-derived", "derived-hoplite", "hoplite", []string{"acp"}, []string{"--version"}},
 		{"agy-preset", "agy", "acp", []string{"acp"}, []string{"--version"}},
 		{"agy-profile-value", "agy", "acp", []string{"--profile", "acp", "acp"}, []string{"--profile", "acp", "--version"}},
 		{"hoplite-preset", "hoplite", "acp", []string{"acp"}, []string{"--version"}},
@@ -79,6 +80,11 @@ func TestPresetAvailabilityAndDiagnosticsUseOfficialVersionArgv(t *testing.T) {
 			config := map[string]any{"extends": test.base, "command": argv, "env": map[string]any{
 				"PRESET_VERSION_FIXTURE": "1", "PRESET_VERSION_RECORD": record, "PRESET_VERSION_EXPECT": string(expected),
 			}}
+			if test.id != test.base && test.base != "acp" {
+				delete(config, "extends")
+				entries := EffectiveProviderConfigs(map[string]any{test.base: config, test.id: map[string]any{"extends": test.base}})
+				config = entries[test.id].(map[string]any)
+			}
 			launch := LaunchConfig{Provider: test.id, ProviderConfig: config, Cwd: cwd, Env: acpConformanceEnvironment(config)}
 			if err := CheckLaunchAvailability(t.Context(), launch); err != nil {
 				t.Errorf("availability did not use official argv: %v", err)

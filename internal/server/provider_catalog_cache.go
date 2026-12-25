@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,7 +22,8 @@ import (
 // Version 1 could persist generic ACP defaults as discovered mode inventories.
 // Version 3 persists each cached mode's explicit unattended decision in a private
 // encoding; older caches are discarded rather than reloaded without that guard.
-const providerCatalogCacheVersion = 3
+// Version 4 tracks Goose file metadata independently for each configured alias.
+const providerCatalogCacheVersion = 4
 
 // providerCatalogCacheMode is the internal cache representation of a mode. The
 // public ModeDefinition omits UnattendedExplicit from JSON so it stays off the
@@ -45,7 +47,7 @@ type providerCatalogCacheEntry struct {
 	GeneratedAt           string            `json:"generatedAt"`
 	Compact               map[string]any    `json:"compact,omitempty"`
 	MetadataModeProviders map[string]bool   `json:"metadataModeProviders,omitempty"`
-	GooseFingerprint      string            `json:"gooseFingerprint,omitempty"`
+	GooseFingerprint      gooseFingerprints `json:"gooseFingerprint,omitempty"`
 }
 
 type providerCatalogCacheSnapshot struct {
@@ -69,7 +71,8 @@ func providerCatalogConfigHash(cfg map[string]any, piCommandOverride string) str
 	}
 	for id, raw := range entries {
 		entry, _ := raw.(map[string]any)
-		if id != "claude" && entry["extends"] == "claude" && entry["enabled"] != false {
+		spec, _, resolveErr := providers.ProviderSpecForLaunch(id, entry)
+		if id != "claude" && resolveErr == nil && spec.Protocol == "claude-stream" && entry["enabled"] != false {
 			pickers[id] = providers.ClaudeCatalogSettings(entry)
 		}
 	}
@@ -200,9 +203,9 @@ func (s *Server) loadProviderCatalogCache() {
 			// reload without its explicit unattended decision: fail closed.
 			return
 		}
-		if entry.GooseFingerprint != gooseFingerprint {
-			filtered, metadata, removedGoose := providerCatalogEntriesWithout(entries, entry.MetadataModeProviders, "goose")
-			if removedGoose {
+		if !maps.Equal(entry.GooseFingerprint, gooseFingerprint) {
+			filtered, metadata, valid := gooseFingerprint.filter(entries, entry.MetadataModeProviders, entry.GooseFingerprint)
+			if len(filtered) != len(entries) {
 				if len(filtered) == 0 {
 					continue
 				}
@@ -213,7 +216,7 @@ func (s *Server) loadProviderCatalogCache() {
 				entry.MetadataModeProviders = refreshed.metadataModeProviders
 				entries = filtered
 			}
-			entry.GooseFingerprint = ""
+			entry.GooseFingerprint = valid
 		}
 		entry.Entries = entries
 		loaded[key] = entry

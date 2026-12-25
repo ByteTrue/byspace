@@ -12,8 +12,9 @@ import (
 	"github.com/ByteTrue/byspace/internal/proc"
 )
 
-func ListACPSessions(ctx context.Context, cfg LaunchConfig, spec ProviderSpec, command, cwd string, limit int) ([]sdk.ImportableSession, error) {
-	if _, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig); err != nil {
+func ListACPSessions(ctx context.Context, cfg LaunchConfig, launcher ProviderSpec, command, cwd string, limit int) ([]sdk.ImportableSession, error) {
+	spec, _, err := ProviderSpecForLaunch(cfg.Provider, cfg.ProviderConfig)
+	if err != nil {
 		return nil, err
 	}
 	if limit <= 0 {
@@ -23,9 +24,9 @@ func ListACPSessions(ctx context.Context, cfg LaunchConfig, spec ProviderSpec, c
 		limit = 500
 	}
 	bin := strings.TrimSpace(command)
-	args := append([]string(nil), spec.DefaultArgs...)
+	args := append([]string(nil), launcher.DefaultArgs...)
 	if bin == "" {
-		bin = spec.Binary
+		bin = launcher.Binary
 	}
 	if resolved := execres.Find(ctx, bin); resolved != "" {
 		bin = resolved
@@ -44,14 +45,14 @@ func ListACPSessions(ctx context.Context, cfg LaunchConfig, spec ProviderSpec, c
 	}
 	stdin := owned.Stdin
 	diagnostics := newACPDiagnostics(cmd.Env)
-	s := &ACPSession{provider: spec.ID, cmd: cmd, stdin: stdin, cwd: cwd, pending: make(map[int64]chan map[string]any), eventSubscribers: make(map[int]func(map[string]any)), pendingPermissions: make(map[string]map[string]any), permissionRPCIDs: make(map[string]any), waitDone: make(chan struct{}), process: owned, readDone: make(chan struct{}), activeTextIdx: -1, activeThinkIdx: -1, activeUserTextIdx: -1, toolIndexByID: make(map[string]int), status: "idle"}
+	s := &ACPSession{provider: spec.ID, preset: spec.acpPreset, cmd: cmd, stdin: stdin, cwd: cwd, pending: make(map[int64]chan map[string]any), eventSubscribers: make(map[int]func(map[string]any)), pendingPermissions: make(map[string]map[string]any), permissionRPCIDs: make(map[string]any), waitDone: make(chan struct{}), process: owned, readDone: make(chan struct{}), activeTextIdx: -1, activeThinkIdx: -1, activeUserTextIdx: -1, toolIndexByID: make(map[string]int), status: "idle"}
 	s.diagnostics = diagnostics
 	s.importHistory = &acpImportHistory{}
 	s.frames = sdk.NewStreamFrames(func() {})
 	go s.waitForProcess()
 	readProviderOutputTo(owned, s.readLoop, s.readDone, diagnostics)
 	defer s.Close()
-	caps := acpProviderClientCapabilities(spec.ID, cfg.ProviderConfig)
+	caps := acpProviderClientCapabilities(s.preset, cfg.ProviderConfig)
 	delete(caps, "elicitation") // History discovery has no user to answer forms.
 	initialized, err := s.rpcCall(ctx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": caps})
 	if err != nil {

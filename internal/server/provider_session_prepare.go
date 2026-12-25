@@ -39,7 +39,7 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 	// Saved generic ACP controls are observations, not explicit resume overrides.
 	// Native load owns them; live control requests run after the restore. Keep
 	// Antigravity's saved-selection migration behavior established by #254.
-	if sessionPath != "" && spec.Protocol == "acp" && rec.Provider != "agy" && rec.Provider != "antigravity" {
+	if sessionPath != "" && spec.Protocol == "acp" && !spec.RestoreACPSelection() {
 		model, modeID, thinking = "", "", ""
 	}
 	providerOptions, optionsErr := providers.EffectiveProviderOptions(rec.Provider, providerConfig, providerOptionsOf(rec))

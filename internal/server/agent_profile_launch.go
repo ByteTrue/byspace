@@ -94,13 +94,14 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 	if cfg.Model == nil && cfg.ThinkingOptionID == nil && len(cfg.FeatureValues) == 0 {
 		return nil
 	}
-	models := s.providerModels(ctx, cwd, resolved)
+	catalog := s.launchCatalog(ctx, cwd, resolved)
+	models := catalog.Models
 	modelID := derefOr(cfg.Model, "")
 	modelIDs := make([]string, 0, len(models))
 	for _, model := range models {
 		modelIDs = append(modelIDs, model.ID)
 	}
-	modelID, legacyThinking := providers.ResolveACPModelSelection(provider, modelID, modelIDs)
+	modelID, legacyThinking := spec.ResolveModelSelection(modelID, modelIDs)
 	var chosen *sdk.CatalogModel
 	for i, m := range models {
 		if (modelID == "" && m.IsDefault) || (modelID != "" && (m.ID == modelID || slices.Contains(m.Aliases, modelID))) {
@@ -130,9 +131,7 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 		cfg.FeatureValues = values
 	}
 	features := providers.ProviderFeaturesForModel(spec, provider, *chosen)
-	if provider == "copilot" || provider == "cursor" {
-		features = append(features, s.discoveredProviderCatalog(ctx, provider, cwd).Features...)
-	}
+	features = append(features, catalog.Features...)
 	for key, value := range cfg.FeatureValues {
 		if spec.Protocol == "codex-rpc" && key == "service_tier" && value == "default" {
 			continue
@@ -168,17 +167,20 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 }
 
 // Listing models and validating a launch must agree on project discovery and overrides.
-func (s *Server) providerModels(ctx context.Context, cwd string, resolved providers.ResolvedProvider) []sdk.CatalogModel {
+func (s *Server) launchCatalog(ctx context.Context, cwd string, resolved providers.ResolvedProvider) providers.ProviderCatalog {
 	spec, providerCfg := resolved.Spec(), resolved.Config()
 	prov := spec.ID
-	models := s.discoveredModels(ctx, prov, cwd)
-	if spec.Protocol == "acp" {
-		models = s.discoveredProviderCatalog(ctx, prov, cwd).Models
-	}
-	if spec.Protocol == "claude-stream" {
+	var catalog providers.ProviderCatalog
+	switch spec.Protocol {
+	case "acp":
+		catalog = s.discoveredProviderCatalog(ctx, prov, cwd)
+	case "claude-stream":
 		// Only saved provider settings may select a directory on the host.
-		models = providers.ClaudeModelsWithSettings(providerCfg)
+		catalog.Models = providers.ClaudeModelsWithSettings(providerCfg)
+	default:
+		catalog.Models = s.discoveredModels(ctx, prov, cwd)
 	}
+	models := catalog.Models
 	if len(models) == 0 && spec.Protocol == "pi-rpc" {
 		models = s.probePiLaunch(ctx, providers.LaunchConfig{Provider: prov, ProviderConfig: providerCfg, Cwd: cwd, PiCommand: s.piCommand})
 	}
@@ -187,5 +189,6 @@ func (s *Server) providerModels(ctx context.Context, cwd string, resolved provid
 	}
 	// `models` in a provider override replaces the catalog; ignoring it listed only the generic
 	// "<id> Default" row, so a profile with a fixed model list could not be selected at all.
-	return providers.MergeProviderModels(prov, providerCfg, models)
+	catalog.Models = providers.MergeProviderModels(prov, providerCfg, models)
+	return catalog
 }

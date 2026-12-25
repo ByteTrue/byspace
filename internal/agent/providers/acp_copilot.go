@@ -54,7 +54,7 @@ func copilotInitialModel(requested, current string) string {
 }
 
 func (s *ACPSession) normalizeCopilotCatalogLocked() {
-	if s.provider != "copilot" {
+	if s.preset != "copilot" {
 		return
 	}
 	allowAll := false

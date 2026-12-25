@@ -25,9 +25,16 @@ func acpSelectorServer(t *testing.T, provider, failure string) *Server {
 }
 
 func TestACPSelectorDaemonCatalogAndProfileLaunch(t *testing.T) {
-	for _, provider := range []string{"agy", "antigravity"} {
+	for _, provider := range []string{"agy", "antigravity", "work-agy"} {
 		t.Run(provider, func(t *testing.T) {
-			srv := acpSelectorServer(t, provider, "ok")
+			base := provider
+			if provider == "work-agy" {
+				base = "agy"
+			}
+			srv := acpSelectorServer(t, base, "ok")
+			if provider != base {
+				srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{provider: map[string]any{"extends": base}}})
+			}
 			cwd := t.TempDir()
 			catalog := srv.buildProviderCatalogFor(t.Context(), srv.store.LoadDaemonConfig(), cwd, []string{provider})
 			var models []sdk.CatalogModel

@@ -130,8 +130,10 @@ func TestSessionCloseReleasesTreeAfterLauncherExit(t *testing.T) {
 			cfg := LaunchConfig{Cwd: t.TempDir(), Env: append(os.Environ(), "BYSPACE_PROVIDER_HELPER=shutdown-tree", "BYSPACE_TREE_READY="+ready)}
 			var session closeAndWaitSession
 			if provider == "codex" {
+				cfg.Provider = "codex"
 				session, err = StartCodexSession(cfg, exe)
 			} else {
+				cfg.Provider = "acp-test"
 				session, err = StartACPSession(cfg, ProviderSpec{ID: "acp-test", Binary: exe}, exe)
 			}
 			if err != nil {
@@ -163,7 +165,7 @@ func TestACPCloseReleasesReverseTerminalTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	ready := filepath.Join(t.TempDir(), "leaf")
-	session, err := StartACPSession(LaunchConfig{Cwd: t.TempDir(), Env: append(os.Environ(), "BYSPACE_PROVIDER_HELPER=shutdown-tree", "BYSPACE_TREE_READY="+ready, "BYSPACE_REVERSE_TREE=1")}, ProviderSpec{ID: "acp-test", Binary: exe}, exe)
+	session, err := StartACPSession(LaunchConfig{Provider: "acp-test", Cwd: t.TempDir(), Env: append(os.Environ(), "BYSPACE_PROVIDER_HELPER=shutdown-tree", "BYSPACE_TREE_READY="+ready, "BYSPACE_REVERSE_TREE=1")}, ProviderSpec{ID: "acp-test", Binary: exe}, exe)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,6 +200,7 @@ func TestFinalProviderResponseSurvivesProcessExit(t *testing.T) {
 		}
 	})
 	t.Run("acp", func(t *testing.T) {
+		cfg.Provider = "acp-test"
 		sessions, err := ListACPSessions(ctx, cfg, ProviderSpec{ID: "acp-test", Binary: exe}, exe, "", 10)
 		if err != nil {
 			t.Fatal(err)
@@ -235,7 +238,7 @@ func TestOpenCodeExternalServerSurvivesSessionClose(t *testing.T) {
 	if err := pool.waitReady(ctx, server); err != nil {
 		t.Fatal(err)
 	}
-	session, err := startOpenCodeSessionWithArgs(LaunchConfig{Cwd: t.TempDir()}, server.URL, nil)
+	session, err := startOpenCodeSessionWithArgs(LaunchConfig{Provider: "opencode", Cwd: t.TempDir()}, server.URL, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +262,7 @@ func TestOpenCodeLastSessionClosesOwnedTree(t *testing.T) {
 	}
 	ready := filepath.Join(t.TempDir(), "leaf")
 	home := t.TempDir()
-	cfg := LaunchConfig{HomeDir: home, Cwd: t.TempDir(), Env: append(os.Environ(), processExitHelperEnv+"=opencode", "BYSPACE_TREE_READY="+ready)}
+	cfg := LaunchConfig{Provider: "opencode", HomeDir: home, Cwd: t.TempDir(), Env: append(os.Environ(), processExitHelperEnv+"=opencode", "BYSPACE_TREE_READY="+ready)}
 	args := []string{"-test.run=^TestProcessExitSubprocessHelper$", "--"}
 	pool := sharedOpenCodePool(home, exe, args, openCodePoolEnv(cfg.Env))
 	t.Cleanup(pool.Shutdown)

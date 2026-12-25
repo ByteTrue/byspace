@@ -24,6 +24,19 @@ func TestEffectiveProviderConfigsHonorACPOverrideThroughNativeBase(t *testing.T)
 	}
 }
 
+func TestEffectiveProviderConfigsDoNotInferPresetFromAlias(t *testing.T) {
+	raw := map[string]any{"plain": map[string]any{"extends": "acp", "command": []any{"fixture"}}, "hoplite": map[string]any{"extends": "plain"}}
+	entry := EffectiveProviderConfigs(raw)["hoplite"].(map[string]any)
+	spec, _, err := ProviderSpecForLaunch("hoplite", entry)
+	if err != nil || spec.acpPreset == "hoplite" {
+		t.Fatalf("plain alias inherited Hoplite behavior: %q, %v", spec.acpPreset, err)
+	}
+	raw = map[string]any{"team": map[string]any{"extends": "hoplite", "command": []any{"fixture"}}}
+	if _, _, err := ProviderSpecForLaunch("team", EffectiveProviderConfigs(raw)["team"].(map[string]any)); err == nil {
+		t.Fatal("accepted missing preset base")
+	}
+}
+
 func TestEffectiveProviderConfigsKeepExplicitChoices(t *testing.T) {
 	raw := map[string]any{
 		"claude": map[string]any{

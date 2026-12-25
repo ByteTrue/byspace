@@ -4,17 +4,45 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/ByteTrue/byspace/internal/agent/providers"
 )
 
-// gooseCatalogFingerprint reads only file metadata, never configuration or credential contents.
-// Missing/inaccessible files leave discovery and its diagnostics to Goose itself.
-func gooseCatalogFingerprint(entries map[string]any) string {
-	entry, ok := entries["goose"].(map[string]any)
-	if !ok {
+type gooseFingerprints map[string]string
+
+// Each alias can override its environment, including GOOSE_PATH_ROOT.
+func gooseCatalogFingerprint(entries map[string]any) gooseFingerprints {
+	result := make(gooseFingerprints)
+	for id, raw := range entries {
+		entry, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if fingerprint := gooseEntryFingerprint(id, entry); fingerprint != "" {
+			result[id] = fingerprint
+		}
+	}
+	return result
+}
+
+func (current gooseFingerprints) staleIDs(previous gooseFingerprints) []string {
+	var ids []string
+	for id, identity := range current {
+		if previous[id] != identity {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// Read only file metadata, never configuration or credential contents.
+func gooseEntryFingerprint(id string, entry map[string]any) string {
+	if entry == nil || !providers.UsesGooseConfig(id, entry) {
 		return ""
 	}
 	env, _ := entry["env"].(map[string]any)
@@ -47,50 +75,48 @@ func gooseCatalogFingerprint(entries map[string]any) string {
 }
 
 // invalidateChangedGooseCatalogs also guards the model/mode reads used directly by Agent controls.
-func (s *Server) invalidateChangedGooseCatalogs() string {
+func (s *Server) invalidateChangedGooseCatalogs() gooseFingerprints {
 	if s.store == nil {
-		return ""
+		return nil
 	}
 	cfg := s.store.LoadDaemonConfig()
-	fingerprint := gooseCatalogFingerprint(providersFromConfig(cfg))
+	current := gooseCatalogFingerprint(providersFromConfig(cfg))
 	s.providerCatalogMu.Lock()
 	stale := false
-	needsFilter := false
 	for _, catalog := range s.providerCatalogs {
-		if catalog == nil || catalog.gooseFingerprint == fingerprint {
-			continue
+		if catalog != nil && !maps.Equal(catalog.gooseFingerprint, current) {
+			for _, entry := range catalog.entries {
+				id, _ := entry["provider"].(string)
+				if current[id] != catalog.gooseFingerprint[id] {
+					stale = true
+					break
+				}
+			}
 		}
-		stale = true
-		if providerCatalogHasProvider(catalog.entries, "goose") {
-			needsFilter = true
+		if stale {
 			break
 		}
 	}
 	s.providerCatalogMu.Unlock()
-	if !stale || !needsFilter {
-		return fingerprint
+	if !stale {
+		return current
 	}
 	configIdentity := providerCatalogConfigHash(cfg, s.piCommand)
 	s.providerCatalogMu.Lock()
 	if s.providerCatalogCacheClosed {
 		s.providerCatalogMu.Unlock()
-		return fingerprint
+		return current
 	}
-	selective := true
 	for _, catalog := range s.providerCatalogs {
 		if catalog != nil && catalog.baseConfigIdentity != "" && catalog.baseConfigIdentity != configIdentity {
-			selective = false
-			break
+			s.providerCatalogMu.Unlock()
+			s.invalidateProviderCatalogs()
+			return current
 		}
 	}
-	if !selective {
-		s.providerCatalogMu.Unlock()
-		s.invalidateProviderCatalogs()
-		return fingerprint
-	}
-	s.dropStaleGooseCatalogEntriesLocked(fingerprint, configIdentity)
+	s.dropStaleGooseCatalogEntriesLocked(current, configIdentity)
 	s.providerCatalogMu.Unlock()
-	return fingerprint
+	return current
 }
 
 func gooseConfigDirectory(getenv func(string) string) string {

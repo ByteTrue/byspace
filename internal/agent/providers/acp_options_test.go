@@ -122,8 +122,8 @@ func TestCursorCatalogMapsExtensionModelsAndFastFeature(t *testing.T) {
 			"options": []any{map[string]any{"value": "low", "name": "Low"}, map[string]any{"value": "high", "name": "High"}},
 		}},
 	}}
-	models := mapCursorACPModels(entries, "claude-4.8")
-	if len(models) != 1 || !models[0].IsDefault || models[0].DefaultThinkingOptionID != "high" || len(models[0].ThinkingOptions) != 2 {
+	models := mapCursorACPModels("work", entries, "claude-4.8")
+	if len(models) != 1 || models[0].Provider != "work" || !models[0].IsDefault || models[0].DefaultThinkingOptionID != "high" || len(models[0].ThinkingOptions) != 2 {
 		t.Fatalf("Cursor models = %+v", models)
 	}
 	features := acpFeaturesForProvider("cursor", []any{map[string]any{
@@ -208,7 +208,7 @@ func TestACPAutoAcceptProviderOptionOverridesFeatureValue(t *testing.T) {
 }
 
 func TestCopilotSessionNormalizesMissingEmptyAgentToDefault(t *testing.T) {
-	session := &ACPSession{provider: "copilot", configOptions: []any{map[string]any{
+	session := &ACPSession{provider: "copilot", preset: "copilot", configOptions: []any{map[string]any{
 		"id": "agent", "category": "_agent", "type": "select", "currentValue": "review",
 		"options": []any{map[string]any{"value": "review", "name": "Review"}},
 	}}}

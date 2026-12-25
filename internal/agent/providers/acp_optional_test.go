@@ -64,6 +64,51 @@ func optionalACPRequests(t *testing.T, path string) []map[string]any {
 	return requests
 }
 
+func TestACPDerivedPresetKeepsPublicIdentityAndBaseBehavior(t *testing.T) {
+	effective := func(base string, config map[string]any) map[string]any {
+		entries := EffectiveProviderConfigs(map[string]any{base: config, "office": map[string]any{"extends": base}, "team": map[string]any{"extends": "office"}})
+		return entries["team"].(map[string]any)
+	}
+	t.Run("hoplite", func(t *testing.T) {
+		cfg, capture := optionalACPConfig(t, "hoplite", "")
+		launch := effective("hoplite", cfg)
+		if _, err := FetchACPProviderCatalog(t.Context(), "team", launch, ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(capture); !os.IsNotExist(err) {
+			t.Fatalf("global catalog provisioned an alias workspace: %v", err)
+		}
+		session, err := StartProviderSession(LaunchConfig{Provider: "team", ProviderConfig: launch, Cwd: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer session.Close()
+		if err := session.Prompt(t.Context(), "provision", nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := session.WaitForFinish(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if row := optionalACPTool(t, session, "hoplite-run-phase:run-1"); row.Status != "completed" {
+			t.Fatalf("missing preset progress: %+v", row)
+		}
+	})
+	t.Run("kimi", func(t *testing.T) {
+		catalog, err := FetchACPProviderCatalog(t.Context(), "team", effective("kimi", acpModelSelectorConfig(t, "kimi-reject-sibling")), t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(catalog.Models) != 6 || len(catalog.Models[1].ThinkingOptions) != 0 || len(catalog.Models[3].ThinkingOptions) != 3 {
+			t.Fatalf("lost per-model thinking options: %+v", catalog.Models)
+		}
+		for _, model := range catalog.Models {
+			if model.Provider != "team" {
+				t.Errorf("leaked base identity: %s", model.Provider)
+			}
+		}
+	})
+}
+
 func TestOptionalACPProvidersRemainOptInWithExactLaunchArgv(t *testing.T) {
 	var defaults []string
 	for _, spec := range BuiltinProviders() {

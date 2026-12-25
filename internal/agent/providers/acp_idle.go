@@ -54,7 +54,7 @@ func (s *ACPSession) CanStopRuntime(ctx context.Context) (bool, error) {
 		}
 	}
 	// A remote/transport-only Antigravity adapter has no proven local child inventory.
-	if isAntigravity(s.provider) && s.agy == nil {
+	if isAntigravity(s.preset) && s.agy == nil {
 		return false, nil
 	}
 	if s.agy != nil {

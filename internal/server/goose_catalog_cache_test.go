@@ -656,6 +656,40 @@ func TestInvalidateProviderCatalogsStaysStrongWhenGooseMetadataChanged(t *testin
 	}
 }
 
+func TestGooseCatalogAliasInvalidatesOnlyItsOwnRoot(t *testing.T) {
+	srv := newCoordinatedCatalogServer(t)
+	base, other := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(other, "config"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{
+		"goose": map[string]any{"extends": "acp", "command": []any{"uninstalled-goose", "acp"}, "env": map[string]any{"GOOSE_PATH_ROOT": base}},
+		"work":  map[string]any{"extends": "goose", "env": map[string]any{"GOOSE_PATH_ROOT": other}},
+	}})
+	before := catalogFromEntries([]map[string]any{{"provider": "goose", "value": "base"}, {"provider": "work", "value": "old"}})
+	if !srv.commitProviderCatalog("", srv.beginProviderCatalogBuild(), before) {
+		t.Fatal("commit failed")
+	}
+	if err := os.WriteFile(filepath.Join(other, "config", "config.yaml"), []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, reader := range []*Server{srv, newProviderCatalogCacheServer(srv.homeDir)} {
+		c := reader.cachedProviderCatalog("")
+		if c == nil || catalogValues(c)["goose"] != "base" || len(c.entries) != 1 {
+			t.Fatalf("expected only the base to remain: %+v", c)
+		}
+	}
+	srv.providerCatalogBuilder = func(_ context.Context, _ map[string]any, _ string, only []string) *providerCatalog {
+		return fixtureProviderCatalog(only[0], "fresh")
+	}
+	srv.providerCatalogOrBuild("")
+	srv.providerCatalogBuildWg.Wait()
+	values := catalogValues(srv.cachedProviderCatalog(""))
+	if values["work"] != "fresh" || values["goose"] != "base" {
+		t.Fatalf("wrong recovery targets: %v", values)
+	}
+}
+
 func TestGooseCatalogCacheInvalidatesConfigurationMetadata(t *testing.T) {
 	root := t.TempDir()
 	configDir := filepath.Join(root, "config")

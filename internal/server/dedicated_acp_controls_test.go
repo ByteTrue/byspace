@@ -151,6 +151,23 @@ func TestDedicatedCursorFeatureAcknowledgement(t *testing.T) {
 	assertNoNativeControlBroadcasts(t, observer)
 }
 
+func TestDedicatedProfileInheritsDiscoveredFeatures(t *testing.T) {
+	srv := dedicatedACPServer(t, "copilot", "success", nil)
+	srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{"office": map[string]any{"extends": "copilot"}, "work": map[string]any{"extends": "office"}}})
+	selection := &launchSelection{Provider: new("work"), Model: new("standard"), FeatureValues: map[string]any{"agent": "reviewer"}}
+	var cfg createAgentConfig
+	if err := srv.prepareAgentLaunch(t.Context(), &cfg, "", selection, t.TempDir(), "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if *cfg.Provider != "work" || cfg.FeatureValues["agent"] != "reviewer" {
+		t.Fatalf("lost selection: %+v", cfg)
+	}
+	selection.FeatureValues["agent"] = "not-advertised"
+	if err := srv.prepareAgentLaunch(t.Context(), &createAgentConfig{}, "", selection, t.TempDir(), "", ""); err == nil || !strings.Contains(err.Error(), "unsupported value") {
+		t.Fatalf("unadvertised selection: %v", err)
+	}
+}
+
 func TestDedicatedProfileFeaturesExpandHome(t *testing.T) {
 	srv := dedicatedACPServer(t, "copilot", "success", nil)
 	sink := &recordingSink{}

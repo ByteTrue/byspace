@@ -25,10 +25,12 @@ type ProviderCatalog struct {
 
 // FetchACPProviderCatalog starts a disposable ACP session and snapshots its negotiated catalogs.
 func FetchACPProviderCatalog(ctx context.Context, providerID string, providerConfig map[string]any, cwd string) (ProviderCatalog, error) {
-	if _, _, err := ProviderSpecForLaunch(providerID, providerConfig); err != nil {
+	spec, _, err := ProviderSpecForLaunch(providerID, providerConfig)
+	if err != nil {
 		return ProviderCatalog{}, err
 	}
-	if providerID == "hoplite" && strings.TrimSpace(cwd) == "" {
+	preset := spec.acpPreset
+	if preset == "hoplite" && strings.TrimSpace(cwd) == "" {
 		return ProviderCatalog{Models: []sdk.CatalogModel{}, Modes: []ModeDefinition{}, ModelsProvided: true, ModesProvided: true}, nil
 	}
 	if cwd == "" {
@@ -66,8 +68,8 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 	modelOption := acpOption(session.configOptions, "model")
 	modelChoices := session.modelChoicesLocked()
 	// Kimi's sole model already has session options; its setter may not exist.
-	probeModels := providerID != "kimi" || len(modelChoices) > 1
-	perModelThinking := acpPerModelThinking(providerID) && modelOption.hasChoices && probeModels
+	probeModels := preset != "kimi" || len(modelChoices) > 1
+	perModelThinking := acpPerModelThinking(preset) && modelOption.hasChoices && probeModels
 	originalOptions := append([]any(nil), session.configOptions...)
 	for _, choice := range modelChoices {
 		catalog.Models = append(catalog.Models, sdk.CatalogModel{
@@ -79,10 +81,10 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 	if len(catalog.Modes) == 0 {
 		catalog.Modes = acpOption(session.configOptions, "mode").choices
 	}
-	if providerID == "hermes" {
+	if preset == "hermes" {
 		catalog.Modes = session.hermesModesLocked()
 	}
-	if providerID == "mistral-vibe" {
+	if preset == "mistral-vibe" {
 		decorateVibeModes(catalog.Modes)
 	}
 	session.mu.Unlock()
@@ -110,10 +112,10 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 			session.mu.Lock()
 			selectedModelID := acpOption(session.configOptions, "model").current
 			session.mu.Unlock()
-			if providerID == "kimi" || model.ID != selectedModelID {
+			if preset == "kimi" || model.ID != selectedModelID {
 				if _, err := session.SetModel(ctx, providerID, model.ID); err != nil {
 					interrupted := ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
-					if providerID != "kimi" || interrupted {
+					if preset != "kimi" || interrupted {
 						return ProviderCatalog{}, fmt.Errorf("discover thinking options for model %q: %w", model.ID, err)
 					}
 					// Only the opening model's options were observed before the rejected probe.
@@ -130,7 +132,7 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 			session.mu.Unlock()
 			model.ThinkingOptions, model.DefaultThinkingOptionID = acpThinkingOptions(choices, current)
 		}
-		if isAntigravity(providerID) && defaultModelID != "" {
+		if isAntigravity(preset) && defaultModelID != "" {
 			session.mu.Lock()
 			selectedModelID := acpOption(session.configOptions, "model").current
 			session.mu.Unlock()
@@ -141,7 +143,7 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 			}
 		}
 	}
-	if providerID == "cursor" {
+	if preset == "cursor" {
 		cursorModels, err := fetchCursorACPModels(ctx, session, defaultModelID)
 		if err != nil {
 			catalog.Error = cursorCatalogError(err).Error()
@@ -151,7 +153,7 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 			catalog.Error = "Cursor model catalog returned no models. Check that the Cursor CLI is installed and signed in."
 		}
 	}
-	if isAntigravity(providerID) {
+	if isAntigravity(preset) {
 		catalog.Modes = agyModes(catalog.Modes)
 	}
 	// A successful probe may omit the modes block. Only a preset's declared
@@ -161,10 +163,10 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 		catalog.Modes = spec.Modes
 		catalog.ModesProvided = true
 	}
-	if providerID == "goose" {
+	if preset == "goose" {
 		catalog = session.gooseCatalog(ctx, catalog)
 	}
-	catalog.Features = acpFeaturesForProvider(providerID, originalOptions)
+	catalog.Features = acpFeaturesForProvider(preset, originalOptions)
 	return catalog, nil
 }
 
@@ -189,10 +191,10 @@ func fetchCursorACPModels(ctx context.Context, session *ACPSession, defaultModel
 		return nil, err
 	}
 	entries, _ := response["models"].([]any)
-	return mapCursorACPModels(entries, defaultModelID), nil
+	return mapCursorACPModels(session.provider, entries, defaultModelID), nil
 }
 
-func mapCursorACPModels(entries []any, defaultModelID string) []sdk.CatalogModel {
+func mapCursorACPModels(provider string, entries []any, defaultModelID string) []sdk.CatalogModel {
 	models := make([]sdk.CatalogModel, 0, len(entries))
 	for _, raw := range entries {
 		entry, _ := raw.(map[string]any)
@@ -204,7 +206,7 @@ func mapCursorACPModels(entries []any, defaultModelID string) []sdk.CatalogModel
 		if name == "" {
 			name = id
 		}
-		model := sdk.CatalogModel{ID: id, Label: name, Provider: "cursor", IsSelectable: true, IsDefault: id == defaultModelID}
+		model := sdk.CatalogModel{ID: id, Label: name, Provider: provider, IsSelectable: true, IsDefault: id == defaultModelID}
 		configOptions, _ := entry["configOptions"].([]any)
 		thinking := acpOption(configOptions, "thought_level")
 		model.ThinkingOptions, model.DefaultThinkingOptionID = acpThinkingOptions(thinking.choices, thinking.current)

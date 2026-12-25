@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,7 +27,7 @@ type providerCatalog struct {
 	fetchedAt          map[string]string
 	generatedAt        string
 	compact            map[string]any
-	gooseFingerprint   string
+	gooseFingerprint   gooseFingerprints
 	baseConfigIdentity string
 	// metadataModeProviders marks entries whose modes are only static metadata
 	// placeholders, not an observed level-scoped runtime inventory.
@@ -351,13 +352,16 @@ func (s *Server) resolveAgentModel(rec store.AgentRecord, model string) (string,
 	return spec.ResolveModelIdentity(model, options)
 }
 
-func (s *Server) cachedProviderCatalogState(cwd string) (*providerCatalog, bool) {
+func (s *Server) cachedProviderCatalogState(cwd string) (*providerCatalog, []string) {
 	s.loadProviderCatalogCache()
 	fingerprint := s.invalidateChangedGooseCatalogs()
 	s.providerCatalogMu.Lock()
 	defer s.providerCatalogMu.Unlock()
 	catalog := s.providerCatalogs[providerCatalogKey(cwd)]
-	return catalog, catalog != nil && catalog.gooseFingerprint != fingerprint
+	if catalog == nil {
+		return nil, nil
+	}
+	return catalog, fingerprint.staleIDs(catalog.gooseFingerprint)
 }
 
 func (s *Server) cachedProviderCatalog(cwd string) *providerCatalog {
@@ -476,10 +480,11 @@ func (s *Server) providerCatalogRefreshIdentity(cfg map[string]any, id string) s
 		providerConfig, _ = entries[id].(map[string]any)
 	}
 	identity := providerLaunchIdentity(providerCatalogLaunch(id, providerConfig, s.piCommand))
-	if id != "goose" {
+	fingerprint := gooseEntryFingerprint(id, providerConfig)
+	if fingerprint == "" {
 		return identity
 	}
-	encoded, _ := json.Marshal([]any{identity, gooseCatalogFingerprint(entries)})
+	encoded, _ := json.Marshal([]any{identity, fingerprint})
 	return string(encoded)
 }
 
@@ -557,15 +562,23 @@ func (s *Server) buildAndCommitProviderCatalogTicket(ctx context.Context, cfg ma
 	if len(only) > 0 {
 		updatedID = only[0]
 	}
-	var gooseFingerprint string
-	if updatedID == "goose" || len(only) == 0 {
-		gooseFingerprint = gooseCatalogFingerprint(providersFromConfig(cfg))
+	configs := providersFromConfig(cfg)
+	fingerprint := func() gooseFingerprints {
+		if len(only) == 0 {
+			return gooseCatalogFingerprint(configs)
+		}
+		entry, _ := configs[updatedID].(map[string]any)
+		if identity := gooseEntryFingerprint(updatedID, entry); identity != "" {
+			return gooseFingerprints{updatedID: identity}
+		}
+		return nil
 	}
+	before := fingerprint()
 	catalog := s.probeProviderCatalog(ctx, cfg, cwd, updatedID, ticket, reason)
 	if catalog == nil {
 		return s.cachedProviderCatalog(cwd), false
 	}
-	if (updatedID == "goose" || len(only) == 0) && gooseFingerprint != gooseCatalogFingerprint(providersFromConfig(cfg)) {
+	if !maps.Equal(before, fingerprint()) {
 		return s.cachedProviderCatalog(cwd), false
 	}
 	key := providerCatalogKey(cwd)
@@ -603,10 +616,15 @@ func (s *Server) buildAndCommitProviderCatalogTicket(ctx context.Context, cfg ma
 	} else if prior != nil {
 		catalog = preserveFailedProviderCatalogEntries(prior, catalog)
 	}
-	if updatedID == "goose" || len(only) == 0 {
-		catalog.gooseFingerprint = gooseFingerprint
+	if len(only) == 0 {
+		catalog.gooseFingerprint = before
 	} else {
-		catalog.gooseFingerprint = prior.gooseFingerprint
+		catalog.gooseFingerprint = maps.Clone(prior.gooseFingerprint)
+		if catalog.gooseFingerprint == nil {
+			catalog.gooseFingerprint = before
+		} else {
+			maps.Copy(catalog.gooseFingerprint, before)
+		}
 	}
 	catalog.baseConfigIdentity = configHash
 	changed, data := s.commitProviderCatalogLocked(key, ticket, catalog, len(only) > 0, configHash)
@@ -767,7 +785,7 @@ func (s *Server) beginProviderCatalogBuild() uint64 {
 func (s *Server) commitProviderCatalog(cwd string, ticket uint64, catalog *providerCatalog) bool {
 	cfg := s.store.LoadDaemonConfig()
 	fingerprint := gooseCatalogFingerprint(providersFromConfig(cfg))
-	if catalog.gooseFingerprint != "" && catalog.gooseFingerprint != fingerprint {
+	if catalog.gooseFingerprint != nil && !maps.Equal(catalog.gooseFingerprint, fingerprint) {
 		return false
 	}
 	catalog.gooseFingerprint = fingerprint
@@ -813,45 +831,33 @@ func (s *Server) commitProviderCatalogLocked(key string, ticket uint64, catalog 
 // Goose metadata files belong to the Goose provider. Drop only stale Goose entries and keep every
 // other provider's cached discovery, including shared global probe results. Any actual provider
 // configuration change still takes the full invalidation path.
-func providerCatalogHasProvider(entries []map[string]any, providerID string) bool {
-	for _, entry := range entries {
-		if entry["provider"] == providerID {
-			return true
+func (current gooseFingerprints) filter(entries []map[string]any, metadata map[string]bool, previous gooseFingerprints) ([]map[string]any, map[string]bool, gooseFingerprints) {
+	filtered := make([]map[string]any, 0, len(entries))
+	metadata = cloneMetadataModeProviders(metadata)
+	valid := maps.Clone(previous)
+	for id, identity := range valid {
+		if current[id] != identity {
+			delete(valid, id)
 		}
 	}
-	return false
-}
-
-func providerCatalogEntriesWithout(entries []map[string]any, metadata map[string]bool, providerID string) ([]map[string]any, map[string]bool, bool) {
-	filtered := make([]map[string]any, 0, len(entries))
-	removed := false
 	for _, entry := range entries {
-		if entry["provider"] == providerID {
-			removed = true
+		id, _ := entry["provider"].(string)
+		if current[id] != previous[id] {
+			delete(metadata, id)
 			continue
 		}
 		filtered = append(filtered, entry)
 	}
-	clonedMetadata := cloneMetadataModeProviders(metadata)
-	if removed {
-		delete(clonedMetadata, providerID)
-	}
-	return filtered, clonedMetadata, removed
+	return filtered, metadata, valid
 }
 
-func (s *Server) dropStaleGooseCatalogEntriesLocked(fingerprint, configIdentity string) {
+func (s *Server) dropStaleGooseCatalogEntriesLocked(current gooseFingerprints, configIdentity string) {
 	for key, catalog := range s.providerCatalogs {
-		if catalog == nil || catalog.gooseFingerprint == fingerprint {
+		if catalog == nil || maps.Equal(catalog.gooseFingerprint, current) {
 			continue
 		}
-		entries, metadata, removed := providerCatalogEntriesWithout(catalog.entries, catalog.metadataModeProviders, "goose")
-		if !removed {
-			if catalog.gooseFingerprint != "" {
-				updated := *catalog
-				updated.gooseFingerprint = ""
-				updated.baseConfigIdentity = configIdentity
-				s.providerCatalogs[key] = &updated
-			}
+		entries, metadata, valid := current.filter(catalog.entries, catalog.metadataModeProviders, catalog.gooseFingerprint)
+		if len(entries) == len(catalog.entries) {
 			continue
 		}
 		if len(entries) == 0 {
@@ -861,7 +867,7 @@ func (s *Server) dropStaleGooseCatalogEntriesLocked(fingerprint, configIdentity 
 			continue
 		}
 		updated := providerCatalogFromEntries(entries, catalog.generatedAt, metadata)
-		updated.gooseFingerprint = ""
+		updated.gooseFingerprint = valid
 		updated.baseConfigIdentity = configIdentity
 		s.providerCatalogs[key] = updated
 	}
@@ -910,8 +916,8 @@ func (s *Server) invalidateProviderCatalogs() {
 func (s *Server) providerCatalogOrBuild(cwd string) *providerCatalog {
 	catalog, gooseStale := s.cachedProviderCatalogState(cwd)
 	if catalog != nil {
-		if gooseStale {
-			s.startGooseCatalogRefresh(cwd)
+		if len(gooseStale) > 0 {
+			s.startGooseCatalogRefresh(cwd, gooseStale)
 		}
 		return catalog
 	}
@@ -920,8 +926,8 @@ func (s *Server) providerCatalogOrBuild(cwd string) *providerCatalog {
 	if cwd != "" {
 		host, hostGooseStale := s.cachedProviderCatalogState("")
 		if host != nil {
-			if hostGooseStale {
-				s.startGooseCatalogRefresh("")
+			if len(hostGooseStale) > 0 {
+				s.startGooseCatalogRefresh("", hostGooseStale)
 			}
 			s.startProviderCatalogBuild(cwd)
 			return host
@@ -934,7 +940,7 @@ func (s *Server) providerCatalogOrBuild(cwd string) *providerCatalog {
 	return catalog
 }
 
-func (s *Server) startGooseCatalogRefresh(cwd string) {
+func (s *Server) startGooseCatalogRefresh(cwd string, ids []string) {
 	ctx := s.backgroundContext()
 	if ctx.Err() != nil {
 		return
@@ -952,7 +958,7 @@ func (s *Server) startGooseCatalogRefresh(cwd string) {
 			return
 		}
 		cfg := s.store.LoadDaemonConfig()
-		_, _ = s.rebuildProviderCatalog(ctx, cfg, cwd, []string{"goose"}, catalogRefreshManual)
+		_, _ = s.rebuildProviderCatalog(ctx, cfg, cwd, ids, catalogRefreshManual)
 	}()
 }
 

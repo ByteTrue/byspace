@@ -22,7 +22,7 @@ type antigravityTurnState struct {
 var antigravityRelayedCall = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:.+$`)
 
 func (s *ACPSession) suppressAntigravityUpdateLocked(kind string) bool {
-	if !isAntigravity(s.provider) || s.activeTurnID == "" || s.interruptTurnID != s.activeTurnID || s.antigravity.wireDone {
+	if !isAntigravity(s.preset) || s.activeTurnID == "" || s.interruptTurnID != s.activeTurnID || s.antigravity.wireDone {
 		return false
 	}
 	// The cancel notification does not stop already-buffered output. Only the
@@ -36,7 +36,7 @@ func (s *ACPSession) suppressAntigravityUpdateLocked(kind string) bool {
 }
 
 func (s *ACPSession) skipAntigravityToolLocked(id string) bool {
-	return isAntigravity(s.provider) && (antigravityRelayedCall.MatchString(id) || s.antigravity.canceledCalls[id])
+	return isAntigravity(s.preset) && (antigravityRelayedCall.MatchString(id) || s.antigravity.canceledCalls[id])
 }
 
 func (s *ACPSession) rememberAntigravityCanceledRequestsLocked() {
@@ -109,7 +109,7 @@ func (s *ACPSession) antigravityOpenToolsLocked() bool {
 // Mark the wire boundary in the reader, not the waiting goroutine: a completed
 // tool and its trailing reply can arrive before session/prompt resumes locally.
 func (s *ACPSession) noteAntigravityPromptResponseLocked(id int64, message map[string]any) {
-	if !isAntigravity(s.provider) || s.antigravity.promptID != id {
+	if !isAntigravity(s.preset) || s.antigravity.promptID != id {
 		return
 	}
 	s.antigravity.wireDone = true
@@ -118,7 +118,7 @@ func (s *ACPSession) noteAntigravityPromptResponseLocked(id int64, message map[s
 }
 
 func (s *ACPSession) deferAntigravityPrompt(turnID, stopReason string, err error) bool {
-	if !isAntigravity(s.provider) || stopReason != "end_turn" || err != nil {
+	if !isAntigravity(s.preset) || stopReason != "end_turn" || err != nil {
 		return false
 	}
 	s.emitMu.Lock()
@@ -137,7 +137,7 @@ func (s *ACPSession) deferAntigravityPrompt(turnID, stopReason string, err error
 }
 
 func (s *ACPSession) noteAntigravityUpdateLocked(kind string) {
-	if !isAntigravity(s.provider) || !s.antigravity.wireDone || s.activeTurnID == "" {
+	if !isAntigravity(s.preset) || !s.antigravity.wireDone || s.activeTurnID == "" {
 		return
 	}
 	switch kind {

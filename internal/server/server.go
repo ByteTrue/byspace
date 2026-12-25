@@ -1984,7 +1984,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			if err != nil {
 				payload["error"] = err.Error()
 			} else {
-				payload["models"] = s.providerModels(ctx, expandUserPath(req.Cwd), resolved)
+				payload["models"] = s.launchCatalog(ctx, expandUserPath(req.Cwd), resolved).Models
 			}
 		} else if modes, err := s.readyProviderModes(ctx, prov, expandUserPath(req.Cwd)); err != nil {
 			payload["error"] = err.Error()

@@ -21,7 +21,7 @@ func TestOpenCodeExternalSessionRejectsDirectoryMCPBeforeMutation(t *testing.T) 
 		_, _ = w.Write([]byte(`{"id":"root"}`))
 	}))
 	defer peer.Close()
-	session, err := StartOpenCodeSession(LaunchConfig{Cwd: t.TempDir(), MCPServers: map[string]sdk.MCPServerConfig{"private": {Command: "unused"}}}, peer.URL)
+	session, err := StartOpenCodeSession(LaunchConfig{Provider: "opencode", Cwd: t.TempDir(), MCPServers: map[string]sdk.MCPServerConfig{"private": {Command: "unused"}}}, peer.URL)
 	if session != nil {
 		_ = session.Close()
 	}

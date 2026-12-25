@@ -55,7 +55,7 @@ func (s *ACPSession) gooseDefault(ctx context.Context, key string) string {
 // gooseModelIDLocked keeps the raw native model internally and qualifies only the public ID.
 // Slashes inside the native model ID belong to that model, not to additional backends.
 func (s *ACPSession) gooseModelIDLocked(model string) string {
-	if s.provider == "goose" && model != "" {
+	if s.preset == "goose" && model != "" {
 		backend := acpOption(s.configOptions, "provider").current
 		if backend != "" && backend != "goose" {
 			return backend + "/" + model

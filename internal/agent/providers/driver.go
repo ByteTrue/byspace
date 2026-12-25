@@ -112,6 +112,7 @@ type ProviderSpec struct {
 	Models         []sdk.CatalogModel
 	// genericACP marks the placeholder spec used until a real ACP adapter is resolved.
 	genericACP bool
+	acpPreset  string // Behavior of the resolved base, never the public selection.
 }
 
 func (spec ProviderSpec) CatalogRefreshPolicy() CatalogRefreshMode {

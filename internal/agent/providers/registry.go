@@ -197,17 +197,46 @@ func GetProviderSpec(providerID string) ProviderSpec {
 		return ProviderSpec{}
 	}
 	if entry, ok := registeredProvider(id); ok {
-		return entry.spec.clone()
+		spec := entry.spec.clone()
+		if spec.Protocol == "acp" {
+			spec.acpPreset = id
+		}
+		return spec
 	}
 	return genericACPProviderSpec(id)
 }
 
+// These presets still require an explicit configured launcher. A derived entry
+// inherits the preset, not the name under which the user saves it.
+var acpPresets = map[string]struct {
+	modeless        bool
+	delayedCommands bool
+}{
+	"copilot": {}, "cursor": {delayedCommands: true}, "goose": {}, "kimi": {},
+	"fx": {modeless: true}, "hermes": {modeless: true}, "hoplite": {modeless: true},
+	"mistral-vibe": {modeless: true, delayedCommands: true},
+	"kiro":         {delayedCommands: true}, "trae": {delayedCommands: true}, "traecli": {delayedCommands: true},
+}
+
+// UsesGooseConfig includes the configured Goose launcher even when its transport
+// is overridden, as well as aliases inheriting the Goose preset.
+func UsesGooseConfig(id string, entry map[string]any) bool {
+	if id == "goose" {
+		return true
+	}
+	base, ok := entry["extends"].(resolvedACPBase)
+	return ok && base == "goose"
+}
+
 func genericACPProviderSpec(id string) ProviderSpec {
+	return acpSpecForPreset(id, id)
+}
+
+func acpSpecForPreset(id, base string) ProviderSpec {
 	// These integrations negotiate their modes with the native process. The generic
 	// placeholder must not reject a mode already offered by their runtime catalog.
 	modes := []ModeDefinition{{ID: "agent", Label: "Agent"}}
-	switch id {
-	case "fx", "hermes", "hoplite", "mistral-vibe":
+	if acpPresets[base].modeless {
 		modes = []ModeDefinition{}
 	}
 	return ProviderSpec{
@@ -223,6 +252,6 @@ func genericACPProviderSpec(id string) ProviderSpec {
 		Models: []sdk.CatalogModel{
 			{ID: "default", Label: id + " Default", Provider: id, IsDefault: true, IsSelectable: true},
 		},
-		genericACP: true,
+		genericACP: true, acpPreset: base,
 	}
 }

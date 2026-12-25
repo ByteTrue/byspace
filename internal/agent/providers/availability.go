@@ -12,15 +12,9 @@ import (
 
 // Only established native CLI contracts may remove session arguments. An
 // explicit ACP override of a native ID is not evidence of that CLI contract.
-func providerVersionPrefix(spec ProviderSpec, argv []string, config map[string]any) []string {
+func providerVersionPrefix(spec ProviderSpec, argv []string) []string {
 	args := append([]string(nil), argv[min(1, len(argv)):]...)
-	family, protocol := spec.ID, spec.Protocol
-	if base := configStringField(config, "extends"); base == "acp" {
-		protocol = "acp"
-	} else if base != "" {
-		family = base
-	}
-	if protocol == "omp-rpc" {
+	if spec.Protocol == "omp-rpc" {
 		n := len(args)
 		if n >= 2 && args[n-2] == "--mode" && (args[n-1] == "rpc" || args[n-1] == "rpc-ui") {
 			return args[:n-2]
@@ -29,8 +23,8 @@ func providerVersionPrefix(spec ProviderSpec, argv []string, config map[string]a
 			return args[:n-1]
 		}
 	}
-	if protocol == "acp" {
-		switch family {
+	if spec.Protocol == "acp" {
+		switch spec.acpPreset {
 		case "copilot":
 			if n := len(args); n > 0 && args[n-1] == "--acp" {
 				return args[:n-1]
@@ -57,7 +51,7 @@ func CheckLaunchAvailability(ctx context.Context, cfg LaunchConfig) error {
 	default:
 		return fmt.Errorf("availability is unsupported for protocol %q", spec.Protocol)
 	}
-	if spec.Protocol == "opencode-http" && configStringField(cfg.ProviderConfig, "extends") != "acp" {
+	if spec.Protocol == "opencode-http" {
 		command = strings.TrimSuffix(command, " acp")
 		if strings.HasPrefix(command, "http://") || strings.HasPrefix(command, "https://") {
 			return fmt.Errorf("availability of a remote OpenCode server requires a connection check")
@@ -71,7 +65,7 @@ func CheckLaunchAvailability(ctx context.Context, cfg LaunchConfig) error {
 	if resolved == "" {
 		return fmt.Errorf("provider command not found: %s", command)
 	}
-	args := append(providerVersionPrefix(spec, argv, cfg.ProviderConfig), "--version")
+	args := append(providerVersionPrefix(spec, argv), "--version")
 	cmd := proc.CommandContext(ctx, resolved, args...)
 	cmd.Dir = cfg.Cwd
 	cmd.Env = execres.AppendStandardDirs(env)

@@ -104,16 +104,20 @@ func resolveProvider(id string, configured map[string]any, visiting map[string]b
 		// Rebuild static metadata from the adapter, not the parent's display overrides.
 		spec = GetProviderSpec(baseID)
 		if spec.genericACP {
-			spec = genericACPProviderSpec(id)
+			spec = acpSpecForPreset(id, baseID)
 		}
 		inheritLaunchSettings(config, base.config, spec.Protocol)
 		// The standalone adapter input must not reinterpret a native ID overridden to ACP.
 		if spec.genericACP {
-			config["extends"] = "acp"
+			config["extends"] = resolvedACPBase(baseID)
 		} else {
 			config["extends"] = baseID
 		}
 	}
+	return resolvedEntry(id, baseID, spec, config)
+}
+
+func resolvedEntry(id, baseID string, spec ProviderSpec, config map[string]any) (ResolvedProvider, error) {
 	argv, err := configCommandArgv(config)
 	spec = applySpecOverrides(spec, id, config, argv)
 	p := ResolvedProvider{spec: spec, config: config, argv: argv, baseID: baseID}
@@ -123,12 +127,21 @@ func resolveProvider(id string, configured map[string]any, visiting map[string]b
 	return p, nil
 }
 
+// Only a resolved sibling can supply an ACP preset. A raw extends string
+// must still pass graph validation, even if its name matches a known preset.
+type resolvedACPBase string
+
 // Adapter calls receive a single effective entry, not the daemon's sibling map.
 func resolveLaunchEntry(id string, config map[string]any) (ResolvedProvider, error) {
 	if config == nil {
 		return ResolveProvider(id, nil)
 	}
-	return ResolveProvider(id, map[string]any{strings.TrimSpace(id): config})
+	id = strings.TrimSpace(id)
+	if inherited, ok := config["extends"].(resolvedACPBase); ok && id != "" {
+		base := string(inherited)
+		return resolvedEntry(id, base, acpSpecForPreset(id, base), mergeProviderOptions(nil, config))
+	}
+	return ResolveProvider(id, map[string]any{id: config})
 }
 
 func ProviderSpecForLaunch(id string, config map[string]any) (ProviderSpec, []string, error) {
