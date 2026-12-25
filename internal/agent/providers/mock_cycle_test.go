@@ -155,6 +155,23 @@ func TestMockCycleNestsItsCodemodeCalls(t *testing.T) {
 	}
 }
 
+func TestMockProcessExitReleasesWithheldTurn(t *testing.T) {
+	session, events := newTestMockSession(t, "one-minute-stream")
+	if err := session.Prompt(t.Context(), "Withhold synthetic user message until interrupted.", nil); err != nil {
+		t.Fatal(err)
+	}
+	session.SimulateProcessExit("provider stopped")
+	if err := session.Close(); err != nil {
+		t.Fatalf("withheld turn survived process exit: %v", err)
+	}
+	if session.Status() != "closed" || session.LastError() != "provider stopped" {
+		t.Fatalf("exit state = %s/%s", session.Status(), session.LastError())
+	}
+	if !hasEvent(*events, "process_exit") || hasEvent(*events, "byspace_turn_canceled") || hasEvent(*events, "byspace_turn_completed") {
+		t.Fatalf("unexpected exit events: %v", eventTypes(*events))
+	}
+}
+
 func TestMockDoesNotStartAlreadyCanceledPrompt(t *testing.T) {
 	session, _ := newTestMockSession(t, "ten-second-stream")
 	ctx, cancel := context.WithCancel(t.Context())

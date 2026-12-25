@@ -561,12 +561,19 @@ func (s *MockSession) Close() error {
 // Close the daemon asked for, and the daemon has to tell those two apart.
 func (s *MockSession) SimulateProcessExit(reason string) {
 	s.mu.Lock()
+	cancel := s.cancel
+	if s.activeTurnID != "" {
+		s.endTurnLocked(s.activeTurnID)
+	}
 	s.status = "closed"
 	s.lastError = reason
-	s.activeTurnID = ""
-	s.activeTurnAssistantMsg = ""
 	s.turnToken = ""
 	s.mu.Unlock()
+	// Stop the turn worker without reporting an interrupt. The exit itself
+	// is the only terminal event, even when the prompt was withheld.
+	if cancel != nil {
+		cancel()
+	}
 	s.emit(map[string]any{
 		"type":  "process_exit",
 		"error": reason,

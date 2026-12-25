@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -46,11 +47,19 @@ func TestDeliberateSessionCloseDoesNotFailTheAgent(t *testing.T) {
 	if !ok {
 		t.Fatalf("session type = %T, want *providers.MockSession", mp.session)
 	}
+	replacementToken, err := srv.issueAgentMCPToken(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	old.SimulateProcessExit("process exited (exit status 0x40010004)")
 
-	srv.mu.Lock()
-	live := srv.agents[rec.ID]
-	srv.mu.Unlock()
+	if id, ok := srv.resolveAgentMCPToken(replacementToken); !ok || id != rec.ID {
+		t.Error("the old session's exit revoked the replacement's capability")
+	}
+	live, err := srv.ensureAgentLoaded(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if live != restarted {
 		t.Errorf("the relaunched session was dropped from the runtime map by the old session's exit")
 	}
@@ -180,6 +189,84 @@ func TestScopedWaitEndsWhenProviderExits(t *testing.T) {
 	srv.handleSessionMessage(t.Context(), later, []byte(request))
 	if result := decodeLastSessionPayload(t, later, "wait_for_finish_response"); result["state"] != "unknown" || result["lastMessage"] != nil {
 		t.Fatalf("wait after the runtime was released: %v", result)
+	}
+}
+
+// An existing waiter owns a turn of the exiting runtime. If the status
+// cannot commit, it must learn that the outcome is unknown rather than
+// waiting for a timeout or seeing a failure that never reached the record.
+func TestScopedWaitReleasesUncommittedProviderExit(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		interrupt func(*testing.T, *Server, store.AgentRecord) func()
+	}{
+		{"replaced handoff", func(t *testing.T, srv *Server, rec store.AgentRecord) func() {
+			replaceHandoffAttempt(t, srv, rec.ID)
+			return func() {}
+		}},
+		{"write failure", func(t *testing.T, srv *Server, rec store.AgentRecord) func() {
+			return relocateAgentRecordForFailedWrite(t, srv.homeDir, rec.ID, rec.Cwd)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				srv := newIsolatedTestServer(t, t.TempDir())
+				rec := seedArchiveAgent(t, srv, store.AgentRecord{
+					ID: "waiting", Cwd: t.TempDir(),
+					ProviderHistory: &store.ProviderHistory{Context: "source", ContextPending: true, ContextAttemptID: "first"},
+				})
+				session := providers.StartMockSession(providers.MockLaunchOptions{Cwd: rec.Cwd, SessionID: rec.Persistence.SessionID})
+				if _, err := srv.registerAgentSession(rec, session); err != nil {
+					t.Fatal(err)
+				}
+				token, err := srv.issueAgentMCPToken(rec.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := session.Prompt(t.Context(), "withhold synthetic user message until interrupted", nil); err != nil {
+					t.Fatal(err)
+				}
+				inspect := &recordingSink{}
+				srv.handleSessionMessage(t.Context(), inspect, []byte(`{"type":"fetch_agent_request","requestId":"inspect","agentId":"waiting"}`))
+				turnID, _ := decodeLastSessionPayload(t, inspect, "fetch_agent_response")["turnId"].(string)
+				const request = `{"type":"wait_for_finish_request","requestId":"wait","agentId":"waiting","turn":{},"timeoutMs":1500}`
+				waiting := &recordingSink{}
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					srv.handleSessionMessage(t.Context(), waiting, []byte(request))
+				}()
+				synctest.Wait()
+				if turnID == "" || waiting.count() != 0 {
+					t.Fatal("wait did not bind to a running turn")
+				}
+				restore := tc.interrupt(t, srv, rec)
+				before, err := srv.store.GetAgent(rec.ID)
+				if err != nil || before == nil || before.LastStatus != "running" {
+					t.Fatalf("read running agent: %+v, %v", before, err)
+				}
+				observer := attachRecordingSink(srv)
+				session.SimulateProcessExit("unexpected process exit")
+				<-done
+				restore()
+				got := decodeLastSessionPayload(t, waiting, "wait_for_finish_response")
+				if got["state"] != "unknown" || got["turnId"] != turnID || got["lastMessage"] != nil || got["error"] != nil {
+					t.Errorf("uncommitted exit left a waiter with state=%v turn=%v error=%v", got["state"], got["turnId"], got["error"])
+				}
+				if _, ok := srv.resolveAgentMCPToken(token); ok {
+					t.Error("exited provider retained its capability")
+				}
+				after, err := srv.store.GetAgent(rec.ID)
+				if err != nil || !reflect.DeepEqual(before, after) || observer.count() != 0 {
+					t.Errorf("published uncommitted exit: %+v err=%v frames=%v", after, err, sessionTypes(observer))
+				}
+				later := &recordingSink{}
+				srv.handleSessionMessage(t.Context(), later, []byte(request))
+				if result := decodeLastSessionPayload(t, later, "wait_for_finish_response"); result["state"] != "unknown" || result["turnId"] != "" {
+					t.Errorf("later wait reused the dead runtime: %v", result)
+				}
+			})
+		})
 	}
 }
 

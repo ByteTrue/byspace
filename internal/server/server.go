@@ -4808,6 +4808,9 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			s.mu.Unlock()
 			s.revokeAgentMCPTokenQuietly(rec.ID)
 			if persistErr != nil {
+				// The process is gone even if its segment changed or the write
+				// failed. Release existing waits without claiming a failed turn.
+				mp.turns.endRuntime(turnUnknown, "")
 				slog.Warn("could not save unexpected process exit", "agentId", rec.ID, "error", persistErr)
 				return
 			}
@@ -6774,8 +6777,21 @@ func (s *Server) restartAgentSession(ctx context.Context, mp *managedPi) (*manag
 	s.mu.Unlock()
 	if registered {
 		state, err := mp.session.GetState(ctx)
-		if err == nil && state != nil && state.IsStreaming {
+		if err != nil {
+			slog.Warn("could not read provider state before restart", "agentId", rec.ID, "error", err)
+			return nil, errors.New("Could not read the provider session before restart")
+		}
+		if state != nil && state.IsStreaming {
 			return nil, errors.New("stop the running turn before changing this setting")
+		}
+		// The initial background sync may still be in flight. Commit the
+		// first native handle before choosing the record to resume, while
+		// the original session can still be kept if the write fails.
+		if rec.Persistence == nil {
+			if err := s.persistSessionState(mp, state); err != nil {
+				slog.Warn("could not save provider state before restart", "agentId", rec.ID, "error", err)
+				return nil, errors.New("Could not save the provider session before restart")
+			}
 		}
 	}
 	// ACP may negotiate different selections on load. Restart from the durable
