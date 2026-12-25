@@ -102,12 +102,14 @@ export function createWorkspaceArchiveUndo(port: WorkspaceArchiveUndoPort) {
   }
 
   function queueWarning({ window, entry, message }: ArchiveWarning): void {
-    window.toast.whenIdle(() => {
-      if (window.phase === "undone" || entry.task.isListed()) return;
-      window.toast.show(`${i18n.t("sidebar.workspace.toasts.archived")}\n${message}`, {
-        variant: "warning",
-        durationMs: 5000,
-      });
+    window.toast.whenIdle({
+      callback: () => {
+        if (window.phase === "undone" || entry.task.isListed()) return;
+        window.toast.show(`${i18n.t("sidebar.workspace.toasts.archived")}\n${message}`, {
+          variant: "warning",
+          durationMs: 5000,
+        });
+      },
     });
   }
 
@@ -188,11 +190,12 @@ export function createWorkspaceArchiveUndo(port: WorkspaceArchiveUndoPort) {
               : [],
           );
           if (failed.length) {
-            toast.whenIdle(() =>
-              toast.error(
-                `${i18n.t("sidebar.workspace.toasts.undoArchiveFailed")}: ${failed.join(", ")}`,
-              ),
-            );
+            toast.whenIdle({
+              callback: () =>
+                toast.error(
+                  `${i18n.t("sidebar.workspace.toasts.undoArchiveFailed")}: ${failed.join(", ")}`,
+                ),
+            });
           }
           return undefined;
         });
@@ -257,7 +260,9 @@ export function createWorkspaceArchiveUndo(port: WorkspaceArchiveUndoPort) {
             const name = entry.input.name ?? entry.input.workspace.workspaceId;
             const message = `${name}: ${detail}`;
             window.notes.set(workspaceKey(entry.input.workspace), message);
-            if (window.phase === "closed") window.toast.whenIdle(() => window.toast.error(message));
+            if (window.phase === "closed") {
+              window.toast.whenIdle({ callback: () => window.toast.error(message) });
+            }
           }
         }
         if (entry.status === "failed" || entry.status === "canceled") {
@@ -274,8 +279,11 @@ export function createWorkspaceArchiveUndo(port: WorkspaceArchiveUndoPort) {
         if (window.phase === "open" && !hasUndoable) {
           window.close();
           window.toast.dismiss(window.id);
-          if (window.notes.size)
-            window.toast.whenIdle(() => window.toast.error([...window.notes.values()].join("\n")));
+          if (window.notes.size) {
+            window.toast.whenIdle({
+              callback: () => window.toast.error([...window.notes.values()].join("\n")),
+            });
+          }
         }
       }),
     );

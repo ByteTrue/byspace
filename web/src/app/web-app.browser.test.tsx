@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { ToastApiProvider } from "@/contexts/toast-context";
+import type { ToastApi } from "@/widgets/toast-host";
 import { WebAppProvider, WebAppActions, webEntryChanged } from "./web-app";
 
 let root: Root;
@@ -13,8 +14,8 @@ const toast = {
   dismiss: vi.fn(),
   error: vi.fn(),
   copied: vi.fn(),
-  whenIdle: (callback: () => void) => callback(),
-};
+  whenIdle: ({ callback }) => callback(),
+} satisfies ToastApi;
 beforeEach(() => {
   void i18n.changeLanguage("en");
   container = document.createElement("div");

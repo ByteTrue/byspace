@@ -150,14 +150,16 @@ it("updates keyed actions in place without changing their identity or deadline",
 it("waits past replacements and gives queued idle notices their own readable lifetime", async () => {
   vi.useFakeTimers();
   const events: string[] = [];
-  toast.whenIdle(() => events.push("already idle"));
+  toast.whenIdle({ callback: () => events.push("already idle") });
   flushSync(() => {
     toast.show("Busy", { durationMs: null });
-    toast.whenIdle(() => {
-      events.push("warning");
-      toast.show("Late warning", { durationMs: 5000 });
+    toast.whenIdle({
+      callback: () => {
+        events.push("warning");
+        toast.show("Late warning", { durationMs: 5000 });
+      },
     });
-    toast.whenIdle(() => events.push("finally idle"));
+    toast.whenIdle({ callback: () => events.push("finally idle") });
     toast.show("Replacement");
   });
   expect(events).toEqual(["already idle"]);
@@ -182,7 +184,7 @@ it("does not flush idle work over a toast shown by a dismissal callback", async 
         toast.show("Callback notice");
       },
     });
-    toast.whenIdle(() => events.push("idle"));
+    toast.whenIdle({ callback: () => events.push("idle") });
     toast.dismiss("first");
     toast.dismiss("first");
   });
@@ -232,8 +234,8 @@ it("keeps independent hosts and their idle queues isolated", async () => {
   flushSync(() => {
     toast.show("Primary host", { id: "same-id", durationMs: null });
     other.show("Other host", { id: "same-id" });
-    toast.whenIdle(() => events.push("primary idle"));
-    other.whenIdle(() => events.push("other idle"));
+    toast.whenIdle({ callback: () => events.push("primary idle") });
+    other.whenIdle({ callback: () => events.push("other idle") });
   });
   advance(2200);
   expect(events).toEqual(["other idle"]);

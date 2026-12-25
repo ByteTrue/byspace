@@ -20,13 +20,18 @@ export interface ToastShowOptions {
   onDismiss?: (reason: ToastDismissReason) => void;
 }
 
+export interface ToastWhenIdleInput {
+  callback: () => void;
+  signal?: AbortSignal;
+}
+
 export interface ToastApi {
   show: (content: ReactNode, options?: ToastShowOptions) => void;
   copied: (label?: string) => void;
   error: (message: string) => void;
   dismiss: (id: string) => void;
   /** Runs when this host has no toast. FIFO callbacks stop if an earlier callback shows one. */
-  whenIdle: (callback: () => void, signal?: AbortSignal) => void;
+  whenIdle: (input: ToastWhenIdleInput) => void;
 }
 
 export interface ToastState {
@@ -100,7 +105,7 @@ export function createToastHostStore() {
     dismissId(id: string) {
       if (toast?.id === id) dismiss(toast.token);
     },
-    whenIdle(callback: () => void, signal?: AbortSignal) {
+    whenIdle({ callback, signal }: ToastWhenIdleInput) {
       if (!active || signal?.aborted) return;
       const action: IdleAction = {
         callback,

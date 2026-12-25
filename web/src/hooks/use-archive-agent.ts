@@ -16,6 +16,7 @@ import {
   showArchiveAgentFailureToast,
   showUnexpectedArchiveError,
 } from "@/widgets/archive-agent-failure-toast";
+import type { ToastApi } from "@/widgets/toast-host";
 
 export const ARCHIVE_AGENT_PENDING_QUERY_KEY = ["archive-agent-pending"] as const;
 const EMPTY_PENDING_ARCHIVE_AGENT_IDS = new Set<string>();
@@ -387,6 +388,30 @@ function requireArchiveConnection(serverId: string) {
   return connection;
 }
 
+interface ArchiveFailureFeedbackInput {
+  toast: Pick<ToastApi, "show">;
+  target: ArchiveAgentInput;
+  error: unknown;
+  onRetry: () => void;
+}
+
+function showArchiveFailureFeedback(input: ArchiveFailureFeedbackInput): void {
+  try {
+    showArchiveAgentFailureToast(input);
+  } catch (failureToastError) {
+    try {
+      showUnexpectedArchiveError(input.toast, input.target);
+    } catch (fallbackToastError) {
+      // A broken toast host must not turn an already reported archive failure into
+      // an unhandled rejection for fire-and-forget callers.
+      console.error("[useArchiveAgent] Failed to show archive failure feedback", {
+        failureToastError,
+        fallbackToastError,
+      });
+    }
+  }
+}
+
 export function useArchiveAgent() {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -473,19 +498,15 @@ export function useArchiveAgent() {
       try {
         await archiveAgentOrThrow(input);
       } catch (error) {
-        try {
-          showArchiveAgentFailureToast({
-            toast,
-            target: input,
-            error,
-            onRetry: () => {
-              toast.dismiss(archiveAgentFailureToastId(input));
-              void archiveWithFeedback(input);
-            },
-          });
-        } catch {
-          showUnexpectedArchiveError(toast, input);
-        }
+        showArchiveFailureFeedback({
+          toast,
+          target: input,
+          error,
+          onRetry: () => {
+            toast.dismiss(archiveAgentFailureToastId(input));
+            void archiveWithFeedback(input);
+          },
+        });
       }
     },
     [archiveAgentOrThrow, toast],

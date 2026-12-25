@@ -68,9 +68,9 @@ function fixture() {
         idle.shift()!();
       }
     },
-    whenIdle(fn) {
-      if (current) idle.push(fn);
-      else fn();
+    whenIdle({ callback }) {
+      if (current) idle.push(callback);
+      else callback();
     },
     copied() {},
     error(message) {

@@ -327,7 +327,7 @@ async function archiveBatch(input: {
       current = options;
     },
     dismiss: () => current?.onDismiss?.("dismissed"),
-    whenIdle: (fn) => fn(),
+    whenIdle: ({ callback }) => callback(),
     copied: vi.fn(),
     error: vi.fn(),
   };
