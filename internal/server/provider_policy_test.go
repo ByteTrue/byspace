@@ -118,6 +118,80 @@ func TestSessionProviderRejectsUnknownDisabledAndInvalidBases(t *testing.T) {
 	}
 }
 
+func TestSetDaemonConfigRejectsInvalidProviderResolutionBeforePersisting(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		providers map[string]any
+		wantError string
+	}{
+		{
+			name: "cyclic extends",
+			providers: map[string]any{
+				"provider-a": map[string]any{"extends": "provider-b", "command": []any{"a", "acp"}},
+				"provider-b": map[string]any{"extends": "provider-a", "command": []any{"b", "acp"}},
+			},
+			wantError: "cyclic",
+		},
+		{
+			name: "unknown base",
+			providers: map[string]any{
+				"provider-a": map[string]any{"extends": "ghost", "command": []any{"a", "acp"}},
+			},
+			wantError: "unknown base",
+		},
+		{
+			name: "disabled optional base",
+			providers: map[string]any{
+				"copilot":      map[string]any{"extends": "acp", "command": []any{"copilot", "acp"}, "enabled": false},
+				"work-copilot": map[string]any{"extends": "copilot"},
+			},
+			wantError: "disabled base",
+		},
+		{
+			name: "commandless ACP",
+			providers: map[string]any{
+				"copilot": map[string]any{"extends": "acp"},
+			},
+			wantError: "configured command",
+		},
+		{
+			name: "baseUrl is not a launch command",
+			providers: map[string]any{
+				"local-agent": map[string]any{"baseUrl": "http://127.0.0.1:8080"},
+			},
+			wantError: "configured command",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newIsolatedTestServer(t, t.TempDir())
+			response := availabilityRPC(t, srv, t.Context(), "set_daemon_config_request", map[string]any{
+				"config": map[string]any{"providers": tc.providers},
+			})
+			if got, _ := response["error"].(string); !strings.Contains(got, tc.wantError) {
+				t.Fatalf("config response error = %v, want %q", response["error"], tc.wantError)
+			}
+			saved, _ := srv.store.LoadDaemonConfig()["providers"].(map[string]any)
+			for id := range tc.providers {
+				if _, exists := saved[id]; exists {
+					t.Fatalf("invalid provider %q was persisted: %#v", id, saved[id])
+				}
+			}
+		})
+	}
+}
+
+func TestSetDaemonConfigAllowsOrdinaryACPProviderWithoutChiefSelection(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	response := availabilityRPC(t, srv, t.Context(), "set_daemon_config_request", map[string]any{
+		"config": map[string]any{"providers": map[string]any{
+			"workspace-acp": map[string]any{"extends": "acp", "label": "Workspace ACP", "command": []any{"agent", "acp"}},
+		}},
+	})
+	if response["error"] != nil {
+		t.Fatalf("ordinary ACP provider was rejected: %v", response["error"])
+	}
+}
+
 func TestDerivedPiBackedHistoryPolicy(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	_, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{

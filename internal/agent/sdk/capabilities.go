@@ -26,6 +26,7 @@ type ModeDefinition struct {
 // A nil snapshot means unobserved; false fields in a present snapshot mean unsupported.
 type CapabilitySnapshot struct {
 	AdapterKey         string            `json:"adapterKey"`
+	Protocol           string            `json:"protocol,omitempty"`
 	Capabilities       AgentCapabilities `json:"capabilities"`
 	RewindConversation bool              `json:"rewindConversation"`
 	RewindFiles        bool              `json:"rewindFiles"`

@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/chief"
@@ -11,6 +12,9 @@ import (
 // recordIsPiBacked reports whether the record's resolved provider speaks Pi's RPC protocol,
 // including configured derived providers that extend Pi (directly or through a chain).
 func (s *Server) recordIsPiBacked(rec store.AgentRecord) bool {
+	if rec.CapabilitySnapshot != nil && rec.CapabilitySnapshot.Protocol != "" {
+		return rec.CapabilitySnapshot.Protocol == "pi-rpc"
+	}
 	return s.providerIsPiBacked(rec.Provider)
 }
 
@@ -35,6 +39,39 @@ func (s *Server) resolveConfiguredProviderIn(provider string, daemonConfig map[s
 	entry, _ := rawProviders[provider].(map[string]any)
 	spec, err := providers.ResolveConfiguredProviderSpec(provider, entry, rawProviders)
 	return spec, cfg, err
+}
+
+func (s *Server) validateEffectiveProviderConfigs(config map[string]any) error {
+	raw, _ := config["providers"].(map[string]any)
+	if len(raw) == 0 {
+		return nil
+	}
+	effective := providers.EffectiveProviderConfigs(raw)
+	for id, value := range raw {
+		entry, _ := value.(map[string]any)
+		if entry == nil {
+			continue // structural validation reports this with its field path
+		}
+		if enabled, present := entry["enabled"].(bool); present && !enabled {
+			continue
+		}
+		spec, err := providers.ResolveConfiguredProviderSpec(id, entry, raw)
+		if err != nil {
+			return fmt.Errorf("providers.%s: %w", id, err)
+		}
+		if spec.Protocol != "acp" {
+			continue
+		}
+		launchConfig, _ := effective[id].(map[string]any)
+		_, argv, err := providers.ProviderSpecForLaunch(id, launchConfig)
+		if err != nil {
+			return fmt.Errorf("providers.%s: %w", id, err)
+		}
+		if len(argv) == 0 || strings.TrimSpace(argv[0]) == "" {
+			return fmt.Errorf("providers.%s: ACP providers need a configured command", id)
+		}
+	}
+	return nil
 }
 
 func (s *Server) validateChiefProvider(provider string) (string, error) {

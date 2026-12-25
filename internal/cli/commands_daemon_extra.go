@@ -72,6 +72,9 @@ func runDaemonReload(args []string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "  restart pending — %s\n", restartHint())
 	}
 	printPathList(stdout, "overridden by the environment", payload["overrideControlledPaths"])
+	if providerErr, _ := payload["chiefProviderError"].(string); providerErr != "" {
+		return fmt.Errorf("Chief provider was not applied: %s", providerErr)
+	}
 	if len(asStringSlice(payload["appliedPaths"])) == 0 &&
 		len(asStringSlice(payload["restartRequiredPaths"])) == 0 &&
 		len(asStringSlice(payload["overrideControlledPaths"])) == 0 {

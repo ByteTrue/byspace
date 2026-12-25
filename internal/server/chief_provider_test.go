@@ -58,6 +58,37 @@ func TestChiefProviderCapabilityFollowsConfiguredExtendsChain(t *testing.T) {
 	}
 }
 
+func TestReloadReportsUnsupportedChiefProviderAndRetainsMainAgentProvider(t *testing.T) {
+	srv := newTestServer(t, t.TempDir())
+	if _, err := srv.Store().SaveDaemonConfigChecked(map[string]any{
+		"providers": map[string]any{
+			"chief-acp": map[string]any{"extends": "acp", "label": "Chief ACP", "command": []any{"agent", "acp"}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.Store().SaveDaemonConfigChecked(map[string]any{"chief": map[string]any{"provider": "pi"}}); err != nil {
+		t.Fatal(err)
+	}
+	main, _, err := srv.chief.resolveMainAgent()
+	if err != nil || main == nil {
+		t.Fatalf("resolve Main Agent: %v", err)
+	}
+	if _, err := srv.Store().SaveDaemonConfigChecked(map[string]any{"chief": map[string]any{"provider": "chief-acp"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	response := availabilityRPC(t, srv, t.Context(), "daemon.config.reload.request", map[string]any{})
+	providerErr, _ := response["chiefProviderError"].(string)
+	if !strings.Contains(providerErr, "chief-acp") || !strings.Contains(providerErr, "remains on its current provider") {
+		t.Fatalf("chiefProviderError = %v", response["chiefProviderError"])
+	}
+	stored, err := srv.Store().GetAgent(main.ID)
+	if err != nil || stored == nil || stored.Provider != "pi" {
+		t.Fatalf("Main Agent = %+v, err = %v; want existing Pi provider retained", stored, err)
+	}
+}
+
 func TestDaemonConfigRejectsUnsupportedChiefProviderAndAcceptsAliases(t *testing.T) {
 	srv := newTestServer(t, t.TempDir())
 	response := availabilityRPC(t, srv, t.Context(), "set_daemon_config_request", map[string]any{

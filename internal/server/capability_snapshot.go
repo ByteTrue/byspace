@@ -129,6 +129,12 @@ func (s *Server) capabilitySnapshot(rec store.AgentRecord, config map[string]any
 			caps.SupportsDynamicModes = len(modes) > 0
 		}
 	}
-	return sdk.CapabilitySnapshot{AdapterKey: key, Capabilities: caps, Modes: modes,
+	protocol := spec.Protocol
+	if session != nil && rec.CapabilitySnapshot != nil && rec.CapabilitySnapshot.Protocol != "" {
+		// The running session keeps the adapter it was launched with. A config edit changes the
+		// next launch, not the transcript format this runtime already owns.
+		protocol = rec.CapabilitySnapshot.Protocol
+	}
+	return sdk.CapabilitySnapshot{AdapterKey: key, Protocol: protocol, Capabilities: caps, Modes: modes,
 		RewindConversation: rewind.Conversation, RewindFiles: rewind.Files, RewindBoth: rewind.SupportsRewindBoth()}
 }

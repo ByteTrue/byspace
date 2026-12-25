@@ -5245,6 +5245,7 @@ export const DaemonConfigReloadResponseSchema = z.object({
       appliedPaths: z.array(z.string()),
       restartRequiredPaths: z.array(z.string()),
       overrideControlledPaths: z.array(z.string()),
+      chiefProviderError: z.string().optional(),
     })
     .passthrough(),
 });

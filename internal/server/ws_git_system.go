@@ -1530,6 +1530,11 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, validationErr.Error())
 			return
 		}
+		resultingConfig := store.EffectiveDaemonConfig(s.store.LoadDaemonConfig(), req.Config)
+		if providerErr := s.validateEffectiveProviderConfigs(resultingConfig); providerErr != nil {
+			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, providerErr.Error())
+			return
+		}
 		if chiefErr := s.validateEffectiveChiefConfig(s.store.LoadDaemonConfig(), req.Config); chiefErr != nil {
 			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, chiefErr.Error())
 			return
@@ -1653,15 +1658,19 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		if err := s.ApplyStartAtLogin(); err != nil {
 			log.Printf("byspace daemon: could not apply start at login: %v", err)
 		}
-		if s.chief != nil {
-			s.chief.ApplyConfig()
-		}
-		_ = s.sendSessionMsg(ctx, sink, "daemon.config.reload.response", map[string]any{
+		reloadResponse := map[string]any{
 			"requestId":               base.RequestID,
 			"appliedPaths":            report["appliedPaths"],
 			"restartRequiredPaths":    report["restartRequiredPaths"],
 			"overrideControlledPaths": report["overrideControlledPaths"],
-		})
+		}
+		if s.chief != nil {
+			if _, chiefErr := s.validateChiefProvider(s.chief.loadConfig().Provider); chiefErr != nil {
+				reloadResponse["chiefProviderError"] = chiefErr.Error() + "; the existing Main Agent remains on its current provider"
+			}
+			s.chief.ApplyConfig()
+		}
+		_ = s.sendSessionMsg(ctx, sink, "daemon.config.reload.response", reloadResponse)
 
 	case "daemon.update.get_state.request":
 		s.handleDaemonUpdateGetState(ctx, sink, raw)
