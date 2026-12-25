@@ -5237,6 +5237,11 @@ export const DaemonGetPairingOfferResponseSchema = z.object({
     .passthrough(),
 });
 
+const DaemonProviderConfigErrorSchema = z.object({
+  provider: z.string(),
+  reason: z.string(),
+});
+
 export const DaemonConfigReloadResponseSchema = z.object({
   type: z.literal("daemon.config.reload.response"),
   payload: z
@@ -5245,7 +5250,10 @@ export const DaemonConfigReloadResponseSchema = z.object({
       appliedPaths: z.array(z.string()),
       restartRequiredPaths: z.array(z.string()),
       overrideControlledPaths: z.array(z.string()),
-      chiefProviderError: z.string().optional(),
+      providerConfigError: DaemonProviderConfigErrorSchema.optional(),
+      chiefProviderError: DaemonProviderConfigErrorSchema.extend({
+        mainAgentRetained: z.boolean(),
+      }).optional(),
     })
     .passthrough(),
 });

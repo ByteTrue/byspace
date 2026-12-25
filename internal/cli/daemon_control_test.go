@@ -271,6 +271,51 @@ func TestRestartAsksTheDaemonAndReportsItsSuccessor(t *testing.T) {
 	}
 }
 
+func TestDaemonReloadReportsHandEditedProviderConfigFailure(t *testing.T) {
+	d := startLifecycleDaemon(t, "0.21.2")
+	if err := d.record(os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.New(d.home).SaveDaemonConfig(map[string]any{
+		"providers": map[string]any{
+			"reload-commandless-acp": map[string]any{"extends": "acp", "baseUrl": "http://127.0.0.1:1"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errOut bytes.Buffer
+	if code := Main("0.21.2", []string{"daemon", "reload"}, &out, &errOut); code == 0 {
+		t.Fatalf("reload succeeded with an invalid provider config; stdout=%q stderr=%q", out.String(), errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "reload-commandless-acp") || !strings.Contains(errOut.String(), "command") {
+		t.Fatalf("reload error = %q, want the provider and missing-command reason", errOut.String())
+	}
+}
+
+func TestDaemonReloadReportsUnsupportedChiefProvider(t *testing.T) {
+	d := startLifecycleDaemon(t, "0.21.2")
+	if err := d.record(os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.New(d.home).SaveDaemonConfig(map[string]any{
+		"providers": map[string]any{
+			"reload-chief-acp": map[string]any{"extends": "acp", "command": []any{"agent", "acp"}},
+		},
+		"chief": map[string]any{"provider": "reload-chief-acp"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errOut bytes.Buffer
+	if code := Main("0.21.2", []string{"daemon", "reload"}, &out, &errOut); code == 0 {
+		t.Fatalf("reload succeeded with an unsupported Chief provider; stdout=%q stderr=%q", out.String(), errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "reload-chief-acp") || !strings.Contains(errOut.String(), "existing Main Agent remains") {
+		t.Fatalf("reload error = %q, want the provider and retained Main Agent state", errOut.String())
+	}
+}
+
 // `byspace daemon stop` is a trigger too: the daemon hands the ask to its process owner, and the
 // command reports the daemon that stopped. It signals nothing itself while the daemon answers.
 func TestDaemonStopAsksTheDaemonAndReportsItStopped(t *testing.T) {

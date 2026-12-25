@@ -1,5 +1,15 @@
 package sdk
 
+// IsPiRPCProtocol reports whether a provider protocol is Pi's native RPC wire contract.
+func IsPiRPCProtocol(protocol string) bool {
+	return protocol == "pi-rpc"
+}
+
+// IsACPProtocol reports whether a provider protocol is the Agent Client Protocol.
+func IsACPProtocol(protocol string) bool {
+	return protocol == "acp"
+}
+
 // AgentCapabilities describes what the selected adapter can actually do. Runtime reporters may
 // replace the provider defaults after protocol negotiation.
 func DefaultAgentCapabilities() AgentCapabilities {
@@ -25,7 +35,8 @@ type ModeDefinition struct {
 // CapabilitySnapshot is a last observed session contract, scoped to its configured adapter.
 // A nil snapshot means unobserved; false fields in a present snapshot mean unsupported.
 type CapabilitySnapshot struct {
-	AdapterKey         string            `json:"adapterKey"`
+	AdapterKey string `json:"adapterKey"`
+	// Older persisted snapshots predate protocol identity; new observations populate this field.
 	Protocol           string            `json:"protocol,omitempty"`
 	Capabilities       AgentCapabilities `json:"capabilities"`
 	RewindConversation bool              `json:"rewindConversation"`

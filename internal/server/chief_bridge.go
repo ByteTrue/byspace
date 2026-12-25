@@ -155,7 +155,9 @@ func (b *chiefBridge) Start() {
 		// against.
 		b.observeContextRegion()
 	}
-	b.ApplyConfig()
+	if err := b.ApplyConfig(); err != nil {
+		slog.Warn("chief: configuration was not applied", "err", err)
+	}
 	b.checkInbox(true)
 }
 
@@ -189,20 +191,27 @@ func (b *chiefBridge) Close() {
 	}
 }
 
-func (b *chiefBridge) ApplyConfig() {
+func (b *chiefBridge) ApplyConfig() error {
 	if b == nil || b.srv == nil || b.srv.store == nil {
-		return
+		return nil
 	}
+	daemonConfig := b.srv.store.LoadDaemonConfig()
+	raw, _ := daemonConfig["chief"].(map[string]any)
+	cfg := chief.ParseConfigMap(raw)
+	provider, err := b.srv.validateChiefProviderIn(cfg.Provider, daemonConfig)
+	if err != nil {
+		return err
+	}
+	cfg.Provider = provider
 	if os.Getenv("BYSPACE_DISABLE_HOME_WORKSPACE") == "1" {
-		return
+		return nil
 	}
-	cfg := b.loadConfig()
 	wsDir := b.workspaceDir()
 
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
-		return
+		return nil
 	}
 	oldCron := b.cron
 	oldHB := b.heartbeat
@@ -224,7 +233,6 @@ func (b *chiefBridge) ApplyConfig() {
 		oldTG.Stop()
 	}
 
-	// Update main agent default config if an existing main agent is present
 	if mainRec := b.findExistingMainAgent(); mainRec != nil {
 		b.syncMainAgentConfig(*mainRec, cfg)
 	}
@@ -260,15 +268,12 @@ func (b *chiefBridge) ApplyConfig() {
 	b.mu.Unlock()
 
 	b.broadcastStatusUpdate()
+	return nil
 }
 
 func (b *chiefBridge) syncMainAgentConfig(rec store.AgentRecord, cfg chief.Config) {
 	changed := false
-	provider, err := b.srv.validateChiefProvider(cfg.Provider)
-	if err != nil {
-		slog.Warn("chief: configured provider is not supported", "provider", cfg.Provider, "err", err)
-		return
-	}
+	provider := cfg.Provider
 	if provider != "" && rec.Provider != provider {
 		release := b.srv.beginLifecycleMutation(rec.ID)
 		defer release()

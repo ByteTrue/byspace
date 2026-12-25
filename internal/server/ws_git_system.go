@@ -1577,7 +1577,9 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		s.applyTerminalAgentHookChange(previousConfig, updated)
 		s.ApplyRelayConfig(ctx)
 		if s.chief != nil {
-			s.chief.ApplyConfig()
+			if err := s.chief.ApplyConfig(); err != nil {
+				log.Printf("chief config apply failed: %v", err)
+			}
 		}
 		_ = s.sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
 			"requestId": req.RequestID,
@@ -1664,11 +1666,28 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			"restartRequiredPaths":    report["restartRequiredPaths"],
 			"overrideControlledPaths": report["overrideControlledPaths"],
 		}
-		if s.chief != nil {
-			if _, chiefErr := s.validateChiefProvider(s.chief.loadConfig().Provider); chiefErr != nil {
-				reloadResponse["chiefProviderError"] = chiefErr.Error() + "; the existing Main Agent remains on its current provider"
+		if providerErr := s.validateEffectiveProviderConfigs(s.store.LoadDaemonConfig()); providerErr != nil {
+			reloadResponse["providerConfigError"] = providerConfigReloadFailure{
+				Provider: providerErr.Provider,
+				Reason:   providerErr.Reason,
 			}
-			s.chief.ApplyConfig()
+		}
+		if s.chief != nil {
+			if chiefErr := s.chief.ApplyConfig(); chiefErr != nil {
+				var invalidChief *chiefProviderValidationError
+				if errors.As(chiefErr, &invalidChief) {
+					reloadResponse["chiefProviderError"] = chiefProviderReloadFailure{
+						Provider:          invalidChief.Provider,
+						Reason:            invalidChief.Reason,
+						MainAgentRetained: true,
+					}
+				} else {
+					reloadResponse["chiefProviderError"] = chiefProviderReloadFailure{
+						Reason:            chiefErr.Error(),
+						MainAgentRetained: true,
+					}
+				}
+			}
 		}
 		_ = s.sendSessionMsg(ctx, sink, "daemon.config.reload.response", reloadResponse)
 

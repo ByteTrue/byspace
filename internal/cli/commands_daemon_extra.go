@@ -72,8 +72,23 @@ func runDaemonReload(args []string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "  restart pending — %s\n", restartHint())
 	}
 	printPathList(stdout, "overridden by the environment", payload["overrideControlledPaths"])
-	if providerErr, _ := payload["chiefProviderError"].(string); providerErr != "" {
-		return fmt.Errorf("Chief provider was not applied: %s", providerErr)
+	var providerErrors []string
+	if providerErr, ok := payload["providerConfigError"].(map[string]any); ok {
+		provider, _ := providerErr["provider"].(string)
+		reason, _ := providerErr["reason"].(string)
+		providerErrors = append(providerErrors, fmt.Sprintf("Provider config %q is invalid: %s", provider, reason))
+	}
+	if providerErr, ok := payload["chiefProviderError"].(map[string]any); ok {
+		provider, _ := providerErr["provider"].(string)
+		reason, _ := providerErr["reason"].(string)
+		message := fmt.Sprintf("Chief provider %q %s", provider, reason)
+		if retained, _ := providerErr["mainAgentRetained"].(bool); retained {
+			message += "; the existing Main Agent remains on its current provider"
+		}
+		providerErrors = append(providerErrors, message)
+	}
+	if len(providerErrors) > 0 {
+		return errors.New(strings.Join(providerErrors, "\n"))
 	}
 	if len(asStringSlice(payload["appliedPaths"])) == 0 &&
 		len(asStringSlice(payload["restartRequiredPaths"])) == 0 &&

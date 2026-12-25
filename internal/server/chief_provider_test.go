@@ -79,8 +79,9 @@ func TestReloadReportsUnsupportedChiefProviderAndRetainsMainAgentProvider(t *tes
 	}
 
 	response := availabilityRPC(t, srv, t.Context(), "daemon.config.reload.request", map[string]any{})
-	providerErr, _ := response["chiefProviderError"].(string)
-	if !strings.Contains(providerErr, "chief-acp") || !strings.Contains(providerErr, "remains on its current provider") {
+	providerErr, ok := response["chiefProviderError"].(map[string]any)
+	reason, reasonOK := providerErr["reason"].(string)
+	if !ok || !reasonOK || providerErr["provider"] != "chief-acp" || !strings.Contains(reason, "not supported") || providerErr["mainAgentRetained"] != true {
 		t.Fatalf("chiefProviderError = %v", response["chiefProviderError"])
 	}
 	stored, err := srv.Store().GetAgent(main.ID)

@@ -31,6 +31,37 @@ test("terminal listings retain optional per-terminal directories", () => {
 });
 
 describe("wire schema compatibility", () => {
+  test("daemon reload reports structured provider failures", () => {
+    const response = {
+      type: "daemon.config.reload.response",
+      payload: {
+        requestId: "reload-1",
+        appliedPaths: [],
+        restartRequiredPaths: [],
+        overrideControlledPaths: [],
+        providerConfigError: {
+          provider: "broken-acp",
+          reason: "ACP providers need a configured command",
+        },
+        chiefProviderError: {
+          provider: "unsupported-chief",
+          reason: "is not supported: it must resolve to pi-rpc or opencode-http",
+          mainAgentRetained: true,
+        },
+      },
+    };
+    expect(SessionOutboundMessageSchema.parse(response)).toEqual(response);
+    expect(() =>
+      SessionOutboundMessageSchema.parse({
+        ...response,
+        payload: {
+          ...response.payload,
+          chiefProviderError: { provider: "unsupported-chief", reason: 42 },
+        },
+      }),
+    ).toThrow();
+  });
+
   test("a minimal hello parses", () => {
     expect(
       WSHelloMessageSchema.parse({

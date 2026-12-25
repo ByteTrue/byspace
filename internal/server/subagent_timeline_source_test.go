@@ -21,6 +21,19 @@ func (s *subagentTimelineStubSession) SubagentTimeline(string, string) ([]sdk.Ti
 	return []sdk.TimelineEntry{{Item: sdk.TimelineItem{Type: "assistant_message", Text: s.nativeText}}}, nil
 }
 
+func TestRecordIsPiBackedUsesConfiguredProviderWhenSnapshotPredatesProtocol(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{
+		"legacy-pi": map[string]any{"extends": "pi"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	rec := store.AgentRecord{Provider: "legacy-pi", CapabilitySnapshot: &sdk.CapabilitySnapshot{AdapterKey: "existing-record"}}
+	if !srv.recordIsPiBacked(rec) {
+		t.Fatal("snapshot without the newly recorded protocol lost the Pi identity available from its configured provider")
+	}
+}
+
 func TestProviderSubagentTimelineKeepsRunningPiProtocolAfterAliasEdit(t *testing.T) {
 	piFile := filepath.Join(t.TempDir(), "pi-child.jsonl")
 	row := `{"type":"message","id":"m1","timestamp":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":[{"type":"text","text":"from running pi"}]}}` + "\n"
