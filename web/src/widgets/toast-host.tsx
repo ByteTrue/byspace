@@ -17,6 +17,7 @@ export type {
   ToastVariant,
   ToastDismissReason,
   ToastShowOptions,
+  ToastWhenIdleInput,
 } from "./toast-host-store";
 import { useToast } from "@/contexts/toast-api-context";
 import { Alert } from "@/ui/alert";

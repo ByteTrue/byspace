@@ -45,11 +45,13 @@ it("pauses the host FIFO when a dismissal callback or queued action displays a t
   const store = createToastHostStore();
   const events: string[] = [];
   store.show("First", { id: "first", onDismiss: () => store.show("Callback", { id: "callback" }) });
-  store.whenIdle(() => {
-    events.push("queued");
-    store.show("Queued", { id: "queued" });
+  store.whenIdle({
+    callback: () => {
+      events.push("queued");
+      store.show("Queued", { id: "queued" });
+    },
   });
-  store.whenIdle(() => events.push("idle"));
+  store.whenIdle({ callback: () => events.push("idle") });
   store.dismissId("first");
   expect(events).toEqual([]);
   store.dismissId("callback");
@@ -63,10 +65,10 @@ it("cancels an obsolete reconnect notice while a retry action owns the host", ()
   store.show("Retry", { id: "retry", durationMs: null, variant: "error" });
   const reconnect = new AbortController();
   const shown: string[] = [];
-  store.whenIdle(() => shown.push("stale"), reconnect.signal);
-  store.whenIdle(() => shown.push("next"));
+  store.whenIdle({ callback: () => shown.push("stale"), signal: reconnect.signal });
+  store.whenIdle({ callback: () => shown.push("next") });
   reconnect.abort();
-  store.whenIdle(() => shown.push("already canceled"), reconnect.signal);
+  store.whenIdle({ callback: () => shown.push("already canceled"), signal: reconnect.signal });
   expect(store.getSnapshot()?.content).toBe("Retry");
   store.dismissId("retry");
   expect(shown).toEqual(["next"]);
@@ -76,7 +78,7 @@ it("shows a still-current status after the user dismisses an action", () => {
   const store = createToastHostStore();
   const reconnect = new AbortController();
   store.show("Retry", { id: "retry", durationMs: null });
-  store.whenIdle(() => store.show("Reconnecting"), reconnect.signal);
+  store.whenIdle({ callback: () => store.show("Reconnecting"), signal: reconnect.signal });
   expect(store.getSnapshot()?.content).toBe("Retry");
   store.dismissId("retry");
   expect(store.getSnapshot()?.content).toBe("Reconnecting");
@@ -87,14 +89,14 @@ it("drops stale actions and notices on unmount without affecting another host", 
   const other = createToastHostStore();
   const events: string[] = [];
   store.show("Stale", { onDismiss: () => events.push("dismissed") });
-  store.whenIdle(() => events.push("stale"));
+  store.whenIdle({ callback: () => events.push("stale") });
   other.show("Other");
   store.unmount();
   store.show("After unmount");
-  store.whenIdle(() => events.push("after unmount"));
+  store.whenIdle({ callback: () => events.push("after unmount") });
   expect(store.getSnapshot()).toBeNull();
   store.mount();
-  store.whenIdle(() => events.push("fresh"));
+  store.whenIdle({ callback: () => events.push("fresh") });
   expect(events).toEqual(["fresh"]);
   expect(other.getSnapshot()?.content).toBe("Other");
 });
