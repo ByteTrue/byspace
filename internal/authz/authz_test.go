@@ -1,6 +1,10 @@
 package authz
 
-import "testing"
+import (
+	"slices"
+	"strings"
+	"testing"
+)
 
 // Permissions are semantic, not namespaced: a new RPC inherits the right requirement by what it
 // does rather than by where its name starts.
@@ -180,6 +184,197 @@ func TestPermissionAdmissionUsesWorkspaceWriteForBothDirections(t *testing.T) {
 				t.Errorf("permit ls response allowed=%v, want %v", got, tc.canList)
 			}
 		})
+	}
+}
+
+func TestPermissionClassificationTablesAreConsistent(t *testing.T) {
+	requireValid := func(t *testing.T, table string, messageType string, permissions []string) {
+		t.Helper()
+		if len(permissions) == 0 {
+			t.Errorf("%s[%q] has no permission requirement", table, messageType)
+		}
+		for _, permission := range permissions {
+			if !IsDaemonPermission(permission) {
+				t.Errorf("%s[%q] uses unknown permission %q", table, messageType, permission)
+			}
+		}
+	}
+	for messageType, permissions := range InboundPermission {
+		requireValid(t, "InboundPermission", messageType, permissions)
+	}
+	for messageType, permissions := range OutboundPermission {
+		requireValid(t, "OutboundPermission", messageType, permissions)
+	}
+
+	// Inbound requests, responses, and unsolicited events have distinct classifications.
+	tables := []struct {
+		name string
+		keys map[string]bool
+	}{
+		{"InboundPermission", mapKeys(InboundPermission)},
+		{"InboundUnrestricted", mapKeys(InboundUnrestricted)},
+		{"OutboundPermission", mapKeys(OutboundPermission)},
+		{"OutboundUnrestricted", mapKeys(OutboundUnrestricted)},
+	}
+	for i := 0; i < len(tables); i++ {
+		for j := i + 1; j < len(tables); j++ {
+			for messageType := range tables[i].keys {
+				if tables[j].keys[messageType] {
+					t.Errorf("%q appears in both %s and %s", messageType, tables[i].name, tables[j].name)
+				}
+			}
+		}
+	}
+
+	// Requests meant to answer with a response type must keep the same authority in both
+	// directions. One-way requests and status-ack requests are listed explicitly.
+	noPairedResponse := map[string]bool{
+		"archive_agent_request":             true,
+		"connection_heartbeat":              true,
+		"create_agent_request":              true,
+		"delete_agent_request":              true,
+		"hosts.link.ack.request":            true,
+		"hosts.route.close.request":         true,
+		"hosts.route.frame.request":         true,
+		"import_agent_request":              true,
+		"refresh_agent_request":             true,
+		"restart_server_request":            true,
+		"resume_agent_request":              true,
+		"shutdown_server_request":           true,
+		"subscribe_terminals_request":       true,
+		"unsubscribe_checkout_diff_request": true,
+		"unsubscribe_terminal_request":      true,
+		"unsubscribe_terminals_request":     true,
+		"terminal_input":                    true,
+	}
+	responseExtras := map[string][]string{
+		// An explicit quota refresh is authorized by daemon.manage before dispatch; the
+		// same caller must also receive the refreshed report.
+		"provider.usage.list.response": {"daemon.manage"},
+	}
+	for requestType := range InboundPermission {
+		responseType, hasPair := pairedResponseType(requestType)
+		if !hasPair {
+			if !noPairedResponse[requestType] {
+				t.Errorf("request %q has no paired response rule; map its response type or list it as one-way", requestType)
+			}
+			continue
+		}
+		if noPairedResponse[requestType] {
+			if _, exists := OutboundPermission[responseType]; exists {
+				t.Errorf("request %q is listed as one-way but has classified response %q", requestType, responseType)
+			}
+			continue
+		}
+		requestPermissions := InboundPermission[requestType]
+		responsePermissions, ok := OutboundPermission[responseType]
+		if !ok {
+			t.Errorf("request %q is classified but its response %q is not", requestType, responseType)
+			continue
+		}
+		for _, permission := range requestPermissions {
+			if !slices.Contains(responsePermissions, permission) {
+				t.Errorf("response %q permissions %v are missing request %q permission %q", responseType, responsePermissions, requestType, permission)
+			}
+		}
+		for _, permission := range responsePermissions {
+			if slices.Contains(requestPermissions, permission) || slices.Contains(responseExtras[responseType], permission) {
+				continue
+			}
+			t.Errorf("response %q adds unrelated permission %q beyond request %q permissions %v", responseType, permission, requestType, requestPermissions)
+		}
+	}
+}
+
+func pairedResponseType(requestType string) (string, bool) {
+	switch requestType {
+	case "ping":
+		return "pong", true
+	case "register_push_token":
+		return "push.register.response", true
+	case "clear_agent_attention":
+		return "clear_agent_attention_response", true
+	case "push.unregister.request":
+		return "push.unregister.response", true
+	}
+	if strings.HasSuffix(requestType, ".request") {
+		return strings.TrimSuffix(requestType, ".request") + ".response", true
+	}
+	if strings.HasSuffix(requestType, "_request") {
+		return strings.TrimSuffix(requestType, "_request") + "_response", true
+	}
+	if strings.Contains(requestType, "/") {
+		return requestType + "/response", true
+	}
+	return "", false
+}
+
+func mapKeys[T any](values map[string]T) map[string]bool {
+	out := make(map[string]bool, len(values))
+	for key := range values {
+		out[key] = true
+	}
+	return out
+}
+
+func TestResolvedPermissionEventStaysReadableByWorkspaceReaders(t *testing.T) {
+	for _, messageType := range []string{"agent_permission_request", "agent_permission_resolved"} {
+		reader := New([]string{"workspace.read"})
+		if !reader.AllowsOutbound(messageType) {
+			t.Errorf("workspace.read must receive %s", messageType)
+		}
+	}
+}
+
+func TestStashResponsesUseWriteAuthority(t *testing.T) {
+	writer := New([]string{"workspace.write"})
+	reader := New([]string{"workspace.read"})
+	for _, messageType := range []string{"stash_save_response", "stash_pop_response"} {
+		if !writer.AllowsOutbound(messageType) {
+			t.Errorf("workspace.write must receive %s", messageType)
+		}
+		if reader.AllowsOutbound(messageType) {
+			t.Errorf("workspace.read must not receive %s", messageType)
+		}
+	}
+}
+
+func TestMCPChangedEventsUseOutboundAuthority(t *testing.T) {
+	owner := NewOwner()
+	for _, messageType := range []string{"mcp_server.status.changed", "mcp_server.access.changed"} {
+		if owner.AllowsInbound(messageType) {
+			t.Errorf("outbound event %s must not be classified inbound", messageType)
+		}
+	}
+	reader := New([]string{"workspace.read"})
+	if reader.AllowsOutbound("mcp_server.status.changed") || reader.AllowsOutbound("mcp_server.access.changed") {
+		t.Fatal("workspace.read must not receive MCP Server status or access events")
+	}
+	daemonReader := New([]string{"daemon.read"})
+	if !daemonReader.AllowsOutbound("mcp_server.status.changed") || daemonReader.AllowsOutbound("mcp_server.access.changed") {
+		t.Fatal("daemon.read should receive MCP Server status, not access changes")
+	}
+	tunnelManager := New([]string{"tunnel.manage"})
+	if !tunnelManager.AllowsOutbound("mcp_server.status.changed") || tunnelManager.AllowsOutbound("mcp_server.access.changed") {
+		t.Fatal("tunnel.manage should receive MCP Server status, not access changes")
+	}
+	accessManager := New([]string{"access.manage"})
+	if accessManager.AllowsOutbound("mcp_server.status.changed") || !accessManager.AllowsOutbound("mcp_server.access.changed") {
+		t.Fatal("access.manage should receive MCP Server access changes, not status")
+	}
+}
+
+func TestProviderUsageRefreshResponseAllowsManager(t *testing.T) {
+	manager := New([]string{"daemon.manage"})
+	if !manager.AllowsRequest("provider.usage.list.request", []byte(`{"refresh":true}`)) {
+		t.Fatal("daemon.manage should allow explicit quota refresh")
+	}
+	if !manager.AllowsOutbound("provider.usage.list.response") {
+		t.Fatal("daemon.manage should receive the refreshed quota response")
+	}
+	workspaceReader := New([]string{"workspace.read"})
+	if workspaceReader.AllowsOutbound("provider.usage.list.response") {
+		t.Fatal("workspace.read must not receive provider quota data")
 	}
 }
 

@@ -30,6 +30,32 @@ func TestExtractHTTPBearerToken(t *testing.T) {
 	}
 }
 
+// MCP HTTP bearer headers must parse exactly like every other bearer-authenticated entry point.
+func TestMCPBearerTokenUsesSharedHTTPBearerParser(t *testing.T) {
+	headers := []string{
+		"Bearer abc123",
+		"Bearer   abc123  ",
+		"  Bearer abc123",
+		"Bearer\tabc123",
+		"bearer abc123",
+		"Bearer",
+		"Bearer a b",
+		"Basic abc",
+		"",
+	}
+	for _, header := range headers {
+		req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+		if header != "" {
+			req.Header.Set("Authorization", header)
+		}
+		gotToken, gotOK := mcpBearerToken(req)
+		wantToken, wantOK := ExtractHTTPBearerToken(header)
+		if gotToken != wantToken || gotOK != wantOK {
+			t.Fatalf("mcpBearerToken(%q) = %q,%v want %q,%v from ExtractHTTPBearerToken", header, gotToken, gotOK, wantToken, wantOK)
+		}
+	}
+}
+
 // Health and the file download route must stay reachable before a client has a password, or the
 // app could never discover the daemon it needs to authenticate against.
 //

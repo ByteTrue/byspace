@@ -130,6 +130,18 @@ func TestSetSinkPermissionsCopiesSliceAndUpdatesPrincipal(t *testing.T) {
 	if !srv.authorizationForSink(sink).Has("workspace.read") || srv.authorizationForSink(sink).Has("daemon.manage") {
 		t.Fatal("SetSinkPermissions retained caller-owned slice")
 	}
+
+	unregistered := &recordingSink{}
+	srv.mu.Lock()
+	if srv.sinkPermissionCeilings == nil {
+		srv.sinkPermissionCeilings = make(map[frameSink][]string)
+	}
+	srv.sinkPermissionCeilings[unregistered] = []string{"workspace.read"}
+	srv.mu.Unlock()
+	srv.SetSinkPermissions(unregistered, []string{"workspace.read", "workspace.write"})
+	if got := srv.authorizationForSink(unregistered).List(); len(got) != 1 || got[0] != "workspace.read" {
+		t.Fatalf("unregistered sink permissions = %v, want ceiling workspace.read", got)
+	}
 }
 
 func TestRequestSessionSnapshotStaysStableAcrossPolicyChanges(t *testing.T) {
