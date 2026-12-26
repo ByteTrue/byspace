@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import type { CheckoutPrStatusResponse, PullRequestTimelineResponse } from "@/protocol/messages";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 import { useCheckoutPrStatusQuery } from "@/git/use-pr-status-query";
 import type { Forge } from "@/git/forge";
 import { i18n } from "@/i18n/i18next";
@@ -77,7 +77,7 @@ export function shouldFetchTimelineFrom({
   );
 }
 
-export type PrPaneTimelineConnection = Pick<DaemonConnection, "pullRequestTimeline">;
+export type PrPaneTimelineConnection = Pick<WorkspaceGitClient, "pullRequestTimeline">;
 
 export interface UnsupportedTimelineRegistry {
   has(key: string): boolean;

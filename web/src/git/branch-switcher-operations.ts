@@ -1,7 +1,7 @@
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 
 export type BranchSwitcherConnection = Pick<
-  DaemonConnection,
+  WorkspaceGitClient,
   "getBranchSuggestions" | "stashList" | "stashSave" | "stashPop" | "checkoutSwitchBranch"
 >;
 

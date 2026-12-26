@@ -1,6 +1,6 @@
 import { skipToken, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo } from "react";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 import { useFetchQuery } from "@/data/query";
 import {
   inspectQueryConnectionScope,
@@ -32,7 +32,7 @@ import {
 const FILE_SEARCH_DEBOUNCE_MS = 100;
 const FILE_SEARCH_LIMIT = 100;
 
-export type WorkspaceFileSearchConnection = Pick<DaemonConnection, "getDirectorySuggestions">;
+export type WorkspaceFileSearchConnection = Pick<WorkspaceGitClient, "getDirectorySuggestions">;
 
 export interface WorkspaceFileSearchQueryScope {
   serverId: string;

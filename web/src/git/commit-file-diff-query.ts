@@ -1,4 +1,4 @@
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 import { checkoutCommitFileDiffQueryKey, COMMIT_FILE_DIFF_STALE_TIME } from "./query-keys";
 import { shareCommitFileDiff } from "./diff-sharing";
 
@@ -7,7 +7,7 @@ export function commitFileDiffQueryOptions(input: {
   cwd: string;
   sha: string;
   path: string;
-  connection: Pick<DaemonConnection, "getCommitFileDiff"> | null;
+  connection: Pick<WorkspaceGitClient, "getCommitFileDiff"> | null;
   enabled: boolean;
 }) {
   return {
@@ -19,7 +19,7 @@ export function commitFileDiffQueryOptions(input: {
     enabled: input.enabled,
     gcTime: COMMIT_FILE_DIFF_STALE_TIME,
     // Only successful file bodies are immutable. Null/error results can recover.
-    immutableWhen: (data: Awaited<ReturnType<DaemonConnection["getCommitFileDiff"]>>) =>
+    immutableWhen: (data: Awaited<ReturnType<WorkspaceGitClient["getCommitFileDiff"]>>) =>
       data.file !== null,
     dataShape: "value" as const,
     refetchOnWindowFocus: false,
