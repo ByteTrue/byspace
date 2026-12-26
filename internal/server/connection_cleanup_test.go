@@ -37,7 +37,6 @@ func connectionTablesSnapshot(srv *Server) map[string]int {
 	srv.mu.Lock()
 	snapshot := map[string]int{
 		"connections":                  len(srv.connections),
-		"mcpCaptureSinks":              len(srv.mcpCaptureSinks),
 		"timelineViews":                len(srv.timelineViews),
 		"directorySyncSinks":           len(srv.directorySyncSinks),
 		"directorySubscribers":         len(srv.directorySubscribers),
@@ -99,9 +98,6 @@ func servedSinkResources(srv *Server, sink frameSink) []string {
 	var held []string
 	if _, ok := srv.connections[sink]; ok {
 		held = append(held, "connections")
-	}
-	if _, ok := srv.mcpCaptureSinks[sink]; ok {
-		held = append(held, "mcpCaptureSinks")
 	}
 	if _, ok := srv.timelineViews[sink]; ok {
 		held = append(held, "timelineViews")

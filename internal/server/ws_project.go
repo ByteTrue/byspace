@@ -577,7 +577,16 @@ func (s *Server) handleWorkspaceMutation(ctx context.Context, sink frameSink, ms
 	if msgType != undoOperation {
 		archiveID = req.RequestID
 	}
-	run := s.reserveWorkspaceOperation(ctx, workspaceOperationKind(msgType), ids, req.Force, "", archiveID)
+	var run func() workspaceOperationResult
+	if msgType == archiveOperation {
+		run = s.commands().reserveWorkspaceArchive(ctx, workspaceArchiveRequest{
+			WorkspaceID: req.WorkspaceID,
+			Force:       req.Force,
+			ArchiveID:   archiveID,
+		})
+	} else {
+		run = s.reserveWorkspaceOperation(ctx, workspaceOperationKind(msgType), ids, req.Force, "", archiveID)
+	}
 	return func() {
 		result := run()
 		var failure *string
@@ -931,24 +940,11 @@ func (s *Server) handleWorkspaceScripts(ctx context.Context, sink frameSink, msg
 	}
 	_ = json.Unmarshal(raw, &req)
 
-	var wsCwd string
-	workspaces, _ := s.store.ListWorkspaces()
-	for _, w := range workspaces {
-		if w.WorkspaceID == req.WorkspaceID {
-			wsCwd = w.Cwd
-			break
-		}
-	}
-
-	readScripts := func() []map[string]any {
-		return s.workspaceScriptsPayload(req.WorkspaceID, wsCwd)
-	}
-
 	switch msgType {
 	// The flat name is what the client's startWorkspaceScript method sends; the response type is
 	// chosen by the request's own type so each caller gets the shape it asked for.
 	case "start_workspace_script_request":
-		script, err := s.startWorkspaceScript(ctx, req.WorkspaceID, req.ScriptName)
+		script, err := s.commands().startWorkspaceScript(ctx, req.WorkspaceID, req.ScriptName)
 		var errText any
 		if err != nil {
 			errText = err.Error()
@@ -967,17 +963,17 @@ func (s *Server) handleWorkspaceScripts(ctx context.Context, sink frameSink, msg
 			"script":      script,
 			"error":       errText,
 		})
-		s.broadcastScriptStatus(req.WorkspaceID)
 
 	case "workspace.script.list.request":
+		result := s.queries().workspaceScripts(req.WorkspaceID)
 		_ = s.sendSessionMsg(ctx, sink, "workspace.script.list.response", map[string]any{
 			"requestId":   req.RequestID,
 			"workspaceId": req.WorkspaceID,
-			"scripts":     readScripts(),
+			"scripts":     result.Scripts,
 			"error":       nil,
 		})
 	case "workspace.script.start.request":
-		script, err := s.startWorkspaceScript(ctx, req.WorkspaceID, req.ScriptName)
+		script, err := s.commands().startWorkspaceScript(ctx, req.WorkspaceID, req.ScriptName)
 		var errText any
 		if err != nil {
 			errText = err.Error()
@@ -989,10 +985,8 @@ func (s *Server) handleWorkspaceScripts(ctx context.Context, sink frameSink, msg
 			"script":      script,
 			"error":       errText,
 		})
-		s.broadcastScriptStatus(req.WorkspaceID)
 	case "workspace.script.stop.request":
-		s.stopWorkspaceScript(req.WorkspaceID, req.ScriptName)
-		script := s.workspaceScriptSnapshot(req.WorkspaceID, req.ScriptName)
+		script := s.commands().stopWorkspaceScript(req.WorkspaceID, req.ScriptName)
 		_ = s.sendSessionMsg(ctx, sink, "workspace.script.stop.response", map[string]any{
 			"requestId":   req.RequestID,
 			"workspaceId": req.WorkspaceID,
@@ -1000,7 +994,6 @@ func (s *Server) handleWorkspaceScripts(ctx context.Context, sink frameSink, msg
 			"script":      script,
 			"error":       nil,
 		})
-		s.broadcastScriptStatus(req.WorkspaceID)
 	case "workspace.script.tunnel.open.request":
 		script, err := s.openWorkspaceScriptTunnel(ctx, req.WorkspaceID, req.ScriptName, req.ProviderID)
 		var errText any
@@ -1508,76 +1501,6 @@ func worktreeSourceIntentInput(
 		}
 	}
 	return input
-}
-
-// handleWorkspaceCreateFromWorktree creates a workspace whose source is a worktree.
-//
-// The worktree source names a project and a branch, not a directory — the directory is what this call produces. It reuses
-// the worktree creation path so a workspace created from the command center gets a real git worktree, the same
-// untrusted-source guard for a change request checkout, and the same setup scheduling, instead of a second
-// implementation that would drift.
-//
-// The worktree handler answers on `create_byspace_worktree_response`; the caller here asked for a workspace, so the
-// result is translated into that response rather than making the client listen on two channels for one operation.
-func (s *Server) handleWorkspaceCreateFromWorktree(
-	ctx context.Context,
-	sink frameSink,
-	requestID string,
-	projectRoot string,
-	projectID string,
-	intentInput workspace.WorktreeIntentInput,
-	firstAgentContext *workspaceFirstAgent,
-	title *string,
-	initialMetadata map[string]any,
-	background bool,
-) {
-	wsRec, prj, err := s.createWorktreeWorkspaceWithProject(ctx, projectRoot, projectID, intentInput, firstAgentContext, true)
-	if err == nil && (title != nil || initialMetadata != nil || background) {
-		if title != nil {
-			wsRec.Title = title
-		}
-		if initialMetadata != nil {
-			wsRec.Metadata = initialMetadata
-		}
-		if background {
-			wsRec.Background = true
-		}
-		if upsertErr := s.store.UpsertWorkspace(wsRec); upsertErr != nil {
-			err = upsertErr
-		} else {
-			s.broadcastWorkspaceUpsertStatus(wsRec, prj, createdWorkspaceStatusOverride(firstAgentContext))
-		}
-	}
-	if err != nil {
-		resp := map[string]any{
-			"requestId":       requestID,
-			"workspace":       nil,
-			"setupTerminalId": nil,
-			"error":           err.Error(),
-		}
-		var conflict *store.WorkspaceConflictError
-		if errors.As(err, &conflict) {
-			resp["errorCode"] = conflict.Code
-			if conflict.ExistingWorkspaceID != "" {
-				resp["existingWorkspaceId"] = conflict.ExistingWorkspaceID
-			}
-		}
-		_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", resp)
-		return
-	}
-	var setupTerminalID any
-	payload := map[string]any{
-		"requestId":       requestID,
-		"workspace":       s.workspaceDescriptor(wsRec, prj),
-		"setupTerminalId": setupTerminalID,
-		"error":           nil,
-	}
-	// Optional-not-nullable: the client reads this to explain why the setup tab is blocked, and a
-	// null would make it reject the whole response.
-	if wsRec.UntrustedSource != nil {
-		payload["setupSkippedReason"] = workspace.AutomationBlockedError{Source: *wsRec.UntrustedSource}.Error()
-	}
-	_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", payload)
 }
 
 func (s *Server) ensureProjectForWorktreeSource(projectRoot, projectID string) (store.ProjectRecord, error) {

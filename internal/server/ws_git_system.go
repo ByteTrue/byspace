@@ -958,44 +958,27 @@ func (s *Server) handleTerminalParityOps(ctx context.Context, sink frameSink, ms
 			} `json:"message"`
 		}
 		_ = json.Unmarshal(raw, &req)
-		s.mu.Lock()
-		slot, ok := s.terminalSlotsByID[req.TerminalID]
-		var sess = s.terminals[slot]
-		s.mu.Unlock()
-		if ok && sess != nil && req.Message != nil {
-			switch req.Message.Type {
-			case "input":
-				_ = sess.WriteInput([]byte(req.Message.Data))
-			case "resize":
-				// Ownership matters when two clients watch one terminal: without it, opening
-				// the session on a phone shrinks the desktop shell to phone width.
-				owner := sinkOwnerToken(sink)
-				intent := terminal.SizeIntent(req.Message.Intent)
-				terminal.ApplySize(sess, owner, req.Message.Rows, req.Message.Cols, intent)
-			case "mouse":
-				// Mouse reporting is opt-in per application; forward as an SGR report so tools
-				// that enabled `?1000h`/`?1006h` receive clicks.
-				seq := fmt.Sprintf("\x1b[<%d;%d;%d%s", req.Message.Button, req.Message.Col+1, req.Message.Row+1,
-					map[string]string{"down": "M", "up": "m", "move": "M"}[req.Message.Action])
-				_ = sess.WriteInput([]byte(seq))
+		var message *terminalInput
+		if req.Message != nil {
+			message = &terminalInput{
+				Type:   req.Message.Type,
+				Data:   req.Message.Data,
+				Rows:   req.Message.Rows,
+				Cols:   req.Message.Cols,
+				Row:    req.Message.Row,
+				Col:    req.Message.Col,
+				Button: req.Message.Button,
+				Action: req.Message.Action,
+				Intent: req.Message.Intent,
 			}
 		}
+		s.commands().sendTerminalInput(req.TerminalID, message, sinkOwnerToken(sink))
 
 	case "kill_terminal_request":
-		s.mu.Lock()
-		slot, ok := s.terminalSlotsByID[base.TerminalID]
-		var sess = s.terminals[slot]
-		if ok {
-			delete(s.terminalSlotsByID, base.TerminalID)
-			delete(s.terminals, slot)
-		}
-		s.mu.Unlock()
-		if sess != nil {
-			_ = sess.Close()
-		}
+		success := s.commands().killTerminal(base.TerminalID)
 		_ = s.sendSessionMsg(ctx, sink, "kill_terminal_response", map[string]any{
 			"terminalId": base.TerminalID,
-			"success":    ok,
+			"success":    success,
 			"requestId":  base.RequestID,
 		})
 
@@ -1008,23 +991,11 @@ func (s *Server) handleTerminalParityOps(ctx context.Context, sink frameSink, ms
 			StripAnsi  *bool  `json:"stripAnsi"`
 		}
 		_ = json.Unmarshal(raw, &capReq)
-		s.mu.Lock()
-		slot, ok := s.terminalSlotsByID[capReq.TerminalID]
-		var sess = s.terminals[slot]
-		s.mu.Unlock()
-		allLines := []string{}
-		if ok && sess != nil {
-			if res := sess.ResumeSince(0); res != nil && res.Data != "" {
-				allLines = strings.Split(strings.TrimRight(res.Data, "\r\n"), "\n")
-			}
-		}
-		// Start/end accept negative indices counted from the end, and are clamped rather than
-		// erroring: a caller asking for the last 100 lines of a 10-line screen wants the 10.
 		stripAnsi := true
 		if capReq.StripAnsi != nil {
 			stripAnsi = *capReq.StripAnsi
 		}
-		captured := terminal.CaptureLines(allLines, terminal.CaptureOptions{
+		captured, _ := s.queries().captureTerminal(capReq.TerminalID, terminalCaptureQuery{
 			Start:     capReq.Start,
 			End:       capReq.End,
 			StripANSI: stripAnsi,

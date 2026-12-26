@@ -14,6 +14,8 @@ import (
 type AgentProfileSummary struct {
 	ID               string         `json:"id"`
 	Name             string         `json:"name"`
+	Icon             string         `json:"icon,omitempty"`
+	Color            string         `json:"color,omitempty"`
 	Provider         string         `json:"provider"`
 	Model            string         `json:"model,omitempty"`
 	ModeID           string         `json:"modeId,omitempty"`
@@ -86,7 +88,7 @@ func (s *Server) handleAgentProfileList(ctx context.Context, sink frameSink, raw
 	if json.Unmarshal(raw, &req) != nil {
 		return
 	}
-	profiles, err := s.agentProfiles(req.Target)
+	profiles, err := s.queries().agentProfiles(req.Target)
 	summaries := make([]AgentProfileSummary, 0, len(profiles))
 	for _, p := range profiles {
 		summaries = append(summaries, p.AgentProfileSummary)

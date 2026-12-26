@@ -9,8 +9,8 @@ import (
 
 // mcpToolPermissionRule is the MCP surface's mapping from a top-level tool to the daemon
 // permission that exposes it and the authorization-table operations that back its work.
-// Tools that update workspace records directly have no WebSocket RPC; their permission and
-// read-only classification are still checked against the daemon permission table.
+// Tools whose shared command has no WebSocket RPC (workspace rename/update) still carry the
+// semantic permission and are checked against the daemon permission table.
 type mcpToolPermissionRule struct {
 	permission string
 	operations []string
