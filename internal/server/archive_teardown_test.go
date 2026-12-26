@@ -374,7 +374,7 @@ func TestArchivePreservesDirectoryWhenProviderShutdownFails(t *testing.T) {
 }
 
 func TestWorkspaceArchiveDoesNotMutateLocalRecordsAfterNativeFailure(t *testing.T) {
-	srv := &Server{store: store.New(t.TempDir()), agents: make(map[string]*managedPi)}
+	srv := &Server{store: store.New(t.TempDir()), agentRuntime: agentRuntime{agents: make(map[string]*managedPi)}}
 	dir := t.TempDir()
 	if err := srv.store.UpsertAgent(store.AgentRecord{
 		ID: "agt_native", Provider: "mock", Cwd: dir, WorkspaceID: "ws_1", LastStatus: "idle",
@@ -410,7 +410,7 @@ func TestWorkspaceArchiveDoesNotMutateLocalRecordsAfterNativeFailure(t *testing.
 
 func TestNativeArchiveFailureArchiveTeardown(t *testing.T) {
 	setup := func(t *testing.T) *Server {
-		srv := &Server{store: store.New(t.TempDir()), agents: make(map[string]*managedPi)}
+		srv := &Server{store: store.New(t.TempDir()), agentRuntime: agentRuntime{agents: make(map[string]*managedPi)}}
 		if err := srv.store.UpsertProject(store.ProjectRecord{ProjectID: "project-1", RootPath: t.TempDir()}); err != nil {
 			t.Fatal(err)
 		}

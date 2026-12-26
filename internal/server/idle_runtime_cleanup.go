@@ -2,12 +2,8 @@ package server
 
 import (
 	"context"
-	"errors"
-
-	"fmt"
 	"log/slog"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
@@ -69,28 +65,14 @@ func (s *Server) idleRuntimeCleanupEnabled() bool {
 	return value
 }
 
-type idleRuntimeSnapshot struct {
-	mp   *managedPi
-	rec  store.AgentRecord
-	sess providers.ManagedSession
-}
-
-// idleRuntimeCandidates lists every loaded runtime for one sweep. The records are copied under the
-// server mutex; the durable handle is resolved outside it because it stats the session file.
+// idleRuntimeCandidates lists every loaded runtime for one sweep. The records and session
+// references are copied under Server.mu; the durable handle and provider state are read outside
+// it because they touch the session file and the provider's own locks.
 func (s *Server) idleRuntimeCandidates() []idlecleanup.Candidate {
-	s.mu.Lock()
-	snapshot := make([]idleRuntimeSnapshot, 0, len(s.agents))
-	for _, mp := range s.agents {
-		if mp == nil {
-			continue
-		}
-		snapshot = append(snapshot, idleRuntimeSnapshot{mp: mp, rec: mp.recordSnapshot(), sess: mp.session})
-	}
-	s.mu.Unlock()
-
+	snapshot := s.snapshotAgentRuntimes()
 	candidates := make([]idlecleanup.Candidate, 0, len(snapshot))
 	for _, entry := range snapshot {
-		mp, rec := entry.mp, entry.rec
+		mp, rec, sess := entry.runtime, entry.agentRecord, entry.session
 		candidate := idlecleanup.Candidate{
 			Identity:        mp,
 			AgentID:         rec.ID,
@@ -105,7 +87,7 @@ func (s *Server) idleRuntimeCandidates() []idlecleanup.Candidate {
 		if s.chief != nil && s.chief.isChiefSession(rec) {
 			candidate.AlwaysCollectable = true
 		}
-		if prober := s.idleRuntimeStopProber(rec, entry.sess); prober != nil {
+		if prober := s.idleRuntimeStopProber(rec, sess); prober != nil {
 			candidate.CanStopRuntime = func(ctx context.Context) (bool, error) {
 				// Unlike periodic polling, a final lookup ends on its own. Let it
 				// drain within the existing probe deadline before asking the provider
@@ -117,9 +99,7 @@ func (s *Server) idleRuntimeCandidates() []idlecleanup.Candidate {
 				if err != nil || !ok {
 					return false, err
 				}
-				s.mu.Lock()
-				defer s.mu.Unlock()
-				return s.idleRuntimePersistenceMatchesLocked(mp), nil
+				return s.idleRuntimePersistenceMatches(mp), nil
 			}
 		}
 		candidates = append(candidates, candidate)
@@ -177,18 +157,6 @@ func (s *Server) idleRuntimeStopProber(rec store.AgentRecord, sess providers.Man
 	return prober
 }
 
-// Native proofs authorize only the session that the daemon can actually restore. Re-read the
-// durable record as well: an in-memory match cannot authorize collection after a stale write.
-func (s *Server) idleRuntimePersistenceMatchesLocked(mp *managedPi) bool {
-	if !hasNativePersistenceIdentity(mp.session) {
-		return true
-	}
-	rec := mp.recordSnapshot()
-	stored, err := s.store.GetAgent(rec.ID)
-	return s.agents[rec.ID] == mp && err == nil && stored != nil && stored.ArchivedAt == nil &&
-		nativePersistenceMatches(mp.session, rec) && nativePersistenceMatches(mp.session, *stored)
-}
-
 func hasNativePersistenceIdentity(sess providers.ManagedSession) bool {
 	switch sess.(type) {
 	case *providers.OMPManagedSession, *providers.ACPSession:
@@ -215,232 +183,6 @@ func nativePersistenceMatches(sess providers.ManagedSession, rec store.AgentReco
 	default:
 		return false
 	}
-}
-
-// idleRuntimeEligible reports whether nothing is in flight on this runtime. A false answer vetoes
-// collection of the runtime and of every ancestor that is waiting on it.
-func (s *Server) idleRuntimeEligible(mp *managedPi) bool {
-	if mp == nil {
-		return false
-	}
-	s.mu.Lock()
-	agentID := mp.recordSnapshot().ID
-	registered := s.agents[agentID] == mp
-	s.mu.Unlock()
-	if !registered {
-		return false
-	}
-	// The Chief bridge takes its own mutex before the server one, so its running-turn map is read
-	// with s.mu released.
-	if s.chief != nil && s.chief.hasActiveStream(agentID) {
-		return false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.idleRuntimeEligibleLocked(mp)
-}
-
-func (s *Server) idleRuntimeEligibleLocked(mp *managedPi) bool {
-	if s.closing || mp.session == nil {
-		return false
-	}
-	rec := mp.recordSnapshot()
-	if s.agents[rec.ID] != mp || rec.ArchivedAt != nil {
-		return false
-	}
-	if rec.LastStatus == "running" || mp.admittedPrompts > 0 {
-		return false
-	}
-	if mp.usagePollingActive() || s.agentLoads[rec.ID] != nil || s.lifecycleMutations[rec.ID] > 0 {
-		return false
-	}
-	if turnID, _ := mp.session.ActiveTurn(); turnID != "" {
-		return false
-	}
-	if len(mp.session.PendingPermissions()) > 0 {
-		return false
-	}
-	for _, sub := range mp.session.ListSubagents(rec.ID) {
-		if sub.Status == "running" {
-			return false
-		}
-	}
-	return true
-}
-
-// idleAdmissionAttempts bounds how often a prompt re-checks the runtime while a collection or a
-// lifecycle mutation keeps replacing it.
-const idleAdmissionAttempts = 8
-
-// beginLifecycleMutation marks an agent as being replaced by an archive, a delete, a restart, a
-// handoff or a reload, and returns the release. It waits for a collection and for another lifecycle
-// mutation that is already replacing this agent's runtime: the two must never overlap, because a
-// collection or mutation unregisters the runtime and closes it, and a replacement that ran in
-// between would close it a second time or resurrect a runtime that is on its way out. While the
-// count is non-zero the sweep vetoes the runtime and prompt admission waits on the lifecycle gate.
-func (s *Server) beginLifecycleMutation(agentID string) func() {
-	s.mu.Lock()
-	s.waitForIdleCollectionLocked(agentID)
-	s.waitForLifecycleGateLocked(agentID)
-	if s.lifecycleMutations == nil {
-		s.lifecycleMutations = make(map[string]int)
-	}
-	if s.lifecycleMutations[agentID] == 0 {
-		if s.lifecycleGates == nil {
-			s.lifecycleGates = make(map[string]chan struct{})
-		}
-		s.lifecycleGates[agentID] = make(chan struct{})
-	}
-	s.lifecycleMutations[agentID]++
-	s.mu.Unlock()
-
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			s.mu.Lock()
-			remaining := s.lifecycleMutations[agentID] - 1
-			if remaining > 0 {
-				s.lifecycleMutations[agentID] = remaining
-				s.mu.Unlock()
-				return
-			}
-			delete(s.lifecycleMutations, agentID)
-			gate := s.lifecycleGates[agentID]
-			delete(s.lifecycleGates, agentID)
-			s.mu.Unlock()
-			if gate != nil {
-				close(gate)
-			}
-		})
-	}
-}
-
-var errIdleRestartCommitted = errors.New("the daemon is restarting; reconnect and try again")
-
-// holdPromptAdmission records a prompt the daemon has admitted for this runtime but has not handed
-// to the provider yet. While the count is non-zero the runtime is not idle and must not be collected.
-func (s *Server) holdPromptAdmission(mp *managedPi) bool {
-	if mp == nil {
-		return false
-	}
-	agentID := mp.recordSnapshot().ID
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.idleRestartCommitted || s.lifecycleMutations[agentID] > 0 {
-		return false
-	}
-	mp.admittedPrompts++
-	return true
-}
-
-// releasePromptAdmission hands the prompt over to the provider: from here on the runtime's own
-// busy signals (an active turn, a queued message, a background terminal) keep it alive.
-func (s *Server) releasePromptAdmission(mp *managedPi) {
-	if mp == nil {
-		return
-	}
-	s.mu.Lock()
-	if mp.admittedPrompts > 0 {
-		mp.admittedPrompts--
-	}
-	s.mu.Unlock()
-}
-
-// idleGateLocked returns the gate a collection registered while it closes this agent's runtime.
-func (s *Server) idleGateLocked(agentID string) chan struct{} {
-	if s.idleGates == nil {
-		return nil
-	}
-	return s.idleGates[agentID]
-}
-
-func (s *Server) lifecycleGateLocked(agentID string) chan struct{} {
-	if s.lifecycleGates == nil {
-		return nil
-	}
-	return s.lifecycleGates[agentID]
-}
-
-// waitForLifecycleGateLocked blocks until the mutation replacing this agent's runtime has released
-// its gate, and returns with the server mutex held.
-func (s *Server) waitForLifecycleGateLocked(agentID string) {
-	for {
-		gate := s.lifecycleGateLocked(agentID)
-		if gate == nil {
-			return
-		}
-		s.mu.Unlock()
-		<-gate
-		s.mu.Lock()
-	}
-}
-
-// waitForIdleCollectionLocked blocks until a collection that is closing this agent's runtime has
-// released it, and returns with the server mutex held.
-func (s *Server) waitForIdleCollectionLocked(agentID string) {
-	for {
-		gate := s.idleGateLocked(agentID)
-		if gate == nil {
-			return
-		}
-		s.mu.Unlock()
-		<-gate
-		s.mu.Lock()
-	}
-}
-
-// waitForIdleCollection blocks until no collection is closing this agent's runtime.
-func (s *Server) waitForIdleCollection(agentID string) {
-	s.mu.Lock()
-	s.waitForIdleCollectionLocked(agentID)
-	s.mu.Unlock()
-}
-
-// releaseIdleGate lets prompts and lifecycle mutations that waited for this agent's collection
-// proceed. Only the collection that registered the gate releases it.
-func (s *Server) releaseIdleGate(agentID string, gate chan struct{}) {
-	s.mu.Lock()
-	if s.idleGates[agentID] == gate {
-		delete(s.idleGates, agentID)
-	}
-	s.mu.Unlock()
-	close(gate)
-}
-
-// admitPrompt returns the runtime a prompt must go to and marks the prompt as admitted, so a
-// collection that starts before the provider takes the work leaves the runtime alone. A prompt that
-// arrives while a runtime is being collected waits for the release and then resumes the agent.
-func (s *Server) admitPrompt(agentID string) (*managedPi, error) {
-	for attempt := 0; attempt < idleAdmissionAttempts; attempt++ {
-		mp, err := s.ensureAgentLoaded(agentID)
-		if err != nil {
-			return nil, err
-		}
-		s.mu.Lock()
-		if s.idleRestartCommitted {
-			s.mu.Unlock()
-			return nil, errIdleRestartCommitted
-		}
-		if gate := s.idleGateLocked(agentID); gate != nil {
-			s.mu.Unlock()
-			<-gate
-			continue
-		}
-		if gate := s.lifecycleGateLocked(agentID); gate != nil {
-			s.mu.Unlock()
-			<-gate
-			continue
-		}
-		if s.agents[agentID] != mp {
-			// The runtime was replaced between the load and this check; look again.
-			s.mu.Unlock()
-			continue
-		}
-		mp.admittedPrompts++
-		s.mu.Unlock()
-		return mp, nil
-	}
-	return nil, fmt.Errorf("agent %s is being replaced", agentID)
 }
 
 // collectIdleRuntime closes one runtime whose whole family was found idle. It returns false when
@@ -477,22 +219,27 @@ func (s *Server) collectIdleRuntime(mp *managedPi, revalidate func() bool) bool 
 		slog.Warn("idle runtime cleanup: keeping runtime whose state could not be saved", "agent", agentID, "err", err)
 		return false
 	}
+	if !s.idleRuntimeEligible(mp) || !s.idleRuntimePersistenceMatches(mp) {
+		return false
+	}
+	evidence, ok := s.snapshotAgentRuntimeFor(mp)
+	if !ok || !s.idleRuntimeLocalEligible(evidence) {
+		return false
+	}
 	s.mu.Lock()
-	if !s.idleRuntimeEligibleLocked(mp) || mp.usageDrain() != nil || !s.idleRuntimePersistenceMatchesLocked(mp) {
+	current, ok := s.snapshotAgentRuntimeForLocked(mp)
+	if !ok || !s.idleRuntimeLocalEligible(current) || !sameAgentRuntimeState(evidence, current) || mp.usageDrain() != nil {
 		s.mu.Unlock()
 		return false
 	}
-	rec = mp.recordSnapshot()
+	rec = current.agentRecord
+	agentID = rec.ID
 	// Unregistering before the close is what makes the provider's exit silent: the exit handler
 	// leaves a runtime that is no longer the registered one alone.
-	delete(s.agents, agentID)
+	s.agentRuntime.remove(agentID, mp)
 	// The gate keeps a prompt or a lifecycle mutation from racing the close or resurrecting a
 	// runtime that is on its way out.
-	if s.idleGates == nil {
-		s.idleGates = make(map[string]chan struct{})
-	}
-	gate := make(chan struct{})
-	s.idleGates[agentID] = gate
+	gate := s.agentRuntime.setIdleGate(agentID)
 	s.mu.Unlock()
 	defer s.releaseIdleGate(agentID, gate)
 
@@ -507,9 +254,7 @@ func (s *Server) collectIdleRuntime(mp *managedPi, revalidate func() bool) bool 
 	if err := mp.closeSession(); err != nil && mp.session.Status() != "closed" {
 		// The runtime survived the close attempt, so it stays registered and usable.
 		s.mu.Lock()
-		if s.agents[agentID] == nil {
-			s.agents[agentID] = mp
-		}
+		s.agentRuntime.restore(agentID, mp)
 		s.mu.Unlock()
 		mp.closing.Store(false)
 		slog.Warn("idle runtime cleanup: close failed, keeping the runtime", "agent", agentID, "err", err)

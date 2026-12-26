@@ -36,7 +36,7 @@ func (mp *managedPi) closeForArchive() error {
 // close is not permission to load a second writer for the archived session.
 func (s *Server) retryArchiveClose(id string) error {
 	s.mu.Lock()
-	mp := s.pendingArchiveCloses[id]
+	mp := s.agentRuntime.pendingArchive(id)
 	s.mu.Unlock()
 	if mp == nil {
 		return nil
@@ -54,9 +54,7 @@ func (s *Server) retryArchiveClose(id string) error {
 
 func (s *Server) finishArchiveClose(id string, mp *managedPi) {
 	s.mu.Lock()
-	if s.pendingArchiveCloses[id] == mp {
-		delete(s.pendingArchiveCloses, id)
-	}
+	s.agentRuntime.clearArchiveClose(id, mp)
 	s.mu.Unlock()
 }
 
@@ -205,12 +203,9 @@ func (s *Server) claimArchiveRuntimes(records []store.AgentRecord, owners map[st
 			continue
 		}
 		if mp != nil && mp.session != nil {
-			if s.pendingArchiveCloses == nil {
-				s.pendingArchiveCloses = make(map[string]*managedPi)
-			}
-			s.pendingArchiveCloses[rec.ID] = mp
+			s.agentRuntime.retainArchiveClose(rec.ID, mp)
 		}
-		delete(s.agents, rec.ID)
+		s.agentRuntime.remove(rec.ID, nil)
 		retired[rec.ID] = mp
 	}
 	return retired
