@@ -1993,8 +1993,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		if prov == "" {
 			payload["error"] = "provider id is required"
 		} else if base.Type == "list_provider_models_request" {
-			// Only saved settings may select a launcher. Never probe a draft command.
-			resolved, err := selectProvider(prov, s.store.LoadDaemonConfig())
+			// Catalog reads may inspect configured or built-in providers even when they
+			// cannot currently be launched. Never use caller-supplied draft launchers.
+			resolved, err := resolveCatalogProvider(prov, s.store.LoadDaemonConfig())
 			if err != nil {
 				payload["error"] = err.Error()
 			} else {
@@ -2041,7 +2042,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		modelID := draftModelFromConfig(req.DraftConfig)
 		cwd := expandUserPath(draftString(req.DraftConfig, "cwd"))
 		options, optionsErr := providers.EffectiveProviderOptions(prov, providerCfg, draftMap(req.DraftConfig, "providerOptions"))
-		features := providers.ProviderFeaturesForModelSpec(spec, prov, modelID, s.providerModelsFromCatalog(prov, cwd))
+		features := providers.ProviderFeaturesForModelSpec(spec, modelID, s.providerModelsFromCatalog(prov, cwd))
 		if optionsErr == nil && spec.Protocol == "acp" {
 			probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			catalog := s.discoveredProviderCatalog(probeCtx, prov, cwd)
@@ -5326,7 +5327,7 @@ func (s *Server) agentFeatureDefinitions(rec store.AgentRecord) []providers.Feat
 		if rec.Config != nil {
 			model = derefOr(rec.Config.Model, "")
 		}
-		features = providers.ProviderFeaturesForModelSpec(spec, rec.Provider, model, s.providerModelsFromCatalog(rec.Provider, rec.Cwd))
+		features = providers.ProviderFeaturesForModelSpec(spec, model, s.providerModelsFromCatalog(rec.Provider, rec.Cwd))
 	}
 	options, err := providers.EffectiveProviderOptions(rec.Provider, providerConfig, providerOptionsOf(rec))
 	if err != nil {

@@ -123,7 +123,7 @@ func TestListOMPProviderSessionsUsesOMPHomeWithoutStartingOMP(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{\"type\":\"session\",\"id\":\"native-1\",\"cwd\":\"/repo\"}\n{\"type\":\"message\",\"timestamp\":\"2025-01-01T00:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"hello\"}}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got, err := ListOMPProviderSessions(LaunchConfig{Env: []string{"OMP_HOME=" + root}}, "/repo", 10)
+	got, err := ListOMPProviderSessions(LaunchConfig{Provider: "omp", Env: []string{"OMP_HOME=" + root}}, "/repo", 10)
 	if err != nil || len(got) != 1 || got[0].ProviderHandleID != path || got[0].SessionID != "native-1" {
 		t.Fatalf("sessions=%+v err=%v", got, err)
 	}

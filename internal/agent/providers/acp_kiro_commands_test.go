@@ -106,7 +106,7 @@ func TestKiroCommandsUnscopedInventoriesRemainCompatible(t *testing.T) {
 
 func TestKiroCommandsStartupWaitIgnoresOtherSessionsAndSettlesOnEmptyInventory(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s := &ACPSession{provider: "kiro", sessionID: "session-1"}
+		s := &ACPSession{provider: "kiro", preset: "kiro", sessionID: "session-1"}
 		ctx, cancel := context.WithCancel(context.Background())
 		t.Cleanup(cancel)
 		listed := make(chan []sdk.SlashCommand, 1)

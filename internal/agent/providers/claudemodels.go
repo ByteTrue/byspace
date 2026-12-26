@@ -430,16 +430,16 @@ func isAllDigits(value string) bool {
 
 // ProviderFeaturesFor returns a provider's features, filtered to what the chosen model supports.
 func ProviderFeaturesFor(provider, modelID string) []FeatureDefinition {
-	return ProviderFeaturesForSpec(GetProviderSpec(provider), provider, modelID)
+	return ProviderFeaturesForSpec(GetProviderSpec(provider), modelID)
 }
 
 // ProviderFeaturesForSpec resolves the controls offered by a provider model.
-func ProviderFeaturesForSpec(spec ProviderSpec, provider, modelID string) []FeatureDefinition {
+func ProviderFeaturesForSpec(spec ProviderSpec, modelID string) []FeatureDefinition {
 	if len(spec.Features) == 0 {
 		return spec.Features
 	}
-	isClaude := provider == "claude" || spec.ID == "claude" || spec.Protocol == "claude-stream"
-	isCodex := provider == "codex" || spec.ID == "codex" || spec.Protocol == "codex-rpc"
+	isClaude := spec.Protocol == "claude-stream"
+	isCodex := spec.Protocol == "codex-rpc"
 	if !isClaude && !isCodex {
 		return spec.Features
 	}
@@ -459,9 +459,9 @@ func ProviderFeaturesForSpec(spec ProviderSpec, provider, modelID string) []Feat
 }
 
 // ProviderFeaturesForModel adds model-specific controls discovered from a live catalog entry.
-func ProviderFeaturesForModel(spec ProviderSpec, provider string, model sdk.CatalogModel) []FeatureDefinition {
-	features := ProviderFeaturesForSpec(spec, provider, model.ID)
-	if spec.Protocol == "claude-stream" || provider == "claude" || spec.ID == "claude" {
+func ProviderFeaturesForModel(spec ProviderSpec, model sdk.CatalogModel) []FeatureDefinition {
+	features := ProviderFeaturesForSpec(spec, model.ID)
+	if spec.Protocol == "claude-stream" {
 		independent, _ := model.Metadata["independentUltracode"].(bool)
 		if independent && ClaudeModelSupportsUltracode(model.ID) {
 			features = append(features, FeatureDefinition{
@@ -471,7 +471,7 @@ func ProviderFeaturesForModel(spec ProviderSpec, provider string, model sdk.Cata
 		}
 		return features
 	}
-	if spec.Protocol != "codex-rpc" && provider != "codex" && spec.ID != "codex" {
+	if spec.Protocol != "codex-rpc" {
 		return features
 	}
 	var tiers []struct {
@@ -517,7 +517,7 @@ func ProviderFeaturesForModel(spec ProviderSpec, provider string, model sdk.Cata
 }
 
 // ProviderFeaturesForModelSpec also resolves aliases when the model came from a merged catalog.
-func ProviderFeaturesForModelSpec(spec ProviderSpec, provider, modelID string, models []sdk.CatalogModel) []FeatureDefinition {
+func ProviderFeaturesForModelSpec(spec ProviderSpec, modelID string, models []sdk.CatalogModel) []FeatureDefinition {
 	for _, model := range models {
 		matches := model.ID == modelID
 		if !matches {
@@ -529,8 +529,8 @@ func ProviderFeaturesForModelSpec(spec ProviderSpec, provider, modelID string, m
 			}
 		}
 		if matches {
-			return ProviderFeaturesForModel(spec, provider, model)
+			return ProviderFeaturesForModel(spec, model)
 		}
 	}
-	return ProviderFeaturesForSpec(spec, provider, modelID)
+	return ProviderFeaturesForSpec(spec, modelID)
 }

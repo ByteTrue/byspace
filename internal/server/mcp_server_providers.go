@@ -347,7 +347,7 @@ func (r *mcpServerRuntime) mcpInspectProvider(ctx context.Context, input map[str
 	if selectedModel != nil {
 		modelID, _ = selectedModel.(string)
 	}
-	defs := providers.ProviderFeaturesForSpec(spec, providerID, modelID)
+	defs := providers.ProviderFeaturesForSpec(spec, modelID)
 	features := make([]any, 0, len(defs))
 	for _, def := range defs {
 		features = append(features, mcpFeaturePayload(def, featureOverrides))

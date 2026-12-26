@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
@@ -74,6 +75,43 @@ func TestCreateAgentRejectsMixedLaunchSources(t *testing.T) {
 		if status.Status != "agent_create_failed" || status.Error != tc.want {
 			t.Fatalf("%s: %+v", tc.request, status)
 		}
+	}
+}
+
+func TestCreateAgentRejectsUnsupportedDirectComposerSelections(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", dir)
+	t.Setenv("PI_COMMAND", filepath.Join(dir, "unused"))
+	for _, tc := range []struct {
+		name   string
+		config map[string]any
+		want   string
+	}{
+		{name: "model", config: map[string]any{"model": "missing"}, want: "unsupported model"},
+		{name: "thinking", config: map[string]any{"thinkingOptionId": "impossible"}, want: "unsupported thinking option"},
+		{name: "feature", config: map[string]any{"featureValues": map[string]any{"not-a-control": true}}, want: "unsupported feature"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			srv := newAgentCreateTestServerAt(t, home)
+			config := map[string]any{"cwd": t.TempDir(), "provider": "mock"}
+			for key, value := range tc.config {
+				config[key] = value
+			}
+			raw, err := json.Marshal(map[string]any{"requestId": "direct-" + tc.name, "config": config})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sink := &recordingSink{}
+			srv.handleCreateAgent(t.Context(), sink, raw)
+			status := lastSessionPayload[struct{ Status, Error string }](t, sink, "status")
+			if status.Status != "agent_create_failed" || !strings.Contains(status.Error, tc.want) {
+				t.Fatalf("direct selection = %+v, want error containing %q", status, tc.want)
+			}
+			if records, err := srv.store.ListAgents(); err != nil || len(records) != 0 {
+				t.Fatalf("rejected selection persisted agents: %v, %v", records, err)
+			}
+		})
 	}
 }
 

@@ -251,7 +251,7 @@ func (b snapshotBuilder) entry(id string, cfg map[string]any, source string) map
 	}
 	entry["status"] = "ready"
 	models, modes := spec.Models, spec.Modes
-	modesKnown := !HasDynamicModes(spec) || b.discover == nil
+	modesKnown := !HasDynamicModes(spec) || b.discover == nil || (spec.Protocol == sdk.ProtocolACP && !spec.genericACP && len(spec.Modes) > 0)
 	if !scripted && !hasConfiguredCatalog(spec, cfg) {
 		var observed ProviderCatalog
 		if b.discover != nil {

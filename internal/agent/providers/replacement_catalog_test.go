@@ -43,6 +43,16 @@ func TestSnapshotEntriesKeepDisplayMetadataForInvalidBase(t *testing.T) {
 	}
 }
 
+func TestReplacementCatalogKeepsDeclaredACPModesWhenDiscoveryIsUnavailable(t *testing.T) {
+	cfg := map[string]any{"agy": map[string]any{"extends": "acp", "command": []any{"agy", "acp"}}}
+	entries := buildSnapshotEntries(func(string) ProviderCatalog { return ProviderCatalog{} }, "", cfg, []string{"agy"}, func(LaunchConfig) bool { return true }, nil)
+	entry := providerSnapshotEntry(t, entries, "agy")
+	want := GetProviderSpec("agy").Modes
+	if !reflect.DeepEqual(entry["modes"], want) {
+		t.Fatalf("declared ACP modes = %#v, want %#v", entry["modes"], want)
+	}
+}
+
 func TestReplacementCatalogRejectsMalformedCommandBeforeAvailability(t *testing.T) {
 	for _, id := range []string{"claude", "static-profile-301"} {
 		t.Run(id, func(t *testing.T) {

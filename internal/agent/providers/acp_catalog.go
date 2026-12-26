@@ -115,15 +115,20 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 			if preset == "kimi" || model.ID != selectedModelID {
 				if _, err := session.SetModel(ctx, providerID, model.ID); err != nil {
 					interrupted := ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
-					if preset != "kimi" || interrupted {
-						return ProviderCatalog{}, fmt.Errorf("discover thinking options for model %q: %w", model.ID, err)
+					if preset == "kimi" && !interrupted {
+						// Kimi permits per-model rejection. Keep its other advertised models
+						// and leave the rejected model without borrowed thinking options.
+						if model.ID == defaultModelID {
+							model.ThinkingOptions, model.DefaultThinkingOptionID = acpThinkingOptions(thinkingChoices, currentThinking)
+						}
+						continue
 					}
-					// Only the opening model's options were observed before the rejected probe.
-					// Other rejected models stay selectable without borrowing a sibling's effort.
+					// Preserve the advertised models for launch validation while returning the
+					// error to catalog callers. A rejected probe is not a complete catalog.
 					if model.ID == defaultModelID {
 						model.ThinkingOptions, model.DefaultThinkingOptionID = acpThinkingOptions(thinkingChoices, currentThinking)
 					}
-					continue
+					return catalog, fmt.Errorf("discover thinking options for model %q: %w", model.ID, err)
 				}
 			}
 			session.mu.Lock()
@@ -138,7 +143,7 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 			session.mu.Unlock()
 			if selectedModelID != defaultModelID {
 				if _, err := session.SetModel(ctx, providerID, defaultModelID); err != nil {
-					return ProviderCatalog{}, fmt.Errorf("restore opening model %q: %w", defaultModelID, err)
+					return catalog, fmt.Errorf("restore opening model %q: %w", defaultModelID, err)
 				}
 			}
 		}

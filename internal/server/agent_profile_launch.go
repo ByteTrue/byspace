@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -36,7 +37,7 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 	if cfg.Provider != nil && strings.TrimSpace(*cfg.Provider) == "" {
 		return fmt.Errorf("provider id is required")
 	}
-	if target == "" && selection == nil {
+	if target == "" && selection == nil && cfg.Model == nil && cfg.ModeID == nil && cfg.ThinkingOptionID == nil && len(cfg.FeatureValues) == 0 {
 		if cfg.Provider != nil {
 			_, err := selectProvider(*cfg.Provider, s.store.LoadDaemonConfig())
 			return err
@@ -62,7 +63,7 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 		cfg.ThinkingOptionID = profileValue(p.ThinkingOptionID)
 		cfg.SystemPrompt = profileValue(p.SystemPrompt)
 		cfg.FeatureValues = p.FeatureValues
-	} else {
+	} else if selection != nil {
 		if explicit {
 			return fmt.Errorf("Launch selection conflicts with explicit launch settings")
 		}
@@ -130,15 +131,22 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 		}
 		cfg.FeatureValues = values
 	}
-	features := providers.ProviderFeaturesForModel(spec, provider, *chosen)
+	features := providers.ProviderFeaturesForModel(spec, *chosen)
 	features = append(features, catalog.Features...)
 	for key, value := range cfg.FeatureValues {
 		if spec.Protocol == "codex-rpc" && key == "service_tier" && value == "default" {
 			continue
 		}
-		if spec.Protocol == "mock-native" && key == "mockAssistantResponse" {
-			if _, ok := value.(string); ok {
-				continue
+		if spec.Protocol == "mock-native" {
+			switch key {
+			case "mockAssistantResponse":
+				if _, ok := value.(string); ok {
+					continue
+				}
+			case "mockPromptRejections":
+				if _, ok := value.(float64); ok {
+					continue
+				}
 			}
 		}
 		var feature *providers.FeatureDefinition
@@ -173,7 +181,11 @@ func (s *Server) launchCatalog(ctx context.Context, cwd string, resolved provide
 	var catalog providers.ProviderCatalog
 	switch spec.Protocol {
 	case "acp":
-		catalog = s.discoveredProviderCatalog(ctx, prov, cwd)
+		if resolved.HasCommand() && providerCfg["enabled"] != false {
+			probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			catalog, _ = providers.FetchACPProviderCatalog(probeCtx, prov, providerCfg, cwd)
+			cancel()
+		}
 	case "claude-stream":
 		// Only saved provider settings may select a directory on the host.
 		catalog.Models = providers.ClaudeModelsWithSettings(providerCfg)

@@ -93,6 +93,11 @@ func selectProvider(id string, config map[string]any) (providers.ResolvedProvide
 	return resolved, nil
 }
 
+func resolveCatalogProvider(id string, config map[string]any) (providers.ResolvedProvider, error) {
+	raw, _ := config["providers"].(map[string]any)
+	return providers.ResolveProvider(id, raw)
+}
+
 func providerValidationDetails(err error) *ProviderValidationFailure {
 	var invalid *store.ProviderConfigError
 	if errors.As(err, &invalid) {

@@ -148,6 +148,19 @@ func TestNormalizeClaudeModelID(t *testing.T) {
 	}
 }
 
+func TestProviderFeaturesFollowResolvedAdapterNotSelectionName(t *testing.T) {
+	for _, id := range []string{"claude", "codex"} {
+		spec := requireProviderSpec(t, id, map[string]any{"extends": "acp", "command": []any{"fixture"}})
+		model := sdk.CatalogModel{ID: "claude-opus-5-5", Metadata: map[string]any{
+			"independentUltracode": true,
+			"serviceTiers":         []map[string]any{{"id": "priority"}},
+		}}
+		if controls := ProviderFeaturesForModel(spec, model); len(controls) != 0 {
+			t.Errorf("%s ACP override received native controls: %+v", id, controls)
+		}
+	}
+}
+
 // Offering the toggle on a model that does not support it lets the user turn on something the provider
 // then rejects at launch, which reads as the provider being broken.
 func TestProviderFeaturesForFiltersFastMode(t *testing.T) {
@@ -182,7 +195,7 @@ func TestProviderFeaturesForFiltersFastMode(t *testing.T) {
 		ID: "claude-opus-5-5", Provider: "claude",
 		Metadata: map[string]any{"independentUltracode": true},
 	}
-	claudeFeatures := ProviderFeaturesForModel(claudeSpec, "claude", claudeModel)
+	claudeFeatures := ProviderFeaturesForModel(claudeSpec, claudeModel)
 	foundUltracode := false
 	for _, feature := range claudeFeatures {
 		if feature.ID == "ultracode" && feature.Kind == "toggle" {
@@ -199,7 +212,7 @@ func TestProviderFeaturesForFiltersFastMode(t *testing.T) {
 		ID: "gpt-5.4", Provider: "codex",
 		Metadata: map[string]any{"serviceTiers": []map[string]any{{"id": "priority", "name": "Fast", "description": "Faster processing"}}},
 	}
-	codexFeatures := ProviderFeaturesForModel(codexSpec, "codex", codexModel)
+	codexFeatures := ProviderFeaturesForModel(codexSpec, codexModel)
 	var speed *FeatureDefinition
 	for i := range codexFeatures {
 		if codexFeatures[i].ID == "service_tier" {
@@ -224,7 +237,7 @@ func TestProviderFeaturesForFiltersFastMode(t *testing.T) {
 	if speedIndex < 0 || planIndex < 0 || speedIndex > planIndex {
 		t.Fatalf("Codex Speed should precede Plan: %+v", codexFeatures)
 	}
-	if len(ProviderFeaturesForModel(codexSpec, "codex", sdk.CatalogModel{ID: "plain", Provider: "codex"})) > 1 {
+	if len(ProviderFeaturesForModel(codexSpec, sdk.CatalogModel{ID: "plain", Provider: "codex"})) > 1 {
 		t.Fatal("Codex speed selector offered without model service tiers")
 	}
 }
