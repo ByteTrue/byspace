@@ -1,5 +1,5 @@
-import { ACP_PROVIDER_ICON_SVGS } from "@/assets/acp-provider-icons";
-import { ACP_PROVIDER_ICON_ALIASES } from "@/data/provider-icon-name";
+import { ACP_PROVIDER_ICON_SVGS } from "@/widgets/acp-provider-icons";
+import { ACP_PROVIDER_ICON_ALIASES } from "@/widgets/provider-icon-name";
 
 export interface AcpProviderCatalogEntry {
   id: string;

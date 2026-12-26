@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import type { HighlightToken } from "@/highlight";
 import { syntaxTokenStyleFor } from "@/styles/syntax-token-styles";
 import { DEFAULT_MONO_FONT_STACK } from "@/styles/theme";
-import { tokenizeToLines } from "@/utils/highlight-cache";
+import { tokenizeToLines } from "@/highlight/cache";
 import {
   CHANGED_LINE_INDICES,
   PREVIEW_AFTER,

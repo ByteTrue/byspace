@@ -14,7 +14,7 @@ import { Button } from "@/ui/button";
 import { resolveAppVersion } from "@/utils/app-version";
 import { formatVersionWithPrefix } from "@/lib/format-version";
 import { buildOpenProjectRoute } from "@/utils/host-routes";
-import { BySpaceLogo } from "@/components/icons/byspace-logo";
+import { BySpaceLogo } from "@/app/byspace-logo";
 
 interface WelcomeAction {
   key: "direct-connection" | "paste-pairing-link" | "setup-guide";

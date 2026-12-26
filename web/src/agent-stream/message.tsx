@@ -80,14 +80,14 @@ import {
   capAssistantMessageForRender,
   getUtf8ByteLength,
 } from "@/agent-stream/message-render-limit";
-import { HighlightedCodeBlock } from "@/widgets/highlighted-code-block";
+import { HighlightedCodeBlock } from "@/markdown/highlighted-code-block";
 import { MarkdownFenceBlock } from "@/markdown/fence";
 import type { MarkdownPhase } from "@/markdown/fence/types";
 import { getCompactionMarkerLabel } from "@/agent-stream/compaction-label";
 import { parseNotificationMessage } from "@/agent-stream/notification-parser";
 import { PlanCard } from "@/agent-stream/plan-card";
-import { RewindMenu, type RewindMode } from "@/components/rewind/rewind-menu";
-import { useRewindAgentMutation } from "@/components/rewind/use-rewind-agent-mutation";
+import { RewindMenu, type RewindMode } from "@/agent-stream/rewind/rewind-menu";
+import { useRewindAgentMutation } from "@/agent-stream/rewind/use-rewind-agent-mutation";
 import { TaskListRow } from "@/composer/task-list/task-list-row";
 import { ToolCallDetailsContent } from "@/tool-calls/tool-call-details";
 import { useToolCallSheet } from "@/tool-calls/tool-call-sheet";

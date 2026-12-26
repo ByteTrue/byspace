@@ -21,7 +21,7 @@ import { useHosts } from "@/runtime/host-runtime";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { openExternalUrl } from "@/platform/open-external-url";
 import { cn } from "cn";
-import { AgentStatusDot } from "@/widgets/agent-status-dot";
+import { AgentStatusDot } from "@/sidebar/agent-status-dot";
 import {
   CHECK_TONE_CLASS,
   CheckPresentationIcon,

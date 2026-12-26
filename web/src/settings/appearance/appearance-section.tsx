@@ -415,9 +415,7 @@ function FontFamilyRow({
   // Resync from the committed value when it changes elsewhere.
   useEffect(() => {
     onChangeDraft(value);
-    // Only resync on external value changes, not on local keystrokes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value]);
+  }, [onChangeDraft, value]);
 
   return (
     <Item variant="outline">

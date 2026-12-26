@@ -92,7 +92,7 @@ export async function createMockIdleAgent(
 ): Promise<ArchiveTabAgent> {
   return seedIdleAgent(connection, input, {
     provider: "mock",
-    model: "e2e-fast-stream",
+    model: "ten-second-stream",
     modeId: "load-test",
   });
 }

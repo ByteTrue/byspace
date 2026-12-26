@@ -70,7 +70,7 @@ import {
 } from "@/screens/workspace/workspace-tab-presentation";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import { useSessionStore } from "@/stores/session-store";
-import type { ShortcutKey } from "@/utils/format-shortcut";
+import type { ShortcutKey } from "@/lib/format-shortcut";
 import { RenderProfile } from "@/performance/render-profiler";
 import { buildDeterministicWorkspaceTabId } from "@/workspace-tabs/identity";
 import { cn } from "cn";
@@ -699,8 +699,8 @@ function TabChip({
     }),
     [canClose, resolvedTabWidth],
   );
-  const listeners = dragHandleProps?.listeners as Record<string, unknown> | undefined;
-  const attributes = dragHandleProps?.attributes as Record<string, unknown> | undefined;
+  const listeners = dragHandleProps?.listeners;
+  const attributes = dragHandleProps?.attributes;
 
   return (
     <div
@@ -715,7 +715,7 @@ function TabChip({
             <ContextMenuTrigger
               {...attributes}
               {...listeners}
-              triggerRef={dragHandleProps?.setActivatorNodeRef as never}
+              triggerRef={dragHandleProps?.setActivatorNodeRef}
               testID={`workspace-tab-${testIdentity}`}
               onPressIn={navigate}
               onPress={navigate}

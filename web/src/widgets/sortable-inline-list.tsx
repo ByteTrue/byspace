@@ -91,13 +91,7 @@ function SortableItem<T>({
     index,
     drag,
     isActive: activeId === id,
-    dragHandleProps: useDragHandle
-      ? {
-          attributes: attributes as unknown as Record<string, unknown>,
-          listeners: listeners as unknown as Record<string, unknown>,
-          setActivatorNodeRef: setActivatorNodeRef as unknown as (node: unknown) => void,
-        }
-      : undefined,
+    dragHandleProps: useDragHandle ? { attributes, listeners, setActivatorNodeRef } : undefined,
   };
 
   const wrapperProps = useDragHandle

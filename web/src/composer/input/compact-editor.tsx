@@ -4,7 +4,7 @@ import { Keyboard, KeyboardOff, Minimize2, Redo2, Undo2 } from "lucide-react";
 import { isImeComposingKeyboardEvent } from "@/keyboard/ime";
 import { Sheet, SheetContent, SheetTitle } from "@/ui/sheet";
 import { Button } from "@/ui/button";
-import { EditingTextInput, type EditingTextInputHandle } from "@/widgets/text-input";
+import { EditingTextInput, type EditingTextInputHandle } from "@/composer/text-input";
 import type { ComposerInputSnapshot } from "./input";
 
 import { useStableEvent } from "@/lib/use-stable-event";

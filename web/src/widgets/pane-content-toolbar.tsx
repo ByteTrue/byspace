@@ -5,7 +5,7 @@ import { DropdownMenuTrigger } from "@/ui/dropdown-menu";
 import { Shortcut } from "@/widgets/shortcut";
 import { Button } from "@/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/ui/tooltip";
-import type { ShortcutKey } from "@/utils/format-shortcut";
+import type { ShortcutKey } from "@/lib/format-shortcut";
 import { cn } from "cn";
 
 // The right rail trailing glyphs line up on (tree-primitives), and shadcn's icon-xs button: a 24px

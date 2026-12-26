@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ACP_PROVIDER_CATALOG } from "./acp-provider-catalog";
-import { ACP_PROVIDER_ICON_SVGS } from "@/assets/acp-provider-icons";
+import { ACP_PROVIDER_ICON_SVGS } from "@/widgets/acp-provider-icons";
 
 describe("ACP provider catalog", () => {
   it("vendors 41 unique presets with local icons and concrete install metadata", () => {

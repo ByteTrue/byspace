@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { WorkspaceDescriptorPayload } from "@/protocol/messages";
 
 import {
@@ -89,7 +88,7 @@ afterEach(() => {
 });
 
 function initializeTestSession(): void {
-  useSessionStore.getState().initializeSession("test-server", null as unknown as DaemonConnection);
+  useSessionStore.getState().initializeSession("test-server", null);
 }
 
 function getTestSessionReferences() {
@@ -667,7 +666,7 @@ describe("normalizeWorkspaceDescriptor", () => {
 describe("mergeWorkspaces", () => {
   it("preserves scripts on merged workspace entries", () => {
     const store = useSessionStore.getState();
-    store.initializeSession("test-server", null as unknown as DaemonConnection);
+    store.initializeSession("test-server", null);
     store.setWorkspaces(
       "test-server",
       new Map([["/repo/main", createWorkspace({ id: "/repo/main", scripts: [] })]]),

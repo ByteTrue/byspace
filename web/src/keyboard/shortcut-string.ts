@@ -1,4 +1,4 @@
-import type { ShortcutKey } from "@/utils/format-shortcut";
+import type { ShortcutKey } from "@/lib/format-shortcut";
 
 export interface KeyCombo {
   code: string;

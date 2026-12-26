@@ -85,7 +85,7 @@ const CONDITIONALLY_OMITTED = new Map([
   // Only present when the initial diff response was truncated.
   ["subscribe_checkout_diff_response", new Set(["diffTooLarge"])],
   // Go 的 ProviderSpec 没有图标字段：内置与脚本 provider 的图标由客户端
-  // `web/src/assets/acp-provider-icons.ts` 自带，插件式 provider 注册（唯一会
+  // `web/src/widgets/acp-provider-icons.ts` 自带，插件式 provider 注册（唯一会
   // 提供 SVG 的来源）在 Go 分支不存在。因此快照条目不携带 iconSvg，客户端回退到注册图标。
   // 响应与推送用的是同一份 entries，所以两处都要登记。
   ["get_providers_snapshot_response", new Set(["entries.iconSvg"])],

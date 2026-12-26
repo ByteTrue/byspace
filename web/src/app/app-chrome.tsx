@@ -23,7 +23,7 @@ import { useActiveWorktreeNewAction } from "@/app/use-active-worktree-new-action
 import { useCompactWebViewportZoomLock } from "@/platform/use-compact-web-viewport-zoom-lock";
 import { useGlobalNewWorkspaceAction } from "@/app/use-global-new-workspace-action";
 import { useKeyboardShortcuts } from "@/app/use-keyboard-shortcuts";
-import { useImportSession } from "@/hooks/use-import-session";
+import { useImportSession } from "@/screens/use-import-session";
 import { useOpenAddProject } from "@/hooks/use-open-add-project";
 import { useAppSettings } from "@/hooks/use-settings";
 import { useKeyboardActionDispatcher } from "@/keyboard/keyboard-action-dispatcher-context";
@@ -63,18 +63,23 @@ function MobileSidebarSync() {
   const showMobileAgent = usePanelStore((state) => state.showMobileAgent);
   const showMobileAgentList = usePanelStore((state) => state.showMobileAgentList);
   const storeOpen = isMobile && target === "agent-list";
+  const panelActionsRef = useRef({ isMobile, target, showMobileAgent, showMobileAgentList });
+
+  useEffect(() => {
+    panelActionsRef.current = { isMobile, target, showMobileAgent, showMobileAgentList };
+  }, [isMobile, showMobileAgent, showMobileAgentList, target]);
 
   useEffect(() => {
     setOpenMobile(storeOpen);
   }, [setOpenMobile, storeOpen]);
 
+  // Only a change of the sheet itself is a user action to mirror back.
   useEffect(() => {
-    if (!isMobile) return;
-    if (openMobile && target !== "agent-list") showMobileAgentList();
-    if (!openMobile && target === "agent-list") showMobileAgent();
-    // Only a change of the sheet itself is a user action to mirror back.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openMobile]);
+    const current = panelActionsRef.current;
+    if (!current.isMobile) return;
+    if (openMobile && current.target !== "agent-list") current.showMobileAgentList();
+    if (!openMobile && current.target === "agent-list") current.showMobileAgent();
+  }, [openMobile, panelActionsRef]);
 
   return null;
 }

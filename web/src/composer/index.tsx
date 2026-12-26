@@ -53,8 +53,8 @@ import { KeyboardTranslateView } from "@/keyboard/translate-view";
 import { useImageAttachmentPicker } from "@/composer/use-image-attachment-picker";
 import { selectAgentTurnPresentation, useSessionStore } from "@/stores/session-store";
 import { useFilePicker } from "@/hooks/use-file-picker";
-import { useFileDrop } from "@/components/file-drop/use-file-drop";
-import type { DroppedItem } from "@/components/file-drop/types";
+import { useFileDrop } from "@/attachments/file-drop/use-file-drop";
+import type { DroppedItem } from "@/attachments/file-drop/types";
 import {
   MessageInput,
   type AttachmentMenuItem,

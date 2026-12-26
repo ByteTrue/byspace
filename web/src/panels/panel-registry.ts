@@ -2,7 +2,6 @@ import type { ComponentType } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import invariant from "tiny-invariant";
-import { getPanelManifest, type PanelManifest } from "@/panels/panel-manifest";
 export type { PaneHost } from "@/panels/panel-manifest";
 import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
 import type { SidebarStateBucket } from "@/sidebar/agent-state";
@@ -36,30 +35,28 @@ export interface PanelPresentation {
   icon: ComponentType<PanelIconProps>;
 }
 
-export interface PanelRegistration<
-  K extends WorkspaceTabTarget["kind"] = WorkspaceTabTarget["kind"],
-> extends PanelManifest<K> {
+export interface PanelRegistration {
+  kind: WorkspaceTabTarget["kind"];
   component: ComponentType;
   presentation?: PanelPresentation;
-  useDescriptor(
-    target: Extract<WorkspaceTabTarget, { kind: K }>,
-    context: PanelDescriptorContext,
-  ): PanelDescriptor;
+  useDescriptor(target: WorkspaceTabTarget, context: PanelDescriptorContext): PanelDescriptor;
 }
 
-type PanelImplementation<K extends WorkspaceTabTarget["kind"]> =
+type PanelImplementation =
   | {
       component: ComponentType;
       presentation: PanelPresentation;
-      useDescriptor?: PanelRegistration<K>["useDescriptor"];
+      useDescriptor?: PanelRegistration["useDescriptor"];
     }
   | {
       component: ComponentType;
       presentation?: never;
-      useDescriptor: PanelRegistration<K>["useDescriptor"];
+      useDescriptor: PanelRegistration["useDescriptor"];
     };
 
-function createStaticDescriptorHook(presentation: PanelPresentation) {
+function createStaticDescriptorHook(
+  presentation: PanelPresentation,
+): PanelRegistration["useDescriptor"] {
   return function useStaticPanelDescriptor(): PanelDescriptor {
     const { t } = useTranslation();
     return {
@@ -75,15 +72,15 @@ function createStaticDescriptorHook(presentation: PanelPresentation) {
 
 export function definePanel<K extends WorkspaceTabTarget["kind"]>(
   kind: K,
-  implementation: PanelImplementation<K>,
-): PanelRegistration<K> {
+  implementation: PanelImplementation,
+): PanelRegistration {
   let useDescriptor = implementation.useDescriptor;
   if (!useDescriptor) {
     invariant(implementation.presentation, `Panel ${kind} requires a presentation`);
     useDescriptor = createStaticDescriptorHook(implementation.presentation);
   }
   return {
-    ...getPanelManifest(kind),
+    kind,
     component: implementation.component,
     presentation: implementation.presentation,
     useDescriptor,
@@ -92,10 +89,8 @@ export function definePanel<K extends WorkspaceTabTarget["kind"]>(
 
 const panelRegistry = new Map<WorkspaceTabTarget["kind"], PanelRegistration>();
 
-export function registerPanel<K extends WorkspaceTabTarget["kind"]>(
-  registration: PanelRegistration<K>,
-): void {
-  panelRegistry.set(registration.kind, registration as unknown as PanelRegistration);
+export function registerPanel(registration: PanelRegistration): void {
+  panelRegistry.set(registration.kind, registration);
 }
 
 export function getPanelRegistration(

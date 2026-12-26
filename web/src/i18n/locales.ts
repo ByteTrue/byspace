@@ -1,4 +1,6 @@
-export type SupportedLocale = "en" | "zh-CN";
+import type { SupportedLocale } from "@/protocol/locale";
+
+export type { SupportedLocale } from "@/protocol/locale";
 export type AppLanguage = "system" | SupportedLocale;
 
 export interface LanguageOption {

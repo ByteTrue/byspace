@@ -30,7 +30,7 @@ import {
   type CompactPreviewTarget,
   useCompactPreview,
 } from "@/screens/workspace/compact-preview";
-import { SidebarMenuToggle } from "@/components/headers/menu-header";
+import { SidebarMenuToggle } from "@/app/menu-header";
 import { ScreenHeader } from "@/components/headers/screen-header";
 import { ScreenTitle } from "@/components/headers/screen-title";
 import { HostBadge } from "@/hosts/host-badge";
@@ -38,7 +38,7 @@ import { resolveHostBadgeWithoutProjectContext } from "@/hosts/appearance";
 import { useHostBadges } from "@/hosts/use-host-badges";
 import { useLocalDaemonServerId, useLocalDaemonServerIdState } from "@/hooks/use-is-local-daemon";
 import { AdaptiveModalSheet } from "@/widgets/adaptive-modal-sheet";
-import type { ShortcutKey } from "@/utils/format-shortcut";
+import type { ShortcutKey } from "@/lib/format-shortcut";
 import { SplitContainer } from "@/screens/workspace/split-container";
 import { RetainedPanel } from "@/widgets/retained-panel";
 import { WorkspaceActions } from "@/git/workspace-actions";
@@ -52,8 +52,8 @@ import {
   useCompactWorkspaceActionQueue,
   type CompactWorkspaceActionQueue,
 } from "@/screens/workspace/compact-action-queue";
-import { ImportSessionSheet } from "@/components/import-session-sheet";
-import { useNavigateToImportedAgent } from "@/hooks/use-import-session";
+import { ImportSessionSheet } from "@/screens/import-session-sheet";
+import { useNavigateToImportedAgent } from "@/screens/use-import-session";
 import { useToast } from "@/contexts/toast-context";
 import { runAgentReloadWithToast } from "@/screens/workspace/agent-reload-toast";
 import { getOrCreateConnectionId } from "@/utils/connection-id";

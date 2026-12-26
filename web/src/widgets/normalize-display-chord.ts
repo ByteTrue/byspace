@@ -1,4 +1,4 @@
-import type { ShortcutKey } from "@/utils/format-shortcut";
+import type { ShortcutKey } from "@/lib/format-shortcut";
 
 /**
  * The combos a `Shortcut` should render, or `null` when it should render

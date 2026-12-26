@@ -1,6 +1,6 @@
 import { Bot } from "lucide-react";
 import { describe, expect, it } from "vitest";
-import { replaceProviderSnapshotIcons } from "../data/provider-icon-name";
+import { replaceProviderSnapshotIcons } from "./provider-icon-name";
 import { getProviderIcon, type ProviderIconComponent } from "./provider-icons";
 import { SvgXml } from "@/platform/svg-xml";
 

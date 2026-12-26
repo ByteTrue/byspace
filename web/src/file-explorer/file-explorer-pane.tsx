@@ -53,7 +53,7 @@ import type {
   ExplorerEntry,
 } from "@/stores/session-store";
 import { useSessionStore } from "@/stores/session-store";
-import { FileActionsContextMenuContent } from "@/components/file-actions-menu";
+import { FileActionsContextMenuContent } from "@/file-explorer/file-actions-menu";
 import { useFileDownload } from "@/hooks/use-file-download";
 import { useFileExplorerActions } from "@/file-explorer/use-file-explorer-actions";
 import { buildWorkspaceExplorerStateKey } from "@/file-explorer/use-file-explorer-actions";

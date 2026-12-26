@@ -8,6 +8,7 @@ import {
   SettingsSection,
 } from "@/components/settings";
 import type { HostDirectory, HostSummary, DaemonSessionSummary } from "@/protocol/messages";
+import type { DaemonPermission } from "@/protocol/daemon-permissions";
 import { useHostRuntimeConnection, useHostRuntimeSnapshot } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { useConnectedClientsState } from "./connected-clients-section";
@@ -28,9 +29,9 @@ function hostStatusLabel(status: HostSummary["status"], t: TFunction): string | 
   return undefined;
 }
 
-function ScopeSummary({ permissions }: { permissions: readonly string[] }) {
+function ScopeSummary({ permissions }: { permissions: readonly DaemonPermission[] }) {
   const { t } = useTranslation();
-  const summary = summarizePermissions(permissions as never);
+  const summary = summarizePermissions(permissions);
   let label: string;
   if (summary.kind === "full") label = t("devices.scopes.fullAccess");
   else if (summary.kind === "read_only") label = t("devices.scopes.readOnly");

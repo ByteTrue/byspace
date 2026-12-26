@@ -1,6 +1,6 @@
 import { getMimeTypeFromPath, isRasterImageFile } from "@/attachments/file-types";
 import type { PickedFile } from "@/attachments/picked-file";
-import type { DroppedItem } from "@/components/file-drop/types";
+import type { DroppedItem } from "@/attachments/file-drop/types";
 
 export async function droppedItemsToPickedFiles(items: DroppedItem[]): Promise<PickedFile[]> {
   const files: PickedFile[] = [];

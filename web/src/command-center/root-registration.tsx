@@ -17,9 +17,9 @@ import {
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useKeyboardShortcutOverrides } from "@/hooks/use-keyboard-shortcut-overrides";
 import { useOpenAddProject } from "@/hooks/use-open-add-project";
-import { useImportSession } from "@/hooks/use-import-session";
+import { useImportSession } from "@/screens/use-import-session";
 import { useKeyboardActionDispatcher } from "@/keyboard/keyboard-action-dispatcher-context";
-import { useKeyboardShortcutsAvailable } from "@/keyboard/availability";
+import { useKeyboardShortcutsAvailable } from "@/lib/keyboard-availability";
 import { resolveShortcutKeysForAction } from "@/keyboard/keyboard-shortcuts";
 import { useKeyboardShortcutsStore } from "@/keyboard/shortcuts-store";
 import { usePanelStore } from "@/stores/panel-store";
@@ -30,7 +30,7 @@ import {
   buildSessionsRoute,
   buildSettingsRoute,
 } from "@/utils/host-routes";
-import { getShortcutOs } from "@/utils/shortcut-platform";
+import { getShortcutOs } from "@/lib/shortcut-platform";
 import type {
   CommandCenterContribution,
   CommandCenterIconProps,

@@ -18,10 +18,10 @@ import {
   type ShortcutAction,
   type ShortcutCallbackName,
 } from "@/keyboard/route-shortcut";
-import { getShortcutOs } from "@/utils/shortcut-platform";
+import { getShortcutOs } from "@/lib/shortcut-platform";
 import { useOpenAddProject } from "@/hooks/use-open-add-project";
 import { useKeyboardShortcutOverrides } from "@/hooks/use-keyboard-shortcut-overrides";
-import { keyboardShortcutsAvailable } from "@/keyboard/availability";
+import { keyboardShortcutsAvailable } from "@/lib/keyboard-availability";
 import { isImeComposingKeyboardEvent } from "@/keyboard/ime";
 import { buildOpenProjectRoute } from "@/utils/host-routes";
 import { hasActiveWebOverlay } from "@/lib/overlay-root";

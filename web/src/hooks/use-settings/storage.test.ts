@@ -16,7 +16,7 @@ import {
   saveAppSettings,
   type SettingsDeps,
 } from "./storage";
-import { createInMemoryKeyValueStorage } from "./fakes";
+import { createInMemoryKeyValueStorage } from "@/test/in-memory-key-value-storage";
 import {
   DEFAULT_SIDEBAR_ROW_ITEMS,
   SIDEBAR_ROW_ITEMS,

@@ -1,5 +1,5 @@
 import type { NotificationPreferences } from "@/protocol/notification-preferences";
-import type { SupportedLocale } from "@/i18n/locales";
+import type { SupportedLocale } from "@/protocol/locale";
 import { DeliveryUnconfirmedError } from "@/daemon/delivery-error";
 import { DaemonRpcError } from "@/rpc/error";
 import { ProviderSnapshotUpdates } from "./provider-snapshots/index.js";
@@ -1012,6 +1012,18 @@ type CorrelatedResponsePayload<TType extends CorrelatedResponseType> = Extract<
   CorrelatedResponseMessage,
   { type: TType }
 >["payload"];
+
+function readCorrelatedResponsePayload<TType extends CorrelatedResponseType>(
+  message: SessionOutboundMessage,
+  type: TType,
+): CorrelatedResponsePayload<TType> | null;
+function readCorrelatedResponsePayload(
+  message: SessionOutboundMessage,
+  type: CorrelatedResponseType,
+): CorrelatedResponseMessage["payload"] | null {
+  if (message.type !== type) return null;
+  return message.payload;
+}
 class DaemonProtocolError extends Error {
   readonly requestId: string;
   readonly responseType?: string;
@@ -3239,12 +3251,8 @@ class DaemonConnectionImpl
       timeout: params.timeout,
       options: params.options,
       select: (msg) => {
-        const correlated = msg as CorrelatedResponseMessage;
-        if (correlated.type !== params.responseType) {
-          return null;
-        }
-        const payload = correlated.payload as unknown as CorrelatedResponsePayload<TResponseType>;
-        if (payload.requestId !== params.requestId) {
+        const payload = readCorrelatedResponsePayload(msg, params.responseType);
+        if (!payload || payload.requestId !== params.requestId) {
           return null;
         }
         if (!params.selectPayload) {

@@ -11,13 +11,16 @@ import {
 } from "@/chief/chief-store";
 import { ChiefMissionPanel } from "./chief-mission-panel";
 
-const { runtimeState, navigateMock } = vi.hoisted(() => ({
-  runtimeState: {
-    connection: null as ChiefDaemonConnection | null,
+const { runtimeState, navigateMock } = vi.hoisted(() => {
+  const state: { connection: ChiefDaemonConnection | null; isConnected: boolean } = {
+    connection: null,
     isConnected: true,
-  },
-  navigateMock: vi.fn(),
-}));
+  };
+  return {
+    runtimeState: state,
+    navigateMock: vi.fn(),
+  };
+});
 
 vi.mock("react-i18next", () => ({
   initReactI18next: { type: "3rdParty", init: () => {} },

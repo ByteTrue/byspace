@@ -1,4 +1,4 @@
-import { CodebergIcon } from "@/components/icons/codeberg-icon";
+import { CodebergIcon } from "@/git/icons/codeberg-icon";
 import type { AppForgeViewModule } from "@/git/app-forge-module";
 
 export const codebergForgeView = {

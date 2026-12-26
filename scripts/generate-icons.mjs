@@ -9,7 +9,7 @@ const repoRoot = resolve(__dirname, "..");
 
 // 导入单一事实来源的品牌矢量路径
 const { BYSPACE_LOGO_PATH, BYSPACE_LOGO_VIEWBOX } =
-  await import("../web/src/components/icons/byspace-logo-path.ts");
+  await import("../web/src/widgets/byspace-logo-path.ts");
 
 const S = 1024;
 const RX = 228; // 标准 App Icon 平滑圆角半径

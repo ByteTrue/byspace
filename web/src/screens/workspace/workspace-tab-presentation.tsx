@@ -64,7 +64,7 @@ function WorkspaceTabPresentationResolverInner({
 }: WorkspaceTabPresentationResolverProps & {
   registration: NonNullable<ReturnType<typeof getPanelRegistration>>;
 }): ReactElement {
-  const descriptor = registration.useDescriptor(tab.target as never, {
+  const descriptor = registration.useDescriptor(tab.target, {
     serverId,
     workspaceId,
     tabId: tab.tabId,

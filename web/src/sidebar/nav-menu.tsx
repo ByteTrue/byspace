@@ -19,7 +19,7 @@ import { RecentProjectsMenu } from "@/sidebar/recent-projects-menu";
 import { SidebarIconButton } from "@/sidebar/sidebar-icon-button";
 import { SidebarHeaderToggle } from "@/app/sidebar-toggle";
 import { withTheme } from "@/app/theme-object";
-import { BySpaceLogo } from "@/components/icons/byspace-logo";
+import { BySpaceLogo } from "@/app/byspace-logo";
 import { extraMutedIconColorMapping } from "@/widgets/icon-color";
 import {
   DropdownMenu,

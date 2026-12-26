@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import type { ShortcutKey } from "@/utils/format-shortcut";
+import type { ShortcutKey } from "@/lib/format-shortcut";
 
 export interface CommandCenterIconProps {
   size: number;

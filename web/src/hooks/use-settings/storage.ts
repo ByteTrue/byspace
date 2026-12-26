@@ -18,9 +18,7 @@ import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   type NotificationPreferences,
 } from "@/protocol/notification-preferences";
-import { APP_SETTINGS_KEY } from "./keys";
-
-export { APP_SETTINGS_KEY } from "./keys";
+export const APP_SETTINGS_KEY = "@byspace:app-settings";
 
 // Storage accepts partial/corrupt preferences without discarding valid neighboring choices.
 const StoredNotificationPreferencesSchema = z

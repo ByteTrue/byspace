@@ -36,7 +36,7 @@ import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-s
 import { ProjectEditSheet } from "@/projects/project-edit-sheet";
 import { SettingsTextArea } from "@/widgets/settings-textarea";
 import { SelectField } from "@/widgets/select-field";
-import { SettingsGroup } from "@/components/settings/headings/settings-group";
+import { SettingsGroup } from "@/widgets/settings-group";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import { persistAppSettings, useSettings } from "@/hooks/use-settings";
 import { useProjects } from "@/hooks/use-projects";

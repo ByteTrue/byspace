@@ -6,7 +6,7 @@ import { HostConnectionLine, HostIcon, HostLatencyLabel } from "@/hosts/host-ico
 import { useHosts } from "@/runtime/host-runtime";
 import { orderHostsLocalFirst, type HostProfile } from "@/types/host-connection";
 import { buildSettingsAddHostRoute } from "@/utils/host-routes";
-import { HostStatusDot } from "@/widgets/host-status-dot";
+import { HostStatusDot } from "@/hosts/host-status-dot";
 import {
   Command,
   CommandDialog,

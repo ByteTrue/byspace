@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type CSSProperties } from "react";
+import type { CSSProperties } from "react";
 import { CircleAlert, Folder, FolderGit2, Monitor } from "lucide-react";
 import { STATUS_BUCKET_LABELS } from "@/sidebar/status-view-model";
 import type { SidebarWorkspaceEntry } from "@/sidebar/use-sidebar-workspaces-list";
@@ -7,45 +7,9 @@ import { projectIconPlaceholderLabelFromDisplayName } from "@/utils/project-disp
 import { getProjectStatusBadgeContent } from "@/sidebar/project-status-badge-content";
 import type { SidebarStateBucket } from "@/sidebar/agent-state";
 import { shouldRenderSyncedStatusLoader } from "@/sidebar/status-loader";
+import { StatusRingGlyph } from "@/widgets/status-ring";
 import { cn } from "cn";
 import { Spinner } from "@/ui/spinner";
-
-// Geometry from archive/expo-app:packages/app/src/components/status-ring/geometry.ts: a 6px dot inside a 1.5px
-// ring with a 1.5px gap, turning once every 900ms.
-const RING_PERIOD_MS = 900;
-
-/** The running indicator: a faint track with a turning arc around a dot, all rings in step. */
-export function StatusRing({ className }: { className?: string }) {
-  const arcRef = useRef<HTMLSpanElement>(null);
-  useLayoutEffect(() => {
-    const arc = arcRef.current;
-    if (!arc) return;
-    const animation = arc.animate(
-      [{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }],
-      {
-        duration: RING_PERIOD_MS,
-        easing: "linear",
-        iterations: Number.POSITIVE_INFINITY,
-      },
-    );
-    // One shared timeline origin keeps every ring on the page at the same angle.
-    animation.startTime = 0;
-    return () => animation.cancel();
-  }, []);
-  return (
-    <span
-      className={cn("relative inline-flex size-3 shrink-0 items-center justify-center", className)}
-      data-testid="status-ring"
-    >
-      <span className="absolute inset-0 rounded-full border-[1.5px] border-status-dot-running opacity-30" />
-      <span
-        ref={arcRef}
-        className="absolute inset-0 rounded-full border-[1.5px] border-transparent border-t-status-dot-running opacity-90"
-      />
-      <span className="size-1.5 rounded-full bg-status-dot-running" />
-    </span>
-  );
-}
 
 const DOT_CLASS: Record<SidebarStateBucket, string | null> = {
   needs_input: "bg-status-dot-warning",
@@ -71,14 +35,14 @@ export function WorkspaceStatusIndicator({
   if (loading) {
     return (
       <span className={slot} data-testid="workspace-status-indicator-loading">
-        <StatusRing />
+        <StatusRingGlyph />
       </span>
     );
   }
   if (shouldRenderSyncedStatusLoader({ bucket })) {
     return (
       <span className={slot} data-testid="workspace-status-indicator-running">
-        <StatusRing />
+        <StatusRingGlyph />
       </span>
     );
   }
@@ -161,7 +125,7 @@ function ProjectStatusBadgeGlyph({
 }) {
   if (badge.kind === "alert")
     return <CircleAlert className="size-3 fill-status-dot-warning text-background" />;
-  if (badge.bucket === "running") return <StatusRing className="size-2.5" />;
+  if (badge.bucket === "running") return <StatusRingGlyph className="size-2.5" />;
   return (
     <span
       data-testid="project-status-dot"

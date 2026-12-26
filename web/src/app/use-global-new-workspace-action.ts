@@ -14,7 +14,7 @@ export function useGlobalNewWorkspaceAction() {
   // would bypass that chain, so this entry must not carry the active workspace's host.
   // The dispatcher gates on enabled, so handle needs no hosts guard of its own.
   const handle = useCallback(() => {
-    router.navigate(buildNewWorkspaceRoute() as never);
+    router.navigate(buildNewWorkspaceRoute());
     return true;
   }, []);
 

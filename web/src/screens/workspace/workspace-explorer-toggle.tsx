@@ -2,7 +2,7 @@ import type { CSSProperties } from "react";
 import { PanelRight } from "lucide-react";
 import { HeaderToggleButton } from "@/components/headers/header-toggle-button";
 import { extraMutedIconColorMapping, mutedIconColorMapping } from "@/widgets/icon-color";
-import type { ShortcutKey } from "@/utils/format-shortcut";
+import type { ShortcutKey } from "@/lib/format-shortcut";
 import { withTheme } from "@/app/theme-object";
 
 const ThemedPanelRight = withTheme(PanelRight);

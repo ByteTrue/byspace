@@ -10,7 +10,7 @@ import { Shortcut } from "@/widgets/shortcut";
 import type { GitAction, GitActions } from "@/git/policy";
 import { useGitActionRunner } from "@/git/use-actions";
 import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
-import type { ShortcutKey } from "@/utils/format-shortcut";
+import type { ShortcutKey } from "@/lib/format-shortcut";
 import { cn } from "cn";
 import { Spinner } from "@/ui/spinner";
 import {

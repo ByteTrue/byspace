@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { formatShortcut } from "@/utils/format-shortcut";
+import { formatShortcut } from "@/lib/format-shortcut";
 import {
   buildKeyboardShortcutHelpSections,
   buildEffectiveBindings,

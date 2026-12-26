@@ -3,7 +3,7 @@ import {
   getAutocompleteFallbackIndex,
   getAutocompleteNextIndex,
   type AutocompleteOptionsPosition,
-} from "@/widgets/autocomplete-utils";
+} from "@/lib/autocomplete";
 
 interface AutocompleteKeyPressEvent {
   key: string;

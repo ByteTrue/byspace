@@ -30,7 +30,7 @@ import { useStoreWithEqualityFn } from "zustand/traditional";
 import { AgentStreamView, type AgentStreamViewHandle } from "@/agent-stream/view";
 import { ArchivedAgentCallout } from "@/panels/archived-agent-callout";
 import { AgentHandoffRecoveryCallout } from "@/panels/agent-handoff-recovery-callout";
-import { FileDropZone } from "@/components/file-drop/file-drop-zone";
+import { FileDropZone } from "@/attachments/file-drop/file-drop-zone";
 import { useRetainedPanelActive } from "@/widgets/retained-panel";
 import { Composer } from "@/composer";
 import { AgentHeartbeatsTrack } from "@/schedules/agent-heartbeats-track";
@@ -41,7 +41,7 @@ import {
   resolveComposerTrackTailClearance,
 } from "@/composer/pill-styles";
 import { getActiveMessageSubmissions } from "@/composer/submission/model";
-import { RewindComposerRestoreProvider } from "@/components/rewind/composer-restore";
+import { RewindComposerRestoreProvider } from "@/agent-stream/rewind/composer-restore";
 import { type ToastApi, useToastApi } from "@/widgets/toast-host";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/ui/tooltip";
 import type { WorkspaceComposerAttachment } from "@/attachments/types";
@@ -96,6 +96,7 @@ import {
 import { useWorkspaceFields } from "@/stores/session-store-hooks";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
+import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
 import { openWorkspaceChanges } from "@/workspace-tabs/open-supporting-view";
 import { useSettings } from "@/hooks/use-settings";
 import { Spinner } from "@/ui/spinner";
@@ -333,9 +334,12 @@ function storeFetchedAgentDetail(input: {
 }
 
 function useAgentPanelDescriptor(
-  target: { kind: "agent"; agentId: string },
+  target: WorkspaceTabTarget,
   context: { serverId: string },
 ): PanelDescriptor {
+  if (target.kind !== "agent") {
+    throw new Error(`Agent panel descriptor requires agent target, got ${target.kind}`);
+  }
   const descriptorState = useSessionStore(
     useShallow((state) => {
       const session = state.sessions[context.serverId];
@@ -426,10 +430,10 @@ export const agentPanelRegistration = definePanel("agent", {
   useDescriptor: useAgentPanelDescriptor,
 });
 
-export function useDraftPanelDescriptor(
-  target: { kind: "draft"; draftId: string },
-  context: { serverId: string },
-) {
+export function useDraftPanelDescriptor(target: WorkspaceTabTarget, context: { serverId: string }) {
+  if (target.kind !== "draft") {
+    throw new Error(`Draft panel descriptor requires draft target, got ${target.kind}`);
+  }
   const createDescriptorState = useCreateFlowStore(
     useShallow((state) => {
       const pending = state.pendingByDraftId[target.draftId];

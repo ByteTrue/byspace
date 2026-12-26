@@ -2,7 +2,7 @@ import { useCallback, useMemo, type KeyboardEvent, type ReactNode } from "react"
 import { RotateCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { TunnelProviderInfo } from "@/protocol/tunnels";
-import { SettingsInfoTip } from "@/components/settings/headings/settings-info-tip";
+import { SettingsInfoTip } from "@/widgets/settings-info-tip";
 import { Spinner } from "@/ui/spinner";
 
 export type TunnelProvidersLoad =

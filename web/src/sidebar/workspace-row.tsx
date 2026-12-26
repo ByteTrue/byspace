@@ -42,7 +42,7 @@ import { useWorkspaceReadState } from "@/sidebar/use-workspace-read-state";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useHostRuntimeConnectionStatus } from "@/runtime/host-runtime";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
-import type { ShortcutKey } from "@/utils/format-shortcut";
+import type { ShortcutKey } from "@/lib/format-shortcut";
 import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 import { redirectIfArchivingActiveWorkspace } from "@/sidebar/workspace-archive-redirect";
 import { useWorkspaceLabelDefinitions } from "@/workspace-labels";

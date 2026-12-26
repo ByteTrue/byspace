@@ -12,8 +12,8 @@ import {
   type RefCallback,
 } from "react";
 import { useWorkspaceFileDragSource } from "@/attachments/use-workspace-file-drag-source";
-import { DiffStat } from "@/widgets/diff-stat";
-import { FileActionsContextMenuContent } from "@/components/file-actions-menu";
+import { DiffStat } from "@/git/diff-stat";
+import { FileActionsContextMenuContent } from "@/file-explorer/file-actions-menu";
 import { FileChangeIcon } from "@/git/file-change-icon";
 import { MaterialFileIcon } from "@/widgets/material-file-icon";
 import {

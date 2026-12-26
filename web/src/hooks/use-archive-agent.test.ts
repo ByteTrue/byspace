@@ -1,5 +1,4 @@
 import { seedSessionHosts } from "@/test/seed-session";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Agent } from "@/stores/session-store";
@@ -132,7 +131,7 @@ describe("useArchiveAgent", () => {
 
   it("applies archived agent close results to session state and cached lists", async () => {
     const queryClient = new QueryClient();
-    useSessionStore.getState().initializeSession("server-a", {} as DaemonConnection);
+    useSessionStore.getState().initializeSession("server-a", null);
     useSessionStore.getState().setAgents("server-a", new Map([["agent-1", makeAgent()]]));
     queryClient.setQueryData(["sidebarAgentsList", "server-a"], {
       entries: [{ agent: { id: "agent-1" } }, { agent: { id: "agent-2" } }],
@@ -214,7 +213,7 @@ describe("useArchiveAgent", () => {
 
   it("can apply archived agent close results without invalidating cached lists", () => {
     const queryClient = new QueryClient();
-    useSessionStore.getState().initializeSession("server-a", {} as DaemonConnection);
+    useSessionStore.getState().initializeSession("server-a", null);
     useSessionStore.getState().setAgents("server-a", new Map([["agent-1", makeAgent()]]));
     queryClient.setQueryData(["sidebarAgentsList", "server-a"], {
       entries: [{ agent: { id: "agent-1" } }, { agent: { id: "agent-2" } }],
