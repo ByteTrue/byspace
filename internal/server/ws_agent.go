@@ -42,39 +42,18 @@ func (s *Server) probePiLaunch(ctx context.Context, cfg providers.LaunchConfig) 
 	if err != nil {
 		return nil
 	}
-	launch := providerLaunchIdentity(cfg)
-	cwd := opts.Cwd
-	s.mu.Lock()
-	hasCachedPiModels := s.cachedPiModels != nil
-	isSameCwd := s.cachedPiModelsCwd == cwd
-	if hasCachedPiModels && isSameCwd && s.cachedPiLaunch == launch {
-		out := s.cachedPiModels
-		s.mu.Unlock()
-		return out
-	}
-	if cwd != "" && s.cachedPiModels != nil && s.cachedPiModelsCwd != cwd {
-		// A different project: the cached list was probed elsewhere and must not be served.
-		s.cachedPiModels = nil
-	}
-	s.mu.Unlock()
 
 	// Probing spawns pi, which loads extensions; a cold or busy machine can exceed a short
 	// timeout. Ten seconds is still well under any user-visible wait, and a failure is NOT
 	// cached: caching the fallback pinned a placeholder model forever, so the real catalog
-	// never appeared for the rest of the daemon's life.
+	// never appeared for the rest of the daemon's life. Cached snapshots belong to
+	// providerCatalog, keyed by the requested scope and provider.
 	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	models, cmds, err := pi.ProbeCatalog(pctx, opts)
+	models, _, err := pi.ProbeCatalog(pctx, opts)
 	if err != nil || len(models) == 0 {
 		return pi.DefaultFallbackModels()
 	}
-
-	s.mu.Lock()
-	s.cachedPiModels = models
-	s.cachedPiCommands = cmds
-	s.cachedPiModelsCwd = cwd
-	s.cachedPiLaunch = launch
-	s.mu.Unlock()
 	return models
 }
 

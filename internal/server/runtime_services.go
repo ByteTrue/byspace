@@ -2,8 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -937,14 +935,15 @@ func agentSortValue(key string) func(store.AgentRecord) any {
 	}
 }
 
-// providerSnapshotTag returns a stable ETag-style tag for the current provider snapshot,
-// so clients can skip re-downloading an unchanged catalog via `ifNoneMatch`.
+// providerSnapshotTag returns the authoritative ETag-style tag for the host provider snapshot.
+// Snapshot versions come from providerCatalog entries alone, matching `snapshotHash` and
+// `ifNoneMatch` on the wire.
 func (s *Server) providerSnapshotTag() string {
-	s.mu.Lock()
-	models := len(s.cachedPiModels)
-	s.mu.Unlock()
-	h := sha256.Sum256([]byte(s.serverID + "|" + fmt.Sprint(models) + "|" + s.version))
-	return "wp_" + hex.EncodeToString(h[:8])
+	catalog, _ := s.cachedProviderCatalogState("")
+	if catalog == nil {
+		return ""
+	}
+	return catalog.hash
 }
 
 // filePollInterval is how often an open file subscription re-stats its path. Checkout facts and
