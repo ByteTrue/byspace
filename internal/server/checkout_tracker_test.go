@@ -62,17 +62,18 @@ func TestCloseCancelsDiffReplayBeforeWaitingForRegistration(t *testing.T) {
 	disconnect := sync.OnceFunc(func() { close(peerGone) })
 	defer disconnect()
 	served := make(chan struct{})
+	frames := [][]byte{helloFrame(t), frame}
 	go func() {
 		defer close(served)
 		srv.serveSessionOnSinkGreeted(t.Context(), sink, func(context.Context) (e2ee.Frame, error) {
-			if frame == nil {
+			if len(frames) == 0 {
 				<-peerGone
 				return e2ee.Frame{}, context.Canceled
 			}
-			next := frame
-			frame = nil
+			next := frames[0]
+			frames = frames[1:]
 			return e2ee.Frame{Data: next}, nil
-		}, true)
+		}, false)
 	}()
 	awaitTransportSignal(t, sink.started, 1, "replayed diff reaches the second client")
 	done := make(chan error, 1)
