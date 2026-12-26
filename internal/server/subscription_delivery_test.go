@@ -796,7 +796,7 @@ func TestLabelEventsTargetLabelAndDirectorySubscribersConsistently(t *testing.T)
 	assertCrossBoundary("after-delete")
 }
 
-func TestDirectorySubscribeObjectRejectsBoolean(t *testing.T) {
+func TestDirectorySubscribeObjectRejectsInvalidSubscriptions(t *testing.T) {
 	srv, ctx, wsURL := openSubscriptionTestServer(t)
 	_, workspace, err := srv.Store().CreateWorkspaceForDirectory(t.TempDir(), "")
 	if err != nil {
@@ -821,9 +821,12 @@ func TestDirectorySubscribeObjectRejectsBoolean(t *testing.T) {
 	owner := dialOpenSession(t, ctx, wsURL, "bool-owner")
 	client := dialOpenSession(t, ctx, wsURL, "bool-client")
 
-	// Booleans are not subscriptions: the protocol contract has always been an object.
+	// Directory IDs may be omitted, but an explicit null is not a string.
 	fetchAgentsWithSubscription(t, ctx, client, "agents-bool", true)
 	fetchWorkspacesWithSubscription(t, ctx, client, "workspaces-bool", true, nil, "fetch_workspaces_response")
+	nullID := map[string]any{"subscriptionId": nil}
+	fetchAgentsWithSubscription(t, ctx, client, "agents-null-id", nullID)
+	fetchWorkspacesWithSubscription(t, ctx, client, "workspaces-null-id", nullID, nil, "fetch_workspaces_response")
 
 	sendSessionFrame(t, ctx, owner, map[string]any{
 		"type": "update_agent_request", "requestId": "rename-bool-agent",

@@ -57,7 +57,7 @@ const WorkspaceLabelSyncCursorSchema = z.object({
 export const WorkspaceLabelListRequestSchema = z.object({
   type: z.literal("workspace.label.list.request"),
   requestId: z.string(),
-  subscribe: z.object({ subscriptionId: z.string().min(1) }),
+  subscribe: z.object({ subscriptionId: z.string().regex(/\S/) }),
   sync: WorkspaceLabelSyncCursorSchema.optional(),
 });
 

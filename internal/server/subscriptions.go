@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"encoding/json"
 	"strings"
 
@@ -14,17 +13,19 @@ import (
 // the label catalog subscription as a boolean while the Web client sent an object; scalar values
 // are rejected here so a boolean can never silently count as a subscription.
 func parseSubscribeValue(raw json.RawMessage) (string, bool) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || trimmed[0] != '{' {
+	var subscribe map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &subscribe); err != nil || subscribe == nil {
 		return "", false
 	}
-	var subscribe struct {
-		SubscriptionID string `json:"subscriptionId"`
+	value, present := subscribe["subscriptionId"]
+	if !present {
+		return "", true
 	}
-	if err := json.Unmarshal(trimmed, &subscribe); err != nil {
+	var id *string
+	if err := json.Unmarshal(value, &id); err != nil || id == nil {
 		return "", false
 	}
-	return subscribe.SubscriptionID, true
+	return *id, true
 }
 
 // subscribeRequestObject reports whether a request carries a top-level `subscribe` object.

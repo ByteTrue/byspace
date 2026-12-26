@@ -195,7 +195,7 @@ describe("workspace message schemas", () => {
     });
   });
 
-  test("models subscribe as an object rather than a boolean", () => {
+  test("accepts subscription objects with valid identifiers", () => {
     for (const request of [
       { type: "fetch_agents_request", requestId: "req-agents-bool" },
       { type: "fetch_workspaces_request", requestId: "req-workspaces-bool" },
@@ -204,6 +204,10 @@ describe("workspace message schemas", () => {
       expect(SessionInboundMessageSchema.safeParse({ ...request, subscribe: true }).success).toBe(
         false,
       );
+      expect(
+        SessionInboundMessageSchema.safeParse({ ...request, subscribe: { subscriptionId: null } })
+          .success,
+      ).toBe(false);
     }
     expect(
       SessionInboundMessageSchema.parse({
@@ -226,13 +230,15 @@ describe("workspace message schemas", () => {
         subscribe: { subscriptionId: "labels-1" },
       }),
     ).toMatchObject({ subscribe: { subscriptionId: "labels-1" } });
-    expect(
-      SessionInboundMessageSchema.safeParse({
-        type: "workspace.label.list.request",
-        requestId: "req-labels-empty",
-        subscribe: { subscriptionId: "" },
-      }).success,
-    ).toBe(false);
+    for (const subscriptionId of ["", "  "]) {
+      expect(
+        SessionInboundMessageSchema.safeParse({
+          type: "workspace.label.list.request",
+          requestId: "req-labels-empty",
+          subscribe: { subscriptionId },
+        }).success,
+      ).toBe(false);
+    }
   });
 
   test("parses active-scoped fetch_agents_request as an optional extension", () => {
