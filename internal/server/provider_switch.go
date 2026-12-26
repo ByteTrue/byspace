@@ -154,16 +154,14 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 		// Close can report a cleanup error after destroying the native runtime.
 		// Never revive that object: keep the original handle for an explicit resume.
 		s.mu.Lock()
-		if s.agents[id] == old {
-			delete(s.agents, id)
-		}
+		s.agentRuntime.remove(id, old)
 		s.mu.Unlock()
 		rec.LastStatus = "closed"
 		rollbackErr := s.store.UpsertAgent(rec)
 		return fail(errors.Join(fmt.Errorf("close previous provider: %w", err), rollbackErr))
 	}
 	s.mu.Lock()
-	delete(s.agents, id)
+	s.agentRuntime.remove(id, old)
 	s.mu.Unlock()
 	next, err := s.registerAgentSession(target, sess)
 	if err != nil {

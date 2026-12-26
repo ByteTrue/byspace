@@ -23,16 +23,9 @@ import (
 // violations outside this list fail the test; removing a fix without updating
 // the allowlist also fails because stale entries are reported.
 var lockedIOAllowlist = map[string]string{
-	"finish_notification.go:waitForNotificationTurn:mp.session.Status":                    "session admission check is serialized by the notification/runtime gate; agentRuntime ownership is D1",
-	"finish_notification.go:waitForNotificationTurn:notificationParentIdle":               "session admission check is serialized by the notification/runtime gate; agentRuntime ownership is D1",
-	"finish_notification.go:notificationStillAttached:notificationParentIdle":             "session idle check during finish notification; agentRuntime ownership is D1",
-	"idle_runtime_cleanup.go:idleRuntimeCandidates:s.idleRuntimePersistenceMatchesLocked": "idle collection persistence proof; agentRuntime ownership is D1",
-	"idle_runtime_cleanup.go:idleRuntimeEligible:s.idleRuntimeEligibleLocked":             "idle collection session check; agentRuntime ownership is D1",
-	"idle_runtime_cleanup.go:collectIdleRuntime:s.idleRuntimeEligibleLocked":              "idle collection session check; agentRuntime ownership is D1",
-	"idle_runtime_cleanup.go:collectIdleRuntime:s.idleRuntimePersistenceMatchesLocked":    "idle collection persistence proof; agentRuntime ownership is D1",
-	"runtime_services.go:broadcastProviderSnapshot:s.broadcastSessionMsg":                 "provider publication ordering lock currently serializes announcement with invalidation",
-	"update_watcher.go:commitIdleRestart:s.workInProgressLocked":                          "idle-restart admission check scans agent work under s.mu; agentRuntime ownership is D1",
-	"update_watcher.go:commitIdleRestart:s.terminalProducedOutputWithinLocked":            "idle-restart admission check reads terminal output under s.mu; terminal ownership is a separate ticket",
+	"runtime_services.go:broadcastProviderSnapshot:s.broadcastSessionMsg":      "provider publication ordering lock currently serializes announcement with invalidation",
+	"update_watcher.go:commitIdleRestart:s.nonAgentWorkInProgressLocked":       "idle-restart admission check reads terminal activity while scanning non-agent work; terminal ownership is a separate ticket",
+	"update_watcher.go:commitIdleRestart:s.terminalProducedOutputWithinLocked": "idle-restart admission check reads terminal output under s.mu; terminal ownership is a separate ticket",
 }
 
 type lockIOCall struct {

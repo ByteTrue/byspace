@@ -359,8 +359,7 @@ func (s *Server) handleDeleteAgent(ctx context.Context, sink frameSink, raw json
 		return
 	}
 	s.mu.Lock()
-	mp := s.agents[req.AgentID]
-	delete(s.agents, req.AgentID)
+	mp := s.agentRuntime.take(req.AgentID)
 	s.mu.Unlock()
 
 	// Tell every connected client to drop this agent's subagents before the session goes away.

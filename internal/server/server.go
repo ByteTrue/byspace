@@ -376,15 +376,13 @@ type Server struct {
 	accountUsageReports      map[string]*accountUsageState
 	fetchAccountUsageReports func(context.Context, providers.LaunchConfig) ([]providers.AccountUsage, error)
 
-	mu     sync.Mutex
-	agents map[string]*managedPi
-	// A committed archive cannot put a failed close back into the active
-	// directory. Retain the runtime for retry, unarchive or daemon shutdown.
-	pendingArchiveCloses map[string]*managedPi
-	terminals            map[uint8]*terminal.Session
-	terminalSlotsByID    map[string]uint8
-	downloadTokens       map[string]downloadTokenEntry
-	fileSubs             map[string]fileSubscription
+	mu sync.Mutex
+	// agentRuntime owns the live Agent registry, cold-start flights and lifecycle gates.
+	agentRuntime
+	terminals         map[uint8]*terminal.Session
+	terminalSlotsByID map[string]uint8
+	downloadTokens    map[string]downloadTokenEntry
+	fileSubs          map[string]fileSubscription
 	// submittedPromptSeqs remembers which timeline row this daemon wrote for each submitted prompt,
 	// keyed by agent then the optimistic message identity. The provider echoes the prompt as a second
 	// row carrying the same identity, and some providers reuse it as their own message id, so the seq
@@ -440,8 +438,6 @@ type Server struct {
 	terminalDirectorySubscribers map[frameSink]map[string]terminalDirectorySubscription
 	pollStop                     chan struct{}
 	allowedHostnames             []string
-	// agentLoads deduplicates concurrent cold-start attempts for one agent.
-	agentLoads map[string]*agentLoad
 	// startProviderSession is the launch seam every agent session goes through. New sets it to
 	// providers.StartProviderSession; a test sets it on the instance it builds to inspect a launch
 	// without spawning a provider.
@@ -449,16 +445,6 @@ type Server struct {
 	// idleCleanup collects a runtime that has been idle for an hour. It reads the daemon setting
 	// on every pass, so switching collection off or on takes effect without a restart.
 	idleCleanup *idlecleanup.Cleanup
-	// lifecycleMutations counts archive, delete, restart and discard operations per agent. A
-	// runtime whose count is non-zero is being replaced, so it must not be collected underneath.
-	lifecycleMutations map[string]int
-	// idleGates holds one closed-on-release channel per agent whose runtime a collection is closing.
-	// A prompt or a lifecycle mutation waits on it instead of racing the close.
-	idleGates map[string]chan struct{}
-	// lifecycleGates holds one closed-on-release channel while a lifecycle mutation (restart,
-	// handoff, reload) is replacing an agent's runtime. Those mutations block prompt admission and
-	// new loads until the replacement is complete.
-	lifecycleGates map[string]chan struct{}
 	// closing rejects new session loads before the final agent snapshot.
 	closing bool
 	// agentPersistenceClosing is set only after active provider event deliveries drain.
@@ -724,41 +710,46 @@ func New(opts Options) (*Server, error) {
 		bundledSkills = defaultBundledSkills
 	}
 	srv := &Server{
-		providerCatalogs:            make(map[string]*providerCatalog),
-		controlRequests:             make(chan ControlRequest, 1),
-		updateNow:                   opts.UpdateClock,
-		updateWatchInterval:         opts.UpdateWatchInterval,
-		updateExecutable:            opts.UpdateExecutable,
-		homeDir:                     homeDir,
-		listenAddr:                  opts.ListenAddr,
-		relay:                       newRelayRuntime(),
-		relayDialOptions:            websocket.DialOptions{HTTPClient: opts.RelayHTTPClient},
-		relayOverride:               strings.TrimSpace(opts.RelayOverride),
-		relayUseTLS:                 opts.RelayUseTLS,
-		serverID:                    serverID,
-		version:                     ver,
-		epoch:                       fmt.Sprintf("ep_%d", time.Now().UnixMilli()),
-		startedAt:                   time.Now(),
-		metrics:                     newRuntimeMetrics(),
-		directory:                   directorysync.NewService(),
-		keyPair:                     kp,
-		pubKeyB64:                   pubB64,
-		vapidKeys:                   vapidKeys,
-		store:                       st,
-		passwords:                   passwordStore,
-		access:                      accessSvc,
-		webUI:                       ui,
-		piCommand:                   opts.PiCommand,
-		piSessionDir:                opts.PiSessionDir,
-		agents:                      make(map[string]*managedPi),
+		providerCatalogs:    make(map[string]*providerCatalog),
+		controlRequests:     make(chan ControlRequest, 1),
+		updateNow:           opts.UpdateClock,
+		updateWatchInterval: opts.UpdateWatchInterval,
+		updateExecutable:    opts.UpdateExecutable,
+		homeDir:             homeDir,
+		listenAddr:          opts.ListenAddr,
+		relay:               newRelayRuntime(),
+		relayDialOptions:    websocket.DialOptions{HTTPClient: opts.RelayHTTPClient},
+		relayOverride:       strings.TrimSpace(opts.RelayOverride),
+		relayUseTLS:         opts.RelayUseTLS,
+		serverID:            serverID,
+		version:             ver,
+		epoch:               fmt.Sprintf("ep_%d", time.Now().UnixMilli()),
+		startedAt:           time.Now(),
+		metrics:             newRuntimeMetrics(),
+		directory:           directorysync.NewService(),
+		keyPair:             kp,
+		pubKeyB64:           pubB64,
+		vapidKeys:           vapidKeys,
+		store:               st,
+		passwords:           passwordStore,
+		access:              accessSvc,
+		webUI:               ui,
+		piCommand:           opts.PiCommand,
+		piSessionDir:        opts.PiSessionDir,
+		agentRuntime: agentRuntime{
+			agents:               make(map[string]*managedPi),
+			pendingArchiveCloses: make(map[string]*managedPi),
+			agentLoads:           make(map[string]*agentLoad),
+			lifecycleMutations:   make(map[string]int),
+			idleGates:            make(map[string]chan struct{}),
+			lifecycleGates:       make(map[string]chan struct{}),
+		},
 		terminals:                   make(map[uint8]*terminal.Session),
 		terminalSlotsByID:           make(map[string]uint8),
 		downloadTokens:              make(map[string]downloadTokenEntry),
 		setupSnapshots:              make(map[string]*setupSnapshot),
 		workspaceScripts:            make(map[string]*workspaceScript),
 		scriptPorts:                 newServicePortAllocator(),
-		agentLoads:                  make(map[string]*agentLoad),
-		lifecycleMutations:          make(map[string]int),
 		terminalUnsubscribers:       make(map[frameSink]map[string][]func()),
 		terminalDelivered:           make(map[frameSink]map[string]int64),
 		idempotentAgents:            make(map[string]string),
@@ -3364,70 +3355,6 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	}
 }
 
-// Reject overlapping requests instead of queuing an interrupt that could target the next turn.
-// Prompt can block for the whole run. Once it exposes a turn, Stop can take ownership immediately.
-type turnTransition struct{ prompting atomic.Bool }
-
-func (s *Server) beginTurnTransition(ctx context.Context, mp *managedPi, steer bool) (*turnTransition, error) {
-	previous := mp.transition.Load()
-	if previous != nil {
-		if !previous.prompting.Load() {
-			return nil, errors.New("turn change in progress")
-		}
-		if id, _ := mp.session.ActiveTurn(); id == "" {
-			return nil, errors.New("prompt start in progress")
-		}
-	}
-	change := new(turnTransition)
-	if !mp.transition.CompareAndSwap(previous, change) {
-		return nil, errors.New("turn change in progress")
-	}
-	if !steer {
-		if err := mp.interruptTurn(ctx); err != nil {
-			mp.transition.CompareAndSwap(change, nil)
-			return nil, err
-		}
-	}
-	// The runtime may have been reloaded while the provider was acknowledging the interrupt.
-	agentID := mp.recordSnapshot().ID
-	s.mu.Lock()
-	current := s.agents[agentID]
-	s.mu.Unlock()
-	if current != mp || mp.closing.Load() {
-		mp.transition.CompareAndSwap(change, nil)
-		return nil, errors.New("agent runtime changed during interruption")
-	}
-	return change, nil
-}
-
-// A provider may acknowledge Abort before the terminal event, or reject it after a natural
-// finish. Only wait while the captured turn still owns the session.
-func (mp *managedPi) interruptTurn(ctx context.Context) error {
-	sess := mp.session
-	turn, _ := sess.ActiveTurn()
-	if turn == "" && sess.Status() != "running" {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	err := sess.Abort(ctx)
-	current, _ := sess.ActiveTurn()
-	if err == nil && current == turn && (current != "" || sess.Status() == "running") {
-		err = sess.WaitForFinish(ctx)
-		current, _ = sess.ActiveTurn()
-	}
-	if current == "" && sess.Status() != "running" {
-		return nil
-	}
-	if current != turn {
-		return errors.New("active turn changed during interruption")
-	}
-	if err != nil {
-		return err
-	}
-	return errors.New("turn is still active after interruption")
-}
-
 func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
 		RequestID          string                   `json:"requestId"`
@@ -4119,92 +4046,6 @@ func (s *Server) handleWaitForFinish(ctx context.Context, sink frameSink, raw js
 	})
 }
 
-func (s *Server) ensureAgentLoaded(agentID string) (*managedPi, error) {
-	s.mu.Lock()
-	// A collection that is closing this agent's runtime holds a gate. Loading now would resurrect a
-	// runtime that is on its way out, so wait for the release first.
-	s.waitForIdleCollectionLocked(agentID)
-	s.waitForLifecycleGateLocked(agentID)
-	if s.closing {
-		s.mu.Unlock()
-		return nil, errors.New("server is closing")
-	}
-	if mp, ok := s.agents[agentID]; ok {
-		s.mu.Unlock()
-		return mp, nil
-	}
-	// Concurrent requests for the same agent must share one initialization. Without this,
-	// two requests arriving while an agent is cold both see "not loaded" and each spawns a
-	// provider process — the loser's process is orphaned and keeps the session file open.
-	if pending, ok := s.agentLoads[agentID]; ok {
-		s.mu.Unlock()
-		<-pending.done
-		s.mu.Lock()
-		if s.closing {
-			s.mu.Unlock()
-			return nil, errors.New("server is closing")
-		}
-		mp, exists := s.agents[agentID]
-		loadErr := pending.err
-		if s.agentLoads[agentID] == pending {
-			delete(s.agentLoads, agentID)
-		}
-		s.mu.Unlock()
-		if exists {
-			return mp, nil
-		}
-		if loadErr != nil {
-			return nil, loadErr
-		}
-		return nil, fmt.Errorf("agent %s failed to load", agentID)
-	}
-	load := &agentLoad{done: make(chan struct{})}
-	if s.agentLoads == nil {
-		s.agentLoads = make(map[string]*agentLoad)
-	}
-	s.agentLoads[agentID] = load
-	s.mu.Unlock()
-
-	mp, err := s.loadAgent(agentID)
-
-	s.mu.Lock()
-	load.err = err
-	close(load.done)
-	// A finished load must not stay in the map. The idle sweep reads this map to learn whether a
-	// load is in flight, and a stale entry would veto collection forever; worse, the next prompt
-	// after a collection would wait on it and be told the agent "failed to load" instead of
-	// resuming the durable session.
-	if s.agentLoads[agentID] == load {
-		delete(s.agentLoads, agentID)
-	}
-	s.mu.Unlock()
-	return mp, err
-}
-
-// loadAgent performs the actual read-and-spawn, with no locking expectations.
-func (s *Server) loadAgent(agentID string) (*managedPi, error) {
-	rec, err := s.store.GetAgent(agentID)
-	if err != nil {
-		return nil, err
-	}
-	if rec == nil {
-		return nil, fmt.Errorf("agent not found: %s", agentID)
-	}
-	// An archived agent is history, not a runnable session. Resuming it would resurrect a
-	// conversation the user removed from the sidebar and start spending tokens on it again.
-	if rec.ArchivedAt != nil {
-		return nil, fmt.Errorf("agent is archived: %s", agentID)
-	}
-	// A record pointing at a provider this build does not register cannot be resumed; say so
-	// instead of spawning a command that does not exist. A provider the user added exists only in
-	// config, so the config counts as a registration — otherwise an agent created from a profile
-	// could be created but never resumed.
-	if !providers.IsKnownProvider(rec.Provider) && !providers.IsConfiguredProvider(s.store.LoadDaemonConfig(), rec.Provider) {
-		return nil, fmt.Errorf("agent %s references unavailable provider %q", agentID, rec.Provider)
-	}
-	return s.startOrGetPiAgent(*rec)
-}
-
 // chiefProtectedPaths are the files a Chief session may read but never write: the journal, its
 // cursors and the archive position. The generated pi extension blocks a tool call that writes
 // one of them, so only the runtime ever does.
@@ -4280,37 +4121,6 @@ func closeProviderAndWait(sess providers.ManagedSession) error {
 	return sess.Close()
 }
 
-func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
-	if _, err := s.sessionProvider(rec.Provider); err != nil {
-		return nil, err
-	}
-	s.mu.Lock()
-	if s.closing {
-		s.mu.Unlock()
-		return nil, errors.New("server is closing")
-	}
-	if existing, ok := s.agents[rec.ID]; ok {
-		s.mu.Unlock()
-		return existing, nil
-	}
-	s.mu.Unlock()
-
-	before := rec.Clone()
-	sess, rec, err := s.prepareAgentSession(rec)
-	if err != nil {
-		s.revokeAgentMCPTokenQuietly(rec.ID)
-		s.revokeAgentCredentialQuietly(rec.ID)
-		return nil, err
-	}
-	rec, err = s.commitPreparedRestore(before, rec)
-	if err != nil {
-		s.revokeAgentMCPTokenQuietly(rec.ID)
-		s.revokeAgentCredentialQuietly(rec.ID)
-		return nil, errors.Join(err, closeProviderAndWait(sess))
-	}
-	return s.registerAgentSession(rec, sess)
-}
-
 func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.ManagedSession) (*managedPi, error) {
 	sessionPath := nativeSessionHandle(rec)
 	mp := &managedPi{
@@ -4328,7 +4138,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 		return nil, errors.Join(errors.New("server is closing"), closeProviderAndWait(sess))
 	}
 	persistInitially := rec.Persistence == nil && s.registerAgentPersistence()
-	s.agents[rec.ID] = mp
+	s.agentRuntime.install(rec.ID, mp)
 	s.mu.Unlock()
 	if sessionPath != "" && s.recordIsPiBacked(rec) {
 		mp.setPiSessionBaseline(sessionPath)
@@ -4772,7 +4582,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 				if registered {
 					// Whoever closed this session may not have dropped it, and a dead runtime must
 					// not stay registered or the next prompt writes into a closed pipe.
-					delete(s.agents, rec.ID)
+					s.agentRuntime.remove(rec.ID, mp)
 				}
 				s.mu.Unlock()
 				if registered {
@@ -4792,7 +4602,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 				s.mu.Unlock()
 				return
 			}
-			delete(s.agents, rec.ID)
+			s.agentRuntime.remove(rec.ID, mp)
 			s.mu.Unlock()
 			s.revokeAgentMCPTokenQuietly(rec.ID)
 			s.revokeAgentCredentialQuietly(rec.ID)
@@ -5233,12 +5043,13 @@ func (s *Server) broadcastSessionMsgContext(ctx context.Context, msgType string,
 }
 
 func (s *Server) getAgentPayload(agentID string) any {
-	s.mu.Lock()
-	mp, ok := s.agents[agentID]
-	s.mu.Unlock()
-	if ok {
-		rec := mp.mutateRecord(func(rec *store.AgentRecord) {
-			rec.LastStatus = resolveAgentStatus(rec.LastStatus, mp.session.Status())
+	if snapshot, ok := s.snapshotAgentRuntime(agentID); ok {
+		status := snapshot.agentRecord.LastStatus
+		if snapshot.session != nil {
+			status = resolveAgentStatus(status, snapshot.status())
+		}
+		rec := snapshot.runtime.mutateRecord(func(rec *store.AgentRecord) {
+			rec.LastStatus = status
 		})
 		return s.buildAgentSnapshotPayload(rec)
 	}
@@ -6328,12 +6139,6 @@ func resolveAllowedHostnames(st *store.Store) []string {
 	return nil
 }
 
-// agentLoad is one in-flight cold start, shared by every concurrent caller.
-type agentLoad struct {
-	done chan struct{}
-	err  error
-}
-
 // lastActivityOf reports when an agent last did work.
 //
 // Falls back to updatedAt for records written before LastActivityAt was maintained: a nil would
@@ -6494,10 +6299,7 @@ func (s *Server) ensureUnarchivedAgentLoaded(agentID string) (*managedPi, error)
 		// already closing it, and close only the runtime that is still registered.
 		defer s.beginLifecycleMutation(agentID)()
 		s.mu.Lock()
-		stillRegistered := s.agents[agentID] == mp
-		if stillRegistered {
-			delete(s.agents, agentID)
-		}
+		stillRegistered := s.agentRuntime.remove(agentID, mp)
 		s.mu.Unlock()
 		if stillRegistered {
 			_ = mp.closeSession()
@@ -6813,13 +6615,15 @@ func (s *Server) restartAgentSession(ctx context.Context, mp *managedPi) (*manag
 		}
 	}
 
-	restarted, err := s.startOrGetPiAgent(*stored)
+	restarted, launched, err := s.startOrGetPiAgentWith(*stored, nil)
 	if err != nil {
 		return nil, err
 	}
-	// Seed after start: the new session owns the timeline from here on, and the rows the user
-	// already sees must survive the relaunch.
-	restarted.seedHistory(previous)
+	if launched {
+		// Seed only the runtime this restart launched. A caller that joined an admitted cold start
+		// must keep the newer timeline that start loaded.
+		restarted.seedHistory(previous)
+	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	restartBase := restarted.recordSnapshot()
 	_, updated, persistErr := s.store.UpdateAgent(restartBase.ID, func(rec *store.AgentRecord) bool {
@@ -6850,10 +6654,7 @@ func (s *Server) restartAgentSession(ctx context.Context, mp *managedPi) (*manag
 func (s *Server) discardCreatedAgent(mp *managedPi, agentID string) {
 	defer s.beginLifecycleMutation(agentID)()
 	s.mu.Lock()
-	registered := s.agents[agentID] == mp
-	if registered {
-		delete(s.agents, agentID)
-	}
+	registered := s.agentRuntime.remove(agentID, mp)
 	s.mu.Unlock()
 	if registered {
 		_ = mp.closeSession()

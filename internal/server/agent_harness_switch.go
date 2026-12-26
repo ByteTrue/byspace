@@ -38,10 +38,10 @@ func (s *Server) switchAgentHarness(rec *store.AgentRecord, provider string) err
 	}
 	*rec = next
 	s.mu.Lock()
-	delete(s.agents, rec.ID)
+	retired := s.agentRuntime.take(rec.ID)
 	s.mu.Unlock()
-	if mp != nil && mp.session != nil {
-		_ = mp.closeSession()
+	if retired != nil && retired.session != nil {
+		_ = retired.closeSession()
 	}
 	s.revokeAgentMCPTokenQuietly(rec.ID)
 	s.revokeAgentCredentialQuietly(rec.ID)

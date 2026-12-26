@@ -21,6 +21,13 @@ the agent runs through `ensureAgentLoaded()`, which resumes the durable provider
 same BySpace agent ID. Provider history is not appended again when the canonical timeline is already
 primed.
 
+Every daemon-side lifecycle transition for an agent shares one owner: concurrent cold loads and
+replacement launches share one in-flight start, prompt admission and lifecycle mutations serialize
+through lifecycle gates, and provider session state is read from a runtime snapshot outside the
+server state lock. Archive and idle collection keep the runtime while an admitted provider callback
+is settling, so the callback cannot lose its persisted transition or publish into a newer segment.
+A retired runtime's late events are ignored once its replacement owns the agent record.
+
 Reload releases the old runtime before resuming its durable session: an idle provider process can
 still own an exclusive writer. A close failure retains that runtime for cleanup and blocks the
 replacement. Once closure succeeds, a failed resume leaves the durable agent closed and retryable.

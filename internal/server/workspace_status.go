@@ -285,54 +285,6 @@ func (s *Server) HasActiveAgentWork() bool {
 	if s == nil {
 		return false
 	}
-	type candidate struct {
-		record   store.AgentRecord
-		admitted int
-		session  providers.ManagedSession
-	}
-	s.mu.Lock()
-	candidates := make([]candidate, 0, len(s.agents))
-	for _, mp := range s.agents {
-		if mp == nil {
-			continue
-		}
-		candidates = append(candidates, candidate{record: mp.recordSnapshot(), admitted: mp.admittedPrompts, session: mp.session})
-	}
-	s.mu.Unlock()
-	for _, item := range candidates {
-		if item.record.ArchivedAt != nil {
-			continue
-		}
-		if item.record.LastStatus == "running" || item.admitted > 0 {
-			return true
-		}
-		if item.session != nil && len(item.session.PendingPermissions()) > 0 {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *Server) hasActiveAgentWorkLocked() bool {
-	for _, mp := range s.agents {
-		if mp == nil {
-			continue
-		}
-		record := mp.recordSnapshot()
-		if record.ArchivedAt != nil {
-			continue
-		}
-		if record.LastStatus == "running" {
-			return true
-		}
-		// A prompt the daemon admitted and has not handed to the provider yet has no turn and no
-		// status to show, so the admission is the only thing that says work is in flight.
-		if mp.admittedPrompts > 0 {
-			return true
-		}
-		if mp.session != nil && len(mp.session.PendingPermissions()) > 0 {
-			return true
-		}
-	}
-	return false
+	snapshots := s.snapshotAgentRuntimes()
+	return agentRuntimeWorkInProgress(snapshots) || agentSessionWorkPending(snapshots)
 }

@@ -216,18 +216,15 @@ func (s *Server) reloadPiRuntimeFromDisk(ctx context.Context, mp *managedPi) (*m
 // replacement never runs beside a live old process.
 func (s *Server) detachAndCloseRuntime(agentID string, mp *managedPi) error {
 	s.mu.Lock()
-	if s.agents[agentID] != mp {
+	if !s.agentRuntime.remove(agentID, mp) {
 		s.mu.Unlock()
 		return errChiefRuntimeChanged
 	}
-	delete(s.agents, agentID)
 	s.mu.Unlock()
 	if err := mp.closeSession(); err != nil && mp.session.Status() != "closed" {
 		mp.closing.Store(false)
 		s.mu.Lock()
-		if s.agents[agentID] == nil {
-			s.agents[agentID] = mp
-		}
+		s.agentRuntime.restore(agentID, mp)
 		s.mu.Unlock()
 		return fmt.Errorf("close previous runtime: %w", err)
 	}
@@ -244,17 +241,12 @@ func (s *Server) discardReplacementRuntime(agentID string, mp *managedPi) error 
 		return nil
 	}
 	s.mu.Lock()
-	wasRegistered := s.agents[agentID] == mp
-	if wasRegistered {
-		delete(s.agents, agentID)
-	}
+	wasRegistered := s.agentRuntime.remove(agentID, mp)
 	s.mu.Unlock()
 	if err := mp.closeSession(); err != nil && mp.session.Status() != "closed" {
 		mp.closing.Store(false)
 		s.mu.Lock()
-		if s.agents[agentID] == nil {
-			s.agents[agentID] = mp
-		}
+		s.agentRuntime.restore(agentID, mp)
 		s.mu.Unlock()
 		return fmt.Errorf("close replacement runtime: %w", err)
 	}
