@@ -31,6 +31,31 @@ type ompRuntimeOptions struct {
 
 // resolvePiRuntimeOptions reads the disposable effective option view. Nil means the native
 // default rather than an omitted control, so a reset cannot leave a stale adapter value.
+func validatePiProviderOptions(spec ProviderSpec, options map[string]any) error {
+	_, err := resolvePiRuntimeOptions(spec.ID, options)
+	return err
+}
+
+func validateOMPProviderOptions(spec ProviderSpec, options map[string]any) error {
+	if _, err := resolveOMPRuntimeOptions(spec.ID, options); err != nil {
+		return err
+	}
+	for _, key := range []string{"smolModel", "slowModel", "planModel"} {
+		if value := options[key]; value != nil {
+			text, ok := value.(string)
+			if !ok || strings.TrimSpace(text) == "" {
+				return invalidProviderOption(spec.ID, key, "a nonblank string")
+			}
+		}
+	}
+	if value := options["fast_mode"]; value != nil {
+		if _, ok := value.(bool); !ok {
+			return invalidProviderOption(spec.ID, "fast_mode", "a boolean")
+		}
+	}
+	return nil
+}
+
 func resolvePiRuntimeOptions(provider string, options map[string]any) (piRuntimeOptions, error) {
 	sessionDir, _, err := sessionDirOption(provider, options)
 	if err != nil {

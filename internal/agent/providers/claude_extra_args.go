@@ -208,3 +208,41 @@ func claudeExtraArgv(args []claudeExtraArg) []string {
 	}
 	return out
 }
+
+func validateClaudeProviderOptions(spec ProviderSpec, options map[string]any) error {
+	if err := validateClaudeExtraArgs(spec.ID, options); err != nil {
+		return err
+	}
+	for _, key := range []string{"fast_mode", "ultracode", "independentUltracode"} {
+		if value := options[key]; value != nil {
+			if _, ok := value.(bool); !ok {
+				return invalidProviderOption(spec.ID, key, "a boolean")
+			}
+		}
+	}
+	for _, key := range []string{"allowedTools", "disallowedTools", "additionalDirectories"} {
+		if err := validateStringArray(spec.ID, key, options[key]); err != nil {
+			return err
+		}
+	}
+	for _, key := range []string{"settings", "sandbox"} {
+		if value := options[key]; value != nil {
+			if _, ok := value.(map[string]any); !ok {
+				return invalidProviderOption(spec.ID, key, "an object")
+			}
+		}
+	}
+	settings, _ := options["settings"].(map[string]any)
+	for _, key := range []string{"env", "hooks", "mcpServers", "model", "permissions.defaultMode", "permissionMode", "defaultMode"} {
+		if _, exists := settings[key]; exists {
+			return fmt.Errorf("provider %q option settings.%s is owned by the host", spec.ID, key)
+		}
+	}
+	permissions, _ := settings["permissions"].(map[string]any)
+	for _, key := range []string{"defaultMode", "disableBypassPermissionsMode"} {
+		if _, exists := permissions[key]; exists {
+			return fmt.Errorf("provider %q option settings.permissions.%s is owned by the host", spec.ID, key)
+		}
+	}
+	return nil
+}

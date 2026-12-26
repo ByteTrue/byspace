@@ -3,7 +3,6 @@ package providers
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 )
 
@@ -27,40 +26,14 @@ func setNativeArchiveState(ctx context.Context, cfg LaunchConfig, archived bool)
 	if err != nil {
 		return false, err
 	}
-	var commandArgs []string
-	if len(argv) > 1 {
-		commandArgs = append([]string{}, argv[1:]...)
-	}
-	switch spec.Protocol {
-	case "codex-rpc":
-		if command == "" {
-			command = "codex"
-		}
-		env := cfg.Env
-		if len(env) == 0 {
-			env = os.Environ()
-		}
-		session, err := probeCodexSessionWithArgs(ctx, command, commandArgs, cfg.Cwd, env)
-		if err != nil {
-			return true, err
-		}
-		defer session.Close()
-		method := "thread/unarchive"
-		if archived {
-			method = "thread/archive"
-		}
-		_, err = session.rpcCall(ctx, method, map[string]any{"threadId": cfg.SessionHandle})
-		return true, err
-	case "opencode-http":
-		session, err := startOpenCodeSessionWithArgs(cfg, command, commandArgs)
-		if err != nil {
-			return true, err
-		}
-		defer session.Close()
-		return true, archiveOpenCodeNativeSession(ctx, session, archived)
-	default:
+	adapter, ok := DriverForProtocol(spec.Protocol)
+	if !ok {
 		return false, nil
 	}
+	return adapter.ArchiveNative(ctx, DriverArchive{
+		Launch: cfg, Spec: spec, Command: command,
+		Args: argv[min(1, len(argv)):], Archived: archived,
+	})
 }
 
 func archiveOpenCodeNativeSession(ctx context.Context, session ManagedSession, archived bool) error {
