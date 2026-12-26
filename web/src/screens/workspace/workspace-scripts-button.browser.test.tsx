@@ -110,30 +110,35 @@ function mountScripts(scripts: Scripts): void {
   );
 }
 
-function makeConnection(overrides: Record<string, unknown> = {}) {
+function makeConnection() {
   return {
-    listTunnelProviders: vi.fn(async () => ({ providers: [CLOUDFLARE, TAILSCALE_UNAVAILABLE] })),
-    openWorkspaceScriptTunnel: vi.fn(async () => ({
-      script: serviceScript("web", {
-        tunnel: {
-          exposureId: "service:ws_1:web",
-          providerId: "cloudflared",
-          state: "ready",
-          url: "https://web.trycloudflare.com",
-          stability: "ephemeral",
-          detail: null,
-          error: null,
-        },
-      }),
-      error: null,
-    })),
-    closeWorkspaceScriptTunnel: vi.fn(async () => ({
-      script: serviceScript("web"),
-      error: null,
-    })),
-    startWorkspaceScript: vi.fn(async () => ({ terminalId: "term_2", error: null })),
-    killTerminal: vi.fn(async () => ({ success: true })),
-    ...overrides,
+    host: {
+      listTunnelProviders: vi.fn(async () => ({ providers: [CLOUDFLARE, TAILSCALE_UNAVAILABLE] })),
+    },
+    workspaceGit: {
+      openWorkspaceScriptTunnel: vi.fn(async () => ({
+        script: serviceScript("web", {
+          tunnel: {
+            exposureId: "service:ws_1:web",
+            providerId: "cloudflared",
+            state: "ready",
+            url: "https://web.trycloudflare.com",
+            stability: "ephemeral",
+            detail: null,
+            error: null,
+          },
+        }),
+        error: null,
+      })),
+      closeWorkspaceScriptTunnel: vi.fn(async () => ({
+        script: serviceScript("web"),
+        error: null,
+      })),
+      startWorkspaceScript: vi.fn(async () => ({ terminalId: "term_2", error: null })),
+    },
+    terminal: {
+      killTerminal: vi.fn(async () => ({ success: true })),
+    },
   };
 }
 
@@ -158,7 +163,7 @@ describe("workspace script tunnel menu", () => {
   it("loads providers, shows unavailable reason and docs link, and opens an available provider", async () => {
     const connection = makeConnection();
     let resolveProviders: ((value: { providers: TunnelProviderInfo[] }) => void) | undefined;
-    connection.listTunnelProviders = vi.fn(
+    connection.host.listTunnelProviders = vi.fn(
       () =>
         new Promise((resolve) => {
           resolveProviders = resolve;
@@ -185,7 +190,7 @@ describe("workspace script tunnel menu", () => {
 
     await page.getByTestId("workspace-scripts-tunnel-provider-web-cloudflared").click();
     await vi.waitFor(() => {
-      expect(connection.openWorkspaceScriptTunnel).toHaveBeenCalledWith(
+      expect(connection.workspaceGit.openWorkspaceScriptTunnel).toHaveBeenCalledWith(
         "ws_1",
         "web",
         "cloudflared",
@@ -195,7 +200,7 @@ describe("workspace script tunnel menu", () => {
 
   it("shows provider loading errors and retries on demand", async () => {
     const connection = makeConnection();
-    connection.listTunnelProviders = vi
+    connection.host.listTunnelProviders = vi
       .fn()
       .mockRejectedValueOnce(new Error("providers unavailable"))
       .mockResolvedValueOnce({ providers: [CLOUDFLARE] });
@@ -211,12 +216,12 @@ describe("workspace script tunnel menu", () => {
     await expect
       .element(page.getByTestId("workspace-scripts-tunnel-provider-web-cloudflared"))
       .toBeVisible();
-    expect(connection.listTunnelProviders).toHaveBeenCalledTimes(2);
+    expect(connection.host.listTunnelProviders).toHaveBeenCalledTimes(2);
   });
 
   it("keeps provider loading and errors scoped to each script", async () => {
     const connection = makeConnection();
-    connection.listTunnelProviders = vi.fn(
+    connection.host.listTunnelProviders = vi.fn(
       async (): Promise<{ providers: TunnelProviderInfo[] }> => {
         throw new Error("providers down");
       },
@@ -234,7 +239,7 @@ describe("workspace script tunnel menu", () => {
       page.getByTestId("workspace-scripts-tunnel-provider-web-cloudflared").query(),
     ).toBeNull();
 
-    connection.listTunnelProviders = vi.fn(async () => ({ providers: [CLOUDFLARE] }));
+    connection.host.listTunnelProviders = vi.fn(async () => ({ providers: [CLOUDFLARE] }));
     await page.getByTestId("workspace-scripts-tunnel-action-worker").click();
     await expect
       .element(page.getByTestId("workspace-scripts-tunnel-provider-worker-cloudflared"))
@@ -276,7 +281,10 @@ describe("workspace script tunnel states", () => {
     expect(mocks.writeText).toHaveBeenCalledWith("https://demo.trycloudflare.com");
     await page.getByTestId("workspace-scripts-tunnel-stop-web").click();
     await vi.waitFor(() => {
-      expect(connection.closeWorkspaceScriptTunnel).toHaveBeenCalledWith("ws_1", "web");
+      expect(connection.workspaceGit.closeWorkspaceScriptTunnel).toHaveBeenCalledWith(
+        "ws_1",
+        "web",
+      );
     });
   });
 

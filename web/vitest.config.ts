@@ -47,6 +47,10 @@ export default defineConfig((env) =>
             fileParallelism: false,
             browser: {
               enabled: true,
+              // Windows can reserve port 63315. Set the override on the browser project itself.
+              api: process.env.VITEST_BROWSER_PORT
+                ? { host: "127.0.0.1", port: Number(process.env.VITEST_BROWSER_PORT) }
+                : undefined,
               provider: playwright(),
               headless: true,
               connectTimeout: 180_000,
