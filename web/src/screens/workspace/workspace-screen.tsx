@@ -25,7 +25,11 @@ import * as Clipboard from "@/platform/clipboard";
 import { useTranslation } from "react-i18next";
 import { PanelsTopLeft, Plus, Terminal, X } from "lucide-react";
 import invariant from "tiny-invariant";
-import { CompactWorkspacePreview, useCompactPreview } from "@/screens/workspace/compact-preview";
+import {
+  CompactWorkspacePreview,
+  type CompactPreviewTarget,
+  useCompactPreview,
+} from "@/screens/workspace/compact-preview";
 import { SidebarMenuToggle } from "@/components/headers/menu-header";
 import { ScreenHeader } from "@/components/headers/screen-header";
 import { ScreenTitle } from "@/components/headers/screen-title";
@@ -84,7 +88,10 @@ import type {
 } from "@/keyboard/keyboard-action-dispatcher";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
 import { normalizeWorkspaceTabTarget, workspaceTabTargetsEqual } from "@/workspace-tabs/identity";
-import { useVisibleAgentIds } from "@/screens/workspace/visible-agent-ids";
+import {
+  useWorkspaceFocusSync,
+  useWorkspaceViewedTimelines,
+} from "@/screens/workspace/use-workspace-presence";
 import {
   getHostRuntimeStore,
   useHostRuntimeConnection,
@@ -165,7 +172,10 @@ import {
   deriveWorkspaceAgentVisibility,
   workspaceAgentVisibilityEqual,
 } from "@/workspace-tabs/agent-visibility";
-import { deriveWorkspacePaneState } from "@/screens/workspace/workspace-pane-state";
+import {
+  deriveWorkspacePaneState,
+  type WorkspaceDerivedTab,
+} from "@/screens/workspace/workspace-pane-state";
 import {
   buildWorkspacePaneContentModel,
   WorkspacePaneContent,
@@ -236,6 +246,20 @@ function getWorkspaceFileLocationFields(
     return { path: null };
   }
   return { path: target.path, lineStart: target.lineStart, lineEnd: target.lineEnd };
+}
+
+function previewAgentIdFor(preview: CompactPreviewTarget | null): string | null {
+  if (preview?.kind === "agent") {
+    return preview.agentId;
+  }
+  return null;
+}
+
+function activeTabTargetFor(tab: WorkspaceDerivedTab | null): WorkspaceTabTarget | null {
+  if (!tab) {
+    return null;
+  }
+  return tab.descriptor.target;
 }
 
 function buildWorkspaceFileLocation(
@@ -1714,88 +1738,27 @@ function WorkspaceScreenContent({
       }),
     [uiTabs, workspaceLayout, unfocusedPaneId],
   );
-  const viewedTimelineSync = useSessionStore(
-    (state) => state.sessions[normalizedServerId]?.viewedTimelineSync ?? null,
-  );
   const syncFocusedPaneOnly = useMemo(
     () => isMobile || isFocusModeEnabled || !supportsDesktopPaneSplits(),
     [isFocusModeEnabled, isMobile],
   );
   const { preview, setPreview } = useCompactPreview(persistenceKey, isRouteFocused);
-  const visibleTabAgentIds = useVisibleAgentIds({
+  const previewAgentId = previewAgentIdFor(preview);
+  useWorkspaceViewedTimelines({
+    serverId: normalizedServerId,
+    workspaceKey: persistenceKey,
     layout: workspaceLayout,
     tabs: uiTabs,
     routeFocused: isRouteFocused,
     focusedPaneOnly: syncFocusedPaneOnly,
+    previewAgentId,
   });
-  const visibleAgentIds = useMemo(
-    () =>
-      preview?.kind === "agent" && !visibleTabAgentIds.includes(preview.agentId)
-        ? [...visibleTabAgentIds, preview.agentId]
-        : visibleTabAgentIds,
-    [preview, visibleTabAgentIds],
-  );
-  useEffect(() => {
-    for (const agentId of visibleAgentIds) {
-      void getHostRuntimeStore()
-        .prepareAgentTimeline(normalizedServerId, agentId)
-        .catch(() => undefined);
-    }
-  }, [normalizedServerId, visibleAgentIds]);
-  useLayoutEffect(() => {
-    if (!persistenceKey || !viewedTimelineSync) {
-      return;
-    }
-    viewedTimelineSync.replaceVisibleAgentIds(persistenceKey, visibleAgentIds);
-  }, [persistenceKey, viewedTimelineSync, visibleAgentIds]);
-  useEffect(() => {
-    if (!persistenceKey || !viewedTimelineSync) {
-      return;
-    }
-    return () => viewedTimelineSync.replaceVisibleAgentIds(persistenceKey, []);
-  }, [persistenceKey, viewedTimelineSync]);
-  const setFocusedAgentId = useSessionStore((state) => state.setFocusedAgentId);
-  const setFocusedTerminalId = useSessionStore((state) => state.setFocusedTerminalId);
-  const focusedPaneAgentId = useMemo(() => {
-    if (preview?.kind === "agent") return preview.agentId;
-    const target = focusedPaneTabState.activeTab?.descriptor.target;
-    if (target?.kind !== "agent") {
-      return null;
-    }
-    return target.agentId;
-  }, [focusedPaneTabState.activeTab, preview]);
-  const focusedPaneTerminalId = useMemo(() => {
-    const target = focusedPaneTabState.activeTab?.descriptor.target;
-    if (target?.kind !== "terminal") {
-      return null;
-    }
-    return target.terminalId;
-  }, [focusedPaneTabState.activeTab]);
-
-  useEffect(() => {
-    if (!isRouteFocused) {
-      return;
-    }
-    setFocusedAgentId(normalizedServerId, focusedPaneAgentId);
-    setFocusedTerminalId(normalizedServerId, focusedPaneTerminalId);
-  }, [
-    focusedPaneAgentId,
-    focusedPaneTerminalId,
-    isRouteFocused,
-    normalizedServerId,
-    setFocusedAgentId,
-    setFocusedTerminalId,
-  ]);
-
-  useEffect(() => {
-    if (!isRouteFocused) {
-      return;
-    }
-    return () => {
-      setFocusedAgentId(normalizedServerId, null);
-      setFocusedTerminalId(normalizedServerId, null);
-    };
-  }, [isRouteFocused, normalizedServerId, setFocusedAgentId, setFocusedTerminalId]);
+  useWorkspaceFocusSync({
+    serverId: normalizedServerId,
+    focused: isRouteFocused,
+    activeTabTarget: activeTabTargetFor(focusedPaneTabState.activeTab),
+    previewAgentId,
+  });
 
   const openWorkspaceDraftTab = useCallback(
     function openWorkspaceDraftTab(input?: {

@@ -104,7 +104,7 @@ import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
 import type { KeyboardActionDefinition } from "@/keyboard/keyboard-action-dispatcher";
 import type { MessageInputKeyboardActionKind } from "@/keyboard/actions";
 import type { FailedMessage } from "@/composer/outbox";
-import { generateMessageId } from "@/types/stream";
+import { generateMessageId } from "@/timeline/stream";
 import { trackOutboxSend } from "@/composer/track-outbox-send";
 import { submitAgentInput } from "@/composer/submit";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
@@ -114,7 +114,6 @@ import { RenderProfile } from "@/performance/render-profiler";
 import { AfterPaintPublication } from "@/composer/after-paint-publication";
 import type { ForgeSearchItem } from "@/protocol/messages";
 import type {
-  AttachmentMetadata,
   ComposerAttachment,
   UserComposerAttachment,
   WorkspaceFileComposerAttachment,
@@ -159,6 +158,7 @@ import {
 } from "@/attachments/workspace-file-drag";
 import { withTheme } from "@/app/theme-object";
 import { Button } from "@/ui/button";
+import type { AttachmentMetadata } from "@/types/attachment";
 
 const composerImageAttachmentPersister: Pick<
   AttachmentPersister,

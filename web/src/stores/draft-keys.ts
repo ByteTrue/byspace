@@ -1,4 +1,4 @@
-import { generateMessageId } from "@/types/stream";
+import { generateMessageId } from "@/timeline/stream";
 
 export const NEW_WORKSPACE_DRAFT_KEY = "new-workspace";
 const NEW_WORKSPACE_FORK_DRAFT_PREFIX = `${NEW_WORKSPACE_DRAFT_KEY}:draft:`;

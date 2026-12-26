@@ -5,9 +5,18 @@ import { PARENT_AGENT_ID_LABEL } from "@/protocol/agent-labels";
 import type { AgentPermissionRequest } from "@/protocol/agent-types";
 import { useSessionStore } from "@/stores/session-store";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
-import { isAgentArchiving, setAgentArchiving } from "@/hooks/use-archive-agent";
+import {
+  isAgentArchiving,
+  setAgentArchiving,
+  clearArchiveAgentPending,
+} from "@/hooks/use-archive-agent";
 import { queryClient } from "@/data/query-client";
-import { createUserMessage } from "@/types/stream";
+import { createInertDirectorySyncPorts } from "./ports";
+
+function clearAgentArchivePendingForTest(serverId: string, agentId: string): void {
+  clearArchiveAgentPending({ queryClient, serverId, agentId });
+}
+import { createUserMessage } from "@/timeline/stream";
 import { AgentDirectoryReplica } from "./agent-replica";
 import { AgentStoreProjection } from "@/runtime/directory-sync/internal/agent-store";
 
@@ -258,7 +267,14 @@ describe("replaceFetchedAgentDirectory", () => {
     store.setInitializingAgents(serverId, new Map([[agentId, true]]));
     setAgentArchiving({ queryClient, serverId, agentId, isArchiving: true });
 
-    new AgentStoreProjection(serverId).applyDelta({ kind: "remove", agentId });
+    new AgentStoreProjection(serverId, {
+      ...createInertDirectorySyncPorts(),
+      archive: {
+        ...createInertDirectorySyncPorts().archive,
+        clearAgentPending: (targetServerId, targetAgentId) =>
+          clearAgentArchivePendingForTest(targetServerId, targetAgentId),
+      },
+    }).applyDelta({ kind: "remove", agentId });
 
     const session = useSessionStore.getState().sessions[serverId];
     expect({

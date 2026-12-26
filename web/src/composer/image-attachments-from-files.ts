@@ -1,6 +1,6 @@
-import type { AttachmentMetadata } from "@/attachments/types";
 import { persistAttachmentFromBlob } from "@/attachments/service";
 import { resolveRasterImageMimeType } from "@/attachments/file-types";
+import type { AttachmentMetadata } from "@/types/attachment";
 
 export interface ClipboardItemLike {
   kind?: string;

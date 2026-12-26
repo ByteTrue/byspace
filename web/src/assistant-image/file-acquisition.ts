@@ -1,6 +1,6 @@
 import { cachedFilePreview, rememberFilePreview } from "@/attachments/file-preview-cache";
 import type { ImageReadInput, ImageReadResult } from "@/daemon/daemon-connection";
-import type { AttachmentMetadata } from "@/attachments/types";
+
 import { getFileNameFromPath } from "@/attachments/utils";
 import { resolveWorkspaceFilePaths } from "@/workspace/file-open";
 import type { AssistantImageSourceResolution } from "@/assistant-image/assistant-image-source";
@@ -8,6 +8,7 @@ import {
   createAssistantImageFileAcquisitionKey,
   createAssistantImageFilePreviewAttachmentId,
 } from "./acquisition-cache";
+import type { AttachmentMetadata } from "@/types/attachment";
 
 export interface ImagePreviewInput {
   id: string;

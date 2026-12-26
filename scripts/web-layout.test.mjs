@@ -10,14 +10,19 @@ import {
   baselineCountViolations,
   cyclicDirectoryCount,
   isTestFile,
+  navigationStoreImportViolations,
   restrictedLayerViolations,
   retiredAliasReferences,
   retiredClientReferences,
+  runtimeLayerViolations,
   schemaOwnershipViolations,
   setBaselineViolations,
   singleOwnerSharedFiles,
   sonnerImportViolations,
   staleSchemaBaselineEntries,
+  topLevelCallViolations,
+  typesOnlyModuleViolations,
+  valueImportSpecifiers,
 } from "./web-layout-surface.mjs";
 
 // web/src has these kinds of directory, and the kind is a rule:
@@ -99,6 +104,115 @@ test("the daemon-connection layer is daemon/, and nothing imports the retired cl
     stragglers,
     [],
     `these files still import through @/${RETIRED_DAEMON_LAYER}:\n${stragglers.join("\n")}`,
+  );
+});
+
+test("runtime depends on the transport/state core, not business features", () => {
+  const violations = runtimeLayerViolations(repoAnalysis());
+  assert.deepEqual(
+    violations,
+    [],
+    `runtime/ production modules consume feature behaviour through injected callbacks, not reverse imports:\n${violations.join("\n")}`,
+  );
+});
+
+test("runtime layer guard catches aliased and relative feature imports", () => {
+  const analysis = syntheticSources({
+    "runtime/host-runtime.ts":
+      'import { send } from "@/composer/actions";\nimport { helper } from "../hooks/use-archive-agent";',
+    "runtime/directory-sync/index.ts":
+      'import { store } from "@/stores/session-store";\nimport { setup } from "@/stores/workspace-setup-store";',
+    "stores/session-store.ts": "export const store = 1;",
+    "runtime/host-runtime.test.ts": 'import { send } from "@/composer/actions";',
+  });
+
+  assert.deepEqual(runtimeLayerViolations(analysis), [
+    "web/src/runtime/directory-sync/index.ts -> @/stores/workspace-setup-store",
+    "web/src/runtime/host-runtime.ts -> ../hooks/use-archive-agent",
+    "web/src/runtime/host-runtime.ts -> @/composer/actions",
+  ]);
+});
+
+test("stream types stay separate from stream parsing", () => {
+  const violations = typesOnlyModuleViolations(repoAnalysis(), "web/src/types/stream.ts");
+  assert.deepEqual(
+    violations,
+    [],
+    `web/src/types/stream.ts holds stream types only; keep parsing in web/src/timeline/stream.ts:\n${violations.join("\n")}`,
+  );
+  const synthetic = syntheticSources({
+    "types/stream.ts":
+      'import { parser } from "@/panels/parser";\nexport type Item = { text: string };\nexport function parse() { return parser; }',
+  });
+  assert.deepEqual(typesOnlyModuleViolations(synthetic, "web/src/types/stream.ts"), [
+    "web/src/types/stream.ts:1",
+    "web/src/types/stream.ts:3",
+  ]);
+});
+
+test("workspace route state has no import-time evaluation or app/panels reverse imports", () => {
+  const analysis = repoAnalysis();
+  const navigationStoreFile = "web/src/stores/navigation-active-workspace-store/index.ts";
+  const importViolations = navigationStoreImportViolations(analysis);
+  assert.deepEqual(
+    importViolations,
+    [],
+    `navigation-active-workspace-store must not import app/ or panels/:\n${importViolations.join("\n")}`,
+  );
+  const evaluationViolations = topLevelCallViolations(
+    analysis,
+    navigationStoreFile,
+    "hydrateLastWorkspaceSelection",
+  );
+  assert.deepEqual(
+    evaluationViolations,
+    [],
+    `workspace selection hydration starts from the app bootstrap, not module evaluation:\n${evaluationViolations.join("\n")}`,
+  );
+  const synthetic = syntheticSources({
+    "stores/navigation-active-workspace-store/index.ts":
+      'import { helper } from "@/app/helper";\nimport { row } from "@/panels/row";\nvoid hydrateLastWorkspaceSelection();',
+  });
+  assert.deepEqual(navigationStoreImportViolations(synthetic), [
+    "web/src/stores/navigation-active-workspace-store/index.ts -> @/app/helper",
+    "web/src/stores/navigation-active-workspace-store/index.ts -> @/panels/row",
+  ]);
+  assert.deepEqual(
+    topLevelCallViolations(
+      synthetic,
+      "web/src/stores/navigation-active-workspace-store/index.ts",
+      "hydrateLastWorkspaceSelection",
+    ),
+    ["web/src/stores/navigation-active-workspace-store/index.ts:3"],
+  );
+});
+
+test("workspace layout, focus, and viewed timelines meet through a port binding", () => {
+  const analysis = repoAnalysis();
+  const presenceFile = "web/src/screens/workspace/workspace-presence.ts";
+  const forbiddenImports = valueImportSpecifiers(analysis, presenceFile).filter(
+    (specifier) =>
+      specifier.startsWith("@/runtime/") ||
+      specifier === "@/stores/session-store" ||
+      specifier === "@/stores/workspace-layout-store",
+  );
+  assert.deepEqual(
+    forbiddenImports,
+    [],
+    `workspace presence publishes through ports instead of importing global stores/runtime:\n${forbiddenImports.join("\n")}`,
+  );
+  const screenSource = analysis.sources.get("web/src/screens/workspace/workspace-screen.tsx") ?? "";
+  const directCoupling = [
+    "viewedTimelineSync",
+    "prepareAgentTimeline",
+    "setFocusedAgentId",
+    "setFocusedTerminalId",
+    "useVisibleAgentIds",
+  ].filter((name) => new RegExp(`\\b${name}\\b`).test(screenSource));
+  assert.deepEqual(
+    directCoupling,
+    [],
+    `workspace-screen wires layout/focus/timeline through use-workspace-presence:\n${directCoupling.join("\n")}`,
   );
 });
 

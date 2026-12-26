@@ -411,6 +411,149 @@ export function analyzeWebSources(entries) {
   };
 }
 
+const RUNTIME_LAYER_ROOT = "web/src/runtime/";
+const RUNTIME_ALLOWED_DIRECTORIES = new Set([
+  "runtime",
+  "daemon",
+  "protocol",
+  "timeline",
+  "types",
+  "utils",
+  "platform",
+  "storage",
+  "hosts",
+  "performance",
+  "constants",
+  "lib",
+]);
+const RUNTIME_ALLOWED_STORE_FILES = new Set([
+  "web/src/stores/session-store.ts",
+  "web/src/stores/draft-keys.ts",
+]);
+
+export function runtimeLayerViolations(analysis) {
+  const violations = new Set();
+  for (const [file, imports] of analysis.importsByFile) {
+    if (isTestFile(file) || !file.startsWith(RUNTIME_LAYER_ROOT)) continue;
+    for (const edge of imports) {
+      if (!edge.internal) continue;
+      const target = edge.resolved ?? edge.candidate;
+      if (!target || !target.startsWith("web/src/")) continue;
+      const directory = target.slice("web/src/".length).split("/")[0];
+      if (RUNTIME_ALLOWED_DIRECTORIES.has(directory)) continue;
+      if (directory === "stores" && RUNTIME_ALLOWED_STORE_FILES.has(target)) continue;
+      violations.add(`${file} -> ${edge.specifier}`);
+    }
+  }
+  return [...violations].sort();
+}
+
+const NAVIGATION_STORE_ROOT = "web/src/stores/navigation-active-workspace-store/";
+
+export function navigationStoreImportViolations(analysis) {
+  const violations = [];
+  for (const [file, imports] of analysis.importsByFile) {
+    if (isTestFile(file) || !file.startsWith(NAVIGATION_STORE_ROOT)) continue;
+    for (const edge of imports) {
+      if (!edge.internal) continue;
+      const target = edge.resolved ?? edge.candidate;
+      if (!target) continue;
+      if (target.startsWith("web/src/app/") || target.startsWith("web/src/panels/")) {
+        violations.push(`${file} -> ${edge.specifier}`);
+      }
+    }
+  }
+  return violations.sort();
+}
+
+export function topLevelCallViolations(analysis, file, calleeName) {
+  const source = analysis.sources.get(file);
+  if (source === undefined) return [];
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const violations = [];
+  const visit = (node) => {
+    if (
+      ts.isFunctionDeclaration(node) ||
+      ts.isFunctionExpression(node) ||
+      ts.isArrowFunction(node)
+    ) {
+      return;
+    }
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === calleeName
+    ) {
+      const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+      violations.push(`${file}:${line}`);
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  for (const statement of sf.statements) {
+    if (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) continue;
+    if (
+      ts.isInterfaceDeclaration(statement) ||
+      ts.isTypeAliasDeclaration(statement) ||
+      ts.isFunctionDeclaration(statement)
+    ) {
+      continue;
+    }
+    visit(statement);
+  }
+  return violations;
+}
+
+export function valueImportSpecifiers(analysis, file) {
+  const source = analysis.sources.get(file);
+  if (source === undefined) return [];
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const specifiers = [];
+  for (const statement of sf.statements) {
+    if (!ts.isImportDeclaration(statement) || !statement.importClause) continue;
+    const clause = statement.importClause;
+    const named = clause.namedBindings;
+    const hasValueImport =
+      !clause.isTypeOnly &&
+      (clause.name !== undefined ||
+        (named !== undefined &&
+          (ts.isNamespaceImport(named) || named.elements.some((element) => !element.isTypeOnly))));
+    if (hasValueImport && ts.isStringLiteral(statement.moduleSpecifier)) {
+      specifiers.push(statement.moduleSpecifier.text);
+    }
+  }
+  return specifiers;
+}
+
+export function typesOnlyModuleViolations(analysis, file) {
+  const source = analysis.sources.get(file);
+  if (source === undefined) return [`${file}: missing source`];
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const violations = [];
+  for (const statement of sf.statements) {
+    if (ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) continue;
+    if (
+      ts.isExportDeclaration(statement) &&
+      (statement.isTypeOnly || statement.moduleSpecifier !== undefined)
+    ) {
+      continue;
+    }
+    if (ts.isImportDeclaration(statement)) {
+      const clause = statement.importClause;
+      if (!clause) continue;
+      const hasValueImport =
+        !clause.isTypeOnly &&
+        (clause.name !== undefined ||
+          (clause.namedBindings !== undefined &&
+            (ts.isNamespaceImport(clause.namedBindings) ||
+              clause.namedBindings.elements.some((element) => !element.isTypeOnly))));
+      if (!hasValueImport) continue;
+    }
+    violations.push(`${file}:${sf.getLineAndCharacterOfPosition(statement.getStart(sf)).line + 1}`);
+  }
+  return violations;
+}
+
 export function restrictedLayerViolations(analysis, restricted) {
   const violations = new Set();
   for (const [file, imports] of analysis.importsByFile) {

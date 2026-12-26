@@ -8,18 +8,23 @@ import {
 } from "./host-runtime-bootstrap";
 
 describe("startHostRuntimeBootstrap", () => {
-  it("boots the host registry", async () => {
+  it("boots the host registry and starts restoring the remembered workspace selection", async () => {
     const events: string[] = [];
     const store = {
       boot: async () => {
         events.push("boot");
       },
     };
+    const workspaceSelection = {
+      hydrate: async () => {
+        events.push("hydrate");
+      },
+    };
 
-    startHostRuntimeBootstrap({ store });
+    startHostRuntimeBootstrap({ store, workspaceSelection });
     await Promise.resolve();
 
-    expect(events).toEqual(["boot"]);
+    expect(events).toEqual(["boot", "hydrate"]);
   });
 });
 

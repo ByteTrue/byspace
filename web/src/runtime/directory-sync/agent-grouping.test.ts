@@ -5,7 +5,7 @@ import {
   deriveRemoteProjectKey,
   groupAgents,
 } from "./agent-grouping";
-import type { AggregatedAgent } from "@/hooks/use-aggregated-agents";
+import type { AggregatedAgent } from "@/types/agent-directory";
 
 function makeAgent(overrides: Partial<AggregatedAgent> = {}): AggregatedAgent {
   const now = new Date();

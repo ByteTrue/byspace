@@ -9,16 +9,10 @@ import {
   type WorkspaceDescriptor,
   type WorkspaceRestoreStatus,
 } from "@/stores/session-store";
-import { useWorkspaceSetupStore } from "@/stores/workspace-setup-store";
-import {
-  clearWorkspaceArchivePending,
-  confirmWorkspaceArchiveUndo,
-  isWorkspaceArchiveUndoPending,
-  shouldSuppressWorkspaceForLocalArchive,
-} from "@/contexts/session-workspace-upserts";
 import { resolveWorkspaceMapKeyByIdentity } from "@/utils/workspace-identity";
 import type { DirectoryReplicaMutation } from "@/runtime/replica-cache";
 import { DirectoryProjectionTransaction, type SessionProjectionStep } from "./session-projection";
+import { createInertDirectorySyncPorts, type DirectorySyncPorts } from "./ports";
 
 export type WorkspaceDirectoryDelta =
   | Extract<SessionOutboundMessage, { type: "workspace_update" | "project.update" }>["payload"]
@@ -105,10 +99,19 @@ export class WorkspaceDirectoryReplica {
   private projects = new Map<string, ProjectDescriptor>();
   private workspaceIdsByProject = new Map<string, Set<string>>();
 
-  constructor(private readonly serverId: string) {}
+  constructor(
+    private readonly serverId: string,
+    private readonly ports: DirectorySyncPorts = createInertDirectorySyncPorts(),
+  ) {}
+
+  private transaction(): DirectoryProjectionTransaction {
+    return new DirectoryProjectionTransaction((serverId, state) => {
+      this.ports.saveOutbox(serverId, state);
+    });
+  }
 
   applyDelta(delta: WorkspaceDirectoryDelta): DirectoryReplicaMutation[] {
-    const transaction = new DirectoryProjectionTransaction();
+    const transaction = this.transaction();
     const mutations = this.applyDeltaInto(delta, transaction);
     transaction.commit(this.serverId);
     return mutations;
@@ -121,7 +124,7 @@ export class WorkspaceDirectoryReplica {
     },
     transaction?: DirectoryProjectionTransaction,
   ): void {
-    const target = transaction ?? new DirectoryProjectionTransaction();
+    const target = transaction ?? this.transaction();
     this.replace(
       {
         workspaces: new Map([...input.workspaces, ...this.workspaces]),
@@ -141,8 +144,8 @@ export class WorkspaceDirectoryReplica {
     workspace: WorkspaceDescriptor,
     project: ProjectDescriptor | undefined,
   ): void {
-    if (shouldSuppressWorkspaceForLocalArchive({ serverId: this.serverId, workspace })) return;
-    const transaction = new DirectoryProjectionTransaction();
+    if (this.ports.archive.shouldSuppressWorkspace(this.serverId, workspace)) return;
+    const transaction = this.transaction();
     if (project) this.setProject(project, transaction);
     this.setWorkspace(workspace, transaction);
     transaction.commit(this.serverId);
@@ -152,7 +155,7 @@ export class WorkspaceDirectoryReplica {
     snapshot: WorkspaceDirectorySnapshot,
     deltas: readonly WorkspaceDirectoryDelta[],
   ): DirectoryReplicaMutation[] {
-    const transaction = new DirectoryProjectionTransaction();
+    const transaction = this.transaction();
     this.replace(snapshot, transaction);
     const mutations = deltas.flatMap((delta) => this.applyDeltaInto(delta, transaction));
     transaction.add(({ session }) =>
@@ -169,7 +172,7 @@ export class WorkspaceDirectoryReplica {
   }
 
   acceptWorkspaces(workspaces: readonly WorkspaceDescriptor[]): DirectoryReplicaMutation[] {
-    const transaction = new DirectoryProjectionTransaction();
+    const transaction = this.transaction();
     const mutations = workspaces.flatMap((workspace) =>
       this.upsertWorkspace(workspace, transaction),
     );
@@ -178,14 +181,14 @@ export class WorkspaceDirectoryReplica {
   }
 
   acceptProject(project: ProjectDescriptor): DirectoryReplicaMutation[] {
-    const transaction = new DirectoryProjectionTransaction();
+    const transaction = this.transaction();
     this.setProject(project, transaction);
     transaction.commit(this.serverId);
     return [{ kind: "project", type: "upsert", id: project.projectId, value: project }];
   }
 
   removeWorkspaceSnapshot(workspaceId: string): DirectoryReplicaMutation[] {
-    const transaction = new DirectoryProjectionTransaction();
+    const transaction = this.transaction();
     this.deleteWorkspace(workspaceId, transaction);
     transaction.commit(this.serverId);
     return [{ kind: "workspace", type: "delete", id: workspaceId }];
@@ -200,7 +203,7 @@ export class WorkspaceDirectoryReplica {
       return this.applyProjectDelta(delta, transaction);
     if (delta.kind === "remove") return this.removeWorkspace(delta, transaction);
     if (!delta.workspace.archivingAt) {
-      confirmWorkspaceArchiveUndo({ serverId: this.serverId, workspaceId: delta.workspace.id });
+      this.ports.archive.confirmWorkspaceUndo(this.serverId, delta.workspace.id);
     }
     return this.upsertWorkspace(normalizeWorkspaceDescriptor(delta.workspace), transaction);
   }
@@ -211,12 +214,12 @@ export class WorkspaceDirectoryReplica {
   ): void {
     const workspaces = new Map<string, WorkspaceDescriptor>();
     for (const [workspaceId, workspace] of snapshot.workspaces) {
-      if (!shouldSuppressWorkspaceForLocalArchive({ serverId: this.serverId, workspace })) {
+      if (!this.ports.archive.shouldSuppressWorkspace(this.serverId, workspace)) {
         workspaces.set(workspaceId, workspace);
       }
     }
     for (const [workspaceId, workspace] of this.workspaces) {
-      if (isWorkspaceArchiveUndoPending({ serverId: this.serverId, workspaceId })) {
+      if (this.ports.archive.isWorkspaceUndoPending(this.serverId, workspaceId)) {
         workspaces.set(workspaceId, workspace);
       }
     }
@@ -304,8 +307,7 @@ export class WorkspaceDirectoryReplica {
     },
     transaction: DirectoryProjectionTransaction,
   ): DirectoryReplicaMutation[] {
-    if (isWorkspaceArchiveUndoPending({ serverId: this.serverId, workspaceId: delta.id }))
-      return [];
+    if (this.ports.archive.isWorkspaceUndoPending(this.serverId, delta.id)) return [];
     this.deleteWorkspace(delta.id, transaction);
     const mutations: DirectoryReplicaMutation[] = [
       { kind: "workspace", type: "delete", id: delta.id },
@@ -320,10 +322,8 @@ export class WorkspaceDirectoryReplica {
       transaction.add(removeProjectStep(delta.removedProjectId));
       mutations.push({ kind: "project", type: "delete", id: delta.removedProjectId });
     }
-    clearWorkspaceArchivePending({ serverId: this.serverId, workspaceId: delta.id });
-    useWorkspaceSetupStore
-      .getState()
-      .removeWorkspace({ serverId: this.serverId, workspaceId: delta.id });
+    this.ports.archive.clearWorkspacePending(this.serverId, delta.id);
+    this.ports.workspaceSetup.removeWorkspace(this.serverId, delta.id);
     return mutations;
   }
 
@@ -331,12 +331,9 @@ export class WorkspaceDirectoryReplica {
     workspace: WorkspaceDescriptor,
     transaction: DirectoryProjectionTransaction,
   ): DirectoryReplicaMutation[] {
-    const undoPending = isWorkspaceArchiveUndoPending({
-      serverId: this.serverId,
-      workspaceId: workspace.id,
-    });
+    const undoPending = this.ports.archive.isWorkspaceUndoPending(this.serverId, workspace.id);
     if (undoPending && workspace.archivingAt) return [];
-    if (shouldSuppressWorkspaceForLocalArchive({ serverId: this.serverId, workspace })) {
+    if (this.ports.archive.shouldSuppressWorkspace(this.serverId, workspace)) {
       if (!this.workspaces.has(workspace.id)) return [];
       this.deleteWorkspace(workspace.id, transaction);
       return [{ kind: "workspace", type: "delete", id: workspace.id }];

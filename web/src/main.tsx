@@ -4,8 +4,11 @@ import { installCryptoPolyfills } from "@/polyfills/install-crypto-polyfills";
 import { noteHistoryEntry } from "@/navigation/workspace-route-navigation";
 import { router } from "@/app/router";
 import { bindRouter } from "@/platform/navigation";
+import { configureHostRuntimeStoreServices } from "@/runtime/host-runtime";
+import { createAppHostRuntimeServices } from "@/app/host-runtime-services";
 import "./index.css";
 
+configureHostRuntimeStoreServices(createAppHostRuntimeServices);
 installCryptoPolyfills(globalThis.crypto);
 bindRouter(router);
 // Workspace navigation replaces the host entry and pops what sits above it, so it needs to know

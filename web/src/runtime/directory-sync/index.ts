@@ -30,7 +30,7 @@ import {
   type DirectorySourceToken,
   type DirectoryTransaction,
 } from "./transaction";
-import { workspaceLabels } from "@/workspace-labels";
+import { createInertDirectorySyncPorts, type DirectorySyncPorts } from "./ports";
 import type {
   CachedDirectory,
   CachedWorkspace,
@@ -167,11 +167,23 @@ export class DirectorySync {
       markAgentError: (error: string) => void;
     },
     private readonly checkpoints?: DirectoryCheckpointStorage,
+    private readonly ports: DirectorySyncPorts = createInertDirectorySyncPorts(),
   ) {
     const persist = (mutations: readonly DirectoryReplicaMutation[]) =>
       this.persistMutations(mutations);
-    this.agents = new AgentDirectoryReplica(serverId, callbacks.onAgentStoppedRunning, persist);
-    this.workspaces = new WorkspaceDirectoryReplica(serverId);
+    this.agents = new AgentDirectoryReplica(
+      serverId,
+      callbacks.onAgentStoppedRunning,
+      persist,
+      ports,
+    );
+    this.workspaces = new WorkspaceDirectoryReplica(serverId, ports);
+  }
+
+  private transaction(): DirectoryProjectionTransaction {
+    return new DirectoryProjectionTransaction((serverId, state) => {
+      this.ports.saveOutbox(serverId, state);
+    });
   }
 
   connectionChanged(connection: DirectoryConnection): boolean {
@@ -187,7 +199,7 @@ export class DirectorySync {
     this.flushAbortedTransactions();
     this.unsubscribe?.();
     this.unsubscribe = null;
-    workspaceLabels.disconnect(this.serverId);
+    this.ports.workspaceLabels.disconnect(this.serverId);
     this.connection = connection;
     this.timelineReader = null;
     this.abortPendingSessionWaits();
@@ -310,7 +322,7 @@ export class DirectorySync {
     this.timelineReader = null;
     this.fullDemandSources.clear();
     this.routeDemandIds.clear();
-    workspaceLabels.disconnect(this.serverId);
+    this.ports.workspaceLabels.disconnect(this.serverId);
   }
 
   private hasDemand(): boolean {
@@ -404,7 +416,7 @@ export class DirectorySync {
       if (!useSessionStore.getState().sessions[this.serverId]) return;
       if (this.revision === revision) this.cursors = cached.checkpoint ?? {};
       this.cacheAccepted = true;
-      const transaction = new DirectoryProjectionTransaction();
+      const transaction = this.transaction();
       this.agents.commitCached(cached.agents, transaction);
       this.workspaces.commitCached(cached, transaction);
       transaction.commit(this.serverId);
@@ -615,7 +627,7 @@ export class DirectorySync {
 
   async connectWorkspaceLabels(): Promise<void> {
     const { daemonConnection } = this.requireOnline();
-    await workspaceLabels.connect({ serverId: this.serverId, connection: daemonConnection });
+    await this.ports.workspaceLabels.connect(this.serverId, daemonConnection);
   }
 
   acceptWorkspaces(workspaces: readonly WorkspaceDescriptor[]): void {

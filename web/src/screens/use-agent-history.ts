@@ -7,7 +7,7 @@ import type { AgentSearchMatch } from "@/protocol/messages";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
-import type { AggregatedAgent } from "@/hooks/use-aggregated-agents";
+import type { AggregatedAgent } from "@/types/agent-directory";
 import { getHostRuntimeStore, isHostRuntimeConnected, useHosts } from "@/runtime/host-runtime";
 import { buildAgentDirectoryState } from "@/runtime/directory-sync/agent-directory-sync";
 import { agentHistoryQueryKey, allAgentHistoryQueryKey } from "../hooks/agent-history-query-key";

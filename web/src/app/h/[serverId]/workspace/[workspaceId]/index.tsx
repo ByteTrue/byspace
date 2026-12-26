@@ -29,7 +29,7 @@ import {
   parseWorkspaceOpenIntent,
   type WorkspaceOpenIntent,
 } from "@/utils/host-routes";
-import { stripHostWorkspaceRouteEchoSearchFromBrowserUrlAfterCommit } from "@/app/host-route-browser";
+import { stripHostWorkspaceRouteEchoSearchFromBrowserUrlAfterCommit } from "@/navigation/workspace-route-navigation";
 import { prepareWorkspaceTab } from "@/app/workspace-navigation";
 import { RenderProfile } from "@/performance/render-profiler";
 

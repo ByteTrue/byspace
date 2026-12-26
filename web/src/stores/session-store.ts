@@ -8,10 +8,8 @@ import {
   appendSubmittedUserMessage,
   handoffCreatedAgentUserMessageToStream,
   removeSubmittedUserMessage,
-  type StreamItem,
-  type TodoEntry,
-  type UserMessageItem,
-} from "@/types/stream";
+} from "@/timeline/stream";
+import type { StreamItem, TodoEntry, UserMessageItem } from "@/types/stream";
 import {
   acceptMessageSubmission,
   beginMessageSubmission,

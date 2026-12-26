@@ -1,4 +1,4 @@
-import type { ActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
+import type { ActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store/last-workspace-selection";
 import type { Href } from "@/platform/navigation";
 import {
   buildHostRootRoute,
@@ -11,12 +11,18 @@ export interface HostRuntimeBootstrapStore {
   boot: () => Promise<void>;
 }
 
+export interface WorkspaceSelectionHydration {
+  hydrate: () => Promise<void>;
+}
+
 export interface StartHostRuntimeBootstrapInput {
   store: HostRuntimeBootstrapStore;
+  workspaceSelection: WorkspaceSelectionHydration;
 }
 
 export function startHostRuntimeBootstrap(input: StartHostRuntimeBootstrapInput): void {
   void input.store.boot();
+  void input.workspaceSelection.hydrate();
 }
 
 const WELCOME_ROUTE: Href = "/welcome";

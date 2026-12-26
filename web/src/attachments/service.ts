@@ -3,7 +3,8 @@ import { collectRetainedAttachmentIds } from "@/attachments/gc-retention";
 import { getAttachmentStore } from "@/attachments/store";
 import { compressImageBlob, shouldCompressImage } from "@/attachments/compress-image";
 import { blobToBase64 } from "@/attachments/utils";
-import type { AttachmentMetadata, SaveAttachmentInput } from "@/attachments/types";
+import type { SaveAttachmentInput } from "@/attachments/types";
+import type { AttachmentMetadata } from "@/types/attachment";
 
 const activePersistence = new Set<Promise<AttachmentMetadata>>();
 const persistedDuringGarbageCollection = new Set<string>();

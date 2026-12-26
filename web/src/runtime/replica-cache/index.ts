@@ -15,11 +15,8 @@ import {
   type ProjectDescriptor,
   type WorkspaceDescriptor,
 } from "@/stores/session-store";
-import {
-  isUnreconciledLocalUserMessage,
-  type AgentToolCallData,
-  type StreamItem,
-} from "@/types/stream";
+import { isUnreconciledLocalUserMessage } from "@/timeline/stream";
+import type { AgentToolCallData, StreamItem } from "@/types/stream";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import {
   REPLICA_SINGLETON_ROW_ID,

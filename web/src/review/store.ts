@@ -16,7 +16,7 @@ import {
   SerializedReviewDraftStateSchema,
   updateCommentInState,
 } from "@/review/state";
-import { generateMessageId } from "@/types/stream";
+import { generateMessageId } from "@/timeline/stream";
 import { buildNumberedDiffHunks, type NumberedDiffLine } from "@/git/diff-layout";
 import type { AgentAttachment } from "@/protocol/agent-attachments";
 import { createValidatedPersistStorage } from "@/storage/validated-persist-storage";

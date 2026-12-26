@@ -1,4 +1,5 @@
-import type { AttachmentMetadata, ComposerAttachment } from "@/attachments/types";
+import type { ComposerAttachment } from "@/attachments/types";
+import type { AttachmentMetadata } from "@/types/attachment";
 
 export type ImageAttachment = AttachmentMetadata;
 

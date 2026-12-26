@@ -10,12 +10,11 @@ import {
   mergeToolCallDetail,
   reduceStreamUpdate,
   streamTimelineItemIdentity,
-  type AgentToolCallItem,
-  type StreamItem,
   isAgentToolCallItem,
   upsertUserMessage,
   upsertUserMessageAcrossStream,
-} from "./stream";
+} from "@/timeline/stream";
+import type { AgentToolCallItem, StreamItem } from "@/types/stream";
 import type { AgentProvider, ToolCallDetail } from "@/protocol/agent-types";
 import type { AgentStreamEventPayload } from "@/protocol/messages";
 import { buildToolCallDisplayModel } from "@/protocol/tool-call-display";
@@ -1357,6 +1356,48 @@ describe("stream reducer canonical tool calls", () => {
       expect(state.filter(isAgentToolCallItem)).toEqual([]);
     },
   );
+
+  it("applies task-tool presentation rules to derived Claude aliases", () => {
+    const state = hydrateStreamState([
+      {
+        event: canonicalToolTimeline({
+          provider: "claude-work",
+          callId: "todo-write",
+          name: "TodoWrite",
+          status: "running",
+          input: {
+            todos: [{ content: "Task 1", status: "pending" }],
+          },
+        }),
+        timestamp: new Date("2025-01-01T11:00:00Z"),
+      },
+      {
+        event: canonicalToolTimeline({
+          provider: "claude-work",
+          callId: "task-create",
+          name: "TaskCreate",
+          status: "completed",
+          input: { subject: "Task 2" },
+        }),
+        timestamp: new Date("2025-01-01T11:00:01Z"),
+      },
+      {
+        event: canonicalToolTimeline({
+          provider: "claude-work",
+          callId: "exit-plan",
+          name: "ExitPlanMode",
+          status: "completed",
+          input: {},
+        }),
+        timestamp: new Date("2025-01-01T11:00:02Z"),
+      },
+    ]);
+
+    expect(state.filter(isAgentToolCallItem)).toEqual([]);
+    expect(
+      state.filter((item) => item.kind === "todo_list").map((item) => item.items.length),
+    ).toEqual([1]);
+  });
 
   it("preserves submitted user message images when authoritative user message arrives", () => {
     const messageId = "msg-user-images";

@@ -8,7 +8,7 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { formatTimeAgo } from "@/lib/time";
-import { type AggregatedAgent } from "@/hooks/use-aggregated-agents";
+import { type AggregatedAgent } from "@/types/agent-directory";
 import { useSessionStore } from "@/stores/session-store";
 import { Archive, ChevronRight } from "lucide-react";
 import { getProviderIcon } from "@/widgets/provider-icons";

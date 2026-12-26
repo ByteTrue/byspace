@@ -1,14 +1,11 @@
-import {
-  type AttachmentStore,
-  type AttachmentMetadata,
-  type SaveAttachmentInput,
-} from "@/attachments/types";
+import { type AttachmentStore, type SaveAttachmentInput } from "@/attachments/types";
 import {
   blobToBase64,
   generateAttachmentId,
   normalizeMimeType,
   parseDataUrl,
 } from "@/attachments/utils";
+import type { AttachmentMetadata } from "@/types/attachment";
 
 interface StoredBlobRecord {
   id: string;
