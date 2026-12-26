@@ -49,7 +49,7 @@ async function fetchCreatedAgentForWorkspace(
   workspaceId: string,
   expectedCwd = seeded.repoPath,
 ): Promise<CreatedAgentAssertion | null> {
-  const result = await seeded.connection.fetchAgents({ scope: "active" });
+  const result = await seeded.connection.agent.fetchAgents({ scope: "active" });
   const agents = result.entries
     .map((entry) => entry.agent)
     .filter((agent) => agent.cwd === expectedCwd && agent.workspaceId === workspaceId);
@@ -70,7 +70,7 @@ async function fetchWorkspaceName(
   connection: NewWorkspaceDaemonConnection,
   workspaceId: string,
 ): Promise<string | null> {
-  const result = await connection.fetchWorkspaces();
+  const result = await connection.workspaceGit.fetchWorkspaces();
   return result.entries.find((entry) => entry.id === workspaceId)?.name ?? null;
 }
 
@@ -78,7 +78,7 @@ async function fetchWorkspaceStatuses(
   connection: NewWorkspaceDaemonConnection,
   workspaceIds: string[],
 ): Promise<Record<string, string | null>> {
-  const result = await connection.fetchWorkspaces();
+  const result = await connection.workspaceGit.fetchWorkspaces();
   const entriesById = new Map(result.entries.map((entry) => [entry.id, entry.status]));
   return Object.fromEntries(
     workspaceIds.map((workspaceId) => [workspaceId, entriesById.get(workspaceId) ?? null]),
@@ -86,7 +86,7 @@ async function fetchWorkspaceStatuses(
 }
 
 async function fetchAgentStatus(seeded: SeededWorkspace, agentId: string): Promise<string | null> {
-  const result = await seeded.connection.fetchAgents({ scope: "active" });
+  const result = await seeded.connection.agent.fetchAgents({ scope: "active" });
   return result.entries.find((entry) => entry.agent.id === agentId)?.agent.status ?? null;
 }
 
@@ -201,7 +201,7 @@ test.describe("Workspace model regressions", () => {
     let secondWorkspaceId: string | null = null;
 
     try {
-      const ownedAgent = await seeded.connection.createAgent({
+      const ownedAgent = await seeded.connection.agent.createAgent({
         provider: "mock",
         cwd: seeded.repoPath,
         workspaceId: seeded.workspaceId,
@@ -209,7 +209,7 @@ test.describe("Workspace model regressions", () => {
         modeId: "load-test",
         model: "ten-second-stream",
       });
-      const secondWorkspace = await seeded.connection.createWorkspace({
+      const secondWorkspace = await seeded.connection.workspaceGit.createWorkspace({
         source: {
           kind: "worktree",
           cwd: seeded.repoPath,
@@ -236,7 +236,9 @@ test.describe("Workspace model regressions", () => {
         .toContain(`workspace-tab-agent_${ownedAgent.id}`);
     } finally {
       if (secondWorkspaceId) {
-        await seeded.connection.archiveWorkspace(secondWorkspaceId).catch(() => undefined);
+        await seeded.connection.workspaceGit
+          .archiveWorkspace(secondWorkspaceId)
+          .catch(() => undefined);
       }
       await seeded.cleanup();
     }
@@ -251,7 +253,7 @@ test.describe("Workspace model regressions", () => {
     let secondWorkspaceId: string | null = null;
 
     try {
-      const secondWorkspace = await seeded.connection.createWorkspace({
+      const secondWorkspace = await seeded.connection.workspaceGit.createWorkspace({
         source: {
           kind: "worktree",
           cwd: seeded.repoPath,
@@ -304,7 +306,9 @@ test.describe("Workspace model regressions", () => {
         });
     } finally {
       if (secondWorkspaceId) {
-        await seeded.connection.archiveWorkspace(secondWorkspaceId).catch(() => undefined);
+        await seeded.connection.workspaceGit
+          .archiveWorkspace(secondWorkspaceId)
+          .catch(() => undefined);
       }
       await seeded.cleanup();
     }
@@ -326,7 +330,7 @@ test.describe("Workspace model regressions", () => {
           providers: [{ provider: "mock", model: "ten-second-stream" }],
         },
       });
-      const added = await seedConnection.addProject(emptyRepo.path);
+      const added = await seedConnection.workspaceGit.addProject(emptyRepo.path);
       if (!added.project?.projectKey) {
         throw new Error(added.error ?? "Failed to add empty project");
       }
@@ -365,7 +369,7 @@ test.describe("Workspace model regressions", () => {
       expect(createdWorkspace.workspaceDirectory).toBe(emptyRepo.path);
     } finally {
       if (emptyProjectId) {
-        await seedConnection.removeProject(emptyProjectId).catch(() => undefined);
+        await seedConnection.workspaceGit.removeProject(emptyProjectId).catch(() => undefined);
       }
       await seedConnection.close().catch(() => undefined);
       await emptyRepo.cleanup().catch(() => undefined);
@@ -391,7 +395,7 @@ test.describe("Workspace model regressions", () => {
     let createdWorkspaceId: string | null = null;
 
     try {
-      const secondWorkspace = await seeded.connection.createWorkspace({
+      const secondWorkspace = await seeded.connection.workspaceGit.createWorkspace({
         source: {
           kind: "worktree",
           cwd: seeded.repoPath,
@@ -406,7 +410,7 @@ test.describe("Workspace model regressions", () => {
       }
       secondWorkspaceId = secondWorkspace.workspace.id;
 
-      const runningAgent = await seeded.connection.createAgent({
+      const runningAgent = await seeded.connection.agent.createAgent({
         provider: "mock",
         cwd: seeded.repoPath,
         workspaceId: seeded.workspaceId,
@@ -415,7 +419,7 @@ test.describe("Workspace model regressions", () => {
         model: "five-minute-stream",
         initialPrompt: "stay running",
       });
-      await seeded.connection.waitForAgentUpsert(
+      await seeded.connection.agent.waitForAgentUpsert(
         runningAgent.id,
         (snapshot) => snapshot.status === "running",
         15_000,
@@ -504,10 +508,14 @@ test.describe("Workspace model regressions", () => {
       });
     } finally {
       if (secondWorkspaceId) {
-        await seeded.connection.archiveWorkspace(secondWorkspaceId).catch(() => undefined);
+        await seeded.connection.workspaceGit
+          .archiveWorkspace(secondWorkspaceId)
+          .catch(() => undefined);
       }
       if (createdWorkspaceId) {
-        await seeded.connection.archiveWorkspace(createdWorkspaceId).catch(() => undefined);
+        await seeded.connection.workspaceGit
+          .archiveWorkspace(createdWorkspaceId)
+          .catch(() => undefined);
       }
       await seeded.cleanup();
     }
@@ -524,7 +532,7 @@ test.describe("Workspace model regressions", () => {
     let createdWorkspaceId: string | null = null;
 
     try {
-      const secondWorkspace = await seeded.connection.createWorkspace({
+      const secondWorkspace = await seeded.connection.workspaceGit.createWorkspace({
         source: {
           kind: "worktree",
           cwd: seeded.repoPath,
@@ -539,7 +547,7 @@ test.describe("Workspace model regressions", () => {
       }
       secondWorkspaceId = secondWorkspace.workspace.id;
 
-      const agent = await seeded.connection.createAgent({
+      const agent = await seeded.connection.agent.createAgent({
         provider: "mock",
         cwd: seeded.repoPath,
         workspaceId: seeded.workspaceId,
@@ -547,8 +555,8 @@ test.describe("Workspace model regressions", () => {
         modeId: "load-test",
         model: "ten-second-stream",
       });
-      await seeded.connection.sendAgentMessage(agent.id, "Emit synthetic plan approval.");
-      const parked = await seeded.connection.waitForFinish(agent.id, 15_000);
+      await seeded.connection.agent.sendAgentMessage(agent.id, "Emit synthetic plan approval.");
+      const parked = await seeded.connection.agent.waitForFinish(agent.id, 15_000);
       expect(parked.status).toBe("permission");
 
       await gotoWorkspace(page, seeded.workspaceId);
@@ -630,10 +638,14 @@ test.describe("Workspace model regressions", () => {
       });
     } finally {
       if (secondWorkspaceId) {
-        await seeded.connection.archiveWorkspace(secondWorkspaceId).catch(() => undefined);
+        await seeded.connection.workspaceGit
+          .archiveWorkspace(secondWorkspaceId)
+          .catch(() => undefined);
       }
       if (createdWorkspaceId) {
-        await seeded.connection.archiveWorkspace(createdWorkspaceId).catch(() => undefined);
+        await seeded.connection.workspaceGit
+          .archiveWorkspace(createdWorkspaceId)
+          .catch(() => undefined);
       }
       await seeded.cleanup();
     }
@@ -673,7 +685,9 @@ test.describe("Workspace model regressions", () => {
       await expectSubagentRowVisible(page, agents.child.id);
     } finally {
       if (childWorkspaceId) {
-        await seeded.connection.archiveWorkspace(childWorkspaceId).catch(() => undefined);
+        await seeded.connection.workspaceGit
+          .archiveWorkspace(childWorkspaceId)
+          .catch(() => undefined);
       }
       await seeded.cleanup();
     }
@@ -684,7 +698,7 @@ async function fetchWorkspaceCurrentBranch(
   connection: NewWorkspaceDaemonConnection,
   workspaceId: string,
 ): Promise<string | null> {
-  const list = await connection.fetchWorkspaces();
+  const list = await connection.workspaceGit.fetchWorkspaces();
   return list.entries.find((entry) => entry.id === workspaceId)?.gitRuntime?.currentBranch ?? null;
 }
 
@@ -693,7 +707,7 @@ async function fetchWorkspaceAgentTitle(
   workspaceId: string,
   excludeAgentId?: string,
 ): Promise<string | null> {
-  const agents = await connection.fetchAgents({ scope: "active" });
+  const agents = await connection.agent.fetchAgents({ scope: "active" });
   return (
     agents.entries.find(
       (entry) =>
@@ -781,7 +795,9 @@ test.describe("Worktree branch and session tab auto-naming", () => {
         .catch(() => undefined);
       await daemonConnection.close().catch(() => undefined);
       if (createdWorkspaceId) {
-        await seeded.connection.archiveWorkspace(createdWorkspaceId).catch(() => undefined);
+        await seeded.connection.workspaceGit
+          .archiveWorkspace(createdWorkspaceId)
+          .catch(() => undefined);
       }
       await seeded.cleanup();
     }
@@ -850,7 +866,7 @@ test.describe("Worktree branch and session tab auto-naming", () => {
         })
         .toBe(prompt);
 
-      const workspaces = await daemonConnection.fetchWorkspaces();
+      const workspaces = await daemonConnection.workspaceGit.fetchWorkspaces();
       const createdWs = workspaces.entries.find((entry) => entry.id === targetWorkspaceId);
       expect(createdWs?.gitRuntime?.currentBranch).toBe(explicitBranch);
       expect(createdWs?.name).toBe(explicitBranch);
@@ -862,7 +878,9 @@ test.describe("Worktree branch and session tab auto-naming", () => {
         .catch(() => undefined);
       await daemonConnection.close().catch(() => undefined);
       if (createdWorkspaceId) {
-        await seeded.connection.archiveWorkspace(createdWorkspaceId).catch(() => undefined);
+        await seeded.connection.workspaceGit
+          .archiveWorkspace(createdWorkspaceId)
+          .catch(() => undefined);
       }
       await seeded.cleanup();
     }

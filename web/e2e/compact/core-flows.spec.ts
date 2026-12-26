@@ -81,7 +81,7 @@ test("compact sidebar switches between workspaces and closes itself", async ({
   const first = await seedWorkspace({ repoPrefix: "compact-switch-" });
   let secondWorkspaceId: string | null = null;
   try {
-    const created = await first.connection.createWorkspace({
+    const created = await first.connection.workspaceGit.createWorkspace({
       source: {
         kind: "worktree",
         cwd: first.repoPath,
@@ -95,7 +95,7 @@ test("compact sidebar switches between workspaces and closes itself", async ({
     if (!created.workspace) throw new Error(created.error ?? "Cannot create second workspace");
     secondWorkspaceId = created.workspace.id;
 
-    const listed = await first.connection.fetchWorkspaces();
+    const listed = await first.connection.workspaceGit.fetchWorkspaces();
     const second = listed.entries.find((entry) => entry.id === secondWorkspaceId);
     if (!second) throw new Error("Second workspace is missing from fetchWorkspaces");
 
@@ -137,7 +137,9 @@ test("compact sidebar switches between workspaces and closes itself", async ({
     });
   } finally {
     if (secondWorkspaceId) {
-      await first.connection.archiveWorkspace(secondWorkspaceId).catch(() => undefined);
+      await first.connection.workspaceGit
+        .archiveWorkspace(secondWorkspaceId)
+        .catch(() => undefined);
     }
     await first.cleanup();
   }

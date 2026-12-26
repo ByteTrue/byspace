@@ -58,13 +58,13 @@ async function seedBySpaceWorkspaceWithOpenCodeSession(): Promise<OpenCodeImport
   const providerHandleId = await launchOpenCodeSessionInWorkspace(BYSPACE_REPO_PATH, prompt);
   const connection = await connectSeedConnection();
   try {
-    const createdWorkspace = await connection.createWorkspace({
+    const createdWorkspace = await connection.workspaceGit.createWorkspace({
       source: { kind: "directory", path: BYSPACE_REPO_PATH },
     });
     if (!createdWorkspace.workspace) {
       throw new Error(createdWorkspace.error ?? `Failed to create workspace ${BYSPACE_REPO_PATH}`);
     }
-    const descriptor = (await connection.listProjects()).projects.find(
+    const descriptor = (await connection.workspaceGit.listProjects()).projects.find(
       (project) => project.projectId === createdWorkspace.workspace?.projectId,
     );
     const projectKey = descriptor?.projectKey;
@@ -207,7 +207,7 @@ async function waitForImportableOpenCodeSession(
 async function findImportableOpenCodeSession(
   scenario: OpenCodeImportScenario,
 ): Promise<ImportableOpenCodeSession | null> {
-  const sessions = await scenario.workspace.connection.fetchRecentProviderSessions({
+  const sessions = await scenario.workspace.connection.agent.fetchRecentProviderSessions({
     cwd: scenario.workspace.repoPath,
     providers: ["opencode"],
     limit: 5,

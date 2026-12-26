@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
-import { createBranchSwitcherOperations } from "./branch-switcher-operations";
+import {
+  createBranchSwitcherOperations,
+  type BranchSwitcherConnection,
+} from "./branch-switcher-operations";
 
 function createRecordingConnection() {
   const cwds: string[] = [];
@@ -25,7 +27,7 @@ function createRecordingConnection() {
       cwds.push(cwd);
       return { error: null };
     },
-  } as unknown as DaemonConnection;
+  } as unknown as BranchSwitcherConnection;
   return { connection, cwds };
 }
 

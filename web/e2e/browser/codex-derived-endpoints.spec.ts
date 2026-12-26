@@ -120,7 +120,9 @@ test("Settings models launch keyed and keyless derived Codex with distinct nativ
       ).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath(`${peer.id}-launched.png`) });
     }
-    const agents = (await workspace.connection.fetchAgents()).entries.map((entry) => entry.agent);
+    const agents = (await workspace.connection.agent.fetchAgents()).entries.map(
+      (entry) => entry.agent,
+    );
     for (const peer of codexIdentity.peers) {
       expect(agents).toContainEqual(
         expect.objectContaining({ provider: peer.id, model: "fixture/model-two" }),
@@ -162,7 +164,7 @@ test("Import separates derived Codex namespaces and rejects manual cross-instanc
     await page.getByTestId("import-session-manual-handle").fill(`${local.id}-history`);
     await page.getByTestId("import-session-manual-submit").click();
     await expect(page.getByText(/different provider instance/)).toBeVisible();
-    expect((await workspace.connection.fetchAgents()).entries).toHaveLength(0);
+    expect((await workspace.connection.agent.fetchAgents()).entries).toHaveLength(0);
     await flow.close();
     for (const peer of codexIdentity.peers) {
       await flow.openFromWorkspaceHeader();

@@ -17,7 +17,7 @@ async function waitForCreatedAgentId(
   await expect
     .poll(
       async () => {
-        const result = await connection.fetchAgents({ scope: "active" });
+        const result = await connection.agent.fetchAgents({ scope: "active" });
         return result.entries
           .filter(
             (entry) =>
@@ -28,7 +28,7 @@ async function waitForCreatedAgentId(
       { timeout: 30_000 },
     )
     .toHaveLength(1);
-  const result = await connection.fetchAgents({ scope: "active" });
+  const result = await connection.agent.fetchAgents({ scope: "active" });
   const agent = result.entries.find(
     (entry) => entry.agent.cwd === input.cwd && entry.agent.workspaceId === input.workspaceId,
   );
@@ -42,7 +42,7 @@ async function fetchActiveAgentTitle(
   connection: SeedDaemonConnection,
   agentId: string,
 ): Promise<string | null> {
-  const result = await connection.fetchAgents({ scope: "active" });
+  const result = await connection.agent.fetchAgents({ scope: "active" });
   return result.entries.find((entry) => entry.agent.id === agentId)?.agent.title ?? null;
 }
 
@@ -141,7 +141,7 @@ test.describe("Workspace agent title handoff", () => {
         page.getByText(/Loading agent title|Loading\.\.\./).filter({ visible: true }),
       ).toHaveCount(0);
 
-      await workspace.connection.updateAgent(agentId, { name: generatedTitle });
+      await workspace.connection.agent.updateAgent(agentId, { name: generatedTitle });
       await expect
         .poll(() => fetchActiveAgentTitle(workspace.connection, agentId), { timeout: 10_000 })
         .toBe(generatedTitle);

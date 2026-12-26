@@ -12,21 +12,23 @@ import {
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 
 async function isActive(workspace: SeededWorkspace) {
-  const { entries } = await workspace.connection.fetchWorkspaces();
+  const { entries } = await workspace.connection.workspaceGit.fetchWorkspaces();
   return entries.some((entry) => entry.id === workspace.workspaceId);
 }
 
 test("Undo restores a workspace after another connection sees it archived", async ({ page }) => {
   const workspace = await seedWorkspace({ repoPrefix: "undo-archive-" });
   try {
-    const agent = await workspace.connection.createAgent({
+    const agent = await workspace.connection.agent.createAgent({
       provider: "mock",
       cwd: workspace.repoPath,
       workspaceId: workspace.workspaceId,
       title: "Undo session",
     });
     const archived = async () =>
-      Boolean((await workspace.connection.fetchAgent({ agentId: agent.id }))?.agent.archivedAt);
+      Boolean(
+        (await workspace.connection.agent.fetchAgent({ agentId: agent.id }))?.agent.archivedAt,
+      );
     await gotoAppShell(page);
     await waitForSidebarHydration(page);
     await clickArchiveWorkspaceMenuItem(page, workspace.workspaceId);
@@ -78,7 +80,7 @@ test("teardown failure leaves the path visible but never a stuck cleanup notice"
 }) => {
   const workspace = await seedWorkspace({ repoPrefix: "archive-residue-" });
   try {
-    const created = await workspace.connection.createWorkspace({
+    const created = await workspace.connection.workspaceGit.createWorkspace({
       source: {
         kind: "worktree",
         cwd: workspace.repoPath,
@@ -94,7 +96,7 @@ test("teardown failure leaves the path visible but never a stuck cleanup notice"
       path.join(workspaceDirectory, "byspace.json"),
       JSON.stringify({ worktree: { teardown: ["exit 7"] } }),
     );
-    await workspace.connection.checkoutRefresh(workspaceDirectory);
+    await workspace.connection.workspaceGit.checkoutRefresh(workspaceDirectory);
     await gotoAppShell(page);
     await waitForSidebarHydration(page);
     await clickArchiveWorkspaceMenuItem(page, id);

@@ -207,14 +207,14 @@ export async function startRunningMockAgent(
 
   const repo = await createTempGitRepo(opts.prefix);
   const connection = await connectSeedConnection();
-  const createdWorkspace = await connection.createWorkspace({
+  const createdWorkspace = await connection.workspaceGit.createWorkspace({
     source: { kind: "directory", path: repo.path },
   });
   if (!createdWorkspace.workspace) {
     throw new Error(createdWorkspace.error ?? "Failed to create workspace");
   }
   const workspace = createdWorkspace.workspace;
-  const agent = await connection.createAgent({
+  const agent = await connection.agent.createAgent({
     provider: "mock",
     cwd: repo.path,
     workspaceId: workspace.id,
@@ -224,7 +224,7 @@ export async function startRunningMockAgent(
   const agentUrl = `${buildHostWorkspaceRoute(serverId, workspace.id)}?open=${encodeURIComponent(`agent:${agent.id}`)}`;
   await page.goto(agentUrl);
   await expectComposerVisible(page);
-  await connection.sendAgentMessage(agent.id, opts.prompt);
+  await connection.agent.sendAgentMessage(agent.id, opts.prompt);
   await expect(page.getByRole("button", { name: /stop|cancel/i }).first()).toBeVisible({
     timeout: 30_000,
   });
@@ -234,7 +234,7 @@ export async function startRunningMockAgent(
     workspaceId: workspace.id,
     agentId: agent.id,
     cleanup: async () => {
-      await connection.removeProject(workspace.projectId).catch(() => undefined);
+      await connection.workspaceGit.removeProject(workspace.projectId).catch(() => undefined);
       await connection.close().catch(() => undefined);
       await repo.cleanup().catch(() => undefined);
     },
@@ -251,7 +251,7 @@ export async function openGithubWorkspace(
   repoPath: string,
 ): Promise<GithubWorkspaceHandle> {
   const connection = await connectWorkspaceSetupConnection();
-  const createdWorkspace = await connection.createWorkspace({
+  const createdWorkspace = await connection.workspaceGit.createWorkspace({
     source: { kind: "directory", path: repoPath },
   });
   if (!createdWorkspace.workspace) {
@@ -263,7 +263,7 @@ export async function openGithubWorkspace(
   await waitForTabBar(page);
   return {
     cleanup: async () => {
-      await connection.removeProject(workspace.projectId).catch(() => undefined);
+      await connection.workspaceGit.removeProject(workspace.projectId).catch(() => undefined);
       await connection.close().catch(() => undefined);
     },
   };

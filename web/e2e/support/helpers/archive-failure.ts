@@ -1,6 +1,7 @@
 import { mkdir, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
 import path from "node:path";
+import type { SeedDaemonConnection } from "./seed-connection";
 
 export interface BrokenAgentRecordWrite {
   repair(): Promise<void>;
@@ -49,16 +50,14 @@ export function requireTestHome(): string {
 }
 
 export interface ArchiveFailureConnection {
-  fetchAgent(options: {
-    agentId: string;
-  }): Promise<{ agent: { archivedAt?: string | null } } | null>;
+  agent: Pick<SeedDaemonConnection["agent"], "fetchAgent">;
 }
 
 export async function fetchArchivedAt(
   connection: ArchiveFailureConnection,
   agentId: string,
 ): Promise<string | null> {
-  const result = await connection.fetchAgent({ agentId });
+  const result = await connection.agent.fetchAgent({ agentId });
   return result?.agent.archivedAt ?? null;
 }
 

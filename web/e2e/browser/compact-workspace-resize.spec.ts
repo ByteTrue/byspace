@@ -23,10 +23,11 @@ test("accepted terminal creation survives widening while the tabs sheet closes",
     gate.releaseHeldConnectionRequest();
     await expect(page.locator('[data-testid="terminal-surface"]:visible')).toHaveCount(1);
   } finally {
-    const terminals = await session.connection.listTerminals(session.cwd, undefined, {
+    const terminals = await session.connection.terminal.listTerminals(session.cwd, undefined, {
       workspaceId: session.workspaceId,
     });
-    for (const terminal of terminals.terminals) await session.connection.killTerminal(terminal.id);
+    for (const terminal of terminals.terminals)
+      await session.connection.terminal.killTerminal(terminal.id);
     await session.cleanup();
   }
 });

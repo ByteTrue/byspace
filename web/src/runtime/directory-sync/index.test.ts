@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createSqliteReplicaCacheFixture } from "@/test/sqlite-replica-row-store";
-import type { DaemonConnection, FetchAgentTimelinePayload } from "@/daemon/daemon-connection";
+import type {
+  AgentClient,
+  DaemonConnection,
+  FetchAgentTimelinePayload,
+  WorkspaceGitClient,
+} from "@/daemon/daemon-connection";
 import type { SessionOutboundMessage } from "@/protocol/messages";
 import {
   normalizeProjectDescriptor,
@@ -16,12 +21,12 @@ import {
   type DirectoryCheckpointStorage,
 } from "./index";
 
-type WorkspaceFetchResult = Awaited<ReturnType<DaemonConnection["fetchWorkspaces"]>>;
-type ProjectListResult = Awaited<ReturnType<DaemonConnection["listProjects"]>>;
-type AgentFetchResult = Awaited<ReturnType<DaemonConnection["fetchAgents"]>>;
+type WorkspaceFetchResult = Awaited<ReturnType<WorkspaceGitClient["fetchWorkspaces"]>>;
+type ProjectListResult = Awaited<ReturnType<WorkspaceGitClient["listProjects"]>>;
+type AgentFetchResult = Awaited<ReturnType<AgentClient["fetchAgents"]>>;
 
 class FakeDirectoryConnection {
-  fetchAgentTimeline!: DaemonConnection["fetchAgentTimeline"];
+  fetchAgentTimeline!: AgentClient["fetchAgentTimeline"];
   private readonly rawListeners = new Set<(message: SessionOutboundMessage) => void>();
 
   get host() {
@@ -33,7 +38,7 @@ class FakeDirectoryConnection {
       fetchAgents: (options?: unknown) => this.fetchAgents(options),
       fetchAgentTimeline: (
         agentId: string,
-        options?: Parameters<DaemonConnection["fetchAgentTimeline"]>[1],
+        options?: Parameters<AgentClient["fetchAgentTimeline"]>[1],
       ) => this.fetchAgentTimeline(agentId, options),
     };
   }
@@ -99,9 +104,7 @@ class FakeDirectoryConnection {
     return complete;
   }
 
-  async fetchAgents(
-    options?: unknown,
-  ): Promise<Awaited<ReturnType<DaemonConnection["fetchAgents"]>>> {
+  async fetchAgents(options?: unknown): Promise<Awaited<ReturnType<AgentClient["fetchAgents"]>>> {
     this.fetchAgentsCalls += 1;
     this.lastAgentOptions = options;
     if (this.pendingAgentFetch) {
@@ -155,7 +158,7 @@ class FakeDirectoryConnection {
   }
 
   async listWorkspaceLabels(): Promise<
-    Awaited<ReturnType<DaemonConnection["listWorkspaceLabels"]>>
+    Awaited<ReturnType<WorkspaceGitClient["listWorkspaceLabels"]>>
   > {
     return {
       requestId: "labels",

@@ -209,12 +209,12 @@ test.describe("Projects settings", () => {
     const selection = { mode: "custom" as const, skills: ["byspace"] };
 
     try {
-      const initialSave = await connection.saveAgentSkillsSelection(selection, [
+      const initialSave = await connection.agent.saveAgentSkillsSelection(selection, [
         "agents",
         "claude",
       ]);
       if (initialSave.confirmationRequired) {
-        await connection.saveAgentSkillsSelection(
+        await connection.agent.saveAgentSkillsSelection(
           selection,
           ["agents", "claude"],
           initialSave.confirmationRequired.removals,
@@ -232,7 +232,7 @@ test.describe("Projects settings", () => {
       // The daemon installs the setup skill before the draft opens; slow under parallel workers.
       await expect(page).toHaveURL(/\/new\?/, { timeout: 30_000 });
       await expect
-        .poll(async () => connection.getAgentSkillsStatus())
+        .poll(async () => connection.agent.getAgentSkillsStatus())
         .toMatchObject({
           installed: expect.arrayContaining(["byspace-project-setup"]),
           selection: {
@@ -243,7 +243,7 @@ test.describe("Projects settings", () => {
       await expectNewWorkspaceDraft(page, projectSetupPrompt);
       expect(await readProjectConfigFile(editableProject)).toBe(before);
     } finally {
-      await connection
+      await connection.agent
         .saveAgentSkillsSelection({ mode: "all" }, ["agents", "claude"])
         .catch(() => undefined);
       await connection.close().catch(() => undefined);
@@ -268,7 +268,7 @@ test.describe("Projects settings", () => {
       await expectProjectSettingsFormVisible(page);
     } finally {
       if (projectId) {
-        await connection.removeProject(projectId).catch(() => undefined);
+        await connection.workspaceGit.removeProject(projectId).catch(() => undefined);
       }
       await connection.close().catch(() => undefined);
       await repo.cleanup().catch(() => undefined);

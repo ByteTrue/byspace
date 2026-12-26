@@ -111,11 +111,11 @@ for (const width of [320, 390]) {
         page.locator('[data-testid="terminal-surface"]').filter({ visible: true }).first(),
       ).toBeVisible({ timeout: 30_000 });
     } finally {
-      const terminals = await session.connection.listTerminals(session.cwd, undefined, {
+      const terminals = await session.connection.terminal.listTerminals(session.cwd, undefined, {
         workspaceId: session.workspaceId,
       });
       for (const terminal of terminals.terminals) {
-        await session.connection.killTerminal(terminal.id);
+        await session.connection.terminal.killTerminal(terminal.id);
       }
       await session.cleanup();
     }
@@ -132,7 +132,7 @@ for (const width of [320, 390]) {
     });
     try {
       await openAgentRoute(page, session);
-      const second = await session.connection.createAgent({
+      const second = await session.connection.agent.createAgent({
         provider: "mock",
         cwd: session.cwd,
         workspaceId: session.workspaceId,

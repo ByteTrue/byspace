@@ -85,7 +85,7 @@ async function createMergedPullRequestScenario(): Promise<MergedPullRequestScena
     if (!pullRequest) {
       throw new Error("Expected the merged pull request fixture");
     }
-    const created = await workspaceConnection.createBySpaceWorktree({
+    const created = await workspaceConnection.workspaceGit.createBySpaceWorktree({
       cwd: checkout.path,
       action: "checkout",
       checkoutSource: {
@@ -100,12 +100,12 @@ async function createMergedPullRequestScenario(): Promise<MergedPullRequestScena
     }
 
     const workspace = created.workspace;
-    cleanups.push(() => workspaceConnection.removeProject(workspace.projectId));
+    cleanups.push(() => workspaceConnection.workspaceGit.removeProject(workspace.projectId));
     cleanups.push(() =>
       archiveWorkspaceFromDaemon(workspaceConnection, workspace.workspaceDirectory),
     );
     const agentTitle = `Auto-archive latch ${Date.now()}`;
-    const agent = await agentConnection.createAgent({
+    const agent = await agentConnection.agent.createAgent({
       provider: "mock",
       model: "ten-second-stream",
       modeId: "load-test",
@@ -113,7 +113,7 @@ async function createMergedPullRequestScenario(): Promise<MergedPullRequestScena
       workspaceId: workspace.id,
       title: agentTitle,
     });
-    await agentConnection.waitForAgentUpsert(
+    await agentConnection.agent.waitForAgentUpsert(
       agent.id,
       (snapshot) => snapshot.status === "idle",
       30_000,
@@ -124,16 +124,18 @@ async function createMergedPullRequestScenario(): Promise<MergedPullRequestScena
       workspaceId: workspace.id,
       autoArchive: async () => {
         await workspaceConnection.patchDaemonConfig({ autoArchiveAfterMerge: true });
-        await workspaceConnection.checkoutRefresh(workspace.workspaceDirectory);
+        await workspaceConnection.workspaceGit.checkoutRefresh(workspace.workspaceDirectory);
         await expect
-          .poll(() => agentConnection.fetchAgent({ agentId: agent.id }), { timeout: 30_000 })
+          .poll(() => agentConnection.agent.fetchAgent({ agentId: agent.id }), { timeout: 30_000 })
           .toMatchObject({ agent: { archivedAt: expect.any(String) } });
         await expect
           .poll(() => existsSync(workspace.workspaceDirectory), { timeout: 30_000 })
           .toBe(false);
       },
       refreshMergedPullRequest: async () => {
-        const refresh = await workspaceConnection.checkoutRefresh(workspace.workspaceDirectory);
+        const refresh = await workspaceConnection.workspaceGit.checkoutRefresh(
+          workspace.workspaceDirectory,
+        );
         if (!refresh.success) {
           throw new Error(`Failed to refresh restored workspace: ${String(refresh.error)}`);
         }
@@ -143,9 +145,9 @@ async function createMergedPullRequestScenario(): Promise<MergedPullRequestScena
         await expect
           .poll(
             async () => {
-              const descriptor = (await workspaceConnection.fetchWorkspaces()).entries.find(
-                (entry) => entry.id === workspace.id,
-              );
+              const descriptor = (
+                await workspaceConnection.workspaceGit.fetchWorkspaces()
+              ).entries.find((entry) => entry.id === workspace.id);
               if (!descriptor) {
                 return "archived";
               }

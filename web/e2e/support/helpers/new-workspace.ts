@@ -1,6 +1,11 @@
 import { expect, type BrowserContext, type Page } from "@playwright/test";
 import type { CreateAgentRequestMessage } from "@/protocol/messages";
-import type { DaemonConnection as InternalDaemonConnection } from "@/daemon/daemon-connection";
+import type {
+  AgentClient,
+  DaemonConnection as InternalDaemonConnection,
+  TerminalClient,
+  WorkspaceGitClient,
+} from "@/daemon/daemon-connection";
 import { decodeWorkspaceIdFromPathSegment } from "@/utils/host-routes";
 import { connectToDaemon } from "./daemon-connection-loader";
 import { daemonWsRoutePattern } from "./daemon-port";
@@ -11,27 +16,29 @@ import { withProjectOwnership } from "./project-ownership";
 
 type NewWorkspaceDaemonConnection = Pick<
   InternalDaemonConnection,
-  | "addProject"
-  | "archiveBySpaceWorktree"
-  | "archiveWorkspace"
-  | "checkoutRefresh"
-  | "close"
-  | "connect"
-  | "createBySpaceWorktree"
-  | "createWorkspace"
-  | "fetchAgents"
-  | "fetchWorkspaces"
-  | "getBySpaceWorktreeList"
-  | "getDaemonConfig"
-  | "inspectWorkspaceRecovery"
-  | "listProjects"
-  | "listTerminals"
-  | "on"
-  | "patchDaemonConfig"
-  | "removeProject"
->;
+  "close" | "connect" | "getDaemonConfig" | "on" | "patchDaemonConfig"
+> & {
+  agent: Pick<AgentClient, "fetchAgents">;
+  workspaceGit: Pick<
+    WorkspaceGitClient,
+    | "addProject"
+    | "archiveBySpaceWorktree"
+    | "archiveWorkspace"
+    | "checkoutRefresh"
+    | "createBySpaceWorktree"
+    | "createWorkspace"
+    | "fetchWorkspaces"
+    | "getBySpaceWorktreeList"
+    | "inspectWorkspaceRecovery"
+    | "listProjects"
+    | "removeProject"
+  >;
+  terminal: Pick<TerminalClient, "listTerminals">;
+};
 
-type CreateWorkspacePayload = Awaited<ReturnType<NewWorkspaceDaemonConnection["createWorkspace"]>>;
+type CreateWorkspacePayload = Awaited<
+  ReturnType<NewWorkspaceDaemonConnection["workspaceGit"]["createWorkspace"]>
+>;
 type WorkspacePayload = Pick<CreateWorkspacePayload, "error" | "workspace">;
 type WorkspaceDescriptor = NonNullable<CreateWorkspacePayload["workspace"]>;
 
@@ -64,7 +71,7 @@ async function openedProjectFromWorkspace(
   connection: NewWorkspaceDaemonConnection,
   workspace: WorkspaceDescriptor,
 ): Promise<OpenedProject> {
-  const payload = await connection.listProjects();
+  const payload = await connection.workspaceGit.listProjects();
   const project = payload.projects.find((candidate) => candidate.projectId === workspace.projectId);
   if (!project?.projectKey) {
     throw new Error(`Project ${workspace.projectId} has no project key`);
@@ -83,7 +90,7 @@ async function fetchWorkspaceById(
   connection: NewWorkspaceDaemonConnection,
   workspaceId: string,
 ): Promise<WorkspaceDescriptor | null> {
-  const payload = await connection.fetchWorkspaces();
+  const payload = await connection.workspaceGit.fetchWorkspaces();
   return payload.entries.find((entry) => entry.id === workspaceId) ?? null;
 }
 
@@ -131,7 +138,7 @@ export async function openProjectViaDaemon(
   repoPath: string,
 ): Promise<OpenedProject> {
   const workspace = requireWorkspace(
-    await connection.createWorkspace({
+    await connection.workspaceGit.createWorkspace({
       source: { kind: "directory", path: repoPath },
     }),
   );
@@ -143,13 +150,13 @@ export async function addProjectViaDaemon(
   connection: NewWorkspaceDaemonConnection,
   repoPath: string,
 ): Promise<RegisteredProject> {
-  const added = await connection.addProject(repoPath);
+  const added = await connection.workspaceGit.addProject(repoPath);
   if (added.error || !added.project) {
     throw new Error(added.error ?? `project.add returned no project for ${repoPath}`);
   }
   const projectKey =
     added.project.projectKey ??
-    (await connection.listProjects()).projects.find(
+    (await connection.workspaceGit.listProjects()).projects.find(
       (candidate) => candidate.projectId === added.project?.projectId,
     )?.projectKey;
   if (!projectKey) {
@@ -167,7 +174,7 @@ export async function archiveWorkspaceFromDaemon(
   workspaceDirectory: string,
   options?: { scope?: "workspace" | "worktree" },
 ): Promise<void> {
-  const payload = await connection.archiveBySpaceWorktree({
+  const payload = await connection.workspaceGit.archiveBySpaceWorktree({
     worktreePath: workspaceDirectory,
     ...(options?.scope !== undefined ? { scope: options.scope } : {}),
   });
@@ -183,7 +190,7 @@ export async function archiveLocalWorkspaceFromDaemon(
   connection: NewWorkspaceDaemonConnection,
   workspaceId: string,
 ): Promise<void> {
-  const payload = await connection.archiveWorkspace(workspaceId);
+  const payload = await connection.workspaceGit.archiveWorkspace(workspaceId);
   if (payload.error) {
     throw new Error(payload.error);
   }
@@ -196,7 +203,7 @@ export async function createWorktreeViaDaemon(
   connection: NewWorkspaceDaemonConnection,
   input: { cwd: string; slug: string },
 ): Promise<OpenedProject> {
-  const payload = await connection.createBySpaceWorktree({
+  const payload = await connection.workspaceGit.createBySpaceWorktree({
     cwd: input.cwd,
     worktreeSlug: input.slug,
   });
@@ -767,7 +774,7 @@ export async function delayBrowserWorkspaceCreatedResponse(
 }
 
 type WorkspaceEntry = Awaited<
-  ReturnType<NewWorkspaceDaemonConnection["fetchWorkspaces"]>
+  ReturnType<NewWorkspaceDaemonConnection["workspaceGit"]["fetchWorkspaces"]>
 >["entries"][number];
 
 /**
@@ -784,7 +791,7 @@ export async function waitForCreatedWorkspace(
   await expect
     .poll(
       async () => {
-        const payload = await connection.fetchWorkspaces();
+        const payload = await connection.workspaceGit.fetchWorkspaces();
         created = payload.entries.find((entry) => !knownWorkspaceIds.has(entry.id));
         return created !== undefined;
       },
@@ -801,7 +808,7 @@ export async function countWorkspaceAgents(
   connection: NewWorkspaceDaemonConnection,
   workspaceId: string,
 ): Promise<number> {
-  const payload = await connection.fetchAgents({ filter: { includeArchived: true } });
+  const payload = await connection.agent.fetchAgents({ filter: { includeArchived: true } });
   return payload.entries.filter((entry) => entry.agent.workspaceId === workspaceId).length;
 }
 
@@ -809,6 +816,6 @@ export async function countWorkspaceTerminals(
   connection: NewWorkspaceDaemonConnection,
   workspaceId: string,
 ): Promise<number> {
-  const payload = await connection.listTerminals(undefined, undefined, { workspaceId });
+  const payload = await connection.terminal.listTerminals(undefined, undefined, { workspaceId });
   return payload.terminals.length;
 }

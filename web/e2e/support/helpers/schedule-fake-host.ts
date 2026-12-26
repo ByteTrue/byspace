@@ -108,7 +108,7 @@ function getRequestId(request: SessionRequest): string {
 export async function buildFakeScheduleHostWorkspace(
   workspace: SeededWorkspace,
 ): Promise<FakeScheduleHostWorkspace> {
-  const workspaceList = await workspace.connection.fetchWorkspaces({
+  const workspaceList = await workspace.connection.workspaceGit.fetchWorkspaces({
     filter: { projectId: workspace.projectId },
   });
   const baseWorkspace = workspaceList.entries.find((entry) => entry.id === workspace.workspaceId);

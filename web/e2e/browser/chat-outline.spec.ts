@@ -133,11 +133,11 @@ test.describe("desktop chat outline", () => {
       page,
     }) => {
       const prompt = "chat outline live turn reading position";
-      await agent.connection.sendAgentMessage(agent.agentId, prompt);
+      await agent.connection.agent.sendAgentMessage(agent.agentId, prompt);
       try {
         await expectLiveTurnPromptAboveFoldAndActive(page, prompt, LOADED_TURNS + 1);
       } finally {
-        await agent.connection.waitForFinish(agent.agentId, 15_000);
+        await agent.connection.agent.waitForFinish(agent.agentId, 15_000);
       }
     });
   });

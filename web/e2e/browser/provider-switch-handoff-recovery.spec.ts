@@ -350,7 +350,7 @@ test("uncertain provider handoff requires explicit recovery without resending co
         exact: true,
       }),
     ).toBeVisible({ timeout: 30_000 });
-    const before = await workspace.connection.fetchAgents({ scope: "active" });
+    const before = await workspace.connection.agent.fetchAgents({ scope: "active" });
     const sourceAgent = before.entries.find(
       (entry) => entry.agent.provider === "switch-source",
     )?.agent;

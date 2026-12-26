@@ -46,7 +46,7 @@ export class TerminalE2EHarness {
   static async create(input: { tempPrefix: string }): Promise<TerminalE2EHarness> {
     const tempRepo = await createTempGitRepo(input.tempPrefix);
     const connection = await connectSeedConnection();
-    const seedResult = await connection.createWorkspace({
+    const seedResult = await connection.workspaceGit.createWorkspace({
       source: { kind: "directory", path: tempRepo.path },
     });
     if (!seedResult.workspace) {
@@ -63,7 +63,7 @@ export class TerminalE2EHarness {
   }
 
   async cleanup(): Promise<void> {
-    await this.connection.removeProject(this.projectId).catch(() => {});
+    await this.connection.workspaceGit.removeProject(this.projectId).catch(() => {});
     await this.connection.close().catch(() => {});
     await this.tempRepo.cleanup().catch(() => {});
   }
@@ -77,7 +77,7 @@ export class TerminalE2EHarness {
             workspaceId: this.workspaceId,
           }
         : { workspaceId: this.workspaceId };
-    const result = await this.connection.createTerminal(
+    const result = await this.connection.terminal.createTerminal(
       this.tempRepo.path,
       input.name,
       undefined,
@@ -98,7 +98,7 @@ export class TerminalE2EHarness {
     const timeoutMs = input.timeoutMs ?? 10_000;
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      const result = await this.connection.listTerminals(this.tempRepo.path, undefined, {
+      const result = await this.connection.terminal.listTerminals(this.tempRepo.path, undefined, {
         workspaceId: this.workspaceId,
       });
       const terminal = result.terminals.find((entry) => entry.id === input.terminalId);
@@ -121,7 +121,7 @@ export class TerminalE2EHarness {
   }
 
   async killTerminal(terminalId: string): Promise<void> {
-    await this.connection.killTerminal(terminalId).catch(() => {});
+    await this.connection.terminal.killTerminal(terminalId).catch(() => {});
   }
 
   async openTerminal(page: Page, input: { terminalId: string }): Promise<void> {

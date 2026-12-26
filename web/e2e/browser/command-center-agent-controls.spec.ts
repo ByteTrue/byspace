@@ -60,7 +60,7 @@ test.describe("Command Center agent controls", () => {
     try {
       // A stale runtime mode makes selecting the provider's supported mode
       // exercise the live setting RPC instead of the selected-row no-op.
-      await workspace.connection.setAgentMode(workspace.agentId, "legacy-mode");
+      await workspace.connection.agent.setAgentMode(workspace.agentId, "legacy-mode");
       await openAgentRoute(page, {
         workspaceId: workspace.workspaceId,
         agentId: workspace.agentId,
@@ -99,7 +99,7 @@ test.describe("Command Center agent controls", () => {
       modeId: "approval-test",
     });
     try {
-      const focused = await workspace.connection.createAgent({
+      const focused = await workspace.connection.agent.createAgent({
         provider: "mock",
         cwd: workspace.cwd,
         workspaceId: workspace.workspaceId,
@@ -206,7 +206,7 @@ test.describe("Command Center agent controls", () => {
       model: "five-minute-stream",
     });
     try {
-      await workspace.connection.setAgentMode(workspace.agentId, "approval-test");
+      await workspace.connection.agent.setAgentMode(workspace.agentId, "approval-test");
       const input = await openCommandCenterForAgent(page, workspace);
       await input.fill("load");
       await page.keyboard.press("Enter");
@@ -231,7 +231,7 @@ test.describe("Command Center agent controls", () => {
       model: "five-minute-stream",
     });
     try {
-      await workspace.connection.setAgentMode(workspace.agentId, "legacy-mode");
+      await workspace.connection.agent.setAgentMode(workspace.agentId, "legacy-mode");
       await openAgentRoute(page, {
         workspaceId: workspace.workspaceId,
         agentId: workspace.agentId,
@@ -278,7 +278,7 @@ test.describe("Command Center agent controls", () => {
       model: "five-minute-stream",
     });
     try {
-      await workspace.connection.setAgentMode(workspace.agentId, "approval-test");
+      await workspace.connection.agent.setAgentMode(workspace.agentId, "approval-test");
       const input = await openCommandCenterForAgent(page, workspace);
       await input.fill("loa");
       // Moves the highlight onto a model row, which still matches after the next keystroke.

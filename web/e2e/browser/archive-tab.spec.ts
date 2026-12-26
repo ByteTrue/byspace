@@ -35,7 +35,7 @@ test.describe("Archive tab reconciliation", () => {
   test.beforeAll(async () => {
     tempRepo = await createTempGitRepo("archive-tab-");
     connection = await connectSeedConnection();
-    const created = await connection.createWorkspace({
+    const created = await connection.workspaceGit.createWorkspace({
       source: { kind: "directory", path: tempRepo.path },
     });
     if (!created.workspace) {
@@ -46,7 +46,7 @@ test.describe("Archive tab reconciliation", () => {
   });
 
   test.afterAll(async () => {
-    await connection?.removeProject(projectId).catch(() => undefined);
+    await connection?.workspaceGit.removeProject(projectId).catch(() => undefined);
     await connection?.close().catch(() => undefined);
     await tempRepo?.cleanup();
   });

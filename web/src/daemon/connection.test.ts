@@ -159,9 +159,9 @@ test("SDK listeners preserve the app's explicit timeline membership", async () =
     const ready = h.connection.connect();
     h.open();
     await ready;
-    await h.connection.setAgentTimelineSubscription(["visible"]);
-    const off = h.connection.subscribeAgentTimeline("plugin", () => {});
-    await h.connection.setAgentTimelineSubscription(["next"]);
+    await h.connection.agent.setAgentTimelineSubscription(["visible"]);
+    const off = h.connection.agent.subscribeAgentTimeline("plugin", () => {});
+    await h.connection.agent.setAgentTimelineSubscription(["next"]);
     expect(h.sent.at(-1)?.message?.agentIds).toEqual(["next", "plugin"]);
     off();
     expect(h.sent.at(-1)?.message?.agentIds).toEqual(["next"]);
@@ -176,8 +176,8 @@ test("timeline readiness waits for daemon acknowledgement, including shared list
     const connect = h.connection.connect();
     h.open();
     await connect;
-    const first = h.connection.subscribeAgentTimeline("agent", () => {});
-    const second = h.connection.subscribeAgentTimeline("agent", () => {});
+    const first = h.connection.agent.subscribeAgentTimeline("agent", () => {});
+    const second = h.connection.agent.subscribeAgentTimeline("agent", () => {});
     expect(first.ready).toBeInstanceOf(Promise);
     let ready = false;
     void second.ready.then(() => {
@@ -193,7 +193,7 @@ test("timeline readiness waits for daemon acknowledgement, including shared list
     await Promise.all([first.ready, second.ready]);
     expect(ready).toBe(true);
     h.disconnect();
-    const third = h.connection.subscribeAgentTimeline("agent", () => {});
+    const third = h.connection.agent.subscribeAgentTimeline("agent", () => {});
     let reconnected = false;
     void third.ready.then(() => {
       return (reconnected = true);
@@ -255,8 +255,8 @@ test("an unresolved provider reference is fetched again after reconnect", async 
 test("timeline readiness remains pending before connect and rejects when released", async () => {
   const h = connection();
   try {
-    const release = h.connection.subscribeAgentTimeline("agent", () => {});
-    const canceled = h.connection.subscribeAgentTimeline("canceled", () => {});
+    const release = h.connection.agent.subscribeAgentTimeline("agent", () => {});
+    const canceled = h.connection.agent.subscribeAgentTimeline("canceled", () => {});
     canceled();
     await expect(canceled.ready).rejects.toThrow("released");
     let established = false;

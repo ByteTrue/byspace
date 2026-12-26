@@ -63,9 +63,9 @@ test.describe("Agent timeline resume", () => {
       gate.setAgentStreamItemSuppressed("tool_call", true);
       gate.setAgentStreamItemSuppressed("assistant_message", true);
       const prompt = "replay overlapping tool calls";
-      await agent.connection.sendAgentMessage(agent.agentId, prompt);
+      await agent.connection.agent.sendAgentMessage(agent.agentId, prompt);
       await expectTimelinePromptVisible(page, prompt);
-      await agent.connection.waitForFinish(agent.agentId, 15_000);
+      await agent.connection.agent.waitForFinish(agent.agentId, 15_000);
       const chat = page.getByTestId("agent-chat-scroll");
       await expect(chat.getByText("Both commands finished.", { exact: true })).toHaveCount(1);
       await expect(chat.getByText("pwd", { exact: true })).toHaveCount(1);

@@ -8,10 +8,12 @@ import { cleanupRewindFlow, type AgentHandle, launchAgent } from "../support/hel
 import type { SeedDaemonConnection } from "../support/helpers/seed-connection";
 
 interface TimelineConnection extends SeedDaemonConnection {
-  fetchAgentTimeline(
-    agentId: string,
-    options: { direction: "tail"; projection: "projected"; limit: number },
-  ): Promise<unknown>;
+  agent: SeedDaemonConnection["agent"] & {
+    fetchAgentTimeline(
+      agentId: string,
+      options: { direction: "tail"; projection: "projected"; limit: number },
+    ): Promise<unknown>;
+  };
 }
 
 const scenarios = [
@@ -84,7 +86,7 @@ test.describe("composer steer supersedes plan approval", () => {
         writeFileSync(
           canonicalTimelinePath,
           JSON.stringify(
-            await timelineConnection.fetchAgentTimeline(handle.agentId, {
+            await timelineConnection.agent.fetchAgentTimeline(handle.agentId, {
               direction: "tail",
               projection: "projected",
               limit: 200,

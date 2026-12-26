@@ -471,7 +471,7 @@ test.describe("Workspace bulk close archive failures", () => {
       await brokenWrite.repair();
       brokenWrite = null;
 
-      await workspace.connection.updateAgent(failing.id, {
+      await workspace.connection.agent.updateAgent(failing.id, {
         labels: { "byspace.parent-agent-id": anchor.id },
       });
       await page

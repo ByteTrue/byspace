@@ -10,7 +10,10 @@ function renderedDiagram(page: Page) {
 }
 
 export async function requestDiagram(agent: MockAgentWorkspace): Promise<void> {
-  await agent.connection.sendAgentMessage(agent.agentId, "Render the requested Mermaid diagram.");
+  await agent.connection.agent.sendAgentMessage(
+    agent.agentId,
+    "Render the requested Mermaid diagram.",
+  );
 }
 
 export async function expectDiagramWithLabels(
@@ -51,7 +54,7 @@ export async function expectDiagramRemainsRenderedWhileStreaming(
 }
 
 export async function waitForDiagramTurnToComplete(agent: MockAgentWorkspace): Promise<void> {
-  await agent.connection.waitForFinish(agent.agentId, 30_000);
+  await agent.connection.agent.waitForFinish(agent.agentId, 30_000);
 }
 
 export async function expectCompletedDiagram(page: Page, labels: readonly string[]): Promise<void> {

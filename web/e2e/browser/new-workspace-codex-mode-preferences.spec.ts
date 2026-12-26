@@ -220,7 +220,7 @@ test.describe("New workspace Codex mode preferences", () => {
     const seeded = await seedWorkspace({ repoPrefix: "codex-live-mode-preferences-" });
     try {
       const model = await seedCodexDefaultPermissionPreferences(page, seeded.repoPath);
-      const agent = await seeded.connection.createAgent({
+      const agent = await seeded.connection.agent.createAgent({
         provider: "codex",
         cwd: seeded.repoPath,
         workspaceId: seeded.workspaceId,

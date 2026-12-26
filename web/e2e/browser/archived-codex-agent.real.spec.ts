@@ -15,10 +15,12 @@ import { getServerId } from "../support/helpers/server-id";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 
 interface TimelineConnection extends SeedDaemonConnection {
-  fetchAgentTimeline(
-    agentId: string,
-    options: { direction: "tail"; projection: "projected"; limit: number },
-  ): Promise<unknown>;
+  agent: SeedDaemonConnection["agent"] & {
+    fetchAgentTimeline(
+      agentId: string,
+      options: { direction: "tail"; projection: "projected"; limit: number },
+    ): Promise<unknown>;
+  };
 }
 
 const INITIAL_PROMPT = "Reply with exactly CODEX_ARCHIVE_TIMELINE_SENTINEL and nothing else.";
@@ -30,7 +32,7 @@ async function historyContainsAgent(
   connection: SeedDaemonConnection,
   agentId: string,
 ): Promise<boolean> {
-  const history = await connection.fetchAgentHistory({ page: { limit: 200 } });
+  const history = await connection.agent.fetchAgentHistory({ page: { limit: 200 } });
   return history.entries.some((entry) => entry.agent.id === agentId);
 }
 
@@ -56,19 +58,19 @@ test.describe("archived Codex agent recovery", () => {
         { role: "assistant", text: INITIAL_REPLY },
       ]);
 
-      await handle.connection.archiveAgent(handle.agentId);
+      await handle.connection.agent.archiveAgent(handle.agentId);
       await expect
         .poll(
           async () =>
-            (await handle?.connection.fetchAgent({ agentId: handle.agentId }))?.agent.archivedAt ??
-            null,
+            (await handle?.connection.agent.fetchAgent({ agentId: handle.agentId }))?.agent
+              .archivedAt ?? null,
           { timeout: 30_000 },
         )
         .not.toBeNull();
 
       const timelineConnection = handle.connection as TimelineConnection;
       await expect(
-        timelineConnection.fetchAgentTimeline(handle.agentId, {
+        timelineConnection.agent.fetchAgentTimeline(handle.agentId, {
           direction: "tail",
           projection: "projected",
           limit: 100,

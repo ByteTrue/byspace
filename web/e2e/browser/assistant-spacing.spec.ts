@@ -12,7 +12,7 @@ test("assistant paragraphs, headings and tables share a single block gap", async
     },
   });
   try {
-    await agent.connection.waitForFinish(agent.agentId, 30_000);
+    await agent.connection.agent.waitForFinish(agent.agentId, 30_000);
     await openAgentRoute(page, agent);
     const response = page.getByTestId("assistant-message");
     await expect(response.getByRole("table")).toBeVisible();

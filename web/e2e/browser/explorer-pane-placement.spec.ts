@@ -118,7 +118,7 @@ test.describe("explorer pane tab placement", () => {
       });
 
       await test.step("an agent appearing now opens in the main pane, not the explorer pane", async () => {
-        const agent = await workspace.connection.createAgent({
+        const agent = await workspace.connection.agent.createAgent({
           provider: "mock",
           cwd: workspace.repoPath,
           workspaceId: workspace.workspaceId,

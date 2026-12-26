@@ -127,7 +127,8 @@ and web client.
 ### `web/src/daemon` — Daemon connection layer and E2EE transport
 
 Owns the low-level daemon WebSocket driver (`web/src/daemon/daemon-connection.ts`) and the E2EE relay channel primitives (`web/src/daemon/e2ee/`).
-Features reach a daemon through that connection layer; there is no separate SDK facade. Protocol capability ownership and subscription lifetimes follow
+The connection owns the transport kernel and exposes narrow Agent, Workspace/Git, Terminal, Host, Schedules and MCP clients plus Access, Provider, daemon config and Chief entries; domain RPCs are not exposed directly on the connection.
+Features reach a daemon through that layer; there is no separate SDK facade. Protocol capability ownership and subscription lifetimes follow
 [the client contract](protocol-compatibility.md#client-capability-ownership).
 
 ### `web` — Web app

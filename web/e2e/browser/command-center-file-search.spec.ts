@@ -42,7 +42,7 @@ async function seedMatchingWorkspaces(count: number): Promise<SeededWorkspace[]>
         cwd: workspace.repoPath,
         stdio: "ignore",
       });
-      const refreshed = await workspace.connection.checkoutRefresh(workspace.repoPath);
+      const refreshed = await workspace.connection.workspaceGit.checkoutRefresh(workspace.repoPath);
       if (!refreshed.success) {
         throw new Error(`Failed to refresh checkout: ${JSON.stringify(refreshed.error)}`);
       }

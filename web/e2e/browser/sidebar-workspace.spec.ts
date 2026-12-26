@@ -87,7 +87,7 @@ async function withBySpaceOwnedWorktree(
   const worktreeSlug = "hover-card-owned-worktree";
 
   try {
-    const created = await project.connection.createWorkspace({
+    const created = await project.connection.workspaceGit.createWorkspace({
       source: {
         kind: "worktree",
         cwd: project.repoPath,
@@ -154,7 +154,7 @@ test.describe("Sidebar workspace list", () => {
       repoPrefix: "sidebar-narrow-wrap-project-with-long-metadata-name-",
       git: false,
     });
-    await project.connection.setWorkspacePinned(project.workspaceId, true);
+    await project.connection.workspaceGit.setWorkspacePinned(project.workspaceId, true);
     try {
       await page.setViewportSize({ width: 820, height: 900 });
       await gotoAppShell(page);
@@ -242,8 +242,8 @@ test.describe("Sidebar workspace list", () => {
     });
 
     try {
-      await workspace.connection.waitForFinish(workspace.agentId, 20_000);
-      await workspace.connection.clearWorkspaceAttention(workspace.workspaceId);
+      await workspace.connection.agent.waitForFinish(workspace.agentId, 20_000);
+      await workspace.connection.workspaceGit.clearWorkspaceAttention(workspace.workspaceId);
       await gotoAppShell(page);
 
       const row = await waitForSidebarWorkspace(page, workspace.workspaceId);
@@ -422,7 +422,7 @@ test.describe("Half-screen desktop layout", () => {
     try {
       let lastWorkspaceId = workspace.workspaceId;
       for (let index = 0; index < 28; index += 1) {
-        const created = await workspace.connection.createWorkspace({
+        const created = await workspace.connection.workspaceGit.createWorkspace({
           source: {
             kind: "worktree",
             cwd: workspace.repoPath,
@@ -459,7 +459,9 @@ test.describe("Half-screen desktop layout", () => {
       await expect(sidebarScroll).toHaveJSProperty("scrollTop", scrollTop);
     } finally {
       for (const workspaceId of createdWorktreeIds) {
-        await workspace.connection.archiveWorkspace(workspaceId).catch(() => undefined);
+        await workspace.connection.workspaceGit
+          .archiveWorkspace(workspaceId)
+          .catch(() => undefined);
       }
       await workspace.cleanup();
     }

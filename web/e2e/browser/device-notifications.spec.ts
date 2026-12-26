@@ -68,7 +68,7 @@ test("saved preferences redact real agent completion and a click opens the conve
     await page.reload();
     await expect(toggle("Hide previews")).toBeChecked();
     await expect(toggle("Agent finished")).toBeChecked();
-    await agent.connection.sendAgentMessage(agent.agentId, "Run a private build");
+    await agent.connection.agent.sendAgentMessage(agent.agentId, "Run a private build");
     const notice = page.getByTestId("os-notification");
     await expect(notice).toHaveText("BySpace: Open BySpace to view the update.", {
       timeout: 30000,

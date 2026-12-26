@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { AgentClient } from "@/daemon/daemon-connection";
 import {
   consumeForcedTimelineTailReplacement,
   fenceTimelineRequest,
@@ -13,17 +13,14 @@ function response(requestId: string, direction: "tail" | "after"): TimelineRespo
 }
 
 const successfulConnection = {
-  fetchAgentTimeline: async () =>
-    ({}) as Awaited<ReturnType<DaemonConnection["fetchAgentTimeline"]>>,
+  fetchAgentTimeline: async () => ({}) as Awaited<ReturnType<AgentClient["fetchAgentTimeline"]>>,
 };
 
 describe("requestTimelineReplacement", () => {
   test("requests one projected tail and clears its request mark on failure", async () => {
-    const requests: Parameters<DaemonConnection["fetchAgentTimeline"]>[] = [];
+    const requests: Parameters<AgentClient["fetchAgentTimeline"]>[] = [];
     const connection = {
-      fetchAgentTimeline: async (
-        ...request: Parameters<DaemonConnection["fetchAgentTimeline"]>
-      ) => {
+      fetchAgentTimeline: async (...request: Parameters<AgentClient["fetchAgentTimeline"]>) => {
         requests.push(request);
         throw new Error("fetch complete");
       },

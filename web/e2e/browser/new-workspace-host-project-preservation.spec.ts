@@ -47,15 +47,15 @@ async function createProject(
   connection: SeedDaemonConnection,
   input: { projectPath: string; projectName: string },
 ): Promise<CreatedProject> {
-  const created = await connection.createWorkspace({
+  const created = await connection.workspaceGit.createWorkspace({
     source: { kind: "directory", path: input.projectPath },
   });
   if (!created.workspace) {
     throw new Error(created.error ?? `Failed to create project ${input.projectName}`);
   }
 
-  await connection.renameProject(created.workspace.projectId, input.projectName);
-  const listed = await connection.listProjects();
+  await connection.workspaceGit.renameProject(created.workspace.projectId, input.projectName);
+  const listed = await connection.workspaceGit.listProjects();
   const project = listed.projects.find(
     (candidate) => candidate.projectId === created.workspace?.projectId,
   );
@@ -162,10 +162,14 @@ const test = base.extend<{ crossHostProject: CrossHostProjectScenario }>({
       });
     } finally {
       for (const project of primaryProjects) {
-        await primaryConnection.removeProject(project.projectId).catch(() => undefined);
+        await primaryConnection.workspaceGit
+          .removeProject(project.projectId)
+          .catch(() => undefined);
       }
       for (const project of secondaryProjects) {
-        await secondaryConnection.removeProject(project.projectId).catch(() => undefined);
+        await secondaryConnection.workspaceGit
+          .removeProject(project.projectId)
+          .catch(() => undefined);
       }
       await primaryConnection.close().catch(() => undefined);
       await secondaryConnection.close().catch(() => undefined);

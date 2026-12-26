@@ -50,7 +50,7 @@ test.describe("History search", () => {
   test.beforeAll(async () => {
     tempRepo = await createTempGitRepo("sessions-search-");
     connection = await connectSeedConnection();
-    const created = await connection.createWorkspace({
+    const created = await connection.workspaceGit.createWorkspace({
       source: { kind: "directory", path: tempRepo.path },
     });
     if (!created.workspace) {
@@ -65,7 +65,7 @@ test.describe("History search", () => {
   });
 
   test.afterAll(async () => {
-    await connection?.removeProject(projectId).catch(() => undefined);
+    await connection?.workspaceGit.removeProject(projectId).catch(() => undefined);
     await connection?.close().catch(() => undefined);
     await tempRepo?.cleanup();
   });

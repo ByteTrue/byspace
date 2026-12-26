@@ -56,7 +56,7 @@ async function openConversation(page: Page, { host, workspace, agentId }: Conver
 }
 
 async function heartbeat({ workspace, agentId }: Conversation, prompt: string) {
-  const result = await workspace.connection.scheduleCreate({
+  const result = await workspace.connection.schedules.scheduleCreate({
     prompt,
     target: { type: "agent", agentId },
     cadence: { type: "cron", expression: "15 9 * * 1-5", timezone: "Asia/Shanghai" },
@@ -72,7 +72,7 @@ test("edit timing validates and saves only the current Heartbeat", async ({
 }) => {
   const { connection } = conversation.workspace;
   const current = await heartbeat(conversation, "Review blockers");
-  const before = await connection.fetchAgents({ scope: "active" });
+  const before = await connection.agent.fetchAgents({ scope: "active" });
   await openConversation(page, conversation);
   const pill = page.getByRole("button", { name: "1 Heartbeat", exact: true });
   const edit = page.getByRole("button", { name: "Edit timing", exact: true });
@@ -94,7 +94,7 @@ test("edit timing validates and saves only the current Heartbeat", async ({
   await expect(input).toBeHidden();
   await pill.click();
   await expect(page.getByRole("dialog")).toContainText("30 10 * * *", { timeout: 5000 });
-  const { schedules } = await connection.scheduleList();
+  const { schedules } = await connection.schedules.scheduleList();
   expect(schedules).toMatchObject([
     {
       id: current.id,
@@ -104,7 +104,9 @@ test("edit timing validates and saves only the current Heartbeat", async ({
     },
   ]);
   expect(
-    (await connection.fetchAgents({ scope: "active" })).entries.map((entry) => entry.agent.id),
+    (await connection.agent.fetchAgents({ scope: "active" })).entries.map(
+      (entry) => entry.agent.id,
+    ),
   ).toEqual(before.entries.map((entry) => entry.agent.id));
 });
 
@@ -153,7 +155,7 @@ test("remove a Heartbeat only after confirmation and retry a rejected deletion",
   await confirmation.getByRole("button", { name: "Cancel" }).click();
   await expect(confirmation).toBeHidden();
   expect(attempts()).toBe(0);
-  expect((await connection.scheduleList()).schedules).toMatchObject([{ id: current.id }]);
+  expect((await connection.schedules.scheduleList()).schedules).toMatchObject([{ id: current.id }]);
   await pill.click();
   await remove.click();
   // A missing file is a successful delete. Keep the record listable under another
@@ -169,7 +171,9 @@ test("remove a Heartbeat only after confirmation and retry a rejected deletion",
       timeout: 5000,
     });
     await expect(page.getByText(current.id + ".json", { exact: false })).toHaveCount(0);
-    expect((await connection.scheduleList()).schedules).toMatchObject([{ id: current.id }]);
+    expect((await connection.schedules.scheduleList()).schedules).toMatchObject([
+      { id: current.id },
+    ]);
   } finally {
     await rm(record, { recursive: true, force: true });
     await rename(saved, record);
@@ -178,7 +182,7 @@ test("remove a Heartbeat only after confirmation and retry a rejected deletion",
   await remove.click();
   await confirmation.getByRole("button", { name: "Remove" }).click();
   await expect(pill).toBeHidden();
-  await expect.poll(async () => (await connection.scheduleList()).schedules).toEqual([]);
+  await expect.poll(async () => (await connection.schedules.scheduleList()).schedules).toEqual([]);
   expect(attempts()).toBe(2);
 });
 
@@ -211,13 +215,13 @@ test("rejected timing keeps the draft and a double click sends one update", asyn
   expect(writes()).toBe(1);
   await expect(input).toHaveValue("10 12 * * *");
   const { connection } = conversation.workspace;
-  expect((await connection.scheduleList()).schedules).toMatchObject([
+  expect((await connection.schedules.scheduleList()).schedules).toMatchObject([
     { id: current.id, cadence: current.cadence },
   ]);
   await save.click();
   await expect(panel).toBeHidden();
   expect(writes()).toBe(2);
-  expect((await connection.scheduleList()).schedules).toMatchObject([
+  expect((await connection.schedules.scheduleList()).schedules).toMatchObject([
     { id: current.id, cadence: { expression: "10 12 * * *" } },
   ]);
 });
@@ -277,7 +281,8 @@ for (const reopen of ["another", "the same"]) {
       await gate.waitForSave();
       const { connection } = conversation.workspace;
       expect(
-        (await connection.scheduleList()).schedules.find((row) => row.id === first.id)?.cadence,
+        (await connection.schedules.scheduleList()).schedules.find((row) => row.id === first.id)
+          ?.cadence,
       ).toMatchObject({ expression: "25 11 * * *" });
       await page.keyboard.press("Escape");
       await expect(input).toBeHidden({ timeout: 3000 });
@@ -294,7 +299,8 @@ for (const reopen of ["another", "the same"]) {
       await save.click({ timeout: 3000 });
       await expect(input).toBeHidden();
       expect(
-        (await connection.scheduleList()).schedules.find((row) => row.id === next.id)?.cadence,
+        (await connection.schedules.scheduleList()).schedules.find((row) => row.id === next.id)
+          ?.cadence,
       ).toMatchObject({ expression: "35 12 * * *" });
     },
   );
@@ -321,7 +327,7 @@ test.describe("non-UTC device", () => {
     conversation,
   }, info) => {
     const { workspace, agentId, host } = conversation;
-    const result = await workspace.connection.scheduleCreate({
+    const result = await workspace.connection.schedules.scheduleCreate({
       prompt: "Host zone",
       target: { type: "agent", agentId },
       cadence: { type: "cron", expression: "15 9 * * *", timezone: "Factory" },
@@ -348,7 +354,7 @@ test.describe("non-UTC device", () => {
     conversation,
   }) => {
     const { connection } = conversation.workspace;
-    const created = await connection.scheduleCreate({
+    const created = await connection.schedules.scheduleCreate({
       prompt: "Default zone",
       target: { type: "agent", agentId: conversation.agentId },
       cadence: { type: "cron", expression: "15 9 * * 1-5" },
@@ -362,7 +368,7 @@ test.describe("non-UTC device", () => {
     await expect(page.getByRole("dialog")).toContainText("10:30 UTC", { timeout: 2500 });
     await page.getByRole("button", { name: "Save changes" }).click();
     await expect(page.getByRole("dialog")).toBeHidden();
-    expect((await connection.scheduleList()).schedules).toMatchObject([
+    expect((await connection.schedules.scheduleList()).schedules).toMatchObject([
       { id: created.schedule?.id, cadence: { expression: "30 10 * * *", timezone: "UTC" } },
     ]);
   });
@@ -381,11 +387,11 @@ test("a concurrent removal closes the stale editor without changing another Hear
   await row.getByRole("button", { name: "Edit timing" }).click();
   const input = page.getByRole("textbox", { name: "Cron expression" });
   await input.fill("30 10 * * *");
-  expect((await connection.scheduleDelete({ id: first.id })).error).toBeNull();
+  expect((await connection.schedules.scheduleDelete({ id: first.id })).error).toBeNull();
   await expect(input).toBeHidden({ timeout: 15000 });
   await page.getByRole("button", { name: "1 Heartbeat", exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText(second.prompt);
-  expect((await connection.scheduleList()).schedules).toMatchObject([
+  expect((await connection.schedules.scheduleList()).schedules).toMatchObject([
     { id: second.id, cadence: second.cadence },
   ]);
 });
@@ -401,7 +407,7 @@ test("a stale removal confirmation closes if another client removes its Heartbea
   const confirmation = page.getByRole("alertdialog");
   await expect(confirmation).toContainText(current.prompt);
   expect(
-    (await conversation.workspace.connection.scheduleDelete({ id: current.id })).error,
+    (await conversation.workspace.connection.schedules.scheduleDelete({ id: current.id })).error,
   ).toBeNull();
   await expect(confirmation).toBeHidden({ timeout: 15000 });
   await expect(page.getByTestId("agent-heartbeats")).toBeHidden();
@@ -418,7 +424,7 @@ test("only this conversation's recurring prompts and next run appear", async ({
     title: "Other review",
   });
   await heartbeat({ ...conversation, agentId: other.id }, "Check the other build");
-  const ordinary = await workspace.connection.scheduleCreate({
+  const ordinary = await workspace.connection.schedules.scheduleCreate({
     prompt: "Start a new review",
     cadence: { type: "cron", expression: "0 12 * * *" },
     target: { type: "new-agent", config: { provider: "mock", cwd: workspace.repoPath } },
@@ -456,7 +462,7 @@ test("an identical target ID on another Host cannot contribute Heartbeats", asyn
   try {
     const client = await connectSeedConnection({ port: other.port, projectOwnership: "host" });
     try {
-      const result = await client.scheduleCreate({
+      const result = await client.schedules.scheduleCreate({
         prompt: "Private to other host",
         target: { type: "agent", agentId },
         cadence: { type: "cron", expression: "15 10 * * *" },
@@ -498,13 +504,13 @@ test("an open conversation follows edits, removal and creation from another clie
   await pill.click();
   const panel = page.getByRole("dialog");
   await expect(panel).toContainText("15 9 * * 1-5");
-  const updated = await connection.scheduleUpdate({
+  const updated = await connection.schedules.scheduleUpdate({
     id,
     cadence: { type: "cron", expression: "30 10 * * *" },
   });
   expect(updated.error).toBeNull();
   await expect(panel).toContainText("30 10 * * *", { timeout: 15000 });
-  expect((await connection.scheduleDelete({ id })).error).toBeNull();
+  expect((await connection.schedules.scheduleDelete({ id })).error).toBeNull();
   await expect(pill).toBeHidden({ timeout: 15000 });
   await heartbeat(conversation, "Watch tests");
   await pill.click({ timeout: 15000 });
@@ -583,7 +589,7 @@ test("reconnecting refreshes changes missed while offline", async ({ page, conve
   await (await socket.promise).close({ code: 1012 });
   await expect(pill).toBeHidden();
   await expect(input).toBeHidden();
-  const updated = await workspace.connection.scheduleUpdate({
+  const updated = await workspace.connection.schedules.scheduleUpdate({
     id,
     prompt: "After reconnect",
     cadence: { type: "cron", expression: "40 11 * * *" },
@@ -648,7 +654,7 @@ for (const locale of ["en", "zh-CN"]) {
         exact: true,
       });
       await pill.tap();
-      const [original] = (await connection.scheduleList()).schedules;
+      const [original] = (await connection.schedules.scheduleList()).schedules;
       expect(original.cadence).toEqual({ type: "every", everyMs: 5_400_000 });
       const panel = page.getByRole("dialog");
       const interval = english ? "Every 90 minutes" : "每90分钟";
@@ -668,13 +674,13 @@ for (const locale of ["en", "zh-CN"]) {
       });
       await panel.getByRole("button", { name: english ? "Cancel" : "取消" }).tap();
       await expect(panel).toBeHidden();
-      expect((await connection.scheduleList()).schedules).toEqual([original]);
+      expect((await connection.schedules.scheduleList()).schedules).toEqual([original]);
       await pill.tap();
       await edit.tap();
       await input.fill("30 10 * * *");
       await save.tap();
       await expect(panel).toBeHidden();
-      expect((await connection.scheduleList()).schedules).toMatchObject([
+      expect((await connection.schedules.scheduleList()).schedules).toMatchObject([
         { id: original.id, cadence: { type: "cron", expression: "30 10 * * *" } },
       ]);
     });
@@ -734,7 +740,8 @@ for (const locale of ["en", "zh-CN"]) {
         await expect(confirmation).toBeHidden();
         await expect
           .poll(
-            async () => (await conversation.workspace.connection.scheduleList()).schedules.length,
+            async () =>
+              (await conversation.workspace.connection.schedules.scheduleList()).schedules.length,
           )
           .toBe(1);
       });

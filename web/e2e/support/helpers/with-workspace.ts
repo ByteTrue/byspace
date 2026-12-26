@@ -62,7 +62,7 @@ export function createWithWorkspace(page: Page): WithWorkspaceHandle {
       );
       worktrees.push({ repoPath: repo.path, worktreePath: workspacePath });
       // Register the parent project so the sidebar lists it before we navigate.
-      const added = await connection.addProject(repo.path);
+      const added = await connection.workspaceGit.addProject(repo.path);
       if (!added.project) {
         throw new Error(added.error ?? `Failed to add project ${repo.path}`);
       }
@@ -70,7 +70,7 @@ export function createWithWorkspace(page: Page): WithWorkspaceHandle {
       projectIds.add(projectId);
     }
 
-    const created = await connection.createWorkspace({
+    const created = await connection.workspaceGit.createWorkspace({
       source: { kind: "directory", path: workspacePath, ...(projectId ? { projectId } : {}) },
     });
     if (!created.workspace) {
@@ -95,7 +95,7 @@ export function createWithWorkspace(page: Page): WithWorkspaceHandle {
     cleanup: async () => {
       if (connection) {
         for (const projectId of projectIds) {
-          await connection.removeProject(projectId).catch(() => undefined);
+          await connection.workspaceGit.removeProject(projectId).catch(() => undefined);
         }
       }
       for (const { repoPath, worktreePath } of worktrees) {

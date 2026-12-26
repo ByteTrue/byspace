@@ -180,7 +180,7 @@ describe("host agent skills", () => {
       selectionSaved: false,
       targets: { available: ["agents", "claude"], selected: ["agents", "claude"] },
     };
-    vi.spyOn(connection, "getAgentSkillsStatus").mockResolvedValue(initial);
+    vi.spyOn(connection.agent, "getAgentSkillsStatus").mockResolvedValue(initial);
     runtime.connections.set("remote", connection);
     render(<AgentSkillsSection serverId="remote" />, { wrapper });
     fireEvent.click(

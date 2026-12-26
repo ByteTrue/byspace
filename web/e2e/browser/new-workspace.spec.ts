@@ -240,7 +240,7 @@ test.describe("New workspace flow", () => {
         await archiveLocalWorkspaceFromDaemon(connection, workspaceId).catch(() => undefined);
       }
       for (const projectId of localProjectIds) {
-        await connection.removeProject(projectId).catch(() => undefined);
+        await connection.workspaceGit.removeProject(projectId).catch(() => undefined);
       }
     }
     createdWorktreeDirectories.clear();
@@ -1191,7 +1191,7 @@ test.describe("New workspace flow", () => {
     localProjectIds.add(openedProject.projectId);
 
     // Check out the PR's head branch name in an active worktree so it is occupied on disk and in daemon store.
-    const occupying = await connection.createWorkspace({
+    const occupying = await connection.workspaceGit.createWorkspace({
       source: {
         kind: "worktree",
         cwd: mainCheckout.path,
