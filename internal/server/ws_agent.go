@@ -828,7 +828,7 @@ func (s *Server) handleBySpaceWorktreeList(ctx context.Context, sink frameSink, 
 		})
 		return
 	}
-	if checker := s.scopeCheckerForSink(sink); checker != nil {
+	if checker := s.scopeCheckerForRequest(ctx, sink); checker != nil {
 		filtered := make([]workspace.WorktreeEntry, 0, len(wts))
 		for _, wt := range wts {
 			if checker.allowsPath(wt.WorktreePath) {
@@ -1050,7 +1050,7 @@ func (s *Server) handleScheduleMessage(ctx context.Context, sink frameSink, msgT
 			emitErr(err)
 			return
 		}
-		checker := s.scopeCheckerForSink(sink)
+		checker := s.scopeCheckerForRequest(ctx, sink)
 		summaries := make([]schedule.Summary, 0, len(list))
 		for _, item := range list {
 			if checker != nil && !checker.allowsScheduleTarget(item.Target) {
@@ -1358,7 +1358,7 @@ func (s *Server) handlePiManageBackgroundTerminal(ctx context.Context, sink fram
 	var responseError any
 	if err := json.Unmarshal(raw, &req); err != nil {
 		responseError = err.Error()
-	} else if req.TaskID != "" && !s.authorizationForSink(sink).Has("workspace.write") {
+	} else if req.TaskID != "" && !s.authorizationForRequest(ctx, sink).Has("workspace.write") {
 		responseError = "Permission denied: stopping background work requires workspace.write"
 	} else {
 		// Use the replacement lane without loading a cold runtime. A background control
@@ -1393,7 +1393,7 @@ func (s *Server) handlePiManageBackgroundTerminal(ctx context.Context, sink fram
 						break
 					}
 				}
-				if !s.authorizationForSink(sink).Has("workspace.write") {
+				if !s.authorizationForRequest(ctx, sink).Has("workspace.write") {
 					err = fmt.Errorf("Permission denied: stopping background work requires workspace.write")
 				} else if err = s.checkAgentControl(mp); err == nil {
 					if !allowed {
@@ -1403,7 +1403,7 @@ func (s *Server) handlePiManageBackgroundTerminal(ctx context.Context, sink fram
 					}
 				}
 			}
-			if err == nil && req.TaskID != "" && !s.authorizationForSink(sink).Has("workspace.write") {
+			if err == nil && req.TaskID != "" && !s.authorizationForRequest(ctx, sink).Has("workspace.write") {
 				err = fmt.Errorf("Permission denied: stopping background work requires workspace.write")
 			}
 			if err == nil {

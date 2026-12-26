@@ -67,7 +67,7 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 			})
 			return
 		}
-		if checker := s.scopeCheckerForSink(sink); checker != nil && dir != nil {
+		if checker := s.scopeCheckerForRequest(ctx, sink); checker != nil && dir != nil {
 			filtered := make([]workspace.Entry, 0, len(dir.Entries))
 			for _, entry := range dir.Entries {
 				if checker.allowsPath(resolveScopePath(cwd, entry.Path)) {
@@ -367,7 +367,7 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 	}
 	query := strings.ToLower(strings.TrimSpace(req.Query))
 	entries := make([]map[string]any, 0)
-	checker := s.scopeCheckerForSink(sink)
+	checker := s.scopeCheckerForRequest(ctx, sink)
 	appendEntry := func(provider, providerLabel, handleID, cwd, title string, firstPrompt, lastPrompt *string, lastActivityAt string) {
 		if isMetadataGenerationSession(title, firstPrompt) {
 			return
@@ -879,7 +879,7 @@ func (s *Server) handleListTerminals(ctx context.Context, sink frameSink, raw js
 	}
 	s.mu.Unlock()
 
-	checker := s.scopeCheckerForSink(sink)
+	checker := s.scopeCheckerForRequest(ctx, sink)
 	list := make([]map[string]any, 0, len(all))
 	for _, t := range all {
 		if !s.terminalInScope(t, req.Cwd, req.WorkspaceID) {

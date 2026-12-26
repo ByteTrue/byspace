@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"sync"
 
 	"github.com/ByteTrue/byspace/internal/authz"
@@ -35,7 +36,7 @@ func newPrincipal(id, accountID, accountLabel, credentialID, authMethod string, 
 
 func (p Principal) Snapshot() Principal {
 	p.permissions = clonePermissionList(p.permissions)
-	p.permissionCeiling = clonePermissionList(p.permissionCeiling)
+	p.permissionCeiling = cloneOptionalPermissionList(p.permissionCeiling)
 	p.scope = cloneSessionAccessScope(p.scope)
 	if p.provenDevice != nil {
 		device := *p.provenDevice
@@ -44,14 +45,16 @@ func (p Principal) Snapshot() Principal {
 	return p
 }
 
-func (p Principal) ID() string                  { return p.id }
-func (p Principal) AccountID() string           { return p.accountID }
-func (p Principal) AccountLabel() string        { return p.accountLabel }
-func (p Principal) CredentialID() string        { return p.credentialID }
-func (p Principal) AuthMethod() string          { return p.authMethod }
-func (p Principal) Permissions() []string       { return clonePermissionList(p.permissions) }
-func (p Principal) PermissionCeiling() []string { return clonePermissionList(p.permissionCeiling) }
-func (p Principal) Scope() *sessionAccessScope  { return cloneSessionAccessScope(p.scope) }
+func (p Principal) ID() string            { return p.id }
+func (p Principal) AccountID() string     { return p.accountID }
+func (p Principal) AccountLabel() string  { return p.accountLabel }
+func (p Principal) CredentialID() string  { return p.credentialID }
+func (p Principal) AuthMethod() string    { return p.authMethod }
+func (p Principal) Permissions() []string { return clonePermissionList(p.permissions) }
+func (p Principal) PermissionCeiling() []string {
+	return cloneOptionalPermissionList(p.permissionCeiling)
+}
+func (p Principal) Scope() *sessionAccessScope { return cloneSessionAccessScope(p.scope) }
 func (p Principal) ProvenDevice() *provenDeviceIdentity {
 	if p.provenDevice == nil {
 		return nil
@@ -65,12 +68,45 @@ func (p Principal) Authorization() *authz.Authorization { return authz.New(p.per
 func (p Principal) withPermissions(permissions []string) Principal {
 	p = p.Snapshot()
 	p.permissions = clonePermissionList(permissions)
+	if p.permissionCeiling != nil {
+		p.permissions = intersectHostPermissions(p.permissionCeiling, p.permissions)
+	}
+	return p
+}
+
+func (p Principal) withPermissionCeiling(ceiling []string) Principal {
+	p = p.Snapshot()
+	p.permissionCeiling = cloneOptionalPermissionList(ceiling)
 	return p
 }
 
 func (p Principal) withScope(scope *sessionAccessScope) Principal {
 	p = p.Snapshot()
 	p.scope = cloneSessionAccessScope(scope)
+	return p
+}
+
+func (p Principal) withAccountLabel(label string) Principal {
+	p = p.Snapshot()
+	p.accountLabel = label
+	return p
+}
+
+func (p Principal) withCredential(credentialID, authMethod string) Principal {
+	p = p.Snapshot()
+	p.credentialID = credentialID
+	p.authMethod = authMethod
+	return p
+}
+
+func (p Principal) withProvenDevice(device *provenDeviceIdentity) Principal {
+	p = p.Snapshot()
+	if device == nil {
+		p.provenDevice = nil
+		return p
+	}
+	copied := *device
+	p.provenDevice = &copied
 	return p
 }
 
@@ -84,6 +120,10 @@ type SessionContext struct {
 
 func NewSessionContext(principal Principal) *SessionContext {
 	return &SessionContext{principal: principal.Snapshot()}
+}
+
+func newAdmittedSessionContext(principal Principal) *SessionContext {
+	return &SessionContext{principal: principal.Snapshot(), admitted: true}
 }
 
 func (c *SessionContext) Snapshot() SessionContext {
@@ -102,6 +142,26 @@ func (c *SessionContext) Principal() Principal {
 
 func (c *SessionContext) Admitted() bool { return c != nil && c.admitted }
 
+type requestSessionContextKey struct{}
+
+func withRequestSessionContext(ctx context.Context, snapshot SessionContext) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, requestSessionContextKey{}, snapshot.Snapshot())
+}
+
+func requestSessionContextFrom(ctx context.Context) (SessionContext, bool) {
+	if ctx == nil {
+		return SessionContext{}, false
+	}
+	snapshot, ok := ctx.Value(requestSessionContextKey{}).(SessionContext)
+	if !ok {
+		return SessionContext{}, false
+	}
+	return snapshot.Snapshot(), true
+}
+
 type connectionRecord struct {
 	context  SessionContext
 	cleanups []func()
@@ -111,12 +171,22 @@ type connectionRecord struct {
 // deliberately invokes callbacks after releasing its mutex. Detach is idempotent, which lets
 // physical sockets, virtual host channels and eviction paths all converge on one close path.
 type connectionRegistry struct {
-	mu      sync.Mutex
-	entries map[frameSink]*connectionRecord
+	mu          sync.Mutex
+	entries     map[frameSink]*connectionRecord
+	initialized bool
 }
 
 func newConnectionRegistry() *connectionRegistry {
 	return &connectionRegistry{entries: make(map[frameSink]*connectionRecord)}
+}
+
+func (r *connectionRegistry) hasRegistered() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.initialized
 }
 
 func (r *connectionRegistry) register(sink frameSink, context *SessionContext) bool {
@@ -128,6 +198,7 @@ func (r *connectionRegistry) register(sink frameSink, context *SessionContext) b
 	if r.entries == nil {
 		r.entries = make(map[frameSink]*connectionRecord)
 	}
+	r.initialized = true
 	if _, exists := r.entries[sink]; exists {
 		return false
 	}
@@ -150,19 +221,19 @@ func (r *connectionRegistry) update(sink frameSink, context *SessionContext) boo
 	return true
 }
 
-func (r *connectionRegistry) updatePrincipal(sink frameSink, mutate func(Principal) Principal) bool {
+func (r *connectionRegistry) updatePrincipal(sink frameSink, mutate func(Principal) Principal) (Principal, bool) {
 	if r == nil || sink == nil || mutate == nil {
-		return false
+		return Principal{}, false
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	entry := r.entries[sink]
 	if entry == nil {
-		return false
+		return Principal{}, false
 	}
 	principal := mutate(entry.context.principal.Snapshot()).Snapshot()
 	entry.context.principal = principal
-	return true
+	return principal, true
 }
 
 func (r *connectionRegistry) snapshot(sink frameSink) (SessionContext, bool) {
@@ -219,4 +290,13 @@ func cloneSessionAccessScope(scope *sessionAccessScope) *sessionAccessScope {
 		WorkspaceIDs: append([]string(nil), scope.WorkspaceIDs...),
 		PathPrefixes: append([]string(nil), scope.PathPrefixes...),
 	}
+}
+
+func cloneOptionalPermissionList(permissions []string) []string {
+	if permissions == nil {
+		return nil
+	}
+	out := make([]string, len(permissions))
+	copy(out, permissions)
+	return out
 }

@@ -99,12 +99,12 @@ func (route *serverHostRoute) closeReason() (string, string) {
 	return "host_offline", "Origin session closed or its authority changed"
 }
 
-func (s *Server) hostActorForSink(sink frameSink) hostActor {
+func (s *Server) hostActorForRequest(ctx context.Context, sink frameSink) hostActor {
 	sourceID := s.sinkSourceIDOf(sink)
 	if sourceID == "" {
 		sourceID = "owner"
 	}
-	permissions := s.authorizationForSink(sink)
+	permissions := s.authorizationForRequest(ctx, sink)
 	return hostActor{SourceID: sourceID, ManageSources: permissions.Has("access.manage")}
 }
 
@@ -271,7 +271,7 @@ func (s *Server) handleHostsAdd(ctx context.Context, sink frameSink, raw json.Ra
 		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.add.request", newHostError("host_error", "Connected hosts are unavailable"))
 		return
 	}
-	host, hostErr := s.connectedHosts.add(input, s.hostActorForSink(sink))
+	host, hostErr := s.connectedHosts.add(input, s.hostActorForRequest(ctx, sink))
 	if hostErr != nil {
 		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.add.request", hostErr)
 		return
@@ -362,7 +362,7 @@ func (s *Server) handleHostsUpdate(ctx context.Context, sink frameSink, raw json
 		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.update.request", newHostError("host_unknown", "Unknown host registration"))
 		return
 	}
-	host, hostErr := s.connectedHosts.update(req.RegistrationID, patch, s.hostActorForSink(sink))
+	host, hostErr := s.connectedHosts.update(req.RegistrationID, patch, s.hostActorForRequest(ctx, sink))
 	if hostErr != nil {
 		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.update.request", hostErr)
 		return
@@ -382,7 +382,7 @@ func (s *Server) handleHostsRemove(ctx context.Context, sink frameSink, raw json
 		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.remove.request", newHostError("host_error", "Connected hosts are unavailable"))
 		return
 	}
-	if hostErr := s.connectedHosts.remove(req.RegistrationID, s.hostActorForSink(sink)); hostErr != nil {
+	if hostErr := s.connectedHosts.remove(req.RegistrationID, s.hostActorForRequest(ctx, sink)); hostErr != nil {
 		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.remove.request", hostErr)
 		return
 	}
@@ -417,8 +417,8 @@ func (s *Server) handleHostsRouteOpen(ctx context.Context, sink frameSink, raw j
 		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.route.open.request", newHostError("host_error", "Connected hosts are unavailable"))
 		return
 	}
-	permissions := s.authorizationForSink(sink).List()
-	actor := s.hostActorForSink(sink)
+	permissions := s.authorizationForRequest(ctx, sink).List()
+	actor := s.hostActorForRequest(ctx, sink)
 	originSessionID := s.clientSessionID(sink)
 	routeID := newClientSubscriptionID()
 	route := &serverHostRoute{sink: sink, routeID: routeID, scopeID: req.ScopeID, signal: make(chan struct{})}

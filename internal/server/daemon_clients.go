@@ -726,6 +726,9 @@ func (s *Server) detachClientSinkLocked(sink frameSink) {
 		session.LastRemoteIP = s.sinkRemoteIPs[sink]
 		session.LastLocalEndpoint = s.sinkLocalEndpoints[sink]
 		session.LastUserAgent = s.sinkUserAgents[sink]
+		if s.clientSessions[session.SessionID] != session {
+			return
+		}
 		if session.Routed {
 			s.deleteClientSessionLocked(session)
 		} else {
@@ -792,17 +795,20 @@ func (s *Server) dropSinkStateLocked(sink frameSink) {
 	delete(s.tunnelExposureSubscriptions, sink)
 	delete(s.relayAuthPending_, sink)
 	delete(s.relayPasswordAuthed, sink)
+	delete(s.mcpCaptureSinks, sink)
 }
 
 // cleanupConnection releases every resource a connection owns on every disconnect path: direct,
 // relay and tunnel sockets as well as virtual host-channel sinks. Callback-backed resources are
-// detached under s.mu and invoked after the lock is released. Safe to call more than once;
-// callback teardown runs only once because the owning map entries are removed atomically.
+// detached under s.mu and invoked after the lock is released. Safe to call more than once or
+// concurrently; callback teardown runs only once because the owning map entries are removed
+// atomically.
 func (s *Server) cleanupConnection(sink frameSink) {
 	if s == nil || sink == nil {
 		return
 	}
 	s.mu.Lock()
+	_, wasConnected := s.connections[sink]
 	// Detach before deleting transport state: the session records the last transport for Devices.
 	s.detachClientSinkLocked(sink)
 	s.dropSinkStateLocked(sink)
@@ -844,6 +850,7 @@ func (s *Server) cleanupConnection(sink frameSink) {
 		}
 	}
 	s.mu.Unlock()
+	s.cancelInboundSessionsForSink(sink)
 	s.discardSinkUploads(sink)
 	s.workspaceLabels.detachSink(sink)
 	if s.checkoutTracker != nil {
@@ -862,8 +869,10 @@ func (s *Server) cleanupConnection(sink frameSink) {
 	// Virtual sinks multiplexed over this socket close with their parent.
 	s.closeHostLinkChannelsForSink(sink)
 	s.relayAuthForget(sink)
-	s.notifyConnectedClientsChanged()
-	s.notePRStatusConnectionsChanged()
+	if wasConnected {
+		s.notifyConnectedClientsChanged()
+		s.notePRStatusConnectionsChanged()
+	}
 }
 
 func (s *Server) evictClientSessionsMatching(
@@ -874,7 +883,6 @@ func (s *Server) evictClientSessionsMatching(
 	s.mu.Lock()
 	var targets []frameSink
 	var revokedSessionIDs []string
-	var callbacks []func()
 	for _, session := range s.clientSessions {
 		if s.clientSessions[session.SessionID] != session {
 			continue
@@ -887,25 +895,17 @@ func (s *Server) evictClientSessionsMatching(
 		}
 		for sink := range session.Sinks {
 			targets = append(targets, sink)
-			if s.connectionRegistry != nil {
-				callbacks = append(callbacks, s.connectionRegistry.detach(sink)...)
-			}
-			s.dropSinkStateLocked(sink)
 		}
 		revokedSessionIDs = append(revokedSessionIDs, session.SessionID)
 		s.deleteClientSessionLocked(session)
 	}
 	s.mu.Unlock()
 	for _, sink := range targets {
-		s.discardSinkUploads(sink)
-		s.workspaceLabels.detachSink(sink)
-	}
-	for _, callback := range callbacks {
-		callback()
-	}
-	for _, sink := range targets {
 		s.revokeHostRoutesForSink(sink, "permission_denied", callerAuthorityChangedMessage)
 		s.revokeHostLinkChannelsForSink(sink, "Physical link authority or connection changed")
+	}
+	for _, sink := range targets {
+		s.cleanupConnection(sink)
 	}
 	if s.networkTunnel != nil {
 		for _, sessionID := range revokedSessionIDs {
@@ -914,7 +914,6 @@ func (s *Server) evictClientSessionsMatching(
 	}
 	for _, sink := range targets {
 		sink := sink
-		s.relayAuthForget(sink)
 		go func(sk frameSink) { _ = sk.Close(wsCloseAuthFailed, closeReason) }(sink)
 	}
 	return len(revokedSessionIDs)
@@ -985,7 +984,7 @@ func (s *Server) handleDaemonAuthPasswordSet(ctx context.Context, sink frameSink
 		s.sendDaemonPasswordRPCError(ctx, sink, req.RequestID, "password is required", daemonPasswordErrInvalidPassword)
 		return
 	}
-	authorization := s.authorizationForSink(sink)
+	authorization := s.authorizationForRequest(ctx, sink)
 	if !authorization.Has("daemon.manage") || !authorization.Has("access.manage") {
 		s.sendDaemonPasswordRPCError(ctx, sink, req.RequestID, "Permission denied", "access_denied")
 		return

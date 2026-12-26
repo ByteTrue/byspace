@@ -245,6 +245,11 @@ func (channel *hostLinkChannel) handleFrame(ctx context.Context, data string) {
 		producer = &producerIdentity{ServerID: hello.Producer.ServerID, SourceID: hello.Producer.SourceID}
 	}
 	sourceID := computeHostSourceID(principalID, true, producer)
+	principal := newPrincipal(
+		principalID, channel.parentAccountID, channel.parentAccountLabel, "",
+		channel.parentAuthMethod, ceiling, channel.parentScope,
+	).withPermissionCeiling(ceiling)
+	sessionContext := newAdmittedSessionContext(principal)
 
 	server.mu.Lock()
 	channel.mu.Lock()
@@ -256,12 +261,14 @@ func (channel *hostLinkChannel) handleFrame(ctx context.Context, data string) {
 	if server.connectionRegistry == nil {
 		server.connectionRegistry = newConnectionRegistry()
 	}
-	server.connectionRegistry.register(sink, NewSessionContext(Principal{}))
+	if !server.connectionRegistry.register(sink, sessionContext) {
+		server.connectionRegistry.update(sink, sessionContext)
+	}
 	inbound = server.openInboundSession(server.backgroundContext(), sink)
 	if inbound == nil {
-		server.connectionRegistry.detach(sink)
 		channel.mu.Unlock()
 		server.mu.Unlock()
+		server.cleanupConnection(sink)
 		_ = sink.Close(wsCloseServerShutdown, "Server shutting down")
 		return
 	}
@@ -271,7 +278,11 @@ func (channel *hostLinkChannel) handleFrame(ctx context.Context, data string) {
 	if server.sinkPermissions == nil {
 		server.sinkPermissions = make(map[frameSink][]string)
 	}
-	server.sinkPermissions[sink] = ceiling
+	server.sinkPermissions[sink] = clonePermissionList(ceiling)
+	if server.sinkPermissionCeilings == nil {
+		server.sinkPermissionCeilings = make(map[frameSink][]string)
+	}
+	server.sinkPermissionCeilings[sink] = clonePermissionList(ceiling)
 	if server.sinkAuthMethods == nil {
 		server.sinkAuthMethods = make(map[frameSink]string)
 	}
@@ -318,12 +329,6 @@ func (channel *hostLinkChannel) handleFrame(ctx context.Context, data string) {
 	})
 	channel.mu.Unlock()
 	server.mu.Unlock()
-	principal := newPrincipal(principalID, channel.parentAccountID, channel.parentAccountLabel, "", channel.parentAuthMethod, ceiling, channel.parentScope)
-	principal.permissionCeiling = clonePermissionList(ceiling)
-	sessionContext := &SessionContext{principal: principal, admitted: true}
-	if !server.connectionRegistry.update(sink, sessionContext) {
-		server.connectionRegistry.register(sink, sessionContext)
-	}
 	server.notifyConnectedClientsChanged()
 	_ = server.sendSessionMsg(context.Background(), sink, "status", server.buildServerInfoPayloadForSink(sink))
 }
@@ -368,8 +373,10 @@ func (s *Server) handleHostsLinkOpen(ctx context.Context, sink frameSink, raw js
 		})
 		return
 	}
-	permissions := s.authorizationForSink(sink).List()
-	parentScope := s.sinkScope(sink)
+	requestSession := s.requestSessionContext(ctx, sink)
+	requestPrincipal := requestSession.Principal()
+	permissions := requestPrincipal.Authorization().List()
+	parentScope := requestPrincipal.Scope()
 	s.mu.Lock()
 	channelCount := 0
 	for _, candidate := range s.hostLinkChannels {
@@ -385,20 +392,30 @@ func (s *Server) handleHostsLinkOpen(ctx context.Context, sink frameSink, raw js
 		})
 		return
 	}
-	accountID := s.sinkAccountIDs[sink]
-	accountLabel := ""
-	principalID := ""
-	if meta := s.sinkClients[sink]; meta != nil {
-		accountLabel = meta.AccountLabel
-		principalID = meta.PrincipalID
+	accountID := requestPrincipal.AccountID()
+	if accountID == "" {
+		accountID = s.sinkAccountIDs[sink]
 	}
-	authMethod := s.sinkAuthMethods[sink]
+	accountLabel := requestPrincipal.AccountLabel()
+	principalID := requestPrincipal.ID()
+	authMethod := requestPrincipal.AuthMethod()
+	clientType := "browser"
+	if meta := s.sinkClients[sink]; meta != nil {
+		if accountLabel == "" {
+			accountLabel = meta.AccountLabel
+		}
+		if principalID == "" {
+			principalID = meta.PrincipalID
+		}
+		if meta.ClientType != "" {
+			clientType = meta.ClientType
+		}
+	}
+	if authMethod == "" {
+		authMethod = s.sinkAuthMethods[sink]
+	}
 	if authMethod == "" {
 		authMethod = "unprotected"
-	}
-	clientType := "browser"
-	if meta := s.sinkClients[sink]; meta != nil && meta.ClientType != "" {
-		clientType = meta.ClientType
 	}
 	routeID := newClientSubscriptionID()
 	channel := &hostLinkChannel{

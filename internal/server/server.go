@@ -1495,12 +1495,8 @@ func (s *Server) serveSessionOnSinkGreeted(
 	s.mu.Lock()
 	inbound := s.openInboundSession(ctx, sink)
 	if inbound == nil {
-		callbacks := s.connectionRegistry.detach(sink)
-		s.dropSinkStateLocked(sink)
 		s.mu.Unlock()
-		for _, callback := range callbacks {
-			callback()
-		}
+		s.cleanupConnection(sink)
 		_ = sink.Close(wsCloseServerShutdown, "Server shutting down")
 		return
 	}
@@ -1689,6 +1685,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	if err := json.Unmarshal(raw, &base); err != nil {
 		return
 	}
+	ctx = withRequestSessionContext(ctx, s.sessionContextForSink(sink))
 	s.metrics.recordInbound(base.Type)
 	handleStart := time.Now()
 	defer func() { s.metrics.recordLatency(base.Type, time.Since(handleStart)) }()
@@ -1700,7 +1697,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	// working unchanged.
 	// The auth proof is the one request that must work before permissions exist: it is what
 	// creates them. Payload-dependent authorization runs before dispatch.
-	if base.Type != "auth.password.submit.request" && !s.authorizationForSink(sink).AllowsRequest(base.Type, raw) {
+	if base.Type != "auth.password.submit.request" && !s.authorizationForRequest(ctx, sink).AllowsRequest(base.Type, raw) {
 		if base.Type == "network.tunnel.create_ticket.request" {
 			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 				"requestId": base.RequestID, "requestType": base.Type,
@@ -1722,7 +1719,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		})
 		return
 	}
-	if ok, reason := s.sinkScopeAllows(sink, base.Type, raw); !ok {
+	if ok, reason := s.sinkScopeAllowsForRequest(ctx, sink, base.Type, raw); !ok {
 		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 			"requestId": base.RequestID, "requestType": base.Type,
 			"error": reason, "code": "access_denied",
@@ -2502,7 +2499,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 
 func (s *Server) handleProjectList(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	projects, _ := s.store.ListProjects()
-	checker := s.scopeCheckerForSink(sink)
+	checker := s.scopeCheckerForRequest(ctx, sink)
 	descriptors := make([]map[string]any, 0, len(projects))
 	for _, p := range projects {
 		if p.ArchivedAt != nil {
@@ -2571,7 +2568,7 @@ func (s *Server) handleFetchWorkspaces(ctx context.Context, sink frameSink, raw 
 
 	projects, _ := s.store.ListProjects()
 	workspaces, _ := s.store.ListWorkspaces()
-	checker := s.scopeCheckerForSink(sink)
+	checker := s.scopeCheckerForRequest(ctx, sink)
 
 	prjByID := make(map[string]store.ProjectRecord, len(projects))
 	wsCountByPrj := make(map[string]int)
@@ -2893,7 +2890,7 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 	}
 
 	allRecords, _ := s.store.ListAgents()
-	checker := s.scopeCheckerForSink(sink)
+	checker := s.scopeCheckerForRequest(ctx, sink)
 	activeOrHist := make([]store.AgentRecord, 0, len(allRecords))
 	for _, rec := range allRecords {
 		if isClientHiddenAgent(rec) {
@@ -5801,7 +5798,7 @@ func newAgentID() string {
 // sendSessionMsg is the single session-message send path. Scoped sinks get outbound events and
 // directory entries filtered to their session scope; unscoped sockets receive the payload untouched.
 func (s *Server) sendSessionMsg(ctx context.Context, sink frameSink, msgType string, payload any) error {
-	filtered, ok := s.scopeOutboundMessage(sink, msgType, payload)
+	filtered, ok := s.scopeOutboundMessageForRequest(ctx, sink, msgType, payload)
 	if !ok {
 		return nil
 	}

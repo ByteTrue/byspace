@@ -271,6 +271,12 @@ func (r *mcpServerRuntime) invokeRPCWithOptions(ctx context.Context, permissions
 	sink := newMCPCaptureSink()
 	s := r.s
 	callerAgentID := mcpCallerAgentIDFromContext(ctx)
+	principalID := "mcp"
+	if callerAgentID != "" {
+		principalID = "agent:" + callerAgentID
+	}
+	principal := newPrincipal(principalID, "", "", "", "mcp", permissions, nil)
+	sessionContext := newAdmittedSessionContext(principal)
 	s.mu.Lock()
 	if s.sinkPermissions == nil {
 		s.sinkPermissions = map[frameSink][]string{}
@@ -291,14 +297,13 @@ func (r *mcpServerRuntime) invokeRPCWithOptions(ctx context.Context, permissions
 	}
 	s.mcpCaptureSinks[sink] = struct{}{}
 	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.sinkPermissions, sink)
-		delete(s.sinkAuthMethods, sink)
-		delete(s.sinkAgentIDs, sink)
-		delete(s.mcpCaptureSinks, sink)
-		s.mu.Unlock()
-	}()
+	if s.connectionRegistry == nil {
+		s.connectionRegistry = newConnectionRegistry()
+	}
+	if !s.connectionRegistry.register(sink, sessionContext) {
+		s.connectionRegistry.update(sink, sessionContext)
+	}
+	defer s.cleanupConnection(sink)
 
 	handlerCtx := ctx
 	if options.detachContext {

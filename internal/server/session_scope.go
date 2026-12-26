@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -21,14 +22,13 @@ type scopeChecker struct {
 }
 
 func (s *Server) sinkScope(sink frameSink) *sessionAccessScope {
-	if s.connectionRegistry != nil {
-		if context, ok := s.connectionRegistry.snapshot(sink); ok {
-			return context.Principal().Scope()
-		}
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return cloneSessionAccessScope(s.sinkScopes[sink])
+	snapshot := s.sessionContextForSink(sink)
+	return snapshot.Principal().Scope()
+}
+
+func (s *Server) sinkScopeForRequest(ctx context.Context, sink frameSink) *sessionAccessScope {
+	snapshot := s.requestSessionContext(ctx, sink)
+	return snapshot.Principal().Scope()
 }
 
 func (s *Server) newScopeChecker(scope *sessionAccessScope) *scopeChecker {
@@ -42,6 +42,10 @@ func (s *Server) newScopeChecker(scope *sessionAccessScope) *scopeChecker {
 
 func (s *Server) scopeCheckerForSink(sink frameSink) *scopeChecker {
 	return s.newScopeChecker(s.sinkScope(sink))
+}
+
+func (s *Server) scopeCheckerForRequest(ctx context.Context, sink frameSink) *scopeChecker {
+	return s.newScopeChecker(s.sinkScopeForRequest(ctx, sink))
 }
 
 func (c *scopeChecker) allowsProject(id string) bool {
@@ -309,7 +313,14 @@ func resolveScopePath(base, candidate string) string {
 }
 
 func (s *Server) sinkScopeAllows(sink frameSink, msgType string, raw json.RawMessage) (bool, string) {
-	checker := s.scopeCheckerForSink(sink)
+	return s.scopeAllowsChecker(s.scopeCheckerForSink(sink), msgType, raw)
+}
+
+func (s *Server) sinkScopeAllowsForRequest(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) (bool, string) {
+	return s.scopeAllowsChecker(s.scopeCheckerForRequest(ctx, sink), msgType, raw)
+}
+
+func (s *Server) scopeAllowsChecker(checker *scopeChecker, msgType string, raw json.RawMessage) (bool, string) {
 	if checker == nil {
 		return true, ""
 	}
@@ -821,7 +832,14 @@ func scopeRequiresTarget(msgType string) bool {
 // original payload untouched. Events and directory updates are dropped or narrowed to resources
 // inside the session's project/workspace/path scope.
 func (s *Server) scopeOutboundMessage(sink frameSink, msgType string, payload any) (any, bool) {
-	scope := s.sinkScope(sink)
+	return s.scopeOutboundMessageForScope(s.sinkScope(sink), msgType, payload)
+}
+
+func (s *Server) scopeOutboundMessageForRequest(ctx context.Context, sink frameSink, msgType string, payload any) (any, bool) {
+	return s.scopeOutboundMessageForScope(s.sinkScopeForRequest(ctx, sink), msgType, payload)
+}
+
+func (s *Server) scopeOutboundMessageForScope(scope *sessionAccessScope, msgType string, payload any) (any, bool) {
 	if scope == nil {
 		return payload, true
 	}

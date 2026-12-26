@@ -1,11 +1,45 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/authz"
 )
+
+// sessionContextForSink resolves the immutable principal snapshot for a connection. Every real
+// admission path registers before dispatch, so an unknown or detached sink has no grant. Direct
+// handler entry points that never registered any connection keep the local-owner default.
+func (s *Server) sessionContextForSink(sink frameSink) SessionContext {
+	if s == nil || sink == nil {
+		return SessionContext{}
+	}
+	if s.connectionRegistry != nil {
+		if context, ok := s.connectionRegistry.snapshot(sink); ok {
+			return context
+		}
+	}
+	s.mu.Lock()
+	perms, hasPerms := s.sinkPermissions[sink]
+	scope := cloneSessionAccessScope(s.sinkScopes[sink])
+	s.mu.Unlock()
+	initialized := s.connectionRegistry.hasRegistered()
+	if hasPerms || scope != nil {
+		return SessionContext{principal: newPrincipal("", "", "", "", "", perms, scope), admitted: true}
+	}
+	if initialized {
+		return SessionContext{}
+	}
+	return SessionContext{principal: newPrincipal("owner", "", "", "", "", authz.OwnerPermissions(), nil), admitted: true}
+}
+
+func (s *Server) requestSessionContext(ctx context.Context, sink frameSink) SessionContext {
+	if snapshot, ok := requestSessionContextFrom(ctx); ok {
+		return snapshot
+	}
+	return s.sessionContextForSink(sink)
+}
 
 // authorizationForSink returns the principal a connection acts as.
 //
@@ -14,18 +48,13 @@ import (
 // connection that arrived through the relay will carry its granted permissions instead (that is
 // where a restricted principal comes from), so the seam exists now and defaults to owner.
 func (s *Server) authorizationForSink(sink frameSink) *authz.Authorization {
-	if s.connectionRegistry != nil {
-		if context, ok := s.connectionRegistry.snapshot(sink); ok {
-			return context.Principal().Authorization()
-		}
-	}
-	s.mu.Lock()
-	perms, ok := s.sinkPermissions[sink]
-	s.mu.Unlock()
-	if ok {
-		return authz.New(clonePermissionList(perms))
-	}
-	return authz.NewOwner()
+	snapshot := s.sessionContextForSink(sink)
+	return snapshot.Principal().Authorization()
+}
+
+func (s *Server) authorizationForRequest(ctx context.Context, sink frameSink) *authz.Authorization {
+	snapshot := s.requestSessionContext(ctx, sink)
+	return snapshot.Principal().Authorization()
 }
 
 var agentCredentialPermissions = []string{"workspace.read", "workspace.write"}
@@ -80,20 +109,32 @@ func (s *Server) verifiedChiefActor(sink frameSink, claimed string, requireBound
 // SetSinkPermissions grants a connection a permission set, replacing the owner default.
 func (s *Server) SetSinkPermissions(sink frameSink, permissions []string) {
 	permissions = clonePermissionList(permissions)
+	effective := permissions
+	if s.connectionRegistry != nil {
+		if updated, ok := s.connectionRegistry.updatePrincipal(sink, func(principal Principal) Principal {
+			return principal.withPermissions(permissions)
+		}); ok {
+			effective = updated.Permissions()
+		}
+	}
 	s.mu.Lock()
 	if s.sinkPermissions == nil {
 		s.sinkPermissions = make(map[frameSink][]string)
 	}
-	s.sinkPermissions[sink] = clonePermissionList(permissions)
+	s.sinkPermissions[sink] = clonePermissionList(effective)
 	if session := s.sinkClients[sink]; session != nil {
-		session.Permissions = clonePermissionList(permissions)
+		next := clonePermissionList(effective)
+		for other := range session.Sinks {
+			if other == sink {
+				continue
+			}
+			if otherPermissions, ok := s.sinkPermissions[other]; ok {
+				next = intersectHostPermissions(next, otherPermissions)
+			}
+		}
+		session.Permissions = clonePermissionList(next)
 	}
 	s.mu.Unlock()
-	if s.connectionRegistry != nil {
-		s.connectionRegistry.updatePrincipal(sink, func(principal Principal) Principal {
-			return principal.withPermissions(permissions)
-		})
-	}
 }
 
 // relayAuthPending marks a connection that arrived through the relay and has not yet proven a

@@ -47,7 +47,7 @@ func handoffRecordMatchesResolution(rec store.AgentRecord, req handoffResolution
 func (s *Server) handleResolveHandoff(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req handoffResolutionRequest
 	err := json.Unmarshal(raw, &req)
-	if err == nil && !s.authorizationForSink(sink).AllowsInbound("agent.handoff.resolve.request") {
+	if err == nil && !s.authorizationForRequest(ctx, sink).AllowsInbound("agent.handoff.resolve.request") {
 		err = errors.New("permission denied for agent.handoff.resolve.request")
 	}
 	if err == nil {
