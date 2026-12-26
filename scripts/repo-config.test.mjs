@@ -444,10 +444,16 @@ test("every repository guard runs in some CI job", () => {
 
 test("lefthook runs repository guards on pre-commit", () => {
   const jobs = hookJobs();
+  const run = jobs["repo-guards"]?.run ?? "";
   assert.match(
-    jobs["repo-guards"]?.run ?? "",
-    /node --test scripts\/\*\.test\.mjs/,
-    "lefthook pre-commit should run scripts/*.test.mjs so repo contract drift fails before commit",
+    run,
+    /\bnode scripts\/run-repo-guards\.mjs\b/,
+    "lefthook pre-commit should run scripts/*.test.mjs through the hook-env-isolated runner so fixture git commands cannot touch the checkout",
+  );
+  assert.doesNotMatch(
+    run,
+    /node --test/,
+    "lefthook must not run node --test directly; Git hook env (GIT_DIR/GIT_INDEX_FILE) would leak into fixture tests",
   );
 });
 

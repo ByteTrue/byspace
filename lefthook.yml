@@ -38,7 +38,7 @@ pre-commit:
       glob: "web/src/platform/*.{ts,tsx}"
       run: npm run test:web:related -- {staged_files}
     - name: repo-guards
-      run: node --test scripts/*.test.mjs
+      run: node scripts/run-repo-guards.mjs
 
 # {1} is git's path to the commit message file. The guard rejects WIP and autosquash markers in the
 # subject, which nothing else would catch before they reach a merged branch.

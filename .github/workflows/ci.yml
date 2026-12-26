@@ -75,6 +75,7 @@ jobs:
           scripts/mcp-hub-web-vendors.test.mjs
           scripts/relay-worker.test.mjs
           scripts/repo-config.test.mjs
+          scripts/run-repo-guards.test.mjs
           scripts/commit-msg-guard.test.mjs
           scripts/server-record-lock.test.mjs
           scripts/config-schema.test.mjs
