@@ -520,6 +520,7 @@ type Server struct {
 	ownerSinks map[frameSink]bool
 	// access owns accounts, policy and avatars; sinkAccountIDs/sinkCredentialIDs identify sessions.
 	access              *accessService
+	accessControl       *accessControl
 	accessSubscriptions map[frameSink]string
 	sinkScopes          map[frameSink]*sessionAccessScope
 	sinkAccountIDs      map[frameSink]string
@@ -813,7 +814,7 @@ func New(opts Options) (*Server, error) {
 	srv.fetchAccountUsageReports = srv.fetchNativeAccountUsageReports
 	srv.installations = providerinstallation.New(providerinstallation.Options{Resolve: srv.installationLaunch, OnUpdated: func(string) { srv.invalidateProviderCatalogs() }})
 	srv.update = NewUpdateCore(ver, srv.updateExecutablePath)
-	srv.access.onAccountsChange = srv.notifyAccessAccountsChanged
+	srv.accessControl = newAccessControl(srv)
 	srv.networkTunnel = newNetworkTunnelService(networkTunnelServiceOptions{})
 	srv.tunnelManager = newTunnelExposureManager()
 	_ = srv.tunnelManager.registerProvider(newCloudflaredTunnelProvider())

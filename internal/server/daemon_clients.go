@@ -1072,7 +1072,7 @@ func (s *Server) handleDaemonAuthPasswordSet(ctx context.Context, sink frameSink
 		if result.PreviousConfigured {
 			closeReason = "Incorrect password"
 		}
-		disconnectedCount = s.evictPasswordSessions(sink, closeReason)
+		disconnectedCount = s.evictPasswordSessionsSerialized(sink, closeReason)
 	}
 	if result.Changed {
 		if result.PasswordConfigured && s.networkTunnel != nil {
@@ -1083,22 +1083,26 @@ func (s *Server) handleDaemonAuthPasswordSet(ctx context.Context, sink frameSink
 			}{relayOnly: false, exceptSessionID: sessionID})
 		}
 		s.recordPasswordConfigSnapshot()
-		enrolled := false
-		if s.access != nil && s.access.recordPasswordLogin() {
-			s.notifyAccessAccountsChanged()
+		if s.access != nil {
+			changed, change := s.access.recordPasswordLoginChange()
+			if change != nil {
+				s.accessControl.apply(change)
+			}
+			if changed {
+				s.notifyAccessAccountsChanged()
+			}
 		}
 		if result.PasswordConfigured && s.access != nil {
 			if device, ok := s.sinkProvenDeviceOf(sink); ok {
-				if summary, err := s.access.enrollPasswordDevice("ed25519", device.PublicKeyB64, device.Label, device.ClientType); err == nil {
+				if summary, change, err := s.access.enrollPasswordDeviceChange("ed25519", device.PublicKeyB64, device.Label, device.ClientType); err == nil {
+					if change != nil {
+						s.accessControl.apply(change)
+					}
 					if credentialID, _ := summary["id"].(string); credentialID != "" {
 						s.adoptSinkCredential(sink, credentialID)
 					}
-					enrolled = true
 				}
 			}
-		}
-		if enrolled {
-			s.notifyAccessAccountsChanged()
 		}
 		s.ApplyRelayConfig(context.Background())
 		s.broadcastServerInfoToAdmitted()
