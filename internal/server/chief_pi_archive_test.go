@@ -220,7 +220,7 @@ func TestChiefPiArchiveLegacyPosition(t *testing.T) {
 					t.Fatal("missing correction before restart")
 				}
 			}
-			if err := b.srv.Close(); err != nil {
+			if err := b.hostServer(t).Close(); err != nil {
 				t.Fatal(err)
 			}
 			if tc.rewritten {
@@ -376,7 +376,7 @@ func TestChiefPiCheckpointDoesNotRewriteExtensionCommand(t *testing.T) {
 	if _, err := chief.AppendCheckpoint(b.workspaceDir(), rec.ID, "keep this for the next model request", time.Unix(123, 0)); err != nil {
 		t.Fatal(err)
 	}
-	mp, err := b.srv.startOrGetPiAgent(*rec)
+	mp, err := b.hostServer(t).startOrGetPiAgent(*rec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +389,7 @@ func TestChiefPiCheckpointDoesNotRewriteExtensionCommand(t *testing.T) {
 	if err != nil || !piPromptIsProviderCommand(prompt, commands) {
 		t.Fatalf("Pi command lookup: %v, %v", commands, err)
 	}
-	if err := b.srv.promptSession(t.Context(), mp, prompt, nil, ""); err != nil {
+	if err := b.hostServer(t).promptSession(t.Context(), mp, prompt, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	waitCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

@@ -268,10 +268,10 @@ func TestChiefTelegramDynamicSkillUsesNaturalPromptForOpenCode(t *testing.T) {
 	for _, rec := range bridge.listChiefAgents() {
 		if rec.Labels["byspace.chief-session-key"] == msg.SessionKey {
 			rec.Provider = "opencode"
-			if err := bridge.srv.store.UpsertAgent(rec); err != nil {
+			if err := bridge.hostServer(t).store.UpsertAgent(rec); err != nil {
 				t.Fatal(err)
 			}
-			bridge.srv.agents[rec.ID].replaceRecord(rec)
+			bridge.hostServer(t).agents[rec.ID].replaceRecord(rec)
 		}
 	}
 	session.commands = []sdk.SlashCommand{{Kind: "skill", Source: "skill", Name: "review", Scope: "project"}}
@@ -336,7 +336,7 @@ func TestChiefHarnessSwitchWriteFailure(t *testing.T) {
 	}
 	before := rec.Provider
 	rec.Usage = make(chan int)
-	if err := bridge.srv.switchAgentHarness(rec, "other"); err == nil || rec.Provider != before {
+	if err := bridge.hostServer(t).switchAgentHarness(rec, "other"); err == nil || rec.Provider != before {
 		t.Fatalf("failed switch: provider=%s error=%v", rec.Provider, err)
 	}
 }
@@ -352,9 +352,9 @@ func TestChiefTelegramFailedAgentWriteRestoresDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := &fakeChiefCommandSession{ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: side.Cwd}), thinking: "low"}
-	bridge.srv.mu.Lock()
-	bridge.srv.agents[side.ID] = &managedPi{record: *side, session: other}
-	bridge.srv.mu.Unlock()
+	bridge.hostServer(t).mu.Lock()
+	bridge.hostServer(t).agents[side.ID] = &managedPi{record: *side, session: other}
+	bridge.hostServer(t).mu.Unlock()
 	before := rec.UpdatedAt
 	rec.RuntimeInfo = &store.AgentRuntimeInfo{Extra: map[string]any{"unencodable": make(chan int)}}
 	if err := bridge.setChiefTelegramThinking(rec, "high"); err == nil {
@@ -367,7 +367,7 @@ func TestChiefTelegramFailedAgentWriteRestoresDefaults(t *testing.T) {
 	if other.thinking != "low" || rec.UpdatedAt != before {
 		t.Errorf("partial update: other=%q record=%s", other.thinking, rec.UpdatedAt)
 	}
-	cfg, _ := bridge.srv.store.LoadDaemonConfig()["chief"].(map[string]any)
+	cfg, _ := bridge.hostServer(t).store.LoadDaemonConfig()["chief"].(map[string]any)
 	if _, exists := cfg["thinking"]; exists {
 		t.Errorf("failed update added a default: %+v", cfg)
 	}
@@ -375,7 +375,7 @@ func TestChiefTelegramFailedAgentWriteRestoresDefaults(t *testing.T) {
 
 func TestChiefTelegramConfigFailure(t *testing.T) {
 	bridge, session, msg, platform := newChiefCommandFixture(t)
-	blockConfigWrites(t, bridge.srv)
+	blockConfigWrites(t, bridge.hostServer(t))
 	for _, command := range []string{"/agent pi", "/reasoning high"} {
 		if !bridge.handleTelegramCommand(platform, msg, command) || !strings.Contains(platform.lastReply(), "failed") {
 			t.Errorf("%s: %s", command, platform.lastReply())
@@ -401,7 +401,7 @@ func TestChiefTelegramModelPaginationAndReasoning(t *testing.T) {
 			ThinkingOptions: []sdk.ThinkingOption{{ID: "off", Label: "Off"}, {ID: "low", Label: "Low"}, {ID: "custom", Label: "Custom"}, {ID: "xhigh", Label: "Extra High"}},
 		}
 	}
-	bridge.srv.storeProviderCatalog(rec.Cwd, &providerCatalog{entries: []map[string]any{{"provider": "pi", "models": models}}})
+	bridge.hostServer(t).storeProviderCatalog(rec.Cwd, &providerCatalog{entries: []map[string]any{{"provider": "pi", "models": models}}})
 	if !bridge.handleTelegramCommand(platform, msg, "/model page 2") {
 		t.Fatal("model pagination was not handled")
 	}

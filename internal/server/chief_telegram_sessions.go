@@ -17,7 +17,7 @@ func (b *chiefBridge) listAllChiefAgents() []store.AgentRecord {
 	if err != nil || ws == nil {
 		return nil
 	}
-	agents, err := b.srv.store.ListAgents()
+	agents, err := b.host.listAgents()
 	if err != nil {
 		return nil
 	}
@@ -160,7 +160,7 @@ func (b *chiefBridge) switchTelegramSession(sessionKey, targetID string) (*store
 			continue
 		}
 		if rec.ArchivedAt != nil {
-			if _, err := b.srv.unarchiveAgent(context.Background(), rec.ID); err != nil {
+			if _, err := b.host.unarchiveAgent(context.Background(), rec.ID); err != nil {
 				return nil, err
 			}
 		}
@@ -181,7 +181,7 @@ func (b *chiefBridge) archiveTelegramSessions(sessionKey, mode string) (int, err
 			if rec.ArchivedAt == nil {
 				continue
 			}
-			if _, err := b.srv.unarchiveAgent(context.Background(), rec.ID); err != nil {
+			if _, err := b.host.unarchiveAgent(context.Background(), rec.ID); err != nil {
 				return count, err
 			}
 			count++
@@ -214,7 +214,7 @@ func (b *chiefBridge) archiveTelegramSessions(sessionKey, mode string) (int, err
 		if !selected {
 			continue
 		}
-		if err := b.srv.archiveAgentByID(context.Background(), rec.ID, "chief-telegram"); err != nil {
+		if err := b.host.archiveAgentByID(context.Background(), rec.ID, "chief-telegram"); err != nil {
 			return count, err
 		}
 		count++

@@ -38,14 +38,14 @@ func TestChiefTelegramDreamRestoreNamesTheSessionsThatDidNotReload(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.srv.mu.Lock()
+	b.hostServer(t).mu.Lock()
 	for _, rec := range []*store.AgentRecord{mainRec, sideRec} {
-		b.srv.agents[rec.ID] = &managedPi{
+		b.hostServer(t).agents[rec.ID] = &managedPi{
 			record:  *rec,
 			session: &streamingChiefSession{ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: rec.Cwd})},
 		}
 	}
-	b.srv.mu.Unlock()
+	b.hostServer(t).mu.Unlock()
 
 	if !b.handleTelegramCommand(p, msg, "/dream-restore "+sha) {
 		t.Fatal("/dream-restore was not handled")

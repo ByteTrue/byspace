@@ -111,9 +111,7 @@ func isIdleArchivableChiefSession(rec store.AgentRecord) bool {
 // path only ever reads this map: waking a closed session to archive it is a different concern, and
 // a sweep must never resume one.
 func (b *chiefBridge) loadedAgent(agentID string) *managedPi {
-	b.srv.mu.Lock()
-	defer b.srv.mu.Unlock()
-	return b.srv.agents[agentID]
+	return b.host.loadedAgent(agentID)
 }
 
 func (b *chiefBridge) isClosed() bool {
@@ -181,7 +179,7 @@ func (b *chiefBridge) sweepIdleSessions(now time.Time) {
 		if b.isClosed() {
 			return
 		}
-		if err := b.archiveSessionContext(b.srv.backgroundContext(), mp, &rec); err != nil {
+		if err := b.archiveSessionContext(b.host.backgroundContext(), mp, &rec); err != nil {
 			if isTransientProviderError(err) {
 				// A transient provider failure retries after a short bounded backoff instead of
 				// waiting another full idle window; keep lastActivity so the session stays idle.
@@ -249,7 +247,7 @@ func (b *chiefBridge) chiefSessionBusy(mp *managedPi, rec *store.AgentRecord) bo
 
 // chiefManagedChildRunning reports whether a managed subagent of the session is still running.
 func (b *chiefBridge) chiefManagedChildRunning(agentID string) bool {
-	records, err := b.srv.store.ListAgents()
+	records, err := b.host.listAgents()
 	if err != nil {
 		// Without the roster a running subagent cannot be ruled out.
 		return true
@@ -276,31 +274,4 @@ func (b *chiefBridge) chiefManagedChildRunning(agentID string) bool {
 		}
 	}
 	return false
-}
-
-// startChiefIdleSweep starts the server-owned goroutine that archives idle Chief sessions. It stops
-// with the server: Close closes pollStop and waits on bgWg, so an archive that is already running
-// finishes instead of being cut off mid-journal.
-func (s *Server) startChiefIdleSweep() {
-	if s.chief == nil {
-		return
-	}
-	interval := s.chief.idleSweepInterval
-	if interval <= 0 {
-		return
-	}
-	s.bgWg.Add(1)
-	go func() {
-		defer s.bgWg.Done()
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-s.pollStop:
-				return
-			case <-ticker.C:
-				s.chief.sweepIdleSessions(time.Now())
-			}
-		}
-	}()
 }

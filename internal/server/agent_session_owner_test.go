@@ -175,7 +175,7 @@ func TestChiefTelegramPromptDoesNotStampReplacedSession(t *testing.T) {
 		t.Fatalf("resolve session: %v", err)
 	}
 	rec.ProviderHistory = &store.ProviderHistory{Context: "replacement"}
-	if err := bridge.srv.store.UpsertAgent(*rec); err != nil {
+	if err := bridge.hostServer(t).store.UpsertAgent(*rec); err != nil {
 		t.Fatal(err)
 	}
 	msg.Content = "do not dispatch"
@@ -183,7 +183,7 @@ func TestChiefTelegramPromptDoesNotStampReplacedSession(t *testing.T) {
 	if len(peer.prompts) != 0 || !strings.Contains(platform.lastReply(), "Prompt failed") || bridge.hasActiveStream(rec.ID) {
 		t.Errorf("stale Telegram prompt: prompts=%v reply=%q", peer.prompts, platform.lastReply())
 	}
-	saved, err := bridge.srv.store.GetAgent(rec.ID)
+	saved, err := bridge.hostServer(t).store.GetAgent(rec.ID)
 	if err != nil || saved == nil || !reflect.DeepEqual(saved.LastUserMessageAt, rec.LastUserMessageAt) || saved.UpdatedAt != rec.UpdatedAt {
 		t.Errorf("Telegram prompt stamped a replacement: %+v %v", saved, err)
 	}

@@ -19,16 +19,7 @@ func (b *chiefBridge) telegramCatalogModels(rec *store.AgentRecord) []sdk.Catalo
 	if rec == nil {
 		return nil
 	}
-	catalog := b.srv.providerCatalogOrBuild(rec.Cwd)
-	for _, entry := range catalog.entries {
-		providerID, _ := entry["provider"].(string)
-		if providerID != rec.Provider {
-			continue
-		}
-		models, _ := entry["models"].([]sdk.CatalogModel)
-		return models
-	}
-	return nil
+	return b.host.providerCatalogModels(rec.Cwd, rec.Provider)
 }
 
 func chiefTelegramModel(rec *store.AgentRecord, fallback string) string {
@@ -159,17 +150,12 @@ func (b *chiefBridge) changeChiefControl(rec *store.AgentRecord, key, value stri
 			}
 		}
 		next.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-		if err := b.srv.store.UpsertAgent(next); err != nil {
+		if err := b.host.upsertAgent(next); err != nil {
 			return err
 		}
 		*rec = next
-		b.srv.mu.Lock()
-		mp := b.srv.agents[rec.ID]
-		b.srv.mu.Unlock()
-		if mp != nil {
-			mp.replaceRecord(next)
-		}
-		b.srv.broadcastAgentUpdate(next)
+		b.host.replaceLoadedAgentRecord(next)
+		b.host.broadcastAgentUpdate(next)
 		return nil
 	})
 }
@@ -187,7 +173,7 @@ func (b *chiefBridge) applySessionControl(mp *managedPi, key, value string) (fun
 		before := state.ThinkingLevel
 		return func() error { return mp.session.SetThinkingLevel(ctx, before) }, mp.session.SetThinkingLevel(ctx, value)
 	}
-	provider, id, err := b.srv.resolveAgentModel(mp.recordSnapshot(), value)
+	provider, id, err := b.host.resolveAgentModel(mp.recordSnapshot(), value)
 	if err != nil {
 		return nil, err
 	}
@@ -204,15 +190,7 @@ func (b *chiefBridge) loadedChiefSessions() ([]*managedPi, error) {
 	if err != nil || ws == nil {
 		return nil, err
 	}
-	b.srv.mu.Lock()
-	sessions := make([]*managedPi, 0, len(b.srv.agents))
-	for _, mp := range b.srv.agents {
-		if mp != nil && mp.session != nil && mp.recordSnapshot().WorkspaceID == ws.WorkspaceID {
-			sessions = append(sessions, mp)
-		}
-	}
-	b.srv.mu.Unlock()
-	return sessions, nil
+	return b.host.loadedWorkspaceSessions(ws.WorkspaceID), nil
 }
 
 func (b *chiefBridge) handleTelegramReasoning(p chiefCommandPlatform, msg *chief.TelegramMessage, rawArgs string) {

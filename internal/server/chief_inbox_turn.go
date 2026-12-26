@@ -6,20 +6,18 @@ import (
 	"log/slog"
 	"strings"
 	"time"
-
-	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 )
 
 // Startup also sees turns whose provider may already have acted when the
 // previous daemon stopped. Keep those inspectable without replaying them.
 func (b *chiefBridge) checkInbox(startup bool) {
 	if startup {
-		if err := b.srv.store.RecoverChiefInbox(); err != nil {
+		if err := b.host.recoverChiefInbox(); err != nil {
 			slog.Warn("chief inbox: recovery", "err", err)
 			return
 		}
 	}
-	items, err := b.srv.store.ListChiefInbox(b.inactiveInboxEvents)
+	items, err := b.host.listChiefInbox(b.inactiveInboxEvents)
 	if err != nil {
 		slog.Warn("chief inbox: check", "err", err)
 		return
@@ -41,15 +39,11 @@ func (b *chiefBridge) wakeInbox(id string) {
 		b.inbox.draining[id] = true
 		return
 	}
-	if !b.srv.registerBackgroundGoroutine() {
-		return
-	}
 	if b.inbox.draining == nil {
 		b.inbox.draining = make(map[string]bool)
 	}
 	b.inbox.draining[id] = false
-	go func() {
-		defer b.srv.bgWg.Done()
+	if !b.host.launchBackground(func() {
 		for {
 			b.processInbox(id)
 			b.inbox.mu.Lock()
@@ -64,32 +58,17 @@ func (b *chiefBridge) wakeInbox(id string) {
 				return
 			}
 		}
-	}()
-}
-
-// An inbox wake while a provider callback or its usage broadcast still owns
-// the runtime would be rejected as busy. The last reservation delivers it.
-func (s *Server) releaseAgentSettlement(mp *managedPi) {
-	s.mu.Lock()
-	mp.settlingTurns--
-	if mp.settlingTurns != 0 || !mp.inboxWakePending {
-		s.mu.Unlock()
+	}) {
+		delete(b.inbox.draining, id)
 		return
-	}
-	mp.inboxWakePending = false
-	rec := mp.recordSnapshot()
-	current := s.agents[rec.ID] == mp && !mp.closing.Load() && !s.closing
-	s.mu.Unlock()
-	if current && s.chief != nil && agentlabels.IsChiefSession(rec.Labels) && !agentlabels.IsEphemeralSession(rec.Labels) {
-		s.chief.wakeInbox(rec.ID)
 	}
 }
 
 func (b *chiefBridge) processInbox(id string) {
-	if b.isClosed() || b.srv.bgCtx.Err() != nil {
+	if b.isClosed() || b.host.backgroundContext().Err() != nil {
 		return
 	}
-	items, err := b.srv.store.ListChiefInbox(b.inactiveInboxEvents)
+	items, err := b.host.listChiefInbox(b.inactiveInboxEvents)
 	if err != nil {
 		slog.Warn("chief inbox: read", "err", err)
 		return
@@ -98,12 +77,12 @@ func (b *chiefBridge) processInbox(id string) {
 		if item.ChiefID != id || item.State != "pending" || item.Kind == "message" {
 			continue
 		}
-		mp, err := b.srv.ensureAgentLoaded(id)
+		mp, err := b.host.ensureAgentLoaded(id)
 		if err != nil {
 			slog.Warn("chief inbox: load target", "err", err)
 			return
 		}
-		ctx, cancel := context.WithTimeout(b.srv.bgCtx, 5*time.Minute)
+		ctx, cancel := context.WithTimeout(b.host.backgroundContext(), 5*time.Minute)
 		defer cancel()
 		batch := newMessageID()
 		if _, err = b.runAutomaticTurn(ctx, mp, "", false, batch); err != nil {
@@ -125,12 +104,12 @@ func inboxReport(text string) string {
 }
 
 func (b *chiefBridge) claimInbox(id, batch string) (string, *string, error) {
-	items, err := b.srv.store.ClaimChiefInbox(id, batch, b.inactiveInboxEvents)
+	items, err := b.host.claimChiefInbox(id, batch, b.inactiveInboxEvents)
 	if err != nil || len(items) == 0 {
 		return "", nil, err
 	}
 	// A claim contains one Worker, which owns the destination across Chief rebinds.
-	worker, err := b.srv.store.GetAgent(items[0].AgentID)
+	worker, err := b.host.getAgent(items[0].AgentID)
 	if err != nil || worker == nil || chiefAssociationID(*worker) != id || worker.ChiefAdoptionID != items[0].AdoptionID {
 		return "", nil, err
 	}
