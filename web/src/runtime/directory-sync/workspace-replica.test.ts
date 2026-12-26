@@ -7,11 +7,34 @@ import {
 } from "@/stores/session-store";
 import {
   clearWorkspaceArchivePending,
+  confirmWorkspaceArchiveUndo,
+  isWorkspaceArchiveUndoPending,
   markWorkspaceArchivePending,
   markWorkspaceArchiveUndoPending,
   settleWorkspaceArchiveIntent,
+  shouldSuppressWorkspaceForLocalArchive,
 } from "@/contexts/session-workspace-upserts";
 import { WorkspaceDirectoryReplica } from "./workspace-replica";
+import { createInertDirectorySyncPorts } from "./ports";
+
+function archivePorts() {
+  return {
+    ...createInertDirectorySyncPorts(),
+    archive: {
+      ...createInertDirectorySyncPorts().archive,
+      shouldSuppressWorkspace: (
+        serverId: string,
+        workspaceTarget: Parameters<typeof shouldSuppressWorkspaceForLocalArchive>[0]["workspace"],
+      ) => shouldSuppressWorkspaceForLocalArchive({ serverId, workspace: workspaceTarget }),
+      isWorkspaceUndoPending: (serverId: string, workspaceId: string) =>
+        isWorkspaceArchiveUndoPending({ serverId, workspaceId }),
+      confirmWorkspaceUndo: (serverId: string, workspaceId: string) =>
+        confirmWorkspaceArchiveUndo({ serverId, workspaceId }),
+      clearWorkspacePending: (serverId: string, workspaceId: string) =>
+        clearWorkspaceArchivePending({ serverId, workspaceId }),
+    },
+  };
+}
 
 function workspace(id: string, projectId = "project"): WorkspaceDescriptorPayload {
   return {
@@ -218,7 +241,7 @@ it("does not restore a targeted cached workspace while its archive is pending", 
   const workspaceId = "archived-workspace";
   const store = useSessionStore.getState();
   store.initializeSession(serverId, null);
-  const replica = new WorkspaceDirectoryReplica(serverId);
+  const replica = new WorkspaceDirectoryReplica(serverId, archivePorts());
   markWorkspaceArchivePending({ serverId, workspaceId });
 
   try {
@@ -235,7 +258,7 @@ it("keeps an optimistically undone row across stale removals and directory snaps
   const serverId = "undo-workspace-replica";
   const store = useSessionStore.getState();
   store.initializeSession(serverId, null);
-  const replica = new WorkspaceDirectoryReplica(serverId);
+  const replica = new WorkspaceDirectoryReplica(serverId, archivePorts());
   const restored = normalizeWorkspaceDescriptor(workspace("restored"));
   replica.acceptWorkspaces([restored]);
   const intent = markWorkspaceArchiveUndoPending({ serverId, workspaceId: restored.id });

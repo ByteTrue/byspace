@@ -1,5 +1,5 @@
 import type { AgentToolCallItem, StreamItem, ToolCallItem } from "@/types/stream";
-import { agentToolCallItemId, isAgentToolCallItem } from "@/types/stream";
+import { agentToolCallItemId, isAgentToolCallItem } from "@/timeline/stream";
 import { createRun, describeToolCall } from "./grouping";
 import {
   buildOverviewGroup,

@@ -11,7 +11,7 @@ import {
   type Agent,
   type WorkspaceDescriptor,
 } from "./session-store";
-import type { StreamItem } from "../types/stream";
+import type { StreamItem } from "@/types/stream";
 import { reduceTurnLiveness, type TurnLivenessTransition } from "@/timeline/turn-liveness";
 
 function createTestAgent(agentId: string): Agent {

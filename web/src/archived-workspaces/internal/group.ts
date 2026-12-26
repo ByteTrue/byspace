@@ -1,4 +1,4 @@
-import type { AggregatedAgent } from "@/hooks/use-aggregated-agents";
+import type { AggregatedAgent } from "@/types/agent-directory";
 import {
   deriveProjectDisplayName,
   deriveProjectName,

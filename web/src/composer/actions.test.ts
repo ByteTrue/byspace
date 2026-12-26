@@ -3,16 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 import type { AgentAttachment } from "@/protocol/agent-attachments";
 import type { ForgeSearchItem } from "@/protocol/messages";
 import type {
-  AttachmentMetadata,
   ComposerAttachment,
   UserComposerAttachment,
   WorkspaceComposerAttachment,
 } from "@/attachments/types";
-import {
-  appendSubmittedUserMessage,
-  removeSubmittedUserMessage,
-  type StreamItem,
-} from "@/types/stream";
+import { appendSubmittedUserMessage, removeSubmittedUserMessage } from "@/timeline/stream";
+import type { StreamItem } from "@/types/stream";
 import {
   acceptMessageSubmission,
   beginMessageSubmission,
@@ -39,6 +35,7 @@ import {
   type QueueWriter,
   type QueuedComposerMessage,
 } from "./actions";
+import type { AttachmentMetadata } from "@/types/attachment";
 
 const imageMetadata: AttachmentMetadata = {
   id: "img-1",

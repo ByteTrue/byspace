@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AggregatedAgent } from "@/hooks/use-aggregated-agents";
+import type { AggregatedAgent } from "@/types/agent-directory";
 import { groupArchivedWorkspaces } from "./group";
 
 const T0 = Date.parse("2026-11-01T10:00:00.000Z");

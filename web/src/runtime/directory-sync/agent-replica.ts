@@ -1,16 +1,14 @@
 import type { FetchAgentsEntry } from "@/daemon/daemon-connection";
 import type { AgentSnapshotPayload } from "@/protocol/messages";
-import { clearArchiveAgentPending } from "@/hooks/use-archive-agent";
-import { queryClient } from "@/data/query-client";
 import type { Agent } from "@/stores/session-store";
 import { normalizeAgentSnapshot, projectAgentSnapshot } from "@/utils/agent-snapshots";
 import { type AgentDirectoryDelta } from "@/runtime/directory-sync/agent-directory-sync";
 import { reconcileAgentDirectory } from "@/runtime/directory-sync/agent-directory-reconciliation";
 import type { DirectoryReplicaMutation } from "@/runtime/replica-cache";
 import type { TurnLivenessTransition } from "@/timeline/turn-liveness";
-import { isWorkspaceArchiveUndoRestoringAgent } from "@/contexts/session-workspace-upserts";
 import { AgentStoreProjection } from "./internal/agent-store";
 import { DirectoryProjectionTransaction } from "./session-projection";
+import { createInertDirectorySyncPorts, type DirectorySyncPorts } from "./ports";
 
 function projectAgentDirectoryEntry(agent: Agent): FetchAgentsEntry | null {
   return agent.projectPlacement
@@ -34,8 +32,15 @@ export class AgentDirectoryReplica {
     private readonly serverId: string,
     private readonly onStoppedRunning: (agentId: string) => void,
     private readonly persist: (mutations: readonly DirectoryReplicaMutation[]) => void,
+    private readonly ports: DirectorySyncPorts = createInertDirectorySyncPorts(),
   ) {
-    this.storeProjection = new AgentStoreProjection(serverId);
+    this.storeProjection = new AgentStoreProjection(serverId, ports);
+  }
+
+  private transaction(): DirectoryProjectionTransaction {
+    return new DirectoryProjectionTransaction((serverId, state) => {
+      this.ports.saveOutbox(serverId, state);
+    });
   }
 
   captureTimeline(agentId: string): AgentLifecycleToken {
@@ -82,7 +87,7 @@ export class AgentDirectoryReplica {
     const accepted = this.storeProjection.acceptTimelineAgent(normalized);
     this.members.add(accepted.id);
     if (accepted.archivedAt) {
-      clearArchiveAgentPending({ queryClient, serverId: this.serverId, agentId: accepted.id });
+      this.ports.archive.clearAgentPending(this.serverId, accepted.id);
     }
     this.persist([this.agentUpsert(accepted)]);
     return true;
@@ -91,7 +96,7 @@ export class AgentDirectoryReplica {
   applyDelta(delta: AgentDirectoryDelta): void {
     const agentId = delta.kind === "remove" ? delta.agentId : delta.agent.id;
     const removesRestoringAgent =
-      isWorkspaceArchiveUndoRestoringAgent({ serverId: this.serverId, agentId }) &&
+      this.ports.archive.isAgentUndoRestoring(this.serverId, agentId) &&
       (delta.kind === "remove" || Boolean(delta.agent.archivedAt));
     if (removesRestoringAgent) return;
     const before = this.members.has(delta.kind === "remove" ? delta.agentId : delta.agent.id);
@@ -127,8 +132,7 @@ export class AgentDirectoryReplica {
     const reconciled = reconcileAgentDirectory({ snapshot: entries, deltas });
     const protectedEntries = new Map(reconciled.map((entry) => [entry.agent.id, entry]));
     for (const agent of previous.values()) {
-      if (!isWorkspaceArchiveUndoRestoringAgent({ serverId: this.serverId, agentId: agent.id }))
-        continue;
+      if (!this.ports.archive.isAgentUndoRestoring(this.serverId, agent.id)) continue;
       const incoming = protectedEntries.get(agent.id);
       if (incoming && !incoming.agent.archivedAt) continue;
       const restored = projectAgentDirectoryEntry(agent);
@@ -145,7 +149,7 @@ export class AgentDirectoryReplica {
     for (const agentId of nextIds) {
       if (!this.members.has(agentId)) this.advance(agentId);
     }
-    const transaction = new DirectoryProjectionTransaction();
+    const transaction = this.transaction();
     for (const agentId of previous.keys()) {
       if (!nextIds.has(agentId)) this.storeProjection.remove(agentId, transaction);
     }
@@ -219,15 +223,15 @@ export class AgentDirectoryReplica {
   }
 
   archive(agentId: string, archivedAt: string): void {
-    if (isWorkspaceArchiveUndoRestoringAgent({ serverId: this.serverId, agentId })) return;
+    if (this.ports.archive.isAgentUndoRestoring(this.serverId, agentId)) return;
     this.advance(agentId);
     const archived = this.storeProjection.archive(agentId, archivedAt);
     if (archived) this.persist([this.agentUpsert(archived)]);
-    clearArchiveAgentPending({ queryClient, serverId: this.serverId, agentId });
+    this.ports.archive.clearAgentPending(this.serverId, agentId);
   }
 
   remove(agentId: string): void {
-    if (isWorkspaceArchiveUndoRestoringAgent({ serverId: this.serverId, agentId })) return;
+    if (this.ports.archive.isAgentUndoRestoring(this.serverId, agentId)) return;
     this.members.delete(agentId);
     this.advance(agentId);
     this.storeProjection.remove(agentId);

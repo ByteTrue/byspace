@@ -1,4 +1,4 @@
-import { saveOutbox } from "@/composer/outbox";
+import type { DirectoryOutboxState } from "./ports";
 import { useSessionStore, type SessionState } from "@/stores/session-store";
 
 export interface SessionProjectionInput {
@@ -22,6 +22,10 @@ export type SessionProjectionStep = (
  */
 export class DirectoryProjectionTransaction {
   private readonly steps: SessionProjectionStep[] = [];
+
+  constructor(
+    private readonly saveOutbox: (serverId: string, state: DirectoryOutboxState) => void,
+  ) {}
 
   add(step: SessionProjectionStep): this {
     this.steps.push(step);
@@ -54,7 +58,7 @@ export class DirectoryProjectionTransaction {
         (current.session.queuedMessages !== session.queuedMessages ||
           current.session.failedMessages !== session.failedMessages)
       ) {
-        saveOutbox(serverId, {
+        this.saveOutbox(serverId, {
           queuedMessages: current.session.queuedMessages,
           failedMessages: current.session.failedMessages,
         });

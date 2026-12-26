@@ -23,9 +23,7 @@ import {
 } from "@/types/host-connection";
 import { parseServerInfoStatusPayload } from "@/protocol/server-info";
 import { forgetHostKey, guardHostKey, memoryKeyStore } from "@/runtime/host-keys";
-import { getAppDeviceKeyStore } from "@/devices/device-key-store";
 import { HostConfirmations, type HostConfirmationRequest } from "@/runtime/host-confirmation";
-import { confirmDialog } from "@/utils/confirm-dialog";
 import {
   defaultHostAppearance,
   type HostBadgeDisplay,
@@ -69,20 +67,6 @@ import {
   type ProjectDescriptor,
 } from "@/stores/session-store";
 import type { TurnLivenessTransition } from "@/timeline/turn-liveness";
-import { useWorkspaceSetupStore } from "@/stores/workspace-setup-store";
-import { invalidateCheckoutGitQueriesForServer } from "@/git/query-keys";
-import { queryClient } from "@/data/query-client";
-import {
-  invalidateServerDataQueriesAfterReconnect,
-  mountServerDataPushRouter,
-} from "@/data/push-router";
-import { schedulesQueryBaseKey } from "@/schedules/aggregated-schedules";
-import { trackOutboxSend } from "@/composer/track-outbox-send";
-import { clearOutbox } from "@/composer/outbox";
-import { providerSwitchBlocksQueue } from "@/composer/provider-switch/store";
-import { dispatchComposerAgentMessage, sendQueuedComposerMessageNow } from "@/composer/actions";
-import { createMessageSubmissionWriter } from "@/composer/submission/writer";
-import { encodeImages } from "@/attachments/encode-images";
 import { DirectorySync, type RefreshAgentDirectoryResult } from "@/runtime/directory-sync";
 import { ReplicaCache } from "@/runtime/replica-cache";
 import type { ReplicaRowStore } from "@/runtime/replica-cache/row-store";
@@ -110,11 +94,10 @@ import {
   rejectInitDeferred,
   type SetAgentInitializing,
 } from "@/utils/agent-initialization";
-import { projectIconCache } from "@/projects/icon-cache";
 import { nativePerformanceTrace } from "@/performance/native-trace";
-import { revokePushNotifications } from "@/push-notifications";
 import { createAppWebSocketFactory } from "./websocket-factory";
 import { createRoutedTransportFactory } from "./routed-transport";
+import { createInertHostRuntimeServices, type HostRuntimeServices } from "./host-runtime-services";
 
 export type HostRuntimeConnectionStatus = "idle" | "connecting" | "online" | "offline" | "error";
 
@@ -265,6 +248,7 @@ export interface HostRuntimeControllerDeps {
   // that machine; another host's record may still carry one, and using it dials this machine's own
   // daemon instead. Null while the bootstrap has not learned it.
   getLocalDaemonServerId?: () => string | null;
+  getOriginConnection?: (serverId: string) => DaemonConnection | null;
 }
 
 export interface HostRuntimeStorage {
@@ -770,10 +754,13 @@ function probeIntervalForConnection(firstSeenAt: number, now: number): number {
   return PROBE_MAX_BACKOFF_MS;
 }
 
-function createDefaultDeps(): HostRuntimeControllerDeps {
+function createDefaultDeps(
+  services: HostRuntimeServices,
+  getOriginConnection: (serverId: string) => DaemonConnection | null = () => null,
+): HostRuntimeControllerDeps {
   // Browser host automation was desktop-only and is retired (issue 025 A3).
 
-  return {
+  const deps: HostRuntimeControllerDeps = {
     createConnection: ({ host, connection, connectionId, runtimeGeneration }) => {
       const webSocketConfig = { webSocketFactory: createAppWebSocketFactory() };
       const base = {
@@ -784,7 +771,7 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
         runtimeGeneration,
         trace: nativePerformanceTrace,
         providerSnapshots: "wire",
-        deviceKeyStore: getAppDeviceKeyStore(),
+        deviceKeyStore: services.getDeviceKeyStore(),
         ...(host.serverId ? { serverId: host.serverId } : {}),
       } satisfies Omit<DaemonConnectionConfig, "url">;
       if (connection.type === "routed") {
@@ -793,7 +780,7 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
           url: "ws://routed-host/ws",
           transportFactory: createRoutedTransportFactory(
             () => {
-              const origin = getHostRuntimeStore().getDaemonConnection(connection.originServerId);
+              const origin = getOriginConnection(connection.originServerId);
               if (!origin?.isConnected) {
                 throw new Error(`Origin host ${connection.originServerId} is unavailable`);
               }
@@ -862,7 +849,7 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
           trace: nativePerformanceTrace,
           transportFactory: createRoutedTransportFactory(
             () => {
-              const origin = getHostRuntimeStore().getDaemonConnection(connection.originServerId);
+              const origin = getOriginConnection(connection.originServerId);
               if (!origin?.isConnected) {
                 throw new Error(`Origin host ${connection.originServerId} is unavailable`);
               }
@@ -892,17 +879,10 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
       });
     },
     getConnectionId: () => getOrCreateConnectionId(),
-    confirmKeyChange: (host) =>
-      confirmDialog({
-        title: "Host key changed",
-        message: `${host.label} presents a different public key than the one saved on this device. Its address or relay data may have been tampered with. Connect only if you expected this host to be reinstalled.`,
-        confirmLabel: "Connect anyway",
-        destructive: true,
-      }),
+    confirmKeyChange: (host) => services.confirmHostKeyChange(host),
     mountConnectionHandlers: ({ connection, host }) => {
-      const unmountServerData = mountServerDataPushRouter({
+      const unmountServerData = services.mountServerPushRouter({
         connection,
-        queryClient,
         serverId: host.serverId,
       });
       const recordServerInfo = (serverInfo: ReturnType<typeof parseServerInfoStatusPayload>) => {
@@ -922,6 +902,7 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
       };
     },
   };
+  return deps;
 }
 
 interface ProbeCycleContext {
@@ -967,7 +948,7 @@ export class HostRuntimeController {
     onReconcileServerId?: (oldId: string, newId: string) => void;
   }) {
     this.host = input.host;
-    this.deps = input.deps ?? createDefaultDeps();
+    this.deps = input.deps ?? createDefaultDeps(createInertHostRuntimeServices());
     this.onReconcileServerId = input.onReconcileServerId ?? null;
     this.connectionMachineState = {
       tag: "booting",
@@ -2293,18 +2274,31 @@ export class HostRuntimeStore {
   private hostRegistryLoadPromise: Promise<void> | null = null;
   private storage: HostRuntimeStorage;
   private replicaCache: ReplicaCache;
-  private readonly revokePushNotifications: typeof revokePushNotifications;
+  private readonly services: HostRuntimeServices;
+  private readonly revokePushNotifications: (input: {
+    connection: DaemonConnection | null;
+    serverId: string;
+  }) => Promise<void>;
 
   constructor(input?: {
     deps?: HostRuntimeControllerDeps;
     storage?: HostRuntimeStorage;
     replicaRowStore?: ReplicaRowStore;
-    revokePushNotifications?: typeof revokePushNotifications;
+    services?: HostRuntimeServices;
+    revokePushNotifications?: (input: {
+      connection: DaemonConnection | null;
+      serverId: string;
+    }) => Promise<void>;
   }) {
-    this.deps = input?.deps ?? createDefaultDeps();
+    this.services = input?.services ?? createInertHostRuntimeServices();
+    this.deps =
+      input?.deps ??
+      createDefaultDeps(this.services, (serverId) => this.getDaemonConnection(serverId));
     this.storage = input?.storage ?? localStorageAsync;
     this.replicaCache = new ReplicaCache(input?.replicaRowStore ?? createReplicaRowStore());
-    this.revokePushNotifications = input?.revokePushNotifications ?? revokePushNotifications;
+    this.revokePushNotifications =
+      input?.revokePushNotifications ??
+      ((request) => this.services.revokePushNotifications(request));
   }
 
   // --- Host registry ---
@@ -2418,8 +2412,8 @@ export class HostRuntimeStore {
       }
       this.hosts = profiles;
       this.replicaCache.setHosts(profiles.map((profile) => profile.serverId));
-      projectIconCache.setHosts(profiles.map((profile) => profile.serverId));
-      await projectIconCache.restore();
+      this.services.projectIcons.setHosts(profiles.map((profile) => profile.serverId));
+      await this.services.projectIcons.restore();
       this.syncHosts(profiles);
       for (const profile of profiles) {
         void this.directorySyncByServer
@@ -2595,7 +2589,7 @@ export class HostRuntimeStore {
     rekeyMap(this.lastConnectionStatusByServer, oldServerId, newServerId);
     rekeyMap(this.connectionStatusStartedAtByServer, oldServerId, newServerId);
     this.replicaCache.reconcileServerId(oldServerId, newServerId);
-    projectIconCache.reconcileServerId(oldServerId, newServerId);
+    this.services.projectIcons.reconcileServerId(oldServerId, newServerId);
     this.disposeViewedTimelineOwner(oldServerId);
     this.directorySyncByServer.get(oldServerId)?.dispose();
     this.directorySyncByServer.delete(oldServerId);
@@ -2610,6 +2604,7 @@ export class HostRuntimeStore {
         markAgentError: (error) => controller.markAgentDirectorySyncError(error),
       },
       this.replicaCache,
+      this.services.directorySync,
     );
     this.directorySyncByServer.set(newServerId, directory);
     controller.adoptReconciledServerId(newServerId);
@@ -2999,7 +2994,7 @@ export class HostRuntimeStore {
       connection: this.getDaemonConnection(serverId),
       serverId,
     });
-    clearOutbox(serverId);
+    this.services.clearOutbox(serverId);
     const remaining = this.hosts.filter((daemon) => daemon.serverId !== serverId);
     this.setHostsAndSync(remaining);
     await this.persistHosts();
@@ -3152,7 +3147,7 @@ export class HostRuntimeStore {
     },
   ): void {
     this.replicaCache.setHosts(hosts.map((host) => host.serverId));
-    projectIconCache.setHosts(hosts.map((host) => host.serverId));
+    this.services.projectIcons.setHosts(hosts.map((host) => host.serverId));
     const nextIds = new Set(hosts.map((host) => host.serverId));
     for (const [serverId, controller] of this.controllers) {
       if (nextIds.has(serverId)) {
@@ -3197,6 +3192,7 @@ export class HostRuntimeStore {
           ...this.deps,
           keyStore: this.storage,
           getLocalDaemonServerId: () => this.localDaemonServerId,
+          getOriginConnection: (serverId) => this.getDaemonConnection(serverId),
         },
         onReconcileServerId: (oldId, newId) => this.reconcileServerId(oldId, newId),
       });
@@ -3212,6 +3208,7 @@ export class HostRuntimeStore {
           markAgentError: (error) => controller.markAgentDirectorySyncError(error),
         },
         this.replicaCache,
+        this.services.directorySync,
       );
       this.directorySyncByServer.set(host.serverId, directory);
       this.installHostTimelineRuntime(host.serverId, directory);
@@ -3264,7 +3261,7 @@ export class HostRuntimeStore {
 
   private clearHostReplica(serverId: string): void {
     useSessionStore.getState().clearSession(serverId);
-    useWorkspaceSetupStore.getState().clearServer(serverId);
+    this.services.clearWorkspaceSetup(serverId);
   }
 
   private syncDirectoryConnection(serverId: string): void {
@@ -3298,12 +3295,7 @@ export class HostRuntimeStore {
       snapshot.connectionStatus === "online" && previousStatus !== "online";
     if (didTransitionOnline) {
       useSessionStore.getState().bumpHistorySyncGeneration(serverId);
-      // Checkout git data is push-driven; pushes emitted while disconnected are gone for
-      // good (the daemon dedupes by snapshot fingerprint). Mark the caches stale so active
-      // queries refetch now and evicted ones on their next mount.
-      void invalidateCheckoutGitQueriesForServer(queryClient, serverId);
-      invalidateServerDataQueriesAfterReconnect({ queryClient, serverId });
-      void queryClient.invalidateQueries({ queryKey: schedulesQueryBaseKey });
+      this.services.invalidateAfterReconnect(serverId);
     }
   }
 
@@ -3338,7 +3330,7 @@ export class HostRuntimeStore {
       if (source === "turn-closed") hold.closedOn = connection;
       return;
     }
-    if (providerSwitchBlocksQueue(serverId, agentId)) return;
+    if (this.services.queuedMessages.isBlocked(serverId, agentId)) return;
     const queue = session.queuedMessages.get(agentId);
     if (!queue?.length || session.initializingAgents.get(agentId) === true) {
       return;
@@ -3357,36 +3349,8 @@ export class HostRuntimeStore {
     if (next.held) return;
     const release = this.holdQueuedAgentMessages(serverId, agentId);
     let submitted = false;
-    void sendQueuedComposerMessageNow({
-      agentId,
-      messageId: next.id,
-      queue: {
-        read: (queuedAgentId) =>
-          useSessionStore.getState().sessions[serverId]?.queuedMessages.get(queuedAgentId) ?? [],
-        write: (update) => useSessionStore.getState().setQueuedMessages(serverId, update),
-      },
-      submitMessage: async ({ text, attachments, providerSwitch }) => {
-        await trackOutboxSend(
-          serverId,
-          agentId,
-          text,
-          attachments,
-          next.id,
-          () =>
-            dispatchComposerAgentMessage({
-              messageId: next.id,
-              providerSwitch,
-              connection,
-              agentId,
-              text,
-              attachments,
-              encodeImages,
-              submission: createMessageSubmissionWriter(serverId),
-            }),
-          providerSwitch,
-        );
-      },
-    })
+    void this.services.queuedMessages
+      .sendNow({ serverId, agentId, connection, messageId: next.id })
       .then((result) => {
         submitted = result.status === "submitted";
         if (result.status === "failed") {
@@ -3848,7 +3812,15 @@ export class HostRuntimeStore {
 }
 
 let singletonHostRuntimeStore: HostRuntimeStore | null = null;
+let hostRuntimeServicesFactory: (() => HostRuntimeServices) | null = null;
 const HOST_RUNTIME_STORE_GLOBAL_KEY = "__byspaceHostRuntimeStore";
+
+/** Installed by the app entrypoint before the first store lookup. */
+export function configureHostRuntimeStoreServices(
+  factory: (() => HostRuntimeServices) | null,
+): void {
+  hostRuntimeServicesFactory = factory;
+}
 
 export function getHostRuntimeStore(): HostRuntimeStore {
   if (singletonHostRuntimeStore) {
@@ -3861,7 +3833,9 @@ export function getHostRuntimeStore(): HostRuntimeStore {
     return existing;
   }
 
-  singletonHostRuntimeStore = new HostRuntimeStore();
+  singletonHostRuntimeStore = new HostRuntimeStore(
+    hostRuntimeServicesFactory ? { services: hostRuntimeServicesFactory() } : undefined,
+  );
   Reflect.set(globalThis, HOST_RUNTIME_STORE_GLOBAL_KEY, singletonHostRuntimeStore);
   return singletonHostRuntimeStore;
 }

@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  hydrateStreamState,
-  type StreamItem,
-  type AgentToolCallItem,
-  isAgentToolCallItem,
-} from "./stream";
+import { hydrateStreamState, isAgentToolCallItem } from "@/timeline/stream";
+import type { StreamItem, AgentToolCallItem } from "@/types/stream";
 import type { AgentStreamEventPayload } from "@/protocol/messages";
 import type { ToolCallDetail } from "@/protocol/agent-types";
 

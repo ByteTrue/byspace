@@ -2,14 +2,9 @@ import { useMemo, useCallback, useEffect, useRef, useSyncExternalStore } from "r
 import equal from "fast-deep-equal";
 import { useShallow } from "zustand/shallow";
 import { useSessionStore } from "@/stores/session-store";
-import type { AgentDirectoryEntry } from "@/types/agent-directory";
+import type { AggregatedAgent } from "@/types/agent-directory";
 import type { Agent } from "@/stores/session-store";
 import { getHostRuntimeStore, useHosts } from "@/runtime/host-runtime";
-
-export interface AggregatedAgent extends AgentDirectoryEntry {
-  serverId: string;
-  serverLabel: string;
-}
 
 export interface AggregatedAgentsResult {
   agents: AggregatedAgent[];

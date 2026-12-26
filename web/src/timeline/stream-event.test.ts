@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentStreamEventPayload } from "@/protocol/messages";
 import type { ThoughtItem } from "@/types/stream";
-import { applyStreamEvent, replaceWithCanonicalStream } from "@/types/stream";
+import { applyStreamEvent, replaceWithCanonicalStream } from "@/timeline/stream";
 
 const baseTimestamp = new Date(0);
 

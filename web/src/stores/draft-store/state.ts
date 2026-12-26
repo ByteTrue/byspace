@@ -1,9 +1,9 @@
 import {
   NEW_WORKSPACE_PICKER_ATTACHMENT_OWNER,
-  type AttachmentMetadata,
   type UserComposerAttachment,
 } from "@/attachments/types";
 import { z } from "zod";
+import type { AttachmentMetadata } from "@/types/attachment";
 
 export const DRAFT_STORE_VERSION = 6;
 export const FINALIZED_DRAFT_TTL_MS = 5 * 60 * 1000;

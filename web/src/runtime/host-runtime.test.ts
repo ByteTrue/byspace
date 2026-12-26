@@ -18,6 +18,7 @@ import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import { acceptHostKey, judgeHostKey } from "./host-keys";
 import { isAgentArchiving, setAgentArchiving } from "@/hooks/use-archive-agent";
 import { queryClient } from "@/data/query-client";
+import { createAppHostRuntimeServices } from "@/app/host-runtime-services";
 import {
   connectionUsableOnThisMachine,
   HostRuntimeController,
@@ -626,6 +627,7 @@ function createMemoryReplicaRowStore(): ReplicaRowStore {
 
 function createAppearanceStore(storage: HostRuntimeStorage): HostRuntimeStore {
   return new HostRuntimeStore({
+    services: createAppHostRuntimeServices(),
     storage,
     deps: {
       createConnection: () => {
@@ -2626,6 +2628,7 @@ describe("HostRuntimeStore", () => {
       connectionA.setConnectionState({ status: "connected" });
       connectionB.setConnectionState({ status: "connected" });
       const store = new HostRuntimeStore({
+        services: createAppHostRuntimeServices(),
         storage: createMemoryHostRuntimeStorage(),
         deps: {
           createConnection: () => {
@@ -2704,6 +2707,7 @@ describe("HostRuntimeStore", () => {
       "@byspace:e2e": "1",
     });
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       storage,
       deps: makeDeps({}, []),
       revokePushNotifications: async ({ serverId }) => {
@@ -2738,7 +2742,11 @@ describe("HostRuntimeStore", () => {
       "@byspace:daemon-registry": JSON.stringify([host]),
       "@byspace:e2e": "1",
     });
-    const store = new HostRuntimeStore({ storage, deps: makeDeps({}, []) });
+    const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
+      storage,
+      deps: makeDeps({}, []),
+    });
     await store.boot();
     await acceptHostKey(storage, host);
     expect(await judgeHostKey(storage, host)).toBe("trusted");
@@ -2775,6 +2783,7 @@ describe("HostRuntimeStore", () => {
     });
     const connections: FakeDaemonConnection[] = [];
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       storage,
       deps: makeDeps(
         {
@@ -2821,7 +2830,11 @@ describe("HostRuntimeStore", () => {
       "@byspace:daemon-registry": JSON.stringify([host]),
       "@byspace:e2e": "1",
     });
-    const store = new HostRuntimeStore({ storage, deps: makeDeps({}, []) });
+    const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
+      storage,
+      deps: makeDeps({}, []),
+    });
     await store.boot();
 
     await store.upsertDirectConnection({
@@ -2849,7 +2862,11 @@ describe("HostRuntimeStore", () => {
       "@byspace:daemon-registry": JSON.stringify([host]),
       "@byspace:e2e": "1",
     });
-    const store = new HostRuntimeStore({ storage, deps: makeDeps({}, []) });
+    const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
+      storage,
+      deps: makeDeps({}, []),
+    });
     await store.boot();
     const reversedIds = host.connections.map((connection) => connection.id).toReversed();
 
@@ -2875,7 +2892,11 @@ describe("HostRuntimeStore", () => {
       "@byspace:daemon-registry": JSON.stringify([host]),
       "@byspace:e2e": "1",
     });
-    const store = new HostRuntimeStore({ storage, deps: makeDeps({}, []) });
+    const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
+      storage,
+      deps: makeDeps({}, []),
+    });
     await store.boot();
 
     await store.setPinnedConnection(host.serverId, relay.id);
@@ -2911,6 +2932,7 @@ describe("HostRuntimeStore", () => {
       "@byspace:e2e": "1",
     });
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       storage,
       deps: makeDeps({ [direct.id]: 10, [relay.id]: 50 }, []),
     });
@@ -2935,6 +2957,7 @@ describe("HostRuntimeStore", () => {
       "@byspace:e2e": "1",
     });
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       storage,
       deps: makeDeps({}, []),
       revokePushNotifications: async ({ serverId }) => {
@@ -2966,6 +2989,7 @@ describe("HostRuntimeStore", () => {
     const session = useSessionStore.getState();
 
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       storage,
       replicaRowStore,
       deps: {
@@ -2999,6 +3023,7 @@ describe("HostRuntimeStore", () => {
     const previousOverride = process.env.BYSPACE_LOCAL_DAEMON;
     process.env.BYSPACE_LOCAL_DAEMON = "not-an-endpoint";
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => {
           throw new Error("createConnection should not be called");
@@ -3200,6 +3225,7 @@ describe("HostRuntimeStore", () => {
     const fakeConnection = new FakeDaemonConnection();
     fakeConnection.setConnectionState({ status: "connected" });
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => fakeConnection as unknown as DaemonConnection,
         connectToDaemon: async ({ host: hostProfile }) => ({
@@ -3242,6 +3268,7 @@ describe("HostRuntimeStore", () => {
     const fakeConnection = new FakeDaemonConnection();
     fakeConnection.setConnectionState({ status: "connected" });
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => fakeConnection as unknown as DaemonConnection,
         connectToDaemon: async ({ host: hostProfile }) => ({
@@ -3315,6 +3342,7 @@ describe("HostRuntimeStore", () => {
     const fakeConnection = new FakeDaemonConnection();
     fakeConnection.setConnectionState({ status: "connected" });
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => fakeConnection as unknown as DaemonConnection,
         connectToDaemon: async ({ host: hostProfile }) => ({
@@ -3366,6 +3394,7 @@ describe("HostRuntimeStore", () => {
     const fakeConnection = new FakeDaemonConnection();
     fakeConnection.setConnectionState({ status: "connected" });
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => connectedProbeDaemonConnection(fakeConnection),
         connectToDaemon: async ({ host: hostProfile }) => ({
@@ -3424,6 +3453,7 @@ describe("HostRuntimeStore", () => {
     const fakeConnection = new FakeDaemonConnection();
     fakeConnection.setConnectionState({ status: "connected" });
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => connectedProbeDaemonConnection(fakeConnection),
         connectToDaemon: async ({ host: hostProfile }) => ({
@@ -3484,6 +3514,7 @@ describe("HostRuntimeStore", () => {
     let activeConnection = new FakeDaemonConnection();
     activeConnection.setConnectionState({ status: "connected" });
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => connectedProbeDaemonConnection(activeConnection),
         connectToDaemon: async ({ host: hostProfile }) => {
@@ -3567,6 +3598,7 @@ describe("HostRuntimeStore", () => {
       }),
     );
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => fakeConnection as unknown as DaemonConnection,
         connectToDaemon: async ({ host: hostProfile }) => ({
@@ -3652,6 +3684,7 @@ describe("HostRuntimeStore", () => {
       pageTwo,
     );
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => fakeConnection as unknown as DaemonConnection,
         connectToDaemon: async () => ({
@@ -3751,6 +3784,7 @@ describe("HostRuntimeStore", () => {
     });
     fakeConnection.fetchAgentsResponses.push(makeFetchAgentsPayload({ entries: [snapshotEntry] }));
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => fakeConnection as unknown as DaemonConnection,
         connectToDaemon: async () => ({
@@ -3799,6 +3833,7 @@ describe("HostRuntimeStore", () => {
     fakeConnection.setConnectionState({ status: "connected" });
     fakeConnection.fetchAgentsResponses.push(makeFetchAgentsPayload({ entries: [] }));
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => fakeConnection as unknown as DaemonConnection,
         connectToDaemon: async () => ({
@@ -3867,6 +3902,7 @@ describe("HostRuntimeStore", () => {
     fakeConnection.setConnectionState({ status: "connected" });
     fakeConnection.fetchAgentsResponses.push(makeFetchAgentsPayload({ entries: [] }));
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => fakeConnection as unknown as DaemonConnection,
         connectToDaemon: async () => ({
@@ -3931,6 +3967,7 @@ describe("HostRuntimeStore", () => {
     });
     fakeConnection.fetchAgentsResponses.push(makeFetchAgentsPayload({ entries: [existingEntry] }));
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => fakeConnection as unknown as DaemonConnection,
         connectToDaemon: async () => ({
@@ -3981,6 +4018,7 @@ describe("HostRuntimeStore", () => {
     const host = makeHost({ serverId: "srv_guarded_queue_drain" });
     const fakeConnection = new FakeDaemonConnection();
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => fakeConnection as unknown as DaemonConnection,
         connectToDaemon: async () => ({
@@ -4053,6 +4091,7 @@ describe("HostRuntimeStore", () => {
       pageTwo.promise,
     );
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => fakeConnection as unknown as DaemonConnection,
         connectToDaemon: async () => ({
@@ -4138,6 +4177,7 @@ describe("HostRuntimeStore", () => {
     const send = new Deferred<void>();
     fakeConnection.sendAgentMessageResponses.push(send.promise);
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => fakeConnection as unknown as DaemonConnection,
         connectToDaemon: async () => ({
@@ -4202,6 +4242,7 @@ describe("HostRuntimeStore", () => {
     const fakeConnection = new FakeDaemonConnection();
     fakeConnection.sendAgentMessageFailures.push(new Error("connection lost"));
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => fakeConnection as unknown as DaemonConnection,
         connectToDaemon: async () => ({
@@ -4247,7 +4288,7 @@ describe("HostRuntimeStore", () => {
     const connection = new FakeDaemonConnection();
     const send = new Deferred<void>();
     connection.sendAgentMessageResponses.push(send.promise);
-    const runtime = new HostRuntimeStore();
+    const runtime = new HostRuntimeStore({ services: createAppHostRuntimeServices() });
     const session = useSessionStore.getState();
     session.initializeSession(serverId, new QueueConnection(connection), 1);
     try {
@@ -4297,7 +4338,7 @@ describe("HostRuntimeStore", () => {
     const session = useSessionStore.getState();
     const oldPeer = new FakeDaemonConnection();
     const newPeer = new FakeDaemonConnection();
-    const runtime = new HostRuntimeStore();
+    const runtime = new HostRuntimeStore({ services: createAppHostRuntimeServices() });
     session.initializeSession(serverId, new QueueConnection(oldPeer), 1);
     try {
       const release = runtime.holdQueuedAgentMessages(serverId, "agent");
@@ -4333,6 +4374,7 @@ describe("HostRuntimeStore", () => {
     const send = new Deferred<void>();
     fakeConnection.sendAgentMessageResponses.push(send.promise);
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => fakeConnection as unknown as DaemonConnection,
         connectToDaemon: async () => ({
@@ -4368,6 +4410,7 @@ describe("HostRuntimeStore", () => {
     const host = makeHost({ serverId: "srv_legacy_queue_attachment" });
     const fakeConnection = new FakeDaemonConnection();
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => fakeConnection as unknown as DaemonConnection,
         connectToDaemon: async () => ({
@@ -4464,6 +4507,7 @@ describe("HostRuntimeStore", () => {
       pageTwo.promise,
     );
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => fakeConnection as unknown as DaemonConnection,
         connectToDaemon: async () => ({
@@ -4558,6 +4602,7 @@ describe("HostRuntimeStore", () => {
     const fakeConnection = new FakeDaemonConnection();
     fakeConnection.setConnectionState({ status: "connected" });
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => fakeConnection as unknown as DaemonConnection,
         connectToDaemon: async ({ host: hostProfile }) => ({
@@ -4640,6 +4685,7 @@ describe("HostRuntimeStore", () => {
       }),
     );
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => fakeConnection as unknown as DaemonConnection,
         connectToDaemon: async ({ host: hostProfile }) => ({
@@ -4712,6 +4758,7 @@ describe("HostRuntimeStore", () => {
       ],
     });
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => {
           throw new Error("create connection failed");
@@ -4745,6 +4792,7 @@ describe("HostRuntimeStore", () => {
 
   it("renameHost updates label in memory", async () => {
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
         connectToDaemon: async ({ host }) => ({
@@ -4778,6 +4826,7 @@ describe("HostRuntimeStore", () => {
   it("preserves a manual host rename when desktop status re-advertises the daemon hostname", async () => {
     const advertisedHostname = "macbook-pro.local";
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
         connectToDaemon: async ({ host }) => ({
@@ -4812,6 +4861,7 @@ describe("HostRuntimeStore", () => {
 
   it("upsertDirectConnection stores SSL and password settings", async () => {
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
         connectToDaemon: async ({ host }) => ({
@@ -4854,6 +4904,7 @@ describe("HostRuntimeStore", () => {
     const probeConnection = makeConnectedProbeConnection(5);
     const seenProbeHosts: string[] = [];
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
         connectToDaemon: async ({ host, connection: probedConnection }) => {
@@ -4893,6 +4944,7 @@ describe("HostRuntimeStore", () => {
       endpoint: "lan:6767",
     };
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
         connectToDaemon: async () => ({
@@ -4925,6 +4977,7 @@ describe("HostRuntimeStore", () => {
 
   it("uses a trimmed offer hostname when adding a relay host without an explicit label", async () => {
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
         connectToDaemon: async ({ host }) => ({
@@ -4949,6 +5002,7 @@ describe("HostRuntimeStore", () => {
 
   it("falls back to serverId when an old pairing offer has no hostname", async () => {
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
         connectToDaemon: async ({ host }) => ({
@@ -4970,6 +5024,7 @@ describe("HostRuntimeStore", () => {
 
   it("uses an explicit label before the advertised offer hostname", async () => {
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
         connectToDaemon: async ({ host }) => ({
@@ -4994,6 +5049,7 @@ describe("HostRuntimeStore", () => {
 
   it("stores relay TLS from a pairing offer", async () => {
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
         connectToDaemon: async ({ host }) => ({
@@ -5031,6 +5087,7 @@ describe("HostRuntimeStore", () => {
 
   it("merges a second relay pairing offer into the same host and deduplicates a repeated endpoint", async () => {
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: makeDeps({}, []),
       storage: createMemoryHostRuntimeStorage(),
     });
@@ -5114,6 +5171,7 @@ describe("HostRuntimeStore", () => {
 
   it("reuses a direct-paired host credential when adding its first relay route", async () => {
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
         connectToDaemon: async ({ host }) => ({
@@ -5155,6 +5213,7 @@ describe("HostRuntimeStore", () => {
 
   it("preserves the existing host label when re-pairing an existing relay host", async () => {
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
         connectToDaemon: async ({ host }) => ({
@@ -5189,6 +5248,7 @@ describe("HostRuntimeStore", () => {
 
   it("accepts an offer whose relay endpoint omits the port", async () => {
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
         connectToDaemon: async ({ host }) => ({
@@ -5226,6 +5286,7 @@ describe("HostRuntimeStore", () => {
       "@byspace:daemon-registry": JSON.stringify([storedHost]),
     });
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
         connectToDaemon: async ({ host }) => ({
@@ -5295,6 +5356,7 @@ describe("HostRuntimeStore initial connection hint bootstrap", () => {
   it("attempts the explicit initial connection hint before default localhost bootstrap", async () => {
     const seenProbes: { endpoint: string; useTls?: boolean }[] = [];
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
         connectToDaemon: async ({ connection }) => {
@@ -5336,6 +5398,7 @@ describe("HostRuntimeStore initial connection hint bootstrap", () => {
     const seenProbes: { endpoint: string; useTls?: boolean }[] = [];
     const firstProbe = createDeferred<void>();
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
         connectToDaemon: async ({ connection }) => {
@@ -5380,6 +5443,7 @@ describe("Host-level password and hello refusal", () => {
     });
     const passwordsSeen: Array<string | undefined> = [];
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       storage,
       deps: {
         createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
@@ -5446,6 +5510,7 @@ describe("Host-level password and hello refusal", () => {
     let allowConnect = false;
     let probeAttempts = 0;
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       storage: createMemoryHostRuntimeStorage({
         "@byspace:daemon-registry": JSON.stringify([host]),
         "@byspace:e2e": "1",
@@ -5601,6 +5666,7 @@ describe("Local Web initial connection hint", () => {
     delete (globalThis as Record<string, unknown>).__BYSPACE_INITIAL_DAEMON_CONNECTION__;
 
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       storage: createMemoryHostRuntimeStorage(),
       deps: {
         createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
@@ -5637,6 +5703,7 @@ describe("Local Web initial connection hint", () => {
   it("probes and stores a local socket connection from the initial hint", async () => {
     const seen: string[] = [];
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       storage: createMemoryHostRuntimeStorage(),
       deps: {
         createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
@@ -5706,6 +5773,7 @@ describe("connection failure persistence", () => {
       connections: [{ id: "direct:lan:6767", type: "directTcp", endpoint: "lan:6767" }],
     });
     const store = new HostRuntimeStore({
+      services: createAppHostRuntimeServices(),
       deps: {
         createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
         connectToDaemon: async () => {

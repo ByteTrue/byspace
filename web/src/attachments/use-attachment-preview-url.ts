@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import type { AttachmentMetadata } from "@/attachments/types";
+
 import { releaseAttachmentPreviewUrl, resolveAttachmentPreviewUrl } from "@/attachments/service";
+import type { AttachmentMetadata } from "@/types/attachment";
 
 export function useAttachmentPreviewUrl(
   attachment: AttachmentMetadata | null | undefined,

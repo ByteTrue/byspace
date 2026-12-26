@@ -1,5 +1,5 @@
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
-import { pickAttentionAgent } from "@/panels/agent-attention";
+import { pickAttentionAgent } from "@/workspace-tabs/attention";
 import {
   buildHostWorkspaceOpenRoute,
   buildHostWorkspaceRoute,

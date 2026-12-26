@@ -5,10 +5,21 @@ import { selectAgentTurnPresentation, useSessionStore } from "@/stores/session-s
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import type { DirectoryReplicaMutation } from "@/runtime/replica-cache";
 import {
+  isWorkspaceArchiveUndoRestoringAgent,
   markWorkspaceArchiveUndoPending,
   settleWorkspaceArchiveIntent,
 } from "@/contexts/session-workspace-upserts";
 import { AgentDirectoryReplica } from "./agent-replica";
+import { createInertDirectorySyncPorts } from "./ports";
+
+const archivePorts = {
+  ...createInertDirectorySyncPorts(),
+  archive: {
+    ...createInertDirectorySyncPorts().archive,
+    isAgentUndoRestoring: (serverId: string, agentId: string) =>
+      isWorkspaceArchiveUndoRestoringAgent({ serverId, agentId }),
+  },
+};
 
 function payload(title: string): AgentSnapshotPayload {
   return {
@@ -68,6 +79,7 @@ describe("AgentDirectoryReplica", () => {
       serverId,
       () => undefined,
       () => undefined,
+      archivePorts,
     );
     replica.commitSnapshot(
       [entry(payload("restored")), entry({ ...payload("unrelated"), id: "other" })],

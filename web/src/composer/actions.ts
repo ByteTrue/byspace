@@ -2,21 +2,19 @@ import { DeliveryUnconfirmedError } from "@/daemon/delivery-error";
 import type { AgentClient, WorkspaceGitClient } from "@/daemon/daemon-connection";
 import type { ForgeSearchItem } from "@/protocol/messages";
 import type { ActiveTurnBehavior, ProviderSwitch } from "@/protocol/messages";
-import type {
-  AttachmentMetadata,
-  ComposerAttachment,
-  UserComposerAttachment,
-} from "@/attachments/types";
+import type { ComposerAttachment, UserComposerAttachment } from "@/attachments/types";
 import {
   isWorkspaceAttachment,
   userAttachmentsOnly,
 } from "@/attachments/workspace-attachment-utils";
 import { splitComposerAttachmentsForSubmit } from "@/composer/attachments/submit";
 import { enforceImageWireBudget } from "@/composer/attachments/image-wire-budget";
-import { createUserMessage, generateMessageId, type UserMessageItem } from "@/types/stream";
+import { createUserMessage, generateMessageId } from "@/timeline/stream";
+import type { UserMessageItem } from "@/types/stream";
 import type { MessageSubmissionRejectionOutcome } from "@/composer/submission/model";
 import type { PickedImageAttachmentInput } from "@/composer/image-attachment-picker";
 import { i18n } from "@/i18n/i18next";
+import type { AttachmentMetadata } from "@/types/attachment";
 
 export interface QueuedComposerMessage {
   id: string;

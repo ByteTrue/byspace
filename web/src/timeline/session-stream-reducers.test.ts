@@ -1,12 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { AgentStreamEventPayload } from "@/protocol/messages";
 import type { AgentTimelineItem, ToolCallDetail } from "@/protocol/agent-types";
-import {
-  createUserMessage,
-  hydrateStreamState,
-  type AgentToolCallItem,
-  type StreamItem,
-} from "@/types/stream";
+import { createUserMessage, hydrateStreamState } from "@/timeline/stream";
+import type { AgentToolCallItem, StreamItem } from "@/types/stream";
 import {
   createAgentStreamReducerQueue,
   deriveAgentStreamTurnLiveness,

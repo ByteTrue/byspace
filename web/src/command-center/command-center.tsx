@@ -11,7 +11,8 @@ import React, {
 import { useTranslation } from "react-i18next";
 import { Archive, Check, ChevronRight, Folder, X } from "lucide-react";
 import { useArchivedWorkspaceSearch, type ArchivedWorkspace } from "@/archived-workspaces";
-import { useAggregatedAgents, type AggregatedAgent } from "@/hooks/use-aggregated-agents";
+import { useAggregatedAgents } from "@/hooks/use-aggregated-agents";
+import type { AggregatedAgent } from "@/types/agent-directory";
 import { useProjects } from "@/hooks/use-projects";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isImeComposingKeyboardEvent } from "@/keyboard/ime";

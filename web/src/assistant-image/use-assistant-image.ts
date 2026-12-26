@@ -10,7 +10,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import type { DaemonConnection, HostClient, WorkspaceGitClient } from "@/daemon/daemon-connection";
-import type { AttachmentMetadata } from "@/attachments/types";
+
 import { useStableEvent } from "@/lib/use-stable-event";
 import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
 import {
@@ -43,6 +43,7 @@ import {
   resolveAssistantImageLoadDimensions,
 } from "./load-dimensions";
 import { runAssistantImageOperationWithRetry } from "./retry";
+import type { AttachmentMetadata } from "@/types/attachment";
 
 /** An image load event: the loaded image is the native event's target. */
 interface ImageLoadEvent {

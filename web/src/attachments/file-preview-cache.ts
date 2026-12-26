@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AttachmentMetadata } from "./types";
+import type { AttachmentMetadata } from "@/types/attachment";
 
 // Only the index survives a reload in this tab. Bytes stay in the attachment store.
 const STORAGE_KEY = "byspace:file-previews";

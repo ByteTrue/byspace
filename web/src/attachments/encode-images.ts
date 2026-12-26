@@ -1,5 +1,5 @@
-import type { AttachmentMetadata } from "@/attachments/types";
 import { encodeAttachmentsForSend } from "@/attachments/service";
+import type { AttachmentMetadata } from "@/types/attachment";
 
 type ImageInput = AttachmentMetadata;
 

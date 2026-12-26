@@ -8,14 +8,11 @@ import {
 } from "@/runtime/directory-sync/agent-directory-sync";
 import { derivePendingPermissionKey, normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import { resolveProjectPlacement } from "@/runtime/directory-sync/project-placement";
-import { clearArchiveAgentPending } from "@/hooks/use-archive-agent";
-import { queryClient } from "@/data/query-client";
-import { buildDraftStoreKey } from "@/stores/draft-keys";
-import { useDraftStore } from "@/stores/draft-store";
 import { getInitDeferred, getInitKey, rejectInitDeferred } from "@/utils/agent-initialization";
 import { reduceTurnLiveness, type TurnLivenessTransition } from "@/timeline/turn-liveness";
 import { buildWorkspaceAgentActivityIndex } from "@/utils/workspace-agent-activity";
 import { DirectoryProjectionTransaction } from "../session-projection";
+import { createInertDirectorySyncPorts, type DirectorySyncPorts } from "../ports";
 
 function mergeSnapshotTurn(previous: Agent | undefined, incoming: Agent): Agent {
   if (!previous) return incoming;
@@ -78,7 +75,16 @@ function withAgents(session: SessionState, agents: Map<string, Agent>): SessionS
 }
 
 export class AgentStoreProjection {
-  constructor(private readonly serverId: string) {}
+  constructor(
+    private readonly serverId: string,
+    private readonly ports: DirectorySyncPorts = createInertDirectorySyncPorts(),
+  ) {}
+
+  private transaction(): DirectoryProjectionTransaction {
+    return new DirectoryProjectionTransaction((serverId, state) => {
+      this.ports.saveOutbox(serverId, state);
+    });
+  }
 
   hasQueuedMessage(agentId: string): boolean {
     return Boolean(
@@ -101,7 +107,7 @@ export class AgentStoreProjection {
   ): Map<string, Agent> {
     const merged = new Map(agents);
     for (const [agentId, agent] of this.snapshot()) merged.set(agentId, agent);
-    const target = transaction ?? new DirectoryProjectionTransaction();
+    const target = transaction ?? this.transaction();
     target.add(({ session }) => ({
       session: withAgents(session, merged),
     }));
@@ -116,7 +122,7 @@ export class AgentStoreProjection {
 
   accept(agent: Agent): Agent {
     let accepted = agent;
-    const transaction = new DirectoryProjectionTransaction();
+    const transaction = this.transaction();
     transaction.add(({ session }) => {
       const previous = session.agents.get(agent.id);
       accepted = acceptAgentDirectoryUpdate(previous, mergeSnapshotTurn(previous, agent));
@@ -131,7 +137,7 @@ export class AgentStoreProjection {
 
   acceptTimelineAgent(agent: Agent): Agent {
     let accepted = agent;
-    const transaction = new DirectoryProjectionTransaction();
+    const transaction = this.transaction();
     transaction.add(({ session }) => {
       const previous = session.agents.get(agent.id);
       accepted = acceptAgentDirectoryUpdate(previous, mergeSnapshotTurn(previous, agent));
@@ -163,7 +169,7 @@ export class AgentStoreProjection {
     const normalized = normalizeAgentSnapshot(delta.agent, this.serverId);
     let previous: Agent | undefined;
     let accepted: Agent = normalized;
-    const transaction = new DirectoryProjectionTransaction();
+    const transaction = this.transaction();
     transaction.add(({ session }) => {
       previous = session.agents.get(normalized.id) ?? session.agentDetails.get(normalized.id);
       const incoming: Agent = {
@@ -187,7 +193,7 @@ export class AgentStoreProjection {
     });
     transaction.commit(this.serverId);
     if (accepted.archivedAt) {
-      clearArchiveAgentPending({ queryClient, serverId: this.serverId, agentId: accepted.id });
+      this.ports.archive.clearAgentPending(this.serverId, accepted.id);
     }
     this.publishActivity(accepted);
     return {
@@ -207,11 +213,7 @@ export class AgentStoreProjection {
     });
     for (const fetchedAgent of fetched.values()) {
       if (fetchedAgent.archivedAt) {
-        clearArchiveAgentPending({
-          queryClient,
-          serverId: this.serverId,
-          agentId: fetchedAgent.id,
-        });
+        this.ports.archive.clearAgentPending(this.serverId, fetchedAgent.id);
       }
     }
     const current = useSessionStore.getState().sessions[this.serverId]?.agents ?? new Map();
@@ -221,7 +223,7 @@ export class AgentStoreProjection {
       const merged = mergeSnapshotTurn(existing, fetchedAgent);
       updatedAgents.set(agentId, existing && equal(existing, merged) ? existing : merged);
     }
-    const target = transaction ?? new DirectoryProjectionTransaction();
+    const target = transaction ?? this.transaction();
     target.add(({ session, agentLastActivity }) => {
       const agents = updatedAgents;
       let agentDetails = session.agentDetails;
@@ -256,7 +258,7 @@ export class AgentStoreProjection {
   }
 
   replacePendingPermissions(agent: Agent): void {
-    const transaction = new DirectoryProjectionTransaction();
+    const transaction = this.transaction();
     transaction.add(({ session }) => ({
       session: {
         ...session,
@@ -267,11 +269,9 @@ export class AgentStoreProjection {
   }
 
   remove(agentId: string, transaction?: DirectoryProjectionTransaction): void {
-    clearArchiveAgentPending({ queryClient, serverId: this.serverId, agentId });
-    useDraftStore.getState().clearDraftInput({
-      draftKey: buildDraftStoreKey({ serverId: this.serverId, agentId }),
-    });
-    const target = transaction ?? new DirectoryProjectionTransaction();
+    this.ports.archive.clearAgentPending(this.serverId, agentId);
+    this.ports.draft.clearAgentDraft(this.serverId, agentId);
+    const target = transaction ?? this.transaction();
     target.add(({ session, agentLastActivity }) => {
       let next = session;
       let changed = false;
@@ -338,7 +338,7 @@ export class AgentStoreProjection {
 
   archive(agentId: string, archivedAt: string): Agent | null {
     let archived: Agent | null = null;
-    const transaction = new DirectoryProjectionTransaction();
+    const transaction = this.transaction();
     transaction.add(({ session }) => {
       const agent = session.agents.get(agentId);
       if (!agent) return null;
@@ -361,7 +361,7 @@ export class AgentStoreProjection {
   ): Agent | null {
     const transitions = Array.isArray(transition) ? transition : [transition];
     let accepted: Agent | null = null;
-    const transaction = new DirectoryProjectionTransaction();
+    const transaction = this.transaction();
     transaction.add(({ session }) => {
       const agent = session.agents.get(agentId);
       if (!agent) return null;

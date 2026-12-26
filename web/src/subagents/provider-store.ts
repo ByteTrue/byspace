@@ -5,7 +5,7 @@ import type {
 } from "@/protocol/messages";
 import type { AgentClient } from "@/daemon/daemon-connection";
 import { create } from "zustand";
-import { applyStreamEvent } from "@/types/stream";
+import { applyStreamEvent } from "@/timeline/stream";
 import type { StreamItem } from "@/types/stream";
 import type { AgentLifecycleStatus } from "@/protocol/agent-lifecycle";
 

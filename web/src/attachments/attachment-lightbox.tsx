@@ -4,11 +4,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/ui/dialog";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { AttachmentMetadata } from "@/attachments/types";
+
 import { useAttachmentPreviewUrl } from "@/attachments/use-attachment-preview-url";
 import type { ViewportSize } from "@/components/zoomable-viewport/geometry";
 import { ZoomableImage } from "@/components/zoomable-viewport/image";
 import { SPACING } from "@/styles/theme";
+import type { AttachmentMetadata } from "@/types/attachment";
 
 export type ImageLightboxSource =
   | { type: "attachment"; metadata: AttachmentMetadata }
