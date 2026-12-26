@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +17,57 @@ import (
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/coder/websocket"
 )
+
+func TestAgentCredentialPersistsOnlyDigestAndRotatesOnRestart(t *testing.T) {
+	home := t.TempDir()
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: home}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := store.AgentRecord{ID: "agt_hash_only", Cwd: t.TempDir(), Provider: "mock"}
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	token, err := srv.ensureAgentCredential(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := srv.credentialStore().path(rec.ID)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256([]byte(token))
+	if strings.Contains(string(raw), token) {
+		t.Fatal("agent credential file persisted the plaintext token")
+	}
+	if !strings.Contains(string(raw), hex.EncodeToString(digest[:])) {
+		t.Fatalf("agent credential file missing SHA-256 digest: %s", raw)
+	}
+
+	// A fresh store can validate the credential from its persisted digest alone.
+	reopened := newAgentCredentialStore(home)
+	if id, ok := reopened.authenticate(token); !ok || id != rec.ID {
+		t.Fatalf("digest-only credential did not authenticate: id=%q ok=%v", id, ok)
+	}
+	// Because plaintext is unavailable after restart, issuing again rotates the credential.
+	rotated, err := reopened.ensure(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rotated == token {
+		t.Fatal("restarted store reused a credential whose plaintext was not persisted")
+	}
+	if id, ok := reopened.authenticate(token); ok || id != "" {
+		t.Fatalf("old credential still authenticated after rotation: id=%q", id)
+	}
+	if id, ok := reopened.authenticate(rotated); !ok || id != rec.ID {
+		t.Fatalf("rotated credential did not authenticate: id=%q ok=%v", id, ok)
+	}
+	if err := srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestAgentCredentialProviderModelsIgnoresDraftConfig(t *testing.T) {
 	home := t.TempDir()
@@ -145,18 +198,24 @@ func TestAgentCredentialPersistsAcrossRestartWithoutLeaking(t *testing.T) {
 	if err := restarted.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
 	}
-	stable, err := restarted.ensureAgentCredential(rec.ID)
+	recovered, err := restarted.ensureAgentCredential(rec.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stable != token {
-		t.Fatal("agent credential changed across daemon restart")
+	if recovered == token {
+		t.Fatal("restarted daemon reused a credential whose plaintext is not persisted")
+	}
+	if _, ok := restarted.agentIDForCredential(token); ok {
+		t.Fatal("old credential authenticated after daemon restart")
+	}
+	if id, ok := restarted.agentIDForCredential(recovered); !ok || id != rec.ID {
+		t.Fatalf("recovered credential did not authenticate: id=%q ok=%v", id, ok)
 	}
 	other, err := restarted.ensureAgentCredential("agt_other")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if other == token {
+	if other == recovered {
 		t.Fatal("distinct agents received the same credential")
 	}
 }

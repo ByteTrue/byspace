@@ -234,6 +234,7 @@ func (s *Server) retireArchivedAgents(saved store.ArchivePlan, owners map[string
 		}
 		if claimed {
 			s.revokeAgentMCPTokenQuietly(rec.ID)
+			s.revokeAgentCredentialQuietly(rec.ID)
 		} else {
 			// Don't close or revoke a replacement. The committed archive
 			// still invalidates every client's active list.

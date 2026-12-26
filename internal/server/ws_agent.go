@@ -377,6 +377,7 @@ func (s *Server) handleDeleteAgent(ctx context.Context, sink frameSink, raw json
 		_ = mp.closeSession()
 	}
 	s.revokeAgentMCPTokenQuietly(req.AgentID)
+	s.revokeAgentCredentialQuietly(req.AgentID)
 
 	_ = s.sendSessionMsg(ctx, sink, "agent_deleted", map[string]any{
 		"agentId":   req.AgentID,

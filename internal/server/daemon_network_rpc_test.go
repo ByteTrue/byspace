@@ -156,9 +156,16 @@ func TestRawListenAndRelayConfigPatchesEnforcePasswordInvariant(t *testing.T) {
 	if resp := patch(map[string]any{"listen": "0.0.0.0:6777"}); resp["error"] == nil {
 		t.Fatal("raw listen patch opened LAN without a password")
 	}
-	if resp := patch(map[string]any{"relayEndpoints": []any{map[string]any{
-		"id": "relay_a", "label": "A", "address": "relay.example:443", "useTls": true, "enabled": true,
-	}}}); resp["error"] == nil {
-		t.Fatal("raw relayEndpoints patch enabled relay without a password")
+	// Relay admission is enforced in the encrypted hello, so relay endpoints can attach without a
+	// daemon password for device credentials, invitations, and agent credentials.
+	resp := patch(map[string]any{"relayEndpoints": []any{map[string]any{
+		"id": "relay_a", "label": "A", "address": "127.0.0.1:1", "useTls": false, "enabled": true,
+	}}})
+	if resp["error"] != nil {
+		t.Fatalf("raw relayEndpoints patch without a password rejected: %+v", resp["error"])
+	}
+	config, _ := resp["config"].(map[string]any)
+	if endpoints, _ := config["relayEndpoints"].([]any); len(endpoints) != 1 {
+		t.Fatalf("relayEndpoints patch was not persisted: %+v", config["relayEndpoints"])
 	}
 }

@@ -1501,9 +1501,9 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			req.Config["listen"] = listen
 			persistedListen = listen
 		}
-		// Opening the daemon to the network or the relay without a password hands every device
-		// that can reach it the ability to drive agents. Check the effective resulting listener and
-		// relay state for every write, including a raw `listen` field.
+		// Relay endpoints attach without a password: relay sockets start with no authority and must
+		// prove a password, device credential, invitation, or agent credential in the encrypted
+		// hello. Opening LAN without a password still admits unprotected direct sessions.
 		resultingListen := persistedListen
 		if rawListen, ok := req.Config["listen"].(string); ok && strings.TrimSpace(rawListen) != "" {
 			resultingListen = strings.TrimSpace(rawListen)
@@ -1513,23 +1513,11 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			return
 		}
 		previousConfig := s.store.LoadDaemonConfig()
-		persistedEndpoints, persistedErr := store.RelayEndpointsFromConfig(previousConfig)
-		if persistedErr != nil {
-			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, persistedErr)
-			return
-		}
-		anyRelayEnabled := store.HasEnabledRelayEndpoint(persistedEndpoints)
 		if rawEndpoints, touched := req.Config["relayEndpoints"]; touched {
-			endpoints, parseErr := store.ParseRelayEndpoints(rawEndpoints)
-			if parseErr != nil {
+			if _, parseErr := store.ParseRelayEndpoints(rawEndpoints); parseErr != nil {
 				s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, parseErr)
 				return
 			}
-			anyRelayEnabled = store.HasEnabledRelayEndpoint(endpoints)
-		}
-		if anyRelayEnabled && s.daemonPasswordHash() == "" {
-			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, errors.New("set a password before enabling the relay"))
-			return
 		}
 		resultingConfig := store.EffectiveDaemonConfig(previousConfig, req.Config)
 		if err := validateDaemonSettings(resultingConfig); err != nil {

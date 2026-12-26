@@ -13,7 +13,6 @@ import (
 	"unicode"
 
 	"github.com/ByteTrue/byspace/internal/authz"
-	"github.com/ByteTrue/byspace/internal/store"
 )
 
 // connectedClientDisconnectGrace keeps a disconnected client session listable as reconnecting
@@ -1048,15 +1047,6 @@ func (s *Server) handleDaemonAuthPasswordSet(ctx context.Context, sink frameSink
 	if req.Password == nil {
 		if lanOpen(s.listenIntent(s.store.PersistedListenAddr())) {
 			s.sendDaemonPasswordRPCError(ctx, sink, req.RequestID, "turn LAN access off before clearing the password", "handler_error")
-			return
-		}
-		endpoints, endpointsErr := s.effectiveRelayEndpoints()
-		if endpointsErr != nil {
-			s.sendDaemonPasswordRPCError(ctx, sink, req.RequestID, "relay configuration is invalid: "+endpointsErr.Error(), "handler_error")
-			return
-		}
-		if store.HasEnabledRelayEndpoint(endpoints) {
-			s.sendDaemonPasswordRPCError(ctx, sink, req.RequestID, "turn the relay off before clearing the password", "handler_error")
 			return
 		}
 	}

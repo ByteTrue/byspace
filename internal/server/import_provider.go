@@ -91,6 +91,7 @@ func (s *Server) prepareImportedSession(ctx context.Context, rec store.AgentReco
 	sess, rec, err := s.prepareAgentSession(rec)
 	if err != nil {
 		s.revokeAgentMCPTokenQuietly(rec.ID)
+		s.revokeAgentCredentialQuietly(rec.ID)
 		return nil, rec, err
 	}
 	selection, err := negotiateACPResumeOverrides(ctx, sess, rec.Provider, overrides)
@@ -103,6 +104,7 @@ func (s *Server) prepareImportedSession(ctx context.Context, rec store.AgentReco
 
 func (s *Server) rejectImportedSession(id string, sess providers.ManagedSession, err error) error {
 	s.revokeAgentMCPTokenQuietly(id)
+	s.revokeAgentCredentialQuietly(id)
 	return errors.Join(err, closeProviderAndWait(sess))
 }
 

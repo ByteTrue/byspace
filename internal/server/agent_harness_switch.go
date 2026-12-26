@@ -44,6 +44,7 @@ func (s *Server) switchAgentHarness(rec *store.AgentRecord, provider string) err
 		_ = mp.closeSession()
 	}
 	s.revokeAgentMCPTokenQuietly(rec.ID)
+	s.revokeAgentCredentialQuietly(rec.ID)
 	s.broadcastAgentUpdate(*rec)
 	return nil
 }

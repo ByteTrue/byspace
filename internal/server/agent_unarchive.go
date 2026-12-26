@@ -54,6 +54,7 @@ func (s *Server) unarchiveAgent(ctx context.Context, agentID string) (*store.Age
 		HomeDir:         s.homeDir,
 	})
 	if err != nil {
+		s.revokeAgentCredentialQuietly(agentID)
 		return nil, err
 	}
 	unarchived, err := s.store.UnarchiveAgent(agentID)

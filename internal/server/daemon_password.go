@@ -349,6 +349,22 @@ func (s *daemonPasswordStore) verify(candidate string) passwordVerifyResult {
 	return result
 }
 
+func validateDaemonPassword(value string) *daemonPasswordError {
+	if !utf8.ValidString(value) {
+		return newDaemonPasswordError(daemonPasswordErrInvalidPassword, "Password must be valid UTF-8")
+	}
+	if strings.TrimSpace(value) == "" {
+		return newDaemonPasswordError(daemonPasswordErrInvalidPassword, "Password cannot be blank")
+	}
+	if utf8.RuneCountInString(value) < 8 {
+		return newDaemonPasswordError(daemonPasswordErrInvalidPassword, "Password must be at least 8 characters")
+	}
+	if len(value) > daemonPasswordMaxUTF8Bytes {
+		return newDaemonPasswordError(daemonPasswordErrInvalidPassword, "Password must be 72 bytes or fewer")
+	}
+	return nil
+}
+
 func (s *daemonPasswordStore) setPassword(input setDaemonPasswordInput) (daemonPasswordChange, error) {
 	s.mutationMu.Lock()
 	defer s.mutationMu.Unlock()
@@ -362,17 +378,8 @@ func (s *daemonPasswordStore) setPassword(input setDaemonPasswordInput) (daemonP
 
 	if input.Password != nil {
 		value := *input.Password
-		if !utf8.ValidString(value) {
-			return daemonPasswordChange{}, newDaemonPasswordError(daemonPasswordErrInvalidPassword, "Password must be valid UTF-8")
-		}
-		if strings.TrimSpace(value) == "" {
-			return daemonPasswordChange{}, newDaemonPasswordError(daemonPasswordErrInvalidPassword, "Password cannot be blank")
-		}
-		if utf8.RuneCountInString(value) < 8 {
-			return daemonPasswordChange{}, newDaemonPasswordError(daemonPasswordErrInvalidPassword, "Password must be at least 8 characters")
-		}
-		if len(value) > daemonPasswordMaxUTF8Bytes {
-			return daemonPasswordChange{}, newDaemonPasswordError(daemonPasswordErrInvalidPassword, "Password must be 72 bytes or fewer")
+		if validationErr := validateDaemonPassword(value); validationErr != nil {
+			return daemonPasswordChange{}, validationErr
 		}
 	}
 
@@ -483,6 +490,9 @@ func initialDaemonPassword(st *store.Store) (hash string, managedByEnv bool, err
 		trimmed := strings.TrimSpace(raw)
 		if trimmed == "" {
 			return "", false, fmt.Errorf("BYSPACE_PASSWORD contains only whitespace. Set a password, or unset BYSPACE_PASSWORD to run without one.")
+		}
+		if validationErr := validateDaemonPassword(trimmed); validationErr != nil {
+			return "", false, fmt.Errorf("BYSPACE_PASSWORD: %s", validationErr.message)
 		}
 		hashed, hashErr := store.HashDaemonPassword(trimmed)
 		if hashErr != nil {
