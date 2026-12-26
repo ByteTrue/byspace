@@ -13,6 +13,27 @@ The audit measured commit `79f4bda8b` after [#348](https://github.com/ByteTrue/b
 
 [Multi-relay routing](adr/0011-multiple-relay-endpoints-and-route-priority.md) landed after the audit. Preserve endpoint selection and verify shutdown against multiple endpoints. [#375](https://github.com/ByteTrue/byspace/pull/375) corrected backup coverage, worktree naming, label write errors and configuration persistence, including a Provider switch failure path. Reuse those regressions. Recovery after process interruption remains a separate storage requirement.
 
+### Wave 0 integration checkpoint
+
+[PR #375](https://github.com/ByteTrue/byspace/pull/375) is merged into the integration history at `663da2999`; its reviewed branch head `aeff2abd8` has the same tree as that merge. The public data and contract fixes are closed in [#371](https://github.com/ByteTrue/byspace/issues/371)–[#374](https://github.com/ByteTrue/byspace/issues/374). The personal-project compatibility rule from `bd5f25ee8` stays in [AGENTS.md](../AGENTS.md) as one bullet; the broader workflow rewrite is not in the integration history.
+
+On a clean Windows worktree at integration commit `4597980e9`, the Wave 0B behavior and recovery selection passed:
+
+```text
+go test ./internal/home/... ./internal/store ./internal/chief -count=1 -timeout=10m
+ok  github.com/ByteTrue/byspace/internal/home
+ok  github.com/ByteTrue/byspace/internal/home/backup
+ok  github.com/ByteTrue/byspace/internal/store
+ok  github.com/ByteTrue/byspace/internal/chief
+
+go test ./internal/server -run '^Test(CreateBySpaceWorktree|Label|DaemonConfig|StartAtLogin|ReloadAppliesTheLifecycle|ChiefTelegram|ChiefHarnessSwitch|ChiefNativeSessionRPC|ChiefReloadUsesMoved|NoReentrant)' -count=1 -timeout=6m
+ok  github.com/ByteTrue/byspace/internal/server  111.410s
+```
+
+The backup round trip uses real files in an isolated home. The selection covers damaged-catalog preservation, failed-write rollback and retry, invalid worktree requests, and configuration or Chief persistence failures; those regression tests guard the fixed behavior, and no ADR or confirmed boundary changed. Three backup symlink cases skip on this Windows host because symlink creation is unavailable; Linux, macOS and Docker results remain CI evidence and are not replaced by this local run.
+
+Wave 0A was checked separately in the maintainer's controlled local delivery environment. The focused Server selection and protocol audits passed on its delivery tree; details stay in the restricted local record. This result-only receipt does not place the change in the public integration history, and the local delivery gate remains a maintainer-held record.
+
 ## Decision map
 
 | Area                  | Decision or contract                                                   | Evidence to collect                                                                                             |
