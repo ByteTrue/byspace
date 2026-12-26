@@ -22,9 +22,9 @@
 ## Determinism, compile, size
 
 - Generation identical across 3 runs: **true**
-- Generation median: 126.59 ms (runs: 126.59, 146.61, 115.62 ms)
-- TypeScript compile median: 881.56 ms (runs: 894.7, 881.56, 839.67 ms)
-- Go compile cold/warm: 6781.88 ms / 211.31 ms median warm
+- Generation median: 115.51 ms (runs: 141.06, 114.81, 115.51 ms)
+- TypeScript compile median: 930.28 ms (runs: 930.28, 1007.28, 868.89 ms)
+- Go compile cold/warm: 9334.71 ms / 216.09 ms median warm
 - Artifact size: TS 127474 B (3394 lines, gzip 7694 B); Go 15328 B (326 lines, gzip 2816 B)
 
 ## TypeScript mismatches vs current Zod schemas

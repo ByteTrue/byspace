@@ -10,8 +10,8 @@
   "determinism": {
     "runs": 3,
     "identical": true,
-    "generationMs": [126.59, 146.61, 115.62],
-    "medianGenerationMs": 126.59,
+    "generationMs": [141.06, 114.81, 115.51],
+    "medianGenerationMs": 115.51,
     "hashes": {
       "typescript": "0d71b5b3a1ccd4e3532c26df136d43d45541c690221bb702c55ce0324eeb1da4",
       "go": "7af92086d7466ebc53bab3f0dbca50267a547305c6891c4d317ebad9c49d403b"
@@ -27,15 +27,15 @@
   "compile": {
     "typescript": {
       "command": "tsc -p prototype/protocol-codegen/tsconfig.json --noEmit (strict)",
-      "runsMs": [894.7, 881.56, 839.67],
-      "medianMs": 881.56,
+      "runsMs": [930.28, 1007.28, 868.89],
+      "medianMs": 930.28,
       "clean": true
     },
     "go": {
       "command": "go build ./prototype/protocol-codegen/generated",
-      "coldEmptyCacheMs": 6781.88,
-      "warmRunsMs": [223.64, 204.3, 211.31],
-      "medianWarmMs": 211.31,
+      "coldEmptyCacheMs": 9334.71,
+      "warmRunsMs": [213.97, 216.09, 231.5],
+      "medianWarmMs": 216.09,
       "clean": true,
       "gofmtClean": true
     },
@@ -958,7 +958,7 @@
   },
   "goDto": {
     "command": "go run ./prototype/protocol-codegen/harness prototype/protocol-codegen/cases.json",
-    "runMs": 1367.97,
+    "runMs": 1279.18,
     "messages": {
       "server_info": {
         "goType": "ServerInfoPayload",
