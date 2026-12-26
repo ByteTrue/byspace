@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type {
-  DaemonConnection,
+  AgentClient,
   FetchAgentHistoryEntry,
   FetchAgentHistoryOptions,
 } from "@/daemon/daemon-connection";
@@ -26,7 +26,7 @@ beforeAll(async () => {
   collectAgentHistoryHostErrors = module.collectAgentHistoryHostErrors;
 });
 
-type FetchAgentHistory = DaemonConnection["fetchAgentHistory"];
+type FetchAgentHistory = AgentClient["fetchAgentHistory"];
 type FetchAgentHistoryResult = Awaited<ReturnType<FetchAgentHistory>>;
 
 interface FakeAgentHistoryConnection extends AgentHistoryConnection {

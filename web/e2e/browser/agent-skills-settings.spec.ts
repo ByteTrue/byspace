@@ -211,12 +211,12 @@ test.describe("Host agent skills", () => {
 
     // Both saves start from a different selection, so the second one removes the
     // first one's skill. Pre-confirming keeps this test about ordering.
-    const first = skills.connection.saveAgentSkillsSelection(
+    const first = skills.connection.agent.saveAgentSkillsSelection(
       firstSelection,
       ["agents", "claude"],
       skills.available,
     );
-    const second = skills.connection.saveAgentSkillsSelection(
+    const second = skills.connection.agent.saveAgentSkillsSelection(
       secondSelection,
       ["agents", "claude"],
       skills.available,

@@ -4,7 +4,7 @@
 import React, { type ReactNode } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { DaemonConnection, FetchRecentProviderSessionEntry } from "@/daemon/daemon-connection";
+import type { AgentClient, FetchRecentProviderSessionEntry } from "@/daemon/daemon-connection";
 import type { ProviderSnapshotEntry } from "@/protocol/agent-types";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ImportSessionSheet } from "@/components/import-session-sheet";
@@ -197,7 +197,7 @@ interface RenderOptions {
   visible?: boolean;
   onClose?: () => void;
   onImportedAgent?: (agentId: string) => void;
-  onImported?: (agent: Awaited<ReturnType<DaemonConnection["importAgent"]>>) => void;
+  onImported?: (agent: Awaited<ReturnType<AgentClient["importAgent"]>>) => void;
   cwd?: string | null;
   workspaceId?: string;
   projects?: Array<{ iconWorkingDir: string; projectName: string }>;
@@ -214,7 +214,7 @@ function applyHostMocks(options?: RenderOptions) {
 }
 
 function renderSheet(
-  connection: Pick<DaemonConnection, "fetchRecentProviderSessions" | "importAgent">,
+  connection: Pick<AgentClient, "fetchRecentProviderSessions" | "importAgent">,
   options?: RenderOptions,
 ) {
   applyHostMocks(options);
@@ -246,17 +246,15 @@ function renderSheet(
 
 function createRecentSessionsConnection(
   fetchRecentProviderSessions: Pick<
-    DaemonConnection,
+    AgentClient,
     "fetchRecentProviderSessions"
   >["fetchRecentProviderSessions"],
-  importAgent: Pick<DaemonConnection, "importAgent">["importAgent"],
-): Pick<DaemonConnection, "fetchRecentProviderSessions" | "importAgent"> {
+  importAgent: Pick<AgentClient, "importAgent">["importAgent"],
+): Pick<AgentClient, "fetchRecentProviderSessions" | "importAgent"> {
   return { fetchRecentProviderSessions, importAgent };
 }
 
-function createImportedAgentSnapshot(
-  id: string,
-): Awaited<ReturnType<DaemonConnection["importAgent"]>> {
+function createImportedAgentSnapshot(id: string): Awaited<ReturnType<AgentClient["importAgent"]>> {
   return {
     id,
     provider: "custom-provider",
@@ -339,14 +337,13 @@ describe("ImportSessionSheet", () => {
 
   it("shows a loading state while provider snapshot is loading", async () => {
     const fetchRecentProviderSessions = vi.fn(
-      () =>
-        new Promise<Awaited<ReturnType<DaemonConnection["fetchRecentProviderSessions"]>>>(() => {}),
+      () => new Promise<Awaited<ReturnType<AgentClient["fetchRecentProviderSessions"]>>>(() => {}),
     );
     const importAgent = vi.fn();
 
     renderSheet(
       { fetchRecentProviderSessions, importAgent } as Pick<
-        DaemonConnection,
+        AgentClient,
         "fetchRecentProviderSessions" | "importAgent"
       >,
       {
@@ -367,7 +364,7 @@ describe("ImportSessionSheet", () => {
 
     renderSheet(
       { fetchRecentProviderSessions, importAgent } as Pick<
-        DaemonConnection,
+        AgentClient,
         "fetchRecentProviderSessions" | "importAgent"
       >,
       {
@@ -388,7 +385,7 @@ describe("ImportSessionSheet", () => {
 
     renderSheet(
       { fetchRecentProviderSessions, importAgent } as Pick<
-        DaemonConnection,
+        AgentClient,
         "fetchRecentProviderSessions" | "importAgent"
       >,
       {
@@ -408,7 +405,7 @@ describe("ImportSessionSheet", () => {
 
     renderSheet(
       { fetchRecentProviderSessions, importAgent } as Pick<
-        DaemonConnection,
+        AgentClient,
         "fetchRecentProviderSessions" | "importAgent"
       >,
       {
@@ -438,7 +435,7 @@ describe("ImportSessionSheet", () => {
 
     renderSheet(
       { fetchRecentProviderSessions, importAgent } as Pick<
-        DaemonConnection,
+        AgentClient,
         "fetchRecentProviderSessions" | "importAgent"
       >,
       {
@@ -548,7 +545,7 @@ describe("ImportSessionSheet", () => {
 
     renderSheet(
       { fetchRecentProviderSessions, importAgent } as Pick<
-        DaemonConnection,
+        AgentClient,
         "fetchRecentProviderSessions" | "importAgent"
       >,
       {
@@ -594,7 +591,7 @@ describe("ImportSessionSheet", () => {
 
     renderSheet(
       { fetchRecentProviderSessions, importAgent } as Pick<
-        DaemonConnection,
+        AgentClient,
         "fetchRecentProviderSessions" | "importAgent"
       >,
       {
@@ -638,7 +635,7 @@ describe("ImportSessionSheet", () => {
 
     renderSheet(
       { fetchRecentProviderSessions, importAgent } as Pick<
-        DaemonConnection,
+        AgentClient,
         "fetchRecentProviderSessions" | "importAgent"
       >,
       {
@@ -703,7 +700,7 @@ describe("ImportSessionSheet", () => {
 
     renderSheet(
       { fetchRecentProviderSessions, importAgent } as Pick<
-        DaemonConnection,
+        AgentClient,
         "fetchRecentProviderSessions" | "importAgent"
       >,
       {
@@ -740,7 +737,7 @@ describe("ImportSessionSheet", () => {
 
     renderSheet(
       { fetchRecentProviderSessions, importAgent } as Pick<
-        DaemonConnection,
+        AgentClient,
         "fetchRecentProviderSessions" | "importAgent"
       >,
       {
@@ -775,7 +772,7 @@ describe("ImportSessionSheet", () => {
 
     renderSheet(
       { fetchRecentProviderSessions, importAgent } as Pick<
-        DaemonConnection,
+        AgentClient,
         "fetchRecentProviderSessions" | "importAgent"
       >,
       {
@@ -801,7 +798,7 @@ describe("ImportSessionSheet", () => {
 
     renderSheet(
       { fetchRecentProviderSessions, importAgent } as Pick<
-        DaemonConnection,
+        AgentClient,
         "fetchRecentProviderSessions" | "importAgent"
       >,
       {
@@ -836,7 +833,7 @@ describe("ImportSessionSheet", () => {
 
     renderSheet(
       { fetchRecentProviderSessions, importAgent } as Pick<
-        DaemonConnection,
+        AgentClient,
         "fetchRecentProviderSessions" | "importAgent"
       >,
       {
@@ -878,7 +875,7 @@ describe("ImportSessionSheet", () => {
 
     renderSheet(
       { fetchRecentProviderSessions, importAgent } as Pick<
-        DaemonConnection,
+        AgentClient,
         "fetchRecentProviderSessions" | "importAgent"
       >,
       {
@@ -967,7 +964,7 @@ describe("ImportSessionSheet", () => {
 
     renderSheet(
       { fetchRecentProviderSessions, importAgent } as Pick<
-        DaemonConnection,
+        AgentClient,
         "fetchRecentProviderSessions" | "importAgent"
       >,
       {
@@ -1009,7 +1006,7 @@ describe("ImportSessionSheet", () => {
 
     renderSheet(
       { fetchRecentProviderSessions, importAgent } as Pick<
-        DaemonConnection,
+        AgentClient,
         "fetchRecentProviderSessions" | "importAgent"
       >,
       {
@@ -1032,7 +1029,7 @@ describe("ImportSessionSheet", () => {
 
     renderSheet(
       { fetchRecentProviderSessions, importAgent } as Pick<
-        DaemonConnection,
+        AgentClient,
         "fetchRecentProviderSessions" | "importAgent"
       >,
       {
@@ -1067,7 +1064,7 @@ describe("ImportSessionSheet", () => {
 
     renderSheet(
       { fetchRecentProviderSessions, importAgent } as Pick<
-        DaemonConnection,
+        AgentClient,
         "fetchRecentProviderSessions" | "importAgent"
       >,
       {
@@ -1112,7 +1109,7 @@ describe("ImportSessionSheet", () => {
 
     renderSheet(
       { fetchRecentProviderSessions, importAgent } as Pick<
-        DaemonConnection,
+        AgentClient,
         "fetchRecentProviderSessions" | "importAgent"
       >,
       {
@@ -1151,7 +1148,7 @@ describe("ImportSessionSheet", () => {
 
     renderSheet(
       { fetchRecentProviderSessions, importAgent } as Pick<
-        DaemonConnection,
+        AgentClient,
         "fetchRecentProviderSessions" | "importAgent"
       >,
       {
@@ -1180,7 +1177,7 @@ describe("ImportSessionSheet", () => {
 
     renderSheet(
       { fetchRecentProviderSessions, importAgent } as Pick<
-        DaemonConnection,
+        AgentClient,
         "fetchRecentProviderSessions" | "importAgent"
       >,
       {
@@ -1228,7 +1225,7 @@ describe("ImportSessionSheet", () => {
 
     renderSheet(
       { fetchRecentProviderSessions, importAgent } as Pick<
-        DaemonConnection,
+        AgentClient,
         "fetchRecentProviderSessions" | "importAgent"
       >,
       {

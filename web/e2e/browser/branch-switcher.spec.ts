@@ -221,7 +221,7 @@ test.describe("Branch switcher", () => {
     let worktreeId: string | null = null;
 
     try {
-      const worktree = await workspace.connection.createWorkspace({
+      const worktree = await workspace.connection.workspaceGit.createWorkspace({
         source: {
           kind: "worktree",
           cwd: workspace.repoPath,
@@ -254,7 +254,7 @@ test.describe("Branch switcher", () => {
       await expect(picker.getByText("feat-occupied", { exact: true })).toHaveCount(0);
     } finally {
       if (worktreeId) {
-        await workspace.connection.archiveWorkspace(worktreeId).catch(() => undefined);
+        await workspace.connection.workspaceGit.archiveWorkspace(worktreeId).catch(() => undefined);
       }
       await workspace.cleanup();
     }

@@ -33,7 +33,7 @@ test("compact review jumps past a long file and attaches both comments only to t
   const gate = await installDaemonWebSocketGate(page);
   const session = await seedMockAgentWorkspace({ repoPrefix: "compact-review-", title: "Writer" });
   try {
-    const reviewer = await session.connection.createAgent({
+    const reviewer = await session.connection.agent.createAgent({
       provider: "mock",
       workspaceId: session.workspaceId,
       cwd: session.cwd,
@@ -43,7 +43,7 @@ test("compact review jumps past a long file and attaches both comments only to t
     });
     await writeFile(path.join(session.cwd, "a.ts"), "export const a = 1;\n".repeat(800));
     await writeFile(path.join(session.cwd, "b.md"), "# Review notes\n");
-    await session.connection.checkoutRefresh(session.cwd);
+    await session.connection.workspaceGit.checkoutRefresh(session.cwd);
     await openAgentRoute(page, { workspaceId: session.workspaceId, agentId: reviewer.id });
     await openAgentRoute(page, session);
     await openChanges(page);
@@ -120,7 +120,7 @@ test("compact review opens Markdown and a binary image from the current diff", a
       ),
     );
     execFileSync("git", ["add", "a.md", "b.png"], { cwd: session.cwd });
-    await session.connection.checkoutRefresh(session.cwd);
+    await session.connection.workspaceGit.checkoutRefresh(session.cwd);
     await openAgentRoute(page, session);
     await openChanges(page);
     await page.getByRole("button", { name: "Open a.md" }).tap();

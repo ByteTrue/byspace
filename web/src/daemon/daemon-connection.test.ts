@@ -341,7 +341,7 @@ test("sets the complete viewed timeline subscription", async () => {
   transport.triggerOpen();
   await connecting;
 
-  const setPromise = connection.setAgentTimelineSubscription(["agent-b", "agent-a"]);
+  const setPromise = connection.agent.setAgentTimelineSubscription(["agent-b", "agent-a"]);
   await Promise.resolve();
   const request = parseSentFrame(transport.sent[0]);
   transport.triggerMessage(
@@ -375,7 +375,7 @@ test("delivers dedicated agent attention notifications", async () => {
   mock.triggerOpen();
   await connect;
   const notifications: unknown[] = [];
-  connection.onAgentAttentionRequired((notification) => notifications.push(notification));
+  connection.agent.onAgentAttentionRequired((notification) => notifications.push(notification));
   const payload = {
     agentId: "agent-a",
     reason: "finished",
@@ -492,7 +492,7 @@ test("sends the optimistic message identity of a create request as messageId", a
   mock.triggerOpen();
   await connectPromise;
 
-  const createPromise = connection.createAgent({
+  const createPromise = connection.agent.createAgent({
     provider: "codex",
     cwd: "/tmp/project",
     optimisticMessageId: "opt-1",
@@ -736,8 +736,8 @@ test("dedupes in-flight checkout status requests per agentId", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const p1 = connection.getCheckoutStatus("/tmp/project");
-  const p2 = connection.getCheckoutStatus("/tmp/project");
+  const p1 = connection.workspaceGit.getCheckoutStatus("/tmp/project");
+  const p2 = connection.workspaceGit.getCheckoutStatus("/tmp/project");
 
   expect(mock.sent).toHaveLength(1);
 
@@ -780,7 +780,7 @@ test("dedupes in-flight checkout status requests per agentId", async () => {
   });
 
   // After completion, a new call should issue a new request.
-  const p3 = connection.getCheckoutStatus("/tmp/project");
+  const p3 = connection.workspaceGit.getCheckoutStatus("/tmp/project");
   expect(mock.sent).toHaveLength(2);
 
   const request2 = parseSentFrame(mock.sent[1]);
@@ -925,7 +925,7 @@ test("sends new-agent run options when creating schedules", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const createPromise = connection.scheduleCreate({
+  const createPromise = connection.schedules.scheduleCreate({
     requestId: "request-1",
     prompt: "Run the task",
     cadence: { type: "cron", expression: "* * * * *" },
@@ -984,7 +984,7 @@ test("sends new-agent run options when updating schedules", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const updatePromise = connection.scheduleUpdate({
+  const updatePromise = connection.schedules.scheduleUpdate({
     id: "schedule-1",
     requestId: "request-1",
     newAgentConfig: {
@@ -1272,7 +1272,7 @@ test("defaults session RPC waiters to sixty seconds", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const responsePromise = connection.fetchAgent({
+  const responsePromise = connection.agent.fetchAgent({
     agentId: "agent-1",
     requestId: "req-agent-1",
   });
@@ -1314,7 +1314,7 @@ test("correlates workspace Undo without letting a stale response settle it", asy
   const connected = connection.connect();
   mock.triggerOpen();
   await connected;
-  const undo = connection.undoWorkspaceArchive("workspace-1", "archive-1", "undo-1");
+  const undo = connection.workspaceGit.undoWorkspaceArchive("workspace-1", "archive-1", "undo-1");
   expect(parseSentFrame(mock.sent[0])).toEqual({
     type: "workspace.archive.undo.request",
     archiveRequestId: "archive-1",
@@ -1359,7 +1359,7 @@ test("waits five minutes for an archive, which outlives the default session RPC 
   mock.triggerOpen();
   await connectPromise;
 
-  const responsePromise = connection.archiveWorkspace("workspace-1", "req-archive-1");
+  const responsePromise = connection.workspaceGit.archiveWorkspace("workspace-1", "req-archive-1");
   let settled = false;
   void responsePromise.then(
     () => {
@@ -1406,7 +1406,7 @@ test("honors explicit fetchAgent timeout below the session RPC default", async (
   mock.triggerOpen();
   await connectPromise;
 
-  const responsePromise = connection.fetchAgent({
+  const responsePromise = connection.agent.fetchAgent({
     agentId: "agent-1",
     requestId: "req-agent-1",
     timeout: 5_000,
@@ -1454,7 +1454,7 @@ test("honors explicit fetchAgentTimeline timeout below the session RPC default",
   mock.triggerOpen();
   await connectPromise;
 
-  const responsePromise = connection.fetchAgentTimeline("agent-1", {
+  const responsePromise = connection.agent.fetchAgentTimeline("agent-1", {
     requestId: "req-timeline-1",
     direction: "tail",
     limit: 0,
@@ -1505,7 +1505,7 @@ test("lists the full agent prompt index", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const responsePromise = connection.listAgentTimelinePrompts("agent-1", {
+  const responsePromise = connection.agent.listAgentTimelinePrompts("agent-1", {
     requestId: "req-prompts-1",
   });
 
@@ -1552,7 +1552,7 @@ test("honors explicit fetchAgents timeout below the session RPC default", async 
   mock.triggerOpen();
   await connectPromise;
 
-  const responsePromise = connection.fetchAgents({
+  const responsePromise = connection.agent.fetchAgents({
     requestId: "req-agents-1",
     scope: "active",
     timeout: 1_200,
@@ -1738,7 +1738,7 @@ test("keeps waitForAgentUpsert initial fetch inside the requested deadline", asy
   mock.triggerOpen();
   await connectPromise;
 
-  const waitPromise = connection.waitForAgentUpsert("agent-1", () => false, 5_000);
+  const waitPromise = connection.agent.waitForAgentUpsert("agent-1", () => false, 5_000);
   let settled = false;
   void waitPromise.then(
     () => {
@@ -2094,7 +2094,7 @@ test("file context action RPCs correlate success and error responses", async () 
   mock.triggerOpen();
   await connectPromise;
 
-  const createPromise = connection.createFileEntry({
+  const createPromise = connection.workspaceGit.createFileEntry({
     cwd: "/tmp/project",
     parentPath: "src",
     name: "new.ts",
@@ -2128,7 +2128,7 @@ test("file context action RPCs correlate success and error responses", async () 
     error: null,
   });
 
-  const renamePromise = connection.renameFileEntry({
+  const renamePromise = connection.workspaceGit.renameFileEntry({
     cwd: "/tmp/project",
     path: "src/new.ts",
     name: "existing.ts",
@@ -2159,7 +2159,7 @@ test("file context action RPCs correlate success and error responses", async () 
     error: '"existing.ts" already exists',
   });
 
-  const duplicatePromise = connection.duplicateFileEntry({
+  const duplicatePromise = connection.workspaceGit.duplicateFileEntry({
     cwd: "/tmp/project",
     path: "src/new.ts",
   });
@@ -2188,7 +2188,10 @@ test("file context action RPCs correlate success and error responses", async () 
     error: null,
   });
 
-  const deletePromise = connection.deleteFileEntry({ cwd: "/tmp/project", path: "src/new.ts" });
+  const deletePromise = connection.workspaceGit.deleteFileEntry({
+    cwd: "/tmp/project",
+    path: "src/new.ts",
+  });
   const deleteRequest = parseSentFrame(mock.sent.at(-1));
   expect(deleteRequest).toMatchObject({
     type: "fs.entry.delete.request",
@@ -2209,7 +2212,9 @@ test("file context action RPCs correlate success and error responses", async () 
   );
   await expect(deletePromise).resolves.toMatchObject({ success: true, error: null });
 
-  const discardPromise = connection.checkoutDiscardChanges("/tmp/project", { paths: ["src"] });
+  const discardPromise = connection.workspaceGit.checkoutDiscardChanges("/tmp/project", {
+    paths: ["src"],
+  });
   const discardRequest = parseSentFrame(mock.sent.at(-1));
   expect(discardRequest).toMatchObject({
     type: "checkout.discard_changes.request",
@@ -2248,7 +2253,10 @@ test("a connection loss rejects an in-flight file context action", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const pending = connection.deleteFileEntry({ cwd: "/tmp/project", path: "src/file.ts" });
+  const pending = connection.workspaceGit.deleteFileEntry({
+    cwd: "/tmp/project",
+    path: "src/file.ts",
+  });
   mock.triggerClose({ code: 1006, reason: "network lost" });
 
   await expect(pending).rejects.toThrow(/network lost|disconnected|closed/i);
@@ -2271,7 +2279,7 @@ test("listDirectory sends a list file explorer request and returns directory ent
   mock.triggerOpen();
   await connectPromise;
 
-  const responsePromise = connection.listDirectory("/tmp/project", "src", "req-list");
+  const responsePromise = connection.workspaceGit.listDirectory("/tmp/project", "src", "req-list");
 
   expect(JSON.parse(assertStr(mock.sent[0]))).toEqual({
     type: "session",
@@ -2341,7 +2349,7 @@ test("readFile hides legacy base64 behind bytes", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const responsePromise = connection.readFile("/tmp/project", "logo.png", "req-file");
+  const responsePromise = connection.workspaceGit.readFile("/tmp/project", "logo.png", "req-file");
 
   expect(JSON.parse(assertStr(mock.sent[0]))).toEqual({
     type: "session",
@@ -2406,7 +2414,11 @@ test("readFile resolves from binary file frames when the daemon supports them", 
   mock.triggerOpen();
   await connectPromise;
 
-  const responsePromise = connection.readFile("/tmp/project", "logo.png", "req-binary");
+  const responsePromise = connection.workspaceGit.readFile(
+    "/tmp/project",
+    "logo.png",
+    "req-binary",
+  );
 
   expect(JSON.parse(assertStr(mock.sent[0]))).toEqual({
     type: "session",
@@ -2473,7 +2485,7 @@ test("an interrupted upload restarts once with the same bytes on the new socket"
   first.triggerOpen();
   await connect;
   const bytes = Uint8Array.of(0, 1, 2, 255, 5, 4, 3, 2, 1);
-  const result = connection.uploadFile({
+  const result = connection.workspaceGit.uploadFile({
     fileName: "binary.bin",
     mimeType: "application/octet-stream",
     bytes,
@@ -2531,7 +2543,7 @@ test("uploadFile sends metadata request and file bytes as binary chunks", async 
   mock.triggerOpen();
   await connectPromise;
 
-  const responsePromise = connection.uploadFile({
+  const responsePromise = connection.workspaceGit.uploadFile({
     fileName: "notes.txt",
     mimeType: "text/plain",
     bytes: new TextEncoder().encode("hello world"),
@@ -2711,7 +2723,7 @@ test("sends create_agent_request with workspace and caller identity", async () =
   mock.triggerOpen();
   await connectPromise;
 
-  const createPromise = connection.createAgent({
+  const createPromise = connection.agent.createAgent({
     idempotencyKey: "one-creation",
     provider: "codex",
     cwd: "/tmp/project/.byspace/worktrees/feature-a",
@@ -2763,7 +2775,7 @@ test("sends worktree target and autoArchive in create_agent_request", async () =
   mock.triggerOpen();
   await connectPromise;
 
-  const createPromise = connection.createAgent({
+  const createPromise = connection.agent.createAgent({
     provider: "codex",
     cwd: "/tmp/project",
     worktree: {
@@ -2818,7 +2830,7 @@ test("preserves an empty initial prompt when create_agent_request has images", a
   mock.triggerOpen();
   await connectPromise;
 
-  const createPromise = connection.createAgent({
+  const createPromise = connection.agent.createAgent({
     provider: "pi",
     cwd: "/tmp/project",
     initialPrompt: "",
@@ -2860,7 +2872,7 @@ test("sends structured attachments with create_agent_request", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const createPromise = connection.createAgent({
+  const createPromise = connection.agent.createAgent({
     provider: "codex",
     cwd: "/tmp/project",
     initialPrompt: "Review this PR",
@@ -2937,7 +2949,7 @@ test("sends structured first-agent context attachments with create_byspace_workt
   mock.triggerOpen();
   await connectPromise;
 
-  const createPromise = connection.createBySpaceWorktree({
+  const createPromise = connection.workspaceGit.createBySpaceWorktree({
     cwd: "/tmp/project",
     worktreeSlug: "review-pr-123",
     firstAgentContext: {
@@ -3020,7 +3032,7 @@ test("normalizes send_agent_message_request text attachments before wire validat
   mock.triggerOpen();
   await connectPromise;
 
-  const sendPromise = connection.sendAgentMessage("agent-1", "Continue", {
+  const sendPromise = connection.agent.sendAgentMessage("agent-1", "Continue", {
     attachments: [
       {
         type: "text",
@@ -3089,7 +3101,7 @@ test("normalizes fork-context response attachments for display and storage", asy
   mock.triggerOpen();
   await connectPromise;
 
-  const forkPromise = connection.buildAgentForkContext("agent-1", {
+  const forkPromise = connection.agent.buildAgentForkContext("agent-1", {
     requestId: "req-fork-context-attachments",
   });
   const request = parseSentFrame(mock.sent[0]);
@@ -3151,7 +3163,7 @@ test("sends project.add.request without creating a workspace", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const addPromise = connection.addProject("/tmp/project", "req-add-project");
+  const addPromise = connection.workspaceGit.addProject("/tmp/project", "req-add-project");
 
   expect(mock.sent).toHaveLength(1);
   expect(parseSentFrame(mock.sent[0])).toEqual({
@@ -3206,7 +3218,7 @@ test("marks a workspace unread through the dotted RPC", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const markPromise = connection.markWorkspaceUnread("workspace-1", "req-mark-unread");
+  const markPromise = connection.workspaceGit.markWorkspaceUnread("workspace-1", "req-mark-unread");
   expect(parseSentFrame(mock.sent[0])).toEqual({
     type: "workspace.mark_unread.request",
     workspaceId: "workspace-1",
@@ -3245,7 +3257,7 @@ test("searches GitHub repositories through the dotted RPC", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const searchPromise = connection.searchGithubRepositories(
+  const searchPromise = connection.workspaceGit.searchGithubRepositories(
     { query: "byspace", limit: 10 },
     "req-repositories",
   );
@@ -3314,7 +3326,7 @@ test("creates and registers a project directory through the dotted RPC", async (
   mock.triggerOpen();
   await connectPromise;
 
-  const createPromise = connection.createProjectDirectory(
+  const createPromise = connection.workspaceGit.createProjectDirectory(
     { parentPath: "/tmp/projects", name: "new-project" },
     "req-create-project-directory",
   );
@@ -3376,7 +3388,7 @@ test("sends first-agent prompt context with workspace.create.request", async () 
   mock.triggerOpen();
   await connectPromise;
 
-  const createPromise = connection.createWorkspace(
+  const createPromise = connection.workspaceGit.createWorkspace(
     {
       source: {
         kind: "directory",
@@ -3443,7 +3455,7 @@ test("sends project.remove.request", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const removePromise = connection.removeProject(
+  const removePromise = connection.workspaceGit.removeProject(
     "remote:github.com/acme/app",
     "req-remove-project",
   );
@@ -3487,7 +3499,7 @@ test("sends worktree base-ref fields in create_byspace_worktree_request", async 
   mock.triggerOpen();
   await connectPromise;
 
-  const createPromise = connection.createBySpaceWorktree(
+  const createPromise = connection.workspaceGit.createBySpaceWorktree(
     {
       cwd: "/tmp/project",
       projectId: "remote:github.com/acme/project",
@@ -3549,7 +3561,7 @@ test("omitting create_byspace_worktree_request worktree base-ref fields preserve
   mock.triggerOpen();
   await connectPromise;
 
-  const createPromise = connection.createBySpaceWorktree(
+  const createPromise = connection.workspaceGit.createBySpaceWorktree(
     {
       cwd: "/tmp/project",
       worktreeSlug: "feature-a",
@@ -3830,7 +3842,7 @@ test("subscribes to checkout diff updates via RPC handshake", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const promise = connection.subscribeCheckoutDiff(
+  const promise = connection.workspaceGit.subscribeCheckoutDiff(
     "/tmp/project",
     { mode: "uncommitted" },
     { subscriptionId: "checkout-sub-1" },
@@ -3885,7 +3897,10 @@ test("getCheckoutDiff uses one-shot subscription protocol", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const promise = connection.getCheckoutDiff("/tmp/project", { mode: "base", baseRef: "main" });
+  const promise = connection.workspaceGit.getCheckoutDiff("/tmp/project", {
+    mode: "base",
+    baseRef: "main",
+  });
 
   expect(mock.sent).toHaveLength(1);
   const subscribeRequest = parseSentFrame(mock.sent[0]);
@@ -3942,7 +3957,7 @@ test("requests branch suggestions via RPC", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const promise = connection.getBranchSuggestions(
+  const promise = connection.workspaceGit.getBranchSuggestions(
     { cwd: "/tmp/project", query: "mai", limit: 5 },
     "req-branches",
   );
@@ -3992,7 +4007,7 @@ test("reads project config via correlated RPC", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const promise = connection.readProjectConfig("/repo/app", "read-project-config-1");
+  const promise = connection.workspaceGit.readProjectConfig("/repo/app", "read-project-config-1");
 
   expect(mock.sent).toHaveLength(1);
   const request = parseSentFrame(mock.sent[0]);
@@ -4040,7 +4055,7 @@ test("writes project config via correlated RPC and returns inline failures", asy
   mock.triggerOpen();
   await connectPromise;
 
-  const promise = connection.writeProjectConfig({
+  const promise = connection.workspaceGit.writeProjectConfig({
     requestId: "write-project-config-1",
     repoRoot: "/repo/app",
     config: { worktree: { setup: ["npm install"] } },
@@ -4100,7 +4115,7 @@ test("requests directory suggestions via RPC", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const promise = connection.getDirectorySuggestions(
+  const promise = connection.workspaceGit.getDirectorySuggestions(
     {
       query: "proj",
       limit: 10,
@@ -4163,7 +4178,7 @@ test("requests checkout merge from base via RPC", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const promise = connection.checkoutMergeFromBase(
+  const promise = connection.workspaceGit.checkoutMergeFromBase(
     "/tmp/project",
     { baseRef: "main", requireCleanTarget: true },
     "req-merge-from-base",
@@ -4217,7 +4232,7 @@ test("requests forge auto-merge enable via namespaced RPC", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const promise = connection.checkoutForgeSetAutoMerge(
+  const promise = connection.workspaceGit.checkoutForgeSetAutoMerge(
     "/tmp/project",
     { enabled: true, method: "squash" },
     "req-enable-auto-merge",
@@ -4273,7 +4288,7 @@ test("requests forge auto-merge disable via namespaced RPC", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const promise = connection.checkoutForgeSetAutoMerge(
+  const promise = connection.workspaceGit.checkoutForgeSetAutoMerge(
     "/tmp/project",
     { enabled: false },
     "req-disable-auto-merge",
@@ -4329,7 +4344,7 @@ test("requests forge check details via namespaced RPC", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const promise = connection.checkoutForgeGetCheckDetails(
+  const promise = connection.workspaceGit.checkoutForgeGetCheckDetails(
     {
       cwd: "/tmp/project",
       repoOwner: "bytetrue",
@@ -4412,7 +4427,7 @@ test("requests checkout pull via RPC", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const promise = connection.checkoutPull("/tmp/project", "req-pull");
+  const promise = connection.workspaceGit.checkoutPull("/tmp/project", "req-pull");
 
   expect(mock.sent).toHaveLength(1);
   const request = parseSentFrame(mock.sent[0]);
@@ -4460,7 +4475,7 @@ test("renames a branch via RPC", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const promise = connection.renameBranch({
+  const promise = connection.workspaceGit.renameBranch({
     cwd: "/tmp/project",
     branch: "feature/new-name",
     requestId: "req-rename-branch",
@@ -4523,7 +4538,7 @@ test("returns renameBranch business failures", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const promise = connection.renameBranch({
+  const promise = connection.workspaceGit.renameBranch({
     cwd: "/tmp/project",
     branch: "already-exists",
     requestId: "req-rename-branch-fail",
@@ -4558,34 +4573,56 @@ test("returns renameBranch business failures", async () => {
 
 test("resubscribes checkout diff streams after reconnect", async () => {
   const logger = createMockLogger();
-  const mock = createMockTransport();
+  const first = createMockTransport();
+  const second = createMockTransport();
+  const transports = [first, second];
+  let transportIndex = 0;
 
   const connection = new DaemonConnection({
     url: "ws://test",
     connectionId: "clsk_unit_test",
     logger,
     reconnect: { enabled: false },
-    transportFactory: () => mock.transport,
+    transportFactory: () => {
+      const transport = transports[transportIndex];
+      if (!transport) throw new Error("unexpected reconnect");
+      transportIndex += 1;
+      return transport.transport;
+    },
   });
   connections.push(connection);
 
-  const internal = connection as unknown as {
-    checkoutDiffSubscriptions: Map<
-      string,
-      { cwd: string; compare: { mode: "uncommitted" | "base"; baseRef?: string } }
-    >;
-  };
-  internal.checkoutDiffSubscriptions.set("checkout-sub-1", {
-    cwd: "/tmp/project",
-    compare: { mode: "base", baseRef: "main" },
-  });
-
   const connectPromise = connection.connect();
-  mock.triggerOpen();
+  first.triggerOpen();
   await connectPromise;
 
-  expect(mock.sent).toHaveLength(1);
-  const request = parseSentFrame(mock.sent[0]);
+  const subscribePromise = connection.workspaceGit.subscribeCheckoutDiff(
+    "/tmp/project",
+    { mode: "base", baseRef: "main" },
+    { subscriptionId: "checkout-sub-1" },
+  );
+  const initialRequest = parseSentFrame(first.sent[0]);
+  first.triggerMessage(
+    wrapSessionMessage({
+      type: "subscribe_checkout_diff_response",
+      payload: {
+        subscriptionId: "checkout-sub-1",
+        cwd: "/tmp/project",
+        files: [],
+        error: null,
+        requestId: initialRequest.requestId,
+      },
+    }),
+  );
+  await subscribePromise;
+
+  first.triggerClose({ code: 1001, reason: "link dropped" });
+  const reconnectPromise = connection.connect();
+  second.triggerOpen();
+  await reconnectPromise;
+
+  expect(second.sent).toHaveLength(1);
+  const request = parseSentFrame(second.sent[0]);
   expect(request.type).toBe("subscribe_checkout_diff_request");
   expect(request.subscriptionId).toBe("checkout-sub-1");
   expect(request.cwd).toBe("/tmp/project");
@@ -4611,7 +4648,7 @@ test("fetches agents via RPC with filters, sort, and pagination", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const promise = connection.fetchAgents({
+  const promise = connection.agent.fetchAgents({
     filter: { labels: { surface: "workspace" } },
     sort: [
       { key: "status_priority", direction: "asc" },
@@ -4679,7 +4716,7 @@ test("detaches an agent through the namespaced detach RPC", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const promise = connection.detachAgent("child-agent");
+  const promise = connection.agent.detachAgent("child-agent");
 
   expect(mock.sent).toHaveLength(1);
   const request = parseSentFrame(mock.sent[0]);
@@ -4721,7 +4758,7 @@ test("resolves an uncertain handoff through the explicit operator RPC", async ()
   mock.triggerOpen();
   await connectPromise;
 
-  const promise = connection.resolveAgentHandoff("agent-1", {
+  const promise = connection.agent.resolveAgentHandoff("agent-1", {
     attemptId: "attempt-1",
     provider: "native",
     sessionId: "session-1",
@@ -4767,7 +4804,7 @@ test("throws a structured handoff resolution error when the operator RPC rejects
   mock.triggerOpen();
   await ready;
   const recovery = { attemptId: "attempt-2", provider: "native", sessionId: "session-2" };
-  const promise = connection.resolveAgentHandoff("agent-2", recovery);
+  const promise = connection.agent.resolveAgentHandoff("agent-2", recovery);
   const request = parseSentFrame(mock.sent[0]);
   mock.triggerMessage(
     wrapSessionMessage({
@@ -4806,7 +4843,7 @@ test("sends active-scoped fetch_agents_request", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const promise = connection.fetchAgents({
+  const promise = connection.agent.fetchAgents({
     scope: "active",
     page: { limit: 50 },
   });
@@ -4859,7 +4896,7 @@ test("fetches paginated agent history separately from active agents", async () =
   mock.triggerOpen();
   await connectPromise;
 
-  const promise = connection.fetchAgentHistory({
+  const promise = connection.agent.fetchAgentHistory({
     page: { limit: 25, cursor: "cursor-1" },
     sort: [{ key: "updated_at", direction: "desc" }],
   });
@@ -4915,7 +4952,7 @@ test("fetches scoped recent provider sessions", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const promise = connection.fetchRecentProviderSessions({
+  const promise = connection.agent.fetchRecentProviderSessions({
     cwd: "/tmp/repo",
     providers: ["my-claude"],
     since: "2026-04-30T00:00:00.000Z",
@@ -5003,7 +5040,7 @@ test("imports an agent by provider handle id", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const promise = connection.importAgent({
+  const promise = connection.agent.importAgent({
     providerId: "custom-codex",
     providerHandleId: "thread-1",
     cwd: "/tmp/repo",
@@ -5112,12 +5149,12 @@ test("cancels waiters when send fails (no leaked timeouts)", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const promise = connection.getCheckoutStatus("/tmp/project");
+  const timersBeforeRequest = vi.getTimerCount();
+  const promise = connection.workspaceGit.getCheckoutStatus("/tmp/project");
   await expect(promise).rejects.toThrow("boom");
 
-  // Ensure we didn't leave a waiter behind that will reject later.
-  const internal = connection as unknown as { waiters: Set<unknown> };
-  expect(internal.waiters.size).toBe(0);
+  // The request timeout must be cleared when sending fails.
+  expect(vi.getTimerCount()).toBe(timersBeforeRequest);
 
   await vi.advanceTimersByTimeAsync(0);
   vi.useRealTimers();
@@ -5267,7 +5304,7 @@ test("lists commands with draft config via RPC", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const promise = connection.listCommands({
+  const promise = connection.agent.listCommands({
     agentId: "__new_agent__",
     draftConfig: {
       provider: "codex",
@@ -5330,7 +5367,7 @@ test("lists commands with explicit requestId via RPC", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  const promise = connection.listCommands({
+  const promise = connection.agent.listCommands({
     agentId: "agent-1",
     requestId: "req-commands",
   });
@@ -5383,14 +5420,14 @@ test("emits output events for the active terminal stream", async () => {
   await connectPromise;
 
   const seen: string[] = [];
-  const unsubscribe = connection.onTerminalStreamEvent((event) => {
+  const unsubscribe = connection.terminal.onTerminalStreamEvent((event) => {
     if (event.type !== "output") {
       return;
     }
     seen.push(new TextDecoder().decode(event.data));
   });
 
-  const subscribePromise = connection.subscribeTerminal("term-1", "sub-1");
+  const subscribePromise = connection.terminal.subscribeTerminal("term-1", "sub-1");
   mock.triggerMessage(
     wrapSessionMessage({
       type: "subscribe_terminal_response",
@@ -5435,14 +5472,14 @@ test("emits snapshot events for the subscribed terminal stream", async () => {
   await connectPromise;
 
   const snapshots: unknown[] = [];
-  connection.onTerminalStreamEvent((event) => {
+  connection.terminal.onTerminalStreamEvent((event) => {
     if (event.type !== "snapshot") {
       return;
     }
     snapshots.push(event.state);
   });
 
-  const subscribePromise = connection.subscribeTerminal("term-1", "sub-2");
+  const subscribePromise = connection.terminal.subscribeTerminal("term-1", "sub-2");
   mock.triggerMessage(
     wrapSessionMessage({
       type: "subscribe_terminal_response",
@@ -5491,7 +5528,7 @@ test("sends input and resize frames for the subscribed terminal slot", async () 
   mock.triggerOpen();
   await connectPromise;
 
-  const subscribePromise = connection.subscribeTerminal("term-1", "sub-3");
+  const subscribePromise = connection.terminal.subscribeTerminal("term-1", "sub-3");
   mock.triggerMessage(
     wrapSessionMessage({
       type: "subscribe_terminal_response",
@@ -5506,11 +5543,11 @@ test("sends input and resize frames for the subscribed terminal slot", async () 
   await subscribePromise;
   mock.sent.length = 0;
 
-  connection.sendTerminalInput("term-1", {
+  connection.terminal.sendTerminalInput("term-1", {
     type: "input",
     data: "echo hello\r",
   });
-  connection.sendTerminalInput("term-1", {
+  connection.terminal.sendTerminalInput("term-1", {
     type: "resize",
     rows: 24,
     cols: 80,
@@ -5550,14 +5587,14 @@ test("routes concurrent terminal stream frames by slot", async () => {
   await connectPromise;
 
   const seen: string[] = [];
-  connection.onTerminalStreamEvent((event) => {
+  connection.terminal.onTerminalStreamEvent((event) => {
     if (event.type !== "output") {
       return;
     }
     seen.push(`${event.terminalId}:${new TextDecoder().decode(event.data)}`);
   });
 
-  const subscribeFirstPromise = connection.subscribeTerminal("term-1", "sub-multi-1");
+  const subscribeFirstPromise = connection.terminal.subscribeTerminal("term-1", "sub-multi-1");
   mock.triggerMessage(
     wrapSessionMessage({
       type: "subscribe_terminal_response",
@@ -5571,7 +5608,7 @@ test("routes concurrent terminal stream frames by slot", async () => {
   );
   await subscribeFirstPromise;
 
-  const subscribeSecondPromise = connection.subscribeTerminal("term-2", "sub-multi-2");
+  const subscribeSecondPromise = connection.terminal.subscribeTerminal("term-2", "sub-multi-2");
   mock.triggerMessage(
     wrapSessionMessage({
       type: "subscribe_terminal_response",
@@ -5601,11 +5638,11 @@ test("routes concurrent terminal stream frames by slot", async () => {
     }),
   );
 
-  connection.sendTerminalInput("term-2", {
+  connection.terminal.sendTerminalInput("term-2", {
     type: "input",
     data: "echo beta\r",
   });
-  connection.sendTerminalInput("term-1", {
+  connection.terminal.sendTerminalInput("term-1", {
     type: "resize",
     rows: 10,
     cols: 20,
@@ -5640,14 +5677,14 @@ test("ignores terminal stream frames after terminal_stream_exit", async () => {
   await connectPromise;
 
   const seen: string[] = [];
-  const unsubscribe = connection.onTerminalStreamEvent((event) => {
+  const unsubscribe = connection.terminal.onTerminalStreamEvent((event) => {
     if (event.type !== "output") {
       return;
     }
     seen.push(new TextDecoder().decode(event.data));
   });
 
-  const subscribePromise = connection.subscribeTerminal("term-1", "sub-4");
+  const subscribePromise = connection.terminal.subscribeTerminal("term-1", "sub-4");
   mock.triggerMessage(
     wrapSessionMessage({
       type: "subscribe_terminal_response",
@@ -5915,7 +5952,7 @@ test("rejects and logs a correlated response that violates the protocol schema",
   mock.triggerOpen();
   await connectPromise;
 
-  const response = connection.fetchAgentTimeline("agent_cli", {
+  const response = connection.agent.fetchAgentTimeline("agent_cli", {
     requestId: "req-invalid",
     timeout: 1,
   });
@@ -6099,8 +6136,8 @@ test("sends subscribe/unsubscribe terminals messages", async () => {
   mock.triggerOpen();
   await connectPromise;
 
-  connection.subscribeTerminals({ cwd: "/tmp/project" });
-  connection.unsubscribeTerminals({ cwd: "/tmp/project" });
+  connection.terminal.subscribeTerminals({ cwd: "/tmp/project" });
+  connection.terminal.unsubscribeTerminals({ cwd: "/tmp/project" });
 
   expect(mock.sent).toHaveLength(2);
   expect(JSON.parse(assertStr(mock.sent[0]))).toEqual({
@@ -6186,7 +6223,7 @@ test("sends close_items_request and resolves close_items_response", async () => 
   mock.triggerOpen();
   await connectPromise;
 
-  const responsePromise = connection.closeItems(
+  const responsePromise = connection.terminal.closeItems(
     {
       agentIds: ["agent-1"],
       terminalIds: ["term-1"],
@@ -6241,7 +6278,7 @@ test("waitForFinish with timeout=0 omits timeoutMs and has no connection deadlin
     mock.triggerOpen();
     await connectPromise;
 
-    const waitPromise = connection.waitForFinish("agent-wait-zero-timeout", 0);
+    const waitPromise = connection.agent.waitForFinish("agent-wait-zero-timeout", 0);
 
     expect(mock.sent).toHaveLength(1);
     const request = parseSentFrame(mock.sent[0]);

@@ -1,6 +1,11 @@
 import { realpathSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
-import type { DaemonConnection as InternalDaemonConnection } from "@/daemon/daemon-connection";
+import type {
+  AgentClient,
+  DaemonConnection as InternalDaemonConnection,
+  TerminalClient,
+  WorkspaceGitClient,
+} from "@/daemon/daemon-connection";
 import { parseHostWorkspaceRouteFromPathname } from "../../../src/utils/host-routes";
 import { gotoAppShell } from "./app";
 import { clickTopLevelNavItem } from "./sidebar-chrome";
@@ -13,18 +18,15 @@ import { pressOutsideMenu } from "./press-outside-menu";
 
 type WorkspaceSetupDaemonConnection = Pick<
   InternalDaemonConnection,
-  | "close"
-  | "addProject"
-  | "connect"
-  | "createBySpaceWorktree"
-  | "createWorkspace"
-  | "fetchAgent"
-  | "fetchAgents"
-  | "fetchWorkspaces"
-  | "listTerminals"
-  | "removeProject"
-  | "subscribeRawMessages"
->;
+  "close" | "connect" | "subscribeRawMessages"
+> & {
+  agent: Pick<AgentClient, "fetchAgent" | "fetchAgents">;
+  workspaceGit: Pick<
+    WorkspaceGitClient,
+    "addProject" | "createBySpaceWorktree" | "createWorkspace" | "fetchWorkspaces" | "removeProject"
+  >;
+  terminal: Pick<TerminalClient, "listTerminals">;
+};
 
 export type WorkspaceSetupProgressPayload = Extract<
   SessionOutboundMessage,
@@ -44,7 +46,7 @@ export async function openProjectViaDaemon(
   connection: WorkspaceSetupDaemonConnection,
   repoPath: string,
 ): Promise<{ id: string; name: string; workspaceDirectory: string }> {
-  const result = await connection.createWorkspace({
+  const result = await connection.workspaceGit.createWorkspace({
     source: { kind: "directory", path: repoPath },
   });
   if (!result.workspace || result.error) {
@@ -61,7 +63,7 @@ export async function seedProjectForWorkspaceSetup(
   connection: WorkspaceSetupDaemonConnection,
   repoPath: string,
 ): Promise<void> {
-  const result = await connection.addProject(repoPath);
+  const result = await connection.workspaceGit.addProject(repoPath);
   if (!result.project || result.error) {
     throw new Error(result.error ?? `Failed to add project ${repoPath}`);
   }
@@ -232,7 +234,7 @@ export async function createWorkspaceThroughDaemon(
   connection: WorkspaceSetupDaemonConnection,
   input: { cwd: string; worktreeSlug: string },
 ): Promise<{ id: string; name: string }> {
-  const result = await connection.createBySpaceWorktree(input);
+  const result = await connection.workspaceGit.createBySpaceWorktree(input);
   if (!result.workspace || result.error) {
     throw new Error(result.error ?? `Failed to create workspace for ${input.cwd}`);
   }
@@ -251,7 +253,7 @@ export async function findWorktreeWorkspaceForProject(
   projectRootPath: string;
   workspaceDirectory: string;
 }> {
-  const payload = await connection.fetchWorkspaces();
+  const payload = await connection.workspaceGit.fetchWorkspaces();
   const normalizedRepoPath = realpathSync(repoPath);
   const workspace =
     payload.entries.find(
@@ -279,7 +281,7 @@ export async function fetchWorkspaceById(
   workspaceDirectory: string;
   projectRootPath: string;
 }> {
-  const payload = await connection.fetchWorkspaces();
+  const payload = await connection.workspaceGit.fetchWorkspaces();
   const workspace = payload.entries.find((entry) => entry.id === workspaceId) ?? null;
   if (!workspace) {
     throw new Error(`Workspace not found: ${workspaceId}`);

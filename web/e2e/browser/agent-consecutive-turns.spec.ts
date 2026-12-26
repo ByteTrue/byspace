@@ -98,7 +98,7 @@ const test = baseTest.extend<{ streamingAgent: MockAgentWorkspace }>({
       model: "ten-second-stream",
       initialPrompt: "emit 100 coalesced agent stream updates",
     });
-    await agent.connection.waitForFinish(agent.agentId, 15_000);
+    await agent.connection.agent.waitForFinish(agent.agentId, 15_000);
     await provide(agent);
     await agent.cleanup();
   },

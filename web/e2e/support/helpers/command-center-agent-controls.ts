@@ -87,7 +87,7 @@ export async function expectWorkspaceAgentConfiguration(
   await expect
     .poll(
       async () => {
-        const entries = (await workspace.connection.fetchAgents({ scope: "active" })).entries;
+        const entries = (await workspace.connection.agent.fetchAgents({ scope: "active" })).entries;
         const agent = entries
           .map((entry) => entry.agent)
           .find(

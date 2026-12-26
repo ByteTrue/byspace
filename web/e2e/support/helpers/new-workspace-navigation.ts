@@ -65,7 +65,9 @@ export async function verifyDelayedWorkspaceCreation(
     const localTargetProject = localTargetRepo
       ? await addProjectViaDaemon(connection, localTargetRepo.path)
       : null;
-    const knownIds = new Set((await connection.fetchWorkspaces()).entries.map((entry) => entry.id));
+    const knownIds = new Set(
+      (await connection.workspaceGit.fetchWorkspaces()).entries.map((entry) => entry.id),
+    );
     await gotoAppShell(page);
     await waitForSidebarHydration(page);
     await switchWorkspaceViaSidebar({ page, serverId, workspaceId: project.workspaceId });

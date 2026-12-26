@@ -60,10 +60,10 @@ async function removeCreatedProject(
   try {
     let projectId = knownProjectId;
     if (!projectId) {
-      const result = await connection.addProject(pathname);
+      const result = await connection.workspaceGit.addProject(pathname);
       projectId = result.project?.projectId ?? null;
     }
-    if (projectId) await connection.removeProject(projectId).catch(() => undefined);
+    if (projectId) await connection.workspaceGit.removeProject(projectId).catch(() => undefined);
   } finally {
     await connection.close();
   }
@@ -72,7 +72,7 @@ async function removeCreatedProject(
 async function expectProjectHasNoWorkspaces(projectId: string): Promise<void> {
   const connection = await connectSeedConnection();
   try {
-    const result = await connection.fetchWorkspaces({ filter: { projectId } });
+    const result = await connection.workspaceGit.fetchWorkspaces({ filter: { projectId } });
     expect(result.entries).toEqual([]);
   } finally {
     await connection.close();
@@ -193,7 +193,7 @@ test.describe("Add project sheet", () => {
           projectPath: child,
         });
       } finally {
-        if (childId) await connection.removeProject(childId);
+        if (childId) await connection.workspaceGit.removeProject(childId);
         await connection.close();
       }
     });
@@ -282,7 +282,7 @@ test.describe("Add project sheet", () => {
     let childId: string | null = null;
     try {
       await mkdir(child);
-      const added = await connection.addProject(parent);
+      const added = await connection.workspaceGit.addProject(parent);
       expect(added.project).toBeTruthy();
       await gotoAppShell(page);
       await openAddProjectFlow(page);
@@ -322,7 +322,7 @@ test.describe("Add project sheet", () => {
         projectPath: child,
       });
     } finally {
-      if (childId) await connection.removeProject(childId);
+      if (childId) await connection.workspaceGit.removeProject(childId);
       await connection.close();
       await rm(parent, CLEANUP);
     }

@@ -27,12 +27,12 @@ test("opening the command center keeps its first result fully visible", async ({
       cwd: seeded.repoPath,
       stdio: "ignore",
     });
-    const refreshed = await seeded.connection.checkoutRefresh(seeded.repoPath);
+    const refreshed = await seeded.connection.workspaceGit.checkoutRefresh(seeded.repoPath);
     if (!refreshed.success) {
       throw new Error(`Failed to refresh checkout: ${JSON.stringify(refreshed.error)}`);
     }
     for (let index = 1; index <= 8; index += 1) {
-      const created = await seeded.connection.createWorkspace({
+      const created = await seeded.connection.workspaceGit.createWorkspace({
         source: {
           kind: "worktree",
           projectId: seeded.projectId,

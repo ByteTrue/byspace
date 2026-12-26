@@ -21,7 +21,7 @@ async function fetchAgentTitle(
   connection: SeedDaemonConnection,
   agentId: string,
 ): Promise<string | null> {
-  const result = await connection.fetchAgents({ scope: "active" });
+  const result = await connection.agent.fetchAgents({ scope: "active" });
   return result.entries.find((entry) => entry.agent.id === agentId)?.agent.title ?? null;
 }
 

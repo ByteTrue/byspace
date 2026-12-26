@@ -17,7 +17,7 @@ interface CreatedAgentCwdAssertion {
 async function fetchSingleAgentForWorkspace(
   workspace: SeededWorkspace,
 ): Promise<CreatedAgentCwdAssertion | null> {
-  const agents = (await workspace.connection.fetchAgents({ scope: "active" })).entries
+  const agents = (await workspace.connection.agent.fetchAgents({ scope: "active" })).entries
     .map((entry) => entry.agent)
     .filter((agent) => agent.workspaceId === workspace.workspaceId);
   if (agents.length !== 1) {

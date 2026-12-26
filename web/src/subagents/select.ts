@@ -191,7 +191,7 @@ export function useSubagentsForParent(params: SelectSubagentsParams): SubagentRo
     equal,
   );
   const connection = useSessionStore(
-    (state) => state.sessions[params.serverId]?.connection ?? null,
+    (state) => state.sessions[params.serverId]?.connection?.agent ?? null,
   );
   const parentStatus = useSessionStore(
     (state) => state.sessions[params.serverId]?.agents.get(params.parentAgentId)?.status,

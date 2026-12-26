@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { bindHostRuntimeAppState } from "@/navigation/host-runtime-bootstrap";
 import {
   DaemonConnection,
+  type AgentClient,
   type ConnectionState,
   type FetchAgentsEntry,
   type FetchAgentsOptions,
@@ -40,10 +41,9 @@ class FakeDaemonConnection {
   public reconnectEnabledChanges: boolean[] = [];
   public fetchAgentsCalls: FetchAgentsOptions[] = [];
   public fetchAgentsResponses: Array<
-    | Awaited<ReturnType<DaemonConnection["fetchAgents"]>>
-    | ReturnType<DaemonConnection["fetchAgents"]>
+    Awaited<ReturnType<AgentClient["fetchAgents"]>> | ReturnType<AgentClient["fetchAgents"]>
   > = [];
-  public sentAgentMessages: Array<Parameters<DaemonConnection["sendAgentMessage"]>> = [];
+  public sentAgentMessages: Array<Parameters<AgentClient["sendAgentMessage"]>> = [];
   public sendAgentMessageFailures: Error[] = [];
   public sendAgentMessageResponses: Promise<void>[] = [];
   public serverInfo: { features?: Record<string, boolean> } | null = null;
@@ -91,8 +91,8 @@ class FakeDaemonConnection {
   }
 
   async sendAgentMessage(
-    ...args: Parameters<DaemonConnection["sendAgentMessage"]>
-  ): ReturnType<DaemonConnection["sendAgentMessage"]> {
+    ...args: Parameters<AgentClient["sendAgentMessage"]>
+  ): ReturnType<AgentClient["sendAgentMessage"]> {
     this.sentAgentMessages.push(args);
     for (const waiter of this.sentMessageWaiters) waiter();
     const response = this.sendAgentMessageResponses.shift();
@@ -161,7 +161,7 @@ class FakeDaemonConnection {
       fetchAgentTimeline: async () => {
         throw new Error("unexpected fetchAgentTimeline");
       },
-      sendAgentMessage: (...args: Parameters<DaemonConnection["sendAgentMessage"]>) =>
+      sendAgentMessage: (...args: Parameters<AgentClient["sendAgentMessage"]>) =>
         this.sendAgentMessage(...args),
     };
   }
@@ -201,7 +201,7 @@ class FakeDaemonConnection {
 
   async fetchAgents(
     options?: FetchAgentsOptions,
-  ): Promise<Awaited<ReturnType<DaemonConnection["fetchAgents"]>>> {
+  ): Promise<Awaited<ReturnType<AgentClient["fetchAgents"]>>> {
     this.fetchAgentsCalls.push(options ?? {});
     for (const waiter of this.fetchWaiters) waiter();
     const queued = this.fetchAgentsResponses.shift();
@@ -283,8 +283,11 @@ class QueueConnection extends DaemonConnection {
     super({ url: "ws://127.0.0.1:1", connectionId: "queue-test" });
   }
 
-  override sendAgentMessage(...args: Parameters<DaemonConnection["sendAgentMessage"]>) {
-    return this.peer.sendAgentMessage(...args);
+  override get agent(): AgentClient {
+    return {
+      ...super.agent,
+      sendAgentMessage: (...args) => this.peer.sendAgentMessage(...args),
+    };
   }
 }
 
@@ -305,14 +308,14 @@ function makeFetchAgentsPayload(input: {
   hasMore?: boolean;
   nextCursor?: string | null;
   subscriptionId?: string;
-}): Awaited<ReturnType<DaemonConnection["fetchAgents"]>> {
+}): Awaited<ReturnType<AgentClient["fetchAgents"]>> {
   return {
     entries: input.entries,
     pageInfo: {
       nextCursor: input.nextCursor ?? null,
       prevCursor: null,
       hasMore: input.hasMore ?? false,
-    } as Awaited<ReturnType<DaemonConnection["fetchAgents"]>>["pageInfo"],
+    } as Awaited<ReturnType<AgentClient["fetchAgents"]>>["pageInfo"],
     ...(input.subscriptionId ? { subscriptionId: input.subscriptionId } : {}),
     requestId: "req_test",
   };
@@ -3407,8 +3410,8 @@ describe("HostRuntimeStore", () => {
     });
     const fakeConnection = new FakeDaemonConnection();
     fakeConnection.setConnectionState({ status: "connected" });
-    let finishPageTwo!: (payload: Awaited<ReturnType<DaemonConnection["fetchAgents"]>>) => void;
-    const pageTwo = new Promise<Awaited<ReturnType<DaemonConnection["fetchAgents"]>>>((resolve) => {
+    let finishPageTwo!: (payload: Awaited<ReturnType<AgentClient["fetchAgents"]>>) => void;
+    const pageTwo = new Promise<Awaited<ReturnType<AgentClient["fetchAgents"]>>>((resolve) => {
       finishPageTwo = resolve;
     });
     const pageOneAgent = makeFetchAgentsEntry({
@@ -3596,7 +3599,7 @@ describe("HostRuntimeStore", () => {
     store.syncHosts([host]);
     await waitForHostOnline(store, host.serverId);
     await store.refreshAgentDirectory({ serverId: host.serverId });
-    const olderPage = new Deferred<Awaited<ReturnType<DaemonConnection["fetchAgents"]>>>();
+    const olderPage = new Deferred<Awaited<ReturnType<AgentClient["fetchAgents"]>>>();
     fakeConnection.fetchAgentsResponses.push(olderPage.promise);
     const olderRefresh = store.refreshAgentDirectory({ serverId: host.serverId });
     await fakeConnection.waitForFetches(2);
@@ -3665,7 +3668,7 @@ describe("HostRuntimeStore", () => {
     await waitForHostOnline(store, host.serverId);
     await store.refreshAgentDirectory({ serverId: host.serverId });
 
-    const olderPage = new Deferred<Awaited<ReturnType<DaemonConnection["fetchAgents"]>>>();
+    const olderPage = new Deferred<Awaited<ReturnType<AgentClient["fetchAgents"]>>>();
     fakeConnection.fetchAgentsResponses.push(olderPage.promise);
     const olderRefresh = store.refreshAgentDirectory({ serverId: host.serverId });
     await fakeConnection.waitForFetches(2);
@@ -3681,7 +3684,7 @@ describe("HostRuntimeStore", () => {
       project: liveEntry.project,
     });
 
-    const newerPage = new Deferred<Awaited<ReturnType<DaemonConnection["fetchAgents"]>>>();
+    const newerPage = new Deferred<Awaited<ReturnType<AgentClient["fetchAgents"]>>>();
     fakeConnection.fetchAgentsResponses.push(newerPage.promise);
     const newerRefresh = store.refreshAgentDirectory({ serverId: host.serverId });
     await fakeConnection.waitForFetches(3);
@@ -3727,7 +3730,7 @@ describe("HostRuntimeStore", () => {
     store.syncHosts([host]);
     await waitForHostOnline(store, host.serverId);
     await store.refreshAgentDirectory({ serverId: host.serverId });
-    const stalePage = new Deferred<Awaited<ReturnType<DaemonConnection["fetchAgents"]>>>();
+    const stalePage = new Deferred<Awaited<ReturnType<AgentClient["fetchAgents"]>>>();
     fakeConnection.fetchAgentsResponses.push(stalePage.promise);
 
     const refresh = store.refreshAgentDirectory({ serverId: host.serverId });
@@ -3811,7 +3814,7 @@ describe("HostRuntimeStore", () => {
     });
     const fakeConnection = new FakeDaemonConnection();
     fakeConnection.setConnectionState({ status: "connected" });
-    const pageTwo = new Deferred<Awaited<ReturnType<DaemonConnection["fetchAgents"]>>>();
+    const pageTwo = new Deferred<Awaited<ReturnType<AgentClient["fetchAgents"]>>>();
     const snapshotAgent = makeFetchAgentsEntry({
       id: "snapshot-transition",
       cwd: "/repo",
@@ -4223,7 +4226,7 @@ describe("HostRuntimeStore", () => {
     });
     const fakeConnection = new FakeDaemonConnection();
     fakeConnection.setConnectionState({ status: "connected" });
-    const pageTwo = new Deferred<Awaited<ReturnType<DaemonConnection["fetchAgents"]>>>();
+    const pageTwo = new Deferred<Awaited<ReturnType<AgentClient["fetchAgents"]>>>();
     const base = makeFetchAgentsEntry({
       id: "stale-side-effects",
       cwd: "/repo",

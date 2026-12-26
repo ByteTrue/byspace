@@ -106,7 +106,7 @@ test("risky archive can be cancelled and then confirmed from Workspace actions",
   const workspace = await seedWorkspace({ repoPrefix: "compact-archive-actions-" });
   let id: string | null = null;
   try {
-    const created = await workspace.connection.createWorkspace({
+    const created = await workspace.connection.workspaceGit.createWorkspace({
       source: {
         kind: "worktree",
         cwd: workspace.repoPath,
@@ -122,7 +122,7 @@ test("risky archive can be cancelled and then confirmed from Workspace actions",
       path.join(created.workspace.workspaceDirectory, "DIRTY.md"),
       "Uncommitted work",
     );
-    await workspace.connection.checkoutRefresh(created.workspace.workspaceDirectory);
+    await workspace.connection.workspaceGit.checkoutRefresh(created.workspace.workspaceDirectory);
     await gotoAppShell(page);
     await page.goto(buildHostWorkspaceRoute(getServerId(), id));
     await page.getByTestId("workspace-header-menu-trigger").click();
@@ -142,7 +142,7 @@ test("risky archive can be cancelled and then confirmed from Workspace actions",
     await expect.poll(() => existsSync(checkout), { timeout: 30_000 }).toBe(false);
     id = null;
   } finally {
-    if (id) await workspace.connection.archiveWorkspace(id).catch(() => undefined);
+    if (id) await workspace.connection.workspaceGit.archiveWorkspace(id).catch(() => undefined);
     await workspace.cleanup();
   }
 });

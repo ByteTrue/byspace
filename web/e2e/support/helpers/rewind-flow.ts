@@ -202,7 +202,7 @@ export async function launchAgent(input: {
   execFileSync("git", ["add", "README.md"], { cwd: input.cwd, stdio: "ignore" });
   execFileSync("git", ["commit", "-m", "Initial commit"], { cwd: input.cwd, stdio: "ignore" });
   const connection = await connectSeedConnection();
-  const createdWorkspace = await connection.createWorkspace({
+  const createdWorkspace = await connection.workspaceGit.createWorkspace({
     source: { kind: "directory", path: input.cwd },
   });
   if (!createdWorkspace.workspace) {
@@ -210,7 +210,7 @@ export async function launchAgent(input: {
   }
   const modelOverride = realModelOverride(input.provider);
   const thinkingOverride = realThinkingOverride(input.provider);
-  const agent = await connection.createAgent({
+  const agent = await connection.agent.createAgent({
     ...fullAccessConfig(input.provider),
     ...input.providerConfig,
     ...(modelOverride ? { model: modelOverride } : {}),
@@ -233,7 +233,7 @@ export async function launchAgent(input: {
 }
 
 export async function closeAgent(handle: AgentHandle): Promise<void> {
-  await handle.connection.removeProject(handle.projectId).catch(() => undefined);
+  await handle.connection.workspaceGit.removeProject(handle.projectId).catch(() => undefined);
   await handle.connection.close().catch(() => undefined);
 }
 
@@ -245,7 +245,7 @@ export async function sendMessage(
   const before = await transcript(handle.page);
   const transcriptTimeoutMs = options?.transcriptTimeoutMs ?? 30_000;
   await submitMessage(handle.page, text);
-  const finish = await handle.connection.waitForFinish(handle.agentId, SEND_TIMEOUT_MS);
+  const finish = await handle.connection.agent.waitForFinish(handle.agentId, SEND_TIMEOUT_MS);
   if (finish.status !== "idle") {
     const suffix = finish.final?.lastError ? `: ${finish.final.lastError}` : "";
     throw new Error(

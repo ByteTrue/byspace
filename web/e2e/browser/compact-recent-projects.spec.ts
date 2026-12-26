@@ -23,9 +23,9 @@ for (const locale of ["en", "zh-CN"] as const) {
       const remote = await seedWorkspace({ repoPrefix: "recent-remote-", port: lab.port });
       const other = await seedWorkspace({ repoPrefix: "recent-other-", port: desk.port });
       try {
-        await local.connection.renameProject(local.projectId, "Atlas");
-        await remote.connection.renameProject(remote.projectId, "Atlas");
-        await other.connection.renameProject(other.projectId, "Atlas");
+        await local.connection.workspaceGit.renameProject(local.projectId, "Atlas");
+        await remote.connection.workspaceGit.renameProject(remote.projectId, "Atlas");
+        await other.connection.workspaceGit.renameProject(other.projectId, "Atlas");
         await seedSavedSettingsHosts(page, [
           { serverId: desk.serverId, label: "Desk", endpoint: `127.0.0.1:${desk.port}` },
           { serverId: lab.serverId, label: "Lab", endpoint: `127.0.0.1:${lab.port}` },

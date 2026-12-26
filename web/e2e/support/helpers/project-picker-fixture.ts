@@ -45,11 +45,11 @@ export async function removeProjectPickerFixture(
 ): Promise<void> {
   let projectId = knownProjectId;
   if (!projectId) {
-    const lookup = await connection.addProject(fixture.projectPath);
+    const lookup = await connection.workspaceGit.addProject(fixture.projectPath);
     projectId = lookup.project?.projectId ?? null;
     if (!projectId) {
       throw new Error(lookup.error ?? "Could not resolve project picker fixture for cleanup");
     }
   }
-  await connection.removeProject(projectId);
+  await connection.workspaceGit.removeProject(projectId);
 }

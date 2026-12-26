@@ -32,8 +32,10 @@ interface ScheduleListItem {
 }
 
 interface ScheduleSeedConnection {
-  scheduleList(): Promise<{ schedules: ScheduleListItem[]; error: string | null }>;
-  scheduleDelete(input: { id: string }): Promise<{ error: string | null }>;
+  schedules: {
+    scheduleList(): Promise<{ schedules: ScheduleListItem[]; error: string | null }>;
+    scheduleDelete(input: { id: string }): Promise<{ error: string | null }>;
+  };
 }
 
 async function selectModelByLabel(page: Page, label: string): Promise<void> {
@@ -51,10 +53,10 @@ async function selectModelByLabel(page: Page, label: string): Promise<void> {
 
 async function deleteScheduleByName(workspace: SeededWorkspace, name: string): Promise<void> {
   const connection = workspace.connection as unknown as ScheduleSeedConnection;
-  const list = await connection.scheduleList();
+  const list = await connection.schedules.scheduleList();
   const schedule = list.schedules.find((candidate) => candidate.name === name);
   if (schedule) {
-    await connection.scheduleDelete({ id: schedule.id }).catch(() => undefined);
+    await connection.schedules.scheduleDelete({ id: schedule.id }).catch(() => undefined);
   }
 }
 
@@ -64,7 +66,7 @@ async function expectScheduleCreatedForProject(input: {
   cadenceExpression: string;
 }): Promise<void> {
   const connection = input.workspace.connection as unknown as ScheduleSeedConnection;
-  const list = await connection.scheduleList();
+  const list = await connection.schedules.scheduleList();
   const schedule = list.schedules.find((candidate) => candidate.name === input.name);
   expect(schedule).toEqual(
     expect.objectContaining({
@@ -90,7 +92,7 @@ async function expectScheduleKnobs(input: {
   isolation: "local" | "worktree";
 }): Promise<void> {
   const connection = input.workspace.connection as unknown as ScheduleSeedConnection;
-  const list = await connection.scheduleList();
+  const list = await connection.schedules.scheduleList();
   const schedule = list.schedules.find((candidate) => candidate.name === input.name);
   expect(schedule).toEqual(
     expect.objectContaining({
@@ -138,7 +140,7 @@ async function expectScheduleSheetClosedAndStable(page: Page): Promise<void> {
 
 async function findScheduleIdByName(workspace: SeededWorkspace, name: string): Promise<string> {
   const connection = workspace.connection as unknown as ScheduleSeedConnection;
-  const list = await connection.scheduleList();
+  const list = await connection.schedules.scheduleList();
   const schedule = list.schedules.find((candidate) => candidate.name === name);
   if (!schedule) {
     throw new Error(`Expected schedule named ${name} to exist`);

@@ -44,7 +44,7 @@ function projectNewWorktreeIcon(page: Page, projectKey: string) {
 }
 
 async function seedSecondWorktree(seeded: SeededWorkspace, branchName: string): Promise<string> {
-  const created = await seeded.connection.createWorkspace({
+  const created = await seeded.connection.workspaceGit.createWorkspace({
     source: {
       kind: "worktree",
       cwd: seeded.repoPath,
@@ -73,7 +73,7 @@ test.describe("Asymmetric flat sidebar shape", () => {
 
     try {
       gitSecondId = await seedSecondWorktree(gitProject, "feat/git-second");
-      const nonGitDuplicate = await nonGitProject.connection.createWorkspace({
+      const nonGitDuplicate = await nonGitProject.connection.workspaceGit.createWorkspace({
         source: {
           kind: "directory",
           path: nonGitProject.repoPath,
@@ -116,7 +116,9 @@ test.describe("Asymmetric flat sidebar shape", () => {
       });
     } finally {
       if (gitSecondId) {
-        await gitProject.connection.archiveWorkspace(gitSecondId).catch(() => undefined);
+        await gitProject.connection.workspaceGit
+          .archiveWorkspace(gitSecondId)
+          .catch(() => undefined);
       }
       await gitProject.cleanup();
       await nonGitProject.cleanup();
@@ -179,10 +181,10 @@ test.describe("Asymmetric flat sidebar shape", () => {
       await expect(
         page.getByTestId(`sidebar-row-project-icon-${getServerId()}:${activeMock.workspaceId}`),
       ).toBeVisible({ timeout: 30_000 });
-      const activeWs = (await activeMock.connection.fetchWorkspaces()).entries.find(
+      const activeWs = (await activeMock.connection.workspaceGit.fetchWorkspaces()).entries.find(
         (entry) => entry.id === activeMock.workspaceId,
       );
-      const activeProj = (await activeMock.connection.listProjects()).projects.find(
+      const activeProj = (await activeMock.connection.workspaceGit.listProjects()).projects.find(
         (entry) => entry.projectId === activeWs?.projectId,
       );
       if (!activeProj?.projectKey) {
@@ -239,7 +241,7 @@ test.describe("Asymmetric flat sidebar shape", () => {
       await expect(projectRow(page, doneProject.projectKey)).toHaveCount(0);
 
       // Pinning the active workspace moves it out of Working into Pinned without duplication.
-      await activeMock.connection.setWorkspacePinned(activeMock.workspaceId, true);
+      await activeMock.connection.workspaceGit.setWorkspacePinned(activeMock.workspaceId, true);
       await expect(
         pinned.getByTestId(`sidebar-workspace-row-${getServerId()}:${activeMock.workspaceId}`),
       ).toBeVisible({ timeout: 15_000 });

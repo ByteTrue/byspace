@@ -13,12 +13,19 @@ import {
   type WorkspaceGitClient,
 } from "./daemon-connection";
 
-expectTypeOf<DaemonConnection extends AgentClient ? true : false>().toEqualTypeOf<true>();
-expectTypeOf<DaemonConnection extends WorkspaceGitClient ? true : false>().toEqualTypeOf<true>();
-expectTypeOf<DaemonConnection extends TerminalClient ? true : false>().toEqualTypeOf<true>();
-expectTypeOf<DaemonConnection extends HostClient ? true : false>().toEqualTypeOf<true>();
-expectTypeOf<DaemonConnection extends SchedulesClient ? true : false>().toEqualTypeOf<true>();
-expectTypeOf<DaemonConnection extends McpClient ? true : false>().toEqualTypeOf<true>();
+expectTypeOf<DaemonConnection extends AgentClient ? true : false>().toEqualTypeOf<false>();
+expectTypeOf<DaemonConnection extends WorkspaceGitClient ? true : false>().toEqualTypeOf<false>();
+expectTypeOf<DaemonConnection extends TerminalClient ? true : false>().toEqualTypeOf<false>();
+expectTypeOf<DaemonConnection extends HostClient ? true : false>().toEqualTypeOf<false>();
+expectTypeOf<DaemonConnection extends SchedulesClient ? true : false>().toEqualTypeOf<false>();
+expectTypeOf<DaemonConnection extends McpClient ? true : false>().toEqualTypeOf<false>();
+
+expectTypeOf<DaemonConnection["agent"]>().toEqualTypeOf<AgentClient>();
+expectTypeOf<DaemonConnection["workspaceGit"]>().toEqualTypeOf<WorkspaceGitClient>();
+expectTypeOf<DaemonConnection["terminal"]>().toEqualTypeOf<TerminalClient>();
+expectTypeOf<DaemonConnection["host"]>().toEqualTypeOf<HostClient>();
+expectTypeOf<DaemonConnection["schedules"]>().toEqualTypeOf<SchedulesClient>();
+expectTypeOf<DaemonConnection["mcp"]>().toEqualTypeOf<McpClient>();
 
 expectTypeOf<"connect" extends keyof AgentClient ? true : false>().toEqualTypeOf<false>();
 expectTypeOf<"connect" extends keyof WorkspaceGitClient ? true : false>().toEqualTypeOf<false>();
@@ -44,6 +51,18 @@ type SixDomainClients =
   | HostClient
   | SchedulesClient
   | McpClient;
+type DomainClientMethods =
+  | keyof AgentClient
+  | keyof WorkspaceGitClient
+  | keyof TerminalClient
+  | keyof HostClient
+  | keyof SchedulesClient
+  | keyof McpClient;
+type RetainedTransportMethods = "on" | "subscribeConnectionStatus";
+expectTypeOf<
+  Extract<Exclude<DomainClientMethods, RetainedTransportMethods>, keyof DaemonConnection>
+>().toEqualTypeOf<never>();
+
 type UnrelatedDomainMethods =
   | "getAccessStatus"
   | "listAccessAccounts"
@@ -56,6 +75,31 @@ type UnrelatedDomainMethods =
   | "getChiefStatus"
   | "triggerChief";
 expectTypeOf<Extract<UnrelatedDomainMethods, keyof SixDomainClients>>().toEqualTypeOf<never>();
+expectTypeOf<
+  Extract<UnrelatedDomainMethods, keyof DaemonConnection>
+>().toEqualTypeOf<UnrelatedDomainMethods>();
+
+type RetainedDaemonEntries =
+  | UnrelatedDomainMethods
+  | "connect"
+  | "close"
+  | "ensureConnected"
+  | "getConnectionState"
+  | "subscribeConnectionStatus"
+  | "subscribe"
+  | "subscribeRawMessages"
+  | "on"
+  | "isConnected"
+  | "lastError"
+  | "lastFailure"
+  | "helloRejection"
+  | "measureLatency"
+  | "setReconnectEnabled"
+  | "registerPushToken"
+  | "unregisterPushToken";
+expectTypeOf<
+  Extract<RetainedDaemonEntries, keyof DaemonConnection>
+>().toEqualTypeOf<RetainedDaemonEntries>();
 
 const sentFrameSchema = z.object({
   type: z.string(),
@@ -117,6 +161,61 @@ function defaultResponses(): RequestHandler {
             behindOfOrigin: null,
             hasRemote: false,
             remoteUrl: null,
+          },
+        };
+      case "get_daemon_config_request":
+        return {
+          type: "get_daemon_config_response",
+          payload: {
+            requestId,
+            config: {
+              relayEndpoints: [],
+              idleRuntimeCleanup: true,
+              update: {
+                autoCheck: true,
+                autoDownload: true,
+                idleAutoRestart: true,
+                checkIntervalMinutes: 360,
+              },
+              keepAwake: "system",
+              startAtLogin: true,
+            },
+          },
+        };
+      case "get_providers_snapshot_request":
+        return {
+          type: "get_providers_snapshot_response",
+          payload: {
+            entries: [],
+            compactSnapshot: { entries: [], thinkingSets: [] },
+            snapshotHash: "snapshot-hash",
+            fetchedAt: {},
+            generatedAt: "2026-01-01T00:00:00.000Z",
+            requestId,
+          },
+        };
+      case "chief.get_status.request":
+        return {
+          type: "chief.get_status.response",
+          payload: { requestId, status: null, error: null },
+        };
+      case "access.status.get.request":
+        return {
+          type: "access.status.get.response",
+          payload: {
+            requestId,
+            policy: {
+              mode: "open",
+              relayRequiresAuth: false,
+              updatedAt: "2026-01-01T00:00:00.000Z",
+            },
+            currentAccount: {
+              id: "acct_owner",
+              service: false,
+              label: "Owner",
+              avatarRevision: null,
+              permissions: [],
+            },
           },
         };
       case "mcp_server.approvals.decide.request":
@@ -208,12 +307,34 @@ test("one connection serves every domain client over the same transport kernel",
     harness.triggerOpen();
     await connected;
 
-    expect(connection.agent).toBe(connection);
-    expect(connection.workspaceGit).toBe(connection);
-    expect(connection.terminal).toBe(connection);
-    expect(connection.host).toBe(connection);
-    expect(connection.schedules).toBe(connection);
-    expect(connection.mcp).toBe(connection);
+    expect(connection.agent).not.toBe(connection);
+    expect(connection.workspaceGit).not.toBe(connection);
+    expect(connection.terminal).not.toBe(connection);
+    expect(connection.host).not.toBe(connection);
+    expect(connection.schedules).not.toBe(connection);
+    expect(connection.mcp).not.toBe(connection);
+    expect(connection.agent).toBe(connection.agent);
+    expect(connection.workspaceGit).toBe(connection.workspaceGit);
+    expect(connection.terminal).toBe(connection.terminal);
+    expect(connection.host).toBe(connection.host);
+    expect(connection.schedules).toBe(connection.schedules);
+    expect(connection.mcp).toBe(connection.mcp);
+    expect("fetchAgents" in connection).toBe(false);
+    expect("listProjects" in connection).toBe(false);
+    expect("createTerminal" in connection).toBe(false);
+    expect("openHostRoute" in connection).toBe(false);
+    expect("scheduleList" in connection).toBe(false);
+    expect("getMcpServerStatus" in connection).toBe(false);
+    expect("fetchAgents" in connection.agent).toBe(true);
+    expect("listProjects" in connection.agent).toBe(false);
+    expect("createTerminal" in connection.workspaceGit).toBe(false);
+    expect("getAccessStatus" in connection).toBe(true);
+    expect("getProvidersSnapshot" in connection).toBe(true);
+    expect("getDaemonConfig" in connection).toBe(true);
+    expect("getChiefStatus" in connection).toBe(true);
+    expect("subscribeRawMessages" in connection).toBe(true);
+    expect("on" in connection).toBe(true);
+    expect("registerPushToken" in connection).toBe(true);
 
     const agents: AgentClient = connection.agent;
     const workspaceGit: WorkspaceGitClient = connection.workspaceGit;
@@ -251,6 +372,47 @@ test("one connection serves every domain client over the same transport kernel",
       "mcp_server.approvals.decide.request",
       "project.list.request",
       "schedule/list",
+    ]);
+  } finally {
+    await connection.close();
+  }
+});
+
+test("retained access, provider, config, and chief entries share the transport kernel", async () => {
+  const harness = createHarness();
+  const connection = new DaemonConnection({
+    url: "ws://test",
+    connectionId: "domain-clients-retained-entries",
+    transportFactory: () => harness.transport,
+    reconnect: { enabled: false },
+  });
+  try {
+    const connected = connection.connect();
+    harness.triggerOpen();
+    await connected;
+
+    const [config, snapshot, chief, access] = await Promise.all([
+      connection.getDaemonConfig(),
+      connection.getProvidersSnapshot(),
+      connection.getChiefStatus(),
+      connection.getAccessStatus(),
+    ]);
+
+    expect(config.config.startAtLogin).toBe(true);
+    expect(snapshot.entries).toEqual([]);
+    expect(chief.status).toBeNull();
+    expect(access.policy.mode).toBe("open");
+    expect(harness.sent.filter((frame) => frame.type === "hello")).toHaveLength(1);
+    expect(
+      harness.sent
+        .filter((frame) => frame.type === "session")
+        .map((frame) => frame.message?.type)
+        .sort(),
+    ).toEqual([
+      "access.status.get.request",
+      "chief.get_status.request",
+      "get_daemon_config_request",
+      "get_providers_snapshot_request",
     ]);
   } finally {
     await connection.close();

@@ -50,7 +50,7 @@ test.describe("Worktree restore after daemon restart", () => {
     }
     createdWorktreeDirectories.clear();
     for (const projectId of createdProjectIds) {
-      await worktreeConnection.removeProject(projectId).catch(() => undefined);
+      await worktreeConnection.workspaceGit.removeProject(projectId).catch(() => undefined);
     }
     createdProjectIds.clear();
     await connection?.close().catch(() => undefined);

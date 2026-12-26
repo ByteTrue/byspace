@@ -44,7 +44,7 @@ test.describe("Single agent archive failure visibility", () => {
     });
     let brokenWrite: BrokenAgentRecordWrite | null = null;
     try {
-      await session.connection.waitForAgentUpsert(
+      await session.connection.agent.waitForAgentUpsert(
         session.agentId,
         (snapshot) => snapshot.status === "idle",
         30_000,
@@ -100,7 +100,7 @@ test.describe("Single agent archive failure visibility", () => {
     });
     let brokenWrite: BrokenAgentRecordWrite | null = null;
     try {
-      await session.connection.waitForAgentUpsert(
+      await session.connection.agent.waitForAgentUpsert(
         session.agentId,
         (snapshot) => snapshot.status === "idle",
         30_000,
@@ -146,7 +146,7 @@ test.describe("Single agent archive failure visibility", () => {
     });
     let brokenWrite: BrokenAgentRecordWrite | null = null;
     try {
-      await session.connection.waitForAgentUpsert(
+      await session.connection.agent.waitForAgentUpsert(
         session.agentId,
         (snapshot) => snapshot.status === "idle",
         30_000,

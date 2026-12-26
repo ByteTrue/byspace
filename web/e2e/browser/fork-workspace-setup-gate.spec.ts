@@ -53,7 +53,7 @@ test("fork workspace setup stays blocked until the user runs it", async ({ page 
       { cwd: repo.path },
     );
     await seedProjectForWorkspaceSetup(connection, repo.path);
-    const result = await connection.createWorkspace({
+    const result = await connection.workspaceGit.createWorkspace({
       source: {
         kind: "worktree",
         cwd: repo.path,

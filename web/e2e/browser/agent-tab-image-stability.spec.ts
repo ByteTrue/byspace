@@ -76,7 +76,7 @@ test("consecutive thumbnails wrap together, stop at prose and open the chosen or
 }) => {
   const first = await createSmallAssistantPng(workspace, { alt: "First", fileName: "one.png" });
   const second = await createSmallAssistantPng(workspace, { alt: "Second", fileName: "two.png" });
-  const agent = await workspace.connection.createAgent({
+  const agent = await workspace.connection.agent.createAgent({
     provider: "mock",
     model: "e2e-fast-stream",
     modeId: "load-test",
@@ -89,7 +89,7 @@ test("consecutive thumbnails wrap together, stop at prose and open the chosen or
         "![First](one.png)\n![Second](two.png)\n\n![Third](one.png)\nCaption\n![Fourth](two.png)",
     },
   });
-  await workspace.connection.waitForFinish(agent.id, 30_000);
+  await workspace.connection.agent.waitForFinish(agent.id, 30_000);
   await openAgentRoute(page, { agentId: agent.id, workspaceId: workspace.workspaceId });
   await expectAssistantImageRendered(page, first);
   await expectAssistantImageRendered(page, second);
@@ -166,7 +166,7 @@ test("opens a timeline thumbnail in a zoomable lightbox", async ({
     .poll(async () => Math.round((await transformedContent.boundingBox())?.width ?? 0))
     .toBe(Math.round(initialBox!.width));
 
-  await workspace.connection.sendAgentMessage(
+  await workspace.connection.agent.sendAgentMessage(
     imageAgent.id,
     "Stay running while the assistant image lightbox is closed.",
   );

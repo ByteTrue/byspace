@@ -22,7 +22,7 @@ const COLLIDING_NAME = "chat";
 async function renameSeededProject(workspace: SeededWorkspace, name: string): Promise<void> {
   const connection = await connectSeedConnection();
   try {
-    await connection.renameProject(workspace.projectId, name);
+    await connection.workspaceGit.renameProject(workspace.projectId, name);
   } finally {
     await connection.close();
   }

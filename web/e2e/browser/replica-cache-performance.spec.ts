@@ -44,7 +44,7 @@ replicaCachePerfDescribe("Replica cache performance", () => {
     await beginReplicaCacheMeasurement(page);
 
     await submitMessage(page, "Measure replica persistence during a sustained stream.");
-    await agent.connection.waitForFinish(agent.agentId, 20_000);
+    await agent.connection.agent.waitForFinish(agent.agentId, 20_000);
     await expectAgentIdle(page);
     await page.waitForTimeout(1_000);
 

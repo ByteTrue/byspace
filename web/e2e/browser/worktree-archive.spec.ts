@@ -50,7 +50,7 @@ test.describe("Workspace archive with worktree backing", () => {
     });
     createdWorktreeDirectories.add(first.workspaceDirectory);
 
-    const duplicatePayload = await connection.createWorkspace({
+    const duplicatePayload = await connection.workspaceGit.createWorkspace({
       source: {
         kind: "directory",
         path: first.workspaceDirectory,

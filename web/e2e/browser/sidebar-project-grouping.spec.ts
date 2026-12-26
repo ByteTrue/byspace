@@ -62,14 +62,14 @@ async function createProject(
       stdio: "ignore",
     });
   }
-  const created = await connection.createWorkspace({
+  const created = await connection.workspaceGit.createWorkspace({
     source: { kind: "directory", path: input.projectPath },
   });
   if (!created.workspace) {
     throw new Error(created.error ?? `Failed to create project on ${input.serverId}`);
   }
   if (input.projectName) {
-    await connection.renameProject(created.workspace.projectId, input.projectName);
+    await connection.workspaceGit.renameProject(created.workspace.projectId, input.projectName);
   }
   return { projectId: created.workspace.projectId };
 }
@@ -117,9 +117,14 @@ const test = base.extend<{
         ],
       });
     } finally {
-      if (primary) await primaryConnection.removeProject(primary.projectId).catch(() => undefined);
+      if (primary)
+        await primaryConnection.workspaceGit
+          .removeProject(primary.projectId)
+          .catch(() => undefined);
       if (secondary)
-        await secondaryConnection.removeProject(secondary.projectId).catch(() => undefined);
+        await secondaryConnection.workspaceGit
+          .removeProject(secondary.projectId)
+          .catch(() => undefined);
       await primaryConnection.close().catch(() => undefined);
       await secondaryConnection.close().catch(() => undefined);
       await primaryRepo.cleanup().catch(() => undefined);
@@ -144,13 +149,18 @@ const test = base.extend<{
           projectName: "Repository root project",
         }),
       );
-      const subdirAdded = await connection.addProject(path.join(repo.path, SUBDIRECTORY));
+      const subdirAdded = await connection.workspaceGit.addProject(
+        path.join(repo.path, SUBDIRECTORY),
+      );
       if (!subdirAdded.project) {
         throw new Error(subdirAdded.error ?? "Failed to add subdirectory project");
       }
       projects.push({ projectId: subdirAdded.project.projectId });
-      await connection.renameProject(subdirAdded.project.projectId, "App package project");
-      const subdirWorkspace = await connection.createWorkspace({
+      await connection.workspaceGit.renameProject(
+        subdirAdded.project.projectId,
+        "App package project",
+      );
+      const subdirWorkspace = await connection.workspaceGit.createWorkspace({
         source: {
           kind: "worktree",
           cwd: path.join(repo.path, SUBDIRECTORY),
@@ -166,7 +176,7 @@ const test = base.extend<{
       await provide({ hosts: [] });
     } finally {
       for (const project of projects) {
-        await connection.removeProject(project.projectId).catch(() => undefined);
+        await connection.workspaceGit.removeProject(project.projectId).catch(() => undefined);
       }
       await connection.close().catch(() => undefined);
       await repo.cleanup().catch(() => undefined);
@@ -212,9 +222,14 @@ const test = base.extend<{
         ],
       });
     } finally {
-      if (primary) await primaryConnection.removeProject(primary.projectId).catch(() => undefined);
+      if (primary)
+        await primaryConnection.workspaceGit
+          .removeProject(primary.projectId)
+          .catch(() => undefined);
       if (secondary)
-        await secondaryConnection.removeProject(secondary.projectId).catch(() => undefined);
+        await secondaryConnection.workspaceGit
+          .removeProject(secondary.projectId)
+          .catch(() => undefined);
       await primaryConnection.close().catch(() => undefined);
       await secondaryConnection.close().catch(() => undefined);
       await primaryRepo.cleanup().catch(() => undefined);
@@ -253,7 +268,7 @@ const test = base.extend<{
       await provide({ hosts: [] });
     } finally {
       for (const project of projects) {
-        await connection.removeProject(project.projectId).catch(() => undefined);
+        await connection.workspaceGit.removeProject(project.projectId).catch(() => undefined);
       }
       await connection.close().catch(() => undefined);
       await firstRepo.cleanup().catch(() => undefined);

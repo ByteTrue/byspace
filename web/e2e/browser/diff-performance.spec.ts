@@ -36,7 +36,7 @@ diffPerfDescribe("Diff canvas performance", () => {
     let cdp: CDPSession | null = null;
 
     try {
-      const created = await connection.createWorkspace({
+      const created = await connection.workspaceGit.createWorkspace({
         source: { kind: "directory", path: repo.path },
       });
       if (!created.workspace) {
@@ -71,7 +71,7 @@ diffPerfDescribe("Diff canvas performance", () => {
     let cdp: CDPSession | null = null;
 
     try {
-      const created = await connection.createWorkspace({
+      const created = await connection.workspaceGit.createWorkspace({
         source: { kind: "directory", path: repo.path },
       });
       if (!created.workspace) {
@@ -198,7 +198,7 @@ diffPerfDescribe("Diff canvas performance", () => {
     let traceStarted = false;
 
     try {
-      const created = await connection.createWorkspace({
+      const created = await connection.workspaceGit.createWorkspace({
         source: { kind: "directory", path: repo.path },
       });
       if (!created.workspace) {

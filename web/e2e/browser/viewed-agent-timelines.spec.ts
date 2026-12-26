@@ -30,7 +30,7 @@ async function seedViewedTimelineScenario(
 ): Promise<ViewedTimelineScenario> {
   const workspace = await seedWorkspace({ repoPrefix: "viewed-timelines-" });
   const createAgent = (title: string, model = "ten-second-stream") =>
-    workspace.connection.createAgent({
+    workspace.connection.agent.createAgent({
       provider: "mock",
       cwd: workspace.repoPath,
       workspaceId: workspace.workspaceId,
@@ -74,8 +74,8 @@ async function moveActiveTabRight(page: Page) {
 }
 
 async function commitMessage(scenario: ViewedTimelineScenario, agentId: string, prompt: string) {
-  await scenario.connection.sendAgentMessage(agentId, prompt);
-  const finish = await scenario.connection.waitForFinish(agentId, 30_000);
+  await scenario.connection.agent.sendAgentMessage(agentId, prompt);
+  const finish = await scenario.connection.agent.waitForFinish(agentId, 30_000);
   expect(finish.status).toBe("idle");
 }
 
@@ -84,7 +84,7 @@ async function startVisibleTurn(
   scenario: ViewedTimelineScenario,
   prompt: string,
 ): Promise<void> {
-  await scenario.connection.sendAgentMessage(scenario.firstAgentId, prompt);
+  await scenario.connection.agent.sendAgentMessage(scenario.firstAgentId, prompt);
   await expect(page.getByText(prompt, { exact: true })).toBeVisible();
   await expectInlineWorkingIndicator(page);
 }
@@ -113,7 +113,7 @@ test.describe("Viewed agent timelines", () => {
       await startVisibleTurn(page, scenario, "Finish after this chat becomes hidden.");
       await selectAgent(page, "Second viewed chat");
       await subscriptions.waitForSubscribedAgents([scenario.firstAgentId, scenario.secondAgentId]);
-      const finish = await scenario.connection.waitForFinish(scenario.firstAgentId, 90_000);
+      const finish = await scenario.connection.agent.waitForFinish(scenario.firstAgentId, 90_000);
       expect(finish.status).toBe("idle");
 
       await selectAgent(page, "First viewed chat");

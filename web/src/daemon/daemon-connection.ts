@@ -1348,8 +1348,8 @@ export class AgentHandoffResolutionError extends Error {
   }
 }
 
-// Narrow domain views over the single transport kernel. DaemonConnection keeps its existing
-// methods as the fallback for callers that have not migrated to a domain client yet.
+// Narrow domain views over the single transport kernel. Feature callers reach Agent,
+// Workspace/Git, Terminal, Host, Schedules and MCP only through these handles.
 export interface AgentClient {
   onAgentAttentionRequired(
     handler: (notification: AgentAttentionRequiredNotification) => void,
@@ -1994,7 +1994,8 @@ export interface McpClient {
   listTunnelProviders(requestId?: string): Promise<{ providers: TunnelProviderInfo[] }>;
 }
 
-export class DaemonConnection
+// Transport kernel and domain implementations shared by the narrow clients below.
+class DaemonConnectionImpl
   implements
     AgentClient,
     WorkspaceGitClient,
@@ -2003,24 +2004,6 @@ export class DaemonConnection
     SchedulesClient,
     McpClient
 {
-  get agent(): AgentClient {
-    return this;
-  }
-  get workspaceGit(): WorkspaceGitClient {
-    return this;
-  }
-  get terminal(): TerminalClient {
-    return this;
-  }
-  get host(): HostClient {
-    return this;
-  }
-  get schedules(): SchedulesClient {
-    return this;
-  }
-  get mcp(): McpClient {
-    return this;
-  }
   private readonly providerSnapshotUpdates = new ProviderSnapshotUpdates({
     fetch: (cwd) => this.requestProvidersSnapshot({ cwd }),
     emit: (message) => this.deliverSessionMessage(message),
@@ -7254,7 +7237,7 @@ export class DaemonConnection
   }
 
   private async sendHelloMessageAsync(
-    transport: NonNullable<DaemonConnection["transport"]>,
+    transport: NonNullable<DaemonConnectionImpl["transport"]>,
   ): Promise<void> {
     try {
       const keyStore = this.config.deviceKeyStore ?? null;
@@ -8203,6 +8186,557 @@ export class DaemonConnection
 
     return { promise, cancel };
   }
+}
+
+// The connection entry is the transport kernel plus non-domain entries (Access, Provider,
+// daemon config, Chief, push tokens). Agent, Workspace/Git, Terminal, Host, Schedules and MCP
+// are reached only through their narrow clients.
+export class DaemonConnection {
+  private readonly connection: DaemonConnectionImpl;
+  private readonly agentClient: AgentClient;
+  private readonly workspaceGitClient: WorkspaceGitClient;
+  private readonly terminalClient: TerminalClient;
+  private readonly hostClient: HostClient;
+  private readonly schedulesClient: SchedulesClient;
+  private readonly mcpClient: McpClient;
+
+  constructor(config: DaemonConnectionConfig) {
+    this.connection = new DaemonConnectionImpl(config);
+    this.agentClient = createAgentClient(this.connection);
+    this.workspaceGitClient = createWorkspaceGitClient(this.connection);
+    this.terminalClient = createTerminalClient(this.connection);
+    this.hostClient = createHostClient(this.connection);
+    this.schedulesClient = createSchedulesClient(this.connection);
+    this.mcpClient = createMcpClient(this.connection);
+  }
+
+  get agent(): AgentClient {
+    return this.agentClient;
+  }
+  get workspaceGit(): WorkspaceGitClient {
+    return this.workspaceGitClient;
+  }
+  get terminal(): TerminalClient {
+    return this.terminalClient;
+  }
+  get host(): HostClient {
+    return this.hostClient;
+  }
+  get schedules(): SchedulesClient {
+    return this.schedulesClient;
+  }
+  get mcp(): McpClient {
+    return this.mcpClient;
+  }
+
+  async connect(): Promise<void> {
+    return this.connection.connect();
+  }
+  async close(): Promise<void> {
+    return this.connection.close();
+  }
+  ensureConnected(options?: { verifyLiveness?: boolean }): void {
+    this.connection.ensureConnected(options);
+  }
+  getConnectionState(): ConnectionState {
+    return this.connection.getConnectionState();
+  }
+  subscribeConnectionStatus(listener: (status: ConnectionState) => void): () => void {
+    return this.connection.subscribeConnectionStatus(listener);
+  }
+  get isConnected(): boolean {
+    return this.connection.isConnected;
+  }
+  get isConnecting(): boolean {
+    return this.connection.isConnecting;
+  }
+  get lastError(): string | null {
+    return this.connection.lastError;
+  }
+  get lastFailure(): DaemonConnectionFailureInfo | null {
+    return this.connection.lastFailure;
+  }
+  get helloRejection(): DaemonHelloRejection | null {
+    return this.connection.helloRejection;
+  }
+  getLastLivenessRttMs(): number | null {
+    return this.connection.getLastLivenessRttMs();
+  }
+  subscribe(handler: DaemonEventHandler): () => void {
+    return this.connection.subscribe(handler);
+  }
+  subscribeRawMessages(handler: (message: SessionOutboundMessage) => void): () => void {
+    return this.connection.subscribeRawMessages(handler);
+  }
+  on<TType extends SessionOutboundMessage["type"]>(
+    type: TType,
+    handler: (message: Extract<SessionOutboundMessage, { type: TType }>) => void,
+  ): () => void;
+  on(handler: DaemonEventHandler): () => void;
+  on(
+    arg1: SessionOutboundMessage["type"] | DaemonEventHandler,
+    arg2?: (message: SessionOutboundMessage) => void,
+  ): () => void {
+    if (typeof arg1 === "function") return this.connection.on(arg1);
+    return this.connection.on(arg1, arg2!);
+  }
+  sendHeartbeat(params: {
+    focusedAgentId: string | null;
+    focusedTerminalId?: string | null;
+    lastActivityAt: string;
+    appVisible: boolean;
+  }): void {
+    this.connection.sendHeartbeat(params);
+  }
+  async registerPushToken(
+    token: string,
+    preferences: NotificationPreferences,
+    locale: SupportedLocale,
+  ): Promise<void> {
+    return this.connection.registerPushToken(token, preferences, locale);
+  }
+  async unregisterPushToken(token: string): Promise<void> {
+    return this.connection.unregisterPushToken(token);
+  }
+  async ping(params?: { requestId?: string; timeoutMs?: number }): Promise<{
+    requestId: string;
+    connectionSentAt: number;
+    serverReceivedAt: number;
+    serverSentAt: number;
+    rttMs: number;
+  }> {
+    return this.connection.ping(params);
+  }
+  measureLatency(params?: { timeoutMs?: number }): Promise<number> {
+    return this.connection.measureLatency(params);
+  }
+  getAcpOnboardingPrompt() {
+    return this.connection.getAcpOnboardingPrompt();
+  }
+  async restartServer(reason?: string, requestId?: string): Promise<RestartRequestedStatusPayload> {
+    return this.connection.restartServer(reason, requestId);
+  }
+  async shutdownServer(options?: ShutdownServerOptions): Promise<ShutdownRequestedStatusPayload> {
+    return this.connection.shutdownServer(options);
+  }
+  async getDaemonUpdateState(requestId?: string): Promise<DaemonUpdateState> {
+    return this.connection.getDaemonUpdateState(requestId);
+  }
+  async checkAndInstallDaemonUpdate(
+    requestId?: string,
+  ): Promise<DaemonUpdateCheckAndInstallResult> {
+    return this.connection.checkAndInstallDaemonUpdate(requestId);
+  }
+  async inspectProviderInstallation(options: ProviderInstallationInspectOptions) {
+    return this.connection.inspectProviderInstallation(options);
+  }
+  async checkProviderInstallation(options: ProviderInstallationInspectOptions) {
+    return this.connection.checkProviderInstallation(options);
+  }
+  async updateProviderInstallation(provider: string) {
+    return this.connection.updateProviderInstallation(provider);
+  }
+  async getProviderInstallationUpdate(provider: string) {
+    return this.connection.getProviderInstallationUpdate(provider);
+  }
+  async cancelProviderInstallationUpdate(provider: string, operationId: string) {
+    return this.connection.cancelProviderInstallationUpdate(provider, operationId);
+  }
+  async listProviderAccountUsage(
+    options: { sourceId?: string; refresh?: boolean; requestId?: string } = {},
+  ): Promise<ProviderUsageListPayload> {
+    return this.connection.listProviderAccountUsage(options);
+  }
+  async listProviderModels(
+    provider: AgentProvider,
+    options?: { cwd?: string; requestId?: string },
+  ): Promise<ListProviderModelsPayload> {
+    return this.connection.listProviderModels(provider, options);
+  }
+  async listProviderModes(
+    provider: AgentProvider,
+    options?: { cwd?: string; requestId?: string },
+  ): Promise<ListProviderModesPayload> {
+    return this.connection.listProviderModes(provider, options);
+  }
+  async listProviderFeatures(
+    draftConfig: ListCommandsDraftConfig,
+    options?: { requestId?: string },
+  ): Promise<ListProviderFeaturesPayload> {
+    return this.connection.listProviderFeatures(draftConfig, options);
+  }
+  async listAvailableProviders(options?: {
+    requestId?: string;
+  }): Promise<ListAvailableProvidersPayload> {
+    return this.connection.listAvailableProviders(options);
+  }
+  async getProvidersSnapshot(options?: {
+    cwd?: string;
+    ifNoneMatch?: string;
+    requestId?: string;
+  }): Promise<GetProvidersSnapshotPayload> {
+    return this.connection.getProvidersSnapshot(options);
+  }
+  async getDaemonConfig(
+    requestId?: string,
+  ): Promise<{ requestId: string; config: MutableDaemonConfig }> {
+    return this.connection.getDaemonConfig(requestId);
+  }
+  async setTailscaleEnabled(
+    enabled: boolean,
+    confirmed = false,
+    requestId?: string,
+  ): Promise<DaemonTailscaleSetResponse["payload"]> {
+    return this.connection.setTailscaleEnabled(enabled, confirmed, requestId);
+  }
+  async getDaemonStatus(options?: DaemonStatusOptions): Promise<DaemonStatusPayload> {
+    return this.connection.getDaemonStatus(options);
+  }
+  async getDaemonPairingOffer(
+    options?: DaemonPairingOfferOptions,
+  ): Promise<DaemonPairingOfferPayload> {
+    return this.connection.getDaemonPairingOffer(options);
+  }
+  async setDaemonPassword(
+    input: SetDaemonPasswordInput,
+    requestId?: string,
+  ): Promise<SetDaemonPasswordResult> {
+    return this.connection.setDaemonPassword(input, requestId);
+  }
+  async listConnectedClients(
+    options?: DaemonClientsListOptions,
+  ): Promise<DaemonClientsListPayload> {
+    return this.connection.listConnectedClients(options);
+  }
+  async getAccessStatus(requestId?: string): Promise<AccessStatusPayload> {
+    return this.connection.getAccessStatus(requestId);
+  }
+  async setAccessPolicy(
+    input: { mode?: "open" | "protected"; relayRequiresAuth?: boolean },
+    requestId?: string,
+  ): Promise<AccessPolicyResult> {
+    return this.connection.setAccessPolicy(input, requestId);
+  }
+  async listAccessAccounts(options?: {
+    observe?: boolean;
+    requestId?: string;
+  }): Promise<AccessAccountsPayload> {
+    return this.connection.listAccessAccounts(options);
+  }
+  async createAccessInvitation(
+    input: AccessInvitationCreateInput,
+    requestId?: string,
+  ): Promise<{ invitation: AccessInvitationSummary; token: string }> {
+    return this.connection.createAccessInvitation(input, requestId);
+  }
+  async listAccessInvitations(
+    requestId?: string,
+  ): Promise<{ invitations: AccessInvitationSummary[] }> {
+    return this.connection.listAccessInvitations(requestId);
+  }
+  async revokeAccessInvitation(
+    invitationId: string,
+    requestId?: string,
+  ): Promise<{ invitationId: string; revoked: boolean }> {
+    return this.connection.revokeAccessInvitation(invitationId, requestId);
+  }
+  async updateAccessAccount(
+    input: AccessAccountUpdate,
+    requestId?: string,
+  ): Promise<AccessAccountEntry> {
+    return this.connection.updateAccessAccount(input, requestId);
+  }
+  async setAccessAccountAvatar(
+    input: { accountId?: string; source: { type: "default" } | { type: "upload"; data: string } },
+    requestId?: string,
+  ): Promise<{ accountId: string; avatarRevision: string | null }> {
+    return this.connection.setAccessAccountAvatar(input, requestId);
+  }
+  async getAccessAccountAvatar(
+    accountId: string,
+    requestId?: string,
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "access.account.avatar.get.response" }>["payload"]
+  > {
+    return this.connection.getAccessAccountAvatar(accountId, requestId);
+  }
+  async revokeAccessAccount(
+    accountId: string,
+    requestId?: string,
+  ): Promise<{ accountId: string; revoked: boolean }> {
+    return this.connection.revokeAccessAccount(accountId, requestId);
+  }
+  async upsertExternalAccessAccount(
+    input: {
+      provider: string;
+      subject: string;
+      label: string;
+      service?: boolean;
+      permissions: string[];
+      metadata?: Record<string, unknown>;
+      allowReactivate?: boolean;
+    },
+    requestId?: string,
+  ): Promise<AccessAccountEntry> {
+    return this.connection.upsertExternalAccessAccount(input, requestId);
+  }
+  async revokeAccessCredential(
+    credentialId: string,
+    requestId?: string,
+  ): Promise<{ credentialId: string; revoked: boolean }> {
+    return this.connection.revokeAccessCredential(credentialId, requestId);
+  }
+  async evictAccessSession(
+    input: { sessionId?: string; accountId?: string },
+    requestId?: string,
+  ): Promise<{ evicted: number }> {
+    return this.connection.evictAccessSession(input, requestId);
+  }
+  async setAccessSessionScope(
+    input: { sessionId: string; scope: SessionScope | null },
+    requestId?: string,
+  ): Promise<{ sessionId: string; updated: boolean; scope: SessionScope | null }> {
+    return this.connection.setAccessSessionScope(input, requestId);
+  }
+  async collectDiagnostics(requestId?: string): Promise<DiagnosticsPayload> {
+    return this.connection.collectDiagnostics(requestId);
+  }
+  async patchDaemonConfig(
+    config: MutableDaemonConfigPatch,
+    requestId?: string,
+  ): Promise<{ requestId: string; config: MutableDaemonConfig }> {
+    return this.connection.patchDaemonConfig(config, requestId);
+  }
+  async refreshProvidersSnapshot(options?: {
+    cwd?: string;
+    providers?: AgentProvider[];
+    requestId?: string;
+  }): Promise<RefreshProvidersSnapshotPayload> {
+    return this.connection.refreshProvidersSnapshot(options);
+  }
+  async getProviderDiagnostic(
+    provider: AgentProvider,
+    options?: { requestId?: string },
+  ): Promise<ProviderDiagnosticPayload> {
+    return this.connection.getProviderDiagnostic(provider, options);
+  }
+  async getChiefStatus(options?: ChiefGetStatusOptions): Promise<ChiefGetStatusPayload> {
+    return this.connection.getChiefStatus(options);
+  }
+  async triggerChief(options: ChiefTriggerOptions): Promise<ChiefTriggerPayload> {
+    return this.connection.triggerChief(options);
+  }
+  setReconnectEnabled(enabled: boolean): void {
+    this.connection.setReconnectEnabled(enabled);
+  }
+}
+
+function createAgentClient(connection: DaemonConnectionImpl): AgentClient {
+  return {
+    onAgentAttentionRequired: (...args) => connection.onAgentAttentionRequired(...args),
+    clearAgentAttention: (...args) => connection.clearAgentAttention(...args),
+    fetchAgents: (...args) => connection.fetchAgents(...args),
+    fetchAgentHistory: (...args) => connection.fetchAgentHistory(...args),
+    fetchRecentProviderSessions: (...args) => connection.fetchRecentProviderSessions(...args),
+    fetchAgent: (...args) => connection.fetchAgent(...args),
+    createAgent: (...args) => connection.createAgent(...args),
+    deleteAgent: (...args) => connection.deleteAgent(...args),
+    getAgentSkillsStatus: (...args) => connection.getAgentSkillsStatus(...args),
+    reconcileAgentSkills: (...args) => connection.reconcileAgentSkills(...args),
+    uninstallAgentSkills: (...args) => connection.uninstallAgentSkills(...args),
+    saveAgentSkillsSelection: (...args) => connection.saveAgentSkillsSelection(...args),
+    archiveAgent: (...args) => connection.archiveAgent(...args),
+    detachAgent: (...args) => connection.detachAgent(...args),
+    resolveAgentHandoff: (...args) => connection.resolveAgentHandoff(...args),
+    updateAgent: (...args) => connection.updateAgent(...args),
+    resumeAgent: (...args) => connection.resumeAgent(...args),
+    importAgent: (...args) => connection.importAgent(...args),
+    refreshAgent: (...args) => connection.refreshAgent(...args),
+    fetchAgentTimeline: (...args) => connection.fetchAgentTimeline(...args),
+    listAgentTimelinePrompts: (...args) => connection.listAgentTimelinePrompts(...args),
+    managePiBackgroundTerminal: (...args) => connection.managePiBackgroundTerminal(...args),
+    listProviderSubagents: (...args) => connection.listProviderSubagents(...args),
+    fetchProviderSubagentTimeline: (...args) => connection.fetchProviderSubagentTimeline(...args),
+    setAgentTimelineSubscription: (...args) => connection.setAgentTimelineSubscription(...args),
+    subscribeAgentTimeline: (...args) => connection.subscribeAgentTimeline(...args),
+    buildAgentForkContext: (...args) => connection.buildAgentForkContext(...args),
+    getMessageDelivery: (...args) => connection.getMessageDelivery(...args),
+    sendAgentMessage: (...args) => connection.sendAgentMessage(...args),
+    sendMessage: (...args) => connection.sendMessage(...args),
+    rewindAgent: (...args) => connection.rewindAgent(...args),
+    cancelAgent: (...args) => connection.cancelAgent(...args),
+    setAgentMode: (...args) => connection.setAgentMode(...args),
+    setAgentModel: (...args) => connection.setAgentModel(...args),
+    setAgentFeature: (...args) => connection.setAgentFeature(...args),
+    setAgentThinkingOption: (...args) => connection.setAgentThinkingOption(...args),
+    applyAgentConfig: (...args) => connection.applyAgentConfig(...args),
+    listCommands: (...args) => connection.listCommands(...args),
+    respondToPermission: (...args) => connection.respondToPermission(...args),
+    respondToPermissionAndWait: (...args) => connection.respondToPermissionAndWait(...args),
+    waitForAgentUpsert: (...args) => connection.waitForAgentUpsert(...args),
+    waitForFinish: (...args) => connection.waitForFinish(...args),
+  };
+}
+
+function createWorkspaceGitClient(connection: DaemonConnectionImpl): WorkspaceGitClient {
+  return {
+    fetchWorkspaces: (...args) => connection.fetchWorkspaces(...args),
+    listProjects: (...args) => connection.listProjects(...args),
+    openProject: (...args) => connection.openProject(...args),
+    listProjectDirectories: (...args) => connection.listProjectDirectories(...args),
+    addProject: (...args) => connection.addProject(...args),
+    createProjectDirectory: (...args) => connection.createProjectDirectory(...args),
+    searchGithubRepositories: (...args) => connection.searchGithubRepositories(...args),
+    cloneGithubProject: (...args) => connection.cloneGithubProject(...args),
+    renameProject: (...args) => connection.renameProject(...args),
+    setProjectIcon: (...args) => connection.setProjectIcon(...args),
+    removeProject: (...args) => connection.removeProject(...args),
+    getProjectIcon: (...args) => connection.getProjectIcon(...args),
+    setWorkspacePinned: (...args) => connection.setWorkspacePinned(...args),
+    markWorkspaceUnread: (...args) => connection.markWorkspaceUnread(...args),
+    clearWorkspaceAttention: (...args) => connection.clearWorkspaceAttention(...args),
+    listWorkspaceLabels: (...args) => connection.listWorkspaceLabels(...args),
+    setWorkspaceLabel: (...args) => connection.setWorkspaceLabel(...args),
+    updateWorkspaceLabel: (...args) => connection.updateWorkspaceLabel(...args),
+    deleteWorkspaceLabel: (...args) => connection.deleteWorkspaceLabel(...args),
+    inspectWorkspaceLabelDelete: (...args) => connection.inspectWorkspaceLabelDelete(...args),
+    startWorkspaceScript: (...args) => connection.startWorkspaceScript(...args),
+    listWorkspaceScripts: (...args) => connection.listWorkspaceScripts(...args),
+    startWorkspaceScriptWithStatus: (...args) => connection.startWorkspaceScriptWithStatus(...args),
+    stopWorkspaceScript: (...args) => connection.stopWorkspaceScript(...args),
+    openWorkspaceScriptTunnel: (...args) => connection.openWorkspaceScriptTunnel(...args),
+    closeWorkspaceScriptTunnel: (...args) => connection.closeWorkspaceScriptTunnel(...args),
+    archiveWorkspace: (...args) => connection.archiveWorkspace(...args),
+    undoWorkspaceArchive: (...args) => connection.undoWorkspaceArchive(...args),
+    fetchWorkspaceSetupStatus: (...args) => connection.fetchWorkspaceSetupStatus(...args),
+    runWorkspaceSetup: (...args) => connection.runWorkspaceSetup(...args),
+    inspectWorkspaceRecovery: (...args) => connection.inspectWorkspaceRecovery(...args),
+    restoreWorkspace: (...args) => connection.restoreWorkspace(...args),
+    createBySpaceWorktree: (...args) => connection.createBySpaceWorktree(...args),
+    getBySpaceWorktreeList: (...args) => connection.getBySpaceWorktreeList(...args),
+    archiveBySpaceWorktree: (...args) => connection.archiveBySpaceWorktree(...args),
+    createWorkspace: (...args) => connection.createWorkspace(...args),
+    readProjectConfig: (...args) => connection.readProjectConfig(...args),
+    writeProjectConfig: (...args) => connection.writeProjectConfig(...args),
+    getCheckoutStatus: (...args) => connection.getCheckoutStatus(...args),
+    getCheckoutDiff: (...args) => connection.getCheckoutDiff(...args),
+    subscribeCheckoutDiff: (...args) => connection.subscribeCheckoutDiff(...args),
+    unsubscribeCheckoutDiff: (...args) => connection.unsubscribeCheckoutDiff(...args),
+    checkoutCommit: (...args) => connection.checkoutCommit(...args),
+    checkoutMerge: (...args) => connection.checkoutMerge(...args),
+    checkoutMergeFromBase: (...args) => connection.checkoutMergeFromBase(...args),
+    checkoutPull: (...args) => connection.checkoutPull(...args),
+    checkoutPush: (...args) => connection.checkoutPush(...args),
+    checkoutRefresh: (...args) => connection.checkoutRefresh(...args),
+    listCheckoutCommits: (...args) => connection.listCheckoutCommits(...args),
+    listCheckoutWorktrees: (...args) => connection.listCheckoutWorktrees(...args),
+    getCommitFileDiff: (...args) => connection.getCommitFileDiff(...args),
+    checkoutPrCreate: (...args) => connection.checkoutPrCreate(...args),
+    checkoutPrMerge: (...args) => connection.checkoutPrMerge(...args),
+    checkoutForgeSetAutoMerge: (...args) => connection.checkoutForgeSetAutoMerge(...args),
+    checkoutForgeGetCheckDetails: (...args) => connection.checkoutForgeGetCheckDetails(...args),
+    checkoutPrStatus: (...args) => connection.checkoutPrStatus(...args),
+    pullRequestTimeline: (...args) => connection.pullRequestTimeline(...args),
+    checkoutSwitchBranch: (...args) => connection.checkoutSwitchBranch(...args),
+    renameBranch: (...args) => connection.renameBranch(...args),
+    stashSave: (...args) => connection.stashSave(...args),
+    stashPop: (...args) => connection.stashPop(...args),
+    stashList: (...args) => connection.stashList(...args),
+    checkoutDiscardChanges: (...args) => connection.checkoutDiscardChanges(...args),
+    validateBranch: (...args) => connection.validateBranch(...args),
+    getBranchSuggestions: (...args) => connection.getBranchSuggestions(...args),
+    searchForge: (...args) => connection.searchForge(...args),
+    getDirectorySuggestions: (...args) => connection.getDirectorySuggestions(...args),
+    listDirectory: (...args) => connection.listDirectory(...args),
+    readImage: (...args) => connection.readImage(...args),
+    readFile: (...args) => connection.readFile(...args),
+    subscribeFile: (...args) => connection.subscribeFile(...args),
+    writeFile: (...args) => connection.writeFile(...args),
+    createFileEntry: (...args) => connection.createFileEntry(...args),
+    renameFileEntry: (...args) => connection.renameFileEntry(...args),
+    duplicateFileEntry: (...args) => connection.duplicateFileEntry(...args),
+    deleteFileEntry: (...args) => connection.deleteFileEntry(...args),
+    uploadFile: (...args) => connection.uploadFile(...args),
+    requestDownloadToken: (...args) => connection.requestDownloadToken(...args),
+  };
+}
+
+function createTerminalClient(connection: DaemonConnectionImpl): TerminalClient {
+  return {
+    subscribeTerminals: (...args) => connection.subscribeTerminals(...args),
+    unsubscribeTerminals: (...args) => connection.unsubscribeTerminals(...args),
+    listTerminals: (...args) => connection.listTerminals(...args),
+    createTerminal: (...args) => connection.createTerminal(...args),
+    renameTerminal: (...args) => connection.renameTerminal(...args),
+    detectTerminalShells: (...args) => connection.detectTerminalShells(...args),
+    subscribeTerminal: (...args) => connection.subscribeTerminal(...args),
+    unsubscribeTerminal: (...args) => connection.unsubscribeTerminal(...args),
+    sendTerminalInput: (...args) => connection.sendTerminalInput(...args),
+    killTerminal: (...args) => connection.killTerminal(...args),
+    closeItems: (...args) => connection.closeItems(...args),
+    captureTerminal: (...args) => connection.captureTerminal(...args),
+    onTerminalStreamEvent: (...args) => connection.onTerminalStreamEvent(...args),
+    waitForTerminalStreamEvent: (...args) => connection.waitForTerminalStreamEvent(...args),
+  };
+}
+
+function createHostClient(connection: DaemonConnectionImpl): HostClient {
+  return {
+    on: (type, handler) => connection.on(type, handler),
+    onHostRouteFrame: (...args) => connection.onHostRouteFrame(...args),
+    onHostRouteClosed: (...args) => connection.onHostRouteClosed(...args),
+    subscribeHostFrames: (...args) => connection.subscribeHostFrames(...args),
+    subscribeConnectionStatus: (...args) => connection.subscribeConnectionStatus(...args),
+    listHosts: (...args) => connection.listHosts(...args),
+    observeHosts: (...args) => connection.observeHosts(...args),
+    releaseHosts: (...args) => connection.releaseHosts(...args),
+    addHost: (...args) => connection.addHost(...args),
+    updateHost: (...args) => connection.updateHost(...args),
+    removeHost: (...args) => connection.removeHost(...args),
+    openHostRoute: (...args) => connection.openHostRoute(...args),
+    openHostLink: (...args) => connection.openHostLink(...args),
+    acknowledgeHostLink: (...args) => connection.acknowledgeHostLink(...args),
+    sendHostFrame: (...args) => connection.sendHostFrame(...args),
+    cancelHostRoute: (...args) => connection.cancelHostRoute(...args),
+    closeHostRoute: (...args) => connection.closeHostRoute(...args),
+    createNetworkTunnelTicket: (...args) => connection.createNetworkTunnelTicket(...args),
+    listTunnelProviders: (...args) => connection.listTunnelProviders(...args),
+    listTunnelExposures: (...args) => connection.listTunnelExposures(...args),
+    openTunnelExposure: (...args) => connection.openTunnelExposure(...args),
+    closeTunnelExposure: (...args) => connection.closeTunnelExposure(...args),
+  };
+}
+
+function createSchedulesClient(connection: DaemonConnectionImpl): SchedulesClient {
+  return {
+    scheduleCreate: (...args) => connection.scheduleCreate(...args),
+    scheduleList: (...args) => connection.scheduleList(...args),
+    scheduleInspect: (...args) => connection.scheduleInspect(...args),
+    scheduleLogs: (...args) => connection.scheduleLogs(...args),
+    schedulePause: (...args) => connection.schedulePause(...args),
+    scheduleResume: (...args) => connection.scheduleResume(...args),
+    scheduleDelete: (...args) => connection.scheduleDelete(...args),
+    scheduleRunOnce: (...args) => connection.scheduleRunOnce(...args),
+    scheduleUpdate: (...args) => connection.scheduleUpdate(...args),
+  };
+}
+
+function createMcpClient(connection: DaemonConnectionImpl): McpClient {
+  return {
+    getLastServerInfoMessage: (...args) => connection.getLastServerInfoMessage(...args),
+    getMcpServerStatus: (...args) => connection.getMcpServerStatus(...args),
+    observeMcpServerStatus: (...args) => connection.observeMcpServerStatus(...args),
+    configureMcpServer: (...args) => connection.configureMcpServer(...args),
+    getMcpServerAccess: (...args) => connection.getMcpServerAccess(...args),
+    observeMcpServerAccess: (...args) => connection.observeMcpServerAccess(...args),
+    createMcpServerToken: (...args) => connection.createMcpServerToken(...args),
+    revokeMcpServerCredential: (...args) => connection.revokeMcpServerCredential(...args),
+    decideMcpServerApproval: (...args) => connection.decideMcpServerApproval(...args),
+    createMcpServerApprovalCode: (...args) => connection.createMcpServerApprovalCode(...args),
+    getMcpHubConfig: (...args) => connection.getMcpHubConfig(...args),
+    setMcpHubConfig: (...args) => connection.setMcpHubConfig(...args),
+    listTunnelProviders: (...args) => connection.listTunnelProviders(...args),
+  };
 }
 
 function resolveAgentConfig(options: CreateAgentRequestOptions): AgentSessionConfig {

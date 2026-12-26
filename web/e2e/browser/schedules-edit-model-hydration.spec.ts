@@ -13,28 +13,30 @@ import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 import { buildSchedulesRoute } from "../../src/utils/host-routes";
 
 interface ScheduleSeedConnection {
-  scheduleCreate(input: {
-    prompt: string;
-    name?: string;
-    cadence: { type: "cron"; expression: string };
-    target: {
-      type: "new-agent";
-      config: {
-        provider: "mock";
-        cwd: string;
-        model: string;
-        modeId: string;
-        title: string;
+  schedules: {
+    scheduleCreate(input: {
+      prompt: string;
+      name?: string;
+      cadence: { type: "cron"; expression: string };
+      target: {
+        type: "new-agent";
+        config: {
+          provider: "mock";
+          cwd: string;
+          model: string;
+          modeId: string;
+          title: string;
+        };
       };
-    };
-    runOnCreate: boolean;
-  }): Promise<{ schedule: { id: string } | null; error: string | null }>;
-  scheduleDelete(input: { id: string }): Promise<{ error: string | null }>;
+      runOnCreate: boolean;
+    }): Promise<{ schedule: { id: string } | null; error: string | null }>;
+    scheduleDelete(input: { id: string }): Promise<{ error: string | null }>;
+  };
 }
 
 async function seedMockSchedule(workspace: SeededWorkspace, name: string): Promise<string> {
   const connection = workspace.connection as unknown as ScheduleSeedConnection;
-  const result = await connection.scheduleCreate({
+  const result = await connection.schedules.scheduleCreate({
     prompt: "Say hello from the scheduled agent.",
     name,
     cadence: { type: "cron", expression: "0 9 * * *" },
@@ -61,7 +63,7 @@ async function seedMockSchedule(workspace: SeededWorkspace, name: string): Promi
 function ignoreScheduleDeleteError(): void {}
 
 async function deleteSeededSchedule(workspace: SeededWorkspace, id: string): Promise<void> {
-  await (workspace.connection as unknown as ScheduleSeedConnection)
+  await (workspace.connection as unknown as ScheduleSeedConnection).schedules
     .scheduleDelete({ id })
     .catch(ignoreScheduleDeleteError);
 }

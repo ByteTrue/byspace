@@ -4,6 +4,7 @@ import localStorageAsync from "@/platform/local-storage-async";
 import equal from "fast-deep-equal/es6";
 import {
   DaemonConnection,
+  type AgentClient,
   type DaemonConnectionConfig,
   type DaemonHelloRejection,
   type ConnectionState,
@@ -3564,8 +3565,8 @@ export class HostRuntimeStore {
   fetchAgentTimeline(
     serverId: string,
     agentId: string,
-    request: Parameters<DaemonConnection["fetchAgentTimeline"]>[1],
-  ): Promise<Awaited<ReturnType<DaemonConnection["fetchAgentTimeline"]>>> {
+    request: Parameters<AgentClient["fetchAgentTimeline"]>[1],
+  ): Promise<Awaited<ReturnType<AgentClient["fetchAgentTimeline"]>>> {
     const directory = this.directorySyncByServer.get(serverId);
     if (!directory) throw new Error(`Unknown host runtime for serverId ${serverId}`);
     return directory.fetchTimeline(agentId, request);

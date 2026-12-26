@@ -46,7 +46,7 @@ function tabIdentityKey(snapshot: Array<{ id: string }>): string {
 
 test.beforeAll(async () => {
   workspace = await seedWorkspace({ repoPrefix: "launcher-e2e-" });
-  const created = await workspace.connection.createWorkspace({
+  const created = await workspace.connection.workspaceGit.createWorkspace({
     source: {
       kind: "worktree",
       cwd: workspace.repoPath,
@@ -256,7 +256,7 @@ test.describe("Terminal title propagation", () => {
   test.skip("terminal tab title updates from OSC title escape sequence", async ({ page }) => {
     test.setTimeout(60_000);
 
-    const result = await workspace.connection.createTerminal(
+    const result = await workspace.connection.terminal.createTerminal(
       workspace.repoPath,
       "title-test",
       undefined,
@@ -286,14 +286,14 @@ test.describe("Terminal title propagation", () => {
       // Wait for the tab to reflect the new title
       await waitForTabWithTitle(page, testTitle, 15_000);
     } finally {
-      await workspace.connection.killTerminal(terminalId).catch(() => {});
+      await workspace.connection.terminal.killTerminal(terminalId).catch(() => {});
     }
   });
 
   test.skip("title debouncing coalesces rapid changes", async ({ page }) => {
     test.setTimeout(60_000);
 
-    const result = await workspace.connection.createTerminal(
+    const result = await workspace.connection.terminal.createTerminal(
       workspace.repoPath,
       "debounce-test",
       undefined,
@@ -328,7 +328,7 @@ test.describe("Terminal title propagation", () => {
       // The tab should eventually settle on the final title
       await waitForTabWithTitle(page, finalTitle, 15_000);
     } finally {
-      await workspace.connection.killTerminal(terminalId).catch(() => {});
+      await workspace.connection.terminal.killTerminal(terminalId).catch(() => {});
     }
   });
 });

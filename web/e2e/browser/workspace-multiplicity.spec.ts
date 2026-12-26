@@ -84,7 +84,7 @@ test.describe("Workspace multiplicity creation flow", () => {
         projectDisplayName: seeded.projectDisplayName,
       };
 
-      const duplicate = await seeded.connection.createWorkspace({
+      const duplicate = await seeded.connection.workspaceGit.createWorkspace({
         source: {
           kind: "directory",
           path: seeded.repoPath,
@@ -157,12 +157,12 @@ test.describe("Workspace multiplicity creation flow", () => {
       expect(worktree.workspaceDirectory).not.toBe(seeded.workspaceDirectory);
 
       // The daemon descriptor confirms the worktree kind (○ row).
-      const descriptor = (await connection.fetchWorkspaces()).entries.find(
+      const descriptor = (await connection.workspaceGit.fetchWorkspaces()).entries.find(
         (entry) => entry.id === worktree.workspaceId,
       );
       expect(descriptor?.workspaceKind).toBe("worktree");
 
-      await connection
+      await connection.workspaceGit
         .archiveBySpaceWorktree({ worktreePath: worktree.workspaceDirectory })
         .catch(() => undefined);
     } finally {
@@ -179,7 +179,7 @@ test.describe("Workspace multiplicity creation flow", () => {
     try {
       const projectViewKey = projectEquivalenceViewKey(seeded.projectKey);
 
-      const duplicate = await seeded.connection.createWorkspace({
+      const duplicate = await seeded.connection.workspaceGit.createWorkspace({
         source: {
           kind: "directory",
           path: seeded.repoPath,
@@ -225,7 +225,9 @@ test.describe("Workspace multiplicity creation flow", () => {
       await expect(page).toHaveURL(/\/new(?:\?.*)?$/);
 
       const projectWorkspaces = (
-        await seeded.connection.fetchWorkspaces({ filter: { projectId: seeded.projectId } })
+        await seeded.connection.workspaceGit.fetchWorkspaces({
+          filter: { projectId: seeded.projectId },
+        })
       ).entries;
       expect(projectWorkspaces.map((entry) => entry.id)).toEqual([seeded.workspaceId]);
     } finally {
