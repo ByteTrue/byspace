@@ -331,7 +331,8 @@ func (s *Server) scopeAllowsChecker(checker *scopeChecker, msgType string, raw j
 }
 
 func (c *scopeChecker) requestAllowed(msgType string, raw json.RawMessage) (bool, string) {
-	if msgType == "file.upload.request" {
+	switch msgType {
+	case "file.upload.request", "hosts.route.open.request", "network.tunnel.create_ticket.request":
 		return false, "Operation is not allowed under a scoped session"
 	}
 	var fields map[string]any

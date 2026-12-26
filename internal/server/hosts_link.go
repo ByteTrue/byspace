@@ -15,19 +15,22 @@ import (
 )
 
 type hostLinkChannel struct {
-	routeID            string
-	scopeID            string
-	parentSink         frameSink
-	parentPermissions  []string
-	parentPrincipalID  string
-	parentAccountID    string
-	parentAccountLabel string
-	parentAuthMethod   string
-	parentClientType   string
-	parentScope        *sessionAccessScope
-	virtualSink        *hostChannelSink
-	flowControl        bool
-	flow               *hostLinkChannelFlow
+	routeID              string
+	scopeID              string
+	parentSink           frameSink
+	parentPermissions    []string
+	parentPrincipalID    string
+	parentAccountID      string
+	parentAccountLabel   string
+	parentCredentialID   string
+	parentAuthMethod     string
+	parentClientType     string
+	parentProvenDevice   *provenDeviceIdentity
+	parentScope          *sessionAccessScope
+	parentServesHostLink bool
+	virtualSink          *hostChannelSink
+	flowControl          bool
+	flow                 *hostLinkChannelFlow
 	// inbound owns this routed channel's session handlers for its lifetime.
 	inbound *inboundSession
 
@@ -226,30 +229,8 @@ func (channel *hostLinkChannel) handleFrame(ctx context.Context, data string) {
 		channel.virtualSink.Close(websocket.StatusPolicyViolation, "Invalid hello")
 		return
 	}
-	ceiling := append([]string(nil), channel.parentPermissions...)
-	if hello.SessionPermissions != nil {
-		ceiling = intersectHostPermissions(channel.parentPermissions, hello.SessionPermissions)
-	}
 	sink := channel.virtualSink
 	clientType := normalizeClientType(hello.ClientType)
-	viaSessionID := server.parentSessionID(channel.parentSink)
-	principalID := channel.parentPrincipalID
-	if principalID == "" {
-		principalID = channel.parentAccountID
-	}
-	if principalID == "" {
-		principalID = "owner"
-	}
-	var producer *producerIdentity
-	if hello.Producer != nil {
-		producer = &producerIdentity{ServerID: hello.Producer.ServerID, SourceID: hello.Producer.SourceID}
-	}
-	sourceID := computeHostSourceID(principalID, true, producer)
-	principal := newPrincipal(
-		principalID, channel.parentAccountID, channel.parentAccountLabel, "",
-		channel.parentAuthMethod, ceiling, channel.parentScope,
-	).withPermissionCeiling(ceiling)
-	sessionContext := newAdmittedSessionContext(principal)
 
 	server.mu.Lock()
 	channel.mu.Lock()
@@ -258,6 +239,36 @@ func (channel *hostLinkChannel) handleFrame(ctx context.Context, data string) {
 		server.mu.Unlock()
 		return
 	}
+	permissions := clonePermissionList(channel.parentPermissions)
+	ceiling := permissions
+	if hello.SessionPermissions != nil {
+		ceiling = intersectHostPermissions(channel.parentPermissions, hello.SessionPermissions)
+	}
+	credentialID := channel.parentCredentialID
+	provenDevice := cloneProvenDevice(channel.parentProvenDevice)
+	scope := cloneSessionAccessScope(channel.parentScope)
+	principalID := channel.parentPrincipalID
+	if principalID == "" {
+		principalID = channel.parentAccountID
+	}
+	if principalID == "" {
+		principalID = "owner"
+	}
+	var producer *producerIdentity
+	if hello.Producer != nil && channel.parentServesHostLink {
+		producer = &producerIdentity{ServerID: hello.Producer.ServerID, SourceID: hello.Producer.SourceID}
+	}
+	sourceID := computeHostSourceID(principalID, true, producer)
+	viaSessionID := ""
+	if meta := server.sinkClients[channel.parentSink]; meta != nil {
+		viaSessionID = meta.SessionID
+	}
+	principal := newPrincipal(
+		principalID, channel.parentAccountID, channel.parentAccountLabel, credentialID,
+		channel.parentAuthMethod, ceiling, scope,
+	).withPermissionCeiling(ceiling).withProvenDevice(provenDevice)
+	sessionContext := newAdmittedSessionContext(principal)
+
 	if server.connectionRegistry == nil {
 		server.connectionRegistry = newConnectionRegistry()
 	}
@@ -296,6 +307,32 @@ func (channel *hostLinkChannel) handleFrame(ctx context.Context, data string) {
 	}
 	if channel.parentAccountID != "" {
 		server.sinkAccountIDs[sink] = channel.parentAccountID
+	} else {
+		delete(server.sinkAccountIDs, sink)
+	}
+	if server.sinkCredentialIDs == nil {
+		server.sinkCredentialIDs = make(map[frameSink]string)
+	}
+	if credentialID != "" {
+		server.sinkCredentialIDs[sink] = credentialID
+	} else {
+		delete(server.sinkCredentialIDs, sink)
+	}
+	if server.sinkProvenDevices == nil {
+		server.sinkProvenDevices = make(map[frameSink]provenDeviceIdentity)
+	}
+	if provenDevice != nil {
+		server.sinkProvenDevices[sink] = *provenDevice
+	} else {
+		delete(server.sinkProvenDevices, sink)
+	}
+	if server.sinkScopes == nil {
+		server.sinkScopes = make(map[frameSink]*sessionAccessScope)
+	}
+	if scope != nil {
+		server.sinkScopes[sink] = cloneSessionAccessScope(scope)
+	} else {
+		delete(server.sinkScopes, sink)
 	}
 	if server.sinkRouted == nil {
 		server.sinkRouted = make(map[frameSink]bool)
@@ -313,20 +350,27 @@ func (channel *hostLinkChannel) handleFrame(ctx context.Context, data string) {
 	} else {
 		delete(server.sinkProducers, sink)
 	}
-	server.attachClientSessionLocked(sink, clientSessionAttachInput{
-		ClientID:     hello.ClientID,
-		ClientType:   clientType,
-		AppVersion:   hello.AppVersion,
-		ClientInfo:   hello.ClientInfo,
-		AuthMethod:   channel.parentAuthMethod,
-		PrincipalID:  principalID,
-		AccountID:    channel.parentAccountID,
-		AccountLabel: channel.parentAccountLabel,
-		Permissions:  ceiling,
-		Routed:       true,
-		ViaSessionID: viaSessionID,
-		Transport:    "via",
+	provenPublicKey := ""
+	if provenDevice != nil {
+		provenPublicKey = provenDevice.PublicKeyB64
+	}
+	session := server.attachClientSessionLocked(sink, clientSessionAttachInput{
+		ClientID:           hello.ClientID,
+		ClientType:         clientType,
+		AppVersion:         hello.AppVersion,
+		ClientInfo:         hello.ClientInfo,
+		AuthMethod:         channel.parentAuthMethod,
+		PrincipalID:        principalID,
+		AccountID:          channel.parentAccountID,
+		AccountLabel:       channel.parentAccountLabel,
+		CredentialID:       credentialID,
+		ProvenPublicKeyB64: provenPublicKey,
+		Permissions:        ceiling,
+		Routed:             true,
+		ViaSessionID:       viaSessionID,
+		Transport:          "via",
 	})
+	session.Scope = cloneSessionAccessScope(scope)
 	channel.mu.Unlock()
 	server.mu.Unlock()
 	server.notifyConnectedClientsChanged()
@@ -377,6 +421,8 @@ func (s *Server) handleHostsLinkOpen(ctx context.Context, sink frameSink, raw js
 	requestPrincipal := requestSession.Principal()
 	permissions := requestPrincipal.Authorization().List()
 	parentScope := requestPrincipal.Scope()
+	credentialID := requestPrincipal.CredentialID()
+	provenDevice := requestPrincipal.ProvenDevice()
 	s.mu.Lock()
 	channelCount := 0
 	for _, candidate := range s.hostLinkChannels {
@@ -399,6 +445,16 @@ func (s *Server) handleHostsLinkOpen(ctx context.Context, sink frameSink, raw js
 	accountLabel := requestPrincipal.AccountLabel()
 	principalID := requestPrincipal.ID()
 	authMethod := requestPrincipal.AuthMethod()
+	servesHostLink := s.sinkServesHostLink[sink]
+	if credentialID == "" {
+		credentialID = s.sinkCredentialIDs[sink]
+	}
+	if provenDevice == nil {
+		if device, ok := s.sinkProvenDevices[sink]; ok {
+			copied := device
+			provenDevice = &copied
+		}
+	}
 	clientType := "browser"
 	if meta := s.sinkClients[sink]; meta != nil {
 		if accountLabel == "" {
@@ -421,9 +477,12 @@ func (s *Server) handleHostsLinkOpen(ctx context.Context, sink frameSink, raw js
 	channel := &hostLinkChannel{
 		routeID: routeID, scopeID: req.ChannelID, parentSink: sink,
 		parentPermissions: permissions, parentPrincipalID: principalID, parentAccountID: accountID,
-		parentAccountLabel: accountLabel, parentAuthMethod: authMethod, parentScope: parentScope,
-		parentClientType: clientType, flowControl: req.FlowControl,
-		done: make(chan struct{}),
+		parentAccountLabel: accountLabel, parentCredentialID: credentialID,
+		parentAuthMethod: authMethod, parentScope: parentScope,
+		parentProvenDevice: cloneProvenDevice(provenDevice),
+		parentClientType:   clientType, parentServesHostLink: servesHostLink,
+		flowControl: req.FlowControl,
+		done:        make(chan struct{}),
 	}
 	channel.virtualSink = &hostChannelSink{server: s, channel: channel}
 	if req.FlowControl {
@@ -479,13 +538,27 @@ func (s *Server) closeHostChannelWithNotify(channel *hostLinkChannel, statusCode
 		}
 		code := "host_offline"
 		switch statusCode {
-		case websocket.StatusPolicyViolation:
+		case websocket.StatusPolicyViolation, websocket.StatusCode(wsCloseAuthFailed):
 			code = "permission_denied"
 		case websocket.StatusMessageTooBig:
 			code = "resource_limit"
 		}
 		if reason == "" {
 			reason = "Host channel closed"
+		}
+		if channel.virtualSink != nil {
+			s.teardownTunnelSessionsOnSinks([]frameSink{channel.virtualSink})
+			s.revokeHostRoutesForSink(channel.virtualSink, code, reason)
+			s.revokeHostLinkChannelsForSink(channel.virtualSink, reason)
+			childSessionID := ""
+			s.mu.Lock()
+			if meta := s.sinkClients[channel.virtualSink]; meta != nil && len(meta.Sinks) <= 1 {
+				childSessionID = meta.SessionID
+			}
+			s.mu.Unlock()
+			if childSessionID != "" && s.networkTunnel != nil {
+				s.networkTunnel.revokeSession(childSessionID)
+			}
 		}
 		finish := func() {
 			s.cleanupConnection(channel.virtualSink)

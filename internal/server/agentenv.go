@@ -137,8 +137,7 @@ func dialableAddr(listen string) string {
 	if err != nil {
 		return ""
 	}
-	switch host {
-	case "", "0.0.0.0", "::":
+	if host == "" || isUnspecifiedHost(host) {
 		host = "127.0.0.1"
 	}
 	return net.JoinHostPort(host, port)

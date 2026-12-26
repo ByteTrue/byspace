@@ -579,13 +579,60 @@ func (s *Server) handleAccessSessionSetScope(ctx context.Context, sink frameSink
 	if updated {
 		s.mu.Lock()
 		if matchedSession != nil && s.clientSessions[req.SessionID] == matchedSession {
-			matchedSession.Scope = scope
+			matchedSession.Scope = cloneSessionAccessScope(scope)
 		}
 		if s.sinkScopes == nil {
 			s.sinkScopes = make(map[frameSink]*sessionAccessScope)
 		}
+		targetSet := make(map[frameSink]bool, len(targets))
 		for _, target := range targets {
-			s.sinkScopes[target] = scope
+			targetSet[target] = true
+			if scope != nil {
+				s.sinkScopes[target] = cloneSessionAccessScope(scope)
+			} else {
+				delete(s.sinkScopes, target)
+			}
+		}
+		affectedSessions := map[string]bool{}
+		if matchedSession != nil && matchedSession.SessionID != "" {
+			affectedSessions[matchedSession.SessionID] = true
+		}
+		for _, target := range targets {
+			if meta := s.sinkClients[target]; meta != nil {
+				meta.Scope = cloneSessionAccessScope(scope)
+				if meta.SessionID != "" {
+					affectedSessions[meta.SessionID] = true
+				}
+			}
+		}
+		var childSinks []frameSink
+		for _, channel := range s.hostLinkChannels {
+			if !targetSet[channel.parentSink] {
+				continue
+			}
+			channel.mu.Lock()
+			channel.parentScope = cloneSessionAccessScope(scope)
+			virtualSink := channel.virtualSink
+			channel.mu.Unlock()
+			if virtualSink == nil {
+				continue
+			}
+			childSinks = append(childSinks, virtualSink)
+			if scope != nil {
+				s.sinkScopes[virtualSink] = cloneSessionAccessScope(scope)
+			} else {
+				delete(s.sinkScopes, virtualSink)
+			}
+			if meta := s.sinkClients[virtualSink]; meta != nil {
+				meta.Scope = cloneSessionAccessScope(scope)
+				if meta.SessionID != "" {
+					affectedSessions[meta.SessionID] = true
+				}
+			}
+		}
+		sessionIDs := make([]string, 0, len(affectedSessions))
+		for sessionID := range affectedSessions {
+			sessionIDs = append(sessionIDs, sessionID)
 		}
 		s.mu.Unlock()
 		if s.connectionRegistry != nil {
@@ -594,6 +641,26 @@ func (s *Server) handleAccessSessionSetScope(ctx context.Context, sink frameSink
 				s.connectionRegistry.updatePrincipal(target, func(principal Principal) Principal {
 					return principal.withScope(scope)
 				})
+			}
+			for _, child := range childSinks {
+				child := child
+				s.connectionRegistry.updatePrincipal(child, func(principal Principal) Principal {
+					return principal.withScope(scope)
+				})
+			}
+		}
+		if scope != nil {
+			affectedSinks := make([]frameSink, 0, len(targets)+len(childSinks))
+			affectedSinks = append(affectedSinks, targets...)
+			affectedSinks = append(affectedSinks, childSinks...)
+			for _, target := range affectedSinks {
+				s.revokeHostRoutesForSink(target, "permission_denied", "Session scope changed")
+			}
+			s.closeTunnelSessionsOnSinks(affectedSinks, 4401, "Session scope changed")
+			if s.networkTunnel != nil {
+				for _, sessionID := range sessionIDs {
+					s.networkTunnel.revokeSession(sessionID)
+				}
 			}
 		}
 	}
@@ -835,6 +902,37 @@ func (s *Server) adoptSinkCredential(sink frameSink, credentialID string) {
 		s.sinkAuthMethods[sink] = "device_key"
 	}
 	addTarget(sink)
+	childSessionIDs := make([]string, 0)
+	for _, channel := range s.hostLinkChannels {
+		if !targetSeen[channel.parentSink] {
+			continue
+		}
+		channel.mu.Lock()
+		channel.parentCredentialID = credentialID
+		if channel.parentAuthMethod == "unprotected" {
+			channel.parentAuthMethod = "device_key"
+		}
+		virtualSink := channel.virtualSink
+		channel.mu.Unlock()
+		if virtualSink == nil {
+			continue
+		}
+		addTarget(virtualSink)
+		s.sinkCredentialIDs[virtualSink] = credentialID
+		if s.sinkAuthMethods[virtualSink] == "unprotected" || s.sinkAuthMethods[virtualSink] == "" {
+			s.sinkAuthMethods[virtualSink] = "device_key"
+		}
+		if meta := s.sinkClients[virtualSink]; meta != nil {
+			meta.CredentialID = credentialID
+			if meta.AuthMethod == "unprotected" {
+				meta.AuthMethod = "device_key"
+			}
+			s.rekeyClientSessionLocked(meta)
+			if meta.SessionID != "" {
+				childSessionIDs = append(childSessionIDs, meta.SessionID)
+			}
+		}
+	}
 	updates := make([]sinkCredentialUpdate, 0, len(targets))
 	for _, target := range targets {
 		updates = append(updates, sinkCredentialUpdate{
@@ -851,6 +949,11 @@ func (s *Server) adoptSinkCredential(sink frameSink, credentialID string) {
 	}
 	if sessionID != "" && s.networkTunnel != nil {
 		s.networkTunnel.bindSessionToCredential(sessionID, credentialID)
+	}
+	if s.networkTunnel != nil {
+		for _, childSessionID := range childSessionIDs {
+			s.networkTunnel.bindSessionToCredential(childSessionID, credentialID)
+		}
 	}
 	s.notifyConnectedClientsChanged()
 }

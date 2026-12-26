@@ -131,7 +131,7 @@ func (e accountUpdateEffect) apply(c *accessControl) int {
 	s.applyAccountDirectoryUpdate(e.accountID, e.label, e.permissions)
 	if e.permissionsChanged {
 		s.revokeHostAuthorityForAccount(e.accountID)
-		if !accessContainsString(e.permissions, "workspace.write") && s.networkTunnel != nil {
+		if s.networkTunnel != nil {
 			s.networkTunnel.revokePrincipal(e.accountID)
 		}
 	}
@@ -186,7 +186,7 @@ func (e policySetEffect) apply(c *accessControl) int {
 	s := c.srv
 	turnsOnProtected := e.after.Mode == "protected" && e.previous.Mode != "protected"
 	turnsOnRelay := e.after.RelayRequiresAuth && !e.previous.RelayRequiresAuth
-	if s.networkTunnel != nil && e.exceptSession != "" {
+	if s.networkTunnel != nil {
 		if turnsOnProtected {
 			s.networkTunnel.revokeUnprotected(struct {
 				relayOnly       bool

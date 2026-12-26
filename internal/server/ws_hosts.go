@@ -409,6 +409,13 @@ func (s *Server) handleHostsRouteOpen(ctx context.Context, sink frameSink, raw j
 		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.route.open.request", newHostError("unsupported_capability", "Connected hosts support one hop. Connect to the managing daemon to select a host."))
 		return
 	}
+	if s.sinkScopeForRequest(ctx, sink) != nil {
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId": req.RequestID, "requestType": "hosts.route.open.request",
+			"code": "access_denied", "error": "Operation is not allowed under a scoped session",
+		})
+		return
+	}
 	if strings.TrimSpace(req.ServerID) == "" || strings.TrimSpace(req.ScopeID) == "" || utf8.RuneCountInString(req.ScopeID) > 256 {
 		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.route.open.request", newHostError("host_invalid", "Host route requires serverId and scopeId"))
 		return

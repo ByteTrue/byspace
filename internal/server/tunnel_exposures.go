@@ -413,10 +413,10 @@ func isValidTunnelTargetHost(host string) bool {
 			return false
 		}
 		ip := net.ParseIP(host[1 : len(host)-1])
-		return ip != nil && ip.To4() == nil
+		return ip != nil && ip.To4() == nil && !ip.IsUnspecified()
 	}
 	if ip := net.ParseIP(host); ip != nil {
-		return true
+		return !ip.IsUnspecified()
 	}
 	if strings.Contains(host, ":") {
 		return false

@@ -146,6 +146,28 @@ func TestNetworkTunnelDestinationPolicy(t *testing.T) {
 	}
 }
 
+func TestNetworkTunnelDestinationPolicyRejectsUnspecifiedAddresses(t *testing.T) {
+	ctx := context.Background()
+	for _, address := range []string{"0.0.0.0", "::", "[::]", "0:0:0:0:0:0:0:0", "::ffff:0.0.0.0"} {
+		resolution := resolveAndValidateTunnelDestination(ctx, address, 80, nil)
+		if resolution.OK || resolution.Code != "policy_denied" {
+			t.Fatalf("unspecified address %s resolution = %+v, want policy_denied", address, resolution)
+		}
+	}
+	for _, resolved := range []string{"0.0.0.0", "::"} {
+		resolver := func(_ context.Context, host string) ([]resolvedTunnelAddress, error) {
+			if host == "unspecified.example" {
+				return []resolvedTunnelAddress{{Address: resolved, Family: 4}}, nil
+			}
+			return nil, &net.DNSError{Err: "no such host", Name: host}
+		}
+		resolution := resolveAndValidateTunnelDestination(ctx, "unspecified.example", 443, resolver)
+		if resolution.OK || resolution.Code != "policy_denied" {
+			t.Fatalf("hostname resolving to %s = %+v, want policy_denied", resolved, resolution)
+		}
+	}
+}
+
 func TestNetworkTunnelCodecRoundTripAndErrors(t *testing.T) {
 	frames := []networkTunnelFrame{
 		{Type: "open", StreamID: 1, Host: "example.com", Port: 443},
@@ -414,6 +436,39 @@ func TestNetworkTunnelStreamCleanupSendsConnectionWindowUpdate(t *testing.T) {
 	}
 	if frame.Type != "window_update" || frame.StreamID != 0 || frame.CreditBytes != 40 {
 		t.Fatalf("cleanup frame = %+v, want connection-level window_update credit 40", frame)
+	}
+}
+
+func TestTunnelExposureRejectsUnspecifiedTargetHosts(t *testing.T) {
+	for _, host := range []string{"0.0.0.0", "::", "[::]", "0:0:0:0:0:0:0:0", "::ffff:0.0.0.0"} {
+		if isValidTunnelTargetHost(host) {
+			t.Fatalf("isValidTunnelTargetHost(%q) = true, want false", host)
+		}
+	}
+	for _, host := range []string{"127.0.0.1", "localhost", "example.test", "[::1]"} {
+		if !isValidTunnelTargetHost(host) {
+			t.Fatalf("isValidTunnelTargetHost(%q) = false, want true", host)
+		}
+	}
+	srv := newIsolatedTestServer(t, t.TempDir())
+	provider := &fakeTunnelExposureProvider{handle: &fakeTunnelExposureHandle{}}
+	if err := srv.tunnelManager.registerProvider(provider); err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	t.Cleanup(cancel)
+	ws := dialOpenSession(t, ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", "owner-reject-target")
+	for _, host := range []string{"0.0.0.0", "[::]"} {
+		sendSessionFrame(t, ctx, ws, map[string]any{
+			"type": "tunnel.exposure.open.request", "requestId": "bad_" + host,
+			"providerId": "fake-cloudflared", "host": host, "port": 3000,
+		})
+		response := readUntilSessionType(t, ctx, ws, "rpc_error", "")
+		if response["code"] != "invalid_target" {
+			t.Fatalf("exposure target %q response = %+v, want invalid_target", host, response)
+		}
 	}
 }
 

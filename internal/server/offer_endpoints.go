@@ -34,23 +34,25 @@ func BuildOfferEndpoints(listenHost string, port int) []string {
 	return dedupeStrings(endpoints)
 }
 
+func isUnspecifiedHost(host string) bool {
+	trimmed := strings.Trim(strings.TrimSpace(host), "[]")
+	ip := net.ParseIP(trimmed)
+	return ip != nil && ip.IsUnspecified()
+}
+
 // IsWildcardListenHost reports whether a listen address means "every interface".
 func IsWildcardListenHost(host string) bool {
-	switch strings.TrimSpace(host) {
-	case "0.0.0.0", "::", "[::]":
-		return true
-	}
-	return false
+	return isUnspecifiedHost(host)
 }
 
 // IsLoopbackHost reports whether a listen address is the loopback interface.
 func IsLoopbackHost(host string) bool {
 	trimmed := strings.Trim(strings.TrimSpace(host), "[]")
-	switch trimmed {
-	case "127.0.0.1", "localhost", "::1":
+	if strings.EqualFold(trimmed, "localhost") {
 		return true
 	}
-	return false
+	ip := net.ParseIP(trimmed)
+	return ip != nil && ip.IsLoopback()
 }
 
 // primaryLANIP returns the first non-loopback IPv4 address of an up interface.

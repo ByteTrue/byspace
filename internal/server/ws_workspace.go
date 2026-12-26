@@ -1453,8 +1453,7 @@ func (s *Server) terminalActivityURL() string {
 	if err != nil || port == "" {
 		return ""
 	}
-	switch host {
-	case "", "0.0.0.0", "::", "[::]":
+	if host == "" || isUnspecifiedHost(host) {
 		host = "127.0.0.1"
 	}
 	return "http://" + net.JoinHostPort(host, port) + "/api/terminal-activity"

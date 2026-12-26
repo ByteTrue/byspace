@@ -35,10 +35,13 @@ func admissionBoundToCredential(admission *networkTunnelAdmission, credentialID 
 }
 
 type networkTunnelTicketIdentity struct {
-	PrincipalID string
-	Permissions []string
-	SessionID   string
-	Admission   *networkTunnelAdmission
+	PrincipalID     string
+	AccountID       string
+	Permissions     []string
+	SessionID       string
+	PasswordVersion uint64
+	Scope           *sessionAccessScope
+	Admission       *networkTunnelAdmission
 }
 
 type issuedNetworkTunnelTicket struct {
@@ -129,9 +132,12 @@ func (s *networkTunnelTicketStore) issue(identity networkTunnelTicketIdentity) i
 	expiresAt := now + s.ttlMs
 	s.nextSequence++
 	copied := networkTunnelTicketIdentity{
-		PrincipalID: identity.PrincipalID,
-		Permissions: append([]string(nil), identity.Permissions...),
-		SessionID:   identity.SessionID,
+		PrincipalID:     identity.PrincipalID,
+		AccountID:       identity.AccountID,
+		Permissions:     append([]string(nil), identity.Permissions...),
+		SessionID:       identity.SessionID,
+		PasswordVersion: identity.PasswordVersion,
+		Scope:           cloneSessionAccessScope(identity.Scope),
 	}
 	if identity.Admission != nil {
 		admission := *identity.Admission
@@ -156,6 +162,7 @@ func (s *networkTunnelTicketStore) redeem(ticket string) *networkTunnelTicketIde
 	}
 	identity := stored.identity
 	identity.Permissions = append([]string(nil), stored.identity.Permissions...)
+	identity.Scope = cloneSessionAccessScope(stored.identity.Scope)
 	if stored.identity.Admission != nil {
 		admission := *stored.identity.Admission
 		identity.Admission = &admission

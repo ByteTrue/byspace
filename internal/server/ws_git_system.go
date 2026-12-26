@@ -1601,6 +1601,12 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 						closeReason = "Incorrect password"
 					}
 					_ = s.evictPasswordSessionsSerialized(nil, closeReason)
+					if s.networkTunnel != nil {
+						s.networkTunnel.revokeUnprotected(struct {
+							relayOnly       bool
+							exceptSessionID string
+						}{relayOnly: false, exceptSessionID: ""})
+					}
 					if s.access != nil {
 						_, change := s.access.recordPasswordLoginChange()
 						if change != nil {

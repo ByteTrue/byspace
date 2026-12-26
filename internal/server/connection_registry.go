@@ -300,3 +300,11 @@ func cloneOptionalPermissionList(permissions []string) []string {
 	copy(out, permissions)
 	return out
 }
+
+func cloneProvenDevice(device *provenDeviceIdentity) *provenDeviceIdentity {
+	if device == nil {
+		return nil
+	}
+	copied := *device
+	return &copied
+}

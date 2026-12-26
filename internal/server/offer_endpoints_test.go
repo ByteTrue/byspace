@@ -32,12 +32,12 @@ func TestBuildOfferEndpoints(t *testing.T) {
 }
 
 func TestIsWildcardAndLoopback(t *testing.T) {
-	for _, host := range []string{"0.0.0.0", "::", "[::]"} {
+	for _, host := range []string{"0.0.0.0", "::", "[::]", "0:0:0:0:0:0:0:0", "[0:0:0:0:0:0:0:0]"} {
 		if !IsWildcardListenHost(host) {
 			t.Fatalf("%q should be wildcard", host)
 		}
 	}
-	for _, host := range []string{"127.0.0.1", "localhost", "::1", "[::1]"} {
+	for _, host := range []string{"127.0.0.1", "localhost", "::1", "[::1]", "0:0:0:0:0:0:0:1"} {
 		if !IsLoopbackHost(host) {
 			t.Fatalf("%q should be loopback", host)
 		}

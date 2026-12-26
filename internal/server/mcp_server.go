@@ -459,7 +459,7 @@ func (r *mcpServerRuntime) mcpURLs(stored mcpServerStoredConfig) []string {
 		add(tunnelOrigin + "/mcp")
 	}
 	if address := r.daemonAddress(); address != nil {
-		if address.Host == "0.0.0.0" || address.Host == "::" || address.Host == "[::]" {
+		if isUnspecifiedHost(address.Host) {
 			for _, lan := range mcpLANAddresses() {
 				add("http://" + net.JoinHostPort(lan, intToString(address.Port)) + "/mcp")
 			}

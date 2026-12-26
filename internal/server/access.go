@@ -941,6 +941,20 @@ func (a *accessService) accountPermissions(accountID string) []string {
 	return append([]string(nil), account.Permissions...)
 }
 
+func (a *accessService) activeAccountPermissions(accountID string) ([]string, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	account := a.accountLocked(accountID)
+	if account == nil || account.RevokedAt != nil {
+		return nil, false
+	}
+	permissions := append([]string(nil), account.Permissions...)
+	if account.ID == "owner" {
+		permissions = authz.OwnerPermissions()
+	}
+	return permissions, true
+}
+
 func (a *accessService) externalAccountSummary(provider, subject string) (string, []string, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
