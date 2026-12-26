@@ -4,6 +4,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  auditFromRootWithGoSource,
   auditFromSources,
   hasBlockingGaps,
   parseSchemas,
@@ -359,15 +360,14 @@ test("missing required fields in real queued label replies block the audit", () 
     .map((name) => readFileSync(new URL(name, server), "utf8"))
     .filter((text) => text.includes('"workspace.label.'))
     .join("\n");
-  const protocol = readFileSync(
-    new URL("../web/src/protocol/messages.ts", import.meta.url),
-    "utf8",
-  );
   const broken = source.replace(
     /"(?:workspaceLabels|sync|affectedWorkspaceCount)"(?=\s*:)/g,
     '"omitted"',
   );
-  const { missing } = runAuditWith(protocol, broken);
+  const { missing } = auditFromRootWithGoSource(
+    fileURLToPath(new URL("..", import.meta.url)),
+    broken,
+  );
   const replies = missing
     .filter(({ type }) => type.startsWith("workspace.label."))
     .flatMap(({ type, fields }) => fields.map((field) => `${type}:${field}`))

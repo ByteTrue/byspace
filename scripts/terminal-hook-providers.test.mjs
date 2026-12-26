@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { listProtocolFiles } from "./protocol-source.mjs";
 
 // Three lists describe the same set of providers: the Go registry that installs hooks, the
 // protocol enum clients validate against, and the web settings list that renders switches.
@@ -38,8 +39,12 @@ test("terminal activity hook providers agree across Go, protocol, and web", () =
   );
   const goIds = [...goProviders.matchAll(/\bID:\s+"([^"]+)"/g)].map((match) => match[1]);
 
+  const protocolSource = listProtocolFiles(repoRoot)
+    .map((file) => read(file))
+    .find((source) => source.includes("TERMINAL_AGENT_HOOK_PROVIDER_IDS"));
+  assert.ok(protocolSource, "TERMINAL_AGENT_HOOK_PROVIDER_IDS not found in protocol modules");
   const protocolIds = quoted(
-    literalBody(read("web/src/protocol/messages.ts"), "TERMINAL_AGENT_HOOK_PROVIDER_IDS", "[", "]"),
+    literalBody(protocolSource, "TERMINAL_AGENT_HOOK_PROVIDER_IDS", "[", "]"),
   );
 
   const webProviders = literalBody(
