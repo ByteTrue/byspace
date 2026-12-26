@@ -16,12 +16,32 @@ import { FONT_SIZE, THEME_OPTIONS, type ThemePreference } from "@/styles/theme";
 import { z } from "zod";
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
-  normalizeNotificationPreferences,
   type NotificationPreferences,
 } from "@/protocol/notification-preferences";
 import { APP_SETTINGS_KEY } from "./keys";
 
 export { APP_SETTINGS_KEY } from "./keys";
+
+// Storage accepts partial/corrupt preferences without discarding valid neighboring choices.
+const StoredNotificationPreferencesSchema = z
+  .object({
+    enabled: z.boolean().catch(true),
+    hidePreviews: z.boolean().catch(false),
+    events: z
+      .object({
+        agentPermission: z.boolean().catch(true),
+        agentError: z.boolean().catch(true),
+        agentFinished: z.boolean().catch(false),
+        terminalNeedsInput: z.boolean().catch(true),
+        terminalFinished: z.boolean().catch(false),
+      })
+      .catch(DEFAULT_NOTIFICATION_PREFERENCES.events),
+  })
+  .catch(DEFAULT_NOTIFICATION_PREFERENCES);
+
+export function normalizeNotificationPreferences(value: unknown): NotificationPreferences {
+  return StoredNotificationPreferencesSchema.parse(value);
+}
 export const APP_SETTINGS_QUERY_KEY = ["app-settings"];
 
 export type SendBehavior = ActiveTurnBehavior | "queue";

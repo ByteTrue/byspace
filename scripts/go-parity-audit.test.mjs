@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import ts from "typescript";
 
 import {
   auditExitCode,
@@ -1185,6 +1186,175 @@ test("protocol relative imports name the emitted .js file", () => {
     offenders,
     [],
     `relative protocol imports must use the emitted .js extension:\n${offenders.join("\n")}`,
+  );
+});
+
+const IMPURE_SCHEMA_METHODS = new Set(["catch", "preprocess", "transform", "prefault", "pipe"]);
+const PRIMITIVE_SCHEMA_CONSTRUCTORS = new Set([
+  "string",
+  "number",
+  "boolean",
+  "bigint",
+  "date",
+  "enum",
+  "literal",
+  "null",
+  "undefined",
+  "unknown",
+  "any",
+  "never",
+]);
+const CONTAINER_SCHEMA_CONSTRUCTORS = new Set([
+  "object",
+  "looseObject",
+  "strictObject",
+  "array",
+  "record",
+  "union",
+  "discriminatedUnion",
+  "intersection",
+  "tuple",
+  "map",
+  "set",
+  "lazy",
+]);
+
+function unwrapSchemaExpression(node) {
+  let current = node;
+  while (
+    current &&
+    (ts.isParenthesizedExpression(current) ||
+      ts.isAsExpression(current) ||
+      ts.isSatisfiesExpression(current) ||
+      ts.isNonNullExpression(current))
+  ) {
+    current = current.expression;
+  }
+  return current;
+}
+
+function findImpureSchemaOperations(source, file = "fixture.ts") {
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const declarations = new Map();
+  for (const statement of sf.statements) {
+    if (!ts.isVariableStatement(statement)) continue;
+    for (const declaration of statement.declarationList.declarations) {
+      if (ts.isIdentifier(declaration.name) && declaration.initializer) {
+        declarations.set(declaration.name.text, declaration.initializer);
+      }
+    }
+  }
+
+  function schemaKind(expression, seen = new Set()) {
+    let current = unwrapSchemaExpression(expression);
+    let base = current;
+    const constructors = [];
+    while (current) {
+      if (ts.isCallExpression(current)) {
+        const callee = unwrapSchemaExpression(current.expression);
+        if (ts.isPropertyAccessExpression(callee)) {
+          const owner = unwrapSchemaExpression(callee.expression);
+          if (ts.isIdentifier(owner) && owner.text === "z") {
+            constructors.push(callee.name.text);
+          }
+          current = owner;
+          base = owner;
+          continue;
+        }
+      }
+      if (ts.isPropertyAccessExpression(current)) {
+        current = unwrapSchemaExpression(current.expression);
+        base = current;
+        continue;
+      }
+      break;
+    }
+    if (constructors.some((name) => CONTAINER_SCHEMA_CONSTRUCTORS.has(name))) return "container";
+    if (constructors.some((name) => PRIMITIVE_SCHEMA_CONSTRUCTORS.has(name))) return "primitive";
+    const baseIdentifier = unwrapSchemaExpression(base ?? expression);
+    if (ts.isIdentifier(baseIdentifier)) {
+      if (seen.has(baseIdentifier.text)) return "unknown";
+      const initializer = declarations.get(baseIdentifier.text);
+      if (initializer) {
+        seen.add(baseIdentifier.text);
+        return schemaKind(initializer, seen);
+      }
+      return "unknown";
+    }
+    return "unknown";
+  }
+
+  const violations = [];
+  function report(node, kind, detail) {
+    const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+    violations.push(`${file}:${line + 1} ${kind} ${detail}`);
+  }
+  function visit(node) {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const method = node.expression.name.text;
+      if (IMPURE_SCHEMA_METHODS.has(method)) {
+        report(node, method, `impure schema method .${method}()`);
+      }
+      if (method === "default") {
+        const kind = schemaKind(node.expression.expression);
+        if (kind !== "primitive") {
+          report(node, "default", "container .default() belongs outside the wire schema");
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(sf);
+  return violations;
+}
+
+test("schema purity guard catches impure schema declarations and container defaults", () => {
+  const impure = findImpureSchemaOperations(`
+    const ContainerSchema = z.object({ labels: z.array(z.string()).optional() });
+    const a = ContainerSchema.catch({});
+    const b = z.object({ name: z.string() }).preprocess((value) => value);
+    const c = z.string().transform((value) => value.trim());
+    const d = z.object({}).prefault({});
+    const e = z.array(z.string()).default([]);
+    const f = z.record(z.string(), z.string()).default({});
+    const g = ContainerSchema.default({});
+  `);
+  assert.deepEqual(
+    impure.map((line) => line.replace(/^fixture\.ts:\d+ /, "")),
+    [
+      "catch impure schema method .catch()",
+      "preprocess impure schema method .preprocess()",
+      "transform impure schema method .transform()",
+      "prefault impure schema method .prefault()",
+      "default container .default() belongs outside the wire schema",
+      "default container .default() belongs outside the wire schema",
+      "default container .default() belongs outside the wire schema",
+    ],
+  );
+  const pure = findImpureSchemaOperations(`
+    const RoleSchema = z.enum(["user", "assistant"]);
+    const NameSchema = z.string().min(1);
+    const LeafDefaults = z.object({
+      enabled: z.boolean().optional().default(true),
+      role: RoleSchema.optional().default("user"),
+      name: NameSchema.default("unknown"),
+    });
+  `);
+  assert.deepEqual(pure, []);
+});
+
+test("protocol schemas stay pure and keep container defaults outside domain modules", () => {
+  const program = analyzeProtocol(repoRoot);
+  const violations = [];
+  for (const file of program.files) {
+    violations.push(
+      ...findImpureSchemaOperations(readFileSync(join(repoRoot, file), "utf8"), file),
+    );
+  }
+  assert.deepEqual(
+    violations,
+    [],
+    `wire schemas must stay pure structural declarations; move normalization/defaults to an explicit consumer pass:\n${violations.join("\n")}`,
   );
 });
 

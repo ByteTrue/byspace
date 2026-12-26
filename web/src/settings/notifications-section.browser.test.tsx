@@ -11,7 +11,7 @@ import {
   APP_SETTINGS_QUERY_KEY,
   type AppSettings,
 } from "@/hooks/use-settings/storage";
-import { normalizeNotificationPreferences } from "@/protocol/notification-preferences";
+import { normalizeNotificationPreferences } from "@/hooks/use-settings/storage";
 import { createSessionNotifications } from "@/push-notifications/session-notifications";
 import { sendOsNotification } from "@/push-notifications/os-notifications";
 import { NotificationsSection } from "./notifications-section";

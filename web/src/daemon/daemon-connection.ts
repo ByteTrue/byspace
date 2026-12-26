@@ -9,6 +9,7 @@ import type { AgentAttentionNotificationPayload } from "@/protocol/agent-attenti
 import type { McpHubConfigSetRequest } from "@/protocol/mcp-hub/rpc-schemas";
 import { parseServerInfoStatusPayload, type ServerInfoStatusPayload } from "@/protocol/server-info";
 import { normalizeAgentAttachments, normalizeTextAttachment } from "@/protocol/agent-attachments";
+import { normalizeAgentSnapshotPayload } from "@/protocol/normalize";
 import {
   AgentCreateFailedStatusPayloadSchema,
   AgentCreatedStatusPayloadSchema,
@@ -3464,9 +3465,7 @@ export class DaemonConnection {
       ...(options.worktree ? { worktree: options.worktree } : {}),
       ...(options.autoArchive !== undefined ? { autoArchive: options.autoArchive } : {}),
       ...(options.worktreeName ? { worktreeName: options.worktreeName } : {}),
-      ...(options.labels && Object.keys(options.labels).length > 0
-        ? { labels: options.labels }
-        : {}),
+      labels: options.labels ?? {},
     });
 
     const status = await this.sendRequest({
@@ -3479,7 +3478,7 @@ export class DaemonConnection {
         }
         const created = AgentCreatedStatusPayloadSchema.safeParse(msg.payload);
         if (created.success && created.data.requestId === requestId) {
-          return created.data;
+          return { ...created.data, agent: normalizeAgentSnapshotPayload(created.data.agent) };
         }
         const failed = AgentCreateFailedStatusPayloadSchema.safeParse(msg.payload);
         if (failed.success && failed.data.requestId === requestId) {
@@ -3776,7 +3775,7 @@ export class DaemonConnection {
         }
         const resumed = AgentResumedStatusPayloadSchema.safeParse(msg.payload);
         if (resumed.success && resumed.data.requestId === requestId) {
-          return resumed.data;
+          return { ...resumed.data, agent: normalizeAgentSnapshotPayload(resumed.data.agent) };
         }
         return null;
       },
@@ -3808,7 +3807,7 @@ export class DaemonConnection {
         }
         const resumed = AgentResumedStatusPayloadSchema.safeParse(msg.payload);
         if (resumed.success && resumed.data.requestId === requestId) {
-          return resumed.data;
+          return { ...resumed.data, agent: normalizeAgentSnapshotPayload(resumed.data.agent) };
         }
 
         const failed = AgentCreateFailedStatusPayloadSchema.safeParse(msg.payload);

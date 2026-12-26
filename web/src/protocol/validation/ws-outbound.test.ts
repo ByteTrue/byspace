@@ -394,6 +394,208 @@ const SourceSchema = z.object({
     });
   });
 
+  it("runtime and generated validators agree on pure structural schemas", () => {
+    const workspace = {
+      id: "ws-1",
+      projectId: "proj-1",
+      projectDisplayName: "app",
+      projectRootPath: "/repo/app",
+      workspaceDirectory: "/repo/app",
+      projectKind: "git",
+      workspaceKind: "local_checkout",
+      name: "app",
+      status: "done",
+      statusEnteredAt: null,
+      activityAt: null,
+      gitRuntime: null,
+    };
+    const valid: unknown[] = [
+      {
+        type: "session",
+        message: {
+          type: "fetch_workspaces_response",
+          payload: {
+            requestId: "req",
+            entries: [workspace],
+            pageInfo: { nextCursor: null, prevCursor: null, hasMore: false },
+          },
+        },
+      },
+      {
+        type: "session",
+        message: {
+          type: "checkout_pr_status_response",
+          payload: {
+            cwd: "/repo",
+            status: {
+              number: 1,
+              url: "https://example.com/pr/1",
+              title: "Ship",
+              state: "open",
+              baseRefName: "main",
+              headRefName: "feature",
+              isMerged: false,
+            },
+            authState: "authenticated",
+            error: null,
+            requestId: "req-pr",
+          },
+        },
+      },
+      {
+        type: "session",
+        message: { type: "pull_request_timeline_response" },
+      },
+      {
+        type: "session",
+        message: {
+          type: "list_commands_response",
+          payload: {
+            agentId: "agent-1",
+            requestId: "req-commands",
+            error: null,
+            commands: [{ name: "a", description: "A", argumentHint: "", kind: "future-kind" }],
+          },
+        },
+      },
+      {
+        type: "session",
+        message: {
+          type: "list_terminals_response",
+          payload: {
+            requestId: "req-terminals",
+            terminals: [
+              {
+                id: "t",
+                name: "shell",
+                cwd: "/repo",
+                activity: { state: "future", attentionReason: "future", changedAt: 1 },
+              },
+            ],
+          },
+        },
+      },
+    ];
+    for (const input of valid) {
+      const runtime = WSOutboundMessageSchema.safeParse(input);
+      const generated = GeneratedWSOutboundMessageSchema.safeParse(input);
+      expect(runtime.success).toBe(true);
+      expect(generated.success).toBe(true);
+      expect(generated.data).toEqual(runtime.data);
+    }
+    const invalid: unknown[] = [
+      {
+        type: "session",
+        message: {
+          type: "fetch_workspaces_response",
+          payload: {
+            requestId: "req",
+            entries: "not-an-array",
+            pageInfo: { nextCursor: null, prevCursor: null, hasMore: false },
+          },
+        },
+      },
+      {
+        type: "session",
+        message: {
+          type: "checkout_pr_status_response",
+          payload: {
+            cwd: "/repo",
+            status: {
+              url: "https://example.com/pr/1",
+              title: "Ship",
+              state: "open",
+              baseRefName: "main",
+              headRefName: "feature",
+              isMerged: false,
+              checks: "not-an-array",
+            },
+            error: null,
+            requestId: "req-pr",
+          },
+        },
+      },
+      {
+        type: "session",
+        message: {
+          type: "pull_request_timeline_response",
+          payload: { items: [42] },
+        },
+      },
+    ];
+    for (const input of invalid) {
+      expect(WSOutboundMessageSchema.safeParse(input).success).toBe(false);
+      expect(GeneratedWSOutboundMessageSchema.safeParse(input).success).toBe(false);
+    }
+  });
+
+  it("normalizes validated outbound payloads at the shipped validation boundary", async () => {
+    const { validateWSOutboundMessage } = await import("./ws-outbound.js");
+    const result = validateWSOutboundMessage({
+      type: "session",
+      message: {
+        type: "fetch_workspaces_response",
+        payload: {
+          requestId: "req",
+          entries: [
+            {
+              id: "ws-1",
+              projectId: "proj-1",
+              projectDisplayName: "app",
+              projectRootPath: "/repo/app",
+              workspaceDirectory: "/repo/app",
+              projectKind: "git",
+              workspaceKind: "local_checkout",
+              name: "app",
+              status: "done",
+              statusEnteredAt: null,
+              activityAt: null,
+              gitRuntime: null,
+              githubRuntime: {
+                pullRequest: {
+                  url: "https://example.com/pr/1",
+                  title: "Ship",
+                  state: "open",
+                  baseRefName: "main",
+                  headRefName: "feature",
+                  isMerged: false,
+                  mergeable: "future-kind",
+                },
+              },
+            },
+          ],
+          pageInfo: { nextCursor: null, prevCursor: null, hasMore: false },
+        },
+      },
+    });
+    expect(result.success).toBe(true);
+    if (!result.success || result.data.type !== "session") return;
+    const message = result.data.message;
+    expect(message.type).toBe("fetch_workspaces_response");
+    if (message.type !== "fetch_workspaces_response") return;
+    expect(message.payload.emptyProjects).toEqual([]);
+    expect(message.payload.entries[0]?.scripts).toEqual([]);
+    expect(message.payload.entries[0]?.githubRuntime?.pullRequest?.mergeable).toBe("UNKNOWN");
+
+    const timeline = validateWSOutboundMessage({
+      type: "session",
+      message: { type: "pull_request_timeline_response" },
+    });
+    expect(timeline.success).toBe(true);
+    if (!timeline.success || timeline.data.type !== "session") return;
+    expect(timeline.data.message).toEqual({
+      type: "pull_request_timeline_response",
+      payload: {
+        cwd: "",
+        prNumber: null,
+        items: [],
+        truncated: false,
+        error: null,
+        requestId: "",
+      },
+    });
+  });
+
   it("emits runtime imports with .js extensions", async () => {
     const generated = await readFile(generatedWSOutboundPath, "utf8");
     expect(generated).toContain('from "../../validation/ws-outbound-schema-metadata.js"');

@@ -6,16 +6,37 @@ export const TERMINAL_ACTIVITY_ATTENTION_REASONS = ["finished", "needs_input"] a
 export type TerminalActivityState = (typeof TERMINAL_ACTIVITY_STATES)[number];
 export type TerminalActivityAttentionReason = (typeof TERMINAL_ACTIVITY_ATTENTION_REASONS)[number];
 
+// Wire shape: a newer daemon may send a state this client does not know yet, so
+// validation keeps the raw value. normalizeTerminalActivity degrades unknown
+// states to "idle" after validation instead of rejecting the whole payload.
 export const TerminalActivitySchema = z.object({
-  // Forward-compat: a newer daemon may send a state this client doesn't know.
-  // Degrade unknown states to "idle" (no indicator, no notification) so the
-  // message still parses, instead of a strict enum rejecting the whole payload.
-  state: z.enum(TERMINAL_ACTIVITY_STATES).catch("idle"),
-  attentionReason: z.enum(TERMINAL_ACTIVITY_ATTENTION_REASONS).nullable().optional().catch(null),
+  state: z.unknown(),
+  attentionReason: z.unknown().optional(),
   changedAt: z.number(),
 });
 
-export type TerminalActivity = z.infer<typeof TerminalActivitySchema>;
+export type TerminalActivityWire = z.infer<typeof TerminalActivitySchema>;
+
+export interface TerminalActivity {
+  state: TerminalActivityState;
+  attentionReason?: TerminalActivityAttentionReason | null;
+  changedAt: number;
+}
+
+export function normalizeTerminalActivity(raw: TerminalActivityWire): TerminalActivity {
+  const state = TERMINAL_ACTIVITY_STATES.includes(raw.state as TerminalActivityState)
+    ? (raw.state as TerminalActivityState)
+    : "idle";
+  if (raw.attentionReason === undefined) {
+    return { state, changedAt: raw.changedAt };
+  }
+  const attentionReason = TERMINAL_ACTIVITY_ATTENTION_REASONS.includes(
+    raw.attentionReason as TerminalActivityAttentionReason,
+  )
+    ? (raw.attentionReason as TerminalActivityAttentionReason)
+    : null;
+  return { state, attentionReason, changedAt: raw.changedAt };
+}
 
 export type TerminalActivityStatusBucket = "running" | "needs_input" | "attention";
 

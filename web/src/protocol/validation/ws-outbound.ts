@@ -1,19 +1,27 @@
 import type { z } from "zod";
 import { WSOutboundMessageSchema } from "../generated/validation/ws-outbound.aot.js";
-import type { WSOutboundMessage } from "../messages.js";
+import { normalizeWSOutboundMessage } from "../messages.js";
+import type { WSOutboundMessage, WSOutboundMessageRaw } from "../messages.js";
 
 type WSOutboundValidationResult =
   | { success: true; data: WSOutboundMessage }
   | { success: false; error: z.ZodError };
 
+type RawWSOutboundValidationResult =
+  | { success: true; data: WSOutboundMessageRaw }
+  | { success: false; error: z.ZodError };
+
 interface WSOutboundGeneratedValidator {
-  safeParse(input: unknown): WSOutboundValidationResult;
+  safeParse(input: unknown): RawWSOutboundValidationResult;
 }
 
 // zod-aot emits runtime JavaScript from WSOutboundMessageSchema but not its TypeScript surface.
-// Protocol regression tests cover the patched compiler cases behind this boundary.
+// The validator stays structural; consumer defaults and fallbacks run in normalizeWSOutboundMessage
+// after validation. Protocol regression tests cover the patched compiler cases behind this boundary.
 const wsOutboundValidator = WSOutboundMessageSchema as WSOutboundGeneratedValidator;
 
 export function validateWSOutboundMessage(input: unknown): WSOutboundValidationResult {
-  return wsOutboundValidator.safeParse(input);
+  const parsed = wsOutboundValidator.safeParse(input);
+  if (!parsed.success) return parsed;
+  return { success: true, data: normalizeWSOutboundMessage(parsed.data) };
 }

@@ -511,6 +511,18 @@ function runAudit({ schemas, members, emits }) {
   return { missing, unverified, neverSent, optionalGaps, nulledOptional, dynamicPayloads };
 }
 
+/** Convenience entry used by tests: audit a real protocol tree against one Go source string. */
+export function auditFromRootWithGoSource(root, goSource) {
+  const program = analyzeProtocol(root);
+  const schemas = program.schemaMap();
+  const outbound = program.unionSchemaMap("SessionOutboundMessageSchema");
+  for (const [name, info] of outbound) {
+    if (info) schemas.set(name, info);
+  }
+  const members = new Set(outbound.keys());
+  return runAudit({ schemas, members, emits: collectEmitSites([goSource]) });
+}
+
 /** Convenience entry used by tests: parse the protocol file and scan one Go source string. */
 export function auditFromSources({ protocolSource, goSource }) {
   const schemas = parseSchemas(protocolSource);
