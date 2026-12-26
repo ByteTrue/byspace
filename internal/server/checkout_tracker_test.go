@@ -18,6 +18,7 @@ func addConnectedSink(srv *Server, sink frameSink) {
 	srv.mu.Lock()
 	srv.connections[sink] = true
 	srv.mu.Unlock()
+	srv.markDirectorySubscribed(sink, true, true)
 }
 
 // A registration replays the current diff before returning. Its sender belongs

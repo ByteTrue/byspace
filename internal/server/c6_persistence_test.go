@@ -55,6 +55,7 @@ func attachRecordingSink(srv *Server) *recordingSink {
 	srv.mu.Lock()
 	srv.connections[sink] = true
 	srv.mu.Unlock()
+	srv.markDirectorySubscribed(sink, true, true)
 	return sink
 }
 

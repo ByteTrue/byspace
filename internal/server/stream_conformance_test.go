@@ -121,6 +121,13 @@ func subscribeTimeline(t *testing.T, ctx context.Context, ws *websocket.Conn, fe
 		t.Fatal("agent_created carried no agentId")
 	}
 	createdAgentSnapshot, _ = created["agent"].(map[string]any)
+	sendSessionFrame(t, ctx, ws, map[string]any{
+		"type": "fetch_agents_request", "requestId": "dir_sub_" + agentID,
+		"scope": "active", "subscribe": map[string]any{},
+	})
+	if kind, payload := readSessionResponseForTestRequest(t, ctx, ws, "dir_sub_"+agentID); kind != "fetch_agents_response" {
+		t.Fatalf("agent directory subscribe response = %s %+v", kind, payload)
+	}
 	sub, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{

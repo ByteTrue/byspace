@@ -36,47 +36,49 @@ func hostLinkAccountingForSink(srv *Server, sink frameSink) (flowBytes, outputBy
 func connectionTablesSnapshot(srv *Server) map[string]int {
 	srv.mu.Lock()
 	snapshot := map[string]int{
-		"connections":                 len(srv.connections),
-		"mcpCaptureSinks":             len(srv.mcpCaptureSinks),
-		"timelineViews":               len(srv.timelineViews),
-		"directorySyncSinks":          len(srv.directorySyncSinks),
-		"terminalUnsubscribers":       len(srv.terminalUnsubscribers),
-		"terminalDelivered":           len(srv.terminalDelivered),
-		"connectionPresence":          len(srv.connectionPresence),
-		"sinkPermissions":             len(srv.sinkPermissions),
-		"sinkAgentIDs":                len(srv.sinkAgentIDs),
-		"sinkAuthMethods":             len(srv.sinkAuthMethods),
-		"sinkClients":                 len(srv.sinkClients),
-		"clientSubscriptions":         len(srv.clientSubscriptions),
-		"sinkTransports":              len(srv.sinkTransports),
-		"sinkRemoteIPs":               len(srv.sinkRemoteIPs),
-		"sinkLocalEndpoints":          len(srv.sinkLocalEndpoints),
-		"sinkUserAgents":              len(srv.sinkUserAgents),
-		"sinkProducers":               len(srv.sinkProducers),
-		"sinkSourceIDs":               len(srv.sinkSourceIDs),
-		"sinkPermissionCeilings":      len(srv.sinkPermissionCeilings),
-		"ownerSinks":                  len(srv.ownerSinks),
-		"accessSubscriptions":         len(srv.accessSubscriptions),
-		"sinkScopes":                  len(srv.sinkScopes),
-		"sinkAccountIDs":              len(srv.sinkAccountIDs),
-		"sinkCredentialIDs":           len(srv.sinkCredentialIDs),
-		"sinkProvenDevices":           len(srv.sinkProvenDevices),
-		"pendingChallenges":           len(srv.pendingChallenges),
-		"hostsSubscriptions":          len(srv.hostsSubscriptions),
-		"sinkRouted":                  len(srv.sinkRouted),
-		"sinkServesHostLink":          len(srv.sinkServesHostLink),
-		"tunnelSessions":              len(srv.tunnelSessions),
-		"tunnelExposureSubscriptions": len(srv.tunnelExposureSubscriptions),
-		"mcpStatusSubscriptions":      len(srv.mcpStatusSubscriptions),
-		"mcpAccessSubscriptions":      len(srv.mcpAccessSubscriptions),
-		"relayAuthPending":            len(srv.relayAuthPending_),
-		"relayPasswordAuthed":         len(srv.relayPasswordAuthed),
-		"labelSubscribers":            len(srv.labelSubscribers),
-		"fileSubs":                    len(srv.fileSubs),
-		"diffSubs":                    len(srv.diffSubs),
-		"diffSent":                    len(srv.diffSent),
-		"hostRoutes":                  len(srv.hostRoutes),
-		"hostLinkChannels":            len(srv.hostLinkChannels),
+		"connections":                  len(srv.connections),
+		"mcpCaptureSinks":              len(srv.mcpCaptureSinks),
+		"timelineViews":                len(srv.timelineViews),
+		"directorySyncSinks":           len(srv.directorySyncSinks),
+		"directorySubscribers":         len(srv.directorySubscribers),
+		"terminalDirectorySubscribers": len(srv.terminalDirectorySubscribers),
+		"terminalUnsubscribers":        len(srv.terminalUnsubscribers),
+		"terminalDelivered":            len(srv.terminalDelivered),
+		"connectionPresence":           len(srv.connectionPresence),
+		"sinkPermissions":              len(srv.sinkPermissions),
+		"sinkAgentIDs":                 len(srv.sinkAgentIDs),
+		"sinkAuthMethods":              len(srv.sinkAuthMethods),
+		"sinkClients":                  len(srv.sinkClients),
+		"clientSubscriptions":          len(srv.clientSubscriptions),
+		"sinkTransports":               len(srv.sinkTransports),
+		"sinkRemoteIPs":                len(srv.sinkRemoteIPs),
+		"sinkLocalEndpoints":           len(srv.sinkLocalEndpoints),
+		"sinkUserAgents":               len(srv.sinkUserAgents),
+		"sinkProducers":                len(srv.sinkProducers),
+		"sinkSourceIDs":                len(srv.sinkSourceIDs),
+		"sinkPermissionCeilings":       len(srv.sinkPermissionCeilings),
+		"ownerSinks":                   len(srv.ownerSinks),
+		"accessSubscriptions":          len(srv.accessSubscriptions),
+		"sinkScopes":                   len(srv.sinkScopes),
+		"sinkAccountIDs":               len(srv.sinkAccountIDs),
+		"sinkCredentialIDs":            len(srv.sinkCredentialIDs),
+		"sinkProvenDevices":            len(srv.sinkProvenDevices),
+		"pendingChallenges":            len(srv.pendingChallenges),
+		"hostsSubscriptions":           len(srv.hostsSubscriptions),
+		"sinkRouted":                   len(srv.sinkRouted),
+		"sinkServesHostLink":           len(srv.sinkServesHostLink),
+		"tunnelSessions":               len(srv.tunnelSessions),
+		"tunnelExposureSubscriptions":  len(srv.tunnelExposureSubscriptions),
+		"mcpStatusSubscriptions":       len(srv.mcpStatusSubscriptions),
+		"mcpAccessSubscriptions":       len(srv.mcpAccessSubscriptions),
+		"relayAuthPending":             len(srv.relayAuthPending_),
+		"relayPasswordAuthed":          len(srv.relayPasswordAuthed),
+		"labelSubscribers":             len(srv.labelSubscribers),
+		"fileSubs":                     len(srv.fileSubs),
+		"diffSubs":                     len(srv.diffSubs),
+		"diffSent":                     len(srv.diffSent),
+		"hostRoutes":                   len(srv.hostRoutes),
+		"hostLinkChannels":             len(srv.hostLinkChannels),
 	}
 	srv.mu.Unlock()
 	srv.hostLinkFlowMu.Lock()
@@ -106,6 +108,12 @@ func servedSinkResources(srv *Server, sink frameSink) []string {
 	}
 	if _, ok := srv.directorySyncSinks[sink]; ok {
 		held = append(held, "directorySyncSinks")
+	}
+	if _, ok := srv.directorySubscribers[sink]; ok {
+		held = append(held, "directorySubscribers")
+	}
+	if _, ok := srv.terminalDirectorySubscribers[sink]; ok {
+		held = append(held, "terminalDirectorySubscribers")
 	}
 	if _, ok := srv.terminalUnsubscribers[sink]; ok {
 		held = append(held, "terminalUnsubscribers")
@@ -479,6 +487,17 @@ func subscribeConnectionResources(t *testing.T, ctx context.Context, conn *webso
 		"sync": map[string]any{},
 	}, "project.list.response")
 	_ = sendSessionAwait(t, ctx, conn, map[string]any{
+		"type": "fetch_agents_request", "requestId": "agents_" + suffix,
+		"scope": "active", "subscribe": map[string]any{},
+	}, "fetch_agents_response")
+	_ = sendSessionAwait(t, ctx, conn, map[string]any{
+		"type": "fetch_workspaces_request", "requestId": "workspaces_" + suffix,
+		"subscribe": map[string]any{},
+	}, "fetch_workspaces_response")
+	_ = sendSessionAwait(t, ctx, conn, map[string]any{
+		"type": "subscribe_terminals_request", "cwd": repo,
+	}, "list_terminals_response")
+	_ = sendSessionAwait(t, ctx, conn, map[string]any{
 		"type": "workspace.label.list.request", "requestId": "label_" + suffix,
 		"subscribe": map[string]any{"subscriptionId": "label_sub_" + suffix},
 	}, "workspace.label.list.response")
@@ -517,6 +536,8 @@ func subscribeConnectionResources(t *testing.T, ctx context.Context, conn *webso
 
 var connectionCleanupRequiredResources = []string{
 	"directorySyncSinks",
+	"directorySubscribers",
+	"terminalDirectorySubscribers",
 	"labelSubscribers",
 	"terminalUnsubscribers",
 	"terminalDelivered",
@@ -704,6 +725,9 @@ func TestRealClientDisconnectReleasesConnectionResources(t *testing.T) {
 	lateMessages := []map[string]any{
 		{"type": "workspace.label.list.request", "requestId": "late_label", "subscribe": map[string]any{"subscriptionId": "late_label_sub"}},
 		{"type": "project.list.request", "requestId": "late_project", "sync": map[string]any{}},
+		{"type": "fetch_agents_request", "requestId": "late_agents", "scope": "active", "subscribe": map[string]any{}},
+		{"type": "fetch_workspaces_request", "requestId": "late_workspaces", "subscribe": map[string]any{}},
+		{"type": "subscribe_terminals_request", "cwd": repo},
 		{"type": "mcp_server.get_status.request", "requestId": "late_mcp", "observe": true},
 		{"type": "agent.timeline.set_subscription.request", "requestId": "late_timeline", "agentIds": []string{"agent_late"}},
 		{"type": "fs.file.subscribe.request", "requestId": "late_file", "subscriptionId": "late_file_sub",
@@ -790,6 +814,17 @@ func subscribeVirtualConnectionResources(t *testing.T, ctx context.Context, conn
 	_ = sendRouteAwait(t, ctx, conn, routeID, map[string]any{
 		"type": "project.list.request", "requestId": "vproject_" + suffix, "sync": map[string]any{},
 	}, "project.list.response")
+	_ = sendRouteAwait(t, ctx, conn, routeID, map[string]any{
+		"type": "fetch_agents_request", "requestId": "vagents_" + suffix,
+		"scope": "active", "subscribe": map[string]any{},
+	}, "fetch_agents_response")
+	_ = sendRouteAwait(t, ctx, conn, routeID, map[string]any{
+		"type": "fetch_workspaces_request", "requestId": "vworkspaces_" + suffix,
+		"subscribe": map[string]any{},
+	}, "fetch_workspaces_response")
+	_ = sendRouteAwait(t, ctx, conn, routeID, map[string]any{
+		"type": "subscribe_terminals_request", "cwd": repo,
+	}, "list_terminals_response")
 	_ = sendRouteAwait(t, ctx, conn, routeID, map[string]any{
 		"type": "workspace.label.list.request", "requestId": "vlabel_" + suffix,
 		"subscribe": map[string]any{"subscriptionId": "vlabel_sub_" + suffix},
@@ -1277,6 +1312,41 @@ func TestRelayConnectionDisconnectReleasesConnectionResources(t *testing.T) {
 		if _, err := client.nextSession(ctx, "project.list.response"); err != nil {
 			t.Fatal(err)
 		}
+		if err := client.send(ctx, map[string]any{
+			"type": "session",
+			"message": map[string]any{
+				"type": "fetch_agents_request", "requestId": "relay_agents_" + cid,
+				"scope": "active", "subscribe": map[string]any{},
+			},
+		}, false); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.nextSession(ctx, "fetch_agents_response"); err != nil {
+			t.Fatal(err)
+		}
+		if err := client.send(ctx, map[string]any{
+			"type": "session",
+			"message": map[string]any{
+				"type": "fetch_workspaces_request", "requestId": "relay_workspaces_" + cid,
+				"subscribe": map[string]any{},
+			},
+		}, false); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.nextSession(ctx, "fetch_workspaces_response"); err != nil {
+			t.Fatal(err)
+		}
+		if err := client.send(ctx, map[string]any{
+			"type": "session",
+			"message": map[string]any{
+				"type": "subscribe_terminals_request", "cwd": repo,
+			},
+		}, false); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.nextSession(ctx, "list_terminals_response"); err != nil {
+			t.Fatal(err)
+		}
 
 		created := client.request(t, ctx, "create_terminal_request", map[string]any{
 			"requestId": "relay_term_" + cid, "cwd": repo, "command": shell, "args": shellArgs,
@@ -1317,7 +1387,7 @@ func TestRelayConnectionDisconnectReleasesConnectionResources(t *testing.T) {
 		checkRelay := registerCleanupProbe(t, ctx, srv, sink, "relay_probe_"+cid)
 
 		waitForSinkResources(t, srv, sink,
-			"labelSubscribers", "directorySyncSinks",
+			"labelSubscribers", "directorySyncSinks", "directorySubscribers", "terminalDirectorySubscribers",
 			"terminalUnsubscribers", "terminalDelivered",
 			"diffSubs:"+diffSubID, "diffSent:"+diffSubID,
 			"mcpStatusSubscriptions", "mcpAccessSubscriptions",

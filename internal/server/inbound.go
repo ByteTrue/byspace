@@ -55,6 +55,7 @@ func classifyInbound(raw json.RawMessage) inboundRequest {
 	case "register_push_token", "push.unregister.request",
 		"archive_workspace_request", "byspace_worktree_archive_request", "workspace.archive.undo.request", "workspace.recovery.restore.request",
 		"file.upload.request", "create_terminal_request", "subscribe_terminal_request", "subscribe_terminals_request",
+		"unsubscribe_terminal_request", "unsubscribe_terminals_request",
 		"fs.file.subscribe.request":
 		// The following frame can depend on the registration (e.g. upload bytes).
 		req.kind = inboundInline

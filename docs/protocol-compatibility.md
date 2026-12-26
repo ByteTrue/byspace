@@ -38,6 +38,15 @@ Connecting creates no timeline or event demand. Subscriptions own their network 
 release it on unsubscribe, and restore it after reconnect. Raw message observers inspect traffic
 without requesting streams. Application caches and which agents are visible remain caller-owned.
 
+A directory subscription is the `subscribe` object on `fetch_agents_request` or
+`fetch_workspaces_request` (`{}` or `{ subscriptionId? }`, never a boolean); it gates
+`agent_update` and `workspace_update`/`project.update` delivery for that socket. Terminal list
+events (`terminals_changed`) follow the socket's `subscribe_terminals_request` scopes
+(`cwd` + optional `workspaceId`, released by `unsubscribe_terminals_request`); individual terminal
+output streams follow `subscribe_terminal_request` and close on unsubscribe or disconnect. Label
+catalog events (`workspace.label.update`) follow the `subscribe` object on
+`workspace.label.list.request` (`{ subscriptionId }` with a non-empty id).
+
 ## Relay wire contract
 
 The relay is a separate deployable (hosted Cloudflare Worker, self-hosted Go container), so its wire contract has to be explicit. It is v2 only; v1 (one socket per role) was removed. The relay deploys with the daemon; there is no mixed-version support.

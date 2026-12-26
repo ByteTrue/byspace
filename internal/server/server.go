@@ -432,8 +432,14 @@ type Server struct {
 	// per-row sequences, so live updates for them carry `generation` and `seq`; a socket that never
 	// sent one does not, and stamping it anyway would claim a cursor position it does not hold.
 	directorySyncSinks map[frameSink]bool
-	pollStop           chan struct{}
-	allowedHostnames   []string
+	// directorySubscribers records which sockets asked for agent and workspace/project directory
+	// updates through a fetch request's `subscribe` object.
+	directorySubscribers map[frameSink]directorySubscription
+	// terminalDirectorySubscribers records per-socket workspace terminal-list scopes requested
+	// through subscribe_terminals_request.
+	terminalDirectorySubscribers map[frameSink]map[string]terminalDirectorySubscription
+	pollStop                     chan struct{}
+	allowedHostnames             []string
 	// agentLoads deduplicates concurrent cold-start attempts for one agent.
 	agentLoads map[string]*agentLoad
 	// startProviderSession is the launch seam every agent session goes through. New sets it to
@@ -790,14 +796,18 @@ func New(opts Options) (*Server, error) {
 		timelineViews:               make(map[frameSink]map[string]bool),
 		connectionPresence:          make(map[frameSink]attention.ConnectionPresence),
 		directorySyncSinks:          make(map[frameSink]bool),
-		pollStop:                    make(chan struct{}),
-		skillsQueue:                 newSerialQueue(),
-		bundledSkills:               bundledSkills,
-		startProviderSession:        providers.StartProviderSession,
-		skipProviderCatalogWarmup:   opts.SkipProviderCatalogWarmup,
-		externalUsageReports:        make(map[string]*accountUsageState),
-		externalUsageReader:         providers.NewExternalUsageReader(opts.UsageTransport),
-		accountUsageReports:         make(map[string]*accountUsageState),
+		directorySubscribers:        make(map[frameSink]directorySubscription),
+		terminalDirectorySubscribers: make(
+			map[frameSink]map[string]terminalDirectorySubscription,
+		),
+		pollStop:                  make(chan struct{}),
+		skillsQueue:               newSerialQueue(),
+		bundledSkills:             bundledSkills,
+		startProviderSession:      providers.StartProviderSession,
+		skipProviderCatalogWarmup: opts.SkipProviderCatalogWarmup,
+		externalUsageReports:      make(map[string]*accountUsageState),
+		externalUsageReader:       providers.NewExternalUsageReader(opts.UsageTransport),
+		accountUsageReports:       make(map[string]*accountUsageState),
 	}
 	srv.checkoutTracker = newCheckoutTracker(srv)
 	srv.fetchAccountUsageReports = srv.fetchNativeAccountUsageReports
@@ -2561,6 +2571,9 @@ func (s *Server) handleFetchWorkspaces(ctx context.Context, sink frameSink, raw 
 		})
 		return
 	}
+	if subscribeRequestObject(raw) {
+		s.markDirectorySubscribed(sink, false, true)
+	}
 
 	// The aggregate is derived from agent records that outlive any single broadcast, so a
 	// listing cannot rely on the last agent_update having refreshed it.
@@ -2887,6 +2900,9 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 		if s.chief != nil && strings.TrimSpace(os.Getenv("BYSPACE_DISABLE_HOME_WORKSPACE")) != "1" {
 			_, _ = s.chief.EnsureMainAgent()
 		}
+	}
+	if reqType == "fetch_agents_request" && subscribeRequestObject(raw) {
+		s.markDirectorySubscribed(sink, true, false)
 	}
 
 	allRecords, _ := s.store.ListAgents()
@@ -6105,10 +6121,18 @@ func (s *Server) broadcastDirectoryUpdate(msgType string, build func(includeSequ
 }
 
 func (s *Server) broadcastDirectoryUpdateContext(ctx context.Context, msgType string, build func(includeSequence bool) map[string]any) {
+	wantAgents, wantWorkspaces, ok := directoryUpdateAudience(msgType)
+	if !ok {
+		return
+	}
 	var sequenced, plain []frameSink
 	s.mu.Lock()
 	for sink, handshaked := range s.connections {
 		if !handshaked {
+			continue
+		}
+		subscription := s.directorySubscribers[sink]
+		if !((wantAgents && subscription.agents) || (wantWorkspaces && subscription.workspaces)) {
 			continue
 		}
 		if s.directorySyncSinks[sink] {
@@ -6116,11 +6140,6 @@ func (s *Server) broadcastDirectoryUpdateContext(ctx context.Context, msgType st
 			continue
 		}
 		plain = append(plain, sink)
-	}
-	for sink := range s.mcpCaptureSinks {
-		if _, connected := s.connections[sink]; !connected {
-			plain = append(plain, sink)
-		}
 	}
 	s.mu.Unlock()
 

@@ -908,6 +908,12 @@ func (s *Server) handleTerminalParityOps(ctx context.Context, sink frameSink, ms
 
 	switch msgType {
 	case "subscribe_terminals_request":
+		var req struct {
+			Cwd         string `json:"cwd"`
+			WorkspaceID string `json:"workspaceId"`
+		}
+		_ = json.Unmarshal(raw, &req)
+		s.subscribeTerminalDirectory(sink, req.Cwd, req.WorkspaceID)
 		s.handleListTerminals(ctx, sink, raw)
 
 	case "unsubscribe_terminals_request", "unsubscribe_terminal_request":
@@ -926,8 +932,10 @@ func (s *Server) handleTerminalParityOps(ctx context.Context, sink frameSink, ms
 			// unsubscribe terminals in a panel that is still open.
 			if unsubReq.WorkspaceID != "" || unsubReq.Cwd != "" {
 				s.releaseTerminalSubscriptionsForScope(sink, unsubReq.WorkspaceID, unsubReq.Cwd)
+				s.releaseTerminalDirectorySubscriptions(sink, unsubReq.Cwd, unsubReq.WorkspaceID)
 			} else {
 				s.releaseTerminalSubscriptions(sink, "")
+				s.releaseTerminalDirectorySubscriptions(sink, "", "")
 			}
 		} else {
 			s.releaseTerminalSubscriptions(sink, unsubReq.TerminalID)

@@ -16,6 +16,8 @@ func TestSessionMessageNeedsOrderCoversStateRegistrations(t *testing.T) {
 		"create_terminal_request",
 		"subscribe_terminal_request",
 		"subscribe_terminals_request",
+		"unsubscribe_terminal_request",
+		"unsubscribe_terminals_request",
 		"fs.file.subscribe.request",
 	}
 	if classifyInbound(json.RawMessage(`{"type":"agent.timeline.set_subscription.request"}`)).kind != inboundTimeline {

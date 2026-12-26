@@ -56,6 +56,11 @@ func TestProjectIconRevisionsAndEffectiveIcon(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	send(map[string]any{
+		"type": "fetch_workspaces_request", "requestId": "icon_workspace_subscribe",
+		"subscribe": map[string]any{},
+	})
+	_ = readUntilSessionType(t, ctx, ws, "fetch_workspaces_response", "")
 	getIcon := func(id string) map[string]any {
 		t.Helper()
 		send(map[string]any{"type": "project.icon.get.request", "requestId": "get_" + id, "projectId": id})

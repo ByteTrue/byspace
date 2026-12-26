@@ -6156,6 +6156,53 @@ test("sends subscribe/unsubscribe terminals messages", async () => {
   });
 });
 
+test("resubscribes active terminal directory scopes after reconnect", async () => {
+  const first = createMockTransport();
+  const second = createMockTransport();
+  const transports = [first, second];
+  let transportIndex = 0;
+  const connection = new DaemonConnection({
+    url: "ws://test",
+    connectionId: "clsk_terminal_directory_resubscribe",
+    reconnect: { enabled: false },
+    transportFactory: () => {
+      const transport = transports[transportIndex];
+      if (!transport) throw new Error("unexpected reconnect");
+      transportIndex += 1;
+      return transport.transport;
+    },
+  });
+  connections.push(connection);
+
+  const initialConnect = connection.connect();
+  first.triggerOpen();
+  await initialConnect;
+
+  connection.terminal.subscribeTerminals({ cwd: "/tmp/project", workspaceId: "wks_1" });
+  expect(parseSentFrame(first.sent[0])).toEqual({
+    type: "subscribe_terminals_request",
+    cwd: "/tmp/project",
+    workspaceId: "wks_1",
+  });
+
+  first.triggerClose({ code: 1001, reason: "link dropped" });
+  const reconnecting = connection.connect();
+  second.triggerOpen();
+  await reconnecting;
+
+  expect(parseSentFrame(second.sent[0])).toEqual({
+    type: "subscribe_terminals_request",
+    cwd: "/tmp/project",
+    workspaceId: "wks_1",
+  });
+  connection.terminal.unsubscribeTerminals({ cwd: "/tmp/project", workspaceId: "wks_1" });
+  expect(parseSentFrame(second.sent[1])).toEqual({
+    type: "unsubscribe_terminals_request",
+    cwd: "/tmp/project",
+    workspaceId: "wks_1",
+  });
+});
+
 test("dispatches terminals_changed events to typed listeners", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();

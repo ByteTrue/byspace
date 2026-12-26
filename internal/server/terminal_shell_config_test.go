@@ -74,6 +74,10 @@ func TestCreateTerminalIncludesTitleSetDuringAnnouncement(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	creator := addTestClient(srv)
 	observer := addTestClient(srv)
+	cwd := t.TempDir()
+	if !srv.subscribeTerminalDirectory(observer, cwd, "") {
+		t.Fatal("could not subscribe terminal observer")
+	}
 	var renamed atomic.Bool
 	observer.mu.Lock()
 	observer.onText = func(text string) {
@@ -98,7 +102,7 @@ func TestCreateTerminalIncludesTitleSetDuringAnnouncement(t *testing.T) {
 	observer.mu.Unlock()
 	cmd, args := tokenWritingShell(t)
 	srv.handleSessionMessage(t.Context(), creator, request(t, map[string]any{
-		"type": "create_terminal_request", "requestId": "create", "cwd": t.TempDir(),
+		"type": "create_terminal_request", "requestId": "create", "cwd": cwd,
 		"command": cmd, "args": args, "name": "Shell",
 	}))
 	if reply := lastSessionPayload[map[string]any](t, observer, "terminal.rename.response"); reply["success"] != true {
