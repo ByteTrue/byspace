@@ -2,12 +2,9 @@ package server
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
-	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -765,65 +762,19 @@ func (s *Server) handleCreateTerminal(ctx context.Context, sink frameSink, raw j
 	}
 	_ = json.Unmarshal(raw, &req)
 
-	cwd := strings.TrimSpace(req.Cwd)
-	if cwd == "" && strings.TrimSpace(req.AgentID) != "" {
-		if rec, err := s.store.GetAgent(req.AgentID); err == nil && rec != nil {
-			cwd = rec.Cwd
-		}
-	}
-	if cwd == "" && strings.TrimSpace(req.WorkspaceID) != "" {
-		workspaces, _ := s.store.ListWorkspaces()
-		for _, ws := range workspaces {
-			if ws.WorkspaceID == req.WorkspaceID {
-				cwd = ws.Cwd
-				break
-			}
-		}
-	}
-	if cwd == "" {
-		cwd, _ = os.Getwd()
-	}
-	if abs, err := filepath.Abs(cwd); err == nil {
-		cwd = abs
-	}
-
-	var rows, cols uint16 = 24, 80
+	var rows, cols uint16
 	if req.Size != nil {
-		if req.Size.Rows > 0 {
-			rows = req.Size.Rows
-		}
-		if req.Size.Cols > 0 {
-			cols = req.Size.Cols
-		}
+		rows, cols = req.Size.Rows, req.Size.Cols
 	}
-
-	var b [6]byte
-	_, _ = rand.Read(b[:])
-	termID := "term_" + hex.EncodeToString(b[:])
-	name := strings.TrimSpace(req.Name)
-	if name == "" {
-		name = "Terminal"
-	}
-
-	sess, err := terminal.StartSession(terminal.StartOptions{
-		ID:          termID,
-		Name:        name,
-		Cwd:         cwd,
+	payload, err := s.commands().createTerminal(ctx, terminalCreateInput{
+		Cwd:         req.Cwd,
 		WorkspaceID: req.WorkspaceID,
-		Command:     s.resolveTerminalCommand(req.Command),
+		AgentID:     req.AgentID,
+		Name:        req.Name,
+		Command:     req.Command,
 		Args:        req.Args,
 		Rows:        rows,
 		Cols:        cols,
-		ActivityURL: s.terminalActivityURL(),
-		// Without this the running indicator never moves: the state was tracked but nothing
-		// broadcast it, so the sidebar showed every terminal as idle forever.
-		//
-		// Activity travels inside terminals_changed rather than as its own message, because the
-		// client already replaces its terminal list from that payload — a separate event would
-		// need a second reducer and could disagree with the list.
-		OnActivityChange: func(_state, reason string) {
-			s.terminalActivityChanged(termID, cwd, req.WorkspaceID, reason)
-		},
 	})
 	if err != nil {
 		_ = s.sendSessionMsg(ctx, sink, "create_terminal_response", map[string]any{
@@ -833,14 +784,8 @@ func (s *Server) handleCreateTerminal(ctx context.Context, sink frameSink, raw j
 		})
 		return
 	}
-
-	s.registerTerminalSession(sess)
-
-	// Persist the tab list so a restart can recreate it, and let other clients see the new tab.
-	s.broadcastTerminalsChanged(sess.Cwd, sess.WorkspaceID)
-
 	_ = s.sendSessionMsg(ctx, sink, "create_terminal_response", map[string]any{
-		"terminal":  terminalInfoPayload(sess, time.Now().UnixMilli()),
+		"terminal":  payload,
 		"error":     nil,
 		"requestId": req.RequestID,
 	})
@@ -871,24 +816,16 @@ func (s *Server) handleListTerminals(ctx context.Context, sink frameSink, raw js
 	_ = json.Unmarshal(raw, &req)
 
 	nowMs := time.Now().UnixMilli()
-	// Snapshot the list under the lock, then filter outside it: the scope check reads the store.
-	s.mu.Lock()
-	all := make([]*terminal.Session, 0, len(s.terminals))
-	for _, t := range s.terminals {
-		all = append(all, t)
-	}
-	s.mu.Unlock()
+	rows := s.queries().listTerminals(req.Cwd, req.WorkspaceID, nowMs)
 
 	checker := s.scopeCheckerForRequest(ctx, sink)
-	list := make([]map[string]any, 0, len(all))
-	for _, t := range all {
-		if !s.terminalInScope(t, req.Cwd, req.WorkspaceID) {
-			continue
-		}
+	list := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		t := row.Session
 		if checker != nil && !checker.allowsTerminalFields(t.ID, t.WorkspaceID, t.Cwd) {
 			continue
 		}
-		list = append(list, terminalInfoPayload(t, nowMs))
+		list = append(list, row.Payload)
 	}
 
 	payload := map[string]any{
@@ -899,32 +836,6 @@ func (s *Server) handleListTerminals(ctx context.Context, sink frameSink, raw js
 		payload["cwd"] = req.Cwd
 	}
 	_ = s.sendSessionMsg(ctx, sink, "list_terminals_response", payload)
-}
-
-// terminalInScope reports whether a terminal belongs to the workspace the caller asked about.
-//
-// Filtering on workspaceId alone is not enough: unscoped terminals would leak into every list.
-// A workspace owns the terminals whose cwd
-// sits at or below its root, and the terminal's own workspaceId must agree when both sides know it.
-func (s *Server) terminalInScope(t *terminal.Session, cwd, workspaceID string) bool {
-	if workspaceID != "" && t.WorkspaceID != "" && t.WorkspaceID != workspaceID {
-		return false
-	}
-	root := cwd
-	if workspaceID != "" {
-		if workspaces, err := s.store.ListWorkspaces(); err == nil {
-			for _, ws := range workspaces {
-				if ws.WorkspaceID == workspaceID {
-					root = ws.Cwd
-					break
-				}
-			}
-		}
-	}
-	if root == "" {
-		return true
-	}
-	return pathWithinRoot(root, t.Cwd)
 }
 
 // pathWithinRoot reports whether candidate is root or lives below it.

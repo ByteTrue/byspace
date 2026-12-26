@@ -1,0 +1,198 @@
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/ByteTrue/byspace/internal/schedule"
+	"github.com/ByteTrue/byspace/internal/terminal"
+)
+
+// commandPort is the shared mutation surface for the WebSocket RPC handlers and MCP tool
+// executors. Transport adapters decode, authorize and encode frames/tool results; commands
+// own the durable transition and send broadcasts as notifications, never as their result.
+type commandPort struct {
+	s *Server
+}
+
+func (s *Server) commands() *commandPort { return &commandPort{s: s} }
+
+type terminalCreateInput struct {
+	Cwd         string
+	WorkspaceID string
+	AgentID     string
+	Name        string
+	Command     string
+	Args        []string
+	Rows        uint16
+	Cols        uint16
+}
+
+// createTerminal resolves the working directory, starts the PTY, registers the terminal and
+// announces it through the shared terminal directory notification. It returns the same terminal
+// payload used by both the WebSocket response and MCP tools.
+func (c *commandPort) createTerminal(ctx context.Context, input terminalCreateInput) (map[string]any, error) {
+	s := c.s
+	cwd := strings.TrimSpace(input.Cwd)
+	if cwd == "" && strings.TrimSpace(input.AgentID) != "" {
+		if rec, err := s.store.GetAgent(input.AgentID); err == nil && rec != nil {
+			cwd = rec.Cwd
+		}
+	}
+	if cwd == "" && strings.TrimSpace(input.WorkspaceID) != "" {
+		if ws, ok := s.workspaceRecord(input.WorkspaceID); ok {
+			cwd = ws.Cwd
+		}
+	}
+	if cwd == "" {
+		cwd, _ = os.Getwd()
+	}
+	if abs, err := filepath.Abs(cwd); err == nil {
+		cwd = abs
+	}
+
+	rows, cols := input.Rows, input.Cols
+	if rows == 0 {
+		rows = 24
+	}
+	if cols == 0 {
+		cols = 80
+	}
+
+	var b [6]byte
+	_, _ = rand.Read(b[:])
+	termID := "term_" + hex.EncodeToString(b[:])
+	name := strings.TrimSpace(input.Name)
+	if name == "" {
+		name = "Terminal"
+	}
+
+	sess, err := terminal.StartSession(terminal.StartOptions{
+		ID:          termID,
+		Name:        name,
+		Cwd:         cwd,
+		WorkspaceID: input.WorkspaceID,
+		Command:     s.resolveTerminalCommand(input.Command),
+		Args:        input.Args,
+		Rows:        rows,
+		Cols:        cols,
+		ActivityURL: s.terminalActivityURL(),
+		// Activity travels inside terminals_changed rather than as its own message,
+		// because the client already replaces its terminal list from that payload.
+		OnActivityChange: func(_state, reason string) {
+			s.terminalActivityChanged(termID, cwd, input.WorkspaceID, reason)
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	s.registerTerminalSession(sess)
+	s.broadcastTerminalsChanged(sess.Cwd, sess.WorkspaceID)
+	return terminalInfoPayload(sess, time.Now().UnixMilli()), nil
+}
+
+func (c *commandPort) killTerminal(terminalID string) bool {
+	s := c.s
+	s.mu.Lock()
+	slot, ok := s.terminalSlotsByID[terminalID]
+	var sess = s.terminals[slot]
+	if ok {
+		delete(s.terminalSlotsByID, terminalID)
+		delete(s.terminals, slot)
+	}
+	s.mu.Unlock()
+	if sess != nil {
+		_ = sess.Close()
+	}
+	return ok
+}
+
+type terminalInput struct {
+	Type   string
+	Data   string
+	Rows   uint16
+	Cols   uint16
+	Row    int
+	Col    int
+	Button int
+	Action string
+	Intent string
+}
+
+// sendTerminalInput applies one terminal input message to the addressed session. The WebSocket
+// adapter ignores a missing session (the wire operation is fire-and-forget); MCP checks
+// found/sent before reporting success.
+func (c *commandPort) sendTerminalInput(terminalID string, message *terminalInput, owner string) bool {
+	if message == nil {
+		return false
+	}
+	s := c.s
+	s.mu.Lock()
+	slot, ok := s.terminalSlotsByID[terminalID]
+	var sess = s.terminals[slot]
+	s.mu.Unlock()
+	if !ok || sess == nil {
+		return false
+	}
+	switch message.Type {
+	case "input":
+		_ = sess.WriteInput([]byte(message.Data))
+	case "resize":
+		intent := terminal.SizeIntent(message.Intent)
+		terminal.ApplySize(sess, owner, message.Rows, message.Cols, intent)
+	case "mouse":
+		seq := "\x1b[<" + intToString(message.Button) + ";" + intToString(message.Col+1) + ";" + intToString(message.Row+1) +
+			map[string]string{"down": "M", "up": "m", "move": "M"}[message.Action]
+		_ = sess.WriteInput([]byte(seq))
+	default:
+		return false
+	}
+	return true
+}
+
+// startWorkspaceScript runs the shared script-start transition and publishes the resulting
+// script status notification for both WebSocket and MCP callers.
+func (c *commandPort) startWorkspaceScript(ctx context.Context, workspaceID, name string) (map[string]any, error) {
+	script, err := c.s.startWorkspaceScript(ctx, workspaceID, name)
+	c.s.broadcastScriptStatus(workspaceID)
+	return script, err
+}
+
+// stopWorkspaceScript runs the shared script-stop transition, publishes the status notification
+// and returns the resulting snapshot for the requester.
+func (c *commandPort) stopWorkspaceScript(workspaceID, name string) map[string]any {
+	c.s.stopWorkspaceScript(workspaceID, name)
+	script := c.s.workspaceScriptSnapshot(workspaceID, name)
+	c.s.broadcastScriptStatus(workspaceID)
+	return script
+}
+
+func (c *commandPort) createSchedule(input schedule.CreateInput) (*schedule.StoredSchedule, error) {
+	return c.s.schedules.Create(input)
+}
+
+func (c *commandPort) updateSchedule(input schedule.UpdateInput) (*schedule.StoredSchedule, error) {
+	return c.s.schedules.Update(input)
+}
+
+func (c *commandPort) pauseSchedule(id string) (*schedule.StoredSchedule, error) {
+	return c.s.schedules.Pause(id)
+}
+
+func (c *commandPort) resumeSchedule(id string) (*schedule.StoredSchedule, error) {
+	return c.s.schedules.Resume(id)
+}
+
+func (c *commandPort) deleteSchedule(id string) error {
+	return c.s.schedules.Delete(id)
+}
+
+func (c *commandPort) runScheduleOnce(ctx context.Context, id string) (*schedule.StoredSchedule, error) {
+	return c.s.schedules.RunOnce(context.WithoutCancel(ctx), id)
+}

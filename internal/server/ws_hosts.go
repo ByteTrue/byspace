@@ -146,11 +146,16 @@ func (s *Server) handleHostsList(ctx context.Context, sink frameSink, raw json.R
 		Observe   bool   `json:"observe"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	if s.connectedHosts == nil {
-		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.list.request", newHostError("host_error", "Connected hosts are unavailable"))
+	directory, err := s.queries().hostsDirectory()
+	if err != nil {
+		hostErr, _ := err.(*hostError)
+		if hostErr == nil {
+			hostErr = newHostError("host_error", err.Error())
+		}
+		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.list.request", hostErr)
 		return
 	}
-	payload := map[string]any{"requestId": req.RequestID, "directory": s.connectedHosts.list()}
+	payload := map[string]any{"requestId": req.RequestID, "directory": directory}
 	if req.Observe {
 		subID := newClientSubscriptionID()
 		s.mu.Lock()

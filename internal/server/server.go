@@ -30,7 +30,6 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/pi"
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
-	"github.com/ByteTrue/byspace/internal/agent/title"
 	"github.com/ByteTrue/byspace/internal/attachment"
 	"github.com/ByteTrue/byspace/internal/attention"
 	"github.com/ByteTrue/byspace/internal/authz"
@@ -419,9 +418,6 @@ type Server struct {
 	// connectionRegistry owns connection-lifetime context and idempotent cleanup callbacks.
 	// The legacy per-feature maps remain indexed by sink while ownership converges here.
 	connectionRegistry *connectionRegistry
-	// mcpCaptureSinks are temporary tool-executor sinks that receive broadcasts while a tool call
-	// runs. They are not admitted client sessions and carry no presence/client metadata.
-	mcpCaptureSinks map[frameSink]struct{}
 	// timelineViews holds each socket's viewed-agent set from
 	// agent.timeline.set_subscription.request. It scopes agent_stream to the chats a
 	// client is actually showing; without it every socket receives every agent's tokens.
@@ -1916,7 +1912,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			"requestId": base.RequestID,
 			"fetchedAt": now,
 			"error":     nil,
-			"providers": s.listProviderAvailability(ctx),
+			"providers": s.queries().providerAvailability(ctx),
 		})
 
 	case "get_providers_snapshot_request":
@@ -1971,13 +1967,12 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		} else if base.Type == "list_provider_models_request" {
 			// Catalog reads may inspect configured or built-in providers even when they
 			// cannot currently be launched. Never use caller-supplied draft launchers.
-			resolved, err := resolveCatalogProvider(prov, s.store.LoadDaemonConfig())
-			if err != nil {
+			if models, err := s.queries().providerModels(ctx, prov, req.Cwd); err != nil {
 				payload["error"] = err.Error()
 			} else {
-				payload["models"] = s.launchCatalog(ctx, expandUserPath(req.Cwd), resolved).Models
+				payload["models"] = models
 			}
-		} else if modes, err := s.readyProviderModes(ctx, prov, expandUserPath(req.Cwd)); err != nil {
+		} else if modes, err := s.queries().providerModes(ctx, prov, req.Cwd); err != nil {
 			payload["error"] = err.Error()
 		} else {
 			payload["modes"] = providerModePayloads(modes)
@@ -2137,18 +2132,14 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			AgentID       string `json:"agentId"`
 		}
 		_ = json.Unmarshal(raw, &req)
-		agentPayload := s.getAgentPayload(req.AgentID)
-		turn := s.currentTurn(req.AgentID)
-		var projectPlacement any
-		if rec, _ := s.store.GetAgent(req.AgentID); rec != nil {
-			projectPlacement = s.buildProjectPlacementForRecord(*rec)
-		}
+		status := s.queries().agentStatus(req.AgentID)
+		agentPayload := status.Agent
 		result := map[string]any{
 			"requestId": req.RequestID,
 			"agent":     agentPayload,
-			"turnId":    turn.id,
-			"state":     turn.state,
-			"project":   projectPlacement,
+			"turnId":    status.TurnID,
+			"state":     status.TurnState,
+			"project":   status.Project,
 			"error":     nil,
 		}
 		if req.IncludeInputs && agentPayload != nil {
@@ -2181,38 +2172,14 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			AgentID   string `json:"agentId"`
 		}
 		_ = json.Unmarshal(raw, &req)
-		s.mu.Lock()
-		mp := s.agents[req.AgentID]
-		s.mu.Unlock()
-		var cancelError any
-		if mp != nil && mp.session != nil {
-			change, err := s.beginTurnTransition(ctx, mp, false)
-			if err != nil {
-				cancelError = err.Error()
-			} else {
-				defer mp.transition.CompareAndSwap(change, nil)
-			}
-		}
-		// buildAgentSnapshotPayload takes s.mu itself, so it must be called with the lock
-		// released — calling it inside this block deadlocks the request handler.
-		s.mu.Lock()
-		var snapshotRecord *store.AgentRecord
-		if mp2 := s.agents[req.AgentID]; mp2 != nil {
-			rec := mp2.recordSnapshot()
-			snapshotRecord = &rec
-		}
-		s.mu.Unlock()
-		var agentSnapshot any
-		if snapshotRecord != nil {
-			agentSnapshot = s.buildAgentSnapshotPayload(*snapshotRecord)
-		}
+		agentSnapshot, cancelErr := s.commands().cancelAgent(ctx, req.AgentID)
 		_ = s.sendSessionMsg(ctx, sink, "cancel_agent_response", map[string]any{
 			"requestId": req.RequestID,
 			"agentId":   req.AgentID,
 			"agent":     agentSnapshot,
-			"error":     cancelError,
+			"error":     errorText(cancelErr),
 		})
-		if cancelError != nil {
+		if cancelErr != nil {
 			return
 		}
 		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
@@ -2560,8 +2527,9 @@ func (s *Server) handleFetchWorkspaces(ctx context.Context, sink frameSink, raw 
 	// listing cannot rely on the last agent_update having refreshed it.
 	s.refreshWorkspaceStatusBuckets()
 
-	projects, _ := s.store.ListProjects()
-	workspaces, _ := s.store.ListWorkspaces()
+	catalog, _ := s.queries().workspaceCatalog()
+	projects := catalog.Projects
+	workspaces := catalog.Workspaces
 	checker := s.scopeCheckerForRequest(ctx, sink)
 
 	prjByID := make(map[string]store.ProjectRecord, len(projects))
@@ -2673,34 +2641,26 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 		})
 		return
 	}
-	var title *string
-	if req.Title != nil {
-		trimmed := strings.TrimSpace(*req.Title)
-		if trimmed == "" {
-			_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
-				"requestId": req.RequestID, "workspace": nil, "setupTerminalId": nil,
-				"error": "title cannot be empty",
-			})
-			return
-		}
-		title = &trimmed
-	}
-	var initialMetadata map[string]any
-	if req.Metadata != nil {
-		parsed, metadataErr := mcpWorkspaceMetadataPatch(req.Metadata)
-		if metadataErr != nil {
-			_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
-				"requestId": req.RequestID, "workspace": nil, "setupTerminalId": nil,
-				"error": metadataErr.Error(),
-			})
-			return
-		}
-		initialMetadata = mcpApplyMetadataPatch(nil, parsed)
-	}
 	background := req.Background != nil && *req.Background
+	sendFailure := func(err error) {
+		resp := map[string]any{
+			"requestId":       req.RequestID,
+			"workspace":       nil,
+			"setupTerminalId": nil,
+			"error":           err.Error(),
+		}
+		var conflict *store.WorkspaceConflictError
+		if errors.As(err, &conflict) {
+			resp["errorCode"] = conflict.Code
+			if conflict.ExistingWorkspaceID != "" {
+				resp["existingWorkspaceId"] = conflict.ExistingWorkspaceID
+			}
+		}
+		_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", resp)
+	}
 
-	// A worktree source resolves its cwd from the request or from the project it names.
-	if strings.TrimSpace(req.Source.Kind) == "worktree" {
+	isWorktree := strings.TrimSpace(req.Source.Kind) == "worktree"
+	if isWorktree {
 		projectRoot := firstNonEmptyTrimmed(req.Source.Cwd, s.projectRootByID(req.Source.ProjectID))
 		if projectRoot == "" {
 			errorMessage := "cwd or projectId is required for a worktree-backed workspace"
@@ -2716,59 +2676,53 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 			})
 			return
 		}
-		s.handleWorkspaceCreateFromWorktree(ctx, sink, req.RequestID, projectRoot, req.Source.ProjectID, worktreeSourceIntentInput(req.Source.Action, req.Source.RefName,
+		intentInput := worktreeSourceIntentInput(req.Source.Action, req.Source.RefName,
 			req.Source.BaseBranch, req.Source.BranchName, req.Source.WorktreeSlug,
-			req.Source.CheckoutSource), firstAgent, title, initialMetadata, background)
+			req.Source.CheckoutSource)
+		result, err := s.commands().createWorkspace(ctx, workspaceCreateInput{
+			Isolation:   "worktree",
+			Path:        req.Source.Cwd,
+			ProjectID:   req.Source.ProjectID,
+			Worktree:    intentInput,
+			FirstAgent:  firstAgent,
+			Title:       req.Title,
+			MetadataRaw: req.Metadata,
+			MetadataSet: req.Metadata != nil,
+			Background:  background,
+		})
+		if err != nil {
+			sendFailure(err)
+			return
+		}
+		payload := map[string]any{
+			"requestId":       req.RequestID,
+			"workspace":       s.workspaceDescriptor(result.Workspace, result.Project),
+			"setupTerminalId": nil,
+			"error":           nil,
+		}
+		if result.Workspace.UntrustedSource != nil {
+			payload["setupSkippedReason"] = workspace.AutomationBlockedError{Source: *result.Workspace.UntrustedSource}.Error()
+		}
+		_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", payload)
 		return
 	}
 
 	cwd := firstNonEmptyTrimmed(req.Source.Path, req.Cwd)
-	if cwd == "" {
-		_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
-			"requestId":       req.RequestID,
-			"workspace":       nil,
-			"setupTerminalId": nil,
-			"error":           "workspace.create needs a directory",
-		})
-		return
-	}
-	prj, ws, err := s.createWorkspaceForDirectory(cwd, req.Source.ProjectID)
+	result, err := s.commands().createWorkspace(ctx, workspaceCreateInput{
+		Isolation:   "local",
+		Path:        cwd,
+		ProjectID:   req.Source.ProjectID,
+		FirstAgent:  firstAgent,
+		Title:       req.Title,
+		MetadataRaw: req.Metadata,
+		MetadataSet: req.Metadata != nil,
+		Background:  background,
+	})
 	if err != nil {
-		resp := map[string]any{
-			"requestId":       req.RequestID,
-			"workspace":       nil,
-			"setupTerminalId": nil,
-			"error":           err.Error(),
-		}
-		var conflict *store.WorkspaceConflictError
-		if errors.As(err, &conflict) {
-			resp["errorCode"] = conflict.Code
-			if conflict.ExistingWorkspaceID != "" {
-				resp["existingWorkspaceId"] = conflict.ExistingWorkspaceID
-			}
-		}
-		_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", resp)
+		sendFailure(err)
 		return
 	}
-	s.adoptWorktreePlacement(ctx, &ws)
-	if title != nil {
-		ws.Title = title
-	}
-	if initialMetadata != nil {
-		ws.Metadata = initialMetadata
-	}
-	if background {
-		ws.Background = true
-	}
-	if title != nil || initialMetadata != nil || background {
-		if upsertErr := s.store.UpsertWorkspace(ws); upsertErr != nil {
-			_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", map[string]any{
-				"requestId": req.RequestID, "workspace": nil, "setupTerminalId": nil,
-				"error": upsertErr.Error(),
-			})
-			return
-		}
-	}
+	ws, prj := result.Workspace, result.Project
 	// Setup only runs for worktrees BySpace creates (a fresh checkout has no node_modules —
 	// see the worktree create paths). A directory the user points at is already set up, and
 	// re-running `worktree.setup` there would e.g. wipe node_modules; the Setup panel's run
@@ -2777,25 +2731,15 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 	if len(workspace.ReadSetupCommands(ws.Cwd)) > 0 {
 		setupSkippedReason = "local directory: setup runs only for BySpace-created worktrees"
 	}
-
-	if firstAgent != nil {
-		s.markPendingInitialAgent(ws.WorkspaceID)
-	}
 	respPayload := map[string]any{
 		"requestId":       req.RequestID,
 		"workspace":       s.workspaceDescriptor(ws, prj),
 		"setupTerminalId": nil,
 		"error":           nil,
 	}
-	// Optional-not-nullable: add only when it carries a value.
 	if setupSkippedReason != nil {
 		respPayload["setupSkippedReason"] = setupSkippedReason
 	}
-	// The workspace row is only renderable once its project is known, and this request may have
-	// just created that project.
-	s.announceProject(prj)
-	s.broadcastWorkspaceUpsertStatus(ws, prj, createdWorkspaceStatusOverride(firstAgent))
-	s.broadcastCheckoutStatusUpdate(ctx, ws.Cwd)
 	_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", respPayload)
 }
 
@@ -2886,7 +2830,8 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 		s.markDirectorySubscribed(sink, true, false)
 	}
 
-	allRecords, _ := s.store.ListAgents()
+	catalog, _ := s.queries().agentCatalog()
+	allRecords := catalog.Agents
 	checker := s.scopeCheckerForRequest(ctx, sink)
 	activeOrHist := make([]store.AgentRecord, 0, len(allRecords))
 	for _, rec := range allRecords {
@@ -2911,17 +2856,8 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 	}
 	records, hasMore, nextCursor := s.filterAndSortAgents(activeOrHist, searchQuery, req.Filter, sortField, limit, cursor)
 
-	projects, _ := s.store.ListProjects()
-	workspaces, _ := s.store.ListWorkspaces()
-
-	prjByID := make(map[string]store.ProjectRecord, len(projects))
-	for _, p := range projects {
-		prjByID[p.ProjectID] = p
-	}
-	wsByID := make(map[string]store.WorkspaceRecord, len(workspaces))
-	for _, w := range workspaces {
-		wsByID[w.WorkspaceID] = w
-	}
+	prjByID := catalog.ProjectByID
+	wsByID := catalog.WorkspaceByID
 
 	entries := make([]map[string]any, 0, len(records))
 	for _, rec := range records {
@@ -3004,590 +2940,39 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 }
 
 func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		LaunchSelection *launchSelection `json:"launchSelection"`
-		AgentProfile    string           `json:"agentProfile"`
-		RequestID       string           `json:"requestId"`
-		WorkspaceID     string           `json:"workspaceId"`
-		InitialPrompt   *string          `json:"initialPrompt"`
-		MessageID       string           `json:"messageId"`
-		IdempotencyKey  string           `json:"idempotencyKey"`
-		CallerAgentID   string           `json:"callerAgentId"`
-		WorktreeName    string           `json:"worktreeName"`
-		// Worktree is the structured intent: branch off a new branch, check out an existing one,
-		// or check out a change request. `worktreeName` is the simple form; this is the one the UI
-		// uses, and ignoring it meant every worktree agent landed on the default branch.
-		Worktree     *agentWorktreeRequest `json:"worktree"`
-		OutputSchema any                   `json:"outputSchema"`
-		AutoArchive  any                   `json:"autoArchive"`
-		// Env is the per-agent environment. It rides on top of the daemon's own, with the BySpace
-		// identity variables applied last so an agent cannot rename itself.
-		Env    map[string]string `json:"env"`
-		Images []struct {
-			Data     string `json:"data"`
-			MimeType string `json:"mimeType"`
-		} `json:"images"`
-		Attachments []promptAttachment `json:"attachments"`
-		// Labels sit at the top level of create_agent_request, not inside config: reading only
-		// config.labels dropped every label the client sent, including the parent link that groups a
-		// delegated agent under its caller.
-		Labels     map[string]string `json:"labels"`
-		Background *bool             `json:"background"`
-		Config     createAgentConfig `json:"config"`
-	}
+	var req createAgentRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return
 	}
-
-	cwd := strings.TrimSpace(req.Config.Cwd)
-
-	// A child agent's directory is resolved against its parent's, not against the daemon's working
-	// directory: an agent working in a worktree that spawns a helper with cwd "packages/app" means
-	// that path inside the worktree. Falling back to os.Getwd() put the child in the daemon's own
-	// directory, which is almost never where the parent is.
-	var reviewKey *string
-	caller := strings.TrimSpace(req.CallerAgentID)
-	if parentID := cmp.Or(caller, strings.TrimSpace(req.Labels[ParentAgentIDLabel])); parentID != "" {
-		if parent := s.findAgentRecord(parentID); parent != nil {
-			if dir := strings.TrimSpace(parent.Cwd); caller != "" && dir != "" {
-				cwd = resolveChildCwd(dir, cwd)
-			}
-			if agentlabels.IsChiefSession(parent.Labels) {
-				reviewKey = s.chief.reviewDestination(*parent)
-			}
-		}
-	}
-
-	// Creation allows omission (e.g. CLI run without --provider), not an empty selection.
-	const defaultCreateProvider = "pi"
-	if req.LaunchSelection != nil && req.LaunchSelection.Provider == nil {
-		req.LaunchSelection.Provider = new(defaultCreateProvider)
-	}
-	if err := s.prepareAgentLaunch(ctx, &req.Config, req.AgentProfile, req.LaunchSelection, cwd, req.WorkspaceID, req.CallerAgentID); err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{"status": "agent_create_failed", "requestId": req.RequestID, "error": err.Error()})
-		return
-	}
-	if strings.TrimSpace(req.IdempotencyKey) != "" {
-		if existing, ok := s.lookupIdempotentAgent(req.IdempotencyKey); ok {
-			_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
-				"status":    "agent_created",
-				"agentId":   existing.ID,
-				"requestId": req.RequestID,
-				"agent":     s.buildAgentSnapshotPayload(existing),
-			})
-			return
-		}
-	}
-
-	var launch *agentWorktreeLaunch
-	fail := func(err error) {
-		if launch != nil {
-			if cleanupErr := s.rollbackAgentWorktree(context.WithoutCancel(ctx), launch); cleanupErr != nil {
-				err = fmt.Errorf("%w (check worktree %s: %v)", err, launch.path, cleanupErr)
-			}
-		}
+	result, err := s.commands().createAgent(ctx, req)
+	if err != nil {
 		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
 			"status": "agent_create_failed", "requestId": req.RequestID, "error": err.Error(),
 		})
-	}
-
-	var ws *store.WorkspaceRecord
-	if (req.Worktree != nil && strings.TrimSpace(req.Worktree.Mode) != "") || strings.TrimSpace(req.WorktreeName) != "" {
-		var err error
-		launch, err = s.createAgentWorktree(ctx, cwd, req.Worktree, req.WorktreeName)
-		if err != nil {
-			fail(err)
-			return
-		}
-		cwd = launch.path
-		ws = &launch.workspace
-	}
-	if cwd == "" {
-		cwd, _ = os.Getwd()
-	}
-	if absCwd, err := filepath.Abs(cwd); err == nil {
-		cwd = absCwd
-	}
-
-	if explicit := strings.TrimSpace(req.WorkspaceID); explicit != "" {
-		ws = s.findWorkspaceRecord(explicit)
-		if ws == nil || ws.ArchivedAt != nil {
-			fail(fmt.Errorf("unknown workspace: %s", explicit))
-			return
-		}
-		// `run --workspace` omits cwd so the selected checkout supplies it.
-		if launch == nil && strings.TrimSpace(req.Config.Cwd) == "" {
-			cwd = ws.Cwd
-		}
-	}
-	if ws == nil {
-		_, inferred, ensureErr := s.ensureWorkspaceForCwd(cwd)
-		if ensureErr != nil {
-			fail(ensureErr)
-			return
-		}
-		inferredCopy := inferred
-		ws = &inferredCopy
-	}
-	isHomeWs := false
-	if ws != nil {
-		for _, lbl := range ws.Labels {
-			if lbl == store.HomeWorkspaceLabel {
-				isHomeWs = true
-				break
-			}
-		}
-	}
-	provider := strings.TrimSpace(derefOr(req.Config.Provider, ""))
-	if isHomeWs && s.chief != nil {
-		chiefCfg := s.chief.loadConfig()
-		if provider == "" {
-			provider = chiefCfg.Provider
-		}
-		if (req.Config.Model == nil || strings.TrimSpace(*req.Config.Model) == "") && strings.TrimSpace(chiefCfg.Model) != "" {
-			m := strings.TrimSpace(chiefCfg.Model)
-			req.Config.Model = &m
-		}
-		if (req.Config.ThinkingOptionID == nil || strings.TrimSpace(*req.Config.ThinkingOptionID) == "") && strings.TrimSpace(chiefCfg.Thinking) != "" {
-			t := strings.TrimSpace(chiefCfg.Thinking)
-			req.Config.ThinkingOptionID = &t
-		}
-		if (req.Config.ModeID == nil || strings.TrimSpace(*req.Config.ModeID) == "") && strings.TrimSpace(chiefCfg.Mode) != "" {
-			mode := strings.TrimSpace(chiefCfg.Mode)
-			req.Config.ModeID = &mode
-		}
-	}
-	if provider == "" {
-		provider = defaultCreateProvider
-	}
-	if isHomeWs {
-		if _, err := s.validateChiefProvider(provider); err != nil {
-			fail(err)
-			return
-		}
-	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	agentID := newAgentID()
-	// The derived title is the first content line of the prompt, whitespace-collapsed and clamped
-	// in characters. Slicing the raw prompt at 60 bytes produced a title containing a newline and
-	// could cut a multi-byte character in half — the sidebar then showed a broken glyph and a
-	// wrapped second line.
-	derived := agenttitle.Resolve(derefOr(req.Config.Title, ""), derefOr(req.InitialPrompt, ""))
-	var title *string
-	if derived.Explicit != "" {
-		explicit := derived.Explicit
-		title = &explicit
-	} else if derived.Provisional != "" {
-		provisional := derived.Provisional
-		title = &provisional
-	}
-
-	// Clients cannot forge daemon-owned session labels. Chief membership comes from the Home
-	// workspace, not from a client-supplied agent label.
-	agentLabels := agentlabels.StripReserved(req.Labels)
-	for key := range agentLabels {
-		// Two byspace.* families are the client's to set: the parent link (the client groups a child
-		// under its parent by reading it, so dropping it made every delegated agent look unrelated)
-		// and the open-tab markers. The rest stay daemon-owned, which is what keeps a forged
-		// auto-archive label from outliving the request.
-		if key == ParentAgentIDLabel || strings.HasPrefix(key, OpenAgentTabLabelPrefix) {
-			continue
-		}
-		if strings.HasPrefix(key, "byspace.") {
-			delete(agentLabels, key)
-		}
-	}
-	if autoArchive, ok := req.AutoArchive.(bool); ok {
-		agentLabels["byspace.auto-archive"] = map[bool]string{true: "true", false: "false"}[autoArchive]
-	}
-	if raw, ok := agentLabels[ParentAgentIDLabel]; ok && strings.TrimSpace(raw) == "" {
-		// An empty parent is not a parent. The client reads a blank string as a real label and
-		// would try to group under an id that cannot exist.
-		delete(agentLabels, ParentAgentIDLabel)
-	}
-	var callerPtr *string
-	if caller != "" {
-		callerPtr = &caller
-		// The parent relationship is carried in a label, not only in the field: the client groups a
-		// child under its parent by reading `byspace.parent-agent-id`, so a child created without it
-		// appears as an unrelated top-level agent. The constant existed and nothing wrote it.
-		agentLabels[ParentAgentIDLabel] = caller
-	}
-
-	// A mode id is provider-specific, so a child created from a parent in another provider cannot
-	// inherit it: the child would run with a mode its provider does not recognise, silently using
-	// the provider default instead of the posture the caller asked for. Resolve refuses that unless
-	// the intent can be bridged (both sides unattended) or the caller passed an explicit mode.
-	resolveMode := s.resolveAgentMode
-	if req.AgentProfile != "" {
-		resolveMode = s.resolveProfileAgentMode
-	}
-	resolvedMode, modeErr := resolveMode(ctx, provider, cwd, req.Config.ModeID, callerPtr, false)
-	if modeErr != nil {
-		fail(modeErr)
 		return
 	}
-
-	rec := store.AgentRecord{
-		ID:             agentID,
-		Provider:       provider,
-		Cwd:            cwd,
-		WorkspaceID:    ws.WorkspaceID,
-		CreatedAt:      now,
-		UpdatedAt:      now,
-		Title:          title,
-		ManualTitleSet: derived.Explicit != "",
-		Labels:         agentLabels,
-		LastStatus:     "idle",
-		LastModeID:     resolvedMode,
-		ParentAgentID:  callerPtr,
-		ChiefReviewKey: reviewKey,
-		Background:     req.Background != nil && *req.Background,
-		Config: &store.AgentConfig{
-			Model:            req.Config.Model,
-			ThinkingOptionID: req.Config.ThinkingOptionID,
-			ModeID:           resolvedMode,
-			SystemPrompt:     req.Config.SystemPrompt,
-			ProviderOptions:  req.Config.ProviderOptions,
-			FeatureValues:    req.Config.FeatureValues,
-			MCPServers:       stripInternalAgentMCPServer(req.Config.MCPServers),
-			Env:              req.Env,
-		},
-	}
-
-	mp, err := s.startNewAgent(rec)
-	if err != nil {
-		fail(err)
-		return
-	}
-
-	if req.InitialPrompt != nil && (strings.TrimSpace(*req.InitialPrompt) != "" || len(req.Images) > 0 || len(req.Attachments) > 0) {
-		// `byspace run --output-schema` constrains the reply. Codex and OpenCode honour it; a provider
-		// that cannot fails the request instead of running the turn and printing prose as if the
-		// schema had been applied — the caller asked for a JSON object and would parse the answer.
-		if req.OutputSchema != nil {
-			setter, ok := mp.session.(providers.OutputSchemaSetter)
-			if !ok {
-				s.discardCreatedAgent(mp, rec.ID)
-				fail(fmt.Errorf("provider %q cannot honour an output schema", rec.Provider))
-				return
-			}
-			if err := setter.SetNextOutputSchema(req.OutputSchema); err != nil {
-				s.discardCreatedAgent(mp, rec.ID)
-				fail(err)
-				return
-			}
-		}
-		initialOptimisticMessageID := normalizeOptimisticMessageID(req.MessageID)
-		mp.session.SetNextOptimisticMessageID(initialOptimisticMessageID)
-		createdImages := make([]pi.ImageContent, 0, len(req.Images))
-		for _, img := range req.Images {
-			if img.Data == "" {
-				continue
-			}
-			createdImages = append(createdImages, pi.ImageContent{Type: "image", Data: img.Data, MimeType: img.MimeType})
-		}
-		createdText := appendAttachmentHints(*req.InitialPrompt, req.Attachments)
-		if s.chief != nil {
-			s.chief.OnWebPromptSubmitted(mp.recordSnapshot(), createdText)
-		}
-		// Admitted before the provider takes it, so a sweep that starts in between leaves the
-		// freshly created runtime alone.
-		promptErr := errIdleRestartCommitted
-		if s.holdPromptAdmission(mp) {
-			promptErr = s.promptSession(ctx, mp, createdText, createdImages, initialOptimisticMessageID)
-			s.releasePromptAdmission(mp)
-		}
-		if promptErr != nil {
-			s.discardCreatedAgent(mp, rec.ID)
-			fail(promptErr)
-			return
-		}
-		s.appendSubmittedPromptRow(mp.recordSnapshot(), mp.session, initialOptimisticMessageID, createdText)
-		createdRec := mp.recordSnapshot()
-		createdStatus := resolveAgentStatus(createdRec.LastStatus, mp.session.Status())
-		createdNow := time.Now().UTC().Format(time.RFC3339Nano)
-		_, createdUpdated, createdErr := s.store.UpdateAgent(agentID, func(rec *store.AgentRecord) bool {
-			if rec.Provider != createdRec.Provider || rec.ArchivedAt != nil {
-				return false
-			}
-			rec.LastStatus = createdStatus
-			rec.UpdatedAt = createdNow
-			return true
-		})
-		if createdErr != nil {
-			slog.Warn("could not save new agent turn status", "agentId", agentID, "error", createdErr)
-		} else if createdUpdated {
-			mp.mutateRecord(func(rec *store.AgentRecord) {
-				rec.LastStatus = createdStatus
-				rec.UpdatedAt = createdNow
-			})
-		}
-		s.rememberIdempotentAgent(req.IdempotencyKey, agentID)
-	}
-
-	createdSnapshot := mp.recordSnapshot()
 	_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
 		"status":    "agent_created",
-		"agentId":   agentID,
+		"agentId":   result.Snapshot.ID,
 		"requestId": req.RequestID,
-		"agent":     s.buildAgentSnapshotPayload(createdSnapshot),
+		"agent":     s.buildAgentSnapshotPayload(result.Snapshot),
 	})
-	s.broadcastAgentUpdate(createdSnapshot)
-	if req.InitialPrompt != nil && strings.TrimSpace(*req.InitialPrompt) != "" {
-		if !createdSnapshot.ManualTitleSet {
-			s.scheduleAgentAutoName(createdSnapshot, *req.InitialPrompt)
-		} else if ws := s.findWorkspaceRecord(createdSnapshot.WorkspaceID); ws != nil && ws.BranchAutoNameEligible {
-			s.scheduleWorktreeBranchAutoName(*ws, workspaceFirstAgent{Prompt: *req.InitialPrompt})
-		}
-	}
 }
-
 func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID          string                   `json:"requestId"`
-		AgentID            string                   `json:"agentId"`
-		Text               string                   `json:"text"`
-		Prompt             string                   `json:"prompt"`
-		MessageID          string                   `json:"messageId"`
-		ActiveTurnBehavior string                   `json:"activeTurnBehavior"`
-		ProviderSwitch     *providerSwitchSelection `json:"providerSwitch"`
-		Images             []struct {
-			Data     string `json:"data"`
-			MimeType string `json:"mimeType"`
-		} `json:"images"`
-		Attachments []promptAttachment `json:"attachments"`
-	}
+	var req sendAgentMessageRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return
 	}
-	text := req.Text
-	if text == "" {
-		text = req.Prompt
-	}
-	// A whitespace-only id is absent, not an id: two messages carrying " " would collide and one
-	// would be dropped as a duplicate of the other.
-	optimisticMessageID := resolveOptimisticMessageID(req.MessageID, newMessageID())
-
-	images := make([]pi.ImageContent, 0, len(req.Images))
-	for _, img := range req.Images {
-		if img.Data == "" {
-			continue
-		}
-		images = append(images, pi.ImageContent{Type: "image", Data: img.Data, MimeType: img.MimeType})
-	}
-	text = appendAttachmentHints(text, req.Attachments)
-
-	// Reserve before unarchiving or interrupting: a replay must not disturb a later turn.
-	track := normalizeOptimisticMessageID(req.MessageID) != ""
-	if track {
-		rawContent, err := json.Marshal([]any{text, images, req.Attachments, req.ProviderSwitch})
-		if err != nil {
-			return
-		}
-		digest := fmt.Sprintf("%x", sha256.Sum256(rawContent))
-		accepted, err := s.store.ReserveDelivery(req.AgentID, optimisticMessageID, digest)
-		if err != nil || accepted {
-			var problem any
-			if err != nil {
-				problem = err.Error()
-			}
-			_ = s.sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
-				"requestId": req.RequestID, "agentId": req.AgentID, "accepted": accepted, "error": problem,
-			})
-			return
-		}
-		defer func() {
-			if track {
-				if err := s.store.FinishDelivery(req.AgentID, optimisticMessageID, false); err != nil {
-					slog.Warn("could not release pending message receipt", "error", err)
-				}
-			}
-		}()
-	}
-
-	// Sending a message to an archived agent unarchives the native thread before loading it.
-	// Codex rejects thread/resume while archived, so loading first cannot work.
-	if record, readErr := s.store.GetAgent(req.AgentID); readErr == nil && record != nil && record.ArchivedAt != nil {
-		if _, archiveErr := s.unarchiveAgent(ctx, req.AgentID); archiveErr != nil {
-			_ = s.sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
-				"requestId": req.RequestID,
-				"agentId":   req.AgentID,
-				"accepted":  false,
-				"error":     archiveErr.Error(),
-			})
-			return
-		}
-	}
-
-	s.reloadExternallyModifiedPiRuntime(ctx, req.AgentID)
-	var mp *managedPi
-	var err error
-	if req.ProviderSwitch != nil {
-		var release func()
-		caller, _ := s.verifiedChiefActor(sink, "", false)
-		mp, release, err = s.switchProviderForTurn(ctx, req.AgentID, *req.ProviderSwitch, req.ActiveTurnBehavior == "interrupt", caller)
-		if release != nil {
-			defer release()
-		}
-	} else {
-		mp, err = s.admitPrompt(req.AgentID)
-	}
+	chiefActor, _ := s.verifiedChiefActor(sink, "", false)
+	accepted, err := s.commands().sendAgentMessage(ctx, req, chiefActor)
+	var problem any
 	if err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
-			"requestId": req.RequestID,
-			"agentId":   req.AgentID,
-			"accepted":  false,
-			"error":     err.Error(),
-		})
-		return
+		problem = err.Error()
 	}
-	// The prompt is admitted from here until the handler is done with it: a sweep that starts
-	// between the load and the provider taking the work must not collect a runtime that is about
-	// to run, and a prompt that arrived during a collection has already waited for the release.
-	defer s.releasePromptAdmission(mp)
-
-	wantSteer := strings.EqualFold(strings.TrimSpace(req.ActiveTurnBehavior), "steer")
-	var change *turnTransition
-	if err = s.yieldChiefReview(ctx, mp); err == nil {
-		change, err = s.beginTurnTransition(ctx, mp, wantSteer)
-	}
-	if err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
-			"requestId": req.RequestID,
-			"agentId":   req.AgentID,
-			"accepted":  false,
-			"error":     err.Error(),
-		})
-		return
-	}
-
-	// Stamped before the prompt: the provider's turn_started event can fire while Prompt is still
-	// blocked, and the agent_update it triggers must already carry the new message time. Persist
-	// before advancing memory or dispatching: a failed key write must not start a turn.
-	ownerID := req.AgentID
-	stamped, stampErr := s.stampAgentPrompt(mp)
-	if stampErr != nil {
-		mp.transition.CompareAndSwap(change, nil)
-		slog.Warn("could not save agent message timestamp", "agentId", ownerID, "error", stampErr)
-		_ = s.sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
-			"requestId": req.RequestID,
-			"agentId":   req.AgentID,
-			"accepted":  false,
-			"error":     "save message timestamp: " + stampErr.Error(),
-		})
-		return
-	}
-
-	// The row goes in after the prompt is accepted but before the turn can be observed: the provider
-	// may echo it late or not at all, and the client that just sent it must be able to see it (and
-	// rewind to it) either way. Writing it after Prompt also covers the commands the provider
-	// answers itself — those come back with a row already, and storeSubmittedPromptRow leaves it
-	// alone, which is what keeps a rewind trigger off a message the provider never took ownership of.
-	if s.chief != nil {
-		s.chief.OnWebPromptSubmitted(mp.recordSnapshot(), text)
-	}
-	mp.session.SetNextOptimisticMessageID(optimisticMessageID)
-	// Node's steerOrReplaceActiveTurn returns {status:"inactive"} when the agent has no
-	// active turn, and the caller then starts a normal turn. Steering unconditionally
-	// would send `steer` to a provider whose turn already finished: pi accepts it as a
-	// queued message that never becomes a turn, so the user's second message silently
-	// disappears and the spinner never resolves.
-	var promptErr error
-	// joinRunningTurn records whether this send joined a turn that was already running. Only that
-	// case needs the agent_update below: every other path starts a turn, and the provider event loop
-	// broadcasts the running snapshot itself. Broadcasting twice would not just be redundant — the
-	// duplicate arrives after the client has opened the turn optimistically and re-describes it with
-	// a startedAt, which is the stamp the activity-continuity check reads as "the timer was running
-	// before the turn was authoritative".
-	turnID, _ := mp.session.ActiveTurn()
-	joinRunningTurn := wantSteer && turnID != ""
-	switch {
-	case joinRunningTurn:
-		promptErr = mp.session.Steer(ctx, text, images)
-	case turnID != "" || mp.session.Status() == "running":
-		// Other callers (including Chief) can start a turn outside the web request path.
-		mp.session.SetNextOptimisticMessageID("")
-		promptErr = errors.New("another turn is active")
-	default:
-		change.prompting.Store(true)
-		promptErr = s.promptSession(ctx, mp, text, images, optimisticMessageID)
-	}
-	mp.transition.CompareAndSwap(change, nil)
-	if promptErr != nil {
-		_ = s.sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
-			"requestId": req.RequestID,
-			"agentId":   req.AgentID,
-			"accepted":  false,
-			"error":     promptErr.Error(),
-		})
-		return
-	}
-
-	// The row goes in once the prompt is accepted but before the turn is observed: the provider may
-	// echo it late (the mock's "Delay synthetic user message by" directive) or never, and the client
-	// that just sent it has to be able to fetch the timeline and find it. A command the provider
-	// answers itself already wrote its own row inside Prompt, and storeSubmittedPromptRow leaves that
-	// one alone — which is what keeps a rewind trigger off a message the provider never owned.
-	if track {
-		track = false
-		if err := s.store.FinishDelivery(req.AgentID, optimisticMessageID, true); err != nil {
-			slog.Warn("could not confirm message receipt", "error", err)
-		}
-	}
-	s.appendSubmittedPromptRow(mp.recordSnapshot(), mp.session, optimisticMessageID, text)
-	s.persistProviderSwitchTimeline(mp)
-	if actor, _ := s.verifiedChiefActor(sink, "", false); actor == "" {
-		input := store.AgentInput{Timestamp: *stamped.LastUserMessageAt, Kind: "message", MessageID: optimisticMessageID, MessageDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(text)))}
-		if err := s.store.RecordAgentInput(req.AgentID, input); err != nil {
-			slog.Warn("could not record direct message reference", "agentId", req.AgentID, "error", err)
-		}
-	}
-
-	// A provider can accept the prompt and never start the turn. Without this wait the client shows
-	// "working" with no way to tell it apart from a hung agent, and the message appears to vanish.
-	// A steer has no new turn to wait for — the turn it joins is already running — so it is skipped.
-	if !wantSteer {
-		if startErr := s.waitForRunStart(ctx, req.AgentID, mp.recordSnapshot().Provider); startErr != nil {
-			_ = s.sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
-				"requestId": req.RequestID,
-				"agentId":   req.AgentID,
-				"accepted":  false,
-				"error":     startErr.Error(),
-			})
-			return
-		}
-	}
-
-	owner := mp.recordSnapshot()
-	before := owner.LastStatus
-	status := resolveAgentStatus(before, mp.session.Status())
-	sent, sentErr := s.projectSessionUpdate(mp, owner, func(rec *store.AgentRecord) {
-		// A terminal callback may have settled while Status was reading.
-		if rec.LastStatus == before {
-			rec.LastStatus = status
-		}
-	})
-	if sentErr != nil {
-		slog.Warn("could not save agent send status", "agentId", ownerID, "error", sentErr)
-	}
-
-	// A steer into a running turn produces no provider turn event, so nothing else would tell the
-	// clients that this agent has a new message time.
-	if joinRunningTurn && sentErr == nil {
-		s.broadcastAgentUpdate(sent)
-	}
-
-	s.maybeScheduleAgentAutoNameOnFirstMessage(req.AgentID, text)
-
 	_ = s.sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
-		"requestId": req.RequestID,
-		"agentId":   req.AgentID,
-		"accepted":  true,
-		"error":     nil,
+		"requestId": req.RequestID, "agentId": req.AgentID, "accepted": accepted, "error": problem,
 	})
 }
-
 func (s *Server) handleFetchAgentTimeline(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
 		RequestID   string `json:"requestId"`
@@ -3618,7 +3003,7 @@ func (s *Server) handleFetchAgentTimeline(ctx context.Context, sink frameSink, r
 	}
 
 	s.reloadExternallyModifiedPiRuntime(ctx, req.AgentID)
-	read, err := s.historyForRead(req.AgentID)
+	read, err := s.queries().agentHistoryForRead(req.AgentID)
 	if err != nil {
 		// Node's shape for an agent that cannot be loaded (session.ts): every required field present
 		// and empty. Leaving out agent/window/cursors/hasOlder/hasNewer made the client reject the
@@ -4991,7 +4376,7 @@ func (s *Server) broadcastSessionMsgContext(ctx context.Context, msgType string,
 	}
 
 	s.mu.Lock()
-	sinks := make([]frameSink, 0, len(s.connections)+len(s.mcpCaptureSinks))
+	sinks := make([]frameSink, 0, len(s.connections))
 	hasRelaySink := false
 	for sink, handshaked := range s.connections {
 		if !handshaked {
@@ -5004,12 +4389,6 @@ func (s *Server) broadcastSessionMsgContext(ctx context.Context, msgType string,
 		if s.isRelaySinkLocked(sink) {
 			hasRelaySink = true
 		}
-	}
-	for sink := range s.mcpCaptureSinks {
-		if _, already := s.connections[sink]; already {
-			continue
-		}
-		sinks = append(sinks, sink)
 	}
 	s.mu.Unlock()
 

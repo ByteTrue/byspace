@@ -65,60 +65,12 @@ func (s *Server) handleSetAgentModel(ctx context.Context, sink frameSink, raw js
 		ModelID          *string `json:"modelId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-
-	mp, release, err := s.beginAgentControl(req.AgentID, req.ExpectedProvider)
-	defer release()
-	if err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "set_agent_model_response", map[string]any{
-			"requestId": req.RequestID,
-			"agentId":   req.AgentID,
-			"accepted":  false,
-			"error":     err.Error(),
-		})
-		return
-	}
-
-	owner := mp.recordSnapshot()
-	selectedModel, modelApplied, applyErr := s.applyModelControl(ctx, mp, req.ModelID)
-
-	var selectedState *sdk.SessionState
-	if applyErr == nil {
-		selectedState, applyErr = s.agentControlState(ctx, mp)
-	}
-	if applyErr != nil && !modelApplied {
-		s.syncACPSelection(ctx, mp)
-		_ = s.sendSessionMsg(ctx, sink, "set_agent_model_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": applyErr.Error()})
-		return
-	}
-	if ownershipErr := s.checkAgentControl(mp); ownershipErr != nil {
-		_ = s.sendSessionMsg(ctx, sink, "set_agent_model_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": ownershipErr.Error()})
-		return
-	}
-
-	projection := agentControlProjection{
-		UpdatedAt:    time.Now().UTC().Format(time.RFC3339Nano),
-		Model:        selectedModel,
-		ModelApplied: true,
-		ResetModel:   normalizedControl(req.ModelID) == nil,
-		State:        selectedState,
-	}
-	projection.EffectiveFeatures, projection.FeatureUpdates, projection.SyncFeatures = effectiveFeatureSnapshot(mp.session)
-	recCopy, _, saveErr := s.persistAgentControlProjection(mp, owner, projection, false)
-	if saveErr != nil {
-		_ = s.sendSessionMsg(ctx, sink, "set_agent_model_response", map[string]any{
-			"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": saveErr.Error(),
-		})
-		return
-	}
-	// The response only reaches the caller. Every other client — including this one's replicas on
-	// other devices — keeps the old model until an agent_update says otherwise, which is what the
-	// composer renders from.
-	s.broadcastAgentUpdate(recCopy)
+	accepted, err := s.commands().setAgentModel(ctx, req.ExpectedProvider, req.AgentID, req.ModelID)
 	_ = s.sendSessionMsg(ctx, sink, "set_agent_model_response", map[string]any{
 		"requestId": req.RequestID,
 		"agentId":   req.AgentID,
-		"accepted":  applyErr == nil,
-		"error":     errorText(applyErr),
+		"accepted":  accepted,
+		"error":     errorText(err),
 	})
 }
 
@@ -138,73 +90,13 @@ func (s *Server) handleSetAgentThinking(ctx context.Context, sink frameSink, raw
 		ThinkingOptionID *string `json:"thinkingOptionId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-
-	mp, release, err := s.beginAgentControl(req.AgentID, req.ExpectedProvider)
-	defer release()
-	if err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "set_agent_thinking_response", map[string]any{
-			"requestId": req.RequestID,
-			"agentId":   req.AgentID,
-			"accepted":  false,
-			"error":     err.Error(),
-		})
-		return
-	}
-
-	owner := mp.recordSnapshot()
-	selectedThinking := normalizedControl(req.ThinkingOptionID)
-	level := ""
-	if selectedThinking != nil {
-		level = *selectedThinking
-	}
-	applyErr := mp.session.SetThinkingLevel(ctx, level)
-	thinkingApplied := applyErr == nil
-
-	var selectedState *sdk.SessionState
-	if applyErr == nil {
-		selectedState, applyErr = s.agentControlState(ctx, mp)
-	}
-	if applyErr != nil && !thinkingApplied {
-		s.syncACPSelection(ctx, mp)
-		_ = s.sendSessionMsg(ctx, sink, "set_agent_thinking_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": applyErr.Error()})
-		return
-	}
-	if ownershipErr := s.checkAgentControl(mp); ownershipErr != nil {
-		_ = s.sendSessionMsg(ctx, sink, "set_agent_thinking_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": ownershipErr.Error()})
-		return
-	}
-
-	projection := agentControlProjection{
-		UpdatedAt:        time.Now().UTC().Format(time.RFC3339Nano),
-		ThinkingOptionID: selectedThinking,
-		ThinkingApplied:  true,
-		State:            selectedState,
-	}
-	recCopy, _, saveErr := s.persistAgentControlProjection(mp, owner, projection, false)
-	if saveErr != nil {
-		_ = s.sendSessionMsg(ctx, sink, "set_agent_thinking_response", map[string]any{
-			"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": saveErr.Error(),
-		})
-		return
-	}
-	// A provider keeps the running turn on its original level and applies the new one next turn.
-	// Without telling the user, changing the level mid-turn looks like it did nothing.
-	midTurn := recCopy.LastStatus == "running"
-
-	s.broadcastAgentUpdate(recCopy)
-
-	var notice *agentnotices.Notice
-	if midTurn && applyErr == nil {
-		notice = &agentnotices.ThinkingAppliesNextTurn
-	}
+	accepted, notice, err := s.commands().setAgentThinking(ctx, req.ExpectedProvider, req.AgentID, req.ThinkingOptionID)
 	_ = s.sendSessionMsg(ctx, sink, "set_agent_thinking_response", map[string]any{
 		"requestId": req.RequestID,
 		"agentId":   req.AgentID,
-		"accepted":  applyErr == nil,
-		"error":     errorText(applyErr),
-		// Nullable and optional: nil is the correct absent value, and an empty object fails the
-		// discriminated union that validates this field.
-		"notice": agentnotices.ToPayload(notice),
+		"accepted":  accepted,
+		"error":     errorText(err),
+		"notice":    agentnotices.ToPayload(notice),
 	})
 }
 
@@ -216,78 +108,12 @@ func (s *Server) handleSetAgentMode(ctx context.Context, sink frameSink, raw jso
 		ModeID           string `json:"modeId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-
-	mp, release, err := s.beginAgentControl(req.AgentID, req.ExpectedProvider)
-	defer release()
-	if err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "set_agent_mode_response", map[string]any{
-			"requestId": req.RequestID,
-			"agentId":   req.AgentID,
-			"accepted":  false,
-			"error":     err.Error(),
-		})
-		return
-	}
-
-	owner := mp.recordSnapshot()
-	// Tell the provider when it can take a mode mid-session. Recording it and telling the user
-	// "applies next turn" was true for none of the providers: nothing ever read the new value.
-	setter, canSetMode := mp.session.(providers.ModeSetter)
-	var applyErr error
-	if canSetMode {
-		applyErr = setter.SetMode(ctx, req.ModeID)
-	} else {
-		// Launch-only settings require an explicit restart, never replacement of active work.
-		applyErr = fmt.Errorf("%w: %s reads its mode at launch", providers.ErrSettingNeedsRestart, mp.recordSnapshot().Provider)
-	}
-	modeApplied := applyErr == nil
-
-	var selectedState *sdk.SessionState
-	if applyErr == nil {
-		selectedState, applyErr = s.agentControlState(ctx, mp)
-	}
-	if applyErr != nil && !modeApplied {
-		s.syncACPSelection(ctx, mp)
-		_ = s.sendSessionMsg(ctx, sink, "set_agent_mode_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": applyErr.Error()})
-		return
-	}
-	if ownershipErr := s.checkAgentControl(mp); ownershipErr != nil {
-		_ = s.sendSessionMsg(ctx, sink, "set_agent_mode_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": ownershipErr.Error()})
-		return
-	}
-
-	modeCopy := req.ModeID
-	if selectedState != nil && selectedState.ModeID != "" {
-		modeCopy = selectedState.ModeID
-	}
-	projection := agentControlProjection{
-		UpdatedAt:   time.Now().UTC().Format(time.RFC3339Nano),
-		ModeID:      &modeCopy,
-		ModeApplied: true,
-		State:       selectedState,
-	}
-	recCopy, _, saveErr := s.persistAgentControlProjection(mp, owner, projection, false)
-	if saveErr != nil {
-		_ = s.sendSessionMsg(ctx, sink, "set_agent_mode_response", map[string]any{
-			"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": saveErr.Error(),
-		})
-		return
-	}
-	// Same as the thinking level: the running turn keeps its mode, and the user needs to know the
-	// change is not in effect yet.
-	midTurn := recCopy.LastStatus == "running"
-
-	s.broadcastAgentUpdate(recCopy)
-
-	var notice *agentnotices.Notice
-	if midTurn && applyErr == nil && s.recordProtocol(recCopy) != sdk.ProtocolClaudeStream {
-		notice = &agentnotices.ModeAppliesNextTurn
-	}
+	accepted, notice, err := s.commands().setAgentMode(ctx, req.ExpectedProvider, req.AgentID, req.ModeID)
 	_ = s.sendSessionMsg(ctx, sink, "set_agent_mode_response", map[string]any{
 		"requestId": req.RequestID,
 		"agentId":   req.AgentID,
-		"accepted":  applyErr == nil,
-		"error":     errorText(applyErr),
+		"accepted":  accepted,
+		"error":     errorText(err),
 		"notice":    agentnotices.ToPayload(notice),
 	})
 }
@@ -306,28 +132,15 @@ func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw
 	_ = json.Unmarshal(raw, &fields)
 	_, modelRequested := fields.Config["modelId"]
 	_, thinkingRequested := fields.Config["thinkingOptionId"]
-
-	mp, release, err := s.beginAgentControl(req.AgentID, req.ExpectedProvider)
-	defer release()
-	if err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "agent.config.apply.response", map[string]any{
-			"requestId": req.RequestID,
-			"agentId":   req.AgentID,
-			"accepted":  false,
-			"error":     err.Error(),
-		})
-		return
-	}
-
 	req.Config.ModelRequested = modelRequested
 	req.Config.ThinkingRequested = thinkingRequested
-	applyErr := s.applyAgentControls(ctx, mp, req.Config)
 
+	accepted, err := s.commands().applyAgentConfig(ctx, req.ExpectedProvider, req.AgentID, req.Config)
 	_ = s.sendSessionMsg(ctx, sink, "agent.config.apply.response", map[string]any{
 		"requestId": req.RequestID,
 		"agentId":   req.AgentID,
-		"accepted":  applyErr == nil,
-		"error":     errorText(applyErr),
+		"accepted":  accepted,
+		"error":     errorText(err),
 	})
 }
 
@@ -337,47 +150,19 @@ func (s *Server) handleDeleteAgent(ctx context.Context, sink frameSink, raw json
 		AgentID   string `json:"agentId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	// Check the protected session under the same reservation as the delete.
-	defer s.beginLifecycleMutation(req.AgentID)()
-	rec, err := s.store.GetAgent(req.AgentID)
-	if err == nil && rec != nil && agentlabels.IsChiefMainSession(rec.Labels) {
-		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
-			"requestId": req.RequestID, "requestType": "delete_agent_request",
-			"code": "chief_main_session", "error": "Chief main session cannot be deleted",
-		})
-		return
-	}
-	if err == nil {
-		err = s.store.DeleteAgent(req.AgentID)
-	}
-	if err != nil {
-		slog.Warn("could not delete agent", "agentId", req.AgentID, "error", err)
-		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
-			"requestId": req.RequestID, "requestType": "delete_agent_request",
-			"code": "agent_delete_storage", "error": "Could not delete agent",
-		})
-		return
-	}
-	s.mu.Lock()
-	mp := s.agentRuntime.take(req.AgentID)
-	s.mu.Unlock()
-
-	// Tell every connected client to drop this agent's subagents before the session goes away.
-	// Otherwise the Subagents panel keeps rows for a parent that no longer exists, and they can
-	// never be cleared because the parent they point at is gone.
-	if mp != nil && mp.session != nil {
-		for _, sub := range mp.session.ListSubagents(req.AgentID) {
-			s.broadcastSessionMsg("agent.provider_subagents.update", map[string]any{
-				"kind":          "remove",
-				"parentAgentId": req.AgentID,
-				"subagentId":    sub.ID,
-			})
+	if err := s.commands().deleteAgent(ctx, req.AgentID); err != nil {
+		code, message, cause := deleteRPCFailure(err)
+		logErr := err
+		if cause != nil {
+			logErr = cause
 		}
-		_ = mp.closeSession()
+		slog.Warn("could not delete agent", "agentId", req.AgentID, "code", code, "error", logErr)
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId": req.RequestID, "requestType": "delete_agent_request",
+			"code": code, "error": message,
+		})
+		return
 	}
-	s.revokeAgentMCPTokenQuietly(req.AgentID)
-	s.revokeAgentCredentialQuietly(req.AgentID)
-
 	_ = s.sendSessionMsg(ctx, sink, "agent_deleted", map[string]any{
 		"agentId":   req.AgentID,
 		"requestId": req.RequestID,
@@ -410,7 +195,7 @@ func (s *Server) handleArchiveAgent(ctx context.Context, sink frameSink, raw jso
 		AgentID   string `json:"agentId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	if _, err := s.archiveAgentLifecycle(ctx, req.AgentID, req.RequestID); err != nil {
+	if _, err := s.commands().archiveAgent(ctx, req.AgentID, req.RequestID); err != nil {
 		code, message := archiveRPCFailure(err)
 		slog.Warn("could not archive agent", "agentId", req.AgentID, "code", code, "error", err)
 		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
@@ -482,10 +267,8 @@ func (s *Server) handleUpdateAgent(ctx context.Context, sink frameSink, raw json
 	}
 	_ = json.Unmarshal(raw, &req)
 
-	patch := agentlabels.StripReserved(req.Labels)
-	var reviewKey *string
-	followID, adopting := req.Labels[agentlabels.ChiefFollowAgentIDLabel]
-	if adopting {
+	var adoption *agentAdoption
+	if followID, adopting := req.Labels[agentlabels.ChiefFollowAgentIDLabel]; adopting {
 		actor, err := s.verifiedChiefActor(sink, followID, true)
 		chief, readErr := s.store.GetAgent(actor)
 		if err != nil || actor != followID || readErr != nil || chief == nil || chief.ArchivedAt != nil || !agentlabels.IsChiefMainSession(chief.Labels) {
@@ -495,34 +278,14 @@ func (s *Server) handleUpdateAgent(ctx context.Context, sink frameSink, raw json
 			})
 			return
 		}
-		patch[agentlabels.ChiefFollowAgentIDLabel] = actor
-		reviewKey = s.chief.reviewDestination(*chief)
+		adoption = &agentAdoption{Actor: actor, FollowID: followID, ReviewKey: s.chief.reviewDestination(*chief)}
 	}
-	updatedRec, changed, err := s.store.UpdateAgent(req.AgentID, func(rec *store.AgentRecord) bool {
-		if adopting {
-			if rec.ArchivedAt != nil || agentlabels.IsChiefSession(rec.Labels) {
-				return false
-			}
-			if chiefAssociationID(*rec) != followID || rec.ChiefReviewKey == nil {
-				rec.ChiefReviewKey = reviewKey
-				rec.ChiefAdoptionID = newMessageID()
-			}
-		}
-		if req.Name != nil {
-			rec.Title = req.Name
-			rec.ManualTitleSet = true
-		}
-		if req.Labels != nil {
-			rec.Labels = mergeLabelPatch(rec.Labels, patch)
-		}
-		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-		return true
+	err := s.commands().updateAgent(agentUpdateInput{
+		AgentID: req.AgentID,
+		Name:    req.Name,
+		Labels:  req.Labels,
+		Adopt:   adoption,
 	})
-	if err == nil && updatedRec == nil {
-		err = errors.New("Agent not found")
-	} else if err == nil && !changed {
-		err = errors.New("Cannot adopt a Chief session or an archived Agent")
-	}
 	if err != nil {
 		_ = s.sendSessionMsg(ctx, sink, "update_agent_response", map[string]any{
 			"requestId": req.RequestID,
@@ -532,15 +295,6 @@ func (s *Server) handleUpdateAgent(ctx context.Context, sink frameSink, raw json
 		})
 		return
 	}
-
-	s.mu.Lock()
-	if mp, ok := s.agents[req.AgentID]; ok {
-		mp.replaceRecord(*updatedRec)
-	}
-	s.mu.Unlock()
-
-	// The response answers the caller; other clients keep the old title until a refetch without this.
-	s.broadcastAgentUpdate(*updatedRec)
 	_ = s.sendSessionMsg(ctx, sink, "update_agent_response", map[string]any{
 		"requestId": req.RequestID,
 		"agentId":   req.AgentID,
@@ -1025,7 +779,7 @@ func (s *Server) handleScheduleMessage(ctx context.Context, sink frameSink, msgT
 		if req.Target.Type == "self" {
 			req.Target = schedule.Target{Type: "agent", AgentID: req.Target.AgentID}
 		}
-		created, err := s.schedules.Create(schedule.CreateInput{
+		created, err := s.commands().createSchedule(schedule.CreateInput{
 			Name:        req.Name,
 			Prompt:      req.Prompt,
 			Cadence:     req.Cadence,
@@ -1045,18 +799,11 @@ func (s *Server) handleScheduleMessage(ctx context.Context, sink frameSink, msgT
 		})
 
 	case "schedule/list":
-		list, err := s.schedules.List()
+		checker := s.scopeCheckerForRequest(ctx, sink)
+		summaries, err := s.queries().listSchedules(checker)
 		if err != nil {
 			emitErr(err)
 			return
-		}
-		checker := s.scopeCheckerForRequest(ctx, sink)
-		summaries := make([]schedule.Summary, 0, len(list))
-		for _, item := range list {
-			if checker != nil && !checker.allowsScheduleTarget(item.Target) {
-				continue
-			}
-			summaries = append(summaries, item.ToSummary())
 		}
 		_ = s.sendSessionMsg(ctx, sink, "schedule/list/response", map[string]any{
 			"requestId": base.RequestID,
@@ -1065,7 +812,7 @@ func (s *Server) handleScheduleMessage(ctx context.Context, sink frameSink, msgT
 		})
 
 	case "schedule/inspect":
-		sched, err := s.schedules.Inspect(schedID)
+		sched, err := s.queries().inspectSchedule(schedID)
 		if err != nil {
 			emitErr(err)
 			return
@@ -1077,7 +824,7 @@ func (s *Server) handleScheduleMessage(ctx context.Context, sink frameSink, msgT
 		})
 
 	case "schedule/logs":
-		runs, err := s.schedules.Logs(schedID)
+		runs, err := s.queries().scheduleLogs(schedID)
 		if err != nil {
 			emitErr(err)
 			return
@@ -1089,7 +836,7 @@ func (s *Server) handleScheduleMessage(ctx context.Context, sink frameSink, msgT
 		})
 
 	case "schedule/pause":
-		sched, err := s.schedules.Pause(schedID)
+		sched, err := s.commands().pauseSchedule(schedID)
 		if err != nil {
 			emitErr(err)
 			return
@@ -1101,7 +848,7 @@ func (s *Server) handleScheduleMessage(ctx context.Context, sink frameSink, msgT
 		})
 
 	case "schedule/resume":
-		sched, err := s.schedules.Resume(schedID)
+		sched, err := s.commands().resumeSchedule(schedID)
 		if err != nil {
 			emitErr(err)
 			return
@@ -1113,7 +860,7 @@ func (s *Server) handleScheduleMessage(ctx context.Context, sink frameSink, msgT
 		})
 
 	case "schedule/delete":
-		if err := s.schedules.Delete(schedID); err != nil {
+		if err := s.commands().deleteSchedule(schedID); err != nil {
 			emitErr(err)
 			return
 		}
@@ -1126,7 +873,7 @@ func (s *Server) handleScheduleMessage(ctx context.Context, sink frameSink, msgT
 	case "schedule/run-once":
 		// The run belongs to the daemon, not to this connection: a client that goes away mid-run
 		// must not cancel the agent it started.
-		sched, err := s.schedules.RunOnce(context.WithoutCancel(ctx), schedID)
+		sched, err := s.commands().runScheduleOnce(ctx, schedID)
 		if err != nil {
 			emitErr(err)
 			return
@@ -1143,7 +890,7 @@ func (s *Server) handleScheduleMessage(ctx context.Context, sink frameSink, msgT
 			emitErr(err)
 			return
 		}
-		sched, err := s.schedules.Update(update)
+		sched, err := s.commands().updateSchedule(update)
 		if err != nil {
 			emitErr(err)
 			return
@@ -1273,78 +1020,13 @@ func (s *Server) handleAgentPermissionResponse(ctx context.Context, sink frameSi
 			"requestId": req.RequestID, "requestType": "agent.permission.respond.request", "error": problem,
 		})
 	}
-	if req.Response["behavior"] != "allow" && req.Response["behavior"] != "deny" {
-		reject("Invalid permission response")
-		return
-	}
 	actor, _ := s.verifiedChiefActor(sink, "", false)
-	mp := s.runtimeForRead(req.AgentID)
-	if mp == nil {
-		reject("Request is no longer pending")
-		return
-	}
-	mp.permissionMu.Lock()
-	defer mp.permissionMu.Unlock()
-	var pending map[string]any
-	for _, p := range mp.session.PendingPermissions() {
-		if p["id"] == req.RequestID {
-			pending = p
-			break
-		}
-	}
-	if pending == nil {
-		reject("Request is no longer pending")
-		return
-	}
-	if actor != "" && !canAnswerQuestion(actor, mp.recordSnapshot(), pending, req.Response) {
-		reject("Only the user can decide this permission request")
-		return
-	}
-	if err := mp.session.RespondToPermission(req.RequestID, req.Response); err != nil {
+	if err := s.commands().respondPermission(ctx, req.AgentID, req.RequestID, req.Response, actor); err != nil {
 		reject(err.Error())
 		return
 	}
-	input := store.AgentInput{ActorAgentID: actor, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), RequestID: req.RequestID}
-	input.Kind = "response"
-	input.RequestKind, _ = pending["kind"].(string)
-	input.Behavior, _ = req.Response["behavior"].(string)
-	input.SelectedActionID, _ = req.Response["selectedActionId"].(string)
-	if input.RequestKind == "question" && input.Behavior == "allow" {
-		updated, _ := req.Response["updatedInput"].(map[string]any)
-		input.Answers, _ = updated["answers"].(map[string]any)
-	}
-	if err := s.store.RecordAgentInput(req.AgentID, input); err != nil {
-		slog.Warn("could not record permission decision", "agentId", req.AgentID, "error", err)
-	}
 	_ = s.sendSessionMsg(ctx, sink, "agent.permission.respond.response", map[string]any{
 		"agentId": req.AgentID, "requestId": req.RequestID,
-	})
-	// Native admission does not imply settlement (or that the current stage is final).
-	if admission, ok := mp.session.(interface{ PermissionResponsesAreAdmissions() bool }); ok && admission.PermissionResponsesAreAdmissions() {
-		return
-	}
-	// An accepted response need not produce a separate provider resolution event.
-	if len(mp.session.PendingPermissions()) == 0 {
-		s.clearAgentPermissionAttention(req.AgentID)
-	}
-	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
-	s.broadcastSessionMsg("agent_stream", map[string]any{
-		"agentId":   req.AgentID,
-		"provider":  mp.recordSnapshot().Provider,
-		"timestamp": nowStr,
-		"event": map[string]any{
-			"type":       "permission_resolved",
-			"provider":   mp.recordSnapshot().Provider,
-			"requestId":  req.RequestID,
-			"resolution": req.Response,
-		},
-	})
-	// The permission store keys off this dedicated message; the stream event only updates the
-	// inline card.
-	s.broadcastSessionMsg("agent_permission_resolved", map[string]any{
-		"agentId":    req.AgentID,
-		"requestId":  req.RequestID,
-		"resolution": req.Response,
 	})
 }
 

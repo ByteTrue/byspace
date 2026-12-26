@@ -838,7 +838,6 @@ func (s *Server) dropSinkStateLocked(sink frameSink) {
 	delete(s.tunnelExposureSubscriptions, sink)
 	delete(s.relayAuthPending_, sink)
 	delete(s.relayPasswordAuthed, sink)
-	delete(s.mcpCaptureSinks, sink)
 }
 
 // cleanupConnection releases every resource a connection owns on every disconnect path: direct,
