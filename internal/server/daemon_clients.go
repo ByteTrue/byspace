@@ -852,8 +852,17 @@ func (s *Server) cleanupConnection(sink frameSink) {
 	}
 	s.mu.Lock()
 	_, wasConnected := s.connections[sink]
+	sessionID := ""
+	if meta := s.sinkClients[sink]; meta != nil {
+		sessionID = meta.SessionID
+	}
 	// Detach before deleting transport state: the session records the last transport for Devices.
 	s.detachClientSinkLocked(sink)
+	sessionEnded := false
+	if sessionID != "" {
+		session, active := s.clientSessions[sessionID]
+		sessionEnded = !active || session == nil || len(session.Sinks) == 0
+	}
 	s.dropSinkStateLocked(sink)
 
 	var callbacks []func()
@@ -911,6 +920,9 @@ func (s *Server) cleanupConnection(sink frameSink) {
 	}
 	// Virtual sinks multiplexed over this socket close with their parent.
 	s.closeHostLinkChannelsForSink(sink)
+	if sessionEnded && sessionID != "" && s.networkTunnel != nil {
+		s.networkTunnel.revokeSession(sessionID)
+	}
 	s.relayAuthForget(sink)
 	if wasConnected {
 		s.notifyConnectedClientsChanged()

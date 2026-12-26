@@ -126,6 +126,9 @@ func validateHostEndpoint(endpoint string) error {
 	if err != nil || parsed.Hostname() == "" || parsed.Port() == "" {
 		return invalidHostConnection()
 	}
+	if isUnspecifiedHost(parsed.Hostname()) {
+		return invalidHostConnection()
+	}
 	if err := validateHostPort(parsed.Port()); err != nil {
 		return err
 	}
@@ -237,6 +240,9 @@ func parseTCPHostTarget(input string) (*hostTarget, error) {
 func parseWebSocketHostTarget(input string) (*hostTarget, error) {
 	uri, err := url.Parse(input)
 	if err != nil || (uri.Scheme != "ws" && uri.Scheme != "wss") || uri.Hostname() == "" {
+		return nil, invalidHostConnection()
+	}
+	if isUnspecifiedHost(uri.Hostname()) {
 		return nil, invalidHostConnection()
 	}
 	if uri.User != nil || uri.Fragment != "" {
@@ -544,6 +550,9 @@ func parseSSHHostTarget(input string) (*hostTarget, error) {
 	hostname, err := validateSshHost(uri.Hostname())
 	if err != nil {
 		return nil, err
+	}
+	if isUnspecifiedHost(hostname) {
+		return nil, invalidHostConnection()
 	}
 	username := ""
 	if uri.User != nil {
