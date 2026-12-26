@@ -75,6 +75,7 @@ func checkCompletionRecordUpdate(t *testing.T, updatedID string) {
 	srv.connections[sink] = true
 	srv.timelineViews[sink] = map[string]bool{rec.ID: true}
 	srv.mu.Unlock()
+	srv.markDirectorySubscribed(sink, true, false)
 
 	const (
 		turnID = "turn-completion-record-race"

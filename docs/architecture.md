@@ -312,7 +312,12 @@ messages or transfers.
 
 There are none to honor locally: app and daemon ship together, so a wire change lands on both sides in the same commit. [protocol-compatibility.md](protocol-compatibility.md) owns the rules and the reasoning.
 
-A daemon-pushed event reaches every handshaked socket. `broadcastSessionMsg` (`internal/server/server.go:3752`) filters only `agent_stream`, by the per-sink timeline view a client asked for; every other type is unconditional. `session.events.set_subscription.request` is answered but not stored, so the subscription list a client sends has no effect on delivery — do not add a gate there expecting it to be enforced.
+Delivery follows subscription ownership as defined in
+[protocol-compatibility.md](protocol-compatibility.md#subscription-ownership): directory, terminal,
+label, and agent-stream events reach only their subscribed sockets. `broadcastSessionMsg` still
+delivers its remaining broadcast types to every handshaked socket.
+`session.events.set_subscription.request` is answered but not stored, so the subscription list a
+client sends has no effect on delivery — do not add a gate there expecting it to be enforced.
 
 ## System notifications
 

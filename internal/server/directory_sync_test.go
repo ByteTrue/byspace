@@ -179,6 +179,8 @@ func TestBroadcastStampsSequenceOnlyForCursorSinks(t *testing.T) {
 	srv.connections[plain] = true
 	srv.directorySyncSinks[sequenced] = true
 	srv.mu.Unlock()
+	srv.markDirectorySubscribed(sequenced, true, true)
+	srv.markDirectorySubscribed(plain, true, true)
 
 	srv.broadcastProjectUpsert(map[string]any{"projectId": "prj_1", "projectDisplayName": "one"})
 

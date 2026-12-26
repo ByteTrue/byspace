@@ -131,27 +131,64 @@ func (s *Server) handleHTTPTerminalActivity(w http.ResponseWriter, r *http.Reque
 
 func (s *Server) broadcastTerminalsChanged(cwd, workspaceID string) {
 	nowMs := time.Now().UnixMilli()
+	type terminalDirectoryTarget struct {
+		sink   frameSink
+		scopes []terminalDirectorySubscription
+	}
 	s.mu.Lock()
 	terminals := make([]*terminal.Session, 0, len(s.terminals))
 	for _, t := range s.terminals {
-		if workspaceID != "" && t.WorkspaceID != "" && t.WorkspaceID != workspaceID {
+		if t != nil {
+			terminals = append(terminals, t)
+		}
+	}
+	targets := make([]terminalDirectoryTarget, 0)
+	for sink, handshaked := range s.connections {
+		if !handshaked {
 			continue
 		}
-		terminals = append(terminals, t)
+		scopes := s.terminalDirectorySubscribers[sink]
+		if len(scopes) == 0 {
+			continue
+		}
+		matching := make([]terminalDirectorySubscription, 0, len(scopes))
+		for _, scope := range scopes {
+			if terminalDirectoryScopeMatchesEvent(scope, cwd, workspaceID) {
+				matching = append(matching, scope)
+			}
+		}
+		if len(matching) > 0 {
+			targets = append(targets, terminalDirectoryTarget{sink: sink, scopes: matching})
+		}
 	}
 	s.mu.Unlock()
-	list := make([]map[string]any, 0, len(terminals))
-	for _, t := range terminals {
-		list = append(list, terminalInfoPayload(t, nowMs))
-	}
 
-	payload := map[string]any{
-		"terminals": list,
+	if len(targets) > 0 {
+		type terminalEntry struct {
+			session *terminal.Session
+			payload map[string]any
+		}
+		entries := make([]terminalEntry, 0, len(terminals))
+		for _, t := range terminals {
+			if workspaceID != "" && t.WorkspaceID != "" && t.WorkspaceID != workspaceID {
+				continue
+			}
+			entries = append(entries, terminalEntry{session: t, payload: terminalInfoPayload(t, nowMs)})
+		}
+		for _, target := range targets {
+			list := make([]map[string]any, 0, len(entries))
+			for _, entry := range entries {
+				if terminalMatchesAnyDirectoryScope(entry.session, target.scopes) {
+					list = append(list, entry.payload)
+				}
+			}
+			payload := map[string]any{"terminals": list}
+			if cwd != "" {
+				payload["cwd"] = cwd
+			}
+			_ = s.sendSessionMsg(context.Background(), target.sink, "terminals_changed", payload)
+		}
 	}
-	if cwd != "" {
-		payload["cwd"] = cwd
-	}
-	s.broadcastSessionMsg("terminals_changed", payload)
 	// Written on every membership change: the tabs that existed when the process died are what
 	// the user expects to find when the daemon comes back.
 	s.persistTerminalSessions()

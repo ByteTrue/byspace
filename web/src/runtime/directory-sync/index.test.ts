@@ -510,6 +510,49 @@ describe("DirectorySync session readiness", () => {
     await directory.refreshAll();
 
     expect(connection.lastAgentOptions).toMatchObject({ subscribe: {} });
+    expect(connection.lastWorkspaceOptions).toMatchObject({ subscribe: {} });
+    directory.dispose();
+  });
+
+  it("re-establishes directory subscriptions after reconnect", async () => {
+    const serverId = "reconnected-directory-subscription";
+    const { connection, directory } = createDirectory(serverId);
+    const store = useSessionStore.getState();
+    store.initializeSession(serverId, connection, 1);
+    store.updateSessionServerInfo(serverId, {
+      serverId,
+      hostname: null,
+      version: "test",
+    });
+
+    directory.setDemand({}, true);
+    await directory.refreshDemand();
+    await expect.poll(() => connection.fetchAgentsCalls).toBe(1);
+    await expect.poll(() => connection.fetchWorkspacesCalls).toBe(1);
+    expect(connection.lastAgentOptions).toMatchObject({ subscribe: {} });
+    expect(connection.lastWorkspaceOptions).toMatchObject({ subscribe: {} });
+
+    directory.connectionChanged({
+      daemonConnection: null,
+      status: "offline",
+      source: { connectionGeneration: 1, connectionEpoch: 1 },
+    });
+    directory.connectionChanged({
+      daemonConnection: connection,
+      status: "online",
+      source: { connectionGeneration: 2, connectionEpoch: 1 },
+    });
+    store.updateSessionConnection(serverId, connection, 2);
+    store.updateSessionServerInfo(serverId, {
+      serverId,
+      hostname: null,
+      version: "test",
+    });
+
+    await expect.poll(() => connection.fetchAgentsCalls).toBe(2);
+    await expect.poll(() => connection.fetchWorkspacesCalls).toBe(2);
+    expect(connection.lastAgentOptions).toMatchObject({ subscribe: {} });
+    expect(connection.lastWorkspaceOptions).toMatchObject({ subscribe: {} });
     directory.dispose();
   });
 

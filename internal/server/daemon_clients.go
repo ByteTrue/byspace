@@ -788,6 +788,8 @@ func (s *Server) dropSinkStateLocked(sink frameSink) {
 	delete(s.sinkServesHostLink, sink)
 	delete(s.ownerSinks, sink)
 	delete(s.directorySyncSinks, sink)
+	delete(s.directorySubscribers, sink)
+	delete(s.terminalDirectorySubscribers, sink)
 	delete(s.labelSubscribers, sink)
 	delete(s.terminalDelivered, sink)
 	delete(s.pendingChallenges, sink)

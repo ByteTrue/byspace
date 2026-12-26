@@ -338,6 +338,7 @@ func idleTestSink(t *testing.T, srv *Server) *recordingSink {
 	srv.mu.Lock()
 	srv.connections[sink] = true
 	srv.mu.Unlock()
+	srv.markDirectorySubscribed(sink, true, true)
 	return sink
 }
 

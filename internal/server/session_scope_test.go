@@ -101,6 +101,20 @@ func newSessionScopeFixture(t *testing.T) *sessionScopeFixture {
 	if scopePayload["updated"] != true {
 		t.Fatalf("scope set = %+v", scopePayload)
 	}
+	sendSessionFrame(t, ctx, f.scopedWS, map[string]any{
+		"type": "fetch_agents_request", "requestId": "scope_subscribe_agents",
+		"scope": "active", "subscribe": map[string]any{},
+	})
+	_ = readUntilSessionType(t, ctx, f.scopedWS, "fetch_agents_response", "")
+	sendSessionFrame(t, ctx, f.scopedWS, map[string]any{
+		"type": "fetch_workspaces_request", "requestId": "scope_subscribe_workspaces",
+		"subscribe": map[string]any{},
+	})
+	_ = readUntilSessionType(t, ctx, f.scopedWS, "fetch_workspaces_response", "")
+	sendSessionFrame(t, ctx, f.scopedWS, map[string]any{
+		"type": "subscribe_terminals_request", "cwd": dirA, "workspaceId": workspaceA.WorkspaceID,
+	})
+	_ = readUntilSessionType(t, ctx, f.scopedWS, "list_terminals_response", "")
 	return f
 }
 

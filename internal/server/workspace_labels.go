@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"sort"
-	"strings"
 	"sync"
 
 	"github.com/ByteTrue/byspace/internal/store"
@@ -87,20 +86,6 @@ func applyWorkspaceLabelChange(state map[string]store.LabelDefinition, change wo
 		}
 		state[store.LabelKey(change.label.Name)] = change.label
 	}
-}
-
-func workspaceLabelSubscribes(raw json.RawMessage) bool {
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" || trimmed[0] != '{' {
-		return false
-	}
-	var subscribe struct {
-		SubscriptionID string `json:"subscriptionId"`
-	}
-	if err := json.Unmarshal(raw, &subscribe); err != nil {
-		return false
-	}
-	return strings.TrimSpace(subscribe.SubscriptionID) != ""
 }
 
 // reconcileLocked aligns the journal with the catalog read from the store. Assumes ops is held.

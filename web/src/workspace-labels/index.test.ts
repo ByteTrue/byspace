@@ -514,6 +514,59 @@ function waitForHostLabels(serverId: string, expected: LabelListResult["labels"]
 }
 
 describe("workspace label connection sync", () => {
+  test("reconnect reuses the saved cursor and resumes live updates", async () => {
+    const serverId = "workspace-labels-reconnect";
+    const first = createLabelConnection("workspace-labels-reconnect-first");
+    const second = createLabelConnection("workspace-labels-reconnect-second");
+    await first.connect();
+    await second.connect();
+    try {
+      const connecting = workspaceLabels.connect({ serverId, connection: first.connection });
+      const initialRequests = first.listRequests();
+      expect(initialRequests).toHaveLength(1);
+      expect(initialRequests[0].sync).toBeUndefined();
+      first.receiveListResponse(
+        labelSnapshot(initialRequests[0].requestId, "gen-1", 2, [{ name: "A", color: "red" }]),
+      );
+      await connecting;
+      expect(useWorkspaceLabels.getState().hosts[serverId]?.status).toBe("online");
+
+      workspaceLabels.disconnect(serverId);
+      expect(useWorkspaceLabels.getState().hosts[serverId]?.status).toBe("offline");
+
+      const reconnecting = workspaceLabels.connect({ serverId, connection: second.connection });
+      const resumedRequests = second.listRequests();
+      expect(resumedRequests).toHaveLength(1);
+      expect(resumedRequests[0].sync).toEqual({ generation: "gen-1", afterSeq: 2 });
+      second.receiveListResponse({
+        requestId: resumedRequests[0].requestId,
+        labels: [{ name: "B", color: "sky" }],
+        sync: { mode: "changes", generation: "gen-1", headSeq: 3, removals: [] },
+      });
+      await reconnecting;
+      expect(useWorkspaceLabels.getState().hosts[serverId]?.labels).toEqual([
+        { name: "A", color: "red" },
+        { name: "B", color: "sky" },
+      ]);
+
+      second.receiveUpdate({
+        kind: "upsert",
+        label: { name: "C", color: "amber" },
+        generation: "gen-1",
+        seq: 4,
+      });
+      expect(useWorkspaceLabels.getState().hosts[serverId]?.labels).toEqual([
+        { name: "A", color: "red" },
+        { name: "B", color: "sky" },
+        { name: "C", color: "amber" },
+      ]);
+    } finally {
+      workspaceLabels.disconnect(serverId);
+      await first.close();
+      await second.close();
+    }
+  });
+
   test("overlapping list responses never overwrite a newer snapshot", async () => {
     const serverId = "workspace-labels-overlap";
     const fake = createLabelConnection("workspace-labels-overlap");
