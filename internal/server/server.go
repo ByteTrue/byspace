@@ -600,16 +600,10 @@ type Server struct {
 	updateWatchInterval time.Duration
 	updateWatchOnce     sync.Once
 	// notifiedChildren records which (child, reason) pairs already prompted their parent.
-	notifiedChildren   map[string]bool
-	notifiedChildrenMu sync.Mutex
-	scriptPorts        *servicePortAllocator
-	idempotentAgents   map[string]string
-	cachedPiModels     []pi.CatalogModel
-	// cachedPiModelsCwd records which directory the cached model list was probed in: a different
-	// project can expose different models, so the cache must not outlive its context.
-	cachedPiModelsCwd    string
-	cachedPiLaunch       string
-	cachedPiCommands     []pi.SlashCommand
+	notifiedChildren     map[string]bool
+	notifiedChildrenMu   sync.Mutex
+	scriptPorts          *servicePortAllocator
+	idempotentAgents     map[string]string
 	providerAvailability providerAvailabilityState
 	// providerCatalogMu guards providerCatalogValue, which is the provider snapshot served to
 	// clients. It has its own lock: building one shells out to every provider CLI, and holding s.mu
@@ -1965,12 +1959,6 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		}
 		_ = json.Unmarshal(raw, &refreshReq)
 
-		s.mu.Lock()
-		s.cachedPiModels = nil
-		if strings.TrimSpace(refreshReq.Cwd) != "" {
-			s.cachedPiModelsCwd = refreshReq.Cwd
-		}
-		s.mu.Unlock()
 		// A targeted refresh must not trigger discovery for providers outside the request.
 		// The cache merge retains every untouched provider and keeps prior usable metadata
 		// for a provider whose new probe fails.
