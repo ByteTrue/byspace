@@ -904,6 +904,7 @@ func (s *Server) Close() error {
 			slog.Warn("could not clear agent MCP capability tokens", "error", err)
 		}
 	}
+	s.clearAgentCredentials()
 	if s.networkTunnel != nil {
 		s.networkTunnel.close()
 	}
@@ -4252,6 +4253,7 @@ func (s *Server) startNewAgent(rec store.AgentRecord) (*managedPi, error) {
 	sess, rec, err := s.prepareAgentSession(rec)
 	if err != nil {
 		s.revokeAgentMCPTokenQuietly(rec.ID)
+		s.revokeAgentCredentialQuietly(rec.ID)
 		return nil, err
 	}
 	return s.commitNewAgent(rec, sess)
@@ -4260,6 +4262,7 @@ func (s *Server) startNewAgent(rec store.AgentRecord) (*managedPi, error) {
 func (s *Server) commitNewAgent(rec store.AgentRecord, sess providers.ManagedSession) (*managedPi, error) {
 	if err := s.store.UpsertAgent(rec); err != nil {
 		s.revokeAgentMCPTokenQuietly(rec.ID)
+		s.revokeAgentCredentialQuietly(rec.ID)
 		return nil, errors.Join(err, closeProviderAndWait(sess))
 	}
 	mp, err := s.registerAgentSession(rec, sess)
@@ -4295,11 +4298,13 @@ func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	sess, rec, err := s.prepareAgentSession(rec)
 	if err != nil {
 		s.revokeAgentMCPTokenQuietly(rec.ID)
+		s.revokeAgentCredentialQuietly(rec.ID)
 		return nil, err
 	}
 	rec, err = s.commitPreparedRestore(before, rec)
 	if err != nil {
 		s.revokeAgentMCPTokenQuietly(rec.ID)
+		s.revokeAgentCredentialQuietly(rec.ID)
 		return nil, errors.Join(err, closeProviderAndWait(sess))
 	}
 	return s.registerAgentSession(rec, sess)
@@ -4318,6 +4323,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 	if s.closing {
 		s.mu.Unlock()
 		s.revokeAgentMCPTokenQuietly(rec.ID)
+		s.revokeAgentCredentialQuietly(rec.ID)
 		return nil, errors.Join(errors.New("server is closing"), closeProviderAndWait(sess))
 	}
 	persistInitially := rec.Persistence == nil && s.registerAgentPersistence()
@@ -4788,6 +4794,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			delete(s.agents, rec.ID)
 			s.mu.Unlock()
 			s.revokeAgentMCPTokenQuietly(rec.ID)
+			s.revokeAgentCredentialQuietly(rec.ID)
 			if persistErr != nil {
 				// The process is gone even if its segment changed or the write
 				// failed. Release existing waits without claiming a failed turn.
@@ -6495,6 +6502,7 @@ func (s *Server) ensureUnarchivedAgentLoaded(agentID string) (*managedPi, error)
 			_ = mp.closeSession()
 		}
 		s.revokeAgentMCPTokenQuietly(agentID)
+		s.revokeAgentCredentialQuietly(agentID)
 		return nil, fmt.Errorf("agent is archived: %s", agentID)
 	}
 	return mp, nil
@@ -6850,6 +6858,7 @@ func (s *Server) discardCreatedAgent(mp *managedPi, agentID string) {
 		_ = mp.closeSession()
 	}
 	s.revokeAgentMCPTokenQuietly(agentID)
+	s.revokeAgentCredentialQuietly(agentID)
 	if err := s.store.DeleteAgent(agentID); err != nil {
 		slog.Warn("could not delete discarded agent record", "agentId", agentID, "error", err)
 	}

@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http/httptest"
 	"os"
@@ -47,20 +49,33 @@ func profileCLI(t *testing.T, args ...string) string {
 func bindProfileCaller(t *testing.T, addr string) string {
 	t.Helper()
 	id := profileCLI(t, "run", "--addr", addr, "--cwd", t.TempDir(), "--provider", "mock", "-d", "delegate")
-	files, err := filepath.Glob(filepath.Join(os.Getenv("BYSPACE_HOME"), "agent-credentials", "*.json"))
-	if err != nil || len(files) != 1 {
-		t.Fatalf("expected one test agent credential: %v", err)
-	}
-	raw, err := os.ReadFile(files[0])
+	digest := sha256.Sum256([]byte(id))
+	path := filepath.Join(os.Getenv("BYSPACE_HOME"), "agent-credentials", hex.EncodeToString(digest[:])+".json")
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var caller struct{ AgentID, Credential string }
-	if json.Unmarshal(raw, &caller) != nil || caller.AgentID != id || caller.Credential == "" {
+	var stored struct {
+		AgentID   string `json:"agentId"`
+		TokenHash string `json:"tokenHash"`
+	}
+	if json.Unmarshal(raw, &stored) != nil || stored.AgentID != id || len(stored.TokenHash) != 64 {
 		t.Fatal("missing test caller identity")
 	}
+	credential := "agent-profile-test-credential-" + strings.ReplaceAll(id, "_", "-")
+	tokenHash := sha256.Sum256([]byte(credential))
+	record, err := json.Marshal(map[string]string{
+		"agentId":   id,
+		"tokenHash": hex.EncodeToString(tokenHash[:]),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, record, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("BYSPACE_AGENT_ID", id)
-	t.Setenv("BYSPACE_AGENT_CREDENTIAL", caller.Credential)
+	t.Setenv("BYSPACE_AGENT_CREDENTIAL", credential)
 	return id
 }
 

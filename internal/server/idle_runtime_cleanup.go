@@ -516,6 +516,7 @@ func (s *Server) collectIdleRuntime(mp *managedPi, revalidate func() bool) bool 
 		return false
 	}
 	s.revokeAgentMCPTokenQuietly(agentID)
+	s.revokeAgentCredentialQuietly(agentID)
 
 	s.mu.Lock()
 	mp.mutateRecord(func(rec *store.AgentRecord) {

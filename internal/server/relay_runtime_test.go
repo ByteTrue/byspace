@@ -231,17 +231,18 @@ func TestHealthReportsPerEndpointLiveState(t *testing.T) {
 	}
 }
 
-func TestRelayMissingPasswordWarningIsLoggedOnce(t *testing.T) {
+func TestPasswordlessRelayConfigAttachesWithoutPassword(t *testing.T) {
 	srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test"}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
+	relayInstance := startTestRelayInstance(t)
 	srv.store.SaveDaemonConfig(map[string]any{
 		"relayEndpoints": []any{
 			map[string]any{
 				"id": "relay_plain", "label": "Plain",
-				"address": "127.0.0.1:1", "useTls": false, "enabled": true,
+				"address": relayInstance.address, "useTls": false, "enabled": true,
 			},
 		},
 	})
@@ -254,9 +255,12 @@ func TestRelayMissingPasswordWarningIsLoggedOnce(t *testing.T) {
 	defer cancel()
 	srv.ApplyRelayConfig(ctx)
 	srv.ApplyRelayConfig(ctx)
-	srv.ApplyRelayConfig(ctx)
-	if count := strings.Count(logs.String(), "relay stays off"); count != 1 {
-		t.Fatalf("missing-password warning count = %d, want 1; logs: %s", count, logs.String())
+	waitForRuntimeState(t, "passwordless relay to connect", func() bool {
+		state := stateFor(srv.relay.State(), "relay_plain")
+		return state.Status == RelayStatusConnected
+	})
+	if strings.Contains(logs.String(), "relay stays off") {
+		t.Fatalf("passwordless relay was blocked: %s", logs.String())
 	}
 }
 

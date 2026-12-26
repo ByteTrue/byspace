@@ -232,6 +232,7 @@ func (s *Server) detachAndCloseRuntime(agentID string, mp *managedPi) error {
 		return fmt.Errorf("close previous runtime: %w", err)
 	}
 	s.revokeAgentMCPTokenQuietly(agentID)
+	s.revokeAgentCredentialQuietly(agentID)
 	return nil
 }
 
@@ -259,6 +260,7 @@ func (s *Server) discardReplacementRuntime(agentID string, mp *managedPi) error 
 	}
 	if wasRegistered {
 		s.revokeAgentMCPTokenQuietly(agentID)
+		s.revokeAgentCredentialQuietly(agentID)
 	}
 	return nil
 }

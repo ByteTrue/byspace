@@ -271,6 +271,39 @@ func TestDaemonPasswordStoreValidationAndErrors(t *testing.T) {
 	}
 }
 
+func TestInitialDaemonPasswordEnforcesEnvironmentPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		value   string
+		wantErr string
+	}{
+		{name: "short", value: "short", wantErr: "at least 8 characters"},
+		{name: "whitespace only", value: "        ", wantErr: "whitespace"},
+		{name: "more than 72 bytes", value: strings.Repeat("a", 73), wantErr: "72 bytes"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("BYSPACE_PASSWORD", tc.value)
+			_, _, err := initialDaemonPassword(store.New(t.TempDir()))
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("initialDaemonPassword(%q) error = %v, want containing %q", tc.value, err, tc.wantErr)
+			}
+		})
+	}
+	t.Run("valid", func(t *testing.T) {
+		t.Setenv("BYSPACE_PASSWORD", "  eight-chars  ")
+		hash, managed, err := initialDaemonPassword(store.New(t.TempDir()))
+		if err != nil || !managed || !VerifyDaemonPassword(hash, "eight-chars") {
+			t.Fatalf("initialDaemonPassword(valid) = hash %q managed=%v err=%v", hash, managed, err)
+		}
+	})
+	t.Run("invalid utf8", func(t *testing.T) {
+		value := string([]byte{'a', 'b', 'c', 'd', 'e', 'f', 'g', 0xff})
+		if passwordErr := validateDaemonPassword(value); passwordErr == nil || !strings.Contains(passwordErr.message, "valid UTF-8") {
+			t.Fatalf("validateDaemonPassword(invalid utf8) = %v", passwordErr)
+		}
+	})
+}
+
 func TestDaemonPasswordStoreReloadAndStaleVerification(t *testing.T) {
 	hashA, _ := fastDaemonPasswordHash("from-disk-a")
 	hashB, _ := fastDaemonPasswordHash("from-disk-b")

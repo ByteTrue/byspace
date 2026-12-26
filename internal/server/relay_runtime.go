@@ -139,17 +139,10 @@ type relayRuntime struct {
 	wg sync.WaitGroup
 	// Backoff policy and seams, set once at construction. Instance fields, not globals, so a test
 	// can drive one runtime's supervise loop without racing the goroutines other tests leave up.
-	stableAfter         time.Duration
-	jitter              func(time.Duration) time.Duration
-	sleep               func(context.Context, time.Duration) bool
-	now                 func() time.Time
-	passwordWarningOnce sync.Once
-}
-
-func (r *relayRuntime) warnMissingPassword() {
-	r.passwordWarningOnce.Do(func() {
-		slog.Warn("relay stays off: this host has no daemon password set")
-	})
+	stableAfter time.Duration
+	jitter      func(time.Duration) time.Duration
+	sleep       func(context.Context, time.Duration) bool
+	now         func() time.Time
 }
 
 func newRelayRuntime() *relayRuntime {
@@ -456,17 +449,6 @@ func (s *Server) ApplyRelayConfig(ctx context.Context) {
 	if err != nil {
 		slog.Error("relay configuration rejected", "error", err)
 		return
-	}
-	if store.HasEnabledRelayEndpoint(endpoints) && s.daemonPasswordHash() == "" {
-		// Dialling anyway opens sockets this daemon then refuses at the first frame. Keep them off
-		// and say so once, clearly.
-		s.relay.warnMissingPassword()
-		blocked := make([]store.RelayEndpoint, len(endpoints))
-		for i, endpoint := range endpoints {
-			endpoint.Enabled = false
-			blocked[i] = endpoint
-		}
-		endpoints = blocked
 	}
 	parent := s.bgCtx
 	if parent == nil {
