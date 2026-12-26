@@ -440,10 +440,13 @@ func TestSkillsAndOrderedMessagesShareActiveInboundSlots(t *testing.T) {
 			}
 		}
 	}}
-	index := 0
+	index := -1
 	srv.serveSessionOnSinkGreeted(ctx, sink, func(context.Context) (e2ee.Frame, error) {
 		var msg map[string]any
 		switch index {
+		case -1:
+			index++
+			return e2ee.Frame{Data: helloFrame(t)}, nil
 		case 0:
 			msg = map[string]any{"type": "agent.skills.get_status.request", "requestId": "skills"}
 		case inboundHandlerConcurrency:
@@ -463,7 +466,7 @@ func TestSkillsAndOrderedMessagesShareActiveInboundSlots(t *testing.T) {
 		}
 		index++
 		return e2ee.Frame{Data: request(t, map[string]any{"type": "session", "message": msg})}, nil
-	}, true)
+	}, false)
 	rejected := lastSessionPayload[map[string]any](t, sink, "rpc_error")
 	if rejected["requestId"] != "ordered" || rejected["code"] != "resource_limit" {
 		t.Fatalf("expected explicit rejection of the extra registration: %v", rejected)
