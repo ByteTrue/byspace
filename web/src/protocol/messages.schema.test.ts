@@ -206,22 +206,38 @@ describe("wire schema compatibility", () => {
     expect(parseServerInfoStatusPayload({ ...input, serverId: false })).toBeNull();
   });
 
-  test("server info strips unknown feature keys", () => {
+  test("server info strips removed version-gate features and keeps runtime-state features", () => {
     const parsed = parseServerInfoStatusPayload({
       status: "server_info",
-      serverId: "legacy-server",
+      serverId: "srv_1",
       features: {
-        workspaceGithubClone: true,
-        agentTurnIdentity: true,
+        webPush: true,
+        daemonPasswordManagement: true,
+        daemonAccounts: true,
+        connectedClients: true,
+        connectedHosts: true,
+        hostMultiplexing: true,
+        networkTunnel: true,
+        routedNetworkTunnel: true,
+        tailscale: true,
+        mcpServer: true,
+        mcpServerOAuth: true,
+        workspaceScriptTunnels: true,
+        tunnelProviders: true,
+        daemonDiagnostics: true,
       },
     });
 
     expect(parsed).toEqual({
       status: "server_info",
-      serverId: "legacy-server",
+      serverId: "srv_1",
       hostname: null,
       version: null,
-      features: {},
+      features: {
+        webPush: true,
+        daemonPasswordManagement: true,
+        daemonAccounts: true,
+      },
     });
   });
 

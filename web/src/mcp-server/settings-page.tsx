@@ -21,14 +21,10 @@ export function McpServerSettings({
   const { t } = useTranslation();
   const resolvedModel = model ?? mcpServerModelFor(serverId);
   const state = useMcpServer(resolvedModel);
-  if (state.host === "offline" || state.host === "unsupported") {
+  if (state.host === "offline") {
     return (
       <SettingsCard>
-        <SettingsRow
-          label=""
-          hint={t(state.host === "offline" ? "mcpServer.unavailable" : "mcpServer.unsupported")}
-          testID="mcp-server-unavailable"
-        />
+        <SettingsRow label="" hint={t("mcpServer.unavailable")} testID="mcp-server-unavailable" />
       </SettingsCard>
     );
   }
@@ -53,26 +49,13 @@ export function McpServerSettings({
     <div>
       <ServerSection model={resolvedModel} status={status} />
       <UrlsSection serverId={serverId} model={resolvedModel} status={status} />
-      <AccessSection
-        model={resolvedModel}
-        status={status}
-        signInSupported={state.signIn}
-        access={state.access}
-      />
-      <SetupGuidesSection model={resolvedModel} status={status} signInSupported={state.signIn} />
+      <AccessSection model={resolvedModel} status={status} access={state.access} />
+      <SetupGuidesSection model={resolvedModel} status={status} />
     </div>
   );
 }
 
-function SetupGuidesSection({
-  model,
-  status,
-  signInSupported,
-}: {
-  model: McpServerModel;
-  status: McpServerStatus;
-  signInSupported: boolean;
-}) {
+function SetupGuidesSection({ model, status }: { model: McpServerModel; status: McpServerStatus }) {
   const { t } = useTranslation();
   const [connecting, setConnecting] = useState(false);
   const openConnect = useCallback(() => setConnecting(true), []);
@@ -96,13 +79,7 @@ function SetupGuidesSection({
   return (
     <SettingsSection title={t("mcpServer.guides.section")}>
       <SettingsCard>{guideBody}</SettingsCard>
-      <ConnectAppSheet
-        model={model}
-        status={status}
-        signInSupported={signInSupported}
-        visible={connecting}
-        onClose={closeConnect}
-      />
+      <ConnectAppSheet model={model} status={status} visible={connecting} onClose={closeConnect} />
     </SettingsSection>
   );
 }

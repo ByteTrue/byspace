@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -590,13 +591,14 @@ func TestAccountPermissionChangeRevokesHostRoutesChannelsAndTunnels(t *testing.T
 
 func TestHostRouteDownstreamVerification(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		downstream string
-		wantCode   string
+		name        string
+		downstream  string
+		wantCode    string
+		wantDeliver bool
 	}{
-		{name: "server id mismatch", downstream: `{"type":"session","message":{"type":"status","payload":{"status":"server_info","serverId":"srv_other","features":{"connectedHosts":true}}}}`, wantCode: "server_id_mismatch"},
+		{name: "server id mismatch", downstream: `{"type":"session","message":{"type":"status","payload":{"status":"server_info","serverId":"srv_other"}}}`, wantCode: "server_id_mismatch"},
 		{name: "hello rejected", downstream: `{"type":"hello.rejected","reason":"invalid_credential"}`, wantCode: "authentication_failed"},
-		{name: "unsupported capability", downstream: `{"type":"session","message":{"type":"status","payload":{"status":"server_info","serverId":"srv_fake","features":{}}}}`, wantCode: "unsupported_capability"},
+		{name: "current server_info without legacy feature flags", downstream: `{"type":"session","message":{"type":"status","payload":{"status":"server_info","serverId":"srv_fake"}}}`, wantDeliver: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			acks := make(chan string, 4)
@@ -620,7 +622,7 @@ func TestHostRouteDownstreamVerification(t *testing.T) {
 				}
 				writeSession(map[string]any{"type": "status", "payload": map[string]any{
 					"status": "server_info", "serverId": "srv_fake", "hostname": "fake",
-					"version": "1.0.0", "features": map[string]any{"connectedHosts": true, "hostMultiplexing": true},
+					"version": "1.0.0",
 				}})
 				for {
 					_, data, err := ws.Read(ctx)
@@ -672,6 +674,22 @@ func TestHostRouteDownstreamVerification(t *testing.T) {
 				"type": "hosts.route.frame.request", "routeId": routeID, "binary": false,
 				"data": `{"type":"hello","clientId":"fake-logical","clientType":"browser","protocolVersion":1}`,
 			})
+			if tc.wantDeliver {
+				frame := readUntilSessionType(t, ctx, ws, "hosts.route.frame", "")
+				if frame["subscriptionId"] != routeID {
+					t.Fatalf("routed frame = %+v, want route %s", frame, routeID)
+				}
+				if got := readHostRouteData(t, frame); !reflect.DeepEqual(got, map[string]any{
+					"type": "session", "message": map[string]any{
+						"type": "status", "payload": map[string]any{
+							"status": "server_info", "serverId": "srv_fake",
+						},
+					},
+				}) {
+					t.Fatalf("delivered server_info = %+v", got)
+				}
+				return
+			}
 			closed := readUntilSessionType(t, ctx, ws, "hosts.route.closed", "")
 			if closed["subscriptionId"] != routeID || closed["code"] != tc.wantCode {
 				t.Fatalf("route close = %+v, want %s", closed, tc.wantCode)

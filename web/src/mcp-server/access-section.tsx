@@ -48,12 +48,10 @@ function isOpen(status: McpServerStatus): boolean {
 export function AccessSection({
   model,
   status,
-  signInSupported,
   access,
 }: {
   model: McpServerModel;
   status: McpServerStatus;
-  signInSupported: boolean;
   access: McpServerAccessLoad;
 }) {
   const { t } = useTranslation();
@@ -67,12 +65,7 @@ export function AccessSection({
   return (
     <>
       <SettingsSection title={t("mcpServer.auth.section")}>
-        <AuthCard
-          model={model}
-          status={status}
-          signInSupported={signInSupported}
-          onCreateCode={createCode}
-        />
+        <AuthCard model={model} status={status} onCreateCode={createCode} />
         {isOpen(status) ? <UnauthenticatedAccess model={model} status={status} /> : null}
         <AccessGrants model={model} status={status} access={access} onCreateToken={createToken} />
       </SettingsSection>
@@ -147,12 +140,10 @@ function AuthSwitchRow({
 function AuthCard({
   model,
   status,
-  signInSupported,
   onCreateCode,
 }: {
   model: McpServerModel;
   status: McpServerStatus;
-  signInSupported: boolean;
   onCreateCode(): void;
 }) {
   const { t } = useTranslation();
@@ -209,18 +200,16 @@ function AuthCard({
         error={changedSignIn ? undefined : error}
         testID="mcp-server-auth-bearer"
       />
-      {signInSupported ? (
-        <AuthSwitchRow
-          label={t("mcpServer.auth.oauth")}
-          hint={signInLocked ? t("mcpServer.auth.lastWayInHint") : t("mcpServer.auth.oauthHint")}
-          value={signInEnabled}
-          onValueChange={configureAuth.isPending ? noop : setSignIn}
-          disabled={configureAuth.isPending || signInLocked}
-          error={changedSignIn ? error : undefined}
-          testID="mcp-server-auth-sign-in"
-          menu={oauthMenu}
-        />
-      ) : null}
+      <AuthSwitchRow
+        label={t("mcpServer.auth.oauth")}
+        hint={signInLocked ? t("mcpServer.auth.lastWayInHint") : t("mcpServer.auth.oauthHint")}
+        value={signInEnabled}
+        onValueChange={configureAuth.isPending ? noop : setSignIn}
+        disabled={configureAuth.isPending || signInLocked}
+        error={changedSignIn ? error : undefined}
+        testID="mcp-server-auth-sign-in"
+        menu={oauthMenu}
+      />
     </SettingsCard>
   );
 }

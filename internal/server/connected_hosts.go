@@ -682,10 +682,9 @@ func (r *connectedHosts) close() {
 // --- Link runtime state transitions ---
 
 type hostLinkAttemptError struct {
-	code        string
-	message     string
-	terminal    bool
-	unsupported bool
+	code     string
+	message  string
+	terminal bool
 }
 
 func (e *hostLinkAttemptError) Error() string { return e.message }
@@ -765,12 +764,6 @@ func (r *connectedHosts) handleServerInfo(registrationID string, generation uint
 			r.notifyChanged()
 			return &hostLinkAttemptError{code: "duplicate_host", message: duplicateMessage, terminal: true}
 		}
-	}
-	if !info.Features["connectedHosts"] || !info.Features["hostMultiplexing"] {
-		message := "Update the destination daemon to use connected hosts; retrying automatically."
-		// runLink publishes the error together with the offline status and retry deadline.
-		r.mu.Unlock()
-		return &hostLinkAttemptError{code: "unsupported_capability", message: message, unsupported: true}
 	}
 	now := formatHostTime(time.Now())
 	row.Status = "online"

@@ -27,7 +27,7 @@ This checklist records the wholesale alignment of BySpace's pairing, authorizati
 
 ## Intentional differences outside the aligned subsystem
 
-BySpace-specific features are unchanged: Chief/workspace automation, BySpace worktree lifecycle, schedules/heartbeats, provider catalog/profiles, terminals/scripts beyond tunnel integration, MCP Hub, and branding/wire-name/env-prefix naming. Runtime feature flags on `server_info.features` describe host runtime state (`webPush`, `connectedClients`, `daemonPasswordManagement`, `daemonAccounts`, `connectedHosts`, `hostMultiplexing`, `networkTunnel`, `routedNetworkTunnel`, `tailscale`, `mcpServer`, `mcpServerOAuth`, `workspaceScriptTunnels`, `tunnelProviders`, `daemonDiagnostics`); there are no legacy pairing/auth/connection-password/tunnel compatibility branches, no `COMPAT(...)` shims, and no data migration. Old single-relay config, old Host registry shapes, old CLI state, and legacy host records are deleted rather than parsed or migrated.
+BySpace-specific features are unchanged: Chief/workspace automation, BySpace worktree lifecycle, schedules/heartbeats, provider catalog/profiles, terminals/scripts beyond tunnel integration, MCP Hub, and branding/wire-name/env-prefix naming. Runtime feature flags on `server_info.features` describe host runtime state (`webPush`, `daemonPasswordManagement`, `daemonAccounts`); always-on capabilities and old-version branches are removed, there are no legacy pairing/auth/connection-password/tunnel compatibility branches, no `COMPAT(...)` shims, and no data migration. Old single-relay config, old Host registry shapes, old CLI state, and legacy host records are deleted rather than parsed or migrated.
 
 ## Verification checklist
 

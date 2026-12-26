@@ -24,7 +24,7 @@ Wire protocol schemas live under `web/src/protocol/` — `messages.ts` plus doma
 
 `features` on `server_info` carries what the host offers, not which version it is:
 
-- Runtime-state gates stay: `webPush` (VAPID keys configured), `connectedClients`, `daemonPasswordManagement`, `daemonAccounts`, `connectedHosts`, `hostMultiplexing`, `networkTunnel`, `routedNetworkTunnel`, `tailscale`, `mcpServer`, `mcpServerOAuth`, `workspaceScriptTunnels`, `tunnelProviders`, and `daemonDiagnostics`. These vary per host at the same version, and WS `server_info` and HTTP `/api/status` publish the same map.
+- Runtime-state gates stay: `webPush` (VAPID keys configured), `daemonPasswordManagement`, and `daemonAccounts`. These vary per host at the same version, and WS `server_info` and HTTP `/api/status` publish the same map from one server-owned source. Always-on capabilities have no flag.
 - Version gates don't exist. Don't add a flag to detect an old daemon; there are no old daemons, no `COMPAT(...)` shims, and no legacy pairing/auth/connection-password/host-sync/tunnel fields.
 - Pairing, access, Tailscale, connected-host, network-tunnel, and MCP Server message schemas have one shape; fields are required when both sides always send them (for example MCP Server auth/credential/access fields). Access presets are expanded on the client and stored as explicit permissions. `hello` carries the optional `sessionPermissions` ceiling and routed/host-link `producer` identity; `hello.rejected` carries reason, accepted methods, close code and safe recovery actions.
 

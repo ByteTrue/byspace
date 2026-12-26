@@ -26,26 +26,15 @@ export const ServerInfoStatusPayloadSchema = z
         avatarRevision: z.string().nullable(),
       })
       .optional(),
-    // Runtime-state gates only — not version gates. App and daemon
-    // ship together, so every always-on capability is unconditional.
+    // Runtime-state capabilities only. The app and daemon ship together, so
+    // always-on capabilities are unconditional and have no wire flags.
     features: z
       .object({
         // Gates browser push: clients only subscribe when this is true and
         // webPushPublicKey is present. False when the daemon has no VAPID keys.
         webPush: z.boolean().optional(),
-        connectedClients: z.boolean().optional(),
         daemonPasswordManagement: z.boolean().optional(),
         daemonAccounts: z.boolean().optional(),
-        connectedHosts: z.boolean().optional(),
-        hostMultiplexing: z.boolean().optional(),
-        networkTunnel: z.boolean().optional(),
-        routedNetworkTunnel: z.boolean().optional(),
-        tailscale: z.boolean().optional(),
-        mcpServer: z.boolean().optional(),
-        mcpServerOAuth: z.boolean().optional(),
-        workspaceScriptTunnels: z.boolean().optional(),
-        tunnelProviders: z.boolean().optional(),
-        daemonDiagnostics: z.boolean().optional(),
       })
       .optional(),
   })

@@ -15,7 +15,6 @@ import { confirmDialog } from "@/utils/confirm-dialog";
 import { describeTailscale } from "./tailscale-hint";
 import { resolveTailscaleControlState } from "./tailscale-state";
 
-const UPDATES_DOCS_URL = "https://github.com/ByteTrue/byspace/releases";
 const TAILSCALE_DOWNLOAD_URL = "https://tailscale.com/download";
 const LABEL = "Tailscale";
 
@@ -28,35 +27,6 @@ export function TailscaleRow({ serverId }: { serverId: string }) {
   const client = useHostRuntimeConnection(serverId);
   const connection = useHostRuntimeSnapshot(serverId)?.connectionStatus;
   const serverInfo = useSessionStore((state) => state.sessions[serverId]?.serverInfo);
-  const updateHint = useMemo(
-    () => (
-      <span>
-        {t("devices.tailscale.update")}{" "}
-        <a
-          href={UPDATES_DOCS_URL}
-          target="_blank"
-          rel="noreferrer"
-          className="underline"
-          data-testid="devices-tailscale-update-docs"
-        >
-          {t("devices.tailscale.updateDocs")}
-        </a>
-      </span>
-    ),
-    [t],
-  );
-  if (serverInfo && serverInfo.features?.tailscale !== true) {
-    return (
-      <SettingsSwitch
-        label={LABEL}
-        hint={updateHint}
-        value={false}
-        disabled
-        onValueChange={noop}
-        testID="devices-tailscale-row"
-      />
-    );
-  }
   if (client && connection === "online" && serverInfo) {
     return <TailscaleControl serverId={serverId} client={client} />;
   }

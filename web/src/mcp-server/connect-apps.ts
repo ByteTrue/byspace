@@ -212,24 +212,17 @@ export type ConnectGuide =
   /** A cloud app needs the public URL or a tunnel. */
   | { kind: "needs-public" }
   /** A cloud app cannot send a token, and sign-in is off. */
-  | { kind: "needs-sign-in" }
-  /** A cloud app cannot send a token, and this host is from before sign-in. */
-  | { kind: "needs-host-update" };
+  | { kind: "needs-sign-in" };
 
 /**
  * How an app connects to this host. Apps on this computer send a token while tokens are on, since
  * that works in every client. Cloud apps always sign in, and need an HTTPS address that is not
  * this computer's: the owner's public URL, which does not change, or else the tunnel.
  */
-export function connectGuide(
-  status: McpServerStatus,
-  app: ConnectApp,
-  signInSupported: boolean,
-): ConnectGuide {
+export function connectGuide(status: McpServerStatus, app: ConnectApp): ConnectGuide {
   if (status.mcpUrls.length === 0) return { kind: "no-url" };
   const signIn = status.auth.oauth === true;
   if (app.reach === "internet") {
-    if (!signInSupported) return { kind: "needs-host-update" };
     if (!signIn) return { kind: "needs-sign-in" };
     const url = publicHttpsUrl(status);
     return url ? { kind: "ready", url, mode: "signIn" } : { kind: "needs-public" };

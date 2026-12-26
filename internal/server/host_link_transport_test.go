@@ -139,9 +139,6 @@ func TestHostLinkRelayUsesPinnedE2EEAndV3RouteID(t *testing.T) {
 					"payload": map[string]any{
 						"status": "server_info", "serverId": "srv_relay_fake", "hostname": "relay-fake",
 						"version": "0.1.0",
-						"features": map[string]any{
-							"connectedHosts": true, "hostMultiplexing": true,
-						},
 					},
 				},
 			})

@@ -159,10 +159,9 @@ function useAccessLiveClients(
   serverInfo: AccessServerInfo | null,
   isOnline: boolean,
 ): LiveClients {
-  const supports = serverInfo?.features?.connectedClients !== false;
   const canView =
     serverInfo?.permissions === undefined || serverInfo.permissions.includes("access.manage");
-  const enabled = isOnline && serverInfo !== null && supports && canView;
+  const enabled = isOnline && serverInfo !== null && canView;
   const [remote, setRemote] = useState<LiveClients>({ status: "loading" });
 
   useEffect(() => {
@@ -210,7 +209,6 @@ function useAccessLiveClients(
   }, [connection, enabled]);
 
   if (serverInfo === null) return { status: "loading" };
-  if (!supports) return { status: "unavailable", reason: "unsupported" };
   if (!canView) return { status: "unavailable", reason: "forbidden" };
   if (!isOnline) return { status: "loading" };
   return remote;

@@ -160,7 +160,6 @@ export function ConnectedHostsSection({ serverId }: { serverId: string }) {
   const snapshot = useHostRuntimeSnapshot(serverId);
   const serverInfo = useSessionStore((state) => state.sessions[serverId]?.serverInfo ?? null);
   const isOnline = snapshot?.connectionStatus === "online";
-  const supportsHosts = serverInfo?.features?.connectedHosts === true;
   const clientsState = useConnectedClientsState(serverId, serverInfo, isOnline);
   const [directory, setDirectory] = useState<HostDirectory | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -171,7 +170,7 @@ export function ConnectedHostsSection({ serverId }: { serverId: string }) {
   }, []);
 
   useEffect(() => {
-    if (!connection || !isOnline || !supportsHosts) {
+    if (!connection || !isOnline) {
       setDirectory(null);
       return undefined;
     }
@@ -198,7 +197,7 @@ export function ConnectedHostsSection({ serverId }: { serverId: string }) {
       unsubscribe();
       void connection.releaseHosts().catch(() => undefined);
     };
-  }, [connection, isOnline, supportsHosts]);
+  }, [connection, isOnline]);
 
   const sessions = clientsState.status === "ready" ? clientsState.sessions : EMPTY_SESSIONS;
   const inboundDaemons = useMemo(

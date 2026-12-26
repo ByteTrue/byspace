@@ -539,7 +539,6 @@ function ScriptRow({
   onRestartScript,
   onCopyUrl,
   onViewTerminal,
-  tunnelsEnabled,
   tunnelPanel,
   onOpenTunnelMenu,
   onOpenTunnel,
@@ -557,7 +556,6 @@ function ScriptRow({
   onRestartScript: (scriptName: string) => void;
   onCopyUrl: (url: string, label: string) => void;
   onViewTerminal?: (terminalId: string) => void;
-  tunnelsEnabled: boolean;
   tunnelPanel: TunnelPanelState;
   onOpenTunnelMenu: (scriptName: string) => void;
   onOpenTunnel: (scriptName: string, providerId: string) => void;
@@ -673,7 +671,7 @@ function ScriptRow({
           <ServiceLinkRow link={selectedLink} scriptName={name} onCopy={onCopyUrl} />
         </div>
       ) : null}
-      {tunnelsEnabled && isService && isRunning && script.port ? (
+      {isService && isRunning && script.port ? (
         <div className="mt-1 px-3">
           <ScriptTunnelSection
             scriptName={name}
@@ -718,13 +716,6 @@ export function useWorkspaceScriptsContent({
   const { t } = useTranslation();
   const toast = useToast();
   const connection = useSessionStore((state) => state.sessions[serverId]?.connection ?? null);
-  const workspaceScriptTunnelsSupported = useSessionStore(
-    (state) => state.sessions[serverId]?.serverInfo?.features?.workspaceScriptTunnels === true,
-  );
-  const tunnelProvidersSupported = useSessionStore(
-    (state) => state.sessions[serverId]?.serverInfo?.features?.tunnelProviders === true,
-  );
-  const tunnelsEnabled = workspaceScriptTunnelsSupported && tunnelProvidersSupported;
   const activeConnection = useHostRuntimeSnapshot(serverId)?.activeConnection ?? null;
   const liveTerminalIdSet = useMemo(() => new Set(liveTerminalIds), [liveTerminalIds]);
   const pendingRestartRef = useRef<Set<string>>(new Set());
@@ -921,7 +912,6 @@ export function useWorkspaceScriptsContent({
             onRestartScript={handleRestartScript}
             onCopyUrl={handleCopyUrl}
             onViewTerminal={onViewTerminal}
-            tunnelsEnabled={tunnelsEnabled}
             tunnelPanel={tunnelPanels[script.scriptName] ?? EMPTY_TUNNEL_PANEL}
             onOpenTunnelMenu={handleOpenTunnelMenu}
             onOpenTunnel={handleOpenTunnel}
@@ -943,7 +933,6 @@ export function useWorkspaceScriptsContent({
       handleRestartScript,
       handleCopyUrl,
       onViewTerminal,
-      tunnelsEnabled,
       tunnelPanels,
       handleOpenTunnelMenu,
       handleOpenTunnel,

@@ -190,9 +190,6 @@ func TestCLIDialsRelayOfferWithPinnedE2EEAndV3Route(t *testing.T) {
 					"payload": map[string]any{
 						"status": "server_info", "serverId": "srv_cli_relay", "hostname": "relay-host",
 						"version": "0.1.0",
-						"features": map[string]any{
-							"connectedHosts": true, "hostMultiplexing": true,
-						},
 					},
 				},
 			})

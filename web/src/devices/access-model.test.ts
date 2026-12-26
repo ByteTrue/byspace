@@ -454,7 +454,7 @@ describe("invitations and connections", () => {
   it("reports clients unavailable as error impact without promising anything", () => {
     const model = openModel({
       access: snapshot({ policy: { mode: "open", relayRequiresAuth: false } }),
-      clients: { status: "unavailable", reason: "unsupported" },
+      clients: { status: "unavailable", reason: "forbidden" },
     });
     expect(model.enableImpact).toEqual({
       clientsStatus: "error",
