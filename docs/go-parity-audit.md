@@ -30,10 +30,12 @@ Go 重写把 Node 的每个能力逐条翻译过来，所以「翻译漏了」�
 ## 协议模块解析
 
 `scripts/protocol-source.mjs` 用项目依赖的 TypeScript 编译器 AST 解析协议模块，两个对账脚本共用它。它扫描
-`web/src/protocol/` 下所有非测试模块，解析 imports、re-exports（含 `export *`）、对象 spread、工厂函数、
+`web/src/protocol/` 下所有非测试模块（包括按域拆分的 `web/src/protocol/domains/`），解析 imports、re-exports（含 `export *`）、对象 spread、工厂函数、
 非导出声明、`.extend()`/`.omit()`/`.pick()`/`.partial()` 链、`.shape`/`.options[...]` 访问和 `payload: SomeSchema` 引用。协议按域拆到
 子模块后，只要声明仍落在 `SessionInboundMessageSchema` / `SessionOutboundMessageSchema` 的成员里，
-入站和出站对账都会继续发现它，不需要改脚本或把声明塞回 `messages.ts`。客户端本地持久化 schema
+入站和出站对账都会继续发现它，不需要改脚本或把声明塞回 `messages.ts`。`scripts/go-parity-audit.test.mjs`
+同时执行 Schema 纯度守卫：禁止在 wire 模块里新增 `catch`/`preprocess`/`transform`/`prefault`/`pipe` 或容器
+`.default()`，并带反例测试；归一化放在校验后的显式 `web/src/protocol/normalize.ts` pass 中。客户端本地持久化 schema
 不属于 wire protocol，仍由 `scripts/web-layout.test.mjs` 拦在 `web/src/protocol/` 之外。
 
 解析器和两个对账测试使用根 `devDependencies` 里的 `typescript`，运行前需要安装依赖（`npm ci`；agent worktree 先跑

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { normalizeCheckoutPrStatus } from "@/protocol/normalize";
 import { CheckoutPrStatusSchema } from "@/protocol/messages";
 import { i18n } from "@/i18n/i18next";
 
@@ -814,16 +815,18 @@ describe("git-actions-policy", () => {
   });
 
   it("preserves legacy direct merge actions when old payloads have no GitHub facts", () => {
-    const oldDaemonStatus = CheckoutPrStatusSchema.parse({
-      number: 456,
-      url: "https://example.com/pr/456",
-      title: "Legacy payload",
-      state: "open",
-      baseRefName: "main",
-      headRefName: "feature",
-      isMerged: false,
-      mergeable: "MERGEABLE",
-    });
+    const oldDaemonStatus = normalizeCheckoutPrStatus(
+      CheckoutPrStatusSchema.parse({
+        number: 456,
+        url: "https://example.com/pr/456",
+        title: "Legacy payload",
+        state: "open",
+        baseRefName: "main",
+        headRefName: "feature",
+        isMerged: false,
+        mergeable: "MERGEABLE",
+      }),
+    );
     const actions = buildGitActions(
       createInput({
         hasRemote: true,

@@ -27,14 +27,14 @@ const MutableStructuredGenerationProviderSchema = z
 
 const MutableMetadataGenerationConfigSchema = z
   .object({
-    providers: z.array(MutableStructuredGenerationProviderSchema).default([]),
+    providers: z.array(MutableStructuredGenerationProviderSchema).optional(),
     instructions: z.string().optional(),
   })
   .passthrough();
 
-// A patch carries only the fields the user touched: metadataGeneration.providers has a default
-// in the config view, and letting that default apply to a patch would wipe the provider list
-// whenever the instructions sheet saved.
+// A patch carries only the fields the user touched: the config view normalizes
+// metadataGeneration.providers to [] after validation, and letting that default apply to a patch
+// would wipe the provider list whenever the instructions sheet saved.
 const MutableMetadataGenerationConfigPatchSchema = z
   .object({
     providers: z.array(MutableStructuredGenerationProviderSchema).optional(),
@@ -348,8 +348,8 @@ export const MutableDaemonConfigSchema = z
       })
       .optional(),
     app: z.object({ baseUrl: z.string() }).optional(),
-    providers: z.record(z.string(), MutableDaemonProviderConfigSchema).default({}),
-    metadataGeneration: MutableMetadataGenerationConfigSchema.default({ providers: [] }),
+    providers: z.record(z.string(), MutableDaemonProviderConfigSchema).optional(),
+    metadataGeneration: MutableMetadataGenerationConfigSchema.optional(),
     autoArchiveAfterMerge: z.boolean().default(false),
     // Flat on the wire; the daemon nests it under `agents` on disk. Required:
     // the daemon always sends it, defaulting to true, so a view without the key
@@ -433,6 +433,14 @@ export const MutableDaemonConfigPatchSchema = z
   .partial()
   .passthrough();
 
-export type MutableDaemonConfig = z.infer<typeof MutableDaemonConfigSchema>;
+type MutableDaemonConfigWire = z.infer<typeof MutableDaemonConfigSchema>;
+type MutableMetadataGenerationWire = NonNullable<MutableDaemonConfigWire["metadataGeneration"]>;
+type MutableMetadataGenerationConfig = MutableMetadataGenerationWire & {
+  providers: NonNullable<MutableMetadataGenerationWire["providers"]>;
+};
+export type MutableDaemonConfig = MutableDaemonConfigWire & {
+  providers: NonNullable<MutableDaemonConfigWire["providers"]>;
+  metadataGeneration: MutableMetadataGenerationConfig;
+};
 
 export type MutableDaemonConfigPatch = z.infer<typeof MutableDaemonConfigPatchSchema>;

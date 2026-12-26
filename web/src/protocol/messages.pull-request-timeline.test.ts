@@ -6,6 +6,11 @@ import {
   SessionInboundMessageSchema,
   SessionOutboundMessageSchema,
 } from "./messages.js";
+import { normalizePullRequestTimelineResponse } from "./normalize.js";
+
+function parseTimeline(value: unknown) {
+  return normalizePullRequestTimelineResponse(PullRequestTimelineResponseSchema.parse(value));
+}
 
 describe("pull request timeline message schemas", () => {
   test("requires request identity fields", () => {
@@ -57,7 +62,7 @@ describe("pull request timeline message schemas", () => {
   });
 
   test("defaults optional response payload and malformed timeline item fields", () => {
-    const parsed = PullRequestTimelineResponseSchema.parse({
+    const parsed = parseTimeline({
       type: "pull_request_timeline_response",
       payload: {
         items: [{}, { kind: "review" }],
@@ -96,7 +101,7 @@ describe("pull request timeline message schemas", () => {
   });
 
   test("normalizes unknown timeline item kinds to comments", () => {
-    const parsed = PullRequestTimelineResponseSchema.parse({
+    const parsed = parseTimeline({
       type: "pull_request_timeline_response",
       payload: {
         items: [
@@ -125,7 +130,7 @@ describe("pull request timeline message schemas", () => {
   });
 
   test("parses optional author avatar, author URL, and inline comment location fields", () => {
-    const parsed = PullRequestTimelineResponseSchema.parse({
+    const parsed = parseTimeline({
       type: "pull_request_timeline_response",
       payload: {
         items: [
@@ -230,7 +235,7 @@ describe("pull request timeline message schemas", () => {
   });
 
   test("normalizes future error kinds to unknown", () => {
-    const parsed = PullRequestTimelineResponseSchema.parse({
+    const parsed = parseTimeline({
       type: "pull_request_timeline_response",
       payload: {
         error: { kind: "future_kind", message: "x" },
@@ -243,7 +248,7 @@ describe("pull request timeline message schemas", () => {
   test.each(["rate_limited", "", undefined])(
     "normalizes malformed error kind %j to unknown",
     (kind) => {
-      const parsed = PullRequestTimelineResponseSchema.parse({
+      const parsed = parseTimeline({
         type: "pull_request_timeline_response",
         payload: {
           error: { kind },

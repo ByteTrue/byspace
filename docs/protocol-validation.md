@@ -6,11 +6,11 @@ The reason is mobile performance. A captured 353 KB provider snapshot cost about
 
 ## Runtime Path
 
-`web/src/protocol/validation/ws-outbound.ts` is the shipped boundary. It calls the generated `WSOutboundMessageSchema.safeParse` and returns the validated data. It does not normalize, repair, or re-validate the generated result.
+`web/src/protocol/validation/ws-outbound.ts` is the shipped boundary. It calls the generated `WSOutboundMessageSchema.safeParse` and, after a successful parse, runs the explicit post-validation normalizer `normalizeWSOutboundMessage` from `web/src/protocol/messages.ts`. It never repairs invalid data or re-validates the generated result. Both the runtime Zod schemas and the generated validator compile the same pure structural declarations; defaults, fallbacks, and unknown-value degradation run once after validation through `web/src/protocol/normalize.ts` and the domain normalizers.
 
 Generated validators preserve unknown keys where Zod object parsing strips them. The client dispatch path uses known `type` and payload fields, so this passthrough behavior is accepted for inbound messages. The wire format is unchanged.
 
-Keep normalization at the consumer boundary. For example, an unusable display hostname or version becomes null without discarding the daemon identity. Attachment validation preserves the wire context kind; the composer and daemon client decide which kinds to keep.
+Keep normalization at the consumer boundary. Wire schemas preserve raw values: for example an unusable display hostname or version stays on the wire and becomes null in `parseServerInfoStatusPayload`, and unknown mergeability or metadata values are preserved until their domain normalizer degrades them. Attachment validation preserves the wire context kind; the composer and daemon client decide which kinds to keep. Direct schema `.parse()` calls return the structural wire shape, not consumer defaults.
 
 ## Codegen Ownership
 
@@ -33,11 +33,15 @@ zod-aot is exact-pinned and young enough that compiler patches are treated as pa
 - current sequential item routing must accept `tool_call`-like status branches
 - generated runtime imports must keep `.js` extensions for packaged Node ESM
 - the generated WebSocket envelope accepts a minimal valid message and rejects a corrupted one
+- the generated and runtime validators agree on pure structural schemas, including omitted containers, open future values, and rejected malformed containers
+- the shipped validation boundary applies the explicit normalizer after validation without repairing invalid input
 
 ## Schema Purity
 
-Message schemas are structural declarations. Do not put `.transform()`, `.catch()`, or `.preprocess()` on WebSocket message schemas. If parsed data needs normalization, put it in an explicit consumer or post-validation pass.
+Message schemas are pure structural declarations. Do not put `.transform()`, `.catch()`, `.preprocess()`, `.prefault()`, or `.pipe()` on WebSocket message schemas, and do not put `.default()` on container or item schemas (objects, arrays, records, unions, or nested models). If parsed data needs normalization, put it in an explicit post-validation pass (`web/src/protocol/normalize.ts` and its domain normalizers) or a consumer parser such as `parseServerInfoStatusPayload`.
+
+`scripts/go-parity-audit.test.mjs` enforces this with synthetic counterexamples for every impure method and container default, plus a scan of every non-test protocol module. Add new normalization to the explicit pass rather than tuning schemas.
 
 Use `z.discriminatedUnion()` when every branch has a shared literal tag. Plain `z.union()` is acceptable only when there is no shared literal discriminator or when a generated-code regression test proves that specific shape is miscompiled.
 
-Defaults are allowed only on primitive leaves. Do not place `.default()` on large arrays, item schemas, or big containers in inbound message schemas.
+Defaults are allowed only on primitive leaves. Do not place `.default()` on any container or item schema, including arrays, records, unions, or inbound payloads.

@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { BySpaceConfigRawSchema, BySpaceConfigSchema } from "@/protocol/byspace-config-schema";
+import { BySpaceConfigRawSchema } from "@/protocol/byspace-config-schema";
+import { normalizeBySpaceConfig } from "@/projects/byspace-config-normalize";
 
 describe("byspace config schema", () => {
   it("parses an empty config without metadata generation", () => {
-    const parsed = BySpaceConfigSchema.parse({});
+    const parsed = normalizeBySpaceConfig({});
 
     expect(parsed).toEqual({});
     expect(parsed.metadataGeneration).toBeUndefined();
@@ -24,7 +25,7 @@ describe("byspace config schema", () => {
       },
     };
 
-    expect(BySpaceConfigSchema.parse(config)).toEqual({
+    expect(normalizeBySpaceConfig(config)).toEqual({
       worktree: {
         setup: ["npm install"],
         teardown: ["npm run clean"],
@@ -35,7 +36,7 @@ describe("byspace config schema", () => {
 
   it("parses service port allocation", () => {
     expect(
-      BySpaceConfigSchema.parse({
+      normalizeBySpaceConfig({
         worktree: {
           servicePorts: { range: "3000-4000", portScript: "/usr/bin/portmake" },
         },
@@ -57,7 +58,7 @@ describe("byspace config schema", () => {
 
   it("normalizes partial worktree lifecycle config without dropping present commands", () => {
     expect(
-      BySpaceConfigSchema.parse({
+      normalizeBySpaceConfig({
         worktree: {
           setup: 'echo "setup ran" > setup.log',
         },
@@ -70,7 +71,7 @@ describe("byspace config schema", () => {
     });
 
     expect(
-      BySpaceConfigSchema.parse({
+      normalizeBySpaceConfig({
         worktree: {
           teardown: ["npm run clean"],
         },
@@ -85,7 +86,7 @@ describe("byspace config schema", () => {
 
   it("parses all metadata generation instruction entries", () => {
     expect(
-      BySpaceConfigSchema.parse({
+      normalizeBySpaceConfig({
         metadataGeneration: {
           title: { instructions: "Keep titles to a few words." },
           branchName: { instructions: "Prefix branches with feat/." },
@@ -104,7 +105,7 @@ describe("byspace config schema", () => {
   });
 
   it("parses partial metadata generation instructions with missing entries undefined", () => {
-    const parsed = BySpaceConfigSchema.parse({
+    const parsed = normalizeBySpaceConfig({
       metadataGeneration: {
         branchName: { instructions: "Keep it short." },
       },
@@ -119,7 +120,7 @@ describe("byspace config schema", () => {
 
   it("preserves legacy agentTitle metadata instructions as passthrough", () => {
     expect(
-      BySpaceConfigSchema.parse({
+      normalizeBySpaceConfig({
         metadataGeneration: {
           agentTitle: { instructions: "Use concise titles." },
         },
@@ -133,7 +134,7 @@ describe("byspace config schema", () => {
 
   it("passes through unknown metadata generation fields", () => {
     expect(
-      BySpaceConfigSchema.parse({
+      normalizeBySpaceConfig({
         metadataGeneration: {
           futureField: 42,
         },
@@ -147,7 +148,7 @@ describe("byspace config schema", () => {
 
   it("passes through unknown metadata generator entry fields", () => {
     expect(
-      BySpaceConfigSchema.parse({
+      normalizeBySpaceConfig({
         metadataGeneration: {
           branchName: {
             instructions: "Use concise titles.",
@@ -167,7 +168,7 @@ describe("byspace config schema", () => {
 
   it("falls back to an empty metadata generator entry when instructions has an invalid type", () => {
     expect(
-      BySpaceConfigSchema.parse({
+      normalizeBySpaceConfig({
         metadataGeneration: {
           branchName: { instructions: 42 },
         },
@@ -200,7 +201,7 @@ describe("byspace config schema", () => {
     expect(BySpaceConfigRawSchema.parse(config)).toEqual(config);
   });
 
-  it("raw schema falls back to an empty metadata generator entry when instructions has an invalid type", () => {
+  it("raw schema preserves malformed metadata generator instructions for consumer normalization", () => {
     expect(
       BySpaceConfigRawSchema.parse({
         metadataGeneration: {
@@ -209,7 +210,7 @@ describe("byspace config schema", () => {
       }),
     ).toEqual({
       metadataGeneration: {
-        branchName: {},
+        branchName: { instructions: 42 },
       },
     });
   });

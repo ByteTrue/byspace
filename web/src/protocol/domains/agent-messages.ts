@@ -43,8 +43,8 @@ export const ArchiveAgentRequestMessageSchema = z.object({
 
 export const CloseItemsRequestMessageSchema = z.object({
   type: z.literal("close_items_request"),
-  agentIds: z.array(z.string()).default([]),
-  terminalIds: z.array(z.string()).default([]),
+  agentIds: z.array(z.string()).optional(),
+  terminalIds: z.array(z.string()).optional(),
   requestId: z.string(),
 });
 
@@ -319,7 +319,7 @@ export const CreateAgentRequestMessageSchema = z.object({
   attachments: AgentAttachmentsSchema.optional(),
   worktree: CreateAgentWorktreeTargetSchema.optional(),
   autoArchive: z.boolean().optional(),
-  labels: z.record(z.string(), z.string()).default({}),
+  labels: z.record(z.string(), z.string()).optional(),
   requestId: z.string(),
 });
 

@@ -674,14 +674,17 @@ export const AgentSnapshotPayloadSchema = z.object({
   lastError: z.string().optional(),
   handoffRecovery: AgentHandoffRecoverySchema.optional(),
   title: z.string().nullable(),
-  labels: z.record(z.string(), z.string()).default({}),
+  labels: z.record(z.string(), z.string()).optional(),
   requiresAttention: z.boolean().optional(),
   attentionReason: z.enum(["finished", "error", "permission"]).nullable().optional(),
   attentionTimestamp: z.string().nullable().optional(),
   archivedAt: z.string().nullable().optional(),
 });
 
-export type AgentSnapshotPayload = z.infer<typeof AgentSnapshotPayloadSchema>;
+type AgentSnapshotPayloadWire = z.infer<typeof AgentSnapshotPayloadSchema>;
+export type AgentSnapshotPayload = Omit<AgentSnapshotPayloadWire, "labels"> & {
+  labels: Record<string, string>;
+};
 
 export type AgentStreamEventPayload = z.infer<typeof AgentStreamEventPayloadSchema>;
 

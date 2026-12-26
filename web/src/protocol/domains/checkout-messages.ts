@@ -367,11 +367,7 @@ export const CheckoutPrStatusSchema = z.object({
   headRefName: z.string(),
   isMerged: z.boolean(),
   isDraft: z.boolean().optional().default(false),
-  mergeable: z
-    .enum(["MERGEABLE", "CONFLICTING", "UNKNOWN"])
-    .catch("UNKNOWN")
-    .optional()
-    .default("UNKNOWN"),
+  mergeable: z.unknown().optional(),
   checks: z
     .array(
       z.object({
@@ -390,8 +386,7 @@ export const CheckoutPrStatusSchema = z.object({
         traits: z.array(z.string()).optional(),
       }),
     )
-    .optional()
-    .default([]),
+    .optional(),
   checksStatus: z.string().optional(),
   reviewDecision: z.string().nullable().optional(),
   repoOwner: z.string().optional(),
@@ -635,7 +630,7 @@ export const CheckoutPipelineJobSchema = z.object({
 export const CheckoutPipelineStageSchema = z.object({
   name: z.string(),
   status: z.string(),
-  jobs: z.array(CheckoutPipelineJobSchema).optional().default([]),
+  jobs: z.array(CheckoutPipelineJobSchema).optional(),
 });
 
 export const CheckoutPipelineSchema = z.object({
@@ -644,7 +639,7 @@ export const CheckoutPipelineSchema = z.object({
   url: z.string().nullable().optional().default(null),
   ref: z.string().nullable().optional().default(null),
   sha: z.string().nullable().optional().default(null),
-  stages: z.array(CheckoutPipelineStageSchema).optional().default([]),
+  stages: z.array(CheckoutPipelineStageSchema).optional(),
 });
 
 export const CheckoutGithubCheckDetailsSchema = z.object({
@@ -663,8 +658,8 @@ export const CheckoutGithubCheckDetailsSchema = z.object({
     })
     .nullable()
     .optional(),
-  annotations: z.array(CheckoutGithubCheckAnnotationSchema).optional().default([]),
-  failedJobs: z.array(CheckoutGithubCheckJobSchema).optional().default([]),
+  annotations: z.array(CheckoutGithubCheckAnnotationSchema).optional(),
+  failedJobs: z.array(CheckoutGithubCheckJobSchema).optional(),
   truncated: z.boolean().optional().default(false),
   // No default: server CheckDetails keeps this optional and GitHub leaves it absent.
   pipeline: CheckoutPipelineSchema.nullable().optional(),
@@ -677,7 +672,7 @@ export const CheckoutForgeGetCheckDetailsResponseSchema = z.object({
   payload: z.object({
     cwd: z.string(),
     success: z.boolean(),
-    details: CheckoutCheckDetailsSchema.nullable().optional().default(null),
+    details: CheckoutCheckDetailsSchema.nullable().optional(),
     error: CheckoutErrorSchema.nullable(),
     requestId: z.string(),
   }),
@@ -702,17 +697,6 @@ const PullRequestTimelineKnownErrorSchema = z.discriminatedUnion("kind", [
     message: z.string().optional().default(""),
   }),
 ]);
-
-const PullRequestTimelineErrorSchema = z.preprocess((value) => {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return { kind: "unknown", message: "" };
-  }
-  const error = value as Record<string, unknown>;
-  if (error.kind === "not_found" || error.kind === "forbidden" || error.kind === "unknown") {
-    return error;
-  }
-  return { ...error, kind: "unknown" };
-}, PullRequestTimelineKnownErrorSchema);
 
 const PullRequestTimelineReviewItemSchema = z.object({
   id: z.string().optional().default(""),
@@ -764,22 +748,34 @@ const PullRequestTimelineCommentItemSchema = z.object({
     .optional(),
 });
 
-export const PullRequestTimelineItemSchema = z.preprocess(
-  (value) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) {
-      return value;
-    }
-    const item = value as Record<string, unknown>;
-    if (item.kind === "review" || item.kind === "comment") {
-      return item;
-    }
-    return { ...item, kind: "comment" };
-  },
-  z.discriminatedUnion("kind", [
-    PullRequestTimelineReviewItemSchema,
-    PullRequestTimelineCommentItemSchema,
-  ]),
-);
+const PullRequestTimelineLocationSchema = z.object({
+  path: z.string(),
+  line: z.number().optional(),
+  startLine: z.number().optional(),
+  threadId: z.string().optional(),
+  isResolved: z.boolean().optional(),
+  isOutdated: z.boolean().optional(),
+});
+
+// Wire shape: structural, with no kind coercion or defaults filled at validation time.
+// Normalization assigns review/comment kinds and leaf defaults after validation.
+export const PullRequestTimelineItemSchema = z.object({
+  id: z.string().optional(),
+  kind: z.unknown().optional(),
+  author: z.string().optional(),
+  authorUrl: z.string().nullable().optional(),
+  avatarUrl: z.string().nullable().optional(),
+  body: z.string().optional(),
+  createdAt: z.number().optional(),
+  url: z.string().optional(),
+  reviewState: z.enum(["approved", "changes_requested", "commented"]).optional(),
+  reviewId: z.string().optional(),
+  threadId: z.string().optional(),
+  threadIsResolved: z.boolean().optional(),
+  location: PullRequestTimelineLocationSchema.optional(),
+});
+
+export const PullRequestTimelineErrorWireSchema = z.unknown();
 
 export const PullRequestTimelineResponseSchema = z.object({
   type: z.literal("pull_request_timeline_response"),
@@ -787,15 +783,74 @@ export const PullRequestTimelineResponseSchema = z.object({
     .object({
       cwd: z.string().optional().default(""),
       prNumber: z.number().nullable().optional().default(null),
-      items: z.array(PullRequestTimelineItemSchema).optional().default([]),
+      items: z.array(PullRequestTimelineItemSchema).optional(),
       truncated: z.boolean().optional().default(false),
-      error: PullRequestTimelineErrorSchema.nullable().optional().default(null),
+      error: PullRequestTimelineErrorWireSchema.nullable().optional(),
       requestId: z.string().optional().default(""),
       authState: ForgeAuthStateSchema,
     })
-    .optional()
-    .prefault({}),
+    .optional(),
 });
+
+export type PullRequestTimelineItem =
+  | z.infer<typeof PullRequestTimelineReviewItemSchema>
+  | z.infer<typeof PullRequestTimelineCommentItemSchema>;
+export type PullRequestTimelineError = z.infer<typeof PullRequestTimelineKnownErrorSchema>;
+export interface PullRequestTimelinePayload {
+  cwd: string;
+  prNumber: number | null;
+  items: PullRequestTimelineItem[];
+  truncated: boolean;
+  error: PullRequestTimelineError | null;
+  requestId: string;
+  authState?: unknown;
+}
+export interface PullRequestTimelineResponse {
+  type: "pull_request_timeline_response";
+  payload: PullRequestTimelinePayload;
+}
+
+export function normalizePullRequestTimelineItem(value: RecordsLike): PullRequestTimelineItem {
+  if (value.kind === "review") {
+    return PullRequestTimelineReviewItemSchema.parse(value);
+  }
+  return PullRequestTimelineCommentItemSchema.parse({ ...value, kind: "comment" });
+}
+
+export function normalizePullRequestTimelineError(value: unknown): PullRequestTimelineError {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return { kind: "unknown", message: "" };
+  }
+  const error = value as Record<string, unknown>;
+  const kind =
+    error.kind === "not_found" || error.kind === "forbidden" || error.kind === "unknown"
+      ? error.kind
+      : "unknown";
+  return {
+    kind,
+    message: typeof error.message === "string" ? error.message : "",
+  };
+}
+
+export function normalizePullRequestTimelineResponse(
+  raw: z.infer<typeof PullRequestTimelineResponseSchema>,
+): PullRequestTimelineResponse {
+  const payload = raw.payload;
+  return {
+    type: raw.type,
+    payload: {
+      cwd: payload?.cwd ?? "",
+      prNumber: payload?.prNumber ?? null,
+      items: (payload?.items ?? []).map((item) => normalizePullRequestTimelineItem(item)),
+      truncated: payload?.truncated ?? false,
+      error: payload?.error == null ? null : normalizePullRequestTimelineError(payload.error),
+      requestId: payload?.requestId ?? "",
+      ...(payload?.authState !== undefined ? { authState: payload.authState } : {}),
+    },
+  };
+}
+
+type RecordsLike = Record<string, unknown>;
 
 export const CheckoutSwitchBranchResponseSchema = z.object({
   type: z.literal("checkout_switch_branch_response"),

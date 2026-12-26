@@ -187,7 +187,7 @@ export const ProjectRemoveResponsePayloadSchema = z.object({
   requestId: z.string(),
   projectId: z.string(),
   accepted: z.boolean(),
-  removedWorkspaceIds: z.array(z.string()).default([]),
+  removedWorkspaceIds: z.array(z.string()).optional(),
   error: z.string().nullable(),
 });
 
@@ -478,7 +478,7 @@ export const WorkspaceGitHubRuntimePayloadSchema = z
         headRefName: z.string(),
         isMerged: z.boolean(),
         isDraft: z.boolean().optional(),
-        mergeable: z.enum(["MERGEABLE", "CONFLICTING", "UNKNOWN"]).catch("UNKNOWN").optional(),
+        mergeable: z.unknown().optional(),
         checks: z
           .array(
             z.object({
@@ -540,7 +540,7 @@ export const WorkspaceDescriptorPayloadSchema = z.object({
     })
     .nullable()
     .optional(),
-  scripts: z.array(WorkspaceScriptPayloadSchema).default([]),
+  scripts: z.array(WorkspaceScriptPayloadSchema).optional(),
   gitRuntime: WorkspaceGitRuntimePayloadSchema,
   // Forge-neutral runtime data; the field name is historical.
   githubRuntime: WorkspaceGitHubRuntimePayloadSchema,
@@ -577,7 +577,7 @@ export const FetchWorkspacesResponseMessageSchema = z.object({
     subscriptionId: z.string().nullable().optional(),
     entries: z.array(WorkspaceDescriptorPayloadSchema),
     // Project parents with no active workspaces. Only populated on the first page (no cursor).
-    emptyProjects: z.array(WorkspaceProjectDescriptorPayloadSchema).optional().default([]),
+    emptyProjects: z.array(WorkspaceProjectDescriptorPayloadSchema).optional(),
     pageInfo: z.object({
       nextCursor: z.string().nullable(),
       prevCursor: z.string().nullable(),
@@ -773,7 +773,7 @@ export const OpenProjectResponseMessageSchema = z.object({
     workspace: WorkspaceDescriptorPayloadSchema.nullable(),
     error: z.string().nullable(),
     // Unknown codes from newer daemons degrade to null; clients fall back to `error`.
-    errorCode: z.enum(["directory_not_found"]).nullish().catch(null),
+    errorCode: z.unknown().nullish(),
   }),
 });
 
@@ -793,7 +793,7 @@ export const ProjectAddResponseSchema = z.object({
     requestId: z.string(),
     project: WorkspaceProjectDescriptorPayloadSchema.nullable(),
     error: z.string().nullable(),
-    errorCode: z.enum(["directory_not_found"]).nullish().catch(null),
+    errorCode: z.unknown().nullish(),
   }),
 });
 
@@ -989,8 +989,7 @@ export const DirectorySuggestionsResponseSchema = z.object({
           kind: z.enum(["file", "directory"]),
         }),
       )
-      .optional()
-      .default([]),
+      .optional(),
     error: z.string().nullable(),
     requestId: z.string(),
   }),

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { normalizeCheckoutPrStatus } from "./normalize.js";
 
 import {
   CheckoutForgeGetCheckDetailsRequestSchema,
@@ -67,15 +68,17 @@ describe("checkout PR schemas", () => {
 
   test("parses PR status payloads without mergeability", () => {
     expect(
-      CheckoutPrStatusSchema.parse({
-        number: 42,
-        url: "https://github.com/bytetrue/byspace/pull/42",
-        title: "Ship it",
-        state: "open",
-        baseRefName: "main",
-        headRefName: "feature/ship-it",
-        isMerged: false,
-      }),
+      normalizeCheckoutPrStatus(
+        CheckoutPrStatusSchema.parse({
+          number: 42,
+          url: "https://github.com/bytetrue/byspace/pull/42",
+          title: "Ship it",
+          state: "open",
+          baseRefName: "main",
+          headRefName: "feature/ship-it",
+          isMerged: false,
+        }),
+      ),
     ).toMatchObject({
       number: 42,
       mergeable: "UNKNOWN",

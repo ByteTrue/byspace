@@ -5,6 +5,7 @@ import {
   AgentTimelineItemPayloadSchema,
   WorkspaceGitHubRuntimePayloadSchema,
 } from "@/protocol/messages";
+import { normalizeWorkspaceDescriptorPayload } from "@/protocol/normalize";
 import { AgentProviderSchema } from "@/protocol/provider-manifest";
 import {
   normalizeProjectDescriptor,
@@ -841,7 +842,10 @@ function applyDirectoryRow(
     case "workspace": {
       const stored = parseStoredPayload(StoredWorkspaceSchema, row.payload);
       if (stored.id !== row.id) throw new Error("Replica workspace row id mismatch");
-      result.workspaces.set(row.id, normalizeWorkspaceDescriptor(stored));
+      result.workspaces.set(
+        row.id,
+        normalizeWorkspaceDescriptor(normalizeWorkspaceDescriptorPayload(stored)),
+      );
       return;
     }
     case "project": {
@@ -913,7 +917,7 @@ export class ReplicaCache {
     try {
       const stored = parseStoredPayload(StoredWorkspaceSchema, workspaceRow.payload);
       if (stored.id !== workspaceRow.id) throw new Error("Replica workspace row id mismatch");
-      workspace = normalizeWorkspaceDescriptor(stored);
+      workspace = normalizeWorkspaceDescriptor(normalizeWorkspaceDescriptorPayload(stored));
     } catch {
       await this.deleteInvalidRow(workspaceRow);
       return undefined;

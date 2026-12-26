@@ -32,11 +32,10 @@ describe("create_agent_request worktree and autoArchive fields", () => {
         base: "main",
       },
       autoArchive: true,
-      labels: {},
     });
   });
 
-  test("keeps legacy create_agent_request defaults unchanged", () => {
+  test("accepts legacy create_agent_request without client labels", () => {
     const parsed = SessionInboundMessageSchema.parse({
       type: "create_agent_request",
       requestId: "legacy-create-agent",
@@ -53,7 +52,6 @@ describe("create_agent_request worktree and autoArchive fields", () => {
         provider: "codex",
         cwd: "/repo/app",
       },
-      labels: {},
     });
   });
 });
