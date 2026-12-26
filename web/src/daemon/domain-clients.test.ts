@@ -1,6 +1,7 @@
 import { expect, expectTypeOf, test } from "vitest";
 import { z } from "zod";
 import { DaemonRpcError } from "@/rpc/error";
+import { fetchCheckoutStatus } from "@/git/checkout-status-cache";
 import {
   DaemonConnection,
   type AgentClient,
@@ -35,6 +36,26 @@ expectTypeOf<
   "getCheckoutStatus" extends keyof SchedulesClient ? true : false
 >().toEqualTypeOf<false>();
 expectTypeOf<"observeHosts" extends keyof McpClient ? true : false>().toEqualTypeOf<false>();
+
+type SixDomainClients =
+  | AgentClient
+  | WorkspaceGitClient
+  | TerminalClient
+  | HostClient
+  | SchedulesClient
+  | McpClient;
+type UnrelatedDomainMethods =
+  | "getAccessStatus"
+  | "listAccessAccounts"
+  | "getProvidersSnapshot"
+  | "refreshProvidersSnapshot"
+  | "listProviderModels"
+  | "getDaemonConfig"
+  | "patchDaemonConfig"
+  | "getDaemonStatus"
+  | "getChiefStatus"
+  | "triggerChief";
+expectTypeOf<Extract<UnrelatedDomainMethods, keyof SixDomainClients>>().toEqualTypeOf<never>();
 
 const sentFrameSchema = z.object({
   type: z.string(),
@@ -77,6 +98,26 @@ function defaultResponses(): RequestHandler {
         return {
           type: "schedule/list/response",
           payload: { requestId, schedules: [], error: null },
+        };
+      case "checkout_status_request":
+        return {
+          type: "checkout_status_response",
+          payload: {
+            cwd: "/repo",
+            error: null,
+            requestId,
+            isGit: false,
+            isBySpaceOwnedWorktree: false,
+            repoRoot: null,
+            currentBranch: null,
+            isDirty: null,
+            baseRef: null,
+            aheadBehind: null,
+            aheadOfOrigin: null,
+            behindOfOrigin: null,
+            hasRemote: false,
+            remoteUrl: null,
+          },
         };
       case "mcp_server.approvals.decide.request":
         return {
@@ -364,6 +405,132 @@ test("domain clients use the replacement transport after reconnect", async () =>
         (frame) => frame.type === "session" && frame.message?.type === "schedule/list",
       ),
     ).toHaveLength(2);
+  } finally {
+    await connection.close();
+  }
+});
+
+test("a migrated caller keeps errors and reconnect recovery through its workspaceGit handle", async () => {
+  let failNext = true;
+  const first = createHarness((message) => {
+    if (message.type === "checkout_status_request" && failNext) {
+      failNext = false;
+      return {
+        type: "rpc_error",
+        payload: {
+          requestId: message.requestId ?? "",
+          requestType: "checkout_status_request",
+          error: "checkout unavailable",
+          code: "unavailable",
+        },
+      };
+    }
+    return defaultResponses()(message);
+  });
+  const second = createHarness();
+  const transports = [first.transport, second.transport];
+  let transportIndex = 0;
+  const connection = new DaemonConnection({
+    url: "ws://test",
+    connectionId: "domain-clients-caller-reconnect",
+    transportFactory: () => {
+      const transport = transports[transportIndex];
+      if (!transport) throw new Error("unexpected reconnect");
+      transportIndex += 1;
+      return transport;
+    },
+    reconnect: { enabled: false },
+  });
+  try {
+    const connected = connection.connect();
+    first.triggerOpen();
+    await connected;
+
+    await expect(
+      fetchCheckoutStatus({ connection: connection.workspaceGit, serverId: "srv", cwd: "/repo" }),
+    ).rejects.toMatchObject({
+      detail: "checkout unavailable",
+      code: "unavailable",
+      requestType: "checkout_status_request",
+    });
+
+    first.triggerClose({ code: 1001, reason: "link dropped" });
+    expect(connection.getConnectionState().status).not.toBe("connected");
+    const reconnected = connection.connect();
+    second.triggerOpen();
+    await reconnected;
+
+    await expect(
+      fetchCheckoutStatus({ connection: connection.workspaceGit, serverId: "srv", cwd: "/repo" }),
+    ).resolves.toMatchObject({ cwd: "/repo", requestId: expect.any(String), isGit: false });
+    expect(
+      second.sent.some(
+        (frame) => frame.type === "session" && frame.message?.type === "checkout_status_request",
+      ),
+    ).toBe(true);
+  } finally {
+    await connection.close();
+  }
+});
+
+test("a migrated caller keeps errors and reconnect recovery through its workspaceGit handle", async () => {
+  let failNext = true;
+  const first = createHarness((message) => {
+    if (message.type === "checkout_status_request" && failNext) {
+      failNext = false;
+      return {
+        type: "rpc_error",
+        payload: {
+          requestId: message.requestId ?? "",
+          requestType: "checkout_status_request",
+          error: "checkout unavailable",
+          code: "unavailable",
+        },
+      };
+    }
+    return defaultResponses()(message);
+  });
+  const second = createHarness();
+  const transports = [first.transport, second.transport];
+  let transportIndex = 0;
+  const connection = new DaemonConnection({
+    url: "ws://test",
+    connectionId: "domain-clients-caller-reconnect",
+    transportFactory: () => {
+      const transport = transports[transportIndex];
+      if (!transport) throw new Error("unexpected reconnect");
+      transportIndex += 1;
+      return transport;
+    },
+    reconnect: { enabled: false },
+  });
+  try {
+    const connected = connection.connect();
+    first.triggerOpen();
+    await connected;
+
+    await expect(
+      fetchCheckoutStatus({ connection: connection.workspaceGit, serverId: "srv", cwd: "/repo" }),
+    ).rejects.toMatchObject({
+      detail: "checkout unavailable",
+      code: "unavailable",
+      requestType: "checkout_status_request",
+    });
+
+    first.triggerClose({ code: 1001, reason: "link dropped" });
+    expect(connection.getConnectionState().status).not.toBe("connected");
+    const reconnected = connection.connect();
+    second.triggerOpen();
+    await reconnected;
+
+    await expect(
+      fetchCheckoutStatus({ connection: connection.workspaceGit, serverId: "srv", cwd: "/repo" }),
+    ).resolves.toMatchObject({ cwd: "/repo", requestId: expect.any(String), isGit: false });
+    expect(
+      second.sent.some(
+        (frame) => frame.type === "session" && frame.message?.type === "checkout_status_request",
+      ),
+    ).toBe(true);
   } finally {
     await connection.close();
   }

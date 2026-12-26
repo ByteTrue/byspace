@@ -11,7 +11,7 @@ import React, {
 } from "react";
 import { keepPreviousData, useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import type { DaemonConnection, FetchRecentProviderSessionEntry } from "@/daemon/daemon-connection";
+import type { AgentClient, FetchRecentProviderSessionEntry } from "@/daemon/daemon-connection";
 import type { AgentProvider } from "@/protocol/agent-types";
 import { ChevronDown, Inbox, Layers, RotateCw } from "lucide-react";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
@@ -57,7 +57,7 @@ import { Item, ItemGroup } from "@/ui/item";
 const SEARCH_DEBOUNCE_MS = 200;
 
 type RecentProviderSessionsConnection = Pick<
-  DaemonConnection,
+  AgentClient,
   "fetchRecentProviderSessions" | "importAgent"
 >;
 

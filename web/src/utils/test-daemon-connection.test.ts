@@ -20,12 +20,12 @@ class FakeDaemonConnection implements DaemonProbeConnection {
     }
   }
 
-  getLastServerInfoMessage() {
-    return {
+  readonly mcp = {
+    getLastServerInfoMessage: () => ({
       serverId: "srv_probe_test",
       hostname: "probe-host",
-    };
-  }
+    }),
+  };
 
   async close(): Promise<void> {
     this.probe.closedConnections.push(this);

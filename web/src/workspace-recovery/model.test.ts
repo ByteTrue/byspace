@@ -73,15 +73,44 @@ describe("recoverWorkspaceSelection", () => {
       workspaceId: "workspace-1",
       agentId: "agent-1",
       connection: {
-        restoreWorkspace: async (workspaceId) => {
-          operations.push(`workspace:${workspaceId}`);
+        workspaceGit: {
+          restoreWorkspace: async (workspaceId) => {
+            operations.push(`workspace:${workspaceId}`);
+          },
         },
-        refreshAgent: async (agentId) => {
-          operations.push(`agent:${agentId}`);
+        agent: {
+          refreshAgent: async (agentId) => {
+            operations.push(`agent:${agentId}`);
+          },
         },
       },
     });
 
     expect(operations).toEqual(["workspace:workspace-1", "agent:agent-1"]);
+  });
+
+  it("propagates a restore failure without refreshing the agent", async () => {
+    const operations: string[] = [];
+
+    await expect(
+      recoverWorkspaceSelection({
+        workspaceId: "workspace-1",
+        agentId: "agent-1",
+        connection: {
+          workspaceGit: {
+            restoreWorkspace: async (workspaceId) => {
+              operations.push(`workspace:${workspaceId}`);
+              throw new Error("restore rejected");
+            },
+          },
+          agent: {
+            refreshAgent: async (agentId) => {
+              operations.push(`agent:${agentId}`);
+            },
+          },
+        },
+      }),
+    ).rejects.toThrow("restore rejected");
+    expect(operations).toEqual(["workspace:workspace-1"]);
   });
 });

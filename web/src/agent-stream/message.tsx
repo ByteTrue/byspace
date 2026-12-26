@@ -31,7 +31,8 @@ import {
   XCircle,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { AgentClient } from "@/daemon/daemon-connection";
+import type { AssistantImageConnection } from "@/assistant-image/use-assistant-image";
 import type { AgentAttachment } from "@/protocol/agent-attachments";
 import type { AgentCapabilityFlags, ToolCallDetail } from "@/protocol/agent-types";
 import { getAgentAttachmentPillContent } from "@/attachments/attachment-pill-content";
@@ -287,7 +288,7 @@ interface UserMessageProps {
   attachments?: AgentAttachment[];
   timestamp: number;
   capabilities?: AgentCapabilityFlags;
-  connection?: DaemonConnection | null;
+  connection?: Pick<AgentClient, "rewindAgent"> | null;
   isFirstInGroup?: boolean;
   isLastInGroup?: boolean;
   isPending?: boolean;
@@ -507,7 +508,7 @@ function AssistantMarkdownImage({
   occurrenceKey: string;
   alt?: string;
   grouped: boolean;
-  connection?: DaemonConnection | null;
+  connection?: AssistantImageConnection | null;
   workspaceRoot?: string;
   serverId?: string;
 }) {
@@ -661,7 +662,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   timestamp: number;
   workspaceRoot?: string;
   serverId?: string;
-  connection?: DaemonConnection | null;
+  connection?: AssistantImageConnection | null;
   spacing?: "default" | "compactTop" | "compactBottom" | "compactBoth";
   phase: MarkdownPhase;
 }) {

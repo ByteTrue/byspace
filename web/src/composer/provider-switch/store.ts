@@ -1,10 +1,7 @@
 import { create } from "zustand";
 import { z } from "zod";
-import {
-  ProviderSwitchSchema,
-  type ProviderSwitch,
-  type AgentConfigApply,
-} from "@/protocol/messages";
+import { ProviderSwitchSchema, type ProviderSwitch } from "@/protocol/messages";
+import type { AgentClient } from "@/daemon/daemon-connection";
 
 export type ProviderSwitchPhase = "message" | "apply-config" | "restored";
 
@@ -154,13 +151,7 @@ export async function settleCommittedProviderSwitch(
   host: string,
   agent: string,
   sent: ProviderSwitch,
-  client: {
-    applyAgentConfig: (
-      agent: string,
-      config: AgentConfigApply,
-      options?: { expectedProvider: string },
-    ) => Promise<unknown>;
-  },
+  client: Pick<AgentClient, "applyAgentConfig">,
 ) {
   settleProviderSwitch(host, agent, sent);
   const edited = captureProviderSwitch(host, agent);

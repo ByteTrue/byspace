@@ -1,4 +1,5 @@
-import type { AgentAttachment, UploadedFileAttachment } from "@/protocol/agent-attachments";
+import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
+import type { AgentAttachment } from "@/protocol/agent-attachments";
 
 /**
  * Wire budget for inline images in one send frame.
@@ -17,13 +18,7 @@ export interface InlineImagePayload {
   mimeType: string;
 }
 
-export interface ImageBudgetUploadConnection {
-  uploadFile: (input: { fileName: string; mimeType: string; bytes: Uint8Array }) => Promise<{
-    requestId: string;
-    file: UploadedFileAttachment | null;
-    error: string | null;
-  }>;
-}
+export type ImageBudgetUploadConnection = Pick<WorkspaceGitClient, "uploadFile">;
 
 function utf8ByteLength(value: string): number {
   return new TextEncoder().encode(value).length;

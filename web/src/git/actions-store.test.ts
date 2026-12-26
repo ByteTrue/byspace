@@ -53,7 +53,9 @@ describe("checkout-git-actions-store", () => {
       ...state,
       sessions: {
         ...state.sessions,
-        [serverId]: { connection } as unknown as (typeof state.sessions)[string],
+        [serverId]: {
+          connection: { workspaceGit: connection },
+        } as unknown as (typeof state.sessions)[string],
       },
     }));
 
@@ -89,7 +91,9 @@ describe("checkout-git-actions-store", () => {
       ...state,
       sessions: {
         ...state.sessions,
-        [serverId]: { connection } as unknown as (typeof state.sessions)[string],
+        [serverId]: {
+          connection: { workspaceGit: connection },
+        } as unknown as (typeof state.sessions)[string],
       },
     }));
 
@@ -110,7 +114,9 @@ describe("checkout-git-actions-store", () => {
       ...state,
       sessions: {
         ...state.sessions,
-        [serverId]: { connection } as unknown as (typeof state.sessions)[string],
+        [serverId]: {
+          connection: { workspaceGit: connection },
+        } as unknown as (typeof state.sessions)[string],
       },
     }));
 
@@ -131,7 +137,9 @@ describe("checkout-git-actions-store", () => {
       ...state,
       sessions: {
         ...state.sessions,
-        [serverId]: { connection } as unknown as (typeof state.sessions)[string],
+        [serverId]: {
+          connection: { workspaceGit: connection },
+        } as unknown as (typeof state.sessions)[string],
       },
     }));
 
@@ -151,7 +159,9 @@ describe("checkout-git-actions-store", () => {
       ...state,
       sessions: {
         ...state.sessions,
-        [serverId]: { connection } as unknown as (typeof state.sessions)[string],
+        [serverId]: {
+          connection: { workspaceGit: connection },
+        } as unknown as (typeof state.sessions)[string],
       },
     }));
 
@@ -171,7 +181,9 @@ describe("checkout-git-actions-store", () => {
       ...state,
       sessions: {
         ...state.sessions,
-        [serverId]: { connection } as unknown as (typeof state.sessions)[string],
+        [serverId]: {
+          connection: { workspaceGit: connection },
+        } as unknown as (typeof state.sessions)[string],
       },
     }));
 
@@ -190,7 +202,9 @@ describe("checkout-git-actions-store", () => {
       ...state,
       sessions: {
         ...state.sessions,
-        [serverId]: { connection } as unknown as (typeof state.sessions)[string],
+        [serverId]: {
+          connection: { workspaceGit: connection },
+        } as unknown as (typeof state.sessions)[string],
       },
     }));
 
@@ -220,7 +234,7 @@ describe("checkout-git-actions-store", () => {
       const connection = { checkoutForgeSetAutoMerge: setAutoMerge };
       useSessionStore
         .getState()
-        .initializeSession(serverId, connection as unknown as DaemonConnection);
+        .initializeSession(serverId, { workspaceGit: connection } as unknown as DaemonConnection);
       useSessionStore.getState().updateSessionServerInfo(serverId, {
         serverId,
         hostname: null,
@@ -248,7 +262,7 @@ describe("checkout-git-actions-store", () => {
     const connection = { checkoutForgeSetAutoMerge: setAutoMerge };
     useSessionStore
       .getState()
-      .initializeSession(serverId, connection as unknown as DaemonConnection);
+      .initializeSession(serverId, { workspaceGit: connection } as unknown as DaemonConnection);
     useSessionStore.getState().updateSessionServerInfo(serverId, {
       serverId,
       hostname: null,

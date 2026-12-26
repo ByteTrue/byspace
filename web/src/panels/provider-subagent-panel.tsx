@@ -122,7 +122,9 @@ function ProviderSubagentPanel() {
       state.sessions[serverId]?.agentDetails.get(target.parentAgentId) ??
       null,
   );
-  const connection = useSessionStore((state) => state.sessions[serverId]?.connection ?? null);
+  const connection = useSessionStore(
+    (state) => state.sessions[serverId]?.connection?.agent ?? null,
+  );
   const [isLoadingOlder, setIsLoadingOlder] = useState(false);
   const isCompact = useIsCompactFormFactor();
   const childRows = useSubagentsForParent({

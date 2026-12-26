@@ -68,7 +68,7 @@ export function useCheckoutCommitsQuery({
 }: UseCheckoutCommitsQueryOptions): CheckoutCommitsQueryResult {
   const retainedPanelActive = useRetainedPanelActive();
   const queryEnabledByCaller = enabled && retainedPanelActive;
-  const connection = useHostRuntimeConnection(serverId);
+  const connection = useHostRuntimeConnection(serverId)?.workspaceGit ?? null;
   const isConnected = useHostRuntimeIsConnected(serverId);
   const canFetch = Boolean(cwd) && Boolean(connection) && isConnected;
   const queryEnabled = queryEnabledByCaller && canFetch;

@@ -96,7 +96,8 @@ export function ProjectRemoveModal({
       try {
         const outcome = await removeProjectFromHosts({
           targets: [{ serverId: host.serverId, projectId: host.projectId }],
-          getDaemonConnection: (serverId) => getHostRuntimeStore().getDaemonConnection(serverId),
+          getDaemonConnection: (serverId) =>
+            getHostRuntimeStore().getDaemonConnection(serverId)?.workspaceGit ?? null,
         });
 
         if (outcome.kind === "host_disconnected") {
@@ -124,7 +125,8 @@ export function ProjectRemoveModal({
     try {
       const outcome = await removeProjectFromHosts({
         targets: hosts.map((host) => ({ serverId: host.serverId, projectId: host.projectId })),
-        getDaemonConnection: (serverId) => getHostRuntimeStore().getDaemonConnection(serverId),
+        getDaemonConnection: (serverId) =>
+          getHostRuntimeStore().getDaemonConnection(serverId)?.workspaceGit ?? null,
       });
 
       if (outcome.kind === "host_disconnected") {

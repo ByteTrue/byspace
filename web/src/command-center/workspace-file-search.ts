@@ -179,7 +179,7 @@ export function useWorkspaceFileSearch(input: { enabled: boolean; query: string 
   const serverId = selection?.serverId ?? "";
   const workspaceId = selection?.workspaceId ?? null;
   const cwd = useWorkspaceDirectory(serverId, workspaceId);
-  const connection = useHostRuntimeConnection(serverId);
+  const connection = useHostRuntimeConnection(serverId)?.workspaceGit ?? null;
   const connected = useHostRuntimeIsConnected(serverId);
   const epoch = useHostRuntimeConnectionEpoch(serverId);
   const { entries, loading, failed } = useWorkspaceFileSearchQuery({

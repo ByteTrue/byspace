@@ -13,7 +13,7 @@ export function useOpenProject(
   serverId: string | null,
 ): (path: string) => Promise<OpenProjectResult> {
   const normalizedServerId = serverId?.trim() ?? "";
-  const connection = useHostRuntimeConnection(normalizedServerId);
+  const connection = useHostRuntimeConnection(normalizedServerId)?.workspaceGit ?? null;
   const isConnected = useHostRuntimeIsConnected(normalizedServerId);
   const upsertProject = useCallback(
     (
@@ -50,7 +50,7 @@ export function useCloneGithubProject(
   cloneProtocol?: ProjectGithubCloneProtocol,
 ) => Promise<OpenProjectResult> {
   const normalizedServerId = serverId?.trim() ?? "";
-  const connection = useHostRuntimeConnection(normalizedServerId);
+  const connection = useHostRuntimeConnection(normalizedServerId)?.workspaceGit ?? null;
   const isConnected = useHostRuntimeIsConnected(normalizedServerId);
   const upsertProject = useCallback(
     (

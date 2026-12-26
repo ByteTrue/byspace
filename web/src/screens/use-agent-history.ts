@@ -324,7 +324,7 @@ export function useAgentHistory(options: {
 
     for (const targetServerId of serverIds) {
       const snapshot = runtime.getSnapshot(targetServerId);
-      const connection = runtime.getDaemonConnection(targetServerId);
+      const connection = runtime.getDaemonConnection(targetServerId)?.agent ?? null;
       const serverName = serverLabelById.get(targetServerId) ?? targetServerId;
       epochs[targetServerId] = snapshot?.connectionEpoch ?? 0;
       const reachable = connection && isHostRuntimeConnected(snapshot);

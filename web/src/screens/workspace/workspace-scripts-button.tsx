@@ -732,7 +732,7 @@ export function useWorkspaceScriptsContent({
   const startScriptMutation = useMutation({
     mutationFn: async (scriptName: string) => {
       if (!connection) throw new Error(t("common.errors.daemonConnectionUnavailable"));
-      const result = await connection.startWorkspaceScript(workspaceId, scriptName);
+      const result = await connection.workspaceGit.startWorkspaceScript(workspaceId, scriptName);
       if (result.error) throw new Error(result.error);
       return result;
     },
@@ -755,7 +755,7 @@ export function useWorkspaceScriptsContent({
       if (!connection) throw new Error(t("common.errors.daemonConnectionUnavailable"));
       const terminalId = scripts.find((s) => s.scriptName === scriptName)?.terminalId;
       if (!terminalId) throw new Error(t("workspace.scripts.states.stopFailed", { scriptName }));
-      const result = await connection.killTerminal(terminalId);
+      const result = await connection.terminal.killTerminal(terminalId);
       if (!result.success)
         throw new Error(t("workspace.scripts.states.stopFailed", { scriptName }));
     },
@@ -824,7 +824,7 @@ export function useWorkspaceScriptsContent({
       }
       updateTunnelPanel(scriptName, { loading: true, error: null });
       try {
-        const result = await connection.listTunnelProviders();
+        const result = await connection.host.listTunnelProviders();
         updateTunnelPanel(scriptName, {
           loading: false,
           providers: result.providers,
@@ -862,7 +862,7 @@ export function useWorkspaceScriptsContent({
       updateTunnelPanel(scriptName, { pending: true, error: null });
       const open = async () => {
         try {
-          const result = await connection.openWorkspaceScriptTunnel(
+          const result = await connection.workspaceGit.openWorkspaceScriptTunnel(
             workspaceId,
             scriptName,
             providerId,
@@ -883,7 +883,10 @@ export function useWorkspaceScriptsContent({
       updateTunnelPanel(scriptName, { pending: true, error: null });
       const close = async () => {
         try {
-          const result = await connection.closeWorkspaceScriptTunnel(workspaceId, scriptName);
+          const result = await connection.workspaceGit.closeWorkspaceScriptTunnel(
+            workspaceId,
+            scriptName,
+          );
           if (result.error) throw new Error(result.error);
           updateTunnelPanel(scriptName, { pending: false });
         } catch (error: unknown) {

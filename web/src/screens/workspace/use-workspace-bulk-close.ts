@@ -46,7 +46,7 @@ export function useWorkspaceBulkClose(
       createBulkCloseAttempts({
         getConnection: () => {
           const connection = getHostRuntimeStore().getDaemonConnection(serverId);
-          return connection?.isConnected ? connection : null;
+          return connection?.isConnected ? connection.terminal : null;
         },
         getConnectionEpoch: () => getHostRuntimeStore().getSnapshot(serverId)?.connectionEpoch ?? 0,
         isTabClosing: (tabId) => inputRef.current.isTabClosing(tabId),
@@ -80,7 +80,7 @@ export function useWorkspaceBulkClose(
           }
           const connectionId = await getOrCreateConnectionId();
           if (!isCurrent()) return;
-          await connection.updateAgent(agentId, {
+          await connection.agent.updateAgent(agentId, {
             labels: { [getOpenAgentTabLabel(connectionId)]: "false" },
           });
           if (!isCurrent()) return;

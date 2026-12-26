@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from "vitest";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { requestWorkspaceDraftAgent } from "./create-agent-request";
 
 vi.mock("@/attachments/encode-images", () => ({
@@ -9,7 +8,12 @@ vi.mock("@/attachments/encode-images", () => ({
 describe("requestWorkspaceDraftAgent", () => {
   it("preserves an empty initial prompt when an image carries the content", async () => {
     const createAgent = vi.fn().mockResolvedValue({});
-    const connection = { createAgent } as unknown as DaemonConnection;
+    const connection = {
+      agent: { createAgent },
+      workspaceGit: {
+        uploadFile: async () => ({ requestId: "upload", file: null, error: null }),
+      },
+    };
 
     await requestWorkspaceDraftAgent(connection, {
       workspaceId: "workspace-1",

@@ -21,7 +21,7 @@ let registration: ReturnType<typeof createRegistration>;
 let connection: PushConnection;
 let registerPushToken: ReturnType<typeof vi.fn<PushConnection["registerPushToken"]>>;
 let unregisterPushToken: ReturnType<typeof vi.fn<PushConnection["unregisterPushToken"]>>;
-let statusListener: Parameters<PushConnection["subscribeConnectionStatus"]>[0];
+let statusListener: Parameters<PushConnection["host"]["subscribeConnectionStatus"]>[0];
 let values: Map<string, string>;
 let subscribed: boolean;
 
@@ -69,17 +69,21 @@ beforeEach(() => {
   unregisterPushToken = vi.fn<PushConnection["unregisterPushToken"]>(async () => undefined);
   connection = {
     isConnected: true,
-    getLastServerInfoMessage: () => ({
-      status: "server_info",
-      serverId: "s1",
-      hostname: null,
-      version: null,
-      features: { webPush: true },
-      webPushPublicKey: "AQID",
-    }),
-    subscribeConnectionStatus: (listener) => {
-      statusListener = listener;
-      return () => undefined;
+    mcp: {
+      getLastServerInfoMessage: () => ({
+        status: "server_info",
+        serverId: "s1",
+        hostname: null,
+        version: null,
+        features: { webPush: true },
+        webPushPublicKey: "AQID",
+      }),
+    },
+    host: {
+      subscribeConnectionStatus: (listener) => {
+        statusListener = listener;
+        return () => undefined;
+      },
     },
     registerPushToken,
     unregisterPushToken,

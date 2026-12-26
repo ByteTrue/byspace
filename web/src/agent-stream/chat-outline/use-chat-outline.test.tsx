@@ -15,11 +15,15 @@ interface RefreshMessage {
 }
 
 const runtime = vi.hoisted(() => ({
-  listAgentTimelinePrompts: vi.fn(),
+  agent: {
+    listAgentTimelinePrompts: vi.fn(),
+  },
+  host: {
+    on: vi.fn<(event: string, listener: (message: RefreshMessage) => void) => () => void>(
+      () => () => undefined,
+    ),
+  },
   fetchAgentTimeline: vi.fn(),
-  on: vi.fn<(event: string, listener: (message: RefreshMessage) => void) => () => void>(
-    () => () => undefined,
-  ),
 }));
 
 vi.mock("@/runtime/host-runtime", () => ({
@@ -39,9 +43,9 @@ function deferred<T>() {
 
 describe("useChatOutline", () => {
   beforeEach(() => {
-    runtime.listAgentTimelinePrompts.mockReset();
+    runtime.agent.listAgentTimelinePrompts.mockReset();
     runtime.fetchAgentTimeline.mockReset();
-    runtime.on.mockClear();
+    runtime.host.on.mockClear();
   });
 
   it("drops a late prompt index after the authoritative timeline epoch changes", async () => {
@@ -50,7 +54,7 @@ describe("useChatOutline", () => {
       epoch: string;
       prompts: Array<{ seq: number; timestamp: string; preview: string }>;
     }>();
-    runtime.listAgentTimelinePrompts
+    runtime.agent.listAgentTimelinePrompts
       .mockReturnValueOnce(first.promise)
       .mockReturnValueOnce(second.promise);
     const viewportRef = createRef<StreamViewportHandle>();
@@ -68,10 +72,10 @@ describe("useChatOutline", () => {
         }),
       { initialProps: { timelineEpoch: "epoch-1" } },
     );
-    await waitFor(() => expect(runtime.listAgentTimelinePrompts).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(runtime.agent.listAgentTimelinePrompts).toHaveBeenCalledTimes(1));
 
     rerender({ timelineEpoch: "epoch-2" });
-    await waitFor(() => expect(runtime.listAgentTimelinePrompts).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(runtime.agent.listAgentTimelinePrompts).toHaveBeenCalledTimes(2));
     await act(async () => first.resolve({ epoch: "epoch-1", prompts: [] }));
     expect(result.current.prompts).toEqual([]);
 
@@ -96,7 +100,7 @@ describe("useChatOutline", () => {
       epoch: string;
       prompts: Array<{ seq: number; timestamp: string; preview: string }>;
     }>();
-    runtime.listAgentTimelinePrompts
+    runtime.agent.listAgentTimelinePrompts
       .mockResolvedValueOnce({ epoch: "epoch-1", prompts: [] })
       .mockReturnValueOnce(older.promise)
       .mockReturnValueOnce(newer.promise);
@@ -113,8 +117,8 @@ describe("useChatOutline", () => {
         onJumpError: vi.fn(),
       }),
     );
-    await waitFor(() => expect(runtime.listAgentTimelinePrompts).toHaveBeenCalledTimes(1));
-    const refresh = runtime.on.mock.calls[0]?.[1];
+    await waitFor(() => expect(runtime.agent.listAgentTimelinePrompts).toHaveBeenCalledTimes(1));
+    const refresh = runtime.host.on.mock.calls[0]?.[1];
     await act(async () => {
       refresh?.({
         type: "agent_stream",
@@ -131,7 +135,7 @@ describe("useChatOutline", () => {
         },
       });
     });
-    await waitFor(() => expect(runtime.listAgentTimelinePrompts).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(runtime.agent.listAgentTimelinePrompts).toHaveBeenCalledTimes(3));
     await act(async () =>
       newer.resolve({
         epoch: "epoch-1",
@@ -149,7 +153,7 @@ describe("useChatOutline", () => {
   });
 
   it("reports a failed unloaded prompt jump", async () => {
-    runtime.listAgentTimelinePrompts.mockResolvedValue({
+    runtime.agent.listAgentTimelinePrompts.mockResolvedValue({
       epoch: "epoch-1",
       prompts: [{ seq: 1, timestamp: new Date(1).toISOString(), preview: "prompt" }],
     });
@@ -175,7 +179,7 @@ describe("useChatOutline", () => {
   });
 
   it("reveals an already-loaded older prompt before scrolling to it", async () => {
-    runtime.listAgentTimelinePrompts.mockResolvedValue({
+    runtime.agent.listAgentTimelinePrompts.mockResolvedValue({
       epoch: "epoch-1",
       prompts: [{ seq: 1, timestamp: new Date(1).toISOString(), preview: "prompt" }],
     });
@@ -223,7 +227,7 @@ describe("useChatOutline", () => {
   });
 
   it("reveals a fetched prompt that lands outside the mounted history window", async () => {
-    runtime.listAgentTimelinePrompts.mockResolvedValue({
+    runtime.agent.listAgentTimelinePrompts.mockResolvedValue({
       epoch: "epoch-1",
       prompts: [{ seq: 1, timestamp: new Date(1).toISOString(), preview: "prompt" }],
     });
@@ -282,7 +286,7 @@ describe("useChatOutline", () => {
   });
 
   it("jumps directly to a loaded prompt in the live head", async () => {
-    runtime.listAgentTimelinePrompts.mockResolvedValue({
+    runtime.agent.listAgentTimelinePrompts.mockResolvedValue({
       epoch: "epoch-1",
       prompts: [{ seq: 2, timestamp: new Date(2).toISOString(), preview: "prompt" }],
     });

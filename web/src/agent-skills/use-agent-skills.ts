@@ -15,7 +15,7 @@ export function useAgentSkills(serverId: string) {
   const { t } = useTranslation();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const connection = useHostRuntimeConnection(serverId);
+  const connection = useHostRuntimeConnection(serverId)?.agent ?? null;
   const connected = useHostRuntimeIsConnected(serverId);
   const queryKey = useMemo(() => ["host", serverId, "agent-skills"] as const, [serverId]);
   const reportedQueryError = useRef<Error | null>(null);

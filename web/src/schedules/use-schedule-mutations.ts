@@ -69,7 +69,7 @@ function requireConnection(
   if (!connection) {
     throw new Error(unavailableMessage);
   }
-  return connection;
+  return connection.schedules;
 }
 
 function snapshotSchedules(queryClient: QueryClient): ScheduleListSnapshot {

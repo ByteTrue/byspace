@@ -1,4 +1,5 @@
 import type { SessionOutboundMessage } from "@/protocol/messages";
+import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 import { create } from "zustand";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 
@@ -22,9 +23,7 @@ export type WorkspaceSetupStatusResult = Extract<
   { type: "workspace_setup_status_response" }
 >["payload"];
 
-export interface WorkspaceSetupStatusConnection {
-  fetchWorkspaceSetupStatus: (workspaceId: string) => Promise<WorkspaceSetupStatusResult>;
-}
+export type WorkspaceSetupStatusConnection = Pick<WorkspaceGitClient, "fetchWorkspaceSetupStatus">;
 
 export interface WorkspaceSetupSnapshot extends WorkspaceSetupProgressPayload {
   updatedAt: number;

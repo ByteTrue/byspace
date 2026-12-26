@@ -23,6 +23,10 @@ import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspac
 import { usePanelStore } from "@/stores/panel-store";
 import { useWorkspace } from "@/stores/session-store-hooks";
 
+function workspaceGitConnection(connection: ReturnType<typeof useHostRuntimeConnection>) {
+  return connection?.workspaceGit ?? null;
+}
+
 function useActiveCompactExplorerSidebarModel(
   enabled: boolean,
 ): CompactExplorerSidebarHostModel | null {
@@ -34,7 +38,7 @@ function useActiveCompactExplorerSidebarModel(
   const isConnected = useHostRuntimeIsConnected(selection?.serverId ?? "");
   const retainedModelRef = useRef<CompactExplorerSidebarHostModel | null>(null);
   const { checkoutQuery } = useWorkspaceCheckoutStatus({
-    connection,
+    connection: workspaceGitConnection(connection),
     isConnected,
     isRouteFocused: enabled && selection !== null,
     normalizedServerId: selection?.serverId ?? "",

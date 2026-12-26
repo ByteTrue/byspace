@@ -59,7 +59,7 @@ import {
 } from "@/hooks/use-settings/storage";
 import type { ToastApi } from "@/widgets/toast-host";
 import { returnToTimelineTail } from "@/agent-stream/timeline-tail-navigation";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { AgentClient } from "@/daemon/daemon-connection";
 import { ToolCallDetailsContent } from "@/tool-calls/tool-call-details";
 import { QuestionFormCard } from "@/agent-stream/question-form-card";
 import { ToolCallSheetProvider } from "@/tool-calls/tool-call-sheet";
@@ -154,7 +154,7 @@ function BottomOverlayInset({ height }: { height: number }) {
 
 function renderPendingPermissionsNode(input: {
   pendingPermissions: PendingPermission[];
-  connection: DaemonConnection | null;
+  connection: Pick<AgentClient, "respondToPermissionAndWait"> | null;
 }): ReactNode {
   if (input.pendingPermissions.length === 0) {
     return null;
@@ -847,7 +847,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             attachments={item.attachments}
             timestamp={item.timestamp.getTime()}
             capabilities={previousProviderMessages.has(item.id) ? undefined : context.capabilities}
-            connection={connection}
+            connection={connection?.agent ?? null}
             isFirstInGroup={layoutItem.isFirstInUserGroup}
             isLastInGroup={layoutItem.isLastInUserGroup}
             isPending={
@@ -871,7 +871,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       (layoutItem: StreamLayoutItem, item: Extract<StreamItem, { kind: "assistant_message" }>) => {
         return (
           <AssistantFileLinkResolverProvider
-            connection={connection}
+            connection={connection?.workspaceGit ?? null}
             serverId={resolvedServerId}
             workspaceRoot={workspaceRoot}
             onOpenWorkspaceFile={handleInlinePathPress}
@@ -1179,7 +1179,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       () =>
         renderPendingPermissionsNode({
           pendingPermissions: pendingPermissionItems,
-          connection,
+          connection: connection?.agent ?? null,
         }),
       [connection, pendingPermissionItems],
     );
@@ -1616,7 +1616,7 @@ function PermissionRequestCard({
   connection,
 }: {
   permission: PendingPermission;
-  connection: DaemonConnection | null;
+  connection: Pick<AgentClient, "respondToPermissionAndWait"> | null;
 }) {
   const { t } = useTranslation();
   const isMobile = useIsCompactFormFactor();

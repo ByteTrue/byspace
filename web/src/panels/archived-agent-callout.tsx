@@ -9,7 +9,7 @@ import { toErrorMessage } from "@/lib/error-messages";
 
 export function ArchivedAgentCallout({ serverId, agentId }: { serverId: string; agentId: string }) {
   const { t } = useTranslation();
-  const connection = useHostRuntimeConnection(serverId);
+  const connection = useHostRuntimeConnection(serverId)?.agent ?? null;
   const isConnected = useHostRuntimeIsConnected(serverId);
   const [isUnarchiving, setIsUnarchiving] = useState(false);
   const [unarchiveError, setUnarchiveError] = useState<string | null>(null);

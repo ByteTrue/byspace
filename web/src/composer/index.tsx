@@ -1105,7 +1105,7 @@ function ComposerContentImpl({
     text: userInput,
     remoteUrl: resolveCheckoutRemoteUrl(checkoutStatusQuery.status),
     attachments,
-    connection,
+    connection: connection?.workspaceGit ?? null,
     isConnected,
     serverId,
     cwd,
@@ -1172,7 +1172,7 @@ function ComposerContentImpl({
     const timers = new Set<ReturnType<typeof setTimeout>>();
     const check = async (id: string, attempt = 0) => {
       try {
-        const status = await connection.getMessageDelivery(agentId, id);
+        const status = await connection.agent.getMessageDelivery(agentId, id);
         if (cancelled) return;
         if (status === "accepted") return dismissRetry(id);
         if (status === "unknown") {
@@ -1419,7 +1419,7 @@ function ComposerContentImpl({
             serverId,
             targetAgentId,
             providerSwitch,
-            connection,
+            connection.agent,
           );
           if (error) setSendError(error);
         }
@@ -1688,7 +1688,10 @@ function ComposerContentImpl({
 
       setIsUploadingFile(true);
       try {
-        const uploaded = await uploadFileAttachments({ connection, files });
+        const uploaded = await uploadFileAttachments({
+          connection: connection.workspaceGit,
+          files,
+        });
         addFiles(uploaded);
       } catch (error) {
         console.error("[Composer] Failed to upload file:", error);
@@ -1773,7 +1776,7 @@ function ComposerContentImpl({
   const handleCancelAgent = useCallback(() => {
     const targetAgentId = agentIdRef.current;
     const cancellation = cancelComposerAgent({
-      connection,
+      connection: connection?.agent ?? null,
       agentId: targetAgentId,
       isAgentRunning,
       isCancellingAgent,
@@ -1955,7 +1958,7 @@ function ComposerContentImpl({
 
   const githubSearchQueryTrimmed = githubSearchQuery.trim();
   const githubSearchResultsQuery = useForgeSearchQuery({
-    connection,
+    connection: connection?.workspaceGit ?? null,
     serverId,
     cwd,
     query: githubSearchQueryTrimmed,

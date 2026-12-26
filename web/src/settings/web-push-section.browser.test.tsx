@@ -69,15 +69,19 @@ it("reports registration and revocation failures in the host row and permits ret
     .mockResolvedValue(undefined);
   const connection: PushConnection = {
     isConnected: true,
-    getLastServerInfoMessage: () => ({
-      status: "server_info",
-      serverId: "browser-host",
-      hostname: null,
-      version: null,
-      features: { webPush: true },
-      webPushPublicKey: "AQID",
-    }),
-    subscribeConnectionStatus: () => () => undefined,
+    mcp: {
+      getLastServerInfoMessage: () => ({
+        status: "server_info",
+        serverId: "browser-host",
+        hostname: null,
+        version: null,
+        features: { webPush: true },
+        webPushPublicKey: "AQID",
+      }),
+    },
+    host: {
+      subscribeConnectionStatus: () => () => undefined,
+    },
     registerPushToken,
     unregisterPushToken,
   };

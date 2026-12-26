@@ -1,14 +1,13 @@
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { DaemonConnection, HostClient, McpClient } from "@/daemon/daemon-connection";
 import type { QueryClient } from "@tanstack/react-query";
 
 export type PushConnection = Pick<
   DaemonConnection,
-  | "isConnected"
-  | "getLastServerInfoMessage"
-  | "subscribeConnectionStatus"
-  | "registerPushToken"
-  | "unregisterPushToken"
->;
+  "isConnected" | "registerPushToken" | "unregisterPushToken"
+> & {
+  host: Pick<HostClient, "subscribeConnectionStatus">;
+  mcp: Pick<McpClient, "getLastServerInfoMessage">;
+};
 
 /**
  * Message the service worker posts to an open window when a Web Push notification

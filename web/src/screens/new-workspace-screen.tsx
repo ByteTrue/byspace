@@ -100,7 +100,7 @@ import type { MessagePayload } from "@/composer/types";
 import type { UserComposerAttachment } from "@/attachments/types";
 import type { AgentAttachment } from "@/protocol/agent-attachments";
 import type { CheckoutWorktree, ForgeSearchItem } from "@/protocol/messages";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { DaemonConnection, WorkspaceGitClient } from "@/daemon/daemon-connection";
 import type { AgentProvider } from "@/protocol/agent-types";
 import type { WorkspaceDraftTabSetup, WorkspaceTabTarget } from "@/workspace-tabs/model";
 import {
@@ -1200,8 +1200,12 @@ function buildIsolationOptions(input: {
   return options;
 }
 
+function workspaceGitClient(connection: ReturnType<typeof useHostRuntimeConnection>) {
+  return connection?.workspaceGit ?? null;
+}
+
 function useNewWorkspaceRefPickerData(input: {
-  connection: ReturnType<typeof useHostRuntimeConnection>;
+  connection: Pick<WorkspaceGitClient, "searchForge"> | null;
   connectionReady: boolean;
   pickerQueryEnabled: boolean;
   selectedServerId: string;
@@ -1242,7 +1246,7 @@ function useNewWorkspaceRefPickerData(input: {
       if (!selectedSourceDirectory) {
         throw new Error("Choose a project");
       }
-      return withConnectedConnection().getBranchSuggestions({
+      return withConnectedConnection().workspaceGit.getBranchSuggestions({
         cwd: selectedSourceDirectory,
         query: debouncedPickerSearchQuery || undefined,
         limit: 20,
@@ -1262,7 +1266,7 @@ function useNewWorkspaceRefPickerData(input: {
       if (!selectedSourceDirectory || !pinnedBaseBranch) {
         throw new Error("No pinned base branch");
       }
-      return withConnectedConnection().getBranchSuggestions({
+      return withConnectedConnection().workspaceGit.getBranchSuggestions({
         cwd: selectedSourceDirectory,
         query: pinnedBaseBranch,
         limit: 20,
@@ -1383,7 +1387,7 @@ interface WorkspaceDraftSubmissionConfig {
 }
 
 async function createMultiplicityWorkspace(input: {
-  connection: NonNullable<ReturnType<typeof useHostRuntimeConnection>>;
+  connection: Pick<WorkspaceGitClient, "createWorkspace">;
   isolation: "local" | "worktree";
   project: HostProjectListItem;
   sourceDirectory: string;
@@ -2587,7 +2591,7 @@ export function NewWorkspaceScreen({
   const isPending = isNewWorkspacePending({ pendingAction, isDraftHandoffActive });
   const worktreesQueryEnabled = connectionReady && hasSelectedSourceDirectory;
   const projectWorktrees = useProjectWorktrees({
-    connection,
+    connection: workspaceGitClient(connection),
     serverId: selectedServerId,
     cwd: selectedSourceDirectory,
     enabled: worktreesQueryEnabled && worktreeSupport !== "unsupported",
@@ -2628,7 +2632,7 @@ export function NewWorkspaceScreen({
     createsBranch,
     isPickerFetching,
   } = useNewWorkspaceRefPickerData({
-    connection,
+    connection: workspaceGitClient(connection),
     connectionReady,
     pickerQueryEnabled,
     selectedServerId,
@@ -2883,7 +2887,7 @@ export function NewWorkspaceScreen({
       const checkoutStatusForCreate = createsWorktree
         ? await ensureCheckoutStatus({
             queryClient,
-            connection: connectedConnection,
+            connection: connectedConnection.workspaceGit,
             serverId: selectedServerId,
             cwd: selectedSourceDirectory,
           })
@@ -2912,7 +2916,7 @@ export function NewWorkspaceScreen({
         throw new Error(t("newWorkspace.errors.invalidBranchName"));
       }
       const normalizedWorkspace = await createMultiplicityWorkspace({
-        connection: connectedConnection,
+        connection: connectedConnection.workspaceGit,
         isolation: effectiveIsolation,
         project: selectedProject,
         sourceDirectory: workingDirectory,
@@ -3035,7 +3039,7 @@ export function NewWorkspaceScreen({
         ensureWorkspace,
         createTerminal: async (input) => {
           const connectedConnection = withConnectedConnection();
-          const createdTerminal = await connectedConnection.createTerminal(
+          const createdTerminal = await connectedConnection.terminal.createTerminal(
             input.workspaceDirectory,
             undefined,
             undefined,
@@ -3057,7 +3061,10 @@ export function NewWorkspaceScreen({
           return { terminalId: terminal.id };
         },
         sendTerminalInput: (terminalId, data) => {
-          withConnectedConnection().sendTerminalInput(terminalId, { type: "input", data });
+          withConnectedConnection().terminal.sendTerminalInput(terminalId, {
+            type: "input",
+            data,
+          });
         },
         serverId: selectedServerId,
         // The terminal is spawned and fed its command before this runs, so skipping the

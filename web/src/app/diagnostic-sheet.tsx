@@ -246,7 +246,7 @@ async function collectHostDiagnosticSections(
   }
 
   try {
-    const serverInfo = connection.getLastServerInfoMessage();
+    const serverInfo = connection.mcp.getLastServerInfoMessage();
     sections.push(formatServerInfoSection(serverInfo));
 
     const rttMs = await connection.measureLatency({ timeoutMs: 5000 });

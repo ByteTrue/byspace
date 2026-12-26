@@ -38,7 +38,7 @@ export function useAddProjectActions({
   setState: Dispatch<SetStateAction<AddProjectFlowState>>;
   onClose: () => void;
 }): AddProjectActions {
-  const connection = useHostRuntimeConnection(hostId ?? "");
+  const connection = useHostRuntimeConnection(hostId ?? "")?.workspaceGit ?? null;
   const openProject = useOpenProject(hostId);
   const cloneGithubProject = useCloneGithubProject(hostId);
   const rememberLocation = useAddProjectFlowStore((store) => store.rememberLocation);

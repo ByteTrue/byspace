@@ -49,7 +49,7 @@ export function useWorkspaceRecovery(input: {
       if (!connection) {
         throw new Error("The host connection is unavailable.");
       }
-      return connection.inspectWorkspaceRecovery(input.workspaceId);
+      return connection.workspaceGit.inspectWorkspaceRecovery(input.workspaceId);
     },
     retry: false,
   });

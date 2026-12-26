@@ -16,7 +16,9 @@ export interface ScheduleRuntimeSnapshot {
 }
 
 export interface ScheduleRuntime {
-  getDaemonConnection(serverId: string): Pick<SchedulesClient, "scheduleList"> | null;
+  getDaemonConnection(
+    serverId: string,
+  ): { schedules: Pick<SchedulesClient, "scheduleList"> } | null;
   getSnapshot(serverId: string): ScheduleRuntimeSnapshot | null | undefined;
 }
 
@@ -91,7 +93,7 @@ export async function fetchAggregatedSchedules(
     input.hosts.map(async (host) => {
       const snapshot = input.runtime.getSnapshot(host.serverId);
       const isOnline = snapshot?.connectionStatus === "online";
-      const connection = input.runtime.getDaemonConnection(host.serverId);
+      const connection = input.runtime.getDaemonConnection(host.serverId)?.schedules ?? null;
       if (!connection || !isOnline) {
         return;
       }

@@ -8,7 +8,7 @@ import { isHomeWorkspace } from "@/chief/home-workspace";
 import { Alert, AlertAction, AlertDescription } from "@/ui/alert";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { Button } from "@/ui/button";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { AgentClient } from "@/daemon/daemon-connection";
 import type { TFunction } from "i18next";
 import { ArrowDownToLine, ListChevronsDownUp, SquarePen, WifiOff } from "lucide-react";
 import React, {
@@ -292,7 +292,7 @@ function shouldStoreFetchedAgentInActiveDirectory(agent: Agent): boolean {
   return !agent.archivedAt && Boolean(agent.projectPlacement);
 }
 
-type FetchAgentResult = Awaited<ReturnType<DaemonConnection["fetchAgent"]>>;
+type FetchAgentResult = Awaited<ReturnType<AgentClient["fetchAgent"]>>;
 
 function storeFetchedAgentDetail(input: {
   serverId: string;
@@ -635,7 +635,7 @@ function AgentPanelBody({
     setLookupState({ tag: "loading" });
     const attemptToken = ++lookupAttemptTokenRef.current;
 
-    connection
+    connection.agent
       .fetchAgent({ agentId })
       .then((result) => {
         if (attemptToken !== lookupAttemptTokenRef.current) {
@@ -850,7 +850,7 @@ function ChatAgentContent({
   );
   const attentionController = useAgentAttentionClear({
     agentId,
-    connection,
+    connection: connection?.agent ?? null,
     readLatestAttention,
     isConnected,
     requiresAttention: agentState.requiresAttention,
@@ -1094,7 +1094,7 @@ function ChatAgentContent({
         const currentAgent =
           currentSession?.agents.get(agentId) ?? currentSession?.agentDetails.get(agentId);
         if (!currentAgent) {
-          const result = await connection.fetchAgent({ agentId });
+          const result = await connection.agent.fetchAgent({ agentId });
           if (attemptToken !== initAttemptTokenRef.current) {
             return;
           }
@@ -1515,7 +1515,7 @@ const AgentStreamSection = memo(function AgentStreamSection({
   const handleSuggestionSelect = useCallback(
     (prompt: string) => {
       if (!connection || !agentId) return;
-      void connection.sendMessage(agentId, prompt);
+      void connection.agent.sendMessage(agentId, prompt);
     },
     [connection, agentId],
   );

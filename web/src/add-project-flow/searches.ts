@@ -19,7 +19,7 @@ export function useDirectorySearch(
   query: string,
   enabled: boolean,
 ): SearchResult<string> {
-  const connection = useHostRuntimeConnection(hostId ?? "");
+  const connection = useHostRuntimeConnection(hostId ?? "")?.workspaceGit ?? null;
   const debouncedQuery = useDebouncedValue(query, DEBOUNCE_MS);
   const canQuery = Boolean(enabled && hostId && connection);
 
@@ -72,7 +72,7 @@ export function useGithubRepositorySearch(
   query: string,
   enabled: boolean,
 ): SearchResult<GithubRepositoryChoice> {
-  const connection = useHostRuntimeConnection(hostId ?? "");
+  const connection = useHostRuntimeConnection(hostId ?? "")?.workspaceGit ?? null;
   const debouncedQuery = useDebouncedValue(query, DEBOUNCE_MS);
   const canQuery = Boolean(enabled && hostId && connection);
 

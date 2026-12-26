@@ -155,7 +155,7 @@ function OutboundHostRow({ host, nowMs }: { host: HostSummary; nowMs: number }) 
 
 export function ConnectedHostsSection({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
-  const connection = useHostRuntimeConnection(serverId);
+  const connection = useHostRuntimeConnection(serverId)?.host ?? null;
   const snapshot = useHostRuntimeSnapshot(serverId);
   const serverInfo = useSessionStore((state) => state.sessions[serverId]?.serverInfo ?? null);
   const isOnline = snapshot?.connectionStatus === "online";

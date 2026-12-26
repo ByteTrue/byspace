@@ -2,7 +2,7 @@ import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { useMutation } from "@tanstack/react-query";
 import { useToast } from "@/contexts/toast-context";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { AgentClient } from "@/daemon/daemon-connection";
 import type { RewindMode } from "./use-rewind-capabilities";
 import { useRewindComposerRestore } from "./composer-restore";
 import { shouldRestoreComposerForRewindMode } from "./rewind-mode";
@@ -11,7 +11,7 @@ interface UseRewindAgentMutationInput {
   serverId?: string;
   agentId?: string;
   messageId?: string;
-  connection?: DaemonConnection | null;
+  connection?: Pick<AgentClient, "rewindAgent"> | null;
 }
 
 interface RewindAgentInput {

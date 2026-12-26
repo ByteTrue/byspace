@@ -3,7 +3,7 @@ import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 
 export async function markWorkspaceUnread(serverId: string, workspaceId: string): Promise<void> {
-  const connection = getHostRuntimeStore().getDaemonConnection(serverId);
+  const connection = getHostRuntimeStore().getDaemonConnection(serverId)?.workspaceGit;
   if (!connection) {
     throw new Error(i18n.t("workspace.terminal.hostDisconnected"));
   }

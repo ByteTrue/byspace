@@ -7,6 +7,7 @@ import {
   type ForgeSearchResponse,
 } from "@/protocol/messages";
 import { i18n } from "@/i18n/i18next";
+import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 import { useFetchQuery } from "@/data/query";
 import { parseForgeAuthState } from "@/git/forge";
 
@@ -19,19 +20,7 @@ export interface ForgeSearchPayload {
   requestId: string;
 }
 
-interface ForgeSearchOptions {
-  cwd: string;
-  query: string;
-  limit?: number;
-  kinds?: ForgeSearchKind[];
-}
-
-export interface ForgeSearchConnection {
-  searchForge: (
-    options: ForgeSearchOptions,
-    requestId?: string,
-  ) => Promise<ForgeSearchResponse["payload"]>;
-}
+export type ForgeSearchConnection = Pick<WorkspaceGitClient, "searchForge">;
 
 interface ForgeSearchQueryInput {
   connection: ForgeSearchConnection | null;

@@ -32,7 +32,7 @@ function useTerminalPanelDescriptor(
 ): PanelDescriptor {
   const { t } = useTranslation();
   const connection = useSessionStore(
-    (state) => state.sessions[context.serverId]?.connection ?? null,
+    (state) => state.sessions[context.serverId]?.connection?.terminal ?? null,
   );
   const workspaceDirectory = useWorkspaceDirectory(context.serverId, context.workspaceId);
   const terminalsQuery = useQuery(

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 import { createProjectIconTarget } from "./icon-target";
 import { ProjectIconCache, type ProjectIconCacheStorage } from "./icon-cache";
 
@@ -28,7 +28,7 @@ const icon = { data: "aWNvbg==", mimeType: "image/png" };
 function connectionWith(iconResult: typeof icon | null) {
   return {
     getProjectIcon: async () => ({ requestId: "icon", icon: iconResult }),
-  } as unknown as DaemonConnection;
+  } as unknown as Pick<WorkspaceGitClient, "getProjectIcon">;
 }
 
 describe("ProjectIconCache", () => {

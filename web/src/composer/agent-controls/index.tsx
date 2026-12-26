@@ -46,6 +46,7 @@ import {
   InfoHoverCardContent,
   InfoHoverCardTrigger,
 } from "@/widgets/info-hover-card";
+import type { AgentClient, DaemonConnection } from "@/daemon/daemon-connection";
 import type {
   AgentFeature,
   AgentMode,
@@ -1448,6 +1449,16 @@ function ThinkingComboboxOption({
   );
 }
 
+function connectedAgentConnection(
+  connection: DaemonConnection | null,
+  isConnected: boolean,
+): AgentClient | null {
+  if (!isConnected) {
+    return null;
+  }
+  return connection?.agent ?? null;
+}
+
 export const AgentControls = memo(function AgentControls({
   agentId,
   serverId,
@@ -1464,7 +1475,7 @@ export const AgentControls = memo(function AgentControls({
   const sessionConnection = useSessionStore(
     (state) => state.sessions[serverId]?.connection ?? null,
   );
-  const connection = isConnected ? sessionConnection : null;
+  const connection = connectedAgentConnection(sessionConnection, isConnected);
   const toast = useToast();
   const modeControl = useLiveAgentModeControl({ serverId, agentId, connection });
   const commandCenterModes = toCommandCenterModes(modeControl);

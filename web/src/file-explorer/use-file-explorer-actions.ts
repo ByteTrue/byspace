@@ -63,7 +63,9 @@ export function buildWorkspaceExplorerStateKey(scope: FileExplorerWorkspaceScope
 export function useFileExplorerActions(params: { serverId: string } & FileExplorerWorkspaceScope) {
   const { t } = useTranslation();
   const { serverId, workspaceId, workspaceRoot } = params;
-  const connection = useSessionStore((state) => state.sessions[serverId]?.connection ?? null);
+  const connection = useSessionStore(
+    (state) => state.sessions[serverId]?.connection?.workspaceGit ?? null,
+  );
   const setFileExplorer = useSessionStore((state) => state.setFileExplorer);
   const normalizedWorkspaceRoot = useMemo(
     () => normalizeWorkspaceValue(workspaceRoot),

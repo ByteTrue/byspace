@@ -49,7 +49,9 @@ export function WorkspaceRenameModal({
       if (!isValidRenameBranchRef(branch)) {
         throw new Error(t("sidebar.workspace.rename.invalidBranchName"));
       }
-      const connection = getHostRuntimeStore().getDaemonConnection(workspace.serverId);
+      const connection = getHostRuntimeStore().getDaemonConnection(
+        workspace.serverId,
+      )?.workspaceGit;
       if (!connection) {
         throw new Error(t("sidebar.workspace.toasts.hostDisconnected"));
       }

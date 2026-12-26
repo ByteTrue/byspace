@@ -75,7 +75,7 @@ export function useChatOutline({
     let active = true;
     const refresh = () => {
       const requestId = ++nextIndexRequestIdRef.current;
-      void connection
+      void connection.agent
         .listAgentTimelinePrompts(agentId)
         .then((payload) => {
           if (
@@ -90,7 +90,7 @@ export function useChatOutline({
         .catch(() => undefined);
     };
     refresh();
-    const unsubscribe = connection.on("agent_stream", (message) => {
+    const unsubscribe = connection.host.on("agent_stream", (message) => {
       if (
         message.type === "agent_stream" &&
         message.payload.agentId === agentId &&

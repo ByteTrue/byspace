@@ -779,7 +779,7 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
               if (!origin?.isConnected) {
                 throw new Error(`Origin host ${connection.originServerId} is unavailable`);
               }
-              return origin;
+              return origin.host;
             },
             host.serverId,
             connectionId,
@@ -848,7 +848,7 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
               if (!origin?.isConnected) {
                 throw new Error(`Origin host ${connection.originServerId} is unavailable`);
               }
-              return origin;
+              return origin.host;
             },
             host.serverId,
             connectionId,
@@ -893,8 +893,8 @@ function createDefaultDeps(): HostRuntimeControllerDeps {
           .getState()
           .updateSessionServerInfo(host.serverId, daemonServerInfoFromPayload(serverInfo));
       };
-      recordServerInfo(connection.getLastServerInfoMessage());
-      const unsubStatus = connection.on("status", (message) => {
+      recordServerInfo(connection.mcp.getLastServerInfoMessage());
+      const unsubStatus = connection.host.on("status", (message) => {
         if (message.type !== "status") return;
         recordServerInfo(parseServerInfoStatusPayload(message.payload));
       });
@@ -1917,7 +1917,7 @@ export class HostRuntimeController {
       listener();
     }
 
-    this.unsubscribeConnectionStatus = daemonConnection.subscribeConnectionStatus((state) => {
+    this.unsubscribeConnectionStatus = daemonConnection.host.subscribeConnectionStatus((state) => {
       this.handleActiveConnectionStatus({ daemonConnection, connection, state });
     });
   }
