@@ -9,7 +9,7 @@ import { PairOrInviteModal } from "./pair-or-invite-modal";
 
 /**
  * The Devices header action. A host with accounts offers `Pair or invite` to whoever may manage
- * access and nothing to anyone else; an older host keeps `Pair a device`.
+ * access and nothing to anyone else; a host without account service keeps `Pair a device`.
  */
 export function PairDeviceHeaderAction({ serverId }: { serverId: string }) {
   const serverInfo = useSessionStore((state) => state.sessions[serverId]?.serverInfo ?? null);

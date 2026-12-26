@@ -199,15 +199,6 @@ export function ConnectedClientsCard({
   if (state.status === "loading") {
     return <SettingsRow label={t("devices.connected.loading")} testID="devices-clients-loading" />;
   }
-  if (state.status === "unavailable" && state.reason === "unsupported") {
-    return (
-      <SettingsRow
-        label={t("devices.connected.updateTitle")}
-        hint={t("devices.connected.updateHint")}
-        testID="devices-clients-unsupported"
-      />
-    );
-  }
   if (state.status === "unavailable") {
     return (
       <SettingsRow
@@ -251,10 +242,9 @@ export function useConnectedClientsState(
   isOnline: boolean,
 ): ConnectedClientsCardState {
   const connection = useHostRuntimeConnection(serverId);
-  const supports = serverInfo?.features?.connectedClients === true;
   const canView =
     serverInfo?.permissions === undefined || serverInfo.permissions.includes("access.manage");
-  const enabled = isOnline && serverInfo !== null && supports && canView;
+  const enabled = isOnline && serverInfo !== null && canView;
   const [remote, setRemote] = useState<ConnectedClientsCardState>({ status: "loading" });
 
   useEffect(() => {
@@ -296,7 +286,6 @@ export function useConnectedClientsState(
   }, [connection, enabled]);
 
   if (serverInfo === null) return { status: "loading" };
-  if (!supports) return { status: "unavailable", reason: "unsupported" };
   if (!canView) return { status: "unavailable", reason: "forbidden" };
   if (!isOnline) return { status: "loading" };
   return remote;

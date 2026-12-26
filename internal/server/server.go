@@ -1132,7 +1132,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		apiTailscale, apiExtraListeners := s.listenerStatusPayload(s.localEndpointFromHTTPRequest(r), false)
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		payload := map[string]any{
 			"status":               "server_info",
 			"serverId":             s.serverID,
 			"hostname":             hostname,
@@ -1146,24 +1146,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"passwordManagedByEnv": passwordStatus.ManagedByEnv,
 			"localCredentialAuth":  IsOwnerRequest(r),
 			"permissions":          authz.OwnerPermissions(),
-			"currentAccount":       s.access.currentAccount("owner"),
-			"features": map[string]any{
-				"webPush":                  s.vapidKeys.PublicKey != "",
-				"connectedClients":         true,
-				"daemonPasswordManagement": s.passwords != nil,
-				"daemonAccounts":           s.access != nil,
-				"connectedHosts":           true,
-				"hostMultiplexing":         true,
-				"tailscale":                true,
-				"mcpServer":                true,
-				"mcpServerOAuth":           true,
-				"networkTunnel":            true,
-				"routedNetworkTunnel":      true,
-				"workspaceScriptTunnels":   true,
-				"tunnelProviders":          true,
-				"daemonDiagnostics":        true,
-			},
-		})
+			"features":             s.buildServerFeatures(),
+		}
+		if s.access != nil {
+			payload["currentAccount"] = s.access.currentAccount("owner")
+		}
+		_ = json.NewEncoder(w).Encode(payload)
 		return
 	}
 

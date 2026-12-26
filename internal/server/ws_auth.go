@@ -804,6 +804,18 @@ func (s *Server) registerHelloAdmission(
 	}
 }
 
+// buildServerFeatures is the single source of server_info.features for HTTP status,
+// WebSocket hello, and live server_info updates. Only capabilities whose availability
+// depends on this daemon's runtime state belong here; always-on capabilities are
+// unconditional because the app and daemon ship together.
+func (s *Server) buildServerFeatures() map[string]any {
+	return map[string]any{
+		"webPush":                  s.vapidKeys.PublicKey != "",
+		"daemonPasswordManagement": s.passwords != nil,
+		"daemonAccounts":           s.access != nil,
+	}
+}
+
 func (s *Server) buildServerInfoPayload() map[string]any {
 	return s.buildServerInfoPayloadForSink(nil)
 }
@@ -841,24 +853,9 @@ func (s *Server) buildServerInfoPayloadForSink(sink frameSink) map[string]any {
 		"passwordConfigured":   passwordConfigured,
 		"passwordManagedByEnv": passwordManagedByEnv,
 		"localCredentialAuth":  authMethod == "local_credential",
-		// Runtime-state gates only. App and daemon ship together,
-		// so every always-on capability is unconditional — no version gates.
-		"features": map[string]any{
-			"webPush":                  s.vapidKeys.PublicKey != "",
-			"connectedClients":         true,
-			"daemonPasswordManagement": s.passwords != nil,
-			"daemonAccounts":           s.access != nil,
-			"connectedHosts":           true,
-			"hostMultiplexing":         true,
-			"networkTunnel":            true,
-			"routedNetworkTunnel":      true,
-			"tailscale":                true,
-			"mcpServer":                true,
-			"mcpServerOAuth":           true,
-			"workspaceScriptTunnels":   true,
-			"tunnelProviders":          true,
-			"daemonDiagnostics":        true,
-		},
+		// Runtime-state capabilities only. App and daemon ship together, so
+		// always-on capabilities are unconditional and have no wire flags.
+		"features": s.buildServerFeatures(),
 	}
 	if sourceID != "" {
 		payload["sourceId"] = sourceID

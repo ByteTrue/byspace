@@ -47,7 +47,6 @@ vi.mock("@/stores/session-store", () => {
     sessions: {
       srv_1: {
         serverInfo: {
-          features: { connectedClients: true, connectedHosts: true },
           permissions: [
             "daemon.read",
             "daemon.manage",

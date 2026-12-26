@@ -94,7 +94,7 @@ describe("daemon password and connected-clients protocol", () => {
     ).toBe(true);
   });
 
-  test("server info carries password status and capability flags", () => {
+  test("server info carries password status and runtime-state capability flags", () => {
     const payload = {
       status: "server_info",
       serverId: "srv_1",
@@ -106,8 +106,10 @@ describe("daemon password and connected-clients protocol", () => {
       localCredentialAuth: true,
       features: {
         webPush: false,
-        connectedClients: true,
         daemonPasswordManagement: true,
+        daemonAccounts: true,
+        connectedClients: true,
+        mcpServer: true,
       },
     };
     const parsed = parseServerInfoStatusPayload(payload);
@@ -115,7 +117,7 @@ describe("daemon password and connected-clients protocol", () => {
       passwordConfigured: true,
       passwordManagedByEnv: false,
       localCredentialAuth: true,
-      features: { connectedClients: true, daemonPasswordManagement: true },
+      features: { webPush: false, daemonPasswordManagement: true, daemonAccounts: true },
     });
     expect(ServerInfoStatusPayloadSchema.safeParse(payload).success).toBe(true);
   });

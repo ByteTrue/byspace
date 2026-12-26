@@ -14,12 +14,7 @@ const mocks = vi.hoisted(() => ({
     sessions: {
       srv_1: {
         connection: null as unknown,
-        serverInfo: {
-          features: {
-            workspaceScriptTunnels: true,
-            tunnelProviders: true,
-          },
-        },
+        serverInfo: {},
       },
     },
   },
@@ -145,8 +140,6 @@ function makeConnection() {
 beforeEach(async () => {
   await i18n.changeLanguage("en");
   mocks.state.sessions.srv_1.connection = makeConnection();
-  mocks.state.sessions.srv_1.serverInfo.features.workspaceScriptTunnels = true;
-  mocks.state.sessions.srv_1.serverInfo.features.tunnelProviders = true;
   mocks.writeText.mockClear();
   mocks.toast.copied.mockClear();
 });
@@ -358,13 +351,10 @@ describe("workspace script tunnel states", () => {
     await expect.element(page.getByTestId("workspace-scripts-tunnel-action-closed")).toBeEnabled();
   });
 
-  it("hides tunnel actions unless both tunnel feature flags are advertised", async () => {
-    mocks.state.sessions.srv_1.serverInfo.features.workspaceScriptTunnels = true;
-    mocks.state.sessions.srv_1.serverInfo.features.tunnelProviders = false;
+  it("shows tunnel actions for a running service without server feature flags", async () => {
     mountScripts([serviceScript("web")]);
     await page.getByTestId("workspace-scripts-button").click();
     await expect.element(page.getByTestId("workspace-scripts-item-web")).toBeVisible();
-    expect(page.getByTestId("workspace-scripts-tunnel-web").query()).toBeNull();
-    expect(page.getByTestId("workspace-scripts-tunnel-action-web").query()).toBeNull();
+    await expect.element(page.getByTestId("workspace-scripts-tunnel-web")).toBeVisible();
   });
 });

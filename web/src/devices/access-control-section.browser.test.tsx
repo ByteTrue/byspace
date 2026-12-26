@@ -532,20 +532,9 @@ it("shows unavailable impact copy and keeps the sheet open with the failure", as
     accounts: [account({})],
   });
   mockConnection.setAccessPolicy.mockRejectedValue(new Error("Only owners can do that."));
-  render(
-    <DevicesAccessControlSection
-      serverId="srv_1"
-      serverInfo={{
-        ...serverInfo,
-        features: {
-          daemonAccounts: true,
-          daemonPasswordManagement: true,
-          connectedClients: false,
-        },
-      }}
-      isOnline
-    />,
-  );
+  mockConnection.listConnectedClients.mockRejectedValue(new Error("clients unavailable"));
+  render(<DevicesAccessControlSection serverId="srv_1" serverInfo={serverInfo} isOnline />);
+  await vi.waitFor(() => expect(mockConnection.listConnectedClients).toHaveBeenCalled());
   await page.getByRole("switch", { name: "Enable access control" }).click();
   await expect
     .element(page.getByTestId("enable-access-control-clients-pending"))
@@ -575,13 +564,7 @@ it("lists other connections without repeating account devices or host links", as
       session({ sessionId: "sess_host", name: "Peer", servesHostLink: true }),
     ],
   });
-  render(
-    <DevicesAccessControlSection
-      serverId="srv_1"
-      serverInfo={{ ...serverInfo, features: { ...serverInfo.features, connectedClients: true } }}
-      isOnline
-    />,
-  );
+  render(<DevicesAccessControlSection serverId="srv_1" serverInfo={serverInfo} isOnline />);
   const card = page.getByTestId("devices-other-connections-card");
   await expect.element(card).toBeVisible();
   await expect.element(card).toHaveTextContent("Browser");
@@ -768,13 +751,7 @@ it("marks the live current session device as this device and sorts online device
       }),
     ],
   });
-  render(
-    <DevicesAccessControlSection
-      serverId="srv_1"
-      serverInfo={{ ...serverInfo, features: { ...serverInfo.features, connectedClients: true } }}
-      isOnline
-    />,
-  );
+  render(<DevicesAccessControlSection serverId="srv_1" serverInfo={serverInfo} isOnline />);
   const liveRow = page.getByTestId("devices-device-cred_live");
   await expect.element(liveRow).toHaveTextContent("This device");
   await expect.element(page.getByTestId("devices-device-cred_phone")).toHaveTextContent("Online");

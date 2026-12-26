@@ -72,8 +72,7 @@ func TestDaemonDiagnosticsReportIncludesContextAndRedactsSecrets(t *testing.T) {
 		}
 	}
 
-	features, _ := srv.buildServerInfoPayload()["features"].(map[string]any)
-	if features["daemonDiagnostics"] != true {
-		t.Fatalf("server_info daemonDiagnostics feature = %#v", features["daemonDiagnostics"])
+	if _, present := srv.buildServerInfoPayload()["features"].(map[string]any)["daemonDiagnostics"]; present {
+		t.Fatal("daemon diagnostics is unconditional and must not remain a version feature flag")
 	}
 }

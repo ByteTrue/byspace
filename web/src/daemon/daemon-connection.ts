@@ -2890,16 +2890,7 @@ class DaemonConnectionImpl
     return { exposureId: payload.exposureId, closed: payload.closed };
   }
 
-  private requireConnectedHosts(): void {
-    if (this.getLastServerInfoMessage()?.features?.connectedHosts !== true) {
-      throw Object.assign(new Error("Update the destination daemon"), {
-        code: "unsupported_capability",
-      });
-    }
-  }
-
   async openHostRoute(serverId: string, scopeId: string): Promise<string> {
-    this.requireConnectedHosts();
     try {
       const payload = await this.sendCorrelatedSessionRequest({
         message: { type: "hosts.route.open.request", serverId, scopeId },
@@ -2917,11 +2908,6 @@ class DaemonConnectionImpl
     channelId: string,
     options?: { flowControl: true },
   ): Promise<string | { routeId: string; flowControl: boolean }> {
-    if (this.getLastServerInfoMessage()?.features?.hostMultiplexing !== true) {
-      throw Object.assign(new Error("Update the destination daemon"), {
-        code: "unsupported_capability",
-      });
-    }
     const response = await this.sendCorrelatedSessionRequest({
       message: {
         type: "hosts.link.open.request",

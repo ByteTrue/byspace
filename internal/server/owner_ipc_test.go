@@ -93,7 +93,7 @@ func TestOwnerIPCServesHTTPAndWSAsOwnerWithPasswordConfigured(t *testing.T) {
 	_ = json.Unmarshal(body, &statusPayload)
 	features, _ := statusPayload["features"].(map[string]any)
 	if resp.StatusCode != http.StatusOK || statusPayload["passwordConfigured"] != true ||
-		statusPayload["localCredentialAuth"] != true || features["connectedClients"] != true ||
+		statusPayload["localCredentialAuth"] != true ||
 		features["daemonPasswordManagement"] != true {
 		t.Fatalf("owner /api/status = %d %s", resp.StatusCode, body)
 	}

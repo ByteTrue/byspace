@@ -13,7 +13,7 @@ export type LiveClients =
   | { status: "ready"; sessions: readonly DaemonSessionSummary[] }
   | { status: "loading" }
   | { status: "error"; message: string }
-  | { status: "unavailable"; reason: "unsupported" | "forbidden" };
+  | { status: "unavailable"; reason: "forbidden" };
 
 export interface AccessSnapshot {
   policy: Pick<AccessStatusPayload["policy"], "mode" | "relayRequiresAuth">;

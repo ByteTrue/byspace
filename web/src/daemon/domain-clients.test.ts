@@ -252,7 +252,7 @@ function createHarness(respond: RequestHandler = defaultResponses()) {
                 serverId: "srv_test",
                 hostname: null,
                 version: null,
-                features: { connectedHosts: true, mcpServer: true, mcpServerOAuth: true },
+                features: { webPush: true, daemonPasswordManagement: true, daemonAccounts: true },
               },
             },
           }),

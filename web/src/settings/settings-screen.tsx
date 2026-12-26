@@ -113,7 +113,6 @@ import {
 } from "@/settings/host-page";
 
 import { McpServerSettings } from "@/mcp-server/settings-page";
-import { useHostFeature } from "@/runtime/host-features";
 import ProjectsScreen from "@/projects/projects-screen";
 import ProjectSettingsScreen from "@/projects/project-settings-screen";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -680,7 +679,6 @@ function SettingsSidebar({
   const enableBuiltInDaemonOption = useEnableBuiltInDaemonOption();
   const items = SIDEBAR_SECTION_ITEMS;
   const isDesktop = layout === "desktop";
-  const supportsMcpServer = useHostFeature(activeHostServerId, "mcpServer");
   let selectedSectionId: SettingsSectionSlug | null = null;
   if (view.kind === "section") selectedSectionId = view.section;
   if (view.kind === "deviceHost") selectedSectionId = "hosts";
@@ -722,9 +720,7 @@ function SettingsSidebar({
                   onAddHost={onAddHost}
                   enableBuiltInDaemonOption={enableBuiltInDaemonOption}
                 />
-                {HOST_SECTION_ITEMS.filter(
-                  (item) => item.id !== "mcp-server" || supportsMcpServer,
-                ).map((item) => (
+                {HOST_SECTION_ITEMS.map((item) => (
                   <SidebarHostSectionButton
                     key={item.id}
                     itemId={item.id}

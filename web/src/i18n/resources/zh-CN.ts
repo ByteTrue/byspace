@@ -1679,8 +1679,6 @@ export const zhCN: TranslationResources = {
       alwaysOn: "始终开启，因为此主机已接受 Tailscale 连接",
       socket: "已关闭，因为此主机监听的是本地套接字",
       launch: "由启动此主机的命令控制",
-      update: "更新此主机以使用 Tailscale",
-      updateDocs: "如何更新",
       address: "在已连接 Tailscale 的手机上，用此地址添加主机",
       statusError: "无法检查 Tailscale",
       turnOnError: "无法开启 Tailscale",
@@ -1850,8 +1848,6 @@ export const zhCN: TranslationResources = {
       loading: "正在加载设备...",
       empty: "没有已连接的设备",
       unavailable: "无法加载设备",
-      updateTitle: "更新此主机以查看已连接设备",
-      updateHint: "此主机暂不上报已连接设备",
       permissionTitle: "需要访问管理权限",
       permissionHint: "当前会话没有查看已连接设备的权限",
       errorTitle: "无法加载设备",
@@ -3963,7 +3959,6 @@ export const zhCN: TranslationResources = {
   mcpServer: {
     title: "MCP 服务器",
     unavailable: "连接到此主机后才能更改 MCP 服务器。",
-    unsupported: "更新此主机以运行 MCP 服务器。",
     loadFailed: "无法加载 MCP 服务器：{{message}}",
     server: {
       section: "服务器",
@@ -4080,7 +4075,6 @@ export const zhCN: TranslationResources = {
       docs: "{{app}} MCP 文档",
       needsPublic: "{{app}} 从互联网连接。请先添加隧道或自定义 URL。",
       needsSignIn: "{{app}} 无法发送令牌。请先开启 OAuth。",
-      needsHostUpdate: "请更新此主机，以便 {{app}} 可以登录。",
       tokenSteps: {
         hermes:
           "在下方创建令牌。\n将下方配置添加到 ~/.hermes/config.yaml。\n在 Hermes 中运行 /reload mcp，或开始新会话。",

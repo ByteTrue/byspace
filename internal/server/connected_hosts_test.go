@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -468,8 +469,7 @@ func TestConnectedHostsRouteFramesAndPermissionCeiling(t *testing.T) {
 	if serverInfoEnvelope.Message.Type != "status" ||
 		serverInfoEnvelope.Message.Payload.Status != "server_info" ||
 		serverInfoEnvelope.Message.Payload.ServerID != serverID ||
-		serverInfoEnvelope.Message.Payload.Features["connectedHosts"] != true ||
-		serverInfoEnvelope.Message.Payload.Features["hostMultiplexing"] != true {
+		!reflect.DeepEqual(serverInfoEnvelope.Message.Payload.Features, runtimeFeatures(true, true, true)) {
 		t.Fatalf("routed server_info = %+v", serverInfoEnvelope)
 	}
 
@@ -528,36 +528,20 @@ func TestConnectedHostsObserveChangedAndListPermissions(t *testing.T) {
 	}
 }
 
-func TestConnectedHostsPublishCapabilityErrorWithRetryState(t *testing.T) {
+func TestConnectedHostsHandleServerInfoAcceptsCurrentServerWithoutLegacyCapabilities(t *testing.T) {
 	const id = "destination"
-	serverID := "srv_legacy"
+	serverID := "srv_current"
 	hosts := &connectedHosts{rows: []*storedConnectedHost{{
 		RegistrationID: id, ServerID: &serverID, Enabled: true, Status: "connecting", generation: 1,
 	}}}
-	snapshot := func() map[string]any { return hosts.list()["hosts"].([]map[string]any)[0] }
-	checkConnecting := func() {
-		t.Helper()
-		host := snapshot()
-		if host["status"] != "connecting" || host["error"] != nil || host["nextRetryAt"] != nil {
-			t.Errorf("connecting host advertised an incomplete or stale retry: %+v", host)
-		}
-	}
-
-	// A list request can arrive after the handshake but before runLink schedules its retry.
 	failure := hosts.handleServerInfo(id, 1, hostLinkServerInfo{ServerID: serverID})
-	if failure == nil || !failure.unsupported {
-		t.Fatalf("missing capability failure: %v", failure)
+	if failure != nil {
+		t.Fatalf("current server_info without legacy feature flags failed: %+v", failure)
 	}
-	checkConnecting()
-	next := formatHostTime(time.Now().Add(time.Minute))
-	hosts.setOfflineState(id, 1, failure.code, failure.message, &next)
-	host := snapshot()
-	detail, _ := host["error"].(map[string]any)
-	if host["status"] != "offline" || detail["code"] != "unsupported_capability" || host["nextRetryAt"] != next {
-		t.Fatalf("incomplete retry state: %+v", host)
+	host := hosts.list()["hosts"].([]map[string]any)[0]
+	if host["status"] != "online" || host["error"] != nil || host["nextRetryAt"] != nil {
+		t.Fatalf("current host state = %+v", host)
 	}
-	hosts.setStatusConnecting(id, 1)
-	checkConnecting()
 }
 
 func TestConnectedHostsNotifyObserversWhenRetryBegins(t *testing.T) {
@@ -587,12 +571,10 @@ func TestConnectedHostsNotifyObserversWhenRetryBegins(t *testing.T) {
 	})
 }
 
-func TestConnectedHostsUnsupportedCapabilityRetriesUntilUpgraded(t *testing.T) {
-	// A minimal legacy daemon that advertises no connected-host capabilities until upgraded.
+func TestConnectedHostsCurrentServerInfoWithoutLegacyFeatureFlagsComesOnline(t *testing.T) {
 	var mu sync.Mutex
-	upgraded := false
 	var connectionCount int
-	legacy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ws, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			return
@@ -601,10 +583,6 @@ func TestConnectedHostsUnsupportedCapabilityRetriesUntilUpgraded(t *testing.T) {
 		ctx := r.Context()
 		mu.Lock()
 		connectionCount++
-		currentFeatures := map[string]any(nil)
-		if upgraded {
-			currentFeatures = map[string]any{"connectedHosts": true, "hostMultiplexing": true}
-		}
 		mu.Unlock()
 		_, raw, err := ws.Read(ctx)
 		if err != nil {
@@ -616,8 +594,8 @@ func TestConnectedHostsUnsupportedCapabilityRetriesUntilUpgraded(t *testing.T) {
 			return
 		}
 		payload := map[string]any{
-			"status": "server_info", "serverId": "srv_legacy", "hostname": "legacy",
-			"version": "0.1.0", "features": currentFeatures,
+			"status": "server_info", "serverId": "srv_current", "hostname": "current",
+			"version": "1.0.0", "features": map[string]any{},
 		}
 		_ = ws.Write(ctx, websocket.MessageText, mustJSONForTest(map[string]any{
 			"type": "session", "message": map[string]any{"type": "status", "payload": payload},
@@ -628,42 +606,28 @@ func TestConnectedHostsUnsupportedCapabilityRetriesUntilUpgraded(t *testing.T) {
 			}
 		}
 	}))
-	defer legacy.Close()
-	legacyAddr := legacy.Listener.Addr().String()
+	defer downstream.Close()
+	downstreamAddr := downstream.Listener.Addr().String()
 
 	_, tsA, _ := hostTestServer(t, t.TempDir())
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	t.Cleanup(cancel)
-	ws := dialOpenSession(t, ctx, "ws"+strings.TrimPrefix(tsA.URL, "http")+"/ws", "legacy-admin")
+	ws := dialOpenSession(t, ctx, "ws"+strings.TrimPrefix(tsA.URL, "http")+"/ws", "current-admin")
 	hostRPCRequest(t, ctx, ws, map[string]any{
-		"type": "hosts.add.request", "requestId": "legacy_add",
-		"input": map[string]any{"connection": "tcp://" + legacyAddr},
+		"type": "hosts.add.request", "requestId": "current_add",
+		"input": map[string]any{"connection": "tcp://" + downstreamAddr},
 	}, "hosts.add.response")
-	unsupported := waitForHost(t, ctx, ws, 0, func(host map[string]any) bool {
-		errObj, _ := host["error"].(map[string]any)
-		return errObj != nil && errObj["code"] == "unsupported_capability"
-	})
-	if unsupported["serverId"] != "srv_legacy" {
-		t.Fatalf("legacy host = %+v", unsupported)
-	}
-	if unsupported["status"] != "offline" || unsupported["nextRetryAt"] == nil {
-		t.Fatalf("unsupported capability must schedule retry: %+v", unsupported)
-	}
-	// Upgrading the destination lets the pending retry bring it online with its guidance cleared.
-	mu.Lock()
-	upgraded = true
-	mu.Unlock()
 	online := waitForHost(t, ctx, ws, 0, func(host map[string]any) bool {
 		return host["status"] == "online"
 	})
-	if online["serverId"] != "srv_legacy" || online["error"] != nil || online["nextRetryAt"] != nil {
-		t.Fatalf("upgraded host = %+v", online)
+	if online["serverId"] != "srv_current" || online["error"] != nil || online["nextRetryAt"] != nil {
+		t.Fatalf("current host = %+v", online)
 	}
 	mu.Lock()
 	attempts := connectionCount
 	mu.Unlock()
-	if attempts < 2 {
-		t.Fatalf("expected legacy capability retry, connections = %d", attempts)
+	if attempts != 1 {
+		t.Fatalf("current server_info triggered legacy capability retries, connections = %d", attempts)
 	}
 }
 

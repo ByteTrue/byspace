@@ -392,7 +392,7 @@ func TestDaemonPasswordRPCLifecycleAndEviction(t *testing.T) {
 		t.Fatalf("initial server_info = %+v", localInfo)
 	}
 	features, _ := localInfo["features"].(map[string]any)
-	if features["connectedClients"] != true || features["daemonPasswordManagement"] != true {
+	if features["daemonPasswordManagement"] != true {
 		t.Fatalf("features = %+v", features)
 	}
 	localReader := startSessionFrameReader(t, localWS)

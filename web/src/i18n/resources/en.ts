@@ -1709,8 +1709,6 @@ export const en = {
       alwaysOn: "Always on, because this host already accepts Tailscale connections",
       socket: "Off, because this host listens on a local socket",
       launch: "Controlled by the command that starts this host",
-      update: "Update this host to use Tailscale",
-      updateDocs: "How to update",
       address: "On a phone with Tailscale, add a host at this address",
       statusError: "Could not check Tailscale",
       turnOnError: "Could not turn on Tailscale",
@@ -1886,8 +1884,6 @@ export const en = {
       loading: "Loading devices...",
       empty: "No connected devices",
       unavailable: "Unable to load devices",
-      updateTitle: "Update this host to view connected devices",
-      updateHint: "This host does not report connected devices yet",
       permissionTitle: "Access management required",
       permissionHint: "Your session does not have permission to view connected devices",
       errorTitle: "Could not load devices",
@@ -4051,7 +4047,6 @@ export const en = {
   mcpServer: {
     title: "MCP Server",
     unavailable: "Connect to this host to change MCP Server.",
-    unsupported: "Update this host to run the MCP Server.",
     loadFailed: "Could not load MCP Server: {{message}}",
     server: {
       section: "Server",
@@ -4170,7 +4165,6 @@ export const en = {
       docs: "{{app}} MCP docs",
       needsPublic: "{{app}} connects from the internet. Add a tunnel or a custom URL first.",
       needsSignIn: "{{app}} cannot send a token. Turn on OAuth first.",
-      needsHostUpdate: "Update this host so {{app}} can sign in.",
       tokenSteps: {
         hermes:
           "Create a token below.\nAdd the setup below to ~/.hermes/config.yaml.\nIn Hermes, run /reload mcp or start a new session.",
