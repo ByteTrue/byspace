@@ -677,7 +677,7 @@ func (s *OpenCodeSession) dispatchOpenCodePrompt(ctx context.Context, message st
 		endpoint = s.baseURL + "/api/session/" + url.PathEscape(sid) + "/prompt"
 	} else {
 		parts := []map[string]any{{"type": "text", "text": message}}
-		parts = append(parts, imageBlocksForOpenCode(images)...)
+		parts = append(parts, encodeImagesForProtocol(sdk.ProtocolOpenCodeHTTP, images)...)
 		body["parts"] = parts
 		body["messageID"] = fmt.Sprintf("byspace_%d", time.Now().UnixNano())
 		if system != "" {

@@ -935,7 +935,7 @@ func (s *ClaudeSession) Prompt(ctx context.Context, message string, images []sdk
 		content = append(content, map[string]any{"type": "text", "text": history})
 	}
 	content = append(content, map[string]any{"type": "text", "text": message})
-	content = append(content, imageBlocksForClaude(images)...)
+	content = append(content, encodeImagesForProtocol(sdk.ProtocolClaudeStream, images)...)
 	return s.proc.SendRaw(map[string]any{
 		"type": "user",
 		"uuid": providerMessageID,
@@ -971,7 +971,7 @@ func (s *ClaudeSession) Steer(_ context.Context, message string, images []sdk.Im
 		fn(userEvent)
 	}
 	content := []map[string]any{{"type": "text", "text": message}}
-	content = append(content, imageBlocksForClaude(images)...)
+	content = append(content, encodeImagesForProtocol(sdk.ProtocolClaudeStream, images)...)
 	if err := s.proc.SendRaw(map[string]any{
 		"type": "user", "uuid": providerMessageID, "priority": "next",
 		"message": map[string]any{"role": "user", "content": content},

@@ -71,7 +71,9 @@ func (s *ACPSession) modelChoicesLocked() []ModeDefinition {
 }
 
 // RestoreACPSelection reports whether native load needs the saved model controls.
-func (spec ProviderSpec) RestoreACPSelection() bool { return isAntigravity(spec.acpPreset) }
+func (spec ProviderSpec) RestoreACPSelection() bool {
+	return acpPresetFor(spec.acpPreset).restoreSavedSelection
+}
 
 func (spec ProviderSpec) ResolveModelSelection(modelID string, modelIDs []string) (string, string) {
 	return resolveACPModelSelection(spec.acpPreset, modelID, modelIDs)
@@ -81,7 +83,7 @@ func (spec ProviderSpec) ResolveModelSelection(modelID string, modelIDs []string
 // the negotiated catalog has the base model but not the exact suffix-bearing ID.
 // The caller must select the base before checking whether the returned thinking level exists.
 func resolveACPModelSelection(providerID, modelID string, modelIDs []string) (string, string) {
-	if !isAntigravity(providerID) || slices.Contains(modelIDs, modelID) {
+	if !acpPresetFor(providerID).suffixModelSelection || slices.Contains(modelIDs, modelID) {
 		return modelID, ""
 	}
 	index := strings.LastIndexByte(modelID, '-')

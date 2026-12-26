@@ -992,7 +992,7 @@ func (s *CodexSession) prompt(ctx context.Context, message string, images []sdk.
 	}
 	input = append(input, inputPrefix...)
 	input = append(input, map[string]any{"type": "text", "text": message})
-	input = append(input, imageBlocksForCodex(images)...)
+	input = append(input, encodeImagesForProtocol(sdk.ProtocolCodexRPC, images)...)
 	s.ensureCollaborationModes(ctx)
 
 	s.mu.Lock()
@@ -1082,7 +1082,7 @@ func (s *CodexSession) Steer(ctx context.Context, message string, images []sdk.I
 	s.mu.Unlock()
 
 	input := []map[string]any{{"type": "text", "text": message}}
-	input = append(input, imageBlocksForCodex(images)...)
+	input = append(input, encodeImagesForProtocol(sdk.ProtocolCodexRPC, images)...)
 	params := map[string]any{
 		"threadId": threadID, "expectedTurnId": expectedTurnID, "input": input,
 	}

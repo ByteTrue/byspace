@@ -6,7 +6,7 @@ import (
 )
 
 func isAntigravity(provider string) bool {
-	return provider == "agy" || provider == "antigravity"
+	return acpPresetIsAntigravity(provider)
 }
 
 // agy can finish end_turn with an executor failure in assistant text. Only
