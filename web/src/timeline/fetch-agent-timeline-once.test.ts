@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { AgentClient } from "@/daemon/daemon-connection";
 import { fetchAgentTimelineOnce } from "./fetch-agent-timeline-once";
 
-type TimelinePage = Awaited<ReturnType<DaemonConnection["fetchAgentTimeline"]>>;
+type TimelinePage = Awaited<ReturnType<AgentClient["fetchAgentTimeline"]>>;
 
 test("concurrent identical timeline reads share one request", async () => {
   let resolvePage: (page: TimelinePage) => void = () => {};
@@ -13,7 +13,7 @@ test("concurrent identical timeline reads share one request", async () => {
   const connection = {
     fetchAgentTimeline: async (
       agentId: string,
-      request: Parameters<DaemonConnection["fetchAgentTimeline"]>[1],
+      request: Parameters<AgentClient["fetchAgentTimeline"]>[1],
     ) => {
       requests.push({ agentId, direction: request?.direction ?? "tail" });
       return page;

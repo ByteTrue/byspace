@@ -1,4 +1,4 @@
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { TerminalClient } from "@/daemon/daemon-connection";
 import type { CloseItemsResponse } from "@/protocol/messages";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import { i18n } from "@/i18n/i18next";
@@ -78,7 +78,7 @@ export interface CloseWorkspaceTabWithCleanupInput {
 }
 
 export interface CloseBulkWorkspaceTabsInput {
-  connection: Pick<DaemonConnection, "closeItems"> | null;
+  connection: Pick<TerminalClient, "closeItems"> | null;
   groups: BulkClosableTabGroups;
   closeTab: (tabId: string, action: () => Promise<void>) => Promise<void>;
   closeWorkspaceTabWithCleanup: (input: CloseWorkspaceTabWithCleanupInput) => void;

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { TerminalClient } from "@/daemon/daemon-connection";
 import type { WorkspaceDescriptor } from "@/stores/session-store";
 import { useTranslation } from "react-i18next";
 import { useReplicaQuery } from "@/data/query";
@@ -26,7 +26,7 @@ interface PendingTerminalCreateInput {
 }
 
 interface UseWorkspaceTerminalsInput {
-  connection: DaemonConnection | null;
+  connection: Pick<TerminalClient, "listTerminals" | "createTerminal" | "killTerminal"> | null;
   isConnected: boolean;
   isRouteFocused: boolean;
   normalizedServerId: string;

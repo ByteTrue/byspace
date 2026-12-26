@@ -42,7 +42,6 @@
     "web/src/runtime/directory-sync/workspace-replica.test.ts": 6,
     "web/src/runtime/host-runtime.test.ts": 138,
     "web/src/runtime/replica-cache/row-store.contract.ts": 1,
-    "web/src/runtime/routed-transport.test.ts": 5,
     "web/src/screens/use-agent-history.test.ts": 1,
     "web/src/screens/workspace/explorer-sidebar-tab-rail.tsx": 1,
     "web/src/screens/workspace/split-container-pane-focus.test.ts": 4,

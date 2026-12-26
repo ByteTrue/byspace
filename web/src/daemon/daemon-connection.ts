@@ -6,7 +6,7 @@ import { ProviderSnapshotUpdates } from "./provider-snapshots/index.js";
 import { ConnectionSubscriptions, type TimelineSubscription } from "./connection/index.js";
 import type { z } from "zod";
 import type { AgentAttentionNotificationPayload } from "@/protocol/agent-attention-notification";
-import type { McpHubConfigSetRequest } from "@/protocol/mcp-hub/rpc-schemas";
+import type { McpHubConfigPayload, McpHubConfigSetRequest } from "@/protocol/mcp-hub/rpc-schemas";
 import { parseServerInfoStatusPayload, type ServerInfoStatusPayload } from "@/protocol/server-info";
 import { normalizeAgentAttachments, normalizeTextAttachment } from "@/protocol/agent-attachments";
 import { normalizeAgentSnapshotPayload } from "@/protocol/normalize";
@@ -1348,7 +1348,679 @@ export class AgentHandoffResolutionError extends Error {
   }
 }
 
-export class DaemonConnection {
+// Narrow domain views over the single transport kernel. DaemonConnection keeps its existing
+// methods as the fallback for callers that have not migrated to a domain client yet.
+export interface AgentClient {
+  onAgentAttentionRequired(
+    handler: (notification: AgentAttentionRequiredNotification) => void,
+  ): () => void;
+  clearAgentAttention(agentId: string | string[]): Promise<void>;
+  fetchAgents(options?: FetchAgentsOptions): Promise<FetchAgentsPayload>;
+  fetchAgentHistory(options?: FetchAgentHistoryOptions): Promise<FetchAgentHistoryPayload>;
+  fetchRecentProviderSessions(
+    options?: FetchRecentProviderSessionsOptions,
+  ): Promise<FetchRecentProviderSessionsPayload>;
+  fetchAgent(options: FetchAgentOptions): Promise<FetchAgentResult | null>;
+  createAgent(options: CreateAgentRequestOptions): Promise<AgentSnapshotPayload>;
+  deleteAgent(agentId: string): Promise<void>;
+  getAgentSkillsStatus(): Promise<AgentSkillsStatus>;
+  reconcileAgentSkills(): Promise<AgentSkillsStatus>;
+  uninstallAgentSkills(): Promise<AgentSkillsStatus>;
+  saveAgentSkillsSelection(
+    selection: AgentSkillSelection,
+    targets: AgentSkillTargets,
+    confirmedRemovals?: readonly string[],
+  ): Promise<AgentSkillsSaveResult>;
+  archiveAgent(agentId: string): Promise<{ archivedAt: string }>;
+  detachAgent(agentId: string): Promise<void>;
+  resolveAgentHandoff(agentId: string, recovery: AgentHandoffRecovery): Promise<void>;
+  updateAgent(
+    agentId: string,
+    updates: { name?: string; labels?: Record<string, string> },
+  ): Promise<void>;
+  resumeAgent(
+    handle: AgentPersistenceHandle,
+    overrides?: Partial<AgentSessionConfig>,
+  ): Promise<AgentSnapshotPayload>;
+  importAgent(input: ImportAgentInput): Promise<AgentSnapshotPayload>;
+  refreshAgent(agentId: string, requestId?: string): Promise<AgentRefreshedStatusPayload>;
+  fetchAgentTimeline(
+    agentId: string,
+    options?: FetchAgentTimelineOptions,
+  ): Promise<FetchAgentTimelinePayload>;
+  listAgentTimelinePrompts(
+    agentId: string,
+    options?: { requestId?: string; timeout?: number },
+  ): Promise<AgentTimelinePromptIndexPayload>;
+  managePiBackgroundTerminal(
+    agentId: string,
+    taskId?: string,
+  ): Promise<
+    Extract<
+      SessionOutboundMessage,
+      { type: "agent.pi.manage_background_terminal.response" }
+    >["payload"]
+  >;
+  listProviderSubagents(
+    parentAgentId: string,
+    options?: { requestId?: string; timeout?: number },
+  ): Promise<ProviderSubagentListPayload>;
+  fetchProviderSubagentTimeline(
+    parentAgentId: string,
+    subagentId: string,
+    options?: FetchProviderSubagentTimelineOptions,
+  ): Promise<ProviderSubagentTimelinePayload>;
+  setAgentTimelineSubscription(agentIds: string[]): Promise<void>;
+  subscribeAgentTimeline(
+    agentId: string,
+    handler: (
+      message: Extract<
+        SessionOutboundMessage,
+        { type: "agent_stream" | "agent.timeline.replacement" }
+      >,
+    ) => void,
+  ): TimelineSubscription;
+  buildAgentForkContext(
+    agentId: string,
+    options?: AgentForkContextOptions,
+  ): Promise<AgentForkContextPayload>;
+  getMessageDelivery(
+    agentId: string,
+    messageId: string,
+  ): Promise<"unknown" | "pending" | "accepted">;
+  sendAgentMessage(agentId: string, text: string, options?: SendMessageOptions): Promise<void>;
+  sendMessage(agentId: string, text: string, options?: SendMessageOptions): Promise<void>;
+  rewindAgent(
+    agentId: string,
+    messageId: string,
+    mode: "conversation" | "files" | "both",
+  ): Promise<AgentRewindResponseMessage["payload"]>;
+  cancelAgent(agentId: string): Promise<void>;
+  setAgentMode(
+    agentId: string,
+    modeId: string,
+    options?: { expectedProvider: string },
+  ): Promise<AgentProviderNotice | null>;
+  setAgentModel(
+    agentId: string,
+    modelId: string | null,
+    options?: { expectedProvider: string },
+  ): Promise<void>;
+  setAgentFeature(
+    agentId: string,
+    featureId: string,
+    value: unknown,
+    options?: { expectedProvider: string },
+  ): Promise<void>;
+  setAgentThinkingOption(
+    agentId: string,
+    thinkingOptionId: string | null,
+    options?: { expectedProvider: string },
+  ): Promise<AgentProviderNotice | null>;
+  applyAgentConfig(
+    agentId: string,
+    config: AgentConfigApply,
+    options?: { expectedProvider: string },
+  ): Promise<AgentProviderNotice | null>;
+  listCommands(options: ListCommandsOptions): Promise<ListCommandsPayload>;
+  respondToPermission(
+    agentId: string,
+    requestId: string,
+    response: AgentPermissionResponse,
+  ): Promise<void>;
+  respondToPermissionAndWait(
+    agentId: string,
+    requestId: string,
+    response: AgentPermissionResponse,
+    timeout?: number,
+  ): Promise<void>;
+  waitForAgentUpsert(
+    agentId: string,
+    predicate: (snapshot: AgentSnapshotPayload) => boolean,
+    timeout?: number,
+  ): Promise<AgentSnapshotPayload>;
+  waitForFinish(agentId: string, timeout?: number): Promise<WaitForFinishResult>;
+}
+
+export interface WorkspaceGitClient {
+  fetchWorkspaces(options?: FetchWorkspacesOptions): Promise<FetchWorkspacesPayload>;
+  listProjects(options?: string | ProjectListOptions): Promise<ProjectListPayload>;
+  openProject(cwd: string, requestId?: string): Promise<OpenProjectPayload>;
+  listProjectDirectories(
+    path: string,
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "project.directory.list.response" }>["payload"]
+  >;
+  addProject(cwd: string, requestId?: string): Promise<ProjectAddPayload>;
+  createProjectDirectory(
+    input: { parentPath: string; name: string },
+    requestId?: string,
+  ): Promise<ProjectCreateDirectoryPayload>;
+  searchGithubRepositories(
+    input: { query: string; limit?: number },
+    requestId?: string,
+  ): Promise<WorkspaceGithubSearchRepositoriesPayload>;
+  cloneGithubProject(
+    input: { repo: string; targetDirectory: string; cloneProtocol?: ProjectGithubCloneProtocol },
+    requestId?: string,
+  ): Promise<ProjectGithubClonePayload>;
+  renameProject(
+    projectId: string,
+    customName: string | null,
+    requestId?: string,
+  ): Promise<{ customName: string | null }>;
+  setProjectIcon(projectId: string, source: ProjectIconSource, requestId?: string): Promise<void>;
+  removeProject(projectId: string, requestId?: string): Promise<{ removedWorkspaceIds: string[] }>;
+  getProjectIcon(projectId: string, requestId?: string): Promise<ProjectIconGetResponse["payload"]>;
+  setWorkspacePinned(
+    workspaceId: string,
+    pinned: boolean,
+    requestId?: string,
+  ): Promise<{ pinnedAt: string | null }>;
+  markWorkspaceUnread(workspaceId: string, requestId?: string): Promise<void>;
+  clearWorkspaceAttention(workspaceId: string | string[]): Promise<void>;
+  listWorkspaceLabels(options: {
+    subscriptionId: string;
+    sync?: { generation: string; afterSeq: number };
+    requestId?: string;
+  }): Promise<WorkspaceLabelListPayload>;
+  setWorkspaceLabel(options: {
+    workspaceId: string;
+    label: Extract<
+      SessionInboundMessage,
+      { type: "workspace.label.assignment.set.request" }
+    >["label"];
+    assigned: boolean;
+    requestId?: string;
+  }): Promise<WorkspaceLabelAssignmentPayload>;
+  updateWorkspaceLabel(options: {
+    name: string;
+    newName?: string;
+    color?: Extract<SessionInboundMessage, { type: "workspace.label.update.request" }>["color"];
+    requestId?: string;
+  }): Promise<WorkspaceLabelUpdatePayload>;
+  deleteWorkspaceLabel(options: {
+    name: string;
+    requestId?: string;
+  }): Promise<WorkspaceLabelDeletePayload>;
+  inspectWorkspaceLabelDelete(options: {
+    name: string;
+    requestId?: string;
+  }): Promise<WorkspaceLabelDeleteInspectPayload>;
+  startWorkspaceScript(
+    workspaceId: string,
+    scriptName: string,
+    requestId?: string,
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "start_workspace_script_response" }>["payload"]
+  >;
+  listWorkspaceScripts(
+    workspaceId: string,
+    requestId?: string,
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "workspace.script.list.response" }>["payload"]
+  >;
+  startWorkspaceScriptWithStatus(
+    workspaceId: string,
+    scriptName: string,
+    requestId?: string,
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "workspace.script.start.response" }>["payload"]
+  >;
+  stopWorkspaceScript(
+    workspaceId: string,
+    scriptName: string,
+    requestId?: string,
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "workspace.script.stop.response" }>["payload"]
+  >;
+  openWorkspaceScriptTunnel(
+    workspaceId: string,
+    scriptName: string,
+    providerId: string,
+    requestId?: string,
+  ): Promise<{
+    script: Extract<
+      SessionOutboundMessage,
+      { type: "workspace.script.tunnel.open.response" }
+    >["payload"]["script"];
+    error: string | null;
+  }>;
+  closeWorkspaceScriptTunnel(
+    workspaceId: string,
+    scriptName: string,
+    requestId?: string,
+  ): Promise<{
+    script: Extract<
+      SessionOutboundMessage,
+      { type: "workspace.script.tunnel.close.response" }
+    >["payload"]["script"];
+    error: string | null;
+  }>;
+  archiveWorkspace(
+    workspaceId: string,
+    requestId?: string,
+    options?: { force?: boolean },
+  ): Promise<ArchiveWorkspacePayload>;
+  undoWorkspaceArchive(
+    workspaceId: string,
+    archiveRequestId: string,
+    requestId?: string,
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "workspace.archive.undo.response" }>["payload"]
+  >;
+  fetchWorkspaceSetupStatus(
+    workspaceId: string,
+    requestId?: string,
+  ): Promise<WorkspaceSetupStatusPayload>;
+  runWorkspaceSetup(
+    workspaceId: string,
+    requestId?: string,
+  ): Promise<Extract<SessionOutboundMessage, { type: "workspace.setup.run.response" }>["payload"]>;
+  inspectWorkspaceRecovery(
+    workspaceId: string,
+    requestId?: string,
+  ): Promise<WorkspaceRecoveryState>;
+  restoreWorkspace(workspaceId: string, requestId?: string): Promise<void>;
+  createBySpaceWorktree(
+    input: CreateBySpaceWorktreeInput,
+    requestId?: string,
+  ): Promise<CreateBySpaceWorktreePayload>;
+  getBySpaceWorktreeList(
+    input: { cwd?: string; repoRoot?: string },
+    requestId?: string,
+  ): Promise<BySpaceWorktreeListPayload>;
+  archiveBySpaceWorktree(
+    input: {
+      worktreePath?: string;
+      repoRoot?: string;
+      branchName?: string;
+      workspaceId?: string;
+      scope?: "workspace" | "worktree";
+      force?: boolean;
+    },
+    requestId?: string,
+  ): Promise<BySpaceWorktreeArchivePayload>;
+  createWorkspace(
+    input: {
+      source: WorkspaceCreateRequest["source"];
+      firstAgentContext?: WorkspaceCreateRequest["firstAgentContext"];
+    },
+    requestId?: string,
+  ): Promise<WorkspaceCreatePayload>;
+  readProjectConfig(repoRoot: string, requestId?: string): Promise<ReadProjectConfigPayload>;
+  writeProjectConfig(input: WriteProjectConfigInput): Promise<WriteProjectConfigPayload>;
+  getCheckoutStatus(cwd: string, options?: { requestId?: string }): Promise<CheckoutStatusPayload>;
+  getCheckoutDiff(
+    cwd: string,
+    compare: { mode: "uncommitted" | "base"; baseRef?: string; ignoreWhitespace?: boolean },
+    requestId?: string,
+  ): Promise<CheckoutDiffPayload>;
+  subscribeCheckoutDiff(
+    cwd: string,
+    compare: { mode: "uncommitted" | "base"; baseRef?: string; ignoreWhitespace?: boolean },
+    options?: { subscriptionId?: string; requestId?: string },
+  ): Promise<SubscribeCheckoutDiffPayload>;
+  unsubscribeCheckoutDiff(subscriptionId: string): void;
+  checkoutCommit(
+    cwd: string,
+    input: { message?: string; addAll?: boolean },
+    requestId?: string,
+    timeout?: number,
+  ): Promise<CheckoutCommitPayload>;
+  checkoutMerge(
+    cwd: string,
+    input: { baseRef?: string; strategy?: "merge" | "squash"; requireCleanTarget?: boolean },
+    requestId?: string,
+  ): Promise<CheckoutMergePayload>;
+  checkoutMergeFromBase(
+    cwd: string,
+    input: { baseRef?: string; requireCleanTarget?: boolean },
+    requestId?: string,
+  ): Promise<CheckoutMergeFromBasePayload>;
+  checkoutPull(cwd: string, requestId?: string): Promise<CheckoutPullPayload>;
+  checkoutPush(cwd: string, requestId?: string): Promise<CheckoutPushPayload>;
+  checkoutRefresh(cwd: string, requestId?: string): Promise<CheckoutRefreshPayload>;
+  listCheckoutCommits(
+    cwd: string,
+    requestId?: string,
+  ): Promise<{ baseRef: string | null; commits: CheckoutCommit[] }>;
+  listCheckoutWorktrees(
+    cwd: string,
+    requestId?: string,
+  ): Promise<{ worktrees: CheckoutWorktree[] }>;
+  getCommitFileDiff(
+    cwd: string,
+    sha: string,
+    path: string,
+    requestId?: string,
+  ): Promise<{ file: ParsedDiffFile | null }>;
+  checkoutPrCreate(
+    cwd: string,
+    input: { title?: string; body?: string; baseRef?: string },
+    requestId?: string,
+    timeout?: number,
+  ): Promise<CheckoutPrCreatePayload>;
+  checkoutPrMerge(
+    cwd: string,
+    input: { method: CheckoutPrMergeMethod },
+    requestId?: string,
+  ): Promise<CheckoutPrMergePayload>;
+  checkoutForgeSetAutoMerge(
+    cwd: string,
+    input: { enabled: true; method: CheckoutPrMergeMethod } | { enabled: false },
+    requestId?: string,
+  ): Promise<CheckoutForgeSetAutoMergePayload>;
+  checkoutForgeGetCheckDetails(
+    input: {
+      cwd: string;
+      repoOwner?: string;
+      repoName?: string;
+      checkRunId?: number;
+      workflowRunId?: number;
+      changeRequestNumber?: number;
+    },
+    requestId?: string,
+  ): Promise<CheckoutForgeGetCheckDetailsPayload>;
+  checkoutPrStatus(cwd: string, requestId?: string): Promise<CheckoutPrStatusPayload>;
+  pullRequestTimeline(
+    input: { cwd: string; prNumber: number; repoOwner: string; repoName: string },
+    requestId?: string,
+  ): Promise<PullRequestTimelinePayload>;
+  checkoutSwitchBranch(
+    cwd: string,
+    branch: string,
+    requestId?: string,
+  ): Promise<CheckoutSwitchBranchPayload>;
+  renameBranch(input: RenameBranchInput): Promise<RenameBranchResult>;
+  stashSave(
+    cwd: string,
+    options?: { branch?: string },
+    requestId?: string,
+  ): Promise<StashSavePayload>;
+  stashPop(cwd: string, stashIndex: number, requestId?: string): Promise<StashPopPayload>;
+  stashList(
+    cwd: string,
+    options?: { byspaceOnly?: boolean },
+    requestId?: string,
+  ): Promise<StashListPayload>;
+  checkoutDiscardChanges(
+    cwd: string,
+    input: { paths: string[] },
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "checkout.discard_changes.response" }>["payload"]
+  >;
+  validateBranch(
+    options: { cwd: string; branchName: string },
+    requestId?: string,
+  ): Promise<ValidateBranchPayload>;
+  getBranchSuggestions(
+    options: { cwd: string; query?: string; limit?: number },
+    requestId?: string,
+  ): Promise<BranchSuggestionsPayload>;
+  searchForge(
+    options: { cwd: string; query: string; limit?: number; kinds?: ForgeSearchRequest["kinds"] },
+    requestId?: string,
+  ): Promise<ForgeSearchPayload>;
+  getDirectorySuggestions(
+    options: {
+      query: string;
+      limit?: number;
+      cwd?: string;
+      includeFiles?: boolean;
+      includeDirectories?: boolean;
+      matchMode?: "fuzzy" | "suffix";
+    },
+    requestId?: string,
+  ): Promise<DirectorySuggestionsPayload>;
+  listDirectory(
+    cwd: string,
+    path: string,
+    requestId?: string,
+  ): Promise<FileExplorerDirectoryPayload>;
+  readImage(input: ImageReadInput): Promise<ImageReadResult>;
+  readFile(
+    cwd: string,
+    path: string,
+    requestId?: string,
+    maxBytes?: number,
+  ): Promise<FileReadResult>;
+  subscribeFile(
+    input: { cwd: string; path: string },
+    onUpdate: (version: FileVersion) => void,
+  ): Promise<{ initial: FileVersion; unsubscribe: () => void }>;
+  writeFile(input: {
+    cwd: string;
+    path: string;
+    content: string;
+    expectedModifiedAt: string;
+    expectedRevision?: string;
+  }): Promise<FileWriteResult>;
+  createFileEntry(input: {
+    cwd: string;
+    parentPath: string;
+    name: string;
+    kind: "file" | "directory";
+  }): Promise<Extract<SessionOutboundMessage, { type: "fs.entry.create.response" }>["payload"]>;
+  renameFileEntry(input: {
+    cwd: string;
+    path: string;
+    name: string;
+  }): Promise<Extract<SessionOutboundMessage, { type: "fs.entry.rename.response" }>["payload"]>;
+  duplicateFileEntry(input: {
+    cwd: string;
+    path: string;
+  }): Promise<Extract<SessionOutboundMessage, { type: "fs.entry.duplicate.response" }>["payload"]>;
+  deleteFileEntry(input: {
+    cwd: string;
+    path: string;
+  }): Promise<Extract<SessionOutboundMessage, { type: "fs.entry.delete.response" }>["payload"]>;
+  uploadFile(input: FileUploadInput): Promise<FileUploadResult>;
+  requestDownloadToken(
+    cwd: string,
+    path: string,
+    requestId?: string,
+  ): Promise<FileDownloadTokenPayload>;
+}
+
+export interface TerminalClient {
+  subscribeTerminals(input: { cwd: string; workspaceId?: string }): void;
+  unsubscribeTerminals(input: { cwd: string; workspaceId?: string }): void;
+  listTerminals(
+    cwd?: string,
+    requestId?: string,
+    options?: { workspaceId?: string },
+  ): Promise<ListTerminalsPayload>;
+  createTerminal(
+    cwd: string,
+    name?: string,
+    requestId?: string,
+    options?: {
+      agentId?: string;
+      command?: string;
+      args?: string[];
+      workspaceId?: string;
+      size?: { rows: number; cols: number };
+    },
+  ): Promise<CreateTerminalPayload>;
+  renameTerminal(input: RenameTerminalInput): Promise<RenameTerminalResult>;
+  detectTerminalShells(input?: DetectTerminalShellsInput): Promise<DetectTerminalShellsResult>;
+  subscribeTerminal(
+    terminalId: string,
+    optionsOrRequestId?:
+      | { restore?: SubscribeTerminalRequest["restore"]; requestId?: string }
+      | string,
+  ): Promise<SubscribeTerminalPayload>;
+  unsubscribeTerminal(terminalId: string): void;
+  sendTerminalInput(terminalId: string, message: TerminalInput["message"]): void;
+  killTerminal(terminalId: string, requestId?: string): Promise<KillTerminalPayload>;
+  closeItems(
+    input: { agentIds?: string[]; terminalIds?: string[] },
+    requestId?: string,
+  ): Promise<CloseItemsPayload>;
+  captureTerminal(
+    terminalId: string,
+    options?: { start?: number; end?: number; stripAnsi?: boolean },
+    requestId?: string,
+  ): Promise<CaptureTerminalPayload>;
+  onTerminalStreamEvent(handler: (event: TerminalStreamEvent) => void): () => void;
+  waitForTerminalStreamEvent(
+    predicate: (event: TerminalStreamEvent) => boolean,
+    timeout?: number,
+  ): Promise<TerminalStreamEvent>;
+}
+
+export interface HostClient {
+  on<TType extends SessionOutboundMessage["type"]>(
+    type: TType,
+    handler: (message: Extract<SessionOutboundMessage, { type: TType }>) => void,
+  ): () => void;
+  onHostRouteFrame(
+    handler: (message: Extract<SessionOutboundMessage, { type: "hosts.route.frame" }>) => void,
+  ): () => void;
+  onHostRouteClosed(
+    handler: (message: Extract<SessionOutboundMessage, { type: "hosts.route.closed" }>) => void,
+  ): () => void;
+  subscribeHostFrames(handler: (frame: HostRouteFrame) => void): () => void;
+  subscribeConnectionStatus(listener: (status: ConnectionState) => void): () => void;
+  listHosts(requestId?: string): Promise<HostDirectory>;
+  observeHosts(requestId?: string): Promise<{ directory: HostDirectory; subscriptionId?: string }>;
+  releaseHosts(): Promise<void>;
+  addHost(input: HostAdd, requestId?: string): Promise<HostSummary>;
+  updateHost(registrationId: string, patch: HostUpdate, requestId?: string): Promise<HostSummary>;
+  removeHost(registrationId: string, requestId?: string): Promise<void>;
+  openHostRoute(serverId: string, scopeId: string): Promise<string>;
+  openHostLink(
+    channelId: string,
+    options?: { flowControl: true },
+  ): Promise<string | { routeId: string; flowControl: boolean }>;
+  acknowledgeHostLink(routeId: string, sequence: number): Promise<void>;
+  sendHostFrame(routeId: string, data: string | Uint8Array): Promise<void>;
+  cancelHostRoute(scopeId: string): void;
+  closeHostRoute(routeId: string): void;
+  createNetworkTunnelTicket(requestId?: string): Promise<{ ticket: string; expiresAtMs: number }>;
+  listTunnelProviders(requestId?: string): Promise<{ providers: TunnelProviderInfo[] }>;
+  listTunnelExposures(options?: {
+    observe?: boolean;
+    requestId?: string;
+  }): Promise<{ exposures: TunnelExposure[]; subscriptionId?: string }>;
+  openTunnelExposure(
+    input: {
+      providerId: string;
+      host: string;
+      port: number;
+      id?: string;
+      label?: string;
+      slug?: string;
+    },
+    requestId?: string,
+  ): Promise<TunnelExposure>;
+  closeTunnelExposure(
+    exposureId: string,
+    requestId?: string,
+  ): Promise<{ exposureId: string; closed: boolean }>;
+}
+
+export interface SchedulesClient {
+  scheduleCreate(options: CreateScheduleOptions): Promise<ScheduleCreatePayload>;
+  scheduleList(requestId?: string): Promise<ScheduleListPayload>;
+  scheduleInspect(options: InspectScheduleOptions): Promise<ScheduleInspectPayload>;
+  scheduleLogs(options: InspectScheduleOptions): Promise<ScheduleLogsPayload>;
+  schedulePause(options: InspectScheduleOptions): Promise<SchedulePausePayload>;
+  scheduleResume(options: InspectScheduleOptions): Promise<ScheduleResumePayload>;
+  scheduleDelete(options: InspectScheduleOptions): Promise<ScheduleDeletePayload>;
+  scheduleRunOnce(options: InspectScheduleOptions): Promise<ScheduleRunOncePayload>;
+  scheduleUpdate(options: UpdateScheduleOptions): Promise<ScheduleUpdatePayload>;
+}
+
+export interface McpClient {
+  getLastServerInfoMessage(): ServerInfoStatusPayload | null;
+  getMcpServerStatus(options?: {
+    observe?: boolean;
+    requestId?: string;
+  }): Promise<{ status: McpServerStatus; subscriptionId?: string }>;
+  observeMcpServerStatus(): {
+    subscribe(observer: {
+      snapshot(snapshot: { status: McpServerStatus }): void;
+      update(message: { type: string; payload: unknown }): void;
+      error?(error: unknown): void;
+    }): () => void;
+    release(): Promise<void>;
+  };
+  configureMcpServer(
+    patch: {
+      enabled?: boolean;
+      tunnelProviderId?: string | null;
+      publicUrl?: string | null;
+      auth?: McpServerConfigureAuthPatch;
+    },
+    requestId?: string,
+  ): Promise<McpServerStatus>;
+  getMcpServerAccess(options?: { observe?: boolean; requestId?: string }): Promise<{
+    credentials: McpServerCredential[];
+    approvals: McpServerApproval[];
+    subscriptionId?: string;
+  }>;
+  observeMcpServerAccess(): {
+    subscribe(observer: {
+      snapshot(snapshot: {
+        credentials: McpServerCredential[];
+        approvals: McpServerApproval[];
+      }): void;
+      update(message: { type: string; payload: unknown }): void;
+      error?(error: unknown): void;
+    }): () => void;
+    release(): Promise<void>;
+  };
+  createMcpServerToken(
+    input: { label: string; permissions: string[]; expiresAt?: string },
+    requestId?: string,
+  ): Promise<{ credential: McpServerCredential; token: string }>;
+  revokeMcpServerCredential(credentialId: string, requestId?: string): Promise<boolean>;
+  decideMcpServerApproval(
+    input:
+      | { approvalId: string; decision: "approve"; permissions: string[] }
+      | { approvalId: string; decision: "deny" },
+    requestId?: string,
+  ): Promise<void>;
+  createMcpServerApprovalCode(
+    permissions: string[],
+    requestId?: string,
+  ): Promise<{ code: string; expiresAt: string }>;
+  getMcpHubConfig(): Promise<McpHubConfigPayload>;
+  setMcpHubConfig(
+    update: Omit<McpHubConfigSetRequest, "type" | "requestId">,
+  ): Promise<McpHubConfigPayload>;
+  listTunnelProviders(requestId?: string): Promise<{ providers: TunnelProviderInfo[] }>;
+}
+
+export class DaemonConnection
+  implements
+    AgentClient,
+    WorkspaceGitClient,
+    TerminalClient,
+    HostClient,
+    SchedulesClient,
+    McpClient
+{
+  get agent(): AgentClient {
+    return this;
+  }
+  get workspaceGit(): WorkspaceGitClient {
+    return this;
+  }
+  get terminal(): TerminalClient {
+    return this;
+  }
+  get host(): HostClient {
+    return this;
+  }
+  get schedules(): SchedulesClient {
+    return this;
+  }
+  get mcp(): McpClient {
+    return this;
+  }
   private readonly providerSnapshotUpdates = new ProviderSnapshotUpdates({
     fetch: (cwd) => this.requestProvidersSnapshot({ cwd }),
     emit: (message) => this.deliverSessionMessage(message),
@@ -1850,6 +2522,18 @@ export class DaemonConnection {
     return () => {
       this.hostFrameListeners.delete(handler);
     };
+  }
+
+  onHostRouteFrame(
+    handler: (message: Extract<SessionOutboundMessage, { type: "hosts.route.frame" }>) => void,
+  ): () => void {
+    return this.on("hosts.route.frame", handler);
+  }
+
+  onHostRouteClosed(
+    handler: (message: Extract<SessionOutboundMessage, { type: "hosts.route.closed" }>) => void,
+  ): () => void {
+    return this.on("hosts.route.closed", handler);
   }
 
   async listHosts(requestId?: string): Promise<HostDirectory> {

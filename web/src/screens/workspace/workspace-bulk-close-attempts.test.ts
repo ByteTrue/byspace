@@ -1,6 +1,6 @@
 import type { CloseItemsResponse } from "@/protocol/messages";
 import { describe, expect, it } from "vitest";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { TerminalClient } from "@/daemon/daemon-connection";
 import {
   createBulkCloseAttempts,
   type BulkCloseAttempts,
@@ -56,7 +56,7 @@ function fixture() {
 
   const busy = new Set<string>();
   let epoch = 1;
-  let connection: Pick<DaemonConnection, "closeItems"> = {
+  let connection: Pick<TerminalClient, "closeItems"> = {
     async closeItems(input) {
       const call = {
         agentIds: [...(input.agentIds ?? [])],

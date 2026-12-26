@@ -1,4 +1,4 @@
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 import type {
   ProjectGithubCloneProtocol,
   ProjectAddResponse,
@@ -42,7 +42,7 @@ export interface OpenProjectDirectlyInput {
   serverId: string;
   projectPath: string;
   isConnected: boolean;
-  connection: Pick<DaemonConnection, "addProject"> | null;
+  connection: Pick<WorkspaceGitClient, "addProject"> | null;
   upsertProject: (serverId: string, project: ProjectDescriptor) => void;
   setHasHydratedWorkspaces: (serverId: string, hydrated: boolean) => void;
 }
@@ -73,7 +73,7 @@ export interface CloneGithubProjectDirectlyInput extends ProjectRegistrationCall
   repo: string;
   targetDirectory: string;
   cloneProtocol?: ProjectGithubCloneProtocol;
-  connection: Pick<DaemonConnection, "cloneGithubProject"> | null;
+  connection: Pick<WorkspaceGitClient, "cloneGithubProject"> | null;
 }
 
 export async function openProjectDirectly(
