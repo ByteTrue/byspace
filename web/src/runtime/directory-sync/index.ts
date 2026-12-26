@@ -19,6 +19,7 @@ import {
 } from "@/stores/session-store";
 import type { AgentDirectoryDelta } from "@/runtime/directory-sync/agent-directory-sync";
 import { AgentDirectoryReplica } from "./agent-replica";
+import { DirectoryProjectionTransaction } from "./session-projection";
 import {
   WorkspaceDirectoryReplica,
   type WorkspaceDirectoryDelta,
@@ -155,6 +156,7 @@ export class DirectorySync {
   private demandRefresh: Promise<void> | null = null;
   private satisfiedDemandSource: DirectorySourceToken | null = null;
   private cursors: DirectoryCheckpoint = {};
+  private pendingDirectoryPersistence: { mutations: DirectoryReplicaMutation[] } | null = null;
 
   constructor(
     private readonly serverId: string,
@@ -167,7 +169,7 @@ export class DirectorySync {
     private readonly checkpoints?: DirectoryCheckpointStorage,
   ) {
     const persist = (mutations: readonly DirectoryReplicaMutation[]) =>
-      this.checkpoints?.commitDirectoryMutations(this.serverId, mutations);
+      this.persistMutations(mutations);
     this.agents = new AgentDirectoryReplica(serverId, callbacks.onAgentStoppedRunning, persist);
     this.workspaces = new WorkspaceDirectoryReplica(serverId);
   }
@@ -198,9 +200,11 @@ export class DirectorySync {
         this.revision += 1;
         const recorded = this.agentTransactions.record(source, message.payload);
         if (!recorded) {
-          this.agents.applyDelta(message.payload);
-          this.noteLiveCursor("agents", message.payload);
-          this.persistCheckpoint();
+          this.commitDirectoryPersistence(() => {
+            this.agents.applyDelta(message.payload);
+            this.noteLiveCursor("agents", message.payload);
+            this.persistCheckpoint();
+          });
         }
       }),
       daemonConnection.host.on("workspace_update", (message) => {
@@ -210,9 +214,11 @@ export class DirectorySync {
         this.workspaceRevision += 1;
         const recorded = this.workspaceTransactions.record(source, message.payload);
         if (!recorded) {
-          this.applyWorkspaceDelta(message.payload);
-          this.noteLiveCursor("workspaces", message.payload);
-          this.persistCheckpoint();
+          this.commitDirectoryPersistence(() => {
+            this.applyWorkspaceDelta(message.payload);
+            this.noteLiveCursor("workspaces", message.payload);
+            this.persistCheckpoint();
+          });
         }
       }),
       daemonConnection.host.on("project.update", (message) => {
@@ -221,9 +227,11 @@ export class DirectorySync {
         this.workspaceRevision += 1;
         const recorded = this.workspaceTransactions.record(source, message.payload);
         if (!recorded) {
-          this.applyWorkspaceDelta(message.payload);
-          this.noteLiveCursor("projects", message.payload);
-          this.persistCheckpoint();
+          this.commitDirectoryPersistence(() => {
+            this.applyWorkspaceDelta(message.payload);
+            this.noteLiveCursor("projects", message.payload);
+            this.persistCheckpoint();
+          });
         }
       }),
       daemonConnection.host.on("script_status_update", (message) => {
@@ -237,22 +245,28 @@ export class DirectorySync {
         };
         const recorded = this.workspaceTransactions.record(source, delta);
         if (!recorded) {
-          this.applyWorkspaceDelta(delta);
-          this.persistCheckpoint();
+          this.commitDirectoryPersistence(() => {
+            this.applyWorkspaceDelta(delta);
+            this.persistCheckpoint();
+          });
         }
       }),
       daemonConnection.host.on("agent_deleted", (message) => {
         if (message.type === "agent_deleted" && this.isCurrent(daemonConnection, source)) {
           this.revision += 1;
-          this.agents.remove(message.payload.agentId);
-          this.persistCheckpoint();
+          this.commitDirectoryPersistence(() => {
+            this.agents.remove(message.payload.agentId);
+            this.persistCheckpoint();
+          });
         }
       }),
       daemonConnection.host.on("agent_archived", (message) => {
         if (message.type === "agent_archived" && this.isCurrent(daemonConnection, source)) {
           this.revision += 1;
-          this.agents.archive(message.payload.agentId, message.payload.archivedAt);
-          this.persistCheckpoint();
+          this.commitDirectoryPersistence(() => {
+            this.agents.archive(message.payload.agentId, message.payload.archivedAt);
+            this.persistCheckpoint();
+          });
         }
       }),
     ];
@@ -388,10 +402,12 @@ export class DirectorySync {
       const cached = await checkpoints.readDirectory(this.serverId);
       if (this.cacheAccepted) return;
       if (!useSessionStore.getState().sessions[this.serverId]) return;
-      this.agents.commitCached(cached.agents);
-      this.workspaces.commitCached(cached);
       if (this.revision === revision) this.cursors = cached.checkpoint ?? {};
       this.cacheAccepted = true;
+      const transaction = new DirectoryProjectionTransaction();
+      this.agents.commitCached(cached.agents, transaction);
+      this.workspaces.commitCached(cached, transaction);
+      transaction.commit(this.serverId);
     })();
     return this.cacheLoad;
   }
@@ -439,10 +455,13 @@ export class DirectorySync {
       const page = message.payload;
       if (page.requestId !== requestId || page.agentId !== agentId || page.error || !page.agent)
         return;
-      if (this.agents.submitTimelineAgent(token, page.agent)) {
-        this.revision += 1;
-        this.persistCheckpoint();
-      }
+      const agent = page.agent;
+      this.commitDirectoryPersistence(() => {
+        if (this.agents.submitTimelineAgent(token, agent)) {
+          this.revision += 1;
+          this.persistCheckpoint();
+        }
+      });
     });
     try {
       return await connection.agent.fetchAgentTimeline(agentId, { ...request, requestId });
@@ -495,14 +514,21 @@ export class DirectorySync {
       }
       const deltas = completion.deltas;
       this.revision += 1;
-      const agents = this.commitAgentSnapshot(completion.snapshot, deltas);
-      this.persistAgentCursors(completion.snapshot, completion.deltas);
-      this.persistCheckpoint();
+      const committedAgents = this.commitDirectoryPersistence(() => {
+        const agents = this.commitAgentSnapshot(completion.snapshot, deltas);
+        this.persistAgentCursors(completion.snapshot, completion.deltas);
+        this.persistCheckpoint();
+        return agents;
+      });
       this.callbacks.markAgentReady();
-      return { agents, subscriptionId: completion.snapshot.subscriptionId };
+      return { agents: committedAgents, subscriptionId: completion.snapshot.subscriptionId };
     } catch (error) {
       const deltas = this.agentTransactions.fail(transaction);
-      if (deltas) for (const delta of deltas) this.agents.applyDelta(delta);
+      if (deltas) {
+        this.commitDirectoryPersistence(() => {
+          for (const delta of deltas) this.agents.applyDelta(delta);
+        });
+      }
       if (!(error instanceof DirectoryRefreshSupersededError)) {
         this.callbacks.markAgentError(error instanceof Error ? error.message : String(error));
       }
@@ -542,7 +568,11 @@ export class DirectorySync {
       this.completeWorkspaceRefresh(daemonConnection, source, transaction);
     } catch (error) {
       const deltas = this.workspaceTransactions.fail(transaction);
-      if (deltas) for (const delta of deltas) this.applyWorkspaceDelta(delta);
+      if (deltas) {
+        this.commitDirectoryPersistence(() => {
+          for (const delta of deltas) this.applyWorkspaceDelta(delta);
+        });
+      }
       throw error;
     }
   }
@@ -590,7 +620,7 @@ export class DirectorySync {
 
   acceptWorkspaces(workspaces: readonly WorkspaceDescriptor[]): void {
     const mutations = this.workspaces.acceptWorkspaces(workspaces);
-    this.checkpoints?.commitDirectoryMutations(this.serverId, mutations);
+    this.persistMutations(mutations);
   }
 
   archiveAgent(agentId: string, archivedAt: string): void {
@@ -603,12 +633,12 @@ export class DirectorySync {
 
   acceptProject(project: ProjectDescriptor): void {
     const mutations = this.workspaces.acceptProject(project);
-    this.checkpoints?.commitDirectoryMutations(this.serverId, mutations);
+    this.persistMutations(mutations);
   }
 
   removeWorkspace(workspaceId: string): void {
     const mutations = this.workspaces.removeWorkspaceSnapshot(workspaceId);
-    this.checkpoints?.commitDirectoryMutations(this.serverId, mutations);
+    this.persistMutations(mutations);
   }
 
   markWorkspacesHydrated(hydrated: boolean): void {
@@ -775,20 +805,22 @@ export class DirectorySync {
       if (mutation.kind === "workspace") workspaceIds.add(mutation.id);
       if (mutation.kind === "project") projectIds.add(mutation.id);
     }
-    this.persistWorkspaceChanges(previous, workspaceIds, projectIds);
-    for (const [entity, cursor] of Object.entries(completion.snapshot.syncCursors ?? {})) {
-      if (cursor) this.writeCursor(entity as "projects" | "workspaces", cursor);
-    }
-    for (const delta of completion.deltas) {
-      if (delta.kind === "script_status") continue;
-      const entity = "projectId" in delta || "project" in delta ? "projects" : "workspaces";
-      this.noteLiveCursor(entity, delta);
-    }
-    this.persistCheckpoint();
+    this.commitDirectoryPersistence(() => {
+      this.persistWorkspaceChanges(previous, workspaceIds, projectIds);
+      for (const [entity, cursor] of Object.entries(completion.snapshot.syncCursors ?? {})) {
+        if (cursor) this.writeCursor(entity as "projects" | "workspaces", cursor);
+      }
+      for (const delta of completion.deltas) {
+        if (delta.kind === "script_status") continue;
+        const entity = "projectId" in delta || "project" in delta ? "projects" : "workspaces";
+        this.noteLiveCursor(entity, delta);
+      }
+      this.persistCheckpoint();
+    });
   }
 
   private persistCheckpoint(): void {
-    this.checkpoints?.commitDirectoryMutations(this.serverId, [], this.cursors);
+    this.persistMutations([]);
   }
 
   private readWorkspaceState(): WorkspaceDirectorySnapshot {
@@ -797,7 +829,32 @@ export class DirectorySync {
 
   private applyWorkspaceDelta(delta: WorkspaceDirectoryDelta): void {
     const mutations = this.workspaces.applyDelta(delta);
-    this.checkpoints?.commitDirectoryMutations(this.serverId, mutations);
+    this.persistMutations(mutations);
+  }
+
+  private persistMutations(mutations: readonly DirectoryReplicaMutation[]): void {
+    if (this.pendingDirectoryPersistence) {
+      this.pendingDirectoryPersistence.mutations.push(...mutations);
+      return;
+    }
+    this.checkpoints?.commitDirectoryMutations(this.serverId, mutations, this.cursors);
+  }
+
+  private commitDirectoryPersistence<T>(operation: () => T): T {
+    const outermost = this.pendingDirectoryPersistence === null;
+    const buffer = this.pendingDirectoryPersistence ?? { mutations: [] };
+    if (outermost) this.pendingDirectoryPersistence = buffer;
+    try {
+      const result = operation();
+      if (outermost) {
+        this.pendingDirectoryPersistence = null;
+        this.checkpoints?.commitDirectoryMutations(this.serverId, buffer.mutations, this.cursors);
+      }
+      return result;
+    } catch (error) {
+      if (outermost) this.pendingDirectoryPersistence = null;
+      throw error;
+    }
   }
 
   private persistWorkspaceChanges(
@@ -818,7 +875,7 @@ export class DirectorySync {
       if (value) mutations.push({ kind: "project", type: "upsert", id, value });
       else if (previous.projects.has(id)) mutations.push({ kind: "project", type: "delete", id });
     }
-    this.checkpoints?.commitDirectoryMutations(this.serverId, mutations);
+    this.persistMutations(mutations);
   }
 
   private recordAgentSync(
@@ -927,8 +984,10 @@ export class DirectorySync {
   }
 
   private flushAbortedTransactions(): void {
-    for (const delta of this.agentTransactions.abort()) this.agents.applyDelta(delta);
-    for (const delta of this.workspaceTransactions.abort()) this.applyWorkspaceDelta(delta);
+    this.commitDirectoryPersistence(() => {
+      for (const delta of this.agentTransactions.abort()) this.agents.applyDelta(delta);
+      for (const delta of this.workspaceTransactions.abort()) this.applyWorkspaceDelta(delta);
+    });
   }
 
   private abortPendingSessionWaits(): void {

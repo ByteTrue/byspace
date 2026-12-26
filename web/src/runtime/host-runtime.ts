@@ -62,6 +62,7 @@ import {
 import { classifyConnectionFailure, type ConnectionFailure } from "@/hosts/connection-failure";
 import {
   daemonServerInfoFromPayload,
+  selectAgentTimelineState,
   useSessionStore,
   type Agent,
   type WorkspaceDescriptor,
@@ -90,9 +91,25 @@ import {
   createTimelineReplica,
   createViewedTimelineOwner,
   type TimelineReplica,
+  type TimelineResponsePayload,
   type ViewedTimelineOwner,
   type ViewedTimelineOwnerPorts,
 } from "@/timeline/viewed-timeline-sync";
+import {
+  consumeForcedTimelineTailReplacement,
+  fenceTimelineRequest,
+  requestTimelineReplacement,
+  TimelineReplacementRequests,
+} from "@/timeline/timeline-replacement";
+import type { AgentStreamReducerEvent } from "@/timeline/session-stream-reducers";
+import {
+  createInitDeferred,
+  getInitDeferred,
+  getInitKey,
+  refreshAgentInitializationTimeout,
+  rejectInitDeferred,
+  type SetAgentInitializing,
+} from "@/utils/agent-initialization";
 import { projectIconCache } from "@/projects/icon-cache";
 import { nativePerformanceTrace } from "@/performance/native-trace";
 import { revokePushNotifications } from "@/push-notifications";
@@ -2256,6 +2273,21 @@ export class HostRuntimeStore {
   private directorySyncByServer = new Map<string, DirectorySync>();
   private nextCancellationRequestId = 0;
   private timelineReplicaByServer = new Map<string, TimelineReplica>();
+  private viewedTimelineOwnerByServer = new Map<string, ViewedTimelineOwner>();
+  private timelineReplacementRequestsByServer = new Map<string, TimelineReplacementRequests>();
+  private viewedTimelineConnectionByServer = new Map<
+    string,
+    {
+      connection: DaemonConnection | null;
+      connectionGeneration: number;
+      online: boolean;
+      connected: boolean;
+    }
+  >();
+  private viewedTimelineConnectionListenersByServer = new Map<
+    string,
+    Set<(connected: boolean) => void>
+  >();
   private configuredOverrideBootstrapInFlight: Promise<void> | null = null;
   private bootPromise: Promise<void> | null = null;
   private hostRegistryLoadPromise: Promise<void> | null = null;
@@ -2564,6 +2596,7 @@ export class HostRuntimeStore {
     rekeyMap(this.connectionStatusStartedAtByServer, oldServerId, newServerId);
     this.replicaCache.reconcileServerId(oldServerId, newServerId);
     projectIconCache.reconcileServerId(oldServerId, newServerId);
+    this.disposeViewedTimelineOwner(oldServerId);
     this.directorySyncByServer.get(oldServerId)?.dispose();
     this.directorySyncByServer.delete(oldServerId);
     this.timelineReplicaByServer.delete(oldServerId);
@@ -2579,18 +2612,11 @@ export class HostRuntimeStore {
       this.replicaCache,
     );
     this.directorySyncByServer.set(newServerId, directory);
-    this.timelineReplicaByServer.set(
-      newServerId,
-      createTimelineReplica({
-        serverId: newServerId,
-        storage: this.replicaCache,
-        prepareAgent: (agentId) => directory.prepareAgentRoute(agentId),
-      }),
-    );
     controller.adoptReconciledServerId(newServerId);
     const snapshot = controller.getSnapshot();
     this.clearHostReplica(oldServerId);
     this.syncSessionReplica(newServerId, snapshot);
+    this.installHostTimelineRuntime(newServerId, directory);
     directory.connectionChanged({
       daemonConnection: snapshot.daemonConnection,
       status: snapshot.connectionStatus === "online" ? "online" : "offline",
@@ -3136,6 +3162,7 @@ export class HostRuntimeStore {
       this.hostUpdatePromises.delete(serverId);
       this.lastConnectionStatusByServer.delete(serverId);
       this.connectionStatusStartedAtByServer.delete(serverId);
+      this.disposeViewedTimelineOwner(serverId);
       this.directorySyncByServer.get(serverId)?.dispose();
       this.directorySyncByServer.delete(serverId);
       this.timelineReplicaByServer.delete(serverId);
@@ -3187,14 +3214,7 @@ export class HostRuntimeStore {
         this.replicaCache,
       );
       this.directorySyncByServer.set(host.serverId, directory);
-      this.timelineReplicaByServer.set(
-        host.serverId,
-        createTimelineReplica({
-          serverId: host.serverId,
-          storage: this.replicaCache,
-          prepareAgent: (agentId) => directory.prepareAgentRoute(agentId),
-        }),
-      );
+      this.installHostTimelineRuntime(host.serverId, directory);
       const initialSnapshot = controller.getSnapshot();
       this.lastConnectionStatusByServer.set(host.serverId, initialSnapshot.connectionStatus);
       this.connectionStatusStartedAtByServer.set(host.serverId, Date.now());
@@ -3202,6 +3222,7 @@ export class HostRuntimeStore {
         const snapshot = controller.getSnapshot();
         this.syncSessionReplica(snapshot.serverId, snapshot);
         this.syncDirectoryConnection(snapshot.serverId);
+        this.syncViewedTimelineConnection(snapshot.serverId, snapshot);
         this.emit(snapshot.serverId);
       });
       void controller
@@ -3235,6 +3256,10 @@ export class HostRuntimeStore {
       snapshot.daemonConnection,
       snapshot.connectionGeneration,
     );
+    const owner = this.viewedTimelineOwnerByServer.get(serverId);
+    if (owner && useSessionStore.getState().sessions[serverId]?.viewedTimelineSync !== owner) {
+      useSessionStore.getState().setViewedTimelineSync(serverId, owner);
+    }
   }
 
   private clearHostReplica(serverId: string): void {
@@ -3572,21 +3597,236 @@ export class HostRuntimeStore {
     return directory.fetchTimeline(agentId, request);
   }
 
-  createViewedTimelineOwner(
+  getViewedTimelineOwner(serverId: string): ViewedTimelineOwner {
+    const owner = this.viewedTimelineOwnerByServer.get(serverId);
+    if (!owner) throw new Error(`Unknown host runtime for serverId ${serverId}`);
+    return owner;
+  }
+
+  setViewedTimelineActive(serverId: string, active: boolean): void {
+    this.viewedTimelineOwnerByServer.get(serverId)?.setActive(active);
+  }
+
+  applyAgentTimelineResponse(serverId: string, payload: TimelineResponsePayload): void {
+    const replacements = this.timelineReplacementRequestsByServer.get(serverId);
+    const owner = this.viewedTimelineOwnerByServer.get(serverId);
+    if (!replacements || !owner) return;
+    const accepted = consumeForcedTimelineTailReplacement(payload, replacements);
+    if (!accepted) return;
+    owner.applyTimelineResponse(accepted);
+  }
+
+  requestAgentTimelineReplacement(
     serverId: string,
-    ports: ViewedTimelineOwnerPorts,
-  ): ViewedTimelineOwner {
-    const directory = this.directorySyncByServer.get(serverId);
-    if (!directory) throw new Error(`Unknown host runtime for serverId ${serverId}`);
-    const replica = this.timelineReplicaByServer.get(serverId);
-    if (!replica) throw new Error(`Unknown host runtime for serverId ${serverId}`);
-    return createViewedTimelineOwner({
+    agentId: string,
+    options?: { destructive?: boolean },
+  ): Promise<Awaited<ReturnType<AgentClient["fetchAgentTimeline"]>>> {
+    const replacements = this.timelineReplacementRequestsByServer.get(serverId);
+    if (!replacements) {
+      return Promise.reject(new Error(`Unknown host runtime for serverId ${serverId}`));
+    }
+    return requestTimelineReplacement(
+      {
+        fetchAgentTimeline: (requestedAgentId, request) =>
+          this.fetchAgentTimeline(serverId, requestedAgentId, request),
+      },
+      agentId,
+      replacements,
+      options,
+    );
+  }
+
+  enqueueAgentStreamEvent(serverId: string, agentId: string, event: AgentStreamReducerEvent): void {
+    this.viewedTimelineOwnerByServer.get(serverId)?.enqueueStreamEvent(agentId, event);
+  }
+
+  flushAgentStream(serverId: string, agentId: string): void {
+    this.viewedTimelineOwnerByServer.get(serverId)?.flushStreamAgent(agentId);
+  }
+
+  private installHostTimelineRuntime(serverId: string, directory: DirectorySync): void {
+    const replica = createTimelineReplica({
+      serverId,
+      storage: this.replicaCache,
+      prepareAgent: (agentId) => directory.prepareAgentRoute(agentId),
+    });
+    this.timelineReplicaByServer.set(serverId, replica);
+    const replacements = new TimelineReplacementRequests();
+    this.timelineReplacementRequestsByServer.set(serverId, replacements);
+    const owner = createViewedTimelineOwner({
       serverId,
       replica,
       replaceDemandedAgentIds: (agentIds) => directory.setAgentRouteDemand(agentIds),
       drainQueuedAgentMessage: (agentId) => this.drainQueuedAgentMessage(serverId, agentId),
-      ports,
+      ports: this.createViewedTimelinePorts(serverId, replacements),
     });
+    this.viewedTimelineOwnerByServer.set(serverId, owner);
+    useSessionStore.getState().setViewedTimelineSync(serverId, owner);
+    this.syncViewedTimelineConnection(
+      serverId,
+      this.controllers.get(serverId)?.getSnapshot() ?? null,
+    );
+  }
+
+  private disposeViewedTimelineOwner(serverId: string): void {
+    const owner = this.viewedTimelineOwnerByServer.get(serverId);
+    this.viewedTimelineOwnerByServer.delete(serverId);
+    this.timelineReplacementRequestsByServer.delete(serverId);
+    this.viewedTimelineConnectionByServer.delete(serverId);
+    this.viewedTimelineConnectionListenersByServer.delete(serverId);
+    owner?.dispose();
+  }
+
+  private createViewedTimelinePorts(
+    serverId: string,
+    replacements: TimelineReplacementRequests,
+  ): ViewedTimelineOwnerPorts {
+    return {
+      subscribeConnected: (listener) => this.subscribeViewedTimelineConnection(serverId, listener),
+      setSubscription: async (agentIds) => {
+        const connection = this.getDaemonConnection(serverId);
+        if (!connection) throw new Error(`Host ${serverId} is not connected`);
+        await connection.agent.setAgentTimelineSubscription(agentIds);
+      },
+      readCursor: (agentId) => {
+        const timeline = selectAgentTimelineState(
+          useSessionStore.getState().sessions[serverId],
+          agentId,
+        );
+        return timeline.status === "synced" && timeline.range
+          ? { epoch: timeline.range.epoch, endSeq: timeline.range.endSeq }
+          : undefined;
+      },
+      fetchPage: (agentId, request) =>
+        this.fetchViewedTimelinePage(serverId, agentId, request, replacements),
+      fetchLatestTail: (agentId) =>
+        requestTimelineReplacement(
+          {
+            fetchAgentTimeline: (requestedAgentId, request) =>
+              this.fetchAgentTimeline(serverId, requestedAgentId, request),
+          },
+          agentId,
+          replacements,
+        ),
+      reportError: (error) => {
+        console.warn("[Session] viewed timeline synchronization failed", { serverId, error });
+      },
+      schedule: (task, delayMs) => {
+        const timeout = setTimeout(task, delayMs);
+        return () => clearTimeout(timeout);
+      },
+    };
+  }
+
+  private subscribeViewedTimelineConnection(
+    serverId: string,
+    listener: (connected: boolean) => void,
+  ): () => void {
+    const listeners =
+      this.viewedTimelineConnectionListenersByServer.get(serverId) ??
+      new Set<(connected: boolean) => void>();
+    listeners.add(listener);
+    this.viewedTimelineConnectionListenersByServer.set(serverId, listeners);
+    return () => {
+      listeners.delete(listener);
+      if (
+        listeners.size === 0 &&
+        this.viewedTimelineConnectionListenersByServer.get(serverId) === listeners
+      ) {
+        this.viewedTimelineConnectionListenersByServer.delete(serverId);
+      }
+    };
+  }
+
+  private syncViewedTimelineConnection(
+    serverId: string,
+    snapshot: HostRuntimeSnapshot | null,
+  ): void {
+    const listeners = this.viewedTimelineConnectionListenersByServer.get(serverId);
+    if (!listeners || listeners.size === 0) return;
+    const online =
+      snapshot !== null &&
+      snapshot.connectionStatus === "online" &&
+      snapshot.daemonConnection !== null;
+    const connection = snapshot?.daemonConnection ?? null;
+    const connectionGeneration = snapshot?.connectionGeneration ?? 0;
+    const previous = this.viewedTimelineConnectionByServer.get(serverId);
+    if (
+      previous &&
+      previous.connection === connection &&
+      previous.connectionGeneration === connectionGeneration &&
+      previous.online === online
+    ) {
+      return;
+    }
+    if (previous?.connected) {
+      for (const listener of listeners) listener(false);
+    }
+    if (online) {
+      for (const listener of listeners) listener(true);
+    }
+    this.viewedTimelineConnectionByServer.set(serverId, {
+      connection,
+      connectionGeneration,
+      online,
+      connected: online,
+    });
+  }
+
+  private async fetchViewedTimelinePage(
+    serverId: string,
+    agentId: string,
+    request: Parameters<ViewedTimelineOwnerPorts["fetchPage"]>[1],
+    replacements: TimelineReplacementRequests,
+  ): ReturnType<ViewedTimelineOwnerPorts["fetchPage"]> {
+    const session = useSessionStore.getState().sessions[serverId];
+    const initKey = getInitKey(serverId, agentId);
+    const shouldInitialize = selectAgentTimelineState(session, agentId).status !== "synced";
+    const setAgentInitializing: SetAgentInitializing = (targetAgentId, initializing) => {
+      useSessionStore.getState().setInitializingAgents(serverId, (previous) => {
+        if (previous.get(targetAgentId) === initializing) return previous;
+        const next = new Map(previous);
+        next.set(targetAgentId, initializing);
+        return next;
+      });
+    };
+    if (shouldInitialize) {
+      if (!getInitDeferred(initKey)) {
+        const deferred = createInitDeferred(initKey, request.direction ?? "tail");
+        void deferred.promise.catch(() => undefined);
+      }
+      refreshAgentInitializationTimeout({
+        key: initKey,
+        agentId,
+        setAgentInitializing,
+      });
+      setAgentInitializing(agentId, true);
+    }
+    const fencedRequest = fenceTimelineRequest(replacements, agentId, request);
+    const requestGeneration = replacements.generation(agentId);
+    try {
+      const page = await this.fetchAgentTimeline(serverId, agentId, fencedRequest);
+      if (replacements.generation(agentId) !== requestGeneration) {
+        return { ...page, hasNewer: false, endCursor: null };
+      }
+      if (shouldInitialize && getInitDeferred(initKey)) {
+        refreshAgentInitializationTimeout({
+          key: initKey,
+          agentId,
+          setAgentInitializing,
+        });
+      }
+      return page;
+    } catch (error) {
+      if (fencedRequest.requestId) {
+        replacements.forget(fencedRequest.requestId);
+      }
+      if (shouldInitialize) {
+        setAgentInitializing(agentId, false);
+        rejectInitDeferred(initKey, error instanceof Error ? error : new Error(String(error)));
+      }
+      throw error;
+    }
   }
 
   private emit(serverId: string): void {

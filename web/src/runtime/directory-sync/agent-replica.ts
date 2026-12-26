@@ -10,6 +10,7 @@ import type { DirectoryReplicaMutation } from "@/runtime/replica-cache";
 import type { TurnLivenessTransition } from "@/timeline/turn-liveness";
 import { isWorkspaceArchiveUndoRestoringAgent } from "@/contexts/session-workspace-upserts";
 import { AgentStoreProjection } from "./internal/agent-store";
+import { DirectoryProjectionTransaction } from "./session-projection";
 
 function projectAgentDirectoryEntry(agent: Agent): FetchAgentsEntry | null {
   return agent.projectPlacement
@@ -50,8 +51,8 @@ export class AgentDirectoryReplica {
     return this.captureTimeline(agentId);
   }
 
-  commitCached(agents: Map<string, Agent>): void {
-    const merged = this.storeProjection.commitCached(agents);
+  commitCached(agents: Map<string, Agent>, transaction?: DirectoryProjectionTransaction): void {
+    const merged = this.storeProjection.commitCached(agents, transaction);
     this.members.clear();
     for (const agentId of merged.keys()) {
       this.members.add(agentId);
@@ -78,10 +79,8 @@ export class AgentDirectoryReplica {
       ...timelineAgent,
       projectPlacement: existing?.projectPlacement,
     };
-    const accepted = this.storeProjection.accept(normalized);
+    const accepted = this.storeProjection.acceptTimelineAgent(normalized);
     this.members.add(accepted.id);
-    this.storeProjection.replacePendingPermissions(accepted);
-    this.storeProjection.publishActivity(accepted);
     if (accepted.archivedAt) {
       clearArchiveAgentPending({ queryClient, serverId: this.serverId, agentId: accepted.id });
     }
@@ -146,13 +145,15 @@ export class AgentDirectoryReplica {
     for (const agentId of nextIds) {
       if (!this.members.has(agentId)) this.advance(agentId);
     }
+    const transaction = new DirectoryProjectionTransaction();
     for (const agentId of previous.keys()) {
-      if (!nextIds.has(agentId)) this.storeProjection.remove(agentId);
+      if (!nextIds.has(agentId)) this.storeProjection.remove(agentId, transaction);
     }
     this.members.clear();
     this.pendingCacheReads.clear();
     for (const agentId of nextIds) this.members.add(agentId);
-    const agents = this.storeProjection.replaceFetched(nextEntries);
+    const agents = this.storeProjection.replaceFetched(nextEntries, transaction);
+    transaction.commit(this.serverId);
     this.resumeQueues(previous, agents);
     if (persist) {
       this.persist([

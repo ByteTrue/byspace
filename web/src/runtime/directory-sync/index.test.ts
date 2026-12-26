@@ -168,6 +168,10 @@ class FakeDirectoryConnection {
   }
 }
 
+function toDaemonConnection(connection: FakeDirectoryConnection): DaemonConnection {
+  return connection as unknown as DaemonConnection;
+}
+
 const serverIds = new Set<string>();
 
 function createDirectory(serverId: string): {
@@ -183,7 +187,7 @@ function createDirectory(serverId: string): {
     markAgentError: () => undefined,
   });
   directory.connectionChanged({
-    daemonConnection: connection as unknown as DaemonConnection,
+    daemonConnection: toDaemonConnection(connection),
     status: "online",
     source: { connectionGeneration: 1, connectionEpoch: 1 },
   });
@@ -236,7 +240,7 @@ describe("DirectorySync session readiness", () => {
     const serverId = "timeline-before-directory";
     const { connection, directory } = createDirectory(serverId);
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, connection as unknown as DaemonConnection, 1);
+    store.initializeSession(serverId, toDaemonConnection(connection), 1);
     const cached = createAgent(serverId, "agent");
     store.setAgents(serverId, new Map([[cached.id, cached]]));
     const observed: string[] = [];
@@ -322,9 +326,7 @@ describe("DirectorySync session readiness", () => {
         commitDirectoryMutations: () => undefined,
       },
     );
-    useSessionStore
-      .getState()
-      .initializeSession(serverId, connection as unknown as DaemonConnection, 1);
+    useSessionStore.getState().initializeSession(serverId, toDaemonConnection(connection), 1);
 
     await directory.restoreCachedDirectory();
 
@@ -380,9 +382,7 @@ describe("DirectorySync session readiness", () => {
         commitDirectoryMutations: () => undefined,
       },
     );
-    useSessionStore
-      .getState()
-      .initializeSession(serverId, connection as unknown as DaemonConnection, 1);
+    useSessionStore.getState().initializeSession(serverId, toDaemonConnection(connection), 1);
 
     await directory.prepareAgentRoute(cachedAgent.id);
 
@@ -421,7 +421,7 @@ describe("DirectorySync session readiness", () => {
       },
     );
     directory.connectionChanged({
-      daemonConnection: connection as unknown as DaemonConnection,
+      daemonConnection: toDaemonConnection(connection),
       status: "online",
       source: { connectionGeneration: 1, connectionEpoch: 1 },
     });
@@ -442,7 +442,7 @@ describe("DirectorySync session readiness", () => {
       scripts: [],
     });
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, connection as unknown as DaemonConnection, 1);
+    store.initializeSession(serverId, toDaemonConnection(connection), 1);
     directory.acceptWorkspaces([workspace]);
     commits.length = 0;
 
@@ -486,7 +486,7 @@ describe("DirectorySync session readiness", () => {
     const serverId = "demanded-directory-subscription";
     const { connection, directory } = createDirectory(serverId);
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, connection as unknown as DaemonConnection, 1);
+    store.initializeSession(serverId, toDaemonConnection(connection), 1);
     store.updateSessionServerInfo(serverId, {
       serverId,
       hostname: null,
@@ -505,7 +505,7 @@ describe("DirectorySync session readiness", () => {
     const releaseAgents = connection.holdAgentFetch();
     const releaseWorkspaces = connection.holdWorkspaceFetch();
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, connection as unknown as DaemonConnection, 1);
+    store.initializeSession(serverId, toDaemonConnection(connection), 1);
     store.updateSessionServerInfo(serverId, {
       serverId,
       hostname: null,
@@ -586,12 +586,12 @@ describe("DirectorySync session readiness", () => {
       },
     );
     directory.connectionChanged({
-      daemonConnection: connection as unknown as DaemonConnection,
+      daemonConnection: toDaemonConnection(connection),
       status: "online",
       source: { connectionGeneration: 1, connectionEpoch: 1 },
     });
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, connection as unknown as DaemonConnection, 1);
+    store.initializeSession(serverId, toDaemonConnection(connection), 1);
     store.updateSessionServerInfo(serverId, {
       serverId,
       hostname: null,
@@ -665,12 +665,12 @@ describe("DirectorySync session readiness", () => {
       },
     );
     directory.connectionChanged({
-      daemonConnection: connection as unknown as DaemonConnection,
+      daemonConnection: toDaemonConnection(connection),
       status: "online",
       source: { connectionGeneration: 1, connectionEpoch: 1 },
     });
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, connection as unknown as DaemonConnection, 1);
+    store.initializeSession(serverId, toDaemonConnection(connection), 1);
     store.updateSessionServerInfo(serverId, {
       serverId,
       hostname: null,
@@ -725,12 +725,12 @@ describe("DirectorySync session readiness", () => {
       },
     );
     directory.connectionChanged({
-      daemonConnection: connection as unknown as DaemonConnection,
+      daemonConnection: toDaemonConnection(connection),
       status: "online",
       source: { connectionGeneration: 1, connectionEpoch: 1 },
     });
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, connection as unknown as DaemonConnection, 1);
+    store.initializeSession(serverId, toDaemonConnection(connection), 1);
     store.updateSessionServerInfo(serverId, {
       serverId,
       hostname: null,
@@ -816,13 +816,11 @@ describe("DirectorySync session readiness", () => {
       },
     );
     directory.connectionChanged({
-      daemonConnection: connection as unknown as DaemonConnection,
+      daemonConnection: toDaemonConnection(connection),
       status: "online",
       source: { connectionGeneration: 1, connectionEpoch: 1 },
     });
-    useSessionStore
-      .getState()
-      .initializeSession(serverId, connection as unknown as DaemonConnection, 1);
+    useSessionStore.getState().initializeSession(serverId, toDaemonConnection(connection), 1);
 
     const load = directory.loadCachedAgent(cachedAgent.id);
     connection.emit({
@@ -866,12 +864,12 @@ describe("DirectorySync session readiness", () => {
       },
     );
     directory.connectionChanged({
-      daemonConnection: connection as unknown as DaemonConnection,
+      daemonConnection: toDaemonConnection(connection),
       status: "online",
       source: { connectionGeneration: 1, connectionEpoch: 1 },
     });
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, connection as unknown as DaemonConnection, 1);
+    store.initializeSession(serverId, toDaemonConnection(connection), 1);
     store.updateSessionServerInfo(serverId, {
       serverId,
       hostname: null,
@@ -918,12 +916,12 @@ describe("DirectorySync session readiness", () => {
       },
     );
     directory.connectionChanged({
-      daemonConnection: connection as unknown as DaemonConnection,
+      daemonConnection: toDaemonConnection(connection),
       status: "online",
       source: { connectionGeneration: 1, connectionEpoch: 1 },
     });
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, connection as unknown as DaemonConnection, 1);
+    store.initializeSession(serverId, toDaemonConnection(connection), 1);
     store.updateSessionServerInfo(serverId, {
       serverId,
       hostname: null,
@@ -954,7 +952,7 @@ describe("DirectorySync session readiness", () => {
     expect(connection.fetchWorkspacesCalls).toBe(0);
 
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, connection as unknown as DaemonConnection, 1);
+    store.initializeSession(serverId, toDaemonConnection(connection), 1);
     await Promise.resolve();
     expect(connection.fetchWorkspacesCalls).toBe(0);
 
@@ -974,7 +972,7 @@ describe("DirectorySync session readiness", () => {
     const serverId = "project-list";
     const { connection, directory } = createDirectory(serverId);
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, connection as unknown as DaemonConnection, 1);
+    store.initializeSession(serverId, toDaemonConnection(connection), 1);
     store.updateSessionServerInfo(serverId, {
       serverId,
       hostname: null,
@@ -1041,12 +1039,12 @@ describe("DirectorySync session readiness", () => {
       },
     );
     directory.connectionChanged({
-      daemonConnection: connection as unknown as DaemonConnection,
+      daemonConnection: toDaemonConnection(connection),
       status: "online",
       source: { connectionGeneration: 1, connectionEpoch: 1 },
     });
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, connection as unknown as DaemonConnection, 1);
+    store.initializeSession(serverId, toDaemonConnection(connection), 1);
     store.updateSessionServerInfo(serverId, {
       serverId,
       hostname: null,
@@ -1105,14 +1103,12 @@ describe("DirectorySync session readiness", () => {
     await expect(staleRefresh).rejects.toBeInstanceOf(DirectoryRefreshSupersededError);
 
     directory.connectionChanged({
-      daemonConnection: connection as unknown as DaemonConnection,
+      daemonConnection: toDaemonConnection(connection),
       status: "online",
       source: { connectionGeneration: 1, connectionEpoch: 2 },
     });
     const currentRefresh = directory.refreshAgents();
-    useSessionStore
-      .getState()
-      .initializeSession(serverId, connection as unknown as DaemonConnection, 1);
+    useSessionStore.getState().initializeSession(serverId, toDaemonConnection(connection), 1);
     await currentRefresh;
 
     expect(connection.fetchAgentsCalls).toBe(1);
@@ -1124,7 +1120,7 @@ describe("DirectorySync session readiness", () => {
     const { connection, directory } = createDirectory(serverId);
     connection.projectResult = { requestId: "projects", projects: [] };
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, connection as unknown as DaemonConnection, 1);
+    store.initializeSession(serverId, toDaemonConnection(connection), 1);
     store.updateSessionServerInfo(serverId, {
       serverId,
       hostname: null,
@@ -1192,7 +1188,7 @@ describe("DirectorySync session readiness", () => {
     const { connection, directory } = createDirectory(serverId);
     connection.projectResult = { requestId: "projects", projects: [] };
     const store = useSessionStore.getState();
-    store.initializeSession(serverId, connection as unknown as DaemonConnection, 1);
+    store.initializeSession(serverId, toDaemonConnection(connection), 1);
     store.updateSessionServerInfo(serverId, {
       serverId,
       hostname: null,
@@ -1224,6 +1220,172 @@ describe("DirectorySync session readiness", () => {
       projectRootPath: "/repo/early-project",
     });
     directory.dispose();
+  });
+
+  it("restores the cached directory rows and snapshot marker in one session projection", async () => {
+    const serverId = "cached-directory-atomic";
+    serverIds.add(serverId);
+    const connection = new FakeDirectoryConnection();
+    const cachedAgent = createAgent(serverId, "cached-agent");
+    const cachedWorkspace = normalizeWorkspaceDescriptor({
+      id: "cached-workspace",
+      projectId: "cached-project",
+      projectDisplayName: "Cached project",
+      projectRootPath: "/repo/cached",
+      workspaceDirectory: "/repo/cached",
+      projectKind: "git",
+      workspaceKind: "local_checkout",
+      name: "cached",
+      status: "done",
+      statusEnteredAt: null,
+      activityAt: null,
+      archivingAt: null,
+      diffStat: null,
+      scripts: [],
+    });
+    const cachedProject = normalizeProjectDescriptor({
+      projectId: "cached-project",
+      projectDisplayName: "Cached project",
+      projectRootPath: "/repo/cached",
+      projectKind: "git",
+    });
+    const directory = new DirectorySync(
+      serverId,
+      {
+        onAgentStoppedRunning: () => undefined,
+        markAgentLoading: () => undefined,
+        markAgentReady: () => undefined,
+        markAgentError: () => undefined,
+      },
+      {
+        readAgent: async () => undefined,
+        readWorkspace: async () => undefined,
+        readDirectory: async () => ({
+          agents: new Map([[cachedAgent.id, cachedAgent]]),
+          workspaces: new Map([[cachedWorkspace.id, cachedWorkspace]]),
+          projects: new Map([[cachedProject.projectId, cachedProject]]),
+        }),
+        commitDirectoryMutations: () => undefined,
+      },
+    );
+    directory.connectionChanged({
+      daemonConnection: toDaemonConnection(connection),
+      status: "online",
+      source: { connectionGeneration: 1, connectionEpoch: 1 },
+    });
+    const store = useSessionStore.getState();
+    store.initializeSession(serverId, toDaemonConnection(connection), 1);
+
+    const projections: Array<{
+      agents: number;
+      workspaces: number;
+      projects: number;
+      snapshot: boolean;
+    }> = [];
+    const unsubscribe = useSessionStore.subscribe((state) => {
+      const session = state.sessions[serverId];
+      projections.push({
+        agents: session?.agents.size ?? 0,
+        workspaces: session?.workspaces.size ?? 0,
+        projects: session?.projects.size ?? 0,
+        snapshot: session?.hasWorkspaceDirectorySnapshot ?? false,
+      });
+    });
+    try {
+      await directory.restoreCachedDirectory();
+      expect(projections).toEqual([{ agents: 1, workspaces: 1, projects: 1, snapshot: true }]);
+    } finally {
+      unsubscribe();
+      directory.dispose();
+    }
+  });
+
+  it("persists workspace snapshot changes and their checkpoint in one storage commit", async () => {
+    const serverId = "workspace-refresh-persistence-atomic";
+    serverIds.add(serverId);
+    const connection = new FakeDirectoryConnection();
+    const workspace = {
+      id: "workspace-1",
+      projectId: "project-1",
+      projectDisplayName: "BySpace",
+      projectRootPath: "/repo",
+      workspaceDirectory: "/repo",
+      projectKind: "git" as const,
+      workspaceKind: "local_checkout" as const,
+      name: "main",
+      status: "running" as const,
+      statusEnteredAt: null,
+      activityAt: null,
+      archivingAt: null,
+      diffStat: null,
+      scripts: [],
+    };
+    const writes: Array<{
+      mutations: readonly DirectoryReplicaMutation[];
+      checkpoint: unknown;
+    }> = [];
+    const directory = new DirectorySync(
+      serverId,
+      {
+        onAgentStoppedRunning: () => undefined,
+        markAgentLoading: () => undefined,
+        markAgentReady: () => undefined,
+        markAgentError: () => undefined,
+      },
+      {
+        readAgent: async () => undefined,
+        readWorkspace: async () => undefined,
+        readDirectory: async () => ({
+          agents: new Map(),
+          workspaces: new Map(),
+          projects: new Map(),
+        }),
+        commitDirectoryMutations: (_serverId, mutations, checkpoint) =>
+          writes.push({ mutations: [...mutations], checkpoint }),
+      },
+    );
+    directory.connectionChanged({
+      daemonConnection: toDaemonConnection(connection),
+      status: "online",
+      source: { connectionGeneration: 1, connectionEpoch: 1 },
+    });
+    const store = useSessionStore.getState();
+    store.initializeSession(serverId, toDaemonConnection(connection), 1);
+    store.updateSessionServerInfo(serverId, { serverId, hostname: null, version: "test" });
+    connection.fetchWorkspaces = async () => ({
+      requestId: "workspaces",
+      entries: [workspace],
+      emptyProjects: [],
+      pageInfo: { hasMore: false, nextCursor: null, prevCursor: null },
+      sync: { mode: "snapshot", generation: "generation", headSeq: 5, removals: [] },
+    });
+
+    await directory.refreshWorkspaces();
+    writes.length = 0;
+
+    try {
+      connection.emit({
+        type: "workspace_update",
+        payload: {
+          kind: "upsert",
+          workspace: { ...workspace, name: "renamed" },
+          generation: "generation",
+          seq: 6,
+        },
+      });
+
+      expect(writes).toHaveLength(1);
+      expect(writes[0]?.mutations).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ kind: "workspace", type: "upsert", id: "workspace-1" }),
+        ]),
+      );
+      expect(writes[0]?.checkpoint).toEqual({
+        workspaces: { generation: "generation", afterSeq: 6 },
+      });
+    } finally {
+      directory.dispose();
+    }
   });
 });
 
@@ -1273,11 +1435,9 @@ it("fills every cached workspace beneath live updates received during the SQLite
     },
     cache,
   );
-  useSessionStore
-    .getState()
-    .initializeSession(serverId, connection as unknown as DaemonConnection, 1);
+  useSessionStore.getState().initializeSession(serverId, toDaemonConnection(connection), 1);
   directory.connectionChanged({
-    daemonConnection: connection as unknown as DaemonConnection,
+    daemonConnection: toDaemonConnection(connection),
     status: "online",
     source: { connectionGeneration: 1, connectionEpoch: 1 },
   });

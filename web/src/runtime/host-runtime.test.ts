@@ -13,7 +13,7 @@ import type { SessionOutboundMessage } from "@/protocol/messages";
 import type { AgentPermissionRequest } from "@/protocol/agent-types";
 import type { HostConnection, HostProfile } from "@/types/host-connection";
 import { defaultHostAppearance } from "@/hosts/appearance";
-import { useSessionStore, type Agent } from "@/stores/session-store";
+import { selectAgentTimelineState, useSessionStore, type Agent } from "@/stores/session-store";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import { acceptHostKey, judgeHostKey } from "./host-keys";
 import { isAgentArchiving, setAgentArchiving } from "@/hooks/use-archive-agent";
@@ -43,6 +43,11 @@ class FakeDaemonConnection {
   public fetchAgentsResponses: Array<
     Awaited<ReturnType<AgentClient["fetchAgents"]>> | ReturnType<AgentClient["fetchAgents"]>
   > = [];
+  public timelineSubscriptions: string[][] = [];
+  public fetchAgentTimelineCalls: Array<{
+    agentId: string;
+    request: Parameters<AgentClient["fetchAgentTimeline"]>[1];
+  }> = [];
   public sentAgentMessages: Array<Parameters<AgentClient["sendAgentMessage"]>> = [];
   public sendAgentMessageFailures: Error[] = [];
   public sendAgentMessageResponses: Promise<void>[] = [];
@@ -158,11 +163,43 @@ class FakeDaemonConnection {
   get agent() {
     return {
       fetchAgents: (options?: FetchAgentsOptions) => this.fetchAgents(options),
-      fetchAgentTimeline: async () => {
-        throw new Error("unexpected fetchAgentTimeline");
-      },
+      fetchAgentTimeline: (
+        agentId: string,
+        request?: Parameters<AgentClient["fetchAgentTimeline"]>[1],
+      ) => this.fetchAgentTimeline(agentId, request),
+      setAgentTimelineSubscription: (agentIds: string[]) =>
+        this.setAgentTimelineSubscription(agentIds),
       sendAgentMessage: (...args: Parameters<AgentClient["sendAgentMessage"]>) =>
         this.sendAgentMessage(...args),
+    };
+  }
+
+  async setAgentTimelineSubscription(agentIds: string[]): Promise<void> {
+    this.timelineSubscriptions.push([...agentIds]);
+  }
+
+  async fetchAgentTimeline(
+    agentId: string,
+    request?: Parameters<AgentClient["fetchAgentTimeline"]>[1],
+  ): Promise<Awaited<ReturnType<AgentClient["fetchAgentTimeline"]>>> {
+    this.fetchAgentTimelineCalls.push({ agentId, request });
+    return {
+      requestId: request?.requestId ?? "timeline",
+      agentId,
+      agent: null,
+      direction: request?.direction ?? "tail",
+      projection: "projected",
+      epoch: "epoch-1",
+      reset: false,
+      staleCursor: false,
+      gap: false,
+      window: { minSeq: 0, maxSeq: 0, nextSeq: 1 },
+      startCursor: null,
+      endCursor: null,
+      hasOlder: false,
+      hasNewer: false,
+      entries: [],
+      error: null,
     };
   }
 
@@ -520,8 +557,14 @@ function makeConnectedProbeConnection(latencyMs: number): FakeDaemonConnection {
   return connection;
 }
 
-function connectedProbeDaemonConnection(latencyMs: number): DaemonConnection {
-  return makeConnectedProbeConnection(latencyMs) as unknown as DaemonConnection;
+function connectedProbeDaemonConnection(
+  connectionOrLatency: number | FakeDaemonConnection,
+): DaemonConnection {
+  const connection =
+    typeof connectionOrLatency === "number"
+      ? makeConnectedProbeConnection(connectionOrLatency)
+      : connectionOrLatency;
+  return connection as unknown as DaemonConnection;
 }
 
 function createMemoryHostRuntimeStorage(entries: Record<string, string> = {}): HostRuntimeStorage {
@@ -3307,6 +3350,179 @@ describe("HostRuntimeStore", () => {
 
     store.syncHosts([]);
     expect(useSessionStore.getState().sessions[host.serverId]).toBeUndefined();
+  });
+
+  it("owns one viewed timeline across reconnects, mounts, and host removal", async () => {
+    const host = makeHost({
+      serverId: "srv_viewed_owner",
+      connections: [
+        {
+          id: "direct:lan:6767",
+          type: "directTcp",
+          endpoint: "lan:6767",
+        },
+      ],
+    });
+    const fakeConnection = new FakeDaemonConnection();
+    fakeConnection.setConnectionState({ status: "connected" });
+    const store = new HostRuntimeStore({
+      deps: {
+        createConnection: () => connectedProbeDaemonConnection(fakeConnection),
+        connectToDaemon: async ({ host: hostProfile }) => ({
+          connection: connectedProbeDaemonConnection(fakeConnection),
+          serverId: hostProfile.serverId,
+          hostname: hostProfile.label ?? null,
+        }),
+        getConnectionId: async () => "cid_test_runtime",
+      },
+    });
+
+    store.syncHosts([host]);
+    try {
+      await waitForHostOnline(store, host.serverId);
+      const owner = store.getViewedTimelineOwner(host.serverId);
+      expect(store.getViewedTimelineOwner(host.serverId)).toBe(owner);
+      expect(useSessionStore.getState().sessions[host.serverId]?.viewedTimelineSync).toBe(owner);
+
+      owner.replaceVisibleAgentIds("workspace", ["agent-1"]);
+      await vi.waitFor(() => expect(fakeConnection.timelineSubscriptions).toEqual([["agent-1"]]));
+      await vi.waitFor(() => expect(fakeConnection.fetchAgentTimelineCalls).toHaveLength(1));
+      expect(fakeConnection.fetchAgentTimelineCalls[0]).toMatchObject({
+        agentId: "agent-1",
+        request: { direction: "tail", projection: "projected" },
+      });
+
+      fakeConnection.setConnectionState({ status: "disconnected", reason: "transport closed" });
+      fakeConnection.setConnectionState({ status: "connected" });
+      await vi.waitFor(() =>
+        expect(fakeConnection.timelineSubscriptions).toEqual([["agent-1"], ["agent-1"]]),
+      );
+      expect(store.getViewedTimelineOwner(host.serverId)).toBe(owner);
+
+      owner.replaceVisibleAgentIds("second-window", ["agent-1"]);
+      expect(store.getViewedTimelineOwner(host.serverId)).toBe(owner);
+      expect(useSessionStore.getState().sessions[host.serverId]?.viewedTimelineSync).toBe(owner);
+    } finally {
+      store.syncHosts([]);
+    }
+
+    expect(useSessionStore.getState().sessions[host.serverId]).toBeUndefined();
+    expect(() => store.getViewedTimelineOwner(host.serverId)).toThrow("Unknown host runtime");
+  });
+
+  it("applies authoritative timeline replies through the host-owned viewed timeline", async () => {
+    const host = makeHost({
+      serverId: "srv_viewed_timeline_reply",
+      connections: [
+        {
+          id: "direct:lan:6767",
+          type: "directTcp",
+          endpoint: "lan:6767",
+        },
+      ],
+    });
+    const fakeConnection = new FakeDaemonConnection();
+    fakeConnection.setConnectionState({ status: "connected" });
+    const store = new HostRuntimeStore({
+      deps: {
+        createConnection: () => connectedProbeDaemonConnection(fakeConnection),
+        connectToDaemon: async ({ host: hostProfile }) => ({
+          connection: connectedProbeDaemonConnection(fakeConnection),
+          serverId: hostProfile.serverId,
+          hostname: hostProfile.label ?? null,
+        }),
+        getConnectionId: async () => "cid_viewed_timeline_reply",
+      },
+    });
+
+    store.syncHosts([host]);
+    try {
+      await waitForHostOnline(store, host.serverId);
+      const owner = store.getViewedTimelineOwner(host.serverId);
+      owner.replaceVisibleAgentIds("workspace", ["agent-1"]);
+      await vi.waitFor(() => expect(fakeConnection.fetchAgentTimelineCalls).toHaveLength(1));
+
+      store.applyAgentTimelineResponse(host.serverId, {
+        requestId: "timeline-reply",
+        agentId: "agent-1",
+        agent: null,
+        direction: "tail",
+        projection: "projected",
+        reset: false,
+        epoch: "epoch-1",
+        window: { minSeq: 1, maxSeq: 0, nextSeq: 1 },
+        startCursor: null,
+        endCursor: null,
+        entries: [],
+        error: null,
+        hasNewer: false,
+        hasOlder: false,
+        staleCursor: false,
+        gap: false,
+      });
+
+      expect(
+        selectAgentTimelineState(useSessionStore.getState().sessions[host.serverId], "agent-1"),
+      ).toMatchObject({ status: "synced" });
+      expect(useSessionStore.getState().sessions[host.serverId]?.viewedTimelineSync).toBe(owner);
+    } finally {
+      store.syncHosts([]);
+    }
+  });
+
+  it("creates one fresh viewed timeline owner when a removed host is re-added", async () => {
+    const host = makeHost({
+      serverId: "srv_viewed_re_add",
+      connections: [
+        {
+          id: "direct:lan:6767",
+          type: "directTcp",
+          endpoint: "lan:6767",
+        },
+      ],
+    });
+    let activeConnection = new FakeDaemonConnection();
+    activeConnection.setConnectionState({ status: "connected" });
+    const store = new HostRuntimeStore({
+      deps: {
+        createConnection: () => connectedProbeDaemonConnection(activeConnection),
+        connectToDaemon: async ({ host: hostProfile }) => {
+          activeConnection.setConnectionState({ status: "connected" });
+          return {
+            connection: connectedProbeDaemonConnection(activeConnection),
+            serverId: hostProfile.serverId,
+            hostname: hostProfile.label ?? null,
+          };
+        },
+        getConnectionId: async () => "cid_viewed_re_add",
+      },
+    });
+
+    store.syncHosts([host]);
+    try {
+      await waitForHostOnline(store, host.serverId);
+      const firstOwner = store.getViewedTimelineOwner(host.serverId);
+      firstOwner.replaceVisibleAgentIds("workspace", ["agent-1"]);
+      await vi.waitFor(() => expect(activeConnection.timelineSubscriptions).toEqual([["agent-1"]]));
+
+      store.syncHosts([]);
+      expect(useSessionStore.getState().sessions[host.serverId]).toBeUndefined();
+      activeConnection = new FakeDaemonConnection();
+      activeConnection.setConnectionState({ status: "connected" });
+
+      store.syncHosts([host]);
+      await waitForHostOnline(store, host.serverId);
+      const secondOwner = store.getViewedTimelineOwner(host.serverId);
+      expect(secondOwner).not.toBe(firstOwner);
+      expect(useSessionStore.getState().sessions[host.serverId]?.viewedTimelineSync).toBe(
+        secondOwner,
+      );
+      secondOwner.replaceVisibleAgentIds("workspace", ["agent-2"]);
+      await vi.waitFor(() => expect(activeConnection.timelineSubscriptions).toEqual([["agent-2"]]));
+      expect(activeConnection.timelineSubscriptions).toHaveLength(1);
+    } finally {
+      store.syncHosts([]);
+    }
   });
 
   it("fetches all pages during bootstrap within the active agent scope", async () => {
