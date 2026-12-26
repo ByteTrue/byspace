@@ -107,7 +107,7 @@ func (s *Server) handleNetworkTunnelCreateTicket(ctx context.Context, sink frame
 		RequestID string `json:"requestId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	if !s.authorizationForSink(sink).Has("workspace.write") {
+	if !s.authorizationForRequest(ctx, sink).Has("workspace.write") {
 		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 			"requestId": req.RequestID, "requestType": "network.tunnel.create_ticket.request",
 			"code": "access_denied", "error": "Session is not authorized for network.tunnel.create_ticket.request",
@@ -121,8 +121,8 @@ func (s *Server) handleNetworkTunnelCreateTicket(ctx context.Context, sink frame
 		})
 		return
 	}
-	permissions := s.authorizationForSink(sink).List()
-	caller := s.callerForSink(sink)
+	permissions := s.authorizationForRequest(ctx, sink).List()
+	caller := s.callerForRequest(ctx, sink)
 	principalID := caller.AccountID
 	if principalID == "" {
 		s.mu.Lock()

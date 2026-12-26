@@ -333,6 +333,19 @@ func activeConnectionSinks(srv *Server) []frameSink {
 	return sinks
 }
 
+func connectionSinkForClientID(t *testing.T, srv *Server, clientID string) frameSink {
+	t.Helper()
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	for sink, meta := range srv.sinkClients {
+		if meta != nil && meta.ClientID == clientID && srv.connections[sink] {
+			return sink
+		}
+	}
+	t.Fatalf("no connected sink for client %q", clientID)
+	return nil
+}
+
 func assertNoConnectionResources(t *testing.T, srv *Server) {
 	t.Helper()
 	if sinks := activeConnectionSinks(srv); len(sinks) != 0 {
@@ -543,7 +556,97 @@ func registerCleanupProbe(t *testing.T, ctx context.Context, srv *Server, sink f
 	}
 }
 
-// Repeated real client connect/subscribe/disconnect must release every table and callback the
+// Revoking a connection must release every resource through the same idempotent exit path as a
+// normal disconnect. Repeated cleanup after eviction must not rerun callbacks, and a fresh
+// connection must recover cleanly.
+func TestEvictedConnectionReleasesConnectionResources(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "home")
+	repo := t.TempDir()
+	gitInit(t, repo)
+	writeRepoFile(t, repo, "tracked.txt", "one\n")
+	gitIn(t, repo, "add", ".")
+	gitIn(t, repo, "commit", "-qm", "one")
+	writeRepoFile(t, repo, "tracked.txt", "one\ntwo\n")
+	watched := filepath.Join(t.TempDir(), "watched.txt")
+	if err := os.WriteFile(watched, []byte("one\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := newIsolatedTestServer(t, home)
+	close(srv.pollStop)
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	t.Cleanup(cancel)
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
+	shell, shellArgs := tokenWritingShell(t)
+
+	owner := dialOpenSession(t, ctx, wsURL, "evict-owner")
+	victim := dialOpenSession(t, ctx, wsURL, "evict-victim")
+	victimSink := connectionSinkForClientID(t, srv, "evict-victim")
+	victimSessionID := srv.clientSessionID(victimSink)
+	if victimSessionID == "" {
+		t.Fatal("victim session has no id")
+	}
+	termID := createTerminal(t, ctx, owner, repo, shell, shellArgs)
+	subscribeConnectionResources(t, ctx, victim, "0", termID, repo, watched)
+	waitForSinkResources(t, srv, victimSink, connectionCleanupRequiredResources...)
+	checkVictim := registerCleanupProbe(t, ctx, srv, victimSink, "evict_probe")
+
+	sendSessionFrame(t, ctx, owner, map[string]any{
+		"type": "access.session.evict.request", "requestId": "evict_1", "sessionId": victimSessionID,
+	})
+	evicted := readUntilSessionType(t, ctx, owner, "access.session.evict.response", "")
+	if evicted["requestId"] != "evict_1" || evicted["evicted"] != float64(1) {
+		t.Fatalf("evict response = %+v", evicted)
+	}
+	waitForSinkReleased(t, srv, victimSink)
+	checkVictim()
+	if _, ok := srv.connectionRegistry.snapshot(victimSink); ok {
+		t.Fatal("evicted sink still has a session context")
+	}
+	for {
+		_, _, err := victim.Read(ctx)
+		if err == nil {
+			continue
+		}
+		if websocket.CloseStatus(err) != wsCloseAuthFailed {
+			t.Fatalf("evicted socket close = %v, want 4401", websocket.CloseStatus(err))
+		}
+		break
+	}
+
+	// Repeating the exit path after eviction is a no-op and cannot resurrect or rerun cleanup.
+	srv.cleanupConnection(victimSink)
+	srv.cleanupConnection(victimSink)
+	checkVictim()
+	if held := servedSinkResources(srv, victimSink); len(held) != 0 {
+		t.Fatalf("duplicate cleanup resurrected evicted resources: %v", held)
+	}
+
+	// A fresh connection with the same client identity recovers with a new context.
+	recovered := dialOpenSession(t, ctx, wsURL, "evict-victim")
+	sendSessionFrame(t, ctx, recovered, map[string]any{
+		"type": "fetch_workspaces_request", "requestId": "recovered_after_evict",
+	})
+	recoveredResp := readUntilSessionType(t, ctx, recovered, "fetch_workspaces_response", "")
+	if recoveredResp["requestId"] != "recovered_after_evict" {
+		t.Fatalf("recovered response = %+v", recoveredResp)
+	}
+	recoveredSink := connectionSinkForClientID(t, srv, "evict-victim")
+	if err := recovered.Close(websocket.StatusNormalClosure, "done"); err != nil {
+		t.Fatalf("close recovered client: %v", err)
+	}
+	waitForSinkReleased(t, srv, recoveredSink)
+	ownerSink := connectionSinkForClientID(t, srv, "evict-owner")
+	if err := owner.Close(websocket.StatusNormalClosure, "done"); err != nil {
+		t.Fatalf("close owner: %v", err)
+	}
+	waitForSinkReleased(t, srv, ownerSink)
+	waitForNoConnectionResources(t, srv)
+}
+
+// A real client connect/subscribe/disconnect must release every table and callback the
 // connection owns, including when a handler starts after the socket is already gone.
 func TestRealClientDisconnectReleasesConnectionResources(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "home")
@@ -719,6 +822,149 @@ func subscribeVirtualConnectionResources(t *testing.T, ctx context.Context, conn
 	_ = sendRouteAwait(t, ctx, conn, routeID, map[string]any{
 		"type": "access.accounts.list.request", "requestId": "vaccess_" + suffix, "observe": true,
 	}, "access.accounts.list.response")
+}
+
+// Revoking a virtual host connection through its session id must release the same per-connection
+// resources and notify the physical parent, and a fresh channel must still be usable.
+func TestVirtualHostConnectionEvictionReleasesResourcesAndRecovers(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "home")
+	repo := t.TempDir()
+	gitInit(t, repo)
+	writeRepoFile(t, repo, "tracked.txt", "one\n")
+	gitIn(t, repo, "add", ".")
+	gitIn(t, repo, "commit", "-qm", "one")
+	writeRepoFile(t, repo, "tracked.txt", "one\ntwo\n")
+	watched := filepath.Join(t.TempDir(), "watched.txt")
+	if err := os.WriteFile(watched, []byte("one\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, ts, _ := hostTestServer(t, home)
+	close(srv.pollStop)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	t.Cleanup(cancel)
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
+	owner := dialOpenSession(t, ctx, wsURL, "virtual-evict-owner")
+	shell, shellArgs := tokenWritingShell(t)
+	termID := createTerminal(t, ctx, owner, repo, shell, shellArgs)
+
+	openVirtual := func(name string) (string, frameSink) {
+		t.Helper()
+		opened := hostRPCRequest(t, ctx, owner, map[string]any{
+			"type": "hosts.link.open.request", "requestId": "open_" + name, "channelId": "channel_" + name,
+		}, "hosts.link.open.response")
+		routeID, _ := opened["routeId"].(string)
+		if routeID == "" {
+			t.Fatalf("hosts.link.open.response missing routeId: %+v", opened)
+		}
+		hello, _ := json.Marshal(map[string]any{
+			"type": "hello", "clientId": "virtual-" + name, "clientType": "browser", "protocolVersion": 1,
+		})
+		sendSessionFrame(t, ctx, owner, map[string]any{
+			"type": "hosts.route.frame.request", "routeId": routeID, "binary": false, "data": string(hello),
+		})
+		readHostRouteDataUntil(t, ctx, owner, routeID, isHostRouteServerInfo)
+		srv.mu.Lock()
+		channel := srv.hostLinkChannels[routeID]
+		var sink frameSink
+		if channel != nil {
+			sink = channel.virtualSink
+		}
+		srv.mu.Unlock()
+		if channel == nil || sink == nil {
+			t.Fatalf("virtual channel %s was not admitted", routeID)
+		}
+		return routeID, sink
+	}
+
+	routeID, virtualSink := openVirtual("evict-one")
+	subscribeVirtualConnectionResources(t, ctx, owner, routeID, "1", termID, repo, watched)
+	waitForSinkResources(t, srv, virtualSink, connectionCleanupRequiredResources...)
+	checkVirtual := registerCleanupProbe(t, ctx, srv, virtualSink, "virtual_evict_probe")
+	virtualSessionID := srv.clientSessionID(virtualSink)
+	if virtualSessionID == "" {
+		t.Fatal("virtual session has no id")
+	}
+	sendSessionFrame(t, ctx, owner, map[string]any{
+		"type": "access.session.evict.request", "requestId": "evict_virtual", "sessionId": virtualSessionID,
+	})
+	evicted := readUntilSessionType(t, ctx, owner, "access.session.evict.response", "")
+	if evicted["requestId"] != "evict_virtual" || evicted["evicted"] != float64(1) {
+		t.Fatalf("virtual eviction response = %+v", evicted)
+	}
+	closed := readUntilSessionType(t, ctx, owner, "hosts.route.closed", "")
+	if closed["subscriptionId"] != routeID || closed["code"] == "" {
+		t.Fatalf("virtual eviction close = %+v", closed)
+	}
+	waitForSinkReleased(t, srv, virtualSink)
+	checkVirtual()
+	srv.cleanupConnection(virtualSink)
+	srv.cleanupConnection(virtualSink)
+	checkVirtual()
+	if held := servedSinkResources(srv, virtualSink); len(held) != 0 {
+		t.Fatalf("duplicate virtual cleanup resurrected resources: %v", held)
+	}
+
+	routeID2, virtualSink2 := openVirtual("evict-two")
+	subscribeVirtualConnectionResources(t, ctx, owner, routeID2, "2", termID, repo, watched)
+	waitForSinkResources(t, srv, virtualSink2, connectionCleanupRequiredResources...)
+	checkChild := registerCleanupProbe(t, ctx, srv, virtualSink2, "virtual_evict_probe_two")
+	if err := owner.Close(websocket.StatusNormalClosure, "done"); err != nil {
+		t.Fatalf("close owner: %v", err)
+	}
+	waitForSinkReleased(t, srv, virtualSink2)
+	checkChild()
+	waitForNoConnectionResources(t, srv)
+}
+
+// A socket that closes before hello must release its pre-admission context, and a later client
+// must recover with fresh resources.
+func TestPreHelloDisconnectReleasesContextAndRecovers(t *testing.T) {
+	srv := newIsolatedTestServer(t, filepath.Join(t.TempDir(), "home"))
+	close(srv.pollStop)
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	t.Cleanup(cancel)
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
+
+	preHello, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = preHello.CloseNow() })
+	var sink frameSink
+	deadline := time.Now().Add(3 * time.Second)
+	for sink == nil {
+		sinks := activeConnectionSinks(srv)
+		if len(sinks) == 1 {
+			sink = sinks[0]
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("pre-hello connection was not registered: %d sinks", len(sinks))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, ok := srv.connectionRegistry.snapshot(sink); !ok {
+		t.Fatal("pre-hello connection was not registered")
+	}
+	if err := preHello.Close(websocket.StatusNormalClosure, "no hello"); err != nil {
+		t.Fatalf("close pre-hello connection: %v", err)
+	}
+	waitForSinkReleased(t, srv, sink)
+	if _, ok := srv.connectionRegistry.snapshot(sink); ok {
+		t.Fatal("pre-hello disconnect left a session context")
+	}
+	waitForNoConnectionResources(t, srv)
+
+	recovered := dialOpenSession(t, ctx, wsURL, "recovered-client")
+	sendSessionFrame(t, ctx, recovered, map[string]any{"type": "ping", "requestId": "recovered_ping"})
+	_ = readUntilSessionType(t, ctx, recovered, "pong", "")
+	if err := recovered.Close(websocket.StatusNormalClosure, "done"); err != nil {
+		t.Fatalf("close recovered client: %v", err)
+	}
+	waitForNoConnectionResources(t, srv)
 }
 
 // A virtual host connection multiplexed over hosts.link owns the same per-connection resources as

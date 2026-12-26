@@ -485,6 +485,61 @@ func scopeAgentIDs(raw any) []string {
 	return ids
 }
 
+func TestSessionScopeSurvivesReconnectAndClear(t *testing.T) {
+	f := newSessionScopeFixture(t)
+	scopedSink := connectionSinkForClientID(t, f.srv, "scope-limited")
+	scopedSessionID := f.srv.clientSessionID(scopedSink)
+	if scopedSessionID == "" {
+		t.Fatal("scoped session has no session id")
+	}
+	if err := f.scopedWS.Close(websocket.StatusNormalClosure, "reconnect"); err != nil {
+		t.Fatalf("close scoped connection: %v", err)
+	}
+	waitForSinkReleased(t, f.srv, scopedSink)
+
+	reconnected := dialOpenSession(t, f.ctx, f.wsURL, "scope-limited")
+	reconnectedSink := connectionSinkForClientID(t, f.srv, "scope-limited")
+	if got := f.srv.clientSessionID(reconnectedSink); got != scopedSessionID {
+		t.Fatalf("reconnected session id = %q, want %q", got, scopedSessionID)
+	}
+	sendSessionFrame(t, f.ctx, reconnected, map[string]any{
+		"type": "fetch_agent_request", "requestId": "after_reconnect_denied", "agentId": f.agentB.ID,
+	})
+	denied := readSessionResponseForRequest(t, f.ctx, reconnected, "rpc_error", "after_reconnect_denied")
+	if denied["code"] != "access_denied" {
+		t.Fatalf("reconnected out-of-scope request = %+v, want access_denied", denied)
+	}
+	sendSessionFrame(t, f.ctx, reconnected, map[string]any{
+		"type": "fetch_agent_request", "requestId": "after_reconnect_allowed", "agentId": f.agentA.ID,
+	})
+	allowed := readSessionResponseForRequest(t, f.ctx, reconnected, "fetch_agent_response", "after_reconnect_allowed")
+	if allowed["requestId"] != "after_reconnect_allowed" {
+		t.Fatalf("reconnected in-scope response = %+v", allowed)
+	}
+
+	sendSessionFrame(t, f.ctx, f.ownerWS, map[string]any{
+		"type": "access.session.set_scope.request", "requestId": "scope_clear_reconnect",
+		"sessionId": scopedSessionID, "scope": nil,
+	})
+	cleared := readUntilSessionType(t, f.ctx, f.ownerWS, "access.session.set_scope.response", "")
+	if cleared["updated"] != true || cleared["scope"] != nil {
+		t.Fatalf("clear scope response = %+v", cleared)
+	}
+	if err := reconnected.Close(websocket.StatusNormalClosure, "reconnect-cleared"); err != nil {
+		t.Fatalf("close reconnected connection: %v", err)
+	}
+	waitForSinkReleased(t, f.srv, reconnectedSink)
+
+	clearedConn := dialOpenSession(t, f.ctx, f.wsURL, "scope-limited")
+	sendSessionFrame(t, f.ctx, clearedConn, map[string]any{
+		"type": "fetch_agent_request", "requestId": "after_clear_allowed", "agentId": f.agentB.ID,
+	})
+	clearedResp := readSessionResponseForRequest(t, f.ctx, clearedConn, "fetch_agent_response", "after_clear_allowed")
+	if clearedResp["requestId"] != "after_clear_allowed" {
+		t.Fatalf("cleared-scope response = %+v", clearedResp)
+	}
+}
+
 func TestSessionScopeOutboundFailsClosedAndAllowsKnownResponses(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	_, workspace, err := srv.store.EnsureWorkspaceForCwd(t.TempDir())

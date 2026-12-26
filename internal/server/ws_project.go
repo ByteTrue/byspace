@@ -445,7 +445,7 @@ func (s *Server) handleProjectDirectoryList(ctx context.Context, sink frameSink,
 		message := err.Error()
 		problem = &message
 	}
-	checker := s.scopeCheckerForSink(sink)
+	checker := s.scopeCheckerForRequest(ctx, sink)
 	for _, entry := range entries {
 		if entry.IsDir() {
 			if checker != nil && !checker.allowsPath(filepath.Join(path, entry.Name())) {
@@ -527,7 +527,7 @@ func (s *Server) handleDirectorySuggestions(ctx context.Context, sink frameSink,
 	}
 
 	entries := dirstream.Search(opts)
-	checker := s.scopeCheckerForSink(sink)
+	checker := s.scopeCheckerForRequest(ctx, sink)
 	dirs := make([]string, 0, len(entries))
 	rows := make([]map[string]any, 0, len(entries))
 	for _, entry := range entries {

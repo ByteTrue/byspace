@@ -148,6 +148,23 @@ func (session *inboundSession) cancelSession() {
 	session.server.inboundMu.Unlock()
 }
 
+func (s *Server) cancelInboundSessionsForSink(sink frameSink) {
+	if s == nil || sink == nil {
+		return
+	}
+	s.inboundMu.Lock()
+	var sessions []*inboundSession
+	for session := range s.inboundSessions {
+		if session.sink == sink {
+			sessions = append(sessions, session)
+		}
+	}
+	s.inboundMu.Unlock()
+	for _, session := range sessions {
+		session.cancelSession()
+	}
+}
+
 // Called once after cancellation. A virtual handler can close its own sink,
 // so it must hand off cleanup to the last handler instead of waiting for itself.
 func (session *inboundSession) afterDrain(cleanup func()) {

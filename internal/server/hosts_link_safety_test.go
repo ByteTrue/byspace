@@ -72,6 +72,100 @@ func isHostRouteServerInfo(parsed map[string]any) bool {
 	return payload != nil && payload["status"] == "server_info"
 }
 
+func TestHostLinkChildKeepsPermissionCeilingAfterAccountUpdate(t *testing.T) {
+	srv, ts, _ := hostTestServer(t, t.TempDir())
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	t.Cleanup(cancel)
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
+	owner := dialOpenSession(t, ctx, wsURL, "ceiling-owner")
+
+	invitation := hostRPCRequest(t, ctx, owner, map[string]any{
+		"type": "access.invitation.create.request", "requestId": "invite_alice_ceiling",
+		"targetKind": "new_account", "targetLabel": "Alice Ceiling",
+		"targetPermissions": []string{"daemon.read", "workspace.write"},
+		"expiresInMs":       600_000,
+	}, "access.invitation.create.response")
+	token, _ := invitation["token"].(string)
+	publicKey, privateKey := newTestDeviceKey(t)
+	publicKeyB64 := base64.StdEncoding.EncodeToString(publicKey)
+	alice := dialInviteHello(t, ctx, wsURL, "alice-ceiling", token, publicKeyB64, privateKey)
+	readUntilSessionType(t, ctx, alice, "status", "server_info")
+	status := hostRPCRequest(t, ctx, alice, map[string]any{
+		"type": "access.status.get.request", "requestId": "alice_ceiling_status",
+	}, "access.status.get.response")
+	aliceAccountID := status["currentAccount"].(map[string]any)["id"].(string)
+
+	opened := hostRPCRequest(t, ctx, alice, map[string]any{
+		"type": "hosts.link.open.request", "requestId": "open_ceiling", "channelId": "channel-ceiling",
+	}, "hosts.link.open.response")
+	routeID := opened["routeId"].(string)
+	childHello, _ := json.Marshal(map[string]any{
+		"type": "hello", "clientId": "ceiling-child", "clientType": "browser", "protocolVersion": 1,
+		"sessionPermissions": []string{"daemon.read"},
+	})
+	sendHostSurfaceFrame(t, ctx, alice, map[string]any{
+		"type": "hosts.route.frame.request", "routeId": routeID, "binary": false, "data": string(childHello),
+	})
+	readHostRouteDataUntil(t, ctx, alice, routeID, isHostRouteServerInfo)
+
+	srv.mu.Lock()
+	channel := srv.hostLinkChannels[routeID]
+	var virtualSink frameSink
+	if channel != nil {
+		virtualSink = channel.virtualSink
+	}
+	srv.mu.Unlock()
+	if virtualSink == nil {
+		t.Fatalf("host link channel %s was not admitted", routeID)
+	}
+	snapshot, ok := srv.connectionRegistry.snapshot(virtualSink)
+	if !ok || !snapshot.Admitted() {
+		t.Fatalf("virtual sink context = %+v, admitted=%v", snapshot, snapshot.Admitted())
+	}
+	virtualPrincipal := snapshot.Principal()
+	if got := virtualPrincipal.Permissions(); len(got) != 1 || got[0] != "daemon.read" {
+		t.Fatalf("virtual principal permissions = %#v, want daemon.read", got)
+	}
+	if got := virtualPrincipal.PermissionCeiling(); len(got) != 1 || got[0] != "daemon.read" {
+		t.Fatalf("virtual principal ceiling = %#v, want daemon.read", got)
+	}
+	if virtualPrincipal.AuthMethod() != "device_key" {
+		t.Fatalf("virtual principal auth method = %q, want device_key", virtualPrincipal.AuthMethod())
+	}
+
+	sendRouteSessionFrame(t, ctx, alice, routeID, map[string]any{
+		"type": "network.tunnel.create_ticket.request", "requestId": "child_before_grant",
+	})
+	before := readRouteSessionResponse(t, ctx, alice, routeID, "rpc_error", "child_before_grant")
+	if before["code"] != "access_denied" {
+		t.Fatalf("child before grant = %+v, want access_denied", before)
+	}
+	parentTicket := hostRPCRequest(t, ctx, alice, map[string]any{
+		"type": "network.tunnel.create_ticket.request", "requestId": "parent_initial",
+	}, "network.tunnel.create_ticket.response")
+	if parentTicket["requestId"] != "parent_initial" {
+		t.Fatalf("parent initial ticket = %+v", parentTicket)
+	}
+
+	// Re-applying the account's current permissions must re-intersect every sink with its
+	// hello ceiling instead of widening the routed child.
+	sendSessionFrame(t, ctx, owner, map[string]any{
+		"type": "access.account.update.request", "requestId": "reapply_alice_permissions",
+		"accountId": aliceAccountID, "permissions": []string{"daemon.read", "workspace.write"},
+	})
+	granted := readUntilSessionType(t, ctx, owner, "access.account.update.response", "")
+	if granted["requestId"] != "reapply_alice_permissions" {
+		t.Fatalf("reapply response = %+v", granted)
+	}
+	sendRouteSessionFrame(t, ctx, alice, routeID, map[string]any{
+		"type": "network.tunnel.create_ticket.request", "requestId": "child_after_grant",
+	})
+	after := readRouteSessionResponse(t, ctx, alice, routeID, "rpc_error", "child_after_grant")
+	if after["code"] != "access_denied" {
+		t.Fatalf("child after account update = %+v, want access_denied from its hello ceiling", after)
+	}
+}
+
 func TestHostLinkFlowControlRoutedTunnelAndPermissionCeiling(t *testing.T) {
 	srv, ts, _ := hostTestServer(t, t.TempDir())
 	_ = srv

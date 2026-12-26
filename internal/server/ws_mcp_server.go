@@ -79,7 +79,7 @@ func (s *Server) handleMCPServerConfigure(ctx context.Context, sink frameSink, r
 		s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.configure.request", err)
 		return
 	}
-	grantor := s.authorizationForSink(sink).List()
+	grantor := s.authorizationForRequest(ctx, sink).List()
 	status, err := s.configureMCPServer(patch, grantor)
 	if err != nil {
 		s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.configure.request", err)
@@ -150,7 +150,7 @@ func (s *Server) handleMCPServerTokensCreate(ctx context.Context, sink frameSink
 			return
 		}
 	}
-	credential, token, err := s.mcpServer.createToken(req.Label, req.Permissions, req.ExpiresAt, s.authorizationForSink(sink).List())
+	credential, token, err := s.mcpServer.createToken(req.Label, req.Permissions, req.ExpiresAt, s.authorizationForRequest(ctx, sink).List())
 	if err != nil {
 		s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.tokens.create.request", err)
 		return
@@ -209,7 +209,7 @@ func (s *Server) handleMCPServerApprovalsDecide(ctx context.Context, sink frameS
 			}
 		}
 	}
-	if err := s.mcpServer.decideApproval(req.ApprovalID, approve, req.Permissions, s.authorizationForSink(sink).List()); err != nil {
+	if err := s.mcpServer.decideApproval(req.ApprovalID, approve, req.Permissions, s.authorizationForRequest(ctx, sink).List()); err != nil {
 		s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.approvals.decide.request", err)
 		return
 	}
@@ -238,7 +238,7 @@ func (s *Server) handleMCPServerApprovalCodesCreate(ctx context.Context, sink fr
 			return
 		}
 	}
-	code, expiresAt, err := s.mcpServer.createApprovalCode(req.Permissions, s.authorizationForSink(sink).List())
+	code, expiresAt, err := s.mcpServer.createApprovalCode(req.Permissions, s.authorizationForRequest(ctx, sink).List())
 	if err != nil {
 		s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.approval_codes.create.request", err)
 		return

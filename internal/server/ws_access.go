@@ -26,6 +26,14 @@ func (a *accessService) currentAccount(accountID string) map[string]any {
 }
 
 func (s *Server) callerForSink(sink frameSink) accessCaller {
+	return s.callerForSessionContext(sink, s.sessionContextForSink(sink))
+}
+
+func (s *Server) callerForRequest(ctx context.Context, sink frameSink) accessCaller {
+	return s.callerForSessionContext(sink, s.requestSessionContext(ctx, sink))
+}
+
+func (s *Server) callerForSessionContext(sink frameSink, snapshot SessionContext) accessCaller {
 	s.mu.Lock()
 	accountID := s.sinkAccountIDs[sink]
 	localIPC := s.sinkTransports[sink] == "local_ipc"
@@ -34,25 +42,13 @@ func (s *Server) callerForSink(sink frameSink) accessCaller {
 	if meta := s.sinkClients[sink]; meta != nil {
 		sessionID = meta.SessionID
 	}
-	var proven *provenDeviceIdentity
-	if device, ok := s.sinkProvenDevices[sink]; ok {
-		copied := device
-		proven = &copied
-	}
 	s.mu.Unlock()
-	permissions := s.authorizationForSink(sink).List()
-	if s.connectionRegistry != nil {
-		if context, ok := s.connectionRegistry.snapshot(sink); ok {
-			principal := context.Principal()
-			if principal.AccountID() != "" {
-				accountID = principal.AccountID()
-			}
-			permissions = principal.Authorization().List()
-			if device := principal.ProvenDevice(); device != nil {
-				proven = device
-			}
-		}
+	principal := snapshot.Principal()
+	permissions := principal.Authorization().List()
+	if principal.AccountID() != "" {
+		accountID = principal.AccountID()
 	}
+	proven := principal.ProvenDevice()
 	return accessCaller{
 		AccountID:    accountID,
 		Permissions:  permissions,
@@ -83,7 +79,7 @@ func (s *Server) handleAccessStatusGet(ctx context.Context, sink frameSink, raw 
 		RequestID string `json:"requestId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	caller := s.callerForSink(sink)
+	caller := s.callerForRequest(ctx, sink)
 	if caller.AccountID == "" {
 		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.status.get.request", newAccessError("permission_denied", "Authenticated daemon account is required"))
 		return
@@ -107,7 +103,7 @@ func (s *Server) handleAccessPolicySet(ctx context.Context, sink frameSink, raw 
 		RelayRequiresAuth *bool   `json:"relayRequiresAuth"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	caller := s.callerForSink(sink)
+	caller := s.callerForRequest(ctx, sink)
 	if caller.AccountID == "" {
 		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.policy.set.request", newAccessError("permission_denied", "Authenticated daemon account is required"))
 		return
@@ -206,7 +202,7 @@ func (s *Server) handleAccessAccountsList(ctx context.Context, sink frameSink, r
 		Observe   bool   `json:"observe"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	caller := s.callerForSink(sink)
+	caller := s.callerForRequest(ctx, sink)
 	snapshot, err := s.access.listAccounts(caller)
 	if err != nil {
 		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.accounts.list.request", err)
@@ -257,7 +253,7 @@ func (s *Server) handleAccessAccountUpdate(ctx context.Context, sink frameSink, 
 		input.HasMetadata = true
 		_ = json.Unmarshal(req.Metadata, &input.Metadata)
 	}
-	caller := s.callerForSink(sink)
+	caller := s.callerForRequest(ctx, sink)
 	targetAccountID := strings.TrimSpace(req.AccountID)
 	if targetAccountID == "" {
 		targetAccountID = caller.AccountID
@@ -340,8 +336,7 @@ func (s *Server) applyAccountDirectoryUpdate(accountID, label string, permission
 			next := append([]string(nil), permsCopy...)
 			for target := range session.Sinks {
 				if ceiling, ok := s.sinkPermissionCeilings[target]; ok && ceiling != nil {
-					next = intersectHostPermissions(permsCopy, ceiling)
-					break
+					next = intersectHostPermissions(next, ceiling)
 				}
 			}
 			session.Permissions = clonePermissionList(next)
@@ -349,13 +344,14 @@ func (s *Server) applyAccountDirectoryUpdate(accountID, label string, permission
 	}
 	s.mu.Unlock()
 	for _, target := range sinks {
-		next := append([]string(nil), permissions...)
-		s.mu.Lock()
-		if ceiling, ok := s.sinkPermissionCeilings[target]; ok && ceiling != nil {
-			next = intersectHostPermissions(permissions, ceiling)
+		if permissions != nil {
+			s.SetSinkPermissions(target, permissions)
 		}
-		s.mu.Unlock()
-		s.SetSinkPermissions(target, next)
+		if label != "" && s.connectionRegistry != nil {
+			s.connectionRegistry.updatePrincipal(target, func(principal Principal) Principal {
+				return principal.withAccountLabel(label)
+			})
+		}
 	}
 }
 
@@ -392,7 +388,7 @@ func (s *Server) handleAccessAccountAvatarSet(ctx context.Context, sink frameSin
 		} `json:"source"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	result, err := s.access.setAccountAvatar(s.callerForSink(sink), req.AccountID, req.Source.Type, req.Source.Data)
+	result, err := s.access.setAccountAvatar(s.callerForRequest(ctx, sink), req.AccountID, req.Source.Type, req.Source.Data)
 	if err != nil {
 		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.account.avatar.set.request", err)
 		return
@@ -426,7 +422,7 @@ func (s *Server) handleAccessAccountRevoke(ctx context.Context, sink frameSink, 
 		AccountID string `json:"accountId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	revoked, err := s.access.revokeAccount(s.callerForSink(sink), req.AccountID)
+	revoked, err := s.access.revokeAccount(s.callerForRequest(ctx, sink), req.AccountID)
 	if err != nil {
 		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.account.revoke.request", err)
 		return
@@ -465,7 +461,7 @@ func (s *Server) handleAccessUpsertExternal(ctx context.Context, sink frameSink,
 		_ = json.Unmarshal(req.Metadata, &input.Metadata)
 	}
 	_, oldPermissions, existed := s.access.externalAccountSummary(strings.TrimSpace(req.Provider), strings.TrimSpace(req.Subject))
-	result, _, err := s.access.upsertExternalAccount(s.callerForSink(sink), input)
+	result, _, err := s.access.upsertExternalAccount(s.callerForRequest(ctx, sink), input)
 	if err != nil {
 		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.account.upsert_external.request", err)
 		return
@@ -497,7 +493,7 @@ func (s *Server) handleAccessCredentialRevoke(ctx context.Context, sink frameSin
 		CredentialID string `json:"credentialId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	revoked, err := s.access.revokeCredential(s.callerForSink(sink), req.CredentialID)
+	revoked, err := s.access.revokeCredential(s.callerForRequest(ctx, sink), req.CredentialID)
 	if err != nil {
 		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.credential.revoke.request", err)
 		return
@@ -522,7 +518,7 @@ func (s *Server) handleAccessSessionEvict(ctx context.Context, sink frameSink, r
 		AccountID string `json:"accountId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	caller := s.callerForSink(sink)
+	caller := s.callerForRequest(ctx, sink)
 	if err := s.access.requireManage(caller); err != nil {
 		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.session.evict.request", err)
 		return
@@ -569,7 +565,7 @@ func (s *Server) handleAccessSessionSetScope(ctx context.Context, sink frameSink
 		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.session.set_scope.request", newAccessError("invalid_input", "Invalid session scope request"))
 		return
 	}
-	caller := s.callerForSink(sink)
+	caller := s.callerForRequest(ctx, sink)
 	if err := s.access.requireManage(caller); err != nil {
 		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.session.set_scope.request", err)
 		return
@@ -790,7 +786,7 @@ func (s *Server) handleAccessInvitationCreate(ctx context.Context, sink frameSin
 		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.invitation.create.request", newAccessError("invalid_input", "Invalid invitation request"))
 		return
 	}
-	result, accessErr := s.access.createInvitation(s.callerForSink(sink), invitationCreateInput{
+	result, accessErr := s.access.createInvitation(s.callerForRequest(ctx, sink), invitationCreateInput{
 		TargetKind: req.TargetKind, TargetAccountID: req.TargetAccountID,
 		TargetLabel: req.TargetLabel, TargetPermissions: req.TargetPermissions,
 		ExpiresInMs: req.ExpiresInMs,
@@ -812,7 +808,7 @@ func (s *Server) handleAccessInvitationList(ctx context.Context, sink frameSink,
 		RequestID string `json:"requestId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	invitations, accessErr := s.access.listInvitations(s.callerForSink(sink))
+	invitations, accessErr := s.access.listInvitations(s.callerForRequest(ctx, sink))
 	if accessErr != nil {
 		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.invitation.list.request", accessErr)
 		return
@@ -832,7 +828,7 @@ func (s *Server) handleAccessInvitationRevoke(ctx context.Context, sink frameSin
 		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.invitation.revoke.request", newAccessError("invalid_input", "invitationId is required"))
 		return
 	}
-	revoked, accessErr := s.access.revokeInvitation(s.callerForSink(sink), req.InvitationID)
+	revoked, accessErr := s.access.revokeInvitation(s.callerForRequest(ctx, sink), req.InvitationID)
 	if accessErr != nil {
 		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.invitation.revoke.request", accessErr)
 		return
@@ -850,6 +846,12 @@ func (s *Server) sinkProvenDeviceOf(sink frameSink) (provenDeviceIdentity, bool)
 	return device, ok
 }
 
+type sinkCredentialUpdate struct {
+	sink       frameSink
+	credential string
+	authMethod string
+}
+
 // adoptSinkCredential records that a live session now authenticates on an enrolled device key.
 func (s *Server) adoptSinkCredential(sink frameSink, credentialID string) {
 	if credentialID == "" {
@@ -859,16 +861,29 @@ func (s *Server) adoptSinkCredential(sink frameSink, credentialID string) {
 	if s.sinkCredentialIDs == nil {
 		s.sinkCredentialIDs = make(map[frameSink]string)
 	}
+	if s.sinkAuthMethods == nil {
+		s.sinkAuthMethods = make(map[frameSink]string)
+	}
 	if s.connections[sink] {
 		s.sinkCredentialIDs[sink] = credentialID
 	}
 	var sessionID string
+	var targets []frameSink
+	targetSeen := make(map[frameSink]bool)
+	addTarget := func(target frameSink) {
+		if targetSeen[target] {
+			return
+		}
+		targetSeen[target] = true
+		targets = append(targets, target)
+	}
 	if meta := s.sinkClients[sink]; meta != nil {
 		meta.CredentialID = credentialID
 		if meta.AuthMethod == "unprotected" {
 			meta.AuthMethod = "device_key"
 		}
 		for target := range meta.Sinks {
+			addTarget(target)
 			if s.sinkCredentialIDs[target] != "" || target == sink {
 				s.sinkCredentialIDs[target] = credentialID
 			}
@@ -882,7 +897,21 @@ func (s *Server) adoptSinkCredential(sink frameSink, credentialID string) {
 	if s.sinkAuthMethods[sink] == "unprotected" {
 		s.sinkAuthMethods[sink] = "device_key"
 	}
+	addTarget(sink)
+	updates := make([]sinkCredentialUpdate, 0, len(targets))
+	for _, target := range targets {
+		updates = append(updates, sinkCredentialUpdate{
+			sink: target, credential: s.sinkCredentialIDs[target], authMethod: s.sinkAuthMethods[target],
+		})
+	}
 	s.mu.Unlock()
+	if s.connectionRegistry != nil {
+		for _, update := range updates {
+			s.connectionRegistry.updatePrincipal(update.sink, func(principal Principal) Principal {
+				return principal.withCredential(update.credential, update.authMethod)
+			})
+		}
+	}
 	if sessionID != "" && s.networkTunnel != nil {
 		s.networkTunnel.bindSessionToCredential(sessionID, credentialID)
 	}

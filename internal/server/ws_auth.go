@@ -539,6 +539,7 @@ func (s *Server) finalizeHello(ctx context.Context, sink frameSink, hello helloE
 		producer = &producerIdentity{ServerID: hello.Producer.ServerID, SourceID: hello.Producer.SourceID}
 	}
 	sourceID := computeHostSourceID(effectivePrincipal, hello.Routed, producer)
+	var scope *sessionAccessScope
 	s.mu.Lock()
 	s.connections[sink] = true
 	if s.sinkAuthMethods == nil {
@@ -624,19 +625,20 @@ func (s *Server) finalizeHello(ctx context.Context, sink frameSink, hello helloE
 		LocalEndpoint:      s.sinkLocalEndpoints[sink],
 		UserAgent:          s.sinkUserAgents[sink],
 	})
+	scope = cloneSessionAccessScope(s.sinkScopes[sink])
 	s.mu.Unlock()
-	principal := newPrincipal(effectivePrincipal, accountID, accountLabel, admission.credentialID, admission.method, admission.permissions, nil)
+	principal := newPrincipal(effectivePrincipal, accountID, accountLabel, admission.credentialID, admission.method, admission.permissions, scope)
 	if hello.SessionPermissions != nil {
-		principal.permissionCeiling = clonePermissionList(hello.SessionPermissions)
+		principal = principal.withPermissionCeiling(hello.SessionPermissions)
 	}
 	if admission.provenPublicKeyB64 != "" {
-		principal.provenDevice = &provenDeviceIdentity{
+		principal = principal.withProvenDevice(&provenDeviceIdentity{
 			PublicKeyB64: admission.provenPublicKeyB64,
 			Label:        admission.provenLabel,
 			ClientType:   admission.provenClientType,
-		}
+		})
 	}
-	context := &SessionContext{principal: principal, admitted: true}
+	context := newAdmittedSessionContext(principal)
 	if s.connectionRegistry == nil {
 		s.connectionRegistry = newConnectionRegistry()
 	}
