@@ -3,6 +3,7 @@ import type { WorkspaceDescriptorPayload } from "@/protocol/messages";
 import {
   normalizeProjectDescriptor,
   normalizeWorkspaceDescriptor,
+  useSessionStore,
   type Agent,
 } from "@/stores/session-store";
 import type { StreamItem } from "@/types/stream";
@@ -713,5 +714,45 @@ describe("ReplicaCache", () => {
         .map((row) => row.kind)
         .sort(),
     ).toEqual(["agent", "checkpoint", "project", "workspace"]);
+  });
+
+  it("keeps commits and reads isolated from live session state", async () => {
+    const serverId = "live-session-isolation";
+    const storage = new MemoryStorage();
+    const cache = new ReplicaCache(storage);
+    cache.setHosts([serverId]);
+    const sessionStore = useSessionStore.getState();
+    sessionStore.initializeSession(serverId, null);
+    let notifications = 0;
+    const unsubscribe = useSessionStore.subscribe(() => {
+      notifications += 1;
+    });
+    const before = useSessionStore.getState().sessions[serverId];
+
+    try {
+      cache.commitDirectoryMutations(
+        serverId,
+        [{ kind: "agent", type: "upsert", id: "agent-1", value: agent() }],
+        { agents: { generation: "g", afterSeq: 12 } },
+      );
+      cache.commitTimeline(serverId, "agent-1", timeline());
+      await cache.flush();
+      storage.nextWriteFailure = new Error("disk busy");
+      cache.commitTimeline(serverId, "agent-1", timeline("Retry"));
+      await cache.flush();
+      await cache.flush();
+      await cache.readDirectory(serverId);
+      await cache.readAgent(serverId, "agent-1");
+      await cache.readTimeline(serverId, "agent-1");
+
+      expect(useSessionStore.getState().sessions[serverId]).toBe(before);
+      expect(notifications).toBe(0);
+      expect((await cache.readTimeline(serverId, "agent-1"))?.items[0]).toMatchObject({
+        text: "Retry",
+      });
+    } finally {
+      unsubscribe();
+      sessionStore.clearSession(serverId);
+    }
   });
 });

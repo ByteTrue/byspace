@@ -1,6 +1,6 @@
 import equal from "fast-deep-equal";
 import type { FetchAgentsEntry } from "@/daemon/daemon-connection";
-import { useSessionStore, type Agent } from "@/stores/session-store";
+import { useSessionStore, type Agent, type SessionState } from "@/stores/session-store";
 import { acceptAgentDirectoryUpdate } from "@/runtime/directory-sync/agent-directory-update-policy";
 import {
   buildAgentDirectoryState,
@@ -14,6 +14,8 @@ import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { useDraftStore } from "@/stores/draft-store";
 import { getInitDeferred, getInitKey, rejectInitDeferred } from "@/utils/agent-initialization";
 import { reduceTurnLiveness, type TurnLivenessTransition } from "@/timeline/turn-liveness";
+import { buildWorkspaceAgentActivityIndex } from "@/utils/workspace-agent-activity";
+import { DirectoryProjectionTransaction } from "../session-projection";
 
 function mergeSnapshotTurn(previous: Agent | undefined, incoming: Agent): Agent {
   if (!previous) return incoming;
@@ -23,6 +25,56 @@ function mergeSnapshotTurn(previous: Agent | undefined, incoming: Agent): Agent 
       : null;
   const turn = reduceTurnLiveness(previous.turn, { type: "snapshot", activeTurn });
   return turn === incoming.turn ? incoming : { ...incoming, turn };
+}
+
+function replacePendingPermissionsForAgent(
+  current: SessionState["pendingPermissions"],
+  agent: Agent,
+): SessionState["pendingPermissions"] {
+  const pending = new Map(current);
+  for (const [key, entry] of pending) if (entry.agentId === agent.id) pending.delete(key);
+  for (const request of agent.pendingPermissions) {
+    const key = derivePendingPermissionKey(agent.id, request);
+    pending.set(key, { key, agentId: agent.id, request });
+  }
+  return pending;
+}
+
+function removeMapKey<Value>(current: Map<string, Value>, key: string): Map<string, Value> {
+  if (!current.has(key)) return current;
+  const next = new Map(current);
+  next.delete(key);
+  return next;
+}
+
+function mergeAgentLastActivityBatch(
+  previous: Map<string, Date>,
+  updates: Map<string, Date>,
+): Map<string, Date> {
+  if (updates.size === 0) {
+    return previous.size === 0 ? previous : new Map();
+  }
+  let changed = false;
+  for (const [agentId, timestamp] of updates) {
+    const current = previous.get(agentId);
+    if (!current || current.getTime() !== timestamp.getTime()) {
+      changed = true;
+      break;
+    }
+  }
+  if (!changed && updates.size === previous.size) return previous;
+  return new Map(updates);
+}
+
+function withAgents(session: SessionState, agents: Map<string, Agent>): SessionState {
+  return {
+    ...session,
+    agents,
+    workspaceAgentActivity: buildWorkspaceAgentActivityIndex(
+      agents,
+      session.workspaceAgentActivity,
+    ),
+  };
 }
 
 export class AgentStoreProjection {
@@ -43,11 +95,18 @@ export class AgentStoreProjection {
     return session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
   }
 
-  commitCached(agents: Map<string, Agent>): Map<string, Agent> {
+  commitCached(
+    agents: Map<string, Agent>,
+    transaction?: DirectoryProjectionTransaction,
+  ): Map<string, Agent> {
     const merged = new Map(agents);
     for (const [agentId, agent] of this.snapshot()) merged.set(agentId, agent);
+    const target = transaction ?? new DirectoryProjectionTransaction();
+    target.add(({ session }) => ({
+      session: withAgents(session, merged),
+    }));
+    if (!transaction) target.commit(this.serverId);
     for (const agent of merged.values()) this.publishActivity(agent);
-    useSessionStore.getState().setAgents(this.serverId, merged);
     return merged;
   }
 
@@ -57,14 +116,38 @@ export class AgentStoreProjection {
 
   accept(agent: Agent): Agent {
     let accepted = agent;
-    useSessionStore.getState().setAgents(this.serverId, (current) => {
-      const previous = current.get(agent.id);
+    const transaction = new DirectoryProjectionTransaction();
+    transaction.add(({ session }) => {
+      const previous = session.agents.get(agent.id);
       accepted = acceptAgentDirectoryUpdate(previous, mergeSnapshotTurn(previous, agent));
-      if (accepted === previous) return current;
-      const next = new Map(current);
-      next.set(agent.id, accepted);
-      return next;
+      if (accepted === previous) return null;
+      const agents = new Map(session.agents);
+      agents.set(agent.id, accepted);
+      return { session: withAgents(session, agents) };
     });
+    transaction.commit(this.serverId);
+    return accepted;
+  }
+
+  acceptTimelineAgent(agent: Agent): Agent {
+    let accepted = agent;
+    const transaction = new DirectoryProjectionTransaction();
+    transaction.add(({ session }) => {
+      const previous = session.agents.get(agent.id);
+      accepted = acceptAgentDirectoryUpdate(previous, mergeSnapshotTurn(previous, agent));
+      const agents =
+        accepted === previous ? session.agents : new Map(session.agents).set(agent.id, accepted);
+      const pendingPermissions = replacePendingPermissionsForAgent(
+        session.pendingPermissions,
+        accepted,
+      );
+      const nextSession = agents === session.agents ? session : withAgents(session, agents);
+      return {
+        session: { ...nextSession, pendingPermissions },
+      };
+    });
+    transaction.commit(this.serverId);
+    this.publishActivity(accepted);
     return accepted;
   }
 
@@ -78,20 +161,35 @@ export class AgentStoreProjection {
       return { agentId: delta.agentId, stoppedRunning: false };
     }
     const normalized = normalizeAgentSnapshot(delta.agent, this.serverId);
-    const session = useSessionStore.getState().sessions[this.serverId];
-    const previous = session?.agents.get(normalized.id) ?? session?.agentDetails.get(normalized.id);
-    const accepted = this.accept({
-      ...normalized,
-      workspaceId: normalized.workspaceId ?? previous?.workspaceId,
-      projectPlacement:
-        resolveProjectPlacement({ projectPlacement: delta.project, cwd: normalized.cwd }) ??
-        previous?.projectPlacement,
+    let previous: Agent | undefined;
+    let accepted: Agent = normalized;
+    const transaction = new DirectoryProjectionTransaction();
+    transaction.add(({ session }) => {
+      previous = session.agents.get(normalized.id) ?? session.agentDetails.get(normalized.id);
+      const incoming: Agent = {
+        ...normalized,
+        workspaceId: normalized.workspaceId ?? previous?.workspaceId,
+        projectPlacement:
+          resolveProjectPlacement({ projectPlacement: delta.project, cwd: normalized.cwd }) ??
+          previous?.projectPlacement,
+      };
+      accepted = acceptAgentDirectoryUpdate(previous, mergeSnapshotTurn(previous, incoming));
+      const agents =
+        accepted === previous ? session.agents : new Map(session.agents).set(accepted.id, accepted);
+      const pendingPermissions = replacePendingPermissionsForAgent(
+        session.pendingPermissions,
+        accepted,
+      );
+      const nextSession = agents === session.agents ? session : withAgents(session, agents);
+      return {
+        session: { ...nextSession, pendingPermissions },
+      };
     });
+    transaction.commit(this.serverId);
     if (accepted.archivedAt) {
       clearArchiveAgentPending({ queryClient, serverId: this.serverId, agentId: accepted.id });
     }
-    this.replacePendingPermissions(accepted);
-    useSessionStore.getState().setAgentLastActivity(accepted.id, accepted.lastActivityAt);
+    this.publishActivity(accepted);
     return {
       agentId: accepted.id,
       stoppedRunning: previous?.turn.phase === "open" && accepted.turn.phase === "idle",
@@ -99,82 +197,139 @@ export class AgentStoreProjection {
     };
   }
 
-  replaceFetched(entries: FetchAgentsEntry[]): Map<string, Agent> {
+  replaceFetched(
+    entries: FetchAgentsEntry[],
+    transaction?: DirectoryProjectionTransaction,
+  ): Map<string, Agent> {
     const { agents: fetched, pendingPermissions } = buildAgentDirectoryState({
       serverId: this.serverId,
       entries,
     });
-    const store = useSessionStore.getState();
-    const current = store.sessions[this.serverId]?.agents ?? new Map<string, Agent>();
-    const agents = new Map<string, Agent>();
+    for (const fetchedAgent of fetched.values()) {
+      if (fetchedAgent.archivedAt) {
+        clearArchiveAgentPending({
+          queryClient,
+          serverId: this.serverId,
+          agentId: fetchedAgent.id,
+        });
+      }
+    }
+    const current = useSessionStore.getState().sessions[this.serverId]?.agents ?? new Map();
+    const updatedAgents = new Map<string, Agent>();
     for (const [agentId, fetchedAgent] of fetched) {
       const existing = current.get(agentId);
       const merged = mergeSnapshotTurn(existing, fetchedAgent);
-      agents.set(agentId, existing && equal(existing, merged) ? existing : merged);
-      if (fetchedAgent.archivedAt) {
-        clearArchiveAgentPending({ queryClient, serverId: this.serverId, agentId });
-      }
+      updatedAgents.set(agentId, existing && equal(existing, merged) ? existing : merged);
     }
-    store.setAgents(this.serverId, agents);
-    store.setAgentDetails(this.serverId, (previous) => {
-      let next: Map<string, Agent> | null = null;
+    const target = transaction ?? new DirectoryProjectionTransaction();
+    target.add(({ session, agentLastActivity }) => {
+      const agents = updatedAgents;
+      let agentDetails = session.agentDetails;
+      let nextDetails: Map<string, Agent> | null = null;
       for (const agentId of agents.keys()) {
-        if (!previous.has(agentId)) continue;
-        next ??= new Map(previous);
-        next.delete(agentId);
+        if (!agentDetails.has(agentId)) continue;
+        nextDetails ??= new Map(agentDetails);
+        nextDetails.delete(agentId);
       }
-      return next ?? previous;
+      if (nextDetails) agentDetails = nextDetails;
+      const nextActivity = mergeAgentLastActivityBatch(
+        agentLastActivity,
+        new Map(Array.from(agents.values(), (agent) => [agent.id, agent.lastActivityAt])),
+      );
+      return {
+        session: {
+          ...session,
+          agents,
+          agentDetails,
+          pendingPermissions: new Map(pendingPermissions),
+          hasHydratedAgents: true,
+          workspaceAgentActivity: buildWorkspaceAgentActivityIndex(
+            agents,
+            session.workspaceAgentActivity,
+          ),
+        },
+        agentLastActivity: nextActivity,
+      };
     });
-    store.setAgentLastActivityBatch(
-      new Map(Array.from(agents.values(), (agent) => [agent.id, agent.lastActivityAt])),
-    );
-    store.setPendingPermissions(this.serverId, new Map(pendingPermissions));
-    store.setHasHydratedAgents(this.serverId, true);
-    return agents;
+    if (!transaction) target.commit(this.serverId);
+    return updatedAgents;
   }
 
   replacePendingPermissions(agent: Agent): void {
-    const pending = new Map(useSessionStore.getState().sessions[this.serverId]?.pendingPermissions);
-    for (const [key, entry] of pending) if (entry.agentId === agent.id) pending.delete(key);
-    for (const request of agent.pendingPermissions) {
-      const key = derivePendingPermissionKey(agent.id, request);
-      pending.set(key, { key, agentId: agent.id, request });
-    }
-    useSessionStore.getState().setPendingPermissions(this.serverId, pending);
+    const transaction = new DirectoryProjectionTransaction();
+    transaction.add(({ session }) => ({
+      session: {
+        ...session,
+        pendingPermissions: replacePendingPermissionsForAgent(session.pendingPermissions, agent),
+      },
+    }));
+    transaction.commit(this.serverId);
   }
 
-  remove(agentId: string): void {
-    const store = useSessionStore.getState();
-    const removeKey = <T>(current: Map<string, T>): Map<string, T> => {
-      if (!current.has(agentId)) return current;
-      const next = new Map(current);
-      next.delete(agentId);
-      return next;
-    };
+  remove(agentId: string, transaction?: DirectoryProjectionTransaction): void {
     clearArchiveAgentPending({ queryClient, serverId: this.serverId, agentId });
-    store.setAgents(this.serverId, removeKey);
-    store.setAgentDetails(this.serverId, removeKey);
-    store.setQueuedMessages(this.serverId, removeKey);
-    store.updateFailedMessages(this.serverId, agentId, () => []);
-    store.setAgentTimelineCursor(this.serverId, removeKey);
-    store.setInitializingAgents(this.serverId, removeKey);
-    store.setPendingPermissions(this.serverId, (current) => {
-      const next = new Map(current);
-      for (const [key, pending] of next) if (pending.agentId === agentId) next.delete(key);
-      return next.size === current.size ? current : next;
-    });
-    store.setAgentAuthoritativeHistoryApplied(this.serverId, agentId, false);
-    store.setAgentStreamTail(this.serverId, removeKey);
-    store.clearAgentStreamHead(this.serverId, agentId);
-    useSessionStore.setState((state) => {
-      if (!state.agentLastActivity.has(agentId)) return state;
-      const agentLastActivity = new Map(state.agentLastActivity);
-      agentLastActivity.delete(agentId);
-      return { ...state, agentLastActivity };
-    });
     useDraftStore.getState().clearDraftInput({
       draftKey: buildDraftStoreKey({ serverId: this.serverId, agentId }),
     });
+    const target = transaction ?? new DirectoryProjectionTransaction();
+    target.add(({ session, agentLastActivity }) => {
+      let next = session;
+      let changed = false;
+      const patch = (fields: Partial<SessionState>) => {
+        next = { ...next, ...fields };
+        changed = true;
+      };
+      const agents = removeMapKey(next.agents, agentId);
+      if (agents !== next.agents) {
+        patch({
+          agents,
+          workspaceAgentActivity: buildWorkspaceAgentActivityIndex(
+            agents,
+            next.workspaceAgentActivity,
+          ),
+        });
+      }
+      const agentDetails = removeMapKey(next.agentDetails, agentId);
+      if (agentDetails !== next.agentDetails) patch({ agentDetails });
+      const queuedMessages = removeMapKey(next.queuedMessages, agentId);
+      if (queuedMessages !== next.queuedMessages) patch({ queuedMessages });
+      const failed = next.failedMessages.get(agentId);
+      if (failed && failed.length > 0) {
+        const failedMessages = new Map(next.failedMessages);
+        failedMessages.delete(agentId);
+        patch({ failedMessages });
+      }
+      const agentTimelineCursor = removeMapKey(next.agentTimelineCursor, agentId);
+      if (agentTimelineCursor !== next.agentTimelineCursor) patch({ agentTimelineCursor });
+      const initializingAgents = removeMapKey(next.initializingAgents, agentId);
+      if (initializingAgents !== next.initializingAgents) patch({ initializingAgents });
+      let pendingChanged = false;
+      const pendingPermissions = new Map(next.pendingPermissions);
+      for (const [key, pending] of pendingPermissions) {
+        if (pending.agentId === agentId) {
+          pendingPermissions.delete(key);
+          pendingChanged = true;
+        }
+      }
+      if (pendingChanged) patch({ pendingPermissions });
+      if (next.agentAuthoritativeHistoryApplied.get(agentId) ?? false) {
+        const agentAuthoritativeHistoryApplied = new Map(next.agentAuthoritativeHistoryApplied);
+        agentAuthoritativeHistoryApplied.delete(agentId);
+        patch({ agentAuthoritativeHistoryApplied });
+      }
+      const agentStreamTail = removeMapKey(next.agentStreamTail, agentId);
+      if (agentStreamTail !== next.agentStreamTail) patch({ agentStreamTail });
+      const agentStreamHead = removeMapKey(next.agentStreamHead, agentId);
+      if (agentStreamHead !== next.agentStreamHead) patch({ agentStreamHead });
+      let nextActivity = agentLastActivity;
+      if (agentLastActivity.has(agentId)) {
+        nextActivity = new Map(agentLastActivity);
+        nextActivity.delete(agentId);
+      }
+      if (!changed && nextActivity === agentLastActivity) return null;
+      return { session: next, agentLastActivity: nextActivity };
+    });
+    if (!transaction) target.commit(this.serverId);
     const initKey = getInitKey(this.serverId, agentId);
     if (getInitDeferred(initKey)) {
       rejectInitDeferred(initKey, new Error("Agent was removed during initialization"));
@@ -183,18 +338,20 @@ export class AgentStoreProjection {
 
   archive(agentId: string, archivedAt: string): Agent | null {
     let archived: Agent | null = null;
-    useSessionStore.getState().setAgents(this.serverId, (current) => {
-      const agent = current.get(agentId);
-      if (!agent) return current;
+    const transaction = new DirectoryProjectionTransaction();
+    transaction.add(({ session }) => {
+      const agent = session.agents.get(agentId);
+      if (!agent) return null;
       archived = {
         ...agent,
         turn: { phase: "idle", cancellationRequestId: null },
         archivedAt: new Date(archivedAt),
       };
-      const next = new Map(current);
-      next.set(agentId, archived);
-      return next;
+      const agents = new Map(session.agents);
+      agents.set(agentId, archived);
+      return { session: withAgents(session, agents) };
     });
+    transaction.commit(this.serverId);
     return archived;
   }
 
@@ -204,16 +361,18 @@ export class AgentStoreProjection {
   ): Agent | null {
     const transitions = Array.isArray(transition) ? transition : [transition];
     let accepted: Agent | null = null;
-    useSessionStore.getState().setAgents(this.serverId, (current) => {
-      const agent = current.get(agentId);
-      if (!agent) return current;
+    const transaction = new DirectoryProjectionTransaction();
+    transaction.add(({ session }) => {
+      const agent = session.agents.get(agentId);
+      if (!agent) return null;
       const turn = transitions.reduce(reduceTurnLiveness, agent.turn);
-      if (turn === agent.turn) return current;
+      if (turn === agent.turn) return null;
       accepted = { ...agent, turn };
-      const next = new Map(current);
-      next.set(agentId, accepted);
-      return next;
+      const agents = new Map(session.agents);
+      agents.set(agentId, accepted);
+      return { session: withAgents(session, agents) };
     });
+    transaction.commit(this.serverId);
     return accepted;
   }
 }

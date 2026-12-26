@@ -3,18 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useAppActivity } from "@/contexts/use-app-activity";
 import { useAppVisible } from "@/hooks/use-app-visible";
 import { startPushNotifications } from "@/push-notifications";
-import {
-  createSetAgentInitializing,
-  refreshAgentInitializationTimeout,
-} from "@/contexts/use-agent-initialization";
 import { deriveAgentStreamTurnLiveness } from "@/timeline/session-stream-reducers";
-import {
-  consumeForcedTimelineTailReplacement,
-  fenceTimelineRequest,
-  requestTimelineReplacement,
-  TimelineReplacementRequests,
-} from "@/timeline/timeline-replacement";
-import type { TimelineResponsePayload, ViewedTimelineOwner } from "@/timeline/viewed-timeline-sync";
 import type { SessionOutboundMessage } from "@/protocol/messages";
 import { parseServerInfoStatusPayload } from "@/protocol/server-info";
 import { createSessionNotifications } from "@/push-notifications/session-notifications";
@@ -23,20 +12,10 @@ import { DEFAULT_NOTIFICATION_PREFERENCES } from "@/protocol/notification-prefer
 
 import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { getHostRuntimeStore, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
-import {
-  daemonServerInfoFromPayload,
-  selectAgentTimelineState,
-  useSessionStore,
-} from "@/stores/session-store";
+import { daemonServerInfoFromPayload, useSessionStore } from "@/stores/session-store";
 import { useWorkspaceSetupStore } from "@/stores/workspace-setup-store";
 import { sendOsNotification } from "@/push-notifications/os-notifications";
-import { getIsAppActivelyVisible, getIsAppVisible } from "@/platform/app-visibility";
-import {
-  getInitKey,
-  getInitDeferred,
-  createInitDeferred,
-  rejectInitDeferred,
-} from "@/utils/agent-initialization";
+import { getIsAppActivelyVisible } from "@/platform/app-visibility";
 import { derivePendingPermissionKey } from "@/utils/agent-snapshots";
 import { applyCheckoutStatusUpdateFromEvent } from "@/git/checkout-status-cache";
 import { useProviderSubagentStore } from "@/subagents/provider-store";
@@ -90,7 +69,6 @@ function SessionProviderInternal({
   const flushAgentLastActivity = useSessionStore((state) => state.flushAgentLastActivity);
   const setPendingPermissions = useSessionStore((state) => state.setPendingPermissions);
   const updateSessionServerInfo = useSessionStore((state) => state.updateSessionServerInfo);
-  const setViewedTimelineSync = useSessionStore((state) => state.setViewedTimelineSync);
   const upsertWorkspaceSetupProgress = useWorkspaceSetupStore((state) => state.upsertProgress);
 
   // Track focused agent for heartbeat
@@ -101,8 +79,6 @@ function SessionProviderInternal({
     (state) => state.sessions[serverId]?.focusedTerminalId ?? null,
   );
   const appStateRef = useRef(AppState.currentState);
-  const forcedTimelineTailReplacements = useRef(new TimelineReplacementRequests());
-  const viewedTimelineSyncRef = useRef<ViewedTimelineOwner | null>(null);
   const isAppVisible = useAppVisible();
 
   useEffect(() => {
@@ -116,8 +92,8 @@ function SessionProviderInternal({
   }, []);
 
   useEffect(() => {
-    viewedTimelineSyncRef.current?.setActive(isAppVisible);
-  }, [isAppVisible]);
+    getHostRuntimeStore().setViewedTimelineActive(serverId, isAppVisible);
+  }, [isAppVisible, serverId]);
 
   const handleAppResumed = useCallback(
     (awayMs: number) => {
@@ -182,116 +158,9 @@ function SessionProviderInternal({
     [serverId, upsertWorkspaceSetupProgress],
   );
 
-  const applyTimelineResponse = useCallback((receivedPayload: TimelineResponsePayload) => {
-    const payload = consumeForcedTimelineTailReplacement(
-      receivedPayload,
-      forcedTimelineTailReplacements.current,
-    );
-    if (!payload) return;
-    const owner = viewedTimelineSyncRef.current;
-    if (!owner) throw new Error("Viewed timeline owner is unavailable");
-    owner.applyTimelineResponse(payload);
-  }, []);
-
-  useEffect(() => {
-    const setAgentInitializing = createSetAgentInitializing(serverId, setInitializingAgents);
-    const sync = getHostRuntimeStore().createViewedTimelineOwner(serverId, {
-      subscribeConnected: (listener) =>
-        connection.host.subscribeConnectionStatus((state) =>
-          listener(state.status === "connected"),
-        ),
-      setSubscription: (agentIds) => connection.agent.setAgentTimelineSubscription(agentIds),
-      readCursor: (agentId) => {
-        const timeline = selectAgentTimelineState(
-          useSessionStore.getState().sessions[serverId],
-          agentId,
-        );
-        return timeline.status === "synced" && timeline.range
-          ? { epoch: timeline.range.epoch, endSeq: timeline.range.endSeq }
-          : undefined;
-      },
-      fetchPage: async (agentId, request) => {
-        const session = useSessionStore.getState().sessions[serverId];
-        const initKey = getInitKey(serverId, agentId);
-        const shouldInitialize = selectAgentTimelineState(session, agentId).status !== "synced";
-        if (shouldInitialize) {
-          if (!getInitDeferred(initKey)) {
-            const deferred = createInitDeferred(initKey, request.direction ?? "tail");
-            void deferred.promise.catch(() => undefined);
-          }
-          refreshAgentInitializationTimeout({
-            key: initKey,
-            agentId,
-            setAgentInitializing,
-          });
-          setAgentInitializing(agentId, true);
-        }
-        const fencedRequest = fenceTimelineRequest(
-          forcedTimelineTailReplacements.current,
-          agentId,
-          request,
-        );
-        const requestGeneration = forcedTimelineTailReplacements.current.generation(agentId);
-        try {
-          const page = await getHostRuntimeStore().fetchAgentTimeline(
-            serverId,
-            agentId,
-            fencedRequest,
-          );
-          if (forcedTimelineTailReplacements.current.generation(agentId) !== requestGeneration) {
-            // The response handler rejected this page. End its catch-up chain too: following
-            // hasNewer would register a pre-rewind cursor under the new generation.
-            return { ...page, hasNewer: false, endCursor: null };
-          }
-          if (shouldInitialize && getInitDeferred(initKey)) {
-            refreshAgentInitializationTimeout({ key: initKey, agentId, setAgentInitializing });
-          }
-          return page;
-        } catch (error) {
-          if (fencedRequest.requestId) {
-            forcedTimelineTailReplacements.current.forget(fencedRequest.requestId);
-          }
-          if (shouldInitialize) {
-            setAgentInitializing(agentId, false);
-            rejectInitDeferred(initKey, error instanceof Error ? error : new Error(String(error)));
-          }
-          throw error;
-        }
-      },
-      fetchLatestTail: (agentId) =>
-        requestTimelineReplacement(
-          {
-            fetchAgentTimeline: (requestedAgentId, request) =>
-              getHostRuntimeStore().fetchAgentTimeline(serverId, requestedAgentId, request),
-          },
-          agentId,
-          forcedTimelineTailReplacements.current,
-        ),
-      reportError: (error) => {
-        console.warn("[Session] viewed timeline synchronization failed", { serverId, error });
-      },
-      schedule: (task, delayMs) => {
-        const timeout = setTimeout(task, delayMs);
-        return () => clearTimeout(timeout);
-      },
-    });
-    viewedTimelineSyncRef.current = sync;
-    setViewedTimelineSync(serverId, sync);
-    sync.setActive(getIsAppVisible(appStateRef.current));
-
-    return () => {
-      if (viewedTimelineSyncRef.current === sync) {
-        viewedTimelineSyncRef.current = null;
-      }
-      setViewedTimelineSync(serverId, null);
-      sync.dispose();
-    };
-  }, [connection, serverId, setInitializingAgents, setViewedTimelineSync]);
-
   // Daemon message handlers - directly update Zustand store
   useEffect(() => {
-    const owner = viewedTimelineSyncRef.current;
-    if (!owner) throw new Error("Viewed timeline owner is unavailable");
+    const runtime = getHostRuntimeStore();
 
     const unsubAgentStream = connection.host.on("agent_stream", (message) => {
       if (message.type !== "agent_stream") return;
@@ -301,9 +170,9 @@ function SessionProviderInternal({
         { event, seq, epoch, timestamp: parsedTimestamp },
       ]);
       if (turnLiveness.length > 0) {
-        getHostRuntimeStore().applyAgentTurnLiveness(serverId, agentId, turnLiveness);
+        runtime.applyAgentTurnLiveness(serverId, agentId, turnLiveness);
       }
-      owner.enqueueStreamEvent(agentId, {
+      runtime.enqueueAgentStreamEvent(serverId, agentId, {
         event,
         seq,
         epoch,
@@ -321,27 +190,21 @@ function SessionProviderInternal({
 
     const unsubAgentTimeline = connection.host.on("fetch_agent_timeline_response", (message) => {
       if (message.type !== "fetch_agent_timeline_response") return;
-      owner.flushStreamAgent(message.payload.agentId);
-      applyTimelineResponse(message.payload);
+      runtime.flushAgentStream(serverId, message.payload.agentId);
+      runtime.applyAgentTimelineResponse(serverId, message.payload);
     });
 
     const unsubTimelineReplacement = connection.host.on("agent.timeline.replacement", (message) => {
       if (message.type !== "agent.timeline.replacement") return;
       const agentId = message.payload.agentId;
-      owner.flushStreamAgent(agentId);
+      runtime.flushAgentStream(serverId, agentId);
       // Keep the last good timeline visible until the authoritative replacement arrives. An
       // optimistic clear needs a rollback that can erase newer replacements and live events.
-      void requestTimelineReplacement(
-        {
-          fetchAgentTimeline: (requestedAgentId, request) =>
-            getHostRuntimeStore().fetchAgentTimeline(serverId, requestedAgentId, request),
-        },
-        agentId,
-        forcedTimelineTailReplacements.current,
-        { destructive: true },
-      ).catch((error: unknown) => {
-        console.warn("[Session] timeline replacement refresh failed", { serverId, error });
-      });
+      void runtime
+        .requestAgentTimelineReplacement(serverId, agentId, { destructive: true })
+        .catch((error: unknown) => {
+          console.warn("[Session] timeline replacement refresh failed", { serverId, error });
+        });
     });
 
     const unsubProviderSubagentUpdate = connection.host.on(
@@ -444,7 +307,6 @@ function SessionProviderInternal({
     setPendingPermissions,
     notifications,
     applyWorkspaceSetupProgress,
-    applyTimelineResponse,
     updateSessionServerInfo,
   ]);
 

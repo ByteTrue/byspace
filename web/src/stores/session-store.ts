@@ -199,7 +199,7 @@ export function normalizeProjectDescriptor(
   };
 }
 
-function preserveWorkspaceDescriptorIdentity(
+export function preserveWorkspaceDescriptorIdentity(
   incoming: WorkspaceDescriptor,
   existing?: WorkspaceDescriptor | null,
 ): WorkspaceDescriptor {
@@ -209,7 +209,7 @@ function preserveWorkspaceDescriptorIdentity(
   return incoming;
 }
 
-function preserveMapIdentity<Key, Value>(
+export function preserveMapIdentity<Key, Value>(
   existing: Map<Key, Value>,
   incoming: Map<Key, Value>,
 ): Map<Key, Value> {
