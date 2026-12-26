@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { TerminalClient } from "@/daemon/daemon-connection";
 
 import {
   TerminalStreamController,
@@ -47,13 +48,19 @@ class FakeTerminalStreamConnection implements TerminalStreamControllerConnection
   }> = [];
   public nextSubscribeResults: Array<{ terminalId: string; error?: string | null }> = [];
 
-  async subscribeTerminal(terminalId: string, options?: unknown) {
+  async subscribeTerminal(
+    terminalId: string,
+    options?: Parameters<TerminalClient["subscribeTerminal"]>[1],
+  ): Promise<Awaited<ReturnType<TerminalClient["subscribeTerminal"]>>> {
     this.subscribeCalls.push({ terminalId, ...(options ? { options } : {}) });
     const result = this.nextSubscribeResults.shift();
     if (!result) {
       throw new Error("Missing fake subscribe result");
     }
-    return result;
+    if (result.error) {
+      return { terminalId: result.terminalId, error: result.error, requestId: "fake-request" };
+    }
+    return { terminalId: result.terminalId, slot: 1, error: null, requestId: "fake-request" };
   }
 
   unsubscribeTerminal(terminalId: string): void {
@@ -62,8 +69,11 @@ class FakeTerminalStreamConnection implements TerminalStreamControllerConnection
 
   sendTerminalInput(
     terminalId: string,
-    message: { type: "resize"; rows: number; cols: number; intent?: "claim" | "update" },
+    message: Parameters<TerminalClient["sendTerminalInput"]>[1],
   ): void {
+    if (message.type !== "resize") {
+      return;
+    }
     this.resizeCalls.push({
       terminalId,
       rows: message.rows,
@@ -72,10 +82,13 @@ class FakeTerminalStreamConnection implements TerminalStreamControllerConnection
     });
   }
 
-  onTerminalStreamEvent(handler: (event: TerminalStreamEvent) => void): () => void {
-    this.listeners.add(handler);
+  onTerminalStreamEvent(
+    handler: Parameters<TerminalClient["onTerminalStreamEvent"]>[0],
+  ): () => void {
+    const listener: (event: TerminalStreamEvent) => void = handler;
+    this.listeners.add(listener);
     return () => {
-      this.listeners.delete(handler);
+      this.listeners.delete(listener);
     };
   }
 

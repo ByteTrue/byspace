@@ -101,32 +101,37 @@ function createFakeConnection(config: { rejectCheckoutDiffSubscribe?: boolean } 
       async getProvidersSnapshot() {
         throw new Error("Unexpected snapshot pull");
       },
-      on,
-      async subscribeCheckoutDiff(cwd, compare, requestOptions) {
-        subscribeCheckoutDiffCalls.push({
-          cwd,
-          compare,
-          subscriptionId: requestOptions.subscriptionId,
-        });
-        if (config.rejectCheckoutDiffSubscribe) {
-          throw new Error("subscribe failed");
-        }
-        return {
-          subscriptionId: requestOptions.subscriptionId,
-          cwd,
-          files: [],
-          error: null,
-          requestId: requestOptions.requestId ?? "subscribe-checkout-diff",
-        };
+      host: { on: on as RouterConnection["host"]["on"] },
+      workspaceGit: {
+        async subscribeCheckoutDiff(cwd, compare, requestOptions) {
+          const subscriptionId = requestOptions?.subscriptionId ?? "subscribe-checkout-diff";
+          subscribeCheckoutDiffCalls.push({
+            cwd,
+            compare,
+            subscriptionId,
+          });
+          if (config.rejectCheckoutDiffSubscribe) {
+            throw new Error("subscribe failed");
+          }
+          return {
+            subscriptionId,
+            cwd,
+            files: [],
+            error: null,
+            requestId: requestOptions?.requestId ?? "subscribe-checkout-diff",
+          };
+        },
+        unsubscribeCheckoutDiff(subscriptionId) {
+          unsubscribeCheckoutDiffCalls.push(subscriptionId);
+        },
       },
-      unsubscribeCheckoutDiff(subscriptionId) {
-        unsubscribeCheckoutDiffCalls.push(subscriptionId);
-      },
-      subscribeTerminals(subscription) {
-        subscribeTerminalCalls.push(subscription);
-      },
-      unsubscribeTerminals(subscription) {
-        unsubscribeTerminalCalls.push(subscription);
+      terminal: {
+        subscribeTerminals(subscription) {
+          subscribeTerminalCalls.push(subscription);
+        },
+        unsubscribeTerminals(subscription) {
+          unsubscribeTerminalCalls.push(subscription);
+        },
       },
     },
     emit,

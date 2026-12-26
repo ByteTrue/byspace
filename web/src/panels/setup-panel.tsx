@@ -117,7 +117,7 @@ function BlockedSetupNotice({
   source: NonNullable<WorkspaceSetupSnapshot["blockedSource"]>;
 }) {
   const { t } = useTranslation();
-  const connection = useHostRuntimeConnection(serverId);
+  const connection = useHostRuntimeConnection(serverId)?.workspaceGit ?? null;
   const [runError, setRunError] = useState<string | null>(null);
   const [isRunningSetup, setIsRunningSetup] = useState(false);
   const runSetup = useCallback(async () => {
@@ -214,7 +214,7 @@ function buildCommandRowState(args: BuildCommandRowPropsArgs) {
 }
 
 function useWorkspaceSetupSnapshot(serverId: string, workspaceId: string) {
-  const connection = useHostRuntimeConnection(serverId);
+  const connection = useHostRuntimeConnection(serverId)?.workspaceGit ?? null;
   const key = buildWorkspaceTabPersistenceKey({ serverId, workspaceId });
   const snapshot = useWorkspaceSetupStore((state) => (key ? (state.snapshots[key] ?? null) : null));
   const upsertProgress = useWorkspaceSetupStore((state) => state.upsertProgress);

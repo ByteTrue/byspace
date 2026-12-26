@@ -24,6 +24,28 @@ class FakeDirectoryConnection {
   fetchAgentTimeline!: DaemonConnection["fetchAgentTimeline"];
   private readonly rawListeners = new Set<(message: SessionOutboundMessage) => void>();
 
+  get host() {
+    return { on: this.on.bind(this) };
+  }
+
+  get agent() {
+    return {
+      fetchAgents: (options?: unknown) => this.fetchAgents(options),
+      fetchAgentTimeline: (
+        agentId: string,
+        options?: Parameters<DaemonConnection["fetchAgentTimeline"]>[1],
+      ) => this.fetchAgentTimeline(agentId, options),
+    };
+  }
+
+  get workspaceGit() {
+    return {
+      fetchWorkspaces: (options?: unknown) => this.fetchWorkspaces(options),
+      listProjects: (options?: unknown) => this.listProjects(options),
+      listWorkspaceLabels: () => this.listWorkspaceLabels(),
+    };
+  }
+
   subscribeRawMessages(handler: (message: SessionOutboundMessage) => void): () => void {
     this.rawListeners.add(handler);
     return () => this.rawListeners.delete(handler);

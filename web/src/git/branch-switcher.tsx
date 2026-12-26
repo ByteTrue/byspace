@@ -79,7 +79,7 @@ export function BranchSwitcher({
 }: BranchSwitcherProps) {
   const { t } = useTranslation();
   const anchorRef = useRef<HTMLDivElement>(null);
-  const connection = useHostRuntimeConnection(serverId);
+  const connection = useHostRuntimeConnection(serverId)?.workspaceGit ?? null;
   const connectionEpoch = useHostRuntimeConnectionEpoch(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
   const toast = useToast();

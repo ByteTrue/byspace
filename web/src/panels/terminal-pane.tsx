@@ -417,7 +417,7 @@ export function TerminalPane({
       return;
     }
 
-    return connection.on("terminal_stream_exit", (message) => {
+    return connection.host.on("terminal_stream_exit", (message) => {
       if (message.type !== "terminal_stream_exit") {
         return;
       }
@@ -542,7 +542,7 @@ export function TerminalPane({
     }
 
     const controller = new TerminalStreamController({
-      connection,
+      connection: connection.terminal,
       getPreferredSize: getPreferredStreamSize,
       onOutput: handleStreamOutput,
       onRestore: handleStreamRestore,
@@ -602,7 +602,7 @@ export function TerminalPane({
       }
 
       if (entry.type === "data") {
-        connection.sendTerminalInput(currentTerminalId, {
+        connection.terminal.sendTerminalInput(currentTerminalId, {
           type: "input",
           data: entry.data,
         });
@@ -613,7 +613,7 @@ export function TerminalPane({
         keyInput: entry.input,
         inputMode: inputModeRef.current,
         sendData: (data) =>
-          connection.sendTerminalInput(currentTerminalId, {
+          connection.terminal.sendTerminalInput(currentTerminalId, {
             type: "input",
             data,
           }),
@@ -777,7 +777,7 @@ export function TerminalPane({
       let sent = false;
       if (connection && terminalId && claim.shouldSend) {
         lastSentTerminalSizeRef.current = input.size;
-        connection.sendTerminalInput(terminalId, {
+        connection.terminal.sendTerminalInput(terminalId, {
           type: "resize",
           rows: input.size.rows,
           cols: input.size.cols,
@@ -878,7 +878,7 @@ export function TerminalPane({
       }
 
       try {
-        const result = await connection.uploadFile({
+        const result = await connection.workspaceGit.uploadFile({
           fileName: `clipboard-image.${image.fileExtension}`,
           mimeType: image.mimeType,
           bytes: image.bytes,
@@ -931,7 +931,8 @@ export function TerminalPane({
           token: resolution.token,
           target: resolution.target,
           workspaceRoot: cwd,
-          getDirectorySuggestions: (input) => connection.getDirectorySuggestions(input),
+          getDirectorySuggestions: (input) =>
+            connection.workspaceGit.getDirectorySuggestions(input),
         });
       } catch {
         return null;

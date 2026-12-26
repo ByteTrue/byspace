@@ -3,7 +3,7 @@
 // Converted from the Expo file by archive/expo-app:web/scripts/port/file-pane.py; edit it directly.
 import { Button } from "@/ui/button";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 import { useTranslation } from "react-i18next";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useSessionStore, type ExplorerFile } from "@/stores/session-store";
@@ -227,7 +227,9 @@ export function FilePane({
   const isMobile = useIsCompactFormFactor();
   const [previewMode, setPreviewMode] = useState<"preview" | "source">("preview");
 
-  const connection = useSessionStore((state) => state.sessions[serverId]?.connection ?? null);
+  const connection = useSessionStore(
+    (state) => state.sessions[serverId]?.connection?.workspaceGit ?? null,
+  );
   const normalizedWorkspaceRoot = useMemo(() => workspaceRoot.trim(), [workspaceRoot]);
   const normalizedFilePath = useMemo(() => trimNonEmpty(location.path), [location.path]);
   const readTarget = useMemo(
@@ -337,7 +339,7 @@ function FilePanePresentation({
   imagePreviewUri,
 }: {
   serverId: string;
-  connection: DaemonConnection | null;
+  connection: Pick<WorkspaceGitClient, "writeFile"> | null;
   readTarget: { cwd: string; path: string } | null;
   preview: ExplorerFile | null;
   liveFile: LiveFileModel;
@@ -452,7 +454,7 @@ function EditableFilePane({
   location,
   navigationRevision,
 }: {
-  connection: DaemonConnection;
+  connection: Pick<WorkspaceGitClient, "writeFile">;
   cwd: string;
   path: string;
   preview: TextExplorerFile;

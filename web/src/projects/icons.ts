@@ -35,7 +35,7 @@ export function useProjectIcons(input: {
       return {
         ...projectIconCache.query(
           request,
-          () => getHostRuntimeStore().getDaemonConnection(request.serverId),
+          () => getHostRuntimeStore().getDaemonConnection(request.serverId)?.workspaceGit ?? null,
           isHostRuntimeConnected(getHostRuntimeStore().getSnapshot(request.serverId)),
         ),
         select: iconDataUri,

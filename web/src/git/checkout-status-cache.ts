@@ -13,9 +13,9 @@ import { expireWorkingDiffComparisons } from "@/git/working-diff-comparison";
 export type CheckoutStatusPayload = CheckoutStatusResponse["payload"];
 export type { CheckoutPrStatusPayload } from "@/git/pr-status";
 
-export interface CheckoutStatusConnection {
-  getCheckoutStatus: (cwd: string) => Promise<CheckoutStatusPayload>;
-}
+import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
+
+export type CheckoutStatusConnection = Pick<WorkspaceGitClient, "getCheckoutStatus">;
 
 // Checkout status enters the app through exactly two doors: daemon pushes
 // (applyCheckoutStatusUpdateFromEvent) and query fetches (fetchCheckoutStatus). Both run

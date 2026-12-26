@@ -383,7 +383,7 @@ export function usePendingArchiveAgentIds(serverId: string): ReadonlySet<string>
 }
 
 function requireArchiveConnection(serverId: string) {
-  const connection = useSessionStore.getState().sessions[serverId]?.connection;
+  const connection = useSessionStore.getState().sessions[serverId]?.connection?.agent;
   if (!connection) throw new ArchiveAgentConnectionUnavailableError();
   return connection;
 }

@@ -41,7 +41,8 @@ export function createDefaultBulkArchiveDeps(
   getActiveWorkspaceSelection: () => ActiveWorkspaceSelection | null,
 ): BulkArchiveWorkspacesDeps {
   return {
-    getDaemonConnection: (serverId) => getHostRuntimeStore().getDaemonConnection(serverId),
+    getDaemonConnection: (serverId) =>
+      getHostRuntimeStore().getDaemonConnection(serverId)?.workspaceGit ?? null,
     readWorktreeRisk: readWorktreeArchiveRisk,
     confirmRiskyBulkArchive: confirmRiskyBulkWorktreeArchive,
     archiveWithUndo: workspaceArchiveUndo.archive,

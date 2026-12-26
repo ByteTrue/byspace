@@ -199,7 +199,7 @@ export function usePrPaneData({
   timelineEnabled = enabled,
 }: UsePrPaneDataOptions): UsePrPaneDataResult {
   const { t } = useTranslation();
-  const daemonConnection = useHostRuntimeConnection(serverId);
+  const daemonConnection = useHostRuntimeConnection(serverId)?.workspaceGit ?? null;
   const isConnected = useHostRuntimeIsConnected(serverId);
   const checkoutPrStatus = useCheckoutPrStatusQuery({ serverId, cwd, enabled });
   const status = checkoutPrStatus.status;

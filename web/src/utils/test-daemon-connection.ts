@@ -22,7 +22,9 @@ export interface DaemonProbeConnection {
   readonly lastFailure?: DaemonConnectionFailureInfo | null;
   connect(): Promise<void>;
   close(): Promise<void>;
-  getLastServerInfoMessage(): { serverId: string; hostname: string | null } | null;
+  mcp: {
+    getLastServerInfoMessage(): { serverId: string; hostname: string | null } | null;
+  };
 }
 
 export type RelayHealthProber = (input: {
@@ -474,7 +476,7 @@ export function connectAndProbe(
       .connect()
       .then(() => {
         clearTimeout(timer);
-        const serverInfo = connection.getLastServerInfoMessage();
+        const serverInfo = connection.mcp.getLastServerInfoMessage();
         if (!serverInfo) {
           void (async () => {
             const missingError = new DaemonConnectionTestError("Missing server info message", {

@@ -1,4 +1,4 @@
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { AgentClient } from "@/daemon/daemon-connection";
 import { getOpenAgentTabLabel } from "@/protocol/agent-labels";
 import { useEffect, useRef, useState } from "react";
 import { useSessionStore } from "@/stores/session-store";
@@ -11,7 +11,7 @@ function increment(value: number): number {
 }
 
 export function useOpenAgentTabLabels(input: {
-  connection: DaemonConnection | null;
+  connection: Pick<AgentClient, "updateAgent"> | null;
   serverId: string;
   tabs: WorkspaceTab[];
   enabled: boolean;

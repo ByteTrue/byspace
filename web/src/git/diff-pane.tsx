@@ -1512,7 +1512,9 @@ export function ChangesSurface({
     isMobile,
     pullRequestOpenLocation: appSettings.pullRequestOpenLocation,
   });
-  const connection = useSessionStore((state) => state.sessions[serverId]?.connection);
+  const connection = useSessionStore(
+    (state) => state.sessions[serverId]?.connection?.workspaceGit ?? null,
+  );
   const runRefresh = useCheckoutGitActionsStore((s) => s.refresh);
   const isRefreshing =
     useCheckoutGitActionsStore((s) => s.getStatus({ serverId, cwd, actionId: "refresh" })) ===

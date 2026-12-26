@@ -27,7 +27,7 @@ export function FileFilterResults({
   renderMatch: (match: FileFilterMatch) => ReactNode;
 }): ReactElement {
   const { t } = useTranslation();
-  const connection = useHostRuntimeConnection(serverId);
+  const connection = useHostRuntimeConnection(serverId)?.workspaceGit ?? null;
   const root = cwd.trim();
   const normalizedQuery = query.trim();
   const debouncedQuery = useDebouncedValue(normalizedQuery, FILTER_DEBOUNCE_MS);

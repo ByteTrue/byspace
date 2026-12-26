@@ -73,7 +73,9 @@ export function useAgentProfilePicker(
   // so every composer on a host shares one query instead of adding its own.
   const { entries } = useProvidersSnapshot(serverId, { cwd: null });
   const { updatePreferences } = useFormPreferences();
-  const connection = useSessionStore((state) => state.sessions[serverId ?? ""]?.connection ?? null);
+  const connection = useSessionStore(
+    (state) => state.sessions[serverId ?? ""]?.connection?.agent ?? null,
+  );
   const toast = useToast();
 
   const applicableProfiles = useMemo(() => {

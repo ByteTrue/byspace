@@ -160,14 +160,18 @@ describe("ProviderSwitchControls feature defaults", () => {
     const sent: Array<{
       agentId: string;
       text: string;
-      options: Parameters<ComposerSendConnection["sendAgentMessage"]>[2];
+      options: Parameters<ComposerSendConnection["agent"]["sendAgentMessage"]>[2];
     }> = [];
     const connection: ComposerSendConnection = {
-      async sendAgentMessage(agentId, text, options) {
-        sent.push({ agentId, text, options });
+      agent: {
+        async sendAgentMessage(agentId, text, options) {
+          sent.push({ agentId, text, options });
+        },
       },
-      async uploadFile() {
-        throw new Error("unexpected upload");
+      workspaceGit: {
+        async uploadFile() {
+          throw new Error("unexpected upload");
+        },
       },
     };
     const result = await sendQueuedComposerMessageNow({

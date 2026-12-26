@@ -56,7 +56,7 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
 
   const archiveWorkspaceRecord = useCallback(
     async (force: boolean) => {
-      const connection = getHostRuntimeStore().getDaemonConnection(serverId);
+      const connection = getHostRuntimeStore().getDaemonConnection(serverId)?.workspaceGit ?? null;
       if (!connection) {
         toast.error(t("sidebar.workspace.toasts.hostDisconnected"));
         return;

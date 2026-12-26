@@ -1,9 +1,12 @@
 import type {
+  AgentClient,
   DaemonConnection,
   FetchAgentsEntry,
   FetchAgentsOptions,
   FetchAgentTimelineOptions,
   FetchAgentTimelinePayload,
+  HostClient,
+  WorkspaceGitClient,
 } from "@/daemon/daemon-connection";
 import { fetchAgentTimelineOnce } from "@/timeline/fetch-agent-timeline-once";
 import {
@@ -51,7 +54,7 @@ interface AgentSnapshot {
 
 function applyWorkspaceSnapshotPage(
   snapshot: WorkspaceDirectorySnapshot,
-  payload: Awaited<ReturnType<DaemonConnection["fetchWorkspaces"]>>,
+  payload: Awaited<ReturnType<WorkspaceGitClient["fetchWorkspaces"]>>,
   firstPage: boolean,
 ): void {
   if (firstPage && payload.sync?.mode !== "changes") snapshot.workspaces.clear();
@@ -79,8 +82,24 @@ function applyWorkspaceSnapshotPage(
   }
 }
 
+export interface DirectoryDaemonConnection {
+  host: Pick<HostClient, "on">;
+  agent: Pick<AgentClient, "fetchAgents" | "fetchAgentTimeline">;
+  workspaceGit: Pick<
+    WorkspaceGitClient,
+    | "fetchWorkspaces"
+    | "listProjects"
+    | "listWorkspaceLabels"
+    | "setWorkspaceLabel"
+    | "updateWorkspaceLabel"
+    | "deleteWorkspaceLabel"
+    | "inspectWorkspaceLabelDelete"
+  >;
+  subscribeRawMessages: DaemonConnection["subscribeRawMessages"];
+}
+
 export interface DirectoryConnection {
-  daemonConnection: DaemonConnection | null;
+  daemonConnection: DirectoryDaemonConnection | null;
   status: "online" | "offline";
   source: DirectorySourceToken;
 }
@@ -125,7 +144,7 @@ export class DirectorySync {
     source: { connectionGeneration: 0, connectionEpoch: 0 },
   };
   private unsubscribe: (() => void) | null = null;
-  private timelineReader: Pick<DaemonConnection, "fetchAgentTimeline"> | null = null;
+  private timelineReader: Pick<AgentClient, "fetchAgentTimeline"> | null = null;
   private readonly abortSessionWaits = new Set<() => void>();
   private cacheLoad: Promise<void> | null = null;
   private cacheAccepted = false;
@@ -174,7 +193,7 @@ export class DirectorySync {
     const daemonConnection = connection.daemonConnection;
     const source = connection.source;
     const subscriptions = [
-      daemonConnection.on("agent_update", (message) => {
+      daemonConnection.host.on("agent_update", (message) => {
         if (message.type !== "agent_update" || !this.isCurrent(daemonConnection, source)) return;
         this.revision += 1;
         const recorded = this.agentTransactions.record(source, message.payload);
@@ -184,7 +203,7 @@ export class DirectorySync {
           this.persistCheckpoint();
         }
       }),
-      daemonConnection.on("workspace_update", (message) => {
+      daemonConnection.host.on("workspace_update", (message) => {
         if (message.type !== "workspace_update" || !this.isCurrent(daemonConnection, source))
           return;
         this.revision += 1;
@@ -196,7 +215,7 @@ export class DirectorySync {
           this.persistCheckpoint();
         }
       }),
-      daemonConnection.on("project.update", (message) => {
+      daemonConnection.host.on("project.update", (message) => {
         if (message.type !== "project.update" || !this.isCurrent(daemonConnection, source)) return;
         this.revision += 1;
         this.workspaceRevision += 1;
@@ -207,7 +226,7 @@ export class DirectorySync {
           this.persistCheckpoint();
         }
       }),
-      daemonConnection.on("script_status_update", (message) => {
+      daemonConnection.host.on("script_status_update", (message) => {
         if (message.type !== "script_status_update" || !this.isCurrent(daemonConnection, source))
           return;
         this.revision += 1;
@@ -222,14 +241,14 @@ export class DirectorySync {
           this.persistCheckpoint();
         }
       }),
-      daemonConnection.on("agent_deleted", (message) => {
+      daemonConnection.host.on("agent_deleted", (message) => {
         if (message.type === "agent_deleted" && this.isCurrent(daemonConnection, source)) {
           this.revision += 1;
           this.agents.remove(message.payload.agentId);
           this.persistCheckpoint();
         }
       }),
-      daemonConnection.on("agent_archived", (message) => {
+      daemonConnection.host.on("agent_archived", (message) => {
         if (message.type === "agent_archived" && this.isCurrent(daemonConnection, source)) {
           this.revision += 1;
           this.agents.archive(message.payload.agentId, message.payload.archivedAt);
@@ -405,7 +424,7 @@ export class DirectorySync {
   }
 
   private async readTimeline(
-    connection: DaemonConnection,
+    connection: DirectoryDaemonConnection,
     agentId: string,
     request?: FetchAgentTimelineOptions,
   ): Promise<FetchAgentTimelinePayload> {
@@ -426,7 +445,7 @@ export class DirectorySync {
       }
     });
     try {
-      return await connection.fetchAgentTimeline(agentId, { ...request, requestId });
+      return await connection.agent.fetchAgentTimeline(agentId, { ...request, requestId });
     } finally {
       unsubscribe();
     }
@@ -529,7 +548,7 @@ export class DirectorySync {
   }
 
   private async fetchWorkspaceSnapshot(
-    connection: DaemonConnection,
+    connection: DirectoryDaemonConnection,
     source: DirectorySourceToken,
     transaction: DirectoryTransaction<WorkspaceDirectorySnapshot, WorkspaceDirectoryDelta>,
     initialSubscribe: boolean,
@@ -537,7 +556,7 @@ export class DirectorySync {
     let cursor: string | null = null;
     let subscribe = initialSubscribe;
     while (true) {
-      const payload = await connection.fetchWorkspaces({
+      const payload = await connection.workspaceGit.fetchWorkspaces({
         sort: [{ key: "activity_at", direction: "desc" }],
         ...(subscribe ? { subscribe: {} } : {}),
         page: cursor ? { limit: PAGE_LIMIT, cursor } : { limit: PAGE_LIMIT },
@@ -597,7 +616,7 @@ export class DirectorySync {
   }
 
   private async fetchAgents(
-    connection: DaemonConnection,
+    connection: DirectoryDaemonConnection,
     source: DirectorySourceToken,
     transaction: DirectoryTransaction<AgentSnapshot, AgentDirectoryDelta>,
     input: RefreshAgentDirectoryInput,
@@ -606,7 +625,7 @@ export class DirectorySync {
     let subscribe = input.subscribe;
     while (true) {
       const limit = input.page?.limit ?? PAGE_LIMIT;
-      const payload = await connection.fetchAgents({
+      const payload = await connection.agent.fetchAgents({
         ...(input.filter ? { filter: input.filter } : { scope: "active" as const }),
         sort: AGENT_SORT,
         ...(subscribe ? { subscribe } : {}),
@@ -625,7 +644,7 @@ export class DirectorySync {
   }
 
   private assertAgentTransactionCurrent(
-    connection: DaemonConnection,
+    connection: DirectoryDaemonConnection,
     source: DirectorySourceToken,
     transaction: DirectoryTransaction<AgentSnapshot, AgentDirectoryDelta>,
   ): void {
@@ -635,7 +654,7 @@ export class DirectorySync {
   }
 
   private assertWorkspaceTransactionCurrent(
-    connection: DaemonConnection,
+    connection: DirectoryDaemonConnection,
     source: DirectorySourceToken,
     transaction: DirectoryTransaction<WorkspaceDirectorySnapshot, WorkspaceDirectoryDelta>,
   ): void {
@@ -644,7 +663,10 @@ export class DirectorySync {
     }
   }
 
-  private requireOnline(): { daemonConnection: DaemonConnection; source: DirectorySourceToken } {
+  private requireOnline(): {
+    daemonConnection: DirectoryDaemonConnection;
+    source: DirectorySourceToken;
+  } {
     const connection = this.getOnlineConnection();
     if (!connection) {
       throw new Error(`Host ${this.serverId} is not connected`);
@@ -653,7 +675,7 @@ export class DirectorySync {
   }
 
   private getOnlineConnection(): {
-    daemonConnection: DaemonConnection;
+    daemonConnection: DirectoryDaemonConnection;
     source: DirectorySourceToken;
   } | null {
     if (!this.connection.daemonConnection || this.connection.status !== "online") return null;
@@ -688,11 +710,13 @@ export class DirectorySync {
   }
 
   private async fetchProjectSnapshot(
-    connection: DaemonConnection,
+    connection: DirectoryDaemonConnection,
     source: DirectorySourceToken,
     transaction: DirectoryTransaction<WorkspaceDirectorySnapshot, WorkspaceDirectoryDelta>,
   ): Promise<void> {
-    const payload = await connection.listProjects({ sync: this.readCursors().projects ?? {} });
+    const payload = await connection.workspaceGit.listProjects({
+      sync: this.readCursors().projects ?? {},
+    });
     this.assertWorkspaceTransactionCurrent(connection, source, transaction);
     // A snapshot response is as of its send time; buffered live deltas may be
     // newer. Keep the store's rows so replaying those deltas stays authoritative.
@@ -723,7 +747,7 @@ export class DirectorySync {
   }
 
   private completeWorkspaceRefresh(
-    connection: DaemonConnection,
+    connection: DirectoryDaemonConnection,
     source: DirectorySourceToken,
     transaction: DirectoryTransaction<WorkspaceDirectorySnapshot, WorkspaceDirectoryDelta>,
   ): void {
@@ -799,7 +823,7 @@ export class DirectorySync {
 
   private recordAgentSync(
     snapshot: AgentSnapshot,
-    sync: Awaited<ReturnType<DaemonConnection["fetchAgents"]>>["sync"],
+    sync: Awaited<ReturnType<AgentClient["fetchAgents"]>>["sync"],
   ): void {
     if (!sync) return;
     snapshot.syncMode = sync.mode;
@@ -832,7 +856,7 @@ export class DirectorySync {
     this.cursors = { ...current, [entity]: cursor };
   }
 
-  private isCurrent(connection: DaemonConnection, source: DirectorySourceToken): boolean {
+  private isCurrent(connection: DirectoryDaemonConnection, source: DirectorySourceToken): boolean {
     return (
       this.connection.daemonConnection === connection &&
       this.connection.status === "online" &&
@@ -842,7 +866,7 @@ export class DirectorySync {
   }
 
   private async waitForSession(
-    connection: DaemonConnection,
+    connection: DirectoryDaemonConnection,
     source: DirectorySourceToken,
   ): Promise<void> {
     await this.waitForSessionState(connection, source, () =>
@@ -851,7 +875,7 @@ export class DirectorySync {
   }
 
   private async waitForSessionMetadata(
-    connection: DaemonConnection,
+    connection: DirectoryDaemonConnection,
     source: DirectorySourceToken,
   ): Promise<void> {
     await this.waitForSessionState(connection, source, () => {
@@ -861,7 +885,7 @@ export class DirectorySync {
   }
 
   private async waitForSessionState(
-    connection: DaemonConnection,
+    connection: DirectoryDaemonConnection,
     source: DirectorySourceToken,
     matches: () => boolean,
   ): Promise<void> {
@@ -891,7 +915,10 @@ export class DirectorySync {
     });
   }
 
-  private hasMatchingSession(connection: DaemonConnection, source: DirectorySourceToken): boolean {
+  private hasMatchingSession(
+    connection: DirectoryDaemonConnection,
+    source: DirectorySourceToken,
+  ): boolean {
     const session = useSessionStore.getState().sessions[this.serverId];
     return (
       session?.connection === connection &&

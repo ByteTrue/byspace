@@ -1,4 +1,4 @@
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { HostClient, WorkspaceGitClient } from "@/daemon/daemon-connection";
 import { workspaceLabelKey, type WorkspaceLabelDefinition } from "@/protocol/workspace-labels";
 import { useMemo } from "react";
 import { create } from "zustand";
@@ -129,8 +129,20 @@ export function selectWorkspaceLabelDefinitions(input: {
 
 const EMPTY_LABEL_DEFINITIONS: readonly WorkspaceLabelDefinition[] = [];
 
+export interface WorkspaceLabelConnection {
+  host: Pick<HostClient, "on">;
+  workspaceGit: Pick<
+    WorkspaceGitClient,
+    | "listWorkspaceLabels"
+    | "setWorkspaceLabel"
+    | "updateWorkspaceLabel"
+    | "deleteWorkspaceLabel"
+    | "inspectWorkspaceLabelDelete"
+  >;
+}
+
 interface HostConnection {
-  connection: DaemonConnection;
+  connection: WorkspaceLabelConnection;
   replica: HostWorkspaceLabelReplica;
   unsubscribe: () => void;
   nextRefreshId: number;
@@ -141,13 +153,13 @@ class WorkspaceLabelsController {
   private readonly replicas = new Map<string, HostWorkspaceLabelReplica>();
   private readonly connections = new Map<string, HostConnection>();
 
-  async connect(input: { serverId: string; connection: DaemonConnection }): Promise<void> {
+  async connect(input: { serverId: string; connection: WorkspaceLabelConnection }): Promise<void> {
     this.disconnect(input.serverId);
     const replica = this.replicas.get(input.serverId) ?? new HostWorkspaceLabelReplica();
     this.replicas.set(input.serverId, replica);
 
     let connection: HostConnection | undefined;
-    const unsubscribe = input.connection.on("workspace.label.update", (message) => {
+    const unsubscribe = input.connection.host.on("workspace.label.update", (message) => {
       if (this.connections.get(input.serverId) !== connection) return;
       if (!replica.applyUpdate(message)) {
         void this.refresh(input.serverId).catch(() => undefined);
@@ -206,7 +218,7 @@ class WorkspaceLabelsController {
     if (!connection) return;
     const requestId = ++connection.nextRefreshId;
     try {
-      const payload = await connection.connection.listWorkspaceLabels({
+      const payload = await connection.connection.workspaceGit.listWorkspaceLabels({
         subscriptionId: `workspace-labels:${serverId}`,
         sync: connection.replica.snapshot().cursor,
       });
@@ -230,12 +242,12 @@ class WorkspaceLabelsController {
 
   private async mutate<T>(
     serverId: string,
-    operation: (connection: DaemonConnection) => Promise<T>,
+    operation: (connection: WorkspaceLabelConnection["workspaceGit"]) => Promise<T>,
   ) {
     const connection = this.connections.get(serverId);
     if (!connection) throw new Error(i18n.t("workspaceLabels.manage.offline"));
     try {
-      return await operation(connection.connection);
+      return await operation(connection.connection.workspaceGit);
     } catch (error) {
       await this.refresh(serverId).catch(() => undefined);
       throw error;

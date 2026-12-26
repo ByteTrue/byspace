@@ -28,12 +28,6 @@ type SubscribeCheckoutDiffResponseMessage = Extract<
 >;
 type StatusMessage = Extract<SessionOutboundMessage, { type: "status" }>;
 type TerminalsChangedMessage = Extract<SessionOutboundMessage, { type: "terminals_changed" }>;
-type ServerDataEventType =
-  | "providers_snapshot_update"
-  | "checkout_diff_update"
-  | "subscribe_checkout_diff_response"
-  | "status"
-  | "terminals_changed";
 type CheckoutDiffResponsePayload = SubscribeCheckoutDiffResponseMessage["payload"];
 type CheckoutDiffCachePayload = Omit<CheckoutDiffResponsePayload, "subscriptionId">;
 type ListTerminalsPayload = ListTerminalsResponse["payload"];
@@ -69,20 +63,13 @@ export interface ServerDataQueryMeta extends Record<string, unknown> {
 
 export type ProvidersSnapshotUpdate = ProvidersSnapshotUpdateMessage;
 
+import type { HostClient, TerminalClient, WorkspaceGitClient } from "@/daemon/daemon-connection";
+
 interface ServerDataPushConnection {
   getProvidersSnapshot: import("@/daemon/daemon-connection").DaemonConnection["getProvidersSnapshot"];
-  on<TType extends ServerDataEventType>(
-    type: TType,
-    handler: (message: Extract<SessionOutboundMessage, { type: TType }>) => void,
-  ): () => void;
-  subscribeCheckoutDiff(
-    cwd: string,
-    compare: CheckoutDiffCompare,
-    options: { subscriptionId: string; requestId?: string },
-  ): Promise<CheckoutDiffResponsePayload>;
-  unsubscribeCheckoutDiff(subscriptionId: string): void;
-  subscribeTerminals(input: { cwd: string; workspaceId?: string }): void;
-  unsubscribeTerminals(input: { cwd: string; workspaceId?: string }): void;
+  host: Pick<HostClient, "on">;
+  workspaceGit: Pick<WorkspaceGitClient, "subscribeCheckoutDiff" | "unsubscribeCheckoutDiff">;
+  terminal: Pick<TerminalClient, "subscribeTerminals" | "unsubscribeTerminals">;
 }
 
 interface PushRouterInput {
@@ -309,7 +296,7 @@ export function mountServerDataPushRouter(input: PushRouterInput): () => void {
     }
     reconcileSubscriptions();
   });
-  const unsubscribeProviders = input.connection.on("providers_snapshot_update", (message) => {
+  const unsubscribeProviders = input.connection.host.on("providers_snapshot_update", (message) => {
     void applyProvidersSnapshotUpdate({
       connection: input.connection,
       queryClient: input.queryClient,
@@ -319,18 +306,21 @@ export function mountServerDataPushRouter(input: PushRouterInput): () => void {
       /* Query state owns fetch failures; reconnect/refetch repairs them. */
     });
   });
-  const unsubscribeDaemonConfig = input.connection.on("status", (message) => {
+  const unsubscribeDaemonConfig = input.connection.host.on("status", (message) => {
     applyDaemonConfigStatus({ queryClient: input.queryClient, serverId: input.serverId, message });
   });
-  const unsubscribeCheckoutDiffUpdate = input.connection.on("checkout_diff_update", (message) => {
-    applyCheckoutDiffUpdate({
-      activeCheckoutDiffSubscriptions,
-      queryClient: input.queryClient,
-      serverId: input.serverId,
-      message,
-    });
-  });
-  const unsubscribeCheckoutDiffResponse = input.connection.on(
+  const unsubscribeCheckoutDiffUpdate = input.connection.host.on(
+    "checkout_diff_update",
+    (message) => {
+      applyCheckoutDiffUpdate({
+        activeCheckoutDiffSubscriptions,
+        queryClient: input.queryClient,
+        serverId: input.serverId,
+        message,
+      });
+    },
+  );
+  const unsubscribeCheckoutDiffResponse = input.connection.host.on(
     "subscribe_checkout_diff_response",
     (message) => {
       applyCheckoutDiffSubscribeResponse({
@@ -341,7 +331,7 @@ export function mountServerDataPushRouter(input: PushRouterInput): () => void {
       });
     },
   );
-  const unsubscribeTerminalsChanged = input.connection.on("terminals_changed", (message) => {
+  const unsubscribeTerminalsChanged = input.connection.host.on("terminals_changed", (message) => {
     applyTerminalsChanged({
       activeCheckoutDiffSubscriptions,
       activeTerminalSubscriptions,
@@ -376,7 +366,7 @@ export function mountServerDataPushRouter(input: PushRouterInput): () => void {
     }
     activeCheckoutDiffSubscriptions.clear();
     for (const route of activeTerminalSubscriptions.values()) {
-      input.connection.unsubscribeTerminals(workspaceTerminalSubscriptionInput(route));
+      input.connection.terminal.unsubscribeTerminals(workspaceTerminalSubscriptionInput(route));
     }
     activeTerminalSubscriptions.clear();
   };
@@ -402,7 +392,7 @@ function reconcileCheckoutDiffSubscriptions(input: {
       continue;
     }
     input.active.set(subscriptionId, desired);
-    void input.connection
+    void input.connection.workspaceGit
       .subscribeCheckoutDiff(desired.cwd, desired.compare, {
         subscriptionId,
         requestId: `push-router:${input.serverId}:${subscriptionId}`,
@@ -430,7 +420,7 @@ function reconcileTerminalSubscriptions(input: {
     if (desired && areWorkspaceTerminalsRoutesEqual(current, desired)) {
       continue;
     }
-    input.connection.unsubscribeTerminals(workspaceTerminalSubscriptionInput(current));
+    input.connection.terminal.unsubscribeTerminals(workspaceTerminalSubscriptionInput(current));
     input.active.delete(key);
   }
 
@@ -439,7 +429,7 @@ function reconcileTerminalSubscriptions(input: {
       continue;
     }
     input.active.set(key, desired);
-    input.connection.subscribeTerminals(workspaceTerminalSubscriptionInput(desired));
+    input.connection.terminal.subscribeTerminals(workspaceTerminalSubscriptionInput(desired));
   }
 }
 
@@ -799,7 +789,7 @@ function unsubscribeCheckoutDiff(
   subscriptionId: string,
 ): void {
   try {
-    connection.unsubscribeCheckoutDiff(subscriptionId);
+    connection.workspaceGit.unsubscribeCheckoutDiff(subscriptionId);
   } catch {
     // Disconnect cleanup can race with explicit subscription teardown.
   }

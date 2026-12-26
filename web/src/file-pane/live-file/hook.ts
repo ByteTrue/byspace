@@ -1,10 +1,10 @@
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { LiveFileModel, type LiveFileSession } from "./model";
 import { SOURCE_PRESENTATION_BUDGETS } from "../source/presentation";
 
 export function useLiveFile(input: {
-  connection: DaemonConnection | null;
+  connection: Pick<WorkspaceGitClient, "readFile" | "subscribeFile"> | null;
   cwd: string | null;
   path: string | null;
   enabled: boolean;

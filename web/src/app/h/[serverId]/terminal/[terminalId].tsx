@@ -35,7 +35,7 @@ function TerminalTarget() {
     queryFn: async () => {
       if (!connection) throw new NotificationOperationError("terminal-connection");
       const response = await notificationOperation("terminal-lookup", () =>
-        connection.listTerminals(),
+        connection.terminal.listTerminals(),
       );
       return response.terminals.find((terminal) => terminal.id === terminalId)?.workspaceId ?? null;
     },

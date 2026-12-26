@@ -128,6 +128,65 @@ class FakeDaemonConnection {
     return this.serverInfo;
   }
 
+  get mcp() {
+    return {
+      getLastServerInfoMessage: () => this.getLastServerInfoMessage(),
+    };
+  }
+
+  get host() {
+    return {
+      on: (
+        type: SessionOutboundMessage["type"],
+        listener: (message: SessionOutboundMessage) => void,
+      ) => {
+        if (type === "agent_update") {
+          return this.on(
+            "agent_update",
+            listener as (
+              message: Extract<SessionOutboundMessage, { type: "agent_update" }>,
+            ) => void,
+          );
+        }
+        return () => {};
+      },
+      subscribeConnectionStatus: (listener: (status: ConnectionState) => void) =>
+        this.subscribeConnectionStatus(listener),
+    };
+  }
+
+  get agent() {
+    return {
+      fetchAgents: (options?: FetchAgentsOptions) => this.fetchAgents(options),
+      fetchAgentTimeline: async () => {
+        throw new Error("unexpected fetchAgentTimeline");
+      },
+      sendAgentMessage: (...args: Parameters<DaemonConnection["sendAgentMessage"]>) =>
+        this.sendAgentMessage(...args),
+    };
+  }
+
+  get workspaceGit() {
+    return {
+      fetchWorkspaces: async () => ({
+        requestId: "workspaces",
+        entries: [],
+        emptyProjects: [],
+        pageInfo: { hasMore: false, nextCursor: null, prevCursor: null },
+      }),
+      listProjects: async () => ({ requestId: "projects", projects: [] }),
+      listWorkspaceLabels: async () => ({
+        requestId: "labels",
+        labels: [],
+        sync: { mode: "snapshot", generation: "labels-test", headSeq: 0, removals: [] },
+      }),
+    };
+  }
+
+  subscribeRawMessages(): () => void {
+    return () => {};
+  }
+
   subscribeConnectionStatus(listener: (status: ConnectionState) => void): () => void {
     this.listeners.add(listener);
     listener(this.state);

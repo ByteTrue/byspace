@@ -58,7 +58,7 @@ function HostAgentReadyRouteContent() {
       if (!connection) {
         throw new Error("Target host connection is unavailable");
       }
-      const result = await connection.fetchAgent({ agentId });
+      const result = await connection.agent.fetchAgent({ agentId });
       return result?.agent?.workspaceId ?? null;
     },
     enabled: shouldLookupAgent,

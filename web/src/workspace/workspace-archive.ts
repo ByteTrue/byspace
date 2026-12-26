@@ -52,7 +52,8 @@ export interface WorkspaceArchiveConnection {
   >;
 }
 
-export interface WorkspaceArchiveUndoConnection extends WorkspaceArchiveConnection {
+export interface WorkspaceArchiveUndoConnection {
+  archiveWorkspace: WorkspaceArchiveConnection["archiveWorkspace"];
   undoWorkspaceArchive: (
     workspaceId: string,
     archiveRequestId: string,

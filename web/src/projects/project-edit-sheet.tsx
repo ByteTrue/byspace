@@ -4,7 +4,7 @@ import { Buffer } from "buffer";
 import { useCallback, useMemo, useState, useSyncExternalStore, type ChangeEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 import type { ProjectIconSource } from "@/protocol/messages";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { ProjectIconView } from "@/projects/project-icon-view";
@@ -30,7 +30,7 @@ export interface ProjectEditSheetProps {
   serverId: string;
   projectId: string;
   projectViewKey: string;
-  connection: DaemonConnection;
+  connection: Pick<WorkspaceGitClient, "renameProject" | "setProjectIcon">;
   snapshot: ProjectEditFormSnapshot;
 }
 
@@ -221,7 +221,7 @@ async function step<T>(scope: ProjectEditFormError["scope"], run: () => Promise<
  * the same inputs on a retry, so a failure between them is safe to submit again.
  */
 async function submitProjectEdit(input: {
-  connection: DaemonConnection;
+  connection: Pick<WorkspaceGitClient, "renameProject" | "setProjectIcon">;
   projectId: string;
   submission: ProjectEditSubmission;
 }): Promise<void> {

@@ -44,7 +44,7 @@ export function useGitLabPipeline({
   enabled,
   live,
 }: UseGitLabPipelineOptions): UseGitLabPipelineResult {
-  const daemonConnection = useHostRuntimeConnection(serverId);
+  const daemonConnection = useHostRuntimeConnection(serverId)?.workspaceGit ?? null;
   const isConnected = useHostRuntimeIsConnected(serverId);
   const shouldFetch = enabled && !!daemonConnection && isConnected && !!cwd && pipelineId !== null;
 

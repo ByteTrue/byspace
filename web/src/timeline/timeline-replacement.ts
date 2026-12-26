@@ -1,12 +1,12 @@
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { AgentClient } from "@/daemon/daemon-connection";
 import type { TimelineResponsePayload } from "./viewed-timeline-sync";
 import { planTimelineTailFetch } from "./timeline-sync-plan";
 
 interface TimelineReplacementFetch {
-  fetchAgentTimeline: DaemonConnection["fetchAgentTimeline"];
+  fetchAgentTimeline: AgentClient["fetchAgentTimeline"];
 }
 
-type TimelineFetchRequest = Parameters<DaemonConnection["fetchAgentTimeline"]>[1];
+type TimelineFetchRequest = Parameters<AgentClient["fetchAgentTimeline"]>[1];
 
 export class TimelineReplacementRequests {
   private readonly pending = new Map<string, string>();
@@ -92,7 +92,7 @@ export function requestTimelineReplacement(
   agentId: string,
   requests: TimelineReplacementRequests,
   options?: { destructive?: boolean },
-): ReturnType<DaemonConnection["fetchAgentTimeline"]> {
+): ReturnType<AgentClient["fetchAgentTimeline"]> {
   const requestId = globalThis.crypto.randomUUID();
   requests.set(agentId, requestId, options?.destructive);
   return connection

@@ -56,7 +56,7 @@ export function useImportSession({
   const chooseHost = useHostChooser();
   const [importServerId, setImportServerId] = useState<string | null>(null);
   const [isSheetOpen, setIsSheetOpen] = useState(false);
-  const connection = useHostRuntimeConnection(importServerId ?? "");
+  const connection = useHostRuntimeConnection(importServerId ?? "")?.agent ?? null;
   const navigateToImportedAgent = useNavigateToImportedAgent(importServerId);
 
   const openForHost = useCallback((chosenServerId: string) => {

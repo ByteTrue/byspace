@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useFetchQuery } from "@/data/query";
+import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 import type { CheckoutWorktree } from "@/protocol/messages";
 
 /** An existing worktree, as the Worktree picker lists it. */
@@ -10,11 +11,7 @@ export interface ExistingWorktree {
   createdAt: Date | null;
 }
 
-interface WorktreeListConnection {
-  listCheckoutWorktrees(
-    cwd: string,
-  ): Promise<CheckoutWorktree[] | { worktrees: CheckoutWorktree[] }>;
-}
+type WorktreeListConnection = Pick<WorkspaceGitClient, "listCheckoutWorktrees">;
 
 const NO_WORKTREES: readonly CheckoutWorktree[] = [];
 

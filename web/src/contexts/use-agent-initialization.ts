@@ -1,4 +1,4 @@
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { AgentClient } from "@/daemon/daemon-connection";
 import { selectAgentTimelineState, useSessionStore } from "@/stores/session-store";
 import {
   createInitDeferred,
@@ -35,7 +35,7 @@ export function refreshAgentInitializationTimeout(input: {
 export interface EnsureAgentIsInitializedInput {
   serverId: string;
   agentId: string;
-  connection: Pick<DaemonConnection, "fetchAgentTimeline"> | null;
+  connection: Pick<AgentClient, "fetchAgentTimeline"> | null;
   runtime: Pick<HostRuntimeStore, "fetchAgentTimeline">;
   setAgentInitializing: SetAgentInitializing;
   hostDisconnectedMessage?: string;
@@ -79,7 +79,7 @@ export function ensureAgentIsInitialized(input: EnsureAgentIsInitializedInput): 
 export interface RefreshAgentInput {
   serverId: string;
   agentId: string;
-  connection: Pick<DaemonConnection, "refreshAgent"> | null;
+  connection: Pick<AgentClient, "refreshAgent"> | null;
   runtime: Pick<HostRuntimeStore, "fetchAgentTimeline">;
   setAgentInitializing: SetAgentInitializing;
   hostDisconnectedMessage?: string;

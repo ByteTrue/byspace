@@ -1,4 +1,4 @@
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { AgentClient } from "@/daemon/daemon-connection";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -30,7 +30,7 @@ export class PiBackgroundTerminalError extends Error {
 }
 
 export function PiBackgroundTerminalTrack({ serverId, agentId }: PiBackgroundTerminalScope) {
-  const connection = useHostRuntimeConnection(serverId);
+  const connection = useHostRuntimeConnection(serverId)?.agent ?? null;
   const isConnected = useHostRuntimeIsConnected(serverId);
   if (!connection || !isConnected) return null;
   return (
@@ -47,7 +47,9 @@ function ConnectedPiBackgroundTerminalTrack({
   connection,
   serverId,
   agentId,
-}: PiBackgroundTerminalScope & { connection: DaemonConnection }) {
+}: PiBackgroundTerminalScope & {
+  connection: Pick<AgentClient, "managePiBackgroundTerminal">;
+}) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const queryKey = useMemo(

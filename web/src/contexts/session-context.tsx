@@ -159,7 +159,7 @@ function SessionProviderInternal({
   );
 
   useEffect(() => {
-    const serverInfo = connection.getLastServerInfoMessage();
+    const serverInfo = connection.mcp.getLastServerInfoMessage();
     if (!serverInfo) {
       return;
     }
@@ -197,8 +197,10 @@ function SessionProviderInternal({
     const setAgentInitializing = createSetAgentInitializing(serverId, setInitializingAgents);
     const sync = getHostRuntimeStore().createViewedTimelineOwner(serverId, {
       subscribeConnected: (listener) =>
-        connection.subscribeConnectionStatus((state) => listener(state.status === "connected")),
-      setSubscription: (agentIds) => connection.setAgentTimelineSubscription(agentIds),
+        connection.host.subscribeConnectionStatus((state) =>
+          listener(state.status === "connected"),
+        ),
+      setSubscription: (agentIds) => connection.agent.setAgentTimelineSubscription(agentIds),
       readCursor: (agentId) => {
         const timeline = selectAgentTimelineState(
           useSessionStore.getState().sessions[serverId],
@@ -291,7 +293,7 @@ function SessionProviderInternal({
     const owner = viewedTimelineSyncRef.current;
     if (!owner) throw new Error("Viewed timeline owner is unavailable");
 
-    const unsubAgentStream = connection.on("agent_stream", (message) => {
+    const unsubAgentStream = connection.host.on("agent_stream", (message) => {
       if (message.type !== "agent_stream") return;
       const { agentId, event, timestamp, seq, epoch } = message.payload;
       const parsedTimestamp = new Date(timestamp);
@@ -313,17 +315,17 @@ function SessionProviderInternal({
       // on status changes, which is sufficient for sorting and display purposes.
     });
 
-    const unsubAgentAttention = connection.onAgentAttentionRequired((notification) => {
+    const unsubAgentAttention = connection.agent.onAgentAttentionRequired((notification) => {
       notifications.agent(notification);
     });
 
-    const unsubAgentTimeline = connection.on("fetch_agent_timeline_response", (message) => {
+    const unsubAgentTimeline = connection.host.on("fetch_agent_timeline_response", (message) => {
       if (message.type !== "fetch_agent_timeline_response") return;
       owner.flushStreamAgent(message.payload.agentId);
       applyTimelineResponse(message.payload);
     });
 
-    const unsubTimelineReplacement = connection.on("agent.timeline.replacement", (message) => {
+    const unsubTimelineReplacement = connection.host.on("agent.timeline.replacement", (message) => {
       if (message.type !== "agent.timeline.replacement") return;
       const agentId = message.payload.agentId;
       owner.flushStreamAgent(agentId);
@@ -342,7 +344,7 @@ function SessionProviderInternal({
       });
     });
 
-    const unsubProviderSubagentUpdate = connection.on(
+    const unsubProviderSubagentUpdate = connection.host.on(
       "agent.provider_subagents.update",
       (message) => {
         if (message.type !== "agent.provider_subagents.update") return;
@@ -350,17 +352,20 @@ function SessionProviderInternal({
       },
     );
 
-    const unsubCheckoutStatusUpdate = connection.on("checkout_status_update", (message) => {
+    const unsubCheckoutStatusUpdate = connection.host.on("checkout_status_update", (message) => {
       if (message.type !== "checkout_status_update") return;
       applyCheckoutStatusUpdateFromEvent({ queryClient, serverId, message });
     });
 
-    const unsubWorkspaceSetupProgress = connection.on("workspace_setup_progress", (message) => {
-      if (message.type !== "workspace_setup_progress") return;
-      applyWorkspaceSetupProgress(message.payload);
-    });
+    const unsubWorkspaceSetupProgress = connection.host.on(
+      "workspace_setup_progress",
+      (message) => {
+        if (message.type !== "workspace_setup_progress") return;
+        applyWorkspaceSetupProgress(message.payload);
+      },
+    );
 
-    const unsubWorkspaceSetupStatusResponse = connection.on(
+    const unsubWorkspaceSetupStatusResponse = connection.host.on(
       "workspace_setup_status_response",
       (message) => {
         if (message.type !== "workspace_setup_status_response") return;
@@ -371,7 +376,7 @@ function SessionProviderInternal({
       },
     );
 
-    const unsubStatus = connection.on("status", (message) => {
+    const unsubStatus = connection.host.on("status", (message) => {
       if (message.type !== "status") return;
       const serverInfo = parseServerInfoStatusPayload(message.payload);
       if (serverInfo) {
@@ -380,7 +385,7 @@ function SessionProviderInternal({
       }
     });
 
-    const unsubPermissionRequest = connection.on("agent_permission_request", (message) => {
+    const unsubPermissionRequest = connection.host.on("agent_permission_request", (message) => {
       if (message.type !== "agent_permission_request") return;
       const { agentId, request } = message.payload;
 
@@ -392,7 +397,7 @@ function SessionProviderInternal({
       });
     });
 
-    const unsubPermissionResolved = connection.on("agent_permission_resolved", (message) => {
+    const unsubPermissionResolved = connection.host.on("agent_permission_resolved", (message) => {
       if (message.type !== "agent_permission_resolved") return;
       const { requestId, agentId } = message.payload;
 
@@ -411,7 +416,7 @@ function SessionProviderInternal({
       });
     });
 
-    const unsubTerminalAttention = connection.on("terminal_attention_required", (message) => {
+    const unsubTerminalAttention = connection.host.on("terminal_attention_required", (message) => {
       if (message.type !== "terminal_attention_required") {
         return;
       }

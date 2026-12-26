@@ -12,6 +12,10 @@ import {
   shouldShowWorktreeSetupCallout,
 } from "../components/worktree-setup-callout-policy";
 
+function workspaceGitConnection(connection: ReturnType<typeof useHostRuntimeConnection>) {
+  return connection?.workspaceGit ?? null;
+}
+
 export function WorktreeSetupCalloutSource() {
   const selection = useActiveWorkspaceSelection();
   const selectedWorkspaceProject = useWorkspaceFields(
@@ -20,7 +24,9 @@ export function WorktreeSetupCalloutSource() {
     (workspace) => selectActiveGitWorkspaceProject(selection?.serverId ?? "", workspace),
   );
   const activeProject = selectedWorkspaceProject;
-  const connection = useHostRuntimeConnection(activeProject?.serverId ?? "");
+  const connection = workspaceGitConnection(
+    useHostRuntimeConnection(activeProject?.serverId ?? ""),
+  );
   const callouts = useSidebarCallouts();
   const router = useRouter();
   const openProjectSettings = useStableEvent(() => {

@@ -68,7 +68,7 @@ export function useWorkspaceReadState({
     if (!hasClearableAttention) {
       return;
     }
-    const connection = getHostRuntimeStore().getDaemonConnection(serverId);
+    const connection = getHostRuntimeStore().getDaemonConnection(serverId)?.workspaceGit;
     if (!connection) {
       throw new Error(i18n.t("workspace.terminal.hostDisconnected"));
     }

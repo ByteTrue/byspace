@@ -1320,6 +1320,18 @@ function useLastMainPane(input: {
   return lastMainPaneRef;
 }
 
+function workspaceGitClient(connection: ReturnType<typeof useHostRuntimeConnection>) {
+  return connection?.workspaceGit ?? null;
+}
+
+function terminalClient(connection: ReturnType<typeof useHostRuntimeConnection>) {
+  return connection?.terminal ?? null;
+}
+
+function agentClient(connection: ReturnType<typeof useHostRuntimeConnection>) {
+  return connection?.agent ?? null;
+}
+
 function WorkspaceScreenContent({
   serverId,
   workspaceId,
@@ -1491,7 +1503,7 @@ function WorkspaceScreenContent({
     removeTerminalFromCache,
     standaloneTerminalIds,
   } = useWorkspaceTerminals({
-    connection,
+    connection: terminalClient(connection),
     isConnected,
     isRouteFocused,
     normalizedServerId,
@@ -1517,7 +1529,7 @@ function WorkspaceScreenContent({
   const { archiveAgent, archiveAgentOrThrow } = useArchiveAgent();
 
   const { checkoutQuery, isCheckoutStatusLoading } = useWorkspaceCheckoutStatus({
-    connection,
+    connection: workspaceGitClient(connection),
     isConnected,
     isRouteFocused,
     normalizedServerId,
@@ -1615,7 +1627,7 @@ function WorkspaceScreenContent({
     [workspaceLayout],
   );
   useOpenAgentTabLabels({
-    connection,
+    connection: agentClient(connection),
     serverId: normalizedServerId,
     tabs: uiTabs,
     enabled: hasHydratedWorkspaceLayoutStore,
@@ -1966,7 +1978,7 @@ function WorkspaceScreenContent({
     ensureWorkspaceSetupStatus({
       serverId: normalizedServerId,
       workspaceId: normalizedWorkspaceId,
-      connection,
+      connection: connection.workspaceGit,
     });
   }, [
     connection,
@@ -2323,7 +2335,7 @@ function WorkspaceScreenContent({
           }
           try {
             const connectionId = await getOrCreateConnectionId();
-            await sessionConnection.updateAgent(agentId, {
+            await sessionConnection.agent.updateAgent(agentId, {
               labels: { [getOpenAgentTabLabel(connectionId)]: "false" },
             });
             const latestAgent =
@@ -2517,7 +2529,7 @@ function WorkspaceScreenContent({
           failure: t("workspace.tabs.toasts.failedToReloadAgent"),
         },
         async () => {
-          await connection.refreshAgent(agentId);
+          await connection.agent.refreshAgent(agentId);
           // Send the existing cursor so the server detects the new epoch and
           // returns reset:true. Without a cursor, the server returns reset:false
           // and the app takes the incremental path, where new-epoch rows are
@@ -3844,7 +3856,7 @@ function WorkspaceScreenContent({
         <div className="flex min-h-0 min-w-0 flex-1 items-stretch">{workspaceCenterColumn}</div>
         <ImportSessionSheet
           visible={isRouteFocused && isImportSheetVisible}
-          connection={connection}
+          connection={agentClient(connection)}
           serverId={normalizedServerId}
           cwd={workspaceDirectory}
           workspaceId={normalizedWorkspaceId}
