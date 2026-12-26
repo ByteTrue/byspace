@@ -138,7 +138,7 @@ for (const width of [320, 390]) {
         workspaceId: session.workspaceId,
         title: activeTitle,
         modeId: "load-test",
-        model: "e2e-fast-stream",
+        model: "ten-second-stream",
       });
       await openAgentRoute(page, { agentId: second.id, workspaceId: session.workspaceId });
       let sheet = await openTabs(page);

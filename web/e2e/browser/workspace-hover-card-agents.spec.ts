@@ -51,7 +51,7 @@ test("workspace hover card shows every live agent with exact state labels", asyn
       cwd: workspace.repoPath,
       workspaceId: workspace.workspaceId,
       title: "Hover idle agent",
-      model: "e2e-fast-stream",
+      model: "ten-second-stream",
     });
     await workspace.connection.agent.waitForAgentUpsert(
       idleAgent.id,

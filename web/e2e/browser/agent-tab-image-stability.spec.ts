@@ -78,7 +78,7 @@ test("consecutive thumbnails wrap together, stop at prose and open the chosen or
   const second = await createSmallAssistantPng(workspace, { alt: "Second", fileName: "two.png" });
   const agent = await workspace.connection.agent.createAgent({
     provider: "mock",
-    model: "e2e-fast-stream",
+    model: "ten-second-stream",
     modeId: "load-test",
     cwd: workspace.repoPath,
     workspaceId: workspace.workspaceId,

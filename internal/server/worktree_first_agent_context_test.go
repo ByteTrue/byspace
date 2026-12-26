@@ -97,7 +97,7 @@ func TestWorkspaceFirstAgentSharesAttachmentNamingWithCreateAgent(t *testing.T) 
 	}
 	agent := createTestAgent(t, srv, map[string]any{
 		"requestId": "first_agent_title", "workspaceId": ws.WorkspaceID, "initialPrompt": "Inspect failures",
-		"config": map[string]any{"provider": "mock", "model": "e2e-fast-stream"},
+		"config": map[string]any{"provider": "mock", "model": "ten-second-stream"},
 	})
 	finish()
 	srv.autoNameWg.Wait()

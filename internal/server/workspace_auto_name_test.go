@@ -156,6 +156,8 @@ func TestAutoNameWorktreeBranchAndAgentTitleSharedFlight(t *testing.T) {
 
 	started := make(chan struct{})
 	release := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(release) })
+	defer finish()
 	fake := &fakeNamingGenerator{
 		fn: func(_ context.Context, _ string) (naming.Result, error) {
 			close(started)
@@ -180,7 +182,7 @@ func TestAutoNameWorktreeBranchAndAgentTitleSharedFlight(t *testing.T) {
 		"requestId":     "agt_1",
 		"workspaceId":   ws.WorkspaceID,
 		"initialPrompt": "Fix login redirect loop when session expires",
-		"config":        map[string]any{"provider": "mock", "model": "e2e-fast-stream"},
+		"config":        map[string]any{"provider": "mock", "model": "ten-second-stream"},
 	})
 	if agent.Title == nil || *agent.Title != "Fix login redirect loop when session expires" {
 		t.Fatalf("initial provisional title = %v", agent.Title)
@@ -189,7 +191,7 @@ func TestAutoNameWorktreeBranchAndAgentTitleSharedFlight(t *testing.T) {
 		t.Fatalf("unexpected title flags on creation: %+v", agent)
 	}
 
-	close(release)
+	finish()
 	srv.autoNameWg.Wait()
 
 	if fake.callCount() != 1 {
@@ -238,7 +240,7 @@ func TestAutoNameSkipsExplicitBranchAndManualTitle(t *testing.T) {
 		"requestId":     "agt_explicit",
 		"workspaceId":   ws.WorkspaceID,
 		"initialPrompt": "Refactor auth module",
-		"config":        map[string]any{"provider": "mock", "model": "e2e-fast-stream", "title": "My Custom Tab"},
+		"config":        map[string]any{"provider": "mock", "model": "ten-second-stream", "title": "My Custom Tab"},
 	})
 	srv.autoNameWg.Wait()
 
@@ -272,7 +274,7 @@ func TestAutoNameExplicitBranchStillAutoTitlesAgentTab(t *testing.T) {
 		"requestId":     "agt_tab",
 		"workspaceId":   ws.WorkspaceID,
 		"initialPrompt": "Add retry backoff to HTTP requests",
-		"config":        map[string]any{"provider": "mock", "model": "e2e-fast-stream"},
+		"config":        map[string]any{"provider": "mock", "model": "ten-second-stream"},
 	})
 	srv.autoNameWg.Wait()
 
@@ -292,6 +294,8 @@ func TestAutoNameBlankAgentFirstMessageNamesTabAndWorktreeBranch(t *testing.T) {
 
 	started := make(chan struct{})
 	release := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(release) })
+	defer finish()
 	srv.namingGenerator = &fakeNamingGenerator{
 		fn: func(_ context.Context, _ string) (naming.Result, error) {
 			close(started)
@@ -309,7 +313,7 @@ func TestAutoNameBlankAgentFirstMessageNamesTabAndWorktreeBranch(t *testing.T) {
 	agent := createTestAgent(t, srv, map[string]any{
 		"requestId":   "agt_blank",
 		"workspaceId": ws.WorkspaceID,
-		"config":      map[string]any{"provider": "mock", "model": "e2e-fast-stream"},
+		"config":      map[string]any{"provider": "mock", "model": "ten-second-stream"},
 	})
 	if agent.Title != nil {
 		t.Fatalf("blank agent should start with nil title, got %q", *agent.Title)
@@ -330,7 +334,7 @@ func TestAutoNameBlankAgentFirstMessageNamesTabAndWorktreeBranch(t *testing.T) {
 		t.Fatalf("expected immediate provisional title on first message, got %+v", provisionalAgent)
 	}
 
-	close(release)
+	finish()
 	srv.autoNameWg.Wait()
 
 	updatedWs := srv.findWorkspaceRecord(ws.WorkspaceID)
@@ -349,6 +353,8 @@ func TestAutoNameManualRenameWinsOverInFlightGeneration(t *testing.T) {
 
 	started := make(chan struct{})
 	release := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(release) })
+	defer finish()
 	srv.namingGenerator = &fakeNamingGenerator{
 		fn: func(_ context.Context, _ string) (naming.Result, error) {
 			close(started)
@@ -368,7 +374,7 @@ func TestAutoNameManualRenameWinsOverInFlightGeneration(t *testing.T) {
 		"requestId":     "agt_race",
 		"workspaceId":   ws.WorkspaceID,
 		"initialPrompt": "Optimize query planner",
-		"config":        map[string]any{"provider": "mock", "model": "e2e-fast-stream"},
+		"config":        map[string]any{"provider": "mock", "model": "ten-second-stream"},
 	})
 
 	<-started
@@ -387,7 +393,7 @@ func TestAutoNameManualRenameWinsOverInFlightGeneration(t *testing.T) {
 	}
 	srv.refreshWorkspacePlacementAtCwd(context.Background(), ws.Cwd)
 
-	close(release)
+	finish()
 	srv.autoNameWg.Wait()
 
 	finalAgent, _ := srv.store.GetAgent(agent.ID)
@@ -522,7 +528,7 @@ func TestApplyGeneratedWorktreeBranchGuards(t *testing.T) {
 			"requestId":     "agt_err",
 			"workspaceId":   ws.WorkspaceID,
 			"initialPrompt": "Stabilize webhook delivery",
-			"config":        map[string]any{"provider": "mock", "model": "e2e-fast-stream"},
+			"config":        map[string]any{"provider": "mock", "model": "ten-second-stream"},
 		})
 		srv.autoNameWg.Wait()
 
@@ -559,7 +565,7 @@ func TestMockMetadataGenerationEndToEnd(t *testing.T) {
 		"requestId":     "agt_mock",
 		"workspaceId":   ws.WorkspaceID,
 		"initialPrompt": "Add dark mode persistence toggle",
-		"config":        map[string]any{"provider": "mock", "model": "e2e-fast-stream"},
+		"config":        map[string]any{"provider": "mock", "model": "ten-second-stream"},
 	})
 
 	srv.autoNameWg.Wait()
@@ -608,7 +614,7 @@ func TestAutoNameLocalCheckoutKeepsBranchAndAutoTitlesTab(t *testing.T) {
 		"requestId":     "agt_local",
 		"workspaceId":   wsID,
 		"initialPrompt": "Audit webhook retry backoff behavior",
-		"config":        map[string]any{"provider": "mock", "model": "e2e-fast-stream"},
+		"config":        map[string]any{"provider": "mock", "model": "ten-second-stream"},
 	})
 	srv.autoNameWg.Wait()
 

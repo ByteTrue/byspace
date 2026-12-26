@@ -38,7 +38,7 @@ test("compact review jumps past a long file and attaches both comments only to t
       workspaceId: session.workspaceId,
       cwd: session.cwd,
       title: "Reviewer",
-      model: "e2e-fast-stream",
+      model: "ten-second-stream",
       modeId: "load-test",
     });
     await writeFile(path.join(session.cwd, "a.ts"), "export const a = 1;\n".repeat(800));

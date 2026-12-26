@@ -185,7 +185,7 @@ async function addFinishedAgent(workspace: MockAgentWorkspace) {
     workspaceId: workspace.workspaceId,
     title: "Newest agent",
     modeId: "load-test",
-    model: "e2e-fast-stream",
+    model: "ten-second-stream",
   });
 }
 
