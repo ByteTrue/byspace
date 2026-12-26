@@ -95,13 +95,14 @@ type sessionAccessScope struct {
 }
 
 type accessService struct {
-	mu               sync.Mutex
-	homeDir          string
-	path             string
-	state            accessState
-	now              func() time.Time
-	passwordStatus   func() daemonPasswordStatus
-	onAccountsChange func()
+	mu             sync.Mutex
+	homeDir        string
+	path           string
+	state          accessState
+	now            func() time.Time
+	passwordStatus func() daemonPasswordStatus
+	revision       uint64
+	commits        []*accessChange
 }
 
 func newAccessService(homeDir string, passwordStatus func() daemonPasswordStatus) (*accessService, error) {
@@ -189,6 +190,79 @@ func (a *accessService) persistLocked() error {
 	return home.WriteAtomic(a.path, append(raw, '\n'), 0o600)
 }
 
+func (a *accessService) recordChangeLocked(effect accessEffect) *accessChange {
+	a.revision++
+	change := newAccessChange(a.revision, effect)
+	a.commits = append(a.commits, change)
+	return change
+}
+
+func (a *accessService) currentRevision() uint64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.revision
+}
+
+func (a *accessService) nextChangeAfter(version uint64) *accessChange {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, change := range a.commits {
+		if change.version > version {
+			return change
+		}
+	}
+	return nil
+}
+
+func (a *accessService) pruneChangesThrough(version uint64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	index := 0
+	for index < len(a.commits) && a.commits[index].version <= version {
+		index++
+	}
+	if index == 0 {
+		return
+	}
+	remaining := append([]*accessChange(nil), a.commits[index:]...)
+	for i := range a.commits {
+		a.commits[i] = nil
+	}
+	a.commits = remaining
+}
+
+func cloneAccessAccountForRollback(account accessAccount) accessAccount {
+	account.Permissions = append([]string(nil), account.Permissions...)
+	if account.Metadata != nil {
+		metadata := make(map[string]any, len(account.Metadata))
+		for key, value := range account.Metadata {
+			metadata[key] = value
+		}
+		account.Metadata = metadata
+	}
+	if account.AvatarRevision != nil {
+		revision := *account.AvatarRevision
+		account.AvatarRevision = &revision
+	}
+	if account.RevokedAt != nil {
+		revokedAt := *account.RevokedAt
+		account.RevokedAt = &revokedAt
+	}
+	return account
+}
+
+func cloneAccessCredentialsForRollback(credentials []accessCredential) []accessCredential {
+	out := make([]accessCredential, len(credentials))
+	for i, credential := range credentials {
+		if credential.RevokedAt != nil {
+			revokedAt := *credential.RevokedAt
+			credential.RevokedAt = &revokedAt
+		}
+		out[i] = credential
+	}
+	return out
+}
+
 func normalizeAccessPermissions(values []string) []string {
 	seen := map[string]bool{}
 	out := make([]string, 0, len(values))
@@ -266,19 +340,28 @@ func (a *accessService) isProtected() bool {
 }
 
 func (a *accessService) recordPasswordLogin() bool {
+	changed, _ := a.recordPasswordLoginChange()
+	return changed
+}
+
+func (a *accessService) recordPasswordLoginChange() (bool, *accessChange) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.passwordConfiguredLocked() || a.passwordManagedByEnvLocked() {
-		return false
+		return false, nil
 	}
 	if a.state.Policy.Mode == "protected" && a.state.Policy.RelayRequiresAuth {
-		return false
+		return false, nil
 	}
+	previousPolicy := a.state.Policy
 	a.state.Policy.Mode = "protected"
 	a.state.Policy.RelayRequiresAuth = true
 	a.state.Policy.UpdatedAt = a.now().Format(time.RFC3339Nano)
-	_ = a.persistLocked()
-	return true
+	if err := a.persistLocked(); err != nil {
+		a.state.Policy = previousPolicy
+		return false, nil
+	}
+	return true, a.recordChangeLocked(noopAccessEffect{})
 }
 
 func (a *accessService) accountLocked(accountID string) *accessAccount {
@@ -588,9 +671,6 @@ func (a *accessService) createInvitation(caller accessCaller, input invitationCr
 		a.state.Invitations = a.state.Invitations[:len(a.state.Invitations)-1]
 		return nil, newAccessError("handler_error", err.Error())
 	}
-	if a.onAccountsChange != nil {
-		go a.onAccountsChange()
-	}
 	return map[string]any{"invitation": accessInvitationSummary(invitation), "token": token}, nil
 }
 
@@ -631,9 +711,6 @@ func (a *accessService) revokeInvitation(caller accessCaller, invitationID strin
 		invitation.ConsumedAt = nil
 		return false, newAccessError("handler_error", err.Error())
 	}
-	if a.onAccountsChange != nil {
-		go a.onAccountsChange()
-	}
 	return true, nil
 }
 
@@ -668,6 +745,11 @@ func (a *accessService) peekInvitationByToken(token string) (accessInvitation, s
 }
 
 func (a *accessService) redeemInvitation(token, publicKeyB64, label, clientType string) (*invitationRedemption, string, string) {
+	redemption, _, reason, message := a.redeemInvitationChange(token, publicKeyB64, label, clientType)
+	return redemption, reason, message
+}
+
+func (a *accessService) redeemInvitationChange(token, publicKeyB64, label, clientType string) (*invitationRedemption, *accessChange, string, string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	sum := sha256.Sum256([]byte(token))
@@ -680,13 +762,13 @@ func (a *accessService) redeemInvitation(token, publicKeyB64, label, clientType 
 		}
 	}
 	if index < 0 || a.state.Invitations[index].ConsumedAt != nil {
-		return nil, "invalid_invite", "Invitation is invalid or already used"
+		return nil, nil, "invalid_invite", "Invitation is invalid or already used"
 	}
 	invitation := &a.state.Invitations[index]
 	now := a.now()
 	expiresAt, err := time.Parse(time.RFC3339Nano, invitation.ExpiresAt)
 	if err != nil || !expiresAt.After(now) {
-		return nil, "invite_expired", "Invitation has expired"
+		return nil, nil, "invite_expired", "Invitation has expired"
 	}
 	issuer := a.accountLocked(invitation.CreatedByAccountID)
 	issuerPerms := []string(nil)
@@ -710,21 +792,21 @@ func (a *accessService) redeemInvitation(token, publicKeyB64, label, clientType 
 	var target *accessAccount
 	if invitation.TargetKind == "existing_account" {
 		if invitation.TargetAccountID == nil {
-			return nil, "invalid_invite", "Invitation target account is missing"
+			return nil, nil, "invalid_invite", "Invitation target account is missing"
 		}
 		target = a.accountLocked(*invitation.TargetAccountID)
 		if target == nil {
-			return nil, "invalid_invite", "Target account no longer exists"
+			return nil, nil, "invalid_invite", "Target account no longer exists"
 		}
 		if target.RevokedAt != nil {
-			return nil, "account_revoked", "Target account has been revoked"
+			return nil, nil, "account_revoked", "Target account has been revoked"
 		}
 		permissions := target.Permissions
 		if target.ID == "owner" {
 			permissions = authz.OwnerPermissions()
 		}
 		if !issuerCanGrant(permissions) {
-			return nil, "invalid_invite", "Invitation issuer is no longer authorized to grant this access"
+			return nil, nil, "invalid_invite", "Invitation issuer is no longer authorized to grant this access"
 		}
 	} else {
 		label := ""
@@ -735,14 +817,14 @@ func (a *accessService) redeemInvitation(token, publicKeyB64, label, clientType 
 			label = "Collaborator"
 		}
 		if len([]rune(label)) > 128 {
-			return nil, "invalid_invite", "Invitation target label is invalid"
+			return nil, nil, "invalid_invite", "Invitation target label is invalid"
 		}
 		permissions, permErr := validateAccessPermissions(invitation.TargetPermissions)
 		if permErr != nil || len(permissions) == 0 {
-			return nil, "invalid_invite", "Invitation has no valid permissions"
+			return nil, nil, "invalid_invite", "Invitation has no valid permissions"
 		}
 		if !issuerCanGrant(permissions) {
-			return nil, "invalid_invite", "Invitation issuer is no longer authorized to grant this access"
+			return nil, nil, "invalid_invite", "Invitation issuer is no longer authorized to grant this access"
 		}
 	}
 
@@ -754,7 +836,7 @@ func (a *accessService) redeemInvitation(token, publicKeyB64, label, clientType 
 				targetID = target.ID
 			}
 			if targetID == "" || credential.AccountID != targetID {
-				return nil, "invalid_credential", "Device key is already registered to another account"
+				return nil, nil, "invalid_credential", "Device key is already registered to another account"
 			}
 		}
 	}
@@ -762,6 +844,9 @@ func (a *accessService) redeemInvitation(token, publicKeyB64, label, clientType 
 	nowIso := now.Format(time.RFC3339Nano)
 	createdNew := false
 	var account accessAccount
+	accountsBefore := append([]accessAccount(nil), a.state.Accounts...)
+	credentialsBefore := cloneAccessCredentialsForRollback(a.state.Credentials)
+	previousConsumedAt := invitation.ConsumedAt
 	if target != nil {
 		account = *target
 	} else {
@@ -801,25 +886,25 @@ func (a *accessService) redeemInvitation(token, publicKeyB64, label, clientType 
 		label: label, clientType: clientType, allowReassign: false,
 	})
 	if upsertErr != nil {
-		if createdNew {
-			a.state.Accounts = a.state.Accounts[:len(a.state.Accounts)-1]
-		}
+		a.state.Accounts = accountsBefore
+		a.state.Credentials = credentialsBefore
 		if upsertErr.code == "device_key_conflict" {
-			return nil, "invalid_credential", upsertErr.message
+			return nil, nil, "invalid_credential", upsertErr.message
 		}
-		return nil, "invalid_invite", upsertErr.message
+		return nil, nil, "invalid_invite", upsertErr.message
 	}
 	consumedAt := nowIso
 	invitation.ConsumedAt = &consumedAt
 	if err := a.persistLocked(); err != nil {
-		return nil, "invalid_invite", "Could not persist invitation redemption"
+		a.state.Accounts = accountsBefore
+		a.state.Credentials = credentialsBefore
+		invitation.ConsumedAt = previousConsumedAt
+		return nil, nil, "invalid_invite", "Could not persist invitation redemption"
 	}
-	if a.onAccountsChange != nil {
-		go a.onAccountsChange()
-	}
+	change := a.recordChangeLocked(observeAccountsEffect{})
 	return &invitationRedemption{
 		Account: account, Credential: summary, InvitationID: invitation.ID, CreatedNew: createdNew,
-	}, "", ""
+	}, change, "", ""
 }
 
 type accountUpdateInput struct {
@@ -869,6 +954,11 @@ func (a *accessService) externalAccountSummary(provider, subject string) (string
 }
 
 func (a *accessService) updateAccount(caller accessCaller, input accountUpdateInput) (map[string]any, *accessError) {
+	result, _, err := a.updateAccountChange(caller, input)
+	return result, err
+}
+
+func (a *accessService) updateAccountChange(caller accessCaller, input accountUpdateInput) (map[string]any, *accessChange, *accessError) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	targetID := strings.TrimSpace(input.AccountID)
@@ -876,46 +966,48 @@ func (a *accessService) updateAccount(caller accessCaller, input accountUpdateIn
 		targetID = caller.AccountID
 	}
 	if targetID == "" {
-		return nil, newAccessError("invalid_input", "Target accountId is required")
+		return nil, nil, newAccessError("invalid_input", "Target accountId is required")
 	}
 	if caller.AccountID != targetID {
 		if err := a.requireManage(caller); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if err := a.requireOwnerToTouchOwner(caller, targetID); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	if input.HasPerms || input.HasMetadata {
 		if err := a.requireManage(caller); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	var nextPermissions []string
 	if input.HasPerms {
 		normalized, err := validateAccessPermissions(input.Permissions)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if !caller.hasAll(normalized) {
-			return nil, newAccessError("permission_denied", "Cannot grant permissions you do not hold")
+			return nil, nil, newAccessError("permission_denied", "Cannot grant permissions you do not hold")
 		}
 		nextPermissions = normalized
 	}
 	account := a.accountLocked(targetID)
 	if account == nil {
-		return nil, newAccessError("account_not_found", "Account not found")
+		return nil, nil, newAccessError("account_not_found", "Account not found")
 	}
 	if account.RevokedAt != nil {
-		return nil, newAccessError("account_revoked", "Account is revoked")
+		return nil, nil, newAccessError("account_revoked", "Account is revoked")
 	}
 	if account.ID == "owner" && input.HasPerms {
-		return nil, newAccessError("invalid_input", "Built-in owner account permissions cannot be changed")
+		return nil, nil, newAccessError("invalid_input", "Built-in owner account permissions cannot be changed")
 	}
+	previous := cloneAccessAccountForRollback(*account)
+	previousPermissions := append([]string(nil), account.Permissions...)
 	if input.Label != nil {
 		label := strings.TrimSpace(*input.Label)
 		if label == "" || len([]rune(label)) > 128 {
-			return nil, newAccessError("invalid_input", "Account label must be between 1 and 128 characters")
+			return nil, nil, newAccessError("invalid_input", "Account label must be between 1 and 128 characters")
 		}
 		account.Label = label
 	}
@@ -929,28 +1021,40 @@ func (a *accessService) updateAccount(caller accessCaller, input accountUpdateIn
 		account.Permissions = authz.OwnerPermissions()
 	}
 	if err := a.persistLocked(); err != nil {
-		return nil, newAccessError("handler_error", err.Error())
+		*account = previous
+		return nil, nil, newAccessError("handler_error", err.Error())
 	}
-	if a.onAccountsChange != nil {
-		go a.onAccountsChange()
-	}
+	label := account.Label
+	permissions := append([]string(nil), account.Permissions...)
+	permissionsChanged := !samePermissionSet(previousPermissions, permissions)
 	entry := a.accountEntryLocked(account, caller.managesAccess(), caller.AccountID)
-	return map[string]any{"account": entry}, nil
+	change := a.recordChangeLocked(accountUpdateEffect{
+		accountID: targetID, label: label, permissions: permissions,
+		permissionsChanged: permissionsChanged, alwaysBroadcast: true,
+	})
+	return map[string]any{"account": entry}, change, nil
 }
 
 func (a *accessService) revokeAccount(caller accessCaller, accountID string) (bool, *accessError) {
+	revoked, _, err := a.revokeAccountChange(caller, accountID)
+	return revoked, err
+}
+
+func (a *accessService) revokeAccountChange(caller accessCaller, accountID string) (bool, *accessChange, *accessError) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err := a.requireManage(caller); err != nil {
-		return false, err
+		return false, nil, err
 	}
 	if accountID == "owner" {
-		return false, newAccessError("cannot_revoke_owner", "Built-in owner account cannot be revoked")
+		return false, nil, newAccessError("cannot_revoke_owner", "Built-in owner account cannot be revoked")
 	}
 	account := a.accountLocked(accountID)
 	if account == nil || account.RevokedAt != nil {
-		return false, nil
+		return false, nil, nil
 	}
+	previousAccount := cloneAccessAccountForRollback(*account)
+	previousCredentials := cloneAccessCredentialsForRollback(a.state.Credentials)
 	now := a.now().Format(time.RFC3339Nano)
 	account.RevokedAt = &now
 	for i := range a.state.Credentials {
@@ -960,16 +1064,21 @@ func (a *accessService) revokeAccount(caller accessCaller, accountID string) (bo
 		}
 	}
 	if err := a.persistLocked(); err != nil {
-		return false, newAccessError("handler_error", err.Error())
+		*account = previousAccount
+		a.state.Credentials = previousCredentials
+		return false, nil, newAccessError("handler_error", err.Error())
 	}
 	_ = os.Remove(a.avatarPath(accountID))
-	if a.onAccountsChange != nil {
-		go a.onAccountsChange()
-	}
-	return true, nil
+	change := a.recordChangeLocked(accountRevokeEffect{accountID: accountID})
+	return true, change, nil
 }
 
 func (a *accessService) revokeCredential(caller accessCaller, credentialID string) (bool, *accessError) {
+	revoked, _, err := a.revokeCredentialChange(caller, credentialID)
+	return revoked, err
+}
+
+func (a *accessService) revokeCredentialChange(caller accessCaller, credentialID string) (bool, *accessChange, *accessError) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	index := -1
@@ -986,24 +1095,28 @@ func (a *accessService) revokeCredential(caller accessCaller, credentialID strin
 	if caller.managesAccess() {
 		if accountID != "" {
 			if err := a.requireOwnerToTouchOwner(caller, accountID); err != nil {
-				return false, err
+				return false, nil, err
 			}
 		}
 	} else if caller.AccountID == "" || accountID != caller.AccountID {
-		return false, newAccessError("permission_denied", "You can only revoke your own devices")
+		return false, nil, newAccessError("permission_denied", "You can only revoke your own devices")
 	}
 	if index < 0 || a.state.Credentials[index].RevokedAt != nil {
-		return false, nil
+		return false, nil, nil
+	}
+	previous := a.state.Credentials[index]
+	if previous.RevokedAt != nil {
+		revokedAt := *previous.RevokedAt
+		previous.RevokedAt = &revokedAt
 	}
 	now := a.now().Format(time.RFC3339Nano)
 	a.state.Credentials[index].RevokedAt = &now
 	if err := a.persistLocked(); err != nil {
-		return false, newAccessError("handler_error", err.Error())
+		a.state.Credentials[index] = previous
+		return false, nil, newAccessError("handler_error", err.Error())
 	}
-	if a.onAccountsChange != nil {
-		go a.onAccountsChange()
-	}
-	return true, nil
+	change := a.recordChangeLocked(credentialRevokeEffect{credentialID: credentialID})
+	return true, change, nil
 }
 
 type externalAccountInput struct {
@@ -1018,23 +1131,28 @@ type externalAccountInput struct {
 }
 
 func (a *accessService) upsertExternalAccount(caller accessCaller, input externalAccountInput) (map[string]any, bool, *accessError) {
+	result, created, _, err := a.upsertExternalAccountChange(caller, input)
+	return result, created, err
+}
+
+func (a *accessService) upsertExternalAccountChange(caller accessCaller, input externalAccountInput) (map[string]any, bool, *accessChange, *accessError) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err := a.requireManage(caller); err != nil {
-		return nil, false, err
+		return nil, false, nil, err
 	}
 	provider := strings.TrimSpace(input.Provider)
 	subject := strings.TrimSpace(input.Subject)
 	label := strings.TrimSpace(input.Label)
 	if provider == "" || subject == "" || label == "" || len(provider) > 128 || len(subject) > 256 || len([]rune(label)) > 128 {
-		return nil, false, newAccessError("invalid_input", "provider, subject, label, and at least one permission are required")
+		return nil, false, nil, newAccessError("invalid_input", "provider, subject, label, and at least one permission are required")
 	}
 	permissions, err := validateAccessPermissions(input.Permissions)
 	if err != nil {
-		return nil, false, err
+		return nil, false, nil, err
 	}
 	if !caller.hasAll(permissions) {
-		return nil, false, newAccessError("permission_denied", "Cannot grant permissions you do not hold")
+		return nil, false, nil, newAccessError("permission_denied", "Cannot grant permissions you do not hold")
 	}
 	var existing *accessAccount
 	for i := range a.state.Accounts {
@@ -1046,11 +1164,13 @@ func (a *accessService) upsertExternalAccount(caller accessCaller, input externa
 	now := a.now().Format(time.RFC3339Nano)
 	if existing != nil {
 		if existing.ID == "owner" {
-			return nil, false, newAccessError("invalid_input", "Built-in owner account cannot be linked as an external account")
+			return nil, false, nil, newAccessError("invalid_input", "Built-in owner account cannot be linked as an external account")
 		}
 		if existing.RevokedAt != nil && !input.AllowReactivate {
-			return nil, false, newAccessError("account_revoked", "Account is revoked")
+			return nil, false, nil, newAccessError("account_revoked", "Account is revoked")
 		}
+		previous := cloneAccessAccountForRollback(*existing)
+		oldPermissions := append([]string(nil), existing.Permissions...)
 		existing.Label = label
 		existing.Service = input.Service
 		existing.Permissions = permissions
@@ -1061,12 +1181,17 @@ func (a *accessService) upsertExternalAccount(caller accessCaller, input externa
 			existing.RevokedAt = nil
 		}
 		if err := a.persistLocked(); err != nil {
-			return nil, false, newAccessError("handler_error", err.Error())
+			*existing = previous
+			return nil, false, nil, newAccessError("handler_error", err.Error())
 		}
-		if a.onAccountsChange != nil {
-			go a.onAccountsChange()
-		}
-		return map[string]any{"account": a.accountEntryLocked(existing, true, caller.AccountID)}, false, nil
+		newPermissions := append([]string(nil), existing.Permissions...)
+		permissionsChanged := !samePermissionSet(oldPermissions, newPermissions)
+		entry := a.accountEntryLocked(existing, true, caller.AccountID)
+		change := a.recordChangeLocked(accountUpdateEffect{
+			accountID: existing.ID, label: existing.Label, permissions: newPermissions,
+			permissionsChanged: permissionsChanged, alwaysBroadcast: permissionsChanged,
+		})
+		return map[string]any{"account": entry}, false, change, nil
 	}
 	account := accessAccount{
 		ID: "acc_" + randomAccessHex(8), Service: input.Service, Label: label,
@@ -1078,12 +1203,16 @@ func (a *accessService) upsertExternalAccount(caller accessCaller, input externa
 	}
 	a.state.Accounts = append(a.state.Accounts, account)
 	if err := a.persistLocked(); err != nil {
-		return nil, false, newAccessError("handler_error", err.Error())
+		a.state.Accounts = a.state.Accounts[:len(a.state.Accounts)-1]
+		return nil, false, nil, newAccessError("handler_error", err.Error())
 	}
-	if a.onAccountsChange != nil {
-		go a.onAccountsChange()
-	}
-	return map[string]any{"account": a.accountEntryLocked(&account, true, caller.AccountID)}, true, nil
+	newPermissions := append([]string(nil), account.Permissions...)
+	entry := a.accountEntryLocked(&account, true, caller.AccountID)
+	change := a.recordChangeLocked(accountUpdateEffect{
+		accountID: account.ID, label: account.Label, permissions: newPermissions,
+		permissionsChanged: false, alwaysBroadcast: false,
+	})
+	return map[string]any{"account": entry}, true, change, nil
 }
 
 type resolvedDeviceCredential struct {
@@ -1117,7 +1246,49 @@ func (a *accessService) resolveCredentialByPublicKey(publicKeyB64 string) *resol
 		credential.LastUsedAt = now
 		_ = a.persistLocked()
 	}
-	return &resolvedDeviceCredential{Account: *account, Credential: credential}
+	accountCopy := *account
+	accountCopy.Permissions = append([]string(nil), account.Permissions...)
+	return &resolvedDeviceCredential{Account: accountCopy, Credential: credential}
+}
+
+// admissionCredential re-reads an active credential and account at handshake finalization so a
+// concurrent revocation or permission change cannot be hidden by the admission snapshot.
+func (a *accessService) admissionCredential(credentialID, publicKeyB64 string) (*resolvedDeviceCredential, string, string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	index := -1
+	if credentialID != "" {
+		for i := range a.state.Credentials {
+			if a.state.Credentials[i].ID == credentialID {
+				index = i
+				break
+			}
+		}
+	} else if publicKeyB64 != "" {
+		for i := range a.state.Credentials {
+			if a.state.Credentials[i].PublicKeyB64 == publicKeyB64 {
+				index = i
+				break
+			}
+		}
+	}
+	if index < 0 {
+		return nil, "invalid_credential", "Invalid credential"
+	}
+	credential := a.state.Credentials[index]
+	account := a.accountLocked(credential.AccountID)
+	if account != nil && account.RevokedAt != nil {
+		return nil, "account_revoked", "Account has been revoked"
+	}
+	if credential.RevokedAt != nil {
+		return nil, "invalid_credential", "Device credential has been revoked"
+	}
+	if account == nil {
+		return nil, "invalid_credential", "Invalid credential"
+	}
+	accountCopy := *account
+	accountCopy.Permissions = append([]string(nil), account.Permissions...)
+	return &resolvedDeviceCredential{Account: accountCopy, Credential: credential}, "", ""
 }
 
 func (a *accessService) upsertDeviceCredentialLocked(input struct {
@@ -1149,9 +1320,6 @@ func (a *accessService) upsertDeviceCredentialLocked(input struct {
 			existing.Label = input.label
 			existing.ClientType = input.clientType
 			existing.LastUsedAt = now
-			if err := a.persistLocked(); err != nil {
-				return nil, newAccessError("handler_error", err.Error())
-			}
 			return accessCredentialSummary(*existing), nil
 		}
 		if existing.RevokedAt == nil && existing.AccountID != input.accountID && !input.allowReassign {
@@ -1170,17 +1338,20 @@ func (a *accessService) upsertDeviceCredentialLocked(input struct {
 		LastUsedAt:   now,
 	}
 	a.state.Credentials = append(a.state.Credentials, credential)
-	if err := a.persistLocked(); err != nil {
-		return nil, newAccessError("handler_error", err.Error())
-	}
 	return accessCredentialSummary(credential), nil
 }
 
 // enrollDevice binds a proven device key to an account. Password enrollment reassigns keys that
 // belong to another account to the owner; policy-change enrollment does not.
 func (a *accessService) enrollDevice(accountID, alg, publicKeyB64, label, clientType string, allowReassign bool) (map[string]any, *accessError) {
+	summary, _, err := a.enrollDeviceChange(accountID, alg, publicKeyB64, label, clientType, allowReassign)
+	return summary, err
+}
+
+func (a *accessService) enrollDeviceChange(accountID, alg, publicKeyB64, label, clientType string, allowReassign bool) (map[string]any, *accessChange, *accessError) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	previousCredentials := cloneAccessCredentialsForRollback(a.state.Credentials)
 	summary, err := a.upsertDeviceCredentialLocked(struct {
 		accountID     string
 		alg           string
@@ -1193,19 +1364,27 @@ func (a *accessService) enrollDevice(accountID, alg, publicKeyB64, label, client
 		label: label, clientType: clientType, allowReassign: allowReassign,
 	})
 	if err != nil {
-		return nil, err
+		a.state.Credentials = previousCredentials
+		return nil, nil, err
 	}
-	if a.onAccountsChange != nil {
-		go a.onAccountsChange()
+	if err := a.persistLocked(); err != nil {
+		a.state.Credentials = previousCredentials
+		return nil, nil, newAccessError("handler_error", err.Error())
 	}
-	return summary, nil
+	change := a.recordChangeLocked(observeAccountsEffect{})
+	return summary, change, nil
 }
 
 // enrollPasswordDevice binds a proven device key to the built-in owner account. A key already
 // registered to another account is reassigned to the owner, matching the upstream password
 // enrollment path.
 func (a *accessService) enrollPasswordDevice(alg, publicKeyB64, label, clientType string) (map[string]any, *accessError) {
-	return a.enrollDevice("owner", alg, publicKeyB64, label, clientType, true)
+	summary, _, err := a.enrollPasswordDeviceChange(alg, publicKeyB64, label, clientType)
+	return summary, err
+}
+
+func (a *accessService) enrollPasswordDeviceChange(alg, publicKeyB64, label, clientType string) (map[string]any, *accessChange, *accessError) {
+	return a.enrollDeviceChange("owner", alg, publicKeyB64, label, clientType, true)
 }
 
 func randomAccessHex(n int) string {
@@ -1217,28 +1396,39 @@ func randomAccessHex(n int) string {
 }
 
 func (a *accessService) setPolicy(caller accessCaller, mode *string, relayRequiresAuth *bool) (accessPolicy, accessPolicy, *accessError) {
+	previous, after, _, _, err := a.setPolicyChange(caller, mode, relayRequiresAuth, nil, "")
+	return previous, after, err
+}
+
+func (a *accessService) setPolicyChange(
+	caller accessCaller,
+	mode *string,
+	relayRequiresAuth *bool,
+	exceptSink frameSink,
+	exceptSessionID string,
+) (accessPolicy, accessPolicy, string, *accessChange, *accessError) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err := a.requireManage(caller); err != nil {
-		return accessPolicy{}, accessPolicy{}, err
+		return accessPolicy{}, accessPolicy{}, "", nil, err
 	}
 	previous := a.effectivePolicyLocked()
 	if mode != nil && *mode != "open" && *mode != "protected" {
-		return accessPolicy{}, accessPolicy{}, newAccessError("invalid_input", "Invalid access policy mode")
+		return accessPolicy{}, accessPolicy{}, "", nil, newAccessError("invalid_input", "Invalid access policy mode")
 	}
 	if mode != nil && *mode == "open" && a.passwordConfiguredLocked() {
 		message := "Remove the daemon password before disabling access control"
 		if a.passwordManagedByEnvLocked() {
 			message = "Access control cannot be disabled while BYSPACE_PASSWORD is set"
 		}
-		return accessPolicy{}, accessPolicy{}, newAccessError("invalid_input", message)
+		return accessPolicy{}, accessPolicy{}, "", nil, newAccessError("invalid_input", message)
 	}
 	if relayRequiresAuth != nil && !*relayRequiresAuth && previous.RelayRequiresAuth {
-		return accessPolicy{}, accessPolicy{}, newAccessError("invalid_input", "Invite-only relay cannot be turned off")
+		return accessPolicy{}, accessPolicy{}, "", nil, newAccessError("invalid_input", "Invite-only relay cannot be turned off")
 	}
 	if mode != nil && *mode == "open" && previous.Mode == "protected" {
 		if !caller.hasAll(authz.OwnerPermissions()) {
-			return accessPolicy{}, accessPolicy{}, newAccessError("permission_denied", "Relaxing the access policy requires every owner permission")
+			return accessPolicy{}, accessPolicy{}, "", nil, newAccessError("permission_denied", "Relaxing the access policy requires every owner permission")
 		}
 	}
 	nextMode := a.state.Policy.Mode
@@ -1249,17 +1439,20 @@ func (a *accessService) setPolicy(caller accessCaller, mode *string, relayRequir
 		turnsOnProtected := mode != nil && *mode == "protected"
 		turnsOnRelay := relayRequiresAuth != nil && *relayRequiresAuth && !previous.RelayRequiresAuth && caller.Transport == "relay"
 		if (turnsOnProtected || turnsOnRelay) && caller.ProvenDevice == nil {
-			return accessPolicy{}, accessPolicy{}, newAccessError("permission_denied", "Turning on authentication from a remote connection requires a proven device key")
+			return accessPolicy{}, accessPolicy{}, "", nil, newAccessError("permission_denied", "Turning on authentication from a remote connection requires a proven device key")
 		}
 	}
 	nextRelay := a.state.Policy.RelayRequiresAuth || nextMode == "protected"
 	if relayRequiresAuth != nil && *relayRequiresAuth {
 		nextRelay = true
 	}
+	previousStoredPolicy := a.state.Policy
+	previousCredentials := cloneAccessCredentialsForRollback(a.state.Credentials)
+	enrolledCredentialID := ""
 	turnsOnAuth := (nextMode == "protected" && previous.Mode != "protected") ||
 		(nextRelay && !previous.RelayRequiresAuth)
 	if turnsOnAuth && caller.ProvenDevice != nil && caller.AccountID != "" {
-		if _, err := a.upsertDeviceCredentialLocked(struct {
+		summary, err := a.upsertDeviceCredentialLocked(struct {
 			accountID     string
 			alg           string
 			publicKeyB64  string
@@ -1272,19 +1465,25 @@ func (a *accessService) setPolicy(caller accessCaller, mode *string, relayRequir
 			label:         caller.ProvenDevice.Label,
 			clientType:    caller.ProvenDevice.ClientType,
 			allowReassign: false,
-		}); err != nil {
-			return accessPolicy{}, accessPolicy{}, err
+		})
+		if err != nil {
+			a.state.Credentials = previousCredentials
+			return accessPolicy{}, accessPolicy{}, "", nil, err
 		}
+		enrolledCredentialID, _ = summary["id"].(string)
 	}
 	a.state.Policy = accessPolicy{Mode: nextMode, RelayRequiresAuth: nextRelay, UpdatedAt: a.now().Format(time.RFC3339Nano)}
 	if err := a.persistLocked(); err != nil {
-		return accessPolicy{}, accessPolicy{}, newAccessError("handler_error", err.Error())
+		a.state.Policy = previousStoredPolicy
+		a.state.Credentials = previousCredentials
+		return accessPolicy{}, accessPolicy{}, "", nil, newAccessError("handler_error", err.Error())
 	}
 	after := a.effectivePolicyLocked()
-	if a.onAccountsChange != nil {
-		go a.onAccountsChange()
-	}
-	return previous, after, nil
+	change := a.recordChangeLocked(policySetEffect{
+		previous: previous, after: after,
+		exceptSink: exceptSink, exceptSession: exceptSessionID,
+	})
+	return previous, after, enrolledCredentialID, change, nil
 }
 
 var strictBase64Pattern = regexp.MustCompile(`^[A-Za-z0-9+/]*={0,2}$`)
@@ -1401,9 +1600,6 @@ func (a *accessService) setAccountAvatar(caller accessCaller, accountID string, 
 			_ = os.Remove(path)
 		}
 		return nil, newAccessError("handler_error", err.Error())
-	}
-	if a.onAccountsChange != nil {
-		go a.onAccountsChange()
 	}
 	return map[string]any{"accountId": targetID, "avatarRevision": accessNullableString(account.AvatarRevision)}, nil
 }

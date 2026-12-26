@@ -144,6 +144,7 @@ type helloAdmission struct {
 	provenLabel        string
 	provenClientType   string
 	permissions        []string
+	passwordVersion    uint64
 }
 
 type helloRefusal struct {
@@ -159,6 +160,7 @@ func (s *Server) admitHelloCredential(
 	relay bool,
 	policyProtected bool,
 ) (helloAdmission, *helloRefusal) {
+	passwordVersion := passwordVersionOf(s)
 	if auth == nil {
 		if policyProtected && hash == "" {
 			return helloAdmission{}, &helloRefusal{
@@ -179,7 +181,7 @@ func (s *Server) admitHelloCredential(
 				message: "Daemon password required",
 			}
 		}
-		return helloAdmission{method: "unprotected", principal: "owner", permissions: authz.OwnerPermissions()}, nil
+		return helloAdmission{method: "unprotected", principal: "owner", permissions: authz.OwnerPermissions(), passwordVersion: passwordVersion}, nil
 	}
 
 	kind := strings.TrimSpace(auth.Kind)
@@ -189,9 +191,10 @@ func (s *Server) admitHelloCredential(
 			if agentID, ok := s.agentIDForCredential(token); ok {
 				s.bindSinkAgentIdentity(sink, agentID)
 				return helloAdmission{
-					method:      "agent_credential",
-					principal:   "agent:" + agentID,
-					permissions: append([]string(nil), agentCredentialPermissions...),
+					method:          "agent_credential",
+					principal:       "agent:" + agentID,
+					permissions:     append([]string(nil), agentCredentialPermissions...),
+					passwordVersion: passwordVersion,
 				}, nil
 			}
 		}
@@ -217,7 +220,7 @@ func (s *Server) admitHelloCredential(
 				message: "Authentication required",
 			}
 		}
-		return helloAdmission{method: "unprotected", principal: "owner", permissions: authz.OwnerPermissions()}, nil
+		return helloAdmission{method: "unprotected", principal: "owner", permissions: authz.OwnerPermissions(), passwordVersion: passwordVersion}, nil
 	}
 	if token == "" {
 		return helloAdmission{}, &helloRefusal{
@@ -231,7 +234,7 @@ func (s *Server) admitHelloCredential(
 	} else if !verification.OK {
 		return helloAdmission{}, &helloRefusal{reason: "incorrect_password", accepts: []string{"password"}, message: "Incorrect password"}
 	}
-	return helloAdmission{method: "password", principal: "owner", permissions: authz.OwnerPermissions()}, nil
+	return helloAdmission{method: "password", principal: "owner", permissions: authz.OwnerPermissions(), passwordVersion: passwordVersion}, nil
 }
 
 // handleHello admits or refuses a socket, sending server_info on admission.
@@ -376,10 +379,12 @@ func (s *Server) handleHelloProof(ctx context.Context, sink frameSink, raw json.
 func (s *Server) resolveProvenDeviceAdmission(pending *pendingHelloChallenge, relay bool) (helloAdmission, *helloRefusal, bool) {
 	hello := pending.hello
 	passwordConfigured := s.daemonPasswordHash() != ""
+	passwordVersion := passwordVersionOf(s)
 	withDevice := func(admission helloAdmission) helloAdmission {
 		admission.provenPublicKeyB64 = pending.devicePublicKeyB64
 		admission.provenLabel = pending.deviceLabel
 		admission.provenClientType = normalizeClientType(hello.ClientType)
+		admission.passwordVersion = passwordVersion
 		return admission
 	}
 	verifyIncludedPassword := func() (*helloRefusal, bool) {
@@ -405,7 +410,7 @@ func (s *Server) resolveProvenDeviceAdmission(pending *pendingHelloChallenge, re
 		if refusal, throttled := verifyIncludedPassword(); refusal != nil || throttled {
 			return helloAdmission{}, refusal, throttled
 		}
-		summary, enrollErr := s.access.enrollPasswordDevice("ed25519", pending.devicePublicKeyB64, pending.deviceLabel, normalizeClientType(hello.ClientType))
+		summary, change, enrollErr := s.access.enrollPasswordDeviceChange("ed25519", pending.devicePublicKeyB64, pending.deviceLabel, normalizeClientType(hello.ClientType))
 		if enrollErr != nil {
 			reason := "invalid_credential"
 			if enrollErr.code == "account_revoked" {
@@ -413,6 +418,7 @@ func (s *Server) resolveProvenDeviceAdmission(pending *pendingHelloChallenge, re
 			}
 			return helloAdmission{}, &helloRefusal{reason: reason, message: enrollErr.message}, false
 		}
+		s.accessControl.apply(change)
 		credentialID, _ := summary["id"].(string)
 		accountLabel := "Owner"
 		if current := s.access.currentAccount("owner"); current != nil {
@@ -431,14 +437,15 @@ func (s *Server) resolveProvenDeviceAdmission(pending *pendingHelloChallenge, re
 		if len(hello.Invite) > 256 {
 			return helloAdmission{}, &helloRefusal{reason: "invalid_invite", message: "Invitation token is invalid"}, false
 		}
-		redemption, reason, message := s.access.redeemInvitation(
+		redemption, change, reason, message := s.access.redeemInvitationChange(
 			hello.Invite, pending.devicePublicKeyB64, pending.deviceLabel, normalizeClientType(hello.ClientType),
 		)
 		if reason != "" {
 			return helloAdmission{}, &helloRefusal{reason: reason, message: message}, false
 		}
+		s.accessControl.apply(change)
 		credentialID, _ := redemption.Credential["id"].(string)
-		permissions := redemption.Account.Permissions
+		permissions := append([]string(nil), redemption.Account.Permissions...)
 		if redemption.Account.ID == "owner" {
 			permissions = authz.OwnerPermissions()
 		}
@@ -456,7 +463,7 @@ func (s *Server) resolveProvenDeviceAdmission(pending *pendingHelloChallenge, re
 					return helloAdmission{}, refusal, throttled
 				}
 			}
-			permissions := resolved.Account.Permissions
+			permissions := append([]string(nil), resolved.Account.Permissions...)
 			if resolved.Account.ID == "owner" {
 				permissions = authz.OwnerPermissions()
 			}
@@ -489,13 +496,154 @@ func (s *Server) resolveProvenDeviceAdmission(pending *pendingHelloChallenge, re
 	}), nil, false
 }
 
-func (s *Server) finalizeHello(ctx context.Context, sink frameSink, hello helloEnvelope, owner, relay bool, admission helloAdmission) {
-	if relay {
-		if admission.method == "unprotected" ||
-			(s.daemonPasswordHash() == "" && admission.method != "agent_credential" && admission.method != "device_key") {
-			s.rejectHello(ctx, sink, "auth_required", s.acceptedAuthMethods("auth_required"), "This host has no daemon password set.")
-			return
+func unprotectedHelloRefusal(relay bool, hash string, policyProtected bool) *helloRefusal {
+	if policyProtected && hash == "" {
+		return &helloRefusal{reason: "auth_required", message: "Authentication required"}
+	}
+	if relay && hash == "" {
+		return &helloRefusal{reason: "auth_required", message: "This host has no daemon password set."}
+	}
+	if relay || hash != "" {
+		return &helloRefusal{reason: "password_required", accepts: []string{"password"}, message: "Daemon password required"}
+	}
+	return nil
+}
+
+func accessAccountPermissionsList(account accessAccount) []string {
+	if account.ID == "owner" {
+		return authz.OwnerPermissions()
+	}
+	return append([]string(nil), account.Permissions...)
+}
+
+func (s *Server) currentAccountLabel(accountID string) string {
+	if s.access == nil {
+		return ""
+	}
+	current := s.access.currentAccount(accountID)
+	if current == nil {
+		return ""
+	}
+	label, _ := current["label"].(string)
+	return label
+}
+
+func (s *Server) revalidateHelloAdmission(relay bool, admission helloAdmission) (helloAdmission, uint64, *helloRefusal) {
+	for {
+		before := s.access.currentRevision()
+		hash := s.daemonPasswordHash()
+		if relay {
+			if admission.method == "unprotected" ||
+				(hash == "" && admission.method != "agent_credential" && admission.method != "device_key") {
+				return helloAdmission{}, before, &helloRefusal{
+					reason: "auth_required", message: "This host has no daemon password set.",
+				}
+			}
 		}
+		switch admission.method {
+		case "local_credential":
+			admission.principal = "owner"
+			admission.accountID = "owner"
+			admission.permissions = authz.OwnerPermissions()
+			if label := s.currentAccountLabel("owner"); label != "" {
+				admission.accountLabel = label
+			}
+		case "agent_credential":
+		case "unprotected":
+			policy := s.access.effectivePolicy()
+			if refusal := unprotectedHelloRefusal(relay, hash, policy.Mode == "protected"); refusal != nil {
+				return helloAdmission{}, before, refusal
+			}
+			admission.principal = "owner"
+			admission.accountID = "owner"
+			admission.permissions = authz.OwnerPermissions()
+			if label := s.currentAccountLabel("owner"); label != "" {
+				admission.accountLabel = label
+			}
+		case "password":
+			if hash == "" {
+				return helloAdmission{}, before, &helloRefusal{
+					reason: "incorrect_password", accepts: []string{"password"}, message: "Incorrect password",
+				}
+			}
+			if passwordVersionOf(s) != admission.passwordVersion {
+				return helloAdmission{}, before, &helloRefusal{
+					reason: "incorrect_password", accepts: []string{"password"}, message: "Incorrect password",
+				}
+			}
+			admission.principal = "owner"
+			admission.accountID = "owner"
+			admission.permissions = authz.OwnerPermissions()
+			if admission.credentialID != "" {
+				resolved, reason, message := s.access.admissionCredential(admission.credentialID, admission.provenPublicKeyB64)
+				if resolved == nil {
+					return helloAdmission{}, before, &helloRefusal{reason: reason, message: message}
+				}
+				admission.accountID = resolved.Account.ID
+				admission.accountLabel = resolved.Account.Label
+				admission.permissions = accessAccountPermissionsList(resolved.Account)
+			} else if label := s.currentAccountLabel("owner"); label != "" {
+				admission.accountLabel = label
+			}
+		case "device_key":
+			if hash != "" && passwordVersionOf(s) != admission.passwordVersion {
+				return helloAdmission{}, before, &helloRefusal{
+					reason: "incorrect_password", accepts: []string{"password"}, message: "Incorrect password",
+				}
+			}
+			resolved, reason, message := s.access.admissionCredential(admission.credentialID, admission.provenPublicKeyB64)
+			if resolved == nil {
+				return helloAdmission{}, before, &helloRefusal{reason: reason, message: message}
+			}
+			admission.principal = resolved.Account.ID
+			admission.accountID = resolved.Account.ID
+			admission.accountLabel = resolved.Account.Label
+			admission.credentialID = resolved.Credential.ID
+			admission.permissions = accessAccountPermissionsList(resolved.Account)
+		default:
+			return helloAdmission{}, before, &helloRefusal{
+				reason: "invalid_credential", message: "Unsupported authentication method",
+			}
+		}
+		after := s.access.currentRevision()
+		if before == after {
+			return admission, before, nil
+		}
+	}
+}
+
+func (s *Server) finalizeHello(ctx context.Context, sink frameSink, hello helloEnvelope, owner, relay bool, admission helloAdmission) {
+	if s.accessControl == nil {
+		s.accessControl = newAccessControl(s)
+	}
+	_, refusal, admitted := s.accessControl.finalizeAdmission(
+		sink,
+		func() (helloAdmission, uint64, *helloRefusal) {
+			return s.revalidateHelloAdmission(relay, admission)
+		},
+		func(validated helloAdmission) admissionRegistration {
+			return s.registerHelloAdmission(sink, hello, relay, validated)
+		},
+	)
+	if refusal != nil {
+		s.rejectWithHelloRefusal(ctx, sink, refusal)
+		return
+	}
+	if !admitted {
+		return
+	}
+	s.notifyConnectedClientsChanged()
+	_ = s.sendSessionMsg(ctx, sink, "status", s.buildServerInfoPayloadForSink(sink))
+	_ = owner
+}
+
+func (s *Server) registerHelloAdmission(
+	sink frameSink,
+	hello helloEnvelope,
+	relay bool,
+	admission helloAdmission,
+) admissionRegistration {
+	if relay {
 		s.relayAuthResolved(sink)
 		if admission.principal == "owner" && admission.method != "agent_credential" {
 			s.mu.Lock()
@@ -541,6 +689,11 @@ func (s *Server) finalizeHello(ctx context.Context, sink frameSink, hello helloE
 	sourceID := computeHostSourceID(effectivePrincipal, hello.Routed, producer)
 	var scope *sessionAccessScope
 	s.mu.Lock()
+	sessionKey := clientSessionKeyFor(
+		admission.principal, hello.ClientID, admission.method,
+		admission.credentialID, admission.provenPublicKeyB64,
+	)
+	existingSession := s.clientSessionsByKey[sessionKey]
 	s.connections[sink] = true
 	if s.sinkAuthMethods == nil {
 		s.sinkAuthMethods = make(map[frameSink]string)
@@ -606,7 +759,7 @@ func (s *Server) finalizeHello(ctx context.Context, sink frameSink, hello helloE
 	} else {
 		delete(s.sinkProducers, sink)
 	}
-	s.attachClientSessionLocked(sink, clientSessionAttachInput{
+	session := s.attachClientSessionLocked(sink, clientSessionAttachInput{
 		ClientID:           hello.ClientID,
 		ClientType:         clientType,
 		AppVersion:         hello.AppVersion,
@@ -645,10 +798,10 @@ func (s *Server) finalizeHello(ctx context.Context, sink frameSink, hello helloE
 	if !s.connectionRegistry.update(sink, context) {
 		s.connectionRegistry.register(sink, context)
 	}
-	s.notifyConnectedClientsChanged()
-
-	_ = s.sendSessionMsg(ctx, sink, "status", s.buildServerInfoPayloadForSink(sink))
-	_ = owner
+	return admissionRegistration{
+		createdSession: existingSession == nil,
+		sessionID:      session.SessionID,
+	}
 }
 
 func (s *Server) buildServerInfoPayload() map[string]any {

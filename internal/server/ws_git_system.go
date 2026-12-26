@@ -1600,9 +1600,12 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 					if reloaded.PreviousConfigured {
 						closeReason = "Incorrect password"
 					}
-					_ = s.evictPasswordSessions(nil, closeReason)
+					_ = s.evictPasswordSessionsSerialized(nil, closeReason)
 					if s.access != nil {
-						s.access.recordPasswordLogin()
+						_, change := s.access.recordPasswordLoginChange()
+						if change != nil {
+							s.accessControl.apply(change)
+						}
 					}
 					s.mu.Lock()
 					for pendingSink := range s.pendingChallenges {
